@@ -9,10 +9,14 @@ import {
   CONTROL_LINKS,
   WARHEADS,
   WEATHER,
+  TIME_OF_DAY,
   TERRAIN,
   VETERAN_TRAITS,
+  COMMANDER_TRAITS,
+  ATTACHMENTS,
   HQ_SUPPORT,
-  getUnitType
+  getUnitType,
+  unitHasThermal
 } from './config.js';
 import {
   nextRand,
@@ -46,6 +50,27 @@ function manhattanDist(x1, y1, x2, y2) {
 
 function hasTrait(unit, traitId) {
   return Array.isArray(unit?.traits) && unit.traits.includes(traitId);
+}
+
+function hasAttachment(unit, attId) {
+  return Array.isArray(unit?.attachments) && unit.attachments.includes(attId);
+}
+
+function getTeamCommanderTrait(state, team) {
+  const cmd = state?.commanders?.[team] || (team === 'player' ? state?.leader : null);
+  return cmd?.traitId ? COMMANDER_TRAITS[cmd.traitId] || null : null;
+}
+
+function hasEnemyTrenchEwNear(state, attackerTeam, tx, ty) {
+  const enemyTeam = getOpposingTeam(attackerTeam);
+  const enemies = getAliveUnits(state, enemyTeam);
+  const radius = ATTACHMENTS.trench_ew?.jamRadius || 1;
+  return enemies.some(
+    (e) =>
+      e.embarkedInId == null &&
+      hasAttachment(e, 'trench_ew') &&
+      manhattanDist(e.x, e.y, tx, ty) <= radius
+  );
 }
 
 function getTeamModifiers(state, team) {
@@ -159,15 +184,63 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
       UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.35), false);
     }
+    const targetCmdTrait = getTeamCommanderTrait(state, target.team);
+    const k9Resist = hasAttachment(target, 'k9_dog') ? (ATTACHMENTS.k9_dog.suppressResist || 0.45) : 0;
+    const cmdResist = targetCmdTrait?.suppressResist || 0;
+    const effectiveSuppressChance = Math.max(0, suppressChance * (1 - k9Resist) * (1 - cmdResist));
+
     const canSuppress =
       !hasTrait(target, 'iron_commander') &&
       !targetType?.staticObj &&
-      suppressChance > 0 &&
+      effectiveSuppressChance > 0 &&
       target.status !== 'immobilized';
-    if (canSuppress && nextRand(state) < suppressChance) {
-      target.status = 'suppressed';
-      suppressedIds.push(targetUid);
-      events.push({ type: 'suppress', unitId: targetUid, x: target.x, y: target.y });
+    if (canSuppress && nextRand(state) < effectiveSuppressChance) {
+      const isConcussiveHit =
+        targetType?.category === 'infantry' &&
+        (warheadDef?.id === 'he_area' || warheadDef?.id === 'top_attack' || amount >= 25);
+      if (isConcussiveHit && nextRand(state) < 0.45) {
+        target.status = 'concussed';
+        target._recoverTurn = state.turn + 1;
+        suppressedIds.push(targetUid);
+        if (state.stats) state.stats.concussions = (state.stats.concussions || 0) + 1;
+        events.push({ type: 'concuss', unitId: targetUid, x: target.x, y: target.y });
+      } else {
+        target.status = 'suppressed';
+        target._recoverTurn = state.turn + 1;
+        suppressedIds.push(targetUid);
+        events.push({ type: 'suppress', unitId: targetUid, x: target.x, y: target.y });
+      }
+    }
+
+    // Wounded ("300-e" / Golden Hour) roll for surviving infantry
+    if (
+      targetType?.category === 'infantry' &&
+      !targetType.staticObj &&
+      !target.hasWounded &&
+      (target.hp <= target.maxHp * (GAME_CONSTANTS.WOUNDED_HP_THRESHOLD || 0.65) || amount >= 20)
+    ) {
+      const tile = getTile(state, target.x, target.y);
+      let woundChance = 0.45;
+      if (hasAttachment(target, 'k9_dog')) {
+        woundChance *= ATTACHMENTS.k9_dog.woundedChanceMult || 0.65;
+      }
+      if (tile?.type === 'bunker') {
+        woundChance *= 0.65;
+      }
+      if (nextRand(state) < woundChance) {
+        const extraTimer = targetCmdTrait?.woundedTimerBonus || 0;
+        const evacTimer = (GAME_CONSTANTS.WOUNDED_EVAC_TURNS || 4) + extraTimer;
+        target.hasWounded = true;
+        target.woundedTimer = evacTimer;
+        if (state.stats) state.stats.woundedCount = (state.stats.woundedCount || 0) + 1;
+        events.push({ type: 'wounded', unitId: targetUid, x: target.x, y: target.y, timer: evacTimer });
+        addSummaryEvent(
+          state,
+          'summary.unit_wounded',
+          { unit: targetType.nameKey, unitKey: targetType.nameKey, turns: evacTimer },
+          target.team
+        );
+      }
     }
   }
 
@@ -268,6 +341,31 @@ export function getEffectiveAttackRange(state, unit) {
   const weather = WEATHER[state?.weather];
   if (isUav && weather && weather.droneRangeDelta) {
     maxRange += weather.droneRangeDelta;
+  }
+
+  // Day/Night cycle range adjustments
+  const timeDef = TIME_OF_DAY[state?.timeOfDay] || TIME_OF_DAY.day;
+  const hasThermal = unitHasThermal(unit);
+  if (unitType.isNightBomber && timeDef.nightBomberRangeBonus) {
+    maxRange += timeDef.nightBomberRangeBonus;
+  } else if (
+    !hasThermal &&
+    timeDef.opticRangeDelta &&
+    unitType.category !== 'artillery' &&
+    unitType.controlLink !== 'fiber_optic'
+  ) {
+    maxRange += timeDef.opticRangeDelta;
+  }
+
+  // Commander trait range bonuses
+  const cmdTrait = getTeamCommanderTrait(state, unit.team);
+  if (cmdTrait) {
+    if (cmdTrait.droneRangeBonus && ['drone', 'recon'].includes(unitType.category) && unitType.controlLink !== 'fiber_optic') {
+      maxRange += cmdTrait.droneRangeBonus;
+    }
+    if (cmdTrait.artilleryRangeBonus && unitType.category === 'artillery') {
+      maxRange += cmdTrait.artilleryRangeBonus;
+    }
   }
 
   if (hasTrait(unit, 'uav_master') && ['drone', 'recon'].includes(unitType.category)) {
@@ -496,6 +594,18 @@ export function previewAttack(state, attacker, tx, ty) {
   const isLightDrone = unitType.category === 'drone';
   const weatherMult = isLightDrone ? (weather?.lightDroneDamageMult ?? 1.0) : 1.0;
 
+  // Time of day & thermal / night-bomber modifiers
+  const timeDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+  const attackerThermal = unitHasThermal(attacker);
+  let timeOfDayMult = 1.0;
+  if (unitType.isNightBomber) {
+    timeOfDayMult = timeDef.nightBomberDamageMult ?? 1.0;
+  } else if (attackerThermal) {
+    timeOfDayMult = timeDef.thermalDamageMult ?? 1.0;
+  } else if (!target?.spotted) {
+    timeOfDayMult = timeDef.daylightNightDamageMult ?? 1.0;
+  }
+
   const attMods = getTeamModifiers(state, attacker.team);
   let factionMult = 1.0;
   if (unitType.category === 'artillery') {
@@ -507,9 +617,35 @@ export function previewAttack(state, attacker, tx, ty) {
     factionMult *= attMods.counterBatteryBonus || 1.0;
   }
 
+  // Commander damage modifiers
+  const attCmdTrait = getTeamCommanderTrait(state, attacker.team);
+  let commanderMult = 1.0;
+  if (attCmdTrait) {
+    if (attCmdTrait.droneDamageMult && isLightDrone) {
+      commanderMult *= attCmdTrait.droneDamageMult;
+    }
+    if (attCmdTrait.artilleryDamageMult && unitType.category === 'artillery') {
+      commanderMult *= attCmdTrait.artilleryDamageMult;
+    }
+    if (attCmdTrait.closeDamageMult && unitType.category === 'infantry' && dist <= 3) {
+      commanderMult *= attCmdTrait.closeDamageMult;
+    }
+  }
+
+  // Target K9 early UAV warning & Trench EW micro-jammer
+  const isDroneStrike = unitType.category === 'drone' || unitType.abilities?.includes('drone');
+  const k9Warning = Boolean(target && isDroneStrike && hasAttachment(target, 'k9_dog'));
+  const k9Mult = k9Warning ? (ATTACHMENTS.k9_dog.droneDamageMult || 0.72) : 1.0;
+  const trenchEwJamChance =
+    unitType.controlLink === 'radio' && !unitType.abilities?.includes('ew_immune') && hasEnemyTrenchEwNear(state, attacker.team, tx, ty)
+      ? (ATTACHMENTS.trench_ew.jamChance || 0.55)
+      : 0;
+
   let statusMult = 1.0;
   if (attacker.status === 'suppressed') {
     statusMult *= GAME_CONSTANTS.SUPPRESSED_DAMAGE_MULT;
+  } else if (attacker.status === 'concussed') {
+    statusMult *= GAME_CONSTANTS.CONCUSSED_DAMAGE_MULT || 0.7;
   }
   if (isUnitLowSupply(attacker)) {
     statusMult *= 0.9;
@@ -540,7 +676,10 @@ export function previewAttack(state, attacker, tx, ty) {
     coverMult *
     heightMult *
     weatherMult *
+    timeOfDayMult *
     factionMult *
+    commanderMult *
+    k9Mult *
     statusMult *
     spottedMult *
     traitMult;
@@ -551,13 +690,14 @@ export function previewAttack(state, attacker, tx, ty) {
 
   const hitChance = Number(
     Math.max(
-      0.55,
+      0.5,
       Math.min(
         0.99,
         0.95 *
           weatherMult *
           (1 - effectiveCover * 0.25) *
-          (attacker.status === 'suppressed' ? 0.85 : 1)
+          (attacker.status === 'concussed' ? 0.8 : attacker.status === 'suppressed' ? 0.85 : 1) *
+          (1 - trenchEwJamChance * 0.35)
       )
     ).toFixed(2)
   );
@@ -567,6 +707,9 @@ export function previewAttack(state, attacker, tx, ty) {
     suppressChance = warhead.suppressChance || 0;
     if (unitType.abilities?.includes('suppressing_fire')) {
       suppressChance = Math.min(0.9, suppressChance + 0.25);
+    }
+    if (k9Warning) {
+      suppressChance *= 0.5;
     }
   }
 
@@ -596,6 +739,9 @@ export function previewAttack(state, attacker, tx, ty) {
     coverPct,
     heightBonus,
     weatherMult,
+    timeOfDayMult: Number(timeOfDayMult.toFixed(2)),
+    trenchEwJamChance,
+    k9Warning,
     counterMult: Number(counterMult.toFixed(2)),
     counterNoteKey,
     isLethal,
@@ -764,9 +910,17 @@ export function resolveAttack(state, attacker, tx, ty) {
   const suppressedIds = [];
   const terrainChanges = [];
 
-  if (preview.jammed) {
+  const trenchEwJammed =
+    !preview.jammed &&
+    (preview.trenchEwJamChance || 0) > 0 &&
+    nextRand(state) < preview.trenchEwJamChance;
+
+  if (preview.jammed || trenchEwJammed) {
     if (state.stats) {
       state.stats.dronesJammed = (state.stats.dronesJammed || 0) + 1;
+      if (trenchEwJammed) {
+        state.stats.trenchEwJams = (state.stats.trenchEwJams || 0) + 1;
+      }
     }
     addSummaryEvent(state, 'summary.drones_jammed', { count: 1 }, attacker.team);
     events.push({
@@ -776,7 +930,8 @@ export function resolveAttack(state, attacker, tx, ty) {
       fromX: attacker.x,
       fromY: attacker.y,
       unitId: attackerUid,
-      reasonKey: preview.jamReasonKey
+      trenchEw: trenchEwJammed,
+      reasonKey: preview.jamReasonKey || 'combat.jammed_warning'
     });
     if (unitType.oneShot) {
       attacker.alive = false;
@@ -785,7 +940,7 @@ export function resolveAttack(state, attacker, tx, ty) {
     }
     return {
       ok: true,
-      reasonKey: preview.jamReasonKey,
+      reasonKey: preview.jamReasonKey || 'combat.jammed_warning',
       jammed: true,
       damageDealt: 0,
       killedIds,
@@ -820,6 +975,16 @@ export function resolveAttack(state, attacker, tx, ty) {
   let totalDamage = 0;
   const target = getUnitAt(state, tx, ty);
   if (target && target.alive && target.team !== attacker.team) {
+    if (preview.k9Warning) {
+      if (state.stats) state.stats.k9Warnings = (state.stats.k9Warnings || 0) + 1;
+      events.push({
+        type: 'k9_warn',
+        unitId: getUid(target),
+        x: tx,
+        y: ty,
+        dogCallsignKey: target.dogCallsignKey || 'attachment.k9_dog.callsign_patron'
+      });
+    }
     const res = applyDamageToUnit(
       state,
       attacker,
@@ -1106,7 +1271,8 @@ export function activateEw(state, unit) {
   }
 
   const mods = getTeamModifiers(state, unit.team);
-  const radius = (unitType.ewRadius || 4) + (mods.ewRadiusBonus || 0);
+  const cmdTrait = getTeamCommanderTrait(state, unit.team);
+  const radius = (unitType.ewRadius || 4) + (mods.ewRadiusBonus || 0) + (cmdTrait?.ewRadiusBonus || 0);
 
   removeOwnedEwZones(state, unitUid);
   const ewZone = {
@@ -1183,7 +1349,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   if ((slot.cooldownLeft || 0) > 0) return { ...fail, reasonKey: 'hq.cooldown' };
 
   slot.charges -= 1;
-  slot.cooldownLeft = def.cooldown;
+  slot.cooldownLeft = slot.maxCooldown ?? def.cooldown;
 
   const events = [];
   const killedIds = [];

@@ -8,9 +8,11 @@ import {
   HQ_SUPPORT,
   PHASES,
   WEATHER,
+  TIME_OF_DAY,
   FACTIONS,
   AI_DIFFICULTIES,
-  getScenarioById
+  getScenarioById,
+  getTimeOfDayForTurn
 } from './config.js';
 
 export const ACTION_MODES = Object.freeze([
@@ -179,11 +181,24 @@ export function createInitialState(options = {}) {
     width,
     height,
     weather: weatherId,
+    timeOfDay: TIME_OF_DAY[options.timeOfDay] ? options.timeOfDay : getTimeOfDayForTurn(1),
     playerFaction,
     aiFaction,
     aiDifficulty,
     budget: options.budget ?? scenario?.budget ?? GAME_CONSTANTS.DEFAULT_BUDGET,
     lang,
+
+    // Commanders & Pre-battle Attachments
+    commanderPool: [],
+    commanderRerolls: 0,
+    commanders: {
+      player: null,
+      enemy: null
+    },
+    leader: null,
+    loadoutAttachments: options.loadoutAttachments
+      ? JSON.parse(JSON.stringify(options.loadoutAttachments))
+      : {},
 
     // Map & Visibility Layers
     grid: [],
@@ -241,7 +256,13 @@ export function createInitialState(options = {}) {
       bunkersBuilt: 0,
       minesLaid: 0,
       minesTriggered: 0,
-      resupplies: 0
+      resupplies: 0,
+      woundedCount: 0,
+      woundedEvacuated: 0,
+      woundedLost: 0,
+      concussions: 0,
+      k9Warnings: 0,
+      trenchEwJams: 0
     }
   };
 
@@ -287,7 +308,51 @@ export function deserializeState(json) {
     ai: createTeamHqSupport()
   };
   parsed.activeActionMode = parsed.activeActionMode || 'normal';
+  parsed.timeOfDay = TIME_OF_DAY[parsed.timeOfDay]
+    ? parsed.timeOfDay
+    : getTimeOfDayForTurn(parsed.turn || 1);
+  parsed.commanderPool = Array.isArray(parsed.commanderPool) ? parsed.commanderPool : [];
+  parsed.commanderRerolls = Number.isFinite(parsed.commanderRerolls) ? parsed.commanderRerolls : 0;
+  parsed.commanders = parsed.commanders && typeof parsed.commanders === 'object'
+    ? { player: parsed.commanders.player || null, enemy: parsed.commanders.enemy || null }
+    : { player: parsed.leader || null, enemy: null };
+  parsed.leader = parsed.commanders.player || parsed.leader || null;
+  parsed.loadoutAttachments =
+    parsed.loadoutAttachments && typeof parsed.loadoutAttachments === 'object'
+      ? parsed.loadoutAttachments
+      : {};
+  parsed.stats = Object.assign(
+    {
+      playerKills: 0,
+      enemyKills: 0,
+      playerDamage: 0,
+      enemyDamage: 0,
+      shotsFired: 0,
+      dronesLaunched: 0,
+      dronesJammed: 0,
+      trenchesBuilt: 0,
+      bunkersBuilt: 0,
+      minesLaid: 0,
+      minesTriggered: 0,
+      resupplies: 0,
+      woundedCount: 0,
+      woundedEvacuated: 0,
+      woundedLost: 0,
+      concussions: 0,
+      k9Warnings: 0,
+      trenchEwJams: 0
+    },
+    parsed.stats || {}
+  );
   return parsed;
+}
+
+export function syncTimeOfDay(state) {
+  if (!state) return { changed: false, prev: 'day', next: 'day' };
+  const prev = state.timeOfDay || 'day';
+  const next = getTimeOfDayForTurn(state.turn || 1);
+  state.timeOfDay = next;
+  return { changed: prev !== next, prev, next };
 }
 
 /**
@@ -406,5 +471,6 @@ export const GameState = Object.freeze({
   setPhase,
   clearHighlights,
   addSummaryEvent,
-  clearTurnSummary
+  clearTurnSummary,
+  syncTimeOfDay
 });

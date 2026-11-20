@@ -38,52 +38,65 @@ function getDifficultyProfile(state) {
   return AI_DIFFICULTIES[state?.aiDifficulty] || AI_DIFFICULTIES.medium;
 }
 
-function isPlayerUnitKnownToAi(state, pUnit, allowRer = false) {
-  if (!pUnit || !pUnit.alive || pUnit.embarkedInId != null) return false;
-  if (pUnit.spotted) return true;
+function getOppTeam(team) {
+  return team === 'player' ? 'enemy' : 'player';
+}
+
+function getFogKey(team) {
+  return team === 'enemy' ? 'ai' : 'player';
+}
+
+function isOpponentKnownToTeam(state, team, oppUnit, allowRer = false) {
+  if (!oppUnit || !oppUnit.alive || oppUnit.embarkedInId != null) return false;
+  if (oppUnit.spotted) return true;
   if (allowRer && Array.isArray(state.rerBearings)) {
     const hit = state.rerBearings.some(
-      (b) => b && b.team === 'enemy' && ((b.tx === pUnit.x && b.ty === pUnit.y) || (b.bearingX === pUnit.x && b.bearingY === pUnit.y))
+      (b) => b && b.team === team && ((b.tx === oppUnit.x && b.ty === oppUnit.y) || (b.bearingX === oppUnit.x && b.bearingY === oppUnit.y))
     );
     if (hit) return true;
   }
-  if (state.fog?.ai?.[pUnit.y]?.[pUnit.x] === 0) {
-    return pUnit.concealedFor?.enemy !== true;
+  const fogKey = getFogKey(team);
+  if (state.fog?.[fogKey]?.[oppUnit.y]?.[oppUnit.x] === 0) {
+    return oppUnit.concealedFor?.[team] !== true;
   }
   return false;
 }
 
-function getKnownPlayerUnits(state, allowRer = false) {
-  const playerUnits = getAliveUnits(state, 'player').filter((u) => u.embarkedInId == null);
-  const fogReady = Array.isArray(state.fog?.ai) && getAliveUnits(state, 'enemy').some((u) => u.embarkedInId == null && state.fog.ai[u.y]?.[u.x] === 0);
-  if (!fogReady) return playerUnits;
-  return playerUnits.filter((u) => isPlayerUnitKnownToAi(state, u, allowRer));
+function getKnownOpponents(state, team, allowRer = false) {
+  const oppTeam = getOppTeam(team);
+  const fogKey = getFogKey(team);
+  const oppUnits = getAliveUnits(state, oppTeam).filter((u) => u.embarkedInId == null);
+  const fogReady = Array.isArray(state.fog?.[fogKey]) && getAliveUnits(state, team).some((u) => u.embarkedInId == null && state.fog[fogKey][u.y]?.[u.x] === 0);
+  if (!fogReady) return oppUnits;
+  return oppUnits.filter((u) => isOpponentKnownToTeam(state, team, u, allowRer));
 }
 
-function getSuspectedPlayerFocalPoint(state) {
-  const known = getKnownPlayerUnits(state, true);
+function getSuspectedOpponentFocalPoint(state, team) {
+  const oppTeam = getOppTeam(team);
+  const known = getKnownOpponents(state, team, true);
   if (known.length > 0) {
     const sx = known.reduce((s, u) => s + u.x, 0) / known.length;
     const sy = known.reduce((s, u) => s + u.y, 0) / known.length;
     return { x: Math.round(sx), y: Math.round(sy) };
   }
 
-  const bearings = (state.rerBearings || []).filter((b) => b && b.team === 'enemy');
+  const bearings = (state.rerBearings || []).filter((b) => b && b.team === team);
   if (bearings.length > 0) {
     return { x: bearings[0].tx ?? bearings[0].bearingX, y: bearings[0].ty ?? bearings[0].bearingY };
   }
 
-  const playerHub = (state.supplyNodes || []).find((n) => n.team === 'player' && n.active !== false);
-  if (playerHub) {
-    return { x: playerHub.x, y: playerHub.y };
+  const oppHub = (state.supplyNodes || []).find((n) => n.team === oppTeam && n.active !== false);
+  if (oppHub) {
+    return { x: oppHub.x, y: oppHub.y };
   }
 
-  return { x: Math.floor(state.width / 2), y: Math.max(0, state.height - 2) };
+  return { x: Math.floor(state.width / 2), y: oppTeam === 'player' ? Math.max(0, state.height - 2) : 1 };
 }
 
-function createEmptyQueue(turn) {
+function createEmptyQueue(turn, team = 'enemy') {
   return {
     turn,
+    team,
     stage: 0,
     done: false,
     stepCount: 0,
@@ -110,22 +123,25 @@ function createEmptyQueue(turn) {
 }
 
 /**
- * Reset the deterministic step-by-step AI action queue at the start of the enemy turn.
+ * Reset the deterministic step-by-step AI action queue at the start of an AI team's turn.
  * @param {object} state
+ * @param {'enemy'|'player'} [team='enemy']
  * @returns {object}
  */
-export function resetAiQueue(state) {
+export function resetAiQueue(state, team = 'enemy') {
   if (!state) return null;
-  state.aiQueue = createEmptyQueue(state.turn);
+  state.aiQueue = createEmptyQueue(state.turn, team);
   return state.aiQueue;
 }
 
-function chooseReconCoordinates(state, unit, radius) {
+function chooseReconCoordinates(state, team, unit, radius) {
+  const oppTeam = getOppTeam(team);
+  const fogKey = getFogKey(team);
   const unitType = getTypeDef(unit);
   const isRadio = unitType?.controlLink === 'radio';
-  const playerEwZones = (state.ewZones || []).filter((z) => z && z.active !== false && z.team === 'player');
-  const bearings = (state.rerBearings || []).filter((b) => b && b.team === 'enemy');
-  const focal = getSuspectedPlayerFocalPoint(state);
+  const oppEwZones = (state.ewZones || []).filter((z) => z && z.active !== false && z.team === oppTeam);
+  const bearings = (state.rerBearings || []).filter((b) => b && b.team === team);
+  const focal = getSuspectedOpponentFocalPoint(state, team);
 
   let bestCoord = null;
   let bestScore = -Infinity;
@@ -133,7 +149,7 @@ function chooseReconCoordinates(state, unit, radius) {
   for (let y = 1; y < state.height - 1; y += 2) {
     for (let x = 1; x < state.width - 1; x += 2) {
       if (isRadio) {
-        const inEw = playerEwZones.some((z) => manhattanDist(x, y, z.x, z.y) <= (z.radius || 4));
+        const inEw = oppEwZones.some((z) => manhattanDist(x, y, z.x, z.y) <= (z.radius || 4));
         if (inEw) continue;
       }
 
@@ -145,7 +161,7 @@ function chooseReconCoordinates(state, unit, radius) {
           const nx = x + dx;
           const ny = y + dy;
           if (!isInBounds(state, nx, ny)) continue;
-          if (state.fog?.ai?.[ny]?.[nx] !== 0) {
+          if (state.fog?.[fogKey]?.[ny]?.[nx] !== 0) {
             fogCount += 1;
             const tile = getTile(state, nx, ny);
             const terr = TERRAIN[tile?.type];
@@ -224,7 +240,8 @@ function chooseHqMissileTarget(state, knownPlayers) {
   return best && best.score >= 85 ? best : null;
 }
 
-function scoreHardTarget(state, attacker, targetItem, enemyUnits) {
+function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
+  const oppTeam = getOppTeam(team);
   const attType = getTypeDef(attacker);
   const target = targetItem.targetId ? getUnitAt(state, targetItem.x, targetItem.y) : null;
   const targetType = getTypeDef(target);
@@ -246,7 +263,7 @@ function scoreHardTarget(state, attacker, targetItem, enemyUnits) {
     score += 80;
   }
 
-  const aiHasRadioDrones = enemyUnits.some((u) => {
+  const aiHasRadioDrones = ownUnits.some((u) => {
     const ut = getTypeDef(u);
     return ut && ut.controlLink === 'radio' && ut.damage > 0 && (u.ammo === null || u.ammo > 0);
   });
@@ -259,7 +276,7 @@ function scoreHardTarget(state, attacker, targetItem, enemyUnits) {
   if (Array.isArray(preview.aoeCoords) && preview.aoeCoords.length > 0) {
     for (const c of preview.aoeCoords) {
       const sp = getUnitAt(state, c.x, c.y);
-      if (sp && sp.alive && sp.team === 'player') {
+      if (sp && sp.alive && sp.team === oppTeam) {
         score += Math.round(preview.expectedDamage * GAME_CONSTANTS.AOE_SPLASH_MULT);
       }
     }
@@ -276,7 +293,7 @@ function getFireOrderPriority(unit) {
   return 3;
 }
 
-function findBestFireTarget(state, unit, diff, enemyUnits) {
+function findBestFireTarget(state, team, unit, diff, ownUnits) {
   const validTargets = CombatSystem.getValidAttackTargets(state, unit);
   let candidates = validTargets;
 
@@ -288,7 +305,7 @@ function findBestFireTarget(state, unit, diff, enemyUnits) {
   if (!candidates.length && diff.focusFire) {
     const unitType = getTypeDef(unit);
     if (unitType && unitType.aoe > 0) {
-      const bearings = (state.rerBearings || []).filter((b) => b && b.team === 'enemy');
+      const bearings = (state.rerBearings || []).filter((b) => b && b.team === team);
       for (const b of bearings) {
         const bx = b.tx ?? b.bearingX;
         const by = b.ty ?? b.bearingY;
@@ -317,20 +334,48 @@ function findBestFireTarget(state, unit, diff, enemyUnits) {
   }
 
   candidates.sort(
-    (a, b) => scoreHardTarget(state, unit, b, enemyUnits) - scoreHardTarget(state, unit, a, enemyUnits)
+    (a, b) => scoreHardTarget(state, team, unit, b, ownUnits) - scoreHardTarget(state, team, unit, a, ownUnits)
   );
   return candidates[0];
 }
 
-function chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPlayers, enemyUnits) {
+function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, knownOpps, ownUnits) {
   if (!reachable || !reachable.length) return null;
   const unitType = getTypeDef(unit);
   if (!unitType) return null;
 
-  const focal = getSuspectedPlayerFocalPoint(state);
-  const nearestEnemy = knownPlayers.length
-    ? [...knownPlayers].sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y))[0]
+  const oppTeam = getOppTeam(team);
+  const focal = getSuspectedOpponentFocalPoint(state, team);
+  const nearestEnemy = knownOpps.length
+    ? [...knownOpps].sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y))[0]
     : focal;
+
+  // Wounded infantry ("300-e") seeks nearest medevac carrier or friendly hub before Golden Hour expires
+  if (unit.hasWounded) {
+    const evacPoints = ownUnits
+      .filter((u) => getUid(u) !== getUid(unit) && (u.typeId === 'supply_truck' || u.typeId === 'apc' || u.typeId === 'hel'))
+      .map((u) => ({ x: u.x, y: u.y }));
+    for (const hub of state.supplyNodes || []) {
+      if (hub.team === team && hub.active !== false) {
+        evacPoints.push({ x: hub.x, y: hub.y });
+      }
+    }
+    if (evacPoints.length > 0) {
+      let bestEvac = null;
+      let bestScore = -Infinity;
+      const curBestD = Math.min(...evacPoints.map((p) => manhattanDist(unit.x, unit.y, p.x, p.y)));
+      for (const cand of reachable) {
+        const d = Math.min(...evacPoints.map((p) => manhattanDist(cand.x, cand.y, p.x, p.y)));
+        const threat = threatMap?.[cand.y]?.[cand.x] || 0;
+        const sc = -d * 35 - threat * 0.5 + (d <= 1 ? 150 : 0);
+        if (d < curBestD && sc > bestScore) {
+          bestScore = sc;
+          bestEvac = cand;
+        }
+      }
+      if (bestEvac) return bestEvac;
+    }
+  }
 
   if (state.aiDifficulty === 'easy') {
     const sorted = [...reachable].sort(
@@ -346,15 +391,18 @@ function chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPla
   const isStandOff = ['mor', 'mrl', 'atg', 'fpv', 'fpv_fiber', 'bmb', 'aid'].includes(unitType.id);
   const isMud = state.weather === 'mud_thaw';
 
-  // Find needy ally for supply truck or armor cluster for EW
+  // Find needy or wounded ally for supply truck, or armor cluster for EW
   let allyTarget = null;
   if (unitType.id === 'supply_truck') {
-    const needy = enemyUnits
+    const woundedAllies = ownUnits
+      .filter((u) => getUid(u) !== getUid(unit) && u.hasWounded)
+      .sort((a, b) => (a.woundedTimer || 4) - (b.woundedTimer || 4));
+    const needy = ownUnits
       .filter((u) => getUid(u) !== getUid(unit) && (u.status === 'immobilized' || u.inSupply === false || (u.ammo !== null && u.ammo <= 1) || (u.battery !== null && u.battery <= 1)))
       .sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y));
-    allyTarget = needy[0] || enemyUnits.find((u) => getUid(u) !== getUid(unit)) || null;
+    allyTarget = woundedAllies[0] || needy[0] || ownUnits.find((u) => getUid(u) !== getUid(unit)) || null;
   } else if (unitType.id === 'ew') {
-    const armor = enemyUnits.filter((u) => {
+    const armor = ownUnits.filter((u) => {
       const ut = getTypeDef(u);
       return ut && (ut.category === 'armor' || ut.category === 'artillery');
     });
@@ -379,7 +427,7 @@ function chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPla
       else if (unitType.chassis === 'tracked' && !terrain.isRoad) score -= 30;
     }
 
-    if (tile?.mineOwner === 'player' && tile.mineDetectedBy?.includes('enemy')) {
+    if (tile?.mineOwner === oppTeam && tile.mineDetectedBy?.includes(team)) {
       score -= 500;
     }
 
@@ -419,13 +467,13 @@ function chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPla
 
       if (diff.focusFire && (unitType.id === 'tnk' || unitType.id === 'apc')) {
         const coveredByEw = (state.ewZones || []).some(
-          (z) => z && z.active !== false && z.team === 'enemy' && manhattanDist(x, y, z.x, z.y) <= (z.radius || 4)
+          (z) => z && z.active !== false && z.team === team && manhattanDist(x, y, z.x, z.y) <= (z.radius || 4)
         );
         if (coveredByEw) score += 18;
       }
 
       if (diff.focusFire && unitType.category === 'infantry') {
-        const nearArmor = enemyUnits.some((u) => {
+        const nearArmor = ownUnits.some((u) => {
           const ut = getTypeDef(u);
           return ut?.category === 'armor' && manhattanDist(x, y, u.x, u.y) <= 2;
         });
@@ -452,12 +500,13 @@ function chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPla
 
 function runStage0(state, q, diff) {
   if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
+  const team = q.team || 'enemy';
 
-  if (diff.usesHqSupport && !q.hqSatelliteUsed && CombatSystem.canUseHqSupport(state, 'enemy', 'hq_satellite')) {
+  if (diff.usesHqSupport && !q.hqSatelliteUsed && CombatSystem.canUseHqSupport(state, team, 'hq_satellite')) {
     q.hqSatelliteUsed = true;
-    const coord = chooseReconCoordinates(state, null, 4);
+    const coord = chooseReconCoordinates(state, team, null, 4);
     if (coord) {
-      const res = CombatSystem.executeHqSupport(state, 'enemy', 'hq_satellite', coord.x, coord.y);
+      const res = CombatSystem.executeHqSupport(state, team, 'hq_satellite', coord.x, coord.y);
       if (res?.ok) {
         q.summary.hqCount += 1;
         return {
@@ -474,10 +523,10 @@ function runStage0(state, q, diff) {
     }
   }
 
-  const enemyUnits = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId == null);
+  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
 
   if (diff.usesRecon) {
-    for (const unit of enemyUnits) {
+    for (const unit of ownUnits) {
       const uid = getUid(unit);
       if (q.processedRecon.includes(uid)) continue;
       const uType = getTypeDef(unit);
@@ -496,7 +545,7 @@ function runStage0(state, q, diff) {
       const coord =
         uType.id === 'rer_station'
           ? { x: unit.x, y: unit.y }
-          : chooseReconCoordinates(state, unit, uType.reconRadius || 4);
+          : chooseReconCoordinates(state, team, unit, uType.reconRadius || 4);
       const res = CombatSystem.executeRecon(state, unit, coord.x, coord.y);
       if (res?.ok) {
         q.summary.reconCount += 1;
@@ -515,7 +564,7 @@ function runStage0(state, q, diff) {
   }
 
   if (diff.usesEw) {
-    for (const unit of enemyUnits) {
+    for (const unit of ownUnits) {
       const uid = getUid(unit);
       if (q.processedEw.includes(uid)) continue;
       const uType = getTypeDef(unit);
@@ -556,15 +605,16 @@ function runStage0(state, q, diff) {
 }
 
 function runStage1(state, q, diff) {
-  const knownPlayers = getKnownPlayerUnits(state, true);
-  const enemyUnits = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId == null);
+  const team = q.team || 'enemy';
+  const knownOpps = getKnownOpponents(state, team, true);
+  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
 
-  if (diff.usesHqSupport && !q.hqStrikeUsed && knownPlayers.length > 0) {
-    if (CombatSystem.canUseHqSupport(state, 'enemy', 'hq_missile')) {
-      const missileTarget = chooseHqMissileTarget(state, knownPlayers);
+  if (diff.usesHqSupport && !q.hqStrikeUsed && knownOpps.length > 0) {
+    if (CombatSystem.canUseHqSupport(state, team, 'hq_missile')) {
+      const missileTarget = chooseHqMissileTarget(state, knownOpps);
       if (missileTarget) {
         q.hqStrikeUsed = true;
-        const res = CombatSystem.executeHqSupport(state, 'enemy', 'hq_missile', missileTarget.x, missileTarget.y);
+        const res = CombatSystem.executeHqSupport(state, team, 'hq_missile', missileTarget.x, missileTarget.y);
         if (res?.ok) {
           q.summary.hqCount += 1;
           return {
@@ -580,11 +630,11 @@ function runStage1(state, q, diff) {
         }
       }
     }
-    if (CombatSystem.canUseHqSupport(state, 'enemy', 'hq_artillery')) {
-      const artyTarget = chooseHqArtilleryTarget(state, knownPlayers);
+    if (CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
+      const artyTarget = chooseHqArtilleryTarget(state, knownOpps);
       if (artyTarget) {
         q.hqStrikeUsed = true;
-        const res = CombatSystem.executeHqSupport(state, 'enemy', 'hq_artillery', artyTarget.x, artyTarget.y);
+        const res = CombatSystem.executeHqSupport(state, team, 'hq_artillery', artyTarget.x, artyTarget.y);
         if (res?.ok) {
           q.summary.hqCount += 1;
           return {
@@ -603,7 +653,7 @@ function runStage1(state, q, diff) {
   }
 
   if (state.aiDifficulty !== 'easy') {
-    for (const truck of enemyUnits) {
+    for (const truck of ownUnits) {
       const truckUid = getUid(truck);
       if (q.processedResupply.includes(truckUid)) continue;
       const tType = getTypeDef(truck);
@@ -615,12 +665,12 @@ function runStage1(state, q, diff) {
       }
 
       const r = tType.supplyRadius || 2;
-      const needy = enemyUnits.find((ally) => {
+      const needy = ownUnits.find((ally) => {
         if (getUid(ally) === truckUid) return false;
         if (manhattanDist(truck.x, truck.y, ally.x, ally.y) > r) return false;
         const needsAmmo = ally.maxAmmo != null && ally.ammo != null && ally.ammo < ally.maxAmmo;
         const needsBat = ally.maxBattery != null && ally.battery != null && ally.battery < ally.maxBattery;
-        return ally.status === 'immobilized' || needsAmmo || needsBat;
+        return ally.hasWounded || ally.status === 'immobilized' || needsAmmo || needsBat;
       });
 
       if (!needy) {
@@ -646,7 +696,7 @@ function runStage1(state, q, diff) {
     }
   }
 
-  const shooters = [...enemyUnits].sort((a, b) => getFireOrderPriority(a) - getFireOrderPriority(b));
+  const shooters = [...ownUnits].sort((a, b) => getFireOrderPriority(a) - getFireOrderPriority(b));
   for (const unit of shooters) {
     const uid = getUid(unit);
     if (q.processedFire.includes(uid)) continue;
@@ -658,7 +708,7 @@ function runStage1(state, q, diff) {
     if (unit.ammo !== null && unit.ammo !== undefined && unit.ammo <= 0) continue;
     if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) continue;
 
-    const targetItem = findBestFireTarget(state, unit, diff, enemyUnits);
+    const targetItem = findBestFireTarget(state, team, unit, diff, ownUnits);
     if (!targetItem) continue;
 
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
@@ -682,12 +732,13 @@ function runStage1(state, q, diff) {
 }
 
 function runStage2(state, q, diff) {
-  const enemyUnits = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId == null);
-  const knownPlayers = getKnownPlayerUnits(state, true);
+  const team = q.team || 'enemy';
+  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  const knownOpps = getKnownOpponents(state, team, true);
   const threatMap =
-    state.aiDifficulty === 'easy' ? null : MapEngine.computeThreatMap?.(state, 'enemy');
+    state.aiDifficulty === 'easy' ? null : MapEngine.computeThreatMap?.(state, team);
 
-  for (const unit of enemyUnits) {
+  for (const unit of ownUnits) {
     const uid = getUid(unit);
     if (q.processedMove.includes(uid)) continue;
     q.processedMove.push(uid);
@@ -699,7 +750,7 @@ function runStage2(state, q, diff) {
     const reachable = MapEngine.getReachableTiles?.(state, unit) || [];
     if (!reachable.length) continue;
 
-    const dest = chooseMoveDestination(state, unit, reachable, diff, threatMap, knownPlayers, enemyUnits);
+    const dest = chooseMoveDestination(state, team, unit, reachable, diff, threatMap, knownOpps, ownUnits);
     if (!dest || (dest.x === unit.x && dest.y === unit.y)) continue;
 
     const fromX = unit.x;
@@ -730,12 +781,14 @@ function runStage2(state, q, diff) {
 
 function runStage3(state, q, diff) {
   if (!diff.buildsFortifications) return null;
+  const team = q.team || 'enemy';
+  const oppTeam = getOppTeam(team);
 
-  const enemyUnits = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId == null);
-  const knownPlayers = getKnownPlayerUnits(state, true);
-  const focal = getSuspectedPlayerFocalPoint(state);
+  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  const knownOpps = getKnownOpponents(state, team, true);
+  const focal = getSuspectedOpponentFocalPoint(state, team);
 
-  for (const unit of enemyUnits) {
+  for (const unit of ownUnits) {
     const uid = getUid(unit);
     if (q.processedEng.includes(uid)) continue;
     q.processedEng.push(uid);
@@ -759,7 +812,7 @@ function runStage3(state, q, diff) {
         const nx = unit.x + dx;
         const ny = unit.y + dy;
         const tile = getTile(state, nx, ny);
-        if (tile?.type === 'minefield' && tile.mineOwner === 'player' && unit.ap >= Math.max(1, GAME_CONSTANTS.DISARM_MINE_AP_COST - discount)) {
+        if (tile?.type === 'minefield' && tile.mineOwner === oppTeam && unit.ap >= Math.max(1, GAME_CONSTANTS.DISARM_MINE_AP_COST - discount)) {
           const res = UnitManager.executeEngineerAction?.(state, unit, nx, ny, 'engineer_disarm');
           if (res?.ok) {
             return {
@@ -775,7 +828,7 @@ function runStage3(state, q, diff) {
           }
         }
         const adjAlly = getUnitAt(state, nx, ny);
-        if (adjAlly && adjAlly.team === 'enemy' && adjAlly.status === 'immobilized' && unit.ap >= Math.max(1, 2 - discount)) {
+        if (adjAlly && adjAlly.team === team && adjAlly.status === 'immobilized' && unit.ap >= Math.max(1, 2 - discount)) {
           const res = UnitManager.executeEngineerAction?.(state, unit, nx, ny, 'repair');
           if (res?.ok) {
             return {
@@ -793,7 +846,7 @@ function runStage3(state, q, diff) {
       }
     }
 
-    // 2. Lay mines on chokepoints / approaches toward player on Hard
+    // 2. Lay mines on chokepoints / approaches toward opponent on Hard
     if (diff.focusFire && ab.includes('lay_mine') && unit.ap >= Math.max(1, GAME_CONSTANTS.LAY_MINE_AP_COST - discount)) {
       let bestMineTile = null;
       let bestMineScore = -Infinity;
@@ -834,8 +887,8 @@ function runStage3(state, q, diff) {
     // 3. Dig trench or bunker on open contested ground
     const curTile = getTile(state, unit.x, unit.y);
     const nearFront =
-      knownPlayers.length === 0 ||
-      knownPlayers.some((p) => manhattanDist(unit.x, unit.y, p.x, p.y) <= 8);
+      knownOpps.length === 0 ||
+      knownOpps.some((p) => manhattanDist(unit.x, unit.y, p.x, p.y) <= 8);
 
     if (nearFront && curTile && (curTile.type === 'grass' || curTile.type === 'crater')) {
       const mode = diff.focusFire && ab.includes('build_bunker') ? 'engineer_bunker' : ab.includes('build_trench') ? 'engineer_trench' : null;
@@ -867,51 +920,54 @@ function runStage3(state, q, diff) {
 
 function flushAiTurnSummary(state, q) {
   const s = q.summary;
+  const team = q.team || 'enemy';
   let wrote = false;
   if (s.reconCount > 0) {
-    addSummaryEvent(state, 'summary.recon_used', { count: s.reconCount }, 'enemy');
+    addSummaryEvent(state, 'summary.recon_used', { count: s.reconCount }, team);
     wrote = true;
   }
   if (s.ewCount > 0) {
-    addSummaryEvent(state, 'summary.ew_activated', { count: s.ewCount }, 'enemy');
+    addSummaryEvent(state, 'summary.ew_activated', { count: s.ewCount }, team);
     wrote = true;
   }
   if (s.attackCount > 0) {
-    addSummaryEvent(state, 'summary.attacked', { count: s.attackCount, damage: s.attackDamage }, 'enemy');
+    addSummaryEvent(state, 'summary.attacked', { count: s.attackCount, damage: s.attackDamage }, team);
     wrote = true;
   }
   if (s.moveCount > 0) {
-    addSummaryEvent(state, 'summary.moved', { count: s.moveCount }, 'enemy');
+    addSummaryEvent(state, 'summary.moved', { count: s.moveCount }, team);
     wrote = true;
   }
   if (s.trenchCount > 0) {
-    addSummaryEvent(state, 'summary.built_trenches', { count: s.trenchCount }, 'enemy');
+    addSummaryEvent(state, 'summary.built_trenches', { count: s.trenchCount }, team);
     wrote = true;
   }
   if (s.mineCount > 0) {
-    addSummaryEvent(state, 'summary.laid_mines', { count: s.mineCount }, 'enemy');
+    addSummaryEvent(state, 'summary.laid_mines', { count: s.mineCount }, team);
     wrote = true;
   }
   if (s.resupplyCount > 0) {
-    addSummaryEvent(state, 'summary.resupplied', { count: s.resupplyCount }, 'enemy');
+    addSummaryEvent(state, 'summary.resupplied', { count: s.resupplyCount }, team);
     wrote = true;
   }
   if (!wrote && s.hqCount === 0) {
-    addSummaryEvent(state, 'summary.no_actions', {}, 'enemy');
+    addSummaryEvent(state, 'summary.no_actions', {}, team);
   }
 }
 
 /**
  * Execute ONE discrete AI tactical step for smooth camera & animation playback.
  * @param {object} state
+ * @param {'enemy'|'player'|null} [teamOverride=null]
  * @returns {{ done: boolean, action: object|null }}
  */
-export function executeNextAiAction(state) {
+export function executeNextAiAction(state, teamOverride = null) {
   if (!state || state.over) {
     return { done: true, action: null };
   }
-  if (!state.aiQueue || state.aiQueue.turn !== state.turn) {
-    resetAiQueue(state);
+  const targetTeam = teamOverride || state.aiQueue?.team || 'enemy';
+  if (!state.aiQueue || state.aiQueue.turn !== state.turn || state.aiQueue.team !== targetTeam) {
+    resetAiQueue(state, targetTeam);
   }
 
   const q = state.aiQueue;
@@ -943,23 +999,28 @@ export function executeNextAiAction(state) {
 /**
  * Execute the entire AI turn synchronously until completion (for headless server / tests).
  * @param {object} state
+ * @param {'enemy'|'player'} [team='enemy']
  * @returns {{ ok: boolean, actions: Array, summary: object }}
  */
-export function runAiTurnSync(state) {
+export function runAiTurnSync(state, team = 'enemy') {
   if (!state || state.over) {
     return { ok: false, actions: [], summary: null };
   }
 
-  if (state.activeTeam !== 'enemy') {
-    state.activeTeam = 'enemy';
-    UnitManager.startTeamTurn?.(state, 'enemy');
+  if (state.activeTeam !== team) {
+    state.activeTeam = team;
+    UnitManager.startTeamTurn?.(state, team);
+    CombatSystem.checkVictory(state);
+    if (state.over) {
+      return { ok: true, actions: [], summary: null };
+    }
   }
-  resetAiQueue(state);
+  resetAiQueue(state, team);
 
   const actions = [];
   let guard = 0;
   while (guard++ < 200 && !state.over) {
-    const step = executeNextAiAction(state);
+    const step = executeNextAiAction(state, team);
     if (!step || step.done) break;
     if (step.action) actions.push(step.action);
   }

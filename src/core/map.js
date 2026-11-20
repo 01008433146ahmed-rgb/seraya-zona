@@ -8,8 +8,11 @@ import {
   TERRAIN,
   CHASSIS,
   WEATHER,
+  TIME_OF_DAY,
   FACTIONS,
-  getUnitType
+  COMMANDER_TRAITS,
+  getUnitType,
+  unitHasThermal
 } from './config.js';
 import {
   nextRand,
@@ -1117,8 +1120,10 @@ export function updateSupplyLines(state) {
 
   for (const team of ['player', 'enemy']) {
     const factionId = team === 'player' ? state.playerFaction : state.aiFaction;
+    const cmdTraitId = state.commanders?.[team]?.traitId || (team === 'player' ? state.leader?.traitId : null);
+    const cmdSupplyBonus = COMMANDER_TRAITS[cmdTraitId]?.supplyRangeBonus || 0;
     const factionSupplyRange =
-      FACTIONS[factionId]?.modifiers?.supplyRange || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE;
+      (FACTIONS[factionId]?.modifiers?.supplyRange || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE) + cmdSupplyBonus;
 
     const hubSeeds = (state.supplyNodes || [])
       .filter((node) => node.team === team && node.type === 'hub')
@@ -1237,7 +1242,9 @@ function paintFogClear(fogGrid, state, cx, cy, radius, observerUnit = null, bypa
           const tile = getTile(state, nx, ny);
           const terrain = tile ? TERRAIN[tile.type] : null;
           if (terrain && terrain.concealment > 0) {
-            const detectRange = Math.max(1, r - terrain.concealment);
+            const thermalCut = unitHasThermal(observerUnit) ? 1 : 0;
+            const effConceal = Math.max(0, terrain.concealment - thermalCut);
+            const detectRange = Math.max(1, r - effConceal);
             if (dist > detectRange) continue;
           }
         }
@@ -1291,6 +1298,9 @@ export function revealArea(state, team, cx, cy, radius, persist = true) {
 export function updateFog(state) {
   const weather = WEATHER[state.weather] || WEATHER.clear;
   const visionMult = weather.visionMult ?? 1.0;
+  const timeDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+  const isNight = timeDef.id === 'night';
+  const isLowLight = timeDef.id === 'night' || timeDef.id === 'dusk' || timeDef.id === 'dawn';
 
   // Prune expired recon/satellite zones
   if (Array.isArray(state.spottedTiles)) {
@@ -1329,13 +1339,17 @@ export function updateFog(state) {
     for (const unit of units) {
       if (unit.embarkedInId !== null) continue;
       const uType = getUnitType(unit.typeId);
+      const hasThermal = unitHasThermal(unit);
       const elevBonus = getElevation(state, unit.x, unit.y) >= 1 ? 1 : 0;
-      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus;
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult));
+      const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
+      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + thermalBonus;
+      const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
+      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
       const isReconUnit =
         uType?.category === 'recon' ||
         uType?.abilities?.includes('recon_drone') ||
-        uType?.abilities?.includes('global_recon');
+        uType?.abilities?.includes('global_recon') ||
+        (hasThermal && isNight);
 
       paintFogClear(
         fogGrid,
@@ -1367,6 +1381,7 @@ export function updateFog(state) {
       const terrain = tile ? TERRAIN[tile.type] : null;
       const eType = getUnitType(enemy.typeId);
       const stealth = eType?.signature?.stealth ?? 3;
+      const thermalSig = eType?.signature?.thermal ?? 3;
       const coverConceal = terrain?.concealment ?? 0;
 
       const inSpottedZone = (state.spottedTiles || []).some(
@@ -1379,6 +1394,7 @@ export function updateFog(state) {
 
       let closestObs = Infinity;
       let hasCloseRecon = false;
+      let spottedByThermal = false;
       for (const u of units) {
         if (u.embarkedInId !== null) continue;
         const d = manhattanDist(u.x, u.y, enemy.x, enemy.y);
@@ -1387,13 +1403,18 @@ export function updateFog(state) {
         if ((ut?.category === 'recon' || ut?.abilities?.includes('recon_drone')) && d <= (ut.vision || 4)) {
           hasCloseRecon = true;
         }
+        if (unitHasThermal(u) && d <= (ut?.vision || 4) + (isNight ? 2 : 0) && thermalSig >= (isNight ? 3 : 5)) {
+          spottedByThermal = true;
+        }
       }
 
+      const nightHideDist = isNight ? 1 : 2;
       if (
         !hasCloseRecon &&
-        coverConceal >= 2 &&
-        stealth >= 5 &&
-        closestObs > 2
+        !spottedByThermal &&
+        coverConceal >= (isNight ? 1 : 2) &&
+        stealth >= (isNight ? 4 : 5) &&
+        closestObs > nightHideDist
       ) {
         enemy.concealedFor[team] = true;
       } else {

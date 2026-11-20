@@ -8,20 +8,29 @@ import {
   FACTIONS,
   CHASSIS,
   WEATHER,
+  TIME_OF_DAY,
   TERRAIN,
   VETERAN_TRAITS,
+  COMMANDER_TRAITS,
+  COMMANDER_CALLSIGNS,
+  COMMANDER_RANKS,
+  ATTACHMENTS,
+  K9_CALLSIGNS,
   UNIT_LIST,
   AI_DIFFICULTIES,
-  getUnitType
+  getUnitType,
+  unitHasThermal
 } from './config.js';
 import {
   nextRand,
+  nextRandInt,
   isInBounds,
   getTile,
   getUnitById,
   getUnitAt,
   getAliveUnits,
-  addSummaryEvent
+  addSummaryEvent,
+  syncTimeOfDay
 } from './state.js';
 import { MapEngine, manhattanDist } from './map.js';
 
@@ -56,16 +65,183 @@ const TRAIT_PREFERENCES = Object.freeze({
   for: ['iron_commander']
 });
 
+export function getTeamCommander(state, team) {
+  if (!state) return null;
+  if (state.commanders && state.commanders[team]) {
+    return state.commanders[team];
+  }
+  if (team === 'player' && state.leader) return state.leader;
+  return null;
+}
+
+export function getCommanderTrait(state, team) {
+  const cmd = getTeamCommander(state, team);
+  return cmd?.traitId ? COMMANDER_TRAITS[cmd.traitId] || null : null;
+}
+
+function pickWeightedCommanderTrait(state, usedTraitIds, forceRare = false) {
+  const all = Object.values(COMMANDER_TRAITS).filter((tr) => !usedTraitIds.includes(tr.id));
+  if (!all.length) return Object.values(COMMANDER_TRAITS)[0];
+  if (forceRare) {
+    const rare = all.find((tr) => tr.rarity === 'rare');
+    if (rare) return rare;
+  }
+  const totalWeight = all.reduce((s, tr) => s + (tr.weight || 10), 0);
+  let r = nextRand(state) * totalWeight;
+  for (const tr of all) {
+    r -= tr.weight || 10;
+    if (r <= 0) return tr;
+  }
+  return all[all.length - 1];
+}
+
 /**
- * Instantiate a clean, JSON-serializable unit object from UNIT_TYPES + faction modifiers.
+ * Deterministically generate a pool of random commanders for pre-battle selection.
+ * @param {object} state
+ * @param {number} [count=3]
+ * @returns {Array<object>}
+ */
+export function generateCommanderPool(state, count = GAME_CONSTANTS.COMMANDER_POOL_SIZE || 3) {
+  const pool = [];
+  const usedTraits = [];
+  const usedCallsigns = [];
+  const rerolls = state.commanderRerolls || 0;
+
+  for (let i = 0; i < count; i++) {
+    // Guarantee rare Future General appears on 2nd reroll if not rolled naturally yet
+    const forceRare = i === 0 && rerolls > 0 && rerolls % 2 === 0;
+    const trait = pickWeightedCommanderTrait(state, usedTraits, forceRare);
+    usedTraits.push(trait.id);
+
+    const availableCalls = COMMANDER_CALLSIGNS.filter((k) => !usedCallsigns.includes(k));
+    const callPool = availableCalls.length ? availableCalls : COMMANDER_CALLSIGNS;
+    const callsignKey = callPool[Math.floor(nextRand(state) * callPool.length)];
+    usedCallsigns.push(callsignKey);
+
+    const rankKey = COMMANDER_RANKS[Math.floor(nextRand(state) * COMMANDER_RANKS.length)];
+    const seed = nextRandInt(state, 1000, 999999);
+
+    pool.push({
+      id: `cmd_${rerolls}_${i + 1}`,
+      callsignKey,
+      rankKey,
+      traitId: trait.id,
+      traitNameKey: trait.nameKey,
+      traitDescKey: trait.descKey,
+      rarity: trait.rarity,
+      seed
+    });
+  }
+
+  state.commanderPool = pool;
+  if (!state.commanders) state.commanders = { player: null, enemy: null };
+  if (!state.commanders.player && pool.length > 0) {
+    state.commanders.player = JSON.parse(JSON.stringify(pool[0]));
+    state.leader = state.commanders.player;
+  }
+  return pool;
+}
+
+/**
+ * Reroll (rotate) the pre-battle pool of 3 commanders deterministically.
+ * @param {object} state
+ * @returns {Array<object>}
+ */
+export function rerollCommanderPool(state) {
+  state.commanderRerolls = (state.commanderRerolls || 0) + 1;
+  const pool = generateCommanderPool(state, GAME_CONSTANTS.COMMANDER_POOL_SIZE || 3);
+  if (pool.length > 0) {
+    selectCommander(state, 'player', pool[0]);
+  }
+  return pool;
+}
+
+/**
+ * Assign a commander (by pool id or plain object) to a team.
+ * @param {object} state
+ * @param {'player'|'enemy'} team
+ * @param {string|object} commanderOrId
+ * @returns {object|null}
+ */
+export function selectCommander(state, team, commanderOrId) {
+  if (!state) return null;
+  if (!state.commanders) state.commanders = { player: null, enemy: null };
+
+  let picked = null;
+  if (typeof commanderOrId === 'string') {
+    picked = (state.commanderPool || []).find((c) => c.id === commanderOrId) || null;
+  } else if (commanderOrId && typeof commanderOrId === 'object' && commanderOrId.traitId) {
+    picked = commanderOrId;
+  }
+
+  const clone = picked ? JSON.parse(JSON.stringify(picked)) : null;
+  state.commanders[team] = clone;
+  if (team === 'player') {
+    state.leader = clone;
+  }
+  return clone;
+}
+
+export function canEquipAttachment(unit, attachmentId) {
+  if (!unit || !ATTACHMENTS[attachmentId]) return false;
+  const att = ATTACHMENTS[attachmentId];
+  const uType = getUnitType(unit.typeId);
+  if (!uType) return false;
+  if (uType.oneShot || uType.staticObj) return false;
+  if (!att.eligibleCategories.includes(uType.category)) return false;
+  const current = Array.isArray(unit.attachments) ? unit.attachments : [];
+  if (current.includes(attachmentId)) return false;
+  if (current.length >= (GAME_CONSTANTS.MAX_ATTACHMENTS_PER_UNIT || 2)) return false;
+  return true;
+}
+
+/**
+ * Attach tactical equipment or K9 dog to a unit deterministically.
+ * @param {object} state
+ * @param {object} unit
+ * @param {string} attachmentId
+ * @returns {{ ok: boolean, attachmentId: string|null, dogCallsignKey: string|null, isBonya: boolean }}
+ */
+export function equipAttachment(state, unit, attachmentId) {
+  if (!canEquipAttachment(unit, attachmentId)) {
+    return { ok: false, attachmentId: null, dogCallsignKey: null, isBonya: false };
+  }
+  if (!Array.isArray(unit.attachments)) unit.attachments = [];
+  unit.attachments.push(attachmentId);
+
+  const att = ATTACHMENTS[attachmentId];
+  let dogCallsignKey = unit.dogCallsignKey || null;
+  let isBonya = false;
+
+  if (att.grantsThermal) {
+    unit.hasThermal = true;
+  }
+
+  if (attachmentId === 'k9_dog') {
+    const roll = nextRand(state);
+    if (roll < (att.easterEggChance || 0.18)) {
+      dogCallsignKey = att.easterEggCallsignKey;
+      isBonya = true;
+    } else {
+      dogCallsignKey = K9_CALLSIGNS[Math.floor(nextRand(state) * K9_CALLSIGNS.length)];
+    }
+    unit.dogCallsignKey = dogCallsignKey;
+  }
+
+  return { ok: true, attachmentId, dogCallsignKey, isBonya };
+}
+
+/**
+ * Instantiate a clean, JSON-serializable unit object from UNIT_TYPES + faction & commander modifiers.
  * @param {object} state
  * @param {string} typeId
  * @param {'player'|'enemy'} team
  * @param {number} x
  * @param {number} y
+ * @param {object} [options]
  * @returns {object}
  */
-export function createUnit(state, typeId, team, x, y) {
+export function createUnit(state, typeId, team, x, y, options = {}) {
   const uType = getUnitType(typeId);
   if (!uType) {
     throw new Error(`Unknown unit type: ${typeId}`);
@@ -73,14 +249,32 @@ export function createUnit(state, typeId, team, x, y) {
 
   const faction = team === 'player' ? state.playerFaction : state.aiFaction;
   const mods = FACTIONS[faction]?.modifiers || {};
+  const cmdTrait = getCommanderTrait(state, team);
   const isArmored = uType.armor > 0 || uType.category === 'armor';
   const maxHp = isArmored
     ? Math.round(uType.hp * (mods.armorBonus || 1.0))
     : uType.hp;
 
+  let baseAp = uType.ap;
+  if (baseAp > 0 && cmdTrait) {
+    if (cmdTrait.infantryApBonus && uType.category === 'infantry') {
+      baseAp += cmdTrait.infantryApBonus;
+    }
+    if (cmdTrait.transportApBonus && (uType.id === 'supply_truck' || uType.id === 'apc')) {
+      baseAp += cmdTrait.transportApBonus;
+    }
+  }
+
+  let baseBattery = uType.battery;
+  if (baseBattery !== null && baseBattery !== undefined && !uType.oneShot && cmdTrait?.droneBatteryBonus) {
+    if (uType.category === 'drone' || uType.category === 'recon') {
+      baseBattery += cmdTrait.droneBatteryBonus;
+    }
+  }
+
   const uid = state.nextUnitId++;
 
-  return {
+  const unit = {
     uid,
     id: uid,
     typeId: uType.id,
@@ -91,15 +285,21 @@ export function createUnit(state, typeId, team, x, y) {
     alive: true,
     hp: maxHp,
     maxHp,
-    ap: uType.ap,
-    maxAp: uType.ap,
+    ap: baseAp,
+    maxAp: baseAp,
     ammo: uType.ammo,
     maxAmmo: uType.ammo,
-    battery: uType.battery,
-    maxBattery: uType.battery,
+    battery: baseBattery,
+    maxBattery: baseBattery,
     resupplyCharges: uType.resupplyCharges ?? null,
     maxResupplyCharges: uType.resupplyCharges ?? null,
+    hasThermal: Boolean(uType.hasThermal),
     status: 'combat_ready',
+    hasWounded: false,
+    woundedTimer: 0,
+    woundedEvacuatedCount: 0,
+    attachments: [],
+    dogCallsignKey: null,
     inSupply: true,
     xp: 0,
     veteranRank: 0,
@@ -113,6 +313,14 @@ export function createUnit(state, typeId, team, x, y) {
     cargoIds: [],
     embarkedInId: null
   };
+
+  if (Array.isArray(options.attachments)) {
+    for (const attId of options.attachments) {
+      equipAttachment(state, unit, attId);
+    }
+  }
+
+  return unit;
 }
 
 function normalizeSelectionList(selection) {
@@ -380,11 +588,15 @@ export function detectNearbyMines(state, team) {
     if (u.embarkedInId !== null) continue;
     const uType = getUnitType(u.typeId);
     const isSapper = u.typeId === 'eng' || uType?.abilities?.includes('clear_mine');
-    if (!isSapper) continue;
+    const hasK9 = Array.isArray(u.attachments) && u.attachments.includes('k9_dog');
+    if (!isSapper && !hasK9) continue;
 
-    const radius = u.traits?.includes('sapper_expert')
-      ? VETERAN_TRAITS.sapper_expert.mineDetectRadius || 2
-      : 1;
+    let radius = isSapper
+      ? (u.traits?.includes('sapper_expert') ? (VETERAN_TRAITS.sapper_expert.mineDetectRadius || 2) : 1)
+      : (ATTACHMENTS.k9_dog?.mineDetectRadius || 1);
+    if (isSapper && hasK9) {
+      radius = Math.max(radius, 2);
+    }
 
     for (let dy = -radius; dy <= radius; dy++) {
       for (let dx = -radius; dx <= radius; dx++) {
@@ -404,18 +616,199 @@ export function detectNearbyMines(state, team) {
 }
 
 /**
+ * Evacuate wounded personnel ("300-e") from an infantry unit, restoring partial HP and preserving veteran status.
+ * @param {object} state
+ * @param {object} unit
+ * @param {string} [source='medevac']
+ * @returns {{ ok: boolean, healed: number }}
+ */
+export function evacuateWounded(state, unit, source = 'medevac') {
+  if (!state || !unit || !unit.alive || !unit.hasWounded) {
+    return { ok: false, healed: 0 };
+  }
+  const uType = getUnitType(unit.typeId);
+  const heal = Math.max(10, Math.round(unit.maxHp * (GAME_CONSTANTS.WOUNDED_EVAC_HEAL_RATIO || 0.35)));
+  unit.hasWounded = false;
+  unit.woundedTimer = 0;
+  unit.woundedEvacuatedCount = (unit.woundedEvacuatedCount || 0) + 1;
+  unit.hp = Math.min(unit.maxHp, unit.hp + heal);
+  if (unit.status === 'concussed') {
+    unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+    delete unit._recoverTurn;
+  }
+  if (state.stats) {
+    state.stats.woundedEvacuated = (state.stats.woundedEvacuated || 0) + 1;
+  }
+  awardXp(state, unit, 15, false);
+  addSummaryEvent(
+    state,
+    'summary.wounded_evacuated',
+    { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, source },
+    unit.team
+  );
+  return { ok: true, healed: heal };
+}
+
+/**
+ * Automatically evacuate a wounded unit if adjacent to friendly supply_truck, APC, helicopter, or rear supply hub.
+ * @param {object} state
+ * @param {object} unit
+ * @returns {{ ok: boolean, healed: number }}
+ */
+export function tryAutoEvacuateWounded(state, unit) {
+  if (!state || !unit || !unit.alive || !unit.hasWounded) {
+    return { ok: false, healed: 0 };
+  }
+  if (unit.embarkedInId !== null) {
+    return evacuateWounded(state, unit, 'carrier');
+  }
+
+  const nearHub = (state.supplyNodes || []).some(
+    (n) => n.team === unit.team && n.active !== false && manhattanDist(unit.x, unit.y, n.x, n.y) <= 2
+  );
+  if (nearHub) {
+    return evacuateWounded(state, unit, 'hub');
+  }
+
+  const allies = getAliveUnits(state, unit.team);
+  const evacAlly = allies.find(
+    (a) =>
+      a.uid !== unit.uid &&
+      a.embarkedInId === null &&
+      (a.typeId === 'supply_truck' || a.typeId === 'apc' || a.typeId === 'hel') &&
+      manhattanDist(unit.x, unit.y, a.x, a.y) <= 1
+  );
+  if (evacAlly) {
+    return evacuateWounded(state, unit, evacAlly.typeId);
+  }
+
+  return { ok: false, healed: 0 };
+}
+
+function checkAdjacentEvacuationsForCarrier(state, carrier) {
+  if (!carrier?.alive || carrier.embarkedInId !== null) return;
+  if (carrier.typeId !== 'supply_truck' && carrier.typeId !== 'apc' && carrier.typeId !== 'hel') return;
+  const allies = getAliveUnits(state, carrier.team);
+  for (const ally of allies) {
+    if (
+      ally.uid !== carrier.uid &&
+      ally.hasWounded &&
+      ally.embarkedInId === null &&
+      manhattanDist(carrier.x, carrier.y, ally.x, ally.y) <= 1
+    ) {
+      evacuateWounded(state, ally, carrier.typeId);
+    }
+  }
+}
+
+function applyCommanderHqPerks(state, team) {
+  const trait = getCommanderTrait(state, team);
+  if (!trait) return;
+  const hqKey = team === 'enemy' ? (state.hqSupport?.enemy ? 'enemy' : 'ai') : team;
+  const teamHq = state.hqSupport?.[hqKey];
+  if (!teamHq) return;
+
+  if (trait.hqSatelliteBonus && teamHq.hq_satellite) {
+    teamHq.hq_satellite.charges += trait.hqSatelliteBonus;
+  }
+  if (trait.hqArtyCooldownDelta && teamHq.hq_artillery) {
+    teamHq.hq_artillery.maxCooldown = Math.max(1, (teamHq.hq_artillery.maxCooldown || 3) + trait.hqArtyCooldownDelta);
+  }
+}
+
+function applyLoadoutAttachments(state, team, loadoutMap = null) {
+  const units = getAliveUnits(state, team);
+  const map = loadoutMap && typeof loadoutMap === 'object' ? loadoutMap : {};
+  let anyApplied = false;
+
+  // Map format: { k9_dog: count, thermal_optics: count, trench_ew: count } OR { unitTypeId: [attId, ...] }
+  for (const [key, val] of Object.entries(map)) {
+    if (ATTACHMENTS[key] && typeof val === 'number' && val > 0) {
+      let left = Math.floor(val);
+      const sorted = [...units].sort((a, b) => {
+        // Prefer sappers/infantry for K9, frontline units for thermal/EW
+        const score = (u) => {
+          if (key === 'k9_dog') return u.typeId === 'eng' ? 3 : u.typeId === 'inf' ? 2 : u.typeId === 'ass' ? 1 : 0;
+          if (key === 'thermal_optics') return u.typeId === 'atg' ? 3 : u.typeId === 'inf' ? 2 : u.typeId === 'fpv' ? 2 : 1;
+          return u.typeId === 'tnk' ? 3 : u.typeId === 'apc' ? 2 : u.typeId === 'inf' ? 2 : 1;
+        };
+        return score(b) - score(a);
+      });
+      for (const u of sorted) {
+        if (left <= 0) break;
+        if (equipAttachment(state, u, key).ok) {
+          left--;
+          anyApplied = true;
+        }
+      }
+    } else if (Array.isArray(val)) {
+      const matching = units.filter((u) => u.typeId === key);
+      for (const attId of val) {
+        const target = matching.find((u) => canEquipAttachment(u, attId));
+        if (target && equipAttachment(state, target, attId).ok) {
+          anyApplied = true;
+        }
+      }
+    }
+  }
+
+  // Thematic default: if no custom loadout attachments specified for team, grant 1 K9 dog to lead sapper/infantry
+  if (!anyApplied && Object.keys(map).length === 0) {
+    const k9Host =
+      units.find((u) => u.typeId === 'eng' && canEquipAttachment(u, 'k9_dog')) ||
+      units.find((u) => u.typeId === 'inf' && canEquipAttachment(u, 'k9_dog')) ||
+      units.find((u) => canEquipAttachment(u, 'k9_dog'));
+    if (k9Host) {
+      equipAttachment(state, k9Host, 'k9_dog');
+    }
+  }
+}
+
+/**
  * Spawn scenario or custom player & AI forces onto state.grid, then initialize
- * supply lines, SIGINT/RER bearings, mine detection, and fog of war.
+ * commanders, attachments, supply lines, SIGINT/RER bearings, mine detection, and fog of war.
  * @param {object} state
  * @param {any} [playerSelection=null]
+ * @param {object|null} [loadoutOptions=null]
  * @returns {object}
  */
-export function spawnScenarioForces(state, playerSelection = null) {
+export function spawnScenarioForces(state, playerSelection = null, loadoutOptions = null) {
   state.units = [];
   state.nextUnitId = 1;
   state.ewZones = [];
   state.rerBearings = [];
   state.spottedTiles = [];
+
+  if (!state.commanders) state.commanders = { player: null, enemy: null };
+  if (loadoutOptions?.commander) {
+    selectCommander(state, 'player', loadoutOptions.commander);
+  } else if (!state.commanders.player) {
+    if (!state.commanderPool || state.commanderPool.length === 0) {
+      generateCommanderPool(state);
+    } else {
+      selectCommander(state, 'player', state.commanderPool[0]);
+    }
+  }
+  if (loadoutOptions?.enemyCommander) {
+    selectCommander(state, 'enemy', loadoutOptions.enemyCommander);
+  } else if (!state.commanders.enemy) {
+    const enemyTrait = pickWeightedCommanderTrait(state, [], false);
+    const callsignKey = COMMANDER_CALLSIGNS[Math.floor(nextRand(state) * COMMANDER_CALLSIGNS.length)];
+    const rankKey = COMMANDER_RANKS[Math.floor(nextRand(state) * COMMANDER_RANKS.length)];
+    selectCommander(state, 'enemy', {
+      id: 'cmd_enemy_1',
+      callsignKey,
+      rankKey,
+      traitId: enemyTrait.id,
+      traitNameKey: enemyTrait.nameKey,
+      traitDescKey: enemyTrait.descKey,
+      rarity: enemyTrait.rarity,
+      seed: nextRandInt(state, 1000, 999999)
+    });
+  }
+
+  applyCommanderHqPerks(state, 'player');
+  applyCommanderHqPerks(state, 'enemy');
 
   const scenario = state.scenario;
   let playerList = normalizeSelectionList(playerSelection);
@@ -466,6 +859,10 @@ export function spawnScenarioForces(state, playerSelection = null) {
       }
     }
   }
+
+  const playerAtts = loadoutOptions?.attachments || state.loadoutAttachments || {};
+  applyLoadoutAttachments(state, 'player', playerAtts);
+  applyLoadoutAttachments(state, 'enemy', loadoutOptions?.enemyAttachments || {});
 
   detectNearbyMines(state, 'player');
   detectNearbyMines(state, 'enemy');
@@ -649,6 +1046,14 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
   }
 
+  let evacuated = false;
+  if (unit.alive && !killed) {
+    if (unit.hasWounded) {
+      evacuated = tryAutoEvacuateWounded(state, unit).ok;
+    }
+    checkAdjacentEvacuationsForCarrier(state, unit);
+  }
+
   detectNearbyMines(state, unit.team);
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
@@ -662,7 +1067,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     bogged,
     mineTriggered,
     mineDamage,
-    killed
+    killed,
+    evacuated
   };
 }
 
@@ -801,6 +1207,10 @@ export function embarkUnit(state, passenger, carrier) {
   passenger.y = -1;
   carrier.cargoIds.push(passenger.uid);
 
+  if (passenger.hasWounded) {
+    evacuateWounded(state, passenger, carrier.typeId);
+  }
+
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
@@ -922,6 +1332,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   let ammoRestored = 0;
   let batteryRestored = 0;
   let unbogged = false;
+  let woundedEvacuated = false;
 
   if (targetUnit.maxAmmo !== null && targetUnit.ammo < targetUnit.maxAmmo) {
     ammoRestored = targetUnit.maxAmmo - targetUnit.ammo;
@@ -940,8 +1351,11 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     targetUnit.inSupply = true;
     targetUnit.status = 'combat_ready';
   }
+  if (targetUnit.hasWounded) {
+    woundedEvacuated = evacuateWounded(state, targetUnit, 'supply_truck').ok;
+  }
 
-  if (ammoRestored === 0 && batteryRestored === 0 && !unbogged) {
+  if (ammoRestored === 0 && batteryRestored === 0 && !unbogged && !woundedEvacuated) {
     return fail('hud.supply_ok');
   }
 
@@ -957,7 +1371,8 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     reasonKey: null,
     ammoRestored,
     batteryRestored,
-    unbogged
+    unbogged,
+    woundedEvacuated
   };
 }
 
@@ -974,7 +1389,13 @@ export function awardXp(state, unit, xpAmount, isKill = false) {
     return { promoted: false, newRank: 0, newTrait: null, xp: 0 };
   }
 
-  unit.xp = (unit.xp || 0) + Math.max(0, Math.round(xpAmount));
+  const cmdTrait = getCommanderTrait(state, unit.team);
+  let mult = cmdTrait?.xpMult || 1.0;
+  if (unit.dogCallsignKey === ATTACHMENTS.k9_dog?.easterEggCallsignKey) {
+    mult *= ATTACHMENTS.k9_dog?.bonyaXpBonus || 1.1;
+  }
+
+  unit.xp = (unit.xp || 0) + Math.max(0, Math.round(xpAmount * mult));
   if (isKill) {
     unit.kills = (unit.kills || 0) + 1;
   }
@@ -1059,11 +1480,13 @@ export function updateRerBearings(state) {
     );
     if (observers.length === 0) continue;
 
+    const cmdTrait = getCommanderTrait(state, team);
+    const cmdRerBonus = cmdTrait?.rerRadiusBonus || 0;
     const enemies = getAliveUnits(state, enemyTeam);
     for (const obs of observers) {
       const obsType = getUnitType(obs.typeId);
       const factionReachBonus = obs.faction === 'blue' ? 1 : 0;
-      const rerRadius = (obsType?.rerRadius || 9) + factionReachBonus;
+      const rerRadius = (obsType?.rerRadius || 9) + factionReachBonus + cmdRerBonus;
 
       for (const enemy of enemies) {
         if (enemy.embarkedInId !== null) continue;
@@ -1109,6 +1532,11 @@ export function updateRerBearings(state) {
  */
 export function startTeamTurn(state, team) {
   const weather = WEATHER[state.weather] || WEATHER.clear;
+  const timeSync = syncTimeOfDay(state);
+  if (timeSync.changed && team === 'player') {
+    const timeDef = TIME_OF_DAY[timeSync.next] || TIME_OF_DAY.day;
+    addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');
+  }
 
   // Decrement HQ support cooldowns for this team
   const hqKey = team === 'enemy' ? (state.hqSupport?.enemy ? 'enemy' : 'ai') : team;
@@ -1142,8 +1570,40 @@ export function startTeamTurn(state, team) {
   for (const unit of teamUnits) {
     const uType = getUnitType(unit.typeId);
 
-    // Process temporary suppressed / immobilized lifecycle
-    if (unit.status === 'suppressed' || unit.status === 'immobilized') {
+    // Golden Hour ("300-e") evacuation check & timer countdown
+    if (unit.hasWounded) {
+      const evacRes = tryAutoEvacuateWounded(state, unit);
+      if (!evacRes.ok) {
+        unit.woundedTimer = Math.max(0, (unit.woundedTimer ?? GAME_CONSTANTS.WOUNDED_EVAC_TURNS) - 1);
+        if (unit.woundedTimer <= 0) {
+          const bleed = Math.max(10, Math.round(unit.maxHp * (GAME_CONSTANTS.WOUNDED_BLEED_RATIO || 0.35)));
+          unit.hp = Math.max(0, unit.hp - bleed);
+          unit.hasWounded = false;
+          unit.woundedTimer = 0;
+          if (state.stats) {
+            state.stats.woundedLost = (state.stats.woundedLost || 0) + 1;
+          }
+          addSummaryEvent(
+            state,
+            'summary.wounded_lost',
+            { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId },
+            unit.team
+          );
+          if (unit.hp <= 0) {
+            unit.alive = false;
+            handleCarrierDestroyedCargo(state, unit);
+            continue;
+          } else {
+            unit.veteranRank = Math.max(0, (unit.veteranRank || 0) - 1);
+            unit.status = 'suppressed';
+            unit._recoverTurn = state.turn + 1;
+          }
+        }
+      }
+    }
+
+    // Process temporary suppressed / concussed / immobilized lifecycle
+    if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
       if (unit._recoverTurn && state.turn >= unit._recoverTurn) {
         unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
         delete unit._recoverTurn;
@@ -1159,6 +1619,14 @@ export function startTeamTurn(state, team) {
         unit.maxAp > 0 ? 1 : 0,
         nextAp - GAME_CONSTANTS.SUPPRESSED_AP_PENALTY
       );
+    } else if (unit.status === 'concussed') {
+      nextAp = Math.max(
+        unit.maxAp > 0 ? 1 : 0,
+        nextAp - GAME_CONSTANTS.CONCUSSED_AP_PENALTY
+      );
+    }
+    if (unit.hasWounded && unit.maxAp > 0) {
+      nextAp = Math.max(1, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
     }
     if (!unit.inSupply && unit.maxAp > 0) {
       nextAp = Math.max(1, nextAp - GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY);
@@ -1388,5 +1856,15 @@ export const UnitManager = Object.freeze({
   updateRerBearings,
   startTeamTurn,
   executeEngineerAction,
-  detectNearbyMines
+  detectNearbyMines,
+  generateCommanderPool,
+  rerollCommanderPool,
+  selectCommander,
+  getTeamCommander,
+  getCommanderTrait,
+  canEquipAttachment,
+  equipAttachment,
+  evacuateWounded,
+  tryAutoEvacuateWounded,
+  unitHasThermal
 });

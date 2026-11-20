@@ -44,8 +44,91 @@ export const GAME_CONSTANTS = Object.freeze({
   // Progression
   VETERAN_XP_THRESHOLDS: [40, 100, 180],
   KILL_XP_REWARD: 35,
-  MAX_TRAITS_PER_UNIT: 2
+  MAX_TRAITS_PER_UNIT: 2,
+
+  // Day/Night Cycle
+  TIME_OF_DAY_TURNS: 4,
+
+  // Wounded ("300-e" / Golden Hour) & Concussion
+  WOUNDED_EVAC_TURNS: 4,
+  WOUNDED_AP_PENALTY: 1,
+  WOUNDED_HP_THRESHOLD: 0.65,
+  WOUNDED_BLEED_RATIO: 0.35,
+  WOUNDED_EVAC_HEAL_RATIO: 0.35,
+  CONCUSSED_AP_PENALTY: 1,
+  CONCUSSED_DAMAGE_MULT: 0.7,
+
+  // Attachments & Commanders
+  MAX_ATTACHMENTS_PER_UNIT: 2,
+  COMMANDER_POOL_SIZE: 3
 });
+
+export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
+
+export const TIME_OF_DAY = Object.freeze({
+  day: Object.freeze({
+    id: 'day',
+    code: 'DAY',
+    nameKey: 'time.day.name',
+    descKey: 'time.day.desc',
+    visionMult: 1.0,
+    opticRangeDelta: 0,
+    thermalVisionBonus: 0,
+    thermalDamageMult: 1.0,
+    daylightNightDamageMult: 1.0,
+    nightBomberDamageMult: 1.0,
+    nightBomberRangeBonus: 0,
+    ambientTint: 'rgba(0,0,0,0)'
+  }),
+  dusk: Object.freeze({
+    id: 'dusk',
+    code: 'DSK',
+    nameKey: 'time.dusk.name',
+    descKey: 'time.dusk.desc',
+    visionMult: 0.85,
+    opticRangeDelta: 0,
+    thermalVisionBonus: 1,
+    thermalDamageMult: 1.05,
+    daylightNightDamageMult: 0.95,
+    nightBomberDamageMult: 1.1,
+    nightBomberRangeBonus: 0,
+    ambientTint: 'rgba(180,95,45,0.14)'
+  }),
+  night: Object.freeze({
+    id: 'night',
+    code: 'NGT',
+    nameKey: 'time.night.name',
+    descKey: 'time.night.desc',
+    visionMult: 0.55,
+    opticRangeDelta: -1,
+    thermalVisionBonus: 2,
+    thermalDamageMult: 1.12,
+    daylightNightDamageMult: 0.88,
+    nightBomberDamageMult: 1.25,
+    nightBomberRangeBonus: 1,
+    ambientTint: 'rgba(8,16,32,0.38)'
+  }),
+  dawn: Object.freeze({
+    id: 'dawn',
+    code: 'DWN',
+    nameKey: 'time.dawn.name',
+    descKey: 'time.dawn.desc',
+    visionMult: 0.85,
+    opticRangeDelta: 0,
+    thermalVisionBonus: 1,
+    thermalDamageMult: 1.05,
+    daylightNightDamageMult: 0.96,
+    nightBomberDamageMult: 1.05,
+    nightBomberRangeBonus: 0,
+    ambientTint: 'rgba(95,120,165,0.12)'
+  })
+});
+
+export function getTimeOfDayForTurn(turn) {
+  const safeTurn = Math.max(1, Number.isFinite(turn) ? Math.floor(turn) : 1);
+  const idx = Math.floor((safeTurn - 1) / GAME_CONSTANTS.TIME_OF_DAY_TURNS) % TIME_OF_DAY_ORDER.length;
+  return TIME_OF_DAY_ORDER[idx];
+}
 
 export const AI_DIFFICULTIES = Object.freeze({
   easy: Object.freeze({
@@ -639,6 +722,12 @@ export const UNIT_STATUSES = Object.freeze({
     descKey: 'status.suppressed.desc',
     color: '#ff9800'
   }),
+  concussed: Object.freeze({
+    id: 'concussed',
+    nameKey: 'status.concussed.name',
+    descKey: 'status.concussed.desc',
+    color: '#fbbf24'
+  }),
   immobilized: Object.freeze({
     id: 'immobilized',
     nameKey: 'status.immobilized.name',
@@ -885,6 +974,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'recon',
     spriteType: 'rec',
     armor: 0,
+    hasThermal: true,
     abilities: ['recon_drone', 'spotter'],
     counters: Object.freeze({ strongAgainst: ['for', 'atg', 'supply_truck'], weakAgainst: ['ew', 'rer_station', 'tec'] }),
     nameKey: 'unit.rec.name',
@@ -910,7 +1000,9 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'top_attack',
     spriteType: 'bmb',
     armor: 0,
-    abilities: ['drone', 'ignore_cover'],
+    hasThermal: true,
+    isNightBomber: true,
+    abilities: ['drone', 'ignore_cover', 'night_bomber'],
     counters: Object.freeze({ strongAgainst: ['inf', 'ass', 'atg', 'for'], weakAgainst: ['ew', 'rer_station'] }),
     nameKey: 'unit.bmb.name',
     descKey: 'unit.bmb.desc'
@@ -1039,6 +1131,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'kinetic',
     spriteType: 'apc',
     armor: 1,
+    hasThermal: true,
     abilities: ['armored', 'suppressing_fire'],
     counters: Object.freeze({ strongAgainst: ['inf', 'ass', 'tec', 'par'], weakAgainst: ['atg', 'fpv', 'fpv_fiber', 'eng'] }),
     nameKey: 'unit.apc.name',
@@ -1089,6 +1182,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'kinetic',
     spriteType: 'tnk',
     armor: 2,
+    hasThermal: true,
     abilities: ['armored', 'destroy_cover'],
     counters: Object.freeze({ strongAgainst: ['apc', 'for', 'inf', 'ass', 'tec'], weakAgainst: ['fpv', 'fpv_fiber', 'atg', 'eng', 'usv'] }),
     nameKey: 'unit.tnk.name',
@@ -1167,6 +1261,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'recon',
     spriteType: 'sat',
     armor: 0,
+    hasThermal: true,
     oneShot: true,
     abilities: ['global_recon', 'one_shot', 'ew_immune'],
     counters: Object.freeze({ strongAgainst: ['ew', 'mor', 'mrl', 'tnk'], weakAgainst: ['rer_station'] }),
@@ -1244,6 +1339,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'kinetic',
     spriteType: 'hel',
     armor: 1,
+    hasThermal: true,
     abilities: ['flying', 'anti_armor', 'fast_flank'],
     counters: Object.freeze({ strongAgainst: ['tnk', 'apc', 'supply_truck', 'usv'], weakAgainst: ['ew', 'tec', 'atg'] }),
     nameKey: 'unit.hel.name',
@@ -1320,6 +1416,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'top_attack',
     spriteType: 'aid',
     armor: 0,
+    hasThermal: true,
     abilities: ['drone', 'anti_armor', 'adv_ew_only'],
     counters: Object.freeze({ strongAgainst: ['ew', 'tnk', 'apc', 'mrl'], weakAgainst: ['inf', 'tec'] }),
     nameKey: 'unit.aid.name',
@@ -1684,4 +1781,138 @@ export const SCENARIO_MAP = Object.freeze(
 
 export function getScenarioById(id) {
   return SCENARIO_MAP[id] || null;
+}
+
+export const COMMANDER_TRAITS = Object.freeze({
+  future_general: Object.freeze({
+    id: 'future_general',
+    nameKey: 'commander.trait.future_general.name',
+    descKey: 'commander.trait.future_general.desc',
+    rarity: 'rare',
+    weight: 14,
+    xpMult: 2.0,
+    hqSatelliteBonus: 1
+  }),
+  uav_ace: Object.freeze({
+    id: 'uav_ace',
+    nameKey: 'commander.trait.uav_ace.name',
+    descKey: 'commander.trait.uav_ace.desc',
+    rarity: 'uncommon',
+    weight: 22,
+    droneRangeBonus: 1,
+    droneDamageMult: 1.15,
+    droneBatteryBonus: 1
+  }),
+  artillery_master: Object.freeze({
+    id: 'artillery_master',
+    nameKey: 'commander.trait.artillery_master.name',
+    descKey: 'commander.trait.artillery_master.desc',
+    rarity: 'uncommon',
+    weight: 22,
+    artilleryDamageMult: 1.18,
+    artilleryRangeBonus: 1,
+    hqArtyCooldownDelta: -1
+  }),
+  stormtrooper: Object.freeze({
+    id: 'stormtrooper',
+    nameKey: 'commander.trait.stormtrooper.name',
+    descKey: 'commander.trait.stormtrooper.desc',
+    rarity: 'common',
+    weight: 26,
+    infantryApBonus: 1,
+    closeDamageMult: 1.15,
+    suppressResist: 0.25
+  }),
+  ew_specialist: Object.freeze({
+    id: 'ew_specialist',
+    nameKey: 'commander.trait.ew_specialist.name',
+    descKey: 'commander.trait.ew_specialist.desc',
+    rarity: 'uncommon',
+    weight: 20,
+    ewRadiusBonus: 1,
+    rerRadiusBonus: 1
+  }),
+  logistics_chief: Object.freeze({
+    id: 'logistics_chief',
+    nameKey: 'commander.trait.logistics_chief.name',
+    descKey: 'commander.trait.logistics_chief.desc',
+    rarity: 'common',
+    weight: 24,
+    supplyRangeBonus: 2,
+    transportApBonus: 1,
+    woundedTimerBonus: 1
+  })
+});
+
+export const COMMANDER_CALLSIGNS = Object.freeze([
+  'commander.callsign.sokil',
+  'commander.callsign.buran',
+  'commander.callsign.korsar',
+  'commander.callsign.skif',
+  'commander.callsign.granit',
+  'commander.callsign.volk',
+  'commander.callsign.yastreb',
+  'commander.callsign.sever',
+  'commander.callsign.vektor',
+  'commander.callsign.kobra',
+  'commander.callsign.altair',
+  'commander.callsign.grom'
+]);
+
+export const COMMANDER_RANKS = Object.freeze([
+  'commander.rank.captain',
+  'commander.rank.major',
+  'commander.rank.lt_col'
+]);
+
+export const ATTACHMENTS = Object.freeze({
+  k9_dog: Object.freeze({
+    id: 'k9_dog',
+    tag: 'K9',
+    cost: 1,
+    nameKey: 'attachment.k9_dog.name',
+    descKey: 'attachment.k9_dog.desc',
+    eligibleCategories: Object.freeze(['infantry']),
+    mineDetectRadius: 1,
+    droneDamageMult: 0.72,
+    suppressResist: 0.45,
+    woundedChanceMult: 0.65,
+    easterEggChance: 0.18,
+    easterEggCallsignKey: 'attachment.k9_dog.callsign_bonya',
+    bonyaXpBonus: 1.1
+  }),
+  thermal_optics: Object.freeze({
+    id: 'thermal_optics',
+    tag: 'FLIR',
+    cost: 1,
+    nameKey: 'attachment.thermal_optics.name',
+    descKey: 'attachment.thermal_optics.desc',
+    eligibleCategories: Object.freeze(['infantry', 'drone', 'recon', 'armor']),
+    grantsThermal: true
+  }),
+  trench_ew: Object.freeze({
+    id: 'trench_ew',
+    tag: 'REW',
+    cost: 2,
+    nameKey: 'attachment.trench_ew.name',
+    descKey: 'attachment.trench_ew.desc',
+    eligibleCategories: Object.freeze(['infantry', 'armor', 'artillery', 'support']),
+    jamRadius: 1,
+    jamChance: 0.55
+  })
+});
+
+export const K9_CALLSIGNS = Object.freeze([
+  'attachment.k9_dog.callsign_patron',
+  'attachment.k9_dog.callsign_rex',
+  'attachment.k9_dog.callsign_balkan',
+  'attachment.k9_dog.callsign_dik'
+]);
+
+export function unitHasThermal(unit) {
+  if (!unit) return false;
+  if (unit.hasThermal) return true;
+  if (Array.isArray(unit.attachments) && unit.attachments.includes('thermal_optics')) return true;
+  const uType = getUnitType(unit.typeId || unit.id);
+  return Boolean(uType?.hasThermal);
 }
