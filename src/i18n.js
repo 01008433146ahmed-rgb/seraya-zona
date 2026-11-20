@@ -43,11 +43,11 @@ export const I18N = {
     'faction.blue.name': 'Синие (Сетецентрическая оборона)',
     'faction.blue.short': 'СИНИЕ',
     'faction.blue.desc': 'Мобильная маневренная оборона, западное высокоточное оружие, развитая сеть БПЛА и ПТРК.',
-    'faction.blue.doctrine': 'Бонусы: +1 обзор, +12% точность ВТО, удлинённое плечо снабжения, контрбатарейная засечка.',
+    'faction.blue.doctrine': 'Бонусы: +1 обзор, +6% точность ВТО, удлинённое плечо снабжения, контрбатарейная засечка.',
     'faction.red.name': 'Красные (Бронетанковый натиск)',
     'faction.red.desc': 'Массированные механизированные колонны, насыщение артиллерией и РСЗО, плотные купола РЭБ.',
     'faction.red.short': 'КРАСНЫЕ',
-    'faction.red.doctrine': 'Бонусы: +12% живучесть брони, +15% урон артиллерии/РСЗО, +1 радиус купола РЭБ.',
+    'faction.red.doctrine': 'Бонусы: +16% живучесть брони, +16% урон артиллерии/РСЗО, +1 радиус купола РЭБ.',
 
     // ── Chassis ──
     'chassis.foot.name': 'Пехота / Расчёт',
@@ -569,11 +569,11 @@ export const I18N = {
     'faction.blue.name': 'Blue Force (Network-Centric Defense)',
     'faction.blue.short': 'BLUE',
     'faction.blue.desc': 'Mobile ambush defense, Western precision fires, agile ATGM and drone teams.',
-    'faction.blue.doctrine': 'Modifiers: +1 vision, +12% precision strike dmg, extended supply reach, counter-battery edge.',
+    'faction.blue.doctrine': 'Modifiers: +1 vision, +6% precision strike dmg, extended supply reach, counter-battery edge.',
     'faction.red.name': 'Red Force (Armored Mechanized Spearhead)',
     'faction.red.short': 'RED',
     'faction.red.desc': 'Heavy armored columns, massed artillery/MLRS saturation, and dense EW bubbles.',
-    'faction.red.doctrine': 'Modifiers: +12% armor survivability, +15% artillery/MLRS dmg, +1 EW jam radius.',
+    'faction.red.doctrine': 'Modifiers: +16% armor survivability, +16% artillery/MLRS dmg, +1 EW jam radius.',
 
     // ── Chassis ──
     'chassis.foot.name': 'Infantry / Dismounted',

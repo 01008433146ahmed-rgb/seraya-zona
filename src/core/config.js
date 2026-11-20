@@ -213,12 +213,12 @@ export const FACTIONS = Object.freeze({
     accentColor: '#60a5fa',
     modifiers: Object.freeze({
       visionBonus: 1,
-      precisionBonus: 1.12,
+      precisionBonus: 1.06,
       supplyRange: 8,
       armorBonus: 1.0,
       artilleryBonus: 1.0,
       ewRadiusBonus: 0,
-      counterBatteryBonus: 1.15
+      counterBatteryBonus: 1.1
     })
   }),
   red: Object.freeze({
@@ -232,9 +232,9 @@ export const FACTIONS = Object.freeze({
     modifiers: Object.freeze({
       visionBonus: 0,
       precisionBonus: 1.0,
-      supplyRange: 6,
-      armorBonus: 1.12,
-      artilleryBonus: 1.15,
+      supplyRange: 7,
+      armorBonus: 1.16,
+      artilleryBonus: 1.16,
       ewRadiusBonus: 1,
       counterBatteryBonus: 1.0
     })
@@ -368,9 +368,9 @@ export const WARHEADS = Object.freeze({
     id: 'top_attack',
     nameKey: 'warhead.top_attack.name',
     descKey: 'warhead.top_attack.desc',
-    armorMult: 2.2,
+    armorMult: 1.75,
     infantryMult: 0.85,
-    coverBypassRatio: 0.5,
+    coverBypassRatio: 0.45,
     destroysCover: false,
     suppressChance: 0.3,
     animType: 'drone'
@@ -907,18 +907,18 @@ export const UNIT_TYPES = Object.freeze({
     id: 'fpv',
     faction: 'both',
     category: 'drone',
-    cost: 2,
+    cost: 3,
     hp: 30,
     ap: 4,
     range: 6,
     minRange: 1,
-    damage: 80,
+    damage: 64,
     aoe: 0,
     vision: 4,
     chassis: 'foot',
     controlLink: 'radio',
     signature: Object.freeze({ thermal: 2, radioEmit: 8, stealth: 5 }),
-    ammo: 4,
+    ammo: 3,
     battery: 4,
     warhead: 'top_attack',
     spriteType: 'fpv',
@@ -937,7 +937,7 @@ export const UNIT_TYPES = Object.freeze({
     ap: 4,
     range: 4,
     minRange: 1,
-    damage: 85,
+    damage: 72,
     aoe: 0,
     vision: 3,
     chassis: 'foot',
@@ -989,7 +989,7 @@ export const UNIT_TYPES = Object.freeze({
     ap: 4,
     range: 5,
     minRange: 1,
-    damage: 48,
+    damage: 54,
     aoe: 0,
     vision: 4,
     chassis: 'foot',
@@ -1116,11 +1116,11 @@ export const UNIT_TYPES = Object.freeze({
     faction: 'both',
     category: 'armor',
     cost: 5,
-    hp: 150,
+    hp: 155,
     ap: 5,
     range: 4,
     minRange: 1,
-    damage: 32,
+    damage: 38,
     aoe: 0,
     vision: 4,
     chassis: 'wheeled',
@@ -1167,11 +1167,11 @@ export const UNIT_TYPES = Object.freeze({
     faction: 'both',
     category: 'armor',
     cost: 8,
-    hp: 250,
+    hp: 265,
     ap: 5,
     range: 5,
     minRange: 1,
-    damage: 65,
+    damage: 74,
     aoe: 0,
     vision: 4,
     chassis: 'tracked',
@@ -1536,6 +1536,8 @@ export const SCENARIOS = Object.freeze([
         { id: 'apc', n: 2 },
         { id: 'ew', n: 1 },
         { id: 'inf', n: 2 },
+        { id: 'mor', n: 1 },
+        { id: 'fpv', n: 1 },
         { id: 'supply_truck', n: 1 },
         { id: 'tec', n: 1 }
       ])
@@ -1580,6 +1582,7 @@ export const SCENARIOS = Object.freeze([
         { id: 'apc', n: 1 },
         { id: 'mor', n: 1 },
         { id: 'ew', n: 1 },
+        { id: 'fpv_fiber', n: 1 },
         { id: 'mrl', n: 1 }
       ])
     })
@@ -1744,6 +1747,8 @@ export const SCENARIOS = Object.freeze([
         { id: 'tnk', n: 2 },
         { id: 'apc', n: 2 },
         { id: 'mrl', n: 1 },
+        { id: 'ew', n: 1 },
+        { id: 'fpv', n: 1 },
         { id: 'inf', n: 2 },
         { id: 'bmb', n: 1 },
         { id: 'supply_truck', n: 1 }
