@@ -53,6 +53,8 @@ export class GameLoop {
       showThreatMap: false,
       showSupplyLines: true,
       showEwOverlay: true,
+      cameraMode: 'optic',
+      pipEnabled: true,
       hoverPath: null,
       hoverSafety: null,
       priorityTarget: null,
@@ -78,6 +80,9 @@ export class GameLoop {
       onSkipPhase: () => this.skipPhase(),
       onEndTurn: () => this.endPlayerTurn(),
       onToggleOverlay: (which) => this.toggleOverlay(which),
+      onToggleCameraMode: () => this.toggleCameraMode(),
+      onTogglePip: () => this.togglePip(),
+      onClosePip: () => this.renderer?.hidePipCam(),
       onActivateHq: (supportId) => this.toggleHqMode(supportId),
       onCancelMode: () => this.cancelActionMode(),
       onUnitAction: (actionId) => this.handleUnitActionButton(actionId),
@@ -107,12 +112,21 @@ export class GameLoop {
       aiDifficulty: launchConfig.difficulty,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
+      loadoutAttachments: launchConfig.attachments || {},
       lang: this.ui.lang
     });
 
     MapEngine.generateMap(this.state);
-    UnitManager.spawnScenarioForces(this.state, launchConfig.customSelection || null);
+    UnitManager.spawnScenarioForces(
+      this.state,
+      launchConfig.customSelection || null,
+      {
+        commander: launchConfig.commander || null,
+        attachments: launchConfig.attachments || {}
+      }
+    );
     UnitManager.startTeamTurn(this.state, 'player');
+    this.renderer?.hidePipCam();
 
     this.inGame = true;
     this.aiRunning = false;
@@ -170,6 +184,52 @@ export class GameLoop {
     if (which === 'supply') this.uiState.showSupplyLines = !this.uiState.showSupplyLines;
     if (which === 'sigint') this.uiState.showEwOverlay = !this.uiState.showEwOverlay;
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  toggleCameraMode() {
+    this.uiState.cameraMode = this.uiState.cameraMode === 'flir' ? 'optic' : 'flir';
+    soundEngine.playRadioClick();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  togglePip() {
+    this.uiState.pipEnabled = !this.uiState.pipEnabled;
+    if (!this.uiState.pipEnabled) {
+      this.renderer?.hidePipCam();
+    }
+    soundEngine.playUiClick();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res) {
+    if (!this.uiState.pipEnabled || !this.renderer || !attacker || !this.state) return;
+    const aDef = getUnitType(attacker.typeId);
+    if (!aDef) return;
+    const dist = Math.abs(attacker.x - tx) + Math.abs(attacker.y - ty);
+
+    let mode = null;
+    if (aDef.id === 'fpv_fiber') {
+      mode = 'fpv_fiber';
+    } else if (aDef.id === 'bmb') {
+      mode = 'bomber_flir';
+    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv') {
+      mode = 'fpv_radio';
+    } else if (aDef.category === 'infantry' && dist <= 3 && aDef.warhead === 'small_arms') {
+      mode = 'assault';
+    }
+
+    if (!mode) return;
+
+    const ewCheck = CombatSystem.isTargetJammedByEw(this.state, attacker, tx, ty);
+    this.renderer.triggerPipCam({
+      mode,
+      attackerType: aDef.id,
+      targetType: targetTypeId || 'inf',
+      jammed: Boolean(res?.jammed),
+      inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
+      lang: this.state.lang || 'ru',
+      durationMs: mode === 'assault' ? 2100 : 2300
+    });
   }
 
   centerOnPlayerArmy(immediate = false) {
@@ -380,6 +440,14 @@ export class GameLoop {
         else if (ev.type === 'jam') soundEngine.playEwHum();
       }
     }
+    if (act.type === 'fire' && act.unitId != null) {
+      const att = getUnitById(this.state, act.unitId);
+      const tgt = getUnitAt(this.state, act.toX, act.toY);
+      const jammed = events.some((e) => e.type === 'jam');
+      if (att) {
+        this._maybeTriggerPipCam(att, tgt?.typeId || 'inf', act.toX, act.toY, { jammed });
+      }
+    }
     if (act.type === 'ew') soundEngine.playEwHum();
     else if (act.type === 'recon') soundEngine.playDrone(false);
     else if (act.type === 'resupply') soundEngine.playSupply();
@@ -394,12 +462,15 @@ export class GameLoop {
     const attacker = getUnitById(this.state, pending.attackerId);
     if (!attacker || !attacker.alive) return;
     const def = getUnitType(attacker.typeId);
+    const defenderBefore = pending.defenderId ? getUnitById(this.state, pending.defenderId) : getUnitAt(this.state, pending.tx, pending.ty);
+    const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
     if (def?.category === 'drone') {
       soundEngine.playDrone(def.controlLink === 'fiber_optic');
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
+    this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res);
 
     if (res?.events?.length) {
       this.renderer?.spawnCombatEvents(res.events, this.state.lang);
@@ -498,6 +569,9 @@ export class GameLoop {
           if (res?.ok) {
             soundEngine.playSupply();
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: clickedUnit.x, y: clickedUnit.y }], lang);
+            if (res.woundedEvacuated) {
+              this.renderer?.spawnFloatingText(clickedUnit.x, clickedUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+            }
             setActionMode(s, 'normal');
             this._recomputeHighlights();
             this.ui.updateHud(s, this.uiState);
@@ -626,11 +700,13 @@ export class GameLoop {
           soundEngine.playUiClick();
           this.ui.showCombatPreview(s, su, target, preview);
         } else if (isAoeGroundFire || (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null))) {
+          const targetTypeId = target?.typeId || 'for';
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (suDef?.category === 'drone') {
             soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
           }
           soundEngine.playShot(suDef.warhead, suDef.spriteType);
+          this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
           if (res?.jammed) soundEngine.playEwHum();
           else soundEngine.playExplosion(isAoeGroundFire ? 1.3 : 1.1);
           if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
@@ -668,6 +744,10 @@ export class GameLoop {
           if (moveRes.mineTriggered) {
             soundEngine.playExplosion(1);
             this.renderer?.spawnCombatEvents([{ type: 'mine', x: su.x, y: su.y, damage: moveRes.mineDamage }], lang);
+          }
+          if (moveRes.evacuated) {
+            soundEngine.playSupply();
+            this.renderer?.spawnFloatingText(su.x, su.y, t(lang, 'hud.evac_float'), '#4ade80', 0);
           }
           this._recomputeHighlights();
           this._updateHoverContext();
@@ -988,6 +1068,15 @@ export class GameLoop {
 
   _handleKeyDown(e) {
     if (!this.inGame || !this.state) return;
+    if (e.code === 'KeyV') {
+      this.toggleCameraMode();
+      return;
+    }
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      this.togglePip();
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.state.pendingCombat) this.cancelCombat();
       else if (this.state.activeActionMode !== 'normal') this.cancelActionMode();

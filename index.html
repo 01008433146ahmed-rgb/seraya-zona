@@ -62,6 +62,19 @@
         </div>
         <div class="field-note" id="br-weather-note"></div>
         <div class="field-note" id="br-faction-note"></div>
+        <div class="brief-commander-sec">
+          <div class="brief-sec-head">
+            <strong id="br-cmd-title"></strong>
+            <button class="btn btn-sm btn-cyan" id="br-cmd-reroll" type="button"></button>
+          </div>
+          <div class="cmd-pool-grid" id="br-cmd-pool"></div>
+        </div>
+        <div class="brief-attach-sec">
+          <div class="brief-sec-head">
+            <strong id="br-att-title"></strong>
+          </div>
+          <div class="attach-bar" id="br-attach-bar"></div>
+        </div>
         <div class="modal-actions">
           <button class="btn" id="br-back-btn" type="button"></button>
           <button class="btn btn-cyan" id="br-custom-btn" type="button"></button>
@@ -86,6 +99,7 @@
         </div>
       </div>
       <div class="army-cats" id="army-cats"></div>
+      <div class="army-loadout-bar" id="army-loadout-bar"></div>
       <div id="army-grid"></div>
       <div class="army-footer">
         <span id="army-count-label" class="tag tag-amber"></span>
@@ -98,6 +112,7 @@
       <header id="cmd-bar">
         <span class="cmd-brand" id="hud-brand"></span>
         <span class="tag tag-amber" id="hud-turn"></span>
+        <span class="tag tag-purple" id="hud-time"></span>
         <span class="tag tag-cyan" id="hud-weather"></span>
         <div class="phase-strip">
           <div class="phase-pill" id="phase-0"></div>
@@ -114,6 +129,8 @@
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group">
+          <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
+          <button class="btn btn-sm" id="btn-pip-toggle" type="button"></button>
           <button class="btn btn-sm" id="btn-threat" type="button"></button>
           <button class="btn btn-sm" id="btn-supply" type="button"></button>
           <button class="btn btn-sm" id="btn-sigint" type="button"></button>
@@ -153,6 +170,15 @@
           <div id="turn-summary" class="hidden">
             <h4 id="ts-title"></h4>
             <ul id="ts-list"></ul>
+          </div>
+          <div id="pip-cam-wrap" class="hidden">
+            <div class="pip-header">
+              <span class="pip-rec-dot"></span>
+              <span id="pip-title">FPV FEED</span>
+              <button class="pip-close-btn" id="pip-close-btn" type="button" title="Tab">×</button>
+            </div>
+            <canvas id="pip-canvas" width="280" height="168"></canvas>
+            <div class="pip-sub" id="pip-sub"></div>
           </div>
           <div id="mm-wrap">
             <canvas id="minimap-canvas" width="160" height="120"></canvas>

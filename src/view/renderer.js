@@ -8,7 +8,10 @@ import {
   GAME_CONSTANTS,
   TERRAIN,
   UNIT_TYPES,
-  FACTIONS
+  FACTIONS,
+  WEATHER,
+  TIME_OF_DAY,
+  unitHasThermal
 } from '../core/config.js';
 import {
   isInBounds,
@@ -1882,15 +1885,51 @@ export const UnitGfx = {
         ctx.stroke();
       } else if (shape === 'low') {
         ctx.fillRect(badgeX - 1.5, -22.5, 3, 3);
+      } else if (shape === 'med') {
+        ctx.fillRect(badgeX - 2.2, -21.7, 4.4, 1.4);
+        ctx.fillRect(badgeX - 0.7, -23.2, 1.4, 4.4);
+      } else if (shape === 'concuss') {
+        ctx.beginPath();
+        ctx.arc(badgeX, -21, 2.0, 0, Math.PI * 1.4);
+        ctx.stroke();
       }
       badgeX += 9;
     };
 
+    if (unit.hasWounded) drawBadge('#dc2626', 'med');
+    if (unit.status === 'concussed') drawBadge('#eab308', 'concuss');
     if (unit.status === 'suppressed') drawBadge('#f59e0b', 'excl');
     if (unit.status === 'immobilized') drawBadge('#ef4444', 'lock');
     if (!unit.inSupply || unit.status === 'out_of_supply') drawBadge('#a855f7', 'supply');
     if ((unit.ammo !== null && unit.ammo <= 1) || (unit.battery !== null && unit.battery <= 1)) {
       drawBadge('#ea580c', 'low');
+    }
+
+    // Attachment micro-badges (K9 dog / Trench EW / Thermal Optics)
+    const atts = Array.isArray(unit.attachments) ? unit.attachments : [];
+    if (atts.length > 0 && unit.team === 'player') {
+      let tagX = -15;
+      ctx.font = 'bold 7.5px monospace';
+      ctx.textAlign = 'left';
+      for (const attId of atts) {
+        const lbl = attId === 'k9_dog' ? 'K9' : attId === 'thermal_optics' ? 'IR' : 'EW';
+        const col = attId === 'k9_dog' ? '#fde047' : attId === 'thermal_optics' ? '#f8fafc' : '#38bdf8';
+        ctx.fillStyle = 'rgba(8, 12, 18, 0.85)';
+        ctx.fillRect(tagX - 1, 5.5, 13, 8);
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, tagX, 12);
+        tagX += 14.5;
+      }
+    }
+
+    // Wounded Golden Hour countdown pill
+    if (unit.hasWounded && unit.team === 'player') {
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.92)';
+      ctx.fillRect(-13, -36, 26, 9);
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText(`300:${unit.woundedTimer || 0}`, 0, -29);
     }
 
     // Spotted indicator on enemy
@@ -1987,6 +2026,15 @@ export class Renderer {
     this.weatherParticles = [];
     this._lastWeatherKind = null;
     this._lastFrameMs = 0;
+
+    // Documentary UAV Optics / FLIR / EW Interference & PiP FPV Cam state
+    this._ewGlitchMs = 0;
+    this._pipState = null;
+    this.pipCanvas = typeof document !== 'undefined' ? document.getElementById('pip-canvas') : null;
+    this.pipCtx = this.pipCanvas ? this.pipCanvas.getContext('2d') : null;
+    this.pipWrap = typeof document !== 'undefined' ? document.getElementById('pip-cam-wrap') : null;
+    this.pipTitleEl = typeof document !== 'undefined' ? document.getElementById('pip-title') : null;
+    this.pipSubEl = typeof document !== 'undefined' ? document.getElementById('pip-sub') : null;
 
     // Projection synced pixel-for-pixel with MapEngine
     this._isoFn = isoToScreen;
@@ -2139,7 +2187,15 @@ export class Renderer {
         this.spawnFloatingText(ev.x, ev.y, dmgText, ev.killed ? '#ff5252' : '#fbbf24', delay);
       } else if (ev.type === 'suppress') {
         this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.suppressed.name')}!`, '#f59e0b', projectileEndMs * 0.9);
+      } else if (ev.type === 'concuss') {
+        this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', projectileEndMs * 0.9);
+      } else if (ev.type === 'wounded') {
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'status.wounded.badge', { turns: ev.timer || 4 }), '#ff5252', projectileEndMs * 0.95);
+      } else if (ev.type === 'k9_warn') {
+        const dogName = t(lang, ev.dogCallsignKey || 'attachment.k9_dog.callsign_patron');
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'attachment.k9_dog.warn_float', { dog: dogName }), '#fde047', 60);
       } else if (ev.type === 'jam') {
+        this._ewGlitchMs = 1100;
         this.animations.push({
           kind: 'emp_ring',
           x: ev.x,
@@ -2215,7 +2271,69 @@ export class Renderer {
   }
 
   /**
-   * Full frame render of battlefield, overlays, units, VFX, weather, and minimap.
+   * Trigger the documentary PiP Action / FPV Cam window for 1.8-2.5 seconds.
+   * @param {object} spec
+   */
+  triggerPipCam(spec) {
+    if (!spec) return;
+    if (!this.pipWrap && typeof document !== 'undefined') {
+      this.pipCanvas = document.getElementById('pip-canvas');
+      this.pipCtx = this.pipCanvas ? this.pipCanvas.getContext('2d') : null;
+      this.pipWrap = document.getElementById('pip-cam-wrap');
+      this.pipTitleEl = document.getElementById('pip-title');
+      this.pipSubEl = document.getElementById('pip-sub');
+    }
+    const lang = spec.lang || 'ru';
+    const mode = spec.mode || 'fpv_radio';
+    const durationMs = clamp(spec.durationMs || 2250, 1800, 2600);
+    const seed = Math.floor(Math.random() * 10000);
+
+    let titleKey = 'pip.fpv_radio';
+    let subKey = 'pip.radio_fpv';
+    if (mode === 'fpv_fiber') {
+      titleKey = 'pip.fpv_fiber';
+      subKey = 'pip.radio_fiber';
+    } else if (mode === 'bomber_flir') {
+      titleKey = 'pip.bomber_flir';
+      subKey = 'pip.radio_fpv';
+    } else if (mode === 'assault') {
+      titleKey = 'pip.assault_cam';
+      const idx = (seed % 3) + 1;
+      subKey = `pip.radio_assault_${idx}`;
+    }
+
+    this._pipState = {
+      mode,
+      attackerType: spec.attackerType || 'fpv',
+      targetType: spec.targetType || 'tnk',
+      jammed: Boolean(spec.jammed),
+      inEwZone: Boolean(spec.inEwZone || spec.jammed),
+      lang,
+      elapsed: 0,
+      duration: durationMs,
+      seed,
+      title: t(lang, titleKey),
+      subtitle: t(lang, subKey)
+    };
+
+    if (this.pipWrap) {
+      this.pipWrap.classList.remove('hidden', 'pip-fiber', 'pip-jammed');
+      if (mode === 'fpv_fiber') this.pipWrap.classList.add('pip-fiber');
+      if (this._pipState.jammed) this.pipWrap.classList.add('pip-jammed');
+    }
+    if (this.pipTitleEl) this.pipTitleEl.textContent = this._pipState.title;
+    if (this.pipSubEl) this.pipSubEl.textContent = this._pipState.subtitle;
+  }
+
+  hidePipCam() {
+    this._pipState = null;
+    if (this.pipWrap) {
+      this.pipWrap.classList.add('hidden');
+    }
+  }
+
+  /**
+   * Full frame render of battlefield, overlays, units, VFX, weather, camera matrix (OPTIC / FLIR), OSD & PiP.
    * @param {object} state
    * @param {object} [uiState={}]
    */
@@ -2226,6 +2344,10 @@ export class Renderer {
     const dtMs = this._lastFrameMs ? Math.min(64, nowMs - this._lastFrameMs) : 16;
     this._lastFrameMs = nowMs;
     const timeSec = nowMs * 0.001;
+    if (this._ewGlitchMs > 0) this._ewGlitchMs = Math.max(0, this._ewGlitchMs - dtMs);
+
+    const cameraMode = uiState.cameraMode === 'flir' ? 'flir' : 'optic';
+    const isFlir = cameraMode === 'flir';
 
     // Smooth camera interpolation
     this.camX += (this.camTargetX - this.camX) * 0.16;
@@ -2239,7 +2361,7 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     // 1. Dark tactical slate/radar background & faint topo grid
-    this._drawBackdrop(ctx, W, H);
+    this._drawBackdrop(ctx, W, H, isFlir);
 
     // World camera transform
     ctx.save();
@@ -2250,8 +2372,16 @@ export class Renderer {
     // Soft diorama tabletop shadow beneath the map diamond
     this._drawDioramaTableShadow(ctx, state);
 
-    // 2. Terrain tiles + 3D inner cliffs + outer volumetric Earth Cutaway ("срез земли")
-    this._renderTerrainPass(ctx, state, timeSec);
+    // 2. Terrain tiles + 3D inner cliffs + outer volumetric Earth Cutaway
+    // In FLIR mode, render terrain through cold dark slate grayscale filter
+    if (isFlir) {
+      ctx.save();
+      ctx.filter = 'grayscale(100%) contrast(138%) brightness(54%)';
+      this._renderTerrainPass(ctx, state, timeSec);
+      ctx.restore();
+    } else {
+      this._renderTerrainPass(ctx, state, timeSec);
+    }
 
     // 3. Tactical ground overlays (highlights, threat map, EW domes, supply lines, hover path)
     this._renderHighlights(ctx, state, uiState, timeSec);
@@ -2262,10 +2392,19 @@ export class Renderer {
     this._renderHoverPath(ctx, state, uiState);
 
     // 4. Depth-sorted elevated structures, supply hubs, and alive units
-    this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
+    if (isFlir) {
+      ctx.save();
+      ctx.filter = 'grayscale(100%) contrast(130%) brightness(62%)';
+      this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
+      ctx.restore();
+      // White-Hot FLIR thermal emission bloom on vehicles, infantry, scorched craters & gunfire
+      this._renderFlirThermalSignatures(ctx, state, timeSec);
+    } else {
+      this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
+    }
 
     // 5. Fog of war shroud & SIGINT/RER bearings (pierce fog!)
-    this._renderFogOfWar(ctx, state);
+    this._renderFogOfWar(ctx, state, isFlir);
     this._renderRerBearings(ctx, state, timeSec);
 
     // 6. Relationship arrows & Priority target reticle
@@ -2273,8 +2412,8 @@ export class Renderer {
     this._renderPriorityTarget(ctx, state, uiState, timeSec);
 
     // 7. Combat animations, 28-particle explosions, floating combat text
-    this._updateAndRenderAnimations(ctx, state, dtMs, timeSec);
-    this._updateAndRenderParticles(ctx, dtMs);
+    this._updateAndRenderAnimations(ctx, state, dtMs, timeSec, isFlir);
+    this._updateAndRenderParticles(ctx, dtMs, isFlir);
     this._updateAndRenderFloatingTexts(ctx, state, dtMs);
 
     ctx.restore(); // End world camera transform
@@ -2282,10 +2421,25 @@ export class Renderer {
     // 8. Screen-space ambient weather particles (rain / snow / drifting fog)
     this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec);
 
+    // 9. Documentary Camera Matrix post-grade (Day/Dusk/Night/Dawn + Optic/FLIR vignette + EW noise + UAV OSD)
+    const ewIntensity = this._computeEwInterference(state);
+    this._renderCameraPostProcess(ctx, state, W, H, timeSec, isFlir);
+    if (ewIntensity > 0) {
+      this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+    }
+    this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity);
+
     ctx.restore();
 
-    // 9. Minimap
+    // 10. Minimap
     this._renderMinimap(state, timeSec);
+
+    // 11. Procedural PiP Action / FPV Cam
+    if (uiState.pipEnabled === false) {
+      if (this._pipState) this.hidePipCam();
+    } else if (this._pipState) {
+      this._updateAndRenderPip(dtMs, timeSec);
+    }
   }
 
   // ── Private Rendering Passes ──
@@ -2297,11 +2451,17 @@ export class Renderer {
     return this._isoFn(gx, gy, elev);
   }
 
-  _drawBackdrop(ctx, W, H) {
+  _drawBackdrop(ctx, W, H, isFlir = false) {
     const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 80, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
-    bg.addColorStop(0, '#141d26');
-    bg.addColorStop(0.55, '#0b1016');
-    bg.addColorStop(1, '#06080c');
+    if (isFlir) {
+      bg.addColorStop(0, '#181c22');
+      bg.addColorStop(0.55, '#0e1115');
+      bg.addColorStop(1, '#050709');
+    } else {
+      bg.addColorStop(0, '#141d26');
+      bg.addColorStop(0.55, '#0b1016');
+      bg.addColorStop(1, '#06080c');
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
@@ -2717,12 +2877,14 @@ export class Renderer {
     }
   }
 
-  _renderFogOfWar(ctx, state) {
+  _renderFogOfWar(ctx, state, isFlir = false) {
     const fog = state.fog?.player;
     if (!Array.isArray(fog)) return;
 
     const hw = TILE_W * 0.5;
     const hh = TILE_H * 0.5;
+    const fillCol = isFlir ? 'rgba(6, 8, 10, 0.78)' : 'rgba(7, 11, 18, 0.72)';
+    const strokeCol = isFlir ? 'rgba(220, 230, 240, 0.06)' : 'rgba(56, 189, 248, 0.08)';
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         if (!fog[y]?.[x]) continue;
@@ -2730,9 +2892,9 @@ export class Renderer {
         ctx.save();
         ctx.translate(p.x, p.y);
         drawIsoDiamondPath(ctx, hw, hh);
-        ctx.fillStyle = 'rgba(7, 11, 18, 0.72)';
+        ctx.fillStyle = fillCol;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.strokeStyle = strokeCol;
         ctx.lineWidth = 0.6;
         ctx.stroke();
         ctx.restore();
@@ -3103,7 +3265,7 @@ export class Renderer {
     }
   }
 
-  _updateAndRenderParticles(ctx, dtMs) {
+  _updateAndRenderParticles(ctx, dtMs, isFlir = false) {
     const dtFactor = dtMs / 16.67;
     const next = [];
     for (const pt of this.particles) {
@@ -3116,7 +3278,8 @@ export class Renderer {
       pt.vy += 0.08 * dtFactor;
 
       const alpha = 1 - tNorm;
-      ctx.fillStyle = `rgba(${pt.rgb}, ${alpha.toFixed(3)})`;
+      const rgb = isFlir ? '248, 252, 255' : pt.rgb;
+      ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pt.size * (1 - tNorm * 0.45), 0, Math.PI * 2);
       ctx.fill();
@@ -3324,5 +3487,637 @@ export class Renderer {
     // Outer frame
     mctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     mctx.strokeRect(0.5, 0.5, mw - 1, mh - 1);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // DOCUMENTARY UAV OPTICS / FLIR WHITE-HOT / EW STATIC / PiP FPV CAM
+  // ═══════════════════════════════════════════════════════════════════════
+
+  _renderFlirThermalSignatures(ctx, state, timeSec) {
+    // 1. Warm residual heat on scorched impact craters & ruins
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (state.fog?.player?.[y]?.[x]) continue;
+        const tile = state.grid[y][x];
+        if (!tile?.scorched && tile?.type !== 'crater') continue;
+        const p = this._tileToWorld(state, x, y);
+        const rad = tile.scorched ? 16 : 11;
+        const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, rad);
+        g.addColorStop(0, tile.scorched ? 'rgba(245, 250, 255, 0.42)' : 'rgba(210, 220, 230, 0.22)');
+        g.addColorStop(1, 'rgba(220, 230, 240, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, rad, rad * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 2. White-Hot thermal bloom on visible units proportional to signature.thermal
+    const pulse = 0.92 + 0.08 * Math.sin(timeSec * 5.2);
+    const alive = getAliveUnits(state);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (const u of alive) {
+      if (u.embarkedInId) continue;
+      if (u.team !== 'player' && !u.spotted && (state.fog?.player?.[u.y]?.[u.x] || u.concealedFor?.player)) continue;
+      const def = UNIT_TYPES[u.typeId];
+      const heat = clamp((def?.signature?.thermal ?? 3) / 10, 0.15, 1.0);
+      const p = this._tileToWorld(state, u.x, u.y);
+      const cx = p.x;
+      const cy = p.y - 8;
+      const outerR = (12 + heat * 18) * pulse;
+
+      const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, outerR);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${(0.58 + heat * 0.4).toFixed(3)})`);
+      grad.addColorStop(0.45, `rgba(232, 242, 255, ${(0.25 + heat * 0.35).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(200, 215, 230, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, outerR, outerR * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hot engine/body core silhouette
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.5 + heat * 0.45).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 4 + heat * 6, 2.5 + heat * 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _computeEwInterference(state) {
+    let intensity = 0;
+    if (this._ewGlitchMs > 0) {
+      intensity = Math.max(intensity, clamp(this._ewGlitchMs / 950, 0.25, 0.92));
+    }
+
+    const enemyEw = (state.ewZones || []).filter((z) => z && z.active !== false && z.team !== 'player');
+    if (enemyEw.length === 0) return intensity;
+
+    const checkPoint = (gx, gy, weight) => {
+      for (const z of enemyEw) {
+        const d = Math.abs(gx - z.x) + Math.abs(gy - z.y);
+        const r = Math.max(1, z.radius || 4);
+        if (d <= r) {
+          const proximity = 1 - d / (r + 1.2);
+          intensity = Math.max(intensity, clamp(proximity * weight, 0.18, 0.8));
+        }
+      }
+    };
+
+    const sel = getSelectedUnit(state);
+    if (sel && sel.alive) checkPoint(sel.x, sel.y, 0.65);
+    if (state.hoverTile) checkPoint(state.hoverTile.x, state.hoverTile.y, 0.55);
+
+    const camTile = this.screenToMapTile(state, this.viewW * 0.5, this.viewH * 0.5);
+    if (camTile) checkPoint(camTile.x, camTile.y, 0.38);
+
+    return clamp(intensity, 0, 0.95);
+  }
+
+  _renderCameraPostProcess(ctx, state, W, H, timeSec, isFlir) {
+    ctx.save();
+
+    if (!isFlir) {
+      // Documentary Time-of-Day atmospheric tint
+      const timeDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+      if (timeDef.ambientTint && timeDef.ambientTint !== 'rgba(0,0,0,0)') {
+        ctx.fillStyle = timeDef.ambientTint;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      // Subtle documentary muted olive-slate sensor wash (eliminates flat board-game saturation)
+      ctx.fillStyle = 'rgba(18, 26, 22, 0.08)';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      // Subtle cold FLIR scanlines
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+      for (let y = 0; y < H; y += 3) {
+        ctx.fillRect(0, y, W, 1);
+      }
+    }
+
+    // Documentary optical lens vignette
+    const vig = ctx.createRadialGradient(
+      W * 0.5,
+      H * 0.5,
+      Math.min(W, H) * 0.34,
+      W * 0.5,
+      H * 0.5,
+      Math.max(W, H) * 0.72
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, isFlir ? 'rgba(0, 0, 0, 0.52)' : 'rgba(4, 8, 12, 0.42)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.restore();
+  }
+
+  _renderEwInterference(ctx, W, H, timeSec, intensity, lang) {
+    ctx.save();
+    const bands = Math.floor(4 + intensity * 12);
+    for (let i = 0; i < bands; i++) {
+      const hVal = hash2d(i, Math.floor(timeSec * 24), 71);
+      const y = hVal * H;
+      const bh = 1 + hash2d(i, Math.floor(timeSec * 19), 93) * (3 + intensity * 8);
+      const alpha = (0.06 + hash2d(i, Math.floor(timeSec * 30), 17) * 0.18) * intensity;
+      ctx.fillStyle = i % 3 === 0
+        ? `rgba(180, 140, 255, ${alpha.toFixed(3)})`
+        : `rgba(225, 235, 245, ${alpha.toFixed(3)})`;
+      ctx.fillRect(0, y, W, bh);
+    }
+
+    // Fine static snow speckles
+    const snowCount = Math.floor(35 + intensity * 140);
+    ctx.fillStyle = `rgba(235, 242, 250, ${(0.22 * intensity).toFixed(3)})`;
+    for (let i = 0; i < snowCount; i++) {
+      const sx = hash2d(i, Math.floor(timeSec * 35), 3) * W;
+      const sy = hash2d(i, Math.floor(timeSec * 35), 11) * H;
+      ctx.fillRect(sx, sy, 2, 1.5);
+    }
+
+    // Subtle top-center EW warning strobe
+    if (intensity > 0.32 && Math.sin(timeSec * 12) > -0.25) {
+      const txt = t(lang, 'osd.ew_jam');
+      ctx.font = 'bold 11px monospace';
+      const tw = ctx.measureText(txt).width + 18;
+      const bx = W * 0.5 - tw * 0.5;
+      const by = 42;
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.78)';
+      ctx.fillRect(bx, by, tw, 20);
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, tw, 20);
+      ctx.fillStyle = '#fecaca';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, W * 0.5, by + 10);
+    }
+    ctx.restore();
+  }
+
+  _renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity) {
+    const lang = state.lang || 'ru';
+    const timeDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    const weatherDef = WEATHER[state.weather] || WEATHER.clear;
+    const osdColor = isFlir ? 'rgba(232, 242, 250, 0.78)' : 'rgba(210, 232, 220, 0.74)';
+    const dimColor = isFlir ? 'rgba(210, 224, 235, 0.28)' : 'rgba(148, 185, 165, 0.22)';
+
+    ctx.save();
+
+    // 1. Subtle center optical gimbal crosshair brackets (non-intrusive)
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    ctx.strokeStyle = dimColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    // Center micro-ticks
+    ctx.moveTo(cx - 18, cy); ctx.lineTo(cx - 7, cy);
+    ctx.moveTo(cx + 7, cy); ctx.lineTo(cx + 18, cy);
+    ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy - 5);
+    ctx.moveTo(cx, cy + 5); ctx.lineTo(cx, cy + 14);
+    // Corner sensor frame brackets
+    const m = 18;
+    const bLen = 14;
+    ctx.moveTo(m, m + bLen); ctx.lineTo(m, m); ctx.lineTo(m + bLen, m);
+    ctx.moveTo(W - m - bLen, m); ctx.lineTo(W - m, m); ctx.lineTo(W - m, m + bLen);
+    ctx.moveTo(m, H - 42 - bLen); ctx.lineTo(m, H - 42); ctx.lineTo(m + bLen, H - 42);
+    ctx.moveTo(W - m - bLen, H - 42); ctx.lineTo(W - m, H - 42); ctx.lineTo(W - m, H - 42 - bLen);
+    ctx.stroke();
+
+    // 2. Top-right (clear of #tile-telemetry on top-left) UAV Telemetry OSD bar
+    const secs = Math.floor(timeSec) % 3600;
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    const gridRef = state.hoverTile
+      ? `X:${String(state.hoverTile.x).padStart(2, '0')} Y:${String(state.hoverTile.y).padStart(2, '0')}`
+      : `CAM ${this.zoom.toFixed(1)}X`;
+    const batPct = Math.max(42, 98 - (state.turn - 1) * 2);
+    const sigBars = Math.max(1, Math.round((1 - ewIntensity * 0.85) * 4));
+    const sigStr = 'I'.repeat(sigBars) + '.'.repeat(4 - sigBars);
+    const camTag = isFlir ? 'FLIR WHOT' : 'EO OPTIC';
+
+    ctx.font = 'bold 10.5px "JetBrains Mono", Consolas, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'right';
+
+    const rx = W - 26;
+    const ry = 14;
+    const line1 = `${camTag}  |  ${gridRef}  |  ${t(lang, 'osd.bat')} ${batPct}%  |  ${t(lang, 'osd.sig')} [${sigStr}]  |  00:${mm}:${ss}`;
+
+    // Subtle dark pill behind OSD text for crystal legibility
+    const textW = ctx.measureText(line1).width + 36;
+    ctx.fillStyle = 'rgba(6, 10, 14, 0.56)';
+    roundRectPath(ctx, rx - textW, ry - 4, textW + 8, 19, 3);
+    ctx.fill();
+
+    // Blinking REC dot
+    const recDotX = rx - textW + 10;
+    if (Math.sin(timeSec * 4) > -0.2) {
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(recDotX, ry + 5.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fca5a5';
+    ctx.textAlign = 'left';
+    ctx.fillText(t(lang, 'osd.rec'), recDotX + 6, ry + 0.5);
+
+    ctx.fillStyle = osdColor;
+    ctx.textAlign = 'right';
+    ctx.fillText(line1, rx, ry + 0.5);
+
+    // 3. Bottom-left atmospheric & commander stamp (above #hint-bar, clear of minimap on bottom-right)
+    const cmd = state.commanders?.player || state.leader;
+    const cmdPart = cmd
+      ? `  |  ${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} (${t(lang, cmd.traitNameKey)})`
+      : '';
+    const line2 = `${timeDef.code} ${t(lang, timeDef.nameKey).toUpperCase()}  |  ${weatherDef.code} ${t(lang, weatherDef.nameKey).toUpperCase()}${cmdPart}`;
+    ctx.textAlign = 'left';
+    const w2 = ctx.measureText(line2).width + 14;
+    const bx = 24;
+    const by = H - 62;
+    ctx.fillStyle = 'rgba(6, 10, 14, 0.58)';
+    roundRectPath(ctx, bx - 6, by - 4, w2, 18, 3);
+    ctx.fill();
+    ctx.fillStyle = osdColor;
+    ctx.fillText(line2, bx, by);
+
+    // 4. Vertical White-Hot calibration strip on right edge when FLIR is active
+    if (isFlir) {
+      const barX = W - 18;
+      const barY = H * 0.5 - 55;
+      const barH = 110;
+      const grad = ctx.createLinearGradient(0, barY, 0, barY + barH);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.5, '#7a8490');
+      grad.addColorStop(1, '#10141a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(barX, barY, 6, barH);
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(barX, barY, 6, barH);
+      ctx.font = 'bold 8px monospace';
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.fillText('H', barX + 3, barY - 10);
+      ctx.fillText('C', barX + 3, barY + barH + 3);
+    }
+
+    ctx.restore();
+  }
+
+  _updateAndRenderPip(dtMs, timeSec) {
+    const pip = this._pipState;
+    if (!pip) return;
+    pip.elapsed += dtMs;
+    if (pip.elapsed >= pip.duration) {
+      this.hidePipCam();
+      return;
+    }
+    if (!this.pipCtx || !this.pipCanvas) return;
+
+    const ctx = this.pipCtx;
+    const W = this.pipCanvas.width || 280;
+    const H = this.pipCanvas.height || 168;
+    const p = clamp(pip.elapsed / pip.duration, 0, 1);
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+
+    if (pip.mode === 'assault') {
+      this._renderPipAssaultCam(ctx, W, H, p, timeSec, pip);
+    } else if (pip.mode === 'bomber_flir') {
+      this._renderPipBomberFlir(ctx, W, H, p, timeSec, pip);
+    } else {
+      this._renderPipFpvFeed(ctx, W, H, p, timeSec, pip);
+    }
+
+    ctx.restore();
+  }
+
+  _drawPipTargetSilhouette(ctx, targetType, cx, cy, scale, fill, stroke) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.2;
+
+    const isArmor = ['tnk', 'apc', 'tec', 'ew', 'mrl', 'supply_truck', 'rer_station'].includes(targetType);
+    const isAir = ['hel', 'sbm'].includes(targetType);
+    const isFort = targetType === 'for';
+
+    if (isArmor) {
+      // Hull + turret silhouette
+      ctx.fillRect(-20, -4, 40, 13);
+      ctx.strokeRect(-20, -4, 40, 13);
+      ctx.fillRect(-10, -12, 20, 8);
+      ctx.strokeRect(-10, -12, 20, 8);
+      if (targetType === 'tnk' || targetType === 'mrl') {
+        ctx.beginPath();
+        ctx.moveTo(8, -9);
+        ctx.lineTo(26, -13);
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
+    } else if (isAir) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 18, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-24, -8); ctx.lineTo(24, -8);
+      ctx.moveTo(0, -8); ctx.lineTo(0, -2);
+      ctx.stroke();
+    } else if (isFort) {
+      ctx.beginPath();
+      ctx.moveTo(-22, 10); ctx.lineTo(-16, -8); ctx.lineTo(16, -8); ctx.lineTo(22, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#05080c';
+      ctx.fillRect(-8, -3, 16, 4);
+    } else {
+      // Infantry / squad silhouette (3 figures)
+      for (const ox of [-10, 0, 10]) {
+        ctx.beginPath();
+        ctx.arc(ox, -8, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(ox - 2.6, -4.5, 5.2, 12);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawPipStaticNoise(ctx, W, H, amount, timeSec) {
+    if (amount <= 0.01) return;
+    const count = Math.floor(amount * 680);
+    for (let i = 0; i < count; i++) {
+      const rx = hash2d(i, Math.floor(timeSec * 60), 19) * W;
+      const ry = hash2d(i, Math.floor(timeSec * 60), 37) * H;
+      const v = Math.floor(130 + hash2d(i, Math.floor(timeSec * 45), 53) * 125);
+      ctx.fillStyle = `rgba(${v},${v},${v},${clamp(amount * 0.85, 0.1, 0.92).toFixed(2)})`;
+      ctx.fillRect(rx, ry, 2 + (i % 3), 1.5);
+    }
+    // Horizontal analog tearing bars
+    const bars = Math.floor(amount * 9);
+    for (let b = 0; b < bars; b++) {
+      const by = hash2d(b, Math.floor(timeSec * 30), 83) * H;
+      const bh = 2 + hash2d(b, Math.floor(timeSec * 25), 97) * 7;
+      ctx.fillStyle = `rgba(215, 225, 235, ${(amount * 0.42).toFixed(2)})`;
+      ctx.fillRect(0, by, W, bh);
+    }
+  }
+
+  _renderPipFpvFeed(ctx, W, H, p, timeSec, pip) {
+    const isFiber = pip.mode === 'fpv_fiber';
+    const diveP = clamp(p / 0.84, 0, 1);
+    const impactPhase = p >= 0.84;
+
+    // Sky & ground rushing horizon
+    const horizonY = H * (0.28 + diveP * 0.22);
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    skyGrad.addColorStop(0, isFiber ? '#172838' : '#1b2024');
+    skyGrad.addColorStop(1, isFiber ? '#334d63' : '#3a4046');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, horizonY);
+
+    const gndGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+    gndGrad.addColorStop(0, isFiber ? '#2c3d2a' : '#2d332c');
+    gndGrad.addColorStop(1, isFiber ? '#182418' : '#181c18');
+    ctx.fillStyle = gndGrad;
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    // Perspective rushing terrain lines
+    ctx.strokeStyle = isFiber ? 'rgba(130, 195, 160, 0.22)' : 'rgba(165, 175, 160, 0.2)';
+    ctx.lineWidth = 1;
+    const vx = W * 0.5 + Math.sin(timeSec * 5 + pip.seed) * (1 - diveP) * 14;
+    for (let i = -5; i <= 5; i++) {
+      ctx.beginPath();
+      ctx.moveTo(vx, horizonY);
+      ctx.lineTo(vx + i * 52, H);
+      ctx.stroke();
+    }
+    for (let r = 1; r <= 6; r++) {
+      const z = ((r / 6 + diveP * 2.2) % 1);
+      const ry = horizonY + z * z * (H - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(W, ry);
+      ctx.stroke();
+    }
+
+    // Approaching target silhouette
+    const scale = 0.42 + diveP * diveP * 2.35;
+    const wobbleX = (isFiber ? 2 : 6) * Math.sin(timeSec * 14 + pip.seed) * (1 - diveP * 0.6);
+    const wobbleY = (isFiber ? 1.5 : 5) * Math.cos(timeSec * 11 + pip.seed) * (1 - diveP * 0.6);
+    const tx = W * 0.5 + wobbleX;
+    const ty = H * 0.54 + wobbleY;
+    this._drawPipTargetSilhouette(
+      ctx,
+      pip.targetType,
+      tx,
+      ty,
+      scale,
+      isFiber ? '#202b24' : '#1f2326',
+      isFiber ? '#7dd3fc' : '#cbd5e1'
+    );
+
+    // FPV Crosshair & Betaflight OSD
+    ctx.strokeStyle = isFiber ? 'rgba(56, 189, 248, 0.85)' : 'rgba(226, 232, 240, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - 14, H * 0.5); ctx.lineTo(W * 0.5 - 5, H * 0.5);
+    ctx.moveTo(W * 0.5 + 5, H * 0.5); ctx.lineTo(W * 0.5 + 14, H * 0.5);
+    ctx.moveTo(W * 0.5, H * 0.5 - 11); ctx.lineTo(W * 0.5, H * 0.5 - 4);
+    ctx.moveTo(W * 0.5, H * 0.5 + 4); ctx.lineTo(W * 0.5, H * 0.5 + 11);
+    ctx.stroke();
+
+    const alt = Math.max(1, Math.round(48 * (1 - diveP)));
+    const spd = Math.round(62 + diveP * 58);
+    ctx.font = 'bold 9.5px monospace';
+    ctx.fillStyle = isFiber ? '#7dd3fc' : '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText(`ALT ${alt}m`, 8, 16);
+    ctx.fillText(`SPD ${spd}km/h`, 8, 28);
+    ctx.fillText(isFiber ? 'FIBER: 100%' : `RSSI ${pip.inEwZone ? -94 : -68}dB`, 8, H - 10);
+    ctx.textAlign = 'right';
+    ctx.fillText('15.2V', W - 8, 16);
+    ctx.fillText(isFiber ? 'OPTICAL' : '5.8GHz', W - 8, H - 10);
+
+    // Analog static snow for radio FPV (ZERO static for fpv_fiber!)
+    if (!isFiber) {
+      const baseSnow = 0.08 + diveP * 0.36;
+      const ewSnow = pip.inEwZone ? 0.35 + diveP * 0.65 : 0;
+      this._drawPipStaticNoise(ctx, W, H, clamp(baseSnow + ewSnow, 0, 1), timeSec);
+    }
+
+    // Terminal phase: NO SIGNAL static for radio/jammed, crisp bright flash for fiber impact
+    if (impactPhase) {
+      if (pip.jammed || (!isFiber && p > 0.88)) {
+        ctx.fillStyle = 'rgba(20, 24, 28, 0.72)';
+        ctx.fillRect(0, 0, W, H);
+        this._drawPipStaticNoise(ctx, W, H, 0.96, timeSec);
+        ctx.fillStyle = 'rgba(12, 16, 20, 0.85)';
+        ctx.fillRect(W * 0.5 - 78, H * 0.5 - 15, 156, 30);
+        ctx.strokeStyle = pip.jammed ? '#ef4444' : '#e2e8f0';
+        ctx.strokeRect(W * 0.5 - 78, H * 0.5 - 15, 156, 30);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = pip.jammed ? '#fca5a5' : '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t(pip.lang, pip.jammed ? 'pip.ew_static' : 'pip.no_signal'), W * 0.5, H * 0.5);
+      } else {
+        const flashA = clamp(1 - (p - 0.84) / 0.16, 0.25, 1);
+        ctx.fillStyle = `rgba(255, 252, 240, ${flashA.toFixed(2)})`;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = 'rgba(8, 16, 24, 0.82)';
+        ctx.fillRect(W * 0.5 - 74, H * 0.5 - 14, 148, 28);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeRect(W * 0.5 - 74, H * 0.5 - 14, 148, 28);
+        ctx.font = 'bold 11px monospace';
+        ctx.fillStyle = '#7dd3fc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t(pip.lang, 'pip.impact'), W * 0.5, H * 0.5);
+      }
+    }
+  }
+
+  _renderPipBomberFlir(ctx, W, H, p, timeSec, pip) {
+    // Top-down White-Hot FLIR drop view
+    ctx.fillStyle = '#14171c';
+    ctx.fillRect(0, 0, W, H);
+
+    // Cold ground texture patches
+    ctx.fillStyle = '#1e232a';
+    for (let i = 0; i < 14; i++) {
+      const gx = hash2d(i, pip.seed, 1) * W;
+      const gy = hash2d(i, pip.seed, 2) * H;
+      ctx.fillRect(gx, gy, 28, 14);
+    }
+
+    // Glowing white-hot target centered
+    const cx = W * 0.5 + Math.sin(timeSec * 3) * 3;
+    const cy = H * 0.52 + Math.cos(timeSec * 2.5) * 2;
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 42);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.5, 'rgba(220, 230, 240, 0.45)');
+    g.addColorStop(1, 'rgba(200, 210, 220, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+    this._drawPipTargetSilhouette(ctx, pip.targetType, cx, cy, 1.35, '#ffffff', '#e2e8f0');
+
+    // Falling bomb reticle shrinking to center
+    if (p < 0.78) {
+      const r = 34 * (1 - p / 0.78) + 4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // White-hot thermal blast bloom
+      const bp = (p - 0.78) / 0.22;
+      const br = 12 + bp * 75;
+      const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, br);
+      bg.addColorStop(0, 'rgba(255,255,255,1)');
+      bg.addColorStop(0.6, `rgba(240,245,255,${(1 - bp * 0.4).toFixed(2)})`);
+      bg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.font = 'bold 9.5px monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText('FLIR WHOT  ALT 110m', 8, 16);
+    if (pip.inEwZone) {
+      this._drawPipStaticNoise(ctx, W, H, 0.4, timeSec);
+    }
+  }
+
+  _renderPipAssaultCam(ctx, W, H, p, timeSec, pip) {
+    // Wide-angle helmet/chest action-cam with handheld shake & muzzle flashes
+    const shakeX = Math.sin(timeSec * 36 + pip.seed) * 3.5;
+    const shakeY = Math.cos(timeSec * 29 + pip.seed) * 2.8;
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // Overcast combat sky + ruined silhouette skyline
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+    sky.addColorStop(0, '#1e2730');
+    sky.addColorStop(1, '#3b444c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(-10, -10, W + 20, H * 0.58);
+
+    ctx.fillStyle = '#1b2024';
+    ctx.fillRect(-10, H * 0.48, W + 20, H * 0.6);
+    // Ruined walls / parapet shapes
+    ctx.fillStyle = '#262b30';
+    ctx.fillRect(10, H * 0.34, 48, 42);
+    ctx.fillRect(W - 68, H * 0.31, 60, 48);
+
+    // Enemy target silhouette ahead in sector
+    this._drawPipTargetSilhouette(ctx, pip.targetType, W * 0.5, H * 0.52, 1.0 + p * 0.28, '#14171a', '#94a3b8');
+
+    // Burst fire tracers & bright muzzle flash
+    const burst = Math.sin(timeSec * 32) > 0.25 && p < 0.85;
+    if (burst) {
+      // Muzzle flash star at bottom-right rifle barrel
+      const mx = W - 54;
+      const my = H - 30;
+      const mg = ctx.createRadialGradient(mx, my, 2, mx, my, 36);
+      mg.addColorStop(0, 'rgba(255, 250, 210, 0.95)');
+      mg.addColorStop(0.5, 'rgba(251, 146, 60, 0.65)');
+      mg.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(mx, my, 36, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tracer streaks toward target
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.9)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(mx, my);
+      ctx.lineTo(W * 0.5 + (hash2d(1, Math.floor(timeSec * 30), 7) - 0.5) * 28, H * 0.52 + (hash2d(2, Math.floor(timeSec * 30), 9) - 0.5) * 14);
+      ctx.stroke();
+
+      // Warm screen flash wash
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.09)';
+      ctx.fillRect(-10, -10, W + 20, H + 20);
+    }
+
+    // Weapon barrel silhouette in foreground right
+    ctx.fillStyle = '#0b0e12';
+    ctx.beginPath();
+    ctx.moveTo(W + 10, H + 10);
+    ctx.lineTo(W - 58, H - 32);
+    ctx.lineTo(W - 44, H - 38);
+    ctx.lineTo(W + 10, H - 8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+
+    // Wide-angle GoPro lens vignette & timestamp
+    const v = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.25, W * 0.5, H * 0.5, W * 0.65);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,0,0.58)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.font = 'bold 9px monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText('CAM-02 WIDE 1080P60', 8, 15);
   }
 }

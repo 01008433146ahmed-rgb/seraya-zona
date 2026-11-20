@@ -12,23 +12,29 @@ import {
   CONTROL_LINKS,
   WARHEADS,
   WEATHER,
+  TIME_OF_DAY,
   TERRAIN,
   UNIT_STATUSES,
   VETERAN_TRAITS,
+  COMMANDER_TRAITS,
+  ATTACHMENTS,
   UNIT_TYPES,
   UNIT_LIST,
   HQ_SUPPORT,
   SCENARIOS,
   getUnitType,
-  getScenarioById
+  getScenarioById,
+  unitHasThermal
 } from '../core/config.js';
 import {
+  createInitialState,
   getAliveUnits,
   getSelectedUnit,
   getUnitAt,
   getTile,
   getElevation
 } from '../core/state.js';
+import { UnitManager } from '../core/units.js';
 import { drawUnitThumbnail } from './renderer.js';
 
 const UNIT_CATEGORIES = [
@@ -56,6 +62,10 @@ export class UIManager {
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
     this.armyFilterCategory = 'all';
     this.armySelection = {};
+    this.briefAttachments = { k9_dog: 1, thermal_optics: 0, trench_ew: 0 };
+    this._cmdScratchState = null;
+    this.commanderPool = [];
+    this.selectedCommanderId = null;
     this.lastState = null;
     this.lastUiState = null;
 
@@ -146,8 +156,50 @@ export class UIManager {
     this.selectedScenarioId = sc.id;
     this.briefWeather = sc.defaultWeather || 'clear';
     this.briefFaction = sc.playerFaction || 'blue';
+    if (!this.commanderPool.length) {
+      this._initBriefCommanderPool();
+    }
     this._el('briefing-screen')?.classList.remove('hidden');
     this.renderBriefing();
+  }
+
+  _initBriefCommanderPool() {
+    this._cmdScratchState = createInitialState({
+      scenarioId: this.selectedScenarioId,
+      rngSeed: (Date.now() & 0xffffffff) >>> 0
+    });
+    this.commanderPool = UnitManager.generateCommanderPool(this._cmdScratchState, 3);
+    this.selectedCommanderId = this.commanderPool[0]?.id || null;
+  }
+
+  rerollBriefCommanders() {
+    if (!this._cmdScratchState) {
+      this._initBriefCommanderPool();
+    } else {
+      this.commanderPool = UnitManager.rerollCommanderPool(this._cmdScratchState);
+      this.selectedCommanderId = this.commanderPool[0]?.id || null;
+    }
+    this.renderBriefing();
+    if (!this._isHidden('army-screen')) {
+      this.renderArmyBuilder();
+    }
+  }
+
+  getSelectedCommander() {
+    return (
+      this.commanderPool.find((c) => c.id === this.selectedCommanderId) ||
+      this.commanderPool[0] ||
+      null
+    );
+  }
+
+  getAttachmentsSpent() {
+    let spent = 0;
+    for (const [attId, cnt] of Object.entries(this.briefAttachments || {})) {
+      const def = ATTACHMENTS[attId];
+      if (def && cnt > 0) spent += def.cost * cnt;
+    }
+    return spent;
   }
 
   hideBriefing() {
@@ -463,6 +515,85 @@ export class UIManager {
     const startBtn = this._el('br-start-btn');
     startBtn.textContent =
       sc.id === 'free_battle' ? t(lang, 'briefing.custom_army') : t(lang, 'briefing.start');
+
+    this._renderBriefCommanderAndAttachments();
+  }
+
+  _renderBriefCommanderAndAttachments() {
+    const lang = this.lang;
+    const cmdTitle = this._el('br-cmd-title');
+    if (cmdTitle) cmdTitle.textContent = t(lang, 'commander.section_title');
+    const rerollBtn = this._el('br-cmd-reroll');
+    if (rerollBtn) rerollBtn.textContent = t(lang, 'commander.reroll');
+
+    const poolEl = this._el('br-cmd-pool');
+    if (poolEl) {
+      if (!this.commanderPool.length) this._initBriefCommanderPool();
+      poolEl.innerHTML = '';
+      for (const cmd of this.commanderPool) {
+        const isSel = cmd.id === this.selectedCommanderId;
+        const isRare = cmd.rarity === 'rare';
+        const card = document.createElement('div');
+        card.className = 'cmd-card' + (isSel ? ' selected' : '') + (isRare ? ' rare' : '');
+        const rarCls = isRare ? 'tag-amber' : cmd.rarity === 'uncommon' ? 'tag-cyan' : '';
+        card.innerHTML = `
+          <div class="cmd-card-top">
+            <span class="cmd-name">${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)}</span>
+            <span class="tag ${rarCls}">${t(lang, `commander.rarity.${cmd.rarity}`)}</span>
+          </div>
+          <div class="cmd-trait">${t(lang, cmd.traitNameKey)}</div>
+          <div class="cmd-desc">${t(lang, cmd.traitDescKey)}</div>
+        `;
+        card.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.selectedCommanderId = cmd.id;
+          this._renderBriefCommanderAndAttachments();
+        });
+        poolEl.appendChild(card);
+      }
+    }
+
+    const attTitle = this._el('br-att-title');
+    if (attTitle) attTitle.textContent = t(lang, 'attachment.section_title');
+    const attBar = this._el('br-attach-bar');
+    if (attBar) {
+      attBar.innerHTML = '';
+      for (const att of Object.values(ATTACHMENTS)) {
+        const cnt = this.briefAttachments[att.id] || 0;
+        const card = document.createElement('div');
+        card.className = 'attach-card' + (cnt > 0 ? ' active' : '');
+        card.innerHTML = `
+          <div class="attach-head">
+            <span class="attach-title">[${att.tag}] ${t(lang, att.nameKey)}</span>
+            <span class="tag tag-amber">${att.cost}</span>
+          </div>
+          <div class="attach-desc">${t(lang, att.descKey)}</div>
+          <div class="attach-ctrl">
+            <span class="tag">${cnt > 0 ? `×${cnt}` : '0'}</span>
+            <div class="uc-stepper">
+              <button type="button" class="att-dec" ${cnt <= 0 ? 'disabled' : ''}>-</button>
+              <span class="uc-count">${cnt}</span>
+              <button type="button" class="att-inc" ${cnt >= 3 ? 'disabled' : ''}>+</button>
+            </div>
+          </div>
+        `;
+        card.querySelector('.att-dec')?.addEventListener('click', () => {
+          if ((this.briefAttachments[att.id] || 0) > 0) {
+            this.briefAttachments[att.id]--;
+            this.handlers.onUiClick?.();
+            this._renderBriefCommanderAndAttachments();
+          }
+        });
+        card.querySelector('.att-inc')?.addEventListener('click', () => {
+          if ((this.briefAttachments[att.id] || 0) < 3) {
+            this.briefAttachments[att.id] = (this.briefAttachments[att.id] || 0) + 1;
+            this.handlers.onUiClick?.();
+            this._renderBriefCommanderAndAttachments();
+          }
+        });
+        attBar.appendChild(card);
+      }
+    }
   }
 
   // ── Army Builder ──
@@ -557,6 +688,28 @@ export class UIManager {
       catsEl.appendChild(btn);
     }
 
+    // Compact Commander & Attachments loadout strip
+    const loadBar = this._el('army-loadout-bar');
+    if (loadBar) {
+      if (!this.commanderPool.length) this._initBriefCommanderPool();
+      const cmd = this.getSelectedCommander();
+      const cmdLabel = cmd
+        ? `${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} — ${t(lang, cmd.traitNameKey)}`
+        : '';
+      const attSummary = Object.values(ATTACHMENTS)
+        .map((a) => `${a.tag}:${this.briefAttachments[a.id] || 0}`)
+        .join(' | ');
+      loadBar.innerHTML = `
+        <span class="tag ${cmd?.rarity === 'rare' ? 'tag-amber' : 'tag-cyan'}">${t(lang, 'commander.section_title')}: ${cmdLabel}</span>
+        <button class="btn btn-sm btn-cyan" id="army-cmd-reroll" type="button">${t(lang, 'commander.reroll')}</button>
+        <span class="tag">${t(lang, 'attachment.section_title')}: ${attSummary}</span>
+      `;
+      loadBar.querySelector('#army-cmd-reroll')?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.rerollBriefCommanders();
+      });
+    }
+
     // Unit cards
     const grid = this._el('army-grid');
     grid.innerHTML = '';
@@ -644,6 +797,13 @@ export class UIManager {
     // Top Command Bar
     this._el('hud-brand').textContent = t(lang, 'app.title');
     this._el('hud-turn').textContent = t(lang, 'hud.turn', { turn: state.turn });
+    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    const timeEl = this._el('hud-time');
+    if (timeEl) {
+      timeEl.textContent = `${tDef.code} ${t(lang, tDef.nameKey)}`;
+      timeEl.className = `tag tod-${tDef.id}`;
+      timeEl.setAttribute('title', t(lang, tDef.descKey));
+    }
     const wDef = WEATHER[state.weather] || WEATHER.clear;
     this._el('hud-weather').textContent = `${t(lang, 'hud.weather_label')}: ${t(lang, wDef.nameKey)}`;
 
@@ -663,6 +823,22 @@ export class UIManager {
     endBtn.textContent = t(lang, 'hud.end_turn');
     skipBtn.disabled = !isPlayerTurn;
     endBtn.disabled = !isPlayerTurn;
+
+    const camBtn = this._el('btn-cam-mode');
+    if (camBtn) {
+      const isFlir = uiState.cameraMode === 'flir';
+      camBtn.textContent = t(lang, isFlir ? 'camera.flir' : 'camera.optic');
+      camBtn.setAttribute('title', t(lang, 'camera.toggle_title'));
+      camBtn.classList.toggle('active-flir', isFlir);
+      camBtn.classList.toggle('btn-cyan', !isFlir);
+    }
+    const pipBtn = this._el('btn-pip-toggle');
+    if (pipBtn) {
+      const pipOn = uiState.pipEnabled !== false;
+      pipBtn.textContent = t(lang, pipOn ? 'camera.pip_on' : 'camera.pip_off');
+      pipBtn.setAttribute('title', t(lang, 'camera.pip_title'));
+      pipBtn.classList.toggle('active-toggle', pipOn);
+    }
 
     const threatBtn = this._el('btn-threat');
     const supplyBtn = this._el('btn-supply');
@@ -860,6 +1036,26 @@ export class UIManager {
       .map((tr) => `<span class="tag tag-amber" title="${t(lang, tr.descKey)}">${t(lang, tr.nameKey)}</span>`)
       .join('');
 
+    const attachmentsHtml = (u.attachments || [])
+      .map((attId) => ATTACHMENTS[attId])
+      .filter(Boolean)
+      .map((att) => {
+        const extra =
+          att.id === 'k9_dog' && u.dogCallsignKey
+            ? `: ${t(lang, u.dogCallsignKey)}`
+            : '';
+        const cls = att.id === 'k9_dog' ? 'tag-amber' : 'tag-cyan';
+        return `<span class="tag ${cls}" title="${t(lang, att.descKey)}">[${att.tag}]${extra}</span>`;
+      })
+      .join('');
+
+    const woundedTag = u.hasWounded
+      ? `<span class="tag tag-red" title="${t(lang, 'status.wounded.desc', { turns: u.woundedTimer || 0 })}">${t(lang, 'status.wounded.badge', { turns: u.woundedTimer || 0 })}</span>`
+      : '';
+    const thermalTag = unitHasThermal(u)
+      ? `<span class="tag tag-cyan">${t(lang, 'hud.thermal_badge')}</span>`
+      : '';
+
     box.innerHTML = `
       <div class="insp-head">
         <canvas class="insp-thumb" width="52" height="42"></canvas>
@@ -879,8 +1075,11 @@ export class UIManager {
       </div>
       <div class="insp-tags">
         <span class="tag" style="color:${statusDef.color};border-color:${statusDef.color}">${t(lang, statusDef.nameKey)}</span>
+        ${woundedTag}
+        ${thermalTag}
         ${u.status !== 'out_of_supply' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
         ${u.ewActive ? `<span class="tag tag-cyan">${t(lang, 'hud.ew_active')}</span>` : ''}
+        ${attachmentsHtml}
         ${traitsHtml}
       </div>
       <div class="unit-actions" id="unit-actions"></div>
@@ -1144,11 +1343,22 @@ export class UIManager {
     if (defender.spotted) {
       rows.push(`<div style="color:var(--cyan)">${t(lang, 'combat.spotted_bonus')}</div>`);
     }
+    if (state.timeOfDay === 'night' && aDef?.isNightBomber) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.night_bomber')}</div>`);
+    } else if (state.timeOfDay === 'night' && unitHasThermal(attacker)) {
+      rows.push(`<div style="color:var(--cyan)">${t(lang, 'combat.night_thermal')}</div>`);
+    }
+    if (preview.k9Warning) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.k9_warning')}</div>`);
+    }
     this._el('cp-details').innerHTML = rows.join('');
 
     const warnEl = this._el('cp-warn');
     if (preview.jammed) {
       warnEl.textContent = preview.jamReasonKey ? t(lang, preview.jamReasonKey) : t(lang, 'combat.jammed_warning');
+      warnEl.classList.remove('hidden');
+    } else if ((preview.trenchEwJamChance || 0) > 0) {
+      warnEl.textContent = t(lang, 'combat.trench_ew_risk', { pct: Math.round(preview.trenchEwJamChance * 100) });
       warnEl.classList.remove('hidden');
     } else {
       warnEl.classList.add('hidden');
@@ -1195,7 +1405,7 @@ export class UIManager {
           const rawParams = ev.params || {};
           const resolved = {};
           for (const [k, v] of Object.entries(rawParams)) {
-            if (typeof v === 'string' && (v.startsWith('unit.') || v.startsWith('trait.') || v.startsWith('terrain.') || v.startsWith('status.'))) {
+            if (typeof v === 'string' && (v.startsWith('unit.') || v.startsWith('trait.') || v.startsWith('terrain.') || v.startsWith('status.') || v.startsWith('time.'))) {
               resolved[k] = t(lang, v);
             } else {
               resolved[k] = v;
@@ -1203,6 +1413,7 @@ export class UIManager {
           }
           if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
           if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
+          if (rawParams.timeKey) resolved.time = t(lang, rawParams.timeKey);
           return `<li>- ${t(lang, ev.key, resolved)}</li>`;
         })
         .join('');
@@ -1295,6 +1506,11 @@ export class UIManager {
       this._el('br-faction-note').textContent = t(this.lang, fDef.doctrineKey);
     });
 
+    this._el('br-cmd-reroll')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.rerollBriefCommanders();
+    });
+
     this._el('br-back-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.hideBriefing();
@@ -1313,7 +1529,9 @@ export class UIManager {
           difficulty: this.briefDifficulty,
           weather: this.briefWeather,
           playerFaction: this.briefFaction,
-          customSelection: null
+          customSelection: null,
+          commander: this.getSelectedCommander(),
+          attachments: { ...this.briefAttachments }
         });
       }
     });
@@ -1339,8 +1557,23 @@ export class UIManager {
         difficulty: this.briefDifficulty,
         weather: this.briefWeather,
         playerFaction: this.briefFaction,
-        customSelection: this.getArmySelectionList()
+        customSelection: this.getArmySelectionList(),
+        commander: this.getSelectedCommander(),
+        attachments: { ...this.briefAttachments }
       });
+    });
+
+    this._el('btn-cam-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleCameraMode?.();
+    });
+    this._el('btn-pip-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTogglePip?.();
+    });
+    this._el('pip-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onClosePip?.();
     });
 
     this._el('btn-skip-phase')?.addEventListener('click', () => {
