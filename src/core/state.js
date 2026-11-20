@@ -19,11 +19,14 @@ export const ACTION_MODES = Object.freeze([
   'hq_artillery',
   'hq_missile',
   'paratroop',
+  'embark',
   'engineer_trench',
   'engineer_bunker',
   'engineer_mine',
   'engineer_fort',
   'engineer_disarm',
+  'engineer_repair',
+  'repair',
   'resupply'
 ]);
 

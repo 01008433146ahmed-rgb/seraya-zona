@@ -1,0 +1,1412 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
+// ═══════════════════════════════════════════════════════════════════════
+
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import {
+  GAME_CONSTANTS,
+  AI_DIFFICULTIES,
+  PHASES,
+  FACTIONS,
+  CHASSIS,
+  CONTROL_LINKS,
+  WARHEADS,
+  WEATHER,
+  TERRAIN,
+  UNIT_STATUSES,
+  VETERAN_TRAITS,
+  UNIT_TYPES,
+  UNIT_LIST,
+  HQ_SUPPORT,
+  SCENARIOS,
+  getUnitType,
+  getScenarioById
+} from '../core/config.js';
+import {
+  getAliveUnits,
+  getSelectedUnit,
+  getUnitAt,
+  getTile,
+  getElevation
+} from '../core/state.js';
+import { drawUnitThumbnail } from './renderer.js';
+
+const UNIT_CATEGORIES = [
+  'all',
+  'infantry',
+  'recon',
+  'drone',
+  'armor',
+  'artillery',
+  'support',
+  'air',
+  'naval',
+  'strike',
+  'fortification'
+];
+
+export class UIManager {
+  constructor() {
+    this.lang = DEFAULT_LANG;
+    this.muted = false;
+    this.handlers = {};
+    this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
+    this.briefDifficulty = 'medium';
+    this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
+    this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
+    this.armyFilterCategory = 'all';
+    this.armySelection = {};
+    this.lastState = null;
+    this.lastUiState = null;
+
+    this._announceTimer = null;
+    this._summaryTimer = null;
+    this._titleAnimId = null;
+    this._titleParticles = [];
+    this._domBound = false;
+  }
+
+  bindHandlers(handlers = {}) {
+    this.handlers = handlers;
+    if (!this._domBound) {
+      this._bindDomEvents();
+      this._domBound = true;
+    }
+    this.renderTitleScreen();
+  }
+
+  setLanguage(lang) {
+    if (!SUPPORTED_LANGS.includes(lang)) return;
+    this.lang = lang;
+    if (typeof document !== 'undefined') {
+      document.title = t(lang, 'app.title');
+    }
+    if (this.lastState) {
+      this.lastState.lang = lang;
+    }
+    this.refreshAllVisibleScreens();
+  }
+
+  setMuted(muted) {
+    this.muted = !!muted;
+    this._updateAudioButtons();
+  }
+
+  refreshAllVisibleScreens() {
+    this.renderTitleScreen();
+    if (!this._isHidden('briefing-screen')) {
+      this.renderBriefing();
+    }
+    if (!this._isHidden('army-screen')) {
+      this.renderArmyBuilder();
+    }
+    if (!this._isHidden('game-screen') && this.lastState) {
+      this.updateHud(this.lastState, this.lastUiState || {});
+    }
+    if (!this._isHidden('tutorial-modal')) {
+      this.renderTutorialText();
+    }
+    if (!this._isHidden('gameover-modal') && this.lastState) {
+      this.showGameOver(this.lastState);
+    }
+  }
+
+  _el(id) {
+    return document.getElementById(id);
+  }
+
+  _isHidden(id) {
+    const node = this._el(id);
+    return !node || node.classList.contains('hidden');
+  }
+
+  _showScreen(screenId) {
+    for (const id of ['title-screen', 'army-screen', 'game-screen']) {
+      const el = this._el(id);
+      if (el) el.classList.toggle('hidden', id !== screenId);
+    }
+    if (screenId === 'title-screen') {
+      this._startTitleBgAnim();
+    } else {
+      this._stopTitleBgAnim();
+    }
+  }
+
+  showTitle() {
+    this._el('briefing-screen')?.classList.add('hidden');
+    this._el('gameover-modal')?.classList.add('hidden');
+    this._el('combat-preview')?.classList.add('hidden');
+    this._showScreen('title-screen');
+    this.renderTitleScreen();
+  }
+
+  showBriefing(scenarioId) {
+    const sc = getScenarioById(scenarioId) || SCENARIOS[0];
+    if (!sc) return;
+    this.selectedScenarioId = sc.id;
+    this.briefWeather = sc.defaultWeather || 'clear';
+    this.briefFaction = sc.playerFaction || 'blue';
+    this._el('briefing-screen')?.classList.remove('hidden');
+    this.renderBriefing();
+  }
+
+  hideBriefing() {
+    this._el('briefing-screen')?.classList.add('hidden');
+  }
+
+  showArmyBuilder() {
+    this.hideBriefing();
+    this._showScreen('army-screen');
+    this._resetArmySelection();
+    this.renderArmyBuilder();
+  }
+
+  showGameScreen() {
+    this.hideBriefing();
+    this._el('gameover-modal')?.classList.add('hidden');
+    this._showScreen('game-screen');
+  }
+
+  showTutorial() {
+    this.renderTutorialText();
+    this._el('tutorial-modal')?.classList.remove('hidden');
+  }
+
+  hideTutorial() {
+    this._el('tutorial-modal')?.classList.add('hidden');
+  }
+
+  // ── Title Screen & Procedural Diorama Thumbnails ──
+
+  renderTitleScreen() {
+    const lang = this.lang;
+    const tagEl = this._el('title-mode-tag');
+    if (tagEl) tagEl.textContent = t(lang, 'app.tag');
+
+    const headEl = this._el('title-heading');
+    if (headEl) headEl.textContent = t(lang, 'app.title');
+
+    const subEl = this._el('title-subtitle');
+    if (subEl) subEl.textContent = t(lang, 'app.subtitle');
+
+    const langBtn = this._el('title-lang-btn');
+    if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+
+    this._updateAudioButtons();
+
+    const grid = this._el('scenario-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    SCENARIOS.forEach((sc, idx) => {
+      const card = document.createElement('div');
+      card.className = 'scenario-card' + (idx === 0 ? ' flagship' : '');
+
+      const diffTagClass =
+        sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
+      const factionTagClass = sc.playerFaction === 'blue' ? 'tag-blue' : 'tag-red';
+      const weatherDef = WEATHER[sc.defaultWeather] || WEATHER.clear;
+
+      card.innerHTML = `
+        <div class="sc-head">
+          <canvas class="sc-thumb" width="84" height="50"></canvas>
+          <div class="sc-title-col">
+            <div class="sc-name">${t(lang, sc.nameKey)}</div>
+            <div class="sc-badges">
+              <span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>
+              <span class="tag ${factionTagClass}">${t(lang, `faction.${sc.playerFaction}.short`)}</span>
+              <span class="tag tag-cyan">${weatherDef.code}</span>
+              <span class="tag">${sc.width}x${sc.height}</span>
+            </div>
+          </div>
+        </div>
+        <div class="sc-desc">${t(lang, sc.descKey)}</div>
+      `;
+
+      const thumb = card.querySelector('.sc-thumb');
+      if (thumb) this._drawScenarioThumbnail(thumb, sc);
+
+      card.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.showBriefing(sc.id);
+      });
+
+      grid.appendChild(card);
+    });
+
+    if (!this._isHidden('title-screen')) {
+      this._startTitleBgAnim();
+    }
+  }
+
+  _drawScenarioThumbnail(canvas, sc) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = sc.defaultWeather === 'winter_frost' ? '#202b36' : '#182918';
+    ctx.fillRect(0, 0, w, h);
+
+    if (sc.mapGen === 'highway_ambush') {
+      ctx.fillStyle = '#1f3d1d';
+      ctx.fillRect(0, 0, w, 14);
+      ctx.fillRect(0, 36, w, 14);
+      ctx.strokeStyle = '#6c757d';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(w, 38);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      for (let i = 0; i < 4; i++) ctx.fillRect(14 + i * 14, 15 + i * 5, 6, 4);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(46, 6, 5, 4);
+      ctx.fillRect(28, 39, 5, 4);
+    } else if (sc.mapGen === 'urban' || sc.mapGen === 'siege') {
+      ctx.fillStyle = '#2d3748';
+      for (let gy = 4; gy < h - 4; gy += 11) {
+        for (let gx = 4; gx < w - 4; gx += 12) {
+          if ((gx + gy) % 3 !== 0) ctx.fillRect(gx, gy, 8, 7);
+        }
+      }
+      ctx.strokeStyle = '#4a5568';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+    } else if (sc.mapGen === 'industrial') {
+      ctx.fillStyle = '#4a5568';
+      ctx.fillRect(28, 14, 28, 22);
+      ctx.strokeStyle = '#a07848';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(18, 9, 48, 32);
+    } else if (sc.mapGen === 'river') {
+      ctx.fillStyle = '#1b4f8a';
+      ctx.fillRect(0, 18, w, 14);
+      ctx.fillStyle = '#9ca3af';
+      ctx.fillRect(24, 17, 6, 16);
+      ctx.fillRect(54, 17, 6, 16);
+    } else if (sc.mapGen === 'defense') {
+      ctx.strokeStyle = '#a67c52';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(6, 28);
+      ctx.lineTo(w - 6, 28);
+      ctx.moveTo(10, 38);
+      ctx.lineTo(w - 10, 38);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#254a24';
+      ctx.beginPath();
+      ctx.arc(24, 18, 10, 0, Math.PI * 2);
+      ctx.arc(60, 32, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6c757d';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, 0);
+      ctx.lineTo(w / 2, h);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(224,168,54,0.35)';
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  }
+
+  _startTitleBgAnim() {
+    if (this._titleAnimId) return;
+    const canvas = this._el('title-bg-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    if (!this._titleParticles.length) {
+      for (let i = 0; i < 26; i++) {
+        this._titleParticles.push({
+          x: (i * 97) % 1000 / 1000,
+          y: (i * 61) % 1000 / 1000,
+          vx: ((i % 5) - 2) * 0.00015,
+          vy: -0.00018 - (i % 3) * 0.00008,
+          r: 2 + (i % 4)
+        });
+      }
+    }
+
+    let angle = 0;
+    const frame = () => {
+      if (this._isHidden('title-screen')) {
+        this._titleAnimId = null;
+        return;
+      }
+      const w = (canvas.width = window.innerWidth);
+      const h = (canvas.height = window.innerHeight);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle isometric grid lines
+      ctx.strokeStyle = 'rgba(72, 176, 209, 0.09)';
+      ctx.lineWidth = 1;
+      for (let i = -8; i <= 14; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 120, 0);
+        ctx.lineTo(i * 120 + h * 1.4, h);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(i * 120, h);
+        ctx.lineTo(i * 120 + h * 1.4, 0);
+        ctx.stroke();
+      }
+
+      // Tactical radar rings
+      const cx = w * 0.5;
+      const cy = h * 0.54;
+      const maxR = Math.min(w, h) * 0.42;
+      ctx.strokeStyle = 'rgba(224, 168, 54, 0.14)';
+      for (let r = 1; r <= 3; r++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, (maxR * r) / 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Rotating radar sweep
+      angle = (angle + 0.01) % (Math.PI * 2);
+      ctx.fillStyle = 'rgba(72, 176, 209, 0.07)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, maxR, angle, angle + 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Embers / dust
+      ctx.fillStyle = 'rgba(224, 168, 54, 0.4)';
+      for (const p of this._titleParticles) {
+        p.x = (p.x + p.vx + 1) % 1;
+        p.y = (p.y + p.vy + 1) % 1;
+        ctx.beginPath();
+        ctx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      this._titleAnimId = requestAnimationFrame(frame);
+    };
+    this._titleAnimId = requestAnimationFrame(frame);
+  }
+
+  _stopTitleBgAnim() {
+    if (this._titleAnimId) {
+      cancelAnimationFrame(this._titleAnimId);
+      this._titleAnimId = null;
+    }
+  }
+
+  // ── Briefing Modal ──
+
+  renderBriefing() {
+    const lang = this.lang;
+    const sc = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+    if (!sc) return;
+
+    this._el('br-title').textContent = t(lang, sc.nameKey);
+    this._el('br-lang-btn').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    this._el('br-desc').textContent = t(lang, sc.descKey);
+    this._el('br-obj-label').textContent = t(lang, 'briefing.objective');
+    this._el('br-obj').textContent = t(lang, sc.objKey);
+    this._el('br-tips-label').textContent = t(lang, 'briefing.tips');
+    this._el('br-tips').textContent = t(lang, sc.tipsKey);
+
+    const diffTagClass =
+      sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
+    this._el('br-meta').innerHTML = `
+      <span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>
+      <span class="tag tag-cyan">${t(lang, 'briefing.map_size', { w: sc.width, h: sc.height })}</span>
+      <span class="tag tag-amber">${sc.presetForces ? t(lang, 'briefing.preset_mode') : `${t(lang, 'army.budget')}: ${sc.budget}`}</span>
+    `;
+
+    this._el('br-diff-label').textContent = t(lang, 'briefing.difficulty');
+    this._el('br-weather-label').textContent = t(lang, 'briefing.weather');
+    this._el('br-faction-label').textContent = t(lang, 'briefing.faction');
+
+    const diffSel = this._el('br-diff');
+    diffSel.innerHTML = Object.values(AI_DIFFICULTIES)
+      .map(
+        (d) =>
+          `<option value="${d.id}" ${d.id === this.briefDifficulty ? 'selected' : ''}>${t(lang, d.nameKey)}</option>`
+      )
+      .join('');
+
+    const weatherSel = this._el('br-weather');
+    weatherSel.innerHTML = Object.values(WEATHER)
+      .map(
+        (w) =>
+          `<option value="${w.id}" ${w.id === this.briefWeather ? 'selected' : ''}>${t(lang, w.nameKey)}</option>`
+      )
+      .join('');
+
+    const factionSel = this._el('br-faction');
+    factionSel.innerHTML = Object.values(FACTIONS)
+      .map(
+        (f) =>
+          `<option value="${f.id}" ${f.id === this.briefFaction ? 'selected' : ''}>${t(lang, f.nameKey)}</option>`
+      )
+      .join('');
+    factionSel.disabled = sc.id !== 'free_battle' && !!sc.presetForces;
+
+    const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+    const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+    this._el('br-weather-note').textContent = `${t(lang, wDef.nameKey)}: ${t(lang, wDef.descKey)}`;
+    this._el('br-faction-note').textContent = t(lang, fDef.doctrineKey);
+
+    this._el('br-back-btn').textContent = t(lang, 'app.back');
+    const customBtn = this._el('br-custom-btn');
+    customBtn.textContent = t(lang, 'briefing.custom_army');
+    customBtn.classList.toggle('hidden', sc.id === 'free_battle');
+
+    const startBtn = this._el('br-start-btn');
+    startBtn.textContent =
+      sc.id === 'free_battle' ? t(lang, 'briefing.custom_army') : t(lang, 'briefing.start');
+  }
+
+  // ── Army Builder ──
+
+  _resetArmySelection() {
+    this.armySelection = {};
+    this.armyFilterCategory = 'all';
+    for (const u of UNIT_LIST) {
+      this.armySelection[u.id] = 0;
+    }
+  }
+
+  getArmyBudgetMax() {
+    const sc = getScenarioById(this.selectedScenarioId);
+    return sc?.budget || GAME_CONSTANTS.DEFAULT_BUDGET;
+  }
+
+  getArmySpent() {
+    let spent = 0;
+    for (const u of UNIT_LIST) {
+      spent += (this.armySelection[u.id] || 0) * u.cost;
+    }
+    return spent;
+  }
+
+  getArmyTotalCount() {
+    return Object.values(this.armySelection).reduce((sum, n) => sum + (n || 0), 0);
+  }
+
+  getArmySelectionList() {
+    return UNIT_LIST.filter((u) => (this.armySelection[u.id] || 0) > 0).map((u) => ({
+      typeId: u.id,
+      count: this.armySelection[u.id]
+    }));
+  }
+
+  autoPickArmy() {
+    this._resetArmySelection();
+    const maxB = this.getArmyBudgetMax();
+    const blueCore = ['rec', 'fpv', 'fpv_fiber', 'atg', 'inf', 'inf', 'ass', 'mor', 'supply_truck', 'rer_station', 'eng'];
+    const redCore = ['tnk', 'apc', 'ew', 'mrl', 'inf', 'inf', 'fpv', 'supply_truck', 'rec', 'hel'];
+    const picks = this.briefFaction === 'red' ? redCore : blueCore;
+
+    for (const id of picks) {
+      const def = getUnitType(id);
+      if (!def) continue;
+      if (def.faction !== 'both' && def.faction !== this.briefFaction) continue;
+      if (maxB - this.getArmySpent() >= def.cost) {
+        this.armySelection[id] = (this.armySelection[id] || 0) + 1;
+      }
+    }
+    this.renderArmyBuilder();
+  }
+
+  renderArmyBuilder() {
+    const lang = this.lang;
+    const maxB = this.getArmyBudgetMax();
+    const spent = this.getArmySpent();
+    const remaining = maxB - spent;
+    const count = this.getArmyTotalCount();
+    const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+    const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+
+    this._el('army-back-btn').textContent = t(lang, 'app.back');
+    this._el('army-title').textContent = t(lang, 'army.title');
+    this._el('army-budget-lbl').textContent = t(lang, 'army.budget');
+    this._el('army-budget').textContent = String(remaining);
+    this._el('army-budget-max').textContent = String(maxB);
+    this._el('army-meta-pill').textContent = `${t(lang, fDef.shortKey)} | ${t(lang, wDef.nameKey)}`;
+    this._el('army-auto-btn').textContent = t(lang, 'army.auto');
+    this._el('army-clear-btn').textContent = t(lang, 'army.clear');
+    this._el('army-lang-btn').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    this._el('army-count-label').textContent = t(lang, 'army.units_count', { count });
+
+    const startBtn = this._el('army-start-btn');
+    startBtn.textContent = t(lang, 'army.start');
+    startBtn.disabled = count === 0;
+
+    // Category tabs
+    const catsEl = this._el('army-cats');
+    catsEl.innerHTML = '';
+    for (const cat of UNIT_CATEGORIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm' + (this.armyFilterCategory === cat ? ' active-toggle' : '');
+      btn.textContent = t(lang, `cat.${cat}`);
+      btn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.armyFilterCategory = cat;
+        this.renderArmyBuilder();
+      });
+      catsEl.appendChild(btn);
+    }
+
+    // Unit cards
+    const grid = this._el('army-grid');
+    grid.innerHTML = '';
+    const availableUnits = UNIT_LIST.filter(
+      (u) =>
+        (u.faction === 'both' || u.faction === this.briefFaction) &&
+        (this.armyFilterCategory === 'all' || u.category === this.armyFilterCategory)
+    );
+
+    for (const u of availableUnits) {
+      const pickedCount = this.armySelection[u.id] || 0;
+      const card = document.createElement('div');
+      card.className = 'unit-card' + (pickedCount > 0 ? ' picked' : '');
+
+      const linkTag =
+        u.controlLink === 'fiber_optic'
+          ? 'tag-cyan'
+          : u.controlLink === 'radio'
+            ? 'tag-amber'
+            : u.controlLink === 'autonomous'
+              ? 'tag-purple'
+              : '';
+      const ammoStr = u.ammo !== null ? `${t(lang, 'hud.ammo_label')}:${u.ammo}` : '';
+      const batStr = u.battery !== null ? `${t(lang, 'hud.battery_label')}:${u.battery}` : '';
+
+      card.innerHTML = `
+        <div class="uc-top">
+          <canvas class="uc-preview" width="56" height="44"></canvas>
+          <div class="uc-meta">
+            <div class="uc-name-row">
+              <span class="uc-name" title="${t(lang, u.nameKey)}">${t(lang, u.nameKey)}</span>
+              <span class="uc-cost">${u.cost}</span>
+            </div>
+            <div class="uc-stats">${t(lang, 'army.stat_hp')}:${u.hp} ${t(lang, 'army.stat_ap')}:${u.ap} ${t(lang, 'army.stat_range')}:${u.range} ${t(lang, 'army.stat_dmg')}:${u.damage}</div>
+            <div class="uc-tags">
+              <span class="tag">${t(lang, `chassis.${u.chassis}.name`).split('/')[0].trim()}</span>
+              ${u.controlLink !== 'crew' ? `<span class="tag ${linkTag}">${t(lang, `link.${u.controlLink}.name`).split('(')[0].trim()}</span>` : ''}
+              ${ammoStr ? `<span class="tag">${ammoStr}</span>` : ''}
+              ${batStr ? `<span class="tag">${batStr}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="uc-desc">${t(lang, u.descKey)}</div>
+        <div class="uc-buy-row">
+          <span class="tag ${u.faction === 'blue' ? 'tag-blue' : u.faction === 'red' ? 'tag-red' : ''}">${u.faction === 'both' ? t(lang, 'cat.' + u.category) : t(lang, `faction.${u.faction}.short`)}</span>
+          <div class="uc-stepper">
+            <button type="button" class="btn-dec" ${pickedCount === 0 ? 'disabled' : ''}>-</button>
+            <span class="uc-count">${pickedCount}</span>
+            <button type="button" class="btn-inc" ${remaining < u.cost ? 'disabled' : ''}>+</button>
+          </div>
+        </div>
+      `;
+
+      const preview = card.querySelector('.uc-preview');
+      if (preview) drawUnitThumbnail(preview, u.id, this.briefFaction);
+
+      card.querySelector('.btn-dec')?.addEventListener('click', () => {
+        if ((this.armySelection[u.id] || 0) > 0) {
+          this.armySelection[u.id]--;
+          this.handlers.onUiClick?.();
+          this.renderArmyBuilder();
+        }
+      });
+      card.querySelector('.btn-inc')?.addEventListener('click', () => {
+        if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
+          this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
+          this.handlers.onUiClick?.();
+          this.renderArmyBuilder();
+        }
+      });
+
+      grid.appendChild(card);
+    }
+  }
+
+  // ── Active Battle HUD ──
+
+  updateHud(state, uiState = {}) {
+    if (!state) return;
+    this.lastState = state;
+    this.lastUiState = uiState;
+    const lang = state.lang || this.lang;
+    this.lang = lang;
+
+    // Top Command Bar
+    this._el('hud-brand').textContent = t(lang, 'app.title');
+    this._el('hud-turn').textContent = t(lang, 'hud.turn', { turn: state.turn });
+    const wDef = WEATHER[state.weather] || WEATHER.clear;
+    this._el('hud-weather').textContent = `${t(lang, 'hud.weather_label')}: ${t(lang, wDef.nameKey)}`;
+
+    PHASES.forEach((p, idx) => {
+      const pill = this._el(`phase-${idx}`);
+      if (!pill) return;
+      pill.textContent = t(lang, p.shortKey);
+      pill.className = 'phase-pill';
+      if (idx === state.phase && state.activeTeam === 'player') pill.classList.add('cur');
+      else if (idx < state.phase || state.activeTeam !== 'player') pill.classList.add('done');
+    });
+
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    const skipBtn = this._el('btn-skip-phase');
+    const endBtn = this._el('btn-end-turn');
+    skipBtn.textContent = t(lang, 'hud.skip_phase');
+    endBtn.textContent = t(lang, 'hud.end_turn');
+    skipBtn.disabled = !isPlayerTurn;
+    endBtn.disabled = !isPlayerTurn;
+
+    const threatBtn = this._el('btn-threat');
+    const supplyBtn = this._el('btn-supply');
+    const sigintBtn = this._el('btn-sigint');
+    threatBtn.textContent = t(lang, 'hud.threat_btn');
+    supplyBtn.textContent = t(lang, 'hud.supply_btn');
+    sigintBtn.textContent = t(lang, 'hud.sigint_btn');
+    threatBtn.classList.toggle('active-danger', !!uiState.showThreatMap);
+    supplyBtn.classList.toggle('active-toggle', !!uiState.showSupplyLines);
+    sigintBtn.classList.toggle('active-cyan', !!uiState.showEwOverlay);
+
+    this._el('btn-lang').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    this._el('btn-help').textContent = t(lang, 'hud.help');
+    this._el('btn-menu').textContent = t(lang, 'hud.menu');
+    this._el('btn-zoom-in')?.setAttribute('title', t(lang, 'hud.zoom_in'));
+    this._el('btn-zoom-out')?.setAttribute('title', t(lang, 'hud.zoom_out'));
+    this._el('btn-cam-center')?.setAttribute('title', t(lang, 'hud.center_cam'));
+    this._updateAudioButtons();
+
+    // HQ Support Strip
+    this._renderHqStrip(state, uiState);
+
+    // Active Mode Banner
+    const modeBanner = this._el('mode-banner');
+    if (state.activeActionMode && state.activeActionMode !== 'normal') {
+      modeBanner.classList.remove('hidden');
+      this._el('mode-banner-text').textContent = t(lang, `hud.mode_${state.activeActionMode}`);
+      this._el('btn-cancel-mode').textContent = t(lang, 'action.cancel_mode');
+    } else {
+      modeBanner.classList.add('hidden');
+    }
+
+    // Tile Telemetry
+    this._renderTileTelemetry(state, uiState);
+
+    // Sidebar Unit Inspector + Rosters + Advisor
+    this._renderInspector(state, uiState);
+    this._renderRosters(state);
+    this._renderAdvisorAndHint(state, uiState);
+  }
+
+  _updateAudioButtons() {
+    const label = t(this.lang, this.muted ? 'hud.mute' : 'hud.unmute');
+    for (const id of ['btn-mute', 'title-mute-btn']) {
+      const b = this._el(id);
+      if (b) {
+        b.textContent = label;
+        b.classList.toggle('active-danger', this.muted);
+      }
+    }
+  }
+
+  _renderHqStrip(state, uiState) {
+    const lang = state.lang || this.lang;
+    this._el('hq-title').textContent = t(lang, 'hq.title');
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+
+    for (const def of Object.values(HQ_SUPPORT)) {
+      const btn = this._el(`hq-btn-${def.id}`);
+      if (!btn) continue;
+      const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
+      const armed = state.activeActionMode === def.actionMode;
+      const canUse =
+        typeof uiState.canUseHq === 'function'
+          ? uiState.canUseHq(def.id)
+          : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0 && state.phase === def.phase;
+
+      let statusText = t(lang, 'hq.no_charges');
+      if (slot.charges > 0) {
+        statusText =
+          slot.cooldownLeft > 0
+            ? t(lang, 'hq.cooldown', { turns: slot.cooldownLeft })
+            : t(lang, 'hq.ready', { charges: slot.charges });
+      }
+
+      btn.disabled = !canUse && !armed;
+      btn.classList.toggle('armed', armed);
+      btn.innerHTML = `
+        <div class="hq-btn-top">
+          <span>${t(lang, def.nameKey)}</span>
+        </div>
+        <div class="hq-btn-sub">${statusText}</div>
+        <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
+      `;
+    }
+  }
+
+  _renderTileTelemetry(state, uiState) {
+    const el = this._el('tile-telemetry');
+    if (!el) return;
+    const hover = state.hoverTile;
+    if (!hover) {
+      el.classList.add('hidden');
+      return;
+    }
+    const tile = getTile(state, hover.x, hover.y);
+    if (!tile) {
+      el.classList.add('hidden');
+      return;
+    }
+
+    const lang = state.lang || this.lang;
+    const tDef = TERRAIN[tile.type] || TERRAIN.grass;
+    const elev = getElevation(state, hover.x, hover.y);
+    const fogged = state.fog?.player?.[hover.y]?.[hover.x] === 1;
+    const rawUnit = getUnitAt(state, hover.x, hover.y);
+    const unit =
+      rawUnit &&
+      rawUnit.alive &&
+      (rawUnit.team === 'player' ||
+        rawUnit.spotted ||
+        (!fogged && rawUnit.concealedFor?.player !== true))
+        ? rawUnit
+        : null;
+
+    let parts = [
+      `<b>[${hover.x},${hover.y}]</b>`,
+      `<span>${t(lang, tDef.nameKey)}</span>`,
+      `<span>${t(lang, 'hud.height', { h: elev })}</span>`,
+      `<span>${t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) })}</span>`
+    ];
+    if (unit && unit.alive) {
+      const uDef = getUnitType(unit.typeId);
+      parts.push(`<b style="color:${unit.team === 'player' ? '#7ae280' : '#ff8c8c'}">${t(lang, uDef.nameKey)} (${unit.hp}/${unit.maxHp})</b>`);
+    }
+    if (uiState.hoverSafety) {
+      const s = uiState.hoverSafety;
+      if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
+      parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
+    }
+    el.innerHTML = parts.join(' ');
+    el.classList.remove('hidden');
+  }
+
+  _renderInspector(state, uiState) {
+    const lang = state.lang || this.lang;
+    this._el('sb-insp-title').textContent = t(lang, 'hud.unit_inspector');
+    const box = this._el('unit-inspector');
+    const u = getSelectedUnit(state);
+    if (!u || !u.alive) {
+      box.innerHTML = `<div style="color:var(--text-muted);font-size:11px;padding:6px 0">${t(lang, 'hud.select_unit')}</div>`;
+      return;
+    }
+
+    const def = getUnitType(u.typeId);
+    if (!def) return;
+
+    const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / u.maxHp) * 100)));
+    const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+    const apPct = u.maxAp > 0 ? Math.max(0, Math.min(100, Math.round((u.ap / u.maxAp) * 100))) : 0;
+
+    const statusDef = UNIT_STATUSES[u.status] || UNIT_STATUSES.combat_ready;
+    const rankNum = u.veteranRank ?? u.rank ?? 0;
+    const stars = rankNum > 0 ? '★'.repeat(rankNum) + ' ' : '';
+
+    let barsHtml = `
+      <div class="bar-row">
+        <span class="bar-lbl">${t(lang, 'army.stat_hp')} ${u.hp}/${u.maxHp}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+      </div>
+      <div class="bar-row">
+        <span class="bar-lbl">${t(lang, 'army.stat_ap')} ${u.ap}/${u.maxAp}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${apPct}%;background:#48b0d1"></div></div>
+      </div>
+    `;
+    if (u.maxAmmo !== null && u.maxAmmo !== undefined) {
+      const aPct = Math.round(((u.ammo ?? 0) / Math.max(1, u.maxAmmo)) * 100);
+      barsHtml += `
+        <div class="bar-row">
+          <span class="bar-lbl">${t(lang, 'hud.ammo_label')} ${u.ammo}/${u.maxAmmo}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${aPct}%;background:#e0a836"></div></div>
+        </div>`;
+    }
+    if (u.maxBattery !== null && u.maxBattery !== undefined) {
+      const bPct = Math.round(((u.battery ?? 0) / Math.max(1, u.maxBattery)) * 100);
+      barsHtml += `
+        <div class="bar-row">
+          <span class="bar-lbl">${t(lang, 'hud.battery_label')} ${u.battery}/${u.maxBattery}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${bPct}%;background:#a855f7"></div></div>
+        </div>`;
+    }
+    if (u.resupplyCharges !== null && u.resupplyCharges !== undefined) {
+      const sMax = Math.max(1, u.maxResupplyCharges ?? u.resupplyCharges ?? 1);
+      const sPct = Math.round((u.resupplyCharges / sMax) * 100);
+      barsHtml += `
+        <div class="bar-row">
+          <span class="bar-lbl">${t(lang, 'hud.resupply_charges')} ${u.resupplyCharges}/${sMax}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${sPct}%;background:#4caf50"></div></div>
+        </div>`;
+    }
+
+    const traitsHtml = (u.traits || [])
+      .map((trId) => VETERAN_TRAITS[trId])
+      .filter(Boolean)
+      .map((tr) => `<span class="tag tag-amber" title="${t(lang, tr.descKey)}">${t(lang, tr.nameKey)}</span>`)
+      .join('');
+
+    box.innerHTML = `
+      <div class="insp-head">
+        <canvas class="insp-thumb" width="52" height="42"></canvas>
+        <div>
+          <div class="insp-title">${t(lang, def.nameKey)}</div>
+          <div class="insp-sub">${stars}${t(lang, `rank.${rankNum}`)}</div>
+        </div>
+      </div>
+      <div class="stat-bars">${barsHtml}</div>
+      <div class="insp-grid">
+        <div>${t(lang, 'army.stat_range')}: <b>${def.minRange || 0}-${def.range}</b></div>
+        <div>${t(lang, 'army.stat_dmg')}: <b>${def.damage}</b></div>
+        <div>${t(lang, 'hud.chassis_label')}: <b>${t(lang, `chassis.${def.chassis}.name`).split('/')[0].trim()}</b></div>
+        <div>${t(lang, 'hud.link_label')}: <b>${t(lang, `link.${def.controlLink}.name`).split('(')[0].trim()}</b></div>
+        <div>${t(lang, 'hud.warhead_label')}: <b>${t(lang, `warhead.${def.warhead}.name`).split('/')[0].trim()}</b></div>
+        <div>${t(lang, 'hud.kills_label')}: <b>${u.kills || 0}</b></div>
+      </div>
+      <div class="insp-tags">
+        <span class="tag" style="color:${statusDef.color};border-color:${statusDef.color}">${t(lang, statusDef.nameKey)}</span>
+        ${u.status !== 'out_of_supply' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
+        ${u.ewActive ? `<span class="tag tag-cyan">${t(lang, 'hud.ew_active')}</span>` : ''}
+        ${traitsHtml}
+      </div>
+      <div class="unit-actions" id="unit-actions"></div>
+    `;
+
+    const thumb = box.querySelector('.insp-thumb');
+    if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
+
+    this._renderUnitActions(state, u, def, uiState);
+  }
+
+  _renderUnitActions(state, u, def, uiState) {
+    const wrap = this._el('unit-actions');
+    if (!wrap) return;
+    const lang = state.lang || this.lang;
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over && u.team === 'player';
+    if (!isPlayerTurn) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    const actions = [];
+    const ab = def.abilities || [];
+
+    if (state.phase === 0 && ab.includes('jam_drones') && !u.ewActive && u.ap >= GAME_CONSTANTS.EW_AP_COST) {
+      actions.push({ id: 'activate_ew', labelKey: 'action.activate_ew', cls: 'btn-cyan' });
+    }
+    if (state.phase === 2) {
+      if (ab.includes('paradrop') && !u.moved && state.turn === 1 && u.ap >= GAME_CONSTANTS.PARADROP_AP_COST) {
+        actions.push({ id: 'paratroop', labelKey: 'action.paradrop', cls: 'btn-primary' });
+      }
+      if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
+        actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
+      }
+      if (def.chassis === 'foot' && !def.staticObj && u.ap >= 1) {
+        const adjCarrier = state.units.some(
+          (c) =>
+            c.alive &&
+            c.team === 'player' &&
+            (c.typeId === 'apc' || c.typeId === 'hel') &&
+            (c.cargoIds?.length || 0) < 2 &&
+            Math.abs(c.x - u.x) + Math.abs(c.y - u.y) <= 1
+        );
+        if (adjCarrier) {
+          actions.push({ id: 'embark', labelKey: 'action.embark', cls: 'btn-cyan' });
+        }
+      }
+      if (Array.isArray(u.cargoIds) && u.cargoIds.length > 0) {
+        actions.push({ id: 'disembark', labelKey: 'action.disembark', cls: 'btn-olive' });
+      }
+    }
+    if (state.phase === 3) {
+      const curTile = getTile(state, u.x, u.y);
+      const tType = curTile?.type;
+      const discount = u.traits?.includes('sapper_expert')
+        ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
+        : 0;
+      const engCost = (base) => Math.max(1, base - discount);
+      if (ab.includes('build_trench') && (tType === 'grass' || tType === 'crater') && u.ap >= engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST)) {
+        actions.push({ id: 'engineer_trench', labelKey: 'action.build_trench', cls: 'btn-olive' });
+      }
+      if (ab.includes('build_bunker') && (tType === 'grass' || tType === 'crater' || tType === 'trench') && u.ap >= engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST)) {
+        actions.push({ id: 'engineer_bunker', labelKey: 'action.build_bunker', cls: 'btn-olive' });
+      }
+      if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
+        actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
+      }
+      if (ab.includes('lay_mine') && u.ap >= engCost(GAME_CONSTANTS.LAY_MINE_AP_COST)) {
+        actions.push({ id: 'engineer_mine', labelKey: 'action.lay_mine', cls: 'btn-olive' });
+      }
+      if (ab.includes('clear_mine') && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
+        actions.push({ id: 'engineer_disarm', labelKey: 'action.disarm_mine', cls: 'btn-cyan' });
+      }
+      if ((u.typeId === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker')) && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
+        const adjImmobilized = state.units.some(
+          (a) => a.alive && a.team === 'player' && a.status === 'immobilized' && Math.abs(a.x - u.x) + Math.abs(a.y - u.y) <= 1
+        );
+        if (adjImmobilized) {
+          actions.push({ id: 'repair', labelKey: 'action.repair', cls: 'btn-cyan' });
+        }
+      }
+      if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
+        actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
+      }
+    }
+
+    if (!actions.length) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    wrap.innerHTML = '';
+    for (const act of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `btn btn-sm ${act.cls || ''}`;
+      if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
+      btn.textContent = t(lang, act.labelKey);
+      btn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onUnitAction?.(act.id);
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  _renderRosters(state) {
+    const lang = state.lang || this.lang;
+    const playerUnits = state.units.filter((u) => u.team === 'player');
+    const enemyUnits = state.units.filter((u) => u.team === 'enemy');
+    const aliveP = playerUnits.filter((u) => u.alive);
+    const aliveE = enemyUnits.filter((u) => u.alive);
+
+    this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
+    this._el('sb-player-count').textContent = String(aliveP.length);
+    this._el('sb-enemy-title').textContent = t(lang, 'hud.enemy_army');
+    this._el('sb-enemy-count').textContent = String(aliveE.length);
+
+    const pList = this._el('player-roster');
+    pList.innerHTML = '';
+    for (const u of playerUnits) {
+      const def = getUnitType(u.typeId);
+      if (!def) continue;
+      const row = document.createElement('div');
+      row.className =
+        'roster-row' +
+        (u.uid === state.selectedUnitId ? ' sel' : '') +
+        (u.alive ? '' : ' dead');
+      const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
+      const isEmbarked = u.embarkedInId != null;
+      row.innerHTML = `
+        <span class="roster-dot" style="background:${u.alive ? dotColor : '#444'}"></span>
+        <span class="roster-name">${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+        <span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>
+        <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+      `;
+      if (u.alive) {
+        row.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid);
+        });
+      }
+      pList.appendChild(row);
+    }
+
+    const eList = this._el('enemy-roster');
+    eList.innerHTML = '';
+    let hiddenCount = 0;
+    for (const u of aliveE) {
+      if (u.embarkedInId != null) continue;
+      const fogged = !u.spotted && (state.fog?.player?.[u.y]?.[u.x] === 1 || u.concealedFor?.player === true);
+      if (fogged) {
+        hiddenCount++;
+        continue;
+      }
+      const def = getUnitType(u.typeId);
+      if (!def) continue;
+      const row = document.createElement('div');
+      row.className = 'roster-row';
+      const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const dotColor = state.aiFaction === 'blue' ? '#3b82f6' : '#ef4444';
+      row.innerHTML = `
+        <span class="roster-dot" style="background:${dotColor}"></span>
+        <span class="roster-name">${t(lang, def.nameKey)}</span>
+        <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+      `;
+      row.addEventListener('click', () => {
+        this.handlers.onCenterTile?.(u.x, u.y);
+      });
+      eList.appendChild(row);
+    }
+
+    if (hiddenCount > 0) {
+      const hiddenRow = document.createElement('div');
+      hiddenRow.className = 'roster-row';
+      hiddenRow.style.cursor = 'default';
+      hiddenRow.style.color = '#6b7e91';
+      hiddenRow.textContent = `${t(lang, 'hud.enemy_hidden')}: ${hiddenCount}`;
+      eList.appendChild(hiddenRow);
+    }
+  }
+
+  _renderAdvisorAndHint(state, uiState) {
+    const lang = state.lang || this.lang;
+    this._el('sb-advisor-title').textContent = t(lang, 'hud.tip_title');
+    const phaseDef = PHASES[state.phase] || PHASES[0];
+    let msg = t(lang, phaseDef.hintKey);
+
+    if (state.activeTeam !== 'player') {
+      msg = t(lang, 'hud.enemy_turn_wait');
+    } else if (state.activeActionMode && state.activeActionMode !== 'normal') {
+      msg = t(lang, `hud.mode_${state.activeActionMode}`);
+    } else {
+      const sel = getSelectedUnit(state);
+      if (sel && sel.alive) {
+        const def = getUnitType(sel.typeId);
+        if (sel.status === 'immobilized') msg = t(lang, 'status.immobilized.desc');
+        else if (sel.inSupply === false) msg = t(lang, 'status.out_of_supply.desc');
+        else if (sel.ammo !== null && sel.ammo <= 0) msg = t(lang, 'combat.no_ammo_warn');
+        else if (sel.battery !== null && sel.battery <= 0) msg = t(lang, 'combat.no_battery_warn');
+        else if (state.weather === 'mud_thaw' && def?.chassis === 'wheeled') {
+          msg = `${t(lang, def.nameKey)}: ${t(lang, 'weather.mud_thaw.desc')}`;
+        } else {
+          msg = `${t(lang, def.nameKey)} — ${t(lang, def.descKey)}`;
+        }
+      } else if (state.weather === 'mud_thaw') {
+        msg = `${t(lang, phaseDef.hintKey)} ${t(lang, 'weather.mud_thaw.desc')}`;
+      }
+    }
+
+    this._el('advisor-text').textContent = msg;
+    this._el('hint-text').textContent = msg;
+  }
+
+  // ── Overlays: Phase Announcement, Combat Preview, Turn Summary, Tutorial, Game Over ──
+
+  announcePhase(state) {
+    const pa = this._el('phase-announce');
+    if (!pa || !state) return;
+    const lang = state.lang || this.lang;
+    const pDef = PHASES[state.phase] || PHASES[0];
+    this._el('pa-title').textContent = t(lang, pDef.shortKey);
+    this._el('pa-sub').textContent = t(lang, pDef.hintKey);
+    pa.classList.add('vis');
+    clearTimeout(this._announceTimer);
+    this._announceTimer = setTimeout(() => pa.classList.remove('vis'), 1800);
+  }
+
+  showCombatPreview(state, attacker, defender, preview) {
+    const lang = state.lang || this.lang;
+    const aDef = getUnitType(attacker.typeId);
+    const dDef = getUnitType(defender.typeId);
+
+    this._el('cp-title').textContent = t(lang, 'combat.preview_title');
+    this._el('cp-att-name').textContent = t(lang, aDef.nameKey);
+    this._el('cp-def-name').textContent = t(lang, dDef.nameKey);
+
+    drawUnitThumbnail(this._el('cp-att-canvas'), attacker.typeId, attacker.faction);
+    drawUnitThumbnail(this._el('cp-def-canvas'), defender.typeId, defender.faction);
+
+    const dmgRange =
+      preview.minDamage !== undefined && preview.maxDamage !== undefined
+        ? `${preview.expectedDamage} (${preview.minDamage}-${preview.maxDamage})`
+        : `${preview.expectedDamage}`;
+
+    const rows = [
+      `<div>${t(lang, 'combat.damage', { dmg: dmgRange })}</div>`,
+      `<div>${t(lang, 'combat.hit_chance', { pct: Math.round((preview.hitChance ?? 0.9) * 100) })}</div>`,
+      `<div>${t(lang, 'combat.cover_info', { pct: preview.coverPct ?? 0 })}</div>`
+    ];
+    if ((preview.counterMult ?? 1) > 1.05) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.armor_bonus', { mult: preview.counterMult.toFixed(2) })}</div>`);
+    }
+    if ((preview.heightBonus ?? 0) > 0) {
+      rows.push(`<div style="color:var(--green)">${t(lang, 'combat.height_bonus', { pct: Math.round(preview.heightBonus * 100) })}</div>`);
+    }
+    if (defender.spotted) {
+      rows.push(`<div style="color:var(--cyan)">${t(lang, 'combat.spotted_bonus')}</div>`);
+    }
+    this._el('cp-details').innerHTML = rows.join('');
+
+    const warnEl = this._el('cp-warn');
+    if (preview.jammed) {
+      warnEl.textContent = preview.jamReasonKey ? t(lang, preview.jamReasonKey) : t(lang, 'combat.jammed_warning');
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.classList.add('hidden');
+    }
+
+    const verdictEl = this._el('cp-verdict');
+    if (preview.jammed) {
+      verdictEl.textContent = t(lang, 'hud.jammed');
+      verdictEl.style.color = '#ff7676';
+    } else if (preview.isLethal || preview.expectedDamage >= defender.hp) {
+      verdictEl.textContent = t(lang, 'combat.result_kill');
+      verdictEl.style.color = '#ff5252';
+    } else if (preview.expectedDamage >= defender.hp * 0.5) {
+      verdictEl.textContent = t(lang, 'combat.result_heavy');
+      verdictEl.style.color = '#e0a836';
+    } else {
+      verdictEl.textContent = t(lang, 'combat.result_partial');
+      verdictEl.style.color = '#8496a8';
+    }
+
+    this._el('cp-cancel-btn').textContent = t(lang, 'app.cancel');
+    this._el('cp-attack-btn').textContent = t(lang, 'combat.attack_btn');
+    this._el('combat-preview').classList.remove('hidden');
+  }
+
+  hideCombatPreview() {
+    this._el('combat-preview')?.classList.add('hidden');
+  }
+
+  showTurnSummary(state) {
+    const box = this._el('turn-summary');
+    const list = this._el('ts-list');
+    if (!box || !list || !state) return;
+    const lang = state.lang || this.lang;
+    this._el('ts-title').textContent = t(lang, 'summary.enemy_turn');
+
+    const events = (state.turnSummary || []).filter((ev) => ev.team === 'enemy' || ev.turn === state.turn - 1 || ev.turn === state.turn);
+    if (!events.length) {
+      list.innerHTML = `<li>${t(lang, 'summary.no_actions')}</li>`;
+    } else {
+      list.innerHTML = events
+        .slice(-5)
+        .map((ev) => {
+          const rawParams = ev.params || {};
+          const resolved = {};
+          for (const [k, v] of Object.entries(rawParams)) {
+            if (typeof v === 'string' && (v.startsWith('unit.') || v.startsWith('trait.') || v.startsWith('terrain.') || v.startsWith('status.'))) {
+              resolved[k] = t(lang, v);
+            } else {
+              resolved[k] = v;
+            }
+          }
+          if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
+          if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
+          return `<li>- ${t(lang, ev.key, resolved)}</li>`;
+        })
+        .join('');
+    }
+    box.classList.remove('hidden');
+    clearTimeout(this._summaryTimer);
+    this._summaryTimer = setTimeout(() => box.classList.add('hidden'), 4200);
+  }
+
+  renderTutorialText() {
+    const lang = this.lang;
+    this._el('tut-title').textContent = t(lang, 'tut.title');
+    this._el('tut-intro').textContent = t(lang, 'tut.intro');
+    this._el('tut-list').innerHTML = `
+      <div class="tut-item">${t(lang, 'tut.p1')}</div>
+      <div class="tut-item">${t(lang, 'tut.p2')}</div>
+      <div class="tut-item">${t(lang, 'tut.p3')}</div>
+      <div class="tut-item">${t(lang, 'tut.p4')}</div>
+    `;
+    this._el('tut-rule').innerHTML = `<strong>${t(lang, 'combat.counters_label')}</strong>${t(lang, 'tut.rule')}`;
+    this._el('tut-start-btn').textContent = t(lang, 'tut.start');
+  }
+
+  showGameOver(state) {
+    const modal = this._el('gameover-modal');
+    if (!modal || !state) return;
+    const lang = state.lang || this.lang;
+    const isWin = state.winner === 'player';
+    const isDraw = state.winner === 'draw';
+
+    const titleEl = this._el('go-title');
+    titleEl.textContent = t(lang, isDraw ? 'gameover.draw' : isWin ? 'gameover.victory' : 'gameover.defeat');
+    titleEl.style.color = isWin ? '#e0a836' : isDraw ? '#48b0d1' : '#cf4a4a';
+
+    this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
+
+    const s = state.stats || {};
+    this._el('go-stats').innerHTML = `
+      <div>${state.winReasonKey ? t(lang, state.winReasonKey) : ''}</div>
+      <div style="margin-top:4px;color:var(--text-muted)">${t(lang, 'gameover.stats_line', {
+        kills: s.playerKills || 0,
+        losses: s.enemyKills || 0,
+        shots: s.shotsFired || 0,
+        jammed: s.dronesJammed || 0
+      })}</div>
+    `;
+
+    const sc = state.scenario || getScenarioById(state.scenarioId);
+    const lessonEl = this._el('go-lesson');
+    if (sc) {
+      lessonEl.innerHTML = isWin
+        ? `<strong>${t(lang, 'gameover.lesson_prefix')}</strong>${t(lang, sc.lessonKey)}`
+        : `<strong>${t(lang, 'gameover.tip_prefix')}</strong>${t(lang, sc.tipsKey)}`;
+    } else {
+      lessonEl.textContent = '';
+    }
+
+    this._el('go-menu-btn').textContent = t(lang, 'gameover.replay');
+    this._el('go-replay-btn').textContent = t(lang, 'gameover.play_again');
+    modal.classList.remove('hidden');
+  }
+
+  // ── DOM Event Wiring ──
+
+  _bindDomEvents() {
+    for (const langBtnId of ['title-lang-btn', 'br-lang-btn', 'army-lang-btn', 'btn-lang']) {
+      this._el(langBtnId)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onToggleLang?.();
+      });
+    }
+
+    for (const muteBtnId of ['title-mute-btn', 'btn-mute']) {
+      this._el(muteBtnId)?.addEventListener('click', () => {
+        this.handlers.onToggleMute?.();
+      });
+    }
+
+    this._el('br-diff')?.addEventListener('change', (e) => {
+      this.briefDifficulty = e.target.value;
+    });
+    this._el('br-weather')?.addEventListener('change', (e) => {
+      this.briefWeather = e.target.value;
+      const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+      this._el('br-weather-note').textContent = `${t(this.lang, wDef.nameKey)}: ${t(this.lang, wDef.descKey)}`;
+    });
+    this._el('br-faction')?.addEventListener('change', (e) => {
+      this.briefFaction = e.target.value;
+      const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+      this._el('br-faction-note').textContent = t(this.lang, fDef.doctrineKey);
+    });
+
+    this._el('br-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideBriefing();
+    });
+    this._el('br-custom-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showArmyBuilder();
+    });
+    this._el('br-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      if (this.selectedScenarioId === 'free_battle') {
+        this.showArmyBuilder();
+      } else {
+        this.handlers.onStartScenario?.({
+          scenarioId: this.selectedScenarioId,
+          difficulty: this.briefDifficulty,
+          weather: this.briefWeather,
+          playerFaction: this.briefFaction,
+          customSelection: null
+        });
+      }
+    });
+
+    this._el('army-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._showScreen('title-screen');
+      this.showBriefing(this.selectedScenarioId);
+    });
+    this._el('army-auto-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.autoPickArmy();
+    });
+    this._el('army-clear-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._resetArmySelection();
+      this.renderArmyBuilder();
+    });
+    this._el('army-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onStartScenario?.({
+        scenarioId: this.selectedScenarioId,
+        difficulty: this.briefDifficulty,
+        weather: this.briefWeather,
+        playerFaction: this.briefFaction,
+        customSelection: this.getArmySelectionList()
+      });
+    });
+
+    this._el('btn-skip-phase')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onSkipPhase?.();
+    });
+    this._el('btn-end-turn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onEndTurn?.();
+    });
+    this._el('btn-threat')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('threat');
+    });
+    this._el('btn-supply')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('supply');
+    });
+    this._el('btn-sigint')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('sigint');
+    });
+
+    for (const hqId of Object.keys(HQ_SUPPORT)) {
+      this._el(`hq-btn-${hqId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onActivateHq?.(hqId);
+      });
+    }
+
+    this._el('btn-cancel-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCancelMode?.();
+    });
+    this._el('btn-zoom-in')?.addEventListener('click', () => this.handlers.onZoom?.(1.15));
+    this._el('btn-zoom-out')?.addEventListener('click', () => this.handlers.onZoom?.(0.87));
+    this._el('btn-cam-center')?.addEventListener('click', () => this.handlers.onCenterCamera?.());
+
+    this._el('btn-help')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showTutorial();
+    });
+    this._el('tut-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideTutorial();
+    });
+    this._el('btn-menu')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReturnMenu?.();
+    });
+
+    this._el('cp-cancel-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCancelCombat?.();
+    });
+    this._el('cp-attack-btn')?.addEventListener('click', () => {
+      this.handlers.onConfirmCombat?.();
+    });
+
+    this._el('go-menu-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReturnMenu?.();
+    });
+    this._el('go-replay-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReplayScenario?.();
+    });
+  }
+}

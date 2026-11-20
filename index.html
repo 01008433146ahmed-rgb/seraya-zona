@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>СЕРАЯ ЗОНА — GREY ZONE 2026</title>
+  <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ═══ SCREEN 1: TITLE & CAMPAIGN SELECTOR ═══ -->
+    <section id="title-screen">
+      <canvas id="title-bg-canvas"></canvas>
+      <div class="title-topbar">
+        <span class="title-mode-pill" id="title-mode-tag">MODE: COMMAND TABLET</span>
+        <div class="title-controls">
+          <button class="btn btn-sm" id="title-mute-btn" type="button"></button>
+          <button class="btn btn-sm btn-cyan" id="title-lang-btn" type="button"></button>
+        </div>
+      </div>
+      <div class="title-main">
+        <header class="title-header">
+          <h1 id="title-heading">СЕРАЯ ЗОНА</h1>
+          <div class="subtitle" id="title-subtitle"></div>
+        </header>
+        <div id="scenario-grid"></div>
+      </div>
+    </section>
+
+    <!-- ═══ SCREEN 2: BRIEFING MODAL ═══ -->
+    <section id="briefing-screen" class="modal-backdrop hidden">
+      <div class="terminal-panel">
+        <div class="panel-header">
+          <h2 id="br-title"></h2>
+          <button class="btn btn-sm btn-cyan" id="br-lang-btn" type="button"></button>
+        </div>
+        <div class="brief-meta" id="br-meta"></div>
+        <p class="brief-desc" id="br-desc"></p>
+        <div class="brief-block">
+          <strong id="br-obj-label"></strong>
+          <div id="br-obj"></div>
+        </div>
+        <div class="brief-block tips">
+          <strong id="br-tips-label"></strong>
+          <div id="br-tips"></div>
+        </div>
+        <div class="brief-settings">
+          <div class="field-group">
+            <label for="br-diff" id="br-diff-label"></label>
+            <select id="br-diff"></select>
+          </div>
+          <div class="field-group">
+            <label for="br-weather" id="br-weather-label"></label>
+            <select id="br-weather"></select>
+          </div>
+          <div class="field-group">
+            <label for="br-faction" id="br-faction-label"></label>
+            <select id="br-faction"></select>
+          </div>
+        </div>
+        <div class="field-note" id="br-weather-note"></div>
+        <div class="field-note" id="br-faction-note"></div>
+        <div class="modal-actions">
+          <button class="btn" id="br-back-btn" type="button"></button>
+          <button class="btn btn-cyan" id="br-custom-btn" type="button"></button>
+          <button class="btn btn-primary" id="br-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SCREEN 3: ARMY BUILDER ═══ -->
+    <section id="army-screen" class="hidden">
+      <div class="army-header">
+        <div class="army-header-left">
+          <button class="btn btn-sm" id="army-back-btn" type="button"></button>
+          <h2 id="army-title"></h2>
+          <div class="budget-pill"><span id="army-budget-lbl"></span>: <b id="army-budget">30</b> / <span id="army-budget-max">30</span></div>
+          <span class="tag tag-cyan" id="army-meta-pill"></span>
+        </div>
+        <div class="cmd-group">
+          <button class="btn btn-sm btn-olive" id="army-auto-btn" type="button"></button>
+          <button class="btn btn-sm" id="army-clear-btn" type="button"></button>
+          <button class="btn btn-sm btn-cyan" id="army-lang-btn" type="button"></button>
+        </div>
+      </div>
+      <div class="army-cats" id="army-cats"></div>
+      <div id="army-grid"></div>
+      <div class="army-footer">
+        <span id="army-count-label" class="tag tag-amber"></span>
+        <button class="btn btn-primary" id="army-start-btn" type="button" disabled></button>
+      </div>
+    </section>
+
+    <!-- ═══ SCREEN 4: ACTIVE BATTLE HUD ═══ -->
+    <section id="game-screen" class="hidden">
+      <header id="cmd-bar">
+        <span class="cmd-brand" id="hud-brand"></span>
+        <span class="tag tag-amber" id="hud-turn"></span>
+        <span class="tag tag-cyan" id="hud-weather"></span>
+        <div class="phase-strip">
+          <div class="phase-pill" id="phase-0"></div>
+          <span class="phase-sep">&gt;</span>
+          <div class="phase-pill" id="phase-1"></div>
+          <span class="phase-sep">&gt;</span>
+          <div class="phase-pill" id="phase-2"></div>
+          <span class="phase-sep">&gt;</span>
+          <div class="phase-pill" id="phase-3"></div>
+        </div>
+        <div class="cmd-group">
+          <button class="btn btn-sm btn-olive" id="btn-skip-phase" type="button"></button>
+          <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>
+        </div>
+        <div class="cmd-spacer"></div>
+        <div class="cmd-group">
+          <button class="btn btn-sm" id="btn-threat" type="button"></button>
+          <button class="btn btn-sm" id="btn-supply" type="button"></button>
+          <button class="btn btn-sm" id="btn-sigint" type="button"></button>
+          <button class="btn btn-sm btn-cyan" id="btn-lang" type="button"></button>
+          <button class="btn btn-sm" id="btn-mute" type="button"></button>
+          <button class="btn btn-sm" id="btn-help" type="button"></button>
+          <button class="btn btn-sm" id="btn-menu" type="button"></button>
+        </div>
+      </header>
+
+      <div id="game-body">
+        <!-- Left HQ Support Strip -->
+        <aside id="hq-strip">
+          <div class="hq-title" id="hq-title"></div>
+          <button class="hq-btn" id="hq-btn-hq_satellite" type="button"></button>
+          <button class="hq-btn" id="hq-btn-hq_artillery" type="button"></button>
+          <button class="hq-btn" id="hq-btn-hq_missile" type="button"></button>
+          <div class="cam-controls">
+            <button class="btn btn-sm" id="btn-zoom-in" type="button">+</button>
+            <button class="btn btn-sm" id="btn-zoom-out" type="button">-</button>
+            <button class="btn btn-sm" id="btn-cam-center" type="button">C</button>
+          </div>
+        </aside>
+
+        <!-- Center Isometric Canvas Viewport -->
+        <main id="cv-wrap">
+          <canvas id="game-canvas"></canvas>
+          <div id="tile-telemetry" class="hidden"></div>
+          <div id="mode-banner" class="hidden">
+            <span id="mode-banner-text"></span>
+            <button class="btn btn-sm btn-danger" id="btn-cancel-mode" type="button"></button>
+          </div>
+          <div id="phase-announce">
+            <div class="pa-title" id="pa-title"></div>
+            <div class="pa-sub" id="pa-sub"></div>
+          </div>
+          <div id="turn-summary" class="hidden">
+            <h4 id="ts-title"></h4>
+            <ul id="ts-list"></ul>
+          </div>
+          <div id="mm-wrap">
+            <canvas id="minimap-canvas" width="160" height="120"></canvas>
+          </div>
+          <div id="hint-bar">
+            <span class="hint-dot"></span>
+            <span id="hint-text"></span>
+          </div>
+        </main>
+
+        <!-- Right Tactical Inspector Sidebar -->
+        <aside id="sidebar">
+          <div class="sb-sec">
+            <h3 id="sb-insp-title"></h3>
+            <div id="unit-inspector" class="inspector-card"></div>
+          </div>
+          <div class="sb-sec">
+            <h3><span id="sb-player-title"></span><span class="tag tag-green" id="sb-player-count">0</span></h3>
+            <div id="player-roster" class="roster-list"></div>
+          </div>
+          <div class="sb-sec">
+            <h3><span id="sb-enemy-title"></span><span class="tag tag-red" id="sb-enemy-count">0</span></h3>
+            <div id="enemy-roster" class="roster-list"></div>
+          </div>
+          <div class="sb-sec">
+            <h3 id="sb-advisor-title"></h3>
+            <div id="advisor-text" class="advisor-text"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ═══ COMBAT PREVIEW MODAL ═══ -->
+    <section id="combat-preview" class="modal-backdrop hidden">
+      <div class="terminal-panel cp-box">
+        <div class="panel-header">
+          <h2 id="cp-title"></h2>
+        </div>
+        <div class="cp-matchup">
+          <div class="cp-side">
+            <canvas class="uc-preview" id="cp-att-canvas" width="56" height="44"></canvas>
+            <span id="cp-att-name"></span>
+          </div>
+          <div class="cp-arrow">=&gt;</div>
+          <div class="cp-side">
+            <canvas class="uc-preview" id="cp-def-canvas" width="56" height="44"></canvas>
+            <span id="cp-def-name"></span>
+          </div>
+        </div>
+        <div class="cp-details" id="cp-details"></div>
+        <div class="cp-warn hidden" id="cp-warn"></div>
+        <div class="cp-verdict" id="cp-verdict"></div>
+        <div class="modal-actions">
+          <button class="btn" id="cp-cancel-btn" type="button"></button>
+          <button class="btn btn-danger" id="cp-attack-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ TUTORIAL MODAL ═══ -->
+    <section id="tutorial-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel" style="max-width: 540px;">
+        <div class="panel-header">
+          <h2 id="tut-title"></h2>
+        </div>
+        <p class="brief-desc" id="tut-intro"></p>
+        <div class="tut-list" id="tut-list"></div>
+        <div class="brief-block tips" id="tut-rule"></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" id="tut-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ GAME OVER MODAL ═══ -->
+    <section id="gameover-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel" style="max-width: 560px; text-align: center;">
+        <div class="panel-header" style="justify-content: center;">
+          <h2 id="go-title" style="font-size: 26px;"></h2>
+        </div>
+        <p class="brief-desc" id="go-turns"></p>
+        <div class="brief-block" id="go-stats"></div>
+        <div class="brief-block tips" id="go-lesson"></div>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn" id="go-menu-btn" type="button"></button>
+          <button class="btn btn-primary" id="go-replay-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

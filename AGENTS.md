@@ -88,7 +88,7 @@ To keep context focused and avoid wasted tokens:
 - `SCENARIOS` — ordered array of 7 scenarios (`kyiv_highway_2022` flagship first, plus `bakhmut`, `avdiivka`, `dnipro`, `mariupol`, `trench_defense`, `free_battle`), plus `SCENARIO_MAP` and `getScenarioById(id)`.
 
 ### `src/core/state.js`
-- `ACTION_MODES` — supported UI/command modes (`'normal'`, `'hq_satellite'`, `'hq_artillery'`, `'hq_missile'`, `'paratroop'`, `'engineer_trench'`, `'engineer_bunker'`, `'engineer_mine'`, `'engineer_fort'`, `'engineer_disarm'`, `'resupply'`).
+- `ACTION_MODES` — supported UI/command modes (`'normal'`, `'hq_satellite'`, `'hq_artillery'`, `'hq_missile'`, `'paratroop'`, `'embark'`, `'engineer_trench'`, `'engineer_bunker'`, `'engineer_mine'`, `'engineer_fort'`, `'engineer_disarm'`, `'engineer_repair'`, `'repair'`, `'resupply'`).
 - `createInitialState(options = {}) => state` — creates a complete, serializable state (`grid`, `elevation`, `width`, `height`, `weather`, `scenarioId`, `scenario`, `playerFaction`, `aiFaction`, `aiDifficulty`, `lang`, `turn`, `phase`, `activeTeam`, `units`, `supplyNodes`, `ewZones`, `rerBearings`, `fog`, `spottedTiles`, `hqSupport`, `selectedUnitId`, `hoverTile`, `activeActionMode`, `pendingCombat`, `highlights`, `turnSummary`, `over`, `winner`, `winReasonKey`, `stats`, `rngSeed`).
 - `nextRand(state) => number` / `nextRandInt(state, min, max) => number` — seeded Mulberry32 PRNG.
 - `serializeState(state) => string` / `deserializeState(json) => state` / `cloneState(state) => state`.

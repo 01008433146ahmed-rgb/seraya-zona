@@ -1,0 +1,1482 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Pure Map Generation, Isometric Math, Pathfinding & Fog
+// STRICT CORE RULE: 100% deterministic, JSON-serializable, zero DOM/UI strings.
+// ═══════════════════════════════════════════════════════════════════════
+
+import {
+  GAME_CONSTANTS,
+  TERRAIN,
+  CHASSIS,
+  WEATHER,
+  FACTIONS,
+  getUnitType
+} from './config.js';
+import {
+  nextRand,
+  nextRandInt,
+  isInBounds,
+  getTile,
+  getElevation,
+  getUnitById,
+  getUnitAt,
+  getAliveUnits
+} from './state.js';
+
+export const ISO_ELEVATION_PX = 8;
+
+const CARDINAL_DIRS = Object.freeze([
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0]
+]);
+
+/**
+ * Manhattan distance between two grid coordinates.
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ * @returns {number}
+ */
+export function manhattanDist(x1, y1, x2, y2) {
+  return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+}
+
+/**
+ * Project grid coordinates (x, y, elev) to isometric pixel coordinates relative to map origin.
+ * Returns the center of the tile diamond lifted by elev * 8px.
+ * @param {number} x
+ * @param {number} y
+ * @param {number} [elev=0]
+ * @returns {{ x: number, y: number }}
+ */
+export function isoToScreen(x, y, elev = 0) {
+  const halfW = GAME_CONSTANTS.TILE_W * 0.5;
+  const halfH = GAME_CONSTANTS.TILE_H * 0.5;
+  return {
+    x: (x - y) * halfW,
+    y: (x + y) * halfH - elev * ISO_ELEVATION_PX
+  };
+}
+
+/**
+ * Inverse projection from base-plane isometric pixels (relative to map origin) to integer grid coordinates.
+ * Matches center-anchored tile diamonds from isoToScreen(x, y, 0).
+ * @param {number} px
+ * @param {number} py
+ * @returns {{ x: number, y: number }}
+ */
+export function screenToIso(px, py) {
+  const fx = px / GAME_CONSTANTS.TILE_W + py / GAME_CONSTANTS.TILE_H;
+  const fy = py / GAME_CONSTANTS.TILE_H - px / GAME_CONSTANTS.TILE_W;
+  return {
+    x: Math.round(fx) || 0,
+    y: Math.round(fy) || 0
+  };
+}
+
+/**
+ * Elevation-aware tile picker checking front-to-back diamond hitboxes around base inverse.
+ * @param {object} state
+ * @param {number} px
+ * @param {number} py
+ * @returns {{ x: number, y: number } | null}
+ */
+export function screenToIsoWithElevation(state, px, py) {
+  const halfW = GAME_CONSTANTS.TILE_W * 0.5;
+  const halfH = GAME_CONSTANTS.TILE_H * 0.5;
+  const base = screenToIso(px, py);
+
+  let best = null;
+  let bestDepth = -Infinity;
+
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const gx = base.x + dx;
+      const gy = base.y + dy;
+      if (!isInBounds(state, gx, gy)) continue;
+      const elev = getElevation(state, gx, gy);
+      const center = isoToScreen(gx, gy, elev);
+      const diamondDist =
+        Math.abs(px - center.x) / halfW + Math.abs(py - center.y) / halfH;
+      if (diamondDist <= 1.02) {
+        const depth = gx + gy;
+        if (depth > bestDepth) {
+          bestDepth = depth;
+          best = { x: gx, y: gy };
+        }
+      }
+    }
+  }
+
+  if (best) return best;
+  return isInBounds(state, base.x, base.y) ? base : null;
+}
+
+function setTileTerrain(state, x, y, type, mineOwner = null) {
+  const tile = getTile(state, x, y);
+  if (!tile) return;
+  const def = TERRAIN[type] || TERRAIN.grass;
+  tile.type = def.id;
+  tile.hp = def.hp || 0;
+  tile.maxHp = def.hp || 0;
+  tile.mineOwner = def.id === 'minefield' ? mineOwner : null;
+  tile.mineDetectedBy =
+    def.id === 'minefield' && mineOwner ? [mineOwner] : [];
+  tile.scorched = false;
+}
+
+function setTileElevation(state, x, y, elev) {
+  if (!isInBounds(state, x, y)) return;
+  const clamped = Math.max(
+    GAME_CONSTANTS.MIN_ELEVATION,
+    Math.min(GAME_CONSTANTS.MAX_ELEVATION, Math.round(elev))
+  );
+  state.elevation[y][x] = clamped;
+}
+
+function carveOrthogonalRoad(state, points) {
+  for (let i = 0; i < points.length - 1; i++) {
+    let cx = points[i].x;
+    let cy = points[i].y;
+    const tx = points[i + 1].x;
+    const ty = points[i + 1].y;
+    while (cx !== tx || cy !== ty) {
+      if (isInBounds(state, cx, cy)) {
+        const cur = getTile(state, cx, cy);
+        setTileTerrain(state, cx, cy, cur?.type === 'water' ? 'bridge' : 'road');
+      }
+      if (cx !== tx) {
+        cx += cx < tx ? 1 : -1;
+      } else if (cy !== ty) {
+        cy += cy < ty ? 1 : -1;
+      }
+    }
+    if (isInBounds(state, tx, ty)) {
+      const endCur = getTile(state, tx, ty);
+      setTileTerrain(state, tx, ty, endCur?.type === 'water' ? 'bridge' : 'road');
+    }
+  }
+}
+
+function resetGridToGrass(state) {
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      setTileTerrain(state, x, y, 'grass');
+      setTileElevation(state, x, y, 0);
+    }
+  }
+}
+
+function genHighwayAmbush(state) {
+  const w = state.width;
+  const h = state.height;
+  const streamY = Math.floor(h * 0.45); // y = 5 on 12-high map
+  const westBridgeX = Math.max(4, Math.floor(w * 0.3));
+  const eastBridgeX = Math.min(w - 4, Math.floor(w * 0.65));
+
+  // Elevation ridges overlooking the central stream & highway
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (y === 0 && x >= 4 && x <= w - 3) {
+        setTileElevation(state, x, y, 1);
+      } else if ((y === streamY - 2 || y === streamY + 2) && x >= 2 && x <= w - 3) {
+        setTileElevation(state, x, y, nextRand(state) < 0.7 ? 1 : 2);
+      } else if (y >= h - 2 && x >= 5 && x <= w - 3) {
+        setTileElevation(state, x, y, 1);
+      }
+    }
+  }
+
+  // Stream / marsh across the middle of the theater
+  for (let x = 0; x < w; x++) {
+    setTileTerrain(state, x, streamY, 'water');
+    if (nextRand(state) < 0.45 && x > 1 && x < w - 1) {
+      setTileTerrain(state, x, streamY + 1, 'water');
+    }
+  }
+
+  // Main M-highway from enemy rear hub (2,1) east across bridge & south/west to player rear (2,10)
+  const playerHubY = Math.min(h - 2, 10);
+  carveOrthogonalRoad(state, [
+    { x: 0, y: 1 },
+    { x: 4, y: 1 },
+    { x: 5, y: 2 },
+    { x: eastBridgeX, y: 2 },
+    { x: eastBridgeX, y: streamY + 3 },
+    { x: westBridgeX, y: streamY + 3 },
+    { x: westBridgeX, y: playerHubY - 1 },
+    { x: 3, y: playerHubY - 1 },
+    { x: 2, y: playerHubY },
+    { x: 0, y: playerHubY }
+  ]);
+
+  // Secondary crossing highway over west bridge + eastern spur
+  carveOrthogonalRoad(state, [
+    { x: westBridgeX, y: 2 },
+    { x: westBridgeX, y: streamY + 3 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: eastBridgeX, y: 2 },
+    { x: w - 1, y: 2 }
+  ]);
+
+  // Ensure bridges over stream tiles at both crossings
+  for (let y = streamY; y <= streamY + 1; y++) {
+    setTileTerrain(state, westBridgeX, y, 'bridge');
+    setTileElevation(state, westBridgeX, y, 0);
+    setTileTerrain(state, eastBridgeX, y, 'bridge');
+    setTileElevation(state, eastBridgeX, y, 0);
+  }
+
+  // Dense forest ambush strips flanking the road & stream
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tile = getTile(state, x, y);
+      if (!tile || tile.type !== 'grass') continue;
+
+      const isNorthRidge = y === streamY - 2 || y === streamY - 1;
+      const isSouthAmbush = y === streamY + 2 || (y === streamY + 3 && x < westBridgeX - 1);
+      const isTopBorder = y === 0 && x >= 5 && x <= w - 4;
+
+      if (isNorthRidge && x >= 1 && x <= w - 2 && nextRand(state) < 0.62) {
+        setTileTerrain(state, x, y, 'forest');
+      } else if (isSouthAmbush && x >= 2 && x <= w - 2 && nextRand(state) < 0.58) {
+        setTileTerrain(state, x, y, 'forest');
+      } else if (isTopBorder && nextRand(state) < 0.45) {
+        setTileTerrain(state, x, y, 'forest');
+      }
+    }
+  }
+
+  // Roadside villages (buildings & ruins) overlooking ambush corridors
+  const villageSpots = [
+    [7, 1], [8, 1], [15, 3], [16, 3],
+    [8, streamY + 3], [9, streamY + 4], [14, streamY + 3], [4, playerHubY - 1]
+  ];
+  for (const [vx, vy] of villageSpots) {
+    const t = getTile(state, vx, vy);
+    if (t && (t.type === 'grass' || t.type === 'forest')) {
+      setTileTerrain(state, vx, vy, nextRand(state) < 0.7 ? 'building' : 'ruins');
+      setTileElevation(state, vx, vy, 0);
+    }
+  }
+
+  // Shell craters & muddy shoulders near the highway
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = getTile(state, x, y);
+      if (t && t.type === 'grass' && nextRand(state) < 0.08) {
+        setTileTerrain(state, x, y, 'crater');
+      }
+    }
+  }
+}
+
+function genUrban(state) {
+  const w = state.width;
+  const h = state.height;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x % 4 === 0 || y % 4 === 0) {
+        setTileTerrain(state, x, y, 'road');
+      } else {
+        const r = nextRand(state);
+        if (r < 0.48) {
+          setTileTerrain(state, x, y, 'building');
+        } else if (r < 0.76) {
+          setTileTerrain(state, x, y, 'ruins');
+        } else if (r < 0.86) {
+          setTileTerrain(state, x, y, 'crater');
+        } else if (r < 0.93) {
+          setTileTerrain(state, x, y, 'forest');
+        }
+        if (x > 3 && x < w - 4 && y > 2 && y < h - 3 && nextRand(state) < 0.25) {
+          setTileElevation(state, x, y, 1);
+        }
+      }
+    }
+  }
+}
+
+function genIndustrial(state) {
+  const w = state.width;
+  const h = state.height;
+  const cx = Math.floor(w / 2);
+  const cy = Math.floor(h / 2);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const inPlant = Math.abs(x - cx) <= 3 && Math.abs(y - cy) <= 2;
+      if (inPlant) {
+        const r = nextRand(state);
+        if ((x === cx - 3 || x === cx + 3) && y === cy) {
+          setTileTerrain(state, x, y, 'bunker');
+        } else if (r < 0.55) {
+          setTileTerrain(state, x, y, 'building');
+        } else if (r < 0.85) {
+          setTileTerrain(state, x, y, 'ruins');
+        } else {
+          setTileTerrain(state, x, y, 'road');
+        }
+        setTileElevation(state, x, y, 1);
+      } else if (Math.abs(y - cy) === 3 && x >= 3 && x <= w - 4) {
+        setTileTerrain(state, x, y, x % 4 === 0 ? 'bunker' : 'trench');
+      } else if (x === cx) {
+        setTileTerrain(state, x, y, 'road');
+      } else if (y > cy + 3 && y < h - 2 && x >= 2 && x <= w - 3 && nextRand(state) < 0.14) {
+        setTileTerrain(state, x, y, 'minefield', 'enemy');
+      } else if (nextRand(state) < 0.1) {
+        setTileTerrain(state, x, y, 'forest');
+      } else if (nextRand(state) < 0.08) {
+        setTileTerrain(state, x, y, 'crater');
+      }
+    }
+  }
+
+  // Avdiivka slag heap ("Terrikon") high ground on eastern flank
+  for (let y = cy - 2; y <= cy; y++) {
+    for (let x = w - 4; x <= w - 2; x++) {
+      if (isInBounds(state, x, y)) {
+        setTileElevation(state, x, y, x === w - 3 && y === cy - 1 ? 3 : 2);
+        if (getTile(state, x, y)?.type === 'minefield') {
+          setTileTerrain(state, x, y, 'crater');
+        }
+      }
+    }
+  }
+}
+
+function genRiver(state) {
+  const w = state.width;
+  const h = state.height;
+  const ry = Math.floor(h / 2);
+  const bridges = [
+    Math.max(3, Math.floor(w * 0.25)),
+    Math.floor(w * 0.5),
+    Math.min(w - 4, Math.floor(w * 0.78))
+  ];
+
+  for (let x = 0; x < w; x++) {
+    const meander = nextRand(state) < 0.25 ? (nextRand(state) < 0.5 ? -1 : 1) : 0;
+    const minY = Math.max(2, ry - 1 + meander);
+    const maxY = Math.min(h - 3, ry + 1 + (meander > 0 ? 1 : 0));
+    for (let y = minY; y <= maxY; y++) {
+      setTileTerrain(state, x, y, 'water');
+    }
+  }
+
+  // Bridges & approach highways
+  for (const bx of bridges) {
+    carveOrthogonalRoad(state, [
+      { x: bx, y: 0 },
+      { x: bx, y: h - 1 }
+    ]);
+    for (let y = ry - 2; y <= ry + 2; y++) {
+      const t = getTile(state, bx, y);
+      if (t && (t.type === 'water' || Math.abs(y - ry) <= 1)) {
+        setTileTerrain(state, bx, y, 'bridge');
+      }
+    }
+  }
+
+  // Flanking woods, shore landings, and north-bank bluffs
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tile = getTile(state, x, y);
+      if (!tile || tile.type !== 'grass') continue;
+      const dy = Math.abs(y - ry);
+      if (y < ry - 2) {
+        setTileElevation(state, x, y, y < ry - 3 ? 2 : 1);
+      }
+      if (dy >= 2 && dy <= 3 && nextRand(state) < 0.3) {
+        setTileTerrain(state, x, y, 'forest');
+      } else if (dy > 3 && nextRand(state) < 0.08) {
+        setTileTerrain(state, x, y, nextRand(state) < 0.5 ? 'building' : 'bunker');
+      } else if (dy > 2 && nextRand(state) < 0.05) {
+        setTileTerrain(state, x, y, 'crater');
+      }
+    }
+  }
+}
+
+function genSiege(state) {
+  const w = state.width;
+  const h = state.height;
+  const midY = Math.floor(h / 2);
+  const aveX = Math.floor(w / 3);
+  const indX = w - 6;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x >= indX && y >= 2 && y <= h - 3) {
+        // Eastern Azovstal industrial fortress
+        setTileElevation(state, x, y, 1);
+        if ((x === indX && (y === 3 || y === h - 4)) || (x === w - 3 && y === midY)) {
+          setTileTerrain(state, x, y, 'bunker');
+        } else if (y === midY && x < w - 2) {
+          setTileTerrain(state, x, y, 'road');
+        } else {
+          const r = nextRand(state);
+          setTileTerrain(state, x, y, r < 0.45 ? 'building' : r < 0.8 ? 'ruins' : 'crater');
+        }
+      } else if (y === midY || x === aveX || x === indX - 2) {
+        setTileTerrain(state, x, y, 'road');
+      } else if (x >= 3 && x < indX - 1) {
+        if (x % 5 === 0 || y % 4 === 0) {
+          setTileTerrain(state, x, y, 'road');
+        } else {
+          const r = nextRand(state);
+          if (r < 0.38) setTileTerrain(state, x, y, 'building');
+          else if (r < 0.56) setTileTerrain(state, x, y, 'ruins');
+          else if (r < 0.64) setTileTerrain(state, x, y, 'forest');
+          else if (r < 0.7) setTileTerrain(state, x, y, 'crater');
+        }
+      } else if (nextRand(state) < 0.12) {
+        setTileTerrain(state, x, y, 'crater');
+      }
+    }
+  }
+
+  // Defensive trench ring just west of eastern plant
+  for (let y = 3; y <= h - 4; y++) {
+    if (y !== midY && isInBounds(state, indX - 1, y)) {
+      setTileTerrain(state, indX - 1, y, y % 3 === 0 ? 'bunker' : 'trench');
+    }
+  }
+}
+
+function genDefense(state) {
+  const w = state.width;
+  const h = state.height;
+  const roadX = Math.floor(w / 2);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x === roadX) {
+        setTileTerrain(state, x, y, 'road');
+        continue;
+      }
+      if (y === h - 3 && x >= 1 && x <= w - 2) {
+        setTileTerrain(state, x, y, 'trench');
+      } else if (y === h - 5 && x >= 2 && x <= w - 3) {
+        if (x % 3 === 0) setTileTerrain(state, x, y, 'bunker');
+        else if (nextRand(state) < 0.45) setTileTerrain(state, x, y, 'trench');
+      } else if (y === h - 6 && x >= 1 && x <= w - 2 && nextRand(state) < 0.34) {
+        setTileTerrain(state, x, y, 'minefield', 'player');
+      } else if (y < h - 6) {
+        if ((x <= 2 || x >= w - 3) && nextRand(state) < 0.45) {
+          setTileTerrain(state, x, y, 'forest');
+          setTileElevation(state, x, y, 1);
+        } else if (nextRand(state) < 0.08) {
+          setTileTerrain(state, x, y, 'forest');
+        } else if (nextRand(state) < 0.06) {
+          setTileTerrain(state, x, y, 'crater');
+        }
+      }
+      if (y >= h - 4 && y <= h - 2 && (x < 4 || x > w - 5)) {
+        setTileElevation(state, x, y, 1);
+      }
+    }
+  }
+}
+
+function genRandomBattle(state) {
+  const w = state.width;
+  const h = state.height;
+  const streamY = Math.floor(h * 0.48);
+  const bx1 = Math.max(3, Math.floor(w * 0.25));
+  const bx2 = Math.min(w - 4, Math.floor(w * 0.72));
+
+  // Rolling hills
+  for (let i = 0; i < 4; i++) {
+    const hx = nextRandInt(state, 2, w - 3);
+    const hy = nextRandInt(state, 2, h - 3);
+    const hr = nextRandInt(state, 1, 2);
+    for (let dy = -hr; dy <= hr; dy++) {
+      for (let dx = -hr; dx <= hr; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) <= hr && isInBounds(state, hx + dx, hy + dy)) {
+          setTileElevation(state, hx + dx, hy + dy, dx === 0 && dy === 0 ? 2 : 1);
+        }
+      }
+    }
+  }
+
+  // Shallow stream
+  for (let x = 0; x < w; x++) {
+    const sy = Math.max(3, Math.min(h - 4, streamY + (x > w / 2 ? -1 : 0)));
+    setTileTerrain(state, x, sy, 'water');
+    setTileElevation(state, x, sy, 0);
+  }
+
+  // Cross-map roads & bridges
+  carveOrthogonalRoad(state, [
+    { x: 2, y: h - 2 },
+    { x: bx1, y: h - 2 },
+    { x: bx1, y: 2 },
+    { x: w - 3, y: 1 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: bx1, y: Math.floor(h * 0.72) },
+    { x: bx2, y: Math.floor(h * 0.72) },
+    { x: bx2, y: 1 }
+  ]);
+
+  // Scattered woods, villages, craters
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tile = getTile(state, x, y);
+      if (!tile || tile.type !== 'grass') continue;
+      const r = nextRand(state);
+      if (r < 0.14) setTileTerrain(state, x, y, 'forest');
+      else if (r < 0.19 && y >= 2 && y <= h - 3) setTileTerrain(state, x, y, 'building');
+      else if (r < 0.23) setTileTerrain(state, x, y, 'ruins');
+      else if (r < 0.27) setTileTerrain(state, x, y, 'crater');
+    }
+  }
+}
+
+function ensureSupplyNodesPassable(state) {
+  if (!Array.isArray(state.supplyNodes) || state.supplyNodes.length === 0) {
+    state.supplyNodes = [
+      {
+        id: 'hub_1',
+        team: 'player',
+        x: Math.min(2, state.width - 1),
+        y: Math.max(0, state.height - 2),
+        radius: GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE,
+        type: 'hub',
+        unitUid: null,
+        active: true
+      },
+      {
+        id: 'hub_2',
+        team: 'enemy',
+        x: Math.max(0, state.width - 3),
+        y: Math.min(1, state.height - 1),
+        radius: GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE,
+        type: 'hub',
+        unitUid: null,
+        active: true
+      }
+    ];
+  }
+
+  for (const node of state.supplyNodes) {
+    node.x = Math.max(0, Math.min(state.width - 1, node.x));
+    node.y = Math.max(0, Math.min(state.height - 1, node.y));
+    const tile = getTile(state, node.x, node.y);
+    if (tile && (tile.type === 'water' || tile.type === 'building' || tile.type === 'minefield' || tile.type === 'forest')) {
+      setTileTerrain(state, node.x, node.y, 'road');
+      setTileElevation(state, node.x, node.y, 0);
+    }
+  }
+}
+
+/**
+ * Deterministically generate terrain, elevation, and supply hubs for state.scenario.
+ * @param {object} state
+ * @returns {object}
+ */
+export function generateMap(state) {
+  resetGridToGrass(state);
+  const genType = state.scenario?.mapGen || 'random';
+
+  switch (genType) {
+    case 'highway_ambush':
+      genHighwayAmbush(state);
+      break;
+    case 'urban':
+      genUrban(state);
+      break;
+    case 'industrial':
+      genIndustrial(state);
+      break;
+    case 'river':
+      genRiver(state);
+      break;
+    case 'siege':
+      genSiege(state);
+      break;
+    case 'defense':
+      genDefense(state);
+      break;
+    default:
+      genRandomBattle(state);
+      break;
+  }
+
+  ensureSupplyNodesPassable(state);
+  return state;
+}
+
+/**
+ * Compute single-tile entry movement cost for unit at (x, y).
+ * Returns Infinity if out of bounds, occupied by an enemy, or impassable for unit chassis/weather.
+ * @param {object} state
+ * @param {object} unit
+ * @param {number} x
+ * @param {number} y
+ * @returns {number}
+ */
+export function getMoveCost(state, unit, x, y) {
+  if (!unit || !isInBounds(state, x, y)) return Infinity;
+
+  const uType = getUnitType(unit.typeId);
+  if (uType?.staticObj || unit.maxAp === 0) return Infinity;
+
+  const occ = getUnitAt(state, x, y);
+  if (occ && occ.uid !== unit.uid && occ.team !== unit.team) {
+    return Infinity;
+  }
+
+  const tile = getTile(state, x, y);
+  const terrain = tile ? TERRAIN[tile.type] : null;
+  const chassisId = uType?.chassis || unit.chassis || 'foot';
+  const chassis = CHASSIS[chassisId];
+  const weather = WEATHER[state.weather] || WEATHER.clear;
+  if (!tile || !terrain || !chassis) return Infinity;
+
+  if (chassis.isAir) {
+    if (chassisId === 'air_low' && state.weather === 'fog_wind') {
+      return 1.5;
+    }
+    return 1;
+  }
+
+  if (chassis.isNaval) {
+    if (weather.freezesWater) return Infinity;
+    return terrain.navalPassable ? (terrain.moveCost || 1) : Infinity;
+  }
+
+  // Land chassis: foot, wheeled, tracked
+  if (tile.type === 'water') {
+    if (weather.freezesWater && terrain.icePassableFoot && chassisId === 'foot') {
+      return terrain.iceMoveCost || 2;
+    }
+    return Infinity;
+  }
+
+  if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
+  if (!chassis.isVehicle && !terrain.footPassable) return Infinity;
+
+  if (terrain.isRoad) {
+    return chassis.roadCost;
+  }
+
+  let mult = 1.0;
+  if (chassisId === 'wheeled') mult = weather.wheeledOffroadMult ?? 1.0;
+  else if (chassisId === 'tracked') mult = weather.trackedOffroadMult ?? 1.0;
+  else mult = weather.footOffroadMult ?? 1.0;
+
+  return Number((terrain.moveCost * mult).toFixed(2));
+}
+
+function getStepCost(state, unit, fromX, fromY, toX, toY) {
+  const base = getMoveCost(state, unit, toX, toY);
+  if (!Number.isFinite(base)) return Infinity;
+
+  const uType = getUnitType(unit.typeId);
+  const chassis = CHASSIS[uType?.chassis || 'foot'];
+  const tile = getTile(state, toX, toY);
+  const terrain = tile ? TERRAIN[tile.type] : null;
+
+  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad) {
+    return base;
+  }
+
+  const elevDiff = getElevation(state, toX, toY) - getElevation(state, fromX, fromY);
+  if (elevDiff > 0) {
+    return Number((base + elevDiff * 0.5).toFixed(2));
+  }
+  return base;
+}
+
+/**
+ * True A* shortest-path search accounting for getMoveCost, elevation delta, and enemy collisions.
+ * @param {object} state
+ * @param {object} unit
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {{ reachable: boolean, cost: number, path: Array<{ x: number, y: number }> }}
+ */
+export function findPath(state, unit, tx, ty) {
+  if (!unit || !unit.alive || !isInBounds(state, tx, ty)) {
+    return { reachable: false, cost: Infinity, path: [] };
+  }
+  const uType = getUnitType(unit.typeId);
+  if (uType?.staticObj) {
+    return { reachable: false, cost: Infinity, path: [] };
+  }
+  if (unit.x === tx && unit.y === ty) {
+    return { reachable: true, cost: 0, path: [{ x: tx, y: ty }] };
+  }
+
+  const destOcc = getUnitAt(state, tx, ty);
+  if (destOcc && destOcc.uid !== unit.uid) {
+    return { reachable: false, cost: Infinity, path: [] };
+  }
+  if (!Number.isFinite(getMoveCost(state, unit, tx, ty))) {
+    return { reachable: false, cost: Infinity, path: [] };
+  }
+
+  const width = state.width;
+  const startKey = unit.y * width + unit.x;
+  const goalKey = ty * width + tx;
+
+  const gScore = new Map([[startKey, 0]]);
+  const cameFrom = new Map();
+  const closed = new Set();
+  const open = [
+    {
+      x: unit.x,
+      y: unit.y,
+      key: startKey,
+      g: 0,
+      f: manhattanDist(unit.x, unit.y, tx, ty) * 0.5
+    }
+  ];
+
+  while (open.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[bestIdx].f) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+
+    if (cur.key === goalKey) {
+      const path = [];
+      let trace = goalKey;
+      while (trace !== undefined) {
+        const py = Math.floor(trace / width);
+        const px = trace % width;
+        path.push({ x: px, y: py });
+        trace = cameFrom.get(trace);
+      }
+      path.reverse();
+      return {
+        reachable: true,
+        cost: Number(cur.g.toFixed(2)),
+        path
+      };
+    }
+
+    if (closed.has(cur.key)) continue;
+    closed.add(cur.key);
+
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      const nKey = ny * width + nx;
+      if (closed.has(nKey)) continue;
+
+      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny);
+      if (!Number.isFinite(stepCost)) continue;
+
+      const tentativeG = Number((cur.g + stepCost).toFixed(2));
+      const prevG = gScore.get(nKey);
+      if (prevG === undefined || tentativeG < prevG) {
+        gScore.set(nKey, tentativeG);
+        cameFrom.set(nKey, cur.key);
+        const h = manhattanDist(nx, ny, tx, ty) * 0.5;
+        open.push({
+          x: nx,
+          y: ny,
+          key: nKey,
+          g: tentativeG,
+          f: tentativeG + h
+        });
+      }
+    }
+  }
+
+  return { reachable: false, cost: Infinity, path: [] };
+}
+
+/**
+ * Dijkstra reachable-tile flood within unit.ap (plus Turn 1 airborne drop for paratroopers).
+ * @param {object} state
+ * @param {object} unit
+ * @returns {Array<{ x: number, y: number, cost: number, path: Array<{ x: number, y: number }> }>}
+ */
+export function getReachableTiles(state, unit) {
+  if (!unit || !unit.alive || unit.status === 'immobilized' || unit.ap <= 0) {
+    return [];
+  }
+  const uType = getUnitType(unit.typeId);
+  if (uType?.staticObj) return [];
+
+  const width = state.width;
+  const startKey = unit.y * width + unit.x;
+  const bestCost = new Map([[startKey, 0]]);
+  const cameFrom = new Map();
+  const queue = [{ x: unit.x, y: unit.y, key: startKey, cost: 0 }];
+
+  while (queue.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (queue[i].cost < queue[bestIdx].cost) bestIdx = i;
+    }
+    const cur = queue.splice(bestIdx, 1)[0];
+    if (cur.cost > (bestCost.get(cur.key) ?? Infinity)) continue;
+
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+
+      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny);
+      if (!Number.isFinite(stepCost)) continue;
+
+      const nextCost = Number((cur.cost + stepCost).toFixed(2));
+      if (nextCost > unit.ap + 1e-6) continue;
+
+      const nKey = ny * width + nx;
+      if (nextCost < (bestCost.get(nKey) ?? Infinity)) {
+        bestCost.set(nKey, nextCost);
+        cameFrom.set(nKey, cur.key);
+        queue.push({ x: nx, y: ny, key: nKey, cost: nextCost });
+      }
+    }
+  }
+
+  const resultsByKey = new Map();
+  for (const [key, cost] of bestCost.entries()) {
+    if (key === startKey) continue;
+    const gy = Math.floor(key / width);
+    const gx = key % width;
+    const occ = getUnitAt(state, gx, gy);
+    if (occ && occ.uid !== unit.uid) continue;
+
+    const path = [];
+    let trace = key;
+    while (trace !== undefined) {
+      path.push({ x: trace % width, y: Math.floor(trace / width) });
+      trace = cameFrom.get(trace);
+    }
+    path.reverse();
+    resultsByKey.set(key, { x: gx, y: gy, cost, path });
+  }
+
+  // Turn 1 airborne paradrop across any passable unoccupied tile
+  const canParadrop =
+    uType?.abilities?.includes('paradrop') &&
+    !unit.moved &&
+    state.turn === 1 &&
+    unit.ap >= GAME_CONSTANTS.PARADROP_AP_COST;
+
+  if (canParadrop) {
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (x === unit.x && y === unit.y) continue;
+        const occ = getUnitAt(state, x, y);
+        if (occ) continue;
+        if (!Number.isFinite(getMoveCost(state, unit, x, y))) continue;
+        const key = y * width + x;
+        if (!resultsByKey.has(key)) {
+          resultsByKey.set(key, {
+            x,
+            y,
+            cost: GAME_CONSTANTS.PARADROP_AP_COST,
+            path: [
+              { x: unit.x, y: unit.y },
+              { x, y }
+            ]
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(resultsByKey.values());
+}
+
+/**
+ * Grid Bresenham raycheck from (x1, y1) to (x2, y2) respecting blocksLos terrain and elevation.
+ * Intermediate obstacles block sight when obstacle height exceeds the sightline ray.
+ * @param {object} state
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ * @returns {boolean}
+ */
+export function hasLos(state, x1, y1, x2, y2) {
+  if (!isInBounds(state, x1, y1) || !isInBounds(state, x2, y2)) return false;
+  if (Math.abs(x2 - x1) <= 1 && Math.abs(y2 - y1) <= 1) return true;
+
+  const points = [];
+  let cx = x1;
+  let cy = y1;
+  const dx = Math.abs(x2 - x1);
+  const dy = Math.abs(y2 - y1);
+  const sx = x1 < x2 ? 1 : -1;
+  const sy = y1 < y2 ? 1 : -1;
+  let err = dx - dy;
+
+  while (true) {
+    points.push({ x: cx, y: cy });
+    if (cx === x2 && cy === y2) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      cx += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      cy += sy;
+    }
+  }
+
+  const totalSteps = Math.max(1, points.length - 1);
+  const hStart = getElevation(state, x1, y1) + 0.5;
+  const hEnd = getElevation(state, x2, y2) + 0.5;
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const pt = points[i];
+    const tile = getTile(state, pt.x, pt.y);
+    if (!tile) return false;
+    const terrain = TERRAIN[tile.type];
+    const baseElev = getElevation(state, pt.x, pt.y);
+    const obstacleH =
+      terrain && terrain.blocksLos
+        ? baseElev + Math.max(1, terrain.baseHeight || 1)
+        : baseElev;
+    const t = i / totalSteps;
+    const rayH = hStart + (hEnd - hStart) * t;
+    if (obstacleH > rayH) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Apply structural/cover damage to terrain tile (tx, ty) and degrade per TERRAIN[t].degradesTo.
+ * @param {object} state
+ * @param {number} tx
+ * @param {number} ty
+ * @param {number} dmg
+ * @param {boolean} [destroysCover=false]
+ * @returns {{ damaged: boolean, degraded: boolean, oldType: string|null, newType: string|null, hpLeft?: number }}
+ */
+export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false) {
+  const tile = getTile(state, tx, ty);
+  if (!tile) {
+    return { damaged: false, degraded: false, oldType: null, newType: null };
+  }
+
+  const oldType = tile.type;
+  const def = TERRAIN[oldType];
+  if (dmg > 0 || destroysCover) {
+    tile.scorched = true;
+  }
+
+  if (!def || !def.destructible || !destroysCover || dmg <= 0) {
+    return { damaged: false, degraded: false, oldType, newType: oldType };
+  }
+
+  if (tile.hp <= 0 && def.hp > 0) {
+    tile.hp = def.hp;
+    tile.maxHp = def.hp;
+  }
+
+  tile.hp = Math.max(0, tile.hp - Math.round(dmg));
+  if (tile.hp <= 0 && def.degradesTo) {
+    const newType = def.degradesTo;
+    const nextDef = TERRAIN[newType];
+    tile.type = newType;
+    tile.hp = nextDef?.hp || 0;
+    tile.maxHp = nextDef?.hp || 0;
+    tile.mineOwner = null;
+    tile.mineDetectedBy = [];
+    tile.scorched = true;
+
+    // If a bridge collapses into open water, ground vehicles/infantry on it are lost
+    if (newType === 'water' && !WEATHER[state.weather]?.freezesWater) {
+      const stranded = getUnitAt(state, tx, ty);
+      if (stranded) {
+        const sType = getUnitType(stranded.typeId);
+        const sChassis = CHASSIS[sType?.chassis || 'foot'];
+        if (sChassis && !sChassis.isAir && !sChassis.isNaval) {
+          stranded.hp = 0;
+          stranded.alive = false;
+          if (Array.isArray(stranded.cargoIds) && stranded.cargoIds.length > 0) {
+            for (const pUid of stranded.cargoIds) {
+              const passenger = getUnitById(state, pUid);
+              if (passenger && passenger.alive) {
+                passenger.hp = 0;
+                passenger.alive = false;
+                passenger.embarkedInId = null;
+              }
+            }
+            stranded.cargoIds = [];
+          }
+        }
+      }
+    }
+
+    return { damaged: true, degraded: true, oldType, newType, hpLeft: tile.hp };
+  }
+
+  return { damaged: true, degraded: false, oldType, newType: oldType, hpLeft: tile.hp };
+}
+
+function getSupplyStepCost(state, team, x, y) {
+  if (!isInBounds(state, x, y)) return Infinity;
+  const occ = getUnitAt(state, x, y);
+  if (occ && occ.team !== team) return Infinity;
+
+  const tile = getTile(state, x, y);
+  const terrain = tile ? TERRAIN[tile.type] : null;
+  if (!tile || !terrain) return Infinity;
+
+  const weather = WEATHER[state.weather] || WEATHER.clear;
+  if (tile.type === 'water') {
+    return weather.freezesWater ? 2.0 : Infinity;
+  }
+  if (terrain.isRoad) return 0.5;
+  if (
+    tile.type === 'forest' ||
+    tile.type === 'building' ||
+    tile.type === 'bunker' ||
+    tile.type === 'trench'
+  ) {
+    return state.weather === 'mud_thaw' ? 1.2 : 1.0;
+  }
+  return state.weather === 'mud_thaw' ? 1.1 : 0.85;
+}
+
+function runSupplyBfs(state, team, seeds) {
+  const width = state.width;
+  const bestDist = new Map();
+  const bestSource = new Map();
+  const queue = [];
+
+  for (const seed of seeds) {
+    if (!isInBounds(state, seed.x, seed.y)) continue;
+    const key = seed.y * width + seed.x;
+    const prev = bestDist.get(key);
+    if (prev === undefined || 0 < prev) {
+      bestDist.set(key, 0);
+      bestSource.set(key, { x: seed.x, y: seed.y, dist: 0, maxRange: seed.maxRange, type: seed.type });
+      queue.push({ x: seed.x, y: seed.y, key, dist: 0, maxRange: seed.maxRange, src: seed });
+    }
+  }
+
+  while (queue.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (queue[i].dist < queue[bestIdx].dist) bestIdx = i;
+    }
+    const cur = queue.splice(bestIdx, 1)[0];
+    if (cur.dist > (bestDist.get(cur.key) ?? Infinity)) continue;
+
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+
+      const step = getSupplyStepCost(state, team, nx, ny);
+      if (!Number.isFinite(step)) continue;
+
+      const nextDist = Number((cur.dist + step).toFixed(2));
+      if (nextDist > cur.maxRange + 1e-6) continue;
+
+      const nKey = ny * width + nx;
+      if (nextDist < (bestDist.get(nKey) ?? Infinity)) {
+        bestDist.set(nKey, nextDist);
+        bestSource.set(nKey, { x: cur.src.x, y: cur.src.y, dist: nextDist, type: cur.src.type });
+        queue.push({
+          x: nx,
+          y: ny,
+          key: nKey,
+          dist: nextDist,
+          maxRange: cur.maxRange,
+          src: cur.src
+        });
+      }
+    }
+  }
+
+  return { bestDist, bestSource };
+}
+
+/**
+ * Trace road-weighted supply networks from rear hubs + alive friendly supply_trucks.
+ * Populates state.supplyLinks and updates each unit's inSupply and out_of_supply status.
+ * @param {object} state
+ * @returns {Array<object>}
+ */
+export function updateSupplyLines(state) {
+  const links = [];
+  const width = state.width;
+
+  for (const team of ['player', 'enemy']) {
+    const factionId = team === 'player' ? state.playerFaction : state.aiFaction;
+    const factionSupplyRange =
+      FACTIONS[factionId]?.modifiers?.supplyRange || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE;
+
+    const hubSeeds = (state.supplyNodes || [])
+      .filter((node) => node.team === team && node.type === 'hub')
+      .map((node) => {
+        const enemyOnHub = getUnitAt(state, node.x, node.y);
+        node.active = !(enemyOnHub && enemyOnHub.team !== team);
+        return node;
+      })
+      .filter((node) => node.active)
+      .map((node) => ({
+        x: node.x,
+        y: node.y,
+        maxRange: Math.max(node.radius || 0, factionSupplyRange),
+        type: 'hub'
+      }));
+
+    const hubNet = runSupplyBfs(state, team, hubSeeds);
+    const teamUnits = getAliveUnits(state, team);
+
+    // Alive supply_truck units connected to a rear hub relay supply forward
+    const truckSeeds = [];
+    for (const u of teamUnits) {
+      if (u.typeId !== 'supply_truck' || u.embarkedInId !== null) continue;
+      const uKey = u.y * width + u.x;
+      const hubConnected = hubNet.bestDist.has(uKey);
+      const tDef = getUnitType('supply_truck');
+      if (hubConnected || hubSeeds.length === 0) {
+        truckSeeds.push({
+          x: u.x,
+          y: u.y,
+          maxRange: Math.max(4, (tDef?.supplyRadius || 3) + 2) + (factionId === 'blue' ? 1 : 0),
+          type: 'truck',
+          truckUid: u.uid,
+          hubConnected
+        });
+      }
+    }
+
+    const truckNet = runSupplyBfs(state, team, truckSeeds);
+
+    for (const unit of teamUnits) {
+      if (unit.embarkedInId !== null) {
+        unit.inSupply = true;
+        continue;
+      }
+      const uType = getUnitType(unit.typeId);
+      const uChassis = CHASSIS[uType?.chassis || 'foot'];
+      if (uChassis?.id === 'air_high') {
+        unit.inSupply = true;
+        if (unit.status === 'out_of_supply') unit.status = 'combat_ready';
+        continue;
+      }
+
+      const key = unit.y * width + unit.x;
+      const hubSrc = hubNet.bestSource.get(key);
+      const truckSrc = unit.typeId === 'supply_truck' ? null : truckNet.bestSource.get(key);
+
+      let chosenSrc = null;
+      if (hubSrc && truckSrc) {
+        chosenSrc = hubSrc.dist <= truckSrc.dist ? hubSrc : truckSrc;
+      } else {
+        chosenSrc = hubSrc || truckSrc || null;
+      }
+
+      if (chosenSrc) {
+        unit.inSupply = true;
+        if (unit.status === 'out_of_supply') {
+          unit.status = 'combat_ready';
+        }
+        if (chosenSrc.x !== unit.x || chosenSrc.y !== unit.y) {
+          links.push({
+            fromX: chosenSrc.x,
+            fromY: chosenSrc.y,
+            toX: unit.x,
+            toY: unit.y,
+            unitId: unit.id,
+            team
+          });
+        }
+      } else {
+        unit.inSupply = false;
+        if (unit.status === 'combat_ready') {
+          unit.status = 'out_of_supply';
+        }
+      }
+    }
+  }
+
+  state.supplyLinks = links;
+  return links;
+}
+
+function paintFogClear(fogGrid, state, cx, cy, radius, observerUnit = null, bypassCover = true) {
+  const r = Math.max(0, Math.floor(radius));
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const dist = Math.abs(dx) + Math.abs(dy);
+      if (dist > r) continue;
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+
+      if (observerUnit && dist > 1) {
+        const obsType = getUnitType(observerUnit.typeId);
+        const obsChassis = CHASSIS[obsType?.chassis || 'foot'];
+        const isAirOrRecon =
+          obsChassis?.isAir ||
+          obsType?.category === 'recon' ||
+          obsType?.category === 'drone';
+
+        if (!isAirOrRecon && !hasLos(state, cx, cy, nx, ny)) {
+          continue;
+        }
+
+        if (!bypassCover && dist > 1) {
+          const tile = getTile(state, nx, ny);
+          const terrain = tile ? TERRAIN[tile.type] : null;
+          if (terrain && terrain.concealment > 0) {
+            const detectRange = Math.max(1, r - terrain.concealment);
+            if (dist > detectRange) continue;
+          }
+        }
+      }
+
+      fogGrid[ny][nx] = 0;
+    }
+  }
+}
+
+/**
+ * Reveal fog of war for team in a radius around (cx, cy).
+ * Persists through updateFog refreshes for the current turn cycle via state.spottedTiles.
+ * @param {object} state
+ * @param {'player'|'enemy'} team
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} radius
+ * @param {boolean} [persist=true]
+ */
+export function revealArea(state, team, cx, cy, radius, persist = true) {
+  const fogGrid = state.fog?.[team === 'enemy' ? 'ai' : 'player'];
+  if (!fogGrid) return;
+
+  paintFogClear(fogGrid, state, cx, cy, radius, null, true);
+
+  if (persist) {
+    if (!Array.isArray(state.spottedTiles)) state.spottedTiles = [];
+    const existing = state.spottedTiles.find(
+      (s) => s.team === team && s.x === cx && s.y === cy && s.radius >= radius
+    );
+    if (existing) {
+      existing.expiresTurn = Math.max(existing.expiresTurn || 0, state.turn);
+    } else {
+      state.spottedTiles.push({
+        team,
+        x: cx,
+        y: cy,
+        radius,
+        expiresTurn: state.turn
+      });
+    }
+  }
+}
+
+/**
+ * Recompute fog-of-war matrices for both player and AI using weather, faction bonuses,
+ * unit vision, terrain elevation, and enemy stealth concealment in forests/buildings.
+ * @param {object} state
+ */
+export function updateFog(state) {
+  const weather = WEATHER[state.weather] || WEATHER.clear;
+  const visionMult = weather.visionMult ?? 1.0;
+
+  // Prune expired recon/satellite zones
+  if (Array.isArray(state.spottedTiles)) {
+    state.spottedTiles = state.spottedTiles.filter(
+      (s) => (s.expiresTurn ?? state.turn) >= state.turn
+    );
+  }
+
+  for (const team of ['player', 'enemy']) {
+    const fogKey = team === 'enemy' ? 'ai' : 'player';
+    const fogGrid = state.fog[fogKey];
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        fogGrid[y][x] = 1;
+      }
+    }
+
+    // Own rear supply hubs always grant local visibility
+    for (const node of state.supplyNodes || []) {
+      if (node.team === team && node.active) {
+        paintFogClear(fogGrid, state, node.x, node.y, 2, null, true);
+      }
+    }
+
+    // Active recon / satellite spot zones
+    for (const spot of state.spottedTiles || []) {
+      if (spot.team === team) {
+        paintFogClear(fogGrid, state, spot.x, spot.y, spot.radius, null, true);
+      }
+    }
+
+    const factionId = team === 'player' ? state.playerFaction : state.aiFaction;
+    const visionBonus = FACTIONS[factionId]?.modifiers?.visionBonus || 0;
+    const units = getAliveUnits(state, team);
+
+    for (const unit of units) {
+      if (unit.embarkedInId !== null) continue;
+      const uType = getUnitType(unit.typeId);
+      const elevBonus = getElevation(state, unit.x, unit.y) >= 1 ? 1 : 0;
+      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus;
+      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult));
+      const isReconUnit =
+        uType?.category === 'recon' ||
+        uType?.abilities?.includes('recon_drone') ||
+        uType?.abilities?.includes('global_recon');
+
+      paintFogClear(
+        fogGrid,
+        state,
+        unit.x,
+        unit.y,
+        effectiveVision,
+        unit,
+        isReconUnit
+      );
+    }
+
+    // Update enemy concealment in forests/buildings based on enemy stealth vs closest observer
+    const enemyTeam = team === 'player' ? 'enemy' : 'player';
+    const enemies = getAliveUnits(state, enemyTeam);
+    for (const enemy of enemies) {
+      if (!enemy.concealedFor) enemy.concealedFor = { player: false, enemy: false };
+      if (enemy.embarkedInId !== null) {
+        enemy.concealedFor[team] = true;
+        continue;
+      }
+      if (enemy.spotted) {
+        enemy.concealedFor[team] = false;
+        fogGrid[enemy.y][enemy.x] = 0;
+        continue;
+      }
+
+      const tile = getTile(state, enemy.x, enemy.y);
+      const terrain = tile ? TERRAIN[tile.type] : null;
+      const eType = getUnitType(enemy.typeId);
+      const stealth = eType?.signature?.stealth ?? 3;
+      const coverConceal = terrain?.concealment ?? 0;
+
+      const inSpottedZone = (state.spottedTiles || []).some(
+        (s) => s.team === team && manhattanDist(s.x, s.y, enemy.x, enemy.y) <= s.radius
+      );
+      if (inSpottedZone) {
+        enemy.concealedFor[team] = false;
+        continue;
+      }
+
+      let closestObs = Infinity;
+      let hasCloseRecon = false;
+      for (const u of units) {
+        if (u.embarkedInId !== null) continue;
+        const d = manhattanDist(u.x, u.y, enemy.x, enemy.y);
+        if (d < closestObs) closestObs = d;
+        const ut = getUnitType(u.typeId);
+        if ((ut?.category === 'recon' || ut?.abilities?.includes('recon_drone')) && d <= (ut.vision || 4)) {
+          hasCloseRecon = true;
+        }
+      }
+
+      if (
+        !hasCloseRecon &&
+        coverConceal >= 2 &&
+        stealth >= 5 &&
+        closestObs > 2
+      ) {
+        enemy.concealedFor[team] = true;
+      } else {
+        enemy.concealedFor[team] = false;
+      }
+    }
+  }
+}
+
+/**
+ * Compute expected incoming threat matrix number[height][width] for forTeam
+ * from opposing visible/known units.
+ * @param {object} state
+ * @param {'player'|'enemy'} forTeam
+ * @returns {number[][]}
+ */
+export function computeThreatMap(state, forTeam) {
+  const threat = [];
+  for (let y = 0; y < state.height; y++) {
+    threat.push(new Array(state.width).fill(0));
+  }
+
+  const enemyTeam = forTeam === 'player' ? 'enemy' : 'player';
+  const fogKey = forTeam === 'enemy' ? 'ai' : 'player';
+  const fogGrid = state.fog?.[fogKey];
+  const weather = WEATHER[state.weather] || WEATHER.clear;
+  const enemies = getAliveUnits(state, enemyTeam);
+
+  for (const enemy of enemies) {
+    if (enemy.embarkedInId !== null) continue;
+    const uType = getUnitType(enemy.typeId);
+    if (!uType || uType.damage <= 0 || uType.range >= 50) continue;
+    if (enemy.ammo !== null && enemy.ammo <= 0) continue;
+    if (enemy.battery !== null && enemy.battery <= 0) continue;
+
+    const isVisible =
+      fogGrid?.[enemy.y]?.[enemy.x] === 0 || enemy.spotted;
+    if (!isVisible) continue;
+
+    let maxRange = uType.range;
+    if (uType.category === 'drone') {
+      maxRange = Math.max(1, maxRange + (weather.droneRangeDelta || 0));
+    }
+    if (!enemy.inSupply && maxRange > 2) {
+      maxRange = Math.max(2, maxRange - 1);
+    }
+    const minRange = uType.minRange || 1;
+    const indirectOrDrone =
+      uType.category === 'drone' ||
+      uType.abilities?.includes('indirect') ||
+      CHASSIS[uType.chassis]?.isAir;
+
+    const dmgThreat = Math.round(
+      uType.damage * (enemy.status === 'suppressed' ? 0.75 : 1.0)
+    );
+
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const d = manhattanDist(enemy.x, enemy.y, x, y);
+        if (d < minRange || d > maxRange) continue;
+        if (!indirectOrDrone && !hasLos(state, enemy.x, enemy.y, x, y)) continue;
+        threat[y][x] += dmgThreat;
+      }
+    }
+  }
+
+  return threat;
+}
+
+export const MapEngine = Object.freeze({
+  ISO_ELEVATION_PX,
+  manhattanDist,
+  isoToScreen,
+  screenToIso,
+  screenToIsoWithElevation,
+  generateMap,
+  getMoveCost,
+  findPath,
+  getReachableTiles,
+  hasLos,
+  applyTerrainDamage,
+  updateSupplyLines,
+  revealArea,
+  updateFog,
+  computeThreatMap
+});

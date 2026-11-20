@@ -1,0 +1,1576 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Pure Combat Resolution, EW Jamming, Recon & Victory
+// STRICT CORE RULE: 100% deterministic, zero DOM/Canvas/WebAudio/UI strings.
+// ═══════════════════════════════════════════════════════════════════════
+
+import {
+  GAME_CONSTANTS,
+  FACTIONS,
+  CONTROL_LINKS,
+  WARHEADS,
+  WEATHER,
+  TERRAIN,
+  VETERAN_TRAITS,
+  HQ_SUPPORT,
+  getUnitType
+} from './config.js';
+import {
+  nextRand,
+  isInBounds,
+  getTile,
+  getElevation,
+  getUnitById,
+  getUnitAt,
+  getAliveUnits,
+  addSummaryEvent
+} from './state.js';
+import { MapEngine } from './map.js';
+import { UnitManager } from './units.js';
+
+function getUid(unit) {
+  return unit ? (unit.uid ?? unit.id) : null;
+}
+
+function getTypeDef(unit) {
+  if (!unit) return null;
+  return getUnitType(unit.typeId || unit.id);
+}
+
+function getOpposingTeam(team) {
+  return team === 'player' ? 'enemy' : 'player';
+}
+
+function manhattanDist(x1, y1, x2, y2) {
+  return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+}
+
+function hasTrait(unit, traitId) {
+  return Array.isArray(unit?.traits) && unit.traits.includes(traitId);
+}
+
+function getTeamModifiers(state, team) {
+  const factionId = team === 'player' ? state.playerFaction : state.aiFaction;
+  return FACTIONS[factionId]?.modifiers || {};
+}
+
+function getFogGrid(state, team) {
+  const fogKey = team === 'enemy' ? 'ai' : 'player';
+  return state?.fog?.[fogKey] || null;
+}
+
+function isFogInitializedForTeam(state, team, unit) {
+  const fogGrid = getFogGrid(state, team);
+  if (!Array.isArray(fogGrid)) return false;
+  if (!unit) return true;
+  if (unit.x < 0 || unit.y < 0) return true;
+  return fogGrid[unit.y]?.[unit.x] === 0;
+}
+
+function hasRerDetectionAt(state, team, x, y) {
+  if (!Array.isArray(state.rerBearings)) return false;
+  return state.rerBearings.some(
+    (b) => b && b.team === team && ((b.tx === x && b.ty === y) || (b.bearingX === x && b.bearingY === y))
+  );
+}
+
+function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
+  if (!enemy || !enemy.alive || enemy.embarkedInId != null) return false;
+  if (enemy.spotted) return true;
+  if (allowRer && hasRerDetectionAt(state, team, enemy.x, enemy.y)) return true;
+  const fogGrid = getFogGrid(state, team);
+  if (fogGrid?.[enemy.y]?.[enemy.x] === 0) {
+    if (enemy.concealedFor?.[team] === true) return false;
+    return true;
+  }
+  return false;
+}
+
+function unitBypassesLos(unitType) {
+  if (!unitType) return false;
+  if (unitType.abilities?.includes('indirect')) return true;
+  if (unitType.chassis === 'air_low' || unitType.chassis === 'air_high') return true;
+  if (unitType.category === 'drone' && unitType.chassis !== 'naval') return true;
+  return false;
+}
+
+function isUnitLowSupply(unit) {
+  return unit.inSupply === false || unit.status === 'out_of_supply';
+}
+
+function resolveRollDamage(state, expectedDamage) {
+  const minR = GAME_CONSTANTS.MIN_DAMAGE_ROLL ?? 0.9;
+  const maxR = GAME_CONSTANTS.MAX_DAMAGE_ROLL ?? 1.1;
+  const roll = minR + nextRand(state) * (maxR - minR);
+  return Math.max(1, Math.round(expectedDamage * roll));
+}
+
+function removeOwnedEwZones(state, unitUid) {
+  if (!Array.isArray(state.ewZones) || unitUid === null || unitUid === undefined) return;
+  state.ewZones = state.ewZones.filter((z) => z && z.unitUid !== unitUid && z.unitId !== unitUid);
+}
+
+function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppressChance, events, killedIds, suppressedIds) {
+  if (!target || !target.alive || amount <= 0) return { amount: 0, killed: false };
+
+  const targetUid = getUid(target);
+  const targetType = getTypeDef(target);
+  target.hp -= amount;
+
+  if (state.stats) {
+    if (attacker?.team === 'player' || attacker === 'player') {
+      state.stats.playerDamage = (state.stats.playerDamage || 0) + amount;
+    } else {
+      state.stats.enemyDamage = (state.stats.enemyDamage || 0) + amount;
+    }
+  }
+
+  let killed = false;
+  if (target.hp <= 0) {
+    target.hp = 0;
+    target.alive = false;
+    killed = true;
+    killedIds.push(targetUid);
+    removeOwnedEwZones(state, targetUid);
+
+    if (Array.isArray(target.cargoIds) && target.cargoIds.length > 0) {
+      for (const pUid of target.cargoIds) {
+        const passenger = getUnitById(state, pUid);
+        if (passenger && passenger.alive) {
+          passenger.hp = 0;
+          passenger.alive = false;
+          passenger.embarkedInId = null;
+          killedIds.push(getUid(passenger));
+        }
+      }
+      target.cargoIds = [];
+    }
+
+    if (state.stats) {
+      if (target.team === 'enemy') {
+        state.stats.playerKills = (state.stats.playerKills || 0) + 1;
+      } else {
+        state.stats.enemyKills = (state.stats.enemyKills || 0) + 1;
+      }
+    }
+    if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
+      UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true);
+    }
+  } else {
+    if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
+      UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.35), false);
+    }
+    const canSuppress =
+      !hasTrait(target, 'iron_commander') &&
+      !targetType?.staticObj &&
+      suppressChance > 0 &&
+      target.status !== 'immobilized';
+    if (canSuppress && nextRand(state) < suppressChance) {
+      target.status = 'suppressed';
+      suppressedIds.push(targetUid);
+      events.push({ type: 'suppress', unitId: targetUid, x: target.x, y: target.y });
+    }
+  }
+
+  events.push({
+    type: 'damage',
+    unitId: targetUid,
+    x: target.x,
+    y: target.y,
+    amount,
+    killed
+  });
+
+  return { amount, killed };
+}
+
+/**
+ * Determine if an attack or sortie from `attacker` to `(tx, ty)` is jammed by opposing EW domes.
+ * @param {object} state
+ * @param {object} attacker
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {{ jammed: boolean, ewUnitId: string|number|null, reasonKey: string|null }}
+ */
+export function isTargetJammedByEw(state, attacker, tx, ty) {
+  const empty = { jammed: false, ewUnitId: null, reasonKey: null };
+  if (!state || !attacker) return empty;
+
+  const unitType = getTypeDef(attacker);
+  if (!unitType) return empty;
+  if (unitType.abilities?.includes('ew_immune')) return empty;
+
+  const link = CONTROL_LINKS[unitType.controlLink];
+  if (!link || link.jamImmune) return empty;
+  if (unitType.controlLink === 'fiber_optic' || unitType.controlLink === 'satellite' || unitType.controlLink === 'crew') {
+    return empty;
+  }
+
+  const zones = Array.isArray(state.ewZones) ? state.ewZones : [];
+  for (const ew of zones) {
+    if (!ew || ew.active === false) continue;
+    if (ew.turnsLeft !== undefined && ew.turnsLeft <= 0) continue;
+    if (ew.team === attacker.team) continue;
+
+    const ownerUid = ew.unitUid ?? ew.unitId ?? null;
+    if (ownerUid !== null) {
+      const owner = getUnitById(state, ownerUid);
+      if (owner && !owner.alive) continue;
+    }
+
+    const radius = Math.max(1, ew.radius || 0);
+    const dTarget = manhattanDist(tx, ty, ew.x, ew.y);
+    const dAttacker = manhattanDist(attacker.x, attacker.y, ew.x, ew.y);
+
+    if (unitType.controlLink === 'radio') {
+      if (dTarget <= radius || dAttacker <= radius) {
+        return { jammed: true, ewUnitId: ownerUid, reasonKey: 'combat.jammed_warning' };
+      }
+    } else if (unitType.controlLink === 'autonomous') {
+      const coreRadius = Math.max(1, Math.floor(radius * 0.45));
+      if (dTarget <= coreRadius) {
+        return { jammed: true, ewUnitId: ownerUid, reasonKey: 'combat.jammed_warning' };
+      }
+    }
+  }
+
+  return empty;
+}
+
+/**
+ * Compute effective attack range `{ minRange, maxRange }` incorporating weather,
+ * fiber-optic tether limits, supply status, and veteran traits.
+ * @param {object} state
+ * @param {object} unit
+ * @returns {{ minRange: number, maxRange: number }}
+ */
+export function getEffectiveAttackRange(state, unit) {
+  const unitType = getTypeDef(unit);
+  if (!unitType || unitType.range <= 0 || unitType.damage <= 0) {
+    return { minRange: 0, maxRange: 0 };
+  }
+
+  const minRange = unitType.minRange ?? 1;
+  let maxRange = unitType.range;
+
+  if (maxRange >= 90) {
+    return { minRange, maxRange };
+  }
+
+  const link = CONTROL_LINKS[unitType.controlLink];
+  if (link && link.maxTetherRange !== null && link.maxTetherRange !== undefined) {
+    maxRange = Math.min(maxRange, link.maxTetherRange);
+  }
+
+  const isUav =
+    unitType.category === 'drone' ||
+    unitType.category === 'recon' ||
+    unitType.abilities?.includes('drone');
+  const weather = WEATHER[state?.weather];
+  if (isUav && weather && weather.droneRangeDelta) {
+    maxRange += weather.droneRangeDelta;
+  }
+
+  if (hasTrait(unit, 'uav_master') && ['drone', 'recon'].includes(unitType.category)) {
+    maxRange += VETERAN_TRAITS.uav_master.rangeBonus || 1;
+  }
+  if (hasTrait(unit, 'atgm_ace')) {
+    maxRange += VETERAN_TRAITS.atgm_ace.rangeBonus || 1;
+  }
+  if (hasTrait(unit, 'counter_battery') && unitType.category === 'artillery') {
+    maxRange += VETERAN_TRAITS.counter_battery.rangeBonus || 1;
+  }
+
+  if (isUnitLowSupply(unit) && maxRange > 2) {
+    maxRange -= 1;
+  }
+
+  maxRange = Math.max(minRange, Math.max(1, maxRange));
+  return { minRange, maxRange };
+}
+
+function computeCounterMultiplier(unitType, warhead, targetType, tile, attacker) {
+  let mult = 1.0;
+
+  if (targetType) {
+    const isArmored = targetType.armor > 0;
+    const isSoft =
+      targetType.armor === 0 &&
+      ['infantry', 'recon', 'support'].includes(targetType.category);
+
+    if (isArmored) {
+      mult *= warhead.armorMult ?? 1.0;
+    } else if (isSoft) {
+      mult *= warhead.infantryMult ?? 1.0;
+    }
+
+    if (unitType.counters?.strongAgainst?.includes(targetType.id)) {
+      mult *= targetType.armor > 0 ? 1.15 : 1.25;
+    } else if (unitType.counters?.weakAgainst?.includes(targetType.id) && mult >= 0.8) {
+      mult *= 0.85;
+    }
+
+    if (
+      (unitType.id === 'ass' || unitType.abilities?.includes('clear_building')) &&
+      (tile?.type === 'building' || tile?.type === 'bunker' || tile?.type === 'ruins' || targetType.id === 'for')
+    ) {
+      mult *= 1.35;
+    }
+
+    if (isArmored && hasTrait(attacker, 'atgm_ace')) {
+      mult *= VETERAN_TRAITS.atgm_ace.antiArmorMult || 1.25;
+    }
+  } else if (tile?.type === 'bridge' && unitType.abilities?.includes('destroy_bridge')) {
+    mult *= 1.6;
+  }
+
+  return mult;
+}
+
+/**
+ * Predict combat outcome from `attacker` against tile `(tx, ty)` without mutating state.
+ * @param {object} state
+ * @param {object} attacker
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {object}
+ */
+export function previewAttack(state, attacker, tx, ty) {
+  const attackerUid = getUid(attacker);
+  const unitType = getTypeDef(attacker);
+  const invalidBase = {
+    valid: false,
+    reasonKey: 'hud.fired',
+    jammed: false,
+    jamReasonKey: null,
+    attackerId: attackerUid,
+    targetId: null,
+    tx,
+    ty,
+    expectedDamage: 0,
+    minDamage: 0,
+    maxDamage: 0,
+    hitChance: 0,
+    coverPct: 0,
+    heightBonus: 0,
+    weatherMult: 1,
+    counterMult: 1,
+    counterNoteKey: null,
+    isLethal: false,
+    armorBypass: false,
+    suppressChance: 0,
+    aoeCoords: [],
+    destroysCover: false
+  };
+
+  if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null || !unitType) {
+    return invalidBase;
+  }
+  if (unitType.damage <= 0 || unitType.range <= 0) {
+    return { ...invalidBase, reasonKey: 'hud.ready' };
+  }
+  if (attacker.acted) {
+    return { ...invalidBase, reasonKey: 'hud.fired' };
+  }
+  if (attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) {
+    return { ...invalidBase, reasonKey: 'hud.fired' };
+  }
+  if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) {
+    return { ...invalidBase, reasonKey: 'hud.no_ammo' };
+  }
+  if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) {
+    return { ...invalidBase, reasonKey: 'hud.no_battery' };
+  }
+  if (!isInBounds(state, tx, ty)) {
+    return { ...invalidBase, reasonKey: 'hud.ready' };
+  }
+
+  const target = getUnitAt(state, tx, ty);
+  const tile = getTile(state, tx, ty);
+  if (target && target.team === attacker.team) {
+    return { ...invalidBase, reasonKey: 'hud.ready' };
+  }
+
+  const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
+  const dist = manhattanDist(attacker.x, attacker.y, tx, ty);
+  if (dist < minRange || dist > maxRange) {
+    return { ...invalidBase, reasonKey: 'hud.ready' };
+  }
+
+  if (!unitBypassesLos(unitType) && typeof MapEngine?.hasLos === 'function') {
+    if (!MapEngine.hasLos(state, attacker.x, attacker.y, tx, ty)) {
+      return { ...invalidBase, reasonKey: 'hud.ready' };
+    }
+  }
+
+  const aoeCoords = [];
+  if (unitType.aoe > 0) {
+    for (let dy = -unitType.aoe; dy <= unitType.aoe; dy++) {
+      for (let dx = -unitType.aoe; dx <= unitType.aoe; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        if (Math.abs(dx) + Math.abs(dy) > unitType.aoe) continue;
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (isInBounds(state, nx, ny)) {
+          aoeCoords.push({ x: nx, y: ny });
+        }
+      }
+    }
+  }
+
+  if (!target) {
+    const canBridgeStrike = tile?.type === 'bridge' && unitType.abilities?.includes('destroy_bridge');
+    const canAoeGround =
+      unitType.aoe > 0 &&
+      (TERRAIN[tile?.type]?.destructible ||
+        hasRerDetectionAt(state, attacker.team, tx, ty) ||
+        aoeCoords.some((c) => {
+          const u = getUnitAt(state, c.x, c.y);
+          return u && u.alive && u.team !== attacker.team;
+        }));
+    if (!canBridgeStrike && !canAoeGround) {
+      return { ...invalidBase, reasonKey: 'hud.ready' };
+    }
+  }
+
+  const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
+  const targetType = target ? getTypeDef(target) : null;
+  const terrain = TERRAIN[tile?.type] || TERRAIN.grass;
+  const destroysCover = Boolean(
+    warhead.destroysCover ||
+      unitType.abilities?.includes('destroy_cover') ||
+      (tile?.type === 'bridge' && unitType.abilities?.includes('destroy_bridge'))
+  );
+
+  const ewCheck = isTargetJammedByEw(state, attacker, tx, ty);
+  if (ewCheck.jammed) {
+    return {
+      ...invalidBase,
+      valid: true,
+      reasonKey: 'hud.jammed',
+      jammed: true,
+      jamReasonKey: ewCheck.reasonKey || 'combat.jammed_warning',
+      targetId: getUid(target),
+      aoeCoords,
+      destroysCover
+    };
+  }
+
+  const counterMult = computeCounterMultiplier(unitType, warhead, targetType, tile, attacker);
+
+  let rawCover = terrain ? terrain.cover : 0;
+  if (target && hasTrait(target, 'urban_stalker') && (tile?.type === 'building' || tile?.type === 'ruins')) {
+    rawCover = Math.min(0.85, rawCover + (VETERAN_TRAITS.urban_stalker.urbanCoverBonus || 0.15));
+  }
+
+  let bypass = warhead.coverBypassRatio || 0;
+  if (unitType.id === 'crm') {
+    bypass = 1.0;
+  }
+  if (
+    unitType.abilities?.includes('clear_building') &&
+    (tile?.type === 'building' || tile?.type === 'bunker' || tile?.type === 'ruins')
+  ) {
+    bypass = Math.min(1.0, bypass + 0.35);
+  }
+  if (hasTrait(attacker, 'deadeye_gunner')) {
+    bypass = Math.min(1.0, bypass + (VETERAN_TRAITS.deadeye_gunner.coverBypassBonus || 0.1));
+  }
+
+  const effectiveCover = Math.max(0, Math.min(0.85, rawCover * (1 - bypass)));
+  const coverPct = Math.round(effectiveCover * 100);
+  const coverMult = 1 - effectiveCover;
+
+  const elevAtt = getElevation(state, attacker.x, attacker.y);
+  const elevDef = getElevation(state, tx, ty);
+  let heightMult = 1.0;
+  let heightBonus = 0;
+  if (elevAtt > elevDef) {
+    heightMult = GAME_CONSTANTS.HEIGHT_ADVANTAGE_MULT;
+    heightBonus = Number((heightMult - 1).toFixed(2));
+  } else if (elevAtt < elevDef && !unitBypassesLos(unitType)) {
+    heightMult = GAME_CONSTANTS.HEIGHT_DISADVANTAGE_MULT;
+    heightBonus = Number((heightMult - 1).toFixed(2));
+  }
+
+  const weather = WEATHER[state.weather];
+  const isLightDrone = unitType.category === 'drone';
+  const weatherMult = isLightDrone ? (weather?.lightDroneDamageMult ?? 1.0) : 1.0;
+
+  const attMods = getTeamModifiers(state, attacker.team);
+  let factionMult = 1.0;
+  if (unitType.category === 'artillery') {
+    factionMult *= attMods.artilleryBonus || 1.0;
+  } else if (unitType.warhead === 'kinetic' || unitType.warhead === 'top_attack' || unitType.category === 'infantry') {
+    factionMult *= attMods.precisionBonus || 1.0;
+  }
+  if (targetType && (targetType.category === 'artillery' || targetType.id === 'ew')) {
+    factionMult *= attMods.counterBatteryBonus || 1.0;
+  }
+
+  let statusMult = 1.0;
+  if (attacker.status === 'suppressed') {
+    statusMult *= GAME_CONSTANTS.SUPPRESSED_DAMAGE_MULT;
+  }
+  if (isUnitLowSupply(attacker)) {
+    statusMult *= 0.9;
+  }
+
+  let spottedMult = 1.0;
+  if (target?.spotted) {
+    spottedMult *= GAME_CONSTANTS.SPOTTED_DAMAGE_MULT;
+  }
+  if (hasTrait(attacker, 'counter_battery') && target && (target.spotted || targetType?.category === 'artillery')) {
+    spottedMult *= VETERAN_TRAITS.counter_battery.spottedDamageMult || 1.2;
+  }
+
+  let traitMult = 1.0;
+  if (hasTrait(attacker, 'uav_master') && ['drone', 'recon'].includes(unitType.category)) {
+    traitMult *= VETERAN_TRAITS.uav_master.damageMult || 1.2;
+  }
+  if (hasTrait(attacker, 'urban_stalker') && dist <= 2) {
+    traitMult *= VETERAN_TRAITS.urban_stalker.closeDamageMult || 1.2;
+  }
+  if (hasTrait(attacker, 'deadeye_gunner')) {
+    traitMult *= VETERAN_TRAITS.deadeye_gunner.damageMult || 1.15;
+  }
+
+  const rawDamage =
+    unitType.damage *
+    counterMult *
+    coverMult *
+    heightMult *
+    weatherMult *
+    factionMult *
+    statusMult *
+    spottedMult *
+    traitMult;
+
+  const expectedDamage = Math.max(1, Math.round(rawDamage));
+  const minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
+  const maxDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
+
+  const hitChance = Number(
+    Math.max(
+      0.55,
+      Math.min(
+        0.99,
+        0.95 *
+          weatherMult *
+          (1 - effectiveCover * 0.25) *
+          (attacker.status === 'suppressed' ? 0.85 : 1)
+      )
+    ).toFixed(2)
+  );
+
+  let suppressChance = 0;
+  if (target && !hasTrait(target, 'iron_commander') && !targetType?.staticObj) {
+    suppressChance = warhead.suppressChance || 0;
+    if (unitType.abilities?.includes('suppressing_fire')) {
+      suppressChance = Math.min(0.9, suppressChance + 0.25);
+    }
+  }
+
+  const armorBypass = Boolean(
+    warhead.id === 'top_attack' ||
+      warhead.id === 'kinetic' ||
+      hasTrait(attacker, 'atgm_ace') ||
+      hasTrait(attacker, 'deadeye_gunner')
+  );
+
+  const counterNoteKey = counterMult >= 1.2 ? 'combat.armor_bonus' : null;
+  const isLethal = Boolean(target && expectedDamage >= target.hp);
+
+  return {
+    valid: true,
+    reasonKey: null,
+    jammed: false,
+    jamReasonKey: null,
+    attackerId: attackerUid,
+    targetId: getUid(target),
+    tx,
+    ty,
+    expectedDamage,
+    minDamage,
+    maxDamage,
+    hitChance,
+    coverPct,
+    heightBonus,
+    weatherMult,
+    counterMult: Number(counterMult.toFixed(2)),
+    counterNoteKey,
+    isLethal,
+    armorBypass,
+    suppressChance,
+    aoeCoords,
+    destroysCover
+  };
+}
+
+/**
+ * List all valid attack targets (and destructible bridge targets for USVs) for `attacker`.
+ * @param {object} state
+ * @param {object} attacker
+ * @returns {Array<{ x: number, y: number, targetId: string|number|null, preview: object }>}
+ */
+export function getValidAttackTargets(state, attacker) {
+  if (!state || !attacker || !attacker.alive) return [];
+  const unitType = getTypeDef(attacker);
+  if (!unitType || unitType.damage <= 0 || unitType.range <= 0) return [];
+  if (attacker.acted || attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) return [];
+  if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) return [];
+  if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) return [];
+
+  const fogActive = isFogInitializedForTeam(state, attacker.team, attacker);
+  const allowRerTargeting = unitBypassesLos(unitType) || unitType.aoe > 0;
+  const opposingTeam = getOpposingTeam(attacker.team);
+  const enemies = getAliveUnits(state, opposingTeam);
+  const seenKeys = new Set();
+  const results = [];
+
+  for (const enemy of enemies) {
+    if (fogActive && !isEnemyKnownToTeam(state, attacker.team, enemy, allowRerTargeting)) {
+      continue;
+    }
+    const preview = previewAttack(state, attacker, enemy.x, enemy.y);
+    if (preview.valid) {
+      seenKeys.add(`${enemy.x},${enemy.y}`);
+      results.push({
+        x: enemy.x,
+        y: enemy.y,
+        targetId: getUid(enemy),
+        preview
+      });
+    }
+  }
+
+  if (unitType.abilities?.includes('destroy_bridge')) {
+    const teamFog = getFogGrid(state, attacker.team);
+    const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (seenKeys.has(`${x},${y}`)) continue;
+        const dist = manhattanDist(attacker.x, attacker.y, x, y);
+        if (dist < minRange || dist > maxRange) continue;
+        const tile = getTile(state, x, y);
+        if (tile?.type !== 'bridge') continue;
+        if (fogActive && teamFog?.[y]?.[x] !== 0) continue;
+        const preview = previewAttack(state, attacker, x, y);
+        if (preview.valid) {
+          results.push({ x, y, targetId: null, preview });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Pick the highest-value tactical target for UI ⭐ priority callout.
+ * @param {object} state
+ * @param {object} attacker
+ * @returns {{ x: number, y: number, targetId: string|number|null, score: number, counterNoteKey: string|null }|null}
+ */
+export function getPriorityTarget(state, attacker) {
+  const unitType = getTypeDef(attacker);
+  if (!unitType) return null;
+
+  const targets = getValidAttackTargets(state, attacker).filter(
+    (item) => item.preview && !item.preview.jammed && item.preview.expectedDamage > 0
+  );
+  if (!targets.length) return null;
+
+  const attCost = Math.max(1, unitType.cost || 1);
+  let best = null;
+
+  for (const item of targets) {
+    const target = item.targetId ? getUnitById(state, item.targetId) : getUnitAt(state, item.x, item.y);
+    const targetType = getTypeDef(target);
+    let score = item.preview.expectedDamage;
+
+    if (target && targetType) {
+      const defCost = Math.max(1, targetType.cost || 1);
+      const costEfficiency = defCost / attCost;
+      const hpRatio = Math.min(1.5, item.preview.expectedDamage / Math.max(1, target.hp));
+      const lethality = item.preview.isLethal ? 2.2 : 0.6 + hpRatio;
+      const counterMult = item.preview.counterMult || 1.0;
+      const counterBonus = unitType.counters?.strongAgainst?.includes(targetType.id) ? 1.25 : 1.0;
+      score = costEfficiency * lethality * counterMult * counterBonus * (item.preview.expectedDamage / 10);
+    }
+
+    if (!best || score > best.score) {
+      best = {
+        x: item.x,
+        y: item.y,
+        targetId: item.targetId,
+        score: Number(score.toFixed(2)),
+        counterNoteKey: item.preview.counterNoteKey
+      };
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Execute a deterministic attack from `attacker` at `(tx, ty)`.
+ * @param {object} state
+ * @param {object} attacker
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {{ ok: boolean, reasonKey: string|null, jammed: boolean, damageDealt: number, killedIds: Array, suppressedIds: Array, events: Array, terrainChanges: Array }}
+ */
+export function resolveAttack(state, attacker, tx, ty) {
+  const preview = previewAttack(state, attacker, tx, ty);
+  if (!preview.valid) {
+    return {
+      ok: false,
+      reasonKey: preview.reasonKey,
+      jammed: false,
+      damageDealt: 0,
+      killedIds: [],
+      suppressedIds: [],
+      events: [],
+      terrainChanges: []
+    };
+  }
+
+  const unitType = getTypeDef(attacker);
+  const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
+  const attackerUid = getUid(attacker);
+
+  attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
+  attacker.acted = true;
+
+  if (state.stats) {
+    state.stats.shotsFired = (state.stats.shotsFired || 0) + 1;
+    if (unitType.category === 'drone' || unitType.abilities?.includes('drone')) {
+      state.stats.dronesLaunched = (state.stats.dronesLaunched || 0) + 1;
+    }
+  }
+
+  if (attacker.ammo !== null && attacker.ammo !== undefined) {
+    attacker.ammo = Math.max(0, attacker.ammo - 1);
+  }
+  if (attacker.battery !== null && attacker.battery !== undefined) {
+    const saveChance = hasTrait(attacker, 'uav_master') ? (VETERAN_TRAITS.uav_master.batterySaveChance || 0.5) : 0;
+    if (saveChance <= 0 || nextRand(state) >= saveChance) {
+      attacker.battery = Math.max(0, attacker.battery - 1);
+    }
+  }
+
+  const events = [];
+  const killedIds = [];
+  const suppressedIds = [];
+  const terrainChanges = [];
+
+  if (preview.jammed) {
+    if (state.stats) {
+      state.stats.dronesJammed = (state.stats.dronesJammed || 0) + 1;
+    }
+    addSummaryEvent(state, 'summary.drones_jammed', { count: 1 }, attacker.team);
+    events.push({
+      type: 'jam',
+      x: tx,
+      y: ty,
+      fromX: attacker.x,
+      fromY: attacker.y,
+      unitId: attackerUid,
+      reasonKey: preview.jamReasonKey
+    });
+    if (unitType.oneShot) {
+      attacker.alive = false;
+      attacker.hp = 0;
+      attacker.ammo = 0;
+    }
+    return {
+      ok: true,
+      reasonKey: preview.jamReasonKey,
+      jammed: true,
+      damageDealt: 0,
+      killedIds,
+      suppressedIds,
+      events,
+      terrainChanges
+    };
+  }
+
+  events.push({
+    type: 'projectile',
+    warhead: unitType.warhead,
+    animType: warhead.animType,
+    spriteType: unitType.spriteType,
+    fromX: attacker.x,
+    fromY: attacker.y,
+    toX: tx,
+    toY: ty,
+    team: attacker.team
+  });
+
+  const primaryDamage = resolveRollDamage(state, preview.expectedDamage);
+  const explosionScale = unitType.aoe > 0 ? 1 + unitType.aoe * 0.4 : (primaryDamage >= 80 ? 1.3 : 0.9);
+  events.push({
+    type: 'explosion',
+    x: tx,
+    y: ty,
+    scale: explosionScale,
+    warhead: unitType.warhead
+  });
+
+  let totalDamage = 0;
+  const target = getUnitAt(state, tx, ty);
+  if (target && target.alive && target.team !== attacker.team) {
+    const res = applyDamageToUnit(
+      state,
+      attacker,
+      target,
+      primaryDamage,
+      warhead,
+      preview.suppressChance,
+      events,
+      killedIds,
+      suppressedIds
+    );
+    totalDamage += res.amount;
+  }
+
+  for (const coord of preview.aoeCoords) {
+    const splashUnit = getUnitAt(state, coord.x, coord.y);
+    if (splashUnit && splashUnit.alive && splashUnit.team !== attacker.team) {
+      const splashDmg = Math.max(1, Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT));
+      events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: 0.65, warhead: unitType.warhead });
+      const res = applyDamageToUnit(
+        state,
+        attacker,
+        splashUnit,
+        splashDmg,
+        warhead,
+        preview.suppressChance * 0.7,
+        events,
+        killedIds,
+        suppressedIds
+      );
+      totalDamage += res.amount;
+    }
+  }
+
+  if (preview.destroysCover && typeof MapEngine?.applyTerrainDamage === 'function') {
+    const tChange = MapEngine.applyTerrainDamage(state, tx, ty, primaryDamage, true);
+    if (tChange && (tChange.damaged || tChange.degraded)) terrainChanges.push({ x: tx, y: ty, ...tChange });
+    if (unitType.aoe > 0) {
+      const splashTerrDmg = Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT);
+      for (const coord of preview.aoeCoords) {
+        const sc = MapEngine.applyTerrainDamage(state, coord.x, coord.y, splashTerrDmg, true);
+        if (sc && (sc.damaged || sc.degraded)) terrainChanges.push({ x: coord.x, y: coord.y, ...sc });
+      }
+    }
+    for (const u of state.units) {
+      if (!u.alive) removeOwnedEwZones(state, getUid(u));
+    }
+  }
+
+  // Counter-battery signature reveal for loud artillery / heavy thermal shooters
+  const enemyTeam = getOpposingTeam(attacker.team);
+  if (!unitType.oneShot && (unitType.category === 'artillery' || (unitType.signature?.thermal || 0) >= 7)) {
+    attacker.spotted = true;
+    MapEngine.revealArea?.(state, enemyTeam, attacker.x, attacker.y, 1);
+  }
+
+  if (unitType.oneShot) {
+    attacker.alive = false;
+    attacker.hp = 0;
+    attacker.ammo = 0;
+    removeOwnedEwZones(state, attackerUid);
+  }
+
+  MapEngine.updateSupplyLines?.(state);
+  UnitManager.updateRerBearings?.(state);
+  MapEngine.updateFog?.(state);
+  checkVictory(state);
+
+  return {
+    ok: true,
+    reasonKey: null,
+    jammed: false,
+    damageDealt: totalDamage,
+    killedIds,
+    suppressedIds,
+    events,
+    terrainChanges
+  };
+}
+
+/**
+ * Execute UAV, satellite, or SIGINT recon action at `(tx, ty)`.
+ * @param {object} state
+ * @param {object} unit
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {{ ok: boolean, reasonKey: string|null, jammed: boolean, revealedCount: number, spottedUnitIds: Array, events: Array }}
+ */
+export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
+  const empty = { ok: false, reasonKey: 'hud.ready', jammed: false, revealedCount: 0, spottedUnitIds: [], events: [] };
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return empty;
+  const unitType = getTypeDef(unit);
+  if (!unitType) return empty;
+
+  const canRecon =
+    (unitType.reconRadius || 0) > 0 ||
+    (unitType.rerRadius || 0) > 0 ||
+    unitType.abilities?.includes('recon_drone') ||
+    unitType.abilities?.includes('global_recon') ||
+    unitType.abilities?.includes('sigint_scan');
+  if (!canRecon) return empty;
+
+  if (unit.acted || unit.ap < GAME_CONSTANTS.RECON_AP_COST) {
+    return { ...empty, reasonKey: 'hud.fired' };
+  }
+  if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) {
+    return { ...empty, reasonKey: 'hud.no_battery' };
+  }
+  if (unit.ammo !== null && unit.ammo !== undefined && unit.ammo <= 0) {
+    return { ...empty, reasonKey: 'hud.no_ammo' };
+  }
+  if (!isInBounds(state, tx, ty)) return empty;
+
+  const unitUid = getUid(unit);
+  const events = [];
+
+  unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.RECON_AP_COST);
+  unit.acted = true;
+
+  if (unitType.category === 'drone' || unitType.abilities?.includes('drone')) {
+    if (state.stats) state.stats.dronesLaunched = (state.stats.dronesLaunched || 0) + 1;
+  }
+
+  if (unit.ammo !== null && unit.ammo !== undefined) {
+    unit.ammo = Math.max(0, unit.ammo - 1);
+  }
+  if (unit.battery !== null && unit.battery !== undefined) {
+    const saveChance = hasTrait(unit, 'uav_master') ? (VETERAN_TRAITS.uav_master.batterySaveChance || 0.5) : 0;
+    if (saveChance <= 0 || nextRand(state) >= saveChance) {
+      unit.battery = Math.max(0, unit.battery - 1);
+    }
+  }
+
+  const ewCheck = isTargetJammedByEw(state, unit, tx, ty);
+  if (ewCheck.jammed) {
+    if (state.stats) state.stats.dronesJammed = (state.stats.dronesJammed || 0) + 1;
+    addSummaryEvent(state, 'summary.drones_jammed', { count: 1 }, unit.team);
+    events.push({
+      type: 'jam',
+      x: tx,
+      y: ty,
+      fromX: unit.x,
+      fromY: unit.y,
+      unitId: unitUid,
+      reasonKey: ewCheck.reasonKey
+    });
+    return {
+      ok: true,
+      reasonKey: ewCheck.reasonKey,
+      jammed: true,
+      revealedCount: 0,
+      spottedUnitIds: [],
+      events
+    };
+  }
+
+  const spottedUnitIds = [];
+  let revealedCount = 0;
+
+  if (unitType.id === 'rer_station') {
+    UnitManager.updateRerBearings?.(state);
+    const scanR = unitType.rerRadius || 9;
+    const teamFog = getFogGrid(state, unit.team);
+    const enemies = getAliveUnits(state, getOpposingTeam(unit.team));
+    for (const enemy of enemies) {
+      if (enemy.embarkedInId != null) continue;
+      const eType = getTypeDef(enemy);
+      const emitting = (eType?.signature?.radioEmit || 0) > 0 || enemy.ewActive;
+      if (emitting && manhattanDist(unit.x, unit.y, enemy.x, enemy.y) <= scanR) {
+        enemy.spotted = true;
+        spottedUnitIds.push(getUid(enemy));
+        if (teamFog?.[enemy.y]?.[enemy.x] !== 0) {
+          revealedCount += 1;
+        }
+        MapEngine.revealArea?.(state, unit.team, enemy.x, enemy.y, 1);
+      }
+    }
+    events.push({
+      type: 'recon',
+      fromX: unit.x,
+      fromY: unit.y,
+      x: unit.x,
+      y: unit.y,
+      radius: scanR,
+      unitId: unitUid,
+      spriteType: unitType.spriteType
+    });
+  } else {
+    let radius = unitType.reconRadius || GAME_CONSTANTS.RECON_REVEAL_RADIUS_FALLBACK;
+    if (hasTrait(unit, 'uav_master')) radius += 1;
+    if (state.weather === 'fog_wind' && unitType.id !== 'sat') {
+      radius = Math.max(2, radius - 1);
+    }
+
+    const beforeVisible = new Set();
+    const teamFog = getFogGrid(state, unit.team);
+    if (Array.isArray(teamFog)) {
+      for (let y = 0; y < state.height; y++) {
+        for (let x = 0; x < state.width; x++) {
+          if (teamFog[y]?.[x] === 0) beforeVisible.add(`${x},${y}`);
+        }
+      }
+    }
+
+    MapEngine.revealArea?.(state, unit.team, tx, ty, radius);
+
+    if (Array.isArray(teamFog)) {
+      for (let y = 0; y < state.height; y++) {
+        for (let x = 0; x < state.width; x++) {
+          if (teamFog[y]?.[x] === 0 && !beforeVisible.has(`${x},${y}`)) {
+            revealedCount += 1;
+          }
+        }
+      }
+    }
+
+    const enemies = getAliveUnits(state, getOpposingTeam(unit.team));
+    for (const enemy of enemies) {
+      if (enemy.embarkedInId != null) continue;
+      if (manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
+        enemy.spotted = true;
+        if (enemy.concealedFor) enemy.concealedFor[unit.team] = false;
+        spottedUnitIds.push(getUid(enemy));
+      }
+    }
+
+    events.push({
+      type: 'recon',
+      fromX: unit.x,
+      fromY: unit.y,
+      x: tx,
+      y: ty,
+      radius,
+      unitId: unitUid,
+      spriteType: unitType.spriteType
+    });
+  }
+
+  if (unitType.oneShot) {
+    unit.alive = false;
+    unit.hp = 0;
+    unit.ammo = 0;
+  }
+
+  UnitManager.updateRerBearings?.(state);
+
+  return {
+    ok: true,
+    reasonKey: null,
+    jammed: false,
+    revealedCount,
+    spottedUnitIds,
+    events
+  };
+}
+
+/**
+ * Activate or refresh an EW jamming dome centered on `unit`.
+ * @param {object} state
+ * @param {object} unit
+ * @returns {{ ok: boolean, reasonKey: string|null, ewZone: object|null }}
+ */
+export function activateEw(state, unit) {
+  if (!state || !unit || !unit.alive) {
+    return { ok: false, reasonKey: 'hud.ready', ewZone: null };
+  }
+  const unitType = getTypeDef(unit);
+  if (!unitType || (!(unitType.ewRadius > 0) && !unitType.abilities?.includes('jam_drones'))) {
+    return { ok: false, reasonKey: 'hud.ready', ewZone: null };
+  }
+  if (unit.acted || unit.ap < GAME_CONSTANTS.EW_AP_COST) {
+    return { ok: false, reasonKey: 'hud.fired', ewZone: null };
+  }
+  if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) {
+    return { ok: false, reasonKey: 'hud.no_battery', ewZone: null };
+  }
+
+  const unitUid = getUid(unit);
+  unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.EW_AP_COST);
+  unit.acted = true;
+  unit.ewActive = true;
+  if (unit.battery !== null && unit.battery !== undefined) {
+    unit.battery = Math.max(0, unit.battery - 1);
+  }
+
+  const mods = getTeamModifiers(state, unit.team);
+  const radius = (unitType.ewRadius || 4) + (mods.ewRadiusBonus || 0);
+
+  removeOwnedEwZones(state, unitUid);
+  const ewZone = {
+    unitUid,
+    unitId: unitUid,
+    team: unit.team,
+    x: unit.x,
+    y: unit.y,
+    radius,
+    turn: state.turn,
+    turnsLeft: 2,
+    active: true
+  };
+  if (!Array.isArray(state.ewZones)) state.ewZones = [];
+  state.ewZones.push(ewZone);
+
+  UnitManager.updateRerBearings?.(state);
+
+  return { ok: true, reasonKey: null, ewZone };
+}
+
+function getHqSlot(state, team, supportId) {
+  const hqKey = team === 'enemy' ? (state?.hqSupport?.enemy ? 'enemy' : 'ai') : team;
+  return state?.hqSupport?.[hqKey]?.[supportId] || null;
+}
+
+/**
+ * Check if `team` can currently deploy off-map `supportId`.
+ * @param {object} state
+ * @param {string} team
+ * @param {string} supportId
+ * @returns {boolean}
+ */
+export function canUseHqSupport(state, team, supportId) {
+  if (!state || state.over) return false;
+  if (state.activeTeam !== team) return false;
+  const def = HQ_SUPPORT[supportId];
+  const slot = getHqSlot(state, team, supportId);
+  if (!def || !slot) return false;
+  if (state.phase !== def.phase) return false;
+  if (slot.charges <= 0) return false;
+  if ((slot.cooldownLeft || 0) > 0) return false;
+  return true;
+}
+
+/**
+ * Execute an off-map HQ support strike or satellite recon at `(tx, ty)`.
+ * @param {object} state
+ * @param {string} team
+ * @param {string} supportId
+ * @param {number} tx
+ * @param {number} ty
+ * @returns {object}
+ */
+export function executeHqSupport(state, team, supportId, tx, ty) {
+  const fail = {
+    ok: false,
+    reasonKey: 'hq.no_charges',
+    supportId,
+    damageDealt: 0,
+    killedIds: [],
+    suppressedIds: [],
+    revealedCount: 0,
+    spottedUnitIds: [],
+    events: [],
+    terrainChanges: []
+  };
+
+  if (!state || state.over || !isInBounds(state, tx, ty)) return fail;
+  const def = HQ_SUPPORT[supportId];
+  const slot = getHqSlot(state, team, supportId);
+  if (!def || !slot) return fail;
+  if (slot.charges <= 0) return fail;
+  if ((slot.cooldownLeft || 0) > 0) return { ...fail, reasonKey: 'hq.cooldown' };
+
+  slot.charges -= 1;
+  slot.cooldownLeft = def.cooldown;
+
+  const events = [];
+  const killedIds = [];
+  const suppressedIds = [];
+  const spottedUnitIds = [];
+  const terrainChanges = [];
+  let damageDealt = 0;
+  let revealedCount = 0;
+
+  const originX = team === 'player' ? 0 : Math.max(0, state.width - 1);
+  const originY = team === 'player' ? Math.max(0, state.height - 1) : 0;
+
+  if (supportId === 'hq_satellite') {
+    const radius = def.radius || 4;
+    const teamFog = getFogGrid(state, team);
+    const before = new Set();
+    if (Array.isArray(teamFog)) {
+      for (let y = 0; y < state.height; y++) {
+        for (let x = 0; x < state.width; x++) {
+          if (teamFog[y]?.[x] === 0) before.add(`${x},${y}`);
+        }
+      }
+    }
+
+    MapEngine.revealArea?.(state, team, tx, ty, radius);
+
+    if (Array.isArray(teamFog)) {
+      for (let y = 0; y < state.height; y++) {
+        for (let x = 0; x < state.width; x++) {
+          if (teamFog[y]?.[x] === 0 && !before.has(`${x},${y}`)) {
+            revealedCount += 1;
+          }
+        }
+      }
+    }
+
+    const enemies = getAliveUnits(state, getOpposingTeam(team));
+    for (const enemy of enemies) {
+      if (enemy.embarkedInId != null) continue;
+      if (manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
+        enemy.spotted = true;
+        if (enemy.concealedFor) enemy.concealedFor[team] = false;
+        spottedUnitIds.push(getUid(enemy));
+      }
+    }
+
+    events.push({
+      type: 'recon',
+      fromX: originX,
+      fromY: originY,
+      x: tx,
+      y: ty,
+      radius,
+      spriteType: 'sat'
+    });
+  } else if (supportId === 'hq_artillery') {
+    const warhead = WARHEADS[def.warhead] || WARHEADS.he_area;
+    const radius = def.radius ?? 1;
+    const mods = getTeamModifiers(state, team);
+
+    events.push({
+      type: 'projectile',
+      warhead: def.warhead,
+      animType: warhead.animType,
+      spriteType: 'mrl',
+      fromX: originX,
+      fromY: originY,
+      toX: tx,
+      toY: ty,
+      team
+    });
+
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (!isInBounds(state, nx, ny)) continue;
+
+        events.push({
+          type: 'explosion',
+          x: nx,
+          y: ny,
+          scale: dx === 0 && dy === 0 ? 1.2 : 0.85,
+          warhead: def.warhead
+        });
+
+        const unit = getUnitAt(state, nx, ny);
+        if (unit && unit.alive && unit.team !== team) {
+          const tile = getTile(state, nx, ny);
+          const terrain = TERRAIN[tile?.type] || TERRAIN.grass;
+          const effCover = Math.max(0, (terrain.cover || 0) * (1 - (warhead.coverBypassRatio || 0)));
+          const uType = getTypeDef(unit);
+          const typeMult = uType?.armor > 0 ? (warhead.armorMult ?? 0.9) : (warhead.infantryMult ?? 1.25);
+          const expected = Math.max(
+            1,
+            Math.round(def.damage * typeMult * (1 - effCover) * (mods.artilleryBonus || 1.0))
+          );
+          const dmg = resolveRollDamage(state, expected);
+          const res = applyDamageToUnit(
+            state,
+            team,
+            unit,
+            dmg,
+            warhead,
+            warhead.suppressChance || 0.65,
+            events,
+            killedIds,
+            suppressedIds
+          );
+          damageDealt += res.amount;
+        }
+
+        if (def.destroysCover && typeof MapEngine?.applyTerrainDamage === 'function') {
+          const tc = MapEngine.applyTerrainDamage(state, nx, ny, def.damage, true);
+          if (tc && (tc.damaged || tc.degraded)) terrainChanges.push({ x: nx, y: ny, ...tc });
+        }
+      }
+    }
+  } else if (supportId === 'hq_missile') {
+    const warhead = WARHEADS[def.warhead] || WARHEADS.top_attack;
+    events.push({
+      type: 'projectile',
+      warhead: def.warhead,
+      animType: 'missile',
+      spriteType: 'crm',
+      fromX: originX,
+      fromY: originY,
+      toX: tx,
+      toY: ty,
+      team
+    });
+    events.push({
+      type: 'explosion',
+      x: tx,
+      y: ty,
+      scale: 1.5,
+      warhead: def.warhead
+    });
+
+    const unit = getUnitAt(state, tx, ty);
+    if (unit && unit.alive && unit.team !== team) {
+      const uType = getTypeDef(unit);
+      const armorMult = uType?.armor > 0 ? (warhead.armorMult ?? 2.2) : 1.15;
+      const expected = Math.max(1, Math.round(def.damage * armorMult));
+      const dmg = resolveRollDamage(state, expected);
+      const res = applyDamageToUnit(
+        state,
+        team,
+        unit,
+        dmg,
+        warhead,
+        warhead.suppressChance || 0.4,
+        events,
+        killedIds,
+        suppressedIds
+      );
+      damageDealt += res.amount;
+    }
+
+    if (typeof MapEngine?.applyTerrainDamage === 'function') {
+      const tc = MapEngine.applyTerrainDamage(state, tx, ty, def.damage, true);
+      if (tc && (tc.damaged || tc.degraded)) terrainChanges.push({ x: tx, y: ty, ...tc });
+    }
+  }
+
+  for (const u of state.units) {
+    if (!u.alive) removeOwnedEwZones(state, getUid(u));
+  }
+
+  if (team === 'enemy') {
+    addSummaryEvent(state, 'summary.hq_strike', {}, 'enemy');
+  }
+
+  MapEngine.updateSupplyLines?.(state);
+  UnitManager.updateRerBearings?.(state);
+  if (supportId !== 'hq_satellite') {
+    MapEngine.updateFog?.(state);
+  }
+  checkVictory(state);
+
+  return {
+    ok: true,
+    reasonKey: null,
+    supportId,
+    damageDealt,
+    killedIds,
+    suppressedIds,
+    revealedCount,
+    spottedUnitIds,
+    events,
+    terrainChanges
+  };
+}
+
+/**
+ * Compute tactical relationships for `unit`: targets it can damage/kill, enemies threatening it,
+ * and friendly support synergies (supply, EW, recon/SIGINT).
+ * @param {object} state
+ * @param {object} unit
+ * @returns {{ canKill: Array, threatenedBy: Array, synergies: Array }}
+ */
+export function getUnitRelationships(state, unit) {
+  const empty = { canKill: [], threatenedBy: [], synergies: [] };
+  if (!state || !unit || !unit.alive) return empty;
+
+  const unitUid = getUid(unit);
+  const unitType = getTypeDef(unit);
+  if (!unitType) return empty;
+
+  const fogActive = isFogInitializedForTeam(state, unit.team, unit);
+  const canKill = [];
+  const threatenedBy = [];
+  const synergies = [];
+
+  // Outgoing offensive links
+  const savedActed = unit.acted;
+  const savedAp = unit.ap;
+  const simAttacker = { ...unit, acted: false, ap: Math.max(unit.ap, GAME_CONSTANTS.ATTACK_AP_COST) };
+  const opposingUnits = getAliveUnits(state, getOpposingTeam(unit.team));
+
+  for (const enemy of opposingUnits) {
+    if (fogActive && !isEnemyKnownToTeam(state, unit.team, enemy, unitBypassesLos(unitType))) {
+      continue;
+    }
+
+    if (!savedActed && savedAp >= GAME_CONSTANTS.ATTACK_AP_COST) {
+      const outPrev = previewAttack(state, unit, enemy.x, enemy.y);
+      if (outPrev.valid && !outPrev.jammed && outPrev.expectedDamage > 0) {
+        canKill.push({
+          unitId: getUid(enemy),
+          targetId: getUid(enemy),
+          x: enemy.x,
+          y: enemy.y,
+          expectedDamage: outPrev.expectedDamage,
+          isLethal: outPrev.isLethal
+        });
+      }
+    } else {
+      const outPrev = previewAttack(state, simAttacker, enemy.x, enemy.y);
+      if (outPrev.valid && !outPrev.jammed && outPrev.expectedDamage > 0 && outPrev.isLethal) {
+        canKill.push({
+          unitId: getUid(enemy),
+          targetId: getUid(enemy),
+          x: enemy.x,
+          y: enemy.y,
+          expectedDamage: outPrev.expectedDamage,
+          isLethal: true
+        });
+      }
+    }
+
+    // Incoming threats from visible/known enemies
+    if (fogActive && !isEnemyKnownToTeam(state, 'player', enemy, false) && unit.team === 'player') {
+      continue;
+    }
+    const eType = getTypeDef(enemy);
+    if (!eType || eType.damage <= 0 || eType.range <= 0) continue;
+    if (enemy.ammo !== null && enemy.ammo !== undefined && enemy.ammo <= 0) continue;
+    if (enemy.battery !== null && enemy.battery !== undefined && enemy.battery <= 0) continue;
+
+    const simEnemy = { ...enemy, acted: false, ap: Math.max(enemy.ap, GAME_CONSTANTS.ATTACK_AP_COST) };
+    const incPrev = previewAttack(state, simEnemy, unit.x, unit.y);
+    if (incPrev.valid && !incPrev.jammed && incPrev.expectedDamage > 0) {
+      threatenedBy.push({
+        unitId: getUid(enemy),
+        x: enemy.x,
+        y: enemy.y,
+        expectedDamage: incPrev.expectedDamage,
+        isLethal: incPrev.isLethal
+      });
+    }
+  }
+
+  // Friendly synergies
+  const allies = getAliveUnits(state, unit.team);
+  for (const ally of allies) {
+    if (ally.embarkedInId != null) continue;
+    const allyUid = getUid(ally);
+    if (allyUid === unitUid) continue;
+    const allyType = getTypeDef(ally);
+    if (!allyType) continue;
+    const dist = manhattanDist(unit.x, unit.y, ally.x, ally.y);
+
+    if (
+      (allyType.id === 'supply_truck' && dist <= (allyType.supplyRadius || 2) + 1) ||
+      (unitType.id === 'supply_truck' && dist <= (unitType.supplyRadius || 2) + 1)
+    ) {
+      synergies.push({ unitId: allyUid, x: ally.x, y: ally.y, kind: 'supply' });
+    } else if (
+      (allyType.id === 'ew' && ally.ewActive && dist <= (allyType.ewRadius || 4)) ||
+      (unitType.id === 'ew' && unit.ewActive && dist <= (unitType.ewRadius || 4))
+    ) {
+      synergies.push({ unitId: allyUid, x: ally.x, y: ally.y, kind: 'ew' });
+    } else if (
+      ((allyType.category === 'recon' && ['artillery', 'drone', 'infantry'].includes(unitType.category)) ||
+        (unitType.category === 'recon' && ['artillery', 'drone', 'infantry'].includes(allyType.category))) &&
+      dist <= 7
+    ) {
+      synergies.push({ unitId: allyUid, x: ally.x, y: ally.y, kind: 'recon' });
+    }
+  }
+
+  canKill.sort((a, b) => Number(b.isLethal) - Number(a.isLethal) || b.expectedDamage - a.expectedDamage);
+  threatenedBy.sort((a, b) => Number(b.isLethal) - Number(a.isLethal) || b.expectedDamage - a.expectedDamage);
+
+  return { canKill, threatenedBy, synergies };
+}
+
+/**
+ * Evaluate scenario victory/defeat conditions and update `state.over`, `state.winner`, `state.winReasonKey`.
+ * @param {object} state
+ * @returns {{ over: boolean, winner: string|null, winReasonKey: string|null }}
+ */
+export function checkVictory(state) {
+  if (!state) return { over: false, winner: null, winReasonKey: null };
+  if (state.over) {
+    return { over: true, winner: state.winner || null, winReasonKey: state.winReasonKey || null };
+  }
+
+  const playerAlive = getAliveUnits(state, 'player');
+  const enemyAlive = getAliveUnits(state, 'enemy');
+
+  let over = false;
+  let winner = null;
+  let winReasonKey = null;
+
+  if (playerAlive.length === 0 && enemyAlive.length === 0) {
+    over = true;
+    winner = 'draw';
+    winReasonKey = 'gameover.draw';
+  } else if (enemyAlive.length === 0) {
+    over = true;
+    winner = 'player';
+    winReasonKey = 'summary.victory_elim';
+  } else if (playerAlive.length === 0) {
+    over = true;
+    winner = 'enemy';
+    winReasonKey = 'summary.defeat_elim';
+  } else {
+    const vc = state.scenario?.victoryCondition;
+    if (vc?.type === 'hold_turns' && vc.turns && state.turn > vc.turns) {
+      over = true;
+      winner = 'player';
+      winReasonKey = 'gameover.victory';
+    } else if (
+      (vc?.type === 'capture' || vc?.type === 'reach_objective') &&
+      Number.isInteger(vc.targetX) &&
+      Number.isInteger(vc.targetY)
+    ) {
+      const r = vc.radius || 0;
+      const captured = playerAlive.some((u) => manhattanDist(u.x, u.y, vc.targetX, vc.targetY) <= r);
+      if (captured) {
+        over = true;
+        winner = 'player';
+        winReasonKey = 'gameover.victory';
+      }
+    } else if (vc?.type === 'convoy_intercept') {
+      const targetTypes = Array.isArray(vc.targetUnitTypes) ? vc.targetUnitTypes : ['supply_truck', 'tnk', 'apc'];
+      const convoyLeft = enemyAlive.some((u) => targetTypes.includes(u.typeId || u.id));
+      if (!convoyLeft) {
+        over = true;
+        winner = 'player';
+        winReasonKey = 'gameover.victory';
+      }
+    }
+  }
+
+  if (over) {
+    state.over = true;
+    state.winner = winner;
+    state.winReasonKey = winReasonKey;
+  }
+
+  return { over, winner, winReasonKey };
+}
+
+export const CombatSystem = Object.freeze({
+  isTargetJammedByEw,
+  getEffectiveAttackRange,
+  previewAttack,
+  getValidAttackTargets,
+  getPriorityTarget,
+  resolveAttack,
+  executeRecon,
+  activateEw,
+  canUseHqSupport,
+  executeHqSupport,
+  getUnitRelationships,
+  checkVictory
+});
