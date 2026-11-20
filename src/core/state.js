@@ -1,0 +1,407 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Pure Serializable Game State & Deterministic PRNG
+// STRICT CORE RULE: 100% deterministic, JSON-serializable, zero DOM/UI strings.
+// ═══════════════════════════════════════════════════════════════════════
+
+import {
+  GAME_CONSTANTS,
+  HQ_SUPPORT,
+  PHASES,
+  WEATHER,
+  FACTIONS,
+  AI_DIFFICULTIES,
+  getScenarioById
+} from './config.js';
+
+export const ACTION_MODES = Object.freeze([
+  'normal',
+  'hq_satellite',
+  'hq_artillery',
+  'hq_missile',
+  'paratroop',
+  'engineer_trench',
+  'engineer_bunker',
+  'engineer_mine',
+  'engineer_fort',
+  'engineer_disarm',
+  'resupply'
+]);
+
+/**
+ * Deterministic Mulberry32 PRNG advancing state.rngSeed.
+ * Returns a float in [0, 1).
+ * @param {object} state
+ * @returns {number}
+ */
+export function nextRand(state) {
+  let t = (state.rngSeed = ((state.rngSeed >>> 0) + 0x6D2B79F5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/**
+ * Deterministic integer in [min, max] inclusive using state.rngSeed.
+ * @param {object} state
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
+export function nextRandInt(state, min, max) {
+  const lo = Math.ceil(min);
+  const hi = Math.floor(max);
+  return lo + Math.floor(nextRand(state) * (hi - lo + 1));
+}
+
+function createTeamHqSupport() {
+  const support = {};
+  for (const [id, def] of Object.entries(HQ_SUPPORT)) {
+    support[id] = {
+      id,
+      charges: def.initialCharges,
+      cooldownLeft: 0,
+      maxCooldown: def.cooldown
+    };
+  }
+  return support;
+}
+
+function createEmptyGrid(width, height, state) {
+  const grid = [];
+  const elevation = [];
+  const playerFog = [];
+  const aiFog = [];
+
+  for (let y = 0; y < height; y++) {
+    const row = [];
+    const elevRow = [];
+    const pFogRow = [];
+    const aFogRow = [];
+    for (let x = 0; x < width; x++) {
+      row.push({
+        x,
+        y,
+        type: 'grass',
+        hp: 0,
+        maxHp: 0,
+        mineOwner: null,
+        mineDetectedBy: [],
+        variant: nextRandInt(state, 0, 9999),
+        scorched: false
+      });
+      elevRow.push(0);
+      pFogRow.push(1);
+      aFogRow.push(1);
+    }
+    grid.push(row);
+    elevation.push(elevRow);
+    playerFog.push(pFogRow);
+    aiFog.push(aFogRow);
+  }
+
+  return {
+    grid,
+    elevation,
+    fog: {
+      player: playerFog,
+      ai: aiFog
+    }
+  };
+}
+
+/**
+ * Create a fresh, 100% JSON-serializable GameState object.
+ * @param {object} [options]
+ * @returns {object}
+ */
+export function createInitialState(options = {}) {
+  const scenarioTemplate = options.scenario
+    ? options.scenario
+    : getScenarioById(options.scenarioId || 'kyiv_highway_2022');
+
+  const scenario = scenarioTemplate
+    ? JSON.parse(JSON.stringify(scenarioTemplate))
+    : null;
+
+  const width = Number.isInteger(options.width)
+    ? options.width
+    : (scenario?.width || GAME_CONSTANTS.DEFAULT_WIDTH);
+
+  const height = Number.isInteger(options.height)
+    ? options.height
+    : (scenario?.height || GAME_CONSTANTS.DEFAULT_HEIGHT);
+
+  const weatherId = WEATHER[options.weather]
+    ? options.weather
+    : (scenario?.defaultWeather && WEATHER[scenario.defaultWeather]
+        ? scenario.defaultWeather
+        : 'clear');
+
+  const playerFaction = FACTIONS[options.playerFaction]
+    ? options.playerFaction
+    : (scenario?.playerFaction || 'blue');
+
+  const aiFaction = FACTIONS[options.aiFaction]
+    ? options.aiFaction
+    : (scenario?.aiFaction || (playerFaction === 'blue' ? 'red' : 'blue'));
+
+  const aiDifficulty = AI_DIFFICULTIES[options.aiDifficulty]
+    ? options.aiDifficulty
+    : 'medium';
+
+  const lang = options.lang === 'en' || options.lang === 'ru' ? options.lang : 'ru';
+  const rngSeed = options.rngSeed !== undefined
+    ? (options.rngSeed >>> 0)
+    : GAME_CONSTANTS.DEFAULT_RNG_SEED;
+
+  const supplyNodes = (scenario?.supplyHubs || []).map((hub, idx) => ({
+    id: `hub_${idx + 1}`,
+    team: hub.team,
+    x: hub.x,
+    y: hub.y,
+    radius: hub.radius || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE,
+    type: 'hub',
+    unitUid: null,
+    active: true
+  }));
+
+  const state = {
+    version: GAME_CONSTANTS.VERSION,
+    rngSeed,
+    nextUnitId: 1,
+
+    // Theater & Match Config
+    scenarioId: scenario ? scenario.id : (options.scenarioId || 'free_battle'),
+    scenario,
+    width,
+    height,
+    weather: weatherId,
+    playerFaction,
+    aiFaction,
+    aiDifficulty,
+    budget: options.budget ?? scenario?.budget ?? GAME_CONSTANTS.DEFAULT_BUDGET,
+    lang,
+
+    // Map & Visibility Layers
+    grid: [],
+    elevation: [],
+    fog: {
+      player: [],
+      ai: []
+    },
+    spottedTiles: [],
+
+    // Turn & Phase State
+    turn: 1,
+    phase: 0,
+    activeTeam: 'player',
+
+    // Forces & Electronic Battlefield
+    units: [],
+    supplyNodes,
+    ewZones: [],
+    rerBearings: [],
+
+    // Off-map Command Assets
+    hqSupport: {
+      player: createTeamHqSupport(),
+      ai: createTeamHqSupport()
+    },
+
+    // Selection & UI Interaction State
+    selectedUnitId: null,
+    hoverTile: null,
+    activeActionMode: 'normal',
+    pendingCombat: null,
+    highlights: {
+      move: [],
+      attack: [],
+      recon: [],
+      engineer: [],
+      resupply: []
+    },
+
+    // Match Outcome & Telemetry
+    turnSummary: [],
+    over: false,
+    winner: null,
+    winReasonKey: null,
+    stats: {
+      playerKills: 0,
+      enemyKills: 0,
+      playerDamage: 0,
+      enemyDamage: 0,
+      shotsFired: 0,
+      dronesLaunched: 0,
+      dronesJammed: 0,
+      trenchesBuilt: 0,
+      bunkersBuilt: 0,
+      minesLaid: 0,
+      minesTriggered: 0,
+      resupplies: 0
+    }
+  };
+
+  const spatial = createEmptyGrid(width, height, state);
+  state.grid = spatial.grid;
+  state.elevation = spatial.elevation;
+  state.fog = spatial.fog;
+
+  return state;
+}
+
+/**
+ * Serialize a GameState object to a JSON string.
+ * @param {object} state
+ * @returns {string}
+ */
+export function serializeState(state) {
+  return JSON.stringify(state);
+}
+
+/**
+ * Deserialize a JSON string (or clone a plain state object) into a validated GameState.
+ * @param {string|object} json
+ * @returns {object}
+ */
+export function deserializeState(json) {
+  const parsed = typeof json === 'string' ? JSON.parse(json) : JSON.parse(JSON.stringify(json));
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.grid)) {
+    throw new Error('Invalid serialized GameState payload');
+  }
+
+  parsed.rngSeed = (parsed.rngSeed >>> 0) || GAME_CONSTANTS.DEFAULT_RNG_SEED;
+  parsed.nextUnitId = parsed.nextUnitId || (parsed.units?.length || 0) + 1;
+  parsed.units = Array.isArray(parsed.units) ? parsed.units : [];
+  parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
+  parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
+  parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
+  parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
+  parsed.turnSummary = Array.isArray(parsed.turnSummary) ? parsed.turnSummary : [];
+  parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [] };
+  parsed.hqSupport = parsed.hqSupport || {
+    player: createTeamHqSupport(),
+    ai: createTeamHqSupport()
+  };
+  parsed.activeActionMode = parsed.activeActionMode || 'normal';
+  return parsed;
+}
+
+/**
+ * Deep clone a GameState deterministically via JSON round-trip.
+ * @param {object} state
+ * @returns {object}
+ */
+export function cloneState(state) {
+  return deserializeState(serializeState(state));
+}
+
+export function isInBounds(state, x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < state.width && y < state.height;
+}
+
+export function getTile(state, x, y) {
+  if (!isInBounds(state, x, y)) return null;
+  return state.grid[y][x] || null;
+}
+
+export function getElevation(state, x, y) {
+  if (!isInBounds(state, x, y)) return 0;
+  return state.elevation[y]?.[x] ?? 0;
+}
+
+export function getUnitById(state, uid) {
+  if (uid === null || uid === undefined) return null;
+  return state.units.find((u) => u.uid === uid) || null;
+}
+
+export function getUnitAt(state, x, y) {
+  if (!isInBounds(state, x, y)) return null;
+  return state.units.find((u) => u.alive && u.x === x && u.y === y) || null;
+}
+
+export function getAliveUnits(state, team = null) {
+  return state.units.filter((u) => u.alive && (!team || u.team === team));
+}
+
+export function getSelectedUnit(state) {
+  const unit = getUnitById(state, state.selectedUnitId);
+  return unit && unit.alive ? unit : null;
+}
+
+export function setSelectedUnit(state, uid) {
+  if (uid === null || uid === undefined) {
+    state.selectedUnitId = null;
+    return null;
+  }
+  const unit = getUnitById(state, uid);
+  state.selectedUnitId = unit && unit.alive ? unit.uid : null;
+  return state.selectedUnitId ? unit : null;
+}
+
+export function setHoverTile(state, tile) {
+  if (!tile || !isInBounds(state, tile.x, tile.y)) {
+    state.hoverTile = null;
+    return null;
+  }
+  state.hoverTile = { x: tile.x, y: tile.y };
+  return state.hoverTile;
+}
+
+export function setActionMode(state, mode) {
+  state.activeActionMode = ACTION_MODES.includes(mode) ? mode : 'normal';
+  return state.activeActionMode;
+}
+
+export function setPhase(state, phaseIndex) {
+  const clamped = Math.max(0, Math.min(PHASES.length - 1, phaseIndex | 0));
+  state.phase = clamped;
+  return state.phase;
+}
+
+export function clearHighlights(state) {
+  state.highlights = {
+    move: [],
+    attack: [],
+    recon: [],
+    engineer: [],
+    resupply: []
+  };
+}
+
+export function addSummaryEvent(state, key, params = {}, team = state.activeTeam) {
+  state.turnSummary.push({
+    turn: state.turn,
+    team,
+    key,
+    params
+  });
+}
+
+export function clearTurnSummary(state) {
+  state.turnSummary = [];
+}
+
+export const GameState = Object.freeze({
+  ACTION_MODES,
+  createInitialState,
+  serializeState,
+  deserializeState,
+  cloneState,
+  nextRand,
+  nextRandInt,
+  isInBounds,
+  getTile,
+  getElevation,
+  getUnitById,
+  getUnitAt,
+  getAliveUnits,
+  getSelectedUnit,
+  setSelectedUnit,
+  setHoverTile,
+  setActionMode,
+  setPhase,
+  clearHighlights,
+  addSummaryEvent,
+  clearTurnSummary
+});
