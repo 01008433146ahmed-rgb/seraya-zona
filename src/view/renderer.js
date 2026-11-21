@@ -1340,6 +1340,8 @@ export const UnitGfx = {
       }
     }
 
+    const isDamaged = unit.maxHp > 0 && unit.hp < unit.maxHp * 0.5;
+
     // Ground shadow (skip flat shadow in HD mode because pre-baked HD sprites include dense AO shadows)
     if (!isEntrenched && !isHd) {
       ctx.fillStyle = isAir ? 'rgba(0, 0, 0, 0.18)' : 'rgba(0, 0, 0, 0.34)';
@@ -1348,25 +1350,52 @@ export const UnitGfx = {
       ctx.fill();
     }
 
+    // Neat low-profile tactical faction base trim in 2.5D HD ("аккуратная подложка базы" — BLUE vs RED)
+    if (isHd) {
+      const isRed = faction === 'red';
+      ctx.save();
+      ctx.fillStyle = isRed
+        ? (isFlir ? 'rgba(239, 68, 68, 0.14)' : 'rgba(239, 68, 68, 0.16)')
+        : (isFlir ? 'rgba(56, 189, 248, 0.14)' : 'rgba(56, 189, 248, 0.15)');
+      ctx.beginPath();
+      ctx.ellipse(0, 9.2, 15.2, 6.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isRed
+        ? (isFlir ? 'rgba(248, 113, 113, 0.72)' : 'rgba(239, 68, 68, 0.68)')
+        : (isFlir ? 'rgba(125, 211, 252, 0.72)' : 'rgba(56, 189, 248, 0.66)');
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.ellipse(0, 9.2, 15.2, 6.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // Subtle front/rear tactical heading ticks on base trim
+      ctx.strokeStyle = isRed ? 'rgba(254, 202, 202, 0.75)' : 'rgba(224, 242, 254, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-16.2, 9.2); ctx.lineTo(-13.6, 9.2);
+      ctx.moveTo(13.6, 9.2); ctx.lineTo(16.2, 9.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Selection or hover halo
     if (selected) {
       const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.005);
       ctx.strokeStyle = '#f0c040';
       ctx.lineWidth = isHd ? 2.5 : 2.2;
       ctx.beginPath();
-      ctx.ellipse(0, 9, 17, 7.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 9, 17.5, 7.5, 0, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = `rgba(240, 192, 64, ${pulse * 0.42})`;
       ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.ellipse(0, 9, 20, 8.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 9, 20.5, 8.8, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (hovered) {
       ctx.strokeStyle = 'rgba(72, 176, 209, 0.78)';
       ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.ellipse(0, 9, 16, 6.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 9, 16.5, 6.9, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -1382,7 +1411,7 @@ export const UnitGfx = {
 
     const drawCoreSprite = () => {
       if (isHd) {
-        const hdSp = hdAtlas.getUnitSprite(spriteType, faction, isFlir);
+        const hdSp = hdAtlas.getUnitSprite(spriteType, faction, isFlir, isDamaged);
         if (hdSp) {
           hdAtlas.blit(ctx, hdSp, 0, 0);
           hdAtlas.drawAnimatedUnitOverlay(ctx, spriteType, faction, timeMs, isFlir);
@@ -2578,6 +2607,7 @@ export class Renderer {
     this.floatingTexts = [];
     this.weatherParticles = [];
     this._wrecks = [];
+    this._unitRecoils = [];
     this._perfSamples = new Float32Array(60);
     this._perfCount = 0;
     this._perfIdx = 0;
@@ -2616,6 +2646,7 @@ export class Renderer {
     this.particles = [];
     this.floatingTexts = [];
     this._wrecks = [];
+    this._unitRecoils = [];
   }
 
   /**
@@ -2740,13 +2771,14 @@ export class Renderer {
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
         const isUsv = ev.spriteType === 'usv';
-        const isDrone = !isMissile && !isUsv
-          && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'bmb', 'aid'].includes(ev.spriteType));
-        const isArc = !isMissile && !isDrone && !isUsv && (ev.animType === 'arc' || ev.warhead === 'he_area');
-        const dur = isDrone ? 1550 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
+        const isBomberDrop = ev.spriteType === 'bmb';
+        const isDrone = !isMissile && !isUsv && !isBomberDrop
+          && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
+        const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
+        const dur = isBomberDrop ? 1480 : isDrone ? 1550 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
         projectileEndMs = Math.max(projectileEndMs, dur);
         this.animations.push({
-          kind: isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
+          kind: isBomberDrop ? 'bomber_drop' : isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
           spriteType: ev.spriteType || 'inf',
           warhead: ev.warhead || 'small_arms',
           fromX: ev.fromX ?? ev.toX,
@@ -2755,20 +2787,36 @@ export class Renderer {
           toY: ev.toY,
           elapsed: 0,
           duration: dur,
-          blocking: !isDrone
+          blocking: !isDrone && !isBomberDrop
         });
-        // Lightweight muzzle flash with warm ground illumination for direct/artillery/missile fire
-        if (!isDrone && !isUsv && ev.fromX !== undefined && ev.fromY !== undefined) {
+        // Lightweight muzzle flash + tactile firing recoil kickback (pure presentation, zero state mutation)
+        if (!isDrone && !isBomberDrop && !isUsv && ev.fromX !== undefined && ev.fromY !== undefined) {
+          const isHeavy = isArc || isMissile || ['tnk', 'apc', 'mrl', 'mor', 'atg', 'bal'].includes(ev.spriteType);
           this.animations.push({
             kind: 'muzzle_flash',
             fromX: ev.fromX,
             fromY: ev.fromY,
             toX: ev.toX,
             toY: ev.toY,
-            heavy: isArc || isMissile || ['tnk', 'apc', 'mrl', 'mor', 'atg'].includes(ev.spriteType),
+            heavy: isHeavy,
             elapsed: 0,
             duration: isArc || isMissile ? 220 : 155,
             blocking: false
+          });
+          // Reverse-vector kickback impulse on firing unit tile
+          const dxGrid = (ev.toX ?? ev.fromX) - ev.fromX;
+          const dyGrid = (ev.toY ?? ev.fromY) - ev.fromY;
+          const sx = (dxGrid - dyGrid);
+          const sy = (dxGrid + dyGrid) * 0.5;
+          const len = Math.hypot(sx, sy) || 1;
+          const mag = isHeavy ? 5.2 : 2.8;
+          this._unitRecoils.push({
+            gx: ev.fromX,
+            gy: ev.fromY,
+            rx: -(sx / len) * mag,
+            ry: -(sy / len) * mag,
+            elapsed: 0,
+            duration: isHeavy ? 210 : 140
           });
         }
       } else if (ev.type === 'explosion') {
@@ -2965,6 +3013,12 @@ export class Renderer {
     this._lastFrameMs = nowMs;
     const timeSec = nowMs * 0.001;
     if (this._ewGlitchMs > 0) this._ewGlitchMs = Math.max(0, this._ewGlitchMs - dtMs);
+    if (this._unitRecoils.length > 0) {
+      this._unitRecoils = this._unitRecoils.filter((r) => {
+        r.elapsed += dtMs;
+        return r.elapsed < r.duration;
+      });
+    }
 
     const cameraMode = uiState.cameraMode === 'flir' ? 'flir' : 'optic';
     const isFlir = cameraMode === 'flir';
@@ -4182,7 +4236,18 @@ export class Renderer {
       } else if (item.kind === 'unit') {
         const u = item.unit;
         const uTile = state.grid?.[u.y]?.[u.x] || null;
-        ctx.translate(p.x, p.y - 7);
+        let recX = 0;
+        let recY = 0;
+        if (this._unitRecoils.length > 0) {
+          for (const rc of this._unitRecoils) {
+            if (rc.gx === u.x && rc.gy === u.y) {
+              const k = Math.sin(clamp(rc.elapsed / rc.duration, 0, 1) * Math.PI);
+              recX += rc.rx * k;
+              recY += rc.ry * k;
+            }
+          }
+        }
+        ctx.translate(p.x + recX, p.y - 7 + recY);
         const isPri = Boolean(priority && (priority.targetId === u.uid || priority.targetId === u.id));
         const isSel = Boolean(sel && (sel.uid === u.uid || (sel.id && sel.id === u.id)));
         UnitGfx.drawUnit(ctx, u, {
@@ -4223,15 +4288,30 @@ export class Renderer {
       emitters.push({ x: w.x, y: w.y, yOff: -6, intensity: 1.0, seed: w.seed || (w.x * 37 + w.y * 91) });
     }
 
-    // 2. Heavily damaged vehicles/fortifications (smoke plume from engine deck)
+    // 2. Damaged vehicles, fortifications & depleted infantry (HP < 50% heavy engine smoke/sparks!)
     for (const u of getAliveUnits(state)) {
       if (emitters.length >= maxEmitters) break;
       if (u.embarkedInId) continue;
       if (u.team !== 'player' && !u.spotted && (state.fog?.player?.[u.y]?.[u.x] || u.concealedFor?.player)) continue;
       const def = UNIT_TYPES[u.typeId];
-      const isVeh = def && (def.chassis === 'tracked' || def.chassis === 'wheeled' || def.staticObj);
-      if (isVeh && u.maxHp > 0 && u.hp < u.maxHp * 0.65) {
-        emitters.push({ x: u.x, y: u.y, yOff: -8, intensity: 0.9, seed: u.uid * 53 + u.x * 19 });
+      const isVeh = def && (
+        def.chassis === 'tracked' ||
+        def.chassis === 'wheeled' ||
+        def.chassis === 'naval' ||
+        def.chassis === 'air_low' ||
+        def.staticObj
+      );
+      if (u.maxHp > 0 && u.hp < u.maxHp * 0.5) {
+        emitters.push({
+          x: u.x,
+          y: u.y,
+          yOff: isVeh ? -9 : -5,
+          intensity: isVeh ? 1.12 : 0.54,
+          noEmbers: !isVeh,
+          seed: u.uid * 53 + u.x * 19
+        });
+      } else if (isVeh && u.maxHp > 0 && u.hp < u.maxHp * 0.65) {
+        emitters.push({ x: u.x, y: u.y, yOff: -8, intensity: 0.78, seed: u.uid * 53 + u.x * 19 });
       }
     }
 
@@ -4289,8 +4369,8 @@ export class Renderer {
         ctx.drawImage(smokeSp.canvas, baseX + driftX - dw * 0.5, baseY + riseY - dh * 0.5, dw, dh);
       }
 
-      // 2 smoldering orange embers rising lazily (suppressed over dark ruins in FLIR to avoid white dots)
-      if (!isFlir) {
+      // 2 smoldering orange embers rising lazily (suppressed over dark ruins in FLIR & infantry dust wisps)
+      if (!isFlir && !em.noEmbers) {
         for (let e = 0; e < 2; e++) {
           const ep = ((timeSec * 0.58 + e * 0.5 + (em.seed % 41) * 0.02) % 1);
           const ex = baseX + Math.sin(timeSec * 2.8 + em.seed + e * 2.1) * 5 + ep * 6;
@@ -4824,6 +4904,65 @@ export class Renderer {
           ctx.fill();
           ctx.restore();
         }
+      } else if (a.kind === 'shockwave') {
+        const c = this._tileToWorld(state, a.x, a.y);
+        const maxR = 24 * (a.scale || 1);
+        const rad = 6 + p * maxR;
+        ctx.save();
+        ctx.strokeStyle = isFlir ? 'rgba(240, 248, 255, 0.85)' : 'rgba(254, 215, 170, 0.82)';
+        ctx.globalAlpha = clamp((1 - p) * 0.78, 0, 1);
+        ctx.lineWidth = Math.max(0.8, 3.0 * (1 - p));
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, rad, rad * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (a.kind === 'bomber_drop') {
+        // Heavy "Baba Yaga" hexacopter sweeps over target, releases falling finned mortar shell straight down
+        const sp = this._tileToWorld(state, a.fromX, a.fromY);
+        const ep = this._tileToWorld(state, a.toX, a.toY);
+        const flyP = clamp(p / 0.56, 0, 1);
+        const hx = sp.x + (ep.x - sp.x) * flyP;
+        const hy = sp.y - 38 + (ep.y - sp.y) * flyP - Math.sin(flyP * Math.PI) * 14;
+        const gX = sp.x + (ep.x - sp.x) * flyP;
+        const gY = sp.y - 2 + (ep.y - sp.y) * flyP;
+
+        ctx.save();
+        // Ground shadow under heavy bomber drone
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+        ctx.beginPath(); ctx.ellipse(gX, gY, 7.5, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+
+        // Falling finned 82mm mortar bomb released from hexacopter bay (p: 0.50 -> 0.96)
+        if (p >= 0.48) {
+          const dropP = clamp((p - 0.48) / 0.46, 0, 1);
+          const bombY = hy + 6 + (ep.y - 6 - (hy + 6)) * (dropP * dropP);
+          // Thin fall motion streak
+          ctx.strokeStyle = isFlir ? 'rgba(235, 246, 255, 0.5)' : 'rgba(253, 224, 71, 0.45)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(ep.x, Math.max(hy + 6, bombY - 12)); ctx.lineTo(ep.x, bombY); ctx.stroke();
+          // Finned mortar shell body
+          ctx.fillStyle = isFlir ? '#ffffff' : '#f59e0b';
+          ctx.fillRect(ep.x - 1.8, bombY - 3.5, 3.6, 5.5);
+          ctx.fillStyle = isFlir ? '#cbd8e6' : '#dc2626';
+          ctx.fillRect(ep.x - 2.6, bombY - 5.0, 5.2, 1.6);
+        }
+
+        // Hexacopter heavy 6-arm bomber frame hovering above drop point
+        ctx.translate(hx, hy);
+        ctx.strokeStyle = '#0e1318';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0); ctx.lineTo(10, 0);
+        ctx.moveTo(-6.8, -4.5); ctx.lineTo(6.8, 4.5);
+        ctx.moveTo(-6.8, 4.5); ctx.lineTo(6.8, -4.5);
+        ctx.stroke();
+        ctx.fillStyle = isFlir ? '#ffffff' : '#334155';
+        ctx.fillRect(-5, -2.2, 10, 4.4);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+        ctx.lineWidth = 1.0;
+        for (const [rx, ry] of [[-10, 0], [10, 0], [-6.8, -4.5], [6.8, -4.5], [-6.8, 4.5], [6.8, 4.5]]) {
+          ctx.beginPath(); ctx.arc(rx, ry, 2.8, timeSec * 22, timeSec * 22 + 2.6); ctx.stroke();
+        }
+        ctx.restore();
       } else if (a.kind === 'emp_ring') {
         const c = this._tileToWorld(state, a.x, a.y);
         const rad = 10 + p * 70;
@@ -5040,6 +5179,16 @@ export class Renderer {
   _spawnExplosionParticles(state, gx, gy, scale = 1) {
     const p = this._tileToWorld(state, gx, gy);
     const s = clamp(scale, 0.6, 2.2);
+    // Crisp isometric expanding blast shockwave ring
+    this.animations.push({
+      kind: 'shockwave',
+      x: gx,
+      y: gy,
+      scale: s,
+      elapsed: 0,
+      duration: 360,
+      blocking: false
+    });
     // 20 fire/spark particles + 8 smoke particles = 28-particle explosion
     for (let i = 0; i < 20; i++) {
       const ang = Math.random() * Math.PI * 2;

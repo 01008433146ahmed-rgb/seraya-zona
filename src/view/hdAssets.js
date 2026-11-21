@@ -393,28 +393,29 @@ function paintHdSoilBase(ctx, weather, rng, opts = {}) {
     }
   }
 
-  // Mud-thaw waterlogged rainwater puddles ("раскисшая колея распутицы с лужами")
-  if (weather === 'mud_thaw' && !isFlir) {
-    const puddleCount = trackRuts ? 4 : 3;
+  // Mud-thaw waterlogged rainwater puddles tucked organically along track ruts (avoid repetitive dots!)
+  if (weather === 'mud_thaw' && !isFlir && trackRuts) {
+    const puddleCount = 2;
     for (let i = 0; i < puddleCount; i++) {
-      const px = (rng() - 0.5) * 34;
-      const py = (rng() - 0.5) * 14;
-      const rx = 4.2 + rng() * 5.2;
-      const ry = rx * (0.42 + rng() * 0.12);
-      // Dark waterlogged mud rim
-      ctx.fillStyle = 'rgba(20, 15, 10, 0.58)';
+      const px = (rng() - 0.5) * 26;
+      const py = (rng() - 0.5) * 11;
+      const rx = 5.0 + rng() * 5.2;
+      const ry = rx * (0.28 + rng() * 0.09);
+      const ang = (rng() > 0.5 ? 0.44 : -0.44) + (rng() - 0.5) * 0.14;
+      // Dark waterlogged mud trough rim
+      ctx.fillStyle = 'rgba(18, 13, 9, 0.48)';
       ctx.beginPath();
-      ctx.ellipse(px, py + 0.4, rx + 1.4, ry + 0.7, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      ctx.ellipse(px, py + 0.35, rx + 1.4, ry + 0.65, ang, 0, Math.PI * 2);
       ctx.fill();
-      // Sky-reflecting puddle water surface
-      ctx.fillStyle = 'rgba(82, 102, 118, 0.55)';
+      // Moody overcast muddy-water reflection
+      ctx.fillStyle = 'rgba(58, 72, 82, 0.44)';
       ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      ctx.ellipse(px, py, rx, ry, ang, 0, Math.PI * 2);
       ctx.fill();
-      // Crisp pale wet sky highlight
-      ctx.fillStyle = 'rgba(176, 198, 214, 0.34)';
+      // Subtle overcast sky glint
+      ctx.fillStyle = 'rgba(136, 158, 174, 0.20)';
       ctx.beginPath();
-      ctx.ellipse(px - rx * 0.22, py - ry * 0.18, rx * 0.46, ry * 0.34, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(px - rx * 0.18, py - ry * 0.16, rx * 0.42, ry * 0.28, ang, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -2937,9 +2938,11 @@ function drawHdSoldier(ctx, x, y, pal, opts = {}) {
   ctx.fillStyle = pal.isFlir ? '#a8bad0' : '#3a423b';
   ctx.fillRect(-2.2, ty + 3.5, 4.6, 1.5);
 
-  // Faction IFF shoulder band
+  // Faction IFF tactical armband tape ("тактическая повязка на рукаве")
   ctx.fillStyle = pal.iff;
-  ctx.fillRect(-3.0, ty + 1.2, 1.5, 1.6);
+  ctx.fillRect(-3.2, ty + 1.0, 2.0, 2.0);
+  ctx.fillStyle = pal.iffHi;
+  ctx.fillRect(-3.2, ty + 1.0, 2.0, 0.55);
 
   // Face / neck (warm bright in FLIR!)
   const hy = ty - 2.4;
@@ -2948,18 +2951,21 @@ function drawHdSoldier(ctx, x, y, pal, opts = {}) {
   ctx.arc(0.2, hy, 2.55, 0, Math.PI * 2);
   ctx.fill();
 
-  // Combat helmet ("каска") with crisp dark outline & NW specular highlight
+  // Combat helmet ("каска") with crisp dark outline, faction helmet tape & NW specular highlight
   ctx.fillStyle = pal.helmet;
   ctx.beginPath();
-  ctx.arc(0.1, hy - 0.6, 3.1, Math.PI * 0.9, Math.PI * 2.1);
+  ctx.arc(0.1, hy - 0.6, 3.15, Math.PI * 0.9, Math.PI * 2.1);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = pal.outline;
   ctx.lineWidth = 0.85;
   ctx.stroke();
-  ctx.fillStyle = pal.isFlir ? '#ffffff' : 'rgba(235, 242, 230, 0.38)';
+  // Crisp tactical IFF tape stripe around helmet band ("тактическая лента на каске")
+  ctx.fillStyle = pal.iff;
+  ctx.fillRect(-2.6, hy - 1.4, 5.4, 1.05);
+  ctx.fillStyle = pal.isFlir ? '#ffffff' : 'rgba(235, 242, 230, 0.42)';
   ctx.beginPath();
-  ctx.arc(-0.9, hy - 1.7, 1.15, 0, Math.PI * 2);
+  ctx.arc(-0.9, hy - 2.1, 1.05, 0, Math.PI * 2);
   ctx.fill();
 
   if (hasGoggles) {
@@ -3015,7 +3021,89 @@ function drawHdSoldier(ctx, x, y, pal, opts = {}) {
   ctx.restore();
 }
 
-function bakeUnitSprite(spriteType, faction, isFlir = false) {
+/**
+ * Draw crisp realistic tactical faction IFF markings directly onto 2.5D vehicle hulls/turrets
+ * without losing realistic military camouflage:
+ * - BLUE: crisp sky-blue & pale tactical chevron / identification stripe
+ * - RED: crisp crimson-red & pale diagonal identification band / chevron
+ */
+function drawTacticalIffMark(ctx, x, y, pal, style = 'flank') {
+  ctx.save();
+  ctx.translate(x, y);
+  if (style === 'wing') {
+    ctx.fillStyle = pal.outline;
+    ctx.fillRect(-3.4, -1.6, 6.8, 3.2);
+    ctx.fillStyle = pal.iff;
+    ctx.fillRect(-2.8, -1.1, 5.6, 2.2);
+    ctx.fillStyle = pal.iffHi;
+    ctx.fillRect(-2.8, -1.1, 2.0, 2.2);
+  } else if (style === 'turret') {
+    // High-contrast double chevron / tactical flash on turret flank
+    ctx.fillStyle = pal.outline;
+    ctx.fillRect(-3.2, -1.8, 6.6, 3.6);
+    ctx.fillStyle = pal.iff;
+    ctx.fillRect(-2.6, -1.3, 5.4, 2.6);
+    ctx.fillStyle = pal.iffHi;
+    ctx.fillRect(-2.6, -1.3, 5.4, 0.75);
+  } else {
+    // Slanted isometric flank identification stripe along hull side
+    ctx.fillStyle = pal.outline;
+    ctx.beginPath();
+    ctx.moveTo(-4.4, 1.4); ctx.lineTo(4.4, -2.8); ctx.lineTo(4.4, 0.4); ctx.lineTo(-4.4, 4.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = pal.iff;
+    ctx.beginPath();
+    ctx.moveTo(-3.8, 1.4); ctx.lineTo(3.8, -2.2); ctx.lineTo(3.8, 0.0); ctx.lineTo(-3.8, 3.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = pal.iffHi;
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-3.6, 1.5); ctx.lineTo(3.6, -2.0);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Battle-wear & damage overlay baked onto vehicles / fortifications when HP < 50%:
+ * Charred soot blast streaks, jagged shrapnel scars, and glowing internal ember cracks.
+ */
+function drawVehicleDamageScars(ctx, pal, isFlir = false, cx = 2, cy = -2) {
+  ctx.save();
+  // Dark charred soot plume staining rear/mid armor
+  ctx.fillStyle = isFlir ? 'rgba(10, 14, 18, 0.58)' : 'rgba(12, 10, 9, 0.68)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 8.5, 4.2, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx - 5.5, cy + 2.8, 5.0, 2.6, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Jagged shrapnel gouges / cracked armor seam
+  ctx.strokeStyle = '#07080a';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(cx - 5.5, cy + 1.5);
+  ctx.lineTo(cx - 1.5, cy - 1.8);
+  ctx.lineTo(cx + 3.2, cy - 0.5);
+  ctx.lineTo(cx + 6.0, cy - 3.6);
+  ctx.stroke();
+
+  // Smoldering ember core inside armor breach (blazing White-Hot in FLIR!)
+  ctx.fillStyle = isFlir ? '#ffffff' : '#ea580c';
+  ctx.beginPath();
+  ctx.ellipse(cx + 0.5, cy - 1.2, 2.8, 1.4, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = isFlir ? '#ffffff' : '#fde047';
+  ctx.beginPath();
+  ctx.ellipse(cx + 0.3, cy - 1.3, 1.2, 0.65, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function bakeUnitSprite(spriteType, faction, isFlir = false, isDamaged = false) {
   const pal = getHdFactionPalette(faction, isFlir);
   return createSprite(80, 80, 40, 48, (ctx) => {
     switch (spriteType) {
@@ -3142,10 +3230,11 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         ctx.lineWidth = 3.0;
         ctx.beginPath(); ctx.moveTo(-14.5, -8.9); ctx.lineTo(-19.0, -11.1); ctx.stroke();
 
-        // Crisp tactical IFF mark
-        if (!isFlir) {
-          ctx.fillStyle = pal.iff;
-          ctx.fillRect(2.0, -4.0, 3.8, 1.8);
+        // Crisp tactical IFF markings on turret & flank (visible in both Optic and FLIR)
+        drawTacticalIffMark(ctx, 2.5, -3.8, pal, 'turret');
+        drawTacticalIffMark(ctx, 9.5, 0.2, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 4.5, -5.5);
         }
         break;
       }
@@ -3224,13 +3313,13 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(-7, -6.2); ctx.lineTo(-22.5, -13.8); ctx.stroke();
 
-        // Whip antenna + IFF stripe
+        // Whip antenna + crisp tactical IFF flank stripe
         ctx.strokeStyle = isFlir ? '#dce8f5' : '#cbd5e1';
         ctx.lineWidth = 0.8;
         ctx.beginPath(); ctx.moveTo(11.5, -10); ctx.lineTo(13.2, -23.5); ctx.stroke();
-        if (!isFlir) {
-          ctx.fillStyle = pal.iff;
-          ctx.fillRect(6, -1.8, 3.8, 1.7);
+        drawTacticalIffMark(ctx, 7.2, -1.0, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 6.5, -5.0);
         }
         break;
       }
@@ -3329,7 +3418,7 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
           outlineWidth: 0.75
         });
 
-        // Crisp green supply cross on canvas side
+        // Crisp green supply cross + tactical faction IFF bar on cab/canopy
         if (!isFlir) {
           ctx.fillStyle = '#4ade80';
           ctx.fillRect(10.0, -6.8, 4.8, 1.6);
@@ -3337,6 +3426,10 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
           ctx.strokeStyle = '#0c120e';
           ctx.lineWidth = 0.5;
           ctx.strokeRect(10.0, -6.8, 4.8, 1.6);
+        }
+        drawTacticalIffMark(ctx, 0.5, -2.5, pal, 'turret');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -4.5, -2.5);
         }
         break;
       }
@@ -3388,9 +3481,10 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
           }
         }
         ctx.restore();
-        if (!isFlir) {
-          ctx.fillStyle = pal.iff;
-          ctx.fillRect(6.5, -11.5, 3.8, 1.8);
+        drawTacticalIffMark(ctx, 6.8, -10.8, pal, 'turret');
+        drawTacticalIffMark(ctx, 7.0, 2.0, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 2.5, -5.5);
         }
         break;
       }
@@ -3485,15 +3579,27 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         ctx.fillStyle = pal.iff;
         ctx.beginPath(); ctx.moveTo(0, -32); ctx.lineTo(8.5, -29.2); ctx.lineTo(0, -26.8); ctx.closePath();
         ctx.fill();
+        drawTacticalIffMark(ctx, 8.0, -3.5, pal, 'turret');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -2.0, -7.5);
+        }
         break;
       }
 
       case 'inf': {
-        // ── Infantry Fireteam (4 detailed soldiers in tactical chain + low sandbag rest) ──
-        drawHdSoldier(ctx, -11, -2.0, pal, { scale: 0.94, rifleAngle: -0.24 });
-        drawHdSoldier(ctx, 8.5, -3.0, pal, { scale: 0.92, rifleAngle: -0.44 });
-        drawHdSoldier(ctx, -2.5, 2.6, pal, { scale: 1.04, rifleAngle: -0.3 });
-        drawHdSoldier(ctx, 9.5, 3.4, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.2 });
+        // ── Infantry Fireteam (4 soldiers intact -> 2 battered crouched survivors at HP < 50%) ──
+        if (isDamaged) {
+          // Scorched battle smudge & dropped pack
+          ctx.fillStyle = isFlir ? 'rgba(18, 22, 28, 0.55)' : 'rgba(16, 13, 11, 0.52)';
+          ctx.beginPath(); ctx.ellipse(-7, 4, 8, 3.8, 0, 0, Math.PI * 2); ctx.fill();
+          drawHdSoldier(ctx, -4.5, 1.5, pal, { scale: 1.0, kneeling: true, rifleAngle: -0.28 });
+          drawHdSoldier(ctx, 7.5, 2.8, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.2 });
+        } else {
+          drawHdSoldier(ctx, -11, -2.0, pal, { scale: 0.94, rifleAngle: -0.24 });
+          drawHdSoldier(ctx, 8.5, -3.0, pal, { scale: 0.92, rifleAngle: -0.44 });
+          drawHdSoldier(ctx, -2.5, 2.6, pal, { scale: 1.04, rifleAngle: -0.3 });
+          drawHdSoldier(ctx, 9.5, 3.4, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.2 });
+        }
         // Low point-man sandbag parapet rest ("опора на мешки")
         for (const [bx, by] of [[-5.5, 8.8], [-1.5, 9.2], [2.5, 8.8]]) {
           ctx.fillStyle = isFlir ? '#4b5562' : '#a89468';
@@ -3504,34 +3610,68 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
       }
 
       case 'ass': {
-        // ── Assault Stormtroopers (3 heavy armored operators + ballistic shield + rubble brace) ──
-        drawHdSoldier(ctx, -10, -2.0, pal, { scale: 1.0, rifleAngle: -0.28 });
-        drawHdSoldier(ctx, 8.8, -1.2, pal, { scale: 0.98, rifleAngle: -0.4 });
-        drawHdSoldier(ctx, -1.2, 3.0, pal, { scale: 1.1, hasShield: true, rifleAngle: -0.22 });
+        // ── Assault Stormtroopers (3 armored operators intact -> 2 crouched survivors at HP < 50%) ──
+        if (isDamaged) {
+          ctx.fillStyle = isFlir ? 'rgba(18, 22, 28, 0.55)' : 'rgba(16, 13, 11, 0.52)';
+          ctx.beginPath(); ctx.ellipse(6, 3, 7.5, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+          drawHdSoldier(ctx, -7.5, 0.5, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.3 });
+          drawHdSoldier(ctx, 1.5, 3.2, pal, { scale: 1.08, kneeling: true, hasShield: true, rifleAngle: -0.2 });
+        } else {
+          drawHdSoldier(ctx, -10, -2.0, pal, { scale: 1.0, rifleAngle: -0.28 });
+          drawHdSoldier(ctx, 8.8, -1.2, pal, { scale: 0.98, rifleAngle: -0.4 });
+          drawHdSoldier(ctx, -1.2, 3.0, pal, { scale: 1.1, hasShield: true, rifleAngle: -0.22 });
+        }
         break;
       }
 
       case 'eng': {
-        // ── Combat Engineers / Sappers (3 sappers + mine detector & demo/sandbag crate) ──
-        drawIsoBox(ctx, -12.5, 8.8, 5.0, 4.8, 3.5, {
+        // ── Combat Engineers / Sappers (sapper with mine detector, demo crate & yellow mine-tape flag) ──
+        drawIsoBox(ctx, -12.5, 8.8, 5.2, 5.0, 3.6, {
           top: isFlir ? '#647280' : '#8a764c',
           left: isFlir ? '#4e5b68' : '#71603c',
           right: isFlir ? '#36404b' : '#4f4228',
           outline: pal.outline,
           outlineWidth: 0.85
         });
-        drawHdSoldier(ctx, -7.8, -1.8, pal, { scale: 0.96, rifleAngle: -0.3 });
-        drawHdSoldier(ctx, 7.2, -2.2, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.2 });
-        drawHdSoldier(ctx, -0.5, 2.8, pal, { scale: 1.02, hasDetector: true });
+        // Yellow sapper hazard marker flag beside engineering crate
+        ctx.strokeStyle = isFlir ? '#cbd8e6' : '#d6d3d1';
+        ctx.lineWidth = 0.95;
+        ctx.beginPath(); ctx.moveTo(-15.5, 6.2); ctx.lineTo(-15.5, -3.5); ctx.stroke();
+        ctx.fillStyle = isFlir ? '#ffffff' : '#facc15';
+        ctx.beginPath(); ctx.moveTo(-15.5, -3.5); ctx.lineTo(-10.5, -1.8); ctx.lineTo(-15.5, 0); ctx.closePath(); ctx.fill();
+        if (isDamaged) {
+          drawHdSoldier(ctx, -6.0, 1.2, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.28 });
+          drawHdSoldier(ctx, 1.2, 3.0, pal, { scale: 1.02, kneeling: true, hasDetector: true });
+        } else {
+          drawHdSoldier(ctx, -7.8, -1.8, pal, { scale: 0.96, rifleAngle: -0.3 });
+          drawHdSoldier(ctx, 7.2, -2.2, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.2 });
+          drawHdSoldier(ctx, -0.5, 2.8, pal, { scale: 1.02, hasDetector: true });
+        }
         break;
       }
 
       case 'par': {
-        // ── Airborne Paratroopers (4 sharp operators in staggered assault chain) ──
-        drawHdSoldier(ctx, -10.5, -2.8, pal, { scale: 0.94, rifleAngle: -0.34 });
-        drawHdSoldier(ctx, 8.0, -3.2, pal, { scale: 0.94, rifleAngle: -0.42 });
-        drawHdSoldier(ctx, -2.8, 2.4, pal, { scale: 1.02, rifleAngle: -0.28 });
-        drawHdSoldier(ctx, 7.5, 3.0, pal, { scale: 0.98, rifleAngle: -0.3 });
+        // ── Airborne Paratroopers ("Десант": dropped cargo chute pack + rapid assault squad) ──
+        // Folded olive parachute & dropped airborne supply container beside squad
+        drawSoftShadow(ctx, -13.5, 7.5, 6.5, 3.2, 0.45);
+        ctx.fillStyle = isFlir ? '#525e6c' : '#94a3b8';
+        ctx.beginPath(); ctx.ellipse(-14, 5.2, 5.6, 2.8, -0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.75; ctx.stroke();
+        drawIsoBox(ctx, -10.5, 8.6, 4.4, 4.2, 3.0, {
+          top: isFlir ? '#687686' : pal.hullTop,
+          left: pal.hullLeft, right: pal.hullRight, outline: pal.outline, outlineWidth: 0.8
+        });
+        drawTacticalIffMark(ctx, -10.5, 5.2, pal, 'turret');
+
+        if (isDamaged) {
+          drawHdSoldier(ctx, -2.5, 1.8, pal, { scale: 1.02, kneeling: true, rifleAngle: -0.3 });
+          drawHdSoldier(ctx, 7.5, 2.6, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.32 });
+        } else {
+          drawHdSoldier(ctx, -9.0, -3.0, pal, { scale: 0.94, rifleAngle: -0.34 });
+          drawHdSoldier(ctx, 8.2, -3.2, pal, { scale: 0.94, rifleAngle: -0.42 });
+          drawHdSoldier(ctx, -1.5, 2.4, pal, { scale: 1.04, rifleAngle: -0.28 });
+          drawHdSoldier(ctx, 8.2, 3.0, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.3 });
+        }
         break;
       }
 
@@ -3565,9 +3705,11 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
           outlineWidth: 0.8
         });
 
-        // 2 kneeling mortar crewmen
+        // 2 kneeling mortar crewmen (1 battered survivor when HP < 50%)
         drawHdSoldier(ctx, -11.5, 2.2, pal, { scale: 0.96, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, 6.8, 1.8, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.82 });
+        if (!isDamaged) {
+          drawHdSoldier(ctx, 6.8, 1.8, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.82 });
+        }
 
         // Angled 82mm mortar barrel (hot barrel in FLIR!) + bipod
         ctx.save();
@@ -3595,7 +3737,9 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         // ── ATGM Crew (расчёт из 2 номеров с треногой пусковой трубы и оптикой) ──
         drawSoftShadow(ctx, 1, 10, 18.5, 8.2, 0.48);
         drawHdSoldier(ctx, -9.5, 2.2, pal, { scale: 0.98, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, 9.2, 0.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.4 });
+        if (!isDamaged) {
+          drawHdSoldier(ctx, 9.2, 0.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.4 });
+        }
         // Heavy steel tripod
         ctx.strokeStyle = pal.outline;
         ctx.lineWidth = 1.5;
@@ -3622,11 +3766,18 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
       }
 
       case 'ew': {
-        // ── EW Jamming Station (аппаратная мачта с решётчатыми антеннами и генератором) ──
-        drawSoftShadow(ctx, 1.5, 10.2, 22, 9.8, 0.54);
-        for (const [wx, wy] of [[-1.2, 10.2], [11.2, 4.2]]) {
-          ctx.fillStyle = isFlir ? '#2c343e' : '#15181b';
-          ctx.beginPath(); ctx.ellipse(wx, wy, 2.9, 3.3, 0.22, 0, Math.PI * 2); ctx.fill();
+        // ── Tracked EW Jamming Station (гусеничная аппаратная с решётчатыми антеннами и генератором) ──
+        drawSoftShadow(ctx, 1.5, 10.4, 22.5, 10, 0.54);
+        // Tracked armored chassis tread belt + 5 road wheels
+        ctx.fillStyle = isFlir ? '#343e48' : '#171a1d';
+        ctx.beginPath();
+        ctx.moveTo(-2.5, 12.2); ctx.lineTo(15.5, 3.2); ctx.lineTo(15.5, 0.2); ctx.lineTo(-2.5, 9.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.95; ctx.stroke();
+        for (let i = 0; i < 5; i++) {
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#4a4d48';
+          ctx.beginPath(); ctx.arc(-0.2 + i * 3.5, 9.8 - i * 1.75, 1.35, 0, Math.PI * 2); ctx.fill();
         }
         drawIsoBox(ctx, -1.5, 8.2, 11.2, 17.2, 7.6, {
           top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
@@ -3656,13 +3807,24 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         ctx.strokeStyle = isFlir ? '#dce8f5' : '#c084fc';
         ctx.lineWidth = 1.1;
         ctx.strokeRect(-3.5, -24.5, 13, 4.2);
-        drawHdSoldier(ctx, -13.0, 3.4, pal, { scale: 0.9, kneeling: true, hasController: true });
+        drawTacticalIffMark(ctx, 5.5, 0.2, pal, 'flank');
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -13.0, 3.4, pal, { scale: 0.9, kneeling: true, hasController: true });
+        } else {
+          drawVehicleDamageScars(ctx, pal, isFlir, 4.0, -3.0);
+        }
         break;
       }
 
       case 'rer_station': {
-        // ── SIGINT / RER Direction-Finding Station (мачта РЭР, решётчатые антенны, генератор, расчёт) ──
-        drawSoftShadow(ctx, 1.5, 10.2, 22, 9.8, 0.54);
+        // ── SIGINT / RER Direction-Finding Station (колёсная РЭР с высокой пеленгаторной решёткой Adcock) ──
+        drawSoftShadow(ctx, 1.5, 10.4, 22.5, 10, 0.54);
+        for (const [wx, wy] of [[1.5, 9.6], [10.8, 5.0]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#15181b';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 2.7, 3.1, 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#584c3c';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.2, 1.5, 0.22, 0, Math.PI * 2); ctx.fill();
+        }
         drawIsoBox(ctx, 2, 7.8, 10.5, 15.0, 8.2, {
           top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
         });
@@ -3674,31 +3836,45 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
           outline: pal.outline,
           outlineWidth: 0.85
         });
-        // Tall lattice DF mast + circular dipole ring
+        // Tall lattice DF mast + 8-dipole circular Adcock direction-finding array ("пеленгаторная решётка")
         ctx.strokeStyle = isFlir ? '#eef6ff' : '#d6e0e8';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.moveTo(4, -4.5); ctx.lineTo(4, -26);
-        ctx.moveTo(6.8, -4.5); ctx.lineTo(6.8, -26);
-        for (let y = -7; y >= -24; y -= 3.5) {
+        ctx.moveTo(4, -4.5); ctx.lineTo(4, -27);
+        ctx.moveTo(6.8, -4.5); ctx.lineTo(6.8, -27);
+        for (let y = -7; y >= -25; y -= 3.5) {
           ctx.moveTo(4, y); ctx.lineTo(6.8, y - 2.2);
           ctx.moveTo(6.8, y); ctx.lineTo(4, y - 2.2);
         }
         ctx.stroke();
+        // Upper + lower circular DF rings with 8 vertical dipole rods
         ctx.strokeStyle = isFlir ? '#ffffff' : '#fbbf24';
         ctx.lineWidth = 1.25;
-        ctx.beginPath(); ctx.ellipse(5.4, -25, 7.8, 3.2, 0, 0, Math.PI * 2); ctx.stroke();
-        for (const ox of [-7.5, -2.5, 2.5, 7.5]) {
-          ctx.beginPath(); ctx.moveTo(5.4 + ox, -27.8); ctx.lineTo(5.4 + ox, -22.2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(5.4, -26.2, 8.6, 3.5, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#cbd8e6' : '#f59e0b';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath(); ctx.ellipse(5.4, -22.2, 8.6, 3.5, 0, 0, Math.PI * 2); ctx.stroke();
+        for (let d = 0; d < 8; d++) {
+          const ang = (d / 8) * Math.PI * 2;
+          const dx = 5.4 + Math.cos(ang) * 8.4;
+          const dy = -24.2 + Math.sin(ang) * 3.3;
+          ctx.beginPath(); ctx.moveTo(dx, dy - 3.6); ctx.lineTo(dx, dy + 3.6); ctx.stroke();
         }
+        drawTacticalIffMark(ctx, 8.2, -0.5, pal, 'flank');
         drawHdSoldier(ctx, -11.5, 2.6, pal, { scale: 0.94, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, -4.0, 5.0, pal, { scale: 0.92, kneeling: true, hasGoggles: true, gogglesColor: '#fbbf24' });
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -4.0, 5.0, pal, { scale: 0.92, kneeling: true, hasGoggles: true, gogglesColor: '#fbbf24' });
+        } else {
+          drawVehicleDamageScars(ctx, pal, isFlir, 6.0, -3.5);
+        }
         break;
       }
 
       case 'fpv': {
         drawSoftShadow(ctx, 0, 9.8, 16, 7.2, 0.46);
-        drawHdSoldier(ctx, -7.5, 1.8, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.35 });
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -7.5, 1.8, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.35 });
+        }
         drawHdSoldier(ctx, 0.5, 3.4, pal, {
           scale: 1.02, kneeling: true, hasGoggles: true, gogglesColor: '#38bdf8', hasController: true
         });
@@ -3716,7 +3892,9 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
 
       case 'fpv_fiber': {
         drawSoftShadow(ctx, 0, 9.8, 17, 7.5, 0.46);
-        drawHdSoldier(ctx, -8.5, 1.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.35 });
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -8.5, 1.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.35 });
+        }
         drawHdSoldier(ctx, -1.0, 3.4, pal, {
           scale: 1.02, kneeling: true, hasGoggles: true, gogglesColor: '#67e8f9', hasController: true
         });
@@ -3733,104 +3911,460 @@ function bakeUnitSprite(spriteType, faction, isFlir = false) {
         break;
       }
 
-      case 'rec':
-      case 'bmb':
-      case 'aid': {
-        drawSoftShadow(ctx, 0, 9.8, 16.5, 7.2, 0.46);
-        drawHdSoldier(ctx, -6.8, 2.0, pal, { scale: 0.96, kneeling: true, hasController: true });
+      case 'rec': {
+        // ── Recon UAV Crew + Ground Catapult Rail & Telemetry Case ──
+        drawSoftShadow(ctx, 0, 9.8, 17, 7.4, 0.46);
+        // Angled pneumatic catapult launch rail
+        ctx.strokeStyle = isFlir ? '#9cb2c8' : '#64748b';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(-14, 7); ctx.lineTo(-4, -3.5); ctx.stroke();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.0;
+        ctx.beginPath(); ctx.moveTo(-9, 2); ctx.lineTo(-10, 8.5); ctx.moveTo(-7, 0); ctx.lineTo(-5, 8.2); ctx.stroke();
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -6.5, 2.2, pal, { scale: 0.94, kneeling: true, hasController: true });
+        }
         drawHdSoldier(ctx, 3.8, 3.2, pal, {
-          scale: 1.0, kneeling: true, hasGoggles: true,
-          gogglesColor: spriteType === 'bmb' ? '#fbbf24' : spriteType === 'aid' ? '#f87171' : '#4ade80',
-          hasController: true
+          scale: 1.0, kneeling: true, hasGoggles: true, gogglesColor: '#4ade80', hasController: true
         });
-        drawIsoBox(ctx, 12.2, 8.2, 4.6, 4.6, 2.8, {
-          top: isFlir ? '#647280' : '#475569',
-          left: isFlir ? '#4e5b68' : '#334155',
-          right: isFlir ? '#36404b' : '#1e293b',
-          outline: pal.outline,
-          outlineWidth: 0.85
+        // Open telemetry laptop ground station case
+        drawIsoBox(ctx, 12.2, 8.2, 4.8, 4.8, 2.6, {
+          top: isFlir ? '#647280' : '#334155',
+          left: isFlir ? '#4e5b68' : '#1e293b',
+          right: isFlir ? '#36404b' : '#0f172a',
+          outline: pal.outline, outlineWidth: 0.85
         });
+        ctx.fillStyle = isFlir ? '#ffffff' : '#22c55e';
+        ctx.fillRect(10.0, 2.2, 3.6, 2.2);
+        break;
+      }
+
+      case 'bmb': {
+        // ── Heavy Bomber Drone Crew ("Дрон-бомбер со сбросом": ящик миномётных мин + оператор) ──
+        drawSoftShadow(ctx, 0, 9.8, 17, 7.4, 0.46);
+        // Open wooden munitions box stacked with finned 82mm drop-bombs
+        drawIsoBox(ctx, 12.2, 8.4, 5.4, 5.2, 3.2, {
+          top: isFlir ? '#647280' : '#7a6a42',
+          left: isFlir ? '#4e5b68' : '#5e5132',
+          right: isFlir ? '#36404b' : '#403722',
+          outline: pal.outline, outlineWidth: 0.85
+        });
+        for (const ox of [9.5, 12.2]) {
+          ctx.fillStyle = isFlir ? '#ffffff' : '#f59e0b';
+          ctx.fillRect(ox, 1.8, 1.8, 3.6);
+        }
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -7.2, 2.0, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.32 });
+        }
+        drawHdSoldier(ctx, 2.8, 3.2, pal, {
+          scale: 1.02, kneeling: true, hasGoggles: true, gogglesColor: '#fbbf24', hasController: true
+        });
+        break;
+      }
+
+      case 'aid': {
+        // ── AI Autonomous Loitering Drone Crew ("Дрон с ИИ": нейро-терминал + пусковая катапульта) ──
+        drawSoftShadow(ctx, 0, 9.8, 17, 7.4, 0.46);
+        // Compact folding tube-catapult rail on left
+        ctx.strokeStyle = isFlir ? '#9cb2c8' : '#475569';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(-13.5, 6.8); ctx.lineTo(-6.5, -2.5); ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#ffffff' : '#ef4444';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(-7.2, -1.6); ctx.lineTo(-5.5, -3.8); ctx.stroke();
+        if (!isDamaged) {
+          drawHdSoldier(ctx, -6.2, 2.2, pal, { scale: 0.94, kneeling: true, hasController: true });
+        }
+        drawHdSoldier(ctx, 3.6, 3.2, pal, {
+          scale: 1.0, kneeling: true, hasGoggles: true, gogglesColor: '#f87171', hasController: true
+        });
+        // Rugged AI guidance terminal with glowing red targeting screen
+        drawIsoBox(ctx, 12.0, 8.2, 4.8, 4.6, 2.8, {
+          top: isFlir ? '#647280' : '#334155',
+          left: isFlir ? '#4e5b68' : '#1e293b',
+          right: isFlir ? '#36404b' : '#0f172a',
+          outline: pal.outline, outlineWidth: 0.85
+        });
+        ctx.fillStyle = isFlir ? '#ffffff' : '#ef4444';
+        ctx.fillRect(9.8, 2.2, 3.6, 2.2);
         break;
       }
 
       case 'tec': {
-        drawSoftShadow(ctx, 1.5, 10, 20.5, 9, 0.52);
-        for (const [wx, wy] of [[-1.2, 9.8], [11.5, 3.8]]) {
-          ctx.fillStyle = isFlir ? '#2c343e' : '#15171a';
-          ctx.beginPath(); ctx.ellipse(wx, wy, 2.8, 3.2, 0.2, 0, Math.PI * 2); ctx.fill();
+        // ── Tactical Gun-Truck / Buggy with Twin-Barrel ZPU-2 ("Багги с ЗПУ") ──
+        drawSoftShadow(ctx, 1.5, 10.2, 21.5, 9.5, 0.54);
+        // Oversized knobby off-road tires with suspension clearance
+        for (const [wx, wy] of [[-1.6, 10.0], [11.6, 3.6]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#14171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 3.2, 3.6, 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.9; ctx.stroke();
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#584b3a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.5, 1.8, 0.22, 0, Math.PI * 2); ctx.fill();
         }
-        drawIsoBox(ctx, -2.5, 7.8, 10, 19, 4.6, {
+        // Rugged pickup / buggy bed chassis + bullbar
+        drawIsoBox(ctx, -2.5, 7.6, 10.2, 20.0, 4.6, {
           top: isFlir ? pal.hotSecondary : pal.hullTop,
-          left: pal.hullLeft, right: pal.hullRight, outline: pal.outline, outlineWidth: 1.15
+          left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.15
         });
-        drawIsoBox(ctx, -3, 3.4, 9.2, 6.8, 5.0, {
-          top: pal.turretTop, left: pal.turretLeft, right: pal.turretRight, outline: pal.outline, outlineWidth: 1.1
+        // Open-frame cab with armored windscreen & tubular steel roll-cage ("багги с каркасом")
+        drawIsoBox(ctx, -5.0, 2.8, 9.0, 6.6, 4.6, {
+          top: isFlir ? pal.hotPrimary : pal.turretTop,
+          left: pal.turretLeft, right: pal.turretRight, outline: pal.outline, outlineWidth: 1.05
         });
+        ctx.fillStyle = isFlir ? '#1a222c' : '#253c4c';
+        ctx.fillRect(-11.8, -3.5, 5.4, 2.4);
+        // Roll-cage bars over cab & bed
         ctx.strokeStyle = pal.outline;
-        ctx.lineWidth = 2.0;
-        ctx.beginPath(); ctx.moveTo(6.5, -1); ctx.lineTo(6.5, -9); ctx.moveTo(6.5, -8.5); ctx.lineTo(-7, -14.5); ctx.stroke();
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(-3.5, -1.8); ctx.lineTo(-3.5, -7.2); ctx.lineTo(3.5, -10.5); ctx.lineTo(3.5, -5.2);
+        ctx.stroke();
+
+        // Gunner behind pedestal-mounted twin-barrel ZPU-2 14.5mm AA gun with gun shield!
+        if (!isDamaged) {
+          drawHdSoldier(ctx, 10.2, -3.6, pal, { scale: 0.72, kneeling: true, rifleAngle: -0.5 });
+        }
+        // ZPU-2 pedestal mount + steel gun shield
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(6.2, -0.5); ctx.lineTo(6.2, -9.0); ctx.stroke();
+        ctx.fillStyle = isFlir ? '#8496a8' : pal.turretLeft;
+        ctx.fillRect(2.4, -12.2, 5.2, 4.8);
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.85; ctx.strokeRect(2.4, -12.2, 5.2, 4.8);
+        // Twin parallel ZPU-2 barrels ("спаренная ЗПУ")
+        for (const off of [-1.2, 1.3]) {
+          ctx.strokeStyle = pal.outline;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.moveTo(5.2, -9.8 + off); ctx.lineTo(-10.5, -17.4 + off); ctx.stroke();
+          ctx.strokeStyle = isFlir ? '#ffffff' : '#64748b';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(5.2, -9.8 + off); ctx.lineTo(-10.5, -17.4 + off); ctx.stroke();
+        }
+        drawTacticalIffMark(ctx, 5.5, 2.2, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -3.0, -1.5);
+        }
         break;
       }
 
       case 'for': {
-        drawSoftShadow(ctx, 1, 9.5, 19, 8.5, 0.5);
-        drawIsoBox(ctx, 0, 8.5, 13.5, 13.5, 9.2, {
-          top: isFlir ? '#485462' : '#787c80',
-          left: isFlir ? '#3c4652' : '#65696e',
+        // ── Mobile Pillbox / Reinforced Concrete DOT ("Мобильное укрепление / ДОТ") ──
+        drawSoftShadow(ctx, 1.5, 10.2, 21.5, 9.6, 0.54);
+        // Stacked burlap sandbag perimeter skirt
+        for (let i = -3; i <= 3; i++) {
+          const bx = i * 4.5;
+          const by = 8.4 - Math.abs(i) * 1.1;
+          ctx.fillStyle = isFlir ? '#4d5866' : '#a89468';
+          ctx.beginPath(); ctx.ellipse(bx, by, 3.0, 1.65, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#241e15'; ctx.lineWidth = 0.6; ctx.stroke();
+        }
+        // Heavy prefabricated reinforced concrete DOT blockhouse
+        drawIsoBox(ctx, 0, 8.6, 14.2, 14.2, 10.2, {
+          top: isFlir ? '#485462' : '#7b8084',
+          left: isFlir ? '#3c4652' : '#676c70',
           right: isFlir ? '#28303a' : '#464a4f',
+          edgeLight: pal.hullEdge,
           outline: pal.outline,
-          outlineWidth: 1.15
+          outlineWidth: 1.2
         });
-        ctx.fillStyle = isFlir ? pal.hotPrimary : '#0c0f12';
-        ctx.fillRect(-8.5, -1.8, 7.2, 2.6);
+        // Deep shadowed armored firing embrasure + protruding heavy MG barrel
+        ctx.fillStyle = isFlir ? pal.hotPrimary : '#0b0e12';
+        ctx.beginPath();
+        ctx.moveTo(-2.2, 0.2); ctx.lineTo(-11.8, -4.6); ctx.lineTo(-11.8, -1.6); ctx.lineTo(-2.2, 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(-7.2, -1.5); ctx.lineTo(-18.5, -7.2); ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#ffffff' : '#525b64'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-7.2, -1.5); ctx.lineTo(-18.5, -7.2); ctx.stroke();
+        // Timber blast cap & camo net drape over concrete roof
+        ctx.fillStyle = isFlir ? 'rgba(84, 96, 110, 0.65)' : 'rgba(62, 76, 46, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(0, -3.5); ctx.lineTo(-12.5, -9.8); ctx.lineTo(0, -15.8); ctx.lineTo(12.5, -9.8);
+        ctx.closePath();
+        ctx.fill();
+        drawTacticalIffMark(ctx, 7.2, -0.5, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -1.5, -6.5);
+        }
         break;
       }
 
       case 'hel': {
-        drawSoftShadow(ctx, 3, 14, 18, 7.2, 0.28);
+        // ── Attack Helicopter (ударный вертолёт с крыльями-пилонами НУРС и ИК-выхлопом) ──
+        drawSoftShadow(ctx, 3, 14.5, 19, 7.5, 0.28);
+        // Stub weapon wings + rocket pods
+        ctx.fillStyle = pal.hullRight;
+        ctx.beginPath();
+        ctx.moveTo(-7, -7); ctx.lineTo(4, -14.5); ctx.lineTo(7, -12.5); ctx.lineTo(-4, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.85; ctx.stroke();
+        // Armored gunship fuselage
         ctx.fillStyle = isFlir ? pal.hotSecondary : pal.hullLeft;
-        ctx.beginPath(); ctx.ellipse(-2, -7.5, 14.5, 5.8, -0.15, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.1; ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(-2, -7.5, 15.0, 5.8, -0.15, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.15; ctx.stroke();
+        // Tail boom + vertical tail fin + horizontal stabilizer
         ctx.strokeStyle = pal.hullRight;
-        ctx.lineWidth = 3.6;
-        ctx.beginPath(); ctx.moveTo(8, -9); ctx.lineTo(24.5, -14.5); ctx.stroke();
+        ctx.lineWidth = 3.8;
+        ctx.beginPath(); ctx.moveTo(8, -9); ctx.lineTo(24.5, -14.8); ctx.stroke();
         ctx.fillStyle = pal.turretTop;
-        ctx.fillRect(22, -19.5, 3.0, 7.2);
+        ctx.fillRect(22, -20.0, 3.2, 7.6);
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.8; ctx.strokeRect(22, -20.0, 3.2, 7.6);
+        // Armored tandem cockpit canopy + nose autocannon
         ctx.fillStyle = isFlir ? '#1a222c' : '#38bdf8';
-        ctx.beginPath(); ctx.ellipse(-10, -7.2, 5.2, 2.6, -0.2, 0, Math.PI * 2); ctx.fill();
-        if (isFlir) {
-          // Hot turbine exhaust
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath(); ctx.ellipse(4, -10.5, 4.2, 2.0, -0.15, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(-10.5, -7.2, 5.4, 2.6, -0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(-15.5, -4.8); ctx.lineTo(-22.5, -2.5); ctx.stroke();
+        // Turbine exhaust (blazing White-Hot in FLIR)
+        ctx.fillStyle = isFlir ? '#ffffff' : '#262b30';
+        ctx.beginPath(); ctx.ellipse(3.5, -10.6, 4.2, 2.0, -0.15, 0, Math.PI * 2); ctx.fill();
+        drawTacticalIffMark(ctx, 14.5, -12.2, pal, 'wing');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 1.5, -9.0);
         }
         break;
       }
 
       case 'usv': {
-        drawSoftShadow(ctx, 1, 8.5, 16.5, 6, 0.36);
-        ctx.fillStyle = isFlir ? pal.hotSecondary : '#334155';
+        // ── Unmanned Surface Vessel ("Безэкипажный катер" Magura / Sea Baby silhouette) ──
+        drawSoftShadow(ctx, 1, 8.8, 18, 6.2, 0.34);
+        // Stealth faceted low-profile naval drone hull
+        ctx.fillStyle = isFlir ? pal.hullRight : '#1f2937';
         ctx.beginPath();
-        ctx.moveTo(-15.5, 2.2); ctx.lineTo(-10, -3.2); ctx.lineTo(11, -3.2); ctx.lineTo(17.5, 1); ctx.lineTo(11, 5.4); ctx.lineTo(-12, 5.4);
+        ctx.moveTo(-17.5, 1.6); ctx.lineTo(-9.5, -3.8); ctx.lineTo(12.5, -3.2);
+        ctx.lineTo(17.5, 1.0); ctx.lineTo(12.0, 5.8); ctx.lineTo(-10.5, 5.4);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.05; ctx.stroke();
-        ctx.fillStyle = '#e2e8f0';
-        ctx.beginPath(); ctx.arc(-2, -3.8, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.15; ctx.stroke();
+
+        // Angled upper stealth deck
+        ctx.fillStyle = isFlir ? pal.hotSecondary : '#334155';
+        ctx.beginPath();
+        ctx.moveTo(-14.5, 1.2); ctx.lineTo(-8.2, -2.5); ctx.lineTo(10.5, -2.2);
+        ctx.lineTo(14.0, 0.8); ctx.lineTo(9.5, 3.6); ctx.lineTo(-8.5, 3.4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gyro-stabilized EO/IR mast dome + flat Starlink SATCOM panel + hot waterjet stern
+        ctx.fillStyle = isFlir ? '#ffffff' : '#e2e8f0';
+        ctx.fillRect(3.5, -3.0, 5.2, 2.6);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#0f172a';
+        ctx.beginPath(); ctx.arc(-4.5, -3.8, 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 0.8; ctx.stroke();
+        ctx.fillStyle = isFlir ? '#ffffff' : '#38bdf8';
+        ctx.beginPath(); ctx.arc(-5.2, -3.8, 1.0, 0, Math.PI * 2); ctx.fill();
+        // Hot waterjet stern outlet
+        if (isFlir) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(13.0, -0.8, 3.8, 2.8);
+        }
+        drawTacticalIffMark(ctx, -1.5, 1.8, pal, 'wing');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 2.5, 0.0);
+        }
         break;
       }
 
-      default: {
-        drawSoftShadow(ctx, 1, 10, 18, 8, 0.48);
-        drawIsoBox(ctx, 0, 8, 12, 14.5, 7.2, {
+      case 'crm': {
+        // ── Standoff Cruise Missile ("Крылатая ракета" — Storm Shadow / Kalibr low-altitude vector) ──
+        // Soft ground shadow far below skimming missile
+        drawSoftShadow(ctx, 4, 15.5, 17, 5.5, 0.24);
+        ctx.save();
+        ctx.translate(0, -10.5);
+        ctx.rotate(-0.32);
+        // Swept main cruise wings + rear tail fins
+        ctx.fillStyle = isFlir ? '#9cb2c8' : '#475569';
+        ctx.beginPath();
+        ctx.moveTo(2, -1.8); ctx.lineTo(-6, -15.5); ctx.lineTo(-10.5, -14.2); ctx.lineTo(-4.5, -1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.9; ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(2, 1.8); ctx.lineTo(-5.5, 15.0); ctx.lineTo(-10.0, 13.8); ctx.lineTo(-4.5, 1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Faceted stealth fuselage body
+        ctx.fillStyle = isFlir ? pal.hotSecondary : '#334155';
+        ctx.beginPath();
+        ctx.moveTo(19.5, 0); ctx.lineTo(11.5, -3.4); ctx.lineTo(-16.5, -2.8);
+        ctx.lineTo(-19.5, 0); ctx.lineTo(-16.5, 2.8); ctx.lineTo(11.5, 3.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.15; ctx.stroke();
+
+        // Nose optical terrain-matching seeker + turbojet exhaust core (White-Hot in FLIR)
+        ctx.fillStyle = isFlir ? '#ffffff' : '#0f172a';
+        ctx.beginPath(); ctx.moveTo(19.5, 0); ctx.lineTo(13.5, -2.2); ctx.lineTo(13.5, 2.2); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = isFlir ? '#ffffff' : '#fb923c';
+        ctx.fillRect(-20.2, -1.8, 3.2, 3.6);
+        // Crisp faction identification band around fuselage
+        ctx.fillStyle = pal.iff;
+        ctx.fillRect(3.5, -3.1, 4.2, 6.2);
+        ctx.fillStyle = pal.iffHi;
+        ctx.fillRect(4.8, -3.1, 1.4, 6.2);
+        ctx.restore();
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -1.0, -10.0);
+        }
+        break;
+      }
+
+      case 'sat': {
+        // ── Military Recon Satellite ("Спутник": золотой корпус-модуль, 2 солнечные панели и оптика) ──
+        // Subtle ground orbital footprint crosshair on terrain beneath satellite
+        ctx.strokeStyle = isFlir ? 'rgba(210, 228, 246, 0.35)' : pal.iff;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.ellipse(0, 11, 13.5, 5.8, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        ctx.save();
+        ctx.translate(0, -14.5);
+        // Twin deployed deep-navy photovoltaic solar wing arrays with silver cell grid
+        const drawSolarWing = (dir) => {
+          ctx.fillStyle = isFlir ? '#485666' : '#1e3a5f';
+          ctx.beginPath();
+          ctx.moveTo(dir * 6.5, -4.5); ctx.lineTo(dir * 25.5, -10.5);
+          ctx.lineTo(dir * 25.5, -0.5); ctx.lineTo(dir * 6.5, 4.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.05; ctx.stroke();
+          // Silver solar cell grid dividers
+          ctx.strokeStyle = isFlir ? 'rgba(215, 232, 248, 0.65)' : 'rgba(147, 197, 253, 0.52)';
+          ctx.lineWidth = 0.65;
+          for (const u of [0.33, 0.66]) {
+            const sx = dir * (6.5 + 19 * u);
+            ctx.beginPath();
+            ctx.moveTo(sx, -4.5 - 6 * u); ctx.lineTo(sx, 4.5 - 5 * u);
+            ctx.stroke();
+          }
+          ctx.beginPath(); ctx.moveTo(dir * 6.5, 0); ctx.lineTo(dir * 25.5, -5.5); ctx.stroke();
+        };
+        drawSolarWing(-1);
+        drawSolarWing(1);
+
+        // Central gold-foil thermal satellite bus ("корпус спутника")
+        drawIsoBox(ctx, 0, 5.2, 6.8, 6.8, 9.2, {
+          top: isFlir ? '#ffffff' : '#eab308',
+          left: isFlir ? '#cbd8e6' : '#ca8a04',
+          right: isFlir ? '#7c8ea0' : '#854d0e',
+          edgeLight: 'rgba(254, 249, 195, 0.6)',
+          outline: pal.outline,
+          outlineWidth: 1.05
+        });
+        // Downward optical recon telescope barrel & blue aperture lens
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-3.0, 4.8, 6.0, 5.2);
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.8; ctx.strokeRect(-3.0, 4.8, 6.0, 5.2);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#38bdf8';
+        ctx.beginPath(); ctx.ellipse(0, 10.2, 2.7, 1.3, 0, 0, Math.PI * 2); ctx.fill();
+        // Parabolic telemetry dish + faction marker band
+        ctx.fillStyle = isFlir ? '#ffffff' : '#e2e8f0';
+        ctx.beginPath(); ctx.ellipse(6.5, -8.5, 4.2, 2.4, -0.4, 0, Math.PI * 2); ctx.fill();
+        drawTacticalIffMark(ctx, 0, -2.5, pal, 'turret');
+        ctx.restore();
+        break;
+      }
+
+      case 'bal': {
+        // ── Heavy 8×8 Ballistic Missile TEL ("Искандер / ATACMS" с поднятым пусковым контейнером) ──
+        drawSoftShadow(ctx, 2, 11.2, 25, 11, 0.56);
+        // 4 massive oversized heavy tires along visible SE flank
+        for (let i = 0; i < 4; i++) {
+          const wx = -2.0 + i * 6.0;
+          const wy = 11.0 - i * 3.0;
+          ctx.fillStyle = isFlir ? '#2b333d' : '#14171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 3.1, 3.6, 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.9; ctx.stroke();
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#584b3a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.4, 1.7, 0.22, 0, Math.PI * 2); ctx.fill();
+        }
+        // Long 8×8 heavy launcher bed chassis
+        drawIsoBox(ctx, -3.5, 9.0, 11.8, 25.0, 4.2, {
+          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
+        });
+        // Low flat wide armored TEL cab with dual windshields
+        drawIsoBox(ctx, -6.5, 4.2, 10.4, 8.2, 7.6, {
           top: isFlir ? pal.hotSecondary : pal.hullTop,
           left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.15
         });
-        ctx.fillStyle = '#e2e8f0';
+        ctx.fillStyle = '#182b3a';
+        ctx.fillRect(-14.5, -2.8, 6.4, 2.6);
+
+        // Elevated heavy ballistic missile container + white conical warhead protruding at angle!
+        ctx.save();
+        ctx.translate(7.5, -4.5);
+        ctx.rotate(0.46);
+        drawIsoBox(ctx, -4.5, 3.5, 7.6, 17.5, 7.2, {
+          top: isFlir ? pal.hotPrimary : pal.turretTop,
+          left: pal.turretLeft, right: pal.turretRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
+        });
+        // Conical ballistic missile nosecone emerging from elevated launcher
+        ctx.fillStyle = isFlir ? '#ffffff' : '#e2e8f0';
         ctx.beginPath();
-        ctx.moveTo(-13, -13); ctx.lineTo(7, -3.2); ctx.lineTo(4.5, -0.5); ctx.lineTo(-15.5, -10.2);
+        ctx.moveTo(-19.5, -4.2); ctx.lineTo(-11.5, -7.8); ctx.lineTo(-11.5, -0.8);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.85; ctx.stroke();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.9; ctx.stroke();
+        ctx.fillStyle = pal.iff;
+        ctx.fillRect(-13.8, -6.6, 2.2, 4.8);
+        ctx.restore();
+        drawTacticalIffMark(ctx, 7.2, 1.5, pal, 'flank');
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, 3.0, -4.0);
+        }
+        break;
+      }
+
+      case 'sbm':
+      default: {
+        // ── Heavy Strategic Bomber ("Стратегический бомбардировщик" — стреловидные крылья + 4 двигателя) ──
+        drawSoftShadow(ctx, 5, 16.5, 22, 8.5, 0.22);
+        ctx.save();
+        ctx.translate(0, -11.5);
+        ctx.rotate(-0.24);
+        // Wide swept strategic bomber wings
+        ctx.fillStyle = isFlir ? '#8496a8' : pal.hullLeft;
+        ctx.beginPath();
+        ctx.moveTo(6, -2.6); ctx.lineTo(-11, -22.5); ctx.lineTo(-16.5, -20.5); ctx.lineTo(-4, -2.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.05; ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(6, 2.6); ctx.lineTo(-11, 22.5); ctx.lineTo(-16.5, 20.5); ctx.lineTo(-4, 2.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 4 underwing jet engine nacelles (blazing White-Hot in FLIR!)
+        for (const [nx, ny] of [[-2, -9.5], [-7, -15.5], [-2, 9.5], [-7, 15.5]]) {
+          ctx.fillStyle = isFlir ? '#ffffff' : '#1f2937';
+          ctx.fillRect(nx - 3.6, ny - 1.5, 7.2, 3.0);
+          ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.7; ctx.strokeRect(nx - 3.6, ny - 1.5, 7.2, 3.0);
+        }
+
+        // Sleek needle-nosed fuselage + tail stabilizers
+        ctx.fillStyle = isFlir ? pal.hotSecondary : pal.hullTop;
+        ctx.beginPath();
+        ctx.moveTo(22.5, 0); ctx.lineTo(13, -3.5); ctx.lineTo(-18, -2.5);
+        ctx.lineTo(-22, -9.5); ctx.lineTo(-25, -8.5); ctx.lineTo(-21, 0);
+        ctx.lineTo(-25, 8.5); ctx.lineTo(-22, 9.5); ctx.lineTo(-18, 2.5); ctx.lineTo(13, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.15; ctx.stroke();
+
+        // Armored cockpit glazing + crisp wingtip/tail faction markings
+        ctx.fillStyle = isFlir ? '#1a222c' : '#38bdf8';
+        ctx.beginPath(); ctx.ellipse(13.5, 0, 3.6, 1.7, 0, 0, Math.PI * 2); ctx.fill();
+        drawTacticalIffMark(ctx, -11.5, -14.5, pal, 'wing');
+        drawTacticalIffMark(ctx, -11.5, 14.5, pal, 'wing');
+        ctx.restore();
+        if (isDamaged) {
+          drawVehicleDamageScars(ctx, pal, isFlir, -2.0, -11.5);
+        }
         break;
       }
     }
@@ -4028,12 +4562,12 @@ export class HdAtlasManager {
     return this._weatherCache.get(weather);
   }
 
-  getUnitSprite(spriteType, faction = 'blue', isFlir = false) {
+  getUnitSprite(spriteType, faction = 'blue', isFlir = false, isDamaged = false) {
     if (typeof document === 'undefined') return null;
-    const key = `${spriteType}:${faction}:${isFlir ? 'flir' : 'opt'}`;
+    const key = `${spriteType}:${faction}:${isFlir ? 'flir' : 'opt'}:${isDamaged ? 'dmg' : 'ok'}`;
     let sp = this._units.get(key);
     if (!sp) {
-      sp = bakeUnitSprite(spriteType, faction, isFlir);
+      sp = bakeUnitSprite(spriteType, faction, isFlir, isDamaged);
       this._units.set(key, sp);
     }
     return sp;
@@ -4138,57 +4672,164 @@ export class HdAtlasManager {
     }
 
     if (spriteType === 'rec') {
-      const dy = -20 + bob * 0.8;
+      // Twin-boom fixed-wing reconnaissance UAV (Orlan / Leleka silhouette) + optics glint
+      const dy = -20.5 + bob * 0.8;
       ctx.fillStyle = isFlir ? '#ffffff' : '#cbd5e1';
       ctx.beginPath();
-      ctx.moveTo(-11, dy + 1.2); ctx.lineTo(0, dy - 4.0); ctx.lineTo(11, dy + 1.2); ctx.lineTo(0, dy + 2.5);
+      ctx.moveTo(-13.5, dy + 0.5); ctx.lineTo(0, dy - 4.2); ctx.lineTo(13.5, dy + 0.5);
+      ctx.lineTo(9.5, dy + 2.2); ctx.lineTo(0, dy + 0.2); ctx.lineTo(-9.5, dy + 2.2);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#0f141a'; ctx.lineWidth = 0.85; ctx.stroke();
+      // Fuselage pod & twin tail booms
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, dy + 0.5); ctx.lineTo(-3.5, dy + 6.2);
+      ctx.moveTo(3.5, dy + 0.5); ctx.lineTo(3.5, dy + 6.2);
+      ctx.moveTo(-4.5, dy + 6.2); ctx.lineTo(4.5, dy + 6.2);
+      ctx.stroke();
       ctx.fillStyle = '#4ade80';
-      ctx.beginPath(); ctx.arc(0, dy, 1.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, dy - 1.2, 1.5, 0, Math.PI * 2); ctx.fill();
       return;
     }
 
     if (spriteType === 'bmb') {
-      const dy = -20 + bob;
+      // Heavy 6-rotor "Baba Yaga" hexacopter with visibly slung finned 82mm mortar bombs
+      const dy = -20.5 + bob;
       ctx.strokeStyle = '#0e1318';
-      ctx.lineWidth = 1.9;
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.moveTo(-10, dy); ctx.lineTo(10, dy);
-      ctx.moveTo(-6.8, dy - 4.5); ctx.lineTo(6.8, dy + 4.5);
-      ctx.moveTo(-6.8, dy + 4.5); ctx.lineTo(6.8, dy - 4.5);
+      ctx.moveTo(-11, dy); ctx.lineTo(11, dy);
+      ctx.moveTo(-7.5, dy - 4.8); ctx.lineTo(7.5, dy + 4.8);
+      ctx.moveTo(-7.5, dy + 4.8); ctx.lineTo(7.5, dy - 4.8);
       ctx.stroke();
       ctx.fillStyle = isFlir ? '#ffffff' : '#334155';
-      ctx.fillRect(-5.0, dy - 2.2, 10, 4.4);
-      // Twin slung mortar bombs
-      ctx.fillStyle = isFlir ? '#c8daf0' : '#f59e0b';
-      ctx.fillRect(-3.4, dy + 2.2, 2.5, 3.4);
-      ctx.fillRect(0.9, dy + 2.2, 2.5, 3.4);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.86)';
-      ctx.lineWidth = 1.0;
-      for (const [rx, ry] of [[-10, dy], [10, dy], [-6.8, dy - 4.5], [6.8, dy - 4.5], [-6.8, dy + 4.5], [6.8, dy + 4.5]]) {
-        ctx.beginPath(); ctx.arc(rx, ry, 2.9, rot, rot + 2.5); ctx.stroke();
+      ctx.fillRect(-5.5, dy - 2.3, 11, 4.6);
+      // Twin finned 82mm mortar bombs slung under belly
+      for (const bx of [-3.2, 1.2]) {
+        ctx.fillStyle = isFlir ? '#dce8f5' : '#f59e0b';
+        ctx.fillRect(bx, dy + 2.2, 2.2, 4.2);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#dc2626';
+        ctx.fillRect(bx - 0.5, dy + 5.8, 3.2, 1.1);
+      }
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.88)';
+      ctx.lineWidth = 1.05;
+      for (const [rx, ry] of [[-11, dy], [11, dy], [-7.5, dy - 4.8], [7.5, dy - 4.8], [-7.5, dy + 4.8], [7.5, dy + 4.8]]) {
+        ctx.beginPath(); ctx.arc(rx, ry, 3.1, rot, rot + 2.6); ctx.stroke();
       }
       return;
     }
 
     if (spriteType === 'aid') {
-      const dy = -19 + bob;
+      // Cruciform double-X-wing Lancet-style AI autonomous loitering drone + red AI lock glint
+      const dy = -19.5 + bob;
       ctx.fillStyle = isFlir ? '#ffffff' : '#475569';
+      // Forward X-wings + rear X-stabilizers
       ctx.beginPath();
-      ctx.moveTo(9, dy); ctx.lineTo(-9, dy - 5.5); ctx.lineTo(-4.5, dy); ctx.lineTo(-9, dy + 5.5);
+      ctx.moveTo(4, dy - 1.2); ctx.lineTo(-2.5, dy - 7.8); ctx.lineTo(-5.5, dy - 6.8); ctx.lineTo(0.2, dy - 1.0);
+      ctx.lineTo(-5.5, dy + 6.8); ctx.lineTo(-2.5, dy + 7.8); ctx.lineTo(4, dy + 1.2);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#0e1318'; ctx.lineWidth = 0.85; ctx.stroke();
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath(); ctx.arc(7, dy, 1.8, 0, Math.PI * 2); ctx.fill();
+      // Sleek tubular fuselage + red AI electro-optical seeker nose
+      ctx.fillStyle = isFlir ? '#dce8f5' : '#64748b';
+      ctx.fillRect(-10.5, dy - 1.5, 19.5, 3.0);
+      ctx.strokeStyle = '#0e1318'; ctx.lineWidth = 0.75; ctx.strokeRect(-10.5, dy - 1.5, 19.5, 3.0);
+      const pulse = 0.55 + 0.45 * Math.sin(tSec * 6.5);
+      ctx.fillStyle = `rgba(239, 68, 68, ${pulse.toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(9.4, dy, 2.0, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (spriteType === 'usv') {
+      // Dynamic animated white foaming V-shaped wake trail on water ("пенный кильватерный след на воде")
+      const ph = (tSec * 1.8) % 1;
+      ctx.save();
+      // Twin frothy V-wake ribbons trailing astern (+x, +y)
+      ctx.strokeStyle = isFlir ? 'rgba(210, 228, 246, 0.52)' : 'rgba(224, 244, 255, 0.78)';
+      ctx.lineWidth = 1.55;
+      ctx.beginPath();
+      ctx.moveTo(14.5, 1.2); ctx.lineTo(25.5, -2.5);
+      ctx.moveTo(14.5, 2.6); ctx.lineTo(25.0, 7.6);
+      ctx.stroke();
+      // Animated stern waterjet foam chevrons drifting backward
+      for (let i = 0; i < 3; i++) {
+        const u = (ph + i * 0.33) % 1;
+        const fx = 15.0 + u * 13.5;
+        const fy = 2.0 + u * 0.8;
+        const alpha = (1 - u) * (isFlir ? 0.42 : 0.72);
+        ctx.strokeStyle = `rgba(235, 248, 255, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, 2.0 + u * 3.8, 1.2 + u * 2.2, 0, -1.1, 1.1);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (spriteType === 'rer_station') {
+      // Rotating amber direction-finding radar sweep tick atop Adcock circular DF array
+      const sweep = tSec * 2.8;
+      const sx = 5.4 + Math.cos(sweep) * 9.5;
+      const sy = -24.2 + Math.sin(sweep) * 3.8;
+      ctx.strokeStyle = isFlir ? 'rgba(255, 255, 255, 0.78)' : 'rgba(251, 191, 36, 0.85)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(5.4, -24.2); ctx.lineTo(sx, sy);
+      ctx.stroke();
+      ctx.fillStyle = isFlir ? '#ffffff' : '#fde047';
+      ctx.beginPath(); ctx.arc(sx, sy, 1.5, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (spriteType === 'ew') {
+      const wave = (tSec * 1.5) % 1;
+      ctx.strokeStyle = isFlir
+        ? `rgba(230, 242, 255, ${(0.55 * (1 - wave)).toFixed(2)})`
+        : `rgba(192, 132, 252, ${(0.65 * (1 - wave)).toFixed(2)})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(3.0, -22.5, 4 + wave * 9, -2.5, -0.6); ctx.stroke();
+      return;
+    }
+
+    if (spriteType === 'crm') {
+      // Glowing turbojet flame flicker + high-speed exhaust streak
+      const flk = 0.75 + 0.25 * Math.sin(tSec * 28);
+      ctx.strokeStyle = isFlir ? 'rgba(255, 255, 255, 0.78)' : 'rgba(251, 146, 60, 0.82)';
+      ctx.lineWidth = 2.2 * flk;
+      ctx.beginPath(); ctx.moveTo(-18.5, -4.2); ctx.lineTo(-28.5, -0.8); ctx.stroke();
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(-22, -3.0); ctx.lineTo(-34, 1.2); ctx.stroke();
+      return;
+    }
+
+    if (spriteType === 'sat') {
+      // Animated orbital nadir recon scan cone pulse
+      const pulse = (tSec * 0.9) % 1;
+      ctx.strokeStyle = isFlir
+        ? `rgba(225, 242, 255, ${(0.55 * (1 - pulse)).toFixed(2)})`
+        : `rgba(56, 189, 248, ${(0.62 * (1 - pulse)).toFixed(2)})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath(); ctx.ellipse(0, 11, 4 + pulse * 13, 1.8 + pulse * 5.6, 0, 0, Math.PI * 2); ctx.stroke();
+      return;
+    }
+
+    if (spriteType === 'sbm') {
+      // Twin faint high-altitude contrails streaming behind swept engines
+      ctx.strokeStyle = isFlir ? 'rgba(235, 246, 255, 0.38)' : 'rgba(226, 232, 240, 0.34)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-12, -18); ctx.lineTo(-30, -13.5);
+      ctx.moveTo(-8, -1); ctx.lineTo(-27, 3.6);
+      ctx.stroke();
       return;
     }
 
     if (spriteType === 'hel') {
-      ctx.strokeStyle = isFlir ? 'rgba(240, 248, 255, 0.72)' : 'rgba(226, 232, 240, 0.6)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = isFlir ? 'rgba(240, 248, 255, 0.72)' : 'rgba(226, 232, 240, 0.65)';
+      ctx.lineWidth = 1.65;
       ctx.beginPath(); ctx.ellipse(-1, -14.5, 18.5, 5.6, 0, rot, rot + Math.PI * 1.4); ctx.stroke();
       ctx.beginPath(); ctx.ellipse(-1, -14.5, 18.5, 5.6, 0, rot + Math.PI, rot + Math.PI * 2.2); ctx.stroke();
     }
