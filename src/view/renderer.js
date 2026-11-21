@@ -2708,6 +2708,13 @@ export class Renderer {
   }
 
   /**
+   * Stage 2: Animate smooth 3D troop march along path (hull turn, suspension bounce, exhaust, infantry sprint).
+   */
+  startUnitMarch(unit, path, chassis = 'foot') {
+    this.renderer3d?.startUnitMarch3D(unit, path, chassis);
+  }
+
+  /**
    * Stamp persistent tank tracks / muddy wheeled ruts along vehicle movement routes (O(1) map decals).
    */
   recordTrackPath(path, chassis = 'tracked') {
@@ -3117,6 +3124,7 @@ export class Renderer {
           blocking: false
         });
       } else if (ev.type === 'supply') {
+        this.renderer3d?.spawnSupplyDrop3D(ev.x, ev.y);
         this.spawnFloatingText(ev.x, ev.y, `+${t(lang, 'hud.supply_ok')}`, '#4ade80', 0);
       } else if (ev.type === 'bog') {
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'status.immobilized.name'), '#f87171', 0);
@@ -3524,6 +3532,28 @@ export class Renderer {
           ctx.fillStyle = '#38bdf8';
           ctx.fillRect(bx + p * 6, by + 7, 4, 2.5);
         }
+      }
+
+      // Stage 2: Pulsing warning badge when friendly squad is out of ammo or cut off from supply!
+      if (u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 0) || u.inSupply === false)) {
+        const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
+        const warnTxt = t(lang, noAmmo ? 'hud.badge_no_ammo' : 'hud.badge_no_supply');
+        const pulseA = 0.72 + 0.28 * Math.sin(timeSec * 6.5);
+        ctx.save();
+        ctx.globalAlpha = pulseA;
+        ctx.font = 'bold 9px Consolas, monospace';
+        const ww = ctx.measureText(warnTxt).width + 8;
+        const wyBadge = by + 11;
+        ctx.fillStyle = noAmmo ? 'rgba(127, 29, 29, 0.92)' : 'rgba(120, 53, 15, 0.92)';
+        ctx.fillRect(sp.x - ww * 0.5, wyBadge, ww, 12);
+        ctx.strokeStyle = noAmmo ? '#f87171' : '#fbbf24';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sp.x - ww * 0.5, wyBadge, ww, 12);
+        ctx.fillStyle = '#fff7ed';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(warnTxt, sp.x, wyBadge + 6);
+        ctx.restore();
       }
 
       // Concise unit tag on selected or hovered unit or HQ

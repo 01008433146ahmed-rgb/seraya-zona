@@ -1105,10 +1105,13 @@ export class GameLoop {
     if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
       const mvUnit = getUnitById(this.state, act.unitId);
       const mvDef = mvUnit ? getUnitType(mvUnit.typeId) : null;
+      const path = Array.isArray(act.path) && act.path.length >= 2
+        ? act.path
+        : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
+      if (mvUnit) {
+        this.renderer?.startUnitMarch(mvUnit, path, mvDef?.chassis || 'foot');
+      }
       if (mvDef && (mvDef.chassis === 'tracked' || mvDef.chassis === 'wheeled')) {
-        const path = Array.isArray(act.path) && act.path.length >= 2
-          ? act.path
-          : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
         this.renderer?.recordTrackPath(path, mvDef.chassis);
       }
     }
@@ -1587,12 +1590,13 @@ export class GameLoop {
       const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
       if (moveRes?.ok) {
         this.ui.hideClickFeedback?.();
+        const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
+          ? moveRes.path
+          : Array.isArray(reachable.path) && reachable.path.length >= 2
+            ? reachable.path
+            : [startPos, { x: su.x, y: su.y }];
+        this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot');
         if (suDef && (suDef.chassis === 'tracked' || suDef.chassis === 'wheeled')) {
-          const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
-            ? moveRes.path
-            : Array.isArray(reachable.path) && reachable.path.length >= 2
-              ? reachable.path
-              : [startPos, { x: su.x, y: su.y }];
           this.renderer?.recordTrackPath(usedPath, suDef.chassis);
         }
         soundEngine.playUiClick();

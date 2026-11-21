@@ -123,8 +123,12 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
+    this._unitFacingYaw = new Map(); // uid -> current hull/squad heading yaw
+    this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
-    this._fx3d = []; // 3D projectiles, explosions, turret pop-offs, collapsing buildings
+    this._trackRuts3D = []; // Persistent 3D mud track ruts behind vehicles
+    this._supplyBursts = []; // Animated 3D resupply ammo crate drops
+    this._fx3d = []; // 3D projectiles, explosions, diesel exhaust, mud spray, turret pop-offs
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
     this._waterSplash = null; // { x, z, elapsed, duration }
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
@@ -194,6 +198,27 @@ export class Renderer3D {
     fpv.addBox(0, 0.03, 0, 0.22, 0.08, 0.14, [0.95, 0.95, 0.98], { heat: 0.92 });
     this.cache.upload('prim:fpv_mini', fpv.build());
 
+    // Miniature 3D Cargo Supply Quadcopter carrying a wooden ammo crate underneath ("Живой тыл")!
+    const cargo = new MeshBuilder3D();
+    cargo.addBox(0, 0.14, 0, 0.56, 0.03, 0.05, [0.18, 0.24, 0.20], { rotY: 0.785 });
+    cargo.addBox(0, 0.14, 0, 0.56, 0.03, 0.05, [0.18, 0.24, 0.20], { rotY: -0.785 });
+    cargo.addBox(0, 0.18, 0, 0.22, 0.07, 0.16, [0.22, 0.76, 0.42], { heat: 0.75 });
+    // Slung wooden 3D ammo crate underneath!
+    cargo.addBeveledBox(0, -0.02, 0, 0.26, 0.15, 0.18, [0.44, 0.32, 0.18], 0.015, { spec: 0.18 });
+    cargo.addBox(0, -0.02, 0, 0.28, 0.03, 0.19, [0.85, 0.68, 0.20]);
+    this.cache.upload('prim:cargo_drone', cargo.build());
+
+    // Sculpted 3D Ammo Crate drop + Persistent Twin Parallel Mud Track Ruts
+    const crate = new MeshBuilder3D();
+    crate.addBeveledBox(0, 0.10, 0, 0.34, 0.20, 0.24, [0.28, 0.38, 0.22], 0.02);
+    crate.addBox(0, 0.11, 0, 0.36, 0.04, 0.25, [0.88, 0.70, 0.18]);
+    this.cache.upload('prim:ammo_crate', crate.build());
+
+    const rut = new MeshBuilder3D();
+    rut.addBox(0, 0.018, -0.34, 1.82, 0.022, 0.22, [0.15, 0.12, 0.09], { spec: 0.38 });
+    rut.addBox(0, 0.018,  0.34, 1.82, 0.022, 0.22, [0.15, 0.12, 0.09], { spec: 0.38 });
+    this.cache.upload('prim:track_rut', rut.build());
+
     const garBlueBldg = buildGarrison3DMesh(true, false);
     const garRedBldg = buildGarrison3DMesh(false, false);
     const garBlueRuin = buildGarrison3DMesh(true, true);
@@ -228,7 +253,11 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
+    this._unitFacingYaw.clear();
+    this._unitMarches.clear();
     this._unitRecoil.clear();
+    this._trackRuts3D = [];
+    this._supplyBursts = [];
     this._fx3d = [];
     if (this.cache) {
       this.cache.deletePrefix('terrain:');
@@ -312,6 +341,113 @@ export class Renderer3D {
     });
   }
 
+  /**
+   * Stage 2: Start physical 3D unit march along tile path with hull rotation,
+   * suspension pitch/roll bounce, diesel exhaust, mud spray & persistent 3D track ruts!
+   */
+  startUnitMarch3D(unit, path, chassis = 'foot') {
+    if (!unit || !Array.isArray(path) || path.length < 2) return;
+    const pts = path
+      .map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
+      .filter((p, idx, arr) => idx === 0 || p.x !== arr[idx - 1].x || p.y !== arr[idx - 1].y);
+    if (pts.length < 2) return;
+
+    const isAir = chassis === 'air_low' || chassis === 'air_high';
+    const isVeh = chassis === 'tracked' || chassis === 'wheeled';
+    const speed = isAir ? 6.4 : isVeh ? 3.85 : 4.35; // tiles per second
+    this._unitMarches.set(unit.uid, {
+      path: pts,
+      segIdx: 0,
+      segT: 0,
+      elapsed: 0,
+      speed,
+      isVeh,
+      chassis,
+      exhaustAccum: 0
+    });
+
+    // Stamp persistent 3D muddy track/tire ruts along every segment traversed by armored/wheeled vehicles
+    if (isVeh) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const [x0, , z0] = tileToWorld3D(a.x, a.y, 0);
+        const [x1, , z1] = tileToWorld3D(b.x, b.y, 0);
+        const yaw = Math.atan2(-(z1 - z0), x1 - x0);
+        this._trackRuts3D.push({
+          gx: b.x,
+          gy: b.y,
+          ax: a.x,
+          ay: a.y,
+          yaw,
+          wide: chassis === 'tracked' ? 1.05 : 0.84
+        });
+      }
+      if (this._trackRuts3D.length > 110) {
+        this._trackRuts3D.splice(0, this._trackRuts3D.length - 110);
+      }
+    }
+  }
+
+  /**
+   * Stage 2: Visual 3D ammo crate drop burst when supply_truck resupplies an allied squad!
+   */
+  spawnSupplyDrop3D(gx, gy) {
+    this._supplyBursts.push({ gx, gy, elapsed: 0, duration: 1550 });
+  }
+
+  /**
+   * Helper: Build a smooth 3D airborne glowing ribbon arc (and optional arrowhead) into an overlay MeshBuilder3D.
+   */
+  _appendRibbonArc3D(batch, x0, y0, z0, x1, y1, z1, archH, col, halfW = 0.08, alpha = 0.85, withArrow = false) {
+    const segs = 18;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz) || 1;
+    const px = -dz / len;
+    const pz = dx / len;
+
+    const ptAt = (t) => [
+      x0 + dx * t,
+      y0 + (y1 - y0) * t + Math.sin(t * Math.PI) * archH,
+      z0 + dz * t
+    ];
+
+    const endT = withArrow ? 0.86 : 1.0;
+    for (let i = 0; i < segs; i++) {
+      const t0 = (i / segs) * endT;
+      const t1 = ((i + 1) / segs) * endT;
+      const a = ptAt(t0);
+      const b = ptAt(t1);
+      const w0 = halfW * (0.75 + 0.35 * Math.sin(t0 * Math.PI));
+      const w1 = halfW * (0.75 + 0.35 * Math.sin(t1 * Math.PI));
+      const v0 = [a[0] - px * w0, a[1], a[2] - pz * w0];
+      const v1 = [a[0] + px * w0, a[1], a[2] + pz * w0];
+      const v2 = [b[0] + px * w1, b[1], b[2] + pz * w1];
+      const v3 = [b[0] - px * w1, b[1], b[2] - pz * w1];
+      const n = [0, 1, 0];
+      batch.addTri(v0, v1, v2, col, 4.0, alpha, n);
+      batch.addTri(v0, v2, v3, col, 4.0, alpha, n);
+      // Slight vertical fin for clear visibility from low isometric angles
+      const f0 = [a[0], a[1] - w0 * 0.55, a[2]];
+      const f1 = [a[0], a[1] + w0 * 0.55, a[2]];
+      const f2 = [b[0], b[1] + w1 * 0.55, b[2]];
+      const f3 = [b[0], b[1] - w1 * 0.55, b[2]];
+      batch.addTri(f0, f1, f2, col, 4.0, alpha * 0.85, [px, 0, pz]);
+      batch.addTri(f0, f2, f3, col, 4.0, alpha * 0.85, [px, 0, pz]);
+    }
+
+    if (withArrow) {
+      const base = ptAt(endT);
+      const tip = ptAt(1.0);
+      const aw = halfW * 3.1;
+      const left = [base[0] - px * aw, base[1], base[2] - pz * aw];
+      const right = [base[0] + px * aw, base[1], base[2] + pz * aw];
+      batch.addTri(left, right, tip, col, 4.0, Math.min(1.0, alpha * 1.15), [0, 1, 0]);
+      batch.addTri(right, left, tip, col, 4.0, Math.min(1.0, alpha * 1.15), [0, -1, 0]);
+    }
+  }
+
   // ── Raycasting & Screen Projection ──────────────────────────────────────
 
   screenToMapTile(state, sx, sy) {
@@ -379,7 +515,10 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const fog = state.fog?.player;
-    const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${state.selectedUnitId || -1}`;
+    const guide = uiState.guideArc3D || null;
+    const guideSig = guide ? `${guide.fromX},${guide.fromY}->${guide.toX},${guide.toY}:${guide.kind || 'move'}` : '';
+    const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
+    const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -455,6 +594,33 @@ export class Renderer3D {
     if (hov && isInBounds(state, hov.x, hov.y)) {
       const [wx, wy, wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
       batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.02, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+    }
+
+    // 7. Stage 2: Living Logistics 3D Supply Thread Arcs (HQ / Supply Truck -> Frontline Squads)
+    const supplyLinks = this._computeSupplyLinks(state);
+    if (supplyLinks.length > 0) {
+      const strong = !!uiState.showSupplyLines || (sel && (sel.typeId === 'supply_truck' || sel.typeId === 'hq_bunker'));
+      const arcW = strong ? 0.068 : 0.036;
+      const arcA = strong ? 0.72 : 0.34;
+      for (let i = 0; i < supplyLinks.length; i++) {
+        const lnk = supplyLinks[i];
+        const [x0, y0, z0] = tileToWorld3D(lnk.src.x, lnk.src.y, getElevation(state, lnk.src.x, lnk.src.y));
+        const [x1, y1, z1] = tileToWorld3D(lnk.dst.x, lnk.dst.y, getElevation(state, lnk.dst.x, lnk.dst.y));
+        const dist = Math.hypot(x1 - x0, z1 - z0);
+        this._appendRibbonArc3D(batch, x0, y0 + 0.42, z0, x1, y1 + 0.42, z1, Math.min(2.1, 0.65 + dist * 0.16), [0.16, 0.92, 0.56], arcW, arcA, false);
+      }
+    }
+
+    // 8. Stage 4: Glowing 3D Airborne Step-2 Guide Arrow (from Ready Squad directly to Target Tile!)
+    if (guide && isInBounds(state, guide.fromX, guide.fromY) && isInBounds(state, guide.toX, guide.toY)) {
+      const [gx0, gy0, gz0] = tileToWorld3D(guide.fromX, guide.fromY, getElevation(state, guide.fromX, guide.fromY));
+      const [gx1, gy1, gz1] = tileToWorld3D(guide.toX, guide.toY, getElevation(state, guide.toX, guide.toY));
+      const gDist = Math.hypot(gx1 - gx0, gz1 - gz0);
+      const isAtk = guide.kind === 'attack';
+      const gCol = isAtk ? [1.0, 0.72, 0.12] : [0.22, 0.96, 0.52];
+      this._appendRibbonArc3D(batch, gx0, gy0 + 0.85, gz0, gx1, gy1 + 0.62, gz1, Math.min(3.1, 1.15 + gDist * 0.22), gCol, 0.145, 0.92, true);
+      // Pulsing target ground ring under the arrow tip
+      batch.appendBuilder(buildTileOverlayQuad(gx1, gy1 + 0.03, gz1, S * 0.98, gCol, 0, 0.34, 0.98));
     }
 
     if (batch.vertexCount > 0) this.cache.upload('ov:batch', batch.build());
@@ -562,13 +728,68 @@ export class Renderer3D {
 
       const tile = getTile(state, u.x, u.y);
       const elev = getElevation(state, u.x, u.y);
-      const [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
+      let [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
+
+      // Stage 2: Smooth Physical 3D Unit March (hull heading, suspension pitch/roll, infantry sprint, exhaust!)
+      let marchYaw = null;
+      let marchPitch = 0;
+      let marchRoll = 0;
+      const march = this._unitMarches.get(u.uid);
+      if (march) {
+        march.elapsed += dtMs;
+        march.segT += (dtMs * 0.001) * march.speed;
+        while (march.segT >= 1.0 && march.segIdx < march.path.length - 2) {
+          march.segT -= 1.0;
+          march.segIdx++;
+        }
+        if (march.segIdx >= march.path.length - 2 && march.segT >= 1.0) {
+          this._unitMarches.delete(u.uid);
+        } else {
+          const pA = march.path[march.segIdx];
+          const pB = march.path[march.segIdx + 1];
+          const tSeg = clamp(march.segT, 0, 1);
+          const [ax, ay, az] = tileToWorld3D(pA.x, pA.y, getElevation(state, pA.x, pA.y));
+          const [bx, by, bz] = tileToWorld3D(pB.x, pB.y, getElevation(state, pB.x, pB.y));
+          wx = ax + (bx - ax) * tSeg;
+          wy = ay + (by - ay) * tSeg;
+          wz = az + (bz - az) * tSeg;
+          marchYaw = Math.atan2(-(bz - az), bx - ax);
+          this._unitFacingYaw.set(u.uid, marchYaw);
+
+          const mt = march.elapsed * 0.001;
+          if (march.isVeh) {
+            // Vehicle suspension bounce on uneven ground & bridge approaches!
+            marchPitch = Math.sin(mt * 14.0) * 0.048;
+            marchRoll = Math.cos(mt * 11.0) * 0.036;
+            wy += Math.abs(Math.sin(mt * 14.0)) * 0.035;
+            march.exhaustAccum += dtMs;
+            if (march.exhaustAccum >= 95) {
+              march.exhaustAccum = 0;
+              // Emit blue-grey diesel exhaust plume & mud spray behind rear tracks!
+              this._fx3d.push({
+                kind: 'diesel_mud',
+                wx: wx - Math.cos(marchYaw) * 0.85,
+                wy: wy + 0.38,
+                wz: wz + Math.sin(marchYaw) * 0.85,
+                yaw: marchYaw,
+                elapsed: 0,
+                duration: 680
+              });
+            }
+          } else if (march.chassis === 'foot') {
+            // Energetic running stride bob & forward sprint lean for infantry!
+            wy += Math.abs(Math.sin(mt * 16.0)) * 0.14;
+            marchPitch = -0.10;
+            marchRoll = Math.sin(mt * 16.0) * 0.06;
+          }
+        }
+      }
 
       // Frustum sphere culling!
       if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.2)) continue;
 
-      // Garrisoned infantry/crew inside building/ruins -> render 3D rooftop sandbags/camo/flag!
-      const isGarrison = tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
+      // Garrisoned infantry/crew inside building/ruins (wait until sprint march finishes before snapping inside!)
+      const isGarrison = !march && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       if (isGarrison) {
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
         const gBuf = this.cache._map.get(gKey);
@@ -585,9 +806,19 @@ export class Renderer3D {
       const sectors = dmgRec?.sectors || [0, 0, 0, 0];
       const rig = getUnitRig3D(u.typeId, u.faction || (u.team === 'player' ? 'blue' : 'red'));
 
-      // Turret tracking & recoil decay
-      const baseYaw = u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
-      let turretYaw = 0;
+      const def = UNIT_TYPES[u.typeId];
+      // Hull heading + subtle trench idle scan life when standing watch!
+      let baseYaw = this._unitFacingYaw.has(u.uid)
+        ? this._unitFacingYaw.get(u.uid)
+        : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+      if (marchYaw !== null) {
+        baseYaw = marchYaw;
+      } else if (def?.chassis === 'foot' && !def?.staticObj) {
+        baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11;
+      }
+
+      // Turret tracking (aims at hovered target, OR gently scans frontline watch arc when idle!)
+      let turretYaw = Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
       if (sel && sel.uid === u.uid && state.hoverTile) {
         const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
         this._unitAimYaw.set(u.uid, aimWorld);
@@ -603,13 +834,12 @@ export class Renderer3D {
         else recoil = recState.amt * (1 - recState.age / 340);
       }
 
-      const def = UNIT_TYPES[u.typeId];
       const airLift =
         def?.chassis === 'air_high' ? 2.15 :
         def?.chassis === 'air_low' ? 1.25 :
         def?.chassis === 'naval' ? -0.14 : 0.02;
 
-      const rootMat = mat4TRS(wx, wy + airLift, wz, 0, baseYaw, 0, 1, 1, 1);
+      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch, 1, 1, 1);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw,
         recoil,
@@ -742,8 +972,10 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
     }
 
-    // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust)
+    // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust, Diesel/Mud)
     this._renderFx3D(state, dtMs, timeSec, P, mvp);
+    // 5d+. Stage 2: Draw Persistent 3D Track Ruts, Flying 3D Cargo Supply Drones & Ammo Crate Drops
+    this._renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir);
     // 5e. Draw 3D Atmospheric Weather, Tall Volumetric Smoke Columns & Floating Fire Embers/Ash
     this._renderWeatherAndFires3D(state, dtMs, timeSec, P, mvp, isFlir);
 
@@ -1011,6 +1243,36 @@ export class Renderer3D {
           gl.uniform3fv(P.u.uTint, fx.isFiber ? [0.58, 0.94, 1.0] : k <= 2 ? [0.95, 0.68, 0.28] : [0.46, 0.48, 0.52]);
           gl.drawArrays(gl.TRIANGLES, 0, cube.count);
         }
+      } else if (fx.kind === 'diesel_mud') {
+        // Stage 2: Rising blue-grey diesel exhaust plume + flying mud clods kicked up by tracks!
+        const puff = this.cache._map.get('prim:smoke_puff') || cube;
+        this._bindPbrAttribs(P, puff);
+        const sPuff = (0.14 + p * 0.28) * (1 - p * 0.35);
+        const exMod = mat4TRS(fx.wx - Math.cos(fx.yaw) * p * 0.45, fx.wy + p * 0.65, fx.wz + Math.sin(fx.yaw) * p * 0.45, p * 2.2, fx.yaw + p, 0, sPuff, sPuff * 0.85, sPuff);
+        mat4Mul(this.camera.vpMat, exMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, exMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uEmissive, 0.06);
+        gl.uniform3f(P.u.uTint, 0.36, 0.40, 0.46);
+        gl.drawArrays(gl.TRIANGLES, 0, puff.count);
+
+        // Mud splatter clods kicking backward from treads
+        this._bindPbrAttribs(P, cube);
+        for (let m = 0; m < 3; m++) {
+          const side = (m - 1) * 0.32;
+          const mRad = 0.25 + p * 0.65;
+          const mx = fx.wx - Math.cos(fx.yaw) * mRad - Math.sin(fx.yaw) * side;
+          const mz = fx.wz + Math.sin(fx.yaw) * mRad - Math.cos(fx.yaw) * side;
+          const my = Math.max(fx.wy - 0.32, fx.wy - 0.16 + 1.15 * p - 2.6 * p * p);
+          const msz = (0.065 + (m % 2) * 0.025) * (1 - p * 0.5);
+          const mMod = mat4TRS(mx, my, mz, p * 6 + m, p * 5, m, msz, msz, msz);
+          mat4Mul(this.camera.vpMat, mMod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, mMod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, 0.02);
+          gl.uniform3f(P.u.uTint, 0.24, 0.19, 0.13);
+          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        }
       } else if (fx.kind === 'explosion' || fx.kind === 'collapse') {
         const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
 
@@ -1146,6 +1408,170 @@ export class Renderer3D {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.uniform1f(P.u.uAlpha, 1.0);
+    gl.uniform1f(P.u.uEmissive, 0.0);
+    gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  /**
+   * Stage 2: Find active player supply arcs (HQ Bunker / Supply Truck -> nearest supplied frontline units).
+   */
+  _computeSupplyLinks(state) {
+    const units = state.units || [];
+    const hubs = [];
+    const consumers = [];
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || u.team !== 'player' || u.embarkedInId != null) continue;
+      if (u.typeId === 'hq_bunker' || u.typeId === 'supply_truck') {
+        hubs.push(u);
+      } else if (u.inSupply !== false) {
+        consumers.push(u);
+      }
+    }
+    if (!hubs.length || !consumers.length) return [];
+
+    const links = [];
+    for (let i = 0; i < consumers.length; i++) {
+      const c = consumers[i];
+      let bestHub = null;
+      let bestD = Infinity;
+      for (let h = 0; h < hubs.length; h++) {
+        const d = Math.abs(c.x - hubs[h].x) + Math.abs(c.y - hubs[h].y);
+        const maxR = hubs[h].typeId === 'hq_bunker' ? 7 : 5;
+        if (d >= 2 && d <= maxR && d < bestD) {
+          bestD = d;
+          bestHub = hubs[h];
+        }
+      }
+      if (bestHub) links.push({ src: bestHub, dst: c, dist: bestD });
+    }
+    // Prioritize low-ammo units first, then closest frontline squads (up to 5 active drone lines)
+    links.sort((a, b) => {
+      const aLow = a.dst.ammo != null && a.dst.maxAmmo ? a.dst.ammo / a.dst.maxAmmo : 1;
+      const bLow = b.dst.ammo != null && b.dst.maxAmmo ? b.dst.ammo / b.dst.maxAmmo : 1;
+      if (Math.abs(aLow - bLow) > 0.15) return aLow - bLow;
+      return a.dist - b.dist;
+    });
+    return links.slice(0, 5);
+  }
+
+  /**
+   * Stage 2 ("Живой тыл"): Persistent 3D mud track ruts, pulsing logistics beacons,
+   * animated 3D cargo quadcopters ferrying wooden ammo crates along active supply arcs,
+   * and dramatic ammo-crate drop bursts upon resupply!
+   */
+  _renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir) {
+    const gl = this.gl;
+    const rutMesh = this.cache._map.get('prim:track_rut');
+    const cargoDrone = this.cache._map.get('prim:cargo_drone');
+    const crateMesh = this.cache._map.get('prim:ammo_crate');
+    const cube = this.cache._map.get('prim:cube');
+
+    gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+
+    // 1. Persistent 3D Muddy Tank/APC Track Ruts stamped into roads & soil
+    if (rutMesh && this._trackRuts3D.length > 0) {
+      this._bindPbrAttribs(P, rutMesh);
+      gl.uniform1f(P.u.uEmissive, 0.0);
+      gl.uniform3f(P.u.uTint, 0.85, 0.80, 0.76);
+      for (let i = 0; i < this._trackRuts3D.length; i++) {
+        const r = this._trackRuts3D[i];
+        const eA = getElevation(state, r.ax, r.ay);
+        const eB = getElevation(state, r.gx, r.gy);
+        const [x0, y0, z0] = tileToWorld3D(r.ax, r.ay, eA);
+        const [x1, y1, z1] = tileToWorld3D(r.gx, r.gy, eB);
+        const mx = (x0 + x1) * 0.5;
+        const my = (y0 + y1) * 0.5 + 0.018;
+        const mz = (z0 + z1) * 0.5;
+        if (!frustumIntersectsSphere(this.camera.frustum, mx, my, mz, 1.8)) continue;
+        const rMod = mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0);
+        mat4Mul(this.camera.vpMat, rMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, rMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.drawArrays(gl.TRIANGLES, 0, rutMesh.count);
+      }
+    }
+
+    // 2. Animated 3D Logistics Cargo Quadcopters ferrying wooden ammo crates along active supply arcs!
+    const links = this._computeSupplyLinks(state);
+    if (cargoDrone && links.length > 0) {
+      this._bindPbrAttribs(P, cargoDrone);
+      for (let i = 0; i < links.length; i++) {
+        const lnk = links[i];
+        const [x0, y0, z0] = tileToWorld3D(lnk.src.x, lnk.src.y, getElevation(state, lnk.src.x, lnk.src.y));
+        const [x1, y1, z1] = tileToWorld3D(lnk.dst.x, lnk.dst.y, getElevation(state, lnk.dst.x, lnk.dst.y));
+        // Ping-pong shuttle flight (outbound loaded with ammo -> brief hover drop -> return trip)
+        const cyc = (timeSec * 0.16 + i * 0.23) % 1.0;
+        const goingOut = cyc < 0.55;
+        const t = goingOut ? cyc / 0.55 : 1.0 - (cyc - 0.55) / 0.45;
+        const dist = Math.hypot(x1 - x0, z1 - z0);
+        const archH = Math.min(2.1, 0.65 + dist * 0.16);
+        const px = x0 + (x1 - x0) * t;
+        const pz = z0 + (z1 - z0) * t;
+        const py = y0 + (y1 - y0) * t + 0.58 + Math.sin(t * Math.PI) * archH + Math.sin(timeSec * 7.5 + i) * 0.05;
+        if (!frustumIntersectsSphere(this.camera.frustum, px, py, pz, 1.4)) continue;
+
+        const dirX = goingOut ? x1 - x0 : x0 - x1;
+        const dirZ = goingOut ? z1 - z0 : z0 - z1;
+        const yaw = Math.atan2(-dirZ, dirX);
+        const dMod = mat4TRS(px, py, pz, 0, yaw, -0.14, 0.92, 0.92, 0.92);
+        mat4Mul(this.camera.vpMat, dMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, dMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uEmissive, isFlir ? 0.55 : 0.18);
+        gl.uniform3fv(P.u.uTint, isFlir ? [0.92, 0.96, 1.0] : [0.94, 1.0, 0.95]);
+        gl.drawArrays(gl.TRIANGLES, 0, cargoDrone.count);
+      }
+    }
+
+    // 3. Pulsing Emerald Beacon Lights over friendly HQ Bunkers & Supply Trucks
+    if (cube && !isFlir) {
+      this._bindPbrAttribs(P, cube);
+      const units = state.units || [];
+      const pulse = 0.55 + 0.45 * Math.sin(timeSec * 4.5);
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive || u.team !== 'player') continue;
+        if (u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck') continue;
+        const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+        const bMod = mat4TRS(wx, wy + (u.typeId === 'hq_bunker' ? 1.52 : 1.05), wz, 0, timeSec * 1.8, 0, 0.10, 0.10, 0.10);
+        mat4Mul(this.camera.vpMat, bMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, bMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uEmissive, 0.95);
+        gl.uniform3f(P.u.uTint, 0.22 * pulse, 1.0 * pulse, 0.58 * pulse);
+        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+      }
+    }
+
+    // 4. Resupply 3D Ammo Crate Drop Bursts (when supply_truck replenishes a squad!)
+    if (crateMesh && this._supplyBursts.length > 0) {
+      this._bindPbrAttribs(P, crateMesh);
+      const aliveBursts = [];
+      for (let i = 0; i < this._supplyBursts.length; i++) {
+        const sb = this._supplyBursts[i];
+        sb.elapsed += dtMs;
+        if (sb.elapsed >= sb.duration) continue;
+        aliveBursts.push(sb);
+        const p = clamp(sb.elapsed / sb.duration, 0, 1);
+        const [cx, cy, cz] = tileToWorld3D(sb.gx, sb.gy, getElevation(state, sb.gx, sb.gy));
+        // Drop smoothly from sky to ground in first 45%, then bounce & glow!
+        const dropH = p < 0.45 ? (1.0 - p / 0.45) * 2.4 : Math.abs(Math.sin((p - 0.45) * Math.PI * 3.0)) * 0.22 * (1 - p);
+        const sc = 1.1 * (p > 0.85 ? (1 - (p - 0.85) / 0.15) : 1.0);
+        const cMod = mat4TRS(cx + 0.35, cy + 0.18 + dropH, cz + 0.28, 0, p * 2.4, 0, sc, sc, sc);
+        mat4Mul(this.camera.vpMat, cMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, cMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uEmissive, 0.35 + (1 - p) * 0.45);
+        gl.uniform3f(P.u.uTint, 0.72, 1.0, 0.78);
+        gl.drawArrays(gl.TRIANGLES, 0, crateMesh.count);
+      }
+      this._supplyBursts = aliveBursts;
+    }
+
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }
