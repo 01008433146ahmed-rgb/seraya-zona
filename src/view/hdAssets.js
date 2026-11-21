@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Pre-Baked 2.5D HD Isometric Asset Atlas
-// Procedural Mulberry32 PRNG textures + multi-layer isometric 2.5D sprites.
-// Baked ONCE into supersampled offscreen canvases (scale = 2x).
+// Grim Eastern-Front 2.5D Wargame Diorama + Crisp White-Hot FLIR Atlas.
+// High internal resolution (152x92..200x220 offscreen canvases, 2x supersampled).
 // STRICT PERF: ZERO ctx.filter, ZERO getImageData/putImageData, ZERO shadowBlur!
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -37,7 +37,7 @@ function createSprite(logicalW, logicalH, ax, ay, drawFn) {
   return { canvas, w: logicalW, h: logicalH, ax, ay };
 }
 
-function isoDiamondPath(ctx, hw = HW + 0.5, hh = HH + 0.3) {
+function isoDiamondPath(ctx, hw = HW + 0.6, hh = HH + 0.35) {
   ctx.beginPath();
   ctx.moveTo(0, -hh);
   ctx.lineTo(hw, 0);
@@ -47,16 +47,17 @@ function isoDiamondPath(ctx, hw = HW + 0.5, hh = HH + 0.3) {
 }
 
 /**
- * Soft pre-baked elliptical drop shadow using layered alpha (ZERO shadowBlur).
+ * Dense multi-ring ambient occlusion & soft cast shadow (ZERO shadowBlur).
  */
-function drawSoftShadow(ctx, cx, cy, rx, ry, maxAlpha = 0.42) {
+function drawSoftShadow(ctx, cx, cy, rx, ry, maxAlpha = 0.52) {
   const layers = [
-    [1.18, maxAlpha * 0.28],
-    [1.0, maxAlpha * 0.48],
-    [0.74, maxAlpha * 0.72]
+    [1.22, maxAlpha * 0.22],
+    [1.02, maxAlpha * 0.42],
+    [0.78, maxAlpha * 0.68],
+    [0.54, maxAlpha * 0.88]
   ];
   for (const [m, a] of layers) {
-    ctx.fillStyle = `rgba(6, 9, 12, ${a.toFixed(3)})`;
+    ctx.fillStyle = `rgba(5, 7, 10, ${a.toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx * m, ry * m, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -64,9 +65,9 @@ function drawSoftShadow(ctx, cx, cy, rx, ry, maxAlpha = 0.42) {
 }
 
 /**
- * Draw an isometric 3D box aligned with the 2:1 grid axes (NW light, SE shadow).
- * Origin (ox, oy) is the bottom-front corner (lowest point of box).
- * lenSW extends toward (-2, -1), lenSE extends toward (+2, -1), h extends upward (-y).
+ * Draw an isometric 3D box aligned with the 2:1 grid axes (NW directional light, SE shadow).
+ * Origin (ox, oy) is the lowest front corner.
+ * lenSW extends toward (-1, -0.5), lenSE extends toward (+1, -0.5), h extends upward (-y).
  */
 function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   const swX = -lenSW;
@@ -79,7 +80,7 @@ function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   const pR = [ox + seX, oy + seY];
   const pT = [ox + swX + seX, oy + swY + seY];
 
-  // Top face (warmest NW light)
+  // Top face
   ctx.fillStyle = colors.top;
   ctx.beginPath();
   ctx.moveTo(pB[0], pB[1] - h);
@@ -89,7 +90,7 @@ function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   ctx.closePath();
   ctx.fill();
 
-  // Left / SW face (sunlit midtone)
+  // Left / SW sunlit face
   ctx.fillStyle = colors.left;
   ctx.beginPath();
   ctx.moveTo(pL[0], pL[1] - h);
@@ -99,7 +100,7 @@ function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   ctx.closePath();
   ctx.fill();
 
-  // Right / SE face (deeper shadow)
+  // Right / SE shaded face
   ctx.fillStyle = colors.right;
   ctx.beginPath();
   ctx.moveTo(pB[0], pB[1] - h);
@@ -109,10 +110,9 @@ function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   ctx.closePath();
   ctx.fill();
 
-  // Crisp top-left light edge highlight
   if (colors.edgeLight) {
     ctx.strokeStyle = colors.edgeLight;
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = colors.edgeLightWidth || 0.75;
     ctx.beginPath();
     ctx.moveTo(pL[0], pL[1] - h);
     ctx.lineTo(pT[0], pT[1] - h);
@@ -121,198 +121,294 @@ function drawIsoBox(ctx, ox, oy, lenSW, lenSE, h, colors) {
   }
   if (colors.outline) {
     ctx.strokeStyle = colors.outline;
-    ctx.lineWidth = 0.65;
+    ctx.lineWidth = colors.outlineWidth || 1.05;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(pL[0], pL[1] - h);
     ctx.lineTo(pL[0], pL[1]);
     ctx.lineTo(pB[0], pB[1]);
     ctx.lineTo(pR[0], pR[1]);
     ctx.lineTo(pR[0], pR[1] - h);
+    ctx.lineTo(pT[0], pT[1] - h);
+    ctx.closePath();
     ctx.stroke();
   }
 
   return { pB, pL, pR, pT };
 }
 
-function getHdFactionPalette(faction) {
+/**
+ * Dual-mode palette: grim military Optic camouflage OR crisp White-Hot FLIR thermal contrast.
+ * In FLIR mode, armor shells remain distinct dark-slate silhouettes while engines, tracks,
+ * barrels, hoods, antennas, and personnel helmets/torsos render razor-sharp White-Hot!
+ */
+function getHdFactionPalette(faction, isFlir = false) {
+  if (isFlir) {
+    return {
+      isFlir: true,
+      hullTop: '#7b8a99',
+      hullLeft: '#5f6d7b',
+      hullRight: '#3c4652',
+      hullEdge: 'rgba(245, 250, 255, 0.85)',
+      outline: '#090c10',
+      turretTop: '#9aaab8',
+      turretLeft: '#707f8d',
+      turretRight: '#46515e',
+      era: '#586673',
+      eraHi: '#cad7e3',
+      hotPrimary: '#ffffff',
+      hotSecondary: '#dce9f7',
+      hotTrack: '#c4d6e8',
+      barrel: '#eef6ff',
+      uniform: '#dce8f5',
+      uniformDark: '#9fb0c2',
+      helmet: '#ffffff',
+      vest: '#7b8b9c',
+      canvasTop: '#647280',
+      canvasLeft: '#4e5b68',
+      canvasRight: '#36404b',
+      iff: faction === 'red' ? '#ef4444' : '#38bdf8',
+      iffHi: '#ffffff'
+    };
+  }
   if (faction === 'red') {
     return {
-      hullTop: '#6b5344',
-      hullLeft: '#584336',
-      hullRight: '#3c2d24',
-      hullEdge: 'rgba(235, 200, 175, 0.35)',
-      turretTop: '#765c4b',
-      turretLeft: '#5f493b',
-      turretRight: '#403026',
-      era: '#4f3f33',
-      eraHi: '#826b58',
-      uniform: '#614a3b',
-      uniformDark: '#3f3026',
-      helmet: '#4e3c30',
-      vest: '#2b2420',
-      canvasTop: '#6a5b42',
-      canvasLeft: '#564934',
-      canvasRight: '#3e3424',
+      isFlir: false,
+      hullTop: '#665041',
+      hullLeft: '#524034',
+      hullRight: '#362921',
+      hullEdge: 'rgba(232, 202, 178, 0.4)',
+      outline: '#0d1012',
+      turretTop: '#725949',
+      turretLeft: '#5b4639',
+      turretRight: '#3c2d24',
+      era: '#4c3c31',
+      eraHi: '#8a725e',
+      hotPrimary: '#302924',
+      hotSecondary: '#473c33',
+      hotTrack: '#22201e',
+      barrel: '#5a4c42',
+      uniform: '#5f493b',
+      uniformDark: '#3c2d24',
+      helmet: '#4a392d',
+      vest: '#28221e',
+      canvasTop: '#685940',
+      canvasLeft: '#544732',
+      canvasRight: '#3b3223',
       iff: '#ef4444',
-      iffHi: '#fca5a5',
-      stripe: '#e11d48'
+      iffHi: '#fca5a5'
     };
   }
   return {
-    hullTop: '#5b724f',
-    hullLeft: '#495d3f',
-    hullRight: '#31402a',
-    hullEdge: 'rgba(215, 235, 205, 0.35)',
-    turretTop: '#667f58',
-    turretLeft: '#516746',
-    turretRight: '#36462e',
-    era: '#46593c',
-    eraHi: '#789469',
-    uniform: '#526846',
-    uniformDark: '#34442c',
-    helmet: '#3d4f36',
-    vest: '#262d27',
-    canvasTop: '#5f6c47',
-    canvasLeft: '#4d5839',
-    canvasRight: '#374029',
+    isFlir: false,
+    hullTop: '#566d4a',
+    hullLeft: '#44573a',
+    hullRight: '#2d3b26',
+    hullEdge: 'rgba(218, 236, 206, 0.4)',
+    outline: '#0c100e',
+    turretTop: '#627b54',
+    turretLeft: '#4d6242',
+    turretRight: '#32412b',
+    era: '#425538',
+    eraHi: '#7b986b',
+    hotPrimary: '#2a3027',
+    hotSecondary: '#3b4437',
+    hotTrack: '#1f2220',
+    barrel: '#4a5a44',
+    uniform: '#4f6543',
+    uniformDark: '#31412a',
+    helmet: '#3a4c33',
+    vest: '#232a24',
+    canvasTop: '#5d6b45',
+    canvasLeft: '#4a5637',
+    canvasRight: '#343e27',
     iff: '#38bdf8',
-    iffHi: '#bae6fd',
-    stripe: '#2563eb'
+    iffHi: '#bae6fd'
   };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// GROUND TILE BAKERS (2.5D HD Terrain with PRNG grit, ruts, cracks, leaves)
+// GROUND TILE BAKERS (76×46 logical = 152×92 px @ 2x, seamless organic edges)
 // ═══════════════════════════════════════════════════════════════════════
+
+/**
+ * Draw feathered dust/mud/gravel overlap fringes outside the base diamond
+ * so adjacent tiles blend naturally into a unified war diorama canvas.
+ */
+function paintSeamlessEdgeFeathers(ctx, rng, weather, style = 'soil') {
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+  const colA = isFlir
+    ? 'rgba(42, 49, 57, 0.34)'
+    : frost
+      ? 'rgba(130, 146, 158, 0.36)'
+      : style === 'rubble'
+        ? 'rgba(116, 110, 98, 0.36)'
+        : style === 'road'
+          ? 'rgba(72, 66, 56, 0.32)'
+          : 'rgba(54, 48, 36, 0.32)';
+
+  ctx.fillStyle = colA;
+  // Soft organic specks along the 4 diamond edges (extending 1.5–3px smoothly)
+  for (let i = 0; i < 14; i++) {
+    const edge = i % 4;
+    const t = 0.12 + rng() * 0.76;
+    let ex, ey;
+    if (edge === 0) { ex = HW * t; ey = -HH * (1 - t); }
+    else if (edge === 1) { ex = HW * (1 - t); ey = HH * t; }
+    else if (edge === 2) { ex = -HW * t; ey = HH * (1 - t); }
+    else { ex = -HW * (1 - t); ey = -HH * t; }
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 2.2 + rng() * 2.8, 1.1 + rng() * 1.4, (rng() - 0.5) * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
 
 function paintHdSoilBase(ctx, weather, rng, opts = {}) {
   const { darker = false, trackRuts = false, urbanDust = false } = opts;
+  const isFlir = weather === 'flir';
   const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
 
-  if (weather === 'winter_frost') {
+  if (isFlir) {
     if (urbanDust) {
-      g.addColorStop(0, '#7c8791');
-      g.addColorStop(0.5, '#6a757f');
-      g.addColorStop(1, '#58626b');
+      g.addColorStop(0, '#2a3038');
+      g.addColorStop(0.5, '#22272e');
+      g.addColorStop(1, '#1a1e24');
     } else {
-      g.addColorStop(0, darker ? '#7f8f97' : '#96a7b0');
-      g.addColorStop(0.5, darker ? '#6b7b84' : '#82939c');
-      g.addColorStop(1, darker ? '#5d6c74' : '#71828b');
+      g.addColorStop(0, darker ? '#1d2228' : '#242a31');
+      g.addColorStop(0.5, darker ? '#181c22' : '#1e242b');
+      g.addColorStop(1, darker ? '#14171c' : '#181d23');
+    }
+  } else if (weather === 'winter_frost') {
+    if (urbanDust) {
+      g.addColorStop(0, '#727c85');
+      g.addColorStop(0.5, '#626c75');
+      g.addColorStop(1, '#505962');
+    } else {
+      g.addColorStop(0, darker ? '#76858d' : '#8d9da6');
+      g.addColorStop(0.5, darker ? '#63737b' : '#798992');
+      g.addColorStop(1, darker ? '#55636b' : '#697982');
     }
   } else if (weather === 'mud_thaw') {
-    g.addColorStop(0, darker ? '#3a3425' : '#4a4330');
-    g.addColorStop(0.5, darker ? '#322c1f' : '#3f3827');
-    g.addColorStop(1, darker ? '#272218' : '#332d20');
+    g.addColorStop(0, darker ? '#352f22' : '#453e2c');
+    g.addColorStop(0.5, darker ? '#2c271c' : '#3a3324');
+    g.addColorStop(1, darker ? '#231e15' : '#2e291c');
   } else if (urbanDust) {
-    g.addColorStop(0, '#4f4e48');
-    g.addColorStop(0.5, '#42413c');
-    g.addColorStop(1, '#34332f');
+    g.addColorStop(0, '#4a4943');
+    g.addColorStop(0.5, '#3e3d38');
+    g.addColorStop(1, '#31302c');
   } else {
-    // Rich damp Eastern European autumn frontline chernozem + olive turf
-    g.addColorStop(0, darker ? '#444631' : '#56593e');
-    g.addColorStop(0.5, darker ? '#393b29' : '#474a34');
-    g.addColorStop(1, darker ? '#2f3122' : '#3a3d2a');
+    // Grim autumn-winter Donbas steppe mud & muted burnt turf
+    g.addColorStop(0, darker ? '#3d3f2d' : '#4c4f38');
+    g.addColorStop(0.5, darker ? '#333526' : '#40422f');
+    g.addColorStop(1, darker ? '#292b1f' : '#343627');
   }
   ctx.fillStyle = g;
   ctx.fill();
 
-  // Organic damp earth & moss blotches
-  for (let i = 0; i < 9; i++) {
-    const bx = (rng() - 0.5) * 46;
-    const by = (rng() - 0.5) * 22;
-    const rx = 4 + rng() * 9;
-    const ry = rx * (0.42 + rng() * 0.16);
-    if (weather === 'winter_frost') {
-      ctx.fillStyle = rng() > 0.45 ? 'rgba(225, 236, 245, 0.24)' : 'rgba(65, 76, 86, 0.22)';
+  // Organic damp soil, puddle & ash blotches
+  for (let i = 0; i < 11; i++) {
+    const bx = (rng() - 0.5) * 48;
+    const by = (rng() - 0.5) * 23;
+    const rx = 3.5 + rng() * 9.5;
+    const ry = rx * (0.4 + rng() * 0.16);
+    if (isFlir) {
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(54, 62, 72, 0.24)' : 'rgba(12, 15, 19, 0.34)';
+    } else if (weather === 'winter_frost') {
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(218, 230, 240, 0.22)' : 'rgba(56, 66, 76, 0.24)';
     } else if (urbanDust) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(98, 94, 84, 0.24)' : 'rgba(28, 27, 25, 0.26)';
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(104, 100, 90, 0.24)' : 'rgba(22, 21, 19, 0.3)';
     } else {
-      ctx.fillStyle = rng() > 0.45 ? 'rgba(62, 48, 32, 0.36)' : 'rgba(96, 98, 64, 0.24)';
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(52, 40, 26, 0.4)' : 'rgba(84, 86, 56, 0.22)';
     }
     ctx.beginPath();
     ctx.ellipse(bx, by, rx, ry, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Fine soil grit / pebble micro-speckling (PRNG texture)
-  for (let i = 0; i < 48; i++) {
-    const sx = (rng() - 0.5) * 56;
-    const sy = (rng() - 0.5) * 26;
-    const bright = rng() > 0.52;
-    ctx.fillStyle = bright
-      ? (weather === 'winter_frost' ? 'rgba(240, 248, 255, 0.26)' : 'rgba(175, 162, 128, 0.2)')
-      : 'rgba(18, 15, 11, 0.32)';
-    ctx.fillRect(sx, sy, 1.3 + rng() * 1.1, 0.9 + rng() * 0.8);
+  // Fine soil grit / pebble / debris speckling
+  for (let i = 0; i < 56; i++) {
+    const sx = (rng() - 0.5) * 58;
+    const sy = (rng() - 0.5) * 27;
+    const bright = rng() > 0.54;
+    ctx.fillStyle = isFlir
+      ? (bright ? 'rgba(88, 98, 110, 0.22)' : 'rgba(10, 12, 15, 0.34)')
+      : bright
+        ? (weather === 'winter_frost' ? 'rgba(235, 244, 252, 0.24)' : 'rgba(166, 154, 122, 0.2)')
+        : 'rgba(15, 12, 9, 0.34)';
+    ctx.fillRect(sx, sy, 1.2 + rng() * 1.1, 0.8 + rng() * 0.8);
   }
 
-  // Tank track ruts pressed into damp front-line ground ("танковая колея")
+  // Heavy armored tank track ruts pressed into damp front-line mud ("танковые траки")
   if (trackRuts) {
     const alongSE = rng() > 0.5;
-    const dx = alongSE ? 22 : -22;
-    const dy = 11;
-    const perpX = alongSE ? 3.2 : 3.2;
+    const dx = alongSE ? 24 : -24;
+    const dy = 12;
+    const perpX = 3.2;
     const perpY = alongSE ? -6.4 : 6.4;
     for (const side of [-1, 1]) {
       const ox = side * perpX * 0.65;
       const oy = side * perpY * 0.65;
-      // Raised sunlit mud ridge on NW edge
-      ctx.strokeStyle = weather === 'winter_frost'
-        ? 'rgba(215, 226, 234, 0.38)'
-        : 'rgba(128, 108, 76, 0.42)';
-      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = isFlir
+        ? 'rgba(66, 74, 84, 0.32)'
+        : weather === 'winter_frost'
+          ? 'rgba(208, 220, 230, 0.36)'
+          : 'rgba(118, 98, 68, 0.4)';
+      ctx.lineWidth = 4.4;
       ctx.beginPath();
       ctx.moveTo(-dx + ox, -dy + oy - 0.6);
       ctx.lineTo(dx + ox, dy + oy - 0.6);
       ctx.stroke();
-      // Dark sunken track rut trough
-      ctx.strokeStyle = weather === 'winter_frost'
-        ? 'rgba(56, 66, 76, 0.55)'
-        : 'rgba(34, 25, 16, 0.68)';
-      ctx.lineWidth = 2.6;
+
+      ctx.strokeStyle = isFlir
+        ? 'rgba(10, 13, 16, 0.65)'
+        : weather === 'winter_frost'
+          ? 'rgba(50, 60, 70, 0.58)'
+          : 'rgba(28, 20, 13, 0.72)';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(-dx + ox, -dy + oy);
       ctx.lineTo(dx + ox, dy + oy);
       ctx.stroke();
-      // Subtle muddy water sheen inside rut
-      if (weather === 'mud_thaw' || rng() > 0.4) {
-        ctx.strokeStyle = 'rgba(115, 134, 142, 0.24)';
+
+      // Muddy water gleam & track cleat indentations
+      if (!isFlir && (weather === 'mud_thaw' || rng() > 0.42)) {
+        ctx.strokeStyle = 'rgba(108, 126, 136, 0.28)';
         ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.moveTo(-dx * 0.6 + ox, -dy * 0.6 + oy);
-        ctx.lineTo(dx * 0.5 + ox, dy * 0.5 + oy);
+        ctx.lineTo(dx * 0.45 + ox, dy * 0.45 + oy);
         ctx.stroke();
       }
-      // Track cleat impressions
-      ctx.strokeStyle = 'rgba(18, 14, 9, 0.45)';
+      ctx.strokeStyle = 'rgba(14, 11, 8, 0.48)';
       ctx.lineWidth = 0.75;
-      for (let t = -0.8; t <= 0.8; t += 0.22) {
-        const cx = dx * t + ox;
-        const cy = dy * t + oy;
+      for (let u = -0.82; u <= 0.82; u += 0.2) {
+        const cx = dx * u + ox;
+        const cy = dy * u + oy;
         ctx.beginPath();
-        ctx.moveTo(cx - 1.3, cy - 0.8);
-        ctx.lineTo(cx + 1.3, cy + 0.8);
+        ctx.moveTo(cx - 1.4, cy - 0.8);
+        ctx.lineTo(cx + 1.4, cy + 0.8);
         ctx.stroke();
       }
     }
   }
 
-  // Dry autumn grass blades & fallen leaves
-  if (!urbanDust && weather !== 'winter_frost') {
-    ctx.strokeStyle = 'rgba(148, 138, 88, 0.42)';
+  // Dry steppe grass wisps & autumn leaf debris
+  if (!isFlir && !urbanDust && weather !== 'winter_frost') {
+    ctx.strokeStyle = 'rgba(136, 126, 80, 0.38)';
     ctx.lineWidth = 0.7;
     for (let i = 0; i < 8; i++) {
-      const gx = (rng() - 0.5) * 44;
-      const gy = (rng() - 0.5) * 19;
+      const gx = (rng() - 0.5) * 46;
+      const gy = (rng() - 0.5) * 20;
       ctx.beginPath();
       ctx.moveTo(gx, gy);
-      ctx.lineTo(gx - 1.5, gy - 3.2);
+      ctx.lineTo(gx - 1.4, gy - 3.0);
       ctx.moveTo(gx + 0.8, gy + 0.2);
-      ctx.lineTo(gx + 2.2, gy - 2.6);
+      ctx.lineTo(gx + 2.0, gy - 2.5);
       ctx.stroke();
     }
-    // Scattered ochre/rust autumn leaves
-    for (let i = 0; i < 5; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(168, 108, 48, 0.62)' : 'rgba(142, 74, 38, 0.55)';
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(154, 96, 42, 0.55)' : 'rgba(128, 66, 34, 0.5)';
       ctx.fillRect((rng() - 0.5) * 46, (rng() - 0.5) * 20, 1.8, 1.1);
     }
   }
@@ -320,21 +416,27 @@ function paintHdSoilBase(ctx, weather, rng, opts = {}) {
 
 function bakeGroundGrass(weather, variant) {
   const rng = makeRng(1013 + variant * 7919 + weather.charCodeAt(0) * 97);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, {
       darker: variant === 2,
       trackRuts: variant === 1 || variant === 3
     });
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
-function bakeGroundRoad(weather, mask) {
-  const rng = makeRng(2401 + mask * 3571 + weather.charCodeAt(0) * 131);
+/**
+ * Wet cracked urban asphalt road with muddy curbs, faded markings, tank tracks,
+ * and optional roadside wartime props (burned car wreck, bent pole, anti-tank hedgehogs/blocks).
+ */
+function bakeGroundRoad(weather, mask, clutterVariant = 0) {
+  const rng = makeRng(2401 + mask * 3571 + clutterVariant * 9137 + weather.charCodeAt(0) * 131);
+  const isFlir = weather === 'flir';
   const nN = (mask & 1) !== 0;
   const nS = (mask & 2) !== 0;
   const nW = (mask & 4) !== 0;
@@ -342,151 +444,221 @@ function bakeGroundRoad(weather, mask) {
   const hasNS = nN || nS;
   const hasWE = nW || nE;
 
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  return createSprite(76, 52, 38, 28, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
-    paintHdSoilBase(ctx, weather, rng, { darker: true });
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    paintHdSoilBase(ctx, weather, rng, { darker: true, urbanDust: true });
 
     const segs = [];
     if (!hasNS && !hasWE) {
-      segs.push([-18, -9, 18, 9]);
+      segs.push([-20, -10, 20, 10]);
     } else {
-      if (nN) segs.push([0, 0, 18, -9]);
-      if (nS) segs.push([0, 0, -18, 9]);
-      if (nW) segs.push([0, 0, -18, -9]);
-      if (nE) segs.push([0, 0, 18, 9]);
-      if (hasNS && !nN) segs.push([0, 0, 18, -9]);
-      if (hasNS && !nS) segs.push([0, 0, -18, 9]);
-      if (hasWE && !nW) segs.push([0, 0, -18, -9]);
-      if (hasWE && !nE) segs.push([0, 0, 18, 9]);
+      if (nN) segs.push([0, 0, 20, -10]);
+      if (nS) segs.push([0, 0, -20, 10]);
+      if (nW) segs.push([0, 0, -20, -10]);
+      if (nE) segs.push([0, 0, 20, 10]);
+      if (hasNS && !nN) segs.push([0, 0, 20, -10]);
+      if (hasNS && !nS) segs.push([0, 0, -20, 10]);
+      if (hasWE && !nW) segs.push([0, 0, -20, -10]);
+      if (hasWE && !nE) segs.push([0, 0, 20, 10]);
     }
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Dusty gravel curb & mud shoulder
-    ctx.strokeStyle = weather === 'winter_frost' ? '#7b848c' : '#5b5241';
-    ctx.lineWidth = 18.5;
+    // 1. Muddy gravel shoulder ("грязные обочины")
+    ctx.strokeStyle = isFlir ? '#232830' : weather === 'winter_frost' ? '#707981' : '#53493a';
+    ctx.lineWidth = 21.5;
     for (const [x1, y1, x2, y2] of segs) {
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
 
-    // 2. Dark weathered asphalt roadbed
-    ctx.strokeStyle = weather === 'winter_frost' ? '#4f565d' : weather === 'mud_thaw' ? '#3d3f3c' : '#43464b';
+    // 2. Concrete curb stones ("бордюры")
+    ctx.strokeStyle = isFlir ? '#38404a' : weather === 'winter_frost' ? '#98a3ad' : '#7a776f';
+    ctx.lineWidth = 17.6;
+    for (const [x1, y1, x2, y2] of segs) {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+
+    // 3. Wet dark-grey cracked asphalt roadbed ("мокрый потрескавшийся асфальт")
+    ctx.strokeStyle = isFlir ? '#1c2128' : weather === 'winter_frost' ? '#495057' : '#383c41';
     ctx.lineWidth = 15.2;
     for (const [x1, y1, x2, y2] of segs) {
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
 
-    // 3. Top-left asphalt curb highlight bevel & dark tire-polished tracks
-    ctx.strokeStyle = 'rgba(18, 20, 22, 0.34)';
-    ctx.lineWidth = 8.4;
+    // 4. Damp glossy wheel-rut sheen & mud tracks smeared by armored columns
+    ctx.strokeStyle = isFlir ? 'rgba(10, 12, 16, 0.45)' : 'rgba(20, 22, 26, 0.42)';
+    ctx.lineWidth = 8.8;
     for (const [x1, y1, x2, y2] of segs) {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    if (!isFlir) {
+      // Damp rain sheen patches + smeared mud tank treads
+      ctx.fillStyle = 'rgba(98, 114, 126, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      ctx.ellipse((rng() - 0.5) * 14, (rng() - 0.5) * 6, 7.5, 3.2, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(92, 74, 50, 0.34)';
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([1.6, 2.2]);
+      for (const [x1, y1, x2, y2] of segs) {
+        ctx.beginPath(); ctx.moveTo(x1, y1 + 2.4); ctx.lineTo(x2, y2 + 2.4); ctx.stroke();
+      }
+      ctx.setLineDash([]);
     }
 
-    // 4. Asphalt stone aggregate speckling
-    for (let i = 0; i < 42; i++) {
+    // 5. Fine asphalt mineral grain + branching cracks
+    for (let i = 0; i < 40; i++) {
       const s = segs[i % segs.length];
       const u = rng();
       const px = s[0] + (s[2] - s[0]) * u + (rng() - 0.5) * 11;
       const py = s[1] + (s[3] - s[1]) * u + (rng() - 0.5) * 6;
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(180, 185, 190, 0.16)' : 'rgba(14, 16, 18, 0.28)';
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(170, 176, 182, 0.14)' : 'rgba(12, 14, 16, 0.3)';
       ctx.fillRect(px, py, 1.2, 0.9);
     }
-
-    // 5. Branching dark asphalt cracks ("потрескавшийся асфальт")
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < 4; c++) {
       const s = segs[c % segs.length];
-      const u = 0.25 + rng() * 0.55;
-      let cx = s[0] + (s[2] - s[0]) * u + (rng() - 0.5) * 6;
-      let cy = s[1] + (s[3] - s[1]) * u + (rng() - 0.5) * 3;
-      ctx.strokeStyle = 'rgba(12, 13, 15, 0.78)';
+      const u = 0.2 + rng() * 0.6;
+      let cx = s[0] + (s[2] - s[0]) * u + (rng() - 0.5) * 7;
+      let cy = s[1] + (s[3] - s[1]) * u + (rng() - 0.5) * 3.5;
+      ctx.strokeStyle = 'rgba(10, 12, 14, 0.8)';
       ctx.lineWidth = 0.75;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       for (let k = 0; k < 3; k++) {
-        cx += (rng() - 0.5) * 6;
-        cy += (rng() - 0.5) * 3.5;
+        cx += (rng() - 0.5) * 6.5;
+        cy += (rng() - 0.5) * 3.6;
         ctx.lineTo(cx, cy);
       }
       ctx.stroke();
-      // Pale micro-bevel catching NW light
-      ctx.strokeStyle = 'rgba(185, 188, 192, 0.22)';
-      ctx.lineWidth = 0.45;
-      ctx.beginPath();
-      ctx.moveTo(cx + 0.5, cy + 0.5);
-      ctx.lineTo(cx - 2.2, cy - 1.1);
-      ctx.stroke();
     }
 
-    // 6. Worn yellow-white dashed highway road markings ("разметка")
-    ctx.strokeStyle = weather === 'winter_frost' ? 'rgba(218, 212, 185, 0.45)' : 'rgba(214, 194, 128, 0.56)';
-    ctx.lineWidth = 1.05;
-    ctx.setLineDash([4.2, 4.4]);
+    // 6. Chipped / worn road center markings ("стёртая разметка")
+    ctx.strokeStyle = isFlir
+      ? 'rgba(92, 102, 114, 0.35)'
+      : weather === 'winter_frost'
+        ? 'rgba(205, 200, 178, 0.38)'
+        : 'rgba(196, 178, 122, 0.44)';
+    ctx.lineWidth = 0.95;
+    ctx.setLineDash([3.6, 5.2]);
     for (const [x1, y1, x2, y2] of segs) {
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
     ctx.setLineDash([]);
 
-    // 7. Autumn leaves blown along the asphalt edges ("осенняя листва")
-    if (weather !== 'winter_frost') {
-      const leafCols = ['#b8662c', '#cc8a36', '#8f4724', '#c49d45'];
-      for (let i = 0; i < 12; i++) {
+    // 7. Curb rubble, mud spills & autumn leaves
+    if (!isFlir) {
+      const leafCols = ['#a65c29', '#bc7f32', '#7e3f20', '#7e786c'];
+      for (let i = 0; i < 14; i++) {
         const s = segs[i % segs.length];
         const u = rng();
         const side = rng() > 0.5 ? 1 : -1;
-        const lx = s[0] + (s[2] - s[0]) * u + side * (5 + rng() * 4.5);
-        const ly = s[1] + (s[3] - s[1]) * u + side * (2 + rng() * 2.5);
+        const lx = s[0] + (s[2] - s[0]) * u + side * (5.5 + rng() * 5.0);
+        const ly = s[1] + (s[3] - s[1]) * u + side * (2.2 + rng() * 2.8);
         ctx.fillStyle = leafCols[i % leafCols.length];
-        ctx.beginPath();
-        ctx.ellipse(lx, ly, 1.4, 0.85, rng() * Math.PI, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(lx, ly, 1.6, 1.0);
       }
     }
-
     ctx.restore();
+
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'road');
+
+    // 8. Roadside urban warfare clutter on curb (NEVER blocking center unit space!)
+    if (clutterVariant === 1) {
+      // Burned-out civilian car hull tucked on upper-left roadside ("остов сгоревшей легковушки")
+      const cx = -13;
+      const cy = -5.5;
+      drawSoftShadow(ctx, cx + 1, cy + 1.8, 6.2, 2.8, 0.45);
+      drawIsoBox(ctx, cx, cy + 1.5, 4.5, 7.2, 2.4, {
+        top: isFlir ? '#343c45' : '#4a3d35',
+        left: isFlir ? '#282e36' : '#3a3029',
+        right: isFlir ? '#1b2026' : '#241e1a',
+        outline: '#0d0f11',
+        outlineWidth: 0.75
+      });
+      // Burned cabin roof frame + hollow soot windows
+      drawIsoBox(ctx, cx + 1, cy - 0.8, 3.6, 4.2, 1.8, {
+        top: isFlir ? '#3b444e' : '#3d332d',
+        left: '#151312',
+        right: '#110f0e',
+        outline: '#0d0f11',
+        outlineWidth: 0.65
+      });
+      if (!isFlir) {
+        ctx.fillStyle = 'rgba(138, 66, 32, 0.55)';
+        ctx.fillRect(cx - 2.5, cy - 1.8, 2.2, 1.2);
+      }
+    } else if (clutterVariant === 2) {
+      // Anti-tank Czech hedgehog ("ёж") + concrete roadblock on roadside curb
+      const bx = 13.5;
+      const by = -4.5;
+      // Concrete roadblock slab
+      drawIsoBox(ctx, bx, by + 2, 4.2, 2.4, 2.8, {
+        top: isFlir ? '#4b545e' : '#85827a',
+        left: isFlir ? '#3b424b' : '#706d65',
+        right: isFlir ? '#282d34' : '#4e4c46',
+        outline: '#16181a',
+        outlineWidth: 0.7
+      });
+      // Steel hedgehog X-beams
+      const hx = -14;
+      const hy = 4.5;
+      ctx.strokeStyle = isFlir ? '#525c68' : '#5e4636';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(hx - 3.2, hy + 1.8); ctx.lineTo(hx + 3.2, hy - 3.6);
+      ctx.moveTo(hx + 3.2, hy + 1.8); ctx.lineTo(hx - 3.2, hy - 3.6);
+      ctx.moveTo(hx, hy - 4.4); ctx.lineTo(hx, hy + 2.2);
+      ctx.stroke();
+    } else if (clutterVariant === 3) {
+      // Bent rusted streetlamp pole & hanging cable ("погнутый столб")
+      const px = -14.5;
+      const py = -5.5;
+      ctx.strokeStyle = isFlir ? '#4b5562' : '#585c60';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(px, py + 1);
+      ctx.lineTo(px - 1.5, py - 9);
+      ctx.lineTo(px + 3.5, py - 14.5);
+      ctx.stroke();
+      ctx.fillStyle = isFlir ? '#626d7a' : '#8c5334';
+      ctx.fillRect(px + 2.5, py - 15.2, 2.6, 1.3);
+    }
   });
 }
 
 function bakeGroundWater(weather, variant) {
   const rng = makeRng(3109 + variant * 199 + weather.charCodeAt(0) * 53);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
 
     const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
-    if (weather === 'winter_frost') {
-      g.addColorStop(0, '#96c2dc');
-      g.addColorStop(0.5, '#7eaec9');
-      g.addColorStop(1, '#6797b4');
+    if (isFlir) {
+      g.addColorStop(0, '#13181e');
+      g.addColorStop(0.5, '#0f1318');
+      g.addColorStop(1, '#0b0e12');
+    } else if (weather === 'winter_frost') {
+      g.addColorStop(0, '#92bed8');
+      g.addColorStop(0.5, '#7aaac6');
+      g.addColorStop(1, '#6393b0');
     } else {
-      g.addColorStop(0, '#1c4c70');
-      g.addColorStop(0.5, '#163e5c');
-      g.addColorStop(1, '#102e47');
+      g.addColorStop(0, '#184466');
+      g.addColorStop(0.5, '#133752');
+      g.addColorStop(1, '#0d283d');
     }
     ctx.fillStyle = g;
     ctx.fill();
 
     if (weather === 'winter_frost') {
-      // Fractured ice cracks & snow dusting
-      ctx.strokeStyle = 'rgba(240, 250, 255, 0.55)';
+      ctx.strokeStyle = 'rgba(235, 246, 255, 0.5)';
       ctx.lineWidth = 0.75;
       for (let i = 0; i < 4; i++) {
         const x1 = (rng() - 0.5) * 32;
@@ -497,11 +669,12 @@ function bakeGroundWater(weather, variant) {
         ctx.stroke();
       }
     } else {
-      // Subtle directional water sheen & dark depth bands
       for (let i = 0; i < 6; i++) {
         const wy = -10 + i * 4 + (rng() - 0.5) * 1.5;
         const wx = (rng() - 0.5) * 14;
-        ctx.strokeStyle = i % 2 === 0 ? 'rgba(130, 195, 232, 0.24)' : 'rgba(8, 22, 36, 0.32)';
+        ctx.strokeStyle = isFlir
+          ? 'rgba(42, 52, 62, 0.28)'
+          : i % 2 === 0 ? 'rgba(120, 185, 222, 0.22)' : 'rgba(6, 18, 30, 0.34)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(wx - 14, wy);
@@ -515,80 +688,60 @@ function bakeGroundWater(weather, variant) {
 
 function bakeGroundBridge(weather, alongX) {
   const rng = makeRng(4011 + (alongX ? 1 : 2) * 313);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
 
-    // River water underneath
     const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
-    g.addColorStop(0, weather === 'winter_frost' ? '#8eb8d0' : '#184364');
-    g.addColorStop(1, weather === 'winter_frost' ? '#6b94ad' : '#0f2b42');
+    if (isFlir) {
+      g.addColorStop(0, '#12171d');
+      g.addColorStop(1, '#0b0e12');
+    } else {
+      g.addColorStop(0, weather === 'winter_frost' ? '#8eb8d0' : '#163f5e');
+      g.addColorStop(1, weather === 'winter_frost' ? '#6b94ad' : '#0d263b');
+    }
     ctx.fillStyle = g;
     ctx.fill();
 
-    const x1 = alongX ? -19 : 19;
-    const y1 = -9.5;
-    const x2 = alongX ? 19 : -19;
-    const y2 = 9.5;
+    const x1 = alongX ? -20 : 20;
+    const y1 = -10;
+    const x2 = alongX ? 20 : -20;
+    const y2 = 10;
 
-    // Bridge shadow on water
-    ctx.strokeStyle = 'rgba(4, 10, 18, 0.55)';
-    ctx.lineWidth = 20;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1 + 3);
-    ctx.lineTo(x2, y2 + 3);
-    ctx.stroke();
+    ctx.strokeStyle = 'rgba(4, 9, 15, 0.6)';
+    ctx.lineWidth = 21;
+    ctx.beginPath(); ctx.moveTo(x1, y1 + 3.2); ctx.lineTo(x2, y2 + 3.2); ctx.stroke();
 
-    // Concrete deck slab
-    ctx.strokeStyle = '#696e73';
-    ctx.lineWidth = 17;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    ctx.strokeStyle = isFlir ? '#343c46' : '#666b70';
+    ctx.lineWidth = 17.5;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 
-    // Asphalt surface + tire wear
-    ctx.strokeStyle = '#474a4f';
-    ctx.lineWidth = 13.5;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    ctx.strokeStyle = isFlir ? '#222830' : '#404449';
+    ctx.lineWidth = 13.8;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 
-    // Concrete Jersey barrier rails with rust stains
-    const nx = alongX ? 0 : 0;
-    const ny = -7.8;
-    const ny2 = 7.8;
-    ctx.strokeStyle = '#9aa1a8';
-    ctx.lineWidth = 2.1;
-    ctx.beginPath();
-    ctx.moveTo(x1 + nx, y1 + ny);
-    ctx.lineTo(x2 + nx, y2 + ny);
-    ctx.stroke();
-    ctx.strokeStyle = '#52575e';
+    ctx.strokeStyle = isFlir ? '#4e5864' : '#959ca3';
     ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(x1 + nx, y1 + ny2);
-    ctx.lineTo(x2 + nx, y2 + ny2);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x1, y1 - 8); ctx.lineTo(x2, y2 - 8); ctx.stroke();
+    ctx.strokeStyle = isFlir ? '#2a3038' : '#4e535a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(x1, y1 + 8); ctx.lineTo(x2, y2 + 8); ctx.stroke();
 
-    // Steel expansion seams + dashed center line
-    ctx.strokeStyle = 'rgba(225, 200, 118, 0.58)';
+    ctx.strokeStyle = isFlir ? 'rgba(110, 120, 132, 0.4)' : 'rgba(218, 192, 114, 0.52)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3.5]);
-    ctx.beginPath();
-    ctx.moveTo(x1 * 0.9, y1 * 0.9);
-    ctx.lineTo(x2 * 0.9, y2 * 0.9);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x1 * 0.9, y1 * 0.9); ctx.lineTo(x2 * 0.9, y2 * 0.9); ctx.stroke();
     ctx.setLineDash([]);
 
-    // Rust flecks on barriers
-    ctx.fillStyle = 'rgba(138, 72, 40, 0.45)';
-    for (let i = 0; i < 6; i++) {
-      const u = rng();
-      ctx.fillRect(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u + (i % 2 ? 6.5 : -8.5), 2, 1.2);
+    if (!isFlir) {
+      ctx.fillStyle = 'rgba(138, 72, 40, 0.48)';
+      for (let i = 0; i < 6; i++) {
+        const u = rng();
+        ctx.fillRect(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u + (i % 2 ? 6.5 : -8.5), 2.2, 1.2);
+      }
     }
     ctx.restore();
   });
@@ -596,20 +749,21 @@ function bakeGroundBridge(weather, alongX) {
 
 function bakeGroundCrater(weather, variant) {
   const rng = makeRng(5113 + variant * 2711 + weather.charCodeAt(0) * 67);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { darker: true });
 
-    // 1. Charred radial blast soot streaks
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2 + (rng() - 0.5) * 0.3;
-      const r1 = 9 + rng() * 3;
-      const r2 = 17 + rng() * 6;
-      ctx.strokeStyle = 'rgba(16, 13, 10, 0.52)';
-      ctx.lineWidth = 1.1 + rng() * 1.1;
+    // Radial charred blast ejecta streaks
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + (rng() - 0.5) * 0.28;
+      const r1 = 8.5 + rng() * 3;
+      const r2 = 17 + rng() * 6.5;
+      ctx.strokeStyle = isFlir ? 'rgba(10, 13, 17, 0.55)' : 'rgba(14, 11, 9, 0.55)';
+      ctx.lineWidth = 1.0 + rng() * 1.1;
       ctx.beginPath();
       ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1 * 0.52);
       ctx.lineTo(Math.cos(ang) * r2, Math.sin(ang) * r2 * 0.52);
@@ -629,65 +783,81 @@ function bakeGroundCrater(weather, variant) {
       ctx.closePath();
     };
 
-    // 2. Raised jagged earth ejecta rim (sunlit NW outer rim, shadowed SE)
-    jaggedPath(16.5, 8.6);
+    // Raised jagged earth lip
+    jaggedPath(16.8, 8.8);
     const rimGrad = ctx.createLinearGradient(-15, -8, 15, 8);
-    rimGrad.addColorStop(0, weather === 'winter_frost' ? '#7a8086' : '#7a6144');
-    rimGrad.addColorStop(0.5, weather === 'winter_frost' ? '#585d63' : '#57432d');
-    rimGrad.addColorStop(1, '#2d2217');
+    if (isFlir) {
+      rimGrad.addColorStop(0, '#363f4a');
+      rimGrad.addColorStop(0.5, '#252c34');
+      rimGrad.addColorStop(1, '#161b21');
+    } else {
+      rimGrad.addColorStop(0, weather === 'winter_frost' ? '#7a8086' : '#745b3e');
+      rimGrad.addColorStop(0.5, weather === 'winter_frost' ? '#585d63' : '#513e29');
+      rimGrad.addColorStop(1, '#261d14');
+    }
     ctx.fillStyle = rimGrad;
     ctx.fill();
 
-    // 3. Burned charcoal soot collar ("обгоревшие края")
-    jaggedPath(13.2, 6.9);
-    ctx.fillStyle = 'rgba(20, 16, 13, 0.88)';
+    // Burned soot collar
+    jaggedPath(13.4, 7.0);
+    ctx.fillStyle = isFlir ? 'rgba(12, 15, 19, 0.88)' : 'rgba(18, 14, 11, 0.9)';
     ctx.fill();
 
-    // 4. Deep concave crater bowl (opposite lighting: SE inner wall catches NW sun!)
+    // Concave shadowed crater wall (SE inner wall catches NW light)
     jaggedPath(11.4, 5.9);
     const bowlGrad = ctx.createLinearGradient(-10, -5, 10, 5);
-    bowlGrad.addColorStop(0, '#0d0a08');
-    bowlGrad.addColorStop(0.55, '#261d14');
-    bowlGrad.addColorStop(1, weather === 'winter_frost' ? '#63696f' : '#5c4630');
+    if (isFlir) {
+      bowlGrad.addColorStop(0, '#0b0e12');
+      bowlGrad.addColorStop(0.6, '#1a2028');
+      bowlGrad.addColorStop(1, '#2c343f');
+    } else {
+      bowlGrad.addColorStop(0, '#0b0806');
+      bowlGrad.addColorStop(0.55, '#241b13');
+      bowlGrad.addColorStop(1, weather === 'winter_frost' ? '#60666c' : '#58422d');
+    }
     ctx.fillStyle = bowlGrad;
     ctx.fill();
 
-    // 5. Deepest dark pit (+ muddy rainwater pool on variant 1)
-    jaggedPath(6.2, 3.2, 10);
-    ctx.fillStyle = '#090706';
+    // Deepest dark crater pit + rainwater mud puddle
+    jaggedPath(6.0, 3.1, 10);
+    ctx.fillStyle = '#080605';
     ctx.fill();
-    if (variant === 1 && weather !== 'winter_frost') {
-      ctx.fillStyle = 'rgba(66, 86, 94, 0.55)';
+    if (!isFlir && variant === 1 && weather !== 'winter_frost') {
+      ctx.fillStyle = 'rgba(64, 84, 92, 0.56)';
       ctx.beginPath();
       ctx.ellipse(0.5, 0.6, 4.4, 2.0, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 6. Clods, splinters & faint smoldering ash flecks
+    // Scattered clods & burnt splinters
     for (let i = 0; i < 10; i++) {
       const a = rng() * Math.PI * 2;
       const r = 12 + rng() * 6;
-      ctx.fillStyle = i < 2 ? 'rgba(220, 95, 32, 0.55)' : (rng() > 0.4 ? '#6e573c' : '#241b13');
+      ctx.fillStyle = isFlir
+        ? 'rgba(52, 60, 70, 0.55)'
+        : i === 0 ? 'rgba(205, 82, 26, 0.45)' : (rng() > 0.4 ? '#695238' : '#201811');
       ctx.fillRect(Math.cos(a) * r, Math.sin(a) * r * 0.52, 2.1, 1.4);
     }
-
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
 function bakeGroundTrench(weather, variant) {
   const rng = makeRng(6217 + variant * 1847 + weather.charCodeAt(0) * 89);
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
-  return createSprite(68, 40, 34, 20, (ctx) => {
+
+  return createSprite(76, 48, 38, 24, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { darker: false });
 
-    const zig = variant === 1
-      ? [[-18, -2], [-9, 3.2], [0, -3.2], [9, 2.8], [18, -1.5]]
-      : [[-18, 2.8], [-8.5, -3.5], [1, 2.5], [10, -3.5], [18, 1.8]];
+    const zig = variant % 2 === 1
+      ? [[-19, -2.2], [-9.5, 3.4], [0, -3.2], [9.5, 3.0], [19, -1.6]]
+      : [[-19, 2.8], [-9, -3.5], [1, 2.6], [10.5, -3.5], [19, 1.8]];
 
     const traceZig = (oy = 0) => {
       ctx.beginPath();
@@ -700,267 +870,283 @@ function bakeGroundTrench(weather, variant) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Excavated dark chernozem spoil berm around zig-zag trench
-    ctx.strokeStyle = frost ? '#788088' : '#6f573a';
-    ctx.lineWidth = 15.5;
+    // 1. Excavated chernozem parapet berm
+    ctx.strokeStyle = isFlir ? '#2c333c' : frost ? '#757e86' : '#695136';
+    ctx.lineWidth = 16.2;
     traceZig(0);
     ctx.stroke();
 
-    // Sunlit NW berm edge
-    ctx.strokeStyle = frost ? 'rgba(215, 226, 236, 0.35)' : 'rgba(155, 128, 92, 0.42)';
-    ctx.lineWidth = 11.5;
-    traceZig(-1.1);
-    ctx.stroke();
-
-    // 2. Timber-planked revetment walls ("деревянная обшивка")
-    ctx.strokeStyle = '#6c5032';
-    ctx.lineWidth = 9.4;
+    // 2. Timber-log shoring walls ("деревянная обшивка")
+    ctx.strokeStyle = isFlir ? '#39424d' : '#6e5132';
+    ctx.lineWidth = 9.8;
     traceZig(0);
     ctx.stroke();
-    ctx.strokeStyle = '#48341f';
-    ctx.lineWidth = 7.8;
+    ctx.strokeStyle = isFlir ? '#20262e' : '#45311d';
+    ctx.lineWidth = 8.0;
     traceZig(0.4);
     ctx.stroke();
 
     // 3. Deep shadowed zig-zag trench floor
-    ctx.strokeStyle = '#17110b';
-    ctx.lineWidth = 5.2;
+    ctx.strokeStyle = '#110d09';
+    ctx.lineWidth = 5.4;
     traceZig(0.6);
     ctx.stroke();
 
-    // 4. Wooden duckboards & vertical timber shoring stakes inside zig-zag
+    // 4. Wooden duckboards ("деревянные настилы") & timber stakes
     for (let i = 0; i < zig.length - 1; i++) {
       const [x1, y1] = zig[i];
       const [x2, y2] = zig[i + 1];
-      for (let s = 0.2; s <= 0.85; s += 0.3) {
+      for (let s = 0.18; s <= 0.85; s += 0.24) {
         const px = x1 + (x2 - x1) * s;
         const py = y1 + (y2 - y1) * s;
-        // Duckboard slat
-        ctx.strokeStyle = 'rgba(148, 114, 72, 0.62)';
-        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = isFlir ? 'rgba(84, 96, 110, 0.55)' : 'rgba(154, 118, 76, 0.68)';
+        ctx.lineWidth = 0.95;
         ctx.beginPath();
-        ctx.moveTo(px - 1.6, py - 1.2);
-        ctx.lineTo(px + 1.6, py + 1.4);
+        ctx.moveTo(px - 1.7, py - 1.2);
+        ctx.lineTo(px + 1.7, py + 1.4);
         ctx.stroke();
-        // Timber revetment post dot on upper bank
-        ctx.fillStyle = '#8b6a42';
-        ctx.fillRect(px - 0.8, py - 4.4, 1.5, 2.2);
+        ctx.fillStyle = isFlir ? '#485360' : '#8e6c44';
+        ctx.fillRect(px - 0.8, py - 4.6, 1.5, 2.3);
       }
     }
 
-    // 5. Stacked burlap sandbags along upper parapet ("мешки с песком")
+    // 5. Stacked burlap sandbags along upper bends ("мешки с песком")
     for (let i = 0; i < zig.length - 1; i++) {
       const [x1, y1] = zig[i];
       const [x2, y2] = zig[i + 1];
-      for (const s of [0.28, 0.72]) {
+      for (const s of [0.26, 0.72]) {
         const bx = x1 + (x2 - x1) * s;
-        const by = y1 + (y2 - y1) * s - 5.2;
-        // Shadow under sandbag
-        ctx.fillStyle = 'rgba(12, 9, 6, 0.55)';
+        const by = y1 + (y2 - y1) * s - 5.4;
+        ctx.fillStyle = 'rgba(10, 8, 6, 0.58)';
         ctx.beginPath();
-        ctx.ellipse(bx + 0.7, by + 0.8, 3.1, 1.6, 0, 0, Math.PI * 2);
+        ctx.ellipse(bx + 0.7, by + 0.8, 3.2, 1.65, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Burlap bag body
-        ctx.fillStyle = frost ? '#aab3b8' : '#a8956a';
+        ctx.fillStyle = isFlir ? '#444e5a' : frost ? '#a6afb5' : '#a49065';
         ctx.beginPath();
         ctx.ellipse(bx, by, 3.0, 1.55, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Top-left sunlight highlight on sandbag
-        ctx.fillStyle = frost ? 'rgba(235, 245, 255, 0.5)' : 'rgba(220, 205, 165, 0.45)';
-        ctx.beginPath();
-        ctx.ellipse(bx - 0.6, by - 0.4, 1.6, 0.65, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#3c311f';
+        ctx.strokeStyle = '#252018';
         ctx.lineWidth = 0.55;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, 3.0, 1.55, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
 
+    // 6. Draped camouflage netting over dugout bay ("маскировочная сеть")
+    if (variant === 0 || variant === 2) {
+      const nx = variant === 0 ? -9 : 9.5;
+      const ny = variant === 0 ? -3.5 : -3.2;
+      ctx.fillStyle = isFlir ? 'rgba(60, 70, 82, 0.72)' : frost ? 'rgba(148, 160, 166, 0.68)' : 'rgba(66, 74, 46, 0.78)';
+      ctx.beginPath();
+      ctx.ellipse(nx, ny, 7.2, 3.8, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isFlir ? 'rgba(105, 118, 132, 0.45)' : 'rgba(36, 42, 24, 0.65)';
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(nx - 5, ny - 1.5); ctx.lineTo(nx + 5, ny + 1.5);
+      ctx.moveTo(nx - 4, ny + 2); ctx.lineTo(nx + 4, ny - 2);
+      ctx.stroke();
+    }
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
+/**
+ * High-res shattered concrete ruins (4 distinct variants) with stepped concrete slabs,
+ * twisted rusty rebar, red-brick rubble mounds, and feathered grey gravel skirts.
+ */
 function bakeGroundRuins(weather, variant) {
   const rng = makeRng(7321 + variant * 1613 + weather.charCodeAt(0) * 101);
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
-  return createSprite(68, 44, 34, 24, (ctx) => {
+
+  return createSprite(80, 68, 40, 44, (ctx) => {
+    // 1. Base cracked urban concrete pad
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { urbanDust: true });
 
-    // Concrete foundation debris bed & blast soot
-    ctx.fillStyle = 'rgba(18, 16, 15, 0.48)';
+    // Grey gravel & blast soot foundation apron ("серый щебень у подножия")
+    ctx.fillStyle = isFlir ? 'rgba(16, 20, 25, 0.55)' : 'rgba(92, 88, 80, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(0, 1.5, 20, 9.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 2, 24, 11.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(15, 13, 12, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 18, 8.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Dense crushed brick & grey concrete rubble ("кирпичная крошка")
-    const rubbleCols = frost
-      ? ['#8e969e', '#767d85', '#916354', '#5c6269']
-      : ['#8d503c', '#a35e46', '#7a756b', '#5e5a52', '#47433d'];
-    for (let i = 0; i < 48; i++) {
+    // Dense crushed brick & grey concrete rubble chunks ("груды битого кирпича")
+    const rubbleCols = isFlir
+      ? ['#444e5a', '#353d47', '#55606e', '#262c33']
+      : frost
+        ? ['#8c949c', '#747b83', '#8b5d4e', '#5a6067']
+        : ['#8d4c38', '#a45a42', '#7d786d', '#625e55', '#969084', '#45413b'];
+    for (let i = 0; i < 62; i++) {
       const ang = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * 19;
+      const rad = Math.sqrt(rng()) * 22;
       const rx = Math.cos(ang) * rad;
-      const ry = Math.sin(ang) * rad * 0.52 + 1;
-      const w = 1.6 + rng() * 2.8;
-      const h = 1.1 + rng() * 1.9;
+      const ry = Math.sin(ang) * rad * 0.52 + 1.5;
+      const w = 1.5 + rng() * 3.0;
+      const h = 1.1 + rng() * 2.0;
       ctx.fillStyle = rubbleCols[Math.floor(rng() * rubbleCols.length)];
       ctx.fillRect(rx - w * 0.5, ry - h * 0.5, w, h);
-      // Tiny NW highlight edge on rubble chunk
       if (rng() > 0.55) {
-        ctx.fillStyle = 'rgba(225, 215, 200, 0.28)';
+        ctx.fillStyle = isFlir ? 'rgba(110, 122, 136, 0.25)' : 'rgba(225, 218, 205, 0.28)';
         ctx.fillRect(rx - w * 0.5, ry - h * 0.5, w, 0.55);
       }
     }
     ctx.restore();
 
-    // Unclipped 2.5D jagged collapsed concrete wall corner + exposed bent rebar ("арматура")
-    // Cast wall shadow
-    ctx.fillStyle = 'rgba(8, 9, 12, 0.45)';
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'rubble');
+
+    // 2. Stepped 2.5D collapsed concrete slabs & jagged broken walls ("ступенчатые обломки плит")
+    drawSoftShadow(ctx, 2, 3.5, 19, 8.5, 0.48);
+
+    const wallL = isFlir ? '#424c58' : frost ? '#848c94' : variant % 2 === 0 ? '#7d776c' : '#855847';
+    const wallR = isFlir ? '#2c333c' : frost ? '#666e76' : variant % 2 === 0 ? '#57534b' : '#5e3d31';
+    const slabTop = isFlir ? '#525d6b' : frost ? '#99a1a9' : '#8c867a';
+
+    // Stepped fallen floor slabs leaning at an angle
+    drawIsoBox(ctx, -4, 4.5, 11, 7, 3.4, {
+      top: slabTop, left: wallL, right: wallR, outline: '#1a1816', outlineWidth: 0.85
+    });
+    drawIsoBox(ctx, 5, 2.5, 7, 10, 4.6, {
+      top: slabTop, left: wallL, right: wallR, outline: '#1a1816', outlineWidth: 0.85
+    });
+
+    // Jagged standing back-left concrete wall corner with hollow blown-out window
+    ctx.fillStyle = wallL;
     ctx.beginPath();
-    ctx.moveTo(-14, 1);
-    ctx.lineTo(-2, -4);
-    ctx.lineTo(14, 2);
-    ctx.lineTo(4, 6);
+    ctx.moveTo(-16, 1.5);
+    ctx.lineTo(-16, -12 - (variant % 2) * 3);
+    ctx.lineTo(-10.5, -16 - (variant % 2) * 2);
+    ctx.lineTo(-6, -10.5);
+    ctx.lineTo(-1.5, -13.5);
+    ctx.lineTo(1.5, -6.5);
+    ctx.lineTo(1.5, 1);
     ctx.closePath();
     ctx.fill();
-
-    // Left broken sunlit concrete wall section
-    ctx.fillStyle = frost ? '#889098' : '#7b7469';
-    ctx.beginPath();
-    ctx.moveTo(-15, 1);
-    ctx.lineTo(-15, -10);
-    ctx.lineTo(-10, -13.5);
-    ctx.lineTo(-6, -9);
-    ctx.lineTo(-2, -11.5);
-    ctx.lineTo(1, -5.5);
-    ctx.lineTo(1, 0.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#25221e';
-    ctx.lineWidth = 0.75;
-    ctx.stroke();
-
-    // Exposed brick core inside broken concrete edge
-    ctx.fillStyle = '#924c38';
-    ctx.fillRect(-13.5, -8.5, 4.2, 4.5);
-    ctx.fillStyle = '#1d1917';
-    ctx.fillRect(-9.5, -6.5, 3.8, 3.8); // hollow window breach
-
-    // Right shaded concrete wall slab
-    ctx.fillStyle = frost ? '#6c737b' : '#58534b';
-    ctx.beginPath();
-    ctx.moveTo(4, 0);
-    ctx.lineTo(4, -10.5);
-    ctx.lineTo(9, -13);
-    ctx.lineTo(13, -7.5);
-    ctx.lineTo(15.5, -8.5);
-    ctx.lineTo(15.5, 1.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Tilted collapsed ceiling slab with top-left highlight
-    ctx.fillStyle = frost ? '#949ca4' : '#857f74';
-    ctx.beginPath();
-    ctx.moveTo(-9, 2);
-    ctx.lineTo(1, -1.5);
-    ctx.lineTo(5, 1.8);
-    ctx.lineTo(-5, 5.2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#2e2a25';
-    ctx.lineWidth = 0.65;
-    ctx.stroke();
-
-    // Bent rusted steel rebar rods jutting out ("арматура")
-    ctx.strokeStyle = '#9a5430';
+    ctx.strokeStyle = '#1d1b18';
     ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Exposed brick & hollow window socket
+    if (!isFlir) {
+      ctx.fillStyle = '#924b37';
+      ctx.fillRect(-14.5, -10, 4.2, 5.2);
+    }
+    ctx.fillStyle = '#141211';
+    ctx.fillRect(-10, -8.5, 4.2, 4.8);
+
+    // Jagged back-right wall wing
+    ctx.fillStyle = wallR;
     ctx.beginPath();
-    ctx.moveTo(-10, -12.5); ctx.lineTo(-13, -17.5);
-    ctx.moveTo(-8.5, -11); ctx.lineTo(-7.2, -16);
-    ctx.moveTo(-2, -11); ctx.lineTo(0.5, -15.5);
-    ctx.moveTo(9, -12.5); ctx.lineTo(12.2, -17);
-    ctx.moveTo(11, -10); ctx.lineTo(14.5, -13.5);
+    ctx.moveTo(4, 0.5);
+    ctx.lineTo(4, -12.5);
+    ctx.lineTo(9.5, -15.5 + (variant % 3));
+    ctx.lineTo(13.5, -8.5);
+    ctx.lineTo(16.5, -9.5);
+    ctx.lineTo(16.5, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Exposed twisted rusty steel rebar rods ("торчащая арматура")
+    ctx.strokeStyle = isFlir ? '#687686' : '#9c522c';
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.moveTo(-11, -15); ctx.lineTo(-14.2, -21);
+    ctx.moveTo(-9.2, -13.5); ctx.lineTo(-7.5, -19.5);
+    ctx.moveTo(-2, -13); ctx.lineTo(1.2, -18.5);
+    ctx.moveTo(9.5, -14.5); ctx.lineTo(13.2, -20);
+    ctx.moveTo(11.5, -11); ctx.lineTo(15.5, -15);
+    ctx.moveTo(-5, -1); ctx.lineTo(-9.5, -4.5);
     ctx.stroke();
   });
 }
 
 function bakeGroundForestBase(weather, variant) {
   const rng = makeRng(8423 + variant * 733 + weather.charCodeAt(0) * 59);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { darker: true });
 
-    // Pine needle & dark moss floor shadow
-    ctx.fillStyle = weather === 'winter_frost' ? 'rgba(42, 54, 62, 0.34)' : 'rgba(18, 26, 15, 0.45)';
+    // Muddy shell-torn woodland floor & pine-needle carpet
+    ctx.fillStyle = isFlir
+      ? 'rgba(12, 15, 19, 0.48)'
+      : weather === 'winter_frost'
+        ? 'rgba(42, 52, 60, 0.36)'
+        : 'rgba(22, 20, 15, 0.48)';
     ctx.beginPath();
-    ctx.ellipse(0, 1, 21, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 1, 22, 10.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Fallen autumn leaves & pine needles
-    if (weather !== 'winter_frost') {
-      for (let i = 0; i < 16; i++) {
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(155, 92, 42, 0.55)' : 'rgba(92, 72, 42, 0.5)';
-        ctx.fillRect((rng() - 0.5) * 40, (rng() - 0.5) * 18, 2, 1);
+    // Fallen dead branches & dry brown leaf litter
+    if (!isFlir && weather !== 'winter_frost') {
+      for (let i = 0; i < 18; i++) {
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(138, 80, 38, 0.55)' : 'rgba(78, 60, 38, 0.55)';
+        ctx.fillRect((rng() - 0.5) * 42, (rng() - 0.5) * 19, 2.2, 1.0);
       }
     }
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
 function bakeGroundUrbanBase(weather, variant) {
   const rng = makeRng(9127 + variant * 601 + weather.charCodeAt(0) * 43);
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { urbanDust: true });
 
-    // Isometric concrete courtyard slab joints
-    ctx.strokeStyle = 'rgba(20, 22, 26, 0.32)';
+    // Cracked concrete courtyard tiles & brick dust
+    ctx.strokeStyle = isFlir ? 'rgba(10, 13, 16, 0.42)' : 'rgba(20, 22, 26, 0.36)';
     ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.moveTo(-16, -8); ctx.lineTo(16, 8);
-    ctx.moveTo(16, -8); ctx.lineTo(-16, 8);
+    ctx.moveTo(-18, -9); ctx.lineTo(18, 9);
+    ctx.moveTo(18, -9); ctx.lineTo(-18, 9);
     ctx.stroke();
 
-    // Fine debris & rubble dust
-    for (let i = 0; i < 14; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(135, 128, 118, 0.25)' : 'rgba(140, 74, 52, 0.24)';
-      ctx.fillRect((rng() - 0.5) * 40, (rng() - 0.5) * 18, 1.8, 1.1);
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = isFlir
+        ? 'rgba(54, 62, 72, 0.28)'
+        : rng() > 0.5 ? 'rgba(136, 130, 118, 0.28)' : 'rgba(142, 72, 50, 0.26)';
+      ctx.fillRect((rng() - 0.5) * 44, (rng() - 0.5) * 20, 2.0, 1.2);
     }
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'rubble');
   });
 }
 
 function bakeGroundMinefield(weather, visible) {
   const rng = makeRng(9931 + (visible ? 17 : 3));
-  return createSprite(68, 40, 34, 20, (ctx) => {
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
     ctx.save();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
-    isoDiamondPath(ctx, HW + 0.5, HH + 0.3);
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     paintHdSoilBase(ctx, weather, rng, { darker: false });
 
     if (visible) {
-      // Half-buried TM-62 anti-tank mines + miniature wooden stake hazard sign
       const mines = [[-9, 1.5], [7, -2.5], [1, 4.8], [-2, -4.5]];
       for (const [mx, my] of mines) {
-        ctx.fillStyle = 'rgba(12, 10, 8, 0.55)';
+        ctx.fillStyle = 'rgba(10, 8, 6, 0.55)';
         ctx.beginPath();
         ctx.ellipse(mx + 0.6, my + 0.6, 3.2, 1.7, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#384030';
+        ctx.fillStyle = isFlir ? '#626f7d' : '#384030';
         ctx.beginPath();
         ctx.ellipse(mx, my, 3.0, 1.6, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -969,108 +1155,75 @@ function bakeGroundMinefield(weather, visible) {
         ctx.arc(mx, my - 0.2, 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Mini staked warning triangle
-      ctx.strokeStyle = '#785a38';
+      ctx.strokeStyle = isFlir ? '#9aa6b2' : '#785a38';
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, -1); ctx.lineTo(0, -8);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -1); ctx.lineTo(0, -8); ctx.stroke();
       ctx.fillStyle = '#f59e0b';
-      ctx.beginPath();
-      ctx.moveTo(0, -11.5); ctx.lineTo(4.2, -5.5); ctx.lineTo(-4.2, -5.5);
-      ctx.closePath();
+      ctx.beginPath(); ctx.moveTo(0, -11.5); ctx.lineTo(4.2, -5.5); ctx.lineTo(-4.2, -5.5); ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#1e1b18';
       ctx.lineWidth = 0.7;
       ctx.stroke();
     }
     ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
-// ── Foreground Cover Parapet Overlays (drawn OVER lower half of entrenched squads) ──
-
 function bakeCoverForeground(weather, kind) {
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
-  return createSprite(44, 24, 22, 8, (ctx) => {
+  return createSprite(46, 26, 23, 9, (ctx) => {
     if (kind === 'trench') {
-      // Timber parapet & packed earth lip
-      ctx.fillStyle = frost ? '#687178' : '#644e33';
+      ctx.fillStyle = isFlir ? '#2e353f' : frost ? '#687178' : '#614b30';
       ctx.beginPath();
-      ctx.moveTo(-16.5, 7.5);
-      ctx.lineTo(-10, 2.4);
-      ctx.lineTo(0, 4.2);
-      ctx.lineTo(10, 2.4);
-      ctx.lineTo(16.5, 7.5);
-      ctx.lineTo(11, 11);
-      ctx.lineTo(-11, 11);
+      ctx.moveTo(-17, 7.6); ctx.lineTo(-10, 2.3); ctx.lineTo(0, 4.1);
+      ctx.lineTo(10, 2.3); ctx.lineTo(17, 7.6); ctx.lineTo(11, 11.2); ctx.lineTo(-11, 11.2);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#261c11';
-      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = '#181410';
+      ctx.lineWidth = 0.85;
       ctx.stroke();
 
-      // Double-stacked HD burlap sandbags
       const bags = [
         [-10.5, 4.0], [-5.2, 2.9], [0, 3.5], [5.2, 2.9], [10.5, 4.0],
         [-7.6, 6.4], [-2.4, 6.6], [2.6, 6.6], [7.8, 6.4]
       ];
       for (const [bx, by] of bags) {
-        ctx.fillStyle = frost ? '#adb6bb' : '#ad996c';
-        ctx.beginPath();
-        ctx.ellipse(bx, by, 3.2, 1.75, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(235, 224, 195, 0.35)';
-        ctx.beginPath();
-        ctx.ellipse(bx - 0.6, by - 0.45, 1.5, 0.65, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#362c1c';
+        ctx.fillStyle = isFlir ? '#48525e' : frost ? '#aab3b9' : '#aa966a';
+        ctx.beginPath(); ctx.ellipse(bx, by, 3.2, 1.75, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#262016';
         ctx.lineWidth = 0.65;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, 3.2, 1.75, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     } else if (kind === 'crater') {
-      ctx.fillStyle = frost ? '#5b6168' : '#58442e';
+      ctx.fillStyle = isFlir ? '#2b323b' : frost ? '#5b6168' : '#55412c';
       ctx.beginPath();
-      ctx.moveTo(-15.5, 6.8);
-      ctx.lineTo(-10, 3.0);
-      ctx.lineTo(-4, 4.6);
-      ctx.lineTo(2, 2.6);
-      ctx.lineTo(9, 4.3);
-      ctx.lineTo(15.5, 7.0);
-      ctx.lineTo(10, 10.6);
-      ctx.lineTo(-10, 10.6);
+      ctx.moveTo(-15.5, 6.8); ctx.lineTo(-10, 3.0); ctx.lineTo(-4, 4.6);
+      ctx.lineTo(2, 2.6); ctx.lineTo(9, 4.3); ctx.lineTo(15.5, 7.0);
+      ctx.lineTo(10, 10.6); ctx.lineTo(-10, 10.6);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#1f160e';
+      ctx.strokeStyle = '#18130d';
       ctx.lineWidth = 0.85;
       ctx.stroke();
-      ctx.fillStyle = '#211912';
-      ctx.fillRect(-7, 4.8, 5, 2.4);
-      ctx.fillRect(3, 4.4, 5, 2.3);
     } else if (kind === 'ruins') {
-      ctx.fillStyle = frost ? '#7e868e' : '#70685d';
+      ctx.fillStyle = isFlir ? '#3c4550' : frost ? '#7e868e' : '#6e665b';
       ctx.beginPath();
-      ctx.moveTo(-15.5, 9.8);
-      ctx.lineTo(-15.5, 1.5);
-      ctx.lineTo(-9, 0.2);
-      ctx.lineTo(-4, 3.6);
-      ctx.lineTo(3, 3.2);
-      ctx.lineTo(8, 0.1);
-      ctx.lineTo(15, 2.0);
-      ctx.lineTo(15, 9.8);
+      ctx.moveTo(-15.5, 9.8); ctx.lineTo(-15.5, 1.5); ctx.lineTo(-9, 0.2);
+      ctx.lineTo(-4, 3.6); ctx.lineTo(3, 3.2); ctx.lineTo(8, 0.1);
+      ctx.lineTo(15, 2.0); ctx.lineTo(15, 9.8);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#201d1a';
+      ctx.strokeStyle = '#1a1714';
       ctx.lineWidth = 0.85;
       ctx.stroke();
-      ctx.fillStyle = '#924f3b';
-      ctx.fillRect(-13, 3.4, 4.8, 2.6);
-      ctx.fillRect(8.5, 3.0, 4.2, 2.6);
-      ctx.fillStyle = '#8a8478';
-      ctx.fillRect(-6, 5.6, 11.5, 3.8);
-      ctx.strokeStyle = '#9a5430';
+      if (!isFlir) {
+        ctx.fillStyle = '#924f3b';
+        ctx.fillRect(-13, 3.4, 4.8, 2.6);
+        ctx.fillRect(8.5, 3.0, 4.2, 2.6);
+      }
+      ctx.strokeStyle = isFlir ? '#64707d' : '#9a5430';
       ctx.lineWidth = 0.85;
       ctx.beginPath();
       ctx.moveTo(-9, 0.2); ctx.lineTo(-11.2, -3.4);
@@ -1081,474 +1234,606 @@ function bakeCoverForeground(weather, kind) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// ELEVATED 2.5D STRUCTURES (Panel Apartments, Corrugated Hangars, Forest, Bunkers)
+// ELEVATED 2.5D STRUCTURES — Bakhmut Showcase Architecture & Shattered Forests
 // ═══════════════════════════════════════════════════════════════════════
 
 /**
- * Soviet multi-story panel apartment block ("панельная многоэтажка") with
- * prefabricated seams, recessed hollow windows, balconies, rooftop structures & cast shadow.
+ * 4 Unique Urban Building Archetypes (100×110 logical = 200×220 px @ 2x):
+ *   0: Soviet 9-story panel high-rise with collapsed upper corner & soot
+ *   1: Old red-brick 5-story apartment with balconies, pitched roof & facade breach
+ *   2: Corner stucco Stalinka/Khrushchevka with peeling plaster & rooftop OP
+ *   3: War-scarred mid-rise panel block with exposed upper slab & heavy blast soot
  */
 function bakeBuilding(weather, variant, damaged) {
   const rng = makeRng(11003 + variant * 2999 + (damaged ? 777 : 0));
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
 
-  return createSprite(92, 98, 46, 74, (ctx) => {
-    const lenSW = 21 + (variant % 2) * 2; // extends upper-left
-    const lenSE = 19 + ((variant + 1) % 2) * 2; // extends upper-right
-    const floors = 3 + (variant % 2); // 3 or 4 stories
-    const floorH = 8.2;
-    const bh = floors * floorH + 3;
-    const ox = 0;
-    const oy = 11.5;
+  return createSprite(100, 112, 50, 86, (ctx) => {
+    const arch = variant % 4;
+    const isBrick = arch === 1;
+    const isTallPanel = arch === 0;
 
-    // 1. Cast ground shadow stretching SE
-    ctx.fillStyle = 'rgba(6, 9, 13, 0.36)';
+    const lenSW = isTallPanel ? 22 : isBrick ? 21 : 23;
+    const lenSE = isTallPanel ? 20 : isBrick ? 19 : 20;
+    const floors = isTallPanel ? 5 : isBrick ? 3 : arch === 2 ? 4 : 4;
+    const floorH = isTallPanel ? 7.6 : isBrick ? 9.0 : 8.2;
+    const bh = floors * floorH + 3.5;
+    const ox = 0;
+    const oy = 12;
+
+    // 1. Soft rubble/dust skirt around building footprint ("плавные переходы")
+    ctx.fillStyle = isFlir ? 'rgba(20, 24, 30, 0.5)' : 'rgba(92, 86, 76, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(ox, oy - 3, 28, 13.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Deep ground cast shadow stretching SE
+    ctx.fillStyle = 'rgba(5, 7, 11, 0.45)';
     ctx.beginPath();
     ctx.moveTo(ox, oy);
     ctx.lineTo(ox + lenSE, oy - lenSE * 0.5);
-    ctx.lineTo(ox + lenSE + 16, oy - lenSE * 0.5 + 3);
-    ctx.lineTo(ox + 14, oy + 7);
-    ctx.lineTo(ox - lenSW + 4, oy - lenSW * 0.5 + 6);
+    ctx.lineTo(ox + lenSE + 18, oy - lenSE * 0.5 + 4);
+    ctx.lineTo(ox + 16, oy + 8);
+    ctx.lineTo(ox - lenSW + 5, oy - lenSW * 0.5 + 6);
     ctx.closePath();
     ctx.fill();
 
-    // Concrete panel tones (muted Bakhmut grey-beige Soviet khrushchevka / panelka)
-    const palettes = [
-      { top: frost ? '#bccad6' : '#585c62', left: '#82827c', right: '#5a5b58' },
-      { top: frost ? '#bccad6' : '#53575d', left: '#7b8085', right: '#53585e' },
-      { top: frost ? '#bccad6' : '#5a5753', left: '#8b7f72', right: '#60584f' },
-      { top: frost ? '#bccad6' : '#50555b', left: '#777c79', right: '#4f5452' }
-    ];
-    const pal = palettes[variant % palettes.length];
-    if (damaged) {
-      pal.left = '#676460';
-      pal.right = '#454340';
+    // Archetype material palettes (cold slate in FLIR)
+    let pal;
+    if (isFlir) {
+      pal = {
+        top: '#323a44',
+        left: '#3f4854',
+        right: '#272e36',
+        edge: 'rgba(115, 128, 142, 0.38)'
+      };
+    } else if (isBrick) {
+      pal = {
+        top: frost ? '#a8b7c4' : '#4a4340',
+        left: damaged ? '#7a4d3f' : '#8e5543',
+        right: damaged ? '#52342b' : '#613a2e',
+        edge: 'rgba(230, 198, 178, 0.35)'
+      };
+    } else if (arch === 2) {
+      pal = {
+        top: frost ? '#bccad6' : '#4e5257',
+        left: damaged ? '#726a5e' : '#8a8171',
+        right: damaged ? '#4c473f' : '#5e584d',
+        edge: 'rgba(238, 228, 206, 0.36)'
+      };
+    } else {
+      pal = {
+        top: frost ? '#bccad6' : '#50545a',
+        left: damaged ? '#65676b' : '#7b7f83',
+        right: damaged ? '#424448' : '#52565b',
+        edge: 'rgba(228, 232, 236, 0.36)'
+      };
     }
 
     const box = drawIsoBox(ctx, ox, oy, lenSW, lenSE, bh, {
       top: pal.top,
       left: pal.left,
       right: pal.right,
-      edgeLight: 'rgba(235, 232, 220, 0.38)',
-      outline: 'rgba(18, 20, 24, 0.72)'
+      edgeLight: pal.edge,
+      outline: '#121519',
+      outlineWidth: 1.05
     });
 
-    // 2. Concrete panel grid seams on both isometric facades
-    ctx.strokeStyle = 'rgba(24, 26, 30, 0.28)';
-    ctx.lineWidth = 0.6;
-    for (let f = 1; f < floors; f++) {
-      const fy = oy - f * floorH;
-      // Left (SW) horizontal seam
-      ctx.beginPath();
-      ctx.moveTo(ox, fy);
-      ctx.lineTo(ox - lenSW, fy - lenSW * 0.5);
-      // Right (SE) horizontal seam
-      ctx.moveTo(ox, fy);
-      ctx.lineTo(ox + lenSE, fy - lenSE * 0.5);
-      ctx.stroke();
+    // 3. Facade architectural texture (concrete panel joints OR brickwork + stone cornice)
+    if (isBrick && !isFlir) {
+      // Limestone floor belt courses & brick mortar texture
+      ctx.strokeStyle = 'rgba(205, 194, 174, 0.32)';
+      ctx.lineWidth = 1.0;
+      for (let f = 1; f < floors; f++) {
+        const fy = oy - f * floorH;
+        ctx.beginPath();
+        ctx.moveTo(ox, fy); ctx.lineTo(ox - lenSW, fy - lenSW * 0.5);
+        ctx.moveTo(ox, fy); ctx.lineTo(ox + lenSE, fy - lenSE * 0.5);
+        ctx.stroke();
+      }
+      // Subtle chipped plaster brick flecks
+      for (let i = 0; i < 16; i++) {
+        const isL = i % 2 === 0;
+        const u = 0.1 + rng() * 0.8;
+        const hOff = 2 + rng() * (bh - 5);
+        const fx = isL ? ox - lenSW * u : ox + lenSE * u;
+        const fy = oy - (isL ? lenSW : lenSE) * 0.5 * u - hOff;
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(42, 22, 16, 0.28)' : 'rgba(182, 118, 92, 0.25)';
+        ctx.fillRect(fx, fy, 2.2, 1.2);
+      }
+    } else {
+      // Soviet panel grid seams + rainwater grime streaks
+      ctx.strokeStyle = 'rgba(18, 21, 26, 0.32)';
+      ctx.lineWidth = 0.65;
+      for (let f = 1; f < floors; f++) {
+        const fy = oy - f * floorH;
+        ctx.beginPath();
+        ctx.moveTo(ox, fy); ctx.lineTo(ox - lenSW, fy - lenSW * 0.5);
+        ctx.moveTo(ox, fy); ctx.lineTo(ox + lenSE, fy - lenSE * 0.5);
+        ctx.stroke();
+      }
+      for (let col = 1; col <= 2; col++) {
+        const u = col / 3;
+        ctx.beginPath();
+        ctx.moveTo(ox - lenSW * u, oy - lenSW * 0.5 * u);
+        ctx.lineTo(ox - lenSW * u, oy - lenSW * 0.5 * u - bh);
+        ctx.moveTo(ox + lenSE * u, oy - lenSE * 0.5 * u);
+        ctx.lineTo(ox + lenSE * u, oy - lenSE * 0.5 * u - bh);
+        ctx.stroke();
+      }
     }
-    // Vertical panel joints
-    for (let col = 1; col <= 2; col++) {
-      const u = col / 3;
-      const lx = ox - lenSW * u;
-      const ly = oy - lenSW * 0.5 * u;
-      ctx.beginPath();
-      ctx.moveTo(lx, ly);
-      ctx.lineTo(lx, ly - bh);
-      ctx.stroke();
 
-      const rx = ox + lenSE * u;
-      const ry = oy - lenSE * 0.5 * u;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx, ry - bh);
-      ctx.stroke();
-    }
-
-    // 3. Recessed dark hollow window openings ("пустые глазницы окон") + concrete balconies ("балконы")
-    const drawFacadeWindows = (isLeft) => {
+    // 4. Hollow dark blown-out windows ("пустые глазницы окон"), fire soot & 2.5D balconies ("балконы")
+    const drawFacade = (isLeft) => {
       const cols = 3;
       const span = isLeft ? lenSW : lenSE;
       const dirX = isLeft ? -1 : 1;
       for (let f = 0; f < floors; f++) {
         for (let c = 0; c < cols; c++) {
-          const u1 = (c + 0.18) / cols;
-          const u2 = (c + 0.80) / cols;
-          const baseH = f * floorH + 2.0;
-          const topH = baseH + 4.4;
+          const u1 = (c + 0.17) / cols;
+          const u2 = (c + 0.81) / cols;
+          const baseH = f * floorH + 1.8;
+          const winH = floorH * 0.56;
 
           const x1 = ox + dirX * span * u1;
           const y1 = oy - span * 0.5 * u1 - baseH;
           const x2 = ox + dirX * span * u2;
           const y2 = oy - span * 0.5 * u2 - baseH;
 
-          const destroyedWin = damaged && f === floors - 1 && c === 1;
-          const hasBalcony = f >= 1 && ((c === 1 && isLeft) || (c === 0 && !isLeft && variant % 2 === 0));
-
-          // Hollow dark window cavity
-          ctx.fillStyle = destroyedWin ? '#110e0d' : '#181c22';
+          // Hollow blown-out dark window opening
+          ctx.fillStyle = '#111418';
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
-          ctx.lineTo(x2, y2 - (topH - baseH));
-          ctx.lineTo(x1, y1 - (topH - baseH));
+          ctx.lineTo(x2, y2 - winH);
+          ctx.lineTo(x1, y1 - winH);
           ctx.closePath();
           ctx.fill();
 
-          // Recessed window frame & sill highlight
-          ctx.strokeStyle = isLeft ? 'rgba(210, 212, 206, 0.35)' : 'rgba(130, 136, 145, 0.28)';
-          ctx.lineWidth = 0.6;
+          // Pale lintel / sill edge
+          ctx.strokeStyle = isFlir
+            ? 'rgba(105, 118, 130, 0.3)'
+            : isLeft ? 'rgba(218, 214, 204, 0.42)' : 'rgba(130, 134, 140, 0.3)';
+          ctx.lineWidth = 0.65;
           ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
+          ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
           ctx.stroke();
 
-          // Occasional intact pane dim reflection or broken glass shard
-          if (!destroyedWin && rng() > 0.62) {
-            ctx.fillStyle = isLeft ? 'rgba(110, 145, 168, 0.24)' : 'rgba(72, 98, 120, 0.2)';
+          // Black soot tongue licking up above burned apartments ("копоть над пустыми окнами")
+          if (damaged || isTallPanel || rng() > 0.66) {
+            ctx.fillStyle = isFlir ? 'rgba(14, 17, 22, 0.45)' : 'rgba(14, 12, 11, 0.52)';
             ctx.beginPath();
-            ctx.moveTo(x1, y1 - 1);
-            ctx.lineTo((x1 + x2) * 0.5, (y1 + y2) * 0.5 - 1);
-            ctx.lineTo((x1 + x2) * 0.5, (y1 + y2) * 0.5 - 3.6);
-            ctx.lineTo(x1, y1 - 3.6);
-            ctx.closePath();
+            ctx.ellipse((x1 + x2) * 0.5, (y1 + y2) * 0.5 - winH - 1.2, 2.4, 2.8, 0, 0, Math.PI * 2);
             ctx.fill();
           }
 
-          // Soot fire-tongue rising above blown-out window
-          if (damaged || rng() > 0.78) {
-            ctx.fillStyle = 'rgba(18, 15, 13, 0.45)';
+          // Protruding 2.5D Concrete / Iron Balconies
+          const hasBalcony =
+            f >= 1 &&
+            ((isLeft && c === 1) || (!isLeft && c === 0 && arch !== 3) || (isBrick && isLeft && c === 2));
+          if (hasBalcony) {
+            const outX = isLeft ? -2.4 : 2.4;
+            const outY = 1.2;
+            ctx.fillStyle = 'rgba(10, 12, 16, 0.56)';
             ctx.beginPath();
-            ctx.ellipse((x1 + x2) * 0.5, (y1 + y2) * 0.5 - 5.2, 2.2, 2.4, 0, 0, Math.PI * 2);
+            ctx.moveTo(x1, y1 + 0.5); ctx.lineTo(x2, y2 + 0.5);
+            ctx.lineTo(x2 + outX, y2 + outY + 1.9); ctx.lineTo(x1 + outX, y1 + outY + 1.9);
+            ctx.closePath();
             ctx.fill();
-          }
 
-          // 2.5D Protruding Soviet Concrete Balcony ("балкон")
-          if (hasBalcony && !destroyedWin) {
-            const outX = isLeft ? -2.2 : 2.2;
-            const outY = 1.1;
-            // Balcony underside shadow
-            ctx.fillStyle = 'rgba(12, 14, 18, 0.52)';
+            ctx.fillStyle = isFlir
+              ? '#4b5562'
+              : isBrick
+                ? (isLeft ? '#4e4844' : '#34302e')
+                : (isLeft ? '#919089' : '#63666a');
             ctx.beginPath();
-            ctx.moveTo(x1, y1 + 0.5);
-            ctx.lineTo(x2, y2 + 0.5);
-            ctx.lineTo(x2 + outX, y2 + outY + 1.8);
-            ctx.lineTo(x1 + outX, y1 + outY + 1.8);
+            ctx.moveTo(x1 + outX, y1 + outY); ctx.lineTo(x2 + outX, y2 + outY);
+            ctx.lineTo(x2 + outX, y2 + outY - 2.8); ctx.lineTo(x1 + outX, y1 + outY - 2.8);
             ctx.closePath();
             ctx.fill();
-            // Concrete balcony railing front panel
-            ctx.fillStyle = isLeft ? '#94948d' : '#65686c';
-            ctx.beginPath();
-            ctx.moveTo(x1 + outX, y1 + outY);
-            ctx.lineTo(x2 + outX, y2 + outY);
-            ctx.lineTo(x2 + outX, y2 + outY - 2.6);
-            ctx.lineTo(x1 + outX, y1 + outY - 2.6);
-            ctx.closePath();
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(20, 22, 26, 0.65)';
+            ctx.strokeStyle = 'rgba(16, 18, 22, 0.72)';
             ctx.lineWidth = 0.55;
             ctx.stroke();
           }
         }
       }
     };
+    drawFacade(true);
+    drawFacade(false);
 
-    drawFacadeWindows(true);
-    drawFacadeWindows(false);
-
-    // 4. Rooftop parapet rim, tar patches, elevator penthouse, comms mast & rooftop sandbags
+    // 5. Roof architecture (pitched slate roof on brick 5-story OR panel roof with penthouse/antennas)
     const roofTop = [box.pT[0], box.pT[1] - bh];
     const roofL = [box.pL[0], box.pL[1] - bh];
     const roofR = [box.pR[0], box.pR[1] - bh];
     const roofB = [box.pB[0], box.pB[1] - bh];
 
-    // Recessed inner tar roof slab
-    ctx.fillStyle = frost ? '#c6d5e0' : '#3a3e44';
-    ctx.beginPath();
-    ctx.moveTo(roofB[0], roofB[1] - 1.4);
-    ctx.lineTo(roofL[0] + 2.4, roofL[1]);
-    ctx.lineTo(roofTop[0], roofTop[1] + 1.4);
-    ctx.lineTo(roofR[0] - 2.4, roofR[1]);
-    ctx.closePath();
-    ctx.fill();
-
-    // Elevator machine room / roof hatch
-    const midRoofX = (roofB[0] + roofTop[0]) * 0.5 - 2;
-    const midRoofY = (roofB[1] + roofTop[1]) * 0.5 + 1;
-    drawIsoBox(ctx, midRoofX, midRoofY, 5.5, 5, 4.5, {
-      top: frost ? '#cad8e4' : '#65696f',
-      left: '#73767a',
-      right: '#4b4e53',
-      outline: 'rgba(15, 18, 22, 0.7)'
-    });
-
-    // Rooftop tactical sandbag firing parapet on front corner
-    for (let sb = -2; sb <= 2; sb++) {
-      const sx = roofB[0] + sb * 3.1;
-      const sy = roofB[1] - 1.2 - Math.abs(sb) * 1.4;
-      ctx.fillStyle = frost ? '#aab4bc' : '#9c8b63';
+    if (isBrick) {
+      // Pitched slate/metal gable roof + brick chimney
+      const ridge1 = [(roofL[0] + roofB[0]) * 0.5, (roofL[1] + roofB[1]) * 0.5 - 5.2];
+      const ridge2 = [(roofTop[0] + roofR[0]) * 0.5, (roofTop[1] + roofR[1]) * 0.5 - 5.2];
+      ctx.fillStyle = isFlir ? '#3c4550' : frost ? '#b9c9d6' : '#585c62';
       ctx.beginPath();
-      ctx.ellipse(sx, sy, 2.2, 1.15, 0, 0, Math.PI * 2);
+      ctx.moveTo(roofL[0], roofL[1]); ctx.lineTo(roofTop[0], roofTop[1]);
+      ctx.lineTo(ridge2[0], ridge2[1]); ctx.lineTo(ridge1[0], ridge1[1]);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#382f1f';
-      ctx.lineWidth = 0.45;
+      ctx.fillStyle = isFlir ? '#282f38' : frost ? '#8ea0ae' : '#3c4047';
+      ctx.beginPath();
+      ctx.moveTo(roofB[0], roofB[1]); ctx.lineTo(roofR[0], roofR[1]);
+      ctx.lineTo(ridge2[0], ridge2[1]); ctx.lineTo(ridge1[0], ridge1[1]);
+      ctx.closePath();
+      ctx.fill();
+      // Brick chimney
+      drawIsoBox(ctx, ridge2[0] - 4, ridge2[1] + 2, 2.5, 2.5, 5.2, {
+        top: isFlir ? '#48525e' : '#7b4c3d',
+        left: isFlir ? '#3b444f' : '#8e5543',
+        right: isFlir ? '#252b32' : '#59362b',
+        outline: '#141618',
+        outlineWidth: 0.7
+      });
+    } else {
+      // Flat Soviet tar-paper roof with recessed inner deck, elevator box, sandbags & comms mast
+      ctx.fillStyle = isFlir ? '#222830' : frost ? '#c2d2de' : '#35393f';
+      ctx.beginPath();
+      ctx.moveTo(roofB[0], roofB[1] - 1.5);
+      ctx.lineTo(roofL[0] + 2.5, roofL[1]);
+      ctx.lineTo(roofTop[0], roofTop[1] + 1.5);
+      ctx.lineTo(roofR[0] - 2.5, roofR[1]);
+      ctx.closePath();
+      ctx.fill();
+
+      const midX = (roofB[0] + roofTop[0]) * 0.5 - 2;
+      const midY = (roofB[1] + roofTop[1]) * 0.5 + 1.2;
+      drawIsoBox(ctx, midX, midY, 5.8, 5.2, 4.8, {
+        top: isFlir ? '#3f4954' : frost ? '#c4d2de' : '#63676d',
+        left: isFlir ? '#343c46' : '#727579',
+        right: isFlir ? '#232930' : '#4a4d52',
+        outline: '#13161a',
+        outlineWidth: 0.8
+      });
+
+      // Rooftop sandbag firing parapet
+      for (let sb = -2; sb <= 2; sb++) {
+        const sx = roofB[0] + sb * 3.1;
+        const sy = roofB[1] - 1.2 - Math.abs(sb) * 1.4;
+        ctx.fillStyle = isFlir ? '#4c5662' : frost ? '#a6b0b8' : '#9c8a62';
+        ctx.beginPath(); ctx.ellipse(sx, sy, 2.2, 1.15, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      // Bent TV / military mast
+      ctx.strokeStyle = isFlir ? '#768494' : '#aeb9c4';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(roofR[0] - 6, roofR[1] - 1); ctx.lineTo(roofR[0] - 5, roofR[1] - 12);
+      ctx.moveTo(roofR[0] - 8.5, roofR[1] - 9); ctx.lineTo(roofR[0] - 2, roofR[1] - 9.5);
       ctx.stroke();
     }
 
-    // TV / military comms mast on roof
-    ctx.strokeStyle = '#b4c0cc';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(roofR[0] - 6, roofR[1] - 1);
-    ctx.lineTo(roofR[0] - 6, roofR[1] - 11);
-    ctx.moveTo(roofR[0] - 9, roofR[1] - 8.5);
-    ctx.lineTo(roofR[0] - 3, roofR[1] - 8.5);
-    ctx.stroke();
-
-    // 5. Heavy battle damage breach on damaged buildings
-    if (damaged) {
-      // Jagged blasted corner chunk + blackened blast scar + jutting rebar
-      ctx.fillStyle = '#1b1715';
-      ctx.beginPath();
-      ctx.moveTo(roofB[0] - 4, roofB[1] - 1);
-      ctx.lineTo(roofB[0] + 6, roofB[1] - 4);
-      ctx.lineTo(roofB[0] + 7, roofB[1] + 9);
-      ctx.lineTo(roofB[0] - 3, roofB[1] + 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#9e5630';
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(roofB[0] - 2, roofB[1] + 1); ctx.lineTo(roofB[0] - 6, roofB[1] - 4);
-      ctx.moveTo(roofB[0] + 3, roofB[1] - 1); ctx.lineTo(roofB[0] + 7, roofB[1] - 6);
-      ctx.stroke();
+    // 6. Signature Bakhmut battle scars: collapsed upper corner on 9-story / breach in 5-story / heavy damage
+    if (damaged || isTallPanel || isBrick) {
+      if (isTallPanel || damaged) {
+        // Collapsed upper corner + torn roof slab + dangling rebar ("обрушенный угол и рваная крыша")
+        const bx = roofR[0] - 5;
+        const by = roofR[1] + 2;
+        ctx.fillStyle = '#151211';
+        ctx.beginPath();
+        ctx.moveTo(bx - 7, by - 4);
+        ctx.lineTo(bx + 6, by - 2);
+        ctx.lineTo(bx + 6, by + 12);
+        ctx.lineTo(bx - 3, by + 9);
+        ctx.lineTo(bx - 6, by + 2);
+        ctx.closePath();
+        ctx.fill();
+        // Exposed broken interior floor slab + dangling rebar
+        ctx.fillStyle = isFlir ? '#45505c' : '#7d776d';
+        ctx.fillRect(bx - 5, by + 4, 8, 2.0);
+        ctx.strokeStyle = isFlir ? '#6c7a8a' : '#9a522c';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(bx - 4, by - 1); ctx.lineTo(bx - 8, by - 7);
+        ctx.moveTo(bx + 2, by + 1); ctx.lineTo(bx + 7, by - 4);
+        ctx.moveTo(bx, by + 5); ctx.lineTo(bx + 4, by + 10);
+        ctx.stroke();
+      }
+      if (isBrick) {
+        // Gaping artillery shell hole mid-facade ("пролом в стене") + scattered bricks at foot
+        const hx = ox - lenSW * 0.45;
+        const hy = oy - lenSW * 0.22 - floorH * 1.4;
+        ctx.fillStyle = '#13100f';
+        ctx.beginPath();
+        ctx.moveTo(hx - 4.5, hy - 3); ctx.lineTo(hx + 3.5, hy - 4.5);
+        ctx.lineTo(hx + 5.2, hy + 2.5); ctx.lineTo(hx - 2.5, hy + 4.2);
+        ctx.closePath();
+        ctx.fill();
+        if (!isFlir) {
+          ctx.fillStyle = '#9c523c';
+          for (let k = 0; k < 8; k++) {
+            ctx.fillRect(ox - lenSW * 0.5 + (rng() - 0.5) * 14, oy - 1 + (rng() - 0.5) * 5, 2.2, 1.3);
+          }
+        }
+      }
     }
   });
 }
 
 /**
- * Industrial corrugated-metal warehouse / hangar ("складской ангар из профлиста")
- * for impassable urban_block tiles.
+ * 4 Unique Industrial Corrugated-Steel Hangars / Workshops ("промышленный цех с пробитым ржавым профлистом и фермами").
  */
 function bakeWarehouseHangar(weather, variant) {
   const rng = makeRng(12041 + variant * 1933);
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
 
-  return createSprite(86, 76, 43, 56, (ctx) => {
-    const lenSW = 23;
-    const lenSE = 21;
-    const bh = 14 + (variant % 2) * 3;
+  return createSprite(94, 86, 47, 64, (ctx) => {
+    const lenSW = 24;
+    const lenSE = 22;
+    const bh = 14 + (variant % 2) * 3.5;
     const ox = 0;
-    const oy = 11;
+    const oy = 11.5;
 
-    // Ground cast shadow
-    ctx.fillStyle = 'rgba(5, 8, 12, 0.44)';
+    // Gravel industrial apron & cast shadow
+    ctx.fillStyle = isFlir ? 'rgba(18, 22, 28, 0.48)' : 'rgba(84, 78, 70, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(ox, oy - 2, 27, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(5, 7, 11, 0.48)';
     ctx.beginPath();
     ctx.moveTo(ox, oy);
     ctx.lineTo(ox + lenSE, oy - lenSE * 0.5);
-    ctx.lineTo(ox + lenSE + 11, oy - lenSE * 0.5 + 3);
-    ctx.lineTo(ox + 9, oy + 5);
+    ctx.lineTo(ox + lenSE + 12, oy - lenSE * 0.5 + 3.5);
+    ctx.lineTo(ox + 10, oy + 6);
     ctx.closePath();
     ctx.fill();
 
-    // Corrugated steel sheet palettes (galvanized slate, weathered industrial teal-grey, rusted zinc)
-    const metalCols = [
-      { top: frost ? '#9eb0be' : '#4a5562', left: '#525f6d', right: '#323b45' },
-      { top: frost ? '#9eb0be' : '#535854', left: '#5f655f', right: '#3b403c' },
-      { top: frost ? '#9eb0be' : '#524e4b', left: '#605a54', right: '#3d3834' }
-    ];
+    const metalCols = isFlir
+      ? [{ top: '#313942', left: '#3d4652', right: '#262d35' }]
+      : [
+          { top: frost ? '#9eb0be' : '#4a5562', left: '#53606e', right: '#323b45' },
+          { top: frost ? '#9eb0be' : '#535852', left: '#5f655d', right: '#3b403a' },
+          { top: frost ? '#9eb0be' : '#574e47', left: '#665b52', right: '#403832' },
+          { top: frost ? '#9eb0be' : '#465258', left: '#505e64', right: '#2e383d' }
+        ];
     const mc = metalCols[variant % metalCols.length];
 
     const box = drawIsoBox(ctx, ox, oy, lenSW, lenSE, bh, {
       top: mc.top,
       left: mc.left,
       right: mc.right,
-      edgeLight: 'rgba(210, 224, 236, 0.34)',
-      outline: 'rgba(12, 16, 20, 0.78)'
+      edgeLight: isFlir ? 'rgba(110, 124, 138, 0.35)' : 'rgba(210, 224, 236, 0.34)',
+      outline: '#0e1216',
+      outlineWidth: 1.05
     });
 
-    // Vertical corrugated sheet-metal ribs ("профлист") along both walls
-    for (let u = 0.12; u < 0.96; u += 0.12) {
-      // SW wall ribs
+    // Corrugated sheet-metal vertical ribs ("профлист")
+    for (let u = 0.1; u < 0.96; u += 0.11) {
       const lx = ox - lenSW * u;
       const ly = oy - lenSW * 0.5 * u;
-      ctx.strokeStyle = 'rgba(15, 20, 26, 0.38)';
+      ctx.strokeStyle = 'rgba(12, 16, 20, 0.42)';
       ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      ctx.moveTo(lx, ly - 1); ctx.lineTo(lx, ly - bh + 1);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(220, 232, 242, 0.16)';
-      ctx.lineWidth = 0.5;
-      ctx.beginPath();
-      ctx.moveTo(lx - 0.8, ly - 1); ctx.lineTo(lx - 0.8, ly - bh + 1);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(lx, ly - 1); ctx.lineTo(lx, ly - bh + 1); ctx.stroke();
 
-      // SE wall ribs
       const rx = ox + lenSE * u;
       const ry = oy - lenSE * 0.5 * u;
-      ctx.strokeStyle = 'rgba(10, 14, 18, 0.44)';
-      ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry - 1); ctx.lineTo(rx, ry - bh + 1);
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(8, 11, 15, 0.48)';
+      ctx.beginPath(); ctx.moveTo(rx, ry - 1); ctx.lineTo(rx, ry - bh + 1); ctx.stroke();
     }
 
-    // Large sliding rusted steel freight door on SW wall
-    const d1x = ox - lenSW * 0.25;
-    const d1y = oy - lenSW * 0.125;
-    const d2x = ox - lenSW * 0.72;
-    const d2y = oy - lenSW * 0.36;
-    ctx.fillStyle = '#2d333b';
+    // Large rusted steel freight doors on SW wall
+    const d1x = ox - lenSW * 0.24;
+    const d1y = oy - lenSW * 0.12;
+    const d2x = ox - lenSW * 0.74;
+    const d2y = oy - lenSW * 0.37;
+    ctx.fillStyle = isFlir ? '#1e232a' : '#2a3038';
     ctx.beginPath();
-    ctx.moveTo(d1x, d1y);
-    ctx.lineTo(d2x, d2y);
-    ctx.lineTo(d2x, d2y - 9.5);
-    ctx.lineTo(d1x, d1y - 9.5);
+    ctx.moveTo(d1x, d1y); ctx.lineTo(d2x, d2y);
+    ctx.lineTo(d2x, d2y - 10); ctx.lineTo(d1x, d1y - 10);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#7c4c30';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = isFlir ? '#4d5866' : '#854b2c';
+    ctx.lineWidth = 0.9;
     ctx.stroke();
 
-    // Shallow pitched corrugated roof ridge + skylights + rust patches
-    const rRidge1 = [(box.pL[0] + box.pB[0]) * 0.5, (box.pL[1] + box.pB[1]) * 0.5 - bh - 3.6];
-    const rRidge2 = [(box.pT[0] + box.pR[0]) * 0.5, (box.pT[1] + box.pR[1]) * 0.5 - bh - 3.6];
+    // Pitched corrugated steel roof
+    const rRidge1 = [(box.pL[0] + box.pB[0]) * 0.5, (box.pL[1] + box.pB[1]) * 0.5 - bh - 4.2];
+    const rRidge2 = [(box.pT[0] + box.pR[0]) * 0.5, (box.pT[1] + box.pR[1]) * 0.5 - bh - 4.2];
 
-    // Left sunlit roof slope
-    ctx.fillStyle = frost ? '#b7c7d4' : '#626f7d';
+    ctx.fillStyle = isFlir ? '#3d4652' : frost ? '#b7c7d4' : '#616d7a';
     ctx.beginPath();
-    ctx.moveTo(box.pL[0], box.pL[1] - bh);
-    ctx.lineTo(box.pT[0], box.pT[1] - bh);
-    ctx.lineTo(rRidge2[0], rRidge2[1]);
-    ctx.lineTo(rRidge1[0], rRidge1[1]);
+    ctx.moveTo(box.pL[0], box.pL[1] - bh); ctx.lineTo(box.pT[0], box.pT[1] - bh);
+    ctx.lineTo(rRidge2[0], rRidge2[1]); ctx.lineTo(rRidge1[0], rRidge1[1]);
     ctx.closePath();
     ctx.fill();
 
-    // Right shaded roof slope
-    ctx.fillStyle = frost ? '#8ea0ae' : '#3d4752';
+    ctx.fillStyle = isFlir ? '#283038' : frost ? '#8ea0ae' : '#3c4550';
     ctx.beginPath();
-    ctx.moveTo(box.pB[0], box.pB[1] - bh);
-    ctx.lineTo(box.pR[0], box.pR[1] - bh);
-    ctx.lineTo(rRidge2[0], rRidge2[1]);
-    ctx.lineTo(rRidge1[0], rRidge1[1]);
+    ctx.moveTo(box.pB[0], box.pB[1] - bh); ctx.lineTo(box.pR[0], box.pR[1] - bh);
+    ctx.lineTo(rRidge2[0], rRidge2[1]); ctx.lineTo(rRidge1[0], rRidge1[1]);
     ctx.closePath();
     ctx.fill();
 
-    // Roof seam lines + rust patches ("ржавчина")
-    ctx.strokeStyle = 'rgba(18, 22, 28, 0.36)';
-    ctx.lineWidth = 0.65;
-    for (let u = 0.2; u <= 0.8; u += 0.2) {
-      const mx = rRidge1[0] + (rRidge2[0] - rRidge1[0]) * u;
-      const my = rRidge1[1] + (rRidge2[1] - rRidge1[1]) * u;
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.lineTo(mx - lenSW * 0.45, my - lenSW * 0.22 + 3.4);
-      ctx.moveTo(mx, my);
-      ctx.lineTo(mx + lenSW * 0.45, my + lenSW * 0.22 + 3.4);
-      ctx.stroke();
-    }
-    for (let r = 0; r < 5; r++) {
-      ctx.fillStyle = 'rgba(138, 68, 34, 0.44)';
-      ctx.beginPath();
-      ctx.ellipse(
-        (rng() - 0.5) * 20,
-        -bh - 2 + (rng() - 0.5) * 7,
-        2.2 + rng() * 2.5,
-        1.1 + rng(),
-        0.2,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
+    // Torn roof shell breach exposing internal steel roof trusses ("пробитый ржавый профлист и фермы")
+    const hx = (rRidge1[0] + rRidge2[0]) * 0.5 + (variant % 2 === 0 ? -3 : 4);
+    const hy = (rRidge1[1] + rRidge2[1]) * 0.5 + 1.5;
+    ctx.fillStyle = '#111418';
+    ctx.beginPath();
+    ctx.moveTo(hx - 7.5, hy - 1.5);
+    ctx.lineTo(hx + 2, hy - 4.5);
+    ctx.lineTo(hx + 8.5, hy + 0.5);
+    ctx.lineTo(hx + 1, hy + 4.8);
+    ctx.lineTo(hx - 6.5, hy + 2.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Exposed steel roof trusses inside the dark breach
+    ctx.strokeStyle = isFlir ? '#637180' : '#8f5a38';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(hx - 6, hy + 1); ctx.lineTo(hx + 5, hy - 2.5);
+    ctx.moveTo(hx - 3, hy + 3); ctx.lineTo(hx + 7, hy - 0.5);
+    ctx.moveTo(hx - 3, hy - 2.5); ctx.lineTo(hx + 1, hy + 3.5);
+    ctx.moveTo(hx + 2, hy - 3.5); ctx.lineTo(hx + 4, hy + 2.2);
+    ctx.stroke();
+
+    // Heavy rust patches on corrugated roof & walls ("ржавчина")
+    if (!isFlir) {
+      for (let r = 0; r < 7; r++) {
+        ctx.fillStyle = 'rgba(138, 64, 30, 0.5)';
+        ctx.beginPath();
+        ctx.ellipse(
+          (rng() - 0.5) * 24,
+          -bh - 2 + (rng() - 0.5) * 8,
+          2.4 + rng() * 2.8,
+          1.2 + rng(),
+          0.2,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
     }
 
-    // Industrial metal exhaust vents on ridge
-    for (const u of [0.3, 0.7]) {
+    // Industrial exhaust stacks
+    for (const u of [0.22, 0.78]) {
       const vx = rRidge1[0] + (rRidge2[0] - rRidge1[0]) * u;
       const vy = rRidge1[1] + (rRidge2[1] - rRidge1[1]) * u;
-      ctx.fillStyle = '#7d8792';
-      ctx.fillRect(vx - 1.8, vy - 3.2, 3.6, 3.2);
-      ctx.fillStyle = '#3c434c';
-      ctx.fillRect(vx - 2.3, vy - 4.0, 4.6, 1.1);
+      ctx.fillStyle = isFlir ? '#4e5966' : '#76808a';
+      ctx.fillRect(vx - 1.8, vy - 3.6, 3.6, 3.6);
+      ctx.fillStyle = '#252a30';
+      ctx.fillRect(vx - 2.3, vy - 4.4, 4.6, 1.1);
     }
   });
 }
 
+/**
+ * Grim Eastern-Front Autumn-Winter Shattered Shelterbelt ("суровая осенне-зимняя посадка"):
+ * Blackened splintered trunks, toppled logs, sparse brown-olive winter needles & bare dead branches.
+ * ZERO bright-green toy Christmas trees!
+ */
 function bakeForestCluster(weather, variant) {
   const rng = makeRng(13229 + variant * 1291 + weather.charCodeAt(0) * 31);
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
 
-  return createSprite(76, 72, 38, 52, (ctx) => {
-    const trees = [
-      { x: -13, y: -4, s: 0.92, autumn: variant === 1 },
-      { x: 11, y: -3, s: 0.88, autumn: false },
-      { x: -2, y: -9, s: 1.08, autumn: variant === 2 },
-      { x: 3, y: 2, s: 0.95, autumn: false }
+  return createSprite(84, 82, 42, 60, (ctx) => {
+    // 1. Fallen toppled shell-snapped tree trunk lying across forest floor ("поваленные деревья")
+    drawSoftShadow(ctx, 2, 5.5, 19, 8.5, 0.36);
+    ctx.strokeStyle = isFlir ? '#343c46' : '#3a2b1d';
+    ctx.lineWidth = 3.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-16, 4);
+    ctx.lineTo(11, -2.5);
+    ctx.stroke();
+    ctx.strokeStyle = isFlir ? '#4a5562' : '#5c4631';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-15, 3.2);
+    ctx.lineTo(9, -3.1);
+    ctx.stroke();
+
+    // 2. Mix of blackened splintered trunks, bare crooked winter trees & sparse brown-pine conifers
+    const items = [
+      { x: -14, y: -4, h: 21, kind: variant === 0 ? 'bare' : 'pine' },
+      { x: 12, y: -3, h: 19, kind: variant === 2 ? 'splinter' : 'bare' },
+      { x: -2, y: -9, h: 25, kind: variant === 1 ? 'bare' : 'pine' },
+      { x: 5, y: 2, h: 16, kind: 'splinter' },
+      { x: -8, y: 3, h: 18, kind: 'bare' }
     ];
 
-    for (const tr of trees) {
-      const px = tr.x + (rng() - 0.5) * 3;
+    for (const tr of items) {
+      const px = tr.x + (rng() - 0.5) * 3.5;
       const py = tr.y + (rng() - 0.5) * 2.5;
-      const s = tr.s;
+      drawSoftShadow(ctx, px + 2.5, py + 6.5, 6.8, 2.8, 0.34);
 
-      drawSoftShadow(ctx, px + 3, py + 7.5 * s, 8 * s, 3.6 * s, 0.34);
+      if (tr.kind === 'splinter') {
+        // Artillery-shattered blackened tree stump ("почерневший расщеплённый ствол")
+        ctx.fillStyle = isFlir ? '#2c333c' : '#29211a';
+        ctx.beginPath();
+        ctx.moveTo(px - 2.2, py + 6);
+        ctx.lineTo(px - 1.8, py - tr.h * 0.55);
+        ctx.lineTo(px - 0.6, py - tr.h * 0.72);
+        ctx.lineTo(px + 0.5, py - tr.h * 0.5);
+        ctx.lineTo(px + 1.8, py - tr.h * 0.64);
+        ctx.lineTo(px + 2.2, py + 6);
+        ctx.closePath();
+        ctx.fill();
+        // Exposed pale wood splinter tip
+        ctx.strokeStyle = isFlir ? '#525d6b' : '#8a7352';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(px - 0.8, py - tr.h * 0.58);
+        ctx.lineTo(px - 0.5, py - tr.h * 0.75);
+        ctx.stroke();
+      } else if (tr.kind === 'bare') {
+        // Grim bare autumn-winter deciduous tree with crooked forked branches & sparse dry rust foliage
+        ctx.strokeStyle = isFlir ? '#343d48' : '#30251c';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(px, py + 6.5);
+        ctx.lineTo(px - 0.8, py - tr.h * 0.55);
+        ctx.stroke();
 
-      // Textured bark trunk
-      ctx.fillStyle = '#47311d';
-      ctx.fillRect(px - 1.5 * s, py - 1, 3 * s, 8.5 * s);
-      ctx.fillStyle = '#684a2d';
-      ctx.fillRect(px - 1.5 * s, py - 1, 1.1 * s, 8.5 * s);
-
-      if (tr.autumn && !frost) {
-        // Scarred Donbas autumn birch/oak canopy
-        const puffs = [
-          [-4 * s, -7 * s, 5.5 * s, '#6c4924'],
-          [3.5 * s, -6 * s, 5.2 * s, '#56391d'],
-          [0, -11.5 * s, 6.0 * s, '#8d622e'],
-          [-2.5 * s, -12.5 * s, 4.0 * s, '#b0803a']
+        // Crooked branches
+        ctx.lineWidth = 1.25;
+        const branches = [
+          [-0.8, -tr.h * 0.45, -8.5, -tr.h * 0.82],
+          [-0.5, -tr.h * 0.52, 7.5, -tr.h * 0.86],
+          [-0.6, -tr.h * 0.35, -6.5, -tr.h * 0.58],
+          [-0.4, -tr.h * 0.4, 6.2, -tr.h * 0.6],
+          [-0.8, -tr.h * 0.55, -1.2, -tr.h]
         ];
-        for (const [ox, oy, rad, col] of puffs) {
-          ctx.fillStyle = col;
+        for (const [x1, y1, x2, y2] of branches) {
           ctx.beginPath();
-          ctx.arc(px + ox, py + oy, rad, 0, Math.PI * 2);
+          ctx.moveTo(px + x1, py + y1);
+          ctx.lineTo(px + x2, py + y2);
+          ctx.stroke();
+        }
+
+        // Sparse muted dry russet-ochre clinging winter leaves (or frost rime)
+        const leafCols = isFlir
+          ? ['rgba(58, 68, 78, 0.5)', 'rgba(42, 50, 58, 0.55)']
+          : frost
+            ? ['rgba(182, 198, 212, 0.55)', 'rgba(112, 122, 130, 0.45)']
+            : ['rgba(104, 66, 36, 0.62)', 'rgba(84, 58, 34, 0.58)', 'rgba(124, 86, 44, 0.52)'];
+        for (let k = 0; k < 6; k++) {
+          ctx.fillStyle = leafCols[k % leafCols.length];
+          ctx.beginPath();
+          ctx.ellipse(
+            px + (rng() - 0.5) * 14,
+            py - tr.h * (0.52 + rng() * 0.45),
+            2.8 + rng() * 2.4,
+            1.8 + rng() * 1.6,
+            (rng() - 0.5) * 0.8,
+            0,
+            Math.PI * 2
+          );
           ctx.fill();
         }
       } else {
-        // Multi-tier conifer pine/spruce with directional NW needle highlights
-        const tiers = [
-          { y0: -9, y1: 3, w: 8.8, dark: '#1c2619', mid: '#293722', hi: '#3c4e30' },
-          { y0: -14.5, y1: -2.5, w: 7.2, dark: '#212c1d', mid: '#314028', hi: '#465a38' },
-          { y0: -19.5, y1: -8, w: 5.0, dark: '#273422', mid: '#384a2f', hi: '#526841' }
-        ];
-        for (const t of tiers) {
-          // Full jagged bough silhouette
-          ctx.fillStyle = t.dark;
-          ctx.beginPath();
-          ctx.moveTo(px, py + t.y0 * s);
-          ctx.lineTo(px + t.w * s, py + t.y1 * s);
-          ctx.lineTo(px + t.w * 0.35 * s, py + (t.y1 + 1.2) * s);
-          ctx.lineTo(px - t.w * 0.35 * s, py + (t.y1 + 1.2) * s);
-          ctx.lineTo(px - t.w * s, py + t.y1 * s);
-          ctx.closePath();
-          ctx.fill();
+        // War-scorched sparse dark brown-olive pine ("редкая бурая хвоя") — organic ragged boughs, NOT smooth cones!
+        ctx.fillStyle = isFlir ? '#2b323b' : '#35261a';
+        ctx.fillRect(px - 1.3, py - tr.h * 0.78, 2.6, tr.h * 0.78 + 6.5);
 
-          // Sunlit NW half
-          ctx.fillStyle = t.mid;
-          ctx.beginPath();
-          ctx.moveTo(px, py + t.y0 * s);
-          ctx.lineTo(px + 1.2 * s, py + (t.y1 + 0.5) * s);
-          ctx.lineTo(px - t.w * s, py + t.y1 * s);
-          ctx.closePath();
-          ctx.fill();
+        const boughY = [0.22, 0.42, 0.62, 0.8, 0.96];
+        for (let b = 0; b < boughY.length; b++) {
+          const by = py - tr.h * boughY[b];
+          const span = (1 - b * 0.16) * 8.5;
+          const darkCol = isFlir ? '#242b33' : '#2a2d21';
+          const brownCol = isFlir ? '#38424e' : frost ? '#788894' : '#4a432d';
+          const needleCol = isFlir ? '#495462' : frost ? '#b4c6d4' : '#5c4e33';
 
-          // Highlight needle rim
-          ctx.fillStyle = frost ? 'rgba(225, 240, 252, 0.72)' : t.hi;
-          ctx.beginPath();
-          ctx.moveTo(px, py + t.y0 * s);
-          ctx.lineTo(px - t.w * 0.65 * s, py + (t.y1 - 1.5) * s);
-          ctx.lineTo(px - 1 * s, py + (t.y0 + 5) * s);
-          ctx.closePath();
-          ctx.fill();
+          // Irregular jagged clusters instead of triangle cones
+          for (let c = -2; c <= 2; c++) {
+            const cx = px + (c / 2) * span + (rng() - 0.5) * 2.2;
+            const cy = by + Math.abs(c) * 0.8 + (rng() - 0.5) * 1.4;
+            const rx = 2.6 + rng() * 2.0;
+            const ry = 1.5 + rng() * 1.3;
+            ctx.fillStyle = c < 0 ? needleCol : c === 0 ? brownCol : darkCol;
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, rx, ry, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
     }
@@ -1556,126 +1841,120 @@ function bakeForestCluster(weather, variant) {
 }
 
 function bakeFieldBunker(weather) {
+  const isFlir = weather === 'flir';
   const frost = weather === 'winter_frost';
-  return createSprite(72, 58, 36, 38, (ctx) => {
-    drawSoftShadow(ctx, 2, 6, 18, 8.5, 0.44);
+  return createSprite(76, 62, 38, 40, (ctx) => {
+    drawSoftShadow(ctx, 2, 6, 19, 9, 0.5);
 
-    // Sandbag revetment collar around concrete pillbox
     for (let i = -3; i <= 3; i++) {
-      const bx = i * 4.4;
+      const bx = i * 4.5;
       const by = 5.5 - Math.abs(i) * 0.8;
-      ctx.fillStyle = frost ? '#aab3b9' : '#9c8a62';
-      ctx.beginPath();
-      ctx.ellipse(bx, by, 3.2, 1.85, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#382e1e';
-      ctx.lineWidth = 0.6;
+      ctx.fillStyle = isFlir ? '#48525e' : frost ? '#aab3b9' : '#9c8a62';
+      ctx.beginPath(); ctx.ellipse(bx, by, 3.2, 1.85, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#252016';
+      ctx.lineWidth = 0.65;
       ctx.stroke();
     }
 
-    // Isometric reinforced concrete pillbox body
-    drawIsoBox(ctx, 0, 6.5, 13, 13, 10, {
-      top: frost ? '#bccad5' : '#797d7f',
-      left: '#6d7174',
-      right: '#494c50',
-      edgeLight: 'rgba(235, 240, 245, 0.38)',
-      outline: '#1d2024'
+    drawIsoBox(ctx, 0, 6.5, 13.5, 13.5, 10.2, {
+      top: isFlir ? '#3e4752' : frost ? '#bccad5' : '#787c7e',
+      left: isFlir ? '#353e48' : '#6c7073',
+      right: isFlir ? '#242a32' : '#484b4f',
+      edgeLight: isFlir ? 'rgba(120, 134, 148, 0.38)' : 'rgba(235, 240, 245, 0.38)',
+      outline: '#121518',
+      outlineWidth: 1.0
     });
 
-    // Dark recessed firing embrasure slit on both front faces
-    ctx.fillStyle = '#0e1114';
+    ctx.fillStyle = '#0c0f12';
     ctx.beginPath();
-    ctx.moveTo(-2, -1); ctx.lineTo(-10, -5); ctx.lineTo(-10, -2.4); ctx.lineTo(-2, 1.6);
+    ctx.moveTo(-2, -1); ctx.lineTo(-10.5, -5.2); ctx.lineTo(-10.5, -2.4); ctx.lineTo(-2, 1.8);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(2, -1); ctx.lineTo(10, -5); ctx.lineTo(10, -2.4); ctx.lineTo(2, 1.6);
+    ctx.moveTo(2, -1); ctx.lineTo(10.5, -5.2); ctx.lineTo(10.5, -2.4); ctx.lineTo(2, 1.8);
     ctx.closePath();
     ctx.fill();
 
-    // Overhead timber logs & camo mesh drape on roof
-    ctx.strokeStyle = '#5d472e';
-    ctx.lineWidth = 1.6;
-    for (let l = -4; l <= 4; l += 2.2) {
+    // Timber log roof blast layer + camo net
+    ctx.strokeStyle = isFlir ? '#4c5662' : '#5d472e';
+    ctx.lineWidth = 1.8;
+    for (let l = -4.5; l <= 4.5; l += 2.2) {
       ctx.beginPath();
-      ctx.moveTo(-8 + l, -10.5 + l * 0.5);
-      ctx.lineTo(2 + l, -15.5 + l * 0.5);
+      ctx.moveTo(-8.5 + l, -10.8 + l * 0.5);
+      ctx.lineTo(2.5 + l, -16 + l * 0.5);
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(62, 78, 46, 0.58)';
+    ctx.fillStyle = isFlir ? 'rgba(66, 76, 88, 0.62)' : 'rgba(62, 76, 46, 0.64)';
     ctx.beginPath();
-    ctx.ellipse(0, -11, 10, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -11.5, 10.5, 4.8, 0, 0, Math.PI * 2);
     ctx.fill();
   });
 }
 
-function bakeSupplyHub(faction) {
-  const pal = getHdFactionPalette(faction);
-  return createSprite(72, 62, 36, 42, (ctx) => {
-    drawSoftShadow(ctx, 2, 5, 19, 9, 0.4);
+function bakeSupplyHub(faction, isFlir = false) {
+  const pal = getHdFactionPalette(faction, isFlir);
+  return createSprite(76, 66, 38, 44, (ctx) => {
+    drawSoftShadow(ctx, 2, 5.5, 20, 9.5, 0.48);
 
-    // Timber logistics pallet pad
-    ctx.fillStyle = '#4e4232';
+    ctx.fillStyle = isFlir ? '#2c333c' : '#4e4232';
     ctx.beginPath();
-    ctx.moveTo(-16, 1); ctx.lineTo(0, -7); ctx.lineTo(16, 1); ctx.lineTo(0, 9);
+    ctx.moveTo(-16.5, 1); ctx.lineTo(0, -7.2); ctx.lineTo(16.5, 1); ctx.lineTo(0, 9.2);
     ctx.closePath();
     ctx.fill();
 
-    // Ribbed olive canvas logistics tent
-    drawIsoBox(ctx, -3, 3.5, 10, 9, 8.5, {
+    drawIsoBox(ctx, -3, 3.8, 10.5, 9.5, 8.8, {
       top: pal.canvasTop,
       left: pal.canvasLeft,
       right: pal.canvasRight,
-      edgeLight: 'rgba(220, 230, 200, 0.32)',
-      outline: '#1f251b'
+      edgeLight: pal.hullEdge,
+      outline: pal.outline,
+      outlineWidth: 1.0
     });
-    // Tent pitched ridge
     ctx.fillStyle = pal.canvasTop;
     ctx.beginPath();
-    ctx.moveTo(-13, -10); ctx.lineTo(-4, -15.5); ctx.lineTo(6, -10.5); ctx.lineTo(-3, -5);
+    ctx.moveTo(-13.5, -10); ctx.lineTo(-4, -15.8); ctx.lineTo(6.5, -10.5); ctx.lineTo(-3, -5);
     ctx.closePath();
     ctx.fill();
 
-    // Stacked wooden ammo crates
-    drawIsoBox(ctx, 10, 4, 4.5, 4, 3.8, {
-      top: '#8c7648', left: '#73603a', right: '#4f4126', outline: '#241e12'
+    drawIsoBox(ctx, 10.5, 4.2, 4.6, 4.2, 4.0, {
+      top: isFlir ? '#707e8c' : '#8c7648',
+      left: isFlir ? '#55616e' : '#73603a',
+      right: isFlir ? '#39424d' : '#4f4126',
+      outline: '#161410',
+      outlineWidth: 0.85
     });
-    drawIsoBox(ctx, 10, 0.2, 4, 3.5, 3.2, {
-      top: '#7a8a52', left: '#606e3f', right: '#424d2a', outline: '#1c2112'
+    drawIsoBox(ctx, 10.5, 0.2, 4.0, 3.6, 3.3, {
+      top: isFlir ? '#8493a3' : '#7a8a52',
+      left: isFlir ? '#647280' : '#606e3f',
+      right: isFlir ? '#424c57' : '#424d2a',
+      outline: '#161810',
+      outlineWidth: 0.8
     });
 
-    // Fuel drums
-    for (const [dx, dy, col] of [[-14, 1, '#924432'], [-10.5, 2.8, '#4a6845']]) {
+    for (const [dx, dy, col] of [[-14.5, 1, isFlir ? '#9eb0c2' : '#924432'], [-10.8, 2.8, isFlir ? '#6d7c8c' : '#4a6845']]) {
       ctx.fillStyle = col;
-      ctx.fillRect(dx - 2, dy - 6, 4, 6);
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.beginPath();
-      ctx.ellipse(dx, dy - 6, 2, 1, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(dx - 2, dy - 6.2, 4.2, 6.2);
+      ctx.strokeStyle = '#121518';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(dx - 2, dy - 6.2, 4.2, 6.2);
     }
 
-    // Faction pennant mast
-    ctx.strokeStyle = '#cfd8dc';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(-4, -15); ctx.lineTo(-4, -26);
-    ctx.stroke();
+    ctx.strokeStyle = '#d0dbe4';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath(); ctx.moveTo(-4, -15); ctx.lineTo(-4, -27); ctx.stroke();
     ctx.fillStyle = pal.iff;
-    ctx.beginPath();
-    ctx.moveTo(-4, -26); ctx.lineTo(6.5, -23.2); ctx.lineTo(-4, -20.5);
-    ctx.closePath();
+    ctx.beginPath(); ctx.moveTo(-4, -27); ctx.lineTo(7, -24.2); ctx.lineTo(-4, -21.4); ctx.closePath();
     ctx.fill();
   });
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// 2.5D HD ISOMETRIC UNIT SPRITES (All 26 unit types × Blue/Red)
-// Anchor at (34, 42) so (0, 0) matches UnitGfx local origin and y=+9 is ground!
+// 2.5D HD ISOMETRIC UNIT SPRITES (80×80 logical = 160×160 px @ 2x)
+// Larger, sharper silhouettes with crisp 1.1–1.4px dark outlines,
+// dense under-hull AO shadows, and dedicated White-Hot FLIR thermal rendering!
+// Anchor at (40, 48) -> local (0, 0) matches UnitGfx center, ground at y = +9.
 // ═══════════════════════════════════════════════════════════════════════
 
-/**
- * Draw a crisp 2.5D isometric soldier figure in helmet & plate carrier.
- */
 function drawHdSoldier(ctx, x, y, pal, opts = {}) {
   const {
     scale = 1,
@@ -1685,872 +1964,944 @@ function drawHdSoldier(ctx, x, y, pal, opts = {}) {
     hasGoggles = false,
     gogglesColor = '#38bdf8',
     hasController = false,
-    rifleAngle = -0.35
+    rifleAngle = -0.32
   } = opts;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Soft individual boot shadow
-  drawSoftShadow(ctx, 0.8, kneeling ? 4.2 : 6.4, 4.4, 2.0, 0.42);
+  // Dense individual AO boot shadow
+  drawSoftShadow(ctx, 0.8, kneeling ? 4.4 : 6.8, 4.6, 2.1, 0.5);
 
-  // Boots & camo trousers
+  // Boots & trousers with crisp dark outline
   if (kneeling) {
-    ctx.fillStyle = '#1b1f22';
-    ctx.fillRect(-3.5, 2.2, 6.2, 2.4);
+    ctx.fillStyle = pal.isFlir ? '#8496a8' : '#1b1f22';
+    ctx.fillRect(-3.8, 2.2, 6.6, 2.6);
     ctx.fillStyle = pal.uniformDark;
-    ctx.fillRect(-2.6, 0.2, 4.8, 2.6);
+    ctx.fillRect(-2.8, 0.2, 5.2, 2.6);
   } else {
     ctx.fillStyle = pal.uniformDark;
-    ctx.fillRect(-2.4, 1.2, 2.1, 4.4);
-    ctx.fillRect(0.6, 1.2, 2.1, 4.4);
-    ctx.fillStyle = '#191c1f';
-    ctx.fillRect(-2.6, 4.8, 2.4, 1.6);
-    ctx.fillRect(0.6, 4.8, 2.5, 1.6);
+    ctx.fillRect(-2.6, 1.2, 2.3, 4.6);
+    ctx.fillRect(0.6, 1.2, 2.3, 4.6);
+    ctx.fillStyle = pal.isFlir ? '#6d7e90' : '#16191c';
+    ctx.fillRect(-2.8, 5.0, 2.6, 1.8);
+    ctx.fillRect(0.5, 5.0, 2.7, 1.8);
   }
 
-  // Torso + tactical backpack
-  const ty = kneeling ? -4.2 : -5.8;
+  // Torso + tactical rucksack + plate carrier ("бронежилет")
+  const ty = kneeling ? -4.5 : -6.2;
   ctx.fillStyle = pal.uniformDark;
-  ctx.fillRect(-4.2, ty + 0.5, 2.2, 5.2); // pack
+  ctx.fillRect(-4.5, ty + 0.5, 2.4, 5.5);
+
   ctx.fillStyle = pal.uniform;
-  ctx.fillRect(-2.8, ty, 5.8, 7.2);
+  ctx.fillRect(-3.0, ty, 6.2, 7.6);
+  ctx.strokeStyle = pal.outline;
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(-3.0, ty, 6.2, 7.6);
 
-  // Plate carrier body armor ("бронежилет") with NW highlight & MOLLE pouches
+  // Plate carrier + MOLLE magazine pouches
   ctx.fillStyle = pal.vest;
-  ctx.fillRect(-2.6, ty + 0.8, 5.4, 4.6);
-  ctx.fillStyle = 'rgba(215, 222, 210, 0.22)';
-  ctx.fillRect(-2.6, ty + 0.8, 2.2, 4.4);
-  ctx.fillStyle = '#3b423c';
-  ctx.fillRect(-2.1, ty + 3.4, 4.4, 1.4); // mag pouches
+  ctx.fillRect(-2.7, ty + 0.8, 5.6, 4.8);
+  ctx.fillStyle = pal.isFlir ? 'rgba(255, 255, 255, 0.42)' : 'rgba(220, 226, 212, 0.24)';
+  ctx.fillRect(-2.7, ty + 0.8, 2.4, 4.6);
+  ctx.fillStyle = pal.isFlir ? '#a8bad0' : '#3a423b';
+  ctx.fillRect(-2.2, ty + 3.5, 4.6, 1.5);
 
-  // Subtle faction armband / IFF shoulder patch
+  // Faction IFF shoulder band
   ctx.fillStyle = pal.iff;
-  ctx.fillRect(-2.8, ty + 1.2, 1.4, 1.5);
+  ctx.fillRect(-3.0, ty + 1.2, 1.5, 1.6);
 
-  // Face / neck
-  const hy = ty - 2.3;
-  ctx.fillStyle = '#cfa98a';
+  // Face / neck (warm bright in FLIR!)
+  const hy = ty - 2.4;
+  ctx.fillStyle = pal.isFlir ? '#ffffff' : '#d2ad8e';
   ctx.beginPath();
-  ctx.arc(0.2, hy, 2.4, 0, Math.PI * 2);
+  ctx.arc(0.2, hy, 2.55, 0, Math.PI * 2);
   ctx.fill();
 
-  // Kevlar combat helmet ("каска") with directional NW specular glint
+  // Combat helmet ("каска") with crisp dark outline & NW specular highlight
   ctx.fillStyle = pal.helmet;
   ctx.beginPath();
-  ctx.arc(0.1, hy - 0.6, 2.9, Math.PI * 0.92, Math.PI * 2.08);
+  ctx.arc(0.1, hy - 0.6, 3.1, Math.PI * 0.9, Math.PI * 2.1);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = 'rgba(230, 238, 225, 0.34)';
+  ctx.strokeStyle = pal.outline;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.fillStyle = pal.isFlir ? '#ffffff' : 'rgba(235, 242, 230, 0.38)';
   ctx.beginPath();
-  ctx.arc(-0.9, hy - 1.6, 1.1, 0, Math.PI * 2);
+  ctx.arc(-0.9, hy - 1.7, 1.15, 0, Math.PI * 2);
   ctx.fill();
 
-  // FPV goggles visor
   if (hasGoggles) {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-1.8, hy - 1.0, 4.4, 2.0);
-    ctx.fillStyle = gogglesColor;
-    ctx.fillRect(-1.2, hy - 0.6, 3.2, 1.1);
+    ctx.fillStyle = '#0c121a';
+    ctx.fillRect(-1.9, hy - 1.0, 4.6, 2.1);
+    ctx.fillStyle = pal.isFlir ? '#ffffff' : gogglesColor;
+    ctx.fillRect(-1.2, hy - 0.6, 3.4, 1.15);
   }
 
-  // Equipment in hands
+  // Weapon held at shoulder ("оружие у плеча") / controller / mine detector
   if (hasController) {
-    ctx.fillStyle = '#27323f';
-    ctx.fillRect(1.8, ty + 2.4, 4.4, 2.6);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(2.6, ty + 1.5, 0.7, 1.1);
-    ctx.fillRect(4.6, ty + 1.5, 0.7, 1.1);
+    ctx.fillStyle = pal.isFlir ? '#c8daf0' : '#26313e';
+    ctx.fillRect(1.8, ty + 2.4, 4.6, 2.7);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(2.7, ty + 1.4, 0.8, 1.2);
+    ctx.fillRect(4.8, ty + 1.4, 0.8, 1.2);
   } else if (hasDetector) {
-    // Sapper mine-detector wand
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = pal.isFlir ? '#dce8f5' : '#94a3b8';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(1.5, ty + 3);
-    ctx.lineTo(8.5, 5.2);
+    ctx.moveTo(1.6, ty + 3);
+    ctx.lineTo(9.0, 5.4);
     ctx.stroke();
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
-    ctx.ellipse(9.2, 5.4, 2.6, 1.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(9.6, 5.6, 2.8, 1.3, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 0.65;
+    ctx.lineWidth = 0.7;
     ctx.stroke();
   } else {
-    // Assault rifle / carbine
     ctx.save();
-    ctx.translate(1.2, ty + 2.8);
+    ctx.translate(0.8, ty + 2.2);
     ctx.rotate(rifleAngle);
-    ctx.fillStyle = '#171b20';
-    ctx.fillRect(-2.5, -0.8, 9.5, 1.6);
-    ctx.fillStyle = '#474f57';
-    ctx.fillRect(1, -1.1, 3.2, 0.7);
-    ctx.fillRect(0.8, 0.6, 1.2, 2.2); // magazine
+    ctx.fillStyle = pal.isFlir ? '#647486' : '#14181c';
+    ctx.fillRect(-2.6, -0.9, 10.6, 1.8);
+    ctx.fillStyle = pal.isFlir ? '#eef6ff' : '#4a535c';
+    ctx.fillRect(1.2, -1.2, 4.2, 0.8);
+    ctx.fillRect(1.0, 0.7, 1.3, 2.4); // curved magazine
     ctx.restore();
   }
 
-  // Heavy ballistic assault shield
   if (hasShield) {
-    ctx.fillStyle = '#252e38';
-    ctx.fillRect(2.6, ty - 1.8, 5.0, 11.2);
-    ctx.strokeStyle = pal.iff;
-    ctx.lineWidth = 0.85;
-    ctx.strokeRect(2.6, ty - 1.8, 5.0, 11.2);
+    ctx.fillStyle = pal.isFlir ? '#4b5664' : '#242d37';
+    ctx.fillRect(2.8, ty - 2.0, 5.4, 11.8);
+    ctx.strokeStyle = pal.isFlir ? '#cbd8e6' : pal.iff;
+    ctx.lineWidth = 0.95;
+    ctx.strokeRect(2.8, ty - 2.0, 5.4, 11.8);
     ctx.fillStyle = '#7dd3fc';
-    ctx.fillRect(3.6, ty - 0.3, 3.0, 1.6);
+    ctx.fillRect(3.8, ty - 0.4, 3.2, 1.7);
   }
 
   ctx.restore();
 }
 
-function bakeUnitSprite(spriteType, faction) {
-  const pal = getHdFactionPalette(faction);
-  return createSprite(68, 68, 34, 42, (ctx) => {
+function bakeUnitSprite(spriteType, faction, isFlir = false) {
+  const pal = getHdFactionPalette(faction, isFlir);
+  return createSprite(80, 80, 40, 48, (ctx) => {
     switch (spriteType) {
       case 'tnk': {
-        // ── Main Battle Tank (ОБТ с блоками ДЗ, башней и длинным стволом) ──
-        drawSoftShadow(ctx, 2, 10, 21, 9.5, 0.5);
+        // ── Main Battle Tank (ОБТ: клиновидная башня с ДЗ, ВЛД с ДЗ, кормовая ниша, катки, ствол с эжектором) ──
+        drawSoftShadow(ctx, 2, 10.5, 24, 11, 0.58);
 
-        // Exposed tracks + 6 road wheels on visible SE flank
-        ctx.fillStyle = '#1c1f22';
+        // Exposed heavy tracks + 6 detailed road wheels on visible SE flank
+        ctx.fillStyle = isFlir ? '#343e48' : '#171a1d';
         ctx.beginPath();
-        ctx.moveTo(-2, 12); ctx.lineTo(17, 2.5); ctx.lineTo(17, -1); ctx.lineTo(-2, 8.5);
+        ctx.moveTo(-3.5, 13.2); ctx.lineTo(19.5, 1.8); ctx.lineTo(19.5, -2.0); ctx.lineTo(-3.5, 9.4);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = '#2b2824'; // mudded road wheels
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // 6 road wheels (warm friction glow in FLIR!)
         for (let i = 0; i < 6; i++) {
-          const wx = 0.2 + i * 2.9;
-          const wy = 9.4 - i * 1.45;
-          ctx.beginPath();
-          ctx.arc(wx, wy, 1.55, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#4b4d4a';
-          ctx.beginPath();
-          ctx.arc(wx, wy, 0.75, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#2b2824';
+          const wx = -0.8 + i * 3.55;
+          const wy = 10.5 - i * 1.78;
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#2c2721';
+          ctx.beginPath(); ctx.arc(wx, wy, 1.85, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = isFlir ? '#ffffff' : '#515450';
+          ctx.beginPath(); ctx.arc(wx, wy, 0.85, 0, Math.PI * 2); ctx.fill();
         }
 
-        // Low-profile sloped MBT hull (aligned along SE axis)
-        drawIsoBox(ctx, -2, 8.5, 13, 20, 6.2, {
+        // Low-profile sloped MBT hull
+        drawIsoBox(ctx, -3.5, 9.2, 15, 23, 6.8, {
           top: pal.hullTop,
           left: pal.hullLeft,
           right: pal.hullRight,
           edgeLight: pal.hullEdge,
-          outline: '#161a16'
+          outline: pal.outline,
+          outlineWidth: 1.25
         });
 
-        // Rubber side skirt + mud splatter along SE flank
-        ctx.fillStyle = pal.hullRight;
+        // Hot rear engine deck louvers (blazing White-Hot in FLIR!)
+        ctx.fillStyle = isFlir ? pal.hotPrimary : '#272c26';
         ctx.beginPath();
-        ctx.moveTo(-2, 6.5); ctx.lineTo(17, -3.0); ctx.lineTo(17, -0.2); ctx.lineTo(-2, 9.2);
+        ctx.moveTo(4, -5.5); ctx.lineTo(13, -10.0); ctx.lineTo(6.5, -13.2); ctx.lineTo(-2.5, -8.8);
         ctx.closePath();
         ctx.fill();
-        // ERA reactive armor blocks ("блоки ДЗ") along glacis & side skirt!
-        for (let i = 0; i < 5; i++) {
-          const ex = 0 + i * 3.1;
-          const ey = 6.2 - i * 1.55;
+        ctx.strokeStyle = isFlir ? '#b0c4d8' : '#151814';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        // Side skirt + sculpted ERA reactive armor blocks along flank & glacis ("блоки ДЗ")
+        for (let i = 0; i < 6; i++) {
+          const ex = -1.2 + i * 3.35;
+          const ey = 6.8 - i * 1.68;
           ctx.fillStyle = pal.era;
           ctx.beginPath();
           ctx.moveTo(ex, ey);
-          ctx.lineTo(ex + 2.5, ey - 1.25);
-          ctx.lineTo(ex + 2.5, ey - 3.3);
-          ctx.lineTo(ex, ey - 2.05);
+          ctx.lineTo(ex + 2.8, ey - 1.4);
+          ctx.lineTo(ex + 2.8, ey - 3.9);
+          ctx.lineTo(ex, ey - 2.5);
           ctx.closePath();
           ctx.fill();
           ctx.strokeStyle = pal.eraHi;
-          ctx.lineWidth = 0.5;
+          ctx.lineWidth = 0.6;
           ctx.stroke();
         }
-        // Front glacis ERA tiles
-        for (let i = 0; i < 3; i++) {
-          const gx = -12 + i * 3.6;
-          const gy = -0.5 + i * 1.8;
+        // Glacis (ВЛД) sloped ERA brick row
+        for (let i = 0; i < 4; i++) {
+          const gx = -15.5 + i * 3.4;
+          const gy = -0.8 + i * 1.7;
           ctx.fillStyle = pal.era;
-          ctx.fillRect(gx, gy - 2.2, 2.8, 2.1);
+          ctx.fillRect(gx, gy - 2.6, 2.9, 2.4);
           ctx.strokeStyle = pal.eraHi;
-          ctx.lineWidth = 0.45;
-          ctx.strokeRect(gx, gy - 2.2, 2.8, 2.1);
+          ctx.lineWidth = 0.55;
+          ctx.strokeRect(gx, gy - 2.6, 2.9, 2.4);
         }
 
         // Rear twin external fuel drums
-        ctx.fillStyle = pal.hullRight;
-        ctx.fillRect(10.5, -10.5, 4.2, 3.0);
-        ctx.fillStyle = pal.hullTop;
-        ctx.fillRect(10.5, -11.5, 4.2, 1.3);
+        ctx.fillStyle = isFlir ? '#8496a8' : pal.hullRight;
+        ctx.fillRect(12.2, -12.0, 4.8, 3.4);
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(12.2, -12.0, 4.8, 3.4);
 
-        // Cast armored turret with Kontakt-5 ERA cheek wedges
-        drawIsoBox(ctx, -1, 0.5, 9, 10.5, 5.4, {
+        // Wedge-shaped turret + rear bustle ("кормовая ниша") + Kontakt-5 cheek ERA wedges
+        drawIsoBox(ctx, -1.5, 0.8, 10.5, 12.2, 6.0, {
           top: pal.turretTop,
           left: pal.turretLeft,
           right: pal.turretRight,
           edgeLight: pal.hullEdge,
-          outline: '#141814'
+          outline: pal.outline,
+          outlineWidth: 1.2
         });
-
-        // Turret ERA cheek blocks + commander cupola + AA MG
+        // Rear turret bustle box
+        drawIsoBox(ctx, 5.5, -3.0, 6.2, 5.2, 4.2, {
+          top: pal.turretTop, left: pal.turretLeft, right: pal.turretRight, outline: pal.outline, outlineWidth: 0.9
+        });
+        // Cheek ERA wedges + commander cupola + AA MG
         ctx.fillStyle = pal.eraHi;
-        ctx.fillRect(-7.5, -5.2, 3.6, 2.2);
-        ctx.fillStyle = '#252a27';
         ctx.beginPath();
-        ctx.ellipse(2, -7.2, 2.4, 1.3, 0, 0, Math.PI * 2);
+        ctx.moveTo(-11.5, -4.5); ctx.lineTo(-6.2, -2.0); ctx.lineTo(-6.2, -5.8); ctx.lineTo(-11.5, -8.0);
+        ctx.closePath();
         ctx.fill();
-        // Smoke discharger tubes
-        ctx.fillStyle = '#383f44';
-        ctx.fillRect(-5, -3.5, 2.4, 1.4);
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
 
-        // Long 125mm smoothbore gun barrel pointing SW/SE forward-left (classic iso forward)
-        ctx.strokeStyle = '#181c19';
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(-6, -4.5);
-        ctx.lineTo(-22, -12.2);
+        ctx.fillStyle = isFlir ? pal.hotSecondary : '#232825';
+        ctx.beginPath(); ctx.ellipse(1.5, -8.2, 2.8, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.7;
         ctx.stroke();
-        ctx.strokeStyle = pal.turretTop;
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(-6, -4.5);
-        ctx.lineTo(-22, -12.2);
-        ctx.stroke();
-        // Bore evacuator (fume extractor) bulge
-        ctx.strokeStyle = pal.hullLeft;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(-12.5, -7.6);
-        ctx.lineTo(-16.2, -9.4);
-        ctx.stroke();
-        // Subtle IFF tactical stripe on turret side
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(1.5, -3.5, 3.2, 1.6);
+
+        // Long 125mm smoothbore main gun with bore evacuator ("ствол с эжектором")
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-7, -5.2); ctx.lineTo(-26.5, -14.8); ctx.stroke();
+        ctx.strokeStyle = isFlir ? pal.barrel : pal.turretTop;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(-7, -5.2); ctx.lineTo(-26.5, -14.8); ctx.stroke();
+        // Bore evacuator bulge
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 4.8;
+        ctx.beginPath(); ctx.moveTo(-14.5, -8.9); ctx.lineTo(-19.0, -11.1); ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#ffffff' : pal.eraHi;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath(); ctx.moveTo(-14.5, -8.9); ctx.lineTo(-19.0, -11.1); ctx.stroke();
+
+        // Crisp tactical IFF mark
+        if (!isFlir) {
+          ctx.fillStyle = pal.iff;
+          ctx.fillRect(2.0, -4.0, 3.8, 1.8);
+        }
         break;
       }
 
       case 'apc': {
-        // ── BTR-82A 8×8 Armored Personnel Carrier (БТР-82) ──
-        drawSoftShadow(ctx, 2, 10, 20, 8.8, 0.46);
+        // ── BTR-82A 8×8 (8 колёс с протектором, волноотражательный щиток, боевой модуль с 30мм пушкой) ──
+        drawSoftShadow(ctx, 2, 10.5, 23, 10, 0.54);
 
-        // 4 armored off-road rubber tires along exposed SE flank
+        // 4 deep-tread armored tires along SE side (8x8)
         for (let i = 0; i < 4; i++) {
-          const wx = -0.5 + i * 5.2;
-          const wy = 9.5 - i * 2.6;
-          ctx.fillStyle = '#171a1d';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 2.5, 2.9, 0.25, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#53493a'; // mud rim
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 1.3, 1.5, 0.25, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = pal.hullLeft;
-          ctx.beginPath();
-          ctx.arc(wx, wy, 0.65, 0, Math.PI * 2);
-          ctx.fill();
+          const wx = -1.2 + i * 5.8;
+          const wy = 10.6 - i * 2.9;
+          ctx.fillStyle = isFlir ? '#2b333d' : '#14171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 2.9, 3.4, 0.24, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = pal.outline;
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+          // Tire tread rim & hub (warm in FLIR!)
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#564a3b';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.5, 1.8, 0.24, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = isFlir ? '#ffffff' : pal.hullTop;
+          ctx.beginPath(); ctx.arc(wx, wy, 0.75, 0, Math.PI * 2); ctx.fill();
         }
 
-        // Boat-shaped 8x8 armored hull
-        drawIsoBox(ctx, -3, 7.5, 10.5, 21, 6.4, {
+        // Boat-shaped armored hull
+        drawIsoBox(ctx, -3.5, 8.2, 11.8, 24, 7.0, {
           top: pal.hullTop,
           left: pal.hullLeft,
           right: pal.hullRight,
           edgeLight: pal.hullEdge,
-          outline: '#161b18'
+          outline: pal.outline,
+          outlineWidth: 1.2
         });
 
-        // Sloped pointed BTR nose glacis + armored driver visors
+        // Hot rear engine deck grille in FLIR
+        if (isFlir) {
+          ctx.fillStyle = pal.hotPrimary;
+          ctx.beginPath();
+          ctx.moveTo(8, -6.5); ctx.lineTo(15.5, -10.2); ctx.lineTo(10.5, -12.8); ctx.lineTo(3, -9.0);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Pointed boat nose + trim vane ("волноотражательный щиток") + driver visors
         ctx.fillStyle = pal.hullLeft;
         ctx.beginPath();
-        ctx.moveTo(-3, 1.1); ctx.lineTo(-13.5, -4.2); ctx.lineTo(-17, -1.8); ctx.lineTo(-6.5, 4.2);
+        ctx.moveTo(-3.5, 1.2); ctx.lineTo(-15.2, -4.6); ctx.lineTo(-19.5, -1.8); ctx.lineTo(-7.8, 4.6);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#181c1a';
-        ctx.lineWidth = 0.65;
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Driver vision slits
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(-11.5, -2.5, 3.2, 1.2);
 
-        // Compact BTR-82A remote turret + 30mm autocannon barrel
-        drawIsoBox(ctx, -2, -1.5, 5.5, 6.5, 4.2, {
-          top: pal.turretTop,
-          left: pal.turretLeft,
-          right: pal.turretRight,
-          outline: '#171b18'
+        // Trim vane blade across upper glacis
+        ctx.strokeStyle = isFlir ? '#cad7e3' : pal.eraHi;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(-17.8, -2.5); ctx.lineTo(-8.5, 2.3); ctx.stroke();
+        // Armored driver viewports
+        ctx.fillStyle = '#0e1622';
+        ctx.fillRect(-13.5, -2.8, 3.8, 1.4);
+
+        // Side firing ports
+        ctx.fillStyle = pal.outline;
+        for (let p = 0; p < 3; p++) {
+          ctx.beginPath(); ctx.arc(2.5 + p * 4.5, 1.2 - p * 2.25, 0.9, 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Remote BTR-82A combat module turret + 30mm 2A72 autocannon
+        drawIsoBox(ctx, -2.5, -1.8, 6.2, 7.2, 4.8, {
+          top: pal.turretTop, left: pal.turretLeft, right: pal.turretRight, outline: pal.outline, outlineWidth: 1.05
         });
-        ctx.strokeStyle = '#1d2226';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(-6, -5.5); ctx.lineTo(-18.5, -11.5);
-        ctx.stroke();
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath(); ctx.moveTo(-7, -6.2); ctx.lineTo(-22.5, -13.8); ctx.stroke();
+        ctx.strokeStyle = isFlir ? pal.barrel : '#5c6670';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(-7, -6.2); ctx.lineTo(-22.5, -13.8); ctx.stroke();
 
-        // Whip radio antenna + IFF stripe
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 0.7;
-        ctx.beginPath();
-        ctx.moveTo(10, -9); ctx.lineTo(11.5, -21);
-        ctx.stroke();
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(5, -1.5, 3.4, 1.5);
+        // Whip antenna + IFF stripe
+        ctx.strokeStyle = isFlir ? '#dce8f5' : '#cbd5e1';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(11.5, -10); ctx.lineTo(13.2, -23.5); ctx.stroke();
+        if (!isFlir) {
+          ctx.fillStyle = pal.iff;
+          ctx.fillRect(6, -1.8, 3.8, 1.7);
+        }
         break;
       }
 
       case 'supply_truck': {
-        // ── Ural-4320 6×6 Tented Army Supply Truck («Урал» с тентом) ──
-        drawSoftShadow(ctx, 2, 10.5, 20.5, 9, 0.46);
+        // ── Ural-4320 6×6 («Урал»: кабина с остеклением, ребристый тент хаки, ящики БК) ──
+        drawSoftShadow(ctx, 2, 11, 23.5, 10.2, 0.54);
 
-        // 3 large off-road mudded wheels on exposed SE side
-        const wheelPos = [[-0.5, 9.6], [8.5, 5.1], [13.8, 2.4]];
-        for (const [wx, wy] of wheelPos) {
-          ctx.fillStyle = '#181a1c';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 2.8, 3.3, 0.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#5a4c3a';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 1.4, 1.6, 0.2, 0, Math.PI * 2);
-          ctx.fill();
+        // 3 rugged off-road mudded wheels on SE side
+        for (const [wx, wy] of [[-1.0, 10.5], [9.2, 5.4], [15.4, 2.3]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#15171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 3.1, 3.6, 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = pal.outline;
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#5c4d3a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.5, 1.8, 0.22, 0, Math.PI * 2); ctx.fill();
         }
 
         // Steel frame chassis
-        drawIsoBox(ctx, -2, 8.2, 10, 20, 2.6, {
-          top: '#2e332d', left: '#232823', right: '#181b18', outline: '#0e110e'
+        drawIsoBox(ctx, -2.5, 8.8, 11.2, 22.5, 2.8, {
+          top: '#2a2f2a', left: '#202420', right: '#151815', outline: pal.outline, outlineWidth: 1.0
         });
 
-        // Distinctive Ural long bonnet / engine hood (front-left)
-        drawIsoBox(ctx, -7, 3.2, 7.5, 6.2, 4.4, {
-          top: pal.hullTop,
-          left: pal.hullLeft,
-          right: pal.hullRight,
+        // Distinctive Ural long hood / engine bonnet (HOT White-Hot in FLIR!)
+        drawIsoBox(ctx, -8.0, 3.4, 8.5, 6.8, 4.8, {
+          top: isFlir ? pal.hotPrimary : pal.hullTop,
+          left: isFlir ? pal.hotSecondary : pal.hullLeft,
+          right: isFlir ? '#9cb2c8' : pal.hullRight,
           edgeLight: pal.hullEdge,
-          outline: '#161b16'
+          outline: pal.outline,
+          outlineWidth: 1.15
         });
-        // Radiator grille + twin warm headlights
-        ctx.fillStyle = '#1c201e';
-        ctx.fillRect(-13.8, -1.8, 3.6, 2.6);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(-14.2, -0.5, 1.2, 1.1);
-        ctx.fillRect(-9.2, 1.8, 1.2, 1.1);
+        // Radiator grille & headlights
+        ctx.fillStyle = isFlir ? '#ffffff' : '#191d1b';
+        ctx.fillRect(-15.6, -2.2, 4.0, 2.9);
+        if (!isFlir) {
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(-16.0, -0.6, 1.4, 1.2);
+          ctx.fillRect(-10.2, 2.0, 1.4, 1.2);
+        }
 
-        // Ural armored cab with dark windshield
-        drawIsoBox(ctx, -1.5, 0.5, 8.2, 5.4, 7.4, {
-          top: pal.hullTop,
-          left: pal.hullLeft,
-          right: pal.hullRight,
-          edgeLight: pal.hullEdge,
-          outline: '#161b16'
+        // Armored cab with glazed multi-pane windshield ("кабина с остеклением")
+        drawIsoBox(ctx, -2.0, 0.6, 9.2, 5.8, 8.2, {
+          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.15
         });
-        ctx.fillStyle = '#1b2b36';
+        // Glazed windshield + specular light bar
+        ctx.fillStyle = isFlir ? '#1b222a' : '#243c4c';
         ctx.beginPath();
-        ctx.moveTo(-2.5, -4.5); ctx.lineTo(-8.8, -7.6); ctx.lineTo(-8.8, -5.0); ctx.lineTo(-2.5, -1.9);
+        ctx.moveTo(-3.0, -4.8); ctx.lineTo(-10.2, -8.4); ctx.lineTo(-10.2, -5.2); ctx.lineTo(-3.0, -1.6);
         ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        if (!isFlir) {
+          ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath(); ctx.moveTo(-8.8, -7.2); ctx.lineTo(-5.2, -5.4); ctx.stroke();
+        }
 
-        // Tall ribbed army canvas cargo canopy ("тентованный кузов")
-        drawIsoBox(ctx, 4, 2.2, 9.6, 13.5, 10.6, {
+        // Tall ribbed khaki canvas cargo canopy ("ребристый тент цвета хаки")
+        drawIsoBox(ctx, 4.2, 2.6, 10.6, 15.2, 11.6, {
           top: pal.canvasTop,
           left: pal.canvasLeft,
           right: pal.canvasRight,
-          edgeLight: 'rgba(235, 232, 205, 0.35)',
-          outline: '#1e2219'
+          edgeLight: pal.hullEdge,
+          outline: pal.outline,
+          outlineWidth: 1.2
         });
-        // Canvas hoop ribs + fabric shadow creases
-        ctx.strokeStyle = 'rgba(20, 24, 18, 0.36)';
-        ctx.lineWidth = 0.8;
-        for (let r = 1; r <= 3; r++) {
-          const u = r / 4;
-          const rx = 4 + 13.5 * u;
-          const ry = 2.2 - 13.5 * 0.5 * u;
+        // Prominent canopy ribs & fabric creases
+        for (let r = 1; r <= 4; r++) {
+          const u = r / 5;
+          const rx = 4.2 + 15.2 * u;
+          const ry = 2.6 - 15.2 * 0.5 * u;
+          ctx.strokeStyle = isFlir ? 'rgba(18, 22, 28, 0.55)' : 'rgba(20, 24, 17, 0.44)';
+          ctx.lineWidth = 1.0;
           ctx.beginPath();
-          ctx.moveTo(rx, ry - 1);
-          ctx.lineTo(rx, ry - 10.4);
-          ctx.lineTo(rx - 9.6, ry - 10.4 - 4.8);
+          ctx.moveTo(rx, ry - 1); ctx.lineTo(rx, ry - 11.4); ctx.lineTo(rx - 10.6, ry - 11.4 - 5.3);
           ctx.stroke();
+          ctx.strokeStyle = 'rgba(235, 232, 208, 0.2)';
+          ctx.lineWidth = 0.6;
+          ctx.beginPath(); ctx.moveTo(rx - 0.8, ry - 11.4); ctx.lineTo(rx - 11.4, ry - 11.4 - 5.3); ctx.stroke();
         }
-        // Wooden cargo bed side rail at bottom of canopy
-        ctx.strokeStyle = '#6f5c3a';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(4, 1.4); ctx.lineTo(17.5, -5.4);
-        ctx.stroke();
+        // Wooden cargo sideboard + ammo crates peeking from rear ("ящики БК")
+        ctx.strokeStyle = isFlir ? '#525e6c' : '#74603c';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath(); ctx.moveTo(4.2, 1.5); ctx.lineTo(19.4, -6.1); ctx.stroke();
 
-        // Crisp logistics cross/supply emblem on canvas side
-        ctx.fillStyle = '#4ade80';
-        ctx.fillRect(9.2, -6.2, 4.2, 1.4);
-        ctx.fillRect(10.6, -7.6, 1.4, 4.2);
+        // Ammo crates stacked by tailgate
+        drawIsoBox(ctx, 18.5, -3.5, 3.6, 3.2, 3.0, {
+          top: isFlir ? '#768696' : '#8e7748',
+          left: isFlir ? '#5a6876' : '#736038',
+          right: isFlir ? '#3d4752' : '#4d4024',
+          outline: pal.outline,
+          outlineWidth: 0.75
+        });
+
+        // Crisp green supply cross on canvas side
+        if (!isFlir) {
+          ctx.fillStyle = '#4ade80';
+          ctx.fillRect(10.0, -6.8, 4.8, 1.6);
+          ctx.fillRect(11.6, -8.4, 1.6, 4.8);
+          ctx.strokeStyle = '#0c120e';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(10.0, -6.8, 4.8, 1.6);
+        }
         break;
       }
 
       case 'mrl': {
-        // ── MLRS Rocket Artillery (РСЗО БМ-21 Град) ──
-        drawSoftShadow(ctx, 2, 10.5, 20.5, 9, 0.48);
+        // ── MLRS Rocket Artillery (РСЗО с пакетом направляющих труб под углом) ──
+        drawSoftShadow(ctx, 2, 11, 23.5, 10, 0.55);
 
-        for (const [wx, wy] of [[-1, 9.5], [8, 5.0], [13.5, 2.3]]) {
-          ctx.fillStyle = '#17191b';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 2.7, 3.1, 0.2, 0, Math.PI * 2);
-          ctx.fill();
+        for (const [wx, wy] of [[-1.2, 10.4], [9.0, 5.3], [15.2, 2.2]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#15171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 3.0, 3.5, 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = isFlir ? pal.hotTrack : '#564838';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 1.4, 1.7, 0.22, 0, Math.PI * 2); ctx.fill();
         }
-        // Truck chassis + armored cab
-        drawIsoBox(ctx, -2, 8, 10, 20, 3.2, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, outline: '#151815'
+        drawIsoBox(ctx, -2.5, 8.8, 11, 22.5, 3.4, {
+          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, outline: pal.outline, outlineWidth: 1.15
         });
-        drawIsoBox(ctx, -4, 3.5, 8.5, 6.8, 7.2, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: '#151815'
+        // Cab (warm engine hood in FLIR)
+        drawIsoBox(ctx, -5.0, 3.8, 9.5, 7.6, 8.0, {
+          top: isFlir ? pal.hotSecondary : pal.hullTop,
+          left: isFlir ? '#b2c6da' : pal.hullLeft,
+          right: pal.hullRight,
+          edgeLight: pal.hullEdge,
+          outline: pal.outline,
+          outlineWidth: 1.15
         });
-        ctx.fillStyle = '#1b2b36';
-        ctx.fillRect(-10.5, -3.5, 5.2, 2.2);
+        ctx.fillStyle = '#192a36';
+        ctx.fillRect(-12.2, -4.0, 6.0, 2.5);
 
-        // Elevated multi-barrel rocket launcher pod angled up-left
+        // Elevated multi-barrel rocket tube pack ("пакет направляющих труб под углом")
         ctx.save();
-        ctx.translate(6, -5.5);
-        ctx.rotate(0.32);
-        drawIsoBox(ctx, -4, 3, 7.5, 13.5, 6.2, {
-          top: pal.turretTop,
-          left: pal.turretLeft,
+        ctx.translate(6.5, -6.2);
+        ctx.rotate(0.34);
+        drawIsoBox(ctx, -4.5, 3.2, 8.6, 15.6, 7.2, {
+          top: isFlir ? pal.hotPrimary : pal.turretTop,
+          left: isFlir ? '#c8daf0' : pal.turretLeft,
           right: pal.turretRight,
           edgeLight: pal.hullEdge,
-          outline: '#161a16'
+          outline: pal.outline,
+          outlineWidth: 1.15
         });
-        // Honeycombed rocket tube muzzles on front face
-        ctx.fillStyle = '#14171a';
+        // 4×3 dark honeycombed rocket launch tubes on front face
+        ctx.fillStyle = '#0e1114';
         for (let ry = 0; ry < 3; ry++) {
-          for (let rx = 0; rx < 3; rx++) {
+          for (let rx = 0; rx < 4; rx++) {
             ctx.beginPath();
-            ctx.arc(-9.5 + rx * 2.0, -3.5 + ry * 1.8 + rx * 0.9, 0.72, 0, Math.PI * 2);
+            ctx.arc(-11.4 + rx * 1.95, -4.2 + ry * 1.9 + rx * 0.92, 0.78, 0, Math.PI * 2);
             ctx.fill();
           }
         }
         ctx.restore();
-        // Rocket accent stripe
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(6, -10.5, 3.4, 1.6);
+        if (!isFlir) {
+          ctx.fillStyle = pal.iff;
+          ctx.fillRect(6.5, -11.5, 3.8, 1.8);
+        }
         break;
       }
 
       case 'hq_bunker': {
-        // ── Fortified Field Command Post (Укреплённый бункер КП с мешками и антеннами) ──
-        drawSoftShadow(ctx, 2, 9.5, 22, 10.5, 0.5);
+        // ── Dug-In Command Bunker (КП: блиндаж с накатом брёвен, мешками, масксетью и узлом связи) ──
+        drawSoftShadow(ctx, 2, 10, 25, 11.8, 0.56);
 
-        // Earth berm apron
-        ctx.fillStyle = '#4c3e2c';
-        ctx.beginPath();
-        ctx.ellipse(0, 7.5, 21, 9.5, 0, 0, Math.PI * 2);
-        ctx.fill();
+        // Dug-in earthen glacis berm
+        ctx.fillStyle = isFlir ? '#232931' : '#4a3c2a';
+        ctx.beginPath(); ctx.ellipse(0, 8, 24, 10.8, 0, 0, Math.PI * 2); ctx.fill();
 
-        // Reinforced concrete command bunker block
-        drawIsoBox(ctx, 0, 8.5, 15, 15, 11.5, {
-          top: '#757a7e',
-          left: '#676b6f',
-          right: '#45484c',
-          edgeLight: 'rgba(235, 240, 245, 0.42)',
-          outline: '#191c20'
+        // Heavy reinforced concrete / timber dugout body
+        drawIsoBox(ctx, 0, 9.2, 16.5, 16.5, 11.8, {
+          top: isFlir ? '#485462' : '#73787c',
+          left: isFlir ? '#3c4652' : '#65696d',
+          right: isFlir ? '#28303a' : '#43474b',
+          edgeLight: pal.hullEdge,
+          outline: pal.outline,
+          outlineWidth: 1.2
         });
 
-        // Double-wall stacked sandbag breastwork along front faces ("мешки с песком")
+        // Double-wall stacked sandbag breastwork ("мешки с песком")
         const frontBags = [
-          [-13, 2], [-9.5, 3.8], [-6, 5.6], [-2.5, 7.4],
-          [2.5, 7.4], [6, 5.6], [9.5, 3.8], [13, 2],
-          [-11, 0.2], [-7.5, 2.0], [-4, 3.8], [4, 3.8], [7.5, 2.0], [11, 0.2]
+          [-14.5, 2.2], [-10.8, 4.1], [-7.0, 6.0], [-3.2, 7.9],
+          [3.2, 7.9], [7.0, 6.0], [10.8, 4.1], [14.5, 2.2],
+          [-12.5, 0.2], [-8.8, 2.1], [-5.0, 4.0], [5.0, 4.0], [8.8, 2.1], [12.5, 0.2]
         ];
         for (const [bx, by] of frontBags) {
-          ctx.fillStyle = '#a9966b';
-          ctx.beginPath();
-          ctx.ellipse(bx, by, 2.7, 1.5, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#382e1e';
-          ctx.lineWidth = 0.5;
+          ctx.fillStyle = isFlir ? '#5a6674' : '#ab976b';
+          ctx.beginPath(); ctx.ellipse(bx, by, 2.9, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#241e15';
+          ctx.lineWidth = 0.6;
           ctx.stroke();
         }
 
-        // Armored steel blast door & dark recessed command slit
-        ctx.fillStyle = '#262d35';
+        // Armored blast entrance + glowing command bunker slit (warm in FLIR!)
+        ctx.fillStyle = '#1f252c';
         ctx.beginPath();
-        ctx.moveTo(4, 5.5); ctx.lineTo(10, 2.5); ctx.lineTo(10, -4); ctx.lineTo(4, -1);
+        ctx.moveTo(4.5, 6.0); ctx.lineTo(11, 2.8); ctx.lineTo(11, -4.5); ctx.lineTo(4.5, -1.2);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = '#0d1117';
+        ctx.fillStyle = isFlir ? pal.hotPrimary : '#0b0f14';
         ctx.beginPath();
-        ctx.moveTo(-3, 0); ctx.lineTo(-12, -4.5); ctx.lineTo(-12, -2.0); ctx.lineTo(-3, 2.5);
-        ctx.closePath();
-        ctx.fill();
-
-        // Camo netting & timber beams on roof
-        ctx.fillStyle = pal.hullLeft;
-        ctx.beginPath();
-        ctx.moveTo(0, -3.5); ctx.lineTo(-13, -10); ctx.lineTo(0, -16.5); ctx.lineTo(13, -10);
+        ctx.moveTo(-3.5, 0); ctx.lineTo(-13, -4.8); ctx.lineTo(-13, -2.0); ctx.lineTo(-3.5, 2.8);
         ctx.closePath();
         ctx.fill();
 
-        // Tall command comms mast + SATCOM dish + whip antennas ("антенны")
-        ctx.strokeStyle = '#d6e0e8';
+        // Layered timber log blast roof ("накат брёвен")
+        ctx.strokeStyle = isFlir ? '#647282' : '#654b2e';
+        ctx.lineWidth = 2.2;
+        for (let l = -7; l <= 7; l += 2.6) {
+          ctx.beginPath();
+          ctx.moveTo(-11 + l, -9.8 + l * 0.5);
+          ctx.lineTo(2 + l, -16.4 + l * 0.5);
+          ctx.stroke();
+        }
+        // Draped camouflage netting ("масксеть")
+        ctx.fillStyle = isFlir ? 'rgba(84, 96, 110, 0.65)' : 'rgba(62, 78, 46, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(0, -4.2); ctx.lineTo(-14.5, -11.4); ctx.lineTo(0, -18.2); ctx.lineTo(14.5, -11.4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm field power generator beside dugout (bright hot spot in FLIR!)
+        drawIsoBox(ctx, -17, 6.2, 4.2, 4.2, 3.6, {
+          top: isFlir ? pal.hotPrimary : '#526046',
+          left: isFlir ? pal.hotSecondary : '#404c37',
+          right: isFlir ? '#9cb2c8' : '#2b3325',
+          outline: pal.outline,
+          outlineWidth: 0.85
+        });
+
+        // Comms node ("узел связи"): lattice mast + SATCOM dish + whip antennas
+        ctx.strokeStyle = isFlir ? '#eef6ff' : '#d6e0e8';
         ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.moveTo(-2, -12); ctx.lineTo(-2, -29);
-        ctx.moveTo(-6, -24); ctx.lineTo(2, -24);
-        ctx.moveTo(-5, -20); ctx.lineTo(1, -20);
+        ctx.moveTo(-3, -13); ctx.lineTo(-3, -32);
+        ctx.moveTo(0, -13); ctx.lineTo(0, -32);
+        for (let y = -16; y >= -30; y -= 3.5) {
+          ctx.moveTo(-3, y); ctx.lineTo(0, y - 2.2);
+          ctx.moveTo(0, y); ctx.lineTo(-3, y - 2.2);
+        }
         ctx.stroke();
-        // Secondary whip antenna
-        ctx.strokeStyle = '#94a3b8';
+
+        ctx.fillStyle = isFlir ? '#ffffff' : '#e2e8f0';
+        ctx.beginPath(); ctx.ellipse(7, -15, 4.2, 2.8, -0.45, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#334155';
         ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.moveTo(6, -11); ctx.lineTo(8, -25);
         ctx.stroke();
-        // Parabolic SATCOM dish
-        ctx.fillStyle = '#e2e8f0';
-        ctx.beginPath();
-        ctx.ellipse(5, -13.5, 3.6, 2.5, -0.45, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 0.7;
-        ctx.stroke();
-        // Faction HQ beacon flag
+
         ctx.fillStyle = pal.iff;
-        ctx.beginPath();
-        ctx.moveTo(-2, -29); ctx.lineTo(6, -26.5); ctx.lineTo(-2, -24.5);
-        ctx.closePath();
+        ctx.beginPath(); ctx.moveTo(0, -32); ctx.lineTo(8.5, -29.2); ctx.lineTo(0, -26.8); ctx.closePath();
         ctx.fill();
         break;
       }
 
       case 'inf': {
-        // ── Infantry Squad (4 distinct soldiers in helmets & plate carriers) ──
-        drawHdSoldier(ctx, -9, -1.5, pal, { scale: 0.88, rifleAngle: -0.25 });
-        drawHdSoldier(ctx, 7.5, -2.5, pal, { scale: 0.86, rifleAngle: -0.45 });
-        drawHdSoldier(ctx, -2, 2.5, pal, { scale: 0.96, rifleAngle: -0.32 });
-        drawHdSoldier(ctx, 8.5, 3.2, pal, { scale: 0.92, kneeling: true, rifleAngle: -0.2 });
+        // ── Infantry Fireteam (4 detailed soldiers in tactical chain + low sandbag rest) ──
+        drawHdSoldier(ctx, -11, -2.0, pal, { scale: 0.94, rifleAngle: -0.24 });
+        drawHdSoldier(ctx, 8.5, -3.0, pal, { scale: 0.92, rifleAngle: -0.44 });
+        drawHdSoldier(ctx, -2.5, 2.6, pal, { scale: 1.04, rifleAngle: -0.3 });
+        drawHdSoldier(ctx, 9.5, 3.4, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.2 });
+        // Low point-man sandbag parapet rest ("опора на мешки")
+        for (const [bx, by] of [[-5.5, 8.8], [-1.5, 9.2], [2.5, 8.8]]) {
+          ctx.fillStyle = isFlir ? '#4b5562' : '#a89468';
+          ctx.beginPath(); ctx.ellipse(bx, by, 2.6, 1.35, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#241e15'; ctx.lineWidth = 0.55; ctx.stroke();
+        }
         break;
       }
 
       case 'ass': {
-        // ── Assault Stormtroopers (3 heavy armored operators + ballistic shield) ──
-        drawHdSoldier(ctx, -8.5, -1.5, pal, { scale: 0.94, rifleAngle: -0.3 });
-        drawHdSoldier(ctx, 7.5, -1.0, pal, { scale: 0.92, rifleAngle: -0.4 });
-        drawHdSoldier(ctx, -1.0, 2.8, pal, { scale: 1.04, hasShield: true, rifleAngle: -0.22 });
+        // ── Assault Stormtroopers (3 heavy armored operators + ballistic shield + rubble brace) ──
+        drawHdSoldier(ctx, -10, -2.0, pal, { scale: 1.0, rifleAngle: -0.28 });
+        drawHdSoldier(ctx, 8.8, -1.2, pal, { scale: 0.98, rifleAngle: -0.4 });
+        drawHdSoldier(ctx, -1.2, 3.0, pal, { scale: 1.1, hasShield: true, rifleAngle: -0.22 });
         break;
       }
 
       case 'eng': {
-        // ── Combat Engineers / Sappers (3 sappers + mine detector & sandbag/demo crate) ──
-        drawIsoBox(ctx, -11, 8.2, 4.5, 4.5, 3.2, {
-          top: '#8a764c', left: '#71603c', right: '#4f4228', outline: '#221b0f'
+        // ── Combat Engineers / Sappers (3 sappers + mine detector & demo/sandbag crate) ──
+        drawIsoBox(ctx, -12.5, 8.8, 5.0, 4.8, 3.5, {
+          top: isFlir ? '#647280' : '#8a764c',
+          left: isFlir ? '#4e5b68' : '#71603c',
+          right: isFlir ? '#36404b' : '#4f4228',
+          outline: pal.outline,
+          outlineWidth: 0.85
         });
-        drawHdSoldier(ctx, -7, -1.5, pal, { scale: 0.9, rifleAngle: -0.3 });
-        drawHdSoldier(ctx, 6.5, -2.0, pal, { scale: 0.88, kneeling: true, rifleAngle: -0.2 });
-        drawHdSoldier(ctx, -0.5, 2.5, pal, { scale: 0.96, hasDetector: true });
+        drawHdSoldier(ctx, -7.8, -1.8, pal, { scale: 0.96, rifleAngle: -0.3 });
+        drawHdSoldier(ctx, 7.2, -2.2, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.2 });
+        drawHdSoldier(ctx, -0.5, 2.8, pal, { scale: 1.02, hasDetector: true });
         break;
       }
 
       case 'par': {
-        // ── Airborne Paratroopers (4 agile operators) ──
-        drawHdSoldier(ctx, -9, -2.5, pal, { scale: 0.88, rifleAngle: -0.35 });
-        drawHdSoldier(ctx, 7, -3.0, pal, { scale: 0.88, rifleAngle: -0.42 });
-        drawHdSoldier(ctx, -2.5, 2.2, pal, { scale: 0.95, rifleAngle: -0.28 });
-        drawHdSoldier(ctx, 6.5, 2.8, pal, { scale: 0.93, rifleAngle: -0.32 });
+        // ── Airborne Paratroopers (4 sharp operators in staggered assault chain) ──
+        drawHdSoldier(ctx, -10.5, -2.8, pal, { scale: 0.94, rifleAngle: -0.34 });
+        drawHdSoldier(ctx, 8.0, -3.2, pal, { scale: 0.94, rifleAngle: -0.42 });
+        drawHdSoldier(ctx, -2.8, 2.4, pal, { scale: 1.02, rifleAngle: -0.28 });
+        drawHdSoldier(ctx, 7.5, 3.0, pal, { scale: 0.98, rifleAngle: -0.3 });
         break;
       }
 
       case 'mor': {
-        // ── 82mm Mortar Crew with Steel Baseplate (расчёт миномёта с плитой) ──
-        drawSoftShadow(ctx, 0, 9.5, 16, 7.2, 0.42);
-        // Heavy ribbed steel baseplate ("плита")
-        ctx.fillStyle = '#3c434b';
+        // ── 82mm Mortar Crew (расчёт из 2 номеров с опорной плитой, стволом и ящиками мин) ──
+        drawSoftShadow(ctx, 0, 10, 18.5, 8.2, 0.48);
+        // Heavy ribbed steel baseplate ("опорная плита")
+        ctx.fillStyle = isFlir ? '#6d7c8c' : '#3a4149';
+        ctx.beginPath(); ctx.ellipse(-2, 7.8, 8.2, 4.0, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.0; ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#dce8f5' : '#6c7682';
+        ctx.lineWidth = 0.8;
         ctx.beginPath();
-        ctx.ellipse(-2, 7.2, 7.2, 3.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#1a1e23';
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-        ctx.strokeStyle = '#6c7682';
-        ctx.lineWidth = 0.7;
-        ctx.beginPath();
-        ctx.moveTo(-7, 7.2); ctx.lineTo(3, 7.2);
-        ctx.moveTo(-2, 4.6); ctx.lineTo(-2, 9.8);
+        ctx.moveTo(-7.8, 7.8); ctx.lineTo(3.8, 7.8);
+        ctx.moveTo(-2, 4.8); ctx.lineTo(-2, 10.8);
         ctx.stroke();
 
-        // Ammo crate with mortar shells
-        drawIsoBox(ctx, 11, 8.8, 4.5, 4, 3, {
-          top: '#6b7548', left: '#555e38', right: '#3b4226', outline: '#1b1f12'
+        // Stacked wooden mortar shell crates ("ящики мин")
+        drawIsoBox(ctx, 12.2, 9.5, 5.2, 4.6, 3.4, {
+          top: isFlir ? '#647280' : '#6f7a4a',
+          left: isFlir ? '#4e5b68' : '#58623a',
+          right: isFlir ? '#36404b' : '#3d4427',
+          outline: pal.outline,
+          outlineWidth: 0.85
+        });
+        drawIsoBox(ctx, 13.2, 6.2, 4.5, 4.0, 2.8, {
+          top: isFlir ? '#748494' : '#857348',
+          left: isFlir ? '#5a6876' : '#6b5c39',
+          right: isFlir ? '#3d4752' : '#4a3f26',
+          outline: pal.outline,
+          outlineWidth: 0.8
         });
 
-        // 2 kneeling crewmen (gunner + loader)
-        drawHdSoldier(ctx, -10.5, 2.2, pal, { scale: 0.9, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, 6.5, 1.6, pal, { scale: 0.92, kneeling: true, rifleAngle: -0.8 });
+        // 2 kneeling mortar crewmen
+        drawHdSoldier(ctx, -11.5, 2.2, pal, { scale: 0.96, kneeling: true, hasController: true });
+        drawHdSoldier(ctx, 6.8, 1.8, pal, { scale: 0.98, kneeling: true, rifleAngle: -0.82 });
 
-        // Angled 82mm mortar barrel + bipod legs
+        // Angled 82mm mortar barrel (hot barrel in FLIR!) + bipod
         ctx.save();
-        ctx.translate(-2, 6.5);
+        ctx.translate(-2, 7.0);
         ctx.rotate(-0.46);
-        ctx.fillStyle = '#4f5862';
-        ctx.fillRect(-1.8, -16.5, 3.6, 16.5);
-        ctx.fillStyle = '#8b96a2';
-        ctx.fillRect(-1.6, -16.5, 1.1, 16.5);
-        ctx.fillStyle = '#252a30';
-        ctx.fillRect(-2.4, -17.2, 4.8, 2.0);
+        ctx.fillStyle = isFlir ? pal.hotPrimary : '#4d5660';
+        ctx.fillRect(-2.1, -18.5, 4.2, 18.5);
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.95;
+        ctx.strokeRect(-2.1, -18.5, 4.2, 18.5);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#8b96a2';
+        ctx.fillRect(-1.7, -18.5, 1.3, 18.5);
         ctx.restore();
-        ctx.strokeStyle = '#24292e';
-        ctx.lineWidth = 1.25;
+
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(-6.2, -3.2); ctx.lineTo(-9.5, 7.2);
-        ctx.moveTo(-6.2, -3.2); ctx.lineTo(-3.2, 8.2);
+        ctx.moveTo(-6.8, -4.0); ctx.lineTo(-10.5, 7.8);
+        ctx.moveTo(-6.8, -4.0); ctx.lineTo(-3.4, 8.8);
         ctx.stroke();
         break;
       }
 
       case 'atg': {
-        // ── ATGM Anti-Tank Crew (расчёт ПТРК) ──
-        drawSoftShadow(ctx, 1, 9.5, 16.5, 7.4, 0.42);
-        drawHdSoldier(ctx, -8.5, 2.2, pal, { scale: 0.92, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, 8.5, 0.8, pal, { scale: 0.88, kneeling: true, rifleAngle: -0.4 });
-        // Tripod
-        ctx.strokeStyle = '#32383e';
-        ctx.lineWidth = 1.3;
+        // ── ATGM Crew (расчёт из 2 номеров с треногой пусковой трубы и оптикой) ──
+        drawSoftShadow(ctx, 1, 10, 18.5, 8.2, 0.48);
+        drawHdSoldier(ctx, -9.5, 2.2, pal, { scale: 0.98, kneeling: true, hasController: true });
+        drawHdSoldier(ctx, 9.2, 0.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.4 });
+        // Heavy steel tripod
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(0, -1.5); ctx.lineTo(-4.5, 8.5);
-        ctx.moveTo(0, -1.5); ctx.lineTo(4.5, 8.5);
-        ctx.moveTo(0, -1.5); ctx.lineTo(0.5, 9.5);
+        ctx.moveTo(0, -1.8); ctx.lineTo(-5.2, 9.2);
+        ctx.moveTo(0, -1.8); ctx.lineTo(5.2, 9.2);
+        ctx.moveTo(0, -1.8); ctx.lineTo(0.6, 10.2);
         ctx.stroke();
-        // Olive ATGM launch tube + CLU thermal optic + orange warhead cap
+        // ATGM launch tube + CLU thermal sight
         ctx.save();
-        ctx.translate(0, -2.5);
+        ctx.translate(0, -2.8);
         ctx.rotate(-0.22);
-        ctx.fillStyle = '#4e5d45';
-        ctx.fillRect(-7, -2.2, 16.5, 3.6);
-        ctx.fillStyle = '#758a68';
-        ctx.fillRect(-7, -2.2, 16.5, 1.1);
-        ctx.fillStyle = '#1f252b';
-        ctx.fillRect(-2.5, -5.2, 4.5, 3.1); // CLU sight
-        ctx.fillStyle = '#ea580c';
-        ctx.fillRect(8.5, -2.2, 2.4, 3.6);
+        ctx.fillStyle = isFlir ? pal.hotSecondary : '#4e5e44';
+        ctx.fillRect(-8, -2.5, 18.5, 4.1);
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 0.95;
+        ctx.strokeRect(-8, -2.5, 18.5, 4.1);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#1f252b';
+        ctx.fillRect(-2.8, -5.8, 5.0, 3.4);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#ea580c';
+        ctx.fillRect(9.5, -2.5, 2.6, 4.1);
         ctx.restore();
         break;
       }
 
       case 'ew': {
-        // ── EW Jamming Station (расчёт / станция РЭБ) ──
-        drawSoftShadow(ctx, 1, 9.5, 19, 8.5, 0.46);
-        // Armored EW utility chassis
-        for (const [wx, wy] of [[-1, 9.5], [10, 4.0]]) {
-          ctx.fillStyle = '#171a1d';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 2.6, 3.0, 0.2, 0, Math.PI * 2);
-          ctx.fill();
+        // ── EW Jamming Station (аппаратная мачта с решётчатыми антеннами и генератором) ──
+        drawSoftShadow(ctx, 1.5, 10.2, 22, 9.8, 0.54);
+        for (const [wx, wy] of [[-1.2, 10.2], [11.2, 4.2]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#15181b';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 2.9, 3.3, 0.22, 0, Math.PI * 2); ctx.fill();
         }
-        drawIsoBox(ctx, -1, 7.5, 10, 15.5, 6.8, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: '#161b18'
+        drawIsoBox(ctx, -1.5, 8.2, 11.2, 17.2, 7.6, {
+          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
         });
-        // Multi-band EW jamming radome & directional blade array on mast
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1.6;
+        // Hot field generator box on rear deck
+        drawIsoBox(ctx, 12.5, 3.2, 4.6, 4.2, 3.8, {
+          top: isFlir ? pal.hotPrimary : '#58664b',
+          left: isFlir ? pal.hotSecondary : '#44503a',
+          right: isFlir ? '#9cb2c8' : '#2e3627',
+          outline: pal.outline,
+          outlineWidth: 0.85
+        });
+        // Lattice mast ("решётчатая мачта") + multi-band EW jammer array
+        ctx.strokeStyle = isFlir ? '#eef6ff' : '#d0dbe4';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(3, -3); ctx.lineTo(3, -17);
+        ctx.moveTo(1.5, -3.5); ctx.lineTo(1.5, -21);
+        ctx.moveTo(4.5, -3.5); ctx.lineTo(4.5, -21);
+        for (let y = -6; y >= -19; y -= 3.2) {
+          ctx.moveTo(1.5, y); ctx.lineTo(4.5, y - 2);
+          ctx.moveTo(4.5, y); ctx.lineTo(1.5, y - 2);
+        }
         ctx.stroke();
-        // Purple-trimmed dome + directional dish
-        ctx.fillStyle = '#334155';
-        ctx.beginPath();
-        ctx.ellipse(3, -18, 6.5, 3.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#c084fc';
+        // Directional lattice EW panel dishes
+        ctx.fillStyle = isFlir ? '#ffffff' : '#334155';
+        ctx.fillRect(-3.5, -24.5, 13, 4.2);
+        ctx.strokeStyle = isFlir ? '#dce8f5' : '#c084fc';
         ctx.lineWidth = 1.1;
-        ctx.stroke();
-        // Jammer operator beside station
-        drawHdSoldier(ctx, -11.5, 3.2, pal, { scale: 0.85, kneeling: true, hasController: true });
+        ctx.strokeRect(-3.5, -24.5, 13, 4.2);
+        drawHdSoldier(ctx, -13.0, 3.4, pal, { scale: 0.9, kneeling: true, hasController: true });
         break;
       }
 
       case 'rer_station': {
-        // ── SIGINT / RER Direction-Finding Station (станция РЭР) ──
-        drawSoftShadow(ctx, 1, 9.5, 19, 8.5, 0.46);
-        // Camouflaged SIGINT equipment shelter van
-        drawIsoBox(ctx, 2, 7.2, 9.5, 13.5, 7.5, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: '#161b18'
+        // ── SIGINT / RER Direction-Finding Station (мачта РЭР, решётчатые антенны, генератор, расчёт) ──
+        drawSoftShadow(ctx, 1.5, 10.2, 22, 9.8, 0.54);
+        drawIsoBox(ctx, 2, 7.8, 10.5, 15.0, 8.2, {
+          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.2
         });
-        // Tall circular DF (Direction-Finding) cross-dipole antenna mast
-        ctx.strokeStyle = '#d6e0e8';
-        ctx.lineWidth = 1.3;
+        // Warm generator unit beside shelter
+        drawIsoBox(ctx, 15, 2.2, 4.2, 4.0, 3.6, {
+          top: isFlir ? pal.hotPrimary : '#5d684a',
+          left: isFlir ? pal.hotSecondary : '#495239',
+          right: isFlir ? '#9cb2c8' : '#303626',
+          outline: pal.outline,
+          outlineWidth: 0.85
+        });
+        // Tall lattice DF mast + circular dipole ring
+        ctx.strokeStyle = isFlir ? '#eef6ff' : '#d6e0e8';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(5, -4); ctx.lineTo(5, -22);
-        ctx.stroke();
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.ellipse(5, -21, 6.8, 2.8, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        for (const ox of [-6.5, 0, 6.5]) {
-          ctx.beginPath();
-          ctx.moveTo(5 + ox, -23.5); ctx.lineTo(5 + ox, -18.5);
-          ctx.stroke();
+        ctx.moveTo(4, -4.5); ctx.lineTo(4, -26);
+        ctx.moveTo(6.8, -4.5); ctx.lineTo(6.8, -26);
+        for (let y = -7; y >= -24; y -= 3.5) {
+          ctx.moveTo(4, y); ctx.lineTo(6.8, y - 2.2);
+          ctx.moveTo(6.8, y); ctx.lineTo(4, y - 2.2);
         }
-        // 2 RER operators at spectrum console
-        drawHdSoldier(ctx, -10.5, 2.5, pal, { scale: 0.88, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, -3.5, 4.8, pal, { scale: 0.86, kneeling: true, hasGoggles: true, gogglesColor: '#fbbf24' });
+        ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#ffffff' : '#fbbf24';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath(); ctx.ellipse(5.4, -25, 7.8, 3.2, 0, 0, Math.PI * 2); ctx.stroke();
+        for (const ox of [-7.5, -2.5, 2.5, 7.5]) {
+          ctx.beginPath(); ctx.moveTo(5.4 + ox, -27.8); ctx.lineTo(5.4 + ox, -22.2); ctx.stroke();
+        }
+        drawHdSoldier(ctx, -11.5, 2.6, pal, { scale: 0.94, kneeling: true, hasController: true });
+        drawHdSoldier(ctx, -4.0, 5.0, pal, { scale: 0.92, kneeling: true, hasGoggles: true, gogglesColor: '#fbbf24' });
         break;
       }
 
       case 'fpv': {
-        // ── Radio FPV Operator Team (ground crew base; live quadcopter rendered above) ──
-        drawSoftShadow(ctx, 0, 9.2, 14, 6.2, 0.4);
-        drawHdSoldier(ctx, -6.5, 1.5, pal, { scale: 0.9, kneeling: true, rifleAngle: -0.35 });
-        drawHdSoldier(ctx, 0.5, 3.2, pal, {
-          scale: 0.96, kneeling: true, hasGoggles: true, gogglesColor: '#38bdf8', hasController: true
+        drawSoftShadow(ctx, 0, 9.8, 16, 7.2, 0.46);
+        drawHdSoldier(ctx, -7.5, 1.8, pal, { scale: 0.96, kneeling: true, rifleAngle: -0.35 });
+        drawHdSoldier(ctx, 0.5, 3.4, pal, {
+          scale: 1.02, kneeling: true, hasGoggles: true, gogglesColor: '#38bdf8', hasController: true
         });
         // Tripod relay patch-antenna mast
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.15;
+        ctx.strokeStyle = isFlir ? '#d0e0f0' : '#94a3b8';
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.moveTo(10, 7.5); ctx.lineTo(12, 2.5); ctx.lineTo(14, 7.5);
-        ctx.moveTo(12, 2.5); ctx.lineTo(12, -11.5);
+        ctx.moveTo(11, 8); ctx.lineTo(13, 2.8); ctx.lineTo(15, 8);
+        ctx.moveTo(13, 2.8); ctx.lineTo(13, -12.5);
         ctx.stroke();
-        ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(9.8, -13.5, 4.4, 2.8);
+        ctx.fillStyle = isFlir ? '#ffffff' : '#e2e8f0';
+        ctx.fillRect(10.5, -14.8, 5.0, 3.2);
         break;
       }
 
       case 'fpv_fiber': {
-        // ── Fiber-Optic FPV Operator Team + Silver Spool Drum (live drone & gleaming fiber drawn above) ──
-        drawSoftShadow(ctx, 0, 9.2, 15, 6.5, 0.4);
-        drawHdSoldier(ctx, -7.5, 1.5, pal, { scale: 0.88, kneeling: true, rifleAngle: -0.35 });
-        drawHdSoldier(ctx, -0.8, 3.2, pal, {
-          scale: 0.96, kneeling: true, hasGoggles: true, gogglesColor: '#67e8f9', hasController: true
+        drawSoftShadow(ctx, 0, 9.8, 17, 7.5, 0.46);
+        drawHdSoldier(ctx, -8.5, 1.8, pal, { scale: 0.94, kneeling: true, rifleAngle: -0.35 });
+        drawHdSoldier(ctx, -1.0, 3.4, pal, {
+          scale: 1.02, kneeling: true, hasGoggles: true, gogglesColor: '#67e8f9', hasController: true
         });
-        // Distinctive metallic silver-cyan fiber-optic cable spool drum on ground ("катушка")
-        drawSoftShadow(ctx, 10.5, 6.8, 5.2, 2.8, 0.38);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.beginPath();
-        ctx.ellipse(10.2, 5.2, 4.6, 3.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
+        // Metallic silver-cyan fiber-optic cable spool drum ("катушка оптоволокна")
+        drawSoftShadow(ctx, 11.5, 7.2, 5.6, 3.0, 0.44);
+        ctx.fillStyle = isFlir ? '#b0c2d4' : '#cbd5e1';
+        ctx.beginPath(); ctx.ellipse(11.2, 5.4, 5.0, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.95; ctx.stroke();
         ctx.fillStyle = '#334155';
-        ctx.beginPath();
-        ctx.arc(10.2, 5.2, 1.6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(11.2, 5.4, 1.7, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#e0f2fe';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.arc(10.2, 5.2, 3.0, 0.2, 4.9);
-        ctx.stroke();
+        ctx.lineWidth = 0.85;
+        ctx.beginPath(); ctx.arc(11.2, 5.4, 3.2, 0.2, 4.9); ctx.stroke();
         break;
       }
 
       case 'rec':
       case 'bmb':
       case 'aid': {
-        // ── UAV Recon / Heavy Bomber / Autonomous Drone Operators (ground crew base) ──
-        drawSoftShadow(ctx, 0, 9.2, 14.5, 6.5, 0.4);
-        drawHdSoldier(ctx, -6, 1.8, pal, { scale: 0.9, kneeling: true, hasController: true });
-        drawHdSoldier(ctx, 3.5, 3.0, pal, {
-          scale: 0.94, kneeling: true, hasGoggles: true,
+        drawSoftShadow(ctx, 0, 9.8, 16.5, 7.2, 0.46);
+        drawHdSoldier(ctx, -6.8, 2.0, pal, { scale: 0.96, kneeling: true, hasController: true });
+        drawHdSoldier(ctx, 3.8, 3.2, pal, {
+          scale: 1.0, kneeling: true, hasGoggles: true,
           gogglesColor: spriteType === 'bmb' ? '#fbbf24' : spriteType === 'aid' ? '#f87171' : '#4ade80',
           hasController: true
         });
-        // Rugged field drone case
-        drawIsoBox(ctx, 11, 7.8, 4.2, 4.2, 2.5, {
-          top: '#475569', left: '#334155', right: '#1e293b', outline: '#0f172a'
+        drawIsoBox(ctx, 12.2, 8.2, 4.6, 4.6, 2.8, {
+          top: isFlir ? '#647280' : '#475569',
+          left: isFlir ? '#4e5b68' : '#334155',
+          right: isFlir ? '#36404b' : '#1e293b',
+          outline: pal.outline,
+          outlineWidth: 0.85
         });
         break;
       }
 
       case 'tec': {
-        // ── Gun-Truck Pickup Technical ──
-        drawSoftShadow(ctx, 1, 9.5, 18, 8, 0.45);
-        for (const [wx, wy] of [[-1, 9.2], [10.5, 3.6]]) {
-          ctx.fillStyle = '#17191b';
-          ctx.beginPath();
-          ctx.ellipse(wx, wy, 2.5, 2.9, 0.2, 0, Math.PI * 2);
-          ctx.fill();
+        drawSoftShadow(ctx, 1.5, 10, 20.5, 9, 0.52);
+        for (const [wx, wy] of [[-1.2, 9.8], [11.5, 3.8]]) {
+          ctx.fillStyle = isFlir ? '#2c343e' : '#15171a';
+          ctx.beginPath(); ctx.ellipse(wx, wy, 2.8, 3.2, 0.2, 0, Math.PI * 2); ctx.fill();
         }
-        drawIsoBox(ctx, -2, 7.2, 9, 17, 4.2, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, outline: '#181c18'
+        drawIsoBox(ctx, -2.5, 7.8, 10, 19, 4.6, {
+          top: isFlir ? pal.hotSecondary : pal.hullTop,
+          left: pal.hullLeft, right: pal.hullRight, outline: pal.outline, outlineWidth: 1.15
         });
-        drawIsoBox(ctx, -2.5, 3.2, 8.5, 6.2, 4.6, {
-          top: pal.turretTop, left: pal.turretLeft, right: pal.turretRight, outline: '#181c18'
+        drawIsoBox(ctx, -3, 3.4, 9.2, 6.8, 5.0, {
+          top: pal.turretTop, left: pal.turretLeft, right: pal.turretRight, outline: pal.outline, outlineWidth: 1.1
         });
-        // Heavy DShK MG in truck bed
-        ctx.strokeStyle = '#1e242a';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(6, -1); ctx.lineTo(6, -8);
-        ctx.moveTo(6, -7.5); ctx.lineTo(-6, -13);
-        ctx.stroke();
+        ctx.strokeStyle = pal.outline;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(6.5, -1); ctx.lineTo(6.5, -9); ctx.moveTo(6.5, -8.5); ctx.lineTo(-7, -14.5); ctx.stroke();
         break;
       }
 
       case 'for': {
-        // ── Static Field Fortification Pillbox ──
-        drawSoftShadow(ctx, 1, 9, 17, 7.8, 0.44);
-        drawIsoBox(ctx, 0, 8, 12, 12, 8.5, {
-          top: '#787c80', left: '#65696e', right: '#464a4f', outline: '#1a1e22'
+        drawSoftShadow(ctx, 1, 9.5, 19, 8.5, 0.5);
+        drawIsoBox(ctx, 0, 8.5, 13.5, 13.5, 9.2, {
+          top: isFlir ? '#485462' : '#787c80',
+          left: isFlir ? '#3c4652' : '#65696e',
+          right: isFlir ? '#28303a' : '#464a4f',
+          outline: pal.outline,
+          outlineWidth: 1.15
         });
-        ctx.fillStyle = '#0e1114';
-        ctx.fillRect(-7.5, -1.5, 6.5, 2.4);
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(-1, -10.5, 2.5, 2.5);
+        ctx.fillStyle = isFlir ? pal.hotPrimary : '#0c0f12';
+        ctx.fillRect(-8.5, -1.8, 7.2, 2.6);
         break;
       }
 
       case 'hel': {
-        // ── Attack Helicopter (hovering shadow + armored fuselage; live rotor drawn in overlay) ──
-        drawSoftShadow(ctx, 3, 13.5, 16, 6.5, 0.24);
-        ctx.fillStyle = pal.hullLeft;
-        ctx.beginPath();
-        ctx.ellipse(-2, -7, 13, 5.2, -0.15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#151916';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        // Tail boom + rotor
+        drawSoftShadow(ctx, 3, 14, 18, 7.2, 0.28);
+        ctx.fillStyle = isFlir ? pal.hotSecondary : pal.hullLeft;
+        ctx.beginPath(); ctx.ellipse(-2, -7.5, 14.5, 5.8, -0.15, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.1; ctx.stroke();
         ctx.strokeStyle = pal.hullRight;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(7, -8.5); ctx.lineTo(22, -13.5);
-        ctx.stroke();
+        ctx.lineWidth = 3.6;
+        ctx.beginPath(); ctx.moveTo(8, -9); ctx.lineTo(24.5, -14.5); ctx.stroke();
         ctx.fillStyle = pal.turretTop;
-        ctx.fillRect(20, -18, 2.6, 6.5);
-        // Tandem cockpit glass
-        ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.ellipse(-9, -6.8, 4.8, 2.4, -0.2, 0, Math.PI * 2);
-        ctx.fill();
-        // Stub wings & rocket pods
-        ctx.fillStyle = pal.hullRight;
-        ctx.fillRect(-4, -5.5, 9, 3.2);
+        ctx.fillRect(22, -19.5, 3.0, 7.2);
+        ctx.fillStyle = isFlir ? '#1a222c' : '#38bdf8';
+        ctx.beginPath(); ctx.ellipse(-10, -7.2, 5.2, 2.6, -0.2, 0, Math.PI * 2); ctx.fill();
+        if (isFlir) {
+          // Hot turbine exhaust
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.ellipse(4, -10.5, 4.2, 2.0, -0.15, 0, Math.PI * 2); ctx.fill();
+        }
         break;
       }
 
       case 'usv': {
-        // ── Unmanned Surface Vessel (USV) ──
-        drawSoftShadow(ctx, 1, 8, 15, 5.5, 0.32);
-        ctx.fillStyle = '#334155';
+        drawSoftShadow(ctx, 1, 8.5, 16.5, 6, 0.36);
+        ctx.fillStyle = isFlir ? pal.hotSecondary : '#334155';
         ctx.beginPath();
-        ctx.moveTo(-14, 2); ctx.lineTo(-9, -3); ctx.lineTo(10, -3); ctx.lineTo(16, 1); ctx.lineTo(10, 5); ctx.lineTo(-11, 5);
+        ctx.moveTo(-15.5, 2.2); ctx.lineTo(-10, -3.2); ctx.lineTo(11, -3.2); ctx.lineTo(17.5, 1); ctx.lineTo(11, 5.4); ctx.lineTo(-12, 5.4);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 1.05; ctx.stroke();
         ctx.fillStyle = '#e2e8f0';
-        ctx.beginPath();
-        ctx.arc(-2, -3.5, 2.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(10, -0.5, 3, 2);
+        ctx.beginPath(); ctx.arc(-2, -3.8, 2.8, 0, Math.PI * 2); ctx.fill();
         break;
       }
 
       default: {
-        // ── Strike / Missile / SATCOM / Fallback 2.5D Isometric Carrier ──
-        drawSoftShadow(ctx, 1, 9.5, 16, 7.2, 0.42);
-        drawIsoBox(ctx, 0, 7.5, 11, 13, 6.5, {
-          top: pal.hullTop, left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: '#161b18'
+        drawSoftShadow(ctx, 1, 10, 18, 8, 0.48);
+        drawIsoBox(ctx, 0, 8, 12, 14.5, 7.2, {
+          top: isFlir ? pal.hotSecondary : pal.hullTop,
+          left: pal.hullLeft, right: pal.hullRight, edgeLight: pal.hullEdge, outline: pal.outline, outlineWidth: 1.15
         });
         ctx.fillStyle = '#e2e8f0';
         ctx.beginPath();
-        ctx.moveTo(-12, -12); ctx.lineTo(6, -3); ctx.lineTo(4, -0.5); ctx.lineTo(-14, -9.5);
+        ctx.moveTo(-13, -13); ctx.lineTo(7, -3.2); ctx.lineTo(4.5, -0.5); ctx.lineTo(-15.5, -10.2);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = pal.iff;
-        ctx.fillRect(-13, -12.5, 3.5, 2.4);
+        ctx.strokeStyle = pal.outline; ctx.lineWidth = 0.85; ctx.stroke();
         break;
       }
     }
@@ -2558,8 +2909,8 @@ function bakeUnitSprite(spriteType, faction) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PRE-BAKED SOFT VFX SPRITES (Smoke, Embers, Muzzle Ground Glow, Wrecks)
-// Zero runtime createRadialGradient / shadowBlur!
+// PRE-BAKED SOFT VFX SPRITES (Smoke, Embers, Muzzle Glow, Compact FLIR Under-Glow, Wrecks)
+// ZERO runtime createRadialGradient / shadowBlur!
 // ═══════════════════════════════════════════════════════════════════════
 
 function bakeVfxSprites() {
@@ -2569,46 +2920,40 @@ function bakeVfxSprites() {
       const g = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
       for (const [off, col] of stops) g.addColorStop(off, col);
       ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
     });
 
   // Volumetric multi-lobe dark smoke puff
-  const smokeDark = createSprite(44, 44, 22, 22, (ctx) => {
-    const lobes = [[0, 0, 14], [-6, 3, 10], [6, 2, 11], [1, -6, 10]];
+  const smokeDark = createSprite(48, 48, 24, 24, (ctx) => {
+    const lobes = [[0, 0, 15], [-6.5, 3.2, 11], [6.5, 2.2, 12], [1, -6.5, 11]];
     for (const [lx, ly, r] of lobes) {
       const g = ctx.createRadialGradient(lx, ly, 1, lx, ly, r);
-      g.addColorStop(0, 'rgba(18, 19, 21, 0.72)');
-      g.addColorStop(0.55, 'rgba(28, 30, 34, 0.42)');
-      g.addColorStop(1, 'rgba(28, 30, 34, 0)');
+      g.addColorStop(0, 'rgba(14, 15, 17, 0.78)');
+      g.addColorStop(0.55, 'rgba(26, 28, 32, 0.44)');
+      g.addColorStop(1, 'rgba(26, 28, 32, 0)');
       ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(lx, ly, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(lx, ly, r, 0, Math.PI * 2); ctx.fill();
     }
   });
 
-  // Light grey rocket exhaust / dust smoke puff
-  const smokeLight = createSprite(40, 40, 20, 20, (ctx) => {
-    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 18);
-    g.addColorStop(0, 'rgba(218, 224, 232, 0.75)');
-    g.addColorStop(0.5, 'rgba(170, 180, 192, 0.38)');
-    g.addColorStop(1, 'rgba(150, 160, 172, 0)');
+  // Light grey rocket exhaust / urban atmospheric haze puff
+  const smokeLight = createSprite(44, 44, 22, 22, (ctx) => {
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 20);
+    g.addColorStop(0, 'rgba(218, 224, 232, 0.72)');
+    g.addColorStop(0.5, 'rgba(165, 175, 188, 0.34)');
+    g.addColorStop(1, 'rgba(145, 155, 168, 0)');
     ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, 18, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
   });
 
   // Glowing ember spark
   const emberGlow = makeRadialBlob(16, [
-    [0, 'rgba(255, 245, 190, 0.98)'],
-    [0.35, 'rgba(255, 130, 35, 0.85)'],
-    [1, 'rgba(220, 50, 10, 0)']
+    [0, 'rgba(255, 244, 185, 0.98)'],
+    [0.38, 'rgba(255, 122, 28, 0.85)'],
+    [1, 'rgba(215, 45, 10, 0)']
   ]);
 
-  // Warm orange-amber muzzle flash ground bounce ellipse
+  // Warm orange-amber muzzle flash ground illumination
   const muzzleGlow = createSprite(64, 36, 32, 18, (ctx) => {
     ctx.save();
     ctx.scale(1, 0.54);
@@ -2617,42 +2962,48 @@ function bakeVfxSprites() {
     g.addColorStop(0.45, 'rgba(255, 145, 42, 0.46)');
     g.addColorStop(1, 'rgba(255, 95, 20, 0)');
     ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  });
+
+  // Compact FLIR thermal ground signature strictly UNDER unit footprint (alpha <= 0.24, fits inside tile!)
+  const flirUnderGlow = createSprite(36, 20, 18, 10, (ctx) => {
+    ctx.save();
+    ctx.scale(1, 0.52);
+    const g = ctx.createRadialGradient(0, 0, 1, 0, 0, 16);
+    g.addColorStop(0, 'rgba(240, 248, 255, 0.95)');
+    g.addColorStop(0.55, 'rgba(210, 226, 242, 0.42)');
+    g.addColorStop(1, 'rgba(180, 200, 220, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   });
 
   // Explosion fire core
-  const fireCore = makeRadialBlob(32, [
+  const fireCore = makeRadialBlob(34, [
     [0, 'rgba(255, 252, 220, 0.96)'],
-    [0.4, 'rgba(255, 155, 38, 0.75)'],
-    [0.78, 'rgba(225, 62, 18, 0.32)'],
-    [1, 'rgba(180, 30, 8, 0)']
+    [0.4, 'rgba(255, 152, 36, 0.78)'],
+    [0.78, 'rgba(225, 60, 16, 0.34)'],
+    [1, 'rgba(180, 28, 8, 0)']
   ]);
 
   // Charred wrecked armor hull decal
-  const wreckArmor = createSprite(56, 34, 28, 17, (ctx) => {
-    drawSoftShadow(ctx, 1, 4, 17, 7.5, 0.52);
-    // Scorched ground stain
-    ctx.fillStyle = 'rgba(12, 10, 8, 0.75)';
-    ctx.beginPath();
-    ctx.ellipse(0, 3, 19, 8.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Charred broken hull
-    drawIsoBox(ctx, -1, 4.5, 10, 15, 4.2, {
-      top: '#2a2726', left: '#201e1d', right: '#141312', outline: '#0a0909'
+  const wreckArmor = createSprite(60, 38, 30, 19, (ctx) => {
+    drawSoftShadow(ctx, 1.5, 4.5, 19, 8.5, 0.56);
+    ctx.fillStyle = 'rgba(10, 9, 8, 0.78)';
+    ctx.beginPath(); ctx.ellipse(0, 3.5, 20, 9, 0, 0, Math.PI * 2); ctx.fill();
+    drawIsoBox(ctx, -1.5, 5.0, 11, 16.5, 4.5, {
+      top: '#282524', left: '#1e1c1b', right: '#131211', outline: '#080808', outlineWidth: 1.0
     });
-    // Glowing internal fire slit
-    ctx.fillStyle = 'rgba(249, 115, 22, 0.75)';
-    ctx.fillRect(-3, -1.5, 5, 1.8);
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.8)';
+    ctx.fillRect(-3.5, -1.6, 5.5, 2.0);
   });
 
-  return { smokeDark, smokeLight, emberGlow, muzzleGlow, fireCore, wreckArmor };
+  return { smokeDark, smokeLight, emberGlow, muzzleGlow, flirUnderGlow, fireCore, wreckArmor };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// PUBLIC HD ATLAS MANAGER (Memoized per weather, instant O(1) drawImage blits)
+// PUBLIC HD ATLAS MANAGER (Memoized per weather + FLIR, O(1) drawImage blits)
 // ═══════════════════════════════════════════════════════════════════════
 
 export class HdAtlasManager {
@@ -2677,17 +3028,24 @@ export class HdAtlasManager {
   }
 
   _bakeWeatherPack(weather) {
+    // 16 base road masks + 3 urban roadside clutter overlays on straight/intersection roads
+    const roadClean = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 0));
+    const roadClutter1 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 1));
+    const roadClutter2 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 2));
+    const roadClutter3 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 3));
+
     const pack = {
       grass: [0, 1, 2, 3].map((v) => bakeGroundGrass(weather, v)),
-      road: Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask)),
+      road: roadClean,
+      roadClutter: [roadClean, roadClutter1, roadClutter2, roadClutter3],
       water: [0, 1].map((v) => bakeGroundWater(weather, v)),
       bridgeX: bakeGroundBridge(weather, true),
       bridgeY: bakeGroundBridge(weather, false),
-      crater: [0, 1, 2].map((v) => bakeGroundCrater(weather, v)),
-      trench: [0, 1, 2].map((v) => bakeGroundTrench(weather, v)),
-      ruins: [0, 1, 2].map((v) => bakeGroundRuins(weather, v)),
-      forestBase: [0, 1].map((v) => bakeGroundForestBase(weather, v)),
-      urbanBase: [0, 1].map((v) => bakeGroundUrbanBase(weather, v)),
+      crater: [0, 1, 2, 3].map((v) => bakeGroundCrater(weather, v)),
+      trench: [0, 1, 2, 3].map((v) => bakeGroundTrench(weather, v)),
+      ruins: [0, 1, 2, 3].map((v) => bakeGroundRuins(weather, v)),
+      forestBase: [0, 1, 2].map((v) => bakeGroundForestBase(weather, v)),
+      urbanBase: [0, 1, 2].map((v) => bakeGroundUrbanBase(weather, v)),
       mineVisible: bakeGroundMinefield(weather, true),
       mineHidden: bakeGroundMinefield(weather, false),
       coverFg: {
@@ -2697,8 +3055,8 @@ export class HdAtlasManager {
       },
       buildingIntact: [0, 1, 2, 3].map((v) => bakeBuilding(weather, v, false)),
       buildingDamaged: [0, 1, 2, 3].map((v) => bakeBuilding(weather, v, true)),
-      hangar: [0, 1, 2].map((v) => bakeWarehouseHangar(weather, v)),
-      forest: [0, 1, 2].map((v) => bakeForestCluster(weather, v)),
+      hangar: [0, 1, 2, 3].map((v) => bakeWarehouseHangar(weather, v)),
+      forest: [0, 1, 2, 3].map((v) => bakeForestCluster(weather, v)),
       bunker: bakeFieldBunker(weather)
     };
     this._weatherCache.set(weather, pack);
@@ -2709,23 +3067,24 @@ export class HdAtlasManager {
     return this._weatherCache.get(weather);
   }
 
-  getUnitSprite(spriteType, faction = 'blue') {
+  getUnitSprite(spriteType, faction = 'blue', isFlir = false) {
     if (typeof document === 'undefined') return null;
-    const key = `${spriteType}:${faction}`;
+    const key = `${spriteType}:${faction}:${isFlir ? 'flir' : 'opt'}`;
     let sp = this._units.get(key);
     if (!sp) {
-      sp = bakeUnitSprite(spriteType, faction);
+      sp = bakeUnitSprite(spriteType, faction, isFlir);
       this._units.set(key, sp);
     }
     return sp;
   }
 
-  getSupplyHubSprite(faction = 'blue') {
+  getSupplyHubSprite(faction = 'blue', isFlir = false) {
     if (typeof document === 'undefined') return null;
-    let sp = this._supplyHubs.get(faction);
+    const key = `${faction}:${isFlir ? 'flir' : 'opt'}`;
+    let sp = this._supplyHubs.get(key);
     if (!sp) {
-      sp = bakeSupplyHub(faction);
-      this._supplyHubs.set(faction, sp);
+      sp = bakeSupplyHub(faction, isFlir);
+      this._supplyHubs.set(key, sp);
     }
     return sp;
   }
@@ -2750,136 +3109,127 @@ export class HdAtlasManager {
   }
 
   /**
-   * Animated live aerial drone / helicopter rotor overlay drawn above pre-baked HD operator base.
-   * For fpv_fiber, draws a gleaming thin metallic-cyan optical fiber thread from spool to hovering drone.
+   * Animated aerial drone / helicopter rotor overlay drawn sharply above pre-baked operator base.
+   * For fpv_fiber, draws a thin gleaming optical-fiber specular glint curving from spool to quadcopter.
    */
-  drawAnimatedUnitOverlay(ctx, spriteType, faction, timeMs) {
+  drawAnimatedUnitOverlay(ctx, spriteType, faction, timeMs, isFlir = false) {
     const tSec = timeMs * 0.001;
     const bob = Math.sin(tSec * 4.4) * 1.6;
-    const rot = tSec * 16;
+    const rot = tSec * 18;
 
     if (spriteType === 'fpv' || spriteType === 'fpv_fiber') {
       const isFiber = spriteType === 'fpv_fiber';
-      const dx = isFiber ? 3.5 : 0;
-      const dy = -18 + bob;
+      const dx = isFiber ? 3.8 : 0;
+      const dy = -19 + bob;
 
-      // Gleaming thin optical-fiber thread from ground spool to hovering quadcopter ("тонкая блестящая нить")
+      // Thin gleaming specular optical-fiber line ("тонкий световой блик лески")
       if (isFiber) {
-        ctx.strokeStyle = 'rgba(224, 242, 254, 0.92)';
+        ctx.strokeStyle = isFlir ? 'rgba(235, 248, 255, 0.85)' : 'rgba(224, 244, 255, 0.94)';
         ctx.lineWidth = 1.05;
         ctx.beginPath();
-        ctx.moveTo(10.2, 3.2);
-        ctx.quadraticCurveTo(10.5, -8.5, dx, dy + 1.8);
+        ctx.moveTo(11.2, 3.4);
+        ctx.quadraticCurveTo(11.5, -9, dx, dy + 2.0);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
-        ctx.lineWidth = 0.55;
-        ctx.beginPath();
-        ctx.moveTo(10.2, 3.2);
-        ctx.quadraticCurveTo(10.5, -8.5, dx, dy + 1.8);
-        ctx.stroke();
+        // Traveling specular light bead sliding along the fiber thread
+        const gl = (tSec * 0.85) % 1;
+        const gx = (1 - gl) * (1 - gl) * 11.2 + 2 * (1 - gl) * gl * 11.5 + gl * gl * dx;
+        const gy = (1 - gl) * (1 - gl) * 3.4 + 2 * (1 - gl) * gl * -9 + gl * gl * (dy + 2.0);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(gx, gy, 1.35, 0, Math.PI * 2); ctx.fill();
       } else {
-        // Subtle radio pulse arc above antenna
         const wave = (tSec * 1.4) % 1;
         ctx.strokeStyle = `rgba(250, 204, 21, ${(0.55 * (1 - wave)).toFixed(2)})`;
         ctx.lineWidth = 0.9;
-        ctx.beginPath();
-        ctx.arc(12, -13, 3 + wave * 5, -2.5, -0.6);
-        ctx.stroke();
+        ctx.beginPath(); ctx.arc(13, -14, 3 + wave * 5, -2.5, -0.6); ctx.stroke();
       }
 
-      // Crisp 2.5D quadcopter X-frame + strapped PG-7 warhead + 4 spinning rotor blurs
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.4;
+      // Crisp carbon X-frame + slung warhead ("подвешенный боеприпас") + motion-blurred rotors
+      ctx.strokeStyle = '#0e1318';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.moveTo(dx - 6, dy - 2.6); ctx.lineTo(dx + 6, dy + 2.6);
-      ctx.moveTo(dx - 6, dy + 2.6); ctx.lineTo(dx + 6, dy - 2.6);
+      ctx.moveTo(dx - 6.8, dy - 3.0); ctx.lineTo(dx + 6.8, dy + 3.0);
+      ctx.moveTo(dx - 6.8, dy + 3.0); ctx.lineTo(dx + 6.8, dy - 3.0);
       ctx.stroke();
 
-      ctx.fillStyle = isFiber ? '#38bdf8' : '#334155';
-      ctx.fillRect(dx - 3.6, dy - 1.6, 7.2, 3.2);
-      ctx.fillStyle = isFiber ? '#f59e0b' : '#ef4444';
-      ctx.fillRect(dx - 2.4, dy + 1.6, 4.8, 2.2);
+      ctx.fillStyle = isFlir ? '#ffffff' : isFiber ? '#38bdf8' : '#475569';
+      ctx.fillRect(dx - 4.0, dy - 1.8, 8.0, 3.6);
+      ctx.strokeStyle = '#0c1014';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(dx - 4.0, dy - 1.8, 8.0, 3.6);
 
-      const rotorCol = isFiber ? 'rgba(125, 211, 252, 0.88)' : 'rgba(226, 232, 240, 0.82)';
+      // Slung PG-7 warhead cylinder under frame
+      ctx.fillStyle = isFlir ? '#cbd8e6' : isFiber ? '#d97706' : '#dc2626';
+      ctx.fillRect(dx - 3.0, dy + 1.8, 6.0, 2.4);
+      ctx.fillStyle = isFlir ? '#ffffff' : '#9ca3af';
+      ctx.fillRect(dx + 2.8, dy + 2.2, 1.5, 1.6);
+
+      // Spinning rotors with crisp motion blur arc
+      const rotorCol = isFlir ? 'rgba(235, 246, 255, 0.88)' : isFiber ? 'rgba(125, 211, 252, 0.9)' : 'rgba(226, 232, 240, 0.85)';
       ctx.strokeStyle = rotorCol;
-      ctx.lineWidth = 0.95;
-      const arms = [[dx - 6, dy - 2.6], [dx + 6, dy - 2.6], [dx - 6, dy + 2.6], [dx + 6, dy + 2.6]];
+      ctx.lineWidth = 1.05;
+      const arms = [[dx - 6.8, dy - 3.0], [dx + 6.8, dy - 3.0], [dx - 6.8, dy + 3.0], [dx + 6.8, dy + 3.0]];
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
-        ctx.arc(arms[i][0], arms[i][1], 2.7, rot + i, rot + i + 2.5);
+        ctx.arc(arms[i][0], arms[i][1], 3.0, rot + i, rot + i + 2.6);
         ctx.stroke();
       }
       return;
     }
 
     if (spriteType === 'rec') {
-      // Hovering fixed-wing reconnaissance UAV
-      const dy = -19 + bob * 0.8;
-      ctx.fillStyle = '#cbd5e1';
+      const dy = -20 + bob * 0.8;
+      ctx.fillStyle = isFlir ? '#ffffff' : '#cbd5e1';
       ctx.beginPath();
-      ctx.moveTo(-10, dy + 1); ctx.lineTo(0, dy - 3.5); ctx.lineTo(10, dy + 1); ctx.lineTo(0, dy + 2.2);
+      ctx.moveTo(-11, dy + 1.2); ctx.lineTo(0, dy - 4.0); ctx.lineTo(11, dy + 1.2); ctx.lineTo(0, dy + 2.5);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
+      ctx.strokeStyle = '#0f141a'; ctx.lineWidth = 0.85; ctx.stroke();
       ctx.fillStyle = '#4ade80';
-      ctx.beginPath();
-      ctx.arc(0, dy, 1.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(0, dy, 1.4, 0, Math.PI * 2); ctx.fill();
       return;
     }
 
     if (spriteType === 'bmb') {
-      // Heavy Baba-Yaga hexacopter bomber with slung mortar bombs
-      const dy = -19 + bob;
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.6;
+      const dy = -20 + bob;
+      ctx.strokeStyle = '#0e1318';
+      ctx.lineWidth = 1.9;
       ctx.beginPath();
-      ctx.moveTo(-9, dy); ctx.lineTo(9, dy);
-      ctx.moveTo(-6, dy - 4); ctx.lineTo(6, dy + 4);
-      ctx.moveTo(-6, dy + 4); ctx.lineTo(6, dy - 4);
+      ctx.moveTo(-10, dy); ctx.lineTo(10, dy);
+      ctx.moveTo(-6.8, dy - 4.5); ctx.lineTo(6.8, dy + 4.5);
+      ctx.moveTo(-6.8, dy + 4.5); ctx.lineTo(6.8, dy - 4.5);
       ctx.stroke();
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(-4.5, dy - 2, 9, 4);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-3, dy + 2, 2.2, 3);
-      ctx.fillRect(0.8, dy + 2, 2.2, 3);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.8)';
-      ctx.lineWidth = 0.9;
-      for (const [rx, ry] of [[-9, dy], [9, dy], [-6, dy - 4], [6, dy - 4], [-6, dy + 4], [6, dy + 4]]) {
-        ctx.beginPath();
-        ctx.arc(rx, ry, 2.6, rot, rot + 2.4);
-        ctx.stroke();
+      ctx.fillStyle = isFlir ? '#ffffff' : '#334155';
+      ctx.fillRect(-5.0, dy - 2.2, 10, 4.4);
+      // Twin slung mortar bombs
+      ctx.fillStyle = isFlir ? '#c8daf0' : '#f59e0b';
+      ctx.fillRect(-3.4, dy + 2.2, 2.5, 3.4);
+      ctx.fillRect(0.9, dy + 2.2, 2.5, 3.4);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.86)';
+      ctx.lineWidth = 1.0;
+      for (const [rx, ry] of [[-10, dy], [10, dy], [-6.8, dy - 4.5], [6.8, dy - 4.5], [-6.8, dy + 4.5], [6.8, dy + 4.5]]) {
+        ctx.beginPath(); ctx.arc(rx, ry, 2.9, rot, rot + 2.5); ctx.stroke();
       }
       return;
     }
 
     if (spriteType === 'aid') {
-      // Autonomous loitering munition with glowing red optical seeker
-      const dy = -18 + bob;
-      ctx.fillStyle = '#475569';
+      const dy = -19 + bob;
+      ctx.fillStyle = isFlir ? '#ffffff' : '#475569';
       ctx.beginPath();
-      ctx.moveTo(8, dy); ctx.lineTo(-8, dy - 5); ctx.lineTo(-4, dy); ctx.lineTo(-8, dy + 5);
+      ctx.moveTo(9, dy); ctx.lineTo(-9, dy - 5.5); ctx.lineTo(-4.5, dy); ctx.lineTo(-9, dy + 5.5);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = '#0e1318'; ctx.lineWidth = 0.85; ctx.stroke();
       ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(6.5, dy, 1.7, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(7, dy, 1.8, 0, Math.PI * 2); ctx.fill();
       return;
     }
 
     if (spriteType === 'hel') {
-      // Spinning helicopter main rotor disc
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.ellipse(-1, -13.5, 17, 5.2, 0, rot, rot + Math.PI * 1.4);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(-1, -13.5, 17, 5.2, 0, rot + Math.PI, rot + Math.PI * 2.2);
-      ctx.stroke();
+      ctx.strokeStyle = isFlir ? 'rgba(240, 248, 255, 0.72)' : 'rgba(226, 232, 240, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(-1, -14.5, 18.5, 5.6, 0, rot, rot + Math.PI * 1.4); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(-1, -14.5, 18.5, 5.6, 0, rot + Math.PI, rot + Math.PI * 2.2); ctx.stroke();
     }
   }
 }
