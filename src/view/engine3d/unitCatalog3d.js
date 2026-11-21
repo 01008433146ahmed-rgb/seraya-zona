@@ -9,6 +9,8 @@
 import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerArmorMeshes3D } from './armorMeshes.js';
 import { registerUavMeshes3D } from './uavMeshes.js';
+import { registerInfantryFortMeshes3D } from './infantryFortMeshes.js';
+import { registerSupportNavalMeshes3D } from './supportNavalMeshes.js';
 
 export function getUnitPalette3D(faction = 'blue') {
   if (faction === 'blue') {
@@ -67,6 +69,8 @@ function ensureCatalogInitialized() {
   _initialized = true;
   registerArmorMeshes3D();
   registerUavMeshes3D();
+  registerInfantryFortMeshes3D();
+  registerSupportNavalMeshes3D();
 }
 
 export function getUnitRig3D(typeId, faction = 'blue') {
