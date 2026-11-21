@@ -164,9 +164,11 @@ export class UIManager {
   showTitle() {
     this._el('briefing-screen')?.classList.add('hidden');
     this._el('ops-brief-modal')?.classList.add('hidden');
+    this._el('tutorial-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
+    this._el('combat-log-wrap')?.classList.add('collapsed');
     this.hideIntelPopover();
     this._showScreen('title-screen');
     this.renderTitleScreen();
@@ -495,8 +497,12 @@ export class UIManager {
         this._titleAnimId = null;
         return;
       }
-      const w = (canvas.width = window.innerWidth);
-      const h = (canvas.height = window.innerHeight);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
       ctx.clearRect(0, 0, w, h);
 
       // Subtle isometric grid lines

@@ -753,14 +753,21 @@ export class GameLoop {
     for (const ev of events) {
       if (!ev || (ev.type !== 'damage' && ev.type !== 'mine')) continue;
       let target = null;
-      if (ev.targetId != null) {
-        target = getUnitById(this.state, ev.targetId);
+      if (ev.targetId != null || ev.uid != null) {
+        target = getUnitById(this.state, ev.targetId ?? ev.uid);
+      }
+      if (!target && fallbackTarget && fallbackTarget.x === ev.x && fallbackTarget.y === ev.y) {
+        target = fallbackTarget;
       }
       if (!target && ev.x !== undefined && ev.y !== undefined) {
-        target =
-          getUnitAt(this.state, ev.x, ev.y) ||
-          this.state.units?.find((u) => u.x === ev.x && u.y === ev.y && (!u.alive || u.hp <= 0)) ||
-          null;
+        target = getUnitAt(this.state, ev.x, ev.y);
+        if (!target && Array.isArray(this.state.units)) {
+          const deadHere = this.state.units.filter((u) => u.x === ev.x && u.y === ev.y && (!u.alive || u.hp <= 0));
+          target =
+            deadHere.find((u) => !damageTracker.isRecordedKilled(u)) ||
+            deadHere[deadHere.length - 1] ||
+            null;
+        }
       }
       if (!target) target = fallbackTarget;
       if (!target) continue;
@@ -1801,14 +1808,16 @@ export class GameLoop {
       this.togglePip();
       return;
     }
-    if (e.code === 'Space' && this.renderer?.isCutawayActive?.()) {
+    if (e.code === 'Space' && (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.())) {
       e.preventDefault();
       this.renderer.dismissCutaway();
+      this.renderer.hidePipCam();
       return;
     }
     if (e.key === 'Escape') {
-      if (this.renderer?.isCutawayActive?.()) {
+      if (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.()) {
         this.renderer.dismissCutaway();
+        this.renderer.hidePipCam();
         return;
       }
       this.uiState.activeIntelContact = null;

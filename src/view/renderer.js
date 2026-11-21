@@ -2680,12 +2680,17 @@ export class Renderer {
     this._pendingCutaways = [];
     this._trackMarks = new Map();
     this._camGlide = null;
+    this._lastFrameMs = 0;
     damageTracker.reset();
     impactCutaway.dismiss();
   }
 
   isCutawayActive() {
     return impactCutaway.isActive() || this._pendingCutaways.length > 0;
+  }
+
+  isPipCamActive() {
+    return Boolean(this._pipState);
   }
 
   dismissCutaway() {
@@ -3387,11 +3392,12 @@ export class Renderer {
         graphicsMode: isHd ? 'hd25d' : 'schematic',
         cameraMode
       };
-      // Periodically reflect perf stats into #btn-gfx-mode data-perf (zero layout cost)
+      // Periodically reflect perf + leak diagnostics into #btn-gfx-mode data-* (zero layout cost)
       if ((this._perfCount === 1 || (this._perfIdx % 10) === 0) && typeof document !== 'undefined') {
         const gfxEl = document.getElementById('btn-gfx-mode');
         if (gfxEl) {
           gfxEl.dataset.perf = `${window.__gzPerf.avgMs.toFixed(2)}ms avg / ${window.__gzPerf.maxMs.toFixed(2)}ms max (${modeKey})`;
+          gfxEl.dataset.diag = `audio=${soundEngine.getActiveNodeCount()} anim=${this.animations.length} dmg=${damageTracker._records.size} ruts=${this._trackMarks.size}`;
         }
       }
     }

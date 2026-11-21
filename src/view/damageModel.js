@@ -397,6 +397,16 @@ class DamageTracker {
   }
 
   /**
+   * True if this unit already has a recorded fatal kill hit (prevents re-matching old wrecks on shared tiles).
+   */
+  isRecordedKilled(unit) {
+    const uid = getUnitUid(unit);
+    if (uid === null || uid === undefined) return false;
+    const rec = this._records.get(uid);
+    return Boolean(rec && rec.hitHistory.some((h) => h.killed));
+  }
+
+  /**
    * Record a physical weapon strike on `target`, updating the corresponding
    * Battleships node and returning a rich ImpactReport for cutaway & map markers.
    */

@@ -3017,3 +3017,27 @@ button, select {
   margin: 0 0 10px !important;
   font-size: 11.5px;
 }
+
+/* ── Compact Responsive Polish for 1366x768 & 1440x900 ── */
+#hint-bar {
+  padding-bottom: 6px;
+  line-height: 1.25;
+}
+
+@media (max-width: 1520px) {
+  #pip-cam-wrap {
+    top: 102px;
+    width: 264px;
+  }
+}
+
+@media (max-width: 1440px) {
+  #combat-log-wrap {
+    width: 262px;
+    bottom: 132px;
+  }
+  #impact-cutaway-wrap {
+    width: 454px;
+    bottom: 50px;
+  }
+}
