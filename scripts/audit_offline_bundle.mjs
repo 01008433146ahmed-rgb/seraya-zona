@@ -31,7 +31,9 @@ const STAGE_ITEMS = [
   'index.html',
   'game.html',
   'doc-map.html',
+  'doc-map-master.html',
   'hd25d-three.html',
+  'army-builder-pro.html',
   'src',
   'styles',
   'vendor',
@@ -183,7 +185,9 @@ async function auditPagesRuntime(port) {
     { path: 'index.html', waitFn: () => Boolean(document.getElementById('scenario-grid')?.children.length > 0) },
     { path: 'game.html', waitFn: () => Boolean(document.getElementById('scenario-grid')?.children.length > 0) },
     { path: 'doc-map.html', waitFn: () => Boolean(window.__SZ_DOCMAP__?.ready === true) },
-    { path: 'hd25d-three.html', waitFn: () => Boolean(window.__SZ_25D__?.ready === true) }
+    { path: 'doc-map-master.html', waitFn: () => Boolean(window.__SZ_DIRECTOR__?.ready === true) },
+    { path: 'hd25d-three.html', waitFn: () => Boolean(window.__SZ_25D__?.ready === true) },
+    { path: 'army-builder-pro.html', waitFn: () => Boolean(window.__SZ_PRO__?.ready === true) }
   ];
 
   const results = [];
@@ -282,7 +286,7 @@ async function main() {
   if (!ok) {
     process.exit(1);
   }
-  console.log('[offline-audit] PASS — 100% offline Web bundle (0 external requests across all 4 apps) & Tauri v2 d3d11 config validated!');
+  console.log(`[offline-audit] PASS — 100% offline Web bundle (0 external requests across all ${runtimePages.length} apps) & Tauri v2 d3d11 config validated!`);
 }
 
 main().catch((err) => {

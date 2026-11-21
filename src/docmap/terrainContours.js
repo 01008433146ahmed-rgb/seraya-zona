@@ -148,7 +148,7 @@ export function attachTerrainAndContourLayers(map, demSource, options = {}) {
           levelKey: 'level',
           extent: 4096,
           buffer: 1,
-          overzoom: 1
+          overzoom: 0
         })
       ],
       minzoom: 9,
