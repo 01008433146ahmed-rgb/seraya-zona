@@ -2637,6 +2637,7 @@ export class Renderer {
     this._unitRecoils = [];
     this._pendingCutaways = [];
     this._trackMarks = new Map();
+    this._camGlide = null;
     this._perfSamples = new Float32Array(60);
     this._perfCount = 0;
     this._perfIdx = 0;
@@ -2678,6 +2679,7 @@ export class Renderer {
     this._unitRecoils = [];
     this._pendingCutaways = [];
     this._trackMarks = new Map();
+    this._camGlide = null;
     damageTracker.reset();
     impactCutaway.dismiss();
   }
@@ -2745,6 +2747,61 @@ export class Renderer {
   }
 
   /**
+   * Smooth ease-out camera director glide over 220-280ms to a combat sector.
+   */
+  glideTo(state, gx, gy, durationMs = 250) {
+    if (!state) return;
+    const ix = clamp(Math.round(gx), 0, state.width - 1);
+    const iy = clamp(Math.round(gy), 0, state.height - 1);
+    const elev = getElevation(state, ix, iy);
+    const target = this._isoFn(gx, gy, elev);
+    this._camGlide = {
+      startX: this.camX,
+      startY: this.camY,
+      targetX: target.x,
+      targetY: target.y,
+      elapsed: 0,
+      duration: clamp(durationMs, 180, 380)
+    };
+    this.camTargetX = target.x;
+    this.camTargetY = target.y;
+  }
+
+  /**
+   * Show directional Fog-of-War incoming fire bearing vector ("ЗАСЕЧЁН ПУСК С СЕВЕРА").
+   */
+  spawnIncomingBearing({ fromX, fromY, toX, toY, label, durationMs = 1850 }) {
+    this.animations.push({
+      kind: 'incoming_bearing',
+      fromX: fromX ?? toX,
+      fromY: fromY ?? toY,
+      toX,
+      toY,
+      label: String(label || ''),
+      elapsed: 0,
+      duration: durationMs,
+      blocking: false
+    });
+  }
+
+  /**
+   * Replay the most recent FPV PiP + 2.5D Armor Cutaway strike in 1 click.
+   */
+  replayStrike(state, spec) {
+    if (!spec) return;
+    if (state && spec.tx != null && spec.ty != null) {
+      this.glideTo(state, spec.tx, spec.ty, 240);
+    }
+    if (spec.pipSpec) {
+      this.triggerPipCam({ ...spec.pipSpec, lang: state?.lang || spec.lang || 'ru' });
+    }
+    if (spec.impactReport) {
+      this._pendingCutaways = [];
+      impactCutaway.trigger(spec.impactReport, state?.lang || spec.lang || 'ru');
+    }
+  }
+
+  /**
    * Resize canvas cleanly to match container with HiDPI scaling.
    */
   resize() {
@@ -2792,6 +2849,7 @@ export class Renderer {
    * @param {number} dy
    */
   panBy(dx, dy) {
+    this._camGlide = null;
     this.camTargetX += dx / this.zoom;
     this.camTargetY += dy / this.zoom;
     this.camX += dx / this.zoom;
@@ -3173,9 +3231,22 @@ export class Renderer {
     }
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    // Smooth camera interpolation
-    this.camX += (this.camTargetX - this.camX) * 0.16;
-    this.camY += (this.camTargetY - this.camY) * 0.16;
+    // Smooth camera director glide (220-280ms ease-out cubic) or standard lerp
+    if (this._camGlide) {
+      this._camGlide.elapsed += dtMs;
+      const tG = clamp(this._camGlide.elapsed / this._camGlide.duration, 0, 1);
+      const ease = 1 - Math.pow(1 - tG, 3);
+      this.camX = this._camGlide.startX + (this._camGlide.targetX - this._camGlide.startX) * ease;
+      this.camY = this._camGlide.startY + (this._camGlide.targetY - this._camGlide.startY) * ease;
+      if (tG >= 1) {
+        this.camX = this._camGlide.targetX;
+        this.camY = this._camGlide.targetY;
+        this._camGlide = null;
+      }
+    } else {
+      this.camX += (this.camTargetX - this.camX) * 0.16;
+      this.camY += (this.camTargetY - this.camY) * 0.16;
+    }
 
     const ctx = this.ctx;
     const W = this.viewW;
@@ -3262,9 +3333,11 @@ export class Renderer {
     // 10. Minimap
     this._renderMinimap(state, timeSec);
 
-    // 11. Procedural PiP Action / FPV Cam & 2.5D Armor Destruction Cutaway
-    if (uiState.pipEnabled === false) {
+    // 11. Procedural PiP Action / FPV Cam & 2.5D Armor Destruction Cutaway (3-state strikeCamMode: full | pip | off)
+    const strikeCamMode = uiState.strikeCamMode || (uiState.pipEnabled === false ? 'off' : 'full');
+    if (strikeCamMode === 'off') {
       if (this._pipState) this.hidePipCam();
+      if (this._pendingCutaways.length) this._pendingCutaways = [];
     } else if (this._pipState) {
       this._updateAndRenderPip(dtMs, timeSec);
     }
@@ -3274,7 +3347,9 @@ export class Renderer {
       for (const item of this._pendingCutaways) {
         item.delay -= dtMs;
         if (item.delay <= 0) {
-          impactCutaway.trigger(item.report, item.lang);
+          if (strikeCamMode === 'full') {
+            impactCutaway.trigger(item.report, item.lang);
+          }
         } else {
           nextCut.push(item);
         }
@@ -5274,6 +5349,70 @@ export class Renderer {
             ? (k % 2 === 0 ? '#bae6fd' : '#64748b')
             : (k % 2 === 0 ? '#8d4c38' : '#858076');
           ctx.fillRect(rx - 2, ry - 1.5, 4, 3);
+        }
+        ctx.restore();
+      } else if (a.kind === 'incoming_bearing') {
+        // Enemy Fog-of-War launch bearing azimuth arrow + pulsing crimson ring + tactical banner
+        const sp = this._tileToWorld(state, a.fromX, a.fromY);
+        const ep = this._tileToWorld(state, a.toX, a.toY);
+        const fade = p < 0.75 ? 1 : (1 - p) / 0.25;
+        const dx = sp.x - ep.x;
+        const dy = sp.y - ep.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const drawLen = Math.min(len, 145);
+        const sx = ep.x + (dx / len) * drawLen;
+        const sy = ep.y - 12 + (dy / len) * drawLen;
+        const tx = ep.x;
+        const ty = ep.y - 10;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(fade, 0, 1);
+
+        // Pulsing crimson warning ellipse around struck friendly unit
+        const ringR = 18 + Math.sin(timeSec * 12) * 3.5;
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(ep.x, ep.y + 2, ringR, ringR * 0.46, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bold crimson-amber dashed directional azimuth vector from fog origin
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -timeSec * 42;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Arrowhead pointing into target
+        const ang = Math.atan2(ty - sy, tx - sx);
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - Math.cos(ang - 0.36) * 10, ty - Math.sin(ang - 0.36) * 10);
+        ctx.lineTo(tx - Math.cos(ang + 0.36) * 10, ty - Math.sin(ang + 0.36) * 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Compact military bearing label along incoming vector
+        if (a.label) {
+          const lx = (sx + tx) * 0.5;
+          const ly = (sy + ty) * 0.5 - 14;
+          ctx.font = 'bold 9.5px monospace';
+          const tw = ctx.measureText(a.label).width + 14;
+          roundRectPath(ctx, lx - tw * 0.5, ly - 9, tw, 18, 3);
+          ctx.fillStyle = 'rgba(46, 10, 14, 0.94)';
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.fillStyle = '#fde68a';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(a.label, lx, ly + 0.5);
         }
         ctx.restore();
       } else if (a.kind === 'shockwave') {

@@ -1531,10 +1531,12 @@ export class UIManager {
     }
     const pipBtn = this._el('btn-pip-toggle');
     if (pipBtn) {
-      const pipOn = uiState.pipEnabled !== false;
-      pipBtn.textContent = t(lang, pipOn ? 'camera.pip_on' : 'camera.pip_off');
+      const mode = uiState.strikeCamMode || (uiState.pipEnabled === false ? 'off' : 'full');
+      const key = mode === 'full' ? 'cam.strike_full' : mode === 'pip' ? 'cam.strike_pip' : 'cam.strike_off';
+      pipBtn.textContent = t(lang, key);
       pipBtn.setAttribute('title', t(lang, 'camera.pip_title'));
-      pipBtn.classList.toggle('active-toggle', pipOn);
+      pipBtn.classList.toggle('active-toggle', mode !== 'off');
+      pipBtn.dataset.strikeMode = mode;
     }
 
     const guideBtn = this._el('btn-guide-toggle');
@@ -1591,8 +1593,9 @@ export class UIManager {
     // Tile Telemetry
     this._renderTileTelemetry(state, uiState);
 
-    // Sidebar Unit Inspector + Rosters + Advisor
+    // Sidebar Unit Inspector + Rosters + Advisor + Combat Log / Radio Intercepts
     this._renderInspector(state, uiState);
+    this._renderCombatLog(state, uiState);
     this._renderRosters(state, uiState);
     this._renderAdvisorAndHint(state, uiState);
   }
@@ -1909,6 +1912,58 @@ export class UIManager {
   updateHoverInspector(state, uiState) {
     if (!state) return;
     this._renderInspector(state, uiState);
+  }
+
+  _renderCombatLog(state, uiState = {}) {
+    const wrap = this._el('combat-log-wrap');
+    if (!wrap) return;
+    const lang = state.lang || this.lang;
+    const entries = Array.isArray(uiState.combatLog) ? uiState.combatLog : [];
+
+    const titleEl = this._el('combat-log-title');
+    if (titleEl) titleEl.textContent = t(lang, 'log.title');
+    const countEl = this._el('combat-log-count');
+    if (countEl) countEl.textContent = String(entries.length);
+
+    const replayBtn = this._el('btn-replay-strike');
+    if (replayBtn) {
+      replayBtn.textContent = t(lang, 'log.replay_btn');
+      replayBtn.disabled = !uiState.hasLastStrike;
+      replayBtn.setAttribute(
+        'title',
+        t(lang, uiState.hasLastStrike ? 'log.replay_btn' : 'log.replay_none')
+      );
+    }
+
+    const listEl = this._el('combat-log-list');
+    if (!listEl) return;
+    const recent = entries.slice(-6).reverse();
+    if (!recent.length) {
+      listEl.innerHTML = `<li class="cl-empty">${t(lang, 'log.empty')}</li>`;
+      return;
+    }
+
+    listEl.innerHTML = '';
+    for (const ev of recent) {
+      const li = document.createElement('li');
+      li.className = `cl-item ${ev.kind || 'breach'}`;
+      const resolvedParams = { ...(ev.params || {}) };
+      if (resolvedParams.targetKey) resolvedParams.target = t(lang, resolvedParams.targetKey);
+      if (resolvedParams.badgeKey) resolvedParams.badge = t(lang, resolvedParams.badgeKey);
+      if (resolvedParams.dirKey) resolvedParams.dir = t(lang, resolvedParams.dirKey);
+      const msg = ev.key ? t(lang, ev.key, resolvedParams) : (ev.text || '');
+      li.innerHTML = `
+        <span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span>
+        <span>${msg}</span>
+      `;
+      li.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        if (ev.x != null && ev.y != null) {
+          this.handlers.onFocusTile?.(ev.x, ev.y);
+        }
+      });
+      listEl.appendChild(li);
+    }
   }
 
   _renderInspector(state, uiState) {
@@ -2698,6 +2753,19 @@ export class UIManager {
     this._el('pip-close-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onClosePip?.();
+    });
+    this._el('btn-combat-log-toggle')?.addEventListener('click', () => {
+      const wrap = this._el('combat-log-wrap');
+      if (!wrap) return;
+      const collapsed = wrap.classList.toggle('collapsed');
+      const caret = wrap.querySelector('.cl-caret');
+      if (caret) caret.textContent = collapsed ? '▸' : '▾';
+      this.handlers.onUiClick?.();
+    });
+    this._el('btn-replay-strike')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onReplayLastStrike?.();
     });
 
     this._el('hud-active-units')?.addEventListener('click', () => {

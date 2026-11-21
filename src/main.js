@@ -66,6 +66,7 @@ export class GameLoop {
       showEwOverlay: true,
       cameraMode: 'optic',
       graphicsMode: this._savedGfxMode || 'hd25d',
+      strikeCamMode: 'full',
       pipEnabled: true,
       guideEnabled: true,
       guideStep: null,
@@ -73,6 +74,8 @@ export class GameLoop {
       hoverPath: null,
       hoverSafety: null,
       hoveredEnemy: null,
+      combatLog: [],
+      hasLastStrike: false,
       priorityTarget: null,
       relationships: null,
       moveCostMap: null,
@@ -80,6 +83,9 @@ export class GameLoop {
     };
 
     this._lastHoverKey = '';
+    this._lastStrikeReplay = null;
+    this._turnHistory = [];
+    this._unitBreachStats = new Map();
   }
 
   init() {
@@ -101,6 +107,8 @@ export class GameLoop {
       onToggleCameraMode: () => this.toggleCameraMode(),
       onTogglePip: () => this.togglePip(),
       onClosePip: () => this.renderer?.hidePipCam(),
+      onFocusTile: (gx, gy) => this.renderer?.glideTo(this.state, gx, gy, 240),
+      onReplayLastStrike: () => this.replayLastStrike(),
       onToggleGuide: () => this.toggleGuide(),
       onFocusGuideStep: () => this.focusGuideStep(),
       onReconIntelContact: (contact) => this.reconIntelContact(contact),
@@ -164,6 +172,12 @@ export class GameLoop {
     this.uiState.hoverPath = null;
     this.uiState.hoverSafety = null;
     this.uiState.hoveredEnemy = null;
+    this.uiState.combatLog = [];
+    this.uiState.hasLastStrike = false;
+    this._lastStrikeReplay = null;
+    this._turnHistory = [];
+    this._unitBreachStats = new Map();
+    this._recordTurnSnapshot();
     this.uiState.priorityTarget = null;
     this.uiState.relationships = null;
     this.uiState.activeIntelContact = null;
@@ -202,6 +216,11 @@ export class GameLoop {
     this.uiState.hoverPath = null;
     this.uiState.hoverSafety = null;
     this.uiState.activeIntelContact = null;
+    this.uiState.combatLog = [];
+    this.uiState.hasLastStrike = false;
+    this._lastStrikeReplay = null;
+    this._turnHistory = [];
+    this._unitBreachStats = new Map();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
@@ -340,18 +359,75 @@ export class GameLoop {
   }
 
   togglePip() {
-    this.uiState.pipEnabled = !this.uiState.pipEnabled;
-    if (!this.uiState.pipEnabled) {
+    const order = ['full', 'pip', 'off'];
+    const cur = this.uiState.strikeCamMode || 'full';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.uiState.strikeCamMode = next;
+    this.uiState.pipEnabled = next !== 'off';
+    if (next === 'off') {
       this.renderer?.hidePipCam();
+      this.renderer?.dismissCutaway?.();
+    } else if (next === 'pip') {
+      this.renderer?.dismissCutaway?.();
     }
     soundEngine.playUiClick();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
+  replayLastStrike() {
+    if (!this._lastStrikeReplay || !this.state || !this.renderer) return;
+    this.renderer.replayStrike(this.state, this._lastStrikeReplay);
+  }
+
+  _recordTurnSnapshot() {
+    if (!this.state) return;
+    const pUnits = getAliveUnits(this.state, 'player');
+    const eUnits = getAliveUnits(this.state, 'enemy');
+    const pHp = pUnits.reduce((s, u) => s + (u.hp || 0), 0);
+    const eHp = eUnits.reduce((s, u) => s + (u.hp || 0), 0);
+    const turn = this.state.turn || 1;
+    const last = this._turnHistory[this._turnHistory.length - 1];
+    const snap = {
+      turn,
+      playerAlive: pUnits.length,
+      enemyAlive: eUnits.length,
+      playerHp: pHp,
+      enemyHp: eHp
+    };
+    if (last && last.turn === turn) {
+      this._turnHistory[this._turnHistory.length - 1] = snap;
+    } else {
+      this._turnHistory.push(snap);
+    }
+  }
+
+  _getCompassDirKey(fromX, fromY, toX, toY) {
+    // Convert grid delta to screen-isometric compass azimuth
+    const dx = (fromX ?? toX) - (toX ?? 0);
+    const dy = (fromY ?? toY) - (toY ?? 0);
+    const sx = dx - dy;
+    const sy = (dx + dy) * 0.5;
+    const ang = Math.atan2(sy, sx); // 0 = East, -PI/2 = North, PI/2 = South
+    const dirs = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];
+    const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+    return `log.dir.${dirs[idx]}`;
+  }
+
+  _pushCombatLog(entry) {
+    if (!entry || !this.state) return;
+    this.uiState.combatLog.push({
+      turn: this.state.turn || 1,
+      ...entry
+    });
+    if (this.uiState.combatLog.length > 60) {
+      this.uiState.combatLog.shift();
+    }
+  }
+
   _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res) {
-    if (!this.uiState.pipEnabled || !this.renderer || !attacker || !this.state) return;
+    if (!this.renderer || !attacker || !this.state) return null;
     const aDef = getUnitType(attacker.typeId);
-    if (!aDef) return;
+    if (!aDef) return null;
     const dist = Math.abs(attacker.x - tx) + Math.abs(attacker.y - ty);
 
     let mode = null;
@@ -365,10 +441,10 @@ export class GameLoop {
       mode = 'assault';
     }
 
-    if (!mode) return;
+    if (!mode) return null;
 
     const ewCheck = CombatSystem.isTargetJammedByEw(this.state, attacker, tx, ty);
-    this.renderer.triggerPipCam({
+    const spec = {
       mode,
       attackerType: aDef.id,
       targetType: targetTypeId || 'inf',
@@ -376,7 +452,20 @@ export class GameLoop {
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
       lang: this.state.lang || 'ru',
       durationMs: mode === 'assault' ? 2100 : 2300
-    });
+    };
+    this._lastStrikeReplay = {
+      ...(this._lastStrikeReplay || {}),
+      pipSpec: spec,
+      tx,
+      ty,
+      lang: spec.lang
+    };
+    this.uiState.hasLastStrike = true;
+
+    if (this.uiState.strikeCamMode !== 'off' && this.uiState.pipEnabled) {
+      this.renderer.triggerPipCam(spec);
+    }
+    return spec;
   }
 
   centerOnPlayerArmy(immediate = false) {
@@ -606,11 +695,13 @@ export class GameLoop {
         const fx = act.toX ?? act.fromX;
         const fy = act.toY ?? act.fromY;
         if (fx !== undefined && fy !== undefined) {
-          this.renderer?.centerOn(this.state, fx, fy, false);
+          // Smooth fast camera director glide (250ms) to enemy combat actions
+          const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
+          this.renderer?.glideTo(this.state, fx, fy, glideDur);
         }
         this._playStepEffects(act);
         this.ui.updateHud(this.state, this.uiState);
-        await sleep(act.type === 'hq' ? 840 : act.type === 'fire' ? 520 : 240);
+        await sleep(act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240);
         if (this._matchSession !== session || !this.inGame || !this.state) return;
       }
     }
@@ -630,6 +721,7 @@ export class GameLoop {
     this.state.activeTeam = 'player';
     setPhase(this.state, 0);
     UnitManager.startTeamTurn(this.state, 'player');
+    this._recordTurnSnapshot();
     this.aiRunning = false;
 
     this.ui.showTurnSummary(this.state);
@@ -687,14 +779,66 @@ export class GameLoop {
         maxHp: target.maxHp
       });
       if (report && isVisible) {
+        const tgtDef = getUnitType(target.typeId);
+        // Track per-attacker enemy breached nodes for Stage 4 Staff AAR MVP card
+        if (attacker && attacker.team === 'player' && target.team !== 'player') {
+          const prevList = this._unitBreachStats.get(attacker.uid) || [];
+          prevList.push(report.sectorNameKey);
+          this._unitBreachStats.set(attacker.uid, prevList);
+        }
+        this._pushCombatLog({
+          x: ev.x ?? target.x,
+          y: ev.y ?? target.y,
+          kind: report.killed ? 'kill' : 'breach',
+          key: report.killed ? 'log.ev.kill' : 'log.ev.breach',
+          params: {
+            targetKey: tgtDef?.nameKey || target.typeId,
+            x: ev.x ?? target.x,
+            y: ev.y ?? target.y,
+            badgeKey: report.badgeKey
+          },
+          isTurningPoint: Boolean(report.killed || target.typeId === 'tnk' || target.typeId === 'hq_bunker' || target.typeId === 'ew')
+        });
         // Only open 1 primary 2.5D cutaway per salvo (largest/primary target), while ALL damaged targets get scars & breach tags!
         if (!triggeredCutaway) {
           ev.impactReport = report;
           triggeredCutaway = true;
+          this._lastStrikeReplay = {
+            pipSpec: this._lastStrikeReplay?.tx === (ev.x ?? target.x) && this._lastStrikeReplay?.ty === (ev.y ?? target.y)
+              ? this._lastStrikeReplay.pipSpec
+              : null,
+            impactReport: report,
+            tx: ev.x ?? target.x,
+            ty: ev.y ?? target.y,
+            lang: this.state.lang || 'ru'
+          };
+          this.uiState.hasLastStrike = true;
         } else {
           // Keep badge tag without stacking overlapping cutaways on multi-target AOE
           ev.impactReport = null;
         }
+      }
+    }
+    for (const ev of events) {
+      if (!ev) continue;
+      if (ev.type === 'jam') {
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'jam',
+          key: 'log.ev.jam',
+          params: { x: ev.x, y: ev.y },
+          isTurningPoint: false
+        });
+      } else if (ev.type === 'hq_intercept') {
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'intercept',
+          key: 'log.ev.intercept',
+          params: { x: ev.x, y: ev.y },
+          isTurningPoint: true
+        });
       }
     }
     return events;
@@ -709,8 +853,24 @@ export class GameLoop {
       if (!tc || !tc.degraded) continue;
       if (tc.oldType === 'building' && tc.newType === 'ruins') {
         this.renderer?.spawnStructureCollapse(tc.x, tc.y, false);
+        this._pushCombatLog({
+          x: tc.x,
+          y: tc.y,
+          kind: 'collapse',
+          key: 'log.ev.collapse_bldg',
+          params: { x: tc.x, y: tc.y },
+          isTurningPoint: true
+        });
       } else if (tc.oldType === 'bridge' && tc.newType === 'water') {
         this.renderer?.spawnStructureCollapse(tc.x, tc.y, true);
+        this._pushCombatLog({
+          x: tc.x,
+          y: tc.y,
+          kind: 'collapse',
+          key: 'log.ev.collapse_bridge',
+          params: { x: tc.x, y: tc.y },
+          isTurningPoint: true
+        });
       }
     }
   }
@@ -751,6 +911,41 @@ export class GameLoop {
       const att = getUnitById(this.state, act.unitId);
       const tgt = getUnitAt(this.state, act.toX, act.toY);
       const jammed = events.some((e) => e.type === 'jam');
+      // If an enemy fires at our unit from Fog of War, show directional compass launch bearing!
+      const fromX = act.fromX ?? att?.x;
+      const fromY = act.fromY ?? att?.y;
+      const fromFog =
+        att &&
+        att.team !== 'player' &&
+        fromX != null &&
+        fromY != null &&
+        (this.state.fog?.player?.[fromY]?.[fromX] || !att.spotted);
+      if (fromFog && act.toX != null && act.toY != null) {
+        const dirKey = this._getCompassDirKey(fromX, fromY, act.toX, act.toY);
+        const lang = this.state.lang || 'ru';
+        const dirText = t(lang, dirKey);
+        this.renderer?.spawnIncomingBearing({
+          fromX,
+          fromY,
+          toX: act.toX,
+          toY: act.toY,
+          label: t(lang, 'log.bearing_prefix', { dir: dirText })
+        });
+        const tDef = tgt ? getUnitType(tgt.typeId) : null;
+        this._pushCombatLog({
+          x: act.toX,
+          y: act.toY,
+          kind: 'fog_strike',
+          key: 'log.ev.fog_strike',
+          params: {
+            dirKey,
+            targetKey: tDef?.nameKey || tgt?.typeId || 'unit.inf.name',
+            x: act.toX,
+            y: act.toY
+          },
+          isTurningPoint: false
+        });
+      }
       if (att) {
         this._maybeTriggerPipCam(att, tgt?.typeId || 'inf', act.toX, act.toY, { jammed });
       }
