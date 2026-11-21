@@ -1203,9 +1203,17 @@ export class UIManager {
     if (whyLbl) whyLbl.textContent = t(lang, 'coach.why_label');
     if (whyTxt) whyTxt.textContent = step.whyText || '';
     if (focusBtn) {
-      focusBtn.textContent = t(lang, 'coach.show_on_map');
-      const hasFocusTarget = Boolean(step.unitId || step.toTile);
-      focusBtn.classList.toggle('hidden', !hasFocusTarget || step.kind === 'end_turn');
+      if (step.kind === 'toggle_flir') {
+        focusBtn.textContent = t(lang, 'coach.btn_enable_flir');
+        focusBtn.classList.remove('hidden', 'btn-primary');
+        focusBtn.classList.add('btn-amber', 'guide-pulse');
+      } else {
+        focusBtn.textContent = t(lang, 'coach.show_on_map');
+        focusBtn.classList.remove('btn-amber', 'guide-pulse');
+        focusBtn.classList.add('btn-primary');
+        const hasFocusTarget = Boolean(step.unitId || step.toTile);
+        focusBtn.classList.toggle('hidden', !hasFocusTarget || step.kind === 'end_turn');
+      }
     }
 
     banner?.classList.remove('hidden');

@@ -198,6 +198,10 @@ export class GameLoop {
     const s = this.state;
     const step = this.uiState.guideStep;
     if (!s || !step) return;
+    if (step.kind === 'toggle_flir') {
+      this.toggleCameraMode();
+      return;
+    }
     if (step.unitId) {
       this.selectUnitById(step.unitId);
       if (step.fromTile && step.toTile) {

@@ -2492,6 +2492,10 @@ export class Renderer {
     // Documentary UAV Optics / FLIR / EW Interference & PiP FPV Cam state
     this._ewGlitchMs = 0;
     this._pipState = null;
+    this._flirNoiseCanvas = null;
+    this._flirNoisePattern = null;
+    this._vignetteCache = { w: 0, h: 0, isFlir: null, grad: null };
+    this._initFlirNoisePattern();
     this.pipCanvas = typeof document !== 'undefined' ? document.getElementById('pip-canvas') : null;
     this.pipCtx = this.pipCanvas ? this.pipCanvas.getContext('2d') : null;
     this.pipWrap = typeof document !== 'undefined' ? document.getElementById('pip-cam-wrap') : null;
@@ -2857,15 +2861,12 @@ export class Renderer {
     ctx.translate(-this.camX, -this.camY);
 
     // 2. Seamless full-viewport surrounding borderland terrain + AO sector tiles
+    this._renderBorderlandApron(ctx, state, timeSec);
+    this._renderTerrainPass(ctx, state, timeSec);
+
+    // Zero-freeze GPU-friendly FLIR terrain desaturation + cold slate contrast (NO ctx.filter, NO getImageData!)
     if (isFlir) {
-      ctx.save();
-      ctx.filter = 'grayscale(100%) contrast(138%) brightness(54%)';
-      this._renderBorderlandApron(ctx, state, timeSec);
-      this._renderTerrainPass(ctx, state, timeSec);
-      ctx.restore();
-    } else {
-      this._renderBorderlandApron(ctx, state, timeSec);
-      this._renderTerrainPass(ctx, state, timeSec);
+      this._applyFastFlirGrade(ctx, W, H);
     }
 
     // Subtle dashed tactical AO sector boundary perimeter
@@ -2880,15 +2881,10 @@ export class Renderer {
     this._renderHoverPath(ctx, state, uiState);
 
     // 4. Depth-sorted elevated structures, supply hubs, and alive units
+    this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
     if (isFlir) {
-      ctx.save();
-      ctx.filter = 'grayscale(100%) contrast(130%) brightness(62%)';
-      this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
-      ctx.restore();
-      // White-Hot FLIR thermal emission bloom on vehicles, infantry, scorched craters & gunfire
+      // Lightweight White-Hot FLIR thermal emission bloom on vehicles, infantry & hot craters (zero ctx.filter / shadowBlur)
       this._renderFlirThermalSignatures(ctx, state, timeSec);
-    } else {
-      this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
     }
 
     // 5. Fog of war shroud, clickable Intel Contacts (? HQ / ? RADIO / ? ARMOR) & SIGINT/RER bearings
@@ -4488,6 +4484,79 @@ export class Renderer {
   // DOCUMENTARY UAV OPTICS / FLIR WHITE-HOT / EW STATIC / PiP FPV CAM
   // ═══════════════════════════════════════════════════════════════════════
 
+  /**
+   * Pre-bake a tiny 128x128 offscreen sensor-grain + scanline tile ONCE at startup.
+   * Reused every FLIR frame as a single CanvasPattern fillRect (~0.05 ms, zero per-frame allocations).
+   */
+  _initFlirNoisePattern() {
+    if (typeof document === 'undefined' || !this.ctx) return;
+    const size = 128;
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx) return;
+
+    // Baked subtle horizontal FLIR scanlines every 3px
+    octx.fillStyle = 'rgba(255, 255, 255, 0.032)';
+    for (let y = 0; y < size; y += 3) {
+      octx.fillRect(0, y, size, 1);
+    }
+    octx.fillStyle = 'rgba(0, 0, 0, 0.055)';
+    for (let y = 1; y < size; y += 3) {
+      octx.fillRect(0, y, size, 1);
+    }
+
+    // Baked fine microbolometer sensor grain speckles (deterministic, 1-time cost)
+    for (let i = 0; i < 340; i++) {
+      const gx = Math.floor(hash2d(i, 7, 13) * size);
+      const gy = Math.floor(hash2d(i, 19, 41) * size);
+      const bright = hash2d(i, 31, 59) > 0.48;
+      octx.fillStyle = bright ? 'rgba(235, 246, 255, 0.045)' : 'rgba(6, 10, 14, 0.06)';
+      octx.fillRect(gx, gy, 2, 1);
+    }
+
+    this._flirNoiseCanvas = off;
+    this._flirNoisePattern = this.ctx.createPattern(off, 'repeat');
+  }
+
+  /**
+   * Ultra-fast 2-quad hardware composite FLIR grade (saturation -> monochrome + cold slate multiply).
+   * Replaces ctx.filter on terrain/units which caused severe Chromium Skia GPU stalls.
+   */
+  _applyFastFlirGrade(ctx, W, H) {
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    // 1. Single-pass monochrome desaturation (pure GPU composite, zero SVG filter shaders)
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, W, H);
+    // 2. Cold dark thermal slate contrast grade
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = 'rgb(118, 132, 148)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  _getVignetteGradient(ctx, W, H, isFlir) {
+    const c = this._vignetteCache;
+    if (c && c.w === W && c.h === H && c.isFlir === isFlir && c.grad) {
+      return c.grad;
+    }
+    const vig = ctx.createRadialGradient(
+      W * 0.5,
+      H * 0.5,
+      Math.min(W, H) * 0.34,
+      W * 0.5,
+      H * 0.5,
+      Math.max(W, H) * 0.72
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, isFlir ? 'rgba(0, 0, 0, 0.52)' : 'rgba(4, 8, 12, 0.42)');
+    this._vignetteCache = { w: W, h: H, isFlir, grad: vig };
+    return vig;
+  }
+
   _renderFlirThermalSignatures(ctx, state, timeSec) {
     // 1. Warm residual heat on scorched impact craters & ruins
     for (let y = 0; y < state.height; y++) {
@@ -4585,25 +4654,23 @@ export class Renderer {
       ctx.fillStyle = 'rgba(18, 26, 22, 0.08)';
       ctx.fillRect(0, 0, W, H);
     } else {
-      // Subtle cold FLIR scanlines
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
-      for (let y = 0; y < H; y += 3) {
-        ctx.fillRect(0, y, W, 1);
+      // Pre-baked 128x128 FLIR sensor grain + scanlines (single tiled fillRect, ~0.05 ms!)
+      if (this._flirNoisePattern) {
+        const jx = Math.floor(hash2d(Math.floor(timeSec * 14), 3, 11) * 64);
+        const jy = Math.floor(hash2d(Math.floor(timeSec * 14), 17, 29) * 64);
+        ctx.save();
+        ctx.translate(-jx, -jy);
+        ctx.fillStyle = this._flirNoisePattern;
+        ctx.fillRect(jx, jy, W + 64, H + 64);
+        ctx.restore();
       }
+      // Faint cool-white FLIR sensor contrast veil
+      ctx.fillStyle = 'rgba(210, 226, 240, 0.035)';
+      ctx.fillRect(0, 0, W, H);
     }
 
-    // Documentary optical lens vignette
-    const vig = ctx.createRadialGradient(
-      W * 0.5,
-      H * 0.5,
-      Math.min(W, H) * 0.34,
-      W * 0.5,
-      H * 0.5,
-      Math.max(W, H) * 0.72
-    );
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, isFlir ? 'rgba(0, 0, 0, 0.52)' : 'rgba(4, 8, 12, 0.42)');
-    ctx.fillStyle = vig;
+    // Cached documentary optical lens vignette (rebuilt only on resize or camera mode switch)
+    ctx.fillStyle = this._getVignetteGradient(ctx, W, H, isFlir);
     ctx.fillRect(0, 0, W, H);
 
     ctx.restore();
@@ -4611,24 +4678,24 @@ export class Renderer {
 
   _renderEwInterference(ctx, W, H, timeSec, intensity, lang) {
     ctx.save();
-    const bands = Math.floor(4 + intensity * 12);
+    const bands = Math.floor(3 + intensity * 8);
     for (let i = 0; i < bands; i++) {
-      const hVal = hash2d(i, Math.floor(timeSec * 24), 71);
+      const hVal = hash2d(i, Math.floor(timeSec * 20), 71);
       const y = hVal * H;
-      const bh = 1 + hash2d(i, Math.floor(timeSec * 19), 93) * (3 + intensity * 8);
-      const alpha = (0.06 + hash2d(i, Math.floor(timeSec * 30), 17) * 0.18) * intensity;
+      const bh = 1 + hash2d(i, Math.floor(timeSec * 16), 93) * (3 + intensity * 7);
+      const alpha = (0.06 + hash2d(i, Math.floor(timeSec * 24), 17) * 0.16) * intensity;
       ctx.fillStyle = i % 3 === 0
         ? `rgba(180, 140, 255, ${alpha.toFixed(3)})`
         : `rgba(225, 235, 245, ${alpha.toFixed(3)})`;
       ctx.fillRect(0, y, W, bh);
     }
 
-    // Fine static snow speckles
-    const snowCount = Math.floor(35 + intensity * 140);
+    // Lightweight static snow speckles (capped for <0.2ms draw time)
+    const snowCount = Math.floor(18 + intensity * 42);
     ctx.fillStyle = `rgba(235, 242, 250, ${(0.22 * intensity).toFixed(3)})`;
     for (let i = 0; i < snowCount; i++) {
-      const sx = hash2d(i, Math.floor(timeSec * 35), 3) * W;
-      const sy = hash2d(i, Math.floor(timeSec * 35), 11) * H;
+      const sx = hash2d(i, Math.floor(timeSec * 24), 3) * W;
+      const sy = hash2d(i, Math.floor(timeSec * 24), 11) * H;
       ctx.fillRect(sx, sy, 2, 1.5);
     }
 
