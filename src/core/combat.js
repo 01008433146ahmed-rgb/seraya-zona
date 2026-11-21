@@ -600,7 +600,11 @@ export function previewAttack(state, attacker, tx, ty) {
 
   const effectiveCover = Math.max(0, Math.min(0.85, rawCover * (1 - bypass)));
   const coverPct = Math.round(effectiveCover * 100);
-  const coverMult = 1 - effectiveCover;
+  let coverMult = 1 - effectiveCover;
+  // Trenches provide extra fragmentation protection against HE artillery/mortar salvos
+  if (warhead.id === 'he_area' && terrain?.artySplashReduction > 0 && (!targetType || !targetType.armor)) {
+    coverMult *= 1 - terrain.artySplashReduction;
+  }
 
   const elevAtt = getElevation(state, attacker.x, attacker.y);
   const elevDef = getElevation(state, tx, ty);
@@ -961,6 +965,8 @@ export function resolveAttack(state, attacker, tx, ty) {
       attacker.alive = false;
       attacker.hp = 0;
       attacker.ammo = 0;
+    } else if (unitType.controlLink === 'radio') {
+      UnitManager.recordDynamicIntelContact?.(state, getOpposingTeam(attacker.team), 'intel_radio_tx', attacker);
     }
     return {
       ok: true,
@@ -1026,7 +1032,14 @@ export function resolveAttack(state, attacker, tx, ty) {
   for (const coord of preview.aoeCoords) {
     const splashUnit = getUnitAt(state, coord.x, coord.y);
     if (splashUnit && splashUnit.alive && splashUnit.team !== attacker.team) {
-      const splashDmg = Math.max(1, Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT));
+      const splashTile = getTile(state, coord.x, coord.y);
+      const splashTerr = TERRAIN[splashTile?.type];
+      const splashType = getTypeDef(splashUnit);
+      const trenchShrapnelMult =
+        warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
+          ? 1 - splashTerr.artySplashReduction
+          : 1;
+      const splashDmg = Math.max(1, Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT * trenchShrapnelMult));
       events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: 0.65, warhead: unitType.warhead });
       const res = applyDamageToUnit(
         state,
@@ -1034,7 +1047,7 @@ export function resolveAttack(state, attacker, tx, ty) {
         splashUnit,
         splashDmg,
         warhead,
-        preview.suppressChance * 0.7,
+        preview.suppressChance * 0.7 * trenchShrapnelMult,
         events,
         killedIds,
         suppressedIds
@@ -1058,11 +1071,15 @@ export function resolveAttack(state, attacker, tx, ty) {
     }
   }
 
-  // Counter-battery signature reveal for loud artillery / heavy thermal shooters
+  // Honest Fog of War: dynamic approximate markers (1-2 tile offset, 2 turns TTL) instead of magic reveal.
+  // Fiber-optic drones (fpv_fiber) leave ZERO trace; radio drones emit '? RADIO TX' only if observer has EW/RER.
   const enemyTeam = getOpposingTeam(attacker.team);
-  if (!unitType.oneShot && (unitType.category === 'artillery' || (unitType.signature?.thermal || 0) >= 7)) {
-    attacker.spotted = true;
-    MapEngine.revealArea?.(state, enemyTeam, attacker.x, attacker.y, 1);
+  if (!unitType.oneShot && attacker.alive) {
+    if (unitType.controlLink === 'radio') {
+      UnitManager.recordDynamicIntelContact?.(state, enemyTeam, 'intel_radio_tx', attacker);
+    } else if (unitType.controlLink !== 'fiber_optic') {
+      UnitManager.recordDynamicIntelContact?.(state, enemyTeam, 'intel_salvo', attacker);
+    }
   }
 
   if (unitType.oneShot) {
@@ -1251,6 +1268,8 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
     unit.alive = false;
     unit.hp = 0;
     unit.ammo = 0;
+  } else if (unitType.controlLink === 'radio') {
+    UnitManager.recordDynamicIntelContact?.(state, getOpposingTeam(unit.team), 'intel_radio_tx', unit);
   }
 
   UnitManager.updateRerBearings?.(state);
@@ -1313,6 +1332,7 @@ export function activateEw(state, unit) {
   if (!Array.isArray(state.ewZones)) state.ewZones = [];
   state.ewZones.push(ewZone);
 
+  UnitManager.recordDynamicIntelContact?.(state, getOpposingTeam(unit.team), 'intel_radio_tx', unit);
   UnitManager.updateRerBearings?.(state);
 
   return { ok: true, reasonKey: null, ewZone };
@@ -1493,9 +1513,13 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
           const effCover = Math.max(0, (terrain.cover || 0) * (1 - (warhead.coverBypassRatio || 0)));
           const uType = getTypeDef(unit);
           const typeMult = uType?.armor > 0 ? (warhead.armorMult ?? 0.9) : (warhead.infantryMult ?? 1.25);
+          const trenchShrapnelMult =
+            terrain?.artySplashReduction > 0 && (!uType || !uType.armor)
+              ? 1 - terrain.artySplashReduction
+              : 1;
           const expected = Math.max(
             1,
-            Math.round(def.damage * typeMult * (1 - effCover) * (mods.artilleryBonus || 1.0))
+            Math.round(def.damage * typeMult * (1 - effCover) * trenchShrapnelMult * (mods.artilleryBonus || 1.0))
           );
           const dmg = resolveRollDamage(state, expected);
           const res = applyDamageToUnit(

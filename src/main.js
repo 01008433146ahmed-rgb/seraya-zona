@@ -988,14 +988,16 @@ export class GameLoop {
     const sel = getSelectedUnit(s);
     const mode = s.activeActionMode || 'normal';
 
-    // Step 1: Reveal hidden Enemy HQ with Satellite
+    // Step 1: Honest Fog of War — if Satellite is ready & no enemies spotted yet (or enemy HQ not found),
+    // highlight the Satellite button WITHOUT spoiling enemy coordinates on Turn 1!
     const enemyHq = (s.units || []).find((u) => u.team === 'enemy' && u.typeId === 'hq_bunker' && u.alive);
-    const enemyHqHidden =
-      enemyHq && !enemyHq.spotted && s.fog?.player?.[enemyHq.y]?.[enemyHq.x] === 1;
-    const hqIntel = (s.intelContacts || []).find((c) => c && c.team === 'player' && c.kind === 'intel_hq');
-    if (enemyHqHidden && this._canUseHq('hq_satellite')) {
-      const targetTile = hqIntel
-        ? { x: hqIntel.x, y: hqIntel.y }
+    const enemyHqVisible = Boolean(
+      enemyHq && (enemyHq.spotted || s.fog?.player?.[enemyHq.y]?.[enemyHq.x] === 0)
+    );
+    const dynContact = (s.intelContacts || []).find((c) => c && c.team === 'player');
+    if (!enemyHqVisible && this._canUseHq('hq_satellite')) {
+      const targetTile = dynContact
+        ? { x: dynContact.x, y: dynContact.y }
         : { x: Math.floor(s.width * 0.5), y: 2 };
       if (mode === 'hq_satellite') {
         this.uiState.guideStep = {
@@ -1007,7 +1009,7 @@ export class GameLoop {
       } else {
         this.uiState.guideStep = {
           text: t(lang, 'guide.step_sat'),
-          tile: targetTile,
+          tile: dynContact ? targetTile : null,
           accent: '#fbbf24',
           highlightBtnId: 'hq-btn-hq_satellite'
         };
@@ -1093,8 +1095,8 @@ export class GameLoop {
     if (readyMover) {
       const rDef = getUnitType(readyMover.typeId);
       if (sel && sel.uid === readyMover.uid && Array.isArray(s.highlights?.move) && s.highlights.move.length > 0) {
-        const goalX = enemyHq ? enemyHq.x : Math.floor(s.width * 0.5);
-        const goalY = enemyHq ? enemyHq.y : 2;
+        const goalX = enemyHqVisible && enemyHq ? enemyHq.x : Math.floor(s.width * 0.5);
+        const goalY = enemyHqVisible && enemyHq ? enemyHq.y : 2;
         let bestTile = s.highlights.move[0];
         let bestScore = -1e9;
         for (const m of s.highlights.move) {

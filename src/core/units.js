@@ -842,6 +842,7 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   state.nextUnitId = 1;
   state.ewZones = [];
   state.rerBearings = [];
+  state.intelContacts = [];
   state.spottedTiles = [];
 
   if (!state.commanders) state.commanders = { player: null, enemy: null };
@@ -1593,15 +1594,17 @@ export function updateRerBearings(state) {
         if (enemy.embarkedInId !== null) continue;
         const eType = getUnitType(enemy.typeId);
         const radioEmit = eType?.signature?.radioEmit || 0;
-        if (radioEmit <= 0 && !enemy.ewActive) continue;
+        // Honest Fog of War: passive SIGINT only locks onto actively transmitting EW domes or emitters that acted
+        const isActivelyTransmitting =
+          Boolean(enemy.ewActive) ||
+          (Boolean(enemy.acted) && radioEmit > 0 && eType?.controlLink !== 'fiber_optic');
+        if (!isActivelyTransmitting) continue;
 
         const dist = manhattanDist(obs.x, obs.y, enemy.x, enemy.y);
         if (dist > rerRadius) continue;
 
         let signalType = 'comms';
-        if (eType?.id === 'hq_bunker') {
-          signalType = 'hq';
-        } else if (enemy.ewActive || eType?.id === 'ew') {
+        if (enemy.ewActive || eType?.id === 'ew') {
           signalType = 'ew';
         } else if (eType?.category === 'drone' || eType?.category === 'recon') {
           signalType = 'uav_radio';
@@ -1627,100 +1630,141 @@ export function updateRerBearings(state) {
   return bearings;
 }
 
-function deterministicOffset(uid, turn, salt) {
-  const h = (((uid * 2654435761) ^ ((turn + 1) * 40503) ^ (salt * 12289)) >>> 0) % 5;
-  if (h === 0) return { dx: 1, dy: 0 };
-  if (h === 1) return { dx: -1, dy: 0 };
-  if (h === 2) return { dx: 0, dy: 1 };
-  if (h === 3) return { dx: 0, dy: -1 };
-  return { dx: 0, dy: 0 };
+const DYNAMIC_INTEL_OFFSETS = Object.freeze([
+  { dx: 1, dy: 0 },
+  { dx: -1, dy: 0 },
+  { dx: 0, dy: 1 },
+  { dx: 0, dy: -1 },
+  { dx: 1, dy: 1 },
+  { dx: -1, dy: 1 },
+  { dx: 1, dy: -1 },
+  { dx: -1, dy: -1 },
+  { dx: 2, dy: 0 },
+  { dx: -2, dy: 0 },
+  { dx: 0, dy: 2 },
+  { dx: 0, dy: -2 }
+]);
+
+function deterministicDynamicOffset(uid, turn, salt) {
+  const idx = (((uid * 2654435761) ^ ((turn + 1) * 40503) ^ (salt * 12289)) >>> 0) % DYNAMIC_INTEL_OFFSETS.length;
+  return DYNAMIC_INTEL_OFFSETS[idx];
 }
 
 /**
- * Generate interactive approximate intelligence contacts (? HQ, ? RADIO, ? ARMOR)
- * for hidden (fogged) enemy units with +-1 tile deterministic uncertainty.
+ * Record a temporary (1-2 turns) approximate intelligence marker ('? SALVO' or '? RADIO TX')
+ * with 1-2 tile uncertainty when a fogged enemy fires or launches a radio drone.
+ * Fiber-optic drones (fpv_fiber) leave ZERO signature.
+ * @param {object} state
+ * @param {'player'|'enemy'} observerTeam
+ * @param {'intel_salvo'|'intel_radio_tx'} kind
+ * @param {object} sourceUnit
+ * @returns {object|null}
+ */
+export function recordDynamicIntelContact(state, observerTeam, kind, sourceUnit) {
+  if (!state || !sourceUnit || !sourceUnit.alive) return null;
+  if (sourceUnit.team === observerTeam) return null;
+
+  const srcType = getUnitType(sourceUnit.typeId);
+  if (!srcType) return null;
+
+  // Fiber-optic drones are completely silent & RF-free: leave zero trace!
+  if (srcType.controlLink === 'fiber_optic') return null;
+
+  // Only create fog markers if source is actually hidden in fog of war
+  const obsFog = state.fog?.[observerTeam];
+  const isVisible =
+    Boolean(sourceUnit.spotted) ||
+    (obsFog?.[sourceUnit.y]?.[sourceUnit.x] === 0 && sourceUnit.concealedFor?.[observerTeam] !== true);
+  if (isVisible) return null;
+
+  if (kind === 'intel_radio_tx') {
+    const usesRadio = srcType.controlLink === 'radio' || Boolean(sourceUnit.ewActive) || srcType.id === 'ew';
+    if (!usesRadio) return null;
+    // Radio interception requires an alive EW or RER/SIGINT station on the observing team
+    const hasSigintAsset = getAliveUnits(state, observerTeam).some(
+      (u) => u.embarkedInId === null && (u.typeId === 'ew' || u.typeId === 'rer_station')
+    );
+    if (!hasSigintAsset) return null;
+  }
+
+  if (!Array.isArray(state.intelContacts)) state.intelContacts = [];
+
+  const curTurn = state.turn || 1;
+  const off = deterministicDynamicOffset(
+    sourceUnit.uid || 1,
+    curTurn,
+    kind === 'intel_radio_tx' ? 37 : 13
+  );
+  const cx = Math.max(0, Math.min(state.width - 1, sourceUnit.x + off.dx));
+  const cy = Math.max(0, Math.min(state.height - 1, sourceUnit.y + off.dy));
+
+  const isRadio = kind === 'intel_radio_tx';
+  const contact = {
+    id: `${kind}_${sourceUnit.uid}`,
+    team: observerTeam,
+    kind,
+    x: cx,
+    y: cy,
+    sourceX: sourceUnit.x,
+    sourceY: sourceUnit.y,
+    sourceUnitId: sourceUnit.uid,
+    createdTurn: curTurn,
+    expiresTurn: curTurn + 2,
+    radius: 2,
+    labelKey: isRadio ? 'intel.radio_tx.label' : 'intel.salvo.label',
+    shortKey: isRadio ? 'intel.radio_tx.short' : 'intel.salvo.short',
+    sourceKey: isRadio ? 'intel.radio_tx.source' : 'intel.salvo.source'
+  };
+
+  // Replace existing contact from the same source + kind
+  state.intelContacts = state.intelContacts.filter(
+    (c) => !(c && c.team === observerTeam && c.sourceUnitId === sourceUnit.uid && c.kind === kind)
+  );
+  state.intelContacts.push(contact);
+  return contact;
+}
+
+/**
+ * Maintain dynamic intelligence contacts: prune expired markers (>2 turns) and markers
+ * whose origin tile or unit has been revealed out of Fog of War.
+ * Generates ZERO static turn-1 spoiler contacts!
  * @param {object} state
  * @returns {Array<object>}
  */
 export function updateIntelContacts(state) {
-  if (!state || !Array.isArray(state.units)) return [];
-  const contacts = [];
-  const playerFog = state.fog?.player;
-  const playerUnits = getAliveUnits(state, 'player').filter((u) => u.embarkedInId === null);
-  const enemies = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId === null);
-
-  let radioCount = 0;
-  let armorCount = 0;
-
-  for (const enemy of enemies) {
-    // Only generate mystery intel contacts for units still hidden in fog of war
-    const isVisible =
-      enemy.spotted ||
-      (playerFog?.[enemy.y]?.[enemy.x] === 0 && enemy.concealedFor?.player !== true);
-    if (isVisible) continue;
-
-    const eType = getUnitType(enemy.typeId);
-    if (!eType) continue;
-
-    let kind = null;
-    let labelKey = null;
-    let sourceKey = null;
-    let shortKey = null;
-
-    if (eType.id === 'hq_bunker') {
-      kind = 'intel_hq';
-      labelKey = 'intel.hq.label';
-      shortKey = 'intel.hq.short';
-      sourceKey = 'intel.hq.source';
-    } else if (
-      (eType.id === 'ew' ||
-        eType.category === 'drone' ||
-        eType.category === 'artillery' ||
-        (eType.signature?.radioEmit || 0) >= 6) &&
-      radioCount < 2
-    ) {
-      kind = 'intel_radio';
-      labelKey = 'intel.radio.label';
-      shortKey = 'intel.radio.short';
-      sourceKey = 'intel.radio.source';
-      radioCount++;
-    } else if (
-      (eType.category === 'armor' || eType.category === 'air') &&
-      armorCount < 2
-    ) {
-      const minDist = playerUnits.reduce(
-        (best, u) => Math.min(best, manhattanDist(u.x, u.y, enemy.x, enemy.y)),
-        Infinity
-      );
-      if (minDist <= 11) {
-        kind = 'intel_armor';
-        labelKey = 'intel.armor.label';
-        shortKey = 'intel.armor.short';
-        sourceKey = 'intel.armor.source';
-        armorCount++;
-      }
-    }
-
-    if (!kind) continue;
-    const off = deterministicOffset(enemy.uid, state.turn || 1, kind === 'intel_hq' ? 7 : 19);
-    const cx = Math.max(0, Math.min(state.width - 1, enemy.x + off.dx));
-    const cy = Math.max(0, Math.min(state.height - 1, enemy.y + off.dy));
-
-    contacts.push({
-      id: `intel_${enemy.uid}`,
-      team: 'player',
-      kind,
-      x: cx,
-      y: cy,
-      radius: 1,
-      labelKey,
-      shortKey,
-      sourceKey
-    });
+  if (!state) return [];
+  if (!Array.isArray(state.intelContacts)) {
+    state.intelContacts = [];
+    return state.intelContacts;
   }
 
-  state.intelContacts = contacts;
-  return contacts;
+  const curTurn = state.turn || 1;
+  state.intelContacts = state.intelContacts.filter((c) => {
+    if (!c) return false;
+    // Prune expired dynamic contacts (1-2 turn lifetime)
+    if (c.expiresTurn !== undefined && curTurn > c.expiresTurn) return false;
+    // Legacy/static spoiler kinds are never kept
+    if (c.kind !== 'intel_salvo' && c.kind !== 'intel_radio_tx') return false;
+
+    const obsFog = state.fog?.[c.team];
+    // If the approximate marker tile AND source tile are revealed, clear the mystery marker
+    if (obsFog?.[c.y]?.[c.x] === 0 && (c.sourceX === undefined || obsFog?.[c.sourceY]?.[c.sourceX] === 0)) {
+      return false;
+    }
+
+    if (c.sourceUnitId != null) {
+      const src = state.units?.find((u) => u.uid === c.sourceUnitId);
+      if (!src || !src.alive) return false;
+      const visible =
+        Boolean(src.spotted) ||
+        (obsFog?.[src.y]?.[src.x] === 0 && src.concealedFor?.[c.team] !== true);
+      if (visible) return false;
+    }
+
+    return true;
+  });
+
+  return state.intelContacts;
 }
 
 /**
@@ -2056,6 +2100,7 @@ export const UnitManager = Object.freeze({
   awardXp,
   updateRerBearings,
   updateIntelContacts,
+  recordDynamicIntelContact,
   startTeamTurn,
   executeEngineerAction,
   detectNearbyMines,

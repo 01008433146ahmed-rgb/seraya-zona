@@ -1129,14 +1129,18 @@ export class UIManager {
     const lang = state.lang || this.lang;
 
     const kindMap = {
+      intel_salvo: { label: 'intel.salvo.label', source: 'intel.salvo.source' },
+      intel_radio_tx: { label: 'intel.radio_tx.label', source: 'intel.radio_tx.source' },
       intel_hq: { label: 'intel.hq.label', source: 'intel.hq.source' },
       intel_armor: { label: 'intel.armor.label', source: 'intel.armor.source' },
       intel_radio: { label: 'intel.radio.label', source: 'intel.radio.source' }
     };
-    const keys = kindMap[contact.kind] || kindMap.intel_radio;
+    const keys = kindMap[contact.kind] || kindMap.intel_salvo;
+    const titleKey = contact.labelKey || keys.label;
+    const srcKey = contact.sourceKey || keys.source;
 
-    this._el('intel-pop-title').textContent = t(lang, keys.label);
-    this._el('intel-pop-src').textContent = `${t(lang, keys.source)} • [${contact.x},${contact.y}]`;
+    this._el('intel-pop-title').textContent = t(lang, titleKey);
+    this._el('intel-pop-src').textContent = `${t(lang, srcKey)} • [${contact.x},${contact.y}]`;
 
     const canSat =
       typeof uiState.canUseHq === 'function'
@@ -1262,11 +1266,21 @@ export class UIManager {
         ? rawUnit
         : null;
 
+    const bonusKeyMap = {
+      trench: 'terrain.trench.bonus',
+      crater: 'terrain.crater.bonus',
+      ruins: 'terrain.ruins.bonus',
+      building: 'terrain.building.bonus',
+      urban_block: 'terrain.urban_block.bonus'
+    };
+    const bonusKey = tDef.bonusKey || bonusKeyMap[tile.type] || null;
     let parts = [
       `<b>[${hover.x},${hover.y}]</b>`,
       `<span>${t(lang, tDef.nameKey)}</span>`,
       `<span>${t(lang, 'hud.height', { h: elev })}</span>`,
-      `<span>${t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) })}</span>`
+      bonusKey
+        ? `<span class="tag tag-cyan">${t(lang, bonusKey)}</span>`
+        : `<span>${t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) })}</span>`
     ];
     if (unit && unit.alive) {
       const uDef = getUnitType(unit.typeId);

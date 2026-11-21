@@ -950,74 +950,293 @@ export const TerrGfx = {
   },
 
   _drawRuins(ctx, tile, weather, v, hw, hh) {
-    this._drawUrbanBase(ctx, '#46453f', '#36352f', tile, weather);
-    // Shattered brick & concrete blocks
-    ctx.fillStyle = '#6e6a60';
-    ctx.fillRect(-10, -5, 6, 8);
-    ctx.fillRect(3, -7, 5, 10);
-    ctx.fillStyle = '#555249';
-    ctx.fillRect(-3, 1, 7, 4);
-    // Exposed rebar rods
-    ctx.strokeStyle = '#8b5a3c';
+    this._drawUrbanBase(ctx, '#43413b', '#312f2a', tile, weather);
+    const frost = weather === 'winter_frost';
+
+    // Scattered rubble base & crushed concrete gravel
+    ctx.fillStyle = frost ? '#7c858e' : '#57534a';
+    ctx.beginPath();
+    ctx.ellipse(0, 1.5, 16, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jagged back-left broken masonry wall (3D isometric rear corner)
+    ctx.fillStyle = frost ? '#7a8088' : '#6e685e';
+    ctx.beginPath();
+    ctx.moveTo(-15, 0);
+    ctx.lineTo(-15, -9);
+    ctx.lineTo(-10, -12);
+    ctx.lineTo(-6, -8);
+    ctx.lineTo(-1, -11);
+    ctx.lineTo(2, -5);
+    ctx.lineTo(2, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 18, 16, 0.7)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+
+    // Dark interior shadow & shattered window cutout
+    ctx.fillStyle = '#24211e';
+    ctx.fillRect(-12, -7.5, 4, 4);
+
+    // Jagged back-right concrete wall slab
+    ctx.fillStyle = frost ? '#666e76' : '#565249';
+    ctx.beginPath();
+    ctx.moveTo(4, -1);
+    ctx.lineTo(4, -11);
+    ctx.lineTo(9, -13);
+    ctx.lineTo(13, -7);
+    ctx.lineTo(15, -8);
+    ctx.lineTo(15, 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Tilted fallen concrete slabs & bricks on the ground
+    ctx.fillStyle = '#7e786c';
+    ctx.fillRect(-8, 1, 7, 3.5);
+    ctx.fillStyle = '#8b4d3b';
+    ctx.fillRect(2, 2.5, 4.5, 2.5);
+    ctx.fillRect(-13, 3, 3.8, 2);
+
+    // Exposed rusted rebar rods sticking out of broken concrete
+    ctx.strokeStyle = '#9a5836';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.moveTo(-7, -5);
-    ctx.lineTo(-10, -11);
-    ctx.moveTo(6, -7);
-    ctx.lineTo(9, -12);
+    ctx.moveTo(-10, -11); ctx.lineTo(-13, -15.5);
+    ctx.moveTo(-8, -10); ctx.lineTo(-7, -14.5);
+    ctx.moveTo(9, -12); ctx.lineTo(12, -16);
     ctx.stroke();
   },
 
   _drawCrater(ctx, tile, weather, v) {
     this._drawGrassBase(ctx, tile, weather, v, TILE_W * 0.5, TILE_H * 0.5, true);
-    ctx.fillStyle = 'rgba(58, 45, 28, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 12, 6.5, 0, 0, Math.PI * 2);
+    const frost = weather === 'winter_frost';
+
+    // Radial scorched blast streaks (ejecta rays)
+    ctx.strokeStyle = 'rgba(20, 16, 12, 0.48)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + hash2d(tile.x, tile.y, i + 5) * 0.35;
+      const r1 = 9 + hash2d(tile.x, tile.y, i + 15) * 3;
+      const r2 = 16 + hash2d(tile.x, tile.y, i + 25) * 5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1 * 0.52);
+      ctx.lineTo(Math.cos(ang) * r2, Math.sin(ang) * r2 * 0.52);
+      ctx.stroke();
+    }
+
+    // Jagged polygonal blast rim (NO flat smooth brown circle!)
+    const drawJaggedPoly = (rx, ry, seedOff) => {
+      ctx.beginPath();
+      const pts = 12;
+      for (let i = 0; i < pts; i++) {
+        const a = (i / pts) * Math.PI * 2;
+        const jit = 0.8 + hash2d(tile.x, tile.y, seedOff + i) * 0.38;
+        const px = Math.cos(a) * rx * jit;
+        const py = Math.sin(a) * ry * jit;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    // Raised earth ejecta lip
+    drawJaggedPoly(15.5, 8.2, 40);
+    ctx.fillStyle = frost ? '#54585c' : '#5e4932';
     ctx.fill();
-    ctx.fillStyle = 'rgba(26, 20, 14, 0.75)';
-    ctx.beginPath();
-    ctx.ellipse(0, 0.8, 7.5, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(110, 88, 60, 0.5)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 12, 6.5, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(25, 19, 13, 0.65)';
+    ctx.lineWidth = 0.9;
     ctx.stroke();
+
+    // Inner steep charred slope
+    drawJaggedPoly(11.5, 6.0, 60);
+    const cg = ctx.createRadialGradient(-2, -1, 1, 0, 1, 12);
+    cg.addColorStop(0, '#120e0a');
+    cg.addColorStop(0.6, '#281f16');
+    cg.addColorStop(1, '#443423');
+    ctx.fillStyle = cg;
+    ctx.fill();
+
+    // Deep blackened crater pit + cracked rim highlights
+    drawJaggedPoly(6.5, 3.4, 80);
+    ctx.fillStyle = '#0e0b08';
+    ctx.fill();
+
+    // Scattered dirt clods around blast lip
+    ctx.fillStyle = frost ? '#788088' : '#745c3f';
+    for (let c = 0; c < 6; c++) {
+      const a = c * 1.05 + hash2d(tile.x, tile.y, 90 + c);
+      const cx = Math.cos(a) * 14.5;
+      const cy = Math.sin(a) * 7.6;
+      ctx.fillRect(cx - 1.5, cy - 1, 3, 2);
+    }
   },
 
   _drawTrench(ctx, tile, weather, v) {
     this._drawGrassBase(ctx, tile, weather, v, TILE_W * 0.5, TILE_H * 0.5, false);
-    // Dug earth parapet
-    ctx.fillStyle = '#6c5a3e';
-    ctx.beginPath();
-    ctx.moveTo(-17, 1);
-    ctx.lineTo(-10, -4);
-    ctx.lineTo(10, -4);
-    ctx.lineTo(17, 1);
-    ctx.lineTo(11, 6);
-    ctx.lineTo(-11, 6);
-    ctx.closePath();
-    ctx.fill();
+    const frost = weather === 'winter_frost';
 
-    // Recessed dark trench interior
-    ctx.fillStyle = '#2a2216';
+    // Outer excavated earth spoil parapet along zig-zag trench
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = frost ? '#686e72' : '#6c563a';
+    ctx.lineWidth = 13.5;
     ctx.beginPath();
-    ctx.moveTo(-13, 1);
-    ctx.lineTo(-8, -1.5);
-    ctx.lineTo(8, -1.5);
-    ctx.lineTo(13, 1);
-    ctx.lineTo(8, 3.8);
-    ctx.lineTo(-8, 3.8);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(-17, 2.5);
+    ctx.lineTo(-8, -3.5);
+    ctx.lineTo(1, 2.2);
+    ctx.lineTo(10, -3.5);
+    ctx.lineTo(17, 1.5);
+    ctx.stroke();
 
-    // Sandbags along forward parapet
-    ctx.fillStyle = '#92825e';
-    for (let i = -2; i <= 2; i++) {
+    // Inner timber-shored trench wall highlight
+    ctx.strokeStyle = '#4c3b26';
+    ctx.lineWidth = 8.4;
+    ctx.beginPath();
+    ctx.moveTo(-17, 2.5);
+    ctx.lineTo(-8, -3.5);
+    ctx.lineTo(1, 2.2);
+    ctx.lineTo(10, -3.5);
+    ctx.lineTo(17, 1.5);
+    ctx.stroke();
+
+    // Deep shadowed zig-zag trench floor
+    ctx.strokeStyle = '#1b150e';
+    ctx.lineWidth = 5.2;
+    ctx.beginPath();
+    ctx.moveTo(-16.5, 2.8);
+    ctx.lineTo(-8, -3.0);
+    ctx.lineTo(1, 2.6);
+    ctx.lineTo(10, -3.0);
+    ctx.lineTo(16.5, 1.8);
+    ctx.stroke();
+
+    // Wooden duckboard planks inside the zig-zag
+    ctx.strokeStyle = 'rgba(138, 108, 72, 0.55)';
+    ctx.lineWidth = 1;
+    for (const [px, py] of [[-12, 0], [-4, -0.8], [5, -0.5], [13, -0.5]]) {
       ctx.beginPath();
-      ctx.ellipse(i * 4.8, -3.2, 2.6, 1.5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(px - 1.5, py - 1.5);
+      ctx.lineTo(px + 1.5, py + 1.5);
+      ctx.stroke();
     }
+
+    // Rear sandbag breastwork along upper zig-zag bends
+    const bags = [
+      [-13, -3.5], [-8, -6.5], [-3, -4.2],
+      [6, -5.8], [11, -6.2], [15, -3.2]
+    ];
+    for (const [bx, by] of bags) {
+      ctx.fillStyle = frost ? '#9da6a8' : '#9c8b64';
+      ctx.beginPath();
+      ctx.ellipse(bx, by, 2.9, 1.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#3b3120';
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    }
+  },
+
+  /**
+   * 2nd-layer Foreground Cover Parapet drawn OVER the lower half of entrenched infantry/crews
+   * (coordinates centered on the unit sprite at 0,0; tile center is at y = +7).
+   */
+  drawCoverForeground(ctx, coverType, tile, weather = 'clear') {
+    const frost = weather === 'winter_frost';
+    ctx.save();
+    if (coverType === 'trench') {
+      // Foreground earth parapet lip right across soldier's waist/chest
+      ctx.fillStyle = frost ? '#646b70' : '#655035';
+      ctx.beginPath();
+      ctx.moveTo(-16, 7);
+      ctx.lineTo(-10, 2.5);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(10, 2.5);
+      ctx.lineTo(16, 7);
+      ctx.lineTo(11, 10.5);
+      ctx.lineTo(-11, 10.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#2a2014';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // Sandbag row directly in front of entrenched soldier's torso
+      const frontBags = [
+        [-10.5, 4.0], [-5.2, 3.0], [0, 3.6], [5.2, 3.0], [10.5, 4.0],
+        [-7.5, 6.2], [-2.2, 6.4], [2.8, 6.4], [7.8, 6.2]
+      ];
+      for (const [bx, by] of frontBags) {
+        ctx.fillStyle = frost ? '#a6afb2' : '#a8966b';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 3.1, 1.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#362c1c';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+      }
+    } else if (coverType === 'crater') {
+      // Foreground jagged crater lip & dirt clods hiding soldier's legs
+      ctx.fillStyle = frost ? '#565b60' : '#58442e';
+      ctx.beginPath();
+      ctx.moveTo(-15, 6.5);
+      ctx.lineTo(-10, 3.2);
+      ctx.lineTo(-4, 4.6);
+      ctx.lineTo(2, 2.8);
+      ctx.lineTo(9, 4.4);
+      ctx.lineTo(15, 6.8);
+      ctx.lineTo(10, 10.2);
+      ctx.lineTo(-10, 10.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#231910';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Charred edge & thrown clods
+      ctx.fillStyle = '#2d2217';
+      ctx.fillRect(-7, 4.8, 4.5, 2.2);
+      ctx.fillRect(3, 4.5, 5, 2.2);
+      ctx.fillStyle = frost ? '#848d94' : '#765e40';
+      ctx.fillRect(-12, 6.5, 3, 2);
+      ctx.fillRect(9.5, 6.5, 3.2, 2);
+    } else if (coverType === 'ruins') {
+      // Foreground jagged broken brick/concrete wall parapet with firing gap & rebar
+      ctx.fillStyle = frost ? '#788088' : '#6a6359';
+      ctx.beginPath();
+      ctx.moveTo(-15, 9.5);
+      ctx.lineTo(-15, 1.5);
+      ctx.lineTo(-9, 0.5);
+      ctx.lineTo(-4, 3.5);
+      ctx.lineTo(3, 3.2);
+      ctx.lineTo(8, 0.2);
+      ctx.lineTo(14.5, 2.0);
+      ctx.lineTo(14.5, 9.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#221f1c';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Shattered red brick accents & concrete rubble chunk in front
+      ctx.fillStyle = '#8d4d3a';
+      ctx.fillRect(-12.5, 3.5, 4.5, 2.5);
+      ctx.fillRect(8.5, 3.0, 4, 2.5);
+      ctx.fillStyle = '#857f73';
+      ctx.fillRect(-6, 5.5, 11, 3.8);
+      ctx.strokeStyle = '#332f2a';
+      ctx.strokeRect(-6, 5.5, 11, 3.8);
+
+      // Rebar tip sticking out of foreground breach
+      ctx.strokeStyle = '#9a5836';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-9, 0.5); ctx.lineTo(-11, -3.0);
+      ctx.moveTo(8, 0.2); ctx.lineTo(10.5, -2.8);
+      ctx.stroke();
+    }
+    ctx.restore();
   },
 
   _drawMinefield(ctx, state, tile, weather, v, hw, hh) {
@@ -1068,7 +1287,10 @@ export const UnitGfx = {
       hovered = false,
       timeMs = 0,
       isPriority = false,
-      lang = 'ru'
+      lang = 'ru',
+      coverType = null,
+      tile = null,
+      weather = 'clear'
     } = opts;
 
     const unitDef = UNIT_TYPES[unit.typeId];
@@ -1076,14 +1298,21 @@ export const UnitGfx = {
     const faction = unit.faction || (unit.team === 'player' ? 'blue' : 'red');
     const pal = getFactionPalette(faction);
     const isAir = unitDef && (unitDef.chassis === 'air_low' || unitDef.chassis === 'air_high');
+    const isEntrenched =
+      Boolean(unitDef) &&
+      !unitDef.staticObj &&
+      (unitDef.chassis === 'foot' || unitDef.chassis === 'uav_crew') &&
+      (coverType === 'trench' || coverType === 'crater' || coverType === 'ruins');
 
     ctx.save();
 
-    // Ground shadow
-    ctx.fillStyle = isAir ? 'rgba(0, 0, 0, 0.18)' : 'rgba(0, 0, 0, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(0, 9, isAir ? 10 : 12, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Ground shadow (skip flat shadow when submerged inside trench/crater/ruins)
+    if (!isEntrenched) {
+      ctx.fillStyle = isAir ? 'rgba(0, 0, 0, 0.18)' : 'rgba(0, 0, 0, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(0, 9, isAir ? 10 : 12, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Selection or hover halo
     if (selected) {
@@ -1117,10 +1346,26 @@ export const UnitGfx = {
       ctx.stroke();
     }
 
-    // Draw the unit vector sprite
-    this.drawSprite(ctx, spriteType, faction, timeMs, { isThumbnail: false, unit });
+    // Draw the unit vector sprite (with 2-layer depth clipping + foreground parapet when entrenched!)
+    if (isEntrenched) {
+      const sinkY = coverType === 'trench' ? 4.4 : coverType === 'crater' ? 4.8 : 2.8;
+      const clipBottomY = coverType === 'ruins' ? 4.8 : 3.6;
 
-    // HUD micro-badges
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-32, -38, 64, 38 + clipBottomY);
+      ctx.clip();
+      ctx.translate(0, sinkY);
+      this.drawSprite(ctx, spriteType, faction, timeMs, { isThumbnail: false, unit });
+      ctx.restore();
+
+      // Layer 2: Foreground parapet / sandbags / crater lip / broken wall drawn OVER soldier's lower body
+      TerrGfx.drawCoverForeground(ctx, coverType, tile, weather);
+    } else {
+      this.drawSprite(ctx, spriteType, faction, timeMs, { isThumbnail: false, unit });
+    }
+
+    // HUD micro-badges (always cleanly above foreground parapet)
     this._drawUnitHud(ctx, unit, pal, isPriority, lang);
 
     ctx.restore();
@@ -3172,6 +3417,7 @@ export class Renderer {
         TerrGfx.drawSupplyHub(ctx, item.node, FACTIONS[fId]?.color || '#3b82f6');
       } else if (item.kind === 'unit') {
         const u = item.unit;
+        const uTile = state.grid?.[u.y]?.[u.x] || null;
         ctx.translate(p.x, p.y - 7);
         const isPri = Boolean(priority && (priority.targetId === u.uid || priority.targetId === u.id));
         const isSel = Boolean(sel && (sel.uid === u.uid || (sel.id && sel.id === u.id)));
@@ -3180,7 +3426,10 @@ export class Renderer {
           hovered: Boolean(hov && hov.x === u.x && hov.y === u.y),
           timeMs: nowMs,
           isPriority: isPri,
-          lang
+          lang,
+          coverType: uTile?.type || null,
+          tile: uTile,
+          weather: state.weather || 'clear'
         });
       }
       ctx.restore();
@@ -3224,20 +3473,26 @@ export class Renderer {
     for (const c of contacts) {
       if (!c || c.team !== 'player' || !isInBounds(state, c.x, c.y)) continue;
       const p = this._tileToWorld(state, c.x, c.y);
-      const isHq = c.kind === 'intel_hq';
-      const isArmor = c.kind === 'intel_armor';
-      const isActive = activeId === c.id || (hov && Math.abs(hov.x - c.x) <= 1 && Math.abs(hov.y - c.y) <= 1 && hov.x === c.x && hov.y === c.y);
+      const isSalvo = c.kind === 'intel_salvo';
+      const isRadioTx = c.kind === 'intel_radio_tx';
+      const isActive =
+        activeId === c.id || (hov && hov.x === c.x && hov.y === c.y);
 
-      const mainCol = isHq ? '#f59e0b' : isArmor ? '#f87171' : '#38bdf8';
-      const fillCol = isHq ? 'rgba(245, 158, 11, 0.14)' : isArmor ? 'rgba(248, 113, 113, 0.12)' : 'rgba(56, 189, 248, 0.12)';
-      const shortKey = isHq ? 'intel.hq.short' : isArmor ? 'intel.armor.short' : 'intel.radio.short';
+      const mainCol = isSalvo ? '#fb923c' : isRadioTx ? '#38bdf8' : '#f59e0b';
+      const fillCol = isSalvo
+        ? 'rgba(251, 146, 60, 0.14)'
+        : isRadioTx
+          ? 'rgba(56, 189, 248, 0.14)'
+          : 'rgba(245, 158, 11, 0.14)';
+      const shortKey = c.shortKey || (isSalvo ? 'intel.salvo.short' : 'intel.radio_tx.short');
 
       ctx.save();
       ctx.translate(p.x, p.y);
 
-      // Dashed ±1 tile uncertainty ellipse
-      const rx = TILE_W * 0.72;
-      const ry = TILE_H * 0.72;
+      // Dashed 1-2 tile uncertainty ellipse
+      const radMult = (c.radius || 2) >= 2 ? 1.05 : 0.72;
+      const rx = TILE_W * radMult;
+      const ry = TILE_H * radMult;
       ctx.fillStyle = fillCol;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
@@ -3920,11 +4175,9 @@ export class Renderer {
         if (!c || c.team !== 'player') continue;
         const cx = (c.x + 0.5) * sx;
         const cy = (c.y + 0.5) * sy;
-        mctx.fillStyle = c.kind === 'intel_hq'
-          ? `rgba(245, 158, 11, ${0.65 + pulse * 0.35})`
-          : c.kind === 'intel_armor'
-            ? `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`
-            : `rgba(56, 189, 248, ${0.55 + pulse * 0.35})`;
+        mctx.fillStyle = c.kind === 'intel_salvo'
+          ? `rgba(251, 146, 60, ${0.65 + pulse * 0.35})`
+          : `rgba(56, 189, 248, ${0.6 + pulse * 0.4})`;
         mctx.fillText('?', cx, cy);
       }
     }

@@ -679,6 +679,25 @@ export function generateMap(state) {
   }
 
   ensureSupplyNodesPassable(state);
+
+  // Ensure no passable cover tile (ruins / building / trench) is sealed on all 4 sides by impassable blocks
+  const midY = Math.floor(state.height / 2);
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      const tile = getTile(state, x, y);
+      if (!tile || (tile.type !== 'ruins' && tile.type !== 'building' && tile.type !== 'trench')) continue;
+      const hasExit = CARDINAL_DIRS.some(([dx, dy]) => {
+        const nb = getTile(state, x + dx, y + dy);
+        return nb && TERRAIN[nb.type]?.footPassable;
+      });
+      if (!hasExit) {
+        const dy = y > midY ? 1 : -1;
+        const ny = Math.max(0, Math.min(state.height - 1, y + dy));
+        if (ny !== y) setTileTerrain(state, x, ny, 'road');
+      }
+    }
+  }
+
   return state;
 }
 
@@ -730,10 +749,18 @@ export function getMoveCost(state, unit, x, y) {
   }
 
   if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
+  if (chassisId === 'wheeled' && terrain.wheeledPassable === false) return Infinity;
   if (!chassis.isVehicle && !terrain.footPassable) return Infinity;
 
   if (terrain.isRoad) {
     return chassis.roadCost;
+  }
+
+  let baseCost = !chassis.isVehicle && terrain.footMoveCost != null
+    ? terrain.footMoveCost
+    : terrain.moveCost;
+  if (chassis.isVehicle && terrain.vehicleMovePenalty) {
+    baseCost += terrain.vehicleMovePenalty;
   }
 
   let mult = 1.0;
@@ -741,7 +768,7 @@ export function getMoveCost(state, unit, x, y) {
   else if (chassisId === 'tracked') mult = weather.trackedOffroadMult ?? 1.0;
   else mult = weather.footOffroadMult ?? 1.0;
 
-  return Number((terrain.moveCost * mult).toFixed(2));
+  return Number((baseCost * mult).toFixed(2));
 }
 
 function getStepCost(state, unit, fromX, fromY, toX, toY) {
