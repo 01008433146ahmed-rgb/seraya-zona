@@ -9,7 +9,7 @@ const STORAGE_KEY = 'gz2026_vkplay_profile_v1';
 const DEFAULT_SETTINGS = {
   lang: 'ru',
   muted: false,
-  graphicsMode: 'hd25d',
+  graphicsMode: '3d',
   strikeCamMode: 'full',
   beginnerMode: true,
   guideEnabled: true

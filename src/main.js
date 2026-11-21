@@ -64,7 +64,7 @@ export class GameLoop {
 
     this.profile = loadProfile();
     const saved = this.profile.settings;
-    this._savedGfxMode = saved.graphicsMode || 'hd25d';
+    this._savedGfxMode = saved.graphicsMode || '3d';
     this._savedBeginnerMode = saved.beginnerMode !== false;
 
     this.uiState = {

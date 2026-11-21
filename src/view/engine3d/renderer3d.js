@@ -60,37 +60,50 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
   }
   if (weather === 'fog_wind') {
     return {
-      skyClear: [0.15, 0.18, 0.20],
-      lightDir: [0.48, 0.78, 0.42],
-      lightCol: [0.68, 0.72, 0.74],
-      skyCol: [0.38, 0.42, 0.45],
+      skyClear: [0.16, 0.19, 0.22],
+      lightDir: [0.62, 0.62, 0.46],
+      lightCol: [0.86, 0.84, 0.80],
+      skyCol: [0.40, 0.46, 0.52],
       groundCol: [0.18, 0.19, 0.18],
-      fogCol: [0.19, 0.22, 0.24],
+      fogCol: [0.20, 0.23, 0.26],
       fogStart: 16,
-      fogEnd: 46
+      fogEnd: 48
     };
   }
   if (weather === 'winter_frost') {
     return {
-      skyClear: [0.16, 0.20, 0.25],
-      lightDir: [0.55, 0.76, 0.40],
-      lightCol: [0.92, 0.95, 1.0],
-      skyCol: [0.42, 0.48, 0.56],
-      groundCol: [0.24, 0.26, 0.30],
-      fogCol: [0.18, 0.22, 0.27],
-      fogStart: 26,
+      skyClear: [0.17, 0.22, 0.29],
+      lightDir: [0.66, 0.58, 0.46],
+      lightCol: [1.14, 1.08, 1.02],
+      skyCol: [0.44, 0.52, 0.64],
+      groundCol: [0.24, 0.27, 0.32],
+      fogCol: [0.19, 0.24, 0.31],
+      fogStart: 25,
       fogEnd: 74
     };
   }
+  if (weather === 'mud_thaw') {
+    return {
+      skyClear: [0.14, 0.16, 0.20],
+      lightDir: [0.70, 0.54, 0.44],
+      lightCol: [1.14, 0.94, 0.72],
+      skyCol: [0.36, 0.44, 0.54],
+      groundCol: [0.18, 0.16, 0.13],
+      fogCol: [0.16, 0.18, 0.22],
+      fogStart: 22,
+      fogEnd: 68
+    };
+  }
+  // Dramatic Golden-Hour Frontline Sun: warm amber sunrays + cool tactical steel-blue shadows!
   return {
-    skyClear: [0.09, 0.12, 0.16],
-    lightDir: [0.56, 0.82, 0.44],
-    lightCol: [0.94, 0.90, 0.82],
-    skyCol: [0.34, 0.40, 0.48],
-    groundCol: [0.18, 0.17, 0.14],
-    fogCol: [0.10, 0.13, 0.17],
-    fogStart: 26,
-    fogEnd: 76
+    skyClear: [0.12, 0.15, 0.21],
+    lightDir: [0.68, 0.56, 0.44],
+    lightCol: [1.20, 0.96, 0.72],
+    skyCol: [0.36, 0.46, 0.60],
+    groundCol: [0.19, 0.17, 0.14],
+    fogCol: [0.14, 0.17, 0.22],
+    fogStart: 24,
+    fogEnd: 72
   };
 }
 
@@ -112,6 +125,9 @@ export class Renderer3D {
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
     this._unitRecoil = new Map(); // uid -> { amt, age }
     this._fx3d = []; // 3D projectiles, explosions, turret pop-offs, collapsing buildings
+    this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
+    this._waterSplash = null; // { x, z, elapsed, duration }
+    this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -151,6 +167,13 @@ export class Renderer3D {
     const cube = new MeshBuilder3D();
     cube.addBox(0, 0, 0, 1, 1, 1, [1, 1, 1], { spec: 0.3, heat: 0.8 });
     this.cache.upload('prim:cube', cube.build());
+
+    // Organic billowing volumetric 3D smoke puff sphere cluster (eliminates blocky cube smoke!)
+    const smokePuff = new MeshBuilder3D();
+    smokePuff.addHemisphere(0, 0, 0, 0.52, 5, 9, [1, 1, 1], 0.06, 0.45, true);
+    smokePuff.addHemisphere(0.24, 0.14, 0.16, 0.36, 4, 7, [0.92, 0.92, 0.92], 0.05, 0.35, true);
+    smokePuff.addHemisphere(-0.22, -0.08, -0.18, 0.34, 4, 7, [0.85, 0.85, 0.85], 0.05, 0.30, true);
+    this.cache.upload('prim:smoke_puff', smokePuff.build());
 
     // Sculpted airborne tank turret debris for dramatic "танковый башнемёт" ammo cook-off!
     const tDebris = new MeshBuilder3D();
@@ -270,8 +293,10 @@ export class Renderer3D {
       scale,
       turretCookoff,
       elapsed: 0,
-      duration: turretCookoff ? 1500 : 880
+      duration: turretCookoff ? 1650 : 940
     });
+    const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+    this._waterSplash = { x: wx, z: wz, elapsed: 0, duration: 1450 };
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -340,7 +365,8 @@ export class Renderer3D {
     const sig = this._computeTerrainSig(state);
     if (sig === this._terrainSig && this.cache._map.has('terrain:solid')) return;
     this._terrainSig = sig;
-    const { solid, water } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    this._fireAnchors = fireAnchors || [];
     this.cache.upload('terrain:solid', solid);
     if (water.length > 0) this.cache.upload('terrain:water', water);
     else this.cache.deleteKey('terrain:water');
@@ -626,8 +652,15 @@ export class Renderer3D {
       }
     }
 
-    // 4. Shadow Map Pass (skip in FLIR where thermal emission dominates)
+    // 4. Shadow Map Pass (2048x2048 PCF soft shadows; skip in FLIR)
     const useShadow = !isFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
+
+    // 4b. Collect up to 4 Live Dynamic Frontline Point Lights (Explosions, Muzzle Flashes, Burning Ruins & Damaged Rooms!)
+    const dynLights = this._collectDynamicLights(state, timeSec);
+
+    // 4c. Bind Multi-Pass Scene FBO for Ultra 3D HDR Bloom + Depth SSAO + ACES Filmic Post-Processing!
+    const usePost = sh.ensurePostTargets(this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, usePost ? sh.sceneFbo : null);
 
     // 5. Main Camera Pass
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -660,6 +693,13 @@ export class Renderer3D {
     gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+
+    // Bind 4 Live Dynamic Point Lights (glowing fires/explosions cast warm light onto adjacent apartment walls!)
+    for (let li = 0; li < 4; li++) {
+      const dl = dynLights[li];
+      gl.uniform4f(P.u[`uDynPos${li}`], dl.x, dl.y, dl.z, dl.r);
+      gl.uniform3f(P.u[`uDynCol${li}`], dl.cr, dl.cg, dl.cb);
+    }
 
     if (useShadow && sh.shadowTex) {
       gl.activeTexture(gl.TEXTURE0);
@@ -704,10 +744,10 @@ export class Renderer3D {
 
     // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust)
     this._renderFx3D(state, dtMs, timeSec, P, mvp);
-    // 5e. Draw 3D Atmospheric Weather (Rain/Snow) & Flickering Urban Ruin Fires/Smoke
-    this._renderWeatherAndFires3D(state, timeSec, P, mvp, isFlir);
+    // 5e. Draw 3D Atmospheric Weather, Tall Volumetric Smoke Columns & Floating Fire Embers/Ash
+    this._renderWeatherAndFires3D(state, dtMs, timeSec, P, mvp, isFlir);
 
-    // 6. Animated River Water Pass (Transparent Blending)
+    // 6. Animated River Water Pass (Reflections of Sky + Sun + Firelight + Splash Ripples + Shore Foam!)
     if (waterTerrain && waterTerrain.count > 0) {
       const Wp = sh.water;
       gl.enable(gl.BLEND);
@@ -725,6 +765,21 @@ export class Renderer3D {
       gl.uniform1f(Wp.u.uTime, timeSec);
       gl.uniform1f(Wp.u.uFlir, isFlir ? 1.0 : 0.0);
       gl.uniform1f(Wp.u.uFrozen, state.weather === 'winter_frost' ? 1.0 : 0.0);
+      const l0 = dynLights[0];
+      gl.uniform4f(Wp.u.uDynPos0, l0.x, l0.y, l0.z, l0.r);
+      gl.uniform3f(Wp.u.uDynCol0, l0.cr, l0.cg, l0.cb);
+      if (this._waterSplash) {
+        this._waterSplash.elapsed += dtMs;
+        const sp = this._waterSplash.elapsed / this._waterSplash.duration;
+        if (sp >= 1) {
+          this._waterSplash = null;
+          gl.uniform4f(Wp.u.uSplash0, 0, 0, 0, 0);
+        } else {
+          gl.uniform4f(Wp.u.uSplash0, this._waterSplash.x, this._waterSplash.z, sp, 1.0);
+        }
+      } else {
+        gl.uniform4f(Wp.u.uSplash0, 0, 0, 0, 0);
+      }
       this._bindPbrAttribs(Wp, waterTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, waterTerrain.count);
     }
@@ -752,7 +807,6 @@ export class Renderer3D {
       for (let i = 0; i < state.ewZones.length; i++) {
         const z = state.ewZones[i];
         if (!z || !z.active) continue;
-        // Hide unspotted enemy EW domes in fog of war
         if (z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
         const rad = Math.max(1, z.radius || 3);
         const domeBuf = this.cache.getOrUpload(`dome:${rad}`, () => buildEwDome3DMesh(rad));
@@ -769,6 +823,113 @@ export class Renderer3D {
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+
+    // 8. ULTRA 3D Multi-Pass Post-Processing (HDR Bloom + WebGL2 Depth SSAO + ACES Filmic!)
+    if (usePost) {
+      this._runPostProcess(isFlir, timeSec);
+    }
+  }
+
+  _collectDynamicLights(state, timeSec) {
+    const out = [];
+    // Priority 1: Live battlefield explosions & cannon muzzle flashes (blazing dynamic light!)
+    for (let i = 0; i < this._fx3d.length && out.length < 4; i++) {
+      const fx = this._fx3d[i];
+      if (fx.elapsed < 0) continue;
+      const p = clamp(fx.elapsed / Math.max(1, fx.duration), 0, 1);
+      if (fx.kind === 'explosion' && p < 0.72) {
+        const [wx, wy, wz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+        const fade = (1 - p / 0.72) * 2.2;
+        out.push({ x: wx, y: wy + 1.15, z: wz, r: 9.5, cr: 1.45 * fade, cg: 0.68 * fade, cb: 0.18 * fade });
+      } else if (fx.kind === 'muzzle_flash') {
+        const [wx, wy, wz] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
+        const fade = (1 - p) * 1.9;
+        out.push({ x: wx, y: wy + 0.9, z: wz, r: 6.8, cr: 1.4 * fade, cg: 0.85 * fade, cb: 0.25 * fade });
+      }
+    }
+    // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
+    for (let i = 0; i < this._fireAnchors.length && out.length < 4; i++) {
+      const fa = this._fireAnchors[i];
+      if (fa.intensity < 0.4) continue;
+      if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y, fa.z, 6.0)) continue;
+      const flick = 0.78 + 0.22 * Math.sin(timeSec * 9.5 + i * 2.7) * Math.cos(timeSec * 6.1 + i);
+      const inten = fa.intensity * flick;
+      out.push({ x: fa.x, y: fa.y, z: fa.z, r: 6.2, cr: 1.15 * inten, cg: 0.48 * inten, cb: 0.12 * inten });
+    }
+    while (out.length < 4) {
+      out.push({ x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 });
+    }
+    return out;
+  }
+
+  _runPostProcess(isFlir, timeSec) {
+    const gl = this.gl;
+    const sh = this.shaders;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+
+    const drawQuad = (progLoc) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, sh.quadBuf);
+      if (progLoc.a.aQuadPos >= 0) {
+        gl.enableVertexAttribArray(progLoc.a.aQuadPos);
+        gl.vertexAttribPointer(progLoc.a.aQuadPos, 2, gl.FLOAT, false, 0, 0);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    // Pass 1: HDR Bright Extract -> bloomFboA (half-res)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboA);
+    gl.viewport(0, 0, sh.bloomW, sh.bloomH);
+    gl.useProgram(sh.postExtract.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sh.sceneTex);
+    gl.uniform1i(sh.postExtract.u.uSceneTex, 0);
+    gl.uniform1f(sh.postExtract.u.uThreshold, isFlir ? 0.82 : 0.86);
+    drawQuad(sh.postExtract);
+
+    // Pass 2: Horizontal Gaussian Blur -> bloomFboB
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboB);
+    gl.useProgram(sh.postBlur.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sh.bloomTexA);
+    gl.uniform1i(sh.postBlur.u.uTex, 0);
+    gl.uniform2f(sh.postBlur.u.uDir, 1.35 / sh.bloomW, 0);
+    drawQuad(sh.postBlur);
+
+    // Pass 3: Vertical Gaussian Blur -> bloomFboA
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboA);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sh.bloomTexB);
+    gl.uniform1i(sh.postBlur.u.uTex, 0);
+    gl.uniform2f(sh.postBlur.u.uDir, 0, 1.35 / sh.bloomH);
+    drawQuad(sh.postBlur);
+
+    // Pass 4: Final Composite to Screen (SSAO + HDR Bloom + ACES Filmic + Vignette!)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    const Pc = sh.postComposite;
+    gl.useProgram(Pc.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sh.sceneTex);
+    gl.uniform1i(Pc.u.uSceneTex, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, sh.bloomTexA);
+    gl.uniform1i(Pc.u.uBloomTex, 1);
+    if (sh.sceneDepthTex) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, sh.sceneDepthTex);
+      gl.uniform1i(Pc.u.uDepthTex, 2);
+      gl.uniform1f(Pc.u.uHasDepth, 1.0);
+    } else {
+      gl.uniform1f(Pc.u.uHasDepth, 0.0);
+    }
+    gl.uniform2f(Pc.u.uTexelSize, 1.0 / sh.postW, 1.0 / sh.postH);
+    gl.uniform1f(Pc.u.uBloomStrength, isFlir ? 0.25 : 0.56);
+    gl.uniform1f(Pc.u.uFlir, isFlir ? 1.0 : 0.0);
+    gl.uniform1f(Pc.u.uAnalogGlitch, this._analogGlitch || 0.0);
+    gl.uniform1f(Pc.u.uTime, timeSec);
+    drawQuad(Pc);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
@@ -892,7 +1053,7 @@ export class Renderer3D {
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }
 
-  _renderWeatherAndFires3D(state, timeSec, P, mvp, isFlir) {
+  _renderWeatherAndFires3D(state, dtMs, timeSec, P, mvp, isFlir) {
     const gl = this.gl;
     const cube = this.cache._map.get('prim:cube');
     if (!cube) return;
@@ -903,19 +1064,20 @@ export class Renderer3D {
     gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
+    const cx = this.camera.targetX ?? 14;
+    const cz = this.camera.targetZ ?? 14;
+
     // 1. 3D Falling Rain Streaks (fog_wind / mud_thaw) OR Swirling 3D Snowflakes (winter_frost)
     const w = state.weather || 'clear';
     if (!isFlir && (w === 'fog_wind' || w === 'mud_thaw' || w === 'winter_frost')) {
       const isSnow = w === 'winter_frost';
-      const count = isSnow ? 42 : 44;
-      const cx = this.camera.target[0];
-      const cz = this.camera.target[2];
+      const count = isSnow ? 48 : 52;
       gl.uniform1f(P.u.uEmissive, isSnow ? 0.72 : 0.45);
       gl.uniform3fv(P.u.uTint, isSnow ? [0.92, 0.96, 1.0] : [0.64, 0.74, 0.84]);
       for (let i = 0; i < count; i++) {
         const hx = ((i * 73.13) % 24) - 12;
         const hz = ((i * 41.77) % 24) - 12;
-        const speed = isSnow ? 1.55 : 9.8;
+        const speed = isSnow ? 1.55 : 10.2;
         const hCycle = 11.0;
         const yPos = hCycle - ((timeSec * speed + i * 1.37) % hCycle);
         const driftX = isSnow ? Math.sin(timeSec * 1.4 + i) * 0.7 : -yPos * 0.14;
@@ -931,35 +1093,59 @@ export class Renderer3D {
       }
     }
 
-    // 2. Flickering Ambient Ruin/Crater Smoke Plumes & Nighttime Urban Window Firelight (capped at 10 tiles)
-    const fog = state.fog?.player;
-    let emberCount = 0;
-    const isNight = state.timeOfDay === 'night' || state.timeOfDay === 'dusk';
-    for (let y = 0; y < state.height && emberCount < 10; y++) {
-      for (let x = 0; x < state.width && emberCount < 10; x++) {
-        if (fog?.[y]?.[x] === 1) continue;
-        const tile = state.grid[y]?.[x];
-        if (!tile) continue;
-        if (tile.type !== 'ruins' && tile.type !== 'crater') continue;
-        if (((x * 7 + y * 13) % 3) !== 0) continue;
-        emberCount++;
-        const [wx, wy, wz] = tileToWorld3D(x, y, getElevation(state, x, y));
-        if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 1.0, wz, 2.0)) continue;
-
-        // Rising smoke wisp + warm ember flicker
-        const phase = (timeSec * 0.65 + (x * 0.37 + y * 0.53)) % 1.0;
-        const sy = wy + 0.35 + phase * 1.85;
-        const sz = 0.14 + phase * 0.24;
-        const smMod = mat4TRS(wx + Math.sin(timeSec + x) * 0.16, sy, wz + Math.cos(timeSec + y) * 0.16, phase * 2, phase * 3, 0, sz, sz, sz);
-        mat4Mul(this.camera.vpMat, smMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, smMod);
+    // 2. Drifting Frontline Ash Flakes & Glowing Orange Fire Embers Floating Through the Air!
+    if (!isFlir) {
+      for (let i = 0; i < 42; i++) {
+        const isEmber = i % 3 === 0;
+        const hx = ((i * 59.3) % 26) - 13;
+        const hz = ((i * 37.9) % 26) - 13;
+        const speed = isEmber ? 0.72 : 0.35;
+        const py = 0.25 + ((timeSec * speed + i * 0.83) % 5.4);
+        const px = cx + hx + Math.sin(timeSec * 0.85 + i * 1.7) * 0.9 + timeSec * 0.12 % 4.0 - 2.0;
+        const pz = cz + hz + Math.cos(timeSec * 0.65 + i * 1.3) * 0.7;
+        const sz = isEmber ? 0.042 : 0.055;
+        const mod = mat4TRS(px, py, pz, timeSec * 2 + i, timeSec * 1.5, i, sz, sz * 0.5, sz);
+        mat4Mul(this.camera.vpMat, mod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, mod);
         gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, phase < 0.22 ? (isNight ? 0.95 : 0.75) : 0.04);
-        gl.uniform3fv(P.u.uTint, phase < 0.22 ? [1.0, 0.48, 0.12] : [0.22, 0.22, 0.24]);
+        gl.uniform1f(P.u.uEmissive, isEmber ? 1.0 : 0.15);
+        gl.uniform3fv(P.u.uTint, isEmber ? [1.0, 0.54, 0.12] : [0.36, 0.34, 0.32]);
         gl.drawArrays(gl.TRIANGLES, 0, cube.count);
       }
     }
 
+    // 3. Tall Billowing Volumetric 3D Smoke Columns Rising Above Burning Ruins, Damaged Rooms & Smokestacks!
+    const puff = this.cache._map.get('prim:smoke_puff') || cube;
+    this._bindPbrAttribs(P, puff);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    const maxCols = Math.min(this._fireAnchors.length, 10);
+    for (let i = 0; i < maxCols; i++) {
+      const fa = this._fireAnchors[i];
+      if (!fa.smoke) continue;
+      if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y + 1.8, fa.z, 3.2)) continue;
+      for (let k = 0; k < 6; k++) {
+        const phase = (timeSec * 0.32 + k * 0.166 + i * 0.17) % 1.0;
+        const sy = fa.y + phase * 4.2;
+        const windX = phase * 1.45 + Math.sin(timeSec * 1.1 + k + i) * 0.22;
+        const windZ = phase * 0.62 + Math.cos(timeSec * 0.9 + k) * 0.18;
+        const sz = 0.28 + phase * 0.82;
+        const alpha = phase < 0.16 ? (phase / 0.16) * 0.82 : (1.0 - phase) * 0.82;
+        const isFlameBase = phase < 0.14 && fa.intensity >= 0.4;
+        const smMod = mat4TRS(fa.x + windX, sy, fa.z + windZ, phase * 1.4 + k, phase * 1.9 + i, k, sz, sz * 0.85, sz);
+        mat4Mul(this.camera.vpMat, smMod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, smMod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uAlpha, alpha);
+        gl.uniform1f(P.u.uEmissive, isFlameBase ? 1.0 : 0.04);
+        gl.uniform3fv(P.u.uTint, isFlameBase ? [1.0, 0.50, 0.10] : [0.14, 0.15, 0.17]);
+        gl.drawArrays(gl.TRIANGLES, 0, puff.count);
+      }
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.uniform1f(P.u.uAlpha, 1.0);
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }

@@ -520,9 +520,9 @@ export const I18N = {
     'combat.night_bomber': 'НОЧНОЙ БОМБЕР (+25%)',
 
     // ── Camera Modes, OSD & PiP Action/FPV Cam ──
-    'gfx.schematic': 'ВИД: СХЕМА',
-    'gfx.hd25d': 'ВИД: 2.5D HD',
-    'gfx.toggle_title': 'Переключить графический режим: Схема / 2.5D HD (G)',
+    'gfx.schematic': 'ГРАФИКА: СХЕМА (МИН.)',
+    'gfx.hd25d': 'ГРАФИКА: 2.5D (СРЕДНЯЯ)',
+    'gfx.toggle_title': 'Переключить уровень графики: Ультра 3D / 2.5D (Средняя) / Схема (Мин.) (G)',
     'camera.optic': 'ОПТИКА БПЛА',
     'camera.flir': 'ТЕПЛОВИЗОР FLIR',
     'camera.toggle_title': 'Переключить матрицу камеры (V)',
@@ -1100,7 +1100,7 @@ export const I18N = {
     'prog.stars_1': '★☆☆ Задача выполнена',
 
     // ── Sprint 2: 3D Theater Mode (ВИД: 3D ТВД) & 3D Camera Controls ──
-    'gfx.mode_3d': 'ВИД: 3D ТВД',
+    'gfx.mode_3d': 'ГРАФИКА: УЛЬТРА 3D',
     'cam3d.tilt_std': 'Угол: Штаб',
     'cam3d.tilt_low': 'Угол: Крыши',
     'cam3d.tilt_high': 'Угол: Сверху',
@@ -1846,9 +1846,9 @@ export const I18N = {
     'combat.night_bomber': 'NIGHT BOMBER (+25%)',
 
     // ── Camera Modes, OSD & PiP Action/FPV Cam ──
-    'gfx.schematic': 'VIEW: SCHEMATIC',
-    'gfx.hd25d': 'VIEW: 2.5D HD',
-    'gfx.toggle_title': 'Toggle graphics mode: Schematic / 2.5D HD (G)',
+    'gfx.schematic': 'GFX: SCHEMATIC (LOW)',
+    'gfx.hd25d': 'GFX: 2.5D (MED)',
+    'gfx.toggle_title': 'Switch graphics quality: Ultra 3D / 2.5D (Medium) / Schematic (Low) (G)',
     'camera.optic': 'UAV OPTIC',
     'camera.flir': 'FLIR THERMAL',
     'camera.toggle_title': 'Toggle camera sensor mode (V)',
@@ -2426,7 +2426,7 @@ export const I18N = {
     'prog.stars_1': '★☆☆ Mission Accomplished',
 
     // ── Sprint 2: 3D Theater Mode (VIEW: 3D THEATER) & 3D Camera Controls ──
-    'gfx.mode_3d': 'VIEW: 3D THEATER',
+    'gfx.mode_3d': 'GFX: ULTRA 3D',
     'cam3d.tilt_std': 'Tilt: Staff',
     'cam3d.tilt_low': 'Tilt: Rooftop',
     'cam3d.tilt_high': 'Tilt: Top-Down',

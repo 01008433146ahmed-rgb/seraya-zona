@@ -444,9 +444,9 @@ function buildHqBunkerRig(pal) {
   satcom.addCylinder(-0.36, 1.28, -0.36, 0.020, 0.028, 0.92, 'y', 6, [0.62, 0.65, 0.68], { spec: 0.55 });
   satcom.addBox(-0.36, 1.56, -0.36, 0.34, 0.025, 0.025, [0.72, 0.74, 0.76]);
   satcom.addBox(-0.36, 1.40, -0.36, 0.025, 0.025, 0.34, [0.72, 0.74, 0.76]);
-  // Parabolic satcom dish
+  // Parabolic satcom dish (realistic matte military grey so it never over-blooms)
   satcom.addCylinder(0.28, 0.96, -0.34, 0.03, 0.04, 0.24, 'y', 6, DARK_METAL);
-  satcom.addCylinder(0.32, 1.12, -0.34, 0.24, 0.05, 0.12, 'x', 12, [0.88, 0.90, 0.92], { rotZ: 0.52, spec: 0.52, heat: 0.38 });
+  satcom.addCylinder(0.32, 1.12, -0.34, 0.21, 0.05, 0.10, 'x', 12, [0.64, 0.68, 0.72], { rotZ: 0.52, spec: 0.26, heat: 0.38 });
 
   // Sector 2: Heavy armored Hesco blast wall shield on left flank
   const hescoWall = new MeshBuilder3D();
