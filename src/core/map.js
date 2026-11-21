@@ -650,11 +650,77 @@ function ensureSupplyNodesPassable(state) {
  * @param {object} state
  * @returns {object}
  */
+function genTutorial1(state) {
+  const w = state.width;
+  const h = state.height;
+  for (let y = 0; y < h; y++) {
+    setTileTerrain(state, 6, y, 'road');
+  }
+  // Key tactical strongpoint high-rise right ahead of player infantry (+2 vision!)
+  setTileTerrain(state, 6, 6, 'building');
+  setTileElevation(state, 6, 6, 1);
+  // Flanking forests & craters
+  for (const [x, y] of [[3, 5], [4, 5], [8, 5], [9, 5], [4, 3], [8, 3]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'forest');
+  }
+  for (const [x, y] of [[5, 4], [7, 4], [5, 5]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'crater');
+  }
+}
+
+function genTutorial2(state) {
+  const w = state.width;
+  const h = state.height;
+  for (let y = 0; y < h; y++) {
+    setTileTerrain(state, 6, y, 'road');
+  }
+  for (let x = 2; x < w - 2; x++) {
+    setTileTerrain(state, x, 7, 'road');
+  }
+  // Enemy garrison strongpoint building (to be demolished into ruins by Mortar!)
+  setTileTerrain(state, 6, 4, 'building');
+  setTileElevation(state, 6, 4, 1);
+  // Flanking urban blocks & cover
+  for (const [x, y] of [[3, 5], [8, 5], [8, 4]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'urban_block');
+  }
+  setTileTerrain(state, 5, 6, 'ruins');
+  setTileTerrain(state, 7, 6, 'trench');
+  setTileTerrain(state, 4, 4, 'trench');
+}
+
+function genTutorial3(state) {
+  const w = state.width;
+  const h = state.height;
+  for (let y = 0; y < h; y++) {
+    setTileTerrain(state, 6, y, 'road');
+  }
+  // Enemy northern trench belt + flanking buildings
+  for (const [x, y] of [[4, 3], [5, 3], [7, 3], [8, 3]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'trench');
+  }
+  setTileTerrain(state, 4, 5, 'building');
+  setTileElevation(state, 4, 5, 1);
+  setTileTerrain(state, 8, 5, 'building');
+  setTileElevation(state, 8, 5, 1);
+  setTileTerrain(state, 5, 5, 'ruins');
+  setTileTerrain(state, 7, 5, 'crater');
+}
+
 export function generateMap(state) {
   resetGridToGrass(state);
   const genType = state.scenario?.mapGen || 'random';
 
   switch (genType) {
+    case 'tutorial_1':
+      genTutorial1(state);
+      break;
+    case 'tutorial_2':
+      genTutorial2(state);
+      break;
+    case 'tutorial_3':
+      genTutorial3(state);
+      break;
     case 'highway_ambush':
       genHighwayAmbush(state);
       break;

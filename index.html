@@ -25,6 +25,10 @@
           <h1 id="title-heading">СЕРАЯ ЗОНА</h1>
           <div class="subtitle" id="title-subtitle"></div>
         </header>
+        <div class="title-tabs" id="title-tabs">
+          <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
+          <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
+        </div>
         <div id="scenario-grid"></div>
       </div>
     </section>
@@ -156,7 +160,17 @@
           <div id="tile-telemetry" class="hidden"></div>
           <div id="guide-banner" class="hidden">
             <span class="guide-dot"></span>
-            <span id="guide-banner-text"></span>
+            <div class="guide-body">
+              <div class="guide-move-line">
+                <span class="guide-lbl" id="guide-move-label"></span>
+                <span id="guide-move-text"></span>
+              </div>
+              <div class="guide-why-line">
+                <span class="guide-why-lbl" id="guide-why-label"></span>
+                <span id="guide-why-text"></span>
+              </div>
+            </div>
+            <button class="btn btn-sm btn-primary" id="guide-focus-btn" type="button"></button>
           </div>
           <div id="intel-popover" class="hidden">
             <div class="intel-pop-head">

@@ -72,7 +72,10 @@ export const GAME_CONSTANTS = Object.freeze({
 
   // HQ Command Bunker ("Throne")
   HQ_BUNKER_HP: 450,
-  HQ_COMMS_THRESHOLD: 0.5
+  HQ_COMMS_THRESHOLD: 0.5,
+  HQ_OFFMAP_RESIST: 0.65,
+  HQ_AIRDEF_RADIUS: 4,
+  HQ_AIRDEF_MISSILE_CUT: 0.70
 });
 
 export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
@@ -1870,8 +1873,124 @@ export const SCENARIOS = Object.freeze([
   })
 ]);
 
+export const TUTORIAL_SCENARIOS = Object.freeze([
+  Object.freeze({
+    id: 'tut_1_fpv',
+    isTutorial: true,
+    lessonIndex: 1,
+    noEnemyHq: true,
+    iconTag: 'L-1',
+    diff: 'easy',
+    width: 12,
+    height: 10,
+    mapGen: 'tutorial_1',
+    defaultWeather: 'clear',
+    defaultTimeOfDay: 'day',
+    playerFaction: 'blue',
+    aiFaction: 'red',
+    budget: 14,
+    nameKey: 'tutorial.l1.name',
+    descKey: 'tutorial.l1.desc',
+    objKey: 'tutorial.l1.obj',
+    tipsKey: 'tutorial.l1.tips',
+    lessonKey: 'tutorial.l1.lesson',
+    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    supplyHubs: Object.freeze([
+      Object.freeze({ team: 'player', x: 6, y: 8, radius: 6 })
+    ]),
+    presetForces: Object.freeze({
+      player: Object.freeze([
+        { id: 'inf', n: 1 },
+        { id: 'rec', n: 1 },
+        { id: 'fpv', n: 1 }
+      ]),
+      enemy: Object.freeze([
+        { id: 'tnk', n: 1 },
+        { id: 'inf', n: 1 }
+      ])
+    })
+  }),
+  Object.freeze({
+    id: 'tut_2_ew_supply',
+    isTutorial: true,
+    lessonIndex: 2,
+    noEnemyHq: true,
+    iconTag: 'L-2',
+    diff: 'easy',
+    width: 12,
+    height: 10,
+    mapGen: 'tutorial_2',
+    defaultWeather: 'clear',
+    defaultTimeOfDay: 'day',
+    playerFaction: 'blue',
+    aiFaction: 'red',
+    budget: 16,
+    nameKey: 'tutorial.l2.name',
+    descKey: 'tutorial.l2.desc',
+    objKey: 'tutorial.l2.obj',
+    tipsKey: 'tutorial.l2.tips',
+    lessonKey: 'tutorial.l2.lesson',
+    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    supplyHubs: Object.freeze([
+      Object.freeze({ team: 'player', x: 6, y: 8, radius: 6 })
+    ]),
+    presetForces: Object.freeze({
+      player: Object.freeze([
+        { id: 'fpv_fiber', n: 1 },
+        { id: 'mor', n: 1 },
+        { id: 'ass', n: 1 },
+        { id: 'supply_truck', n: 1 }
+      ]),
+      enemy: Object.freeze([
+        { id: 'ew', n: 1 },
+        { id: 'inf', n: 1 }
+      ])
+    })
+  }),
+  Object.freeze({
+    id: 'tut_3_night_hq',
+    isTutorial: true,
+    lessonIndex: 3,
+    noEnemyHq: false,
+    iconTag: 'L-3',
+    diff: 'medium',
+    width: 12,
+    height: 10,
+    mapGen: 'tutorial_3',
+    defaultWeather: 'clear',
+    defaultTimeOfDay: 'night',
+    tutorialReadyMissile: true,
+    playerFaction: 'blue',
+    aiFaction: 'red',
+    budget: 20,
+    nameKey: 'tutorial.l3.name',
+    descKey: 'tutorial.l3.desc',
+    objKey: 'tutorial.l3.obj',
+    tipsKey: 'tutorial.l3.tips',
+    lessonKey: 'tutorial.l3.lesson',
+    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    supplyHubs: Object.freeze([
+      Object.freeze({ team: 'player', x: 6, y: 8, radius: 6 }),
+      Object.freeze({ team: 'enemy', x: 6, y: 1, radius: 5 })
+    ]),
+    presetForces: Object.freeze({
+      player: Object.freeze([
+        { id: 'fpv_fiber', n: 1 },
+        { id: 'ass', n: 1 },
+        { id: 'atg', n: 1 },
+        { id: 'rec', n: 1 },
+        { id: 'supply_truck', n: 1 }
+      ]),
+      enemy: Object.freeze([
+        { id: 'ew', n: 1 },
+        { id: 'apc', n: 1 }
+      ])
+    })
+  })
+]);
+
 export const SCENARIO_MAP = Object.freeze(
-  Object.fromEntries(SCENARIOS.map((sc) => [sc.id, sc]))
+  Object.fromEntries([...SCENARIOS, ...TUTORIAL_SCENARIOS].map((sc) => [sc.id, sc]))
 );
 
 export function getScenarioById(id) {

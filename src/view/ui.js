@@ -22,6 +22,7 @@ import {
   UNIT_LIST,
   HQ_SUPPORT,
   SCENARIOS,
+  TUTORIAL_SCENARIOS,
   getUnitType,
   getScenarioById,
   unitHasThermal
@@ -63,6 +64,7 @@ export class UIManager {
     this.armyFilterCategory = 'all';
     this.armySelection = {};
     this.activeArmyPreset = 'balanced';
+    this.titleTab = 'campaign';
     this._activeIntelContact = null;
     this.briefAttachments = { k9_dog: 1, thermal_optics: 0, trench_ew: 0 };
     this._cmdScratchState = null;
@@ -250,20 +252,38 @@ export class UIManager {
     const langBtn = this._el('title-lang-btn');
     if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
 
+    const campTabBtn = this._el('tab-campaign-btn');
+    const tutTabBtn = this._el('tab-tutorial-btn');
+    if (campTabBtn) {
+      campTabBtn.textContent = t(lang, 'title.tab_campaign');
+      campTabBtn.classList.toggle('active', this.titleTab !== 'tutorial');
+    }
+    if (tutTabBtn) {
+      tutTabBtn.textContent = t(lang, 'title.tab_tutorial');
+      tutTabBtn.classList.toggle('active', this.titleTab === 'tutorial');
+    }
+
     this._updateAudioButtons();
 
     const grid = this._el('scenario-grid');
     if (!grid) return;
     grid.innerHTML = '';
 
-    SCENARIOS.forEach((sc, idx) => {
+    const list = this.titleTab === 'tutorial' ? TUTORIAL_SCENARIOS : SCENARIOS;
+
+    list.forEach((sc, idx) => {
       const card = document.createElement('div');
-      card.className = 'scenario-card' + (idx === 0 ? ' flagship' : '');
+      card.className =
+        'scenario-card' +
+        (sc.isTutorial ? ' tutorial-card' : idx === 0 ? ' flagship' : '');
 
       const diffTagClass =
         sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
       const factionTagClass = sc.playerFaction === 'blue' ? 'tag-blue' : 'tag-red';
       const weatherDef = WEATHER[sc.defaultWeather] || WEATHER.clear;
+      const lessonBadge = sc.isTutorial
+        ? `<span class="tag tag-amber">${t(lang, 'tutorial.badge', { n: sc.lessonIndex || idx + 1 })}</span>`
+        : `<span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>`;
 
       card.innerHTML = `
         <div class="sc-head">
@@ -271,9 +291,9 @@ export class UIManager {
           <div class="sc-title-col">
             <div class="sc-name">${t(lang, sc.nameKey)}</div>
             <div class="sc-badges">
-              <span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>
+              ${lessonBadge}
               <span class="tag ${factionTagClass}">${t(lang, `faction.${sc.playerFaction}.short`)}</span>
-              <span class="tag tag-cyan">${weatherDef.code}</span>
+              <span class="tag tag-cyan">${sc.defaultTimeOfDay === 'night' ? 'NGT' : weatherDef.code}</span>
               <span class="tag">${sc.width}x${sc.height}</span>
             </div>
           </div>
@@ -516,13 +536,23 @@ export class UIManager {
     this._el('br-back-btn').textContent = t(lang, 'app.back');
     const customBtn = this._el('br-custom-btn');
     customBtn.textContent = t(lang, 'briefing.custom_army');
-    customBtn.classList.toggle('hidden', sc.id === 'free_battle');
+    customBtn.classList.toggle('hidden', sc.id === 'free_battle' || Boolean(sc.isTutorial));
+
+    const isTut = Boolean(sc.isTutorial);
+    document.querySelector('.brief-settings')?.classList.toggle('hidden', isTut);
+    document.querySelector('.brief-commander-sec')?.classList.toggle('hidden', isTut);
+    document.querySelector('.brief-attach-sec')?.classList.toggle('hidden', isTut);
 
     const startBtn = this._el('br-start-btn');
-    startBtn.textContent =
-      sc.id === 'free_battle' ? t(lang, 'briefing.custom_army') : t(lang, 'briefing.start');
+    startBtn.textContent = isTut
+      ? t(lang, 'tutorial.start_btn')
+      : sc.id === 'free_battle'
+        ? t(lang, 'briefing.custom_army')
+        : t(lang, 'briefing.start');
 
-    this._renderBriefCommanderAndAttachments();
+    if (!isTut) {
+      this._renderBriefCommanderAndAttachments();
+    }
   }
 
   _renderBriefCommanderAndAttachments() {
@@ -1090,13 +1120,13 @@ export class UIManager {
 
     // Sidebar Unit Inspector + Rosters + Advisor
     this._renderInspector(state, uiState);
-    this._renderRosters(state);
+    this._renderRosters(state, uiState);
     this._renderAdvisorAndHint(state, uiState);
   }
 
   _renderGuideHud(state, uiState) {
     const banner = this._el('guide-banner');
-    const txtEl = this._el('guide-banner-text');
+    const lang = state.lang || this.lang;
 
     // Clear previous pulse highlights
     if (typeof document !== 'undefined') {
@@ -1107,12 +1137,27 @@ export class UIManager {
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
 
-    if (!enabled || !isPlayerTurn || !step || !step.text) {
+    if (!enabled || !isPlayerTurn || !step || !step.moveText) {
       banner?.classList.add('hidden');
       return;
     }
 
-    if (txtEl) txtEl.textContent = step.text;
+    const moveLbl = this._el('guide-move-label');
+    const moveTxt = this._el('guide-move-text');
+    const whyLbl = this._el('guide-why-label');
+    const whyTxt = this._el('guide-why-text');
+    const focusBtn = this._el('guide-focus-btn');
+
+    if (moveLbl) moveLbl.textContent = t(lang, 'coach.best_move_label');
+    if (moveTxt) moveTxt.textContent = step.moveText;
+    if (whyLbl) whyLbl.textContent = t(lang, 'coach.why_label');
+    if (whyTxt) whyTxt.textContent = step.whyText || '';
+    if (focusBtn) {
+      focusBtn.textContent = t(lang, 'coach.show_on_map');
+      const hasFocusTarget = Boolean(step.unitId || step.toTile);
+      focusBtn.classList.toggle('hidden', !hasFocusTarget || step.kind === 'end_turn');
+    }
+
     banner?.classList.remove('hidden');
 
     if (step.highlightBtnId) {
@@ -1450,7 +1495,25 @@ export class UIManager {
       : 0;
     const engCost = (base) => Math.max(1, base - discount);
 
-    // Free Turn: show all valid actions for this unit without phase locks!
+    // Free Turn: explicit FPV launch button + all valid unit actions without phase locks!
+    if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
+      const canLaunch =
+        !u.acted &&
+        u.ap >= GAME_CONSTANTS.ATTACK_AP_COST &&
+        (u.ammo == null || u.ammo > 0) &&
+        (u.battery == null || u.battery > 0);
+      actions.push({
+        id: 'fpv_launch',
+        labelText: t(lang, 'action.fpv_launch', {
+          min: def.minRange || 1,
+          max: def.range || 6,
+          cur: u.ammo ?? 0,
+          maxAmmo: u.maxAmmo ?? def.ammo ?? 3
+        }),
+        cls: 'btn-danger',
+        disabled: !canLaunch
+      });
+    }
     if (ab.includes('jam_drones') && !u.ewActive && !u.acted && u.ap >= GAME_CONSTANTS.EW_AP_COST && (u.battery == null || u.battery > 0)) {
       actions.push({ id: 'activate_ew', labelKey: 'action.activate_ew', cls: 'btn-cyan' });
     }
@@ -1494,8 +1557,26 @@ export class UIManager {
     if (ab.includes('lay_mine') && u.ap >= engCost(GAME_CONSTANTS.LAY_MINE_AP_COST)) {
       actions.push({ id: 'engineer_mine', labelKey: 'action.lay_mine', cls: 'btn-olive' });
     }
-    if (ab.includes('clear_mine') && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
-      actions.push({ id: 'engineer_disarm', labelKey: 'action.disarm_mine', cls: 'btn-cyan' });
+    if (ab.includes('clear_mine')) {
+      let hasNearbyMine = false;
+      for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const mt = getTile(state, u.x + dx, u.y + dy);
+        if (
+          mt &&
+          mt.type === 'minefield' &&
+          (mt.mineOwner === 'player' || (Array.isArray(mt.mineDetectedBy) && mt.mineDetectedBy.includes('player')))
+        ) {
+          hasNearbyMine = true;
+          break;
+        }
+      }
+      const canDisarm = hasNearbyMine && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST);
+      actions.push({
+        id: 'engineer_disarm',
+        labelKey: hasNearbyMine ? 'action.disarm_mine' : 'action.disarm_no_mines',
+        cls: 'btn-cyan',
+        disabled: !canDisarm
+      });
     }
     if ((u.typeId === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker')) && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
       const adjImmobilized = state.units.some(
@@ -1518,8 +1599,10 @@ export class UIManager {
       btn.type = 'button';
       btn.className = `btn btn-sm ${act.cls || ''}`;
       if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
-      btn.textContent = t(lang, act.labelKey);
+      if (act.disabled) btn.disabled = true;
+      btn.textContent = act.labelText || t(lang, act.labelKey);
       btn.addEventListener('click', () => {
+        if (act.disabled) return;
         this.handlers.onUiClick?.();
         this.handlers.onUnitAction?.(act.id);
       });
@@ -1527,12 +1610,16 @@ export class UIManager {
     }
   }
 
-  _renderRosters(state) {
+  _renderRosters(state, uiState = {}) {
     const lang = state.lang || this.lang;
     const playerUnits = state.units.filter((u) => u.team === 'player');
     const enemyUnits = state.units.filter((u) => u.team === 'enemy');
     const aliveP = playerUnits.filter((u) => u.alive);
     const aliveE = enemyUnits.filter((u) => u.alive);
+    const guideUid =
+      uiState.guideEnabled !== false && state.activeTeam === 'player' && !state.over
+        ? uiState.guideStep?.unitId
+        : null;
 
     this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
     this._el('sb-player-count').textContent = String(aliveP.length);
@@ -1544,10 +1631,12 @@ export class UIManager {
     for (const u of playerUnits) {
       const def = getUnitType(u.typeId);
       if (!def) continue;
+      const isRec = guideUid != null && u.uid === guideUid && u.alive;
       const row = document.createElement('div');
       row.className =
         'roster-row' +
         (u.uid === state.selectedUnitId ? ' sel' : '') +
+        (isRec ? ' guide-rec' : '') +
         (u.alive ? '' : ' dead');
       const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
@@ -1555,7 +1644,7 @@ export class UIManager {
       const isEmbarked = u.embarkedInId != null;
       row.innerHTML = `
         <span class="roster-dot" style="background:${u.alive ? dotColor : '#444'}"></span>
-        <span class="roster-name">${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+        <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
         <span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>
         <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
       `;
@@ -1698,6 +1787,9 @@ export class UIManager {
     if (preview.jammed) {
       warnEl.textContent = preview.jamReasonKey ? t(lang, preview.jamReasonKey) : t(lang, 'combat.jammed_warning');
       warnEl.classList.remove('hidden');
+    } else if (preview.hqIntercepted) {
+      warnEl.textContent = t(lang, 'combat.hq_intercept_warn');
+      warnEl.classList.remove('hidden');
     } else if ((preview.trenchEwJamChance || 0) > 0) {
       warnEl.textContent = t(lang, 'combat.trench_ew_risk', { pct: Math.round(preview.trenchEwJamChance * 100) });
       warnEl.classList.remove('hidden');
@@ -1820,6 +1912,21 @@ export class UIManager {
   // ── DOM Event Wiring ──
 
   _bindDomEvents() {
+    this._el('tab-campaign-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.titleTab = 'campaign';
+      this.renderTitleScreen();
+    });
+    this._el('tab-tutorial-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.titleTab = 'tutorial';
+      this.renderTitleScreen();
+    });
+    this._el('guide-focus-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFocusGuideStep?.();
+    });
+
     for (const langBtnId of ['title-lang-btn', 'br-lang-btn', 'army-lang-btn', 'btn-lang']) {
       this._el(langBtnId)?.addEventListener('click', () => {
         this.handlers.onUiClick?.();

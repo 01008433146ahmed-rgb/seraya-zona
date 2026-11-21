@@ -855,6 +855,68 @@ function applyLoadoutAttachments(state, team, loadoutMap = null) {
  * @param {object|null} [loadoutOptions=null]
  * @returns {object}
  */
+function placeTutorialForces(state) {
+  const scId = state.scenarioId;
+  if (scId === 'tut_1_fpv') {
+    state.units.push(createUnit(state, 'inf', 'player', 6, 7));
+    state.units.push(createUnit(state, 'rec', 'player', 4, 8));
+    state.units.push(createUnit(state, 'fpv', 'player', 7, 7));
+    state.units.push(createUnit(state, 'tnk', 'enemy', 6, 2));
+    state.units.push(createUnit(state, 'inf', 'enemy', 8, 2));
+    return true;
+  }
+  if (scId === 'tut_2_ew_supply') {
+    const fiber = createUnit(state, 'fpv_fiber', 'player', 5, 7);
+    fiber.ammo = 1; // Starts low so player experiences truck resupply (1/3 -> 3/3)!
+    state.units.push(fiber);
+    state.units.push(createUnit(state, 'mor', 'player', 6, 7));
+    state.units.push(createUnit(state, 'ass', 'player', 6, 6));
+    state.units.push(createUnit(state, 'supply_truck', 'player', 4, 7));
+
+    const enemyEw = createUnit(state, 'ew', 'enemy', 4, 4);
+    enemyEw.ewActive = true;
+    state.units.push(enemyEw);
+    state.ewZones.push({
+      unitUid: enemyEw.uid,
+      unitId: enemyEw.uid,
+      team: 'enemy',
+      x: enemyEw.x,
+      y: enemyEw.y,
+      radius: 4,
+      turn: 1,
+      turnsLeft: 2,
+      active: true
+    });
+    state.units.push(createUnit(state, 'inf', 'enemy', 6, 4));
+    return true;
+  }
+  if (scId === 'tut_3_night_hq') {
+    state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 7));
+    state.units.push(createUnit(state, 'ass', 'player', 6, 6, { attachments: ['thermal_optics'] }));
+    state.units.push(createUnit(state, 'atg', 'player', 7, 6, { attachments: ['thermal_optics'] }));
+    state.units.push(createUnit(state, 'rec', 'player', 4, 7));
+    state.units.push(createUnit(state, 'supply_truck', 'player', 8, 8));
+
+    const enemyEw = createUnit(state, 'ew', 'enemy', 4, 2);
+    enemyEw.ewActive = true;
+    state.units.push(enemyEw);
+    state.ewZones.push({
+      unitUid: enemyEw.uid,
+      unitId: enemyEw.uid,
+      team: 'enemy',
+      x: enemyEw.x,
+      y: enemyEw.y,
+      radius: 4,
+      turn: 1,
+      turnsLeft: 2,
+      active: true
+    });
+    state.units.push(createUnit(state, 'apc', 'enemy', 7, 3));
+    return true;
+  }
+  return false;
+}
+
 export function spawnScenarioForces(state, playerSelection = null, loadoutOptions = null) {
   state.units = [];
   state.nextUnitId = 1;
@@ -896,7 +958,19 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
 
   // Spawn destructible Field HQ Command Bunkers (КП) first in each side's rear
   spawnTeamHqBunker(state, 'player');
-  spawnTeamHqBunker(state, 'enemy');
+  if (!state.scenario?.noEnemyHq) {
+    spawnTeamHqBunker(state, 'enemy');
+  }
+
+  if (state.scenario?.isTutorial && placeTutorialForces(state)) {
+    detectNearbyMines(state, 'player');
+    detectNearbyMines(state, 'enemy');
+    MapEngine.updateSupplyLines(state);
+    updateRerBearings(state);
+    MapEngine.updateFog(state);
+    updateIntelContacts(state);
+    return state;
+  }
 
   const scenario = state.scenario;
   let playerList = normalizeSelectionList(playerSelection);
@@ -1802,7 +1876,10 @@ export function updateIntelContacts(state) {
  */
 export function startTeamTurn(state, team) {
   const weather = WEATHER[state.weather] || WEATHER.clear;
-  const timeSync = syncTimeOfDay(state);
+  const timeSync =
+    state.scenario?.defaultTimeOfDay === 'night' && (state.turn || 1) <= 4
+      ? ((state.timeOfDay = 'night'), { changed: false, next: 'night' })
+      : syncTimeOfDay(state);
   if (timeSync.changed && team === 'player') {
     const timeDef = TIME_OF_DAY[timeSync.next] || TIME_OF_DAY.day;
     addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');

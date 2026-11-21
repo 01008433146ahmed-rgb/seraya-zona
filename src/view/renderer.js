@@ -2669,6 +2669,17 @@ export class Renderer {
       } else if (ev.type === 'k9_warn') {
         const dogName = t(lang, ev.dogCallsignKey || 'attachment.k9_dog.callsign_patron');
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'attachment.k9_dog.warn_float', { dog: dogName }), '#fde047', 60);
+      } else if (ev.type === 'hq_intercept') {
+        this.animations.push({
+          kind: 'emp_ring',
+          x: ev.x,
+          y: ev.y,
+          elapsed: 0,
+          duration: 750,
+          color: '#38bdf8',
+          blocking: false
+        });
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.airdef_intercept'), '#38bdf8', 40);
       } else if (ev.type === 'jam') {
         this._ewGlitchMs = 1100;
         this.animations.push({
@@ -3110,6 +3121,7 @@ export class Renderer {
       }
     };
 
+    drawSet(hi.fpvRange, 'rgba(251, 146, 60, 0.14)', 'rgba(251, 146, 60, 0.45)', 1.2);
     drawSet(hi.move, 'rgba(34, 197, 94, 0.22)', 'rgba(74, 222, 128, 0.55)');
     drawSet(hi.attack, `rgba(239, 68, 68, ${0.18 + pulse * 0.08})`, 'rgba(248, 113, 113, 0.65)', 1.6);
     drawSet(hi.recon, 'rgba(250, 204, 21, 0.16)', 'rgba(250, 204, 21, 0.55)');
@@ -3904,47 +3916,110 @@ export class Renderer {
   _renderGuideOverlay(ctx, state, uiState, timeSec) {
     if (!uiState.guideEnabled) return;
     const step = uiState.guideStep;
-    if (!step || !step.tile || !isInBounds(state, step.tile.x, step.tile.y)) return;
+    if (!step) return;
 
-    const p = this._tileToWorld(state, step.tile.x, step.tile.y);
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.6);
-    const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 9;
+    const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 8;
     const accent = step.accent || '#fbbf24';
 
+    const hasFrom = step.fromTile && isInBounds(state, step.fromTile.x, step.fromTile.y);
+    const hasTo = step.toTile && isInBounds(state, step.toTile.x, step.toTile.y);
+    if (!hasFrom && !hasTo) return;
+
     ctx.save();
-    ctx.translate(p.x, p.y);
 
-    // Expanding ground beacon ring
-    const rx = TILE_W * (0.44 + pulse * 0.08);
-    const ry = TILE_H * (0.44 + pulse * 0.08);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    // 1. Chess-style source unit beacon ring (shown EVEN BEFORE clicking the unit!)
+    if (hasFrom) {
+      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+      const rx = TILE_W * (0.42 + pulse * 0.06);
+      const ry = TILE_H * (0.42 + pulse * 0.06);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(fp.x, fp.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
-    ctx.stroke();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(fp.x, fp.y, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
-    // Bouncing bright downward guidance arrow above the tile
-    const ay = -46 - bounce;
-    ctx.fillStyle = accent;
-    ctx.strokeStyle = '#090d12';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(0, ay + 15);
-    ctx.lineTo(-10, ay + 3);
-    ctx.lineTo(-4.5, ay + 3);
-    ctx.lineTo(-4.5, ay - 9);
-    ctx.lineTo(4.5, ay - 9);
-    ctx.lineTo(4.5, ay + 3);
-    ctx.lineTo(10, ay + 3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    // 2. Direct chess arrow from recommended unit -> exact target tile [X,Y]
+    if (hasFrom && hasTo && (step.fromTile.x !== step.toTile.x || step.fromTile.y !== step.toTile.y)) {
+      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+      const tp = this._tileToWorld(state, step.toTile.x, step.toTile.y);
+      const x1 = fp.x;
+      const y1 = fp.y - 10;
+      const x2 = tp.x;
+      const y2 = tp.y - 6;
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5 - 24;
+
+      // Dark outer casing for crisp readability over any terrain
+      ctx.strokeStyle = 'rgba(8, 12, 18, 0.85)';
+      ctx.lineWidth = 6.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.stroke();
+
+      // Glowing animated chess trajectory arrow
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([8, 5]);
+      ctx.lineDashOffset = -timeSec * 28;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Arrowhead tangent at destination
+      const ang = Math.atan2(y2 - my, x2 - mx);
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - Math.cos(ang - 0.45) * 13, y2 - Math.sin(ang - 0.45) * 13);
+      ctx.lineTo(x2 - Math.cos(ang + 0.45) * 13, y2 - Math.sin(ang + 0.45) * 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 3. Destination tile pulsing ring + bouncing pointer + [X,Y] pill
+    if (hasTo) {
+      const tp = this._tileToWorld(state, step.toTile.x, step.toTile.y);
+      ctx.translate(tp.x, tp.y);
+
+      const rx = TILE_W * (0.40 + pulse * 0.08);
+      const ry = TILE_H * (0.40 + pulse * 0.08);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const ay = -42 - bounce;
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, ay + 14);
+      ctx.lineTo(-9, ay + 2);
+      ctx.lineTo(-4, ay + 2);
+      ctx.lineTo(-4, ay - 8);
+      ctx.lineTo(4, ay - 8);
+      ctx.lineTo(4, ay + 2);
+      ctx.lineTo(9, ay + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     ctx.restore();
   }

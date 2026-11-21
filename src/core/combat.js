@@ -700,6 +700,12 @@ export function previewAttack(state, attacker, tx, ty) {
     traitMult *= VETERAN_TRAITS.deadeye_gunner.damageMult || 1.15;
   }
 
+  const isMissileAttack = ['crm', 'bal', 'sbm'].includes(unitType.id);
+  const hqIntercepted = Boolean(
+    target && target.typeId === 'hq_bunker' && isMissileAttack && hasHqAirDefenseCover(state, target)
+  );
+  const hqAdMult = hqIntercepted ? 1 - (GAME_CONSTANTS.HQ_AIRDEF_MISSILE_CUT || 0.7) : 1.0;
+
   const rawDamage =
     unitType.damage *
     counterMult *
@@ -712,7 +718,8 @@ export function previewAttack(state, attacker, tx, ty) {
     k9Mult *
     statusMult *
     spottedMult *
-    traitMult;
+    traitMult *
+    hqAdMult;
 
   const expectedDamage = Math.max(1, Math.round(rawDamage));
   const minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
@@ -783,6 +790,7 @@ export function previewAttack(state, attacker, tx, ty) {
     timeOfDayMult: Number(timeOfDayMult.toFixed(2)),
     trenchEwJamChance,
     k9Warning,
+    hqIntercepted,
     counterMult: Number(counterMult.toFixed(2)),
     counterNoteKey,
     isLethal,
@@ -1018,6 +1026,9 @@ export function resolveAttack(state, attacker, tx, ty) {
   let totalDamage = 0;
   const target = getUnitAt(state, tx, ty);
   if (target && target.alive && target.team !== attacker.team) {
+    if (preview.hqIntercepted) {
+      events.push({ type: 'hq_intercept', x: target.x, y: target.y });
+    }
     if (preview.k9Warning) {
       if (state.stats) state.stats.k9Warnings = (state.stats.k9Warnings || 0) + 1;
       events.push({
@@ -1362,6 +1373,24 @@ function getHqSlot(state, team, supportId) {
  * @param {'player'|'enemy'} team
  * @returns {object|null}
  */
+/**
+ * Check whether an HQ bunker still has alive EW / Air-Defense escort within 4 tiles.
+ * While active, long-range missile strikes against the HQ suffer a 70% interception cut.
+ */
+export function hasHqAirDefenseCover(state, hqUnit) {
+  if (!state || !hqUnit || !hqUnit.alive) return false;
+  const r = GAME_CONSTANTS.HQ_AIRDEF_RADIUS || 4;
+  return getAliveUnits(state, hqUnit.team).some((u) => {
+    if (u.uid === hqUnit.uid || u.embarkedInId != null) return false;
+    const def = getTypeDef(u);
+    const isAdOrEw =
+      u.typeId === 'ew' ||
+      u.typeId === 'rer_station' ||
+      Boolean(def?.abilities?.includes('jam_drones'));
+    return isAdOrEw && manhattanDist(u.x, u.y, hqUnit.x, hqUnit.y) <= r;
+  });
+}
+
 export function getTeamHqUnit(state, team) {
   if (!state || !Array.isArray(state.units)) return null;
   return state.units.find((u) => u.team === team && u.typeId === 'hq_bunker') || null;
@@ -1430,6 +1459,19 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   if (!def || !slot) return fail;
   if (slot.charges <= 0) return fail;
   if ((slot.cooldownLeft || 0) > 0) return { ...fail, reasonKey: 'hq.cooldown' };
+
+  // Off-map HQ Artillery & Cruise Missiles require direct target spotting by Recon UAV or troops!
+  if (supportId === 'hq_artillery' || supportId === 'hq_missile') {
+    const teamFog = getFogGrid(state, team);
+    const tileRevealed = Array.isArray(teamFog) ? teamFog[ty]?.[tx] === 0 : true;
+    const directSpottedUnit = getUnitAt(state, tx, ty);
+    const isDirectlySpotted = Boolean(
+      tileRevealed || (directSpottedUnit && directSpottedUnit.alive && directSpottedUnit.spotted)
+    );
+    if (!isDirectlySpotted) {
+      return { ...fail, reasonKey: 'hq.need_spot' };
+    }
+  }
 
   slot.charges -= 1;
   slot.cooldownLeft = slot.maxCooldown ?? def.cooldown;
@@ -1530,9 +1572,11 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
             terrain?.artySplashReduction > 0 && (!uType || !uType.armor)
               ? 1 - terrain.artySplashReduction
               : 1;
+          const hqResistMult =
+            unit.typeId === 'hq_bunker' ? 1 - (GAME_CONSTANTS.HQ_OFFMAP_RESIST || 0.65) : 1.0;
           const expected = Math.max(
             1,
-            Math.round(def.damage * typeMult * (1 - effCover) * trenchShrapnelMult * (mods.artilleryBonus || 1.0))
+            Math.round(def.damage * typeMult * (1 - effCover) * trenchShrapnelMult * hqResistMult * (mods.artilleryBonus || 1.0))
           );
           const dmg = resolveRollDamage(state, expected);
           const res = applyDamageToUnit(
@@ -1580,7 +1624,14 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
     if (unit && unit.alive && unit.team !== team) {
       const uType = getTypeDef(unit);
       const armorMult = uType?.armor > 0 ? (warhead.armorMult ?? 2.2) : 1.15;
-      const expected = Math.max(1, Math.round(def.damage * armorMult));
+      const hqResistMult =
+        unit.typeId === 'hq_bunker' ? 1 - (GAME_CONSTANTS.HQ_OFFMAP_RESIST || 0.65) : 1.0;
+      const intercepted = unit.typeId === 'hq_bunker' && hasHqAirDefenseCover(state, unit);
+      const adCutMult = intercepted ? 1 - (GAME_CONSTANTS.HQ_AIRDEF_MISSILE_CUT || 0.7) : 1.0;
+      if (intercepted) {
+        events.push({ type: 'hq_intercept', x: unit.x, y: unit.y });
+      }
+      const expected = Math.max(1, Math.round(def.damage * armorMult * hqResistMult * adCutMult));
       const dmg = resolveRollDamage(state, expected);
       const res = applyDamageToUnit(
         state,
@@ -1841,6 +1892,7 @@ export const CombatSystem = Object.freeze({
   executeRecon,
   activateEw,
   getTeamHqUnit,
+  hasHqAirDefenseCover,
   isHqCommsOnline,
   canUseHqSupport,
   executeHqSupport,

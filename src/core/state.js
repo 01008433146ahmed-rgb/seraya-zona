@@ -18,6 +18,7 @@ import {
 export const ACTION_MODES = Object.freeze([
   'normal',
   'recon_scan',
+  'fpv_launch',
   'hq_satellite',
   'hq_artillery',
   'hq_missile',
@@ -59,13 +60,16 @@ export function nextRandInt(state, min, max) {
   return lo + Math.floor(nextRand(state) * (hi - lo + 1));
 }
 
-function createTeamHqSupport() {
+function createTeamHqSupport(scenario = null) {
   const support = {};
   for (const [id, def] of Object.entries(HQ_SUPPORT)) {
+    const startCd = scenario?.tutorialReadyMissile && id === 'hq_missile'
+      ? 0
+      : (def.initialCooldown ?? 0);
     support[id] = {
       id,
       charges: def.initialCharges,
-      cooldownLeft: def.initialCooldown ?? 0,
+      cooldownLeft: startCd,
       maxCooldown: def.cooldown
     };
   }
@@ -182,7 +186,11 @@ export function createInitialState(options = {}) {
     width,
     height,
     weather: weatherId,
-    timeOfDay: TIME_OF_DAY[options.timeOfDay] ? options.timeOfDay : getTimeOfDayForTurn(1),
+    timeOfDay: TIME_OF_DAY[options.timeOfDay]
+      ? options.timeOfDay
+      : (scenario?.defaultTimeOfDay && TIME_OF_DAY[scenario.defaultTimeOfDay]
+          ? scenario.defaultTimeOfDay
+          : getTimeOfDayForTurn(1)),
     playerFaction,
     aiFaction,
     aiDifficulty,
@@ -224,8 +232,8 @@ export function createInitialState(options = {}) {
 
     // Off-map Command Assets
     hqSupport: {
-      player: createTeamHqSupport(),
-      ai: createTeamHqSupport()
+      player: createTeamHqSupport(scenario),
+      ai: createTeamHqSupport(scenario)
     },
 
     // Selection & UI Interaction State
@@ -436,7 +444,8 @@ export function clearHighlights(state) {
     attack: [],
     recon: [],
     engineer: [],
-    resupply: []
+    resupply: [],
+    fpvRange: []
   };
 }
 
