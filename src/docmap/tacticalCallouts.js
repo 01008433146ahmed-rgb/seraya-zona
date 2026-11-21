@@ -119,6 +119,35 @@ const CANDIDATE_OFFSETS = [
   [0, 88]
 ];
 
+const DENSE_EXTRA_OFFSETS = [
+  [128, -32],
+  [-128, -32],
+  [128, 32],
+  [-128, 32],
+  [112, -92],
+  [-112, -92],
+  [112, 92],
+  [-112, 92],
+  [0, -128],
+  [0, 128],
+  [172, -74],
+  [-172, -74],
+  [172, 74],
+  [-172, 74],
+  [185, 0],
+  [-185, 0],
+  [74, -148],
+  [-74, -148],
+  [74, 148],
+  [-74, 148],
+  [230, -112],
+  [-230, -112],
+  [230, 112],
+  [-230, 112],
+  [0, -182],
+  [0, 182]
+];
+
 export class TacticalCalloutLayer {
   constructor(map, options = {}) {
     this.map = map;
@@ -214,7 +243,10 @@ export class TacticalCalloutLayer {
       const priority = this.opts.priority(props);
 
       // Deterministic box width estimate (matches canvas font metrics)
-      const estW = Math.min(230, Math.max(108, text.length * 7.2 + (badge ? badge.length * 7.2 + 22 : 16)));
+      const isDense = maxLabels > 20;
+      const maxBoxW = isDense ? 168 : 230;
+      const minBoxW = isDense ? 92 : 108;
+      const estW = Math.min(maxBoxW, Math.max(minBoxW, text.length * (isDense ? 6.4 : 7.2) + (badge ? badge.length * 6.8 + 18 : 14)));
       const estH = this.opts.boxHeight;
 
       candidates.push({
@@ -243,6 +275,9 @@ export class TacticalCalloutLayer {
     let rejectedLens = 0;
     let rejectedBudget = 0;
 
+    const offsets = maxLabels > 20 ? [...CANDIDATE_OFFSETS, ...DENSE_EXTRA_OFFSETS] : CANDIDATE_OFFSETS;
+    const effPad = maxLabels > 20 ? Math.min(pad, 4) : pad;
+
     for (const c of candidates) {
       if (this.placed.length >= maxLabels) {
         rejectedBudget++;
@@ -261,7 +296,7 @@ export class TacticalCalloutLayer {
       }
 
       let accepted = null;
-      for (const [ox, oy] of CANDIDATE_OFFSETS) {
+      for (const [ox, oy] of offsets) {
         const cx = c.anchor.x + ox;
         const cy = c.anchor.y + oy;
         const rect = {
@@ -299,7 +334,7 @@ export class TacticalCalloutLayer {
         if (lens && rectIntersectsCircle(rect, lens.x, lens.y, lens.radius + 12)) continue;
 
         // O(1) spatial-hash AABB collision test
-        if (this.grid.hasOverlap(rect, pad)) continue;
+        if (this.grid.hasOverlap(rect, effPad)) continue;
 
         // Pick closest edge point for leader connector
         const connX = Math.max(rect.x1, Math.min(c.anchor.x, rect.x2));
