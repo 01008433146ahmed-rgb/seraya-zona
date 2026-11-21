@@ -5223,9 +5223,40 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // 3. Destination tile pulsing ring + bouncing pointer + [X,Y] pill
+    const showNumberedBeacons =
+      Boolean(state.scenario?.isTutorial) ||
+      (uiState.beginnerMode !== false && (state.turn || 1) <= 2);
+    const lang = state.lang || 'ru';
+    const unitAlreadySelected =
+      step.unitId != null && state.selectedUnitId === step.unitId;
+
+    const drawBeaconPill = (wx, wy, text, bg, border, fg = '#fefce8') => {
+      ctx.save();
+      ctx.font = 'bold 9.5px Consolas, monospace';
+      const tw = ctx.measureText(text).width;
+      const pw = tw + 14;
+      const ph = 18;
+      const px = wx - pw * 0.5;
+      const py = wy - ph * 0.5;
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 4);
+      else ctx.rect(px, py, pw, ph);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, wx, wy + 0.5);
+      ctx.restore();
+    };
+
+    // 3. Destination tile pulsing ring + bouncing pointer + numbered Step 1/2 beacons
     if (hasTo) {
       const tp = this._tileToWorld(state, step.toTile.x, step.toTile.y);
+      ctx.save();
       ctx.translate(tp.x, tp.y);
 
       const rx = TILE_W * (0.40 + pulse * 0.08);
@@ -5251,6 +5282,50 @@ export class Renderer {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+
+      if (showNumberedBeacons) {
+        if (!hasFrom || unitAlreadySelected) {
+          const step2Key =
+            step.kind === 'attack' || step.kind === 'fpv'
+              ? 'beacon.step2_attack'
+              : step.kind === 'recon'
+                ? 'beacon.step2_recon'
+                : step.kind === 'hq' || step.kind === 'hq_satellite' || step.kind === 'hq_artillery'
+                  ? 'beacon.step2_hq'
+                  : 'beacon.step2_move';
+          drawBeaconPill(
+            tp.x,
+            tp.y - 62 - bounce * 0.7,
+            t(lang, step2Key),
+            'rgba(10, 20, 30, 0.94)',
+            accent,
+            '#fef08a'
+          );
+        } else {
+          drawBeaconPill(
+            tp.x,
+            tp.y - 58 - bounce * 0.4,
+            t(lang, 'beacon.step2_preview'),
+            'rgba(10, 18, 28, 0.84)',
+            'rgba(148, 163, 184, 0.65)',
+            '#e2e8f0'
+          );
+        }
+      }
+    }
+
+    // Numbered STEP 1 beacon directly over the recommended squad when not selected yet
+    if (showNumberedBeacons && hasFrom && !unitAlreadySelected) {
+      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+      drawBeaconPill(
+        fp.x,
+        fp.y - 46 - bounce * 0.75,
+        t(lang, 'beacon.step1_select'),
+        'rgba(32, 22, 8, 0.96)',
+        '#fbbf24',
+        '#fef08a'
+      );
     }
 
     ctx.restore();

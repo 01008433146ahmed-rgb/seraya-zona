@@ -1071,7 +1071,26 @@ export const I18N = {
     'undo.btn': '↩ Отменить шаг (Z)',
     'undo.done': 'Шаг отменён — отряд вернулся на прежнюю клетку',
     'undo.blocked_intel': 'Отмена недоступна: разведка/бой уже состоялись',
-    'undo.blocked_empty': 'Отмена шага: сначала сделайте шаг отрядом (работает до разведки/боя)'
+    'undo.blocked_empty': 'Отмена шага: сначала сделайте шаг отрядом (работает до разведки/боя)',
+
+    // ── Phase 4: First-Launch Onboarding Hero, Numbered Map Beacons & 2-Line Advisor ──
+    'hero.kicker': 'ВПЕРВЫЕ В ИГРЕ?',
+    'hero.title': 'НАЧАТЬ ОБУЧЕНИЕ С НУЛЯ (3 коротких урока по 3 минуты)',
+    'hero.sub': 'Освойте дроны, глушилки, тепловизор и штурм домов на живых примерах — прямо на карте, без скучных правил.',
+    'hero.l1': '① Разведка и FPV',
+    'hero.l2': '② Глушилка и провод',
+    'hero.l3': '③ Ночь и тепловизор',
+    'hero.start_btn': '▶ Начать Урок 1 сейчас',
+    'hero.cheat_btn': 'Шпаргалка за 30 сек',
+    'hero.done_badge': '✓ Курс новичка пройден — можете идти в Кампанию или переиграть уроки!',
+    'beacon.step1_select': 'ШАГ 1: Нажмите на этот отряд',
+    'beacon.step2_attack': 'ШАГ 2: Нажмите сюда для удара!',
+    'beacon.step2_recon': 'ШАГ 2: Нажмите сюда для разведки!',
+    'beacon.step2_move': 'ШАГ 2: Нажмите сюда (шаг)',
+    'beacon.step2_hq': 'ШАГ 2: Выберите эту цель!',
+    'beacon.step2_preview': 'ШАГ 2: Потом сюда',
+    'coach.action_now_label': 'ЧТО НАЖАТЬ СЕЙЧАС:',
+    'coach.why_plain_label': 'Зачем это в бою:'
   },
 
   en: {
@@ -2138,7 +2157,26 @@ export const I18N = {
     'undo.btn': '↩ Undo Step (Z)',
     'undo.done': 'Step undone — squad returned to its previous tile',
     'undo.blocked_intel': 'Undo unavailable: scouting or combat already occurred',
-    'undo.blocked_empty': 'Undo step: move a squad first (works before scouting/combat)'
+    'undo.blocked_empty': 'Undo step: move a squad first (works before scouting/combat)',
+
+    // ── Phase 4: First-Launch Onboarding Hero, Numbered Map Beacons & 2-Line Advisor ──
+    'hero.kicker': 'FIRST TIME PLAYING?',
+    'hero.title': 'START TRAINING FROM SCRATCH (3 quick 3-minute lessons)',
+    'hero.sub': 'Master drones, jammers, thermal vision, and house cover hands-on — right on the map, with zero dry manuals.',
+    'hero.l1': '① Recon & FPV',
+    'hero.l2': '② Jammer & Fiber',
+    'hero.l3': '③ Night & Thermal',
+    'hero.start_btn': '▶ Start Lesson 1 Now',
+    'hero.cheat_btn': '30-Sec Cheat Sheet',
+    'hero.done_badge': '✓ Basic Training Complete — ready for Campaign or replay!',
+    'beacon.step1_select': 'STEP 1: Click this squad',
+    'beacon.step2_attack': 'STEP 2: Click here to strike!',
+    'beacon.step2_recon': 'STEP 2: Click here to scout!',
+    'beacon.step2_move': 'STEP 2: Click here to move',
+    'beacon.step2_hq': 'STEP 2: Click this target!',
+    'beacon.step2_preview': 'STEP 2: Target next',
+    'coach.action_now_label': 'CLICK NOW:',
+    'coach.why_plain_label': 'Why it works:'
   }
 };
 

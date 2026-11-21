@@ -522,6 +522,37 @@ export class UIManager {
       csBtn.textContent = t(lang, 'hud.cheatsheet_btn');
     }
 
+    // First-Launch Newbie Onboarding Hero Route ("Впервые в игре? 3 урока по 3 минуты")
+    const hero = this._el('newbie-hero');
+    if (hero) {
+      const doneCount = ['tut_1_fpv', 'tut_2_ew', 'tut_3_night'].filter((id) => this.progress?.completed?.[id]).length;
+      const allDone = doneCount >= 3;
+      hero.classList.toggle('hero-done', allDone);
+      const setTxt = (id, key) => {
+        const el = this._el(id);
+        if (el) el.textContent = t(lang, key);
+      };
+      setTxt('nh-kicker', allDone ? 'hero.done_badge' : 'hero.kicker');
+      setTxt('nh-title', 'hero.title');
+      setTxt('nh-sub', 'hero.sub');
+      setTxt('hero-start-tut1-btn', 'hero.start_btn');
+      setTxt('hero-cheat-btn', 'hero.cheat_btn');
+      const pillsEl = this._el('nh-pills');
+      if (pillsEl) {
+        const tuts = [
+          { id: 'tut_1_fpv', key: 'hero.l1' },
+          { id: 'tut_2_ew', key: 'hero.l2' },
+          { id: 'tut_3_night', key: 'hero.l3' }
+        ];
+        pillsEl.innerHTML = tuts
+          .map((item) => {
+            const done = Boolean(this.progress?.completed?.[item.id]);
+            return `<span class="nh-pill ${done ? 'done' : ''}">${done ? '✓ ' : ''}${t(lang, item.key)}</span>`;
+          })
+          .join('');
+      }
+    }
+
     const campTabBtn = this._el('tab-campaign-btn');
     const tutTabBtn = this._el('tab-tutorial-btn');
     if (campTabBtn) {
@@ -1953,9 +1984,10 @@ export class UIManager {
     const whyTxt = this._el('guide-why-text');
     const focusBtn = this._el('guide-focus-btn');
 
-    if (moveLbl) moveLbl.textContent = t(lang, 'coach.best_move_label');
+    const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    if (moveLbl) moveLbl.textContent = t(lang, begOn ? 'coach.action_now_label' : 'coach.best_move_label');
     if (moveTxt) moveTxt.textContent = step.moveText;
-    if (whyLbl) whyLbl.textContent = t(lang, 'coach.why_label');
+    if (whyLbl) whyLbl.textContent = t(lang, begOn ? 'coach.why_plain_label' : 'coach.why_label');
     if (whyTxt) whyTxt.textContent = step.whyText || '';
     if (focusBtn) {
       if (step.kind === 'toggle_flir') {
@@ -2741,7 +2773,17 @@ export class UIManager {
       }
     }
 
-    this._el('advisor-text').textContent = msg;
+    const advEl = this._el('advisor-text');
+    const step = uiState?.guideStep;
+    const begOn = uiState?.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    if (advEl && begOn && step && step.moveText && state.activeTeam === 'player' && !state.over) {
+      advEl.innerHTML = `
+        <div class="adv-2line-do"><b>${t(lang, 'coach.action_now_label')}</b> ${step.moveText}</div>
+        ${step.whyText ? `<div class="adv-2line-why"><em>${t(lang, 'coach.why_plain_label')}</em> ${step.whyText}</div>` : ''}
+      `;
+    } else if (advEl) {
+      advEl.textContent = msg;
+    }
     this._el('hint-text').textContent = msg;
   }
 
@@ -3334,6 +3376,25 @@ export class UIManager {
     this._el('title-cheatsheet-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.showCheatSheet();
+    });
+    this._el('hero-cheat-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCheatSheet();
+    });
+    this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const tut1 = TUTORIAL_SCENARIOS[0];
+      if (!tut1) return;
+      this.handlers.onStartScenario?.({
+        scenarioId: tut1.id,
+        difficulty: tut1.diff || 'easy',
+        weather: tut1.defaultWeather || 'clear',
+        playerFaction: tut1.playerFaction || 'blue',
+        lang: this.lang,
+        customArmy: null,
+        commander: null,
+        attachments: {}
+      });
     });
     this._el('cheat-close-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
