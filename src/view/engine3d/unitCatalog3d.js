@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
+import { registerArmorMeshes3D } from './armorMeshes.js';
 
 export function getUnitPalette3D(faction = 'blue') {
   if (faction === 'blue') {
@@ -59,7 +60,15 @@ function buildFallbackBaseRig(typeId, faction) {
   ]);
 }
 
+let _initialized = false;
+function ensureCatalogInitialized() {
+  if (_initialized) return;
+  _initialized = true;
+  registerArmorMeshes3D();
+}
+
 export function getUnitRig3D(typeId, faction = 'blue') {
+  ensureCatalogInitialized();
   const key = `${typeId}:${faction}`;
   let rig = _rigCache.get(key);
   if (!rig) {
@@ -71,5 +80,6 @@ export function getUnitRig3D(typeId, faction = 'blue') {
 }
 
 export function getRegisteredUnitRigCount() {
+  ensureCatalogInitialized();
   return _customBuilders.size;
 }
