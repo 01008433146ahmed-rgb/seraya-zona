@@ -195,24 +195,32 @@ function chooseReconCoordinates(state, team, unit, radius) {
   return bestCoord || focal;
 }
 
-function chooseHqArtilleryTarget(state, knownPlayers) {
+function chooseHqArtilleryTarget(state, knownPlayers, team = 'enemy') {
   if (!knownPlayers.length) return null;
   let best = null;
   let bestScore = -Infinity;
 
   for (const center of knownPlayers) {
+    // Symmetrical rule: HQ Artillery requires a LIVE spotter (Recon UAV or friendly troops — Satellite alone is NOT enough!)
+    if (!CombatSystem.hasLiveSpotterForZone(state, team, center.x, center.y, 1)) continue;
+
     let score = 0;
     let hits = 0;
+    let hitsBuilding = false;
     for (const p of knownPlayers) {
       if (Math.abs(p.x - center.x) <= 1 && Math.abs(p.y - center.y) <= 1) {
         hits += 1;
         const pType = getTypeDef(p);
-        score += (pType?.cost || 2) * 20 + (p.hp <= 60 ? 25 : 0);
+        const pTile = getTile(state, p.x, p.y);
+        score += (pType?.cost || 2) * 20 + (p.status !== 'concussed' ? 18 : 0);
+        if (pTile && (pTile.type === 'building' || pTile.type === 'bunker')) {
+          score += 55;
+          hitsBuilding = true;
+        }
       }
     }
-    const tile = getTile(state, center.x, center.y);
-    if (tile && ['building', 'bunker', 'trench'].includes(tile.type)) score += 20;
-    if (hits >= 2 || score >= 75) {
+    // Fire HQ Artillery at clusters of 2+ spotted player squads OR fortified high-rise buildings (60% -> 25% ruins + concussion!)
+    if (hits >= 2 || hitsBuilding) {
       if (score > bestScore) {
         bestScore = score;
         best = { x: center.x, y: center.y, score };
@@ -222,25 +230,33 @@ function chooseHqArtilleryTarget(state, knownPlayers) {
   return best;
 }
 
-function chooseHqMissileTarget(state, knownPlayers) {
+function chooseHqMissileTarget(state, knownPlayers, team = 'enemy') {
   if (!knownPlayers.length) return null;
+  const oppTeam = getOppTeam(team);
   let best = null;
   let bestScore = -Infinity;
 
   for (const p of knownPlayers) {
     const pType = getTypeDef(p);
-    let score = (pType?.cost || 2) * 25;
-    if (pType?.id === 'hq_bunker') score += p.hp <= 150 ? 220 : 120;
-    if (pType?.id === 'ew') score += 90;
-    if (pType?.id === 'tnk') score += 70;
-    if (pType?.id === 'mrl' || pType?.id === 'rer_station') score += 60;
-    if (p.hp <= 150 && p.hp >= 40) score += 35;
+    const shielded = CombatSystem.hasAirDefenseCover(state, p.x, p.y, oppTeam, getUid(p));
+    // Never throw away our 1 cruise missile into active mobile Air Defense / EW interception (90% blocked)!
+    if (shielded) continue;
+
+    let score = (pType?.cost || 2) * 24;
+    if (pType?.id === 'mrl') score += 155;
+    else if (pType?.id === 'ew' || pType?.id === 'rer_station') score += 135;
+    else if (pType?.id === 'mor' || pType?.id === 'supply_truck') score += 110;
+    else if (pType?.id === 'tnk') score += 95;
+    else if (pType?.id === 'hq_bunker') score += p.hp <= 95 ? 240 : 105;
+    else if (pType?.id === 'atg' || pType?.id === 'fpv' || pType?.id === 'fpv_fiber') score += 80;
+    if (p.hp <= 115 && p.hp >= 30) score += 35;
+
     if (score > bestScore) {
       bestScore = score;
       best = { x: p.x, y: p.y, score };
     }
   }
-  return best && best.score >= 85 ? best : null;
+  return best && best.score >= 100 ? best : null;
 }
 
 function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
@@ -515,6 +531,7 @@ function runStage0(state, q, diff) {
         q.summary.hqCount += 1;
         return {
           type: 'hq',
+          supportId: 'hq_satellite',
           unitId: null,
           fromX: coord.x,
           fromY: coord.y,
@@ -615,7 +632,7 @@ function runStage1(state, q, diff) {
 
   if (diff.usesHqSupport && !q.hqStrikeUsed && knownOpps.length > 0) {
     if (CombatSystem.canUseHqSupport(state, team, 'hq_missile')) {
-      const missileTarget = chooseHqMissileTarget(state, knownOpps);
+      const missileTarget = chooseHqMissileTarget(state, knownOpps, team);
       if (missileTarget) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_missile', missileTarget.x, missileTarget.y);
@@ -623,19 +640,21 @@ function runStage1(state, q, diff) {
           q.summary.hqCount += 1;
           return {
             type: 'hq',
+            supportId: 'hq_missile',
+            intercepted: Boolean(res.intercepted),
             unitId: null,
             fromX: missileTarget.x,
             fromY: missileTarget.y,
             toX: missileTarget.x,
             toY: missileTarget.y,
             events: res.events || [],
-            summaryKey: 'summary.hq_strike'
+            summaryKey: 'summary.enemy_hq_missile'
           };
         }
       }
     }
     if (CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
-      const artyTarget = chooseHqArtilleryTarget(state, knownOpps);
+      const artyTarget = chooseHqArtilleryTarget(state, knownOpps, team);
       if (artyTarget) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_artillery', artyTarget.x, artyTarget.y);
@@ -643,13 +662,14 @@ function runStage1(state, q, diff) {
           q.summary.hqCount += 1;
           return {
             type: 'hq',
+            supportId: 'hq_artillery',
             unitId: null,
             fromX: artyTarget.x,
             fromY: artyTarget.y,
             toX: artyTarget.x,
             toY: artyTarget.y,
             events: res.events || [],
-            summaryKey: 'summary.hq_strike'
+            summaryKey: 'summary.enemy_hq_arty'
           };
         }
       }
@@ -1348,10 +1368,8 @@ function coachPickHqArtilleryTarget(state, visibleEnemies, playerHq = null) {
         const tx = e.x + dx;
         const ty = e.y + dy;
         if (!isInBounds(state, tx, ty)) continue;
-        // Must be directly spotted (revealed tile or spotted unit on tile)
-        const directU = getUnitAt(state, tx, ty);
-        const spotted = fog?.[ty]?.[tx] === 0 || Boolean(directU && directU.alive && directU.spotted);
-        if (!spotted) continue;
+        // STRICT LIVE SPOTTER RULE: at least 1 tile in 3x3 zone must be observed by Recon UAV or friendly troops!
+        if (!CombatSystem.hasLiveSpotterForZone(state, 'player', tx, ty, def.radius ?? 1)) continue;
         candidates.set(`${tx},${ty}`, { x: tx, y: ty });
       }
     }
@@ -1361,6 +1379,8 @@ function coachPickHqArtilleryTarget(state, visibleEnemies, playerHq = null) {
   for (const c of candidates.values()) {
     let sc = 0;
     let hits = 0;
+    let hitsBuilding = false;
+    let hitsHqThreat = false;
     let primaryTarget = null;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -1370,34 +1390,35 @@ function coachPickHqArtilleryTarget(state, visibleEnemies, playerHq = null) {
         if (!u || !u.alive) continue;
         const tile = getTile(state, nx, ny);
         if (u.team === 'player') {
-          if (tile?.type === 'building' || tile?.type === 'bunker') sc -= 25;
+          if (tile?.type === 'building' || tile?.type === 'bunker') sc -= 35;
           continue;
         }
         const vis = u.spotted || (fog?.[ny]?.[nx] === 0 && u.concealedFor?.player !== true);
         if (!vis) continue;
         hits++;
         const uDef = getTypeDef(u);
-        const hqRes = u.typeId === 'hq_bunker' ? 1 - (GAME_CONSTANTS.HQ_OFFMAP_RESIST || 0.65) : 1;
-        const est = def.damage * hqRes;
-        sc += est * 0.9 + (uDef?.cost || 2) * 7;
+        // Primary value of rebalanced HQ Artillery: suppression/concussion (-2 AP) + demolishing 60% buildings into ruins!
+        sc += (uDef?.cost || 2) * 10 + (u.status !== 'concussed' && !uDef?.staticObj ? 26 : 0);
         if (playerHq && manhattanDist(u.x, u.y, playerHq.x, playerHq.y) <= 4) {
-          sc += uDef?.category === 'infantry' ? 180 : 110;
+          sc += uDef?.category === 'infantry' ? 160 : 95;
+          hitsHqThreat = true;
         }
-        if (u.typeId === 'mrl') sc += 145;
-        else if (u.typeId === 'ew' || u.typeId === 'mor' || u.typeId === 'tnk') sc += 45;
-        if (u.typeId === 'hq_bunker') sc += 40;
-        if (tile?.type === 'building' || tile?.type === 'bunker') sc += 38;
+        if (u.typeId === 'mrl' || u.typeId === 'tnk' || u.typeId === 'ew' || u.typeId === 'mor') sc += 32;
+        if (tile?.type === 'building' || tile?.type === 'bunker') {
+          sc += 65;
+          hitsBuilding = true;
+        }
         if (!primaryTarget || (uDef?.cost || 0) > (getTypeDef(primaryTarget)?.cost || 0)) {
           primaryTarget = u;
         }
       }
     }
-    if (hits >= 2) sc += (hits - 1) * 55;
-    if (hits > 0 && (!best || sc > best.score)) {
+    if (hits >= 2) sc += (hits - 1) * 65;
+    if ((hits >= 2 || hitsBuilding || hitsHqThreat) && (!best || sc > best.score)) {
       best = { x: c.x, y: c.y, score: sc, hits, primaryTarget };
     }
   }
-  return best && best.score >= 52 ? best : null;
+  return best && best.score >= 65 ? best : null;
 }
 
 function coachPickHqMissileTarget(state, visibleEnemies, enemyHqVisible, hqEscortAlive, playerHq = null) {
@@ -1406,32 +1427,34 @@ function coachPickHqMissileTarget(state, visibleEnemies, enemyHqVisible, hqEscor
   for (const e of visibleEnemies) {
     const directSpotted = fog?.[e.y]?.[e.x] === 0 || Boolean(e.spotted);
     if (!directSpotted) continue;
+    // HONEST AIR DEFENSE CHECK: NEVER waste our 1 cruise missile into 90% mobile AD/EW interception!
+    const shielded = CombatSystem.hasAirDefenseCover(state, e.x, e.y, 'enemy', getUid(e));
+    if (shielded) continue;
+
     const eDef = getTypeDef(e);
     let sc = (eDef?.cost || 2) * 18;
     let whyKey = 'coach.why_hq_missile';
 
     if (playerHq && manhattanDist(e.x, e.y, playerHq.x, playerHq.y) <= 4) {
-      sc += eDef?.category === 'infantry' ? 280 : 190;
+      sc += eDef?.category === 'infantry' ? 280 : 195;
       whyKey = 'coach.why_hq_defend';
     } else if (e.typeId === 'mrl') {
-      sc += 265;
+      sc += 270;
       whyKey = 'coach.why_hq_missile';
     } else if (hqEscortAlive && (e.typeId === 'ew' || e.typeId === 'rer_station')) {
-      sc += 240;
+      sc += 245;
       whyKey = 'coach.why_break_hq_cover';
+    } else if (e.typeId === 'ew' || e.typeId === 'mor' || e.typeId === 'supply_truck') {
+      sc += 185; // Clean one-shot on unarmored priority support!
     } else if (e.typeId === 'hq_bunker') {
-      if (hqEscortAlive && e.hp > 50) {
-        sc -= 160; // Do NOT waste missile into 70% HQ air-defense intercept!
-      } else {
-        sc += 215;
-        whyKey = 'coach.why_finish_hq';
-      }
+      sc += e.hp <= 85 ? 260 : 145;
+      whyKey = 'coach.why_finish_hq';
     } else if (e.typeId === 'tnk' || e.typeId === 'hel') {
-      sc += 165;
-    } else if (e.typeId === 'ew' || e.typeId === 'mor' || e.typeId === 'apc' || e.typeId === 'for') {
-      sc += 130;
-    } else if (e.typeId === 'fpv' || e.typeId === 'fpv_fiber' || e.typeId === 'atg') {
-      sc += 95;
+      sc += e.hp <= 170 ? 195 : 135;
+    } else if (e.typeId === 'apc' || e.typeId === 'for') {
+      sc += 125;
+    } else if (e.typeId === 'fpv' || e.typeId === 'fpv_fiber' || e.typeId === 'atg' || e.typeId === 'rec') {
+      sc += 105;
     } else {
       sc += 45;
     }
@@ -1440,7 +1463,7 @@ function coachPickHqMissileTarget(state, visibleEnemies, enemyHqVisible, hqEscor
       best = { enemy: e, eDef, score: sc, whyKey };
     }
   }
-  return best && best.score >= 95 ? best : null;
+  return best && best.score >= 115 ? best : null;
 }
 
 function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, playerHq = null, hasActiveCombatThreats = false) {
@@ -1480,9 +1503,13 @@ function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, player
     if (u.typeId === 'fpv_fiber' && (enemy.typeId === 'ew' || enemy.typeId === 'rer_station')) {
       score += 245;
       whyKey = 'coach.why_fiber_ew';
-    } else if (hqEscortAlive && (enemy.typeId === 'ew' || enemy.typeId === 'rer_station')) {
-      score += 210;
+    } else if (hqEscortAlive && (enemy.typeId === 'ew' || enemy.typeId === 'rer_station' || enemy.typeId === 'tec')) {
+      score += 215;
       whyKey = 'coach.why_break_hq_cover';
+    } else if (enemy.typeId === 'rec' || enemy.typeId === 'rer_station') {
+      // Counter-Spotter Priority: shoot down enemy Recon UAVs to blind enemy HQ Artillery!
+      score += 155;
+      whyKey = 'coach.why_kill_enemy_recon';
     } else if (
       (u.typeId === 'mor' || u.typeId === 'mrl' || u.typeId === 'bmb') &&
       (eTile?.type === 'building' || eTile?.type === 'bunker')
@@ -1503,7 +1530,6 @@ function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, player
         score += 235;
         whyKey = 'coach.why_finish_hq';
       } else {
-        // Don't ignore charging tanks/MRLs/assaults on Turn 1-3 just to chip a 450-HP HQ!
         score += 30;
         whyKey = 'coach.why_finish_hq';
       }
@@ -1515,7 +1541,7 @@ function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, player
     } else if (enemy.typeId === 'tnk' || enemy.typeId === 'apc' || enemy.typeId === 'hel') {
       score += 115;
     } else if (u.typeId === 'ass' || u.typeId === 'inf') {
-      score += eTile?.type === 'ruins' || enemy.status === 'suppressed' ? 125 : 90;
+      score += eTile?.type === 'ruins' || enemy.status === 'suppressed' || enemy.status === 'concussed' ? 130 : 90;
       whyKey = 'coach.why_assault';
     }
   }

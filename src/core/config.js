@@ -63,7 +63,7 @@ export const GAME_CONSTANTS = Object.freeze({
   WOUNDED_HP_THRESHOLD: 0.65,
   WOUNDED_BLEED_RATIO: 0.35,
   WOUNDED_EVAC_HEAL_RATIO: 0.35,
-  CONCUSSED_AP_PENALTY: 1,
+  CONCUSSED_AP_PENALTY: 2,
   CONCUSSED_DAMAGE_MULT: 0.7,
 
   // Attachments & Commanders
@@ -75,7 +75,8 @@ export const GAME_CONSTANTS = Object.freeze({
   HQ_COMMS_THRESHOLD: 0.5,
   HQ_OFFMAP_RESIST: 0.65,
   HQ_AIRDEF_RADIUS: 4,
-  HQ_AIRDEF_MISSILE_CUT: 0.70
+  HQ_AIRDEF_MISSILE_CUT: 0.90,
+  HQ_ARTY_TRENCH_REDUCTION: 0.50
 });
 
 export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
@@ -248,8 +249,8 @@ export const FACTIONS = Object.freeze({
       visionBonus: 0,
       precisionBonus: 1.0,
       supplyRange: 7,
-      armorBonus: 1.16,
-      artilleryBonus: 1.16,
+      armorBonus: 1.13,
+      artilleryBonus: 1.13,
       ewRadiusBonus: 1,
       counterBatteryBonus: 1.0
     })
@@ -1567,14 +1568,17 @@ export const HQ_SUPPORT = Object.freeze({
     nameKey: 'hq.hq_artillery.name',
     descKey: 'hq.hq_artillery.desc',
     phase: 1,
-    cooldown: 3,
+    cooldown: 4,
     initialCooldown: 2,
     initialCharges: 2,
     radius: 1,
-    damage: 55,
+    damage: 16,
+    terrainDamage: 160,
     warhead: 'he_area',
     actionMode: 'hq_artillery',
-    destroysCover: true
+    destroysCover: true,
+    createsCraters: true,
+    requiresSpotter: true
   }),
   hq_missile: Object.freeze({
     id: 'hq_missile',
@@ -1585,7 +1589,7 @@ export const HQ_SUPPORT = Object.freeze({
     initialCooldown: 3,
     initialCharges: 1,
     radius: 0,
-    damage: 120,
+    damage: 88,
     warhead: 'top_attack',
     actionMode: 'hq_missile',
     ignoresCover: true

@@ -143,11 +143,14 @@ function runCoachMatch(scenario, seed, difficulty = 'medium') {
       CombatSystem.checkVictory(state);
     }
 
-    const aliveArmed = getAliveUnits(state, 'player').filter((u) => {
+    const aliveActionable = getAliveUnits(state, 'player').filter((u) => {
       const d = getUnitType(u.typeId);
-      return d && !d.staticObj && d.damage > 0 && u.embarkedInId == null;
+      if (!d || d.staticObj || d.damage <= 0 || u.embarkedInId != null) return false;
+      const canMove = !u.moved && (u.ap || 0) >= 1 && (MapEngine.getReachableTiles(state, u) || []).length > 0;
+      const canShoot = !u.acted && (CombatSystem.getValidAttackTargets(state, u) || []).length > 0;
+      return canMove || canShoot;
     });
-    if (actionsThisTurn === 0 && aliveArmed.length > 0 && !state.over) {
+    if (actionsThisTurn === 0 && aliveActionable.length > 0 && !state.over) {
       consecutivePassiveTurns++;
       if (consecutivePassiveTurns >= 2) stalemateCycles++;
     } else {

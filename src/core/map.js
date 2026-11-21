@@ -1646,7 +1646,7 @@ function paintFogClear(fogGrid, state, cx, cy, radius, observerUnit = null, bypa
  * @param {number} radius
  * @param {boolean} [persist=true]
  */
-export function revealArea(state, team, cx, cy, radius, persist = true) {
+export function revealArea(state, team, cx, cy, radius, persist = true, source = 'recon_uav', spotterUnitId = null) {
   const fogGrid = state.fog?.[team === 'enemy' ? 'ai' : 'player'];
   if (!fogGrid) return;
 
@@ -1655,16 +1655,19 @@ export function revealArea(state, team, cx, cy, radius, persist = true) {
   if (persist) {
     if (!Array.isArray(state.spottedTiles)) state.spottedTiles = [];
     const existing = state.spottedTiles.find(
-      (s) => s.team === team && s.x === cx && s.y === cy && s.radius >= radius
+      (s) => s.team === team && s.x === cx && s.y === cy && s.radius >= radius && (s.source || 'recon_uav') === source
     );
     if (existing) {
       existing.expiresTurn = Math.max(existing.expiresTurn || 0, state.turn);
+      if (spotterUnitId != null) existing.spotterUnitId = spotterUnitId;
     } else {
       state.spottedTiles.push({
         team,
         x: cx,
         y: cy,
         radius,
+        source,
+        spotterUnitId: spotterUnitId ?? null,
         expiresTurn: state.turn
       });
     }

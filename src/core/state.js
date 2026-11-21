@@ -60,12 +60,13 @@ export function nextRandInt(state, min, max) {
   return lo + Math.floor(nextRand(state) * (hi - lo + 1));
 }
 
-function createTeamHqSupport(scenario = null) {
+function createTeamHqSupport(scenario = null, team = 'player') {
   const support = {};
   for (const [id, def] of Object.entries(HQ_SUPPORT)) {
-    const startCd = scenario?.tutorialReadyMissile && id === 'hq_missile'
-      ? 0
-      : (def.initialCooldown ?? 0);
+    const startCd =
+      team === 'player' && scenario?.tutorialReadyMissile && id === 'hq_missile'
+        ? 0
+        : (def.initialCooldown ?? 0);
     support[id] = {
       id,
       charges: def.initialCharges,
@@ -230,10 +231,10 @@ export function createInitialState(options = {}) {
     rerBearings: [],
     intelContacts: [],
 
-    // Off-map Command Assets
+    // Off-map Command Assets (100% symmetrical pool for Player & AI)
     hqSupport: {
-      player: createTeamHqSupport(scenario),
-      ai: createTeamHqSupport(scenario)
+      player: createTeamHqSupport(scenario, 'player'),
+      ai: createTeamHqSupport(scenario, 'enemy')
     },
 
     // Selection & UI Interaction State

@@ -2675,11 +2675,12 @@ export class Renderer {
           x: ev.x,
           y: ev.y,
           elapsed: 0,
-          duration: 750,
+          duration: 850,
           color: '#38bdf8',
           blocking: false
         });
-        this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.airdef_intercept'), '#38bdf8', 40);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.ad_intercept_float'), '#38bdf8', 30);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.airdef_intercept'), '#bae6fd', 260);
       } else if (ev.type === 'jam') {
         this._ewGlitchMs = 1100;
         this.animations.push({
@@ -2918,6 +2919,7 @@ export class Renderer {
       this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
     }
     this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity);
+    this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
 
     ctx.restore();
 
@@ -4758,6 +4760,70 @@ export class Renderer {
       ctx.fillText('C', barX + 3, barY + barH + 3);
     }
 
+    ctx.restore();
+  }
+
+  /**
+   * Display a prominent screen-space command alert banner (e.g. incoming hostile HQ strike or AD intercept).
+   * @param {string} text
+   * @param {'danger'|'warn'|'intercept'} [severity='danger']
+   * @param {number} [durationMs=3400]
+   */
+  showTacticalAlert(text, severity = 'danger', durationMs = 3400) {
+    if (!text) return;
+    this._tacticalAlert = {
+      text: String(text),
+      severity,
+      elapsed: 0,
+      duration: durationMs
+    };
+  }
+
+  _renderTacticalAlert(ctx, W, H, dtMs, timeSec) {
+    const al = this._tacticalAlert;
+    if (!al) return;
+    al.elapsed += dtMs;
+    if (al.elapsed >= al.duration) {
+      this._tacticalAlert = null;
+      return;
+    }
+
+    const fadeOut = al.elapsed > al.duration - 500 ? Math.max(0, (al.duration - al.elapsed) / 500) : 1;
+    const pulse = 0.72 + 0.28 * Math.sin(timeSec * 14);
+    const isIntercept = al.severity === 'intercept';
+    const isWarn = al.severity === 'warn';
+    const bg = isIntercept
+      ? 'rgba(8, 47, 73, 0.94)'
+      : isWarn
+        ? 'rgba(69, 26, 3, 0.94)'
+        : 'rgba(69, 10, 10, 0.95)';
+    const border = isIntercept ? '#38bdf8' : isWarn ? '#f59e0b' : '#ef4444';
+    const fg = isIntercept ? '#e0f2fe' : isWarn ? '#fef08a' : '#fecaca';
+
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+    const tw = ctx.measureText(al.text).width;
+    const pw = Math.min(W - 48, tw + 40);
+    const ph = 34;
+    const px = (W - pw) * 0.5;
+    const py = 58;
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    roundRectPath(ctx, px + 2, py + 3, pw, ph, 6);
+    ctx.fill();
+
+    roundRectPath(ctx, px, py, pw, ph, 6);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.8 * pulse + 0.6;
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(al.text, W * 0.5, py + ph * 0.5 + 0.5);
     ctx.restore();
   }
 

@@ -550,7 +550,7 @@ export class GameLoop {
         }
         this._playStepEffects(act);
         this.ui.updateHud(this.state, this.uiState);
-        await sleep(act.type === 'fire' || act.type === 'hq' ? 520 : 240);
+        await sleep(act.type === 'hq' ? 840 : act.type === 'fire' ? 520 : 240);
       }
     }
 
@@ -595,6 +595,27 @@ export class GameLoop {
       const jammed = events.some((e) => e.type === 'jam');
       if (att) {
         this._maybeTriggerPipCam(att, tgt?.typeId || 'inf', act.toX, act.toY, { jammed });
+      }
+    }
+    if (act.type === 'hq' && act.supportId) {
+      const lang = this.state?.lang || 'ru';
+      if (act.supportId === 'hq_artillery') {
+        soundEngine.playAlert('danger');
+        this.renderer?.showTacticalAlert(
+          t(lang, 'alert.enemy_hq_arty', { x: act.toX, y: act.toY }),
+          'danger',
+          3600
+        );
+      } else if (act.supportId === 'hq_missile') {
+        soundEngine.playAlert(act.intercepted ? 'warn' : 'danger');
+        this.renderer?.showTacticalAlert(
+          t(lang, act.intercepted ? 'alert.missile_intercepted' : 'alert.enemy_hq_missile', {
+            x: act.toX,
+            y: act.toY
+          }),
+          act.intercepted ? 'intercept' : 'danger',
+          3800
+        );
       }
     }
     if (act.type === 'ew') soundEngine.playEwHum();
@@ -684,7 +705,10 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         if (mode === 'hq_satellite') soundEngine.playRadioClick();
-        else {
+        else if (res.intercepted) {
+          soundEngine.playAlert('warn');
+          this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
+        } else {
           soundEngine.playShot('he_area', 'crm');
           soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
         }
@@ -699,6 +723,7 @@ export class GameLoop {
       } else if (res?.reasonKey) {
         soundEngine.playAlert('warn');
         this.renderer?.spawnFloatingText(x, y, t(lang, res.reasonKey), '#ff6b6b', 0);
+        this.renderer?.showTacticalAlert(t(lang, res.reasonKey), 'warn', 3200);
       }
       return;
     }
@@ -970,13 +995,38 @@ export class GameLoop {
       this.uiState.guideStep = null;
       return;
     }
+    const mode = s.activeActionMode || 'normal';
+    if (mode === 'hq_artillery') {
+      for (let y = 0; y < s.height; y++) {
+        for (let x = 0; x < s.width; x++) {
+          if (CombatSystem.hasLiveSpotterForZone(s, 'player', x, y, 1)) {
+            s.highlights.attack.push({ x, y });
+          }
+        }
+      }
+      this._computeGuideStep();
+      return;
+    }
+    if (mode === 'hq_missile') {
+      const fog = s.fog?.player;
+      for (let y = 0; y < s.height; y++) {
+        for (let x = 0; x < s.width; x++) {
+          const u = getUnitAt(s, x, y);
+          if (fog?.[y]?.[x] === 0 || (u && u.alive && u.spotted)) {
+            s.highlights.attack.push({ x, y });
+          }
+        }
+      }
+      this._computeGuideStep();
+      return;
+    }
+
     const su = getSelectedUnit(s);
     if (!su || !su.alive || su.team !== 'player') {
       this._computeGuideStep();
       return;
     }
     const def = getUnitType(su.typeId);
-    const mode = s.activeActionMode || 'normal';
 
     if (mode === 'fpv_launch') {
       const { minRange, maxRange } = CombatSystem.getEffectiveAttackRange(s, su);
