@@ -91,6 +91,7 @@ export class UIManager {
 
     this._announceTimer = null;
     this._summaryTimer = null;
+    this._clickToastTimer = null;
     this._armyToastTimer = null;
     this._armyPulseTimer = null;
     this._armyFlashTimer = null;
@@ -211,6 +212,81 @@ export class UIManager {
     this._el('gloss-tooltip')?.classList.add('hidden');
   }
 
+  /**
+   * Show friendly cursor-anchored "Talking Click" feedback (title + concrete next step).
+   */
+  showClickFeedback(screenX, screenY, title, advice = '', tone = 'warn') {
+    const toast = this._el('click-feedback-toast');
+    const wrap = this._el('cv-wrap');
+    if (!toast || !wrap) return;
+    this._el('cft-title').textContent = title || '';
+    this._el('cft-advice').textContent = advice || '';
+    toast.className = `tone-${tone}`;
+    toast.classList.remove('hidden');
+
+    const wRect = wrap.getBoundingClientRect();
+    const tw = toast.offsetWidth || 280;
+    const th = toast.offsetHeight || 64;
+    const rawX = typeof screenX === 'number' ? screenX + 14 : (wRect.width - tw) * 0.5;
+    const rawY = typeof screenY === 'number' ? screenY - th - 14 : 96;
+    const left = Math.max(12, Math.min(wRect.width - tw - 12, rawX));
+    const top = Math.max(54, Math.min(wRect.height - th - 50, rawY));
+    toast.style.left = `${Math.round(left)}px`;
+    toast.style.top = `${Math.round(top)}px`;
+
+    if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
+    this._clickToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 4200);
+  }
+
+  hideClickFeedback() {
+    if (this._clickToastTimer) {
+      clearTimeout(this._clickToastTimer);
+      this._clickToastTimer = null;
+    }
+    this._el('click-feedback-toast')?.classList.add('hidden');
+  }
+
+  updateHoverWarning(screenX, screenY, text = '', tone = 'danger') {
+    const pill = this._el('hover-warn-pill');
+    const wrap = this._el('cv-wrap');
+    if (!pill || !wrap) return;
+    if (!text) {
+      pill.classList.add('hidden');
+      return;
+    }
+    pill.textContent = text;
+    pill.className = `tone-${tone}`;
+    pill.classList.remove('hidden');
+    const wRect = wrap.getBoundingClientRect();
+    const pw = pill.offsetWidth || 240;
+    const ph = pill.offsetHeight || 28;
+    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) + 16));
+    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) + 18));
+    pill.style.left = `${Math.round(left)}px`;
+    pill.style.top = `${Math.round(top)}px`;
+  }
+
+  showEndTurnGuard(count) {
+    const modal = this._el('endturn-guard-modal');
+    if (!modal) return;
+    const lang = this.lang;
+    this._el('guard-title').textContent = t(lang, 'guard.title');
+    this._el('guard-body').textContent = t(lang, 'guard.body', { count });
+    this._el('guard-show-btn').textContent = t(lang, 'guard.show_unit');
+    this._el('guard-end-btn').textContent = t(lang, 'guard.end_anyway');
+    modal.classList.remove('hidden');
+  }
+
+  hideEndTurnGuard() {
+    this._el('endturn-guard-modal')?.classList.add('hidden');
+  }
+
+  isEndTurnGuardOpen() {
+    return !this._isHidden('endturn-guard-modal');
+  }
+
   refreshAllVisibleScreens() {
     this.renderTitleScreen();
     if (!this._isHidden('briefing-screen')) {
@@ -262,10 +338,13 @@ export class UIManager {
     this._el('ops-brief-modal')?.classList.add('hidden');
     this._el('tutorial-modal')?.classList.add('hidden');
     this._el('cheatsheet-modal')?.classList.add('hidden');
+    this._el('endturn-guard-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
+    this.hideClickFeedback();
+    this.updateHoverWarning(0, 0, '');
     this._hideGlossTooltip();
     this.hideIntelPopover();
     this._showScreen('title-screen');
@@ -1699,9 +1778,55 @@ export class UIManager {
 
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
     const endBtn = this._el('btn-end-turn');
+    const endNudge = this._el('end-turn-nudge');
+    const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
     if (endBtn) {
       endBtn.textContent = t(lang, 'hud.end_turn');
       endBtn.disabled = !isPlayerTurn;
+      endBtn.classList.toggle('end-turn-ready', allDoneReady);
+    }
+    if (endNudge) {
+      endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
+      endNudge.classList.toggle('hidden', !(allDoneReady && begOn));
+    }
+
+    const undoBtn = this._el('btn-undo-step');
+    if (undoBtn) {
+      const canUndo = Boolean(uiState.canUndoStep && isPlayerTurn);
+      undoBtn.textContent = t(lang, 'undo.btn');
+      undoBtn.disabled = !canUndo;
+      undoBtn.classList.toggle('btn-amber', canUndo);
+      const undoTip = canUndo
+        ? t(lang, 'undo.btn')
+        : t(lang, uiState.undoBlockedReason || 'undo.blocked_empty');
+      undoBtn.setAttribute('title', undoTip);
+    }
+
+    // Step-by-Step Turn Rhythm Bar (Beginner Mode)
+    const rhythmBar = this._el('turn-rhythm-bar');
+    if (rhythmBar) {
+      if (begOn && !state.over) {
+        const su = getSelectedUnit(state);
+        if (!isPlayerTurn) {
+          rhythmBar.textContent = t(lang, 'rhythm.enemy_turn');
+          rhythmBar.className = 'rhythm-enemy';
+        } else if (allDoneReady) {
+          rhythmBar.textContent = t(lang, 'rhythm.all_done');
+          rhythmBar.className = 'rhythm-done';
+        } else if (su && su.alive && su.team === 'player') {
+          const sDef = getUnitType(su.typeId);
+          rhythmBar.textContent = t(lang, 'rhythm.unit_selected', {
+            name: sDef ? t(lang, sDef.nameKey) : su.typeId
+          });
+          rhythmBar.className = 'rhythm-selected';
+        } else {
+          rhythmBar.textContent = t(lang, 'rhythm.your_turn', { ready: readySquads });
+          rhythmBar.className = 'rhythm-active';
+        }
+        rhythmBar.classList.remove('hidden');
+      } else {
+        rhythmBar.classList.add('hidden');
+      }
     }
 
     const begBtn = this._el('btn-beginner-mode');
@@ -3221,6 +3346,19 @@ export class UIManager {
     this._el('btn-beginner-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleBeginnerMode?.();
+    });
+    this._el('btn-undo-step')?.addEventListener('click', () => {
+      this.handlers.onUndoStep?.();
+    });
+    this._el('guard-show-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideEndTurnGuard();
+      this.handlers.onFocusIdleSquad?.();
+    });
+    this._el('guard-end-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideEndTurnGuard();
+      this.handlers.onForceEndTurn?.();
     });
     this._el('title-beginner-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

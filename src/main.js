@@ -14,6 +14,8 @@ import {
 } from './core/config.js';
 import {
   createInitialState,
+  serializeState,
+  deserializeState,
   getAliveUnits,
   getSelectedUnit,
   getUnitAt,
@@ -82,6 +84,8 @@ export class GameLoop {
       hoveredEnemy: null,
       combatLog: [],
       hasLastStrike: false,
+      canUndoStep: false,
+      undoBlockedReason: 'undo.blocked_empty',
       priorityTarget: null,
       relationships: null,
       moveCostMap: null,
@@ -89,6 +93,8 @@ export class GameLoop {
     };
 
     this._lastHoverKey = '';
+    this._lastHoverScreen = { x: 0, y: 0 };
+    this._undoStep = null;
     this._lastStrikeReplay = null;
     this._turnHistory = [];
     this._unitBreachStats = new Map();
@@ -107,7 +113,10 @@ export class GameLoop {
       onSelectUnit: (uid) => this.selectUnitById(uid),
       onCycleActiveUnit: () => this.cycleActiveUnit(),
       onSkipPhase: () => this.skipPhase(),
-      onEndTurn: () => this.endPlayerTurn(),
+      onEndTurn: () => this.requestEndPlayerTurn(),
+      onForceEndTurn: () => this.endPlayerTurn(),
+      onFocusIdleSquad: () => this.focusIdleSquad(),
+      onUndoStep: () => this.undoLastStep(),
       onToggleOverlay: (which) => this.toggleOverlay(which),
       onToggleGraphicsMode: () => this.toggleGraphicsMode(),
       onToggleCameraMode: () => this.toggleCameraMode(),
@@ -182,6 +191,7 @@ export class GameLoop {
     this.uiState.hoveredEnemy = null;
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
+    this._clearUndo('undo.blocked_empty');
     this._lastStrikeReplay = null;
     this._turnHistory = [];
     this._unitBreachStats = new Map();
@@ -231,6 +241,7 @@ export class GameLoop {
     this.uiState.activeIntelContact = null;
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
+    this._clearUndo('undo.blocked_empty');
     this._lastStrikeReplay = null;
     this._turnHistory = [];
     this._unitBreachStats = new Map();
@@ -239,6 +250,10 @@ export class GameLoop {
     this.renderer?.resetMatchVisuals?.();
     this.ui.hideCombatPreview?.();
     this.ui.hideIntelPopover?.();
+    this.ui.hideEndTurnGuard?.();
+    this.ui.hideClickFeedback?.();
+    this.ui.updateHoverWarning?.(0, 0, '');
+    this._clearUndo('undo.blocked_empty');
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
   }
@@ -692,8 +707,109 @@ export class GameLoop {
     }
   }
 
+  _clearUndo(reasonKey = 'undo.blocked_empty') {
+    this._undoStep = null;
+    this.uiState.canUndoStep = false;
+    this.uiState.undoBlockedReason = reasonKey;
+  }
+
+  _countRevealedFog(state) {
+    const fog = state?.fog?.player;
+    if (!Array.isArray(fog)) return 0;
+    let count = 0;
+    for (let y = 0; y < fog.length; y++) {
+      const row = fog[y];
+      if (!row) continue;
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === 0) count++;
+      }
+    }
+    return count;
+  }
+
+  _getVisibleEnemyIds(state) {
+    const out = [];
+    if (!state?.units) return out;
+    const fog = state.fog?.player;
+    for (const u of state.units) {
+      if (!u || !u.alive || u.team === 'player') continue;
+      if (u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)) {
+        out.push(u.uid);
+      }
+    }
+    return out;
+  }
+
+  undoLastStep() {
+    if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    if (!this._undoStep?.snapshot) {
+      soundEngine.playAlert('warn');
+      this.ui.showClickFeedback(
+        null,
+        null,
+        t(this.state.lang, this.uiState.undoBlockedReason || 'undo.blocked_empty'),
+        '',
+        'info'
+      );
+      return;
+    }
+    const { snapshot, ruts, unitId } = this._undoStep;
+    const lang = this.state.lang;
+    this.state = deserializeState(snapshot);
+    this.state.lang = lang;
+    if (this.renderer && Array.isArray(ruts)) {
+      this.renderer._trackMarks = new Map(ruts);
+    }
+    this._clearUndo('undo.blocked_empty');
+    if (unitId != null) setSelectedUnit(this.state, unitId);
+    soundEngine.playUiClick();
+    this.ui.hideClickFeedback();
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(this.state, this.uiState);
+    this.ui.showClickFeedback(null, null, t(lang, 'undo.done'), '', 'ok');
+  }
+
+  _getIdleCombatSquads() {
+    if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return [];
+    const visibleEnemies = this._getVisibleEnemyIds(this.state);
+    return getAliveUnits(this.state, 'player').filter((u) => {
+      const def = getUnitType(u.typeId);
+      if (!def || def.staticObj || u.embarkedInId != null) return false;
+      if ((u.ap || 0) < 1 || u.acted) return false;
+      // Ignore pure support trucks unless enemies are visible and truck hasn't moved
+      if (def.id === 'supply_truck' && visibleEnemies.length === 0) return false;
+      // Only flag untouched squads (full AP) so partial moves don't nag endlessly
+      return (u.ap || 0) >= (u.maxAp || 1) - 0.01;
+    });
+  }
+
+  requestEndPlayerTurn() {
+    if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    if (this.uiState.beginnerMode) {
+      const idle = this._getIdleCombatSquads();
+      if (idle.length > 0) {
+        soundEngine.playAlert('warn');
+        this.ui.showEndTurnGuard(idle.length);
+        return;
+      }
+    }
+    this.endPlayerTurn();
+  }
+
+  focusIdleSquad() {
+    const idle = this._getIdleCombatSquads();
+    if (!idle.length) return;
+    this.selectUnitById(idle[0].uid);
+    this.renderer?.glideTo(this.state, idle[0].x, idle[0].y, 240);
+  }
+
   async endPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    this._clearUndo('undo.blocked_empty');
+    this.ui.hideEndTurnGuard?.();
+    this.ui.hideClickFeedback?.();
+    this.ui.updateHoverWarning?.(0, 0, '');
     this.aiRunning = true;
     this.state.activeTeam = 'enemy';
     setSelectedUnit(this.state, null);
@@ -1012,6 +1128,8 @@ export class GameLoop {
 
   confirmCombat() {
     if (!this.state || !this.state.pendingCombat) return;
+    this._clearUndo('undo.blocked_intel');
+    this.ui.hideClickFeedback?.();
     const pending = this.state.pendingCombat;
     this.state.pendingCombat = null;
     this.ui.hideCombatPreview();
@@ -1099,6 +1217,8 @@ export class GameLoop {
     if (mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile') {
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
+        this._clearUndo('undo.blocked_intel');
+        this.ui.hideClickFeedback?.();
         if (mode === 'hq_satellite') soundEngine.playRadioClick();
         else if (res.intercepted) {
           soundEngine.playAlert('warn');
@@ -1178,6 +1298,8 @@ export class GameLoop {
       if (mode === 'recon_scan') {
         const res = CombatSystem.executeRecon(s, su, x, y);
         if (res?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
           const suDef = getUnitType(su.typeId);
           soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
           if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
@@ -1188,23 +1310,35 @@ export class GameLoop {
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
         }
         return;
       }
       if (mode === 'paratroop') {
         const res = UnitManager.deployParatrooper(s, su, x, y);
         if (res?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
           soundEngine.playDrone(false);
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
         }
         return;
       }
       if (mode === 'embark') {
+        let embarked = false;
         if (clickedUnit && clickedUnit.team === 'player') {
           const res = UnitManager.embarkUnit(s, su, clickedUnit);
           if (res?.ok) {
+            embarked = true;
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
             soundEngine.playUiClick();
             setSelectedUnit(s, clickedUnit.uid);
             setActionMode(s, 'normal');
@@ -1212,12 +1346,20 @@ export class GameLoop {
             this.ui.updateHud(s, this.uiState);
           }
         }
+        if (!embarked) {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+        }
         return;
       }
       if (mode === 'resupply') {
+        let resupplied = false;
         if (clickedUnit && clickedUnit.team === 'player') {
           const res = UnitManager.resupplyUnit(s, su, clickedUnit);
           if (res?.ok) {
+            resupplied = true;
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
             soundEngine.playSupply();
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: clickedUnit.x, y: clickedUnit.y }], lang);
             if (res.woundedEvacuated) {
@@ -1228,15 +1370,24 @@ export class GameLoop {
             this.ui.updateHud(s, this.uiState);
           }
         }
+        if (!resupplied) {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+        }
         return;
       }
       if (mode.startsWith('engineer_') || mode === 'repair') {
         const res = UnitManager.executeEngineerAction(s, su, x, y, mode);
         if (res?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
           soundEngine.playSupply();
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
         }
         return;
       }
@@ -1246,11 +1397,18 @@ export class GameLoop {
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
+      this.ui.hideClickFeedback?.();
       setSelectedUnit(s, clickedUnit.uid);
       soundEngine.playUiClick();
       this._recomputeHighlights();
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
+      const cDef = getUnitType(clickedUnit.typeId);
+      if (this.uiState.beginnerMode && cDef?.staticObj) {
+        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
+      } else if (this.uiState.beginnerMode && !cDef?.staticObj && ((clickedUnit.ap || 0) < 1 || clickedUnit.acted)) {
+        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
+      }
       return;
     }
 
@@ -1271,7 +1429,11 @@ export class GameLoop {
     this.uiState.activeIntelContact = null;
     this.ui.hideIntelPopover();
 
-    if (!su || !su.alive || su.team !== 'player') return;
+    if (!su || !su.alive || su.team !== 'player') {
+      soundEngine.playAlert('warn');
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_unit_t'), t(lang, 'click.no_unit_a'), 'info');
+      return;
+    }
     const suDef = getUnitType(su.typeId);
     const fogged = s.fog?.player?.[y]?.[x] === 1;
     const targetEnemy =
@@ -1280,7 +1442,7 @@ export class GameLoop {
       targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
     );
 
-    // 4. FREE TURN — Direct Attack on Enemy (or explicit floating refusal feedback!)
+    // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)
     const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
     if (validHit || targetVisible) {
       const preview = CombatSystem.previewAttack(s, su, x, y);
@@ -1294,10 +1456,18 @@ export class GameLoop {
             preview
           };
           soundEngine.playUiClick();
+          // Honest pre-attack warning if launching a radio drone into an enemy EW jammer dome!
+          if (suDef?.controlLink === 'radio' && preview.jammed) {
+            this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.ew_warn_t'), t(lang, 'click.ew_warn_a'), 'danger');
+          } else {
+            this.ui.hideClickFeedback?.();
+          }
           this.ui.showCombatPreview(s, su, targetEnemy, preview);
           return;
         }
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
           const targetTypeId = targetEnemy?.typeId || 'for';
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (suDef?.category === 'drone') {
@@ -1319,21 +1489,23 @@ export class GameLoop {
           if (vic?.over || s.over) this._finishMatch();
           return;
         }
-      } else if (targetEnemy && targetVisible && preview?.reasonKey) {
-        // Show clear floating refusal reason directly above clicked enemy tile!
-        soundEngine.playAlert('warn');
-        const reasonText = t(lang, preview.reasonKey, preview.reasonParams || {});
-        this.renderer?.spawnFloatingText(x, y, reasonText, '#ff6b6b', 0);
+      } else if (targetEnemy && targetVisible) {
+        this._explainInvalidAttack(su, suDef, targetEnemy, preview, x, y, screenX, screenY);
         return;
       }
     }
 
-    // 5. FREE TURN — Movement on any reachable tile
+    // 5. FREE TURN — Movement on any reachable tile (with safe pre-intel Undo snapshot!)
     const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
     if (reachable) {
+      const beforeSnapshot = serializeState(s);
+      const beforeFogCount = this._countRevealedFog(s);
+      const beforeVisibleIds = this._getVisibleEnemyIds(s).join(',');
+      const beforeRuts = this.renderer?._trackMarks ? Array.from(this.renderer._trackMarks.entries()) : [];
       const startPos = { x: su.x, y: su.y };
       const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
       if (moveRes?.ok) {
+        this.ui.hideClickFeedback?.();
         if (suDef && (suDef.chassis === 'tracked' || suDef.chassis === 'wheeled')) {
           const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
             ? moveRes.path
@@ -1357,6 +1529,22 @@ export class GameLoop {
           soundEngine.playSupply();
           this.renderer?.spawnFloatingText(su.x, su.y, t(lang, 'hud.evac_float'), '#4ade80', 0);
         }
+
+        // Strict anti-cheat Undo check: allow Undo ONLY if ZERO new fog/enemies revealed and no mine/bog/evac!
+        const afterFogCount = this._countRevealedFog(s);
+        const afterVisibleIds = this._getVisibleEnemyIds(s).join(',');
+        const intelOrCombatOccurred =
+          afterFogCount > beforeFogCount ||
+          afterVisibleIds !== beforeVisibleIds ||
+          Boolean(moveRes.mineTriggered || moveRes.bogged || moveRes.evacuated);
+        if (intelOrCombatOccurred) {
+          this._clearUndo('undo.blocked_intel');
+        } else {
+          this._undoStep = { snapshot: beforeSnapshot, ruts: beforeRuts, unitId: su.uid };
+          this.uiState.canUndoStep = true;
+          this.uiState.undoBlockedReason = 'undo.btn';
+        }
+
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
@@ -1371,6 +1559,8 @@ export class GameLoop {
     if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !su.acted && su.ap >= GAME_CONSTANTS.RECON_AP_COST) {
       const res = CombatSystem.executeRecon(s, su, x, y);
       if (res?.ok) {
+        this._clearUndo('undo.blocked_intel');
+        this.ui.hideClickFeedback?.();
         soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
         if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
         if (res.jammed) {
@@ -1387,6 +1577,8 @@ export class GameLoop {
     if ((suDef?.aoe || 0) > 0) {
       const preview = CombatSystem.previewAttack(s, su, x, y);
       if (preview && preview.valid) {
+        this._clearUndo('undo.blocked_intel');
+        this.ui.hideClickFeedback?.();
         const res = CombatSystem.resolveAttack(s, su, x, y);
         soundEngine.playShot(suDef.warhead, suDef.spriteType);
         soundEngine.playExplosion(1.3);
@@ -1400,8 +1592,83 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
+        return;
       }
     }
+
+    // 8. ZERO-SILENT-CLICK GUARANTEE: Explain why this click couldn't execute + concrete advice!
+    this._explainInvalidMoveOrTerrain(su, suDef, x, y, fogged, screenX, screenY);
+  }
+
+  _explainInvalidAttack(su, suDef, targetEnemy, preview, x, y, screenX, screenY) {
+    const s = this.state;
+    const lang = s.lang;
+    soundEngine.playAlert('warn');
+    const rk = preview?.reasonKey || '';
+    const dist = Math.abs(su.x - x) + Math.abs(su.y - y);
+    const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
+    const maxR = rangeInfo?.maxRange ?? suDef?.range ?? 1;
+    const minR = rangeInfo?.minRange ?? suDef?.minRange ?? 0;
+
+    let title = rk ? t(lang, rk, preview?.reasonParams || {}) : t(lang, 'click.out_of_range_t', { need: Math.max(1, dist - maxR) });
+    let advice = '';
+    if (rk === 'combat.no_ammo' || (su.maxAmmo != null && (su.ammo ?? 0) <= 0)) {
+      title = t(lang, 'click.no_ammo_t');
+      advice = t(lang, 'click.no_ammo_a');
+    } else if (rk === 'combat.no_los') {
+      title = t(lang, 'click.no_los_t');
+      advice = t(lang, 'click.no_los_a');
+    } else if (rk === 'combat.too_close' || dist < minR) {
+      title = t(lang, 'click.too_close_t');
+      advice = t(lang, 'click.too_close_a', { min: minR });
+    } else if (rk === 'combat.out_of_range' || dist > maxR) {
+      title = t(lang, 'click.out_of_range_t', { need: Math.max(1, dist - maxR) });
+      advice = t(lang, 'click.out_of_range_a');
+    } else if (rk === 'combat.already_acted' || rk === 'combat.no_ap' || su.acted || (su.ap || 0) < 1) {
+      title = t(lang, 'click.no_ap_t');
+      advice = t(lang, 'click.no_ap_a');
+    } else if (targetEnemy?.typeId === 'hq_bunker') {
+      title = t(lang, 'click.hq_capture_t');
+      advice = t(lang, 'click.hq_capture_a');
+    }
+    this.renderer?.spawnFloatingText(x, y, title, '#ff6b6b', 0);
+    this.ui.showClickFeedback(screenX, screenY, title, advice, 'danger');
+  }
+
+  _explainInvalidMoveOrTerrain(su, suDef, x, y, fogged, screenX, screenY) {
+    const s = this.state;
+    const lang = s.lang;
+    soundEngine.playAlert('warn');
+    if (suDef?.staticObj) {
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
+      return;
+    }
+    if ((su.ap || 0) < 1 || su.acted) {
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
+      return;
+    }
+    const tile = getTile(s, x, y);
+    if (!tile) return;
+    if (fogged && (s.highlights?.move?.length || 0) > 0 && !Number.isFinite(MapEngine.getMoveCost(s, su, x, y))) {
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
+      return;
+    }
+    const moveCost = MapEngine.getMoveCost(s, su, x, y);
+    if (!Number.isFinite(moveCost)) {
+      if (tile.type === 'water') {
+        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_water_t'), t(lang, 'click.impassable_water_a'), 'warn');
+      } else if (tile.type === 'building' || tile.type === 'urban_block') {
+        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_bldg_t'), t(lang, 'click.impassable_bldg_a'), 'warn');
+      } else {
+        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_t'), t(lang, 'click.impassable_a'), 'warn');
+      }
+      return;
+    }
+    if (fogged) {
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
+      return;
+    }
+    this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
   }
 
   _recomputeHighlights() {
@@ -1636,6 +1903,29 @@ export class GameLoop {
         const safe = !(threats?.[y]?.[x] > 0);
         const def = getUnitType(su.typeId);
         const tile = getTile(s, x, y);
+
+        // Identify exact visible enemy threatening this tile & check visible enemy EW dome for radio drones
+        let threatEnemyName = '';
+        if (!safe) {
+          const visEnemies = getAliveUnits(s, 'enemy').filter((e) => {
+            const eFog = s.fog?.player?.[e.y]?.[e.x] === 1;
+            return e.spotted || (!eFog && e.concealedFor?.player !== true);
+          });
+          let bestDist = 999;
+          for (const e of visEnemies) {
+            const ed = getUnitType(e.typeId);
+            if (!ed || ed.damage <= 0) continue;
+            const d = Math.abs(e.x - x) + Math.abs(e.y - y);
+            if (d <= (ed.range || 1) && d >= (ed.minRange || 0) && d < bestDist) {
+              bestDist = d;
+              threatEnemyName = t(s.lang, ed.nameKey);
+            }
+          }
+        }
+        const ewDanger =
+          def?.controlLink === 'radio' &&
+          Boolean(CombatSystem.isTargetJammedByEw(s, su, x, y)?.jammed);
+
         const mudRisk =
           s.weather === 'mud_thaw' &&
           def?.chassis === 'wheeled' &&
@@ -1654,6 +1944,8 @@ export class GameLoop {
         }
         this.uiState.hoverSafety = {
           safe,
+          threatEnemyName,
+          ewDanger,
           bogRisk: mudRisk,
           mudRisk,
           outOfSupply,
@@ -1667,6 +1959,31 @@ export class GameLoop {
     } else {
       this.uiState.hoverPath = null;
       this.uiState.hoverSafety = null;
+    }
+
+    // Update live cursor Danger / EW hover warning pill
+    if (this.uiState.beginnerMode && su && su.alive && s.activeTeam === 'player') {
+      const suDef = getUnitType(su.typeId);
+      const sx = this._lastHoverScreen?.x ?? 200;
+      const sy = this._lastHoverScreen?.y ?? 180;
+      const hs = this.uiState.hoverSafety;
+      if (hs?.ewDanger) {
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
+      } else if (hs && !hs.safe) {
+        const enemyLbl = hs.threatEnemyName || t(s.lang, 'unit.tnk.name');
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.under_fire', { enemy: enemyLbl }), 'danger');
+      } else if (
+        this.uiState.hoveredEnemy &&
+        suDef?.controlLink === 'radio' &&
+        (s.highlights?.attack || []).some((a) => a.x === x && a.y === y) &&
+        CombatSystem.isTargetJammedByEw(s, su, x, y)?.jammed
+      ) {
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew');
+      } else {
+        this.ui.updateHoverWarning(0, 0, '');
+      }
+    } else {
+      this.ui.updateHoverWarning(0, 0, '');
     }
   }
 
@@ -1702,17 +2019,18 @@ export class GameLoop {
       }
 
       const rect = canvas.getBoundingClientRect();
-      const tile = this.renderer.screenToMapTile(
-        this.state,
-        e.clientX - rect.left,
-        e.clientY - rect.top
-      );
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      this._lastHoverScreen = { x: sx, y: sy };
+      const tile = this.renderer.screenToMapTile(this.state, sx, sy);
       const key = tile ? `${tile.x},${tile.y}` : '';
       if (key !== this._lastHoverKey) {
         this._lastHoverKey = key;
         setHoverTile(this.state, tile);
         this._updateHoverContext();
         this.ui.updateHud(this.state, this.uiState);
+      } else if (this.uiState.hoverSafety && (!this.uiState.hoverSafety.safe || this.uiState.hoverSafety.ewDanger)) {
+        this._updateHoverContext();
       }
     });
 
@@ -1722,6 +2040,7 @@ export class GameLoop {
 
     canvas.addEventListener('mouseleave', () => {
       dragging = false;
+      this.ui.updateHoverWarning?.(0, 0, '');
       if (this.state) {
         this._lastHoverKey = '';
         setHoverTile(this.state, null);
@@ -1828,6 +2147,18 @@ export class GameLoop {
         soundEngine.playAdvisorPtt();
         this.ui.hideOpsBriefing();
       }
+      return;
+    }
+    if (this.ui.isEndTurnGuardOpen?.()) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.ui.hideEndTurnGuard();
+      }
+      return;
+    }
+    if (e.code === 'KeyZ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      this.undoLastStep();
       return;
     }
     if (e.code === 'KeyG') {

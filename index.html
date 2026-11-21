@@ -187,8 +187,10 @@
         <span class="tag tag-cyan" id="hud-weather"></span>
         <button class="btn btn-sm btn-olive" id="hud-active-units" type="button"></button>
         <span class="tag tag-green" id="hud-hq-status"></span>
-        <div class="cmd-group">
+        <div class="cmd-group end-turn-wrap">
+          <button class="btn btn-sm" id="btn-undo-step" type="button" disabled></button>
           <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>
+          <span class="end-turn-nudge hidden" id="end-turn-nudge"></span>
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group">
@@ -224,7 +226,13 @@
         <!-- Center Isometric Canvas Viewport -->
         <main id="cv-wrap">
           <canvas id="game-canvas"></canvas>
+          <div id="turn-rhythm-bar" class="hidden"></div>
           <div id="tile-telemetry" class="hidden"></div>
+          <div id="click-feedback-toast" class="hidden" role="status">
+            <div class="cft-title" id="cft-title"></div>
+            <div class="cft-advice" id="cft-advice"></div>
+          </div>
+          <div id="hover-warn-pill" class="hidden"></div>
           <div id="guide-banner" class="hidden">
             <span class="guide-dot"></span>
             <div class="guide-body">
@@ -493,6 +501,20 @@
         </div>
         <div class="modal-actions" style="justify-content: center;">
           <button class="btn btn-primary" id="cheat-close-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ END-TURN IDLE SQUAD SAFETY GUARD MODAL ═══ -->
+    <section id="endturn-guard-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel guard-box">
+        <div class="panel-header">
+          <h2 id="guard-title"></h2>
+        </div>
+        <p class="brief-desc" id="guard-body"></p>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="guard-show-btn" type="button"></button>
+          <button class="btn btn-danger" id="guard-end-btn" type="button"></button>
         </div>
       </div>
     </section>
