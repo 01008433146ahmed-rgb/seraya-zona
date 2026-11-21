@@ -520,6 +520,9 @@ export const I18N = {
     'combat.night_bomber': 'НОЧНОЙ БОМБЕР (+25%)',
 
     // ── Camera Modes, OSD & PiP Action/FPV Cam ──
+    'gfx.schematic': 'ВИД: СХЕМА',
+    'gfx.hd25d': 'ВИД: 2.5D HD',
+    'gfx.toggle_title': 'Переключить графический режим: Схема / 2.5D HD (G)',
     'camera.optic': 'ОПТИКА БПЛА',
     'camera.flir': 'ТЕПЛОВИЗОР FLIR',
     'camera.toggle_title': 'Переключить матрицу камеры (V)',
@@ -1253,6 +1256,9 @@ export const I18N = {
     'combat.night_bomber': 'NIGHT BOMBER (+25%)',
 
     // ── Camera Modes, OSD & PiP Action/FPV Cam ──
+    'gfx.schematic': 'VIEW: SCHEMATIC',
+    'gfx.hd25d': 'VIEW: 2.5D HD',
+    'gfx.toggle_title': 'Toggle graphics mode: Schematic / 2.5D HD (G)',
     'camera.optic': 'UAV OPTIC',
     'camera.flir': 'FLIR THERMAL',
     'camera.toggle_title': 'Toggle camera sensor mode (V)',

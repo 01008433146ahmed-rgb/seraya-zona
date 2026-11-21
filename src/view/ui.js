@@ -1098,6 +1098,14 @@ export class UIManager {
       endBtn.disabled = !isPlayerTurn;
     }
 
+    const gfxBtn = this._el('btn-gfx-mode');
+    if (gfxBtn) {
+      const isHd = uiState.graphicsMode === 'hd25d';
+      gfxBtn.textContent = t(lang, isHd ? 'gfx.hd25d' : 'gfx.schematic');
+      gfxBtn.setAttribute('title', t(lang, 'gfx.toggle_title'));
+      gfxBtn.classList.toggle('active-hd', isHd);
+    }
+
     const camBtn = this._el('btn-cam-mode');
     if (camBtn) {
       const isFlir = uiState.cameraMode === 'flir';
@@ -2114,6 +2122,10 @@ export class UIManager {
       }
     });
 
+    this._el('btn-gfx-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGraphicsMode?.();
+    });
     this._el('btn-cam-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleCameraMode?.();

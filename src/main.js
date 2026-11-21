@@ -49,11 +49,22 @@ export class GameLoop {
     this.lastLaunchConfig = null;
     this.rafId = null;
 
+    this._savedGfxMode = null;
+    try {
+      const stored = window.localStorage?.getItem('gz2026_gfx_mode');
+      if (stored === 'hd25d' || stored === 'schematic') {
+        this._savedGfxMode = stored;
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+
     this.uiState = {
       showThreatMap: false,
       showSupplyLines: false,
       showEwOverlay: true,
       cameraMode: 'optic',
+      graphicsMode: this._savedGfxMode || 'schematic',
       pipEnabled: true,
       guideEnabled: true,
       guideStep: null,
@@ -84,6 +95,7 @@ export class GameLoop {
       onSkipPhase: () => this.skipPhase(),
       onEndTurn: () => this.endPlayerTurn(),
       onToggleOverlay: (which) => this.toggleOverlay(which),
+      onToggleGraphicsMode: () => this.toggleGraphicsMode(),
       onToggleCameraMode: () => this.toggleCameraMode(),
       onTogglePip: () => this.togglePip(),
       onClosePip: () => this.renderer?.hidePipCam(),
@@ -138,6 +150,12 @@ export class GameLoop {
     );
     UnitManager.startTeamTurn(this.state, 'player');
     this.renderer?.hidePipCam();
+    this.renderer?.resetMatchVisuals?.();
+
+    const isHdDefaultScenario =
+      launchConfig.scenarioId === 'tut_1_fpv' || launchConfig.scenarioId === 'bakhmut';
+    this.uiState.graphicsMode =
+      this._savedGfxMode || (isHdDefaultScenario ? 'hd25d' : 'schematic');
 
     this.inGame = true;
     this.aiRunning = false;
@@ -276,6 +294,24 @@ export class GameLoop {
     if (which === 'supply') this.uiState.showSupplyLines = !this.uiState.showSupplyLines;
     if (which === 'sigint') this.uiState.showEwOverlay = !this.uiState.showEwOverlay;
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  toggleGraphicsMode() {
+    const next = this.uiState.graphicsMode === 'hd25d' ? 'schematic' : 'hd25d';
+    this.uiState.graphicsMode = next;
+    this._savedGfxMode = next;
+    try {
+      window.localStorage?.setItem('gz2026_gfx_mode', next);
+    } catch {
+      // Ignore storage errors
+    }
+    soundEngine.playRadioClick();
+    if (this.state) {
+      this.ui.updateHud(this.state, this.uiState);
+      if (this.inGame && this.renderer) {
+        this.renderer.render(this.state, this.uiState);
+      }
+    }
   }
 
   toggleCameraMode() {
@@ -1387,6 +1423,10 @@ export class GameLoop {
 
   _handleKeyDown(e) {
     if (!this.inGame || !this.state) return;
+    if (e.code === 'KeyG') {
+      this.toggleGraphicsMode();
+      return;
+    }
     if (e.code === 'KeyV') {
       this.toggleCameraMode();
       return;

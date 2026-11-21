@@ -717,8 +717,9 @@ button, select {
 }
 
 #cmd-bar .btn-sm {
-  padding: 3px 7px;
-  font-size: 11px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 #cmd-bar .phase-pill {
@@ -784,6 +785,7 @@ button, select {
 
 .cmd-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -1491,6 +1493,15 @@ button, select {
   border-color: #ffffff;
   font-weight: 800;
   box-shadow: 0 0 12px rgba(248, 250, 252, 0.5);
+}
+
+#btn-gfx-mode.active-hd,
+.btn.active-hd {
+  background: linear-gradient(180deg, rgba(217, 155, 42, 0.34), rgba(140, 88, 16, 0.42));
+  color: #fde68a;
+  border-color: #f59e0b;
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.28);
 }
 
 /* ─── PiP ACTION / FPV CAMERA OVERLAY ─── */
