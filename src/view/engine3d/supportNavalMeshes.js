@@ -91,10 +91,10 @@ function buildEwStationRig(pal) {
     new RigNode3D('side_pods', sidePods, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('rear_generator', auxGen, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.78, 0.38, 0.0], [0.06, 0.42, 0.42], [-0.34, 1.68, 0.0], [-0.88, 0.48, 0.0]],
-    boundsRadius: 1.48,
-    camDist: 4.5,
-    camHeight: 2.1
+    sectorCenters: [[0.78, 0.38, 0.0], [0.06, 0.42, 0.42], [-0.34, 1.62, 0.0], [-0.88, 0.48, 0.0]],
+    boundsRadius: 1.52,
+    camDist: 5.3,
+    camHeight: 2.35
   });
 }
 
@@ -166,10 +166,10 @@ function buildRerStationRig(pal) {
     new RigNode3D('side_dish', sideDish, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('rear_spare', rearSpare, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.66, 0.40, 0.0], [0.10, 1.06, -0.22], [-0.18, 1.72, 0.0], [-0.66, 0.52, 0.0]],
-    boundsRadius: 1.42,
-    camDist: 4.4,
-    camHeight: 2.0
+    sectorCenters: [[0.66, 0.40, 0.0], [0.10, 1.06, -0.22], [-0.18, 1.66, 0.0], [-0.66, 0.52, 0.0]],
+    boundsRadius: 1.48,
+    camDist: 5.1,
+    camHeight: 2.25
   });
 }
 

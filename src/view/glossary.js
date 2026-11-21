@@ -57,7 +57,7 @@ export const UNIT_MATCHUPS = {
   tec: { strong: ['drones', 'air', 'trucks'], weak: ['tanks', 'apc', 'arty'] },
   tnk: { strong: ['apc', 'infantry', 'fortifications'], weak: ['top_drones', 'atgm', 'fiber_drone'] },
   crm: { strong: ['ew', 'arty', 'fortifications'], weak: ['buggy_aa', 'ew'] },
-  for: { strong: ['infantry', 'apc'], weak: ['arty', 'top_drones', 'ass'] },
+  for: { strong: ['infantry', 'apc'], weak: ['arty', 'top_drones', 'close_assault'] },
   hq_bunker: { strong: ['hq_vital'], weak: ['arty', 'top_drones', 'close_assault'] },
   sat: { strong: ['recon_intel'], weak: ['ew'] },
   bal: { strong: ['houses', 'fortifications', 'arty'], weak: ['buggy_aa'] },

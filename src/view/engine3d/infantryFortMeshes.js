@@ -484,8 +484,12 @@ function buildFortificationRig(pal) {
   hull.addCylinder(0, 0.44, 0, 0.64, 0.70, 0.48, 'y', 8, CONCRETE, { spec: 0.14, heat: 0.16 });
   // Thick overhanging sloped blast-deflecting reinforced concrete roof slab
   hull.addCylinder(0, 0.72, 0, 0.56, 0.72, 0.14, 'y', 8, shadeCol(CONCRETE, 1.05), { spec: 0.16, heat: 0.14 });
-  // Armored cupola observation dome on roof
+  // Armored cupola observation dome on roof + armored optic periscope + tactical searchlight
   hull.addCylinder(0, 0.82, 0, 0.24, 0.28, 0.12, 'y', 8, CONCRETE_DARK, { spec: 0.35, heat: 0.22 });
+  hull.addBox(0.16, 0.88, 0, 0.10, 0.08, 0.14, DARK_METAL, { spec: 0.65 });
+  hull.addBox(0.22, 0.88, 0, 0.02, 0.05, 0.10, [0.18, 0.68, 0.86], { spec: 0.92, heat: 0.42 });
+  // Stepped concrete roof parapet rim
+  hull.addCylinder(0, 0.78, 0, 0.60, 0.64, 0.06, 'y', 8, shadeCol(CONCRETE, 0.94), { spec: 0.14 });
 
   // 3 recessed dark firing embrasure slits around forward 180° arc
   for (const ang of [0, 0.78, -0.78]) {

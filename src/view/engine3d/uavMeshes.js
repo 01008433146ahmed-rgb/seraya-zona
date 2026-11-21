@@ -192,127 +192,222 @@ function buildBomberRig(pal) {
   return new UnitRig3D('bmb', nodes, { boundsRadius: 1.25, camDist: 3.9, camHeight: 1.7 });
 }
 
-// ── 6. Cruise Missile (Крылатая ракета: фюзеляж, раскрытые крылья, сопло) ─
+// ── 6. Cruise Missile (Крылатая ракета: стелс-фюзеляж, раскрытые крылья, сопло) ─
 
 function buildCruiseMissileRig(pal) {
   const body = new MeshBuilder3D();
-  body.addCylinder(0, 0, 0, 0.10, 0.11, 1.48, 'x', 12, [0.68, 0.72, 0.76], { spec: 0.55, heat: 0.65 });
-  body.addCylinder(0.86, 0, 0, 0.01, 0.10, 0.30, 'x', 10, [0.22, 0.24, 0.28], { spec: 0.65, heat: 0.82 }); // Nose cone
-  body.addCylinder(0.56, 0, 0, 0.105, 0.105, 0.14, 'x', 10, pal.iff);
-  // Swept mid-body cruise wings + cruciform tail fins
-  body.addBox(0.04, 0, 0, 0.28, 0.03, 1.38, [0.60, 0.64, 0.68], { spec: 0.5 });
-  body.addBox(-0.62, 0, 0, 0.18, 0.025, 0.54, [0.54, 0.58, 0.62]);
-  body.addBox(-0.62, 0.14, 0, 0.18, 0.26, 0.025, [0.54, 0.58, 0.62]);
-  // Ventral turbojet intake + glowing orange exhaust flame cone!
-  body.addBox(-0.18, -0.11, 0, 0.36, 0.08, 0.10, DARK_METAL);
-  body.addCylinder(-0.88, 0, 0, 0.09, 0.01, 0.36, 'x', 8, [1.0, 0.56, 0.12], { spec: 0.2, heat: 1.0 });
-  return new UnitRig3D('crm', [new RigNode3D('hull', body, { animRole: 'hover' })], {
-    boundsRadius: 1.2,
-    camDist: 3.6,
-    camHeight: 1.2
+  // Stealth faceted fuselage body + ventral air intake
+  body.addBeveledBox(0.0, 0.0, 0, 1.44, 0.20, 0.22, [0.64, 0.68, 0.72], 0.04, { spec: 0.56, heat: 0.65 });
+  body.addCylinder(0.54, 0, 0, 0.115, 0.115, 0.14, 'x', 10, pal.iff, { heat: 0.35 });
+  body.addBox(-0.16, -0.13, 0, 0.44, 0.09, 0.12, DARK_METAL, { spec: 0.45 });
+
+  // Sector 0: Stealth Terrain-Matching Optical/Radar Seeker Nose Cone
+  const nose = new MeshBuilder3D();
+  nose.addCylinder(0.88, 0, 0, 0.015, 0.11, 0.36, 'x', 10, [0.22, 0.24, 0.28], { spec: 0.72, heat: 0.84 });
+  nose.addBox(0.76, -0.07, 0, 0.12, 0.04, 0.09, [0.16, 0.68, 0.88], { spec: 0.92, heat: 0.65 });
+
+  // Sector 1: Swept Foldable Long-Range Cruise Wings
+  const wings = new MeshBuilder3D();
+  wings.addBox(0.02, 0.01,  0.46, 0.26, 0.032, 0.84, [0.58, 0.62, 0.66], { rotY: -0.24, spec: 0.52 });
+  wings.addBox(0.02, 0.01, -0.46, 0.26, 0.032, 0.84, [0.58, 0.62, 0.66], { rotY:  0.24, spec: 0.52 });
+  wings.addBox(-0.08, 0.03,  0.76, 0.16, 0.018, 0.12, pal.iff);
+  wings.addBox(-0.08, 0.03, -0.76, 0.16, 0.018, 0.12, pal.iff);
+
+  // Sector 2: Cruciform Swept Tail Stabilizers + GPS/GLONASS Spine Antenna
+  const tail = new MeshBuilder3D();
+  tail.addBox(-0.62, 0, 0, 0.20, 0.028, 0.58, [0.52, 0.56, 0.60], { spec: 0.48 });
+  tail.addBox(-0.62, 0.16, 0, 0.22, 0.30, 0.028, [0.52, 0.56, 0.60], { rotZ: -0.22 });
+  tail.addBox(0.18, 0.12, 0, 0.24, 0.03, 0.08, [0.85, 0.88, 0.92], { spec: 0.6 });
+
+  // Sector 3: Turbojet Nozzle + Blazing Afterburner Exhaust Cone
+  const exhaust = new MeshBuilder3D();
+  exhaust.addCylinder(-0.76, 0, 0, 0.085, 0.10, 0.16, 'x', 10, GUN_STEEL, { spec: 0.7, heat: 0.98 });
+  exhaust.addCylinder(-0.98, 0, 0, 0.082, 0.01, 0.34, 'x', 8, [1.0, 0.56, 0.12], { spec: 0.2, heat: 1.0 });
+
+  return new UnitRig3D('crm', [
+    new RigNode3D('hull', body, { pivot: [0, 0.68, 0], animRole: 'hover' }),
+    new RigNode3D('crm_nose', nose, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('crm_wings', wings, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('crm_tail', tail, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
+    new RigNode3D('crm_exhaust', exhaust, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
+  ], {
+    sectorCenters: [[0.84, 0.68, 0], [0.02, 0.70, 0.52], [-0.58, 0.84, 0], [-0.88, 0.68, 0]],
+    boundsRadius: 1.28,
+    camDist: 3.9,
+    camHeight: 1.45
   });
 }
 
-// ── 7. Orbital Recon Satellite (Спутник: золотая изоляция, солнечные панели, оптика) ──
+// ── 7. Orbital Recon Satellite (Спутник: золотая фольга, солнечные крылья, РЛС) ──
 
 function buildSatelliteRig(pal) {
-  const sat = new MeshBuilder3D();
-  // Gold MLI thermal-foil octagonal spacecraft bus
-  sat.addCylinder(0, 0, 0, 0.28, 0.28, 0.56, 'x', 8, [0.88, 0.68, 0.22], { spec: 0.82, heat: 0.55 });
-  // Nadir optical spy telescope barrel pointing downward
-  sat.addCylinder(0.18, -0.24, 0, 0.14, 0.16, 0.34, 'y', 10, DARK_METAL, { spec: 0.72, heat: 0.45 });
-  sat.addCylinder(0.18, -0.42, 0, 0.12, 0.12, 0.03, 'y', 10, [0.16, 0.68, 0.96], { spec: 0.95, heat: 0.6 });
-  // Twin sprawling deep-blue photovoltaic solar panel wings
-  for (const side of [-1, 1]) {
-    sat.addCylinder(0, 0, side * 0.42, 0.022, 0.022, 0.38, 'z', 6, [0.72, 0.74, 0.78]);
-    sat.addBox(0, 0, side * 0.92, 0.44, 0.026, 0.86, [0.10, 0.24, 0.54], { spec: 0.85, heat: 0.42 });
-    // Grid frame on solar panels
-    sat.addBox(0, 0.016, side * 0.92, 0.46, 0.012, 0.03, [0.76, 0.80, 0.86]);
-    sat.addBox(0, 0.016, side * 0.66, 0.025, 0.012, 0.86, [0.76, 0.80, 0.86]);
-    sat.addBox(0, 0.016, side * 1.18, 0.025, 0.012, 0.86, [0.76, 0.80, 0.86]);
+  const bus = new MeshBuilder3D();
+  // Gold Kapton MLI thermal-foil octagonal spacecraft bus + star-trackers
+  bus.addCylinder(0, 0, 0, 0.30, 0.30, 0.62, 'x', 8, [0.88, 0.68, 0.20], { spec: 0.84, heat: 0.58 });
+  bus.addCylinder(0.32, 0, 0, 0.22, 0.28, 0.10, 'x', 8, DARK_METAL, { spec: 0.65 });
+  bus.addBox(-0.14, 0.29, 0, 0.20, 0.06, 0.28, pal.iff, { heat: 0.32 });
+  // Attitude reaction thrusters on bus corners
+  for (const [tx, tz] of [[-0.28, 0.24], [-0.28, -0.24]]) {
+    bus.addCylinder(tx, 0, tz, 0.035, 0.045, 0.12, 'x', 6, GUN_STEEL, { heat: 0.82 });
   }
-  // High-gain telemetry dish
-  sat.addCylinder(-0.28, 0.20, 0, 0.14, 0.04, 0.08, 'y', 10, [0.85, 0.88, 0.92], { spec: 0.7 });
-  sat.addBox(-0.18, 0.28, 0, 0.14, 0.06, 0.22, pal.iff);
-  return new UnitRig3D('sat', [new RigNode3D('hull', sat, { animRole: 'hover' })], {
-    boundsRadius: 1.4,
-    camDist: 4.2,
-    camHeight: 1.5
+
+  // Sector 0: Nadir Optical Spy Telescope Barrel & Giant Blue Aperture Lens
+  const optics = new MeshBuilder3D();
+  optics.addCylinder(0.18, -0.28, 0, 0.15, 0.17, 0.38, 'y', 10, DARK_METAL, { spec: 0.72, heat: 0.48 });
+  optics.addCylinder(0.18, -0.48, 0, 0.13, 0.13, 0.04, 'y', 10, [0.16, 0.74, 0.98], { spec: 0.96, heat: 0.64 });
+  optics.addCylinder(0.18, -0.14, 0, 0.18, 0.18, 0.08, 'y', 10, [0.84, 0.66, 0.22]);
+
+  // Sector 1: Sprawling Twin Deep-Blue Photovoltaic Solar Array Wings with Silver Truss!
+  const solar = new MeshBuilder3D();
+  for (const side of [-1, 1]) {
+    solar.addCylinder(0, 0, side * 0.44, 0.024, 0.024, 0.42, 'z', 6, [0.74, 0.77, 0.82], { spec: 0.7 });
+    solar.addBox(0, 0, side * 1.02, 0.48, 0.028, 1.02, [0.10, 0.26, 0.58], { rotX: side * 0.16, spec: 0.88, heat: 0.45 });
+    for (const gx of [-0.14, 0.0, 0.14]) {
+      solar.addBox(gx, 0.02, side * 1.02, 0.018, 0.014, 1.02, [0.78, 0.84, 0.92], { rotX: side * 0.16 });
+    }
+    for (const gz of [0.68, 1.02, 1.36]) {
+      solar.addBox(0, 0.02, side * gz, 0.48, 0.014, 0.022, [0.78, 0.84, 0.92], { rotX: side * 0.16 });
+    }
+  }
+
+  // Sector 2: Rotating High-Gain SAR Telemetry Parabolic Dish (`animRole: 'radar'`)!
+  const dish = new MeshBuilder3D();
+  dish.addCylinder(0, 0.12, 0, 0.03, 0.04, 0.24, 'y', 6, GUN_STEEL);
+  dish.addCylinder(0.06, 0.28, 0, 0.24, 0.04, 0.10, 'x', 12, [0.90, 0.92, 0.96], { rotZ: 0.42, spec: 0.72, heat: 0.55 });
+  dish.addCylinder(0.22, 0.34, 0, 0.02, 0.02, 0.16, 'x', 6, [0.92, 0.68, 0.20], { rotZ: 0.42 });
+
+  // Sector 3: Rear Orbital Maneuvering Engine Bell + Radiators
+  const engine = new MeshBuilder3D();
+  engine.addCylinder(-0.42, 0, 0, 0.08, 0.16, 0.24, 'x', 10, GUN_STEEL, { spec: 0.7, heat: 0.92 });
+  engine.addBox(-0.34, 0.22, 0, 0.24, 0.18, 0.03, [0.82, 0.85, 0.88], { heat: 0.76 });
+
+  return new UnitRig3D('sat', [
+    new RigNode3D('hull', bus, { pivot: [0, 0.82, 0], animRole: 'hover' }),
+    new RigNode3D('sat_optics', optics, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('sat_solar', solar, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('sat_dish', dish, { parent: 'hull', pivot: [-0.08, 0.28, 0], animRole: 'radar', sectorIdx: 2, hideWhenDestroyed: true }),
+    new RigNode3D('sat_engine', engine, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
+  ], {
+    sectorCenters: [[0.18, 0.48, 0], [0.0, 0.82, 0.96], [-0.06, 1.16, 0], [-0.42, 0.82, 0]],
+    boundsRadius: 1.56,
+    camDist: 4.7,
+    camHeight: 1.75
   });
 }
 
-// ── 8. Attack Helicopter (Ударный вертолёт Ка-52 / Apache с винтами и ПТУР) ──
+// ── 8. Attack Helicopter (Ударный вертолёт Ка-52 / Apache с винтами, пушкой и ПТУР) ──
 
 function buildHeliRig(pal) {
   const hull = new MeshBuilder3D();
   // Armored sleek fuselage + stepped glass tandem cockpit
-  hull.addBeveledBox(0.06, 0.16, 0, 1.06, 0.30, 0.36, pal.hull, 0.04, { topCol: pal.hullLight, spec: 0.38, heat: 0.65 });
-  hull.addBox(0.56, 0.18, 0, 0.34, 0.22, 0.28, GLASS, { rotZ: -0.32, spec: 0.85, heat: 0.5 });
-  // Nose FLIR/radar targeting ball + chin 30mm cannon
-  hull.addHemisphere(0.76, 0.10, 0, 0.085, 4, 8, DARK_METAL, 0.7, 0.72, true);
-  hull.addCylinder(0.68, -0.02, 0, 0.018, 0.022, 0.42, 'x', 6, GUN_STEEL, { heat: 0.85 });
-  // Twin turboshaft engine nacelles (white-hot in FLIR!)
-  for (const side of [-0.22, 0.22]) {
-    hull.addCylinder(-0.08, 0.28, side, 0.085, 0.095, 0.48, 'x', 8, shadeCol(pal.hull, 0.82), { heat: 0.98 });
+  hull.addBeveledBox(0.06, 0.16, 0, 1.12, 0.32, 0.38, pal.hull, 0.04, { topCol: pal.hullLight, spec: 0.40, heat: 0.65 });
+  hull.addBox(0.58, 0.20, 0, 0.38, 0.22, 0.30, GLASS, { rotZ: -0.32, spec: 0.88, heat: 0.50 });
+  // Armored Tricycle Landing Gear Skids/Wheels
+  for (const [gx, gz] of [[0.46, 0.0], [-0.14, 0.24], [-0.14, -0.24]]) {
+    hull.addCylinder(gx, -0.06, gz, 0.018, 0.022, 0.18, 'y', 5, DARK_METAL);
+    hull.addWheel(gx, -0.15, gz, 0.068, 0.055, GUN_STEEL, { segs: 8 });
   }
-  // Stub weapon wings with rocket pods & ATGM rails
-  hull.addBox(0.02, 0.14, 0, 0.32, 0.045, 1.06, pal.turret, { spec: 0.35 });
-  for (const side of [-0.42, 0.42]) {
-    hull.addCylinder(0.06, 0.07, side, 0.06, 0.06, 0.34, 'x', 8, DARK_METAL, { heat: 0.55 });
-    hull.addCylinder(0.04, 0.08, side * 1.18, 0.025, 0.025, 0.36, 'x', 6, [0.76, 0.78, 0.80]);
-  }
-  // Tail boom + swept vertical stabilizer + faction strip
-  hull.addCylinder(-0.78, 0.20, 0, 0.055, 0.11, 0.92, 'x', 8, pal.hull, { heat: 0.42 });
-  hull.addBox(-1.18, 0.34, 0, 0.22, 0.34, 0.04, pal.turret, { rotZ: -0.25 });
-  hull.addBox(-0.82, 0.22, 0.08, 0.22, 0.08, 0.02, pal.iff);
-  hull.addBox(-0.82, 0.22, -0.08, 0.22, 0.08, 0.02, pal.iff);
-  // Rotor mast
-  hull.addCylinder(0.04, 0.42, 0, 0.04, 0.05, 0.26, 'y', 8, DARK_METAL);
+  // Tail boom + swept vertical stabilizer + horizontal tailplane + IFF stripes
+  hull.addCylinder(-0.80, 0.20, 0, 0.058, 0.115, 0.96, 'x', 8, pal.hull, { heat: 0.42 });
+  hull.addBox(-1.22, 0.35, 0, 0.24, 0.38, 0.045, pal.turret, { rotZ: -0.26 });
+  hull.addBox(-1.08, 0.24, 0, 0.16, 0.03, 0.56, pal.turret);
+  hull.addBox(-0.82, 0.22,  0.09, 0.24, 0.08, 0.025, pal.iff);
+  hull.addBox(-0.82, 0.22, -0.09, 0.24, 0.08, 0.025, pal.iff);
+  // Mast hub + top mast-mounted Longbow/Arbalet radar sphere
+  hull.addCylinder(0.04, 0.46, 0, 0.042, 0.054, 0.32, 'y', 8, DARK_METAL);
+  hull.addCylinder(0.04, 0.72, 0, 0.14, 0.16, 0.10, 'y', 10, [0.26, 0.30, 0.28], { spec: 0.55, heat: 0.48 });
 
-  // Coaxial spinning 3D rotor blades!
+  // Sector 0: Nose FLIR/Radar Targeting Ball + Articulated 30mm Chin Autocannon (`turret`)!
+  const chinGun = new MeshBuilder3D();
+  chinGun.addHemisphere(0.04, 0.08, 0, 0.095, 5, 10, DARK_METAL, 0.75, 0.74, true);
+  chinGun.addCylinder(0.14, 0.08, 0, 0.036, 0.036, 0.04, 'x', 8, [0.16, 0.68, 0.88], { spec: 0.95 });
+  chinGun.addCylinder(0.18, -0.04, 0, 0.020, 0.024, 0.48, 'x', 7, GUN_STEEL, { spec: 0.65, heat: 0.88 });
+
+  // Sector 1: Stub Weapon Wings with 20-Shot S-8 Rocket Pods & 4 Vikhr/Hellfire ATGMs!
+  const weapons = new MeshBuilder3D();
+  weapons.addBox(0.02, 0.14, 0, 0.34, 0.048, 1.18, pal.turret, { spec: 0.38 });
+  for (const side of [-1, 1]) {
+    weapons.addCylinder(0.06, 0.06, side * 0.36, 0.068, 0.068, 0.38, 'x', 8, DARK_METAL, { heat: 0.58 });
+    weapons.addCylinder(0.04, 0.07, side * 0.52, 0.024, 0.024, 0.44, 'x', 6, [0.80, 0.82, 0.84]);
+    weapons.addCylinder(0.04, 0.02, side * 0.52, 0.024, 0.024, 0.44, 'x', 6, [0.80, 0.82, 0.84]);
+  }
+
+  // Sector 2: Coaxial Counter-Rotating 3D Rotor Blades!
   const rotor = new MeshBuilder3D();
-  rotor.addBox(0, 0, 0, 1.72, 0.018, 0.07, DARK_METAL, { spec: 0.45 });
-  rotor.addBox(0, 0, 0, 0.07, 0.018, 1.72, DARK_METAL, { spec: 0.45 });
-  rotor.addBox(0, 0.10, 0, 1.56, 0.016, 0.065, [0.22, 0.24, 0.28], { rotY: 0.5 });
-  rotor.addBox(0, 0.10, 0, 0.065, 0.016, 1.56, [0.22, 0.24, 0.28], { rotY: 0.5 });
+  rotor.addBox(0, 0, 0, 1.84, 0.018, 0.075, DARK_METAL, { spec: 0.45 });
+  rotor.addBox(0, 0, 0, 0.075, 0.018, 1.84, DARK_METAL, { spec: 0.45 });
+  rotor.addBox(0, 0.12, 0, 1.66, 0.016, 0.068, [0.22, 0.24, 0.28], { rotY: 0.5 });
+  rotor.addBox(0, 0.12, 0, 0.068, 0.016, 1.66, [0.22, 0.24, 0.28], { rotY: 0.5 });
 
-  return new UnitRig3D(
-    'hel',
-    [
-      new RigNode3D('hull', hull, { animRole: 'hover' }),
-      new RigNode3D('main_rotor', rotor, { parent: 'hull', pivot: [0.04, 0.52, 0], animRole: 'rotor', sectorIdx: 2 })
-    ],
-    {
-      sectorCenters: [[0.65, 0.18, 0], [0.02, 0.12, 0.46], [0.04, 0.52, 0], [-0.90, 0.24, 0]],
-      boundsRadius: 1.4,
-      camDist: 4.3,
-      camHeight: 1.6
-    }
-  );
+  // Sector 3: Twin Turboshaft Engine Nacelles & IR Suppressor Exhausts (blazing white in FLIR!)
+  const engines = new MeshBuilder3D();
+  for (const side of [-0.24, 0.24]) {
+    engines.addCylinder(-0.10, 0.28, side, 0.092, 0.105, 0.54, 'x', 8, shadeCol(pal.hull, 0.80), { heat: 0.98 });
+    engines.addBox(-0.38, 0.28, side, 0.10, 0.12, 0.12, DARK_METAL, { heat: 1.0 });
+  }
+
+  return new UnitRig3D('hel', [
+    new RigNode3D('hull', hull, { pivot: [0, 0.48, 0], animRole: 'hover' }),
+    new RigNode3D('chin_gun', chinGun, { parent: 'hull', pivot: [0.72, 0.04, 0], animRole: 'turret', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('weapon_wings', weapons, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('main_rotor', rotor, { parent: 'hull', pivot: [0.04, 0.54, 0], animRole: 'rotor', sectorIdx: 2 }),
+    new RigNode3D('turboshafts', engines, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
+  ], {
+    sectorCenters: [[0.76, 0.56, 0], [0.04, 0.58, 0.50], [0.04, 1.10, 0], [-0.28, 0.76, 0]],
+    boundsRadius: 1.50,
+    camDist: 4.5,
+    camHeight: 1.75
+  });
 }
 
-// ── 9. Strategic Heavy Bomber (Стратегический бомбардировщик) ─────────────
+// ── 9. Strategic Heavy Bomber (Стратегический бомбардировщик Ту-160 / B-1B) ─
 
 function buildBomberJetRig(pal) {
   const jet = new MeshBuilder3D();
-  jet.addCylinder(0, 0, 0, 0.12, 0.14, 1.66, 'x', 10, [0.58, 0.62, 0.66], { spec: 0.5, heat: 0.65 });
-  jet.addCylinder(0.96, 0, 0, 0.01, 0.12, 0.34, 'x', 10, [0.46, 0.50, 0.54]);
-  jet.addBox(0.68, 0.09, 0, 0.26, 0.08, 0.14, GLASS, { spec: 0.85 });
-  // Swept heavy delta wings
-  jet.addBox(-0.08, -0.02,  0.56, 0.46, 0.04, 1.05, [0.54, 0.58, 0.62], { rotY: -0.34, spec: 0.48 });
-  jet.addBox(-0.08, -0.02, -0.56, 0.46, 0.04, 1.05, [0.54, 0.58, 0.62], { rotY:  0.34, spec: 0.48 });
-  // Quad underwing jet engine nacelles (white-hot exhaust in FLIR!)
-  for (const side of [-0.36, 0.36, -0.68, 0.68]) {
-    jet.addCylinder(-0.18, -0.10, side, 0.065, 0.075, 0.42, 'x', 8, DARK_METAL, { heat: 0.98 });
+  // Blended supersonic fuselage spine + chined forward body
+  jet.addCylinder(0, 0, 0, 0.13, 0.15, 1.78, 'x', 10, [0.76, 0.79, 0.82], { spec: 0.54, heat: 0.65 });
+  jet.addBeveledBox(0.12, -0.02, 0, 1.05, 0.16, 0.46, [0.72, 0.75, 0.79], 0.04, { spec: 0.50 });
+  jet.addBox(0.70, 0.11, 0, 0.30, 0.09, 0.18, GLASS, { rotZ: -0.18, spec: 0.90, heat: 0.48 });
+
+  // Sector 0: Sharp Supersonic Radome Nose Cone + In-Flight Refueling Probe
+  const nose = new MeshBuilder3D();
+  nose.addCylinder(1.06, 0, 0, 0.012, 0.13, 0.42, 'x', 10, [0.36, 0.40, 0.45], { spec: 0.62, heat: 0.72 });
+  nose.addCylinder(0.92, 0.11, 0, 0.012, 0.014, 0.22, 'x', 6, GUN_STEEL);
+
+  // Sector 1: Variable-Sweep Supersonic Wings + Under-Belly Cruise Missiles!
+  const wings = new MeshBuilder3D();
+  wings.addBox(-0.08, -0.01,  0.62, 0.48, 0.045, 1.18, [0.72, 0.75, 0.79], { rotY: -0.38, spec: 0.52 });
+  wings.addBox(-0.08, -0.01, -0.62, 0.48, 0.045, 1.18, [0.72, 0.75, 0.79], { rotY:  0.38, spec: 0.52 });
+  wings.addBox(-0.30, 0.02,  1.06, 0.24, 0.022, 0.16, pal.iff);
+  wings.addBox(-0.30, 0.02, -1.06, 0.24, 0.022, 0.16, pal.iff);
+  // Twin rotary-bay stealth cruise missiles slung beneath fuselage
+  for (const side of [-0.14, 0.14]) {
+    wings.addCylinder(0.10, -0.14, side, 0.042, 0.042, 0.68, 'x', 8, [0.42, 0.46, 0.50], { heat: 0.55 });
   }
-  // Tall swept tail fin + wingtip IFF
-  jet.addBox(-0.68, 0.24, 0, 0.34, 0.42, 0.045, [0.52, 0.56, 0.60], { rotZ: -0.28 });
-  jet.addBox(-0.26, 0.02,  0.96, 0.22, 0.02, 0.14, pal.iff);
-  jet.addBox(-0.26, 0.02, -0.96, 0.22, 0.02, 0.14, pal.iff);
-  return new UnitRig3D('sbm', [new RigNode3D('hull', jet, { animRole: 'hover' })], {
-    boundsRadius: 1.5,
-    camDist: 4.5,
-    camHeight: 1.7
+
+  // Sector 2: Tall Swept Cruciform T-Tail Stabilizer
+  const tail = new MeshBuilder3D();
+  tail.addBox(-0.74, 0.26, 0, 0.36, 0.46, 0.048, [0.70, 0.73, 0.77], { rotZ: -0.30, spec: 0.50 });
+  tail.addBox(-0.78, 0.26, 0, 0.24, 0.036, 0.74, [0.68, 0.71, 0.75], { spec: 0.48 });
+
+  // Sector 3: Quad Underwing Engine Nacelles + Blazing Orange Afterburners!
+  const engines = new MeshBuilder3D();
+  for (const side of [-0.30, 0.30, -0.50, 0.50]) {
+    engines.addCylinder(-0.24, -0.11, side, 0.068, 0.078, 0.52, 'x', 8, DARK_METAL, { spec: 0.6, heat: 0.98 });
+    engines.addCylinder(-0.56, -0.11, side, 0.056, 0.015, 0.22, 'x', 7, [1.0, 0.56, 0.14], { heat: 1.0 });
+  }
+
+  return new UnitRig3D('sbm', [
+    new RigNode3D('hull', jet, { pivot: [0, 0.74, 0], animRole: 'hover' }),
+    new RigNode3D('sbm_nose', nose, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('sbm_wings', wings, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('sbm_tail', tail, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
+    new RigNode3D('sbm_engines', engines, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
+  ], {
+    sectorCenters: [[0.96, 0.74, 0], [-0.08, 0.74, 0.72], [-0.74, 1.04, 0], [-0.46, 0.64, 0]],
+    boundsRadius: 1.62,
+    camDist: 4.8,
+    camHeight: 1.80
   });
 }
 

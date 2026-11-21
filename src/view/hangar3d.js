@@ -223,13 +223,15 @@ function buildSabotMesh() {
 // ── Plain-Language 4-Sector X-Ray Intelligence Metadata ───────────────────
 
 const HEAVY_ARMOR_UNITS = new Set(['tnk', 'for', 'hq_bunker']);
-const EW_UNITS = new Set(['ew', 'rer_station']);
-const AIR_UAV_UNITS = new Set(['fpv', 'fpv_fiber', 'rec', 'bmb', 'aid', 'crm', 'sat', 'hel', 'sbm']);
+const AIRCRAFT_ORBITAL_UNITS = new Set(['crm', 'sat', 'hel', 'sbm']);
+const UAV_CREW_UNITS = new Set(['fpv', 'fpv_fiber', 'rec', 'bmb', 'aid']);
 
 function getSectorXrayProfile(typeId) {
   const isHeavy = HEAVY_ARMOR_UNITS.has(typeId);
-  const isEw = EW_UNITS.has(typeId);
-  const isUav = AIR_UAV_UNITS.has(typeId);
+  const isEw = typeId === 'ew';
+  const isRer = typeId === 'rer_station';
+  const isAirOrb = AIRCRAFT_ORBITAL_UNITS.has(typeId);
+  const isUav = UAV_CREW_UNITS.has(typeId);
   const isInf = ['inf', 'ass', 'par', 'eng', 'atg', 'mor'].includes(typeId);
   const isNaval = typeId === 'usv';
 
@@ -247,6 +249,22 @@ function getSectorXrayProfile(typeId) {
       { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.ew_side.t',     descKey: 'hangar.sec.ew_side.d',     orbitYaw: 1.48, orbitPitch: 0.32 },
       { idx: 2, risk: 'ew',     col: [0.72, 0.34, 0.98], hex: '#a855f7', titleKey: 'hangar.sec.ew_mast.t',     descKey: 'hangar.sec.ew_mast.d',     orbitYaw: 0.80, orbitPitch: 0.56 },
       { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.ew_gen.t',      descKey: 'hangar.sec.ew_gen.d',      orbitYaw: 2.85, orbitPitch: 0.30 }
+    ];
+  }
+  if (isRer) {
+    return [
+      { idx: 0, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.light_front.t', descKey: 'hangar.sec.light_front.d', orbitYaw: 0.35, orbitPitch: 0.26 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.rer_dish.t',    descKey: 'hangar.sec.rer_dish.d',    orbitYaw: 1.45, orbitPitch: 0.38 },
+      { idx: 2, risk: 'ew',     col: [0.18, 0.78, 0.96], hex: '#38bdf8', titleKey: 'hangar.sec.rer_ring.t',    descKey: 'hangar.sec.rer_ring.d',    orbitYaw: 0.82, orbitPitch: 0.52 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.rer_rear.t',    descKey: 'hangar.sec.rer_rear.d',    orbitYaw: 2.80, orbitPitch: 0.30 }
+    ];
+  }
+  if (isAirOrb) {
+    return [
+      { idx: 0, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.air_nose.t',    descKey: 'hangar.sec.air_nose.d',    orbitYaw: 0.38, orbitPitch: 0.32 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.air_wings.t',   descKey: 'hangar.sec.air_wings.d',   orbitYaw: 1.48, orbitPitch: 0.42 },
+      { idx: 2, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.air_core.t',    descKey: 'hangar.sec.air_core.d',    orbitYaw: 0.70, orbitPitch: 0.64 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.air_jet.t',     descKey: 'hangar.sec.air_jet.d',     orbitYaw: 2.75, orbitPitch: 0.34 }
     ];
   }
   if (isUav) {
@@ -801,7 +819,8 @@ export class Hangar3DController {
     else gl.clearColor(0.06, 0.08, 0.11, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    const lookY = 0.56;
+    const rig = getUnitRig3D(this.typeId, this.faction);
+    const lookY = clamp((rig.camHeight || 1.5) * 0.44, 0.48, 0.96);
     const cosP = Math.cos(this.pitch);
     const eye = [
       Math.cos(this.yaw) * cosP * this.dist,
@@ -824,7 +843,6 @@ export class Hangar3DController {
     this._drawMesh(stage, vp, ident, { emissive: 0 });
 
     // 1. Draw Main Inspected 3D Unit Rig on Turntable!
-    const rig = getUnitRig3D(this.typeId, this.faction);
     const unitScale = 1.15;
     const unitRoot = mat4TRS(0, 0.03, 0, 0, 0, 0, unitScale, unitScale, unitScale);
     const nodeMats = rig.computeNodeMatrices(unitRoot, {
