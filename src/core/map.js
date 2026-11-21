@@ -1324,7 +1324,27 @@ export function getTruckHqDistance(state, team, tx, ty) {
 }
 
 /**
- * Check whether tile (tx, ty) is currently inside team's supply network (HQ R=5 or active Truck R=4).
+ * First 3 rear rows of a team's staging zone count as baseline rear logistics
+ * as long as the team's HQ is alive and the tile is not enemy-held / impassable.
+ */
+export function isTileInRearSupplyBand(state, team, tx, ty) {
+  if (!state || !isInBounds(state, tx, ty)) return false;
+  const teamHq = (state.units || []).find((u) => u.team === team && u.typeId === 'hq_bunker');
+  if (teamHq && !teamHq.alive) return false;
+  const inRearRows = team === 'player' ? ty >= state.height - 3 : ty <= 2;
+  if (!inRearRows) return false;
+  const tile = getTile(state, tx, ty);
+  if (!tile) return false;
+  if (tile.type === 'urban_block') return false;
+  if (tile.type === 'water' && state.weather !== 'winter_frost') return false;
+  const occ = getUnitAt(state, tx, ty);
+  if (occ && occ.alive && occ.team !== team) return false;
+  return true;
+}
+
+/**
+ * Check whether tile (tx, ty) is currently inside team's supply network
+ * (Rear 3-row staging band OR HQ R=5 OR active Truck R=4).
  */
 export function isTileInSupply(state, team, tx, ty, forUnit = null) {
   if (!state || !isInBounds(state, tx, ty)) return false;
@@ -1335,6 +1355,8 @@ export function isTileInSupply(state, team, tx, ty, forUnit = null) {
       return getTruckHqDistance(state, team, tx, ty).connected;
     }
   }
+
+  if (isTileInRearSupplyBand(state, team, tx, ty)) return true;
 
   const { hqRadius, truckLeash, truckRadius } = getSupplyParams(state, team);
   const origins = getHqSupplyOrigins(state, team);
@@ -1428,6 +1450,23 @@ export function updateSupplyLines(state) {
         continue;
       }
 
+      if (uChassis?.isNaval) {
+        const nearOrigin = origins.some(
+          (o) => manhattanDist(o.x, o.y, unit.x, unit.y) <= hqRadius + 2
+        );
+        const nearTruck = truckSeeds.some(
+          (tr) => manhattanDist(tr.x, tr.y, unit.x, unit.y) <= truckRadius + 1
+        );
+        if (nearOrigin || nearTruck) {
+          unit.inSupply = true;
+          unit.outOfSupplyTurns = 0;
+          if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+            unit.status = 'combat_ready';
+          }
+          continue;
+        }
+      }
+
       if (unit.typeId === 'supply_truck') {
         if (unit.relayActive) {
           unit.inSupply = true;
@@ -1472,6 +1511,12 @@ export function updateSupplyLines(state) {
             kind: chosenSrc.type === 'truck' ? 'truck_to_unit' : 'hq_to_unit',
             team
           });
+        }
+      } else if (isTileInRearSupplyBand(state, team, unit.x, unit.y)) {
+        unit.inSupply = true;
+        unit.outOfSupplyTurns = 0;
+        if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+          unit.status = 'combat_ready';
         }
       } else {
         unit.inSupply = false;
@@ -1770,6 +1815,7 @@ export const MapEngine = Object.freeze({
   applyTerrainDamage,
   getSupplyParams,
   getTruckHqDistance,
+  isTileInRearSupplyBand,
   isTileInSupply,
   updateSupplyLines,
   revealArea,

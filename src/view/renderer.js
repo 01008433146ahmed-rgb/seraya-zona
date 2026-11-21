@@ -2381,7 +2381,7 @@ export const UnitGfx = {
 
     // Prominent Command Post (КП / HQ) tag over hq_bunker
     if (unit.typeId === 'hq_bunker') {
-      const intact = unit.hp >= Math.ceil((unit.maxHp || 250) * 0.5);
+      const intact = unit.hp >= Math.ceil((unit.maxHp || 450) * 0.5);
       const label = (lang === 'en' ? 'HQ' : 'КП') + (intact ? '' : ' !');
       ctx.font = 'bold 8.5px monospace';
       ctx.textAlign = 'center';
@@ -2889,10 +2889,11 @@ export class Renderer {
     this._renderPriorityTarget(ctx, state, uiState, timeSec);
     this._renderGuideOverlay(ctx, state, uiState, timeSec);
 
-    // 7. Combat animations, 28-particle explosions, floating combat text
+    // 7. Combat animations, 28-particle explosions, floating combat text & TOPMOST hover tooltips
     this._updateAndRenderAnimations(ctx, state, dtMs, timeSec, isFlir);
     this._updateAndRenderParticles(ctx, dtMs, isFlir);
     this._updateAndRenderFloatingTexts(ctx, state, dtMs);
+    this._renderTopmostTooltips(ctx, state, uiState);
 
     ctx.restore(); // End world camera transform
 
@@ -3231,7 +3232,7 @@ export class Renderer {
       );
     }
 
-    // 2. Supply Truck distribution circle (R=4) + HQ leash indicator
+    // 2. Supply Truck distribution circle (R=4) (leash badge drawn in topmost tooltip pass!)
     const trucksToShow = showAll
       ? playerUnits.filter((u) => u.typeId === 'supply_truck' && u.embarkedInId === null)
       : selIsTruck
@@ -3248,9 +3249,6 @@ export class Renderer {
         ok ? 'rgba(74, 222, 128, 0.08)' : 'rgba(239, 68, 68, 0.07)',
         !ok
       );
-      if (selIsTruck && sel.uid === truck.uid) {
-        drawTruckLeashBadge(truck);
-      }
     }
 
     // 3. Chain links (HQ -> Truck -> Squads) ONLY when "Supply" overlay button is ON (or HQ->Truck link when truck selected)
@@ -3410,54 +3408,109 @@ export class Renderer {
     });
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.restore();
+  }
 
-    // Status pill above hovered destination tile
+  /**
+   * Topmost world-space UI pass rendered AFTER all units, status badges, fog, and markers
+   * so hover route tooltips ("ВНЕ СНАБЖЕНИЯ (-1 ОД)" / "БЕЗОПАСНО") and Supply Truck leash pills
+   * are NEVER overlapped by unit icons or status circles!
+   */
+  _renderTopmostTooltips(ctx, state, uiState) {
+    const sel = getSelectedUnit(state);
+    const lang = state.lang || 'ru';
+
+    // 1. Selected Supply Truck HQ leash pill (topmost, opaque dark backing)
+    if (sel && sel.alive && sel.team === 'player' && sel.typeId === 'supply_truck') {
+      const p = this._tileToWorld(state, sel.x, sel.y);
+      const dist = sel.hqDistance ?? 0;
+      const maxL = sel.hqLeashMax ?? 7;
+      const ok = Boolean(sel.relayActive);
+      const text = ok
+        ? t(lang, 'supply.leash_ok', { dist, max: maxL })
+        : dist >= 90
+          ? t(lang, 'supply.leash_severed')
+          : t(lang, 'supply.leash_cut', { dist, max: maxL });
+
+      ctx.save();
+      ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(text).width + 14;
+      const bx = p.x - tw * 0.5;
+      const by = p.y - 52;
+      roundRectPath(ctx, bx, by, tw, 18, 4);
+      ctx.fillStyle = ok ? '#0b1e14' : '#2c0b0e';
+      ctx.fill();
+      ctx.strokeStyle = ok ? '#4ade80' : '#ef4444';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.fillStyle = ok ? '#bbf7d0' : '#fecaca';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, p.x, by + 9);
+      ctx.restore();
+    }
+
+    // 2. Hovered destination route safety / supply tooltip (topmost, opaque dark backing)
+    const hov = state.hoverTile;
+    const rawPath = uiState.hoverPath;
+    if (!sel || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
+
+    const pts = rawPath
+      .map((node) => (Array.isArray(node) ? { x: node[0], y: node[1] } : node))
+      .filter((n) => n && isInBounds(state, n.x, n.y));
+    if (pts.length < 2) return;
+
     const dest = pts[pts.length - 1];
     const dp = this._tileToWorld(state, dest.x, dest.y);
     const safety = uiState.hoverSafety || {};
-    const lang = state.lang || 'ru';
 
     let label = t(lang, 'combat.safe');
-    let bg = 'rgba(16, 48, 28, 0.9)';
+    let bg = '#0b1e14';
     let border = '#4ade80';
-    let fg = '#86efac';
+    let fg = '#bbf7d0';
 
     if (safety.safe === false) {
       label = safety.outOfSupply
         ? `${t(lang, 'combat.danger')} • ${t(lang, 'supply.out_hover')}`
         : (safety.label || t(lang, 'combat.danger'));
-      bg = 'rgba(68, 18, 22, 0.94)';
+      bg = '#2d0b0f';
       border = '#ef4444';
-      fg = '#fca5a5';
+      fg = '#fecaca';
     } else if (safety.truckLeashBroken) {
       label = t(lang, 'supply.truck_cut_hover', { max: safety.truckLeashMax || 7 });
-      bg = 'rgba(68, 18, 22, 0.94)';
+      bg = '#2d0b0f';
       border = '#ef4444';
       fg = '#fecaca';
     } else if (safety.outOfSupply) {
       label = t(lang, 'supply.out_hover');
-      bg = 'rgba(58, 22, 68, 0.92)';
+      bg = '#1f0e29';
       border = '#c084fc';
-      fg = '#e9d5ff';
+      fg = '#f3e8ff';
     } else if (safety.bogRisk) {
       label = safety.label || t(lang, 'combat.mud_bog_risk');
-      bg = 'rgba(66, 38, 12, 0.92)';
+      bg = '#2b1a09';
       border = '#f59e0b';
-      fg = '#fde68a';
+      fg = '#fef08a';
     }
 
-    ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+    ctx.save();
+    ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
     const textW = ctx.measureText(label).width;
-    const pw = textW + 14;
-    const ph = 18;
+    const pw = textW + 16;
+    const ph = 20;
     const px = dp.x - pw * 0.5;
-    const py = dp.y - 34;
+    const py = dp.y - 38;
+
+    // Subtle drop shadow for crisp separation over any unit icon/badge underneath
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+    roundRectPath(ctx, px + 1.5, py + 2, pw, ph, 4);
+    ctx.fill();
 
     roundRectPath(ctx, px, py, pw, ph, 4);
     ctx.fillStyle = bg;
     ctx.fill();
     ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     ctx.fillStyle = fg;

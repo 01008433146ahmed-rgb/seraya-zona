@@ -436,6 +436,7 @@ function canPlaceOnTile(state, uType, team, x, y) {
     return tile.type !== 'water';
   }
   if (chassis.isVehicle) {
+    if (uType.chassis === 'wheeled' && terrain.wheeledPassable === false) return false;
     return terrain.vehiclePassable;
   }
   return terrain.footPassable;
@@ -443,22 +444,40 @@ function canPlaceOnTile(state, uType, team, x, y) {
 
 function scoreSpawnTile(state, uType, team, x, y, hub) {
   const tile = getTile(state, x, y);
+  const w = state.width;
   const h = state.height;
   const isPlayer = team === 'player';
+  const cx = hub ? hub.x : Math.floor(w / 2);
+  const cy = hub ? hub.y : (isPlayer ? h - 2 : 1);
 
   let score = 0;
   const distToFront = isPlayer ? h - 1 - y : y;
 
-  // Artillery/support prefer rear; infantry/armor prefer forward lines
+  // Artillery/support prefer rear; Supply Truck anchors a flank within HQ leash (4-5t from HQ)
   if (uType.category === 'artillery' || uType.id === 'rec' || uType.id === 'rer_station') {
     score -= distToFront * 2;
+    score -= Math.abs(x - cx) * 1.4;
   } else if (uType.id === 'supply_truck') {
-    score += 20;
-    if (hub) {
-      score -= manhattanDist(x, y, hub.x, hub.y) * 5;
-    }
+    // Anchor the right/outer flank ~4-5 tiles from central HQ so its R=4 dome covers flank squads on Turn 1!
+    const flankTargetX = Math.min(w - 3, cx + 4);
+    const flankTargetY = isPlayer ? Math.max(0, h - 3) : Math.min(h - 1, 2);
+    const hqDist = manhattanDist(x, y, cx, cy);
+    score += 35;
+    score -= manhattanDist(x, y, flankTargetX, flankTargetY) * 6;
+    if (hqDist >= 3 && hqDist <= 6) score += 20;
+    else if (hqDist > 7) score -= 120;
   } else {
     score += distToFront * 3;
+    // Keep starting squads comfortably within rear supply band / HQ & flank truck domes (no Turn-1 OOS!)
+    const inRear = isPlayer ? y >= h - 3 : y <= 2;
+    const hqDist = manhattanDist(x, y, cx, cy);
+    if (inRear || hqDist <= 5) {
+      score += 28;
+    } else if (hqDist <= 7) {
+      score += 10;
+    } else {
+      score -= (hqDist - 5) * 9;
+    }
   }
 
   if (uType.id === 'supply_truck' || uType.chassis === 'wheeled' || uType.chassis === 'tracked') {
@@ -544,18 +563,22 @@ function spawnTeamHqBunker(state, team) {
   if (!hqType) return null;
 
   const hub = (state.supplyNodes || []).find((n) => n.team === team && n.type === 'hub') || null;
+  // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied
+  const centerX = Math.floor(state.width / 2);
+  const centerY = team === 'player' ? state.height - 2 : 1;
   let pos = null;
 
-  if (hub && canPlaceOnTile(state, hqType, team, hub.x, hub.y)) {
-    pos = { x: hub.x, y: hub.y };
-  } else if (hub) {
-    // Search expanding ring around rear hub
-    for (let r = 1; r <= 4 && !pos; r++) {
+  if (canPlaceOnTile(state, hqType, team, centerX, centerY)) {
+    pos = { x: centerX, y: centerY };
+  } else {
+    for (let r = 1; r <= 5 && !pos; r++) {
       for (let dy = -r; dy <= r && !pos; dy++) {
         for (let dx = -r; dx <= r && !pos; dx++) {
           if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-          const nx = hub.x + dx;
-          const ny = hub.y + dy;
+          const nx = centerX + dx;
+          const ny = centerY + dy;
+          if (team === 'player' && ny < state.height - 3) continue;
+          if (team === 'enemy' && ny > 2) continue;
           if (canPlaceOnTile(state, hqType, team, nx, ny)) {
             pos = { x: nx, y: ny };
           }
@@ -565,13 +588,7 @@ function spawnTeamHqBunker(state, team) {
   }
 
   if (!pos) {
-    const ry = team === 'player' ? state.height - 2 : 1;
-    const rx = Math.floor(state.width / 2);
-    if (canPlaceOnTile(state, hqType, team, rx, ry)) {
-      pos = { x: rx, y: ry };
-    } else {
-      pos = findSpawnTileForUnit(state, hqType, team);
-    }
+    pos = findSpawnTileForUnit(state, hqType, team);
   }
 
   if (!pos) return null;
@@ -606,14 +623,14 @@ function placeCuratedKyivForces(state, list, team) {
           rec: [[6, 1]]
         }
       : {
-          atg: [[12, streamY + 2], [5, streamY + 2]],
-          inf: [[7, streamY + 2], [14, streamY + 2]],
+          atg: [[12, streamY + 2], [7, streamY + 2]],
+          inf: [[8, streamY + 2], [13, streamY + 2]],
           fpv: [[9, playerHubY - 1], [11, playerHubY - 1]],
-          fpv_fiber: [[6, playerHubY - 1]],
-          rec: [[8, playerHubY - 1]],
-          mor: [[7, playerHubY]],
-          supply_truck: [[4, playerHubY - 1]],
-          rer_station: [[4, playerHubY]]
+          fpv_fiber: [[8, playerHubY - 1]],
+          rec: [[10, playerHubY - 1]],
+          mor: [[9, playerHubY]],
+          supply_truck: [[12, playerHubY - 1]],
+          rer_station: [[8, playerHubY]]
         };
 
   const remaining = [];
@@ -919,7 +936,12 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     ['player', playerList],
     ['enemy', enemyList]
   ]) {
-    for (const entry of list) {
+    // Spawn supply_truck first so its flank dome is established before remaining squads pick tiles
+    const orderedList = [
+      ...list.filter((e) => e.id === 'supply_truck'),
+      ...list.filter((e) => e.id !== 'supply_truck')
+    ];
+    for (const entry of orderedList) {
       const uType = getUnitType(entry.id);
       if (!uType) continue;
       for (let i = 0; i < entry.n; i++) {
@@ -1786,13 +1808,15 @@ export function startTeamTurn(state, team) {
     addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');
   }
 
-  // Decrement HQ support cooldowns for this team
-  const hqKey = team === 'enemy' ? (state.hqSupport?.enemy ? 'enemy' : 'ai') : team;
-  const teamHq = state.hqSupport?.[hqKey];
-  if (teamHq) {
-    for (const asset of Object.values(teamHq)) {
-      if (asset && asset.cooldownLeft > 0) {
-        asset.cooldownLeft--;
+  // Decrement HQ support cooldowns starting from Turn 2 (preserve initial Turn-1 cooldowns on Arty/Missile!)
+  if ((state.turn || 1) > 1) {
+    const hqKey = team === 'enemy' ? (state.hqSupport?.enemy ? 'enemy' : 'ai') : team;
+    const teamHq = state.hqSupport?.[hqKey];
+    if (teamHq) {
+      for (const asset of Object.values(teamHq)) {
+        if (asset && asset.cooldownLeft > 0) {
+          asset.cooldownLeft--;
+        }
       }
     }
   }

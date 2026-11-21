@@ -998,10 +998,11 @@ export class UIManager {
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     if (hqEl) {
       if (playerHq) {
-        const commsOk = playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || 250) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5));
+        const maxHqHp = playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450;
+        const commsOk = playerHq.alive && playerHq.hp >= Math.ceil(maxHqHp * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5));
         hqEl.textContent = t(lang, commsOk ? 'hud.hq_integrity' : 'hud.hq_damaged', {
           hp: Math.max(0, playerHq.hp),
-          max: playerHq.maxHp || 250
+          max: maxHqHp
         });
         hqEl.className = `tag ${commsOk ? 'tag-green' : 'tag-red'}`;
         hqEl.classList.remove('hidden');
@@ -1203,7 +1204,7 @@ export class UIManager {
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     const commsOnline =
       !playerHq ||
-      (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || 250) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
+      (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
 
     for (const def of Object.values(HQ_SUPPORT)) {
       const btn = this._el(`hq-btn-${def.id}`);

@@ -545,7 +545,7 @@ export const I18N = {
 
     // ── Free Turn, Field HQ (КП) & Attack Refusal Feedback ──
     'unit.hq_bunker.name': 'Полевой Штаб (КП)',
-    'unit.hq_bunker.desc': 'Командный пункт связи и снабжения (250 ОЗ). При ОЗ <50% блокируется Штабная поддержка. Уничтожение или захват КП — мгновенный конец боя!',
+    'unit.hq_bunker.desc': 'Командный пункт связи и снабжения (450 ОЗ). При ОЗ <50% блокируется Штабная поддержка. Уничтожение или захват КП — мгновенный конец боя!',
     'hq.comms_disrupted': 'Связь нарушена (<50% КП)',
     'hud.active_squads': 'Активных отрядов: {ready}/{total}',
     'hud.hq_integrity': 'КП: {hp}/{max}',
@@ -1171,7 +1171,7 @@ export const I18N = {
 
     // ── Free Turn, Field HQ (CP) & Attack Refusal Feedback ──
     'unit.hq_bunker.name': 'Field HQ Command Post',
-    'unit.hq_bunker.desc': 'Rear command & supply bunker (250 HP). Dropping below 50% HP disrupts HQ Support. Destroying or capturing the HQ wins immediately!',
+    'unit.hq_bunker.desc': 'Rear command & supply bunker (450 HP). Dropping below 50% HP disrupts HQ Support. Destroying or capturing the HQ wins immediately!',
     'hq.comms_disrupted': 'Comms Disrupted (<50% HQ)',
     'hud.active_squads': 'Active Squads: {ready}/{total}',
     'hud.hq_integrity': 'HQ: {hp}/{max}',

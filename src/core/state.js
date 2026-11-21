@@ -65,7 +65,7 @@ function createTeamHqSupport() {
     support[id] = {
       id,
       charges: def.initialCharges,
-      cooldownLeft: 0,
+      cooldownLeft: def.initialCooldown ?? 0,
       maxCooldown: def.cooldown
     };
   }

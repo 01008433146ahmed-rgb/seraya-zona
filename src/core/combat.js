@@ -1378,7 +1378,7 @@ export function isHqCommsOnline(state, team) {
   if (!hq) return true; // Backward-compatibility for custom states without an hq_bunker
   if (!hq.alive) return false;
   const threshold = GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5;
-  return hq.hp >= Math.ceil((hq.maxHp || 250) * threshold);
+  return hq.hp >= Math.ceil((hq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * threshold);
 }
 
 /**

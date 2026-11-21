@@ -1101,31 +1101,23 @@ export class GameLoop {
     ]);
     const FRONTLINE_TYPES = new Set(['ass', 'inf', 'apc', 'tnk', 'tec', 'atg', 'eng', 'hel', 'par']);
 
-    // Step 1: Honest Fog of War — highlight Satellite button WITHOUT spoiling enemy coordinates on Turn 1
+    // Chess Coach mode: only guide satellite targeting if player explicitly armed Satellite mode;
+    // otherwise immediately coach the player with arrows onto concrete squads & tactical tiles from Turn 1!
     const enemyHq = (s.units || []).find((u) => u.team === 'enemy' && u.typeId === 'hq_bunker' && u.alive);
     const enemyHqVisible = Boolean(
       enemyHq && (enemyHq.spotted || s.fog?.player?.[enemyHq.y]?.[enemyHq.x] === 0)
     );
     const dynContact = (s.intelContacts || []).find((c) => c && c.team === 'player');
-    if (!enemyHqVisible && this._canUseHq('hq_satellite')) {
+    if (mode === 'hq_satellite') {
       const targetTile = dynContact
         ? { x: dynContact.x, y: dynContact.y }
         : { x: Math.floor(s.width * 0.5), y: 2 };
-      if (mode === 'hq_satellite') {
-        this.uiState.guideStep = {
-          text: t(lang, 'guide.step_sat_target'),
-          tile: targetTile,
-          accent: '#38bdf8',
-          highlightBtnId: null
-        };
-      } else {
-        this.uiState.guideStep = {
-          text: t(lang, 'guide.step_sat'),
-          tile: dynContact ? targetTile : null,
-          accent: '#fbbf24',
-          highlightBtnId: 'hq-btn-hq_satellite'
-        };
-      }
+      this.uiState.guideStep = {
+        text: t(lang, 'guide.step_sat_target'),
+        tile: targetTile,
+        accent: '#38bdf8',
+        highlightBtnId: null
+      };
       return;
     }
 

@@ -71,7 +71,7 @@ export const GAME_CONSTANTS = Object.freeze({
   COMMANDER_POOL_SIZE: 3,
 
   // HQ Command Bunker ("Throne")
-  HQ_BUNKER_HP: 250,
+  HQ_BUNKER_HP: 450,
   HQ_COMMS_THRESHOLD: 0.5
 });
 
@@ -1305,7 +1305,7 @@ export const UNIT_TYPES = Object.freeze({
     faction: 'both',
     category: 'fortification',
     cost: 0,
-    hp: 250,
+    hp: 450,
     ap: 0,
     range: 0,
     minRange: 0,
@@ -1550,6 +1550,7 @@ export const HQ_SUPPORT = Object.freeze({
     descKey: 'hq.hq_satellite.desc',
     phase: 0,
     cooldown: 3,
+    initialCooldown: 0,
     initialCharges: 2,
     radius: 4,
     damage: 0,
@@ -1564,6 +1565,7 @@ export const HQ_SUPPORT = Object.freeze({
     descKey: 'hq.hq_artillery.desc',
     phase: 1,
     cooldown: 3,
+    initialCooldown: 2,
     initialCharges: 2,
     radius: 1,
     damage: 55,
@@ -1577,6 +1579,7 @@ export const HQ_SUPPORT = Object.freeze({
     descKey: 'hq.hq_missile.desc',
     phase: 1,
     cooldown: 4,
+    initialCooldown: 3,
     initialCharges: 1,
     radius: 0,
     damage: 120,
@@ -1605,8 +1608,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.kyiv_highway_2022.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 2, y: 10, radius: 8 }),
-      Object.freeze({ team: 'enemy', x: 2, y: 1, radius: 7 })
+      Object.freeze({ team: 'player', x: 10, y: 10, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 10, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
       player: Object.freeze([
@@ -1648,8 +1651,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.bakhmut.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 2, y: 12, radius: 7 }),
-      Object.freeze({ team: 'enemy', x: 15, y: 1, radius: 6 })
+      Object.freeze({ team: 'player', x: 9, y: 12, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 9, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
       player: Object.freeze([
@@ -1692,8 +1695,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.avdiivka.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 2, y: 10, radius: 7 }),
-      Object.freeze({ team: 'enemy', x: 13, y: 1, radius: 6 })
+      Object.freeze({ team: 'player', x: 8, y: 10, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 8, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
       player: Object.freeze([
@@ -1733,8 +1736,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.dnipro.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 3, y: 10, radius: 7 }),
-      Object.freeze({ team: 'enemy', x: 16, y: 1, radius: 6 })
+      Object.freeze({ team: 'player', x: 10, y: 10, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 10, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
       player: Object.freeze([
@@ -1774,8 +1777,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.mariupol.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 2, y: 12, radius: 7 }),
-      Object.freeze({ team: 'enemy', x: 17, y: 2, radius: 6 })
+      Object.freeze({ team: 'player', x: 10, y: 12, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 10, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
       player: Object.freeze([
@@ -1860,8 +1863,8 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.free_battle.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 2, y: 10, radius: 7 }),
-      Object.freeze({ team: 'enemy', x: 13, y: 1, radius: 6 })
+      Object.freeze({ team: 'player', x: 8, y: 10, radius: 5 }),
+      Object.freeze({ team: 'enemy', x: 8, y: 1, radius: 5 })
     ]),
     presetForces: null
   })
