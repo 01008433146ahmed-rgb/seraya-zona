@@ -506,10 +506,16 @@ export class GameLoop {
 
     const ewCheck = CombatSystem.isTargetJammedByEw(this.state, attacker, tx, ty);
     const attackYaw = Math.atan2(ty - attacker.y, tx - attacker.x);
+    const tgtUnit = getUnitAt(this.state, tx, ty);
+    const tileHere = getTile(this.state, tx, ty);
+    const prevRec = tgtUnit ? damageTracker.getRecord(tgtUnit) : null;
     const spec = {
       mode,
       attackerType: aDef.id,
-      targetType: targetTypeId || 'inf',
+      targetType: targetTypeId || tgtUnit?.typeId || 'inf',
+      targetFaction: tgtUnit?.faction || (attacker.faction === 'blue' ? 'red' : 'blue'),
+      terrainType: tileHere?.type || 'grass',
+      sectorsBefore: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       attackYaw,
       jammed: Boolean(res?.jammed),
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
@@ -935,6 +941,9 @@ export class GameLoop {
         target.team === 'player' ||
         target.spotted ||
         !this.state.fog?.player?.[target.y]?.[target.x];
+      const tileAtTarget = getTile(this.state, ev.x ?? target.x, ev.y ?? target.y);
+      const prevRec = damageTracker.getRecord(target);
+      const sectorsBefore = prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0];
       const report = damageTracker.recordHit({
         attacker,
         target,
@@ -949,6 +958,11 @@ export class GameLoop {
         hpAfter: target.hp,
         maxHp: target.maxHp
       });
+      if (report) {
+        report.terrainType = tileAtTarget?.type || 'grass';
+        report.sectorsBefore = sectorsBefore;
+        report.targetFaction = target.faction || (target.team === 'player' ? 'blue' : 'red');
+      }
       if (report && isVisible) {
         const tgtDef = getUnitType(target.typeId);
         // Track per-attacker enemy breached nodes for Stage 4 Staff AAR MVP card
