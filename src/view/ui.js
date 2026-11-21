@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import { computeCommanderCareer } from './storage.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -156,6 +157,80 @@ export class UIManager {
   hideCheatSheet() {
     this._el('cheatsheet-modal')?.classList.add('hidden');
     this._hideGlossTooltip();
+  }
+
+  isCareerOpen() {
+    return !this._isHidden('career-modal');
+  }
+
+  showCareerProfile() {
+    this.renderCareerProfile();
+    this._el('career-modal')?.classList.remove('hidden');
+  }
+
+  hideCareerProfile() {
+    this._el('career-modal')?.classList.add('hidden');
+  }
+
+  renderCareerProfile() {
+    const lang = this.lang;
+    const career = computeCommanderCareer(this.progress);
+    const set = (id, txt) => {
+      const el = this._el(id);
+      if (el) el.textContent = txt;
+    };
+    set('cr-title', t(lang, 'career.title'));
+    set('cr-sub', t(lang, 'career.subtitle'));
+    set('cr-crest', career.rank.badge);
+    set('cr-rank-name', t(lang, career.rank.key));
+    set('cr-medals-title', t(lang, 'career.medals_title'));
+    set('cr-open-hangar-btn', t(lang, 'hangar.open_btn'));
+    set('cr-open-puzzles-btn', t(lang, 'pz.open_btn'));
+    set('cr-close-btn', t(lang, 'career.close'));
+
+    const nextEl = this._el('cr-rank-next');
+    const fillEl = this._el('cr-bar-fill');
+    if (career.nextRank) {
+      if (nextEl) {
+        nextEl.textContent = t(lang, 'career.next_rank', {
+          next: t(lang, career.nextRank.key),
+          cur: career.points,
+          need: career.nextRank.minPts
+        });
+      }
+      const span = Math.max(1, career.nextRank.minPts - career.rank.minPts);
+      const pct = Math.min(100, Math.max(6, Math.round(((career.points - career.rank.minPts) / span) * 100)));
+      if (fillEl) fillEl.style.width = `${pct}%`;
+    } else {
+      if (nextEl) nextEl.textContent = t(lang, 'career.max_rank', { pts: career.points });
+      if (fillEl) fillEl.style.width = '100%';
+    }
+
+    const kpiGrid = this._el('cr-kpi-grid');
+    if (kpiGrid) {
+      kpiGrid.innerHTML = `
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.totalStars} ★</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_stars')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.puzzleCount}/8</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_puzzles')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.hangarCount}/26</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_hangar')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.ewKills}</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_ew')}</div></div>
+      `;
+    }
+
+    const mGrid = this._el('cr-medals-grid');
+    if (mGrid) {
+      mGrid.innerHTML = career.medals.map((m) => `
+        <div class="cr-medal${m.unlocked ? ' unlocked' : ''}" data-medal-id="${m.id}">
+          <div class="cr-m-icon">${m.icon}</div>
+          <div class="cr-m-body">
+            <div class="cr-m-top">
+              <strong>${t(lang, m.titleKey)}</strong>
+              <span class="cr-m-badge">${t(lang, m.unlocked ? 'career.unlocked' : 'career.locked')}</span>
+            </div>
+            <div class="cr-m-desc">${t(lang, m.descKey)}</div>
+          </div>
+        </div>
+      `).join('');
+    }
   }
 
   renderCheatSheet() {
@@ -542,6 +617,14 @@ export class UIManager {
     if (pBtn) {
       const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
       pBtn.textContent = pDone > 0 ? `${t(lang, 'pz.open_btn')} (${pDone}/8)` : t(lang, 'pz.open_btn');
+    }
+    const crBtn = this._el('title-career-btn');
+    if (crBtn) {
+      const career = computeCommanderCareer(this.progress);
+      crBtn.textContent = `★ ${t(lang, 'career.btn_fmt', { rank: t(lang, career.rank.key), medals: career.unlockedMedals })}`;
+    }
+    if (!this._isHidden('career-modal')) {
+      this.renderCareerProfile();
     }
 
     // First-Launch Newbie Onboarding Hero Route ("Впервые в игре? 3 урока по 3 минуты")
@@ -3467,6 +3550,31 @@ export class UIManager {
     });
     this._el('hero-puzzles-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('title-career-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCareerProfile();
+    });
+    this._el('cr-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+    });
+    this._el('cr-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+    });
+    this._el('career-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('career-modal')) this.hideCareerProfile();
+    });
+    this._el('cr-open-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('cr-open-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
       this.handlers.onOpenPuzzles?.();
     });
     this._el('hero-cheat-btn')?.addEventListener('click', () => {

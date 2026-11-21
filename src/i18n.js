@@ -1282,7 +1282,41 @@ export const I18N = {
     'pz.fl.ricochet': 'РИКОШЕТ!',
     'pz.fl.cookoff': '4/4 ДЕТОНАЦИЯ БК!',
     'pz.lbl.ammo': 'БК',
-    'pz.lbl.roof_intact': '3/4 ✕ (Крыша ЦЕЛА!)'
+    'pz.lbl.roof_intact': '3/4 ✕ (Крыша ЦЕЛА!)',
+
+    // ── Sprint 9: Commander Profile, Career Ranks & Combat Medals ──
+    'career.btn_fmt': '{rank} • {medals}/6',
+    'career.title': 'ПРОФИЛЬ КОМАНДИРА И БОЕВОЙ ПУТЬ',
+    'career.subtitle': 'Ваши звания, звёзды кампании, 3D-Ангар и боевые награды (сохраняются автоматически).',
+    'career.next_rank': 'До следующего звания «{next}»: {cur} / {need} очк.',
+    'career.max_rank': '★ ВЫСШЕЕ ЗВАНИЕ ДОСТИГНУТО ({pts} очк.)!',
+    'career.kpi_stars': 'Звёзд кампании',
+    'career.kpi_puzzles': 'Задач тренажёра',
+    'career.kpi_hangar': 'Моделей в 3D-Ангаре',
+    'career.kpi_ew': 'Сломано глушилок РЭБ',
+    'career.medals_title': 'БОЕВЫЕ НАГРАДЫ И ДОСТИЖЕНИЯ',
+    'career.unlocked': 'ПОЛУЧЕНО',
+    'career.locked': 'В ПРОЦЕССЕ',
+    'career.close': 'Закрыть профиль',
+
+    'career.rank.cadet': 'Курсант',
+    'career.rank.platoon': 'Командир взвода',
+    'career.rank.battalion': 'Комбат',
+    'career.rank.brigade': 'Комбриг',
+    'career.rank.theater': 'Командующий ТВД',
+
+    'career.m.basic.t': 'Выпускник учебки',
+    'career.m.basic.d': 'Пройдите все 3 урока курса новичка (Разведка, РЭБ, Ночь).',
+    'career.m.hangar.t': 'Инженер 3D-Ангара',
+    'career.m.hangar.d': 'Откройте 3D-Ангар и изучите броню любой боевой машины.',
+    'career.m.ew.t': 'Взломщик РЭБ',
+    'career.m.ew.d': 'Уничтожьте вражескую станцию РЭБ в бою или тренажёре.',
+    'career.m.puzzles.t': 'Мастер тренажёра (8/8)',
+    'career.m.puzzles.d': 'Решите все 8 тактических микро-задач в 1 ход.',
+    'career.m.clean.t': 'Чистая победа',
+    'career.m.clean.d': 'Выиграйте любую миссию без единой потери своих отрядов.',
+    'career.m.bakhmut.t': 'Ветеран Бахмута',
+    'career.m.bakhmut.d': 'Одержите победу в городской операции «Битва за Бахмут».'
   },
 
   en: {
@@ -2560,7 +2594,41 @@ export const I18N = {
     'pz.fl.ricochet': 'RICOCHET!',
     'pz.fl.cookoff': '4/4 COOK-OFF!',
     'pz.lbl.ammo': 'AMMO',
-    'pz.lbl.roof_intact': '3/4 ✕ (Roof INTACT!)'
+    'pz.lbl.roof_intact': '3/4 ✕ (Roof INTACT!)',
+
+    // ── Sprint 9: Commander Profile, Career Ranks & Combat Medals ──
+    'career.btn_fmt': '{rank} • {medals}/6',
+    'career.title': 'COMMANDER PROFILE & CAREER PATH',
+    'career.subtitle': 'Your ranks, campaign stars, 3D Hangar inspections & combat medals (saved automatically).',
+    'career.next_rank': 'Next rank "{next}": {cur} / {need} pts',
+    'career.max_rank': '★ TOP THEATER RANK ACHIEVED ({pts} pts)!',
+    'career.kpi_stars': 'Campaign Stars',
+    'career.kpi_puzzles': 'Trainer Puzzles',
+    'career.kpi_hangar': '3D Hangar Units',
+    'career.kpi_ew': 'EW Jammers Broken',
+    'career.medals_title': 'COMBAT MEDALS & ACHIEVEMENTS',
+    'career.unlocked': 'UNLOCKED',
+    'career.locked': 'LOCKED',
+    'career.close': 'Close Profile',
+
+    'career.rank.cadet': 'Cadet',
+    'career.rank.platoon': 'Platoon Leader',
+    'career.rank.battalion': 'Battalion CO',
+    'career.rank.brigade': 'Brigade CO',
+    'career.rank.theater': 'Theater Commander',
+
+    'career.m.basic.t': 'Basic Training Grad',
+    'career.m.basic.d': 'Complete all 3 newbie lessons (Recon, EW, Night FLIR).',
+    'career.m.hangar.t': '3D Hangar Analyst',
+    'career.m.hangar.d': 'Open the 3D Hangar and inspect any combat rig.',
+    'career.m.ew.t': 'EW Jammer Breaker',
+    'career.m.ew.d': 'Destroy an enemy EW Jammer in battle or the Trainer.',
+    'career.m.puzzles.t': 'Tactical Trainer Ace (8/8)',
+    'career.m.puzzles.d': 'Solve all 8 one-turn tactical micro-puzzles.',
+    'career.m.clean.t': 'Zero-Loss Commander',
+    'career.m.clean.d': 'Win any mission without losing a single friendly squad.',
+    'career.m.bakhmut.t': 'Bakhmut Veteran',
+    'career.m.bakhmut.d': 'Achieve victory in the urban "Battle of Bakhmut" operation.'
   }
 };
 

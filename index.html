@@ -16,6 +16,7 @@
       <div class="title-topbar">
         <span class="title-mode-pill" id="title-mode-tag">MODE: COMMAND TABLET</span>
         <div class="title-controls">
+          <button class="btn btn-sm btn-career" id="title-career-btn" type="button"></button>
           <button class="btn btn-sm active-toggle" id="title-beginner-btn" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="title-hangar-btn" type="button"></button>
           <button class="btn btn-sm btn-olive" id="title-puzzles-btn" type="button"></button>
@@ -643,6 +644,39 @@
               <button class="btn btn-cyan" id="pz-next-btn" type="button"></button>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SPRINT 9: COMMANDER PROFILE / CAREER PATH & MEDALS MODAL ═══ -->
+    <section id="career-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel cr-shell">
+        <div class="panel-header cr-header">
+          <div>
+            <h2 id="cr-title">ПРОФИЛЬ КОМАНДИРА И БОЕВОЙ ПУТЬ</h2>
+            <div class="cr-sub" id="cr-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="cr-close-top" type="button">×</button>
+        </div>
+
+        <div class="cr-rank-card">
+          <div class="cr-crest" id="cr-crest">I</div>
+          <div class="cr-rank-meta">
+            <div class="cr-rank-name" id="cr-rank-name"></div>
+            <div class="cr-rank-next" id="cr-rank-next"></div>
+            <div class="cr-bar"><div class="cr-bar-fill" id="cr-bar-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="cr-kpi-grid" id="cr-kpi-grid"></div>
+
+        <div class="cr-sec-title" id="cr-medals-title"></div>
+        <div class="cr-medals-grid" id="cr-medals-grid"></div>
+
+        <div class="modal-actions" style="justify-content: center; margin-top: 12px;">
+          <button class="btn btn-cyan" id="cr-open-hangar-btn" type="button"></button>
+          <button class="btn btn-olive" id="cr-open-puzzles-btn" type="button"></button>
+          <button class="btn btn-primary" id="cr-close-btn" type="button"></button>
         </div>
       </div>
     </section>

@@ -2220,6 +2220,13 @@ export class GameLoop {
       }
       return;
     }
+    if (this.ui?.isCareerOpen?.()) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.ui.hideCareerProfile();
+      }
+      return;
+    }
     if (hangar3d.isOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
