@@ -1,0 +1,19 @@
+# Night R&D isolated workspace (vendor repos, portable bins, venvs, downloads, scratch)
+.research/
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+
+# Test / render artifacts
+test-results/
+playwright-report/
