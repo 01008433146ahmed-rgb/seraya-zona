@@ -62,6 +62,7 @@ export class UIManager {
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
     this.armyFilterCategory = 'all';
+    this.armyFilterRole = null;
     this.armySelection = {};
     this.activeArmyPreset = 'balanced';
     this.titleTab = 'campaign';
@@ -75,6 +76,9 @@ export class UIManager {
 
     this._announceTimer = null;
     this._summaryTimer = null;
+    this._armyToastTimer = null;
+    this._armyPulseTimer = null;
+    this._armyFlashTimer = null;
     this._titleAnimId = null;
     this._titleParticles = [];
     this._domBound = false;
@@ -215,14 +219,19 @@ export class UIManager {
   showArmyBuilder() {
     this.hideBriefing();
     this._el('budget-warn-modal')?.classList.add('hidden');
+    this._hideArmyBudgetToast();
+    this._hideArmyRoleTooltip();
+    this.armyFilterRole = null;
     this._showScreen('army-screen');
-    this.applyArmyPreset('commander');
+    this.applyArmyPreset('commander', false);
   }
 
   showGameScreen() {
     this.hideBriefing();
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
+    this._hideArmyBudgetToast();
+    this._hideArmyRoleTooltip();
     this.hideIntelPopover();
     this._showScreen('game-screen');
   }
@@ -666,20 +675,23 @@ export class UIManager {
     }));
   }
 
-  applyArmyPreset(presetId = 'commander') {
-    this._resetArmySelection();
-    this.activeArmyPreset = presetId;
+  _computePresetLoadout(presetId = 'commander') {
     const maxB = this.getArmyBudgetMax();
     const isRed = this.briefFaction === 'red';
+    const sel = {};
+    for (const u of UNIT_LIST) sel[u.id] = 0;
+    let spent = 0;
 
     if (presetId === 'commander') {
       const cmd = this.getSelectedCommander();
       const group = UnitManager.buildCommanderBattlegroup(null, this.briefFaction, maxB, cmd?.traitId || null);
       for (const item of group) {
-        this.armySelection[item.id] = (this.armySelection[item.id] || 0) + item.n;
+        const def = getUnitType(item.id);
+        if (!def || def.isHq || def.cost <= 0) continue;
+        sel[item.id] = (sel[item.id] || 0) + item.n;
+        spent += def.cost * item.n;
       }
-      this.renderArmyBuilder();
-      return;
+      return { selection: sel, spent, maxB };
     }
 
     // All BTG presets guarantee >= 2-3 frontline squads (Infantry / Assault / ATGM) to hold bridges & protect HQ!
@@ -700,52 +712,255 @@ export class UIManager {
       const def = getUnitType(id);
       if (!def || def.isHq || def.cost <= 0) continue;
       if (def.faction !== 'both' && def.faction !== this.briefFaction) continue;
-      if (maxB - this.getArmySpent() >= def.cost) {
-        this.armySelection[id] = (this.armySelection[id] || 0) + 1;
+      if (maxB - spent >= def.cost) {
+        sel[id] = (sel[id] || 0) + 1;
+        spent += def.cost;
       }
     }
+    return { selection: sel, spent, maxB };
+  }
+
+  applyArmyPreset(presetId = 'commander', flashRoster = true) {
+    this._resetArmySelection();
+    this.activeArmyPreset = presetId;
+    const { selection } = this._computePresetLoadout(presetId);
+    this.armySelection = selection;
+    this._hideArmyBudgetToast();
     this.renderArmyBuilder();
+    if (flashRoster) {
+      this._flashArmyRosterPanel();
+    }
+  }
+
+  startCustomScratchBuild() {
+    this._resetArmySelection();
+    this.activeArmyPreset = null;
+    this._hideArmyBudgetToast();
+    this.renderArmyBuilder();
+    this._flashArmyRosterPanel();
+  }
+
+  _flashArmyRosterPanel() {
+    const panel = this._el('army-roster-panel');
+    if (!panel) return;
+    panel.classList.remove('roster-flash');
+    void panel.offsetWidth;
+    panel.classList.add('roster-flash');
+    clearTimeout(this._armyFlashTimer);
+    this._armyFlashTimer = setTimeout(() => {
+      panel.classList.remove('roster-flash');
+    }, 950);
+  }
+
+  _hideArmyBudgetToast() {
+    clearTimeout(this._armyToastTimer);
+    clearTimeout(this._armyPulseTimer);
+    this._el('army-budget-toast')?.classList.add('hidden');
+    this._el('army-option-b')?.classList.remove('attention-pulse');
+    this._el('army-roster-panel')?.classList.remove('attention-pulse');
+  }
+
+  _showArmyBudgetToast(anchorEl, neededCost) {
+    const toast = this._el('army-budget-toast');
+    if (!toast) return;
+    const lang = this.lang;
+    const rem = Math.max(0, this.getArmyBudgetMax() - this.getArmySpent());
+    const msg =
+      this.activeArmyPreset !== null
+        ? t(lang, 'army.toast_preset_full')
+        : t(lang, 'army.toast_budget_short', { rem, need: neededCost });
+
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
+
+    // Position neatly near the clicked '+' button / cursor, clamped within viewport
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1366;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const tw = Math.min(360, vw - 24);
+    let left = vw * 0.5 - tw * 0.5;
+    let top = 120;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      left = Math.max(12, Math.min(vw - tw - 12, r.left - tw * 0.45));
+      top = r.top > 96 ? r.top - 64 : r.bottom + 10;
+      top = Math.max(12, Math.min(vh - 76, top));
+    }
+    toast.style.left = `${Math.round(left)}px`;
+    toast.style.top = `${Math.round(top)}px`;
+
+    // Highlight BOTH Option B ("Build from scratch") AND the right-hand Roster Panel
+    const optB = this._el('army-option-b');
+    const roster = this._el('army-roster-panel');
+    optB?.classList.remove('attention-pulse');
+    roster?.classList.remove('attention-pulse');
+    if (optB) void optB.offsetWidth;
+    optB?.classList.add('attention-pulse');
+    roster?.classList.add('attention-pulse');
+
+    clearTimeout(this._armyPulseTimer);
+    this._armyPulseTimer = setTimeout(() => {
+      optB?.classList.remove('attention-pulse');
+      roster?.classList.remove('attention-pulse');
+    }, 2000);
+
+    clearTimeout(this._armyToastTimer);
+    this._armyToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 4200);
   }
 
   autoPickArmy() {
-    this.applyArmyPreset(this.activeArmyPreset || 'commander');
+    this.applyArmyPreset(this.activeArmyPreset || 'commander', true);
+  }
+
+  _hideArmyRoleTooltip() {
+    this._el('army-role-tooltip')?.classList.add('hidden');
+  }
+
+  _getRoleAvailableUnits(roleDef) {
+    if (!roleDef || !Array.isArray(roleDef.unitIds)) return [];
+    return UNIT_LIST.filter(
+      (u) =>
+        roleDef.unitIds.includes(u.id) &&
+        !u.isHq &&
+        u.cost > 0 &&
+        (u.faction === 'both' || u.faction === this.briefFaction)
+    );
+  }
+
+  _showArmyRoleTooltip(anchorEl, roleDef) {
+    const tip = this._el('army-role-tooltip');
+    if (!tip || !roleDef) return;
+    const lang = this.lang;
+    const sel = this.armySelection || {};
+
+    // (a) Which units in current army currently cover this role
+    const currentParts = [];
+    for (const uid of roleDef.unitIds) {
+      const qty = sel[uid] || 0;
+      if (qty > 0) {
+        const uDef = getUnitType(uid);
+        if (uDef) currentParts.push(`${t(lang, uDef.nameKey)} ×${qty}`);
+      }
+    }
+    if (roleDef.id === 'ew' && (roleDef.trenchEwCount || 0) > 0) {
+      currentParts.push(t(lang, 'army.role_trench_ew_cover', { count: roleDef.trenchEwCount }));
+    }
+    const currentHtml = currentParts.length
+      ? `<span class="rt-ok">${currentParts.join(', ')}</span>`
+      : `<span class="rt-miss">${t(lang, 'army.role_tip_none')}</span>`;
+
+    // (b) Battlefield risk without this role
+    const riskText = t(lang, roleDef.riskKey);
+
+    // (c) Units available to buy for this role
+    const buyUnits = this._getRoleAvailableUnits(roleDef).map(
+      (u) => `${t(lang, u.nameKey)} (${u.cost})`
+    );
+    const buyText = buyUnits.join(', ');
+
+    tip.innerHTML = `
+      <div class="rt-head ${roleDef.ok ? 'ok' : 'miss'}">
+        <span>${roleDef.ok ? '✓' : '!'} ${t(lang, roleDef.labelKey)}</span>
+        <span class="rt-status">${roleDef.ok ? `(${roleDef.count})` : t(lang, 'army.diag_empty_tag')}</span>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_current')}</div>
+        <div class="rt-val">${currentHtml}</div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_risk')}</div>
+        <div class="rt-val rt-risk">${riskText}</div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_buy')}</div>
+        <div class="rt-val rt-buy">${buyText}</div>
+      </div>
+    `;
+    tip.classList.remove('hidden');
+
+    // Position neatly to the LEFT of the right-hand roster sensor (clamped within viewport)
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1366;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const tipRect = tip.getBoundingClientRect();
+    const tw = tipRect.width || 310;
+    const th = tipRect.height || 170;
+    let left = vw - tw - 370;
+    let top = 160;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      // Prefer placing to the left of the right panel so it never covers the sensor list
+      left = r.left - tw - 14;
+      if (left < 12) left = Math.max(12, Math.min(vw - tw - 12, r.left));
+      top = Math.max(12, Math.min(vh - th - 12, r.top - 24));
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
   }
 
   getArmyRoleCoverage() {
     const sel = this.armySelection || {};
     const countOf = (ids) => ids.reduce((sum, id) => sum + (sel[id] || 0), 0);
-    const hasTrenchEw = (this.briefAttachments?.trench_ew || 0) > 0;
+    const trenchEwCount = this.briefAttachments?.trench_ew || 0;
+
+    const reconIds = ['rec', 'rer_station', 'sat'];
+    const antiArmorIds = ['atg', 'fpv', 'fpv_fiber', 'tnk', 'hel', 'aid', 'crm'];
+    const infIds = ['inf', 'ass', 'par', 'eng'];
+    const ewIds = ['ew'];
+    const supIds = ['supply_truck'];
+
+    const reconCnt = countOf(reconIds);
+    const antiCnt = countOf(antiArmorIds);
+    const infCnt = countOf(infIds);
+    const ewCnt = countOf(ewIds) + trenchEwCount;
+    const supCnt = countOf(supIds);
 
     return [
       {
         id: 'recon',
-        ok: countOf(['rec', 'rer_station', 'sat']) > 0,
+        unitIds: reconIds,
+        count: reconCnt,
+        ok: reconCnt > 0,
         labelKey: 'army.role_recon',
-        warnKey: 'army.warn_no_recon'
+        warnKey: 'army.warn_no_recon',
+        riskKey: 'army.role_risk_recon'
       },
       {
         id: 'antiarmor',
-        ok: countOf(['atg', 'fpv', 'fpv_fiber', 'tnk', 'hel', 'aid', 'crm']) > 0,
+        unitIds: antiArmorIds,
+        count: antiCnt,
+        ok: antiCnt > 0,
         labelKey: 'army.role_antiarmor',
-        warnKey: 'army.warn_no_antiarmor'
+        warnKey: 'army.warn_no_antiarmor',
+        riskKey: 'army.role_risk_antiarmor'
       },
       {
         id: 'infantry',
-        ok: countOf(['inf', 'ass', 'par', 'eng']) > 0,
+        unitIds: infIds,
+        count: infCnt,
+        ok: infCnt > 0,
         labelKey: 'army.role_infantry',
-        warnKey: 'army.warn_no_infantry'
+        warnKey: 'army.warn_no_infantry',
+        riskKey: 'army.role_risk_infantry'
       },
       {
         id: 'ew',
-        ok: countOf(['ew']) > 0 || hasTrenchEw,
+        unitIds: ewIds,
+        count: ewCnt,
+        trenchEwCount,
+        ok: ewCnt > 0,
         labelKey: 'army.role_ew',
-        warnKey: 'army.warn_no_ew'
+        warnKey: 'army.warn_no_ew',
+        riskKey: 'army.role_risk_ew'
       },
       {
         id: 'supply',
-        ok: countOf(['supply_truck']) > 0,
+        unitIds: supIds,
+        count: supCnt,
+        ok: supCnt > 0,
         labelKey: 'army.role_supply',
-        warnKey: 'army.warn_no_supply'
+        warnKey: 'army.warn_no_supply',
+        riskKey: 'army.role_risk_supply'
       }
     ];
   }
@@ -868,11 +1083,13 @@ export class UIManager {
     const lang = this.lang;
     const maxB = this.getArmyBudgetMax();
     const spent = this.getArmySpent();
-    const remaining = maxB - spent;
+    const remaining = Math.max(0, maxB - spent);
     const count = this.getArmyTotalCount();
     const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
     const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+    const isPreset = this.activeArmyPreset !== null;
 
+    // Header
     this._el('army-back-btn').textContent = t(lang, 'app.back');
     this._el('army-title').textContent = t(lang, 'army.title');
     this._el('army-budget-lbl').textContent = t(lang, 'army.budget');
@@ -880,66 +1097,70 @@ export class UIManager {
     this._el('army-budget-max').textContent = String(maxB);
     this._el('army-meta-pill').textContent = `${t(lang, fDef.shortKey)} | ${t(lang, wDef.nameKey)}`;
     this._el('army-auto-btn').textContent = t(lang, 'army.auto');
-    this._el('army-clear-btn').textContent = t(lang, 'army.clear');
     this._el('army-lang-btn').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
-    this._el('army-count-label').textContent = t(lang, 'army.units_count', { count });
 
-    const startBtn = this._el('army-start-btn');
-    startBtn.textContent = t(lang, 'army.start');
-    startBtn.disabled = count === 0;
+    const modeBadge = this._el('army-mode-badge');
+    if (modeBadge) {
+      modeBadge.textContent = isPreset
+        ? `${t(lang, 'army.mode_preset')}: ${t(lang, `army.preset_${this.activeArmyPreset}`)}`
+        : t(lang, 'army.mode_custom');
+      modeBadge.className = `tag ${isPreset ? 'tag-amber' : 'tag-cyan'}`;
+    }
 
-    // 4 One-Click BTG Presets (including Selected Commander Doctrine!)
+    // Yellow Advisor Orientation Banner
+    const advLbl = this._el('army-advisor-lbl');
+    const advTxt = this._el('army-advisor-txt');
+    if (advLbl) advLbl.textContent = t(lang, 'army.advisor_label');
+    if (advTxt) advTxt.textContent = t(lang, 'army.advisor_text');
+
+    // Option A & Option B Headers
+    const optATitle = this._el('army-option-a-title');
+    const optBTitle = this._el('army-option-b-title');
+    const scratchBtn = this._el('army-custom-scratch-btn');
+    const scratchDesc = this._el('army-custom-scratch-desc');
+    if (optATitle) optATitle.textContent = t(lang, 'army.option_a_title');
+    if (optBTitle) optBTitle.textContent = t(lang, 'army.option_b_title');
+    if (scratchBtn) scratchBtn.textContent = t(lang, 'army.option_b_btn');
+    if (scratchDesc) scratchDesc.textContent = t(lang, 'army.option_b_desc', { max: maxB });
+
+    this._el('army-option-a')?.classList.toggle('active-mode', isPreset);
+    this._el('army-option-b')?.classList.toggle('active-mode', !isPreset);
+
+    // 4 Rich One-Click Ready-Made Army Preset Cards (Option A)
     const presetsEl = this._el('army-presets-bar');
     if (presetsEl) {
       presetsEl.innerHTML = '';
       const presetDefs = [
-        { id: 'commander', labelKey: 'army.preset_commander', cls: 'btn-amber' },
-        { id: 'balanced', labelKey: 'army.preset_balanced', cls: 'btn-primary' },
-        { id: 'hq_hunters', labelKey: 'army.preset_hq_hunters', cls: 'btn-cyan' },
-        { id: 'urban', labelKey: 'army.preset_urban', cls: 'btn-olive' }
+        { id: 'commander', labelKey: 'army.preset_commander', descKey: 'army.preset_commander_desc', accent: 'amber' },
+        { id: 'balanced', labelKey: 'army.preset_balanced', descKey: 'army.preset_balanced_desc', accent: 'green' },
+        { id: 'hq_hunters', labelKey: 'army.preset_hq_hunters', descKey: 'army.preset_hq_hunters_desc', accent: 'cyan' },
+        { id: 'urban', labelKey: 'army.preset_urban', descKey: 'army.preset_urban_desc', accent: 'olive' }
       ];
       for (const pr of presetDefs) {
+        const preview = this._computePresetLoadout(pr.id);
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `btn btn-sm ${pr.cls}` + (this.activeArmyPreset === pr.id ? ' active-toggle' : '');
-        btn.textContent = t(lang, pr.labelKey);
+        btn.dataset.presetId = pr.id;
+        btn.className = `preset-card preset-${pr.accent}` + (this.activeArmyPreset === pr.id ? ' active' : '');
+        btn.innerHTML = `
+          <div class="pc-head">
+            <span class="pc-title">${t(lang, pr.labelKey)}</span>
+            <span class="pc-badge">${t(lang, 'army.preset_stack_badge', { spent: preview.spent, max: preview.maxB })}</span>
+          </div>
+          <div class="pc-desc">${t(lang, pr.descKey)}</div>
+        `;
         btn.addEventListener('click', () => {
           this.handlers.onUiClick?.();
-          this.applyArmyPreset(pr.id);
+          this.applyArmyPreset(pr.id, true);
         });
         presetsEl.appendChild(btn);
       }
     }
 
-    // 5-Role Tactical Coverage Indicator Bar
-    const rolesEl = this._el('army-roles-bar');
-    if (rolesEl) {
-      const roles = this.getArmyRoleCoverage();
-      rolesEl.innerHTML = roles
-        .map((r) => {
-          const text = r.ok ? `✓ ${t(lang, r.labelKey)}` : `! ${t(lang, r.warnKey)}`;
-          return `<span class="role-pill ${r.ok ? 'ok' : 'miss'}">${text}</span>`;
-        })
-        .join('');
-    }
+    // Left Catalog Column Header + Compact Commander/Attachments Strip
+    const catTitle = this._el('army-catalog-title');
+    if (catTitle) catTitle.textContent = t(lang, 'army.catalog_title');
 
-    // Category tabs
-    const catsEl = this._el('army-cats');
-    catsEl.innerHTML = '';
-    for (const cat of UNIT_CATEGORIES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn btn-sm' + (this.armyFilterCategory === cat ? ' active-toggle' : '');
-      btn.textContent = t(lang, `cat.${cat}`);
-      btn.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.armyFilterCategory = cat;
-        this.renderArmyBuilder();
-      });
-      catsEl.appendChild(btn);
-    }
-
-    // Compact Commander & Attachments loadout strip
     const loadBar = this._el('army-loadout-bar');
     if (loadBar) {
       if (!this.commanderPool.length) this._initBriefCommanderPool();
@@ -961,21 +1182,64 @@ export class UIManager {
       });
     }
 
-    // Unit cards
+    // Category tabs (clicking any category tab clears an active Role Filter)
+    const catsEl = this._el('army-cats');
+    catsEl.innerHTML = '';
+    for (const cat of UNIT_CATEGORIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isCatActive = this.armyFilterRole === null && this.armyFilterCategory === cat;
+      btn.className = 'btn btn-sm' + (isCatActive ? ' active-toggle' : '');
+      btn.textContent = t(lang, `cat.${cat}`);
+      btn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.armyFilterRole = null;
+        this.armyFilterCategory = cat;
+        this._hideArmyRoleTooltip();
+        this.renderArmyBuilder();
+      });
+      catsEl.appendChild(btn);
+    }
+
+    // Active Role Filter Banner above Catalog (when user clicked any of the 5 HQ Diagnostic sensors)
+    const allRoles = this.getArmyRoleCoverage();
+    const activeRoleDef = this.armyFilterRole
+      ? allRoles.find((r) => r.id === this.armyFilterRole) || null
+      : null;
+    const roleBannerEl = this._el('army-role-filter-banner');
+    if (roleBannerEl) {
+      if (activeRoleDef) {
+        const matchUnits = this._getRoleAvailableUnits(activeRoleDef);
+        const unitNames = matchUnits.slice(0, 4).map((u) => t(lang, u.nameKey)).join(', ');
+        this._el('army-role-filter-text').textContent = t(lang, 'army.role_filter_banner', {
+          role: t(lang, activeRoleDef.labelKey),
+          units: unitNames
+        });
+        this._el('army-role-filter-clear').textContent = t(lang, 'army.role_filter_clear');
+        roleBannerEl.classList.remove('hidden');
+      } else {
+        roleBannerEl.classList.add('hidden');
+      }
+    }
+
+    // Left Column: Unit Catalog Cards (filtered by Role if active, else by Category)
     const grid = this._el('army-grid');
     grid.innerHTML = '';
-    const availableUnits = UNIT_LIST.filter(
-      (u) =>
-        !u.isHq &&
-        u.cost > 0 &&
-        (u.faction === 'both' || u.faction === this.briefFaction) &&
-        (this.armyFilterCategory === 'all' || u.category === this.armyFilterCategory)
-    );
+    const availableUnits = UNIT_LIST.filter((u) => {
+      if (u.isHq || u.cost <= 0) return false;
+      if (u.faction !== 'both' && u.faction !== this.briefFaction) return false;
+      if (activeRoleDef) return activeRoleDef.unitIds.includes(u.id);
+      return this.armyFilterCategory === 'all' || u.category === this.armyFilterCategory;
+    });
 
     for (const u of availableUnits) {
       const pickedCount = this.armySelection[u.id] || 0;
+      const canAfford = remaining >= u.cost;
       const card = document.createElement('div');
-      card.className = 'unit-card' + (pickedCount > 0 ? ' picked' : '');
+      card.className =
+        'unit-card' +
+        (pickedCount > 0 ? ' picked' : '') +
+        (activeRoleDef ? ' role-match' : '');
 
       const linkTag =
         u.controlLink === 'fiber_optic'
@@ -989,6 +1253,7 @@ export class UIManager {
       const batStr = u.battery !== null ? `${t(lang, 'hud.battery_label')}:${u.battery}` : '';
 
       card.innerHTML = `
+        ${pickedCount > 0 ? `<div class="uc-in-army-badge">${t(lang, 'army.in_army_badge', { count: pickedCount })}</div>` : ''}
         <div class="uc-top">
           <canvas class="uc-preview" width="56" height="44"></canvas>
           <div class="uc-meta">
@@ -1011,7 +1276,7 @@ export class UIManager {
           <div class="uc-stepper">
             <button type="button" class="btn-dec" ${pickedCount === 0 ? 'disabled' : ''}>-</button>
             <span class="uc-count">${pickedCount}</span>
-            <button type="button" class="btn-inc" ${remaining < u.cost ? 'disabled' : ''}>+</button>
+            <button type="button" class="btn-inc${canAfford ? '' : ' budget-locked'}" data-budget-locked="${canAfford ? 'false' : 'true'}">+</button>
           </div>
         </div>
       `;
@@ -1023,20 +1288,162 @@ export class UIManager {
         if ((this.armySelection[u.id] || 0) > 0) {
           this.armySelection[u.id]--;
           this.activeArmyPreset = null;
+          this._hideArmyBudgetToast();
           this.handlers.onUiClick?.();
           this.renderArmyBuilder();
         }
       });
-      card.querySelector('.btn-inc')?.addEventListener('click', () => {
+      card.querySelector('.btn-inc')?.addEventListener('click', (e) => {
         if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
           this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
           this.activeArmyPreset = null;
+          this._hideArmyBudgetToast();
           this.handlers.onUiClick?.();
           this.renderArmyBuilder();
+        } else {
+          this.handlers.onUiClick?.();
+          this._showArmyBudgetToast(e.currentTarget, u.cost);
         }
       });
 
       grid.appendChild(card);
+    }
+
+    // Right Column: Fixed "YOUR ASSEMBLED ARMY (DEPLOYING STACKS)" Panel
+    const rosterTitle = this._el('army-roster-title');
+    const rosterSub = this._el('army-roster-sub');
+    const clearBtn = this._el('army-clear-btn');
+    const budgetText = this._el('army-roster-budget-text');
+    const budgetFill = this._el('army-budget-fill');
+    const countLabel = this._el('army-count-label');
+    if (rosterTitle) rosterTitle.textContent = t(lang, 'army.roster_title');
+    if (rosterSub) rosterSub.textContent = t(lang, 'army.roster_sub');
+    if (clearBtn) {
+      clearBtn.textContent = t(lang, 'army.clear_all');
+      clearBtn.disabled = count === 0;
+    }
+    if (budgetText) {
+      budgetText.textContent = t(lang, 'army.budget_free', { rem: remaining, max: maxB });
+      budgetText.classList.toggle('is-full', remaining === 0);
+    }
+    if (budgetFill) {
+      const pct = Math.min(100, Math.round((spent / Math.max(1, maxB)) * 100));
+      budgetFill.style.width = `${pct}%`;
+      budgetFill.classList.toggle('full', remaining === 0);
+    }
+    if (countLabel) {
+      countLabel.textContent = t(lang, 'army.units_count', { count });
+    }
+
+    // Interactive HQ Auto-Diagnostics (5 Core Roles) inside right panel
+    const diagTitle = this._el('army-diag-title');
+    const diagSub = this._el('army-diag-sub');
+    if (diagTitle) diagTitle.textContent = t(lang, 'army.diag_title');
+    if (diagSub) diagSub.textContent = t(lang, 'army.diag_sub');
+
+    const rolesEl = this._el('army-roles-bar');
+    if (rolesEl) {
+      rolesEl.innerHTML = '';
+      for (const r of allRoles) {
+        const isFiltered = this.armyFilterRole === r.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.roleId = r.id;
+        btn.className =
+          `role-sensor ${r.ok ? 'ok' : 'miss'}` + (isFiltered ? ' active-filter' : '');
+        const statusText = r.ok
+          ? `(${r.count})`
+          : t(lang, 'army.diag_empty_tag');
+        btn.innerHTML = `
+          <span class="rs-led"></span>
+          <span class="rs-icon">${r.ok ? '✓' : '!'}</span>
+          <span class="rs-label">${t(lang, r.labelKey)}</span>
+          <span class="rs-count">${statusText}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.armyFilterRole = this.armyFilterRole === r.id ? null : r.id;
+          this._hideArmyRoleTooltip();
+          this.renderArmyBuilder();
+        });
+        btn.addEventListener('mouseenter', () => this._showArmyRoleTooltip(btn, r));
+        btn.addEventListener('focus', () => this._showArmyRoleTooltip(btn, r));
+        btn.addEventListener('mouseleave', () => this._hideArmyRoleTooltip());
+        btn.addEventListener('blur', () => this._hideArmyRoleTooltip());
+        rolesEl.appendChild(btn);
+      }
+    }
+
+    // Vertical List of ONLY Picked Stacks (with 2.5D HD icons & - / + / ✕)
+    const pickedListEl = this._el('army-picked-list');
+    if (pickedListEl) {
+      pickedListEl.innerHTML = '';
+      const pickedUnits = UNIT_LIST.filter((u) => (this.armySelection[u.id] || 0) > 0);
+      if (pickedUnits.length === 0) {
+        pickedListEl.innerHTML = `<div class="army-roster-empty">${t(lang, 'army.roster_empty')}</div>`;
+      } else {
+        for (const u of pickedUnits) {
+          const qty = this.armySelection[u.id];
+          const stackPts = qty * u.cost;
+          const canAddMore = remaining >= u.cost;
+          const row = document.createElement('div');
+          row.className = 'roster-stack-row';
+          row.innerHTML = `
+            <canvas class="rs-thumb" width="44" height="34"></canvas>
+            <div class="rs-info">
+              <div class="rs-name" title="${t(lang, u.nameKey)}">${t(lang, u.nameKey)}</div>
+              <div class="rs-pts">${t(lang, 'army.stack_pts', { count: qty, pts: stackPts })}</div>
+            </div>
+            <div class="rs-controls">
+              <button type="button" class="rs-btn rs-dec" title="-">-</button>
+              <button type="button" class="rs-btn rs-inc${canAddMore ? '' : ' budget-locked'}" data-budget-locked="${canAddMore ? 'false' : 'true'}" title="+">+</button>
+              <button type="button" class="rs-btn rs-del" title="✕">✕</button>
+            </div>
+          `;
+          const thumb = row.querySelector('.rs-thumb');
+          if (thumb) drawUnitThumbnail(thumb, u.id, this.briefFaction);
+
+          row.querySelector('.rs-dec')?.addEventListener('click', () => {
+            if ((this.armySelection[u.id] || 0) > 0) {
+              this.armySelection[u.id]--;
+              this.activeArmyPreset = null;
+              this._hideArmyBudgetToast();
+              this.handlers.onUiClick?.();
+              this.renderArmyBuilder();
+            }
+          });
+          row.querySelector('.rs-inc')?.addEventListener('click', (e) => {
+            if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
+              this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
+              this.activeArmyPreset = null;
+              this._hideArmyBudgetToast();
+              this.handlers.onUiClick?.();
+              this.renderArmyBuilder();
+            } else {
+              this.handlers.onUiClick?.();
+              this._showArmyBudgetToast(e.currentTarget, u.cost);
+            }
+          });
+          row.querySelector('.rs-del')?.addEventListener('click', () => {
+            this.armySelection[u.id] = 0;
+            this.activeArmyPreset = null;
+            this._hideArmyBudgetToast();
+            this.handlers.onUiClick?.();
+            this.renderArmyBuilder();
+          });
+
+          pickedListEl.appendChild(row);
+        }
+      }
+    }
+
+    // Pinned Big Deploy CTA Button inside Right Panel
+    const startBtn = this._el('army-start-btn');
+    if (startBtn) {
+      startBtn.textContent = count > 0
+        ? t(lang, 'army.deploy_cta', { count })
+        : t(lang, 'army.deploy_empty');
+      startBtn.disabled = count === 0;
     }
   }
 
@@ -2055,8 +2462,16 @@ export class UIManager {
       }
     });
 
+    this._el('army-role-filter-clear')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.armyFilterRole = null;
+      this.armyFilterCategory = 'all';
+      this.renderArmyBuilder();
+    });
     this._el('army-back-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._hideArmyBudgetToast();
+      this._hideArmyRoleTooltip();
       this._showScreen('title-screen');
       this.showBriefing(this.selectedScenarioId);
     });
@@ -2064,11 +2479,13 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.autoPickArmy();
     });
+    this._el('army-custom-scratch-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.startCustomScratchBuild();
+    });
     this._el('army-clear-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.activeArmyPreset = null;
-      this._resetArmySelection();
-      this.renderArmyBuilder();
+      this.startCustomScratchBuild();
     });
     this._el('army-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

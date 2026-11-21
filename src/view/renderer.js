@@ -2535,7 +2535,14 @@ export function drawUnitThumbnail(canvasEl, typeId, faction = 'blue') {
   ctx.save();
   ctx.translate(w * 0.5, h * 0.62);
   ctx.scale(scale, scale);
-  UnitGfx.drawSprite(ctx, spriteType, faction, 0, { isThumbnail: true });
+  const hdSp = hdAtlas.getUnitSprite(spriteType, faction, false);
+  if (hdSp) {
+    ctx.scale(0.86, 0.86);
+    hdAtlas.blit(ctx, hdSp, 0, -2);
+    hdAtlas.drawAnimatedUnitOverlay(ctx, spriteType, faction, 0, false);
+  } else {
+    UnitGfx.drawSprite(ctx, spriteType, faction, 0, { isThumbnail: true });
+  }
   ctx.restore();
 }
 

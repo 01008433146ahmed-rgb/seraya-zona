@@ -93,24 +93,87 @@
         <div class="army-header-left">
           <button class="btn btn-sm" id="army-back-btn" type="button"></button>
           <h2 id="army-title"></h2>
+          <span class="tag tag-amber" id="army-mode-badge"></span>
           <div class="budget-pill"><span id="army-budget-lbl"></span>: <b id="army-budget">30</b> / <span id="army-budget-max">30</span></div>
           <span class="tag tag-cyan" id="army-meta-pill"></span>
         </div>
         <div class="cmd-group">
           <button class="btn btn-sm btn-olive" id="army-auto-btn" type="button"></button>
-          <button class="btn btn-sm" id="army-clear-btn" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="army-lang-btn" type="button"></button>
         </div>
       </div>
-      <div class="army-presets-bar" id="army-presets-bar"></div>
-      <div class="army-roles-bar" id="army-roles-bar"></div>
-      <div class="army-cats" id="army-cats"></div>
-      <div class="army-loadout-bar" id="army-loadout-bar"></div>
-      <div id="army-grid"></div>
-      <div class="army-footer">
-        <span id="army-count-label" class="tag tag-amber"></span>
-        <button class="btn btn-primary" id="army-start-btn" type="button" disabled></button>
+
+      <!-- Advisor Yellow Orientation Strip -->
+      <div class="army-advisor-banner" id="army-advisor-banner">
+        <span class="advisor-dot"></span>
+        <strong id="army-advisor-lbl"></strong>
+        <span id="army-advisor-txt"></span>
       </div>
+
+      <!-- Top Choice Row: Option A (4 Ready-Made Armies) + Option B (Build Custom from Scratch) -->
+      <div class="army-choice-row">
+        <div class="army-option-a" id="army-option-a">
+          <div class="army-option-head">
+            <span class="opt-arrow">▸</span>
+            <span id="army-option-a-title"></span>
+          </div>
+          <div class="army-presets-bar" id="army-presets-bar"></div>
+        </div>
+        <div class="army-option-b" id="army-option-b">
+          <div class="army-option-head opt-b-head">
+            <span class="opt-arrow">▸</span>
+            <span id="army-option-b-title"></span>
+          </div>
+          <button class="btn army-scratch-btn" id="army-custom-scratch-btn" type="button"></button>
+          <div class="army-scratch-desc" id="army-custom-scratch-desc"></div>
+        </div>
+      </div>
+
+      <!-- 2-Column Workspace: Left Catalog + Right Fixed Assembled Army Roster -->
+      <div class="army-workspace">
+        <div class="army-catalog-col">
+          <div class="army-catalog-head">
+            <span class="army-sec-title" id="army-catalog-title"></span>
+            <div class="army-loadout-bar" id="army-loadout-bar"></div>
+          </div>
+          <div class="army-cats" id="army-cats"></div>
+          <div class="army-role-filter-banner hidden" id="army-role-filter-banner">
+            <span id="army-role-filter-text"></span>
+            <button class="btn btn-sm btn-cyan" id="army-role-filter-clear" type="button"></button>
+          </div>
+          <div id="army-grid"></div>
+        </div>
+
+        <aside class="army-roster-panel" id="army-roster-panel">
+          <div class="army-roster-head">
+            <div>
+              <div class="army-roster-title" id="army-roster-title"></div>
+              <div class="army-roster-sub" id="army-roster-sub"></div>
+            </div>
+            <button class="btn btn-sm btn-danger-outline" id="army-clear-btn" type="button"></button>
+          </div>
+          <div class="army-roster-budget">
+            <div class="arb-top">
+              <span id="army-roster-budget-text"></span>
+              <span class="tag tag-amber" id="army-count-label"></span>
+            </div>
+            <div class="arb-bar"><div class="arb-fill" id="army-budget-fill"></div></div>
+          </div>
+          <div class="army-diag-box" id="army-diag-box">
+            <div class="army-diag-title" id="army-diag-title"></div>
+            <div class="army-diag-sub" id="army-diag-sub"></div>
+            <div class="army-roles-bar" id="army-roles-bar"></div>
+          </div>
+          <div class="army-picked-list" id="army-picked-list"></div>
+          <div class="army-roster-footer">
+            <button class="btn btn-primary army-deploy-btn" id="army-start-btn" type="button" disabled></button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Contextual Budget-Full Popover Toast & Role Diagnostic Tooltip -->
+      <div id="army-budget-toast" class="hidden" role="alert"></div>
+      <div id="army-role-tooltip" class="hidden" role="tooltip"></div>
     </section>
 
     <!-- ═══ SCREEN 4: ACTIVE BATTLE HUD ═══ -->
