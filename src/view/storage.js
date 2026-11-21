@@ -19,7 +19,13 @@ function sanitizeProfile(raw) {
   const out = {
     version: 1,
     settings: { ...DEFAULT_SETTINGS },
-    completed: {}
+    completed: {},
+    puzzlesSolved: {},
+    career: {
+      hangarUnits: [],
+      ewDestroyed: 0,
+      zeroLossWins: 0
+    }
   };
   if (!raw || typeof raw !== 'object') return out;
 
@@ -46,6 +52,20 @@ function sanitizeProfile(raw) {
       const victories = Math.max(1, Math.floor(Number(rec.victories) || 1));
       out.completed[scId] = { stars, bestTurns, bestLosses, victories };
     }
+  }
+
+  if (raw.puzzlesSolved && typeof raw.puzzlesSolved === 'object') {
+    for (const [pid, ok] of Object.entries(raw.puzzlesSolved)) {
+      if (pid && ok) out.puzzlesSolved[pid] = true;
+    }
+  }
+
+  if (raw.career && typeof raw.career === 'object') {
+    if (Array.isArray(raw.career.hangarUnits)) {
+      out.career.hangarUnits = Array.from(new Set(raw.career.hangarUnits.filter((x) => typeof x === 'string'))).slice(0, 32);
+    }
+    out.career.ewDestroyed = Math.max(0, Math.floor(Number(raw.career.ewDestroyed) || 0));
+    out.career.zeroLossWins = Math.max(0, Math.floor(Number(raw.career.zeroLossWins) || 0));
   }
   return out;
 }
@@ -122,6 +142,90 @@ export function recordMissionVictory(state) {
     bestLosses: prev ? Math.min(prev.bestLosses, losses) : losses,
     victories: (prev?.victories || 0) + 1
   };
+  if (losses === 0) {
+    prof.career.zeroLossWins = (prof.career.zeroLossWins || 0) + 1;
+  }
   saveProfile(prof);
   return { profile: prof, stars };
+}
+
+export function recordPuzzleSolved(puzzleId) {
+  if (!puzzleId) return loadProfile();
+  const prof = loadProfile();
+  prof.puzzlesSolved[puzzleId] = true;
+  saveProfile(prof);
+  return prof;
+}
+
+export function recordHangarInspect(typeId) {
+  if (!typeId) return loadProfile();
+  const prof = loadProfile();
+  if (!prof.career.hangarUnits.includes(typeId)) {
+    prof.career.hangarUnits.push(typeId);
+  }
+  saveProfile(prof);
+  return prof;
+}
+
+export function recordEwDestroyed() {
+  const prof = loadProfile();
+  prof.career.ewDestroyed = (prof.career.ewDestroyed || 0) + 1;
+  saveProfile(prof);
+  return prof;
+}
+
+export const COMMANDER_RANKS = [
+  { id: 'cadet',     minPts: 0,  key: 'career.rank.cadet',     badge: 'I' },
+  { id: 'platoon',   minPts: 3,  key: 'career.rank.platoon',   badge: 'II' },
+  { id: 'battalion', minPts: 8,  key: 'career.rank.battalion', badge: 'III' },
+  { id: 'brigade',   minPts: 15, key: 'career.rank.brigade',   badge: 'IV' },
+  { id: 'theater',   minPts: 24, key: 'career.rank.theater',   badge: 'V' }
+];
+
+export function computeCommanderCareer(profile) {
+  const prof = sanitizeProfile(profile);
+  const completedIds = Object.keys(prof.completed);
+  const tutCount = ['tut_1_fpv', 'tut_2_ew', 'tut_3_night'].filter((id) => prof.completed[id]).length;
+  const totalStars = Object.values(prof.completed).reduce((s, r) => s + (r.stars || 0), 0);
+  const puzzleCount = Object.keys(prof.puzzlesSolved).length;
+  const hangarCount = prof.career.hangarUnits.length;
+  const ewKills = prof.career.ewDestroyed || 0;
+  const zeroLossWins = prof.career.zeroLossWins || Object.values(prof.completed).filter((r) => r.bestLosses === 0).length;
+  const bakhmutWon = Boolean(prof.completed.bakhmut);
+
+  const medals = [
+    { id: 'grad_basic',  unlocked: tutCount >= 3,      titleKey: 'career.m.basic.t',   descKey: 'career.m.basic.d',   icon: '★' },
+    { id: 'hangar_3d',   unlocked: hangarCount >= 1,   titleKey: 'career.m.hangar.t',  descKey: 'career.m.hangar.d',  icon: '◈' },
+    { id: 'ew_breaker',  unlocked: ewKills >= 1 || Boolean(prof.puzzlesSolved.break_ew) || Boolean(prof.completed.tut_2_ew), titleKey: 'career.m.ew.t', descKey: 'career.m.ew.d', icon: '⚡' },
+    { id: 'puzzle_ace',  unlocked: puzzleCount >= 8,   titleKey: 'career.m.puzzles.t', descKey: 'career.m.puzzles.d', icon: '❖' },
+    { id: 'zero_loss',   unlocked: zeroLossWins >= 1,  titleKey: 'career.m.clean.t',   descKey: 'career.m.clean.d',   icon: '⛨' },
+    { id: 'bakhmut_vet', unlocked: bakhmutWon,         titleKey: 'career.m.bakhmut.t', descKey: 'career.m.bakhmut.d', icon: '✦' }
+  ];
+
+  const unlockedMedals = medals.filter((m) => m.unlocked).length;
+  const points = totalStars + puzzleCount + (hangarCount >= 1 ? 1 : 0) + unlockedMedals * 2;
+
+  let rank = COMMANDER_RANKS[0];
+  let nextRank = COMMANDER_RANKS[1] || null;
+  for (let i = 0; i < COMMANDER_RANKS.length; i++) {
+    if (points >= COMMANDER_RANKS[i].minPts) {
+      rank = COMMANDER_RANKS[i];
+      nextRank = COMMANDER_RANKS[i + 1] || null;
+    }
+  }
+
+  return {
+    rank,
+    nextRank,
+    points,
+    totalStars,
+    completedMissions: completedIds.length,
+    tutCount,
+    puzzleCount,
+    hangarCount,
+    ewKills,
+    zeroLossWins,
+    medals,
+    unlockedMedals
+  };
 }

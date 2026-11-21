@@ -37,10 +37,14 @@ import { soundEngine } from './view/sound.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
 import { hangar3d } from './view/hangar3d.js';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
 import {
   loadProfile,
   updateSavedSettings,
-  recordMissionVictory
+  recordMissionVictory,
+  recordPuzzleSolved,
+  recordHangarInspect,
+  recordEwDestroyed
 } from './view/storage.js';
 
 function sleep(ms) {
@@ -150,6 +154,7 @@ export class GameLoop {
       },
       onCenterTile: (x, y) => this.renderer?.centerOn(this.state, x, y, false),
       onOpenHangar: (opts) => this.openHangar3D(opts),
+      onOpenPuzzles: (opts) => this.openTacticalPuzzles(opts),
       onReturnMenu: () => this.returnToMenu(),
       onReplayScenario: () => this.replayMatch()
     });
@@ -542,11 +547,29 @@ export class GameLoop {
   openHangar3D(opts = {}) {
     soundEngine.init();
     const lang = this.state?.lang || this.ui?.lang || 'ru';
+    hangar3d.onInspectRecorded = (tid) => {
+      this.profile = recordHangarInspect(tid);
+      this.ui?.setProgress?.(this.profile);
+    };
     hangar3d.open({
       typeId: opts.typeId || 'tnk',
       faction: opts.faction || this.state?.playerFaction || 'blue',
       sectors: opts.sectors || [0, 0, 0, 0],
       lang
+    });
+  }
+
+  openTacticalPuzzles(opts = {}) {
+    soundEngine.init();
+    const lang = this.state?.lang || this.ui?.lang || 'ru';
+    tacticalPuzzles.onPuzzleSolved = (puzzleId) => {
+      this.profile = recordPuzzleSolved(puzzleId);
+      this.ui?.setProgress?.(this.profile);
+    };
+    tacticalPuzzles.open({
+      lang,
+      solvedMap: this.profile?.puzzlesSolved || {},
+      puzzleIdx: opts?.puzzleIdx
     });
   }
 
@@ -978,6 +1001,10 @@ export class GameLoop {
       }
       if (report && isVisible) {
         const tgtDef = getUnitType(target.typeId);
+        if (report.killed && target.team !== 'player' && target.typeId === 'ew') {
+          this.profile = recordEwDestroyed();
+          this.ui?.setProgress?.(this.profile);
+        }
         // Track per-attacker enemy breached nodes for Stage 4 Staff AAR MVP card
         if (attacker && attacker.team === 'player' && target.team !== 'player') {
           const prevList = this._unitBreachStats.get(attacker.uid) || [];
@@ -2197,6 +2224,16 @@ export class GameLoop {
       if (e.key === 'Escape') {
         e.preventDefault();
         hangar3d.close();
+      }
+      return;
+    }
+    if (tacticalPuzzles.isOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        tacticalPuzzles.close();
+      } else if (e.code === 'KeyV') {
+        e.preventDefault();
+        tacticalPuzzles.toggleFlir();
       }
       return;
     }

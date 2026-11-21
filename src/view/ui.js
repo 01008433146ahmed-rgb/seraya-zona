@@ -538,6 +538,11 @@ export class UIManager {
     if (hBtn) {
       hBtn.textContent = t(lang, 'hangar.open_btn');
     }
+    const pBtn = this._el('title-puzzles-btn');
+    if (pBtn) {
+      const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
+      pBtn.textContent = pDone > 0 ? `${t(lang, 'pz.open_btn')} (${pDone}/8)` : t(lang, 'pz.open_btn');
+    }
 
     // First-Launch Newbie Onboarding Hero Route ("Впервые в игре? 3 урока по 3 минуты")
     const hero = this._el('newbie-hero');
@@ -553,6 +558,7 @@ export class UIManager {
       setTxt('nh-title', 'hero.title');
       setTxt('nh-sub', 'hero.sub');
       setTxt('hero-start-tut1-btn', 'hero.start_btn');
+      setTxt('hero-puzzles-btn', 'pz.open_btn');
       setTxt('hero-hangar-btn', 'hangar.open_btn');
       setTxt('hero-cheat-btn', 'hero.cheat_btn');
       const pillsEl = this._el('nh-pills');
@@ -3454,6 +3460,14 @@ export class UIManager {
     this._el('hero-hangar-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('title-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('hero-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
     });
     this._el('hero-cheat-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

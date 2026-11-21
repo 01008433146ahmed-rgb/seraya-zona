@@ -18,6 +18,7 @@
         <div class="title-controls">
           <button class="btn btn-sm active-toggle" id="title-beginner-btn" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="title-hangar-btn" type="button"></button>
+          <button class="btn btn-sm btn-olive" id="title-puzzles-btn" type="button"></button>
           <button class="btn btn-sm btn-amber" id="title-cheatsheet-btn" type="button"></button>
           <button class="btn btn-sm" id="title-mute-btn" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="title-lang-btn" type="button"></button>
@@ -37,6 +38,7 @@
           </div>
           <div class="nh-actions">
             <button class="btn btn-primary nh-start-btn" id="hero-start-tut1-btn" type="button"></button>
+            <button class="btn btn-sm btn-olive" id="hero-puzzles-btn" type="button"></button>
             <button class="btn btn-sm btn-amber" id="hero-hangar-btn" type="button"></button>
             <button class="btn btn-sm btn-cyan" id="hero-cheat-btn" type="button"></button>
           </div>
@@ -602,6 +604,45 @@
               <button class="btn btn-primary" id="h3d-close-btn" type="button" style="width:100%;"></button>
             </div>
           </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SPRINT 8: TACTICAL TRAINER (8 MICRO-PUZZLES IN 1 TURN) ═══ -->
+    <section id="puzzles-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel pz-shell">
+        <div class="panel-header pz-header">
+          <div>
+            <h2 id="pz-title">ТАКТИЧЕСКИЙ ТРЕНАЖЁР: 8 МИКРО-ЗАДАЧ</h2>
+            <div class="pz-sub" id="pz-sub"></div>
+          </div>
+          <div class="pz-head-acts">
+            <button class="btn btn-sm btn-cyan" id="pz-flir-btn" type="button"></button>
+            <button class="btn btn-sm btn-amber" id="pz-hint-btn" type="button"></button>
+            <button class="btn btn-sm" id="pz-reset-btn" type="button"></button>
+            <button class="btn btn-sm btn-primary" id="pz-close-top" type="button">×</button>
+          </div>
+        </div>
+
+        <div class="pz-body">
+          <aside class="pz-left">
+            <div class="pz-list" id="pz-list"></div>
+          </aside>
+          <div class="pz-main">
+            <div class="pz-brief">
+              <strong id="pz-cur-title"></strong>
+              <p id="pz-cur-desc"></p>
+            </div>
+            <div class="pz-board-wrap" id="pz-board-wrap">
+              <canvas id="puzzle-canvas" width="760" height="390"></canvas>
+            </div>
+            <div class="pz-army-wrap hidden" id="pz-army-wrap"></div>
+            <div class="pz-feedback tone-neutral" id="pz-feedback"></div>
+            <div class="pz-footer">
+              <button class="btn" id="pz-close-btn" type="button"></button>
+              <button class="btn btn-cyan" id="pz-next-btn" type="button"></button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
