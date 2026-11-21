@@ -3309,10 +3309,10 @@ button, select {
 #turn-rhythm-bar {
   position: absolute;
   top: 7px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(760px, calc(100% - 48px));
-  padding: 4px 12px;
+  left: 10px;
+  transform: none;
+  max-width: min(640px, calc(100% - 375px));
+  padding: 4px 11px;
   border-radius: 4px;
   background: rgba(9, 16, 26, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.52);
@@ -3654,6 +3654,19 @@ button, select {
 }
 
 @media (max-width: 1366px) {
+  #turn-rhythm-bar {
+    max-width: calc(100% - 490px);
+    font-size: 10px;
+  }
+  #tile-telemetry {
+    max-width: 198px !important;
+    font-size: 10px !important;
+  }
+  #guide-banner {
+    left: 218px !important;
+    transform: none !important;
+    max-width: calc(100% - 230px) !important;
+  }
   #cmd-bar .btn-sm {
     padding: 2.5px 5.5px;
     font-size: 10px;

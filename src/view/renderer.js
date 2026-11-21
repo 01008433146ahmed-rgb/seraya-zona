@@ -6655,7 +6655,8 @@ export class Renderer {
     const batPct = Math.max(42, 98 - (state.turn - 1) * 2);
     const sigBars = Math.max(1, Math.round((1 - ewIntensity * 0.85) * 4));
     const sigStr = 'I'.repeat(sigBars) + '.'.repeat(4 - sigBars);
-    const camTag = `${isHd ? '2.5D HD' : 'SCHEMATIC'} • ${isFlir ? 'FLIR WHOT' : 'EO OPTIC'}`;
+    const modeLabel = this._is3dActive ? (state.lang === 'en' ? '3D THEATER' : '3D ТВД') : isHd ? '2.5D HD' : 'SCHEMATIC';
+    const camTag = `${modeLabel} • ${isFlir ? 'FLIR WHOT' : 'EO OPTIC'}`;
     const perfAvg = typeof window !== 'undefined' && window.__gzPerf?.avgMs != null
       ? `${window.__gzPerf.avgMs.toFixed(1)}ms`
       : '0.0ms';
