@@ -13,6 +13,7 @@ import {
   drawDamageSilhouetteDiagram
 } from './damageModel.js';
 import { soundEngine } from './sound.js';
+import { webglStrikeEngine } from './webglStrikeEngine.js';
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -429,6 +430,7 @@ export class ImpactCutawayController {
   dismiss() {
     if (this._active) {
       soundEngine.stopCamAudio();
+      webglStrikeEngine.sleep();
     }
     this._active = null;
     if (this._wrap) {
@@ -505,132 +507,161 @@ export class ImpactCutawayController {
     ctx.save();
     ctx.clearRect(0, 0, W, H);
 
-    // ── Dark Armored Military Cutaway Backdrop ──
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#0d131a');
-    bg.addColorStop(0.6, '#141a21');
-    bg.addColorStop(1, '#1d1c19');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, leftW, H);
+    // ── LEFT STAGE (308×204): True 3D WebGL Cutaway (with automatic 2D Canvas fallback) ──
+    const rendered3d = webglStrikeEngine.renderImpactCutaway(
+      ctx,
+      0,
+      0,
+      leftW,
+      H,
+      { ...rep, sectorsAfter: rep.sectors, hitSeq: st.seed },
+      p,
+      timeSec
+    );
 
-    // Subtle isometric ground grid in left 2.5D stage
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-    ctx.lineWidth = 0.8;
-    for (let i = -3; i <= 4; i++) {
+    if (rendered3d) {
+      // Crisp tactical 3D HUD corner brackets + WebGL telemetry tag
+      ctx.save();
+      ctx.strokeStyle = rep.killed ? 'rgba(239, 68, 68, 0.55)' : 'rgba(251, 191, 36, 0.48)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(0, 118 + i * 24);
-      ctx.lineTo(leftW, 42 + i * 24);
+      ctx.moveTo(8, 22); ctx.lineTo(8, 8); ctx.lineTo(22, 8);
+      ctx.moveTo(leftW - 22, 8); ctx.lineTo(leftW - 8, 8); ctx.lineTo(leftW - 8, 22);
+      ctx.moveTo(8, H - 22); ctx.lineTo(8, H - 8); ctx.lineTo(22, H - 8);
+      ctx.moveTo(leftW - 22, H - 8); ctx.lineTo(leftW - 8, H - 8); ctx.lineTo(leftW - 8, H - 22);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, 42 + i * 24);
-      ctx.lineTo(leftW, 118 + i * 24);
-      ctx.stroke();
-    }
 
-    // ── LEFT STAGE (308×204): Large 2.5D Isometric Target + Live Destruction ──
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, leftW, H);
-    ctx.clip();
+      ctx.fillStyle = 'rgba(8, 13, 21, 0.78)';
+      ctx.fillRect(10, 10, 62, 14);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 8.5px Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('3D WebGL', 15, 20);
 
-    // Impact micro camera shake
-    let shakeX = 0;
-    let shakeY = 0;
-    if (impacted && postP < 0.35) {
-      const mag = (1 - postP / 0.35) * (rep.killed ? 7.5 : 4.8);
-      shakeX = Math.sin(st.elapsed * 0.095) * mag;
-      shakeY = Math.cos(st.elapsed * 0.12) * mag * 0.7;
-    }
-
-    const cx = leftW * 0.5 + shakeX;
-    const cy = H * 0.58 + shakeY;
-    ctx.translate(cx, cy);
-
-    // Ground AO shadow under target hull
-    ctx.fillStyle = 'rgba(4, 6, 9, 0.62)';
-    ctx.beginPath();
-    ctx.ellipse(4, 34, 88, 34, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Render large 2.5D target model
-    const activeSectors = impacted ? rep.sectors : st.beforeSectors;
-    if (rep.archetype === 'vehicle') {
-      this._drawLargeVehicle25D(ctx, rep, pal, activeSectors, impacted, postP);
+      // Brief impact flash pulse right at detonation
+      if (impacted && postP < 0.16) {
+        const fp = 1 - postP / 0.16;
+        ctx.fillStyle = `rgba(255, 232, 165, ${(fp * 0.42).toFixed(2)})`;
+        ctx.fillRect(0, 0, leftW, H);
+      }
+      ctx.restore();
     } else {
-      this._drawLargeStrongpoint25D(ctx, rep, pal, activeSectors, impacted, postP);
-    }
+      // ── Dark Armored Military Cutaway Backdrop (2D Fallback) ──
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#0d131a');
+      bg.addColorStop(0.6, '#141a21');
+      bg.addColorStop(1, '#1d1c19');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, leftW, H);
 
-    // Incoming munition flight BEFORE impact (0 -> 0.24)
-    if (!impacted) {
-      const flyP = clamp(p / impactP, 0, 1);
-      const mx = st.anchor.inX + (st.anchor.x - st.anchor.inX) * flyP;
-      const my = st.anchor.inY + (st.anchor.y - st.anchor.inY) * flyP;
-      drawIncomingMunition(
-        ctx,
-        rep,
-        mx,
-        my,
-        st.anchor.x - st.anchor.inX,
-        st.anchor.y - st.anchor.inY,
-        timeSec
-      );
-      // Thin dotted target lock line to exact impact node
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
-      ctx.lineWidth = 1.0;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.lineTo(st.anchor.x, st.anchor.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    } else {
-      // Exposed jagged black molten breach hole carved at exact impact anchor!
-      const heatAlpha = clamp(1.15 - postP * 0.65, 0.28, 1);
-      const breachR = rep.killed ? 19 : 13.5;
-      drawMoltenBreach(ctx, st.anchor.x, st.anchor.y, breachR, heatAlpha, st.seed);
-
-      // Physical debris particles: flying ERA bricks, torn skirt, bouncing road wheel, sandbags, sparks & smoke!
-      const tPost = postP * ((st.duration * (1 - impactP)) * 0.001);
-      this._drawDebrisPhysics(ctx, st.debris, pal, tPost, postP);
-
-      // Blinding shaped-charge impact flash burst (postP: 0 -> 0.22)
-      if (postP < 0.24) {
-        const fp = 1 - postP / 0.24;
-        ctx.save();
-        ctx.translate(st.anchor.x, st.anchor.y);
-        ctx.fillStyle = `rgba(255, 245, 200, ${(fp * 0.92).toFixed(2)})`;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 0.8;
+      for (let i = -3; i <= 4; i++) {
         ctx.beginPath();
-        for (let i = 0; i < 12; i++) {
-          const a = (i / 12) * Math.PI * 2;
-          const rad = (i % 2 === 0 ? 34 : 13) * (0.65 + fp * 0.6);
-          const px = Math.cos(a) * rad;
-          const py = Math.sin(a) * rad * 0.85;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+        ctx.moveTo(0, 118 + i * 24);
+        ctx.lineTo(leftW, 42 + i * 24);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, 42 + i * 24);
+        ctx.lineTo(leftW, 118 + i * 24);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, leftW, H);
+      ctx.clip();
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (impacted && postP < 0.35) {
+        const mag = (1 - postP / 0.35) * (rep.killed ? 7.5 : 4.8);
+        shakeX = Math.sin(st.elapsed * 0.095) * mag;
+        shakeY = Math.cos(st.elapsed * 0.12) * mag * 0.7;
+      }
+
+      const cx = leftW * 0.5 + shakeX;
+      const cy = H * 0.58 + shakeY;
+      ctx.translate(cx, cy);
+
+      ctx.fillStyle = 'rgba(4, 6, 9, 0.62)';
+      ctx.beginPath();
+      ctx.ellipse(4, 34, 88, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const activeSectors = impacted ? rep.sectors : st.beforeSectors;
+      if (rep.archetype === 'vehicle') {
+        this._drawLargeVehicle25D(ctx, rep, pal, activeSectors, impacted, postP);
+      } else {
+        this._drawLargeStrongpoint25D(ctx, rep, pal, activeSectors, impacted, postP);
+      }
+
+      if (!impacted) {
+        const flyP = clamp(p / impactP, 0, 1);
+        const mx = st.anchor.inX + (st.anchor.x - st.anchor.inX) * flyP;
+        const my = st.anchor.inY + (st.anchor.y - st.anchor.inY) * flyP;
+        drawIncomingMunition(
+          ctx,
+          rep,
+          mx,
+          my,
+          st.anchor.x - st.anchor.inX,
+          st.anchor.y - st.anchor.inY,
+          timeSec
+        );
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(st.anchor.x, st.anchor.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const heatAlpha = clamp(1.15 - postP * 0.65, 0.28, 1);
+        const breachR = rep.killed ? 19 : 13.5;
+        drawMoltenBreach(ctx, st.anchor.x, st.anchor.y, breachR, heatAlpha, st.seed);
+
+        const tPost = postP * ((st.duration * (1 - impactP)) * 0.001);
+        this._drawDebrisPhysics(ctx, st.debris, pal, tPost, postP);
+
+        if (postP < 0.24) {
+          const fp = 1 - postP / 0.24;
+          ctx.save();
+          ctx.translate(st.anchor.x, st.anchor.y);
+          ctx.fillStyle = `rgba(255, 245, 200, ${(fp * 0.92).toFixed(2)})`;
+          ctx.beginPath();
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            const rad = (i % 2 === 0 ? 34 : 13) * (0.65 + fp * 0.6);
+            const px = Math.cos(a) * rad;
+            const py = Math.sin(a) * rad * 0.85;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
         }
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
 
-      // Secondary catastrophic ammo cook-off pillar when target is destroyed!
-      if (rep.killed && postP > 0.14) {
-        const kp = clamp((postP - 0.14) / 0.86, 0, 1);
-        const fireH = 32 + Math.sin(kp * Math.PI) * 58;
-        ctx.fillStyle = `rgba(249, 115, 22, ${(0.78 * (1 - kp * 0.55)).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.moveTo(-22, -16);
-        ctx.quadraticCurveTo(-8, -16 - fireH, 2, -24 - fireH);
-        ctx.quadraticCurveTo(18, -14 - fireH * 0.8, 26, -14);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = `rgba(254, 240, 138, ${(0.88 * (1 - kp * 0.65)).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.ellipse(2, -22 - fireH * 0.3, 12 * (1 - kp * 0.3), fireH * 0.4, 0, 0, Math.PI * 2);
-        ctx.fill();
+        if (rep.killed && postP > 0.14) {
+          const kp = clamp((postP - 0.14) / 0.86, 0, 1);
+          const fireH = 32 + Math.sin(kp * Math.PI) * 58;
+          ctx.fillStyle = `rgba(249, 115, 22, ${(0.78 * (1 - kp * 0.55)).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.moveTo(-22, -16);
+          ctx.quadraticCurveTo(-8, -16 - fireH, 2, -24 - fireH);
+          ctx.quadraticCurveTo(18, -14 - fireH * 0.8, 26, -14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = `rgba(254, 240, 138, ${(0.88 * (1 - kp * 0.65)).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.ellipse(2, -22 - fireH * 0.3, 12 * (1 - kp * 0.3), fireH * 0.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
+      ctx.restore(); // end left 2.5D fallback stage
     }
-    ctx.restore(); // end left 2.5D stage
 
     // ── RIGHT PANEL (182×204): Live X-Ray "Battleships" Node Diagram + Verdict ──
     const rx = leftW;

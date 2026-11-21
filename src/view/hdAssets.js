@@ -3187,7 +3187,38 @@ function drawVehicleDamageScars(ctx, pal, isFlir = false, cx = 2, cy = -2) {
 
 function bakeUnitSprite(spriteType, faction, isFlir = false, isDamaged = false) {
   const pal = getHdFactionPalette(faction, isFlir);
+  const isFootCrew = ['inf', 'ass', 'atg', 'mor', 'fpv', 'fpv_fiber', 'rec', 'bmb', 'eng', 'par'].includes(spriteType);
+  const isGroundVeh = ['tnk', 'apc', 'mrl', 'ew', 'rer_station', 'supply_truck', 'tec', 'bal'].includes(spriteType);
   return createSprite(80, 80, 40, 48, (ctx) => {
+    // Offline 2026 miniature base relief: dugout sandbag parapet for foot/drone crews, sculpted AO plinth for armor
+    if (!isFlir && isFootCrew) {
+      ctx.save();
+      // Subtle earthen foxhole saucer under squad
+      ctx.fillStyle = 'rgba(24, 20, 15, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(0, 7.2, 16.5, 7.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Mini sandbag parapet crescent on rear/side rim
+      ctx.strokeStyle = 'rgba(138, 122, 94, 0.72)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 6.2, 15.2, 6.8, 0, Math.PI * 0.92, Math.PI * 1.92);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(58, 48, 34, 0.75)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, 7.2, 15.4, 6.8, 0, Math.PI * 0.94, Math.PI * 1.9);
+      ctx.stroke();
+      ctx.restore();
+    } else if (!isFlir && isGroundVeh) {
+      ctx.save();
+      // Crisp metallic undercarriage plinth shadow for instant readability on concrete/mud
+      ctx.fillStyle = 'rgba(10, 14, 18, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(0, 10.2, 22.5, 10.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     switch (spriteType) {
       case 'tnk': {
         // ── Main Battle Tank (ОБТ: клиновидная башня с ДЗ, ВЛД с ДЗ, кормовая ниша, катки, ствол с эжектором) ──
@@ -4449,6 +4480,26 @@ function bakeUnitSprite(spriteType, faction, isFlir = false, isDamaged = false) 
         }
         break;
       }
+    }
+
+    // Offline directional top-left miniature specular rim & subtle faction contact bevel (0 runtime cost!)
+    if (!isFlir && spriteType !== 'sat') {
+      ctx.save();
+      ctx.strokeStyle = pal.iff;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.ellipse(0, isFootCrew ? 9.4 : 11.2, isFootCrew ? 12.5 : 17.5, isFootCrew ? 5.2 : 7.4, 0, 0.28, Math.PI - 0.28);
+      ctx.stroke();
+      // Top-left directional warm sunlight rim glint across upper hull/helmets
+      ctx.strokeStyle = 'rgba(255, 248, 224, 0.20)';
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-10, -10);
+      ctx.quadraticCurveTo(-2, -14.5, 7, -11);
+      ctx.stroke();
+      ctx.restore();
     }
   });
 }

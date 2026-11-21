@@ -477,7 +477,7 @@ export class GameLoop {
       mode = 'fpv_fiber';
     } else if (aDef.id === 'bmb') {
       mode = 'bomber_flir';
-    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv') {
+    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal') {
       mode = 'fpv_radio';
     } else if (aDef.category === 'infantry' && dist <= 3 && aDef.warhead === 'small_arms') {
       mode = 'assault';
@@ -486,10 +486,12 @@ export class GameLoop {
     if (!mode) return null;
 
     const ewCheck = CombatSystem.isTargetJammedByEw(this.state, attacker, tx, ty);
+    const attackYaw = Math.atan2(ty - attacker.y, tx - attacker.x);
     const spec = {
       mode,
       attackerType: aDef.id,
       targetType: targetTypeId || 'inf',
+      attackYaw,
       jammed: Boolean(res?.jammed),
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
       lang: this.state.lang || 'ru',

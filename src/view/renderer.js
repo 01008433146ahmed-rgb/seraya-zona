@@ -29,6 +29,7 @@ import {
 } from '../core/map.js';
 import { t } from '../i18n.js';
 import { hdAtlas } from './hdAssets.js';
+import { webglStrikeEngine } from './webglStrikeEngine.js';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
@@ -2683,6 +2684,7 @@ export class Renderer {
     this._lastFrameMs = 0;
     damageTracker.reset();
     impactCutaway.dismiss();
+    webglStrikeEngine.sleep();
   }
 
   isCutawayActive() {
@@ -3201,6 +3203,7 @@ export class Renderer {
   hidePipCam() {
     if (this._pipState) {
       soundEngine.stopCamAudio();
+      webglStrikeEngine.sleep();
     }
     this._pipState = null;
     if (this.pipWrap) {
@@ -6688,61 +6691,61 @@ export class Renderer {
     const impactPhase = p >= 0.84;
     const bankRad = Math.sin(timeSec * 4.2 + pip.seed) * 0.16 * (1 - diveP * 0.45);
 
-    // 1. Live banking first-person world ("drone eyes")
-    ctx.save();
-    ctx.translate(W * 0.5, H * 0.5);
-    ctx.rotate(bankRad);
-    ctx.translate(-W * 0.5, -H * 0.5);
+    // 1. Live 3D WebGL perspective dive ("drone eyes") with automatic 2D wireframe fallback
+    const rendered3d = webglStrikeEngine.renderFpvDive(ctx, W, H, pip, diveP, timeSec);
+    if (!rendered3d) {
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      ctx.rotate(bankRad);
+      ctx.translate(-W * 0.5, -H * 0.5);
 
-    // Sky & ground rushing horizon (oversized so banking never exposes edges)
-    const horizonY = H * (0.24 + diveP * 0.28);
-    const skyGrad = ctx.createLinearGradient(0, -40, 0, horizonY);
-    skyGrad.addColorStop(0, isFiber ? '#172838' : '#1b2024');
-    skyGrad.addColorStop(1, isFiber ? '#334d63' : '#3a4046');
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(-50, -50, W + 100, horizonY + 55);
+      const horizonY = H * (0.24 + diveP * 0.28);
+      const skyGrad = ctx.createLinearGradient(0, -40, 0, horizonY);
+      skyGrad.addColorStop(0, isFiber ? '#172838' : '#1b2024');
+      skyGrad.addColorStop(1, isFiber ? '#334d63' : '#3a4046');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(-50, -50, W + 100, horizonY + 55);
 
-    const gndGrad = ctx.createLinearGradient(0, horizonY, 0, H + 50);
-    gndGrad.addColorStop(0, isFiber ? '#2c3d2a' : '#2d332c');
-    gndGrad.addColorStop(1, isFiber ? '#141f14' : '#151915');
-    ctx.fillStyle = gndGrad;
-    ctx.fillRect(-50, horizonY, W + 100, H - horizonY + 60);
+      const gndGrad = ctx.createLinearGradient(0, horizonY, 0, H + 50);
+      gndGrad.addColorStop(0, isFiber ? '#2c3d2a' : '#2d332c');
+      gndGrad.addColorStop(1, isFiber ? '#141f14' : '#151915');
+      ctx.fillStyle = gndGrad;
+      ctx.fillRect(-50, horizonY, W + 100, H - horizonY + 60);
 
-    // Perspective rushing terrain lines & ground patches
-    ctx.strokeStyle = isFiber ? 'rgba(130, 195, 160, 0.25)' : 'rgba(165, 175, 160, 0.22)';
-    ctx.lineWidth = 1;
-    const vx = W * 0.5 + Math.sin(timeSec * 5 + pip.seed) * (1 - diveP) * 14;
-    for (let i = -6; i <= 6; i++) {
-      ctx.beginPath();
-      ctx.moveTo(vx, horizonY);
-      ctx.lineTo(vx + i * 52, H + 40);
-      ctx.stroke();
+      ctx.strokeStyle = isFiber ? 'rgba(130, 195, 160, 0.25)' : 'rgba(165, 175, 160, 0.22)';
+      ctx.lineWidth = 1;
+      const vx = W * 0.5 + Math.sin(timeSec * 5 + pip.seed) * (1 - diveP) * 14;
+      for (let i = -6; i <= 6; i++) {
+        ctx.beginPath();
+        ctx.moveTo(vx, horizonY);
+        ctx.lineTo(vx + i * 52, H + 40);
+        ctx.stroke();
+      }
+      for (let r = 1; r <= 7; r++) {
+        const z = ((r / 7 + diveP * 2.8) % 1);
+        const ry = horizonY + z * z * (H - horizonY + 30);
+        ctx.beginPath();
+        ctx.moveTo(-40, ry);
+        ctx.lineTo(W + 40, ry);
+        ctx.stroke();
+      }
+
+      const scale = 0.45 + diveP * diveP * 2.55;
+      const wobbleX = (isFiber ? 2 : 5.5) * Math.sin(timeSec * 14 + pip.seed) * (1 - diveP * 0.65);
+      const wobbleY = (isFiber ? 1.5 : 4.5) * Math.cos(timeSec * 11 + pip.seed) * (1 - diveP * 0.65);
+      const tx = W * 0.5 + wobbleX;
+      const ty = H * 0.52 + wobbleY;
+      this._drawPipTargetSilhouette(
+        ctx,
+        pip.targetType,
+        tx,
+        ty,
+        scale,
+        isFiber ? '#202b24' : '#1f2326',
+        isFiber ? '#7dd3fc' : '#cbd5e1'
+      );
+      ctx.restore();
     }
-    for (let r = 1; r <= 7; r++) {
-      const z = ((r / 7 + diveP * 2.8) % 1);
-      const ry = horizonY + z * z * (H - horizonY + 30);
-      ctx.beginPath();
-      ctx.moveTo(-40, ry);
-      ctx.lineTo(W + 40, ry);
-      ctx.stroke();
-    }
-
-    // Approaching target silhouette
-    const scale = 0.45 + diveP * diveP * 2.55;
-    const wobbleX = (isFiber ? 2 : 5.5) * Math.sin(timeSec * 14 + pip.seed) * (1 - diveP * 0.65);
-    const wobbleY = (isFiber ? 1.5 : 4.5) * Math.cos(timeSec * 11 + pip.seed) * (1 - diveP * 0.65);
-    const tx = W * 0.5 + wobbleX;
-    const ty = H * 0.52 + wobbleY;
-    this._drawPipTargetSilhouette(
-      ctx,
-      pip.targetType,
-      tx,
-      ty,
-      scale,
-      isFiber ? '#202b24' : '#1f2326',
-      isFiber ? '#7dd3fc' : '#cbd5e1'
-    );
-    ctx.restore();
 
     // 2. Drone nose foreground in lens corners: spinning front propellers + strapped warhead & whiskers
     ctx.save();
@@ -6873,30 +6876,29 @@ export class Renderer {
   }
 
   _renderPipBomberFlir(ctx, W, H, p, timeSec, pip) {
-    // Top-down White-Hot FLIR drop view
-    ctx.fillStyle = '#14171c';
-    ctx.fillRect(0, 0, W, H);
-
-    // Cold ground texture patches
-    ctx.fillStyle = '#1e232a';
-    for (let i = 0; i < 14; i++) {
-      const gx = hash2d(i, pip.seed, 1) * W;
-      const gy = hash2d(i, pip.seed, 2) * H;
-      ctx.fillRect(gx, gy, 28, 14);
-    }
-
-    // Glowing white-hot target centered
+    // Top-down White-Hot FLIR 3D WebGL drop view (with automatic 2D fallback)
+    const rendered3d = webglStrikeEngine.renderFpvDive(ctx, W, H, pip, clamp(p * 0.85, 0, 1), timeSec);
     const cx = W * 0.5 + Math.sin(timeSec * 3) * 3;
     const cy = H * 0.52 + Math.cos(timeSec * 2.5) * 2;
-    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 42);
-    g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-    g.addColorStop(0.5, 'rgba(220, 230, 240, 0.45)');
-    g.addColorStop(1, 'rgba(200, 210, 220, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-    ctx.fill();
-    this._drawPipTargetSilhouette(ctx, pip.targetType, cx, cy, 1.35, '#ffffff', '#e2e8f0');
+    if (!rendered3d) {
+      ctx.fillStyle = '#14171c';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#1e232a';
+      for (let i = 0; i < 14; i++) {
+        const gx = hash2d(i, pip.seed, 1) * W;
+        const gy = hash2d(i, pip.seed, 2) * H;
+        ctx.fillRect(gx, gy, 28, 14);
+      }
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 42);
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      g.addColorStop(0.5, 'rgba(220, 230, 240, 0.45)');
+      g.addColorStop(1, 'rgba(200, 210, 220, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+      ctx.fill();
+      this._drawPipTargetSilhouette(ctx, pip.targetType, cx, cy, 1.35, '#ffffff', '#e2e8f0');
+    }
 
     // Falling bomb reticle shrinking to center
     if (p < 0.78) {
