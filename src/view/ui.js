@@ -71,6 +71,7 @@ export class UIManager {
     this.lang = DEFAULT_LANG;
     this.muted = false;
     this.beginnerMode = true;
+    this.progress = { completed: {} };
     this.handlers = {};
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
@@ -129,6 +130,13 @@ export class UIManager {
   setBeginnerMode(enabled) {
     this.beginnerMode = enabled !== false;
     this.refreshAllVisibleScreens();
+  }
+
+  setProgress(profile) {
+    this.progress = profile && typeof profile === 'object' ? profile : { completed: {} };
+    if (!this._isHidden('title-screen')) {
+      this.renderTitleScreen();
+    }
   }
 
   isCheatSheetOpen() {
@@ -586,11 +594,23 @@ export class UIManager {
         ? `<span class="tag tag-amber">${t(lang, 'tutorial.badge', { n: sc.lessonIndex || idx + 1 })}</span>`
         : `<span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>`;
 
+      const progRec = this.progress?.completed?.[sc.id] || null;
+      const progBadge = progRec
+        ? `<span class="sc-prog-badge" title="${t(lang, 'prog.best_turns', { turns: progRec.bestTurns })}">
+             <span class="sc-prog-ok">${t(lang, 'prog.completed')}</span>
+             <span class="sc-prog-stars">${'★'.repeat(progRec.stars)}${'☆'.repeat(3 - progRec.stars)}</span>
+           </span>`
+        : '';
+
+      card.classList.toggle('sc-done', Boolean(progRec));
       card.innerHTML = `
         <div class="sc-head">
           <canvas class="sc-thumb" width="84" height="50"></canvas>
           <div class="sc-title-col">
-            <div class="sc-name">${t(lang, sc.nameKey)}</div>
+            <div class="sc-name-row">
+              <div class="sc-name">${t(lang, sc.nameKey)}</div>
+              ${progBadge}
+            </div>
             <div class="sc-badges">
               ${lessonBadge}
               <span class="tag ${factionTagClass}">${t(lang, `faction.${sc.playerFaction}.short`)}</span>
@@ -3068,7 +3088,13 @@ export class UIManager {
     this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
 
     const s = state.stats || {};
+    const earnedStars = this.lastAarData?.earnedStars || 0;
+    const starHtml =
+      isWin && earnedStars > 0
+        ? `<div class="aar-stars-pill">${t(lang, `prog.stars_${Math.max(1, Math.min(3, earnedStars))}`)}</div>`
+        : '';
     this._el('go-stats').innerHTML = `
+      ${starHtml}
       <div>${state.winReasonKey ? t(lang, state.winReasonKey) : ''}</div>
       <div style="margin-top:4px;color:var(--text-muted)">${t(lang, 'gameover.stats_line', {
         kills: s.playerKills || 0,

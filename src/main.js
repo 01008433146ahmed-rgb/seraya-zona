@@ -36,6 +36,11 @@ import { Renderer } from './view/renderer.js';
 import { soundEngine } from './view/sound.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
+import {
+  loadProfile,
+  updateSavedSettings,
+  recordMissionVictory
+} from './view/storage.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -52,31 +57,21 @@ export class GameLoop {
     this.lastLaunchConfig = null;
     this.rafId = null;
 
-    this._savedGfxMode = null;
-    this._savedBeginnerMode = true;
-    try {
-      const stored = window.localStorage?.getItem('gz2026_gfx_mode');
-      if (stored === 'hd25d' || stored === 'schematic') {
-        this._savedGfxMode = stored;
-      }
-      const begStored = window.localStorage?.getItem('gz2026_beginner_mode');
-      if (begStored === '0' || begStored === 'false') {
-        this._savedBeginnerMode = false;
-      }
-    } catch {
-      // Ignore storage access errors in restricted contexts
-    }
+    this.profile = loadProfile();
+    const saved = this.profile.settings;
+    this._savedGfxMode = saved.graphicsMode || 'hd25d';
+    this._savedBeginnerMode = saved.beginnerMode !== false;
 
     this.uiState = {
       showThreatMap: false,
       showSupplyLines: false,
       showEwOverlay: true,
       cameraMode: 'optic',
-      graphicsMode: this._savedGfxMode || 'hd25d',
-      strikeCamMode: 'full',
-      pipEnabled: true,
+      graphicsMode: this._savedGfxMode,
+      strikeCamMode: saved.strikeCamMode || 'full',
+      pipEnabled: (saved.strikeCamMode || 'full') !== 'off',
       beginnerMode: this._savedBeginnerMode,
-      guideEnabled: true,
+      guideEnabled: saved.guideEnabled !== false,
       guideStep: null,
       activeIntelContact: null,
       hoverPath: null,
@@ -148,6 +143,14 @@ export class GameLoop {
     window.addEventListener('resize', () => this.renderer?.resize());
     window.addEventListener('keydown', (e) => this._handleKeyDown(e));
 
+    this.ui.setProgress?.(this.profile);
+    if (this.profile.settings?.lang) {
+      this.ui.setLanguage(this.profile.settings.lang);
+    }
+    if (this.profile.settings?.muted) {
+      soundEngine.muted = true;
+      this.ui.setMuted(true);
+    }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
     this._startRenderLoop();
@@ -261,6 +264,7 @@ export class GameLoop {
   toggleLanguage() {
     const idx = SUPPORTED_LANGS.indexOf(this.ui.lang);
     const next = SUPPORTED_LANGS[(idx + 1) % SUPPORTED_LANGS.length];
+    this.profile = updateSavedSettings({ lang: next });
     this.ui.setLanguage(next);
     if (this.state) {
       this.state.lang = next;
@@ -271,6 +275,7 @@ export class GameLoop {
 
   toggleGuide() {
     this.uiState.guideEnabled = !this.uiState.guideEnabled;
+    this.profile = updateSavedSettings({ guideEnabled: this.uiState.guideEnabled });
     this._computeGuideStep();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
@@ -350,6 +355,7 @@ export class GameLoop {
   toggleMute() {
     soundEngine.init();
     const muted = soundEngine.toggleMute();
+    this.profile = updateSavedSettings({ muted });
     this.ui.setMuted(muted);
   }
 
@@ -364,11 +370,7 @@ export class GameLoop {
     const next = this.uiState.graphicsMode === 'hd25d' ? 'schematic' : 'hd25d';
     this.uiState.graphicsMode = next;
     this._savedGfxMode = next;
-    try {
-      window.localStorage?.setItem('gz2026_gfx_mode', next);
-    } catch {
-      // Ignore storage errors
-    }
+    this.profile = updateSavedSettings({ graphicsMode: next });
     soundEngine.playRadioClick();
     if (this.state) {
       this.ui.updateHud(this.state, this.uiState);
@@ -382,11 +384,7 @@ export class GameLoop {
     const next = !this.uiState.beginnerMode;
     this.uiState.beginnerMode = next;
     this._savedBeginnerMode = next;
-    try {
-      window.localStorage?.setItem('gz2026_beginner_mode', next ? '1' : '0');
-    } catch {
-      // Ignore storage errors
-    }
+    this.profile = updateSavedSettings({ beginnerMode: next });
     soundEngine.playRadioClick();
     this.ui.setBeginnerMode(next);
   }
@@ -406,6 +404,7 @@ export class GameLoop {
     const next = order[(order.indexOf(cur) + 1) % order.length];
     this.uiState.strikeCamMode = next;
     this.uiState.pipEnabled = next !== 'off';
+    this.profile = updateSavedSettings({ strikeCamMode: next });
     if (next === 'off') {
       this.renderer?.hidePipCam();
       this.renderer?.dismissCutaway?.();
@@ -1180,15 +1179,21 @@ export class GameLoop {
     if (!this.state) return;
     this._recordTurnSnapshot();
     soundEngine.stopCamAudio();
+    let earnedStars = 0;
     if (this.state.winner === 'player') {
       soundEngine.playVictory();
+      const rec = recordMissionVictory(this.state);
+      this.profile = rec.profile;
+      earnedStars = rec.stars;
+      this.ui.setProgress?.(this.profile);
     } else {
       soundEngine.playDefeat();
     }
     this.ui.showGameOver(this.state, {
       turnHistory: this._turnHistory,
       combatLog: this.uiState.combatLog,
-      unitBreachStats: this._unitBreachStats
+      unitBreachStats: this._unitBreachStats,
+      earnedStars
     });
   }
 

@@ -1,0 +1,5 @@
+# Build artifacts & local temp files
+dist/
+*.tmp
+.DS_Store
+Thumbs.db

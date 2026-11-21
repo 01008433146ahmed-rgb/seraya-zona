@@ -1090,7 +1090,14 @@ export const I18N = {
     'beacon.step2_hq': 'ШАГ 2: Выберите эту цель!',
     'beacon.step2_preview': 'ШАГ 2: Потом сюда',
     'coach.action_now_label': 'ЧТО НАЖАТЬ СЕЙЧАС:',
-    'coach.why_plain_label': 'Зачем это в бою:'
+    'coach.why_plain_label': 'Зачем это в бою:',
+
+    // ── Phase 6: Player Progression, Star Rating & Saved Settings ──
+    'prog.completed': '✓ Пройдено',
+    'prog.best_turns': 'Рекорд: {turns} х.',
+    'prog.stars_3': '★★★ Блестящая победа (без потерь и быстро!)',
+    'prog.stars_2': '★★☆ Уверенная победа (минимальные потери)',
+    'prog.stars_1': '★☆☆ Задача выполнена'
   },
 
   en: {
@@ -2176,7 +2183,14 @@ export const I18N = {
     'beacon.step2_hq': 'STEP 2: Click this target!',
     'beacon.step2_preview': 'STEP 2: Target next',
     'coach.action_now_label': 'CLICK NOW:',
-    'coach.why_plain_label': 'Why it works:'
+    'coach.why_plain_label': 'Why it works:',
+
+    // ── Phase 6: Player Progression, Star Rating & Saved Settings ──
+    'prog.completed': '✓ Completed',
+    'prog.best_turns': 'Best: {turns}t',
+    'prog.stars_3': '★★★ Brilliant Victory (0 losses & fast clear!)',
+    'prog.stars_2': '★★☆ Solid Victory (minimal losses)',
+    'prog.stars_1': '★☆☆ Mission Accomplished'
   }
 };
 

@@ -3570,3 +3570,49 @@ button, select {
   font-style: italic;
   line-height: 1.35;
 }
+
+/* ═══ PHASE 6: MISSION COMPLETION CHECKMARKS & STAR RATINGS ═══ */
+.scenario-card.sc-done {
+  border-color: rgba(74, 222, 128, 0.52);
+}
+
+.sc-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sc-prog-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(20, 83, 45, 0.55);
+  border: 1px solid rgba(74, 222, 128, 0.58);
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.sc-prog-ok {
+  color: #86efac;
+}
+
+.sc-prog-stars {
+  color: #fde047;
+  letter-spacing: 1px;
+}
+
+.aar-stars-pill {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgba(120, 53, 15, 0.52);
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+}
