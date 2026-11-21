@@ -542,14 +542,23 @@ function genDefense(state) {
 function genRandomBattle(state) {
   const w = state.width;
   const h = state.height;
-  const streamY = Math.floor(h * 0.48);
-  const bx1 = Math.max(3, Math.floor(w * 0.25));
-  const bx2 = Math.min(w - 4, Math.floor(w * 0.72));
+  // Guarantee deep safe rear (>= 6-7 tiles from both HQs to any river bridge!)
+  const midY = Math.floor(h / 2);
+  const centerX = Math.floor(w / 2);
+  const playerHqY = h - 2;
+  const enemyHqY = 1;
 
-  // Rolling hills
+  // Place two bridges at safe flanking axes so EVERY bridge is >= 7-8 Manhattan tiles from both HQs (never 3 tiles!)
+  // while keeping the battlefield brisk and traversable within supply truck reach.
+  const minVert = Math.min(Math.abs(midY - playerHqY), Math.abs(midY - enemyHqY));
+  const minLatOffset = Math.max(3, 8 - minVert);
+  let bx1 = Math.max(2, centerX - minLatOffset);
+  let bx2 = Math.min(w - 3, centerX + minLatOffset);
+
+  // Rolling hills kept away from immediate HQ rear spawn tiles
   for (let i = 0; i < 4; i++) {
     const hx = nextRandInt(state, 2, w - 3);
-    const hy = nextRandInt(state, 2, h - 3);
+    const hy = nextRandInt(state, 3, h - 4);
     const hr = nextRandInt(state, 1, 2);
     for (let dy = -hr; dy <= hr; dy++) {
       for (let dx = -hr; dx <= hr; dx++) {
@@ -560,14 +569,14 @@ function genRandomBattle(state) {
     }
   }
 
-  // Shallow stream
+  // Central river/stream strictly through the middle belt (minimum 6 tiles from both HQ lines on h>=14)
   for (let x = 0; x < w; x++) {
-    const sy = Math.max(3, Math.min(h - 4, streamY + (x > w / 2 ? -1 : 0)));
+    const sy = Math.max(4, Math.min(h - 5, midY));
     setTileTerrain(state, x, sy, 'water');
     setTileElevation(state, x, sy, 0);
   }
 
-  // Cross-map roads & bridges
+  // Cross-map roads & bridges linking both flanks cleanly without cutting into HQ bunkers
   carveOrthogonalRoad(state, [
     { x: 2, y: h - 2 },
     { x: bx1, y: h - 2 },
@@ -575,21 +584,21 @@ function genRandomBattle(state) {
     { x: w - 3, y: 1 }
   ]);
   carveOrthogonalRoad(state, [
-    { x: bx1, y: Math.floor(h * 0.72) },
-    { x: bx2, y: Math.floor(h * 0.72) },
+    { x: bx1, y: Math.min(h - 3, midY + 3) },
+    { x: bx2, y: Math.min(h - 3, midY + 3) },
     { x: bx2, y: 1 }
   ]);
 
-  // Scattered woods, villages, craters
+  // Scattered woods, strongpoint buildings (great bridgehead cover!), ruins, craters
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const tile = getTile(state, x, y);
       if (!tile || tile.type !== 'grass') continue;
       const r = nextRand(state);
       if (r < 0.14) setTileTerrain(state, x, y, 'forest');
-      else if (r < 0.19 && y >= 2 && y <= h - 3) setTileTerrain(state, x, y, 'building');
-      else if (r < 0.23) setTileTerrain(state, x, y, 'ruins');
-      else if (r < 0.27) setTileTerrain(state, x, y, 'crater');
+      else if (r < 0.20 && y >= 2 && y <= h - 3) setTileTerrain(state, x, y, 'building');
+      else if (r < 0.24) setTileTerrain(state, x, y, 'ruins');
+      else if (r < 0.28) setTileTerrain(state, x, y, 'crater');
     }
   }
 }
@@ -692,19 +701,33 @@ function genTutorial2(state) {
 function genTutorial3(state) {
   const w = state.width;
   const h = state.height;
+  // Central night highway from player rear (y=11) through the APC roadblock (y=5) to enemy HQ (y=1)
   for (let y = 0; y < h; y++) {
     setTileTerrain(state, 6, y, 'road');
   }
-  // Enemy northern trench belt + flanking buildings
-  for (const [x, y] of [[4, 3], [5, 3], [7, 3], [8, 3]]) {
+  // Fortified roadblock choke belt at y=5: APC entrenched at [6,5], urban blocks sealing straight bypass
+  setTileTerrain(state, 6, 5, 'trench');
+  for (const [x, y] of [[3, 5], [4, 5], [5, 5], [7, 5], [8, 5], [9, 5]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'urban_block');
+  }
+  // Outer flank woods & craters (slow approach so center breakthrough via APC & EW is the main line)
+  for (const [x, y] of [[1, 5], [2, 5], [10, 5], [11, 5], [2, 4], [10, 4], [4, 2], [8, 2]]) {
+    if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'forest');
+  }
+  // Enemy HQ perimeter trenches & EW bunker position around [6,1]
+  for (const [x, y] of [[5, 2], [7, 2], [5, 3], [7, 3]]) {
     if (isInBounds(state, x, y)) setTileTerrain(state, x, y, 'trench');
   }
-  setTileTerrain(state, 4, 5, 'building');
-  setTileElevation(state, 4, 5, 1);
-  setTileTerrain(state, 8, 5, 'building');
-  setTileElevation(state, 8, 5, 1);
-  setTileTerrain(state, 5, 5, 'ruins');
-  setTileTerrain(state, 7, 5, 'crater');
+  // Player night staging cover (y=7..8) for ATGM, Fiber-FPV, and Assault teams
+  setTileTerrain(state, 4, 8, 'building');
+  setTileElevation(state, 4, 8, 1);
+  setTileTerrain(state, 8, 8, 'building');
+  setTileElevation(state, 8, 8, 1);
+  setTileTerrain(state, 5, 7, 'ruins');
+  setTileTerrain(state, 7, 7, 'trench');
+  setTileTerrain(state, 6, 7, 'crater');
+  setTileTerrain(state, 5, 8, 'forest');
+  setTileTerrain(state, 7, 8, 'forest');
 }
 
 export function generateMap(state) {

@@ -369,52 +369,78 @@ function normalizeSelectionList(selection) {
   return [];
 }
 
-function buildDefaultBattlegroup(state, factionId, budget) {
-  const pool = UNIT_LIST.filter(
-    (u) => (u.faction === 'both' || u.faction === factionId) && !u.oneShot && !u.isHq && u.id !== 'for' && u.cost > 0
-  );
-  const preferredOrder = [
-    'inf',
-    'atg',
-    'fpv',
-    'rec',
-    'apc',
-    'supply_truck',
-    'mor',
-    'ew',
-    'fpv_fiber',
-    'tnk',
-    'tec',
-    'rer_station',
-    'eng',
-    'ass'
-  ];
+/**
+ * Build a balanced combined-arms battlegroup tailored to faction & commander specialty.
+ * ALWAYS guarantees a strong frontline guard (minimum 2 Infantry/Assault + 1 ATGM = >=3 frontline combat squads)
+ * so NO commander preset (including EW Specialist) ever spawns as naked fragile antennas!
+ */
+export function buildCommanderBattlegroup(state, factionId, budget, commanderTraitId = null) {
+  const isRed = factionId === 'red';
+  const maxSupportCaps = { ew: 1, rer_station: 1, supply_truck: 1, rec: 1 };
 
+  // Curated combined-arms rosters per faction & commander doctrine — ALL guarantee >= 2-3 frontline squads (inf/ass/atg)
+  // AND symmetric combat power between BLUE & RED so equal-conditions skirmishes stay strictly balanced (45-55%)!
+  const DOCTRINE_ROSTERS = {
+    ew_specialist: isRed
+      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor']
+      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor'],
+    uav_ace: isRed
+      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor']
+      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor'],
+    artillery_master: isRed
+      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew'],
+    stormtrooper: isRed
+      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew'],
+    logistics_chief: isRed
+      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew'],
+    future_general: isRed
+      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
+      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
+  };
+
+  const fallbackOrder = isRed
+    ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv', 'apc', 'mor', 'ew', 'fpv_fiber', 'ass', 'tnk']
+    : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ass', 'mor', 'ew', 'apc', 'eng'];
+
+  const order = (commanderTraitId && DOCTRINE_ROSTERS[commanderTraitId]) || fallbackOrder;
   const counts = new Map();
   let spent = 0;
 
-  // Seed core combined-arms backbone first
-  for (const id of preferredOrder) {
+  for (const id of order) {
     const t = getUnitType(id);
     if (!t || (t.faction !== 'both' && t.faction !== factionId)) continue;
+    const cap = maxSupportCaps[id];
+    if (cap != null && (counts.get(id) || 0) >= cap) continue;
     if (spent + t.cost <= budget) {
       counts.set(id, (counts.get(id) || 0) + 1);
       spent += t.cost;
     }
   }
 
-  // Fill remaining budget deterministically
+  // Spend leftover points only on combat units (never stacking extra naked EW/RER/supply trucks!)
+  const combatFillers = ['inf', 'ass', 'atg', 'fpv_fiber', 'fpv', 'mor', 'eng', 'bmb'];
   let guard = 0;
-  while (spent < budget && guard < 40) {
+  while (spent < budget && guard < 30) {
     guard++;
-    const affordable = pool.filter((u) => u.cost <= budget - spent);
+    const affordable = combatFillers
+      .map((id) => getUnitType(id))
+      .filter((u) => u && (u.faction === 'both' || u.faction === factionId) && u.cost > 0 && u.cost <= budget - spent);
     if (affordable.length === 0) break;
-    const pick = affordable[Math.floor(nextRand(state) * affordable.length)];
+    const pick = state
+      ? affordable[Math.floor(nextRand(state) * affordable.length)]
+      : affordable[0];
     counts.set(pick.id, (counts.get(pick.id) || 0) + 1);
     spent += pick.cost;
   }
 
   return Array.from(counts.entries()).map(([id, n]) => ({ id, n }));
+}
+
+function buildDefaultBattlegroup(state, factionId, budget, commanderTraitId = null) {
+  return buildCommanderBattlegroup(state, factionId, budget, commanderTraitId);
 }
 
 function canPlaceOnTile(state, uType, team, x, y) {
@@ -454,10 +480,10 @@ function scoreSpawnTile(state, uType, team, x, y, hub) {
   let score = 0;
   const distToFront = isPlayer ? h - 1 - y : y;
 
-  // Artillery/support prefer rear; Supply Truck anchors a flank within HQ leash (4-5t from HQ)
-  if (uType.category === 'artillery' || uType.id === 'rec' || uType.id === 'rer_station') {
+  // Artillery/support/EW prefer rear center near HQ so EW dome shields the core battlegroup & HQ on Turn 1!
+  if (uType.category === 'artillery' || uType.id === 'rec' || uType.id === 'rer_station' || uType.id === 'ew') {
     score -= distToFront * 2;
-    score -= Math.abs(x - cx) * 1.4;
+    score -= Math.abs(x - cx) * 2.4;
   } else if (uType.id === 'supply_truck') {
     // Anchor the right/outer flank ~4-5 tiles from central HQ so its R=4 dome covers flank squads on Turn 1!
     const flankTargetX = Math.min(w - 3, cx + 4);
@@ -920,13 +946,22 @@ function placeTutorialForces(state) {
     return true;
   }
   if (scId === 'tut_3_night_hq') {
-    state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 7));
-    state.units.push(createUnit(state, 'ass', 'player', 6, 6, { attachments: ['thermal_optics'] }));
-    state.units.push(createUnit(state, 'atg', 'player', 7, 6, { attachments: ['thermal_optics'] }));
-    state.units.push(createUnit(state, 'rec', 'player', 4, 7));
-    state.units.push(createUnit(state, 'supply_truck', 'player', 8, 8));
+    // Tune enemy HQ bunker HP for a crisp 3-5 turn night-raid tutorial (requires real fire + missile, never a Turn-1 walk-in!)
+    const enemyHq = state.units.find((u) => u.team === 'enemy' && u.typeId === 'hq_bunker');
+    if (enemyHq) {
+      enemyHq.maxHp = 240;
+      enemyHq.hp = 240;
+    }
 
-    const enemyEw = createUnit(state, 'ew', 'enemy', 4, 2);
+    // Player task force staged 9-10 tiles south of Enemy HQ [6,1]
+    state.units.push(createUnit(state, 'rec', 'player', 4, 10));
+    state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 9));
+    state.units.push(createUnit(state, 'ass', 'player', 6, 10, { attachments: ['thermal_optics'] }));
+    state.units.push(createUnit(state, 'atg', 'player', 8, 10, { attachments: ['thermal_optics'] }));
+    state.units.push(createUnit(state, 'supply_truck', 'player', 9, 11));
+
+    // Enemy EW / Air-Defense shield next to HQ [6,1] (within 4t -> blocks cruise missiles by 90% until destroyed!)
+    const enemyEw = createUnit(state, 'ew', 'enemy', 5, 3);
     enemyEw.ewActive = true;
     state.units.push(enemyEw);
     state.ewZones.push({
@@ -935,12 +970,13 @@ function placeTutorialForces(state) {
       team: 'enemy',
       x: enemyEw.x,
       y: enemyEw.y,
-      radius: 4,
+      radius: 3,
       turn: 1,
-      turnsLeft: 2,
+      turnsLeft: 3,
       active: true
     });
-    state.units.push(createUnit(state, 'apc', 'enemy', 7, 3));
+    // Enemy APC entrenched directly on the highway choke point [6,5] blocking any rush toward HQ!
+    state.units.push(createUnit(state, 'apc', 'enemy', 6, 5));
     return true;
   }
   return false;
@@ -1010,7 +1046,8 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
       playerList = buildDefaultBattlegroup(
         state,
         state.playerFaction,
-        state.budget || GAME_CONSTANTS.DEFAULT_BUDGET
+        state.budget || GAME_CONSTANTS.DEFAULT_BUDGET,
+        state.commanders?.player?.traitId || null
       );
     }
   }
@@ -1024,10 +1061,18 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   if (scenario?.presetForces?.enemy) {
     enemyList = normalizeSelectionList(scenario.presetForces.enemy);
   } else {
-    const diffBonus = AI_DIFFICULTIES[state.aiDifficulty]?.budgetBonus || 0;
-    const baseBudget = playerCost > 0 ? playerCost : (state.budget || GAME_CONSTANTS.DEFAULT_BUDGET);
+    // Free Battle parity: keep AI budget equal to player's (no unfair army-size snowball; Hard AI wins via tactics/focusFire!)
+    const rawDiffBonus = AI_DIFFICULTIES[state.aiDifficulty]?.budgetBonus || 0;
+    const diffBonus = state.scenarioId === 'free_battle' ? Math.min(1, rawDiffBonus) : rawDiffBonus;
+    const maxAllowedBudget = state.budget || GAME_CONSTANTS.DEFAULT_BUDGET;
+    const baseBudget = playerCost > 0 ? Math.min(playerCost, maxAllowedBudget) : maxAllowedBudget;
     const aiBudget = baseBudget + diffBonus;
-    enemyList = buildDefaultBattlegroup(state, state.aiFaction, aiBudget);
+    enemyList = buildDefaultBattlegroup(
+      state,
+      state.aiFaction,
+      aiBudget,
+      state.commanders?.enemy?.traitId || null
+    );
   }
 
   if (state.scenarioId === 'kyiv_highway_2022') {
@@ -1253,17 +1298,20 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
     checkAdjacentEvacuationsForCarrier(state, unit);
 
-    // Infantry capturing an unguarded enemy Field HQ (КП) brings instant victory
+    // Infantry can ONLY capture a critically crippled (<=15% HP) enemy Field HQ with ZERO living guards within 2 tiles!
     if (uType?.category === 'infantry' && !uType.staticObj) {
       const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
       const enemyHq = getAliveUnits(state, oppTeam).find(
         (u) => u.typeId === 'hq_bunker' && manhattanDist(unit.x, unit.y, u.x, u.y) <= 1
       );
       if (enemyHq) {
+        const maxHqHp = enemyHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450;
+        const captureHpLimit = Math.floor(maxHqHp * (GAME_CONSTANTS.HQ_CAPTURE_MAX_HP_RATIO ?? 0.15));
+        const guardRadius = GAME_CONSTANTS.HQ_CAPTURE_GUARD_RADIUS ?? 2;
         const guarded = getAliveUnits(state, oppTeam).some(
-          (g) => g.uid !== enemyHq.uid && g.embarkedInId === null && manhattanDist(g.x, g.y, enemyHq.x, enemyHq.y) <= 1
+          (g) => g.uid !== enemyHq.uid && g.embarkedInId === null && manhattanDist(g.x, g.y, enemyHq.x, enemyHq.y) <= guardRadius
         );
-        if (!guarded) {
+        if (enemyHq.hp <= captureHpLimit && !guarded) {
           enemyHq.hp = 0;
           enemyHq.alive = false;
           enemyHq.captured = true;
@@ -2038,7 +2086,13 @@ export function startTeamTurn(state, team) {
         unit.status === 'exhausted' || (unit.outOfSupplyTurns || 0) >= 2
           ? (GAME_CONSTANTS.EXHAUSTED_AP_PENALTY || 2)
           : GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY;
-      nextAp = Math.max(1, nextAp - supplyPenalty);
+      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but non-suppressed combat squads
+      // with maxAp >= 3 still retain 2 AP so they can fire in place instead of freezing permanently at enemy HQ!
+      const minFloor =
+        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded
+          ? 2
+          : 1;
+      nextAp = Math.max(minFloor, nextAp - supplyPenalty);
     }
     if (unit.status === 'immobilized') {
       // Immobilized units cannot move (0 move tiles) but keep limited turret/fire AP if applicable
@@ -2289,6 +2343,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
 
 export const UnitManager = Object.freeze({
   createUnit,
+  buildCommanderBattlegroup,
   spawnScenarioForces,
   moveUnit,
   deployParatrooper,

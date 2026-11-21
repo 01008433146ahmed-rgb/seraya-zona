@@ -277,7 +277,10 @@ export class GameLoop {
   toggleCameraMode() {
     this.uiState.cameraMode = this.uiState.cameraMode === 'flir' ? 'optic' : 'flir';
     soundEngine.playRadioClick();
-    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    if (this.state) {
+      this._computeGuideStep();
+      this.ui.updateHud(this.state, this.uiState);
+    }
   }
 
   togglePip() {
@@ -1140,12 +1143,26 @@ export class GameLoop {
       this.uiState.guideStep = null;
       return;
     }
+    const lang = s.lang || 'ru';
+    // Lesson 3 ("Night Raid on HQ"): First micro-step on Turn 1 is switching UAV optics to FLIR thermal mode (V key / button)
+    if (s.scenarioId === 'tut_3_night_hq' && s.turn === 1 && this.uiState.cameraMode !== 'flir') {
+      this.uiState.guideStep = {
+        kind: 'toggle_flir',
+        unitId: null,
+        fromTile: null,
+        toTile: null,
+        moveText: t(lang, 'coach.move_flir'),
+        whyText: t(lang, 'coach.why_flir'),
+        accent: '#f59e0b',
+        highlightBtnId: 'btn-cam-mode'
+      };
+      return;
+    }
     const best = AIController.computeBestPlayerMove(s);
     if (!best) {
       this.uiState.guideStep = null;
       return;
     }
-    const lang = s.lang || 'ru';
     const resolved = {};
     for (const [k, v] of Object.entries(best.params || {})) {
       if (typeof v === 'string' && v.startsWith('unit.')) {

@@ -408,9 +408,17 @@ function computeCounterMultiplier(unitType, warhead, targetType, tile, attacker)
     }
 
     if (
-      (unitType.id === 'ass' || unitType.abilities?.includes('clear_building')) &&
-      (tile?.type === 'building' || tile?.type === 'bunker' || tile?.type === 'ruins' || targetType.id === 'for')
+      (unitType.id === 'inf' || unitType.id === 'ass' || unitType.id === 'eng' || unitType.id === 'par' || unitType.abilities?.includes('clear_building')) &&
+      (tile?.type === 'building' || tile?.type === 'bunker' || tile?.type === 'ruins' || targetType.id === 'for' || targetType.id === 'hq_bunker')
     ) {
+      // Close-quarters bunker assault (RPGs / breaching charges / grenades) overcomes heavy bunker armor
+      if (targetType.id === 'hq_bunker') {
+        const hqMult = unitType.id === 'ass' || unitType.id === 'eng' ? 1.55 : unitType.id === 'par' ? 1.35 : 1.2;
+        mult = Math.max(mult, 1.0) * hqMult;
+      } else if (unitType.id !== 'inf') {
+        mult *= 1.35;
+      }
+    } else if (targetType.id === 'hq_bunker' && (warhead.destroysCover || unitType.abilities?.includes('destroy_cover'))) {
       mult *= 1.35;
     }
 
@@ -1989,6 +1997,18 @@ export function getUnitRelationships(state, unit) {
  * @param {object} state
  * @returns {{ over: boolean, winner: string|null, winReasonKey: string|null }}
  */
+export function canCaptureHq(state, hqUnit) {
+  if (!state || !hqUnit || !hqUnit.alive || hqUnit.typeId !== 'hq_bunker') return false;
+  const maxHp = hqUnit.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450;
+  const maxCaptureHp = Math.floor(maxHp * (GAME_CONSTANTS.HQ_CAPTURE_MAX_HP_RATIO ?? 0.15));
+  if (hqUnit.hp > maxCaptureHp) return false;
+  const guardRadius = GAME_CONSTANTS.HQ_CAPTURE_GUARD_RADIUS ?? 2;
+  const guarded = getAliveUnits(state, hqUnit.team).some(
+    (g) => g.uid !== hqUnit.uid && g.embarkedInId === null && manhattanDist(g.x, g.y, hqUnit.x, hqUnit.y) <= guardRadius
+  );
+  return !guarded;
+}
+
 export function checkVictory(state) {
   if (!state) return { over: false, winner: null, winReasonKey: null };
   if (state.over) {
@@ -2080,6 +2100,7 @@ export const CombatSystem = Object.freeze({
   executeRecon,
   activateEw,
   getTeamHqUnit,
+  canCaptureHq,
   hasAirDefenseCover,
   hasHqAirDefenseCover,
   hasLiveSpotterForZone,

@@ -216,7 +216,7 @@ export class UIManager {
     this.hideBriefing();
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._showScreen('army-screen');
-    this.applyArmyPreset('balanced');
+    this.applyArmyPreset('commander');
   }
 
   showGameScreen() {
@@ -666,22 +666,33 @@ export class UIManager {
     }));
   }
 
-  applyArmyPreset(presetId = 'balanced') {
+  applyArmyPreset(presetId = 'commander') {
     this._resetArmySelection();
     this.activeArmyPreset = presetId;
     const maxB = this.getArmyBudgetMax();
     const isRed = this.briefFaction === 'red';
 
+    if (presetId === 'commander') {
+      const cmd = this.getSelectedCommander();
+      const group = UnitManager.buildCommanderBattlegroup(null, this.briefFaction, maxB, cmd?.traitId || null);
+      for (const item of group) {
+        this.armySelection[item.id] = (this.armySelection[item.id] || 0) + item.n;
+      }
+      this.renderArmyBuilder();
+      return;
+    }
+
+    // All BTG presets guarantee >= 2-3 frontline squads (Infantry / Assault / ATGM) to hold bridges & protect HQ!
     const PRESETS = {
       balanced: isRed
-        ? ['rec', 'supply_truck', 'inf', 'inf', 'fpv', 'ew', 'apc', 'tnk', 'mor', 'ass', 'fpv_fiber', 'mrl']
-        : ['rec', 'supply_truck', 'inf', 'inf', 'fpv_fiber', 'atg', 'ew', 'ass', 'fpv', 'mor', 'rer_station', 'apc', 'eng'],
+        ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv', 'ew', 'apc', 'mor', 'fpv_fiber', 'tnk']
+        : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'ew', 'fpv', 'mor', 'rer_station', 'eng'],
       hq_hunters: isRed
-        ? ['rec', 'rer_station', 'fpv_fiber', 'fpv', 'fpv', 'ew', 'bmb', 'supply_truck', 'tec', 'inf', 'fpv_fiber', 'hel']
-        : ['rec', 'rer_station', 'fpv_fiber', 'fpv_fiber', 'fpv', 'ew', 'bmb', 'supply_truck', 'tec', 'inf', 'aid', 'atg'],
+        ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ew', 'rer_station', 'bmb', 'ass', 'fpv']
+        : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ew', 'rer_station', 'bmb', 'ass', 'fpv_fiber'],
       urban: isRed
-        ? ['ass', 'ass', 'inf', 'inf', 'apc', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'bmb', 'fpv_fiber', 'tnk']
-        : ['ass', 'ass', 'inf', 'inf', 'eng', 'mor', 'bmb', 'fpv_fiber', 'supply_truck', 'rec', 'ew', 'apc', 'atg']
+        ? ['ass', 'ass', 'inf', 'inf', 'atg', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'fpv_fiber', 'apc']
+        : ['ass', 'ass', 'inf', 'inf', 'atg', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'fpv_fiber', 'bmb']
     };
 
     const picks = PRESETS[presetId] || PRESETS.balanced;
@@ -697,7 +708,7 @@ export class UIManager {
   }
 
   autoPickArmy() {
-    this.applyArmyPreset(this.activeArmyPreset || 'balanced');
+    this.applyArmyPreset(this.activeArmyPreset || 'commander');
   }
 
   getArmyRoleCoverage() {
@@ -788,13 +799,51 @@ export class UIManager {
     this.renderArmyBuilder();
   }
 
+  ensureFrontlineInfantryAndFill() {
+    const maxB = this.getArmyBudgetMax();
+    const infIds = ['inf', 'ass', 'par', 'eng'];
+    const countInf = () => infIds.reduce((s, id) => s + (this.armySelection[id] || 0), 0);
+
+    // Free up budget from non-essential support/duplicates if needed so at least 2 infantry squads fit
+    const trimOrder = ['bmb', 'rer_station', 'ew', 'fpv', 'fpv_fiber', 'mor', 'tec', 'mrl', 'tnk', 'hel', 'apc'];
+    while (countInf() < 2) {
+      const rem = maxB - this.getArmySpent();
+      if (rem >= 2) {
+        this.armySelection.inf = (this.armySelection.inf || 0) + 1;
+        continue;
+      }
+      let trimmed = false;
+      for (const id of trimOrder) {
+        if ((this.armySelection[id] || 0) > 0) {
+          this.armySelection[id] -= 1;
+          trimmed = true;
+          break;
+        }
+      }
+      if (!trimmed) break;
+    }
+    this.autoFillRemainingBudget();
+  }
+
   showBudgetWarnModal(remaining) {
     const lang = this.lang;
+    this._warnModalKind = 'budget';
     this._el('bw-title').textContent = t(lang, 'army.budget_warn_title');
     this._el('bw-body').textContent = t(lang, 'army.budget_warn_body', { rem: remaining });
     this._el('bw-back-btn').textContent = t(lang, 'app.back');
     this._el('bw-asis-btn').textContent = t(lang, 'army.budget_launch_as_is');
     this._el('bw-autofill-btn').textContent = t(lang, 'army.budget_autofill');
+    this._el('budget-warn-modal')?.classList.remove('hidden');
+  }
+
+  showNoInfantryWarnModal() {
+    const lang = this.lang;
+    this._warnModalKind = 'no_infantry';
+    this._el('bw-title').textContent = t(lang, 'army.no_inf_warn_title');
+    this._el('bw-body').textContent = t(lang, 'army.no_inf_warn_body');
+    this._el('bw-back-btn').textContent = t(lang, 'app.back');
+    this._el('bw-asis-btn').textContent = t(lang, 'army.budget_launch_as_is');
+    this._el('bw-autofill-btn').textContent = t(lang, 'army.no_inf_autofill');
     this._el('budget-warn-modal')?.classList.remove('hidden');
   }
 
@@ -839,11 +888,12 @@ export class UIManager {
     startBtn.textContent = t(lang, 'army.start');
     startBtn.disabled = count === 0;
 
-    // 3 One-Click BTG Presets
+    // 4 One-Click BTG Presets (including Selected Commander Doctrine!)
     const presetsEl = this._el('army-presets-bar');
     if (presetsEl) {
       presetsEl.innerHTML = '';
       const presetDefs = [
+        { id: 'commander', labelKey: 'army.preset_commander', cls: 'btn-amber' },
         { id: 'balanced', labelKey: 'army.preset_balanced', cls: 'btn-primary' },
         { id: 'hq_hunters', labelKey: 'army.preset_hq_hunters', cls: 'btn-cyan' },
         { id: 'urban', labelKey: 'army.preset_urban', cls: 'btn-olive' }
@@ -2006,6 +2056,14 @@ export class UIManager {
     });
     this._el('army-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      const infCount = ['inf', 'ass', 'par', 'eng'].reduce(
+        (sum, id) => sum + (this.armySelection?.[id] || 0),
+        0
+      );
+      if (infCount === 0) {
+        this.showNoInfantryWarnModal();
+        return;
+      }
       const remaining = this.getArmyBudgetMax() - this.getArmySpent();
       if (remaining >= 2) {
         this.showBudgetWarnModal(remaining);
@@ -2023,7 +2081,11 @@ export class UIManager {
     });
     this._el('bw-autofill-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.autoFillRemainingBudget();
+      if (this._warnModalKind === 'no_infantry') {
+        this.ensureFrontlineInfantryAndFill();
+      } else {
+        this.autoFillRemainingBudget();
+      }
       this._launchCustomArmyNow();
     });
 

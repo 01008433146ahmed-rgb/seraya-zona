@@ -1109,8 +1109,8 @@ function coachIsDepletedForResupply(ally) {
   if (!ally || !ally.alive) return false;
   if (ally.hasWounded) return true;
   if (ally.status === 'immobilized' || ally.status === 'exhausted') return true;
-  if (ally.maxAmmo != null && ally.ammo != null && ally.ammo <= 1) return true;
-  if (ally.maxBattery != null && ally.battery != null && ally.battery <= 2) return true;
+  if (ally.maxAmmo != null && ally.ammo != null && ally.ammo < ally.maxAmmo && ally.ammo <= 1) return true;
+  if (ally.maxBattery != null && ally.battery != null && ally.battery < ally.maxBattery && ally.battery <= 2) return true;
   return false;
 }
 
@@ -1221,11 +1221,35 @@ function coachBuildWalkDistMap(state, goalX, goalY, chassis = 'foot') {
   let head = 0;
   let tail = 0;
 
-  // Seed goal tile (and its passable neighbors in case goal itself is an occupied/static HQ tile)
-  dist[goalY][goalX] = 0;
-  qx[tail] = goalX;
-  qy[tail] = goalY;
-  tail++;
+  // Seed goal tile (for naval units with land goals, seed closest water/bridge tiles so USVs navigate river bends cleanly!)
+  if (isNaval && !canEnter(goalX, goalY)) {
+    let bestD = 999;
+    const seeds = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!canEnter(x, y)) continue;
+        const d = manhattanDist(x, y, goalX, goalY);
+        if (d < bestD) {
+          bestD = d;
+          seeds.length = 0;
+          seeds.push([x, y]);
+        } else if (d === bestD) {
+          seeds.push([x, y]);
+        }
+      }
+    }
+    for (const [sx, sy] of seeds) {
+      dist[sy][sx] = 0;
+      qx[tail] = sx;
+      qy[tail] = sy;
+      tail++;
+    }
+  } else {
+    dist[goalY][goalX] = 0;
+    qx[tail] = goalX;
+    qy[tail] = goalY;
+    tail++;
+  }
 
   const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
   while (head < tail) {
@@ -1255,7 +1279,7 @@ function coachPickBestReconTile(state, radius = 4, avoidEnemyEw = true) {
   const contacts = (state.intelContacts || []).filter((c) => c && c.team === 'player');
   const enemyRear = coachGetEnemyRearCenter(state);
   const centerX = enemyRear.x;
-  const targetBandY = state.turn === 1 ? Math.max(2, Math.floor(h * 0.28)) : 1;
+  const targetBandY = state.turn === 1 ? Math.max(2, Math.floor(h * 0.30)) : 1;
 
   let best = null;
   let bestScore = -1e9;
@@ -1444,8 +1468,10 @@ function coachPickHqMissileTarget(state, visibleEnemies, enemyHqVisible, hqEscor
     } else if (hqEscortAlive && (e.typeId === 'ew' || e.typeId === 'rer_station')) {
       sc += 245;
       whyKey = 'coach.why_break_hq_cover';
-    } else if (e.typeId === 'ew' || e.typeId === 'mor' || e.typeId === 'supply_truck') {
-      sc += 185; // Clean one-shot on unarmored priority support!
+    } else if (e.typeId === 'mor') {
+      sc += 235; // Enemy Mortar is the #1 killer on the map (50 HP -> clean cruise missile delete!)
+    } else if (e.typeId === 'ew' || e.typeId === 'supply_truck') {
+      sc += 195; // Clean one-shot on unarmored priority support!
     } else if (e.typeId === 'hq_bunker') {
       sc += e.hp <= 85 ? 260 : 145;
       whyKey = 'coach.why_finish_hq';
@@ -1468,7 +1494,8 @@ function coachPickHqMissileTarget(state, visibleEnemies, enemyHqVisible, hqEscor
 
 function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, playerHq = null, hasActiveCombatThreats = false) {
   const eTile = getTile(state, enemy.x, enemy.y);
-  let score = pv.expectedDamage * 1.18 + (pv.isLethal ? 85 : 0) + (eDef?.cost || 2) * 9;
+  const lethalBonus = pv.isLethal ? ((eDef?.cost || 2) >= 3 || enemy.typeId === 'mor' || enemy.typeId === 'fpv' || enemy.typeId === 'fpv_fiber' ? 110 : 88) : 0;
+  let score = pv.expectedDamage * 1.18 + lethalBonus + (eDef?.cost || 2) * 9;
   let whyKey = 'coach.why_strike_general';
 
   // EMERGENCY: Neutralize enemies threatening our own Field HQ (especially infantry that could capture it!)
@@ -1527,17 +1554,21 @@ function coachScoreAttack(state, u, uDef, enemy, eDef, pv, hqEscortAlive, player
         score -= 120;
         whyKey = 'coach.why_break_hq_cover';
       } else if (pv.isLethal || enemy.hp <= 220 || !hasActiveCombatThreats) {
-        score += 235;
+        score += 250;
         whyKey = 'coach.why_finish_hq';
       } else {
-        score += 30;
+        score += 35;
         whyKey = 'coach.why_finish_hq';
       }
     } else if (enemy.typeId === 'mrl') {
-      score += 240;
+      score += 245;
       whyKey = 'coach.why_fpv_armor';
-    } else if (enemy.typeId === 'mor' || enemy.typeId === 'fpv' || enemy.typeId === 'fpv_fiber' || enemy.typeId === 'bmb') {
-      score += 135;
+    } else if (enemy.typeId === 'mor') {
+      score += 220; // Counter-battery priority #1: delete enemy mortars immediately!
+    } else if (enemy.typeId === 'ew') {
+      score += 195; // Strip enemy EW dome so our radio FPVs fly free!
+    } else if (enemy.typeId === 'fpv' || enemy.typeId === 'fpv_fiber' || enemy.typeId === 'bmb') {
+      score += 185; // Fragile 30 HP high-DPS crews -> instant value delete!
     } else if (enemy.typeId === 'tnk' || enemy.typeId === 'apc' || enemy.typeId === 'hel') {
       score += 115;
     } else if (u.typeId === 'ass' || u.typeId === 'inf') {
@@ -1664,39 +1695,73 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 1. INSTANT VICTORY CHECK: Infantry / Assault / Sapper capturing an UNGUARDED visible Enemy HQ!
-  if (enemyHqVisible) {
-    const hqGuarded = visibleEnemies.some(
-      (g) => g.uid !== enemyHqVisible.uid && manhattanDist(g.x, g.y, enemyHqVisible.x, enemyHqVisible.y) <= 1
-    );
-    if (!hqGuarded) {
-      for (const u of playerUnits) {
-        const uDef = getTypeDef(u);
-        if (uDef?.category !== 'infantry' || u.moved || (u.ap || 0) < 1 || u.status === 'immobilized') continue;
-        const reach = MapEngine.getReachableTiles(state, u) || [];
-        const capTile = reach.find((m) => manhattanDist(m.x, m.y, enemyHqVisible.x, enemyHqVisible.y) <= 1);
-        if (capTile) {
-          return {
-            kind: 'hq_capture',
-            unitId: u.uid,
-            unitNameKey: uDef.nameKey,
-            fromX: u.x,
-            fromY: u.y,
-            toX: capTile.x,
-            toY: capTile.y,
-            moveKey: 'coach.move_hq_capture',
-            whyKey: 'coach.why_hq_capture',
-            params: { unit: uDef.nameKey, x: capTile.x, y: capTile.y },
-            accent: '#f59e0b',
-            highlightBtnId: null
-          };
-        }
+  // 1. INSTANT VICTORY CHECK: Infantry / Assault / Sapper capturing a critically crippled (<=15% HP) & unguarded (2t) Enemy HQ!
+  if (enemyHqVisible && CombatSystem.canCaptureHq(state, enemyHqVisible)) {
+    for (const u of playerUnits) {
+      const uDef = getTypeDef(u);
+      if (uDef?.category !== 'infantry' || u.moved || (u.ap || 0) < 1 || u.status === 'immobilized') continue;
+      const reach = MapEngine.getReachableTiles(state, u) || [];
+      const capTile = reach.find((m) => manhattanDist(m.x, m.y, enemyHqVisible.x, enemyHqVisible.y) <= 1);
+      if (capTile) {
+        return {
+          kind: 'hq_capture',
+          unitId: u.uid,
+          unitNameKey: uDef.nameKey,
+          fromX: u.x,
+          fromY: u.y,
+          toX: capTile.x,
+          toY: capTile.y,
+          moveKey: 'coach.move_hq_capture',
+          whyKey: 'coach.why_hq_capture',
+          params: { unit: uDef.nameKey, x: capTile.x, y: capTile.y },
+          accent: '#f59e0b',
+          highlightBtnId: null
+        };
       }
     }
   }
 
-  // 1B. EMERGENCY HQ DEFENSE: If hostile infantry approaches our unguarded Field HQ (<=4t), place a guard adjacent to block instant capture!
-  if (playerHq) {
+  // 1A. TUTORIAL 3 ("Night Raid on HQ") Guided Tactical Chain:
+  // Turn 1: Recon UAV scouts the APC roadblock & EW jammer in the dark (avoiding the EW dome).
+  // Turn 2: Fiber-Optic FPV destroys EW (stripping HQ air defense), ATGM destroys APC roadblock.
+  // Turn 3+: Cruise Missile + direct fire / assault finish the uncovered Enemy HQ to 0 HP!
+  if (state.scenarioId === 'tut_3_night_hq') {
+    const tutRec = playerUnits.find(
+      (u) =>
+        u.typeId === 'rec' &&
+        !u.acted &&
+        (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+        (u.battery == null || u.battery > 0)
+    );
+    const tutEw = visibleEnemies.find((e) => e.typeId === 'ew') || null;
+    const tutApc = visibleEnemies.find((e) => e.typeId === 'apc') || null;
+    if (tutRec && (!tutApc || !tutEw || !enemyHqVisible)) {
+      const rDef = getTypeDef(tutRec);
+      // Scout safe corridor [8,5] on Turn 1 (outside EW R=3 dome at [5,3], reveals APC [6,5] + EW [5,3]) or north near HQ later
+      const scoutTarget = !tutApc || !tutEw
+        ? { x: 8, y: 5 }
+        : !enemyHqVisible
+          ? { x: 8, y: 2 }
+          : { x: 7, y: 4 };
+      return {
+        kind: 'recon',
+        unitId: tutRec.uid,
+        unitNameKey: rDef?.nameKey || 'unit.rec.name',
+        fromX: tutRec.x,
+        fromY: tutRec.y,
+        toX: scoutTarget.x,
+        toY: scoutTarget.y,
+        moveKey: 'coach.move_recon',
+        whyKey: 'coach.why_recon',
+        params: { unit: rDef?.nameKey || 'unit.rec.name', x: scoutTarget.x, y: scoutTarget.y },
+        accent: '#38bdf8',
+        highlightBtnId: null
+      };
+    }
+  }
+
+  // 1B. EMERGENCY HQ DEFENSE: If our Field HQ is critically damaged (<=25% HP) and hostile infantry approaches (<=4t), guard it!
+  if (playerHq && playerHq.hp <= Math.floor((playerHq.maxHp || 450) * 0.25)) {
     const hqIntruder = visibleEnemies.find((e) => {
       const eDef = getTypeDef(e);
       return eDef?.category === 'infantry' && manhattanDist(e.x, e.y, playerHq.x, playerHq.y) <= 4;
@@ -1736,10 +1801,57 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 1C. IMMEDIATE CLOSE THREAT FIRST (NEVER ignore a spotted Tank / rush within 6t of HQ or 5t of our army to fly Recon UAV to an empty corner!)
+  // 1C. IRON PRIORITY: SAVE HQ & STRIKE SPOTTED THREATS FIRST
+  // (NEVER fly Recon UAV to a distant empty fog corner [13,3] when an enemy is within <=7t of HQ or already threatening our squads!)
   const hasActiveCombatThreats = visibleEnemies.some(
     (e) => e.typeId !== 'hq_bunker' && e.typeId !== 'supply_truck'
   );
+  const closeHqThreats = visibleEnemies.filter((e) => {
+    if (e.typeId === 'hq_bunker' || e.typeId === 'supply_truck') return false;
+    const dHq = playerHq ? manhattanDist(e.x, e.y, playerHq.x, playerHq.y) : 99;
+    return dHq <= 7;
+  });
+
+  // 1C-HQ. PRE-STRIKE HQ ARTILLERY / MISSILE ON HQ BREAKTHROUGH (breaks 60% cover & concusses BEFORE squads shoot!)
+  if (closeHqThreats.length > 0) {
+    if (CombatSystem.canUseHqSupport(state, 'player', 'hq_artillery')) {
+      const emArty = coachPickHqArtilleryTarget(state, closeHqThreats, playerHq);
+      if (emArty) {
+        return {
+          kind: 'hq_artillery',
+          unitId: null,
+          fromX: null,
+          fromY: null,
+          toX: emArty.x,
+          toY: emArty.y,
+          moveKey: 'coach.move_hq_arty',
+          whyKey: 'coach.why_hq_defend',
+          params: { x: emArty.x, y: emArty.y },
+          accent: '#ef4444',
+          highlightBtnId: 'hq-btn-hq_artillery'
+        };
+      }
+    }
+    if (CombatSystem.canUseHqSupport(state, 'player', 'hq_missile')) {
+      const emMis = coachPickHqMissileTarget(state, closeHqThreats, null, false, playerHq);
+      if (emMis) {
+        return {
+          kind: 'hq_missile',
+          unitId: null,
+          fromX: null,
+          fromY: null,
+          toX: emMis.enemy.x,
+          toY: emMis.enemy.y,
+          moveKey: 'coach.move_hq_missile',
+          whyKey: 'coach.why_hq_defend',
+          params: { target: emMis.eDef?.nameKey || 'unit.tnk.name', x: emMis.enemy.x, y: emMis.enemy.y },
+          accent: '#ef4444',
+          highlightBtnId: 'hq-btn-hq_missile'
+        };
+      }
+    }
+  }
+
   if (visibleEnemies.length > 0) {
     let bestImmediateStrike = null;
     for (const u of playerUnits) {
@@ -1762,10 +1874,15 @@ export function computeBestPlayerMove(state) {
           (bestD, a) => Math.min(bestD, manhattanDist(enemy.x, enemy.y, a.x, a.y)),
           99
         );
-        const isArmoredOrHeavy = enemy.typeId === 'tnk' || enemy.typeId === 'apc' || enemy.typeId === 'mrl' || enemy.typeId === 'hel';
-        // Trigger immediate pre-recon strike when a visible enemy threatens our HQ (<=6t) or frontline (<=5t, or <=6t for armor/MLRS)
+        const isArmoredOrHeavy =
+          enemy.typeId === 'tnk' ||
+          enemy.typeId === 'apc' ||
+          enemy.typeId === 'mrl' ||
+          enemy.typeId === 'hel' ||
+          enemy.typeId === 'bmb';
+        // Immediate pre-recon strike for ANY threat within <=7t of HQ, or close frontline engagement (<=4t, armor/bomber <=6t)
         const isImmediateThreat =
-          dPlayerHq <= 6 ||
+          dPlayerHq <= 7 ||
           minAllyDist <= 4 ||
           (isArmoredOrHeavy && minAllyDist <= 6);
         if (!isImmediateThreat) continue;
@@ -1782,8 +1899,8 @@ export function computeBestPlayerMove(state) {
           hasActiveCombatThreats
         );
         let immScore = score;
-        if (dPlayerHq <= 6) immScore += 140;
-        else if (minAllyDist <= 4) immScore += 70;
+        if (dPlayerHq <= 7) immScore += 165;
+        else if (minAllyDist <= 4) immScore += 75;
         if (isArmoredOrHeavy) immScore += 55;
         if (!bestImmediateStrike || immScore > bestImmediateStrike.score) {
           bestImmediateStrike = { unit: u, enemy, uDef, eDef, pv, score: immScore, whyKey };
@@ -1816,15 +1933,8 @@ export function computeBestPlayerMove(state) {
       };
     }
 
-    // 1D. CLOSE-RANGE EMERGENCY SHOOT-AFTER-MOVE: If an enemy is dangerously close to our HQ (<= 6t)
+    // 1D. CLOSE-RANGE EMERGENCY SHOOT-AFTER-MOVE: If an enemy is dangerously close to our HQ (<= 7t)
     // and a ready striker can step safely into firing range and engage THIS turn, do it BEFORE distant recon!
-    const closeHqThreats = visibleEnemies.filter(
-      (e) =>
-        e.typeId !== 'hq_bunker' &&
-        e.typeId !== 'supply_truck' &&
-        playerHq &&
-        manhattanDist(e.x, e.y, playerHq.x, playerHq.y) <= 6
-    );
     if (closeHqThreats.length > 0) {
       let bestEmergencyMove = null;
       for (const u of playerUnits) {
@@ -1862,7 +1972,7 @@ export function computeBestPlayerMove(state) {
               hasActiveCombatThreats
             );
             const adjAllies = coachCountAdjacentAllies(playerUnits, m.x, m.y, u.uid);
-            const crowdPen = adjAllies >= 2 ? 85 : adjAllies === 1 ? 24 : 0;
+            const crowdPen = adjAllies >= 2 ? 55 : adjAllies === 1 ? 18 : 0;
             const sc = score + th.cover * 45 - th.totalExpectedDmg * 0.8 - crowdPen;
             if (!bestEmergencyMove || sc > bestEmergencyMove.score) {
               bestEmergencyMove = { unit: u, uDef, tile: m, enemy, eDef, score: sc };
@@ -1894,35 +2004,78 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 2. RECONNAISSANCE & SKY CONTROL (After neutralizing immediate visible threats!)
-  // 2A. Recon UAV scan (avoid known enemy EW domes!)
+  // 2. RECONNAISSANCE & SKY CONTROL
+  // 2A. Recon UAV scan:
+  //   - Priority #2 when close threats (<=7t of HQ) exist: SPOT (+20% damage!) THAT close threat from a safe non-EW tile!
+  //   - HARD BAN on sending Recon UAV to distant empty fog corners [13,3] while a visible enemy is within <=7t of HQ!
   const readyRec = playerUnits.find((u) => {
     const d = getTypeDef(u);
     return (
       d?.abilities?.includes('recon_drone') &&
       !u.acted &&
       (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
-      (u.battery == null || u.battery > 0)
+      (u.battery == null || u.battery > 0) &&
+      !coachIsInEnemyEwDome(state, u.x, u.y)
     );
   });
-  if (readyRec && (visibleEnemies.length < 3 || !enemyHqVisible)) {
+  if (readyRec) {
     const rDef = getTypeDef(readyRec);
-    const bestFog = coachPickBestReconTile(state, rDef?.reconRadius || 4, true);
-    if (bestFog && (bestFog.fogCount >= 2 || bestFog.hitsHub || bestFog.hitsContact)) {
-      return {
-        kind: 'recon',
-        unitId: readyRec.uid,
-        unitNameKey: rDef?.nameKey || 'unit.rec.name',
-        fromX: readyRec.x,
-        fromY: readyRec.y,
-        toX: bestFog.x,
-        toY: bestFog.y,
-        moveKey: 'coach.move_recon',
-        whyKey: 'coach.why_recon',
-        params: { unit: rDef?.nameKey || 'unit.rec.name', x: bestFog.x, y: bestFog.y },
-        accent: '#38bdf8',
-        highlightBtnId: null
-      };
+    const rRad = rDef?.reconRadius || 4;
+    const unspottedClose = closeHqThreats.find((e) => !e.spotted);
+    if (unspottedClose) {
+      let bestSpot = null;
+      for (let dy = -rRad; dy <= rRad; dy++) {
+        for (let dx = -rRad; dx <= rRad; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) > rRad) continue;
+          const sx = unspottedClose.x + dx;
+          const sy = unspottedClose.y + dy;
+          if (sx < 0 || sx >= state.width || sy < 0 || sy >= state.height) continue;
+          if (coachIsInEnemyEwDome(state, sx, sy)) continue;
+          const coveredClose = closeHqThreats.filter(
+            (e) => !e.spotted && manhattanDist(sx, sy, e.x, e.y) <= rRad
+          ).length;
+          const sc = coveredClose * 40 - manhattanDist(sx, sy, unspottedClose.x, unspottedClose.y) * 5;
+          if (!bestSpot || sc > bestSpot.sc) {
+            bestSpot = { x: sx, y: sy, sc };
+          }
+        }
+      }
+      if (bestSpot) {
+        return {
+          kind: 'recon',
+          unitId: readyRec.uid,
+          unitNameKey: rDef?.nameKey || 'unit.rec.name',
+          fromX: readyRec.x,
+          fromY: readyRec.y,
+          toX: bestSpot.x,
+          toY: bestSpot.y,
+          moveKey: 'coach.move_recon',
+          whyKey: 'coach.why_recon_spot_threat',
+          params: { unit: rDef?.nameKey || 'unit.rec.name', x: bestSpot.x, y: bestSpot.y },
+          accent: '#38bdf8',
+          highlightBtnId: null
+        };
+      }
+    }
+
+    if (closeHqThreats.length === 0 && (visibleEnemies.length < 3 || !enemyHqVisible)) {
+      const bestFog = coachPickBestReconTile(state, rRad, true);
+      if (bestFog && (bestFog.fogCount >= 2 || bestFog.hitsHub || bestFog.hitsContact)) {
+        return {
+          kind: 'recon',
+          unitId: readyRec.uid,
+          unitNameKey: rDef?.nameKey || 'unit.rec.name',
+          fromX: readyRec.x,
+          fromY: readyRec.y,
+          toX: bestFog.x,
+          toY: bestFog.y,
+          moveKey: 'coach.move_recon',
+          whyKey: 'coach.why_recon',
+          params: { unit: rDef?.nameKey || 'unit.rec.name', x: bestFog.x, y: bestFog.y },
+          accent: '#38bdf8',
+          highlightBtnId: null
+        };
+      }
     }
   }
 
@@ -1948,7 +2101,7 @@ export function computeBestPlayerMove(state) {
     };
   }
 
-  // 2C. Activate Player EW Dome to protect our frontline & HQ from enemy FPVs
+  // 2C. Activate Player EW Dome (fallback if not triggered in 1C-0)
   const readyEw = playerUnits.find((u) => {
     const d = getTypeDef(u);
     return (
@@ -1983,8 +2136,9 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 2D. HQ Satellite (EW-immune deep recon when no unjammed Recon UAV is ready or enemy HQ is still hidden!)
-  if (CombatSystem.canUseHqSupport(state, 'player', 'hq_satellite')) {
+  // 2D. HQ Satellite (EW-immune deep recon when no unjammed Recon UAV is ready and no unspotted HQ threat is active)
+  const hasUnspottedHqThreat = closeHqThreats.some((e) => !e.spotted);
+  if (!hasUnspottedHqThreat && CombatSystem.canUseHqSupport(state, 'player', 'hq_satellite')) {
     const hasAnyRec = playerUnits.some((u) => getTypeDef(u)?.abilities?.includes('recon_drone'));
     const shouldUseSat =
       !readyRec &&
@@ -2262,35 +2416,67 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  const exposedRear = playerUnits.find(
-    (u) =>
-      COACH_REAR_TYPES.has(u.typeId) &&
-      u.uid !== soleHqGuardUid &&
-      !u.moved &&
-      (u.ap || 0) >= 1 &&
-      u.status !== 'immobilized' &&
-      threatMap?.[u.y]?.[u.x] > 0 &&
-      (u.typeId === 'supply_truck' ||
-        u.typeId === 'rec' ||
-        u.typeId === 'ew' ||
-        u.typeId === 'rer_station' ||
-        u.acted ||
-        (u.maxAmmo != null && u.ammo <= 0))
-  );
+  // Protect fragile rear crews (EW, RER, Recon, Supply Truck) when threatened OR when an enemy APC/Tank/Assault/Bomber closes within <=4 tiles;
+  // strike rear crews (FPV, Mortar, MLRS) pull back when exposed after firing or dry!
+  const exposedRear = playerUnits.find((u) => {
+    if (
+      !COACH_REAR_TYPES.has(u.typeId) ||
+      u.uid === soleHqGuardUid ||
+      u.moved ||
+      (u.ap || 0) < 1 ||
+      u.status === 'immobilized'
+    ) {
+      return false;
+    }
+    const isPureFragile =
+      u.typeId === 'supply_truck' ||
+      u.typeId === 'rec' ||
+      u.typeId === 'ew' ||
+      u.typeId === 'rer_station';
+    const closeRusher =
+      isPureFragile &&
+      visibleEnemies.some(
+        (e) =>
+          ['tnk', 'apc', 'ass', 'bmb', 'hel', 'tec'].includes(e.typeId) &&
+          manhattanDist(u.x, u.y, e.x, e.y) <= 4
+      );
+    const inThreat = (threatMap?.[u.y]?.[u.x] || 0) > 0;
+    if (!inThreat && !closeRusher) return false;
+    return (
+      closeRusher ||
+      isPureFragile ||
+      u.acted ||
+      (u.maxAmmo != null && u.ammo <= 0)
+    );
+  });
   if (exposedRear) {
     const reach = MapEngine.getReachableTiles(state, exposedRear) || [];
-    const safeRetreats = reach.filter((m) => (threatMap?.[m.y]?.[m.x] || 0) === 0);
+    const curMinEnemyDist = visibleEnemies.reduce(
+      (bestD, e) => Math.min(bestD, manhattanDist(exposedRear.x, exposedRear.y, e.x, e.y)),
+      99
+    );
+    const safeRetreats = reach.filter((m) => {
+      const nextMinEnemyDist = visibleEnemies.reduce(
+        (bestD, e) => Math.min(bestD, manhattanDist(m.x, m.y, e.x, e.y)),
+        99
+      );
+      return (threatMap?.[m.y]?.[m.x] || 0) === 0 && nextMinEnemyDist >= curMinEnemyDist;
+    });
     if (safeRetreats.length > 0) {
       safeRetreats.sort((a, b) => {
+        const minDa = visibleEnemies.reduce((d, e) => Math.min(d, manhattanDist(a.x, a.y, e.x, e.y)), 99);
+        const minDb = visibleEnemies.reduce((d, e) => Math.min(d, manhattanDist(b.x, b.y, e.x, e.y)), 99);
         const sa =
+          minDa * 14 +
           (!coachTileExposed(state, a.x, a.y, threatMap, visibleEnemies) ? 40 : 0) +
-          (coachHasCoverShield(state, a.x, a.y) ? 25 : 0) +
+          (coachHasCoverShield(state, a.x, a.y) ? 28 : 0) +
           (exposedRear.typeId === 'supply_truck' && MapEngine.getTruckHqDistance(state, 'player', a.x, a.y).connected ? 60 : 0) +
           a.y * 2 -
           coachCountAdjacentAllies(playerUnits, a.x, a.y, exposedRear.uid) * 14;
         const sb =
+          minDb * 14 +
           (!coachTileExposed(state, b.x, b.y, threatMap, visibleEnemies) ? 40 : 0) +
-          (coachHasCoverShield(state, b.x, b.y) ? 25 : 0) +
+          (coachHasCoverShield(state, b.x, b.y) ? 28 : 0) +
           (exposedRear.typeId === 'supply_truck' && MapEngine.getTruckHqDistance(state, 'player', b.x, b.y).connected ? 60 : 0) +
           b.y * 2 -
           coachCountAdjacentAllies(playerUnits, b.x, b.y, exposedRear.uid) * 14;
@@ -2324,7 +2510,7 @@ export function computeBestPlayerMove(state) {
       const isDry =
         (u.maxAmmo != null && u.ammo === 0) ||
         (u.maxBattery != null && u.battery === 0) ||
-        (!u.inSupply && (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST);
+        (!u.inSupply && (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST && u.typeId !== 'usv');
       if (!isDry) continue;
       const curM = manhattanDist(u.x, u.y, reloadHub.x, reloadHub.y);
       if (curM <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2)) continue;
@@ -2396,7 +2582,8 @@ export function computeBestPlayerMove(state) {
         if (u.ap - m.cost < GAME_CONSTANTS.ATTACK_AP_COST) continue;
         const th = coachTileThreatInfo(state, m.x, m.y, u, threatMap, visibleEnemies);
         if (isRearStriker) {
-          if (th.directShooterCount > 0 || (!relaxIndirect && th.inThreatMap)) continue;
+          if (th.directShooterCount > 0) continue;
+          if (!relaxIndirect && th.inThreatMap && u.typeId !== 'mor' && u.typeId !== 'atg') continue;
           if (hasFrontline && m.y < frontlineY) continue; // Rear strike crews never charge ahead of frontline!
           if (state.turn <= 2 && coachInEnemyRushDanger(state, m.x, m.y, visibleEnemies)) continue;
         }
@@ -2464,27 +2651,30 @@ export function computeBestPlayerMove(state) {
   const relaxIndirectPush =
     state.turn >= 3 || visibleEnemies.length <= 2 || Boolean(enemyHqVisible);
 
-  // 9A. Paratrooper Turn-1 Paradrop onto a safe high-value flank cover tile near enemy rear / HQ!
+  // 9A. Paratrooper Turn-1 Paradrop onto a safe high-value flank cover tile near enemy rear (Turn 1 only per deployParatrooper rules!)
   if (state.turn === 1) {
     const para = playerUnits.find(
       (u) => u.typeId === 'par' && !u.moved && (u.ap || 0) >= GAME_CONSTANTS.PARADROP_AP_COST
     );
     if (para) {
-      const dropGoal = coachGetEnemyRearCenter(state);
+      const dropGoal =
+        visibleEnemies.find((e) => ['mrl', 'ew', 'mor', 'supply_truck'].includes(e.typeId)) ||
+        coachGetEnemyRearCenter(state);
       let bestDrop = null;
-      for (let y = 0; y < Math.max(3, state.height - 3); y++) {
+      for (let y = 1; y < Math.max(4, state.height - 3); y++) {
         for (let x = 1; x < state.width - 1; x++) {
           const tile = getTile(state, x, y);
           if (!tile || getUnitAt(state, x, y)) continue;
           if (!Number.isFinite(MapEngine.getMoveCost(state, para, x, y))) continue;
           const th = coachTileThreatInfo(state, x, y, para, threatMap, visibleEnemies);
           if (th.directShooterCount > 0 || th.shooterCount > 0) continue;
+          if (!th.isCover) continue;
           const dGoal = manhattanDist(x, y, dropGoal.x, dropGoal.y);
-          if (dGoal < 2 || dGoal > 6) continue;
+          if (dGoal < 3 || dGoal > 6) continue;
           const sc =
-            (th.isCover ? th.cover * 110 : 10) -
-            Math.abs(dGoal - 3) * 14 +
-            (tile.type === 'building' ? 35 : tile.type === 'forest' ? 18 : 0) -
+            th.cover * 120 -
+            Math.abs(dGoal - 4) * 14 +
+            (tile.type === 'building' ? 40 : tile.type === 'trench' ? 28 : tile.type === 'forest' ? 18 : 0) -
             coachCountAdjacentAllies(playerUnits, x, y, para.uid) * 10;
           if (!bestDrop || sc > bestDrop.score) {
             bestDrop = { x, y, score: sc };
@@ -2535,13 +2725,24 @@ export function computeBestPlayerMove(state) {
     const isRec = u.typeId === 'rec';
     const isEwOrRer = u.typeId === 'ew' || u.typeId === 'rer_station';
 
-    // Paratroopers already behind enemy lines (y <= 3) stay laser-focused on the enemy HQ / northern rear!
+    // If enemies are actively assaulting our HQ (<=6t), rally ground units to defend HQ first!
+    const urgentHqThreats = closeHqThreats.filter(
+      (e) => playerHq && manhattanDist(e.x, e.y, playerHq.x, playerHq.y) <= 6
+    );
+    const hqDefenseTarget =
+      urgentHqThreats.length > 0 && playerHq
+        ? [...urgentHqThreats].sort(
+            (a, b) => manhattanDist(a.x, a.y, playerHq.x, playerHq.y) - manhattanDist(b.x, b.y, playerHq.x, playerHq.y)
+          )[0]
+        : null;
     const unitAnchor =
-      u.typeId === 'par' && u.y <= 3
-        ? enemyHqVisible
-          ? { x: enemyHqVisible.x, y: enemyHqVisible.y }
-          : enemyRearCenter
-        : anchor;
+      hqDefenseTarget && (isInf || isSapper || isArmorMob || isStrikeRear)
+        ? { x: hqDefenseTarget.x, y: hqDefenseTarget.y }
+        : u.typeId === 'par' && u.y <= 3
+          ? enemyHqVisible
+            ? { x: enemyHqVisible.x, y: enemyHqVisible.y }
+            : enemyRearCenter
+          : anchor;
 
     // True BFS pathfinding distance around rivers, bridges, and urban_block walls!
     const dMap = getWalkDist(unitAnchor.x, unitAnchor.y, uDef?.chassis || 'foot');
@@ -2564,10 +2765,18 @@ export function computeBestPlayerMove(state) {
       if (distTrueAnchor <= desiredRange && (threatMap?.[u.y]?.[u.x] || 0) === 0) continue;
     } else if (isRec) {
       const distTrueAnchor = manhattanDist(u.x, u.y, unitAnchor.x, unitAnchor.y);
-      const desiredRecDist = visibleEnemies.length === 0 ? 3 : hasFrontline ? 6 : 4;
+      const desiredRecDist = visibleEnemies.length === 0 ? 4 : hasFrontline ? 6 : 4;
       if (distTrueAnchor <= desiredRecDist && (threatMap?.[u.y]?.[u.x] || 0) === 0) continue;
     } else if (isEwOrRer) {
-      if (u.y <= frontlineY + 3 && (threatMap?.[u.y]?.[u.x] || 0) === 0) continue;
+      const targetX = playerHq ? playerHq.x : Math.floor(state.width / 2);
+      const targetY = Math.min(state.height - 2, frontlineY + 2);
+      if (
+        Math.abs(u.y - targetY) <= 1 &&
+        Math.abs(u.x - targetX) <= 2 &&
+        (threatMap?.[u.y]?.[u.x] || 0) === 0
+      ) {
+        continue;
+      }
     } else if (isInf && u.typeId !== 'par' && state.turn <= 2 && curCover >= 0.4 && visibleEnemies.length > 0 && curDist <= 5) {
       // Debut Infantry Preservation: already anchored in strong cover (building/trench) near enemies -> hold & let drones/arty soften!
       continue;
@@ -2591,17 +2800,35 @@ export function computeBestPlayerMove(state) {
       if (isStrikeRear || isRec || isEwOrRer) {
         if (th.directShooterCount > 0) continue;
         if (!relaxIndirectPush && th.inThreatMap) continue;
-        if (hasFrontline && visibleEnemies.length > 0 && m.y < frontlineY) continue; // Rear units don't charge ahead of frontline into active enemies!
+        if (hasFrontline && (visibleEnemies.length > 0 || state.turn === 1) && m.y < frontlineY) continue; // Rear units NEVER charge ahead of frontline on Turn 1 or into active enemies!
         if (state.turn <= 2 && coachInEnemyRushDanger(state, m.x, m.y, visibleEnemies)) continue;
         if (th.totalExpectedDmg >= (u.hp || 40) * 0.72) continue;
+        // Artillery (MLRS/Mortar with minRange) NEVER drives point-blank into its own dead zone!
+        if ((uDef?.minRange || 0) >= 2) {
+          const minSafeStandOff = u.typeId === 'mrl' ? 5 : 3;
+          if (manhattanDist(m.x, m.y, unitAnchor.x, unitAnchor.y) < minSafeStandOff) continue;
+          if (visibleEnemies.some((e) => manhattanDist(m.x, m.y, e.x, e.y) < minSafeStandOff)) continue;
+        }
       }
       if (isInf) {
-        // Doctrine #1: NEVER march infantry into crossfire or direct open-ground fire!
-        if (th.isCrossfire) continue;
+        // Doctrine #1: NEVER march infantry into crossfire or direct open-ground fire (except emergency HQ defense, safe bridge assault, or decisive endgame!)
+        const defendingDamagedHq = Boolean(hqDefenseTarget && playerHq && playerHq.hp < playerHq.maxHp);
+        const decisiveEndgame = Boolean(
+          (state.turn >= 8 && (!hasActiveCombatThreats || (enemyHqVisible && visibleEnemies.length <= 2))) ||
+          (state.turn >= 11 && enemyHqVisible && visibleEnemies.length <= 4 && th.totalExpectedDmg < (u.hp || 60) * 0.65)
+        );
+        const bridgeBreakthrough = Boolean(
+          state.turn >= 6 &&
+          tile?.type === 'bridge' &&
+          progress >= 1 &&
+          th.directShooterCount <= 1 &&
+          th.totalExpectedDmg < (u.hp || 60) * 0.55
+        );
+        if (!defendingDamagedHq && !decisiveEndgame && !bridgeBreakthrough && th.isCrossfire) continue;
         if (state.turn <= 2) {
           if (th.isExposedOpen) continue;
           if (!th.isCover && distGoal <= 6 && visibleEnemies.length > 0) continue;
-        } else {
+        } else if (!defendingDamagedHq && !decisiveEndgame && !bridgeBreakthrough) {
           if (th.isDirectExposedOpen) continue;
           if (!th.isCover && th.heavyThreat) continue;
         }
@@ -2613,6 +2840,14 @@ export function computeBestPlayerMove(state) {
       if (isArmorMob) {
         if (th.totalExpectedDmg >= u.hp * 0.5) continue;
         if (u.typeId === 'tec' && (th.isDirectExposedOpen || th.isCrossfire)) continue;
+        // Never fly attack helicopters blindly ahead of frontline into hidden ATGM ambushes on Turns 1-2!
+        if (u.typeId === 'hel' && state.turn <= 2 && hasFrontline && m.y < frontlineY) continue;
+        // Keep tanks supported by infantry on Turns 1-2 rather than diving solo into ATGM traps!
+        const footAllies = playerUnits.filter((a) => COACH_INFANTRY_TYPES.has(a.typeId));
+        if (u.typeId === 'tnk' && state.turn <= 2 && footAllies.length > 0) {
+          const footFrontY = Math.min(...footAllies.map((a) => a.y));
+          if (m.y < footFrontY - 2) continue;
+        }
       }
 
       let sc = -1e9;
@@ -2690,10 +2925,12 @@ export function computeBestPlayerMove(state) {
         if (MapEngine.isTileInSupply(state, 'player', m.x, m.y, u)) sc += 10;
         whyKey = 'coach.why_recon';
       } else if (isEwOrRer) {
+        const targetX = playerHq ? playerHq.x : Math.floor(state.width / 2);
         const targetY = Math.min(state.height - 2, frontlineY + 2);
-        const yGain = Math.abs(u.y - targetY) - Math.abs(m.y - targetY);
-        if (yGain <= 0) continue;
-        sc = yGain * 14 + (coachHasCoverShield(state, m.x, m.y) ? 28 : 0) - mudBogPenalty - crowdPenalty;
+        const dGain =
+          manhattanDist(u.x, u.y, targetX, targetY) - manhattanDist(m.x, m.y, targetX, targetY);
+        if (dGain <= 0) continue;
+        sc = dGain * 15 + (coachHasCoverShield(state, m.x, m.y) ? 28 : 0) - mudBogPenalty - crowdPenalty;
         whyKey = 'coach.why_ew';
       }
 

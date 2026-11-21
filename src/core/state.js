@@ -63,10 +63,14 @@ export function nextRandInt(state, min, max) {
 function createTeamHqSupport(scenario = null, team = 'player') {
   const support = {};
   for (const [id, def] of Object.entries(HQ_SUPPORT)) {
-    const startCd =
-      team === 'player' && scenario?.tutorialReadyMissile && id === 'hq_missile'
-        ? 0
-        : (def.initialCooldown ?? 0);
+    let startCd = def.initialCooldown ?? 0;
+    if (team === 'player' && id === 'hq_missile') {
+      if (Number.isInteger(scenario?.tutorialMissileTurn)) {
+        startCd = Math.max(0, scenario.tutorialMissileTurn - 1);
+      } else if (scenario?.tutorialReadyMissile) {
+        startCd = 0;
+      }
+    }
     support[id] = {
       id,
       charges: def.initialCharges,

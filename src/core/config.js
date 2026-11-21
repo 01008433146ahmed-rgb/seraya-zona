@@ -76,7 +76,9 @@ export const GAME_CONSTANTS = Object.freeze({
   HQ_OFFMAP_RESIST: 0.65,
   HQ_AIRDEF_RADIUS: 4,
   HQ_AIRDEF_MISSILE_CUT: 0.90,
-  HQ_ARTY_TRENCH_REDUCTION: 0.50
+  HQ_ARTY_TRENCH_REDUCTION: 0.50,
+  HQ_CAPTURE_MAX_HP_RATIO: 0.15,
+  HQ_CAPTURE_GUARD_RADIUS: 2
 });
 
 export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
@@ -160,7 +162,7 @@ export const AI_DIFFICULTIES = Object.freeze({
   medium: Object.freeze({
     id: 'medium',
     nameKey: 'diff.medium.name',
-    budgetBonus: 2,
+    budgetBonus: 0,
     usesRecon: true,
     usesEw: true,
     buildsFortifications: true,
@@ -170,7 +172,7 @@ export const AI_DIFFICULTIES = Object.freeze({
   hard: Object.freeze({
     id: 'hard',
     nameKey: 'diff.hard.name',
-    budgetBonus: 6,
+    budgetBonus: 3,
     usesRecon: true,
     usesEw: true,
     buildsFortifications: true,
@@ -1753,6 +1755,7 @@ export const SCENARIOS = Object.freeze([
         { id: 'inf', n: 2 },
         { id: 'usv', n: 2 },
         { id: 'rec', n: 1 },
+        { id: 'fpv', n: 1 },
         { id: 'fpv_fiber', n: 1 },
         { id: 'atg', n: 1 },
         { id: 'supply_truck', n: 1 }
@@ -1856,9 +1859,9 @@ export const SCENARIOS = Object.freeze([
   Object.freeze({
     id: 'free_battle',
     iconTag: 'SKR',
-    diff: 'easy',
+    diff: 'medium',
     width: 16,
-    height: 12,
+    height: 14,
     mapGen: 'random',
     defaultWeather: 'clear',
     playerFaction: 'blue',
@@ -1871,7 +1874,7 @@ export const SCENARIOS = Object.freeze([
     lessonKey: 'scenario.free_battle.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 8, y: 10, radius: 5 }),
+      Object.freeze({ team: 'player', x: 8, y: 12, radius: 5 }),
       Object.freeze({ team: 'enemy', x: 8, y: 1, radius: 5 })
     ]),
     presetForces: null
@@ -1960,11 +1963,11 @@ export const TUTORIAL_SCENARIOS = Object.freeze([
     iconTag: 'L-3',
     diff: 'medium',
     width: 12,
-    height: 10,
+    height: 13,
     mapGen: 'tutorial_3',
     defaultWeather: 'clear',
     defaultTimeOfDay: 'night',
-    tutorialReadyMissile: true,
+    tutorialMissileTurn: 3,
     playerFaction: 'blue',
     aiFaction: 'red',
     budget: 20,
@@ -1975,7 +1978,7 @@ export const TUTORIAL_SCENARIOS = Object.freeze([
     lessonKey: 'tutorial.l3.lesson',
     victoryCondition: Object.freeze({ type: 'eliminate_all' }),
     supplyHubs: Object.freeze([
-      Object.freeze({ team: 'player', x: 6, y: 8, radius: 6 }),
+      Object.freeze({ team: 'player', x: 6, y: 11, radius: 6 }),
       Object.freeze({ team: 'enemy', x: 6, y: 1, radius: 5 })
     ]),
     presetForces: Object.freeze({
