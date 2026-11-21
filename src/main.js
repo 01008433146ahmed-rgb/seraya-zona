@@ -193,7 +193,12 @@ export class GameLoop {
     soundEngine.startAmbient(this.state.weather || 'clear');
     soundEngine.playAdvisorPtt();
 
-    if (!this.tutorialShown && !this.state.scenario?.isTutorial) {
+    // Show concise Pre-Battle Ops Staff Tactical Card on Campaign missions (1-click / Space / Enter start)
+    const isCampaignMission =
+      !this.state.scenario?.isTutorial && this.state.scenarioId !== 'free_battle';
+    if (isCampaignMission) {
+      this.ui.showOpsBriefing(this.state);
+    } else if (!this.tutorialShown && !this.state.scenario?.isTutorial) {
       this.tutorialShown = true;
       this.ui.showTutorial();
     }
@@ -1024,12 +1029,18 @@ export class GameLoop {
 
   _finishMatch() {
     if (!this.state) return;
+    this._recordTurnSnapshot();
+    soundEngine.stopCamAudio();
     if (this.state.winner === 'player') {
       soundEngine.playVictory();
     } else {
       soundEngine.playDefeat();
     }
-    this.ui.showGameOver(this.state);
+    this.ui.showGameOver(this.state, {
+      turnHistory: this._turnHistory,
+      combatLog: this.uiState.combatLog,
+      unitBreachStats: this._unitBreachStats
+    });
   }
 
   // ── Map Interaction ──
@@ -1769,6 +1780,14 @@ export class GameLoop {
 
   _handleKeyDown(e) {
     if (!this.inGame || !this.state) return;
+    if (this.ui.isOpsBriefingOpen?.()) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        soundEngine.playAdvisorPtt();
+        this.ui.hideOpsBriefing();
+      }
+      return;
+    }
     if (e.code === 'KeyG') {
       this.toggleGraphicsMode();
       return;

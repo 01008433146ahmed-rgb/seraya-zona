@@ -372,15 +372,76 @@
       </div>
     </section>
 
-    <!-- ═══ GAME OVER MODAL ═══ -->
-    <section id="gameover-modal" class="modal-backdrop hidden">
-      <div class="terminal-panel" style="max-width: 560px; text-align: center;">
-        <div class="panel-header" style="justify-content: center;">
-          <h2 id="go-title" style="font-size: 26px;"></h2>
+    <!-- ═══ PRE-BATTLE OPS STAFF BRIEFING CARD ═══ -->
+    <section id="ops-brief-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel ops-box">
+        <div class="panel-header ops-head">
+          <div>
+            <div class="ops-kicker" id="ops-kicker"></div>
+            <h2 id="ops-title"></h2>
+          </div>
+          <span class="tag tag-amber" id="ops-badge"></span>
         </div>
-        <p class="brief-desc" id="go-turns"></p>
-        <div class="brief-block" id="go-stats"></div>
-        <div class="brief-block tips" id="go-lesson"></div>
+        <div class="ops-grid">
+          <div class="ops-card">
+            <div class="ops-lbl" id="ops-weather-lbl"></div>
+            <div class="ops-val" id="ops-weather-val"></div>
+          </div>
+          <div class="ops-card">
+            <div class="ops-lbl" id="ops-threats-lbl"></div>
+            <div class="ops-threats" id="ops-threats-list"></div>
+          </div>
+          <div class="ops-card ops-full">
+            <div class="ops-lbl" id="ops-obj-lbl"></div>
+            <div class="ops-val" id="ops-obj-val"></div>
+          </div>
+          <div class="ops-card ops-full ops-guide">
+            <div class="ops-lbl" id="ops-first-lbl"></div>
+            <div class="ops-val" id="ops-first-val"></div>
+          </div>
+        </div>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary ops-start-btn" id="ops-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ GAME OVER / STAFF AAR MODAL ═══ -->
+    <section id="gameover-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel aar-box">
+        <div class="panel-header aar-header">
+          <div>
+            <div class="aar-kicker" id="aar-kicker"></div>
+            <h2 id="go-title" style="font-size: 22px;"></h2>
+          </div>
+          <span class="tag tag-amber" id="go-turns"></span>
+        </div>
+        <div class="brief-block aar-stats" id="go-stats"></div>
+        <div class="aar-grid">
+          <div class="aar-mvp-card">
+            <div class="aar-sec-lbl" id="aar-mvp-lbl"></div>
+            <div class="aar-mvp-head">
+              <canvas id="aar-mvp-canvas" width="112" height="92"></canvas>
+              <div class="aar-mvp-meta">
+                <div class="aar-mvp-name" id="aar-mvp-name"></div>
+                <div class="aar-mvp-rank" id="aar-mvp-rank"></div>
+                <div class="aar-mvp-stat" id="aar-mvp-stat"></div>
+              </div>
+            </div>
+            <div class="aar-mvp-breaches" id="aar-mvp-breaches"></div>
+          </div>
+          <div class="aar-right-col">
+            <div class="aar-chart-card">
+              <div class="aar-sec-lbl" id="aar-chart-lbl"></div>
+              <canvas id="aar-chart-canvas" width="320" height="114"></canvas>
+            </div>
+            <div class="aar-turning-card">
+              <div class="aar-sec-lbl" id="aar-turning-lbl"></div>
+              <ul class="aar-turning-list" id="aar-turning-list"></ul>
+            </div>
+          </div>
+        </div>
+        <div class="brief-block tips aar-lesson" id="go-lesson"></div>
         <div class="modal-actions" style="justify-content: center;">
           <button class="btn" id="go-menu-btn" type="button"></button>
           <button class="btn btn-primary" id="go-replay-btn" type="button"></button>

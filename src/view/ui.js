@@ -133,7 +133,10 @@ export class UIManager {
       this.renderTutorialText();
     }
     if (!this._isHidden('gameover-modal') && this.lastState) {
-      this.showGameOver(this.lastState);
+      this.showGameOver(this.lastState, this.lastAarData);
+    }
+    if (!this._isHidden('ops-brief-modal') && this.lastState) {
+      this.showOpsBriefing(this.lastState);
     }
   }
 
@@ -160,12 +163,69 @@ export class UIManager {
 
   showTitle() {
     this._el('briefing-screen')?.classList.add('hidden');
+    this._el('ops-brief-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this.hideIntelPopover();
     this._showScreen('title-screen');
     this.renderTitleScreen();
+  }
+
+  isOpsBriefingOpen() {
+    return !this._isHidden('ops-brief-modal');
+  }
+
+  hideOpsBriefing() {
+    this._el('ops-brief-modal')?.classList.add('hidden');
+  }
+
+  /**
+   * Concise Pre-Battle Ops Staff Tactical Card (1-click or Space/Enter launch).
+   */
+  showOpsBriefing(state) {
+    const modal = this._el('ops-brief-modal');
+    if (!modal || !state) return;
+    this.lastState = state;
+    const lang = state.lang || this.lang;
+    const sc = state.scenario || getScenarioById(state.scenarioId);
+    if (!sc) return;
+
+    const wDef = WEATHER[state.weather] || WEATHER.clear;
+    const tdDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+
+    this._el('ops-kicker').textContent = t(lang, 'ops.header');
+    this._el('ops-title').textContent = t(lang, sc.nameKey);
+    this._el('ops-badge').textContent = `${t(lang, tdDef.nameKey)} • ${t(lang, wDef.nameKey)}`;
+
+    this._el('ops-weather-lbl').textContent = t(lang, 'ops.weather_vis');
+    this._el('ops-weather-val').textContent = `${t(lang, tdDef.nameKey)} — ${t(lang, wDef.descKey)}`;
+
+    // Auto-scan live sector threats from map + enemy force composition (read-only!)
+    const threats = [];
+    const enemies = (state.units || []).filter((u) => u.team === 'enemy' && u.alive);
+    if (enemies.some((u) => u.typeId === 'tnk' || u.typeId === 'apc')) threats.push('ops.threat.armor');
+    if (enemies.some((u) => u.typeId === 'ew')) threats.push('ops.threat.ew');
+    if (sc.mapGen === 'river') threats.push('ops.threat.river');
+    if (sc.mapGen === 'urban' || sc.mapGen === 'siege' || sc.mapGen === 'industrial') threats.push('ops.threat.urban');
+    if (state.timeOfDay === 'night' || state.timeOfDay === 'dusk') threats.push('ops.threat.night');
+    const hasMines = (state.grid || []).some((row) => row.some((tile) => tile?.type === 'minefield'));
+    if (hasMines) threats.push('ops.threat.mines');
+    if (!threats.length) threats.push('ops.threat.armor');
+
+    this._el('ops-threats-lbl').textContent = t(lang, 'ops.threats');
+    this._el('ops-threats-list').innerHTML = threats
+      .map((k) => `<span class="tag tag-red">${t(lang, k)}</span>`)
+      .join('');
+
+    this._el('ops-obj-lbl').textContent = t(lang, 'ops.objective');
+    this._el('ops-obj-val').textContent = t(lang, sc.objKey);
+
+    this._el('ops-first-lbl').textContent = t(lang, 'ops.first_turns');
+    this._el('ops-first-val').textContent = t(lang, sc.tipsKey);
+
+    this._el('ops-start-btn').textContent = t(lang, 'ops.start_btn');
+    modal.classList.remove('hidden');
   }
 
   showBriefing(scenarioId) {
@@ -236,7 +296,10 @@ export class UIManager {
 
   showGameScreen() {
     this.hideBriefing();
+    this.hideOpsBriefing();
+    this.hideTutorial();
     this._el('gameover-modal')?.classList.add('hidden');
+    this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._hideArmyBudgetToast();
     this._hideArmyRoleTooltip();
@@ -2547,13 +2610,121 @@ export class UIManager {
     this._el('tut-start-btn').textContent = t(lang, 'tut.start');
   }
 
-  showGameOver(state) {
+  /**
+   * Draw clean BLUE vs RED Turn-by-Turn Force Dynamics Chart inside Staff AAR modal.
+   * Pure Canvas 2D (ZERO banned APIs).
+   */
+  _renderAarDynamicsChart(canvasEl, turnHistory, lang) {
+    if (!canvasEl) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    const W = canvasEl.width || 320;
+    const H = canvasEl.height || 114;
+    ctx.clearRect(0, 0, W, H);
+
+    const hist = Array.isArray(turnHistory) && turnHistory.length > 0
+      ? turnHistory
+      : [{ turn: 1, playerAlive: 1, enemyAlive: 1, playerHp: 100, enemyHp: 100 }];
+
+    const padL = 26;
+    const padR = 10;
+    const padT = 16;
+    const padB = 20;
+    const cw = W - padL - padR;
+    const ch = H - padT - padB;
+
+    // Subtle horizontal grid lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (ch * i) / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    }
+
+    const maxAlive = Math.max(
+      1,
+      ...hist.map((h) => Math.max(h.playerAlive || 0, h.enemyAlive || 0))
+    );
+
+    const xFor = (idx) =>
+      hist.length === 1 ? padL + cw * 0.5 : padL + (cw * idx) / (hist.length - 1);
+    const yFor = (val) => padT + ch - (Math.max(0, val) / maxAlive) * ch;
+
+    // Paired vertical strength bars per turn (subtle background columns)
+    const barW = Math.min(12, Math.max(4, cw / Math.max(2, hist.length * 3)));
+    hist.forEach((h, idx) => {
+      const cx = xFor(idx);
+      const py = yFor(h.playerAlive);
+      const ey = yFor(h.enemyAlive);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.fillRect(cx - barW - 1, py, barW, padT + ch - py);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
+      ctx.fillRect(cx + 1, ey, barW, padT + ch - ey);
+    });
+
+    // Crisp trend polylines (BLUE vs RED)
+    const drawSeries = (key, col) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      hist.forEach((h, idx) => {
+        const x = xFor(idx);
+        const y = yFor(h[key]);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = col;
+      hist.forEach((h, idx) => {
+        ctx.beginPath();
+        ctx.arc(xFor(idx), yFor(h[key]), 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    };
+    drawSeries('playerAlive', '#38bdf8');
+    drawSeries('enemyAlive', '#ef4444');
+
+    // Axis ticks & top legend
+    ctx.font = 'bold 8.5px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(maxAlive), padL - 4, padT + 4);
+    ctx.fillText('0', padL - 4, padT + ch + 3);
+
+    ctx.textAlign = 'center';
+    const step = Math.max(1, Math.ceil(hist.length / 6));
+    for (let i = 0; i < hist.length; i += step) {
+      ctx.fillText(`T${hist[i].turn}`, xFor(i), H - 6);
+    }
+    if ((hist.length - 1) % step !== 0) {
+      ctx.fillText(`T${hist[hist.length - 1].turn}`, xFor(hist.length - 1), H - 6);
+    }
+
+    // Legend pills
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(padL, 4, 8, 5);
+    ctx.fillText(t(lang, 'faction.blue.short'), padL + 11, 10);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(padL + 72, 4, 8, 5);
+    ctx.fillText(t(lang, 'faction.red.short'), padL + 83, 10);
+  }
+
+  showGameOver(state, aarData = null) {
     const modal = this._el('gameover-modal');
     if (!modal || !state) return;
+    this.lastState = state;
+    this.lastAarData = aarData || this.lastAarData || {};
+    this.hideOpsBriefing();
+
     const lang = state.lang || this.lang;
     const isWin = state.winner === 'player';
     const isDraw = state.winner === 'draw';
 
+    const kickerEl = this._el('aar-kicker');
+    if (kickerEl) {
+      kickerEl.textContent = t(lang, isWin ? 'aar.title_win' : 'aar.title_loss');
+    }
     const titleEl = this._el('go-title');
     titleEl.textContent = t(lang, isDraw ? 'gameover.draw' : isWin ? 'gameover.victory' : 'gameover.defeat');
     titleEl.style.color = isWin ? '#e0a836' : isDraw ? '#48b0d1' : '#cf4a4a';
@@ -2570,6 +2741,64 @@ export class UIManager {
         jammed: s.dronesJammed || 0
       })}</div>
     `;
+
+    // 1. MVP Unit Card ("Лучший расчёт операции") with large 2.5D render + knocked-out enemy nodes!
+    const playerUnits = (state.units || []).filter((u) => u.team === 'player' && u.typeId !== 'hq_bunker');
+    const breachMap = this.lastAarData.unitBreachStats || new Map();
+    let mvp = playerUnits[0] || (state.units || []).find((u) => u.team === 'player');
+    let bestScore = -1;
+    for (const u of playerUnits) {
+      const bCount = (breachMap.get(u.uid) || []).length;
+      const scVal = (u.kills || 0) * 10 + bCount * 3 + (u.xp || 0) * 0.05 + (u.alive ? 1 : 0);
+      if (scVal > bestScore) {
+        bestScore = scVal;
+        mvp = u;
+      }
+    }
+
+    this._el('aar-mvp-lbl').textContent = t(lang, 'aar.mvp_title');
+    if (mvp) {
+      const mDef = getUnitType(mvp.typeId);
+      const rankNum = mvp.veteranRank ?? mvp.rank ?? 0;
+      const mBreaches = breachMap.get(mvp.uid) || [];
+      const uniqueNodes = [...new Set(mBreaches)].map((k) => t(lang, k));
+      this._el('aar-mvp-name').textContent = mDef ? t(lang, mDef.nameKey) : mvp.typeId;
+      this._el('aar-mvp-rank').textContent = `${rankNum > 0 ? '★'.repeat(rankNum) + ' ' : ''}${t(lang, `rank.${rankNum}`)}`;
+      this._el('aar-mvp-stat').textContent = t(lang, 'aar.mvp_kills', {
+        kills: mvp.kills || 0,
+        nodes: mBreaches.length
+      });
+      this._el('aar-mvp-breaches').textContent = uniqueNodes.length
+        ? t(lang, 'aar.mvp_breaches', { list: uniqueNodes.join(', ') })
+        : t(lang, 'aar.mvp_no_breaches');
+      drawUnitThumbnail(this._el('aar-mvp-canvas'), mvp.typeId, mvp.faction || state.playerFaction || 'blue');
+    }
+
+    // 2. Turn-by-Turn Force Dynamics Chart
+    this._el('aar-chart-lbl').textContent = t(lang, 'aar.chart_title');
+    this._renderAarDynamicsChart(this._el('aar-chart-canvas'), this.lastAarData.turnHistory, lang);
+
+    // 3. Key Turning Points from Combat Log
+    this._el('aar-turning-lbl').textContent = t(lang, 'aar.turning_title');
+    const logEntries = Array.isArray(this.lastAarData.combatLog) ? this.lastAarData.combatLog : [];
+    const turning = logEntries.filter((e) => e.isTurningPoint).slice(-5);
+    const displayEvs = turning.length ? turning : logEntries.slice(-5);
+    const turnUl = this._el('aar-turning-list');
+    turnUl.innerHTML = '';
+    if (!displayEvs.length) {
+      turnUl.innerHTML = `<li style="color:var(--text-muted)">${t(lang, 'log.empty')}</li>`;
+    } else {
+      for (const ev of displayEvs) {
+        const rp = { ...(ev.params || {}) };
+        if (rp.targetKey) rp.target = t(lang, rp.targetKey);
+        if (rp.badgeKey) rp.badge = t(lang, rp.badgeKey);
+        if (rp.dirKey) rp.dir = t(lang, rp.dirKey);
+        const msg = ev.key ? t(lang, ev.key, rp) : (ev.text || '');
+        const li = document.createElement('li');
+        li.innerHTML = `<span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span><span>${msg}</span>`;
+        turnUl.appendChild(li);
+      }
+    }
 
     const sc = state.scenario || getScenarioById(state.scenarioId);
     const lessonEl = this._el('go-lesson');
@@ -2812,6 +3041,10 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.hideTutorial();
     });
+    this._el('ops-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideOpsBriefing();
+    });
     this._el('btn-menu')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onReturnMenu?.();
@@ -2831,6 +3064,7 @@ export class UIManager {
     });
     this._el('go-replay-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('gameover-modal')?.classList.add('hidden');
       this.handlers.onReplayScenario?.();
     });
   }
