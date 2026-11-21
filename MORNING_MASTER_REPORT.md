@@ -109,12 +109,51 @@ Probe sentence: *"Подстанция ПС 500 кВ и ЛЭП у Вышгоро
 
 ---
 
-## 5. Permanent Project Skills Created (Phase 11)
+## 5. Part II — Global MCP, 5 Skills, EIS/Docling Toolkit, 3H GitHub Radar & Sync Bridge (Phases 11–15)
 
-- `.agents/skills/github-radar/` — `SKILL.md` + `scripts/verify_github_repo.py` (audited all 6 local vendor repos: 5 PASS, 1 WARN `Qwen3-TTS` 249d > 180d freshness threshold, 6/6 LICENSE present).
-- `.agents/skills/greyzone-core-guard/` — `SKILL.md` + `scripts/check_engine_invariants.mjs` (enforces `src/core/` purity, `<16` fragment samplers, zero external CDNs).
-- `.agents/skills/maplibre-doc-studio/` — `SKILL.md` (MapLibre 5.x `setNow()` + interleaved Deck.gl v9.4 + shared DEM contour + spatial-hash + FFmpeg/WebCodecs SOP).
-- `.agents/skills/gtx1080ti-ml-guard/` — `SKILL.md` (Pascal SM 6.1 `float16`/`talker fp32` guard, strict ban on `bfloat16`/`flash-attn`, sequential `< 7.5 GB` VRAM lifecycle).
+### 5.1 Antigravity Global MCP Servers (Phase 11)
+- **Live Config:** `C:\Users\mayde\.gemini\config\mcp_config.json` (backup saved at `mcp_config.json.bak`, validated JSON)
+- **Configured Streamable HTTP (MCP `2025-03-26`) Servers (verified HTTP 200 live):**
+  - `context7` → `https://mcp.context7.com/mcp`
+  - `deepwiki` → `https://mcp.deepwiki.com/mcp`
+- **GitHub Token Audit:** Checked `GITHUB_TOKEN`, `GH_TOKEN`, `gh auth token`, and `git credential fill` — no token present on host; `github` MCP omitted to avoid startup auth errors. To enable later, set user env var `GITHUB_RADAR_TOKEN` and add `"github": { "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_RADAR_TOKEN}" } }`.
+
+### 5.2 Five Global & Project Skills (`SKILL.md` <= 200 lines, executable scripts verified) (Phase 12)
+Mirrored identically across **all 4 discovery roots**:
+1. Repo VCS: `C:\Project\Github\seraya-zona-night\.agents\skills\`
+2. Antigravity Global Discovery: `C:\Users\mayde\.gemini\config\skills\`
+3. User Legacy / Direct Roots: `C:\Users\mayde\.gemini\antigravity\skills\` and `C:\Users\mayde\.gemini\skills\`
+
+| Skill | Lines | Executable Script | Self-Check Status |
+|---|---:|---|---|
+| `github-radar` | 40 | `scripts/verify_github_repo.py` | **PASS** (6 local vendor repos audited) |
+| `greyzone-core-guard` | 31 | `scripts/check_engine_invariants.mjs` | **PASS** (`0` violations, shaders `1/15`, `2/15`) |
+| `maplibre-doc-studio` | 36 | `scripts/verify_doc_mp4.py` | **PASS** (`1920x1080 h264 60/1`, `0.0 ms` drift) |
+| `gtx1080ti-ml-guard` | 42 | `scripts/check_pascal_env.py` | **PASS** (`0` `bfloat16`/`flash-attn`, `uv` OK) |
+| `gov-zakupki-docling` | 46 | `scripts/verify_eis_toolkit.py` | **PASS** (Mintsifry CA + XML/PDF/DOCX/XLSX) |
+
+### 5.3 Combat EIS (44-ФЗ / 223-ФЗ) & Heavy Document Parser Toolkit (Phase 13)
+- **Location:** `C:\Project\radar\toolkits\eis_docling\` (isolated `uv` Python 3.12 `.venv`: `pdfplumber 0.11.11`, `pypdfium2 5.15.2`, `python-docx 1.2.0`, `lxml 6.1.3`, `httpx 0.28.1`, `scrapling 0.5.1`, `openpyxl 3.1.5`, `certifi 2026.11.20`, `reportlab 5.1.0`).
+- **Russian Trusted CA Bundle (НУЦ Минцифры РФ):** Downloaded live from `gu-st.ru` (`russian_trusted_root_ca.pem` 2,088 B + `russian_trusted_sub_ca.pem` 2,616 B) and merged into `certs\russian_trusted_bundle.pem` (`232,086 B`).
+- **CLI & Automated Self-Test (`test_eis_docling.py`):** **PASS** — extracted 44-ФЗ XML card (`0173100004526000189`, Customer + Supplier INN/KPP/OGRN, all **5 officials/commission FIOs**, 2 stages, 3 KTRU items), stitched 2-page Cyrillic PDF table with vertically merged section spans, parsed DOCX horizontally merged `gridSpan` cells, and exported unified JSON + Markdown + 4-sheet `.xlsx`.
+
+### 5.4 Autonomous 3-Hour GitHub Radar & Windows Task Scheduler (Phase 14)
+- **Modules:** `C:\Project\radar\{github_pulse.py, evaluate_and_propose.py, gdrive_sync.py, run_radar_cycle.py}` + portable `C:\Project\radar\bin\uv.exe`.
+- **Windows Task Scheduler (`schtasks`):** Task **`\Antigravity_GitHub_Radar_3H`** created without admin rights — Status: **`Ready`**, Repeat: **Every 3 Hours**, Command: `C:\Users\mayde\AppData\Local\Programs\Python\Python312\pythonw.exe C:\Project\radar\run_radar_cycle.py`, rotating logs in `C:\Project\radar\logs\`.
+- **Antigravity Workflow & Automation:** Created `.agent/workflows/radar-review.md` and scheduled automation **`Daily GitHub Radar Sandbox Review`** (`CRON_TZ=Europe/Moscow 0 8 * * *`, ready to enable in the Automations dashboard).
+- **Verified Live Runs (Cycles 1 & 2, Exit Code 0):**
+  - ETag `304 Not Modified` verified live (`200=6, 304=10` on cycle 2 — preserves unauthenticated quota 24/7!).
+  - Tracked all 11 core releases (`maplibre-gl-js v6.19.0`, `deck.gl v9.3.12`, `three.js r187`, `docling v2.151.1`, `Scrapling v0.5.1`, `crawl4ai v0.9.6`, `uv 0.13.9`, `tauri-cli-v2.12.6`, etc.).
+  - Discovered `38` active repos (pushed within 14 days) across 5 tracks and shallow-cloned + statically audited 5 candidates in `C:\Project\radar\sandbox\`:
+    1. `maplibre/martin` (`4,091★`, `Apache-2.0`, 2,302 files, tests=True) — PMTiles/MBTiles tile tooling
+    2. `aldegad/sprite-gen` (`4,169★`, `Apache-2.0`, 717 files, tests=True) — 2D game sprite & animation atlas pipeline
+    3. `jamiepine/voicebox` (`61,088★`, `MIT`, 633 files, tests=True; **Pascal audit flagged 4 BF16/Flash mentions**) — local voice/TTS studio
+    4. `HKUDS/LightRAG` (`40,805★`, `MIT`, 1,584 files, tests=True) — Docling-integrated RAG document intelligence
+    5. `Zaneris/passenger` (`781★`, `MIT`, 3,798 files, tests=True) — MCP server tooling
+
+### 5.5 Google Drive Sync Bridge (Phase 15)
+- **Auto-Discovery Audit:** Checked `HKCU:\Software\Google\DriveFS`, `%LOCALAPPDATA%\Google\DriveFS`, all drives (`C:\`, `D:\`), and `%USERPROFILE%` — Google Drive for Desktop is **not currently installed/mounted** on this PC (`google_drive_detected: false`).
+- **Active Mirror (`C:\Project\radar\sync\`):** Automatically updated every 3 hours with `GEMINI_SYNC.md` (full 5-skill snapshot + Master Report + Radar Digest) and `RADAR_IDEAS.md`. As soon as Google Drive for Desktop is mounted (or `GDRIVE_SYNC_DIR` env var is set), `gdrive_sync.py` will automatically create `Antigravity_Sync\` and mirror both files on every cycle.
 
 ---
 

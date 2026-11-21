@@ -29,3 +29,8 @@ Follow this pipeline for every documentary map sequence rendered in **GREY ZONE 
 - Keep anchors in a native MapLibre GPU `circle` layer and resolve callout plates with `SpatialHashGrid` (`cellSize = 64px`, priority-sorted, leader-line crossing rejection, circular lens rim avoidance in `src/docmap/tacticalCallouts.js`).
 - Preprocess Russian scripts via `tools/ru_speech_prep.py` (`display_text` vs `spoken_text` with `silero-stress` + `custom_pronunciation.json`), synthesize via `tools/tts_dialogue_engine.py`, unload TTS from VRAM, align words & `[cue:id]` markers with `tools/forced_aligner.py` (`MMS_FA` + `.ass` karaoke), and master with `tools/audio_mastering.py` (`sidechaincompress` release 350 ms + `loudnorm=I=-16:TP=-1.5:LRA=11`).
 - Final QC gate: `ffprobe` must confirm `r_frame_rate == 60/1`, present audio stream, and A/V duration drift `< 35 ms`.
+
+## 4. Executable Verification Script
+```powershell
+python .agents/skills/maplibre-doc-studio/scripts/verify_doc_mp4.py .research/artifacts/grey_zone_5act_master.mp4
+```

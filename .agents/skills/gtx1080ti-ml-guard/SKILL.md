@@ -35,3 +35,8 @@ Apply these rules whenever installing Python ML packages or running CUDA inferen
   - Set `HF_HUB_DISABLE_XET=1` (avoids Xet CAS stalls) and `HF_HUB_DOWNLOAD_TIMEOUT=180`.
   - Pre-cache weights via `huggingface_hub.snapshot_download(model_id)` with resumable HTTP `Range:` retries before calling `from_pretrained()`.
 - Keep `.research\.venv-tts` isolated and ignored via `.gitignore`.
+
+## 4. Executable Guard Script
+```powershell
+python .agents/skills/gtx1080ti-ml-guard/scripts/check_pascal_env.py
+```
