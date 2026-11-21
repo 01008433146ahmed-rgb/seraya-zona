@@ -311,6 +311,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     moved: false,
     ewActive: false,
     spotted: false,
+    outOfSupplyTurns: 0,
     concealedFor: { player: false, enemy: false },
     cargoIds: [],
     embarkedInId: null
@@ -1426,7 +1427,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     return fail('hud.no_ammo');
   }
 
-  const radius = truckType.supplyRadius || 2;
+  const radius = GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
   if (manhattanDist(truckUnit.x, truckUnit.y, targetUnit.x, targetUnit.y) > radius) {
     return fail('hud.mode_resupply');
   }
@@ -1435,6 +1436,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   let batteryRestored = 0;
   let unbogged = false;
   let woundedEvacuated = false;
+  let supplyRestored = false;
 
   if (targetUnit.maxAmmo !== null && targetUnit.ammo < targetUnit.maxAmmo) {
     ammoRestored = targetUnit.maxAmmo - targetUnit.ammo;
@@ -1449,15 +1451,17 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     delete targetUnit._recoverTurn;
     unbogged = true;
   }
-  if (targetUnit.status === 'out_of_supply') {
+  if (targetUnit.status === 'out_of_supply' || targetUnit.status === 'exhausted') {
     targetUnit.inSupply = true;
+    targetUnit.outOfSupplyTurns = 0;
     targetUnit.status = 'combat_ready';
+    supplyRestored = true;
   }
   if (targetUnit.hasWounded) {
     woundedEvacuated = evacuateWounded(state, targetUnit, 'supply_truck').ok;
   }
 
-  if (ammoRestored === 0 && batteryRestored === 0 && !unbogged && !woundedEvacuated) {
+  if (ammoRestored === 0 && batteryRestored === 0 && !unbogged && !woundedEvacuated && !supplyRestored) {
     return fail('hud.supply_ok');
   }
 
@@ -1856,6 +1860,26 @@ export function startTeamTurn(state, team) {
       }
     }
 
+    // Track consecutive turns out of supply -> Turn 1: Out of Supply (-1 AP), Turn 2+: Exhausted (-2 AP + combat penalties)
+    const isExemptFromSupply = Boolean(uType?.staticObj || uType?.isHq || uType?.chassis === 'air_high' || unit.embarkedInId !== null);
+    if (!isExemptFromSupply) {
+      if (unit.inSupply) {
+        unit.outOfSupplyTurns = 0;
+        if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+          unit.status = 'combat_ready';
+        }
+      } else {
+        unit.outOfSupplyTurns = (unit.outOfSupplyTurns || 0) + 1;
+        if (unit.outOfSupplyTurns >= 2) {
+          if (unit.status === 'combat_ready' || unit.status === 'out_of_supply') {
+            unit.status = 'exhausted';
+          }
+        } else if (unit.status === 'combat_ready') {
+          unit.status = 'out_of_supply';
+        }
+      }
+    }
+
     // Reset action points with tactical penalties
     let nextAp = unit.maxAp;
     if (unit.status === 'suppressed') {
@@ -1873,7 +1897,11 @@ export function startTeamTurn(state, team) {
       nextAp = Math.max(1, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
     }
     if (!unit.inSupply && unit.maxAp > 0) {
-      nextAp = Math.max(1, nextAp - GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY);
+      const supplyPenalty =
+        unit.status === 'exhausted' || (unit.outOfSupplyTurns || 0) >= 2
+          ? (GAME_CONSTANTS.EXHAUSTED_AP_PENALTY || 2)
+          : GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY;
+      nextAp = Math.max(1, nextAp - supplyPenalty);
     }
     if (unit.status === 'immobilized') {
       // Immobilized units cannot move (0 move tiles) but keep limited turret/fire AP if applicable
@@ -1906,27 +1934,60 @@ export function startTeamTurn(state, team) {
       }
     }
 
-    // Supply truck replenishes cargo when connected to rear hub
+    // Supply truck replenishes cargo when near HQ / rear hub (<=3 tiles)
     if (
       unit.typeId === 'supply_truck' &&
-      unit.inSupply &&
       unit.maxResupplyCharges !== null
     ) {
-      unit.resupplyCharges = unit.maxResupplyCharges;
+      const nearHq =
+        (typeof unit.hqDistance === 'number' && unit.hqDistance <= 3) ||
+        (state.supplyNodes || []).some(
+          (n) => n.team === team && n.active && manhattanDist(unit.x, unit.y, n.x, n.y) <= 2
+        );
+      if (nearHq) {
+        unit.resupplyCharges = unit.maxResupplyCharges;
+      }
+    }
+  }
+
+  // Turn-start automatic resupply within 1-2 tiles of HQ (free) or Supply Truck (consumes 1 cargo charge)
+  const resupplyR = GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
+  const teamHqUnit = teamUnits.find((u) => u.typeId === 'hq_bunker' && u.alive);
+  const teamTrucks = teamUnits.filter(
+    (u) => u.typeId === 'supply_truck' && u.alive && u.embarkedInId === null && (u.resupplyCharges || 0) > 0
+  );
+
+  for (const unit of teamUnits) {
+    if (!unit.alive || unit.embarkedInId !== null || unit.typeId === 'supply_truck' || unit.typeId === 'hq_bunker') {
+      continue;
+    }
+    const needsAmmo = unit.maxAmmo !== null && unit.ammo < unit.maxAmmo;
+    const needsBat = unit.maxBattery !== null && unit.battery < unit.maxBattery;
+    const needsMed = Boolean(unit.hasWounded);
+    if (!needsAmmo && !needsBat && !needsMed) continue;
+
+    const nearHq =
+      (teamHqUnit && manhattanDist(unit.x, unit.y, teamHqUnit.x, teamHqUnit.y) <= resupplyR) ||
+      (state.supplyNodes || []).some(
+        (n) => n.team === team && n.active && manhattanDist(unit.x, unit.y, n.x, n.y) <= resupplyR
+      );
+
+    if (nearHq) {
+      if (needsAmmo) unit.ammo = unit.maxAmmo;
+      if (needsBat) unit.battery = unit.maxBattery;
+      if (needsMed) evacuateWounded(state, unit, 'hq_bunker');
+      continue;
     }
 
-    // Rear hub passive ammo top-off when parked right next to a friendly hub
-    if (
-      unit.inSupply &&
-      unit.maxAmmo !== null &&
-      unit.ammo < unit.maxAmmo
-    ) {
-      const nearHub = (state.supplyNodes || []).some(
-        (n) => n.team === team && n.active && manhattanDist(unit.x, unit.y, n.x, n.y) <= 2
-      );
-      if (nearHub) {
-        unit.ammo = Math.min(unit.maxAmmo, unit.ammo + 1);
-      }
+    const nearbyTruck = teamTrucks.find(
+      (tr) => (tr.resupplyCharges || 0) > 0 && manhattanDist(unit.x, unit.y, tr.x, tr.y) <= resupplyR
+    );
+    if (nearbyTruck) {
+      if (needsAmmo) unit.ammo = unit.maxAmmo;
+      if (needsBat) unit.battery = unit.maxBattery;
+      if (needsMed) evacuateWounded(state, unit, 'supply_truck');
+      nearbyTruck.resupplyCharges = Math.max(0, nearbyTruck.resupplyCharges - 1);
+      if (state.stats) state.stats.resupplies = (state.stats.resupplies || 0) + 1;
     }
   }
 

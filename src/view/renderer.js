@@ -214,7 +214,7 @@ export const TerrGfx = {
 
     if (elev > swElev) {
       const drop = (elev - swElev) * ELEV_STEP;
-      ctx.fillStyle = '#483b2d';
+      ctx.fillStyle = '#43382c';
       ctx.beginPath();
       ctx.moveTo(-hw, 0);
       ctx.lineTo(0, hh);
@@ -222,7 +222,7 @@ export const TerrGfx = {
       ctx.lineTo(-hw, drop);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#2e4625';
+      ctx.fillStyle = '#3d4330';
       ctx.beginPath();
       ctx.moveTo(-hw, 0);
       ctx.lineTo(0, hh);
@@ -234,7 +234,7 @@ export const TerrGfx = {
 
     if (elev > seElev) {
       const drop = (elev - seElev) * ELEV_STEP;
-      ctx.fillStyle = '#362b20';
+      ctx.fillStyle = '#332a20';
       ctx.beginPath();
       ctx.moveTo(0, hh);
       ctx.lineTo(hw, 0);
@@ -242,7 +242,7 @@ export const TerrGfx = {
       ctx.lineTo(0, hh + drop);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#23381c';
+      ctx.fillStyle = '#2f3526';
       ctx.beginPath();
       ctx.moveTo(0, hh);
       ctx.lineTo(hw, 0);
@@ -406,10 +406,10 @@ export const TerrGfx = {
         ctx.fillStyle = '#4e351d';
         ctx.fillRect(px - 1.2, py + 1, 2.4, 6 * s);
 
-        // 3-tier pine foliage
-        const cDark = tile.scorched ? '#2d3326' : (isMud ? '#1b4e16' : '#185a14');
-        const cMid = tile.scorched ? '#3e4434' : (isMud ? '#25641f' : '#22721c');
-        const cTop = tile.scorched ? '#4c5240' : (isMud ? '#307a28' : '#2d8b26');
+        // 3-tier muted autumn/wartime Donbas pine & brush foliage
+        const cDark = tile.scorched ? '#262920' : (isMud ? '#222b1e' : '#242e1f');
+        const cMid = tile.scorched ? '#33362b' : (isMud ? '#2d3726' : '#303b28');
+        const cTop = tile.scorched ? '#404336' : (isMud ? '#39442e' : '#3d4932');
 
         ctx.fillStyle = cDark;
         ctx.beginPath();
@@ -468,12 +468,21 @@ export const TerrGfx = {
       ctx.closePath();
       ctx.fill();
 
-      // Front wall
-      ctx.fillStyle = isDamaged ? '#58545a' : '#656c7a';
+      // Front concrete panel wall (textured desaturated Soviet concrete)
+      ctx.fillStyle = isDamaged ? '#545153' : '#5f636a';
       ctx.fillRect(bx, by, bw, bh);
+      // Subtle concrete panel seams
+      ctx.strokeStyle = 'rgba(20, 22, 26, 0.22)';
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + bh * 0.5);
+      ctx.lineTo(bx + bw, by + bh * 0.5);
+      ctx.moveTo(bx + bw * 0.5, by);
+      ctx.lineTo(bx + bw * 0.5, by + bh);
+      ctx.stroke();
 
       // Right isometric side wall
-      ctx.fillStyle = isDamaged ? '#423f45' : '#4a505e';
+      ctx.fillStyle = isDamaged ? '#3f3d3f' : '#464a51';
       ctx.beginPath();
       ctx.moveTo(bx + bw, by);
       ctx.lineTo(bx + bw + 7, by - 4);
@@ -530,19 +539,6 @@ export const TerrGfx = {
         ctx.lineTo(bx + 9, by + 10);
         ctx.lineTo(bx + 7, by + 17);
         ctx.stroke();
-      }
-
-      // Subtle tactical 60% cover shield badge on unoccupied strongpoint roof
-      if (!isOccupied) {
-        ctx.fillStyle = 'rgba(10, 18, 28, 0.82)';
-        ctx.fillRect(-10, by - 14, 20, 9);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-        ctx.lineWidth = 0.7;
-        ctx.strokeRect(-10, by - 14, 20, 9);
-        ctx.font = 'bold 7.5px monospace';
-        ctx.fillStyle = '#7dd3fc';
-        ctx.textAlign = 'center';
-        ctx.fillText('60%', 0, by - 7);
       }
       ctx.restore();
       return;
@@ -715,17 +711,18 @@ export const TerrGfx = {
   _drawGrassBase(ctx, tile, weather, v, hw, hh, darker) {
     const g = ctx.createLinearGradient(-hw, -hh, hw, hh);
     if (weather === 'winter_frost') {
-      g.addColorStop(0, darker ? '#7e949d' : '#96adb8');
-      g.addColorStop(0.5, darker ? '#6c828c' : '#859ea9');
-      g.addColorStop(1, darker ? '#849aa4' : '#a3bac4');
+      g.addColorStop(0, darker ? '#75858c' : '#8a9aa3');
+      g.addColorStop(0.5, darker ? '#65757d' : '#7b8c95');
+      g.addColorStop(1, darker ? '#7b8b93' : '#94a5ae');
     } else if (weather === 'mud_thaw') {
-      g.addColorStop(0, darker ? '#3c532c' : '#4a6134');
-      g.addColorStop(0.5, darker ? '#45482b' : '#535133');
-      g.addColorStop(1, darker ? '#3f562c' : '#4d6535');
+      g.addColorStop(0, darker ? '#383b2b' : '#434532');
+      g.addColorStop(0.5, darker ? '#413d2c' : '#4b4532');
+      g.addColorStop(1, darker ? '#393d2c' : '#444633');
     } else {
-      g.addColorStop(0, darker ? '#3a682e' : '#49843b');
-      g.addColorStop(0.5, darker ? '#315927' : '#3d7432');
-      g.addColorStop(1, darker ? '#427234' : '#548e44');
+      // Grounded autumn Donbas steppe palette: muted olive-ochre turf & dry burnt grass
+      g.addColorStop(0, darker ? '#3e4431' : '#4b513b');
+      g.addColorStop(0.5, darker ? '#363b2b' : '#424734');
+      g.addColorStop(1, darker ? '#444834' : '#52563e');
     }
     ctx.fillStyle = g;
     ctx.fill();
@@ -734,42 +731,50 @@ export const TerrGfx = {
       // Muddy patches & rain puddle
       const px = (hash2d(tile.x, tile.y, 1) - 0.5) * 20;
       const py = (hash2d(tile.x, tile.y, 2) - 0.5) * 8;
-      ctx.fillStyle = 'rgba(72, 54, 34, 0.52)';
+      ctx.fillStyle = 'rgba(62, 49, 34, 0.55)';
       ctx.beginPath();
       ctx.ellipse(px, py, 9, 4.5, 0.2, 0, Math.PI * 2);
       ctx.fill();
       if (v % 3 === 0) {
-        ctx.fillStyle = 'rgba(95, 120, 130, 0.35)';
+        ctx.fillStyle = 'rgba(84, 102, 108, 0.32)';
         ctx.beginPath();
         ctx.ellipse(px + 2, py, 5, 2.2, 0.1, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (weather === 'winter_frost') {
-      ctx.fillStyle = 'rgba(232, 244, 255, 0.36)';
+      ctx.fillStyle = 'rgba(215, 228, 238, 0.28)';
       ctx.beginPath();
       ctx.ellipse((hash2d(tile.x, tile.y, 3) - 0.5) * 18, (hash2d(tile.x, tile.y, 4) - 0.5) * 7, 10, 4, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Grass blade clusters (deterministic)
-      ctx.strokeStyle = 'rgba(110, 185, 82, 0.35)';
+      // Dry steppe soil patch & muted autumn grass tufts (deterministic)
+      if (v % 2 === 0) {
+        const bx = (hash2d(tile.x, tile.y, 5) - 0.5) * 18;
+        const by = (hash2d(tile.x, tile.y, 6) - 0.5) * 7;
+        ctx.fillStyle = 'rgba(86, 73, 52, 0.26)';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 8, 3.6, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(138, 132, 94, 0.30)';
       ctx.lineWidth = 0.7;
       for (let i = 0; i < 4; i++) {
         const gx = (hash2d(tile.x, tile.y, 20 + i) - 0.5) * 26;
         const gy = (hash2d(tile.x, tile.y, 30 + i) - 0.5) * 11;
         ctx.beginPath();
         ctx.moveTo(gx, gy);
-        ctx.lineTo(gx - 1.5, gy - 3.5);
+        ctx.lineTo(gx - 1.5, gy - 3.2);
         ctx.moveTo(gx + 1.5, gy);
-        ctx.lineTo(gx + 2.5, gy - 3);
+        ctx.lineTo(gx + 2.5, gy - 2.8);
         ctx.stroke();
       }
     }
   },
 
   _drawForestBase(ctx, tile, weather, v, hw, hh) {
-    ctx.fillStyle = weather === 'winter_frost' ? '#586d75' : '#264f1d';
+    ctx.fillStyle = weather === 'winter_frost' ? '#53626a' : '#2f3727';
     ctx.fill();
-    ctx.fillStyle = 'rgba(15, 30, 10, 0.28)';
+    ctx.fillStyle = 'rgba(18, 22, 14, 0.34)';
     ctx.beginPath();
     ctx.ellipse(0, 1, 18, 8, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -793,8 +798,8 @@ export const TerrGfx = {
     ctx.clip();
 
     const drawSegment = (x1, y1, x2, y2) => {
-      // Asphalt roadbed
-      ctx.strokeStyle = weather === 'mud_thaw' ? '#494943' : '#53565a';
+      // Dusty weathered grey asphalt roadbed
+      ctx.strokeStyle = weather === 'mud_thaw' ? '#45443e' : '#4a4d50';
       ctx.lineWidth = 14;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -802,18 +807,18 @@ export const TerrGfx = {
       ctx.lineTo(x2, y2);
       ctx.stroke();
 
-      // Tire wear tracks
-      ctx.strokeStyle = 'rgba(20, 22, 24, 0.25)';
+      // Tire wear ruts & dust
+      ctx.strokeStyle = 'rgba(24, 24, 22, 0.28)';
       ctx.lineWidth = 8;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
 
-      // Dashed highway center line
-      ctx.strokeStyle = 'rgba(220, 195, 110, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
+      // Faded worn highway center stripe
+      ctx.strokeStyle = 'rgba(186, 174, 130, 0.26)';
+      ctx.lineWidth = 0.9;
+      ctx.setLineDash([4, 5]);
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -2341,7 +2346,8 @@ export const UnitGfx = {
     if (unit.status === 'concussed') drawBadge('#eab308', 'concuss');
     if (unit.status === 'suppressed') drawBadge('#f59e0b', 'excl');
     if (unit.status === 'immobilized') drawBadge('#ef4444', 'lock');
-    if (!unit.inSupply || unit.status === 'out_of_supply') drawBadge('#a855f7', 'supply');
+    if (unit.status === 'exhausted') drawBadge('#dc2626', 'supply');
+    else if (!unit.inSupply || unit.status === 'out_of_supply') drawBadge('#a855f7', 'supply');
     if ((unit.ammo !== null && unit.ammo <= 1) || (unit.battery !== null && unit.battery <= 1)) {
       drawBadge('#ea580c', 'low');
     }
@@ -2941,13 +2947,13 @@ export class Renderer {
       bg.addColorStop(0.6, '#1f252b');
       bg.addColorStop(1, '#161b20');
     } else if (weather === 'mud_thaw') {
-      bg.addColorStop(0, '#333427');
-      bg.addColorStop(0.6, '#26271d');
-      bg.addColorStop(1, '#1b1c15');
+      bg.addColorStop(0, '#2e2f24');
+      bg.addColorStop(0.6, '#23241b');
+      bg.addColorStop(1, '#181913');
     } else {
-      bg.addColorStop(0, '#283623');
-      bg.addColorStop(0.6, '#1f2b1b');
-      bg.addColorStop(1, '#161f14');
+      bg.addColorStop(0, '#2c3024');
+      bg.addColorStop(0.6, '#22261c');
+      bg.addColorStop(1, '#171a13');
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
@@ -2969,21 +2975,21 @@ export class Renderer {
 
     const baseFill =
       weather === 'winter_frost'
-        ? '#5b6774'
+        ? '#586470'
         : isUrban
-          ? '#2c3238'
+          ? '#2c3136'
           : weather === 'mud_thaw'
-            ? '#3c3b2b'
-            : '#2c3d26';
+            ? '#363628'
+            : '#343929';
     const altFill =
       weather === 'winter_frost'
-        ? '#525e6b'
+        ? '#4f5b67'
         : isUrban
-          ? '#262b31'
+          ? '#262b30'
           : weather === 'mud_thaw'
-            ? '#343324'
-            : '#263621';
-    const roadFill = weather === 'winter_frost' ? '#49525c' : '#3a3f44';
+            ? '#2f2f23'
+            : '#2d3224';
+    const roadFill = weather === 'winter_frost' ? '#49525c' : '#3a3d40';
 
     // Visible world bounds for fast frustum culling
     const padX = (this.viewW * 0.65) / this.zoom;
@@ -3151,29 +3157,127 @@ export class Renderer {
     const links = Array.isArray(state.supplyLinks) ? state.supplyLinks : [];
     const showAll = Boolean(uiState.showSupplyLines);
     const sel = getSelectedUnit(state);
-    if (!showAll && !sel) return;
+    const selIsTruck = Boolean(sel && sel.alive && sel.team === 'player' && sel.typeId === 'supply_truck');
+    const selIsHq = Boolean(sel && sel.alive && sel.team === 'player' && sel.typeId === 'hq_bunker');
+    const lang = state.lang || 'ru';
 
+    // Clean map: draw ZERO blue clutter lines when "Supply" toggle is OFF and no logistics asset is selected
+    if (!showAll && !selIsTruck && !selIsHq) return;
+
+    const drawSupplyRing = (gx, gy, radius, strokeCol, fillCol, dashed = false) => {
+      const c = this._tileToWorld(state, gx, gy);
+      const rx = (radius + 0.35) * TILE_W * 0.5;
+      const ry = (radius + 0.35) * TILE_H * 0.5;
+      ctx.save();
+      ctx.fillStyle = fillCol;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1.8;
+      if (dashed) {
+        ctx.setLineDash([6, 4]);
+        ctx.lineDashOffset = -timeSec * 10;
+      }
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    };
+
+    const drawTruckLeashBadge = (truck) => {
+      const p = this._tileToWorld(state, truck.x, truck.y);
+      const dist = truck.hqDistance ?? 0;
+      const maxL = truck.hqLeashMax ?? 7;
+      const ok = Boolean(truck.relayActive);
+      const text = ok
+        ? t(lang, 'supply.leash_ok', { dist, max: maxL })
+        : dist >= 90
+          ? t(lang, 'supply.leash_severed')
+          : t(lang, 'supply.leash_cut', { dist, max: maxL });
+
+      ctx.save();
+      ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(text).width + 12;
+      const bx = p.x - tw * 0.5;
+      const by = p.y - 48;
+      roundRectPath(ctx, bx, by, tw, 17, 4);
+      ctx.fillStyle = ok ? 'rgba(12, 36, 22, 0.90)' : 'rgba(68, 16, 18, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = ok ? '#4ade80' : '#ef4444';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.fillStyle = ok ? '#86efac' : '#fecaca';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, p.x, by + 8.5);
+      ctx.restore();
+    };
+
+    const playerUnits = getAliveUnits(state, 'player');
+    const playerHq = playerUnits.find((u) => u.typeId === 'hq_bunker');
+
+    // 1. HQ supply circle (R=5) when Supply overlay is ON or HQ is selected
+    if ((showAll || selIsHq) && playerHq) {
+      drawSupplyRing(
+        playerHq.x,
+        playerHq.y,
+        5,
+        'rgba(56, 189, 248, 0.52)',
+        'rgba(56, 189, 248, 0.055)',
+        true
+      );
+    }
+
+    // 2. Supply Truck distribution circle (R=4) + HQ leash indicator
+    const trucksToShow = showAll
+      ? playerUnits.filter((u) => u.typeId === 'supply_truck' && u.embarkedInId === null)
+      : selIsTruck
+        ? [sel]
+        : [];
+    for (const truck of trucksToShow) {
+      const ok = Boolean(truck.relayActive);
+      const r = truck.supplyRadius || 4;
+      drawSupplyRing(
+        truck.x,
+        truck.y,
+        r,
+        ok ? 'rgba(74, 222, 128, 0.78)' : 'rgba(239, 68, 68, 0.72)',
+        ok ? 'rgba(74, 222, 128, 0.08)' : 'rgba(239, 68, 68, 0.07)',
+        !ok
+      );
+      if (selIsTruck && sel.uid === truck.uid) {
+        drawTruckLeashBadge(truck);
+      }
+    }
+
+    // 3. Chain links (HQ -> Truck -> Squads) ONLY when "Supply" overlay button is ON (or HQ->Truck link when truck selected)
     ctx.save();
     ctx.setLineDash([5, 5]);
-    ctx.lineDashOffset = -timeSec * 16;
+    ctx.lineDashOffset = -timeSec * 14;
 
     for (const link of links) {
       if (!link || link.team !== 'player') continue;
-      if (!showAll && sel && link.unitId !== sel.uid && link.unitId !== sel.id && link.fromUnitId !== sel.uid && link.fromUnitId !== sel.id) continue;
+      if (!showAll) {
+        // When overlay OFF & truck selected: show only the clean HQ -> Truck leash line
+        if (!selIsTruck || link.unitId !== sel.id) continue;
+      }
 
       const p1 = this._tileToWorld(state, link.fromX, link.fromY);
       const p2 = this._tileToWorld(state, link.toX, link.toY);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
-      ctx.lineWidth = 1.6;
+      const isLeash = link.kind === 'hq_to_truck';
+      ctx.strokeStyle = isLeash ? 'rgba(74, 222, 128, 0.68)' : 'rgba(56, 189, 248, 0.36)';
+      ctx.lineWidth = isLeash ? 2.0 : 1.3;
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y - 4);
       ctx.lineTo(p2.x, p2.y - 4);
       ctx.stroke();
 
-      // Node dot at origin
-      ctx.fillStyle = 'rgba(74, 222, 128, 0.8)';
+      ctx.fillStyle = isLeash ? 'rgba(74, 222, 128, 0.85)' : 'rgba(56, 189, 248, 0.65)';
       ctx.beginPath();
-      ctx.arc(p1.x, p1.y - 4, 2.5, 0, Math.PI * 2);
+      ctx.arc(p1.x, p1.y - 4, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.setLineDash([]);
@@ -3318,16 +3422,28 @@ export class Renderer {
     let border = '#4ade80';
     let fg = '#86efac';
 
-    if (safety.bogRisk) {
+    if (safety.safe === false) {
+      label = safety.outOfSupply
+        ? `${t(lang, 'combat.danger')} • ${t(lang, 'supply.out_hover')}`
+        : (safety.label || t(lang, 'combat.danger'));
+      bg = 'rgba(68, 18, 22, 0.94)';
+      border = '#ef4444';
+      fg = '#fca5a5';
+    } else if (safety.truckLeashBroken) {
+      label = t(lang, 'supply.truck_cut_hover', { max: safety.truckLeashMax || 7 });
+      bg = 'rgba(68, 18, 22, 0.94)';
+      border = '#ef4444';
+      fg = '#fecaca';
+    } else if (safety.outOfSupply) {
+      label = t(lang, 'supply.out_hover');
+      bg = 'rgba(58, 22, 68, 0.92)';
+      border = '#c084fc';
+      fg = '#e9d5ff';
+    } else if (safety.bogRisk) {
       label = safety.label || t(lang, 'combat.mud_bog_risk');
       bg = 'rgba(66, 38, 12, 0.92)';
       border = '#f59e0b';
       fg = '#fde68a';
-    } else if (safety.safe === false) {
-      label = safety.label || t(lang, 'combat.danger');
-      bg = 'rgba(68, 18, 22, 0.92)';
-      border = '#ef4444';
-      fg = '#fca5a5';
     }
 
     ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';

@@ -34,6 +34,14 @@ export const GAME_CONSTANTS = Object.freeze({
   SUPPRESSED_AP_PENALTY: 1,
   SUPPRESSED_DAMAGE_MULT: 0.75,
   OUT_OF_SUPPLY_AP_PENALTY: 1,
+  EXHAUSTED_AP_PENALTY: 2,
+  EXHAUSTED_DAMAGE_MULT: 0.78,
+  EXHAUSTED_HIT_PENALTY: 0.15,
+  EXHAUSTED_SUPPRESS_BONUS: 0.2,
+  HQ_SUPPLY_RADIUS: 5,
+  TRUCK_HQ_LEASH: 7,
+  TRUCK_SUPPLY_RADIUS: 4,
+  TRUCK_RESUPPLY_RADIUS: 2,
   DEFAULT_SUPPLY_RANGE: 5,
   MIN_DAMAGE_ROLL: 0.9,
   MAX_DAMAGE_ROLL: 1.1,
@@ -528,7 +536,7 @@ export const TERRAIN = Object.freeze({
     degradesTo: null,
     mineDamage: 0,
     baseHeight: 0,
-    minimapColor: '#3a6a2a'
+    minimapColor: '#424a36'
   }),
   forest: Object.freeze({
     id: 'forest',
@@ -547,7 +555,7 @@ export const TERRAIN = Object.freeze({
     degradesTo: 'crater',
     mineDamage: 0,
     baseHeight: 1,
-    minimapColor: '#1a4a0e'
+    minimapColor: '#2a3525'
   }),
   road: Object.freeze({
     id: 'road',
@@ -785,6 +793,12 @@ export const UNIT_STATUSES = Object.freeze({
     nameKey: 'status.out_of_supply.name',
     descKey: 'status.out_of_supply.desc',
     color: '#a855f7'
+  }),
+  exhausted: Object.freeze({
+    id: 'exhausted',
+    nameKey: 'status.exhausted.name',
+    descKey: 'status.exhausted.desc',
+    color: '#dc2626'
   })
 });
 

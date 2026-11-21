@@ -139,8 +139,10 @@ export const I18N = {
     'status.suppressed.desc': 'Под плотным огнём: -1 ОД и -25% к исходящему урону в этот ход.',
     'status.immobilized.name': 'Застрял / Обездвижен',
     'status.immobilized.desc': 'Техника завязла в грязи или повреждена ходовая: не может двигаться до следующего хода.',
-    'status.out_of_supply.name': 'Без снабжения',
-    'status.out_of_supply.desc': 'Оторван от тыловых узлов: -1 ОД, нет пополнения боекомплекта и батарей.',
+    'status.out_of_supply.name': 'Вне снабжения',
+    'status.out_of_supply.desc': '1-й ход вне кругов КП/Грузовика: -1 ОД, нет пополнения БК и батарей.',
+    'status.exhausted.name': 'Истощение',
+    'status.exhausted.desc': '2+ хода подряд вне снабжения: -2 ОД, штраф точности/урона и повышенный риск подавления!',
 
     // ── Veteran Ranks & Traits ──
     'rank.0': 'Новобранец',
@@ -613,7 +615,18 @@ export const I18N = {
     'guide.step_evac': 'ШАГ 2: Отведите раненый отряд («300-е») к грузовику снабжения, БТР или КП!',
     'guide.step_select_advance': 'ШАГ 3: Выберите отмеченный отряд ({unit}) и выдвигайтесь к опорнику / ЛБС.',
     'guide.step_advance': 'ШАГ 3: Продвиньте отряд на подсвеченную позицию (опорная высотка / фланг).',
+    'guide.step_truck_select': 'Выберите Грузовик снабжения, чтобы безопасно подтянуть его за укрытием к передовой (купол 4 кл.).',
+    'guide.step_truck_cover': 'Поставьте грузовик за укрытием: он продлит купол снабжения (4 кл.) для передовых отрядов и перезарядит расчёты FPV (БК 3/3), оставаясь закрытым от огня.',
+    'guide.step_truck_resupply': 'Пополните союзника рядом с Грузовиком: восстановит БК дронов/мин (до 3/3), батареи и эвакуирует «300-х».',
+    'guide.step_retreat_support': 'ВНИМАНИЕ: отведите тыловой расчёт ({unit}) из-под прямого огня за ближайшее укрытие!',
     'guide.step_end_turn': 'Все ключевые отряды отработали — нажмите «Конец хода» для передачи хода.',
+
+    // ── Supply Chain Telemetry ──
+    'supply.leash_ok': 'Плечо до КП: {dist}/{max} кл.',
+    'supply.leash_cut': 'ОТРЫВ ОТ КП! ({dist}/{max})',
+    'supply.leash_severed': 'ОТРЫВ ОТ КП! (ПУТЬ ПЕРЕРЕЗАН)',
+    'supply.out_hover': 'ВНЕ СНАБЖЕНИЯ (-1 ОД)',
+    'supply.truck_cut_hover': 'ОТРЫВ ОТ КП! (>{max} кл.)',
 
     // ── FPV PiP Impact Telemetry ──
     'pip.impact_countdown': '{sec}с ДО УДАРА',
@@ -753,7 +766,9 @@ export const I18N = {
     'status.immobilized.name': 'Immobilized',
     'status.immobilized.desc': 'Bogged in mud or track-damaged: cannot move until recovered.',
     'status.out_of_supply.name': 'Out of Supply',
-    'status.out_of_supply.desc': 'Cut off from logistics: -1 AP and cannot replenish ammo or batteries.',
+    'status.out_of_supply.desc': '1st turn outside HQ/Truck supply rings: -1 AP, no ammo or battery replenishment.',
+    'status.exhausted.name': 'Exhausted',
+    'status.exhausted.desc': '2+ consecutive turns out of supply: -2 AP, accuracy/damage penalty, and higher suppression risk!',
 
     // ── Veteran Ranks & Traits ──
     'rank.0': 'Recruit',
@@ -1226,7 +1241,18 @@ export const I18N = {
     'guide.step_evac': 'STEP 2: Evacuate wounded squad ("WIA") to a Supply Truck, APC, or HQ!',
     'guide.step_select_advance': 'STEP 3: Select highlighted squad ({unit}) and advance toward strongpoints / frontline.',
     'guide.step_advance': 'STEP 3: Move squad onto the highlighted tactical tile (strongpoint / flank).',
+    'guide.step_truck_select': 'Select Supply Truck to reposition it safely behind cover near the frontline (4-tile aura).',
+    'guide.step_truck_cover': 'Park truck behind cover: extends supply dome (4t) to assault squads & reloads FPV crews (3/3 ammo) while shielded from fire.',
+    'guide.step_truck_resupply': 'Resupply nearby ally from the Supply Truck: restores drone/mortar ammo (3/3), batteries & evacuates wounded.',
+    'guide.step_retreat_support': 'WARNING: Pull back rear support ({unit}) out of enemy line-of-sight behind cover!',
     'guide.step_end_turn': 'Ready squads done — click "End Turn" to pass turn.',
+
+    // ── Supply Chain Telemetry ──
+    'supply.leash_ok': 'HQ Leash: {dist}/{max}t',
+    'supply.leash_cut': 'HQ LINK CUT! ({dist}/{max})',
+    'supply.leash_severed': 'HQ LINK CUT! (BLOCKED)',
+    'supply.out_hover': 'OUT OF SUPPLY (-1 AP)',
+    'supply.truck_cut_hover': 'HQ LINK CUT! (>{max}t)',
 
     // ── FPV PiP Impact Telemetry ──
     'pip.impact_countdown': '{sec}s TO IMPACT',

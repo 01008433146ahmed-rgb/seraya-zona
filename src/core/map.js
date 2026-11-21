@@ -1204,9 +1204,165 @@ function runSupplyBfs(state, team, seeds) {
   return { bestDist, bestSource };
 }
 
+export function getSupplyParams(state, team) {
+  const cmdTraitId = state.commanders?.[team]?.traitId || (team === 'player' ? state.leader?.traitId : null);
+  const logiBonus = COMMANDER_TRAITS[cmdTraitId]?.supplyRangeBonus ? 1 : 0;
+  return {
+    hqRadius: (GAME_CONSTANTS.HQ_SUPPLY_RADIUS || 5) + logiBonus,
+    truckLeash: (GAME_CONSTANTS.TRUCK_HQ_LEASH || 7) + logiBonus,
+    truckRadius: GAME_CONSTANTS.TRUCK_SUPPLY_RADIUS || 4
+  };
+}
+
+function getHqSupplyOrigins(state, team) {
+  const teamHq = (state.units || []).find((u) => u.team === team && u.typeId === 'hq_bunker');
+  const hqAlive = !teamHq || teamHq.alive;
+  if (!hqAlive) return [];
+
+  const origins = [];
+  if (teamHq && teamHq.alive) {
+    origins.push({ x: teamHq.x, y: teamHq.y, type: 'hq' });
+  }
+  for (const node of state.supplyNodes || []) {
+    if (node.team !== team || node.type !== 'hub') continue;
+    const enemyOnHub = getUnitAt(state, node.x, node.y);
+    node.active = hqAlive && !(enemyOnHub && enemyOnHub.team !== team);
+    if (!node.active) continue;
+    if (!origins.some((o) => o.x === node.x && o.y === node.y)) {
+      origins.push({ x: node.x, y: node.y, type: 'hub' });
+    }
+  }
+  return origins;
+}
+
 /**
- * Trace road-weighted supply networks from rear hubs + alive friendly supply_trucks.
- * Populates state.supplyLinks and updates each unit's inSupply and out_of_supply status.
+ * Unweighted BFS (1 step per tile) blocked by enemy units, water, and impassable urban_block,
+ * ensuring transparent tile-radius supply rings (HQ=5, Truck leash=7, Truck aura=4) that enemies can cut.
+ */
+function runTileRadiusSupplyBfs(state, team, seeds, maxDist) {
+  const width = state.width;
+  const bestDist = new Map();
+  const bestSource = new Map();
+  const queue = [];
+  let head = 0;
+
+  for (const seed of seeds) {
+    if (!isInBounds(state, seed.x, seed.y)) continue;
+    const key = seed.y * width + seed.x;
+    if (!bestDist.has(key)) {
+      bestDist.set(key, 0);
+      bestSource.set(key, { x: seed.x, y: seed.y, dist: 0, type: seed.type, uid: seed.uid ?? null });
+      queue.push({ x: seed.x, y: seed.y, dist: 0, src: seed });
+    }
+  }
+
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (cur.dist >= maxDist) continue;
+
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      const nKey = ny * width + nx;
+      if (bestDist.has(nKey)) continue;
+
+      const tile = getTile(state, nx, ny);
+      if (!tile) continue;
+      if (tile.type === 'water' && state.weather !== 'winter_frost') continue;
+      if (tile.type === 'urban_block') continue;
+
+      // Enemy units physically sever supply corridors!
+      const occ = getUnitAt(state, nx, ny);
+      if (occ && occ.alive && occ.team !== team) continue;
+
+      const nextDist = cur.dist + 1;
+      bestDist.set(nKey, nextDist);
+      bestSource.set(nKey, {
+        x: cur.src.x,
+        y: cur.src.y,
+        dist: nextDist,
+        type: cur.src.type,
+        uid: cur.src.uid ?? null
+      });
+      queue.push({ x: nx, y: ny, dist: nextDist, src: cur.src });
+    }
+  }
+
+  return { bestDist, bestSource };
+}
+
+/**
+ * Compute supply-line distance from a candidate truck tile (tx, ty) back to the nearest HQ/hub.
+ */
+export function getTruckHqDistance(state, team, tx, ty) {
+  const { truckLeash } = getSupplyParams(state, team);
+  const origins = getHqSupplyOrigins(state, team);
+  if (!origins.length || !isInBounds(state, tx, ty)) {
+    return { dist: Infinity, maxLeash: truckLeash, connected: false, hqX: null, hqY: null };
+  }
+
+  const net = runTileRadiusSupplyBfs(state, team, origins, state.width + state.height);
+  const key = ty * state.width + tx;
+  const src = net.bestSource.get(key);
+  if (!src) {
+    return {
+      dist: Infinity,
+      maxLeash: truckLeash,
+      connected: false,
+      hqX: origins[0].x,
+      hqY: origins[0].y
+    };
+  }
+  return {
+    dist: src.dist,
+    maxLeash: truckLeash,
+    connected: src.dist <= truckLeash,
+    hqX: src.x,
+    hqY: src.y
+  };
+}
+
+/**
+ * Check whether tile (tx, ty) is currently inside team's supply network (HQ R=5 or active Truck R=4).
+ */
+export function isTileInSupply(state, team, tx, ty, forUnit = null) {
+  if (!state || !isInBounds(state, tx, ty)) return false;
+  if (forUnit) {
+    const uType = getUnitType(forUnit.typeId);
+    if (CHASSIS[uType?.chassis]?.id === 'air_high') return true;
+    if (forUnit.typeId === 'supply_truck') {
+      return getTruckHqDistance(state, team, tx, ty).connected;
+    }
+  }
+
+  const { hqRadius, truckLeash, truckRadius } = getSupplyParams(state, team);
+  const origins = getHqSupplyOrigins(state, team);
+  if (!origins.length) return false;
+
+  const width = state.width;
+  const key = ty * width + tx;
+  const hqNet = runTileRadiusSupplyBfs(state, team, origins, hqRadius);
+  if (hqNet.bestDist.has(key)) return true;
+
+  const leashNet = runTileRadiusSupplyBfs(state, team, origins, truckLeash);
+  const activeTrucks = getAliveUnits(state, team).filter(
+    (u) => u.typeId === 'supply_truck' && u.embarkedInId === null && leashNet.bestDist.has(u.y * width + u.x)
+  );
+  if (!activeTrucks.length) return false;
+
+  const truckNet = runTileRadiusSupplyBfs(
+    state,
+    team,
+    activeTrucks.map((u) => ({ x: u.x, y: u.y, type: 'truck', uid: u.uid })),
+    truckRadius
+  );
+  return truckNet.bestDist.has(key);
+}
+
+/**
+ * Trace transparent supply chain: HQ (R=5) -> Supply Truck (leash <=7, uncut by enemies) -> Squads (R=4).
+ * Populates state.supplyLinks, truck relay telemetry, and updates each unit's inSupply status.
  * @param {object} state
  * @returns {Array<object>}
  */
@@ -1215,79 +1371,82 @@ export function updateSupplyLines(state) {
   const width = state.width;
 
   for (const team of ['player', 'enemy']) {
-    const factionId = team === 'player' ? state.playerFaction : state.aiFaction;
-    const cmdTraitId = state.commanders?.[team]?.traitId || (team === 'player' ? state.leader?.traitId : null);
-    const cmdSupplyBonus = COMMANDER_TRAITS[cmdTraitId]?.supplyRangeBonus || 0;
-    const factionSupplyRange =
-      (FACTIONS[factionId]?.modifiers?.supplyRange || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE) + cmdSupplyBonus;
-
-    const teamHq = (state.units || []).find((u) => u.team === team && u.typeId === 'hq_bunker');
-    const hqAlive = !teamHq || teamHq.alive;
-
-    const hubSeeds = (state.supplyNodes || [])
-      .filter((node) => node.team === team && node.type === 'hub')
-      .map((node) => {
-        const enemyOnHub = getUnitAt(state, node.x, node.y);
-        node.active = hqAlive && !(enemyOnHub && enemyOnHub.team !== team);
-        return node;
-      })
-      .filter((node) => node.active)
-      .map((node) => ({
-        x: node.x,
-        y: node.y,
-        maxRange: Math.max(node.radius || 0, factionSupplyRange, 9),
-        type: 'hub'
-      }));
-
-    if (teamHq && teamHq.alive && !hubSeeds.some((s) => s.x === teamHq.x && s.y === teamHq.y)) {
-      hubSeeds.push({
-        x: teamHq.x,
-        y: teamHq.y,
-        maxRange: Math.max(factionSupplyRange + 2, 9),
-        type: 'hub'
-      });
-    }
-
-    const hubNet = runSupplyBfs(state, team, hubSeeds);
+    const { hqRadius, truckLeash, truckRadius } = getSupplyParams(state, team);
+    const origins = getHqSupplyOrigins(state, team);
+    const hqNet = runTileRadiusSupplyBfs(state, team, origins, hqRadius);
+    const leashNet = runTileRadiusSupplyBfs(state, team, origins, state.width + state.height);
     const teamUnits = getAliveUnits(state, team);
 
-    // Alive supply_truck units connected to a rear hub relay supply forward
+    // 1. Evaluate Supply Trucks as forward relays (active if uncut path to HQ <= 7 tiles)
     const truckSeeds = [];
     for (const u of teamUnits) {
       if (u.typeId !== 'supply_truck' || u.embarkedInId !== null) continue;
       const uKey = u.y * width + u.x;
-      const hubConnected = hubNet.bestDist.has(uKey);
-      const tDef = getUnitType('supply_truck');
-      if (hubConnected || hubSeeds.length === 0) {
-        truckSeeds.push({
-          x: u.x,
-          y: u.y,
-          maxRange: Math.max(4, (tDef?.supplyRadius || 3) + 2) + (factionId === 'blue' ? 1 : 0),
-          type: 'truck',
-          truckUid: u.uid,
-          hubConnected
-        });
+      const src = leashNet.bestSource.get(uKey);
+      const dist = src ? src.dist : 99;
+      const relayActive = origins.length > 0 && dist <= truckLeash;
+
+      u.hqDistance = dist;
+      u.hqLeashMax = truckLeash;
+      u.supplyRadius = truckRadius;
+      u.relayActive = relayActive;
+
+      if (relayActive) {
+        truckSeeds.push({ x: u.x, y: u.y, type: 'truck', uid: u.uid });
+        if (src && (src.x !== u.x || src.y !== u.y)) {
+          links.push({
+            fromX: src.x,
+            fromY: src.y,
+            toX: u.x,
+            toY: u.y,
+            unitId: u.id,
+            kind: 'hq_to_truck',
+            team
+          });
+        }
       }
     }
 
-    const truckNet = runSupplyBfs(state, team, truckSeeds);
+    // 2. Active Supply Trucks project a 4-tile supply dome around themselves
+    const truckNet = runTileRadiusSupplyBfs(state, team, truckSeeds, truckRadius);
 
+    // 3. Evaluate every friendly unit
     for (const unit of teamUnits) {
       if (unit.embarkedInId !== null) {
         unit.inSupply = true;
+        unit.outOfSupplyTurns = 0;
         continue;
       }
       const uType = getUnitType(unit.typeId);
       const uChassis = CHASSIS[uType?.chassis || 'foot'];
-      if (uChassis?.id === 'air_high') {
+      if (uChassis?.id === 'air_high' || uType?.isHq) {
         unit.inSupply = true;
-        if (unit.status === 'out_of_supply') unit.status = 'combat_ready';
+        unit.outOfSupplyTurns = 0;
+        if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+          unit.status = 'combat_ready';
+        }
+        continue;
+      }
+
+      if (unit.typeId === 'supply_truck') {
+        if (unit.relayActive) {
+          unit.inSupply = true;
+          unit.outOfSupplyTurns = 0;
+          if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+            unit.status = 'combat_ready';
+          }
+        } else {
+          unit.inSupply = false;
+          if (unit.status === 'combat_ready') {
+            unit.status = 'out_of_supply';
+          }
+        }
         continue;
       }
 
       const key = unit.y * width + unit.x;
-      const hubSrc = hubNet.bestSource.get(key);
-      const truckSrc = unit.typeId === 'supply_truck' ? null : truckNet.bestSource.get(key);
+      const hubSrc = hqNet.bestSource.get(key);
+      const truckSrc = truckNet.bestSource.get(key);
 
       let chosenSrc = null;
       if (hubSrc && truckSrc) {
@@ -1298,7 +1457,8 @@ export function updateSupplyLines(state) {
 
       if (chosenSrc) {
         unit.inSupply = true;
-        if (unit.status === 'out_of_supply') {
+        unit.outOfSupplyTurns = 0;
+        if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
           unit.status = 'combat_ready';
         }
         if (chosenSrc.x !== unit.x || chosenSrc.y !== unit.y) {
@@ -1308,6 +1468,8 @@ export function updateSupplyLines(state) {
             toX: unit.x,
             toY: unit.y,
             unitId: unit.id,
+            fromUnitId: chosenSrc.uid ?? null,
+            kind: chosenSrc.type === 'truck' ? 'truck_to_unit' : 'hq_to_unit',
             team
           });
         }
@@ -1606,6 +1768,9 @@ export const MapEngine = Object.freeze({
   getReachableTiles,
   hasLos,
   applyTerrainDamage,
+  getSupplyParams,
+  getTruckHqDistance,
+  isTileInSupply,
   updateSupplyLines,
   revealArea,
   updateFog,

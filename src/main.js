@@ -51,7 +51,7 @@ export class GameLoop {
 
     this.uiState = {
       showThreatMap: false,
-      showSupplyLines: true,
+      showSupplyLines: false,
       showEwOverlay: true,
       cameraMode: 'optic',
       pipEnabled: true,
@@ -978,6 +978,105 @@ export class GameLoop {
     this._computeGuideStep();
   }
 
+  _isTileExposedToEnemies(s, x, y, threatMap) {
+    if (threatMap?.[y]?.[x] > 0) return true;
+    const enemies = getAliveUnits(s, 'enemy').filter((e) => e.embarkedInId == null);
+    for (const e of enemies) {
+      const visible = e.spotted || s.fog?.player?.[e.y]?.[e.x] === 0;
+      if (!visible) continue;
+      const eDef = getUnitType(e.typeId);
+      if (!eDef || eDef.damage <= 0) continue;
+      const dist = Math.abs(e.x - x) + Math.abs(e.y - y);
+      const dangerRange = Math.max(4, (eDef.range || 3) + 2);
+      if (dist <= dangerRange) {
+        // Direct fire / armor / infantry LoS check: strictly forbid rear support from stepping into enemy sightline!
+        if (MapEngine.hasLos(s, e.x, e.y, x, y)) return true;
+      }
+    }
+    return false;
+  }
+
+  _hasCoverShieldTowardEnemy(s, x, y, enemyRefY = 2) {
+    const stepY = enemyRefY <= y ? -1 : 1;
+    for (const [dx, dy] of [[0, stepY], [-1, stepY], [1, stepY], [-1, 0], [1, 0]]) {
+      const nb = getTile(s, x + dx, y + dy);
+      if (nb && (nb.type === 'urban_block' || nb.type === 'building' || nb.type === 'forest')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _findSafeTruckSupportSpot(s, truck, playerUnits, threatMap) {
+    const reachable = MapEngine.getReachableTiles(s, truck) || [];
+    if (!reachable.length) return null;
+
+    const combatAllies = playerUnits.filter(
+      (u) => u.uid !== truck.uid && u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck'
+    );
+    if (!combatAllies.length) return null;
+
+    const needyAllies = combatAllies.filter(
+      (u) =>
+        !u.inSupply ||
+        u.hasWounded ||
+        (u.maxAmmo !== null && u.ammo < u.maxAmmo) ||
+        (u.maxBattery !== null && u.battery < u.maxBattery)
+    );
+
+    const frontY = Math.min(...combatAllies.map((u) => u.y));
+    const frontX = Math.round(combatAllies.reduce((sum, u) => sum + u.x, 0) / combatAllies.length);
+    const { truckRadius } = MapEngine.getSupplyParams(s, 'player');
+
+    const scoreSpot = (x, y) => {
+      // STRICT ANTI-SUICIDE: never put Supply Truck inside enemy threat OR direct LoS!
+      if (this._isTileExposedToEnemies(s, x, y, threatMap)) return -1e9;
+      const leash = MapEngine.getTruckHqDistance(s, 'player', x, y);
+      if (!leash.connected) return -1e9;
+
+      let sc = 0;
+      // Strongly prefer sitting behind a building / warehouse / forest screen
+      if (this._hasCoverShieldTowardEnemy(s, x, y, 2)) sc += 45;
+      // Prefer staying 2-3 tiles BEHIND our frontline units (higher y is south/rear)
+      const behindDelta = y - frontY;
+      if (behindDelta >= 2 && behindDelta <= 3) sc += 32;
+      else if (behindDelta === 1 || behindDelta === 4) sc += 14;
+      else if (behindDelta <= 0) sc -= 80; // Never push ahead of the frontline!
+
+      // Prefer covering needy/forward squads within truck aura (4t) & resupply range (2t)
+      for (const a of needyAllies) {
+        const d = Math.abs(a.x - x) + Math.abs(a.y - y);
+        if (d <= 2) sc += 35;
+        else if (d <= truckRadius) sc += 20;
+      }
+      for (const a of combatAllies) {
+        const d = Math.abs(a.x - x) + Math.abs(a.y - y);
+        if (d <= truckRadius) sc += 6;
+      }
+      sc -= Math.abs(x - frontX) * 2.5;
+      return sc;
+    };
+
+    const currentScore = scoreSpot(truck.x, truck.y);
+    let best = null;
+    let bestScore = currentScore;
+
+    for (const m of reachable) {
+      const sc = scoreSpot(m.x, m.y);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = m;
+      }
+    }
+
+    // Only recommend moving the truck if it is exposed OR meaningfully improves support for needy squads
+    const truckExposed = this._isTileExposedToEnemies(s, truck.x, truck.y, threatMap);
+    if (!best) return null;
+    if (!truckExposed && needyAllies.length === 0) return null;
+    if (!truckExposed && bestScore < currentScore + 18) return null;
+    return best;
+  }
+
   _computeGuideStep() {
     const s = this.state;
     if (!this.uiState.guideEnabled || !s || s.over || s.activeTeam !== 'player') {
@@ -987,9 +1086,22 @@ export class GameLoop {
     const lang = s.lang || 'ru';
     const sel = getSelectedUnit(s);
     const mode = s.activeActionMode || 'normal';
+    const threatMap = this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player');
 
-    // Step 1: Honest Fog of War — if Satellite is ready & no enemies spotted yet (or enemy HQ not found),
-    // highlight the Satellite button WITHOUT spoiling enemy coordinates on Turn 1!
+    const REAR_SUPPORT_TYPES = new Set([
+      'supply_truck',
+      'mor',
+      'fpv',
+      'fpv_fiber',
+      'ew',
+      'rer_station',
+      'mrl',
+      'bmb',
+      'rec'
+    ]);
+    const FRONTLINE_TYPES = new Set(['ass', 'inf', 'apc', 'tnk', 'tec', 'atg', 'eng', 'hel', 'par']);
+
+    // Step 1: Honest Fog of War — highlight Satellite button WITHOUT spoiling enemy coordinates on Turn 1
     const enemyHq = (s.units || []).find((u) => u.team === 'enemy' && u.typeId === 'hq_bunker' && u.alive);
     const enemyHqVisible = Boolean(
       enemyHq && (enemyHq.spotted || s.fog?.player?.[enemyHq.y]?.[enemyHq.x] === 0)
@@ -1017,12 +1129,12 @@ export class GameLoop {
       return;
     }
 
-    // Step 2: Best available strike against a visible enemy
     const playerUnits = getAliveUnits(s, 'player').filter((u) => {
       const d = getUnitType(u.typeId);
       return d && !d.staticObj && u.embarkedInId == null;
     });
 
+    // Step 2: Best available strike against a visible enemy
     let bestStrike = null;
     for (const u of playerUnits) {
       if (u.acted || (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST) continue;
@@ -1068,6 +1180,33 @@ export class GameLoop {
       return;
     }
 
+    // Step 2.4: Pull exposed rear/unarmored support unit OUT of enemy fire / LoS!
+    const exposedRear = playerUnits.find(
+      (u) => REAR_SUPPORT_TYPES.has(u.typeId) && (u.ap || 0) >= 1 && this._isTileExposedToEnemies(s, u.x, u.y, threatMap)
+    );
+    if (exposedRear) {
+      const reach = MapEngine.getReachableTiles(s, exposedRear) || [];
+      const safeRetreats = reach.filter((m) => !this._isTileExposedToEnemies(s, m.x, m.y, threatMap));
+      if (safeRetreats.length > 0) {
+        safeRetreats.sort((a, b) => {
+          const sa = (this._hasCoverShieldTowardEnemy(s, a.x, a.y) ? 20 : 0) + a.y * 3;
+          const sb = (this._hasCoverShieldTowardEnemy(s, b.x, b.y) ? 20 : 0) + b.y * 3;
+          return sb - sa;
+        });
+        const rDef = getUnitType(exposedRear.typeId);
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_retreat_support', { unit: t(lang, rDef?.nameKey || 'unit.inf.name') }),
+          tile:
+            sel && sel.uid === exposedRear.uid
+              ? { x: safeRetreats[0].x, y: safeRetreats[0].y }
+              : { x: exposedRear.x, y: exposedRear.y },
+          accent: '#f59e0b',
+          highlightBtnId: null
+        };
+        return;
+      }
+    }
+
     // Step 2.5: Evacuate wounded squad ("300-e") if possible
     const wounded = playerUnits.find((u) => u.hasWounded && (u.ap || 0) >= 1);
     if (wounded) {
@@ -1086,50 +1225,117 @@ export class GameLoop {
       return;
     }
 
-    // Step 3: Advance ready mobile unit toward strongpoint / frontline
-    const readyMover =
-      (sel && sel.alive && (sel.ap || 0) >= 1 && !getUnitType(sel.typeId)?.staticObj ? sel : null) ||
-      playerUnits.find((u) => (u.ap || 0) >= 1 && ['ass', 'inf', 'apc', 'tnk', 'tec', 'atg'].includes(u.typeId)) ||
-      playerUnits.find((u) => (u.ap || 0) >= 1);
-
-    if (readyMover) {
-      const rDef = getUnitType(readyMover.typeId);
-      if (sel && sel.uid === readyMover.uid && Array.isArray(s.highlights?.move) && s.highlights.move.length > 0) {
-        const goalX = enemyHqVisible && enemyHq ? enemyHq.x : Math.floor(s.width * 0.5);
-        const goalY = enemyHqVisible && enemyHq ? enemyHq.y : 2;
-        let bestTile = s.highlights.move[0];
-        let bestScore = -1e9;
-        for (const m of s.highlights.move) {
-          const tile = getTile(s, m.x, m.y);
-          const distToGoal = Math.abs(m.x - goalX) + Math.abs(m.y - goalY);
-          let sc = -distToGoal * 6;
-          if (tile?.type === 'building') sc += 28;
-          else if (tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest') sc += 14;
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestTile = m;
-          }
-        }
+    // Step 2.8: If player specifically selected a Supply Truck, give safe cover/resupply guidance (NEVER suicide!)
+    if (sel && sel.alive && sel.typeId === 'supply_truck' && (sel.ap || 0) >= 1) {
+      const nearNeedy = playerUnits.find(
+        (a) =>
+          a.uid !== sel.uid &&
+          Math.abs(a.x - sel.x) + Math.abs(a.y - sel.y) <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2) &&
+          (a.hasWounded ||
+            !a.inSupply ||
+            (a.maxAmmo !== null && a.ammo < a.maxAmmo) ||
+            (a.maxBattery !== null && a.battery < a.maxBattery))
+      );
+      if (nearNeedy && (sel.resupplyCharges || 0) > 0) {
         this.uiState.guideStep = {
-          text: t(lang, 'guide.step_advance'),
-          tile: { x: bestTile.x, y: bestTile.y },
+          text: t(lang, 'guide.step_truck_resupply'),
+          tile: { x: nearNeedy.x, y: nearNeedy.y },
           accent: '#4ade80',
           highlightBtnId: null
         };
-      } else {
+        return;
+      }
+      const safeSpot = this._findSafeTruckSupportSpot(s, sel, playerUnits, threatMap);
+      if (safeSpot) {
         this.uiState.guideStep = {
-          text: t(lang, 'guide.step_select_advance', {
-            unit: t(lang, rDef?.nameKey || 'unit.inf.name')
-          }),
-          tile: { x: readyMover.x, y: readyMover.y },
-          accent: '#38bdf8',
+          text: t(lang, 'guide.step_truck_cover'),
+          tile: { x: safeSpot.x, y: safeSpot.y },
+          accent: '#4ade80',
           highlightBtnId: null
         };
+        return;
       }
-      return;
     }
 
-    // Step 4: End Turn
+    // Step 3: Advance ONLY FRONTLINE combat units (NEVER send trucks/mortars/FPV/EW into tank fire!)
+    const readyFrontliner =
+      (sel && sel.alive && (sel.ap || 0) >= 1 && FRONTLINE_TYPES.has(sel.typeId) ? sel : null) ||
+      playerUnits.find((u) => (u.ap || 0) >= 1 && FRONTLINE_TYPES.has(u.typeId) && !u.moved);
+
+    if (readyFrontliner) {
+      const rDef = getUnitType(readyFrontliner.typeId);
+      const reach =
+        sel && sel.uid === readyFrontliner.uid
+          ? s.highlights?.move || []
+          : MapEngine.getReachableTiles(s, readyFrontliner) || [];
+      const goalX = enemyHqVisible && enemyHq ? enemyHq.x : Math.floor(s.width * 0.5);
+      const goalY = enemyHqVisible && enemyHq ? enemyHq.y : 2;
+      const isSquishy = ['atg', 'eng'].includes(readyFrontliner.typeId);
+
+      let bestTile = null;
+      let bestScore = -1e9;
+      for (const m of reach) {
+        const exposed = this._isTileExposedToEnemies(s, m.x, m.y, threatMap);
+        if (isSquishy && exposed) continue;
+        const tile = getTile(s, m.x, m.y);
+        const distToGoal = Math.abs(m.x - goalX) + Math.abs(m.y - goalY);
+        let sc = -distToGoal * 6;
+        if (tile?.type === 'building') sc += 30;
+        else if (tile?.type === 'trench' || tile?.type === 'bunker') sc += 18;
+        else if (tile?.type === 'ruins' || tile?.type === 'forest') sc += 12;
+        if (MapEngine.isTileInSupply(s, 'player', m.x, m.y, readyFrontliner)) sc += 10;
+        else sc -= 14;
+        if (exposed) sc -= (tile?.type === 'building' || tile?.type === 'trench' ? 12 : 42);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestTile = m;
+        }
+      }
+
+      if (bestTile) {
+        if (sel && sel.uid === readyFrontliner.uid) {
+          this.uiState.guideStep = {
+            text: t(lang, 'guide.step_advance'),
+            tile: { x: bestTile.x, y: bestTile.y },
+            accent: '#4ade80',
+            highlightBtnId: null
+          };
+        } else {
+          this.uiState.guideStep = {
+            text: t(lang, 'guide.step_select_advance', {
+              unit: t(lang, rDef?.nameKey || 'unit.inf.name')
+            }),
+            tile: { x: readyFrontliner.x, y: readyFrontliner.y },
+            accent: '#38bdf8',
+            highlightBtnId: null
+          };
+        }
+        return;
+      }
+    }
+
+    // Step 3.5: After combat squads acted, check if a Supply Truck actually needs to move safely behind cover
+    const readyTruck = playerUnits.find((u) => u.typeId === 'supply_truck' && (u.ap || 0) >= 1);
+    if (readyTruck) {
+      const safeSpot = this._findSafeTruckSupportSpot(s, readyTruck, playerUnits, threatMap);
+      if (safeSpot) {
+        this.uiState.guideStep = {
+          text:
+            sel && sel.uid === readyTruck.uid
+              ? t(lang, 'guide.step_truck_cover')
+              : t(lang, 'guide.step_truck_select'),
+          tile:
+            sel && sel.uid === readyTruck.uid
+              ? { x: safeSpot.x, y: safeSpot.y }
+              : { x: readyTruck.x, y: readyTruck.y },
+          accent: '#4ade80',
+          highlightBtnId: null
+        };
+        return;
+      }
+    }
+
+    // Step 4: Combat squads done & rear units safe -> End Turn!
     this.uiState.guideStep = {
       text: t(lang, 'guide.step_end_turn'),
       tile: null,
@@ -1172,7 +1378,25 @@ export class GameLoop {
           def?.chassis === 'wheeled' &&
           tile &&
           !TERRAIN[tile.type]?.isRoad;
-        this.uiState.hoverSafety = { safe, bogRisk: mudRisk, mudRisk };
+        let outOfSupply = false;
+        let truckLeashBroken = false;
+        let truckLeashMax = GAME_CONSTANTS.TRUCK_HQ_LEASH || 7;
+        if (su.typeId === 'supply_truck') {
+          const leash = MapEngine.getTruckHqDistance(s, 'player', x, y);
+          truckLeashMax = leash.maxLeash;
+          truckLeashBroken = !leash.connected;
+          outOfSupply = !leash.connected;
+        } else {
+          outOfSupply = !MapEngine.isTileInSupply(s, 'player', x, y, su);
+        }
+        this.uiState.hoverSafety = {
+          safe,
+          bogRisk: mudRisk,
+          mudRisk,
+          outOfSupply,
+          truckLeashBroken,
+          truckLeashMax
+        };
       } else {
         this.uiState.hoverPath = null;
         this.uiState.hoverSafety = null;

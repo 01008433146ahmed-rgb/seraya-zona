@@ -674,8 +674,10 @@ export function previewAttack(state, attacker, tx, ty) {
     statusMult *= GAME_CONSTANTS.SUPPRESSED_DAMAGE_MULT;
   } else if (attacker.status === 'concussed') {
     statusMult *= GAME_CONSTANTS.CONCUSSED_DAMAGE_MULT || 0.7;
+  } else if (attacker.status === 'exhausted') {
+    statusMult *= GAME_CONSTANTS.EXHAUSTED_DAMAGE_MULT || 0.78;
   }
-  if (isUnitLowSupply(attacker)) {
+  if (isUnitLowSupply(attacker) && attacker.status !== 'exhausted') {
     statusMult *= 0.9;
   }
 
@@ -716,6 +718,14 @@ export function previewAttack(state, attacker, tx, ty) {
   const minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
   const maxDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
 
+  const hitStatusMult =
+    attacker.status === 'concussed'
+      ? 0.8
+      : attacker.status === 'exhausted'
+        ? 1 - (GAME_CONSTANTS.EXHAUSTED_HIT_PENALTY || 0.15)
+        : attacker.status === 'suppressed'
+          ? 0.85
+          : 1;
   const hitChance = Number(
     Math.max(
       0.5,
@@ -724,7 +734,7 @@ export function previewAttack(state, attacker, tx, ty) {
         0.95 *
           weatherMult *
           (1 - effectiveCover * 0.25) *
-          (attacker.status === 'concussed' ? 0.8 : attacker.status === 'suppressed' ? 0.85 : 1) *
+          hitStatusMult *
           (1 - trenchEwJamChance * 0.35)
       )
     ).toFixed(2)
@@ -735,6 +745,9 @@ export function previewAttack(state, attacker, tx, ty) {
     suppressChance = warhead.suppressChance || 0;
     if (unitType.abilities?.includes('suppressing_fire')) {
       suppressChance = Math.min(0.9, suppressChance + 0.25);
+    }
+    if (target.status === 'exhausted') {
+      suppressChance = Math.min(0.95, suppressChance + (GAME_CONSTANTS.EXHAUSTED_SUPPRESS_BONUS || 0.2));
     }
     if (k9Warning) {
       suppressChance *= 0.5;

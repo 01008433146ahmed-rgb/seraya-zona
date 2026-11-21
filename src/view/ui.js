@@ -1288,6 +1288,11 @@ export class UIManager {
     }
     if (uiState.hoverSafety) {
       const s = uiState.hoverSafety;
+      if (s.truckLeashBroken) {
+        parts.push(`<span class="tag tag-red">${t(lang, 'supply.truck_cut_hover', { max: s.truckLeashMax || 7 })}</span>`);
+      } else if (s.outOfSupply) {
+        parts.push(`<span class="tag tag-amber">${t(lang, 'supply.out_hover')}</span>`);
+      }
       if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
       parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
     }
@@ -1378,6 +1383,17 @@ export class UIManager {
       ? `<span class="tag tag-cyan">${t(lang, 'hud.thermal_badge')}</span>`
       : '';
 
+    const truckLeashTag =
+      u.typeId === 'supply_truck'
+        ? `<span class="tag ${u.relayActive ? 'tag-green' : 'tag-red'}">${
+            u.relayActive
+              ? t(lang, 'supply.leash_ok', { dist: u.hqDistance ?? 0, max: u.hqLeashMax ?? 7 })
+              : (u.hqDistance ?? 99) >= 90
+                ? t(lang, 'supply.leash_severed')
+                : t(lang, 'supply.leash_cut', { dist: u.hqDistance ?? 0, max: u.hqLeashMax ?? 7 })
+          }</span>`
+        : '';
+
     box.innerHTML = `
       <div class="insp-head">
         <canvas class="insp-thumb" width="52" height="42"></canvas>
@@ -1399,7 +1415,8 @@ export class UIManager {
         <span class="tag" style="color:${statusDef.color};border-color:${statusDef.color}">${t(lang, statusDef.nameKey)}</span>
         ${woundedTag}
         ${thermalTag}
-        ${u.status !== 'out_of_supply' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
+        ${truckLeashTag}
+        ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
         ${u.ewActive ? `<span class="tag tag-cyan">${t(lang, 'hud.ew_active')}</span>` : ''}
         ${attachmentsHtml}
         ${traitsHtml}
@@ -1603,6 +1620,7 @@ export class UIManager {
         const def = getUnitType(sel.typeId);
         if (sel.hasWounded) msg = t(lang, 'status.wounded.desc', { turns: sel.woundedTimer || 0 });
         else if (sel.status === 'immobilized') msg = t(lang, 'status.immobilized.desc');
+        else if (sel.status === 'exhausted') msg = t(lang, 'status.exhausted.desc');
         else if (sel.inSupply === false) msg = t(lang, 'status.out_of_supply.desc');
         else if (sel.ammo !== null && sel.ammo <= 0) msg = t(lang, 'combat.no_ammo_warn');
         else if (sel.battery !== null && sel.battery <= 0) msg = t(lang, 'combat.no_battery_warn');
