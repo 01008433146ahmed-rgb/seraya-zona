@@ -938,6 +938,7 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 
   return state;
 }
@@ -1153,6 +1154,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 
   return {
     ok: true,
@@ -1248,6 +1250,7 @@ export function deployParatrooper(state, unit, tx, ty) {
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 
   return {
     ok: true,
@@ -1310,6 +1313,7 @@ export function embarkUnit(state, passenger, carrier) {
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 
   return { ok: true, reasonKey: null };
 }
@@ -1380,6 +1384,7 @@ export function disembarkUnit(state, carrier, tx, ty) {
   MapEngine.updateSupplyLines(state);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 
   return {
     ok: true,
@@ -1618,7 +1623,104 @@ export function updateRerBearings(state) {
   }
 
   state.rerBearings = bearings;
+  updateIntelContacts(state);
   return bearings;
+}
+
+function deterministicOffset(uid, turn, salt) {
+  const h = (((uid * 2654435761) ^ ((turn + 1) * 40503) ^ (salt * 12289)) >>> 0) % 5;
+  if (h === 0) return { dx: 1, dy: 0 };
+  if (h === 1) return { dx: -1, dy: 0 };
+  if (h === 2) return { dx: 0, dy: 1 };
+  if (h === 3) return { dx: 0, dy: -1 };
+  return { dx: 0, dy: 0 };
+}
+
+/**
+ * Generate interactive approximate intelligence contacts (? HQ, ? RADIO, ? ARMOR)
+ * for hidden (fogged) enemy units with +-1 tile deterministic uncertainty.
+ * @param {object} state
+ * @returns {Array<object>}
+ */
+export function updateIntelContacts(state) {
+  if (!state || !Array.isArray(state.units)) return [];
+  const contacts = [];
+  const playerFog = state.fog?.player;
+  const playerUnits = getAliveUnits(state, 'player').filter((u) => u.embarkedInId === null);
+  const enemies = getAliveUnits(state, 'enemy').filter((u) => u.embarkedInId === null);
+
+  let radioCount = 0;
+  let armorCount = 0;
+
+  for (const enemy of enemies) {
+    // Only generate mystery intel contacts for units still hidden in fog of war
+    const isVisible =
+      enemy.spotted ||
+      (playerFog?.[enemy.y]?.[enemy.x] === 0 && enemy.concealedFor?.player !== true);
+    if (isVisible) continue;
+
+    const eType = getUnitType(enemy.typeId);
+    if (!eType) continue;
+
+    let kind = null;
+    let labelKey = null;
+    let sourceKey = null;
+    let shortKey = null;
+
+    if (eType.id === 'hq_bunker') {
+      kind = 'intel_hq';
+      labelKey = 'intel.hq.label';
+      shortKey = 'intel.hq.short';
+      sourceKey = 'intel.hq.source';
+    } else if (
+      (eType.id === 'ew' ||
+        eType.category === 'drone' ||
+        eType.category === 'artillery' ||
+        (eType.signature?.radioEmit || 0) >= 6) &&
+      radioCount < 2
+    ) {
+      kind = 'intel_radio';
+      labelKey = 'intel.radio.label';
+      shortKey = 'intel.radio.short';
+      sourceKey = 'intel.radio.source';
+      radioCount++;
+    } else if (
+      (eType.category === 'armor' || eType.category === 'air') &&
+      armorCount < 2
+    ) {
+      const minDist = playerUnits.reduce(
+        (best, u) => Math.min(best, manhattanDist(u.x, u.y, enemy.x, enemy.y)),
+        Infinity
+      );
+      if (minDist <= 11) {
+        kind = 'intel_armor';
+        labelKey = 'intel.armor.label';
+        shortKey = 'intel.armor.short';
+        sourceKey = 'intel.armor.source';
+        armorCount++;
+      }
+    }
+
+    if (!kind) continue;
+    const off = deterministicOffset(enemy.uid, state.turn || 1, kind === 'intel_hq' ? 7 : 19);
+    const cx = Math.max(0, Math.min(state.width - 1, enemy.x + off.dx));
+    const cy = Math.max(0, Math.min(state.height - 1, enemy.y + off.dy));
+
+    contacts.push({
+      id: `intel_${enemy.uid}`,
+      team: 'player',
+      kind,
+      x: cx,
+      y: cy,
+      radius: 1,
+      labelKey,
+      shortKey,
+      sourceKey
+    });
+  }
+
+  state.intelContacts = contacts;
+  return contacts;
 }
 
 /**
@@ -1787,6 +1889,7 @@ export function startTeamTurn(state, team) {
   detectNearbyMines(state, team);
   updateRerBearings(state);
   MapEngine.updateFog(state);
+  updateIntelContacts(state);
 }
 
 /**
@@ -1952,6 +2055,7 @@ export const UnitManager = Object.freeze({
   resupplyUnit,
   awardXp,
   updateRerBearings,
+  updateIntelContacts,
   startTeamTurn,
   executeEngineerAction,
   detectNearbyMines,

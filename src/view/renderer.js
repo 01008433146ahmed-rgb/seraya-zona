@@ -1262,80 +1262,131 @@ export const UnitGfx = {
       }
 
       case 'fpv': {
-        // Operator with VR goggles + controller
+        // Kneeling FPV operator in VR goggles holding twin-stick controller + tripod relay antenna
+        // Kneeling legs & torso
+        ctx.fillStyle = '#1f252b';
+        ctx.fillRect(-5, 3, 7, 3); // kneeling boot/shin
         ctx.fillStyle = pal.uniform;
-        ctx.fillRect(-4, -3, 6, 8);
+        ctx.fillRect(-4, -3.5, 6.5, 7);
+        ctx.fillStyle = '#2a3138';
+        ctx.fillRect(-4, -2, 6.5, 3.2); // vest
+        // Head + helmet + glowing FPV goggles visor
         ctx.fillStyle = pal.hullDark;
         ctx.beginPath();
-        ctx.arc(-1, -6.2, 3.2, 0, Math.PI * 2);
+        ctx.arc(-0.8, -6.5, 3.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#1f2937';
-        ctx.fillRect(-3.5, -7.2, 5, 2.2); // FPV goggles
-        // Hovering Radio Quadrotor
-        const dy = -16 + bob;
-        ctx.fillStyle = '#2a3038';
-        ctx.fillRect(-5, dy - 1.5, 10, 3);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-3.6, -7.6, 5.8, 2.5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(-2.8, -7.1, 4.2, 1.3); // visor glow
+        // Twin-stick radio controller held in hands
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(1.5, -1.5, 5.2, 3);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(2.4, -2.5, 0.8, 1.2);
+        ctx.fillRect(4.8, -2.5, 0.8, 1.2);
+
+        // Tripod relay antenna mast beside operator
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(9, 5); ctx.lineTo(10.5, 1); ctx.lineTo(12, 5);
+        ctx.moveTo(10.5, 1); ctx.lineTo(10.5, -13);
+        ctx.stroke();
+        // Patch antenna head + radio wave arcs
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(8.5, -14.5, 4, 2.5);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(10.5, -14, 4.2, -2.4, -0.7);
+        ctx.stroke();
+
+        // Hovering Radio Micro-Quadrotor ready to launch
+        const dy = -17 + bob;
+        ctx.fillStyle = '#252c34';
+        ctx.fillRect(-5.5, dy - 1.5, 11, 3);
         ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-2.5, dy + 1.5, 5, 2); // warhead
-        // 4 spinning rotors
+        ctx.fillRect(-2.5, dy + 1.5, 5, 2.2); // PG-7 warhead
         ctx.strokeStyle = pal.iffBright;
         ctx.lineWidth = 0.9;
-        const pts = [[-5, dy - 2], [5, dy - 2], [-5, dy + 2], [5, dy + 2]];
+        const pts = [[-5.5, dy - 2], [5.5, dy - 2], [-5.5, dy + 2], [5.5, dy + 2]];
         for (let i = 0; i < 4; i++) {
           ctx.beginPath();
           ctx.arc(pts[i][0], pts[i][1], 2.8, rot + i, rot + i + 2.4);
           ctx.stroke();
         }
-        // Radio wave arcs
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.arc(4, -7, 4, -1.2, -0.2);
-        ctx.stroke();
         break;
       }
 
       case 'fpv_fiber': {
-        // Operator with fiber spool pack
+        // Kneeling FPV operator in goggles + controller + SILVER fiber-optic spool drum
+        ctx.fillStyle = '#1f252b';
+        ctx.fillRect(-6, 3, 7, 3);
         ctx.fillStyle = pal.uniform;
-        ctx.fillRect(-6, -3, 6, 8);
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(-9, -2, 3.5, 5.5); // spool canister
+        ctx.fillRect(-5, -3.5, 6.5, 7);
+        ctx.fillStyle = '#2a3138';
+        ctx.fillRect(-5, -2, 6.5, 3.2);
+        // Helmet + cyan-lit optical goggles
         ctx.fillStyle = pal.hullDark;
         ctx.beginPath();
-        ctx.arc(-3, -6.2, 3.2, 0, Math.PI * 2);
+        ctx.arc(-1.8, -6.5, 3.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(-5.5, -7.2, 5, 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-4.6, -7.6, 5.8, 2.5);
+        ctx.fillStyle = '#67e8f9';
+        ctx.fillRect(-3.8, -7.1, 4.2, 1.3);
+        // Controller in hands
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(1, -1.5, 4.8, 2.8);
 
-        // Hovering Quadrotor offset forward
-        const dx = 4;
-        const dy = -17 + bob;
-        // Glowing thin fiber-optic tether curving from spool to drone!
-        ctx.strokeStyle = '#38bdf8';
+        // Distinctive silver-metallic fiber-optic cable spool drum on ground beside operator
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.ellipse(9.5, 2.5, 4.2, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(9.5, 2.5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Silver-cyan coiled fiber glint
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.arc(9.5, 2.5, 2.8, 0.3, 4.8);
+        ctx.stroke();
+
+        // Hovering Fiber-Optic Quadrotor offset forward
+        const dx = 3.5;
+        const dy = -18 + bob;
+        // Glinting silver-cyan fiber-optic strand running from spool to drone
+        ctx.strokeStyle = '#bae6fd';
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.moveTo(-7, 1);
-        ctx.quadraticCurveTo(-2, -6, dx, dy + 1);
+        ctx.moveTo(9.5, 0);
+        ctx.quadraticCurveTo(9, -9, dx, dy + 1.5);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.7)';
-        ctx.lineWidth = 0.5;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 0.6;
         ctx.beginPath();
-        ctx.moveTo(-7, 1);
-        ctx.quadraticCurveTo(-2, -6, dx, dy + 1);
+        ctx.moveTo(9.5, 0);
+        ctx.quadraticCurveTo(9, -9, dx, dy + 1.5);
         ctx.stroke();
 
         // Drone frame + warhead
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(dx - 5, dy - 1.5, 10, 3);
+        ctx.fillRect(dx - 5.5, dy - 1.5, 11, 3);
         ctx.fillStyle = '#f59e0b';
-        ctx.fillRect(dx - 2, dy + 1.5, 4.5, 2.2);
+        ctx.fillRect(dx - 2.2, dy + 1.5, 4.6, 2.2);
         ctx.strokeStyle = '#67e8f9';
         ctx.lineWidth = 0.9;
-        const fpts = [[dx - 5, dy - 2], [dx + 5, dy - 2], [dx - 5, dy + 2], [dx + 5, dy + 2]];
+        const fpts = [[dx - 5.5, dy - 2], [dx + 5.5, dy - 2], [dx - 5.5, dy + 2], [dx + 5.5, dy + 2]];
         for (let i = 0; i < 4; i++) {
           ctx.beginPath();
-          ctx.arc(fpts[i][0], fpts[i][1], 2.6, rot + i, rot + i + 2.4);
+          ctx.arc(fpts[i][0], fpts[i][1], 2.7, rot + i, rot + i + 2.4);
           ctx.stroke();
         }
         break;
@@ -2172,12 +2223,12 @@ export class Renderer {
     this.viewH = canvas.height || 720;
     this.dpr = 1;
 
-    // Camera state (world center coordinates)
+    // Camera state (world center coordinates) — +38% starting zoom for full 16:9 tactical immersion
     this.camX = 0;
     this.camY = 0;
     this.camTargetX = 0;
     this.camTargetY = 0;
-    this.zoom = 1.0;
+    this.zoom = 1.38;
 
     // Active VFX pools
     this.animations = [];
@@ -2265,7 +2316,7 @@ export class Renderer {
    */
   zoomBy(factor, anchorX = null, anchorY = null) {
     const oldZoom = this.zoom;
-    const newZoom = clamp(oldZoom * factor, 0.55, 2.25);
+    const newZoom = clamp(oldZoom * factor, 0.72, 2.4);
     if (Math.abs(newZoom - oldZoom) < 0.0001) return;
 
     if (Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
@@ -2297,6 +2348,19 @@ export class Renderer {
   }
 
   /**
+   * Convert click/drag coordinates on the rectangular minimap canvas to grid tile { x, y }.
+   */
+  minimapPixelToTile(state, mx, my) {
+    if (!state || !this.minimapCanvas) return null;
+    const rect = this.minimapCanvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width || this.minimapCanvas.width || 192);
+    const h = Math.max(1, rect.height || this.minimapCanvas.height || 116);
+    const gx = clamp((mx / w) * state.width - 0.5, 0, state.width - 1);
+    const gy = clamp((my / h) * state.height - 0.5, 0, state.height - 1);
+    return { x: gx, y: gy };
+  }
+
+  /**
    * Queue visual projectiles, explosions, rings, and floating texts from combat/turn events.
    * @param {Array<object>} events
    * @param {string} [lang='ru']
@@ -2315,7 +2379,7 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'bmb', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && (ev.animType === 'arc' || ev.warhead === 'he_area');
-        const dur = isArc ? 560 : isMissile ? 520 : isDrone ? 480 : isUsv ? 440 : 280;
+        const dur = isDrone ? 1550 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
         projectileEndMs = Math.max(projectileEndMs, dur);
         this.animations.push({
           kind: isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
@@ -2327,7 +2391,7 @@ export class Renderer {
           toY: ev.toY,
           elapsed: 0,
           duration: dur,
-          blocking: true
+          blocking: !isDrone
         });
       } else if (ev.type === 'explosion') {
         this.animations.push({
@@ -2520,8 +2584,8 @@ export class Renderer {
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    // 1. Dark tactical slate/radar background & faint topo grid
-    this._drawBackdrop(ctx, W, H, isFlir);
+    // 1. Biome-matched grounded landscape background (eliminates black space void!)
+    this._drawBackdrop(ctx, state, W, H, isFlir);
 
     // World camera transform
     ctx.save();
@@ -2529,19 +2593,20 @@ export class Renderer {
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(-this.camX, -this.camY);
 
-    // Soft diorama tabletop shadow beneath the map diamond
-    this._drawDioramaTableShadow(ctx, state);
-
-    // 2. Terrain tiles + 3D inner cliffs + outer volumetric Earth Cutaway
-    // In FLIR mode, render terrain through cold dark slate grayscale filter
+    // 2. Seamless full-viewport surrounding borderland terrain + AO sector tiles
     if (isFlir) {
       ctx.save();
       ctx.filter = 'grayscale(100%) contrast(138%) brightness(54%)';
+      this._renderBorderlandApron(ctx, state, timeSec);
       this._renderTerrainPass(ctx, state, timeSec);
       ctx.restore();
     } else {
+      this._renderBorderlandApron(ctx, state, timeSec);
       this._renderTerrainPass(ctx, state, timeSec);
     }
+
+    // Subtle dashed tactical AO sector boundary perimeter
+    this._renderSectorBoundary(ctx, state, isFlir);
 
     // 3. Tactical ground overlays (highlights, threat map, EW domes, supply lines, hover path)
     this._renderHighlights(ctx, state, uiState, timeSec);
@@ -2563,13 +2628,15 @@ export class Renderer {
       this._renderObjectsAndUnits(ctx, state, uiState, nowMs);
     }
 
-    // 5. Fog of war shroud & SIGINT/RER bearings (pierce fog!)
+    // 5. Fog of war shroud, clickable Intel Contacts (? HQ / ? RADIO / ? ARMOR) & SIGINT/RER bearings
     this._renderFogOfWar(ctx, state, isFlir);
+    this._renderIntelContacts(ctx, state, uiState, timeSec);
     this._renderRerBearings(ctx, state, timeSec);
 
-    // 6. Relationship arrows & Priority target reticle
+    // 6. Relationship arrows, Priority target reticle & Guided Tactical Assistant ("Помощник")
     this._renderRelationships(ctx, state, uiState);
     this._renderPriorityTarget(ctx, state, uiState, timeSec);
+    this._renderGuideOverlay(ctx, state, uiState, timeSec);
 
     // 7. Combat animations, 28-particle explosions, floating combat text
     this._updateAndRenderAnimations(ctx, state, dtMs, timeSec, isFlir);
@@ -2611,43 +2678,125 @@ export class Renderer {
     return this._isoFn(gx, gy, elev);
   }
 
-  _drawBackdrop(ctx, W, H, isFlir = false) {
-    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 80, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+  _drawBackdrop(ctx, state, W, H, isFlir = false) {
+    const weather = state?.weather || 'clear';
+    const mapGen = state?.scenario?.mapGen || 'random';
+    const isUrban = mapGen === 'urban' || mapGen === 'siege' || mapGen === 'industrial';
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 80, W * 0.5, H * 0.5, Math.max(W, H) * 0.85);
     if (isFlir) {
-      bg.addColorStop(0, '#181c22');
-      bg.addColorStop(0.55, '#0e1115');
-      bg.addColorStop(1, '#050709');
+      bg.addColorStop(0, '#1e2329');
+      bg.addColorStop(0.6, '#13171c');
+      bg.addColorStop(1, '#0b0e12');
+    } else if (weather === 'winter_frost') {
+      bg.addColorStop(0, '#4a5562');
+      bg.addColorStop(0.6, '#36404c');
+      bg.addColorStop(1, '#252d36');
+    } else if (isUrban) {
+      bg.addColorStop(0, '#2a3036');
+      bg.addColorStop(0.6, '#1f252b');
+      bg.addColorStop(1, '#161b20');
+    } else if (weather === 'mud_thaw') {
+      bg.addColorStop(0, '#333427');
+      bg.addColorStop(0.6, '#26271d');
+      bg.addColorStop(1, '#1b1c15');
     } else {
-      bg.addColorStop(0, '#141d26');
-      bg.addColorStop(0.55, '#0b1016');
-      bg.addColorStop(1, '#06080c');
+      bg.addColorStop(0, '#283623');
+      bg.addColorStop(0.6, '#1f2b1b');
+      bg.addColorStop(1, '#161f14');
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
-
-    // Faint tactical coordinate grid lines in screen space
-    ctx.strokeStyle = 'rgba(72, 176, 209, 0.045)';
-    ctx.lineWidth = 1;
-    const step = 48;
-    ctx.beginPath();
-    for (let x = (W * 0.5) % step; x < W; x += step) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, H);
-    }
-    for (let y = (H * 0.5) % step; y < H; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-    }
-    ctx.stroke();
-
-    // Subtle radar corner rings
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
-    ctx.beginPath();
-    ctx.arc(W * 0.5, H * 0.5, Math.min(W, H) * 0.38, 0, Math.PI * 2);
-    ctx.stroke();
   }
 
-  _drawDioramaTableShadow(ctx, state) {
+  /**
+   * Seamless procedural surrounding terrain apron outside the active AO [0..w-1, 0..h-1]
+   * so the battlefield fills the entire 16:9 screen continuously with roads, fields & city outskirts.
+   */
+  _renderBorderlandApron(ctx, state, timeSec) {
+    const w = state.width;
+    const h = state.height;
+    const margin = 9;
+    const hw = TILE_W * 0.5;
+    const hh = TILE_H * 0.5;
+    const weather = state.weather || 'clear';
+    const mapGen = state.scenario?.mapGen || 'random';
+    const isUrban = mapGen === 'urban' || mapGen === 'siege' || mapGen === 'industrial';
+
+    const baseFill =
+      weather === 'winter_frost'
+        ? '#5b6774'
+        : isUrban
+          ? '#2c3238'
+          : weather === 'mud_thaw'
+            ? '#3c3b2b'
+            : '#2c3d26';
+    const altFill =
+      weather === 'winter_frost'
+        ? '#525e6b'
+        : isUrban
+          ? '#262b31'
+          : weather === 'mud_thaw'
+            ? '#343324'
+            : '#263621';
+    const roadFill = weather === 'winter_frost' ? '#49525c' : '#3a3f44';
+
+    // Visible world bounds for fast frustum culling
+    const padX = (this.viewW * 0.65) / this.zoom;
+    const padY = (this.viewH * 0.65) / this.zoom;
+
+    ctx.save();
+    for (let y = -margin; y < h + margin; y++) {
+      for (let x = -margin; x < w + margin; x++) {
+        if (x >= 0 && x < w && y >= 0 && y < h) continue;
+        const p = this._isoFn(x, y, 0);
+        if (
+          p.x < this.camX - padX ||
+          p.x > this.camX + padX ||
+          p.y < this.camY - padY ||
+          p.y > this.camY + padY
+        ) {
+          continue;
+        }
+
+        // Extend edge roads straight into borderland
+        const clampedX = clamp(x, 0, w - 1);
+        const clampedY = clamp(y, 0, h - 1);
+        const edgeTile = state.grid[clampedY]?.[clampedX];
+        const isExtRoad =
+          edgeTile &&
+          (edgeTile.type === 'road' || edgeTile.type === 'bridge') &&
+          ((x < 0 || x >= w) ? y >= 0 && y < h : x >= 0 && x < w);
+
+        const n = hash2d(x, y, 211);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        drawIsoDiamondPath(ctx, hw + 0.5, hh + 0.3);
+        ctx.fillStyle = isExtRoad ? roadFill : n > 0.5 ? baseFill : altFill;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 14, 18, 0.16)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+
+        // Subtle out-of-sector silhouettes (low city roofs or dark trees)
+        if (!isExtRoad && isUrban && n > 0.64) {
+          ctx.fillStyle = 'rgba(22, 26, 32, 0.72)';
+          ctx.fillRect(-10, -8, 20, 10);
+          ctx.fillStyle = 'rgba(34, 40, 48, 0.78)';
+          ctx.fillRect(-10, -10, 20, 3);
+        } else if (!isExtRoad && !isUrban && n > 0.76) {
+          ctx.fillStyle = weather === 'winter_frost' ? 'rgba(65, 82, 72, 0.55)' : 'rgba(26, 48, 24, 0.6)';
+          ctx.beginPath();
+          ctx.arc(-4, -3, 5.5, 0, Math.PI * 2);
+          ctx.arc(5, -1, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  _renderSectorBoundary(ctx, state, isFlir) {
     const w = state.width;
     const h = state.height;
     const n = this._isoFn(0, 0, 0);
@@ -2655,16 +2804,18 @@ export class Renderer {
     const s = this._isoFn(w - 1, h - 1, 0);
     const west = this._isoFn(0, h - 1, 0);
 
-    const drop = 34;
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.strokeStyle = isFlir ? 'rgba(226, 232, 240, 0.38)' : 'rgba(224, 168, 54, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([8, 6]);
     ctx.beginPath();
-    ctx.moveTo(n.x, n.y - TILE_H * 0.5 + drop);
-    ctx.lineTo(e.x + TILE_W * 0.5 + 8, e.y + drop + 4);
-    ctx.lineTo(s.x, s.y + TILE_H * 0.5 + drop + 10);
-    ctx.lineTo(west.x - TILE_W * 0.5 - 8, west.y + drop + 4);
+    ctx.moveTo(n.x, n.y - TILE_H * 0.5);
+    ctx.lineTo(e.x + TILE_W * 0.5, e.y);
+    ctx.lineTo(s.x, s.y + TILE_H * 0.5);
+    ctx.lineTo(west.x - TILE_W * 0.5, west.y);
     ctx.closePath();
-    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -2679,7 +2830,6 @@ export class Renderer {
         ctx.translate(p.x, p.y);
         TerrGfx.drawGround(ctx, state, tile, elev, timeSec);
         TerrGfx.drawInnerCliffFaces(ctx, state, x, y, elev);
-        TerrGfx.drawEdgeCutaway(ctx, state, tile, elev);
         ctx.restore();
       }
     }
@@ -3062,6 +3212,81 @@ export class Renderer {
     }
   }
 
+  _renderIntelContacts(ctx, state, uiState, timeSec) {
+    const contacts = Array.isArray(state.intelContacts) ? state.intelContacts : [];
+    if (contacts.length === 0) return;
+
+    const lang = state.lang || 'ru';
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+    const activeId = uiState.activeIntelContact?.id || null;
+    const hov = state.hoverTile;
+
+    for (const c of contacts) {
+      if (!c || c.team !== 'player' || !isInBounds(state, c.x, c.y)) continue;
+      const p = this._tileToWorld(state, c.x, c.y);
+      const isHq = c.kind === 'intel_hq';
+      const isArmor = c.kind === 'intel_armor';
+      const isActive = activeId === c.id || (hov && Math.abs(hov.x - c.x) <= 1 && Math.abs(hov.y - c.y) <= 1 && hov.x === c.x && hov.y === c.y);
+
+      const mainCol = isHq ? '#f59e0b' : isArmor ? '#f87171' : '#38bdf8';
+      const fillCol = isHq ? 'rgba(245, 158, 11, 0.14)' : isArmor ? 'rgba(248, 113, 113, 0.12)' : 'rgba(56, 189, 248, 0.12)';
+      const shortKey = isHq ? 'intel.hq.short' : isArmor ? 'intel.armor.short' : 'intel.radio.short';
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      // Dashed ±1 tile uncertainty ellipse
+      const rx = TILE_W * 0.72;
+      const ry = TILE_H * 0.72;
+      ctx.fillStyle = fillCol;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = mainCol;
+      ctx.globalAlpha = isActive ? 0.95 : (0.45 + pulse * 0.35);
+      ctx.lineWidth = isActive ? 2.0 : 1.3;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = -timeSec * 10;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      // Center pulsing '?' badge
+      const badgeR = isActive ? 12.5 : 10.5;
+      ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
+      ctx.beginPath();
+      ctx.arc(0, -10, badgeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = mainCol;
+      ctx.lineWidth = isActive ? 2.2 : 1.6;
+      ctx.stroke();
+
+      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = mainCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', 0, -9.5);
+
+      // Short readable tactical tag below badge
+      const label = t(lang, shortKey);
+      ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(label).width + 10;
+      roundRectPath(ctx, -tw * 0.5, 4, tw, 15, 3);
+      ctx.fillStyle = 'rgba(9, 13, 18, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = mainCol;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(label, 0, 11.5);
+
+      ctx.restore();
+    }
+  }
+
   _renderRerBearings(ctx, state, timeSec) {
     const bearings = Array.isArray(state.rerBearings) ? state.rerBearings : [];
     if (bearings.length === 0) return;
@@ -3252,6 +3477,54 @@ export class Renderer {
     ctx.restore();
   }
 
+  _renderGuideOverlay(ctx, state, uiState, timeSec) {
+    if (!uiState.guideEnabled) return;
+    const step = uiState.guideStep;
+    if (!step || !step.tile || !isInBounds(state, step.tile.x, step.tile.y)) return;
+
+    const p = this._tileToWorld(state, step.tile.x, step.tile.y);
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.6);
+    const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 9;
+    const accent = step.accent || '#fbbf24';
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    // Expanding ground beacon ring
+    const rx = TILE_W * (0.44 + pulse * 0.08);
+    const ry = TILE_H * (0.44 + pulse * 0.08);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Bouncing bright downward guidance arrow above the tile
+    const ay = -46 - bounce;
+    ctx.fillStyle = accent;
+    ctx.strokeStyle = '#090d12';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, ay + 15);
+    ctx.lineTo(-10, ay + 3);
+    ctx.lineTo(-4.5, ay + 3);
+    ctx.lineTo(-4.5, ay - 9);
+    ctx.lineTo(4.5, ay - 9);
+    ctx.lineTo(4.5, ay + 3);
+    ctx.lineTo(10, ay + 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   _updateAndRenderAnimations(ctx, state, dtMs, timeSec) {
     const remaining = [];
     for (const a of this.animations) {
@@ -3332,24 +3605,52 @@ export class Renderer {
           ctx.arc(cx - 3, cy + 4, 2.2, 0, Math.PI * 2);
           ctx.fill();
         } else if (a.kind === 'drone') {
-          // Fiber tether line if fpv_fiber
+          const groundX = sp.x + (ep.x - sp.x) * p;
+          const groundY = sp.y - 4 + (ep.y - sp.y) * p;
+          const ang = Math.atan2(ep.y - sp.y, ep.x - sp.x);
+
+          // Ground drop shadow under soaring drone arc
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+          ctx.beginPath();
+          ctx.ellipse(groundX, groundY, 5.5, 2.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Fiber-optic tether trailing back to operator spool
           if (a.spriteType === 'fpv_fiber') {
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(186, 230, 253, 0.82)';
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(sp.x, sp.y - 8);
-            ctx.quadraticCurveTo((sp.x + cx) * 0.5, cy + 12, cx, cy);
+            ctx.quadraticCurveTo((sp.x + cx) * 0.5, cy + 16, cx, cy);
             ctx.stroke();
           }
-          // Vector micro-quadrotor in flight (NO emoji!)
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(cx - 4, cy - 1.5, 8, 3);
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 0.9;
+
+          // Vector micro-quadrotor in banking flight (NO emoji!)
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(ang * 0.2);
+          // Carbon X-frame arms
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.arc(cx - 4, cy - 2, 2.4, 0, Math.PI * 2);
-          ctx.arc(cx + 4, cy - 2, 2.4, 0, Math.PI * 2);
+          ctx.moveTo(-6, -3.5); ctx.lineTo(6, 3.5);
+          ctx.moveTo(-6, 3.5); ctx.lineTo(6, -3.5);
           ctx.stroke();
+          // Central fuselage + strapped warhead
+          ctx.fillStyle = a.spriteType === 'fpv_fiber' ? '#38bdf8' : '#e2e8f0';
+          ctx.fillRect(-3.5, -2, 7, 4);
+          ctx.fillStyle = '#4d5c38';
+          ctx.fillRect(-2, 1.5, 5, 2.2);
+          // 4 spinning rotor blurs
+          const rCol = a.spriteType === 'fpv_fiber' ? 'rgba(125, 211, 252, 0.85)' : 'rgba(248, 250, 252, 0.82)';
+          ctx.strokeStyle = rCol;
+          ctx.lineWidth = 0.9;
+          for (const [rx, ry] of [[-6, -3.5], [6, -3.5], [-6, 3.5], [6, 3.5]]) {
+            ctx.beginPath();
+            ctx.arc(rx, ry, 2.4, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
         } else if (a.kind === 'usv') {
           // Skimming USV craft with white water wake
           const ang = Math.atan2(ep.y - sp.y, ep.x - sp.x);
@@ -3547,18 +3848,18 @@ export class Renderer {
   _renderMinimap(state, timeSec) {
     if (!this.minimapCanvas || !this.minimapCtx) return;
     const mctx = this.minimapCtx;
-    const mw = this.minimapCanvas.width || 160;
-    const mh = this.minimapCanvas.height || 100;
+    const mw = this.minimapCanvas.width || 192;
+    const mh = this.minimapCanvas.height || 116;
     const sx = mw / Math.max(1, state.width);
     const sy = mh / Math.max(1, state.height);
 
-    mctx.fillStyle = '#080c12';
+    mctx.fillStyle = '#090e14';
     mctx.fillRect(0, 0, mw, mh);
 
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         if (state.fog?.player?.[y]?.[x]) {
-          mctx.fillStyle = '#111822';
+          mctx.fillStyle = '#121923';
         } else {
           const tt = state.grid[y][x].type;
           if (tt === 'water' && state.weather === 'winter_frost') {
@@ -3569,6 +3870,22 @@ export class Renderer {
         }
         mctx.fillRect(x * sx, y * sy, sx + 0.6, sy + 0.6);
       }
+    }
+
+    // Subtle tactical coordinate grid
+    mctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    mctx.lineWidth = 0.6;
+    for (let gx = 4; gx < state.width; gx += 4) {
+      mctx.beginPath();
+      mctx.moveTo(gx * sx, 0);
+      mctx.lineTo(gx * sx, mh);
+      mctx.stroke();
+    }
+    for (let gy = 4; gy < state.height; gy += 4) {
+      mctx.beginPath();
+      mctx.moveTo(0, gy * sy);
+      mctx.lineTo(mw, gy * sy);
+      mctx.stroke();
     }
 
     // Supply hubs
@@ -3593,12 +3910,39 @@ export class Renderer {
       }
     }
 
-    // Units
+    // Intel contact markers in fog ('?')
+    if (Array.isArray(state.intelContacts)) {
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.5);
+      mctx.font = 'bold 8px system-ui, sans-serif';
+      mctx.textAlign = 'center';
+      mctx.textBaseline = 'middle';
+      for (const c of state.intelContacts) {
+        if (!c || c.team !== 'player') continue;
+        const cx = (c.x + 0.5) * sx;
+        const cy = (c.y + 0.5) * sy;
+        mctx.fillStyle = c.kind === 'intel_hq'
+          ? `rgba(245, 158, 11, ${0.65 + pulse * 0.35})`
+          : c.kind === 'intel_armor'
+            ? `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`
+            : `rgba(56, 189, 248, ${0.55 + pulse * 0.35})`;
+        mctx.fillText('?', cx, cy);
+      }
+    }
+
+    // Units (HQ Bunker highlighted in gold)
     for (const u of getAliveUnits(state)) {
       if (u.embarkedInId) continue;
       if (u.team !== 'player' && !u.spotted && (state.fog?.player?.[u.y]?.[u.x] || u.concealedFor?.player)) continue;
-      mctx.fillStyle = u.team === 'player' ? '#4ade80' : '#ef4444';
-      mctx.fillRect(u.x * sx, u.y * sy, Math.max(2, sx), Math.max(2, sy));
+      if (u.typeId === 'hq_bunker') {
+        mctx.fillStyle = u.team === 'player' ? '#fbbf24' : '#ff3b3b';
+        mctx.fillRect(u.x * sx - 1.5, u.y * sy - 1.5, Math.max(5, sx + 3), Math.max(5, sy + 3));
+        mctx.strokeStyle = '#ffffff';
+        mctx.lineWidth = 0.8;
+        mctx.strokeRect(u.x * sx - 1.5, u.y * sy - 1.5, Math.max(5, sx + 3), Math.max(5, sy + 3));
+      } else {
+        mctx.fillStyle = u.team === 'player' ? '#4ade80' : '#ef4444';
+        mctx.fillRect(u.x * sx, u.y * sy, Math.max(2.4, sx), Math.max(2.4, sy));
+      }
     }
 
     // RER bearing blips (pierce fog!)
@@ -3610,42 +3954,34 @@ export class Renderer {
         const bx = b.tx ?? b.bearingX;
         const by = b.ty ?? b.bearingY;
         mctx.beginPath();
-        mctx.arc((bx + 0.5) * sx, (by + 0.5) * sy, 2.6, 0, Math.PI * 2);
+        mctx.arc((bx + 0.5) * sx, (by + 0.5) * sy, 2.4, 0, Math.PI * 2);
         mctx.fill();
       }
     }
 
-    // Current camera viewport box in grid space
-    const corners = [
-      { cx: 0, cy: 0 },
-      { cx: this.viewW, cy: 0 },
-      { cx: this.viewW, cy: this.viewH },
-      { cx: 0, cy: this.viewH }
-    ].map(({ cx, cy }) => {
-      const wx = (cx - this.viewW * 0.5) / this.zoom + this.camX;
-      const wy = (cy - this.viewH * 0.5) / this.zoom + this.camY;
-      const halfW = TILE_W * 0.5;
-      const halfH = TILE_H * 0.5;
-      return {
-        gx: (wx / halfW + wy / halfH) * 0.5,
-        gy: (wy / halfH - wx / halfW) * 0.5
-      };
-    });
+    // Axis-aligned rectangular white camera viewport frame (NO skewed diamonds/triangles!)
+    const halfW = TILE_W * 0.5;
+    const halfH = TILE_H * 0.5;
+    const centerGx = (this.camX / halfW + this.camY / halfH) * 0.5;
+    const centerGy = (this.camY / halfH - this.camX / halfW) * 0.5;
 
-    mctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+    // Estimate visible grid span proportional to viewport / zoom
+    const spanX = clamp((this.viewW / (this.zoom * TILE_W)) * 0.92, 3, state.width);
+    const spanY = clamp((this.viewH / (this.zoom * TILE_H)) * 0.62, 2.5, state.height);
+    const rectW = clamp(spanX * sx, 16, mw - 2);
+    const rectH = clamp(spanY * sy, 12, mh - 2);
+    const rectX = clamp((centerGx + 0.5) * sx - rectW * 0.5, 1, mw - rectW - 1);
+    const rectY = clamp((centerGy + 0.5) * sy - rectH * 0.5, 1, mh - rectH - 1);
+
+    mctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    mctx.fillRect(rectX, rectY, rectW, rectH);
+    mctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    mctx.lineWidth = 1.4;
+    mctx.strokeRect(rectX, rectY, rectW, rectH);
+
+    // Outer tactical tablet bezel
+    mctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
     mctx.lineWidth = 1;
-    mctx.beginPath();
-    corners.forEach((c, i) => {
-      const px = clamp(c.gx * sx, 0, mw);
-      const py = clamp(c.gy * sy, 0, mh);
-      if (i === 0) mctx.moveTo(px, py);
-      else mctx.lineTo(px, py);
-    });
-    mctx.closePath();
-    mctx.stroke();
-
-    // Outer frame
-    mctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     mctx.strokeRect(0.5, 0.5, mw - 1, mh - 1);
   }
 
@@ -4035,46 +4371,53 @@ export class Renderer {
     const isFiber = pip.mode === 'fpv_fiber';
     const diveP = clamp(p / 0.84, 0, 1);
     const impactPhase = p >= 0.84;
+    const bankRad = Math.sin(timeSec * 4.2 + pip.seed) * 0.16 * (1 - diveP * 0.45);
 
-    // Sky & ground rushing horizon
-    const horizonY = H * (0.28 + diveP * 0.22);
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    // 1. Live banking first-person world ("drone eyes")
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.5);
+    ctx.rotate(bankRad);
+    ctx.translate(-W * 0.5, -H * 0.5);
+
+    // Sky & ground rushing horizon (oversized so banking never exposes edges)
+    const horizonY = H * (0.24 + diveP * 0.28);
+    const skyGrad = ctx.createLinearGradient(0, -40, 0, horizonY);
     skyGrad.addColorStop(0, isFiber ? '#172838' : '#1b2024');
     skyGrad.addColorStop(1, isFiber ? '#334d63' : '#3a4046');
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, W, horizonY);
+    ctx.fillRect(-50, -50, W + 100, horizonY + 55);
 
-    const gndGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+    const gndGrad = ctx.createLinearGradient(0, horizonY, 0, H + 50);
     gndGrad.addColorStop(0, isFiber ? '#2c3d2a' : '#2d332c');
-    gndGrad.addColorStop(1, isFiber ? '#182418' : '#181c18');
+    gndGrad.addColorStop(1, isFiber ? '#141f14' : '#151915');
     ctx.fillStyle = gndGrad;
-    ctx.fillRect(0, horizonY, W, H - horizonY);
+    ctx.fillRect(-50, horizonY, W + 100, H - horizonY + 60);
 
-    // Perspective rushing terrain lines
-    ctx.strokeStyle = isFiber ? 'rgba(130, 195, 160, 0.22)' : 'rgba(165, 175, 160, 0.2)';
+    // Perspective rushing terrain lines & ground patches
+    ctx.strokeStyle = isFiber ? 'rgba(130, 195, 160, 0.25)' : 'rgba(165, 175, 160, 0.22)';
     ctx.lineWidth = 1;
     const vx = W * 0.5 + Math.sin(timeSec * 5 + pip.seed) * (1 - diveP) * 14;
-    for (let i = -5; i <= 5; i++) {
+    for (let i = -6; i <= 6; i++) {
       ctx.beginPath();
       ctx.moveTo(vx, horizonY);
-      ctx.lineTo(vx + i * 52, H);
+      ctx.lineTo(vx + i * 52, H + 40);
       ctx.stroke();
     }
-    for (let r = 1; r <= 6; r++) {
-      const z = ((r / 6 + diveP * 2.2) % 1);
-      const ry = horizonY + z * z * (H - horizonY);
+    for (let r = 1; r <= 7; r++) {
+      const z = ((r / 7 + diveP * 2.8) % 1);
+      const ry = horizonY + z * z * (H - horizonY + 30);
       ctx.beginPath();
-      ctx.moveTo(0, ry);
-      ctx.lineTo(W, ry);
+      ctx.moveTo(-40, ry);
+      ctx.lineTo(W + 40, ry);
       ctx.stroke();
     }
 
     // Approaching target silhouette
-    const scale = 0.42 + diveP * diveP * 2.35;
-    const wobbleX = (isFiber ? 2 : 6) * Math.sin(timeSec * 14 + pip.seed) * (1 - diveP * 0.6);
-    const wobbleY = (isFiber ? 1.5 : 5) * Math.cos(timeSec * 11 + pip.seed) * (1 - diveP * 0.6);
+    const scale = 0.45 + diveP * diveP * 2.55;
+    const wobbleX = (isFiber ? 2 : 5.5) * Math.sin(timeSec * 14 + pip.seed) * (1 - diveP * 0.65);
+    const wobbleY = (isFiber ? 1.5 : 4.5) * Math.cos(timeSec * 11 + pip.seed) * (1 - diveP * 0.65);
     const tx = W * 0.5 + wobbleX;
-    const ty = H * 0.54 + wobbleY;
+    const ty = H * 0.52 + wobbleY;
     this._drawPipTargetSilhouette(
       ctx,
       pip.targetType,
@@ -4084,9 +4427,63 @@ export class Renderer {
       isFiber ? '#202b24' : '#1f2326',
       isFiber ? '#7dd3fc' : '#cbd5e1'
     );
+    ctx.restore();
 
-    // FPV Crosshair & Betaflight OSD
-    ctx.strokeStyle = isFiber ? 'rgba(56, 189, 248, 0.85)' : 'rgba(226, 232, 240, 0.8)';
+    // 2. Drone nose foreground in lens corners: spinning front propellers + strapped warhead & whiskers
+    ctx.save();
+    // Front carbon arms & spinning prop blur ellipses in top-left and top-right corners
+    ctx.strokeStyle = '#0f141a';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, 38); ctx.lineTo(28, 18);
+    ctx.moveTo(W + 6, 38); ctx.lineTo(W - 28, 18);
+    ctx.stroke();
+
+    const propAlpha = 0.28 + 0.14 * Math.sin(timeSec * 58);
+    ctx.fillStyle = `rgba(15, 23, 32, ${propAlpha.toFixed(2)})`;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(26, 16, 26, 6, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(W - 26, 16, 26, 6, 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Strapped RPG warhead nose + twin copper contact whiskers at bottom center
+    ctx.fillStyle = '#2f3b26';
+    ctx.strokeStyle = '#111610';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - 24, H + 4);
+    ctx.lineTo(W * 0.5 - 12, H - 18);
+    ctx.lineTo(W * 0.5 + 12, H - 18);
+    ctx.lineTo(W * 0.5 + 24, H + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Zip-tie strap
+    ctx.strokeStyle = '#0b0e12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - 14, H - 10);
+    ctx.lineTo(W * 0.5 + 14, H - 10);
+    ctx.stroke();
+    // Copper impact whiskers (characteristic FPV trigger wires)
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5 - 4, H - 18);
+    ctx.quadraticCurveTo(W * 0.5 - 12, H - 30, W * 0.5 - 3, H - 33);
+    ctx.moveTo(W * 0.5 + 4, H - 18);
+    ctx.quadraticCurveTo(W * 0.5 + 12, H - 30, W * 0.5 + 3, H - 33);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. FPV Crosshair & Betaflight OSD + Impact Countdown
+    ctx.strokeStyle = isFiber ? 'rgba(56, 189, 248, 0.88)' : 'rgba(226, 232, 240, 0.85)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(W * 0.5 - 14, H * 0.5); ctx.lineTo(W * 0.5 - 5, H * 0.5);
@@ -4096,7 +4493,8 @@ export class Renderer {
     ctx.stroke();
 
     const alt = Math.max(1, Math.round(48 * (1 - diveP)));
-    const spd = Math.round(62 + diveP * 58);
+    const spd = Math.round(68 + diveP * 64);
+    const remSec = Math.max(0.0, ((0.84 - p) * pip.duration) / 1000).toFixed(1);
     ctx.font = 'bold 9.5px monospace';
     ctx.fillStyle = isFiber ? '#7dd3fc' : '#e2e8f0';
     ctx.textAlign = 'left';
@@ -4107,20 +4505,33 @@ export class Renderer {
     ctx.fillText('15.2V', W - 8, 16);
     ctx.fillText(isFiber ? 'OPTICAL' : '5.8GHz', W - 8, H - 10);
 
-    // Analog static snow for radio FPV (ZERO static for fpv_fiber!)
+    // Center-top impact countdown pill ("0.2s TO IMPACT")
+    if (!impactPhase) {
+      const cdTxt = t(pip.lang, 'pip.impact_countdown', { sec: remSec });
+      ctx.font = 'bold 10px monospace';
+      const cdW = ctx.measureText(cdTxt).width + 14;
+      ctx.fillStyle = 'rgba(10, 14, 18, 0.72)';
+      roundRectPath(ctx, W * 0.5 - cdW * 0.5, 6, cdW, 16, 3);
+      ctx.fill();
+      ctx.fillStyle = parseFloat(remSec) <= 0.4 ? '#ff5252' : '#fde047';
+      ctx.textAlign = 'center';
+      ctx.fillText(cdTxt, W * 0.5, 17);
+    }
+
+    // 4. Escalating analog / EW static snow for radio FPV (ZERO static for fpv_fiber!)
     if (!isFiber) {
-      const baseSnow = 0.08 + diveP * 0.36;
+      const baseSnow = 0.08 + diveP * diveP * 0.48;
       const ewSnow = pip.inEwZone ? 0.35 + diveP * 0.65 : 0;
       this._drawPipStaticNoise(ctx, W, H, clamp(baseSnow + ewSnow, 0, 1), timeSec);
     }
 
-    // Terminal phase: NO SIGNAL static for radio/jammed, crisp bright flash for fiber impact
+    // 5. Terminal phase: NO SIGNAL static for radio/jammed, crisp bright flash for fiber impact
     if (impactPhase) {
-      if (pip.jammed || (!isFiber && p > 0.88)) {
-        ctx.fillStyle = 'rgba(20, 24, 28, 0.72)';
+      if (pip.jammed || (!isFiber && p > 0.86)) {
+        ctx.fillStyle = 'rgba(20, 24, 28, 0.76)';
         ctx.fillRect(0, 0, W, H);
-        this._drawPipStaticNoise(ctx, W, H, 0.96, timeSec);
-        ctx.fillStyle = 'rgba(12, 16, 20, 0.85)';
+        this._drawPipStaticNoise(ctx, W, H, 0.98, timeSec);
+        ctx.fillStyle = 'rgba(12, 16, 20, 0.88)';
         ctx.fillRect(W * 0.5 - 78, H * 0.5 - 15, 156, 30);
         ctx.strokeStyle = pip.jammed ? '#ef4444' : '#e2e8f0';
         ctx.strokeRect(W * 0.5 - 78, H * 0.5 - 15, 156, 30);
@@ -4133,7 +4544,7 @@ export class Renderer {
         const flashA = clamp(1 - (p - 0.84) / 0.16, 0.25, 1);
         ctx.fillStyle = `rgba(255, 252, 240, ${flashA.toFixed(2)})`;
         ctx.fillRect(0, 0, W, H);
-        ctx.fillStyle = 'rgba(8, 16, 24, 0.82)';
+        ctx.fillStyle = 'rgba(8, 16, 24, 0.84)';
         ctx.fillRect(W * 0.5 - 74, H * 0.5 - 14, 148, 28);
         ctx.strokeStyle = '#38bdf8';
         ctx.strokeRect(W * 0.5 - 74, H * 0.5 - 14, 148, 28);

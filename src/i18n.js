@@ -558,7 +558,55 @@ export const I18N = {
     'fail.too_close': 'БЛИЗКО: {dist}/{min}',
     'fail.no_los': 'ПЕРЕКРЫТ ОБЗОР',
     'fail.already_acted': 'УЖЕ АТАКОВАЛ',
-    'fail.no_weapon': 'НЕТ ОРУЖИЯ'
+    'fail.no_weapon': 'НЕТ ОРУЖИЯ',
+
+    // ── Intel Contacts in Fog ──
+    'intel.hq.label': '? ПОДОЗРЕНИЕ НА КП',
+    'intel.hq.short': '? КП',
+    'intel.hq.source': 'Источник: стратегический перехват ШТАБ-РЭР (±1 кл.)',
+    'intel.radio.label': '? ПЕРЕХВАТ РАЦИИ',
+    'intel.radio.short': '? РАЦИЯ',
+    'intel.radio.source': 'Источник: радиопеленг БПЛА / РЭБ (±1 кл.)',
+    'intel.armor.label': '? ДВИЖЕНИЕ БРОНИ',
+    'intel.armor.short': '? БРОНЯ',
+    'intel.armor.source': 'Источник: акустическая/сейсмическая засечка (±1 кл.)',
+    'intel.recon_btn': 'Разведать сектор (Спутник / БПЛА)',
+    'intel.no_recon_assets': 'Нет готовых Спутника или Разведдрона',
+
+    // ── Army Builder Presets, 5 Roles & Budget Guard ──
+    'army.preset_balanced': 'Сбалансированная БТГр (Рекомендуется)',
+    'army.preset_hq_hunters': 'Охотники за Штабом (FPV+РЭБ+Разведка)',
+    'army.preset_urban': 'Штурмовой кулак (Город)',
+    'army.role_recon': 'Разведка',
+    'army.role_antiarmor': 'Против брони',
+    'army.role_infantry': 'Пехота/Штурм',
+    'army.role_ew': 'РЭБ',
+    'army.role_supply': 'Снабжение',
+    'army.warn_no_recon': 'Нет разведки',
+    'army.warn_no_antiarmor': 'Без ПТО',
+    'army.warn_no_infantry': 'Нет пехоты',
+    'army.warn_no_ew': 'Без РЭБ',
+    'army.warn_no_supply': 'Нет снабжения',
+    'army.budget_warn_title': 'ВНИМАНИЕ ШТАБА: НЕПОЛНЫЙ СОСТАВ',
+    'army.budget_warn_body': 'У вас осталось {rem} неиспользованных очк. бюджета. Выйти в бой неполным составом или доукомплектовать БТГр?',
+    'army.budget_autofill': 'Доукомплектовать автоматически',
+    'army.budget_launch_as_is': 'В бой как есть',
+
+    // ── Interactive Guided Tactical Assistant ("Помощник") ──
+    'guide.on': 'Помощник: ВКЛ',
+    'guide.off': 'Помощник: ВЫКЛ',
+    'guide.step_sat': 'ШАГ 1: Вскройте сектор КП врага Спутником штаба (кнопка слева) или Разведдроном.',
+    'guide.step_sat_target': 'ШАГ 1: Кликните по метке «? КП» в тумане войны для спутникового снимка!',
+    'guide.step_select_strike': 'ШАГ 2: Выберите отмеченный отряд ({unit}) для удара по вскрытой цели!',
+    'guide.step_fire_target': 'ШАГ 2: Направьте удар по отмеченной цели ({target})!',
+    'guide.step_evac': 'ШАГ 2: Отведите раненый отряд («300-е») к грузовику снабжения, БТР или КП!',
+    'guide.step_select_advance': 'ШАГ 3: Выберите отмеченный отряд ({unit}) и выдвигайтесь к опорнику / ЛБС.',
+    'guide.step_advance': 'ШАГ 3: Продвиньте отряд на подсвеченную позицию (опорная высотка / фланг).',
+    'guide.step_end_turn': 'Все ключевые отряды отработали — нажмите «Конец хода» для передачи хода.',
+
+    // ── FPV PiP Impact Telemetry ──
+    'pip.impact_countdown': '{sec}с ДО УДАРА',
+    'pip.boundary_tag': 'ГРАНИЦА СЕКТОРА БОЯ'
   },
 
   en: {
@@ -1112,7 +1160,55 @@ export const I18N = {
     'fail.too_close': 'TOO CLOSE: {dist}/{min}',
     'fail.no_los': 'NO LOS',
     'fail.already_acted': 'ALREADY ACTED',
-    'fail.no_weapon': 'NO WEAPON'
+    'fail.no_weapon': 'NO WEAPON',
+
+    // ── Intel Contacts in Fog ──
+    'intel.hq.label': '? SUSPECTED HQ',
+    'intel.hq.short': '? HQ',
+    'intel.hq.source': 'Source: Strategic SIGINT command burst (±1 tile)',
+    'intel.radio.label': '? RADIO INTERCEPT',
+    'intel.radio.short': '? RADIO',
+    'intel.radio.source': 'Source: UAV / EW RF direction finding (±1 tile)',
+    'intel.armor.label': '? ARMOR MOVEMENT',
+    'intel.armor.short': '? ARMOR',
+    'intel.armor.source': 'Source: Acoustic / seismic heavy track signature (±1 tile)',
+    'intel.recon_btn': 'Recon Sector (Satellite / UAV)',
+    'intel.no_recon_assets': 'No Satellite or Recon UAV ready',
+
+    // ── Army Builder Presets, 5 Roles & Budget Guard ──
+    'army.preset_balanced': 'Balanced BTG (Recommended)',
+    'army.preset_hq_hunters': 'HQ Hunters (FPV+EW+Recon)',
+    'army.preset_urban': 'Urban Assault Fist',
+    'army.role_recon': 'Recon',
+    'army.role_antiarmor': 'Anti-Armor',
+    'army.role_infantry': 'Infantry/Assault',
+    'army.role_ew': 'EW',
+    'army.role_supply': 'Supply',
+    'army.warn_no_recon': 'No Recon',
+    'army.warn_no_antiarmor': 'No Anti-Armor',
+    'army.warn_no_infantry': 'No Infantry',
+    'army.warn_no_ew': 'No EW',
+    'army.warn_no_supply': 'No Supply',
+    'army.budget_warn_title': 'HQ WARNING: UNSPENT BUDGET',
+    'army.budget_warn_body': 'You still have {rem} unspent budget points. Auto-complete your BTG or deploy as is?',
+    'army.budget_autofill': 'Auto-Fill Remaining Budget',
+    'army.budget_launch_as_is': 'Deploy As Is',
+
+    // ── Interactive Guided Tactical Assistant ──
+    'guide.on': 'Guide: ON',
+    'guide.off': 'Guide: OFF',
+    'guide.step_sat': 'STEP 1: Reveal enemy HQ sector using HQ Satellite (left panel) or Recon UAV.',
+    'guide.step_sat_target': 'STEP 1: Click the "? HQ" intel marker in the fog to run satellite recon!',
+    'guide.step_select_strike': 'STEP 2: Select the highlighted squad ({unit}) to strike the spotted target!',
+    'guide.step_fire_target': 'STEP 2: Direct fire onto the highlighted target ({target})!',
+    'guide.step_evac': 'STEP 2: Evacuate wounded squad ("WIA") to a Supply Truck, APC, or HQ!',
+    'guide.step_select_advance': 'STEP 3: Select highlighted squad ({unit}) and advance toward strongpoints / frontline.',
+    'guide.step_advance': 'STEP 3: Move squad onto the highlighted tactical tile (strongpoint / flank).',
+    'guide.step_end_turn': 'Ready squads done — click "End Turn" to pass turn.',
+
+    // ── FPV PiP Impact Telemetry ──
+    'pip.impact_countdown': '{sec}s TO IMPACT',
+    'pip.boundary_tag': 'AO SECTOR BOUNDARY'
   }
 };
 

@@ -220,6 +220,7 @@ export function createInitialState(options = {}) {
     supplyNodes,
     ewZones: [],
     rerBearings: [],
+    intelContacts: [],
 
     // Off-map Command Assets
     hqSupport: {
@@ -301,6 +302,7 @@ export function deserializeState(json) {
   parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
+  parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
   parsed.turnSummary = Array.isArray(parsed.turnSummary) ? parsed.turnSummary : [];
   parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [] };

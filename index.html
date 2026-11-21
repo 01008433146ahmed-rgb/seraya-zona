@@ -98,6 +98,8 @@
           <button class="btn btn-sm btn-cyan" id="army-lang-btn" type="button"></button>
         </div>
       </div>
+      <div class="army-presets-bar" id="army-presets-bar"></div>
+      <div class="army-roles-bar" id="army-roles-bar"></div>
       <div class="army-cats" id="army-cats"></div>
       <div class="army-loadout-bar" id="army-loadout-bar"></div>
       <div id="army-grid"></div>
@@ -121,6 +123,7 @@
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group">
+          <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
           <button class="btn btn-sm" id="btn-pip-toggle" type="button"></button>
           <button class="btn btn-sm" id="btn-threat" type="button"></button>
@@ -151,6 +154,18 @@
         <main id="cv-wrap">
           <canvas id="game-canvas"></canvas>
           <div id="tile-telemetry" class="hidden"></div>
+          <div id="guide-banner" class="hidden">
+            <span class="guide-dot"></span>
+            <span id="guide-banner-text"></span>
+          </div>
+          <div id="intel-popover" class="hidden">
+            <div class="intel-pop-head">
+              <span id="intel-pop-title"></span>
+              <button class="pip-close-btn" id="intel-pop-close" type="button">×</button>
+            </div>
+            <div class="intel-pop-src" id="intel-pop-src"></div>
+            <button class="btn btn-sm btn-cyan" id="intel-pop-recon-btn" type="button"></button>
+          </div>
           <div id="mode-banner" class="hidden">
             <span id="mode-banner-text"></span>
             <button class="btn btn-sm btn-danger" id="btn-cancel-mode" type="button"></button>
@@ -173,7 +188,7 @@
             <div class="pip-sub" id="pip-sub"></div>
           </div>
           <div id="mm-wrap">
-            <canvas id="minimap-canvas" width="160" height="120"></canvas>
+            <canvas id="minimap-canvas" width="192" height="116"></canvas>
           </div>
           <div id="hint-bar">
             <span class="hint-dot"></span>
@@ -241,6 +256,21 @@
         <div class="brief-block tips" id="tut-rule"></div>
         <div class="modal-actions">
           <button class="btn btn-primary" id="tut-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ BUDGET GUARD MODAL ═══ -->
+    <section id="budget-warn-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel" style="max-width: 480px;">
+        <div class="panel-header">
+          <h2 id="bw-title"></h2>
+        </div>
+        <p class="brief-desc" id="bw-body"></p>
+        <div class="modal-actions">
+          <button class="btn" id="bw-back-btn" type="button"></button>
+          <button class="btn btn-amber" id="bw-asis-btn" type="button"></button>
+          <button class="btn btn-primary" id="bw-autofill-btn" type="button"></button>
         </div>
       </div>
     </section>

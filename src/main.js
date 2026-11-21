@@ -55,6 +55,9 @@ export class GameLoop {
       showEwOverlay: true,
       cameraMode: 'optic',
       pipEnabled: true,
+      guideEnabled: true,
+      guideStep: null,
+      activeIntelContact: null,
       hoverPath: null,
       hoverSafety: null,
       priorityTarget: null,
@@ -84,6 +87,11 @@ export class GameLoop {
       onToggleCameraMode: () => this.toggleCameraMode(),
       onTogglePip: () => this.togglePip(),
       onClosePip: () => this.renderer?.hidePipCam(),
+      onToggleGuide: () => this.toggleGuide(),
+      onReconIntelContact: (contact) => this.reconIntelContact(contact),
+      onCloseIntelPopover: () => {
+        this.uiState.activeIntelContact = null;
+      },
       onActivateHq: (supportId) => this.toggleHqMode(supportId),
       onCancelMode: () => this.cancelActionMode(),
       onUnitAction: (actionId) => this.handleUnitActionButton(actionId),
@@ -97,6 +105,7 @@ export class GameLoop {
     });
 
     this._bindCanvasInput(canvas);
+    this._bindMinimapInput(minimap);
     window.addEventListener('resize', () => this.renderer?.resize());
     window.addEventListener('keydown', (e) => this._handleKeyDown(e));
 
@@ -135,9 +144,12 @@ export class GameLoop {
     this.uiState.hoverSafety = null;
     this.uiState.priorityTarget = null;
     this.uiState.relationships = null;
+    this.uiState.activeIntelContact = null;
+    this.ui.hideIntelPopover();
 
     this.ui.showGameScreen();
     this.renderer.resize();
+    this.renderer.zoom = 1.38;
     this.centerOnPlayerArmy(true);
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
@@ -170,7 +182,63 @@ export class GameLoop {
     this.ui.setLanguage(next);
     if (this.state) {
       this.state.lang = next;
+      this._computeGuideStep();
       this.ui.updateHud(this.state, this.uiState);
+    }
+  }
+
+  toggleGuide() {
+    this.uiState.guideEnabled = !this.uiState.guideEnabled;
+    this._computeGuideStep();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  reconIntelContact(contact) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || !contact) return;
+    const lang = s.lang || 'ru';
+    this.uiState.activeIntelContact = null;
+    this.ui.hideIntelPopover();
+
+    // Prefer HQ Satellite if online & ready; otherwise dispatch a ready Recon UAV
+    if (this._canUseHq('hq_satellite')) {
+      const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', contact.x, contact.y);
+      if (res?.ok) {
+        soundEngine.playRadioClick();
+        if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        this.renderer?.centerOn(s, contact.x, contact.y, false);
+        setActionMode(s, 'normal');
+        this._recomputeHighlights();
+        this.ui.updateHud(s, this.uiState);
+        return;
+      }
+    }
+
+    const reconUnit = getAliveUnits(s, 'player').find((u) => {
+      const d = getUnitType(u.typeId);
+      const ab = d?.abilities || [];
+      return (
+        (ab.includes('recon_drone') || ab.includes('global_recon')) &&
+        !u.acted &&
+        (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+        (u.battery == null || u.battery > 0)
+      );
+    });
+    if (reconUnit) {
+      const res = CombatSystem.executeRecon(s, reconUnit, contact.x, contact.y);
+      if (res?.ok) {
+        const d = getUnitType(reconUnit.typeId);
+        soundEngine.playDrone(d?.controlLink === 'fiber_optic');
+        if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        if (res.jammed) {
+          soundEngine.playEwHum();
+          this.renderer?.spawnFloatingText(contact.x, contact.y, t(lang, 'hud.jammed'), '#ff6b6b');
+        }
+        this.renderer?.centerOn(s, contact.x, contact.y, false);
+        setActionMode(s, 'normal');
+        this._recomputeHighlights();
+        this.ui.updateHud(s, this.uiState);
+      }
     }
   }
 
@@ -245,6 +313,17 @@ export class GameLoop {
         Math.floor(this.state.height / 2),
         immediate
       );
+      return;
+    }
+    const hq = alive.find((u) => u.typeId === 'hq_bunker');
+    const mobile = alive.filter((u) => u.typeId !== 'hq_bunker');
+    if (hq && mobile.length) {
+      // Focus on the frontline (ЛБС) + player HQ balance point
+      const mx = mobile.reduce((sum, u) => sum + u.x, 0) / mobile.length;
+      const my = mobile.reduce((sum, u) => sum + u.y, 0) / mobile.length;
+      const fx = hq.x * 0.35 + mx * 0.65;
+      const fy = hq.y * 0.35 + my * 0.65;
+      this.renderer.centerOn(this.state, fx, fy, immediate);
       return;
     }
     const ax = alive.reduce((sum, u) => sum + u.x, 0) / alive.length;
@@ -407,6 +486,9 @@ export class GameLoop {
     this.uiState.hoverSafety = null;
     this.uiState.priorityTarget = null;
     this.uiState.relationships = null;
+    this.uiState.activeIntelContact = null;
+    this.uiState.guideStep = null;
+    this.ui.hideIntelPopover();
     this.ui.updateHud(this.state, this.uiState);
 
     UnitManager.startTeamTurn(this.state, 'enemy');
@@ -533,7 +615,18 @@ export class GameLoop {
 
   // ── Map Interaction ──
 
-  _handleMapClick(x, y) {
+  _findIntelContactAt(x, y) {
+    const contacts = this.state?.intelContacts || [];
+    const exact = contacts.find((c) => c && c.team === 'player' && c.x === x && c.y === y);
+    if (exact) return exact;
+    return (
+      contacts.find(
+        (c) => c && c.team === 'player' && Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1
+      ) || null
+    );
+  }
+
+  _handleMapClick(x, y, screenX = null, screenY = null) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || s.pendingCombat) return;
     if (this.renderer?.hasActiveAnimations()) return;
@@ -553,6 +646,8 @@ export class GameLoop {
           soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
         }
         if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        this.uiState.activeIntelContact = null;
+        this.ui.hideIntelPopover();
         setActionMode(s, 'normal');
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
@@ -633,6 +728,8 @@ export class GameLoop {
 
     // 3. Selecting a Friendly Unit
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
+      this.uiState.activeIntelContact = null;
+      this.ui.hideIntelPopover();
       setSelectedUnit(s, clickedUnit.uid);
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -640,6 +737,23 @@ export class GameLoop {
       this.ui.updateHud(s, this.uiState);
       return;
     }
+
+    // 3.5. Clicking a Fog-of-War Intel Contact ('? КП', '? РАЦИЯ', '? БРОНЯ')
+    const foggedTile = s.fog?.player?.[y]?.[x] === 1;
+    const isMoveOrAttackTile =
+      (s.highlights?.move || []).some((m) => m.x === x && m.y === y) ||
+      (s.highlights?.attack || []).some((a) => a.x === x && a.y === y);
+    if (mode === 'normal' && foggedTile && !isMoveOrAttackTile) {
+      const contact = this._findIntelContactAt(x, y);
+      if (contact) {
+        this.uiState.activeIntelContact = contact;
+        soundEngine.playRadioClick();
+        this.ui.showIntelPopover(s, contact, screenX, screenY, this.uiState);
+        return;
+      }
+    }
+    this.uiState.activeIntelContact = null;
+    this.ui.hideIntelPopover();
 
     if (!su || !su.alive || su.team !== 'player') return;
     const suDef = getUnitType(su.typeId);
@@ -763,9 +877,15 @@ export class GameLoop {
     this.uiState.moveCostMap = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
 
-    if (s.activeTeam !== 'player' || s.over) return;
+    if (s.activeTeam !== 'player' || s.over) {
+      this.uiState.guideStep = null;
+      return;
+    }
     const su = getSelectedUnit(s);
-    if (!su || !su.alive || su.team !== 'player') return;
+    if (!su || !su.alive || su.team !== 'player') {
+      this._computeGuideStep();
+      return;
+    }
     const def = getUnitType(su.typeId);
     const mode = s.activeActionMode || 'normal';
 
@@ -775,6 +895,7 @@ export class GameLoop {
           s.highlights.recon.push({ x, y });
         }
       }
+      this._computeGuideStep();
       return;
     }
 
@@ -853,6 +974,166 @@ export class GameLoop {
         isLethal: pv?.isLethal
       };
     }
+
+    this._computeGuideStep();
+  }
+
+  _computeGuideStep() {
+    const s = this.state;
+    if (!this.uiState.guideEnabled || !s || s.over || s.activeTeam !== 'player') {
+      this.uiState.guideStep = null;
+      return;
+    }
+    const lang = s.lang || 'ru';
+    const sel = getSelectedUnit(s);
+    const mode = s.activeActionMode || 'normal';
+
+    // Step 1: Reveal hidden Enemy HQ with Satellite
+    const enemyHq = (s.units || []).find((u) => u.team === 'enemy' && u.typeId === 'hq_bunker' && u.alive);
+    const enemyHqHidden =
+      enemyHq && !enemyHq.spotted && s.fog?.player?.[enemyHq.y]?.[enemyHq.x] === 1;
+    const hqIntel = (s.intelContacts || []).find((c) => c && c.team === 'player' && c.kind === 'intel_hq');
+    if (enemyHqHidden && this._canUseHq('hq_satellite')) {
+      const targetTile = hqIntel
+        ? { x: hqIntel.x, y: hqIntel.y }
+        : { x: Math.floor(s.width * 0.5), y: 2 };
+      if (mode === 'hq_satellite') {
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_sat_target'),
+          tile: targetTile,
+          accent: '#38bdf8',
+          highlightBtnId: null
+        };
+      } else {
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_sat'),
+          tile: targetTile,
+          accent: '#fbbf24',
+          highlightBtnId: 'hq-btn-hq_satellite'
+        };
+      }
+      return;
+    }
+
+    // Step 2: Best available strike against a visible enemy
+    const playerUnits = getAliveUnits(s, 'player').filter((u) => {
+      const d = getUnitType(u.typeId);
+      return d && !d.staticObj && u.embarkedInId == null;
+    });
+
+    let bestStrike = null;
+    for (const u of playerUnits) {
+      if (u.acted || (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST) continue;
+      const targets = CombatSystem.getValidAttackTargets(s, u) || [];
+      for (const tg of targets) {
+        const enemy = getUnitAt(s, tg.x, tg.y);
+        if (!enemy || !enemy.alive || enemy.team !== 'enemy') continue;
+        const visible = enemy.spotted || s.fog?.player?.[enemy.y]?.[enemy.x] === 0;
+        if (!visible) continue;
+        const eDef = getUnitType(enemy.typeId);
+        const uDef = getUnitType(u.typeId);
+        let score = (eDef?.cost || 2) * 10;
+        if (enemy.typeId === 'hq_bunker') score += 200;
+        if (enemy.typeId === 'tnk' || enemy.typeId === 'ew' || enemy.typeId === 'mrl') score += 45;
+        if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'atg') score += 25;
+        if (sel && sel.uid === u.uid) score += 15;
+        if (!bestStrike || score > bestStrike.score) {
+          bestStrike = { unit: u, enemy, uDef, eDef, score };
+        }
+      }
+    }
+
+    if (bestStrike) {
+      if (sel && sel.uid === bestStrike.unit.uid) {
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_fire_target', {
+            target: t(lang, bestStrike.eDef?.nameKey || 'unit.inf.name')
+          }),
+          tile: { x: bestStrike.enemy.x, y: bestStrike.enemy.y },
+          accent: '#ef4444',
+          highlightBtnId: null
+        };
+      } else {
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_select_strike', {
+            unit: t(lang, bestStrike.uDef?.nameKey || 'unit.inf.name')
+          }),
+          tile: { x: bestStrike.unit.x, y: bestStrike.unit.y },
+          accent: '#fbbf24',
+          highlightBtnId: null
+        };
+      }
+      return;
+    }
+
+    // Step 2.5: Evacuate wounded squad ("300-e") if possible
+    const wounded = playerUnits.find((u) => u.hasWounded && (u.ap || 0) >= 1);
+    if (wounded) {
+      const evacPoint = getAliveUnits(s, 'player').find(
+        (a) => a.uid !== wounded.uid && ['supply_truck', 'apc', 'hel', 'hq_bunker'].includes(a.typeId)
+      );
+      this.uiState.guideStep = {
+        text: t(lang, 'guide.step_evac'),
+        tile:
+          sel && sel.uid === wounded.uid && evacPoint
+            ? { x: evacPoint.x, y: evacPoint.y }
+            : { x: wounded.x, y: wounded.y },
+        accent: '#f59e0b',
+        highlightBtnId: null
+      };
+      return;
+    }
+
+    // Step 3: Advance ready mobile unit toward strongpoint / frontline
+    const readyMover =
+      (sel && sel.alive && (sel.ap || 0) >= 1 && !getUnitType(sel.typeId)?.staticObj ? sel : null) ||
+      playerUnits.find((u) => (u.ap || 0) >= 1 && ['ass', 'inf', 'apc', 'tnk', 'tec', 'atg'].includes(u.typeId)) ||
+      playerUnits.find((u) => (u.ap || 0) >= 1);
+
+    if (readyMover) {
+      const rDef = getUnitType(readyMover.typeId);
+      if (sel && sel.uid === readyMover.uid && Array.isArray(s.highlights?.move) && s.highlights.move.length > 0) {
+        const goalX = enemyHq ? enemyHq.x : Math.floor(s.width * 0.5);
+        const goalY = enemyHq ? enemyHq.y : 2;
+        let bestTile = s.highlights.move[0];
+        let bestScore = -1e9;
+        for (const m of s.highlights.move) {
+          const tile = getTile(s, m.x, m.y);
+          const distToGoal = Math.abs(m.x - goalX) + Math.abs(m.y - goalY);
+          let sc = -distToGoal * 6;
+          if (tile?.type === 'building') sc += 28;
+          else if (tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest') sc += 14;
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestTile = m;
+          }
+        }
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_advance'),
+          tile: { x: bestTile.x, y: bestTile.y },
+          accent: '#4ade80',
+          highlightBtnId: null
+        };
+      } else {
+        this.uiState.guideStep = {
+          text: t(lang, 'guide.step_select_advance', {
+            unit: t(lang, rDef?.nameKey || 'unit.inf.name')
+          }),
+          tile: { x: readyMover.x, y: readyMover.y },
+          accent: '#38bdf8',
+          highlightBtnId: null
+        };
+      }
+      return;
+    }
+
+    // Step 4: End Turn
+    this.uiState.guideStep = {
+      text: t(lang, 'guide.step_end_turn'),
+      tile: null,
+      accent: '#fbbf24',
+      highlightBtnId: 'btn-end-turn'
+    };
   }
 
   _updateHoverContext() {
@@ -963,13 +1244,11 @@ export class GameLoop {
     canvas.addEventListener('click', (e) => {
       if (!this.state || !this.renderer || dragged) return;
       const rect = canvas.getBoundingClientRect();
-      const tile = this.renderer.screenToMapTile(
-        this.state,
-        e.clientX - rect.left,
-        e.clientY - rect.top
-      );
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const tile = this.renderer.screenToMapTile(this.state, sx, sy);
       if (tile) {
-        this._handleMapClick(tile.x, tile.y);
+        this._handleMapClick(tile.x, tile.y, sx, sy);
       }
     });
 
@@ -979,6 +1258,8 @@ export class GameLoop {
         dragged = false;
         return;
       }
+      this.uiState.activeIntelContact = null;
+      this.ui.hideIntelPopover();
       if (this.state.pendingCombat) {
         this.cancelCombat();
         return;
@@ -989,6 +1270,7 @@ export class GameLoop {
       }
       setSelectedUnit(this.state, null);
       clearHighlights(this.state);
+      this._computeGuideStep();
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
     });
@@ -1006,6 +1288,36 @@ export class GameLoop {
     );
   }
 
+  _bindMinimapInput(minimap) {
+    if (!minimap) return;
+    let mmDragging = false;
+    const panToMinimapEvent = (e, immediate = false) => {
+      if (!this.state || !this.renderer || !this.inGame) return;
+      const rect = minimap.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const pt = this.renderer.minimapPixelToTile(this.state, mx, my);
+      if (pt) {
+        this.renderer.centerOn(this.state, pt.x, pt.y, immediate);
+      }
+    };
+
+    minimap.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      mmDragging = true;
+      panToMinimapEvent(e, false);
+    });
+    minimap.addEventListener('mousemove', (e) => {
+      if (!mmDragging) return;
+      e.stopPropagation();
+      panToMinimapEvent(e, true);
+    });
+    window.addEventListener('mouseup', () => {
+      mmDragging = false;
+    });
+  }
+
   _handleKeyDown(e) {
     if (!this.inGame || !this.state) return;
     if (e.code === 'KeyV') {
@@ -1018,11 +1330,14 @@ export class GameLoop {
       return;
     }
     if (e.key === 'Escape') {
+      this.uiState.activeIntelContact = null;
+      this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();
       else if (this.state.activeActionMode !== 'normal') this.cancelActionMode();
       else {
         setSelectedUnit(this.state, null);
         clearHighlights(this.state);
+        this._computeGuideStep();
         this.ui.updateHud(this.state, this.uiState);
       }
     } else if (e.key === 'w' || e.key === 'ArrowUp') {

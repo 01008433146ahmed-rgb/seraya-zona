@@ -1588,3 +1588,160 @@ button, select {
     grid-template-columns: 1fr;
   }
 }
+
+/* ─── RECTANGULAR CLICKABLE TACTICAL MINIMAP ─── */
+#mm-wrap {
+  border-radius: 3px;
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(56, 189, 248, 0.2);
+  cursor: crosshair;
+}
+
+#minimap-canvas {
+  display: block;
+  width: 192px;
+  height: 116px;
+}
+
+/* ─── ARMY BUILDER PRESETS & 5-ROLE COVERAGE ─── */
+.army-presets-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  background: #121a24;
+  border-bottom: 1px solid var(--border);
+}
+
+.army-presets-bar .btn-preset {
+  font-size: 11.5px;
+  padding: 5px 11px;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.army-presets-bar .btn-preset.active {
+  background: rgba(224, 168, 54, 0.2);
+  border-color: var(--amber);
+  color: #fde68a;
+  box-shadow: 0 0 10px rgba(224, 168, 54, 0.22);
+}
+
+.army-roles-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 18px;
+  background: #0c1218;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+}
+
+.role-pill.ok {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+
+.role-pill.miss {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fca5a5;
+}
+
+/* ─── CLICKABLE INTEL CONTACT POPOVER ─── */
+#intel-popover {
+  position: absolute;
+  top: 78px;
+  left: 16px;
+  width: 264px;
+  background: rgba(10, 15, 22, 0.96);
+  border: 1px solid rgba(251, 191, 36, 0.72);
+  border-radius: 4px;
+  padding: 8px 10px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72);
+  z-index: 27;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.intel-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.intel-pop-src {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+/* ─── GUIDED TACTICAL ASSISTANT ("ПОМОЩНИК-ПОВОДЫРЬ") ─── */
+#guide-banner {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 320px));
+  padding: 6px 14px;
+  border-radius: 4px;
+  background: rgba(12, 22, 32, 0.92);
+  border: 1.5px solid #fbbf24;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.28);
+  color: #fef08a;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 24;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.guide-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 10px #fbbf24;
+  flex-shrink: 0;
+  animation: guidePulseDot 1.1s infinite;
+}
+
+@keyframes guidePulseDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.55; }
+}
+
+.guide-pulse {
+  outline: 2px solid #fde047 !important;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.72) !important;
+  animation: guideBtnGlow 1.1s infinite ease-in-out;
+}
+
+@keyframes guideBtnGlow {
+  0%, 100% { box-shadow: 0 0 8px rgba(251, 191, 36, 0.55); }
+  50% { box-shadow: 0 0 22px rgba(253, 224, 71, 0.95); }
+}

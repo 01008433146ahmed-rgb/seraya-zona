@@ -62,6 +62,8 @@ export class UIManager {
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
     this.armyFilterCategory = 'all';
     this.armySelection = {};
+    this.activeArmyPreset = 'balanced';
+    this._activeIntelContact = null;
     this.briefAttachments = { k9_dog: 1, thermal_optics: 0, trench_ew: 0 };
     this._cmdScratchState = null;
     this.commanderPool = [];
@@ -146,6 +148,8 @@ export class UIManager {
     this._el('briefing-screen')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
+    this._el('budget-warn-modal')?.classList.add('hidden');
+    this.hideIntelPopover();
     this._showScreen('title-screen');
     this.renderTitleScreen();
   }
@@ -208,14 +212,16 @@ export class UIManager {
 
   showArmyBuilder() {
     this.hideBriefing();
+    this._el('budget-warn-modal')?.classList.add('hidden');
     this._showScreen('army-screen');
-    this._resetArmySelection();
-    this.renderArmyBuilder();
+    this.applyArmyPreset('balanced');
   }
 
   showGameScreen() {
     this.hideBriefing();
     this._el('gameover-modal')?.classList.add('hidden');
+    this._el('budget-warn-modal')?.classList.add('hidden');
+    this.hideIntelPopover();
     this._showScreen('game-screen');
   }
 
@@ -630,22 +636,153 @@ export class UIManager {
     }));
   }
 
-  autoPickArmy() {
+  applyArmyPreset(presetId = 'balanced') {
     this._resetArmySelection();
+    this.activeArmyPreset = presetId;
     const maxB = this.getArmyBudgetMax();
-    const blueCore = ['rec', 'fpv', 'fpv_fiber', 'atg', 'inf', 'inf', 'ass', 'mor', 'supply_truck', 'rer_station', 'eng'];
-    const redCore = ['tnk', 'apc', 'ew', 'mrl', 'inf', 'inf', 'fpv', 'supply_truck', 'rec', 'hel'];
-    const picks = this.briefFaction === 'red' ? redCore : blueCore;
+    const isRed = this.briefFaction === 'red';
 
+    const PRESETS = {
+      balanced: isRed
+        ? ['rec', 'supply_truck', 'inf', 'inf', 'fpv', 'ew', 'apc', 'tnk', 'mor', 'ass', 'fpv_fiber', 'mrl']
+        : ['rec', 'supply_truck', 'inf', 'inf', 'fpv_fiber', 'atg', 'ew', 'ass', 'fpv', 'mor', 'rer_station', 'apc', 'eng'],
+      hq_hunters: isRed
+        ? ['rec', 'rer_station', 'fpv_fiber', 'fpv', 'fpv', 'ew', 'bmb', 'supply_truck', 'tec', 'inf', 'fpv_fiber', 'hel']
+        : ['rec', 'rer_station', 'fpv_fiber', 'fpv_fiber', 'fpv', 'ew', 'bmb', 'supply_truck', 'tec', 'inf', 'aid', 'atg'],
+      urban: isRed
+        ? ['ass', 'ass', 'inf', 'inf', 'apc', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'bmb', 'fpv_fiber', 'tnk']
+        : ['ass', 'ass', 'inf', 'inf', 'eng', 'mor', 'bmb', 'fpv_fiber', 'supply_truck', 'rec', 'ew', 'apc', 'atg']
+    };
+
+    const picks = PRESETS[presetId] || PRESETS.balanced;
     for (const id of picks) {
       const def = getUnitType(id);
-      if (!def) continue;
+      if (!def || def.isHq || def.cost <= 0) continue;
       if (def.faction !== 'both' && def.faction !== this.briefFaction) continue;
       if (maxB - this.getArmySpent() >= def.cost) {
         this.armySelection[id] = (this.armySelection[id] || 0) + 1;
       }
     }
     this.renderArmyBuilder();
+  }
+
+  autoPickArmy() {
+    this.applyArmyPreset(this.activeArmyPreset || 'balanced');
+  }
+
+  getArmyRoleCoverage() {
+    const sel = this.armySelection || {};
+    const countOf = (ids) => ids.reduce((sum, id) => sum + (sel[id] || 0), 0);
+    const hasTrenchEw = (this.briefAttachments?.trench_ew || 0) > 0;
+
+    return [
+      {
+        id: 'recon',
+        ok: countOf(['rec', 'rer_station', 'sat']) > 0,
+        labelKey: 'army.role_recon',
+        warnKey: 'army.warn_no_recon'
+      },
+      {
+        id: 'antiarmor',
+        ok: countOf(['atg', 'fpv', 'fpv_fiber', 'tnk', 'hel', 'aid', 'crm']) > 0,
+        labelKey: 'army.role_antiarmor',
+        warnKey: 'army.warn_no_antiarmor'
+      },
+      {
+        id: 'infantry',
+        ok: countOf(['inf', 'ass', 'par', 'eng']) > 0,
+        labelKey: 'army.role_infantry',
+        warnKey: 'army.warn_no_infantry'
+      },
+      {
+        id: 'ew',
+        ok: countOf(['ew']) > 0 || hasTrenchEw,
+        labelKey: 'army.role_ew',
+        warnKey: 'army.warn_no_ew'
+      },
+      {
+        id: 'supply',
+        ok: countOf(['supply_truck']) > 0,
+        labelKey: 'army.role_supply',
+        warnKey: 'army.warn_no_supply'
+      }
+    ];
+  }
+
+  autoFillRemainingBudget() {
+    const maxB = this.getArmyBudgetMax();
+    const tryAdd = (id) => {
+      const def = getUnitType(id);
+      if (!def || def.isHq || def.cost <= 0) return false;
+      if (def.faction !== 'both' && def.faction !== this.briefFaction) return false;
+      if (maxB - this.getArmySpent() >= def.cost) {
+        this.armySelection[id] = (this.armySelection[id] || 0) + 1;
+        return true;
+      }
+      return false;
+    };
+
+    // 1. Plug missing tactical roles first
+    const roles = this.getArmyRoleCoverage();
+    const roleFillers = {
+      supply: ['supply_truck'],
+      recon: ['rec', 'rer_station'],
+      antiarmor: ['fpv_fiber', 'atg', 'fpv'],
+      infantry: ['ass', 'inf'],
+      ew: ['ew']
+    };
+    for (const r of roles) {
+      if (!r.ok) {
+        for (const id of roleFillers[r.id] || []) {
+          if (tryAdd(id)) break;
+        }
+      }
+    }
+
+    // 2. Spend leftover points cleanly on high-impact units
+    const topUps =
+      this.briefFaction === 'red'
+        ? ['fpv_fiber', 'apc', 'mor', 'fpv', 'ass', 'inf', 'rec']
+        : ['fpv_fiber', 'atg', 'bmb', 'fpv', 'ass', 'inf', 'rec'];
+    let safety = 0;
+    while (maxB - this.getArmySpent() >= 2 && safety++ < 24) {
+      let added = false;
+      for (const id of topUps) {
+        if (tryAdd(id)) {
+          added = true;
+          break;
+        }
+      }
+      if (!added) break;
+    }
+    this.renderArmyBuilder();
+  }
+
+  showBudgetWarnModal(remaining) {
+    const lang = this.lang;
+    this._el('bw-title').textContent = t(lang, 'army.budget_warn_title');
+    this._el('bw-body').textContent = t(lang, 'army.budget_warn_body', { rem: remaining });
+    this._el('bw-back-btn').textContent = t(lang, 'app.back');
+    this._el('bw-asis-btn').textContent = t(lang, 'army.budget_launch_as_is');
+    this._el('bw-autofill-btn').textContent = t(lang, 'army.budget_autofill');
+    this._el('budget-warn-modal')?.classList.remove('hidden');
+  }
+
+  hideBudgetWarnModal() {
+    this._el('budget-warn-modal')?.classList.add('hidden');
+  }
+
+  _launchCustomArmyNow() {
+    this.hideBudgetWarnModal();
+    this.handlers.onStartScenario?.({
+      scenarioId: this.selectedScenarioId,
+      difficulty: this.briefDifficulty,
+      weather: this.briefWeather,
+      playerFaction: this.briefFaction,
+      customSelection: this.getArmySelectionList(),
+      commander: this.getSelectedCommander(),
+      attachments: { ...this.briefAttachments }
+    });
   }
 
   renderArmyBuilder() {
@@ -671,6 +808,40 @@ export class UIManager {
     const startBtn = this._el('army-start-btn');
     startBtn.textContent = t(lang, 'army.start');
     startBtn.disabled = count === 0;
+
+    // 3 One-Click BTG Presets
+    const presetsEl = this._el('army-presets-bar');
+    if (presetsEl) {
+      presetsEl.innerHTML = '';
+      const presetDefs = [
+        { id: 'balanced', labelKey: 'army.preset_balanced', cls: 'btn-primary' },
+        { id: 'hq_hunters', labelKey: 'army.preset_hq_hunters', cls: 'btn-cyan' },
+        { id: 'urban', labelKey: 'army.preset_urban', cls: 'btn-olive' }
+      ];
+      for (const pr of presetDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `btn btn-sm ${pr.cls}` + (this.activeArmyPreset === pr.id ? ' active-toggle' : '');
+        btn.textContent = t(lang, pr.labelKey);
+        btn.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.applyArmyPreset(pr.id);
+        });
+        presetsEl.appendChild(btn);
+      }
+    }
+
+    // 5-Role Tactical Coverage Indicator Bar
+    const rolesEl = this._el('army-roles-bar');
+    if (rolesEl) {
+      const roles = this.getArmyRoleCoverage();
+      rolesEl.innerHTML = roles
+        .map((r) => {
+          const text = r.ok ? `✓ ${t(lang, r.labelKey)}` : `! ${t(lang, r.warnKey)}`;
+          return `<span class="role-pill ${r.ok ? 'ok' : 'miss'}">${text}</span>`;
+        })
+        .join('');
+    }
 
     // Category tabs
     const catsEl = this._el('army-cats');
@@ -771,6 +942,7 @@ export class UIManager {
       card.querySelector('.btn-dec')?.addEventListener('click', () => {
         if ((this.armySelection[u.id] || 0) > 0) {
           this.armySelection[u.id]--;
+          this.activeArmyPreset = null;
           this.handlers.onUiClick?.();
           this.renderArmyBuilder();
         }
@@ -778,6 +950,7 @@ export class UIManager {
       card.querySelector('.btn-inc')?.addEventListener('click', () => {
         if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
           this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
+          this.activeArmyPreset = null;
           this.handlers.onUiClick?.();
           this.renderArmyBuilder();
         }
@@ -860,6 +1033,13 @@ export class UIManager {
       pipBtn.classList.toggle('active-toggle', pipOn);
     }
 
+    const guideBtn = this._el('btn-guide-toggle');
+    if (guideBtn) {
+      const guideOn = uiState.guideEnabled !== false;
+      guideBtn.textContent = t(lang, guideOn ? 'guide.on' : 'guide.off');
+      guideBtn.classList.toggle('active-toggle', guideOn);
+    }
+
     const threatBtn = this._el('btn-threat');
     const supplyBtn = this._el('btn-supply');
     const sigintBtn = this._el('btn-sigint');
@@ -891,6 +1071,19 @@ export class UIManager {
       modeBanner.classList.add('hidden');
     }
 
+    // Guided Tactical Assistant Banner & Recommended HUD Button Glow
+    this._renderGuideHud(state, uiState);
+
+    // Refresh open Intel Contact popover if contact still exists
+    if (this._activeIntelContact) {
+      const stillExists = (state.intelContacts || []).find((c) => c.id === this._activeIntelContact.id);
+      if (!stillExists || state.over) {
+        this.hideIntelPopover();
+      } else {
+        this.showIntelPopover(state, stillExists, null, null, uiState);
+      }
+    }
+
     // Tile Telemetry
     this._renderTileTelemetry(state, uiState);
 
@@ -898,6 +1091,94 @@ export class UIManager {
     this._renderInspector(state, uiState);
     this._renderRosters(state);
     this._renderAdvisorAndHint(state, uiState);
+  }
+
+  _renderGuideHud(state, uiState) {
+    const banner = this._el('guide-banner');
+    const txtEl = this._el('guide-banner-text');
+
+    // Clear previous pulse highlights
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('.guide-pulse').forEach((el) => el.classList.remove('guide-pulse'));
+    }
+
+    const enabled = uiState.guideEnabled !== false;
+    const step = uiState.guideStep;
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+
+    if (!enabled || !isPlayerTurn || !step || !step.text) {
+      banner?.classList.add('hidden');
+      return;
+    }
+
+    if (txtEl) txtEl.textContent = step.text;
+    banner?.classList.remove('hidden');
+
+    if (step.highlightBtnId) {
+      const targetBtn = this._el(step.highlightBtnId);
+      if (targetBtn && !targetBtn.disabled) {
+        targetBtn.classList.add('guide-pulse');
+      }
+    }
+  }
+
+  showIntelPopover(state, contact, screenX = null, screenY = null, uiState = {}) {
+    const pop = this._el('intel-popover');
+    if (!pop || !contact || !state) return;
+    this._activeIntelContact = contact;
+    const lang = state.lang || this.lang;
+
+    const kindMap = {
+      intel_hq: { label: 'intel.hq.label', source: 'intel.hq.source' },
+      intel_armor: { label: 'intel.armor.label', source: 'intel.armor.source' },
+      intel_radio: { label: 'intel.radio.label', source: 'intel.radio.source' }
+    };
+    const keys = kindMap[contact.kind] || kindMap.intel_radio;
+
+    this._el('intel-pop-title').textContent = t(lang, keys.label);
+    this._el('intel-pop-src').textContent = `${t(lang, keys.source)} • [${contact.x},${contact.y}]`;
+
+    const canSat =
+      typeof uiState.canUseHq === 'function'
+        ? uiState.canUseHq('hq_satellite')
+        : state.activeTeam === 'player' &&
+          !state.over &&
+          (state.hqSupport?.player?.hq_satellite?.charges || 0) > 0 &&
+          (state.hqSupport?.player?.hq_satellite?.cooldownLeft || 0) === 0;
+    const hasRecDrone = getAliveUnits(state, 'player').some((u) => {
+      const d = getUnitType(u.typeId);
+      const ab = d?.abilities || [];
+      return (
+        (ab.includes('recon_drone') || ab.includes('global_recon')) &&
+        !u.acted &&
+        (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+        (u.battery == null || u.battery > 0)
+      );
+    });
+    const canRecon = state.activeTeam === 'player' && !state.over && (canSat || hasRecDrone);
+
+    const reconBtn = this._el('intel-pop-recon-btn');
+    if (reconBtn) {
+      reconBtn.textContent = t(lang, canRecon ? 'intel.recon_btn' : 'intel.no_recon_assets');
+      reconBtn.disabled = !canRecon;
+    }
+
+    if (typeof screenX === 'number' && typeof screenY === 'number') {
+      const wrap = this._el('cv-wrap');
+      const maxW = wrap ? wrap.clientWidth : 900;
+      const maxH = wrap ? wrap.clientHeight : 600;
+      const left = Math.max(12, Math.min(maxW - 260, screenX + 14));
+      const top = Math.max(48, Math.min(maxH - 130, screenY - 24));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    pop.classList.remove('hidden');
+  }
+
+  hideIntelPopover() {
+    this._activeIntelContact = null;
+    this._el('intel-popover')?.classList.add('hidden');
   }
 
   _updateAudioButtons() {
@@ -1574,20 +1855,48 @@ export class UIManager {
     });
     this._el('army-clear-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this.activeArmyPreset = null;
       this._resetArmySelection();
       this.renderArmyBuilder();
     });
     this._el('army-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.handlers.onStartScenario?.({
-        scenarioId: this.selectedScenarioId,
-        difficulty: this.briefDifficulty,
-        weather: this.briefWeather,
-        playerFaction: this.briefFaction,
-        customSelection: this.getArmySelectionList(),
-        commander: this.getSelectedCommander(),
-        attachments: { ...this.briefAttachments }
-      });
+      const remaining = this.getArmyBudgetMax() - this.getArmySpent();
+      if (remaining >= 2) {
+        this.showBudgetWarnModal(remaining);
+      } else {
+        this._launchCustomArmyNow();
+      }
+    });
+    this._el('bw-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideBudgetWarnModal();
+    });
+    this._el('bw-asis-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._launchCustomArmyNow();
+    });
+    this._el('bw-autofill-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.autoFillRemainingBudget();
+      this._launchCustomArmyNow();
+    });
+
+    this._el('btn-guide-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGuide?.();
+    });
+    this._el('intel-pop-close')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideIntelPopover();
+      this.handlers.onCloseIntelPopover?.();
+    });
+    this._el('intel-pop-recon-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const contact = this._activeIntelContact;
+      if (contact) {
+        this.handlers.onReconIntelContact?.(contact);
+      }
     });
 
     this._el('btn-cam-mode')?.addEventListener('click', () => {
