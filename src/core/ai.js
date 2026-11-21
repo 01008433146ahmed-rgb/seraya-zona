@@ -1736,7 +1736,165 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 2. RECONNAISSANCE & SKY CONTROL FIRST (Doctrine #1: Eyes before infantry!)
+  // 1C. IMMEDIATE CLOSE THREAT FIRST (NEVER ignore a spotted Tank / rush within 6t of HQ or 5t of our army to fly Recon UAV to an empty corner!)
+  const hasActiveCombatThreats = visibleEnemies.some(
+    (e) => e.typeId !== 'hq_bunker' && e.typeId !== 'supply_truck'
+  );
+  if (visibleEnemies.length > 0) {
+    let bestImmediateStrike = null;
+    for (const u of playerUnits) {
+      if (u.acted || (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST) continue;
+      if ((u.deployCooldownLeft || 0) > 0) continue;
+      const uDef = getTypeDef(u);
+      const targets = CombatSystem.getValidAttackTargets(state, u) || [];
+      for (const tg of targets) {
+        const pv = tg.preview;
+        if (!pv || pv.jammed || pv.expectedDamage <= 0) continue;
+        const enemy = getUnitAt(state, tg.x, tg.y);
+        if (!enemy || !enemy.alive || enemy.team !== 'enemy') continue;
+        if (enemy.typeId === 'hq_bunker' || enemy.typeId === 'supply_truck') continue;
+        const vis =
+          enemy.spotted || (state.fog?.player?.[enemy.y]?.[enemy.x] === 0 && enemy.concealedFor?.player !== true);
+        if (!vis) continue;
+        const eDef = getTypeDef(enemy);
+        const dPlayerHq = playerHq ? manhattanDist(enemy.x, enemy.y, playerHq.x, playerHq.y) : 99;
+        const minAllyDist = playerUnits.reduce(
+          (bestD, a) => Math.min(bestD, manhattanDist(enemy.x, enemy.y, a.x, a.y)),
+          99
+        );
+        const isArmoredOrHeavy = enemy.typeId === 'tnk' || enemy.typeId === 'apc' || enemy.typeId === 'mrl' || enemy.typeId === 'hel';
+        // Trigger immediate pre-recon strike when a visible enemy threatens our HQ (<=6t) or frontline (<=5t, or <=6t for armor/MLRS)
+        const isImmediateThreat =
+          dPlayerHq <= 6 ||
+          minAllyDist <= 4 ||
+          (isArmoredOrHeavy && minAllyDist <= 6);
+        if (!isImmediateThreat) continue;
+
+        const { score, whyKey } = coachScoreAttack(
+          state,
+          u,
+          uDef,
+          enemy,
+          eDef,
+          pv,
+          hqEscortAlive,
+          playerHq,
+          hasActiveCombatThreats
+        );
+        let immScore = score;
+        if (dPlayerHq <= 6) immScore += 140;
+        else if (minAllyDist <= 4) immScore += 70;
+        if (isArmoredOrHeavy) immScore += 55;
+        if (!bestImmediateStrike || immScore > bestImmediateStrike.score) {
+          bestImmediateStrike = { unit: u, enemy, uDef, eDef, pv, score: immScore, whyKey };
+        }
+      }
+    }
+
+    if (bestImmediateStrike) {
+      return {
+        kind: 'attack',
+        unitId: bestImmediateStrike.unit.uid,
+        unitNameKey: bestImmediateStrike.uDef?.nameKey || 'unit.inf.name',
+        targetId: bestImmediateStrike.enemy.uid,
+        targetNameKey: bestImmediateStrike.eDef?.nameKey || 'unit.inf.name',
+        fromX: bestImmediateStrike.unit.x,
+        fromY: bestImmediateStrike.unit.y,
+        toX: bestImmediateStrike.enemy.x,
+        toY: bestImmediateStrike.enemy.y,
+        moveKey: 'coach.move_attack',
+        whyKey: bestImmediateStrike.whyKey,
+        params: {
+          unit: bestImmediateStrike.uDef?.nameKey,
+          target: bestImmediateStrike.eDef?.nameKey,
+          x: bestImmediateStrike.enemy.x,
+          y: bestImmediateStrike.enemy.y,
+          dmg: bestImmediateStrike.pv.expectedDamage
+        },
+        accent: '#ef4444',
+        highlightBtnId: null
+      };
+    }
+
+    // 1D. CLOSE-RANGE EMERGENCY SHOOT-AFTER-MOVE: If an enemy is dangerously close to our HQ (<= 6t)
+    // and a ready striker can step safely into firing range and engage THIS turn, do it BEFORE distant recon!
+    const closeHqThreats = visibleEnemies.filter(
+      (e) =>
+        e.typeId !== 'hq_bunker' &&
+        e.typeId !== 'supply_truck' &&
+        playerHq &&
+        manhattanDist(e.x, e.y, playerHq.x, playerHq.y) <= 6
+    );
+    if (closeHqThreats.length > 0) {
+      let bestEmergencyMove = null;
+      for (const u of playerUnits) {
+        if (u.moved || u.acted || u.status === 'immobilized') continue;
+        if ((u.deployCooldownLeft || 0) > 0) continue;
+        const uDef = getTypeDef(u);
+        if (!uDef || uDef.damage <= 0 || uDef.range <= 0) continue;
+        if ((u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST + 1) continue;
+        if (u.ammo != null && u.ammo <= 0) continue;
+        if (u.battery != null && u.battery <= 0) continue;
+        const isRearStriker = COACH_STRIKE_SUPPORT_TYPES.has(u.typeId);
+        const reach = MapEngine.getReachableTiles(state, u) || [];
+        for (const m of reach) {
+          if (u.ap - m.cost < GAME_CONSTANTS.ATTACK_AP_COST) continue;
+          const th = coachTileThreatInfo(state, m.x, m.y, u, threatMap, visibleEnemies);
+          if (isRearStriker && th.directShooterCount > 0) continue;
+          if (!isRearStriker && th.isCrossfire) continue;
+          const simUnit = { ...u, x: m.x, y: m.y, ap: u.ap - m.cost };
+          const simTargets = CombatSystem.getValidAttackTargets(state, simUnit) || [];
+          for (const tg of simTargets) {
+            const pv = tg.preview;
+            if (!pv || pv.jammed || pv.expectedDamage <= 0) continue;
+            const enemy = closeHqThreats.find((ce) => ce.x === tg.x && ce.y === tg.y);
+            if (!enemy) continue;
+            const eDef = getTypeDef(enemy);
+            const { score } = coachScoreAttack(
+              state,
+              simUnit,
+              uDef,
+              enemy,
+              eDef,
+              pv,
+              hqEscortAlive,
+              playerHq,
+              hasActiveCombatThreats
+            );
+            const adjAllies = coachCountAdjacentAllies(playerUnits, m.x, m.y, u.uid);
+            const crowdPen = adjAllies >= 2 ? 85 : adjAllies === 1 ? 24 : 0;
+            const sc = score + th.cover * 45 - th.totalExpectedDmg * 0.8 - crowdPen;
+            if (!bestEmergencyMove || sc > bestEmergencyMove.score) {
+              bestEmergencyMove = { unit: u, uDef, tile: m, enemy, eDef, score: sc };
+            }
+          }
+        }
+      }
+      if (bestEmergencyMove) {
+        return {
+          kind: 'move',
+          unitId: bestEmergencyMove.unit.uid,
+          unitNameKey: bestEmergencyMove.uDef?.nameKey || 'unit.inf.name',
+          fromX: bestEmergencyMove.unit.x,
+          fromY: bestEmergencyMove.unit.y,
+          toX: bestEmergencyMove.tile.x,
+          toY: bestEmergencyMove.tile.y,
+          moveKey: 'coach.move_push_range',
+          whyKey: 'coach.why_hq_defend',
+          params: {
+            unit: bestEmergencyMove.uDef?.nameKey,
+            target: bestEmergencyMove.eDef?.nameKey,
+            x: bestEmergencyMove.tile.x,
+            y: bestEmergencyMove.tile.y
+          },
+          accent: '#ef4444',
+          highlightBtnId: null
+        };
+      }
+    }
+  }
+
+  // 2. RECONNAISSANCE & SKY CONTROL (After neutralizing immediate visible threats!)
   // 2A. Recon UAV scan (avoid known enemy EW domes!)
   const readyRec = playerUnits.find((u) => {
     const d = getTypeDef(u);
@@ -1892,10 +2050,7 @@ export function computeBestPlayerMove(state) {
     }
   }
 
-  // 4. OPTIMAL TACTICAL STRIKE CHAIN (FPV/Fiber/Mortar/ATGM/Armor fire BEFORE infantry steps forward!)
-  const hasActiveCombatThreats = visibleEnemies.some(
-    (e) => e.typeId !== 'hq_bunker' && e.typeId !== 'supply_truck'
-  );
+  // 4. OPTIMAL TACTICAL STRIKE CHAIN (Remaining spotted targets, e.g. Enemy HQ or newly revealed units!)
   let bestStrike = null;
   for (const u of playerUnits) {
     if (u.acted || (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST) continue;
@@ -2166,7 +2321,10 @@ export function computeBestPlayerMove(state) {
   if (reloadHub) {
     for (const u of playerUnits) {
       if (u.uid === reloadHub.uid || u.uid === soleHqGuardUid || u.moved || (u.ap || 0) < 1 || u.status === 'immobilized') continue;
-      const isDry = (u.maxAmmo != null && u.ammo === 0) || (u.maxBattery != null && u.battery === 0);
+      const isDry =
+        (u.maxAmmo != null && u.ammo === 0) ||
+        (u.maxBattery != null && u.battery === 0) ||
+        (!u.inSupply && (u.ap || 0) < GAME_CONSTANTS.ATTACK_AP_COST);
       if (!isDry) continue;
       const curM = manhattanDist(u.x, u.y, reloadHub.x, reloadHub.y);
       if (curM <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2)) continue;
@@ -2268,7 +2426,8 @@ export function computeBestPlayerMove(state) {
             hasActiveCombatThreats
           );
           const adjAllies = coachCountAdjacentAllies(playerUnits, m.x, m.y, u.uid);
-          let moveSc = score + th.cover * 55 - th.totalExpectedDmg * 0.85 - adjAllies * 14;
+          const crowdPenalty = adjAllies >= 2 ? 48 : adjAllies === 1 ? 18 : 0;
+          let moveSc = score + th.cover * 55 - th.totalExpectedDmg * 0.85 - crowdPenalty;
           if (coachHasCoverShield(state, m.x, m.y)) moveSc += 18;
           if (MapEngine.isTileInSupply(state, 'player', m.x, m.y, u)) moveSc += 12;
           if (!bestShootMove || moveSc > bestShootMove.score) {
@@ -2421,7 +2580,8 @@ export function computeBestPlayerMove(state) {
       const distGoal = useWalkDist && mWalk < 9000 ? mWalk : manhattanDist(m.x, m.y, unitAnchor.x, unitAnchor.y);
       const progress = curDist - distGoal;
       const adjAllies = coachCountAdjacentAllies(playerUnits, m.x, m.y, u.uid);
-      const crowdPenalty = adjAllies >= 2 ? 42 : adjAllies === 1 ? 16 : 0;
+      const isChokepoint = tile?.type === 'bridge' || tile?.type === 'road';
+      const crowdPenalty = adjAllies >= 2 ? (isChokepoint ? 18 : 42) : adjAllies === 1 ? 15 : 0;
 
       // Avoid mud bogging for wheeled vehicles when off-road
       const mudBogPenalty =
@@ -2537,7 +2697,8 @@ export function computeBestPlayerMove(state) {
         whyKey = 'coach.why_ew';
       }
 
-      if (sc > -40 && (!bestMove || sc > bestMove.score)) {
+      const minMoveThreshold = progress >= 1 ? -65 : -40;
+      if (sc > minMoveThreshold && (!bestMove || sc > bestMove.score)) {
         bestMove = { unit: u, uDef, tile: m, score: sc, whyKey };
       }
     }

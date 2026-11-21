@@ -1127,7 +1127,7 @@ export function hasLos(state, x1, y1, x2, y2) {
  * @param {boolean} [destroysCover=false]
  * @returns {{ damaged: boolean, degraded: boolean, oldType: string|null, newType: string|null, hpLeft?: number }}
  */
-export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false) {
+export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false, allowBridgeDestroy = false) {
   const tile = getTile(state, tx, ty);
   if (!tile) {
     return { damaged: false, degraded: false, oldType: null, newType: null };
@@ -1140,6 +1140,10 @@ export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false) {
   }
 
   if (!def || !def.destructible || !destroysCover || dmg <= 0) {
+    return { damaged: false, degraded: false, oldType, newType: oldType };
+  }
+  // Prevent artillery/mortar splash from accidentally soft-locking river maps by collapsing bridges
+  if (oldType === 'bridge' && !allowBridgeDestroy) {
     return { damaged: false, degraded: false, oldType, newType: oldType };
   }
 

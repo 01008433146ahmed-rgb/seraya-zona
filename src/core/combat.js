@@ -470,6 +470,13 @@ export function previewAttack(state, attacker, tx, ty) {
   if (attacker.acted) {
     return { ...invalidBase, reasonKey: 'fail.already_acted' };
   }
+  if ((attacker.deployCooldownLeft || 0) > 0) {
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.deploying',
+      reasonParams: { turns: attacker.deployCooldownLeft }
+    };
+  }
   if (attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) {
     return {
       ...invalidBase,
@@ -604,6 +611,14 @@ export function previewAttack(state, attacker, tx, ty) {
   // Trenches provide extra fragmentation protection against HE artillery/mortar salvos
   if (warhead.id === 'he_area' && terrain?.artySplashReduction > 0 && (!targetType || !targetType.armor)) {
     coverMult *= 1 - terrain.artySplashReduction;
+  }
+  // MLRS rockets disperse across a wide area; fortified buildings, bunkers & trenches blunt hits on dismounted squads
+  if (unitType.id === 'mrl' && (!targetType || !targetType.armor)) {
+    if (tile?.type === 'building' || tile?.type === 'bunker') {
+      coverMult *= 0.65;
+    } else if (tile?.type === 'trench') {
+      coverMult *= 0.68;
+    }
   }
 
   const elevAtt = getElevation(state, attacker.x, attacker.y);
@@ -812,6 +827,7 @@ export function getValidAttackTargets(state, attacker) {
   const unitType = getTypeDef(attacker);
   if (!unitType || unitType.damage <= 0 || unitType.range <= 0) return [];
   if (attacker.acted || attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) return [];
+  if ((attacker.deployCooldownLeft || 0) > 0) return [];
   if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) return [];
   if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) return [];
 
@@ -1057,21 +1073,35 @@ export function resolveAttack(state, attacker, tx, ty) {
     const splashUnit = getUnitAt(state, coord.x, coord.y);
     if (splashUnit && splashUnit.alive && splashUnit.team !== attacker.team) {
       const splashTile = getTile(state, coord.x, coord.y);
-      const splashTerr = TERRAIN[splashTile?.type];
+      const splashTerr = TERRAIN[splashTile?.type] || TERRAIN.grass;
       const splashType = getTypeDef(splashUnit);
+      const splashDist = manhattanDist(tx, ty, coord.x, coord.y);
+      const distMult = splashDist >= 2 ? 0.32 : GAME_CONSTANTS.AOE_SPLASH_MULT;
+      const splashRawCover = splashTerr?.cover || 0;
+      const splashBypass = warhead.coverBypassRatio || 0;
+      const effSplashCover = Math.max(0, Math.min(0.85, splashRawCover * (1 - splashBypass)));
+      let splashCoverMult = 1 - effSplashCover;
+      if (unitType.id === 'mrl' && (!splashType || !splashType.armor)) {
+        if (splashTile?.type === 'building' || splashTile?.type === 'bunker' || splashTile?.type === 'trench') {
+          splashCoverMult *= 0.68;
+        }
+      }
       const trenchShrapnelMult =
         warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
           ? 1 - splashTerr.artySplashReduction
           : 1;
-      const splashDmg = Math.max(1, Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT * trenchShrapnelMult));
-      events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: 0.65, warhead: unitType.warhead });
+      const splashDmg = Math.max(
+        1,
+        Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult)
+      );
+      events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: splashDist >= 2 ? 0.5 : 0.65, warhead: unitType.warhead });
       const res = applyDamageToUnit(
         state,
         attacker,
         splashUnit,
         splashDmg,
         warhead,
-        preview.suppressChance * 0.7 * trenchShrapnelMult,
+        preview.suppressChance * (splashDist >= 2 ? 0.45 : 0.7) * trenchShrapnelMult,
         events,
         killedIds,
         suppressedIds
@@ -1081,12 +1111,13 @@ export function resolveAttack(state, attacker, tx, ty) {
   }
 
   if (preview.destroysCover && typeof MapEngine?.applyTerrainDamage === 'function') {
-    const tChange = MapEngine.applyTerrainDamage(state, tx, ty, primaryDamage, true);
+    const canDropBridge = Boolean(unitType.abilities?.includes('destroy_bridge'));
+    const tChange = MapEngine.applyTerrainDamage(state, tx, ty, primaryDamage, true, canDropBridge);
     if (tChange && (tChange.damaged || tChange.degraded)) terrainChanges.push({ x: tx, y: ty, ...tChange });
     if (unitType.aoe > 0) {
       const splashTerrDmg = Math.round(primaryDamage * GAME_CONSTANTS.AOE_SPLASH_MULT);
       for (const coord of preview.aoeCoords) {
-        const sc = MapEngine.applyTerrainDamage(state, coord.x, coord.y, splashTerrDmg, true);
+        const sc = MapEngine.applyTerrainDamage(state, coord.x, coord.y, splashTerrDmg, true, false);
         if (sc && (sc.damaged || sc.degraded)) terrainChanges.push({ x: coord.x, y: coord.y, ...sc });
       }
     }

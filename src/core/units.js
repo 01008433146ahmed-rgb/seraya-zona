@@ -295,6 +295,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     maxBattery: baseBattery,
     resupplyCharges: uType.resupplyCharges ?? null,
     maxResupplyCharges: uType.resupplyCharges ?? null,
+    deployCooldownLeft: uType.initialDeployCooldown || 0,
     hasThermal: Boolean(uType.hasThermal),
     status: 'combat_ready',
     hasWounded: false,
@@ -468,15 +469,21 @@ function scoreSpawnTile(state, uType, team, x, y, hub) {
     else if (hqDist > 7) score -= 120;
   } else {
     score += distToFront * 3;
-    // Keep starting squads comfortably within rear supply band / HQ & flank truck domes (no Turn-1 OOS!)
-    const inRear = isPlayer ? y >= h - 3 : y <= 2;
+  }
+
+  // Hard Turn-1 supply guarantee: every starting squad (except air_high/naval) MUST sit inside HQ (R=5) or flank Supply Truck (R=4) dome!
+  const hqRadius = GAME_CONSTANTS.HQ_SUPPLY_RADIUS || 5;
+  const truckRadius = GAME_CONSTANTS.TRUCK_SUPPLY_RADIUS || 4;
+  if (uType.id !== 'supply_truck' && uType.chassis !== 'naval' && uType.chassis !== 'air_high') {
     const hqDist = manhattanDist(x, y, cx, cy);
-    if (inRear || hqDist <= 5) {
-      score += 28;
-    } else if (hqDist <= 7) {
-      score += 10;
+    const teamTrucks = (state.units || []).filter((u) => u.alive && u.team === team && u.typeId === 'supply_truck');
+    const minTruckDist = teamTrucks.reduce((bestD, tr) => Math.min(bestD, manhattanDist(x, y, tr.x, tr.y)), 99);
+    const inStartSupply = hqDist <= hqRadius || minTruckDist <= truckRadius;
+    if (inStartSupply) {
+      score += 340;
     } else {
-      score -= (hqDist - 5) * 9;
+      const excess = Math.min(hqDist - hqRadius, minTruckDist - truckRadius);
+      score -= 340 + Math.max(1, excess) * 45;
     }
   }
 
@@ -498,6 +505,18 @@ function scoreSpawnTile(state, uType, team, x, y, hub) {
     score -= Math.abs(y - Math.floor(h / 2)) * 2;
   }
 
+  // Anti-cluster dispersion: keep >= 1-2 empty tiles between starting squads so one AoE salvo NEVER wipes 4-5 units!
+  const placedAllies = (state.units || []).filter((u) => u.alive && u.team === team);
+  for (const ally of placedAllies) {
+    const d = manhattanDist(x, y, ally.x, ally.y);
+    if (ally.typeId === 'hq_bunker') {
+      if (d === 1 && uType.id !== 'inf' && uType.id !== 'ass') score -= 24;
+      continue;
+    }
+    if (d === 1) score -= 135;
+    else if (d === 2) score -= 24;
+  }
+
   // Slight deterministic tiebreaker
   score += nextRand(state) * 0.5;
   return score;
@@ -508,11 +527,21 @@ function findSpawnTileForUnit(state, uType, team) {
   const h = state.height;
   const hub = (state.supplyNodes || []).find((n) => n.team === team) || null;
   const isPlayer = team === 'player';
-  const isUrban = state.scenario?.mapGen === 'urban' || state.scenario?.mapGen === 'siege';
+  const mapGen = state.scenario?.mapGen || 'random';
+  const isUrban = mapGen === 'urban' || mapGen === 'siege';
+  const isDefense = mapGen === 'defense';
 
-  // Strict frontline (ЛБС) deployment bands: Player strictly in south rear, Enemy strictly in north defense/rear
-  const playerBandTop = isUrban ? Math.max(0, h - 4) : Math.floor(h * 0.62);
-  const enemyBandBottom = isUrban ? Math.min(h - 1, 3) : Math.floor(h * 0.38);
+  // Wide neutral buffer zone between armies on Turn 1 so enemy tanks NEVER reach our HQ on Turn 1!
+  const playerBandTop = isUrban
+    ? Math.max(0, h - 3)
+    : isDefense
+      ? Math.max(0, h - 4)
+      : Math.max(Math.ceil(h * 0.68), h - 3);
+  const enemyBandBottom = isUrban
+    ? Math.min(h - 1, 2)
+    : isDefense
+      ? Math.min(h - 1, 2)
+      : Math.min(Math.floor(h * 0.25), 2);
 
   const yStart = uType.chassis === 'naval' ? 0 : isPlayer ? playerBandTop : 0;
   const yEnd = uType.chassis === 'naval' ? h - 1 : isPlayer ? h - 1 : enemyBandBottom;
@@ -613,24 +642,24 @@ function placeCuratedKyivForces(state, list, team) {
   const curated =
     team === 'enemy'
       ? {
-          tnk: [[11, 2], [8, 2]],
-          apc: [[10, 2], [6, 2]],
-          ew: [[7, 2]],
-          tec: [[12, 2]],
-          inf: [[5, 2], [10, 1]],
-          supply_truck: [[9, 2]],
-          mrl: [[4, 1]],
-          rec: [[6, 1]]
+          tnk: [[13, 1], [6, 1]],
+          apc: [[10, 1], [4, 1]],
+          ew: [[8, 1]],
+          tec: [[15, 1]],
+          inf: [[3, 2], [12, 2]],
+          supply_truck: [[14, 0]],
+          mrl: [[4, 0]],
+          rec: [[7, 0]]
         }
       : {
-          atg: [[12, streamY + 2], [7, streamY + 2]],
-          inf: [[8, streamY + 2], [13, streamY + 2]],
-          fpv: [[9, playerHubY - 1], [11, playerHubY - 1]],
-          fpv_fiber: [[8, playerHubY - 1]],
-          rec: [[10, playerHubY - 1]],
-          mor: [[9, playerHubY]],
-          supply_truck: [[12, playerHubY - 1]],
-          rer_station: [[8, playerHubY]]
+          atg: [[12, streamY + 3], [8, streamY + 3]],
+          inf: [[10, streamY + 3], [14, streamY + 3]],
+          fpv: [[6, playerHubY - 1], [11, playerHubY - 1]],
+          fpv_fiber: [[6, playerHubY]],
+          rec: [[9, playerHubY - 1]],
+          mor: [[8, playerHubY + 1]],
+          supply_truck: [[13, playerHubY]],
+          rer_station: [[11, playerHubY + 1]]
         };
 
   const remaining = [];
@@ -1006,10 +1035,12 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     enemyList = placeCuratedKyivForces(state, enemyList, 'enemy');
   }
 
-  for (const [team, list] of [
+  for (const [team, rawList] of [
     ['player', playerList],
     ['enemy', enemyList]
   ]) {
+    // Spawn supply_truck FIRST so its relay dome is known when dispersing flank squads
+    const list = [...rawList].sort((a, b) => (a.id === 'supply_truck' ? -1 : b.id === 'supply_truck' ? 1 : 0));
     // Spawn supply_truck first so its flank dome is established before remaining squads pick tiles
     const orderedList = [
       ...list.filter((e) => e.id === 'supply_truck'),
@@ -1949,6 +1980,11 @@ export function startTeamTurn(state, team) {
           }
         }
       }
+    }
+
+    // Decrement initial deployment cooldown (e.g., MLRS battery setup on Turns 1-2)
+    if ((state.turn || 1) > 1 && (unit.deployCooldownLeft || 0) > 0) {
+      unit.deployCooldownLeft = Math.max(0, unit.deployCooldownLeft - 1);
     }
 
     // Process temporary suppressed / concussed / immobilized lifecycle

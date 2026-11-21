@@ -96,6 +96,7 @@ function runCoachMatch(scenario, seed, difficulty = 'medium') {
   let stalemateCycles = 0;
   let consecutivePassiveTurns = 0;
   let infLostEarly = 0;
+  let lossesT1T2 = 0;
   let totalSteps = 0;
 
   for (let turn = 1; turn <= MAX_TURNS && !state.over; turn++) {
@@ -174,6 +175,10 @@ function runCoachMatch(scenario, seed, difficulty = 'medium') {
 
     AIController.runAiTurnSync(state, 'enemy');
     CombatSystem.checkVictory(state);
+
+    if (turn <= 2) {
+      lossesT1T2 = state.units.filter((u) => u.team === 'player' && !u.alive).length;
+    }
   }
 
   return {
@@ -190,6 +195,7 @@ function runCoachMatch(scenario, seed, difficulty = 'medium') {
     spamResupplies,
     stalemateCycles,
     infLostEarly,
+    lossesT1T2,
     playerAlive: getAliveUnits(state, 'player').length,
     enemyAlive: getAliveUnits(state, 'enemy').length
   };
@@ -234,6 +240,7 @@ for (const sc of TUTORIAL_SCENARIOS) {
 let campWins = 0;
 let campTotal = 0;
 let campWinTurnsSum = 0;
+let campLossesT1T2Sum = 0;
 
 console.log('\n--- CAMPAIGN SCENARIOS (Player follows 100% Coach advice vs AI) ---');
 for (const sc of SCENARIOS) {
@@ -244,6 +251,7 @@ for (const sc of SCENARIOS) {
   let stale = 0;
   let ill = 0;
   let spam = 0;
+  let lossT1T2Sum = 0;
   const reasons = [];
 
   for (let i = 0; i < SEEDS_PER_SCENARIO; i++) {
@@ -251,6 +259,8 @@ for (const sc of SCENARIOS) {
     const diff = sc.diff === 'hard' ? 'hard' : sc.diff === 'easy' ? 'easy' : 'medium';
     const r = runCoachMatch(sc, seed, diff);
     campTotal++;
+    lossT1T2Sum += r.lossesT1T2;
+    campLossesT1T2Sum += r.lossesT1T2;
     if (r.won) {
       w++;
       campWins++;
@@ -273,20 +283,21 @@ for (const sc of SCENARIOS) {
   }
 
   console.log(
-    `  ${sc.id.padEnd(20)} | W:${w}/${SEEDS_PER_SCENARIO} (${String(Math.round((w / SEEDS_PER_SCENARIO) * 100)).padStart(3)}%) | L:${l} TO:${to} | AvgWinT:${w ? (turnsSum / w).toFixed(1).padStart(4) : '   -'} | Stale:${stale} Ill:${ill} SpamSup:${spam} ${reasons.join(' ')}`
+    `  ${sc.id.padEnd(20)} | W:${w}/${SEEDS_PER_SCENARIO} (${String(Math.round((w / SEEDS_PER_SCENARIO) * 100)).padStart(3)}%) | L:${l} TO:${to} | AvgWinT:${w ? (turnsSum / w).toFixed(1).padStart(4) : '   -'} | T1-2Loss:${(lossT1T2Sum / SEEDS_PER_SCENARIO).toFixed(2)} | Stale:${stale} Ill:${ill} SpamSup:${spam} ${reasons.join(' ')}`
   );
 }
 
 const campWinPct = (campWins / campTotal) * 100;
 const tutWinPct = (tutWins / tutTotal) * 100;
 const avgWinTurns = campWins > 0 ? campWinTurnsSum / campWins : 0;
+const avgLossesT1T2 = campTotal > 0 ? campLossesT1T2Sum / campTotal : 0;
 
 console.log('\n═══════════════════════════════════════════════════════════════');
 console.log(
   `SUMMARY (${Date.now() - t0}ms): Campaign Winrate: ${campWins}/${campTotal} (${campWinPct.toFixed(1)}%) | Tutorials: ${tutWins}/${tutTotal} (${tutWinPct.toFixed(1)}%)`
 );
 console.log(
-  `Avg Winning Turns: ${avgWinTurns.toFixed(1)} (target 7-13) | Stalemates: ${totalStalemates} | Illegal: ${totalIllegal} | Loops: ${totalLoops} | SpamResupply: ${totalSpamResupply}`
+  `Avg Winning Turns: ${avgWinTurns.toFixed(1)} (target 7-13) | Avg T1-2 Losses: ${avgLossesT1T2.toFixed(2)} (<=1.0) | Stalemates: ${totalStalemates} | Illegal: ${totalIllegal} | Loops: ${totalLoops} | SpamResupply: ${totalSpamResupply}`
 );
 console.log('═══════════════════════════════════════════════════════════════');
 
@@ -295,6 +306,7 @@ const passed =
   tutWinPct === 100 &&
   avgWinTurns >= 5 &&
   avgWinTurns <= 13.5 &&
+  avgLossesT1T2 <= 1.0 &&
   totalStalemates === 0 &&
   totalIllegal === 0 &&
   totalLoops === 0 &&

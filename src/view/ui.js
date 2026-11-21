@@ -1428,6 +1428,10 @@ export class UIManager {
     const thermalTag = unitHasThermal(u)
       ? `<span class="tag tag-cyan">${t(lang, 'hud.thermal_badge')}</span>`
       : '';
+    const deployingTag =
+      (u.deployCooldownLeft || 0) > 0
+        ? `<span class="tag tag-amber">${t(lang, 'hud.deploying_badge', { turns: u.deployCooldownLeft })}</span>`
+        : '';
 
     const truckLeashTag =
       u.typeId === 'supply_truck'
@@ -1461,6 +1465,7 @@ export class UIManager {
         <span class="tag" style="color:${statusDef.color};border-color:${statusDef.color}">${t(lang, statusDef.nameKey)}</span>
         ${woundedTag}
         ${thermalTag}
+        ${deployingTag}
         ${truckLeashTag}
         ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
         ${u.ewActive ? `<span class="tag tag-cyan">${t(lang, 'hud.ew_active')}</span>` : ''}
