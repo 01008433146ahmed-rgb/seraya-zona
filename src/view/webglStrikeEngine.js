@@ -554,8 +554,8 @@ class WebGLStrikeEngine {
     }
     try {
       const cv = document.createElement('canvas');
-      cv.width = 360;
-      cv.height = 220;
+      cv.width = 320;
+      cv.height = 216;
       const gl =
         cv.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true }) ||
         cv.getContext('experimental-webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -675,16 +675,19 @@ class WebGLStrikeEngine {
     if (!this._ensureInit()) return false;
     this._active = true;
     const gl = this._gl;
-    if (this._canvas.width !== w || this._canvas.height !== h) {
-      this._canvas.width = w;
-      this._canvas.height = h;
-    }
+    // Use fixed backing canvas (320x216) + viewport/scissor so dual PiP + Cutaway NEVER reallocate GPU backbuffers!
+    const cw = this._canvas.width;
+    const ch = this._canvas.height;
+    const rw = Math.min(w, cw);
+    const rh = Math.min(h, ch);
     const isFlir = spec.mode === 'bomber_flir';
     const isFiber = spec.mode === 'fpv_fiber';
     const p = clamp(progress, 0, 1);
     const ease = p * p * (2.2 - 1.2 * p);
 
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, ch - rh, rw, rh);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, ch - rh, rw, rh);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -732,7 +735,8 @@ class WebGLStrikeEngine {
       });
     }
 
-    targetCtx.drawImage(this._canvas, 0, 0, w, h);
+    gl.disable(gl.SCISSOR_TEST);
+    targetCtx.drawImage(this._canvas, 0, 0, rw, rh, 0, 0, w, h);
     return true;
   }
 
@@ -744,17 +748,19 @@ class WebGLStrikeEngine {
     if (!this._ensureInit()) return false;
     this._active = true;
     const gl = this._gl;
-    if (this._canvas.width !== w || this._canvas.height !== h) {
-      this._canvas.width = w;
-      this._canvas.height = h;
-    }
+    const cw = this._canvas.width;
+    const ch = this._canvas.height;
+    const rw = Math.min(w, cw);
+    const rh = Math.min(h, ch);
 
     const impactT = 0.28;
     const struck = progress >= impactT;
     const postT = struck ? clamp((progress - impactT) / (1 - impactT), 0, 1) : 0;
     const shake = struck && postT < 0.28 ? (1 - postT / 0.28) * 0.14 : 0;
 
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, ch - rh, rw, rh);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, ch - rh, rw, rh);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -904,7 +910,8 @@ class WebGLStrikeEngine {
       }
     }
 
-    targetCtx.drawImage(this._canvas, dx, dy, w, h);
+    gl.disable(gl.SCISSOR_TEST);
+    targetCtx.drawImage(this._canvas, 0, 0, rw, rh, dx, dy, w, h);
     return true;
   }
 }

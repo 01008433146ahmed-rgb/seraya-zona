@@ -3616,3 +3616,56 @@ button, select {
   font-size: 12px;
   font-weight: 800;
 }
+
+/* ═══ PHASE 7 POLISH: ZERO OVERLAP AT 1920/1440/1366/1280 & CRISP 3D PIP SCALING ═══ */
+#pip-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#impact-cutaway-wrap {
+  width: min(468px, calc(100% - 294px));
+  max-width: calc(100% - 294px);
+}
+
+#cmd-bar {
+  gap: 5px;
+  padding: 5px 8px;
+}
+
+#cmd-bar .btn-sm {
+  padding: 3px 7px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 1520px) {
+  #guide-banner {
+    top: 38px;
+    max-width: min(540px, calc(100% - 48px));
+  }
+  #pip-cam-wrap {
+    top: 156px;
+    width: 256px;
+  }
+}
+
+@media (max-width: 1366px) {
+  #cmd-bar .btn-sm {
+    padding: 2.5px 5.5px;
+    font-size: 10px;
+  }
+  #combat-log-wrap {
+    width: 244px;
+    bottom: 132px;
+  }
+  #impact-cutaway-wrap {
+    width: min(420px, calc(100% - 270px));
+    max-width: calc(100% - 270px);
+    bottom: 48px;
+  }
+  #pip-cam-wrap {
+    top: 152px;
+    width: 242px;
+  }
+}

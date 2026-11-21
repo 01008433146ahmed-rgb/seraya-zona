@@ -145,7 +145,12 @@ export class UIManager {
 
   showCheatSheet() {
     this.renderCheatSheet();
-    this._el('cheatsheet-modal')?.classList.remove('hidden');
+    const modal = this._el('cheatsheet-modal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      const box = modal.querySelector('.cheat-box');
+      if (box) box.scrollTop = 0;
+    }
   }
 
   hideCheatSheet() {
@@ -184,7 +189,7 @@ export class UIManager {
         const entry = getGlossaryEntry(id, lang);
         if (!entry) return '';
         return `
-          <div class="cg-item" data-gloss="${id}">
+          <div class="cg-item">
             <span class="cg-badge">${entry.label}</span>
             <div class="cg-txt">
               <div class="cg-name">${entry.title}</div>

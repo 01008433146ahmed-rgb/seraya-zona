@@ -5239,7 +5239,11 @@ export class Renderer {
       const tw = ctx.measureText(text).width;
       const pw = tw + 14;
       const ph = 18;
-      const px = wx - pw * 0.5;
+      // Clamp horizontally inside visible canvas viewport so beacon text is NEVER clipped on left/right edge
+      const minWx = (8 + pw * 0.5 - this.camX) / (this.zoom || 1);
+      const maxWx = (this.viewW - 8 - pw * 0.5 - this.camX) / (this.zoom || 1);
+      const cwx = minWx < maxWx ? clamp(wx, minWx, maxWx) : wx;
+      const px = cwx - pw * 0.5;
       const py = wy - ph * 0.5;
       ctx.fillStyle = bg;
       ctx.strokeStyle = border;
@@ -5252,7 +5256,7 @@ export class Renderer {
       ctx.fillStyle = fg;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, wx, wy + 0.5);
+      ctx.fillText(text, cwx, wy + 0.5);
       ctx.restore();
     };
 
