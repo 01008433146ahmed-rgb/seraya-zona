@@ -1,0 +1,49 @@
+{
+  "productName": "Серая Зона 2026",
+  "version": "2.0.0",
+  "identifier": "ru.serayazona.greyzone2026",
+  "build": {
+    "beforeBuildCommand": "node scripts/audit_offline_bundle.mjs --stage-only",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "СЕРАЯ ЗОНА — GREY ZONE 2026",
+        "url": "index.html",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "backgroundColor": "#090e14",
+        "additionalBrowserArgs": "--use-angle=d3d11 --enable-webgl --ignore-gpu-blocklist"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "category": "Game",
+    "shortDescription": "Тактический варгейм 2.5D HD и картографический движок",
+    "longDescription": "СЕРАЯ ЗОНА — современный тактический симулятор общевойскового боя 2.5D HD с оффлайн-автономностью под VK Play.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "allowDowngrades": false,
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Russian", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
