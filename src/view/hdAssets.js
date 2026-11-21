@@ -1695,6 +1695,33 @@ function bakeGroundForestBase(weather, variant) {
   });
 }
 
+/**
+ * Scorched ash-blackened forest floor after artillery / MLRS strikes ("выжженная земля").
+ */
+function bakeGroundForestScorchedBase(weather) {
+  const rng = makeRng(8497 + weather.charCodeAt(0) * 61);
+  const isFlir = weather === 'flir';
+  return createSprite(76, 46, 38, 23, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    ctx.clip();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    paintHdSoilBase(ctx, weather, rng, { darker: true });
+
+    // Heavy black soot & grey ash scorch blanket
+    ctx.fillStyle = isFlir ? 'rgba(14, 18, 24, 0.72)' : 'rgba(14, 12, 10, 0.74)';
+    ctx.beginPath(); ctx.ellipse(0, 0, 26, 12.5, 0, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = isFlir
+        ? 'rgba(72, 84, 96, 0.28)'
+        : i % 5 === 0 ? 'rgba(180, 82, 28, 0.42)' : 'rgba(128, 124, 118, 0.24)';
+      ctx.fillRect((rng() - 0.5) * 44, (rng() - 0.5) * 18, 2.2, 1.2);
+    }
+    ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
+  });
+}
+
 function bakeGroundUrbanBase(weather, variant) {
   const rng = makeRng(9127 + variant * 601 + weather.charCodeAt(0) * 43);
   const isFlir = weather === 'flir';
@@ -2765,6 +2792,61 @@ function bakeForestCluster(weather, variant) {
             ctx.fill();
           }
         }
+      }
+    }
+  });
+}
+
+/**
+ * Artillery-blasted charred shelterbelt ("обугленные расщеплённые стволы после арты/РСЗО"):
+ * Zero green/brown foliage — strictly blackened splintered trunks, toppled burnt logs & ash.
+ */
+function bakeForestScorched(weather, variant) {
+  const rng = makeRng(13877 + variant * 997 + weather.charCodeAt(0) * 37);
+  const isFlir = weather === 'flir';
+  return createSprite(84, 82, 42, 60, (ctx) => {
+    drawSoftShadow(ctx, 2, 5.5, 20, 8.8, 0.42);
+    // Fallen charred tree trunks criss-crossing scorched earth
+    ctx.strokeStyle = isFlir ? '#2c333c' : '#1b1613';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-18, 4); ctx.lineTo(13, -3.5);
+    ctx.moveTo(-8, -5); ctx.lineTo(16, 4.5);
+    ctx.stroke();
+
+    const stumps = [
+      { x: -13, y: -3, h: 17 },
+      { x: -2, y: -8, h: 22 },
+      { x: 11, y: -2, h: 15 },
+      { x: -6, y: 3, h: 13 },
+      { x: 6, y: 2, h: 16 }
+    ];
+    for (const st of stumps) {
+      const px = st.x + (rng() - 0.5) * 3;
+      const py = st.y + (rng() - 0.5) * 2;
+      // Jagged charred stump shaft
+      ctx.fillStyle = isFlir ? '#343d48' : '#1a1512';
+      ctx.beginPath();
+      ctx.moveTo(px - 2.3, py + 6);
+      ctx.lineTo(px - 1.8, py - st.h * 0.58);
+      ctx.lineTo(px - 0.7, py - st.h * 0.85);
+      ctx.lineTo(px + 0.4, py - st.h * 0.54);
+      ctx.lineTo(px + 1.8, py - st.h * 0.72);
+      ctx.lineTo(px + 2.3, py + 6);
+      ctx.closePath();
+      ctx.fill();
+      // Jagged pale charred wood splinters & broken bare branch snags
+      ctx.strokeStyle = isFlir ? '#647486' : '#6b5944';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(px - 0.8, py - st.h * 0.6); ctx.lineTo(px - 0.5, py - st.h * 0.92);
+      ctx.moveTo(px + 0.8, py - st.h * 0.4); ctx.lineTo(px + 5.2, py - st.h * 0.62);
+      ctx.stroke();
+      if (!isFlir && rng() > 0.55) {
+        // Smoldering ember fleck at base of scorched trunk
+        ctx.fillStyle = 'rgba(234, 88, 12, 0.75)';
+        ctx.fillRect(px - 1, py + 3.5, 2.0, 1.2);
       }
     }
   });
@@ -4612,6 +4694,189 @@ function bakeScarDecal(archetype, sectorIdx, side = 'right', isFlir = false, isK
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// FORTIFIED GARRISON OVERLAYS (Sandbagged windows, roof camo net, antenna /
+// ATGM launch tube & tactical stronghold crest) + PERSISTENT TRACK RUTS
+// ═══════════════════════════════════════════════════════════════════════
+
+function bakeGarrisonOverlay(kind, faction = 'blue', isFlir = false) {
+  const pal = getHdFactionPalette(faction, isFlir);
+  const isRuins = kind === 'ruins';
+  return createSprite(100, 112, 50, 86, (ctx) => {
+    const bagCol = isFlir ? '#525f6d' : '#b29d6e';
+    const bagOutline = '#241e15';
+
+    if (isRuins) {
+      // Sandbagged firing breastwork + camouflaged tarp + comms mast tucked into ruin walls
+      const bags = [[-13, -4], [-9, -2.5], [-5, -1], [5, -1.5], [9, -3], [13, -4.5]];
+      for (const [bx, by] of bags) {
+        ctx.fillStyle = bagCol;
+        ctx.beginPath(); ctx.ellipse(bx, by, 2.8, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = bagOutline; ctx.lineWidth = 0.6; ctx.stroke();
+      }
+      // Draped woodland camo net over corner
+      ctx.fillStyle = isFlir ? 'rgba(92, 106, 120, 0.72)' : 'rgba(66, 84, 48, 0.8)';
+      ctx.beginPath();
+      ctx.moveTo(-14, -13); ctx.lineTo(0, -17); ctx.lineTo(10, -11); ctx.lineTo(-4, -8);
+      ctx.closePath();
+      ctx.fill();
+      // Extended whip radio antenna + faction fortress chevron
+      ctx.strokeStyle = isFlir ? '#ffffff' : '#e2e8f0';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath(); ctx.moveTo(9, -12); ctx.lineTo(9, -27); ctx.stroke();
+      ctx.fillStyle = pal.iff;
+      ctx.beginPath(); ctx.moveTo(9, -27); ctx.lineTo(17, -24.5); ctx.lineTo(9, -22); ctx.closePath(); ctx.fill();
+      return;
+    }
+
+    // ── Garrisoned Building Stronghold ("дом-крепость") ──
+    const winBags = [
+      // Lower & upper SW sunlit windows packed with sandbags
+      [-15.5, -6.5], [-9.2, -3.5], [-3.8, -0.8],
+      [-15.5, -15.5], [-9.2, -12.5], [-3.8, -9.8],
+      // SE shaded windows packed with sandbags
+      [4.5, -1.2], [10.5, -4.2], [15.2, -6.8],
+      [4.5, -10.2], [10.5, -13.2]
+    ];
+    for (const [bx, by] of winBags) {
+      ctx.fillStyle = bagCol;
+      ctx.beginPath(); ctx.ellipse(bx, by, 2.6, 1.35, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = bagOutline; ctx.lineWidth = 0.55; ctx.stroke();
+    }
+
+    // Rooftop draped tactical camouflage netting ("маскировочная сетка на крыше")
+    ctx.fillStyle = isFlir ? 'rgba(84, 98, 112, 0.72)' : 'rgba(58, 76, 44, 0.82)';
+    ctx.beginPath();
+    ctx.moveTo(0, -25); ctx.lineTo(-17, -33.5); ctx.lineTo(-2, -41.5); ctx.lineTo(14, -33);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = isFlir ? 'rgba(165, 182, 200, 0.45)' : 'rgba(28, 38, 22, 0.65)';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+
+    // Rooftop fortified sandbag firing nest
+    for (let i = -2; i <= 2; i++) {
+      const sx = i * 4.2;
+      const sy = -24.5 - Math.abs(i) * 1.9;
+      ctx.fillStyle = bagCol;
+      ctx.beginPath(); ctx.ellipse(sx, sy, 2.7, 1.4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = bagOutline; ctx.lineWidth = 0.55; ctx.stroke();
+    }
+
+    // Role-specific rooftop weapon / comms signature!
+    if (kind === 'atgm') {
+      // Protruding ATGM launch tube & tripod on roof/upper window ("труба ПТРК")
+      ctx.strokeStyle = '#0f1419';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.moveTo(-4, -29); ctx.lineTo(-17, -34.5); ctx.stroke();
+      ctx.strokeStyle = isFlir ? '#ffffff' : '#657a52';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(-4, -29); ctx.lineTo(-17, -34.5); ctx.stroke();
+      ctx.fillStyle = isFlir ? '#ffffff' : '#ea580c';
+      ctx.fillRect(-18.5, -35.8, 2.6, 2.6);
+    } else if (kind === 'uav') {
+      // Extended high-gain UAV directional patch-antenna mast on roof ("выносная антенна БПЛА")
+      ctx.strokeStyle = isFlir ? '#ffffff' : '#e2e8f0';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath(); ctx.moveTo(5, -31); ctx.lineTo(5, -49); ctx.stroke();
+      ctx.fillStyle = isFlir ? '#ffffff' : '#38bdf8';
+      ctx.fillRect(1.5, -52, 7, 3.8);
+      ctx.strokeStyle = '#0e1318'; ctx.lineWidth = 0.7; ctx.strokeRect(1.5, -52, 7, 3.8);
+    } else {
+      // Extended tactical whip comms mast + heavy rooftop firing slit
+      ctx.strokeStyle = isFlir ? '#ffffff' : '#cbd5e1';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath(); ctx.moveTo(8, -30); ctx.lineTo(8, -48); ctx.stroke();
+      ctx.fillStyle = pal.iff;
+      ctx.beginPath(); ctx.moveTo(8, -48); ctx.lineTo(17.5, -45.2); ctx.lineTo(8, -42.5); ctx.closePath(); ctx.fill();
+    }
+
+    // Crisp illuminated stronghold crest shield badge on upper corner ("индикатор гарнизона")
+    const sx = -14;
+    const sy = -36;
+    ctx.fillStyle = '#0a1017';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 6); ctx.lineTo(sx + 5.5, sy - 4); ctx.lineTo(sx + 5.5, sy + 1.5);
+    ctx.lineTo(sx, sy + 5.5); ctx.lineTo(sx - 5.5, sy + 1.5); ctx.lineTo(sx - 5.5, sy - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = pal.iff;
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+    // Little fortress battlements glyph inside shield
+    ctx.fillStyle = pal.iffHi;
+    ctx.fillRect(sx - 3, sy - 1.5, 6, 3.4);
+    ctx.fillRect(sx - 3, sy - 3.2, 1.5, 1.8);
+    ctx.fillRect(sx - 0.75, sy - 3.2, 1.5, 1.8);
+    ctx.fillRect(sx + 1.5, sy - 3.2, 1.5, 1.8);
+  });
+}
+
+/**
+ * Persistent battlefield movement ruts ("отпечатки танковых гусениц и грязной колёсной колеи").
+ */
+function bakeTrackRutDecal(axis = 'x', isTracked = true, isFlir = false) {
+  return createSprite(72, 42, 36, 21, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW - 1, HH - 0.5);
+    ctx.clip();
+
+    const segs =
+      axis === 'x'
+        ? [[-22, -11, 22, 11]]
+        : axis === 'y'
+          ? [[22, -11, -22, 11]]
+          : [[-22, -11, 0, 0], [0, 0, -22, 11]];
+
+    const baseCol = isFlir
+      ? 'rgba(12, 16, 20, 0.52)'
+      : isTracked
+        ? 'rgba(26, 19, 12, 0.62)'
+        : 'rgba(38, 28, 18, 0.48)';
+    const rimCol = isFlir
+      ? 'rgba(66, 76, 88, 0.25)'
+      : 'rgba(104, 84, 58, 0.34)';
+
+    for (const [x1, y1, x2, y2] of segs) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const trackSpread = isTracked ? 5.2 : 4.2;
+      const width = isTracked ? 3.2 : 1.9;
+
+      for (const side of [-1, 1]) {
+        const ox = nx * trackSpread * side;
+        const oy = ny * trackSpread * side;
+        // Pressed mud shoulder lip
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = width + 1.5;
+        ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy - 0.4); ctx.lineTo(x2 + ox, y2 + oy - 0.4); ctx.stroke();
+        // Dark rut groove
+        ctx.strokeStyle = baseCol;
+        ctx.lineWidth = width;
+        ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy); ctx.lineTo(x2 + ox, y2 + oy); ctx.stroke();
+
+        // Heavy tank tread cleat teeth marks
+        if (isTracked) {
+          ctx.strokeStyle = isFlir ? 'rgba(8, 10, 14, 0.6)' : 'rgba(16, 11, 7, 0.58)';
+          ctx.lineWidth = 0.85;
+          for (let u = 0.1; u <= 0.9; u += 0.13) {
+            const cx = x1 + dx * u + ox;
+            const cy = y1 + dy * u + oy;
+            ctx.beginPath();
+            ctx.moveTo(cx - nx * 1.8, cy - ny * 1.8);
+            ctx.lineTo(cx + nx * 1.8, cy + ny * 1.8);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+    ctx.restore();
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 // PUBLIC HD ATLAS MANAGER (Memoized per weather + FLIR, O(1) drawImage blits)
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -4621,6 +4886,8 @@ export class HdAtlasManager {
     this._units = new Map();
     this._supplyHubs = new Map();
     this._scars = new Map();
+    this._garrisons = new Map();
+    this._trackRuts = new Map();
     this._vfx = null;
     this._ready = false;
   }
@@ -4665,6 +4932,7 @@ export class HdAtlasManager {
       trench: [0, 1, 2, 3].map((v) => bakeGroundTrench(weather, v)),
       ruins: [0, 1, 2, 3].map((v) => bakeGroundRuins(weather, v)),
       forestBase: [0, 1, 2].map((v) => bakeGroundForestBase(weather, v)),
+      forestBaseScorched: bakeGroundForestScorchedBase(weather),
       urbanBase: [0, 1, 2].map((v) => bakeGroundUrbanBase(weather, v)),
       mineVisible: [0, 1, 2].map((v) => bakeGroundMinefield(weather, true, v)),
       mineHidden: bakeGroundMinefield(weather, false, 0),
@@ -4678,6 +4946,7 @@ export class HdAtlasManager {
       hangar: [0, 1, 2, 3].map((v) => bakeWarehouseHangar(weather, v)),
       industrialFeature: [0, 1, 2, 3].map((v) => bakeIndustrialFeature(weather, v)),
       forest: [0, 1, 2, 3].map((v) => bakeForestCluster(weather, v)),
+      forestScorched: [0, 1].map((v) => bakeForestScorched(weather, v)),
       bunker: bakeFieldBunker(weather)
     };
     this._weatherCache.set(weather, pack);
@@ -4717,6 +4986,28 @@ export class HdAtlasManager {
     if (!sp) {
       sp = bakeScarDecal(archetype, sectorIdx, side, isFlir, isKo);
       this._scars.set(key, sp);
+    }
+    return sp;
+  }
+
+  getGarrisonOverlay(kind = 'inf', faction = 'blue', isFlir = false) {
+    if (typeof document === 'undefined') return null;
+    const key = `${kind}:${faction}:${isFlir ? 'flir' : 'opt'}`;
+    let sp = this._garrisons.get(key);
+    if (!sp) {
+      sp = bakeGarrisonOverlay(kind, faction, isFlir);
+      this._garrisons.set(key, sp);
+    }
+    return sp;
+  }
+
+  getTrackRutDecal(axis = 'x', isTracked = true, isFlir = false) {
+    if (typeof document === 'undefined') return null;
+    const key = `${axis}:${isTracked ? 'tr' : 'wh'}:${isFlir ? 'flir' : 'opt'}`;
+    let sp = this._trackRuts.get(key);
+    if (!sp) {
+      sp = bakeTrackRutDecal(axis, isTracked, isFlir);
+      this._trackRuts.set(key, sp);
     }
     return sp;
   }

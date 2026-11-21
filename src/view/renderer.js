@@ -2636,6 +2636,7 @@ export class Renderer {
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingCutaways = [];
+    this._trackMarks = new Map();
     this._perfSamples = new Float32Array(60);
     this._perfCount = 0;
     this._perfIdx = 0;
@@ -2676,6 +2677,7 @@ export class Renderer {
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingCutaways = [];
+    this._trackMarks = new Map();
     damageTracker.reset();
     impactCutaway.dismiss();
   }
@@ -2687,6 +2689,59 @@ export class Renderer {
   dismissCutaway() {
     this._pendingCutaways = [];
     impactCutaway.dismiss();
+  }
+
+  /**
+   * Stamp persistent tank tracks / muddy wheeled ruts along vehicle movement routes (O(1) map decals).
+   */
+  recordTrackPath(path, chassis = 'tracked') {
+    if (!Array.isArray(path) || path.length < 2) return;
+    if (chassis !== 'tracked' && chassis !== 'wheeled') return;
+    const isTracked = chassis === 'tracked';
+    for (let i = 0; i < path.length; i++) {
+      const cur = path[i];
+      if (!cur || cur.x === undefined || cur.y === undefined) continue;
+      const prev = i > 0 ? path[i - 1] : null;
+      const next = i < path.length - 1 ? path[i + 1] : null;
+      let axis = 'x';
+      if (prev && next) {
+        const dx1 = cur.x - prev.x;
+        const dy1 = cur.y - prev.y;
+        const dx2 = next.x - cur.x;
+        const dy2 = next.y - cur.y;
+        if (dx1 !== dx2 && dy1 !== dy2) axis = 'turn';
+        else axis = Math.abs(dx1 || dx2) >= Math.abs(dy1 || dy2) ? 'x' : 'y';
+      } else {
+        const ref = next || prev;
+        if (ref) {
+          axis = Math.abs(ref.x - cur.x) >= Math.abs(ref.y - cur.y) ? 'x' : 'y';
+        }
+      }
+      const key = `${cur.x},${cur.y}`;
+      const existing = this._trackMarks.get(key);
+      if (existing && existing.isTracked && !isTracked) continue;
+      if (this._trackMarks.size >= 180 && !existing) {
+        const firstKey = this._trackMarks.keys().next().value;
+        if (firstKey !== undefined) this._trackMarks.delete(firstKey);
+      }
+      this._trackMarks.set(key, { axis, isTracked });
+    }
+  }
+
+  /**
+   * Play expressive concrete collapse / bridge demolition animation with billowing grey dust & flying debris.
+   */
+  spawnStructureCollapse(gx, gy, isBridge = false) {
+    soundEngine.playStructureCollapse(isBridge);
+    this.animations.push({
+      kind: 'structure_collapse',
+      x: gx,
+      y: gy,
+      isBridge,
+      elapsed: 0,
+      duration: isBridge ? 980 : 920,
+      blocking: false
+    });
   }
 
   /**
@@ -3534,7 +3589,9 @@ export class Renderer {
         } else if (type === 'ruins') {
           sp = pack.ruins[tileHashInt(x, y, pack.ruins.length, 61)];
         } else if (type === 'forest') {
-          sp = pack.forestBase[tileHashInt(x, y, pack.forestBase.length, 73)];
+          sp = tile.scorched && pack.forestBaseScorched
+            ? pack.forestBaseScorched
+            : pack.forestBase[tileHashInt(x, y, pack.forestBase.length, 73)];
         } else if (type === 'building' || type === 'urban_block') {
           if (isIndustrialMap && pack.industrialGround) {
             sp = pack.industrialGround[2 + tileHashInt(x, y, 2, 89)];
@@ -3583,6 +3640,15 @@ export class Renderer {
         ctx.save();
         ctx.translate(p.x, p.y);
         hdAtlas.blit(ctx, sp, 0, 0);
+
+        // Persistent tank tread / muddy wheel rut prints along vehicle movement routes
+        if (type !== 'water' && type !== 'bridge' && this._trackMarks.size > 0) {
+          const rut = this._trackMarks.get(`${x},${y}`);
+          if (rut) {
+            const rutSp = hdAtlas.getTrackRutDecal(rut.axis, rut.isTracked, isFlir);
+            if (rutSp) hdAtlas.blit(ctx, rutSp, 0, 0);
+          }
+        }
 
         // Subtle elevation shading & battle scorch mark
         if (elev > 0 && !isFlir) {
@@ -4315,14 +4381,29 @@ export class Renderer {
         const tile = state.grid[y][x];
         const elev = getElevation(state, x, y);
         const isTerrikonPeak = isHd && isIndustrialMap && tile.type === 'grass' && elev >= 2;
+        const occupant = getUnitAt(state, x, y);
+        const visibleOccupant =
+          occupant &&
+          occupant.alive &&
+          (occupant.team === 'player' ||
+            occupant.spotted ||
+            (!state.fog?.player?.[y]?.[x] && !occupant.concealedFor?.player))
+            ? occupant
+            : null;
+        const isRuinsGarrison =
+          isHd &&
+          tile.type === 'ruins' &&
+          Boolean(visibleOccupant) &&
+          (UNIT_TYPES[visibleOccupant.typeId]?.chassis === 'foot' ||
+            UNIT_TYPES[visibleOccupant.typeId]?.chassis === 'uav_crew');
         if (
           tile.type === 'forest' ||
           tile.type === 'building' ||
           tile.type === 'urban_block' ||
           tile.type === 'bunker' ||
-          isTerrikonPeak
+          isTerrikonPeak ||
+          isRuinsGarrison
         ) {
-          const occupied = Boolean(getUnitAt(state, x, y));
           drawables.push({
             kind: 'terrain',
             x,
@@ -4331,7 +4412,9 @@ export class Renderer {
             tile,
             elev,
             isTerrikonPeak,
-            occupied
+            isRuinsGarrison,
+            occupied: Boolean(occupant),
+            garrisonUnit: visibleOccupant
           });
         }
       }
@@ -4423,12 +4506,33 @@ export class Renderer {
               sp = hdPack.hangar[tileHashInt(item.x, item.y, hdPack.hangar.length, 337)];
             }
           } else if (tType === 'forest') {
-            sp = hdPack.forest[tileHashInt(item.x, item.y, hdPack.forest.length, 353)];
+            if (item.tile.scorched && hdPack.forestScorched) {
+              sp = hdPack.forestScorched[tileHashInt(item.x, item.y, hdPack.forestScorched.length, 359)];
+            } else {
+              sp = hdPack.forest[tileHashInt(item.x, item.y, hdPack.forest.length, 353)];
+            }
           } else if (tType === 'bunker') {
             sp = hdPack.bunker;
           }
           if (sp) hdAtlas.blit(ctx, sp, 0, 0, alpha);
-          else TerrGfx.drawElevatedFeature(ctx, state, item.tile, item.occupied);
+          else if (!item.isRuinsGarrison) TerrGfx.drawElevatedFeature(ctx, state, item.tile, item.occupied);
+
+          // Fortified Garrison Stronghold Overlay: sandbagged windows, rooftop camo net, ATGM/UAV mast & shield!
+          if (item.garrisonUnit && (tType === 'building' || tType === 'urban_block' || item.isRuinsGarrison)) {
+            const gDef = UNIT_TYPES[item.garrisonUnit.typeId];
+            if (gDef && (gDef.chassis === 'foot' || gDef.chassis === 'uav_crew')) {
+              const gKind = item.isRuinsGarrison
+                ? 'ruins'
+                : item.garrisonUnit.typeId === 'atg'
+                  ? 'atgm'
+                  : gDef.chassis === 'uav_crew'
+                    ? 'uav'
+                    : 'inf';
+              const gFac = item.garrisonUnit.faction || (item.garrisonUnit.team === 'player' ? 'blue' : 'red');
+              const gSp = hdAtlas.getGarrisonOverlay(gKind, gFac, isFlir);
+              if (gSp) hdAtlas.blit(ctx, gSp, 0, 0, 0.96);
+            }
+          }
         } else {
           TerrGfx.drawElevatedFeature(ctx, state, item.tile, item.occupied);
         }
@@ -5094,17 +5198,26 @@ export class Renderer {
         if (isHd && vfx?.muzzleGlow) {
           const sp = this._tileToWorld(state, a.fromX, a.fromY);
           const ep = this._tileToWorld(state, a.toX, a.toY);
-          const ang = Math.atan2(ep.y - sp.y, ep.x - sp.x);
+          const fromTile = getTile(state, a.fromX, a.fromY);
+          const isBldgShot = fromTile?.type === 'building';
+          const isRuinShot = fromTile?.type === 'ruins' || fromTile?.type === 'bunker';
+          const elevOffY = isBldgShot ? -22 : isRuinShot ? -13 : -10;
+          const ang = Math.atan2(ep.y - (sp.y + elevOffY), ep.x - sp.x);
           const fade = 1 - p;
           const sc = (a.heavy ? 1.25 : 0.85) * (0.7 + fade * 0.4);
           ctx.save();
-          // Warm ground bounce reflection under firing unit
-          ctx.globalAlpha = fade * (isFlir ? 0.9 : 0.72);
+          // Warm ground / facade window illumination under firing embrasure
+          ctx.globalAlpha = fade * (isFlir ? 0.9 : 0.78);
           const gw = vfx.muzzleGlow.w * sc;
           const gh = vfx.muzzleGlow.h * sc;
-          ctx.drawImage(vfx.muzzleGlow.canvas, sp.x + Math.cos(ang) * 8 - gw * 0.5, sp.y - 2 - gh * 0.5, gw, gh);
+          ctx.drawImage(vfx.muzzleGlow.canvas, sp.x + Math.cos(ang) * 8 - gw * 0.5, sp.y + elevOffY + 6 - gh * 0.5, gw, gh);
+          if (isBldgShot) {
+            // Bright firing window flash directly inside upper facade aperture!
+            ctx.fillStyle = isFlir ? '#ffffff' : '#fde047';
+            ctx.fillRect(sp.x - 4, sp.y + elevOffY - 2, 8, 5);
+          }
           // Directional star muzzle flame burst
-          ctx.translate(sp.x + Math.cos(ang) * 11, sp.y - 10 + Math.sin(ang) * 6);
+          ctx.translate(sp.x + Math.cos(ang) * 11, sp.y + elevOffY + Math.sin(ang) * 6);
           ctx.rotate(ang);
           ctx.fillStyle = isFlir ? '#ffffff' : '#fef08a';
           ctx.beginPath();
@@ -5116,6 +5229,53 @@ export class Renderer {
           ctx.fill();
           ctx.restore();
         }
+      } else if (a.kind === 'structure_collapse') {
+        // Expressive building collapse into concrete dust clouds OR bridge demolition splash!
+        const c = this._tileToWorld(state, a.x, a.y);
+        const sinkP = clamp(p / 0.55, 0, 1);
+        const dustP = clamp(p, 0, 1);
+        ctx.save();
+        if (!a.isBridge) {
+          // Collapsing upper concrete block sinking vertically with violent tremor
+          if (sinkP < 0.95) {
+            const tremor = Math.sin(p * 55) * 2.2 * (1 - sinkP);
+            const dropY = sinkP * sinkP * 26;
+            const remH = Math.max(4, 24 * (1 - sinkP * 0.85));
+            ctx.globalAlpha = clamp(1 - sinkP * 0.7, 0.15, 0.95);
+            ctx.fillStyle = isFlir ? '#38424d' : '#6c6a64';
+            ctx.fillRect(c.x - 16 + tremor, c.y - remH - 6 + dropY, 16, remH);
+            ctx.fillStyle = isFlir ? '#262d36' : '#4a4945';
+            ctx.fillRect(c.x + tremor, c.y - remH - 6 + dropY, 16, remH);
+          }
+        }
+        // Billowing grey concrete dust / white river spray puffs using pre-baked smoke sprites
+        const dustSp = vfx?.smokeLight || vfx?.smokeDark;
+        if (dustSp) {
+          for (let i = 0; i < 6; i++) {
+            const ang = (i / 6) * Math.PI * 2 + 0.35;
+            const spread = (8 + dustP * 26);
+            const dx = Math.cos(ang) * spread;
+            const dy = Math.sin(ang) * spread * 0.5 - dustP * (a.isBridge ? 22 : 14);
+            const sc = (0.55 + dustP * 0.95) * (i % 2 === 0 ? 1.1 : 0.85);
+            const dw = dustSp.w * sc;
+            const dh = dustSp.h * sc;
+            ctx.globalAlpha = clamp((1 - dustP) * (a.isBridge ? 0.78 : 0.85), 0, 0.85);
+            ctx.drawImage(dustSp.canvas, c.x + dx - dw * 0.5, c.y + dy - dh * 0.5, dw, dh);
+          }
+        }
+        // Flying concrete/brick rubble fragments
+        ctx.globalAlpha = clamp(1 - p * 1.1, 0, 1);
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2;
+          const dist = p * (20 + (k % 3) * 10);
+          const rx = c.x + Math.cos(ang) * dist;
+          const ry = c.y - 6 + Math.sin(ang) * dist * 0.5 - Math.sin(p * Math.PI) * (16 + (k % 4) * 5);
+          ctx.fillStyle = a.isBridge
+            ? (k % 2 === 0 ? '#bae6fd' : '#64748b')
+            : (k % 2 === 0 ? '#8d4c38' : '#858076');
+          ctx.fillRect(rx - 2, ry - 1.5, 4, 3);
+        }
+        ctx.restore();
       } else if (a.kind === 'shockwave') {
         const c = this._tileToWorld(state, a.x, a.y);
         const maxR = 24 * (a.scale || 1);
@@ -5197,11 +5357,13 @@ export class Renderer {
         ctx.stroke();
         ctx.restore();
       } else {
-        // Projectile flight
+        // Projectile flight (elevate origin directly out of upper windows/roof when firing from occupied buildings!)
         const sp = this._tileToWorld(state, a.fromX, a.fromY);
         const ep = this._tileToWorld(state, a.toX, a.toY);
+        const fromT = getTile(state, a.fromX, a.fromY);
+        const originLift = fromT?.type === 'building' ? 22 : fromT?.type === 'ruins' ? 13 : 10;
         let cx = sp.x + (ep.x - sp.x) * p;
-        let cy = sp.y - 10 + (ep.y - sp.y) * p;
+        let cy = sp.y - originLift + (ep.y - 6 - (sp.y - originLift)) * p;
 
         if (a.kind === 'arc') {
           cy -= Math.sin(p * Math.PI) * 78;

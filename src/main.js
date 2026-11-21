@@ -700,8 +700,34 @@ export class GameLoop {
     return events;
   }
 
+  /**
+   * Trigger expressive building collapse / bridge demolition visuals whenever terrain degrades.
+   */
+  _triggerTerrainCollapses(terrainChanges) {
+    if (!Array.isArray(terrainChanges) || !terrainChanges.length) return;
+    for (const tc of terrainChanges) {
+      if (!tc || !tc.degraded) continue;
+      if (tc.oldType === 'building' && tc.newType === 'ruins') {
+        this.renderer?.spawnStructureCollapse(tc.x, tc.y, false);
+      } else if (tc.oldType === 'bridge' && tc.newType === 'water') {
+        this.renderer?.spawnStructureCollapse(tc.x, tc.y, true);
+      }
+    }
+  }
+
   _playStepEffects(act) {
     if (!act) return;
+    if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
+      const mvUnit = getUnitById(this.state, act.unitId);
+      const mvDef = mvUnit ? getUnitType(mvUnit.typeId) : null;
+      if (mvDef && (mvDef.chassis === 'tracked' || mvDef.chassis === 'wheeled')) {
+        const path = Array.isArray(act.path) && act.path.length >= 2
+          ? act.path
+          : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
+        this.renderer?.recordTrackPath(path, mvDef.chassis);
+      }
+    }
+    this._triggerTerrainCollapses(act.terrainChanges);
     const events = act.events || [];
     if (events.length) {
       const att = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
@@ -774,6 +800,7 @@ export class GameLoop {
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
     this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res);
 
+    this._triggerTerrainCollapses(res?.terrainChanges);
     if (res?.events?.length) {
       this._enrichDamageEvents(res.events, attacker, defenderBefore);
       this.renderer?.spawnCombatEvents(res.events, this.state.lang);
@@ -845,6 +872,7 @@ export class GameLoop {
           soundEngine.playShot('he_area', 'crm');
           soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
         }
+        this._triggerTerrainCollapses(res?.terrainChanges);
         if (res.events?.length) {
           this._enrichDamageEvents(res.events, null, clickedUnit, {
             warhead: 'he_area',
@@ -1044,6 +1072,7 @@ export class GameLoop {
           this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
           if (res?.jammed) soundEngine.playEwHum();
           else soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
+          this._triggerTerrainCollapses(res?.terrainChanges);
           if (res?.events?.length) {
             this._enrichDamageEvents(res.events, su, targetEnemy);
             this.renderer?.spawnCombatEvents(res.events, lang);
@@ -1067,8 +1096,17 @@ export class GameLoop {
     // 5. FREE TURN — Movement on any reachable tile
     const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
     if (reachable) {
+      const startPos = { x: su.x, y: su.y };
       const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
       if (moveRes?.ok) {
+        if (suDef && (suDef.chassis === 'tracked' || suDef.chassis === 'wheeled')) {
+          const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
+            ? moveRes.path
+            : Array.isArray(reachable.path) && reachable.path.length >= 2
+              ? reachable.path
+              : [startPos, { x: su.x, y: su.y }];
+          this.renderer?.recordTrackPath(usedPath, suDef.chassis);
+        }
         soundEngine.playUiClick();
         if (moveRes.bogged) {
           soundEngine.playAlert('warn');
@@ -1117,6 +1155,7 @@ export class GameLoop {
         const res = CombatSystem.resolveAttack(s, su, x, y);
         soundEngine.playShot(suDef.warhead, suDef.spriteType);
         soundEngine.playExplosion(1.3);
+        this._triggerTerrainCollapses(res?.terrainChanges);
         if (res?.events?.length) {
           this._enrichDamageEvents(res.events, su, clickedUnit);
           this.renderer?.spawnCombatEvents(res.events, lang);
