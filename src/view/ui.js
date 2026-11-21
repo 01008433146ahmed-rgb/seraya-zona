@@ -534,6 +534,10 @@ export class UIManager {
     if (csBtn) {
       csBtn.textContent = t(lang, 'hud.cheatsheet_btn');
     }
+    const hBtn = this._el('title-hangar-btn');
+    if (hBtn) {
+      hBtn.textContent = t(lang, 'hangar.open_btn');
+    }
 
     // First-Launch Newbie Onboarding Hero Route ("Впервые в игре? 3 урока по 3 минуты")
     const hero = this._el('newbie-hero');
@@ -549,6 +553,7 @@ export class UIManager {
       setTxt('nh-title', 'hero.title');
       setTxt('nh-sub', 'hero.sub');
       setTxt('hero-start-tut1-btn', 'hero.start_btn');
+      setTxt('hero-hangar-btn', 'hangar.open_btn');
       setTxt('hero-cheat-btn', 'hero.cheat_btn');
       const pillsEl = this._el('nh-pills');
       if (pillsEl) {
@@ -1600,6 +1605,7 @@ export class UIManager {
         ${buildMatchupHtml(u.id, lang, true)}
         <div class="uc-buy-row">
           <span class="tag ${u.faction === 'blue' ? 'tag-blue' : u.faction === 'red' ? 'tag-red' : ''}">${u.faction === 'both' ? t(lang, 'cat.' + u.category) : t(lang, `faction.${u.faction}.short`)}</span>
+          <button type="button" class="btn btn-sm uc-3d-btn" data-inspect-3d="${u.id}" title="${t(lang, 'hangar.inspect_btn')}">${t(lang, 'hangar.card_btn')}</button>
           <div class="uc-stepper">
             <button type="button" class="btn-dec" ${pickedCount === 0 ? 'disabled' : ''}>-</button>
             <span class="uc-count">${pickedCount}</span>
@@ -1610,6 +1616,12 @@ export class UIManager {
 
       const preview = card.querySelector('.uc-preview');
       if (preview) drawUnitThumbnail(preview, u.id, this.briefFaction);
+
+      card.querySelector('.uc-3d-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.onUiClick?.();
+        this.handlers.onOpenHangar?.({ typeId: u.id, faction: this.briefFaction || 'blue' });
+      });
 
       card.querySelector('.btn-dec')?.addEventListener('click', () => {
         if ((this.armySelection[u.id] || 0) > 0) {
@@ -2547,10 +2559,20 @@ export class UIManager {
         ${traitsHtml}
       </div>
       <div class="unit-actions" id="unit-actions"></div>
+      <button type="button" class="btn btn-sm btn-inspect-3d" id="btn-inspect-3d">${t(lang, 'hangar.inspect_btn')}</button>
     `;
 
     const thumb = box.querySelector('.insp-thumb');
     if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
+    box.querySelector('#btn-inspect-3d')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const rec = damageTracker.getRecord(u);
+      this.handlers.onOpenHangar?.({
+        typeId: u.typeId,
+        faction: u.faction || (u.team === 'player' ? 'blue' : 'red'),
+        sectors: rec?.sectors ? [...rec.sectors] : [0, 0, 0, 0]
+      });
+    });
     const selfDmgCv = box.querySelector('#insp-self-dmg-canvas');
     if (selfDmgCv) this._paintDamageCanvas(selfDmgCv, u);
     const enemyDmgCv = box.querySelector('#insp-enemy-dmg-canvas');
@@ -3424,6 +3446,14 @@ export class UIManager {
     this._el('title-cheatsheet-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.showCheatSheet();
+    });
+    this._el('title-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('hero-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
     });
     this._el('hero-cheat-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

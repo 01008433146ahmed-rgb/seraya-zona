@@ -36,6 +36,7 @@ import { Renderer } from './view/renderer.js';
 import { soundEngine } from './view/sound.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
+import { hangar3d } from './view/hangar3d.js';
 import {
   loadProfile,
   updateSavedSettings,
@@ -148,6 +149,7 @@ export class GameLoop {
         if (this.state) this.ui.updateHud(this.state, this.uiState);
       },
       onCenterTile: (x, y) => this.renderer?.centerOn(this.state, x, y, false),
+      onOpenHangar: (opts) => this.openHangar3D(opts),
       onReturnMenu: () => this.returnToMenu(),
       onReplayScenario: () => this.replayMatch()
     });
@@ -535,6 +537,17 @@ export class GameLoop {
       this.renderer.triggerPipCam(spec);
     }
     return spec;
+  }
+
+  openHangar3D(opts = {}) {
+    soundEngine.init();
+    const lang = this.state?.lang || this.ui?.lang || 'ru';
+    hangar3d.open({
+      typeId: opts.typeId || 'tnk',
+      faction: opts.faction || this.state?.playerFaction || 'blue',
+      sectors: opts.sectors || [0, 0, 0, 0],
+      lang
+    });
   }
 
   centerOnPlayerArmy(immediate = false) {
@@ -2177,6 +2190,13 @@ export class GameLoop {
       if (e.key === 'Escape' || e.code === 'KeyH') {
         e.preventDefault();
         this.ui.hideCheatSheet();
+      }
+      return;
+    }
+    if (hangar3d.isOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        hangar3d.close();
       }
       return;
     }

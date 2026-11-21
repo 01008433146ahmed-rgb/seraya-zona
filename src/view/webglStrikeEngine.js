@@ -58,7 +58,7 @@ void main() {
   vNorm = normalize(nm * aNorm);
   vCol = aCol;
   vMat = aMat;
-  gl_Position = uMvp * wp;
+  gl_Position = uMvp * vec4(aPos, 1.0);
 }
 `;
 

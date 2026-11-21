@@ -1,0 +1,1084 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Sprint 7: Interactive 3D Hangar & Armor X-Ray
+// ("3D-АНГАР И РЕНТГЕН БРОНИ")
+// Accessible from Main Menu, Army Builder cards & Battle Inspector (NO match reset!).
+// Features:
+//  - Full 26-unit 360° turntable inspection (drag orbit + wheel zoom + BLUE/RED + Day/FLIR)
+//  - Interactive 4-Sector "РЕНТГЕН УЯЗВИМЫХ МЕСТ" (clickable 3D pins + camera focus + newbie guide)
+//  - Live 3D "ПРОБНЫЙ ВЫСТРЕЛ В АНГАРЕ": Radio FPV vs Fiber-Optic FPV vs Tank APFSDS
+//    with live toggleable 3D EW Jammer Truck + Translucent Violet EW Dome!
+// ═══════════════════════════════════════════════════════════════════════════
+
+import { UNIT_LIST, UNIT_TYPES } from '../core/config.js';
+import { t } from '../i18n.js';
+import {
+  mat4Identity,
+  mat4Mul,
+  mat4Perspective,
+  mat4LookAt,
+  mat4TRS,
+  clamp
+} from './engine3d/math3d.js';
+
+function projectWorldToScreen(wx, wy, wz, vp, viewW, viewH) {
+  const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
+  const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
+  const cz = vp[2] * wx + vp[6] * wy + vp[10] * wz + vp[14];
+  const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+  if (cw <= 0.001) return null;
+  const ndcX = cx / cw;
+  const ndcY = cy / cw;
+  if (cz / cw > 1.0) return null;
+  return {
+    x: (ndcX * 0.5 + 0.5) * viewW,
+    y: (0.5 - ndcY * 0.5) * viewH
+  };
+}
+import {
+  MeshBuilder3D,
+  VERTEX_FLOATS,
+  VERTEX_STRIDE,
+  makeRng3D
+} from './engine3d/meshBuilder.js';
+import { getUnitRig3D } from './engine3d/unitCatalog3d.js';
+import { buildMatchupHtml } from './glossary.js';
+import { NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js';
+import { soundEngine } from './sound.js';
+
+const PRECISION_HEADER = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+`;
+
+const HANGAR_VERT = `${PRECISION_HEADER}
+attribute vec3 aPos;
+attribute vec3 aNorm;
+attribute vec3 aCol;
+attribute vec2 aMat;
+
+uniform mat4 uMvp;
+uniform mat4 uModel;
+
+varying vec3 vWorldPos;
+varying vec3 vLocalPos;
+varying vec3 vNorm;
+varying vec3 vCol;
+varying vec2 vMat;
+
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vWorldPos = wp.xyz;
+  vLocalPos = aPos;
+  mat3 nm = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
+  vNorm = normalize(nm * aNorm);
+  vCol = aCol;
+  vMat = aMat;
+  gl_Position = uMvp * vec4(aPos, 1.0);
+}
+`;
+
+const HANGAR_FRAG = `${PRECISION_HEADER}
+uniform vec3 uEyePos;
+uniform vec3 uLightDir;
+uniform vec3 uTint;
+uniform float uEmissive;
+uniform float uAlpha;
+uniform float uFlir;
+uniform float uTime;
+uniform float uPulseRim;
+uniform vec4 uScar0;
+uniform vec4 uScar1;
+uniform vec4 uScar2;
+uniform vec4 uScar3;
+
+varying vec3 vWorldPos;
+varying vec3 vLocalPos;
+varying vec3 vNorm;
+varying vec3 vCol;
+varying vec2 vMat;
+
+void applyScar(vec4 s, vec3 lp, inout vec3 albedo, inout float heatBoost, inout float ember) {
+  if (s.w <= 0.001) return;
+  float d = length(lp - s.xyz);
+  if (d < s.w) {
+    float k = 1.0 - d / s.w;
+    albedo = mix(albedo, vec3(0.06, 0.055, 0.055), clamp(k * 1.35, 0.0, 0.94));
+    heatBoost = max(heatBoost, k * 0.94);
+    float ring = smoothstep(0.18, 0.72, k) * (0.65 + 0.35 * sin(uTime * 9.0 + d * 14.0));
+    ember = max(ember, ring * k);
+  }
+}
+
+void main() {
+  vec3 N = normalize(vNorm);
+  vec3 L = normalize(uLightDir);
+  vec3 V = normalize(uEyePos - vWorldPos);
+  vec3 H = normalize(L + V);
+
+  vec3 base = vCol * uTint;
+  float specStr = vMat.x;
+  float heat = vMat.y;
+  float ember = 0.0;
+
+  applyScar(uScar0, vLocalPos, base, heat, ember);
+  applyScar(uScar1, vLocalPos, base, heat, ember);
+  applyScar(uScar2, vLocalPos, base, heat, ember);
+  applyScar(uScar3, vLocalPos, base, heat, ember);
+
+  if (uFlir > 0.5 && uPulseRim < 0.5) {
+    float nDotV = max(dot(N, V), 0.0);
+    float thermal = clamp(0.10 + heat * 0.76 + uEmissive * 0.62 + nDotV * 0.14 + ember * 0.48, 0.05, 1.0);
+    vec3 cool = vec3(0.08, 0.13, 0.18);
+    vec3 hot = vec3(0.96, 0.99, 1.0);
+    gl_FragColor = vec4(mix(cool, hot, smoothstep(0.08, 0.92, thermal)), uAlpha);
+    return;
+  }
+
+  float diff = max(dot(N, L), 0.0);
+  float fill = max(dot(N, normalize(vec3(-0.6, 0.5, -0.5))), 0.0) * 0.28;
+  float hemi = 0.5 + 0.5 * N.y;
+  vec3 ambient = mix(vec3(0.17, 0.19, 0.22), vec3(0.36, 0.43, 0.52), hemi);
+  float spec = pow(max(dot(N, H), 0.0), 26.0) * (0.16 + specStr * 0.65);
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+
+  vec3 lit = base * (ambient + vec3(1.0, 0.97, 0.90) * (diff * 0.92 + fill)) + vec3(0.95, 0.96, 1.0) * spec;
+  lit += vec3(0.42, 0.66, 0.92) * (fresnel * 0.22);
+  lit += vec3(1.0, 0.36, 0.06) * (ember * 0.95);
+  lit = mix(lit, base, clamp(uEmissive, 0.0, 1.0));
+
+  float outAlpha = uAlpha;
+  if (uPulseRim > 0.5) {
+    // Translucent volumetric EW dome / X-ray glow
+    float wave = 0.78 + 0.22 * sin(vWorldPos.y * 8.0 - uTime * 5.0);
+    outAlpha = clamp(uAlpha * (0.35 + fresnel * 1.15) * wave, 0.06, 0.78);
+  }
+
+  gl_FragColor = vec4(lit, outAlpha);
+}
+`;
+
+// ── Hangar Stage Geometry (Turntable Pedestal + Workshop Floor + EW Dome) ──
+
+function buildHangarStageMesh() {
+  const m = new MeshBuilder3D();
+  // Dark concrete field-hangar floor slab
+  m.addBox(0, -0.30, 0, 18, 0.36, 18, [0.11, 0.13, 0.16], { topCol: [0.13, 0.15, 0.18], spec: 0.22, heat: 0.06 });
+  // Subtle recessed bay lines on workshop floor
+  for (let i = -6; i <= 6; i += 3) {
+    m.addBox(i, -0.115, 0, 0.04, 0.01, 14, [0.18, 0.22, 0.27], { spec: 0.3 });
+    m.addBox(0, -0.115, i, 14, 0.01, 0.04, [0.18, 0.22, 0.27], { spec: 0.3 });
+  }
+  // Raised circular steel turntable platform
+  m.addCylinder(0, -0.05, 0, 1.72, 1.84, 0.14, 'y', 24, [0.22, 0.25, 0.29], { spec: 0.45, heat: 0.08 });
+  m.addCylinder(0, 0.015, 0, 1.56, 1.56, 0.02, 'y', 24, [0.17, 0.19, 0.22], { spec: 0.35, heat: 0.07 });
+  // Yellow/Black hazard perimeter segments around turntable rim!
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const cx = Math.cos(a) * 1.66;
+    const cz = Math.sin(a) * 1.66;
+    const isAmber = i % 2 === 0;
+    m.addBox(cx, 0.024, cz, 0.14, 0.016, 0.34, isAmber ? [0.88, 0.66, 0.14] : [0.12, 0.13, 0.15], {
+      rotY: -a, spec: 0.3, heat: 0.10
+    });
+  }
+  // 4 Structural steel hangar columns in the distant background framing the scene
+  for (const [px, pz] of [[-5.6, -5.6], [5.6, -5.6], [-5.6, 5.6], [5.6, 5.6]]) {
+    m.addBox(px, 2.2, pz, 0.38, 4.6, 0.38, [0.18, 0.21, 0.25], { spec: 0.4 });
+    m.addBox(px, 0.18, pz, 0.56, 0.36, 0.56, [0.24, 0.26, 0.29]);
+  }
+  return m.build();
+}
+
+function buildEwDemoDomeMesh() {
+  const m = new MeshBuilder3D();
+  m.addHemisphere(0, 0.0, 0, 3.2, 8, 22, [0.68, 0.32, 0.98], 0.5, 0.4);
+  return m.build();
+}
+
+function buildUnitCubeMesh() {
+  const m = new MeshBuilder3D();
+  m.addBox(0, 0, 0, 1, 1, 1, [1, 1, 1], { spec: 0.35, heat: 0.92 });
+  return m.build();
+}
+
+function buildFpvDroneMesh(isFiber = false) {
+  const m = new MeshBuilder3D();
+  m.addBox(0, 0, 0, 0.52, 0.035, 0.055, [0.12, 0.13, 0.15], { rotY: 0.785, heat: 0.55 });
+  m.addBox(0, 0, 0, 0.52, 0.035, 0.055, [0.12, 0.13, 0.15], { rotY: -0.785, heat: 0.55 });
+  m.addBeveledBox(0, 0.035, 0, 0.24, 0.08, 0.14, isFiber ? [0.16, 0.76, 0.98] : [0.88, 0.32, 0.24], 0.015, { heat: 0.85 });
+  m.addCylinder(0.05, -0.06, 0, 0.035, 0.03, 0.32, 'x', 8, [0.92, 0.62, 0.16], { heat: 0.65 });
+  return m.build();
+}
+
+function buildSabotMesh() {
+  const m = new MeshBuilder3D();
+  m.addCylinder(0, 0, 0, 0.035, 0.045, 0.95, 'x', 8, [1.0, 0.82, 0.24], { spec: 0.9, heat: 1.0 });
+  m.addBox(-0.36, 0, 0, 0.22, 0.22, 0.025, [0.95, 0.45, 0.12]);
+  m.addBox(-0.36, 0, 0, 0.22, 0.025, 0.22, [0.95, 0.45, 0.12]);
+  return m.build();
+}
+
+// ── Plain-Language 4-Sector X-Ray Intelligence Metadata ───────────────────
+
+const HEAVY_ARMOR_UNITS = new Set(['tnk', 'for', 'hq_bunker']);
+const EW_UNITS = new Set(['ew', 'rer_station']);
+const AIR_UAV_UNITS = new Set(['fpv', 'fpv_fiber', 'rec', 'bmb', 'aid', 'crm', 'sat', 'hel', 'sbm']);
+
+function getSectorXrayProfile(typeId) {
+  const isHeavy = HEAVY_ARMOR_UNITS.has(typeId);
+  const isEw = EW_UNITS.has(typeId);
+  const isUav = AIR_UAV_UNITS.has(typeId);
+  const isInf = ['inf', 'ass', 'par', 'eng', 'atg', 'mor'].includes(typeId);
+  const isNaval = typeId === 'usv';
+
+  if (isHeavy) {
+    return [
+      { idx: 0, risk: 'thick',  col: [0.16, 0.80, 0.36], hex: '#22c55e', titleKey: 'hangar.sec.heavy_front.t', descKey: 'hangar.sec.heavy_front.d', orbitYaw: 0.35, orbitPitch: 0.26 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.heavy_side.t',  descKey: 'hangar.sec.heavy_side.d',  orbitYaw: 1.52, orbitPitch: 0.30 },
+      { idx: 2, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.heavy_roof.t',  descKey: 'hangar.sec.heavy_roof.d',  orbitYaw: 0.72, orbitPitch: 0.78 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.heavy_rear.t',  descKey: 'hangar.sec.heavy_rear.d',  orbitYaw: 2.75, orbitPitch: 0.34 }
+    ];
+  }
+  if (isEw) {
+    return [
+      { idx: 0, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.light_front.t', descKey: 'hangar.sec.light_front.d', orbitYaw: 0.35, orbitPitch: 0.26 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.ew_side.t',     descKey: 'hangar.sec.ew_side.d',     orbitYaw: 1.48, orbitPitch: 0.32 },
+      { idx: 2, risk: 'ew',     col: [0.72, 0.34, 0.98], hex: '#a855f7', titleKey: 'hangar.sec.ew_mast.t',     descKey: 'hangar.sec.ew_mast.d',     orbitYaw: 0.80, orbitPitch: 0.56 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.ew_gen.t',      descKey: 'hangar.sec.ew_gen.d',      orbitYaw: 2.85, orbitPitch: 0.30 }
+    ];
+  }
+  if (isUav) {
+    return [
+      { idx: 0, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.uav_cover.t',   descKey: 'hangar.sec.uav_cover.d',   orbitYaw: 0.45, orbitPitch: 0.36 },
+      { idx: 1, risk: 'ew',     col: [0.72, 0.34, 0.98], hex: '#a855f7', titleKey: 'hangar.sec.uav_link.t',    descKey: 'hangar.sec.uav_link.d',    orbitYaw: 1.35, orbitPitch: 0.42 },
+      { idx: 2, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.uav_air.t',     descKey: 'hangar.sec.uav_air.d',     orbitYaw: 0.68, orbitPitch: 0.62 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.uav_bat.t',     descKey: 'hangar.sec.uav_bat.d',     orbitYaw: 2.60, orbitPitch: 0.36 }
+    ];
+  }
+  if (isNaval) {
+    return [
+      { idx: 0, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.usv_nose.t',    descKey: 'hangar.sec.usv_nose.d',    orbitYaw: 0.30, orbitPitch: 0.30 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.usv_opt.t',     descKey: 'hangar.sec.usv_opt.d',     orbitYaw: 1.25, orbitPitch: 0.38 },
+      { idx: 2, risk: 'ew',     col: [0.72, 0.34, 0.98], hex: '#a855f7', titleKey: 'hangar.sec.usv_sat.t',     descKey: 'hangar.sec.usv_sat.d',     orbitYaw: 0.72, orbitPitch: 0.72 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.usv_jet.t',     descKey: 'hangar.sec.usv_jet.d',     orbitYaw: 2.75, orbitPitch: 0.32 }
+    ];
+  }
+  if (isInf) {
+    return [
+      { idx: 0, risk: 'thick',  col: [0.16, 0.80, 0.36], hex: '#22c55e', titleKey: 'hangar.sec.inf_front.t',   descKey: 'hangar.sec.inf_front.d',   orbitYaw: 0.32, orbitPitch: 0.30 },
+      { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.inf_flank.t',   descKey: 'hangar.sec.inf_flank.d',   orbitYaw: 1.50, orbitPitch: 0.36 },
+      { idx: 2, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.inf_top.t',     descKey: 'hangar.sec.inf_top.d',     orbitYaw: 0.65, orbitPitch: 0.75 },
+      { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.inf_rear.t',    descKey: 'hangar.sec.inf_rear.d',    orbitYaw: 2.70, orbitPitch: 0.36 }
+    ];
+  }
+  // Light/medium armored vehicles, trucks, MLRS, APCs
+  return [
+    { idx: 0, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.light_front.t', descKey: 'hangar.sec.light_front.d', orbitYaw: 0.35, orbitPitch: 0.28 },
+    { idx: 1, risk: 'med',    col: [0.96, 0.64, 0.12], hex: '#f59e0b', titleKey: 'hangar.sec.heavy_side.t',  descKey: 'hangar.sec.heavy_side.d',  orbitYaw: 1.52, orbitPitch: 0.30 },
+    { idx: 2, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.heavy_roof.t',  descKey: 'hangar.sec.heavy_roof.d',  orbitYaw: 0.72, orbitPitch: 0.74 },
+    { idx: 3, risk: 'weak',   col: [0.96, 0.22, 0.24], hex: '#ef4444', titleKey: 'hangar.sec.heavy_rear.t',  descKey: 'hangar.sec.heavy_rear.d',  orbitYaw: 2.75, orbitPitch: 0.32 }
+  ];
+}
+
+// ── Interactive 3D Hangar Controller ──────────────────────────────────────
+
+export class Hangar3DController {
+  constructor(opts = {}) {
+    this.onInspectRecorded = opts.onInspectRecorded || null;
+    this.onClose = opts.onClose || null;
+
+    this.modal = null;
+    this.canvas = null;
+    this.pinsWrap = null;
+    this.gl = null;
+    this.prog = null;
+    this.locs = null;
+    this.buffers = new Map();
+    this.available = false;
+
+    this.isOpen = false;
+    this.lang = 'ru';
+    this.typeId = 'tnk';
+    this.faction = 'blue';
+    this.flir = false;
+    this.xray = true;
+    this.ewActive = false;
+    this.selectedSector = 2; // Highlight thin roof by default — immediately teaches newbie!
+    this.sectors = [0, 0, 0, 0];
+
+    // Smooth damped orbit camera
+    this.yaw = 0.65;
+    this.targetYaw = 0.65;
+    this.pitch = 0.42;
+    this.targetPitch = 0.42;
+    this.dist = 4.4;
+    this.targetDist = 4.4;
+    this.autoRotate = true;
+    this._dragging = false;
+    this._lastPtrX = 0;
+    this._lastPtrY = 0;
+
+    // Live Test-Fire Simulation State
+    this._shot = null;
+    this._rafId = 0;
+    this._lastTime = 0;
+    this._timeSec = 0;
+    this._frameCount = 0;
+    this._bound = false;
+  }
+
+  _el(id) {
+    return typeof document !== 'undefined' ? document.getElementById(id) : null;
+  }
+
+  _initDomAndGl() {
+    if (!this._bound) {
+      this._bound = true;
+      this.modal = this._el('hangar3d-modal');
+      this.canvas = this._el('hangar3d-canvas');
+      this.pinsWrap = this._el('hangar3d-pins');
+      this._bindEvents();
+    }
+    if (this.gl && this.prog) return true;
+    if (!this.canvas) return false;
+    try {
+      const gl =
+        this.canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true }) ||
+        this.canvas.getContext('webgl', { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true }) ||
+        this.canvas.getContext('experimental-webgl', { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true });
+      if (!gl) return false;
+
+      const compile = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(s) || 'hangar shader error');
+        }
+        return s;
+      };
+      const vs = compile(gl.VERTEX_SHADER, HANGAR_VERT);
+      const fs = compile(gl.FRAGMENT_SHADER, HANGAR_FRAG);
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(prog) || 'hangar link error');
+      }
+
+      this.gl = gl;
+      this.prog = prog;
+      this.locs = {
+        aPos: gl.getAttribLocation(prog, 'aPos'),
+        aNorm: gl.getAttribLocation(prog, 'aNorm'),
+        aCol: gl.getAttribLocation(prog, 'aCol'),
+        aMat: gl.getAttribLocation(prog, 'aMat'),
+        uMvp: gl.getUniformLocation(prog, 'uMvp'),
+        uModel: gl.getUniformLocation(prog, 'uModel'),
+        uEyePos: gl.getUniformLocation(prog, 'uEyePos'),
+        uLightDir: gl.getUniformLocation(prog, 'uLightDir'),
+        uTint: gl.getUniformLocation(prog, 'uTint'),
+        uEmissive: gl.getUniformLocation(prog, 'uEmissive'),
+        uAlpha: gl.getUniformLocation(prog, 'uAlpha'),
+        uFlir: gl.getUniformLocation(prog, 'uFlir'),
+        uTime: gl.getUniformLocation(prog, 'uTime'),
+        uPulseRim: gl.getUniformLocation(prog, 'uPulseRim'),
+        uScar0: gl.getUniformLocation(prog, 'uScar0'),
+        uScar1: gl.getUniformLocation(prog, 'uScar1'),
+        uScar2: gl.getUniformLocation(prog, 'uScar2'),
+        uScar3: gl.getUniformLocation(prog, 'uScar3')
+      };
+      this.available = true;
+      return true;
+    } catch {
+      this.available = false;
+      return false;
+    }
+  }
+
+  _bindEvents() {
+    this._el('h3d-close-btn')?.addEventListener('click', () => this.close());
+    this._el('h3d-close-top')?.addEventListener('click', () => this.close());
+    this.modal?.addEventListener('click', (e) => {
+      if (e.target === this.modal) this.close();
+    });
+
+    this._el('h3d-faction-btn')?.addEventListener('click', () => {
+      this.faction = this.faction === 'blue' ? 'red' : 'blue';
+      this._syncUI();
+    });
+    this._el('h3d-flir-btn')?.addEventListener('click', () => {
+      this.flir = !this.flir;
+      this._syncUI();
+    });
+    this._el('h3d-xray-btn')?.addEventListener('click', () => {
+      this.xray = !this.xray;
+      this._syncUI();
+    });
+    this._el('h3d-ew-toggle-btn')?.addEventListener('click', () => {
+      this.ewActive = !this.ewActive;
+      this._syncUI();
+      this._setBanner(
+        this.ewActive ? t(this.lang, 'hangar.ew_on_msg') : t(this.lang, 'hangar.ew_off_msg'),
+        this.ewActive ? 'violet' : 'neutral'
+      );
+    });
+    this._el('h3d-reset-dmg-btn')?.addEventListener('click', () => {
+      this.sectors = [0, 0, 0, 0];
+      this._shot = null;
+      this._syncUI();
+      this._setBanner(t(this.lang, 'hangar.repaired_msg'), 'green');
+    });
+
+    // Live 3D Firing Range buttons!
+    this._el('h3d-fire-radio')?.addEventListener('click', () => this.fireTestShot('fpv_radio'));
+    this._el('h3d-fire-fiber')?.addEventListener('click', () => this.fireTestShot('fpv_fiber'));
+    this._el('h3d-fire-tank')?.addEventListener('click', () => this.fireTestShot('tank_front'));
+
+    // Zoom buttons
+    this._el('h3d-zoom-in')?.addEventListener('click', () => {
+      this.targetDist = clamp(this.targetDist * 0.84, 2.0, 7.2);
+    });
+    this._el('h3d-zoom-out')?.addEventListener('click', () => {
+      this.targetDist = clamp(this.targetDist * 1.18, 2.0, 7.2);
+    });
+    this._el('h3d-spin-btn')?.addEventListener('click', () => {
+      this.autoRotate = !this.autoRotate;
+      this._syncUI();
+    });
+
+    // Mouse / Touch 360° orbit & wheel zoom on canvas
+    if (this.canvas) {
+      this.canvas.addEventListener('pointerdown', (e) => {
+        this._dragging = true;
+        this.autoRotate = false;
+        this._lastPtrX = e.clientX;
+        this._lastPtrY = e.clientY;
+        try { this.canvas.setPointerCapture(e.pointerId); } catch {}
+      });
+      this.canvas.addEventListener('pointermove', (e) => {
+        if (!this._dragging) return;
+        const dx = e.clientX - this._lastPtrX;
+        const dy = e.clientY - this._lastPtrY;
+        this._lastPtrX = e.clientX;
+        this._lastPtrY = e.clientY;
+        this.targetYaw -= dx * 0.0085;
+        this.targetPitch = clamp(this.targetPitch + dy * 0.0065, 0.14, 1.25);
+      });
+      const endDrag = () => { this._dragging = false; };
+      this.canvas.addEventListener('pointerup', endDrag);
+      this.canvas.addEventListener('pointercancel', endDrag);
+      this.canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.12 : 0.89;
+        this.targetDist = clamp(this.targetDist * factor, 2.0, 7.2);
+      }, { passive: false });
+    }
+  }
+
+  open(options = {}) {
+    this._initDomAndGl();
+    this.lang = options.lang || this.lang || 'ru';
+    this.typeId = UNIT_TYPES[options.typeId] ? options.typeId : 'tnk';
+    this.faction = options.faction === 'red' ? 'red' : 'blue';
+    this.sectors = Array.isArray(options.sectors) ? [...options.sectors] : [0, 0, 0, 0];
+    this._shot = null;
+    this.xray = options.xray !== undefined ? Boolean(options.xray) : true;
+    this.ewActive = Boolean(options.ewActive);
+    this.flir = Boolean(options.flir);
+    this.autoRotate = true;
+
+    const rig = getUnitRig3D(this.typeId, this.faction);
+    this.targetDist = clamp((rig.camDist || 4.0) * 1.06, 2.6, 5.8);
+    this.dist = this.targetDist;
+    this.targetYaw = 0.68;
+    this.yaw = 0.68;
+    this.targetPitch = 0.42;
+    this.pitch = 0.42;
+    this.selectedSector = 2;
+
+    if (this.modal) this.modal.classList.remove('hidden');
+    this.isOpen = true;
+    this._renderUnitSelector();
+    this._syncUI();
+    this._setBanner(t(this.lang, 'hangar.ready_msg'), 'neutral');
+
+    if (typeof this.onInspectRecorded === 'function') {
+      this.onInspectRecorded(this.typeId);
+    }
+
+    this._lastTime = performance.now();
+    this._startLoop();
+  }
+
+  selectUnit(typeId) {
+    if (!UNIT_TYPES[typeId]) return;
+    this.typeId = typeId;
+    this.sectors = [0, 0, 0, 0];
+    this._shot = null;
+    this.selectedSector = 2;
+    const rig = getUnitRig3D(this.typeId, this.faction);
+    this.targetDist = clamp((rig.camDist || 4.0) * 1.06, 2.6, 5.8);
+    this._syncUI();
+    this._setBanner(t(this.lang, 'hangar.ready_msg'), 'neutral');
+    if (typeof this.onInspectRecorded === 'function') {
+      this.onInspectRecorded(this.typeId);
+    }
+  }
+
+  focusSector(idx) {
+    const prof = getSectorXrayProfile(this.typeId)[idx];
+    if (!prof) return;
+    this.selectedSector = idx;
+    this.autoRotate = false;
+    this.targetYaw = prof.orbitYaw;
+    this.targetPitch = prof.orbitPitch;
+    this._syncUI();
+  }
+
+  fireTestShot(kind) {
+    const isHeavy = HEAVY_ARMOR_UNITS.has(this.typeId);
+    const rig = getUnitRig3D(this.typeId, this.faction);
+    const targetSector = kind === 'tank_front' ? 0 : 2;
+    const sc = rig.sectorCenters[targetSector] || [0, 0.55, 0];
+    const jammed = kind === 'fpv_radio' && this.ewActive;
+
+    this.autoRotate = false;
+    this.selectedSector = targetSector;
+    this.targetYaw = kind === 'tank_front' ? 0.48 : 0.72;
+    this.targetPitch = kind === 'tank_front' ? 0.34 : 0.52;
+
+    this._shot = {
+      kind, // 'fpv_radio' | 'fpv_fiber' | 'tank_front'
+      jammed,
+      isHeavy,
+      targetSector,
+      hitPt: [...sc],
+      elapsed: 0,
+      duration: kind === 'tank_front' ? 1400 : 1950,
+      impactTriggered: false,
+      seed: Math.floor(this._timeSec * 1000) + 17
+    };
+
+    if (kind === 'fpv_radio' || kind === 'fpv_fiber') {
+      soundEngine.playFpvDive?.({
+        isFiber: kind === 'fpv_fiber',
+        inEwZone: this.ewActive,
+        jammed,
+        durationSec: 1.15
+      });
+    } else {
+      soundEngine.playShot?.('kinetic', 'tnk');
+    }
+
+    this._setBanner(
+      kind === 'fpv_fiber'
+        ? t(this.lang, 'hangar.shot.launch_fiber')
+        : kind === 'fpv_radio'
+          ? t(this.lang, 'hangar.shot.launch_radio')
+          : t(this.lang, 'hangar.shot.launch_tank'),
+      kind === 'fpv_fiber' ? 'cyan' : 'amber'
+    );
+  }
+
+  close() {
+    this.isOpen = false;
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+    soundEngine.stopCamAudio?.();
+    if (this.modal) this.modal.classList.add('hidden');
+    if (typeof this.onClose === 'function') this.onClose();
+  }
+
+  dispose() {
+    this.close();
+    if (this.gl) {
+      for (const entry of this.buffers.values()) {
+        this.gl.deleteBuffer(entry.buf);
+      }
+    }
+    this.buffers.clear();
+  }
+
+  _setBanner(text, tone = 'neutral') {
+    const el = this._el('h3d-range-banner');
+    if (!el) return;
+    el.textContent = text;
+    el.className = `h3d-range-banner tone-${tone}`;
+  }
+
+  _renderUnitSelector() {
+    const list = this._el('h3d-unit-list');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const u of UNIT_LIST) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `h3d-unit-chip${u.id === this.typeId ? ' active' : ''}`;
+      btn.dataset.unitId = u.id;
+      btn.innerHTML = `<span class="h3d-u-name">${t(this.lang, u.nameKey)}</span><span class="h3d-u-cost">${u.cost}</span>`;
+      btn.addEventListener('click', () => this.selectUnit(u.id));
+      list.appendChild(btn);
+    }
+  }
+
+  _syncUI() {
+    const def = UNIT_TYPES[this.typeId] || UNIT_TYPES.tnk;
+    const lang = this.lang;
+    const profs = getSectorXrayProfile(this.typeId);
+    const activeSec = profs[this.selectedSector] || profs[0];
+
+    const setText = (id, txt) => {
+      const el = this._el(id);
+      if (el) el.textContent = txt;
+    };
+
+    setText('h3d-title', t(lang, 'hangar.title'));
+    setText('h3d-sub', t(lang, 'hangar.subtitle'));
+    setText('h3d-unit-title', t(lang, def.nameKey));
+    setText('h3d-unit-desc', t(lang, def.descKey));
+    setText('h3d-faction-btn', this.faction === 'blue' ? t(lang, 'hangar.btn_blue') : t(lang, 'hangar.btn_red'));
+    setText('h3d-flir-btn', this.flir ? t(lang, 'hangar.btn_flir_on') : t(lang, 'hangar.btn_flir_off'));
+    setText('h3d-xray-btn', this.xray ? t(lang, 'hangar.btn_xray_on') : t(lang, 'hangar.btn_xray_off'));
+    setText('h3d-ew-toggle-btn', this.ewActive ? t(lang, 'hangar.btn_ew_on') : t(lang, 'hangar.btn_ew_off'));
+    setText('h3d-reset-dmg-btn', t(lang, 'hangar.btn_repair'));
+    setText('h3d-fire-radio', t(lang, 'hangar.fire_radio'));
+    setText('h3d-fire-fiber', t(lang, 'hangar.fire_fiber'));
+    setText('h3d-fire-tank', t(lang, 'hangar.fire_tank'));
+    setText('h3d-range-title', t(lang, 'hangar.range_title'));
+    setText('h3d-xray-title', t(lang, 'hangar.xray_title'));
+    setText('h3d-close-btn', t(lang, 'hangar.close_btn'));
+    setText('h3d-hint-orbit', t(lang, 'hangar.orbit_hint'));
+    setText('h3d-spin-btn', this.autoRotate ? '⏸' : '▶');
+
+    this._el('h3d-flir-btn')?.classList.toggle('active-toggle', this.flir);
+    this._el('h3d-xray-btn')?.classList.toggle('active-toggle', this.xray);
+    this._el('h3d-ew-toggle-btn')?.classList.toggle('active-toggle', this.ewActive);
+
+    // Highlight active unit chip
+    const list = this._el('h3d-unit-list');
+    if (list) {
+      for (const ch of list.children) {
+        ch.classList.toggle('active', ch.dataset.unitId === this.typeId);
+      }
+    }
+
+    // Stats pills
+    const statsEl = this._el('h3d-stats');
+    if (statsEl) {
+      const linkLbl = t(lang, `link.${def.controlLink || 'crew'}.name`);
+      const whLbl = t(lang, `warhead.${def.warhead || 'small_arms'}.name`);
+      statsEl.innerHTML = `
+        <span class="h3d-stat"><b>${t(lang, 'hangar.stat_hp')}:</b> ${def.hp}</span>
+        <span class="h3d-stat"><b>${t(lang, 'hangar.stat_dmg')}:</b> ${def.damage}</span>
+        <span class="h3d-stat"><b>${t(lang, 'hangar.stat_rng')}:</b> ${def.minRange || 1}-${def.range}</span>
+        <span class="h3d-stat"><b>${t(lang, 'hangar.stat_link')}:</b> ${linkLbl}</span>
+        <span class="h3d-stat"><b>${t(lang, 'hangar.stat_wh')}:</b> ${whLbl}</span>
+      `;
+    }
+
+    // Who-Beats-Whom plain-language badges
+    const matchupEl = this._el('h3d-matchup');
+    if (matchupEl) {
+      matchupEl.innerHTML = buildMatchupHtml(this.typeId, lang, true);
+    }
+
+    // 4 Clickable X-Ray Armor Sector Cards + Active Newbie Explanation
+    const secList = this._el('h3d-sector-list');
+    if (secList) {
+      secList.innerHTML = '';
+      for (const p of profs) {
+        const dmgSt = this.sectors[p.idx] || 0;
+        const statusTxt = dmgSt >= NODE_DESTROYED
+          ? t(lang, 'hangar.st_destroyed')
+          : dmgSt >= NODE_DAMAGED
+            ? t(lang, 'hangar.st_damaged')
+            : t(lang, 'hangar.st_intact');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `h3d-sec-btn risk-${p.risk}${p.idx === this.selectedSector ? ' active' : ''}${dmgSt >= NODE_DESTROYED ? ' broken' : ''}`;
+        btn.dataset.sectorIdx = String(p.idx);
+        btn.innerHTML = `
+          <span class="h3d-sec-num" style="background:${p.hex}">${p.idx + 1}</span>
+          <span class="h3d-sec-name">${t(lang, p.titleKey)}</span>
+          <span class="h3d-sec-st">${statusTxt}</span>
+        `;
+        btn.addEventListener('click', () => this.focusSector(p.idx));
+        secList.appendChild(btn);
+      }
+    }
+
+    setText('h3d-xray-detail-title', `${this.selectedSector + 1}. ${t(lang, activeSec.titleKey)}`);
+    setText('h3d-xray-detail-body', t(lang, activeSec.descKey));
+  }
+
+  // ── WebGL Buffer & Render Loop ──────────────────────────────────────────
+
+  _getBuffer(key, builderFn) {
+    const ex = this.buffers.get(key);
+    if (ex) return ex;
+    const verts = typeof builderFn === 'function' ? builderFn() : builderFn;
+    if (!verts || !verts.length) return null;
+    const gl = this.gl;
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+    const entry = { buf, count: verts.length / VERTEX_FLOATS };
+    this.buffers.set(key, entry);
+    return entry;
+  }
+
+  _drawMesh(entry, vp, model, opts = {}) {
+    if (!entry || !entry.count) return;
+    const gl = this.gl;
+    const L = this.locs;
+    const mvp = mat4Mul(vp, model);
+    gl.uniformMatrix4fv(L.uMvp, false, mvp);
+    gl.uniformMatrix4fv(L.uModel, false, model);
+    const tint = opts.tint || [1, 1, 1];
+    gl.uniform3f(L.uTint, tint[0], tint[1], tint[2]);
+    gl.uniform1f(L.uEmissive, opts.emissive ?? 0.0);
+    gl.uniform1f(L.uAlpha, opts.alpha ?? 1.0);
+    gl.uniform1f(L.uPulseRim, opts.pulseRim ? 1.0 : 0.0);
+    const scars = opts.scars || [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    gl.uniform4fv(L.uScar0, scars[0]);
+    gl.uniform4fv(L.uScar1, scars[1]);
+    gl.uniform4fv(L.uScar2, scars[2]);
+    gl.uniform4fv(L.uScar3, scars[3]);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
+    if (L.aPos >= 0) { gl.enableVertexAttribArray(L.aPos); gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, VERTEX_STRIDE, 0); }
+    if (L.aNorm >= 0) { gl.enableVertexAttribArray(L.aNorm); gl.vertexAttribPointer(L.aNorm, 3, gl.FLOAT, false, VERTEX_STRIDE, 12); }
+    if (L.aCol >= 0) { gl.enableVertexAttribArray(L.aCol); gl.vertexAttribPointer(L.aCol, 3, gl.FLOAT, false, VERTEX_STRIDE, 24); }
+    if (L.aMat >= 0) { gl.enableVertexAttribArray(L.aMat); gl.vertexAttribPointer(L.aMat, 2, gl.FLOAT, false, VERTEX_STRIDE, 36); }
+    gl.drawArrays(gl.TRIANGLES, 0, entry.count);
+  }
+
+  _startLoop() {
+    if (this._rafId) cancelAnimationFrame(this._rafId);
+    const step = (now) => {
+      if (!this.isOpen) return;
+      const dtMs = Math.min(50, Math.max(1, now - this._lastTime));
+      this._lastTime = now;
+      this._timeSec += dtMs * 0.001;
+      this._renderFrame(dtMs);
+      this._rafId = requestAnimationFrame(step);
+    };
+    this._rafId = requestAnimationFrame(step);
+  }
+
+  _renderFrame(dtMs) {
+    if (!this.available || !this.gl || !this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(320, Math.floor(rect.width || 640));
+    const cssH = Math.max(240, Math.floor(rect.height || 420));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const bw = Math.floor(cssW * dpr);
+    const bh = Math.floor(cssH * dpr);
+    if (this.canvas.width !== bw || this.canvas.height !== bh) {
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+    }
+
+    // Damped spring camera + gentle idle turntable spin
+    if (this.autoRotate) this.targetYaw += dtMs * 0.00038;
+    const k = 1 - Math.exp(-dtMs * 0.010);
+    this.yaw += (this.targetYaw - this.yaw) * k;
+    this.pitch += (this.targetPitch - this.pitch) * k;
+    this.dist += (this.targetDist - this.dist) * k;
+
+    const gl = this.gl;
+    gl.viewport(0, 0, bw, bh);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (this.flir) gl.clearColor(0.04, 0.07, 0.10, 1);
+    else gl.clearColor(0.06, 0.08, 0.11, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const lookY = 0.56;
+    const cosP = Math.cos(this.pitch);
+    const eye = [
+      Math.cos(this.yaw) * cosP * this.dist,
+      lookY + Math.sin(this.pitch) * this.dist,
+      Math.sin(this.yaw) * cosP * this.dist
+    ];
+    const proj = mat4Perspective(40 * (Math.PI / 180), cssW / Math.max(1, cssH), 0.1, 60);
+    const view = mat4LookAt(eye, [0, lookY, 0], [0, 1, 0]);
+    const vp = mat4Mul(proj, view);
+
+    gl.useProgram(this.prog);
+    gl.uniform3fv(this.locs.uEyePos, eye);
+    gl.uniform3f(this.locs.uLightDir, 0.58, 0.88, 0.45);
+    gl.uniform1f(this.locs.uFlir, this.flir ? 1.0 : 0.0);
+    gl.uniform1f(this.locs.uTime, this._timeSec);
+
+    const ident = mat4Identity();
+    const stage = this._getBuffer('h3d:stage', buildHangarStageMesh);
+    const cube = this._getBuffer('h3d:cube', buildUnitCubeMesh);
+    this._drawMesh(stage, vp, ident, { emissive: 0 });
+
+    // 1. Draw Main Inspected 3D Unit Rig on Turntable!
+    const rig = getUnitRig3D(this.typeId, this.faction);
+    const unitScale = 1.15;
+    const unitRoot = mat4TRS(0, 0.03, 0, 0, 0, 0, unitScale, unitScale, unitScale);
+    const nodeMats = rig.computeNodeMatrices(unitRoot, {
+      timeSec: this._timeSec,
+      seed: 1,
+      turretYaw: Math.sin(this._timeSec * 0.7) * 0.28
+    });
+
+    const scars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      if ((this.sectors[sIdx] || 0) >= NODE_DAMAGED) {
+        const sc = rig.sectorCenters[sIdx] || [0, 0.4, 0];
+        scars[sIdx] = [sc[0], sc[1], sc[2], this.sectors[sIdx] >= NODE_DESTROYED ? 0.52 : 0.30];
+      }
+    }
+
+    for (let i = 0; i < rig.nodes.length; i++) {
+      const node = rig.nodes[i];
+      if (!node.vertices || !node.vertices.length) continue;
+      if (node.hideWhenDestroyed && node.sectorIdx >= 0 && this.sectors[node.sectorIdx] >= NODE_DESTROYED) {
+        continue;
+      }
+      const buf = this._getBuffer(`rig:${rig.id}:${this.faction}:${node.name}`, node.vertices);
+      const model = nodeMats.get(node.name) || unitRoot;
+      const charred = node.sectorIdx >= 0 && this.sectors[node.sectorIdx] >= NODE_DESTROYED;
+      this._drawMesh(buf, vp, model, {
+        scars,
+        tint: charred ? [0.45, 0.38, 0.35] : [1, 1, 1]
+      });
+    }
+
+    // 2. If EW Jammer Toggle is ON -> Draw Real 3D EW Truck beside turntable!
+    if (this.ewActive) {
+      const ewRig = getUnitRig3D('ew', this.faction);
+      const ewRoot = mat4TRS(-2.35, -0.04, -1.45, 0, 0.62, 0, 0.85, 0.85, 0.85);
+      const ewMats = ewRig.computeNodeMatrices(ewRoot, { timeSec: this._timeSec, seed: 3 });
+      for (const n of ewRig.nodes) {
+        if (!n.vertices?.length) continue;
+        const buf = this._getBuffer(`rig:ew:${this.faction}:${n.name}`, n.vertices);
+        this._drawMesh(buf, vp, ewMats.get(n.name) || ewRoot);
+      }
+    }
+
+    // 3. Live 3D Test-Fire Projectile & Impact Simulation!
+    if (this._shot) {
+      this._renderTestShot(dtMs, vp, unitScale, cube);
+    }
+
+    // 4. Translucent Pass: 3D X-Ray Armor Sector Halos + Translucent Violet EW Dome!
+    gl.depthMask(false);
+    if (this.xray) {
+      const profs = getSectorXrayProfile(this.typeId);
+      const pulse = 0.5 + 0.5 * Math.sin(this._timeSec * 6.0);
+      for (const p of profs) {
+        const sc = rig.sectorCenters[p.idx] || [0, 0.4, 0];
+        const isSel = p.idx === this.selectedSector;
+        const sScale = isSel ? 0.52 + pulse * 0.08 : 0.36;
+        const mHalo = mat4TRS(sc[0] * unitScale, sc[1] * unitScale + 0.03, sc[2] * unitScale, 0, 0, 0, sScale, sScale * 0.72, sScale);
+        this._drawMesh(cube, vp, mHalo, {
+          tint: p.col,
+          emissive: 0.92,
+          alpha: isSel ? 0.44 : 0.22,
+          pulseRim: true
+        });
+      }
+    }
+    if (this.ewActive) {
+      const dome = this._getBuffer('h3d:ewdome', buildEwDemoDomeMesh);
+      const dMat = mat4TRS(-0.85, -0.05, -0.55, 0, 0, 0, 1.0, 0.72, 1.0);
+      this._drawMesh(dome, vp, dMat, {
+        tint: [0.76, 0.36, 1.0],
+        emissive: 0.85,
+        alpha: 0.34,
+        pulseRim: true
+      });
+    }
+    gl.depthMask(true);
+
+    // 5. Update Projected 2D Clickable X-Ray Pins over Canvas
+    this._updateProjectedPins(rig, vp, cssW, cssH, unitScale);
+
+    this._frameCount++;
+    this.canvas.dataset.unitId = this.typeId;
+    this.canvas.dataset.faction = this.faction;
+    this.canvas.dataset.xray = this.xray ? '1' : '0';
+    this.canvas.dataset.ew = this.ewActive ? '1' : '0';
+    this.canvas.dataset.flir = this.flir ? '1' : '0';
+    this.canvas.dataset.frames = String(this._frameCount);
+  }
+
+  _renderTestShot(dtMs, vp, unitScale, cube) {
+    const s = this._shot;
+    s.elapsed += dtMs;
+    if (s.elapsed >= s.duration) {
+      this._shot = null;
+      return;
+    }
+
+    const impactT = s.kind === 'tank_front' ? 0.24 : 0.56;
+    const p = clamp(s.elapsed / s.duration, 0, 1);
+    const hitW = [s.hitPt[0] * unitScale, s.hitPt[1] * unitScale + 0.04, s.hitPt[2] * unitScale];
+    const startW = s.kind === 'tank_front'
+      ? [hitW[0] + 5.6, hitW[1] + 0.15, hitW[2] + 0.2]
+      : [hitW[0] + 3.4, hitW[1] + 3.1, hitW[2] + 2.4];
+
+    if (p < impactT) {
+      const k = p / impactT;
+      const px = startW[0] + (hitW[0] - startW[0]) * k;
+      const py = startW[1] + (hitW[1] - startW[1]) * k + (s.kind === 'tank_front' ? 0 : Math.sin(k * Math.PI) * 0.45);
+      const pz = startW[2] + (hitW[2] - startW[2]) * k;
+      const yaw = Math.atan2(-(hitW[2] - startW[2]), hitW[0] - startW[0]);
+
+      if (s.kind === 'tank_front') {
+        const sabot = this._getBuffer('h3d:sabot', buildSabotMesh);
+        this._drawMesh(sabot, vp, mat4TRS(px, py, pz, 0, yaw, 0, 1, 1, 1), { emissive: 0.95 });
+      } else {
+        const isFiber = s.kind === 'fpv_fiber';
+        const drone = this._getBuffer(isFiber ? 'h3d:fpv_fib' : 'h3d:fpv_rad', () => buildFpvDroneMesh(isFiber));
+        this._drawMesh(drone, vp, mat4TRS(px, py, pz, 0, yaw, -0.32, 0.95, 0.95, 0.95), { emissive: 0.25 });
+        // Continuous gleaming cyan optical-fiber wire trailing behind fiber drone!
+        if (isFiber) {
+          for (let i = 1; i <= 14; i++) {
+            const tk = k * (1 - i / 15);
+            const fx = startW[0] + (hitW[0] - startW[0]) * tk;
+            const fy = startW[1] + (hitW[1] - startW[1]) * tk + Math.sin(tk * Math.PI) * 0.45;
+            const fz = startW[2] + (hitW[2] - startW[2]) * tk;
+            this._drawMesh(cube, vp, mat4TRS(fx, fy, fz, 0, yaw, 0, 0.22, 0.025, 0.025), {
+              tint: [0.46, 0.94, 1.0],
+              emissive: 0.95
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    // Impact / EW Jam Trigger (fires once!)
+    const postP = clamp((p - impactT) / (1 - impactT), 0, 1);
+    if (!s.impactTriggered) {
+      s.impactTriggered = true;
+      if (s.jammed) {
+        soundEngine.playEwHum?.();
+        this._setBanner(t(this.lang, 'hangar.shot.result_jammed'), 'violet');
+      } else if (s.kind === 'tank_front' && s.isHeavy) {
+        this.sectors[0] = Math.max(this.sectors[0], NODE_DAMAGED);
+        soundEngine.playImpactBreach?.({ killed: false, archetype: 'vehicle', sectorIdx: 0 });
+        this._setBanner(t(this.lang, 'hangar.shot.result_era_blocked'), 'green');
+        this._syncUI();
+      } else {
+        this.sectors[s.targetSector] = NODE_DESTROYED;
+        soundEngine.playImpactBreach?.({ killed: false, archetype: 'vehicle', sectorIdx: s.targetSector });
+        this._setBanner(
+          s.kind === 'fpv_fiber' && this.ewActive
+            ? t(this.lang, 'hangar.shot.result_fiber_pierced')
+            : s.kind === 'tank_front'
+              ? t(this.lang, 'hangar.shot.result_tank_pierced')
+              : t(this.lang, 'hangar.shot.result_roof_breach'),
+          s.kind === 'fpv_fiber' ? 'cyan' : 'red'
+        );
+        this._syncUI();
+      }
+    }
+
+    if (s.jammed) {
+      // Radio drone sparks violet, loses control & tumbles off turntable onto concrete floor!
+      const jamOrigin = [
+        startW[0] + (hitW[0] - startW[0]) * 0.56,
+        startW[1] + (hitW[1] - startW[1]) * 0.56,
+        startW[2] + (hitW[2] - startW[2]) * 0.56
+      ];
+      const drone = this._getBuffer('h3d:fpv_rad', () => buildFpvDroneMesh(false));
+      const dx = jamOrigin[0] + postP * 1.1;
+      const dz = jamOrigin[2] + postP * 1.4;
+      const dy = Math.max(0.06, jamOrigin[1] - postP * postP * 4.2);
+      this._drawMesh(drone, vp, mat4TRS(dx, dy, dz, postP * 9, postP * 7, postP * 11, 0.9, 0.9, 0.9), {
+        tint: [0.85, 0.48, 1.0],
+        emissive: 0.5
+      });
+      // Violet EW static sparks
+      const rng = makeRng3D(s.seed);
+      for (let i = 0; i < 10; i++) {
+        const a = rng() * Math.PI * 2;
+        const r = 0.25 + postP * 1.4;
+        this._drawMesh(cube, vp, mat4TRS(dx + Math.cos(a) * r, dy + rng() * 0.6, dz + Math.sin(a) * r, 0, 0, 0, 0.08, 0.08, 0.08), {
+          tint: [0.84, 0.42, 1.0],
+          emissive: 1.0,
+          alpha: clamp(1 - postP * 1.1, 0, 1)
+        });
+      }
+    } else {
+      // Real molten breach flash + flying 3D ERA bricks & glowing orange embers!
+      const glow = Math.max(0.15, 0.85 * (1 - postP * 0.72));
+      this._drawMesh(cube, vp, mat4TRS(hitW[0], hitW[1], hitW[2], postP * 3, postP * 4, 0, glow, glow, glow), {
+        tint: [1.0, 0.78 - postP * 0.42, 0.16],
+        emissive: 1.0,
+        alpha: clamp(1 - postP * 0.85, 0.15, 1)
+      });
+      const rng = makeRng3D(s.seed);
+      const count = 14;
+      for (let i = 0; i < count; i++) {
+        const a = rng() * Math.PI * 2;
+        const spd = 1.2 + rng() * 2.8;
+        const vy = 1.8 + rng() * 3.0;
+        const bx = hitW[0] + Math.cos(a) * spd * postP;
+        const bz = hitW[2] + Math.sin(a) * spd * postP;
+        const by = Math.max(0.05, hitW[1] + vy * postP - 3.8 * postP * postP);
+        const isSpark = i >= count - 5;
+        const sc = isSpark ? 0.07 : 0.18 + rng() * 0.10;
+        this._drawMesh(cube, vp, mat4TRS(bx, by, bz, postP * 8 + i, postP * 6, i, sc, sc * 0.55, sc * 0.85), {
+          tint: isSpark ? [1.0, 0.76, 0.22] : [0.24, 0.30, 0.22],
+          emissive: isSpark ? 1.0 : 0.12,
+          alpha: isSpark ? clamp(1 - postP * 1.1, 0, 1) : 1.0
+        });
+      }
+    }
+  }
+
+  _updateProjectedPins(rig, vp, cssW, cssH, unitScale) {
+    if (!this.pinsWrap) return;
+    if (!this.xray) {
+      this.pinsWrap.innerHTML = '';
+      return;
+    }
+    const profs = getSectorXrayProfile(this.typeId);
+    if (this.pinsWrap.children.length !== 4) {
+      this.pinsWrap.innerHTML = '';
+      for (let i = 0; i < 4; i++) {
+        const pin = document.createElement('button');
+        pin.type = 'button';
+        pin.className = 'h3d-pin';
+        pin.dataset.sectorIdx = String(i);
+        pin.textContent = String(i + 1);
+        pin.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.focusSector(i);
+        });
+        this.pinsWrap.appendChild(pin);
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const pin = this.pinsWrap.children[i];
+      const sc = rig.sectorCenters[i] || [0, 0.4, 0];
+      const pt = projectWorldToScreen(sc[0] * unitScale, sc[1] * unitScale + 0.05, sc[2] * unitScale, vp, cssW, cssH);
+      if (pt && pt.x > 16 && pt.x < cssW - 16 && pt.y > 16 && pt.y < cssH - 16) {
+        pin.style.display = 'flex';
+        pin.style.left = `${pt.x}px`;
+        pin.style.top = `${pt.y}px`;
+        pin.style.borderColor = profs[i].hex;
+        pin.classList.toggle('active', i === this.selectedSector);
+      } else {
+        pin.style.display = 'none';
+      }
+    }
+  }
+}
+
+export const hangar3d = new Hangar3DController();
