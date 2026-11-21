@@ -2470,3 +2470,199 @@ button, select {
   0%, 100% { box-shadow: 0 0 8px rgba(251, 191, 36, 0.55); }
   50% { box-shadow: 0 0 22px rgba(253, 224, 71, 0.95); }
 }
+
+/* ── 2.5D Armor & Strongpoint Impact Cutaway ("Морской бой") ── */
+#impact-cutaway-wrap {
+  position: absolute;
+  left: 14px;
+  bottom: 52px;
+  width: 494px;
+  max-width: calc(100% - 228px);
+  background: rgba(9, 13, 19, 0.97);
+  border: 1.5px solid rgba(245, 158, 11, 0.85);
+  border-radius: 5px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.84), 0 0 0 1px rgba(245, 158, 11, 0.2);
+  z-index: 34;
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#impact-cutaway-wrap.ic-kill {
+  border-color: rgba(239, 68, 68, 0.95);
+  box-shadow: 0 14px 40px rgba(127, 29, 29, 0.52), 0 0 0 1px rgba(239, 68, 68, 0.35);
+}
+
+.ic-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  background: linear-gradient(90deg, rgba(28, 22, 14, 0.98), rgba(14, 20, 28, 0.98));
+  border-bottom: 1px solid rgba(245, 158, 11, 0.32);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #fde68a;
+}
+
+#impact-cutaway-wrap.ic-kill .ic-header {
+  background: linear-gradient(90deg, rgba(58, 14, 18, 0.98), rgba(18, 14, 20, 0.98));
+  border-bottom-color: rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.ic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+#impact-cutaway-wrap.ic-kill .ic-dot {
+  background: #ef4444;
+}
+
+.ic-skip {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  color: #94a3b8;
+  opacity: 0.85;
+}
+
+#impact-cutaway-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* ── Right Inspector & Combat Preview 4-Sector "Battleships" Armor Card ── */
+.insp-dmg-block {
+  margin-top: 7px;
+  padding: 6px 7px;
+  background: rgba(10, 15, 22, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 4px;
+}
+
+.insp-dmg-block.enemy-scan {
+  margin-top: 0;
+  margin-bottom: 8px;
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(24, 16, 12, 0.9);
+}
+
+.insp-dmg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: #fbbf24;
+  margin-bottom: 5px;
+}
+
+.insp-dmg-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.insp-dmg-canvas {
+  width: 74px;
+  height: 64px;
+  flex-shrink: 0;
+  background: rgba(15, 23, 34, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 3px;
+}
+
+.insp-dmg-nodes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dmg-node-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9.5px;
+  line-height: 1.25;
+  padding: 1.5px 4px;
+  border-radius: 2px;
+  border-left: 2px solid #4ade80;
+  background: rgba(30, 41, 59, 0.45);
+  color: #cbd5e1;
+}
+
+.dmg-node-row.damaged {
+  border-left-color: #fb923c;
+  background: rgba(124, 45, 18, 0.35);
+  color: #fed7aa;
+}
+
+.dmg-node-row.destroyed {
+  border-left-color: #ef4444;
+  background: rgba(127, 29, 29, 0.45);
+  color: #fecaca;
+  text-decoration: line-through;
+}
+
+.dmg-node-row.alive-target {
+  border-left-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.28);
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.dmg-node-badge {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+
+.insp-dmg-hint {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 10px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.cp-dmg-strip {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(15, 21, 30, 0.92);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-dmg-info {
+  flex: 1;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #fde68a;
+}
+
+.cp-dmg-vec {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: #fbbf24;
+  font-size: 10px;
+}

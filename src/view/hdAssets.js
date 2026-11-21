@@ -4487,6 +4487,131 @@ function bakeVfxSprites() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// PRE-BAKED PERMANENT SECTOR BATTLE-SCAR DECALS (80×80 logical, anchor 40,48)
+// Drawn directly atop wounded 2.5D unit sprites on the map — ZERO FPS drop!
+// ═══════════════════════════════════════════════════════════════════════
+
+function bakeScarDecal(archetype, sectorIdx, side = 'right', isFlir = false, isKo = false) {
+  return createSprite(80, 80, 40, 48, (ctx) => {
+    const sootCol = isFlir ? 'rgba(10, 14, 18, 0.72)' : 'rgba(10, 8, 7, 0.82)';
+    const emberOuter = isFlir ? 'rgba(255, 255, 255, 0.92)' : 'rgba(249, 115, 22, 0.94)';
+    const emberInner = isFlir ? '#ffffff' : '#fef08a';
+    const rScale = isKo ? 1.28 : 0.95;
+
+    const paintBreach = (cx, cy, rx, ry) => {
+      // Charred blast soot smudge around penetration
+      ctx.fillStyle = sootCol;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * 1.65 * rScale, ry * 1.55 * rScale, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Jagged black penetration hole with molten orange-white rim
+      ctx.fillStyle = '#070606';
+      ctx.beginPath();
+      ctx.moveTo(cx - rx * rScale, cy);
+      ctx.lineTo(cx - rx * 0.4 * rScale, cy - ry * rScale);
+      ctx.lineTo(cx + rx * 0.7 * rScale, cy - ry * 0.8 * rScale);
+      ctx.lineTo(cx + rx * rScale, cy + ry * 0.2 * rScale);
+      ctx.lineTo(cx + rx * 0.2 * rScale, cy + ry * rScale);
+      ctx.lineTo(cx - rx * 0.7 * rScale, cy + ry * 0.7 * rScale);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = emberOuter;
+      ctx.lineWidth = isKo ? 1.35 : 0.95;
+      ctx.stroke();
+      // Smoldering ember coal core
+      ctx.fillStyle = emberInner;
+      ctx.beginPath();
+      ctx.ellipse(cx + 0.5, cy, rx * 0.34 * rScale, ry * 0.3 * rScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    if (archetype === 'vehicle') {
+      if (sectorIdx === 0) {
+        // FRONT / VLD GLACIS: blasted-off frontal ERA gap + scorched penetration on nose
+        paintBreach(-11.5, 1.5, 4.4, 2.8);
+        // Bent jagged ERA frame scrap sticking off nose
+        ctx.strokeStyle = isFlir ? '#8fa4ba' : '#3a342e';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(-15, -1); ctx.lineTo(-18.5, -3.5);
+        ctx.moveTo(-10, 4); ctx.lineTo(-13, 7);
+        ctx.stroke();
+      } else if (sectorIdx === 1) {
+        // FLANK / TRACKS / SIDE SKIRT: ripped ERA skirt panel + dangling snapped track + ember hole
+        const fx = side === 'left' ? -1.5 : 7.5;
+        const fy = side === 'left' ? 7.2 : 3.2;
+        paintBreach(fx, fy, 4.8, 3.0);
+        // Crooked peeled-down side skirt & snapped track link hanging onto ground!
+        ctx.fillStyle = isFlir ? '#2d353e' : '#1b1d1f';
+        ctx.beginPath();
+        ctx.moveTo(fx - 4, fy + 2.5);
+        ctx.lineTo(fx + 5, fy + 0.2);
+        ctx.lineTo(fx + 7.5, fy + 5.8);
+        ctx.lineTo(fx - 1.5, fy + 7.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#090a0c'; ctx.lineWidth = 0.85; ctx.stroke();
+        if (isKo) {
+          // Torn loose track loop lying in dirt beneath flank
+          ctx.strokeStyle = '#101214';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(fx - 6, fy + 5.2); ctx.quadraticCurveTo(fx + 2, fy + 9.2, fx + 9.5, fy + 4.2);
+          ctx.stroke();
+        }
+      } else if (sectorIdx === 2) {
+        // TURRET / OPTICS / ROOF: blown-open roof hole + crooked smoking hatch
+        paintBreach(-1.5, -6.5, 4.4, 2.8);
+        ctx.strokeStyle = isFlir ? '#cbd8e6' : '#262b26';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(1.5, -9.2); ctx.lineTo(6.2, -13.8);
+        ctx.stroke();
+      } else {
+        // REAR / MTO / ENGINE DECK: blackened oil-soot breach + bright orange-hot engine fire crack
+        paintBreach(9.5, -6.8, 5.0, 3.1);
+        ctx.strokeStyle = isFlir ? '#ffffff' : '#ea580c';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(6.5, -7.8); ctx.lineTo(13.5, -5.2);
+        ctx.stroke();
+      }
+    } else {
+      // STRONGPOINT / SQUAD PERMANENT SCARS
+      if (sectorIdx === 0) {
+        // PARAPET / SANDBAGS: blown-open sandbag mound + spilled tan sand & blast scorch
+        paintBreach(-3.5, 7.5, 4.8, 2.5);
+        if (!isFlir) {
+          ctx.fillStyle = 'rgba(182, 158, 110, 0.78)';
+          ctx.beginPath(); ctx.ellipse(-7.5, 9.8, 4.2, 1.8, 0.2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(2.2, 10.2, 3.4, 1.5, -0.2, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (sectorIdx === 1) {
+        // MAST / ANTENNA / WEAPON: snapped bent mast leaning sideways + scorch base
+        paintBreach(5.5, -10.5, 3.2, 2.2);
+        ctx.strokeStyle = isFlir ? '#cbd8e6' : '#94a3b8';
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(4.5, -9.5); ctx.lineTo(15.5, -15.5); ctx.lineTo(19.5, -6.0);
+        ctx.stroke();
+      } else if (sectorIdx === 2) {
+        // DUGOUT SHELTER: burned tattered camo net & splintered roof timbers
+        paintBreach(-1.5, -3.5, 5.2, 3.2);
+        ctx.strokeStyle = isFlir ? '#7c8ea0' : '#6e4e2c';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-6, -2); ctx.lineTo(-11, -7.5);
+        ctx.moveTo(2, -4); ctx.lineTo(8, -9.5);
+        ctx.stroke();
+      } else {
+        // FIELD AMMO / GENERATOR: charred smoking crate / cracked generator with coals
+        paintBreach(11.5, 5.2, 4.2, 2.5);
+      }
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 // PUBLIC HD ATLAS MANAGER (Memoized per weather + FLIR, O(1) drawImage blits)
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -4495,6 +4620,7 @@ export class HdAtlasManager {
     this._weatherCache = new Map();
     this._units = new Map();
     this._supplyHubs = new Map();
+    this._scars = new Map();
     this._vfx = null;
     this._ready = false;
   }
@@ -4580,6 +4706,17 @@ export class HdAtlasManager {
     if (!sp) {
       sp = bakeSupplyHub(faction, isFlir);
       this._supplyHubs.set(key, sp);
+    }
+    return sp;
+  }
+
+  getScarDecal(archetype, sectorIdx, side = 'right', isFlir = false, isKo = false) {
+    if (typeof document === 'undefined') return null;
+    const key = `${archetype}:${sectorIdx}:${side}:${isFlir ? 'flir' : 'opt'}:${isKo ? 'ko' : 'dmg'}`;
+    let sp = this._scars.get(key);
+    if (!sp) {
+      sp = bakeScarDecal(archetype, sectorIdx, side, isFlir, isKo);
+      this._scars.set(key, sp);
     }
     return sp;
   }

@@ -29,6 +29,13 @@ import {
 } from '../core/map.js';
 import { t } from '../i18n.js';
 import { hdAtlas } from './hdAssets.js';
+import {
+  damageTracker,
+  drawDamageSilhouetteDiagram,
+  NODE_INTACT,
+  NODE_DESTROYED
+} from './damageModel.js';
+import { impactCutaway } from './impactCutaway.js';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -1414,6 +1421,25 @@ export const UnitGfx = {
         const hdSp = hdAtlas.getUnitSprite(spriteType, faction, isFlir, isDamaged);
         if (hdSp) {
           hdAtlas.blit(ctx, hdSp, 0, 0);
+          // Permanent Battleships sector battle-scar decals directly on the wounded unit's hull!
+          if (unit.maxHp > 0 && unit.hp < unit.maxHp) {
+            const dmgRec = damageTracker.getRecord(unit);
+            if (dmgRec?.sectors) {
+              for (let sIdx = 0; sIdx < 4; sIdx++) {
+                const stVal = dmgRec.sectors[sIdx];
+                if (stVal > NODE_INTACT) {
+                  const scarSp = hdAtlas.getScarDecal(
+                    dmgRec.archetype,
+                    sIdx,
+                    dmgRec.flankSide,
+                    isFlir,
+                    stVal >= NODE_DESTROYED
+                  );
+                  if (scarSp) hdAtlas.blit(ctx, scarSp, 0, 0);
+                }
+              }
+            }
+          }
           hdAtlas.drawAnimatedUnitOverlay(ctx, spriteType, faction, timeMs, isFlir);
           return;
         }
@@ -2608,6 +2634,7 @@ export class Renderer {
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._pendingCutaways = [];
     this._perfSamples = new Float32Array(60);
     this._perfCount = 0;
     this._perfIdx = 0;
@@ -2647,6 +2674,18 @@ export class Renderer {
     this.floatingTexts = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._pendingCutaways = [];
+    damageTracker.reset();
+    impactCutaway.dismiss();
+  }
+
+  isCutawayActive() {
+    return impactCutaway.isActive() || this._pendingCutaways.length > 0;
+  }
+
+  dismissCutaway() {
+    this._pendingCutaways = [];
+    impactCutaway.dismiss();
   }
 
   /**
@@ -2832,9 +2871,23 @@ export class Renderer {
           blocking: true
         });
       } else if (ev.type === 'damage') {
-        const delay = projectileEndMs > 0 ? projectileEndMs * 0.85 : 0;
-        const dmgText = `-${ev.amount}`;
-        this.spawnFloatingText(ev.x, ev.y, dmgText, ev.killed ? '#ff5252' : '#fbbf24', delay);
+        const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
+        const rep = ev.impactReport || null;
+        if (rep) {
+          const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
+          this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
+          // Sync large 2.5D Armor Destruction Cutaway right onto weapon impact moment
+          this._pendingCutaways.push({
+            report: rep,
+            lang,
+            delay: projectileEndMs > 0 ? Math.min(projectileEndMs * 0.74, 960) : 40
+          });
+        } else {
+          const fallbackBadge = ev.killed
+            ? t(lang, 'dmg.badge.veh.cookoff')
+            : t(lang, 'dmg.badge.veh.flank_right');
+          this.spawnBreachTag(ev.x, ev.y, fallbackBadge, ev.killed ? 'kill' : 'breach', delay);
+        }
         if (ev.killed && ev.x !== undefined && ev.y !== undefined) {
           // Persist smoldering battlefield wreck decal purely in presentation layer (zero state mutation)
           if (this._wrecks.length < 18 && !this._wrecks.some((w) => w.x === ev.x && w.y === ev.y)) {
@@ -2910,9 +2963,32 @@ export class Renderer {
           triggered: false,
           blocking: false
         });
-        this.spawnFloatingText(ev.x, ev.y, `-${ev.damage || 60}`, '#ef4444', 0);
+        const mineBadge = ev.impactReport
+          ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
+          : t(lang, 'dmg.badge.veh.flank_left');
+        this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
+        if (ev.impactReport) {
+          this._pendingCutaways.push({ report: ev.impactReport, lang, delay: 80 });
+        }
       }
     }
+  }
+
+  /**
+   * Spawn crisp tactical subsystem breach callout tag (replaces arcade "-70" jumping numbers).
+   */
+  spawnBreachTag(gx, gy, text, severity = 'breach', delayMs = 0) {
+    this.floatingTexts.push({
+      kind: 'breach_tag',
+      gx,
+      gy,
+      text: String(text),
+      severity,
+      color: severity === 'kill' ? '#fecaca' : '#fde68a',
+      delay: delayMs,
+      elapsed: 0,
+      duration: severity === 'kill' ? 1750 : 1500
+    });
   }
 
   /**
@@ -3117,11 +3193,27 @@ export class Renderer {
     // 10. Minimap
     this._renderMinimap(state, timeSec);
 
-    // 11. Procedural PiP Action / FPV Cam
+    // 11. Procedural PiP Action / FPV Cam & 2.5D Armor Destruction Cutaway
     if (uiState.pipEnabled === false) {
       if (this._pipState) this.hidePipCam();
     } else if (this._pipState) {
       this._updateAndRenderPip(dtMs, timeSec);
+    }
+
+    if (this._pendingCutaways.length > 0) {
+      const nextCut = [];
+      for (const item of this._pendingCutaways) {
+        item.delay -= dtMs;
+        if (item.delay <= 0) {
+          impactCutaway.trigger(item.report, item.lang);
+        } else {
+          nextCut.push(item);
+        }
+      }
+      this._pendingCutaways = nextCut;
+    }
+    if (impactCutaway.isActive()) {
+      impactCutaway.updateAndRender(dtMs, timeSec);
     }
 
     // Lightweight rolling frame-time telemetry (strict < 8ms budget verification)
@@ -4013,8 +4105,114 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 2. Hovered destination route safety / supply tooltip (topmost, opaque dark backing)
+    // 2. Hover "Battleships" 4-Sector Armor/Strongpoint Callout Card on wounded or targeted visible units
     const hov = state.hoverTile;
+    if (hov && isInBounds(state, hov.x, hov.y)) {
+      const hu = getUnitAt(state, hov.x, hov.y);
+      const isVisibleEnemy =
+        hu &&
+        hu.alive &&
+        hu.team !== 'player' &&
+        (hu.spotted || (!state.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
+      const isWoundedAlly = hu && hu.alive && hu.team === 'player' && hu.maxHp > 0 && hu.hp < hu.maxHp;
+      const isAimingAtEnemy =
+        isVisibleEnemy &&
+        sel &&
+        sel.alive &&
+        sel.team === 'player' &&
+        (state.highlights?.attack || []).some((tg) => tg.x === hu.x && tg.y === hu.y);
+      const isWoundedEnemy = isVisibleEnemy && hu.maxHp > 0 && hu.hp < hu.maxHp;
+
+      if (isWoundedEnemy || isAimingAtEnemy || isWoundedAlly) {
+        const dmgRec = damageTracker.getRecord(hu);
+        const def = UNIT_TYPES[hu.typeId];
+        const up = this._tileToWorld(state, hu.x, hu.y);
+        const incoming = isAimingAtEnemy ? damageTracker.previewIncomingSector(sel, hu) : null;
+        const breached = dmgRec ? dmgRec.sectors.filter((s) => s > NODE_INTACT).length : 0;
+        const finishHint = damageTracker.getFinishHint(hu, lang);
+        const unitLabel = def ? t(lang, def.nameKey) : hu.typeId;
+
+        const cw = 216;
+        const ch = 78;
+        const cx = up.x - cw * 0.5;
+        const cy = up.y - ch - 36;
+
+        ctx.save();
+        // Opaque crisp tactical dark card shadow & frame
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        roundRectPath(ctx, cx + 2, cy + 2.5, cw, ch, 5);
+        ctx.fill();
+
+        roundRectPath(ctx, cx, cy, cw, ch, 5);
+        ctx.fillStyle = 'rgba(10, 15, 22, 0.96)';
+        ctx.fill();
+        ctx.strokeStyle = isAimingAtEnemy
+          ? '#f59e0b'
+          : hu.team !== 'player'
+            ? '#ef4444'
+            : '#38bdf8';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Left: Live 4-sector Battleships silhouette diagram (64×56)
+        ctx.fillStyle = 'rgba(15, 23, 34, 0.9)';
+        roundRectPath(ctx, cx + 6, cy + 10, 62, 58, 3);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        drawDamageSilhouetteDiagram(ctx, dmgRec, {
+          x: cx + 7,
+          y: cy + 11,
+          w: 60,
+          h: 56,
+          highlightSectorIdx: incoming ? incoming.sectorIdx : -1
+        });
+
+        // Right: Target name, thin HP bar, breached count & finish-off prompt
+        const tx = cx + 74;
+        const maxTw = cw - 80;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = hu.team !== 'player' ? '#fca5a5' : '#bae6fd';
+        ctx.fillText(unitLabel, tx, cy + 8, maxTw);
+
+        // Thin precision HP bar
+        const hpRatio = clamp((hu.hp || 0) / Math.max(1, hu.maxHp || 1), 0, 1);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(tx, cy + 23, maxTw - 44, 5);
+        ctx.fillStyle = hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444';
+        ctx.fillRect(tx, cy + 23, (maxTw - 44) * hpRatio, 5);
+        ctx.font = 'bold 8.5px monospace';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(`${hu.hp}/${hu.maxHp}`, tx + maxTw - 41, cy + 21, 41);
+
+        // Node breach counter
+        ctx.font = 'bold 9.5px monospace';
+        ctx.fillStyle = breached > 0 ? '#fbbf24' : '#4ade80';
+        ctx.fillText(t(lang, 'dmg.nodes_breached', { n: breached }), tx, cy + 33, maxTw);
+
+        // Tactical finish-off / incoming impact prompt
+        ctx.font = 'bold 8.8px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = '#fde68a';
+        const line2 = incoming
+          ? t(lang, 'dmg.next_impact', { sector: t(lang, incoming.nameKey) })
+          : finishHint.split('•').pop().trim();
+        ctx.fillText(line2, tx, cy + 48, maxTw);
+
+        if (incoming && breached > 0) {
+          ctx.font = '8.2px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#f87171';
+          const shortFinish = finishHint.split('•').pop().trim();
+          ctx.fillText(shortFinish, tx, cy + 61, maxTw);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // 3. Hovered destination route safety / supply tooltip (topmost, opaque dark backing)
     const rawPath = uiState.hoverPath;
     if (!sel || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
 
@@ -5264,17 +5462,36 @@ export class Renderer {
       if (tNorm >= 1) continue;
 
       const p = this._tileToWorld(state, ft.gx, ft.gy);
-      const lift = tNorm * 28;
-      const alpha = tNorm < 0.7 ? 1 : (1 - tNorm) / 0.3;
+      const lift = tNorm * (ft.kind === 'breach_tag' ? 22 : 28);
+      const alpha = tNorm < 0.72 ? 1 : (1 - tNorm) / 0.28;
 
       ctx.save();
       ctx.globalAlpha = clamp(alpha, 0, 1);
-      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-      ctx.fillText(ft.text, p.x + 1, p.y - 28 - lift + 1);
-      ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, p.x, p.y - 28 - lift);
+      if (ft.kind === 'breach_tag') {
+        const isKill = ft.severity === 'kill';
+        ctx.font = 'bold 9.5px monospace';
+        const tw = ctx.measureText(ft.text).width + 14;
+        const bh = 17;
+        const bx = p.x - tw * 0.5;
+        const by = p.y - 38 - lift;
+        roundRectPath(ctx, bx, by, tw, bh, 3);
+        ctx.fillStyle = isKill ? 'rgba(54, 10, 14, 0.94)' : 'rgba(14, 18, 25, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = isKill ? '#ef4444' : '#f59e0b';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isKill ? '#fecaca' : '#fde68a';
+        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+      } else {
+        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+        ctx.fillText(ft.text, p.x + 1, p.y - 28 - lift + 1);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, p.x, p.y - 28 - lift);
+      }
       ctx.restore();
 
       next.push(ft);

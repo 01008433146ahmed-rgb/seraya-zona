@@ -33,6 +33,7 @@ import { AIController } from './core/ai.js';
 import { Renderer } from './view/renderer.js';
 import { soundEngine } from './view/sound.js';
 import { UIManager } from './view/ui.js';
+import { damageTracker } from './view/damageModel.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,6 +72,7 @@ export class GameLoop {
       activeIntelContact: null,
       hoverPath: null,
       hoverSafety: null,
+      hoveredEnemy: null,
       priorityTarget: null,
       relationships: null,
       moveCostMap: null,
@@ -618,10 +620,81 @@ export class GameLoop {
     this.ui.announcePhase(this.state);
   }
 
+  /**
+   * Enrich damage/mine combat events with deterministic Battleships node impact reports
+   * purely in the presentation layer (ZERO state mutation).
+   */
+  _enrichDamageEvents(events, attacker = null, fallbackTarget = null, forcedMeta = null) {
+    if (!Array.isArray(events) || !this.state) return events;
+    const proj = events.find((e) => e && e.type === 'projectile') || null;
+    const aDef = attacker ? getUnitType(attacker.typeId) : null;
+    const fromX = forcedMeta?.fromX ?? proj?.fromX ?? attacker?.x ?? null;
+    const fromY = forcedMeta?.fromY ?? proj?.fromY ?? attacker?.y ?? null;
+    const warhead = forcedMeta?.warhead ?? proj?.warhead ?? aDef?.warhead ?? 'kinetic';
+    const attackerSprite = forcedMeta?.attackerSprite ?? proj?.spriteType ?? aDef?.spriteType ?? attacker?.typeId ?? 'inf';
+
+    let triggeredCutaway = false;
+    for (const ev of events) {
+      if (!ev || (ev.type !== 'damage' && ev.type !== 'mine')) continue;
+      let target = null;
+      if (ev.targetId != null) {
+        target = getUnitById(this.state, ev.targetId);
+      }
+      if (!target && ev.x !== undefined && ev.y !== undefined) {
+        target =
+          getUnitAt(this.state, ev.x, ev.y) ||
+          this.state.units?.find((u) => u.x === ev.x && u.y === ev.y && (!u.alive || u.hp <= 0)) ||
+          null;
+      }
+      if (!target) target = fallbackTarget;
+      if (!target) continue;
+
+      const isVisible =
+        target.team === 'player' ||
+        target.spotted ||
+        !this.state.fog?.player?.[target.y]?.[target.x];
+      const report = damageTracker.recordHit({
+        attacker,
+        target,
+        fromX,
+        fromY,
+        toX: ev.x ?? target.x,
+        toY: ev.y ?? target.y,
+        warhead: ev.type === 'mine' ? 'he_area' : warhead,
+        attackerSprite: ev.type === 'mine' ? 'mor' : attackerSprite,
+        damage: ev.amount ?? ev.damage ?? 0,
+        killed: Boolean(ev.killed || !target.alive || target.hp <= 0),
+        hpAfter: target.hp,
+        maxHp: target.maxHp
+      });
+      if (report && isVisible) {
+        // Only open 1 primary 2.5D cutaway per salvo (largest/primary target), while ALL damaged targets get scars & breach tags!
+        if (!triggeredCutaway) {
+          ev.impactReport = report;
+          triggeredCutaway = true;
+        } else {
+          // Keep badge tag without stacking overlapping cutaways on multi-target AOE
+          ev.impactReport = null;
+        }
+      }
+    }
+    return events;
+  }
+
   _playStepEffects(act) {
     if (!act) return;
     const events = act.events || [];
     if (events.length) {
+      const att = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+      const tgt = act.toX != null && act.toY != null ? getUnitAt(this.state, act.toX, act.toY) : null;
+      const meta =
+        act.type === 'hq'
+          ? {
+              warhead: 'he_area',
+              attackerSprite: act.supportId === 'hq_missile' ? 'crm' : 'mrl'
+            }
+          : null;
+      this._enrichDamageEvents(events, att, tgt, meta);
       this.renderer?.spawnCombatEvents(events, this.state.lang);
       for (const ev of events) {
         if (ev.type === 'projectile') soundEngine.playShot(ev.warhead, ev.spriteType);
@@ -683,6 +756,7 @@ export class GameLoop {
     this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res);
 
     if (res?.events?.length) {
+      this._enrichDamageEvents(res.events, attacker, defenderBefore);
       this.renderer?.spawnCombatEvents(res.events, this.state.lang);
       if (res.events.some((ev) => ev.type === 'explosion')) {
         soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1);
@@ -752,7 +826,13 @@ export class GameLoop {
           soundEngine.playShot('he_area', 'crm');
           soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
         }
-        if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        if (res.events?.length) {
+          this._enrichDamageEvents(res.events, null, clickedUnit, {
+            warhead: 'he_area',
+            attackerSprite: mode === 'hq_missile' ? 'crm' : 'mrl'
+          });
+          this.renderer?.spawnCombatEvents(res.events, lang);
+        }
         this.uiState.activeIntelContact = null;
         this.ui.hideIntelPopover();
         setActionMode(s, 'normal');
@@ -945,7 +1025,10 @@ export class GameLoop {
           this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
           if (res?.jammed) soundEngine.playEwHum();
           else soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
-          if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+          if (res?.events?.length) {
+            this._enrichDamageEvents(res.events, su, targetEnemy);
+            this.renderer?.spawnCombatEvents(res.events, lang);
+          }
           this._recomputeHighlights();
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
@@ -974,7 +1057,9 @@ export class GameLoop {
         }
         if (moveRes.mineTriggered) {
           soundEngine.playExplosion(1);
-          this.renderer?.spawnCombatEvents([{ type: 'mine', x: su.x, y: su.y, damage: moveRes.mineDamage }], lang);
+          const mineEvs = [{ type: 'mine', x: su.x, y: su.y, damage: moveRes.mineDamage, targetId: su.uid }];
+          this._enrichDamageEvents(mineEvs, null, su, { warhead: 'he_area', attackerSprite: 'mor' });
+          this.renderer?.spawnCombatEvents(mineEvs, lang);
         }
         if (moveRes.evacuated) {
           soundEngine.playSupply();
@@ -1013,7 +1098,10 @@ export class GameLoop {
         const res = CombatSystem.resolveAttack(s, su, x, y);
         soundEngine.playShot(suDef.warhead, suDef.spriteType);
         soundEngine.playExplosion(1.3);
-        if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        if (res?.events?.length) {
+          this._enrichDamageEvents(res.events, su, clickedUnit);
+          this.renderer?.spawnCombatEvents(res.events, lang);
+        }
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
@@ -1223,12 +1311,20 @@ export class GameLoop {
     if (!s || !s.hoverTile) {
       this.uiState.hoverPath = null;
       this.uiState.hoverSafety = null;
+      this.uiState.hoveredEnemy = null;
       this.uiState.relationships = null;
       return;
     }
 
     const { x, y } = s.hoverTile;
     const su = getSelectedUnit(s);
+    const hu = getUnitAt(s, x, y);
+    const isVisibleEnemy =
+      hu &&
+      hu.alive &&
+      hu.team !== 'player' &&
+      (hu.spotted || (!s.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
+    this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
 
     // Show tactical relationship arrows whenever a friendly unit is selected
     if (su && su.alive) {
@@ -1433,7 +1529,16 @@ export class GameLoop {
       this.togglePip();
       return;
     }
+    if (e.code === 'Space' && this.renderer?.isCutawayActive?.()) {
+      e.preventDefault();
+      this.renderer.dismissCutaway();
+      return;
+    }
     if (e.key === 'Escape') {
+      if (this.renderer?.isCutawayActive?.()) {
+        this.renderer.dismissCutaway();
+        return;
+      }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();

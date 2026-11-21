@@ -4,6 +4,14 @@
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import {
+  damageTracker,
+  getSectorCatalog,
+  drawDamageSilhouetteDiagram,
+  NODE_INTACT,
+  NODE_DAMAGED,
+  NODE_DESTROYED
+} from './damageModel.js';
+import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
   PHASES,
@@ -1819,13 +1827,117 @@ export class UIManager {
     el.classList.remove('hidden');
   }
 
+  _buildDamageBlockHtml(u, lang, opts = {}) {
+    const { isEnemyScan = false, incoming = null, canvasId = '' } = opts;
+    const rec = damageTracker.getRecord(u);
+    if (!rec) return '';
+    const def = getUnitType(u.typeId);
+    const catalog = getSectorCatalog(rec.archetype);
+    const anyDamaged = rec.sectors.some((s) => s > NODE_INTACT);
+    const breached = rec.sectors.filter((s) => s > NODE_INTACT).length;
+    const titleStr = isEnemyScan
+      ? `${t(lang, 'dmg.target_scan_title')} • ${def ? t(lang, def.nameKey) : u.typeId}`
+      : t(lang, rec.archetype === 'vehicle' ? 'dmg.title_vehicle' : 'dmg.title_strongpoint');
+
+    const rowsHtml = catalog
+      .map((sec, idx) => {
+        const st = rec.sectors[idx];
+        const isInc = incoming && incoming.sectorIdx === idx;
+        const secLabel =
+          idx === 1 && rec.archetype === 'vehicle' && st > NODE_INTACT
+            ? t(lang, rec.flankSide === 'left' ? 'dmg.sec.veh.flank_left' : 'dmg.sec.veh.flank_right')
+            : t(lang, sec.nameKey);
+        let cls = '';
+        let badge = t(lang, 'dmg.state_intact');
+        if (st === NODE_DESTROYED) {
+          cls = 'destroyed';
+          badge = `${t(lang, 'dmg.state_destroyed')} ✕`;
+        } else if (st === NODE_DAMAGED) {
+          cls = 'damaged';
+          badge = t(lang, 'dmg.state_damaged');
+        } else if (anyDamaged || isInc) {
+          cls = 'alive-target';
+          badge = isInc ? '◎' : t(lang, 'dmg.state_intact');
+        }
+        return `
+          <div class="dmg-node-row ${cls}">
+            <span>${idx + 1}. ${secLabel}</span>
+            <span class="dmg-node-badge">${badge}</span>
+          </div>`;
+      })
+      .join('');
+
+    const hintHtml =
+      isEnemyScan || anyDamaged
+        ? `<div class="insp-dmg-hint">${
+            incoming
+              ? `${t(lang, 'dmg.next_impact', { sector: t(lang, incoming.nameKey) })} • `
+              : ''
+          }${damageTracker.getFinishHint(u, lang)}</div>`
+        : '';
+
+    return `
+      <div class="insp-dmg-block ${isEnemyScan ? 'enemy-scan' : ''}">
+        <div class="insp-dmg-head">
+          <span>${titleStr}</span>
+          <span>${breached}/4</span>
+        </div>
+        <div class="insp-dmg-body">
+          <canvas class="insp-dmg-canvas" ${canvasId ? `id="${canvasId}"` : ''} width="74" height="64"></canvas>
+          <div class="insp-dmg-nodes">${rowsHtml}</div>
+        </div>
+        ${hintHtml}
+      </div>
+    `;
+  }
+
+  _paintDamageCanvas(canvasEl, u, opts = {}) {
+    if (!canvasEl || !u) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    drawDamageSilhouetteDiagram(ctx, u, {
+      x: 2,
+      y: 2,
+      w: canvasEl.width - 4,
+      h: canvasEl.height - 4,
+      highlightSectorIdx: opts.highlightSectorIdx ?? -1,
+      showNumbers: true
+    });
+  }
+
+  updateHoverInspector(state, uiState) {
+    if (!state) return;
+    this._renderInspector(state, uiState);
+  }
+
   _renderInspector(state, uiState) {
     const lang = state.lang || this.lang;
     this._el('sb-insp-title').textContent = t(lang, 'hud.unit_inspector');
     const box = this._el('unit-inspector');
     const u = getSelectedUnit(state);
+    const hoveredEnemy = uiState?.hoveredEnemy && uiState.hoveredEnemy.alive ? uiState.hoveredEnemy : null;
+    const incomingOnHovered =
+      hoveredEnemy && u && u.alive && u.team === 'player'
+        ? damageTracker.previewIncomingSector(u, hoveredEnemy)
+        : null;
+    const enemyScanHtml = hoveredEnemy
+      ? this._buildDamageBlockHtml(hoveredEnemy, lang, {
+          isEnemyScan: true,
+          incoming: incomingOnHovered,
+          canvasId: 'insp-enemy-dmg-canvas'
+        })
+      : '';
+
     if (!u || !u.alive) {
-      box.innerHTML = `<div style="color:var(--text-muted);font-size:11px;padding:6px 0">${t(lang, 'hud.select_unit')}</div>`;
+      box.innerHTML =
+        enemyScanHtml +
+        `<div style="color:var(--text-muted);font-size:11px;padding:6px 0">${t(lang, 'hud.select_unit')}</div>`;
+      if (hoveredEnemy) {
+        this._paintDamageCanvas(box.querySelector('#insp-enemy-dmg-canvas'), hoveredEnemy, {
+          highlightSectorIdx: incomingOnHovered?.sectorIdx ?? -1
+        });
+      }
       return;
     }
 
@@ -1917,7 +2029,13 @@ export class UIManager {
           }</span>`
         : '';
 
+    const selfDmgHtml = this._buildDamageBlockHtml(u, lang, {
+      isEnemyScan: false,
+      canvasId: 'insp-self-dmg-canvas'
+    });
+
     box.innerHTML = `
+      ${enemyScanHtml}
       <div class="insp-head">
         <canvas class="insp-thumb" width="52" height="42"></canvas>
         <div>
@@ -1926,6 +2044,7 @@ export class UIManager {
         </div>
       </div>
       <div class="stat-bars">${barsHtml}</div>
+      ${selfDmgHtml}
       <div class="insp-grid">
         <div>${t(lang, 'army.stat_range')}: <b>${def.minRange || 0}-${def.range}</b></div>
         <div>${t(lang, 'army.stat_dmg')}: <b>${def.damage}</b></div>
@@ -1950,6 +2069,14 @@ export class UIManager {
 
     const thumb = box.querySelector('.insp-thumb');
     if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
+    const selfDmgCv = box.querySelector('#insp-self-dmg-canvas');
+    if (selfDmgCv) this._paintDamageCanvas(selfDmgCv, u);
+    const enemyDmgCv = box.querySelector('#insp-enemy-dmg-canvas');
+    if (enemyDmgCv && hoveredEnemy) {
+      this._paintDamageCanvas(enemyDmgCv, hoveredEnemy, {
+        highlightSectorIdx: incomingOnHovered?.sectorIdx ?? -1
+      });
+    }
 
     this._renderUnitActions(state, u, def, uiState);
   }
@@ -2259,7 +2386,24 @@ export class UIManager {
     if (preview.k9Warning) {
       rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.k9_warning')}</div>`);
     }
+    const incomingVec = damageTracker.previewIncomingSector(attacker, defender);
+    const finishHint = damageTracker.getFinishHint(defender, lang);
+    rows.push(`
+      <div class="cp-dmg-strip">
+        <canvas class="insp-dmg-canvas" id="cp-dmg-canvas" width="74" height="64"></canvas>
+        <div class="cp-dmg-info">
+          <div class="cp-dmg-vec">${incomingVec ? t(lang, 'dmg.next_impact', { sector: t(lang, incomingVec.nameKey) }) : ''}</div>
+          <div>${finishHint}</div>
+        </div>
+      </div>
+    `);
     this._el('cp-details').innerHTML = rows.join('');
+    const cpDmgCv = this._el('cp-details').querySelector('#cp-dmg-canvas');
+    if (cpDmgCv) {
+      this._paintDamageCanvas(cpDmgCv, defender, {
+        highlightSectorIdx: incomingVec?.sectorIdx ?? -1
+      });
+    }
 
     const warnEl = this._el('cp-warn');
     if (preview.jammed) {
