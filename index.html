@@ -16,6 +16,8 @@
       <div class="title-topbar">
         <span class="title-mode-pill" id="title-mode-tag">MODE: COMMAND TABLET</span>
         <div class="title-controls">
+          <button class="btn btn-sm active-toggle" id="title-beginner-btn" type="button"></button>
+          <button class="btn btn-sm btn-amber" id="title-cheatsheet-btn" type="button"></button>
           <button class="btn btn-sm" id="title-mute-btn" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="title-lang-btn" type="button"></button>
         </div>
@@ -190,6 +192,7 @@
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group">
+          <button class="btn btn-sm active-toggle" id="btn-beginner-mode" type="button"></button>
           <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
           <button class="btn btn-sm" id="btn-gfx-mode" type="button"></button>
           <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
@@ -448,6 +451,57 @@
         </div>
       </div>
     </section>
+
+    <!-- ═══ 30-SECOND VISUAL CHEAT SHEET MODAL (NO RESET) ═══ -->
+    <section id="cheatsheet-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel cheat-box">
+        <div class="panel-header cheat-head">
+          <div>
+            <h2 id="cheat-title"></h2>
+            <div class="cheat-sub" id="cheat-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="cheat-close-top" type="button">×</button>
+        </div>
+        <div class="cheat-grid">
+          <article class="cheat-card">
+            <h3 id="cheat-c1-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-1" width="320" height="128"></canvas>
+            <p id="cheat-c1-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c2-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-2" width="320" height="128"></canvas>
+            <p id="cheat-c2-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c3-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-3" width="320" height="128"></canvas>
+            <p id="cheat-c3-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c4-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-4" width="320" height="128"></canvas>
+            <p id="cheat-c4-body"></p>
+          </article>
+        </div>
+        <div class="cheat-gloss-wrap">
+          <div class="cheat-gloss-head">
+            <strong id="cheat-gloss-title"></strong>
+            <span id="cheat-gloss-sub"></span>
+          </div>
+          <div class="cheat-gloss-grid" id="cheat-gloss-grid"></div>
+        </div>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="cheat-close-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ LIVE PLAIN-LANGUAGE GLOSSARY TOOLTIP ═══ -->
+    <div id="gloss-tooltip" class="hidden" role="tooltip">
+      <div class="gt-title" id="gt-title"></div>
+      <div class="gt-desc" id="gt-desc"></div>
+    </div>
 
   </div>
 

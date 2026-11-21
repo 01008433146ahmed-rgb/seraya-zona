@@ -45,6 +45,12 @@ import {
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
 import { drawUnitThumbnail } from './renderer.js';
+import {
+  GLOSSARY_TERM_IDS,
+  getGlossaryEntry,
+  buildMatchupHtml,
+  drawCheatSheetCanvas
+} from './glossary.js';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -64,6 +70,7 @@ export class UIManager {
   constructor() {
     this.lang = DEFAULT_LANG;
     this.muted = false;
+    this.beginnerMode = true;
     this.handlers = {};
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
@@ -118,6 +125,92 @@ export class UIManager {
     this._updateAudioButtons();
   }
 
+  setBeginnerMode(enabled) {
+    this.beginnerMode = enabled !== false;
+    this.refreshAllVisibleScreens();
+  }
+
+  isCheatSheetOpen() {
+    return !this._isHidden('cheatsheet-modal');
+  }
+
+  showCheatSheet() {
+    this.renderCheatSheet();
+    this._el('cheatsheet-modal')?.classList.remove('hidden');
+  }
+
+  hideCheatSheet() {
+    this._el('cheatsheet-modal')?.classList.add('hidden');
+    this._hideGlossTooltip();
+  }
+
+  renderCheatSheet() {
+    const lang = this.lang;
+    const set = (id, key) => {
+      const el = this._el(id);
+      if (el) el.textContent = t(lang, key);
+    };
+    set('cheat-title', 'cheat.title');
+    set('cheat-sub', 'cheat.sub');
+    set('cheat-c1-title', 'cheat.c1_title');
+    set('cheat-c1-body', 'cheat.c1_body');
+    set('cheat-c2-title', 'cheat.c2_title');
+    set('cheat-c2-body', 'cheat.c2_body');
+    set('cheat-c3-title', 'cheat.c3_title');
+    set('cheat-c3-body', 'cheat.c3_body');
+    set('cheat-c4-title', 'cheat.c4_title');
+    set('cheat-c4-body', 'cheat.c4_body');
+    set('cheat-gloss-title', 'cheat.gloss_title');
+    set('cheat-gloss-sub', 'cheat.gloss_sub');
+    set('cheat-close-btn', 'cheat.close');
+
+    drawCheatSheetCanvas(this._el('cheat-cv-1'), 'turn_flow', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-2'), 'modern_triangle', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-3'), 'supply_truck', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-4'), 'buildings_cover', lang);
+
+    const grid = this._el('cheat-gloss-grid');
+    if (grid) {
+      grid.innerHTML = GLOSSARY_TERM_IDS.map((id) => {
+        const entry = getGlossaryEntry(id, lang);
+        if (!entry) return '';
+        return `
+          <div class="cg-item" data-gloss="${id}">
+            <span class="cg-badge">${entry.label}</span>
+            <div class="cg-txt">
+              <div class="cg-name">${entry.title}</div>
+              <div class="cg-desc">${entry.desc}</div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+
+  _showGlossTooltip(termId, clientX, clientY) {
+    const tip = this._el('gloss-tooltip');
+    if (!tip) return;
+    const entry = getGlossaryEntry(termId, this.lang);
+    if (!entry) {
+      tip.classList.add('hidden');
+      return;
+    }
+    this._el('gt-title').textContent = entry.title;
+    this._el('gt-desc').textContent = entry.desc;
+    tip.classList.remove('hidden');
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const w = tip.offsetWidth || 280;
+    const h = tip.offsetHeight || 78;
+    const x = Math.min(vw - w - 12, Math.max(12, clientX + 14));
+    const y = clientY + 18 + h > vh - 10 ? Math.max(10, clientY - h - 12) : clientY + 18;
+    tip.style.left = `${Math.round(x)}px`;
+    tip.style.top = `${Math.round(y)}px`;
+  }
+
+  _hideGlossTooltip() {
+    this._el('gloss-tooltip')?.classList.add('hidden');
+  }
+
   refreshAllVisibleScreens() {
     this.renderTitleScreen();
     if (!this._isHidden('briefing-screen')) {
@@ -131,6 +224,9 @@ export class UIManager {
     }
     if (!this._isHidden('tutorial-modal')) {
       this.renderTutorialText();
+    }
+    if (!this._isHidden('cheatsheet-modal')) {
+      this.renderCheatSheet();
     }
     if (!this._isHidden('gameover-modal') && this.lastState) {
       this.showGameOver(this.lastState, this.lastAarData);
@@ -165,10 +261,12 @@ export class UIManager {
     this._el('briefing-screen')?.classList.add('hidden');
     this._el('ops-brief-modal')?.classList.add('hidden');
     this._el('tutorial-modal')?.classList.add('hidden');
+    this._el('cheatsheet-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
+    this._hideGlossTooltip();
     this.hideIntelPopover();
     this._showScreen('title-screen');
     this.renderTitleScreen();
@@ -333,6 +431,17 @@ export class UIManager {
 
     const langBtn = this._el('title-lang-btn');
     if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+
+    const begBtn = this._el('title-beginner-btn');
+    if (begBtn) {
+      begBtn.textContent = t(lang, this.beginnerMode ? 'beginner.on' : 'beginner.off');
+      begBtn.classList.toggle('active-toggle', this.beginnerMode);
+      begBtn.setAttribute('title', t(lang, 'beginner.toggle_title'));
+    }
+    const csBtn = this._el('title-cheatsheet-btn');
+    if (csBtn) {
+      csBtn.textContent = t(lang, 'hud.cheatsheet_btn');
+    }
 
     const campTabBtn = this._el('tab-campaign-btn');
     const tutTabBtn = this._el('tab-tutorial-btn');
@@ -1338,16 +1447,22 @@ export class UIManager {
               <span class="uc-name" title="${t(lang, u.nameKey)}">${t(lang, u.nameKey)}</span>
               <span class="uc-cost">${u.cost}</span>
             </div>
-            <div class="uc-stats">${t(lang, 'army.stat_hp')}:${u.hp} ${t(lang, 'army.stat_ap')}:${u.ap} ${t(lang, 'army.stat_range')}:${u.range} ${t(lang, 'army.stat_dmg')}:${u.damage}</div>
+            <div class="uc-stats">
+              <span class="gloss-term" data-gloss="hp">${this.beginnerMode ? t(lang, 'hud.stat_hp_plain') : t(lang, 'army.stat_hp')}:${u.hp}</span>
+              <span class="gloss-term" data-gloss="ap">${this.beginnerMode ? t(lang, 'hud.stat_ap_plain') : t(lang, 'army.stat_ap')}:${u.ap}</span>
+              <span class="gloss-term" data-gloss="range">${this.beginnerMode ? t(lang, 'hud.stat_range_plain') : t(lang, 'army.stat_range')}:${u.range}</span>
+              <span class="gloss-term" data-gloss="dmg">${this.beginnerMode ? t(lang, 'hud.stat_dmg_plain') : t(lang, 'army.stat_dmg')}:${u.damage}</span>
+            </div>
             <div class="uc-tags">
               <span class="tag">${t(lang, `chassis.${u.chassis}.name`).split('/')[0].trim()}</span>
-              ${u.controlLink !== 'crew' ? `<span class="tag ${linkTag}">${t(lang, `link.${u.controlLink}.name`).split('(')[0].trim()}</span>` : ''}
-              ${ammoStr ? `<span class="tag">${ammoStr}</span>` : ''}
+              ${u.controlLink !== 'crew' ? `<span class="tag ${linkTag}" ${u.controlLink === 'fiber_optic' ? 'data-gloss="fpv_fiber"' : ''}>${t(lang, `link.${u.controlLink}.name`).split('(')[0].trim()}</span>` : ''}
+              ${ammoStr ? `<span class="tag" data-gloss="ammo">${ammoStr}</span>` : ''}
               ${batStr ? `<span class="tag">${batStr}</span>` : ''}
             </div>
           </div>
         </div>
         <div class="uc-desc">${t(lang, u.descKey)}</div>
+        ${buildMatchupHtml(u.id, lang, true)}
         <div class="uc-buy-row">
           <span class="tag ${u.faction === 'blue' ? 'tag-blue' : u.faction === 'red' ? 'tag-red' : ''}">${u.faction === 'both' ? t(lang, 'cat.' + u.category) : t(lang, `faction.${u.faction}.short`)}</span>
           <div class="uc-stepper">
@@ -1558,16 +1673,23 @@ export class UIManager {
       activeBtn.disabled = state.activeTeam !== 'player' || state.over || readySquads === 0;
     }
 
+    const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    this.beginnerMode = begOn;
+
     const hqEl = this._el('hud-hq-status');
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     if (hqEl) {
       if (playerHq) {
         const maxHqHp = playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450;
         const commsOk = playerHq.alive && playerHq.hp >= Math.ceil(maxHqHp * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5));
-        hqEl.textContent = t(lang, commsOk ? 'hud.hq_integrity' : 'hud.hq_damaged', {
+        const hqKey = begOn
+          ? (commsOk ? 'hud.hq_plain' : 'hud.hq_plain_damaged')
+          : (commsOk ? 'hud.hq_integrity' : 'hud.hq_damaged');
+        hqEl.textContent = t(lang, hqKey, {
           hp: Math.max(0, playerHq.hp),
           max: maxHqHp
         });
+        hqEl.dataset.gloss = 'hq';
         hqEl.className = `tag ${commsOk ? 'tag-green' : 'tag-red'}`;
         hqEl.classList.remove('hidden');
       } else {
@@ -1582,6 +1704,13 @@ export class UIManager {
       endBtn.disabled = !isPlayerTurn;
     }
 
+    const begBtn = this._el('btn-beginner-mode');
+    if (begBtn) {
+      begBtn.textContent = t(lang, begOn ? 'beginner.on' : 'beginner.off');
+      begBtn.classList.toggle('active-toggle', begOn);
+      begBtn.setAttribute('title', t(lang, 'beginner.toggle_title'));
+    }
+
     const gfxBtn = this._el('btn-gfx-mode');
     if (gfxBtn) {
       const isHd = uiState.graphicsMode === 'hd25d';
@@ -1593,7 +1722,11 @@ export class UIManager {
     const camBtn = this._el('btn-cam-mode');
     if (camBtn) {
       const isFlir = uiState.cameraMode === 'flir';
-      camBtn.textContent = t(lang, isFlir ? 'camera.flir' : 'camera.optic');
+      const camKey = begOn
+        ? (isFlir ? 'hud.flir_plain' : 'hud.optic_plain')
+        : (isFlir ? 'camera.flir' : 'camera.optic');
+      camBtn.textContent = t(lang, camKey);
+      camBtn.dataset.gloss = 'flir';
       camBtn.setAttribute('title', t(lang, 'camera.toggle_title'));
       camBtn.classList.toggle('active-flir', isFlir);
       camBtn.classList.toggle('btn-cyan', !isFlir);
@@ -1603,6 +1736,7 @@ export class UIManager {
       const mode = uiState.strikeCamMode || (uiState.pipEnabled === false ? 'off' : 'full');
       const key = mode === 'full' ? 'cam.strike_full' : mode === 'pip' ? 'cam.strike_pip' : 'cam.strike_off';
       pipBtn.textContent = t(lang, key);
+      pipBtn.dataset.gloss = 'pip';
       pipBtn.setAttribute('title', t(lang, 'camera.pip_title'));
       pipBtn.classList.toggle('active-toggle', mode !== 'off');
       pipBtn.dataset.strikeMode = mode;
@@ -1620,13 +1754,14 @@ export class UIManager {
     const sigintBtn = this._el('btn-sigint');
     threatBtn.textContent = t(lang, 'hud.threat_btn');
     supplyBtn.textContent = t(lang, 'hud.supply_btn');
-    sigintBtn.textContent = t(lang, 'hud.sigint_btn');
+    sigintBtn.textContent = t(lang, begOn ? 'hud.sigint_plain' : 'hud.sigint_btn');
+    sigintBtn.dataset.gloss = 'ew';
     threatBtn.classList.toggle('active-danger', !!uiState.showThreatMap);
     supplyBtn.classList.toggle('active-toggle', !!uiState.showSupplyLines);
     sigintBtn.classList.toggle('active-cyan', !!uiState.showEwOverlay);
 
     this._el('btn-lang').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
-    this._el('btn-help').textContent = t(lang, 'hud.help');
+    this._el('btn-help').textContent = t(lang, 'hud.cheatsheet_btn');
     this._el('btn-menu').textContent = t(lang, 'hud.menu');
     this._el('btn-zoom-in')?.setAttribute('title', t(lang, 'hud.zoom_in'));
     this._el('btn-zoom-out')?.setAttribute('title', t(lang, 'hud.zoom_out'));
@@ -1881,9 +2016,11 @@ export class UIManager {
         ? `<span class="tag tag-cyan">${t(lang, bonusKey)}</span>`
         : `<span>${t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) })}</span>`
     ];
+    let extraHtml = '';
     if (unit && unit.alive) {
       const uDef = getUnitType(unit.typeId);
       parts.push(`<b style="color:${unit.team === 'player' ? '#7ae280' : '#ff8c8c'}">${t(lang, uDef.nameKey)} (${unit.hp}/${unit.maxHp})</b>`);
+      extraHtml = buildMatchupHtml(unit.typeId, lang, true);
     }
     if (uiState.hoverSafety) {
       const s = uiState.hoverSafety;
@@ -1895,7 +2032,7 @@ export class UIManager {
       if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
       parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
     }
-    el.innerHTML = parts.join(' ');
+    el.innerHTML = `<div class="tt-main-line">${parts.join(' ')}</div>${extraHtml}`;
     el.classList.remove('hidden');
   }
 
@@ -2076,13 +2213,22 @@ export class UIManager {
     const rankNum = u.veteranRank ?? u.rank ?? 0;
     const stars = rankNum > 0 ? '★'.repeat(rankNum) + ' ' : '';
 
+    const begOn = uiState?.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    const hpLbl = begOn ? t(lang, 'hud.stat_hp_plain') : t(lang, 'army.stat_hp');
+    const apLbl = begOn ? t(lang, 'hud.stat_ap_plain') : t(lang, 'army.stat_ap');
+    const ammoLbl = begOn ? t(lang, 'hud.stat_ammo_plain') : t(lang, 'hud.ammo_label');
+    const batLbl = begOn ? t(lang, 'hud.stat_battery_plain') : t(lang, 'hud.battery_label');
+    const supLbl = begOn ? t(lang, 'hud.stat_supply_plain') : t(lang, 'hud.resupply_charges');
+    const rngLbl = begOn ? t(lang, 'hud.stat_range_plain') : t(lang, 'army.stat_range');
+    const dmgLbl = begOn ? t(lang, 'hud.stat_dmg_plain') : t(lang, 'army.stat_dmg');
+
     let barsHtml = `
       <div class="bar-row">
-        <span class="bar-lbl">${t(lang, 'army.stat_hp')} ${u.hp}/${u.maxHp}</span>
+        <span class="bar-lbl gloss-term" data-gloss="hp">${hpLbl} ${u.hp}/${u.maxHp}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
       </div>
       <div class="bar-row">
-        <span class="bar-lbl">${t(lang, 'army.stat_ap')} ${u.ap}/${u.maxAp}</span>
+        <span class="bar-lbl gloss-term" data-gloss="ap">${apLbl} ${u.ap}/${u.maxAp}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${apPct}%;background:#48b0d1"></div></div>
       </div>
     `;
@@ -2090,7 +2236,7 @@ export class UIManager {
       const aPct = Math.round(((u.ammo ?? 0) / Math.max(1, u.maxAmmo)) * 100);
       barsHtml += `
         <div class="bar-row">
-          <span class="bar-lbl">${t(lang, 'hud.ammo_label')} ${u.ammo}/${u.maxAmmo}</span>
+          <span class="bar-lbl gloss-term" data-gloss="ammo">${ammoLbl} ${u.ammo}/${u.maxAmmo}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${aPct}%;background:#e0a836"></div></div>
         </div>`;
     }
@@ -2098,7 +2244,7 @@ export class UIManager {
       const bPct = Math.round(((u.battery ?? 0) / Math.max(1, u.maxBattery)) * 100);
       barsHtml += `
         <div class="bar-row">
-          <span class="bar-lbl">${t(lang, 'hud.battery_label')} ${u.battery}/${u.maxBattery}</span>
+          <span class="bar-lbl gloss-term" data-gloss="uav">${batLbl} ${u.battery}/${u.maxBattery}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${bPct}%;background:#a855f7"></div></div>
         </div>`;
     }
@@ -2107,7 +2253,7 @@ export class UIManager {
       const sPct = Math.round((u.resupplyCharges / sMax) * 100);
       barsHtml += `
         <div class="bar-row">
-          <span class="bar-lbl">${t(lang, 'hud.resupply_charges')} ${u.resupplyCharges}/${sMax}</span>
+          <span class="bar-lbl gloss-term" data-gloss="ammo">${supLbl} ${u.resupplyCharges}/${sMax}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${sPct}%;background:#4caf50"></div></div>
         </div>`;
     }
@@ -2158,23 +2304,40 @@ export class UIManager {
       canvasId: 'insp-self-dmg-canvas'
     });
 
+    const linkGloss =
+      def.controlLink === 'fiber_optic'
+        ? 'fpv_fiber'
+        : def.id === 'ew'
+          ? 'ew'
+          : def.id === 'rer_station'
+            ? 'rer'
+            : def.id === 'atg'
+              ? 'atgm'
+              : def.id === 'mrl'
+                ? 'mlrs'
+                : def.id === 'tnk'
+                  ? 'era'
+                  : '';
+    const matchupHtml = buildMatchupHtml(u.typeId, lang, false);
+
     box.innerHTML = `
       ${enemyScanHtml}
       <div class="insp-head">
         <canvas class="insp-thumb" width="52" height="42"></canvas>
         <div>
-          <div class="insp-title">${t(lang, def.nameKey)}</div>
+          <div class="insp-title ${linkGloss ? 'gloss-term' : ''}" ${linkGloss ? `data-gloss="${linkGloss}"` : ''}>${t(lang, def.nameKey)}</div>
           <div class="insp-sub">${stars}${t(lang, `rank.${rankNum}`)}</div>
         </div>
       </div>
       <div class="stat-bars">${barsHtml}</div>
+      ${matchupHtml}
       ${selfDmgHtml}
       <div class="insp-grid">
-        <div>${t(lang, 'army.stat_range')}: <b>${def.minRange || 0}-${def.range}</b></div>
-        <div>${t(lang, 'army.stat_dmg')}: <b>${def.damage}</b></div>
+        <div class="gloss-term" data-gloss="range">${rngLbl}: <b>${def.minRange || 0}-${def.range}</b></div>
+        <div class="gloss-term" data-gloss="dmg">${dmgLbl}: <b>${def.damage}</b></div>
         <div>${t(lang, 'hud.chassis_label')}: <b>${t(lang, `chassis.${def.chassis}.name`).split('/')[0].trim()}</b></div>
-        <div>${t(lang, 'hud.link_label')}: <b>${t(lang, `link.${def.controlLink}.name`).split('(')[0].trim()}</b></div>
-        <div>${t(lang, 'hud.warhead_label')}: <b>${t(lang, `warhead.${def.warhead}.name`).split('/')[0].trim()}</b></div>
+        <div ${def.controlLink === 'fiber_optic' ? 'class="gloss-term" data-gloss="fpv_fiber"' : ''}>${t(lang, 'hud.link_label')}: <b>${t(lang, `link.${def.controlLink}.name`).split('(')[0].trim()}</b></div>
+        <div ${def.aoe > 0 ? 'class="gloss-term" data-gloss="aoe"' : ''}>${t(lang, 'hud.warhead_label')}: <b>${t(lang, `warhead.${def.warhead}.name`).split('/')[0].trim()}</b></div>
         <div>${t(lang, 'hud.kills_label')}: <b>${u.kills || 0}</b></div>
       </div>
       <div class="insp-tags">
@@ -2184,7 +2347,7 @@ export class UIManager {
         ${deployingTag}
         ${truckLeashTag}
         ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
-        ${u.ewActive ? `<span class="tag tag-cyan">${t(lang, 'hud.ew_active')}</span>` : ''}
+        ${u.ewActive ? `<span class="tag tag-cyan gloss-term" data-gloss="ew">${t(lang, 'hud.ew_active')}</span>` : ''}
         ${attachmentsHtml}
         ${traitsHtml}
       </div>
@@ -3041,7 +3204,50 @@ export class UIManager {
 
     this._el('btn-help')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.showTutorial();
+      this.showCheatSheet();
+    });
+    this._el('title-cheatsheet-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCheatSheet();
+    });
+    this._el('cheat-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCheatSheet();
+    });
+    this._el('cheat-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCheatSheet();
+    });
+    this._el('btn-beginner-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleBeginnerMode?.();
+    });
+    this._el('title-beginner-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleBeginnerMode?.();
+    });
+
+    // Global delegated plain-language glossary tooltip on any [data-gloss] element
+    document.body.addEventListener('mouseover', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) return;
+      const termId = target.getAttribute('data-gloss');
+      if (termId) this._showGlossTooltip(termId, e.clientX, e.clientY);
+    });
+    document.body.addEventListener('mousemove', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) {
+        if (!this._isHidden('gloss-tooltip')) this._hideGlossTooltip();
+        return;
+      }
+      const termId = target.getAttribute('data-gloss');
+      if (termId) this._showGlossTooltip(termId, e.clientX, e.clientY);
+    });
+    document.body.addEventListener('mouseout', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) return;
+      const related = e.relatedTarget?.closest?.('[data-gloss]');
+      if (related !== target) this._hideGlossTooltip();
     });
     this._el('tut-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

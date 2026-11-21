@@ -51,10 +51,15 @@ export class GameLoop {
     this.rafId = null;
 
     this._savedGfxMode = null;
+    this._savedBeginnerMode = true;
     try {
       const stored = window.localStorage?.getItem('gz2026_gfx_mode');
       if (stored === 'hd25d' || stored === 'schematic') {
         this._savedGfxMode = stored;
+      }
+      const begStored = window.localStorage?.getItem('gz2026_beginner_mode');
+      if (begStored === '0' || begStored === 'false') {
+        this._savedBeginnerMode = false;
       }
     } catch {
       // Ignore storage access errors in restricted contexts
@@ -68,6 +73,7 @@ export class GameLoop {
       graphicsMode: this._savedGfxMode || 'hd25d',
       strikeCamMode: 'full',
       pipEnabled: true,
+      beginnerMode: this._savedBeginnerMode,
       guideEnabled: true,
       guideStep: null,
       activeIntelContact: null,
@@ -110,6 +116,7 @@ export class GameLoop {
       onFocusTile: (gx, gy) => this.renderer?.glideTo(this.state, gx, gy, 240),
       onReplayLastStrike: () => this.replayLastStrike(),
       onToggleGuide: () => this.toggleGuide(),
+      onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: () => this.focusGuideStep(),
       onReconIntelContact: (contact) => this.reconIntelContact(contact),
       onCloseIntelPopover: () => {
@@ -132,6 +139,7 @@ export class GameLoop {
     window.addEventListener('resize', () => this.renderer?.resize());
     window.addEventListener('keydown', (e) => this._handleKeyDown(e));
 
+    this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
     this._startRenderLoop();
   }
@@ -231,6 +239,7 @@ export class GameLoop {
     this.renderer?.resetMatchVisuals?.();
     this.ui.hideCombatPreview?.();
     this.ui.hideIntelPopover?.();
+    this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
   }
 
@@ -352,6 +361,19 @@ export class GameLoop {
         this.renderer.render(this.state, this.uiState);
       }
     }
+  }
+
+  toggleBeginnerMode() {
+    const next = !this.uiState.beginnerMode;
+    this.uiState.beginnerMode = next;
+    this._savedBeginnerMode = next;
+    try {
+      window.localStorage?.setItem('gz2026_beginner_mode', next ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+    soundEngine.playRadioClick();
+    this.ui.setBeginnerMode(next);
   }
 
   toggleCameraMode() {
@@ -1786,6 +1808,19 @@ export class GameLoop {
   }
 
   _handleKeyDown(e) {
+    if (this.ui.isCheatSheetOpen?.()) {
+      if (e.key === 'Escape' || e.code === 'KeyH') {
+        e.preventDefault();
+        this.ui.hideCheatSheet();
+      }
+      return;
+    }
+    if (e.code === 'KeyH' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      soundEngine.playUiClick();
+      this.ui.showCheatSheet();
+      return;
+    }
     if (!this.inGame || !this.state) return;
     if (this.ui.isOpsBriefingOpen?.()) {
       if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {

@@ -3041,3 +3041,263 @@ button, select {
     bottom: 50px;
   }
 }
+
+/* ═══ PHASE 2: PLAIN-LANGUAGE GLOSSARY, MATCHUPS & 30s CHEAT SHEET ═══ */
+.gloss-term {
+  border-bottom: 1px dotted rgba(125, 211, 252, 0.58);
+  cursor: help;
+}
+
+#gloss-tooltip {
+  position: fixed;
+  z-index: 95;
+  max-width: 310px;
+  padding: 9px 12px;
+  background: rgba(8, 13, 21, 0.97);
+  border: 1.5px solid rgba(56, 189, 248, 0.78);
+  border-radius: 5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+}
+
+.gt-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde68a;
+  margin-bottom: 3px;
+}
+
+.gt-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #e2e8f0;
+}
+
+#tile-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tt-main-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── 2-Row "Who Beats Whom" Matchup Block ── */
+.matchup-box {
+  margin: 6px 0;
+  padding: 5px 7px;
+  background: rgba(11, 18, 28, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.matchup-box.compact {
+  margin: 4px 0 2px;
+  padding: 4px 6px;
+  gap: 3px;
+  background: rgba(9, 14, 22, 0.78);
+}
+
+.matchup-head {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+}
+
+.matchup-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.match-lbl {
+  font-weight: 800;
+  white-space: nowrap;
+  font-size: 9.5px;
+}
+
+.match-lbl.strong { color: #4ade80; }
+.match-lbl.weak { color: #f87171; }
+
+.match-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.match-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.match-chip.strong {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.48);
+  color: #bbf7d0;
+}
+
+.match-chip.weak {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.48);
+  color: #fecaca;
+}
+
+/* ── 30-Second Visual Cheat Sheet Modal ── */
+.cheat-box {
+  max-width: 920px;
+  width: 95vw;
+  max-height: 92vh;
+  overflow-y: auto;
+  text-align: left;
+  border-color: rgba(56, 189, 248, 0.7) !important;
+}
+
+.cheat-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cheat-sub {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 3px;
+}
+
+.cheat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+@media (max-width: 760px) {
+  .cheat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cheat-card {
+  background: rgba(11, 17, 26, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 5px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cheat-card h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde68a;
+  letter-spacing: 0.3px;
+}
+
+.cheat-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: #0a1019;
+}
+
+.cheat-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #e2e8f0;
+}
+
+.cheat-gloss-wrap {
+  margin: 10px 0 12px;
+  padding: 10px;
+  background: rgba(10, 15, 23, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 5px;
+}
+
+.cheat-gloss-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.cheat-gloss-head strong {
+  font-size: 11.5px;
+  color: #38bdf8;
+  letter-spacing: 0.4px;
+}
+
+.cheat-gloss-head span {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.cheat-gloss-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 820px) {
+  .cheat-gloss-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cg-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: rgba(18, 26, 38, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.cg-badge {
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.cg-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.25;
+}
+
+.cg-desc {
+  font-size: 10px;
+  color: #cbd5e1;
+  line-height: 1.3;
+  margin-top: 2px;
+}
