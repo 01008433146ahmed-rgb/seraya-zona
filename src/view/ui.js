@@ -1894,11 +1894,24 @@ export class UIManager {
 
     const gfxBtn = this._el('btn-gfx-mode');
     if (gfxBtn) {
-      const isHd = uiState.graphicsMode === 'hd25d';
-      gfxBtn.textContent = t(lang, isHd ? 'gfx.hd25d' : 'gfx.schematic');
+      const mode = uiState.graphicsMode || 'hd25d';
+      const key = mode === '3d' ? 'gfx.mode_3d' : mode === 'hd25d' ? 'gfx.hd25d' : 'gfx.schematic';
+      gfxBtn.textContent = t(lang, key);
       gfxBtn.setAttribute('title', t(lang, 'gfx.toggle_title'));
-      gfxBtn.classList.toggle('active-hd', isHd);
+      gfxBtn.classList.toggle('active-hd', mode === 'hd25d');
+      gfxBtn.classList.toggle('active-3d', mode === '3d');
+      gfxBtn.dataset.gfxMode = mode;
     }
+
+    const tiltBtn = this._el('btn-cam3d-tilt');
+    if (tiltBtn) {
+      const tp = uiState.tilt3dPreset || 'std';
+      tiltBtn.textContent = t(lang, tp === 'low' ? 'cam3d.tilt_low' : tp === 'high' ? 'cam3d.tilt_high' : 'cam3d.tilt_std');
+    }
+    const rstBtn = this._el('btn-cam3d-reset');
+    if (rstBtn) rstBtn.textContent = t(lang, 'cam3d.reset');
+    const c3Hint = this._el('cam3d-hint');
+    if (c3Hint) c3Hint.textContent = t(lang, 'cam3d.hint');
 
     const camBtn = this._el('btn-cam-mode');
     if (camBtn) {
@@ -3399,6 +3412,10 @@ export class UIManager {
     this._el('btn-zoom-in')?.addEventListener('click', () => this.handlers.onZoom?.(1.15));
     this._el('btn-zoom-out')?.addEventListener('click', () => this.handlers.onZoom?.(0.87));
     this._el('btn-cam-center')?.addEventListener('click', () => this.handlers.onCenterCamera?.());
+    this._el('btn-cam3d-left')?.addEventListener('click', () => this.handlers.onOrbit3D?.(-0.30, 0));
+    this._el('btn-cam3d-right')?.addEventListener('click', () => this.handlers.onOrbit3D?.(0.30, 0));
+    this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
+    this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 
     this._el('btn-help')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

@@ -30,6 +30,7 @@ import {
 import { t } from '../i18n.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
+import { Renderer3D } from './engine3d/renderer3d.js';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
@@ -2661,6 +2662,11 @@ export class Renderer {
     this.pipWrap = typeof document !== 'undefined' ? document.getElementById('pip-cam-wrap') : null;
     this.pipTitleEl = typeof document !== 'undefined' ? document.getElementById('pip-title') : null;
     this.pipSubEl = typeof document !== 'undefined' ? document.getElementById('pip-sub') : null;
+    this.canvas3d = typeof document !== 'undefined' ? document.getElementById('game-canvas-3d') : null;
+    this.cam3dBar = typeof document !== 'undefined' ? document.getElementById('cam3d-bar') : null;
+    this.renderer3d = this.canvas3d ? new Renderer3D(this.canvas3d) : null;
+    this._is3dActive = false;
+    this._tiltPreset = 'std';
 
     // Projection synced pixel-for-pixel with MapEngine
     this._isoFn = isoToScreen;
@@ -2685,6 +2691,7 @@ export class Renderer {
     damageTracker.reset();
     impactCutaway.dismiss();
     webglStrikeEngine.sleep();
+    this.renderer3d?.resetMatch();
   }
 
   isCutawayActive() {
@@ -2742,6 +2749,7 @@ export class Renderer {
    */
   spawnStructureCollapse(gx, gy, isBridge = false) {
     soundEngine.playStructureCollapse(isBridge);
+    this.renderer3d?.spawnStructureCollapse3D(gx, gy, isBridge);
     this.animations.push({
       kind: 'structure_collapse',
       x: gx,
@@ -2761,6 +2769,7 @@ export class Renderer {
     const ix = clamp(Math.round(gx), 0, state.width - 1);
     const iy = clamp(Math.round(gy), 0, state.height - 1);
     const elev = getElevation(state, ix, iy);
+    this.renderer3d?.camera.centerOnTile(gx, gy, elev, false);
     const target = this._isoFn(gx, gy, elev);
     this._camGlide = {
       startX: this.camX,
@@ -2828,6 +2837,25 @@ export class Renderer {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
     }
+    this.renderer3d?.resize(cssW, cssH);
+  }
+
+  orbit3D(deltaYaw, deltaPitch = 0) {
+    this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch);
+  }
+
+  cycleTilt3D() {
+    const order = ['std', 'low', 'high'];
+    this._tiltPreset = order[(order.indexOf(this._tiltPreset) + 1) % order.length];
+    this.renderer3d?.camera.setPitchPreset(this._tiltPreset);
+    return this._tiltPreset;
+  }
+
+  resetCamera3D(state) {
+    this._tiltPreset = 'std';
+    const cx = state ? state.width * 0.5 : 7;
+    const cy = state ? state.height * 0.5 : 6;
+    this.renderer3d?.camera.resetView(cx, cy, false);
   }
 
   /**
@@ -2841,6 +2869,7 @@ export class Renderer {
     const ix = Math.round(gx);
     const iy = Math.round(gy);
     const elev = state && isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
+    this.renderer3d?.camera.centerOnTile(gx, gy, elev, immediate);
     const w = this._isoFn(gx, gy, elev);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
@@ -2855,8 +2884,12 @@ export class Renderer {
    * @param {number} dx
    * @param {number} dy
    */
-  panBy(dx, dy) {
+  panBy(dx, dy, state = null) {
     this._camGlide = null;
+    if (this._is3dActive && this.renderer3d) {
+      this.renderer3d.camera.panScreenDelta(dx, dy, state?.width || 16, state?.height || 14);
+      return;
+    }
     this.camTargetX += dx / this.zoom;
     this.camTargetY += dy / this.zoom;
     this.camX += dx / this.zoom;
@@ -2870,6 +2903,10 @@ export class Renderer {
    * @param {number|null} [anchorY=null]
    */
   zoomBy(factor, anchorX = null, anchorY = null) {
+    if (this._is3dActive && this.renderer3d) {
+      this.renderer3d.camera.zoomByFactor(factor);
+      return;
+    }
     const oldZoom = this.zoom;
     const newZoom = clamp(oldZoom * factor, 0.72, 2.4);
     if (Math.abs(newZoom - oldZoom) < 0.0001) return;
@@ -2889,7 +2926,7 @@ export class Renderer {
 
   /**
    * Convert viewport canvas CSS coordinates to map tile coordinates { x, y } | null.
-   * Uses MapEngine.screenToIsoWithElevation for exact elevated diamond hit-testing.
+   * Uses exact 3D raycasting in "3D ТВД" mode or MapEngine.screenToIsoWithElevation in 2D/2.5D modes.
    * @param {object} state
    * @param {number} canvasX
    * @param {number} canvasY
@@ -2897,6 +2934,9 @@ export class Renderer {
    */
   screenToMapTile(state, canvasX, canvasY) {
     if (!state || !state.grid) return null;
+    if (this._is3dActive && this.renderer3d?.available) {
+      return this.renderer3d.screenToMapTile(state, canvasX, canvasY);
+    }
     const wx = (canvasX - this.viewW * 0.5) / this.zoom + this.camX;
     const wy = (canvasY - this.viewH * 0.5) / this.zoom + this.camY;
     return screenToIsoWithElevation(state, wx, wy);
@@ -2927,6 +2967,10 @@ export class Renderer {
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
+        this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
+          warhead: ev.warhead,
+          spriteType: ev.spriteType
+        });
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -2980,6 +3024,7 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'explosion') {
+        this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
         this.animations.push({
           kind: 'delayed_explosion',
           x: ev.x,
@@ -2992,6 +3037,9 @@ export class Renderer {
           blocking: true
         });
       } else if (ev.type === 'damage') {
+        if (ev.killed && ev.x !== undefined && ev.y !== undefined) {
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, ev.impactReport?.archetype === 'vehicle');
+        }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
         const rep = ev.impactReport || null;
         if (rep) {
@@ -3233,110 +3281,127 @@ export class Renderer {
 
     const cameraMode = uiState.cameraMode === 'flir' ? 'flir' : 'optic';
     const isFlir = cameraMode === 'flir';
-    const isHd = uiState.graphicsMode === 'hd25d';
+    const is3d = uiState.graphicsMode === '3d' && Boolean(this.renderer3d?.available);
+    const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
+    this._is3dActive = is3d;
+    if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
+    if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', !is3d);
     if (isHd) {
       hdAtlas.ensureReady(isFlir ? 'flir' : (state.weather || 'clear'));
     }
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    // Smooth camera director glide (220-280ms ease-out cubic) or standard lerp
-    if (this._camGlide) {
-      this._camGlide.elapsed += dtMs;
-      const tG = clamp(this._camGlide.elapsed / this._camGlide.duration, 0, 1);
-      const ease = 1 - Math.pow(1 - tG, 3);
-      this.camX = this._camGlide.startX + (this._camGlide.targetX - this._camGlide.startX) * ease;
-      this.camY = this._camGlide.startY + (this._camGlide.targetY - this._camGlide.startY) * ease;
-      if (tG >= 1) {
-        this.camX = this._camGlide.targetX;
-        this.camY = this._camGlide.targetY;
-        this._camGlide = null;
-      }
-    } else {
-      this.camX += (this.camTargetX - this.camX) * 0.16;
-      this.camY += (this.camTargetY - this.camY) * 0.16;
-    }
-
     const ctx = this.ctx;
     const W = this.viewW;
     const H = this.viewH;
 
-    ctx.save();
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (is3d) {
+      this.renderer3d.render(state, uiState, dtMs, timeSec);
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
+      this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
+      const ewIntensity = this._computeEwInterference(state);
+      if (ewIntensity > 0) {
+        this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+      }
+      this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
+      this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
+      ctx.restore();
+    } else {
+      // Smooth camera director glide (220-280ms ease-out cubic) or standard lerp
+      if (this._camGlide) {
+        this._camGlide.elapsed += dtMs;
+        const tG = clamp(this._camGlide.elapsed / this._camGlide.duration, 0, 1);
+        const ease = 1 - Math.pow(1 - tG, 3);
+        this.camX = this._camGlide.startX + (this._camGlide.targetX - this._camGlide.startX) * ease;
+        this.camY = this._camGlide.startY + (this._camGlide.targetY - this._camGlide.startY) * ease;
+        if (tG >= 1) {
+          this.camX = this._camGlide.targetX;
+          this.camY = this._camGlide.targetY;
+          this._camGlide = null;
+        }
+      } else {
+        this.camX += (this.camTargetX - this.camX) * 0.16;
+        this.camY += (this.camTargetY - this.camY) * 0.16;
+      }
 
-    // 1. Biome-matched grounded landscape background (eliminates black space void!)
-    this._drawBackdrop(ctx, state, W, H, isFlir);
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    // World camera transform
-    ctx.save();
-    ctx.translate(W * 0.5, H * 0.5);
-    ctx.scale(this.zoom, this.zoom);
-    ctx.translate(-this.camX, -this.camY);
+      // 1. Biome-matched grounded landscape background (eliminates black space void!)
+      this._drawBackdrop(ctx, state, W, H, isFlir);
 
-    // 2. Seamless full-viewport surrounding borderland terrain + AO sector tiles
-    this._renderBorderlandApron(ctx, state, timeSec, isFlir, isHd);
-    this._renderTerrainPass(ctx, state, timeSec, isHd, isFlir);
+      // World camera transform
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      ctx.scale(this.zoom, this.zoom);
+      ctx.translate(-this.camX, -this.camY);
 
-    // Schematic FLIR uses fast GPU monochrome composite; 2.5D HD + FLIR uses pre-baked crisp FLIR sprites directly (0 composite wash!)
-    if (isFlir && !isHd) {
-      this._applyFastFlirGrade(ctx, W, H);
+      // 2. Seamless full-viewport surrounding borderland terrain + AO sector tiles
+      this._renderBorderlandApron(ctx, state, timeSec, isFlir, isHd);
+      this._renderTerrainPass(ctx, state, timeSec, isHd, isFlir);
+
+      if (isFlir && !isHd) {
+        this._applyFastFlirGrade(ctx, W, H);
+      }
+      if (isFlir) {
+        this._renderFlirCraterContours(ctx, state);
+      }
+
+      this._renderSectorBoundary(ctx, state, isFlir);
+
+      // 3. Tactical ground overlays
+      this._renderHighlights(ctx, state, uiState, timeSec);
+      this._renderThreatOverlay(ctx, state, uiState);
+      this._renderSupplyLines(ctx, state, uiState, timeSec);
+      this._renderEwDomes(ctx, state, uiState, timeSec);
+      this._renderReconSectors(ctx, state, timeSec);
+      this._renderHoverPath(ctx, state, uiState);
+
+      // 4. Depth-sorted elevated structures, supply hubs, wrecks, and crisp alive units
+      this._renderObjectsAndUnits(ctx, state, uiState, nowMs, isHd, isFlir);
+      if (isHd) {
+        this._renderHdAmbientVfx(ctx, state, timeSec, isFlir);
+        this._renderHdNightAccents(ctx, state, timeSec, isFlir);
+      }
+
+      // 5. Fog of war shroud, clickable Intel Contacts & SIGINT/RER bearings
+      this._renderFogOfWar(ctx, state, isFlir);
+      this._renderIntelContacts(ctx, state, uiState, timeSec);
+      this._renderRerBearings(ctx, state, timeSec);
+
+      // 6. Relationship arrows, Priority target reticle & Guided Tactical Assistant
+      this._renderRelationships(ctx, state, uiState);
+      this._renderPriorityTarget(ctx, state, uiState, timeSec);
+      this._renderGuideOverlay(ctx, state, uiState, timeSec);
+
+      // 7. Combat animations, explosions, floating combat text & TOPMOST hover tooltips
+      this._updateAndRenderAnimations(ctx, state, dtMs, timeSec, isFlir, isHd);
+      this._updateAndRenderParticles(ctx, dtMs, isFlir, isHd);
+      this._updateAndRenderFloatingTexts(ctx, state, dtMs);
+      this._renderTopmostTooltips(ctx, state, uiState);
+
+      ctx.restore(); // End world camera transform
+
+      // 8. Screen-space ambient weather particles + urban ash & low battle haze
+      this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, isHd, isFlir);
+      if (isHd) {
+        this._renderUrbanAshAndHaze(ctx, state, W, H, timeSec, isFlir);
+      }
+
+      // 9. Documentary Camera Matrix post-grade + UAV OSD
+      const ewIntensity = this._computeEwInterference(state);
+      this._renderCameraPostProcess(ctx, state, W, H, timeSec, isFlir);
+      if (ewIntensity > 0) {
+        this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+      }
+      this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, isHd);
+      this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
+
+      ctx.restore();
     }
-    if (isFlir) {
-      // Subtle dim warm crater rim contours ONLY (alpha <= 0.09, zero white glow orbs!)
-      this._renderFlirCraterContours(ctx, state);
-    }
-
-    // Subtle dashed tactical AO sector boundary perimeter
-    this._renderSectorBoundary(ctx, state, isFlir);
-
-    // 3. Tactical ground overlays (transparent interior alpha 0.08-0.11 + crisp outer perimeters & corner ticks)
-    this._renderHighlights(ctx, state, uiState, timeSec);
-    this._renderThreatOverlay(ctx, state, uiState);
-    this._renderSupplyLines(ctx, state, uiState, timeSec);
-    this._renderEwDomes(ctx, state, uiState, timeSec);
-    this._renderReconSectors(ctx, state, timeSec);
-    this._renderHoverPath(ctx, state, uiState);
-
-    // 4. Depth-sorted elevated structures, supply hubs, wrecks, and crisp alive units (with under-glow in FLIR)
-    this._renderObjectsAndUnits(ctx, state, uiState, nowMs, isHd, isFlir);
-    if (isHd) {
-      this._renderHdAmbientVfx(ctx, state, timeSec, isFlir);
-      this._renderHdNightAccents(ctx, state, timeSec, isFlir);
-    }
-
-    // 5. Fog of war shroud, clickable Intel Contacts (? HQ / ? RADIO / ? ARMOR) & SIGINT/RER bearings
-    this._renderFogOfWar(ctx, state, isFlir);
-    this._renderIntelContacts(ctx, state, uiState, timeSec);
-    this._renderRerBearings(ctx, state, timeSec);
-
-    // 6. Relationship arrows, Priority target reticle & Guided Tactical Assistant ("Помощник")
-    this._renderRelationships(ctx, state, uiState);
-    this._renderPriorityTarget(ctx, state, uiState, timeSec);
-    this._renderGuideOverlay(ctx, state, uiState, timeSec);
-
-    // 7. Combat animations, 28-particle explosions, floating combat text & TOPMOST hover tooltips
-    this._updateAndRenderAnimations(ctx, state, dtMs, timeSec, isFlir, isHd);
-    this._updateAndRenderParticles(ctx, dtMs, isFlir, isHd);
-    this._updateAndRenderFloatingTexts(ctx, state, dtMs);
-    this._renderTopmostTooltips(ctx, state, uiState);
-
-    ctx.restore(); // End world camera transform
-
-    // 8. Screen-space ambient weather particles + urban ash & low battle haze for Bakhmut/urban maps
-    this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, isHd, isFlir);
-    if (isHd) {
-      this._renderUrbanAshAndHaze(ctx, state, W, H, timeSec, isFlir);
-    }
-
-    // 9. Documentary Camera Matrix post-grade (Day/Dusk/Night/Dawn + Optic/FLIR vignette + EW noise + UAV OSD)
-    const ewIntensity = this._computeEwInterference(state);
-    this._renderCameraPostProcess(ctx, state, W, H, timeSec, isFlir);
-    if (ewIntensity > 0) {
-      this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
-    }
-    this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, isHd);
-    this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
-
-    ctx.restore();
 
     // 10. Minimap
     this._renderMinimap(state, timeSec);
@@ -3368,9 +3433,10 @@ export class Renderer {
       impactCutaway.updateAndRender(dtMs, timeSec);
     }
 
-    // Lightweight rolling frame-time telemetry (strict < 8ms budget verification)
+    // Lightweight rolling frame-time telemetry (strict < 8-10ms budget verification)
     if (typeof performance !== 'undefined' && typeof window !== 'undefined') {
-      const modeKey = `${isHd ? 'hd25d' : 'schematic'}/${cameraMode}`;
+      const gfxTag = is3d ? '3d' : isHd ? 'hd25d' : 'schematic';
+      const modeKey = `${gfxTag}/${cameraMode}`;
       if (this._perfModeKey !== modeKey) {
         this._perfModeKey = modeKey;
         this._perfCount = 0;
@@ -3392,7 +3458,7 @@ export class Renderer {
         avgMs: Number((sum / Math.max(1, this._perfCount)).toFixed(2)),
         maxMs: Number(max.toFixed(2)),
         samples: this._perfCount,
-        graphicsMode: isHd ? 'hd25d' : 'schematic',
+        graphicsMode: gfxTag,
         cameraMode
       };
       // Periodically reflect perf + leak diagnostics into #btn-gfx-mode data-* (zero layout cost)
@@ -3400,10 +3466,148 @@ export class Renderer {
         const gfxEl = document.getElementById('btn-gfx-mode');
         if (gfxEl) {
           gfxEl.dataset.perf = `${window.__gzPerf.avgMs.toFixed(2)}ms avg / ${window.__gzPerf.maxMs.toFixed(2)}ms max (${modeKey})`;
-          gfxEl.dataset.diag = `audio=${soundEngine.getActiveNodeCount()} anim=${this.animations.length} dmg=${damageTracker._records.size} ruts=${this._trackMarks.size}`;
+          const vboN = this.renderer3d ? this.renderer3d.getBufferCount() : 0;
+          const err3d = this.renderer3d?.lastError ? ` err3d=${this.renderer3d.lastError.slice(0, 60)}` : '';
+          gfxEl.dataset.diag = `audio=${soundEngine.getActiveNodeCount()} anim=${this.animations.length} dmg=${damageTracker._records.size} ruts=${this._trackMarks.size} vbo=${vboN}${err3d}`;
         }
       }
     }
+  }
+
+  /**
+   * Projected crisp 2D tactical overlays over the live 3D WebGL scene:
+   * Unit HP/AP/faction bars, numbered Step 1/2 beacons & floating combat texts!
+   */
+  _render3dProjectedHud(ctx, state, uiState, dtMs, timeSec) {
+    if (!this.renderer3d) return;
+    const fog = state.fog?.player;
+    const lang = state.lang || 'ru';
+    const sel = getSelectedUnit(state);
+    const units = state.units || [];
+
+    // 1. Unit HP / AP / Nameplates projected cleanly above every visible 3D unit
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      const vis =
+        u.team === 'player' ||
+        u.spotted ||
+        (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
+      if (!vis) continue;
+      const tile = getTile(state, u.x, u.y);
+      const isBldg = tile && (tile.type === 'building' || tile.type === 'urban_block');
+      const def = UNIT_TYPES[u.typeId];
+      const liftY = isBldg ? 2.85 : def?.chassis === 'air_high' ? 2.75 : def?.chassis === 'air_low' ? 2.0 : 1.38;
+      const sp = this.renderer3d.projectTileToScreen(state, u.x, u.y, liftY);
+      if (!sp || !sp.visible) continue;
+
+      const isSel = sel && sel.uid === u.uid;
+      const bw = isSel ? 46 : 38;
+      const bx = sp.x - bw * 0.5;
+      const by = sp.y - 8;
+
+      // Dark backing pill + HP bar
+      ctx.fillStyle = 'rgba(7, 12, 18, 0.85)';
+      ctx.fillRect(bx - 1, by - 1, bw + 2, 7);
+      const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+      ctx.fillStyle = u.team === 'player' ? (hpFrac > 0.45 ? '#4ade80' : '#fbbf24') : '#ef4444';
+      ctx.fillRect(bx, by, Math.round(bw * hpFrac), 5);
+
+      // Player ready-to-act AP dot pips below HP bar
+      if (u.team === 'player' && !def?.staticObj && (u.ap || 0) >= 1 && !u.acted) {
+        const pips = Math.min(5, Math.floor(u.ap || 0));
+        for (let p = 0; p < pips; p++) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(bx + p * 6, by + 7, 4, 2.5);
+        }
+      }
+
+      // Concise unit tag on selected or hovered unit or HQ
+      if (isSel || u.typeId === 'hq_bunker' || (state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y)) {
+        const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
+        ctx.font = 'bold 10px Consolas, monospace';
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(8, 13, 21, 0.88)';
+        ctx.fillRect(sp.x - tw * 0.5 - 5, by - 16, tw + 10, 14);
+        ctx.strokeStyle = u.team === 'player' ? '#38bdf8' : '#ef4444';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sp.x - tw * 0.5 - 5, by - 16, tw + 10, 14);
+        ctx.fillStyle = u.team === 'player' ? '#e0f2fe' : '#fecaca';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, sp.x, by - 9);
+      }
+    }
+
+    // 2. Numbered Onboarding Beacons (ШАГ 1 / ШАГ 2) projected into 3D screen space!
+    const step = uiState.guideEnabled !== false ? uiState.guideStep : null;
+    if (step && state.activeTeam === 'player' && !state.over) {
+      const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
+      const drawPill = (sx, sy, txt, border) => {
+        ctx.save();
+        ctx.font = 'bold 10px Consolas, monospace';
+        const tw = ctx.measureText(txt).width;
+        const pw = tw + 14;
+        const cx = clamp(sx, pw * 0.5 + 8, this.viewW - pw * 0.5 - 8);
+        const cy = clamp(sy, 86, this.viewH - 54);
+        ctx.fillStyle = 'rgba(12, 20, 30, 0.94)';
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - 10, pw, 20, 4);
+        else ctx.rect(cx - pw * 0.5, cy - 10, pw, 20);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, cx, cy);
+        ctx.restore();
+      };
+      const unitSelected = step.unitId != null && state.selectedUnitId === step.unitId;
+      if (step.fromTile && !unitSelected) {
+        const sp1 = this.renderer3d.projectTileToScreen(state, step.fromTile.x, step.fromTile.y, 1.85);
+        if (sp1 && sp1.visible) drawPill(sp1.x, sp1.y - 18 - bounce, t(lang, 'beacon.step1_select'), '#fbbf24');
+      }
+      if (step.toTile) {
+        const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.85);
+        if (sp2 && sp2.visible) {
+          const k = !step.fromTile || unitSelected
+            ? (step.kind === 'attack' || step.kind === 'fpv' ? 'beacon.step2_attack' : step.kind === 'recon' ? 'beacon.step2_recon' : 'beacon.step2_move')
+            : 'beacon.step2_preview';
+          drawPill(sp2.x, sp2.y - 18 - bounce, t(lang, k), step.accent || '#fbbf24');
+        }
+      }
+    }
+
+    // 3. Projected Floating Damage & Breach Texts
+    const nextTexts = [];
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
+      ft.elapsed += dtMs;
+      if (ft.elapsed >= ft.duration) continue;
+      nextTexts.push(ft);
+      if (ft.elapsed < (ft.delay || 0)) continue;
+      const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
+      const sp = this.renderer3d.projectTileToScreen(state, ft.x, ft.y, 1.6 + p * 1.1);
+      if (!sp || !sp.visible) continue;
+      ctx.save();
+      ctx.globalAlpha = clamp(1 - p * p, 0, 1);
+      ctx.font = 'bold 12px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillText(ft.text, sp.x + 1, sp.y + 1);
+      ctx.fillStyle = ft.color || '#fef08a';
+      ctx.fillText(ft.text, sp.x, sp.y);
+      ctx.restore();
+    }
+    this.floatingTexts = nextTexts;
+
+    // Drain blocking animations timer cleanly in 3D mode
+    this.animations = this.animations.filter((a) => {
+      a.elapsed += dtMs;
+      return a.elapsed < a.duration;
+    });
   }
 
   // ── Private Rendering Passes ──

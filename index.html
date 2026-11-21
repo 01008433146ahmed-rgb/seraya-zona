@@ -235,9 +235,17 @@
           </div>
         </aside>
 
-        <!-- Center Isometric Canvas Viewport -->
+        <!-- Center Isometric / 3D Canvas Viewport -->
         <main id="cv-wrap">
+          <canvas id="game-canvas-3d" class="hidden"></canvas>
           <canvas id="game-canvas"></canvas>
+          <div id="cam3d-bar" class="hidden">
+            <button class="btn btn-sm" id="btn-cam3d-left" type="button" title="Q">⟲ Q</button>
+            <button class="btn btn-sm" id="btn-cam3d-right" type="button" title="E">⟳ E</button>
+            <button class="btn btn-sm btn-cyan" id="btn-cam3d-tilt" type="button"></button>
+            <button class="btn btn-sm" id="btn-cam3d-reset" type="button" title="C"></button>
+            <span class="cam3d-hint" id="cam3d-hint"></span>
+          </div>
           <div id="turn-rhythm-bar" class="hidden"></div>
           <div id="tile-telemetry" class="hidden"></div>
           <div id="click-feedback-toast" class="hidden" role="status">

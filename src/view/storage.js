@@ -27,7 +27,7 @@ function sanitizeProfile(raw) {
     const s = raw.settings;
     if (s.lang === 'ru' || s.lang === 'en') out.settings.lang = s.lang;
     if (typeof s.muted === 'boolean') out.settings.muted = s.muted;
-    if (s.graphicsMode === 'hd25d' || s.graphicsMode === 'schematic') {
+    if (s.graphicsMode === 'hd25d' || s.graphicsMode === '3d' || s.graphicsMode === 'schematic') {
       out.settings.graphicsMode = s.graphicsMode;
     }
     if (s.strikeCamMode === 'full' || s.strikeCamMode === 'pip' || s.strikeCamMode === 'off') {

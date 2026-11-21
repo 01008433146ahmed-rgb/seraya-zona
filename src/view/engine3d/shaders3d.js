@@ -7,9 +7,16 @@
 //   4) tacticalOverlay — 3D contours, dashed depth, LOS hatch & 3D EW domes
 // ═══════════════════════════════════════════════════════════════════════════
 
+const PRECISION_HEADER = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+`;
+
 // ── 1. PBR-Lite Military Shader + PCF Shadow Map + Burn Decals + 3D FLIR ──
 
-const PBR_VERT = `
+const PBR_VERT = PRECISION_HEADER + `
 attribute vec3 aPos;
 attribute vec3 aNorm;
 attribute vec3 aCol;
@@ -30,7 +37,8 @@ void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
   vLocalPos = aPos;
-  vNorm = normalize(mat3(uModel) * aNorm);
+  mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
+  vNorm = normalize(nMat * aNorm);
   vCol = aCol;
   vMat = aMat;
   vLightPos = uLightVp * wp;
@@ -39,7 +47,11 @@ void main() {
 `;
 
 const PBR_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
@@ -72,8 +84,7 @@ uniform vec4 uScar2;
 uniform vec4 uScar3;
 
 float unpackDepth(vec4 rgba) {
-  const vec4 bitShift = vec4(1.0 / (256.0 * 256.0 * 256.0), 1.0 / (256.0 * 256.0), 1.0 / 256.0, 1.0);
-  return dot(rgba, bitShift);
+  return rgba.r + rgba.g / 255.0;
 }
 
 float calcShadow(vec4 lp, float ndl) {
@@ -160,7 +171,7 @@ void main() {
 
 // ── 2. Shadow Map Depth-Only Shader (RGBA Depth Packing) ──────────────────
 
-const SHADOW_VERT = `
+const SHADOW_VERT = PRECISION_HEADER + `
 attribute vec3 aPos;
 uniform mat4 uLightMvp;
 void main() {
@@ -169,13 +180,16 @@ void main() {
 `;
 
 const SHADOW_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 vec4 packDepth(float d) {
-  const vec4 bitShift = vec4(256.0 * 256.0 * 256.0, 256.0 * 256.0, 256.0, 1.0);
-  const vec4 bitMask = vec4(0.0, 1.0 / 256.0, 1.0 / 256.0, 1.0 / 256.0);
-  vec4 comp = fract(d * bitShift);
-  comp -= comp.xxyz * bitMask;
-  return comp;
+  float v = clamp(d, 0.0, 0.9999);
+  float hi = floor(v * 255.0) / 255.0;
+  float lo = fract(v * 255.0);
+  return vec4(hi, lo, 0.0, 1.0);
 }
 void main() {
   gl_FragColor = packDepth(gl_FragCoord.z);
@@ -184,7 +198,7 @@ void main() {
 
 // ── 3. Animated Live River Water Shader (Waves, Shore/Pier Foam & Glint) ──
 
-const WATER_VERT = `
+const WATER_VERT = PRECISION_HEADER + `
 attribute vec3 aPos;
 attribute vec3 aNorm;
 attribute vec3 aCol;
@@ -210,9 +224,7 @@ void main() {
 }
 `;
 
-const WATER_FRAG = `
-precision mediump float;
-
+const WATER_FRAG = PRECISION_HEADER + `
 varying vec3 vWorldPos;
 varying vec3 vCol;
 varying vec2 vMat;
@@ -272,7 +284,7 @@ void main() {
 
 // ── 4. 3D Tactical Markup & Volumetric 3D EW Jammer Dome Shader ───────────
 
-const OVERLAY_VERT = `
+const OVERLAY_VERT = PRECISION_HEADER + `
 attribute vec3 aPos;
 attribute vec3 aNorm;
 attribute vec3 aCol;
@@ -291,16 +303,15 @@ void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
   vLocalPos = aPos;
-  vNorm = normalize(mat3(uModel) * aNorm);
+  mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
+  vNorm = normalize(nMat * aNorm);
   vCol = aCol;
   vMat = aMat;
   gl_Position = uMvp * vec4(aPos, 1.0);
 }
 `;
 
-const OVERLAY_FRAG = `
-precision mediump float;
-
+const OVERLAY_FRAG = PRECISION_HEADER + `
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
 varying vec3 vNorm;

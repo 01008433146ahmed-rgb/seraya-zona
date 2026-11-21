@@ -132,7 +132,21 @@ export class GameLoop {
       onConfirmCombat: () => this.confirmCombat(),
       onCancelCombat: () => this.cancelCombat(),
       onZoom: (factor) => this.renderer?.zoomBy(factor),
-      onCenterCamera: () => this.centerOnPlayerArmy(false),
+      onCenterCamera: () => {
+        if (this.uiState.graphicsMode === '3d') this.renderer?.resetCamera3D(this.state);
+        else this.centerOnPlayerArmy(false);
+      },
+      onOrbit3D: (dYaw, dPitch = 0) => this.renderer?.orbit3D(dYaw, dPitch),
+      onCycleTilt3D: () => {
+        const preset = this.renderer?.cycleTilt3D() || 'std';
+        this.uiState.tilt3dPreset = preset;
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      },
+      onResetCam3D: () => {
+        this.uiState.tilt3dPreset = 'std';
+        this.renderer?.resetCamera3D(this.state);
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      },
       onCenterTile: (x, y) => this.renderer?.centerOn(this.state, x, y, false),
       onReturnMenu: () => this.returnToMenu(),
       onReplayScenario: () => this.replayMatch()
@@ -367,12 +381,18 @@ export class GameLoop {
   }
 
   toggleGraphicsMode() {
-    const next = this.uiState.graphicsMode === 'hd25d' ? 'schematic' : 'hd25d';
+    const order = ['hd25d', '3d', 'schematic'];
+    const cur = this.uiState.graphicsMode || 'hd25d';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
     this.uiState.graphicsMode = next;
     this._savedGfxMode = next;
     this.profile = updateSavedSettings({ graphicsMode: next });
     soundEngine.playRadioClick();
     if (this.state) {
+      if (next === '3d') {
+        this.renderer?.resize();
+        this.centerOnPlayerArmy(true);
+      }
       this.ui.updateHud(this.state, this.uiState);
       if (this.inGame && this.renderer) {
         this.renderer.render(this.state, this.uiState);
@@ -2019,7 +2039,12 @@ export class GameLoop {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
-        this.renderer.panBy(-dx, -dy);
+        if (this.uiState.graphicsMode === '3d' && e.buttons === 2) {
+          // Right-drag smoothly orbits & tilts the 3D camera!
+          this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+        } else {
+          this.renderer.panBy(-dx, -dy, this.state);
+        }
         lastX = e.clientX;
         lastY = e.clientY;
         return;
@@ -2203,14 +2228,26 @@ export class GameLoop {
         this._computeGuideStep();
         this.ui.updateHud(this.state, this.uiState);
       }
+    } else if (e.code === 'KeyQ' && this.uiState.graphicsMode === '3d') {
+      this.renderer?.orbit3D(-0.22, 0);
+    } else if (e.code === 'KeyE' && this.uiState.graphicsMode === '3d') {
+      this.renderer?.orbit3D(0.22, 0);
+    } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
+      if (this.uiState.graphicsMode === '3d') {
+        this.uiState.tilt3dPreset = 'std';
+        this.renderer?.resetCamera3D(this.state);
+        this.ui.updateHud(this.state, this.uiState);
+      } else {
+        this.centerOnPlayerArmy(false);
+      }
     } else if (e.key === 'w' || e.key === 'ArrowUp') {
-      this.renderer?.panBy(0, -28);
+      this.renderer?.panBy(0, -28, this.state);
     } else if (e.key === 's' || e.key === 'ArrowDown') {
-      this.renderer?.panBy(0, 28);
+      this.renderer?.panBy(0, 28, this.state);
     } else if (e.key === 'a' || e.key === 'ArrowLeft') {
-      this.renderer?.panBy(-28, 0);
+      this.renderer?.panBy(-28, 0, this.state);
     } else if (e.key === 'd' || e.key === 'ArrowRight') {
-      this.renderer?.panBy(28, 0);
+      this.renderer?.panBy(28, 0, this.state);
     }
   }
 

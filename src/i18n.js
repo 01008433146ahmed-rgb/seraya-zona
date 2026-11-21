@@ -1097,7 +1097,15 @@ export const I18N = {
     'prog.best_turns': 'Рекорд: {turns} х.',
     'prog.stars_3': '★★★ Блестящая победа (без потерь и быстро!)',
     'prog.stars_2': '★★☆ Уверенная победа (минимальные потери)',
-    'prog.stars_1': '★☆☆ Задача выполнена'
+    'prog.stars_1': '★☆☆ Задача выполнена',
+
+    // ── Sprint 2: 3D Theater Mode (ВИД: 3D ТВД) & 3D Camera Controls ──
+    'gfx.mode_3d': 'ВИД: 3D ТВД',
+    'cam3d.tilt_std': 'Угол: Штаб',
+    'cam3d.tilt_low': 'Угол: Крыши',
+    'cam3d.tilt_high': 'Угол: Сверху',
+    'cam3d.reset': 'Сброс (C)',
+    'cam3d.hint': '3D-камера: вращение Q/E или ПКМ • зум — колёсико • сброс — C'
   },
 
   en: {
@@ -2190,7 +2198,15 @@ export const I18N = {
     'prog.best_turns': 'Best: {turns}t',
     'prog.stars_3': '★★★ Brilliant Victory (0 losses & fast clear!)',
     'prog.stars_2': '★★☆ Solid Victory (minimal losses)',
-    'prog.stars_1': '★☆☆ Mission Accomplished'
+    'prog.stars_1': '★☆☆ Mission Accomplished',
+
+    // ── Sprint 2: 3D Theater Mode (VIEW: 3D THEATER) & 3D Camera Controls ──
+    'gfx.mode_3d': 'VIEW: 3D THEATER',
+    'cam3d.tilt_std': 'Tilt: Staff',
+    'cam3d.tilt_low': 'Tilt: Rooftop',
+    'cam3d.tilt_high': 'Tilt: Top-Down',
+    'cam3d.reset': 'Reset (C)',
+    'cam3d.hint': '3D Cam: Rotate Q/E or Right-Drag • Zoom Wheel • Reset C'
   }
 };
 

@@ -3077,6 +3077,9 @@ button, select {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  top: 38px !important;
+  left: 10px !important;
+  max-width: 238px;
 }
 
 .tt-main-line {
@@ -3667,5 +3670,57 @@ button, select {
   #pip-cam-wrap {
     top: 152px;
     width: 242px;
+  }
+}
+
+/* ═══ SPRINT 2: FULL 3D THEATER VIEWPORT & 3D CAMERA BAR ═══ */
+#game-canvas-3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#game-canvas {
+  position: relative;
+  z-index: 2;
+}
+
+#btn-gfx-mode.active-3d {
+  background: rgba(14, 116, 144, 0.34);
+  border-color: #38bdf8;
+  color: #bae6fd;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.34);
+}
+
+#cam3d-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 72px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(8, 13, 21, 0.90);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.cam3d-hint {
+  font-size: 10px;
+  color: #cbd5e1;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1366px) {
+  .cam3d-hint {
+    display: none;
   }
 }
