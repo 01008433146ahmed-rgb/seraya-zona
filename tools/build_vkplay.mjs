@@ -79,10 +79,11 @@ async function runReleaseAudits(copiedRelFiles) {
     });
   }
 
-  // 2. Zero banned 2D Canvas APIs in dist/src/view/*.js
+  // 2. Zero banned 2D Canvas APIs in dist/src/view/*.js and dist/src/ui/*.js
   const bannedRe = /(\.filter\s*=|getImageData|putImageData|shadowBlur)/;
   for (const rel of copiedRelFiles) {
-    if (!rel.replace(/\\/g, '/').startsWith('src/view/')) continue;
+    const norm = rel.replace(/\\/g, '/');
+    if (!norm.startsWith('src/view/') && !norm.startsWith('src/ui/')) continue;
     const abs = path.join(DIST, rel);
     const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
     lines.forEach((line, idx) => {
@@ -95,10 +96,12 @@ async function runReleaseAudits(copiedRelFiles) {
     });
   }
 
-  // 3. 100% RU/EN i18n parity audit + 26-unit sprite & matchup completeness audit
+  // 3. 100% RU/EN i18n parity audit + 26-unit HD sprite, 3D rig, matchup & 8-puzzle completeness audit
   const i18nMod = await import(`file://${path.join(DIST, 'src/i18n.js').replace(/\\/g, '/')}`);
   const cfgMod = await import(`file://${path.join(DIST, 'src/core/config.js').replace(/\\/g, '/')}`);
   const glossMod = await import(`file://${path.join(DIST, 'src/view/glossary.js').replace(/\\/g, '/')}`);
+  const cat3dMod = await import(`file://${path.join(DIST, 'src/view/engine3d/unitCatalog3d.js').replace(/\\/g, '/')}`);
+  const pzMod = await import(`file://${path.join(DIST, 'src/ui/tacticalPuzzles.js').replace(/\\/g, '/')}`);
 
   const ruKeys = Object.keys(i18nMod.I18N.ru);
   const enKeys = Object.keys(i18nMod.I18N.en);
@@ -110,13 +113,29 @@ async function runReleaseAudits(copiedRelFiles) {
 
   const hdSrc = fs.readFileSync(path.join(DIST, 'src/view/hdAssets.js'), 'utf8');
   for (const u of cfgMod.UNIT_LIST) {
-    if (!glossMod.UNIT_MATCHUPS[u.id]) {
+    const m = glossMod.UNIT_MATCHUPS[u.id];
+    if (!m) {
       errors.push(`Missing Who-Beats-Whom matchup for unit: ${u.id}`);
+    } else {
+      for (const mk of [...(m.strong || []), ...(m.weak || [])]) {
+        if (!(`match.${mk}` in i18nMod.I18N.ru) || !(`match.${mk}` in i18nMod.I18N.en)) {
+          errors.push(`Missing i18n key match.${mk} referenced by unit ${u.id}`);
+        }
+      }
     }
     const sp = u.spriteType || u.id;
     if (!hdSrc.includes(`case '${sp}':`)) {
       errors.push(`Missing HD sprite case '${sp}' in hdAssets.js for unit: ${u.id}`);
     }
+  }
+
+  const rigCount = cat3dMod.getRegisteredUnitRigCount();
+  if (rigCount !== cfgMod.UNIT_LIST.length) {
+    errors.push(`3D rig count mismatch: registered=${rigCount}, expected=${cfgMod.UNIT_LIST.length}`);
+  }
+  const puzzleCount = Array.isArray(pzMod.PUZZLE_DEFS) ? pzMod.PUZZLE_DEFS.length : 0;
+  if (puzzleCount !== 8) {
+    errors.push(`Tactical Trainer puzzle count mismatch: ${puzzleCount} (expected 8)`);
   }
 
   // 4. Verify index.html references only relative local assets
@@ -128,7 +147,9 @@ async function runReleaseAudits(copiedRelFiles) {
   return {
     errors,
     i18nCount: ruKeys.length,
-    unitCount: cfgMod.UNIT_LIST.length
+    unitCount: cfgMod.UNIT_LIST.length,
+    rigCount,
+    puzzleCount
   };
 }
 
@@ -150,10 +171,11 @@ async function main() {
   const manifest = {
     name: 'СЕРАЯ ЗОНА — GREY ZONE 2026',
     shortName: 'GREY ZONE 2026',
-    version: '1.0.0-rc1',
+    version: '1.0.0-rc2-3d',
     entry: 'index.html',
     offlineReady: true,
     externalDependencies: 0,
+    webgl3dTheater: true,
     languages: ['ru', 'en'],
     recommendedResolutions: ['1920x1080', '1440x900', '1366x768', '1280x720'],
     builtAt: new Date().toISOString()
@@ -173,7 +195,7 @@ async function main() {
     `[VKPLAY BUILD] SUCCESS! ${files.length + 1} files (${(totalBytes / 1024).toFixed(1)} KB) -> dist/`
   );
   console.log(
-    `[VKPLAY AUDIT] 0 external URLs | 0 banned Canvas APIs | i18n ${audit.i18nCount}/${audit.i18nCount} | HD sprites & matchups ${audit.unitCount}/${audit.unitCount}`
+    `[VKPLAY AUDIT] 0 external URLs | 0 banned Canvas APIs | i18n ${audit.i18nCount}/${audit.i18nCount} | HD & 3D rigs ${audit.rigCount}/${audit.unitCount} | Puzzles ${audit.puzzleCount}/8`
   );
 }
 

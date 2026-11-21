@@ -3311,7 +3311,7 @@ button, select {
   top: 7px;
   left: 10px;
   transform: none;
-  max-width: min(640px, calc(100% - 375px));
+  max-width: min(640px, calc(100% - 465px));
   padding: 4px 11px;
   border-radius: 4px;
   background: rgba(9, 16, 26, 0.92);
