@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>СЕРАЯ ЗОНА — Three.js 2.5D HD Instanced Sprites & aDamageMask</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #090e14; color: #dbe7f3; font-family: Consolas, monospace; }
+    #wrap { position: relative; width: 1280px; height: 720px; }
+    #gl-canvas { display: block; width: 1280px; height: 720px; }
+    #diag {
+      position: absolute; top: 12px; left: 12px; z-index: 4;
+      background: rgba(9, 14, 20, 0.86); border: 1px solid rgba(56, 189, 248, 0.45);
+      padding: 8px 12px; font-size: 12px; line-height: 1.5;
+    }
+    #diag b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="gl-canvas" width="1280" height="720"></canvas>
+    <div id="diag"><b>GREY ZONE 2.5D HD THREE.JS INSTANCED</b><div id="diag-body">Initializing...</div></div>
+  </div>
+  <script type="module">
+    import { createInitialState } from './src/core/state.js';
+    import { MapEngine } from './src/core/map.js';
+    import { UnitManager } from './src/core/units.js';
+    import { AIController } from './src/core/ai.js';
+    import { damageTracker } from './src/view/damageModel.js';
+    import { Three25DRenderer, encodeDamageMask } from './src/view/three25dRenderer.js';
+
+    const canvas = document.getElementById('gl-canvas');
+    const diagEl = document.getElementById('diag-body');
+    const renderer = new Three25DRenderer(canvas, { width: 1280, height: 720, zoom: 1.32 });
+
+    let state = null;
+    let simTicks = 0;
+    let customMasks = new Map();
+
+    function buildBattleState(scenarioId = 'kyiv_highway_2022', seed = 20261121) {
+      damageTracker.reset();
+      customMasks = new Map();
+      state = createInitialState({
+        scenarioId,
+        weather: 'clear',
+        aiDifficulty: 'hard',
+        rngSeed: seed
+      });
+      MapEngine.generateMap(state);
+      const pool = UnitManager.generateCommanderPool(state, 3);
+      UnitManager.spawnScenarioForces(state, null, {
+        commander: pool[0],
+        attachments: { k9_dog: 1, thermal_optics: 1, trench_ew: 1 }
+      });
+      renderer.centerOnState(state);
+      simTicks = 0;
+    }
+
+    function stepDeterministic(ticks = 60, dt = 1 / 60) {
+      // Run deterministic pure src/core turns at milestone ticks to create real combat damage
+      for (let i = 0; i < ticks; i++) {
+        simTicks++;
+        if (simTicks === 15 || simTicks === 35) {
+          const team = simTicks === 15 ? 'player' : 'enemy';
+          UnitManager.startTeamTurn(state, team);
+          const res = AIController.runAiTurnSync(state, team);
+          for (const act of res.actions || []) {
+            if (act.type === 'attack' && act.targetUid) {
+              const target = state.units.find((u) => u.uid === act.targetUid);
+              const attacker = state.units.find((u) => u.uid === act.attackerUid);
+              if (target) {
+                damageTracker.recordHit({
+                  attacker,
+                  target,
+                  fromX: attacker?.x ?? target.x - 1,
+                  fromY: attacker?.y ?? target.y,
+                  toX: target.x,
+                  toY: target.y,
+                  warhead: act.warhead || 'kinetic',
+                  damage: act.damage || 35,
+                  killed: target.hp <= 0
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // Exercise ALL 5 hardware damage bitfields deterministically on leading vehicles
+      const sorted = [...state.units].sort((a, b) => a.uid - b.uid);
+      if (sorted[0]) state.selectedUnitId = sorted[0].uid;
+      if (sorted[1]) {
+        customMasks.set(sorted[1].uid, encodeDamageMask({ hull: 2, turret: 1, engine: 2, optics: 1, tracks: 1 }));
+      }
+      if (sorted[2]) {
+        customMasks.set(sorted[2].uid, encodeDamageMask({ hull: 1, turret: 2, engine: 1, optics: 2, tracks: 2 }));
+      }
+
+      renderer.syncFromState(state, { damageOverrides: customMasks });
+      renderer.render(simTicks * dt);
+
+      const d = renderer.getDiagnostics();
+      diagEl.textContent = `DrawCalls: ${d.drawCalls} (vs ${d.unbatchedBaselineCalls} unbatched, ${d.batchReductionFactor}x) | Units: ${d.unitInstances} | Terrain: ${d.terrainInstances} | Samplers: ${d.activeFragmentSamplers}/${d.samplerContractLimit - 1} | Tick: ${simTicks}`;
+      return d;
+    }
+
+    buildBattleState('kyiv_highway_2022', 20261121);
+    const initialDiag = stepDeterministic(1, 1 / 60);
+
+    // Deterministic visual-regression harness contract (modeled on The-Ninth-Vigil)
+    window.__SZ_25D__ = {
+      ready: true,
+      initScenario(scenarioId = 'kyiv_highway_2022', seed = 20261121) {
+        buildBattleState(scenarioId, seed);
+        return renderer.getDiagnostics();
+      },
+      step(ticks = 60, dt = 1 / 60) {
+        return stepDeterministic(ticks, dt);
+      },
+      setFlir(on) {
+        renderer.setFlir(on);
+        renderer.render(simTicks * (1 / 60));
+        return renderer.getDiagnostics();
+      },
+      getDiagnostics() {
+        return {
+          ...renderer.getDiagnostics(),
+          simTicks,
+          aliveUnits: state.units.filter((u) => u.hp > 0).length,
+          totalUnits: state.units.length,
+          rngSeed: state.rngSeed
+        };
+      }
+    };
+  </script>
+</body>
+</html>
