@@ -77,6 +77,7 @@ export class GameLoop {
       onToggleLang: () => this.toggleLanguage(),
       onToggleMute: () => this.toggleMute(),
       onSelectUnit: (uid) => this.selectUnitById(uid),
+      onCycleActiveUnit: () => this.cycleActiveUnit(),
       onSkipPhase: () => this.skipPhase(),
       onEndTurn: () => this.endPlayerTurn(),
       onToggleOverlay: (which) => this.toggleOverlay(which),
@@ -263,6 +264,18 @@ export class GameLoop {
     this.ui.updateHud(this.state, this.uiState);
   }
 
+  cycleActiveUnit() {
+    if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    const ready = getAliveUnits(this.state, 'player').filter((u) => {
+      const def = getUnitType(u.typeId);
+      return def && !def.staticObj && u.embarkedInId == null && (u.ap || 0) >= 1;
+    });
+    if (!ready.length) return;
+    const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
+    const next = ready[(curIdx + 1) % ready.length];
+    this.selectUnitById(next.uid);
+  }
+
   cancelActionMode() {
     if (!this.state) return;
     setActionMode(this.state, 'normal');
@@ -301,6 +314,17 @@ export class GameLoop {
       if (res?.ok) {
         soundEngine.playEwHum();
         this.renderer?.spawnFloatingText(su.x, su.y, t(this.state.lang, 'hud.ew_active'), '#48b0d1');
+      }
+      this._recomputeHighlights();
+      this.ui.updateHud(this.state, this.uiState);
+      return;
+    }
+
+    if (actionId === 'sigint_scan') {
+      const res = CombatSystem.executeRecon(this.state, su, su.x, su.y);
+      if (res?.ok) {
+        soundEngine.playRadioClick();
+        if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, this.state.lang);
       }
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
@@ -540,6 +564,22 @@ export class GameLoop {
 
     // 2. Unit Special Target Modes
     if (su && su.alive && mode !== 'normal') {
+      if (mode === 'recon_scan') {
+        const res = CombatSystem.executeRecon(s, su, x, y);
+        if (res?.ok) {
+          const suDef = getUnitType(su.typeId);
+          soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
+          if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+          if (res.jammed) {
+            soundEngine.playEwHum();
+            this.renderer?.spawnFloatingText(x, y, t(lang, 'hud.jammed'), '#ff6b6b');
+          }
+          setActionMode(s, 'normal');
+          this._recomputeHighlights();
+          this.ui.updateHud(s, this.uiState);
+        }
+        return;
+      }
       if (mode === 'paratroop') {
         const res = UnitManager.deployParatrooper(s, su, x, y);
         if (res?.ok) {
@@ -591,53 +631,8 @@ export class GameLoop {
       }
     }
 
-    // 3. Selecting a Friendly Unit (or clicking self on Phase 0 EW/RER / Phase 3 Engineer)
+    // 3. Selecting a Friendly Unit
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
-      if (s.phase === 0 && su && clickedUnit.uid === su.uid) {
-        const def = getUnitType(su.typeId);
-        const ab = def?.abilities || [];
-        if (ab.includes('jam_drones')) {
-          const res = CombatSystem.activateEw(s, su);
-          if (res?.ok) {
-            soundEngine.playEwHum();
-            this.renderer?.spawnCombatEvents([{ type: 'ew', x: su.x, y: su.y }], lang);
-            this._recomputeHighlights();
-            this.ui.updateHud(s, this.uiState);
-            return;
-          }
-        } else if (ab.includes('sigint_scan')) {
-          const res = CombatSystem.executeRecon(s, su, x, y);
-          if (res?.ok) {
-            soundEngine.playRadioClick();
-            if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
-            this._recomputeHighlights();
-            this.ui.updateHud(s, this.uiState);
-            return;
-          }
-        }
-      }
-
-      if (s.phase === 3 && su && clickedUnit.uid === su.uid) {
-        const def = getUnitType(su.typeId);
-        const ab = def?.abilities || [];
-        const selfMode = ab.includes('build_bunker')
-          ? 'engineer_bunker'
-          : ab.includes('build_trench')
-            ? 'engineer_trench'
-            : ab.includes('deploy_bunker')
-              ? 'engineer_fort'
-              : null;
-        if (selfMode) {
-          const res = UnitManager.executeEngineerAction(s, su, x, y, selfMode);
-          if (res?.ok) {
-            soundEngine.playSupply();
-            this._recomputeHighlights();
-            this.ui.updateHud(s, this.uiState);
-            return;
-          }
-        }
-      }
-
       setSelectedUnit(s, clickedUnit.uid);
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -648,19 +643,87 @@ export class GameLoop {
 
     if (!su || !su.alive || su.team !== 'player') return;
     const suDef = getUnitType(su.typeId);
+    const fogged = s.fog?.player?.[y]?.[x] === 1;
+    const targetEnemy =
+      clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
+    const targetVisible = Boolean(
+      targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
+    );
 
-    // 4. Phase 0: RECON / EW
-    if (s.phase === 0) {
-      if ((suDef?.abilities || []).includes('jam_drones')) {
-        const res = CombatSystem.activateEw(s, su);
-        if (res?.ok) {
-          soundEngine.playEwHum();
-          this.renderer?.spawnCombatEvents([{ type: 'ew', x: su.x, y: su.y }], lang);
-          this._recomputeHighlights();
-          this.ui.updateHud(s, this.uiState);
+    // 4. FREE TURN — Direct Attack on Enemy (or explicit floating refusal feedback!)
+    const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
+    if (validHit || targetVisible) {
+      const preview = CombatSystem.previewAttack(s, su, x, y);
+      if (preview && preview.valid) {
+        if (targetEnemy && targetVisible && validHit) {
+          s.pendingCombat = {
+            attackerId: su.uid,
+            defenderId: targetEnemy.uid,
+            tx: x,
+            ty: y,
+            preview
+          };
+          soundEngine.playUiClick();
+          this.ui.showCombatPreview(s, su, targetEnemy, preview);
+          return;
         }
+        if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
+          const targetTypeId = targetEnemy?.typeId || 'for';
+          const res = CombatSystem.resolveAttack(s, su, x, y);
+          if (suDef?.category === 'drone') {
+            soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
+          }
+          soundEngine.playShot(suDef.warhead, suDef.spriteType);
+          this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
+          if (res?.jammed) soundEngine.playEwHum();
+          else soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
+          if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui.updateHud(s, this.uiState);
+          const vic = CombatSystem.checkVictory(s);
+          if (vic?.over || s.over) this._finishMatch();
+          return;
+        }
+      } else if (targetEnemy && targetVisible && preview?.reasonKey) {
+        // Show clear floating refusal reason directly above clicked enemy tile!
+        soundEngine.playAlert('warn');
+        const reasonText = t(lang, preview.reasonKey, preview.reasonParams || {});
+        this.renderer?.spawnFloatingText(x, y, reasonText, '#ff6b6b', 0);
         return;
       }
+    }
+
+    // 5. FREE TURN — Movement on any reachable tile
+    const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
+    if (reachable) {
+      const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
+      if (moveRes?.ok) {
+        soundEngine.playUiClick();
+        if (moveRes.bogged) {
+          soundEngine.playAlert('warn');
+          this.renderer?.spawnCombatEvents([{ type: 'bog', x: su.x, y: su.y }], lang);
+        }
+        if (moveRes.mineTriggered) {
+          soundEngine.playExplosion(1);
+          this.renderer?.spawnCombatEvents([{ type: 'mine', x: su.x, y: su.y, damage: moveRes.mineDamage }], lang);
+        }
+        if (moveRes.evacuated) {
+          soundEngine.playSupply();
+          this.renderer?.spawnFloatingText(su.x, su.y, t(lang, 'hud.evac_float'), '#4ade80', 0);
+        }
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        const vic = CombatSystem.checkVictory(s);
+        if (vic?.over || s.over) this._finishMatch();
+        return;
+      }
+    }
+
+    // 6. FREE TURN — Recon UAV clicking fogged/distant sector launches recon pass directly
+    const ab = suDef?.abilities || [];
+    if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !su.acted && su.ap >= GAME_CONSTANTS.RECON_AP_COST) {
       const res = CombatSystem.executeRecon(s, su, x, y);
       if (res?.ok) {
         soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
@@ -671,110 +734,23 @@ export class GameLoop {
         }
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
+        return;
       }
-      return;
     }
 
-    // 5. Phase 1: FIRE
-    if (s.phase === 1) {
-      const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
-      const isAoeGroundFire = (suDef?.aoe || 0) > 0;
-      if (!validHit && !isAoeGroundFire) return;
-
+    // 7. FREE TURN — Indirect AOE ground fire on spotted/RER/destructible tile
+    if ((suDef?.aoe || 0) > 0) {
       const preview = CombatSystem.previewAttack(s, su, x, y);
       if (preview && preview.valid) {
-        const fogged = s.fog?.player?.[y]?.[x] === 1;
-        const target = clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
-        const targetVisible = Boolean(
-          target && (target.spotted || (!fogged && target.concealedFor?.player !== true))
-        );
-
-        if (target && targetVisible && validHit) {
-          s.pendingCombat = {
-            attackerId: su.uid,
-            defenderId: target.uid,
-            tx: x,
-            ty: y,
-            preview
-          };
-          soundEngine.playUiClick();
-          this.ui.showCombatPreview(s, su, target, preview);
-        } else if (isAoeGroundFire || (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null))) {
-          const targetTypeId = target?.typeId || 'for';
-          const res = CombatSystem.resolveAttack(s, su, x, y);
-          if (suDef?.category === 'drone') {
-            soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
-          }
-          soundEngine.playShot(suDef.warhead, suDef.spriteType);
-          this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
-          if (res?.jammed) soundEngine.playEwHum();
-          else soundEngine.playExplosion(isAoeGroundFire ? 1.3 : 1.1);
-          if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
-          this._recomputeHighlights();
-          this._updateHoverContext();
-          this.ui.updateHud(s, this.uiState);
-          const vic = CombatSystem.checkVictory(s);
-          if (vic?.over || s.over) this._finishMatch();
-        }
-      }
-      return;
-    }
-
-    // 6. Phase 2: MANEUVER
-    if (s.phase === 2) {
-      if ((suDef?.abilities || []).includes('paradrop') && !su.moved && s.turn === 1) {
-        const dropRes = UnitManager.deployParatrooper(s, su, x, y);
-        if (dropRes?.ok) {
-          soundEngine.playDrone(false);
-          this._recomputeHighlights();
-          this._updateHoverContext();
-          this.ui.updateHud(s, this.uiState);
-          return;
-        }
-      }
-      const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
-      if (reachable) {
-        const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
-        if (moveRes?.ok) {
-          soundEngine.playUiClick();
-          if (moveRes.bogged) {
-            soundEngine.playAlert('warn');
-            this.renderer?.spawnCombatEvents([{ type: 'bog', x: su.x, y: su.y }], lang);
-          }
-          if (moveRes.mineTriggered) {
-            soundEngine.playExplosion(1);
-            this.renderer?.spawnCombatEvents([{ type: 'mine', x: su.x, y: su.y, damage: moveRes.mineDamage }], lang);
-          }
-          if (moveRes.evacuated) {
-            soundEngine.playSupply();
-            this.renderer?.spawnFloatingText(su.x, su.y, t(lang, 'hud.evac_float'), '#4ade80', 0);
-          }
-          this._recomputeHighlights();
-          this._updateHoverContext();
-          this.ui.updateHud(s, this.uiState);
-          const vic = CombatSystem.checkVictory(s);
-          if (vic?.over || s.over) this._finishMatch();
-        }
-      }
-      return;
-    }
-
-    // 7. Phase 3: ENGINEER quick context actions
-    if (s.phase === 3) {
-      const tile = getTile(s, x, y);
-      const ab = suDef?.abilities || [];
-      let engMode = null;
-      if (tile?.type === 'minefield' && ab.includes('clear_mine')) engMode = 'engineer_disarm';
-      else if (ab.includes('lay_mine') && (tile?.type === 'grass' || tile?.type === 'crater' || tile?.type === 'road') && !clickedUnit && Math.abs(su.x - x) + Math.abs(su.y - y) === 1) {
-        engMode = 'engineer_mine';
-      }
-      if (engMode) {
-        const res = UnitManager.executeEngineerAction(s, su, x, y, engMode);
-        if (res?.ok) {
-          soundEngine.playSupply();
-          this._recomputeHighlights();
-          this.ui.updateHud(s, this.uiState);
-        }
+        const res = CombatSystem.resolveAttack(s, su, x, y);
+        soundEngine.playShot(suDef.warhead, suDef.spriteType);
+        soundEngine.playExplosion(1.3);
+        if (res?.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        const vic = CombatSystem.checkVictory(s);
+        if (vic?.over || s.over) this._finishMatch();
       }
     }
   }
@@ -793,11 +769,20 @@ export class GameLoop {
     const def = getUnitType(su.typeId);
     const mode = s.activeActionMode || 'normal';
 
+    if (mode === 'recon_scan') {
+      for (let y = 0; y < s.height; y++) {
+        for (let x = 0; x < s.width; x++) {
+          s.highlights.recon.push({ x, y });
+        }
+      }
+      return;
+    }
+
     if (mode === 'paratroop') {
       for (let y = 0; y < s.height; y++) {
         for (let x = 0; x < s.width; x++) {
           const tile = getTile(s, x, y);
-          if (tile && tile.type !== 'water' && !getUnitAt(s, x, y)) {
+          if (tile && tile.type !== 'water' && tile.type !== 'urban_block' && !getUnitAt(s, x, y)) {
             s.highlights.move.push({ x, y });
           }
         }
@@ -848,68 +833,25 @@ export class GameLoop {
       return;
     }
 
-    if (s.phase === 0) {
-      const ab = def?.abilities || [];
-      if (ab.includes('jam_drones')) {
-        const ewRad = (def?.ewRadius || 4) + (FACTIONS[s.playerFaction]?.modifiers?.ewRadiusBonus || 0);
-        for (let y = 0; y < s.height; y++) {
-          for (let x = 0; x < s.width; x++) {
-            if (Math.abs(x - su.x) + Math.abs(y - su.y) <= ewRad) {
-              s.highlights.recon.push({ x, y });
-            }
-          }
-        }
-      } else if (ab.includes('sigint_scan')) {
-        const rerRad = (def?.rerRadius || 9) + (s.playerFaction === 'blue' ? 1 : 0);
-        for (let y = 0; y < s.height; y++) {
-          for (let x = 0; x < s.width; x++) {
-            if (Math.abs(x - su.x) + Math.abs(y - su.y) <= rerRad) {
-              s.highlights.recon.push({ x, y });
-            }
-          }
-        }
-      } else if ((def?.reconRadius || 0) > 0 || ab.includes('recon_drone') || ab.includes('global_recon')) {
-        for (let y = 0; y < s.height; y++) {
-          for (let x = 0; x < s.width; x++) {
-            s.highlights.recon.push({ x, y });
-          }
-        }
-      }
-    } else if (s.phase === 1) {
-      const targets = CombatSystem.getValidAttackTargets(s, su) || [];
-      s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
-      const pri = CombatSystem.getPriorityTarget(s, su);
-      if (pri) {
-        const pv = CombatSystem.previewAttack(s, su, pri.x, pri.y);
-        this.uiState.priorityTarget = {
-          ...pri,
-          expectedDamage: pv?.expectedDamage,
-          isLethal: pv?.isLethal
-        };
-      }
-    } else if (s.phase === 2) {
-      const reachable = MapEngine.getReachableTiles(s, su) || [];
-      s.highlights.move = reachable;
-      const costMap = {};
-      for (const item of reachable) {
-        costMap[`${item.x},${item.y}`] = item.cost;
-      }
-      this.uiState.moveCostMap = costMap;
-    } else if (s.phase === 3) {
-      const ab = def?.abilities || [];
-      if (ab.includes('build_trench') || ab.includes('build_bunker') || ab.includes('deploy_bunker')) {
-        s.highlights.engineer.push({ x: su.x, y: su.y });
-      }
-      if (ab.includes('lay_mine')) {
-        for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-          const nx = su.x + dx;
-          const ny = su.y + dy;
-          const tile = getTile(s, nx, ny);
-          if (tile && (tile.type === 'grass' || tile.type === 'crater' || tile.type === 'road') && !getUnitAt(s, nx, ny)) {
-            s.highlights.engineer.push({ x: nx, y: ny });
-          }
-        }
-      }
+    // FREE TURN: simultaneously highlight reachable move tiles AND valid attack targets!
+    const reachable = MapEngine.getReachableTiles(s, su) || [];
+    s.highlights.move = reachable;
+    const costMap = {};
+    for (const item of reachable) {
+      costMap[`${item.x},${item.y}`] = item.cost;
+    }
+    this.uiState.moveCostMap = costMap;
+
+    const targets = CombatSystem.getValidAttackTargets(s, su) || [];
+    s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
+    const pri = CombatSystem.getPriorityTarget(s, su);
+    if (pri) {
+      const pv = CombatSystem.previewAttack(s, su, pri.x, pri.y);
+      this.uiState.priorityTarget = {
+        ...pri,
+        expectedDamage: pv?.expectedDamage,
+        isLethal: pv?.isLethal
+      };
     }
   }
 
@@ -924,18 +866,16 @@ export class GameLoop {
 
     const { x, y } = s.hoverTile;
     const su = getSelectedUnit(s);
-    const hoveredUnit =
-      s.fog?.player?.[y]?.[x] === 0 ? getUnitAt(s, x, y) : null;
 
-    // Hover relationship arrows (anchored cleanly at selected unit per renderer)
-    if (su && su.alive && ((hoveredUnit && hoveredUnit.uid === su.uid) || s.phase === 1)) {
+    // Show tactical relationship arrows whenever a friendly unit is selected
+    if (su && su.alive) {
       this.uiState.relationships = CombatSystem.getUnitRelationships(s, su) || null;
     } else {
       this.uiState.relationships = null;
     }
 
-    // Hover movement path + danger/mud safety indicator
-    if (s.phase === 2 && s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'normal') {
+    // Hover movement path + danger/mud safety indicator anytime a reachable tile is hovered (Free Turn!)
+    if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'normal') {
       const reach = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
       if (reach) {
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);

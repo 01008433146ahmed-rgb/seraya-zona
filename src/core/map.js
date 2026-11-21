@@ -280,25 +280,64 @@ function genHighwayAmbush(state) {
 function genUrban(state) {
   const w = state.width;
   const h = state.height;
+  const midY = Math.floor(h / 2);
+
+  // 1. Clean 3-band Urban Frontline (ЛБС):
+  //    y >= h - 3 : Player Rear & Staging (HQ + Supply, open roads, zero clutter)
+  //    4..h - 4   : Contested Grey Zone (street corridors, impassable urban_block walls, 8 tactical building strongpoints)
+  //    y <= 3     : Enemy Echeloned Defense & Rear (trench/strongpoint line + enemy HQ deep in north)
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (x % 4 === 0 || y % 4 === 0) {
+      // Rear staging zones (Player south, Enemy north)
+      if (y >= h - 3 || y <= 2) {
+        if (y === h - 2 || y === 1 || x % 4 === 2) {
+          setTileTerrain(state, x, y, 'road');
+        } else if (nextRand(state) < 0.12) {
+          setTileTerrain(state, x, y, 'crater');
+        }
+        continue;
+      }
+
+      // Enemy forward echeloned defense line (y === 3)
+      if (y === 3) {
+        if (x % 4 === 2) {
+          setTileTerrain(state, x, y, 'road');
+        } else if (x % 4 === 1 || x % 4 === 3) {
+          setTileTerrain(state, x, y, nextRand(state) < 0.55 ? 'trench' : 'ruins');
+        } else if (nextRand(state) < 0.35) {
+          setTileTerrain(state, x, y, 'crater');
+        }
+        continue;
+      }
+
+      // Contested Grey Zone City Grid (4 <= y <= h - 4)
+      const isAvenue = x % 4 === 2 || y === midY || y === h - 4;
+      if (isAvenue) {
         setTileTerrain(state, x, y, 'road');
       } else {
         const r = nextRand(state);
-        if (r < 0.48) {
-          setTileTerrain(state, x, y, 'building');
-        } else if (r < 0.76) {
+        if (r < 0.62) {
+          // Impassable dark warehouse/industrial barrier forming street corridors
+          setTileTerrain(state, x, y, 'urban_block');
+        } else if (r < 0.82) {
           setTileTerrain(state, x, y, 'ruins');
-        } else if (r < 0.86) {
+        } else if (r < 0.92) {
           setTileTerrain(state, x, y, 'crater');
-        } else if (r < 0.93) {
-          setTileTerrain(state, x, y, 'forest');
-        }
-        if (x > 3 && x < w - 4 && y > 2 && y < h - 3 && nextRand(state) < 0.25) {
-          setTileElevation(state, x, y, 1);
         }
       }
+    }
+  }
+
+  // 2. Place 8 curated Tactical Strongpoint High-Rises (building, 60% cover, +2 vision) at key crossroads
+  const strongpoints = [
+    [3, 4], [7, 4], [11, 4], [15, 4],
+    [5, midY + 1], [13, midY + 1],
+    [3, h - 5], [11, h - 5]
+  ];
+  for (const [sx, sy] of strongpoints) {
+    if (isInBounds(state, sx, sy)) {
+      setTileTerrain(state, sx, sy, 'building');
+      setTileElevation(state, sx, sy, 1);
     }
   }
 }
@@ -408,44 +447,59 @@ function genSiege(state) {
   const w = state.width;
   const h = state.height;
   const midY = Math.floor(h / 2);
-  const aveX = Math.floor(w / 3);
-  const indX = w - 6;
 
+  // Clean 3-band Urban Siege Frontline (ЛБС)
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (x >= indX && y >= 2 && y <= h - 3) {
-        // Eastern Azovstal industrial fortress
-        setTileElevation(state, x, y, 1);
-        if ((x === indX && (y === 3 || y === h - 4)) || (x === w - 3 && y === midY)) {
+      // South Player staging rear & North Enemy fortress rear
+      if (y >= h - 3 || y <= 2) {
+        if (y === h - 2 || y === 1 || x % 5 === 2) {
+          setTileTerrain(state, x, y, 'road');
+        } else if (nextRand(state) < 0.14) {
+          setTileTerrain(state, x, y, 'crater');
+        }
+        continue;
+      }
+
+      // Enemy fortified defense ring (y === 3)
+      if (y === 3) {
+        if (x % 5 === 2) {
+          setTileTerrain(state, x, y, 'road');
+        } else if (x % 3 === 0) {
           setTileTerrain(state, x, y, 'bunker');
-        } else if (y === midY && x < w - 2) {
-          setTileTerrain(state, x, y, 'road');
         } else {
-          const r = nextRand(state);
-          setTileTerrain(state, x, y, r < 0.45 ? 'building' : r < 0.8 ? 'ruins' : 'crater');
+          setTileTerrain(state, x, y, 'trench');
         }
-      } else if (y === midY || x === aveX || x === indX - 2) {
+        continue;
+      }
+
+      // Contested Grey Zone with impassable urban_block corridors & avenues
+      const isRoad = x % 5 === 2 || y === midY || y === h - 4;
+      if (isRoad) {
         setTileTerrain(state, x, y, 'road');
-      } else if (x >= 3 && x < indX - 1) {
-        if (x % 5 === 0 || y % 4 === 0) {
-          setTileTerrain(state, x, y, 'road');
-        } else {
-          const r = nextRand(state);
-          if (r < 0.38) setTileTerrain(state, x, y, 'building');
-          else if (r < 0.56) setTileTerrain(state, x, y, 'ruins');
-          else if (r < 0.64) setTileTerrain(state, x, y, 'forest');
-          else if (r < 0.7) setTileTerrain(state, x, y, 'crater');
+      } else {
+        const r = nextRand(state);
+        if (r < 0.56) {
+          setTileTerrain(state, x, y, 'urban_block');
+        } else if (r < 0.78) {
+          setTileTerrain(state, x, y, 'ruins');
+        } else if (r < 0.88) {
+          setTileTerrain(state, x, y, 'crater');
         }
-      } else if (nextRand(state) < 0.12) {
-        setTileTerrain(state, x, y, 'crater');
       }
     }
   }
 
-  // Defensive trench ring just west of eastern plant
-  for (let y = 3; y <= h - 4; y++) {
-    if (y !== midY && isInBounds(state, indX - 1, y)) {
-      setTileTerrain(state, indX - 1, y, y % 3 === 0 ? 'bunker' : 'trench');
+  // 9 Key Tactical Strongpoint High-Rises controlling intersections
+  const strongpoints = [
+    [3, 4], [8, 4], [13, 4], [17, 4],
+    [6, midY + 1], [11, midY - 1], [16, midY + 1],
+    [4, h - 5], [14, h - 5]
+  ];
+  for (const [sx, sy] of strongpoints) {
+    if (isInBounds(state, sx, sy)) {
+      setTileTerrain(state, sx, sy, 'building');
+      setTileElevation(state, sx, sy, 1);
     }
   }
 }
@@ -570,9 +624,23 @@ function ensureSupplyNodesPassable(state) {
     node.x = Math.max(0, Math.min(state.width - 1, node.x));
     node.y = Math.max(0, Math.min(state.height - 1, node.y));
     const tile = getTile(state, node.x, node.y);
-    if (tile && (tile.type === 'water' || tile.type === 'building' || tile.type === 'minefield' || tile.type === 'forest')) {
+    if (
+      tile &&
+      (tile.type === 'water' ||
+        tile.type === 'building' ||
+        tile.type === 'urban_block' ||
+        tile.type === 'minefield' ||
+        tile.type === 'forest')
+    ) {
       setTileTerrain(state, node.x, node.y, 'road');
       setTileElevation(state, node.x, node.y, 0);
+    }
+    // Guarantee open road/grass around HQ hub so rear deployment is never boxed in
+    for (const [dx, dy] of CARDINAL_DIRS) {
+      const adj = getTile(state, node.x + dx, node.y + dy);
+      if (adj && adj.type === 'urban_block') {
+        setTileTerrain(state, node.x + dx, node.y + dy, 'road');
+      }
     }
   }
 }
@@ -653,9 +721,9 @@ export function getMoveCost(state, unit, x, y) {
     return terrain.navalPassable ? (terrain.moveCost || 1) : Infinity;
   }
 
-  // Land chassis: foot, wheeled, tracked
+  // Land chassis: foot, uav_crew, wheeled, tracked
   if (tile.type === 'water') {
-    if (weather.freezesWater && terrain.icePassableFoot && chassisId === 'foot') {
+    if (weather.freezesWater && terrain.icePassableFoot && (chassisId === 'foot' || chassisId === 'uav_crew')) {
       return terrain.iceMoveCost || 2;
     }
     return Infinity;
@@ -1038,6 +1106,7 @@ function getSupplyStepCost(state, team, x, y) {
   if (!tile || !terrain) return Infinity;
 
   const weather = WEATHER[state.weather] || WEATHER.clear;
+  if (tile.type === 'urban_block') return Infinity;
   if (tile.type === 'water') {
     return weather.freezesWater ? 2.0 : Infinity;
   }
@@ -1125,20 +1194,32 @@ export function updateSupplyLines(state) {
     const factionSupplyRange =
       (FACTIONS[factionId]?.modifiers?.supplyRange || GAME_CONSTANTS.DEFAULT_SUPPLY_RANGE) + cmdSupplyBonus;
 
+    const teamHq = (state.units || []).find((u) => u.team === team && u.typeId === 'hq_bunker');
+    const hqAlive = !teamHq || teamHq.alive;
+
     const hubSeeds = (state.supplyNodes || [])
       .filter((node) => node.team === team && node.type === 'hub')
       .map((node) => {
         const enemyOnHub = getUnitAt(state, node.x, node.y);
-        node.active = !(enemyOnHub && enemyOnHub.team !== team);
+        node.active = hqAlive && !(enemyOnHub && enemyOnHub.team !== team);
         return node;
       })
       .filter((node) => node.active)
       .map((node) => ({
         x: node.x,
         y: node.y,
-        maxRange: Math.max(node.radius || 0, factionSupplyRange),
+        maxRange: Math.max(node.radius || 0, factionSupplyRange, 9),
         type: 'hub'
       }));
+
+    if (teamHq && teamHq.alive && !hubSeeds.some((s) => s.x === teamHq.x && s.y === teamHq.y)) {
+      hubSeeds.push({
+        x: teamHq.x,
+        y: teamHq.y,
+        maxRange: Math.max(factionSupplyRange + 2, 9),
+        type: 'hub'
+      });
+    }
 
     const hubNet = runSupplyBfs(state, team, hubSeeds);
     const teamUnits = getAliveUnits(state, team);
@@ -1341,8 +1422,10 @@ export function updateFog(state) {
       const uType = getUnitType(unit.typeId);
       const hasThermal = unitHasThermal(unit);
       const elevBonus = getElevation(state, unit.x, unit.y) >= 1 ? 1 : 0;
+      const unitTile = getTile(state, unit.x, unit.y);
+      const buildingVisionBonus = unitTile ? (TERRAIN[unitTile.type]?.visionBonus || 0) : 0;
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
-      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + thermalBonus;
+      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus;
       const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
       const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
       const isReconUnit =

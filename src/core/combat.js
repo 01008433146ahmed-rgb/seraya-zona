@@ -437,7 +437,8 @@ export function previewAttack(state, attacker, tx, ty) {
   const unitType = getTypeDef(attacker);
   const invalidBase = {
     valid: false,
-    reasonKey: 'hud.fired',
+    reasonKey: 'fail.already_acted',
+    reasonParams: {},
     jammed: false,
     jamReasonKey: null,
     attackerId: attackerUid,
@@ -464,19 +465,31 @@ export function previewAttack(state, attacker, tx, ty) {
     return invalidBase;
   }
   if (unitType.damage <= 0 || unitType.range <= 0) {
-    return { ...invalidBase, reasonKey: 'hud.ready' };
+    return { ...invalidBase, reasonKey: 'fail.no_weapon' };
   }
   if (attacker.acted) {
-    return { ...invalidBase, reasonKey: 'hud.fired' };
+    return { ...invalidBase, reasonKey: 'fail.already_acted' };
   }
   if (attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) {
-    return { ...invalidBase, reasonKey: 'hud.fired' };
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.no_ap',
+      reasonParams: { cur: attacker.ap, need: GAME_CONSTANTS.ATTACK_AP_COST }
+    };
   }
   if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) {
-    return { ...invalidBase, reasonKey: 'hud.no_ammo' };
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.no_ammo',
+      reasonParams: { cur: 0, max: attacker.maxAmmo ?? 0 }
+    };
   }
   if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) {
-    return { ...invalidBase, reasonKey: 'hud.no_battery' };
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.no_battery',
+      reasonParams: { cur: 0, max: attacker.maxBattery ?? 0 }
+    };
   }
   if (!isInBounds(state, tx, ty)) {
     return { ...invalidBase, reasonKey: 'hud.ready' };
@@ -490,13 +503,24 @@ export function previewAttack(state, attacker, tx, ty) {
 
   const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
   const dist = manhattanDist(attacker.x, attacker.y, tx, ty);
-  if (dist < minRange || dist > maxRange) {
-    return { ...invalidBase, reasonKey: 'hud.ready' };
+  if (dist > maxRange) {
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.too_far',
+      reasonParams: { dist, max: maxRange }
+    };
+  }
+  if (dist < minRange) {
+    return {
+      ...invalidBase,
+      reasonKey: 'fail.too_close',
+      reasonParams: { dist, min: minRange }
+    };
   }
 
   if (!unitBypassesLos(unitType) && typeof MapEngine?.hasLos === 'function') {
     if (!MapEngine.hasLos(state, attacker.x, attacker.y, tx, ty)) {
-      return { ...invalidBase, reasonKey: 'hud.ready' };
+      return { ...invalidBase, reasonKey: 'fail.no_los' };
     }
   }
 
@@ -1300,7 +1324,32 @@ function getHqSlot(state, team, supportId) {
 }
 
 /**
- * Check if `team` can currently deploy off-map `supportId`.
+ * Retrieve the team's physical Field HQ Command Bunker unit (if present in match).
+ * @param {object} state
+ * @param {'player'|'enemy'} team
+ * @returns {object|null}
+ */
+export function getTeamHqUnit(state, team) {
+  if (!state || !Array.isArray(state.units)) return null;
+  return state.units.find((u) => u.team === team && u.typeId === 'hq_bunker') || null;
+}
+
+/**
+ * Check whether the team's HQ Command Bunker is intact enough (>=50% HP) to operate HQ support assets.
+ * @param {object} state
+ * @param {'player'|'enemy'} team
+ * @returns {boolean}
+ */
+export function isHqCommsOnline(state, team) {
+  const hq = getTeamHqUnit(state, team);
+  if (!hq) return true; // Backward-compatibility for custom states without an hq_bunker
+  if (!hq.alive) return false;
+  const threshold = GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5;
+  return hq.hp >= Math.ceil((hq.maxHp || 250) * threshold);
+}
+
+/**
+ * Check if `team` can currently deploy off-map `supportId` (Free Turn: no phase lock, requires intact HQ >=50% HP).
  * @param {object} state
  * @param {string} team
  * @param {string} supportId
@@ -1309,10 +1358,10 @@ function getHqSlot(state, team, supportId) {
 export function canUseHqSupport(state, team, supportId) {
   if (!state || state.over) return false;
   if (state.activeTeam !== team) return false;
+  if (!isHqCommsOnline(state, team)) return false;
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return false;
-  if (state.phase !== def.phase) return false;
   if (slot.charges <= 0) return false;
   if ((slot.cooldownLeft || 0) > 0) return false;
   return true;
@@ -1342,6 +1391,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   };
 
   if (!state || state.over || !isInBounds(state, tx, ty)) return fail;
+  if (!isHqCommsOnline(state, team)) return { ...fail, reasonKey: 'hq.comms_disrupted' };
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return fail;
@@ -1671,12 +1721,30 @@ export function checkVictory(state) {
 
   const playerAlive = getAliveUnits(state, 'player');
   const enemyAlive = getAliveUnits(state, 'enemy');
+  const playerHq = getTeamHqUnit(state, 'player');
+  const enemyHq = getTeamHqUnit(state, 'enemy');
 
   let over = false;
   let winner = null;
   let winReasonKey = null;
 
-  if (playerAlive.length === 0 && enemyAlive.length === 0) {
+  // Decapitation victory/defeat: destroying or capturing the Field HQ Bunker (КП) ends the battle immediately
+  const playerHqDown = Boolean(playerHq && !playerHq.alive);
+  const enemyHqDown = Boolean(enemyHq && !enemyHq.alive);
+
+  if (playerHqDown && enemyHqDown) {
+    over = true;
+    winner = 'draw';
+    winReasonKey = 'gameover.draw';
+  } else if (enemyHqDown) {
+    over = true;
+    winner = 'player';
+    winReasonKey = enemyHq.captured ? 'summary.victory_hq_captured' : 'summary.victory_hq';
+  } else if (playerHqDown) {
+    over = true;
+    winner = 'enemy';
+    winReasonKey = playerHq.captured ? 'summary.defeat_hq_captured' : 'summary.defeat_hq';
+  } else if (playerAlive.length === 0 && enemyAlive.length === 0) {
     over = true;
     winner = 'draw';
     winReasonKey = 'gameover.draw';
@@ -1735,6 +1803,8 @@ export const CombatSystem = Object.freeze({
   resolveAttack,
   executeRecon,
   activateEw,
+  getTeamHqUnit,
+  isHqCommsOnline,
   canUseHqSupport,
   executeHqSupport,
   getUnitRelationships,

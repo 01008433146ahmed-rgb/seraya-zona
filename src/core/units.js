@@ -251,9 +251,11 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
   const mods = FACTIONS[faction]?.modifiers || {};
   const cmdTrait = getCommanderTrait(state, team);
   const isArmored = uType.armor > 0 || uType.category === 'armor';
-  const maxHp = isArmored
-    ? Math.round(uType.hp * (mods.armorBonus || 1.0))
-    : uType.hp;
+  const maxHp = uType.isHq
+    ? (GAME_CONSTANTS.HQ_BUNKER_HP || uType.hp || 250)
+    : isArmored
+      ? Math.round(uType.hp * (mods.armorBonus || 1.0))
+      : uType.hp;
 
   let baseAp = uType.ap;
   if (baseAp > 0 && cmdTrait) {
@@ -367,7 +369,7 @@ function normalizeSelectionList(selection) {
 
 function buildDefaultBattlegroup(state, factionId, budget) {
   const pool = UNIT_LIST.filter(
-    (u) => (u.faction === 'both' || u.faction === factionId) && !u.oneShot && u.id !== 'for'
+    (u) => (u.faction === 'both' || u.faction === factionId) && !u.oneShot && !u.isHq && u.id !== 'for' && u.cost > 0
   );
   const preferredOrder = [
     'inf',
@@ -463,7 +465,7 @@ function scoreSpawnTile(state, uType, team, x, y, hub) {
     if (tile.type === 'grass') score += 4;
   }
 
-  if (uType.chassis === 'foot') {
+  if (uType.chassis === 'foot' || uType.chassis === 'uav_crew') {
     if (tile.type === 'trench') score += 18;
     else if (tile.type === 'bunker') score += 16;
     else if (tile.type === 'building') score += 14;
@@ -486,9 +488,14 @@ function findSpawnTileForUnit(state, uType, team) {
   const h = state.height;
   const hub = (state.supplyNodes || []).find((n) => n.team === team) || null;
   const isPlayer = team === 'player';
+  const isUrban = state.scenario?.mapGen === 'urban' || state.scenario?.mapGen === 'siege';
 
-  const yStart = uType.chassis === 'naval' ? 0 : isPlayer ? Math.floor(h * 0.58) : 0;
-  const yEnd = uType.chassis === 'naval' ? h - 1 : isPlayer ? h - 1 : Math.floor(h * 0.42);
+  // Strict frontline (ЛБС) deployment bands: Player strictly in south rear, Enemy strictly in north defense/rear
+  const playerBandTop = isUrban ? Math.max(0, h - 4) : Math.floor(h * 0.62);
+  const enemyBandBottom = isUrban ? Math.min(h - 1, 3) : Math.floor(h * 0.38);
+
+  const yStart = uType.chassis === 'naval' ? 0 : isPlayer ? playerBandTop : 0;
+  const yEnd = uType.chassis === 'naval' ? h - 1 : isPlayer ? h - 1 : enemyBandBottom;
 
   let best = null;
   let bestScore = -Infinity;
@@ -506,7 +513,19 @@ function findSpawnTileForUnit(state, uType, team) {
 
   if (best) return best;
 
-  // Fallback across entire map if preferred deployment half was full
+  // Fallback within own half first (prevents enemy tanks spawning behind player!)
+  const halfStart = isPlayer ? Math.floor(h * 0.5) : 0;
+  const halfEnd = isPlayer ? h - 1 : Math.floor(h * 0.5) - 1;
+  for (let y = halfStart; y <= halfEnd; y++) {
+    const row = isPlayer ? halfEnd - (y - halfStart) : y;
+    for (let x = 0; x < w; x++) {
+      if (canPlaceOnTile(state, uType, team, x, row)) {
+        return { x, y: row };
+      }
+    }
+  }
+
+  // Last-resort fallback across entire map
   for (let y = 0; y < h; y++) {
     const row = isPlayer ? h - 1 - y : y;
     for (let x = 0; x < w; x++) {
@@ -517,6 +536,52 @@ function findSpawnTileForUnit(state, uType, team) {
   }
 
   return null;
+}
+
+function spawnTeamHqBunker(state, team) {
+  const hqType = getUnitType('hq_bunker');
+  if (!hqType) return null;
+
+  const hub = (state.supplyNodes || []).find((n) => n.team === team && n.type === 'hub') || null;
+  let pos = null;
+
+  if (hub && canPlaceOnTile(state, hqType, team, hub.x, hub.y)) {
+    pos = { x: hub.x, y: hub.y };
+  } else if (hub) {
+    // Search expanding ring around rear hub
+    for (let r = 1; r <= 4 && !pos; r++) {
+      for (let dy = -r; dy <= r && !pos; dy++) {
+        for (let dx = -r; dx <= r && !pos; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const nx = hub.x + dx;
+          const ny = hub.y + dy;
+          if (canPlaceOnTile(state, hqType, team, nx, ny)) {
+            pos = { x: nx, y: ny };
+          }
+        }
+      }
+    }
+  }
+
+  if (!pos) {
+    const ry = team === 'player' ? state.height - 2 : 1;
+    const rx = Math.floor(state.width / 2);
+    if (canPlaceOnTile(state, hqType, team, rx, ry)) {
+      pos = { x: rx, y: ry };
+    } else {
+      pos = findSpawnTileForUnit(state, hqType, team);
+    }
+  }
+
+  if (!pos) return null;
+  const hq = createUnit(state, 'hq_bunker', team, pos.x, pos.y);
+  state.units.push(hq);
+  if (hub) {
+    hub.x = pos.x;
+    hub.y = pos.y;
+    hub.unitUid = hq.uid;
+  }
+  return hq;
 }
 
 function placeCuratedKyivForces(state, list, team) {
@@ -810,6 +875,10 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   applyCommanderHqPerks(state, 'player');
   applyCommanderHqPerks(state, 'enemy');
 
+  // Spawn destructible Field HQ Command Bunkers (КП) first in each side's rear
+  spawnTeamHqBunker(state, 'player');
+  spawnTeamHqBunker(state, 'enemy');
+
   const scenario = state.scenario;
   let playerList = normalizeSelectionList(playerSelection);
   if (playerList.length === 0) {
@@ -1047,11 +1116,37 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   }
 
   let evacuated = false;
+  let hqCaptured = false;
   if (unit.alive && !killed) {
     if (unit.hasWounded) {
       evacuated = tryAutoEvacuateWounded(state, unit).ok;
     }
     checkAdjacentEvacuationsForCarrier(state, unit);
+
+    // Infantry capturing an unguarded enemy Field HQ (КП) brings instant victory
+    if (uType?.category === 'infantry' && !uType.staticObj) {
+      const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
+      const enemyHq = getAliveUnits(state, oppTeam).find(
+        (u) => u.typeId === 'hq_bunker' && manhattanDist(unit.x, unit.y, u.x, u.y) <= 1
+      );
+      if (enemyHq) {
+        const guarded = getAliveUnits(state, oppTeam).some(
+          (g) => g.uid !== enemyHq.uid && g.embarkedInId === null && manhattanDist(g.x, g.y, enemyHq.x, enemyHq.y) <= 1
+        );
+        if (!guarded) {
+          enemyHq.hp = 0;
+          enemyHq.alive = false;
+          enemyHq.captured = true;
+          hqCaptured = true;
+          addSummaryEvent(
+            state,
+            unit.team === 'player' ? 'summary.victory_hq_captured' : 'summary.defeat_hq_captured',
+            {},
+            unit.team
+          );
+        }
+      }
+    }
   }
 
   detectNearbyMines(state, unit.team);
@@ -1068,7 +1163,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     mineTriggered,
     mineDamage,
     killed,
-    evacuated
+    evacuated,
+    hqCaptured
   };
 }
 
@@ -1185,7 +1281,7 @@ export function embarkUnit(state, passenger, carrier) {
 
   const pType = getUnitType(passenger.typeId);
   const cType = getUnitType(carrier.typeId);
-  if (!pType || pType.chassis !== 'foot' || pType.staticObj) {
+  if (!pType || (pType.chassis !== 'foot' && pType.chassis !== 'uav_crew') || pType.staticObj) {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
   if (!cType || (cType.id !== 'apc' && cType.id !== 'hel')) {
@@ -1498,7 +1594,9 @@ export function updateRerBearings(state) {
         if (dist > rerRadius) continue;
 
         let signalType = 'comms';
-        if (enemy.ewActive || eType?.id === 'ew') {
+        if (eType?.id === 'hq_bunker') {
+          signalType = 'hq';
+        } else if (enemy.ewActive || eType?.id === 'ew') {
           signalType = 'ew';
         } else if (eType?.category === 'drone' || eType?.category === 'recon') {
           signalType = 'uav_radio';

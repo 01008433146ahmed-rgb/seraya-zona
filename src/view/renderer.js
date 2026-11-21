@@ -146,6 +146,9 @@ export const TerrGfx = {
       case 'forest':
         this._drawForestBase(ctx, tile, weather, v, hw, hh);
         break;
+      case 'urban_block':
+        this._drawUrbanBase(ctx, '#262b33', '#1a1e24', tile, weather);
+        break;
       case 'building':
         this._drawUrbanBase(ctx, '#474c58', '#383c47', tile, weather);
         break;
@@ -489,27 +492,31 @@ export const TerrGfx = {
       ctx.closePath();
       ctx.fill();
 
-      // Roof HVAC / comms mast
-      ctx.fillStyle = '#535966';
-      ctx.fillRect(bx + 5, by - 6, 6, 3);
-      ctx.strokeStyle = '#8b95a6';
+      // Roof sandbag parapet on tactical strongpoint + comms mast
+      ctx.fillStyle = '#8a7a56';
+      for (let sb = 0; sb < 4; sb++) {
+        ctx.beginPath();
+        ctx.ellipse(bx + 3 + sb * 5.2, by - 1, 2.7, 1.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.moveTo(bx + 16, by - 3);
-      ctx.lineTo(bx + 16, by - 10);
+      ctx.moveTo(bx + 18, by - 3);
+      ctx.lineTo(bx + 18, by - 11);
       ctx.stroke();
 
-      // Deterministic lit & dark windows
+      // Bright lit firing-slit windows (high contrast vs dark urban_block barriers)
       const rows = Math.floor((bh - 5) / 6);
       for (let wy = 0; wy < rows; wy++) {
         for (let wx = 0; wx < 3; wx++) {
           const h = hash2d(tile.x, tile.y, wy * 7 + wx + 3);
-          const broken = isDamaged && h > 0.6;
+          const broken = isDamaged && h > 0.65;
           ctx.fillStyle = broken
             ? '#1c181a'
-            : h > 0.65
-              ? 'rgba(251, 206, 102, 0.78)'
-              : 'rgba(26, 34, 48, 0.88)';
+            : h > 0.35
+              ? 'rgba(253, 224, 128, 0.86)'
+              : 'rgba(125, 211, 252, 0.65)';
           ctx.fillRect(bx + 2.5 + wx * 6.5, by + 3 + wy * 6, 4, 3.6);
         }
       }
@@ -524,6 +531,80 @@ export const TerrGfx = {
         ctx.lineTo(bx + 7, by + 17);
         ctx.stroke();
       }
+
+      // Subtle tactical 60% cover shield badge on unoccupied strongpoint roof
+      if (!isOccupied) {
+        ctx.fillStyle = 'rgba(10, 18, 28, 0.82)';
+        ctx.fillRect(-10, by - 14, 20, 9);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(-10, by - 14, 20, 9);
+        ctx.font = 'bold 7.5px monospace';
+        ctx.fillStyle = '#7dd3fc';
+        ctx.textAlign = 'center';
+        ctx.fillText('60%', 0, by - 7);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (type === 'urban_block') {
+      // Impassable blind industrial/warehouse barrier — lower, darker, flat roof, NO windows
+      const bw = 24;
+      const bh = 13 + Math.floor(hash2d(tile.x, tile.y, 41) * 5);
+      const bx = -12;
+      const by = 4 - bh;
+
+      ctx.save();
+      // Ground shadow
+      ctx.fillStyle = 'rgba(4, 6, 10, 0.48)';
+      ctx.beginPath();
+      ctx.moveTo(bx + bw, by + bh);
+      ctx.lineTo(bx + bw + 9, by + bh - 4);
+      ctx.lineTo(bx + bw + 9, by + bh - 1);
+      ctx.lineTo(bx + 3, by + bh + 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Dark blind front concrete wall (no windows)
+      ctx.fillStyle = '#2e333c';
+      ctx.fillRect(bx, by, bw, bh);
+      // Subtle industrial corrugation ribs
+      ctx.strokeStyle = 'rgba(14, 18, 24, 0.45)';
+      ctx.lineWidth = 0.7;
+      for (let rx = bx + 4; rx < bx + bw; rx += 5) {
+        ctx.beginPath();
+        ctx.moveTo(rx, by + 1);
+        ctx.lineTo(rx, by + bh - 1);
+        ctx.stroke();
+      }
+
+      // Darker side wall
+      ctx.fillStyle = '#1d2128';
+      ctx.beginPath();
+      ctx.moveTo(bx + bw, by);
+      ctx.lineTo(bx + bw + 6, by - 3.5);
+      ctx.lineTo(bx + bw + 6, by + bh - 3.5);
+      ctx.lineTo(bx + bw, by + bh);
+      ctx.closePath();
+      ctx.fill();
+
+      // Flat industrial tar roof
+      ctx.fillStyle = weather === 'winter_frost' ? '#8c9aa8' : '#232730';
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + 6, by - 3.5);
+      ctx.lineTo(bx + bw + 6, by - 3.5);
+      ctx.lineTo(bx + bw, by);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+
+      // Simple dark industrial vent box
+      ctx.fillStyle = '#363c46';
+      ctx.fillRect(bx + 6, by - 4.5, 7, 2.2);
       ctx.restore();
       return;
     }
@@ -1564,6 +1645,70 @@ export const UnitGfx = {
         break;
       }
 
+      case 'hq_bunker': {
+        // Reinforced Field HQ Command Post (КП) — bunker + blast door + SIGINT mast + Starlink dish
+        // Perimeter sandbag blast berm
+        ctx.fillStyle = '#7d6e4c';
+        for (let i = -3; i <= 3; i++) {
+          ctx.beginPath();
+          ctx.ellipse(i * 4.8, 6.5, 3.2, 1.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Main armored concrete blockhouse
+        ctx.fillStyle = '#525b66';
+        ctx.fillRect(-16, -9, 32, 15);
+        ctx.fillStyle = '#38404a';
+        ctx.fillRect(10, -9, 6, 15);
+        // Camo-net roof slab with faction stripe
+        ctx.fillStyle = pal.hullDark;
+        ctx.fillRect(-17, -12, 34, 4);
+        ctx.fillStyle = pal.iff;
+        ctx.fillRect(-16, -11, 32, 1.5);
+        // Armored blast door & lit command slit
+        ctx.fillStyle = '#1b2026';
+        ctx.fillRect(-5, -3, 10, 9);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(-5, -3, 10, 9);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(-13, -5, 5, 2);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(8, -5, 4, 2);
+        // Tall SIGINT / Radio Command Mast
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-10, -12);
+        ctx.lineTo(-10, -27);
+        ctx.moveTo(-14, -23);
+        ctx.lineTo(-6, -23);
+        ctx.moveTo(-13, -19);
+        ctx.lineTo(-7, -19);
+        ctx.stroke();
+        // Blinking command beacon at mast tip
+        ctx.fillStyle = pal.iffBright;
+        ctx.beginPath();
+        ctx.arc(-10, -27.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        // White Starlink satellite terminal dish on right roof
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(8, -12);
+        ctx.lineTo(8, -17);
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(8, -18);
+        ctx.rotate(-0.35);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-5, -1.5, 10, 3);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(-5, -1.5, 10, 3);
+        ctx.restore();
+        break;
+      }
+
       case 'sat': {
         // Orbital recon satellite with solar wings + sensor dish
         ctx.save();
@@ -1930,6 +2075,21 @@ export const UnitGfx = {
       ctx.fillRect(-13, -36, 26, 9);
       ctx.fillStyle = '#fecaca';
       ctx.fillText(`300:${unit.woundedTimer || 0}`, 0, -29);
+    }
+
+    // Prominent Command Post (КП / HQ) tag over hq_bunker
+    if (unit.typeId === 'hq_bunker') {
+      const intact = unit.hp >= Math.ceil((unit.maxHp || 250) * 0.5);
+      const label = (lang === 'en' ? 'HQ' : 'КП') + (intact ? '' : ' !');
+      ctx.font = 'bold 8.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = intact ? 'rgba(12, 24, 36, 0.92)' : 'rgba(127, 29, 29, 0.95)';
+      ctx.fillRect(-14, -36, 28, 10);
+      ctx.strokeStyle = intact ? '#fbbf24' : '#ef4444';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(-14, -36, 28, 10);
+      ctx.fillStyle = intact ? '#fde047' : '#fecaca';
+      ctx.fillText(label, 0, -28.5);
     }
 
     // Spotted indicator on enemy
@@ -2808,7 +2968,7 @@ export class Renderer {
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         const tile = state.grid[y][x];
-        if (tile.type === 'forest' || tile.type === 'building' || tile.type === 'bunker') {
+        if (tile.type === 'forest' || tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'bunker') {
           const occupied = Boolean(getUnitAt(state, x, y));
           drawables.push({
             kind: 'terrain',
@@ -3807,7 +3967,7 @@ export class Renderer {
 
     const isArmor = ['tnk', 'apc', 'tec', 'ew', 'mrl', 'supply_truck', 'rer_station'].includes(targetType);
     const isAir = ['hel', 'sbm'].includes(targetType);
-    const isFort = targetType === 'for';
+    const isFort = targetType === 'for' || targetType === 'hq_bunker';
 
     if (isArmor) {
       // Hull + turret silhouette

@@ -715,6 +715,8 @@ export class UIManager {
     grid.innerHTML = '';
     const availableUnits = UNIT_LIST.filter(
       (u) =>
+        !u.isHq &&
+        u.cost > 0 &&
         (u.faction === 'both' || u.faction === this.briefFaction) &&
         (this.armyFilterCategory === 'all' || u.category === this.armyFilterCategory)
     );
@@ -807,22 +809,40 @@ export class UIManager {
     const wDef = WEATHER[state.weather] || WEATHER.clear;
     this._el('hud-weather').textContent = `${t(lang, 'hud.weather_label')}: ${t(lang, wDef.nameKey)}`;
 
-    PHASES.forEach((p, idx) => {
-      const pill = this._el(`phase-${idx}`);
-      if (!pill) return;
-      pill.textContent = t(lang, p.shortKey);
-      pill.className = 'phase-pill';
-      if (idx === state.phase && state.activeTeam === 'player') pill.classList.add('cur');
-      else if (idx < state.phase || state.activeTeam !== 'player') pill.classList.add('done');
+    // Free Turn Active Squads Counter & Field HQ (КП) Integrity Badge
+    const playerMobile = getAliveUnits(state, 'player').filter((u) => {
+      const def = getUnitType(u.typeId);
+      return def && !def.staticObj && u.embarkedInId == null;
     });
+    const readySquads = playerMobile.filter((u) => (u.ap || 0) >= 1 && (!u.acted || (u.ap || 0) >= 1)).length;
+    const activeBtn = this._el('hud-active-units');
+    if (activeBtn) {
+      activeBtn.textContent = t(lang, 'hud.active_squads', { ready: readySquads, total: playerMobile.length });
+      activeBtn.disabled = state.activeTeam !== 'player' || state.over || readySquads === 0;
+    }
+
+    const hqEl = this._el('hud-hq-status');
+    const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
+    if (hqEl) {
+      if (playerHq) {
+        const commsOk = playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || 250) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5));
+        hqEl.textContent = t(lang, commsOk ? 'hud.hq_integrity' : 'hud.hq_damaged', {
+          hp: Math.max(0, playerHq.hp),
+          max: playerHq.maxHp || 250
+        });
+        hqEl.className = `tag ${commsOk ? 'tag-green' : 'tag-red'}`;
+        hqEl.classList.remove('hidden');
+      } else {
+        hqEl.classList.add('hidden');
+      }
+    }
 
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
-    const skipBtn = this._el('btn-skip-phase');
     const endBtn = this._el('btn-end-turn');
-    skipBtn.textContent = t(lang, 'hud.skip_phase');
-    endBtn.textContent = t(lang, 'hud.end_turn');
-    skipBtn.disabled = !isPlayerTurn;
-    endBtn.disabled = !isPlayerTurn;
+    if (endBtn) {
+      endBtn.textContent = t(lang, 'hud.end_turn');
+      endBtn.disabled = !isPlayerTurn;
+    }
 
     const camBtn = this._el('btn-cam-mode');
     if (camBtn) {
@@ -895,6 +915,10 @@ export class UIManager {
     const lang = state.lang || this.lang;
     this._el('hq-title').textContent = t(lang, 'hq.title');
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
+    const commsOnline =
+      !playerHq ||
+      (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || 250) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
 
     for (const def of Object.values(HQ_SUPPORT)) {
       const btn = this._el(`hq-btn-${def.id}`);
@@ -902,12 +926,15 @@ export class UIManager {
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
       const armed = state.activeActionMode === def.actionMode;
       const canUse =
-        typeof uiState.canUseHq === 'function'
+        commsOnline &&
+        (typeof uiState.canUseHq === 'function'
           ? uiState.canUseHq(def.id)
-          : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0 && state.phase === def.phase;
+          : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0);
 
       let statusText = t(lang, 'hq.no_charges');
-      if (slot.charges > 0) {
+      if (!commsOnline) {
+        statusText = t(lang, 'hq.comms_disrupted');
+      } else if (slot.charges > 0) {
         statusText =
           slot.cooldownLeft > 0
             ? t(lang, 'hq.cooldown', { turns: slot.cooldownLeft })
@@ -920,7 +947,7 @@ export class UIManager {
         <div class="hq-btn-top">
           <span>${t(lang, def.nameKey)}</span>
         </div>
-        <div class="hq-btn-sub">${statusText}</div>
+        <div class="hq-btn-sub" style="${!commsOnline ? 'color:#ff7676' : ''}">${statusText}</div>
         <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
       `;
     }
@@ -1103,66 +1130,66 @@ export class UIManager {
 
     const actions = [];
     const ab = def.abilities || [];
+    const curTile = getTile(state, u.x, u.y);
+    const tType = curTile?.type;
+    const discount = u.traits?.includes('sapper_expert')
+      ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
+      : 0;
+    const engCost = (base) => Math.max(1, base - discount);
 
-    if (state.phase === 0 && ab.includes('jam_drones') && !u.ewActive && u.ap >= GAME_CONSTANTS.EW_AP_COST) {
+    // Free Turn: show all valid actions for this unit without phase locks!
+    if (ab.includes('jam_drones') && !u.ewActive && !u.acted && u.ap >= GAME_CONSTANTS.EW_AP_COST && (u.battery == null || u.battery > 0)) {
       actions.push({ id: 'activate_ew', labelKey: 'action.activate_ew', cls: 'btn-cyan' });
     }
-    if (state.phase === 2) {
-      if (ab.includes('paradrop') && !u.moved && state.turn === 1 && u.ap >= GAME_CONSTANTS.PARADROP_AP_COST) {
-        actions.push({ id: 'paratroop', labelKey: 'action.paradrop', cls: 'btn-primary' });
-      }
-      if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
-        actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
-      }
-      if (def.chassis === 'foot' && !def.staticObj && u.ap >= 1) {
-        const adjCarrier = state.units.some(
-          (c) =>
-            c.alive &&
-            c.team === 'player' &&
-            (c.typeId === 'apc' || c.typeId === 'hel') &&
-            (c.cargoIds?.length || 0) < 2 &&
-            Math.abs(c.x - u.x) + Math.abs(c.y - u.y) <= 1
-        );
-        if (adjCarrier) {
-          actions.push({ id: 'embark', labelKey: 'action.embark', cls: 'btn-cyan' });
-        }
-      }
-      if (Array.isArray(u.cargoIds) && u.cargoIds.length > 0) {
-        actions.push({ id: 'disembark', labelKey: 'action.disembark', cls: 'btn-olive' });
+    if (ab.includes('sigint_scan') && !u.acted && u.ap >= GAME_CONSTANTS.RECON_AP_COST) {
+      actions.push({ id: 'sigint_scan', labelKey: 'action.sigint_scan', cls: 'btn-cyan' });
+    }
+    if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !u.acted && u.ap >= GAME_CONSTANTS.RECON_AP_COST && (u.battery == null || u.battery > 0)) {
+      actions.push({ id: 'recon_scan', labelKey: 'action.recon_scan', cls: 'btn-cyan' });
+    }
+    if (ab.includes('paradrop') && !u.moved && state.turn === 1 && u.ap >= GAME_CONSTANTS.PARADROP_AP_COST) {
+      actions.push({ id: 'paratroop', labelKey: 'action.paradrop', cls: 'btn-primary' });
+    }
+    if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
+      actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
+    }
+    if ((def.chassis === 'foot' || def.chassis === 'uav_crew') && !def.staticObj && u.ap >= 1) {
+      const adjCarrier = state.units.some(
+        (c) =>
+          c.alive &&
+          c.team === 'player' &&
+          (c.typeId === 'apc' || c.typeId === 'hel') &&
+          (c.cargoIds?.length || 0) < 2 &&
+          Math.abs(c.x - u.x) + Math.abs(c.y - u.y) <= 1
+      );
+      if (adjCarrier) {
+        actions.push({ id: 'embark', labelKey: 'action.embark', cls: 'btn-cyan' });
       }
     }
-    if (state.phase === 3) {
-      const curTile = getTile(state, u.x, u.y);
-      const tType = curTile?.type;
-      const discount = u.traits?.includes('sapper_expert')
-        ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
-        : 0;
-      const engCost = (base) => Math.max(1, base - discount);
-      if (ab.includes('build_trench') && (tType === 'grass' || tType === 'crater') && u.ap >= engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST)) {
-        actions.push({ id: 'engineer_trench', labelKey: 'action.build_trench', cls: 'btn-olive' });
-      }
-      if (ab.includes('build_bunker') && (tType === 'grass' || tType === 'crater' || tType === 'trench') && u.ap >= engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST)) {
-        actions.push({ id: 'engineer_bunker', labelKey: 'action.build_bunker', cls: 'btn-olive' });
-      }
-      if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
-        actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
-      }
-      if (ab.includes('lay_mine') && u.ap >= engCost(GAME_CONSTANTS.LAY_MINE_AP_COST)) {
-        actions.push({ id: 'engineer_mine', labelKey: 'action.lay_mine', cls: 'btn-olive' });
-      }
-      if (ab.includes('clear_mine') && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
-        actions.push({ id: 'engineer_disarm', labelKey: 'action.disarm_mine', cls: 'btn-cyan' });
-      }
-      if ((u.typeId === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker')) && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
-        const adjImmobilized = state.units.some(
-          (a) => a.alive && a.team === 'player' && a.status === 'immobilized' && Math.abs(a.x - u.x) + Math.abs(a.y - u.y) <= 1
-        );
-        if (adjImmobilized) {
-          actions.push({ id: 'repair', labelKey: 'action.repair', cls: 'btn-cyan' });
-        }
-      }
-      if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
-        actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
+    if (Array.isArray(u.cargoIds) && u.cargoIds.length > 0) {
+      actions.push({ id: 'disembark', labelKey: 'action.disembark', cls: 'btn-olive' });
+    }
+    if (ab.includes('build_trench') && (tType === 'grass' || tType === 'crater') && u.ap >= engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST)) {
+      actions.push({ id: 'engineer_trench', labelKey: 'action.build_trench', cls: 'btn-olive' });
+    }
+    if (ab.includes('build_bunker') && (tType === 'grass' || tType === 'crater' || tType === 'trench') && u.ap >= engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST)) {
+      actions.push({ id: 'engineer_bunker', labelKey: 'action.build_bunker', cls: 'btn-olive' });
+    }
+    if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
+      actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
+    }
+    if (ab.includes('lay_mine') && u.ap >= engCost(GAME_CONSTANTS.LAY_MINE_AP_COST)) {
+      actions.push({ id: 'engineer_mine', labelKey: 'action.lay_mine', cls: 'btn-olive' });
+    }
+    if (ab.includes('clear_mine') && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
+      actions.push({ id: 'engineer_disarm', labelKey: 'action.disarm_mine', cls: 'btn-cyan' });
+    }
+    if ((u.typeId === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker')) && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
+      const adjImmobilized = state.units.some(
+        (a) => a.alive && a.team === 'player' && a.status === 'immobilized' && Math.abs(a.x - u.x) + Math.abs(a.y - u.y) <= 1
+      );
+      if (adjImmobilized) {
+        actions.push({ id: 'repair', labelKey: 'action.repair', cls: 'btn-cyan' });
       }
     }
 
@@ -1269,8 +1296,7 @@ export class UIManager {
   _renderAdvisorAndHint(state, uiState) {
     const lang = state.lang || this.lang;
     this._el('sb-advisor-title').textContent = t(lang, 'hud.tip_title');
-    const phaseDef = PHASES[state.phase] || PHASES[0];
-    let msg = t(lang, phaseDef.hintKey);
+    let msg = t(lang, 'hud.free_turn_hint');
 
     if (state.activeTeam !== 'player') {
       msg = t(lang, 'hud.enemy_turn_wait');
@@ -1280,7 +1306,8 @@ export class UIManager {
       const sel = getSelectedUnit(state);
       if (sel && sel.alive) {
         const def = getUnitType(sel.typeId);
-        if (sel.status === 'immobilized') msg = t(lang, 'status.immobilized.desc');
+        if (sel.hasWounded) msg = t(lang, 'status.wounded.desc', { turns: sel.woundedTimer || 0 });
+        else if (sel.status === 'immobilized') msg = t(lang, 'status.immobilized.desc');
         else if (sel.inSupply === false) msg = t(lang, 'status.out_of_supply.desc');
         else if (sel.ammo !== null && sel.ammo <= 0) msg = t(lang, 'combat.no_ammo_warn');
         else if (sel.battery !== null && sel.battery <= 0) msg = t(lang, 'combat.no_battery_warn');
@@ -1290,7 +1317,7 @@ export class UIManager {
           msg = `${t(lang, def.nameKey)} — ${t(lang, def.descKey)}`;
         }
       } else if (state.weather === 'mud_thaw') {
-        msg = `${t(lang, phaseDef.hintKey)} ${t(lang, 'weather.mud_thaw.desc')}`;
+        msg = `${t(lang, 'hud.free_turn_hint')} ${t(lang, 'weather.mud_thaw.desc')}`;
       }
     }
 
@@ -1298,15 +1325,15 @@ export class UIManager {
     this._el('hint-text').textContent = msg;
   }
 
-  // ── Overlays: Phase Announcement, Combat Preview, Turn Summary, Tutorial, Game Over ──
+  // ── Overlays: Turn Announcement, Combat Preview, Turn Summary, Tutorial, Game Over ──
 
   announcePhase(state) {
     const pa = this._el('phase-announce');
     if (!pa || !state) return;
     const lang = state.lang || this.lang;
-    const pDef = PHASES[state.phase] || PHASES[0];
-    this._el('pa-title').textContent = t(lang, pDef.shortKey);
-    this._el('pa-sub').textContent = t(lang, pDef.hintKey);
+    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    this._el('pa-title').textContent = `${t(lang, 'hud.turn', { turn: state.turn })} • ${t(lang, tDef.nameKey).toUpperCase()}`;
+    this._el('pa-sub').textContent = t(lang, 'hud.free_turn_hint');
     pa.classList.add('vis');
     clearTimeout(this._announceTimer);
     this._announceTimer = setTimeout(() => pa.classList.remove('vis'), 1800);
@@ -1576,9 +1603,9 @@ export class UIManager {
       this.handlers.onClosePip?.();
     });
 
-    this._el('btn-skip-phase')?.addEventListener('click', () => {
+    this._el('hud-active-units')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.handlers.onSkipPhase?.();
+      this.handlers.onCycleActiveUnit?.();
     });
     this._el('btn-end-turn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

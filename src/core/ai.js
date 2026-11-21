@@ -228,6 +228,7 @@ function chooseHqMissileTarget(state, knownPlayers) {
   for (const p of knownPlayers) {
     const pType = getTypeDef(p);
     let score = (pType?.cost || 2) * 25;
+    if (pType?.id === 'hq_bunker') score += p.hp <= 150 ? 220 : 120;
     if (pType?.id === 'ew') score += 90;
     if (pType?.id === 'tnk') score += 70;
     if (pType?.id === 'mrl' || pType?.id === 'rer_station') score += 60;
@@ -268,6 +269,7 @@ function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
     return ut && ut.controlLink === 'radio' && ut.damage > 0 && (u.ammo === null || u.ammo > 0);
   });
 
+  if (targetType.id === 'hq_bunker') score += target.hp <= 140 ? 320 : 145;
   if (targetType.id === 'ew' && aiHasRadioDrones) score += 200;
   if (targetType.id === 'supply_truck') score += 140;
   if (targetType.id === 'rer_station' || targetType.id === 'mrl' || targetType.id === 'atg') score += 95;

@@ -60,7 +60,11 @@ export const GAME_CONSTANTS = Object.freeze({
 
   // Attachments & Commanders
   MAX_ATTACHMENTS_PER_UNIT: 2,
-  COMMANDER_POOL_SIZE: 3
+  COMMANDER_POOL_SIZE: 3,
+
+  // HQ Command Bunker ("Throne")
+  HQ_BUNKER_HP: 250,
+  HQ_COMMS_THRESHOLD: 0.5
 });
 
 export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
@@ -246,6 +250,17 @@ export const CHASSIS = Object.freeze({
     id: 'foot',
     nameKey: 'chassis.foot.name',
     descKey: 'chassis.foot.desc',
+    isVehicle: false,
+    isAir: false,
+    isNaval: false,
+    roadCost: 1.0,
+    mudPenaltyMult: 1.1,
+    bogChanceInMud: 0
+  }),
+  uav_crew: Object.freeze({
+    id: 'uav_crew',
+    nameKey: 'chassis.uav_crew.name',
+    descKey: 'chassis.uav_crew.desc',
     isVehicle: false,
     isAir: false,
     isNaval: false,
@@ -572,6 +587,26 @@ export const TERRAIN = Object.freeze({
     baseHeight: 0,
     minimapColor: '#7a7a6a'
   }),
+  urban_block: Object.freeze({
+    id: 'urban_block',
+    nameKey: 'terrain.urban_block.name',
+    descKey: 'terrain.urban_block.desc',
+    cover: 0,
+    moveCost: 99,
+    concealment: 0,
+    blocksLos: true,
+    vehiclePassable: false,
+    footPassable: false,
+    navalPassable: false,
+    isRoad: false,
+    destructible: false,
+    hp: 0,
+    degradesTo: null,
+    mineDamage: 0,
+    baseHeight: 2,
+    visionBonus: 0,
+    minimapColor: '#252a34'
+  }),
   building: Object.freeze({
     id: 'building',
     nameKey: 'terrain.building.name',
@@ -585,19 +620,20 @@ export const TERRAIN = Object.freeze({
     navalPassable: false,
     isRoad: false,
     destructible: true,
-    hp: 150,
+    hp: 140,
     degradesTo: 'ruins',
     mineDamage: 0,
     baseHeight: 2,
-    minimapColor: '#5a5a7a'
+    visionBonus: 2,
+    minimapColor: '#5a6a8a'
   }),
   ruins: Object.freeze({
     id: 'ruins',
     nameKey: 'terrain.ruins.name',
     descKey: 'terrain.ruins.desc',
-    cover: 0.40,
+    cover: 0.25,
     moveCost: 2,
-    concealment: 2,
+    concealment: 1,
     blocksLos: false,
     vehiclePassable: true,
     footPassable: true,
@@ -607,7 +643,8 @@ export const TERRAIN = Object.freeze({
     hp: 0,
     degradesTo: null,
     mineDamage: 0,
-    baseHeight: 1,
+    baseHeight: 0,
+    visionBonus: 0,
     minimapColor: '#4a4a3a'
   }),
   crater: Object.freeze({
@@ -915,7 +952,7 @@ export const UNIT_TYPES = Object.freeze({
     damage: 64,
     aoe: 0,
     vision: 4,
-    chassis: 'foot',
+    chassis: 'uav_crew',
     controlLink: 'radio',
     signature: Object.freeze({ thermal: 2, radioEmit: 8, stealth: 5 }),
     ammo: 3,
@@ -924,7 +961,7 @@ export const UNIT_TYPES = Object.freeze({
     spriteType: 'fpv',
     armor: 0,
     abilities: ['drone', 'anti_armor'],
-    counters: Object.freeze({ strongAgainst: ['tnk', 'apc', 'mrl', 'mor', 'supply_truck'], weakAgainst: ['ew', 'rer_station'] }),
+    counters: Object.freeze({ strongAgainst: ['tnk', 'apc', 'mrl', 'mor', 'supply_truck', 'hq_bunker'], weakAgainst: ['ew', 'rer_station'] }),
     nameKey: 'unit.fpv.name',
     descKey: 'unit.fpv.desc'
   }),
@@ -940,7 +977,7 @@ export const UNIT_TYPES = Object.freeze({
     damage: 72,
     aoe: 0,
     vision: 3,
-    chassis: 'foot',
+    chassis: 'uav_crew',
     controlLink: 'fiber_optic',
     signature: Object.freeze({ thermal: 2, radioEmit: 0, stealth: 7 }),
     ammo: 3,
@@ -949,7 +986,7 @@ export const UNIT_TYPES = Object.freeze({
     spriteType: 'fpv_fiber',
     armor: 0,
     abilities: ['drone', 'anti_armor', 'ew_immune'],
-    counters: Object.freeze({ strongAgainst: ['ew', 'tnk', 'apc', 'rer_station', 'supply_truck'], weakAgainst: ['inf', 'mor', 'ass'] }),
+    counters: Object.freeze({ strongAgainst: ['ew', 'tnk', 'apc', 'rer_station', 'supply_truck', 'hq_bunker'], weakAgainst: ['inf', 'mor', 'ass'] }),
     nameKey: 'unit.fpv_fiber.name',
     descKey: 'unit.fpv_fiber.desc'
   }),
@@ -966,7 +1003,7 @@ export const UNIT_TYPES = Object.freeze({
     aoe: 0,
     vision: 5,
     reconRadius: 4,
-    chassis: 'foot',
+    chassis: 'uav_crew',
     controlLink: 'radio',
     signature: Object.freeze({ thermal: 2, radioEmit: 7, stealth: 5 }),
     ammo: null,
@@ -992,7 +1029,7 @@ export const UNIT_TYPES = Object.freeze({
     damage: 54,
     aoe: 0,
     vision: 4,
-    chassis: 'foot',
+    chassis: 'uav_crew',
     controlLink: 'radio',
     signature: Object.freeze({ thermal: 3, radioEmit: 7, stealth: 4 }),
     ammo: 3,
@@ -1240,6 +1277,33 @@ export const UNIT_TYPES = Object.freeze({
     nameKey: 'unit.for.name',
     descKey: 'unit.for.desc'
   }),
+  hq_bunker: Object.freeze({
+    id: 'hq_bunker',
+    faction: 'both',
+    category: 'fortification',
+    cost: 0,
+    hp: 250,
+    ap: 0,
+    range: 0,
+    minRange: 0,
+    damage: 0,
+    aoe: 0,
+    vision: 4,
+    chassis: 'foot',
+    controlLink: 'crew',
+    signature: Object.freeze({ thermal: 7, radioEmit: 9, stealth: 2 }),
+    ammo: null,
+    battery: null,
+    warhead: 'recon',
+    spriteType: 'hq_bunker',
+    armor: 2,
+    staticObj: true,
+    isHq: true,
+    abilities: ['stationary', 'hq_command', 'supply_node'],
+    counters: Object.freeze({ strongAgainst: ['inf'], weakAgainst: ['crm', 'bal', 'sbm', 'fpv', 'fpv_fiber', 'mrl', 'mor', 'ass'] }),
+    nameKey: 'unit.hq_bunker.name',
+    descKey: 'unit.hq_bunker.desc'
+  }),
   sat: Object.freeze({
     id: 'sat',
     faction: 'blue',
@@ -1408,7 +1472,7 @@ export const UNIT_TYPES = Object.freeze({
     damage: 62,
     aoe: 0,
     vision: 4,
-    chassis: 'foot',
+    chassis: 'uav_crew',
     controlLink: 'autonomous',
     signature: Object.freeze({ thermal: 3, radioEmit: 1, stealth: 6 }),
     ammo: 3,
