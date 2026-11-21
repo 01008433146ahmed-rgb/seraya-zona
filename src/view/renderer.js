@@ -2888,6 +2888,25 @@ export class Renderer {
   }
 
   /**
+   * Stage 4: Smart auto-camera framing BOTH our ready squad AND the target tile in 3D simultaneously!
+   */
+  frameTwoTiles3D(state, tileA, tileB, immediate = false) {
+    if (!state || !tileA || !tileB) return;
+    const e1 = isInBounds(state, Math.round(tileA.x), Math.round(tileA.y)) ? getElevation(state, Math.round(tileA.x), Math.round(tileA.y)) : 0;
+    const e2 = isInBounds(state, Math.round(tileB.x), Math.round(tileB.y)) ? getElevation(state, Math.round(tileB.x), Math.round(tileB.y)) : 0;
+    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate);
+    const mx = (tileA.x + tileB.x) * 0.5;
+    const my = (tileA.y + tileB.y) * 0.5;
+    const w = this._isoFn(mx, my, (e1 + e2) * 0.5);
+    this.camTargetX = w.x;
+    this.camTargetY = w.y;
+    if (immediate) {
+      this.camX = w.x;
+      this.camY = w.y;
+    }
+  }
+
+  /**
    * Pan camera target by screen-pixel delta (dx, dy).
    * @param {number} dx
    * @param {number} dy
@@ -3784,43 +3803,98 @@ export class Renderer {
       }
     }
 
-    // 2. Numbered Onboarding Beacons (ШАГ 1 / ШАГ 2) projected into 3D screen space!
+    // 2. Stage 4: Numbered Onboarding Beacons with Live LMB Mouse Icon (ШАГ 1 / ШАГ 2) projected into 3D!
     const step = uiState.guideEnabled !== false ? uiState.guideStep : null;
     if (step && state.activeTeam === 'player' && !state.over) {
+      const simpleUi = uiState.beginnerMode !== false;
       const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
-      const drawPill = (sx, sy, txt, border) => {
+      const drawPill = (sx, sy, txt, border, withMouseIco = false) => {
         ctx.save();
-        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.font = simpleUi ? 'bold 11.5px system-ui, -apple-system, sans-serif' : 'bold 10px Consolas, monospace';
         const tw = ctx.measureText(txt).width;
-        const pw = tw + 14;
-        const cx = clamp(sx, pw * 0.5 + 8, this.viewW - pw * 0.5 - 8);
-        const cy = clamp(sy, 86, this.viewH - 54);
-        ctx.fillStyle = 'rgba(12, 20, 30, 0.94)';
+        const icoW = withMouseIco ? 20 : 0;
+        const pw = tw + 18 + icoW;
+        const ph = simpleUi ? 26 : 20;
+        const cx = clamp(sx, pw * 0.5 + 10, this.viewW - pw * 0.5 - 10);
+        const cy = clamp(sy, 90, this.viewH - 64);
+        ctx.fillStyle = 'rgba(9, 17, 28, 0.95)';
         ctx.strokeStyle = border;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = simpleUi ? 2.0 : 1.6;
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - 10, pw, 20, 4);
-        else ctx.rect(cx - pw * 0.5, cy - 10, pw, 20);
+        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, 6);
+        else ctx.rect(cx - pw * 0.5, cy - ph * 0.5, pw, ph);
         ctx.fill();
         ctx.stroke();
+
+        // Crisp procedural Left-Click Mouse Icon (no emoji!) pulsing golden on the left mouse button
+        if (withMouseIco) {
+          const mx = cx - pw * 0.5 + 14;
+          const my = cy;
+          ctx.fillStyle = '#1e293b';
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(mx - 6, my - 8, 12, 16, 5);
+          else ctx.rect(mx - 6, my - 8, 12, 16);
+          ctx.fill();
+          ctx.stroke();
+          // Pulsing left mouse button highlight!
+          const lmbPulse = 0.55 + 0.45 * Math.sin(timeSec * 7.5);
+          ctx.fillStyle = `rgba(250, 204, 21, ${lmbPulse.toFixed(2)})`;
+          ctx.fillRect(mx - 5, my - 7, 5, 7);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.moveTo(mx, my - 8); ctx.lineTo(mx, my);
+          ctx.moveTo(mx - 6, my); ctx.lineTo(mx + 6, my);
+          ctx.stroke();
+        }
+
         ctx.fillStyle = '#fef08a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(txt, cx, cy);
+        ctx.fillText(txt, cx + icoW * 0.5, cy);
         ctx.restore();
       };
+
       const unitSelected = step.unitId != null && state.selectedUnitId === step.unitId;
+      const stepUnit = step.unitId != null ? (state.units || []).find((u) => u && u.uid === step.unitId) : null;
+      const isDroneAction = stepUnit && ['fpv', 'fpv_fiber', 'aid', 'bmb'].includes(stepUnit.typeId);
+
       if (step.fromTile && !unitSelected) {
-        const sp1 = this.renderer3d.projectTileToScreen(state, step.fromTile.x, step.fromTile.y, 1.85);
-        if (sp1 && sp1.visible) drawPill(sp1.x, sp1.y - 18 - bounce, t(lang, 'beacon.step1_select'), '#fbbf24');
+        const sp1 = this.renderer3d.projectTileToScreen(state, step.fromTile.x, step.fromTile.y, 1.95);
+        if (sp1 && sp1.visible) {
+          drawPill(
+            sp1.x,
+            sp1.y - 20 - bounce,
+            t(lang, simpleUi ? 'beacon.step1_lmb' : 'beacon.step1_select'),
+            '#fbbf24',
+            simpleUi
+          );
+        }
       }
-      if (step.toTile) {
-        const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.85);
+      if (step.toTile && (unitSelected || !simpleUi)) {
+        const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.95);
         if (sp2 && sp2.visible) {
-          const k = !step.fromTile || unitSelected
-            ? (step.kind === 'attack' || step.kind === 'fpv' ? 'beacon.step2_attack' : step.kind === 'recon' ? 'beacon.step2_recon' : 'beacon.step2_move')
-            : 'beacon.step2_preview';
-          drawPill(sp2.x, sp2.y - 18 - bounce, t(lang, k), step.accent || '#fbbf24');
+          let k = 'beacon.step2_preview';
+          if (!step.fromTile || unitSelected) {
+            if (simpleUi) {
+              if (step.kind === 'attack' || step.kind === 'fpv') {
+                k = isDroneAction ? 'beacon.step2_drone_launch' : 'beacon.step2_fire_easy';
+              } else if (step.kind === 'recon') {
+                k = 'beacon.step2_recon_easy';
+              } else {
+                k = 'beacon.step2_move_easy';
+              }
+            } else {
+              k = step.kind === 'attack' || step.kind === 'fpv'
+                ? 'beacon.step2_attack'
+                : step.kind === 'recon'
+                  ? 'beacon.step2_recon'
+                  : 'beacon.step2_move';
+            }
+          }
+          const col2 = step.kind === 'attack' || step.kind === 'fpv' ? '#fbbf24' : '#4ade80';
+          drawPill(sp2.x, sp2.y - 20 - bounce, t(lang, k), col2, simpleUi && unitSelected);
         }
       }
     }

@@ -200,28 +200,34 @@
       <header id="cmd-bar">
         <span class="cmd-brand" id="hud-brand"></span>
         <span class="tag tag-amber" id="hud-turn"></span>
-        <span class="tag tag-purple" id="hud-time"></span>
-        <span class="tag tag-cyan" id="hud-weather"></span>
+        <span class="tag tag-purple hud-pro-only" id="hud-time"></span>
+        <span class="tag tag-cyan hud-pro-only" id="hud-weather"></span>
         <button class="btn btn-sm btn-olive" id="hud-active-units" type="button"></button>
-        <span class="tag tag-green" id="hud-hq-status"></span>
+        <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
+        <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
+        <button class="btn btn-sm" id="btn-gfx-mode" type="button"></button>
         <div class="cmd-group end-turn-wrap">
-          <button class="btn btn-sm" id="btn-undo-step" type="button" disabled></button>
+          <button class="btn btn-sm hud-pro-only" id="btn-undo-step" type="button" disabled></button>
           <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>
           <span class="end-turn-nudge hidden" id="end-turn-nudge"></span>
         </div>
         <div class="cmd-spacer"></div>
-        <div class="cmd-group">
-          <button class="btn btn-sm active-toggle" id="btn-beginner-mode" type="button"></button>
-          <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
-          <button class="btn btn-sm" id="btn-gfx-mode" type="button"></button>
-          <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
-          <button class="btn btn-sm" id="btn-pip-toggle" type="button"></button>
-          <button class="btn btn-sm" id="btn-threat" type="button"></button>
-          <button class="btn btn-sm" id="btn-supply" type="button"></button>
-          <button class="btn btn-sm" id="btn-sigint" type="button"></button>
-          <button class="btn btn-sm btn-cyan" id="btn-lang" type="button"></button>
-          <button class="btn btn-sm" id="btn-mute" type="button"></button>
-          <button class="btn btn-sm" id="btn-help" type="button"></button>
+        <div class="cmd-group cmd-right-group">
+          <div class="cmd-more-wrap">
+            <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button"></button>
+            <div class="cmd-more-panel" id="cmd-more-panel">
+              <button class="btn btn-sm active-toggle" id="btn-beginner-mode" type="button"></button>
+              <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
+              <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
+              <button class="btn btn-sm" id="btn-pip-toggle" type="button"></button>
+              <button class="btn btn-sm" id="btn-threat" type="button"></button>
+              <button class="btn btn-sm" id="btn-supply" type="button"></button>
+              <button class="btn btn-sm" id="btn-sigint" type="button"></button>
+              <button class="btn btn-sm btn-cyan" id="btn-lang" type="button"></button>
+              <button class="btn btn-sm" id="btn-mute" type="button"></button>
+              <button class="btn btn-sm" id="btn-help" type="button"></button>
+            </div>
+          </div>
           <button class="btn btn-sm" id="btn-menu" type="button"></button>
         </div>
       </header>
@@ -302,6 +308,10 @@
             <div class="pip-sub" id="pip-sub"></div>
           </div>
           <button class="btn-skip-fpv3d hidden" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
+          <div id="praise-toast" class="hidden" role="status" aria-live="polite">
+            <span class="praise-ico" id="praise-ico">✨</span>
+            <span class="praise-txt" id="praise-txt"></span>
+          </div>
           <div id="impact-cutaway-wrap" class="hidden" role="status" aria-live="polite">
             <div class="ic-header">
               <span class="ic-dot"></span>

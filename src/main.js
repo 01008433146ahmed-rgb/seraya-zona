@@ -205,7 +205,11 @@ export class GameLoop {
     this.renderer?.resetMatchVisuals?.();
     this.ui.hideCombatPreview?.();
 
-    this.uiState.graphicsMode = this._savedGfxMode || 'hd25d';
+    this.uiState.graphicsMode = this._savedGfxMode || '3d';
+    if (this.state.scenario?.isTutorial) {
+      this.uiState.beginnerMode = true;
+      this.ui.setBeginnerMode(true);
+    }
 
     this.inGame = true;
     this.aiRunning = false;
@@ -230,6 +234,7 @@ export class GameLoop {
     this.renderer.zoom = 1.38;
     this.centerOnPlayerArmy(true);
     this._recomputeHighlights();
+    this._autoFrameSimpleCamera(true);
     this.ui.updateHud(this.state, this.uiState);
     this.ui.announcePhase(this.state);
     soundEngine.startAmbient(this.state.weather || 'clear');
@@ -301,22 +306,51 @@ export class GameLoop {
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
+  _showPraise(key, icon = '✨') {
+    if (!this.uiState.beginnerMode || !this.state) return;
+    const lang = this.state.lang || 'ru';
+    this.ui.showPraiseToast?.(t(lang, key), icon);
+  }
+
+  _autoFrameSimpleCamera(immediate = false) {
+    const s = this.state;
+    if (!this.uiState.beginnerMode || !s || s.over || s.activeTeam !== 'player') return;
+    if (this.renderer?.renderer3d?.isFpvCamActive?.()) return;
+    const step = this.uiState.guideStep;
+    if (!step) return;
+    if (step.fromTile && step.toTile) {
+      this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, immediate);
+    } else if (step.toTile) {
+      this.renderer?.centerOn(s, step.toTile.x, step.toTile.y, immediate);
+    } else if (step.fromTile) {
+      this.renderer?.centerOn(s, step.fromTile.x, step.fromTile.y, immediate);
+    }
+  }
+
   focusGuideStep() {
     const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player') return;
+    this._computeGuideStep();
     const step = this.uiState.guideStep;
-    if (!s || !step) return;
     soundEngine.playAdvisorPtt();
+    if (!step) {
+      this._showPraise('praise.turn_done', '✅');
+      return;
+    }
     if (step.kind === 'toggle_flir') {
       this.toggleCameraMode();
+      this._showPraise('praise.flir_on', '🔥');
       return;
     }
     if (step.unitId) {
       this.selectUnitById(step.unitId);
+      this._computeGuideStep();
       if (step.fromTile && step.toTile) {
-        const mx = (step.fromTile.x + step.toTile.x) * 0.5;
-        const my = (step.fromTile.y + step.toTile.y) * 0.5;
-        this.renderer?.centerOn(s, mx, my, false);
+        this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, false);
+      } else if (step.fromTile) {
+        this.renderer?.centerOn(s, step.fromTile.x, step.fromTile.y, false);
       }
+      this.ui.updateHud(s, this.uiState);
       return;
     }
     if (step.toTile) {
@@ -946,6 +980,7 @@ export class GameLoop {
     this.ui.showTurnSummary(this.state);
     this.centerOnPlayerArmy(false);
     this._recomputeHighlights();
+    this._autoFrameSimpleCamera(false);
     this.ui.updateHud(this.state, this.uiState);
     this.ui.announcePhase(this.state);
   }
@@ -1254,6 +1289,11 @@ export class GameLoop {
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
 
+    if (!res?.jammed) {
+      const anyKill = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
+      this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '🏆' : '🎯');
+    }
+
     const vic = CombatSystem.checkVictory(this.state);
     if (vic?.over || this.state.over) {
       if (this.renderer?.renderer3d?.isFpvCamActive?.()) {
@@ -1343,6 +1383,8 @@ export class GameLoop {
         setActionMode(s, 'normal');
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
+        if (mode === 'hq_satellite') this._showPraise('praise.sat_good', '🛰');
+        else this._showPraise('praise.hit_good', '💥');
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
       } else if (res?.reasonKey) {
@@ -1413,6 +1455,10 @@ export class GameLoop {
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+          if (!res.jammed) {
+            this._showPraise('praise.recon_found', '🔭');
+            this._autoFrameSimpleCamera(false);
+          }
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -1428,6 +1474,8 @@ export class GameLoop {
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+          this._showPraise('praise.move_good', '🪂');
+          this._autoFrameSimpleCamera(false);
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -1447,6 +1495,7 @@ export class GameLoop {
             setActionMode(s, 'normal');
             this._recomputeHighlights();
             this.ui.updateHud(s, this.uiState);
+            this._showPraise('praise.move_good', '🛡');
           }
         }
         if (!embarked) {
@@ -1471,6 +1520,7 @@ export class GameLoop {
             setActionMode(s, 'normal');
             this._recomputeHighlights();
             this.ui.updateHud(s, this.uiState);
+            this._showPraise('praise.supply_good', '📦');
           }
         }
         if (!resupplied) {
@@ -1488,6 +1538,8 @@ export class GameLoop {
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+          this._showPraise('praise.supply_good', '🛠');
+          this._autoFrameSimpleCamera(false);
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -1652,6 +1704,14 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        if (afterVisibleIds !== beforeVisibleIds || afterFogCount > beforeFogCount + 4) {
+          this._showPraise('praise.recon_found', '🔭');
+        } else {
+          this._showPraise('praise.move_good', '👍');
+        }
+        if ((su.ap || 0) < 1) {
+          this._autoFrameSimpleCamera(false);
+        }
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
         return;
@@ -1673,6 +1733,10 @@ export class GameLoop {
         }
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
+        if (!res.jammed) {
+          this._showPraise('praise.recon_found', '🔭');
+          this._autoFrameSimpleCamera(false);
+        }
         return;
       }
     }
@@ -1694,6 +1758,10 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        this._showPraise('praise.hit_good', '💥');
+        if ((su.ap || 0) < 1) {
+          this._autoFrameSimpleCamera(false);
+        }
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
         return;
@@ -1930,11 +1998,13 @@ export class GameLoop {
     const s = this.state;
     if (!this.uiState.guideEnabled || !s || s.over || s.activeTeam !== 'player') {
       this.uiState.guideStep = null;
+      this.uiState.guideArc3D = null;
       return;
     }
     const lang = s.lang || 'ru';
     // Lesson 3 ("Night Raid on HQ"): First micro-step on Turn 1 is switching UAV optics to FLIR thermal mode (V key / button)
     if (s.scenarioId === 'tut_3_night_hq' && s.turn === 1 && this.uiState.cameraMode !== 'flir') {
+      this.uiState.guideArc3D = null;
       this.uiState.guideStep = {
         kind: 'toggle_flir',
         unitId: null,
@@ -1950,6 +2020,7 @@ export class GameLoop {
     const best = AIController.computeBestPlayerMove(s);
     if (!best) {
       this.uiState.guideStep = null;
+      this.uiState.guideArc3D = null;
       return;
     }
     const resolved = {};
@@ -1968,6 +2039,21 @@ export class GameLoop {
         best.fromX !== null && best.fromY !== null ? { x: best.fromX, y: best.fromY } : null,
       toTile: best.toX !== null && best.toY !== null ? { x: best.toX, y: best.toY } : null
     };
+
+    // Stage 4: Build glowing 3D airborne Step-2 arrow directly from selected ready squad to target tile!
+    const gs = this.uiState.guideStep;
+    const isSelectedStep = gs.unitId != null && s.selectedUnitId === gs.unitId;
+    if (isSelectedStep && gs.fromTile && gs.toTile && (gs.fromTile.x !== gs.toTile.x || gs.fromTile.y !== gs.toTile.y)) {
+      this.uiState.guideArc3D = {
+        fromX: gs.fromTile.x,
+        fromY: gs.fromTile.y,
+        toX: gs.toTile.x,
+        toY: gs.toTile.y,
+        kind: gs.kind === 'attack' || gs.kind === 'fpv' ? 'attack' : 'move'
+      };
+    } else {
+      this.uiState.guideArc3D = null;
+    }
   }
 
   _updateHoverContext() {

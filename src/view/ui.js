@@ -130,7 +130,27 @@ export class UIManager {
 
   setBeginnerMode(enabled) {
     this.beginnerMode = enabled !== false;
+    const gs = this._el('game-screen');
+    if (gs) gs.classList.toggle('simple-ui', this.beginnerMode);
+    this._el('cmd-more-panel')?.classList.remove('open');
     this.refreshAllVisibleScreens();
+  }
+
+  /**
+   * Stage 4: Warm human encouragement toast after successful actions in Simple UI mode!
+   */
+  showPraiseToast(text, icon = '✨') {
+    const el = this._el('praise-toast');
+    const icoEl = this._el('praise-ico');
+    const txtEl = this._el('praise-txt');
+    if (!el || !txtEl || !text) return;
+    if (icoEl) icoEl.textContent = icon;
+    txtEl.textContent = text;
+    el.classList.remove('hidden');
+    if (this._praiseTimer) clearTimeout(this._praiseTimer);
+    this._praiseTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 3000);
   }
 
   setProgress(profile) {
@@ -1911,6 +1931,18 @@ export class UIManager {
 
     const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
     this.beginnerMode = begOn;
+    const gameScreen = this._el('game-screen');
+    if (gameScreen) gameScreen.classList.toggle('simple-ui', begOn);
+
+    const easyNextBtn = this._el('btn-easy-next');
+    if (easyNextBtn) {
+      easyNextBtn.textContent = t(lang, 'simple.next_action');
+      easyNextBtn.disabled = state.activeTeam !== 'player' || state.over;
+    }
+    const moreBtn = this._el('btn-more-settings');
+    if (moreBtn) {
+      moreBtn.textContent = t(lang, 'simple.more_settings');
+    }
 
     const hqEl = this._el('hud-hq-status');
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
@@ -1938,9 +1970,10 @@ export class UIManager {
     const endNudge = this._el('end-turn-nudge');
     const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
     if (endBtn) {
-      endBtn.textContent = t(lang, 'hud.end_turn');
+      endBtn.textContent = t(lang, begOn ? 'simple.end_turn' : 'hud.end_turn');
       endBtn.disabled = !isPlayerTurn;
       endBtn.classList.toggle('end-turn-ready', allDoneReady);
+      endBtn.classList.toggle('end-turn-ready-pulse', begOn && allDoneReady);
     }
     if (endNudge) {
       endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
@@ -1988,7 +2021,7 @@ export class UIManager {
 
     const begBtn = this._el('btn-beginner-mode');
     if (begBtn) {
-      begBtn.textContent = t(lang, begOn ? 'beginner.on' : 'beginner.off');
+      begBtn.textContent = t(lang, begOn ? 'simple.mode_simple' : 'simple.mode_pro');
       begBtn.classList.toggle('active-toggle', begOn);
       begBtn.setAttribute('title', t(lang, 'beginner.toggle_title'));
     }
@@ -3610,7 +3643,23 @@ export class UIManager {
     });
     this._el('btn-beginner-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.remove('open');
       this.handlers.onToggleBeginnerMode?.();
+    });
+    this._el('btn-easy-next')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFocusGuideStep?.();
+    });
+    this._el('btn-more-settings')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.toggle('open');
+    });
+    document.addEventListener('click', (e) => {
+      const panel = this._el('cmd-more-panel');
+      if (panel && panel.classList.contains('open') && !e.target?.closest?.('.cmd-more-wrap')) {
+        panel.classList.remove('open');
+      }
     });
     this._el('btn-undo-step')?.addEventListener('click', () => {
       this.handlers.onUndoStep?.();
