@@ -132,6 +132,8 @@ export class Renderer3D {
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
     this._waterSplash = null; // { x, z, elapsed, duration }
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
+    this._fpvCam = null; // Stage 3: Active In-World 3D FPV Strike Camera state
+    this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 }; // Optional gentle mouse weak-spot steering
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -219,6 +221,25 @@ export class Renderer3D {
     rut.addBox(0, 0.018,  0.34, 1.82, 0.022, 0.22, [0.15, 0.12, 0.09], { spec: 0.38 });
     this.cache.upload('prim:track_rut', rut.build());
 
+    // Stage 3: Flying 3D Kontakt-5 ERA armor brick & expanding ground dust shockwave ring
+    const eraBrick = new MeshBuilder3D();
+    eraBrick.addBeveledBox(0, 0, 0, 0.26, 0.08, 0.18, [0.28, 0.34, 0.24], 0.015, { spec: 0.44, heat: 0.85 });
+    this.cache.upload('prim:era_brick', eraBrick.build());
+
+    const shockRing = new MeshBuilder3D();
+    const segs = 20;
+    const rIn = 0.72, rOut = 1.0;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const p0 = [Math.cos(a0) * rIn, 0.06, Math.sin(a0) * rIn];
+      const p1 = [Math.cos(a0) * rOut, 0.18, Math.sin(a0) * rOut];
+      const p2 = [Math.cos(a1) * rOut, 0.18, Math.sin(a1) * rOut];
+      const p3 = [Math.cos(a1) * rIn, 0.06, Math.sin(a1) * rIn];
+      shockRing.addQuad(p0, p1, p2, p3, [0.78, 0.72, 0.62], 0.08, 0.55);
+    }
+    this.cache.upload('prim:shock_ring', shockRing.build());
+
     const garBlueBldg = buildGarrison3DMesh(true, false);
     const garRedBldg = buildGarrison3DMesh(false, false);
     const garBlueRuin = buildGarrison3DMesh(true, true);
@@ -259,6 +280,8 @@ export class Renderer3D {
     this._trackRuts3D = [];
     this._supplyBursts = [];
     this._fx3d = [];
+    this._fpvCam = null;
+    this._analogGlitch = 0;
     if (this.cache) {
       this.cache.deletePrefix('terrain:');
       this.cache.deletePrefix('ov:');
@@ -394,6 +417,360 @@ export class Renderer3D {
    */
   spawnSupplyDrop3D(gx, gy) {
     this._supplyBursts.push({ gx, gy, elapsed: 0, duration: 1550 });
+  }
+
+  // ── Stage 3: Real-Time In-World 3D FPV Strike Camera & Slow-Mo Payoff ───
+
+  startInWorldFpvStrike(spec) {
+    if (!spec || !this.available) return false;
+    const isFiber = spec.mode === 'fpv_fiber' || spec.attackerType === 'fpv_fiber';
+    const isFlirDrop = spec.mode === 'bomber_flir' || spec.attackerType === 'bmb';
+    const fromX = spec.fromX ?? Math.max(0, (spec.toX ?? 6) - 4);
+    const fromY = spec.fromY ?? Math.max(0, (spec.toY ?? 6) - 2);
+    const toX = spec.toX ?? 6;
+    const toY = spec.toY ?? 6;
+    const jammed = Boolean(spec.jammed);
+    const impactMs = jammed ? 1920 : 2580;
+    const payoffEndMs = jammed ? 2750 : 3820;
+    const totalMs = jammed ? 3100 : 4220;
+
+    this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 };
+    this._fpvCam = {
+      spec,
+      fromX,
+      fromY,
+      fromElev: spec.fromElev ?? 0,
+      toX,
+      toY,
+      toElev: spec.toElev ?? 0,
+      isFiber,
+      isFlirDrop,
+      jammed,
+      inEwZone: Boolean(spec.inEwZone || jammed),
+      killed: Boolean(spec.killed),
+      isVehicleTarget: Boolean(spec.isVehicleTarget),
+      targetUid: spec.targetUid ?? null,
+      targetType: spec.targetType || 'tnk',
+      targetFaction: spec.targetFaction || 'red',
+      sectorsBefore: Array.isArray(spec.sectorsBefore) ? [...spec.sectorsBefore] : [0, 0, 0, 0],
+      lang: spec.lang || 'ru',
+      elapsed: 0,
+      impactMs,
+      payoffEndMs,
+      totalMs,
+      impactFired: false,
+      flakCd: 0,
+      startEye: [...this.camera.eyePos],
+      startTarget: [this.camera.targetX, this.camera.targetY, this.camera.targetZ],
+      telemetry: {
+        active: true,
+        phase: 'launch',
+        isFiber,
+        isFlir: isFlirDrop,
+        jammed,
+        inEwZone: Boolean(spec.inEwZone || jammed),
+        altM: 28,
+        speedKmh: 92,
+        distM: 240,
+        countdownSec: '2.5',
+        slowMo: false,
+        weakSpotKey: 'fpv3d.weak_roof',
+        reticleX: 0.5,
+        reticleY: 0.5,
+        flashAlpha: 0,
+        lang: spec.lang || 'ru'
+      }
+    };
+    return true;
+  }
+
+  setFpvSteer(nx, ny) {
+    if (!this._fpvCam) return;
+    this._fpvSteer.tx = clamp(nx, -1, 1);
+    this._fpvSteer.ty = clamp(ny, -1, 1);
+  }
+
+  stopInWorldFpvStrike() {
+    this._fpvCam = null;
+    this._analogGlitch = 0;
+  }
+
+  isFpvCamActive() {
+    return Boolean(this._fpvCam);
+  }
+
+  getFpvCamState() {
+    return this._fpvCam ? this._fpvCam.telemetry : null;
+  }
+
+  _updateInWorldFpvCam(state, dtMs, timeSec) {
+    const cam = this._fpvCam;
+    if (!cam) {
+      this._analogGlitch = Math.max(0, (this._analogGlitch || 0) - dtMs * 0.004);
+      return { active: false, timeScale: 1.0, forceFlir: false, drawGhostTarget: false };
+    }
+
+    cam.elapsed += dtMs;
+    if (cam.elapsed >= cam.totalMs) {
+      this._fpvCam = null;
+      this._analogGlitch = 0;
+      return { active: false, timeScale: 1.0, forceFlir: false, drawGhostTarget: false };
+    }
+
+    // Smooth optional mouse weak-spot steering (zero hands = 100% Smart Autopilot dead-center hit!)
+    const steerLerp = clamp(dtMs * 0.008, 0.05, 0.35);
+    this._fpvSteer.x += (this._fpvSteer.tx - this._fpvSteer.x) * steerLerp;
+    this._fpvSteer.y += (this._fpvSteer.ty - this._fpvSteer.y) * steerLerp;
+
+    const [sx0, sy0, sz0] = tileToWorld3D(cam.fromX, cam.fromY, getElevation(state, cam.fromX, cam.fromY));
+    const [tx0, ty0, tz0] = tileToWorld3D(cam.toX, cam.toY, getElevation(state, cam.toX, cam.toY));
+    let dx = tx0 - sx0;
+    let dz = tz0 - sz0;
+    let horizDist = Math.hypot(dx, dz);
+    if (horizDist < 2.2) {
+      dx = 6.2;
+      dz = -4.2;
+      horizDist = Math.hypot(dx, dz);
+    }
+    const dirX = dx / horizDist;
+    const dirZ = dz / horizDist;
+    const rightX = -dirZ;
+    const rightZ = dirX;
+    const startX = tx0 - dirX * Math.max(horizDist, 7.6);
+    const startZ = tz0 - dirZ * Math.max(horizDist, 7.6);
+    const startY = sy0 + 0.95;
+
+    // Smart autopilot + gentle mouse weak-spot offset on enemy armor hull!
+    const stX = this._fpvSteer.x;
+    const stY = this._fpvSteer.y;
+    let weakSpotKey = 'fpv3d.weak_roof';
+    if (stY < -0.22) weakSpotKey = 'fpv3d.weak_roof';
+    else if (stX > 0.24) weakSpotKey = 'fpv3d.weak_engine';
+    else if (stX < -0.24) weakSpotKey = 'fpv3d.weak_era';
+    else weakSpotKey = 'fpv3d.weak_turret';
+
+    const aimOffX = rightX * stX * 0.42;
+    const aimOffZ = rightZ * stX * 0.42;
+    const aimOffY = clamp(0.68 - stY * 0.34, 0.28, 1.05);
+    const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
+
+    const t = cam.elapsed;
+    const launchEnd = 220;
+    const slowStart = cam.jammed ? 1380 : 1850;
+    let phase = 'cruise';
+    let timeScale = 1.0;
+    let fov = cam.isFlirDrop ? 50 : 76;
+    let eye = [startX, startY, startZ];
+    let look = [...impactPt];
+    let up = [0, 1, 0];
+    let flashAlpha = 0;
+
+    // Flight progress curve (fast cinematic snap + dramatic Slow-Mo stretch in final 0.7s!)
+    const flightSpan = cam.impactMs - launchEnd;
+    let flightP = clamp((t - launchEnd) / Math.max(1, flightSpan), 0, 1);
+    if (!cam.jammed && t > slowStart && t < cam.impactMs) {
+      const preP = (slowStart - launchEnd) / flightSpan;
+      const remP = (t - slowStart) / (cam.impactMs - slowStart);
+      flightP = preP + (1 - preP) * (0.30 * remP + 0.70 * remP * remP);
+    }
+
+    // Compute dramatic low-altitude rooftop/highway FPV nose pose over real 3D terrain!
+    const computeDronePose = (fp) => {
+      if (cam.isFlirDrop) {
+        const dropH = 8.8 * (1 - fp * 0.76) + 1.25;
+        return {
+          pos: [tx0 - dirX * (1 - fp) * 2.0 + Math.sin(timeSec * 2.1) * 0.14, ty0 + dropH, tz0 - dirZ * (1 - fp) * 2.0],
+          target: [tx0 + aimOffX * 0.5, ty0 + 0.4, tz0 + aimOffZ * 0.5],
+          bank: 0
+        };
+      }
+      const sBank = Math.sin(fp * Math.PI * 1.35) * 0.72 * (1 - fp);
+      const cruiseArch = Math.sin(fp * Math.PI) * 1.48;
+      const jamVeer = cam.jammed && fp > 0.68 ? Math.pow((fp - 0.68) / 0.32, 2) * 3.4 : 0;
+      const px = startX + (impactPt[0] - startX) * fp + rightX * (sBank + jamVeer);
+      const pz = startZ + (impactPt[2] - startZ) * fp + rightZ * (sBank + jamVeer);
+      const py = startY + (impactPt[1] - startY) * fp + cruiseArch + (1 - fp) * 0.65 - jamVeer * 0.45;
+      const vib = (1 - fp * 0.5) * 0.026;
+      const pos = [
+        px + Math.sin(timeSec * 42) * vib,
+        Math.max(ty0 + 0.46, py + Math.cos(timeSec * 37) * vib),
+        pz
+      ];
+      const lookAhead = [
+        impactPt[0] + rightX * (sBank * 0.14 + jamVeer * 1.4),
+        impactPt[1] - jamVeer * 0.55,
+        impactPt[2] + rightZ * (sBank * 0.14 + jamVeer * 1.4)
+      ];
+      const bank = Math.cos(fp * Math.PI * 1.35) * 0.22 * (1 - fp) + (cam.jammed && fp > 0.68 ? 0.65 : 0) - stX * 0.16;
+      return { pos, target: lookAhead, bank };
+    };
+
+    if (t < launchEnd) {
+      // Phase 1: Camera dives from tactical view onto drone nose lifting off operator dugout!
+      phase = 'launch';
+      const u = clamp(t / launchEnd, 0, 1);
+      const sm = u * u * (3 - 2 * u);
+      const d0 = computeDronePose(0.02);
+      eye = [
+        cam.startEye[0] + (d0.pos[0] - cam.startEye[0]) * sm,
+        cam.startEye[1] + (d0.pos[1] - cam.startEye[1]) * sm,
+        cam.startEye[2] + (d0.pos[2] - cam.startEye[2]) * sm
+      ];
+      look = [
+        cam.startTarget[0] + (d0.target[0] - cam.startTarget[0]) * sm,
+        cam.startTarget[1] + (d0.target[1] - cam.startTarget[1]) * sm,
+        cam.startTarget[2] + (d0.target[2] - cam.startTarget[2]) * sm
+      ];
+      fov = 42 + (72 - 42) * sm;
+      this._analogGlitch = 0;
+    } else if (t < cam.impactMs) {
+      // Phase 2 & 3: Real-time In-World 3D FPV Dive + Enemy Defensive MG Tracers + Final Slow-Mo!
+      phase = t >= slowStart ? 'slowmo' : 'cruise';
+      timeScale = phase === 'slowmo' ? 0.34 : 1.0;
+      const pose = computeDronePose(flightP);
+      eye = pose.pos;
+      look = pose.target;
+      up = [Math.sin(pose.bank) * rightX, Math.cos(pose.bank), Math.sin(pose.bank) * rightZ];
+      fov = cam.isFlirDrop ? 48 : 74 - flightP * 14;
+
+      // Live enemy reaction: rotate target turret toward incoming drone & fire upward MG tracers!
+      if (flightP > 0.25 && flightP < 0.92 && !cam.jammed) {
+        if (cam.targetUid != null) {
+          const defendYaw = Math.atan2(-(eye[2] - tz0), eye[0] - tx0);
+          this._unitAimYaw.set(cam.targetUid, defendYaw);
+        }
+        cam.flakCd -= dtMs;
+        if (cam.flakCd <= 0) {
+          cam.flakCd = phase === 'slowmo' ? 240 : 170;
+          this._fx3d.push({
+            kind: 'mg_flak',
+            sx: tx0,
+            sy: ty0 + 0.92,
+            sz: tz0,
+            tx: eye[0] + rightX * (Math.sin(timeSec * 19) * 1.1),
+            ty: eye[1] + 0.35,
+            tz: eye[2] + rightZ * (Math.cos(timeSec * 17) * 1.1),
+            elapsed: 0,
+            duration: 380
+          });
+        }
+      }
+
+      // Analog signal noise near EW dome (ZERO static for optical fiber!)
+      if (cam.isFiber) {
+        this._analogGlitch = 0.0;
+      } else if (cam.jammed && flightP > 0.62) {
+        this._analogGlitch = clamp(0.35 + (flightP - 0.62) * 1.85, 0.35, 0.96);
+        if (!cam.ewSparkFired && flightP > 0.72) {
+          cam.ewSparkFired = true;
+          this._fx3d.push({ kind: 'ew_spark', wx: eye[0] + dirX * 1.2, wy: eye[1] - 0.2, wz: eye[2] + dirZ * 1.2, elapsed: 0, duration: 750 });
+        }
+      } else if (cam.inEwZone) {
+        this._analogGlitch = clamp(0.14 + flightP * 0.26, 0.14, 0.42);
+      } else {
+        this._analogGlitch = clamp(flightP * flightP * 0.12, 0, 0.14);
+      }
+    } else if (t < cam.payoffEndMs) {
+      // Phase 4: Impact Glitch -> External 6m-Side Slow-Motion Payoff Cutaway!
+      if (!cam.impactFired) {
+        cam.impactFired = true;
+        if (cam.jammed) {
+          this._fx3d.push({ kind: 'ew_spark', wx: tx0 + rightX * 2.1, wy: ty0 + 0.8, wz: tz0 + rightZ * 2.1, elapsed: 0, duration: 900 });
+        } else {
+          this.spawnExplosion3D(cam.toX, cam.toY, 1.45, cam.killed && cam.isVehicleTarget);
+          this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1550 });
+          this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1100 });
+        }
+      }
+      const payElapsed = t - cam.impactMs;
+      const payP = clamp(payElapsed / Math.max(1, cam.payoffEndMs - cam.impactMs), 0, 1);
+      phase = payElapsed < 130 ? 'impact' : 'payoff';
+      timeScale = 0.36; // Dramatic Slow-Motion explosion, flying ERA bricks & turret cook-off!
+
+      // Brief 120ms analog static glitch on radio impact; crisp bright flash for optical fiber!
+      if (payElapsed < 140) {
+        this._analogGlitch = cam.isFiber ? 0.0 : 0.88;
+        flashAlpha = (1 - payElapsed / 140) * (cam.isFiber ? 0.88 : 0.65);
+      } else {
+        this._analogGlitch = cam.jammed ? Math.max(0, 0.65 - payP * 0.8) : 0.0;
+        flashAlpha = 0;
+      }
+
+      // External cinematic camera positioned ~5.8m sideways at turret height, slowly orbiting!
+      const orbitAng = Math.atan2(dirZ, dirX) + Math.PI * 0.56 + payP * 0.42;
+      const rad = 5.65 + payP * 0.9;
+      const shake = payElapsed < 360 ? (1 - payElapsed / 360) * 0.22 : 0;
+      eye = [
+        tx0 + Math.cos(orbitAng) * rad + Math.sin(timeSec * 65) * shake,
+        ty0 + 2.25 + payP * 0.55 + Math.cos(timeSec * 58) * shake,
+        tz0 + Math.sin(orbitAng) * rad
+      ];
+      look = [tx0, ty0 + 0.72 + (cam.killed && cam.isVehicleTarget ? payP * 0.65 : 0), tz0];
+      fov = 48;
+    } else {
+      // Phase 5: Smooth return glide back to tactical commander view!
+      phase = 'return';
+      const u = clamp((t - cam.payoffEndMs) / Math.max(1, cam.totalMs - cam.payoffEndMs), 0, 1);
+      const sm = u * u * (3 - 2 * u);
+      const orbitAng = Math.atan2(dirZ, dirX) + Math.PI * 0.56 + 0.42;
+      const fromEye = [tx0 + Math.cos(orbitAng) * 6.55, ty0 + 2.80, tz0 + Math.sin(orbitAng) * 6.55];
+      const fromLook = [tx0, ty0 + 0.72, tz0];
+      // Compute tactical destination eye
+      this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
+      const tacEye = [...this.camera.eyePos];
+      const tacLook = [this.camera.targetX, this.camera.targetY, this.camera.targetZ];
+      eye = [
+        fromEye[0] + (tacEye[0] - fromEye[0]) * sm,
+        fromEye[1] + (tacEye[1] - fromEye[1]) * sm,
+        fromEye[2] + (tacEye[2] - fromEye[2]) * sm
+      ];
+      look = [
+        fromLook[0] + (tacLook[0] - fromLook[0]) * sm,
+        fromLook[1] + (tacLook[1] - fromLook[1]) * sm,
+        fromLook[2] + (tacLook[2] - fromLook[2]) * sm
+      ];
+      fov = 48 + (42 - 48) * sm;
+      this._analogGlitch = 0;
+    }
+
+    this.camera.applyCinematicPose(eye, look, up, fov, this.viewW, this.viewH);
+
+    // Project 3D target & update live transparent OSD telemetry
+    const tgtProj = this.camera.projectToScreen(impactPt[0], impactPt[1], impactPt[2], this.viewW, this.viewH);
+    const remDist = Math.hypot(impactPt[0] - eye[0], impactPt[1] - eye[1], impactPt[2] - eye[2]);
+    cam.telemetry = {
+      active: true,
+      phase,
+      isFiber: cam.isFiber,
+      isFlir: cam.isFlirDrop,
+      jammed: cam.jammed,
+      inEwZone: cam.inEwZone,
+      killed: cam.killed,
+      altM: Math.max(1, Math.round((eye[1] - ty0) * 4.5)),
+      speedKmh: phase === 'slowmo' ? 42 : cam.isFlirDrop ? 26 : Math.round(104 + flightP * 54),
+      distM: Math.max(1, Math.round(remDist * 11)),
+      countdownSec: Math.max(0, (cam.impactMs - t) / 1000).toFixed(1),
+      slowMo: phase === 'slowmo' || phase === 'payoff',
+      weakSpotKey,
+      reticleX: clamp(0.5 + stX * 0.16, 0.25, 0.75),
+      reticleY: clamp(0.5 + stY * 0.14, 0.28, 0.72),
+      targetScreen: tgtProj && tgtProj.visible ? tgtProj : null,
+      flashAlpha,
+      lang: cam.lang
+    };
+
+    const existingAlive = cam.targetUid != null
+      ? (state.units || []).some((u) => u && u.uid === cam.targetUid && u.alive)
+      : false;
+    return {
+      active: true,
+      phase,
+      timeScale,
+      forceFlir: cam.isFlirDrop && t < cam.impactMs,
+      drawGhostTarget: !cam.impactFired && !existingAlive && !cam.jammed,
+      hideTacticalOverlay: phase !== 'return',
+      droneEye: eye
+    };
   }
 
   /**
@@ -630,6 +1007,7 @@ export class Renderer3D {
   // ── WebGL Draw Binding Helpers ──────────────────────────────────────────
 
   _bindPbrAttribs(loc, bufEntry) {
+    if (!bufEntry || !bufEntry.buf) return false;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, bufEntry.buf);
     if (loc.a.aPos >= 0) {
@@ -648,6 +1026,7 @@ export class Renderer3D {
       gl.enableVertexAttribArray(loc.a.aMat);
       gl.vertexAttribPointer(loc.a.aMat, 2, gl.FLOAT, false, VERTEX_STRIDE, 36);
     }
+    return true;
   }
 
   _drawShadowPass(state, lightDir, drawList) {
@@ -694,11 +1073,15 @@ export class Renderer3D {
 
     const gl = this.gl;
     const sh = this.shaders;
-    const isFlir = uiState.cameraMode === 'flir';
     const light = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
 
-    // 1. Update Damped-Spring 3D Camera & Frustum
-    this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
+    // 1. Update Damped-Spring 3D Camera OR Stage 3 Real-Time In-World 3D FPV Strike Cam!
+    const fpvStep = this._updateInWorldFpvCam(state, dtMs, timeSec);
+    if (!fpvStep.active) {
+      this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
+    }
+    const isFlir = uiState.cameraMode === 'flir' || fpvStep.forceFlir;
+    const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
     this._ensureTerrainBuffers(state);
@@ -882,6 +1265,38 @@ export class Renderer3D {
       }
     }
 
+    // Stage 3: If target unit was already killed in state.units, keep its real 3D articulated rig
+    // alive & tracking our incoming FPV drone until the exact millisecond of impact!
+    if (fpvStep.drawGhostTarget && this._fpvCam) {
+      const cam = this._fpvCam;
+      const gElev = getElevation(state, cam.toX, cam.toY);
+      const [gwx, gwy, gwz] = tileToWorld3D(cam.toX, cam.toY, gElev);
+      const gRig = getUnitRig3D(cam.targetType || 'tnk', cam.targetFaction || 'red');
+      const gDef = UNIT_TYPES[cam.targetType];
+      const baseYaw = Math.PI * 0.75;
+      const aimYaw = fpvStep.droneEye
+        ? Math.atan2(-(fpvStep.droneEye[2] - gwz), fpvStep.droneEye[0] - gwx)
+        : baseYaw;
+      const airLift = gDef?.chassis === 'air_high' ? 2.15 : gDef?.chassis === 'air_low' ? 1.25 : 0.02;
+      const gRoot = mat4TRS(gwx, gwy + airLift, gwz, 0, baseYaw, 0, 1, 1, 1);
+      const gNodeMats = gRig.computeNodeMatrices(gRoot, {
+        turretYaw: aimYaw - baseYaw,
+        recoil: 0,
+        timeSec,
+        seed: 77
+      });
+      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      for (let ni = 0; ni < gRig.nodes.length; ni++) {
+        const node = gRig.nodes[ni];
+        if (!node.vertices || !node.vertices.length) continue;
+        const bufKey = `rig:${cam.targetType}:${cam.targetFaction || 'red'}:${node.name}`;
+        const buf = this.cache.getOrUpload(bufKey, node.vertices);
+        const model = gNodeMats.get(node.name) || gRoot;
+        unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+        shadowDrawList.push({ buf, model });
+      }
+    }
+
     // 4. Shadow Map Pass (2048x2048 PCF soft shadows; skip in FLIR)
     const useShadow = !isFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
 
@@ -972,12 +1387,12 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
     }
 
-    // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust, Diesel/Mud)
-    this._renderFx3D(state, dtMs, timeSec, P, mvp);
+    // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust, Diesel/Mud, ERA Bricks, Shockwaves)
+    this._renderFx3D(state, effDtMs, timeSec, P, mvp);
     // 5d+. Stage 2: Draw Persistent 3D Track Ruts, Flying 3D Cargo Supply Drones & Ammo Crate Drops
-    this._renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir);
+    this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir);
     // 5e. Draw 3D Atmospheric Weather, Tall Volumetric Smoke Columns & Floating Fire Embers/Ash
-    this._renderWeatherAndFires3D(state, dtMs, timeSec, P, mvp, isFlir);
+    this._renderWeatherAndFires3D(state, effDtMs, timeSec, P, mvp, isFlir);
 
     // 6. Animated River Water Pass (Reflections of Sky + Sun + Firelight + Splash Ripples + Shore Foam!)
     if (waterTerrain && waterTerrain.count > 0) {
@@ -1027,7 +1442,7 @@ export class Renderer3D {
     gl.uniform1f(Ov.u.uAlpha, 1.0);
 
     const ovBatch = this.cache._map.get('ov:batch');
-    if (ovBatch && ovBatch.count > 0) {
+    if (ovBatch && ovBatch.count > 0 && !fpvStep.hideTacticalOverlay) {
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovBatch);
@@ -1041,15 +1456,22 @@ export class Renderer3D {
         if (!z || !z.active) continue;
         if (z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
         const rad = Math.max(1, z.radius || 3);
-        const domeBuf = this.cache.getOrUpload(`dome:${rad}`, () => buildEwDome3DMesh(rad));
+        const domeKey = `dome:${rad}`;
+        let domeBuf = this.cache._map.get(domeKey);
+        if (!domeBuf) {
+          const verts = buildEwDome3DMesh(rad);
+          if (verts && verts.length) domeBuf = this.cache.upload(domeKey, verts);
+        }
+        if (!domeBuf || !domeBuf.buf || !domeBuf.count) continue;
         const [wx, wy, wz] = tileToWorld3D(z.x, z.y, getElevation(state, z.x, z.y));
         const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 0.55, 1);
         mat4Mul(this.camera.vpMat, dMat, mvp);
         gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
         gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
         gl.uniform1f(Ov.u.uAlpha, z.team === 'player' ? 0.55 : 0.85);
-        this._bindPbrAttribs(Ov, domeBuf);
-        gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
+        if (this._bindPbrAttribs(Ov, domeBuf)) {
+          gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
+        }
       }
     }
 
@@ -1272,6 +1694,80 @@ export class Renderer3D {
           gl.uniform1f(P.u.uEmissive, 0.02);
           gl.uniform3f(P.u.uTint, 0.24, 0.19, 0.13);
           gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        }
+      } else if (fx.kind === 'mg_flak') {
+        // Stage 3: Enemy tank firing glowing anti-drone MG tracers upward toward incoming FPV cam!
+        this._bindPbrAttribs(P, cube);
+        const mx = fx.sx + (fx.tx - fx.sx) * p;
+        const my = fx.sy + (fx.ty - fx.sy) * p;
+        const mz = fx.sz + (fx.tz - fx.sz) * p;
+        const yaw = Math.atan2(-(fx.tz - fx.sz), fx.tx - fx.sx);
+        const mod = mat4TRS(mx, my, mz, 0, yaw, 0.35, 0.52, 0.045, 0.045);
+        mat4Mul(this.camera.vpMat, mod, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, mod);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        gl.uniform1f(P.u.uEmissive, 1.0);
+        gl.uniform3f(P.u.uTint, 1.0, 0.84, 0.28);
+        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+      } else if (fx.kind === 'ew_spark') {
+        // Stage 3: Violet electromagnetic sparks arcing when EW dome jams a radio FPV drone!
+        this._bindPbrAttribs(P, cube);
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 + p * 4.5;
+          const r = 0.25 + p * 1.45;
+          const sx = fx.wx + Math.cos(a) * r;
+          const sy = fx.wy + Math.sin(k * 2.1 + p * 8) * 0.55;
+          const sz = fx.wz + Math.sin(a) * r;
+          const szB = (0.14 + (k % 2) * 0.08) * (1 - p);
+          const mod = mat4TRS(sx, sy, sz, p * 9 + k, a, k, szB * 2.4, szB * 0.45, szB * 0.45);
+          mat4Mul(this.camera.vpMat, mod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, mod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, 1.0);
+          gl.uniform3f(P.u.uTint, 0.85, 0.35, 1.0);
+          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        }
+      } else if (fx.kind === 'era_bricks') {
+        // Stage 3: Kontakt-5 3D ERA armor bricks violently blowing outward in Slow-Motion!
+        const brick = this.cache._map.get('prim:era_brick') || cube;
+        this._bindPbrAttribs(P, brick);
+        for (let k = 0; k < 12; k++) {
+          const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+          const a = (k / 12) * Math.PI * 2 + 0.35;
+          const rad = (0.42 + (k % 3) * 0.52) * p * 2.4;
+          const vy = 3.2 + (k % 4) * 0.85;
+          const py = Math.max(cy + 0.08, cy + 0.55 + vy * p - 4.8 * p * p);
+          const sc = 1.15 * (1 - p * 0.25);
+          const mod = mat4TRS(cx + Math.cos(a) * rad, py, cz + Math.sin(a) * rad, p * 8 + k, p * 11, p * 6 + k, sc, sc, sc);
+          mat4Mul(this.camera.vpMat, mod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, mod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, p < 0.28 ? 0.65 : 0.06);
+          gl.uniform3f(P.u.uTint, p < 0.28 ? 1.0 : 0.78, p < 0.28 ? 0.62 : 0.72, p < 0.28 ? 0.24 : 0.65);
+          gl.drawArrays(gl.TRIANGLES, 0, brick.count);
+        }
+      } else if (fx.kind === 'shock_ring') {
+        // Stage 3: Expanding ground dust shockwave ring racing outward across terrain!
+        const ring = this.cache._map.get('prim:shock_ring');
+        if (ring) {
+          const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+          this._bindPbrAttribs(P, ring);
+          const sR = 0.55 + p * 3.85;
+          const sY = (1 - p * 0.65) * 1.4;
+          const mod = mat4TRS(cx, cy + 0.05, cz, 0, p * 0.8, 0, sR, sY, sR);
+          mat4Mul(this.camera.vpMat, mod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, mod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+          gl.uniform1f(P.u.uAlpha, clamp((1 - p) * 0.78, 0, 0.8));
+          gl.uniform1f(P.u.uEmissive, p < 0.2 ? 0.75 : 0.14);
+          gl.uniform3f(P.u.uTint, p < 0.2 ? 1.0 : 0.82, p < 0.2 ? 0.78 : 0.74, p < 0.2 ? 0.45 : 0.64);
+          gl.drawArrays(gl.TRIANGLES, 0, ring.count);
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
+          gl.uniform1f(P.u.uAlpha, 1.0);
         }
       } else if (fx.kind === 'explosion' || fx.kind === 'collapse') {
         const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));

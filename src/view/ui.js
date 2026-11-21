@@ -3474,6 +3474,10 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onClosePip?.();
     });
+    this._el('btn-skip-fpv3d')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onClosePip?.();
+    });
     this._el('btn-combat-log-toggle')?.addEventListener('click', () => {
       const wrap = this._el('combat-log-wrap');
       if (!wrap) return;

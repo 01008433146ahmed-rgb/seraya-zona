@@ -4703,3 +4703,41 @@ button, select {
   line-height: 1.35;
   margin-top: 3px;
 }
+
+/* ── Stage 3: In-World 3D FPV Strike Cam Skip Pill & Clean Cinema Mode ── */
+.btn-skip-fpv3d {
+  position: absolute;
+  right: 20px;
+  top: 18px;
+  z-index: 48;
+  padding: 8px 16px;
+  background: rgba(9, 14, 22, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.78);
+  border-radius: 6px;
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.btn-skip-fpv3d:hover {
+  background: rgba(14, 116, 144, 0.94);
+  transform: translateY(-1px);
+}
+
+#game-screen.fpv3d-active #guide-banner,
+#game-screen.fpv3d-active #turn-rhythm-bar,
+#game-screen.fpv3d-active #tile-telemetry,
+#game-screen.fpv3d-active #hover-warn-pill,
+#game-screen.fpv3d-active #combat-log-wrap,
+#game-screen.fpv3d-active #impact-cutaway-wrap,
+#game-screen.fpv3d-active #turn-summary,
+#game-screen.fpv3d-active #mm-wrap,
+#game-screen.fpv3d-active #hint-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

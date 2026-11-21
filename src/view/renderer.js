@@ -2699,7 +2699,7 @@ export class Renderer {
   }
 
   isPipCamActive() {
-    return Boolean(this._pipState);
+    return Boolean(this._pipState || this.renderer3d?.isFpvCamActive?.());
   }
 
   dismissCutaway() {
@@ -2815,10 +2815,11 @@ export class Renderer {
     if (state && spec.tx != null && spec.ty != null) {
       this.glideTo(state, spec.tx, spec.ty, 240);
     }
+    const useInWorld3d = Boolean(this._is3dActive && this.renderer3d?.available && spec.pipSpec && spec.pipSpec.mode !== 'assault');
     if (spec.pipSpec) {
       this.triggerPipCam({ ...spec.pipSpec, lang: state?.lang || spec.lang || 'ru' });
     }
-    if (spec.impactReport) {
+    if (spec.impactReport && !useInWorld3d) {
       this._pendingCutaways = [];
       impactCutaway.trigger(spec.impactReport, state?.lang || spec.lang || 'ru');
     }
@@ -3031,7 +3032,9 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'explosion') {
-        this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
+        if (!this.renderer3d?.isFpvCamActive?.()) {
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
+        }
         this.animations.push({
           kind: 'delayed_explosion',
           x: ev.x,
@@ -3044,7 +3047,8 @@ export class Renderer {
           blocking: true
         });
       } else if (ev.type === 'damage') {
-        if (ev.killed && ev.x !== undefined && ev.y !== undefined) {
+        const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
+        if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, ev.impactReport?.archetype === 'vehicle');
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
@@ -3052,12 +3056,14 @@ export class Renderer {
         if (rep) {
           const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
           this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
-          // Sync large 2.5D Armor Destruction Cutaway right onto weapon impact moment
-          this._pendingCutaways.push({
-            report: rep,
-            lang,
-            delay: projectileEndMs > 0 ? Math.min(projectileEndMs * 0.74, 960) : 40
-          });
+          // Sync large 2.5D Armor Destruction Cutaway (skipped when live In-World 3D FPV Payoff is active!)
+          if (!fpv3dActive) {
+            this._pendingCutaways.push({
+              report: rep,
+              lang,
+              delay: projectileEndMs > 0 ? Math.min(projectileEndMs * 0.74, 960) : 40
+            });
+          }
         } else {
           const fallbackBadge = ev.killed
             ? t(lang, 'dmg.badge.veh.cookoff')
@@ -3206,6 +3212,31 @@ export class Renderer {
     }
     const lang = spec.lang || 'ru';
     const mode = spec.mode || 'fpv_radio';
+
+    // Stage 3: In ULTRA 3D mode, NEVER open a disconnected PiP box for FPV/drone/missile strikes!
+    // Instead, fly the LIVE MAIN 3D CAMERA directly from the real operator dugout over the 3D battlefield!
+    if (this._is3dActive && this.renderer3d?.available && mode !== 'assault') {
+      this._pipState = null;
+      this._pendingCutaways = [];
+      impactCutaway.dismiss();
+      if (this.pipWrap) this.pipWrap.classList.add('hidden');
+      this.renderer3d.startInWorldFpvStrike(spec);
+      if (typeof document !== 'undefined') {
+        const skipBtn = document.getElementById('btn-skip-fpv3d');
+        if (skipBtn) {
+          skipBtn.textContent = t(lang, 'fpv3d.skip');
+          skipBtn.classList.remove('hidden');
+        }
+      }
+      soundEngine.playFpvDive({
+        isFiber: mode === 'fpv_fiber',
+        inEwZone: Boolean(spec.inEwZone || spec.jammed),
+        jammed: Boolean(spec.jammed),
+        durationSec: spec.jammed ? 1.85 : 2.50
+      });
+      return;
+    }
+
     const durationMs = clamp(spec.durationMs || 2250, 1800, 2600);
     const seed = Math.floor(Math.random() * 10000);
 
@@ -3261,13 +3292,18 @@ export class Renderer {
   }
 
   hidePipCam() {
-    if (this._pipState) {
+    if (this._pipState || this.renderer3d?.isFpvCamActive?.()) {
       soundEngine.stopCamAudio();
       webglStrikeEngine.sleep();
     }
     this._pipState = null;
+    this.renderer3d?.stopInWorldFpvStrike?.();
     if (this.pipWrap) {
       this.pipWrap.classList.add('hidden');
+    }
+    if (typeof document !== 'undefined') {
+      document.getElementById('btn-skip-fpv3d')?.classList.add('hidden');
+      document.getElementById('game-screen')?.classList.remove('fpv3d-active');
     }
   }
 
@@ -3309,17 +3345,28 @@ export class Renderer {
 
     if (is3d) {
       this.renderer3d.render(state, uiState, dtMs, timeSec);
+      const fpv3d = this.renderer3d.getFpvCamState?.() || null;
+      if (typeof document !== 'undefined') {
+        const skipBtn = document.getElementById('btn-skip-fpv3d');
+        if (skipBtn) skipBtn.classList.toggle('hidden', !fpv3d);
+        if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', Boolean(fpv3d));
+        document.getElementById('game-screen')?.classList.toggle('fpv3d-active', Boolean(fpv3d));
+      }
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
-      this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
-      const ewIntensity = this._computeEwInterference(state);
-      if (ewIntensity > 0) {
-        this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+      if (fpv3d) {
+        this._renderInWorldFpvHud(ctx, W, H, fpv3d, timeSec);
+      } else {
+        this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
+        this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
+        const ewIntensity = this._computeEwInterference(state);
+        if (ewIntensity > 0) {
+          this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+        }
+        this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
+        this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
       }
-      this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
-      this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
       ctx.restore();
     } else {
       // Smooth camera director glide (220-280ms ease-out cubic) or standard lerp
@@ -3490,6 +3537,170 @@ export class Renderer {
    * Projected crisp 2D tactical overlays over the live 3D WebGL scene:
    * Unit HP/AP/faction bars, numbered Step 1/2 beacons & floating combat texts!
    */
+  /**
+   * Stage 3: Fullscreen Transparent In-World 3D FPV Strike HUD & Slow-Motion Payoff Letterbox.
+   * Zero banned 2D APIs (no ctx.filter / shadowBlur / getImageData).
+   */
+  _renderInWorldFpvHud(ctx, W, H, fpv, timeSec) {
+    const lang = fpv.lang || 'ru';
+    const isPayoff = fpv.phase === 'payoff' || fpv.phase === 'return';
+    const accent = fpv.jammed ? '#ef4444' : fpv.isFiber ? '#38bdf8' : fpv.isFlir ? '#e2e8f0' : '#fbbf24';
+
+    // Impact optical flash
+    if (fpv.flashAlpha > 0.01) {
+      ctx.fillStyle = fpv.isFiber
+        ? `rgba(224, 242, 254, ${clamp(fpv.flashAlpha, 0, 0.9).toFixed(2)})`
+        : `rgba(255, 245, 215, ${clamp(fpv.flashAlpha, 0, 0.85).toFixed(2)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    if (isPayoff) {
+      // Clean widescreen cinematic letterbox for 6m-side Slow-Motion ERA/turret explosion payoff!
+      const barH = 30;
+      ctx.fillStyle = 'rgba(4, 7, 12, 0.88)';
+      ctx.fillRect(0, 0, W, barH);
+      ctx.fillRect(0, H - barH, W, barH);
+
+      const badge = t(lang, fpv.jammed ? 'fpv3d.ew_jammed' : 'fpv3d.payoff_badge');
+      ctx.font = 'bold 12px Consolas, monospace';
+      ctx.fillStyle = fpv.jammed ? '#fca5a5' : '#fde047';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, 22, barH * 0.5);
+      return;
+    }
+
+    // 1. Subtle FPV Goggle Vignette + Spinning Prop Blades at Upper Corners
+    ctx.strokeStyle = fpv.isFiber ? 'rgba(56, 189, 248, 0.28)' : 'rgba(226, 232, 240, 0.24)';
+    ctx.lineWidth = 1.5;
+    const pad = 22;
+    const corner = 26;
+    ctx.beginPath();
+    // 4 viewfinder corner brackets
+    ctx.moveTo(pad, pad + corner); ctx.lineTo(pad, pad); ctx.lineTo(pad + corner, pad);
+    ctx.moveTo(W - pad - corner, pad); ctx.lineTo(W - pad, pad); ctx.lineTo(W - pad, pad + corner);
+    ctx.moveTo(pad, H - pad - corner); ctx.lineTo(pad, H - pad); ctx.lineTo(pad + corner, H - pad);
+    ctx.moveTo(W - pad - corner, H - pad); ctx.lineTo(W - pad, H - pad); ctx.lineTo(W - pad, H - pad - corner);
+    ctx.stroke();
+
+    if (!fpv.isFlir) {
+      // Subtle translucent blurred prop discs & copper impact contact whiskers at bottom center
+      const spin = Math.sin(timeSec * 85) * 6;
+      ctx.fillStyle = 'rgba(12, 16, 22, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(68, 28, 72 + spin, 14, -0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(W - 68, 28, 72 - spin, 14, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Twin copper FPV contact whiskers at bottom center
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5 - 12, H);
+      ctx.quadraticCurveTo(W * 0.5 - 28, H - 34, W * 0.5 - 8, H - 46);
+      ctx.moveTo(W * 0.5 + 12, H);
+      ctx.quadraticCurveTo(W * 0.5 + 28, H - 34, W * 0.5 + 8, H - 46);
+      ctx.stroke();
+    }
+
+    // 2. Live Steering Crosshair + Weak-Spot Lock Box Projected Directly onto 3D Enemy Tank!
+    const rx = fpv.reticleX * W;
+    const ry = fpv.reticleY * H;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rx - 28, ry); ctx.lineTo(rx - 9, ry);
+    ctx.moveTo(rx + 9, ry); ctx.lineTo(rx + 28, ry);
+    ctx.moveTo(rx, ry - 22); ctx.lineTo(rx, ry - 8);
+    ctx.moveTo(rx, ry + 8); ctx.lineTo(rx, ry + 22);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(rx, ry, fpv.slowMo ? 38 : 26, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (fpv.targetScreen && !fpv.jammed) {
+      const tx = clamp(fpv.targetScreen.x, 120, W - 120);
+      const ty = clamp(fpv.targetScreen.y, 90, H - 90);
+      const box = fpv.slowMo ? 44 : 30;
+      const pulse = 0.7 + 0.3 * Math.sin(timeSec * 12);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = fpv.slowMo ? '#fde047' : '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(tx - box, ty - box * 0.75, box * 2, box * 1.5);
+      // Weak-spot callout tag right above the real 3D tank hull!
+      const weakTxt = t(lang, fpv.weakSpotKey || 'fpv3d.weak_roof');
+      ctx.font = 'bold 12px Consolas, monospace';
+      const ww = ctx.measureText(weakTxt).width + 18;
+      ctx.fillStyle = 'rgba(8, 14, 22, 0.88)';
+      ctx.fillRect(tx - ww * 0.5, ty - box * 0.75 - 26, ww, 21);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(tx - ww * 0.5, ty - box * 0.75 - 26, ww, 21);
+      ctx.fillStyle = '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(weakTxt, tx, ty - box * 0.75 - 15.5);
+      ctx.restore();
+    }
+
+    // 3. Top Center Impact Countdown & Slow-Mo Banner
+    const topLabel = fpv.jammed
+      ? t(lang, 'fpv3d.ew_jammed')
+      : fpv.slowMo
+        ? `${t(lang, 'fpv3d.slowmo_badge')} · ${fpv.countdownSec}s`
+        : fpv.isFlir
+          ? `${t(lang, 'fpv3d.flir_drop')} · ${fpv.countdownSec}s`
+          : `${t(lang, fpv.isFiber ? 'fpv3d.fiber_link' : 'fpv3d.radio_link')} · ${fpv.countdownSec}s`;
+    ctx.font = 'bold 13px Consolas, monospace';
+    const tw = ctx.measureText(topLabel).width + 26;
+    ctx.fillStyle = 'rgba(7, 12, 20, 0.86)';
+    ctx.fillRect(W * 0.5 - tw * 0.5, 22, tw, 28);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(W * 0.5 - tw * 0.5, 22, tw, 28);
+    ctx.fillStyle = fpv.jammed ? '#fca5a5' : fpv.isFiber ? '#7dd3fc' : '#fef08a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(topLabel, W * 0.5, 36);
+
+    // 4. Left & Right Betaflight Telemetry Columns
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.fillStyle = 'rgba(7, 12, 20, 0.72)';
+    ctx.fillRect(28, H * 0.5 - 52, 134, 88);
+    ctx.fillRect(W - 168, H * 0.5 - 40, 140, 68);
+    ctx.fillStyle = fpv.isFiber ? '#7dd3fc' : '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText(`ALT  ${fpv.altM} m`, 38, H * 0.5 - 32);
+    ctx.fillText(`SPD  ${fpv.speedKmh} km/h`, 38, H * 0.5 - 10);
+    ctx.fillText(`DIST ${fpv.distM} m`, 38, H * 0.5 + 12);
+    ctx.fillStyle = fpv.inEwZone && !fpv.isFiber ? '#f87171' : '#4ade80';
+    ctx.fillText(fpv.isFiber ? 'FIBER 100%' : fpv.inEwZone ? 'RSSI -96dB!' : 'RSSI -62dB', 38, H * 0.5 + 32);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText('BAT 15.8V', W - 38, H * 0.5 - 20);
+    ctx.fillText(fpv.isFiber ? 'OPTICAL' : fpv.isFlir ? 'FLIR WHOT' : '5.8 GHz', W - 38, H * 0.5 + 4);
+
+    // 5. Bottom Friendly Autopilot + Mouse Steer Tip
+    if (!fpv.jammed) {
+      const tip = t(lang, 'fpv3d.autopilot_hint');
+      ctx.font = 'bold 11.5px Consolas, monospace';
+      const tipW = ctx.measureText(tip).width + 24;
+      ctx.fillStyle = 'rgba(7, 12, 20, 0.82)';
+      ctx.fillRect(W * 0.5 - tipW * 0.5, H - 58, tipW, 24);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(W * 0.5 - tipW * 0.5, H - 58, tipW, 24);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tip, W * 0.5, H - 46);
+    }
+  }
+
   _render3dProjectedHud(ctx, state, uiState, dtMs, timeSec) {
     if (!this.renderer3d) return;
     const fog = state.fog?.player;

@@ -377,6 +377,34 @@ export class TacticalCamera3D {
     if (immediate) this.snapToGoal();
   }
 
+  /**
+   * Stage 4: Smart auto-camera framing BOTH our ready squad and target tile simultaneously!
+   */
+  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false) {
+    const [x1, y1, z1] = tileToWorld3D(gx1, gy1, e1 || 0);
+    const [x2, y2, z2] = tileToWorld3D(gx2, gy2, e2 || 0);
+    this.goalX = (x1 + x2) * 0.5;
+    this.goalY = ((y1 + y2) * 0.5) * 0.35;
+    this.goalZ = (z1 + z2) * 0.5;
+    const span = Math.hypot(x2 - x1, z2 - z1);
+    this.goalDistance = clamp(12.0 + span * 1.55, 13.5, 25.5);
+    if (immediate) this.snapToGoal();
+  }
+
+  /**
+   * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & External Slow-Mo Payoff
+   * without touching the tactical camera's saved goal state!
+   */
+  applyCinematicPose(eye, lookTarget, up, fovDeg, viewportW, viewportH) {
+    this.eyePos = [eye[0], eye[1], eye[2]];
+    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
+    mat4Perspective((fovDeg || 64) * DEG2RAD, aspect, 0.14, 150, this.projMat);
+    mat4LookAt(this.eyePos, lookTarget, up || [0, 1, 0], this.viewMat);
+    mat4Mul(this.projMat, this.viewMat, this.vpMat);
+    mat4Invert(this.vpMat, this.invVpMat);
+    this.frustum = extractFrustumPlanes(this.vpMat);
+  }
+
   resetView(centerGx, centerGy, immediate = false) {
     this.goalYaw = Math.PI * 0.25;
     this.goalPitch = 0.78;

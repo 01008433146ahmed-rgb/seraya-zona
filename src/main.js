@@ -492,7 +492,7 @@ export class GameLoop {
     }
   }
 
-  _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res) {
+  _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res, defenderBefore = null) {
     if (!this.renderer || !attacker || !this.state) return null;
     const aDef = getUnitType(attacker.typeId);
     if (!aDef) return null;
@@ -503,7 +503,7 @@ export class GameLoop {
       mode = 'fpv_fiber';
     } else if (aDef.id === 'bmb') {
       mode = 'bomber_flir';
-    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal') {
+    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal' || aDef.id === 'atg') {
       mode = 'fpv_radio';
     } else if (aDef.category === 'infantry' && dist <= 3 && aDef.warhead === 'small_arms') {
       mode = 'assault';
@@ -513,14 +513,27 @@ export class GameLoop {
 
     const ewCheck = CombatSystem.isTargetJammedByEw(this.state, attacker, tx, ty);
     const attackYaw = Math.atan2(ty - attacker.y, tx - attacker.x);
-    const tgtUnit = getUnitAt(this.state, tx, ty);
+    const tgtUnit = defenderBefore || getUnitAt(this.state, tx, ty);
+    const tgtDef = getUnitType(targetTypeId || tgtUnit?.typeId || 'inf');
     const tileHere = getTile(this.state, tx, ty);
     const prevRec = tgtUnit ? damageTracker.getRecord(tgtUnit) : null;
+    const killedNow = Boolean(
+      res?.killed ||
+      (res?.events || []).some((e) => e && e.type === 'damage' && e.killed) ||
+      (tgtUnit && !tgtUnit.alive)
+    );
     const spec = {
       mode,
       attackerType: aDef.id,
       targetType: targetTypeId || tgtUnit?.typeId || 'inf',
       targetFaction: tgtUnit?.faction || (attacker.faction === 'blue' ? 'red' : 'blue'),
+      targetUid: tgtUnit?.uid ?? null,
+      fromX: attacker.x,
+      fromY: attacker.y,
+      toX: tx,
+      toY: ty,
+      killed: killedNow,
+      isVehicleTarget: Boolean(tgtDef && (tgtDef.chassis === 'tracked' || tgtDef.chassis === 'wheeled')),
       terrainType: tileHere?.type || 'grass',
       sectorsBefore: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       attackYaw,
@@ -1223,7 +1236,7 @@ export class GameLoop {
       soundEngine.playDrone(def.controlLink === 'fiber_optic');
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
-    this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res);
+    this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
 
     this._triggerTerrainCollapses(res?.terrainChanges);
     if (res?.events?.length) {
@@ -1243,7 +1256,12 @@ export class GameLoop {
 
     const vic = CombatSystem.checkVictory(this.state);
     if (vic?.over || this.state.over) {
-      this._finishMatch();
+      if (this.renderer?.renderer3d?.isFpvCamActive?.()) {
+        // Let the player enjoy the live In-World 3D FPV dive & Slow-Mo explosion payoff before showing Victory modal!
+        this._pendingVictoryAfterFpv = true;
+      } else {
+        this._finishMatch();
+      }
     }
   }
 
@@ -1253,6 +1271,7 @@ export class GameLoop {
   }
 
   _finishMatch() {
+    this._pendingVictoryAfterFpv = false;
     if (!this.state) return;
     this._recordTurnSnapshot();
     soundEngine.stopCamAudio();
@@ -2111,6 +2130,13 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
+      // Stage 3: Gentle optional mouse steering during live In-World 3D FPV Strike Cam!
+      if (this.renderer.renderer3d?.isFpvCamActive?.()) {
+        const nx = (sx / Math.max(1, rect.width)) * 2 - 1;
+        const ny = (sy / Math.max(1, rect.height)) * 2 - 1;
+        this.renderer.renderer3d.setFpvSteer(nx, ny);
+        return;
+      }
       this._lastHoverScreen = { x: sx, y: sy };
       const tile = this.renderer.screenToMapTile(this.state, sx, sy);
       const key = tile ? `${tile.x},${tile.y}` : '';
@@ -2337,6 +2363,10 @@ export class GameLoop {
     const tick = () => {
       if (this.inGame && this.state && this.renderer) {
         this.renderer.render(this.state, this.uiState);
+        if (this._pendingVictoryAfterFpv && !this.renderer.renderer3d?.isFpvCamActive?.()) {
+          this._pendingVictoryAfterFpv = false;
+          this._finishMatch();
+        }
       }
       this.rafId = requestAnimationFrame(tick);
     };
