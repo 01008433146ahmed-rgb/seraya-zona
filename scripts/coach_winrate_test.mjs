@@ -1,0 +1,305 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Coach Winrate Gate (100% Best-Move Following Harness)
+// Executes EVERY micro-advice from AIController.computeBestPlayerMove(state)
+// step-by-step for BLUE across all 7 campaign scenarios & all 3 tutorials.
+// Run: node scripts/coach_winrate_test.mjs
+// ═══════════════════════════════════════════════════════════════════════
+
+import { SCENARIOS, TUTORIAL_SCENARIOS, getUnitType } from '../src/core/config.js';
+import { createInitialState, getAliveUnits, getUnitById, getUnitAt } from '../src/core/state.js';
+import { MapEngine } from '../src/core/map.js';
+import { UnitManager } from '../src/core/units.js';
+import { CombatSystem } from '../src/core/combat.js';
+import { AIController } from '../src/core/ai.js';
+
+const MAX_TURNS = 24;
+const SEEDS_PER_SCENARIO = 10; // 7 scenarios * 10 seeds = 70 campaign matches + 9 tutorial runs
+
+function executeCoachStep(state, step) {
+  if (!step || step.kind === 'end_turn') return { done: true, ok: true };
+
+  if (step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile') {
+    const res = CombatSystem.executeHqSupport(state, 'player', step.kind, step.toX, step.toY);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+
+  const u = step.unitId != null ? getUnitById(state, step.unitId) : null;
+  if (!u || !u.alive) return { done: false, ok: false, reason: 'missing_unit' };
+
+  if (step.kind === 'move' || step.kind === 'hq_capture') {
+    const res = UnitManager.moveUnit(state, u, step.toX, step.toY);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (step.kind === 'paradrop') {
+    const res = UnitManager.deployParatrooper(state, u, step.toX, step.toY);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (step.kind === 'attack') {
+    const res = CombatSystem.resolveAttack(state, u, step.toX, step.toY);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (step.kind === 'recon' || step.kind === 'sigint') {
+    const res = CombatSystem.executeRecon(state, u, step.toX, step.toY);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (step.kind === 'ew') {
+    const res = CombatSystem.activateEw(state, u);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (step.kind === 'resupply') {
+    const target =
+      step.targetId != null
+        ? getUnitById(state, step.targetId)
+        : getUnitAt(state, step.toX, step.toY);
+    if (!target) return { done: false, ok: false, reason: 'missing_resupply_target' };
+    const res = UnitManager.resupplyUnit(state, u, target);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+  if (
+    step.kind === 'engineer_trench' ||
+    step.kind === 'engineer_bunker' ||
+    step.kind === 'engineer_mine' ||
+    step.kind === 'engineer_disarm' ||
+    step.kind === 'repair'
+  ) {
+    const res = UnitManager.executeEngineerAction(state, u, step.toX, step.toY, step.kind);
+    return { done: false, ok: Boolean(res?.ok), reason: res?.reasonKey || null };
+  }
+
+  return { done: false, ok: false, reason: `unknown_kind:${step.kind}` };
+}
+
+function runCoachMatch(scenario, seed, difficulty = 'medium') {
+  const state = createInitialState({
+    scenarioId: scenario.id,
+    weather: scenario.defaultWeather || 'clear',
+    aiDifficulty: scenario.isTutorial ? (scenario.diff || 'easy') : difficulty,
+    rngSeed: seed
+  });
+  MapEngine.generateMap(state);
+
+  if (scenario.isTutorial) {
+    UnitManager.spawnScenarioForces(state, null, null);
+  } else {
+    const pool = UnitManager.generateCommanderPool(state, 3);
+    const loadout = {
+      commander: pool[seed % pool.length],
+      attachments: { k9_dog: 1, thermal_optics: 1, trench_ew: 0 },
+      enemyAttachments: { k9_dog: 1, thermal_optics: seed % 2, trench_ew: 0 }
+    };
+    UnitManager.spawnScenarioForces(state, null, loadout);
+  }
+
+  let illegalAdvice = 0;
+  let loopErrors = 0;
+  let spamResupplies = 0;
+  let stalemateCycles = 0;
+  let consecutivePassiveTurns = 0;
+  let infLostEarly = 0;
+  let totalSteps = 0;
+
+  for (let turn = 1; turn <= MAX_TURNS && !state.over; turn++) {
+    state.turn = turn;
+    state.activeTeam = 'player';
+    state.phase = 0;
+    UnitManager.startTeamTurn(state, 'player');
+    CombatSystem.checkVictory(state);
+    if (state.over) break;
+
+    const seenKeys = new Set();
+    let actionsThisTurn = 0;
+    let guard = 0;
+
+    while (guard++ < 80 && !state.over) {
+      const step = AIController.computeBestPlayerMove(state);
+      if (!step || step.kind === 'end_turn') break;
+
+      // Guardrail: verify no spam resupply (ammo >= 2 & battery >= 3 & not wounded/immobilized)
+      if (step.kind === 'resupply') {
+        const tgt = step.targetId != null ? getUnitById(state, step.targetId) : getUnitAt(state, step.toX, step.toY);
+        if (tgt) {
+          const lowAmmo = tgt.maxAmmo != null && tgt.ammo != null && tgt.ammo <= 1;
+          const lowBat = tgt.maxBattery != null && tgt.battery != null && tgt.battery <= 2;
+          if (!tgt.hasWounded && tgt.status !== 'immobilized' && !lowAmmo && !lowBat) {
+            spamResupplies++;
+          }
+        }
+      }
+
+      const key = `${step.kind}:${step.unitId ?? 'hq'}:${step.toX},${step.toY}`;
+      if (seenKeys.has(key)) {
+        loopErrors++;
+        break;
+      }
+      seenKeys.add(key);
+
+      const exec = executeCoachStep(state, step);
+      if (!exec.ok) {
+        illegalAdvice++;
+        break;
+      }
+      actionsThisTurn++;
+      totalSteps++;
+      CombatSystem.checkVictory(state);
+    }
+
+    const aliveArmed = getAliveUnits(state, 'player').filter((u) => {
+      const d = getUnitType(u.typeId);
+      return d && !d.staticObj && d.damage > 0 && u.embarkedInId == null;
+    });
+    if (actionsThisTurn === 0 && aliveArmed.length > 0 && !state.over) {
+      consecutivePassiveTurns++;
+      if (consecutivePassiveTurns >= 2) stalemateCycles++;
+    } else {
+      consecutivePassiveTurns = 0;
+    }
+
+    if (turn <= 2) {
+      infLostEarly = state.units.filter(
+        (u) => u.team === 'player' && !u.alive && (u.typeId === 'inf' || u.typeId === 'ass')
+      ).length;
+    }
+
+    if (state.over) break;
+
+    // Enemy turn
+    state.activeTeam = 'enemy';
+    state.phase = 0;
+    UnitManager.startTeamTurn(state, 'enemy');
+    CombatSystem.checkVictory(state);
+    if (state.over) break;
+
+    AIController.runAiTurnSync(state, 'enemy');
+    CombatSystem.checkVictory(state);
+  }
+
+  return {
+    scenarioId: scenario.id,
+    isTutorial: Boolean(scenario.isTutorial),
+    seed,
+    won: state.over && state.winner === 'player',
+    winner: state.over ? state.winner : 'timeout',
+    winReasonKey: state.winReasonKey || 'timeout',
+    turns: state.turn,
+    totalSteps,
+    illegalAdvice,
+    loopErrors,
+    spamResupplies,
+    stalemateCycles,
+    infLostEarly,
+    playerAlive: getAliveUnits(state, 'player').length,
+    enemyAlive: getAliveUnits(state, 'enemy').length
+  };
+}
+
+const t0 = Date.now();
+console.log('═══════════════════════════════════════════════════════════════');
+console.log('GREY ZONE 2026 — COACH WINRATE GATE (100% Best-Move Execution)');
+console.log('═══════════════════════════════════════════════════════════════');
+
+// 1. Tutorials (3 lessons x 3 seeds each = 9 runs, must be 100%)
+let tutWins = 0;
+let tutTotal = 0;
+let totalIllegal = 0;
+let totalLoops = 0;
+let totalSpamResupply = 0;
+let totalStalemates = 0;
+
+console.log('\n--- TUTORIALS (General Staff 3 Lessons) ---');
+for (const sc of TUTORIAL_SCENARIOS) {
+  let w = 0;
+  let turnsSum = 0;
+  for (let s = 1; s <= 3; s++) {
+    const r = runCoachMatch(sc, 1000 + s * 17);
+    tutTotal++;
+    if (r.won) {
+      w++;
+      tutWins++;
+      turnsSum += r.turns;
+    }
+    totalIllegal += r.illegalAdvice;
+    totalLoops += r.loopErrors;
+    totalSpamResupply += r.spamResupplies;
+    totalStalemates += r.stalemateCycles;
+  }
+  console.log(
+    `  ${sc.id.padEnd(20)} | Wins: ${w}/3 (${Math.round((w / 3) * 100)}%) | AvgWinT: ${w ? (turnsSum / w).toFixed(1) : '-'}`
+  );
+}
+
+// 2. Campaign Scenarios (7 scenarios x SEEDS_PER_SCENARIO seeds, tested on medium & hard? Default matches are scenario.diff or medium)
+let campWins = 0;
+let campTotal = 0;
+let campWinTurnsSum = 0;
+
+console.log('\n--- CAMPAIGN SCENARIOS (Player follows 100% Coach advice vs AI) ---');
+for (const sc of SCENARIOS) {
+  let w = 0;
+  let l = 0;
+  let to = 0;
+  let turnsSum = 0;
+  let stale = 0;
+  let ill = 0;
+  let spam = 0;
+  const reasons = [];
+
+  for (let i = 0; i < SEEDS_PER_SCENARIO; i++) {
+    const seed = 2026 + i * 97 + sc.id.length * 13;
+    const diff = sc.diff === 'hard' ? 'hard' : sc.diff === 'easy' ? 'easy' : 'medium';
+    const r = runCoachMatch(sc, seed, diff);
+    campTotal++;
+    if (r.won) {
+      w++;
+      campWins++;
+      turnsSum += r.turns;
+      campWinTurnsSum += r.turns;
+    } else if (r.winner === 'enemy') {
+      l++;
+      reasons.push(`L(T${r.turns})`);
+    } else {
+      to++;
+      reasons.push(`TO(P${r.playerAlive}/E${r.enemyAlive})`);
+    }
+    stale += r.stalemateCycles;
+    ill += r.illegalAdvice;
+    spam += r.spamResupplies;
+    totalIllegal += r.illegalAdvice;
+    totalLoops += r.loopErrors;
+    totalSpamResupply += r.spamResupplies;
+    totalStalemates += r.stalemateCycles;
+  }
+
+  console.log(
+    `  ${sc.id.padEnd(20)} | W:${w}/${SEEDS_PER_SCENARIO} (${String(Math.round((w / SEEDS_PER_SCENARIO) * 100)).padStart(3)}%) | L:${l} TO:${to} | AvgWinT:${w ? (turnsSum / w).toFixed(1).padStart(4) : '   -'} | Stale:${stale} Ill:${ill} SpamSup:${spam} ${reasons.join(' ')}`
+  );
+}
+
+const campWinPct = (campWins / campTotal) * 100;
+const tutWinPct = (tutWins / tutTotal) * 100;
+const avgWinTurns = campWins > 0 ? campWinTurnsSum / campWins : 0;
+
+console.log('\n═══════════════════════════════════════════════════════════════');
+console.log(
+  `SUMMARY (${Date.now() - t0}ms): Campaign Winrate: ${campWins}/${campTotal} (${campWinPct.toFixed(1)}%) | Tutorials: ${tutWins}/${tutTotal} (${tutWinPct.toFixed(1)}%)`
+);
+console.log(
+  `Avg Winning Turns: ${avgWinTurns.toFixed(1)} (target 7-13) | Stalemates: ${totalStalemates} | Illegal: ${totalIllegal} | Loops: ${totalLoops} | SpamResupply: ${totalSpamResupply}`
+);
+console.log('═══════════════════════════════════════════════════════════════');
+
+const passed =
+  campWinPct >= 85 &&
+  tutWinPct === 100 &&
+  avgWinTurns >= 5 &&
+  avgWinTurns <= 13.5 &&
+  totalStalemates === 0 &&
+  totalIllegal === 0 &&
+  totalLoops === 0 &&
+  totalSpamResupply === 0;
+
+if (!passed) {
+  console.error('COACH WINRATE GATE: FAILED');
+  process.exit(1);
+} else {
+  console.log('COACH WINRATE GATE: PASSED!');
+}
