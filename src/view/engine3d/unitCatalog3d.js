@@ -8,6 +8,7 @@
 
 import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerArmorMeshes3D } from './armorMeshes.js';
+import { registerUavMeshes3D } from './uavMeshes.js';
 
 export function getUnitPalette3D(faction = 'blue') {
   if (faction === 'blue') {
@@ -65,6 +66,7 @@ function ensureCatalogInitialized() {
   if (_initialized) return;
   _initialized = true;
   registerArmorMeshes3D();
+  registerUavMeshes3D();
 }
 
 export function getUnitRig3D(typeId, faction = 'blue') {
