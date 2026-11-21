@@ -206,8 +206,17 @@ button, select {
   inset: 0;
   width: 100%;
   height: 100%;
-  opacity: 0.45;
+  opacity: 0.96;
   pointer-events: none;
+}
+
+#title-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(ellipse at 50% 42%, rgba(7, 12, 20, 0.24) 0%, rgba(6, 10, 16, 0.72) 85%);
 }
 
 .title-topbar {
@@ -4902,4 +4911,112 @@ button, select {
 
 .praise-ico {
   font-size: 16px;
+}
+
+/* ── Stage 5: Live 3D Title Glass Readability & 3D Showcase Cinema Demo Bar ── */
+#title-screen .newbie-hero {
+  background: linear-gradient(135deg, rgba(10, 18, 29, 0.84) 0%, rgba(14, 24, 38, 0.80) 100%) !important;
+  backdrop-filter: blur(5px);
+}
+
+#title-screen .scenario-card {
+  background: rgba(11, 17, 26, 0.82) !important;
+  backdrop-filter: blur(4px);
+}
+
+.nh-demo-btn {
+  background: linear-gradient(135deg, #f97316 0%, #eab308 55%, #38bdf8 100%) !important;
+  color: #081018 !important;
+  border: 1.5px solid #fde047 !important;
+  font-weight: 900 !important;
+  font-size: 12.5px !important;
+  padding: 9px 14px !important;
+  letter-spacing: 0.3px;
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.42);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.nh-demo-btn:hover {
+  filter: brightness(1.09);
+  transform: translateY(-1px);
+}
+
+#cinema-demo-bar.hidden {
+  display: none !important;
+}
+
+#cinema-demo-bar {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 20px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  background: rgba(8, 13, 22, 0.92);
+  border: 1.5px solid rgba(56, 189, 248, 0.65);
+  border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+.demo-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.demo-live-badge {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(239, 68, 68, 0.24);
+  border: 1px solid #f87171;
+  color: #fecaca;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.demo-caption {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.demo-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.btn-demo-takeover {
+  background: linear-gradient(135deg, #22c55e 0%, #eab308 100%) !important;
+  color: #06130b !important;
+  border: 1.5px solid #fef08a !important;
+  font-weight: 900 !important;
+  font-size: 13px !important;
+  padding: 9px 18px !important;
+  box-shadow: 0 0 18px rgba(34, 197, 94, 0.50);
+  animation: simplePulse 1.5s ease-in-out infinite;
+}
+
+#game-screen.cinema-demo-mode #hq-strip,
+#game-screen.cinema-demo-mode #sidebar,
+#game-screen.cinema-demo-mode #cmd-bar,
+#game-screen.cinema-demo-mode #guide-banner,
+#game-screen.cinema-demo-mode #cam3d-bar,
+#game-screen.cinema-demo-mode #mm-wrap,
+#game-screen.cinema-demo-mode #combat-log-wrap,
+#game-screen.cinema-demo-mode #hint-bar {
+  display: none !important;
 }

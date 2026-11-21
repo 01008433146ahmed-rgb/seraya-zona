@@ -426,26 +426,59 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       const topY = elev * ELEV_WORLD_STEP;
       const tType = tile.type || 'grass';
 
-      // ── 1. Extruded River Channel, Sloped Shallows & Reeds ──
+      // ── 1. Extruded River Channel, Sloped Shallows & Reeds (Zero-Seam Per-Vertex Shore Foam!) ──
+      const pushWaterQuad = (x0, x1, z0, z1, wy, col, f00, f10, f11, f01) => {
+        // Counter-clockwise upward-facing normal (0, 1, 0) with per-vertex interpolated shoreFoam
+        water.pushVertex(x0, wy, z1, 0, 1, 0, col, f01, 1.0);
+        water.pushVertex(x1, wy, z1, 0, 1, 0, col, f11, 1.0);
+        water.pushVertex(x1, wy, z0, 0, 1, 0, col, f10, 1.0);
+        water.pushVertex(x0, wy, z1, 0, 1, 0, col, f01, 1.0);
+        water.pushVertex(x1, wy, z0, 0, 1, 0, col, f10, 1.0);
+        water.pushVertex(x0, wy, z0, 0, 1, 0, col, f00, 1.0);
+      };
+
       if (tType === 'water') {
         solid.addBox(cx, -0.58, cz, S, 0.42, S, [0.11, 0.14, 0.15], {
           topCol: [0.13, 0.16, 0.17],
           noBottom: true
         });
-        const nearL = !isType(gx - 1, gy, ['water']);
-        const nearR = !isType(gx + 1, gy, ['water']);
-        const nearU = !isType(gx, gy - 1, ['water']);
-        const nearD = !isType(gx, gy + 1, ['water']);
-        const nearBank = nearL || nearR || nearU || nearD;
-        const foam = nearBank ? 0.88 : 0.12;
+        const isWet = (x, y) => isType(x, y, ['water', 'bridge']);
+        const nearL = !isWet(gx - 1, gy);
+        const nearR = !isWet(gx + 1, gy);
+        const nearU = !isWet(gx, gy - 1);
+        const nearD = !isWet(gx, gy + 1);
+        const nearLU = !isWet(gx - 1, gy - 1);
+        const nearRU = !isWet(gx + 1, gy - 1);
+        const nearLD = !isWet(gx - 1, gy + 1);
+        const nearRD = !isWet(gx + 1, gy + 1);
+        // Smooth per-vertex foam factor: 0.84 ONLY right along the shoreline, smoothly fading to 0.0 inside river!
+        const foamAt = (u, v) => {
+          let f = 0.0;
+          if (nearL && u === 0) f = Math.max(f, 0.84);
+          if (nearR && u === 1) f = Math.max(f, 0.84);
+          if (nearU && v === 0) f = Math.max(f, 0.84);
+          if (nearD && v === 1) f = Math.max(f, 0.84);
+          if (nearLU && u === 0 && v === 0) f = Math.max(f, 0.72);
+          if (nearRU && u === 1 && v === 0) f = Math.max(f, 0.72);
+          if (nearLD && u === 0 && v === 1) f = Math.max(f, 0.72);
+          if (nearRD && u === 1 && v === 1) f = Math.max(f, 0.72);
+          return f;
+        };
         const wy = -0.18;
         const hs = S * 0.5;
-        // 4 sub-quads for smooth vertex wave undulation
-        const sub = [[-hs, -hs], [0, -hs], [-hs, 0], [0, 0]];
-        for (const [ox, oz] of sub) {
-          const x0 = cx + ox, x1 = cx + ox + hs;
-          const z0 = cz + oz, z1 = cz + oz + hs;
-          water.addQuad([x0, wy, z1], [x1, wy, z1], [x1, wy, z0], [x0, wy, z0], pal.water, foam, 1.0);
+        // 2x2 sub-quads so foam smoothly fades from bank edge (0.84) to center (0.0) with ZERO blocky tile seams!
+        const steps = [0, 0.5, 1.0];
+        for (let iz = 0; iz < 2; iz++) {
+          for (let ix = 0; ix < 2; ix++) {
+            const u0 = steps[ix], u1 = steps[ix + 1];
+            const v0 = steps[iz], v1 = steps[iz + 1];
+            const x0 = cx - hs + u0 * S, x1 = cx - hs + u1 * S;
+            const z0 = cz - hs + v0 * S, z1 = cz - hs + v1 * S;
+            pushWaterQuad(
+              x0, x1, z0, z1, wy, pal.water,
+              foamAt(u0, v0), foamAt(u1, v0), foamAt(u1, v1), foamAt(u0, v1)
+            );
+          }
         }
         // Sculpted muddy shoreline shelves + 3D reeds & cattails where water meets land!
         if (nearL && !isType(gx - 1, gy, ['bridge'])) {
@@ -476,7 +509,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         solid.addBox(cx, -0.58, cz, S, 0.42, S, [0.12, 0.14, 0.15], { noBottom: true });
         const wy = -0.18;
         const hs = S * 0.5;
-        water.addQuad([cx - hs, wy, cz + hs], [cx + hs, wy, cz + hs], [cx + hs, wy, cz - hs], [cx - hs, wy, cz - hs], pal.water, 0.92, 1.2);
+        // Seamless water under bridge: subtle foam ONLY right around the center piers (0.0 on tile borders!)
+        const bFoam = (u, v) => (u === 0.5 && v === 0.5 ? 0.52 : 0.0);
+        const steps = [0, 0.5, 1.0];
+        for (let iz = 0; iz < 2; iz++) {
+          for (let ix = 0; ix < 2; ix++) {
+            const u0 = steps[ix], u1 = steps[ix + 1];
+            const v0 = steps[iz], v1 = steps[iz + 1];
+            pushWaterQuad(
+              cx - hs + u0 * S, cx - hs + u1 * S, cz - hs + v0 * S, cz - hs + v1 * S, wy, pal.water,
+              bFoam(u0, v0), bFoam(u1, v0), bFoam(u1, v1), bFoam(u0, v1)
+            );
+          }
+        }
         const alongX =
           isType(gx - 1, gy, ['road', 'bridge']) || isType(gx + 1, gy, ['road', 'bridge']) ||
           (!isType(gx, gy - 1, ['road', 'bridge']) && !isType(gx, gy + 1, ['road', 'bridge']));

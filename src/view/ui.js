@@ -4,6 +4,7 @@
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { computeCommanderCareer } from './storage.js';
+import { titleDiorama3d } from './titleDiorama3d.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -147,10 +148,13 @@ export class UIManager {
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
     el.classList.remove('hidden');
+    el.style.display = 'inline-flex';
+    el.style.opacity = '1';
     if (this._praiseTimer) clearTimeout(this._praiseTimer);
     this._praiseTimer = setTimeout(() => {
       el.classList.add('hidden');
-    }, 3000);
+      el.style.display = '';
+    }, 4200);
   }
 
   setProgress(profile) {
@@ -661,6 +665,7 @@ export class UIManager {
       setTxt('nh-title', 'hero.title');
       setTxt('nh-sub', 'hero.sub');
       setTxt('hero-start-tut1-btn', 'hero.start_btn');
+      setTxt('hero-demo-btn', 'hero.demo_btn');
       setTxt('hero-puzzles-btn', 'pz.open_btn');
       setTxt('hero-hangar-btn', 'hangar.open_btn');
       setTxt('hero-cheat-btn', 'hero.cheat_btn');
@@ -832,10 +837,16 @@ export class UIManager {
   }
 
   _startTitleBgAnim() {
-    if (this._titleAnimId) return;
     const canvas = this._el('title-bg-canvas');
     if (!canvas) return;
+    // Stage 5: Real-Time Ultra 3D Burning Bridge & Urban Frontline Diorama on Main Menu!
+    if (titleDiorama3d.start(canvas)) {
+      this._titleDioramaActive = true;
+      return;
+    }
+    if (this._titleAnimId) return;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
     if (!this._titleParticles.length) {
       for (let i = 0; i < 26; i++) {
@@ -914,10 +925,38 @@ export class UIManager {
   }
 
   _stopTitleBgAnim() {
+    titleDiorama3d.stop();
+    this._titleDioramaActive = false;
     if (this._titleAnimId) {
       cancelAnimationFrame(this._titleAnimId);
       this._titleAnimId = null;
     }
+  }
+
+  /**
+   * Stage 5: Toggle Live 3D Showcase Cinema Demo Bar & Caption.
+   */
+  setCinemaDemoMode(active, caption = '') {
+    const gs = this._el('game-screen');
+    const bar = this._el('cinema-demo-bar');
+    if (gs) gs.classList.toggle('cinema-demo-mode', Boolean(active));
+    if (bar) bar.classList.toggle('hidden', !active);
+    if (active) {
+      const lang = this.lang || 'ru';
+      const badge = this._el('demo-badge');
+      const takeBtn = this._el('btn-demo-takeover');
+      const exitBtn = this._el('btn-demo-exit');
+      const capEl = this._el('demo-caption');
+      if (badge) badge.textContent = t(lang, 'demo.badge');
+      if (takeBtn) takeBtn.textContent = t(lang, 'demo.takeover');
+      if (exitBtn) exitBtn.textContent = t(lang, 'demo.exit');
+      if (capEl && caption) capEl.textContent = caption;
+    }
+  }
+
+  updateCinemaDemoCaption(caption) {
+    const capEl = this._el('demo-caption');
+    if (capEl) capEl.textContent = caption || '';
   }
 
   // ── Briefing Modal ──
@@ -3617,6 +3656,18 @@ export class UIManager {
     this._el('hero-cheat-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.showCheatSheet();
+    });
+    this._el('hero-demo-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onStartCinemaDemo?.();
+    });
+    this._el('btn-demo-takeover')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onDemoTakeover?.();
+    });
+    this._el('btn-demo-exit')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReturnMenu?.();
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

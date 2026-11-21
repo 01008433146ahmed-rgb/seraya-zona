@@ -334,13 +334,13 @@ void main() {
   float spec = pow(max(dot(N, H), 0.0), 64.0) * 1.05;
   float broadGlint = pow(max(dot(N, H), 0.0), 14.0) * 0.24;
 
-  // Animated organic bank & bridge-pier foam
-  float foamWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.9) * 0.18 + cos(p.x * 3.1 - uTime * 1.9) * 0.09;
-  float foamBand = smoothstep(0.42, 0.92, vMat.x + foamWave);
+  // Animated organic bank & bridge-pier foam (smooth vertex-interpolated, zero blocky tile seams!)
+  float foamWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.9) * 0.14 + cos(p.x * 3.1 - uTime * 1.9) * 0.08;
+  float foamBand = smoothstep(0.46, 0.92, vMat.x + foamWave * smoothstep(0.05, 0.35, vMat.x));
 
-  vec3 deepCol = mix(vCol * 0.78, vCol * 1.28, wave * 0.42);
-  vec3 skyRefl = mix(uSkyCol * 0.82, uLightCol * 0.62, broadGlint);
-  vec3 waterCol = mix(deepCol, skyRefl, clamp(fresnel * 0.68, 0.08, 0.76)) + uLightCol * spec;
+  vec3 deepCol = mix(vCol * 0.72, vCol * 1.18, wave * 0.42);
+  vec3 skyRefl = mix(uSkyCol * 0.76, uLightCol * 0.60, broadGlint);
+  vec3 waterCol = mix(deepCol, skyRefl, clamp(fresnel * 0.62, 0.08, 0.72)) + uLightCol * spec;
 
   // Warm orange fire/explosion reflection dancing on the river ripples!
   if (uDynPos0.w > 0.01) {
@@ -349,10 +349,10 @@ void main() {
     float fAtten = clamp(1.0 - fd / (uDynPos0.w * 1.6), 0.0, 1.0);
     vec3 Hf = normalize(normalize(toF) + V);
     float fSpec = pow(max(dot(N, Hf), 0.0), 20.0);
-    waterCol += uDynCol0 * (fAtten * fAtten * (0.28 + fSpec * 1.15));
+    waterCol += uDynCol0 * (fAtten * fAtten * (0.30 + fSpec * 1.25));
   }
 
-  waterCol = mix(waterCol, vec3(0.84, 0.91, 0.95), clamp(foamBand * 0.68 + splashFoam, 0.0, 0.92));
+  waterCol = mix(waterCol, vec3(0.80, 0.88, 0.92), clamp(foamBand * 0.46 + splashFoam, 0.0, 0.88));
 
   if (uFrozen > 0.5) {
     waterCol = mix(vec3(0.56, 0.70, 0.80), vec3(0.80, 0.90, 0.96), wave * 0.35 + foamBand * 0.3);

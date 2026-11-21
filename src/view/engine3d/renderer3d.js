@@ -94,16 +94,16 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
       fogEnd: 68
     };
   }
-  // Dramatic Golden-Hour Frontline Sun: warm amber sunrays + cool tactical steel-blue shadows!
+  // Dramatic Golden-Hour Frontline Sun: crisp warm amber sunrays + rich cool tactical steel-blue shadows!
   return {
-    skyClear: [0.12, 0.15, 0.21],
-    lightDir: [0.68, 0.56, 0.44],
-    lightCol: [1.20, 0.96, 0.72],
-    skyCol: [0.36, 0.46, 0.60],
-    groundCol: [0.19, 0.17, 0.14],
-    fogCol: [0.14, 0.17, 0.22],
-    fogStart: 24,
-    fogEnd: 72
+    skyClear: [0.11, 0.14, 0.20],
+    lightDir: [0.70, 0.54, 0.44],
+    lightCol: [1.28, 1.00, 0.74],
+    skyCol: [0.34, 0.45, 0.62],
+    groundCol: [0.18, 0.16, 0.13],
+    fogCol: [0.13, 0.16, 0.22],
+    fogStart: 25,
+    fogEnd: 74
   };
 }
 
@@ -960,8 +960,14 @@ export class Renderer3D {
             const tile = state.grid[gy]?.[gx];
             const elev = getElevation(state, gx, gy);
             const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
-            const hBoost = tile?.type === 'building' || tile?.type === 'urban_block' ? 2.45 : tile?.type === 'forest' ? 1.25 : 0.18;
-            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.05, [0.03, 0.05, 0.08], 0, 0.54, 0.0));
+            const hBoost = tile?.type === 'building' || tile?.type === 'urban_block'
+              ? 2.45
+              : tile?.type === 'forest'
+                ? 1.25
+                : tile?.type === 'water'
+                  ? -0.14
+                  : 0.18;
+            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.04, [0.03, 0.05, 0.08], 0, 0.54, 0.0));
           }
         }
       }

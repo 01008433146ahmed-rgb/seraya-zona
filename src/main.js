@@ -155,6 +155,8 @@ export class GameLoop {
       onCenterTile: (x, y) => this.renderer?.centerOn(this.state, x, y, false),
       onOpenHangar: (opts) => this.openHangar3D(opts),
       onOpenPuzzles: (opts) => this.openTacticalPuzzles(opts),
+      onStartCinemaDemo: () => this.startCinemaDemo(),
+      onDemoTakeover: () => this.takeoverCinemaDemo(),
       onReturnMenu: () => this.returnToMenu(),
       onReplayScenario: () => this.replayMatch()
     });
@@ -178,6 +180,7 @@ export class GameLoop {
   }
 
   startMatch(launchConfig) {
+    this.stopCinemaDemo();
     soundEngine.init();
     this.lastLaunchConfig = launchConfig;
 
@@ -260,6 +263,7 @@ export class GameLoop {
   }
 
   returnToMenu() {
+    this.stopCinemaDemo();
     this._matchSession = (this._matchSession || 0) + 1;
     this.inGame = false;
     this.aiRunning = false;
@@ -2445,9 +2449,219 @@ export class GameLoop {
     }
   }
 
+  // ── Stage 5: 45-Second Choreographed Live Ultra 3D Showcase Cinema Demo ──
+
+  startCinemaDemo() {
+    soundEngine.init();
+    this.startMatch({
+      scenarioId: 'dnipro',
+      difficulty: 'medium',
+      weather: 'clear',
+      playerFaction: 'blue',
+      customSelection: null,
+      commander: null,
+      attachments: {}
+    });
+    this.ui.hideOpsBriefing?.();
+    this.uiState.graphicsMode = '3d';
+    this.uiState.guideEnabled = false;
+    this.uiState.guideStep = null;
+    this.uiState.guideArc3D = null;
+
+    // Reveal the full river/bridge battleground for the cinematic live demo
+    if (this.state?.fog?.player) {
+      for (let y = 0; y < this.state.height; y++) {
+        for (let x = 0; x < this.state.width; x++) {
+          this.state.fog.player[y][x] = 0;
+        }
+      }
+    }
+    for (const u of this.state?.units || []) {
+      if (u && u.alive) u.spotted = true;
+    }
+
+    const lang = this.state?.lang || this.ui.lang || 'ru';
+    this.ui.setCinemaDemoMode(true, t(lang, 'demo.caption_1'));
+    this.renderer?.resize();
+    if (this.renderer?.renderer3d?.camera) {
+      const cx = (this.state?.width || 16) * 0.5;
+      const cy = (this.state?.height || 14) * 0.5;
+      this.renderer.renderer3d.camera.centerOnTile(cx, cy, 0.5, true);
+      this.renderer.renderer3d.camera.goalPitch = 0.42;
+      this.renderer.renderer3d.camera.goalDistance = 15.8;
+      this.renderer.renderer3d.camera.goalYaw = 0.55;
+      this.renderer.renderer3d.camera.snapToGoal();
+    }
+
+    this._cinemaDemo = {
+      active: true,
+      startMs: performance.now(),
+      stage: 0
+    };
+  }
+
+  stopCinemaDemo() {
+    if (!this._cinemaDemo) return;
+    this._cinemaDemo = null;
+    this.ui.setCinemaDemoMode?.(false);
+    this.renderer?.hidePipCam?.();
+  }
+
+  takeoverCinemaDemo() {
+    if (!this._cinemaDemo || !this.state) return;
+    this.stopCinemaDemo();
+    this.uiState.graphicsMode = '3d';
+    this.uiState.beginnerMode = true;
+    this.uiState.guideEnabled = true;
+    this.ui.setBeginnerMode(true);
+    UnitManager.startTeamTurn(this.state, 'player');
+    this.renderer?.resize();
+    if (this.renderer?.renderer3d?.camera) {
+      this.renderer.renderer3d.camera.goalPitch = 0.74;
+      this.renderer.renderer3d.camera.goalDistance = 18.0;
+    }
+    this._recomputeHighlights();
+    this._autoFrameSimpleCamera(false);
+    this.ui.updateHud(this.state, this.uiState);
+    this._showPraise('praise.demo_takeover', '🎮');
+  }
+
+  _tickCinemaDemo() {
+    const demo = this._cinemaDemo;
+    if (!demo || !demo.active || !this.state || !this.renderer) return;
+    const sec = (performance.now() - demo.startMs) * 0.001;
+    const lang = this.state.lang || 'ru';
+    const cam = this.renderer.renderer3d?.camera;
+    const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
+
+    // Smooth cinematic camera sweeps whenever In-World FPV Cam isn't flying!
+    if (cam && !fpvActive) {
+      const cx = (this.state.width || 16) * 0.5 + Math.sin(sec * 0.22) * 1.6;
+      const cy = (this.state.height || 14) * 0.5 + Math.cos(sec * 0.18) * 1.2;
+      cam.centerOnTile(cx, cy, 0.4, false);
+      cam.goalYaw = 0.50 + sec * 0.085;
+      cam.goalPitch = 0.42 + Math.sin(sec * 0.25) * 0.09;
+      cam.goalDistance = 15.2 + Math.sin(sec * 0.20) * 2.2;
+    }
+
+    const blues = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
+    const reds = getAliveUnits(this.state, 'enemy').filter((u) => !getUnitType(u.typeId)?.staticObj);
+
+    // Stage 1 (3.2s): Advance an armored vehicle across the approach toward the river bridge!
+    if (demo.stage < 1 && sec >= 3.2) {
+      demo.stage = 1;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_2'));
+      const armor = blues.find((u) => ['tracked', 'wheeled'].includes(getUnitType(u.typeId)?.chassis)) || blues[0];
+      if (armor) {
+        const moves = MapEngine.computeReachableMoves(this.state, armor) || [];
+        if (moves.length) {
+          const midX = (this.state.width || 16) * 0.5;
+          const midY = (this.state.height || 14) * 0.5;
+          moves.sort((a, b) => Math.hypot(a.x - midX, a.y - midY) - Math.hypot(b.x - midX, b.y - midY));
+          const best = moves[0];
+          const startPos = { x: armor.x, y: armor.y };
+          const res = UnitManager.moveUnit(this.state, armor, best.x, best.y, best.path || null);
+          if (res?.ok) {
+            const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: armor.x, y: armor.y }];
+            const ch = getUnitType(armor.typeId)?.chassis || 'tracked';
+            this.renderer.startUnitMarch(armor, path, ch);
+            this.renderer.recordTrackPath(path, ch);
+            soundEngine.playUiClick();
+          }
+        }
+      }
+    }
+
+    // Stage 2 (8.5s): Artillery barrage across the river with water splash & dynamic firelight!
+    if (demo.stage < 2 && sec >= 8.5) {
+      demo.stage = 2;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_3'));
+      const shooter = blues.find((u) => ['mrl', 'mor', 'tnk', 'spc'].includes(u.typeId)) || blues[0];
+      const tgt = reds[0];
+      if (shooter && tgt) {
+        this.renderer.renderer3d?.recordUnitFire(shooter.uid, shooter.x, shooter.y, tgt.x, tgt.y, { warhead: 'he_area', spriteType: 'mrl' });
+        soundEngine.playShot('he_area', 'mrl');
+        setTimeout(() => {
+          if (this._cinemaDemo?.active) {
+            this.renderer.renderer3d?.spawnExplosion3D(tgt.x, tgt.y, 1.35, false);
+            soundEngine.playExplosion(1.3);
+          }
+        }, 700);
+      }
+    }
+
+    // Stage 3 (14.5s): Real-Time In-World 3D FPV Drone Dive into Enemy Armor (Slow-Mo + ERA + Turret Cook-Off!)
+    if (demo.stage < 3 && sec >= 14.5) {
+      demo.stage = 3;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_4'));
+      const op = blues.find((u) => ['fpv', 'fpv_fiber', 'aid'].includes(u.typeId)) || blues[0];
+      const tgt = reds.find((u) => ['tracked', 'wheeled'].includes(getUnitType(u.typeId)?.chassis)) || reds[0];
+      if (op && tgt) {
+        this.renderer.triggerPipCam({
+          mode: 'fpv_radio',
+          attackerType: 'fpv',
+          targetType: tgt.typeId,
+          targetFaction: tgt.faction || 'red',
+          targetUid: tgt.uid,
+          fromX: op.x,
+          fromY: op.y,
+          toX: tgt.x,
+          toY: tgt.y,
+          killed: true,
+          isVehicleTarget: true,
+          jammed: false,
+          inEwZone: false,
+          lang
+        });
+      }
+    }
+
+    // Stage 4 (24.0s): Fiber-Optic FPV slicing cleanly through enemy EW dome with 0% static!
+    if (demo.stage < 4 && sec >= 24.0) {
+      demo.stage = 4;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_5'));
+      const op = blues[blues.length - 1] || blues[0];
+      const tgt = reds[reds.length - 1] || reds[0];
+      if (op && tgt) {
+        this.renderer.triggerPipCam({
+          mode: 'fpv_fiber',
+          attackerType: 'fpv_fiber',
+          targetType: tgt.typeId,
+          targetFaction: tgt.faction || 'red',
+          targetUid: tgt.uid,
+          fromX: op.x,
+          fromY: op.y,
+          toX: tgt.x,
+          toY: tgt.y,
+          killed: false,
+          isVehicleTarget: ['tracked', 'wheeled'].includes(getUnitType(tgt.typeId)?.chassis),
+          jammed: false,
+          inEwZone: true,
+          lang
+        });
+      }
+    }
+
+    // Stage 5 (34.0s): Finale sweep inviting player to take command now!
+    if (demo.stage < 5 && sec >= 34.0) {
+      demo.stage = 5;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_6'));
+    }
+
+    // Seamless loop after 45 seconds so the attract showcase never dies
+    if (sec >= 45.0) {
+      demo.startMs = performance.now();
+      demo.stage = 0;
+      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_1'));
+    }
+  }
+
   _startRenderLoop() {
     const tick = () => {
       if (this.inGame && this.state && this.renderer) {
+        if (this._cinemaDemo?.active) {
+          this._tickCinemaDemo();
+        }
         this.renderer.render(this.state, this.uiState);
         if (this._pendingVictoryAfterFpv && !this.renderer.renderer3d?.isFpvCamActive?.()) {
           this._pendingVictoryAfterFpv = false;
