@@ -147,6 +147,7 @@ export class UIManager {
     if (!el || !txtEl || !text) return;
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
+    el.dataset.lastPraise = text;
     el.classList.remove('hidden');
     el.style.display = 'inline-flex';
     el.style.opacity = '1';
@@ -154,7 +155,7 @@ export class UIManager {
     this._praiseTimer = setTimeout(() => {
       el.classList.add('hidden');
       el.style.display = '';
-    }, 4200);
+    }, 4500);
   }
 
   setProgress(profile) {

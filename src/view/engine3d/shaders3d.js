@@ -162,6 +162,23 @@ void main() {
   vec3 H = normalize(L + V);
 
   vec3 albedo = vCol * uTint * surfaceGrain(vWorldPos);
+
+  // Stage 6 Visual Polish: Organic multi-octave steppe/soil/grass variation on matte horizontal ground!
+  float isGround = step(0.84, N.y) * (1.0 - smoothstep(0.16, 0.30, vMat.x));
+  if (isGround > 0.01) {
+    vec2 gp = vWorldPos.xz;
+    float macro1 = sin(gp.x * 0.24 + cos(gp.y * 0.19) * 1.6) * cos(gp.y * 0.27 - sin(gp.x * 0.17) * 1.4);
+    float macro2 = sin(gp.x * 0.78 + gp.y * 0.62) * 0.5 + cos(gp.x * 0.53 - gp.y * 0.89) * 0.5;
+    float fine = sin(gp.x * 3.7 + cos(gp.y * 4.1)) * cos(gp.y * 3.9 - gp.x * 2.1);
+    float patchDry = clamp(macro1 * 0.5 + 0.5, 0.0, 1.0);
+    float patchMud = clamp(macro2 * 0.5 + 0.5, 0.0, 1.0);
+    vec3 dryGrass = albedo * vec3(1.10, 1.04, 0.86);
+    vec3 richSoil = albedo * vec3(0.84, 0.80, 0.72);
+    vec3 organic = mix(albedo, dryGrass, patchDry * 0.28);
+    organic = mix(organic, richSoil, smoothstep(0.62, 0.95, patchMud) * 0.24);
+    organic *= (0.96 + fine * 0.045);
+    albedo = mix(albedo, organic, isGround);
+  }
   float heatBoost = 0.0;
   float emberGlow = 0.0;
   applyScar(uScar0, albedo, heatBoost, emberGlow);
@@ -549,18 +566,18 @@ void main() {
           occ += smoothstep(0.06, 0.65, diff) * (1.0 - smoothstep(0.65, 1.35, diff));
         }
       }
-      ao = clamp(1.0 - (occ / 8.0) * 0.42, 0.62, 1.0);
+      ao = clamp(1.0 - (occ / 8.0) * 0.50, 0.56, 1.0);
     }
   }
 
   vec3 col = scene * ao;
   if (uFlir < 0.5) {
     col += bloom * uBloomStrength;
-    // ACES Filmic Tone Mapping + subtle cinematic warm/cool grading
-    col = acesFilm(col * 1.12);
+    // ACES Filmic Tone Mapping + rich golden-hour frontline contrast
+    col = acesFilm(col * 1.15);
     // Subtle lens vignette focusing eye on the battlefield center
-    vec2 vig = (uv - 0.5) * 1.48;
-    float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);
+    vec2 vig = (uv - 0.5) * 1.44;
+    float vAmt = clamp(1.0 - dot(vig, vig) * 0.20, 0.76, 1.0);
     col *= vAmt;
   } else {
     // Crisp thermal bloom on white-hot engines/fires without altering WHOT palette

@@ -209,6 +209,7 @@ export class GameLoop {
     this.ui.hideCombatPreview?.();
 
     this.uiState.graphicsMode = this._savedGfxMode || '3d';
+    this.uiState.cameraMode = 'optic';
     if (this.state.scenario?.isTutorial) {
       this.uiState.beginnerMode = true;
       this.ui.setBeginnerMode(true);
@@ -2553,7 +2554,7 @@ export class GameLoop {
       this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_2'));
       const armor = blues.find((u) => ['tracked', 'wheeled'].includes(getUnitType(u.typeId)?.chassis)) || blues[0];
       if (armor) {
-        const moves = MapEngine.computeReachableMoves(this.state, armor) || [];
+        const moves = MapEngine.getReachableTiles(this.state, armor) || [];
         if (moves.length) {
           const midX = (this.state.width || 16) * 0.5;
           const midY = (this.state.height || 14) * 0.5;
@@ -2658,6 +2659,7 @@ export class GameLoop {
 
   _startRenderLoop() {
     const tick = () => {
+      this.rafId = requestAnimationFrame(tick);
       if (this.inGame && this.state && this.renderer) {
         if (this._cinemaDemo?.active) {
           this._tickCinemaDemo();
@@ -2668,7 +2670,6 @@ export class GameLoop {
           this._finishMatch();
         }
       }
-      this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }

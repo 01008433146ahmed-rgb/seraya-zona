@@ -967,7 +967,7 @@ export class Renderer3D {
                 : tile?.type === 'water'
                   ? -0.14
                   : 0.18;
-            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.04, [0.03, 0.05, 0.08], 0, 0.54, 0.0));
+            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, [0.03, 0.05, 0.08], 0, 0.54, 0.0));
           }
         }
       }
@@ -1847,9 +1847,12 @@ export class Renderer3D {
         const driftX = isSnow ? Math.sin(timeSec * 1.4 + i) * 0.7 : -yPos * 0.14;
         const px = cx + hx + driftX;
         const pz = cz + hz + (isSnow ? Math.cos(timeSec * 1.1 + i) * 0.5 : 0);
+        // Never draw thick rain streaks right in front of the low rooftop camera lens!
+        const dCam = Math.hypot(px - this.camera.eyePos[0], yPos - this.camera.eyePos[1], pz - this.camera.eyePos[2]);
+        if (dCam < 4.2) continue;
         const mod = isSnow
-          ? mat4TRS(px, yPos, pz, timeSec + i, timeSec * 0.8, 0, 0.08, 0.08, 0.08)
-          : mat4TRS(px, yPos, pz, 0, 0, 0.16, 0.024, 0.58, 0.024);
+          ? mat4TRS(px, yPos, pz, timeSec + i, timeSec * 0.8, 0, 0.065, 0.065, 0.065)
+          : mat4TRS(px, yPos, pz, 0, 0, 0.16, 0.013, 0.42, 0.013);
         mat4Mul(this.camera.vpMat, mod, mvp);
         gl.uniformMatrix4fv(P.u.uModel, false, mod);
         gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
