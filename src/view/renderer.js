@@ -36,6 +36,7 @@ import {
   NODE_DESTROYED
 } from './damageModel.js';
 import { impactCutaway } from './impactCutaway.js';
+import { soundEngine } from './sound.js';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -3067,9 +3068,22 @@ export class Renderer {
     }
     if (this.pipTitleEl) this.pipTitleEl.textContent = this._pipState.title;
     if (this.pipSubEl) this.pipSubEl.textContent = this._pipState.subtitle;
+
+    // Synchronize rising FPV dive motor whine / EW static crackle / analog cut on camBus
+    if (mode === 'fpv_radio' || mode === 'fpv_fiber' || mode === 'bomber_flir') {
+      soundEngine.playFpvDive({
+        isFiber: mode === 'fpv_fiber',
+        inEwZone: this._pipState.inEwZone,
+        jammed: this._pipState.jammed,
+        durationSec: durationMs * 0.00086
+      });
+    }
   }
 
   hidePipCam() {
+    if (this._pipState) {
+      soundEngine.stopCamAudio();
+    }
     this._pipState = null;
     if (this.pipWrap) {
       this.pipWrap.classList.add('hidden');

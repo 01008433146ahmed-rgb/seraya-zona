@@ -151,15 +151,19 @@ export class GameLoop {
       }
     );
     UnitManager.startTeamTurn(this.state, 'player');
+    soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
+    this.ui.hideCombatPreview?.();
 
     this.uiState.graphicsMode = this._savedGfxMode || 'hd25d';
 
     this.inGame = true;
     this.aiRunning = false;
+    this._matchSession = (this._matchSession || 0) + 1;
     this.uiState.hoverPath = null;
     this.uiState.hoverSafety = null;
+    this.uiState.hoveredEnemy = null;
     this.uiState.priorityTarget = null;
     this.uiState.relationships = null;
     this.uiState.activeIntelContact = null;
@@ -172,6 +176,8 @@ export class GameLoop {
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
     this.ui.announcePhase(this.state);
+    soundEngine.startAmbient(this.state.weather || 'clear');
+    soundEngine.playAdvisorPtt();
 
     if (!this.tutorialShown && !this.state.scenario?.isTutorial) {
       this.tutorialShown = true;
@@ -188,9 +194,19 @@ export class GameLoop {
   }
 
   returnToMenu() {
+    this._matchSession = (this._matchSession || 0) + 1;
     this.inGame = false;
     this.aiRunning = false;
     this.state = null;
+    this.uiState.hoveredEnemy = null;
+    this.uiState.hoverPath = null;
+    this.uiState.hoverSafety = null;
+    this.uiState.activeIntelContact = null;
+    soundEngine.stopAll();
+    this.renderer?.hidePipCam();
+    this.renderer?.resetMatchVisuals?.();
+    this.ui.hideCombatPreview?.();
+    this.ui.hideIntelPopover?.();
     this.ui.showTitle();
   }
 
@@ -215,6 +231,7 @@ export class GameLoop {
     const s = this.state;
     const step = this.uiState.guideStep;
     if (!s || !step) return;
+    soundEngine.playAdvisorPtt();
     if (step.kind === 'toggle_flir') {
       this.toggleCameraMode();
       return;
@@ -579,8 +596,9 @@ export class GameLoop {
     UnitManager.startTeamTurn(this.state, 'enemy');
     AIController.resetAiQueue(this.state);
 
+    const session = this._matchSession || 0;
     let safetyCounter = 0;
-    while (safetyCounter++ < 120 && !this.state.over && this.inGame) {
+    while (safetyCounter++ < 120 && this._matchSession === session && this.state && !this.state.over && this.inGame) {
       const step = AIController.executeNextAiAction(this.state);
       if (!step || step.done) break;
       const act = step.action;
@@ -593,10 +611,11 @@ export class GameLoop {
         this._playStepEffects(act);
         this.ui.updateHud(this.state, this.uiState);
         await sleep(act.type === 'hq' ? 840 : act.type === 'fire' ? 520 : 240);
+        if (this._matchSession !== session || !this.inGame || !this.state) return;
       }
     }
 
-    if (!this.inGame) return;
+    if (this._matchSession !== session || !this.inGame || !this.state) return;
 
     const vic = CombatSystem.checkVictory(this.state);
     if (vic?.over || this.state.over) {

@@ -12,6 +12,7 @@ import {
   NODE_DESTROYED,
   drawDamageSilhouetteDiagram
 } from './damageModel.js';
+import { soundEngine } from './sound.js';
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -426,6 +427,9 @@ export class ImpactCutawayController {
   }
 
   dismiss() {
+    if (this._active) {
+      soundEngine.stopCamAudio();
+    }
     this._active = null;
     if (this._wrap) {
       this._wrap.classList.add('hidden');
@@ -459,6 +463,7 @@ export class ImpactCutawayController {
       seed,
       beforeSectors,
       targetName: def ? t(lang, def.nameKey) : report.targetTypeId,
+      breachSfxPlayed: false,
       elapsed: 0,
       duration
     };
@@ -489,6 +494,10 @@ export class ImpactCutawayController {
     const impactP = 0.24;
     const postP = p > impactP ? clamp((p - impactP) / (1 - impactP), 0, 1) : 0;
     const impacted = p >= impactP;
+    if (impacted && !st.breachSfxPlayed) {
+      st.breachSfxPlayed = true;
+      soundEngine.playImpactBreach(st.report);
+    }
     const rep = st.report;
     const pal = getCutawayPalette(rep.targetFaction);
     const leftW = 308;
