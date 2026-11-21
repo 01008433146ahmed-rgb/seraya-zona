@@ -393,6 +393,32 @@ function paintHdSoilBase(ctx, weather, rng, opts = {}) {
     }
   }
 
+  // Mud-thaw waterlogged rainwater puddles ("раскисшая колея распутицы с лужами")
+  if (weather === 'mud_thaw' && !isFlir) {
+    const puddleCount = trackRuts ? 4 : 3;
+    for (let i = 0; i < puddleCount; i++) {
+      const px = (rng() - 0.5) * 34;
+      const py = (rng() - 0.5) * 14;
+      const rx = 4.2 + rng() * 5.2;
+      const ry = rx * (0.42 + rng() * 0.12);
+      // Dark waterlogged mud rim
+      ctx.fillStyle = 'rgba(20, 15, 10, 0.58)';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 0.4, rx + 1.4, ry + 0.7, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      // Sky-reflecting puddle water surface
+      ctx.fillStyle = 'rgba(82, 102, 118, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      // Crisp pale wet sky highlight
+      ctx.fillStyle = 'rgba(176, 198, 214, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(px - rx * 0.22, py - ry * 0.18, rx * 0.46, ry * 0.34, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   // Dry steppe grass wisps & autumn leaf debris
   if (!isFlir && !urbanDust && weather !== 'winter_frost') {
     ctx.strokeStyle = 'rgba(136, 126, 80, 0.38)';
@@ -496,14 +522,32 @@ function bakeGroundRoad(weather, mask, clutterVariant = 0) {
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
     if (!isFlir) {
-      // Damp rain sheen patches + smeared mud tank treads
-      ctx.fillStyle = 'rgba(98, 114, 126, 0.16)';
+      // Damp rain sheen patches + smeared mud tank treads (intensified wet gloss in mud_thaw!)
+      const isWet = weather === 'mud_thaw';
+      ctx.fillStyle = isWet ? 'rgba(124, 148, 168, 0.30)' : 'rgba(98, 114, 126, 0.16)';
       ctx.beginPath();
-      ctx.ellipse((rng() - 0.5) * 14, (rng() - 0.5) * 6, 7.5, 3.2, 0.25, 0, Math.PI * 2);
+      ctx.ellipse((rng() - 0.5) * 14, (rng() - 0.5) * 6, isWet ? 10.5 : 7.5, isWet ? 4.4 : 3.2, 0.25, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(92, 74, 50, 0.34)';
-      ctx.lineWidth = 2.0;
+      if (isWet) {
+        // Glossy wet asphalt specular reflection streaks along roadbed ("мокрый блеск асфальта")
+        ctx.strokeStyle = 'rgba(172, 198, 218, 0.28)';
+        ctx.lineWidth = 2.6;
+        for (const [x1, y1, x2, y2] of segs) {
+          ctx.beginPath();
+          ctx.moveTo(x1 * 0.72, y1 * 0.72 - 1.4);
+          ctx.lineTo(x2 * 0.72, y2 * 0.72 - 1.4);
+          ctx.stroke();
+        }
+        // Curb rainwater puddle sheen
+        ctx.fillStyle = 'rgba(96, 122, 142, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse((rng() - 0.5) * 12, 3.2 + (rng() - 0.5) * 3, 6.2, 2.4, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = isWet ? 'rgba(78, 60, 38, 0.5)' : 'rgba(92, 74, 50, 0.34)';
+      ctx.lineWidth = isWet ? 2.4 : 2.0;
       ctx.setLineDash([1.6, 2.2]);
       for (const [x1, y1, x2, y2] of segs) {
         ctx.beginPath(); ctx.moveTo(x1, y1 + 2.4); ctx.lineTo(x2, y2 + 2.4); ctx.stroke();
@@ -627,69 +671,60 @@ function bakeGroundRoad(weather, mask, clutterVariant = 0) {
       ctx.stroke();
       ctx.fillStyle = isFlir ? '#626d7a' : '#8c5334';
       ctx.fillRect(px + 2.5, py - 15.2, 2.6, 1.3);
+    } else if (clutterVariant === 4) {
+      // Roadside checkpoint ("дорожный блокпост из блоков ФБС и мешков") on upper/lower shoulders
+      // 1. Precast concrete FBS foundation blocks on upper-left curb
+      const fbsTop = isFlir ? '#4b5562' : '#8b8a82';
+      const fbsLeft = isFlir ? '#3d4550' : '#73726b';
+      const fbsRight = isFlir ? '#293038' : '#504f4a';
+      drawSoftShadow(ctx, -12, -4.5, 8.5, 3.4, 0.44);
+      drawIsoBox(ctx, -13.5, -3.5, 5.2, 2.8, 3.3, {
+        top: fbsTop, left: fbsLeft, right: fbsRight, outline: '#151719', outlineWidth: 0.75
+      });
+      drawIsoBox(ctx, -8.2, -6.2, 4.8, 2.6, 3.1, {
+        top: fbsTop, left: fbsLeft, right: fbsRight, outline: '#151719', outlineWidth: 0.75
+      });
+      // Faded yellow/black hazard stripe on FBS block face
+      if (!isFlir) {
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(-16.2, -6.4, 2.8, 1.3);
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(-15.0, -6.4, 1.0, 1.3);
+      }
+      // 2. Stacked burlap sandbag firing bay on opposite lower-right shoulder
+      const bags = [[10.5, 4.5], [13.5, 3.2], [16.2, 1.9], [12.0, 2.6], [14.8, 1.3]];
+      for (const [bx, by] of bags) {
+        ctx.fillStyle = 'rgba(10, 8, 6, 0.48)';
+        ctx.beginPath(); ctx.ellipse(bx + 0.6, by + 0.7, 2.5, 1.3, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = isFlir ? '#4c5662' : weather === 'winter_frost' ? '#adb6bc' : '#a89468';
+        ctx.beginPath(); ctx.ellipse(bx, by, 2.4, 1.25, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#241e16'; ctx.lineWidth = 0.5; ctx.stroke();
+      }
+      // 3. Raised red-white striped checkpoint pole
+      ctx.strokeStyle = isFlir ? '#748292' : '#d6d3d1';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath(); ctx.moveTo(-12.5, -6.5); ctx.lineTo(-10.5, -14.8); ctx.stroke();
+      if (!isFlir) {
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([1.6, 1.6]);
+        ctx.beginPath(); ctx.moveTo(-12.2, -7.8); ctx.lineTo(-10.7, -14.2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
   });
 }
 
-function bakeGroundWater(weather, variant) {
-  const rng = makeRng(3109 + variant * 199 + weather.charCodeAt(0) * 53);
+/**
+ * Dark Eastern-Front river water (4 open variants + 4 shoreline variants):
+ * - Deep cold dark-slate river surface with angled directional current ripples ("направленная рябь")
+ * - Bank reflections, muddy silt shoals ("илистые отмели") & swaying autumn reeds/cattails ("камыш") on shoreline tiles.
+ */
+function bakeGroundWater(weather, variant, isShore = false) {
+  const rng = makeRng(3109 + variant * 719 + (isShore ? 4099 : 0) + weather.charCodeAt(0) * 53);
   const isFlir = weather === 'flir';
-  return createSprite(76, 46, 38, 23, (ctx) => {
-    ctx.save();
-    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
-    ctx.clip();
-    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
-
-    const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
-    if (isFlir) {
-      g.addColorStop(0, '#13181e');
-      g.addColorStop(0.5, '#0f1318');
-      g.addColorStop(1, '#0b0e12');
-    } else if (weather === 'winter_frost') {
-      g.addColorStop(0, '#92bed8');
-      g.addColorStop(0.5, '#7aaac6');
-      g.addColorStop(1, '#6393b0');
-    } else {
-      g.addColorStop(0, '#184466');
-      g.addColorStop(0.5, '#133752');
-      g.addColorStop(1, '#0d283d');
-    }
-    ctx.fillStyle = g;
-    ctx.fill();
-
-    if (weather === 'winter_frost') {
-      ctx.strokeStyle = 'rgba(235, 246, 255, 0.5)';
-      ctx.lineWidth = 0.75;
-      for (let i = 0; i < 4; i++) {
-        const x1 = (rng() - 0.5) * 32;
-        const y1 = (rng() - 0.5) * 14;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x1 + (rng() - 0.5) * 16, y1 + (rng() - 0.5) * 8);
-        ctx.stroke();
-      }
-    } else {
-      for (let i = 0; i < 6; i++) {
-        const wy = -10 + i * 4 + (rng() - 0.5) * 1.5;
-        const wx = (rng() - 0.5) * 14;
-        ctx.strokeStyle = isFlir
-          ? 'rgba(42, 52, 62, 0.28)'
-          : i % 2 === 0 ? 'rgba(120, 185, 222, 0.22)' : 'rgba(6, 18, 30, 0.34)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(wx - 14, wy);
-        ctx.quadraticCurveTo(wx, wy - 1.4, wx + 14, wy + 0.6);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  });
-}
-
-function bakeGroundBridge(weather, alongX) {
-  const rng = makeRng(4011 + (alongX ? 1 : 2) * 313);
-  const isFlir = weather === 'flir';
-  return createSprite(76, 46, 38, 23, (ctx) => {
+  const frost = weather === 'winter_frost';
+  return createSprite(76, 52, 38, 28, (ctx) => {
     ctx.save();
     isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
@@ -698,52 +733,611 @@ function bakeGroundBridge(weather, alongX) {
     const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
     if (isFlir) {
       g.addColorStop(0, '#12171d');
-      g.addColorStop(1, '#0b0e12');
+      g.addColorStop(0.5, '#0d1116');
+      g.addColorStop(1, '#080b0f');
+    } else if (frost) {
+      g.addColorStop(0, '#8db4cb');
+      g.addColorStop(0.5, '#719bb5');
+      g.addColorStop(1, '#58829d');
     } else {
-      g.addColorStop(0, weather === 'winter_frost' ? '#8eb8d0' : '#163f5e');
-      g.addColorStop(1, weather === 'winter_frost' ? '#6b94ad' : '#0d263b');
+      // Grim dark river water with subtle depth gradient
+      g.addColorStop(0, '#14344c');
+      g.addColorStop(0.5, '#0e283c');
+      g.addColorStop(1, '#091c2b');
     }
     ctx.fillStyle = g;
     ctx.fill();
 
-    const x1 = alongX ? -20 : 20;
-    const y1 = -10;
-    const x2 = alongX ? 20 : -20;
-    const y2 = 10;
+    // Subtle dark current eddies / depth ribbons
+    for (let i = 0; i < 4; i++) {
+      const ex = (rng() - 0.5) * 34;
+      const ey = (rng() - 0.5) * 14;
+      ctx.fillStyle = isFlir
+        ? 'rgba(26, 33, 42, 0.25)'
+        : frost
+          ? 'rgba(210, 232, 248, 0.18)'
+          : 'rgba(5, 14, 24, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 10 + rng() * 8, 3.2 + rng() * 2.2, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    ctx.strokeStyle = 'rgba(4, 9, 15, 0.6)';
-    ctx.lineWidth = 21;
-    ctx.beginPath(); ctx.moveTo(x1, y1 + 3.2); ctx.lineTo(x2, y2 + 3.2); ctx.stroke();
+    if (frost) {
+      // Frozen river ice pressure cracks & drifted snow patches
+      ctx.strokeStyle = 'rgba(235, 246, 255, 0.56)';
+      ctx.lineWidth = 0.75;
+      for (let i = 0; i < 5; i++) {
+        const x1 = (rng() - 0.5) * 34;
+        const y1 = (rng() - 0.5) * 14;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x1 + (rng() - 0.5) * 18, y1 + (rng() - 0.5) * 8);
+        ctx.stroke();
+      }
+    } else {
+      // Angled directional river current ripples ("направленная рябь") following isometric flow
+      for (let i = 0; i < 9; i++) {
+        const rx = (rng() - 0.5) * 36;
+        const ry = -11 + i * 2.6 + (rng() - 0.5) * 1.4;
+        const len = 8 + rng() * 10;
+        ctx.strokeStyle = isFlir
+          ? 'rgba(42, 52, 64, 0.32)'
+          : i % 2 === 0
+            ? 'rgba(118, 174, 208, 0.24)'
+            : 'rgba(5, 16, 28, 0.42)';
+        ctx.lineWidth = i % 3 === 0 ? 1.15 : 0.85;
+        ctx.beginPath();
+        ctx.moveTo(rx - len * 0.5, ry - len * 0.25);
+        ctx.quadraticCurveTo(rx, ry - 1.1, rx + len * 0.5, ry + len * 0.25);
+        ctx.stroke();
+      }
+    }
 
-    ctx.strokeStyle = isFlir ? '#343c46' : '#666b70';
-    ctx.lineWidth = 17.5;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    // Shoreline features: dark bank reflection + muddy silt shoal ("илистая отмель")
+    if (isShore) {
+      const side = variant % 2 === 0 ? -1 : 1;
+      // Dark tree/bank silhouette reflection shimmering on water edge ("отражение берега")
+      ctx.fillStyle = isFlir ? 'rgba(18, 24, 30, 0.48)' : 'rgba(12, 22, 18, 0.44)';
+      ctx.beginPath();
+      ctx.ellipse(side * 12, -5.5, 17, 7.2, side * 0.45, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.strokeStyle = isFlir ? '#222830' : '#404449';
-    ctx.lineWidth = 13.8;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      // Muddy silt & gravel shoal hugging shallow edge
+      ctx.fillStyle = isFlir
+        ? 'rgba(34, 41, 49, 0.65)'
+        : frost
+          ? 'rgba(116, 128, 138, 0.55)'
+          : 'rgba(62, 52, 36, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(side * 16.5, -7.2, 13.5, 5.4, side * 0.46, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.strokeStyle = isFlir ? '#4e5864' : '#959ca3';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(x1, y1 - 8); ctx.lineTo(x2, y2 - 8); ctx.stroke();
-    ctx.strokeStyle = isFlir ? '#2a3038' : '#4e535a';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(x1, y1 + 8); ctx.lineTo(x2, y2 + 8); ctx.stroke();
-
-    ctx.strokeStyle = isFlir ? 'rgba(110, 120, 132, 0.4)' : 'rgba(218, 192, 114, 0.52)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3.5]);
-    ctx.beginPath(); ctx.moveTo(x1 * 0.9, y1 * 0.9); ctx.lineTo(x2 * 0.9, y2 * 0.9); ctx.stroke();
-    ctx.setLineDash([]);
-
-    if (!isFlir) {
-      ctx.fillStyle = 'rgba(138, 72, 40, 0.48)';
-      for (let i = 0; i < 6; i++) {
-        const u = rng();
-        ctx.fillRect(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u + (i % 2 ? 6.5 : -8.5), 2.2, 1.2);
+      // Thin foamy water waterline lapping the silt shoal
+      if (!frost) {
+        ctx.strokeStyle = isFlir ? 'rgba(66, 78, 92, 0.36)' : 'rgba(176, 206, 222, 0.35)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(side * 6, -12.5);
+        ctx.quadraticCurveTo(side * 14, -7.5, side * 24, -2.5);
+        ctx.stroke();
       }
     }
     ctx.restore();
+
+    // Tall swaying river reeds & dark cattails ("камыш") rising cleanly above shoreline water
+    if (isShore) {
+      const side = variant % 2 === 0 ? -1 : 1;
+      const clusters = [
+        [side * 14, -6.5],
+        [side * 19, -3.5],
+        [side * 9.5, -9.2]
+      ];
+      for (const [cx, cy] of clusters) {
+        for (let r = 0; r < 5; r++) {
+          const bx = cx + (rng() - 0.5) * 6.5;
+          const by = cy + (rng() - 0.5) * 2.6;
+          const h = 5.5 + rng() * 5.2;
+          const lean = (rng() - 0.5) * 3.0;
+          ctx.strokeStyle = isFlir
+            ? '#3c4754'
+            : frost
+              ? '#9da9b2'
+              : r % 2 === 0 ? '#786942' : '#564d30';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.quadraticCurveTo(bx + lean * 0.4, by - h * 0.55, bx + lean, by - h);
+          ctx.stroke();
+          // Dark brown velvet cattail head ("початок рогоза")
+          if (!isFlir && r === 1) {
+            ctx.fillStyle = frost ? '#7a6856' : '#4a2f1e';
+            ctx.beginPath();
+            ctx.ellipse(bx + lean * 0.85, by - h * 0.82, 0.95, 2.0, lean * 0.08, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+  });
+}
+
+/**
+ * Isometric 2.5D River Crossings:
+ * - style 'concrete': Capital concrete highway bridge with piers in river foam, guardrails & shell scars
+ * - style 'pontoon': Military PMP floating pontoon bridge with steel floats, wake foam, timber treadway & buoys
+ */
+function bakeGroundBridge(weather, alongX, style = 'concrete', variant = 0) {
+  const rng = makeRng(4011 + (alongX ? 1 : 2) * 313 + (style === 'pontoon' ? 881 : 0) + variant * 97);
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+  return createSprite(76, 52, 38, 28, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    ctx.clip();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+
+    // Dark river surface beneath bridge
+    const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
+    if (isFlir) {
+      g.addColorStop(0, '#12171d');
+      g.addColorStop(1, '#090c10');
+    } else if (frost) {
+      g.addColorStop(0, '#88b2ca');
+      g.addColorStop(1, '#628ca5');
+    } else {
+      g.addColorStop(0, '#13344d');
+      g.addColorStop(1, '#091c2b');
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // Subtle river current ripples passing under span
+    if (!frost) {
+      ctx.strokeStyle = isFlir ? 'rgba(42, 52, 64, 0.28)' : 'rgba(115, 172, 206, 0.22)';
+      ctx.lineWidth = 0.85;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(-22, i * 5.2);
+        ctx.quadraticCurveTo(0, i * 5.2 - 1.2, 22, i * 5.2 + 1.0);
+        ctx.stroke();
+      }
+    }
+
+    const x1 = alongX ? -22 : 22;
+    const y1 = -11;
+    const x2 = alongX ? 22 : -22;
+    const y2 = 11;
+
+    if (style === 'pontoon') {
+      // ── Military PMP Floating Pontoon Bridge ("понтонная переправа") ──
+      // Downstream current wake foam around floating pontoons
+      if (!frost) {
+        ctx.strokeStyle = isFlir ? 'rgba(84, 98, 112, 0.32)' : 'rgba(198, 224, 240, 0.36)';
+        ctx.lineWidth = 1.1;
+        for (const u of [0.22, 0.5, 0.78]) {
+          const px = x1 + (x2 - x1) * u;
+          const py = y1 + (y2 - y1) * u;
+          ctx.beginPath();
+          ctx.ellipse(px, py + 2.5, 12.5, 6.2, alongX ? -0.46 : 0.46, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // Shadow under floating pontoons
+      ctx.strokeStyle = 'rgba(4, 9, 15, 0.58)';
+      ctx.lineWidth = 22;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 2.2); ctx.lineTo(x2, y2 + 2.2); ctx.stroke();
+
+      // Olive steel pontoon hulls protruding on both flanks
+      ctx.strokeStyle = isFlir ? '#39434e' : '#4a5738';
+      ctx.lineWidth = 19.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+      // Steel/timber ribbed deck surface
+      ctx.strokeStyle = isFlir ? '#2c343d' : '#5b5241';
+      ctx.lineWidth = 13.6;
+      ctx.beginPath(); ctx.moveTo(x1, y1 - 0.5); ctx.lineTo(x2, y2 - 0.5); ctx.stroke();
+
+      // Cross-deck pontoon joint ribs & steel tread strips
+      for (let i = 0; i <= 8; i++) {
+        const u = i / 8;
+        const rx = x1 + (x2 - x1) * u;
+        const ry = y1 + (y2 - y1) * u;
+        const nx = alongX ? 4.8 : -4.8;
+        const ny = -9.2;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(14, 18, 14, 0.72)' : 'rgba(168, 158, 134, 0.34)';
+        ctx.lineWidth = i % 2 === 0 ? 1.2 : 0.8;
+        ctx.beginPath();
+        ctx.moveTo(rx - nx, ry - ny);
+        ctx.lineTo(rx + nx, ry + ny);
+        ctx.stroke();
+      }
+
+      // Pontoon wheel-guard steel curbs + orange mooring buoys
+      ctx.strokeStyle = isFlir ? '#5a6674' : '#738259';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(x1, y1 - 6.8); ctx.lineTo(x2, y2 - 6.8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 6.4); ctx.lineTo(x2, y2 + 6.4); ctx.stroke();
+
+      if (!isFlir) {
+        for (const u of [0.25, 0.75]) {
+          const bx = x1 + (x2 - x1) * u + (alongX ? -7 : 7);
+          const by = y1 + (y2 - y1) * u + 8.5;
+          ctx.fillStyle = '#ea580c';
+          ctx.beginPath(); ctx.arc(bx, by, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    } else {
+      // ── Capital Concrete Highway Bridge ("капитальный бетонный мост с опорами и отбойниками") ──
+      // Submerged concrete support piers descending into river + water foam rings
+      for (const u of [0.28, 0.72]) {
+        const px = x1 + (x2 - x1) * u;
+        const py = y1 + (y2 - y1) * u;
+        // Pier concrete pillar visible below deck
+        ctx.fillStyle = isFlir ? '#2d353e' : '#585c60';
+        ctx.fillRect(px - 3.6, py + 4.5, 7.2, 7.8);
+        ctx.fillStyle = isFlir ? '#1e242b' : '#3d4044';
+        ctx.fillRect(px, py + 4.5, 3.6, 7.8);
+        if (!frost) {
+          ctx.strokeStyle = isFlir ? 'rgba(76, 88, 102, 0.35)' : 'rgba(195, 224, 240, 0.42)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.ellipse(px, py + 11.4, 5.2, 2.0, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // Deep bridge cast shadow onto river surface
+      ctx.strokeStyle = 'rgba(4, 9, 15, 0.65)';
+      ctx.lineWidth = 22.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 4.2); ctx.lineTo(x2, y2 + 4.2); ctx.stroke();
+
+      // Reinforced concrete girder deck underside
+      ctx.strokeStyle = isFlir ? '#343c46' : '#6b7075';
+      ctx.lineWidth = 18.8;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 1.2); ctx.lineTo(x2, y2 + 1.2); ctx.stroke();
+
+      // Wet dark asphalt roadway deck
+      ctx.strokeStyle = isFlir ? '#20262e' : weather === 'mud_thaw' ? '#343a42' : '#3d4147';
+      ctx.lineWidth = 14.2;
+      ctx.beginPath(); ctx.moveTo(x1, y1 - 0.6); ctx.lineTo(x2, y2 - 0.6); ctx.stroke();
+
+      // Wet specular asphalt sheen on bridge in mud_thaw
+      if (!isFlir && weather === 'mud_thaw') {
+        ctx.strokeStyle = 'rgba(162, 188, 210, 0.25)';
+        ctx.lineWidth = 3.0;
+        ctx.beginPath(); ctx.moveTo(x1 * 0.7, y1 * 0.7 - 1.5); ctx.lineTo(x2 * 0.7, y2 * 0.7 - 1.5); ctx.stroke();
+      }
+
+      // Raised concrete jersey barriers & steel guardrails ("отбойники")
+      ctx.strokeStyle = isFlir ? '#54606d' : '#a0a6ad';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.moveTo(x1, y1 - 8.6); ctx.lineTo(x2, y2 - 8.6); ctx.stroke();
+      ctx.strokeStyle = isFlir ? '#2e353f' : '#53585f';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 7.2); ctx.lineTo(x2, y2 + 7.2); ctx.stroke();
+
+      // Steel railing posts along both sides
+      ctx.fillStyle = isFlir ? '#6b7888' : '#cbd5e1';
+      for (let i = 1; i <= 5; i++) {
+        const u = i / 6;
+        const rx = x1 + (x2 - x1) * u;
+        const ry = y1 + (y2 - y1) * u;
+        ctx.fillRect(rx - 0.7, ry - 11.2, 1.4, 2.8);
+        ctx.fillRect(rx - 0.7, ry + 5.2, 1.4, 2.5);
+      }
+
+      // Faded yellow center lane markings
+      ctx.strokeStyle = isFlir ? 'rgba(110, 120, 132, 0.42)' : 'rgba(218, 192, 114, 0.56)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3.2, 3.6]);
+      ctx.beginPath(); ctx.moveTo(x1 * 0.9, y1 * 0.9 - 0.6); ctx.lineTo(x2 * 0.9, y2 * 0.9 - 0.6); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Artillery shell blast scars & chipped parapet marks ("следы обстрелов")
+      const blastCount = variant === 1 ? 3 : 2;
+      for (let b = 0; b < blastCount; b++) {
+        const u = 0.26 + b * 0.28 + (rng() - 0.5) * 0.08;
+        const bx = x1 + (x2 - x1) * u + (rng() - 0.5) * 3.5;
+        const by = y1 + (y2 - y1) * u + (b % 2 ? 4.2 : -5.0);
+        ctx.fillStyle = 'rgba(12, 10, 9, 0.75)';
+        ctx.beginPath(); ctx.ellipse(bx, by, 3.6, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = isFlir ? '#48525e' : '#857f74';
+        ctx.fillRect(bx - 1.5, by - 0.7, 2.4, 1.2);
+      }
+      if (!isFlir) {
+        ctx.fillStyle = 'rgba(138, 72, 40, 0.45)';
+        for (let i = 0; i < 5; i++) {
+          const u = rng();
+          ctx.fillRect(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u + (i % 2 ? 6.0 : -9.0), 2.2, 1.2);
+        }
+      }
+    }
+    ctx.restore();
+  });
+}
+
+/**
+ * Demolished bridge span ("разрушенные пролёты при сносе моста"):
+ * Broken jagged concrete abutments collapsing into churning dark river water with bent rusty rebar.
+ */
+function bakeBrokenBridge(weather, alongX) {
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+  return createSprite(76, 52, 38, 28, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    ctx.clip();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+
+    const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
+    if (isFlir) {
+      g.addColorStop(0, '#12171d');
+      g.addColorStop(1, '#080b0f');
+    } else if (frost) {
+      g.addColorStop(0, '#84acc4');
+      g.addColorStop(1, '#5a829c');
+    } else {
+      g.addColorStop(0, '#12324a');
+      g.addColorStop(1, '#081826');
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    const dir = alongX ? 1 : -1;
+    // Swirling white river foam around collapsed underwater concrete rubble
+    if (!frost) {
+      ctx.strokeStyle = isFlir ? 'rgba(84, 96, 110, 0.4)' : 'rgba(205, 228, 242, 0.48)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(0, 1.5, 11, 5.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = isFlir ? '#232a32' : '#4a4e52';
+      ctx.fillRect(-3.5, -1, 5.2, 3.0);
+      ctx.fillRect(2.2, 2.0, 4.0, 2.2);
+    }
+
+    // Two shattered jagged abutment stumps jutting from opposite banks
+    const drawStump = (endSign) => {
+      const xStart = endSign * dir * 24;
+      const yStart = endSign * 12;
+      const xTip = endSign * dir * 7.5;
+      const yTip = endSign * 3.8;
+
+      // Cast shadow onto dark river
+      ctx.strokeStyle = 'rgba(4, 8, 12, 0.68)';
+      ctx.lineWidth = 19;
+      ctx.beginPath(); ctx.moveTo(xStart, yStart + 3.2); ctx.lineTo(xTip, yTip + 3.2); ctx.stroke();
+
+      // Fractured concrete deck stub
+      ctx.strokeStyle = isFlir ? '#38414c' : '#6f7479';
+      ctx.lineWidth = 16.5;
+      ctx.beginPath(); ctx.moveTo(xStart, yStart); ctx.lineTo(xTip, yTip); ctx.stroke();
+
+      // Scorched asphalt top
+      ctx.strokeStyle = isFlir ? '#20262e' : '#32363b';
+      ctx.lineWidth = 12.2;
+      ctx.beginPath(); ctx.moveTo(xStart, yStart - 0.5); ctx.lineTo(xTip, yTip - 0.5); ctx.stroke();
+
+      // Soot blast char at sheared edge
+      ctx.fillStyle = 'rgba(10, 9, 8, 0.8)';
+      ctx.beginPath(); ctx.ellipse(xTip, yTip, 6.2, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Twisted rusted steel rebar rods poking out over the water gap
+      ctx.strokeStyle = isFlir ? '#6c7a8a' : '#a1532b';
+      ctx.lineWidth = 1.05;
+      for (const off of [-4.2, -1.2, 1.8, 4.4]) {
+        ctx.beginPath();
+        ctx.moveTo(xTip, yTip + off);
+        ctx.lineTo(xTip - endSign * dir * 5.2, yTip + off + 1.8);
+        ctx.stroke();
+      }
+    };
+
+    drawStump(-1);
+    drawStump(1);
+    ctx.restore();
+  });
+}
+
+/**
+ * Industrial Zone ground tiles for Avdiivka / Siege / Industrial maps (4 variants):
+ * Variants 0 & 1: Steel railway tracks on weathered wooden sleepers ("железнодорожные пути со шпалами")
+ * Variants 2 & 3: Oil-stained concrete factory yard slabs, coal dust & industrial grates.
+ */
+function bakeIndustrialGround(weather, variant) {
+  const rng = makeRng(4783 + variant * 1993 + weather.charCodeAt(0) * 71);
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+
+  return createSprite(76, 46, 38, 23, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    ctx.clip();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+
+    // Dark industrial concrete / coal-dust base
+    const g = ctx.createLinearGradient(-HW, -HH, HW, HH);
+    if (isFlir) {
+      g.addColorStop(0, '#272d35');
+      g.addColorStop(1, '#181c22');
+    } else if (frost) {
+      g.addColorStop(0, '#6c767f');
+      g.addColorStop(1, '#4c545c');
+    } else {
+      g.addColorStop(0, '#3e3d3a');
+      g.addColorStop(0.5, '#33322f');
+      g.addColorStop(1, '#262523');
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // Coal dust & dark oil blotches
+    for (let i = 0; i < 9; i++) {
+      ctx.fillStyle = isFlir
+        ? 'rgba(14, 17, 22, 0.34)'
+        : i % 2 === 0 ? 'rgba(16, 16, 18, 0.42)' : 'rgba(116, 66, 36, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse((rng() - 0.5) * 44, (rng() - 0.5) * 20, 4 + rng() * 7, 2 + rng() * 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (variant === 0 || variant === 1) {
+      // Crushed grey ballast gravel bed + railway sleepers + twin steel rails ("ж/д пути со шпалами")
+      const alongX = variant === 0;
+      const x1 = alongX ? -24 : 24;
+      const y1 = -12;
+      const x2 = alongX ? 24 : -24;
+      const y2 = 12;
+
+      // Crushed stone railway ballast
+      ctx.strokeStyle = isFlir ? '#2e3640' : frost ? '#7c8690' : '#59554d';
+      ctx.lineWidth = 14.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+      // Creosote wooden sleepers ("деревянные шпалы")
+      ctx.strokeStyle = isFlir ? '#1e242c' : '#3a2c20';
+      ctx.lineWidth = 2.0;
+      const nx = alongX ? 2.6 : -2.6;
+      const ny = -5.2;
+      for (let i = 0; i <= 11; i++) {
+        const u = i / 11;
+        const sx = x1 + (x2 - x1) * u;
+        const sy = y1 + (y2 - y1) * u;
+        ctx.beginPath();
+        ctx.moveTo(sx - nx, sy - ny);
+        ctx.lineTo(sx + nx, sy + ny);
+        ctx.stroke();
+      }
+
+      // Twin glinting rusted steel rails
+      for (const off of [-3.0, 3.0]) {
+        const ox = (alongX ? -0.5 : 0.5) * off;
+        const oy = off;
+        ctx.strokeStyle = isFlir ? '#4d5866' : '#7a4a2e';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy); ctx.lineTo(x2 + ox, y2 + oy); ctx.stroke();
+        ctx.strokeStyle = isFlir ? '#8494a6' : '#b8c0c8';
+        ctx.lineWidth = 0.65;
+        ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy - 0.4); ctx.lineTo(x2 + ox, y2 + oy - 0.4); ctx.stroke();
+      }
+    } else {
+      // Heavy precast factory concrete yard slabs + rusted steel drainage grating
+      ctx.strokeStyle = 'rgba(12, 14, 16, 0.55)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-20, -10); ctx.lineTo(20, 10);
+      ctx.moveTo(20, -10); ctx.lineTo(-20, 10);
+      ctx.moveTo(-10, -15); ctx.lineTo(30, 5);
+      ctx.stroke();
+
+      // Industrial iron floor grate
+      ctx.fillStyle = '#14171a';
+      ctx.fillRect(-5, -2.5, 10, 5);
+      ctx.strokeStyle = isFlir ? '#5a6674' : '#785038';
+      ctx.lineWidth = 0.7;
+      for (let gx = -3.5; gx <= 3.5; gx += 2.2) {
+        ctx.beginPath(); ctx.moveTo(gx, -2.5); ctx.lineTo(gx, 2.5); ctx.stroke();
+      }
+    }
+    ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'rubble');
+  });
+}
+
+/**
+ * Steppe Fortified Zone ground variants (4 deterministic variants for defense / highway_ambush):
+ * - Variants 0 & 2: Staggered rows of concrete pyramidal "dragon's teeth" ("зубы дракона") + wire
+ * - Variants 1 & 3: Excavated anti-tank ditch ("противотанковый ров") with clay berm & rainwater
+ */
+function bakeFortifiedGrass(weather, variant) {
+  const rng = makeRng(5527 + variant * 2113 + weather.charCodeAt(0) * 61);
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+
+  return createSprite(76, 50, 38, 26, (ctx) => {
+    ctx.save();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    ctx.clip();
+    isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
+    paintHdSoilBase(ctx, weather, rng, { darker: variant >= 2, trackRuts: variant === 2 });
+
+    if (variant === 1 || variant === 3) {
+      // ── Excavated Anti-Tank Ditch ("противотанковый ров") ──
+      const alongX = variant === 1;
+      const x1 = alongX ? -22 : 22;
+      const y1 = -11;
+      const x2 = alongX ? 22 : -22;
+      const y2 = 11;
+
+      // Pale clay excavated spoil embankment on upper side
+      ctx.strokeStyle = isFlir ? '#343c46' : frost ? '#929ca4' : '#7a6343';
+      ctx.lineWidth = 14.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x1, y1 - 3.6); ctx.lineTo(x2, y2 - 3.6); ctx.stroke();
+
+      // Steep shadowed ditch cut wall
+      ctx.strokeStyle = isFlir ? '#1c2128' : '#3a2b1c';
+      ctx.lineWidth = 10.5;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 0.8); ctx.lineTo(x2, y2 + 0.8); ctx.stroke();
+
+      // Deep shadowed ditch trough floor
+      ctx.strokeStyle = '#0e0b08';
+      ctx.lineWidth = 5.4;
+      ctx.beginPath(); ctx.moveTo(x1, y1 + 1.6); ctx.lineTo(x2, y2 + 1.6); ctx.stroke();
+
+      // Muddy rainwater gleaming in ditch bottom (especially in mud_thaw)
+      if (!isFlir && !frost) {
+        ctx.strokeStyle = weather === 'mud_thaw' ? 'rgba(92, 118, 136, 0.56)' : 'rgba(72, 92, 102, 0.32)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(x1 * 0.65, y1 * 0.65 + 2.0); ctx.lineTo(x2 * 0.65, y2 * 0.65 + 2.0); ctx.stroke();
+      }
+    } else {
+      // ── Staggered Concrete Pyramidal "Dragon's Teeth" ("зубы дракона") ──
+      // Concertina wire line threading behind the pyramids
+      ctx.strokeStyle = isFlir ? 'rgba(92, 104, 118, 0.45)' : 'rgba(130, 134, 138, 0.52)';
+      ctx.lineWidth = 0.7;
+      for (let w = -15; w <= 15; w += 4.2) {
+        ctx.beginPath();
+        ctx.ellipse(w, -w * 0.42 - 3.2, 2.8, 1.8, 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const teeth = variant === 0
+        ? [[-13, -5.5], [-4.5, -1.5], [4.5, 2.5], [13.5, 6.2], [-10, 3.2], [-1, 7.2]]
+        : [[-13, 5.5], [-4, 1.2], [5, -3.0], [13.5, -6.8], [-3, -7.2], [6.5, 4.8]];
+      for (const [tx, ty] of teeth) {
+        // Pyramid cast shadow
+        ctx.fillStyle = 'rgba(8, 10, 12, 0.48)';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty + 1.8); ctx.lineTo(tx + 5.8, ty + 0.6); ctx.lineTo(tx + 2.6, ty - 2.0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit NW concrete pyramid face
+        ctx.fillStyle = isFlir ? '#525d6a' : frost ? '#bccad4' : '#9c9990';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 6.2); ctx.lineTo(tx - 3.6, ty + 0.5); ctx.lineTo(tx, ty + 2.1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Shaded SE concrete pyramid face
+        ctx.fillStyle = isFlir ? '#323a44' : frost ? '#84929e' : '#63615a';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 6.2); ctx.lineTo(tx, ty + 2.1); ctx.lineTo(tx + 3.6, ty + 0.5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#181a1d';
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 6.2); ctx.lineTo(tx - 3.6, ty + 0.5); ctx.lineTo(tx, ty + 2.1); ctx.lineTo(tx + 3.6, ty + 0.5);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
   });
 }
 
@@ -1129,44 +1723,94 @@ function bakeGroundUrbanBase(weather, variant) {
   });
 }
 
-function bakeGroundMinefield(weather, visible) {
-  const rng = makeRng(9931 + (visible ? 17 : 3));
+/**
+ * Minefield tiles (3 deterministic visible variants with TM-62 mines, red-white wooden warning stakes,
+ * hazard tape cord & triangular warning signboards — "таблички и вешки минных полей").
+ */
+function bakeGroundMinefield(weather, visible, variant = 0) {
+  const rng = makeRng(9931 + (visible ? 17 + variant * 613 : 3));
   const isFlir = weather === 'flir';
-  return createSprite(76, 46, 38, 23, (ctx) => {
+  return createSprite(76, 52, 38, 28, (ctx) => {
     ctx.save();
     isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
     ctx.clip();
     isoDiamondPath(ctx, HW + 0.65, HH + 0.4);
-    paintHdSoilBase(ctx, weather, rng, { darker: false });
+    paintHdSoilBase(ctx, weather, rng, { darker: variant === 1 });
 
     if (visible) {
-      const mines = [[-9, 1.5], [7, -2.5], [1, 4.8], [-2, -4.5]];
+      const mines = variant === 1
+        ? [[-10, -1.5], [8, 2.2], [-2, 5.2], [4, -4.5]]
+        : variant === 2
+          ? [[-7, 3.2], [9, -1.8], [-3, -4.8], [3, 4.2]]
+          : [[-9, 1.5], [7, -2.5], [1, 4.8], [-2, -4.5]];
       for (const [mx, my] of mines) {
-        ctx.fillStyle = 'rgba(10, 8, 6, 0.55)';
+        // Disturbed soil ring around buried anti-tank mine
+        ctx.fillStyle = isFlir ? 'rgba(12, 16, 20, 0.5)' : 'rgba(28, 21, 13, 0.56)';
         ctx.beginPath();
-        ctx.ellipse(mx + 0.6, my + 0.6, 3.2, 1.7, 0, 0, Math.PI * 2);
+        ctx.ellipse(mx, my + 0.3, 4.4, 2.2, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = isFlir ? '#626f7d' : '#384030';
+        ctx.fillStyle = isFlir ? '#626f7d' : '#3a4531';
         ctx.beginPath();
-        ctx.ellipse(mx, my, 3.0, 1.6, 0, 0, Math.PI * 2);
+        ctx.ellipse(mx, my, 3.0, 1.55, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ef4444';
+        ctx.fillStyle = isFlir ? '#dce8f5' : '#ef4444';
         ctx.beginPath();
         ctx.arc(mx, my - 0.2, 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.strokeStyle = isFlir ? '#9aa6b2' : '#785a38';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(0, -1); ctx.lineTo(0, -8); ctx.stroke();
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath(); ctx.moveTo(0, -11.5); ctx.lineTo(4.2, -5.5); ctx.lineTo(-4.2, -5.5); ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#1e1b18';
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
     }
     ctx.restore();
     paintSeamlessEdgeFeathers(ctx, rng, weather, 'soil');
+
+    if (visible) {
+      // Red-white wooden warning stakes ("вешки минных полей") + tensioned hazard tape
+      const stakes = variant === 1
+        ? [[-13, -3], [11, 2.5]]
+        : variant === 2
+          ? [[-11, 3.5], [12, -3.2]]
+          : [[-12, -1], [12, 1.5]];
+      // Tensioned hazard tape between stakes
+      ctx.strokeStyle = isFlir ? 'rgba(180, 196, 212, 0.55)' : 'rgba(239, 68, 68, 0.72)';
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([2.2, 1.8]);
+      ctx.beginPath();
+      ctx.moveTo(stakes[0][0], stakes[0][1] - 6.5);
+      ctx.quadraticCurveTo(0, (stakes[0][1] + stakes[1][1]) * 0.5 - 4.0, stakes[1][0], stakes[1][1] - 6.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const [sx, sy] of stakes) {
+        ctx.strokeStyle = isFlir ? '#9aa8b8' : '#785a38';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath(); ctx.moveTo(sx, sy + 0.5); ctx.lineTo(sx, sy - 8.5); ctx.stroke();
+        // Red & white striped tip
+        ctx.fillStyle = isFlir ? '#ffffff' : '#f8fafc';
+        ctx.fillRect(sx - 0.9, sy - 9.2, 1.8, 2.2);
+        ctx.fillStyle = isFlir ? '#64748b' : '#dc2626';
+        ctx.fillRect(sx - 0.9, sy - 7.0, 1.8, 2.0);
+      }
+
+      // Triangular minefield hazard signboard ("табличка «МИНЫ»")
+      const signX = variant === 1 ? -1.5 : variant === 2 ? 2.0 : 0;
+      const signY = variant === 1 ? -1.5 : -1.0;
+      ctx.strokeStyle = isFlir ? '#9aa6b2' : '#574632';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath(); ctx.moveTo(signX, signY + 1); ctx.lineTo(signX, signY - 8.5); ctx.stroke();
+      ctx.fillStyle = isFlir ? '#dce8f5' : '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(signX, signY - 13.0);
+      ctx.lineTo(signX + 4.8, signY - 6.0);
+      ctx.lineTo(signX - 4.8, signY - 6.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = isFlir ? '#14181e' : '#b91c1c';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      // Tiny skull/exclamation mark inside warning triangle
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(signX - 0.55, signY - 10.6, 1.1, 2.4);
+      ctx.fillRect(signX - 0.55, signY - 7.6, 1.1, 1.0);
+    }
   });
 }
 
@@ -1701,6 +2345,291 @@ function bakeWarehouseHangar(weather, variant) {
       ctx.fillRect(vx - 1.8, vy - 3.6, 3.6, 3.6);
       ctx.fillStyle = '#252a30';
       ctx.fillRect(vx - 2.3, vy - 4.4, 4.6, 1.1);
+    }
+  });
+}
+
+/**
+ * 4 Iconic Donbas Industrial Zone / Avdiivka 2.5D Structures (96×92 logical = 192×184 px @ 2x):
+ *   0: Rusted elevated industrial pipelines on concrete trestles ("ржавые трубопроводы")
+ *   1: Twin horizontal factory fuel/chemical cisterns & catwalk ("заводские цистерны")
+ *   2: Soviet precast diamond-pattern concrete perimeter fence ПО-2 + substation ("бетонные заборы")
+ *   3: Dark terraced Donbas coal slag heap / terrikon ("тёмный угольный отвал / террикон")
+ */
+function bakeIndustrialFeature(weather, variant) {
+  const rng = makeRng(12799 + variant * 2381 + weather.charCodeAt(0) * 47);
+  const isFlir = weather === 'flir';
+  const frost = weather === 'winter_frost';
+
+  return createSprite(96, 92, 48, 68, (ctx) => {
+    const kind = variant % 4;
+
+    if (kind === 0) {
+      // ── 0. Rusted Elevated Industrial Pipelines ("ржавые трубопроводы") ──
+      drawSoftShadow(ctx, 2, 4.5, 25, 11, 0.44);
+      // Concrete trestle H-supports standing along isometric diagonal
+      const supports = [[-16, -7], [0, 1], [16, 9]];
+      for (const [sx, sy] of supports) {
+        drawIsoBox(ctx, sx, sy + 2.5, 3.2, 3.2, 13.5, {
+          top: isFlir ? '#4a5562' : frost ? '#aebac4' : '#7f7d76',
+          left: isFlir ? '#3c4652' : '#6c6a64',
+          right: isFlir ? '#283038' : '#4a4945',
+          outline: '#131619',
+          outlineWidth: 0.8
+        });
+      }
+      // Twin thick weathered oxidized industrial pipes running overhead
+      for (const offY of [0, -4.6]) {
+        ctx.strokeStyle = '#111418';
+        ctx.lineWidth = 5.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-24, -19 + offY); ctx.lineTo(24, 5 + offY);
+        ctx.stroke();
+
+        ctx.strokeStyle = isFlir ? '#4d5866' : offY === 0 ? '#74513a' : '#58626b';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(-24, -19 + offY); ctx.lineTo(24, 5 + offY);
+        ctx.stroke();
+
+        // Top sunlit pipe highlight ridge + flange collar rings
+        ctx.strokeStyle = isFlir ? 'rgba(145, 160, 178, 0.55)' : 'rgba(218, 198, 178, 0.42)';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(-23, -20.2 + offY); ctx.lineTo(23, 3.8 + offY);
+        ctx.stroke();
+      }
+      // Overhead pipe expansion U-loop & rusted red valve wheel in center
+      ctx.strokeStyle = isFlir ? '#5a6674' : '#855336';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -14.5); ctx.lineTo(-6, -24); ctx.lineTo(6, -18); ctx.lineTo(6, -8.5);
+      ctx.stroke();
+      if (!isFlir) {
+        ctx.strokeStyle = '#b91c1c';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.arc(0, -21, 2.5, 0, Math.PI * 2); ctx.stroke();
+      }
+    } else if (kind === 1) {
+      // ── 1. Twin Horizontal Factory Cisterns ("заводские цистерны") ──
+      drawSoftShadow(ctx, 2, 7.5, 25, 11.5, 0.5);
+      const drawCistern = (cx, cy, bodyCol, darkCol, hiCol) => {
+        // Concrete cradle saddles
+        for (const ox of [-7, 7]) {
+          drawIsoBox(ctx, cx + ox, cy + ox * 0.5 + 4.5, 3.2, 3.4, 4.2, {
+            top: isFlir ? '#424c58' : '#7a7872',
+            left: isFlir ? '#343c46' : '#63615c',
+            right: isFlir ? '#242a32' : '#42403c',
+            outline: '#121518',
+            outlineWidth: 0.75
+          });
+        }
+        // 2.5D cylindrical steel tank body aligned along SE axis
+        ctx.save();
+        ctx.translate(cx, cy - 3.5);
+        // Main shaded drum barrel
+        ctx.fillStyle = darkCol;
+        ctx.beginPath();
+        ctx.moveTo(-12, -10.5); ctx.lineTo(12, 1.5);
+        ctx.arc(12, 5.5, 4.4, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.lineTo(-12, -2.5);
+        ctx.arc(-12, -6.5, 4.4, Math.PI * 0.5, -Math.PI * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#111418';
+        ctx.lineWidth = 1.05;
+        ctx.stroke();
+
+        // Sunlit upper cylindrical curve
+        ctx.fillStyle = bodyCol;
+        ctx.beginPath();
+        ctx.moveTo(-12, -10.5); ctx.lineTo(12, 1.5);
+        ctx.lineTo(12, 5.0); ctx.lineTo(-12, -7.0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Specular ridge along top of tank
+        ctx.strokeStyle = hiCol;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath(); ctx.moveTo(-11, -9.2); ctx.lineTo(11, 1.8); ctx.stroke();
+
+        // Steel tank seam bands + rust streaks + red hazard stripe
+        for (const u of [-0.45, 0, 0.45]) {
+          const rx = u * 20;
+          const ry = u * 10 - 2;
+          ctx.strokeStyle = 'rgba(14, 17, 20, 0.55)';
+          ctx.lineWidth = 0.85;
+          ctx.beginPath(); ctx.moveTo(rx, ry - 3.6); ctx.lineTo(rx, ry + 4.0); ctx.stroke();
+        }
+        if (!isFlir) {
+          ctx.strokeStyle = 'rgba(185, 58, 36, 0.62)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath(); ctx.moveTo(2, -1.5); ctx.lineTo(2, 5.0); ctx.stroke();
+        }
+        // End cap dome
+        ctx.fillStyle = darkCol;
+        ctx.beginPath(); ctx.ellipse(12, 5.5, 3.6, 4.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#111418'; ctx.lineWidth = 0.9; ctx.stroke();
+        ctx.restore();
+      };
+
+      const bodyA = isFlir ? '#4a5562' : frost ? '#9eb0bc' : '#7b8085';
+      const darkA = isFlir ? '#2d353e' : frost ? '#70808c' : '#4d5156';
+      const hiA = isFlir ? 'rgba(145, 160, 178, 0.5)' : 'rgba(225, 232, 238, 0.45)';
+      drawCistern(-6, -4.5, bodyA, darkA, hiA);
+      drawCistern(6, 4.0, isFlir ? '#444f5c' : '#6c5a4c', isFlir ? '#2a313a' : '#45382e', hiA);
+
+      // Steel catwalk ladder connecting tanks
+      ctx.strokeStyle = isFlir ? '#687686' : '#3a3f46';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(-4, -14.5); ctx.lineTo(7, -6.5);
+      ctx.moveTo(-1, -16); ctx.lineTo(10, -8);
+      ctx.stroke();
+    } else if (kind === 2) {
+      // ── 2. Precast Soviet Concrete Fence ПО-2 + Factory Substation ("бетонные заборы") ──
+      drawSoftShadow(ctx, 1, 5.5, 24, 10.5, 0.44);
+      // Small brick/concrete electrical transformer kiosk behind fence
+      drawIsoBox(ctx, -6, 1.5, 10, 9, 11.5, {
+        top: isFlir ? '#3e4752' : frost ? '#aebcc7' : '#585c62',
+        left: isFlir ? '#343c46' : '#6f6c65',
+        right: isFlir ? '#222830' : '#4a4844',
+        edgeLight: 'rgba(220, 224, 228, 0.3)',
+        outline: '#121518',
+        outlineWidth: 0.95
+      });
+      // High-voltage warning decal & roof ceramic insulators
+      if (!isFlir) {
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(-13.5, -5.8, 3.2, 3.2);
+      }
+      ctx.strokeStyle = isFlir ? '#768494' : '#94a3b8';
+      ctx.lineWidth = 1.0;
+      for (const ox of [-9, -6, -3]) {
+        ctx.beginPath(); ctx.moveTo(ox, -13); ctx.lineTo(ox, -17.5); ctx.stroke();
+      }
+
+      // Iconic Soviet PO-2 diamond-relief precast concrete wall panels ("забор ПО-2")
+      const slabs = [[-14, 7.5], [-6, 11.5], [2, 15.5], [10, 11.5], [18, 7.5]];
+      for (let i = 0; i < slabs.length - 1; i++) {
+        const [x1, y1] = slabs[i];
+        const [x2, y2] = slabs[i + 1];
+        const isBreached = i === 1;
+        const h = isBreached ? 5.2 : 9.8;
+        ctx.fillStyle = isFlir ? '#424c58' : i < 2 ? '#83827a' : '#63625c';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 - h); ctx.lineTo(x1, y1 - h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#191b1e';
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+
+        // Embossed diamond-grid relief characteristic of Soviet PO-2 slabs
+        if (!isBreached) {
+          const mx = (x1 + x2) * 0.5;
+          const my = (y1 + y2) * 0.5 - h * 0.5;
+          ctx.strokeStyle = 'rgba(20, 22, 24, 0.45)';
+          ctx.lineWidth = 0.65;
+          ctx.beginPath();
+          ctx.moveTo(mx - 2.6, my); ctx.lineTo(mx, my - 2.4);
+          ctx.lineTo(mx + 2.6, my); ctx.lineTo(mx, my + 2.4);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    } else {
+      // ── 3. Dark Coal Slag Heap / Terrikon ("тёмный угольный отвал / террикон") ──
+      drawSoftShadow(ctx, 3, 7.5, 29, 13.5, 0.58);
+
+      // Dark coal-scree basal apron
+      ctx.fillStyle = isFlir ? 'rgba(18, 22, 28, 0.68)' : 'rgba(22, 22, 24, 0.68)';
+      ctx.beginPath();
+      ctx.ellipse(0, 5.5, 28, 12.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit NW coal slag slope face
+      const gLeft = ctx.createLinearGradient(-24, -26, 2, 10);
+      if (isFlir) {
+        gLeft.addColorStop(0, '#3a434e');
+        gLeft.addColorStop(0.5, '#2b323b');
+        gLeft.addColorStop(1, '#1c2128');
+      } else if (frost) {
+        gLeft.addColorStop(0, '#9aa8b4');
+        gLeft.addColorStop(0.45, '#596068');
+        gLeft.addColorStop(1, '#313438');
+      } else {
+        gLeft.addColorStop(0, '#444549');
+        gLeft.addColorStop(0.5, '#303134');
+        gLeft.addColorStop(1, '#202124');
+      }
+      ctx.fillStyle = gLeft;
+      ctx.beginPath();
+      ctx.moveTo(-26, 4.5);
+      ctx.lineTo(-14, -14);
+      ctx.lineTo(-2, -31);
+      ctx.lineTo(4, -28.5);
+      ctx.lineTo(0, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Deep shadowed SE anthracite slope face
+      const gRight = ctx.createLinearGradient(0, -30, 26, 8);
+      if (isFlir) {
+        gRight.addColorStop(0, '#262d36');
+        gRight.addColorStop(1, '#13171d');
+      } else if (frost) {
+        gRight.addColorStop(0, '#6a747e');
+        gRight.addColorStop(1, '#24272b');
+      } else {
+        gRight.addColorStop(0, '#292a2e');
+        gRight.addColorStop(0.6, '#1a1b1e');
+        gRight.addColorStop(1, '#121316');
+      }
+      ctx.fillStyle = gRight;
+      ctx.beginPath();
+      ctx.moveTo(-2, -31);
+      ctx.lineTo(4, -28.5);
+      ctx.lineTo(15, -13);
+      ctx.lineTo(26, 4.5);
+      ctx.lineTo(0, 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rain-eroded vertical gully rills & oxidized rust-red burnt-shale streaks ("красная обожжённая порода")
+      for (let r = 0; r < 6; r++) {
+        const u = (r - 2.5) * 6.5;
+        ctx.strokeStyle = !isFlir && r % 2 === 0
+          ? 'rgba(124, 62, 38, 0.42)'
+          : 'rgba(8, 9, 11, 0.56)';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(-1 + u * 0.16, -26);
+        ctx.quadraticCurveTo(u * 0.55, -8, u * 1.15, 6);
+        ctx.stroke();
+      }
+
+      // Crisp pale ridge rim + dark base outline + scattered coal scree chunks
+      ctx.strokeStyle = isFlir ? 'rgba(115, 130, 146, 0.42)' : frost ? 'rgba(225, 238, 248, 0.6)' : 'rgba(136, 140, 148, 0.34)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(-24, 3.5); ctx.lineTo(-14, -14); ctx.lineTo(-2, -31); ctx.lineTo(4, -28.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#0c0d0f';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(-26, 4.5); ctx.lineTo(-14, -14); ctx.lineTo(-2, -31); ctx.lineTo(4, -28.5);
+      ctx.lineTo(15, -13); ctx.lineTo(26, 4.5); ctx.lineTo(0, 12);
+      ctx.closePath();
+      ctx.stroke();
+
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(58, 60, 66, 0.7)' : 'rgba(12, 13, 15, 0.8)';
+        ctx.fillRect((rng() - 0.5) * 40, 4 + rng() * 7, 2.2, 1.3);
+      }
     }
   });
 }
@@ -2999,7 +3928,28 @@ function bakeVfxSprites() {
     ctx.fillRect(-3.5, -1.6, 5.5, 2.0);
   });
 
-  return { smokeDark, smokeLight, emberGlow, muzzleGlow, flirUnderGlow, fireCore, wreckArmor };
+  // Warm amber window firelight glow for Dusk/Night ruins (pre-baked, zero runtime gradients)
+  const nightFireGlow = makeRadialBlob(36, [
+    [0, 'rgba(255, 224, 140, 0.92)'],
+    [0.35, 'rgba(249, 128, 32, 0.55)'],
+    [0.72, 'rgba(195, 58, 16, 0.18)'],
+    [1, 'rgba(160, 32, 8, 0)']
+  ]);
+
+  // Wide low-drifting horizontal fog ribbon for fog_wind weather (pre-baked, zero FPS drop!)
+  const fogRibbon = createSprite(140, 44, 70, 22, (ctx) => {
+    ctx.save();
+    ctx.scale(1, 0.32);
+    const g = ctx.createRadialGradient(0, 0, 6, 0, 0, 68);
+    g.addColorStop(0, 'rgba(196, 210, 224, 0.78)');
+    g.addColorStop(0.52, 'rgba(176, 192, 208, 0.36)');
+    g.addColorStop(1, 'rgba(165, 182, 198, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, 68, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  });
+
+  return { smokeDark, smokeLight, emberGlow, muzzleGlow, flirUnderGlow, fireCore, wreckArmor, nightFireGlow, fogRibbon };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -3028,26 +3978,36 @@ export class HdAtlasManager {
   }
 
   _bakeWeatherPack(weather) {
-    // 16 base road masks + 3 urban roadside clutter overlays on straight/intersection roads
+    // 16 base road masks + 4 roadside clutter/checkpoint variants (car, hedgehog/block, pole, FBS checkpoint)
     const roadClean = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 0));
     const roadClutter1 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 1));
     const roadClutter2 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 2));
     const roadClutter3 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 3));
+    const roadClutter4 = Array.from({ length: 16 }, (_, mask) => bakeGroundRoad(weather, mask, 4));
 
     const pack = {
       grass: [0, 1, 2, 3].map((v) => bakeGroundGrass(weather, v)),
+      fortifiedGrass: [0, 1, 2, 3].map((v) => bakeFortifiedGrass(weather, v)),
+      industrialGround: [0, 1, 2, 3].map((v) => bakeIndustrialGround(weather, v)),
       road: roadClean,
-      roadClutter: [roadClean, roadClutter1, roadClutter2, roadClutter3],
-      water: [0, 1].map((v) => bakeGroundWater(weather, v)),
-      bridgeX: bakeGroundBridge(weather, true),
-      bridgeY: bakeGroundBridge(weather, false),
+      roadClutter: [roadClean, roadClutter1, roadClutter2, roadClutter3, roadClutter4],
+      water: [0, 1, 2, 3].map((v) => bakeGroundWater(weather, v, false)),
+      waterShore: [0, 1, 2, 3].map((v) => bakeGroundWater(weather, v, true)),
+      bridgeX: bakeGroundBridge(weather, true, 'concrete', 0),
+      bridgeY: bakeGroundBridge(weather, false, 'concrete', 0),
+      bridgeConcreteX: [0, 1].map((v) => bakeGroundBridge(weather, true, 'concrete', v)),
+      bridgeConcreteY: [0, 1].map((v) => bakeGroundBridge(weather, false, 'concrete', v)),
+      bridgePontoonX: [0, 1].map((v) => bakeGroundBridge(weather, true, 'pontoon', v)),
+      bridgePontoonY: [0, 1].map((v) => bakeGroundBridge(weather, false, 'pontoon', v)),
+      brokenBridgeX: bakeBrokenBridge(weather, true),
+      brokenBridgeY: bakeBrokenBridge(weather, false),
       crater: [0, 1, 2, 3].map((v) => bakeGroundCrater(weather, v)),
       trench: [0, 1, 2, 3].map((v) => bakeGroundTrench(weather, v)),
       ruins: [0, 1, 2, 3].map((v) => bakeGroundRuins(weather, v)),
       forestBase: [0, 1, 2].map((v) => bakeGroundForestBase(weather, v)),
       urbanBase: [0, 1, 2].map((v) => bakeGroundUrbanBase(weather, v)),
-      mineVisible: bakeGroundMinefield(weather, true),
-      mineHidden: bakeGroundMinefield(weather, false),
+      mineVisible: [0, 1, 2].map((v) => bakeGroundMinefield(weather, true, v)),
+      mineHidden: bakeGroundMinefield(weather, false, 0),
       coverFg: {
         trench: bakeCoverForeground(weather, 'trench'),
         crater: bakeCoverForeground(weather, 'crater'),
@@ -3056,6 +4016,7 @@ export class HdAtlasManager {
       buildingIntact: [0, 1, 2, 3].map((v) => bakeBuilding(weather, v, false)),
       buildingDamaged: [0, 1, 2, 3].map((v) => bakeBuilding(weather, v, true)),
       hangar: [0, 1, 2, 3].map((v) => bakeWarehouseHangar(weather, v)),
+      industrialFeature: [0, 1, 2, 3].map((v) => bakeIndustrialFeature(weather, v)),
       forest: [0, 1, 2, 3].map((v) => bakeForestCluster(weather, v)),
       bunker: bakeFieldBunker(weather)
     };

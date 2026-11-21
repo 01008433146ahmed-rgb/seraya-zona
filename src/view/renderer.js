@@ -3022,6 +3022,7 @@ export class Renderer {
     this._renderObjectsAndUnits(ctx, state, uiState, nowMs, isHd, isFlir);
     if (isHd) {
       this._renderHdAmbientVfx(ctx, state, timeSec, isFlir);
+      this._renderHdNightAccents(ctx, state, timeSec, isFlir);
     }
 
     // 5. Fog of war shroud, clickable Intel Contacts (? HQ / ? RADIO / ? ARMOR) & SIGINT/RER bearings
@@ -3043,7 +3044,7 @@ export class Renderer {
     ctx.restore(); // End world camera transform
 
     // 8. Screen-space ambient weather particles + urban ash & low battle haze for Bakhmut/urban maps
-    this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec);
+    this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, isHd, isFlir);
     if (isHd) {
       this._renderUrbanAshAndHaze(ctx, state, W, H, timeSec, isFlir);
     }
@@ -3197,7 +3198,7 @@ export class Renderer {
           continue;
         }
 
-        // Extend edge roads straight into borderland
+        // Extend edge roads and rivers straight into surrounding borderland
         const clampedX = clamp(x, 0, w - 1);
         const clampedY = clamp(y, 0, h - 1);
         const edgeTile = state.grid[clampedY]?.[clampedX];
@@ -3205,24 +3206,29 @@ export class Renderer {
           edgeTile &&
           (edgeTile.type === 'road' || edgeTile.type === 'bridge') &&
           ((x < 0 || x >= w) ? y >= 0 && y < h : x >= 0 && x < w);
+        const isExtWater =
+          edgeTile &&
+          edgeTile.type === 'water' &&
+          ((x < 0 || x >= w) ? y >= 0 && y < h : x >= 0 && x < w);
+        const waterFill = isFlir ? '#0d1116' : weather === 'winter_frost' ? '#6c95b0' : '#0f293d';
 
         const n = hash2d(x, y, 211);
         ctx.save();
         ctx.translate(p.x, p.y);
         drawIsoDiamondPath(ctx, hw + 0.6, hh + 0.35);
-        ctx.fillStyle = isExtRoad ? roadFill : n > 0.5 ? baseFill : altFill;
+        ctx.fillStyle = isExtWater ? waterFill : isExtRoad ? roadFill : n > 0.5 ? baseFill : altFill;
         ctx.fill();
         ctx.strokeStyle = isHd ? 'rgba(8, 11, 15, 0.12)' : 'rgba(10, 14, 18, 0.16)';
         ctx.lineWidth = 0.55;
         ctx.stroke();
 
         // Subtle out-of-sector silhouettes (dim ruined roofs or sparse burnt shelterbelts)
-        if (!isExtRoad && isUrban && n > 0.64) {
+        if (!isExtRoad && !isExtWater && isUrban && n > 0.64) {
           ctx.fillStyle = isFlir ? 'rgba(28, 34, 42, 0.72)' : 'rgba(20, 23, 27, 0.75)';
           ctx.fillRect(-10, -8, 20, 10);
           ctx.fillStyle = isFlir ? 'rgba(38, 46, 56, 0.78)' : 'rgba(32, 36, 42, 0.78)';
           ctx.fillRect(-10, -10, 20, 3);
-        } else if (!isExtRoad && !isUrban && n > 0.78) {
+        } else if (!isExtRoad && !isExtWater && !isUrban && n > 0.78) {
           ctx.fillStyle = isFlir
             ? 'rgba(32, 39, 48, 0.6)'
             : weather === 'winter_frost'
@@ -3280,17 +3286,27 @@ export class Renderer {
       return;
     }
 
-    // 2.5D HD Fast-Blit Terrain Pass (high-res pre-baked tiles + seamless feathered edges + deterministic variety)
+    // 2.5D HD Fast-Blit Terrain Pass (high-res pre-baked tiles + biome-aware variants + seamless feathered edges)
     const packKey = isFlir ? 'flir' : (state.weather || 'clear');
     const pack = hdAtlas.getWeatherPack(packKey);
     const mapGen = state.scenario?.mapGen || 'random';
+    const isIndustrialMap = mapGen === 'industrial' || mapGen === 'siege';
     const isUrbanMap = mapGen === 'urban' || mapGen === 'siege' || mapGen === 'industrial';
+    const isSteppeFortMap =
+      mapGen === 'defense' || mapGen === 'highway_ambush' || mapGen === 'random' || mapGen === 'tutorial_2';
+    const isRiverMap = mapGen === 'river';
     const hw = TILE_W * 0.5;
     const hh = TILE_H * 0.5;
     const isRoadLike = (nx, ny) => {
       const nt = getTile(state, nx, ny);
       return nt && (nt.type === 'road' || nt.type === 'bridge');
     };
+    const isLandTile = (nx, ny) => {
+      const nt = getTile(state, nx, ny);
+      return nt && nt.type !== 'water' && nt.type !== 'bridge';
+    };
+    const railRow = Math.min(state.height - 2, Math.floor(state.height / 2) + 4);
+    const railCol = Math.max(1, Math.floor(state.width / 2) - 4);
 
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
@@ -3306,22 +3322,51 @@ export class Renderer {
             (isRoadLike(x, y + 1) ? 2 : 0) |
             (isRoadLike(x - 1, y) ? 4 : 0) |
             (isRoadLike(x + 1, y) ? 8 : 0);
-          // Urban streets get deterministic roadside wartime clutter (burned car, hedgehog/block, bent pole)
+          // Biome-specific roadside props: urban wrecks/poles vs steppe/highway FBS checkpoints
           const hClut = hash2d(x, y, 719);
           let cIdx = 0;
           if (isUrbanMap) {
-            if (hClut > 0.88) cIdx = 1;
-            else if (hClut > 0.77) cIdx = 2;
-            else if (hClut > 0.67) cIdx = 3;
+            if (hClut > 0.89) cIdx = 1;
+            else if (hClut > 0.80) cIdx = 4;
+            else if (hClut > 0.72) cIdx = 2;
+            else if (hClut > 0.64) cIdx = 3;
+          } else if (isSteppeFortMap || isRiverMap) {
+            if (hClut > 0.84) cIdx = 4; // Roadside FBS concrete blocks + sandbag checkpoint
+            else if (hClut > 0.75) cIdx = 2;
           } else if (hClut > 0.90) {
-            cIdx = 2;
+            cIdx = 4;
           }
           sp = pack.roadClutter ? pack.roadClutter[cIdx][mask] : pack.road[mask];
         } else if (type === 'bridge') {
           const alongX = isRoadLike(x - 1, y) || isRoadLike(x + 1, y);
-          sp = alongX ? pack.bridgeX : pack.bridgeY;
+          // River & random maps showcase BOTH capital concrete bridges AND military PMP pontoon crossings
+          const isPontoon =
+            (isRiverMap && x > Math.floor(state.width * 0.64)) ||
+            (!isRiverMap && !isUrbanMap && ((x + y) % 5 === 0));
+          const bVar = tileHashInt(x, y, 2, 149);
+          if (isPontoon && pack.bridgePontoonX) {
+            sp = alongX ? pack.bridgePontoonX[bVar] : pack.bridgePontoonY[bVar];
+          } else if (pack.bridgeConcreteX) {
+            sp = alongX ? pack.bridgeConcreteX[bVar] : pack.bridgeConcreteY[bVar];
+          } else {
+            sp = alongX ? pack.bridgeX : pack.bridgeY;
+          }
         } else if (type === 'water') {
-          sp = pack.water[tileHashInt(x, y, pack.water.length, 13)];
+          const adjRoadX = isRoadLike(x - 1, y) || isRoadLike(x + 1, y);
+          const adjRoadY = isRoadLike(x, y - 1) || isRoadLike(x, y + 1);
+          const isBrokenBridge =
+            Boolean(tile.scorched) && (adjRoadX || adjRoadY);
+          if (isBrokenBridge && pack.brokenBridgeX) {
+            sp = adjRoadX ? pack.brokenBridgeX : pack.brokenBridgeY;
+          } else {
+            const isShore =
+              isLandTile(x - 1, y) || isLandTile(x + 1, y) || isLandTile(x, y - 1) || isLandTile(x, y + 1);
+            if (isShore && pack.waterShore) {
+              sp = pack.waterShore[tileHashInt(x, y, pack.waterShore.length, 19)];
+            } else {
+              sp = pack.water[tileHashInt(x, y, pack.water.length, 13)];
+            }
+          }
         } else if (type === 'crater') {
           sp = pack.crater[tileHashInt(x, y, pack.crater.length, 29)];
         } else if (type === 'trench') {
@@ -3331,14 +3376,48 @@ export class Renderer {
         } else if (type === 'forest') {
           sp = pack.forestBase[tileHashInt(x, y, pack.forestBase.length, 73)];
         } else if (type === 'building' || type === 'urban_block') {
-          sp = pack.urbanBase[tileHashInt(x, y, pack.urbanBase.length, 89)];
+          if (isIndustrialMap && pack.industrialGround) {
+            sp = pack.industrialGround[2 + tileHashInt(x, y, 2, 89)];
+          } else {
+            sp = pack.urbanBase[tileHashInt(x, y, pack.urbanBase.length, 89)];
+          }
         } else if (type === 'minefield') {
           const visibleMine =
             tile.mineOwner === 'player' ||
             (Array.isArray(tile.mineDetectedBy) && tile.mineDetectedBy.includes('player'));
-          sp = visibleMine ? pack.mineVisible : pack.mineHidden;
+          if (visibleMine) {
+            sp = Array.isArray(pack.mineVisible)
+              ? pack.mineVisible[tileHashInt(x, y, pack.mineVisible.length, 127)]
+              : pack.mineVisible;
+          } else {
+            sp = pack.mineHidden;
+          }
         } else {
-          sp = pack.grass[tileHashInt(x, y, pack.grass.length, 107)];
+          // Biome-aware open ground: Avdiivka railway tracks & factory yards / Steppe dragon's teeth & AT ditches
+          if (isIndustrialMap && pack.industrialGround) {
+            if (y === railRow && x >= 1 && x <= state.width - 2) {
+              sp = pack.industrialGround[0]; // Continuous factory rail spur along X
+            } else if (x === railCol && y >= 1 && y <= state.height - 2) {
+              sp = pack.industrialGround[1]; // Rail spur along Y
+            } else if (elev >= 1 || hash2d(x, y, 521) > 0.56) {
+              sp = pack.industrialGround[2 + tileHashInt(x, y, 2, 107)];
+            } else {
+              sp = pack.grass[tileHashInt(x, y, pack.grass.length, 107)];
+            }
+          } else if (isSteppeFortMap && pack.fortifiedGrass) {
+            const hFort = hash2d(x, y, 811);
+            const nearDefenseLine =
+              (mapGen === 'defense' && y >= Math.floor(state.height * 0.28) && y <= Math.floor(state.height * 0.72) && hFort > 0.62) ||
+              (mapGen === 'highway_ambush' && Math.abs(x - Math.floor(state.width / 2)) <= 4 && hFort > 0.74) ||
+              ((mapGen === 'random' || mapGen === 'tutorial_2') && hFort > 0.85);
+            if (nearDefenseLine) {
+              sp = pack.fortifiedGrass[tileHashInt(x, y, pack.fortifiedGrass.length, 163)];
+            } else {
+              sp = pack.grass[tileHashInt(x, y, pack.grass.length, 107)];
+            }
+          } else {
+            sp = pack.grass[tileHashInt(x, y, pack.grass.length, 107)];
+          }
         }
 
         ctx.save();
@@ -3959,13 +4038,24 @@ export class Renderer {
     const hdPack = isHd ? hdAtlas.getWeatherPack(isFlir ? 'flir' : weather) : null;
     const hdVfx = isHd ? hdAtlas.getVfx() : null;
 
+    const mapGen = state.scenario?.mapGen || 'random';
+    const isIndustrialMap = mapGen === 'industrial' || mapGen === 'siege';
+
     // Collect drawable elevated terrain, supply nodes, wrecks, and visible units
     const drawables = [];
 
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         const tile = state.grid[y][x];
-        if (tile.type === 'forest' || tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'bunker') {
+        const elev = getElevation(state, x, y);
+        const isTerrikonPeak = isHd && isIndustrialMap && tile.type === 'grass' && elev >= 2;
+        if (
+          tile.type === 'forest' ||
+          tile.type === 'building' ||
+          tile.type === 'urban_block' ||
+          tile.type === 'bunker' ||
+          isTerrikonPeak
+        ) {
           const occupied = Boolean(getUnitAt(state, x, y));
           drawables.push({
             kind: 'terrain',
@@ -3973,6 +4063,8 @@ export class Renderer {
             y,
             order: (x + y) * 10 + 1,
             tile,
+            elev,
+            isTerrikonPeak,
             occupied
           });
         }
@@ -4028,16 +4120,42 @@ export class Renderer {
         ctx.translate(p.x, p.y);
         if (isHd && hdPack) {
           const tType = item.tile.type;
-          const alpha = item.occupied ? (tType === 'forest' ? 0.68 : 0.76) : 1;
+          const alpha = item.occupied
+            ? (item.isTerrikonPeak ? 0.56 : tType === 'forest' ? 0.68 : 0.76)
+            : 1;
           let sp = null;
-          if (tType === 'building') {
+          if (item.isTerrikonPeak && hdPack.industrialFeature) {
+            // Iconic Donbas coal slag heap / terrikon on elevated industrial ridge
+            sp = hdPack.industrialFeature[3];
+          } else if (tType === 'building') {
             const isDamaged =
               Boolean(item.tile.scorched) ||
               (item.tile.maxHp > 0 && item.tile.hp < item.tile.maxHp * 0.7);
-            const arr = isDamaged ? hdPack.buildingDamaged : hdPack.buildingIntact;
-            sp = arr[tileHashInt(item.x, item.y, arr.length, 311)];
+            if (isIndustrialMap && hdPack.industrialFeature) {
+              const hInd = hash2d(item.x, item.y, 467);
+              if (hInd > 0.78) sp = hdPack.industrialFeature[1]; // Factory fuel cisterns
+              else if (hInd > 0.58) sp = hdPack.industrialFeature[0]; // Rusted elevated pipelines
+              else if (hInd > 0.42) sp = hdPack.hangar[tileHashInt(item.x, item.y, hdPack.hangar.length, 337)];
+              else if (hInd > 0.30) sp = hdPack.industrialFeature[2]; // PO-2 concrete fence + substation
+              else {
+                const arr = isDamaged ? hdPack.buildingDamaged : hdPack.buildingIntact;
+                sp = arr[tileHashInt(item.x, item.y, arr.length, 311)];
+              }
+            } else {
+              const arr = isDamaged ? hdPack.buildingDamaged : hdPack.buildingIntact;
+              sp = arr[tileHashInt(item.x, item.y, arr.length, 311)];
+            }
           } else if (tType === 'urban_block') {
-            sp = hdPack.hangar[tileHashInt(item.x, item.y, hdPack.hangar.length, 337)];
+            if (isIndustrialMap && hdPack.industrialFeature) {
+              const hInd = hash2d(item.x, item.y, 509);
+              if (hInd > 0.72) sp = hdPack.industrialFeature[3]; // Coal slag heap
+              else if (hInd > 0.50) sp = hdPack.industrialFeature[1]; // Cisterns
+              else if (hInd > 0.28) sp = hdPack.industrialFeature[0]; // Pipelines
+              else if (hInd > 0.14) sp = hdPack.industrialFeature[2]; // Concrete fence
+              else sp = hdPack.hangar[tileHashInt(item.x, item.y, hdPack.hangar.length, 337)];
+            } else {
+              sp = hdPack.hangar[tileHashInt(item.x, item.y, hdPack.hangar.length, 337)];
+            }
           } else if (tType === 'forest') {
             sp = hdPack.forest[tileHashInt(item.x, item.y, hdPack.forest.length, 353)];
           } else if (tType === 'bunker') {
@@ -4182,6 +4300,72 @@ export class Renderer {
           const eh = vfx.emberGlow.h * es;
           ctx.globalAlpha = clamp((1 - ep) * 0.9, 0, 1);
           ctx.drawImage(vfx.emberGlow.canvas, ex - ew * 0.5, ey - eh * 0.5, ew, eh);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 2.5D HD Dusk / Night atmospheric diorama accents (Optic mode only, < 0.15ms):
+   * - Warm flickering firelight reflections inside blown-out windows of ruins & battle-scarred buildings
+   * - Crisp cold pale-blue moonlight roof-edge contour highlights on elevated structures.
+   * Uses pre-baked nightFireGlow sprites + crisp stroke segments (ZERO gradients, ZERO shadowBlur).
+   */
+  _renderHdNightAccents(ctx, state, timeSec, isFlir = false) {
+    if (isFlir) return;
+    const tod = state?.timeOfDay || 'day';
+    if (tod !== 'dusk' && tod !== 'night') return;
+
+    const vfx = hdAtlas.getVfx();
+    const isNight = tod === 'night';
+    const moonAlpha = isNight ? 0.34 : 0.22;
+    const fireBaseAlpha = isNight ? 0.62 : 0.42;
+
+    ctx.save();
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        if (state.fog?.player?.[y]?.[x]) continue;
+        const tile = state.grid[y][x];
+        if (!tile) continue;
+        const type = tile.type;
+        if (type !== 'ruins' && type !== 'building' && type !== 'urban_block' && type !== 'bunker') continue;
+
+        const p = this._tileToWorld(state, x, y);
+        const h = hash2d(x, y, 643);
+
+        // 1. Warm flickering firelight in windows of ruins & damaged/burning buildings
+        const hasFire =
+          (type === 'ruins' && h > 0.38) ||
+          (type === 'building' && (Boolean(tile.scorched) || h > 0.62));
+        if (hasFire && vfx?.nightFireGlow) {
+          const flick = 0.78 + 0.22 * Math.sin(timeSec * (5.2 + h * 4) + x * 3.1 + y * 5.7);
+          const fx = p.x + (type === 'ruins' ? -7.5 : -6.0);
+          const fy = p.y + (type === 'ruins' ? -7.5 : -18.5);
+          const sz = (type === 'ruins' ? 22 : 26) * (0.9 + flick * 0.12);
+          ctx.globalAlpha = clamp(fireBaseAlpha * flick, 0, 0.75);
+          ctx.drawImage(vfx.nightFireGlow.canvas, fx - sz * 0.5, fy - sz * 0.5, sz, sz);
+          // Crisp tiny glowing window ember pane inside ruins/facade
+          ctx.globalAlpha = clamp((fireBaseAlpha + 0.22) * flick, 0, 0.92);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(fx - 1.8, fy - 1.5, 3.4, 2.8);
+        }
+
+        // 2. Cold pale-blue moonlight roof contour rim along NW roofline ("холодный лунный контур крыш")
+        if (type === 'building' || type === 'urban_block' || type === 'bunker') {
+          ctx.globalAlpha = moonAlpha;
+          ctx.strokeStyle = '#bae6fd';
+          ctx.lineWidth = 1.15;
+          const roofH = type === 'building' ? 30 : type === 'urban_block' ? 16 : 9;
+          const spanL = type === 'bunker' ? 13 : 20;
+          const spanR = type === 'bunker' ? 13 : 19;
+          const ox = p.x;
+          const oy = p.y + 11 - roofH;
+          ctx.beginPath();
+          ctx.moveTo(ox - spanL, oy - spanL * 0.5);
+          ctx.lineTo(ox - spanL + spanR, oy - (spanL + spanR) * 0.5);
+          ctx.lineTo(ox + spanR, oy - spanR * 0.5);
+          ctx.stroke();
         }
       }
     }
@@ -4949,7 +5133,7 @@ export class Renderer {
     this.floatingTexts = next;
   }
 
-  _updateAndRenderWeather(ctx, weatherId, W, H, dtMs, timeSec) {
+  _updateAndRenderWeather(ctx, weatherId, W, H, dtMs, timeSec, isHd = false, isFlir = false) {
     if (weatherId === 'clear') {
       this.weatherParticles = [];
       this._lastWeatherKind = weatherId;
@@ -4959,14 +5143,19 @@ export class Renderer {
     if (this._lastWeatherKind !== weatherId) {
       this._lastWeatherKind = weatherId;
       this.weatherParticles = [];
-      const count = weatherId === 'fog_wind' ? 14 : weatherId === 'mud_thaw' ? 55 : 65;
+      const count = weatherId === 'fog_wind' ? 12 : weatherId === 'mud_thaw' ? 78 : 65;
       for (let i = 0; i < count; i++) {
         this.weatherParticles.push({
           x: Math.random() * W,
           y: Math.random() * H,
-          speed: weatherId === 'mud_thaw' ? 6 + Math.random() * 4 : weatherId === 'winter_frost' ? 0.8 + Math.random() * 1.1 : 0.3 + Math.random() * 0.5,
-          size: weatherId === 'fog_wind' ? 85 + Math.random() * 110 : 1.5 + Math.random() * 2,
-          alpha: weatherId === 'fog_wind' ? 0.045 + Math.random() * 0.04 : 0.25 + Math.random() * 0.35
+          speed: weatherId === 'mud_thaw'
+            ? 8.5 + Math.random() * 5.5
+            : weatherId === 'winter_frost'
+              ? 0.8 + Math.random() * 1.1
+              : 0.45 + Math.random() * 0.65,
+          size: weatherId === 'fog_wind' ? 180 + Math.random() * 190 : 1.5 + Math.random() * 2,
+          alpha: weatherId === 'fog_wind' ? 0.065 + Math.random() * 0.055 : 0.25 + Math.random() * 0.35,
+          layer: i % 2
         });
       }
     }
@@ -4974,18 +5163,50 @@ export class Renderer {
     const dtFactor = dtMs / 16.67;
     ctx.save();
     if (weatherId === 'mud_thaw') {
-      ctx.strokeStyle = 'rgba(165, 195, 225, 0.26)';
-      ctx.lineWidth = 1;
+      // Dual-layer slanted rain streaks ("косые струи дождя") in 2 fast batched strokes
+      ctx.lineWidth = 1.05;
+      ctx.strokeStyle = isFlir ? 'rgba(195, 210, 224, 0.22)' : 'rgba(176, 206, 234, 0.34)';
       ctx.beginPath();
       for (const p of this.weatherParticles) {
-        p.x -= p.speed * 0.3 * dtFactor;
-        p.y += p.speed * dtFactor;
-        if (p.y > H) { p.y = -10; p.x = Math.random() * (W + 80); }
-        if (p.x < -10) { p.x = W + 10; }
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - 3, p.y + 11);
+        const mult = p.layer === 0 ? 1.15 : 0.72;
+        p.x -= p.speed * 0.34 * mult * dtFactor;
+        p.y += p.speed * mult * dtFactor;
+        if (p.y > H + 16) { p.y = -14; p.x = Math.random() * (W + 140); }
+        if (p.x < -20) { p.x = W + 20; }
+        if (p.layer === 0) {
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - 5.2, p.y + 15.5);
+        }
       }
       ctx.stroke();
+
+      // Secondary distant rain drizzle layer
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = isFlir ? 'rgba(165, 180, 195, 0.14)' : 'rgba(148, 182, 212, 0.20)';
+      ctx.beginPath();
+      for (const p of this.weatherParticles) {
+        if (p.layer !== 0) {
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - 3.2, p.y + 9.5);
+        }
+      }
+      ctx.stroke();
+
+      // Subtle animated raindrop ground splash rings in 2.5D HD (fast batched arcs, zero gradients)
+      if (isHd && !isFlir) {
+        ctx.strokeStyle = 'rgba(186, 214, 236, 0.24)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (let r = 0; r < 10; r++) {
+          const ph = (timeSec * 1.65 + r * 0.29) % 1;
+          const sx = hash2d(r, Math.floor(timeSec * 1.65 + r * 0.29), 307) * W;
+          const sy = hash2d(r, Math.floor(timeSec * 1.65 + r * 0.29), 419) * H;
+          const rad = 1.5 + ph * 6.5;
+          ctx.moveTo(sx + rad, sy);
+          ctx.ellipse(sx, sy, rad, rad * 0.45, 0, 0, Math.PI * 2);
+        }
+        ctx.stroke();
+      }
     } else if (weatherId === 'winter_frost') {
       for (const p of this.weatherParticles) {
         p.x += Math.sin(timeSec + p.y * 0.02) * 0.45 * dtFactor;
@@ -4999,16 +5220,27 @@ export class Renderer {
         ctx.fill();
       }
     } else if (weatherId === 'fog_wind') {
-      for (const p of this.weatherParticles) {
-        p.x += p.speed * dtFactor;
-        if (p.x - p.size > W) p.x = -p.size;
-        const grad = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, p.size);
-        grad.addColorStop(0, `rgba(185, 200, 215, ${p.alpha})`);
-        grad.addColorStop(1, 'rgba(185, 200, 215, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+      // Pre-baked low-layered horizontal mist ribbons (ZERO createRadialGradient, zero FPS drop!)
+      const vfx = hdAtlas.getVfx();
+      const fogSp = vfx?.fogRibbon || vfx?.smokeLight;
+      if (fogSp) {
+        for (const p of this.weatherParticles) {
+          const spd = p.speed * (p.layer === 0 ? 1.35 : 0.7);
+          p.x += spd * dtFactor;
+          const dw = p.size * 2.4;
+          const dh = p.size * 0.68;
+          if (p.x - dw * 0.5 > W) {
+            p.x = -dw * 0.5;
+            p.y = H * (0.14 + Math.random() * 0.78);
+          }
+          const bobY = Math.sin(timeSec * 0.35 + p.size) * 8;
+          ctx.globalAlpha = clamp(p.alpha * (isFlir ? 0.55 : 1.15), 0.02, 0.16);
+          ctx.drawImage(fogSp.canvas, p.x - dw * 0.5, p.y + bobY - dh * 0.5, dw, dh);
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = 'rgba(185, 200, 215, 0.06)';
+        ctx.fillRect(0, 0, W, H);
       }
     }
     ctx.restore();

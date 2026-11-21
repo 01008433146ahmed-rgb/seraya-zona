@@ -64,7 +64,7 @@ export class GameLoop {
       showSupplyLines: false,
       showEwOverlay: true,
       cameraMode: 'optic',
-      graphicsMode: this._savedGfxMode || 'schematic',
+      graphicsMode: this._savedGfxMode || 'hd25d',
       pipEnabled: true,
       guideEnabled: true,
       guideStep: null,
@@ -152,10 +152,7 @@ export class GameLoop {
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
 
-    const isHdDefaultScenario =
-      launchConfig.scenarioId === 'tut_1_fpv' || launchConfig.scenarioId === 'bakhmut';
-    this.uiState.graphicsMode =
-      this._savedGfxMode || (isHdDefaultScenario ? 'hd25d' : 'schematic');
+    this.uiState.graphicsMode = this._savedGfxMode || 'hd25d';
 
     this.inGame = true;
     this.aiRunning = false;
