@@ -161,6 +161,11 @@ export function computeUnitFlaskMetrics(u) {
     maxMana = Math.max(1, Math.min(6, u.maxResupplyCharges ?? 4));
     curMana = Math.max(0, Math.min(maxMana, u.resupplyCharges));
     manaKind = 'supply';
+  } else if ((def.damage || 0) > 0) {
+    // Rifle / assault / sapper squads: show 3-segment tactical magazine/salvo flask!
+    maxMana = 3;
+    curMana = u.status === 'out_of_supply' ? 1 : (u.acted ? 2 : 3);
+    manaKind = 'ammo';
   }
 
   return {

@@ -1,30 +1,29 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 — "Frontline Chronicle" (Хроника фронта) 24s Non-Stop
-// Action Director (100% pure presentation-layer choreography, ZERO src/core/ edits!)
+// GREY ZONE 2026 — "Frontline Chronicle" (Хроника фронта) 28s Non-Stop
+// Ultra-3D Bakhmut Action Director (100% pure presentation-layer choreography,
+// ZERO src/core/ edits!)
 //
-// Guarantees:
-//   - 0.0–24.0s continuous 4-scene loop with ZERO empty frames or idle AI waits!
-//   - Every single millisecond locks camera.target strictly onto a LIVE moving unit,
-//     flying munition, or active 3D FPV quadcopter.
-//   - Camera yaw is ALWAYS chosen along the clearest open street/avenue corridor
-//     via 2D building-ray clearance scoring (never peeking behind high-rise walls!).
-//   - 0.0–6.0s  Scene 1: Heavy Tank avenue push -> turret snap -> point-blank salvo into enemy APC
-//   - 6.0–12.0s Scene 2: Mortar crew fire (1.2s) -> arc-tracking shells -> 9-story collapse + adjacent tank cook-off
-//   - 12.0–18.5s Scene 3: 6.5s real-time 3D FPV quadcopter hunt through streets into moving tank (smoke + turret blow-off)
-//   - 18.5–24.0s Scene 4: Assault squad with shield rushing under BTR-82 tracers -> trench grenade breach -> seamless loop
+// 5-Scene 28.0s Continuous Loop:
+//   - 0.0–5.5s   Scene 1 (story_breach): War-correspondent `StoryMoveCam` squad assault on a 9-story building
+//                (wall-hugging bounding overwatch -> facade stack-up -> grenade flash -> window barrels!)
+//   - 5.5–10.5s  Scene 2 (cache_pry): Squad dashes onto Bakhmut crossroads [6,7] & pries open the Ruby ATGM Cache with a crowbar!
+//   - 10.5–16.5s Scene 3 (mortar_reel): 0.8s ground-level manual 2-hand mortar loading -> FOV 45°->62° tail-chase over 9-story roofs -> 55ms Hit-Stop & building collapse!
+//   - 16.5–22.5s Scene 4 (tank_push): Heavy MBT corner-pieing push -> main-gun salvo with smoking brass casing ejection & APC cook-off!
+//   - 22.5–28.0s Scene 5 (fpv_hunt): 0.78s ground catapult rail launch whipping past lens -> 3D FPV chase into enemy tank!
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getTile, getUnitById, getAliveUnits, isInBounds } from '../core/state.js';
 import { getUnitType } from '../core/config.js';
 import { clamp, lerp } from './engine3d/math3d.js';
 
-export const DEMO_LOOP_SEC = 24.0;
+export const DEMO_LOOP_SEC = 28.0;
 
 export const DEMO_SCENES = Object.freeze([
-  Object.freeze({ id: 'tank_push', start: 0.0, end: 6.0, captionKey: 'demo.caption_1' }),
-  Object.freeze({ id: 'mortar_barrage', start: 6.0, end: 12.0, captionKey: 'demo.caption_3' }),
-  Object.freeze({ id: 'fpv_hunt', start: 12.0, end: 18.5, captionKey: 'demo.caption_5' }),
-  Object.freeze({ id: 'assault_breach', start: 18.5, end: 24.0, captionKey: 'demo.caption_7' })
+  Object.freeze({ id: 'story_breach', start: 0.0, end: 5.5, captionKey: 'demo.caption_breach' }),
+  Object.freeze({ id: 'cache_pry', start: 5.5, end: 10.5, captionKey: 'demo.caption_cache' }),
+  Object.freeze({ id: 'mortar_reel', start: 10.5, end: 16.5, captionKey: 'demo.caption_mortar_load' }),
+  Object.freeze({ id: 'tank_push', start: 16.5, end: 22.5, captionKey: 'demo.caption_1' }),
+  Object.freeze({ id: 'fpv_hunt', start: 22.5, end: 28.0, captionKey: 'demo.caption_5' })
 ]);
 
 function smoothstep(a, b, x) {
@@ -50,7 +49,6 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
 
   for (let c = 0; c < candidates.length; c++) {
     const yaw = candidates[c];
-    // Camera eye offset in grid XZ is (+sin(yaw)*d, +cos(yaw)*d)
     const dirX = Math.sin(yaw);
     const dirY = Math.cos(yaw);
     let score = 0;
@@ -66,7 +64,7 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
       const tile = getTile(state, gx, gy);
       const tp = tile?.type || 'grass';
       if (tp === 'road' || tp === 'bridge') {
-        score += 16; // Wide open avenue corridor!
+        score += 16;
       } else if (tp === 'grass' || tp === 'crater' || tp === 'trench') {
         score += 6;
       } else if (tp === 'ruins') {
@@ -74,12 +72,10 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
       } else if (tp === 'forest') {
         score -= 12;
       } else if (tp === 'building' || tp === 'urban_block') {
-        // Strict heavy penalty for ANY high-rise building near camera lens or obstructing corridor
         score -= (s >= 3 ? 65 : 42);
       }
     }
 
-    // Small preference tie-breaker toward requested cinematic angle
     let diff = yaw - preferredYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -95,17 +91,19 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
 }
 
 /**
- * Resolve all 4 action-montage actors & targets cleanly on the Bakhmut map (0 USV boats, 100% live actors).
+ * Resolve all 5 action-montage actors, 9-story assault building, crossroads cache & mortar target on Bakhmut!
  */
 export function selectDemoActors(state) {
   const blues = getAliveUnits(state, 'player').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
   const reds = getAliveUnits(state, 'enemy').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
 
+  const footSquads = blues.filter((u) => u.typeId === 'ass' || u.typeId === 'inf');
+  const heroAssault = footSquads[0] || blues[0] || null;
+  const heroCacheSquad = footSquads[1] || footSquads[0] || blues[0] || null;
   const heroTank = blues.find((u) => u.typeId === 'tnk') || blues[0] || null;
   const heroApc = blues.find((u) => u.typeId === 'apc') || blues.find((u) => u.uid !== heroTank?.uid) || heroTank;
   const heroMortar = blues.find((u) => u.typeId === 'mor') || blues[1] || heroTank;
   const heroFpv = blues.find((u) => u.typeId === 'fpv_fiber' || u.typeId === 'fpv') || blues[0] || null;
-  const heroAssault = blues.find((u) => u.typeId === 'ass' || u.typeId === 'inf') || blues[0] || null;
 
   const redArmor = reds.filter((u) => ['tnk', 'apc', 'ifv'].includes(u.typeId));
   const scene1Apc = reds.find((u) => u.typeId === 'apc') || redArmor[0] || reds[0] || null;
@@ -113,13 +111,35 @@ export function selectDemoActors(state) {
   const scene3Tank = reds.find((u) => ['tnk', 'apc'].includes(u.typeId) && u.uid !== scene1Apc?.uid && u.uid !== scene2Tank?.uid) || scene2Tank || reds[0] || null;
   const scene4Enemy = reds.find((u) => ['inf', 'ass', 'atg'].includes(u.typeId)) || reds[reds.length - 1] || reds[0] || null;
 
-  // Locate an intact prominent multi-story apartment block right next to scene2Tank (or near city avenue center)
+  // 1. Locate 9-story apartment block near avenue [7, 8..9] for Scene 1 Infantry Breach!
+  let assaultBldg = { x: 7, y: 8 };
+  let bestAssD = Infinity;
+  for (let gy = 7; gy <= Math.min((state.height || 14) - 3, 10); gy++) {
+    for (let gx = 4; gx <= Math.min((state.width || 18) - 4, 13); gx++) {
+      const tl = getTile(state, gx, gy);
+      if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
+      // Must have an adjacent road tile so squad sprints from street into doorway!
+      const hasAdjRoad = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => getTile(state, gx + dx, gy + dy)?.type === 'road');
+      if (!hasAdjRoad) continue;
+      const d = Math.hypot(gx - 7, gy - 8.5);
+      if (d < bestAssD) {
+        bestAssD = d;
+        assaultBldg = { x: gx, y: gy };
+      }
+    }
+  }
+
+  // 2. Contested crossroads cache tile for Scene 2 (`[6, 7]` in Bakhmut)
+  const cachePos = { x: 6, y: 7 };
+
+  // 3. Intact multi-story apartment block in north-central sector for Scene 3 Mortar Demolition!
   const anchorX = scene2Tank ? scene2Tank.x : (state.width || 18) * 0.5;
-  const anchorY = scene2Tank ? scene2Tank.y : (state.height || 14) * 0.45;
+  const anchorY = scene2Tank ? scene2Tank.y : (state.height || 14) * 0.42;
   let targetBldg = null;
   let bestD = Infinity;
-  for (let gy = 2; gy < (state.height || 14) - 2; gy++) {
+  for (let gy = 2; gy < (state.height || 14) - 3; gy++) {
     for (let gx = 2; gx < (state.width || 18) - 2; gx++) {
+      if (gx === assaultBldg.x && gy === assaultBldg.y) continue;
       const tl = getTile(state, gx, gy);
       if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
       const d = Math.hypot(gx - anchorX, gy - anchorY);
@@ -130,7 +150,7 @@ export function selectDemoActors(state) {
     }
   }
   if (!targetBldg) {
-    targetBldg = { x: Math.floor((state.width || 18) * 0.5), y: Math.floor((state.height || 14) * 0.45) };
+    targetBldg = { x: Math.floor((state.width || 18) * 0.5), y: Math.floor((state.height || 14) * 0.42) };
   }
 
   return {
@@ -139,13 +159,14 @@ export function selectDemoActors(state) {
     heroMortarId: heroMortar?.uid ?? null,
     heroFpvId: heroFpv?.uid ?? null,
     heroAssaultId: heroAssault?.uid ?? null,
+    heroCacheSquadId: heroCacheSquad?.uid ?? null,
     scene1ApcId: scene1Apc?.uid ?? null,
     scene2TankId: scene2Tank?.uid ?? null,
     scene3TankId: scene3Tank?.uid ?? null,
     scene4EnemyId: scene4Enemy?.uid ?? null,
+    assaultBldg,
+    cachePos,
     targetBldg,
-    // Pre-recorded safe anchor coordinates so even after a target explodes into a burning wreck,
-    // the camera tracks the active shell/wreck explosion cleanly for its 0.7s debris beat!
     scene1TargetPos: scene1Apc ? { x: scene1Apc.x, y: scene1Apc.y } : { x: targetBldg.x, y: targetBldg.y },
     scene2TargetPos: scene2Tank ? { x: scene2Tank.x, y: scene2Tank.y } : { x: targetBldg.x, y: targetBldg.y },
     scene3TargetPos: scene3Tank ? { x: scene3Tank.x, y: scene3Tank.y } : { x: targetBldg.x, y: targetBldg.y },
@@ -154,8 +175,7 @@ export function selectDemoActors(state) {
 }
 
 /**
- * Evaluate exact active camera target, open-street yaw & tracked entity at timestamp `sec` in [0 .. 24.0).
- * GUARANTEES 100% of frames track a live unit, active projectile, or 3D FPV drone — NEVER an empty corner!
+ * Evaluate exact active camera target, open-street yaw & caption at timestamp `sec` in [0 .. 28.0).
  */
 export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
   const sec = ((rawSec % DEMO_LOOP_SEC) + DEMO_LOOP_SEC) % DEMO_LOOP_SEC;
@@ -176,138 +196,106 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       : { x: (state?.width || 18) * 0.5, y: (state?.height || 14) * 0.5, alive: false, uid: null };
   };
 
-  // ── SCENE 1 (0.0 – 6.0s): Heavy Tank Push on Open Avenue -> Point-Blank Main-Gun Salvo into Enemy APC ──
-  if (sec < 6.0) {
-    const tankPos = resolvePos(demo.heroTankId);
-    const apcPos = resolvePos(demo.scene1ApcId, demo.scene1TargetPos);
-    const dx = apcPos.x - tankPos.x;
-    const dy = apcPos.y - tankPos.y;
-    const streetAxisYaw = Math.atan2(dx, dy); // Look straight down the open street from ahead/side of the tank!
-
-    if (sec < 3.55) {
-      // Low dramatic angle just ahead-side of advancing MBT along open avenue
-      const prefYaw = streetAxisYaw + 0.32 - (sec / 3.55) * 0.18;
-      const yaw = pickOpenStreetYaw(state, tankPos.x, tankPos.y, prefYaw, 3.8);
-      return {
-        sceneIdx: 0,
-        focusKind: 'unit',
-        focusEntityId: tankPos.uid ?? fallbackUnit?.uid ?? null,
-        targetX: tankPos.x,
-        targetY: tankPos.y,
-        targetElev: 0.45,
-        yaw,
-        pitch: 0.25,
-        distance: 7.6 - (sec / 3.55) * 0.7,
-        captionKey: sec < 3.2 ? 'demo.caption_1' : 'demo.caption_2'
-      };
-    }
-
-    // 3.55–6.0s: Follow kinetic APFSDS shell into enemy APC -> impact at 3.95s -> 0.7s+ flaming cook-off debris!
-    const shellU = smoothstep(3.55, 3.98, sec);
-    const tx = lerp(tankPos.x, apcPos.x, shellU);
-    const ty = lerp(tankPos.y, apcPos.y, shellU);
-    const yaw = pickOpenStreetYaw(state, apcPos.x, apcPos.y, streetAxisYaw + 0.45, 4.0);
+  // ── SCENE 1 (0.0 – 5.5s): War-Correspondent Squad Assault on 9-Story Apartment Block ──
+  if (sec < 5.5) {
+    const assPos = resolvePos(demo.heroAssaultId, demo.assaultBldg);
+    const bldg = demo.assaultBldg || { x: assPos.x, y: assPos.y };
+    const yaw = pickOpenStreetYaw(state, bldg.x, bldg.y, 0.35, 3.6);
     return {
       sceneIdx: 0,
-      focusKind: shellU < 0.99 ? 'projectile' : 'unit',
-      focusEntityId: shellU < 0.99 ? 'shell_tank_1' : (apcPos.uid ?? tankPos.uid ?? 'wreck_1'),
-      targetX: tx,
-      targetY: ty,
-      targetElev: 0.48 + Math.sin(shellU * Math.PI) * 0.28,
-      yaw,
-      pitch: 0.27,
-      distance: lerp(7.2, 8.2, smoothstep(3.98, 5.9, sec)),
-      captionKey: 'demo.caption_2'
-    };
-  }
-
-  // ── SCENE 2 (6.0 – 12.0s): Mortar Crew Shot (1.2s) -> Arc-Following Shells -> 9-Story Collapse + Tank Cook-Off ──
-  if (sec < 12.0) {
-    const mortarPos = resolvePos(demo.heroMortarId);
-    const bldg = demo.targetBldg || demo.scene2TargetPos;
-    const tank2Pos = resolvePos(demo.scene2TankId, demo.scene2TargetPos);
-    // Focus midpoint between the multi-story block and adjacent enemy tank so BOTH stay squarely in frame until impact!
-    const impactX = (bldg.x + tank2Pos.x) * 0.5;
-    const impactY = (bldg.y + tank2Pos.y) * 0.5;
-    const dirYaw = Math.atan2(mortarPos.x - impactX, mortarPos.y - impactY);
-
-    if (sec < 7.2) {
-      // 1.2s snappy low shot on mortar crew launching high-arc barrage
-      const yaw = pickOpenStreetYaw(state, mortarPos.x, mortarPos.y, dirYaw + 0.35, 3.6);
-      return {
-        sceneIdx: 1,
-        focusKind: 'unit',
-        focusEntityId: mortarPos.uid ?? fallbackUnit?.uid ?? null,
-        targetX: mortarPos.x,
-        targetY: mortarPos.y,
-        targetElev: 0.45,
-        yaw,
-        pitch: 0.28,
-        distance: 7.4,
-        captionKey: 'demo.caption_3'
-      };
-    }
-
-    // 7.2–8.9s: Fly right along the parabolic arc of the incoming mortar shells straight onto rooftop & tank!
-    const arcU = smoothstep(7.2, 8.9, sec);
-    const tx = lerp(mortarPos.x, impactX, arcU);
-    const ty = lerp(mortarPos.y, impactY, arcU);
-    const arcElev = 0.65 + Math.sin(arcU * Math.PI) * 2.4;
-    const yaw = pickOpenStreetYaw(state, impactX, impactY, dirYaw + 0.22 + (sec - 7.2) * 0.05, 4.4);
-    return {
-      sceneIdx: 1,
-      focusKind: arcU < 0.99 ? 'projectile' : 'unit',
-      focusEntityId: arcU < 0.99 ? 'shell_mortar_2' : (tank2Pos.uid ?? 'bldg_collapse_2'),
-      targetX: tx,
-      targetY: ty,
-      targetElev: arcElev,
-      yaw,
-      pitch: lerp(0.32, 0.34, arcU),
-      distance: lerp(8.4, 9.6, smoothstep(8.9, 11.9, sec)),
-      captionKey: sec < 8.9 ? 'demo.caption_3' : 'demo.caption_4'
-    };
-  }
-
-  // ── SCENE 3 (12.0 – 18.5s): 6.5s Real-Time 3D FPV Quadcopter Chase Through Streets Into Moving Tank ──
-  if (sec < 18.5) {
-    const fpvPos = resolvePos(demo.heroFpvId);
-    const tgt3Pos = resolvePos(demo.scene3TankId, demo.scene3TargetPos);
-    const flyU = smoothstep(12.0, 16.6, sec);
-    const tx = lerp(fpvPos.x, tgt3Pos.x, flyU);
-    const ty = lerp(fpvPos.y, tgt3Pos.y, flyU);
-    const yaw = pickOpenStreetYaw(state, tgt3Pos.x, tgt3Pos.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.8);
-    return {
-      sceneIdx: 2,
-      focusKind: 'fpv',
-      focusEntityId: tgt3Pos.uid ?? fpvPos.uid ?? 'fpv_chase_3',
-      targetX: tx,
-      targetY: ty,
-      targetElev: lerp(1.3, 0.45, flyU),
+      focusKind: 'unit',
+      focusEntityId: assPos.uid ?? 'breach_1',
+      targetX: sec < 2.6 ? assPos.x : bldg.x,
+      targetY: sec < 2.6 ? assPos.y : bldg.y,
+      targetElev: sec < 2.6 ? 0.55 : 0.95,
       yaw,
       pitch: 0.24,
-      distance: 7.4,
-      captionKey: 'demo.caption_5'
+      distance: 6.8,
+      captionKey: sec < 2.8 ? 'demo.caption_breach' : 'demo.caption_breach_done'
     };
   }
 
-  // ── SCENE 4 (18.5 – 24.0s): Close-Quarter Assault Squad + Shield Under BTR-82 Tracers -> Trench Grenade Breach ──
-  const assPos = resolvePos(demo.heroAssaultId);
-  const trenchPos = resolvePos(demo.scene4EnemyId, demo.scene4TargetPos);
-  const rushYaw = Math.atan2(assPos.x - trenchPos.x, assPos.y - trenchPos.y);
-  const breachU = smoothstep(21.2, 22.0, sec);
-  const tx = lerp(assPos.x, trenchPos.x, breachU);
-  const ty = lerp(assPos.y, trenchPos.y, breachU);
-  const yaw = pickOpenStreetYaw(state, tx, ty, rushYaw + 0.26, 3.6);
+  // ── SCENE 2 (5.5 – 10.5s): Prying Open Contested Crossroads ATGM Cache [6,7] with Crowbar ──
+  if (sec < 10.5) {
+    const cacheP = demo.cachePos || { x: 6, y: 7 };
+    const sqPos = resolvePos(demo.heroCacheSquadId, cacheP);
+    const u = smoothstep(5.5, 7.2, sec);
+    const tx = lerp(sqPos.x, cacheP.x, u);
+    const ty = lerp(sqPos.y, cacheP.y, u);
+    const yaw = pickOpenStreetYaw(state, cacheP.x, cacheP.y, -0.45, 3.5);
+    return {
+      sceneIdx: 1,
+      focusKind: 'unit',
+      focusEntityId: sqPos.uid ?? 'cache_2',
+      targetX: tx,
+      targetY: ty,
+      targetElev: 0.45,
+      yaw,
+      pitch: 0.22,
+      distance: 6.2,
+      captionKey: sec < 7.6 ? 'demo.caption_cache' : 'demo.caption_cache_open'
+    };
+  }
+
+  // ── SCENE 3 (10.5 – 16.5s): 0.8s Manual Mortar Reload Close-Up -> Tail-Chase Over 9-Story Roofs -> Building Collapse! ──
+  if (sec < 16.5) {
+    const mortarPos = resolvePos(demo.heroMortarId);
+    const bldg = demo.targetBldg || demo.scene2TargetPos;
+    const dirYaw = Math.atan2(mortarPos.x - bldg.x, mortarPos.y - bldg.y);
+    const afterImpact = sec >= 12.6;
+    const yaw = pickOpenStreetYaw(state, afterImpact ? bldg.x : mortarPos.x, afterImpact ? bldg.y : mortarPos.y, dirYaw + 0.28, 4.2);
+    return {
+      sceneIdx: 2,
+      focusKind: 'unit',
+      focusEntityId: mortarPos.uid ?? 'mortar_3',
+      targetX: afterImpact ? bldg.x : mortarPos.x,
+      targetY: afterImpact ? bldg.y : mortarPos.y,
+      targetElev: afterImpact ? 0.95 : 0.45,
+      yaw,
+      pitch: 0.30,
+      distance: afterImpact ? 8.8 : 7.0,
+      captionKey: sec < 11.6 ? 'demo.caption_mortar_load' : sec < 13.0 ? 'demo.caption_3' : 'demo.caption_4'
+    };
+  }
+
+  // ── SCENE 4 (16.5 – 22.5s): Heavy Tank Avenue Push -> Main-Gun Salvo + Smoking Brass Casing Ejection ──
+  if (sec < 22.5) {
+    const tankPos = resolvePos(demo.heroTankId);
+    const apcPos = resolvePos(demo.scene1ApcId, demo.scene1TargetPos);
+    const streetAxisYaw = Math.atan2(apcPos.x - tankPos.x, apcPos.y - tankPos.y);
+    const fired = sec >= 19.3;
+    const yaw = pickOpenStreetYaw(state, fired ? apcPos.x : tankPos.x, fired ? apcPos.y : tankPos.y, streetAxisYaw + 0.35, 3.9);
+    return {
+      sceneIdx: 3,
+      focusKind: 'unit',
+      focusEntityId: tankPos.uid ?? 'tank_4',
+      targetX: fired ? apcPos.x : tankPos.x,
+      targetY: fired ? apcPos.y : tankPos.y,
+      targetElev: 0.50,
+      yaw,
+      pitch: 0.25,
+      distance: fired ? 8.0 : 7.4,
+      captionKey: sec < 19.2 ? 'demo.caption_1' : 'demo.caption_2'
+    };
+  }
+
+  // ── SCENE 5 (22.5 – 28.0s): Ground Catapult Rail Whip -> Real-Time 3D FPV Chase Into Enemy Tank ──
+  const fpvPos = resolvePos(demo.heroFpvId);
+  const tgt3Pos = resolvePos(demo.scene3TankId, demo.scene3TargetPos);
+  const flyU = smoothstep(22.5, 26.6, sec);
+  const tx = lerp(fpvPos.x, tgt3Pos.x, flyU);
+  const ty = lerp(fpvPos.y, tgt3Pos.y, flyU);
+  const yaw = pickOpenStreetYaw(state, tgt3Pos.x, tgt3Pos.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.8);
   return {
-    sceneIdx: 3,
-    focusKind: breachU > 0.05 && breachU < 0.98 ? 'projectile' : 'unit',
-    focusEntityId: breachU > 0.05 && breachU < 0.98 ? 'grenade_breach_4' : (assPos.uid ?? trenchPos.uid ?? fallbackUnit?.uid ?? null),
+    sceneIdx: 4,
+    focusKind: 'fpv',
+    focusEntityId: tgt3Pos.uid ?? fpvPos.uid ?? 'fpv_chase_5',
     targetX: tx,
     targetY: ty,
-    targetElev: 0.42 + Math.sin(breachU * Math.PI) * 0.45,
+    targetElev: lerp(1.1, 0.45, flyU),
     yaw,
-    pitch: 0.23,
-    distance: 7.1,
-    captionKey: sec < 21.6 ? 'demo.caption_7' : 'demo.caption_8'
+    pitch: 0.24,
+    distance: 7.4,
+    captionKey: 'demo.caption_5'
   };
 }

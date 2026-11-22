@@ -139,7 +139,35 @@ function runCoachMatch(scenario, seed, difficulty = 'medium', forcedCommanderTra
     let guard = 0;
 
     while (guard++ < 80 && !state.over) {
-      const step = AIController.computeBestPlayerMove(state);
+      let step = AIController.computeBestPlayerMove(state);
+      // Mirror GameLoop._buildFallbackReadyStep so isolated units (e.g. behind a blown bridge)
+      // still execute a valid attack or advance step instead of idling!
+      if ((!step || step.kind === 'end_turn') && actionsThisTurn === 0) {
+        const ready = getAliveUnits(state, 'player').filter((u) => {
+          const d = getUnitType(u.typeId);
+          return d && !d.staticObj && d.damage > 0 && u.embarkedInId == null && (u.ap || 0) >= 1;
+        });
+        for (const u of ready) {
+          if (!u.acted) {
+            const tgts = CombatSystem.getValidAttackTargets(state, u) || [];
+            if (tgts.length > 0) {
+              step = { kind: 'attack', unitId: u.uid, toX: tgts[0].x, toY: tgts[0].y };
+              break;
+            }
+          }
+          if (!u.moved) {
+            const mvs = MapEngine.getReachableTiles(state, u) || [];
+            if (mvs.length > 0) {
+              const eHq = state.units.find((e) => e.alive && e.team === 'enemy' && e.typeId === 'hq_bunker');
+              const gx = eHq ? eHq.x : Math.floor(state.width / 2);
+              const gy = eHq ? eHq.y : 1;
+              mvs.sort((a, b) => (Math.abs(a.x - gx) + Math.abs(a.y - gy)) - (Math.abs(b.x - gx) + Math.abs(b.y - gy)));
+              step = { kind: 'move', unitId: u.uid, toX: mvs[0].x, toY: mvs[0].y };
+              break;
+            }
+          }
+        }
+      }
       if (!step || step.kind === 'end_turn') break;
 
       // Guardrail: verify no spam resupply (ammo >= 2 & battery >= 3 & not wounded/immobilized)

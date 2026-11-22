@@ -9,6 +9,7 @@
 import { getTile, getUnitAt, getAliveUnits } from '../core/state.js';
 import { getUnitType } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
+import { UnitManager } from '../core/units.js';
 import { grantHommHqSupply } from './hommLoopHud.js';
 
 export const PICKUP_TYPES = Object.freeze({
@@ -255,6 +256,7 @@ function _applyPickupReward(state, unit, pickup) {
     if (unit.maxAmmo != null) unit.ammo = unit.maxAmmo;
     if (unit.maxBattery != null) unit.battery = unit.maxBattery;
     if (unit.status === 'out_of_supply') unit.status = 'combat_ready';
+    unit.acted = false;
     unit.ap = (unit.ap || 0) + 1;
   } else if (typeId === 'atgm_cache') {
     equipUnitArtifact(state, unit.uid, 'atgm_cache');
@@ -467,10 +469,13 @@ export function runEnemyCacheCompetition(state) {
       ];
       // Use UnitManager-compatible pure state move if no unit occupies it
       if (!getUnitAt(state, bestHit.pickup.x, bestHit.pickup.y)) {
-        u.x = bestHit.pickup.x;
-        u.y = bestHit.pickup.y;
-        u.ap = Math.max(0, (u.ap || 0) - (bestHit.reach.cost || 1));
-        MapEngine.revealFog(state, 'enemy');
+        const mv = UnitManager.moveUnit(state, u, bestHit.pickup.x, bestHit.pickup.y, path);
+        if (!mv?.ok) {
+          u.x = bestHit.pickup.x;
+          u.y = bestHit.pickup.y;
+          u.ap = Math.max(0, (u.ap || 0) - (bestHit.reach.cost || 1));
+          MapEngine.updateFog(state, 'enemy');
+        }
         const collected = collectPickupsAlongPath(state, u, path);
         steps.push({
           unit: u,

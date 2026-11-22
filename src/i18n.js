@@ -1681,7 +1681,12 @@ export const I18N = {
     'radio.pickup_ammo': 'Вскрыли паллету снабжения! Полный БК, аккумуляторы заряжены — рвём вперёд!',
     'radio.pickup_atgm': 'Командир, вскрыли оружейный схрон! Забираем «Корнет» и «Шмели» в расчёт!',
     'radio.pickup_armor': 'Трофей взят! Навешиваем блоки ДЗ и разворачиваем купол РЭБ!',
-    'radio.pickup_recon': 'Подключились к терминалу разведки! Квадрат вскрыт, данные ушли в Штаб!'
+    'radio.pickup_recon': 'Подключились к терминалу разведки! Квадрат вскрыт, данные ушли в Штаб!',
+    'demo.caption_breach': 'СЦЕНА 1: Репортаж с плеча — перебежки двойками вдоль стен и штурм 9-этажки Бахмута!',
+    'demo.caption_breach_done': 'СЦЕНА 1: Бросок гранаты в пролом, вход группы и стволы в окнах 2–3 этажа (+35% КРЕПОСТЬ)!',
+    'demo.caption_cache': 'СЦЕНА 2: Рывок отделения на спорный перекрёсток к маячку оружейного схрона!',
+    'demo.caption_cache_open': 'СЦЕНА 2: Вскрытие ящика монтировкой — расчёт получает артефакт ПТУР «Корнет» (+35% к залпу)!',
+    'demo.caption_mortar_load': 'СЦЕНА 3: Ручная зарядка 82-мм мины у земли — присед расчёта, подскок плиты и полёт за хвостом мины!'
   },
 
   en: {
@@ -3358,7 +3363,12 @@ export const I18N = {
     'radio.pickup_ammo': 'Cracked open the supply pallet! Full ammo and batteries — pushing forward!',
     'radio.pickup_atgm': 'Commander, weapon cache pried open! Loading Kornet ATGM & thermobarics!',
     'radio.pickup_armor': 'Trophy secured! Mounting reactive armor blocks and portable EW dome!',
-    'radio.pickup_recon': 'Hooked into the recon terminal! Sector revealed and uplinked to HQ!'
+    'radio.pickup_recon': 'Hooked into the recon terminal! Sector revealed and uplinked to HQ!',
+    'demo.caption_breach': 'SCENE 1: War-correspondent cam — bounding in pairs along walls to storm a 9-story block!',
+    'demo.caption_breach_done': 'SCENE 1: Frag into entryway, sequential stack dive & rifles in 2nd-3rd floor windows (+35% FORTRESS)!',
+    'demo.caption_cache': 'SCENE 2: Squad dashes onto a contested crossroads toward the glowing weapon cache beacon!',
+    'demo.caption_cache_open': 'SCENE 2: Crowbar crate pry-open — squad equips the Ruby Kornet ATGM Artifact (+35% salvo)!',
+    'demo.caption_mortar_load': 'SCENE 3: Ground-level 2-hand mortar loading — crew ducks, baseplate slams mud & tail-chase over roofs!'
   }
 };
 

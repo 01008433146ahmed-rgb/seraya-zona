@@ -477,9 +477,11 @@ console.log('\n═════════════════════�
 if (failures.length === 0) {
   console.log(`UI INTERACTION AUDIT: 100% PASSED! (${totalChecks}/${totalChecks} checks, 0 desyncs)`);
   console.log('═══════════════════════════════════════════════════════════════════');
-  Deno.exit(0);
+  if (typeof Deno !== 'undefined') Deno.exit(0);
+  else process.exit(0);
 } else {
   console.error(`UI INTERACTION AUDIT: FAILED (${failures.length} failures out of ${totalChecks} checks)`);
   console.log('═══════════════════════════════════════════════════════════════════');
-  Deno.exit(1);
+  if (typeof Deno !== 'undefined') Deno.exit(1);
+  else process.exit(1);
 }
