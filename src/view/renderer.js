@@ -6078,15 +6078,21 @@ export class Renderer {
     const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 8;
     const accent = step.accent || '#fbbf24';
 
-    const hasFrom = step.fromTile && isInBounds(state, step.fromTile.x, step.fromTile.y);
-    const hasTo = step.toTile && isInBounds(state, step.toTile.x, step.toTile.y);
+    const liveStepUnit = step.unitId != null
+      ? (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === step.unitId) || null
+      : null;
+    const srcTile = liveStepUnit
+      ? { x: liveStepUnit.x, y: liveStepUnit.y }
+      : step.fromTile;
+    const hasFrom = Boolean(srcTile && isInBounds(state, srcTile.x, srcTile.y));
+    const hasTo = Boolean(step.toTile && isInBounds(state, step.toTile.x, step.toTile.y));
     if (!hasFrom && !hasTo) return;
 
     ctx.save();
 
-    // 1. Chess-style source unit beacon ring (shown EVEN BEFORE clicking the unit!)
+    // 1. Chess-style source unit beacon ring (strictly bound to live advice.unitId coordinates!)
     if (hasFrom) {
-      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+      const fp = this._tileToWorld(state, srcTile.x, srcTile.y);
       const rx = TILE_W * (0.42 + pulse * 0.06);
       const ry = TILE_H * (0.42 + pulse * 0.06);
       ctx.strokeStyle = '#fbbf24';
@@ -6103,8 +6109,8 @@ export class Renderer {
     }
 
     // 2. Direct chess arrow from recommended unit -> exact target tile [X,Y]
-    if (hasFrom && hasTo && (step.fromTile.x !== step.toTile.x || step.fromTile.y !== step.toTile.y)) {
-      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+    if (hasFrom && hasTo && (srcTile.x !== step.toTile.x || srcTile.y !== step.toTile.y)) {
+      const fp = this._tileToWorld(state, srcTile.x, srcTile.y);
       const tp = this._tileToWorld(state, step.toTile.x, step.toTile.y);
       const x1 = fp.x;
       const y1 = fp.y - 10;
@@ -6151,21 +6157,36 @@ export class Renderer {
       Boolean(state.scenario?.isTutorial) ||
       (uiState.beginnerMode !== false && (state.turn || 1) <= 2);
     const lang = state.lang || 'ru';
-    const unitAlreadySelected =
-      step.unitId != null && state.selectedUnitId === step.unitId;
+    const unitAlreadySelected = Boolean(liveStepUnit && state.selectedUnitId === liveStepUnit.uid);
 
-    const drawBeaconPill = (wx, wy, text, bg, border, fg = '#f8fafc') => {
+    const drawBeaconPill = (wx, wy, text, bg, border, fg = '#f8fafc', anchor = null) => {
       ctx.save();
       ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(text).width;
       const pw = tw + 20;
       const ph = 26;
-      // Clamp horizontally inside visible canvas viewport so beacon text is NEVER clipped on left/right edge
-      const minWx = (8 + pw * 0.5 - this.camX) / (this.zoom || 1);
-      const maxWx = (this.viewW - 8 - pw * 0.5 - this.camX) / (this.zoom || 1);
+      // Exact inverse of screen = (viewW/2, viewH/2) + (world - cam) * zoom
+      const z = this.zoom || 1;
+      const minWx = this.camX + (10 - this.viewW * 0.5) / z + pw * 0.5;
+      const maxWx = this.camX + (this.viewW * 0.5 - 10) / z - pw * 0.5;
       const cwx = minWx < maxWx ? clamp(wx, minWx, maxWx) : wx;
+      const minWy = this.camY + (88 - this.viewH * 0.5) / z + ph * 0.5;
+      const maxWy = this.camY + (this.viewH * 0.5 - 52) / z - ph * 0.5;
+      const cwy = minWy < maxWy ? clamp(wy, minWy, maxWy) : wy;
+      if (anchor) {
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cwx, cwy + ph * 0.5);
+        ctx.lineTo(anchor.x, anchor.y);
+        ctx.stroke();
+        ctx.fillStyle = border;
+        ctx.beginPath();
+        ctx.arc(anchor.x, anchor.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
       const px = cwx - pw * 0.5;
-      const py = wy - ph * 0.5;
+      const py = cwy - ph * 0.5;
       ctx.fillStyle = bg;
       ctx.strokeStyle = border;
       ctx.lineWidth = 1.8;
@@ -6177,7 +6198,7 @@ export class Renderer {
       ctx.fillStyle = fg;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, cwx, wy + 0.5);
+      ctx.fillText(text, cwx, cwy + 0.5);
       ctx.restore();
     };
 
@@ -6212,69 +6233,61 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
 
-      if (showNumberedBeacons) {
-        if (!hasFrom || unitAlreadySelected) {
-          const isHqS = step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
-          const hqArmed = isHqS && actMode === step.kind;
-          const step2Key = isHqS
-            ? (!hqArmed
-              ? 'beacon.step1_hq_preview'
-              : step.kind === 'hq_satellite'
-                ? 'beacon.step2_hq_sat'
-                : step.kind === 'hq_artillery'
-                  ? 'beacon.step2_hq_arty'
-                  : 'beacon.step2_hq_missile')
-            : step.isApproachStep
-              ? (step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach')
-              : step.kind === 'resupply'
-                ? 'beacon.step2_resupply'
-                : step.kind === 'attack' || step.kind === 'fpv'
-                  ? 'beacon.step2_attack'
-                  : step.kind === 'recon'
-                    ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
-                    : step.kind === 'hq'
-                      ? 'beacon.step2_hq'
-                      : 'beacon.step2_move';
-          drawBeaconPill(
-            tp.x,
-            tp.y - 62 - bounce * 0.7,
-            t(lang, step2Key, { x: step.toTile.x, y: step.toTile.y }),
-            'rgba(11, 17, 24, 0.96)',
-            isHqS && step.kind === 'hq_satellite' ? '#22d3ee' : accent,
-            '#f8fafc'
-          );
-        } else {
-          drawBeaconPill(
-            tp.x,
-            tp.y - 58 - bounce * 0.4,
-            t(lang, 'beacon.step2_preview'),
-            'rgba(10, 18, 28, 0.84)',
-            'rgba(148, 163, 184, 0.65)',
-            '#e2e8f0'
-          );
-        }
+      if (showNumberedBeacons && (!liveStepUnit || unitAlreadySelected)) {
+        const isHqS = step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+        const hqArmed = isHqS && actMode === step.kind;
+        const step2Key = isHqS
+          ? (!hqArmed
+            ? 'beacon.step1_hq_preview'
+            : step.kind === 'hq_satellite'
+              ? 'beacon.step2_hq_sat'
+              : step.kind === 'hq_artillery'
+                ? 'beacon.step2_hq_arty'
+                : 'beacon.step2_hq_missile')
+          : step.isApproachStep
+            ? (step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach')
+            : step.kind === 'resupply'
+              ? 'beacon.step2_resupply'
+              : step.kind === 'attack' || step.kind === 'fpv'
+                ? 'beacon.step2_attack'
+                : step.kind === 'recon'
+                  ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
+                  : step.kind === 'hq'
+                    ? 'beacon.step2_hq'
+                    : 'beacon.step2_move';
+        drawBeaconPill(
+          tp.x,
+          tp.y - 62 - bounce * 0.7,
+          t(lang, step2Key, { x: step.toTile.x, y: step.toTile.y }),
+          'rgba(11, 17, 24, 0.96)',
+          isHqS && step.kind === 'hq_satellite' ? '#22d3ee' : accent,
+          '#f8fafc',
+          { x: tp.x, y: tp.y - 14 }
+        );
       }
     }
 
     // Numbered STEP 1 beacon strictly bound to the live coordinates of advice.unitId when not selected yet!
-    const liveStepUnit = step.unitId != null
-      ? (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === step.unitId) || null
-      : null;
-    if (showNumberedBeacons && liveStepUnit && state.selectedUnitId !== liveStepUnit.uid) {
+    if (showNumberedBeacons && liveStepUnit && !unitAlreadySelected) {
       const fp = this._tileToWorld(state, liveStepUnit.x, liveStepUnit.y);
-      const uDef2d = UNIT_TYPES[liveStepUnit.typeId];
-      const uName2d = uDef2d ? t(lang, uDef2d.nameKey) : liveStepUnit.typeId;
-      const lbl2d = state.selectedUnitId != null
-        ? t(lang, 'beacon.step1_lmb_named', { unit: uName2d })
-        : t(lang, 'beacon.step1_select');
-      drawBeaconPill(
-        fp.x,
-        fp.y - 46 - bounce * 0.75,
-        lbl2d,
-        'rgba(32, 22, 8, 0.96)',
-        '#fbbf24',
-        '#fef08a'
-      );
+      const sx1 = this.viewW * 0.5 + (fp.x - this.camX) * (this.zoom || 1);
+      const sy1 = this.viewH * 0.5 + (fp.y - this.camY) * (this.zoom || 1);
+      if (sx1 >= 14 && sx1 <= this.viewW - 14 && sy1 >= 24 && sy1 <= this.viewH - 14) {
+        const uDef2d = UNIT_TYPES[liveStepUnit.typeId];
+        const uName2d = uDef2d ? t(lang, uDef2d.nameKey) : liveStepUnit.typeId;
+        const lbl2d = state.selectedUnitId != null
+          ? t(lang, 'beacon.step1_lmb_named', { unit: uName2d })
+          : t(lang, 'beacon.step1_select');
+        drawBeaconPill(
+          fp.x,
+          fp.y - 46 - bounce * 0.75,
+          lbl2d,
+          'rgba(32, 22, 8, 0.96)',
+          '#fbbf24',
+          '#fef08a',
+          { x: fp.x, y: fp.y - 16 }
+        );
+      }
     }
 
     ctx.restore();

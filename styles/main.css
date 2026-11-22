@@ -5856,6 +5856,33 @@ button, select {
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   gap: 14px !important;
 }
+.menu-hero-trio .menu-route-card {
+  padding: 17px 18px 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+.menu-hero-trio .mr-actions {
+  width: 100%;
+}
+.menu-hero-trio .menu-cta-gold,
+.menu-hero-trio .menu-cta-emerald,
+.menu-hero-trio .menu-cta-ruby {
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  justify-content: center;
+  padding: 11px 14px !important;
+  font-size: 14px !important;
+  line-height: 1.25;
+}
+.menu-hero-trio .menu-sublink {
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  justify-content: center;
+}
 @media (max-width: 960px) {
   .menu-hero-trio {
     grid-template-columns: 1fr !important;
