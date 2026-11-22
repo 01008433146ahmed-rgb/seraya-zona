@@ -352,10 +352,18 @@ void main() {
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
   float rim = fresnel * (0.14 + smoothVal * 0.16);
 
-  // Reflective rainwater puddle sky-glint on wet asphalt / muddy roads
+  // Reflective rainwater puddle & wet mud-rut sky/fire reflections on Bakhmut streets!
   float isPuddle = smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y);
-  vec3 puddleSky = mix(uSkyCol * 0.90, uLightCol * 0.85, pow(max(dot(reflect(-V, N), L), 0.0), 14.0));
-  albedo = mix(albedo, mix(albedo, puddleSky, 0.56 + fresnel * 0.36), isPuddle);
+  vec3 reflDir = reflect(-V, N);
+  vec3 puddleSky = mix(uSkyCol * 0.96, uLightCol * 0.88, pow(max(dot(reflDir, L), 0.0), 12.0));
+  if (isPuddle > 0.01 && uDynPos0.w > 0.01) {
+    vec3 toFire = uDynPos0.xyz - vWorldPos;
+    float fDist = length(toFire);
+    float fAtt = clamp(1.0 - fDist / (uDynPos0.w * 1.9), 0.0, 1.0);
+    float fRefl = pow(max(dot(reflDir, normalize(toFire)), 0.0), 10.0);
+    puddleSky += uDynCol0 * (fAtt * fAtt * (0.32 + fRefl * 1.10));
+  }
+  albedo = mix(albedo, mix(albedo, puddleSky, 0.62 + fresnel * 0.34), isPuddle);
 
   vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + uLightCol * spec + uSkyCol * rim;
 
@@ -379,9 +387,11 @@ void main() {
     col += vec3(1.35, 0.46, 0.08) * emberGlow;
   }
 
-  // Atmospheric golden-hour distance haze
+  // Atmospheric distance haze + low ground-hugging street/valley mist (0 extra samplers!)
   float dist = length(uEyePos - vWorldPos);
   float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
+  float lowMist = smoothstep(1.42, -0.18, vWorldPos.y) * smoothstep(4.2, 23.0, dist) * 0.27;
+  float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 0.5) {
     float geoShade = 0.14 + 0.16 * ndl + 0.12 * rim;
@@ -389,7 +399,9 @@ void main() {
     vec3 flirCol = mix(vec3(0.05, 0.08, 0.12), vec3(0.97, 0.99, 1.0), thermal);
     col = mix(flirCol, vec3(0.06, 0.08, 0.11), fogF * 0.55);
   } else {
-    // Warm sunlit aerial scatter tint in distance fog
+    // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
+    vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
+    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.34));
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
     vec3 hazeCol = mix(uFogCol, uLightCol * 0.48, sunAlign * 0.35);
     col = mix(col, hazeCol, fogF);

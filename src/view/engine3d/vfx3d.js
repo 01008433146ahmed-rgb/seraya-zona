@@ -577,41 +577,56 @@ export class VfxSystem3D {
     }
     this._frameRibbons.length = 0;
 
-    // 4. Tall Ragged Oily Black Smoke Plumes & Flickering Flame Tongues over Burning Buildings/Ruins!
+    // 4. Tall Dense Oily Black Smoke Pillars, Flickering Flames & Rising Sparks over Burning Bakhmut Blocks!
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
-      const maxCols = Math.min(fireAnchors.length, 12);
+      const maxCols = Math.min(fireAnchors.length, 14);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
         if (!fa || !fa.smoke) continue;
-        // 8 overlapping drifting smoke billboards per fire anchor -> realistic unbroken wind-blown plume!
-        for (let k = 0; k < 8; k++) {
-          const ph = (timeSec * 0.26 + k * 0.125 + i * 0.19) % 1.0;
-          const sy = fa.y + ph * 4.4;
-          const windX = ph * 1.85 + Math.sin(timeSec * 1.2 + k * 1.7 + i) * 0.24;
-          const windZ = ph * 0.72 + Math.cos(timeSec * 0.9 + k * 1.3) * 0.20;
-          const sz = 0.52 + ph * 1.65;
-          const a = (ph < 0.14 ? ph / 0.14 : (1.0 - ph)) * 0.72;
-          const shade = 0.08 + ph * 0.10;
+        // 10 overlapping dense oily-black smoke puffs per fire anchor -> dramatic unbroken frontline smoke column!
+        for (let k = 0; k < 10; k++) {
+          const ph = (timeSec * 0.24 + k * 0.10 + i * 0.19) % 1.0;
+          const sy = fa.y + ph * 5.2;
+          const windX = ph * 2.15 + Math.sin(timeSec * 1.15 + k * 1.7 + i) * 0.28;
+          const windZ = ph * 0.82 + Math.cos(timeSec * 0.85 + k * 1.3) * 0.22;
+          const sz = 0.58 + ph * 1.92;
+          const a = (ph < 0.12 ? ph / 0.12 : (1.0 - ph)) * 0.82;
+          const shade = 0.045 + ph * 0.095;
           this._writeBillboard(
             this._alphaData, alphaRef,
             fa.x + windX, sy, fa.z + windZ,
-            sz, ph * 2.4 + k * 1.1 + i,
+            sz, ph * 2.6 + k * 1.1 + i,
             rx, ry, rz, ux, uy, uz,
-            QUAD_UV[0], shade, shade * 0.98, shade * 0.96, a
+            QUAD_UV[0], shade, shade * 0.97, shade * 0.95, a
           );
         }
-        // Flickering orange flame base inside active fires
+        // Flickering orange flame base + rising incandescent ember sparks swirling up inside the smoke pillar!
         if (fa.intensity >= 0.40) {
           for (let f = 0; f < 2; f++) {
             const fp = (timeSec * 1.6 + f * 0.5 + i * 0.37) % 1.0;
-            const fy = fa.y + 0.08 + fp * 0.62;
-            const fsz = (0.48 + (1 - fp) * 0.28) * Math.min(1.2, fa.intensity);
+            const fy = fa.y + 0.08 + fp * 0.68;
+            const fsz = (0.50 + (1 - fp) * 0.30) * Math.min(1.25, fa.intensity);
             this._writeBillboard(
               this._addData, addRef,
               fa.x + Math.sin(timeSec * 5 + f + i) * 0.10, fy, fa.z + Math.cos(timeSec * 4 + f) * 0.10,
               fsz, timeSec * 1.8 + f * 3.1,
               rx, ry, rz, ux, uy, uz,
-              QUAD_UV[1], 1.0, 0.56 - fp * 0.28, 0.12, (1 - fp) * 0.85
+              QUAD_UV[1], 1.0, 0.56 - fp * 0.28, 0.12, (1 - fp) * 0.88
+            );
+          }
+          for (let sp = 0; sp < 4; sp++) {
+            const ep = (timeSec * 0.62 + sp * 0.25 + i * 0.17) % 1.0;
+            const ey = fa.y + 0.22 + ep * 3.8;
+            const swirl = ep * 5.2 + sp * 1.7 + i;
+            const ex = fa.x + ep * 1.45 + Math.cos(swirl) * (0.24 + ep * 0.42);
+            const ez = fa.z + ep * 0.55 + Math.sin(swirl) * (0.24 + ep * 0.42);
+            const ea = (ep < 0.15 ? ep / 0.15 : (1.0 - ep)) * 0.95;
+            this._writeRibbon(
+              this._addData, addRef,
+              ex - 0.04, ey - 0.11, ez - 0.02,
+              ex + 0.03, ey + 0.05, ez + 0.02,
+              0.034, eye, QUAD_UV[3],
+              1.0, 0.72 - ep * 0.38, 0.16, ea
             );
           }
         }

@@ -1645,7 +1645,8 @@ export class Renderer3D {
       if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.2)) continue;
 
       // Garrisoned infantry/crew inside building/ruins — anchored strictly onto the exact roof slab!
-      const isGarrison = !march && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
+      // NEVER render floating roof sandbags while unit is staged on open parade ground during Flyover!
+      const isGarrison = !stagedPose && !march && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       if (isGarrison) {
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
         const gBuf = this.cache._map.get(gKey);

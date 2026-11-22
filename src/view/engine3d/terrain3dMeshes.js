@@ -259,6 +259,43 @@ function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY) {
   return rotY;
 }
 
+// ── Fallen Broken Concrete Powerline Pole with Tangled Sagging Wires ─────
+
+function addFallenPowerPole3D(mb, px, py, pz, yaw, rng) {
+  const conc = [0.30, 0.29, 0.28];
+  const steel = [0.22, 0.22, 0.24];
+  const wireCol = [0.07, 0.08, 0.09];
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+
+  // Shattered base stump still sticking up with jagged bent rebar
+  mb.addCylinder(px, py + 0.16, pz, 0.036, 0.044, 0.34, 'y', 6, conc, { rotZ: 0.12, spec: 0.15 });
+  for (let r = 0; r < 3; r++) {
+    mb.addCylinder(px + (r - 1) * 0.02, py + 0.36, pz + (r % 2 ? 0.02 : -0.02), 0.008, 0.008, 0.18, 'y', 4, [0.30, 0.19, 0.13], {
+      rotZ: (rng() - 0.5) * 0.7, rotX: (rng() - 0.5) * 0.6, spec: 0.16
+    });
+  }
+  // Toppled upper shaft resting diagonally toward roadside curb
+  const shaftLen = 1.24;
+  const mx = px + c * 0.58;
+  const mz = pz - s * 0.58;
+  mb.addCylinder(mx, py + 0.21, mz, 0.025, 0.038, shaftLen, 'x', 6, conc, { rotY: yaw, rotZ: -0.22, spec: 0.15 });
+  // Bent steel crossarm at tip + ceramic insulators
+  const tx = px + c * 1.12;
+  const tz = pz - s * 1.12;
+  mb.addBox(tx, py + 0.12, tz, 0.05, 0.05, 0.44, steel, { rotY: yaw + 0.18, rotX: 0.35, spec: 0.18 });
+  // Two trailing slack black cables sagging across the curb & asphalt edge
+  for (const side of [-0.16, 0.16]) {
+    const wx0 = tx - s * side;
+    const wz0 = tz - c * side;
+    const wx1 = wx0 + c * 0.42 + (rng() - 0.5) * 0.20;
+    const wz1 = wz0 - s * 0.42 + (rng() - 0.5) * 0.20;
+    const len = Math.hypot(wx1 - wx0, wz1 - wz0);
+    const wyaw = Math.atan2(-(wz1 - wz0), wx1 - wx0);
+    mb.addCylinder((wx0 + wx1) * 0.5, py + 0.055, (wz0 + wz1) * 0.5, 0.007, 0.007, len, 'x', 4, wireCol, { rotY: wyaw, rotZ: -0.14, spec: 0.14 });
+  }
+}
+
 // ── Shoreline Reeds, Cattails, Driftwood Logs & River Stones ──────────────
 
 function addShoreDriftwood3D(mb, x, baseY, z, yaw, rng) {
@@ -338,8 +375,15 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           if (!isBroken) {
             mb.addBox(x + ox, wy, fz + side * 0.015, 0.018, wh * 0.96, 0.020, [0.22, 0.23, 0.24], { spec: 0.14 });
           } else {
-            // Heavy charred blast soot plume rising up the concrete wall above broken window!
-            mb.addBox(x + ox, wy + wh * 0.72, fz + side * 0.006, ww * 0.88, wh * 0.58, 0.014, [0.06, 0.055, 0.055], { spec: 0.06 });
+            // Heavy charred blast soot tongues licking upward over blown window frames (Bakhmut signature!)
+            mb.addBox(x + ox, wy + wh * 0.78, fz + side * 0.007, ww * 0.94, wh * 0.74, 0.014, [0.045, 0.042, 0.044], {
+              taperTopX: 0.55, spec: 0.05
+            });
+            if (isFireRoom) {
+              mb.addBox(x + ox, wy + wh * 1.18, fz + side * 0.006, ww * 0.62, wh * 0.58, 0.012, [0.06, 0.055, 0.055], {
+                taperTopX: 0.38, spec: 0.05
+              });
+            }
           }
         }
         if (isFireRoom && !spawnedFire && fireAnchors) {
@@ -388,12 +432,13 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     }
     addWindowRows(cx, baseY + 0.16, cz, w, h - 0.28, d, floors, 4, 3);
     // Rooftop concrete parapet, elevator penthouse, HVAC ducts & aerials
+    // Right-rear rooftop zone (+0.04..+0.64, -0.46..+0.02) stays flat & clear for garrison emplacement!
     mb.addBox(cx, baseY + h + 0.05, cz, w + 0.06, 0.11, d + 0.06, shadeCol(panel, 0.78), { topCol: roofCol, spec: 0.16 });
-    mb.addBox(cx - 0.24, baseY + h + 0.24, cz - 0.12, 0.50, 0.30, 0.46, shadeCol(panel, 0.84), { topCol: roofCol, spec: 0.16 });
-    mb.addBox(cx + 0.34, baseY + h + 0.15, cz + 0.18, 0.28, 0.14, 0.26, [0.27, 0.28, 0.30], { spec: 0.18 });
-    mb.addCylinder(cx + 0.40, baseY + h + 0.44, cz - 0.24, 0.015, 0.015, 0.65, 'y', 5, [0.30, 0.31, 0.33], { spec: 0.18 });
+    mb.addBox(cx - 0.30, baseY + h + 0.24, cz - 0.10, 0.46, 0.30, 0.44, shadeCol(panel, 0.84), { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx + 0.32, baseY + h + 0.15, cz + 0.24, 0.26, 0.14, 0.24, [0.27, 0.28, 0.30], { spec: 0.18 });
+    mb.addCylinder(cx - 0.42, baseY + h + 0.44, cz - 0.22, 0.015, 0.015, 0.65, 'y', 5, [0.30, 0.31, 0.33], { spec: 0.18 });
   } else if (variant === 1) {
-    // ── Variant 1: 5-story Weathered Brick Residential Block with Balconies & Chimneys ──
+    // ── Variant 1: 5-story Weathered Brick Residential Block with Balconies, Flat Ridge Deck & Chimney ──
     const w = 1.48, d = 1.24, h = isDamaged ? 1.38 : 1.68;
     const brick = [0.38, 0.24, 0.19];
     const trim = [0.42, 0.40, 0.36];
@@ -405,22 +450,25 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       mb.addBox(cx + ox, baseY + h * 0.52, cz + d * 0.5 + 0.08, 0.38, 0.13, 0.14, trim, { spec: 0.16 });
     }
     addWindowRows(cx, baseY + 0.22, cz, w, h - 0.32, d, 3, 4, 7);
+    // Broad flat-topped mansard/slate roof (top flat deck 0.96 x 0.67 at y = h + 0.31) so rooftop garrison sits 100% solid!
     mb.addBox(cx, baseY + h + 0.17, cz, w * 0.96, 0.28, d * 0.94, snow ? [0.66, 0.69, 0.72] : [0.23, 0.20, 0.19], {
-      taperTopX: 0.58, taperTopZ: 0.32, spec: 0.16
+      taperTopX: 0.68, taperTopZ: 0.58, topCol: roofCol, spec: 0.16
     });
-    mb.addBox(cx + 0.34, baseY + h + 0.34, cz - 0.12, 0.19, 0.32, 0.19, shadeCol(brick, 0.82), { spec: 0.16 });
+    mb.addBox(cx + 0.36, baseY + h + 0.36, cz - 0.14, 0.17, 0.30, 0.17, shadeCol(brick, 0.82), { spec: 0.16 });
   } else if (variant === 2) {
-    // ── Variant 2: Industrial Steel/Concrete Factory Workshop with Sawtooth Roof & Smokestack ──
+    // ── Variant 2: Industrial Steel/Concrete Factory Workshop with Sawtooth Wings, Flat Center Roof & Smokestack ──
     const w = 1.64, d = 1.36, h = 1.28;
     const wall = [0.30, 0.32, 0.34];
     const rust = [0.32, 0.21, 0.16];
     mb.addBox(cx, baseY - 0.10, cz, w + 0.06, 0.32, d + 0.06, [0.20, 0.21, 0.22], { spec: 0.16 });
     mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, wall, { topCol: roofCol, spec: 0.18 });
-    for (const ox of [-0.44, 0.0, 0.44]) {
-      mb.addBox(cx + ox, baseY + h + 0.16, cz, 0.40, 0.26, d * 0.96, shadeCol(wall, 0.82), {
-        taperTopX: 0.25, shiftTopX: -0.10, topCol: roofCol, spec: 0.17
+    // Twin sawtooth skylights flanking a solid flat concrete center roof platform (0.62 x 0.94 at y = h + 0.18)
+    for (const ox of [-0.50, 0.50]) {
+      mb.addBox(cx + ox, baseY + h + 0.15, cz, 0.36, 0.24, d * 0.94, shadeCol(wall, 0.82), {
+        taperTopX: 0.28, shiftTopX: -0.08, topCol: roofCol, spec: 0.17
       });
     }
+    mb.addBox(cx, baseY + h + 0.09, cz, 0.62, 0.18, 0.96, shadeCol(wall, 0.88), { topCol: roofCol, spec: 0.17 });
     mb.addBox(cx - 0.22, baseY + 0.36, cz + d * 0.5 + 0.015, 0.54, 0.68, 0.05, deepDarkRoom, { spec: 0.06 });
     mb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.015, 0.48, 0.26, 0.05, coldGlass, { spec: 0.52 });
     mb.addCylinder(cx + 0.58, baseY + h + 0.78, cz - 0.42, 0.11, 0.18, 1.68, 'y', 9, rust, { spec: 0.17, heat: 0.42 });
@@ -429,17 +477,25 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       fireAnchors.push({ x: cx + 0.58, y: baseY + h + 1.62, z: cz - 0.42, intensity: 0.25, smoke: true });
     }
   } else {
-    // ── Variant 3: L-Shaped Corner Concrete Quarter + Courtyard Barricade ──
+    // ── Variant 3: L-Shaped Corner Concrete Quarter + Rooftop Parapet & Courtyard Barricade ──
     const h = isDamaged ? 1.54 : 1.96;
     const conc = [0.36, 0.37, 0.35];
     mb.addBox(cx - 0.12, baseY - 0.10, cz - 0.22, 1.44, 0.32, 0.84, [0.22, 0.23, 0.24], { spec: 0.16 });
     mb.addBox(cx - 0.12, baseY + h * 0.5, cz - 0.22, 1.38, h, 0.78, conc, { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx - 0.12, baseY + h + 0.03, cz - 0.22, 1.42, 0.06, 0.82, shadeCol(conc, 0.80), { topCol: roofCol, spec: 0.16 });
     mb.addBox(cx - 0.36, baseY + h * 0.45, cz + 0.28, 0.86, h * 0.9, 0.76, shadeCol(conc, 0.94), { topCol: roofCol, spec: 0.16 });
     addWindowRows(cx - 0.12, baseY + 0.18, cz - 0.22, 1.38, h - 0.3, 0.78, 4, 3, 11);
-    mb.addSandbagRow(cx + 0.12, baseY, cz + 0.26, cx + 0.64, cz + 0.56, 4, 2, [0.42, 0.38, 0.30], 0.042);
+    mb.addSandbagRow(cx + 0.12, baseY, cz + 0.26, cx + 0.64, cz + 0.56, 4, 2, [0.36, 0.34, 0.27], 0.038);
   }
 
   if (isDamaged) {
+    // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
+    mb.addBox(cx - 0.44, baseY + 0.92, cz + 0.58, 0.36, 0.42, 0.08, [0.05, 0.048, 0.05], { spec: 0.05 });
+    for (let r = 0; r < 3; r++) {
+      mb.addCylinder(cx - 0.52 + r * 0.10, baseY + 1.05, cz + 0.62, 0.009, 0.009, 0.26, 'y', 4, [0.28, 0.17, 0.12], {
+        rotZ: (r - 1) * 0.35, rotX: 0.28, spec: 0.16
+      });
+    }
     for (let i = 0; i < 6; i++) {
       const rx = cx + (rng() - 0.5) * 1.55;
       const rz = cz + (rng() - 0.5) * 1.35;
@@ -1105,9 +1161,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           // Worn white shoulder edge stripes
           addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
           addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
-          // Muddy wheel ruts
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.085, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.085, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
+          // Deep muddy wheel ruts with glossy rainwater reflection streak inside each track!
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.105, sampleGroundY, 0.036, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.105, sampleGroundY, 0.036, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.042, sampleGroundY, 0.039, [0.10, 0.13, 0.16], 0.94);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.042, sampleGroundY, 0.039, [0.10, 0.13, 0.16], 0.94);
           // Weathered centerline dash
           if (!isIntersection) {
             addConformingRoadQuad(solid, cx - 0.38, cz, cx + 0.38, cz, 0.036, sampleGroundY, 0.040, [0.58, 0.52, 0.30], 0.26);
@@ -1126,8 +1184,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, 0.028, pal.road, 0.30);
           addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
           addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.085, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.085, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.105, sampleGroundY, 0.038, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.105, sampleGroundY, 0.038, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.042, sampleGroundY, 0.041, [0.10, 0.13, 0.16], 0.94);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.042, sampleGroundY, 0.041, [0.10, 0.13, 0.16], 0.94);
           if (!isIntersection) {
             addConformingRoadQuad(solid, cx, cz - 0.38, cx, cz + 0.38, 0.036, sampleGroundY, 0.042, [0.58, 0.52, 0.30], 0.26);
           }
@@ -1164,24 +1224,32 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           solid.addCylinder(px, sampleGroundY(px, pz) + 0.038, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
         }
 
-        // Frontline Checkpoints at intersections & bridgeheads (FBS concrete blocks + sandbags + road signs!)
+        // Frontline Checkpoints at intersections & bridgeheads (FBS concrete blocks + hedgehogs + sandbags + road signs!)
         if (nearBridge || isIntersection) {
           const fx1 = cx - 0.78, fz1 = cz - 0.72;
           const fx2 = cx + 0.78, fz2 = cz + 0.74;
           addFbsBlock3D(solid, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
           addFbsBlock3D(solid, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
-          solid.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.62, cx - 0.62, cz + 0.92, 4, 2, [0.42, 0.38, 0.30], 0.038);
+          addCzechHedgehog(solid, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.42), cz - 0.42);
+          solid.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.62, cx - 0.62, cz + 0.92, 4, 2, [0.36, 0.34, 0.27], 0.036);
           addRoadSign3D(solid, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.84), cz - 0.84, vert ? 0 : Math.PI * 0.5, nearBridge ? 0 : 1, 0.07);
         }
 
         // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
+        // (with artillery-shattered fallen poles + trailing wires on contested urban Bakhmut blocks!)
         if ((horiz && !vert && gx % 2 === 0) || (vert && gy % 2 === 0)) {
           const px = horiz && !vert ? cx : cx - 0.86;
           const pz = horiz && !vert ? cz - 0.86 : cz;
-          const hasPrev = horiz && !vert
-            ? isType(gx - 2, gy, ['road', 'bridge'])
-            : isType(gx, gy - 2, ['road', 'bridge']);
-          addPowerlinePole3D(solid, px, sampleGroundY(px, pz), pz, horiz && !vert, hasPrev, sampleGroundY);
+          const isFallenUrban = nearUrban && ((gx * 5 + gy * 7 + rngBase) % 5 === 0);
+          if (isFallenUrban) {
+            const fallYaw = (horiz && !vert ? -0.45 : 1.15) + (rng() - 0.5) * 0.35;
+            addFallenPowerPole3D(solid, px, sampleGroundY(px, pz), pz, fallYaw, rng);
+          } else {
+            const hasPrev = horiz && !vert
+              ? isType(gx - 2, gy, ['road', 'bridge'])
+              : isType(gx, gy - 2, ['road', 'bridge']);
+            addPowerlinePole3D(solid, px, sampleGroundY(px, pz), pz, horiz && !vert, hasPrev, sampleGroundY);
+          }
         }
 
         // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Burnt Civilian & Military Wrecks!
@@ -1252,51 +1320,62 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 }
 
 /**
- * Exact rooftop anchor for garrison sandbags/camo net matching addBuildingVariant() heights & footprint
- * so rooftop fortifications NEVER float in mid-air above shorter roofs or past building walls!
+ * Exact rooftop anchor for garrison sandbags/camo net strictly matching addBuildingVariant()
+ * flat roof decks & footprints across all 4 variants (intact & damaged) + ruins.
+ * Guaranteed 100% seated flush on the solid roof slab — ZERO floating blocks!
  */
 export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0) {
   if (!tile || tile.type === 'ruins') {
-    return { y: 0.44, ox: -0.06, oz: 0.04, scale: 0.88 };
+    return { y: 0.12, ox: -0.14, oz: -0.06, scale: 0.72 };
   }
   const variant = ((gx * 7 + gy * 13 + (tile.variant || 0)) % 4 + 4) % 4;
   const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
   if (variant === 0) {
+    // 9-story panel block: roof parapet slab top = h + 0.105, clear flat deck on right-rear (+0.22, -0.22)
     const h = isDamaged ? 1.95 : 2.48;
-    return { y: h + 0.10, ox: 0.14, oz: 0.06, scale: 0.90 };
+    return { y: h + 0.105, ox: 0.22, oz: -0.22, scale: 0.74 };
   }
   if (variant === 1) {
+    // 5-story brick block: broad flat-topped mansard deck (0.96 x 0.67) at y = h + 0.31
     const h = isDamaged ? 1.38 : 1.68;
-    return { y: h + 0.22, ox: -0.08, oz: 0.04, scale: 0.80 };
+    return { y: h + 0.31, ox: -0.10, oz: 0.02, scale: 0.70 };
   }
   if (variant === 2) {
+    // Industrial workshop: solid flat concrete center roof platform (0.62 x 0.96) at y = h + 0.18
     const h = 1.28;
-    return { y: h + 0.22, ox: -0.08, oz: 0.06, scale: 0.85 };
+    return { y: h + 0.18, ox: 0.0, oz: 0.02, scale: 0.70 };
   }
+  // Variant 3 L-shaped quarter: main wing parapet top = h + 0.06 centered at (-0.12, -0.22)
   const h = isDamaged ? 1.54 : 1.96;
-  return { y: h + 0.01, ox: -0.12, oz: -0.22, scale: 0.82 };
+  return { y: h + 0.06, ox: -0.12, oz: -0.22, scale: 0.72 };
 }
 
 /**
- * 3D Garrison Fortification Overlay placed strictly on the rooftop parapet (local y = 0 = roof slab!):
- * Compact parapet-scale sandbags, low camo tarp, twin LMG barrels & faction pennant.
+ * Compact parapet-scale 3D Garrison Emplacement seated flush on rooftop slab (local y = 0 = roof!):
+ * Muted grey-olive sandbags matching window proportions, sagging dark-olive camo net, twin LMGs,
+ * and compact faction pennant kept strictly inside the roof footprint (x in [-0.22..+0.22], z in [-0.15..+0.19]).
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
   const iff = isPlayer ? [0.18, 0.56, 0.84] : [0.78, 0.24, 0.22];
-  const netCol = [0.22, 0.27, 0.18];
-  const bagCol = [0.40, 0.36, 0.29];
-  mb.addSandbagRow(-0.28, 0.0, 0.20, 0.28, 0.20, 5, 2, bagCol, 0.032);
-  mb.addSandbagRow(-0.28, 0.0, -0.18, -0.28, 0.18, 4, 1, bagCol, 0.030);
-  const canopyH = isRuins ? 0.19 : 0.22;
-  for (const [px, pz] of [[-0.24, -0.16], [0.24, -0.16], [-0.24, 0.16], [0.24, 0.16]]) {
-    mb.addCylinder(px, canopyH * 0.5, pz, 0.011, 0.011, canopyH, 'y', 5, [0.20, 0.18, 0.16]);
+  const netCol = [0.17, 0.22, 0.14];
+  const bagCol = [0.31, 0.30, 0.24];
+  // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
+  mb.addSandbagRow(-0.19, 0.0, 0.13, 0.19, 0.13, 4, 2, bagCol, 0.022);
+  mb.addSandbagRow(-0.19, 0.0, -0.12, -0.19, 0.12, 3, 2, bagCol, 0.021);
+  const canopyH = isRuins ? 0.14 : 0.16;
+  for (const [px, pz] of [[-0.17, -0.11], [0.17, -0.11], [-0.17, 0.11], [0.17, 0.11]]) {
+    mb.addCylinder(px, canopyH * 0.5, pz, 0.009, 0.009, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
   }
-  mb.addBox(0, canopyH, 0, 0.54, 0.028, 0.38, netCol, { spec: 0.07, heat: 0.14 });
-  mb.addCylinder(-0.14, 0.11, 0.28, 0.012, 0.014, 0.24, 'z', 6, [0.16, 0.18, 0.20], { spec: 0.45, heat: 0.75 });
-  mb.addCylinder( 0.14, 0.11, 0.28, 0.012, 0.014, 0.24, 'z', 6, [0.16, 0.18, 0.20], { spec: 0.45, heat: 0.75 });
-  mb.addCylinder(0.24, 0.34, -0.16, 0.012, 0.015, 0.68, 'y', 6, [0.54, 0.56, 0.58]);
-  mb.addBox(0.39, 0.58, -0.16, 0.28, 0.16, 0.024, iff, { spec: 0.18, heat: 0.35 });
+  // Naturally sagging two-plane dark-olive camouflage net over firing slit
+  mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.12 });
+  mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.12 });
+  // Twin LMG barrels poking slightly across front sandbags
+  mb.addCylinder(-0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
+  mb.addCylinder( 0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
+  // Compact mast & faction pennant tucked strictly inside footprint (never overhanging past roof edge!)
+  mb.addCylinder(0.14, 0.24, -0.10, 0.009, 0.011, 0.48, 'y', 5, [0.46, 0.48, 0.50]);
+  mb.addBox(0.04, 0.41, -0.10, 0.20, 0.11, 0.018, iff, { spec: 0.18, heat: 0.35 });
   return mb.build();
 }
 
