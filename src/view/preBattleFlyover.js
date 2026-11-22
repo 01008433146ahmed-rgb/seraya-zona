@@ -1,18 +1,19 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Pre-Battle Tactical Drone Flyover Intro
-// ("ОБЛЁТ ДРОНА: СМОТР СВОИХ ВОЙСК В ШЕРЕНГЕ")
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Slow Cinematic Pre-Battle Flyover ("Кто есть кто")
 //
-// Pure presentation-layer staging & cinematic UAV camera:
+// Pure presentation-layer staging & gimbal-stabilized UAV pass:
 //   - ZERO mutations to src/core/ or state.units (visual-only formation poses!)
-//   - Strictly disabled in Tutorials (Lessons 1–3) & Tactical Puzzles
-//   - Active before Turn 1 in Campaign & Free Battle when 3D mode is active
-//   - 0.0–3.8s: Low gimbal-stabilized UAV sweep along staged friendly line,
-//               then climbing & panning toward the fog-shrouded frontline
-//   - 3.8–4.4s: Smooth dip-to-black ("DEPLOYING SQUADS TO COMBAT POSITIONS...")
-//   - 4.2s:     Instant swap from staged parade line to real unit.x/y tiles +
-//               auto-snap 3D camera strictly behind friendly forces facing front
-//   - 4.4–5.0s: Smooth fade-in to ready Turn 1 with full tactical HUD
-//   - Safe instant skip/cancel on Space, Escape, Click, or Return to Menu
+//   - Campaign & Free Battle: 12.5s unhurried 185° panoramic sweep at 4.5–6.5m
+//     with smoothstep slowdowns across 3 clear tactical chapters:
+//       0.0–4.5s  Armored Spearhead (Tanks, BTR-82, ATGM — sweeping turrets & diesel exhaust)
+//       4.5–8.5s  Infantry & Assault (Shield assault teams, infantry, sappers)
+//       8.5–11.5s Drones, EW & Logistics (UAV/FPV launchers, EW, Supply Truck -> grand overview)
+//       11.5–12.5s Smooth fade ("DEPLOYING SQUADS...") + instant snap onto real Turn 1 positions
+//   - Commander School Tutorials: compact 7.5s paced version with proportional chapters
+//   - Non-overlapping 2-line "Who's Who" callout cards (Name + 2–3 word tactical role),
+//     bright 100% spotlight on active chapter group & calm 35% opacity for distant groups
+//   - Full camera-to-formation occlusion corridor dissolves ALL blocking buildings/trees
+//   - Instant skip/cancel on Space, Escape, Click, or Return to Menu
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { UNIT_TYPES } from '../core/config.js';
@@ -27,10 +28,12 @@ import {
   computeFrontCameraPose
 } from './engine3d/math3d.js';
 
-export const FLYOVER_TOTAL_SEC = 5.15;
-export const FLYOVER_SWEEP_END_SEC = 4.20;
-export const FLYOVER_SWAP_SEC = 4.55;
-export const FLYOVER_REVEAL_START_SEC = 4.72;
+export const FLYOVER_CAMPAIGN_TOTAL_SEC = 12.5;
+export const FLYOVER_TUTORIAL_TOTAL_SEC = 7.5;
+export const FLYOVER_TOTAL_SEC = FLYOVER_CAMPAIGN_TOTAL_SEC;
+export const FLYOVER_SWEEP_END_SEC = 11.5;
+export const FLYOVER_SWAP_SEC = 12.02;
+export const FLYOVER_REVEAL_START_SEC = 12.12;
 
 function smoothstep(edge0, edge1, x) {
   const u = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
@@ -38,33 +41,65 @@ function smoothstep(edge0, edge1, x) {
 }
 
 /**
- * Formation hierarchy priority (0 = center armored fist -> 3 = rear artillery/support/EW).
+ * Assign each unit type into one of the 3 readable showcase chapters:
+ *   0 = Armored Spearhead (Tanks, BTR/APC, ATGM, Helis, Technicals)
+ *   1 = Infantry & Assault (Assault squads, Infantry, Paratroops, Sappers)
+ *   2 = Drones, EW & Logistics (UAV, FPV, Fiber FPV, EW, SIGINT, Supply Truck, Artillery, AA)
+ */
+export function getFormationChapterIndex(typeId) {
+  if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv' || typeId === 'atg' || typeId === 'tec' || typeId === 'hel') {
+    return 0;
+  }
+  if (typeId === 'ass' || typeId === 'inf' || typeId === 'par' || typeId === 'eng' || typeId === 'for') {
+    return 1;
+  }
+  return 2;
+}
+
+/**
+ * Formation hierarchy priority inside ranks:
+ * Left-to-right coherent grouping so the 185° panoramic sweep naturally visits:
+ *   Armor (left/front-left) -> Infantry/Assault (center/front-right) -> Drones/EW/Supply (rear/right)
  */
 export function getFormationRolePriority(typeId) {
   if (typeId === 'tnk') return 0;
   if (typeId === 'apc' || typeId === 'ifv') return 1;
-  if (typeId === 'ass' || typeId === 'par') return 2;
-  if (typeId === 'inf' || typeId === 'atg' || typeId === 'snk' || typeId === 'eng') return 3;
-  if (typeId === 'fpv_fiber' || typeId === 'fpv' || typeId === 'bmb' || typeId === 'rec' || typeId === 'hel') return 4;
-  if (typeId === 'mor' || typeId === 'mrl' || typeId === 'art' || typeId === 'sam' || typeId === 'tec') return 5;
-  if (typeId === 'supply_truck' || typeId === 'ew' || typeId === 'rer_station') return 6;
-  return 7;
+  if (typeId === 'atg' || typeId === 'tec') return 2;
+  if (typeId === 'ass' || typeId === 'par') return 3;
+  if (typeId === 'inf' || typeId === 'eng') return 4;
+  if (typeId === 'fpv_fiber' || typeId === 'fpv' || typeId === 'bmb' || typeId === 'rec' || typeId === 'hel') return 5;
+  if (typeId === 'mor' || typeId === 'mrl' || typeId === 'crm' || typeId === 'bal' || typeId === 'aid') return 6;
+  if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'supply_truck') return 7;
+  return 8;
 }
 
 function getUnitClassGlyph(typeId) {
   const def = UNIT_TYPES[typeId];
   const cat = def?.category || 'infantry';
-  if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv' || cat === 'armor') return 'armor';
+  if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv' || typeId === 'atg' || cat === 'armor') return 'armor';
   if (typeId === 'fpv' || typeId === 'fpv_fiber' || typeId === 'bmb' || typeId === 'rec' || typeId === 'hel' || cat === 'uav' || cat === 'recon') return 'uav';
-  if (typeId === 'mor' || typeId === 'mrl' || typeId === 'art' || cat === 'artillery') return 'arty';
-  if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'sam' || typeId === 'tec') return 'ew';
+  if (typeId === 'mor' || typeId === 'mrl' || typeId === 'crm' || typeId === 'bal' || cat === 'artillery') return 'arty';
+  if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'aid' || typeId === 'tec') return 'ew';
   if (typeId === 'supply_truck') return 'supply';
   return 'infantry';
 }
 
 /**
- * Find a clean, flat, dry rear staging anchor near friendly forces (preferring road/grass,
- * strictly avoiding water/buildings) for visually staging the formation line.
+ * Monotonic eased progress [0..1] along the 185° sweep with gentle smoothstep
+ * slowdowns near each chapter focal point (0.18, 0.52, 0.84) so the viewer can
+ * calmly admire the vehicles and read every "Who's Who" card without vertigo!
+ */
+function computeDwellSweepProgress(u) {
+  const x = clamp(u, 0, 1);
+  // Subtle harmonic slowdowns around 0.18 (Armor), 0.52 (Infantry), 0.84 (Drones/EW/Logistics)
+  // Derivative stays strictly positive everywhere (>= 0.42), guaranteeing smooth forward motion.
+  const wave = -0.055 * Math.sin(x * Math.PI * 6.0);
+  return clamp(x + wave, 0, 1);
+}
+
+/**
+ * Find a clean, flat, dry staging anchor near friendly forces (preferring road/grass,
+ * avoiding water & dense buildings) for visually staging the 2-rank formation line.
  */
 function findCleanStagingAnchor(state, baseGx, baseGy, fwdX, fwdY, rightX, rightY, halfSpanTiles) {
   const W = state?.width || 16;
@@ -89,14 +124,11 @@ function findCleanStagingAnchor(state, baseGx, baseGy, fwdX, fwdY, rightX, right
   let bestGy = clamp(baseGy, 2.5, Math.max(2.5, H - 3.5));
   let bestScore = -Infinity;
 
-  // Test 2D grid of shifts around friendly rear centroid to locate the clearest open plaza/road
-  // for a compact 2-rank formation with minimal surrounding tall buildings!
   for (let df = -2.4; df <= 2.4; df += 0.8) {
     for (let dl = -2.8; dl <= 2.8; dl += 0.95) {
       const cx = clamp(baseGx + fwdX * df + rightX * dl, 2.2, Math.max(2.2, W - 3.2));
       const cy = clamp(baseGy + fwdY * df + rightY * dl, 2.2, Math.max(2.2, H - 3.2));
       let sc = -Math.hypot(df * 0.45, dl * 0.30);
-      // Sample 3 depth rows x 5 lateral points covering both ranks & camera clearance
       for (let r = -1; r <= 1; r++) {
         const rd = r * 1.15;
         for (let s = -2; s <= 2; s++) {
@@ -116,7 +148,8 @@ function findCleanStagingAnchor(state, baseGx, baseGy, fwdX, fwdY, rightX, right
 
 /**
  * Compute purely visual staged parade/frontline formation poses for all mobile friendly units.
- * Center = Armor (Tanks/BTR), flanking = Assault/Infantry/ATGM, outer/2nd rank = Drones/Arty/Logistics/EW.
+ * Groups Armor on the left-front, Infantry/Assault on the right-front, and Drones/EW/Logistics
+ * in the staggered rear rank so the 185° panoramic sweep glides naturally from group to group!
  * Never modifies state.units!
  */
 export function computeFormationStaging(state) {
@@ -127,14 +160,11 @@ export function computeFormationStaging(state) {
   const dx = pose.enemyCenter.x - pose.playerCenter.x;
   const dy = pose.enemyCenter.y - pose.playerCenter.y;
   const span = Math.hypot(dx, dy) || 1;
-  const fwdX = dx / span; // Grid X forward toward enemy
-  const fwdY = dy / span; // Grid Y (World Z) forward toward enemy
-  // Camera right vector when facing (fwdX, fwdY): (-fwdY, fwdX)
+  const fwdX = dx / span;
+  const fwdY = dy / span;
   const rightX = -fwdY;
   const rightY = fwdX;
 
-  // Model yaw in 3D engine: forward local +X rotated by rotY faces (+cos(yaw), 0, -sin(yaw))
-  // So to face world direction (fwdX, fwdY): yaw = atan2(-fwdY, fwdX)
   const facingYaw = Math.atan2(-fwdY, fwdX);
 
   const rawFriendly = (state?.units || []).filter((u) => {
@@ -144,7 +174,6 @@ export function computeFormationStaging(state) {
     return true;
   });
 
-  // Sort by tactical core priority (Tanks/BTR -> Infantry -> Drones -> Artillery -> Support/EW)
   const sorted = [...rawFriendly].sort((a, b) => {
     const pa = getFormationRolePriority(a.typeId);
     const pb = getFormationRolePriority(b.typeId);
@@ -153,42 +182,26 @@ export function computeFormationStaging(state) {
     return (a.uid || 0) - (b.uid || 0);
   });
 
-  // Compact 2-rank battle formation (>= 4 units) so the entire BLUE force fits cleanly inside a 360° spiral orbit:
-  // Front rank = Tanks center + BTR/IFV + Assault/Infantry wings; Rear rank = UAVs, Artillery, Supply & EW tight behind!
-  const useTwoRanks = sorted.length >= 4;
-  const frontCount = useTwoRanks ? Math.ceil(sorted.length * 0.54) : sorted.length;
-  const frontUnits = sorted.slice(0, frontCount);
-  const rearUnits = useTwoRanks ? sorted.slice(frontCount) : [];
+  // Front rank: Armor (left) -> Infantry & Assault (right); Rear rank: Drones, EW, Arty & Logistics
+  const frontCandidates = sorted.filter((u) => getFormationChapterIndex(u.typeId) <= 1);
+  const rearCandidates = sorted.filter((u) => getFormationChapterIndex(u.typeId) === 2);
 
-  // Re-order each rank center-outward so highest priority armor anchors the exact center!
-  const arrangeCenterOut = (list) => {
-    const slots = new Array(list.length);
-    const mid = Math.floor((list.length - 1) * 0.5);
-    let left = mid;
-    let right = mid + 1;
-    let goRight = true;
-    for (let i = 0; i < list.length; i++) {
-      if (i === 0) {
-        slots[mid] = list[i];
-        left = mid - 1;
-      } else if (goRight && right < list.length) {
-        slots[right++] = list[i];
-        goRight = false;
-      } else if (left >= 0) {
-        slots[left--] = list[i];
-        goRight = true;
-      } else if (right < list.length) {
-        slots[right++] = list[i];
-      }
-    }
-    return slots.filter(Boolean);
-  };
+  let frontOrdered;
+  let rearOrdered;
+  if (frontCandidates.length > 0 && rearCandidates.length > 0) {
+    frontOrdered = frontCandidates;
+    rearOrdered = rearCandidates;
+  } else if (sorted.length >= 4) {
+    const frontCount = Math.ceil(sorted.length * 0.56);
+    frontOrdered = sorted.slice(0, frontCount);
+    rearOrdered = sorted.slice(frontCount);
+  } else {
+    frontOrdered = sorted;
+    rearOrdered = [];
+  }
 
-  const frontOrdered = arrangeCenterOut(frontUnits);
-  const rearOrdered = arrangeCenterOut(rearUnits);
-
-  const spacingWorld = sorted.length > 9 ? 1.82 : 1.98;
-  const rowDepthWorld = 2.15;
+  const spacingWorld = sorted.length > 9 ? 2.02 : 2.20;
+  const rowDepthWorld = 2.45;
   const maxRankCount = Math.max(1, frontOrdered.length, rearOrdered.length);
   const lineHalfWorld = ((maxRankCount - 1) * spacingWorld) * 0.5;
 
@@ -214,11 +227,10 @@ export function computeFormationStaging(state) {
     const tl = getTile(state, gx, gy);
     if (tl?.type === 'water') return anchorWy;
     const e = getElevation(state, gx, gy);
-    // Slightly smooth toward anchor height to keep parade rank crisp
     return lerp(anchorWy, e * ELEV_WORLD_STEP, 0.55);
   };
 
-  const unitPoses = new Map(); // uid -> { wx, wy, wz, yaw, rank, slotIdx, typeId, lateral }
+  const unitPoses = new Map();
   const placedEntries = [];
 
   const placeRank = (rankList, rankIdx) => {
@@ -226,8 +238,7 @@ export function computeFormationStaging(state) {
     if (!n) return;
     const half = (n - 1) * 0.5;
     const depthOff = -rankIdx * rowDepthWorld;
-    // Slight stagger on 2nd rank so rear units peek cleanly between front armor gaps
-    const stagger = rankIdx === 1 && n % 2 === frontOrdered.length % 2 ? spacingWorld * 0.25 : 0;
+    const stagger = rankIdx === 1 && n % 2 === frontOrdered.length % 2 ? spacingWorld * 0.28 : 0;
 
     for (let i = 0; i < n; i++) {
       const u = rankList[i];
@@ -241,6 +252,7 @@ export function computeFormationStaging(state) {
       const entry = {
         uid: u.uid,
         typeId: u.typeId,
+        chapterIdx: getFormationChapterIndex(u.typeId),
         wx,
         wy,
         wz,
@@ -256,7 +268,7 @@ export function computeFormationStaging(state) {
   placeRank(frontOrdered, 0);
   placeRank(rearOrdered, 1);
 
-  // Build compact grouped callout badges along the formation (merges adjacent same-type units like "Пехота ×2")
+  // Build grouped "Who's Who" callout badges (merges adjacent same-type units like "Пехота ×2")
   const badges = [];
   const buildRankBadges = (rankEntries) => {
     const byLat = [...rankEntries].sort((a, b) => a.lateral - b.lateral);
@@ -267,7 +279,7 @@ export function computeFormationStaging(state) {
       while (
         end + 1 < byLat.length &&
         byLat[end + 1].typeId === first.typeId &&
-        Math.abs(byLat[end + 1].lateral - byLat[end].lateral) <= spacingWorld * 1.45
+        Math.abs(byLat[end + 1].lateral - byLat[end].lateral) <= spacingWorld * 1.55
       ) {
         end++;
       }
@@ -284,12 +296,14 @@ export function computeFormationStaging(state) {
       badges.push({
         typeId: first.typeId,
         nameKey: def?.nameKey || `unit.${first.typeId}.name`,
+        roleKey: `flyover.role.${first.typeId}`,
+        chapterIdx: first.chapterIdx,
         glyph: getUnitClassGlyph(first.typeId),
         count: group.length,
         rank: first.rank,
         lateral: avgLat,
         wx: avgX,
-        wy: avgY + airLift + (first.rank === 1 ? 1.55 : 1.22),
+        wy: avgY + airLift + (first.rank === 1 ? 1.58 : 1.26),
         wz: avgZ
       });
       idx = end + 1;
@@ -299,7 +313,6 @@ export function computeFormationStaging(state) {
   buildRankBadges(placedEntries.filter((e) => e.rank === 0));
   buildRankBadges(placedEntries.filter((e) => e.rank === 1));
 
-  // Normalize lateral progress [0..1] across formation width for smooth badge spotlighting during UAV sweep
   const minLat = placedEntries.length ? Math.min(...placedEntries.map((e) => e.lateral)) : -3;
   const maxLat = placedEntries.length ? Math.max(...placedEntries.map((e) => e.lateral)) : 3;
   const latSpan = Math.max(2.5, maxLat - minLat);
@@ -307,7 +320,6 @@ export function computeFormationStaging(state) {
     b.sweepU = clamp((b.lateral - minLat) / latSpan, 0, 1);
   }
 
-  // Compute compact formation centroid & enclosing radius for the 360° circular spiral orbit
   const countPlaced = Math.max(1, placedEntries.length);
   const centerWx = placedEntries.length
     ? placedEntries.reduce((s, e) => s + e.wx, 0) / countPlaced
@@ -318,12 +330,40 @@ export function computeFormationStaging(state) {
   const centerWz = placedEntries.length
     ? placedEntries.reduce((s, e) => s + e.wz, 0) / countPlaced
     : anchorWz;
-  let formationRadius = 2.4;
+  let formationRadius = 2.6;
   for (let i = 0; i < placedEntries.length; i++) {
     const e = placedEntries[i];
     const r = Math.hypot(e.wx - centerWx, e.wz - centerWz);
     if (r > formationRadius) formationRadius = r;
   }
+
+  // Compute dedicated camera focus centroids for each of the 3 chapters (with smooth spatial fallbacks)
+  const chapterCentroid = (chIdx, fallbackLatRatio) => {
+    const list = placedEntries.filter((e) => e.chapterIdx === chIdx);
+    if (list.length > 0) {
+      const n = list.length;
+      return {
+        wx: list.reduce((s, e) => s + e.wx, 0) / n,
+        wy: list.reduce((s, e) => s + e.wy, 0) / n,
+        wz: list.reduce((s, e) => s + e.wz, 0) / n,
+        count: n
+      };
+    }
+    const lat = lerp(minLat, maxLat, fallbackLatRatio);
+    const dOff = chIdx === 2 ? -rowDepthWorld * 0.55 : 0;
+    return {
+      wx: anchorWx + rightX * lat + fwdX * dOff,
+      wy: anchorWy,
+      wz: anchorWz + rightY * lat + fwdY * dOff,
+      count: 0
+    };
+  };
+
+  const chapterAnchors = [
+    chapterCentroid(0, 0.20),
+    chapterCentroid(1, 0.55),
+    chapterCentroid(2, 0.80)
+  ];
 
   return {
     anchorWx,
@@ -333,6 +373,7 @@ export function computeFormationStaging(state) {
     centerWy,
     centerWz,
     formationRadius,
+    chapterAnchors,
     fwdX,
     fwdY,
     rightX,
@@ -348,17 +389,25 @@ export function computeFormationStaging(state) {
 }
 
 /**
- * Stateful controller for the Pre-Battle Tactical Drone Flyover sequence.
+ * Stateful controller for the slow cinematic Pre-Battle "Who's Who" Flyover sequence.
  */
 export class PreBattleFlyover {
   constructor() {
     this.active = false;
     this.elapsedSec = 0;
+    this.totalSec = FLYOVER_CAMPAIGN_TOTAL_SEC;
+    this.sweepEndSec = FLYOVER_SWEEP_END_SEC;
+    this.swapSec = FLYOVER_SWAP_SEC;
+    this.revealStartSec = FLYOVER_REVEAL_START_SEC;
+    this.ch1EndSec = 4.5;
+    this.ch2EndSec = 8.5;
+    this.isTutorialMode = false;
+    this.activeChapter = 0; // 0 = armor, 1 = infantry, 2 = support, 3 = overview
     this.layout = null;
     this.swapped = false;
     this.fadeAlpha = 0;
     this.phase = 'idle'; // 'idle' | 'sweep' | 'dip' | 'reveal'
-    this.sweepProgress = 0; // 0..1 along formation
+    this.sweepProgress = 0;
     this.exhaustAccumMs = 0;
     this._onSwapCb = null;
     this._onCompleteCb = null;
@@ -372,7 +421,7 @@ export class PreBattleFlyover {
     return this.active && !this.swapped;
   }
 
-  start(state, { onSwap = null, onComplete = null } = {}) {
+  start(state, { onSwap = null, onComplete = null, durationSec = null } = {}) {
     this.cancel();
     if (!state || !state.grid) return false;
     this.layout = computeFormationStaging(state);
@@ -380,8 +429,29 @@ export class PreBattleFlyover {
       this.layout = null;
       return false;
     }
+    const isTut = Boolean(state.scenario?.isTutorial);
+    const total = Number.isFinite(durationSec) && durationSec >= 4.0
+      ? durationSec
+      : (isTut ? FLYOVER_TUTORIAL_TOTAL_SEC : FLYOVER_CAMPAIGN_TOTAL_SEC);
+
+    this.isTutorialMode = isTut;
+    this.totalSec = total;
+    // Last 1.0s (campaign) / 0.85s (tutorial) = smooth fade & swap onto real Turn 1 positions
+    const fadeDur = isTut ? 0.85 : 1.0;
+    this.sweepEndSec = total - fadeDur;
+    this.swapSec = this.sweepEndSec + fadeDur * 0.52;
+    this.revealStartSec = this.sweepEndSec + fadeDur * 0.64;
+
+    // 3 paced chapters:
+    //   Campaign 12.5s -> 0.0–4.5s (Armor), 4.5–8.5s (Infantry), 8.5–11.5s (Drones/EW/Supply + Overview)
+    //   Tutorial  7.5s -> 0.0–2.6s, 2.6–4.9s, 4.9–6.65s
+    const k = this.sweepEndSec / 11.5;
+    this.ch1EndSec = 4.5 * k;
+    this.ch2EndSec = 8.5 * k;
+
     this.active = true;
     this.elapsedSec = 0;
+    this.activeChapter = 0;
     this.swapped = false;
     this.fadeAlpha = 0;
     this.phase = 'sweep';
@@ -392,10 +462,6 @@ export class PreBattleFlyover {
     return true;
   }
 
-  /**
-   * Instantly skip or cancel flyover with guaranteed clean state reset
-   * (zero stuck fade curtain, zero displaced models, camera aligned behind troops!).
-   */
   skip() {
     if (!this.active) return false;
     const onSwap = this._onSwapCb;
@@ -410,6 +476,7 @@ export class PreBattleFlyover {
   cancel() {
     this.active = false;
     this.elapsedSec = 0;
+    this.activeChapter = 0;
     this.layout = null;
     this.swapped = false;
     this.fadeAlpha = 0;
@@ -421,7 +488,7 @@ export class PreBattleFlyover {
   }
 
   /**
-   * Advance flyover timeline and return camera/render directives for WebGLRenderer3D.
+   * Advance the slow 185° panoramic sweep along the formation & return camera/occlusion directives.
    */
   update(dtMs, timeSec, camera, viewW, viewH) {
     if (!this.active || !this.layout) {
@@ -441,16 +508,16 @@ export class PreBattleFlyover {
     const tSec = this.elapsedSec;
     const L = this.layout;
 
-    // 1. Trigger instant swap from staged formation -> real unit positions during peak darkness!
-    if (!this.swapped && tSec >= FLYOVER_SWAP_SEC) {
+    // 1. Trigger instant swap from staged formation -> real unit positions at peak dip darkness!
+    if (!this.swapped && tSec >= this.swapSec) {
       this.swapped = true;
       const cb = this._onSwapCb;
       this._onSwapCb = null;
       if (typeof cb === 'function') cb(false);
     }
 
-    // 2. Complete cleanly at 5.0s
-    if (tSec >= FLYOVER_TOTAL_SEC) {
+    // 2. Complete cleanly at totalSec (12.5s campaign / 7.5s tutorial)
+    if (tSec >= this.totalSec) {
       const doneCb = this._onCompleteCb;
       this.cancel();
       if (typeof doneCb === 'function') doneCb(false);
@@ -465,81 +532,119 @@ export class PreBattleFlyover {
       };
     }
 
-    // 3. Phase & Dip-to-Black Curtain Curve
-    if (tSec < FLYOVER_SWEEP_END_SEC) {
+    // 3. Phase & Dip-to-Black Curtain Curve (11.5–12.5s in campaign)
+    if (tSec < this.sweepEndSec) {
       this.phase = 'sweep';
       this.fadeAlpha = 0;
-    } else if (tSec < FLYOVER_REVEAL_START_SEC) {
+    } else if (tSec < this.revealStartSec) {
       this.phase = 'dip';
-      if (tSec < FLYOVER_SWAP_SEC) {
-        this.fadeAlpha = smoothstep(FLYOVER_SWEEP_END_SEC, FLYOVER_SWAP_SEC - 0.04, tSec);
+      if (tSec < this.swapSec) {
+        this.fadeAlpha = smoothstep(this.sweepEndSec, this.swapSec - 0.03, tSec);
       } else {
         this.fadeAlpha = 1.0;
       }
     } else {
       this.phase = 'reveal';
-      this.fadeAlpha = 1.0 - smoothstep(FLYOVER_REVEAL_START_SEC, FLYOVER_TOTAL_SEC, tSec);
+      this.fadeAlpha = 1.0 - smoothstep(this.revealStartSec, this.totalSec, tSec);
     }
 
-    // 4. Camera Pose during Staged 360° Circular Spiral Orbit (0.0 – 4.4s)
-    //    Starts low (~3.35m) directly before center tank glacis, spirals a full 360° upward
-    //    around the entire compact 2-rank BLUE army, then turns behind troops toward the front!
+    // Determine active chapter for HUD title & card spotlighting
+    const overviewStartSec = this.sweepEndSec - (this.isTutorialMode ? 0.95 : 1.35);
+    if (tSec < this.ch1EndSec) {
+      this.activeChapter = 0;
+    } else if (tSec < this.ch2EndSec) {
+      this.activeChapter = 1;
+    } else if (tSec < overviewStartSec) {
+      this.activeChapter = 2;
+    } else {
+      this.activeChapter = 3; // Grand overview of entire task force before fade
+    }
+
+    // 4. Slow, Majestic 185° Panoramic Front-Line Arc (4.5–6.5m height -> 8.6m grand overview)
     let emitExhaust = false;
     let occlStart = null;
     let occlEnd = null;
     if (!this.swapped) {
-      const orbitU = smoothstep(0.0, 3.85, tSec);
-      const climbU = smoothstep(3.55, 4.45, tSec);
-      this.sweepProgress = orbitU;
+      const rawU = clamp(tSec / Math.max(0.5, this.sweepEndSec), 0, 1);
+      const dwellU = computeDwellSweepProgress(rawU);
+      const overviewU = smoothstep(overviewStartSec, this.sweepEndSec, tSec);
+      this.sweepProgress = dwellU;
 
-      // Full 360° orbit (2π rad): 0.20 rad starts slightly off tank front-right -> full sweep around
-      // flanks, rear support rank, opposite flank, finishing smoothly behind friendly formation!
-      const theta = 0.20 + orbitU * Math.PI * 2.0;
-      const baseRad = clamp((L.formationRadius || 3.0) + 3.55, 5.8, 9.6);
-      const orbitRad = lerp(baseRad * 0.86, baseRad * 1.18, orbitU);
+      // Smooth 185° panoramic arc across the front of the formation:
+      // Starts front-left (-92° = -1.606 rad) -> passes squarely in front (0°) -> sweeps to front-right (+93° = +1.623 rad)
+      // Total arc = 3.229 rad ≈ 185° (zero dizzy 360° centrifuge!)
+      const startTheta = -1.606;
+      const endTheta = 1.623;
+      const theta = lerp(startTheta, endTheta, dwellU);
 
-      // Orbit offset around formation center
+      // Smoothly transition look target through Chapter 1 (Armor) -> Chapter 2 (Infantry) -> Chapter 3 (Drones/EW/Logistics) -> Formation Center
+      const a0 = L.chapterAnchors[0];
+      const a1 = L.chapterAnchors[1];
+      const a2 = L.chapterAnchors[2];
+
+      const blend01 = smoothstep(this.ch1EndSec - 0.75, this.ch1EndSec + 0.65, tSec);
+      const blend12 = smoothstep(this.ch2EndSec - 0.75, this.ch2EndSec + 0.65, tSec);
+
+      let focusX = lerp(a0.wx, a1.wx, blend01);
+      let focusY = lerp(a0.wy, a1.wy, blend01);
+      let focusZ = lerp(a0.wz, a1.wz, blend01);
+
+      focusX = lerp(focusX, a2.wx, blend12);
+      focusY = lerp(focusY, a2.wy, blend12);
+      focusZ = lerp(focusZ, a2.wz, blend12);
+
+      // Final 1.35s pulls focus smoothly back onto full formation center with urban skyline & smoke behind
+      focusX = lerp(focusX, L.centerWx + L.fwdX * 1.4, overviewU);
+      focusY = lerp(focusY, L.centerWy, overviewU);
+      focusZ = lerp(focusZ, L.centerWz + L.fwdY * 1.4, overviewU);
+
+      // Camera orbits at calm, readable viewing distance along the front-facing 185° arc
+      const baseRad = clamp((L.formationRadius || 3.0) + 4.3, 6.8, 11.2);
+      const arcRad = lerp(baseRad * 0.90, baseRad * 1.02, Math.sin(dwellU * Math.PI));
+      const grandRad = baseRad * 1.42;
+      const curRad = lerp(arcRad, grandRad, overviewU);
+
       const dirX = L.fwdX * Math.cos(theta) + L.rightX * Math.sin(theta);
       const dirZ = L.fwdY * Math.cos(theta) + L.rightY * Math.sin(theta);
 
-      // Final blend onto behind-troops tactical vantage facing enemy frontline
-      const behindX = -L.fwdX * (baseRad * 1.05);
-      const behindZ = -L.fwdY * (baseRad * 1.05);
+      // Gentle gimbal stabilization sway (slow, heavy cinema drone feel)
+      const swayX = Math.sin(timeSec * 0.95) * 0.08;
+      const swayY = Math.cos(timeSec * 0.78) * 0.06;
+      const roll = Math.sin(timeSec * 0.72) * 0.014 * (1 - overviewU * 0.8);
 
-      const orbX = L.centerWx + dirX * orbitRad;
-      const orbZ = L.centerWz + dirZ * orbitRad;
-      const finX = L.centerWx + behindX;
-      const finZ = L.centerWz + behindZ;
+      // Eye altitude stays strictly in comfortable 4.5–6.5m showcase band, rising to ~8.6m for grand overview!
+      const bandHeight = lerp(4.75, 6.35, smoothstep(0.0, 0.85, rawU));
+      const eyeHeight = lerp(bandHeight, 8.65, overviewU);
 
-      // Subtle authentic reconnaissance UAV gimbal stabilization sway
-      const swayX = Math.sin(timeSec * 2.1) * 0.09;
-      const swayY = Math.cos(timeSec * 1.6) * 0.07 + Math.sin(timeSec * 3.3) * 0.025;
-      const roll = Math.sin(timeSec * 1.55) * 0.024 * (1 - climbU * 0.75);
+      // Orbit center tracks halfway between formation center and active chapter anchor so close-ups feel intimate!
+      const pivotX = lerp(L.centerWx, focusX, 0.48 * (1 - overviewU));
+      const pivotZ = lerp(L.centerWz, focusZ, 0.48 * (1 - overviewU));
 
-      const eyeHeight = lerp(lerp(3.35, 8.15, orbitU), 11.35, climbU);
-      const eyeX = lerp(orbX, finX, climbU) + L.rightX * swayX;
+      const eyeX = pivotX + dirX * curRad + L.rightX * swayX;
       const eyeY = L.centerWy + eyeHeight + swayY;
-      const eyeZ = lerp(orbZ, finZ, climbU) + L.rightY * swayX;
+      const eyeZ = pivotZ + dirZ * curRad + L.rightY * swayX;
 
-      // Look target stays locked onto the compact army block during the 360° spiral,
-      // then sweeps forward toward the fog-shrouded frontline!
-      const tgtFwd = lerp(0.15, 9.2, climbU);
-      const tgtY = L.centerWy + lerp(0.92, 0.45, climbU);
-      const tgtX = L.centerWx + L.fwdX * tgtFwd;
-      const tgtZ = L.centerWz + L.fwdY * tgtFwd;
+      const tgtX = focusX;
+      const tgtY = focusY + lerp(0.95, 0.65, overviewU);
+      const tgtZ = focusZ;
 
       const up = [Math.sin(roll) * L.rightX, Math.cos(roll), Math.sin(roll) * L.rightY];
-      const fov = lerp(42, 46, climbU);
+      const fov = lerp(41, 45, overviewU);
       camera.applyCinematicPose([eyeX, eyeY, eyeZ], [tgtX, tgtY, tgtZ], up, fov, viewW, viewH);
 
-      // Occlusion corridor: smoothly fades EVERY building, tree & pole along camera trajectory
-      // and inside the staging pad so ZERO units or badges are ever blocked!
+      // Wide occlusion corridor: smoothly dissolves EVERY building, wall, pole & tree between
+      // the UAV camera and the entire formation so ZERO silhouettes or cards are ever blocked!
       occlStart = [eyeX, eyeY, eyeZ, 1.0];
-      occlEnd = [L.centerWx, L.centerWy + 0.9, L.centerWz, Math.max(5.8, (L.formationRadius || 3.0) + 2.85)];
+      occlEnd = [
+        L.centerWx,
+        L.centerWy + 0.9,
+        L.centerWz,
+        Math.max(7.2, (L.formationRadius || 3.0) + 3.85)
+      ];
 
-      // Periodic engine idle exhaust smoke along staged armor vehicles
+      // Steady diesel idle exhaust smoke along staged armor & logistics vehicles
       this.exhaustAccumMs += dtMs || 16;
-      if (this.exhaustAccumMs >= 165) {
+      if (this.exhaustAccumMs >= 150) {
         this.exhaustAccumMs = 0;
         emitExhaust = true;
       }
@@ -552,8 +657,10 @@ export class PreBattleFlyover {
       hideEnemies: !this.swapped,
       fadeAlpha: this.fadeAlpha,
       phase: this.phase,
+      activeChapter: this.activeChapter,
       sweepProgress: this.sweepProgress,
       elapsedSec: this.elapsedSec,
+      totalSec: this.totalSec,
       emitExhaust,
       occlStart,
       occlEnd,
@@ -562,8 +669,8 @@ export class PreBattleFlyover {
   }
 
   /**
-   * Draw clean Canvas 2D UAV telemetry, formation callout badges, and dip-to-black curtain
-   * on top of the 3D WebGL viewport (ZERO banned Canvas APIs!).
+   * Draw clean Canvas 2D UAV telemetry, non-overlapping 2-line "Who's Who" cards
+   * (100% spotlight on active chapter, 35% opacity on distant groups), and dip-to-black curtain.
    */
   renderHudOverlay(ctx, W, H, state, camera, timeSec = 0) {
     if (!this.active || !this.layout) return;
@@ -573,95 +680,221 @@ export class PreBattleFlyover {
 
     ctx.save();
 
-    // 1. Floating Tactical Formation Badges over staged squads/vehicle groups during 360° UAV orbit
+    // 1. Non-overlapping 2-Line "Who's Who" Cards over Staged Formation
     if (staged && this.fadeAlpha < 0.92 && camera) {
-      const badgeVis = 1.0 - smoothstep(3.45, 4.05, this.elapsedSec);
-      if (badgeVis > 0.02) {
-        const placedBoxes = [];
-        const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
+      const badgeFadeIn = smoothstep(0.15, 0.75, this.elapsedSec);
+      const badgeFadeOut = 1.0 - smoothstep(this.sweepEndSec - 0.55, this.sweepEndSec, this.elapsedSec);
+      const badgeVis = badgeFadeIn * badgeFadeOut;
+      const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
 
+      if (badgeVis > 0.02) {
+        // Project all badges first & score chapter spotlight priority
+        const items = [];
         for (let i = 0; i < L.badges.length; i++) {
           const b = L.badges[i];
           const proj = camera.projectToScreen(b.wx, b.wy, b.wz, W, H);
           if (!proj || !proj.visible) continue;
-          if (proj.x < 42 || proj.x > W - 42 || proj.y < 64 || proj.y > H - 56) continue;
+          if (proj.x < 36 || proj.x > W - 36 || proj.y < 76 || proj.y > H - 48) continue;
 
-          // Screen-center proximity dynamically spotlights units passing center-frame during the 360° spiral!
-          const distCenter = Math.abs(proj.x - W * 0.5) / Math.max(120, W * 0.42);
-          const spotlight = 1.0 - smoothstep(0.08, 0.72, distCenter);
-          const alpha = badgeVis * (0.48 + spotlight * 0.52);
+          const isOverview = this.activeChapter === 3;
+          const matchesChapter = !isOverview && b.chapterIdx === this.activeChapter;
+          const distCenter = Math.abs(proj.x - W * 0.5) / Math.max(140, W * 0.44);
+          const centerProximity = 1.0 - smoothstep(0.08, 0.78, distCenter);
+
+          let focusWeight;
+          if (isOverview) {
+            focusWeight = 0.65 + centerProximity * 0.25;
+          } else if (matchesChapter) {
+            focusWeight = 0.85 + centerProximity * 0.15;
+          } else {
+            focusWeight = 0.0;
+          }
+
+          const isHighlighted = matchesChapter || (isOverview && centerProximity > 0.45);
+          // Calm 35% opacity for distant/non-active groups; crisp 100% for active chapter!
+          const alpha = badgeVis * (isOverview ? lerp(0.55, 0.86, centerProximity) : (matchesChapter ? lerp(0.90, 1.0, centerProximity) : 0.35));
 
           const baseName = t(lang, b.nameKey);
-          const label = b.count > 1 ? `${baseName} ×${b.count}` : baseName;
+          const titleLine = b.count > 1 ? `${baseName} ×${b.count}` : baseName;
+          const roleRaw = t(lang, b.roleKey);
+          const roleLine = roleRaw && roleRaw !== b.roleKey ? roleRaw : '';
 
-          ctx.font = spotlight > 0.45 ? '700 13.5px system-ui, -apple-system, sans-serif' : '600 12.5px system-ui, -apple-system, sans-serif';
-          const textW = ctx.measureText(label).width;
-          const iconW = 18;
-          const padX = 10;
-          const boxW = Math.ceil(textW + iconW + padX * 2 + 4);
-          const boxH = 26;
+          ctx.font = isHighlighted
+            ? '700 14.5px system-ui, -apple-system, sans-serif'
+            : '600 13px system-ui, -apple-system, sans-serif';
+          const titleW = ctx.measureText(titleLine).width;
 
-          let bx = Math.round(proj.x - boxW * 0.5);
-          let by = Math.round(proj.y - boxH - 12);
-          bx = clamp(bx, 12, Math.max(12, W - boxW - 12));
-          const minTopY = bx < 520 ? 86 : 74;
-          by = clamp(by, minTopY, Math.max(minTopY, H - boxH - 42));
+          ctx.font = isHighlighted
+            ? '600 11.5px system-ui, -apple-system, sans-serif'
+            : '500 11px system-ui, -apple-system, sans-serif';
+          const roleW = roleLine ? ctx.measureText(roleLine).width : 0;
 
-          // Simple vertical anti-overlap nudge against already placed badges
+          const iconW = 20;
+          const padX = 11;
+          const boxW = Math.ceil(Math.max(titleW, roleW) + iconW + padX * 2 + 6);
+          const boxH = roleLine ? 44 : 28;
+
+          items.push({
+            b,
+            proj,
+            titleLine,
+            roleLine,
+            boxW,
+            boxH,
+            iconW,
+            padX,
+            alpha,
+            isHighlighted,
+            focusWeight
+          });
+        }
+
+        // Place highlighted (active chapter) cards FIRST so they claim prime screen space,
+        // then resolve ALL bounding-box collisions cleanly across the viewport!
+        items.sort((a, b) => {
+          if (a.isHighlighted !== b.isHighlighted) return a.isHighlighted ? -1 : 1;
+          if (Math.abs(b.focusWeight - a.focusWeight) > 0.05) return b.focusWeight - a.focusWeight;
+          return a.proj.x - b.proj.x;
+        });
+
+        const placedBoxes = [];
+        const resolved = [];
+        const padEdge = 14;
+        const maxBottomY = H - 54;
+
+        const collides = (x, y, w, h) => {
           for (let k = 0; k < placedBoxes.length; k++) {
-            const prev = placedBoxes[k];
-            const overlapX = bx < prev.x + prev.w + 6 && bx + boxW + 6 > prev.x;
-            const overlapY = by < prev.y + prev.h + 4 && by + boxH + 4 > prev.y;
-            if (overlapX && overlapY) {
-              by = Math.max(minTopY, prev.y - boxH - 6);
+            const p = placedBoxes[k];
+            if (x < p.x + p.w + 8 && x + w + 8 > p.x && y < p.y + p.h + 6 && y + h + 6 > p.y) {
+              return p;
             }
           }
-          placedBoxes.push({ x: bx, y: by, w: boxW, h: boxH });
+          return null;
+        };
+
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          const minTopY = it.proj.x < 560 ? 96 : 78;
+          const prefX = clamp(Math.round(it.proj.x - it.boxW * 0.5), padEdge, Math.max(padEdge, W - it.boxW - padEdge));
+          const prefY = clamp(Math.round(it.proj.y - it.boxH - 18), minTopY, Math.max(minTopY, maxBottomY - it.boxH));
+
+          let bx = prefX;
+          let by = prefY;
+
+          // Multi-candidate collision-free placement: try above, stacked up, shifted left/right, or slightly below
+          const candidates = [
+            [prefX, prefY],
+            [prefX, prefY - it.boxH - 10],
+            [prefX, prefY - (it.boxH + 10) * 2],
+            [prefX - Math.round(it.boxW * 0.68), prefY - 12],
+            [prefX + Math.round(it.boxW * 0.68), prefY - 12],
+            [prefX - Math.round(it.boxW * 0.68), prefY - it.boxH - 14],
+            [prefX + Math.round(it.boxW * 0.68), prefY - it.boxH - 14],
+            [prefX, prefY + 26],
+            [prefX - it.boxW - 12, prefY],
+            [prefX + it.boxW + 12, prefY]
+          ];
+
+          let foundSpot = false;
+          for (let c = 0; c < candidates.length; c++) {
+            const cx = clamp(candidates[c][0], padEdge, Math.max(padEdge, W - it.boxW - padEdge));
+            const cy = clamp(candidates[c][1], minTopY, Math.max(minTopY, maxBottomY - it.boxH));
+            if (!collides(cx, cy, it.boxW, it.boxH)) {
+              bx = cx;
+              by = cy;
+              foundSpot = true;
+              break;
+            }
+          }
+
+          if (!foundSpot) {
+            // Iterative upward nudge as guaranteed fallback
+            for (let step = 0; step < 6; step++) {
+              const hit = collides(bx, by, it.boxW, it.boxH);
+              if (!hit) break;
+              by = clamp(hit.y - it.boxH - 8, minTopY, Math.max(minTopY, maxBottomY - it.boxH));
+            }
+          }
+
+          placedBoxes.push({ x: bx, y: by, w: it.boxW, h: it.boxH });
+          resolved.push({ ...it, bx, by });
+        }
+
+        // Draw distant (35% alpha) cards FIRST so spotlighted active-chapter cards ALWAYS render cleanly on top!
+        resolved.sort((a, b) => (a.isHighlighted === b.isHighlighted ? 0 : a.isHighlighted ? 1 : -1));
+
+        for (let i = 0; i < resolved.length; i++) {
+          const it = resolved[i];
+          const { b, proj, bx, by, boxW, boxH, iconW, padX, isHighlighted, titleLine, roleLine, alpha } = it;
 
           ctx.globalAlpha = alpha;
 
-          // Thin vertical leader stem down toward unit hull
-          ctx.strokeStyle = spotlight > 0.45 ? 'rgba(232, 186, 94, 0.85)' : 'rgba(148, 178, 206, 0.52)';
-          ctx.lineWidth = 1.25;
+          // Angled leader stem from card bottom-center straight to unit anchor dot
+          const stemStartX = clamp(proj.x, bx + 12, bx + boxW - 12);
+          const stemStartY = by + boxH;
+          const anchorY = Math.min(H - 14, proj.y + 4);
+
+          ctx.strokeStyle = isHighlighted ? 'rgba(245, 198, 92, 0.90)' : 'rgba(148, 178, 206, 0.55)';
+          ctx.lineWidth = isHighlighted ? 1.6 : 1.1;
           ctx.beginPath();
-          ctx.moveTo(proj.x, by + boxH);
-          ctx.lineTo(proj.x, Math.min(H - 12, proj.y + 4));
+          ctx.moveTo(stemStartX, stemStartY);
+          ctx.lineTo(proj.x, anchorY);
           ctx.stroke();
 
-          // Small anchor dot on unit
-          ctx.fillStyle = spotlight > 0.45 ? '#f0c46c' : '#8cb4d8';
+          // Anchor dot on vehicle/squad
+          ctx.fillStyle = isHighlighted ? '#fbbf24' : '#8cb4d8';
           ctx.beginPath();
-          ctx.arc(proj.x, Math.min(H - 12, proj.y + 4), 2.5, 0, Math.PI * 2);
+          ctx.arc(proj.x, anchorY, isHighlighted ? 3.2 : 2.3, 0, Math.PI * 2);
           ctx.fill();
 
-          // Clean matte tactical pill
-          ctx.fillStyle = spotlight > 0.45 ? 'rgba(13, 21, 30, 0.93)' : 'rgba(12, 18, 26, 0.80)';
+          // Matte dark tactical card + crisp accent bar on left
+          ctx.fillStyle = isHighlighted ? 'rgba(10, 18, 28, 0.94)' : 'rgba(10, 16, 24, 0.82)';
           ctx.fillRect(bx, by, boxW, boxH);
-          ctx.strokeStyle = spotlight > 0.45 ? 'rgba(232, 186, 94, 0.90)' : 'rgba(120, 152, 182, 0.44)';
-          ctx.lineWidth = spotlight > 0.45 ? 1.5 : 1;
+
+          ctx.fillStyle = isHighlighted ? '#f0b94a' : '#64748b';
+          ctx.fillRect(bx, by, 3, boxH);
+
+          ctx.strokeStyle = isHighlighted ? 'rgba(240, 185, 74, 0.95)' : 'rgba(120, 152, 182, 0.45)';
+          ctx.lineWidth = isHighlighted ? 1.5 : 1;
           ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
 
           // Procedural Canvas 2D Class Icon (zero emoji!)
-          this._drawClassGlyph(ctx, bx + 12, by + boxH * 0.5, b.glyph, spotlight > 0.45 ? '#f0c46c' : '#93c5fd');
+          this._drawClassGlyph(
+            ctx,
+            bx + 15,
+            by + boxH * 0.5,
+            b.glyph,
+            isHighlighted ? '#fbbf24' : '#93c5fd'
+          );
 
-          // Crisp unit label
-          ctx.fillStyle = spotlight > 0.45 ? '#f4f8fc' : '#d2dfec';
+          // Line 1: Bold Squad Name
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
-          ctx.fillText(label, bx + padX + iconW, by + boxH * 0.5 + 0.5);
+          ctx.font = isHighlighted
+            ? '700 14.5px system-ui, -apple-system, sans-serif'
+            : '600 13px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = isHighlighted ? '#f8fafc' : '#cbd5e1';
+          const textX = bx + padX + iconW + 2;
+          if (roleLine) {
+            ctx.fillText(titleLine, textX, by + 15);
+            // Line 2: Short 2-3 word battlefield role
+            ctx.font = isHighlighted
+              ? '600 11.5px system-ui, -apple-system, sans-serif'
+              : '500 11px system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = isHighlighted ? '#f3ca74' : '#94a3b8';
+            ctx.fillText(roleLine, textX, by + 31);
+          } else {
+            ctx.fillText(titleLine, textX, by + boxH * 0.5 + 0.5);
+          }
         }
-
-        // Light Cinema Letterbox & Reconnaissance UAV Telemetry Strip (top-left + subtle viewfinder brackets)
-        ctx.globalAlpha = 1.0 - this.fadeAlpha;
-        this._drawUavTelemetryFrame(ctx, W, H, lang, scName, L.unitPoses.size, timeSec);
-      } else {
-        ctx.globalAlpha = 1.0 - this.fadeAlpha;
-        const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
-        this._drawUavTelemetryFrame(ctx, W, H, lang, scName, L.unitPoses.size, timeSec);
       }
+
+      // Reconnaissance UAV Telemetry Header + Active Chapter Indicator + Calm Progress Bar
+      ctx.globalAlpha = 1.0 - this.fadeAlpha;
+      this._drawUavTelemetryFrame(ctx, W, H, lang, scName, L.unitPoses.size, timeSec);
     }
 
-    // 2. Smooth Dip-to-Black Curtain + Deployment Status Caption (3.8 – 5.0s)
+    // 2. Smooth Dip-to-Black Curtain + Deployment Status Caption (11.5–12.5s)
     if (this.fadeAlpha > 0.005) {
       ctx.globalAlpha = clamp(this.fadeAlpha, 0, 1);
       ctx.fillStyle = '#070b10';
@@ -678,11 +911,14 @@ export class PreBattleFlyover {
         ctx.fillStyle = '#e8eef4';
         ctx.fillText(statusText, W * 0.5, H * 0.5 - 6);
 
-        // Thin animated amber tactical progress bar beneath deployment status
         const barW = Math.min(280, W * 0.45);
         const barX = (W - barW) * 0.5;
         const barY = H * 0.5 + 16;
-        const p = clamp((this.elapsedSec - FLYOVER_SWEEP_END_SEC) / (FLYOVER_TOTAL_SEC - FLYOVER_SWEEP_END_SEC), 0, 1);
+        const p = clamp(
+          (this.elapsedSec - this.sweepEndSec) / Math.max(0.2, this.totalSec - this.sweepEndSec),
+          0,
+          1
+        );
         ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
         ctx.fillRect(barX, barY, barW, 3);
         ctx.fillStyle = '#e0ae4e';
@@ -699,7 +935,6 @@ export class PreBattleFlyover {
     ctx.fillStyle = col;
     ctx.lineWidth = 1.5;
     if (glyph === 'armor') {
-      // Armored lozenge / tank silhouette
       ctx.beginPath();
       ctx.moveTo(cx - 6, cy + 3);
       ctx.lineTo(cx - 4, cy - 3);
@@ -712,7 +947,6 @@ export class PreBattleFlyover {
       ctx.lineTo(cx + 7, cy - 1);
       ctx.stroke();
     } else if (glyph === 'uav') {
-      // Swept UAV chevron wings
       ctx.beginPath();
       ctx.moveTo(cx - 6, cy + 2);
       ctx.lineTo(cx, cy - 4);
@@ -721,7 +955,6 @@ export class PreBattleFlyover {
       ctx.lineTo(cx, cy + 4);
       ctx.stroke();
     } else if (glyph === 'arty') {
-      // Artillery crosshair dot
       ctx.beginPath();
       ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
       ctx.stroke();
@@ -729,7 +962,6 @@ export class PreBattleFlyover {
       ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
       ctx.fill();
     } else if (glyph === 'ew') {
-      // EW wave arcs
       ctx.beginPath();
       ctx.arc(cx, cy + 2, 3, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
@@ -737,7 +969,6 @@ export class PreBattleFlyover {
       ctx.arc(cx, cy + 2, 6, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
     } else if (glyph === 'supply') {
-      // Logistics crate + cross
       ctx.strokeRect(cx - 5, cy - 4, 10, 8);
       ctx.beginPath();
       ctx.moveTo(cx - 2.5, cy);
@@ -746,7 +977,6 @@ export class PreBattleFlyover {
       ctx.lineTo(cx, cy + 2.5);
       ctx.stroke();
     } else {
-      // Infantry NATO X-cross inside compact box
       ctx.strokeRect(cx - 5.5, cy - 4, 11, 8);
       ctx.beginPath();
       ctx.moveTo(cx - 5.5, cy - 4);
@@ -759,61 +989,69 @@ export class PreBattleFlyover {
   }
 
   _drawUavTelemetryFrame(ctx, W, H, lang, scName, squadCount, timeSec) {
-    // Subtle corner viewfinder brackets
     const pad = 18;
     const br = 18;
     ctx.strokeStyle = 'rgba(216, 178, 96, 0.42)';
     ctx.lineWidth = 1.5;
-    // Top-left
     ctx.beginPath();
     ctx.moveTo(pad, pad + br); ctx.lineTo(pad, pad); ctx.lineTo(pad + br, pad);
-    // Top-right
     ctx.moveTo(W - pad - br, pad); ctx.lineTo(W - pad, pad); ctx.lineTo(W - pad, pad + br);
-    // Bottom-left
     ctx.moveTo(pad, H - pad - br); ctx.lineTo(pad, H - pad); ctx.lineTo(pad + br, H - pad);
-    // Bottom-right
     ctx.moveTo(W - pad - br, H - pad); ctx.lineTo(W - pad, H - pad); ctx.lineTo(W - pad, H - pad - br);
     ctx.stroke();
 
-    // Subtle center optical crosshair reticle
     const cx = W * 0.5;
     const cy = H * 0.5;
-    ctx.strokeStyle = 'rgba(220, 232, 244, 0.20)';
+    ctx.strokeStyle = 'rgba(220, 232, 244, 0.18)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(cx - 16, cy); ctx.lineTo(cx - 6, cy);
-    ctx.moveTo(cx + 6, cy); ctx.lineTo(cx + 16, cy);
-    ctx.moveTo(cx, cy - 16); ctx.lineTo(cx, cy - 6);
-    ctx.moveTo(cx, cy + 6); ctx.lineTo(cx, cy + 16);
+    ctx.moveTo(cx - 14, cy); ctx.lineTo(cx - 5, cy);
+    ctx.moveTo(cx + 5, cy); ctx.lineTo(cx + 14, cy);
+    ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy - 5);
+    ctx.moveTo(cx, cy + 5); ctx.lineTo(cx, cy + 14);
     ctx.stroke();
 
-    // Top-left reconnaissance UAV telemetry header
-    const header = t(lang, 'flyover.telemetry_hdr');
-    const altM = Math.round(lerp(34, 145, smoothstep(2.95, 4.15, this.elapsedSec)));
-    const spdKmh = Math.round(62 + Math.sin(timeSec * 1.9) * 3);
+    const chapterKey =
+      this.activeChapter === 0 ? 'flyover.chapter_armor' :
+      this.activeChapter === 1 ? 'flyover.chapter_infantry' :
+      this.activeChapter === 2 ? 'flyover.chapter_support' :
+      'flyover.chapter_overview';
+    const chapterTitle = t(lang, chapterKey);
+
+    const overviewStart = this.sweepEndSec - (this.isTutorialMode ? 0.95 : 1.35);
+    const altM = Math.round(lerp(28, 86, smoothstep(overviewStart, this.sweepEndSec, this.elapsedSec)));
+    const spdKmh = Math.round(24 + Math.sin(timeSec * 1.1) * 2);
     const sub = `${scName ? `${scName.toUpperCase()}  •  ` : ''}${t(lang, 'flyover.telemetry_sub', { count: squadCount, alt: altM, spd: spdKmh })}`;
 
-    ctx.fillStyle = 'rgba(10, 16, 24, 0.78)';
-    ctx.fillRect(pad + 8, pad + 8, Math.min(W - 240, 480), 46);
-    ctx.strokeStyle = 'rgba(216, 178, 96, 0.44)';
+    const boxW = Math.min(W - 240, 520);
+    const boxH = 56;
+    ctx.fillStyle = 'rgba(10, 16, 24, 0.82)';
+    ctx.fillRect(pad + 8, pad + 8, boxW, boxH);
+    ctx.strokeStyle = 'rgba(216, 178, 96, 0.48)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(pad + 8.5, pad + 8.5, Math.min(W - 240, 480) - 1, 45);
+    ctx.strokeRect(pad + 8.5, pad + 8.5, boxW - 1, boxH - 1);
 
-    // Pulsing amber REC dot
-    const pulse = 0.55 + 0.45 * Math.sin(timeSec * 6.0);
+    const pulse = 0.55 + 0.45 * Math.sin(timeSec * 4.2);
     ctx.fillStyle = `rgba(234, 179, 8, ${pulse.toFixed(2)})`;
     ctx.beginPath();
-    ctx.arc(pad + 22, pad + 23, 4, 0, Math.PI * 2);
+    ctx.arc(pad + 22, pad + 24, 4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 13px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#f0cb7a';
-    ctx.fillText(header, pad + 33, pad + 23);
+    ctx.font = '700 13.5px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#f5ce79';
+    ctx.fillText(chapterTitle, pad + 34, pad + 24);
 
-    ctx.font = '600 12px monospace';
+    ctx.font = '600 11.5px monospace';
     ctx.fillStyle = '#cdd9e5';
-    ctx.fillText(sub, pad + 20, pad + 42);
+    ctx.fillText(sub, pad + 20, pad + 44);
+
+    // Subtle smooth progress bar along bottom edge of telemetry box
+    const prog = clamp(this.elapsedSec / Math.max(0.5, this.sweepEndSec), 0, 1);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.20)';
+    ctx.fillRect(pad + 9, pad + 8 + boxH - 3, boxW - 2, 2.5);
+    ctx.fillStyle = '#e8b954';
+    ctx.fillRect(pad + 9, pad + 8 + boxH - 3, (boxW - 2) * prog, 2.5);
   }
 }

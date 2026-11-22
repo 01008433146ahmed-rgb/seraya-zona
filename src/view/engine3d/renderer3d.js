@@ -2027,25 +2027,32 @@ export class Renderer3D {
         baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11;
       }
 
-      // Live running-engine vibration & diesel exhaust smoke during Pre-Battle Formation Flyover
+      // Live running-engine vibration & grey-blue diesel exhaust smoke during Pre-Battle Formation Flyover
       if (stagedPose && (def?.chassis === 'tracked' || def?.chassis === 'wheeled')) {
         wy += Math.sin(timeSec * 29.0 + (u.uid || 1) * 1.9) * 0.008;
         if (flyStep.emitExhaust && ((u.uid || 0) + Math.floor(timeSec * 3)) % 2 === 0) {
-          this._fx3d.push({
-            kind: 'diesel_mud',
-            wx: wx - Math.cos(baseYaw) * 0.78,
-            wy: wy + 0.34,
-            wz: wz + Math.sin(baseYaw) * 0.78,
-            yaw: baseYaw,
-            elapsed: 0,
-            duration: 620
-          });
+          const exX = wx - Math.cos(baseYaw) * 0.78;
+          const exY = wy + (u.typeId === 'supply_truck' ? 0.44 : 0.34);
+          const exZ = wz + Math.sin(baseYaw) * 0.78;
+          if (this.vfx?.spawnDieselExhaust) {
+            this.vfx.spawnDieselExhaust(exX, exY, exZ, Math.cos(baseYaw), -Math.sin(baseYaw));
+          } else {
+            this._fx3d.push({
+              kind: 'diesel_mud',
+              wx: exX,
+              wy: exY,
+              wz: exZ,
+              yaw: baseYaw,
+              elapsed: 0,
+              duration: 720
+            });
+          }
         }
       }
 
-      // Turret tracking (aims at hovered target, OR gently scans frontline watch arc when idle!)
+      // Turret tracking (during Flyover, turrets steadily sweep their fire sector; in battle aims at hover/watch arc)
       let turretYaw = stagedPose
-        ? Math.sin(timeSec * 0.50 + (u.uid || 1) * 1.7) * 0.06
+        ? Math.sin(timeSec * 0.72 + (u.uid || 1) * 1.4) * 0.24
         : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
       if (!stagedPose && sel && sel.uid === u.uid && state.hoverTile) {
         const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);

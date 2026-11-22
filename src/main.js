@@ -133,8 +133,8 @@ export class GameLoop {
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
-        seamlessFromMenu: scId !== 'bakhmut',
-        skipFlyover: scId !== 'bakhmut',
+        seamlessFromMenu: false,
+        skipFlyover: false,
         skipOpsBrief: true
       }),
       onQuickStartTraining: () => this.startMatch({
@@ -142,8 +142,8 @@ export class GameLoop {
         difficulty: 'easy',
         weather: 'clear',
         playerFaction: 'blue',
-        seamlessFromMenu: true,
-        skipFlyover: true,
+        seamlessFromMenu: false,
+        skipFlyover: false,
         skipOpsBrief: true
       }),
       onOpenSettings: () => {
@@ -346,11 +346,10 @@ export class GameLoop {
     this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');
 
-    // Auto-start Pre-Battle 360° Tactical Drone Flyover in Bakhmut showcase & Campaign/Free Battle in 3D
+    // Auto-start slow cinematic Pre-Battle "Who's Who" Flyover in Campaign, Free Battle (12.5s) & Commander School lessons (7.5s)
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
-      (!launchConfig?.seamlessFromMenu || this.state.scenarioId === 'bakhmut') &&
-      !this.state.scenario?.isTutorial &&
+      !this.state.scenario?.isPuzzle &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
       this.uiState.flyoverEnabled !== false;
@@ -404,7 +403,8 @@ export class GameLoop {
     if (!this.inGame || !this.state || !this.renderer) return;
     this.renderer.resize();
     this.uiState.tilt3dPreset = 'std';
-    this.renderer.alignCamera3DToFront(this.state, true);
+    // Land squarely on the pulled-back open tactical overview (34°, dist >= 31.0) right as Turn 1 opens!
+    this.renderer.alignCamera3DToFullOverview(this.state, true);
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -879,6 +879,24 @@ export class GameLoop {
           const chebDist = Math.max(Math.abs(rawTile.x - tx), Math.abs(rawTile.y - ty));
           if (chebDist <= 1 || minPx <= 38) {
             return { x: tx, y: ty, snappedToAdvice: true };
+          }
+        }
+      }
+    }
+
+    if (adv && !adv.armed && !adv.isHq && adv.step?.unitId != null) {
+      // Step 1 magnetic capture: when advice asks to select a specific unit, clicking within 32px
+      // of that unit or its floating Step-1 beacon locks cleanly onto that unit's tile!
+      const u = getUnitById(s, adv.step.unitId);
+      if (u && u.alive) {
+        const uProbes = [
+          this.renderer.projectTileToScreen(s, u.x, u.y, 0.35),
+          this.renderer.projectTileToScreen(s, u.x, u.y, 1.85)
+        ];
+        for (let i = 0; i < uProbes.length; i++) {
+          const p = uProbes[i];
+          if (p && p.visible && Math.hypot(sx - p.x, sy - p.y) <= 32) {
+            return { x: u.x, y: u.y, snappedToAdvice: true };
           }
         }
       }

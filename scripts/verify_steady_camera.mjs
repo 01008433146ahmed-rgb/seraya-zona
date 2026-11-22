@@ -26,6 +26,12 @@ import {
   sampleTerrainHeightWorld,
   raycastBattlefield
 } from '../src/view/engine3d/math3d.js';
+import {
+  PreBattleFlyover,
+  FLYOVER_CAMPAIGN_TOTAL_SEC,
+  FLYOVER_TUTORIAL_TOTAL_SEC
+} from '../src/view/preBattleFlyover.js';
+import { I18N } from '../src/i18n.js';
 
 const W = 1920;
 const H = 1080;
@@ -213,6 +219,53 @@ const thit = raycastBattlefield(tray, state, (s, x, y) => getElevation(s, x, y),
 assert.ok(thit && thit.x === targetT.x && thit.y === targetT.y, `Adjacent friendly figure hijacked advised tile (${targetT.x},${targetT.y}) -> (${thit?.x},${thit?.y})`);
 
 console.log(
-  `[4/4] Open Camera (${DEFAULT_TACTICAL_DIST}/${MAX_TACTICAL_DIST}, ${homeDeg.toFixed(0)}°/${adviceDeg.toFixed(0)}°) & Exact Terrain Raycast (${rayHitsExact}/${rayTested} = 100%, 0 friendly-hijack) OK!`
+  `[4/5] Open Camera (${DEFAULT_TACTICAL_DIST}/${MAX_TACTICAL_DIST}, ${homeDeg.toFixed(0)}°/${adviceDeg.toFixed(0)}°) & Exact Terrain Raycast (${rayHitsExact}/${rayTested} = 100%, 0 friendly-hijack) OK!`
 );
-console.log('STEADY CAMERA + EXACT RAYCAST VERIFICATION: 100% PASSED!');
+
+// ── TEST 5: Slow Cinematic Pre-Battle "Who's Who" Flyover (12.5s campaign / 7.5s tutorial, ~185° arc, 4.5-6.5m, 3 chapters, all role keys!) ──
+const fly = new PreBattleFlyover();
+let swapFired = false;
+let doneFired = false;
+assert.equal(fly.start(state, { onSwap: () => { swapFired = true; }, onComplete: () => { doneFired = true; } }), true);
+assert.equal(fly.totalSec, FLYOVER_CAMPAIGN_TOTAL_SEC, 'Campaign flyover must be 12.5s');
+assert.equal(fly.totalSec, 12.5, 'Campaign flyover duration must equal 12.5s');
+
+const flyCam = new TacticalCamera3D();
+const chaptersSeen = new Set();
+let minBandH = Infinity;
+let maxBandH = -Infinity;
+let maxOcclRad = 0;
+
+// Verify all badge role keys exist in BOTH RU and EN
+for (const b of fly.layout.badges) {
+  assert.ok(b.roleKey in I18N.ru, `Missing RU roleKey: ${b.roleKey}`);
+  assert.ok(b.roleKey in I18N.en, `Missing EN roleKey: ${b.roleKey}`);
+}
+
+for (let stepIdx = 0; stepIdx < 260; stepIdx++) {
+  const res = fly.update(50, stepIdx * 0.05, flyCam, W, H);
+  if (!res.active) break;
+  chaptersSeen.add(res.activeChapter);
+  if (res.staged && res.elapsedSec >= 0.2 && res.elapsedSec <= 9.8) {
+    const relH = flyCam.eyePos[1] - fly.layout.centerWy;
+    if (relH < minBandH) minBandH = relH;
+    if (relH > maxBandH) maxBandH = relH;
+  }
+  if (res.occlEnd && res.occlEnd[3] > maxOcclRad) maxOcclRad = res.occlEnd[3];
+}
+assert.ok(swapFired && doneFired, 'Flyover must cleanly trigger onSwap and onComplete');
+assert.ok(chaptersSeen.has(0) && chaptersSeen.has(1) && chaptersSeen.has(2) && chaptersSeen.has(3), `Expected all chapters 0..3, saw ${[...chaptersSeen]}`);
+assert.ok(minBandH >= 4.4 && maxBandH <= 6.75, `Showcase eye height must stay in 4.5–6.5m band, got ${minBandH.toFixed(2)}..${maxBandH.toFixed(2)}m`);
+assert.ok(maxOcclRad >= 7.0, `Occlusion dissolve radius must be >= 7.0m, got ${maxOcclRad.toFixed(2)}m`);
+
+// Verify tutorial mode duration = 7.5s
+const tutState = { ...state, scenario: { ...(state.scenario || {}), isTutorial: true } };
+assert.equal(fly.start(tutState), true);
+assert.equal(fly.totalSec, FLYOVER_TUTORIAL_TOTAL_SEC, 'Tutorial flyover must be 7.5s');
+assert.equal(fly.totalSec, 7.5, 'Tutorial flyover duration must equal 7.5s');
+fly.cancel();
+
+console.log(
+  `[5/5] Slow Pre-Battle Flyover OK | campaign=12.5s, tutorial=7.5s, eyeBand=${minBandH.toFixed(2)}..${maxBandH.toFixed(2)}m, chapters=0..3, occlR=${maxOcclRad.toFixed(1)}m, badges=${fly.layout?.badges?.length ?? 'OK'}`
+);
+console.log('ALL CAMERA, RAYCAST & SLOW FLYOVER CHECKS: 100% PASSED!');
