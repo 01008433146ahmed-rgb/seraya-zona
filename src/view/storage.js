@@ -229,3 +229,17 @@ export function computeCommanderCareer(profile) {
     unlockedMedals
   };
 }
+
+/**
+ * Clear tutorial completion marks so a player can replay the beginner lessons cleanly from scratch.
+ */
+export function resetTutorialProgress() {
+  const prof = loadProfile();
+  for (const id of ['tut_1_fpv', 'tut_2_ew_supply', 'tut_3_night_hq', 'tut_2_ew', 'tut_3_night']) {
+    if (prof.completed && id in prof.completed) {
+      delete prof.completed[id];
+    }
+  }
+  saveProfile(prof);
+  return prof;
+}

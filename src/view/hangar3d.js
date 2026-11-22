@@ -88,6 +88,9 @@ uniform float uAlpha;
 uniform float uFlir;
 uniform float uTime;
 uniform float uPulseRim;
+uniform vec3 uXrayTint;
+uniform float uXrayMix;
+uniform float uRimEdge;
 uniform vec4 uScar0;
 uniform vec4 uScar1;
 uniform vec4 uScar2;
@@ -146,6 +149,19 @@ void main() {
   vec3 lit = base * (ambient + vec3(1.0, 0.97, 0.90) * (diff * 0.92 + fill)) + vec3(0.95, 0.96, 1.0) * spec;
   lit += vec3(0.42, 0.66, 0.92) * (fresnel * 0.22);
   lit += vec3(1.0, 0.36, 0.06) * (ember * 0.95);
+
+  // Stage 6 Fix 3: Subtle Armor X-Ray — preserves 72-82% natural military camo & volumetric shading,
+  // tinting armor zones softly (<=28%) + crisp thin rim/edge contour on hovered/selected pin 1-4!
+  if (uXrayMix > 0.005) {
+    vec3 tinted = mix(lit, lit * 0.55 + uXrayTint * (0.34 + diff * 0.28), clamp(uXrayMix, 0.0, 0.30));
+    lit = tinted;
+  }
+  if (uRimEdge > 0.05) {
+    float edgeFresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+    float edgePulse = 0.80 + 0.20 * sin(uTime * 5.2);
+    lit += uXrayTint * (edgeFresnel * 0.85 * uRimEdge * edgePulse);
+  }
+
   lit = mix(lit, base, clamp(uEmissive, 0.0, 1.0));
 
   float outAlpha = uAlpha;
@@ -163,30 +179,30 @@ void main() {
 
 function buildHangarStageMesh() {
   const m = new MeshBuilder3D();
-  // Dark concrete field-hangar floor slab
-  m.addBox(0, -0.30, 0, 18, 0.36, 18, [0.11, 0.13, 0.16], { topCol: [0.13, 0.15, 0.18], spec: 0.22, heat: 0.06 });
-  // Subtle recessed bay lines on workshop floor
+  // Calm matte dark-graphite concrete floor (zero loud yellow hazard checkers!)
+  m.addBox(0, -0.30, 0, 18, 0.36, 18, [0.095, 0.105, 0.120], { topCol: [0.105, 0.115, 0.130], spec: 0.07, heat: 0.06 });
+  // Barely noticeable recessed matte floor bay lines
   for (let i = -6; i <= 6; i += 3) {
-    m.addBox(i, -0.115, 0, 0.04, 0.01, 14, [0.18, 0.22, 0.27], { spec: 0.3 });
-    m.addBox(0, -0.115, i, 14, 0.01, 0.04, [0.18, 0.22, 0.27], { spec: 0.3 });
+    m.addBox(i, -0.116, 0, 0.032, 0.008, 14, [0.135, 0.148, 0.168], { spec: 0.08 });
+    m.addBox(0, -0.116, i, 14, 0.008, 0.032, [0.135, 0.148, 0.168], { spec: 0.08 });
   }
-  // Raised circular steel turntable platform
-  m.addCylinder(0, -0.05, 0, 1.72, 1.84, 0.14, 'y', 24, [0.22, 0.25, 0.29], { spec: 0.45, heat: 0.08 });
-  m.addCylinder(0, 0.015, 0, 1.56, 1.56, 0.02, 'y', 24, [0.17, 0.19, 0.22], { spec: 0.35, heat: 0.07 });
-  // Yellow/Black hazard perimeter segments around turntable rim!
+  // Matte dark-graphite circular inspection turntable with subtle brushed steel rim
+  m.addCylinder(0, -0.05, 0, 1.74, 1.84, 0.13, 'y', 28, [0.155, 0.170, 0.192], { spec: 0.16, heat: 0.08 });
+  m.addCylinder(0, 0.015, 0, 1.58, 1.58, 0.018, 'y', 28, [0.125, 0.138, 0.155], { spec: 0.12, heat: 0.07 });
+  // Subtle muted graphite-steel perimeter ticks (replaces harsh yellow stripes)
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
     const cx = Math.cos(a) * 1.66;
     const cz = Math.sin(a) * 1.66;
-    const isAmber = i % 2 === 0;
-    m.addBox(cx, 0.024, cz, 0.14, 0.016, 0.34, isAmber ? [0.88, 0.66, 0.14] : [0.12, 0.13, 0.15], {
-      rotY: -a, spec: 0.3, heat: 0.10
+    const isMajor = i % 4 === 0;
+    m.addBox(cx, 0.022, cz, isMajor ? 0.10 : 0.06, 0.010, isMajor ? 0.24 : 0.14, isMajor ? [0.24, 0.28, 0.33] : [0.17, 0.19, 0.22], {
+      rotY: -a, spec: 0.14, heat: 0.08
     });
   }
-  // 4 Structural steel hangar columns in the distant background framing the scene
+  // 4 Structural matte steel hangar columns in the distant background framing the scene
   for (const [px, pz] of [[-5.6, -5.6], [5.6, -5.6], [-5.6, 5.6], [5.6, 5.6]]) {
-    m.addBox(px, 2.2, pz, 0.38, 4.6, 0.38, [0.18, 0.21, 0.25], { spec: 0.4 });
-    m.addBox(px, 0.18, pz, 0.56, 0.36, 0.56, [0.24, 0.26, 0.29]);
+    m.addBox(px, 2.2, pz, 0.38, 4.6, 0.38, [0.14, 0.16, 0.19], { spec: 0.18 });
+    m.addBox(px, 0.18, pz, 0.56, 0.36, 0.56, [0.18, 0.20, 0.23], { spec: 0.15 });
   }
   return m.build();
 }
@@ -324,6 +340,7 @@ export class Hangar3DController {
     this.xray = true;
     this.ewActive = false;
     this.selectedSector = 2; // Highlight thin roof by default — immediately teaches newbie!
+    this.hoveredSector = null;
     this.sectors = [0, 0, 0, 0];
 
     // Smooth damped orbit camera
@@ -404,6 +421,9 @@ export class Hangar3DController {
         uFlir: gl.getUniformLocation(prog, 'uFlir'),
         uTime: gl.getUniformLocation(prog, 'uTime'),
         uPulseRim: gl.getUniformLocation(prog, 'uPulseRim'),
+        uXrayTint: gl.getUniformLocation(prog, 'uXrayTint'),
+        uXrayMix: gl.getUniformLocation(prog, 'uXrayMix'),
+        uRimEdge: gl.getUniformLocation(prog, 'uRimEdge'),
         uScar0: gl.getUniformLocation(prog, 'uScar0'),
         uScar1: gl.getUniformLocation(prog, 'uScar1'),
         uScar2: gl.getUniformLocation(prog, 'uScar2'),
@@ -727,6 +747,8 @@ export class Hangar3DController {
           <span class="h3d-sec-st">${statusTxt}</span>
         `;
         btn.addEventListener('click', () => this.focusSector(p.idx));
+        btn.addEventListener('mouseenter', () => { this.hoveredSector = p.idx; });
+        btn.addEventListener('mouseleave', () => { if (this.hoveredSector === p.idx) this.hoveredSector = null; });
         secList.appendChild(btn);
       }
     }
@@ -763,6 +785,10 @@ export class Hangar3DController {
     gl.uniform1f(L.uEmissive, opts.emissive ?? 0.0);
     gl.uniform1f(L.uAlpha, opts.alpha ?? 1.0);
     gl.uniform1f(L.uPulseRim, opts.pulseRim ? 1.0 : 0.0);
+    const xt = opts.xrayTint || [0, 0, 0];
+    gl.uniform3f(L.uXrayTint, xt[0], xt[1], xt[2]);
+    gl.uniform1f(L.uXrayMix, opts.xrayMix ?? 0.0);
+    gl.uniform1f(L.uRimEdge, opts.rimEdge ?? 0.0);
     const scars = opts.scars || [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
     gl.uniform4fv(L.uScar0, scars[0]);
     gl.uniform4fv(L.uScar1, scars[1]);
@@ -859,6 +885,8 @@ export class Hangar3DController {
       }
     }
 
+    const xrayProfs = this.xray ? getSectorXrayProfile(this.typeId) : null;
+    const focusIdx = this.hoveredSector != null ? this.hoveredSector : this.selectedSector;
     for (let i = 0; i < rig.nodes.length; i++) {
       const node = rig.nodes[i];
       if (!node.vertices || !node.vertices.length) continue;
@@ -868,9 +896,28 @@ export class Hangar3DController {
       const buf = this._getBuffer(`rig:${rig.id}:${this.faction}:${node.name}`, node.vertices);
       const model = nodeMats.get(node.name) || unitRoot;
       const charred = node.sectorIdx >= 0 && this.sectors[node.sectorIdx] >= NODE_DESTROYED;
+
+      // Soft Armor X-Ray: preserve 72-82% natural camo + volumetric shadows, tint <= 28%,
+      // and highlight ONLY the active/hovered sector with a crisp thin edge contour!
+      let xrayTint = [0, 0, 0];
+      let xrayMix = 0.0;
+      let rimEdge = 0.0;
+      if (xrayProfs && !charred) {
+        const sIdx = node.sectorIdx >= 0 ? node.sectorIdx : 0;
+        const secProf = xrayProfs[sIdx] || xrayProfs[0];
+        if (secProf) {
+          xrayTint = secProf.col;
+          const isFocus = sIdx === focusIdx;
+          xrayMix = isFocus ? 0.28 : 0.16;
+          rimEdge = isFocus ? 1.0 : 0.12;
+        }
+      }
       this._drawMesh(buf, vp, model, {
         scars,
-        tint: charred ? [0.45, 0.38, 0.35] : [1, 1, 1]
+        tint: charred ? [0.45, 0.38, 0.35] : [1, 1, 1],
+        xrayTint,
+        xrayMix,
+        rimEdge
       });
     }
 
@@ -891,24 +938,8 @@ export class Hangar3DController {
       this._renderTestShot(dtMs, vp, unitScale, cube);
     }
 
-    // 4. Translucent Pass: 3D X-Ray Armor Sector Halos + Translucent Violet EW Dome!
+    // 4. Translucent Pass: Translucent Violet EW Dome only (zero acid floating X-Ray cubes!)
     gl.depthMask(false);
-    if (this.xray) {
-      const profs = getSectorXrayProfile(this.typeId);
-      const pulse = 0.5 + 0.5 * Math.sin(this._timeSec * 6.0);
-      for (const p of profs) {
-        const sc = rig.sectorCenters[p.idx] || [0, 0.4, 0];
-        const isSel = p.idx === this.selectedSector;
-        const sScale = isSel ? 0.52 + pulse * 0.08 : 0.36;
-        const mHalo = mat4TRS(sc[0] * unitScale, sc[1] * unitScale + 0.03, sc[2] * unitScale, 0, 0, 0, sScale, sScale * 0.72, sScale);
-        this._drawMesh(cube, vp, mHalo, {
-          tint: p.col,
-          emissive: 0.92,
-          alpha: isSel ? 0.44 : 0.22,
-          pulseRim: true
-        });
-      }
-    }
     if (this.ewActive) {
       const dome = this._getBuffer('h3d:ewdome', buildEwDemoDomeMesh);
       const dMat = mat4TRS(-0.85, -0.05, -0.55, 0, 0, 0, 1.0, 0.72, 1.0);
@@ -1078,6 +1109,12 @@ export class Hangar3DController {
         pin.addEventListener('click', (e) => {
           e.stopPropagation();
           this.focusSector(i);
+        });
+        pin.addEventListener('mouseenter', () => {
+          this.hoveredSector = i;
+        });
+        pin.addEventListener('mouseleave', () => {
+          if (this.hoveredSector === i) this.hoveredSector = null;
         });
         this.pinsWrap.appendChild(pin);
       }

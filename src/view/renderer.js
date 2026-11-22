@@ -3804,7 +3804,10 @@ export class Renderer {
     }
 
     // 2. Stage 4: Numbered Onboarding Beacons with Live LMB Mouse Icon (ШАГ 1 / ШАГ 2) projected into 3D!
-    const step = uiState.guideEnabled !== false ? uiState.guideStep : null;
+    const actMode = state.activeActionMode || 'normal';
+    const isHqTargetMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
+    const guideVisible = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && !isHqTargetMode;
+    const step = guideVisible ? uiState.guideStep : null;
     if (step && state.activeTeam === 'player' && !state.over) {
       const simpleUi = uiState.beginnerMode !== false;
       const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
@@ -3881,7 +3884,7 @@ export class Renderer {
               if (step.kind === 'attack' || step.kind === 'fpv') {
                 k = isDroneAction ? 'beacon.step2_drone_launch' : 'beacon.step2_fire_easy';
               } else if (step.kind === 'recon') {
-                k = 'beacon.step2_recon_easy';
+                k = step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon_easy';
               } else {
                 k = 'beacon.step2_move_easy';
               }
@@ -3889,7 +3892,7 @@ export class Renderer {
               k = step.kind === 'attack' || step.kind === 'fpv'
                 ? 'beacon.step2_attack'
                 : step.kind === 'recon'
-                  ? 'beacon.step2_recon'
+                  ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
                   : 'beacon.step2_move';
             }
           }
@@ -5672,7 +5675,9 @@ export class Renderer {
   }
 
   _renderGuideOverlay(ctx, state, uiState, timeSec) {
-    if (!uiState.guideEnabled) return;
+    const actMode = state.activeActionMode || 'normal';
+    const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
+    if ((!uiState.guideEnabled && !uiState.guideOnDemand) || isHqMode) return;
     const step = uiState.guideStep;
     if (!step) return;
 

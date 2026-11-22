@@ -44,7 +44,8 @@ import {
   recordMissionVictory,
   recordPuzzleSolved,
   recordHangarInspect,
-  recordEwDestroyed
+  recordEwDestroyed,
+  resetTutorialProgress
 } from './view/storage.js';
 
 function sleep(ms) {
@@ -157,6 +158,10 @@ export class GameLoop {
       onOpenPuzzles: (opts) => this.openTacticalPuzzles(opts),
       onStartCinemaDemo: () => this.startCinemaDemo(),
       onDemoTakeover: () => this.takeoverCinemaDemo(),
+      onResetTutorialProgress: () => {
+        this.profile = resetTutorialProgress();
+        this.ui.setProgress?.(this.profile);
+      },
       onReturnMenu: () => this.returnToMenu(),
       onReplayScenario: () => this.replayMatch()
     });
@@ -210,8 +215,11 @@ export class GameLoop {
 
     this.uiState.graphicsMode = this._savedGfxMode || '3d';
     this.uiState.cameraMode = 'optic';
+    this.uiState.guideOnDemand = false;
     if (this.state.scenario?.isTutorial) {
+      // Fix 1: Always force-enable Advisor & Simple UI when starting any Tutorial Lesson!
       this.uiState.beginnerMode = true;
+      this.uiState.guideEnabled = true;
       this.ui.setBeginnerMode(true);
     }
 
@@ -306,9 +314,23 @@ export class GameLoop {
 
   toggleGuide() {
     this.uiState.guideEnabled = !this.uiState.guideEnabled;
+    this.uiState.guideOnDemand = false;
     this.profile = updateSavedSettings({ guideEnabled: this.uiState.guideEnabled });
-    this._computeGuideStep();
+    if (!this.uiState.guideEnabled) {
+      this.uiState.guideStep = null;
+      this.uiState.guideArc3D = null;
+    } else {
+      this._computeGuideStep();
+    }
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  _getReadyMobilePlayerUnits(s) {
+    if (!s) return [];
+    return getAliveUnits(s, 'player').filter((u) => {
+      const def = getUnitType(u.typeId);
+      return def && !def.staticObj && u.embarkedInId == null && (u.ap || 0) >= 1 && !u.acted;
+    });
   }
 
   _showPraise(key, icon = '✨') {
@@ -335,10 +357,25 @@ export class GameLoop {
   focusGuideStep() {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player') return;
-    this._computeGuideStep();
+    // Cancel HQ targeting mode if active so Advisor can point directly to the next squad action
+    if (s.activeActionMode && s.activeActionMode !== 'normal') {
+      setActionMode(s, 'normal');
+    }
+    // Fix 1: Always compute a fresh Advisor move on the fly even if background Guide was turned off!
+    this.uiState.guideOnDemand = true;
+    this._computeGuideStep(true);
     const step = this.uiState.guideStep;
+    const readyMobile = this._getReadyMobilePlayerUnits(s);
     soundEngine.playAdvisorPtt();
     if (!step) {
+      // NEVER show "All squads done!" while ready mobile squads still have AP > 0!
+      if (readyMobile.length > 0) {
+        const u = readyMobile[0];
+        this.selectUnitById(u.uid);
+        this.renderer?.centerOn(s, u.x, u.y, false);
+        this.ui.updateHud(s, this.uiState);
+        return;
+      }
       this._showPraise('praise.turn_done', '✅');
       return;
     }
@@ -349,11 +386,13 @@ export class GameLoop {
     }
     if (step.unitId) {
       this.selectUnitById(step.unitId);
-      this._computeGuideStep();
-      if (step.fromTile && step.toTile) {
-        this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, false);
-      } else if (step.fromTile) {
-        this.renderer?.centerOn(s, step.fromTile.x, step.fromTile.y, false);
+      this.uiState.guideOnDemand = true;
+      this._computeGuideStep(true);
+      const freshStep = this.uiState.guideStep || step;
+      if (freshStep.fromTile && freshStep.toTile) {
+        this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false);
+      } else if (freshStep.fromTile) {
+        this.renderer?.centerOn(s, freshStep.fromTile.x, freshStep.fromTile.y, false);
       }
       this.ui.updateHud(s, this.uiState);
       return;
@@ -361,6 +400,7 @@ export class GameLoop {
     if (step.toTile) {
       this.renderer?.centerOn(s, step.toTile.x, step.toTile.y, false);
     }
+    this.ui.updateHud(s, this.uiState);
   }
 
   reconIntelContact(contact) {
@@ -662,6 +702,7 @@ export class GameLoop {
     if (u) {
       this.renderer?.centerOn(this.state, u.x, u.y, false);
     }
+    this.uiState.guideOnDemand = false;
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -682,6 +723,7 @@ export class GameLoop {
   cancelActionMode() {
     if (!this.state) return;
     setActionMode(this.state, 'normal');
+    this.uiState.guideOnDemand = false;
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -696,6 +738,8 @@ export class GameLoop {
     if (!this.state || this.aiRunning || this.state.activeTeam !== 'player') return;
     const def = HQ_SUPPORT[supportId];
     if (!def) return;
+    // Fix 2A: HQ Support actions must NEVER wake up Step 1/Step 2 beacons when background Guide is OFF!
+    this.uiState.guideOnDemand = false;
     if (this.state.activeActionMode === def.actionMode) {
       this.cancelActionMode();
       return;
@@ -879,6 +923,7 @@ export class GameLoop {
     if (unitId != null) setSelectedUnit(this.state, unitId);
     soundEngine.playUiClick();
     this.ui.hideClickFeedback();
+    this.uiState.guideOnDemand = false;
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -937,6 +982,8 @@ export class GameLoop {
     this.uiState.relationships = null;
     this.uiState.activeIntelContact = null;
     this.uiState.guideStep = null;
+    this.uiState.guideArc3D = null;
+    this.uiState.guideOnDemand = false;
     this.ui.hideIntelPopover();
     this.ui.updateHud(this.state, this.uiState);
 
@@ -1290,6 +1337,7 @@ export class GameLoop {
       }
     }
 
+    this.uiState.guideOnDemand = false;
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1385,6 +1433,7 @@ export class GameLoop {
         }
         this.uiState.activeIntelContact = null;
         this.ui.hideIntelPopover();
+        this.uiState.guideOnDemand = false;
         setActionMode(s, 'normal');
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
@@ -1706,6 +1755,7 @@ export class GameLoop {
           this.uiState.undoBlockedReason = 'undo.btn';
         }
 
+        this.uiState.guideOnDemand = false;
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
@@ -1861,6 +1911,10 @@ export class GameLoop {
       return;
     }
     const mode = s.activeActionMode || 'normal';
+    if (mode === 'hq_satellite') {
+      this._computeGuideStep();
+      return;
+    }
     if (mode === 'hq_artillery') {
       for (let y = 0; y < s.height; y++) {
         for (let x = 0; x < s.width; x++) {
@@ -1999,9 +2053,140 @@ export class GameLoop {
     this._computeGuideStep();
   }
 
-  _computeGuideStep() {
+  /**
+   * Find best immediate combat strike on an already-visible enemy (preferring FPV drones / heavy targets).
+   * Used when Satellite Recon already cleared Fog of War so Advisor immediately switches to FPV strike!
+   */
+  _findImmediateVisibleStrike(s, readyUnits) {
+    if (!s || !readyUnits?.length) return null;
+    const fog = s.fog?.player;
+    const priorityOrder = (u) => {
+      if (u.typeId === 'fpv_fiber') return 0;
+      if (u.typeId === 'fpv') return 1;
+      if (u.typeId === 'aid' || u.typeId === 'bmb') return 2;
+      if (u.typeId === 'atg' || u.typeId === 'tnk' || u.typeId === 'mrl' || u.typeId === 'mor') return 3;
+      return 4;
+    };
+    const sorted = [...readyUnits].sort((a, b) => priorityOrder(a) - priorityOrder(b));
+    let bestStrike = null;
+    for (const u of sorted) {
+      const uDef = getUnitType(u.typeId);
+      if (!uDef || (uDef.damage || 0) <= 0) continue;
+      const targets = CombatSystem.getValidAttackTargets(s, u) || [];
+      for (const tg of targets) {
+        const enemy = getUnitAt(s, tg.x, tg.y);
+        if (!enemy || !enemy.alive || enemy.team === 'player') continue;
+        const vis = enemy.spotted || (fog?.[enemy.y]?.[enemy.x] === 0 && enemy.concealedFor?.player !== true);
+        if (!vis) continue;
+        const pv = CombatSystem.previewAttack(s, u, tg.x, tg.y);
+        if (!pv || !pv.valid || pv.jammed || (pv.expectedDamage || 0) <= 0) continue;
+        const eDef = getUnitType(enemy.typeId);
+        const weight =
+          (priorityOrder(u) <= 2 ? 120 : 0) +
+          (eDef?.category === 'armor' || enemy.typeId === 'ew' ? 80 : 30) +
+          (pv.expectedDamage || 0) +
+          (pv.isLethal ? 60 : 0);
+        if (!bestStrike || weight > bestStrike.weight) {
+          bestStrike = {
+            weight,
+            kind: uDef.category === 'drone' ? 'fpv' : 'attack',
+            unitId: u.uid,
+            fromX: u.x,
+            fromY: u.y,
+            toX: tg.x,
+            toY: tg.y,
+            accent: '#fbbf24',
+            moveKey: 'coach.move_attack',
+            whyKey: 'coach.why_attack_revealed',
+            params: {
+              unit: uDef.nameKey,
+              target: eDef?.nameKey || enemy.typeId,
+              x: tg.x,
+              y: tg.y,
+              dmg: Math.round(pv.expectedDamage || 0)
+            }
+          };
+        }
+      }
+    }
+    return bestStrike;
+  }
+
+  /**
+   * Fallback step generator when ready mobile squads still have AP > 0 (e.g. Turn 1 enemies in Fog of War):
+   * guarantees Advisor NEVER falsely claims "All squads done!" while Recon UAV or combat units can act!
+   */
+  _buildFallbackReadyStep(s, readyUnits) {
+    if (!s || !readyUnits?.length) return null;
+    const fog = s.fog?.player;
+
+    // 1. Any immediate strike on a visible enemy
+    const strike = this._findImmediateVisibleStrike(s, readyUnits);
+    if (strike) return strike;
+
+    // 2. Prioritize ready Recon UAV moving toward the nearest fogged tile / enemy half of the map
+    const scouts = readyUnits.filter((u) => {
+      const d = getUnitType(u.typeId);
+      return d && (d.category === 'recon' || d.abilities?.includes('recon_drone') || d.abilities?.includes('global_recon'));
+    });
+    const candidates = scouts.length ? scouts : readyUnits;
+
+    // Locate center of fogged area (or map far center)
+    let fogSumX = 0, fogSumY = 0, fogN = 0;
+    if (fog) {
+      for (let y = 0; y < s.height; y++) {
+        for (let x = 0; x < s.width; x++) {
+          if (fog[y]?.[x] === 1) {
+            fogSumX += x;
+            fogSumY += y;
+            fogN++;
+          }
+        }
+      }
+    }
+    const goalX = fogN > 0 ? fogSumX / fogN : Math.floor((s.width || 12) * 0.65);
+    const goalY = fogN > 0 ? fogSumY / fogN : Math.floor((s.height || 10) * 0.35);
+
+    for (const u of candidates) {
+      const def = getUnitType(u.typeId);
+      const reach = MapEngine.getReachableTiles(s, u) || [];
+      if (reach.length > 0) {
+        let bestTile = reach[0];
+        let bestDist = Infinity;
+        for (const r of reach) {
+          const d = Math.hypot(r.x - goalX, r.y - goalY);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTile = r;
+          }
+        }
+        return {
+          kind: scouts.includes(u) ? 'recon' : 'move',
+          unitId: u.uid,
+          fromX: u.x,
+          fromY: u.y,
+          toX: bestTile.x,
+          toY: bestTile.y,
+          accent: '#38bdf8',
+          moveKey: 'coach.move_scout_fog',
+          whyKey: 'coach.why_scout_fog',
+          params: {
+            unit: def?.nameKey || u.typeId,
+            x: bestTile.x,
+            y: bestTile.y
+          }
+        };
+      }
+    }
+    return null;
+  }
+
+  _computeGuideStep(force = false) {
     const s = this.state;
-    if (!this.uiState.guideEnabled || !s || s.over || s.activeTeam !== 'player') {
+    const mode = s?.activeActionMode || 'normal';
+    const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
+    const allowed = force || this.uiState.guideEnabled !== false || this.uiState.guideOnDemand;
+    if (!allowed || !s || s.over || s.activeTeam !== 'player' || (isHqTargeting && !force)) {
       this.uiState.guideStep = null;
       this.uiState.guideArc3D = null;
       return;
@@ -2022,7 +2207,56 @@ export class GameLoop {
       };
       return;
     }
-    const best = AIController.computeBestPlayerMove(s);
+
+    const readyMobile = this._getReadyMobilePlayerUnits(s);
+    let best = AIController.computeBestPlayerMove(s);
+
+    // Fix 2B: If player ALREADY cleared Fog of War (e.g. via HQ Satellite!), don't tell Recon UAV to
+    // "clear fog" on an already open tile! Immediately switch to FPV combat strike if a target is in range,
+    // or honestly explain "+20% target painting bonus" if recon only paints an already visible target.
+    if (best && best.kind === 'recon' && best.toX != null && best.toY != null) {
+      const fog = s.fog?.player;
+      let fogAround = 0;
+      if (fog) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const ny = best.toY + dy, nx = best.toX + dx;
+            if (ny >= 0 && ny < s.height && nx >= 0 && nx < s.width && fog[ny]?.[nx] === 1) {
+              fogAround++;
+            }
+          }
+        }
+      }
+      const tileAlreadyOpen = fog?.[best.toY]?.[best.toX] === 0 && fogAround === 0;
+      if (tileAlreadyOpen) {
+        const directStrike = this._findImmediateVisibleStrike(s, readyMobile);
+        if (directStrike) {
+          best = directStrike;
+        } else {
+          const rUnit = best.unitId != null ? getUnitById(s, best.unitId) : null;
+          const rDef = rUnit ? getUnitType(rUnit.typeId) : null;
+          best = {
+            ...best,
+            alreadyRevealed: true,
+            moveKey: 'coach.move_spot_visible',
+            whyKey: 'coach.why_spot_visible',
+            params: {
+              ...(best.params || {}),
+              unit: rDef?.nameKey || best.params?.unit || 'unit.uav.name',
+              x: best.toX,
+              y: best.toY
+            }
+          };
+        }
+      }
+    }
+
+    // Fix 1: Never yield empty/end_turn recommendation while ready mobile squads still have AP > 0!
+    if ((!best || best.kind === 'end_turn') && readyMobile.length > 0) {
+      const fallback = this._buildFallbackReadyStep(s, readyMobile);
+      if (fallback) best = fallback;
+    }
+
     if (!best) {
       this.uiState.guideStep = null;
       this.uiState.guideArc3D = null;

@@ -5020,3 +5020,36 @@ button, select {
 #game-screen.cinema-demo-mode #hint-bar {
   display: none !important;
 }
+
+/* ── Fix 4: Clean Newbie Welcome Card (Quiet Tutorial Reset + Lesson Next-Step Badge) ── */
+.nh-reset-tut-btn {
+  margin-top: 8px;
+  padding: 2px 8px;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 4px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.nh-reset-tut-btn:hover {
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+.sc-prog-next {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fde047;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}

@@ -656,27 +656,59 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 }
 
 /**
- * 3D Garrison Fortification Overlay placed on any occupied building/ruins tile:
- * Window sandbags, protruding rifle/LMG barrels, rooftop camo net & faction pennant!
+ * Exact rooftop anchor for garrison sandbags/camo net matching addBuildingVariant() heights & footprint
+ * so rooftop fortifications NEVER float in mid-air above shorter roofs or past building walls!
+ */
+export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0) {
+  if (!tile || tile.type === 'ruins') {
+    return { y: 0.44, ox: -0.06, oz: 0.04, scale: 0.88 };
+  }
+  const variant = ((gx * 7 + gy * 13 + (tile.variant || 0)) % 4 + 4) % 4;
+  const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
+  if (variant === 0) {
+    // 9-story Soviet panel high-rise (flat roof parapet at h + 0.10, elevator penthouse at x=-0.24)
+    const h = isDamaged ? 1.95 : 2.48;
+    return { y: h + 0.10, ox: 0.14, oz: 0.06, scale: 0.90 };
+  }
+  if (variant === 1) {
+    // 5-story brick residential block with pitched roof
+    const h = isDamaged ? 1.38 : 1.68;
+    return { y: h + 0.22, ox: -0.08, oz: 0.04, scale: 0.80 };
+  }
+  if (variant === 2) {
+    // Industrial factory workshop with sawtooth roof
+    const h = 1.28;
+    return { y: h + 0.22, ox: -0.08, oz: 0.06, scale: 0.85 };
+  }
+  // Variant 3: L-shaped corner concrete quarter (main wing centered at cx - 0.12, cz - 0.22)
+  const h = isDamaged ? 1.54 : 1.96;
+  return { y: h + 0.01, ox: -0.12, oz: -0.22, scale: 0.82 };
+}
+
+/**
+ * 3D Garrison Fortification Overlay placed strictly on the rooftop parapet (local y = 0 = roof slab!):
+ * Compact parapet-scale sandbags, low camo tarp, twin LMG barrels & faction pennant.
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
   const iff = isPlayer ? [0.18, 0.68, 0.98] : [0.92, 0.26, 0.24];
-  const roofY = isRuins ? 0.86 : 2.48;
-  const netCol = [0.26, 0.34, 0.22];
-  for (const [px, pz] of [[-0.42, -0.34], [0.42, -0.34], [-0.42, 0.34], [0.42, 0.34]]) {
-    mb.addCylinder(px, roofY + 0.18, pz, 0.016, 0.016, 0.36, 'y', 5, [0.22, 0.20, 0.18]);
+  const netCol = [0.25, 0.33, 0.21];
+  const bagCol = [0.46, 0.42, 0.33]; // Grounded weathered khaki sandbags (never loud beige!)
+  // Compact parapet-scale sandbag nest flush against rooftop edge (height ~0.10, well below 1 floor!)
+  mb.addSandbagRow(-0.28, 0.0, 0.20, 0.28, 0.20, 5, 2, bagCol, 0.032);
+  mb.addSandbagRow(-0.28, 0.0, -0.18, -0.28, 0.18, 4, 1, bagCol, 0.030);
+  // Low taut rooftop camo net canopy seated directly on the roof slab
+  const canopyH = isRuins ? 0.19 : 0.22;
+  for (const [px, pz] of [[-0.24, -0.16], [0.24, -0.16], [-0.24, 0.16], [0.24, 0.16]]) {
+    mb.addCylinder(px, canopyH * 0.5, pz, 0.011, 0.011, canopyH, 'y', 5, [0.22, 0.20, 0.18]);
   }
-  mb.addBox(0, roofY + 0.36, 0, 0.94, 0.045, 0.76, netCol, { spec: 0.08, heat: 0.14 });
-  mb.addSandbagRow(-0.56, roofY, 0.46, 0.56, 0.46, 4, 2);
-  if (!isRuins) {
-    mb.addSandbagRow(-0.56, 1.02, 0.66, 0.56, 0.66, 4, 1);
-    // Twin protruding machine-gun barrels peeking out of fortified window sandbags!
-    mb.addCylinder(-0.28, 1.12, 0.78, 0.018, 0.020, 0.36, 'z', 6, [0.18, 0.20, 0.22], { spec: 0.65, heat: 0.75 });
-    mb.addCylinder( 0.28, 1.12, 0.78, 0.018, 0.020, 0.36, 'z', 6, [0.18, 0.20, 0.22], { spec: 0.65, heat: 0.75 });
-  }
-  mb.addCylinder(0.48, roofY + 0.48, -0.38, 0.018, 0.022, 0.96, 'y', 6, [0.68, 0.72, 0.76]);
-  mb.addBox(0.68, roofY + 0.84, -0.38, 0.38, 0.22, 0.03, iff, { spec: 0.25, heat: 0.35 });
+  mb.addBox(0, canopyH, 0, 0.54, 0.028, 0.38, netCol, { spec: 0.08, heat: 0.14 });
+  // Twin LMG barrels resting neatly on top of the sandbag parapet
+  mb.addCylinder(-0.14, 0.11, 0.28, 0.012, 0.014, 0.24, 'z', 6, [0.18, 0.20, 0.22], { spec: 0.65, heat: 0.75 });
+  mb.addCylinder( 0.14, 0.11, 0.28, 0.012, 0.014, 0.24, 'z', 6, [0.18, 0.20, 0.22], { spec: 0.65, heat: 0.75 });
+  // Compact tactical faction flagstaff anchored on roof corner
+  mb.addCylinder(0.24, 0.34, -0.16, 0.012, 0.015, 0.68, 'y', 6, [0.66, 0.70, 0.74]);
+  mb.addBox(0.39, 0.58, -0.16, 0.28, 0.16, 0.024, iff, { spec: 0.25, heat: 0.35 });
   return mb.build();
 }
 

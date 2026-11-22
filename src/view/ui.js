@@ -652,11 +652,12 @@ export class UIManager {
       this.renderCareerProfile();
     }
 
-    // First-Launch Newbie Onboarding Hero Route ("Впервые в игре? 3 урока по 3 минуты")
+    // First-Launch Newbie Onboarding Hero Route (clean, jargon-free welcome card!)
     const hero = this._el('newbie-hero');
     if (hero) {
-      const doneCount = ['tut_1_fpv', 'tut_2_ew', 'tut_3_night'].filter((id) => this.progress?.completed?.[id]).length;
-      const allDone = doneCount >= 3;
+      const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
+      const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
+      const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
       hero.classList.toggle('hero-done', allDone);
       const setTxt = (id, key) => {
         const el = this._el(id);
@@ -670,19 +671,10 @@ export class UIManager {
       setTxt('hero-puzzles-btn', 'pz.open_btn');
       setTxt('hero-hangar-btn', 'hangar.open_btn');
       setTxt('hero-cheat-btn', 'hero.cheat_btn');
-      const pillsEl = this._el('nh-pills');
-      if (pillsEl) {
-        const tuts = [
-          { id: 'tut_1_fpv', key: 'hero.l1' },
-          { id: 'tut_2_ew', key: 'hero.l2' },
-          { id: 'tut_3_night', key: 'hero.l3' }
-        ];
-        pillsEl.innerHTML = tuts
-          .map((item) => {
-            const done = Boolean(this.progress?.completed?.[item.id]);
-            return `<span class="nh-pill ${done ? 'done' : ''}">${done ? '✓ ' : ''}${t(lang, item.key)}</span>`;
-          })
-          .join('');
+      const resetTutBtn = this._el('hero-reset-tut-btn');
+      if (resetTutBtn) {
+        resetTutBtn.textContent = t(lang, 'hero.reset_tut_btn');
+        resetTutBtn.classList.toggle('hidden', doneCount === 0);
       }
     }
 
@@ -704,6 +696,10 @@ export class UIManager {
     grid.innerHTML = '';
 
     const list = this.titleTab === 'tutorial' ? TUTORIAL_SCENARIOS : SCENARIOS;
+    const firstUndoneTutId =
+      this.titleTab === 'tutorial'
+        ? (TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id])?.id || null)
+        : null;
 
     list.forEach((sc, idx) => {
       const card = document.createElement('div');
@@ -722,10 +718,12 @@ export class UIManager {
       const progRec = this.progress?.completed?.[sc.id] || null;
       const progBadge = progRec
         ? `<span class="sc-prog-badge" title="${t(lang, 'prog.best_turns', { turns: progRec.bestTurns })}">
-             <span class="sc-prog-ok">${t(lang, 'prog.completed')}</span>
+             <span class="sc-prog-ok">${t(lang, sc.isTutorial ? 'tutorial.status_done' : 'prog.completed')}</span>
              <span class="sc-prog-stars">${'★'.repeat(progRec.stars)}${'☆'.repeat(3 - progRec.stars)}</span>
            </span>`
-        : '';
+        : sc.isTutorial && sc.id === firstUndoneTutId
+          ? `<span class="sc-prog-next">${t(lang, 'tutorial.status_next')}</span>`
+          : '';
 
       card.classList.toggle('sc-done', Boolean(progRec));
       card.innerHTML = `
@@ -2181,11 +2179,13 @@ export class UIManager {
       document.querySelectorAll('.guide-pulse').forEach((el) => el.classList.remove('guide-pulse'));
     }
 
-    const enabled = uiState.guideEnabled !== false;
+    const mode = state.activeActionMode || 'normal';
+    const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
+    const enabled = uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand);
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
 
-    if (!enabled || !isPlayerTurn || !step || !step.moveText) {
+    if (!enabled || isHqTargeting || !isPlayerTurn || !step || !step.moveText) {
       banner?.classList.add('hidden');
       return;
     }
@@ -3661,6 +3661,10 @@ export class UIManager {
     this._el('hero-demo-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onStartCinemaDemo?.();
+    });
+    this._el('hero-reset-tut-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onResetTutorialProgress?.();
     });
     this._el('btn-demo-takeover')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

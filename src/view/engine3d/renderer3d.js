@@ -28,6 +28,7 @@ import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
+  getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
   buildEwDome3DMesh
 } from './terrain3dMeshes.js';
@@ -892,7 +893,11 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const fog = state.fog?.player;
-    const guide = uiState.guideArc3D || null;
+    const actMode = state.activeActionMode || 'normal';
+    const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
+    const guide = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && !isHqMode
+      ? (uiState.guideArc3D || null)
+      : null;
     const guideSig = guide ? `${guide.fromX},${guide.fromY}->${guide.toX},${guide.toY}:${guide.kind || 'move'}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
     const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${unitPosSig}`;
@@ -1177,13 +1182,14 @@ export class Renderer3D {
       // Frustum sphere culling!
       if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.2)) continue;
 
-      // Garrisoned infantry/crew inside building/ruins (wait until sprint march finishes before snapping inside!)
+      // Garrisoned infantry/crew inside building/ruins — anchored strictly onto the exact roof slab!
       const isGarrison = !march && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       if (isGarrison) {
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
         const gBuf = this.cache._map.get(gKey);
         if (gBuf) {
-          const gMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 1, 1);
+          const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
+          const gMat = mat4TRS(wx + anchor.ox, wy + anchor.y, wz + anchor.oz, 0, 0, 0, anchor.scale, anchor.scale, anchor.scale);
           garrisonDrawCalls.push({ buf: gBuf, model: gMat });
           shadowDrawList.push({ buf: gBuf, model: gMat });
         }
