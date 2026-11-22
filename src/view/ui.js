@@ -452,10 +452,13 @@ export class UIManager {
     this._el('tutorial-modal')?.classList.add('hidden');
     this._el('cheatsheet-modal')?.classList.add('hidden');
     this._el('endturn-guard-modal')?.classList.add('hidden');
+    this._el('newbie-guard-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
+    this._el('missions-drawer')?.classList.add('hidden');
+    this._pendingGuardScenarioId = null;
     this.hideClickFeedback();
     this.updateHoverWarning(0, 0, '');
     this._hideGlossTooltip();
@@ -652,31 +655,59 @@ export class UIManager {
       this.renderCareerProfile();
     }
 
-    // First-Launch Newbie Onboarding Hero Route (clean, jargon-free welcome card!)
+    // Single Primary CTA & Calm Matte Secondary Modes Hierarchy
     const hero = this._el('newbie-hero');
+    const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
+    const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
+    const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
+    const nextCampaign =
+      SCENARIOS.find((sc) => sc.id !== 'free_battle' && !this.progress?.completed?.[sc.id]) || SCENARIOS[0];
+
+    const setTxt = (id, text) => {
+      const el = this._el(id);
+      if (el) el.textContent = text;
+    };
+
     if (hero) {
-      const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
-      const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
-      const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
       hero.classList.toggle('hero-done', allDone);
-      const setTxt = (id, key) => {
-        const el = this._el(id);
-        if (el) el.textContent = t(lang, key);
-      };
-      setTxt('nh-kicker', allDone ? 'hero.done_badge' : 'hero.kicker');
-      setTxt('nh-title', 'hero.title');
-      setTxt('nh-sub', 'hero.sub');
-      setTxt('hero-start-tut1-btn', 'hero.start_btn');
-      setTxt('hero-demo-btn', 'hero.demo_btn');
-      setTxt('hero-puzzles-btn', 'pz.open_btn');
-      setTxt('hero-hangar-btn', 'hangar.open_btn');
-      setTxt('hero-cheat-btn', 'hero.cheat_btn');
+      if (!allDone) {
+        setTxt('nh-kicker', t(lang, 'menu.cta_kicker_new'));
+        setTxt(
+          'hero-start-tut1-btn',
+          doneCount === 0
+            ? `▶ ${t(lang, 'menu.cta_train')}`
+            : `▶ ${t(lang, 'menu.cta_train_resume', { n: doneCount + 1 })}`
+        );
+        setTxt('nh-sub', t(lang, 'hero.sub'));
+      } else {
+        setTxt(
+          'nh-kicker',
+          t(lang, 'menu.cta_kicker_done', { mission: t(lang, nextCampaign.nameKey) })
+        );
+        setTxt('hero-start-tut1-btn', `▶ ${t(lang, 'menu.cta_campaign')}`);
+        setTxt('nh-sub', t(lang, nextCampaign.descKey));
+      }
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
         resetTutBtn.textContent = t(lang, 'hero.reset_tut_btn');
         resetTutBtn.classList.toggle('hidden', doneCount === 0);
       }
     }
+
+    // Unified Calm Matte Secondary Mode Cards (1-line caption each, zero neon clutter)
+    setTxt('mm-missions-t', t(lang, 'menu.mode_missions_t'));
+    setTxt('mm-missions-d', t(lang, 'menu.mode_missions_d'));
+    setTxt('mm-free-t', t(lang, 'menu.mode_free_t'));
+    setTxt('mm-free-d', t(lang, 'menu.mode_free_d'));
+    setTxt('mm-puzzles-t', t(lang, 'menu.mode_puzzles_t'));
+    setTxt('mm-puzzles-d', t(lang, 'menu.mode_puzzles_d'));
+    const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
+    setTxt('mm-puzzles-badge', `${pDoneCount}/8`);
+    setTxt('mm-hangar-t', t(lang, 'menu.mode_hangar_t'));
+    setTxt('mm-hangar-d', t(lang, 'menu.mode_hangar_d'));
+    setTxt('mm-demo-t', t(lang, 'menu.mode_demo_t'));
+    setTxt('mm-demo-d', t(lang, 'menu.mode_demo_d'));
+    setTxt('missions-back-btn', t(lang, 'menu.missions_back'));
 
     const campTabBtn = this._el('tab-campaign-btn');
     const tutTabBtn = this._el('tab-tutorial-btn');
@@ -706,6 +737,9 @@ export class UIManager {
       card.className =
         'scenario-card' +
         (sc.isTutorial ? ' tutorial-card' : idx === 0 ? ' flagship' : '');
+      card.dataset.scenarioId = sc.id;
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
 
       const diffTagClass =
         sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
@@ -748,9 +782,16 @@ export class UIManager {
       const thumb = card.querySelector('.sc-thumb');
       if (thumb) this._drawScenarioThumbnail(thumb, sc);
 
-      card.addEventListener('click', () => {
+      const openCard = () => {
         this.handlers.onUiClick?.();
-        this.showBriefing(sc.id);
+        this._openScenarioWithNewbieGuard(sc.id);
+      };
+      card.addEventListener('click', openCard);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openCard();
+        }
       });
 
       grid.appendChild(card);
@@ -759,6 +800,67 @@ export class UIManager {
     if (!this._isHidden('title-screen')) {
       this._startTitleBgAnim();
     }
+  }
+
+  _startTutorialLesson(tut) {
+    if (!tut) return;
+    this.handlers.onStartScenario?.({
+      scenarioId: tut.id,
+      difficulty: tut.diff || 'easy',
+      weather: tut.defaultWeather || 'clear',
+      playerFaction: tut.playerFaction || 'blue',
+      lang: this.lang,
+      customArmy: null,
+      commander: null,
+      attachments: {}
+    });
+  }
+
+  _openScenarioWithNewbieGuard(scenarioId) {
+    const sc = getScenarioById(scenarioId);
+    const tut1Done = Boolean(this.progress?.completed?.['tut_1_fpv']);
+    const isRiskyForNewbie =
+      !tut1Done &&
+      sc &&
+      !sc.isTutorial &&
+      (sc.id === 'free_battle' || sc.id === 'bakhmut' || sc.diff === 'hard');
+
+    if (isRiskyForNewbie) {
+      this.showNewbieGuard(scenarioId);
+      return;
+    }
+    this.showBriefing(scenarioId);
+  }
+
+  showNewbieGuard(scenarioId) {
+    const sc = getScenarioById(scenarioId);
+    if (!sc) return;
+    this._pendingGuardScenarioId = scenarioId;
+    const lang = this.lang;
+    const missionName = t(lang, sc.nameKey);
+    const isBakhmut = sc.id === 'bakhmut';
+    const titleEl = this._el('ng-title');
+    const bodyEl = this._el('ng-body');
+    const trainBtn = this._el('ng-train-btn');
+    const procBtn = this._el('ng-proceed-btn');
+    if (titleEl) titleEl.textContent = t(lang, 'guard_newbie.title');
+    if (bodyEl) {
+      bodyEl.textContent = isBakhmut
+        ? t(lang, 'guard_newbie.body_bakhmut')
+        : t(lang, 'guard_newbie.body', { mission: missionName });
+    }
+    if (trainBtn) trainBtn.textContent = t(lang, 'guard_newbie.btn_train');
+    if (procBtn) {
+      procBtn.textContent = isBakhmut
+        ? t(lang, 'guard_newbie.btn_proceed_bakhmut')
+        : t(lang, 'guard_newbie.btn_proceed', { mission: missionName });
+    }
+    this._el('newbie-guard-modal')?.classList.remove('hidden');
+  }
+
+  hideNewbieGuard() {
+    this._el('newbie-guard-modal')?.classList.add('hidden');
+    this._pendingGuardScenarioId = null;
   }
 
   _drawScenarioThumbnail(canvas, sc) {
@@ -3686,18 +3788,64 @@ export class UIManager {
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      const tut1 = TUTORIAL_SCENARIOS[0];
-      if (!tut1) return;
-      this.handlers.onStartScenario?.({
-        scenarioId: tut1.id,
-        difficulty: tut1.diff || 'easy',
-        weather: tut1.defaultWeather || 'clear',
-        playerFaction: tut1.playerFaction || 'blue',
-        lang: this.lang,
-        customArmy: null,
-        commander: null,
-        attachments: {}
-      });
+      const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
+      const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
+      const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
+      if (!allDone) {
+        const nextTut =
+          TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
+        this._startTutorialLesson(nextTut);
+      } else {
+        const nextCamp =
+          SCENARIOS.find((sc) => sc.id !== 'free_battle' && !this.progress?.completed?.[sc.id]) || SCENARIOS[0];
+        if (nextCamp) this.showBriefing(nextCamp.id);
+      }
+    });
+    this._el('menu-mode-missions')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const drawer = this._el('missions-drawer');
+      if (!drawer) return;
+      const willOpen = drawer.classList.contains('hidden');
+      drawer.classList.toggle('hidden', !willOpen);
+      this._el('menu-mode-missions')?.classList.toggle('is-open', willOpen);
+      if (willOpen) {
+        drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    this._el('missions-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('missions-drawer')?.classList.add('hidden');
+      this._el('menu-mode-missions')?.classList.remove('is-open');
+    });
+    this._el('menu-mode-free')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._openScenarioWithNewbieGuard('free_battle');
+    });
+    this._el('menu-mode-puzzles')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('menu-mode-hangar')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('menu-mode-demo')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onStartCinemaDemo?.();
+    });
+    this._el('ng-train-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideNewbieGuard();
+      this._startTutorialLesson(TUTORIAL_SCENARIOS[0]);
+    });
+    this._el('ng-proceed-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const targetId = this._pendingGuardScenarioId;
+      this.hideNewbieGuard();
+      if (targetId) this.showBriefing(targetId);
+    });
+    this._el('newbie-guard-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('newbie-guard-modal')) this.hideNewbieGuard();
     });
     this._el('cheat-close-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

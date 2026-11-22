@@ -84,7 +84,7 @@ function addFoliageCard(foliage, cx, baseY, cz, width, height, yaw, tilt, u0, v0
   foliage.pushVertex(tl[0], tl[1], tl[2], nx, ny, nz, tint, u0, v0);
 }
 
-// ── Abandoned Burnt Civilian Car Husk (for Bridges & Urban Streets) ───────
+// ── Abandoned Burnt Civilian Car & Military APC Wrecks (Roadsides & Bridges) ──
 
 function addBurntCar3D(mb, cx, baseY, cz, yaw = 0.25) {
   const rust = [0.22, 0.15, 0.12];
@@ -103,21 +103,196 @@ function addBurntCar3D(mb, cx, baseY, cz, yaw = 0.25) {
   }
 }
 
-// ── Shoreline Reeds & Dry Riverbank Brushwood (Crossed Alpha-Cutout Cards!) ──
+function addBurntMilitaryWreck3D(mb, cx, baseY, cz, yaw = 0.4, fireAnchors = null) {
+  const rustHull = [0.23, 0.14, 0.10];
+  const charred = [0.085, 0.08, 0.08];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const pt = (lx, ly, lz) => [cx + lx * c + lz * s, baseY + ly, cz - lx * s + lz * c];
 
-function addShoreReedsCards3D(foliage, x0, z0, x1, z1, getY, count, tint, rng) {
+  // Low charred armored hull slightly canted on blown wheel hubs
+  mb.addBeveledBox(cx, baseY + 0.17, cz, 0.84, 0.20, 0.40, rustHull, 0.03, { rotY: yaw, rotZ: 0.07, spec: 0.18, heat: 0.42 });
+  // Blown-open scorched engine deck & crew hatch void
+  const [hX, hY, hZ] = pt(-0.06, 0.28, 0);
+  mb.addBox(hX, hY, hZ, 0.26, 0.04, 0.22, [0.03, 0.03, 0.035], { rotY: yaw, spec: 0.05 });
+  // Askew blown-off turret slumped beside hull
+  const [tX, tY, tZ] = pt(0.16, 0.31, 0.05);
+  mb.addCylinder(tX, tY, tZ, 0.11, 0.14, 0.11, 'y', 8, charred, { rotZ: -0.24, spec: 0.16 });
+  const [bX, bY, bZ] = pt(0.32, 0.33, 0.08);
+  mb.addCylinder(bX, bY, bZ, 0.018, 0.022, 0.34, 'x', 6, charred, { rotY: yaw + 0.18, rotZ: -0.18, spec: 0.16 });
+  // 3x2 burnt wheel rims
+  for (const wx of [-0.28, 0.0, 0.28]) {
+    for (const wz of [-0.20, 0.20]) {
+      const [px, py, pz] = pt(wx, 0.08, wz);
+      mb.addCylinder(px, py, pz, 0.08, 0.08, 0.06, 'z', 7, [0.07, 0.065, 0.065], { rotY: yaw, spec: 0.08 });
+    }
+  }
+  if (fireAnchors) {
+    fireAnchors.push({ x: cx, y: baseY + 0.38, z: cz, intensity: 0.55, smoke: true });
+  }
+}
+
+// ── Concrete FBS Checkpoint Block (ФБС-24 with Steel Rebar Lifting Loops) ──
+
+function addFbsBlock3D(mb, cx, baseY, cz, yaw = 0) {
+  const conc = [0.40, 0.41, 0.40];
+  const iron = [0.22, 0.18, 0.16];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const pt = (lx, ly, lz) => [cx + lx * c + lz * s, baseY + ly, cz - lx * s + lz * c];
+
+  mb.addBeveledBox(cx, baseY + 0.12, cz, 0.50, 0.22, 0.20, conc, 0.018, { rotY: yaw, spec: 0.16 });
+  // Twin steel rebar lifting hooks on top
+  for (const lx of [-0.15, 0.15]) {
+    const [hx, hy, hz] = pt(lx, 0.25, 0);
+    mb.addBox(hx, hy, hz, 0.05, 0.04, 0.02, iron, { rotY: yaw, spec: 0.20 });
+  }
+}
+
+// ── W-Beam Metal Highway Guardrail Conforming to Terrain ──────────────────
+
+function addRoadGuardrail3D(mb, x0, z0, x1, z1, getY) {
+  const steel = [0.36, 0.38, 0.40];
+  const postCol = [0.24, 0.25, 0.27];
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.2) return;
+  const yaw = Math.atan2(-dz, dx);
+  const mx = (x0 + x1) * 0.5;
+  const mz = (z0 + z1) * 0.5;
+  const my = (getY(x0, z0) + getY(x1, z1)) * 0.5;
+  const slope = Math.atan2(getY(x1, z1) - getY(x0, z0), len);
+
+  // Horizontal galvanized W-beam rail
+  mb.addBox(mx, my + 0.21, mz, len, 0.085, 0.036, steel, { rotY: yaw, rotZ: slope, spec: 0.34 });
+  // 3 vertical steel posts grounded into shoulder
+  for (const t of [0.12, 0.5, 0.88]) {
+    const px = x0 + dx * t;
+    const pz = z0 + dz * t;
+    const py = getY(px, pz);
+    mb.addBox(px, py + 0.12, pz, 0.034, 0.26, 0.034, postCol, { rotY: yaw, spec: 0.22 });
+  }
+}
+
+// ── Frontline Road Sign (Warning Triangle / Priority Diamond / Blue Route) ─
+
+function addRoadSign3D(mb, x, baseY, z, yaw = 0, kind = 0, tilt = 0.06) {
+  const pole = [0.34, 0.36, 0.38];
+  mb.addCylinder(x, baseY + 0.36, z, 0.015, 0.018, 0.74, 'y', 5, pole, { rotZ: tilt, spec: 0.26 });
+  const topX = x - Math.sin(tilt) * 0.66;
+  const topY = baseY + 0.66;
+  if (kind === 0) {
+    // Red-bordered warning triangle (frontline hazard / crossing)
+    mb.addBox(topX, topY, z, 0.22, 0.20, 0.02, [0.76, 0.20, 0.16], { rotY: yaw, rotZ: tilt, taperTopX: 0.10, spec: 0.24 });
+    mb.addBox(topX, topY - 0.01, z + 0.008 * Math.cos(yaw), 0.14, 0.13, 0.018, [0.82, 0.82, 0.78], { rotY: yaw, rotZ: tilt, taperTopX: 0.12, spec: 0.22 });
+  } else if (kind === 1) {
+    // Yellow priority road diamond
+    mb.addBox(topX, topY, z, 0.17, 0.17, 0.02, [0.80, 0.64, 0.18], { rotY: yaw, rotZ: Math.PI * 0.25 + tilt, spec: 0.24 });
+  } else {
+    // Blue rectangular highway route/crossing plate
+    mb.addBox(topX, topY, z, 0.24, 0.16, 0.022, [0.16, 0.34, 0.56], { rotY: yaw, rotZ: tilt, spec: 0.24 });
+    mb.addBox(topX, topY, z + 0.012, 0.18, 0.04, 0.012, [0.80, 0.82, 0.84], { rotY: yaw, rotZ: tilt, spec: 0.22 });
+  }
+}
+
+// ── Asphalt Mortar Shell Scar & Spalled Gravel Pit on Roadways ────────────
+
+function addAsphaltShellScar3D(mb, cx, baseY, cz, rng) {
+  // Charred blast ring + crushed grey gravel core + scattered asphalt chunks
+  mb.addCylinder(cx, baseY + 0.032, cz, 0.30, 0.34, 0.014, 'y', 10, [0.06, 0.058, 0.056], { spec: 0.08 });
+  mb.addCylinder(cx, baseY + 0.036, cz, 0.16, 0.20, 0.016, 'y', 8, [0.19, 0.18, 0.16], { spec: 0.10 });
+  for (let i = 0; i < 4; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = 0.22 + rng() * 0.16;
+    mb.addBox(cx + Math.cos(a) * r, baseY + 0.042, cz + Math.sin(a) * r, 0.07, 0.026, 0.06, [0.15, 0.16, 0.17], { rotY: rng() * 3.1, spec: 0.24 });
+  }
+}
+
+// ── Concrete Utility Powerline Pole + 3-Segment Sagging Catenary Wires ────
+
+function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY) {
+  const conc = [0.32, 0.31, 0.30];
+  const steel = [0.24, 0.24, 0.26];
+  const wireCol = [0.09, 0.10, 0.11];
+  const rotY = alongX ? 0 : Math.PI * 0.5;
+
+  mb.addCylinder(px, py + 0.72, pz, 0.026, 0.042, 1.50, 'y', 6, conc, { spec: 0.15 });
+  // Crossarm + ceramic insulator pins
+  mb.addBox(px, py + 1.32, pz, alongX ? 0.05 : 0.48, 0.05, alongX ? 0.48 : 0.05, steel, { spec: 0.18 });
+  for (const off of [-0.20, 0.0, 0.20]) {
+    const ix = alongX ? px : px + off;
+    const iz = alongX ? pz + off : pz;
+    mb.addCylinder(ix, py + 1.37, iz, 0.016, 0.020, 0.06, 'y', 5, [0.48, 0.50, 0.52], { spec: 0.38 });
+  }
+
+  // Draw 3-segment sagging catenary wires stretching 2 tiles back along road
+  if (connectPrev) {
+    const span = TILE_WORLD_SIZE * 2.0;
+    const x2 = alongX ? px - span : px;
+    const z2 = alongX ? pz : pz - span;
+    const y1 = py + 1.38;
+    const y2 = getY(x2, z2) + 1.38;
+    for (const off of [-0.20, 0.20]) {
+      const ox = alongX ? 0 : off;
+      const oz = alongX ? off : 0;
+      const segs = 3;
+      for (let s = 0; s < segs; s++) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const sag0 = Math.sin(t0 * Math.PI) * 0.24;
+        const sag1 = Math.sin(t1 * Math.PI) * 0.24;
+        const ax = px + (x2 - px) * t0 + ox;
+        const ay = y1 + (y2 - y1) * t0 - sag0;
+        const az = pz + (z2 - pz) * t0 + oz;
+        const bx = px + (x2 - px) * t1 + ox;
+        const by = y1 + (y2 - y1) * t1 - sag1;
+        const bz = pz + (z2 - pz) * t1 + oz;
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5;
+        const mz = (az + bz) * 0.5;
+        const segLen = Math.hypot(bx - ax, by - ay, bz - az);
+        const pitch = Math.atan2(by - ay, Math.hypot(bx - ax, bz - az));
+        const wYaw = Math.atan2(-(bz - az), bx - ax);
+        mb.addCylinder(mx, my, mz, 0.008, 0.008, segLen, 'x', 4, wireCol, { rotY: wYaw, rotZ: pitch, spec: 0.14 });
+      }
+    }
+  }
+  return rotY;
+}
+
+// ── Shoreline Reeds, Cattails, Driftwood Logs & River Stones ──────────────
+
+function addShoreDriftwood3D(mb, x, baseY, z, yaw, rng) {
+  const wetWood = [0.16, 0.13, 0.095];
+  const stone = [0.26, 0.27, 0.25];
+  const len = 0.62 + rng() * 0.36;
+  mb.addCylinder(x, baseY + 0.03, z, 0.028, 0.052, len, 'x', 6, wetWood, { rotY: yaw, rotZ: 0.07, spec: 0.09 });
+  // Broken branch snag sticking out of muddy shore
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  mb.addCylinder(x + c * 0.12, baseY + 0.09, z - s * 0.12, 0.012, 0.024, 0.28, 'x', 5, wetWood, { rotY: yaw + 0.55, rotZ: 0.42, spec: 0.08 });
+  // Pair of wet river cobbles tucked by log
+  mb.addSmoothEllipsoid(x - c * 0.22, baseY + 0.03, z + s * 0.24, 0.11, 0.055, 0.09, stone, { rings: 5, segs: 6, spec: 0.14 });
+  mb.addSmoothEllipsoid(x - c * 0.08, baseY + 0.02, z + s * 0.30, 0.07, 0.04, 0.065, shadeCol(stone, 0.85), { rings: 4, segs: 5, spec: 0.14 });
+}
+
+function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint, rng) {
   for (let i = 0; i < count; i++) {
-    const u = (i + 0.2 + rng() * 0.6) / count;
-    const rx = x0 + (x1 - x0) * u + (rng() - 0.5) * 0.22;
-    const rz = z0 + (z1 - z0) * u + (rng() - 0.5) * 0.22;
+    const u = (i + 0.18 + rng() * 0.64) / count;
+    const rx = x0 + (x1 - x0) * u + (rng() - 0.5) * 0.24;
+    const rz = z0 + (z1 - z0) * u + (rng() - 0.5) * 0.24;
     const ry = Math.max(-0.24, getY(rx, rz) - 0.04);
-    const w = 0.52 + rng() * 0.26;
-    const h = 0.42 + rng() * 0.26;
+    const w = 0.54 + rng() * 0.28;
+    const h = 0.46 + rng() * 0.28;
     const yaw = rng() * Math.PI;
-    const col = shadeCol(tint, 0.86 + rng() * 0.26);
+    const col = shadeCol(tint, 0.84 + rng() * 0.28);
     // Two crossed reed/brushwood cards from Q3 (0.51..0.99, 0.51..0.99)
     addFoliageCard(foliage, rx, ry, rz, w, h, yaw, 0.06, 0.51, 0.51, 0.99, 0.99, col);
     addFoliageCard(foliage, rx, ry, rz, w * 0.9, h * 0.92, yaw + 1.15, -0.05, 0.51, 0.51, 0.99, 0.99, shadeCol(col, 0.92));
+    // Sculpted dark-brown cattail heads poking out of the reed cluster
+    if (solid && i % 2 === 0) {
+      const ch = h * 0.72;
+      solid.addCylinder(rx + 0.04, ry + ch * 0.5, rz - 0.03, 0.008, 0.010, ch, 'y', 4, [0.24, 0.26, 0.14], { rotZ: 0.08, spec: 0.07 });
+      solid.addCylinder(rx + 0.07, ry + ch * 0.92, rz - 0.03, 0.020, 0.022, 0.11, 'y', 5, [0.22, 0.12, 0.07], { rotZ: 0.08, spec: 0.06 });
+    }
   }
 }
 
@@ -499,10 +674,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   };
 
   // ═════════════════════════════════════════════════════════════════════════
-  // 1. CONTINUOUS SUBDIVIDED SMOOTH HEIGHTFIELD MESH (ZERO MINECRAFT STEPS!)
-  //    SUB = 2 subdivisions per tile -> (W*2 + 1) x (H*2 + 1) shared vertices
+  // 1. CONTINUOUS SUBDIVIDED SMOOTH HEIGHTFIELD MESH (SUB = 3, VERTEX BLENDING!)
+  //    SUB = 3 subdivisions per tile -> seamless gravel/mud/grass/urban transitions
   // ═════════════════════════════════════════════════════════════════════════
-  const SUB = 2;
+  const SUB = 3;
   const NX = W * SUB + 1;
   const NZ = H * SUB + 1;
   const step = S / SUB;
@@ -510,6 +685,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const gridY = new Float32Array(NX * NZ);
   const gridCol = new Float32Array(NX * NZ * 3);
   const gridSpec = new Float32Array(NX * NZ);
+  const gridWetMask = new Uint8Array(NX * NZ);
   const gridNorm = new Float32Array(NX * NZ * 3);
 
   const tileBaseColor = (tType, gx, gy) => {
@@ -535,7 +711,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       const fx = ix / SUB;
       const vi = iz * NX + ix;
 
-      // Determine all 1..4 tiles sharing this vertex (interior center -> 1 tile; edge -> 2 tiles; corner -> 4 tiles)
       const isEdgeX = (ix % SUB) === 0;
       const isEdgeZ = (iz % SUB) === 0;
       const gxList = isEdgeX
@@ -589,35 +764,34 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       // Smooth gently-sloped muddy riverbanks where water meets land (NEVER steep Minecraft cliffs!)
       if (wetCnt > 0 && landCnt > 0) {
         const wetRatio = wetCnt / cnt;
-        // Blend smoothly down into the wet shoreline right around water level y = -0.18
         h = h * 0.72 - 0.14 * wetRatio;
         cr = cr * 0.45 + pal.mudBank[0] * 0.55;
         cg = cg * 0.45 + pal.mudBank[1] * 0.55;
         cb = cb * 0.45 + pal.mudBank[2] * 0.55;
         sp = 0.06;
       } else if (wetCnt === cnt) {
-        // Submerged dark silty riverbed
+        gridWetMask[vi] = 1;
         h = -0.60 + Math.sin(fx * 1.7 + fz * 1.3) * 0.05;
         cr = 0.10; cg = 0.11; cb = 0.10;
         sp = 0.06;
       } else {
-        // Real crater depression at center + raised displaced-earth rim on edges!
         if (hasCrater) {
-          if (!isEdgeX && !isEdgeZ) {
-            h -= 0.22;
-            cr *= 0.62; cg *= 0.60; cb *= 0.58;
+          const localU = fx - Math.floor(fx);
+          const localV = fz - Math.floor(fz);
+          const dc = Math.hypot(localU - 0.5, localV - 0.5);
+          if (dc < 0.36) {
+            h -= 0.22 * (1 - dc / 0.36);
+            cr *= 0.64; cg *= 0.62; cb *= 0.60;
           } else {
-            h += 0.09;
-            cr = cr * 0.5 + pal.dirt[0] * 0.45;
-            cg = cg * 0.5 + pal.dirt[1] * 0.45;
-            cb = cb * 0.5 + pal.dirt[2] * 0.45;
+            h += 0.08;
+            cr = cr * 0.55 + pal.dirt[0] * 0.45;
+            cg = cg * 0.55 + pal.dirt[1] * 0.45;
+            cb = cb * 0.55 + pal.dirt[2] * 0.45;
           }
         }
-        // Subtle dugout recess under trench floor
         if (hasTrench && !isEdgeX && !isEdgeZ) {
           h -= 0.07;
         }
-        // Organic rolling steppe micro-undulation on open terrain (0 on roads/buildings so walls stay level!)
         if (!hasFlatStruct) {
           const micro =
             Math.sin(fx * 1.45 + fz * 0.92 + rngBase * 0.01) * 0.036 +
@@ -631,6 +805,38 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       gridCol[vi * 3 + 1] = cg;
       gridCol[vi * 3 + 2] = cb;
       gridSpec[vi] = sp;
+    }
+  }
+
+  // Single-pass organic vertex-color & material-weight smoothing across land vertices
+  // so road shoulders, urban courtyards, forest floors, and riverbanks feather organically!
+  const tmpCol = new Float32Array(gridCol);
+  const tmpSpec = new Float32Array(gridSpec);
+  for (let iz = 1; iz < NZ - 1; iz++) {
+    for (let ix = 1; ix < NX - 1; ix++) {
+      const vi = iz * NX + ix;
+      if (gridWetMask[vi]) continue;
+      let r = tmpCol[vi * 3] * 4.0;
+      let g = tmpCol[vi * 3 + 1] * 4.0;
+      let b = tmpCol[vi * 3 + 2] * 4.0;
+      let sp = tmpSpec[vi] * 4.0;
+      let w = 4.0;
+      const nIdx = [vi - 1, vi + 1, vi - NX, vi + NX];
+      for (let k = 0; k < 4; k++) {
+        const ni = nIdx[k];
+        if (gridWetMask[ni]) continue;
+        r += tmpCol[ni * 3];
+        g += tmpCol[ni * 3 + 1];
+        b += tmpCol[ni * 3 + 2];
+        sp += tmpSpec[ni];
+        w += 1.0;
+      }
+      // Subtle organic dirt/gravel modulation breaking up grid regularity
+      const patch = Math.sin(ix * 0.93 + iz * 0.71 + rngBase * 0.03) * 0.018;
+      gridCol[vi * 3]     = Math.max(0.04, r / w + patch);
+      gridCol[vi * 3 + 1] = Math.max(0.04, g / w + patch * 0.85);
+      gridCol[vi * 3 + 2] = Math.max(0.04, b / w + patch * 0.60);
+      gridSpec[vi] = sp / w;
     }
   }
 
@@ -824,19 +1030,23 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
-        // Alpha-cutout riverbank reed & dry brushwood cards along gentle muddy banks!
+        // Alpha-cutout riverbank reeds, cattails, driftwood logs & river stones along muddy banks!
         const hs = S * 0.5;
         if (nearL && !isType(gx - 1, gy, ['bridge'])) {
-          addShoreReedsCards3D(foliage, cx - hs - 0.04, cz - 0.75, cx - hs - 0.04, cz + 0.75, sampleGroundY, 3, pal.foliageTint, rng);
+          addShoreReedsCards3D(foliage, solid, cx - hs - 0.04, cz - 0.78, cx - hs - 0.04, cz + 0.78, sampleGroundY, 4, pal.foliageTint, rng);
+          if ((gx + gy) % 3 === 0) addShoreDriftwood3D(solid, cx - hs + 0.02, Math.max(-0.22, sampleGroundY(cx - hs, cz)), cz + (rng() - 0.5) * 0.6, 1.35 + (rng() - 0.5) * 0.5, rng);
         }
         if (nearR && !isType(gx + 1, gy, ['bridge'])) {
-          addShoreReedsCards3D(foliage, cx + hs + 0.04, cz - 0.75, cx + hs + 0.04, cz + 0.75, sampleGroundY, 3, pal.foliageTint, rng);
+          addShoreReedsCards3D(foliage, solid, cx + hs + 0.04, cz - 0.78, cx + hs + 0.04, cz + 0.78, sampleGroundY, 4, pal.foliageTint, rng);
+          if ((gx + gy) % 3 === 1) addShoreDriftwood3D(solid, cx + hs - 0.02, Math.max(-0.22, sampleGroundY(cx + hs, cz)), cz + (rng() - 0.5) * 0.6, 1.65 + (rng() - 0.5) * 0.5, rng);
         }
         if (nearU && !isType(gx, gy - 1, ['bridge'])) {
-          addShoreReedsCards3D(foliage, cx - 0.75, cz - hs - 0.04, cx + 0.75, cz - hs - 0.04, sampleGroundY, 3, pal.foliageTint, rng);
+          addShoreReedsCards3D(foliage, solid, cx - 0.78, cz - hs - 0.04, cx + 0.78, cz - hs - 0.04, sampleGroundY, 4, pal.foliageTint, rng);
+          if ((gx * 3 + gy) % 3 === 0) addShoreDriftwood3D(solid, cx + (rng() - 0.5) * 0.6, Math.max(-0.22, sampleGroundY(cx, cz - hs)), cz - hs + 0.02, 0.22 + (rng() - 0.5) * 0.5, rng);
         }
         if (nearD && !isType(gx, gy + 1, ['bridge'])) {
-          addShoreReedsCards3D(foliage, cx - 0.75, cz + hs + 0.04, cx + 0.75, cz + hs + 0.04, sampleGroundY, 3, pal.foliageTint, rng);
+          addShoreReedsCards3D(foliage, solid, cx - 0.78, cz + hs + 0.04, cx + 0.78, cz + hs + 0.04, sampleGroundY, 4, pal.foliageTint, rng);
+          if ((gx * 3 + gy) % 3 === 1) addShoreDriftwood3D(solid, cx + (rng() - 0.5) * 0.6, Math.max(-0.22, sampleGroundY(cx, cz + hs)), cz + hs - 0.02, -0.18 + (rng() - 0.5) * 0.5, rng);
         }
 
         if (destroyedBridgeSet && destroyedBridgeSet.has(`${gx},${gy}`)) {
@@ -873,23 +1083,78 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       if (tType === 'road') {
         const horiz = isType(gx - 1, gy, ['road', 'bridge']) || isType(gx + 1, gy, ['road', 'bridge']);
         const vert = isType(gx, gy - 1, ['road', 'bridge']) || isType(gx, gy + 1, ['road', 'bridge']);
+        const isIntersection = horiz && vert;
+        const nearBridge =
+          isType(gx - 1, gy, ['bridge']) || isType(gx + 1, gy, ['bridge']) ||
+          isType(gx, gy - 1, ['bridge']) || isType(gx, gy + 1, ['bridge']);
+        const nearUrban =
+          isType(gx - 1, gy, ['building', 'urban_block', 'ruins']) ||
+          isType(gx + 1, gy, ['building', 'urban_block', 'ruins']) ||
+          isType(gx, gy - 1, ['building', 'urban_block', 'ruins']) ||
+          isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
         const hs = S * 0.5;
+        const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.23, 0.21, 0.17];
+        const edgeMarkCol = [0.56, 0.58, 0.56];
+
         if (horiz || !vert) {
-          // Two conforming road halves meeting smoothly across tile edges & gentle hills!
-          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.72, sampleGroundY, 0.025, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.72, sampleGroundY, 0.025, pal.road, 0.30);
+          // Crushed gravel & mud transition shoulder beneath asphalt so tile edges blend seamlessly!
+          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.013, shoulderCol, 0.09);
+          // Two conforming asphalt halves meeting smoothly across tile edges & gentle hills!
+          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.025, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.025, pal.road, 0.30);
+          // Worn white shoulder edge stripes
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
           // Muddy wheel ruts
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.34, cx + hs * 0.94, cz - 0.34, 0.09, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.34, cx + hs * 0.94, cz + 0.34, 0.09, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.085, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.085, sampleGroundY, 0.036, [0.13, 0.11, 0.09], 0.36);
           // Weathered centerline dash
-          addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.036, sampleGroundY, 0.040, [0.56, 0.51, 0.32], 0.26);
+          if (!isIntersection) {
+            addConformingRoadQuad(solid, cx - 0.38, cz, cx + 0.38, cz, 0.036, sampleGroundY, 0.040, [0.58, 0.52, 0.30], 0.26);
+          }
+          // Metal highway guardrails along open/bridge-approach straightaways
+          if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 0))) {
+            addRoadGuardrail3D(solid, cx - 0.86, cz - 0.78, cx + 0.86, cz - 0.78, sampleGroundY);
+            if (nearBridge) {
+              addRoadGuardrail3D(solid, cx - 0.86, cz + 0.78, cx + 0.86, cz + 0.78, sampleGroundY);
+            }
+          }
         }
         if (vert) {
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.72, sampleGroundY, 0.028, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.72, sampleGroundY, 0.028, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx - 0.34, cz - hs * 0.94, cx - 0.34, cz + hs * 0.94, 0.09, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
-          addConformingRoadQuad(solid, cx + 0.34, cz - hs * 0.94, cx + 0.34, cz + hs * 0.94, 0.09, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
-          addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.036, sampleGroundY, 0.042, [0.56, 0.51, 0.32], 0.26);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.015, shoulderCol, 0.09);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, 0.028, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, 0.028, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.085, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.085, sampleGroundY, 0.038, [0.13, 0.11, 0.09], 0.36);
+          if (!isIntersection) {
+            addConformingRoadQuad(solid, cx, cz - 0.38, cx, cz + 0.38, 0.036, sampleGroundY, 0.042, [0.58, 0.52, 0.30], 0.26);
+          }
+          if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 1))) {
+            addRoadGuardrail3D(solid, cx + 0.78, cz - 0.86, cx + 0.78, cz + 0.86, sampleGroundY);
+            if (nearBridge) {
+              addRoadGuardrail3D(solid, cx - 0.78, cz - 0.86, cx - 0.78, cz + 0.86, sampleGroundY);
+            }
+          }
+        }
+
+        // Urban crosswalk zebra stripes at intersections / city blocks
+        if (nearUrban && (isIntersection || (gx + gy) % 4 === 0)) {
+          for (let s = -0.36; s <= 0.37; s += 0.18) {
+            if (vert) {
+              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.045, sampleGroundY, 0.043, [0.58, 0.59, 0.57], 0.24);
+            } else {
+              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.045, sampleGroundY, 0.043, [0.58, 0.59, 0.57], 0.24);
+            }
+          }
+        }
+
+        // Asphalt mortar craters & shrapnel scars on contested roads
+        if ((gx * 7 + gy * 11 + rngBase) % 5 === 0) {
+          const sx = cx + (rng() - 0.5) * 0.48;
+          const sz = cz + (rng() - 0.5) * 0.48;
+          addAsphaltShellScar3D(solid, sx, sampleGroundY(sx, sz), sz, rng);
         }
 
         // Reflective rainwater puddle on wet asphalt
@@ -899,22 +1164,43 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           solid.addCylinder(px, sampleGroundY(px, pz) + 0.038, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
         }
 
-        // 3D Concrete Powerline Utility Poles & Sagging Wires
-        if ((gx + gy) % 3 === 0) {
-          const px = cx + 0.80, pz = cz - 0.80;
-          const py = sampleGroundY(px, pz);
-          solid.addCylinder(px, py + 0.66, pz, 0.024, 0.038, 1.38, 'y', 6, [0.30, 0.29, 0.28], { spec: 0.15 });
-          solid.addBox(px, py + 1.24, pz, 0.05, 0.05, 0.46, [0.24, 0.24, 0.26], { spec: 0.16 });
-          if (horiz) {
-            solid.addCylinder(px - 0.95, py + 1.18, pz - 0.18, 0.007, 0.007, 1.95, 'x', 4, [0.11, 0.12, 0.13], { rotZ: -0.06 });
-            solid.addCylinder(px - 0.95, py + 1.18, pz + 0.18, 0.007, 0.007, 1.95, 'x', 4, [0.11, 0.12, 0.13], { rotZ: -0.06 });
-          } else if (vert) {
-            solid.addCylinder(px, py + 1.18, pz + 0.95, 0.007, 0.007, 1.95, 'z', 4, [0.11, 0.12, 0.13], { rotX: 0.06 });
+        // Frontline Checkpoints at intersections & bridgeheads (FBS concrete blocks + sandbags + road signs!)
+        if (nearBridge || isIntersection) {
+          const fx1 = cx - 0.78, fz1 = cz - 0.72;
+          const fx2 = cx + 0.78, fz2 = cz + 0.74;
+          addFbsBlock3D(solid, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
+          addFbsBlock3D(solid, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
+          solid.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.62, cx - 0.62, cz + 0.92, 4, 2, [0.42, 0.38, 0.30], 0.038);
+          addRoadSign3D(solid, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.84), cz - 0.84, vert ? 0 : Math.PI * 0.5, nearBridge ? 0 : 1, 0.07);
+        }
+
+        // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
+        if ((horiz && !vert && gx % 2 === 0) || (vert && gy % 2 === 0)) {
+          const px = horiz && !vert ? cx : cx - 0.86;
+          const pz = horiz && !vert ? cz - 0.86 : cz;
+          const hasPrev = horiz && !vert
+            ? isType(gx - 2, gy, ['road', 'bridge'])
+            : isType(gx, gy - 2, ['road', 'bridge']);
+          addPowerlinePole3D(solid, px, sampleGroundY(px, pz), pz, horiz && !vert, hasPrev, sampleGroundY);
+        }
+
+        // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Burnt Civilian & Military Wrecks!
+        if (!nearBridge && !isIntersection) {
+          const dressHash = (gx * 13 + gy * 17 + rngBase) % 19;
+          if (dressHash === 1 || dressHash === 9) {
+            const sx = cx + 0.84, sz = cz + 0.78;
+            addRoadSign3D(solid, sx, sampleGroundY(sx, sz), sz, vert ? 0 : Math.PI * 0.5, dressHash === 1 ? 2 : 0, (rng() - 0.5) * 0.16);
+          } else if (dressHash === 3 || dressHash === 12) {
+            const bx = cx - 0.82, bz = cz + 0.78;
+            addFbsBlock3D(solid, bx, sampleGroundY(bx, bz), bz, (rng() - 0.5) * 0.4);
+            addCzechHedgehog(solid, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.42), cz + 0.42);
+          } else if (dressHash === 6) {
+            const wx = cx + 0.78, wz = cz + 0.62;
+            addBurntCar3D(solid, wx, sampleGroundY(wx, wz) + 0.02, wz, 0.42 + rng() * 0.5);
+          } else if (dressHash === 15) {
+            const mx = cx - 0.76, mz = cz - 0.60;
+            addBurntMilitaryWreck3D(solid, mx, sampleGroundY(mx, mz) + 0.02, mz, -0.35 + rng() * 0.5, fireAnchors);
           }
-        } else if ((gx * 5 + gy * 7) % 11 === 0) {
-          addCzechHedgehog(solid, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.76), cz + 0.76);
-        } else if ((gx * 11 + gy * 3) % 17 === 0) {
-          addBurntCar3D(solid, cx - 0.56, sampleGroundY(cx - 0.56, cz + 0.52) + 0.03, cz + 0.52, 0.45);
         }
       } else if (tType === 'building' || tType === 'urban_block') {
         const variant = (gx * 7 + gy * 13 + (tile.variant || 0)) % 4;

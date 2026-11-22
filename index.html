@@ -10,46 +10,83 @@
 <body>
   <div id="app">
 
-    <!-- ═══ SCREEN 1: TITLE & CAMPAIGN SELECTOR ═══ -->
+    <!-- ═══ SCREEN 1: TITLE & CLEAN TACTICAL MAIN MENU ═══ -->
     <section id="title-screen">
       <canvas id="title-bg-canvas"></canvas>
       <div class="title-topbar">
         <span class="title-mode-pill" id="title-mode-tag">MODE: COMMAND TABLET</span>
         <div class="title-controls">
-          <button class="btn btn-sm btn-career" id="title-career-btn" type="button"></button>
-          <button class="btn btn-sm active-toggle" id="title-beginner-btn" type="button"></button>
-          <button class="btn btn-sm btn-cyan" id="title-hangar-btn" type="button"></button>
-          <button class="btn btn-sm btn-olive" id="title-puzzles-btn" type="button"></button>
-          <button class="btn btn-sm btn-amber" id="title-cheatsheet-btn" type="button"></button>
-          <button class="btn btn-sm" id="title-mute-btn" type="button"></button>
-          <button class="btn btn-sm btn-cyan" id="title-lang-btn" type="button"></button>
+          <button class="btn btn-sm btn-title-quiet" id="title-career-btn" type="button"></button>
+          <button class="btn btn-sm btn-title-quiet" id="title-cheatsheet-btn" type="button"></button>
+          <button class="btn btn-sm btn-title-quiet active-toggle" id="title-beginner-btn" type="button"></button>
+          <button class="btn btn-sm btn-title-quiet" id="title-mute-btn" type="button"></button>
+          <button class="btn btn-sm btn-title-quiet" id="title-lang-btn" type="button"></button>
         </div>
       </div>
-      <div class="title-main">
-        <header class="title-header">
+      <div class="title-main title-main-clean">
+        <header class="title-header title-header-clean">
           <h1 id="title-heading">СЕРАЯ ЗОНА</h1>
           <div class="subtitle" id="title-subtitle"></div>
         </header>
-        <div class="newbie-hero" id="newbie-hero">
-          <div class="nh-left">
-            <div class="nh-kicker" id="nh-kicker"></div>
-            <div class="nh-title" id="nh-title"></div>
-            <div class="nh-sub" id="nh-sub"></div>
-            <button class="nh-reset-tut-btn hidden" id="hero-reset-tut-btn" type="button"></button>
-          </div>
-          <div class="nh-actions">
-            <button class="btn btn-primary nh-start-btn" id="hero-start-tut1-btn" type="button"></button>
-            <button class="btn nh-demo-btn" id="hero-demo-btn" type="button"></button>
-            <button class="btn btn-sm btn-olive" id="hero-puzzles-btn" type="button"></button>
-            <button class="btn btn-sm btn-amber" id="hero-hangar-btn" type="button"></button>
-            <button class="btn btn-sm btn-cyan" id="hero-cheat-btn" type="button"></button>
-          </div>
+
+        <!-- SINGLE PRIMARY COMMAND CTA (Training if <3 lessons done, else Continue Campaign) -->
+        <div class="menu-primary-stage" id="newbie-hero">
+          <div class="menu-cta-kicker" id="nh-kicker"></div>
+          <button class="btn menu-primary-cta" id="hero-start-tut1-btn" type="button"></button>
+          <div class="menu-cta-sub" id="nh-sub"></div>
+          <button class="nh-reset-tut-btn hidden" id="hero-reset-tut-btn" type="button"></button>
         </div>
-        <div class="title-tabs" id="title-tabs">
-          <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
-          <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
+
+        <!-- UNIFIED CALM MATTE-DARK SECONDARY MODES (Zero neon clutter) -->
+        <div class="menu-modes-grid" id="menu-modes-grid">
+          <button class="menu-mode-card" id="menu-mode-missions" type="button">
+            <span class="mm-head">
+              <span class="mm-title" id="mm-missions-t"></span>
+              <span class="mm-badge" id="mm-missions-badge">7 + 3</span>
+            </span>
+            <span class="mm-desc" id="mm-missions-d"></span>
+          </button>
+          <button class="menu-mode-card" id="menu-mode-free" type="button">
+            <span class="mm-head">
+              <span class="mm-title" id="mm-free-t"></span>
+              <span class="mm-badge">30 PT</span>
+            </span>
+            <span class="mm-desc" id="mm-free-d"></span>
+          </button>
+          <button class="menu-mode-card" id="menu-mode-puzzles" type="button">
+            <span class="mm-head">
+              <span class="mm-title" id="mm-puzzles-t"></span>
+              <span class="mm-badge" id="mm-puzzles-badge">0/8</span>
+            </span>
+            <span class="mm-desc" id="mm-puzzles-d"></span>
+          </button>
+          <button class="menu-mode-card" id="menu-mode-hangar" type="button">
+            <span class="mm-head">
+              <span class="mm-title" id="mm-hangar-t"></span>
+              <span class="mm-badge">26 3D</span>
+            </span>
+            <span class="mm-desc" id="mm-hangar-d"></span>
+          </button>
+          <button class="menu-mode-card" id="menu-mode-demo" type="button">
+            <span class="mm-head">
+              <span class="mm-title" id="mm-demo-t"></span>
+              <span class="mm-badge">3D</span>
+            </span>
+            <span class="mm-desc" id="mm-demo-d"></span>
+          </button>
         </div>
-        <div id="scenario-grid"></div>
+
+        <!-- EXPANDABLE MISSION & TUTORIAL SELECTOR DRAWER -->
+        <div class="missions-drawer hidden" id="missions-drawer">
+          <div class="missions-drawer-head">
+            <div class="title-tabs" id="title-tabs">
+              <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
+              <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
+            </div>
+            <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
+          </div>
+          <div id="scenario-grid"></div>
+        </div>
       </div>
     </section>
 
@@ -713,6 +750,20 @@
         <div class="modal-actions" style="justify-content: center;">
           <button class="btn btn-primary" id="guard-show-btn" type="button"></button>
           <button class="btn btn-danger" id="guard-end-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ NEWBIE SAFETY GUARD MODAL (Before Free Battle / Hard Missions without Lesson 1) ═══ -->
+    <section id="newbie-guard-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel newbie-guard-box">
+        <div class="panel-header">
+          <h2 id="ng-title"></h2>
+        </div>
+        <p class="brief-desc ng-body" id="ng-body"></p>
+        <div class="modal-actions ng-actions">
+          <button class="btn menu-primary-cta ng-train-btn" id="ng-train-btn" type="button"></button>
+          <button class="btn btn-title-quiet ng-proceed-btn" id="ng-proceed-btn" type="button"></button>
         </div>
       </div>
     </section>

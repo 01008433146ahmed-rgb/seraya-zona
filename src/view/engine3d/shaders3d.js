@@ -228,31 +228,73 @@ void main() {
       float mudMask = smoothstep(0.36, 0.04, vLocalPos.y) * (0.42 + mudNoise * 0.46) * (1.0 - step(0.85, uEmissive));
       albedo = mix(albedo, vec3(0.18, 0.15, 0.11), clamp(mudMask * 0.70, 0.0, 0.70));
       rough = mix(rough, 0.94, clamp(mudMask * 0.65, 0.0, 0.65));
-    } else if (vMat.x >= 0.22 && vMat.x <= 0.44 && N.y > 0.55) {
-      // uTex1/uNorm1 = Wet Frontline Asphalt (aggregate grain, tar patches, cracks & damp sheen)
-      sampleTriplanarPBR(uTex1, uNorm1, vWorldPos, N, 0.42, texC, bumpN, texR);
-      albedo *= mix(vec3(1.0), texC * 1.14, 0.92);
-      N = normalize(mix(N, bumpN, 0.52));
-      rough = texR;
-    } else if ((abs(N.y) < 0.36 && vMat.x >= 0.10) || (vMat.x >= 0.125 && vMat.x < 0.22)) {
-      // uTex0/uNorm0 = Soviet Concrete Panels, Slab Joints, Cracks & Soot (walls, parapets, concrete roofs!)
+    } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
+      // Vertical walls, concrete curbs, bridge piers, FBS blocks -> crisp Soviet concrete panels & grime
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, texC, bumpN, texR);
       albedo *= mix(vec3(1.0), texC * 1.14, 0.90);
       N = normalize(mix(N, bumpN, 0.62));
       rough = mix(rough, texR, 0.82);
-      // Damp ground-splash grime along building base
-      float baseGrime = smoothstep(0.58, 0.0, vWorldPos.y) * 0.32;
+      float baseGrime = smoothstep(0.58, 0.0, vWorldPos.y) * 0.34;
       albedo *= (1.0 - baseGrime);
     } else {
-      // uTex2/uNorm2 = Raw Donbas Soil, Autumn Stubble, Muddy Riverbank Clay (dual-scale anti-tiling!)
-      vec3 texC2; vec3 bumpN2; float texR2;
-      sampleTriplanarPBR(uTex2, uNorm2, vWorldPos, N, 0.36, texC, bumpN, texR);
-      sampleTriplanarPBR(uTex2, uNorm2, vWorldPos + vec3(7.3, 0.0, 11.7), N, 0.12, texC2, bumpN2, texR2);
-      float macroBlend = clamp(sin(vWorldPos.x * 0.19 + cos(vWorldPos.z * 0.23) * 1.5) * 0.5 + 0.5, 0.0, 1.0);
-      vec3 soilTex = mix(texC, texC2, 0.42 + macroBlend * 0.25);
-      albedo *= mix(vec3(1.0), soilTex * 1.14, 0.92);
-      N = normalize(mix(N, normalize(bumpN + bumpN2), 0.58));
-      rough = mix(texR, texR2, 0.45);
+      // Smooth world-space organic splatting across Soil/Grass/Mud, Urban Concrete/Gravel & Wet Asphalt (ZERO hard tile seams!)
+      float edgeN =
+        (sin(vWorldPos.x * 2.4 + cos(vWorldPos.z * 2.1) * 1.3) +
+         cos(vWorldPos.z * 4.3 - vWorldPos.x * 3.7) * 0.48) * 0.028;
+      float m = clamp(vMat.x + edgeN, 0.0, 1.0);
+
+      // Smooth weights for concrete/courtyard (around 0.15) and wet asphalt (around 0.26..0.44)
+      float wConc = smoothstep(0.115, 0.148, m) * (1.0 - smoothstep(0.190, 0.235, m));
+      float wAsph = smoothstep(0.205, 0.278, m) * (1.0 - smoothstep(0.46, 0.56, m));
+      float wSoil = clamp(1.0 - max(wConc, wAsph), 0.0, 1.0);
+
+      vec3 blendTex = vec3(0.0);
+      vec3 blendN = vec3(0.0);
+      float blendR = 0.0;
+      float wTot = 0.0001;
+
+      if (wSoil > 0.005) {
+        vec3 sC1; vec3 sN1; float sR1;
+        vec3 sC2; vec3 sN2; float sR2;
+        sampleTriplanarPBR(uTex2, uNorm2, vWorldPos, N, 0.36, sC1, sN1, sR1);
+        sampleTriplanarPBR(uTex2, uNorm2, vWorldPos + vec3(7.3, 0.0, 11.7), N, 0.12, sC2, sN2, sR2);
+        float macroBlend = clamp(sin(vWorldPos.x * 0.19 + cos(vWorldPos.z * 0.23) * 1.5) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 sTex = mix(sC1, sC2, 0.42 + macroBlend * 0.25);
+        blendTex += sTex * wSoil;
+        blendN += normalize(sN1 + sN2) * wSoil;
+        blendR += mix(sR1, sR2, 0.45) * wSoil;
+        wTot += wSoil;
+      }
+      if (wConc > 0.005) {
+        vec3 cC; vec3 cN; float cR;
+        sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, cC, cN, cR);
+        blendTex += cC * wConc;
+        blendN += cN * wConc;
+        blendR += cR * wConc;
+        wTot += wConc;
+      }
+      if (wAsph > 0.005) {
+        vec3 aC; vec3 aN; float aR;
+        sampleTriplanarPBR(uTex1, uNorm1, vWorldPos, N, 0.42, aC, aN, aR);
+        blendTex += aC * wAsph;
+        blendN += aN * wAsph;
+        blendR += aR * wAsph;
+        wTot += wAsph;
+      }
+
+      texC = blendTex / wTot;
+      bumpN = normalize(blendN / wTot);
+      texR = blendR / wTot;
+
+      // Crushed gravel & damp mud shoulder dusting right along road/urban transition edges!
+      float shoulderBand = smoothstep(0.08, 0.17, m) * (1.0 - smoothstep(0.22, 0.31, m)) * step(0.65, N.y);
+      float gritPatch = clamp(sin(vWorldPos.x * 7.8 + vWorldPos.z * 6.4) * 0.5 + 0.5, 0.0, 1.0);
+      vec3 gravelMud = mix(vec3(0.22, 0.20, 0.17), vec3(0.28, 0.27, 0.24), gritPatch);
+      albedo = mix(albedo, gravelMud, shoulderBand * 0.34);
+
+      albedo *= mix(vec3(1.0), texC * 1.14, 0.91);
+      N = normalize(mix(N, bumpN, 0.56));
+      rough = mix(rough, texR, 0.85);
     }
   } else {
     albedo *= surfaceGrain(vWorldPos);

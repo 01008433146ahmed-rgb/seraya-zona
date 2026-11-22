@@ -20,6 +20,11 @@ export function damp(cur, target, lambda, dt) {
   return lerp(cur, target, 1 - Math.exp(-lambda * dt));
 }
 
+export function dampAngle(cur, target, lambda, dt) {
+  let diff = ((target - cur + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  return cur + diff * (1 - Math.exp(-lambda * dt));
+}
+
 // ── Vec3 Helpers ──────────────────────────────────────────────────────────
 
 export function vec3Sub(a, b) {
@@ -332,6 +337,164 @@ export function world3DToTileFloat(wx, wz) {
   };
 }
 
+// ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
+
+export const TACTICAL_HOME_PITCH_RAD = 0.88; // ~50.4° high tactical command overview (48–52° band)
+
+/**
+ * Compute optimal "behind friendly troops looking straight downrange toward the front"
+ * 3D camera pose for ANY scenario, tutorial, or free battle map.
+ */
+export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) {
+  const W = state?.width || 16;
+  const H = state?.height || 12;
+  const units = Array.isArray(state?.units) ? state.units : [];
+
+  const friendly = [];
+  const enemy = [];
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (!u || !u.alive || u.embarkedInId != null) continue;
+    if (u.x < 0 || u.y < 0 || u.x >= W || u.y >= H) continue;
+    if (u.team === 'player') friendly.push(u);
+    else enemy.push(u);
+  }
+
+  let px = W * 0.5;
+  let py = H * 0.78;
+  if (friendly.length > 0) {
+    let wSum = 0;
+    let sx = 0;
+    let sy = 0;
+    for (const u of friendly) {
+      const w = u.typeId === 'hq_bunker' ? 1.8 : 1.0;
+      sx += u.x * w;
+      sy += u.y * w;
+      wSum += w;
+    }
+    px = sx / wSum;
+    py = sy / wSum;
+  }
+
+  let ex = W * 0.5;
+  let ey = H * 0.18;
+  if (enemy.length > 0) {
+    let wSum = 0;
+    let sx = 0;
+    let sy = 0;
+    for (const u of enemy) {
+      const w = u.typeId === 'hq_bunker' ? 1.8 : 1.0;
+      sx += u.x * w;
+      sy += u.y * w;
+      wSum += w;
+    }
+    ex = sx / wSum;
+    ey = sy / wSum;
+  } else {
+    ex = W - 1 - px;
+    ey = H - 1 - py;
+  }
+
+  const dx = ex - px;
+  const dy = ey - py;
+  const span = Math.hypot(dx, dy);
+
+  // Camera forward vector in XZ plane is (-sin(yaw), -cos(yaw)).
+  // Align forward vector strictly along (dx, dy) from player centroid to enemy/front centroid!
+  const yaw = span > 0.2 ? Math.atan2(-dx, -dy) : 0;
+
+  // Focus point sits ahead of friendly troops toward the front line so:
+  // - friendly army & HQ sit cleanly in the lower half of the canvas above bottom controls
+  // - front line, roads, bridges & enemy positions extend forward/upward below the top advisor bar
+  const focusAlpha = span < 6.5 ? 0.44 : 0.36;
+  const fwdX = span > 0.2 ? dx / span : 0;
+  const fwdY = span > 0.2 ? dy / span : -1;
+  const rightX = -fwdY;
+  const rightY = fwdX;
+
+  let baseFx = px + dx * focusAlpha;
+  let baseFy = py + dy * focusAlpha;
+
+  // Center laterally on friendly bounding interval so flank units (boats in Dnipro, wings in Bakhmut) stay framed
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let maxBehind = 1.2;
+  let maxAhead = Math.min(span * (1 - focusAlpha), 5.2);
+  for (const u of friendly) {
+    const rx = u.x - baseFx;
+    const ry = u.y - baseFy;
+    const lat = rx * rightX + ry * rightY;
+    const along = rx * fwdX + ry * fwdY;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (-along > maxBehind) maxBehind = -along;
+  }
+  if (minLat <= maxLat) {
+    const latShift = (minLat + maxLat) * 0.5;
+    baseFx += rightX * latShift * 0.86;
+    baseFy += rightY * latShift * 0.86;
+  }
+
+  const targetGx = clamp(baseFx, 1.5, Math.max(1.5, W - 2.5));
+  const targetGy = clamp(baseFy, 1.5, Math.max(1.5, H - 2.5));
+
+  // Re-measure symmetric extents from adjusted focus point
+  let halfLatTiles = 2.0;
+  maxBehind = 1.4;
+  for (const u of friendly) {
+    const rx = u.x - targetGx;
+    const ry = u.y - targetGy;
+    const lat = Math.abs(rx * rightX + ry * rightY);
+    const along = rx * fwdX + ry * fwdY;
+    if (lat > halfLatTiles) halfLatTiles = lat;
+    if (-along > maxBehind) maxBehind = -along;
+  }
+  const sortedEnemies = [...enemy].sort(
+    (a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py)
+  );
+  const frontEnemies = sortedEnemies.slice(0, Math.min(3, sortedEnemies.length));
+  for (const u of frontEnemies) {
+    const rx = u.x - targetGx;
+    const ry = u.y - targetGy;
+    const along = rx * fwdX + ry * fwdY;
+    if (along > maxAhead) maxAhead = Math.min(along, 5.2);
+  }
+
+  const pitch = TACTICAL_HOME_PITCH_RAD;
+  const aspect = clamp((viewportW || 900) / Math.max(240, viewportH || 720), 0.78, 2.2);
+  const tanHalfV = Math.tan(21 * DEG2RAD);
+  const tanHalfH = tanHalfV * aspect;
+  const sinP = Math.sin(pitch);
+
+  // Convert tile extents into world units (TILE_WORLD_SIZE = 2.0) and add HUD breathing margin
+  const halfLatWorld = (halfLatTiles + 1.05) * TILE_WORLD_SIZE;
+  const halfDepthWorld = (Math.max(maxBehind + 1.0, maxAhead + 0.75)) * TILE_WORLD_SIZE;
+
+  const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.90);
+  const distForDepth = (halfDepthWorld * sinP) / Math.max(0.18, tanHalfV * 0.74);
+  const distance = clamp(Math.max(distForWidth, distForDepth), 18.0, 40.5);
+
+  let elev = 0;
+  const gxI = clamp(Math.round(targetGx), 0, W - 1);
+  const gyI = clamp(Math.round(targetGy), 0, H - 1);
+  if (state?.elevation?.[gyI]?.[gxI] != null) {
+    elev = state.elevation[gyI][gxI];
+  } else if (state?.grid?.[gyI]?.[gxI]?.elevation != null) {
+    elev = state.grid[gyI][gxI].elevation;
+  }
+
+  return {
+    targetGx,
+    targetGy,
+    elev,
+    yaw,
+    pitch,
+    distance,
+    playerCenter: { x: px, y: py },
+    enemyCenter: { x: ex, y: ey }
+  };
+}
+
 // ── Damped-Spring 3D Tactical Camera ──────────────────────────────────────
 
 export class TacticalCamera3D {
@@ -339,10 +502,18 @@ export class TacticalCamera3D {
     this.targetX = 14;
     this.targetY = 0.2;
     this.targetZ = 14;
-    this.yaw = Math.PI * 0.25; // Classic 45° tactical isometric azimuth
-    this.pitch = 0.78; // ~45° tilt (range 0.34 low rooftop .. 1.18 high staff)
-    this.distance = 19.5;
+    this.yaw = 0; // Behind friendly troops looking downrange toward the front
+    this.pitch = TACTICAL_HOME_PITCH_RAD; // ~50.4° high tactical command overview
+    this.distance = 21.0;
     this.fovDeg = 42;
+
+    // Saved per-map "home" command pose for C key camera reset
+    this.homeTargetGx = 7;
+    this.homeTargetGy = 7;
+    this.homeElev = 0;
+    this.homeYaw = this.yaw;
+    this.homePitch = this.pitch;
+    this.homeDistance = this.distance;
 
     // Goal targets for smooth damped spring interpolation
     this.goalX = this.targetX;
@@ -356,7 +527,7 @@ export class TacticalCamera3D {
     this.projMat = mat4Identity();
     this.vpMat = mat4Identity();
     this.invVpMat = mat4Identity();
-    this.eyePos = [0, 12, 12];
+    this.eyePos = [0, 14, 14];
     this.frustum = new Float32Array(24);
   }
 
@@ -367,6 +538,26 @@ export class TacticalCamera3D {
     this.yaw = this.goalYaw;
     this.pitch = this.goalPitch;
     this.distance = this.goalDistance;
+  }
+
+  /**
+   * Automatically orient & frame camera behind friendly forces looking straight downrange
+   * toward the front line, and store this pose as the map's C-key reset view.
+   */
+  alignToFront(state, immediate = false, viewportW = 900, viewportH = 720) {
+    const pose = computeFrontCameraPose(state, viewportW, viewportH);
+    this.homeTargetGx = pose.targetGx;
+    this.homeTargetGy = pose.targetGy;
+    this.homeElev = pose.elev;
+    this.homeYaw = pose.yaw;
+    this.homePitch = pose.pitch;
+    this.homeDistance = pose.distance;
+
+    this.goalYaw = pose.yaw;
+    this.goalPitch = pose.pitch;
+    this.goalDistance = pose.distance;
+    this.centerOnTile(pose.targetGx, pose.targetGy, pose.elev, immediate);
+    return pose;
   }
 
   centerOnTile(gx, gy, elev = 0, immediate = false) {
@@ -387,7 +578,7 @@ export class TacticalCamera3D {
     this.goalY = ((y1 + y2) * 0.5) * 0.35;
     this.goalZ = (z1 + z2) * 0.5;
     const span = Math.hypot(x2 - x1, z2 - z1);
-    this.goalDistance = clamp(12.0 + span * 1.55, 13.5, 25.5);
+    this.goalDistance = clamp(13.5 + span * 1.55, 15.0, 27.5);
     if (immediate) this.snapToGoal();
   }
 
@@ -405,11 +596,20 @@ export class TacticalCamera3D {
     this.frustum = extractFrustumPlanes(this.vpMat);
   }
 
-  resetView(centerGx, centerGy, immediate = false) {
-    this.goalYaw = Math.PI * 0.25;
-    this.goalPitch = 0.78;
-    this.goalDistance = 19.5;
-    this.centerOnTile(centerGx, centerGy, 0, immediate);
+  resetView(centerGx, centerGy, immediate = false, state = null) {
+    if (state) {
+      this.alignToFront(state, immediate);
+      return;
+    }
+    this.goalYaw = this.homeYaw;
+    this.goalPitch = this.homePitch || TACTICAL_HOME_PITCH_RAD;
+    this.goalDistance = this.homeDistance || 21.0;
+    this.centerOnTile(
+      centerGx != null ? centerGx : this.homeTargetGx,
+      centerGy != null ? centerGy : this.homeTargetGy,
+      this.homeElev || 0,
+      immediate
+    );
   }
 
   orbitBy(deltaYaw, deltaPitch = 0) {
@@ -418,14 +618,14 @@ export class TacticalCamera3D {
   }
 
   setPitchPreset(mode) {
-    if (mode === 'low') this.goalPitch = 0.40;
-    else if (mode === 'high') this.goalPitch = 1.06;
-    else this.goalPitch = 0.76;
+    if (mode === 'low') this.goalPitch = 0.45;
+    else if (mode === 'high') this.goalPitch = 1.12;
+    else this.goalPitch = TACTICAL_HOME_PITCH_RAD;
   }
 
   zoomByFactor(factor) {
     // factor > 1 means zoom IN (smaller distance)
-    this.goalDistance = clamp(this.goalDistance / factor, 7.5, 36.0);
+    this.goalDistance = clamp(this.goalDistance / factor, 7.5, 42.0);
   }
 
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {
@@ -447,7 +647,7 @@ export class TacticalCamera3D {
     this.targetX = damp(this.targetX, this.goalX, lambda, dt);
     this.targetY = damp(this.targetY, this.goalY, lambda, dt);
     this.targetZ = damp(this.targetZ, this.goalZ, lambda, dt);
-    this.yaw = damp(this.yaw, this.goalYaw, lambda, dt);
+    this.yaw = dampAngle(this.yaw, this.goalYaw, lambda, dt);
     this.pitch = damp(this.pitch, this.goalPitch, lambda, dt);
     this.distance = damp(this.distance, this.goalDistance, lambda, dt);
 

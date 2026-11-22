@@ -252,8 +252,9 @@ export class GameLoop {
     this.renderer.resize();
     this.renderer.zoom = 1.38;
     this.centerOnPlayerArmy(true);
+    this.uiState.tilt3dPreset = 'std';
+    this.renderer.alignCamera3DToFront(this.state, true);
     this._recomputeHighlights();
-    this._autoFrameSimpleCamera(true);
     this.ui.updateHud(this.state, this.uiState);
     this.ui.announcePhase(this.state);
     soundEngine.startAmbient(this.state.weather || 'clear');
@@ -484,7 +485,8 @@ export class GameLoop {
     if (this.state) {
       if (next === '3d') {
         this.renderer?.resize();
-        this.centerOnPlayerArmy(true);
+        this.uiState.tilt3dPreset = 'std';
+        this.renderer?.alignCamera3DToFront(this.state, true);
       }
       this.ui.updateHud(this.state, this.uiState);
       if (this.inGame && this.renderer) {
@@ -2901,8 +2903,8 @@ export class GameLoop {
     UnitManager.startTeamTurn(this.state, 'player');
     this.renderer?.resize();
     if (this.renderer?.renderer3d?.camera) {
-      this.renderer.renderer3d.camera.goalPitch = 0.74;
-      this.renderer.renderer3d.camera.goalDistance = 18.0;
+      this.uiState.tilt3dPreset = 'std';
+      this.renderer.alignCamera3DToFront(this.state, false);
     }
     this._recomputeHighlights();
     this._autoFrameSimpleCamera(false);

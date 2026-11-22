@@ -2859,11 +2859,21 @@ export class Renderer {
     return this._tiltPreset;
   }
 
-  resetCamera3D(state) {
+  alignCamera3DToFront(state, immediate = false) {
     this._tiltPreset = 'std';
+    if (!this.renderer3d?.camera) return null;
+    return this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
+  }
+
+  resetCamera3D(state, immediate = false) {
+    this._tiltPreset = 'std';
+    if (state && this.renderer3d?.camera) {
+      this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
+      return;
+    }
     const cx = state ? state.width * 0.5 : 7;
     const cy = state ? state.height * 0.5 : 6;
-    this.renderer3d?.camera.resetView(cx, cy, false);
+    this.renderer3d?.camera.resetView(cx, cy, immediate, state);
   }
 
   /**
