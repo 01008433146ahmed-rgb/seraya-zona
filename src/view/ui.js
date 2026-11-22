@@ -2227,6 +2227,18 @@ export class UIManager {
       guideBtn.classList.toggle('active-toggle', guideOn);
     }
 
+    const flyBtn = this._el('btn-flyover-toggle');
+    if (flyBtn) {
+      const flyOn = uiState.flyoverEnabled !== false;
+      flyBtn.textContent = t(lang, flyOn ? 'flyover.toggle_on' : 'flyover.toggle_off');
+      flyBtn.classList.toggle('active-toggle', flyOn);
+    }
+
+    const skipFlyBtn = this._el('btn-skip-flyover');
+    if (skipFlyBtn) {
+      skipFlyBtn.textContent = t(lang, 'flyover.skip_btn');
+    }
+
     const threatBtn = this._el('btn-threat');
     const supplyBtn = this._el('btn-supply');
     const sigintBtn = this._el('btn-sigint');
@@ -3629,6 +3641,15 @@ export class UIManager {
     this._el('btn-guide-toggle')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleGuide?.();
+    });
+    this._el('btn-flyover-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleFlyover?.();
+    });
+    this._el('btn-skip-flyover')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onSkipFlyover?.();
     });
     this._el('intel-pop-close')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

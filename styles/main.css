@@ -5539,3 +5539,49 @@ button, select {
   padding: 11px 18px !important;
   font-size: 14px !important;
 }
+
+/* ═══ PRE-BATTLE DRONE FLYOVER CINEMA MODE & SKIP PILL ═══ */
+.btn-skip-flyover {
+  position: absolute;
+  right: 26px;
+  top: 26px;
+  z-index: 52;
+  padding: 8px 16px;
+  background: rgba(12, 18, 26, 0.86);
+  color: #e8eef4;
+  border: 1px solid rgba(216, 178, 96, 0.58);
+  border-radius: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.btn-skip-flyover:hover {
+  background: rgba(24, 34, 46, 0.96);
+  border-color: rgba(240, 203, 122, 0.88);
+  color: #fff8e7;
+  transform: translateY(-1px);
+}
+
+#game-screen.flyover-active #hq-strip,
+#game-screen.flyover-active #sidebar {
+  display: none !important;
+}
+#game-screen.flyover-active #guide-banner,
+#game-screen.flyover-active #turn-rhythm-bar,
+#game-screen.flyover-active #tile-telemetry,
+#game-screen.flyover-active #hover-warn-pill,
+#game-screen.flyover-active #combat-log-wrap,
+#game-screen.flyover-active #impact-cutaway-wrap,
+#game-screen.flyover-active #turn-summary,
+#game-screen.flyover-active #mm-wrap,
+#game-screen.flyover-active #hint-bar,
+#game-screen.flyover-active #praise-toast,
+#game-screen.flyover-active #cam3d-bar,
+#game-screen.flyover-active #click-feedback-toast,
+#game-screen.flyover-active #mode-banner {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

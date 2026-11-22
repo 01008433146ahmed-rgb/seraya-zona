@@ -85,6 +85,7 @@ export class GameLoop {
       pipEnabled: (saved.strikeCamMode || 'full') !== 'off',
       beginnerMode: this._savedBeginnerMode,
       guideEnabled: saved.guideEnabled !== false,
+      flyoverEnabled: saved.flyoverEnabled !== false,
       guideStep: null,
       activeIntelContact: null,
       hoverPath: null,
@@ -133,6 +134,8 @@ export class GameLoop {
       onFocusTile: (gx, gy) => this.renderer?.glideTo(this.state, gx, gy, 240),
       onReplayLastStrike: () => this.replayLastStrike(),
       onToggleGuide: () => this.toggleGuide(),
+      onToggleFlyover: () => this.toggleFlyover(),
+      onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: () => this.focusGuideStep(),
       onReconIntelContact: (contact) => this.reconIntelContact(contact),
@@ -248,6 +251,9 @@ export class GameLoop {
     this.uiState.activeIntelContact = null;
     this.ui.hideIntelPopover();
 
+    this._cleanupFlyoverUi();
+    this.renderer?.cancelPreBattleFlyover?.();
+
     this.ui.showGameScreen();
     this.renderer.resize();
     this.renderer.zoom = 1.38;
@@ -256,11 +262,37 @@ export class GameLoop {
     this.renderer.alignCamera3DToFront(this.state, true);
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
-    this.ui.announcePhase(this.state);
     soundEngine.startAmbient(this.state.weather || 'clear');
+
+    // Auto-start Pre-Battle Tactical Drone Flyover ONLY in Campaign & Free Battle when 3D is active
+    // Strictly disabled in Tutorials (Lessons 1–3) & Cinema Demo!
+    const shouldFlyover =
+      !launchConfig?.skipFlyover &&
+      !this.state.scenario?.isTutorial &&
+      this.uiState.graphicsMode === '3d' &&
+      Boolean(this.renderer?.renderer3d?.available) &&
+      this.uiState.flyoverEnabled !== false;
+
+    if (shouldFlyover) {
+      document.getElementById('game-screen')?.classList.add('flyover-active');
+      this.renderer.resize();
+      const started = this.renderer.startPreBattleFlyover(this.state, {
+        onSwap: () => this._onFlyoverSwapToBattle(),
+        onComplete: () => this._onFlyoverComplete()
+      });
+      if (started) {
+        this.ui.hideOpsBriefing?.();
+        return;
+      }
+      this._cleanupFlyoverUi();
+      this.renderer.resize();
+      this.renderer.alignCamera3DToFront(this.state, true);
+    }
+
+    this.ui.announcePhase(this.state);
     soundEngine.playAdvisorPtt();
 
-    // Show concise Pre-Battle Ops Staff Tactical Card on Campaign missions (1-click / Space / Enter start)
+    // Show concise Pre-Battle Ops Staff Tactical Card on Campaign missions when Flyover is off/2D
     const isCampaignMission =
       !this.state.scenario?.isTutorial && this.state.scenarioId !== 'free_battle';
     if (isCampaignMission) {
@@ -269,6 +301,44 @@ export class GameLoop {
       this.tutorialShown = true;
       this.ui.showTutorial();
     }
+  }
+
+  _cleanupFlyoverUi() {
+    if (typeof document === 'undefined') return;
+    document.getElementById('game-screen')?.classList.remove('flyover-active');
+    document.getElementById('btn-skip-flyover')?.classList.add('hidden');
+  }
+
+  _onFlyoverSwapToBattle() {
+    this._cleanupFlyoverUi();
+    if (!this.inGame || !this.state || !this.renderer) return;
+    this.renderer.resize();
+    this.uiState.tilt3dPreset = 'std';
+    this.renderer.alignCamera3DToFront(this.state, true);
+    this._recomputeHighlights();
+    this.ui.updateHud(this.state, this.uiState);
+  }
+
+  _onFlyoverComplete() {
+    this._cleanupFlyoverUi();
+    if (!this.inGame || !this.state) return;
+    soundEngine.playAdvisorPtt();
+    this.ui.announcePhase(this.state);
+  }
+
+  skipPreBattleFlyover() {
+    if (!this.renderer?.isPreBattleFlyoverActive?.()) {
+      this._cleanupFlyoverUi();
+      return;
+    }
+    this.renderer.skipPreBattleFlyover();
+  }
+
+  toggleFlyover() {
+    this.uiState.flyoverEnabled = this.uiState.flyoverEnabled === false;
+    this.profile = updateSavedSettings({ flyoverEnabled: this.uiState.flyoverEnabled });
+    soundEngine.playRadioClick();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
   replayMatch() {
@@ -281,6 +351,8 @@ export class GameLoop {
 
   returnToMenu() {
     this.stopCinemaDemo();
+    this.renderer?.cancelPreBattleFlyover?.();
+    this._cleanupFlyoverUi();
     this._matchSession = (this._matchSession || 0) + 1;
     this.inGame = false;
     this.aiRunning = false;
@@ -475,6 +547,9 @@ export class GameLoop {
   }
 
   toggleGraphicsMode() {
+    if (this.renderer?.isPreBattleFlyoverActive?.()) {
+      this.skipPreBattleFlyover();
+    }
     const order = ['hd25d', '3d', 'schematic'];
     const cur = this.uiState.graphicsMode || 'hd25d';
     const next = order[(order.indexOf(cur) + 1) % order.length];
@@ -2643,6 +2718,10 @@ export class GameLoop {
 
     canvas.addEventListener('click', (e) => {
       if (!this.state || !this.renderer || dragged) return;
+      if (this.renderer.isPreBattleFlyoverActive?.()) {
+        this.skipPreBattleFlyover();
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -2757,6 +2836,13 @@ export class GameLoop {
       return;
     }
     if (!this.inGame || !this.state) return;
+    if (this.renderer?.isPreBattleFlyoverActive?.()) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        this.skipPreBattleFlyover();
+      }
+      return;
+    }
     if (this.ui.isOpsBriefingOpen?.()) {
       if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
@@ -2846,7 +2932,8 @@ export class GameLoop {
       playerFaction: 'blue',
       customSelection: null,
       commander: null,
-      attachments: {}
+      attachments: {},
+      skipFlyover: true
     });
     this.ui.hideOpsBriefing?.();
     this.uiState.graphicsMode = '3d';

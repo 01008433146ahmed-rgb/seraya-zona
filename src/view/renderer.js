@@ -2865,6 +2865,22 @@ export class Renderer {
     return this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
   }
 
+  startPreBattleFlyover(state, opts = {}) {
+    return this.renderer3d?.startPreBattleFlyover?.(state, opts) || false;
+  }
+
+  skipPreBattleFlyover() {
+    return this.renderer3d?.skipPreBattleFlyover?.() || false;
+  }
+
+  cancelPreBattleFlyover() {
+    this.renderer3d?.cancelPreBattleFlyover?.();
+  }
+
+  isPreBattleFlyoverActive() {
+    return Boolean(this.renderer3d?.isPreBattleFlyoverActive?.());
+  }
+
   resetCamera3D(state, immediate = false) {
     this._tiltPreset = 'std';
     if (state && this.renderer3d?.camera) {
@@ -3375,10 +3391,14 @@ export class Renderer {
     if (is3d) {
       this.renderer3d.render(state, uiState, dtMs, timeSec);
       const fpv3d = this.renderer3d.getFpvCamState?.() || null;
+      const flyActive = Boolean(this.renderer3d.isPreBattleFlyoverActive?.());
+      const flyStaged = Boolean(flyActive && this.renderer3d.flyover?.isStaged?.());
       if (typeof document !== 'undefined') {
         const skipBtn = document.getElementById('btn-skip-fpv3d');
         if (skipBtn) skipBtn.classList.toggle('hidden', !fpv3d);
-        if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', Boolean(fpv3d));
+        const skipFlyBtn = document.getElementById('btn-skip-flyover');
+        if (skipFlyBtn) skipFlyBtn.classList.toggle('hidden', !flyStaged);
+        if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', Boolean(fpv3d || flyActive));
         document.getElementById('game-screen')?.classList.toggle('fpv3d-active', Boolean(fpv3d));
       }
       ctx.save();
@@ -3386,6 +3406,9 @@ export class Renderer {
       ctx.clearRect(0, 0, W, H);
       if (fpv3d) {
         this._renderInWorldFpvHud(ctx, W, H, fpv3d, timeSec);
+      } else if (flyStaged) {
+        this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, false);
+        this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
       } else {
         this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
         this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
@@ -3395,9 +3418,16 @@ export class Renderer {
         }
         this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
         this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
+        if (flyActive) {
+          // Smooth reveal fade-in curtain after troops are on their real combat tiles!
+          this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
+        }
       }
       ctx.restore();
     } else {
+      if (typeof document !== 'undefined') {
+        document.getElementById('btn-skip-flyover')?.classList.add('hidden');
+      }
       // Smooth camera director glide (220-280ms ease-out cubic) or standard lerp
       if (this._camGlide) {
         this._camGlide.elapsed += dtMs;

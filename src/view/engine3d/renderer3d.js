@@ -35,6 +35,7 @@ import {
   buildEwDome3DMesh
 } from './terrain3dMeshes.js';
 import { getUnitRig3D } from './unitCatalog3d.js';
+import { PreBattleFlyover } from '../preBattleFlyover.js';
 
 function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
   if (timeOfDay === 'night') {
@@ -137,6 +138,7 @@ export class Renderer3D {
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
     this._fpvCam = null; // Stage 3: Active In-World 3D FPV Strike Camera state
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 }; // Optional gentle mouse weak-spot steering
+    this.flyover = new PreBattleFlyover(); // Pre-Battle Drone Flyover Staging Intro
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -278,6 +280,7 @@ export class Renderer3D {
     this._fx3d = [];
     this._fpvCam = null;
     this._analogGlitch = 0;
+    if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
     if (this.cache) {
       this.cache.deletePrefix('terrain:');
@@ -285,7 +288,24 @@ export class Renderer3D {
     }
   }
 
+  startPreBattleFlyover(state, opts = {}) {
+    return this.flyover ? this.flyover.start(state, opts) : false;
+  }
+
+  skipPreBattleFlyover() {
+    return this.flyover ? this.flyover.skip() : false;
+  }
+
+  cancelPreBattleFlyover() {
+    if (this.flyover) this.flyover.cancel();
+  }
+
+  isPreBattleFlyoverActive() {
+    return Boolean(this.flyover && this.flyover.isActive());
+  }
+
   dispose() {
+    if (this.flyover) this.flyover.cancel();
     if (this.cache) this.cache.disposeAll();
     if (this.vfx) this.vfx.dispose();
     if (this.textures) this.textures.dispose();
@@ -1134,12 +1154,15 @@ export class Renderer3D {
     const sh = this.shaders;
     const light = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
 
-    // 1. Update Damped-Spring 3D Camera OR Stage 3 Real-Time In-World 3D FPV Strike Cam!
+    // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Stage 3 FPV Strike Cam!
     const fpvStep = this._updateInWorldFpvCam(state, dtMs, timeSec);
-    if (!fpvStep.active) {
+    const flyStep = !fpvStep.active
+      ? this.flyover.update(dtMs, timeSec, this.camera, this.viewW, this.viewH)
+      : { active: false, staged: false, hideTacticalOverlay: false, hideEnemies: false, fadeAlpha: 0, emitExhaust: false };
+    if (!fpvStep.active && !flyStep.staged) {
       this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
     }
-    const isFlir = uiState.cameraMode === 'flir' || fpvStep.forceFlir;
+    const isFlir = !flyStep.staged && (uiState.cameraMode === 'flir' || fpvStep.forceFlir);
     const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
@@ -1163,21 +1186,26 @@ export class Renderer3D {
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
+      if (flyStep.hideEnemies && u.team !== 'player') continue;
       const isVisible =
         u.team === 'player' ||
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!isVisible) continue;
 
-      const tile = getTile(state, u.x, u.y);
+      const stagedPose = flyStep.staged ? flyStep.layout?.unitPoses?.get(u.uid) || null : null;
+      const tile = stagedPose ? null : getTile(state, u.x, u.y);
       const elev = getElevation(state, u.x, u.y);
-      let [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
+      let [wx, wy, wz] = stagedPose
+        ? [stagedPose.wx, stagedPose.wy, stagedPose.wz]
+        : tileToWorld3D(u.x, u.y, elev);
 
       // Stage 2: Smooth Physical 3D Unit March (hull heading, suspension pitch/roll, infantry sprint, exhaust!)
       let marchYaw = null;
       let marchPitch = 0;
       let marchRoll = 0;
-      const march = this._unitMarches.get(u.uid);
+      const march = stagedPose ? null : this._unitMarches.get(u.uid);
       if (march) {
         march.elapsed += dtMs;
         march.segT += (dtMs * 0.001) * march.speed;
@@ -1251,23 +1279,43 @@ export class Renderer3D {
       const rig = getUnitRig3D(u.typeId, u.faction || (u.team === 'player' ? 'blue' : 'red'));
 
       const def = UNIT_TYPES[u.typeId];
-      // Hull heading + subtle trench idle scan life when standing watch!
-      let baseYaw = this._unitFacingYaw.has(u.uid)
-        ? this._unitFacingYaw.get(u.uid)
-        : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+      // Hull heading + subtle trench idle scan life (or crisp parade alignment during Pre-Battle Flyover!)
+      let baseYaw = stagedPose
+        ? stagedPose.yaw
+        : this._unitFacingYaw.has(u.uid)
+          ? this._unitFacingYaw.get(u.uid)
+          : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
       if (marchYaw !== null) {
         baseYaw = marchYaw;
-      } else if (def?.chassis === 'foot' && !def?.staticObj) {
+      } else if (!stagedPose && def?.chassis === 'foot' && !def?.staticObj) {
         baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11;
       }
 
+      // Live running-engine vibration & diesel exhaust smoke during Pre-Battle Formation Flyover
+      if (stagedPose && (def?.chassis === 'tracked' || def?.chassis === 'wheeled')) {
+        wy += Math.sin(timeSec * 29.0 + (u.uid || 1) * 1.9) * 0.008;
+        if (flyStep.emitExhaust && ((u.uid || 0) + Math.floor(timeSec * 3)) % 2 === 0) {
+          this._fx3d.push({
+            kind: 'diesel_mud',
+            wx: wx - Math.cos(baseYaw) * 0.78,
+            wy: wy + 0.34,
+            wz: wz + Math.sin(baseYaw) * 0.78,
+            yaw: baseYaw,
+            elapsed: 0,
+            duration: 620
+          });
+        }
+      }
+
       // Turret tracking (aims at hovered target, OR gently scans frontline watch arc when idle!)
-      let turretYaw = Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
-      if (sel && sel.uid === u.uid && state.hoverTile) {
+      let turretYaw = stagedPose
+        ? Math.sin(timeSec * 0.50 + (u.uid || 1) * 1.7) * 0.06
+        : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
+      if (!stagedPose && sel && sel.uid === u.uid && state.hoverTile) {
         const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
         this._unitAimYaw.set(u.uid, aimWorld);
       }
-      if (this._unitAimYaw.has(u.uid)) {
+      if (!stagedPose && this._unitAimYaw.has(u.uid)) {
         turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
       }
       let recoil = 0;
@@ -1386,8 +1434,8 @@ export class Renderer3D {
     gl.uniform3fv(P.u.uSkyCol, light.skyCol);
     gl.uniform3fv(P.u.uGroundCol, light.groundCol);
     gl.uniform3fv(P.u.uFogCol, light.fogCol);
-    gl.uniform1f(P.u.uFogStart, light.fogStart);
-    gl.uniform1f(P.u.uFogEnd, light.fogEnd);
+    gl.uniform1f(P.u.uFogStart, flyStep.staged ? light.fogStart * 0.58 : light.fogStart);
+    gl.uniform1f(P.u.uFogEnd, flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd);
     gl.uniform1f(P.u.uFlir, isFlir ? 1.0 : 0.0);
     gl.uniform1f(P.u.uUseShadow, useShadow ? 1.0 : 0.0);
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
@@ -1575,16 +1623,17 @@ export class Renderer3D {
     gl.uniform1f(Ov.u.uTime, timeSec);
     gl.uniform1f(Ov.u.uAlpha, 1.0);
 
+    const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay);
     const ovBatch = this.cache._map.get('ov:batch');
-    if (ovBatch && ovBatch.count > 0 && !fpvStep.hideTacticalOverlay) {
+    if (ovBatch && ovBatch.count > 0 && !hideOverlay) {
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovBatch);
       gl.drawArrays(gl.TRIANGLES, 0, ovBatch.count);
     }
 
-    // Volumetric 3D Violet EW Jammer Domes
-    if (uiState.showEwOverlay !== false && Array.isArray(state.ewZones)) {
+    // Volumetric 3D Violet EW Jammer Domes (strictly hidden during Pre-Battle Flyover!)
+    if (!hideOverlay && uiState.showEwOverlay !== false && Array.isArray(state.ewZones)) {
       for (let i = 0; i < state.ewZones.length; i++) {
         const z = state.ewZones[i];
         if (!z || !z.active) continue;
