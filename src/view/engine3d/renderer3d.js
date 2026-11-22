@@ -882,11 +882,13 @@ export class Renderer3D {
     const sig = this._computeTerrainSig(state);
     if (sig === this._terrainSig && this.cache._map.has('terrain:solid')) return;
     this._terrainSig = sig;
-    const { solid, water, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._fireAnchors = fireAnchors || [];
     this.cache.upload('terrain:solid', solid);
     if (water.length > 0) this.cache.upload('terrain:water', water);
     else this.cache.deleteKey('terrain:water');
+    if (foliage && foliage.length > 0) this.cache.upload('terrain:foliage', foliage);
+    else this.cache.deleteKey('terrain:foliage');
   }
 
   _ensureOverlayBuffer(state, uiState) {
@@ -1105,6 +1107,7 @@ export class Renderer3D {
     const fog = state.fog?.player;
     const solidTerrain = this.cache._map.get('terrain:solid');
     const waterTerrain = this.cache._map.get('terrain:water');
+    const foliageTerrain = this.cache._map.get('terrain:foliage');
     const ident = mat4Identity();
     const shadowDrawList = [];
     const unitDrawCalls = [];
@@ -1452,6 +1455,32 @@ export class Renderer3D {
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir);
     // 5e. Draw 3D Atmospheric Weather, Tall Volumetric Smoke Columns & Floating Fire Embers/Ash
     this._renderWeatherAndFires3D(state, effDtMs, timeSec, P, mvp, isFlir);
+
+    // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
+    if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
+      const Fp = sh.foliage;
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.depthMask(true);
+      gl.useProgram(Fp.prog);
+      gl.uniformMatrix4fv(Fp.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Fp.u.uMvp, false, this.camera.vpMat);
+      gl.uniform1f(Fp.u.uTime, timeSec);
+      gl.uniform3fv(Fp.u.uEyePos, this.camera.eyePos);
+      gl.uniform3fv(Fp.u.uLightDir, light.lightDir);
+      gl.uniform3fv(Fp.u.uLightCol, light.lightCol);
+      gl.uniform3fv(Fp.u.uSkyCol, light.skyCol);
+      gl.uniform3fv(Fp.u.uGroundCol, light.groundCol);
+      gl.uniform3fv(Fp.u.uFogCol, light.fogCol);
+      gl.uniform1f(Fp.u.uFogStart, light.fogStart);
+      gl.uniform1f(Fp.u.uFogEnd, light.fogEnd);
+      gl.uniform1f(Fp.u.uFlir, isFlir ? 1.0 : 0.0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.foliageAtlas);
+      gl.uniform1i(Fp.u.uFoliageTex, 0);
+      this._bindPbrAttribs(Fp, foliageTerrain);
+      gl.drawArrays(gl.TRIANGLES, 0, foliageTerrain.count);
+    }
 
     // 6. Animated River Water Pass (Reflections of Sky + Sun + Firelight + Splash Ripples + Shore Foam!)
     if (waterTerrain && waterTerrain.count > 0) {
