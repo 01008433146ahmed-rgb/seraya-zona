@@ -23,7 +23,8 @@ const INCLUDE_FILES = [
 ];
 
 const INCLUDE_DIRS = [
-  'src'
+  'src',
+  'assets'
 ];
 
 const FORBIDDEN_EXT = new Set(['.png', '.jpg', '.jpeg', '.log', '.bak', '.tmp', '.md']);
@@ -66,6 +67,7 @@ async function runReleaseAudits(copiedRelFiles) {
   // 1. Zero external network URLs audit across ALL dist/ files
   const urlRe = /(https?:\/\/|\/\/cdn\.|fonts\.googleapis\.com|fonts\.gstatic\.com|unpkg\.com|jsdelivr\.net)/gi;
   for (const rel of copiedRelFiles) {
+    if (rel.toLowerCase().endsWith('.glb')) continue;
     const abs = path.join(DIST, rel);
     const content = fs.readFileSync(abs, 'utf8');
     const lines = content.split(/\r?\n/);

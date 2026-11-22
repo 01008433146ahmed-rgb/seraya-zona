@@ -7,13 +7,14 @@
 import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerUnitRigBuilder } from './unitCatalog3d.js';
 
-const DARK_METAL = [0.13, 0.14, 0.16];
-const GUN_STEEL = [0.21, 0.23, 0.25];
-const LOG_WOOD = [0.35, 0.25, 0.16];
-const SANDBAG = [0.58, 0.52, 0.39];
-const CAMO_NET = [0.24, 0.33, 0.21];
-const CARBON = [0.11, 0.12, 0.14];
-const GLASS = [0.14, 0.28, 0.38];
+const DARK_METAL = [0.12, 0.13, 0.15];
+const GUN_STEEL = [0.19, 0.21, 0.23];
+const LOG_WOOD = [0.29, 0.21, 0.13];
+const SANDBAG = [0.40, 0.36, 0.28];
+const CAMO_NET = [0.21, 0.26, 0.17];
+const CARBON = [0.08, 0.09, 0.10];
+const ROTOR_BLUR = [0.26, 0.28, 0.31];
+const GLASS = [0.10, 0.20, 0.28];
 
 /**
  * Shared 3D Battlefield UAV Launch Position Diorama:
@@ -79,36 +80,51 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   ];
 }
 
-// ── 1 & 2. FPV Quadcopter (Radio & Fiber-Optic) ───────────────────────────
+// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter (Matte Carbon X-Frame,
+//           LiPo Battery Pack, Slung PG-7V Warhead & Motion-Blur Rotor Discs!) ──
 
 function buildFpvRig(pal, isFiber = false) {
   const nodes = buildUavCrewBaseNodes(pal, isFiber ? 'fpv_fiber' : 'fpv');
 
   const drone = new MeshBuilder3D();
-  // Carbon X-frame arms & central avionics deck
-  drone.addBox(0, 0, 0, 0.62, 0.035, 0.06, CARBON, { rotY: 0.785, spec: 0.4, heat: 0.52 });
-  drone.addBox(0, 0, 0, 0.62, 0.035, 0.06, CARBON, { rotY: -0.785, spec: 0.4, heat: 0.52 });
-  drone.addBeveledBox(0, 0.035, 0, 0.26, 0.085, 0.16, isFiber ? [0.14, 0.68, 0.96] : pal.turret, 0.015, { spec: 0.45, heat: 0.78 });
-  // Front FPV lens camera + rear VTX antenna
-  drone.addCylinder(0.14, 0.04, 0, 0.032, 0.032, 0.05, 'x', 8, DARK_METAL, { spec: 0.85, heat: 0.65 });
-  // Slung PG-7 cumulative RPG warhead under belly + contact whiskers!
-  drone.addCylinder(0.02, -0.075, 0, 0.042, 0.034, 0.34, 'x', 8, isFiber ? [0.88, 0.58, 0.16] : [0.76, 0.24, 0.18], { heat: 0.58 });
-  drone.addCylinder(0.22, -0.075, 0, 0.008, 0.038, 0.09, 'x', 6, [0.78, 0.80, 0.84]);
-  // 4 brushless motor bells
-  for (const [mx, mz] of [[0.21, 0.21], [-0.21, 0.21], [0.21, -0.21], [-0.21, -0.21]]) {
-    drone.addCylinder(mx, 0.04, mz, 0.035, 0.035, 0.055, 'y', 8, DARK_METAL, { heat: 0.94 });
+  // Razor-slim matte-black carbon fiber X-frame arms + dual top/bottom standoff plates (ZERO cartoon thick crosses!)
+  drone.addBox(0, 0, 0, 0.54, 0.011, 0.020, CARBON, { rotY:  0.785, spec: 0.38, heat: 0.45 });
+  drone.addBox(0, 0, 0, 0.54, 0.011, 0.020, CARBON, { rotY: -0.785, spec: 0.38, heat: 0.45 });
+  drone.addBox(0, 0.012, 0, 0.19, 0.010, 0.095, CARBON, { spec: 0.36 });
+  drone.addBox(0, 0.044, 0, 0.17, 0.010, 0.085, CARBON, { spec: 0.36 });
+  // Top-mounted 6S LiPo battery brick wrapped in matte tape + black zip-tie straps!
+  drone.addBeveledBox(-0.02, 0.072, 0, 0.14, 0.048, 0.068, [0.14, 0.15, 0.17], 0.008, { spec: 0.30, heat: 0.82 });
+  drone.addBox(0.01, 0.073, 0, 0.016, 0.052, 0.072, [0.06, 0.06, 0.07]);
+  drone.addBox(-0.05, 0.073, 0, 0.016, 0.052, 0.072, [0.06, 0.06, 0.07]);
+  // Tiny front FPV wide-angle lens camera + rear VTX dipole/clover antenna OR fiber-optic micro-spool!
+  drone.addCylinder(0.10, 0.032, 0, 0.018, 0.020, 0.034, 'x', 8, DARK_METAL, { spec: 0.85, heat: 0.65 });
+  if (isFiber) {
+    // Sleek compact fiber-optic bobbin spool mounted at tail
+    drone.addCylinder(-0.14, 0.032, 0, 0.034, 0.034, 0.085, 'x', 10, [0.18, 0.46, 0.58], { spec: 0.55, heat: 0.42 });
+  } else {
+    drone.addCylinder(-0.13, 0.072, 0, 0.004, 0.004, 0.11, 'y', 5, DARK_METAL, { rotZ: -0.45 });
+  }
+  // Authentic slung PG-7V HEAT warhead cone underneath (muted olive casing, copper cone tip & contact whiskers!)
+  drone.addCylinder(-0.01, -0.046, 0, 0.030, 0.020, 0.22, 'x', 9, [0.22, 0.26, 0.17], { spec: 0.32, heat: 0.52 });
+  drone.addCylinder(0.135, -0.046, 0, 0.006, 0.030, 0.09, 'x', 9, [0.58, 0.34, 0.16], { spec: 0.56, heat: 0.58 });
+  // Twin contact detonator wire whiskers at nose
+  drone.addCylinder(0.20, -0.042,  0.014, 0.0025, 0.0025, 0.06, 'x', 4, [0.65, 0.66, 0.68]);
+  drone.addCylinder(0.20, -0.042, -0.014, 0.0025, 0.0025, 0.06, 'x', 4, [0.65, 0.66, 0.68]);
+  // 4 compact brushless motors at carbon tips
+  for (const [mx, mz] of [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]]) {
+    drone.addCylinder(mx, 0.018, mz, 0.022, 0.022, 0.034, 'y', 8, DARK_METAL, { heat: 0.94 });
   }
 
-  // Spinning rotor blur discs (animated!)
+  // Translucent-look ultra-thin motion-blur rotor discs + subtle blade glint (ZERO chunky white cross sticks!)
   const rotors = new MeshBuilder3D();
-  for (const [mx, mz] of [[0.21, 0.21], [-0.21, 0.21], [0.21, -0.21], [-0.21, -0.21]]) {
-    rotors.addBox(mx, 0, mz, 0.24, 0.012, 0.03, isFiber ? [0.68, 0.92, 1.0] : [0.85, 0.88, 0.92], { spec: 0.6 });
-    rotors.addBox(mx, 0, mz, 0.03, 0.012, 0.24, isFiber ? [0.68, 0.92, 1.0] : [0.85, 0.88, 0.92], { spec: 0.6 });
+  for (const [mx, mz] of [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]]) {
+    rotors.addCylinder(mx, 0, mz, 0.118, 0.118, 0.004, 'y', 14, ROTOR_BLUR, { spec: 0.48 });
+    rotors.addBox(mx, 0.003, mz, 0.22, 0.003, 0.014, [0.38, 0.40, 0.44], { spec: 0.55 });
   }
 
   nodes.push(
     new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.08, 1.08, 0.02], animRole: 'hover', sectorIdx: 2 }),
-    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.075, 0], animRole: 'rotor' })
+    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.040, 0], animRole: 'rotor' })
   );
 
   return new UnitRig3D(isFiber ? 'fpv_fiber' : 'fpv', nodes, {
@@ -160,34 +176,35 @@ function buildReconUavRig(pal) {
   return new UnitRig3D('rec', nodes, { boundsRadius: 1.25, camDist: 3.9, camHeight: 1.7 });
 }
 
-// ── 5. Heavy 6-Rotor Bomber Hexacopter ("Баба Яга" с 2 минами 82мм) ───────
+// ── 5. Heavy 6-Rotor Bomber Hexacopter ("Баба Яга" с 2 минами 82мм и дисками винтов) ──
 
 function buildBomberRig(pal) {
   const nodes = buildUavCrewBaseNodes(pal, 'bmb');
   const hex = new MeshBuilder3D();
-  // Heavy hexagonal carbon hub + 6 radial arms + landing skids
-  hex.addCylinder(0, 0.04, 0, 0.22, 0.24, 0.10, 'y', 6, CARBON, { spec: 0.42, heat: 0.82 });
-  hex.addBox(0, 0.11, 0, 0.26, 0.08, 0.22, pal.turret, { heat: 0.76 }); // Battery pack
+  // Slim matte carbon hexagonal hub + 6 slender tubular arms + landing skids
+  hex.addCylinder(0, 0.04, 0, 0.18, 0.20, 0.065, 'y', 6, CARBON, { spec: 0.42, heat: 0.82 });
+  hex.addBox(0, 0.095, 0, 0.22, 0.065, 0.18, [0.14, 0.15, 0.17], { heat: 0.78 }); // Dual battery pack
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    hex.addBox(Math.cos(a) * 0.24, 0.04, Math.sin(a) * 0.24, 0.42, 0.032, 0.038, CARBON, { rotY: -a });
-    hex.addCylinder(Math.cos(a) * 0.44, 0.065, Math.sin(a) * 0.44, 0.036, 0.036, 0.06, 'y', 8, DARK_METAL, { heat: 0.94 });
+    hex.addBox(Math.cos(a) * 0.22, 0.04, Math.sin(a) * 0.22, 0.40, 0.016, 0.018, CARBON, { rotY: -a });
+    hex.addCylinder(Math.cos(a) * 0.41, 0.056, Math.sin(a) * 0.41, 0.026, 0.026, 0.042, 'y', 8, DARK_METAL, { heat: 0.94 });
   }
   // Landing skids + TWO visibly slung finned 82mm mortar bombs under drop rack!
   for (const side of [-0.15, 0.15]) {
-    hex.addCylinder(0, -0.14, side, 0.015, 0.015, 0.44, 'x', 5, DARK_METAL);
-    hex.addCylinder(0, -0.07, side * 0.55, 0.042, 0.030, 0.30, 'x', 8, [0.32, 0.40, 0.24], { heat: 0.45 });
-    hex.addBox(-0.15, -0.07, side * 0.55, 0.06, 0.09, 0.09, [0.85, 0.52, 0.16]); // Mortar tail fins
+    hex.addCylinder(0, -0.13, side, 0.012, 0.012, 0.42, 'x', 5, DARK_METAL);
+    hex.addCylinder(0, -0.065, side * 0.55, 0.036, 0.024, 0.28, 'x', 8, [0.22, 0.27, 0.18], { heat: 0.45 });
+    hex.addBox(-0.14, -0.065, side * 0.55, 0.055, 0.08, 0.08, [0.34, 0.32, 0.28]);
   }
   const rotors = new MeshBuilder3D();
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const rx = Math.cos(a) * 0.44, rz = Math.sin(a) * 0.44;
-    rotors.addBox(rx, 0, rz, 0.26, 0.012, 0.032, [0.84, 0.88, 0.92], { spec: 0.55 });
+    const rx = Math.cos(a) * 0.41, rz = Math.sin(a) * 0.41;
+    rotors.addCylinder(rx, 0, rz, 0.145, 0.145, 0.004, 'y', 14, ROTOR_BLUR, { spec: 0.46 });
+    rotors.addBox(rx, 0.003, rz, 0.27, 0.003, 0.016, [0.36, 0.39, 0.42], { spec: 0.52 });
   }
   nodes.push(
     new RigNode3D('bomber_hex', hex, { parent: 'hull', pivot: [0.05, 1.15, 0.02], animRole: 'hover', sectorIdx: 2 }),
-    new RigNode3D('bomber_rotors', rotors, { parent: 'bomber_hex', pivot: [0, 0.10, 0], animRole: 'rotor' })
+    new RigNode3D('bomber_rotors', rotors, { parent: 'bomber_hex', pivot: [0, 0.080, 0], animRole: 'rotor' })
   );
   return new UnitRig3D('bmb', nodes, { boundsRadius: 1.25, camDist: 3.9, camHeight: 1.7 });
 }
