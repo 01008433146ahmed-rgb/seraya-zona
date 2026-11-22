@@ -2529,6 +2529,7 @@ export class UIManager {
     const moveTxt = this._el('guide-move-text');
     const whyLbl = this._el('guide-why-label');
     const whyTxt = this._el('guide-why-text');
+    const execBtn = this._el('guide-exec-btn');
     const focusBtn = this._el('guide-focus-btn');
     const closeBtn = this._el('guide-close-btn');
     if (closeBtn) {
@@ -2540,6 +2541,23 @@ export class UIManager {
     if (moveTxt) moveTxt.textContent = step.moveText;
     if (whyLbl) whyLbl.textContent = t(lang, begOn ? 'coach.why_plain_label' : 'coach.why_label');
     if (whyTxt) whyTxt.textContent = step.whyText || '';
+    if (execBtn) {
+      const isHqKind =
+        step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+      const hasTargetTile = Boolean(step.toTile || (step.toX != null && step.toY != null));
+      const canExec = Boolean(
+        step.kind === 'end_turn' ||
+        step.kind === 'toggle_flir' ||
+        step.kind === 'ew' ||
+        step.kind === 'sigint' ||
+        step.kind === 'drill' ||
+        (isHqKind && hasTargetTile) ||
+        (step.unitId && hasTargetTile)
+      );
+      execBtn.textContent = t(lang, 'coach.exec_short');
+      execBtn.title = t(lang, 'coach.exec_tip');
+      execBtn.classList.toggle('hidden', !canExec);
+    }
     if (focusBtn) {
       if (step.kind === 'toggle_flir') {
         focusBtn.textContent = t(lang, 'coach.btn_enable_flir');
@@ -3775,6 +3793,11 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.titleTab = 'tutorial';
       this.renderTitleScreen();
+    });
+    this._el('guide-exec-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onExecuteGuideStep?.();
     });
     this._el('guide-focus-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

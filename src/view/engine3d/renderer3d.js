@@ -19,6 +19,7 @@ import {
   mat4LookAt,
   mat4TRS,
   tileToWorld3D,
+  sampleTerrainHeightWorld,
   frustumIntersectsSphere,
   TacticalCamera3D,
   raycastBattlefield
@@ -1225,7 +1226,7 @@ export class Renderer3D {
 
   // ── Raycasting & Screen Projection ──────────────────────────────────────
 
-  screenToMapTile(state, sx, sy) {
+  screenToMapTile(state, sx, sy, opts = null) {
     if (!this.available || !state || !state.grid) return null;
     const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
     const fog = state.fog?.player;
@@ -1240,15 +1241,17 @@ export class Renderer3D {
             u.alive &&
             u.embarkedInId == null &&
             (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
-        )
+        ),
+      opts
     );
     if (!hit || !isInBounds(state, hit.x, hit.y)) return null;
     return { x: hit.x, y: hit.y };
   }
 
   projectTileToScreen(state, gx, gy, yOffset = 0) {
-    const elev = getElevation(state, gx, gy);
-    const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
+    const wx = (gx + 0.5) * TILE_WORLD_SIZE;
+    const wz = (gy + 0.5) * TILE_WORLD_SIZE;
+    const wy = sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
     return this.camera.projectToScreen(wx, wy + yOffset, wz, this.viewW, this.viewH);
   }
 

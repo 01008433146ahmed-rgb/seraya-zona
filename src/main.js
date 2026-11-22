@@ -187,6 +187,7 @@ export class GameLoop {
       onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: (allowToggleOff = false) => this.focusGuideStep(allowToggleOff),
+      onExecuteGuideStep: () => this.executeGuideStep(),
       onDismissGuide: () => this.dismissGuide(),
       onReconIntelContact: (contact) => this.reconIntelContact(contact),
       onCloseIntelPopover: () => {
@@ -685,15 +686,16 @@ export class GameLoop {
     const step = this.uiState.guideStep;
     if (!step) return;
     const u = step.unitId != null ? getUnitById(s, step.unitId) : null;
+    const advOpts = { adviceMode: true };
     if (u && u.alive) {
       const moves = MapEngine.getReachableTiles(s, u) || [];
-      this.renderer?.frameUnitEnvelope3D(s, u, moves, step.toTile ? [step.toTile] : [], immediate);
+      this.renderer?.frameUnitEnvelope3D(s, u, moves, step.toTile ? [step.toTile] : [], immediate, advOpts);
     } else if (step.fromTile && step.toTile) {
-      this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, immediate);
+      this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, immediate, advOpts);
     } else if (step.toTile) {
-      this.renderer?.focusSingleTile3D(s, step.toTile.x, step.toTile.y, 3.5, immediate);
+      this.renderer?.focusSingleTile3D(s, step.toTile.x, step.toTile.y, 3.5, immediate, advOpts);
     } else if (step.fromTile) {
-      this.renderer?.focusSingleTile3D(s, step.fromTile.x, step.fromTile.y, 3.5, immediate);
+      this.renderer?.focusSingleTile3D(s, step.fromTile.x, step.fromTile.y, 3.5, immediate, advOpts);
     }
   }
 
@@ -748,7 +750,7 @@ export class GameLoop {
         const u = readyMobile[0];
         this.selectUnitById(u.uid, { fromGuide: true, noCamera: true });
         const moves = MapEngine.getReachableTiles(s, u) || [];
-        this.renderer?.frameUnitEnvelope3D(s, u, moves, [], false);
+        this.renderer?.frameUnitEnvelope3D(s, u, moves, [], false, { adviceMode: true });
         this.ui.updateHud(s, this.uiState);
         return;
       }
@@ -778,7 +780,7 @@ export class GameLoop {
       if (tx != null && ty != null) {
         this.uiState.trainingBeamTile = { x: tx, y: ty };
         const rad = activeStep.kind === 'hq_satellite' ? 4.0 : activeStep.kind === 'hq_artillery' ? 2.5 : 2.2;
-        this.renderer?.focusSingleTile3D(s, tx, ty, rad, false);
+        this.renderer?.focusSingleTile3D(s, tx, ty, rad, false, { adviceMode: true });
       }
       this.ui.updateHud(s, this.uiState);
       return;
@@ -793,19 +795,177 @@ export class GameLoop {
       if (u && u.alive) {
         const moves = MapEngine.getReachableTiles(s, u) || [];
         const extras = freshStep.toTile ? [freshStep.toTile] : [];
-        this.renderer?.frameUnitEnvelope3D(s, u, moves, extras, false);
+        this.renderer?.frameUnitEnvelope3D(s, u, moves, extras, false, { adviceMode: true });
       } else if (freshStep.fromTile && freshStep.toTile) {
-        this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false);
+        this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false, { adviceMode: true });
       } else if (freshStep.fromTile) {
-        this.renderer?.focusSingleTile3D(s, freshStep.fromTile.x, freshStep.fromTile.y, 3.5, false);
+        this.renderer?.focusSingleTile3D(s, freshStep.fromTile.x, freshStep.fromTile.y, 3.5, false, { adviceMode: true });
       }
       this.ui.updateHud(s, this.uiState);
       return;
     }
     if (activeStep.toTile) {
-      this.renderer?.focusSingleTile3D(s, activeStep.toTile.x, activeStep.toTile.y, 3.5, false);
+      this.renderer?.focusSingleTile3D(s, activeStep.toTile.x, activeStep.toTile.y, 3.5, false, { adviceMode: true });
     }
     this.ui.updateHud(s, this.uiState);
+  }
+
+  /**
+   * Inspect active visible Staff Advice step and return target tile + armed state for
+   * magnetic 32px click/beacon capture & false friendly-unit switch protection.
+   */
+  _getActiveAdviceTarget(s = this.state) {
+    if (!s || s.over || s.activeTeam !== 'player') return null;
+    const visible = this.uiState.guideEnabled !== false || Boolean(this.uiState.guideOnDemand);
+    const step = this.uiState.guideStep;
+    if (!visible || !step) return null;
+    const tx = step.toTile?.x ?? step.toX;
+    const ty = step.toTile?.y ?? step.toY;
+    if (tx == null || ty == null) return null;
+    const isHq =
+      step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+    const mode = s.activeActionMode || 'normal';
+    const armed = isHq
+      ? mode === step.kind
+      : step.unitId != null && s.selectedUnitId === step.unitId;
+    return { step, target: { x: tx, y: ty }, isHq, armed };
+  }
+
+  /**
+   * Resolve canvas screen coordinates (sx, sy) into map tile with:
+   *  1. Exact 3D continuous-terrain raycast prioritizing the advised target tile over adjacent unit AABBs.
+   *  2. 32px magnetic capture around BOTH the ground center AND the floating 3D beacon/marker of the advised tile.
+   *  3. False unit-switch guard: when clicking within <=1 tile (or <=38px) of the advised target tile and
+   *     accidentally grazing a neighboring friendly squad, redirect the action strictly onto the advised target!
+   */
+  _resolveAdviceAwareTile(sx, sy, isHover = false) {
+    const s = this.state;
+    if (!s || !this.renderer) return null;
+    const adv = this._getActiveAdviceTarget(s);
+    const rayOpts = adv?.armed ? { priorityTile: adv.target } : null;
+    const rawTile = this.renderer.screenToMapTile(s, sx, sy, rayOpts);
+
+    if (adv && adv.armed && adv.target) {
+      const tx = adv.target.x;
+      const ty = adv.target.y;
+      const markerLift = adv.isHq ? 2.25 : 1.95;
+      const probes = [
+        this.renderer.projectTileToScreen(s, tx, ty, 0.08),
+        this.renderer.projectTileToScreen(s, tx, ty, 1.05),
+        this.renderer.projectTileToScreen(s, tx, ty, markerLift)
+      ];
+      let minPx = Infinity;
+      for (let i = 0; i < probes.length; i++) {
+        const p = probes[i];
+        if (!p || !p.visible) continue;
+        const d = Math.hypot(sx - p.x, sy - p.y);
+        if (d < minPx) minPx = d;
+      }
+
+      // 1) Magnetic 32px capture on target ground center, vertical beacon beam, or floating marker!
+      if (minPx <= 32) {
+        return { x: tx, y: ty, snappedToAdvice: true };
+      }
+
+      // 2) False friendly-unit switch guard near the advised target tile (<=1 tile or <=38px on screen)
+      if (rawTile && (rawTile.x !== tx || rawTile.y !== ty)) {
+        const otherUnit = getUnitAt(s, rawTile.x, rawTile.y);
+        if (
+          otherUnit &&
+          otherUnit.alive &&
+          otherUnit.team === 'player' &&
+          otherUnit.uid !== adv.step.unitId
+        ) {
+          const chebDist = Math.max(Math.abs(rawTile.x - tx), Math.abs(rawTile.y - ty));
+          if (chebDist <= 1 || minPx <= 38) {
+            return { x: tx, y: ty, snappedToAdvice: true };
+          }
+        }
+      }
+    }
+
+    return rawTile;
+  }
+
+  /**
+   * 1-Click execution for the slim top advice strip "▶ Выполнить" button:
+   * cleanly arms/selects the recommended unit or HQ ability and executes the advised step without misclicks!
+   */
+  executeGuideStep() {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return;
+    if (this.renderer?.hasActiveAnimations?.()) return;
+    this._cancelAutoCycleTimer();
+
+    if (s.pendingCombat) {
+      this.confirmCombat();
+      return;
+    }
+
+    const step = this.uiState.guideStep;
+    if (!step) return;
+
+    if (step.kind === 'end_turn') {
+      this.requestEndPlayerTurn();
+      return;
+    }
+    if (step.kind === 'toggle_flir') {
+      this.toggleCameraMode();
+      return;
+    }
+
+    const tx = step.toTile?.x ?? step.toX;
+    const ty = step.toTile?.y ?? step.toY;
+
+    if (
+      step.kind === 'hq_satellite' ||
+      step.kind === 'hq_artillery' ||
+      step.kind === 'hq_missile'
+    ) {
+      if (!this._canUseHq(step.kind) || tx == null || ty == null) return;
+      setSelectedUnit(s, null);
+      setActionMode(s, step.kind);
+      this._recomputeHighlights();
+      this._handleMapClick(tx, ty);
+      return;
+    }
+
+    if (step.unitId != null) {
+      const u = getUnitById(s, step.unitId);
+      if (!u || !u.alive) return;
+      setActionMode(s, 'normal');
+      if (s.selectedUnitId !== u.uid) {
+        setSelectedUnit(s, u.uid);
+        this._recomputeHighlights();
+      }
+      if (step.kind === 'ew') {
+        this.handleUnitActionButton('activate_ew');
+        return;
+      }
+      if (step.kind === 'sigint') {
+        this.handleUnitActionButton('sigint_scan');
+        return;
+      }
+      if (step.kind === 'drill') {
+        this.handleUnitActionButton('drill_entrench');
+        return;
+      }
+      if (step.kind === 'trench' || step.kind === 'engineer_trench') {
+        this.handleUnitActionButton('engineer_trench');
+        return;
+      }
+      if (step.kind === 'bunker' || step.kind === 'engineer_bunker') {
+        this.handleUnitActionButton('engineer_bunker');
+        return;
+      }
+      if (tx != null && ty != null) {
+        this._handleMapClick(tx, ty);
+        // For guided 1-click attack via "▶ Выполнить", auto-confirm the combat modal immediately!
+        if (this.state?.pendingCombat) {
+          this.confirmCombat();
+        }
+      }
+    }
   }
 
   reconIntelContact(contact) {
@@ -1320,7 +1480,7 @@ export class GameLoop {
     const step = this.uiState.guideStep;
     if (hadGuide && step && step.kind === supportId && step.toTile) {
       const rad = supportId === 'hq_satellite' ? 4.0 : supportId === 'hq_artillery' ? 2.5 : 2.2;
-      this.renderer?.focusSingleTile3D(this.state, step.toTile.x, step.toTile.y, rad, false);
+      this.renderer?.focusSingleTile3D(this.state, step.toTile.x, step.toTile.y, rad, false, { adviceMode: true });
     }
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -3474,7 +3634,7 @@ export class GameLoop {
         return;
       }
       this._lastHoverScreen = { x: sx, y: sy };
-      const tile = this.renderer.screenToMapTile(this.state, sx, sy);
+      const tile = this._resolveAdviceAwareTile(sx, sy, true);
       const key = tile ? `${tile.x},${tile.y}` : '';
       if (key !== this._lastHoverKey) {
         this._lastHoverKey = key;
@@ -3514,7 +3674,7 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const tile = this.renderer.screenToMapTile(this.state, sx, sy);
+      const tile = this._resolveAdviceAwareTile(sx, sy, false);
       if (tile) {
         this._handleMapClick(tile.x, tile.y, sx, sy);
       }

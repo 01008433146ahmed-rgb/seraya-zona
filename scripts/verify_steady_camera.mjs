@@ -18,8 +18,13 @@ import { UnitManager } from '../src/core/units.js';
 import {
   TacticalCamera3D,
   DEFAULT_TACTICAL_DIST,
+  MAX_TACTICAL_DIST,
+  TACTICAL_HOME_PITCH_RAD,
+  ADVICE_PITCH_RAD,
   resolveHudSafePixelBox,
-  tileToWorld3D
+  tileToWorld3D,
+  sampleTerrainHeightWorld,
+  raycastBattlefield
 } from '../src/view/engine3d/math3d.js';
 
 const W = 1920;
@@ -144,6 +149,70 @@ assert.equal(cam.goalX, savedX, 'Direct LMB click must NEVER move camera X!');
 assert.equal(cam.goalZ, savedZ, 'Direct LMB click must NEVER move camera Z!');
 assert.ok(cam.goalDistance >= savedD, 'Direct LMB click must NEVER zoom in!');
 console.log(
-  `[3/3] Distant Advice Zoom-Out (10.0 -> ${cam.goalDistance.toFixed(1)}) & LMB Stationary Center OK!`
+  `[3/4] Distant Advice Zoom-Out (10.0 -> ${cam.goalDistance.toFixed(1)}) & LMB Stationary Center OK!`
 );
-console.log('STEADY CAMERA VERIFICATION: 100% PASSED!');
+
+// ── TEST 4: Camera pullback (+20%), open tile pitch (34° / 38° advice), max wheel zoom-out (>=72),
+//    & exact continuous-terrain 3D raycast on hills with adjacent friendly squad! ──
+const homeDeg = (TACTICAL_HOME_PITCH_RAD * 180) / Math.PI;
+const adviceDeg = (ADVICE_PITCH_RAD * 180) / Math.PI;
+assert.ok(DEFAULT_TACTICAL_DIST >= 30.5, `DEFAULT_TACTICAL_DIST must be >= 30.5, got ${DEFAULT_TACTICAL_DIST}`);
+assert.ok(MAX_TACTICAL_DIST >= 72.0, `MAX_TACTICAL_DIST must be >= 72.0, got ${MAX_TACTICAL_DIST}`);
+assert.ok(homeDeg >= 33.0 && homeDeg <= 35.0, `Home pitch must be ~34°, got ${homeDeg.toFixed(1)}°`);
+assert.ok(adviceDeg >= 37.0 && adviceDeg <= 39.0, `Advice pitch must be ~38°, got ${adviceDeg.toFixed(1)}°`);
+
+// Advice framing MUST open pitch to ~38° and pull back >= DEFAULT_TACTICAL_DIST * 1.10!
+cam.alignToFront(state, true, W, H);
+cam.frameTileBounds(advicePts, true, W, H, 1.5, { hudMargins: HUD, adviceMode: true });
+assert.ok(
+  cam.goalPitch >= ADVICE_PITCH_RAD - 1e-4,
+  `Advice mode must open pitch to >= ${adviceDeg.toFixed(1)}°, got ${((cam.goalPitch * 180) / Math.PI).toFixed(1)}°`
+);
+assert.ok(
+  cam.goalDistance >= DEFAULT_TACTICAL_DIST * 1.10,
+  `Advice mode must pull back >= ${(DEFAULT_TACTICAL_DIST * 1.10).toFixed(1)}, got ${cam.goalDistance.toFixed(2)}`
+);
+
+// Exact 3D terrain raycast accuracy test across elevated hills (zero parallax shift onto neighbors!)
+cam.snapToGoal();
+cam.update(0.016, W, H);
+let rayHitsExact = 0;
+let rayTested = 0;
+const elevatedSamples = [];
+for (let gy = 2; gy < state.height - 2; gy++) {
+  for (let gx = 2; gx < state.width - 2; gx++) {
+    const e = getElevation(state, gx, gy);
+    if (e >= 1 && state.grid[gy][gx].type !== 'water') {
+      elevatedSamples.push({ x: gx, y: gy, e });
+    }
+  }
+}
+const probeTiles = elevatedSamples.length >= 6 ? elevatedSamples.slice(0, 12) : [{ x: 6, y: 5 }, { x: 8, y: 5 }, { x: 9, y: 4 }];
+for (const pt of probeTiles) {
+  const wx = (pt.x + 0.5) * 2.0;
+  const wz = (pt.y + 0.5) * 2.0;
+  const wy = sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
+  const sp = cam.projectToScreen(wx, wy, wz, W, H);
+  if (!sp || !sp.visible || sp.x < 10 || sp.x > W - 10 || sp.y < 10 || sp.y > H - 10) continue;
+  rayTested++;
+  const ray = cam.screenToRay(sp.x, sp.y, W, H);
+  const hit = raycastBattlefield(ray, state, (s, x, y) => getElevation(s, x, y), null, { priorityTile: pt });
+  if (hit && hit.x === pt.x && hit.y === pt.y) rayHitsExact++;
+}
+assert.ok(rayTested >= 3 && rayHitsExact === rayTested, `Terrain raycast accuracy ${rayHitsExact}/${rayTested} (expected 100%)`);
+
+// Test priorityTile protection when a friendly unit sits right in front of the target tile
+const targetT = probeTiles[0];
+const fakeFriendlyInFront = [{ uid: 9999, team: 'player', alive: true, embarkedInId: null, typeId: 'inf', x: targetT.x, y: Math.min(state.height - 1, targetT.y + 1) }];
+const twx = (targetT.x + 0.5) * 2.0;
+const twz = (targetT.y + 0.5) * 2.0;
+const twy = sampleTerrainHeightWorld(state, twx, twz, (s, x, y) => getElevation(s, x, y));
+const tsp = cam.projectToScreen(twx, twy, twz, W, H);
+const tray = cam.screenToRay(tsp.x, tsp.y, W, H);
+const thit = raycastBattlefield(tray, state, (s, x, y) => getElevation(s, x, y), () => fakeFriendlyInFront, { priorityTile: targetT });
+assert.ok(thit && thit.x === targetT.x && thit.y === targetT.y, `Adjacent friendly figure hijacked advised tile (${targetT.x},${targetT.y}) -> (${thit?.x},${thit?.y})`);
+
+console.log(
+  `[4/4] Open Camera (${DEFAULT_TACTICAL_DIST}/${MAX_TACTICAL_DIST}, ${homeDeg.toFixed(0)}°/${adviceDeg.toFixed(0)}°) & Exact Terrain Raycast (${rayHitsExact}/${rayTested} = 100%, 0 friendly-hijack) OK!`
+);
+console.log('STEADY CAMERA + EXACT RAYCAST VERIFICATION: 100% PASSED!');

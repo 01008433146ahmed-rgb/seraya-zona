@@ -339,12 +339,13 @@ export function world3DToTileFloat(wx, wz) {
 
 // ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
 
-export const TACTICAL_HOME_PITCH_RAD = 0.454; // ~26° live horizon tactical angle (shows sky, smoke & tall 9-story blocks!)
+export const TACTICAL_HOME_PITCH_RAD = 0.593; // ~34° open tactical overview angle (tiles read cleanly, skyline & 9-story blocks still shine!)
+export const ADVICE_PITCH_RAD = 0.663; // ~38° elevated advisor framing angle for crisp zero-miss tile clicks
 export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle
 export const HIGH_OVERVIEW_PITCH_RAD = 0.785; // ~45° high tactical altitude angle
-export const DEFAULT_TACTICAL_DIST = 25.5; // Steady default tactical overview distance (CAM ~0.95X, full squad + move radius!)
+export const DEFAULT_TACTICAL_DIST = 31.0; // Pulled-back (+21.5%) steady tactical overview distance (full squad + move radius + context!)
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
-export const MAX_TACTICAL_DIST = 58.0; // Generous ceiling so full cross-map routes always fit inside HUD!
+export const MAX_TACTICAL_DIST = 74.0; // Generous (+27.5%) wheel zoom-out ceiling for full-theater view!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 /**
@@ -404,13 +405,22 @@ function projectPointWithVp(vp, wx, wy, wz, viewportW, viewportH) {
 }
 
 /**
- * Smoothly link wheel zoom distance [6.2 .. 52.0] to camera pitch [13° .. 45°]:
- * close to ground -> behind squad shoulder looking at horizon; high altitude -> clean tactical overview.
+ * Smoothly link wheel zoom distance [6.2 .. 74.0] to camera pitch [13° .. 45°]:
+ * - close manual zoom (6.2 .. 18.0) keeps dramatic low horizon (13° .. 23°)
+ * - normal tactical band (18.0 .. 31.0) opens smoothly to 34° (TACTICAL_HOME_PITCH_RAD)
+ * - high overview zoom-out (31.0 .. 60.0) rises smoothly to 45° (HIGH_OVERVIEW_PITCH_RAD)
  */
 export function computeZoomLinkedPitch(distance) {
-  const u = clamp((distance - 6.2) / (46.0 - 6.2), 0, 1);
-  const eased = Math.pow(u, 0.85);
-  return lerp(SQUAD_EYE_PITCH_RAD, HIGH_OVERVIEW_PITCH_RAD, eased);
+  if (distance <= 18.0) {
+    const u = clamp((distance - 6.2) / (18.0 - 6.2), 0, 1);
+    return lerp(SQUAD_EYE_PITCH_RAD, 0.402, u); // 13° -> ~23°
+  }
+  if (distance <= DEFAULT_TACTICAL_DIST) {
+    const u = clamp((distance - 18.0) / Math.max(1, DEFAULT_TACTICAL_DIST - 18.0), 0, 1);
+    return lerp(0.402, TACTICAL_HOME_PITCH_RAD, u); // ~23° -> 34°
+  }
+  const u = clamp((distance - DEFAULT_TACTICAL_DIST) / (60.0 - DEFAULT_TACTICAL_DIST), 0, 1);
+  return lerp(TACTICAL_HOME_PITCH_RAD, HIGH_OVERVIEW_PITCH_RAD, u); // 34° -> 45°
 }
 
 /**
@@ -544,7 +554,11 @@ export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) 
 
   const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.90);
   const distForDepth = (halfDepthWorld * Math.max(0.42, sinP)) / Math.max(0.18, tanHalfV * 0.76);
-  const distance = clamp(Math.max(distForWidth, distForDepth, DEFAULT_TACTICAL_DIST), DEFAULT_TACTICAL_DIST, 38.0);
+  const distance = clamp(
+    Math.max(distForWidth * 1.16, distForDepth * 1.16, DEFAULT_TACTICAL_DIST),
+    DEFAULT_TACTICAL_DIST,
+    46.0
+  );
 
   let elev = 0;
   const gxI = clamp(Math.round(targetGx), 0, W - 1);
@@ -640,12 +654,12 @@ export class TacticalCamera3D {
     const w = state?.width || 20;
     const h = state?.height || 14;
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
-    const overviewDist = clamp(Math.max(pose.distance * 1.05, mapSpan * 0.44), AUTO_ZOOM_MIN_DIST, 38.0);
+    const overviewDist = clamp(Math.max(pose.distance * 1.08, mapSpan * 0.48), AUTO_ZOOM_MIN_DIST, 48.0);
     this.homeTargetGx = pose.targetGx;
     this.homeTargetGy = pose.targetGy;
     this.homeElev = pose.elev || 0.4;
     this.homeYaw = pose.yaw;
-    this.homePitch = TACTICAL_HOME_PITCH_RAD; // ~26° live horizon view behind friendly troops!
+    this.homePitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical view behind friendly troops!
     this.homeDistance = overviewDist;
 
     this.goalYaw = this.homeYaw;
@@ -701,7 +715,7 @@ export class TacticalCamera3D {
       cz + Math.cos(yaw) * cosP * dist
     ];
     const aspect = Math.max(0.1, (viewportW || 1280) / Math.max(1, viewportH || 720));
-    const proj = mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 210);
+    const proj = mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 260);
     const view = mat4LookAt(eye, [cx, cy, cz], [0, 1, 0]);
     return mat4Mul(proj, view);
   }
@@ -769,7 +783,9 @@ export class TacticalCamera3D {
    */
   frameTileBounds(points, immediate = false, viewportW = 1280, viewportH = 720, padTiles = 1.4, opts = {}) {
     if (!Array.isArray(points) || points.length === 0) return;
-    const env = this._buildEnvelopeWorldPoints(points, padTiles);
+    const isAdvice = Boolean(opts?.adviceMode);
+    const effectivePad = isAdvice ? Math.max(padTiles || 1.4, 2.0) : (padTiles || 1.4);
+    const env = this._buildEnvelopeWorldPoints(points, effectivePad);
     if (!env) return;
 
     const vw = Math.max(320, viewportW || 1280);
@@ -786,7 +802,7 @@ export class TacticalCamera3D {
       cz = this.goalZ;
     } else if (opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
       const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
-      // Blend 65% anchor unit + 35% envelope midpoint so the unit is squarely visible & whole radius stays centered!
+      // Blend 55% anchor unit + 45% envelope midpoint so the unit is squarely visible & whole radius stays centered!
       cx = lerp(env.cx, ax, 0.55);
       cy = lerp(env.cy, ay * 0.35, 0.55);
       cz = lerp(env.cz, az, 0.55);
@@ -801,17 +817,30 @@ export class TacticalCamera3D {
     const yaw = this.goalYaw ?? this.yaw ?? 0;
     const curDist = this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST;
     const curPitch = this.goalPitch || this.pitch || TACTICAL_HOME_PITCH_RAD;
+    const desiredPitch = isAdvice
+      ? Math.max(curPitch, ADVICE_PITCH_RAD)
+      : Math.max(curPitch, TACTICAL_HOME_PITCH_RAD);
+    const adviceFloorDist = isAdvice
+      ? Math.max(curDist, DEFAULT_TACTICAL_DIST * 1.12)
+      : curDist;
 
-    // 1. Check if 100% of points ALREADY fit at current distance -> ZERO zoom change (no accordion jitter!)
-    if (this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, curPitch, curDist, vw, vh, box)) {
+    // 1. Check if 100% of points ALREADY fit at current distance (or opened advice floor/pitch) -> ZERO unnecessary zoom!
+    const testPitch = isAdvice ? desiredPitch : curPitch;
+    if (this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, testPitch, adviceFloorDist, vw, vh, box)) {
+      if (isAdvice) {
+        this.goalDistance = clamp(Math.max(curDist, adviceFloorDist), curDist, MAX_TACTICAL_DIST);
+        if (curPitch < ADVICE_PITCH_RAD) {
+          this.goalPitch = ADVICE_PITCH_RAD;
+        }
+      }
       if (immediate) this.snapToGoal();
       return;
     }
 
-    // 2. ZOOM-OUT ONLY: binary search exact minimum distance >= Math.max(curDist, DEFAULT_TACTICAL_DIST)
+    // 2. ZOOM-OUT ONLY: binary search exact minimum distance >= Math.max(adviceFloorDist, DEFAULT_TACTICAL_DIST)
     //    using real worldToScreen projection! Never zooms in, never clamps prematurely!
-    const fitPitch = Math.max(curPitch, TACTICAL_HOME_PITCH_RAD);
-    let lo = Math.max(curDist, DEFAULT_TACTICAL_DIST);
+    const fitPitch = desiredPitch;
+    let lo = Math.max(adviceFloorDist, DEFAULT_TACTICAL_DIST);
     let hi = MAX_TACTICAL_DIST;
     if (!this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, fitPitch, lo, vw, vh, box)) {
       for (let iter = 0; iter < 12; iter++) {
@@ -824,9 +853,10 @@ export class TacticalCamera3D {
       }
       lo = hi;
     }
-    this.goalDistance = clamp(Math.max(curDist, lo, DEFAULT_TACTICAL_DIST), curDist, MAX_TACTICAL_DIST);
-    if (curPitch < TACTICAL_HOME_PITCH_RAD) {
-      this.goalPitch = TACTICAL_HOME_PITCH_RAD;
+    const targetDist = isAdvice ? lo * 1.06 : lo;
+    this.goalDistance = clamp(Math.max(curDist, targetDist, DEFAULT_TACTICAL_DIST), curDist, MAX_TACTICAL_DIST);
+    if (curPitch < fitPitch) {
+      this.goalPitch = fitPitch;
     }
     if (immediate) this.snapToGoal();
   }
@@ -843,7 +873,7 @@ export class TacticalCamera3D {
   /**
    * Auto-frame two tiles (e.g. unit + target) strictly ZOOM-OUT ONLY (never auto-zooms in!).
    */
-  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 1280, viewportH = 720, hudMargins = null) {
+  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 1280, viewportH = 720, hudMargins = null, opts = null) {
     this.frameTileBounds(
       [
         { x: gx1, y: gy1, elev: e1 || 0 },
@@ -853,14 +883,14 @@ export class TacticalCamera3D {
       viewportW,
       viewportH,
       1.8,
-      { hudMargins }
+      { hudMargins, adviceMode: Boolean(opts?.adviceMode) }
     );
   }
 
   /**
    * Focus a single tactical sector (e.g. HQ Satellite [9,4] radius 4) strictly ZOOM-OUT ONLY!
    */
-  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 1280, viewportH = 720, radiusTiles = 3.5, hudMargins = null) {
+  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 1280, viewportH = 720, radiusTiles = 3.5, hudMargins = null, opts = null) {
     const r = Math.max(2.0, radiusTiles);
     this.frameTileBounds(
       [
@@ -872,7 +902,7 @@ export class TacticalCamera3D {
       viewportW,
       viewportH,
       1.4,
-      { anchorTile: { x: gx, y: gy, elev }, hudMargins }
+      { anchorTile: { x: gx, y: gy, elev }, hudMargins, adviceMode: Boolean(opts?.adviceMode) }
     );
   }
 
@@ -936,18 +966,18 @@ export class TacticalCamera3D {
   setPitchPreset(mode) {
     if (mode === 'low') {
       this.goalPitch = SQUAD_EYE_PITCH_RAD; // ~13° shoulder horizon
-      this.goalDistance = clamp(this.goalDistance, 6.8, 11.5);
+      this.goalDistance = clamp(this.goalDistance, 6.8, 12.5);
     } else if (mode === 'high') {
       this.goalPitch = HIGH_OVERVIEW_PITCH_RAD; // ~45° high overview
-      this.goalDistance = clamp(this.goalDistance, 26.0, 38.0);
+      this.goalDistance = clamp(this.goalDistance, 34.0, 52.0);
     } else {
-      this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~26° live horizon
-      this.goalDistance = clamp(this.homeDistance || 22.0, 16.0, 30.0);
+      this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical angle
+      this.goalDistance = clamp(this.homeDistance || DEFAULT_TACTICAL_DIST, 26.0, 44.0);
     }
   }
 
   zoomByFactor(factor) {
-    // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full theater (58.0)!
+    // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full theater (74.0)!
     this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
   }
@@ -983,7 +1013,7 @@ export class TacticalCamera3D {
     this.eyePos = [ex, ey, ez];
 
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 210, this.projMat);
+    mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 260, this.projMat);
     mat4LookAt(this.eyePos, [this.targetX, this.targetY, this.targetZ], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
@@ -1037,9 +1067,45 @@ export class TacticalCamera3D {
   }
 }
 
-// ── Exact Ray-AABB & Ray-Elevation-Grid Raycasting ────────────────────────
+// ── Exact Continuous Terrain Height & Ray-Heightfield Raycasting ──────────
 
-export function rayIntersectsAABB(ray, minX, minY, minZ, maxX, maxY, maxZ) {
+/**
+ * Sample the continuous smooth 3D terrain surface height (Y in world space) at (wx, wz).
+ * Matches the smooth SUB=3 bilinear terrain mesh in terrain3dMeshes.js so clicks on hills,
+ * slopes, trenches & riverbanks NEVER suffer parallax drift onto neighboring tiles!
+ */
+export function sampleTerrainHeightWorld(state, wx, wz, getElevationFn = null) {
+  if (!state || !state.grid) return 0;
+  const W = state.width || 1;
+  const H = state.height || 1;
+  const fx = clamp(wx / TILE_WORLD_SIZE - 0.5, 0, W - 1);
+  const fz = clamp(wz / TILE_WORLD_SIZE - 0.5, 0, H - 1);
+  const x0 = Math.floor(fx);
+  const z0 = Math.floor(fz);
+  const x1 = Math.min(W - 1, x0 + 1);
+  const z1 = Math.min(H - 1, z0 + 1);
+  const tx = fx - x0;
+  const tz = fz - z0;
+
+  const hAt = (gx, gy) => {
+    const tile = state.grid[gy]?.[gx];
+    if (tile?.type === 'water') return -0.22;
+    const elev = getElevationFn
+      ? getElevationFn(state, gx, gy)
+      : (state.elevation?.[gy]?.[gx] ?? tile?.elevation ?? 0);
+    return elev * ELEV_WORLD_STEP;
+  };
+
+  const h00 = hAt(x0, z0);
+  const h10 = hAt(x1, z0);
+  const h01 = hAt(x0, z1);
+  const h11 = hAt(x1, z1);
+  const hx0 = h00 + (h10 - h00) * tx;
+  const hx1 = h01 + (h11 - h01) * tx;
+  return hx0 + (hx1 - hx0) * tz;
+}
+
+export function rayIntersectsAABBInterval(ray, minX, minY, minZ, maxX, maxY, maxZ) {
   let tmin = -Infinity;
   let tmax = Infinity;
   const o = ray.origin;
@@ -1053,7 +1119,7 @@ export function rayIntersectsAABB(ray, minX, minY, minZ, maxX, maxY, maxZ) {
   for (let i = 0; i < 3; i++) {
     const [oi, di, lo, hi] = axes[i];
     if (Math.abs(di) < 1e-7) {
-      if (oi < lo || oi > hi) return -1;
+      if (oi < lo || oi > hi) return null;
     } else {
       const inv = 1 / di;
       let t1 = (lo - oi) * inv;
@@ -1061,64 +1127,128 @@ export function rayIntersectsAABB(ray, minX, minY, minZ, maxX, maxY, maxZ) {
       if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
       if (t1 > tmin) tmin = t1;
       if (t2 < tmax) tmax = t2;
-      if (tmin > tmax) return -1;
+      if (tmin > tmax) return null;
     }
   }
-  return tmax >= 0 ? (tmin >= 0 ? tmin : tmax) : -1;
+  if (tmax < 0) return null;
+  return { tEnter: Math.max(0, tmin), tExit: tmax };
+}
+
+export function rayIntersectsAABB(ray, minX, minY, minZ, maxX, maxY, maxZ) {
+  const iv = rayIntersectsAABBInterval(ray, minX, minY, minZ, maxX, maxY, maxZ);
+  return iv ? iv.tEnter : -1;
 }
 
 /**
- * Exact 3D mouse picking against unit AABBs first (tanks, buildings, hovering drones),
- * then against elevated terrain tiles so hills & deep valleys pick with zero parallax error.
+ * Exact 3D mouse picking via ray-march + 8-step binary refinement directly against
+ * the continuous sculpted terrain heightfield `sampleTerrainHeightWorld(wx, wz)`
+ * plus compact unit AABBs (preventing angled foreground silhouettes from stealing
+ * clicks meant for the target ground tile behind them!).
  */
-export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null) {
+export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null, opts = null) {
   if (!ray || !state || !state.grid) return null;
   const W = state.width || 0;
   const H = state.height || 0;
   if (!W || !H) return null;
 
-  // 1. Check live visible unit AABBs first for crisp unit selection even at low cinematic tilt
-  let bestHit = null;
-  let bestT = Infinity;
-  if (typeof getUnitsFn === 'function') {
+  const maxX = W * TILE_WORLD_SIZE;
+  const maxZ = H * TILE_WORLD_SIZE;
+  const o = ray.origin;
+  const d = ray.dir;
+
+  // 1. Exact continuous terrain surface intersection (ray-march + 8x binary search refinement)
+  let groundHit = null;
+  const boardIv = rayIntersectsAABBInterval(ray, 0, -1.2, 0, maxX, 7.5, maxZ);
+  if (boardIv) {
+    const dt = 0.22;
+    let prevT = boardIv.tEnter;
+    let prevDiff = (o[1] + d[1] * prevT) - sampleTerrainHeightWorld(
+      state,
+      o[0] + d[0] * prevT,
+      o[2] + d[2] * prevT,
+      getElevationFn
+    );
+
+    // If ray enters the board AABB already below surface, step slightly inward
+    if (prevDiff <= 0) {
+      const wx = o[0] + d[0] * prevT;
+      const wz = o[2] + d[2] * prevT;
+      const gx = clamp(Math.floor(wx / TILE_WORLD_SIZE), 0, W - 1);
+      const gy = clamp(Math.floor(wz / TILE_WORLD_SIZE), 0, H - 1);
+      groundHit = { x: gx, y: gy, unitId: null, hitDist: prevT, wx, wz };
+    } else {
+      for (let t = boardIv.tEnter + dt; t <= boardIv.tExit + dt; t += dt) {
+        const tc = Math.min(t, boardIv.tExit);
+        const wx = o[0] + d[0] * tc;
+        const wy = o[1] + d[1] * tc;
+        const wz = o[2] + d[2] * tc;
+        const surfY = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+        const diff = wy - surfY;
+        if (diff <= 0) {
+          // 8-iteration binary search refinement -> < 0.001 world-unit surface accuracy!
+          let lo = prevT;
+          let hi = tc;
+          for (let iter = 0; iter < 8; iter++) {
+            const mid = (lo + hi) * 0.5;
+            const mWx = o[0] + d[0] * mid;
+            const mWy = o[1] + d[1] * mid;
+            const mWz = o[2] + d[2] * mid;
+            const mSurf = sampleTerrainHeightWorld(state, mWx, mWz, getElevationFn);
+            if (mWy > mSurf) lo = mid;
+            else hi = mid;
+          }
+          const bestT = (lo + hi) * 0.5;
+          const hitWx = o[0] + d[0] * bestT;
+          const hitWz = o[2] + d[2] * bestT;
+          if (hitWx >= 0 && hitWx <= maxX && hitWz >= 0 && hitWz <= maxZ) {
+            const gx = clamp(Math.floor(hitWx / TILE_WORLD_SIZE), 0, W - 1);
+            const gy = clamp(Math.floor(hitWz / TILE_WORLD_SIZE), 0, H - 1);
+            groundHit = { x: gx, y: gy, unitId: null, hitDist: bestT, wx: hitWx, wz: hitWz };
+          }
+          break;
+        }
+        prevT = tc;
+        prevDiff = diff;
+        if (tc >= boardIv.tExit) break;
+      }
+    }
+  }
+
+  // If ray hit the exact advised target tile on the real terrain surface, NEVER let an adjacent
+  // friendly unit figure hijack the click!
+  const priorityTile = opts?.priorityTile || null;
+  if (
+    priorityTile &&
+    groundHit &&
+    groundHit.x === priorityTile.x &&
+    groundHit.y === priorityTile.y
+  ) {
+    return groundHit;
+  }
+
+  // 2. Compact unit AABBs (only override terrain hit when clicking directly on unit silhouette,
+  //    using tighter bounds on friendly figures so they don't occlude tiles directly behind them!)
+  let unitHit = null;
+  let bestUnitT = groundHit ? groundHit.hitDist : Infinity;
+  if (!opts?.terrainOnly && typeof getUnitsFn === 'function') {
     const units = getUnitsFn(state);
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
-      const elev = getElevationFn ? getElevationFn(state, u.x, u.y) : 0;
-      const [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
-      const tHit = rayIntersectsAABB(ray, wx - 0.78, wy, wz - 0.78, wx + 0.78, wy + 1.45, wz + 0.78);
-      if (tHit >= 0 && tHit < bestT) {
-        bestT = tHit;
-        bestHit = { x: u.x, y: u.y, unitId: u.uid, hitDist: tHit };
+      const wx = (u.x + 0.5) * TILE_WORLD_SIZE;
+      const wz = (u.y + 0.5) * TILE_WORLD_SIZE;
+      const wy = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+      const isEnemy = u.team !== 'player';
+      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
+      const halfXZ = isEnemy ? 0.56 : 0.42;
+      const topH = isAir ? 1.48 : (isEnemy ? 1.02 : 0.72);
+      const tHit = rayIntersectsAABB(ray, wx - halfXZ, wy, wz - halfXZ, wx + halfXZ, wy + topH, wz + halfXZ);
+      if (tHit >= 0 && tHit < bestUnitT) {
+        bestUnitT = tHit;
+        unitHit = { x: u.x, y: u.y, unitId: u.uid, hitDist: tHit };
       }
     }
   }
 
-  // 2. Ray-box check against every tile prism [x*S..(x+1)*S] x [-0.5..elev*E] x [y*S..(y+1)*S]
-  // Quick outer board AABB rejection first
-  const boardT = rayIntersectsAABB(ray, 0, -1.0, 0, W * TILE_WORLD_SIZE, 6.0, H * TILE_WORLD_SIZE);
-  if (boardT < 0) return bestHit;
-
-  for (let gy = 0; gy < H; gy++) {
-    const z0 = gy * TILE_WORLD_SIZE;
-    const z1 = z0 + TILE_WORLD_SIZE;
-    for (let gx = 0; gx < W; gx++) {
-      const elev = getElevationFn ? getElevationFn(state, gx, gy) : 0;
-      const tile = state.grid[gy]?.[gx];
-      const topY =
-        tile?.type === 'water'
-          ? -0.22
-          : elev * ELEV_WORLD_STEP + (tile?.type === 'building' || tile?.type === 'urban_block' ? 0.55 : 0.04);
-      const x0 = gx * TILE_WORLD_SIZE;
-      const x1 = x0 + TILE_WORLD_SIZE;
-      const tHit = rayIntersectsAABB(ray, x0, -0.6, z0, x1, topY, z1);
-      if (tHit >= 0 && tHit < bestT) {
-        bestT = tHit;
-        bestHit = { x: gx, y: gy, unitId: null, hitDist: tHit };
-      }
-    }
-  }
-
-  return bestHit;
+  return unitHit || groundHit;
 }

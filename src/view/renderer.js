@@ -3018,13 +3018,16 @@ export class Renderer {
    * Pans camera cleanly onto `unit` + its FULL green movement radius + optional target tiles.
    * NEVER auto-zooms IN! Only zooms OUT if current zoom cuts off the movement radius / target.
    */
-  frameUnitEnvelope3D(state, unit, reachableTiles = null, extraTiles = [], immediate = false) {
+  frameUnitEnvelope3D(state, unit, reachableTiles = null, extraTiles = [], immediate = false, opts = null) {
     if (!state || !unit) return;
     this._squadEyeActive = false;
     const pts = this._collectUnitEnvelopePoints(state, unit, reachableTiles, extraTiles);
     if (!pts.length) return;
     const anchorTile = extraTiles && extraTiles.length > 0 ? null : pts[0];
-    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 1280, this.viewH || 720, 1.5, { anchorTile });
+    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 1280, this.viewH || 720, 1.5, {
+      anchorTile,
+      adviceMode: Boolean(opts?.adviceMode)
+    });
 
     // 2D / 2.5D isometric pan + strictly ZOOM-OUT ONLY (never increases this.zoom automatically!)
     let minIsoX = Infinity, maxIsoX = -Infinity, minIsoY = Infinity, maxIsoY = -Infinity;
@@ -3063,19 +3066,19 @@ export class Renderer {
   ensureUnitRadiusFitsZoomOutOnly(state, unit, reachableTiles = null) {
     if (!state || !unit) return;
     if (!this._is3dActive || !this.renderer3d?.camera) return;
-    // Only engage if player manually zoomed WAY in (dist < 18); otherwise stay 100% motionless!
-    if ((this.renderer3d.camera.goalDistance || 26) >= 18.0) return;
+    // Only engage if player manually zoomed WAY in (dist < 22); otherwise stay 100% motionless!
+    if ((this.renderer3d.camera.goalDistance || 31) >= 22.0) return;
     const pts = this._collectUnitEnvelopePoints(state, unit, reachableTiles, []);
     if (!pts.length) return;
     this.renderer3d.camera.ensurePointsFitZoomOutOnly(pts, this.viewW || 1280, this.viewH || 720, 0.8);
   }
 
-  frameTwoTiles3D(state, tileA, tileB, immediate = false) {
+  frameTwoTiles3D(state, tileA, tileB, immediate = false, opts = null) {
     if (!state || !tileA || !tileB) return;
     this._squadEyeActive = false;
     const e1 = isInBounds(state, Math.round(tileA.x), Math.round(tileA.y)) ? getElevation(state, Math.round(tileA.x), Math.round(tileA.y)) : 0;
     const e2 = isInBounds(state, Math.round(tileB.x), Math.round(tileB.y)) ? getElevation(state, Math.round(tileB.x), Math.round(tileB.y)) : 0;
-    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 1280, this.viewH || 720);
+    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 1280, this.viewH || 720, null, opts);
     const pA = this._isoFn(tileA.x, tileA.y, e1);
     const pB = this._isoFn(tileB.x, tileB.y, e2);
     const mx = (tileA.x + tileB.x) * 0.5;
@@ -3100,13 +3103,13 @@ export class Renderer {
   /**
    * Focus a single tactical target (e.g. HQ Satellite [9,4]) strictly ZOOM-OUT ONLY (never auto-zooms in!).
    */
-  focusSingleTile3D(state, gx, gy, radiusTiles = 3.5, immediate = false) {
+  focusSingleTile3D(state, gx, gy, radiusTiles = 3.5, immediate = false, opts = null) {
     if (!state || gx == null || gy == null) return;
     this._squadEyeActive = false;
     const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
     const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
     const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
-    this.renderer3d?.camera.focusSingleTile(gx, gy, elev, immediate, this.viewW || 1280, this.viewH || 720, radiusTiles);
+    this.renderer3d?.camera.focusSingleTile(gx, gy, elev, immediate, this.viewW || 1280, this.viewH || 720, radiusTiles, null, opts);
     const w = this._isoFn(gx, gy, elev);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
@@ -3177,14 +3180,35 @@ export class Renderer {
    * @param {number} canvasY
    * @returns {{ x: number, y: number } | null}
    */
-  screenToMapTile(state, canvasX, canvasY) {
+  screenToMapTile(state, canvasX, canvasY, opts = null) {
     if (!state || !state.grid) return null;
     if (this._is3dActive && this.renderer3d?.available) {
-      return this.renderer3d.screenToMapTile(state, canvasX, canvasY);
+      return this.renderer3d.screenToMapTile(state, canvasX, canvasY, opts);
     }
     const wx = (canvasX - this.viewW * 0.5) / this.zoom + this.camX;
     const wy = (canvasY - this.viewH * 0.5) / this.zoom + this.camY;
     return screenToIsoWithElevation(state, wx, wy);
+  }
+
+  /**
+   * Project map tile (gx, gy) + optional world vertical lift yOffset to viewport canvas pixel { x, y, visible }.
+   * Works seamlessly in both 3D WebGL mode and 2D/2.5D isometric modes (used for magnetic advice target capture!).
+   */
+  projectTileToScreen(state, gx, gy, yOffset = 0) {
+    if (!state || !state.grid || gx == null || gy == null) return null;
+    if (this._is3dActive && this.renderer3d?.available) {
+      return this.renderer3d.projectTileToScreen(state, gx, gy, yOffset);
+    }
+    const elev = isInBounds(state, Math.round(gx), Math.round(gy))
+      ? getElevation(state, Math.round(gx), Math.round(gy))
+      : 0;
+    const iso = this._isoFn(gx, gy, elev);
+    const z = this.zoom || 1;
+    return {
+      x: (iso.x - this.camX) * z + this.viewW * 0.5,
+      y: (iso.y - this.camY - yOffset * 18) * z + this.viewH * 0.5,
+      visible: true
+    };
   }
 
   /**
