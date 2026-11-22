@@ -470,6 +470,10 @@ export const I18N = {
     // ── Commanders ──
     'commander.section_title': 'КОМАНДИР ОПЕРАЦИИ',
     'commander.reroll': 'Ротация штаба',
+    'commander.reroll_count': 'Ротация штаба ({left}/{max})',
+    'commander.reroll_exhausted': 'Ротация (0/{max}) — лимит',
+    'commander.reroll_hint': 'Обновить кандидатов штаба (осталось {left} из {max})',
+    'commander.reroll_limit_tip': 'Попытки ротации штаба исчерпаны (макс. {max}). Выберите командира из текущего состава',
     'commander.selected': 'Назначен',
     'commander.rarity.common': 'ШТАТНЫЙ',
     'commander.rarity.uncommon': 'ОПЫТНЫЙ',
@@ -1908,6 +1912,10 @@ export const I18N = {
     // ── Commanders ──
     'commander.section_title': 'TASK FORCE COMMANDER',
     'commander.reroll': 'Rotate Staff',
+    'commander.reroll_count': 'Rotate Staff ({left}/{max})',
+    'commander.reroll_exhausted': 'Rotate (0/{max}) — limit',
+    'commander.reroll_hint': 'Draft new staff candidates ({left} of {max} left)',
+    'commander.reroll_limit_tip': 'Staff rotation attempts exhausted (max {max}). Choose a commander from the current roster',
     'commander.selected': 'Assigned',
     'commander.rarity.common': 'STANDARD',
     'commander.rarity.uncommon': 'VETERAN',

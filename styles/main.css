@@ -5836,3 +5836,14 @@ button, select {
 .mode-ruby:hover { border-color: rgba(251, 113, 133, 0.88) !important; box-shadow: 0 10px 26px rgba(244, 63, 94, 0.22) !important; }
 .mm-ico-ruby { background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(251, 113, 133, 0.50); color: #fda4af; }
 .mm-badge-ruby { background: rgba(244, 63, 94, 0.22) !important; border-color: rgba(251, 113, 133, 0.58) !important; color: #fecdd3 !important; }
+
+/* Staff Rotation Exhausted (0/5 Limit) */
+.btn-limit-reached,
+.btn-limit-reached:disabled {
+  background: rgba(30, 39, 51, 0.85) !important;
+  border-color: rgba(148, 163, 184, 0.34) !important;
+  color: #94a3b8 !important;
+  cursor: not-allowed !important;
+  opacity: 0.82 !important;
+  box-shadow: none !important;
+}

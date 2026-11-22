@@ -203,6 +203,8 @@ export class GameLoop {
     this.stopCinemaDemo();
     soundEngine.init();
     this.lastLaunchConfig = launchConfig;
+    // Reset staff rotation attempts (5/5) for the next battle preparation session!
+    this.ui.resetCommanderRerolls?.();
 
     this.state = createInitialState({
       scenarioId: launchConfig.scenarioId,

@@ -89,6 +89,9 @@ export class UIManager {
     this._cmdScratchState = null;
     this.commanderPool = [];
     this.selectedCommanderId = null;
+    this.cmdRerollMax = 5;
+    this.cmdRerollsLeft = 5;
+    this._lastBriefSessionScenario = null;
     this.lastState = null;
     this.lastUiState = null;
 
@@ -526,6 +529,11 @@ export class UIManager {
   showBriefing(scenarioId) {
     const sc = getScenarioById(scenarioId) || SCENARIOS[0];
     if (!sc) return;
+    // Reset staff rotation counter (5/5) when starting a fresh Free Battle setup after another mode!
+    if (sc.id === 'free_battle' && this._lastBriefSessionScenario && this._lastBriefSessionScenario !== 'free_battle') {
+      this.resetCommanderRerolls();
+    }
+    this._lastBriefSessionScenario = sc.id;
     this.selectedScenarioId = sc.id;
     this.briefWeather = sc.defaultWeather || 'clear';
     this.briefFaction = sc.playerFaction || 'blue';
@@ -534,6 +542,13 @@ export class UIManager {
     }
     this._el('briefing-screen')?.classList.remove('hidden');
     this.renderBriefing();
+  }
+
+  resetCommanderRerolls() {
+    this.cmdRerollsLeft = this.cmdRerollMax;
+    this.commanderPool = [];
+    this._cmdScratchState = null;
+    this.selectedCommanderId = null;
   }
 
   _initBriefCommanderPool() {
@@ -546,6 +561,11 @@ export class UIManager {
   }
 
   rerollBriefCommanders() {
+    if (this.cmdRerollsLeft <= 0) {
+      this.renderBriefing();
+      return false;
+    }
+    this.cmdRerollsLeft = Math.max(0, this.cmdRerollsLeft - 1);
     if (!this._cmdScratchState) {
       this._initBriefCommanderPool();
     } else {
@@ -556,6 +576,7 @@ export class UIManager {
     if (!this._isHidden('army-screen')) {
       this.renderArmyBuilder();
     }
+    return true;
   }
 
   getSelectedCommander() {
@@ -1141,7 +1162,19 @@ export class UIManager {
     const cmdTitle = this._el('br-cmd-title');
     if (cmdTitle) cmdTitle.textContent = t(lang, 'commander.section_title');
     const rerollBtn = this._el('br-cmd-reroll');
-    if (rerollBtn) rerollBtn.textContent = t(lang, 'commander.reroll');
+    if (rerollBtn) {
+      const exhausted = this.cmdRerollsLeft <= 0;
+      rerollBtn.disabled = exhausted;
+      rerollBtn.classList.toggle('btn-limit-reached', exhausted);
+      rerollBtn.textContent = exhausted
+        ? t(lang, 'commander.reroll_exhausted', { max: this.cmdRerollMax })
+        : t(lang, 'commander.reroll_count', { left: this.cmdRerollsLeft, max: this.cmdRerollMax });
+      const tip = exhausted
+        ? t(lang, 'commander.reroll_limit_tip', { max: this.cmdRerollMax })
+        : t(lang, 'commander.reroll_hint', { left: this.cmdRerollsLeft, max: this.cmdRerollMax });
+      rerollBtn.title = tip;
+      if (rerollBtn.parentElement) rerollBtn.parentElement.title = exhausted ? tip : '';
+    }
 
     const poolEl = this._el('br-cmd-pool');
     if (poolEl) {
