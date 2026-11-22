@@ -10,118 +10,110 @@
 <body>
   <div id="app">
 
-    <!-- ═══ SCREEN 1: TITLE & CLEAN TACTICAL MAIN MENU ═══ -->
-    <section id="title-screen">
+    <!-- ═══ SCREEN 1: FROSTPUNK-STYLE FULLSCREEN LIVE 3D PANORAMA MAIN MENU ═══ -->
+    <section id="title-screen" class="fp-panorama-screen">
       <canvas id="title-bg-canvas"></canvas>
-      <div class="title-topbar">
-        <span class="title-mode-pill" id="title-mode-tag">MODE: COMMAND TABLET</span>
-        <div class="title-controls">
-          <button class="btn btn-sm btn-title-quiet" id="title-career-btn" type="button"></button>
-          <button class="btn btn-sm btn-title-quiet" id="title-cheatsheet-btn" type="button"></button>
-          <button class="btn btn-sm btn-title-quiet active-toggle" id="title-beginner-btn" type="button"></button>
-          <button class="btn btn-sm btn-title-quiet" id="title-mute-btn" type="button"></button>
-          <button class="btn btn-sm btn-title-quiet" id="title-lang-btn" type="button"></button>
-        </div>
-      </div>
-      <div class="title-main title-main-clean">
-        <header class="title-header title-header-clean">
-          <h1 id="title-heading">СЕРАЯ ЗОНА</h1>
-          <div class="subtitle" id="title-subtitle"></div>
+      <div class="fp-left-scrim" aria-hidden="true"></div>
+
+      <div class="fp-menu-rail">
+        <header class="fp-brand-block">
+          <h1 id="title-heading" class="fp-steel-logo">СЕРАЯ ЗОНА</h1>
+          <div class="fp-logo-rule" aria-hidden="true"></div>
+          <div class="fp-subtitle" id="title-subtitle"></div>
         </header>
 
-        <!-- THREE PRIMARY SHOWCASE ROUTES: Flagship Bakhmut (Gold), Quick Training (Emerald) & Live 3D Cinema Demo (Ruby-Amber) -->
-        <div class="menu-dual-routes menu-hero-trio" id="newbie-hero">
-          <div class="menu-route-card route-campaign">
-            <div class="mr-top">
-              <span class="mr-icon mr-icon-gold" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              </span>
-              <span class="mr-kicker" id="mr-camp-kicker"></span>
-            </div>
-            <div class="mr-title" id="mr-camp-title"></div>
-            <div class="mr-sub" id="mr-camp-sub"></div>
-            <div class="mr-actions">
-              <button class="btn menu-cta-gold" id="menu-route-bakhmut" type="button"></button>
-              <button class="btn menu-sublink" id="menu-mode-missions" type="button"></button>
-            </div>
-          </div>
+        <nav class="fp-nav-list" id="newbie-hero" aria-label="Главное меню">
+          <button class="fp-nav-item fp-nav-continue hidden" id="menu-continue-btn" type="button">
+            <span class="fp-nav-label" id="menu-continue-label">ПРОДОЛЖИТЬ БОЙ</span>
+            <span class="fp-nav-meta" id="menu-continue-meta"></span>
+          </button>
+          <button class="fp-nav-item fp-nav-primary" id="menu-route-bakhmut" type="button">
+            <span class="fp-nav-label" id="menu-campaign-label">НОВАЯ КАМПАНИЯ (БИТВА ЗА ПЛАЦДАРМ)</span>
+          </button>
+          <button class="fp-nav-item" id="hero-start-tut1-btn" type="button">
+            <span class="fp-nav-label" id="menu-training-label">УЧЕБНЫЙ ПОЛИГОН (ДЛЯ НОВИЧКА)</span>
+          </button>
+          <button class="fp-nav-item" id="menu-mode-demo" type="button">
+            <span class="fp-nav-label" id="menu-demo-label">АВТОБОЙ (ДЕМО-РЕЖИМ)</span>
+          </button>
+          <button class="fp-nav-item" id="menu-settings-btn" type="button">
+            <span class="fp-nav-label" id="menu-settings-label">ГРАФИКА И ЗВУК</span>
+          </button>
+        </nav>
 
-          <div class="menu-route-card route-training">
-            <div class="mr-top">
-              <span class="mr-icon mr-icon-emerald" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
-              </span>
-              <span class="mr-kicker" id="nh-kicker"></span>
-            </div>
-            <div class="mr-title" id="mr-train-title"></div>
-            <div class="mr-sub" id="nh-sub"></div>
-            <div class="mr-actions">
-              <button class="btn menu-cta-emerald" id="hero-start-tut1-btn" type="button"></button>
-              <button class="nh-reset-tut-btn hidden" id="hero-reset-tut-btn" type="button"></button>
-            </div>
-          </div>
+        <div class="fp-secondary-links">
+          <button class="fp-sub-link" id="menu-mode-missions" type="button"></button>
+          <button class="fp-sub-link" id="menu-mode-free" type="button"></button>
+          <button class="fp-sub-link" id="menu-mode-hangar" type="button"></button>
+          <button class="fp-sub-link" id="menu-mode-puzzles" type="button"></button>
+          <button class="fp-sub-link" id="title-career-btn" type="button"></button>
+          <button class="fp-sub-link" id="title-lang-btn" type="button"></button>
+          <button class="fp-sub-link hidden" id="hero-reset-tut-btn" type="button"></button>
+          <button class="hidden" id="title-cheatsheet-btn" type="button"></button>
+          <button class="hidden" id="title-beginner-btn" type="button"></button>
+          <button class="hidden" id="title-mute-btn" type="button"></button>
+        </div>
+      </div>
 
-          <div class="menu-route-card route-cinema">
-            <div class="mr-top">
-              <span class="mr-icon mr-icon-ruby" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
-              </span>
-              <span class="mr-kicker" id="mr-demo-kicker"></span>
-            </div>
-            <div class="mr-title" id="mm-demo-t"></div>
-            <div class="mr-sub" id="mm-demo-d"></div>
-            <div class="mr-actions">
-              <button class="btn menu-cta-ruby" id="menu-mode-demo" type="button"></button>
-            </div>
+      <!-- EXPANDABLE ALL-OPERATIONS SELECTOR OVERLAY -->
+      <div class="missions-drawer fp-missions-overlay hidden" id="missions-drawer">
+        <div class="missions-drawer-head">
+          <div class="title-tabs" id="title-tabs">
+            <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
+            <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
+          </div>
+          <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
+        </div>
+        <div id="scenario-grid"></div>
+      </div>
+    </section>
+
+    <!-- ═══ GRAPHICS & AUDIO SETTINGS MODAL (EU4-STYLE 3-LEVEL GRAPHICS + SOUND) ═══ -->
+    <section id="settings-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel settings-box">
+        <div class="panel-header">
+          <h2 id="set-title">ГРАФИКА И ЗВУК</h2>
+          <button class="btn btn-sm btn-primary" id="set-close-top" type="button">×</button>
+        </div>
+
+        <div class="set-section">
+          <div class="set-sec-label" id="set-gfx-label"></div>
+          <div class="eu4-gfx-grid">
+            <button class="eu4-gfx-card" id="set-gfx-min" data-gfx="schematic" type="button">
+              <strong id="set-gfx-min-t">МИНИМУМ</strong>
+              <span id="set-gfx-min-d">Штабная схема 2D</span>
+            </button>
+            <button class="eu4-gfx-card" id="set-gfx-med" data-gfx="hd25d" type="button">
+              <strong id="set-gfx-med-t">СРЕДНИЙ</strong>
+              <span id="set-gfx-med-d">2.5D детализация</span>
+            </button>
+            <button class="eu4-gfx-card active" id="set-gfx-ultra" data-gfx="3d" type="button">
+              <strong id="set-gfx-ultra-t">УЛЬТРА 3D</strong>
+              <span id="set-gfx-ultra-d">Макс. детализация</span>
+            </button>
           </div>
         </div>
 
-        <!-- 3 CONTRASTING SECONDARY MODE CARDS (Steel Blue, Copper, Teal) -->
-        <div class="menu-modes-grid menu-modes-4 menu-modes-3" id="menu-modes-grid">
-          <button class="menu-mode-card mode-steel" id="menu-mode-free" type="button">
-            <span class="mm-head">
-              <span class="mm-ico mm-ico-steel" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
-              </span>
-              <span class="mm-title" id="mm-free-t"></span>
-              <span class="mm-badge mm-badge-steel">30 PT</span>
-            </span>
-            <span class="mm-desc" id="mm-free-d"></span>
-          </button>
-
-          <button class="menu-mode-card mode-copper" id="menu-mode-puzzles" type="button">
-            <span class="mm-head">
-              <span class="mm-ico mm-ico-copper" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M3 17h7m-3.5-3.5v7"/></svg>
-              </span>
-              <span class="mm-title" id="mm-puzzles-t"></span>
-              <span class="mm-badge mm-badge-copper" id="mm-puzzles-badge">0/8</span>
-            </span>
-            <span class="mm-desc" id="mm-puzzles-d"></span>
-          </button>
-
-          <button class="menu-mode-card mode-teal" id="menu-mode-hangar" type="button">
-            <span class="mm-head">
-              <span class="mm-ico mm-ico-teal" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 15h18l-2 4H5l-2-4z"/><path d="M7 15l2-5h6l2 5"/><line x1="15" y1="12" x2="22" y2="12"/></svg>
-              </span>
-              <span class="mm-title" id="mm-hangar-t"></span>
-              <span class="mm-badge mm-badge-teal">26 3D</span>
-            </span>
-            <span class="mm-desc" id="mm-hangar-d"></span>
-          </button>
+        <div class="set-section">
+          <div class="set-sec-label" id="set-audio-label"></div>
+          <div class="set-audio-row">
+            <label for="set-master-vol" id="set-vol-master-lbl"></label>
+            <input type="range" id="set-master-vol" min="0" max="100" value="85">
+            <button class="btn btn-sm" id="set-mute-btn" type="button"></button>
+          </div>
+          <div class="set-audio-row">
+            <label for="set-radio-vol" id="set-vol-radio-lbl"></label>
+            <input type="range" id="set-radio-vol" min="0" max="100" value="90">
+          </div>
         </div>
 
-        <!-- EXPANDABLE MISSION & TUTORIAL SELECTOR DRAWER -->
-        <div class="missions-drawer hidden" id="missions-drawer">
-          <div class="missions-drawer-head">
-            <div class="title-tabs" id="title-tabs">
-              <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
-              <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
-            </div>
-            <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
-          </div>
-          <div id="scenario-grid"></div>
+        <div class="set-section set-lang-row">
+          <span class="set-sec-label" id="set-lang-label"></span>
+          <button class="btn btn-cyan" id="set-lang-btn" type="button">RU / EN</button>
+        </div>
+
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="set-close-btn" type="button"></button>
         </div>
       </div>
     </section>

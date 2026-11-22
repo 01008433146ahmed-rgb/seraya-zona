@@ -37,6 +37,7 @@ import { soundEngine } from './view/sound.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
 import { hangar3d } from './view/hangar3d.js';
+import { titleDiorama3d } from './view/titleDiorama3d.js';
 import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
 import {
   getReconCastRange,
@@ -52,7 +53,10 @@ import {
   recordPuzzleSolved,
   recordHangarInspect,
   recordEwDestroyed,
-  resetTutorialProgress
+  resetTutorialProgress,
+  saveActiveMatch,
+  loadActiveMatch,
+  clearActiveMatch
 } from './view/storage.js';
 
 function sleep(ms) {
@@ -120,6 +124,29 @@ export class GameLoop {
     this.ui.bindHandlers({
       onUiClick: () => soundEngine.playUiClick(),
       onStartScenario: (cfg) => this.startMatch(cfg),
+      onContinueSavedMatch: () => this.continueSavedMatch(),
+      onQuickStartCampaign: (scId = 'bridgehead_2026') => this.startMatch({
+        scenarioId: scId,
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        seamlessFromMenu: true,
+        skipFlyover: true,
+        skipOpsBrief: true
+      }),
+      onOpenSettings: () => {
+        this.ui._lastGfxMode = this.uiState.graphicsMode || this._savedGfxMode || '3d';
+        this.ui.showSettingsModal(this.ui._lastGfxMode);
+      },
+      onSetGraphicsMode: (mode) => this.setGraphicsMode(mode),
+      onSetMasterVolume: (vol) => {
+        if (soundEngine.masterGain && soundEngine.ctx) {
+          soundEngine.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)) * 0.48, soundEngine.ctx.currentTime, 0.04);
+        }
+      },
+      onSetRadioVolume: (vol) => {
+        this._radioVolume = Math.max(0, Math.min(1, vol));
+      },
       onToggleLang: () => this.toggleLanguage(),
       onToggleMute: () => this.toggleMute(),
       onSelectUnit: (uid) => this.selectUnitById(uid),
@@ -263,20 +290,31 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
 
-    this.ui.showGameScreen();
+    // Capture live Frostpunk panorama camera pose BEFORE dissolving title screen for zero-cut handoff!
+    const fromTitle = !document.getElementById('title-screen')?.classList.contains('hidden');
+    const handoffPose = fromTitle ? titleDiorama3d.getCameraPose?.() : null;
+
+    this.ui.showGameScreen({ seamless: Boolean(fromTitle) });
     this.renderer.resize();
-    this.renderer.zoom = 1.38;
+    this.renderer.zoom = 1.32;
     this.centerOnPlayerArmy(true);
     this.uiState.tilt3dPreset = 'std';
-    this.renderer.alignCamera3DToFront(this.state, true);
+    if (handoffPose && this.uiState.graphicsMode === '3d') {
+      // Seamless Frostpunk 0.7s camera lift: start from exact diorama pose & smoothly rise into full open front overview!
+      this.renderer.adoptCamera3DPose(handoffPose);
+      this.renderer.alignCamera3DToFullOverview(this.state, false);
+    } else {
+      this.renderer.alignCamera3DToFullOverview(this.state, true);
+    }
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
+    this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');
 
-    // Auto-start Pre-Battle Tactical Drone Flyover ONLY in Campaign & Free Battle when 3D is active
-    // Strictly disabled in Tutorials (Lessons 1–3) & Cinema Demo!
+    // Auto-start Pre-Battle Tactical Drone Flyover ONLY in Campaign & Free Battle when 3D is active and not seamless menu lift
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
+      !launchConfig?.seamlessFromMenu &&
       !this.state.scenario?.isTutorial &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
@@ -295,18 +333,21 @@ export class GameLoop {
       }
       this._cleanupFlyoverUi();
       this.renderer.resize();
-      this.renderer.alignCamera3DToFront(this.state, true);
+      this.renderer.alignCamera3DToFullOverview(this.state, true);
     }
 
     this.ui.announcePhase(this.state);
     soundEngine.playAdvisorPtt();
 
-    // Show concise Pre-Battle Ops Staff Tactical Card on Campaign missions when Flyover is off/2D
+    // Show concise Pre-Battle Ops Staff Tactical Card only when not launched seamlessly from main menu
     const isCampaignMission =
-      !this.state.scenario?.isTutorial && this.state.scenarioId !== 'free_battle';
+      !launchConfig?.skipOpsBrief &&
+      !launchConfig?.seamlessFromMenu &&
+      !this.state.scenario?.isTutorial &&
+      this.state.scenarioId !== 'free_battle';
     if (isCampaignMission) {
       this.ui.showOpsBriefing(this.state);
-    } else if (!this.tutorialShown && !this.state.scenario?.isTutorial) {
+    } else if (!this.tutorialShown && !launchConfig?.seamlessFromMenu && !this.state.scenario?.isTutorial) {
       this.tutorialShown = true;
       this.ui.showTutorial();
     }
@@ -488,6 +529,9 @@ export class GameLoop {
   }
 
   returnToMenu() {
+    if (this.inGame && this.state && !this.state.over && !this._demoMode) {
+      this._autosaveActiveMatch();
+    }
     this.stopCinemaDemo();
     this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
@@ -708,28 +752,87 @@ export class GameLoop {
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
-  toggleGraphicsMode() {
+  _autosaveActiveMatch() {
+    if (!this.state || this.state.over || this._demoMode) return;
+    try {
+      saveActiveMatch(serializeState(this.state), {
+        scenarioId: this.state.scenarioId,
+        turn: this.state.turn,
+        stage: this.state.operationStage || 1
+      });
+    } catch (_) {
+      // ignore storage quota issues
+    }
+  }
+
+  continueSavedMatch() {
+    const saved = loadActiveMatch();
+    if (!saved || !saved.stateJson) return;
+    try {
+      const restored = deserializeState(saved.stateJson);
+      this.stopCinemaDemo();
+      soundEngine.init();
+      const fromTitle = !document.getElementById('title-screen')?.classList.contains('hidden');
+      const handoffPose = fromTitle ? titleDiorama3d.getCameraPose?.() : null;
+
+      this.state = restored;
+      this.state.lang = this.ui.lang;
+      this.inGame = true;
+      this.aiRunning = false;
+      this._matchSession = (this._matchSession || 0) + 1;
+      this.uiState.graphicsMode = this._savedGfxMode || '3d';
+      this.uiState.cameraMode = 'optic';
+      this.uiState.hoverPath = null;
+      this.uiState.hoveredEnemy = null;
+      this.renderer?.resetMatchVisuals?.();
+
+      this.ui.showGameScreen({ seamless: Boolean(fromTitle) });
+      this.renderer.resize();
+      if (handoffPose && this.uiState.graphicsMode === '3d') {
+        this.renderer.adoptCamera3DPose(handoffPose);
+        this.renderer.alignCamera3DToFullOverview(this.state, false);
+      } else {
+        this.renderer.alignCamera3DToFullOverview(this.state, true);
+      }
+      this._recomputeHighlights();
+      this.ui.updateHud(this.state, this.uiState);
+      soundEngine.startAmbient(this.state.weather || 'clear');
+      soundEngine.playAdvisorPtt();
+      this.ui.announcePhase(this.state);
+    } catch (_) {
+      clearActiveMatch();
+      this.ui.renderTitleScreen();
+    }
+  }
+
+  setGraphicsMode(mode) {
+    if (mode !== 'schematic' && mode !== 'hd25d' && mode !== '3d') return;
     if (this.renderer?.isPreBattleFlyoverActive?.()) {
       this.skipPreBattleFlyover();
     }
-    const order = ['hd25d', '3d', 'schematic'];
-    const cur = this.uiState.graphicsMode || 'hd25d';
-    const next = order[(order.indexOf(cur) + 1) % order.length];
-    this.uiState.graphicsMode = next;
-    this._savedGfxMode = next;
-    this.profile = updateSavedSettings({ graphicsMode: next });
+    this.uiState.graphicsMode = mode;
+    this._savedGfxMode = mode;
+    this.ui._lastGfxMode = mode;
+    this.profile = updateSavedSettings({ graphicsMode: mode });
     soundEngine.playRadioClick();
     if (this.state) {
-      if (next === '3d') {
+      if (mode === '3d') {
         this.renderer?.resize();
         this.uiState.tilt3dPreset = 'std';
-        this.renderer?.alignCamera3DToFront(this.state, true);
+        this.renderer?.alignCamera3DToFullOverview(this.state, false);
       }
       this.ui.updateHud(this.state, this.uiState);
       if (this.inGame && this.renderer) {
         this.renderer.render(this.state, this.uiState);
       }
     }
+  }
+
+  toggleGraphicsMode() {
+    const order = ['schematic', 'hd25d', '3d'];
+    const cur = this.uiState.graphicsMode || '3d';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.setGraphicsMode(next);
   }
 
   toggleBeginnerMode() {

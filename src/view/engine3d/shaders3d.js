@@ -400,7 +400,7 @@ void main() {
     // High-contrast steel-grey FLIR WHOT terrain & architecture (guaranteed 22-44% readable background
     // on both DAY & NIGHT maps via 3-axis facet normals + triplanar texture detail + road/concrete warmth!)
     float facet = 0.21 + max(N.y, 0.0) * 0.11 + abs(N.x) * 0.08 + abs(N.z) * 0.05 + rim * 0.14;
-    float texLum = dot(texC, vec3(0.30, 0.55, 0.15));
+    float texLum = dot(albedo, vec3(0.30, 0.55, 0.15));
     float matWarmth = smoothstep(0.10, 0.44, vMat.x) * 0.075; // concrete walls & asphalt roads stand out cleanly
     float baseCold = clamp(facet + (texLum - 0.5) * 0.14 + matWarmth, 0.20, 0.44);
     float rawHeat = vMat.y + heatBoost + uEmissive * 0.72 + isHotFire * 0.65 + emberGlow * 0.70;

@@ -81,7 +81,7 @@ export const GAME_CONSTANTS = Object.freeze({
   HQ_CAPTURE_GUARD_RADIUS: 2
 });
 
-export const TIME_OF_DAY_ORDER = Object.freeze(['day', 'dusk', 'night', 'dawn']);
+export const TIME_OF_DAY_ORDER = Object.freeze(['dawn', 'day', 'dusk', 'night']);
 
 export const TIME_OF_DAY = Object.freeze({
   day: Object.freeze({
@@ -142,10 +142,11 @@ export const TIME_OF_DAY = Object.freeze({
   })
 });
 
-export function getTimeOfDayForTurn(turn) {
+export function getTimeOfDayForTurn(turn, startTime = 'day') {
   const safeTurn = Math.max(1, Number.isFinite(turn) ? Math.floor(turn) : 1);
-  const idx = Math.floor((safeTurn - 1) / GAME_CONSTANTS.TIME_OF_DAY_TURNS) % TIME_OF_DAY_ORDER.length;
-  return TIME_OF_DAY_ORDER[idx];
+  const startIdx = Math.max(0, TIME_OF_DAY_ORDER.indexOf(startTime));
+  const step = Math.floor((safeTurn - 1) / GAME_CONSTANTS.TIME_OF_DAY_TURNS);
+  return TIME_OF_DAY_ORDER[(startIdx + step) % TIME_OF_DAY_ORDER.length];
 }
 
 export const AI_DIFFICULTIES = Object.freeze({
@@ -600,6 +601,26 @@ export const TERRAIN = Object.freeze({
     mineDamage: 0,
     baseHeight: 0,
     minimapColor: '#7a7a6a'
+  }),
+  pontoon: Object.freeze({
+    id: 'pontoon',
+    nameKey: 'terrain.pontoon.name',
+    descKey: 'terrain.pontoon.desc',
+    cover: 0,
+    moveCost: 2,
+    concealment: 0,
+    blocksLos: false,
+    vehiclePassable: true,
+    footPassable: true,
+    navalPassable: false,
+    isRoad: false,
+    isWaterCrossing: true,
+    destructible: true,
+    hp: 70,
+    degradesTo: 'water',
+    mineDamage: 0,
+    baseHeight: 0,
+    minimapColor: '#527788'
   }),
   urban_block: Object.freeze({
     id: 'urban_block',
@@ -1600,6 +1621,55 @@ export const HQ_SUPPORT = Object.freeze({
 });
 
 export const SCENARIOS = Object.freeze([
+  Object.freeze({
+    id: 'bridgehead_2026',
+    iconTag: 'OP1',
+    diff: 'medium',
+    width: 22,
+    height: 15,
+    mapGen: 'bridgehead',
+    defaultWeather: 'clear',
+    defaultTimeOfDay: 'dawn',
+    hasThreeStages: true,
+    playerFaction: 'blue',
+    aiFaction: 'red',
+    budget: 34,
+    nameKey: 'scenario.bridgehead_2026.name',
+    descKey: 'scenario.bridgehead_2026.desc',
+    objKey: 'scenario.bridgehead_2026.obj',
+    tipsKey: 'scenario.bridgehead_2026.tips',
+    lessonKey: 'scenario.bridgehead_2026.lesson',
+    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    supplyHubs: Object.freeze([
+      Object.freeze({ team: 'player', x: 10, y: 13, radius: 6 }),
+      Object.freeze({ team: 'enemy', x: 11, y: 1, radius: 6 })
+    ]),
+    presetForces: Object.freeze({
+      player: Object.freeze([
+        { id: 'tnk', n: 1 },
+        { id: 'apc', n: 1 },
+        { id: 'ass', n: 1 },
+        { id: 'inf', n: 2 },
+        { id: 'atg', n: 1 },
+        { id: 'eng', n: 1 },
+        { id: 'rec', n: 1 },
+        { id: 'fpv_fiber', n: 1 },
+        { id: 'fpv', n: 1 },
+        { id: 'mor', n: 1 },
+        { id: 'supply_truck', n: 1 }
+      ]),
+      enemy: Object.freeze([
+        { id: 'tnk', n: 1 },
+        { id: 'apc', n: 2 },
+        { id: 'inf', n: 2 },
+        { id: 'atg', n: 1 },
+        { id: 'ew', n: 1 },
+        { id: 'mor', n: 1 },
+        { id: 'fpv', n: 1 },
+        { id: 'supply_truck', n: 1 }
+      ])
+    })
+  }),
   Object.freeze({
     id: 'kyiv_highway_2022',
     iconTag: 'HWY',

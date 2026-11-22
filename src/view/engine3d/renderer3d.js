@@ -38,6 +38,19 @@ import { getUnitRig3D } from './unitCatalog3d.js';
 import { PreBattleFlyover } from '../preBattleFlyover.js';
 
 function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
+  if (timeOfDay === 'dawn') {
+    // Frostpunk-inspired golden-amber oblique sunrise cutting across river mist & cold slate horizon!
+    return {
+      skyClear: [0.16, 0.14, 0.18],
+      lightDir: [0.86, 0.28, -0.42],
+      lightCol: [1.24, 0.86, 0.52],
+      skyCol: [0.34, 0.42, 0.58],
+      groundCol: [0.15, 0.12, 0.11],
+      fogCol: [0.22, 0.20, 0.22],
+      fogStart: 20,
+      fogEnd: 74
+    };
+  }
   if (timeOfDay === 'night') {
     // Crisp cold silver-blue moonlight with strong roof/trench/road contour readability (ZERO pitch-black void!)
     return {
@@ -142,6 +155,8 @@ export class Renderer3D {
     this._duelCam = null; // Stage 2: Dramatic Over-the-Turret/Shoulder Action Duel 3D Camera
     this._preStrikeGhosts = []; // Live target snapshots kept alive until exact millisecond of detonation
     this._burntWrecks = []; // Smoldering charred vehicle/position husks left right after detonation
+    this._smoothedLight = null; // Continuous smooth Time-of-Day lighting blend across turns
+    this._wreckSmokeAccum = 0;
     this.flyover = new PreBattleFlyover(); // Pre-Battle Drone Flyover Staging Intro
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
@@ -1534,7 +1549,9 @@ export class Renderer3D {
 
     const gl = this.gl;
     const sh = this.shaders;
-    const light = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
+    const targetLight = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
+    // Smooth continuous Time-of-Day lighting blend across turns (dawn -> day -> dusk -> night)
+    const light = this._blendLighting(targetLight, dtMs);
 
     // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Action Duel Cam OR FPV Strike Cam!
     const fpvStep = this._updateInWorldFpvCam(state, dtMs, timeSec);
@@ -1947,6 +1964,89 @@ export class Renderer3D {
       }
     }
 
+    // Persistent Battlefield Memory: render ALL charred armored wrecks stored in state.wrecks
+    // (stay on the battlefield until match end with rising black smoke columns & grant infantry cover!)
+    const persistentWrecks = Array.isArray(state.wrecks) ? state.wrecks : [];
+    this._wreckSmokeAccum += effDtMs;
+    const emitWreckSmoke = this._wreckSmokeAccum >= 180;
+    if (emitWreckSmoke) this._wreckSmokeAccum = 0;
+
+    if (persistentWrecks.length > 0) {
+      const charredScars = [[0, 0.4, 0, 1.5], [0.25, 0.2, 0.15, 1.1], [0, 0, 0, 0], [0, 0, 0, 0]];
+      for (let wi = 0; wi < persistentWrecks.length; wi++) {
+        const w = persistentWrecks[wi];
+        if (!w || !isInBounds(state, w.x, w.y)) continue;
+        if (fog?.[w.y]?.[w.x] === 1 && !uiState.isPanorama) continue;
+        const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
+        const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
+        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.07, w.yaw || 0.4, -0.05, 0.94, 0.88, 0.94);
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? 1.85 : 0.42, recoil: 0, timeSec: 0, seed: 19 + wi });
+        for (let ni = 0; ni < wRig.nodes.length; ni++) {
+          const node = wRig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          // If turret cooked off, offset turret beside the hull as blown-off wreckage!
+          let model = wNodeMats.get(node.name) || wRoot;
+          if (w.turretOff && node.name === 'turret') {
+            model = mat4TRS(wwx + 0.55, wwy + 0.16, wwz + 0.35, 0.48, (w.yaw || 0) + 1.4, 2.85, 0.88, 0.88, 0.88);
+          }
+          const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
+          const buf = this.cache.getOrUpload(bufKey, node.vertices);
+          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.22, 0.19, 0.17] });
+          shadowDrawList.push({ buf, model });
+        }
+        // Continuous rising dark black smoke column + warm ember glow at base of every wreck!
+        if (this.vfx) {
+          if (emitWreckSmoke) {
+            this.vfx._pushParticle({
+              x: wwx + (Math.sin(timeSec * 3.1 + wi) * 0.14),
+              y: wwy + 0.52,
+              z: wwz + (Math.cos(timeSec * 2.7 + wi) * 0.14),
+              vx: 0.32 + Math.sin(timeSec * 0.7 + wi) * 0.14,
+              vy: 1.05 + (wi % 3) * 0.14,
+              vz: -0.18,
+              drag: 0.25,
+              grav: -0.18,
+              age: 0,
+              life: 3.1,
+              size0: 0.42,
+              size1: 1.85,
+              rot: (timeSec + wi) % 6.28,
+              vrot: (wi % 2 === 0 ? 0.55 : -0.55),
+              quad: 0,
+              additive: false,
+              ribbon: false,
+              r0: 0.08, g0: 0.08, b0: 0.085,
+              r1: 0.14, g1: 0.14, b1: 0.15,
+              a0: 0.78, a1: 0.0
+            });
+          }
+          const flick = 0.65 + 0.35 * Math.sin(timeSec * 9.0 + wi * 2.1);
+          this.vfx.emitFrameBillboard(wwx, wwy + 0.44, wwz, 0.72, 1, 1.0, 0.42, 0.10, isFlir ? 0.78 : 0.42 * flick, 0, true);
+        }
+      }
+    }
+
+    // Panorama live convoy trucks physically driving along the dirt/highway road with headlights!
+    const panoConvoys = uiState?.panoramaConvoys;
+    if (Array.isArray(panoConvoys) && panoConvoys.length > 0) {
+      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      for (let ci = 0; ci < panoConvoys.length; ci++) {
+        const cv = panoConvoys[ci];
+        const rig = getUnitRig3D('supply_truck', 'blue');
+        const root = mat4TRS(cv.x, cv.y + 0.02, cv.z, 0, cv.yaw, Math.sin(timeSec * 8 + ci) * 0.015, 1, 1, 1);
+        const nm = rig.computeNodeMatrices(root, { turretYaw: 0, recoil: 0, timeSec, seed: 300 + ci });
+        for (let ni = 0; ni < rig.nodes.length; ni++) {
+          const node = rig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          const buf = this.cache.getOrUpload(`rig:supply_truck:blue:${node.name}`, node.vertices);
+          const model = nm.get(node.name) || root;
+          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+          shadowDrawList.push({ buf, model });
+        }
+      }
+    }
+
     // Draw smoldering charred 3D wrecks left behind right after enemy destruction!
     if (this._burntWrecks.length > 0) {
       const nextWrecks = [];
@@ -2211,6 +2311,12 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, waterTerrain.count);
     }
 
+    // 6a. Frostpunk Atmospheric Immersion Layer: Dawn Sun Shafts, Low River Mist,
+    // Panorama Low-Cloud Wisps, Moving Truck Headlights, Distant Horizon Flashes & Night Searchlights!
+    if (this.vfx) {
+      this._renderAtmosphericLayers3D(state, uiState, effDtMs, timeSec, isFlir, light);
+    }
+
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
     if (this.vfx) {
       this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, this._fireAnchors, isFlir);
@@ -2267,6 +2373,236 @@ export class Renderer3D {
     // 8. ULTRA 3D Multi-Pass Post-Processing (HDR Bloom + WebGL2 Depth SSAO + ACES Filmic!)
     if (usePost) {
       this._runPostProcess(isFlir, timeSec);
+    }
+  }
+
+  _blendLighting(target, dtMs) {
+    if (!this._smoothedLight) {
+      this._smoothedLight = {
+        skyClear: [...target.skyClear],
+        lightDir: [...target.lightDir],
+        lightCol: [...target.lightCol],
+        skyCol: [...target.skyCol],
+        groundCol: [...target.groundCol],
+        fogCol: [...target.fogCol],
+        fogStart: target.fogStart,
+        fogEnd: target.fogEnd
+      };
+      return this._smoothedLight;
+    }
+    const k = clamp((dtMs || 16) * 0.0022, 0.01, 0.16);
+    const s = this._smoothedLight;
+    const lerp3 = (dst, src) => {
+      dst[0] += (src[0] - dst[0]) * k;
+      dst[1] += (src[1] - dst[1]) * k;
+      dst[2] += (src[2] - dst[2]) * k;
+    };
+    lerp3(s.skyClear, target.skyClear);
+    lerp3(s.lightDir, target.lightDir);
+    lerp3(s.lightCol, target.lightCol);
+    lerp3(s.skyCol, target.skyCol);
+    lerp3(s.groundCol, target.groundCol);
+    lerp3(s.fogCol, target.fogCol);
+    s.fogStart += (target.fogStart - s.fogStart) * k;
+    s.fogEnd += (target.fogEnd - s.fogEnd) * k;
+    return s;
+  }
+
+  /**
+   * Procedural Volumetric Atmosphere (ZERO extra texture samplers — uses batched VFX quads/ribbons!):
+   * - Oblique golden dawn/dusk sun shafts slanting across the river crossing & Kurgan ridge
+   * - Low drifting mist hugging the river valley
+   * - Low-altitude cloud wisps gliding past camera during panorama spline angle changes
+   * - Warm directional headlights on moving supply trucks & armor on dirt roads
+   * - Periodic distant frontline artillery flashes on the horizon
+   * - Night phase sweeping base & vehicle searchlight beams
+   */
+  _renderAtmosphericLayers3D(state, uiState, dtMs, timeSec, isFlir, light) {
+    if (isFlir || !this.vfx || !state?.grid) return;
+    const tod = state.timeOfDay || 'day';
+    const isPanorama = Boolean(uiState?.isPanorama);
+    const w = state.width || 20;
+    const h = state.height || 14;
+    const S = TILE_WORLD_SIZE;
+
+    // 1. Oblique Dawn / Dusk Golden Sun Shafts (косые лучи рассвета)
+    if (tod === 'dawn' || tod === 'dusk' || isPanorama) {
+      const isDawn = tod === 'dawn' || isPanorama;
+      const sx = isDawn ? 1.0 : 0.85;
+      const sy = 0.44;
+      const sz = isDawn ? -0.48 : 0.42;
+      const shaftCount = 7;
+      for (let i = 0; i < shaftCount; i++) {
+        const bx = (w * (0.14 + (i / (shaftCount - 1)) * 0.74)) * S + Math.sin(timeSec * 0.18 + i * 1.4) * 1.1;
+        const bz = (h * (0.28 + ((i * 3) % 5) * 0.12)) * S;
+        const by = 0.4;
+        const len = 14.5;
+        const shimmer = 0.72 + 0.28 * Math.sin(timeSec * 0.65 + i * 2.1);
+        const alpha = (isDawn ? 0.105 : 0.085) * shimmer;
+        this.vfx.emitFrameRibbon(
+          bx, by, bz,
+          bx + sx * len, by + sy * len, bz + sz * len,
+          1.45 + (i % 3) * 0.42,
+          isDawn ? 1.0 : 1.0,
+          isDawn ? 0.78 : 0.56,
+          isDawn ? 0.42 : 0.28,
+          alpha,
+          true
+        );
+      }
+    }
+
+    // 2. Low Valley River Mist (туман в низине у реки)
+    if (tod === 'dawn' || tod === 'night' || state.weather === 'fog_wind' || isPanorama) {
+      const mistStep = 2;
+      const mistAlphaBase = isPanorama ? 0.21 : tod === 'dawn' ? 0.16 : state.weather === 'fog_wind' ? 0.24 : 0.12;
+      const mr = tod === 'dawn' || isPanorama ? 0.78 : tod === 'night' ? 0.34 : 0.74;
+      const mg = tod === 'dawn' || isPanorama ? 0.76 : tod === 'night' ? 0.44 : 0.77;
+      const mb = tod === 'dawn' || isPanorama ? 0.80 : tod === 'night' ? 0.60 : 0.80;
+      for (let gy = 0; gy < h; gy += mistStep) {
+        for (let gx = 0; gx < w; gx += mistStep) {
+          const tile = state.grid[gy]?.[gx];
+          if (!tile) continue;
+          const elev = getElevation(state, gx, gy);
+          if (tile.type !== 'water' && tile.type !== 'bridge' && tile.type !== 'pontoon' && elev > 0) continue;
+          const drift = ((timeSec * 0.36 + gx * 0.7 + gy * 1.1) % 3.2) - 1.6;
+          const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
+          if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.5, wz, 4.5)) continue;
+          const pulse = 0.75 + 0.25 * Math.sin(timeSec * 0.55 + gx * 0.9 + gy * 0.6);
+          this.vfx.emitFrameBillboard(
+            wx + drift * 0.8,
+            wy + 0.45 + Math.sin(timeSec * 0.4 + gx) * 0.14,
+            wz + Math.cos(timeSec * 0.32 + gy) * 0.35,
+            3.6 + ((gx + gy) % 3) * 0.75,
+            0,
+            mr, mg, mb,
+            mistAlphaBase * pulse,
+            timeSec * 0.06 + gx,
+            false
+          );
+        }
+      }
+    }
+
+    // 3. Soft Low-Altitude Cloud Wisps gliding through view during panorama spline camera transitions
+    const cloudWisp = Number(uiState?.panoramaCloudWisp) || 0;
+    if (cloudWisp > 0.02) {
+      const eye = this.camera.eyePos;
+      const dx = this.camera.targetX - eye[0];
+      const dy = this.camera.targetY - eye[1];
+      const dz = this.camera.targetZ - eye[2];
+      const dLen = Math.hypot(dx, dy, dz) || 1;
+      const fx = dx / dLen, fy = dy / dLen, fz = dz / dLen;
+      const rx = -fz, rz = fx;
+      const rLen = Math.hypot(rx, rz) || 1;
+      for (let c = 0; c < 6; c++) {
+        const distAhead = 4.2 + c * 1.35;
+        const side = ((c - 2.5) * 2.1) + Math.sin(timeSec * 0.9 + c * 1.7) * 1.4;
+        const vert = ((c % 3) - 1) * 0.95;
+        this.vfx.emitFrameBillboard(
+          eye[0] + fx * distAhead + (rx / rLen) * side,
+          eye[1] + fy * distAhead + vert,
+          eye[2] + fz * distAhead + (rz / rLen) * side,
+          5.4 + (c % 2) * 2.1,
+          0,
+          0.76, 0.77, 0.82,
+          0.22 * cloudWisp,
+          timeSec * 0.08 + c * 1.1,
+          false
+        );
+      }
+    }
+
+    // 4. Warm Headlight Cones on Supply Trucks & Armored Vehicles (dawn / dusk / night / panorama!)
+    if (tod === 'dawn' || tod === 'dusk' || tod === 'night' || isPanorama) {
+      const headAlpha = tod === 'night' ? 0.34 : 0.24;
+      const units = state.units || [];
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive || u.embarkedInId != null) continue;
+        if (u.typeId !== 'supply_truck' && u.typeId !== 'apc' && u.typeId !== 'tnk' && u.typeId !== 'tec') continue;
+        const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+        const yaw = this._unitFacingYaw.get(u.uid) ?? (u.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5);
+        const fx = Math.cos(yaw), fz = -Math.sin(yaw);
+        const rx = -fz, rz = fx;
+        const beamLen = u.typeId === 'supply_truck' ? 3.4 : 2.5;
+        for (const side of [-0.22, 0.22]) {
+          const hx = wx + fx * 0.62 + rx * side;
+          const hy = wy + 0.36;
+          const hz = wz + fz * 0.62 + rz * side;
+          this.vfx.emitFrameBillboard(hx, hy, hz, 0.36, 2, 1.0, 0.94, 0.72, headAlpha * 2.2, 0, true);
+          this.vfx.emitFrameRibbon(
+            hx, hy, hz,
+            hx + fx * beamLen, Math.max(0.08, hy - 0.26), hz + fz * beamLen,
+            0.32,
+            1.0, 0.90, 0.62,
+            headAlpha,
+            true
+          );
+        }
+      }
+      // Also render moving panorama convoy trucks with blazing headlights along the dirt highway!
+      const convoys = uiState?.panoramaConvoys;
+      if (Array.isArray(convoys)) {
+        for (let ci = 0; ci < convoys.length; ci++) {
+          const cv = convoys[ci];
+          const [hx, hy, hz] = [cv.x, cv.y + 0.38, cv.z];
+          const fx = Math.cos(cv.yaw), fz = -Math.sin(cv.yaw);
+          const rx = -fz, rz = fx;
+          for (const side of [-0.22, 0.22]) {
+            const lx = hx + fx * 0.55 + rx * side;
+            const lz = hz + fz * 0.55 + rz * side;
+            this.vfx.emitFrameBillboard(lx, hy, lz, 0.44, 2, 1.0, 0.95, 0.74, 0.85, 0, true);
+            this.vfx.emitFrameRibbon(
+              lx, hy, lz,
+              lx + fx * 3.8, Math.max(0.08, hy - 0.28), lz + fz * 3.8,
+              0.38,
+              1.0, 0.90, 0.64,
+              0.32,
+              true
+            );
+          }
+        }
+      }
+    }
+
+    // 5. Periodic Distant Horizon Flashes (редкие вспышки на горизонте)
+    if (isPanorama || tod === 'dawn' || tod === 'dusk' || tod === 'night') {
+      for (let f = 0; f < 3; f++) {
+        const period = 4.6 + f * 2.3;
+        const ph = (timeSec + f * 1.9) % period;
+        if (ph < 0.38) {
+          const env = Math.sin((ph / 0.38) * Math.PI);
+          const fx = (w * (0.18 + f * 0.32) + Math.sin(Math.floor(timeSec / period) * 7.1 + f) * 2.5) * S;
+          const fz = -2.2 * S;
+          const fy = 2.4 + (f % 2) * 0.9;
+          this.vfx.emitFrameBillboard(fx, fy, fz, 7.5 + env * 5.0, 1, 1.0, 0.56, 0.18, 0.38 * env, 0, true);
+          this.vfx.emitFrameBillboard(fx, fy - 0.6, fz, 2.8 + env * 1.6, 2, 1.0, 0.88, 0.52, 0.62 * env, 0, true);
+        }
+      }
+    }
+
+    // 6. Night Phase Sweeping Volumetric Searchlights (ночная фаза с прожекторами!)
+    if (tod === 'night') {
+      const hubs = (state.units || []).filter((u) => u && u.alive && (u.typeId === 'hq_bunker' || u.typeId === 'sam' || u.typeId === 'ew'));
+      for (let i = 0; i < Math.min(4, hubs.length); i++) {
+        const u = hubs[i];
+        const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+        const sweep = Math.sin(timeSec * (0.48 + i * 0.11) + i * 2.2) * 1.15;
+        const baseAng = u.team === 'player' ? -Math.PI * 0.5 : Math.PI * 0.5;
+        const ang = baseAng + sweep;
+        const dx = Math.cos(ang) * 9.5;
+        const dz = Math.sin(ang) * 9.5;
+        this.vfx.emitFrameBillboard(wx, wy + 1.05, wz, 0.55, 2, 0.86, 0.94, 1.0, 0.82, 0, true);
+        this.vfx.emitFrameRibbon(
+          wx, wy + 1.05, wz,
+          wx + dx, wy + 0.12, wz + dz,
+          0.68,
+          0.72, 0.88, 1.0,
+          0.20,
+          true
+        );
+      }
     }
   }
 

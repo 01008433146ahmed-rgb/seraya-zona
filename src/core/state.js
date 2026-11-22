@@ -30,6 +30,8 @@ export const ACTION_MODES = Object.freeze([
   'engineer_fort',
   'engineer_disarm',
   'engineer_repair',
+  'engineer_pontoon',
+  'drill_entrench',
   'repair',
   'resupply'
 ]);
@@ -102,7 +104,11 @@ function createEmptyGrid(width, height, state) {
         mineOwner: null,
         mineDetectedBy: [],
         variant: nextRandInt(state, 0, 9999),
-        scorched: false
+        scorched: false,
+        antiDroneNet: false,
+        felledTrees: false,
+        hasWreck: false,
+        craterDepth: 0
       });
       elevRow.push(0);
       pFogRow.push(1);
@@ -235,6 +241,12 @@ export function createInitialState(options = {}) {
     rerBearings: [],
     intelContacts: [],
 
+    // Persistent Battlefield Memory & Operation Stage Progression
+    wrecks: [],
+    cutSupplyConvoys: [],
+    operationStage: 1,
+    stageHistory: [],
+
     // Off-map Command Assets (100% symmetrical pool for Player & AI)
     hqSupport: {
       player: createTeamHqSupport(scenario, 'player'),
@@ -316,6 +328,10 @@ export function deserializeState(json) {
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
+  parsed.wrecks = Array.isArray(parsed.wrecks) ? parsed.wrecks : [];
+  parsed.cutSupplyConvoys = Array.isArray(parsed.cutSupplyConvoys) ? parsed.cutSupplyConvoys : [];
+  parsed.operationStage = Number.isFinite(parsed.operationStage) ? parsed.operationStage : 1;
+  parsed.stageHistory = Array.isArray(parsed.stageHistory) ? parsed.stageHistory : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
   parsed.turnSummary = Array.isArray(parsed.turnSummary) ? parsed.turnSummary : [];
   parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [] };
@@ -366,7 +382,8 @@ export function deserializeState(json) {
 export function syncTimeOfDay(state) {
   if (!state) return { changed: false, prev: 'day', next: 'day' };
   const prev = state.timeOfDay || 'day';
-  const next = getTimeOfDayForTurn(state.turn || 1);
+  const startPhase = state.scenario?.defaultTimeOfDay || 'day';
+  const next = getTimeOfDayForTurn(state.turn || 1, startPhase);
   state.timeOfDay = next;
   return { changed: prev !== next, prev, next };
 }

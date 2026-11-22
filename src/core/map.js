@@ -730,11 +730,155 @@ function genTutorial3(state) {
   setTileTerrain(state, 7, 8, 'forest');
 }
 
+function genBridgehead(state) {
+  const w = state.width;
+  const h = state.height;
+  const midX = Math.floor(w / 2); // ~11
+  const bridgeX = midX - 1;       // 10
+  const pontoonX = Math.min(w - 5, midX + 5); // 16
+  const westFordX = Math.max(3, midX - 6);    // 5
+
+  // 1. Sculpted river valley (elev 0), ravines, staging ridges (elev 1), and commanding Kurgan hill (elev 2..3)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let elev = 1;
+      const riverCenter = 6.6 + Math.sin(x * 0.34) * 0.65;
+      const distRiver = Math.abs(y - riverCenter);
+      if (distRiver < 1.35) {
+        elev = 0; // Low river basin
+      } else if ((x >= 3 && x <= 4 && y >= 9 && y <= 11) || (x >= w - 5 && x <= w - 4 && y >= 4 && y <= 5)) {
+        elev = 0; // Flanking ravines / gullies
+      } else if (y <= 3 && x >= bridgeX - 2 && x <= bridgeX + 3) {
+        // Commanding Kurgan Hill overlooking the crossing!
+        const dKurgan = Math.hypot((x - (bridgeX + 0.5)) * 0.9, (y - 1.5) * 1.15);
+        elev = dKurgan < 1.45 ? 3 : dKurgan < 2.6 ? 2 : 1;
+      } else if (y >= 10 && y <= 12 && (x <= 5 || x >= w - 6)) {
+        elev = 2; // Southern flanking observation rises
+      } else if (y === 8 && (x === bridgeX - 2 || x === bridgeX + 2)) {
+        elev = 2; // Overlook knolls facing the bridge
+      }
+      setTileElevation(state, x, y, elev);
+    }
+  }
+
+  // 2. Winding river channel across the unified map
+  for (let x = 0; x < w; x++) {
+    const ry = Math.round(6.5 + Math.sin(x * 0.34) * 0.6);
+    for (let dy = 0; dy <= 1; dy++) {
+      const yy = Math.max(4, Math.min(h - 5, ry + dy));
+      setTileTerrain(state, x, yy, 'water');
+      setTileElevation(state, x, yy, 0);
+    }
+  }
+
+  // 3. Main supply highway + cross-front dirt roads
+  for (let y = 0; y < h; y++) {
+    const isRiverTile = getTile(state, bridgeX, y)?.type === 'water';
+    setTileTerrain(state, bridgeX, y, isRiverTile ? 'bridge' : 'road');
+    if (isRiverTile) {
+      // Twin-lane reinforced capital bridge deck
+      setTileTerrain(state, bridgeX + 1, y, 'bridge');
+    }
+  }
+  // Connect twin lane south/north bridgehead apron
+  for (const [rx, ry] of [[bridgeX + 1, 5], [bridgeX + 1, 8], [bridgeX + 1, 9]]) {
+    if (isInBounds(state, rx, ry) && getTile(state, rx, ry)?.type !== 'water') {
+      setTileTerrain(state, rx, ry, 'road');
+    }
+  }
+  // Lateral dirt supply tracks south (y=11) & north (y=4) reaching flanking crossings
+  for (let x = westFordX; x <= pontoonX + 1; x++) {
+    if (isInBounds(state, x, 11) && getTile(state, x, 11)?.type !== 'water') setTileTerrain(state, x, 11, 'road');
+    if (isInBounds(state, x, 4) && getTile(state, x, 4)?.type !== 'water') setTileTerrain(state, x, 4, 'road');
+  }
+  // Eastern pontoon crossing approach roads + pre-emplaced side pontoon/ford road
+  for (let y = 4; y <= 11; y++) {
+    const tile = getTile(state, pontoonX, y);
+    if (!tile) continue;
+    if (tile.type === 'water') {
+      setTileTerrain(state, pontoonX, y, 'pontoon');
+    } else {
+      setTileTerrain(state, pontoonX, y, 'road');
+    }
+  }
+  // Western shallow engineer crossing approaches (water stays open for engineer_pontoon!)
+  for (let y = 4; y <= 11; y++) {
+    const tile = getTile(state, westFordX, y);
+    if (tile && tile.type !== 'water') setTileTerrain(state, westFordX, y, 'road');
+  }
+
+  // 4. Overhead Anti-Drone Net Frames spanning key highway supply segments!
+  for (const [nx, ny] of [[bridgeX, 9], [bridgeX, 10], [bridgeX, 11], [bridgeX, 4], [bridgeX, 3]]) {
+    const t = getTile(state, nx, ny);
+    if (t && t.type === 'road') t.antiDroneNet = true;
+  }
+
+  // 5. Forest windbreaks (лесополосы) along flanks & approaches
+  const windbreaks = [
+    [2, 9], [3, 9], [2, 10], [3, 10], [4, 10],
+    [6, 9], [7, 9], [14, 9], [15, 9], [18, 9], [19, 9], [19, 10],
+    [2, 4], [3, 4], [3, 3], [6, 3], [7, 3],
+    [14, 3], [15, 3], [18, 3], [19, 4], [19, 3], [18, 5]
+  ];
+  for (const [fx, fy] of windbreaks) {
+    const t = getTile(state, fx, fy);
+    if (t && t.type === 'grass') setTileTerrain(state, fx, fy, 'forest');
+  }
+
+  // 6. Zigzag trenches & bridgehead village buildings/ruins
+  const trenches = [
+    [8, 8], [9, 9], [12, 9], [13, 8],
+    [8, 5], [9, 5], [12, 5], [13, 5],
+    [9, 2], [11, 2], [12, 2], [15, 5], [17, 5]
+  ];
+  for (const [tx, ty] of trenches) {
+    const t = getTile(state, tx, ty);
+    if (t && t.type !== 'water' && t.type !== 'bridge' && t.type !== 'pontoon') {
+      setTileTerrain(state, tx, ty, 'trench');
+    }
+  }
+  const structures = [
+    [7, 10, 'building'], [13, 10, 'ruins'], [8, 4, 'building'],
+    [12, 4, 'building'], [14, 4, 'ruins'], [7, 5, 'ruins'],
+    [10, 2, 'bunker'], [11, 3, 'ruins']
+  ];
+  for (const [bx, by, btype] of structures) {
+    const t = getTile(state, bx, by);
+    if (t && t.type !== 'water' && t.type !== 'bridge' && t.type !== 'pontoon' && t.type !== 'road') {
+      setTileTerrain(state, bx, by, btype);
+    }
+  }
+
+  // 7. Battle-scarred craters & 2 persistent charred armored wrecks on the bridgehead approaches!
+  for (const [cx, cy] of [[9, 8], [13, 4], [11, 9], [15, 8]]) {
+    const t = getTile(state, cx, cy);
+    if (t && t.type === 'grass') {
+      setTileTerrain(state, cx, cy, 'crater');
+      t.craterDepth = 1;
+      t.scorched = true;
+    }
+  }
+  state.wrecks = [
+    { id: 'wreck_init_1', typeId: 'tnk', faction: 'red', x: bridgeX - 1, y: 8, yaw: 0.42, turretOff: false },
+    { id: 'wreck_init_2', typeId: 'apc', faction: 'blue', x: bridgeX + 2, y: 5, yaw: -1.15, turretOff: false }
+  ];
+  for (const wr of state.wrecks) {
+    const wt = getTile(state, wr.x, wr.y);
+    if (wt) {
+      wt.hasWreck = true;
+      wt.scorched = true;
+    }
+  }
+}
+
 export function generateMap(state) {
   resetGridToGrass(state);
   const genType = state.scenario?.mapGen || 'random';
 
   switch (genType) {
+    case 'bridgehead':
+      genBridgehead(state);
+      break;
     case 'tutorial_1':
       genTutorial1(state);
       break;

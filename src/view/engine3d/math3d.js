@@ -541,6 +541,55 @@ export class TacticalCamera3D {
   }
 
   /**
+   * Immediately adopt an external camera pose (used for seamless 0.7s Frostpunk menu -> battle handoff!).
+   */
+  adoptPose(pose) {
+    if (!pose) return;
+    this.targetX = pose.targetX ?? this.targetX;
+    this.targetY = pose.targetY ?? this.targetY;
+    this.targetZ = pose.targetZ ?? this.targetZ;
+    this.yaw = pose.yaw ?? this.yaw;
+    this.pitch = pose.pitch ?? this.pitch;
+    this.distance = pose.distance ?? this.distance;
+    this.goalX = this.targetX;
+    this.goalY = this.targetY;
+    this.goalZ = this.targetZ;
+    this.goalYaw = this.yaw;
+    this.goalPitch = this.pitch;
+    this.goalDistance = this.distance;
+  }
+
+  /**
+   * Wide unified commander overview showing the ENTIRE open front, flanks, crossings & rear
+   * while allowing smooth scroll-wheel zoom all the way down to a single trench!
+   */
+  alignToFullFrontOverview(state, immediate = false, viewportW = 1280, viewportH = 720) {
+    const pose = computeFrontCameraPose(state, viewportW, viewportH);
+    const w = state?.width || 20;
+    const h = state?.height || 14;
+    const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
+    const overviewDist = clamp(Math.max(pose.distance * 1.18, mapSpan * 0.62), 20.5, 42.0);
+    this.homeTargetGx = w * 0.5;
+    this.homeTargetGy = h * 0.52;
+    this.homeElev = 0.6;
+    this.homeYaw = pose.yaw;
+    this.homePitch = clamp(pose.pitch + 0.08, 0.52, 0.88);
+    this.homeDistance = overviewDist;
+
+    this.goalYaw = this.homeYaw;
+    this.goalPitch = this.homePitch;
+    this.goalDistance = this.homeDistance;
+    this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, immediate);
+    return {
+      targetGx: this.homeTargetGx,
+      targetGy: this.homeTargetGy,
+      yaw: this.homeYaw,
+      pitch: this.homePitch,
+      distance: this.homeDistance
+    };
+  }
+
+  /**
    * Automatically orient & frame camera behind friendly forces looking straight downrange
    * toward the front line, and store this pose as the map's C-key reset view.
    */
@@ -661,8 +710,8 @@ export class TacticalCamera3D {
   }
 
   zoomByFactor(factor) {
-    // factor > 1 means zoom IN (smaller distance)
-    this.goalDistance = clamp(this.goalDistance / factor, 7.5, 42.0);
+    // factor > 1 means zoom IN (down into any individual trench -> out to full unified front overview!)
+    this.goalDistance = clamp(this.goalDistance / factor, 4.8, 48.0);
   }
 
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {

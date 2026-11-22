@@ -5,6 +5,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 const STORAGE_KEY = 'gz2026_vkplay_profile_v1';
+const ACTIVE_MATCH_KEY = 'gz2026_active_match_v1';
 
 const DEFAULT_SETTINGS = {
   lang: 'ru',
@@ -248,4 +249,52 @@ export function resetTutorialProgress() {
   }
   saveProfile(prof);
   return prof;
+}
+
+/**
+ * Save/load active battle snapshot for the Main Menu "ПРОДОЛЖИТЬ БОЙ" button.
+ */
+export function saveActiveMatch(serializedState, meta = {}) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    if (!serializedState || typeof serializedState !== 'string') return false;
+    const payload = {
+      v: 1,
+      savedAt: Date.now(),
+      scenarioId: meta.scenarioId || 'bridgehead_2026',
+      turn: Math.max(1, Math.floor(Number(meta.turn) || 1)),
+      stage: Math.max(1, Math.floor(Number(meta.stage) || 1)),
+      stateJson: serializedState
+    };
+    window.localStorage.setItem(ACTIVE_MATCH_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadActiveMatch() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(ACTIVE_MATCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.stateJson !== 'string') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function hasActiveMatch() {
+  return Boolean(loadActiveMatch());
+}
+
+export function clearActiveMatch() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(ACTIVE_MATCH_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }

@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { computeCommanderCareer } from './storage.js';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import {
   damageTracker,
@@ -450,6 +450,12 @@ export class UIManager {
   }
 
   showTitle() {
+    if (this._dissolveTimer) {
+      clearTimeout(this._dissolveTimer);
+      this._dissolveTimer = null;
+    }
+    this._el('title-screen')?.classList.remove('fp-dissolving');
+    this._el('settings-modal')?.classList.add('hidden');
     this._el('briefing-screen')?.classList.add('hidden');
     this._el('ops-brief-modal')?.classList.add('hidden');
     this._el('tutorial-modal')?.classList.add('hidden');
@@ -650,17 +656,70 @@ export class UIManager {
     }
   }
 
-  showGameScreen() {
+  showGameScreen(options = {}) {
     this.hideBriefing();
     this.hideOpsBriefing();
     this.hideTutorial();
+    this.hideSettingsModal();
     this._el('gameover-modal')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._hideArmyBudgetToast();
     this._hideArmyRoleTooltip();
     this.hideIntelPopover();
+
+    const titleEl = this._el('title-screen');
+    const gameEl = this._el('game-screen');
+    if (options.seamless && titleEl && !titleEl.classList.contains('hidden') && gameEl) {
+      if (this._dissolveTimer) clearTimeout(this._dissolveTimer);
+      this._el('army-screen')?.classList.add('hidden');
+      gameEl.classList.remove('hidden');
+      titleEl.classList.add('fp-dissolving');
+      this._dissolveTimer = setTimeout(() => {
+        this._dissolveTimer = null;
+        titleEl.classList.add('hidden');
+        titleEl.classList.remove('fp-dissolving');
+        this._stopTitleBgAnim();
+      }, 720);
+      return;
+    }
     this._showScreen('game-screen');
+  }
+
+  showSettingsModal(graphicsMode = '3d') {
+    const modal = this._el('settings-modal');
+    if (!modal) return;
+    this.syncSettingsModal(graphicsMode);
+    modal.classList.remove('hidden');
+  }
+
+  hideSettingsModal() {
+    this._el('settings-modal')?.classList.add('hidden');
+  }
+
+  syncSettingsModal(graphicsMode = '3d') {
+    const lang = this.lang;
+    const setTxt = (id, text) => {
+      const el = this._el(id);
+      if (el) el.textContent = text;
+    };
+    setTxt('set-title', t(lang, 'settings.title'));
+    setTxt('set-gfx-label', t(lang, 'settings.gfx_label'));
+    setTxt('set-gfx-min-t', t(lang, 'settings.gfx_min_t'));
+    setTxt('set-gfx-min-d', t(lang, 'settings.gfx_min_d'));
+    setTxt('set-gfx-med-t', t(lang, 'settings.gfx_med_t'));
+    setTxt('set-gfx-med-d', t(lang, 'settings.gfx_med_d'));
+    setTxt('set-gfx-ultra-t', t(lang, 'settings.gfx_ultra_t'));
+    setTxt('set-gfx-ultra-d', t(lang, 'settings.gfx_ultra_d'));
+    setTxt('set-audio-label', t(lang, 'settings.audio_label'));
+    setTxt('set-vol-master-lbl', t(lang, 'settings.vol_master'));
+    setTxt('set-vol-radio-lbl', t(lang, 'settings.vol_radio'));
+    setTxt('set-lang-label', t(lang, 'settings.lang_label'));
+    setTxt('set-close-btn', t(lang, 'settings.close'));
+    setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute_on' : 'hud.mute_off'));
+    for (const [id, mode] of [['set-gfx-min', 'schematic'], ['set-gfx-med', 'hd25d'], ['set-gfx-ultra', '3d']]) {
+      this._el(id)?.classList.toggle('active', graphicsMode === mode);
+    }
   }
 
   showTutorial() {
@@ -729,29 +788,31 @@ export class UIManager {
 
     if (hero) {
       hero.classList.toggle('hero-done', allDone);
-      // Route 1: Flagship Campaign / Battle of Bakhmut (Gold-Amber Accent)
-      setTxt('mr-camp-kicker', t(lang, 'menu.route_bakhmut_kicker'));
-      setTxt('mr-camp-title', t(lang, 'menu.route_bakhmut_title'));
-      setTxt('mr-camp-sub', t(lang, 'menu.route_bakhmut_sub'));
-      setTxt('menu-route-bakhmut', `▶ ${t(lang, 'menu.route_bakhmut_btn')}`);
-      setTxt('menu-mode-missions', t(lang, 'menu.route_all_missions'));
+      setTxt('title-subtitle', t(lang, 'menu.fp_subtitle'));
 
-      // Route 2: Quick Training (Emerald-Green Accent, ZERO technical grey-green tags!)
-      setTxt('nh-kicker', allDone ? t(lang, 'menu.route_train_done') : t(lang, 'menu.route_train_kicker'));
-      setTxt('mr-train-title', t(lang, 'menu.route_train_title'));
-      setTxt(
-        'hero-start-tut1-btn',
-        doneCount === 0 || allDone
-          ? `▶ ${t(lang, 'menu.cta_train')}`
-          : `▶ ${t(lang, 'menu.cta_train_resume', { n: doneCount + 1 })}`
-      );
-      setTxt('nh-sub', t(lang, 'hero.sub'));
+      // Frostpunk Left-Rail Borderless Menu Items (20–26px, #e09f3e primary accent)
+      const savedMatch = loadActiveMatch();
+      const contBtn = this._el('menu-continue-btn');
+      if (contBtn) {
+        contBtn.classList.toggle('hidden', !savedMatch);
+        if (savedMatch) {
+          const scObj = getScenarioById(savedMatch.scenarioId);
+          const scName = scObj ? t(lang, scObj.nameKey) : savedMatch.scenarioId;
+          setTxt('menu-continue-label', t(lang, 'menu.fp_continue'));
+          setTxt('menu-continue-meta', t(lang, 'menu.fp_continue_meta', { turn: savedMatch.turn || 1, scenario: scName }));
+        }
+      }
+      setTxt('menu-campaign-label', t(lang, 'menu.fp_campaign'));
+      setTxt('menu-training-label', t(lang, 'menu.fp_training'));
+      setTxt('menu-demo-label', t(lang, 'menu.fp_autodemo'));
+      setTxt('menu-settings-label', t(lang, 'menu.fp_settings'));
 
-      // Route 3: Flagship Live 3D Cinema Demo (Ruby-Amber Showcase right at the top!)
-      setTxt('mr-demo-kicker', t(lang, 'menu.route_demo_kicker'));
-      setTxt('mm-demo-t', t(lang, 'menu.mode_demo_t'));
-      setTxt('mm-demo-d', t(lang, 'menu.mode_demo_d'));
-      setTxt('menu-mode-demo', `▶ ${t(lang, 'menu.route_demo_btn')}`);
+      // Subtle Secondary Utility Links at bottom-left
+      setTxt('menu-mode-missions', t(lang, 'menu.fp_all_ops'));
+      setTxt('menu-mode-free', t(lang, 'menu.fp_free'));
+      setTxt('menu-mode-hangar', t(lang, 'menu.fp_hangar'));
+      const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
+      setTxt('menu-mode-puzzles', `${t(lang, 'menu.fp_puzzles')} (${pDoneCount}/8)`);
 
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
@@ -760,15 +821,6 @@ export class UIManager {
       }
     }
 
-    // 3 Contrasting Secondary Mode Cards (Steel Blue, Copper, Teal)
-    setTxt('mm-free-t', t(lang, 'menu.mode_free_t'));
-    setTxt('mm-free-d', t(lang, 'menu.mode_free_d'));
-    setTxt('mm-puzzles-t', t(lang, 'menu.mode_puzzles_t'));
-    setTxt('mm-puzzles-d', t(lang, 'menu.mode_puzzles_d'));
-    const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
-    setTxt('mm-puzzles-badge', `${pDoneCount}/8`);
-    setTxt('mm-hangar-t', t(lang, 'menu.mode_hangar_t'));
-    setTxt('mm-hangar-d', t(lang, 'menu.mode_hangar_d'));
     setTxt('missions-back-btn', t(lang, 'menu.missions_back'));
 
     const campTabBtn = this._el('tab-campaign-btn');
@@ -3911,9 +3963,49 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onReturnMenu?.();
     });
+    this._el('menu-continue-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onContinueSavedMatch?.();
+    });
     this._el('menu-route-bakhmut')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this._openScenarioWithNewbieGuard('bakhmut');
+      this.handlers.onQuickStartCampaign?.('bridgehead_2026');
+    });
+    this._el('menu-settings-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenSettings?.();
+    });
+    for (const [id, mode] of [['set-gfx-min', 'schematic'], ['set-gfx-med', 'hd25d'], ['set-gfx-ultra', '3d']]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetGraphicsMode?.(mode);
+        this.syncSettingsModal(mode);
+      });
+    }
+    this._el('set-master-vol')?.addEventListener('input', (e) => {
+      this.handlers.onSetMasterVolume?.(Number(e.target.value) / 100);
+    });
+    this._el('set-radio-vol')?.addEventListener('input', (e) => {
+      this.handlers.onSetRadioVolume?.(Number(e.target.value) / 100);
+    });
+    this._el('set-mute-btn')?.addEventListener('click', () => {
+      this.handlers.onToggleMute?.();
+      this.syncSettingsModal(this._lastGfxMode || '3d');
+    });
+    this._el('set-lang-btn')?.addEventListener('click', () => {
+      this.handlers.onToggleLang?.();
+      this.syncSettingsModal(this._lastGfxMode || '3d');
+    });
+    this._el('set-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+    });
+    this._el('set-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+    });
+    this._el('settings-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('settings-modal')) this.hideSettingsModal();
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

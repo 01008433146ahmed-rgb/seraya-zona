@@ -2865,6 +2865,17 @@ export class Renderer {
     return this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
   }
 
+  adoptCamera3DPose(pose) {
+    if (!this.renderer3d?.camera || !pose) return;
+    this.renderer3d.camera.adoptPose(pose);
+  }
+
+  alignCamera3DToFullOverview(state, immediate = false) {
+    this._tiltPreset = 'std';
+    if (!this.renderer3d?.camera) return null;
+    return this.renderer3d.camera.alignToFullFrontOverview(state, immediate, this.viewW || 1280, this.viewH || 720);
+  }
+
   startPreBattleFlyover(state, opts = {}) {
     return this.renderer3d?.startPreBattleFlyover?.(state, opts) || false;
   }

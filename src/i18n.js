@@ -1468,7 +1468,42 @@ export const I18N = {
     'career.m.clean.t': 'Чистая победа',
     'career.m.clean.d': 'Выиграйте любую миссию без единой потери своих отрядов.',
     'career.m.bakhmut.t': 'Ветеран Бахмута',
-    'career.m.bakhmut.d': 'Одержите победу в городской операции «Битва за Бахмут».'
+    'career.m.bakhmut.d': 'Одержите победу в городской операции «Битва за Бахмут».',
+
+    // ── AAA Immersion Pack: Bridgehead Campaign, Frostpunk Menu, Graphics/Audio, Pontoon, Drill, Radio ──
+    'terrain.pontoon.name': 'Понтонная переправа',
+    'terrain.pontoon.desc': 'Наведённый сапёрами наплавной мост через реку. Пропускает бронетехнику и пехоту, но уязвим для артиллерии.',
+    'scenario.bridgehead_2026.name': 'Битва за Плацдарм',
+    'scenario.bridgehead_2026.desc': 'Единая открытая операция на большом фронте: захват переправы на рассвете, отражение танковой контратаки с воздухом днём и ночной прорыв к господствующему кургану.',
+    'scenario.bridgehead_2026.obj': 'Этап 1: Захватите переправу • Этап 2: Отразите танковую контратаку • Этап 3: Возьмите господствующий курган ночью.',
+    'scenario.bridgehead_2026.tips': 'Берегите капитальный мост или наведите сапёрами понтон на фланге. Окапывайте резервы для золотых пипсов муштры и прикрывайте дорогу снабжения!',
+    'scenario.bridgehead_2026.lesson': 'Успешная операция строится на темпе: захват переправы → закрепление и муштра → точечные удары FPV и ночной штурм высот.',
+
+    'menu.fp_subtitle': 'Тактический симулятор современного боя',
+    'menu.fp_continue': 'ПРОДОЛЖИТЬ БОЙ',
+    'menu.fp_continue_meta': 'Ход {turn} • {scenario}',
+    'menu.fp_campaign': 'НОВАЯ КАМПАНИЯ (БИТВА ЗА ПЛАЦДАРМ)',
+    'menu.fp_training': 'УЧЕБНЫЙ ПОЛИГОН (ДЛЯ НОВИЧКА)',
+    'menu.fp_autodemo': 'АВТОБОЙ (ДЕМО-РЕЖИМ)',
+    'menu.fp_settings': 'ГРАФИКА И ЗВУК',
+    'menu.fp_all_ops': 'Все операции',
+    'menu.fp_free': 'Свободный бой',
+    'menu.fp_hangar': '3D-Ангар',
+    'menu.fp_puzzles': 'Тренажёр',
+
+    'settings.title': 'ГРАФИКА И ЗВУК',
+    'settings.gfx_label': 'Качество графики (переключается мгновенно в бою)',
+    'settings.gfx_min_t': 'МИНИМУМ',
+    'settings.gfx_min_d': 'Штабная схема 2D',
+    'settings.gfx_med_t': 'СРЕДНИЙ',
+    'settings.gfx_med_d': '2.5D детализация',
+    'settings.gfx_ultra_t': 'УЛЬТРА 3D',
+    'settings.gfx_ultra_d': 'Макс. детализация',
+    'settings.audio_label': 'Звук и живая рация',
+    'settings.vol_master': 'Общая громкость',
+    'settings.vol_radio': 'Голос рации и эфир',
+    'settings.lang_label': 'Язык интерфейса',
+    'settings.close': 'Готово'
   },
 
   en: {
@@ -2932,7 +2967,42 @@ export const I18N = {
     'career.m.clean.t': 'Zero-Loss Commander',
     'career.m.clean.d': 'Win any mission without losing a single friendly squad.',
     'career.m.bakhmut.t': 'Bakhmut Veteran',
-    'career.m.bakhmut.d': 'Achieve victory in the urban "Battle of Bakhmut" operation.'
+    'career.m.bakhmut.d': 'Achieve victory in the urban "Battle of Bakhmut" operation.',
+
+    // ── AAA Immersion Pack: Bridgehead Campaign, Frostpunk Menu, Graphics/Audio, Pontoon, Drill, Radio ──
+    'terrain.pontoon.name': 'Pontoon Crossing',
+    'terrain.pontoon.desc': 'Floating engineer bridge spanning the river. Carries armor and infantry across water, vulnerable to artillery.',
+    'scenario.bridgehead_2026.name': 'Battle for the Bridgehead',
+    'scenario.bridgehead_2026.desc': 'Unified open-front 3-stage operation: seize the river crossing at dawn, repel a combined armor-and-air counterattack, and storm the commanding hill by night.',
+    'scenario.bridgehead_2026.obj': 'Stage 1: Seize the Crossing • Stage 2: Repel Tank Counterattack • Stage 3: Night Breakthrough to the Kurgan.',
+    'scenario.bridgehead_2026.tips': 'Protect the main bridge or deploy a flank pontoon with sappers. Drill entrenched squads for golden pips and guard your supply road!',
+    'scenario.bridgehead_2026.lesson': 'Winning operations combine tempo and consolidation: seize crossings, drill dug-in squads, strike armor with FPVs, and push heights under thermal optics.',
+
+    'menu.fp_subtitle': 'Modern Combined-Arms Tactical Command',
+    'menu.fp_continue': 'CONTINUE BATTLE',
+    'menu.fp_continue_meta': 'Turn {turn} • {scenario}',
+    'menu.fp_campaign': 'NEW CAMPAIGN (BATTLE FOR THE BRIDGEHEAD)',
+    'menu.fp_training': 'TRAINING GROUND (NEWCOMER)',
+    'menu.fp_autodemo': 'AUTO-BATTLE (DEMO MODE)',
+    'menu.fp_settings': 'GRAPHICS & AUDIO',
+    'menu.fp_all_ops': 'All Operations',
+    'menu.fp_free': 'Free Battle',
+    'menu.fp_hangar': '3D Hangar',
+    'menu.fp_puzzles': 'Trainer',
+
+    'settings.title': 'GRAPHICS & AUDIO',
+    'settings.gfx_label': 'Graphics Quality (Instant Live Toggle)',
+    'settings.gfx_min_t': 'MINIMUM',
+    'settings.gfx_min_d': '2D Staff Schematic',
+    'settings.gfx_med_t': 'MEDIUM',
+    'settings.gfx_med_d': '2.5D Tactical',
+    'settings.gfx_ultra_t': 'ULTRA 3D',
+    'settings.gfx_ultra_d': 'Max Detail 3D',
+    'settings.audio_label': 'Sound & Live Radio',
+    'settings.vol_master': 'Master Volume',
+    'settings.vol_radio': 'Radio Voice & Comms',
+    'settings.lang_label': 'Interface Language',
+    'settings.close': 'Done'
   }
 };
 
