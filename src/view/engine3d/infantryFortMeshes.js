@@ -45,15 +45,25 @@ function buildInfantryRig(pal) {
   hull.addCylinder(-0.52, 0.18, -0.38, 0.011, 0.011, 0.38, 'y', 5, LOG_WOOD);
   hull.addBox(-0.45, 0.32, -0.38, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
 
-  // Pair A (front-left & inner-right): sprints forward crouched during bounding overwatch
-  const pairA = new MeshBuilder3D();
-  pairA.addSoldier3D(0.18, 0.0, -0.38, -0.12, pal, { scale: 0.99, pose: 'kneel', weapon: 'lmg' });
-  pairA.addSoldier3D(0.24, 0.0,  0.14,  0.10, pal, { scale: 0.97, pose: 'kneel', weapon: 'rifle' });
-
-  // Pair B (inner-left & far-right): covers kneeling while Pair A bounds forward, then swaps!
-  const pairB = new MeshBuilder3D();
-  pairB.addSoldier3D(-0.10, 0.0, -0.14,  0.04, pal, { scale: 1.00, pose: 'stand', weapon: 'rifle' });
-  pairB.addSoldier3D(0.06,  0.0,  0.44, -0.18, pal, { scale: 0.96, pose: 'kneel', weapon: 'rifle' });
+  // 5 distinct volumetric equipped soldiers (losses visible directly by surviving figure count!)
+  const specs = [
+    { name: 'soldier_1', x:  0.22, z: -0.38, rot: -0.10, pose: 'kneel', w: 'lmg',   hp: 0.00, col: [ 0.42,  0.38] },
+    { name: 'soldier_2', x:  0.26, z:  0.12, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.20, col: [ 0.16, -0.12] },
+    { name: 'soldier_3', x: -0.08, z: -0.14, rot:  0.04, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.04,  0.14] },
+    { name: 'soldier_4', x:  0.06, z:  0.44, rot: -0.16, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.26, -0.44] },
+    { name: 'soldier_5', x: -0.26, z:  0.20, rot:  0.12, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.24, -0.20] }
+  ];
+  const soldierNodes = specs.map((sp, idx) => {
+    const mb = new MeshBuilder3D();
+    mb.addSoldier3D(sp.x, 0.0, sp.z, sp.rot, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w });
+    return new RigNode3D(sp.name, mb, {
+      parent: 'hull',
+      animRole: 'squad_soldier',
+      minHpRatio: sp.hp,
+      soldierIdx: idx,
+      colShift: sp.col
+    });
+  });
 
   // Sector 0: Wide unmistakable semicircular light-sandbag arc curving across the entire front!
   const frontBags = new MeshBuilder3D();
@@ -77,8 +87,7 @@ function buildInfantryRig(pal) {
 
   return new UnitRig3D('inf', [
     new RigNode3D('hull', hull),
-    new RigNode3D('pair_a', pairA, { parent: 'hull', animRole: 'squad_pair_a' }),
-    new RigNode3D('pair_b', pairB, { parent: 'hull', animRole: 'squad_pair_b' }),
+    ...soldierNodes,
     new RigNode3D('front_sandbags', frontBags, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('flank_hesco', flankCover, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('camo_comms', overhead, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
@@ -92,8 +101,7 @@ function buildInfantryRig(pal) {
 }
 
 // ── 2. Storm / Assault Infantry Squad (`ass`) ─────────────────────────────
-// ZERO trench square or jersey barrier! Sharp dark-graphite assault wedge led by
-// a large rectangular ballistic assault shield on point-man for instant WARNO silhouette!
+// 5 individual volumetric stormtroopers behind ballistic assault shield!
 
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
@@ -103,36 +111,48 @@ function buildAssaultRig(pal) {
     helmet: [0.10, 0.11, 0.13]
   };
 
-  // Cohesive dark-graphite assault wedge node (`shield_wedge` moves tightly as one spearhead!)
+  // Cohesive dark-graphite assault wedge anchor (`shield_wedge` + 5 individual stormtroopers!)
   const wedge = new MeshBuilder3D();
-  // Point-man directly behind heavy ballistic shield + 2 tight flankers + rear breacher (sharp arrowhead!)
   wedge.addSoldier3D(0.28,  0.0,  0.00,  0.00, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
-  wedge.addSoldier3D(-0.02, 0.0, -0.25, -0.06, darkPal, { scale: 1.00, pose: 'kneel', weapon: 'lmg' });
-  wedge.addSoldier3D(-0.02, 0.0,  0.25,  0.06, darkPal, { scale: 1.00, pose: 'kneel', weapon: 'rifle' });
-  wedge.addSoldier3D(-0.34, 0.0,  0.00,  0.00, darkPal, { scale: 1.00, pose: 'stand', weapon: 'rifle' });
+
+  const stormSpecs = [
+    { name: 'storm_2', x: -0.02, z: -0.26, rot: -0.06, pose: 'kneel', w: 'lmg',   hp: 0.20, col: [ 0.12,  0.26] },
+    { name: 'storm_3', x: -0.02, z:  0.26, rot:  0.06, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.08, -0.26] },
+    { name: 'storm_4', x: -0.32, z: -0.14, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.60, col: [-0.12,  0.14] },
+    { name: 'storm_5', x: -0.32, z:  0.16, rot:  0.00, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.28, -0.16] }
+  ];
+  const stormNodes = stormSpecs.map((sp, idx) => {
+    const mb = new MeshBuilder3D();
+    mb.addSoldier3D(sp.x, 0.0, sp.z, sp.rot, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w });
+    return new RigNode3D(sp.name, mb, {
+      parent: 'assault_wedge',
+      animRole: 'squad_soldier',
+      minHpRatio: sp.hp,
+      soldierIdx: idx + 1,
+      colShift: sp.col
+    });
+  });
 
   // Sector 0 & 1: Prominent matte-black Rectangular Ballistic Assault Shield at the spearhead tip!
   const shield = new MeshBuilder3D();
   shield.addBeveledBox(0.48, 0.38, 0.0, 0.055, 0.62, 0.40, [0.09, 0.10, 0.12], 0.014, { spec: 0.46, heat: 0.24 });
-  // Armored glass viewport slit + high-contrast tactical assault chevron stripe!
   shield.addBox(0.515, 0.53, 0.0, 0.022, 0.075, 0.22, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
   shield.addBox(0.515, 0.39, 0.0, 0.022, 0.055, 0.28, pal.accent, { spec: 0.60, heat: 0.55 });
   shield.addBox(0.515, 0.25, 0.0, 0.022, 0.036, 0.18, [0.84, 0.86, 0.88], { spec: 0.40 });
 
-  // Sector 2: Compact assault demo-satchel & flashbang/smoke canisters tucked inside wedge
   const breachKit = new MeshBuilder3D();
   breachKit.addBox(-0.16, 0.07, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
   for (const oz of [0.08, 0.15]) {
     breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.64, 0.66, 0.68], { spec: 0.42 });
   }
 
-  // Sector 3: Disposable RPG tube slung at rear of wedge
   const rearKit = new MeshBuilder3D();
   rearKit.addCylinder(-0.42, 0.14, 0.16, 0.030, 0.030, 0.52, 'x', 7, [0.22, 0.28, 0.18], { rotY: 0.35, rotZ: 0.25 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
     new RigNode3D('assault_wedge', wedge, { parent: 'hull', animRole: 'shield_wedge' }),
+    ...stormNodes,
     new RigNode3D('ballistic_shield', shield, { parent: 'assault_wedge', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('breach_kit', breachKit, { parent: 'assault_wedge', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_rpg', rearKit, { parent: 'assault_wedge', sectorIdx: 3, hideWhenDestroyed: true })

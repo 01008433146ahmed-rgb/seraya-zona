@@ -4023,25 +4023,42 @@ export class Renderer {
         }
       }
 
-      // Stage 2: Pulsing warning badge when friendly squad is out of ammo or cut off from supply!
-      if (u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 0) || u.inSupply === false)) {
+      // Phase 3: Large unmistakable high-contrast Low-Ammo / Cut-Supply icon badge above cut-off squads!
+      if (u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 1) || u.inSupply === false)) {
         const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
+        const cutOff = u.inSupply === false;
         const warnTxt = t(lang, noAmmo ? 'hud.badge_no_ammo' : 'hud.badge_no_supply');
-        const pulseA = 0.78 + 0.22 * Math.sin(timeSec * 6.5);
+        const pulseA = 0.84 + 0.16 * Math.sin(timeSec * 6.0);
         ctx.save();
         ctx.globalAlpha = pulseA;
-        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const ww = ctx.measureText(warnTxt).width + 12;
-        const wyBadge = by + 12;
-        ctx.fillStyle = noAmmo ? 'rgba(127, 29, 29, 0.94)' : 'rgba(120, 53, 15, 0.94)';
-        ctx.fillRect(sp.x - ww * 0.5, wyBadge, ww, 16);
-        ctx.strokeStyle = noAmmo ? '#f87171' : '#fbbf24';
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(sp.x - ww * 0.5, wyBadge, ww, 16);
-        ctx.fillStyle = '#fff7ed';
-        ctx.textAlign = 'center';
+        ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+        const ww = ctx.measureText(warnTxt).width + 30;
+        const wh = 24;
+        const wyBadge = by + 13;
+        const lx = sp.x - ww * 0.5;
+        ctx.fillStyle = noAmmo || cutOff ? 'rgba(136, 22, 22, 0.96)' : 'rgba(133, 62, 14, 0.95)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(lx, wyBadge, ww, wh, 5);
+        else ctx.rect(lx, wyBadge, ww, wh);
+        ctx.fill();
+        ctx.strokeStyle = noAmmo || cutOff ? '#fca5a5' : '#fcd34d';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        // Crisp procedural ammo-shell / crossed-supply icon on left
+        const ix = lx + 11;
+        const iy = wyBadge + wh * 0.5;
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(ix - 2.5, iy - 5, 5, 10);
+        ctx.strokeStyle = '#ff4d4d';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(ix - 6, iy - 6);
+        ctx.lineTo(ix + 6, iy + 6);
+        ctx.stroke();
+        ctx.fillStyle = '#fffbeb';
+        ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(warnTxt, sp.x, wyBadge + 8);
+        ctx.fillText(warnTxt, lx + 22, wyBadge + wh * 0.5);
         ctx.restore();
       }
 

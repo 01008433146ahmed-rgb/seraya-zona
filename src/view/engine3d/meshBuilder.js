@@ -868,8 +868,11 @@ export class RigNode3D {
     this.pivot = opts.pivot || [0, 0, 0]; // local offset relative to parent
     this.sectorIdx = opts.sectorIdx ?? -1; // 0..3 Battleships armor sector binding (-1 = core hull)
     this.hideWhenDestroyed = Boolean(opts.hideWhenDestroyed);
-    this.animRole = opts.animRole || null; // 'turret' | 'barrel' | 'rotor' | 'radar' | 'flag' | 'hover'
+    this.animRole = opts.animRole || null; // 'turret' | 'barrel' | 'rotor' | 'radar' | 'flag' | 'hover' | 'squad_soldier'
     this.baseRot = opts.baseRot || [0, 0, 0];
+    this.minHpRatio = opts.minHpRatio ?? -1; // Hide individual soldier when squad HP ratio <= minHpRatio (visual casualties!)
+    this.soldierIdx = opts.soldierIdx ?? -1;
+    this.colShift = opts.colShift || null;   // [dx, dz] shift to form single-file column on bridges & pontoons
   }
 }
 
@@ -919,6 +922,29 @@ export class UnitRig3D {
         ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
       } else if (n.animRole === 'flag') {
         ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
+      } else if (n.animRole === 'squad_soldier') {
+        const sIdx = Math.max(0, n.soldierIdx || 0);
+        if (anim.onBridge && n.colShift) {
+          // Single-file tactical bridge/pontoon crossing column!
+          tx += n.colShift[0];
+          tz += n.colShift[1];
+        }
+        if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
+          const ph = (anim.marchPhase || 0) * 4.6 + (sIdx % 2 === 1 ? Math.PI : 0) + sIdx * 0.45;
+          const s = Math.sin(ph);
+          if (s > 0) {
+            tx += s * 0.18;
+            ty += Math.abs(Math.sin(ph * 2.8)) * 0.065;
+            rz -= 0.15 * s; // crouched forward sprint!
+          } else {
+            tx += s * 0.06;
+            ty -= 0.08 * Math.abs(s); // kneeling overwatch cover!
+          }
+        } else if (anim.inCover) {
+          // Crouching behind trenches, sandbags, or armored wrecks!
+          ty -= 0.075;
+          rz -= 0.06;
+        }
       } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
         // Infantry tactical bounding overwatch in pairs during march:
         // one pair crouches & sprints forward while the other holds kneeling cover!

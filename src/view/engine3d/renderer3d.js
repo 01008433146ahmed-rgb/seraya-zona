@@ -576,17 +576,20 @@ export class Renderer3D {
           ? 'fpv_dive'
           : 'tracer';
       if (kind !== 'fpv_dive') {
-        this._fx3d.push({
-          kind: 'muzzle_flash',
-          fromX,
-          fromY,
-          toX,
-          toY,
-          heavy: isHeavy,
-          spawnedVfx: false,
-          elapsed: 0,
-          duration: 185
-        });
+        const flashCount = (meta.spriteType === 'inf' || meta.spriteType === 'ass') ? 3 : 1;
+        for (let f = 0; f < flashCount; f++) {
+          this._fx3d.push({
+            kind: 'muzzle_flash',
+            fromX: fromX + (f - (flashCount - 1) * 0.5) * 0.16,
+            fromY: fromY + (f % 2 === 0 ? -0.10 : 0.10),
+            toX,
+            toY,
+            heavy: isHeavy,
+            spawnedVfx: false,
+            elapsed: -f * 68,
+            duration: 185
+          });
+        }
       }
       const salvoCount = isMrl ? 4 : isBurst ? 3 : 1;
       const salvoDelay = isMrl ? 115 : 75;
@@ -1212,8 +1215,11 @@ export class Renderer3D {
       ? (state.units || []).find((u) => u && u.alive && u.uid === guideStep.unitId) || null
       : null;
     const step1Sig = step1Unit ? `${step1Unit.uid}:${step1Unit.x},${step1Unit.y}` : '';
-    const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
-    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const hpSig = Array.isArray(uiState.hoverPath) && uiState.hoverPath.length >= 2
+      ? uiState.hoverPath.map((p) => `${p.x},${p.y}`).join('>')
+      : '';
+    const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
+    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1397,17 +1403,54 @@ export class Renderer3D {
     }
 
     // 7. Stage 2: Living Logistics 3D Supply Thread Arcs (HQ / Supply Truck -> Frontline Squads)
-    const supplyLinks = this._computeSupplyLinks(state);
-    if (supplyLinks.length > 0) {
-      const strong = !!uiState.showSupplyLines || (sel && (sel.typeId === 'supply_truck' || sel.typeId === 'hq_bunker'));
-      const arcW = strong ? 0.068 : 0.036;
-      const arcA = strong ? 0.72 : 0.34;
-      for (let i = 0; i < supplyLinks.length; i++) {
-        const lnk = supplyLinks[i];
-        const [x0, y0, z0] = tileToWorld3D(lnk.src.x, lnk.src.y, getElevation(state, lnk.src.x, lnk.src.y));
-        const [x1, y1, z1] = tileToWorld3D(lnk.dst.x, lnk.dst.y, getElevation(state, lnk.dst.x, lnk.dst.y));
-        const dist = Math.hypot(x1 - x0, z1 - z0);
-        this._appendRibbonArc3D(batch, x0, y0 + 0.42, z0, x1, y1 + 0.42, z1, Math.min(2.1, 0.65 + dist * 0.16), [0.16, 0.92, 0.56], arcW, arcA, false);
+    // 7a. Phase 3: Terrain-Conforming Color-Coded 3D Move Path Ribbon!
+    //     Emerald Green = Road/Bridge | Amber Yellow = Mud/Forest/Crater/Rough | Cobalt Blue = Pontoon/Ford!
+    const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
+    if (hPath && hPath.length >= 2 && !isHqMode) {
+      const isMudWeather = state.weather === 'mud_thaw';
+      for (let pi = 0; pi < hPath.length - 1; pi++) {
+        const a = hPath[pi];
+        const b = hPath[pi + 1];
+        if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
+        const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
+        const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
+        const bTile = getTile(state, b.x, b.y);
+        const bt = bTile?.type || 'grass';
+        let segCol = [0.20, 0.88, 0.48]; // Emerald green (asphalt road / bridge / firm ground)
+        if (bt === 'pontoon' || bt === 'water') {
+          segCol = [0.22, 0.72, 0.98]; // Cobalt blue (river crossing / pontoon / ford)
+        } else if (
+          bt === 'forest' || bt === 'crater' || bt === 'ruins' || bt === 'trench' ||
+          (isMudWeather && bt !== 'road' && bt !== 'bridge')
+        ) {
+          segCol = [0.96, 0.78, 0.22]; // Amber yellow (mud / rough / churned ground)
+        }
+        const isLast = pi === hPath.length - 2;
+        this._appendRibbonArc3D(batch, x0, y0 + 0.14, z0, x1, y1 + 0.14, z1, 0.06, segCol, 0.14, 0.90, isLast);
+      }
+      const dst = hPath[hPath.length - 1];
+      if (isInBounds(state, dst.x, dst.y)) {
+        const [dx, dy, dz] = tileToWorld3D(dst.x, dst.y, getElevation(state, dst.x, dst.y));
+        const dType = getTile(state, dst.x, dst.y)?.type || 'grass';
+        const dCol = dType === 'pontoon' || dType === 'water'
+          ? [0.24, 0.76, 1.0]
+          : (dType === 'forest' || dType === 'crater' || state.weather === 'mud_thaw') && dType !== 'road' && dType !== 'bridge'
+            ? [0.98, 0.80, 0.24]
+            : [0.20, 0.90, 0.50];
+        batch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.03, dz, S * 0.94, dCol, 0, 0.30, 0.96));
+      }
+    }
+
+    // 7b. Physical Ground Supply Corridor (ZERO floating arcade dot arcs! Dark crimson ONLY when cut off!)
+    const cutUnits = (state.units || []).filter((u) => u && u.alive && u.team === 'player' && u.inSupply === false && u.typeId !== 'hq_bunker');
+    const playerHq = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker');
+    if (cutUnits.length > 0 && playerHq) {
+      const [hx, hy, hz] = tileToWorld3D(playerHq.x, playerHq.y, getElevation(state, playerHq.x, playerHq.y));
+      for (let ci = 0; ci < Math.min(4, cutUnits.length); ci++) {
+        const cu = cutUnits[ci];
+        const [cx, cy, cz] = tileToWorld3D(cu.x, cu.y, getElevation(state, cu.x, cu.y));
+        // Darkened crimson-charcoal ground ribbon along the severed supply line!
+        this._appendRibbonArc3D(batch, hx, hy + 0.12, hz, cx, cy + 0.12, cz, 0.05, [0.46, 0.10, 0.10], 0.095, 0.72, false);
       }
     }
 
@@ -1895,16 +1938,37 @@ export class Renderer3D {
         def?.chassis === 'air_low' ? 1.25 :
         def?.chassis === 'naval' ? -0.14 : 0.02;
 
-      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch, 1, 1, 1);
+      const isOnBridge = Boolean(
+        (march && (getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'bridge' ||
+          getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'pontoon')) ||
+        tile?.type === 'bridge' || tile?.type === 'pontoon'
+      );
+      const isInCover = Boolean(
+        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.hasWreck)
+      );
+      const recoilRec = this._unitRecoil.get(u.uid);
+      const recoilKickPitch = recoilRec && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'art')
+        ? recoilRec.amt * 0.34
+        : 0;
+      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch + recoilKickPitch, 1, 1, 1);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
         recoil,
         marchMode,
         marchPhase,
+        onBridge: isOnBridge,
+        inCover: isInCover,
         timeSec,
         seed: u.uid || 1
       });
+
+      // Subtle bluish-grey diesel engine exhaust haze idling behind armored vehicles & trucks!
+      if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
+        if (((Math.floor(timeSec * 4) + (u.uid || 0) * 3) % 7) === 0 && (dtMs > 0) && Math.sin(timeSec * 25 + u.uid) > 0.85) {
+          this.vfx.spawnDieselExhaust(wx - Math.cos(baseYaw) * 0.76, wy + 0.36, wz + Math.sin(baseYaw) * 0.76, Math.cos(baseYaw), -Math.sin(baseYaw));
+        }
+      }
 
       // Local scar uniforms for damaged/destroyed sectors
       const scars = [
@@ -1920,9 +1984,14 @@ export class Renderer3D {
         }
       }
 
+      const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
         if (!node.vertices || !node.vertices.length) continue;
+        // Phase 3: Individual infantry figures vanish visually as squad takes casualties!
+        if (node.minHpRatio > 0 && hpRatio <= node.minHpRatio) {
+          continue;
+        }
         // Physically remove destroyed ERA bricks / skirts / masts!
         if (node.hideWhenDestroyed && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED) {
           continue;
@@ -2251,8 +2320,8 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
-    // 5d+. Stage 2: Draw Persistent 3D Track Ruts, Flying 3D Cargo Supply Drones & Ammo Crate Drops
-    this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir);
+    // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
+    this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
@@ -2957,7 +3026,7 @@ export class Renderer3D {
    * animated 3D cargo quadcopters ferrying wooden ammo crates along active supply arcs,
    * and dramatic ammo-crate drop bursts upon resupply!
    */
-  _renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir) {
+  _renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir, uiState = null) {
     const gl = this.gl;
     const rutMesh = this.cache._map.get('prim:track_rut');
     const cargoDrone = this.cache._map.get('prim:cargo_drone');
@@ -2991,35 +3060,94 @@ export class Renderer3D {
       }
     }
 
-    // 2. Animated 3D Logistics Cargo Quadcopters ferrying wooden ammo crates along active supply arcs!
+    // 2. Phase 3 Physical Road Logistics (ZERO arcade dot swarms!):
+    //    Real 3D supply trucks & tactical pickups physically drive along the road/terrain
+    //    from rear supply depots to frontline squads; cut-off routes show a burning truck on the roadside!
     const links = this._computeSupplyLinks(state);
-    if (cargoDrone && links.length > 0) {
-      this._bindPbrAttribs(P, cargoDrone);
-      for (let i = 0; i < links.length; i++) {
+    if (links.length > 0 && !uiState?.isPanorama) {
+      const roadConvoyCount = Math.min(3, links.length);
+      for (let i = 0; i < roadConvoyCount; i++) {
         const lnk = links[i];
         const [x0, y0, z0] = tileToWorld3D(lnk.src.x, lnk.src.y, getElevation(state, lnk.src.x, lnk.src.y));
         const [x1, y1, z1] = tileToWorld3D(lnk.dst.x, lnk.dst.y, getElevation(state, lnk.dst.x, lnk.dst.y));
-        // Ping-pong shuttle flight (outbound loaded with ammo -> brief hover drop -> return trip)
-        const cyc = (timeSec * 0.16 + i * 0.23) % 1.0;
+        // L-shaped road-hugging drive (vertical road leg -> horizontal flank turn) so trucks follow roads cleanly
+        const midX = x0;
+        const midZ = z1;
+        const midY = (y0 + y1) * 0.5;
+        const cyc = (timeSec * 0.10 + i * 0.34) % 1.0;
         const goingOut = cyc < 0.55;
-        const t = goingOut ? cyc / 0.55 : 1.0 - (cyc - 0.55) / 0.45;
-        const dist = Math.hypot(x1 - x0, z1 - z0);
-        const archH = Math.min(2.1, 0.65 + dist * 0.16);
-        const px = x0 + (x1 - x0) * t;
-        const pz = z0 + (z1 - z0) * t;
-        const py = y0 + (y1 - y0) * t + 0.58 + Math.sin(t * Math.PI) * archH + Math.sin(timeSec * 7.5 + i) * 0.05;
-        if (!frustumIntersectsSphere(this.camera.frustum, px, py, pz, 1.4)) continue;
-
-        const dirX = goingOut ? x1 - x0 : x0 - x1;
-        const dirZ = goingOut ? z1 - z0 : z0 - z1;
+        const uT = goingOut ? cyc / 0.55 : 1.0 - (cyc - 0.55) / 0.45;
+        let px, py, pz, dirX, dirZ;
+        if (uT < 0.52) {
+          const lt = uT / 0.52;
+          px = x0 + (midX - x0) * lt;
+          py = y0 + (midY - y0) * lt;
+          pz = z0 + (midZ - z0) * lt;
+          dirX = goingOut ? (midX - x0) : (x0 - midX);
+          dirZ = goingOut ? (midZ - z0) : (z0 - midZ);
+        } else {
+          const lt = (uT - 0.52) / 0.48;
+          px = midX + (x1 - midX) * lt;
+          py = midY + (y1 - midY) * lt;
+          pz = midZ + (z1 - midZ) * lt;
+          dirX = goingOut ? (x1 - midX) : (midX - x1);
+          dirZ = goingOut ? (z1 - midZ) : (midZ - z1);
+        }
+        if (Math.hypot(dirX, dirZ) < 0.01) {
+          dirX = goingOut ? (x1 - x0) : (x0 - x1);
+          dirZ = goingOut ? (z1 - z0) : (z0 - z1);
+        }
+        if (!frustumIntersectsSphere(this.camera.frustum, px, py + 0.4, pz, 1.8)) continue;
         const yaw = Math.atan2(-dirZ, dirX);
-        const dMod = mat4TRS(px, py, pz, 0, yaw, -0.14, 0.92, 0.92, 0.92);
-        mat4Mul(this.camera.vpMat, dMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, dMod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, isFlir ? 0.55 : 0.18);
-        gl.uniform3fv(P.u.uTint, isFlir ? [0.92, 0.96, 1.0] : [0.94, 1.0, 0.95]);
-        gl.drawArrays(gl.TRIANGLES, 0, cargoDrone.count);
+        const vehType = i % 2 === 0 ? 'supply_truck' : 'tec';
+        const rig = getUnitRig3D(vehType, state.playerFaction || 'blue');
+        const vRoot = mat4TRS(px, py + 0.02, pz, Math.sin(timeSec * 7 + i) * 0.02, yaw, 0, 0.72, 0.72, 0.72);
+        const nm = rig.computeNodeMatrices(vRoot, { turretYaw: 0, recoil: 0, timeSec, seed: 400 + i });
+        for (let ni = 0; ni < rig.nodes.length; ni++) {
+          const node = rig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          const buf = this.cache.getOrUpload(`rig:${vehType}:${state.playerFaction || 'blue'}:${node.name}`, node.vertices);
+          const model = nm.get(node.name) || vRoot;
+          this._bindPbrAttribs(P, buf);
+          mat4Mul(this.camera.vpMat, model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, isFlir ? 0.45 : 0.04);
+          gl.uniform3f(P.u.uTint, 0.96, 0.96, 0.94);
+          gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+        }
+      }
+    }
+
+    // 2b. Ambush / Cut-Supply Roadside Burning Truck whenever any friendly squad is cut off from supply!
+    const cutSquads = (state.units || []).filter((u) => u && u.alive && u.team === 'player' && u.inSupply === false && u.typeId !== 'hq_bunker');
+    const hqNode = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker');
+    if (cutSquads.length > 0 && hqNode) {
+      const cu = cutSquads[0];
+      const mx = Math.round((hqNode.x + cu.x) * 0.5);
+      const my = Math.round((hqNode.y + cu.y) * 0.5);
+      const mTile = getTile(state, mx, my);
+      if (mTile && mTile.type !== 'water') {
+        const [bx, by, bz] = tileToWorld3D(mx, my, getElevation(state, mx, my));
+        const rig = getUnitRig3D('supply_truck', state.playerFaction || 'blue');
+        const bRoot = mat4TRS(bx + 0.45, by + 0.01, bz - 0.35, 0.14, 0.82, -0.09, 0.72, 0.70, 0.72);
+        const nm = rig.computeNodeMatrices(bRoot, { turretYaw: 0, recoil: 0, timeSec: 0, seed: 88 });
+        for (let ni = 0; ni < rig.nodes.length; ni++) {
+          const node = rig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          const buf = this.cache.getOrUpload(`rig:supply_truck:${state.playerFaction || 'blue'}:${node.name}`, node.vertices);
+          const model = nm.get(node.name) || bRoot;
+          this._bindPbrAttribs(P, buf);
+          mat4Mul(this.camera.vpMat, model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, isFlir ? 0.80 : 0.14);
+          gl.uniform3f(P.u.uTint, 0.22, 0.18, 0.16);
+          gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+        }
+        if (this.vfx) {
+          this.vfx.emitFrameBillboard(bx + 0.45, by + 0.42, bz - 0.35, 0.85, 1, 1.0, 0.42, 0.10, 0.56, 0, true);
+        }
       }
     }
 
