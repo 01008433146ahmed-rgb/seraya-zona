@@ -10,6 +10,7 @@ import {
   TERRAIN,
   UNIT_TYPES,
   HQ_SUPPORT,
+  getUnitDrillPips,
   getUnitType
 } from './core/config.js';
 import {
@@ -88,7 +89,7 @@ export class GameLoop {
       strikeCamMode: saved.strikeCamMode || 'full',
       pipEnabled: (saved.strikeCamMode || 'full') !== 'off',
       beginnerMode: this._savedBeginnerMode,
-      guideEnabled: saved.guideEnabled !== false,
+      guideEnabled: saved.guideEnabled === true,
       flyoverEnabled: saved.flyoverEnabled !== false,
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamEnabled !== false,
@@ -128,6 +129,15 @@ export class GameLoop {
       onQuickStartCampaign: (scId = 'bridgehead_2026') => this.startMatch({
         scenarioId: scId,
         difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        seamlessFromMenu: true,
+        skipFlyover: true,
+        skipOpsBrief: true
+      }),
+      onQuickStartTraining: () => this.startMatch({
+        scenarioId: 'training_ground',
+        difficulty: 'easy',
         weather: 'clear',
         playerFaction: 'blue',
         seamlessFromMenu: true,
@@ -341,7 +351,9 @@ export class GameLoop {
       this.renderer.alignCamera3DToFullOverview(this.state, true);
     }
 
-    this.ui.announcePhase(this.state);
+    if (this.state.scenarioId !== 'training_ground') {
+      this.ui.announcePhase(this.state);
+    }
     soundEngine.playAdvisorPtt();
     if (this.state.scenarioId === 'bridgehead_2026') {
       this.speakRadio('start');
@@ -1130,6 +1142,7 @@ export class GameLoop {
       this.renderer?.centerOn(this.state, u.x, u.y, false);
     }
     this.uiState.guideOnDemand = false;
+    this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1150,6 +1163,7 @@ export class GameLoop {
     if (!this.state) return;
     setActionMode(this.state, 'normal');
     this.uiState.guideOnDemand = false;
+    this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1231,6 +1245,10 @@ export class GameLoop {
       setActionMode(this.state, 'normal');
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
+      const vic = CombatSystem.checkVictory(this.state);
+      if (vic?.over || this.state.over) {
+        this._finishMatch();
+      }
       return;
     }
 
@@ -1380,6 +1398,7 @@ export class GameLoop {
     soundEngine.playUiClick();
     this.ui.hideClickFeedback();
     this.uiState.guideOnDemand = false;
+    this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1440,6 +1459,7 @@ export class GameLoop {
     this.uiState.activeIntelContact = null;
     this.uiState.guideStep = null;
     this.uiState.guideArc3D = null;
+    this.uiState.trainingBeamTile = null;
     this.uiState.guideOnDemand = false;
     this.ui.hideIntelPopover();
     this.ui.updateHud(this.state, this.uiState);
@@ -1483,6 +1503,7 @@ export class GameLoop {
     this.state.activeTeam = 'player';
     setPhase(this.state, 0);
     UnitManager.startTeamTurn(this.state, 'player');
+    this._checkBridgeheadOperationStage();
     this._recordTurnSnapshot();
     this.aiRunning = false;
 
@@ -1797,6 +1818,7 @@ export class GameLoop {
     }
 
     this.uiState.guideOnDemand = false;
+    this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -2338,6 +2360,7 @@ export class GameLoop {
         }
 
         this.uiState.guideOnDemand = false;
+        this._checkBridgeheadOperationStage();
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
@@ -2780,6 +2803,133 @@ export class GameLoop {
     return null;
   }
 
+  _checkBridgeheadOperationStage() {
+    const s = this.state;
+    if (!s || s.scenarioId !== 'bridgehead_2026' || s.over) return;
+    const res = UnitManager.advanceBridgeheadStage(s);
+    if (!res?.changed) return;
+    const lang = s.lang || 'ru';
+    soundEngine.playAdvisorPtt();
+    if (res.stage === 2) {
+      this.speakRadio?.('stage2');
+      this.ui.showPraiseToast?.(
+        t(lang, 'op.stage_pill', { n: 2, title: t(lang, 'op.stage2_title') }),
+        '⚡'
+      );
+    } else if (res.stage === 3) {
+      this.speakRadio?.('stage3');
+      this.ui.showPraiseToast?.(
+        t(lang, 'op.stage_pill', { n: 3, title: t(lang, 'op.stage3_title') }),
+        '🌙'
+      );
+    }
+    this._autosaveActiveMatch();
+  }
+
+  _computeTrainingGroundStep(s) {
+    const lang = s.lang || 'ru';
+    const lead = (s.units || []).find((u) => u.alive && u.trainingRole === 'lead_inf');
+    const fpv = (s.units || []).find((u) => u.alive && u.trainingRole === 'fpv_striker');
+    const res = (s.units || []).find((u) => u.alive && u.trainingRole === 'reserve_inf');
+    const tank = (s.units || []).find((u) => u.alive && u.trainingRole === 'target_tank');
+    const sel = getSelectedUnit(s);
+
+    if (lead && (lead.x !== 6 || lead.y !== 6)) {
+      if (sel?.uid !== lead.uid) {
+        this.uiState.trainingBeamTile = { x: lead.x, y: lead.y };
+        this.uiState.guideArc3D = null;
+        this.uiState.guideStep = {
+          kind: 'move',
+          unitId: lead.uid,
+          fromTile: { x: lead.x, y: lead.y },
+          toTile: { x: 6, y: 6 },
+          moveText: t(lang, 'training.ground.step1_title'),
+          whyText: t(lang, 'training.ground.step1_sub'),
+          accent: '#f5b942'
+        };
+      } else {
+        this.uiState.trainingBeamTile = { x: 6, y: 6 };
+        this.uiState.guideArc3D = { fromX: lead.x, fromY: lead.y, toX: 6, toY: 6, kind: 'move' };
+        this.uiState.guideStep = {
+          kind: 'move',
+          unitId: lead.uid,
+          fromTile: { x: lead.x, y: lead.y },
+          toTile: { x: 6, y: 6 },
+          moveText: t(lang, 'training.ground.step2_title'),
+          whyText: t(lang, 'training.ground.step2_sub'),
+          accent: '#4caf50'
+        };
+      }
+      return true;
+    }
+
+    if (tank && tank.alive) {
+      tank.spotted = true;
+      if (fpv && sel?.uid !== fpv.uid) {
+        this.uiState.trainingBeamTile = { x: fpv.x, y: fpv.y };
+        this.uiState.guideArc3D = null;
+        this.uiState.guideStep = {
+          kind: 'attack',
+          unitId: fpv.uid,
+          fromTile: { x: fpv.x, y: fpv.y },
+          toTile: { x: tank.x, y: tank.y },
+          moveText: t(lang, 'training.ground.step3a_title'),
+          whyText: t(lang, 'training.ground.step3a_sub'),
+          accent: '#f5b942'
+        };
+      } else {
+        this.uiState.trainingBeamTile = { x: tank.x, y: tank.y };
+        this.uiState.guideArc3D = fpv
+          ? { fromX: fpv.x, fromY: fpv.y, toX: tank.x, toY: tank.y, kind: 'attack' }
+          : null;
+        this.uiState.guideStep = {
+          kind: 'attack',
+          unitId: fpv?.uid ?? null,
+          fromTile: fpv ? { x: fpv.x, y: fpv.y } : null,
+          toTile: { x: tank.x, y: tank.y },
+          moveText: t(lang, 'training.ground.step3b_title'),
+          whyText: t(lang, 'training.ground.step3b_sub'),
+          accent: '#ef4444'
+        };
+      }
+      return true;
+    }
+
+    const drilledAny = getAliveUnits(s, 'player').some((u) => getUnitDrillPips(u).totalPips >= 1);
+    if (res && !drilledAny) {
+      this.uiState.trainingBeamTile = { x: res.x, y: res.y };
+      this.uiState.guideArc3D = null;
+      if (sel?.uid !== res.uid) {
+        this.uiState.guideStep = {
+          kind: 'drill',
+          unitId: res.uid,
+          fromTile: { x: res.x, y: res.y },
+          toTile: { x: res.x, y: res.y },
+          moveText: t(lang, 'training.ground.step4a_title'),
+          whyText: t(lang, 'training.ground.step4a_sub'),
+          accent: '#f5b942'
+        };
+      } else {
+        this.uiState.guideStep = {
+          kind: 'drill',
+          unitId: res.uid,
+          fromTile: { x: res.x, y: res.y },
+          toTile: { x: res.x, y: res.y },
+          moveText: t(lang, 'training.ground.step4b_title'),
+          whyText: t(lang, 'training.ground.step4b_sub'),
+          accent: '#eab308',
+          highlightBtnId: 'btn-action-drill_entrench'
+        };
+      }
+      return true;
+    }
+
+    this.uiState.trainingBeamTile = null;
+    this.uiState.guideArc3D = null;
+    this.uiState.guideStep = null;
+    return true;
+  }
+
   _computeGuideStep(force = false) {
     const s = this.state;
     const mode = s?.activeActionMode || 'normal';
@@ -2788,6 +2938,11 @@ export class GameLoop {
     if (!allowed || !s || s.over || s.activeTeam !== 'player') {
       this.uiState.guideStep = null;
       this.uiState.guideArc3D = null;
+      this.uiState.trainingBeamTile = null;
+      return;
+    }
+    if (s.scenarioId === 'training_ground') {
+      this._computeTrainingGroundStep(s);
       return;
     }
     const lang = s.lang || 'ru';
@@ -2928,6 +3083,13 @@ export class GameLoop {
       };
     } else {
       this.uiState.guideArc3D = null;
+    }
+    // When player requests "СОВЕТ ШТАБА", draw the soft golden 3D vertical beam directly onto the plan tile!
+    if (this.uiState.guideOnDemand) {
+      const beamTarget = (isSelectedStep ? gs.toTile : null) || gs.toTile || gs.fromTile;
+      this.uiState.trainingBeamTile = beamTarget ? { x: beamTarget.x, y: beamTarget.y } : null;
+    } else {
+      this.uiState.trainingBeamTile = null;
     }
   }
 

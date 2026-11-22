@@ -873,6 +873,39 @@ function genBridgehead(state) {
   }
 }
 
+function genTrainingGround(state) {
+  const w = state.width;
+  const h = state.height;
+  // Gentle valley with river at y=4..5, capital road bridge at x=7, overlook height at [6,6]
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let elev = 1;
+      if (y === 4 || y === 5) elev = 0;
+      else if (x === 6 && y === 6) elev = 2; // Target overlook height by the bridge!
+      else if (x === 8 && y === 6) elev = 2;
+      else if (y <= 2 && x >= 5 && x <= 9) elev = 2;
+      setTileElevation(state, x, y, elev);
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    setTileTerrain(state, x, 4, 'water');
+    setTileTerrain(state, x, 5, 'water');
+  }
+  for (let y = 0; y < h; y++) {
+    setTileTerrain(state, 7, y, (y === 4 || y === 5) ? 'bridge' : 'road');
+  }
+  const netTile = getTile(state, 7, 7);
+  if (netTile) netTile.antiDroneNet = true;
+  // Overlook height trench by the bridge + scenic flanking trees & cover
+  setTileTerrain(state, 6, 6, 'trench');
+  setTileTerrain(state, 8, 6, 'trench');
+  for (const [fx, fy] of [[3, 6], [4, 6], [4, 7], [10, 6], [10, 7], [4, 3], [10, 3]]) {
+    if (isInBounds(state, fx, fy)) setTileTerrain(state, fx, fy, 'forest');
+  }
+  setTileTerrain(state, 5, 7, 'ruins');
+  setTileTerrain(state, 9, 7, 'building');
+}
+
 export function generateMap(state) {
   resetGridToGrass(state);
   const genType = state.scenario?.mapGen || 'random';
@@ -880,6 +913,9 @@ export function generateMap(state) {
   switch (genType) {
     case 'bridgehead':
       genBridgehead(state);
+      break;
+    case 'training_ground':
+      genTrainingGround(state);
       break;
     case 'tutorial_1':
       genTutorial1(state);

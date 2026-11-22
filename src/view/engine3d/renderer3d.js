@@ -2789,6 +2789,21 @@ export class Renderer3D {
         );
       }
     }
+
+    // 7. Phase 6 Training Ground & Staff Advice Soft Volumetric 3D Vertical Light Beam!
+    //    Gently guides newcomers one action at a time directly on the 3D ground!
+    const beamTile = uiState?.trainingBeamTile || null;
+    if (beamTile && isInBounds(state, beamTile.x, beamTile.y)) {
+      const [bx, by, bz] = tileToWorld3D(beamTile.x, beamTile.y, getElevation(state, beamTile.x, beamTile.y));
+      const pulse = 0.72 + 0.28 * Math.sin(timeSec * 3.8);
+      const col = beamTile.color || [0.96, 0.78, 0.30];
+      // Outer soft golden light shaft descending from sky
+      this.vfx.emitFrameRibbon(bx, by + 0.08, bz, bx, by + 11.5, bz, 1.05, col[0], col[1], col[2], 0.22 * pulse, true);
+      // Inner concentrated core light column
+      this.vfx.emitFrameRibbon(bx, by + 0.08, bz, bx, by + 10.2, bz, 0.44, 1.0, 0.94, 0.72, 0.34 * pulse, true);
+      // Soft glowing pool on the ground tile
+      this.vfx.emitFrameBillboard(bx, by + 0.35, bz, 2.35 + pulse * 0.35, 1, col[0], col[1], col[2], 0.42 * pulse, 0, true);
+    }
   }
 
   _collectDynamicLights(state, timeSec) {

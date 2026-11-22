@@ -2441,6 +2441,9 @@ export class UIManager {
       modeBanner.classList.add('hidden');
     }
 
+    // 3-Stage Operation Banner for Flagship Battle for the Bridgehead
+    this._renderOpStagePill(state);
+
     // Guided Tactical Assistant Banner & Recommended HUD Button Glow
     this._renderGuideHud(state, uiState);
 
@@ -2462,6 +2465,30 @@ export class UIManager {
     this._renderCombatLog(state, uiState);
     this._renderRosters(state, uiState);
     this._renderAdvisorAndHint(state, uiState);
+  }
+
+  _renderOpStagePill(state) {
+    const pill = this._el('op-stage-pill');
+    if (!pill) return;
+    if (!state || state.scenarioId !== 'bridgehead_2026' || state.over) {
+      pill.classList.add('hidden');
+      return;
+    }
+    const lang = state.lang || this.lang;
+    const stage = Math.max(1, Math.min(3, state.opStage || 1));
+    pill.dataset.stage = String(stage);
+    const tagEl = this._el('op-stage-tag');
+    const subEl = this._el('op-stage-sub');
+    if (tagEl) {
+      tagEl.textContent = t(lang, 'op.stage_pill', {
+        n: stage,
+        title: t(lang, `op.stage${stage}_title`)
+      });
+    }
+    if (subEl) {
+      subEl.textContent = t(lang, `op.stage${stage}_sub`);
+    }
+    pill.classList.remove('hidden');
   }
 
   _renderGuideHud(state, uiState) {
@@ -2858,7 +2885,7 @@ export class UIManager {
     if (!u || !u.alive) {
       box.innerHTML =
         enemyScanHtml +
-        `<div style="color:var(--text-muted);font-size:11px;padding:6px 0">${t(lang, 'hud.select_unit')}</div>`;
+        `<div class="insp-empty-hint">${t(lang, 'hud.select_unit')}</div>`;
       if (hoveredEnemy) {
         this._paintDamageCanvas(box.querySelector('#insp-enemy-dmg-canvas'), hoveredEnemy, {
           highlightSectorIdx: incomingOnHovered?.sectorIdx ?? -1
@@ -3200,6 +3227,7 @@ export class UIManager {
     for (const act of actions) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.id = `btn-action-${act.id}`;
       btn.className = `btn btn-sm ${act.cls || ''}`;
       if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
       if (act.disabled) btn.disabled = true;
@@ -3707,7 +3735,12 @@ export class UIManager {
     }
 
     this._el('go-menu-btn').textContent = t(lang, 'gameover.replay');
-    this._el('go-replay-btn').textContent = t(lang, 'gameover.play_again');
+    const replayBtn = this._el('go-replay-btn');
+    if (replayBtn) {
+      const isTrainingWin = isWin && state.scenarioId === 'training_ground';
+      replayBtn.dataset.launchCampaign = isTrainingWin ? '1' : '';
+      replayBtn.textContent = t(lang, isTrainingWin ? 'training.ground.done_cta' : 'gameover.play_again');
+    }
     modal.classList.remove('hidden');
   }
 
@@ -4083,9 +4116,13 @@ export class UIManager {
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      const nextTut =
-        TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
-      this._startTutorialLesson(nextTut);
+      if (this.handlers.onQuickStartTraining) {
+        this.handlers.onQuickStartTraining();
+      } else {
+        const nextTut =
+          TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
+        this._startTutorialLesson(nextTut);
+      }
     });
     this._el('menu-mode-missions')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
@@ -4228,8 +4265,13 @@ export class UIManager {
     });
     this._el('go-replay-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      const launchCamp = this._el('go-replay-btn')?.dataset.launchCampaign === '1';
       this._el('gameover-modal')?.classList.add('hidden');
-      this.handlers.onReplayScenario?.();
+      if (launchCamp && this.handlers.onQuickStartCampaign) {
+        this.handlers.onQuickStartCampaign('bridgehead_2026');
+      } else {
+        this.handlers.onReplayScenario?.();
+      }
     });
   }
 }

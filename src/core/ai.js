@@ -3097,6 +3097,56 @@ export function computeBestPlayerMove(state) {
     }
   }
 
+  // 11.5 ANTI-STALEMATE OBJECTIVE PUSH (Turn 6+: if a combat squad still has AP & moves, never stall passively!)
+  if ((state.turn || 1) >= 6) {
+    const aliveEnemies = getAliveUnits(state, 'enemy');
+    const targetAnchor =
+      aliveEnemies.find((e) => e.typeId === 'hq_bunker') ||
+      aliveEnemies[0] ||
+      null;
+    if (targetAnchor) {
+      for (const u of combatAllies) {
+        if (u.uid === soleHqGuardUid || u.moved || u.acted || (u.ap || 0) < 1 || u.status === 'immobilized') continue;
+        if (u.ammo === 0 || u.battery === 0) continue;
+        const d = getTypeDef(u);
+        if (!d || d.staticObj || (d.damage || 0) <= 0) continue;
+        const moves = MapEngine.getReachableTiles(state, u) || [];
+        if (!moves.length) continue;
+        const curDist = manhattanDist(u.x, u.y, targetAnchor.x, targetAnchor.y);
+        let bestTile = null;
+        let bestScore = -1e9;
+        for (const m of moves) {
+          const nd = manhattanDist(m.x, m.y, targetAnchor.x, targetAnchor.y);
+          if (nd >= curDist) continue;
+          const tile = getTile(state, m.x, m.y);
+          const cover = (TERRAIN[tile?.type]?.cover || 0) * 30;
+          const risk = (threatMap?.[m.y]?.[m.x] || 0) * 18;
+          const sc = (curDist - nd) * 24 + cover - risk;
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestTile = m;
+          }
+        }
+        if (bestTile) {
+          return {
+            kind: 'move',
+            unitId: u.uid,
+            unitNameKey: d.nameKey,
+            fromX: u.x,
+            fromY: u.y,
+            toX: bestTile.x,
+            toY: bestTile.y,
+            moveKey: 'coach.move_push_range',
+            whyKey: 'coach.why_push_range',
+            params: { unit: d.nameKey, x: bestTile.x, y: bestTile.y },
+            accent: '#4ade80',
+            highlightBtnId: null
+          };
+        }
+      }
+    }
+  }
+
   // 12. End Turn when all actionable squads completed orders and rear units are safe
   return {
     kind: 'end_turn',

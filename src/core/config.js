@@ -2090,8 +2090,45 @@ export const TUTORIAL_SCENARIOS = Object.freeze([
   })
 ]);
 
+export const TRAINING_GROUND_SCENARIO = Object.freeze({
+  id: 'training_ground',
+  isTutorial: true,
+  isTrainingGround: true,
+  lessonIndex: 0,
+  noEnemyHq: true,
+  iconTag: 'TRG',
+  diff: 'easy',
+  width: 14,
+  height: 11,
+  mapGen: 'training_ground',
+  defaultWeather: 'clear',
+  defaultTimeOfDay: 'dawn',
+  playerFaction: 'blue',
+  aiFaction: 'red',
+  budget: 18,
+  nameKey: 'training.ground.name',
+  descKey: 'training.ground.desc',
+  objKey: 'training.ground.obj',
+  tipsKey: 'training.ground.tips',
+  lessonKey: 'training.ground.lesson',
+  victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+  supplyHubs: Object.freeze([
+    Object.freeze({ team: 'player', x: 7, y: 9, radius: 7 })
+  ]),
+  presetForces: Object.freeze({
+    player: Object.freeze([
+      { id: 'inf', n: 2 },
+      { id: 'fpv_fiber', n: 1 },
+      { id: 'rec', n: 1 }
+    ]),
+    enemy: Object.freeze([
+      { id: 'tnk', n: 1 }
+    ])
+  })
+});
+
 export const SCENARIO_MAP = Object.freeze(
-  Object.fromEntries([...SCENARIOS, ...TUTORIAL_SCENARIOS].map((sc) => [sc.id, sc]))
+  Object.fromEntries([...SCENARIOS, ...TUTORIAL_SCENARIOS, TRAINING_GROUND_SCENARIO].map((sc) => [sc.id, sc]))
 );
 
 export function getScenarioById(id) {

@@ -1085,7 +1085,33 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     );
   }
 
-  if (state.scenarioId === 'kyiv_highway_2022') {
+  if (state.scenarioId === 'bridgehead_2026') {
+    state.opStage = 1;
+  }
+
+  if (state.scenarioId === 'training_ground') {
+    // Handcrafted 4-step Sister-Test Training Ground placement:
+    // 1. Assault/Infantry Squad at [6,8] (1-click advance onto bridge overlook height [6,6]!)
+    // 2. Fiber-FPV drone at [7,7] (under anti-drone net, range 4 reaches enemy tank [7,3] in 1 click!)
+    // 3. Reserve Infantry at [8,7] (1-click Entrench/Drill to earn first Golden Pip!)
+    // 4. Recon UAV at [9,6] (keeps enemy tank clearly visible across the bridge!)
+    const uLead = createUnit(state, 'inf', 'player', 6, 8);
+    uLead.trainingRole = 'lead_inf';
+    const uRes = createUnit(state, 'inf', 'player', 8, 7);
+    uRes.trainingRole = 'reserve_inf';
+    const uFpv = createUnit(state, 'fpv_fiber', 'player', 7, 7);
+    uFpv.trainingRole = 'fpv_striker';
+    const uRec = createUnit(state, 'rec', 'player', 9, 6);
+    uRec.trainingRole = 'spotter';
+    const eTnk = createUnit(state, 'tnk', 'enemy', 7, 3);
+    eTnk.hp = 68; // Guarantees a thrilling 1-strike 3D FPV kill on the bridgehead tank!
+    eTnk.spotted = true;
+    eTnk.trainingRole = 'target_tank';
+    state.units.push(uLead, uRes, uFpv, uRec, eTnk);
+    state.trainingStage = 1;
+    playerList = [];
+    enemyList = [];
+  } else if (state.scenarioId === 'kyiv_highway_2022') {
     playerList = placeCuratedKyivForces(state, playerList, 'player');
     enemyList = placeCuratedKyivForces(state, enemyList, 'enemy');
   }
@@ -1967,9 +1993,13 @@ export function updateIntelContacts(state) {
 export function startTeamTurn(state, team) {
   const weather = WEATHER[state.weather] || WEATHER.clear;
   const timeSync =
-    state.scenario?.defaultTimeOfDay === 'night' && (state.turn || 1) <= 4
-      ? ((state.timeOfDay = 'night'), { changed: false, next: 'night' })
-      : syncTimeOfDay(state);
+    state.scenarioId === 'training_ground'
+      ? ((state.timeOfDay = 'dawn'), { changed: false, next: 'dawn' })
+      : state.scenarioId === 'bridgehead_2026' && state.opStage === 3
+        ? ((state.timeOfDay = 'night'), { changed: false, next: 'night' })
+        : state.scenario?.defaultTimeOfDay === 'night' && (state.turn || 1) <= 4
+          ? ((state.timeOfDay = 'night'), { changed: false, next: 'night' })
+          : syncTimeOfDay(state);
   if (timeSync.changed && team === 'player') {
     const timeDef = TIME_OF_DAY[timeSync.next] || TIME_OF_DAY.day;
     addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');
@@ -1999,6 +2029,10 @@ export function startTeamTurn(state, team) {
   // Clear stale 'spotted' markers on opposing units from last turn cycle
   const otherTeam = team === 'player' ? 'enemy' : 'player';
   for (const opp of getAliveUnits(state, otherTeam)) {
+    if (state.scenarioId === 'training_ground' && opp.trainingRole === 'target_tank') {
+      opp.spotted = true;
+      continue;
+    }
     opp.spotted = false;
   }
 
@@ -2112,14 +2146,17 @@ export function startTeamTurn(state, team) {
 
     unit.ap = nextAp;
     // Phase 4: Automatic Drill & Entrench on Skip Turn without Moving!
-    // Ground squads that hold position without moving/acting conduct field cohesion & dig in (+25% drill).
+    // Frontline player ground squads that hold position without moving/acting conduct field cohesion & dig in (+25% drill).
     if (
+      team === 'player' &&
       (state.turn || 1) > 1 &&
       !unit.moved &&
       !unit.acted &&
       !unit.drilledThisTurn &&
       !uType?.staticObj &&
       !uType?.oneShot &&
+      uType?.id !== 'supply_truck' &&
+      uType?.chassis !== 'uav_crew' &&
       uType?.chassis !== 'air_low' &&
       uType?.chassis !== 'air_high' &&
       uType?.chassis !== 'naval' &&
@@ -2447,6 +2484,71 @@ export function executeDrill(state, unit) {
   };
 }
 
+/**
+ * Pure deterministic 3-stage progression for flagship "Battle for the Bridgehead" operation:
+ * Stage 1 (Dawn): Seize river crossing -> Stage 2 (Dusk): Armored + FPV counterattack ->
+ * Stage 3 (Night): Thermal night breakthrough to the commanding Kurgan hill.
+ * @param {object} state
+ * @returns {{ changed: boolean, stage: number, spawnedIds: number[] }}
+ */
+export function advanceBridgeheadStage(state) {
+  if (!state || state.scenarioId !== 'bridgehead_2026' || state.over) {
+    return { changed: false, stage: state?.opStage || 1, spawnedIds: [] };
+  }
+  const curStage = state.opStage || 1;
+  const playerAlive = getAliveUnits(state, 'player');
+  const enemyAlive = getAliveUnits(state, 'enemy');
+
+  const groundCrossedNorth = playerAlive.some((u) => {
+    const def = getUnitType(u.typeId);
+    if (!def || def.staticObj || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'uav_crew') {
+      return false;
+    }
+    return u.y <= 5;
+  });
+
+  if (curStage === 1 && ((state.turn || 1) >= 3 || groundCrossedNorth)) {
+    state.opStage = 2;
+    state.timeOfDay = 'dusk';
+    const spawnedIds = [];
+    const spawnCoords = [
+      [11, 2], [12, 2], [10, 2], [13, 2], [9, 2], [6, 2], [5, 2], [14, 2]
+    ];
+    for (const typeId of ['tnk', 'fpv']) {
+      const slot = spawnCoords.find(([sx, sy]) => {
+        if (!isInBounds(state, sx, sy)) return false;
+        const tile = getTile(state, sx, sy);
+        if (!tile || tile.type === 'water' || tile.type === 'urban_block') return false;
+        return !getUnitAt(state, sx, sy);
+      });
+      if (slot) {
+        const u = createUnit(state, typeId, 'enemy', slot[0], slot[1]);
+        state.units.push(u);
+        spawnedIds.push(u.uid);
+      }
+    }
+    addSummaryEvent(state, 'summary.op_stage2', {}, 'player');
+    MapEngine.updateFog(state);
+    return { changed: true, stage: 2, spawnedIds };
+  }
+
+  const playerNearKurgan = playerAlive.some((u) => {
+    const def = getUnitType(u.typeId);
+    return def && !def.staticObj && u.y <= 3;
+  });
+  const enemyCombatLeft = enemyAlive.filter((u) => u.typeId !== 'hq_bunker').length;
+
+  if (curStage === 2 && ((state.turn || 1) >= 5 || enemyCombatLeft <= 5 || playerNearKurgan)) {
+    state.opStage = 3;
+    state.timeOfDay = 'night';
+    addSummaryEvent(state, 'summary.op_stage3', {}, 'player');
+    MapEngine.updateFog(state);
+    return { changed: true, stage: 3, spawnedIds: [] };
+  }
+
+  return { changed: false, stage: curStage, spawnedIds: [] };
+}
+
 export const UnitManager = Object.freeze({
   createUnit,
   buildCommanderBattlegroup,
@@ -2458,6 +2560,7 @@ export const UnitManager = Object.freeze({
   resupplyUnit,
   awardXp,
   executeDrill,
+  advanceBridgeheadStage,
   updateRerBearings,
   updateIntelContacts,
   recordDynamicIntelContact,

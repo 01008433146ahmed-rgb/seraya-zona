@@ -2148,9 +2148,18 @@ export function checkVictory(state) {
     winner = 'draw';
     winReasonKey = 'gameover.draw';
   } else if (enemyAlive.length === 0) {
-    over = true;
-    winner = 'player';
-    winReasonKey = 'summary.victory_elim';
+    if (state.scenarioId === 'training_ground') {
+      const hasDrilledPip = playerAlive.some((u) => getUnitDrillPips(u).totalPips >= 1);
+      if (hasDrilledPip) {
+        over = true;
+        winner = 'player';
+        winReasonKey = 'training.ground.done_title';
+      }
+    } else {
+      over = true;
+      winner = 'player';
+      winReasonKey = 'summary.victory_elim';
+    }
   } else if (playerAlive.length === 0) {
     over = true;
     winner = 'enemy';
