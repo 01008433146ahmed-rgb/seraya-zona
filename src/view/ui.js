@@ -707,6 +707,12 @@ export class UIManager {
       );
       setTxt('nh-sub', t(lang, 'hero.sub'));
 
+      // Route 3: Flagship Live 3D Cinema Demo (Ruby-Amber Showcase right at the top!)
+      setTxt('mr-demo-kicker', t(lang, 'menu.route_demo_kicker'));
+      setTxt('mm-demo-t', t(lang, 'menu.mode_demo_t'));
+      setTxt('mm-demo-d', t(lang, 'menu.mode_demo_d'));
+      setTxt('menu-mode-demo', `▶ ${t(lang, 'menu.route_demo_btn')}`);
+
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
         resetTutBtn.textContent = t(lang, 'hero.reset_tut_btn');
@@ -714,7 +720,7 @@ export class UIManager {
       }
     }
 
-    // 4 Lively Contrasting Secondary Mode Cards (Steel Blue, Copper, Teal, Ruby)
+    // 3 Contrasting Secondary Mode Cards (Steel Blue, Copper, Teal)
     setTxt('mm-free-t', t(lang, 'menu.mode_free_t'));
     setTxt('mm-free-d', t(lang, 'menu.mode_free_d'));
     setTxt('mm-puzzles-t', t(lang, 'menu.mode_puzzles_t'));
@@ -723,8 +729,6 @@ export class UIManager {
     setTxt('mm-puzzles-badge', `${pDoneCount}/8`);
     setTxt('mm-hangar-t', t(lang, 'menu.mode_hangar_t'));
     setTxt('mm-hangar-d', t(lang, 'menu.mode_hangar_d'));
-    setTxt('mm-demo-t', t(lang, 'menu.mode_demo_t'));
-    setTxt('mm-demo-d', t(lang, 'menu.mode_demo_d'));
     setTxt('missions-back-btn', t(lang, 'menu.missions_back'));
 
     const campTabBtn = this._el('tab-campaign-btn');

@@ -50,21 +50,31 @@ export class TitleDiorama3D {
   }
 
   _buildShowcaseState() {
-    // Showcase burning river-bridge + urban district diorama ("dnipro")
+    // Showcase urban combined-arms land battlefield diorama ("bakhmut" — ZERO naval USV boats!)
     const st = createInitialState({
-      scenarioId: 'dnipro',
+      scenarioId: 'bakhmut',
       aiDifficulty: 'medium',
       weather: 'clear',
       playerFaction: 'blue',
       lang: 'ru',
-      rngSeed: 202605
+      rngSeed: 202607
     });
     MapEngine.generateMap(st);
-    UnitManager.spawnScenarioForces(st, null, {});
+    const landShowcaseSelection = [
+      { id: 'tnk', n: 2 },
+      { id: 'apc', n: 1 },
+      { id: 'ass', n: 2 },
+      { id: 'mor', n: 1 },
+      { id: 'fpv', n: 2 },
+      { id: 'supply_truck', n: 1 }
+    ];
+    UnitManager.spawnScenarioForces(st, landShowcaseSelection, {});
+    // Strictly remove any naval/USV units from the land urban showcase diorama
+    st.units = (st.units || []).filter((u) => u && u.typeId !== 'usv');
     UnitManager.startTeamTurn(st, 'player');
 
-    // Fully clear Fog of War for the cinematic background diorama so both banks,
-    // burning apartments, bridge, tanks, EW dome & river reflections shine!
+    // Fully clear Fog of War for the cinematic background diorama so urban blocks,
+    // burning apartments, tanks, BTRs, smoke columns & wet ruts shine!
     if (st.fog?.player) {
       for (let y = 0; y < st.height; y++) {
         for (let x = 0; x < st.width; x++) {
@@ -76,15 +86,15 @@ export class TitleDiorama3D {
       if (u && u.alive) u.spotted = true;
     }
 
-    // Center the sweeping orbital camera right on the bridge & river frontline
+    // Center the sweeping orbital camera right on the burning Bakhmut urban intersection
     this.state = st;
     if (this.renderer3d?.camera) {
-      const cx = (st.width || 16) * 0.5;
-      const cy = (st.height || 14) * 0.5;
+      const cx = (st.width || 18) * 0.5;
+      const cy = (st.height || 14) * 0.52;
       this.renderer3d.camera.centerOnTile(cx, cy, 0.5, true);
-      this.renderer3d.camera.goalPitch = 0.42; // Dramatic heroic low-altitude sweep!
-      this.renderer3d.camera.goalDistance = 16.5;
-      this.renderer3d.camera.goalYaw = 0.65;
+      this.renderer3d.camera.goalPitch = 0.40;
+      this.renderer3d.camera.goalDistance = 16.2;
+      this.renderer3d.camera.goalYaw = 0.62;
       this.renderer3d.camera.snapToGoal();
     }
   }
