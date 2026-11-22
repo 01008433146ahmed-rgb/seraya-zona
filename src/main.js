@@ -652,12 +652,16 @@ export class GameLoop {
     if (this.renderer?.renderer3d?.isFpvCamActive?.()) return;
     const step = this.uiState.guideStep;
     if (!step) return;
-    if (step.fromTile && step.toTile) {
+    const u = step.unitId != null ? getUnitById(s, step.unitId) : null;
+    if (u && u.alive) {
+      const moves = MapEngine.getReachableTiles(s, u) || [];
+      this.renderer?.frameUnitEnvelope3D(s, u, moves, step.toTile ? [step.toTile] : [], immediate);
+    } else if (step.fromTile && step.toTile) {
       this.renderer?.frameTwoTiles3D(s, step.fromTile, step.toTile, immediate);
     } else if (step.toTile) {
-      this.renderer?.centerOn(s, step.toTile.x, step.toTile.y, immediate);
+      this.renderer?.focusSingleTile3D(s, step.toTile.x, step.toTile.y, 3.5, immediate);
     } else if (step.fromTile) {
-      this.renderer?.centerOn(s, step.fromTile.x, step.fromTile.y, immediate);
+      this.renderer?.focusSingleTile3D(s, step.fromTile.x, step.fromTile.y, 3.5, immediate);
     }
   }
 
@@ -710,8 +714,9 @@ export class GameLoop {
       // NEVER show "All squads done!" while ready mobile squads still have actions!
       if (readyMobile.length > 0) {
         const u = readyMobile[0];
-        this.selectUnitById(u.uid);
-        this.renderer?.focusSingleTile3D(s, u.x, u.y, 3.0, false);
+        this.selectUnitById(u.uid, { fromGuide: true, noCamera: true });
+        const moves = MapEngine.getReachableTiles(s, u) || [];
+        this.renderer?.frameUnitEnvelope3D(s, u, moves, [], false);
         this.ui.updateHud(s, this.uiState);
         return;
       }
@@ -748,14 +753,19 @@ export class GameLoop {
     }
     if (activeStep.unitId) {
       setActionMode(s, 'normal');
-      this.selectUnitById(activeStep.unitId, { fromGuide: true });
+      this.selectUnitById(activeStep.unitId, { fromGuide: true, noCamera: true });
       this.uiState.guideOnDemand = true;
       this._computeGuideStep(true);
       const freshStep = this.uiState.guideStep || activeStep;
-      if (freshStep.fromTile && freshStep.toTile) {
+      const u = getUnitById(s, activeStep.unitId);
+      if (u && u.alive) {
+        const moves = MapEngine.getReachableTiles(s, u) || [];
+        const extras = freshStep.toTile ? [freshStep.toTile] : [];
+        this.renderer?.frameUnitEnvelope3D(s, u, moves, extras, false);
+      } else if (freshStep.fromTile && freshStep.toTile) {
         this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false);
       } else if (freshStep.fromTile) {
-        this.renderer?.focusSingleTile3D(s, freshStep.fromTile.x, freshStep.fromTile.y, 3.2, false);
+        this.renderer?.focusSingleTile3D(s, freshStep.fromTile.x, freshStep.fromTile.y, 3.5, false);
       }
       this.ui.updateHud(s, this.uiState);
       return;
@@ -1195,11 +1205,8 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
-    if (u) {
-      this.renderer?.centerOn(this.state, u.x, u.y, false);
-    }
     if (!opts?.fromGuide) {
-      // Manual squad selection: clear stale unrelated advice/HQ targeting so player acts freely!
+      // Manual squad selection from right-side roster: clear stale unrelated advice/HQ targeting
       const matchesGuide = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === uid);
       if (!matchesGuide) {
         this.uiState.guideOnDemand = false;
@@ -1213,6 +1220,10 @@ export class GameLoop {
     }
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
+    if (u && !opts?.noCamera) {
+      const moves = MapEngine.getReachableTiles(this.state, u) || [];
+      this.renderer?.frameUnitEnvelope3D(this.state, u, moves, [], false);
+    }
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -1224,8 +1235,9 @@ export class GameLoop {
     if (!ready.length) return;
     const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
     const next = ready[(curIdx + 1) % ready.length];
-    this.selectUnitById(next.uid);
-    this.renderer?.focusSingleTile3D(this.state, next.x, next.y, 2.5, false);
+    this.selectUnitById(next.uid, { noCamera: true });
+    const moves = MapEngine.getReachableTiles(this.state, next) || [];
+    this.renderer?.frameUnitEnvelope3D(this.state, next, moves, [], false);
     this.ui.updateHud(this.state, this.uiState);
   }
 

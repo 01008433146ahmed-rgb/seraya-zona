@@ -2980,6 +2980,70 @@ export class Renderer {
    * Smart auto-zoom framing BOTH our ready squad AND the target tile in 3D & 2D simultaneously
    * with a generous 30% margin so the player never has to scroll the mouse wheel manually!
    */
+  /**
+   * Frame a unit's FULL reachable green movement envelope + optional extra target tiles
+   * + 2-tile breathing margin on all sides inside HUD-safe area (hard ceiling CAM <= 1.15X, dist >= 21.0).
+   */
+  frameUnitEnvelope3D(state, unit, reachableTiles = null, extraTiles = [], immediate = false) {
+    if (!state || !unit) return;
+    this._squadEyeActive = false;
+    const pts = [];
+    const pushTile = (gx, gy) => {
+      if (gx == null || gy == null) return;
+      const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
+      const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
+      const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
+      pts.push({ x: gx, y: gy, elev });
+    };
+    pushTile(unit.x, unit.y);
+    const moves = Array.isArray(reachableTiles) && reachableTiles.length
+      ? reachableTiles
+      : (state.selectedUnitId === unit.uid && Array.isArray(state.highlights?.move) ? state.highlights.move : []);
+    if (moves.length > 0) {
+      for (let i = 0; i < moves.length; i++) {
+        pushTile(moves[i].x, moves[i].y);
+      }
+    } else {
+      // Fallback envelope when unit has 0 AP or no move tiles: preserve comfortable tactical radius
+      const rad = Math.max(2, Math.min(4, unit.maxAp || 3));
+      pushTile(unit.x - rad, unit.y - rad);
+      pushTile(unit.x + rad, unit.y + rad);
+    }
+    if (Array.isArray(extraTiles)) {
+      for (let i = 0; i < extraTiles.length; i++) {
+        if (extraTiles[i]) pushTile(extraTiles[i].x, extraTiles[i].y);
+      }
+    }
+    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 900, this.viewH || 720, 2.0);
+
+    // 2D / 2.5D isometric envelope framing with hard ceiling zoom <= 1.15
+    let minIsoX = Infinity, maxIsoX = -Infinity, minIsoY = Infinity, maxIsoY = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const p = this._isoFn(pts[i].x, pts[i].y, pts[i].elev);
+      if (p.x < minIsoX) minIsoX = p.x;
+      if (p.x > maxIsoX) maxIsoX = p.x;
+      if (p.y < minIsoY) minIsoY = p.y;
+      if (p.y > maxIsoY) maxIsoY = p.y;
+    }
+    if (Number.isFinite(minIsoX)) {
+      this.camTargetX = (minIsoX + maxIsoX) * 0.5;
+      this.camTargetY = (minIsoY + maxIsoY) * 0.5;
+      if (this._is3dActive && this.renderer3d?.camera) {
+        this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
+      } else if (this.viewW > 120 && this.viewH > 120) {
+        const spanX = (maxIsoX - minIsoX) + TILE_W * 4.5;
+        const spanY = (maxIsoY - minIsoY) + TILE_H * 5.0;
+        const safeW = Math.max(260, this.viewW - 140);
+        const safeH = Math.max(200, this.viewH - 200);
+        this.zoom = clamp(Math.min(safeW / Math.max(1, spanX), safeH / Math.max(1, spanY)), 0.58, 1.15);
+      }
+      if (immediate) {
+        this.camX = this.camTargetX;
+        this.camY = this.camTargetY;
+      }
+    }
+  }
+
   frameTwoTiles3D(state, tileA, tileB, immediate = false) {
     if (!state || !tileA || !tileB) return;
     this._squadEyeActive = false;
@@ -2994,13 +3058,13 @@ export class Renderer {
     this.camTargetX = w.x;
     this.camTargetY = w.y;
     if (this._is3dActive && this.renderer3d?.camera) {
-      this.zoom = this.renderer3d.camera.getZoomFactor(true);
+      this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
     } else if (this.viewW > 120 && this.viewH > 120) {
-      const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 3.0;
-      const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 4.5;
-      const zW = (this.viewW * 0.68) / Math.max(1, dx2d);
-      const zH = (this.viewH * 0.64) / Math.max(1, dy2d);
-      this.zoom = clamp(Math.min(zW, zH), 0.72, 1.85);
+      const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 4.5;
+      const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 5.0;
+      const zW = Math.max(260, this.viewW - 140) / Math.max(1, dx2d);
+      const zH = Math.max(200, this.viewH - 200) / Math.max(1, dy2d);
+      this.zoom = clamp(Math.min(zW, zH), 0.62, 1.15);
     }
     if (immediate) {
       this.camX = w.x;
@@ -3009,9 +3073,9 @@ export class Renderer {
   }
 
   /**
-   * Focus a single tactical target (e.g. HQ Satellite [9,4] wide or ready squad close-up).
+   * Focus a single tactical target (e.g. HQ Satellite [9,4]) with hard auto-zoom ceiling (CAM <= 1.15X, dist >= 21.0).
    */
-  focusSingleTile3D(state, gx, gy, radiusTiles = 3.0, immediate = false) {
+  focusSingleTile3D(state, gx, gy, radiusTiles = 3.5, immediate = false) {
     if (!state || gx == null || gy == null) return;
     this._squadEyeActive = false;
     const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
@@ -3022,11 +3086,11 @@ export class Renderer {
     this.camTargetX = w.x;
     this.camTargetY = w.y;
     if (this._is3dActive && this.renderer3d?.camera) {
-      this.zoom = this.renderer3d.camera.getZoomFactor(true);
+      this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
     } else if (this.viewW > 120 && this.viewH > 120) {
-      const spanX = (radiusTiles * 2 + 3) * TILE_W;
-      const spanY = (radiusTiles * 2 + 3) * TILE_H;
-      this.zoom = clamp(Math.min((this.viewW * 0.76) / spanX, (this.viewH * 0.72) / spanY), 0.78, 1.85);
+      const spanX = (radiusTiles * 2 + 4) * TILE_W;
+      const spanY = (radiusTiles * 2 + 4) * TILE_H;
+      this.zoom = clamp(Math.min(Math.max(260, this.viewW - 140) / spanX, Math.max(200, this.viewH - 200) / spanY), 0.65, 1.15);
     }
     if (immediate) {
       this.camX = w.x;
