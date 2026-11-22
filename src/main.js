@@ -728,9 +728,18 @@ export class GameLoop {
       activeStep.kind === 'hq_artillery' ||
       activeStep.kind === 'hq_missile'
     ) {
+      // Immediately disarm/deselect unrelated unit (e.g. supply truck), ARM the advised HQ ability,
+      // and focus camera + 3D golden beacon straight onto the target tile for 1-click execution!
+      setSelectedUnit(s, null);
+      if (this._canUseHq(activeStep.kind)) {
+        setActionMode(s, activeStep.kind);
+      }
+      this.uiState.guideOnDemand = true;
+      this._recomputeHighlights();
       const tx = activeStep.toTile?.x ?? activeStep.toX;
       const ty = activeStep.toTile?.y ?? activeStep.toY;
       if (tx != null && ty != null) {
+        this.uiState.trainingBeamTile = { x: tx, y: ty };
         const rad = activeStep.kind === 'hq_satellite' ? 4.0 : activeStep.kind === 'hq_artillery' ? 2.5 : 2.2;
         this.renderer?.focusSingleTile3D(s, tx, ty, rad, false);
       }
@@ -738,7 +747,8 @@ export class GameLoop {
       return;
     }
     if (activeStep.unitId) {
-      this.selectUnitById(activeStep.unitId);
+      setActionMode(s, 'normal');
+      this.selectUnitById(activeStep.unitId, { fromGuide: true });
       this.uiState.guideOnDemand = true;
       this._computeGuideStep(true);
       const freshStep = this.uiState.guideStep || activeStep;
@@ -1180,7 +1190,7 @@ export class GameLoop {
     this.renderer.centerOn(this.state, ax, ay, immediate);
   }
 
-  selectUnitById(uid) {
+  selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
     this._cancelAutoCycleTimer();
     const u = setSelectedUnit(this.state, uid);
@@ -1188,7 +1198,19 @@ export class GameLoop {
     if (u) {
       this.renderer?.centerOn(this.state, u.x, u.y, false);
     }
-    this.uiState.guideOnDemand = false;
+    if (!opts?.fromGuide) {
+      // Manual squad selection: clear stale unrelated advice/HQ targeting so player acts freely!
+      const matchesGuide = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === uid);
+      if (!matchesGuide) {
+        this.uiState.guideOnDemand = false;
+        if (!this.state.scenario?.isTutorial) {
+          this.uiState.guideEnabled = false;
+          this.uiState.guideStep = null;
+        }
+        this.uiState.guideArc3D = null;
+        this.uiState.trainingBeamTile = null;
+      }
+    }
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -1942,6 +1964,30 @@ export class GameLoop {
 
     // 1. HQ Off-Map Support Modes
     if (mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile') {
+      // If player manually clicks their OWN friendly squad on the map while HQ targeting is armed
+      // (and it's NOT the fogged Satellite target tile), drop HQ aim + stale advice and select that squad!
+      const isTargetTile = Boolean(
+        this.uiState.guideStep?.kind === mode &&
+        this.uiState.guideStep?.toTile &&
+        this.uiState.guideStep.toTile.x === x &&
+        this.uiState.guideStep.toTile.y === y
+      );
+      if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && !isTargetTile) {
+        setActionMode(s, 'normal');
+        this.uiState.guideOnDemand = false;
+        if (!s.scenario?.isTutorial) {
+          this.uiState.guideEnabled = false;
+          this.uiState.guideStep = null;
+        }
+        this.uiState.guideArc3D = null;
+        this.uiState.trainingBeamTile = null;
+        setSelectedUnit(s, clickedUnit.uid);
+        soundEngine.playUiClick();
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        return;
+      }
       const hqPreSnap = mode !== 'hq_satellite' ? this._capturePreStrikeTarget(clickedUnit, x, y) : null;
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
@@ -1970,6 +2016,12 @@ export class GameLoop {
         this.uiState.activeIntelContact = null;
         this.ui.hideIntelPopover();
         this.uiState.guideOnDemand = false;
+        this.uiState.trainingBeamTile = null;
+        this.uiState.guideArc3D = null;
+        if (!s.scenario?.isTutorial) {
+          this.uiState.guideEnabled = false;
+          this.uiState.guideStep = null;
+        }
         setActionMode(s, 'normal');
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
@@ -2246,6 +2298,18 @@ export class GameLoop {
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       this.ui.hideClickFeedback?.();
+      // If player manually picks any friendly squad on the map, dismiss unrelated old advice & any lingering HQ mode
+      const matchesGuideUnit = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === clickedUnit.uid);
+      if (mode !== 'normal') setActionMode(s, 'normal');
+      if (!matchesGuideUnit) {
+        this.uiState.guideOnDemand = false;
+        if (!s.scenario?.isTutorial) {
+          this.uiState.guideEnabled = false;
+          this.uiState.guideStep = null;
+        }
+        this.uiState.guideArc3D = null;
+        this.uiState.trainingBeamTile = null;
+      }
       setSelectedUnit(s, clickedUnit.uid);
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -2332,6 +2396,8 @@ export class GameLoop {
             this._enrichDamageEvents(res.events, su, targetEnemy);
             this.renderer?.spawnCombatEvents(res.events, lang);
           }
+          this.uiState.guideOnDemand = false;
+          this.uiState.trainingBeamTile = null;
           this._recomputeHighlights();
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
@@ -3395,11 +3461,7 @@ export class GameLoop {
         this.cancelCombat();
         return;
       }
-      if (this.state.activeActionMode !== 'normal') {
-        this.cancelActionMode();
-        return;
-      }
-      if (this.uiState.guideStep || this.uiState.guideOnDemand) {
+      if (this.state.activeActionMode !== 'normal' || this.uiState.guideStep || this.uiState.guideOnDemand) {
         this.dismissGuide();
         return;
       }
@@ -3563,8 +3625,7 @@ export class GameLoop {
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();
-      else if (this.state.activeActionMode !== 'normal') this.cancelActionMode();
-      else if (this.uiState.guideStep || this.uiState.guideOnDemand) this.dismissGuide();
+      else if (this.state.activeActionMode !== 'normal' || this.uiState.guideStep || this.uiState.guideOnDemand) this.dismissGuide();
       else {
         setSelectedUnit(this.state, null);
         clearHighlights(this.state);

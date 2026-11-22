@@ -2215,7 +2215,7 @@ export class UIManager {
         uiState.guideStep &&
         (uiState.guideOnDemand || uiState.guideEnabled !== false)
       );
-      easyNextBtn.textContent = t(lang, 'simple.next_action');
+      easyNextBtn.textContent = t(lang, adviceShowing ? 'simple.hide_advice' : 'simple.next_action');
       easyNextBtn.disabled = state.activeTeam !== 'player' || state.over;
       easyNextBtn.classList.toggle('guide-active-toggle', adviceShowing);
       easyNextBtn.classList.remove('idle-nudge');
