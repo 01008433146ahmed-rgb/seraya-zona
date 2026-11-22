@@ -25,6 +25,7 @@ import {
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
+import { VfxSystem3D } from './vfx3d.js';
 import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
@@ -162,6 +163,7 @@ export class Renderer3D {
       this.gl = gl;
       this.shaders = new ShaderSuite3D(gl);
       this.textures = new TextureSuite3D(gl);
+      this.vfx = new VfxSystem3D(gl);
       this.cache = new MeshGpuCache(gl);
       this.available = true;
       this._initPrimitiveMeshes();
@@ -173,60 +175,51 @@ export class Renderer3D {
 
   _initPrimitiveMeshes() {
     if (!this.cache) return;
-    const cube = new MeshBuilder3D();
-    cube.addBox(0, 0, 0, 1, 1, 1, [1, 1, 1], { spec: 0.3, heat: 0.8 });
-    this.cache.upload('prim:cube', cube.build());
-
-    // Organic billowing volumetric 3D smoke puff sphere cluster (eliminates blocky cube smoke!)
-    const smokePuff = new MeshBuilder3D();
-    smokePuff.addHemisphere(0, 0, 0, 0.52, 5, 9, [1, 1, 1], 0.06, 0.45, true);
-    smokePuff.addHemisphere(0.24, 0.14, 0.16, 0.36, 4, 7, [0.92, 0.92, 0.92], 0.05, 0.35, true);
-    smokePuff.addHemisphere(-0.22, -0.08, -0.18, 0.34, 4, 7, [0.85, 0.85, 0.85], 0.05, 0.30, true);
-    this.cache.upload('prim:smoke_puff', smokePuff.build());
-
     // Sculpted airborne tank turret debris for dramatic "танковый башнемёт" ammo cook-off!
     const tDebris = new MeshBuilder3D();
-    tDebris.addBeveledBox(0, 0, 0, 0.72, 0.28, 0.64, [0.32, 0.33, 0.28], 0.05, { spec: 0.35, heat: 0.94 });
-    tDebris.addCylinder(0.68, 0.02, 0, 0.038, 0.052, 0.96, 'x', 8, [0.22, 0.23, 0.24], { spec: 0.55, heat: 0.95 });
+    tDebris.addBeveledBox(0, 0, 0, 0.72, 0.24, 0.64, [0.22, 0.24, 0.20], 0.04, { spec: 0.35, heat: 0.94 });
+    tDebris.addCylinder(0.68, 0.02, 0, 0.026, 0.036, 1.04, 'x', 8, [0.16, 0.17, 0.18], { spec: 0.55, heat: 0.95 });
     this.cache.upload('prim:turret_debris', tDebris.build());
 
-    // Pointed 3D mortar shell / MLRS rocket mesh
-    const shell = new MeshBuilder3D();
-    shell.addCylinder(0, 0, 0, 0.055, 0.068, 0.52, 'x', 7, [0.88, 0.72, 0.28], { spec: 0.6, heat: 0.95 });
-    shell.addCylinder(0.32, 0, 0, 0.012, 0.055, 0.16, 'x', 7, [1.0, 0.88, 0.45], { spec: 0.7, heat: 1.0 });
-    this.cache.upload('prim:shell', shell.build());
-
-    // Miniature 3D quadcopter mesh for diving battlefield FPV animations
+    // Slim matte-black carbon FPV quadcopter mesh with slung PG-7V warhead & translucent rotor discs!
     const fpv = new MeshBuilder3D();
-    fpv.addBox(0, 0, 0, 0.48, 0.03, 0.05, [0.14, 0.16, 0.18], { rotY: 0.785 });
-    fpv.addBox(0, 0, 0, 0.48, 0.03, 0.05, [0.14, 0.16, 0.18], { rotY: -0.785 });
-    fpv.addBox(0, 0.03, 0, 0.22, 0.08, 0.14, [0.95, 0.95, 0.98], { heat: 0.92 });
+    fpv.addBox(0, 0, 0, 0.44, 0.016, 0.022, [0.09, 0.10, 0.11], { rotY: 0.785, spec: 0.32 });
+    fpv.addBox(0, 0, 0, 0.44, 0.016, 0.022, [0.09, 0.10, 0.11], { rotY: -0.785, spec: 0.32 });
+    fpv.addBox(0, 0.025, 0, 0.14, 0.045, 0.08, [0.12, 0.13, 0.14], { heat: 0.90, spec: 0.28 });
+    // Slung copper-olive PG-7V warhead underneath
+    fpv.addCylinder(0.02, -0.042, 0, 0.010, 0.032, 0.20, 'x', 7, [0.24, 0.27, 0.18], { spec: 0.36 });
+    // 4 ultra-thin motion-blur rotor discs
+    for (const [mx, mz] of [[0.15, 0.15], [0.15, -0.15], [-0.15, 0.15], [-0.15, -0.15]]) {
+      fpv.addCylinder(mx, 0.028, mz, 0.092, 0.092, 0.005, 'y', 10, [0.28, 0.30, 0.33], { spec: 0.42 });
+    }
     this.cache.upload('prim:fpv_mini', fpv.build());
 
-    // Miniature 3D Cargo Supply Quadcopter carrying a wooden ammo crate underneath ("Живой тыл")!
+    // Slim matte-carbon 3D Cargo Supply Quadcopter carrying a wooden ammo crate underneath ("Живой тыл")!
     const cargo = new MeshBuilder3D();
-    cargo.addBox(0, 0.14, 0, 0.56, 0.03, 0.05, [0.18, 0.24, 0.20], { rotY: 0.785 });
-    cargo.addBox(0, 0.14, 0, 0.56, 0.03, 0.05, [0.18, 0.24, 0.20], { rotY: -0.785 });
-    cargo.addBox(0, 0.18, 0, 0.22, 0.07, 0.16, [0.22, 0.76, 0.42], { heat: 0.75 });
-    // Slung wooden 3D ammo crate underneath!
-    cargo.addBeveledBox(0, -0.02, 0, 0.26, 0.15, 0.18, [0.44, 0.32, 0.18], 0.015, { spec: 0.18 });
-    cargo.addBox(0, -0.02, 0, 0.28, 0.03, 0.19, [0.85, 0.68, 0.20]);
+    cargo.addBox(0, 0.14, 0, 0.52, 0.018, 0.024, [0.11, 0.13, 0.12], { rotY: 0.785 });
+    cargo.addBox(0, 0.14, 0, 0.52, 0.018, 0.024, [0.11, 0.13, 0.12], { rotY: -0.785 });
+    cargo.addBox(0, 0.17, 0, 0.18, 0.055, 0.13, [0.18, 0.24, 0.18], { heat: 0.75 });
+    for (const [mx, mz] of [[0.18, 0.18], [0.18, -0.18], [-0.18, 0.18], [-0.18, -0.18]]) {
+      cargo.addCylinder(mx, 0.168, mz, 0.105, 0.105, 0.006, 'y', 10, [0.28, 0.30, 0.32], { spec: 0.40 });
+    }
+    cargo.addBeveledBox(0, -0.02, 0, 0.24, 0.14, 0.17, [0.34, 0.26, 0.16], 0.014, { spec: 0.16 });
+    cargo.addBox(0, -0.02, 0, 0.26, 0.025, 0.18, [0.62, 0.52, 0.22]);
     this.cache.upload('prim:cargo_drone', cargo.build());
 
     // Sculpted 3D Ammo Crate drop + Persistent Twin Parallel Mud Track Ruts
     const crate = new MeshBuilder3D();
-    crate.addBeveledBox(0, 0.10, 0, 0.34, 0.20, 0.24, [0.28, 0.38, 0.22], 0.02);
-    crate.addBox(0, 0.11, 0, 0.36, 0.04, 0.25, [0.88, 0.70, 0.18]);
+    crate.addBeveledBox(0, 0.10, 0, 0.34, 0.20, 0.24, [0.24, 0.31, 0.20], 0.02);
+    crate.addBox(0, 0.11, 0, 0.36, 0.04, 0.25, [0.68, 0.56, 0.20]);
     this.cache.upload('prim:ammo_crate', crate.build());
 
     const rut = new MeshBuilder3D();
-    rut.addBox(0, 0.018, -0.34, 1.82, 0.022, 0.22, [0.15, 0.12, 0.09], { spec: 0.38 });
-    rut.addBox(0, 0.018,  0.34, 1.82, 0.022, 0.22, [0.15, 0.12, 0.09], { spec: 0.38 });
+    rut.addBox(0, 0.018, -0.34, 1.82, 0.022, 0.22, [0.13, 0.10, 0.08], { spec: 0.34 });
+    rut.addBox(0, 0.018,  0.34, 1.82, 0.022, 0.22, [0.13, 0.10, 0.08], { spec: 0.34 });
     this.cache.upload('prim:track_rut', rut.build());
 
-    // Stage 3: Flying 3D Kontakt-5 ERA armor brick & expanding ground dust shockwave ring
+    // Flying 3D Kontakt-5 ERA armor brick & expanding ground dust shockwave ring
     const eraBrick = new MeshBuilder3D();
-    eraBrick.addBeveledBox(0, 0, 0, 0.26, 0.08, 0.18, [0.28, 0.34, 0.24], 0.015, { spec: 0.44, heat: 0.85 });
+    eraBrick.addBeveledBox(0, 0, 0, 0.24, 0.07, 0.16, [0.22, 0.26, 0.19], 0.014, { spec: 0.38, heat: 0.85 });
     this.cache.upload('prim:era_brick', eraBrick.build());
 
     const shockRing = new MeshBuilder3D();
@@ -236,10 +229,10 @@ export class Renderer3D {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
       const p0 = [Math.cos(a0) * rIn, 0.06, Math.sin(a0) * rIn];
-      const p1 = [Math.cos(a0) * rOut, 0.18, Math.sin(a0) * rOut];
-      const p2 = [Math.cos(a1) * rOut, 0.18, Math.sin(a1) * rOut];
+      const p1 = [Math.cos(a0) * rOut, 0.16, Math.sin(a0) * rOut];
+      const p2 = [Math.cos(a1) * rOut, 0.16, Math.sin(a1) * rOut];
       const p3 = [Math.cos(a1) * rIn, 0.06, Math.sin(a1) * rIn];
-      shockRing.addQuad(p0, p1, p2, p3, [0.78, 0.72, 0.62], 0.08, 0.55);
+      shockRing.addQuad(p0, p1, p2, p3, [0.48, 0.44, 0.38], 0.08, 0.45);
     }
     this.cache.upload('prim:shock_ring', shockRing.build());
 
@@ -285,6 +278,7 @@ export class Renderer3D {
     this._fx3d = [];
     this._fpvCam = null;
     this._analogGlitch = 0;
+    if (this.vfx) this.vfx.reset();
     if (this.cache) {
       this.cache.deletePrefix('terrain:');
       this.cache.deletePrefix('ov:');
@@ -293,6 +287,7 @@ export class Renderer3D {
 
   dispose() {
     if (this.cache) this.cache.disposeAll();
+    if (this.vfx) this.vfx.dispose();
     if (this.textures) this.textures.dispose();
     if (this.shaders) this.shaders.dispose();
     this.available = false;
@@ -308,6 +303,8 @@ export class Renderer3D {
     }
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
+      const isBurst = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'inf' || meta.spriteType === 'aa';
+      const isHeavy = meta.spriteType === 'tnk' || meta.spriteType === 'art' || isMrl || meta.warhead === 'he_area';
       const kind = meta.warhead === 'he_area' || meta.spriteType === 'mor' || isMrl
         ? 'arc_shell'
         : meta.spriteType === 'fpv' || meta.spriteType === 'fpv_fiber' || meta.spriteType === 'bmb'
@@ -320,11 +317,14 @@ export class Renderer3D {
           fromY,
           toX,
           toY,
+          heavy: isHeavy,
+          spawnedVfx: false,
           elapsed: 0,
           duration: 185
         });
       }
-      const salvoCount = isMrl ? 3 : 1;
+      const salvoCount = isMrl ? 4 : isBurst ? 3 : 1;
+      const salvoDelay = isMrl ? 115 : 75;
       for (let s = 0; s < salvoCount; s++) {
         this._fx3d.push({
           kind,
@@ -333,9 +333,11 @@ export class Renderer3D {
           toX,
           toY,
           isFiber: meta.spriteType === 'fpv_fiber',
+          heavy: isHeavy,
           salvoIdx: s,
-          elapsed: -s * 120,
-          duration: kind === 'arc_shell' ? 820 : kind === 'fpv_dive' ? 760 : 340
+          trailAccum: 0,
+          elapsed: -s * salvoDelay,
+          duration: kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : 280
         });
       }
     }
@@ -1449,12 +1451,10 @@ export class Renderer3D {
     }
     gl.uniform1f(P.u.uMatHint, 0.0);
 
-    // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust, Diesel/Mud, ERA Bricks, Shockwaves)
+    // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
     // 5d+. Stage 2: Draw Persistent 3D Track Ruts, Flying 3D Cargo Supply Drones & Ammo Crate Drops
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir);
-    // 5e. Draw 3D Atmospheric Weather, Tall Volumetric Smoke Columns & Floating Fire Embers/Ash
-    this._renderWeatherAndFires3D(state, effDtMs, timeSec, P, mvp, isFlir);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
@@ -1517,6 +1517,11 @@ export class Renderer3D {
       }
       this._bindPbrAttribs(Wp, waterTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, waterTerrain.count);
+    }
+
+    // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
+    if (this.vfx) {
+      this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, this._fireAnchors, isFlir);
     }
 
     // 7. 3D Tactical Markup + Volumetric Violet 3D EW Jammer Domes Pass
@@ -1677,11 +1682,8 @@ export class Renderer3D {
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
     if (!this._fx3d.length) return;
     const gl = this.gl;
-    const cube = this.cache._map.get('prim:cube');
-    const shell = this.cache._map.get('prim:shell') || cube;
-    const fpvMesh = this.cache._map.get('prim:fpv_mini') || cube;
-    const turretDebris = this.cache._map.get('prim:turret_debris') || cube;
-    if (!cube) return;
+    const fpvMesh = this.cache._map.get('prim:fpv_mini');
+    const turretDebris = this.cache._map.get('prim:turret_debris');
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
@@ -1694,154 +1696,131 @@ export class Renderer3D {
       fx.elapsed += dtMs;
       if (fx.elapsed >= fx.duration) continue;
       alive.push(fx);
-      if (fx.elapsed < 0) continue; // Staggered MLRS salvo wait
+      if (fx.elapsed < 0) continue; // Staggered burst / MLRS salvo wait
       const p = clamp(fx.elapsed / fx.duration, 0, 1);
 
       if (fx.kind === 'muzzle_flash') {
-        const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
-        const [x1, , z1] = tileToWorld3D(fx.toX, fx.toY, 0);
-        const yaw = Math.atan2(-(z1 - z0), x1 - x0);
-        const fScale = (1 - p) * 0.52;
-        const mod = mat4TRS(x0 + Math.cos(yaw) * 0.85, y0 + 0.62, z0 - Math.sin(yaw) * 0.85, 0, yaw, 0, fScale * 1.4, fScale, fScale);
-        this._bindPbrAttribs(P, cube);
-        mat4Mul(this.camera.vpMat, mod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, mod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, 1.0);
-        gl.uniform3f(P.u.uTint, 1.0, 0.78 - p * 0.3, 0.22);
-        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        if (!fx.spawnedVfx && this.vfx) {
+          fx.spawnedVfx = true;
+          const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
+          const [x1, , z1] = tileToWorld3D(fx.toX, fx.toY, 0);
+          const dx = x1 - x0;
+          const dz = z1 - z0;
+          const len = Math.hypot(dx, dz) || 1;
+          const dirX = dx / len;
+          const dirZ = dz / len;
+          this.vfx.spawnMuzzleFlash(x0 + dirX * 0.92, y0 + 0.56, z0 + dirZ * 0.92, dirX, 0.08, dirZ, fx.heavy !== false);
+        }
       } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'tracer') {
         const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
         const [x1, y1, z1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
-        const salvoSpread = ((fx.salvoIdx || 0) - 1) * 0.25;
-        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? 2.75 : 0.42;
-        const sCurve = fx.kind === 'fpv_dive' ? Math.sin(p * Math.PI * 2) * 0.42 * (1 - p) : 0;
-        const px = x0 + (x1 - x0) * p + salvoSpread;
-        const pz = z0 + (z1 - z0) * p + sCurve;
-        const py = y0 + (y1 - y0) * p + 0.68 + Math.sin(p * Math.PI) * arcH;
-        const yaw = Math.atan2(-(z1 - z0), x1 - x0);
-        const pitch = Math.cos(p * Math.PI) * (fx.kind === 'arc_shell' ? 0.75 : fx.kind === 'fpv_dive' ? 0.55 : 0.08);
+        const spreadIdx = (fx.salvoIdx || 0) - 1;
+        const salvoSpread = fx.kind === 'arc_shell' ? spreadIdx * 0.24 : spreadIdx * 0.07;
+        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? 2.65 : 0.24;
 
-        const bodyMesh = fx.kind === 'fpv_dive' ? fpvMesh : fx.kind === 'arc_shell' ? shell : cube;
-        this._bindPbrAttribs(P, bodyMesh);
-        const sc = fx.kind === 'fpv_dive' ? 0.92 : fx.kind === 'arc_shell' ? 1.15 : 0.16;
-        const mod = mat4TRS(px, py, pz, 0, yaw, pitch, sc, sc, sc);
-        mat4Mul(this.camera.vpMat, mod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, mod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, fx.kind === 'fpv_dive' ? 0.45 : 0.95);
-        gl.uniform3fv(P.u.uTint, fx.isFiber ? [0.30, 0.86, 1.0] : [1.0, 0.76, 0.24]);
-        gl.drawArrays(gl.TRIANGLES, 0, bodyMesh.count);
+        const ptAt = (t) => {
+          const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.42 * (1 - t) : 0;
+          return [
+            x0 + (x1 - x0) * t + salvoSpread,
+            y0 + (y1 - y0) * t + 0.56 + Math.sin(t * Math.PI) * arcH,
+            z0 + (z1 - z0) * t + sCurve
+          ];
+        };
+        const [px, py, pz] = ptAt(p);
+        const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : 0.08)));
 
-        // Trailing smoke billows OR continuous gleaming cyan optical-fiber wire back to operator dugout!
-        this._bindPbrAttribs(P, cube);
-        const trailSteps = fx.isFiber ? 12 : fx.kind === 'arc_shell' ? 7 : 4;
-        for (let k = 1; k <= trailSteps; k++) {
-          const tp = fx.isFiber
-            ? p * (1 - k / (trailSteps + 1))
-            : Math.max(0, p - k * 0.048);
-          const tsCurve = fx.kind === 'fpv_dive' ? Math.sin(tp * Math.PI * 2) * 0.42 * (1 - tp) : 0;
-          const tx = x0 + (x1 - x0) * tp + salvoSpread;
-          const tz = z0 + (z1 - z0) * tp + tsCurve;
-          const ty = y0 + (y1 - y0) * tp + 0.68 + Math.sin(tp * Math.PI) * arcH;
-          const ts = fx.isFiber ? 0.042 : (0.12 + k * 0.025) * (1 - k / (trailSteps + 2));
-          const tm = mat4TRS(tx, ty, tz, 0, yaw, 0, fx.isFiber ? 0.18 : ts, ts, ts);
-          mat4Mul(this.camera.vpMat, tm, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, tm);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, fx.isFiber ? 0.88 : k <= 2 ? 0.55 : 0.08);
-          gl.uniform3fv(P.u.uTint, fx.isFiber ? [0.58, 0.94, 1.0] : k <= 2 ? [0.95, 0.68, 0.28] : [0.46, 0.48, 0.52]);
-          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        if (fx.kind === 'fpv_dive') {
+          // Real slim matte-carbon FPV quadcopter diving toward target (ZERO yellow tint!)
+          if (fpvMesh) {
+            const yaw = Math.atan2(-(pz - tz), px - tx);
+            const pitch = Math.atan2(py - ty, Math.max(0.05, Math.hypot(px - tx, pz - tz)));
+            this._bindPbrAttribs(P, fpvMesh);
+            const mod = mat4TRS(px, py, pz, 0, yaw, pitch, 0.92, 0.92, 0.92);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, 0.04);
+            gl.uniform3f(P.u.uTint, 0.92, 0.94, 0.96);
+            gl.drawArrays(gl.TRIANGLES, 0, fpvMesh.count);
+          }
+          // Thin translucent optical-fiber thread trailing back to operator dugout for fpv_fiber!
+          if (fx.isFiber && this.vfx) {
+            const segs = 6;
+            for (let k = 0; k < segs; k++) {
+              const a = ptAt((p * k) / segs);
+              const b = ptAt((p * (k + 1)) / segs);
+              this.vfx.emitFrameRibbon(a[0], a[1], a[2], b[0], b[1], b[2], 0.022, 0.55, 0.92, 1.0, 0.55, true);
+            }
+          }
+        } else if (fx.kind === 'arc_shell') {
+          // ZERO thick yellow cones! Razor-sharp incandescent artillery/rocket streak + live rocket contrail!
+          if (this.vfx) {
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, 0.13, 1.0, 0.78, 0.26, 0.96, true);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.42, 2, 1.0, 0.90, 0.58, 0.95, timeSec * 8, true);
+            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+            if (fx.trailAccum >= 28) {
+              fx.trailAccum = 0;
+              this.vfx.spawnRocketTrailPuff(px, py, pz, true);
+            }
+          }
+        } else {
+          // Direct kinetic / autocannon tracer: razor-thin glowing velocity ribbon (ZERO yellow cubes!)
+          if (this.vfx) {
+            const w = fx.heavy ? 0.11 : 0.068;
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.84, 0.34, 0.98, true);
+            this.vfx.emitFrameBillboard(px, py, pz, fx.heavy ? 0.30 : 0.18, 2, 1.0, 0.95, 0.72, 0.95, 0, true);
+          }
         }
       } else if (fx.kind === 'diesel_mud') {
-        // Stage 2: Rising blue-grey diesel exhaust plume + flying mud clods kicked up by tracks!
-        const puff = this.cache._map.get('prim:smoke_puff') || cube;
-        this._bindPbrAttribs(P, puff);
-        const sPuff = (0.14 + p * 0.28) * (1 - p * 0.35);
-        const exMod = mat4TRS(fx.wx - Math.cos(fx.yaw) * p * 0.45, fx.wy + p * 0.65, fx.wz + Math.sin(fx.yaw) * p * 0.45, p * 2.2, fx.yaw + p, 0, sPuff, sPuff * 0.85, sPuff);
-        mat4Mul(this.camera.vpMat, exMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, exMod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, 0.06);
-        gl.uniform3f(P.u.uTint, 0.36, 0.40, 0.46);
-        gl.drawArrays(gl.TRIANGLES, 0, puff.count);
-
-        // Mud splatter clods kicking backward from treads
-        this._bindPbrAttribs(P, cube);
-        for (let m = 0; m < 3; m++) {
-          const side = (m - 1) * 0.32;
-          const mRad = 0.25 + p * 0.65;
-          const mx = fx.wx - Math.cos(fx.yaw) * mRad - Math.sin(fx.yaw) * side;
-          const mz = fx.wz + Math.sin(fx.yaw) * mRad - Math.cos(fx.yaw) * side;
-          const my = Math.max(fx.wy - 0.32, fx.wy - 0.16 + 1.15 * p - 2.6 * p * p);
-          const msz = (0.065 + (m % 2) * 0.025) * (1 - p * 0.5);
-          const mMod = mat4TRS(mx, my, mz, p * 6 + m, p * 5, m, msz, msz, msz);
-          mat4Mul(this.camera.vpMat, mMod, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, mMod);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, 0.02);
-          gl.uniform3f(P.u.uTint, 0.24, 0.19, 0.13);
-          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        if (!fx.spawnedVfx && this.vfx) {
+          fx.spawnedVfx = true;
+          this.vfx.spawnDieselExhaust(fx.wx, fx.wy, fx.wz, Math.cos(fx.yaw || 0), -Math.sin(fx.yaw || 0));
         }
       } else if (fx.kind === 'mg_flak') {
-        // Stage 3: Enemy tank firing glowing anti-drone MG tracers upward toward incoming FPV cam!
-        this._bindPbrAttribs(P, cube);
-        const mx = fx.sx + (fx.tx - fx.sx) * p;
-        const my = fx.sy + (fx.ty - fx.sy) * p;
-        const mz = fx.sz + (fx.tz - fx.sz) * p;
-        const yaw = Math.atan2(-(fx.tz - fx.sz), fx.tx - fx.sx);
-        const mod = mat4TRS(mx, my, mz, 0, yaw, 0.35, 0.52, 0.045, 0.045);
-        mat4Mul(this.camera.vpMat, mod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, mod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, 1.0);
-        gl.uniform3f(P.u.uTint, 1.0, 0.84, 0.28);
-        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        // Enemy anti-drone MG tracers as crisp incandescent GPU ribbons!
+        if (this.vfx) {
+          const pTail = Math.max(0, p - 0.26);
+          const x0 = fx.sx + (fx.tx - fx.sx) * pTail;
+          const y0 = fx.sy + (fx.ty - fx.sy) * pTail;
+          const z0 = fx.sz + (fx.tz - fx.sz) * pTail;
+          const x1 = fx.sx + (fx.tx - fx.sx) * p;
+          const y1 = fx.sy + (fx.ty - fx.sy) * p;
+          const z1 = fx.sz + (fx.tz - fx.sz) * p;
+          this.vfx.emitFrameRibbon(x0, y0, z0, x1, y1, z1, 0.065, 1.0, 0.86, 0.34, 0.96, true);
+        }
       } else if (fx.kind === 'ew_spark') {
-        // Stage 3: Violet electromagnetic sparks arcing when EW dome jams a radio FPV drone!
-        this._bindPbrAttribs(P, cube);
-        for (let k = 0; k < 10; k++) {
-          const a = (k / 10) * Math.PI * 2 + p * 4.5;
-          const r = 0.25 + p * 1.45;
-          const sx = fx.wx + Math.cos(a) * r;
-          const sy = fx.wy + Math.sin(k * 2.1 + p * 8) * 0.55;
-          const sz = fx.wz + Math.sin(a) * r;
-          const szB = (0.14 + (k % 2) * 0.08) * (1 - p);
-          const mod = mat4TRS(sx, sy, sz, p * 9 + k, a, k, szB * 2.4, szB * 0.45, szB * 0.45);
-          mat4Mul(this.camera.vpMat, mod, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, mod);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, 1.0);
-          gl.uniform3f(P.u.uTint, 0.85, 0.35, 1.0);
-          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        if (!fx.spawnedVfx && this.vfx) {
+          fx.spawnedVfx = true;
+          this.vfx.spawnEwSparks(fx.wx, fx.wy, fx.wz);
         }
       } else if (fx.kind === 'era_bricks') {
-        // Stage 3: Kontakt-5 3D ERA armor bricks violently blowing outward in Slow-Motion!
-        const brick = this.cache._map.get('prim:era_brick') || cube;
-        this._bindPbrAttribs(P, brick);
-        for (let k = 0; k < 12; k++) {
+        // Real solid Kontakt-5 3D ERA armor bricks violently blowing outward in Slow-Motion!
+        const brick = this.cache._map.get('prim:era_brick');
+        if (brick) {
+          this._bindPbrAttribs(P, brick);
           const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
-          const a = (k / 12) * Math.PI * 2 + 0.35;
-          const rad = (0.42 + (k % 3) * 0.52) * p * 2.4;
-          const vy = 3.2 + (k % 4) * 0.85;
-          const py = Math.max(cy + 0.08, cy + 0.55 + vy * p - 4.8 * p * p);
-          const sc = 1.15 * (1 - p * 0.25);
-          const mod = mat4TRS(cx + Math.cos(a) * rad, py, cz + Math.sin(a) * rad, p * 8 + k, p * 11, p * 6 + k, sc, sc, sc);
-          mat4Mul(this.camera.vpMat, mod, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, mod);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, p < 0.28 ? 0.65 : 0.06);
-          gl.uniform3f(P.u.uTint, p < 0.28 ? 1.0 : 0.78, p < 0.28 ? 0.62 : 0.72, p < 0.28 ? 0.24 : 0.65);
-          gl.drawArrays(gl.TRIANGLES, 0, brick.count);
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2 + 0.35;
+            const rad = (0.42 + (k % 3) * 0.52) * p * 2.4;
+            const vy = 3.2 + (k % 4) * 0.85;
+            const py = Math.max(cy + 0.08, cy + 0.55 + vy * p - 4.8 * p * p);
+            const sc = 1.05 * (1 - p * 0.25);
+            const mod = mat4TRS(cx + Math.cos(a) * rad, py, cz + Math.sin(a) * rad, p * 8 + k, p * 11, p * 6 + k, sc, sc, sc);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, p < 0.22 ? 0.55 : 0.04);
+            gl.uniform3f(P.u.uTint, p < 0.22 ? 1.0 : 0.78, p < 0.22 ? 0.62 : 0.72, p < 0.22 ? 0.24 : 0.65);
+            gl.drawArrays(gl.TRIANGLES, 0, brick.count);
+          }
         }
       } else if (fx.kind === 'shock_ring') {
-        // Stage 3: Expanding ground dust shockwave ring racing outward across terrain!
         const ring = this.cache._map.get('prim:shock_ring');
         if (ring) {
           const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
           this._bindPbrAttribs(P, ring);
           const sR = 0.55 + p * 3.85;
-          const sY = (1 - p * 0.65) * 1.4;
+          const sY = (1 - p * 0.65) * 1.1;
           const mod = mat4TRS(cx, cy + 0.05, cz, 0, p * 0.8, 0, sR, sY, sR);
           mat4Mul(this.camera.vpMat, mod, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, mod);
@@ -1849,9 +1828,9 @@ export class Renderer3D {
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.depthMask(false);
-          gl.uniform1f(P.u.uAlpha, clamp((1 - p) * 0.78, 0, 0.8));
-          gl.uniform1f(P.u.uEmissive, p < 0.2 ? 0.75 : 0.14);
-          gl.uniform3f(P.u.uTint, p < 0.2 ? 1.0 : 0.82, p < 0.2 ? 0.78 : 0.74, p < 0.2 ? 0.45 : 0.64);
+          gl.uniform1f(P.u.uAlpha, clamp((1 - p) * 0.58, 0, 0.6));
+          gl.uniform1f(P.u.uEmissive, p < 0.16 ? 0.55 : 0.06);
+          gl.uniform3f(P.u.uTint, p < 0.16 ? 0.96 : 0.56, p < 0.16 ? 0.72 : 0.50, p < 0.16 ? 0.38 : 0.42);
           gl.drawArrays(gl.TRIANGLES, 0, ring.count);
           gl.depthMask(true);
           gl.disable(gl.BLEND);
@@ -1859,9 +1838,16 @@ export class Renderer3D {
         }
       } else if (fx.kind === 'explosion' || fx.kind === 'collapse') {
         const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
-
-        // Real spinning 3D Tank Turret Pop-Off ("Танковый башнемёт") soaring 4.8m skyward!
-        if (fx.turretCookoff) {
+        if (!fx.spawnedVfx && this.vfx) {
+          fx.spawnedVfx = true;
+          if (fx.kind === 'explosion') {
+            this.vfx.spawnExplosion(cx, cy, cz, fx.scale || 1.0, Boolean(fx.turretCookoff));
+          } else {
+            this.vfx.spawnCollapse(cx, cy, cz, Boolean(fx.isBridge));
+          }
+        }
+        // Real spinning 3D Tank Turret Pop-Off ("Танковый башнемёт") trailing ragged oily smoke!
+        if (fx.turretCookoff && turretDebris) {
           this._bindPbrAttribs(P, turretDebris);
           const ty = Math.max(cy + 0.16, cy + 0.65 + 6.4 * p - 5.6 * p * p);
           const tx = cx + p * 1.15;
@@ -1870,131 +1856,18 @@ export class Renderer3D {
           mat4Mul(this.camera.vpMat, tMod, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, tMod);
           gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, p < 0.35 ? 0.55 : 0.12);
-          gl.uniform3f(P.u.uTint, 0.72, 0.58, 0.48);
+          gl.uniform1f(P.u.uEmissive, p < 0.30 ? 0.45 : 0.08);
+          gl.uniform3f(P.u.uTint, 0.62, 0.52, 0.46);
           gl.drawArrays(gl.TRIANGLES, 0, turretDebris.count);
-        }
-
-        this._bindPbrAttribs(P, cube);
-        const pieces = fx.turretCookoff ? 14 : fx.kind === 'collapse' ? 12 : 9;
-        for (let k = 0; k < pieces; k++) {
-          const a = (k / pieces) * Math.PI * 2 + 0.4;
-          const rad = (0.35 + (k % 3) * 0.44) * (fx.scale || 1) * p;
-          const vy = 2.6 + (k % 4) * 0.9;
-          const py = Math.max(cy + 0.12, cy + 0.4 + vy * p - 4.4 * p * p);
-          const sz = (0.18 + (k % 3) * 0.12) * (1 - p * 0.45);
-          const mod = mat4TRS(cx + Math.cos(a) * rad, py, cz + Math.sin(a) * rad, p * 5 + k, p * 7, k, sz, sz, sz);
-          mat4Mul(this.camera.vpMat, mod, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, mod);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          const isFire = fx.kind === 'explosion' && k < 5 && p < 0.65;
-          gl.uniform1f(P.u.uEmissive, isFire ? 0.95 : 0.08);
-          gl.uniform3fv(P.u.uTint, isFire ? [1.0, 0.56 - p * 0.4, 0.12] : fx.kind === 'collapse' ? [0.48, 0.46, 0.44] : [0.20, 0.19, 0.18]);
-          gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+          fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+          if (this.vfx && fx.trailAccum >= 48 && p < 0.78) {
+            fx.trailAccum = 0;
+            this.vfx.spawnRocketTrailPuff(tx, ty, tz, p < 0.45);
+          }
         }
       }
     }
     this._fx3d = alive;
-    gl.uniform1f(P.u.uEmissive, 0.0);
-    gl.uniform3f(P.u.uTint, 1, 1, 1);
-  }
-
-  _renderWeatherAndFires3D(state, dtMs, timeSec, P, mvp, isFlir) {
-    const gl = this.gl;
-    const cube = this.cache._map.get('prim:cube');
-    if (!cube) return;
-
-    this._bindPbrAttribs(P, cube);
-    gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
-    gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
-    gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
-    gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
-
-    const cx = this.camera.targetX ?? 14;
-    const cz = this.camera.targetZ ?? 14;
-
-    // 1. 3D Falling Rain Streaks (fog_wind / mud_thaw) OR Swirling 3D Snowflakes (winter_frost)
-    const w = state.weather || 'clear';
-    if (!isFlir && (w === 'fog_wind' || w === 'mud_thaw' || w === 'winter_frost')) {
-      const isSnow = w === 'winter_frost';
-      const count = isSnow ? 48 : 52;
-      gl.uniform1f(P.u.uEmissive, isSnow ? 0.72 : 0.45);
-      gl.uniform3fv(P.u.uTint, isSnow ? [0.92, 0.96, 1.0] : [0.64, 0.74, 0.84]);
-      for (let i = 0; i < count; i++) {
-        const hx = ((i * 73.13) % 24) - 12;
-        const hz = ((i * 41.77) % 24) - 12;
-        const speed = isSnow ? 1.55 : 10.2;
-        const hCycle = 11.0;
-        const yPos = hCycle - ((timeSec * speed + i * 1.37) % hCycle);
-        const driftX = isSnow ? Math.sin(timeSec * 1.4 + i) * 0.7 : -yPos * 0.14;
-        const px = cx + hx + driftX;
-        const pz = cz + hz + (isSnow ? Math.cos(timeSec * 1.1 + i) * 0.5 : 0);
-        // Never draw thick rain streaks right in front of the low rooftop camera lens!
-        const dCam = Math.hypot(px - this.camera.eyePos[0], yPos - this.camera.eyePos[1], pz - this.camera.eyePos[2]);
-        if (dCam < 4.2) continue;
-        const mod = isSnow
-          ? mat4TRS(px, yPos, pz, timeSec + i, timeSec * 0.8, 0, 0.065, 0.065, 0.065)
-          : mat4TRS(px, yPos, pz, 0, 0, 0.16, 0.013, 0.42, 0.013);
-        mat4Mul(this.camera.vpMat, mod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, mod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
-      }
-    }
-
-    // 2. Drifting Frontline Ash Flakes & Glowing Orange Fire Embers Floating Through the Air!
-    if (!isFlir) {
-      for (let i = 0; i < 42; i++) {
-        const isEmber = i % 3 === 0;
-        const hx = ((i * 59.3) % 26) - 13;
-        const hz = ((i * 37.9) % 26) - 13;
-        const speed = isEmber ? 0.72 : 0.35;
-        const py = 0.25 + ((timeSec * speed + i * 0.83) % 5.4);
-        const px = cx + hx + Math.sin(timeSec * 0.85 + i * 1.7) * 0.9 + timeSec * 0.12 % 4.0 - 2.0;
-        const pz = cz + hz + Math.cos(timeSec * 0.65 + i * 1.3) * 0.7;
-        const sz = isEmber ? 0.042 : 0.055;
-        const mod = mat4TRS(px, py, pz, timeSec * 2 + i, timeSec * 1.5, i, sz, sz * 0.5, sz);
-        mat4Mul(this.camera.vpMat, mod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, mod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, isEmber ? 1.0 : 0.15);
-        gl.uniform3fv(P.u.uTint, isEmber ? [1.0, 0.54, 0.12] : [0.36, 0.34, 0.32]);
-        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
-      }
-    }
-
-    // 3. Tall Billowing Volumetric 3D Smoke Columns Rising Above Burning Ruins, Damaged Rooms & Smokestacks!
-    const puff = this.cache._map.get('prim:smoke_puff') || cube;
-    this._bindPbrAttribs(P, puff);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    const maxCols = Math.min(this._fireAnchors.length, 10);
-    for (let i = 0; i < maxCols; i++) {
-      const fa = this._fireAnchors[i];
-      if (!fa.smoke) continue;
-      if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y + 1.8, fa.z, 3.2)) continue;
-      for (let k = 0; k < 6; k++) {
-        const phase = (timeSec * 0.32 + k * 0.166 + i * 0.17) % 1.0;
-        const sy = fa.y + phase * 4.2;
-        const windX = phase * 1.45 + Math.sin(timeSec * 1.1 + k + i) * 0.22;
-        const windZ = phase * 0.62 + Math.cos(timeSec * 0.9 + k) * 0.18;
-        const sz = 0.28 + phase * 0.82;
-        const alpha = phase < 0.16 ? (phase / 0.16) * 0.82 : (1.0 - phase) * 0.82;
-        const isFlameBase = phase < 0.14 && fa.intensity >= 0.4;
-        const smMod = mat4TRS(fa.x + windX, sy, fa.z + windZ, phase * 1.4 + k, phase * 1.9 + i, k, sz, sz * 0.85, sz);
-        mat4Mul(this.camera.vpMat, smMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, smMod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uAlpha, alpha);
-        gl.uniform1f(P.u.uEmissive, isFlameBase ? 1.0 : 0.04);
-        gl.uniform3fv(P.u.uTint, isFlameBase ? [1.0, 0.50, 0.10] : [0.14, 0.15, 0.17]);
-        gl.drawArrays(gl.TRIANGLES, 0, puff.count);
-      }
-    }
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    gl.uniform1f(P.u.uAlpha, 1.0);
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }
@@ -2052,7 +1925,6 @@ export class Renderer3D {
     const rutMesh = this.cache._map.get('prim:track_rut');
     const cargoDrone = this.cache._map.get('prim:cargo_drone');
     const crateMesh = this.cache._map.get('prim:ammo_crate');
-    const cube = this.cache._map.get('prim:cube');
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
@@ -2114,23 +1986,16 @@ export class Renderer3D {
       }
     }
 
-    // 3. Pulsing Emerald Beacon Lights over friendly HQ Bunkers & Supply Trucks
-    if (cube && !isFlir) {
-      this._bindPbrAttribs(P, cube);
+    // 3. Subtle pulsing tactical radio LED beacon over friendly HQ Bunkers & Supply Trucks (GPU sprite, ZERO cubes!)
+    if (this.vfx && !isFlir) {
       const units = state.units || [];
-      const pulse = 0.55 + 0.45 * Math.sin(timeSec * 4.5);
+      const pulse = 0.45 + 0.55 * Math.sin(timeSec * 4.5);
       for (let i = 0; i < units.length; i++) {
         const u = units[i];
         if (!u || !u.alive || u.team !== 'player') continue;
         if (u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck') continue;
         const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
-        const bMod = mat4TRS(wx, wy + (u.typeId === 'hq_bunker' ? 1.52 : 1.05), wz, 0, timeSec * 1.8, 0, 0.10, 0.10, 0.10);
-        mat4Mul(this.camera.vpMat, bMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, bMod);
-        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-        gl.uniform1f(P.u.uEmissive, 0.95);
-        gl.uniform3f(P.u.uTint, 0.22 * pulse, 1.0 * pulse, 0.58 * pulse);
-        gl.drawArrays(gl.TRIANGLES, 0, cube.count);
+        this.vfx.emitFrameBillboard(wx, wy + (u.typeId === 'hq_bunker' ? 1.52 : 1.05), wz, 0.24, 2, 0.18, 0.92, 0.52, 0.65 * pulse, 0, true);
       }
     }
 
