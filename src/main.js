@@ -47,6 +47,16 @@ import {
   sanitizeGuideStepOneClick,
   getReconHoverPreviewTiles
 } from './ui/interactionRules.js';
+import {
+  getHommHqState,
+  resetHommHqTurnSlot,
+  canIssueHommHqOrder,
+  consumeHommHqOrder,
+  exportHommHqSnapshot,
+  restoreHommHqSnapshot,
+  computeHoMMStepTrail,
+  shouldRequireAntiGrailConfirm
+} from './ui/hommLoopHud.js';
 import { filterRearEchelonAdvice } from './view/adviceGuard.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
@@ -284,6 +294,8 @@ export class GameLoop {
       }
     );
     UnitManager.startTeamTurn(this.state, 'player');
+    resetHommHqTurnSlot(this.state);
+    this._clearAntiGrailConfirm();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
@@ -1020,6 +1032,7 @@ export class GameLoop {
     if (this._canUseHq('hq_satellite')) {
       const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', contact.x, contact.y);
       if (res?.ok) {
+        consumeHommHqOrder(s, 'hq_satellite');
         soundEngine.playRadioClick();
         if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
         this.renderer?.centerOn(s, contact.x, contact.y, false);
@@ -1452,6 +1465,7 @@ export class GameLoop {
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
     this._cancelAutoCycleTimer();
+    this._clearAntiGrailConfirm();
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
     if (!opts?.fromGuide) {
@@ -1498,9 +1512,18 @@ export class GameLoop {
     this.ui.updateHud(this.state, this.uiState);
   }
 
+  _clearAntiGrailConfirm() {
+    this._antiGrailConfirmUid = null;
+    if (this.uiState) this.uiState.antiGrailArmedUid = null;
+    if (this._antiGrailTimer) {
+      clearTimeout(this._antiGrailTimer);
+      this._antiGrailTimer = null;
+    }
+  }
+
   _canUseHq(supportId) {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return false;
-    return CombatSystem.canUseHqSupport(this.state, 'player', supportId);
+    return canIssueHommHqOrder(this.state, supportId);
   }
 
   toggleHqMode(supportId) {
@@ -1562,6 +1585,26 @@ export class GameLoop {
     }
 
     if (actionId === 'drill_entrench') {
+      if (shouldRequireAntiGrailConfirm(this.state, su) && this._antiGrailConfirmUid !== su.uid) {
+        this._clearAntiGrailConfirm();
+        this._antiGrailConfirmUid = su.uid;
+        this.uiState.antiGrailArmedUid = su.uid;
+        soundEngine.playAlert('warn');
+        this.ui.showClickFeedback(
+          null,
+          null,
+          t(this.state.lang, 'homm.antigrail_warn_title'),
+          t(this.state.lang, 'homm.antigrail_warn_body'),
+          'warn'
+        );
+        this._antiGrailTimer = setTimeout(() => {
+          this._clearAntiGrailConfirm();
+          if (this.state) this.ui.updateHud(this.state, this.uiState);
+        }, 5200);
+        this.ui.updateHud(this.state, this.uiState);
+        return;
+      }
+      this._clearAntiGrailConfirm();
       const res = UnitManager.executeDrill(this.state, su);
       if (res?.ok) {
         soundEngine.playSupply();
@@ -1720,10 +1763,11 @@ export class GameLoop {
       );
       return;
     }
-    const { snapshot, ruts, unitId } = this._undoStep;
+    const { snapshot, ruts, unitId, hommSnap } = this._undoStep;
     const lang = this.state.lang;
     this.state = deserializeState(snapshot);
     this.state.lang = lang;
+    if (hommSnap) restoreHommHqSnapshot(this.state, hommSnap);
     if (this.renderer && Array.isArray(ruts)) {
       this.renderer._trackMarks = new Map(ruts);
     }
@@ -1837,6 +1881,8 @@ export class GameLoop {
     this.state.activeTeam = 'player';
     setPhase(this.state, 0);
     UnitManager.startTeamTurn(this.state, 'player');
+    resetHommHqTurnSlot(this.state);
+    this._clearAntiGrailConfirm();
     this._checkBridgeheadOperationStage();
     this._recordTurnSnapshot();
     this.aiRunning = false;
@@ -2266,6 +2312,7 @@ export class GameLoop {
           : [];
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
+        consumeHommHqOrder(s, mode);
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
         if (hqAreaSnaps.length && !res.intercepted) {
@@ -2703,7 +2750,9 @@ export class GameLoop {
     // 5. FREE TURN — Movement on any reachable tile (with safe pre-intel Undo snapshot!)
     const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
     if (reachable) {
+      this._clearAntiGrailConfirm();
       const beforeSnapshot = serializeState(s);
+      const beforeHommSnap = exportHommHqSnapshot(s);
       const beforeFogCount = this._countRevealedFog(s);
       const beforeVisibleIds = this._getVisibleEnemyIds(s).join(',');
       const beforeRuts = this.renderer?._trackMarks ? Array.from(this.renderer._trackMarks.entries()) : [];
@@ -2756,7 +2805,7 @@ export class GameLoop {
         if (intelOrCombatOccurred) {
           this._clearUndo('undo.blocked_intel');
         } else {
-          this._undoStep = { snapshot: beforeSnapshot, ruts: beforeRuts, unitId: su.uid };
+          this._undoStep = { snapshot: beforeSnapshot, ruts: beforeRuts, unitId: su.uid, hommSnap: beforeHommSnap };
           this.uiState.canUndoStep = true;
           this.uiState.undoBlockedReason = 'undo.btn';
         }
@@ -3371,6 +3420,16 @@ export class GameLoop {
     // NEVER advise advancing logistics ahead of frontline, within <3 tiles of fog, or on Turns 1-2!
     best = filterRearEchelonAdvice(s, best, { threatMap: this.uiState.threatMap });
 
+    // HoMM HQ Castle 1/1 Order Slot & Budget guard: never recommend an HQ support strike
+    // if the HQ 1/1 slot was already spent this turn or HQ Supply Points are insufficient!
+    if (
+      best &&
+      (best.kind === 'hq_satellite' || best.kind === 'hq_artillery' || best.kind === 'hq_missile') &&
+      !this._canUseHq(best.kind)
+    ) {
+      best = this._findImmediateVisibleStrike(s, readyMobile) || this._buildFallbackReadyStep(s, readyMobile);
+    }
+
     // Fix 2B: If player ALREADY cleared Fog of War (e.g. via HQ Satellite!), don't tell Recon UAV to
     // "clear fog" on an already open tile! Immediately switch to FPV combat strike if a target is in range,
     // or honestly explain "+20% target painting bonus" if recon only paints an already visible target.
@@ -3503,6 +3562,7 @@ export class GameLoop {
     const s = this.state;
     if (!s || !s.hoverTile) {
       this.uiState.hoverPath = null;
+      this.uiState.hommStepTrail = null;
       this.uiState.hoverSafety = null;
       this.uiState.hoveredEnemy = null;
       this.uiState.relationships = null;
@@ -3550,8 +3610,11 @@ export class GameLoop {
       this.uiState.relationships = null;
     }
 
-    // Hover movement path + danger/mud safety indicator anytime a reachable tile is hovered (Free Turn!)
+    // Hover movement path + HoMM multi-turn step boots + danger/mud safety indicator (Free Turn!)
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'normal') {
+      this.uiState.hommStepTrail = computeHoMMStepTrail(s, su, x, y, {
+        getPickupAt: (gx, gy) => this._getPickupAt?.(gx, gy) || null
+      });
       const reach = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
       if (reach) {
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
@@ -3615,6 +3678,7 @@ export class GameLoop {
       }
     } else {
       this.uiState.hoverPath = null;
+      this.uiState.hommStepTrail = null;
       this.uiState.hoverSafety = null;
     }
 

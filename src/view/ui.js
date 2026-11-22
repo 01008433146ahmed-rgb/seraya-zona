@@ -5,6 +5,7 @@
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
+import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -2692,13 +2693,41 @@ export class UIManager {
       !playerHq ||
       (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
 
+    // Block 2: HoMM3-style Field HQ "Castle" Turn Slot (1/1 -> 0/1) & Finite Supply Budget ("Золото штаба")
+    const hommHq = getHommHqState(state);
+    const slotPill = this._el('hq-slot-pill');
+    if (slotPill) {
+      if (!commsOnline) {
+        slotPill.className = 'hq-slot-pill offline';
+        slotPill.textContent = t(lang, 'homm.hq_slot_offline');
+      } else if (hommHq.ordersLeft >= 1) {
+        slotPill.className = 'hq-slot-pill ready';
+        slotPill.textContent = t(lang, 'homm.hq_slot_ready', { cur: hommHq.ordersLeft, max: hommHq.maxOrdersPerTurn });
+      } else {
+        slotPill.className = 'hq-slot-pill spent';
+        slotPill.textContent = t(lang, 'homm.hq_slot_spent', { cur: 0, max: hommHq.maxOrdersPerTurn });
+      }
+    }
+    const bLbl = this._el('hq-budget-label');
+    if (bLbl) bLbl.textContent = t(lang, 'homm.hq_budget_label');
+    const bVal = this._el('hq-budget-val');
+    if (bVal) bVal.textContent = t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints });
+    const bFill = this._el('hq-budget-fill');
+    if (bFill) {
+      const bPct = Math.max(0, Math.min(100, Math.round((hommHq.supplyPoints / Math.max(1, hommHq.maxSupplyPoints)) * 100)));
+      bFill.style.width = `${bPct}%`;
+    }
+
     for (const def of Object.values(HQ_SUPPORT)) {
       const btn = this._el(`hq-btn-${def.id}`);
       if (!btn) continue;
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
+      const cost = getHqOrderCost(def.id);
       const armed = state.activeActionMode === def.actionMode;
       const canUse =
         commsOnline &&
+        hommHq.ordersLeft >= 1 &&
+        hommHq.supplyPoints >= cost &&
         (typeof uiState.canUseHq === 'function'
           ? uiState.canUseHq(def.id)
           : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0);
@@ -2706,11 +2735,16 @@ export class UIManager {
       let statusText = t(lang, 'hq.no_charges');
       if (!commsOnline) {
         statusText = t(lang, 'hq.comms_disrupted');
-      } else if (slot.charges > 0) {
-        statusText =
-          slot.cooldownLeft > 0
-            ? t(lang, 'hq.cooldown', { turns: slot.cooldownLeft })
-            : t(lang, 'hq.ready', { charges: slot.charges });
+      } else if (slot.charges <= 0) {
+        statusText = t(lang, 'hq.no_charges');
+      } else if (slot.cooldownLeft > 0) {
+        statusText = t(lang, 'hq.cooldown', { turns: slot.cooldownLeft });
+      } else if (hommHq.ordersLeft < 1) {
+        statusText = t(lang, 'homm.hq_wait_next_turn');
+      } else if (hommHq.supplyPoints < cost) {
+        statusText = t(lang, 'homm.hq_low_budget', { cost });
+      } else {
+        statusText = t(lang, 'hq.ready', { charges: slot.charges });
       }
 
       btn.disabled = !canUse && !armed;
@@ -2718,6 +2752,7 @@ export class UIManager {
       btn.innerHTML = `
         <div class="hq-btn-top">
           <span>${t(lang, def.nameKey)}</span>
+          <span class="hq-cost-tag ${hommHq.supplyPoints < cost ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
         </div>
         <div class="hq-btn-sub" style="${!commsOnline ? 'color:#ff7676' : ''}">${statusText}</div>
         <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
@@ -2975,14 +3010,36 @@ export class UIManager {
     const rngLbl = begOn ? t(lang, 'hud.stat_range_plain') : t(lang, 'army.stat_range');
     const dmgLbl = begOn ? t(lang, 'hud.stat_dmg_plain') : t(lang, 'army.stat_dmg');
 
+    const flasks = computeUnitFlaskMetrics(u);
+    const flasksHtml = flasks
+      ? `
+        <div class="homm-flasks-card">
+          <div class="homm-flask-col walk">
+            <div class="homm-flask-lbl">${t(lang, 'homm.flask_walk')} <b>${flasks.curWalk}/${flasks.maxWalk}</b></div>
+            <div class="homm-flask-segs">
+              ${Array.from({ length: flasks.maxWalk }, (_, i) => `<i class="${i < flasks.curWalk ? 'on' : ''}"></i>`).join('')}
+            </div>
+          </div>
+          ${flasks.hasMana ? `
+          <div class="homm-flask-col mana">
+            <div class="homm-flask-lbl">${t(lang, flasks.manaKind === 'battery' ? 'homm.flask_bat' : 'homm.flask_mana')} <b>${flasks.curMana}/${flasks.maxMana}</b></div>
+            <div class="homm-flask-segs">
+              ${Array.from({ length: flasks.maxMana }, (_, i) => `<i class="${i < flasks.curMana ? 'on' : ''}"></i>`).join('')}
+            </div>
+          </div>` : ''}
+        </div>
+      `
+      : '';
+
     let barsHtml = `
       <div class="bar-row">
         <span class="bar-lbl gloss-term" data-gloss="hp">${hpLbl} ${u.hp}/${u.maxHp}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
       </div>
+      ${flasksHtml}
       <div class="bar-row">
         <span class="bar-lbl gloss-term" data-gloss="ap">${apLbl} ${u.ap}/${u.maxAp}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${apPct}%;background:#48b0d1"></div></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${apPct}%;background:#22c55e"></div></div>
       </div>
     `;
     if (u.maxAmmo !== null && u.maxAmmo !== undefined) {
@@ -3123,6 +3180,7 @@ export class UIManager {
         ${traitsHtml}
       </div>
       <div class="unit-actions" id="unit-actions"></div>
+      <div class="unit-actions-secondary hidden" id="unit-actions-secondary"></div>
       <button type="button" class="btn btn-sm btn-inspect-3d" id="btn-inspect-3d">${t(lang, 'hangar.inspect_btn')}</button>
     `;
 
@@ -3151,15 +3209,18 @@ export class UIManager {
 
   _renderUnitActions(state, u, def, uiState) {
     const wrap = this._el('unit-actions');
+    const secWrap = this._el('unit-actions-secondary');
     if (!wrap) return;
     const lang = state.lang || this.lang;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over && u.team === 'player';
     if (!isPlayerTurn) {
       wrap.classList.add('hidden');
+      secWrap?.classList.add('hidden');
       return;
     }
 
     const actions = [];
+    const secondaryActions = [];
     const ab = def.abilities || [];
     const curTile = getTile(state, u.x, u.y);
     const tType = curTile?.type;
@@ -3230,7 +3291,7 @@ export class UIManager {
         actions.push({ id: 'engineer_pontoon', labelKey: 'action.build_pontoon', cls: 'btn-cyan' });
       }
     }
-    // Phase 4: Entrench / Drill action for any ready ground unit (builds golden Pips!)
+    // Block 2 Anti-Grail: Place turn-burning `Окопаться / Муштра` into quiet lower utility row!
     if (
       !def.staticObj &&
       !def.oneShot &&
@@ -3240,7 +3301,12 @@ export class UIManager {
       !u.acted &&
       u.ap >= 1
     ) {
-      actions.push({ id: 'drill_entrench', labelKey: 'action.drill_entrench', cls: 'btn-drill' });
+      const armedConfirm = uiState?.antiGrailArmedUid === u.uid;
+      secondaryActions.push({
+        id: 'drill_entrench',
+        labelKey: armedConfirm ? 'homm.antigrail_btn_confirm' : 'action.drill_entrench',
+        cls: armedConfirm ? 'btn-antigrail-armed' : 'btn-drill-quiet'
+      });
     }
     if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
       actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
@@ -3280,25 +3346,47 @@ export class UIManager {
 
     if (!actions.length) {
       wrap.classList.add('hidden');
-      return;
+    } else {
+      wrap.classList.remove('hidden');
+      wrap.innerHTML = '';
+      for (const act of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = `btn-action-${act.id}`;
+        btn.className = `btn btn-sm ${act.cls || ''}`;
+        if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
+        if (act.disabled) btn.disabled = true;
+        btn.textContent = act.labelText || t(lang, act.labelKey);
+        btn.addEventListener('click', () => {
+          if (act.disabled) return;
+          this.handlers.onUiClick?.();
+          this.handlers.onUnitAction?.(act.id);
+        });
+        wrap.appendChild(btn);
+      }
     }
 
-    wrap.classList.remove('hidden');
-    wrap.innerHTML = '';
-    for (const act of actions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = `btn-action-${act.id}`;
-      btn.className = `btn btn-sm ${act.cls || ''}`;
-      if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
-      if (act.disabled) btn.disabled = true;
-      btn.textContent = act.labelText || t(lang, act.labelKey);
-      btn.addEventListener('click', () => {
-        if (act.disabled) return;
-        this.handlers.onUiClick?.();
-        this.handlers.onUnitAction?.(act.id);
-      });
-      wrap.appendChild(btn);
+    if (secWrap) {
+      if (!secondaryActions.length) {
+        secWrap.classList.add('hidden');
+      } else {
+        secWrap.classList.remove('hidden');
+        secWrap.innerHTML = '';
+        for (const act of secondaryActions) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.id = `btn-action-${act.id}`;
+          btn.className = `btn btn-sm ${act.cls || ''}`;
+          if (act.disabled) btn.disabled = true;
+          btn.textContent = act.labelText || t(lang, act.labelKey);
+          btn.addEventListener('click', () => {
+            if (act.disabled) return;
+            this.handlers.onUiClick?.();
+            this.handlers.onUnitAction?.(act.id);
+          });
+          secWrap.appendChild(btn);
+        }
+      }
     }
   }
 
@@ -3334,10 +3422,17 @@ export class UIManager {
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
+      const rFlask = u.alive ? computeUnitFlaskMetrics(u) : null;
+      const miniFlaskHtml = rFlask
+        ? `<span class="roster-flasks" title="${t(lang, 'homm.flask_walk')}: ${rFlask.curWalk}/${rFlask.maxWalk}">
+            <i class="rf-walk" style="opacity:${rFlask.curWalk > 0 ? 1 : 0.28}">${rFlask.curWalk}</i>
+            ${rFlask.hasMana ? `<i class="rf-mana" style="opacity:${rFlask.curMana > 0 ? 1 : 0.28}">${rFlask.curMana}</i>` : ''}
+          </span>`
+        : `<span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>`;
       row.innerHTML = `
         <span class="roster-dot" style="background:${u.alive ? dotColor : '#444'}"></span>
         <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
-        <span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>
+        ${miniFlaskHtml}
         <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
       `;
       if (u.alive) {

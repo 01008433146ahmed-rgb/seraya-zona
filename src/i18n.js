@@ -1640,7 +1640,26 @@ export const I18N = {
     'radio.move_trench': 'Рывок к брустверу! Прыгаем в траншею!',
     'radio.move_tank_corner': 'Механик, выводи за угол! Башня влево, держу проспект!',
     'radio.move_pickup': 'Вижу схрон на перекрёстке! Прикрой, вскрываем ящик!',
-    'radio.move_deploy': 'Встали под стену в слепой зоне, разворачиваем расчёт!'
+    'radio.move_deploy': 'Встали под стену в слепой зоне, разворачиваем расчёт!',
+    'homm.hq_slot_ready': '🟢 ШТАБ ГОТОВ: {cur}/{max} приказ',
+    'homm.hq_slot_spent': '⚪ ШТАБ ОТРАБОТАЛ: 0/{max} до след. хода',
+    'homm.hq_slot_offline': '🔴 ШТАБ ПОДАВЛЕН',
+    'homm.hq_budget_label': 'Очки Снабжения КП',
+    'homm.hq_budget_val': '{cur}/{max} ОЧ',
+    'homm.hq_wait_next_turn': 'Слот 0/1 · ждёт след. хода',
+    'homm.hq_low_budget': 'Нужно {cost} ОЧ снабжения',
+    'homm.hq_cost_tag': '{cost} ОЧ',
+    'homm.flask_walk': 'ХОДИЛКА',
+    'homm.flask_mana': 'МАНА / БК',
+    'homm.flask_bat': 'ЗАРЯД',
+    'homm.tip_assault_bldg': 'ШТУРМ ДОМА +35%',
+    'homm.tip_trench': 'В ОКОП +30%',
+    'homm.tip_attack_dmg': 'ПРИЦЕЛ -{dmg}',
+    'homm.tip_pickup': 'ПОДБОР СХРОНА',
+    'homm.tip_next_turn': 'НА СЛЕД. ХОД',
+    'homm.antigrail_btn_confirm': 'ТОЧНО ОКОПАТЬСЯ? (2/2)',
+    'homm.antigrail_warn_title': 'ПОТРАТИТЬ ВЕСЬ ХОД НА СТАРТЕ?',
+    'homm.antigrail_warn_body': 'У отряда полные шаги на открытой позиции! Нажмите ещё раз, если точно хотите окопаться на месте.'
   },
 
   en: {
@@ -3276,7 +3295,26 @@ export const I18N = {
     'radio.move_trench': 'Sprint to the parapet! Drop into the trench!',
     'radio.move_tank_corner': 'Driver, ease round the corner! Turret left, pieing the street!',
     'radio.move_pickup': 'Weapon cache spotted at the crossroads! Cover us, prying it open!',
-    'radio.move_deploy': 'Tucked into wall blind spot — deploying stabilizers!'
+    'radio.move_deploy': 'Tucked into wall blind spot — deploying stabilizers!',
+    'homm.hq_slot_ready': '🟢 HQ READY: {cur}/{max} order',
+    'homm.hq_slot_spent': '⚪ HQ SPENT: 0/{max} until next turn',
+    'homm.hq_slot_offline': '🔴 HQ OFFLINE',
+    'homm.hq_budget_label': 'HQ Supply Points',
+    'homm.hq_budget_val': '{cur}/{max} SP',
+    'homm.hq_wait_next_turn': 'Slot 0/1 · next turn',
+    'homm.hq_low_budget': 'Need {cost} SP',
+    'homm.hq_cost_tag': '{cost} SP',
+    'homm.flask_walk': 'STEPS',
+    'homm.flask_mana': 'MANA / AMMO',
+    'homm.flask_bat': 'BATTERY',
+    'homm.tip_assault_bldg': 'ASSAULT BLDG +35%',
+    'homm.tip_trench': 'TRENCH +30%',
+    'homm.tip_attack_dmg': 'STRIKE -{dmg}',
+    'homm.tip_pickup': 'CLAIM CACHE',
+    'homm.tip_next_turn': 'NEXT TURN',
+    'homm.antigrail_btn_confirm': 'CONFIRM ENTRENCH? (2/2)',
+    'homm.antigrail_warn_title': 'SPEND FULL TURN AT SPAWN?',
+    'homm.antigrail_warn_body': 'Squad has full steps in the open! Click again to confirm entrenching on the spot.'
   }
 };
 

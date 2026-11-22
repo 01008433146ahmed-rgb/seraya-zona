@@ -40,6 +40,7 @@ import {
 } from './damageModel.js';
 import { impactCutaway } from './impactCutaway.js';
 import { soundEngine } from './sound.js';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -4269,12 +4270,37 @@ export class Renderer {
         ctx.restore();
       }
 
-      // Player ready-to-act AP dot pips below HP bar
-      if (u.team === 'player' && !def?.staticObj && (u.ap || 0) >= 1 && !u.acted) {
-        const pips = Math.min(5, Math.floor(u.ap || 0));
-        for (let p = 0; p < pips; p++) {
-          ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(bx + p * 6, by + 7, 4, 2.5);
+      // Block 2: Dual Segmented HoMM Flasks ("Ходилка" Emerald Walk Flask + "Мана" Bright-Blue Ammo/Battery Flask!)
+      if (u.team === 'player' && !def?.staticObj) {
+        const fl = computeUnitFlaskMetrics(u);
+        if (fl) {
+          const fy = by + 6.5;
+          const totalW = bw;
+          const walkW = fl.hasMana ? Math.floor(totalW * 0.50) - 1 : totalW;
+          const manaW = fl.hasMana ? totalW - walkW - 2 : 0;
+
+          // Backing frame for dual flasks
+          ctx.fillStyle = 'rgba(6, 10, 16, 0.90)';
+          ctx.fillRect(bx - 1, fy - 0.5, totalW + 2, 5.5);
+
+          // 1) Segmented Emerald-Green Walk Flask ("Ходилка")
+          const wSegW = Math.max(2, (walkW - (fl.maxWalk - 1)) / fl.maxWalk);
+          for (let s = 0; s < fl.maxWalk; s++) {
+            const sxSeg = bx + s * (wSegW + 1);
+            ctx.fillStyle = s < fl.curWalk ? '#22c55e' : 'rgba(30, 41, 59, 0.85)';
+            ctx.fillRect(sxSeg, fy + 0.5, wSegW, 3.5);
+          }
+
+          // 2) Segmented Bright-Blue Mana/Ammo/Battery Flask ("Мана")
+          if (fl.hasMana && fl.maxMana > 0) {
+            const mx0 = bx + walkW + 2;
+            const mSegW = Math.max(2, (manaW - (fl.maxMana - 1)) / fl.maxMana);
+            for (let s = 0; s < fl.maxMana; s++) {
+              const sxSeg = mx0 + s * (mSegW + 1);
+              ctx.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(23, 37, 84, 0.72)';
+              ctx.fillRect(sxSeg, fy + 0.5, mSegW, 3.5);
+            }
+          }
         }
       }
 
@@ -4518,6 +4544,88 @@ export class Renderer {
       ctx.textBaseline = 'middle';
       ctx.fillText(recTxt, rx + 21, ry + 12.5);
       ctx.restore();
+    }
+
+    // 2d. Block 2: HoMM Step-Trail Large Contextual Tip Emblem (`Штурм дома +35%`, `Прицел с уроном`, `Подбор схрона`)
+    const trailTip = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+      ? uiState.hommStepTrail?.tip || null
+      : null;
+    if (trailTip && trailTip.kind && trailTip.kind !== 'move') {
+      const tipTile = getTile(state, trailTip.x, trailTip.y);
+      const tipLift = (tipTile?.type === 'building' || tipTile?.type === 'urban_block') ? 2.95 : 1.55;
+      const tp = this.renderer3d.projectTileToScreen(state, trailTip.x, trailTip.y, tipLift);
+      if (tp && tp.visible) {
+        let tipLabel = '';
+        let tipAccent = '#4ade80';
+        let tipBg = 'rgba(9, 20, 18, 0.94)';
+        if (trailTip.kind === 'assault_bldg') {
+          tipLabel = t(lang, 'homm.tip_assault_bldg', { pct: trailTip.coverBonusPct || 35 });
+          tipAccent = '#4ade80';
+        } else if (trailTip.kind === 'trench') {
+          tipLabel = t(lang, 'homm.tip_trench', { pct: trailTip.coverBonusPct || 25 });
+          tipAccent = '#4ade80';
+        } else if (trailTip.kind === 'attack') {
+          tipLabel = t(lang, 'homm.tip_attack_dmg', { dmg: trailTip.expectedDamage || 35 });
+          tipAccent = '#fb923c';
+          tipBg = 'rgba(28, 12, 10, 0.95)';
+        } else if (trailTip.kind === 'pickup') {
+          tipLabel = t(lang, 'homm.tip_pickup');
+          tipAccent = '#38bdf8';
+          tipBg = 'rgba(10, 18, 30, 0.95)';
+        } else if (trailTip.kind === 'next_turn') {
+          tipLabel = t(lang, 'homm.tip_next_turn');
+          tipAccent = '#94a3b8';
+          tipBg = 'rgba(15, 23, 34, 0.90)';
+        }
+        if (tipLabel) {
+          ctx.save();
+          ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
+          const tw = ctx.measureText(tipLabel).width + 32;
+          const th = 26;
+          const cx = clamp(tp.x, tw * 0.5 + 10, this.viewW - tw * 0.5 - 10);
+          const cy = clamp(tp.y - 18, 62, this.viewH - 44);
+          ctx.fillStyle = tipBg;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(cx - tw * 0.5, cy - th * 0.5, tw, th, 6);
+          else ctx.rect(cx - tw * 0.5, cy - th * 0.5, tw, th);
+          ctx.fill();
+          ctx.strokeStyle = tipAccent;
+          ctx.lineWidth = 1.7;
+          ctx.stroke();
+
+          // Vector contextual icon on left (fortress / crosshair / crate / chevron — ZERO emoji!)
+          const ix = cx - tw * 0.5 + 13;
+          const iy = cy;
+          ctx.strokeStyle = tipAccent;
+          ctx.fillStyle = tipAccent;
+          ctx.lineWidth = 1.5;
+          if (trailTip.kind === 'attack') {
+            ctx.beginPath();
+            ctx.arc(ix, iy, 5.2, 0, Math.PI * 2);
+            ctx.moveTo(ix - 7.5, iy); ctx.lineTo(ix + 7.5, iy);
+            ctx.moveTo(ix, iy - 7.5); ctx.lineTo(ix, iy + 7.5);
+            ctx.stroke();
+          } else if (trailTip.kind === 'pickup') {
+            ctx.strokeRect(ix - 5, iy - 4.5, 10, 9);
+            ctx.fillRect(ix - 5, iy - 1, 10, 2);
+          } else if (trailTip.kind === 'assault_bldg' || trailTip.kind === 'trench') {
+            ctx.fillRect(ix - 5, iy - 4.5, 2.5, 2.5);
+            ctx.fillRect(ix - 1.2, iy - 4.5, 2.5, 2.5);
+            ctx.fillRect(ix + 2.5, iy - 4.5, 2.5, 2.5);
+            ctx.fillRect(ix - 5, iy - 2, 10, 6.5);
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(ix - 3, iy - 4.5); ctx.lineTo(ix + 3, iy); ctx.lineTo(ix - 3, iy + 4.5);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tipLabel, ix + 10, cy + 0.5);
+          ctx.restore();
+        }
+      }
     }
 
     // 3. Projected Floating Damage & Breach Texts

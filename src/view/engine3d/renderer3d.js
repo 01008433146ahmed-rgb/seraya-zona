@@ -1495,8 +1495,11 @@ export class Renderer3D {
     const hpSig = Array.isArray(uiState.hoverPath) && uiState.hoverPath.length >= 2
       ? uiState.hoverPath.map((p) => `${p.x},${p.y}`).join('>')
       : '';
+    const hommSig = uiState.hommStepTrail?.steps?.length
+      ? uiState.hommStepTrail.steps.map((s) => `${s.x},${s.y}:${s.thisTurn ? 1 : 0}`).join('>')
+      : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1715,6 +1718,42 @@ export class Renderer3D {
             ? [0.98, 0.80, 0.24]
             : [0.20, 0.90, 0.50];
         batch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.03, dz, S * 0.94, dCol, 0, 0.30, 0.96));
+      }
+    }
+
+    // 7a-bis. Block 2 HoMM3-Style Step "Boots" (Directional 3D Chevrons: Emerald Green = This Turn, Translucent Grey = Next Turn!)
+    const hommSteps = !isHqMode && Array.isArray(uiState.hommStepTrail?.steps) ? uiState.hommStepTrail.steps : null;
+    if (hommSteps && hommSteps.length > 0) {
+      for (let si = 0; si < hommSteps.length; si++) {
+        const st = hommSteps[si];
+        if (!isInBounds(state, st.x, st.y)) continue;
+        const [cx, cy, cz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+        const liftY = getAboveFogY(st.x, st.y, 0.19);
+        const y0 = Math.max(cy + 0.19, liftY);
+        const col = st.thisTurn ? [0.18, 0.95, 0.50] : [0.66, 0.72, 0.80];
+        const alpha = st.thisTurn ? 0.96 : 0.46;
+        const fx = Math.cos(st.yaw || 0);
+        const fz = -Math.sin(st.yaw || 0);
+        const rx = -fz;
+        const rz = fx;
+        // Twin crisp V-shaped tactical boot chevrons per step tile!
+        for (const shift of [-0.14, 0.16]) {
+          const ox = cx + fx * shift;
+          const oz = cz + fz * shift;
+          const tip = [ox + fx * 0.22, y0, oz + fz * 0.22];
+          const midBack = [ox - fx * 0.04, y0, oz - fz * 0.04];
+          const lWingOut = [ox - fx * 0.18 - rx * 0.26, y0, oz - fz * 0.18 - rz * 0.26];
+          const lWingIn  = [ox - fx * 0.28 - rx * 0.18, y0, oz - fz * 0.28 - rz * 0.18];
+          const rWingOut = [ox - fx * 0.18 + rx * 0.26, y0, oz - fz * 0.18 + rz * 0.26];
+          const rWingIn  = [ox - fx * 0.28 + rx * 0.18, y0, oz - fz * 0.28 + rz * 0.18];
+          const mode = st.thisTurn ? 4.0 : 0.0;
+          batch.addQuad(lWingOut, tip, midBack, lWingIn, col, mode, alpha);
+          batch.addQuad(tip, rWingOut, rWingIn, midBack, col, mode, alpha);
+        }
+        // Subtle grey next-turn tile outline when beyond current turn's AP
+        if (!st.thisTurn) {
+          batch.appendBuilder(buildTileOverlayQuad(cx, y0 - 0.14, cz, S * 0.88, [0.62, 0.68, 0.76], 1, 0.05, 0.42));
+        }
       }
     }
 
