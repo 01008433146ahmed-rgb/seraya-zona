@@ -24,6 +24,7 @@ import {
   raycastBattlefield
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
+import { TextureSuite3D } from './textures3d.js';
 import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
@@ -61,50 +62,50 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
   }
   if (weather === 'fog_wind') {
     return {
-      skyClear: [0.16, 0.19, 0.22],
-      lightDir: [0.62, 0.62, 0.46],
-      lightCol: [0.86, 0.84, 0.80],
-      skyCol: [0.40, 0.46, 0.52],
-      groundCol: [0.18, 0.19, 0.18],
-      fogCol: [0.20, 0.23, 0.26],
-      fogStart: 16,
-      fogEnd: 48
+      skyClear: [0.17, 0.19, 0.21],
+      lightDir: [0.62, 0.52, 0.44],
+      lightCol: [0.80, 0.80, 0.78],
+      skyCol: [0.38, 0.43, 0.48],
+      groundCol: [0.14, 0.14, 0.13],
+      fogCol: [0.20, 0.22, 0.24],
+      fogStart: 15,
+      fogEnd: 46
     };
   }
   if (weather === 'winter_frost') {
     return {
-      skyClear: [0.17, 0.22, 0.29],
-      lightDir: [0.66, 0.58, 0.46],
-      lightCol: [1.14, 1.08, 1.02],
-      skyCol: [0.44, 0.52, 0.64],
-      groundCol: [0.24, 0.27, 0.32],
-      fogCol: [0.19, 0.24, 0.31],
-      fogStart: 25,
-      fogEnd: 74
-    };
-  }
-  if (weather === 'mud_thaw') {
-    return {
-      skyClear: [0.14, 0.16, 0.20],
-      lightDir: [0.70, 0.54, 0.44],
-      lightCol: [1.14, 0.94, 0.72],
-      skyCol: [0.36, 0.44, 0.54],
-      groundCol: [0.18, 0.16, 0.13],
-      fogCol: [0.16, 0.18, 0.22],
+      skyClear: [0.19, 0.22, 0.26],
+      lightDir: [0.66, 0.50, 0.46],
+      lightCol: [0.98, 0.99, 1.02],
+      skyCol: [0.42, 0.48, 0.56],
+      groundCol: [0.19, 0.21, 0.24],
+      fogCol: [0.21, 0.24, 0.28],
       fogStart: 22,
       fogEnd: 68
     };
   }
-  // Dramatic Golden-Hour Frontline Sun: crisp warm amber sunrays + rich cool tactical steel-blue shadows!
+  if (weather === 'mud_thaw') {
+    return {
+      skyClear: [0.15, 0.17, 0.19],
+      lightDir: [0.68, 0.48, 0.44],
+      lightCol: [0.94, 0.90, 0.84],
+      skyCol: [0.35, 0.40, 0.46],
+      groundCol: [0.13, 0.12, 0.10],
+      fogCol: [0.17, 0.19, 0.21],
+      fogStart: 20,
+      fogEnd: 62
+    };
+  }
+  // Cold Overcast Eastern-Front Daylight (WARNO / Broken Arrow grim leaden sky + low cold sunlight!)
   return {
-    skyClear: [0.11, 0.14, 0.20],
-    lightDir: [0.70, 0.54, 0.44],
-    lightCol: [1.28, 1.00, 0.74],
-    skyCol: [0.34, 0.45, 0.62],
-    groundCol: [0.18, 0.16, 0.13],
-    fogCol: [0.13, 0.16, 0.22],
-    fogStart: 25,
-    fogEnd: 74
+    skyClear: [0.16, 0.185, 0.215],
+    lightDir: [0.72, 0.46, 0.42],
+    lightCol: [1.04, 0.98, 0.90],
+    skyCol: [0.36, 0.42, 0.49],
+    groundCol: [0.14, 0.135, 0.12],
+    fogCol: [0.18, 0.205, 0.23],
+    fogStart: 22,
+    fogEnd: 68
   };
 }
 
@@ -160,6 +161,7 @@ export class Renderer3D {
       }
       this.gl = gl;
       this.shaders = new ShaderSuite3D(gl);
+      this.textures = new TextureSuite3D(gl);
       this.cache = new MeshGpuCache(gl);
       this.available = true;
       this._initPrimitiveMeshes();
@@ -291,6 +293,7 @@ export class Renderer3D {
 
   dispose() {
     if (this.cache) this.cache.disposeAll();
+    if (this.textures) this.textures.dispose();
     if (this.shaders) this.shaders.dispose();
     this.available = false;
   }
@@ -1364,9 +1367,37 @@ export class Renderer3D {
       gl.uniform1i(P.u.uShadowMap, 0);
     }
 
+    // Bind seamless 512x512 REPEAT+MIPMAP+Aniso PBR Textures (7 total samplers < 16!)
+    const hasTex = Boolean(this.textures?.concreteTex && this.textures?.asphaltTex && this.textures?.soilTex);
+    if (hasTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteTex);
+      gl.uniform1i(P.u.uTex0, 1);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteNorm);
+      gl.uniform1i(P.u.uNorm0, 2);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.asphaltTex);
+      gl.uniform1i(P.u.uTex1, 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.asphaltNorm);
+      gl.uniform1i(P.u.uNorm1, 4);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.soilTex);
+      gl.uniform1i(P.u.uTex2, 5);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.soilNorm);
+      gl.uniform1i(P.u.uNorm2, 6);
+      gl.uniform1f(P.u.uHasTextures, 1.0);
+      gl.activeTexture(gl.TEXTURE0);
+    } else {
+      gl.uniform1f(P.u.uHasTextures, 0.0);
+    }
+
     const mvp = new Float32Array(16);
 
-    // 5a. Draw Batched Solid Terrain, Cities, Bridges, Trenches & Forests
+    // 5a. Draw Batched Solid Terrain, Cities, Bridges & Roads (uMatHint = 0.0 -> Concrete/Asphalt/Soil triplanar)
+    gl.uniform1f(P.u.uMatHint, 0.0);
     if (solidTerrain && solidTerrain.count > 0) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
@@ -1384,7 +1415,15 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, g.buf.count);
     }
 
-    // 5c. Draw All Articulated 3D Units with Damage Scars & Turret Rotation
+    // 5c. Draw All Articulated 3D Units (swap UNIT 1/2 -> Rolled Armor Steel + Weld Seams + Lower Hull Mud!)
+    if (hasTex && this.textures.armorTex && this.textures.armorNorm) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.armorTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.armorNorm);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    gl.uniform1f(P.u.uMatHint, 1.0);
     for (let i = 0; i < unitDrawCalls.length; i++) {
       const dc = unitDrawCalls[i];
       mat4Mul(this.camera.vpMat, dc.model, mvp);
@@ -1398,6 +1437,14 @@ export class Renderer3D {
       this._bindPbrAttribs(P, dc.buf);
       gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
     }
+    if (hasTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteNorm);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    gl.uniform1f(P.u.uMatHint, 0.0);
 
     // 5d. Draw Live 3D Battlefield VFX (Arcing Shells, Diving FPVs, Turret Cook-Off, Collapse Dust, Diesel/Mud, ERA Bricks, Shockwaves)
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);

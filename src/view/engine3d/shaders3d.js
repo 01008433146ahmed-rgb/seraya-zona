@@ -71,6 +71,14 @@ uniform float uEmissive;
 uniform float uFlir;
 uniform float uUseShadow;
 uniform sampler2D uShadowMap;
+uniform sampler2D uTex0;  // Concrete (terrain) or Armor Steel (uMatHint=1)
+uniform sampler2D uNorm0;
+uniform sampler2D uTex1;  // Wet Frontline Asphalt
+uniform sampler2D uNorm1;
+uniform sampler2D uTex2;  // Raw Donbas Soil & Autumn Stubble
+uniform sampler2D uNorm2;
+uniform float uHasTextures;
+uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles/units
 uniform float uShadowTexel;
 uniform float uAlpha;
 uniform float uTime;
@@ -155,30 +163,101 @@ vec3 addPointLight(vec4 lp, vec3 lc, vec3 wp, vec3 N, vec3 V, vec3 albedo, float
   return (albedo * ndl + vec3(sp)) * lc * atten;
 }
 
+void sampleTriplanarPBR(
+  sampler2D albTex,
+  sampler2D nrmTex,
+  vec3 pos,
+  vec3 N,
+  float scale,
+  out vec3 outCol,
+  out vec3 outBumpN,
+  out float outRough
+) {
+  vec3 w = pow(abs(N), vec3(4.0));
+  w /= max(w.x + w.y + w.z, 0.0001);
+
+  vec2 uvX = pos.zy * scale;
+  vec2 uvY = pos.xz * scale;
+  vec2 uvZ = pos.xy * scale;
+
+  vec3 cX = texture2D(albTex, uvX).rgb;
+  vec3 cY = texture2D(albTex, uvY).rgb;
+  vec3 cZ = texture2D(albTex, uvZ).rgb;
+  outCol = cX * w.x + cY * w.y + cZ * w.z;
+
+  vec4 nX = texture2D(nrmTex, uvX);
+  vec4 nY = texture2D(nrmTex, uvY);
+  vec4 nZ = texture2D(nrmTex, uvZ);
+  outRough = nX.a * w.x + nY.a * w.y + nZ.a * w.z;
+
+  vec3 tX = nX.xyz * 2.0 - 1.0;
+  vec3 tY = nY.xyz * 2.0 - 1.0;
+  vec3 tZ = nZ.xyz * 2.0 - 1.0;
+
+  // World-space normal perturbation from seamless REPEAT triplanar normal maps
+  vec3 wnX = vec3(N.x, tX.y, tX.x);
+  vec3 wnY = vec3(tY.x, N.y, tY.y);
+  vec3 wnZ = vec3(tZ.x, tZ.y, N.z);
+  outBumpN = normalize(wnX * w.x + wnY * w.y + wnZ * w.z);
+}
+
 void main() {
   vec3 N = normalize(vNorm);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uEyePos - vWorldPos);
   vec3 H = normalize(L + V);
 
-  vec3 albedo = vCol * uTint * surfaceGrain(vWorldPos);
+  vec3 albedo = vCol * uTint;
+  float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
 
-  // Stage 6 Visual Polish: Organic multi-octave steppe/soil/grass variation on matte horizontal ground!
-  float isGround = step(0.84, N.y) * (1.0 - smoothstep(0.16, 0.30, vMat.x));
-  if (isGround > 0.01) {
-    vec2 gp = vWorldPos.xz;
-    float macro1 = sin(gp.x * 0.24 + cos(gp.y * 0.19) * 1.6) * cos(gp.y * 0.27 - sin(gp.x * 0.17) * 1.4);
-    float macro2 = sin(gp.x * 0.78 + gp.y * 0.62) * 0.5 + cos(gp.x * 0.53 - gp.y * 0.89) * 0.5;
-    float fine = sin(gp.x * 3.7 + cos(gp.y * 4.1)) * cos(gp.y * 3.9 - gp.x * 2.1);
-    float patchDry = clamp(macro1 * 0.5 + 0.5, 0.0, 1.0);
-    float patchMud = clamp(macro2 * 0.5 + 0.5, 0.0, 1.0);
-    vec3 dryGrass = albedo * vec3(1.10, 1.04, 0.86);
-    vec3 richSoil = albedo * vec3(0.84, 0.80, 0.72);
-    vec3 organic = mix(albedo, dryGrass, patchDry * 0.28);
-    organic = mix(organic, richSoil, smoothstep(0.62, 0.95, patchMud) * 0.24);
-    organic *= (0.96 + fine * 0.045);
-    albedo = mix(albedo, organic, isGround);
+  // Textured PBR Albedo + Normal/Bump + Roughness Pipeline (WARNO / Broken Arrow realistic materials!)
+  if (uHasTextures > 0.5) {
+    vec3 texC = vec3(1.0);
+    vec3 bumpN = N;
+    float texR = rough;
+
+    if (uMatHint > 0.5) {
+      // uTex0/uNorm0 = Rolled Military Armor Steel in object-space (weld seams, bolts, chips, oil streaks!)
+      sampleTriplanarPBR(uTex0, uNorm0, vLocalPos, N, 0.95, texC, bumpN, texR);
+      albedo *= mix(vec3(1.0), texC * 1.10, 0.88);
+      N = normalize(mix(N, bumpN, 0.52));
+      rough = mix(rough, texR, 0.74);
+
+      // Realistic frontline dried mud & road splash caked onto lower hull & roadwheels (vLocalPos.y < 0.36)
+      float mudNoise = sin(vLocalPos.x * 13.0 + vLocalPos.z * 11.0) * 0.5 + 0.5;
+      float mudMask = smoothstep(0.36, 0.04, vLocalPos.y) * (0.42 + mudNoise * 0.46) * (1.0 - step(0.85, uEmissive));
+      albedo = mix(albedo, vec3(0.18, 0.15, 0.11), clamp(mudMask * 0.70, 0.0, 0.70));
+      rough = mix(rough, 0.94, clamp(mudMask * 0.65, 0.0, 0.65));
+    } else if (vMat.x >= 0.22 && vMat.x <= 0.44 && N.y > 0.55) {
+      // uTex1/uNorm1 = Wet Frontline Asphalt (aggregate grain, tar patches, cracks & damp sheen)
+      sampleTriplanarPBR(uTex1, uNorm1, vWorldPos, N, 0.42, texC, bumpN, texR);
+      albedo *= mix(vec3(1.0), texC * 1.14, 0.92);
+      N = normalize(mix(N, bumpN, 0.52));
+      rough = texR;
+    } else if ((abs(N.y) < 0.36 && vMat.x >= 0.10) || (vMat.x >= 0.125 && vMat.x < 0.22)) {
+      // uTex0/uNorm0 = Soviet Concrete Panels, Slab Joints, Cracks & Soot (walls, parapets, concrete roofs!)
+      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, texC, bumpN, texR);
+      albedo *= mix(vec3(1.0), texC * 1.14, 0.90);
+      N = normalize(mix(N, bumpN, 0.62));
+      rough = mix(rough, texR, 0.82);
+      // Damp ground-splash grime along building base
+      float baseGrime = smoothstep(0.58, 0.0, vWorldPos.y) * 0.32;
+      albedo *= (1.0 - baseGrime);
+    } else {
+      // uTex2/uNorm2 = Raw Donbas Soil, Autumn Stubble, Muddy Riverbank Clay (dual-scale anti-tiling!)
+      vec3 texC2; vec3 bumpN2; float texR2;
+      sampleTriplanarPBR(uTex2, uNorm2, vWorldPos, N, 0.36, texC, bumpN, texR);
+      sampleTriplanarPBR(uTex2, uNorm2, vWorldPos + vec3(7.3, 0.0, 11.7), N, 0.12, texC2, bumpN2, texR2);
+      float macroBlend = clamp(sin(vWorldPos.x * 0.19 + cos(vWorldPos.z * 0.23) * 1.5) * 0.5 + 0.5, 0.0, 1.0);
+      vec3 soilTex = mix(texC, texC2, 0.42 + macroBlend * 0.25);
+      albedo *= mix(vec3(1.0), soilTex * 1.14, 0.92);
+      N = normalize(mix(N, normalize(bumpN + bumpN2), 0.58));
+      rough = mix(texR, texR2, 0.45);
+    }
+  } else {
+    albedo *= surfaceGrain(vWorldPos);
   }
+
   float heatBoost = 0.0;
   float emberGlow = 0.0;
   applyScar(uScar0, albedo, heatBoost, emberGlow);
@@ -191,22 +270,23 @@ void main() {
   float clouds = calcCloudShadow(vWorldPos.xz, uTime);
   float sunVis = shadow * clouds;
 
-  // Hemisphere skylight + subtle bounce light from sun-facing ground
+  // Cold overcast frontline skylight + grounded earth bounce
   float hemi = 0.5 + 0.5 * N.y;
-  float backFill = max(dot(N, normalize(vec3(-L.x, 0.35, -L.z))), 0.0) * 0.18;
+  float backFill = max(dot(N, normalize(vec3(-L.x, 0.35, -L.z))), 0.0) * 0.16;
   vec3 ambient = mix(uGroundCol, uSkyCol, hemi) + uSkyCol * backFill;
 
-  // Specular + reflective mud puddles (vMat.x > 0.88)
-  float specPow = mix(12.0, 56.0, vMat.x);
-  float specStrength = mix(0.08, 0.68, vMat.x);
+  // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
+  float smoothVal = clamp(1.0 - rough, 0.05, 0.95);
+  float specPow = mix(10.0, 72.0, smoothVal * smoothVal);
+  float specStrength = mix(0.05, 0.62, smoothVal);
   float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * step(0.01, ndl);
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  float rim = fresnel * 0.24;
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+  float rim = fresnel * (0.14 + smoothVal * 0.16);
 
-  // Reflective rainwater puddle sky-glint on wet dirt/asphalt roads
+  // Reflective rainwater puddle sky-glint on wet asphalt / muddy roads
   float isPuddle = smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y);
-  vec3 puddleSky = mix(uSkyCol * 0.85, uLightCol * 0.95, pow(max(dot(reflect(-V, N), L), 0.0), 16.0));
-  albedo = mix(albedo, mix(albedo, puddleSky, 0.52 + fresnel * 0.38), isPuddle);
+  vec3 puddleSky = mix(uSkyCol * 0.90, uLightCol * 0.85, pow(max(dot(reflect(-V, N), L), 0.0), 14.0));
+  albedo = mix(albedo, mix(albedo, puddleSky, 0.56 + fresnel * 0.36), isPuddle);
 
   vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + uLightCol * spec + uSkyCol * rim;
 
@@ -321,10 +401,12 @@ uniform vec4 uSplash0; // xy = world xz, z = age (0..1), w = active
 
 void main() {
   vec2 p = vWorldPos.xz;
-  float r1 = sin(p.x * 4.8 + uTime * 2.6 + sin(p.y * 2.4)) * 0.5 + 0.5;
-  float r2 = cos(p.y * 5.6 - uTime * 2.1 + p.x * 1.6) * 0.5 + 0.5;
-  float r3 = sin((p.x + p.y) * 8.2 + uTime * 3.4) * 0.5 + 0.5;
-  float wave = r1 * 0.45 + r2 * 0.35 + r3 * 0.20;
+  // 4-octave fine cold wind chop (realistic dark murky river ripples, ZERO cartoon pool blue!)
+  float r1 = sin(p.x * 6.4 + uTime * 2.2 + sin(p.y * 3.8)) * 0.5 + 0.5;
+  float r2 = cos(p.y * 7.8 - uTime * 1.9 + p.x * 2.4) * 0.5 + 0.5;
+  float r3 = sin((p.x * 1.3 - p.y * 1.1) * 11.5 + uTime * 3.1) * 0.5 + 0.5;
+  float r4 = cos((p.x * 0.7 + p.y * 1.5) * 18.0 - uTime * 3.8) * 0.5 + 0.5;
+  float wave = r1 * 0.34 + r2 * 0.28 + r3 * 0.22 + r4 * 0.16;
 
   // Expanding concentric water ripple ring from impacts / shrapnel splashes!
   float splashFoam = 0.0;
@@ -334,57 +416,171 @@ void main() {
     float sDist = length(sd);
     float ringR = uSplash0.z * 4.2;
     float band = exp(-abs(sDist - ringR) * 3.4) * (1.0 - uSplash0.z);
-    splashFoam = band * 0.92;
+    splashFoam = band * 0.82;
     splashN = normalize(sd + vec2(0.0001)) * band * 0.42;
   }
 
   vec3 N = normalize(vec3(
-    (r1 - 0.5) * 0.20 + (r3 - 0.5) * 0.09 + splashN.x,
+    (r1 - 0.5) * 0.18 + (r3 - 0.5) * 0.11 + (r4 - 0.5) * 0.06 + splashN.x,
     1.0,
-    (r2 - 0.5) * 0.20 + (r3 - 0.5) * 0.09 + splashN.y
+    (r2 - 0.5) * 0.18 + (r3 - 0.5) * 0.10 - (r4 - 0.5) * 0.06 + splashN.y
   ));
   vec3 V = normalize(uEyePos - vWorldPos);
   vec3 L = normalize(uLightDir);
   vec3 H = normalize(L + V);
 
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
-  float spec = pow(max(dot(N, H), 0.0), 64.0) * 1.05;
-  float broadGlint = pow(max(dot(N, H), 0.0), 14.0) * 0.24;
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  float spec = pow(max(dot(N, H), 0.0), 72.0) * 0.65;
+  float broadGlint = pow(max(dot(N, H), 0.0), 16.0) * 0.16;
 
-  // Animated organic bank & bridge-pier foam (smooth vertex-interpolated, zero blocky tile seams!)
-  float foamWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.9) * 0.14 + cos(p.x * 3.1 - uTime * 1.9) * 0.08;
-  float foamBand = smoothstep(0.46, 0.92, vMat.x + foamWave * smoothstep(0.05, 0.35, vMat.x));
+  // Murky muddy clay bank edge + subtle cold water scum (NO bright white tropical beach foam!)
+  float siltWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.1) * 0.12 + cos(p.x * 3.1 - uTime * 1.4) * 0.07;
+  float bankEdge = smoothstep(0.28, 0.90, vMat.x + siltWave * smoothstep(0.05, 0.35, vMat.x));
 
-  vec3 deepCol = mix(vCol * 0.72, vCol * 1.18, wave * 0.42);
-  vec3 skyRefl = mix(uSkyCol * 0.76, uLightCol * 0.60, broadGlint);
-  vec3 waterCol = mix(deepCol, skyRefl, clamp(fresnel * 0.62, 0.08, 0.72)) + uLightCol * spec;
+  // Grim dark leaden-olive river water (strictly forbidding bright swimming-pool blue!)
+  vec3 leadOlive = vec3(0.065, 0.088, 0.080);
+  vec3 deepCol = mix(leadOlive * 0.72, leadOlive * 1.18, wave * 0.45);
+  vec3 muddyShallow = vec3(0.155, 0.140, 0.102);
+  deepCol = mix(deepCol, muddyShallow, bankEdge * 0.62);
+  vec3 overcastRefl = mix(uSkyCol * 0.58, uLightCol * 0.44, broadGlint);
+  vec3 waterCol = mix(deepCol, overcastRefl, clamp(fresnel * 0.68, 0.12, 0.76)) + uLightCol * spec;
 
-  // Warm orange fire/explosion reflection dancing on the river ripples!
+  // Warm orange fire/explosion reflection dancing on the dark leaden ripples!
   if (uDynPos0.w > 0.01) {
     vec3 toF = uDynPos0.xyz - vWorldPos;
     float fd = length(toF);
     float fAtten = clamp(1.0 - fd / (uDynPos0.w * 1.6), 0.0, 1.0);
     vec3 Hf = normalize(normalize(toF) + V);
-    float fSpec = pow(max(dot(N, Hf), 0.0), 20.0);
-    waterCol += uDynCol0 * (fAtten * fAtten * (0.30 + fSpec * 1.25));
+    float fSpec = pow(max(dot(N, Hf), 0.0), 22.0);
+    waterCol += uDynCol0 * (fAtten * fAtten * (0.28 + fSpec * 1.25));
   }
 
-  waterCol = mix(waterCol, vec3(0.80, 0.88, 0.92), clamp(foamBand * 0.46 + splashFoam, 0.0, 0.88));
+  waterCol = mix(waterCol, vec3(0.46, 0.48, 0.44), clamp(bankEdge * 0.18 + splashFoam * 0.75, 0.0, 0.80));
 
   if (uFrozen > 0.5) {
-    waterCol = mix(vec3(0.56, 0.70, 0.80), vec3(0.80, 0.90, 0.96), wave * 0.35 + foamBand * 0.3);
+    waterCol = mix(vec3(0.42, 0.48, 0.52), vec3(0.64, 0.69, 0.72), wave * 0.35 + bankEdge * 0.3);
   }
 
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.8);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
   vec3 col = mix(waterCol, uFogCol, fogF);
 
   if (uFlir > 0.5) {
-    float fLum = 0.08 + foamBand * 0.07 + wave * 0.03;
+    float fLum = 0.08 + bankEdge * 0.07 + wave * 0.03;
     col = vec3(fLum * 0.85, fLum * 0.95, fLum * 1.1);
   }
 
-  gl_FragColor = vec4(col, uFrozen > 0.5 ? 0.96 : 0.86);
+  gl_FragColor = vec4(col, uFrozen > 0.5 ? 0.96 : 0.90);
+}
+`;
+
+// ── 3b. Alpha-Cutout Crossed Branch-Card Foliage Shader (2 samplers: Shadow + Foliage) ──
+
+const FOLIAGE_VERT = PRECISION_HEADER + `
+attribute vec3 aPos;
+attribute vec3 aNorm;
+attribute vec3 aCol;
+attribute vec2 aMat; // (u, v) in 512x512 foliage branch-card atlas!
+
+uniform mat4 uMvp;
+uniform mat4 uModel;
+uniform float uTime;
+
+varying vec3 vWorldPos;
+varying vec3 vNorm;
+varying vec3 vCol;
+varying vec2 vUv;
+
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  // Subtle organic wind sway on upper foliage tips (aNorm.y > 0.4 or local height)
+  float swayMask = clamp(aMat.y < 0.5 ? (0.5 - aMat.y) * 2.0 : (1.0 - aMat.y) * 2.0, 0.0, 1.0);
+  float wind = sin(uTime * 1.9 + wp.x * 1.3 + wp.z * 0.9) * 0.055 * swayMask;
+  vec3 p = aPos + vec3(wind, 0.0, wind * 0.6);
+  vWorldPos = (uModel * vec4(p, 1.0)).xyz;
+  vNorm = normalize(mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz) * aNorm);
+  vCol = aCol;
+  vUv = aMat;
+  gl_Position = uMvp * vec4(p, 1.0);
+}
+`;
+
+const FOLIAGE_FRAG = PRECISION_HEADER + `
+varying vec3 vWorldPos;
+varying vec3 vNorm;
+varying vec3 vCol;
+varying vec2 vUv;
+
+uniform sampler2D uFoliageTex;
+uniform vec3 uEyePos;
+uniform vec3 uLightDir;
+uniform vec3 uLightCol;
+uniform vec3 uSkyCol;
+uniform vec3 uGroundCol;
+uniform vec3 uFogCol;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform float uFlir;
+
+void main() {
+  vec4 tex = texture2D(uFoliageTex, vUv);
+  if (tex.a < 0.34) discard;
+
+  vec3 N = normalize(vNorm);
+  vec3 L = normalize(uLightDir);
+  // Two-sided soft wrap lighting for realistic sparse autumn canopy
+  float ndl = abs(dot(N, L)) * 0.65 + 0.35;
+  vec3 ambient = mix(uGroundCol, uSkyCol, 0.55);
+  vec3 col = tex.rgb * vCol * (ambient + uLightCol * ndl * 0.85);
+
+  float dist = length(uEyePos - vWorldPos);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
+  col = mix(col, uFogCol, fogF);
+
+  if (uFlir > 0.5) {
+    float fLum = 0.14 + tex.r * 0.10;
+    col = vec3(fLum * 0.88, fLum * 0.95, fLum * 1.05);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+// ── 3c. GPU Textured Billboard & Ribbon VFX Particle Shader (1 sampler: uVfxTex) ──
+
+const VFX_VERT = PRECISION_HEADER + `
+attribute vec3 aPos;
+attribute vec2 aUv;
+attribute vec4 aCol;
+
+uniform mat4 uVp;
+
+varying vec2 vUv;
+varying vec4 vCol;
+
+void main() {
+  vUv = aUv;
+  vCol = aCol;
+  gl_Position = uVp * vec4(aPos, 1.0);
+}
+`;
+
+const VFX_FRAG = PRECISION_HEADER + `
+varying vec2 vUv;
+varying vec4 vCol;
+
+uniform sampler2D uVfxTex;
+uniform float uFlir;
+
+void main() {
+  vec4 tex = texture2D(uVfxTex, vUv);
+  float a = tex.a * vCol.a;
+  if (a < 0.015) discard;
+  vec3 col = tex.rgb * vCol.rgb;
+  if (uFlir > 0.5) {
+    float lum = dot(col, vec3(0.35, 0.50, 0.15));
+    col = vec3(lum * 1.15);
+  }
+  gl_FragColor = vec4(col, a);
 }
 `;
 
@@ -573,11 +769,18 @@ void main() {
   vec3 col = scene * ao;
   if (uFlir < 0.5) {
     col += bloom * uBloomStrength;
-    // ACES Filmic Tone Mapping + rich golden-hour frontline contrast
-    col = acesFilm(col * 1.15);
+    // ACES Filmic Tone Mapping + Grim Frontline Color Grading (WARNO / Broken Arrow cold desaturation!)
+    col = acesFilm(col * 1.08);
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    // Preserve fiery orange explosions/tracers while muting cartoon greens/blues!
+    float fireMask = clamp((col.r - col.b) * 2.2 - 0.35, 0.0, 1.0);
+    float sat = mix(0.76, 1.04, fireMask);
+    col = mix(vec3(luma), col, sat);
+    // Subtle cold steel-slate shadow tint
+    col *= mix(vec3(0.94, 0.97, 1.02), vec3(1.02, 1.00, 0.97), smoothstep(0.18, 0.72, luma));
     // Subtle lens vignette focusing eye on the battlefield center
     vec2 vig = (uv - 0.5) * 1.44;
-    float vAmt = clamp(1.0 - dot(vig, vig) * 0.20, 0.76, 1.0);
+    float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);
     col *= vAmt;
   } else {
     // Crisp thermal bloom on white-hot engines/fires without altering WHOT palette
@@ -642,6 +845,7 @@ export class ShaderSuite3D {
         'uMvp', 'uModel', 'uLightVp', 'uEyePos', 'uLightDir', 'uLightCol',
         'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
+        'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uShadowTexel', 'uAlpha', 'uTime',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
@@ -672,6 +876,20 @@ export class ShaderSuite3D {
       linkProgram(gl, OVERLAY_VERT, OVERLAY_FRAG, 'tacticalOverlay'),
       ['aPos', 'aNorm', 'aCol', 'aMat'],
       ['uMvp', 'uModel', 'uEyePos', 'uTime', 'uAlpha']
+    );
+
+    this.foliage = queryLocations(
+      gl,
+      linkProgram(gl, FOLIAGE_VERT, FOLIAGE_FRAG, 'foliageCards'),
+      ['aPos', 'aNorm', 'aCol', 'aMat'],
+      ['uMvp', 'uModel', 'uTime', 'uFoliageTex', 'uEyePos', 'uLightDir', 'uLightCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uFlir']
+    );
+
+    this.vfx = queryLocations(
+      gl,
+      linkProgram(gl, VFX_VERT, VFX_FRAG, 'vfxBillboards'),
+      ['aPos', 'aUv', 'aCol'],
+      ['uVp', 'uVfxTex', 'uFlir']
     );
 
     // Multi-Pass Post-Processing Programs (HDR Bloom + Depth SSAO + ACES Filmic)
@@ -885,7 +1103,7 @@ export class ShaderSuite3D {
     const gl = this.gl;
     if (!gl) return;
     this._disposePostTargets();
-    for (const s of [this.pbr, this.shadow, this.water, this.overlay, this.postExtract, this.postBlur, this.postComposite]) {
+    for (const s of [this.pbr, this.shadow, this.water, this.overlay, this.foliage, this.vfx, this.postExtract, this.postBlur, this.postComposite]) {
       if (s?.prog) gl.deleteProgram(s.prog);
     }
     if (this.quadBuf) gl.deleteBuffer(this.quadBuf);
