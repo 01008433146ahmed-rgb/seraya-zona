@@ -569,16 +569,53 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Stage 4: Smart auto-camera framing BOTH our ready squad and target tile simultaneously!
+   * Smart auto-zoom framing BOTH our ready squad AND the target tile + airborne arrow arc
+   * simultaneously with a generous 30% HUD-safe margin (no manual mouse-wheel zoom needed!).
    */
-  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false) {
+  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 900, viewportH = 720) {
     const [x1, y1, z1] = tileToWorld3D(gx1, gy1, e1 || 0);
     const [x2, y2, z2] = tileToWorld3D(gx2, gy2, e2 || 0);
     this.goalX = (x1 + x2) * 0.5;
     this.goalY = ((y1 + y2) * 0.5) * 0.35;
     this.goalZ = (z1 + z2) * 0.5;
-    const span = Math.hypot(x2 - x1, z2 - z1);
-    this.goalDistance = clamp(13.5 + span * 1.55, 15.0, 27.5);
+
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const yaw = this.goalYaw ?? this.yaw ?? 0;
+    const pitch = clamp(this.goalPitch ?? this.pitch ?? TACTICAL_HOME_PITCH_RAD, 0.42, 1.15);
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    // Screen right = (cosY, -sinY), Screen forward = (-sinY, -cosY)
+    const latSpan = Math.abs(dx * cosY - dz * sinY);
+    const depthSpan = Math.abs(-dx * sinY - dz * cosY);
+
+    const aspect = clamp((viewportW || 900) / Math.max(240, viewportH || 720), 0.72, 2.2);
+    const tanHalfV = Math.tan(this.fovDeg * 0.5 * DEG2RAD);
+    const tanHalfH = tanHalfV * aspect;
+
+    // 30% breathing margin around both points, 3D arrow apex & Step 1/Step 2 pills
+    const halfLatWorld = latSpan * 0.5 + 2.6;
+    const halfDepthWorld = depthSpan * 0.5 + 2.8;
+    const distW = halfLatWorld / Math.max(0.18, tanHalfH * 0.62);
+    const distD = (halfDepthWorld * Math.sin(pitch)) / Math.max(0.15, tanHalfV * 0.56);
+    this.goalDistance = clamp(Math.max(distW, distD), 17.5, 42.0);
+    if (immediate) this.snapToGoal();
+  }
+
+  /**
+   * Focus a single tactical target (e.g. HQ Satellite sector [9,4] or ready squad)
+   * at a comfortable medium overview zoom capturing surrounding streets & radius envelope.
+   */
+  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 900, viewportH = 720, radiusTiles = 3.5) {
+    this.centerOnTile(gx, gy, elev, false);
+    const aspect = clamp((viewportW || 900) / Math.max(240, viewportH || 720), 0.72, 2.2);
+    const tanHalfV = Math.tan(this.fovDeg * 0.5 * DEG2RAD);
+    const tanHalfH = tanHalfV * aspect;
+    const pitch = clamp(this.goalPitch ?? this.pitch ?? TACTICAL_HOME_PITCH_RAD, 0.48, 1.12);
+    const halfWorld = (Math.max(2.2, radiusTiles) + 1.35) * TILE_WORLD_SIZE;
+    const distW = halfWorld / Math.max(0.20, tanHalfH * 0.74);
+    const distD = (halfWorld * Math.sin(pitch)) / Math.max(0.16, tanHalfV * 0.66);
+    this.goalDistance = clamp(Math.max(distW, distD), 21.0, 36.0);
     if (immediate) this.snapToGoal();
   }
 

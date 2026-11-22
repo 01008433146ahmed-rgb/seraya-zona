@@ -922,15 +922,24 @@ export class Renderer3D {
     const fog = state.fog?.player;
     const actMode = state.activeActionMode || 'normal';
     const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
-    const guide = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && !isHqMode
+    const guideVisibleBase = uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand);
+    const guideStep = guideVisibleBase ? (uiState.guideStep || null) : null;
+    const isHqStep = Boolean(
+      guideStep &&
+      (guideStep.kind === 'hq_satellite' || guideStep.kind === 'hq_artillery' || guideStep.kind === 'hq_missile') &&
+      guideStep.toTile
+    );
+    const hqStepActive = isHqStep && (!isHqMode || actMode === guideStep.kind);
+    const guide = guideVisibleBase && !isHqMode
       ? (uiState.guideArc3D || null)
       : null;
     const guideSig = guide ? `${guide.fromX},${guide.fromY}->${guide.toX},${guide.toY}:${guide.kind || 'move'}` : '';
+    const hqStepSig = hqStepActive ? `${guideStep.kind}:${guideStep.toTile.x},${guideStep.toTile.y}:${guideStep.needsBtnFirst ? 1 : 0}` : '';
     const az = uiState.abilityZone || null;
     const azSig = az ? `${az.kind}:${az.castRange}:${az.borderTiles?.length || 0}:${az.targetTiles?.length || 0}` : '';
     const rhSig = uiState.reconHoverTiles ? `${hov?.x},${hov?.y}:${uiState.reconHoverTiles.length}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
-    const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1045,10 +1054,70 @@ export class Renderer3D {
       }
     }
 
-    // 6. Hovered tile crisp reticle
+    // Helper returning world Y STRICTLY ABOVE the Fog of War shroud quad so HQ reticles & beacons shine even in pitch darkness!
+    const getAboveFogY = (gx, gy, extra = 0.14) => {
+      const tile = state.grid[gy]?.[gx];
+      const elev = getElevation(state, gx, gy);
+      const wy = elev * ELEV_WORLD_STEP;
+      const inFog = fog?.[gy]?.[gx] === 1;
+      if (!inFog) {
+        const bldgLift = tile?.type === 'building' || tile?.type === 'urban_block' ? 0.12 : 0.04;
+        return wy + bldgLift + extra * 0.5;
+      }
+      const hBoost = tile?.type === 'building' || tile?.type === 'urban_block'
+        ? 2.45
+        : tile?.type === 'forest'
+          ? 1.25
+          : tile?.type === 'water'
+            ? -0.14
+            : 0.18;
+      return wy + hBoost + extra;
+    };
+
+    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode!)
     if (hov && isInBounds(state, hov.x, hov.y)) {
-      const [wx, wy, wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.02, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      const [wx, , wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
+      const hy = isHqMode ? getAboveFogY(hov.x, hov.y, 0.16) : getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.02;
+      batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+    }
+
+    // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
+    //     Satellite = 4-tile cyan scan envelope | Artillery = 3x3 amber-orange box | Missile = crimson precision target
+    if (isHqMode && hov && isInBounds(state, hov.x, hov.y)) {
+      if (actMode === 'hq_satellite') {
+        const r = 4;
+        const satCol = [0.22, 0.90, 1.0];
+        for (let gy = Math.max(0, hov.y - r); gy <= Math.min(state.height - 1, hov.y + r); gy++) {
+          for (let gx = Math.max(0, hov.x - r); gx <= Math.min(state.width - 1, hov.x + r); gx++) {
+            const d = Math.abs(gx - hov.x) + Math.abs(gy - hov.y);
+            if (d > r) continue;
+            const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+            const ay = getAboveFogY(gx, gy, 0.15);
+            if (d === 0) {
+              batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.05, wz, S * 0.98, [0.42, 0.96, 1.0], 0, 0.36, 1.0));
+            } else if (d === r) {
+              batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.03, wz, S, satCol, 1, 0.12, 0.95));
+            } else {
+              batch.appendBuilder(buildTileOverlayQuad(wx, ay, wz, S, satCol, 0, 0.14, 0.24));
+            }
+          }
+        }
+      } else if (actMode === 'hq_artillery') {
+        const artCol = [0.98, 0.56, 0.14];
+        for (let gy = Math.max(0, hov.y - 1); gy <= Math.min(state.height - 1, hov.y + 1); gy++) {
+          for (let gx = Math.max(0, hov.x - 1); gx <= Math.min(state.width - 1, hov.x + 1); gx++) {
+            const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+            const ay = getAboveFogY(gx, gy, 0.16);
+            const isCenter = gx === hov.x && gy === hov.y;
+            batch.appendBuilder(buildTileOverlayQuad(wx, ay + (isCenter ? 0.04 : 0), wz, S * 0.98, artCol, isCenter ? 0 : 1, isCenter ? 0.36 : 0.22, 0.96));
+          }
+        }
+      } else if (actMode === 'hq_missile') {
+        const misCol = [0.98, 0.24, 0.24];
+        const [wx, , wz] = tileToWorld3D(hov.x, hov.y, 0);
+        const ay = getAboveFogY(hov.x, hov.y, 0.18);
+        batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.04, wz, S * 0.98, misCol, 0, 0.40, 1.0));
+      }
     }
 
     // 7. Stage 2: Living Logistics 3D Supply Thread Arcs (HQ / Supply Truck -> Frontline Squads)
@@ -1075,8 +1144,62 @@ export class Renderer3D {
       const isRec = guide.kind === 'recon';
       const gCol = isAtk ? [0.98, 0.70, 0.16] : isRec ? [0.20, 0.86, 0.98] : [0.22, 0.94, 0.50];
       this._appendRibbonArc3D(batch, gx0, gy0 + 0.85, gz0, gx1, gy1 + 0.62, gz1, Math.min(3.1, 1.15 + gDist * 0.22), gCol, 0.145, 0.92, true);
-      // Pulsing target ground ring under the arrow tip
-      batch.appendBuilder(buildTileOverlayQuad(gx1, gy1 + 0.03, gz1, S * 0.98, gCol, 0, 0.34, 0.98));
+      // Pulsing target ground ring under the arrow tip (raised above fog if target is fogged!)
+      const tipY = getAboveFogY(guide.toX, guide.toY, 0.08);
+      batch.appendBuilder(buildTileOverlayQuad(gx1, tipY, gz1, S * 0.98, gCol, 0, 0.34, 0.98));
+    }
+
+    // 8b. Pulsing 3D HQ Support Target Ring & Volumetric Sky Beacon Pillar STRICTLY ABOVE FOG OF WAR!
+    if (hqStepActive && isInBounds(state, guideStep.toTile.x, guideStep.toTile.y)) {
+      const hx = guideStep.toTile.x;
+      const hy = guideStep.toTile.y;
+      const armed = actMode === guideStep.kind;
+      const hqCol =
+        guideStep.kind === 'hq_satellite' ? [0.24, 0.92, 1.0] :
+        guideStep.kind === 'hq_artillery' ? [0.98, 0.62, 0.16] :
+        [0.98, 0.28, 0.28];
+      const baseAlpha = armed ? 0.98 : 0.72;
+
+      if (guideStep.kind === 'hq_satellite') {
+        const r = 4;
+        for (let gy = Math.max(0, hy - r); gy <= Math.min(state.height - 1, hy + r); gy++) {
+          for (let gx = Math.max(0, hx - r); gx <= Math.min(state.width - 1, hx + r); gx++) {
+            const d = Math.abs(gx - hx) + Math.abs(gy - hy);
+            if (d === r || d === 0) {
+              const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+              const ay = getAboveFogY(gx, gy, 0.22);
+              batch.appendBuilder(
+                buildTileOverlayQuad(wx, ay, wz, S * (d === 0 ? 1.0 : 0.98), hqCol, d === 0 ? 4.0 : 1, d === 0 ? 0.38 : 0.08, baseAlpha)
+              );
+            }
+          }
+        }
+      } else if (guideStep.kind === 'hq_artillery') {
+        for (let gy = Math.max(0, hy - 1); gy <= Math.min(state.height - 1, hy + 1); gy++) {
+          for (let gx = Math.max(0, hx - 1); gx <= Math.min(state.width - 1, hx + 1); gx++) {
+            const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+            const ay = getAboveFogY(gx, gy, 0.22);
+            const isC = gx === hx && gy === hy;
+            batch.appendBuilder(buildTileOverlayQuad(wx, ay, wz, S * 0.98, hqCol, isC ? 4.0 : 1, isC ? 0.38 : 0.14, baseAlpha));
+          }
+        }
+      } else {
+        const [wx, , wz] = tileToWorld3D(hx, hy, 0);
+        const ay = getAboveFogY(hx, hy, 0.22);
+        batch.appendBuilder(buildTileOverlayQuad(wx, ay, wz, S * 1.0, hqCol, 4.0, 0.42, baseAlpha));
+      }
+
+      // Volumetric 3D Pulsing Vertical Beacon Pillar rising 5.2m above fog over [hx, hy]!
+      const [bx, , bz] = tileToWorld3D(hx, hy, 0);
+      const by0 = getAboveFogY(hx, hy, 0.24);
+      const by1 = by0 + (armed ? 5.2 : 3.8);
+      const halfW = armed ? 0.24 : 0.16;
+      const pillarAlpha = armed ? 0.62 : 0.36;
+      // Crossed vertical translucent light ribbons (mode 4.0 -> pulsing animated shader!)
+      batch.addQuad([bx - halfW, by0, bz], [bx + halfW, by0, bz], [bx + halfW * 0.45, by1, bz], [bx - halfW * 0.45, by1, bz], hqCol, 4.0, pillarAlpha);
+      batch.addQuad([bx + halfW, by0, bz], [bx - halfW, by0, bz], [bx - halfW * 0.45, by1, bz], [bx + halfW * 0.45, by1, bz], hqCol, 4.0, pillarAlpha);
+      batch.addQuad([bx, by0, bz - halfW], [bx, by0, bz + halfW], [bx, by1, bz + halfW * 0.45], [bx, by1, bz - halfW * 0.45], hqCol, 4.0, pillarAlpha);
+      batch.addQuad([bx, by0, bz + halfW], [bx, by0, bz - halfW], [bx, by1, bz - halfW * 0.45], [bx, by1, bz + halfW * 0.45], hqCol, 4.0, pillarAlpha);
     }
 
     if (batch.vertexCount > 0) this.cache.upload('ov:batch', batch.build());

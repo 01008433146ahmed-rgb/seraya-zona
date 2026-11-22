@@ -86,6 +86,8 @@ export class GameLoop {
       beginnerMode: this._savedBeginnerMode,
       guideEnabled: saved.guideEnabled !== false,
       flyoverEnabled: saved.flyoverEnabled !== false,
+      autoCycleUnit: saved.autoCycleUnit !== false,
+      readySquadCount: 0,
       guideStep: null,
       activeIntelContact: null,
       hoverPath: null,
@@ -135,6 +137,7 @@ export class GameLoop {
       onReplayLastStrike: () => this.replayLastStrike(),
       onToggleGuide: () => this.toggleGuide(),
       onToggleFlyover: () => this.toggleFlyover(),
+      onToggleAutoCycle: () => this.toggleAutoCycle(),
       onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: () => this.focusGuideStep(),
@@ -252,6 +255,7 @@ export class GameLoop {
     this.ui.hideIntelPopover();
 
     this._cleanupFlyoverUi();
+    this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
 
     this.ui.showGameScreen();
@@ -341,6 +345,88 @@ export class GameLoop {
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
+  toggleAutoCycle() {
+    this.uiState.autoCycleUnit = this.uiState.autoCycleUnit === false;
+    this.profile = updateSavedSettings({ autoCycleUnit: this.uiState.autoCycleUnit });
+    soundEngine.playRadioClick();
+    if (!this.uiState.autoCycleUnit) this._cancelAutoCycleTimer();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  _cancelAutoCycleTimer() {
+    if (this._autoCycleTimer) {
+      clearTimeout(this._autoCycleTimer);
+      this._autoCycleTimer = null;
+    }
+  }
+
+  _unitHasUsefulActionLeft(s, u) {
+    if (!s || !u || !u.alive || u.team !== 'player' || u.embarkedInId != null) return false;
+    const def = getUnitType(u.typeId);
+    if (!def || def.staticObj) return false;
+    if ((u.ap || 0) < 1) return false;
+    const moves = MapEngine.getReachableTiles(s, u) || [];
+    if (moves.length > 0) return true;
+    if (!u.acted) {
+      const targets = CombatSystem.getValidAttackTargets(s, u) || [];
+      if (targets.length > 0) return true;
+      const zone = getUnitSpecialAbilityZone(s, u);
+      if (zone && (zone.kind === 'recon' || zone.kind === 'rer' || (zone.targetTiles && zone.targetTiles.length > 0))) {
+        return true;
+      }
+      if (def.id === 'ew' && !u.ewActive) return true;
+    }
+    return false;
+  }
+
+  _getActionablePlayerSquads(s) {
+    if (!s) return [];
+    return getAliveUnits(s, 'player').filter((u) => this._unitHasUsefulActionLeft(s, u));
+  }
+
+  /**
+   * Civilization-style smart auto-cycle: after current squad completely exhausts its AP/actions
+   * and finishes its movement/attack animation, smoothly select & focus the nearest ready squad!
+   */
+  _scheduleAutoNextSquad(originUnitId, delayMs = 360) {
+    this._cancelAutoCycleTimer();
+    if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
+    const s = this.state;
+    if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
+    const session = this._matchSession;
+
+    const attemptSwitch = () => {
+      this._autoCycleTimer = null;
+      if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
+      const cur = this.state;
+      if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
+      if (cur.pendingCombat || this.renderer?.renderer3d?.isFpvCamActive?.()) return;
+      // Only auto-switch if player hasn't manually selected a different unit meanwhile!
+      if (cur.selectedUnitId !== originUnitId) return;
+
+      const orig = getUnitById(cur, originUnitId);
+      // If origin unit is still physically marching in 3D, wait briefly until its march ends
+      if (orig && this.renderer?.renderer3d?._unitMarches?.has(originUnitId)) {
+        this._autoCycleTimer = setTimeout(attemptSwitch, 220);
+        return;
+      }
+      // If origin unit STILL has moves or attacks available, keep focus on it!
+      if (orig && this._unitHasUsefulActionLeft(cur, orig)) return;
+
+      const ready = this._getActionablePlayerSquads(cur).filter((u) => u.uid !== originUnitId);
+      if (!ready.length) return;
+
+      // Pick nearest ready squad to the finished squad so camera flow feels natural
+      const ox = orig ? orig.x : cur.width * 0.5;
+      const oy = orig ? orig.y : cur.height * 0.5;
+      ready.sort((a, b) => (Math.abs(a.x - ox) + Math.abs(a.y - oy)) - (Math.abs(b.x - ox) + Math.abs(b.y - oy)));
+      const next = ready[0];
+      this.selectUnitById(next.uid);
+    };
+
+    this._autoCycleTimer = setTimeout(attemptSwitch, delayMs);
+  }
+
   replayMatch() {
     if (this.lastLaunchConfig) {
       this.startMatch(this.lastLaunchConfig);
@@ -351,6 +437,7 @@ export class GameLoop {
 
   returnToMenu() {
     this.stopCinemaDemo();
+    this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
     this._cleanupFlyoverUi();
     this._matchSession = (this._matchSession || 0) + 1;
@@ -437,48 +524,70 @@ export class GameLoop {
   focusGuideStep() {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player') return;
-    // Cancel HQ targeting mode if active so Advisor can point directly to the next squad action
-    if (s.activeActionMode && s.activeActionMode !== 'normal') {
-      setActionMode(s, 'normal');
-    }
-    // Fix 1: Always compute a fresh Advisor move on the fly even if background Guide was turned off!
+    this._cancelAutoCycleTimer();
+
+    // Compute fresh Advisor move without dropping matching HQ targeting mode!
+    const prevMode = s.activeActionMode || 'normal';
     this.uiState.guideOnDemand = true;
     this._computeGuideStep(true);
     const step = this.uiState.guideStep;
-    const readyMobile = this._getReadyMobilePlayerUnits(s);
+    const isHqStep = Boolean(
+      step && (step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile')
+    );
+    if (prevMode !== 'normal' && (!isHqStep || prevMode !== step.kind)) {
+      setActionMode(s, 'normal');
+      this._computeGuideStep(true);
+    }
+
+    const activeStep = this.uiState.guideStep;
+    const readyMobile = this._getActionablePlayerSquads(s);
     soundEngine.playAdvisorPtt();
-    if (!step) {
-      // NEVER show "All squads done!" while ready mobile squads still have AP > 0!
+    if (!activeStep) {
+      // NEVER show "All squads done!" while ready mobile squads still have actions!
       if (readyMobile.length > 0) {
         const u = readyMobile[0];
         this.selectUnitById(u.uid);
-        this.renderer?.centerOn(s, u.x, u.y, false);
+        this.renderer?.focusSingleTile3D(s, u.x, u.y, 3.0, false);
         this.ui.updateHud(s, this.uiState);
         return;
       }
       this._showPraise('praise.turn_done', '✅');
       return;
     }
-    if (step.kind === 'toggle_flir') {
+    if (activeStep.kind === 'toggle_flir') {
       this.toggleCameraMode();
       this._showPraise('praise.flir_on', '🔥');
       return;
     }
-    if (step.unitId) {
-      this.selectUnitById(step.unitId);
-      this.uiState.guideOnDemand = true;
-      this._computeGuideStep(true);
-      const freshStep = this.uiState.guideStep || step;
-      if (freshStep.fromTile && freshStep.toTile) {
-        this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false);
-      } else if (freshStep.fromTile) {
-        this.renderer?.centerOn(s, freshStep.fromTile.x, freshStep.fromTile.y, false);
+    if (
+      activeStep.kind === 'hq_satellite' ||
+      activeStep.kind === 'hq_artillery' ||
+      activeStep.kind === 'hq_missile'
+    ) {
+      const tx = activeStep.toTile?.x ?? activeStep.toX;
+      const ty = activeStep.toTile?.y ?? activeStep.toY;
+      if (tx != null && ty != null) {
+        const rad = activeStep.kind === 'hq_satellite' ? 4.0 : activeStep.kind === 'hq_artillery' ? 2.5 : 2.2;
+        this.renderer?.focusSingleTile3D(s, tx, ty, rad, false);
       }
       this.ui.updateHud(s, this.uiState);
       return;
     }
-    if (step.toTile) {
-      this.renderer?.centerOn(s, step.toTile.x, step.toTile.y, false);
+    if (activeStep.unitId) {
+      this.selectUnitById(activeStep.unitId);
+      this.uiState.guideOnDemand = true;
+      this._computeGuideStep(true);
+      const freshStep = this.uiState.guideStep || activeStep;
+      if (freshStep.fromTile && freshStep.toTile) {
+        this.renderer?.frameTwoTiles3D(s, freshStep.fromTile, freshStep.toTile, false);
+      } else if (freshStep.fromTile) {
+        this.renderer?.focusSingleTile3D(s, freshStep.fromTile.x, freshStep.fromTile.y, 3.2, false);
+      }
+      this.ui.updateHud(s, this.uiState);
+      return;
+    }
+    if (activeStep.toTile) {
+      this.renderer?.focusSingleTile3D(s, activeStep.toTile.x, activeStep.toTile.y, 3.5, false);
     }
     this.ui.updateHud(s, this.uiState);
   }
@@ -781,6 +890,7 @@ export class GameLoop {
 
   selectUnitById(uid) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
+    this._cancelAutoCycleTimer();
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
     if (u) {
@@ -794,14 +904,13 @@ export class GameLoop {
 
   cycleActiveUnit() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
-    const ready = getAliveUnits(this.state, 'player').filter((u) => {
-      const def = getUnitType(u.typeId);
-      return def && !def.staticObj && u.embarkedInId == null && (u.ap || 0) >= 1;
-    });
+    this._cancelAutoCycleTimer();
+    const ready = this._getActionablePlayerSquads(this.state);
     if (!ready.length) return;
     const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
     const next = ready[(curIdx + 1) % ready.length];
     this.selectUnitById(next.uid);
+    this.renderer?.focusSingleTile3D(this.state, next.x, next.y, 3.0, false);
   }
 
   cancelActionMode() {
@@ -822,8 +931,9 @@ export class GameLoop {
     if (!this.state || this.aiRunning || this.state.activeTeam !== 'player') return;
     const def = HQ_SUPPORT[supportId];
     if (!def) return;
-    // Fix 2A: HQ Support actions must NEVER wake up Step 1/Step 2 beacons when background Guide is OFF!
-    this.uiState.guideOnDemand = false;
+    this._cancelAutoCycleTimer();
+    const hadGuide = this.uiState.guideEnabled !== false || Boolean(this.uiState.guideOnDemand);
+    const prevGuideStep = this.uiState.guideStep;
     if (this.state.activeActionMode === def.actionMode) {
       this.cancelActionMode();
       return;
@@ -831,7 +941,18 @@ export class GameLoop {
     if (!this._canUseHq(supportId)) return;
     setActionMode(this.state, def.actionMode);
     soundEngine.playRadioClick();
+    // Preserve Advisor guide ONLY if it is recommending THIS exact HQ support action!
+    if (!hadGuide || (prevGuideStep && prevGuideStep.kind !== supportId)) {
+      this.uiState.guideOnDemand = false;
+    }
     this._recomputeHighlights();
+
+    // Auto-pan & medium-overview zoom camera straight to the recommended HQ sector (e.g. [9,4])!
+    const step = this.uiState.guideStep;
+    if (hadGuide && step && step.kind === supportId && step.toTile) {
+      const rad = supportId === 'hq_satellite' ? 4.0 : supportId === 'hq_artillery' ? 2.5 : 2.2;
+      this.renderer?.focusSingleTile3D(this.state, step.toTile.x, step.toTile.y, rad, false);
+    }
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -1050,6 +1171,7 @@ export class GameLoop {
 
   async endPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    this._cancelAutoCycleTimer();
     this._clearUndo('undo.blocked_empty');
     this.ui.hideEndTurnGuard?.();
     this.ui.hideClickFeedback?.();
@@ -1439,6 +1561,8 @@ export class GameLoop {
       } else {
         this._finishMatch();
       }
+    } else {
+      this._scheduleAutoNextSquad(attacker.uid, 420);
     }
   }
 
@@ -1728,6 +1852,7 @@ export class GameLoop {
               this._showPraise('praise.recon_found', '🔭');
               this._autoFrameSimpleCamera(false);
             }
+            this._scheduleAutoNextSquad(su.uid, 380);
             return;
           }
         } else if (direct.action === 'recon_out_of_range') {
@@ -1882,6 +2007,7 @@ export class GameLoop {
           this.ui.updateHud(s, this.uiState);
           const vic = CombatSystem.checkVictory(s);
           if (vic?.over || s.over) this._finishMatch();
+          else this._scheduleAutoNextSquad(su.uid, 420);
           return;
         }
       } else if (targetEnemy && targetVisible) {
@@ -1958,6 +2084,7 @@ export class GameLoop {
         }
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
+        else this._scheduleAutoNextSquad(su.uid, 360);
         return;
       }
     }
@@ -2008,6 +2135,7 @@ export class GameLoop {
         }
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
+        else this._scheduleAutoNextSquad(su.uid, 420);
         return;
       }
     }
@@ -2096,6 +2224,9 @@ export class GameLoop {
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
+    this.uiState.readySquadCount = s.activeTeam === 'player' && !s.over
+      ? this._getActionablePlayerSquads(s).length
+      : 0;
 
     if (s.activeTeam !== 'player' || s.over) {
       this.uiState.guideStep = null;
@@ -2383,7 +2514,7 @@ export class GameLoop {
     const mode = s?.activeActionMode || 'normal';
     const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
     const allowed = force || this.uiState.guideEnabled !== false || this.uiState.guideOnDemand;
-    if (!allowed || !s || s.over || s.activeTeam !== 'player' || (isHqTargeting && !force)) {
+    if (!allowed || !s || s.over || s.activeTeam !== 'player') {
       this.uiState.guideStep = null;
       this.uiState.guideArc3D = null;
       return;
@@ -2463,6 +2594,14 @@ export class GameLoop {
       this.uiState.guideArc3D = null;
       return;
     }
+    // If player armed an HQ support mode manually that does NOT match Advisor's recommendation,
+    // keep the map clean (no distracting unrelated squad arrows!). If it MATCHES Advisor's HQ step, KEEP IT!
+    if (isHqTargeting && !force && (!best || best.kind !== mode)) {
+      this.uiState.guideStep = null;
+      this.uiState.guideArc3D = null;
+      return;
+    }
+
     const resolved = {};
     for (const [k, v] of Object.entries(best.params || {})) {
       if (typeof v === 'string' && v.startsWith('unit.')) {
@@ -2471,6 +2610,8 @@ export class GameLoop {
         resolved[k] = v;
       }
     }
+    const isHqBest =
+      best.kind === 'hq_satellite' || best.kind === 'hq_artillery' || best.kind === 'hq_missile';
     this.uiState.guideStep = {
       ...best,
       moveText: t(lang, best.moveKey, resolved),
@@ -2478,7 +2619,9 @@ export class GameLoop {
       fromTile:
         best.fromX !== null && best.fromY !== null ? { x: best.fromX, y: best.fromY } : null,
       toTile:
-        !best.needsBtnFirst && best.toX !== null && best.toY !== null ? { x: best.toX, y: best.toY } : null
+        (isHqBest || !best.needsBtnFirst) && best.toX !== null && best.toY !== null
+          ? { x: best.toX, y: best.toY }
+          : null
     };
 
     // Stage 4: Build glowing 3D airborne Step-2 arrow strictly for 1-click executable tiles!
@@ -2524,8 +2667,14 @@ export class GameLoop {
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
     this.uiState.reconHoverTiles = null;
 
-    // Show live scanner preview footprint + crosshair cursor when hovering inside Recon UAV / RER range!
-    if (s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
+    // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile)
+    const isHqTargetMode =
+      s.activeActionMode === 'hq_satellite' ||
+      s.activeActionMode === 'hq_artillery' ||
+      s.activeActionMode === 'hq_missile';
+    if (isHqTargetMode && this.renderer?.canvas) {
+      this.renderer.canvas.style.cursor = 'crosshair';
+    } else if (s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
       const directPreview = s.activeActionMode === 'recon_scan'
         ? { action: 'recon' }
         : resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
@@ -2873,7 +3022,7 @@ export class GameLoop {
     }
     if (e.code === 'Tab') {
       e.preventDefault();
-      this.togglePip();
+      this.cycleActiveUnit();
       return;
     }
     if (e.code === 'Space' && (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.())) {

@@ -2914,18 +2914,52 @@ export class Renderer {
   }
 
   /**
-   * Stage 4: Smart auto-camera framing BOTH our ready squad AND the target tile in 3D simultaneously!
+   * Smart auto-zoom framing BOTH our ready squad AND the target tile in 3D & 2D simultaneously
+   * with a generous 30% margin so the player never has to scroll the mouse wheel manually!
    */
   frameTwoTiles3D(state, tileA, tileB, immediate = false) {
     if (!state || !tileA || !tileB) return;
     const e1 = isInBounds(state, Math.round(tileA.x), Math.round(tileA.y)) ? getElevation(state, Math.round(tileA.x), Math.round(tileA.y)) : 0;
     const e2 = isInBounds(state, Math.round(tileB.x), Math.round(tileB.y)) ? getElevation(state, Math.round(tileB.x), Math.round(tileB.y)) : 0;
-    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate);
+    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 900, this.viewH || 720);
+    const pA = this._isoFn(tileA.x, tileA.y, e1);
+    const pB = this._isoFn(tileB.x, tileB.y, e2);
     const mx = (tileA.x + tileB.x) * 0.5;
     const my = (tileA.y + tileB.y) * 0.5;
     const w = this._isoFn(mx, my, (e1 + e2) * 0.5);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
+    // Also auto-fit 2D/2.5D zoom with 30% breathing margin around both points
+    const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 3.0;
+    const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 4.5;
+    if (this.viewW > 120 && this.viewH > 120) {
+      const zW = (this.viewW * 0.68) / Math.max(1, dx2d);
+      const zH = (this.viewH * 0.64) / Math.max(1, dy2d);
+      this.zoom = clamp(Math.min(zW, zH), 0.72, 1.48);
+    }
+    if (immediate) {
+      this.camX = w.x;
+      this.camY = w.y;
+    }
+  }
+
+  /**
+   * Focus a single tactical target (e.g. HQ Satellite [9,4]) at a comfortable medium overview zoom.
+   */
+  focusSingleTile3D(state, gx, gy, radiusTiles = 4, immediate = false) {
+    if (!state || gx == null || gy == null) return;
+    const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
+    const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
+    const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
+    this.renderer3d?.camera.focusSingleTile(gx, gy, elev, immediate, this.viewW || 900, this.viewH || 720, radiusTiles);
+    const w = this._isoFn(gx, gy, elev);
+    this.camTargetX = w.x;
+    this.camTargetY = w.y;
+    if (this.viewW > 120 && this.viewH > 120) {
+      const spanX = (radiusTiles * 2 + 3) * TILE_W;
+      const spanY = (radiusTiles * 2 + 3) * TILE_H;
+      this.zoom = clamp(Math.min((this.viewW * 0.76) / spanX, (this.viewH * 0.72) / spanY), 0.80, 1.32);
+    }
     if (immediate) {
       this.camX = w.x;
       this.camY = w.y;
@@ -3847,8 +3881,14 @@ export class Renderer {
     // 2. Stage 4: Numbered Onboarding Beacons with Live LMB Mouse Icon (ШАГ 1 / ШАГ 2) projected into 3D!
     const actMode = state.activeActionMode || 'normal';
     const isHqTargetMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
-    const guideVisible = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && !isHqTargetMode;
-    const step = guideVisible ? uiState.guideStep : null;
+    const rawStep = uiState.guideStep || null;
+    const isHqStep = Boolean(
+      rawStep &&
+      (rawStep.kind === 'hq_satellite' || rawStep.kind === 'hq_artillery' || rawStep.kind === 'hq_missile')
+    );
+    const hqMatchesMode = isHqTargetMode && isHqStep && rawStep.kind === actMode;
+    const guideVisible = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && (!isHqTargetMode || hqMatchesMode);
+    const step = guideVisible ? rawStep : null;
     if (step && state.activeTeam === 'player' && !state.over) {
       const simpleUi = uiState.beginnerMode !== false;
       const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
@@ -3915,7 +3955,33 @@ export class Renderer {
           );
         }
       }
-      if (step.toTile && !step.needsBtnFirst && (unitSelected || !simpleUi)) {
+      if (step.toTile && isHqStep) {
+        // HQ Support Beacon projected STRICTLY ABOVE FOG OF WAR & rooftops!
+        const tTile = getTile(state, step.toTile.x, step.toTile.y);
+        const fogLift = (tTile?.type === 'building' || tTile?.type === 'urban_block') ? 3.55 : 2.25;
+        const spHq = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, fogLift);
+        if (spHq && spHq.visible) {
+          const armed = actMode === step.kind;
+          const hqKey = !armed
+            ? 'beacon.step1_hq_preview'
+            : step.kind === 'hq_satellite'
+              ? 'beacon.step2_hq_sat'
+              : step.kind === 'hq_artillery'
+                ? 'beacon.step2_hq_arty'
+                : 'beacon.step2_hq_missile';
+          const hqCol =
+            step.kind === 'hq_satellite' ? '#22d3ee' :
+            step.kind === 'hq_artillery' ? '#f59e0b' :
+            '#ef4444';
+          drawPill(
+            spHq.x,
+            spHq.y - 22 - bounce,
+            t(lang, hqKey, { x: step.toTile.x, y: step.toTile.y }),
+            hqCol,
+            armed
+          );
+        }
+      } else if (step.toTile && !step.needsBtnFirst && (unitSelected || !simpleUi)) {
         const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.95);
         if (sp2 && sp2.visible) {
           let k = 'beacon.step2_preview';
@@ -5756,8 +5822,62 @@ export class Renderer {
   _renderGuideOverlay(ctx, state, uiState, timeSec) {
     const actMode = state.activeActionMode || 'normal';
     const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
-    if ((!uiState.guideEnabled && !uiState.guideOnDemand) || isHqMode) return;
-    const step = uiState.guideStep;
+    const hov = state.hoverTile;
+
+    // Live 2D/2.5D HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
+    if (isHqMode && hov && isInBounds(state, hov.x, hov.y)) {
+      ctx.save();
+      const hw = TILE_W * 0.5;
+      const hh = TILE_H * 0.5;
+      if (actMode === 'hq_satellite') {
+        const r = 4;
+        for (let gy = Math.max(0, hov.y - r); gy <= Math.min(state.height - 1, hov.y + r); gy++) {
+          for (let gx = Math.max(0, hov.x - r); gx <= Math.min(state.width - 1, hov.x + r); gx++) {
+            const d = Math.abs(gx - hov.x) + Math.abs(gy - hov.y);
+            if (d > r) continue;
+            const p = this._tileToWorld(state, gx, gy);
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y - hh);
+            ctx.lineTo(p.x + hw, p.y);
+            ctx.lineTo(p.x, p.y + hh);
+            ctx.lineTo(p.x - hw, p.y);
+            ctx.closePath();
+            ctx.fillStyle = d === 0 ? 'rgba(34, 211, 238, 0.34)' : 'rgba(34, 211, 238, 0.14)';
+            ctx.fill();
+            if (d === r || d === 0) {
+              ctx.strokeStyle = d === 0 ? '#67e8f9' : 'rgba(34, 211, 238, 0.90)';
+              ctx.lineWidth = d === 0 ? 2.4 : 1.6;
+              ctx.setLineDash(d === 0 ? [] : [5, 4]);
+              ctx.stroke();
+            }
+          }
+        }
+      } else if (actMode === 'hq_artillery') {
+        for (let gy = Math.max(0, hov.y - 1); gy <= Math.min(state.height - 1, hov.y + 1); gy++) {
+          for (let gx = Math.max(0, hov.x - 1); gx <= Math.min(state.width - 1, hov.x + 1); gx++) {
+            const p = this._tileToWorld(state, gx, gy);
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.24)';
+            ctx.fill();
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    const rawStep = uiState.guideStep || null;
+    const isHqStep = Boolean(
+      rawStep &&
+      (rawStep.kind === 'hq_satellite' || rawStep.kind === 'hq_artillery' || rawStep.kind === 'hq_missile')
+    );
+    const hqMatchesMode = isHqMode && isHqStep && rawStep.kind === actMode;
+    if ((!uiState.guideEnabled && !uiState.guideOnDemand) || (isHqMode && !hqMatchesMode)) return;
+    const step = rawStep;
     if (!step) return;
 
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.6);
@@ -5900,23 +6020,33 @@ export class Renderer {
 
       if (showNumberedBeacons) {
         if (!hasFrom || unitAlreadySelected) {
-          const step2Key = step.isApproachStep
-            ? (step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach')
-            : step.kind === 'resupply'
-              ? 'beacon.step2_resupply'
-              : step.kind === 'attack' || step.kind === 'fpv'
-                ? 'beacon.step2_attack'
-                : step.kind === 'recon'
-                  ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
-                  : step.kind === 'hq' || step.kind === 'hq_satellite' || step.kind === 'hq_artillery'
-                    ? 'beacon.step2_hq'
-                    : 'beacon.step2_move';
+          const isHqS = step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+          const hqArmed = isHqS && actMode === step.kind;
+          const step2Key = isHqS
+            ? (!hqArmed
+              ? 'beacon.step1_hq_preview'
+              : step.kind === 'hq_satellite'
+                ? 'beacon.step2_hq_sat'
+                : step.kind === 'hq_artillery'
+                  ? 'beacon.step2_hq_arty'
+                  : 'beacon.step2_hq_missile')
+            : step.isApproachStep
+              ? (step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach')
+              : step.kind === 'resupply'
+                ? 'beacon.step2_resupply'
+                : step.kind === 'attack' || step.kind === 'fpv'
+                  ? 'beacon.step2_attack'
+                  : step.kind === 'recon'
+                    ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
+                    : step.kind === 'hq'
+                      ? 'beacon.step2_hq'
+                      : 'beacon.step2_move';
           drawBeaconPill(
             tp.x,
             tp.y - 62 - bounce * 0.7,
-            t(lang, step2Key),
+            t(lang, step2Key, { x: step.toTile.x, y: step.toTile.y }),
             'rgba(11, 17, 24, 0.96)',
-            accent,
+            isHqS && step.kind === 'hq_satellite' ? '#22d3ee' : accent,
             '#f8fafc'
           );
         } else {

@@ -2062,10 +2062,16 @@ export class UIManager {
       const def = getUnitType(u.typeId);
       return def && !def.staticObj && u.embarkedInId == null;
     });
-    const readySquads = playerMobile.filter((u) => (u.ap || 0) >= 1 && (!u.acted || (u.ap || 0) >= 1)).length;
+    const readySquads = typeof uiState.readySquadCount === 'number'
+      ? uiState.readySquadCount
+      : playerMobile.filter((u) => (u.ap || 0) >= 1 && (!u.acted || (u.ap || 0) >= 1)).length;
     const activeBtn = this._el('hud-active-units');
     if (activeBtn) {
-      activeBtn.textContent = t(lang, 'hud.active_squads', { ready: readySquads, total: playerMobile.length });
+      activeBtn.textContent = readySquads > 0
+        ? t(lang, 'hud.active_squads', { ready: readySquads, total: playerMobile.length })
+        : t(lang, 'hud.active_squads_done', { total: playerMobile.length });
+      activeBtn.setAttribute('title', t(lang, 'hud.active_squads_title'));
+      activeBtn.classList.toggle('all-done', readySquads === 0);
       activeBtn.disabled = state.activeTeam !== 'player' || state.over || readySquads === 0;
     }
 
@@ -2234,6 +2240,13 @@ export class UIManager {
       flyBtn.classList.toggle('active-toggle', flyOn);
     }
 
+    const autoCycleBtn = this._el('btn-autocycle-toggle');
+    if (autoCycleBtn) {
+      const acOn = uiState.autoCycleUnit !== false;
+      autoCycleBtn.textContent = t(lang, acOn ? 'hud.autocycle_on' : 'hud.autocycle_off');
+      autoCycleBtn.classList.toggle('active-toggle', acOn);
+    }
+
     const skipFlyBtn = this._el('btn-skip-flyover');
     if (skipFlyBtn) {
       skipFlyBtn.textContent = t(lang, 'flyover.skip_btn');
@@ -2334,7 +2347,9 @@ export class UIManager {
         focusBtn.textContent = t(lang, 'coach.show_on_map');
         focusBtn.classList.remove('btn-amber', 'guide-pulse');
         focusBtn.classList.add('btn-primary');
-        const hasFocusTarget = Boolean(step.unitId || step.toTile);
+        const isHqKind =
+          step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+        const hasFocusTarget = Boolean(step.unitId || step.toTile || (isHqKind && step.toX != null && step.toY != null));
         focusBtn.classList.toggle('hidden', !hasFocusTarget || step.kind === 'end_turn');
       }
     }
@@ -3645,6 +3660,10 @@ export class UIManager {
     this._el('btn-flyover-toggle')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleFlyover?.();
+    });
+    this._el('btn-autocycle-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoCycle?.();
     });
     this._el('btn-skip-flyover')?.addEventListener('click', (e) => {
       e.stopPropagation();

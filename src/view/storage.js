@@ -13,7 +13,8 @@ const DEFAULT_SETTINGS = {
   strikeCamMode: 'full',
   beginnerMode: true,
   guideEnabled: true,
-  flyoverEnabled: true
+  flyoverEnabled: true,
+  autoCycleUnit: true
 };
 
 function sanitizeProfile(raw) {
@@ -43,6 +44,7 @@ function sanitizeProfile(raw) {
     if (typeof s.beginnerMode === 'boolean') out.settings.beginnerMode = s.beginnerMode;
     if (typeof s.guideEnabled === 'boolean') out.settings.guideEnabled = s.guideEnabled;
     if (typeof s.flyoverEnabled === 'boolean') out.settings.flyoverEnabled = s.flyoverEnabled;
+    if (typeof s.autoCycleUnit === 'boolean') out.settings.autoCycleUnit = s.autoCycleUnit;
   }
 
   if (raw.completed && typeof raw.completed === 'object') {
