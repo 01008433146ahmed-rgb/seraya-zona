@@ -122,7 +122,9 @@ export function getUnitSpecialAbilityZone(state, unit) {
   }
 
   // 3. Sappers / Engineers (Adjacent disarm mine & repair immobilized armor!)
-  if (ab.includes('disarm_mine') || ab.includes('repair_unit') || def.id === 'eng') {
+  const canClearMine = ab.includes('clear_mine') || def.id === 'eng';
+  const canRepair = def.id === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker');
+  if (canClearMine || canRepair) {
     const canAct = !unit.acted && (unit.ap || 0) >= 1;
     if (!canAct) return null;
     const tiles = [];
@@ -136,9 +138,9 @@ export function getUnitSpecialAbilityZone(state, unit) {
       tiles.push({ x: nx, y: ny });
       borderTiles.push({ x: nx, y: ny });
       const ally = getUnitAt(state, nx, ny);
-      if (tile?.type === 'minefield') {
+      if (canClearMine && tile?.type === 'minefield') {
         targetTiles.push({ x: nx, y: ny, action: 'engineer_disarm' });
-      } else if (ally && ally.alive && ally.team === 'player' && ally.status === 'immobilized') {
+      } else if (canRepair && ally && ally.alive && ally.team === 'player' && ally.status === 'immobilized') {
         targetTiles.push({ x: nx, y: ny, uid: ally.uid, action: 'repair' });
       }
     }
@@ -212,11 +214,13 @@ export function resolveDirectAbilityClick(state, unit, tx, ty, guideStep = null)
   }
 
   // 3. Sappers — 1-click disarm adjacent minefield or repair adjacent immobilized ally!
-  if ((ab.includes('disarm_mine') || ab.includes('repair_unit') || def.id === 'eng') && !unit.acted && (unit.ap || 0) >= 1 && dist === 1) {
-    if (tile?.type === 'minefield' && ab.includes('disarm_mine')) {
+  const canClearMine = ab.includes('clear_mine') || def.id === 'eng';
+  const canRepair = def.id === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker');
+  if ((canClearMine || canRepair) && !unit.acted && (unit.ap || 0) >= 1 && dist === 1) {
+    if (canClearMine && tile?.type === 'minefield') {
       return { action: 'engineer_disarm', tx, ty };
     }
-    if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && clickedUnit.status === 'immobilized') {
+    if (canRepair && clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && clickedUnit.status === 'immobilized') {
       return { action: 'repair', targetUnit: clickedUnit, tx, ty };
     }
   }

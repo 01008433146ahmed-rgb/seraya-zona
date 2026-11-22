@@ -1821,7 +1821,10 @@ export class GameLoop {
       const beforeVisibleIds = this._getVisibleEnemyIds(s).join(',');
       const beforeRuts = this.renderer?._trackMarks ? Array.from(this.renderer._trackMarks.entries()) : [];
       const startPos = { x: su.x, y: su.y };
-      const moveRes = UnitManager.moveUnit(s, su, x, y, reachable.path || null);
+      const rp = reachable.path;
+      const isParadropJump = Array.isArray(rp) && rp.length === 2 &&
+        (Math.abs(rp[1].x - rp[0].x) + Math.abs(rp[1].y - rp[0].y)) > 1;
+      const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
         this.ui.hideClickFeedback?.();
         const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
