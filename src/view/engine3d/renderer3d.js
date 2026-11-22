@@ -351,6 +351,14 @@ export class Renderer3D {
    * Register a live pre-strike snapshot of an enemy unit BEFORE core damage removes it,
    * guaranteeing the live 3D enemy model stays visible until the exact millisecond of detonation!
    */
+  getUnitLiveTilePos(uid) {
+    const m = this._unitMarches?.get(uid);
+    if (m && Number.isFinite(m.curWx) && Number.isFinite(m.curWz)) {
+      return { x: m.curWx / TILE_WORLD_SIZE - 0.5, y: m.curWz / TILE_WORLD_SIZE - 0.5 };
+    }
+    return null;
+  }
+
   registerPreStrikeTarget(snapshot, impactDelayMs = 460) {
     if (!snapshot || snapshot.x == null || snapshot.y == null) return;
     const ms = clamp(impactDelayMs || 460, 120, 3200);
@@ -1720,7 +1728,8 @@ export class Renderer3D {
     const flirModeVal = !isFlir ? 0.0 : (camMode === 'flir_green' && !fpvStep.forceFlir ? 2.0 : 1.0);
     const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
 
-    // Compute camera-ray occlusion fade corridor (Duel Cam / 360° Flyover make blocking buildings/trees translucent!)
+    // Compute camera-ray occlusion fade corridor (Duel Cam / 360° Flyover / Frontline Chronicle Demo:
+    // any blocking buildings/trees in the ray cylinder dissolve to ~0.14 translucency!)
     let occlStart = [0, 0, 0, 0];
     let occlEnd = [0, 0, 0, 2.5];
     if (duelStep.active && duelStep.occlStart) {
@@ -1729,6 +1738,10 @@ export class Renderer3D {
     } else if (flyStep.staged && flyStep.occlStart) {
       occlStart = flyStep.occlStart;
       occlEnd = flyStep.occlEnd;
+    } else if (uiState.cinemaDemoActive && !fpvStep.active && this.camera?.eyePos) {
+      const eye = this.camera.eyePos;
+      occlStart = [eye[0], eye[1], eye[2], 0.90];
+      occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.25];
     }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
@@ -1747,37 +1760,45 @@ export class Renderer3D {
 
     if (solidTerrain) shadowDrawList.push({ buf: solidTerrain, model: ident });
 
-    // Active pre-strike ghost UIDs suppress duplicate/prematurely-charred units until exact detonation millisecond!
+    // Active pre-strike ghost UIDs & tile keys suppress premature deletion/wreck swap until exact detonation millisecond!
     const activeGhostUids = new Set();
+    const activeGhostTiles = new Set();
     const nextGhosts = [];
     for (let i = 0; i < this._preStrikeGhosts.length; i++) {
       const g = this._preStrikeGhosts[i];
       g.elapsed += effDtMs;
       if (g.elapsed < g.impactMs) {
         if (g.uid != null) activeGhostUids.add(g.uid);
+        activeGhostTiles.add(`${g.x},${g.y}`);
         nextGhosts.push(g);
       } else {
-        // EXACT MILLISECOND OF CONTACT -> Detonation fireball, flying debris & charred burnt wreck!
+        // EXACT MILLISECOND OF CONTACT -> Detonation fireball, flying debris & PERMANENT smoldering charred wreck!
         const [gx, gy, gz] = tileToWorld3D(g.x, g.y, getElevation(state, g.x, g.y));
         if (this.vfx) {
           const cookoff = Boolean(g.killed && (g.typeId === 'tnk' || g.typeId === 'apc' || g.typeId === 'ifv'));
-          this.vfx.spawnExplosion(gx, gy + 0.55, gz, g.killed ? 1.45 : 1.05, cookoff);
+          this.vfx.spawnExplosion(gx, gy + 0.55, gz, g.killed ? 1.50 : 1.05, cookoff);
         }
         if (g.killed) {
-          this._burntWrecks.push({
-            typeId: g.typeId,
-            faction: g.faction,
-            x: g.x,
-            y: g.y,
-            yaw: g.yaw + 0.14,
-            elapsed: 0,
-            duration: 5800
-          });
+          const hasAlready = this._burntWrecks.some((w) => w.x === g.x && w.y === g.y);
+          if (!hasAlready) {
+            this._burntWrecks.push({
+              typeId: g.typeId,
+              faction: g.faction,
+              x: g.x,
+              y: g.y,
+              yaw: g.yaw + 0.14,
+              turretOff: g.typeId === 'tnk' || g.typeId === 'apc',
+              elapsed: 0,
+              duration: Infinity,
+              persistent: true
+            });
+          }
         }
       }
     }
     this._preStrikeGhosts = nextGhosts;
 
+    const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive || uiState.isPanorama);
     const sel = getSelectedUnit(state);
     const units = state.units || [];
     for (let i = 0; i < units.length; i++) {
@@ -1787,6 +1808,7 @@ export class Renderer3D {
       // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
       if (flyStep.hideEnemies && u.team !== 'player') continue;
       const isVisible =
+        revealAll ||
         u.team === 'player' ||
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
@@ -1893,6 +1915,8 @@ export class Renderer3D {
             wx = ax2 + (bx2 - ax2) * tSeg;
             wy = ay2 + (by2 - ay2) * tSeg;
             wz = az2 + (bz2 - az2) * tSeg;
+            march.curWx = wx;
+            march.curWz = wz;
             const segYaw = Math.atan2(-(bz2 - az2), bx2 - ax2);
             marchYaw = (mType === 'apc' || mType === 'tec') ? march.curYaw : segYaw;
             this._unitFacingYaw.set(u.uid, marchYaw);
@@ -2155,7 +2179,9 @@ export class Renderer3D {
       for (let wi = 0; wi < persistentWrecks.length; wi++) {
         const w = persistentWrecks[wi];
         if (!w || !isInBounds(state, w.x, w.y)) continue;
-        if (fog?.[w.y]?.[w.x] === 1 && !uiState.isPanorama) continue;
+        // Never show a burnt wreck BEFORE its live pre-strike ghost has detonated!
+        if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
+        if (!revealAll && fog?.[w.y]?.[w.x] === 1) continue;
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
@@ -2226,27 +2252,59 @@ export class Renderer3D {
       }
     }
 
-    // Draw smoldering charred 3D wrecks left behind right after enemy destruction!
+    // Draw persistent smoldering charred 3D wrecks left behind right after vehicle destruction (with live flame & black smoke!)
     if (this._burntWrecks.length > 0) {
       const nextWrecks = [];
-      const charredScars = [[0, 0.4, 0, 1.4], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const charredScars = [[0, 0.4, 0, 1.4], [0.25, 0.2, 0.15, 1.0], [0, 0, 0, 0], [0, 0, 0, 0]];
       for (let wi = 0; wi < this._burntWrecks.length; wi++) {
         const w = this._burntWrecks[wi];
         w.elapsed += effDtMs;
-        if (w.elapsed >= w.duration) continue;
+        if (!w.persistent && w.elapsed >= w.duration) continue;
         nextWrecks.push(w);
+        if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wRig = getUnitRig3D(w.typeId, w.faction);
         const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.08, w.yaw, -0.06, 0.94, 0.88, 0.94);
-        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: 0.45, recoil: 0, timeSec: 0, seed: 9 });
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? 1.85 : 0.45, recoil: 0, timeSec: 0, seed: 9 + wi });
         for (let ni = 0; ni < wRig.nodes.length; ni++) {
           const node = wRig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
+          let model = wNodeMats.get(node.name) || wRoot;
+          if (w.turretOff && node.name === 'turret') {
+            model = mat4TRS(wwx + 0.52, wwy + 0.16, wwz + 0.34, 0.48, (w.yaw || 0) + 1.4, 2.85, 0.88, 0.88, 0.88);
+          }
           const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          const model = wNodeMats.get(node.name) || wRoot;
-          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.26, 0.22, 0.20] });
+          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.21, 0.18, 0.16] });
           shadowDrawList.push({ buf, model });
+        }
+        if (this.vfx) {
+          if (emitWreckSmoke) {
+            this.vfx._pushParticle({
+              x: wwx + Math.sin(timeSec * 3.0 + wi) * 0.14,
+              y: wwy + 0.54,
+              z: wwz + Math.cos(timeSec * 2.5 + wi) * 0.14,
+              vx: 0.28 + Math.sin(timeSec * 0.8 + wi) * 0.14,
+              vy: 1.15,
+              vz: -0.16,
+              drag: 0.24,
+              grav: -0.18,
+              age: 0,
+              life: 3.0,
+              size0: 0.45,
+              size1: 1.95,
+              rot: (timeSec + wi) % 6.28,
+              vrot: wi % 2 === 0 ? 0.5 : -0.5,
+              quad: 0,
+              additive: false,
+              ribbon: false,
+              r0: 0.07, g0: 0.07, b0: 0.075,
+              r1: 0.14, g1: 0.14, b1: 0.15,
+              a0: 0.82, a1: 0.0
+            });
+          }
+          const flick = 0.68 + 0.32 * Math.sin(timeSec * 10.0 + wi * 2.3);
+          this.vfx.emitFrameBillboard(wwx, wwy + 0.46, wwz, 0.78, 1, 1.0, 0.44, 0.10, isFlir ? 0.82 : 0.48 * flick, 0, true);
         }
       }
       this._burntWrecks = nextWrecks;

@@ -48,6 +48,7 @@ import {
   getReconHoverPreviewTiles
 } from './ui/interactionRules.js';
 import { filterRearEchelonAdvice } from './view/adviceGuard.js';
+import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
   loadProfile,
   updateSavedSettings,
@@ -462,6 +463,35 @@ export class GameLoop {
       sectors: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       isGarrisonTile: Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'))
     };
+  }
+
+  _capturePreStrikeArea(tx, ty, radius = 1) {
+    if (!this.state || tx == null || ty == null) return [];
+    const r = Math.max(0, radius || 0);
+    const out = [];
+    for (const u of this.state.units || []) {
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (Math.abs(u.x - tx) <= r && Math.abs(u.y - ty) <= r) {
+        const snap = this._capturePreStrikeTarget(u, u.x, u.y);
+        if (snap) out.push(snap);
+      }
+    }
+    return out;
+  }
+
+  _registerAreaPreStrikeGhosts(snaps, res, delayMs = 560) {
+    if (!Array.isArray(snaps) || !snaps.length || !this.renderer) return;
+    const killedIds = new Set(Array.isArray(res?.killedIds) ? res.killedIds : []);
+    for (const ev of res?.events || []) {
+      if (ev && ev.type === 'damage' && ev.killed && (ev.targetId != null || ev.uid != null)) {
+        killedIds.add(ev.targetId ?? ev.uid);
+      }
+    }
+    for (const snap of snaps) {
+      const liveU = snap.uid != null ? getUnitById(this.state, snap.uid) : null;
+      const killed = killedIds.has(snap.uid) || Boolean(liveU && (!liveU.alive || liveU.hp <= 0));
+      this.renderer.registerPreStrikeTarget({ ...snap, killed }, delayMs);
+    }
   }
 
   _triggerDuelOrSnapshot(attacker, snap, res, tx, ty) {
@@ -1877,6 +1907,7 @@ export class GameLoop {
     const def = getUnitType(attacker.typeId);
     const defenderBefore = pending.defenderId ? getUnitById(this.state, pending.defenderId) : getUnitAt(this.state, pending.tx, pending.ty);
     const preSnap = this._capturePreStrikeTarget(defenderBefore, pending.tx, pending.ty);
+    const areaSnaps = (def?.aoe || 0) > 0 ? this._capturePreStrikeArea(pending.tx, pending.ty, def.aoe) : [];
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
@@ -1886,6 +1917,9 @@ export class GameLoop {
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
     this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty);
+    if (areaSnaps.length > 0) {
+      this._registerAreaPreStrikeGhosts(areaSnaps, res, 580);
+    }
 
     this._triggerTerrainCollapses(res?.terrainChanges);
     if (res?.events?.length) {
@@ -2000,14 +2034,17 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         return;
       }
-      const hqPreSnap = mode !== 'hq_satellite' ? this._capturePreStrikeTarget(clickedUnit, x, y) : null;
+      const hqAreaSnaps = mode === 'hq_artillery'
+        ? this._capturePreStrikeArea(x, y, 1)
+        : mode === 'hq_missile'
+          ? this._capturePreStrikeArea(x, y, 0)
+          : [];
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
-        if (hqPreSnap && !res.intercepted) {
-          const killedHq = Boolean(res.killed || (res.events || []).some((e) => e && e.type === 'damage' && e.killed));
-          this.renderer?.registerPreStrikeTarget({ ...hqPreSnap, killed: killedHq }, 580);
+        if (hqAreaSnaps.length && !res.intercepted) {
+          this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, mode === 'hq_artillery' ? 680 : 580);
         }
         if (mode === 'hq_satellite') soundEngine.playRadioClick();
         else if (res.intercepted) {
@@ -2394,6 +2431,7 @@ export class GameLoop {
           this.ui.hideClickFeedback?.();
           const targetTypeId = targetEnemy?.typeId || 'for';
           const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
+          const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (suDef?.category === 'drone') {
             soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
@@ -2401,6 +2439,9 @@ export class GameLoop {
           soundEngine.playShot(suDef.warhead, suDef.spriteType);
           this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy);
           this._triggerDuelOrSnapshot(su, preSnap, res, x, y);
+          if (areaSnaps.length > 0) {
+            this._registerAreaPreStrikeGhosts(areaSnaps, res, 580);
+          }
           if (res?.jammed) soundEngine.playEwHum();
           else soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
           this._triggerTerrainCollapses(res?.terrainChanges);
@@ -3537,6 +3578,10 @@ export class GameLoop {
     }
     if (this.ui?.isCareerOpen?.()) {
       if (e.key === 'Escape') {
+      if (this._cinemaDemo?.active) {
+        this.returnToMenu();
+        return;
+      }
         e.preventDefault();
         this.ui.hideCareerProfile();
       }
@@ -3544,6 +3589,10 @@ export class GameLoop {
     }
     if (hangar3d.isOpen) {
       if (e.key === 'Escape') {
+      if (this._cinemaDemo?.active) {
+        this.returnToMenu();
+        return;
+      }
         e.preventDefault();
         hangar3d.close();
       }
@@ -3551,6 +3600,10 @@ export class GameLoop {
     }
     if (tacticalPuzzles.isOpen) {
       if (e.key === 'Escape') {
+      if (this._cinemaDemo?.active) {
+        this.returnToMenu();
+        return;
+      }
         e.preventDefault();
         tacticalPuzzles.close();
       } else if (e.code === 'KeyV') {
@@ -3590,6 +3643,10 @@ export class GameLoop {
     }
     if (this.ui.isEndTurnGuardOpen?.()) {
       if (e.key === 'Escape') {
+      if (this._cinemaDemo?.active) {
+        this.returnToMenu();
+        return;
+      }
         e.preventDefault();
         this.ui.hideEndTurnGuard();
       }
@@ -3629,6 +3686,10 @@ export class GameLoop {
       return;
     }
     if (e.key === 'Escape') {
+      if (this._cinemaDemo?.active) {
+        this.returnToMenu();
+        return;
+      }
       if (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.()) {
         this.renderer.dismissCutaway();
         this.renderer.hidePipCam();
@@ -3696,16 +3757,18 @@ export class GameLoop {
     this.ui.hideOpsBriefing?.();
     this.uiState.graphicsMode = '3d';
     this.uiState.cinemaDemoActive = true;
+    this.uiState.spectatorRevealAll = true;
     this.uiState.guideEnabled = false;
     this.uiState.guideStep = null;
     this.uiState.guideArc3D = null;
+    this.uiState.trainingBeamTile = null;
 
     // Strictly purge any naval/USV units so the showcase stays 100% authentic land urban combat!
     if (this.state?.units) {
       this.state.units = this.state.units.filter((u) => u && u.typeId !== 'usv');
     }
 
-    // Reveal the full Bakhmut urban battleground for the cinematic live demo
+    // Reveal the full Bakhmut urban battleground for spectator all-seeing render (ZERO disappearing tanks!)
     if (this.state?.fog?.player) {
       for (let y = 0; y < this.state.height; y++) {
         for (let x = 0; x < this.state.width; x++) {
@@ -3714,60 +3777,39 @@ export class GameLoop {
       }
     }
     for (const u of this.state?.units || []) {
-      if (u && u.alive) u.spotted = true;
-    }
-
-    // Pick key showcase actors & a prominent multi-story apartment building in the center for Scene 2 demolition!
-    const blues = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
-    const reds = getAliveUnits(this.state, 'enemy').filter((u) => !getUnitType(u.typeId)?.staticObj);
-    const heroTank = blues.find((u) => u.typeId === 'tnk') || blues[0] || null;
-    const heroMortar = blues.find((u) => u.typeId === 'mor') || blues[1] || heroTank;
-    const heroFpv = blues.find((u) => u.typeId === 'fpv_fiber' || u.typeId === 'fpv') || blues[0] || null;
-    const enemyArmor = reds.find((u) => ['tnk', 'apc', 'ifv'].includes(u.typeId)) || reds[0] || null;
-
-    // Find an intact multi-story building near city center to demolish dramatically in Scene 2
-    let targetBldg = null;
-    const midX = (this.state.width || 18) * 0.5;
-    const midY = (this.state.height || 14) * 0.46;
-    let bestBldgD = Infinity;
-    for (let gy = 2; gy < (this.state.height || 14) - 2; gy++) {
-      for (let gx = 2; gx < (this.state.width || 18) - 2; gx++) {
-        const tl = getTile(this.state, gx, gy);
-        if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
-        const d = Math.hypot(gx - midX, gy - midY);
-        if (d < bestBldgD) {
-          bestBldgD = d;
-          targetBldg = { x: gx, y: gy };
-        }
+      if (u && u.alive) {
+        u.spotted = true;
+        if (u.concealedFor) u.concealedFor.player = false;
       }
     }
 
+    const actors = selectDemoActors(this.state);
     const lang = this.state?.lang || this.ui.lang || 'ru';
     this.ui.setCinemaDemoMode(true, t(lang, 'demo.caption_1'));
     this.renderer?.resize();
-    if (this.renderer?.renderer3d?.camera && heroTank) {
-      this.renderer.renderer3d.camera.centerOnTile(heroTank.x, heroTank.y, 0.5, true);
-      this.renderer.renderer3d.camera.goalPitch = 0.30;
-      this.renderer.renderer3d.camera.goalDistance = 8.4;
-      this.renderer.renderer3d.camera.goalYaw = 0.72;
-      this.renderer.renderer3d.camera.snapToGoal();
-    }
 
     this._cinemaDemo = {
       active: true,
       startMs: performance.now(),
       stage: 0,
-      heroTankId: heroTank?.uid ?? null,
-      heroMortarId: heroMortar?.uid ?? null,
-      heroFpvId: heroFpv?.uid ?? null,
-      enemyArmorId: enemyArmor?.uid ?? null,
-      targetBldg,
+      ...actors,
       timers: []
     };
+
+    // Snap camera onto open avenue right in front of advancing heavy MBT at t=0.0s (ZERO dead intro!)
+    const f0 = evaluateDemoFrame(this.state, this._cinemaDemo, 0);
+    if (this.renderer?.renderer3d?.camera && f0) {
+      this.renderer.renderer3d.camera.centerOnTile(f0.targetX, f0.targetY, f0.targetElev, true);
+      this.renderer.renderer3d.camera.goalPitch = f0.pitch;
+      this.renderer.renderer3d.camera.goalDistance = f0.distance;
+      this.renderer.renderer3d.camera.goalYaw = f0.yaw;
+      this.renderer.renderer3d.camera.snapToGoal();
+    }
   }
 
   stopCinemaDemo() {
     this.uiState.cinemaDemoActive = false;
+    this.uiState.spectatorRevealAll = false;
     if (!this._cinemaDemo) return;
     if (Array.isArray(this._cinemaDemo.timers)) {
       for (const tid of this._cinemaDemo.timers) clearTimeout(tid);
@@ -3775,6 +3817,7 @@ export class GameLoop {
     }
     this._cinemaDemo = null;
     this.ui.setCinemaDemoMode?.(false);
+    this.renderer?.renderer3d?.stopInWorldFpvStrike?.();
     this.renderer?.hidePipCam?.();
   }
 
@@ -3814,31 +3857,44 @@ export class GameLoop {
     const cam = r3d?.camera;
     const fpvActive = Boolean(r3d?.isFpvCamActive?.());
 
+    // Keep spectator visibility 100% open every frame (even after moves/recomputes!)
+    this.uiState.spectatorRevealAll = true;
     const heroTank = demo.heroTankId != null ? getUnitById(this.state, demo.heroTankId) : null;
+    const heroApc = demo.heroApcId != null ? getUnitById(this.state, demo.heroApcId) : null;
     const heroMortar = demo.heroMortarId != null ? getUnitById(this.state, demo.heroMortarId) : null;
     const heroFpv = demo.heroFpvId != null ? getUnitById(this.state, demo.heroFpvId) : null;
-    const reds = getAliveUnits(this.state, 'enemy').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
-    const enemyTarget = (demo.enemyArmorId != null ? getUnitById(this.state, demo.enemyArmorId) : null) || reds[0] || null;
-    const bldg = demo.targetBldg || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.45) };
+    const heroAssault = demo.heroAssaultId != null ? getUnitById(this.state, demo.heroAssaultId) : null;
+    const scene1Apc = demo.scene1ApcId != null ? getUnitById(this.state, demo.scene1ApcId) : null;
+    const scene2Tank = demo.scene2TankId != null ? getUnitById(this.state, demo.scene2TankId) : null;
+    const scene3Tank = demo.scene3TankId != null ? getUnitById(this.state, demo.scene3TankId) : null;
+    const scene4Enemy = demo.scene4EnemyId != null ? getUnitById(this.state, demo.scene4EnemyId) : null;
+    const bldg = demo.targetBldg || demo.scene2TargetPos;
 
-    // ── SCENE 1 (0.0 – 10.5s): Heavy MBT Street Push & Point-Blank Main-Gun Salvo! ──
-    if (cam && !fpvActive && sec < 10.5) {
-      const fx = heroTank ? heroTank.x : this.state.width * 0.5;
-      const fy = heroTank ? heroTank.y : this.state.height * 0.65;
-      cam.centerOnTile(fx, fy, 0.55, false);
-      cam.goalPitch = 0.28 + Math.sin(sec * 0.45) * 0.04;
-      cam.goalDistance = 7.6 + Math.sin(sec * 0.35) * 0.8;
-      cam.goalYaw = 0.65 + sec * 0.14;
+    // 1. Continuous Open-Street Camera Lock onto LIVE moving unit / flying projectile (0.0s empty corners!)
+    const frame = evaluateDemoFrame(this.state, demo, sec, (uid) => r3d?.getUnitLiveTilePos?.(uid));
+    if (cam && !fpvActive && frame) {
+      const hardCut = demo._lastSceneIdx !== frame.sceneIdx;
+      demo._lastSceneIdx = frame.sceneIdx;
+      cam.centerOnTile(frame.targetX, frame.targetY, frame.targetElev, hardCut);
+      cam.goalPitch = frame.pitch;
+      cam.goalDistance = frame.distance;
+      cam.goalYaw = frame.yaw;
+      if (hardCut) cam.snapToGoal();
+      if (frame.captionKey && demo._lastCaptionKey !== frame.captionKey) {
+        demo._lastCaptionKey = frame.captionKey;
+        this.ui.updateCinemaDemoCaption(t(lang, frame.captionKey));
+      }
     }
-    if (demo.stage < 1 && sec >= 1.2) {
+
+    // ── SCENE 1 (0.0 – 6.0s): Heavy Tank Avenue Push -> Turret Turn -> Point-Blank Salvo -> Burning APC Wreck! ──
+    if (demo.stage < 1 && sec >= 0.15) {
       demo.stage = 1;
-      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_1'));
       if (heroTank) {
         const moves = MapEngine.getReachableTiles(this.state, heroTank) || [];
         if (moves.length) {
-          const midX = this.state.width * 0.5;
-          const midY = this.state.height * 0.45;
-          moves.sort((a, b) => Math.hypot(a.x - midX, a.y - midY) - Math.hypot(b.x - midX, b.y - midY));
+          const aimX = demo.scene1TargetPos.x;
+          const aimY = demo.scene1TargetPos.y;
+          moves.sort((a, b) => Math.hypot(a.x - aimX, a.y - aimY) - Math.hypot(b.x - aimX, b.y - aimY));
           const best = moves[0];
           const startPos = { x: heroTank.x, y: heroTank.y };
           const res = UnitManager.moveUnit(this.state, heroTank, best.x, best.y, best.path || null);
@@ -3846,48 +3902,47 @@ export class GameLoop {
             const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: heroTank.x, y: heroTank.y }];
             this.renderer.startUnitMarch(heroTank, path, 'tracked');
             this.renderer.recordTrackPath(path, 'tracked');
-            soundEngine.playUiClick();
           }
         }
       }
     }
-    if (demo.stage < 2 && sec >= 5.2) {
+    if (demo.stage < 2 && sec >= 3.40) {
       demo.stage = 2;
-      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_2'));
       if (heroTank) {
-        const tx = enemyTarget ? enemyTarget.x : bldg.x;
-        const ty = enemyTarget ? enemyTarget.y : bldg.y;
-        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk' });
-        // Dust shockwave ring across wet street asphalt right under tank muzzle!
-        if (r3d?._fx3d) {
-          r3d._fx3d.push({ kind: 'shock_ring', gx: heroTank.x, gy: heroTank.y, elapsed: 0, duration: 680 });
+        const tx = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
+        const ty = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
+        // Freeze live enemy APC model on tile until exact shell impact millisecond -> then permanent burning wreck!
+        const apcSnap = scene1Apc ? this._capturePreStrikeTarget(scene1Apc, tx, ty) : null;
+        if (apcSnap) {
+          this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 550);
+          scene1Apc.alive = false;
+          scene1Apc.hp = 0;
         }
+        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk' });
+        if (r3d?._fx3d) r3d._fx3d.push({ kind: 'shock_ring', gx: heroTank.x, gy: heroTank.y, elapsed: 0, duration: 680 });
         soundEngine.playShot('kinetic', 'tnk');
         this._scheduleDemoTimer(() => {
-          r3d?.spawnExplosion3D(tx, ty, 1.35, false);
-          soundEngine.playExplosion(1.3);
-        }, 280);
+          r3d?.spawnExplosion3D(tx, ty, 1.45, true);
+          soundEngine.playExplosion(1.35);
+        }, 550);
       }
     }
 
-    // ── SCENE 2 (10.5 – 22.5s): Mortar Barrage -> High-Arc Shell -> Physical 3D Building Collapse! ──
-    if (cam && !fpvActive && sec >= 10.5 && sec < 22.5) {
-      const mX = heroMortar ? heroMortar.x : this.state.width * 0.45;
-      const mY = heroMortar ? heroMortar.y : this.state.height * 0.72;
-      const trackT = Math.min(1, Math.max(0, (sec - 12.2) / 2.2));
-      const smooth = trackT * trackT * (3 - 2 * trackT);
-      cam.centerOnTile(mX + (bldg.x - mX) * smooth, mY + (bldg.y - mY) * smooth, 0.75 + Math.sin(smooth * Math.PI) * 1.4, false);
-      cam.goalPitch = 0.34 + smooth * 0.08;
-      cam.goalDistance = 8.8 + smooth * 1.4;
-      cam.goalYaw = 0.42 + (sec - 10.5) * 0.11;
-    }
-    if (demo.stage < 3 && sec >= 11.4) {
+    // ── SCENE 2 (6.0 – 12.0s): Mortar Crew Shot (1.2s) -> Arc-Following Shells -> 9-Story Collapse + Tank Cook-Off! ──
+    if (demo.stage < 3 && sec >= 6.45) {
       demo.stage = 3;
-      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_3'));
       if (heroMortar) {
+        const tx2 = scene2Tank ? scene2Tank.x : bldg.x;
+        const ty2 = scene2Tank ? scene2Tank.y : bldg.y;
+        // Freeze live enemy tank right beside the apartment block until exact rooftop shell impact (2450ms)!
+        const tankSnap = scene2Tank ? this._capturePreStrikeTarget(scene2Tank, tx2, ty2) : null;
+        if (tankSnap) {
+          this.renderer.registerPreStrikeTarget({ ...tankSnap, killed: true }, 2450);
+          scene2Tank.alive = false;
+          scene2Tank.hp = 0;
+        }
         r3d?.recordUnitFire(heroMortar.uid, heroMortar.x, heroMortar.y, bldg.x, bldg.y, { warhead: 'he_area', spriteType: 'mor' });
         soundEngine.playShot('he_area', 'mor');
-        // Exact rooftop detonation + physical 3D collapse of multi-story apartment block into rubble!
         this._scheduleDemoTimer(() => {
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
@@ -3895,23 +3950,30 @@ export class GameLoop {
             tile.damaged = true;
           }
           this.renderer.spawnStructureCollapse(bldg.x, bldg.y, false);
-          r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.75, false);
-          if (r3d?._fx3d) {
-            r3d._fx3d.push({ kind: 'shock_ring', gx: bldg.x, gy: bldg.y, elapsed: 0, duration: 920 });
-          }
+          r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.85, false);
+          r3d?.spawnExplosion3D(tx2, ty2, 1.55, true);
+          if (r3d?._fx3d) r3d._fx3d.push({ kind: 'shock_ring', gx: bldg.x, gy: bldg.y, elapsed: 0, duration: 920 });
           soundEngine.playExplosion(1.65);
-          this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_4'));
-        }, 1250);
+        }, 2450);
       }
     }
 
-    // ── SCENE 3 (22.5 – 34.5s): First-Person 3D FPV Drone Dive Between Buildings into Enemy Tank! ──
-    if (demo.stage < 4 && sec >= 22.5) {
+    // ── SCENE 3 (12.0 – 18.5s): Continuous 6.5s Real-Time 3D FPV Hunt Into Moving Tank (Smoke + Turret Blow-Off!) ──
+    if (demo.stage < 4 && sec >= 12.0) {
       demo.stage = 4;
-      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_5'));
       const op = heroFpv || heroTank;
-      const tgt = enemyTarget || reds[0];
+      const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
       if (op && tgt) {
+        // Start enemy tank rolling 1-2 tiles so FPV intercepts a live moving target!
+        const eMoves = MapEngine.getReachableTiles(this.state, tgt) || [];
+        if (eMoves.length) {
+          const mBest = eMoves[0];
+          const p0 = { x: tgt.x, y: tgt.y };
+          const mr = UnitManager.moveUnit(this.state, tgt, mBest.x, mBest.y, mBest.path || null);
+          if (mr?.ok) {
+            this.renderer.startUnitMarch(tgt, mr.path || [p0, { x: tgt.x, y: tgt.y }], 'tracked');
+          }
+        }
         this.renderer.triggerPipCam({
           mode: 'fpv_fiber',
           attackerType: 'fpv_fiber',
@@ -3931,20 +3993,51 @@ export class GameLoop {
       }
     }
 
-    // ── FINALE (32.5 – 39.0s): Heroic urban sweep inviting instant takeover! ──
-    if (cam && !fpvActive && sec >= 31.5) {
-      cam.centerOnTile(bldg.x, bldg.y, 0.5, false);
-      cam.goalYaw = 0.55 + (sec - 31.5) * 0.16;
-      cam.goalPitch = 0.42;
-      cam.goalDistance = 13.5;
-    }
-    if (demo.stage < 5 && sec >= 32.5) {
+    // ── SCENE 4 (18.5 – 24.0s): Close-Quarter Assault Squad + Shield Under BTR-82 Tracers -> Trench Grenade Breach! ──
+    if (demo.stage < 5 && sec >= 18.5) {
       demo.stage = 5;
-      this.ui.updateCinemaDemoCaption(t(lang, 'demo.caption_6'));
+      r3d?.stopInWorldFpvStrike?.();
+      const tx4 = scene4Enemy ? scene4Enemy.x : demo.scene4TargetPos.x;
+      const ty4 = scene4Enemy ? scene4Enemy.y : demo.scene4TargetPos.y;
+      if (heroAssault) {
+        const aMoves = MapEngine.getReachableTiles(this.state, heroAssault) || [];
+        if (aMoves.length) {
+          aMoves.sort((a, b) => Math.hypot(a.x - tx4, a.y - ty4) - Math.hypot(b.x - tx4, b.y - ty4));
+          const best = aMoves[0];
+          const s0 = { x: heroAssault.x, y: heroAssault.y };
+          const ar = UnitManager.moveUnit(this.state, heroAssault, best.x, best.y, best.path || null);
+          if (ar?.ok) {
+            this.renderer.startUnitMarch(heroAssault, ar.path || [s0, { x: heroAssault.x, y: heroAssault.y }], 'foot');
+          }
+        }
+      }
+      // Covering BTR-82 autocannon tracer bursts over the assault squad's shoulder!
+      if (heroApc) {
+        r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, tx4, ty4, { warhead: 'kinetic', spriteType: 'apc' });
+        soundEngine.playShot('kinetic', 'apc');
+        this._scheduleDemoTimer(() => {
+          r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, tx4, ty4, { warhead: 'kinetic', spriteType: 'apc' });
+          soundEngine.playShot('kinetic', 'apc');
+        }, 1150);
+      }
+    }
+    if (demo.stage < 6 && sec >= 21.4) {
+      demo.stage = 6;
+      const tx4 = scene4Enemy ? scene4Enemy.x : demo.scene4TargetPos.x;
+      const ty4 = scene4Enemy ? scene4Enemy.y : demo.scene4TargetPos.y;
+      if (heroAssault) {
+        r3d?.recordUnitFire(heroAssault.uid, heroAssault.x, heroAssault.y, tx4, ty4, { warhead: 'he_area', spriteType: 'ass' });
+      }
+      soundEngine.playShot('small_arms', 'ass');
+      this._scheduleDemoTimer(() => {
+        r3d?.spawnExplosion3D(tx4, ty4, 1.35, false);
+        if (r3d?._fx3d) r3d._fx3d.push({ kind: 'shock_ring', gx: tx4, gy: ty4, elapsed: 0, duration: 640 });
+        soundEngine.playExplosion(1.25);
+      }, 420);
     }
 
-    // Seamless full reload loop after 39s so the demolished apartment resets cleanly for the next showcase cycle!
-    if (sec >= 39.0) {
+    // Seamless full reset at 24.0s right back into Scene 1 Heavy Tank avenue push!
+    if (sec >= DEMO_LOOP_SEC) {
       this.startCinemaDemo();
     }
   }

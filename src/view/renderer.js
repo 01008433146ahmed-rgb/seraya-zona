@@ -4094,10 +4094,12 @@ export class Renderer {
     const lodIconFactor = clamp((camDist - 14.5) / 7.5, 0, 1);
 
     // 1. Unit HP / AP / Zoom-Adaptive LOD Role Icons / Nameplates projected cleanly above every visible 3D unit
+    const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive);
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const vis =
+        revealAll ||
         u.team === 'player' ||
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
