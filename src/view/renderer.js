@@ -11,6 +11,7 @@ import {
   FACTIONS,
   WEATHER,
   TIME_OF_DAY,
+  getUnitDrillPips,
   unitHasThermal
 } from '../core/config.js';
 import {
@@ -4012,6 +4013,34 @@ export class Renderer {
         const ix = Math.round(bx - icoSz - 4);
         const iy = Math.round(by + 2.5 - icoSz * 0.5);
         this._draw3dLodRoleIcon(ctx, ix, iy, icoSz, u.typeId, u.team === 'player', isSel, lodIconFactor * 0.96);
+      }
+
+      // Phase 4: Glowing Golden Drill Pips (Шевроны муштры: 1..3) directly on every unit's nameplate!
+      const drillPips = getUnitDrillPips(u);
+      if (drillPips.totalPips > 0) {
+        const pCount = drillPips.totalPips;
+        const gap = 9;
+        const startX = sp.x - ((pCount - 1) * gap) * 0.5;
+        const py = by - 7;
+        ctx.save();
+        for (let pi = 0; pi < pCount; pi++) {
+          const px = startX + pi * gap;
+          // Crisp golden military chevron (ZERO emoji!)
+          ctx.beginPath();
+          ctx.moveTo(px - 3.6, py + 1.8);
+          ctx.lineTo(px, py - 2.6);
+          ctx.lineTo(px + 3.6, py + 1.8);
+          ctx.lineTo(px + 3.6, py + 4.2);
+          ctx.lineTo(px, py - 0.1);
+          ctx.lineTo(px - 3.6, py + 4.2);
+          ctx.closePath();
+          ctx.fillStyle = '#facc15';
+          ctx.strokeStyle = '#18181b';
+          ctx.lineWidth = 1.1;
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // Player ready-to-act AP dot pips below HP bar

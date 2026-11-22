@@ -1510,7 +1510,21 @@ export const I18N = {
     'hud.mode_engineer_pontoon': 'Наведение понтона: кликните по соседней клетке воды',
     'action.build_pontoon': 'Навести понтон (2 ОД)',
     'terrain.felled_tag': 'Поваленный лес (слабая маскировка)',
-    'terrain.wreck_cover_tag': 'Остов бронетехники (+15% укрытие пехоте)'
+    'terrain.wreck_cover_tag': 'Остов бронетехники (+15% укрытие пехоте)',
+    'action.drill_entrench': 'Окопаться / Муштра (+35%)',
+    'drill.label': 'Муштра и слаживание',
+    'drill.entrenched_badge': 'Окопаны',
+    'drill.pip_fire': 'Огонь',
+    'drill.pip_fire_tip': 'Пипс Огня (от 35%): +12% к кучности огня и +1 к дальности обзора.',
+    'drill.pip_cover': 'Броня',
+    'drill.pip_cover_tip': 'Пипс Укрытия и Брони (от 70%): -18% потерь от артиллерии и штурма.',
+    'drill.pip_air': 'Воздух',
+    'drill.pip_air_tip': 'Пипс Воздушного поста (100%): 35% шанс заметить и сбить подлетающий FPV-дрон из стрелкового оружия!',
+    'drill.gained_float': 'МУШТРА {drill}%',
+    'drill.pip_float': '★ ПОЛУЧЕН ЗОЛОТОЙ ПИПС ({pips}/3)!',
+    'summary.unit_drilled': '{unit}: окопались и провели слаживание ({drill}%).',
+    'summary.drill_pip_earned': '{unit}: получен золотой пипс муштры ({pips}/3)!',
+    'summary.air_watch_shotdown': '{unit}: воздушный пост сбил вражеский FPV-дрон на подлёте!'
   },
 
   en: {
@@ -3016,7 +3030,21 @@ export const I18N = {
     'hud.mode_engineer_pontoon': 'Pontoon Deployment: click an adjacent water tile',
     'action.build_pontoon': 'Deploy Pontoon (2 AP)',
     'terrain.felled_tag': 'Felled Trees (low concealment)',
-    'terrain.wreck_cover_tag': 'Armored Wreck (+15% infantry cover)'
+    'terrain.wreck_cover_tag': 'Armored Wreck (+15% infantry cover)',
+    'action.drill_entrench': 'Entrench / Drill (+35%)',
+    'drill.label': 'Unit Drill & Cohesion',
+    'drill.entrenched_badge': 'Dug In',
+    'drill.pip_fire': 'Fire',
+    'drill.pip_fire_tip': 'Fire Pip (35%+): +12% firing precision/damage and +1 spotting vision range.',
+    'drill.pip_cover': 'Cover',
+    'drill.pip_cover_tip': 'Cover & Armor Pip (70%+): -18% incoming artillery & assault casualties.',
+    'drill.pip_air': 'Air Watch',
+    'drill.pip_air_tip': 'Air Watch Pip (100%): 35% chance to spot and shoot down incoming FPV drones with small arms!',
+    'drill.gained_float': 'DRILL {drill}%',
+    'drill.pip_float': '★ GOLDEN PIP EARNED ({pips}/3)!',
+    'summary.unit_drilled': '{unit}: entrenched & drilled ({drill}%).',
+    'summary.drill_pip_earned': '{unit}: earned a golden Drill Pip ({pips}/3)!',
+    'summary.air_watch_shotdown': '{unit}: Air Watch shot down an incoming enemy FPV drone!'
   }
 };
 

@@ -11,6 +11,8 @@ import {
   TIME_OF_DAY,
   FACTIONS,
   COMMANDER_TRAITS,
+  DRILL_CONFIG,
+  getUnitDrillPips,
   getUnitType,
   unitHasThermal
 } from './config.js';
@@ -1921,7 +1923,8 @@ export function updateFog(state) {
       const unitTile = getTile(state, unit.x, unit.y);
       const buildingVisionBonus = unitTile ? (TERRAIN[unitTile.type]?.visionBonus || 0) : 0;
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
-      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus;
+      const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
+      const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
       const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
       const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
       const isReconUnit =

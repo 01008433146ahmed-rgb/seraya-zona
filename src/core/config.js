@@ -81,6 +81,29 @@ export const GAME_CONSTANTS = Object.freeze({
   HQ_CAPTURE_GUARD_RADIUS: 2
 });
 
+export const DRILL_CONFIG = Object.freeze({
+  ACTION_GAIN: 35,
+  SKIP_TURN_GAIN: 25,
+  PIP_FIRE_THRESHOLD: 35,     // Golden Pip 1 (Огонь): +12% precision/damage & +1 vision
+  PIP_COVER_THRESHOLD: 70,    // Golden Pip 2 (Укрытие и Броня): -18% incoming artillery & assault dmg
+  PIP_AIR_THRESHOLD: 100,     // Golden Pip 3 (Воздушный пост): 35% chance to shoot down incoming FPV!
+  FIRE_DAMAGE_MULT: 1.12,
+  FIRE_VISION_BONUS: 1,
+  COVER_DAMAGE_MULT: 0.82,
+  AIR_WATCH_INTERCEPT_CHANCE: 0.35,
+  CASUALTY_DILUTION_MULT: 75,
+  REINFORCE_DILUTION_MIN: 14
+});
+
+export function getUnitDrillPips(unit) {
+  const drill = Math.max(0, Math.min(100, Math.round(Number(unit?.drill) || 0)));
+  const firePip = drill >= DRILL_CONFIG.PIP_FIRE_THRESHOLD;
+  const coverPip = drill >= DRILL_CONFIG.PIP_COVER_THRESHOLD;
+  const airWatchPip = drill >= DRILL_CONFIG.PIP_AIR_THRESHOLD;
+  const totalPips = (firePip ? 1 : 0) + (coverPip ? 1 : 0) + (airWatchPip ? 1 : 0);
+  return { drill, firePip, coverPip, airWatchPip, totalPips };
+}
+
 export const TIME_OF_DAY_ORDER = Object.freeze(['dawn', 'day', 'dusk', 'night']);
 
 export const TIME_OF_DAY = Object.freeze({

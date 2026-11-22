@@ -15,6 +15,8 @@ import {
   COMMANDER_TRAITS,
   ATTACHMENTS,
   HQ_SUPPORT,
+  DRILL_CONFIG,
+  getUnitDrillPips,
   getUnitType,
   unitHasThermal
 } from './config.js';
@@ -207,6 +209,12 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
       UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true);
     }
   } else {
+    // EU4-style Drill Dilution on casualties: losing squad members erodes cohesion & drill!
+    if ((target.drill || 0) > 0 && amount > 0 && target.maxHp > 0) {
+      const lossRatio = amount / target.maxHp;
+      const drillLoss = Math.max(4, Math.round(lossRatio * (DRILL_CONFIG.CASUALTY_DILUTION_MULT || 75)));
+      target.drill = Math.max(0, Math.round((target.drill || 0) - drillLoss));
+    }
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
       UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.35), false);
     }
@@ -763,6 +771,13 @@ export function previewAttack(state, attacker, tx, ty) {
   );
   const hqAdMult = hqIntercepted ? 1 - (GAME_CONSTANTS.HQ_AIRDEF_MISSILE_CUT || 0.7) : 1.0;
 
+  // Phase 4: Drill Pips (Fire Pip: +12% precision/damage | Cover Pip: -18% incoming artillery/assault/fire damage)
+  const attPips = getUnitDrillPips(attacker);
+  const defPips = target ? getUnitDrillPips(target) : { coverPip: false, airWatchPip: false };
+  const drillAttMult = attPips.firePip ? (DRILL_CONFIG.FIRE_DAMAGE_MULT || 1.12) : 1.0;
+  const drillDefMult = defPips.coverPip ? (DRILL_CONFIG.COVER_DAMAGE_MULT || 0.82) : 1.0;
+  const entrenchMult = target?.entrenched ? 0.90 : 1.0;
+
   const rawDamage =
     unitType.damage *
     counterMult *
@@ -776,7 +791,10 @@ export function previewAttack(state, attacker, tx, ty) {
     statusMult *
     spottedMult *
     traitMult *
-    hqAdMult;
+    hqAdMult *
+    drillAttMult *
+    drillDefMult *
+    entrenchMult;
 
   const expectedDamage = Math.max(1, Math.round(rawDamage));
   const minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
@@ -1021,6 +1039,57 @@ export function resolveAttack(state, attacker, tx, ty) {
     !preview.jammed &&
     (preview.trenchEwJamChance || 0) > 0 &&
     nextRand(state) < preview.trenchEwJamChance;
+
+  // Phase 4: Air Watch Golden Pip (Пипс Воздушного поста) — 35% deterministic chance to spot & shoot down
+  // incoming FPV drone with small-arms fire before impact!
+  const isIncomingFpv = unitType.id === 'fpv' || unitType.id === 'fpv_fiber';
+  let airWatchGuard = null;
+  if (isIncomingFpv && !preview.jammed && !trenchEwJammed) {
+    const defTeam = getOpposingTeam(attacker.team);
+    const defenders = getAliveUnits(state, defTeam);
+    airWatchGuard = defenders.find(
+      (d) => d.alive && d.embarkedInId === null && manhattanDist(d.x, d.y, tx, ty) <= 1 && getUnitDrillPips(d).airWatchPip
+    ) || null;
+  }
+  const shotDownByAirWatch = Boolean(
+    airWatchGuard && nextRand(state) < (DRILL_CONFIG.AIR_WATCH_INTERCEPT_CHANCE || 0.35)
+  );
+
+  if (shotDownByAirWatch) {
+    events.push({
+      type: 'air_watch_intercept',
+      fromX: attacker.x,
+      fromY: attacker.y,
+      x: tx,
+      y: ty,
+      defenderId: getUid(airWatchGuard)
+    });
+    addSummaryEvent(
+      state,
+      'summary.air_watch_shotdown',
+      { unit: getUnitType(airWatchGuard.typeId)?.nameKey || airWatchGuard.typeId },
+      airWatchGuard.team
+    );
+    if (unitType.oneShot) {
+      attacker.alive = false;
+      attacker.hp = 0;
+      attacker.ammo = 0;
+      removeOwnedEwZones(state, attackerUid);
+    }
+    MapEngine.updateFog?.(state);
+    checkVictory(state);
+    return {
+      ok: true,
+      reasonKey: 'summary.air_watch_shotdown',
+      jammed: false,
+      shotDownByAirWatch: true,
+      damageDealt: 0,
+      killedIds: [],
+      suppressedIds: [],
+      events,
+      terrainChanges: []
+    };
+  }
 
   if (preview.jammed || trenchEwJammed) {
     if (state.stats) {

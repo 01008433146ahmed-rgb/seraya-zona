@@ -1144,6 +1144,24 @@ export class GameLoop {
       return;
     }
 
+    if (actionId === 'drill_entrench') {
+      const res = UnitManager.executeDrill(this.state, su);
+      if (res?.ok) {
+        soundEngine.playSupply();
+        const floatMsg = res.gainedPip
+          ? t(this.state.lang, 'drill.pip_float', { pips: res.newPips })
+          : t(this.state.lang, 'drill.gained_float', { drill: res.drill });
+        this.renderer?.spawnFloatingText(su.x, su.y, floatMsg, '#facc15', 0);
+        this.renderer?.renderer3d?.spawnSupplyDrop3D?.(su.x, su.y);
+        this.speakRadio?.('drill');
+        this._autosaveActiveMatch();
+      }
+      setActionMode(this.state, 'normal');
+      this._recomputeHighlights();
+      this.ui.updateHud(this.state, this.uiState);
+      return;
+    }
+
     if (actionId === 'engineer_trench' || actionId === 'engineer_bunker' || actionId === 'engineer_fort') {
       const res = UnitManager.executeEngineerAction(this.state, su, su.x, su.y, actionId);
       if (res?.ok) {

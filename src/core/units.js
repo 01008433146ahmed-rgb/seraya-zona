@@ -18,6 +18,8 @@ import {
   K9_CALLSIGNS,
   UNIT_LIST,
   AI_DIFFICULTIES,
+  DRILL_CONFIG,
+  getUnitDrillPips,
   getUnitType,
   unitHasThermal
 } from './config.js';
@@ -310,6 +312,9 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     kills: 0,
     acted: false,
     moved: false,
+    drill: Math.max(0, Math.min(100, Math.round(Number(options.drill) || 0))),
+    entrenched: Boolean(options.entrenched),
+    drilledThisTurn: false,
     ewActive: false,
     spotted: false,
     outOfSupplyTurns: 0,
@@ -770,6 +775,11 @@ export function evacuateWounded(state, unit, source = 'medevac') {
   unit.woundedTimer = 0;
   unit.woundedEvacuatedCount = (unit.woundedEvacuatedCount || 0) + 1;
   unit.hp = Math.min(unit.maxHp, unit.hp + heal);
+  // EU4-style Drill Dilution: fresh unblooded reinforcements slightly dilute veteran cohesion!
+  if ((unit.drill || 0) > 0) {
+    const dil = Math.max(DRILL_CONFIG.REINFORCE_DILUTION_MIN, Math.round((heal / Math.max(1, unit.maxHp)) * 55));
+    unit.drill = Math.max(0, Math.round((unit.drill || 0) - dil));
+  }
   if (unit.status === 'concussed') {
     unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
     delete unit._recoverTurn;
@@ -1219,6 +1229,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     unit.x = step.x;
     unit.y = step.y;
     unit.moved = true;
+    unit.entrenched = false;
     walkedPath.push({ x: step.x, y: step.y });
 
     if (unit.ewActive && Array.isArray(state.ewZones)) {
@@ -2100,8 +2111,39 @@ export function startTeamTurn(state, team) {
     }
 
     unit.ap = nextAp;
+    // Phase 4: Automatic Drill & Entrench on Skip Turn without Moving!
+    // Ground squads that hold position without moving/acting conduct field cohesion & dig in (+25% drill).
+    if (
+      (state.turn || 1) > 1 &&
+      !unit.moved &&
+      !unit.acted &&
+      !unit.drilledThisTurn &&
+      !uType?.staticObj &&
+      !uType?.oneShot &&
+      uType?.chassis !== 'air_low' &&
+      uType?.chassis !== 'air_high' &&
+      uType?.chassis !== 'naval' &&
+      unit.status !== 'suppressed' &&
+      unit.status !== 'concussed'
+    ) {
+      const prevDrill = unit.drill || 0;
+      const prevPips = getUnitDrillPips(unit).totalPips;
+      unit.drill = Math.min(100, prevDrill + DRILL_CONFIG.SKIP_TURN_GAIN);
+      unit.entrenched = true;
+      const newPips = getUnitDrillPips(unit).totalPips;
+      if (newPips > prevPips) {
+        addSummaryEvent(
+          state,
+          'summary.drill_pip_earned',
+          { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, pips: newPips },
+          team
+        );
+      }
+    }
+
     unit.acted = false;
     unit.moved = false;
+    unit.drilledThisTurn = false;
 
     // UAV / electronic battery drain & recharge
     if (
@@ -2360,6 +2402,51 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
   return { ok: false, reasonKey: 'hud.mode_normal' };
 }
 
+export function executeDrill(state, unit) {
+  if (!state || !unit || !unit.alive) return { ok: false, reasonKey: 'hud.select_unit' };
+  const uType = getUnitType(unit.typeId);
+  if (!uType || uType.staticObj || uType.oneShot || uType.chassis === 'air_low' || uType.chassis === 'air_high' || uType.chassis === 'naval') {
+    return { ok: false, reasonKey: 'hud.mode_normal' };
+  }
+  if ((unit.ap || 0) < 1 || unit.acted) {
+    return { ok: false, reasonKey: 'hud.no_ap' };
+  }
+  const prevDrill = Math.max(0, Math.min(100, Math.round(unit.drill || 0)));
+  const prevPips = getUnitDrillPips(unit).totalPips;
+  unit.drill = Math.min(100, prevDrill + DRILL_CONFIG.ACTION_GAIN);
+  unit.entrenched = true;
+  unit.drilledThisTurn = true;
+  unit.ap = 0;
+  unit.acted = true;
+  const pipsInfo = getUnitDrillPips(unit);
+  const gainedPip = pipsInfo.totalPips > prevPips;
+  awardXp(state, unit, 10, false);
+  if (state.stats) {
+    state.stats.drillsCompleted = (state.stats.drillsCompleted || 0) + 1;
+  }
+  addSummaryEvent(
+    state,
+    gainedPip ? 'summary.drill_pip_earned' : 'summary.unit_drilled',
+    {
+      unit: uType.nameKey,
+      unitKey: uType.nameKey,
+      drill: unit.drill,
+      pips: pipsInfo.totalPips
+    },
+    unit.team
+  );
+  MapEngine.updateFog(state);
+  return {
+    ok: true,
+    reasonKey: null,
+    prevDrill,
+    drill: unit.drill,
+    prevPips,
+    newPips: pipsInfo.totalPips,
+    gainedPip
+  };
+}
+
 export const UnitManager = Object.freeze({
   createUnit,
   buildCommanderBattlegroup,
@@ -2370,6 +2457,7 @@ export const UnitManager = Object.freeze({
   disembarkUnit,
   resupplyUnit,
   awardXp,
+  executeDrill,
   updateRerBearings,
   updateIntelContacts,
   recordDynamicIntelContact,

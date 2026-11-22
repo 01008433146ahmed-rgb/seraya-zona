@@ -23,6 +23,7 @@ import {
   WARHEADS,
   WEATHER,
   TIME_OF_DAY,
+  getUnitDrillPips,
   TERRAIN,
   UNIT_STATUSES,
   VETERAN_TRAITS,
@@ -2989,6 +2990,24 @@ export class UIManager {
         </div>
       </div>
       <div class="stat-bars">${barsHtml}</div>
+      ${(() => {
+        if (def.staticObj || def.oneShot || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return '';
+        const dp = getUnitDrillPips(u);
+        return `
+          <div class="drill-box">
+            <div class="drill-head">
+              <span>${t(lang, 'drill.label')}</span>
+              <strong>${dp.drill}%${u.entrenched ? ` • ${t(lang, 'drill.entrenched_badge')}` : ''}</strong>
+            </div>
+            <div class="drill-bar"><div class="drill-bar-fill" style="width:${dp.drill}%"></div></div>
+            <div class="drill-pips-row">
+              <span class="drill-pip ${dp.firePip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_fire_tip')}">★ ${t(lang, 'drill.pip_fire')}</span>
+              <span class="drill-pip ${dp.coverPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_cover_tip')}">★ ${t(lang, 'drill.pip_cover')}</span>
+              <span class="drill-pip ${dp.airWatchPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_air_tip')}">★ ${t(lang, 'drill.pip_air')}</span>
+            </div>
+          </div>
+        `;
+      })()}
       ${matchupHtml}
       ${selfDmgHtml}
       <div class="insp-grid">
@@ -3117,6 +3136,18 @@ export class UIManager {
       if (hasAdjWater) {
         actions.push({ id: 'engineer_pontoon', labelKey: 'action.build_pontoon', cls: 'btn-cyan' });
       }
+    }
+    // Phase 4: Entrench / Drill action for any ready ground unit (builds golden Pips!)
+    if (
+      !def.staticObj &&
+      !def.oneShot &&
+      def.chassis !== 'air_low' &&
+      def.chassis !== 'air_high' &&
+      def.chassis !== 'naval' &&
+      !u.acted &&
+      u.ap >= 1
+    ) {
+      actions.push({ id: 'drill_entrench', labelKey: 'action.drill_entrench', cls: 'btn-drill' });
     }
     if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
       actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
