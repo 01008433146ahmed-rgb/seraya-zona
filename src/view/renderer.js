@@ -3330,6 +3330,10 @@ export class Renderer {
       if (this.pipWrap) this.pipWrap.classList.add('hidden');
       this.renderer3d.startInWorldFpvStrike(spec);
       if (typeof document !== 'undefined') {
+        const ctrl = document.getElementById('fpv3d-controls');
+        if (ctrl) ctrl.classList.remove('hidden');
+        const autoBtn = document.getElementById('btn-fpv-autostrike');
+        if (autoBtn) autoBtn.textContent = `🎯 ${t(lang, 'fpv3d.auto_strike_btn')}`;
         const skipBtn = document.getElementById('btn-skip-fpv3d');
         if (skipBtn) {
           skipBtn.textContent = t(lang, 'fpv3d.skip');
@@ -3337,10 +3341,10 @@ export class Renderer {
         }
       }
       soundEngine.playFpvDive({
-        isFiber: mode === 'fpv_fiber',
+        isFiber: mode === 'fpv_fiber' || Boolean(spec.isFiber),
         inEwZone: Boolean(spec.inEwZone || spec.jammed),
         jammed: Boolean(spec.jammed),
-        durationSec: spec.jammed ? 1.85 : 2.50
+        durationSec: spec.jammed ? 3.4 : 4.6
       });
       return;
     }
@@ -3410,6 +3414,7 @@ export class Renderer {
       this.pipWrap.classList.add('hidden');
     }
     if (typeof document !== 'undefined') {
+      document.getElementById('fpv3d-controls')?.classList.add('hidden');
       document.getElementById('btn-skip-fpv3d')?.classList.add('hidden');
       document.getElementById('game-screen')?.classList.remove('fpv3d-active');
     }
@@ -3435,8 +3440,9 @@ export class Renderer {
       });
     }
 
-    const cameraMode = uiState.cameraMode === 'flir' ? 'flir' : 'optic';
-    const isFlir = cameraMode === 'flir';
+    const cameraMode = uiState.cameraMode || 'optic';
+    this._lastCameraMode = cameraMode;
+    const isFlir = cameraMode === 'flir' || cameraMode === 'flir_green';
     const is3d = uiState.graphicsMode === '3d' && Boolean(this.renderer3d?.available);
     const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
     this._is3dActive = is3d;
@@ -3457,6 +3463,12 @@ export class Renderer {
       const flyActive = Boolean(this.renderer3d.isPreBattleFlyoverActive?.());
       const flyStaged = Boolean(flyActive && this.renderer3d.flyover?.isStaged?.());
       if (typeof document !== 'undefined') {
+        const fpvCtrl = document.getElementById('fpv3d-controls');
+        if (fpvCtrl) fpvCtrl.classList.toggle('hidden', !fpv3d);
+        const autoBtn = document.getElementById('btn-fpv-autostrike');
+        if (autoBtn && fpv3d) {
+          autoBtn.classList.toggle('hidden', fpv3d.phase === 'payoff' || fpv3d.phase === 'return' || fpv3d.jammed);
+        }
         const skipBtn = document.getElementById('btn-skip-fpv3d');
         if (skipBtn) skipBtn.classList.toggle('hidden', !fpv3d);
         const skipFlyBtn = document.getElementById('btn-skip-flyover');
@@ -7462,7 +7474,8 @@ export class Renderer {
     const sigBars = Math.max(1, Math.round((1 - ewIntensity * 0.85) * 4));
     const sigStr = 'I'.repeat(sigBars) + '.'.repeat(4 - sigBars);
     const modeLabel = this._is3dActive ? (state.lang === 'en' ? '3D THEATER' : '3D ТВД') : isHd ? '2.5D HD' : 'SCHEMATIC';
-    const camTag = `${modeLabel} • ${isFlir ? 'FLIR WHOT' : 'EO OPTIC'}`;
+    const camSub = this._lastCameraMode === 'flir_green' ? 'NVG GREEN' : isFlir ? 'FLIR WHOT' : 'EO OPTIC';
+    const camTag = `${modeLabel} • ${camSub}`;
     const perfAvg = typeof window !== 'undefined' && window.__gzPerf?.avgMs != null
       ? `${window.__gzPerf.avgMs.toFixed(1)}ms`
       : '0.0ms';

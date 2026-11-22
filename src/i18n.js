@@ -1524,7 +1524,34 @@ export const I18N = {
     'drill.pip_float': '★ ПОЛУЧЕН ЗОЛОТОЙ ПИПС ({pips}/3)!',
     'summary.unit_drilled': '{unit}: окопались и провели слаживание ({drill}%).',
     'summary.drill_pip_earned': '{unit}: получен золотой пипс муштры ({pips}/3)!',
-    'summary.air_watch_shotdown': '{unit}: воздушный пост сбил вражеский FPV-дрон на подлёте!'
+    'summary.air_watch_shotdown': '{unit}: воздушный пост сбил вражеский FPV-дрон на подлёте!',
+
+    // ── Phase 5: Real-Time 3D FPV Hit-Zones, Live Radio Comms & 3-Way Optics ──
+    'fpv3d.auto_strike_btn': 'АВТО-УДАР (ПОД БАШНЮ)',
+    'fpv3d.zone_cage': 'КОЗЫРЁК / ДЗ — СРЫВ ЗАЩИТЫ И ИСКРЫ',
+    'fpv3d.zone_tracks': 'ГУСЕНИЦА — ОБЕЗДВИЖИВАНИЕ',
+    'fpv3d.zone_rear_turret': 'КОРМА / ПОД БАШНЮ — ДЕТОНАЦИЯ БК!',
+    'fpv3d.zone_auto_lock': 'АВТО-УДАР ЗАХВАЧЕН: ПОД БАШНЮ!',
+    'fpv3d.hit_cage_float': 'КОЗЫРЁК! СРЫВ ДЗ',
+    'fpv3d.hit_tracks_float': 'ГУСЕНИЦА ПЕРЕБИТА! ОБЕЗДВИЖЕН',
+    'fpv3d.hit_rear_float': 'ДЕТОНАЦИЯ БК! БАШНЯ СОРВАНА!',
+    'hud.cam_optic': 'ОПТИКА [V]',
+    'hud.cam_nvg_green': 'ПНВ ЗЕЛЁНЫЙ [V]',
+    'hud.cam_flir_white': 'ТЕПЛОВИЗОР [V]',
+    'radio.callsign_hq': 'ШТАБ',
+    'radio.callsign_platoon': '2-Й ВЗВОД',
+    'radio.callsign_air': 'ПОСТ ВНОС',
+    'radio.callsign_eng': 'САПЁРЫ',
+    'radio.line_start': '«Второй взвод, выходим на переправу! Держите дистанцию и прикрывайте дорогу!»',
+    'radio.line_drill': '«Второй взвод, закрепились в посадке! Позиции оборудованы, готовы встречать!»',
+    'radio.line_fpv_launch': '«Заход FPV на цель! Иду между деревьями, вижу броню в прицеле!»',
+    'radio.line_fpv_warn': '«Внимание, воздух, слышу FPV! Всем в укрытие, огонь по небу!»',
+    'radio.line_bridge_down': '«Мост разрушен, ждём понтон! Сапёрам срочно выдвинуться к берегу!»',
+    'radio.line_pontoon_up': '«Понтонная переправа наведена! Бронетехника может идти через реку!»',
+    'radio.line_supply_cut': '«Дорога под огнём, колонна снабжения отрезана! Расчистите трассу!»',
+    'radio.line_night_phase': '«Стемнело! Включаем ночной зелёный ПНВ и тепловизор [V], работают прожекторы!»',
+    'radio.line_stage2': '«Внимание! Противник пошёл в танковую контратаку с поддержкой с воздуха!»',
+    'radio.line_stage3': '«Ночная фаза! Включайте тепловизор — идём на прорыв к господствующему кургану!»'
   },
 
   en: {
@@ -3044,7 +3071,34 @@ export const I18N = {
     'drill.pip_float': '★ GOLDEN PIP EARNED ({pips}/3)!',
     'summary.unit_drilled': '{unit}: entrenched & drilled ({drill}%).',
     'summary.drill_pip_earned': '{unit}: earned a golden Drill Pip ({pips}/3)!',
-    'summary.air_watch_shotdown': '{unit}: Air Watch shot down an incoming enemy FPV drone!'
+    'summary.air_watch_shotdown': '{unit}: Air Watch shot down an incoming enemy FPV drone!',
+
+    // ── Phase 5: Real-Time 3D FPV Hit-Zones, Live Radio Comms & 3-Way Optics ──
+    'fpv3d.auto_strike_btn': 'AUTO-STRIKE (TURRET RING)',
+    'fpv3d.zone_cage': 'COPE CAGE / ERA — SPARKS & ARMOR STRIP',
+    'fpv3d.zone_tracks': 'TRACKS — MOBILITY KILL (IMMOBILIZE)',
+    'fpv3d.zone_rear_turret': 'REAR / TURRET RING — AMMO COOK-OFF!',
+    'fpv3d.zone_auto_lock': 'AUTO-STRIKE LOCKED: TURRET RING!',
+    'fpv3d.hit_cage_float': 'COPE CAGE HIT! ERA STRIPPED',
+    'fpv3d.hit_tracks_float': 'TRACK SEVERED! IMMOBILIZED',
+    'fpv3d.hit_rear_float': 'AMMO COOK-OFF! TURRET BLOWN!',
+    'hud.cam_optic': 'OPTICS [V]',
+    'hud.cam_nvg_green': 'GREEN NVG [V]',
+    'hud.cam_flir_white': 'WHITE FLIR [V]',
+    'radio.callsign_hq': 'HQ NET',
+    'radio.callsign_platoon': '2ND PLATOON',
+    'radio.callsign_air': 'AIR WATCH',
+    'radio.callsign_eng': 'SAPPERS',
+    'radio.line_start': '"2nd Platoon advancing to the river crossing! Keep spacing and guard the supply road!"',
+    'radio.line_drill': '"2nd Platoon dug into the treeline! Positions fortified, ready for contact!"',
+    'radio.line_fpv_launch': '"FPV on attack run! Weaving low through the trees — enemy armor in sights!"',
+    'radio.line_fpv_warn': '"Heads up — air threat, I hear an FPV! Take cover, engage the sky!"',
+    'radio.line_bridge_down': '"Main bridge is down, waiting on pontoon! Sappers to the riverbank now!"',
+    'radio.line_pontoon_up': '"Pontoon crossing deployed! Armor and trucks are cleared across the river!"',
+    'radio.line_supply_cut': '"Supply road under ambush — convoy cut off! Clear the highway!"',
+    'radio.line_night_phase': '"Night has fallen! Switch to Green NVG or White FLIR [V] — searchlights up!"',
+    'radio.line_stage2': '"Alert! Enemy armor counterattacking with air and drone support!"',
+    'radio.line_stage3': '"Night assault phase! Switch on thermals — push for the commanding Kurgan hill!"'
   }
 };
 

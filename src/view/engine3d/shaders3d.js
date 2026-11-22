@@ -397,20 +397,20 @@ void main() {
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 0.5) {
-    // High-contrast steel-grey FLIR WHOT terrain & architecture (guaranteed 22-44% readable background
-    // on both DAY & NIGHT maps via 3-axis facet normals + triplanar texture detail + road/concrete warmth!)
-    float facet = 0.21 + max(N.y, 0.0) * 0.11 + abs(N.x) * 0.08 + abs(N.z) * 0.05 + rim * 0.14;
+    // High-contrast military FLIR WHOT / Green NVG (razor-sharp roads, bridges, trenches, walls + blazing white-hot units!)
+    float facet = 0.18 + max(N.y, 0.0) * 0.10 + abs(N.x) * 0.22 + abs(N.z) * 0.18 + rim * 0.26;
     float texLum = dot(albedo, vec3(0.30, 0.55, 0.15));
-    float matWarmth = smoothstep(0.10, 0.44, vMat.x) * 0.075; // concrete walls & asphalt roads stand out cleanly
-    float baseCold = clamp(facet + (texLum - 0.5) * 0.14 + matWarmth, 0.20, 0.44);
-    float rawHeat = vMat.y + heatBoost + uEmissive * 0.72 + isHotFire * 0.65 + emberGlow * 0.70;
-    // Engines, soldiers, gun barrels, shots & fires blaze sharply white-hot (85-100%) against steel-grey terrain!
-    float hotSig = smoothstep(0.24, 0.88, rawHeat);
-    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.19, 1.0);
-    vec3 coldSteel = vec3(0.15, 0.18, 0.22);
-    vec3 whiteHot = vec3(0.97, 0.99, 1.0);
+    float matWarmth = smoothstep(0.10, 0.42, vMat.x) * 0.18; // asphalt roads, bridges & concrete walls stand out sharply
+    float elevContour = clamp(vWorldPos.y * 0.055, -0.06, 0.16);
+    float baseCold = clamp(facet + (texLum - 0.32) * 0.42 + matWarmth + elevContour, 0.14, 0.56);
+    float rawHeat = vMat.y * 1.35 + heatBoost + uEmissive * 0.85 + isHotFire * 0.78 + emberGlow * 0.82;
+    // Engines, vehicles, soldiers, gun barrels, shots & fires blaze sharply white-hot (88-100%) against steel-grey terrain!
+    float hotSig = smoothstep(0.20, 0.72, rawHeat);
+    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.14, 1.0);
+    vec3 coldSteel = vec3(0.11, 0.14, 0.18);
+    vec3 whiteHot = vec3(0.98, 0.99, 1.0);
     vec3 flirCol = mix(coldSteel, whiteHot, thermal);
-    col = mix(flirCol, vec3(0.17, 0.20, 0.24), fogF * 0.42);
+    col = mix(flirCol, vec3(0.15, 0.18, 0.22), fogF * 0.38);
   } else {
     // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
     vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
@@ -903,6 +903,18 @@ void main() {
     vec2 vig = (uv - 0.5) * 1.44;
     float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);
     col *= vAmt;
+  } else if (uFlir > 1.5) {
+    // Phase 5: High-Contrast Military Green Phosphor Thermal / NVG (ПНВ ЗЕЛЁНЫЙ — 0 extra samplers!)
+    vec3 baseTherm = clamp(col + bloom * (uBloomStrength * 0.45), 0.0, 1.0);
+    float tl = clamp(dot(baseTherm, vec3(0.299, 0.587, 0.114)) * 1.42 + 0.08, 0.0, 1.0);
+    float scan = 0.94 + 0.06 * sin(uv.y * 540.0 + uTime * 8.0);
+    vec3 darkGreen = vec3(0.05, 0.22, 0.10);
+    vec3 midGreen = vec3(0.22, 0.84, 0.42);
+    vec3 hotGreen = vec3(0.88, 1.00, 0.92);
+    col = mix(darkGreen, midGreen, smoothstep(0.12, 0.62, tl));
+    col = mix(col, hotGreen, smoothstep(0.60, 0.95, tl)) * scan;
+    vec2 vigG = (uv - 0.5) * 1.48;
+    col *= clamp(1.0 - dot(vigG, vigG) * 0.22, 0.72, 1.0);
   } else {
     // Crisp thermal bloom on white-hot engines/fires without altering WHOT palette
     col = clamp(col + bloom * (uBloomStrength * 0.35), 0.0, 1.0);
@@ -910,7 +922,10 @@ void main() {
 
   if (uAnalogGlitch > 0.01) {
     float grain = fract(sin(dot(uv * 240.0 + uTime * 31.0, vec2(12.9898, 78.233))) * 43758.5453);
-    col = mix(col, vec3(grain), uAnalogGlitch * 0.52);
+    // Authentic EW horizontal video interference scan-bars rolling across the FPV goggles!
+    float ewBar = smoothstep(0.72, 0.96, sin(uv.y * 26.0 - uTime * 11.5) * 0.5 + 0.5);
+    float barMix = clamp(uAnalogGlitch * (0.48 + ewBar * 0.45), 0.0, 0.94);
+    col = mix(col, vec3(grain * (0.72 + ewBar * 0.35)), barMix);
   }
 
   gl_FragColor = vec4(col, 1.0);

@@ -2349,16 +2349,21 @@ export class UIManager {
     if (c3Hint) c3Hint.textContent = t(lang, 'cam3d.hint');
 
     const camBtn = this._el('btn-cam-mode');
+    const camTop = this._el('btn-cam-mode-top');
+    const cm = uiState.cameraMode || 'optic';
+    const isFlirAny = cm === 'flir' || cm === 'flir_green';
+    const camLblKey = cm === 'flir_green' ? 'hud.cam_nvg_green' : cm === 'flir' ? 'hud.cam_flir_white' : 'hud.cam_optic';
     if (camBtn) {
-      const isFlir = uiState.cameraMode === 'flir';
-      const camKey = begOn
-        ? (isFlir ? 'hud.flir_plain' : 'hud.optic_plain')
-        : (isFlir ? 'camera.flir' : 'camera.optic');
-      camBtn.textContent = t(lang, camKey);
+      camBtn.textContent = t(lang, camLblKey);
       camBtn.dataset.gloss = 'flir';
       camBtn.setAttribute('title', t(lang, 'camera.toggle_title'));
-      camBtn.classList.toggle('active-flir', isFlir);
-      camBtn.classList.toggle('btn-cyan', !isFlir);
+      camBtn.classList.toggle('active-flir', isFlirAny);
+      camBtn.classList.toggle('btn-cyan', !isFlirAny);
+    }
+    if (camTop) {
+      camTop.textContent = t(lang, camLblKey);
+      camTop.classList.toggle('mode-nvg-green', cm === 'flir_green');
+      camTop.classList.toggle('mode-flir-white', cm === 'flir');
     }
     const pipBtn = this._el('btn-pip-toggle');
     if (pipBtn) {
@@ -3888,6 +3893,14 @@ export class UIManager {
     this._el('btn-cam-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleCameraMode?.();
+    });
+    this._el('btn-cam-mode-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleCameraMode?.();
+    });
+    this._el('btn-fpv-autostrike')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFpvAutoStrike?.();
     });
     this._el('btn-pip-toggle')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

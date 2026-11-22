@@ -717,9 +717,10 @@ export class Renderer3D {
     const toX = spec.toX ?? 6;
     const toY = spec.toY ?? 6;
     const jammed = Boolean(spec.jammed);
-    const impactMs = jammed ? 1920 : 2580;
-    const payoffEndMs = jammed ? 2750 : 3820;
-    const totalMs = jammed ? 3100 : 4220;
+    // Phase 5: Exhilarating 6.5-second real-time 3D FPV chase behind quadcopter (with Auto-Strike acceleration!)
+    const impactMs = jammed ? 3400 : 4650;
+    const payoffEndMs = jammed ? 4450 : 6150;
+    const totalMs = jammed ? 4850 : 6600;
 
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 };
     this._fpvCam = {
@@ -746,7 +747,15 @@ export class Renderer3D {
       payoffEndMs,
       totalMs,
       impactFired: false,
+      smokePopped: false,
+      autoStrike: false,
+      hitZone: 'rear_turret',
+      onHitZone: typeof spec.onHitZone === 'function' ? spec.onHitZone : null,
       flakCd: 0,
+      droneWorldPos: null,
+      droneWorldYaw: 0,
+      droneWorldPitch: 0,
+      droneWorldBank: 0,
       startEye: [...this.camera.eyePos],
       startTarget: [this.camera.targetX, this.camera.targetY, this.camera.targetZ],
       telemetry: {
@@ -758,16 +767,33 @@ export class Renderer3D {
         inEwZone: Boolean(spec.inEwZone || jammed),
         altM: 28,
         speedKmh: 92,
-        distM: 240,
-        countdownSec: '2.5',
+        distM: 280,
+        countdownSec: '4.6',
         slowMo: false,
-        weakSpotKey: 'fpv3d.weak_roof',
+        autoStrike: false,
+        hitZone: 'rear_turret',
+        weakSpotKey: 'fpv3d.weak_turret',
         reticleX: 0.5,
         reticleY: 0.5,
         flashAlpha: 0,
         lang: spec.lang || 'ru'
       }
     };
+    return true;
+  }
+
+  /**
+   * Phase 5 Beginner Helper ("АВТО-УДАР"): locks autopilot squarely onto the tank's vulnerable
+   * rear/turret ring and accelerates smoothly to impact!
+   */
+  triggerFpvAutoStrike() {
+    if (!this._fpvCam || this._fpvCam.impactFired) return false;
+    this._fpvCam.autoStrike = true;
+    this._fpvSteer.tx = 0.0;
+    this._fpvSteer.ty = 0.0;
+    if (this._fpvCam.elapsed < this._fpvCam.impactMs - 950) {
+      this._fpvCam.elapsed = this._fpvCam.impactMs - 950;
+    }
     return true;
   }
 
@@ -830,14 +856,22 @@ export class Renderer3D {
     const startZ = tz0 - dirZ * Math.max(horizDist, 7.6);
     const startY = sy0 + 0.95;
 
-    // Smart autopilot + gentle mouse weak-spot offset on enemy armor hull!
-    const stX = this._fpvSteer.x;
-    const stY = this._fpvSteer.y;
-    let weakSpotKey = 'fpv3d.weak_roof';
-    if (stY < -0.22) weakSpotKey = 'fpv3d.weak_roof';
-    else if (stX > 0.24) weakSpotKey = 'fpv3d.weak_engine';
-    else if (stX < -0.24) weakSpotKey = 'fpv3d.weak_era';
-    else weakSpotKey = 'fpv3d.weak_turret';
+    // Phase 5 Honest Hit-Zone Mapping (Cage / Tracks / Rear-Turret Ring!)
+    const stX = cam.autoStrike ? 0 : this._fpvSteer.x;
+    const stY = cam.autoStrike ? 0 : this._fpvSteer.y;
+    let hitZone = 'rear_turret';
+    let weakSpotKey = 'fpv3d.weak_turret';
+    if (!cam.autoStrike && stY < -0.26) {
+      hitZone = 'cage';
+      weakSpotKey = 'fpv3d.zone_cage';
+    } else if (!cam.autoStrike && (stY > 0.28 || Math.abs(stX) > 0.44)) {
+      hitZone = 'tracks';
+      weakSpotKey = 'fpv3d.zone_tracks';
+    } else {
+      hitZone = 'rear_turret';
+      weakSpotKey = cam.autoStrike ? 'fpv3d.zone_auto_lock' : 'fpv3d.zone_rear_turret';
+    }
+    cam.hitZone = hitZone;
 
     const aimOffX = rightX * stX * 0.42;
     const aimOffZ = rightZ * stX * 0.42;
@@ -845,8 +879,8 @@ export class Renderer3D {
     const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
 
     const t = cam.elapsed;
-    const launchEnd = 220;
-    const slowStart = cam.jammed ? 1380 : 1850;
+    const launchEnd = 360;
+    const slowStart = cam.jammed ? 2500 : 3750;
     let phase = 'cruise';
     let timeScale = 1.0;
     let fov = cam.isFlirDrop ? 50 : 76;
@@ -914,20 +948,72 @@ export class Renderer3D {
       fov = 42 + (72 - 42) * sm;
       this._analogGlitch = 0;
     } else if (t < cam.impactMs) {
-      // Phase 2 & 3: Real-time In-World 3D FPV Dive + Enemy Defensive MG Tracers + Final Slow-Mo!
+      // Phase 2 & 3: Real-Time Chase Behind Flying 3D Quadcopter weaving low between trees + Defensive Smoke!
       phase = t >= slowStart ? 'slowmo' : 'cruise';
-      timeScale = phase === 'slowmo' ? 0.34 : 1.0;
+      timeScale = phase === 'slowmo' ? 0.36 : 1.0;
       const pose = computeDronePose(flightP);
-      eye = pose.pos;
+      // Place camera slightly behind & above the actual flying 3D quadcopter chassis so player sees it banking!
+      const fwdV = [pose.target[0] - pose.pos[0], pose.target[1] - pose.pos[1], pose.target[2] - pose.pos[2]];
+      const fLen = Math.hypot(fwdV[0], fwdV[1], fwdV[2]) || 1;
+      const fnx = fwdV[0] / fLen, fny = fwdV[1] / fLen, fnz = fwdV[2] / fLen;
+      cam.droneWorldPos = [...pose.pos];
+      cam.droneWorldYaw = Math.atan2(-fnz, fnx);
+      cam.droneWorldPitch = Math.asin(clamp(fny, -0.8, 0.8));
+      cam.droneWorldBank = pose.bank;
+      const chaseBack = cam.isFlirDrop ? 0.0 : (1.18 - flightP * 0.55);
+      eye = [
+        pose.pos[0] - fnx * chaseBack,
+        pose.pos[1] - fny * chaseBack + (cam.isFlirDrop ? 0 : 0.30),
+        pose.pos[2] - fnz * chaseBack
+      ];
       look = pose.target;
       up = [Math.sin(pose.bank) * rightX, Math.cos(pose.bank), Math.sin(pose.bank) * rightZ];
       fov = cam.isFlirDrop ? 48 : 74 - flightP * 14;
 
-      // Live enemy reaction: rotate target turret toward incoming drone & fire upward MG tracers!
-      if (flightP > 0.25 && flightP < 0.92 && !cam.jammed) {
+      // Physical optical-fiber filament trailing continuously from rear of flying 3D quadcopter back to dugout!
+      if (cam.isFiber && this.vfx) {
+        const segs = 10;
+        for (let k = 0; k < segs; k++) {
+          const pA = computeDronePose((flightP * k) / segs).pos;
+          const pB = computeDronePose((flightP * (k + 1)) / segs).pos;
+          this.vfx.emitFrameRibbon(pA[0], pA[1] - 0.04, pA[2], pB[0], pB[1] - 0.04, pB[2], 0.018, 0.60, 0.92, 1.0, 0.68, true);
+        }
+      }
+
+      // Live enemy reaction: rotate target turret toward incoming drone, pop defensive smoke grenades & fire MG tracers!
+      if (flightP > 0.22 && flightP < 0.92 && !cam.jammed) {
         if (cam.targetUid != null) {
           const defendYaw = Math.atan2(-(eye[2] - tz0), eye[0] - tx0);
           this._unitAimYaw.set(cam.targetUid, defendYaw);
+        }
+        // Tank pops billowing white-grey defensive smoke screen mid-approach!
+        if (!cam.smokePopped && flightP > 0.44 && cam.isVehicleTarget && this.vfx) {
+          cam.smokePopped = true;
+          for (let sm = 0; sm < 12; sm++) {
+            const ang = (sm / 12) * Math.PI * 2;
+            this.vfx._pushParticle({
+              x: tx0 + Math.cos(ang) * 0.6,
+              y: ty0 + 0.85,
+              z: tz0 + Math.sin(ang) * 0.6,
+              vx: Math.cos(ang) * 1.35 + dirX * -0.4,
+              vy: 0.9 + (sm % 3) * 0.28,
+              vz: Math.sin(ang) * 1.35 + dirZ * -0.4,
+              drag: 1.5,
+              grav: -0.15,
+              age: 0,
+              life: 2.6,
+              size0: 0.45,
+              size1: 2.1,
+              rot: sm * 0.7,
+              vrot: 0.6,
+              quad: 0,
+              additive: false,
+              ribbon: false,
+              r0: 0.78, g0: 0.80, b0: 0.82,
+              r1: 0.56, g1: 0.58, b1: 0.60,
+              a0: 0.68, a1: 0.0
+            });
+          }
         }
         cam.flakCd -= dtMs;
         if (cam.flakCd <= 0) {
@@ -964,12 +1050,21 @@ export class Renderer3D {
       // Phase 4: Impact Glitch -> External 6m-Side Slow-Motion Payoff Cutaway!
       if (!cam.impactFired) {
         cam.impactFired = true;
+        cam.droneWorldPos = null;
         if (cam.jammed) {
           this._fx3d.push({ kind: 'ew_spark', wx: tx0 + rightX * 2.1, wy: ty0 + 0.8, wz: tz0 + rightZ * 2.1, elapsed: 0, duration: 900 });
         } else {
-          this.spawnExplosion3D(cam.toX, cam.toY, 1.45, cam.killed && cam.isVehicleTarget);
+          const isRearCrit = cam.hitZone === 'rear_turret';
+          const isCage = cam.hitZone === 'cage';
+          const isTracks = cam.hitZone === 'tracks';
+          const scaleExp = isRearCrit ? 1.60 : isTracks ? 1.18 : 1.02;
+          const cookoff = Boolean((cam.killed || isRearCrit) && cam.isVehicleTarget && !isCage && !isTracks);
+          this.spawnExplosion3D(cam.toX, cam.toY, scaleExp, cookoff);
           this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1550 });
-          this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1100 });
+          this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1150 });
+          if (cam.onHitZone) {
+            try { cam.onHitZone(cam.hitZone); } catch (_) {}
+          }
         }
       }
       const payElapsed = t - cam.impactMs;
@@ -1615,7 +1710,9 @@ export class Renderer3D {
     if (!fpvStep.active && !flyStep.staged && !duelStep.active) {
       this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
     }
-    const isFlir = !flyStep.staged && (uiState.cameraMode === 'flir' || fpvStep.forceFlir);
+    const camMode = uiState.cameraMode || 'optic';
+    const isFlir = !flyStep.staged && (camMode === 'flir' || camMode === 'flir_green' || fpvStep.forceFlir);
+    const flirModeVal = !isFlir ? 0.0 : (camMode === 'flir_green' && !fpvStep.forceFlir ? 2.0 : 1.0);
     const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
 
     // Compute camera-ray occlusion fade corridor (Duel Cam / 360° Flyover make blocking buildings/trees translucent!)
@@ -2182,6 +2279,17 @@ export class Renderer3D {
       }
     }
 
+    // Render the real 3D FPV quadcopter flying directly in front of the chase camera!
+    if (this._fpvCam?.droneWorldPos && !this._fpvCam.isFlirDrop) {
+      const fpvBuf = this.cache._map.get('prim:fpv_mini');
+      if (fpvBuf) {
+        const dp = this._fpvCam.droneWorldPos;
+        const dMod = mat4TRS(dp[0], dp[1], dp[2], this._fpvCam.droneWorldBank || 0, this._fpvCam.droneWorldYaw || 0, (this._fpvCam.droneWorldPitch || 0) - 0.16, 0.82, 0.82, 0.82);
+        const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        unitDrawCalls.push({ buf: fpvBuf, model: dMod, scars: zeroScars, tint: [0.95, 0.96, 0.98] });
+      }
+    }
+
     // 4. Shadow Map Pass (2048x2048 PCF soft shadows; skip in FLIR)
     const useShadow = !isFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
 
@@ -2449,7 +2557,7 @@ export class Renderer3D {
 
     // 8. ULTRA 3D Multi-Pass Post-Processing (HDR Bloom + WebGL2 Depth SSAO + ACES Filmic!)
     if (usePost) {
-      this._runPostProcess(isFlir, timeSec);
+      this._runPostProcess(flirModeVal, timeSec);
     }
   }
 
@@ -2715,7 +2823,9 @@ export class Renderer3D {
     return out;
   }
 
-  _runPostProcess(isFlir, timeSec) {
+  _runPostProcess(flirMode, timeSec) {
+    const isFlir = typeof flirMode === 'number' ? flirMode > 0.5 : Boolean(flirMode);
+    const flirUniform = typeof flirMode === 'number' ? flirMode : (flirMode ? 1.0 : 0.0);
     const gl = this.gl;
     const sh = this.shaders;
     gl.disable(gl.DEPTH_TEST);
@@ -2778,7 +2888,7 @@ export class Renderer3D {
     }
     gl.uniform2f(Pc.u.uTexelSize, 1.0 / sh.postW, 1.0 / sh.postH);
     gl.uniform1f(Pc.u.uBloomStrength, isFlir ? 0.25 : 0.56);
-    gl.uniform1f(Pc.u.uFlir, isFlir ? 1.0 : 0.0);
+    gl.uniform1f(Pc.u.uFlir, flirUniform);
     gl.uniform1f(Pc.u.uAnalogGlitch, this._analogGlitch || 0.0);
     gl.uniform1f(Pc.u.uTime, timeSec);
     drawQuad(Pc);

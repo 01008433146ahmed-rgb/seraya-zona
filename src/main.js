@@ -159,6 +159,11 @@ export class GameLoop {
       onToggleOverlay: (which) => this.toggleOverlay(which),
       onToggleGraphicsMode: () => this.toggleGraphicsMode(),
       onToggleCameraMode: () => this.toggleCameraMode(),
+      onFpvAutoStrike: () => {
+        if (this.renderer?.renderer3d?.triggerFpvAutoStrike?.()) {
+          soundEngine.playRadioClick();
+        }
+      },
       onTogglePip: () => this.togglePip(),
       onClosePip: () => this.renderer?.hidePipCam(),
       onFocusTile: (gx, gy) => this.renderer?.glideTo(this.state, gx, gy, 240),
@@ -338,6 +343,9 @@ export class GameLoop {
 
     this.ui.announcePhase(this.state);
     soundEngine.playAdvisorPtt();
+    if (this.state.scenarioId === 'bridgehead_2026') {
+      this.speakRadio('start');
+    }
 
     // Show concise Pre-Battle Ops Staff Tactical Card only when not launched seamlessly from main menu
     const isCampaignMission =
@@ -845,11 +853,53 @@ export class GameLoop {
   }
 
   toggleCameraMode() {
-    this.uiState.cameraMode = this.uiState.cameraMode === 'flir' ? 'optic' : 'flir';
+    const order = ['optic', 'flir_green', 'flir'];
+    const cur = this.uiState.cameraMode || 'optic';
+    this.uiState.cameraMode = order[(order.indexOf(cur) + 1) % order.length];
     soundEngine.playRadioClick();
     if (this.state) {
       this._computeGuideStep();
       this.ui.updateHud(this.state, this.uiState);
+    }
+  }
+
+  /**
+   * Phase 5: Live Commander Radio Comms (spoken PTT callout + live HUD radio subtitle ticker!).
+   */
+  speakRadio(kind) {
+    if (!this.state || this._demoMode) return;
+    const lang = this.state.lang || this.ui.lang || 'ru';
+    const map = {
+      start:      { cs: 'radio.callsign_hq',      line: 'radio.line_start' },
+      drill:      { cs: 'radio.callsign_platoon', line: 'radio.line_drill' },
+      fpv_launch: { cs: 'radio.callsign_platoon', line: 'radio.line_fpv_launch' },
+      fpv_warn:   { cs: 'radio.callsign_air',     line: 'radio.line_fpv_warn' },
+      bridge:     { cs: 'radio.callsign_eng',     line: 'radio.line_bridge_down' },
+      pontoon:    { cs: 'radio.callsign_eng',     line: 'radio.line_pontoon_up' },
+      supply_cut: { cs: 'radio.callsign_hq',      line: 'radio.line_supply_cut' },
+      night:      { cs: 'radio.callsign_hq',      line: 'radio.line_night_phase' },
+      stage2:     { cs: 'radio.callsign_hq',      line: 'radio.line_stage2' },
+      stage3:     { cs: 'radio.callsign_hq',      line: 'radio.line_stage3' }
+    };
+    const spec = map[kind];
+    if (!spec) return;
+    const csText = t(lang, spec.cs);
+    const lineText = t(lang, spec.line);
+    soundEngine.playRadioCallout(lineText, lang, this._radioVolume ?? 0.88);
+    if (typeof document !== 'undefined') {
+      const box = document.getElementById('radio-comms-banner');
+      const csEl = document.getElementById('radio-comms-callsign');
+      const txEl = document.getElementById('radio-comms-text');
+      if (box && csEl && txEl) {
+        csEl.textContent = csText;
+        txEl.textContent = lineText;
+        box.classList.remove('hidden');
+        if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
+        this._radioBannerTimer = setTimeout(() => {
+          box.classList.add('hidden');
+          this._radioBannerTimer = null;
+        }, 4800);
+      }
     }
   }
 
@@ -966,10 +1016,32 @@ export class GameLoop {
       sectorsBefore: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       attackYaw,
       jammed: Boolean(res?.jammed),
+      isFiber: mode === 'fpv_fiber',
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
       lang: this.state.lang || 'ru',
-      durationMs: mode === 'assault' ? 2100 : 2300
+      durationMs: mode === 'assault' ? 2100 : 2300,
+      onHitZone: (zone) => {
+        if (!this.state) return;
+        const lang = this.state.lang || 'ru';
+        if (zone === 'tracks') {
+          if (tgtUnit && tgtUnit.alive) {
+            tgtUnit.status = 'immobilized';
+            tgtUnit._recoverTurn = (this.state.turn || 1) + 2;
+          }
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_tracks_float'), '#facc15', 0);
+        } else if (zone === 'cage') {
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_cage_float'), '#fb923c', 0);
+        } else if (zone === 'rear_turret') {
+          const wr = (this.state.wrecks || []).find((w) => w && w.x === tx && w.y === ty);
+          if (wr) wr.turretOff = true;
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_rear_float'), '#f87171', 0);
+        }
+        this.ui.updateHud(this.state, this.uiState);
+      }
     };
+    if (mode === 'fpv' || mode === 'fpv_fiber') {
+      this.speakRadio('fpv_launch');
+    }
     this._lastStrikeReplay = {
       ...(this._lastStrikeReplay || {}),
       pipSpec: spec,
@@ -3604,4 +3676,5 @@ export class GameLoop {
 window.addEventListener('DOMContentLoaded', () => {
   const loop = new GameLoop();
   loop.init();
+  window.__gzLoop = loop;
 });

@@ -6348,3 +6348,111 @@ button, select {
 .btn-drill:hover {
   background: linear-gradient(180deg, rgba(224, 159, 62, 0.44) 0%, rgba(180, 114, 24, 0.48) 100%) !important;
 }
+
+/* ═══ PHASE 5: FPV AUTO-STRIKE, 3-WAY OPTICS & LIVE RADIO COMMS BANNER ═══ */
+.btn-optics-top {
+  background: rgba(15, 23, 35, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+  font-weight: 700;
+}
+.btn-optics-top.mode-nvg-green {
+  background: rgba(6, 78, 59, 0.92) !important;
+  border-color: #34d399 !important;
+  color: #a7f3d0 !important;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.35);
+}
+.btn-optics-top.mode-flir-white {
+  background: rgba(51, 65, 85, 0.95) !important;
+  border-color: #f8fafc !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 12px rgba(248, 250, 252, 0.28);
+}
+
+.fpv3d-controls {
+  position: absolute;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.btn-fpv-autostrike {
+  padding: 13px 28px;
+  border-radius: 9px;
+  border: 2px solid #fde047;
+  background: linear-gradient(180deg, #e09f3e 0%, #b45309 100%);
+  color: #0b0f14;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 8px 28px rgba(224, 159, 62, 0.55);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+.btn-fpv-autostrike:hover {
+  transform: scale(1.04);
+  filter: brightness(1.1);
+}
+.fpv3d-controls .btn-skip-fpv3d {
+  position: static !important;
+  transform: none !important;
+  padding: 11px 18px;
+  font-size: 16px;
+}
+
+#radio-comms-banner {
+  position: absolute;
+  bottom: 92px;
+  left: 20px;
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(760px, calc(100% - 260px));
+  padding: 12px 18px;
+  border-radius: 8px;
+  background: rgba(9, 14, 21, 0.92);
+  border: 1.5px solid rgba(224, 159, 62, 0.65);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.rc-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+.rc-wave i {
+  display: block;
+  width: 3px;
+  background: #e09f3e;
+  border-radius: 2px;
+  animation: rcWave 0.65s ease-in-out infinite alternate;
+}
+.rc-wave i:nth-child(1) { height: 7px; animation-delay: 0s; }
+.rc-wave i:nth-child(2) { height: 16px; animation-delay: 0.14s; }
+.rc-wave i:nth-child(3) { height: 11px; animation-delay: 0.28s; }
+.rc-wave i:nth-child(4) { height: 18px; animation-delay: 0.42s; }
+@keyframes rcWave {
+  from { transform: scaleY(0.35); opacity: 0.6; }
+  to { transform: scaleY(1.0); opacity: 1.0; }
+}
+.rc-callsign {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  color: #e09f3e;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.rc-text {
+  font-size: 18px;
+  font-weight: 600;
+  color: #f1f5f9;
+  line-height: 1.3;
+}

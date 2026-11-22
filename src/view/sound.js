@@ -300,6 +300,30 @@ export class SoundEngine {
     genOsc.start(now);
     genHarm.start(now);
 
+    // Layer B2: Gentle river water lap & periodic radio static crackle
+    const waterSrc = this._track(ctx.createBufferSource(), this._ambientNodes);
+    waterSrc.buffer = this.noiseBuffer;
+    waterSrc.loop = true;
+    const waterBp = ctx.createBiquadFilter();
+    waterBp.type = 'bandpass';
+    waterBp.frequency.value = 620;
+    waterBp.Q.value = 2.4;
+    const waterLfo = this._track(ctx.createOscillator(), this._ambientNodes);
+    const waterLfoG = ctx.createGain();
+    waterLfo.type = 'sine';
+    waterLfo.frequency.value = 0.34;
+    waterLfoG.gain.value = 180;
+    waterLfo.connect(waterLfoG);
+    waterLfoG.connect(waterBp.frequency);
+    const waterGain = ctx.createGain();
+    waterGain.gain.setValueAtTime(0.0001, now);
+    waterGain.gain.linearRampToValueAtTime(0.009, now + 1.2);
+    waterSrc.connect(waterBp);
+    waterBp.connect(waterGain);
+    waterGain.connect(this.ambientBus);
+    waterLfo.start(now);
+    waterSrc.start(now);
+
     // Layer C: Occasional distant artillery rumble on the horizon (every 10-18s)
     const scheduleRumble = () => {
       if (!this._ambientActive) return;
@@ -691,6 +715,52 @@ export class SoundEngine {
   /**
    * Authentic short tactical PTT tangent click on important Advisor / HQ calls.
    */
+  /**
+   * Phase 5: Live Commander Radio Voice Callout with authentic PTT squelch burst
+   * + Russian/English Web Speech API voice filter (100% offline, graceful fallback).
+   */
+  playRadioCallout(phraseText, lang = 'ru', volume = 0.88) {
+    if (this.muted || !phraseText) return;
+    // 1. Authentic PTT squelch open click + radio bandpass static burst
+    this.playAdvisorPtt();
+    const ctx = this._ensureReady();
+    if (ctx && this.sfxBus && this.noiseBuffer) {
+      const now = ctx.currentTime;
+      const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+      sq.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1550;
+      bp.Q.value = 2.6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.045 * Math.max(0.1, volume), now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      sq.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      sq.start(now);
+      sq.stop(now + 0.26);
+    }
+    // 2. Native browser speech synthesis (zero external audio files, zero network calls!)
+    try {
+      if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(String(phraseText));
+        utt.lang = lang === 'en' ? 'en-US' : 'ru-RU';
+        utt.rate = 1.12;
+        utt.pitch = 0.90;
+        utt.volume = Math.max(0, Math.min(1, volume));
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const match = voices.find((v) => (v.lang || '').toLowerCase().startsWith(lang === 'en' ? 'en' : 'ru'));
+        if (match) utt.voice = match;
+        window.speechSynthesis.speak(utt);
+      }
+    } catch (_) {
+      // Headless or speech-restricted WebView -> procedural radio squelch & visual ticker still work!
+    }
+  }
+
   playAdvisorPtt() {
     const ctx = this._ensureReady();
     if (!ctx) return;

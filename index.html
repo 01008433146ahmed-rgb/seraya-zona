@@ -276,6 +276,7 @@
           <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
           <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
         </div>
+        <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
         <button class="btn btn-sm hidden" id="btn-gfx-mode" type="button"></button>
         <div class="cmd-group end-turn-wrap">
           <button class="btn btn-sm hud-pro-only" id="btn-undo-step" type="button" disabled></button>
@@ -381,7 +382,15 @@
             <canvas id="pip-canvas" width="280" height="168"></canvas>
             <div class="pip-sub" id="pip-sub"></div>
           </div>
-          <button class="btn-skip-fpv3d hidden" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
+          <div class="fpv3d-controls hidden" id="fpv3d-controls">
+            <button class="btn-fpv-autostrike" id="btn-fpv-autostrike" type="button">🎯 АВТО-УДАР</button>
+            <button class="btn-skip-fpv3d" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
+          </div>
+          <div id="radio-comms-banner" class="hidden" role="status" aria-live="polite">
+            <span class="rc-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="rc-callsign" id="radio-comms-callsign">ЭФИР</span>
+            <span class="rc-text" id="radio-comms-text"></span>
+          </div>
           <button class="btn-skip-flyover hidden" id="btn-skip-flyover" type="button">Пропустить [Пробел / Клик]</button>
           <div id="praise-toast" class="hidden" role="status" aria-live="polite">
             <span class="praise-ico" id="praise-ico">✨</span>
