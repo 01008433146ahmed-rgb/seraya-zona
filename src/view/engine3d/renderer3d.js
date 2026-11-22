@@ -171,6 +171,7 @@ export class Renderer3D {
     this.storyMoveCam = new StoryMoveCameraController(); // Handheld War-Correspondent Move Camera
     this._fortressFlashes = new Map(); // "x,y" -> { elapsed, duration, isPlayer }
     this._unitParkOffsets = new Map(); // uid -> { x, y, ox, oz } blind-spot wall tuck
+    this._pickupScenes = []; // Block 3: Crowbar crate-opening micro-scenes
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -310,6 +311,56 @@ export class Renderer3D {
     };
     this.cache.upload('gar:win:blue', buildWinBarrels(true));
     this.cache.upload('gar:win:red', buildWinBarrels(false));
+
+    // Block 3: 4 Distinct Sculpted 3D Tactical Caches + Pry-Open Crate Lid & Crowbar!
+    // 1. 📦 Ammo & Battery Pallet (Blue Mana Well)
+    const pAmmo = new MeshBuilder3D();
+    pAmmo.addBox(0, 0.03, 0, 0.66, 0.05, 0.56, [0.42, 0.31, 0.19]); // wooden pallet base
+    pAmmo.addBeveledBox(-0.14, 0.16, -0.06, 0.30, 0.20, 0.34, [0.22, 0.30, 0.22], 0.02);
+    pAmmo.addBox(-0.14, 0.17, -0.06, 0.32, 0.035, 0.35, [0.16, 0.68, 0.98], { spec: 0.55, heat: 0.85 });
+    pAmmo.addBeveledBox(0.16, 0.15, 0.08, 0.24, 0.18, 0.28, [0.14, 0.42, 0.68], 0.02, { spec: 0.52, heat: 0.90 }); // LiPo battery bank
+    pAmmo.addBox(0.16, 0.25, 0.08, 0.18, 0.03, 0.20, [0.32, 0.82, 1.0], { spec: 0.65, heat: 0.95 });
+    this.cache.upload('prim:pickup_ammo', pAmmo.build());
+
+    // 2. 🚀 ATGM "Kornet" / "Shmel" Weapon Cache (Ruby Attack Artifact)
+    const pAtgm = new MeshBuilder3D();
+    pAtgm.addBeveledBox(0, 0.11, 0, 0.74, 0.20, 0.42, [0.25, 0.31, 0.21], 0.02);
+    pAtgm.addBox(0, 0.12, 0, 0.76, 0.035, 0.43, [0.92, 0.20, 0.28], { spec: 0.50, heat: 0.88 });
+    pAtgm.addCylinder(0, 0.26, -0.09, 0.055, 0.055, 0.68, 'x', 8, [0.30, 0.35, 0.24], { spec: 0.44, heat: 0.85 });
+    pAtgm.addCylinder(0, 0.26,  0.09, 0.055, 0.055, 0.68, 'x', 8, [0.30, 0.35, 0.24], { spec: 0.44, heat: 0.85 });
+    pAtgm.addCylinder(0.32, 0.26, -0.09, 0.062, 0.062, 0.08, 'x', 8, [0.96, 0.24, 0.32], { spec: 0.60, heat: 0.92 });
+    pAtgm.addCylinder(0.32, 0.26,  0.09, 0.062, 0.062, 0.08, 'x', 8, [0.96, 0.24, 0.32], { spec: 0.60, heat: 0.92 });
+    this.cache.upload('prim:pickup_atgm', pAtgm.build());
+
+    // 3. 🛡 ERA / EW Dome Engineering Trophy (Gold Defense Artifact)
+    const pShield = new MeshBuilder3D();
+    pShield.addBeveledBox(0, 0.11, 0, 0.58, 0.20, 0.48, [0.24, 0.26, 0.28], 0.02, { spec: 0.45 });
+    for (const oz of [-0.13, 0.0, 0.13]) {
+      pShield.addBeveledBox(-0.08, 0.24, oz, 0.26, 0.07, 0.11, [0.88, 0.68, 0.16], 0.012, { rotZ: 0.28, spec: 0.62, heat: 0.86 });
+    }
+    pShield.addCylinder(0.16, 0.32, 0, 0.025, 0.04, 0.26, 'y', 8, [0.72, 0.58, 0.20], { spec: 0.58 });
+    pShield.addCylinder(0.16, 0.46, 0, 0.11, 0.08, 0.09, 'y', 10, [0.98, 0.80, 0.22], { spec: 0.68, heat: 0.94 });
+    this.cache.upload('prim:pickup_shield', pShield.build());
+
+    // 4. 📡 Recon Terminal / Satcom Case (Emerald HQ Chest)
+    const pRecon = new MeshBuilder3D();
+    pRecon.addBeveledBox(0, 0.09, 0.06, 0.48, 0.16, 0.38, [0.16, 0.20, 0.22], 0.02, { spec: 0.48 });
+    pRecon.addBox(0, 0.18, 0.06, 0.36, 0.02, 0.26, [0.16, 0.94, 0.56], { spec: 0.72, heat: 0.95 }); // glowing screen
+    pRecon.addBox(0, 0.30, -0.14, 0.44, 0.28, 0.03, [0.86, 0.92, 0.90], { rotX: -0.45, spec: 0.58, heat: 0.88 }); // satcom flat dish
+    pRecon.addCylinder(0.22, 0.36, 0.12, 0.010, 0.016, 0.46, 'y', 6, [0.22, 0.88, 0.54], { spec: 0.60 });
+    this.cache.upload('prim:pickup_recon', pRecon.build());
+
+    // 5. Flying Wooden Crate Lid & Red-Handled Steel Crowbar for 0.75s Pry-Open Micro-Scene!
+    const pLid = new MeshBuilder3D();
+    pLid.addBeveledBox(0, 0, 0, 0.62, 0.045, 0.44, [0.36, 0.28, 0.18], 0.01);
+    pLid.addBox(0, 0.026, -0.14, 0.64, 0.018, 0.05, [0.22, 0.24, 0.22]);
+    pLid.addBox(0, 0.026,  0.14, 0.64, 0.018, 0.05, [0.22, 0.24, 0.22]);
+    this.cache.upload('prim:pickup_lid', pLid.build());
+
+    const crow = new MeshBuilder3D();
+    crow.addCylinder(0, 0, 0, 0.014, 0.014, 0.48, 'x', 6, [0.82, 0.18, 0.16], { spec: 0.62 });
+    crow.addBox(0.24, 0.035, 0, 0.09, 0.022, 0.028, [0.68, 0.72, 0.76], { rotZ: 0.55, spec: 0.75 });
+    this.cache.upload('prim:crowbar', crow.build());
   }
 
   getBufferCount() {
@@ -354,6 +405,7 @@ export class Renderer3D {
     this._lastRenderTimeSec = 0;
     this._fortressFlashes.clear();
     this._unitParkOffsets.clear();
+    this._pickupScenes = [];
     if (this.storyMoveCam) this.storyMoveCam.reset();
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
@@ -696,6 +748,28 @@ export class Renderer3D {
       isBridge,
       elapsed: 0,
       duration: 1300
+    });
+  }
+
+  /**
+   * Block 3: Trigger 0.8s Crowbar Crate-Opening Micro-Scene when a squad claims a tactical cache!
+   * Soldiers drop to one knee around the crate, pry off the wooden lid with a steel crowbar,
+   * and an artifact flare bursts upward!
+   */
+  triggerPickupScene(ev, delayMs = 0) {
+    if (!ev) return;
+    this._pickupScenes.push({
+      x: ev.x,
+      y: ev.y,
+      typeId: ev.pickup?.typeId || 'atgm_cache',
+      meshKey: ev.def?.meshKey || 'prim:pickup_atgm',
+      beaconRgb: ev.def?.beaconRgb || [1.0, 0.78, 0.16],
+      unitId: ev.unitId ?? null,
+      team: ev.team || 'player',
+      delayMs: Math.max(0, delayMs || 0),
+      elapsed: 0,
+      duration: 860,
+      burstFired: false
     });
   }
 
@@ -1498,8 +1572,10 @@ export class Renderer3D {
     const hommSig = uiState.hommStepTrail?.steps?.length
       ? uiState.hommStepTrail.steps.map((s) => `${s.x},${s.y}:${s.thisTurn ? 1 : 0}`).join('>')
       : '';
+    const activePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups.filter((p) => p && !p.collected) : [];
+    const pickupSig = activePickups.map((p) => `${p.x},${p.y}:${p.typeId}`).join(',');
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1593,7 +1669,8 @@ export class Renderer3D {
       }
     }
 
-    // 5. Fog of War dark tactical shroud over unexplored tiles
+    // 5. Fog of War dark tactical shroud over unexplored tiles (softer beacon window over contested caches!)
+    const pickupSet = new Set(activePickups.map((p) => `${p.x},${p.y}`));
     if (fog) {
       for (let gy = 0; gy < state.height; gy++) {
         for (let gx = 0; gx < state.width; gx++) {
@@ -1608,8 +1685,9 @@ export class Renderer3D {
                 : tile?.type === 'water'
                   ? -0.14
                   : 0.18;
+            const hasCache = pickupSet.has(`${gx},${gy}`);
             const fogCol3d = isFlir ? [0.09, 0.11, 0.14] : [0.03, 0.05, 0.08];
-            const fogAlpha3d = isFlir ? 0.42 : 0.54;
+            const fogAlpha3d = hasCache ? 0.18 : (isFlir ? 0.42 : 0.54);
             batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
           }
         }
@@ -1841,6 +1919,30 @@ export class Renderer3D {
       batch.addQuad([bx + halfW, by0, bz], [bx - halfW, by0, bz], [bx - halfW * 0.45, by1, bz], [bx + halfW * 0.45, by1, bz], hqCol, 4.0, pillarAlpha);
       batch.addQuad([bx, by0, bz - halfW], [bx, by0, bz + halfW], [bx, by1, bz + halfW * 0.45], [bx, by1, bz - halfW * 0.45], hqCol, 4.0, pillarAlpha);
       batch.addQuad([bx, by0, bz + halfW], [bx, by0, bz - halfW], [bx, by1, bz - halfW * 0.45], [bx, by1, bz + halfW * 0.45], hqCol, 4.0, pillarAlpha);
+    }
+
+    // 8c. Block 3: Contested Crossroads Tactical Caches — Glowing Pad & Volumetric Light Beacons ABOVE Fog of War!
+    if (activePickups.length > 0) {
+      const beaconColors = {
+        ammo_pallet: [0.18, 0.72, 1.0],
+        atgm_cache: [1.0, 0.22, 0.34],
+        armor_trophy: [1.0, 0.78, 0.16],
+        recon_terminal: [0.16, 0.94, 0.56]
+      };
+      for (let pi = 0; pi < activePickups.length; pi++) {
+        const p = activePickups[pi];
+        if (!isInBounds(state, p.x, p.y)) continue;
+        const pCol = beaconColors[p.typeId] || [1.0, 0.78, 0.16];
+        const [px, , pz] = tileToWorld3D(p.x, p.y, 0);
+        const py0 = getAboveFogY(p.x, p.y, 0.20);
+        const py1 = py0 + 3.15;
+        const hw = 0.14;
+        batch.appendBuilder(buildTileOverlayQuad(px, py0, pz, S * 0.74, pCol, 4.0, 0.26, 0.94));
+        batch.addQuad([px - hw, py0, pz], [px + hw, py0, pz], [px + hw * 0.35, py1, pz], [px - hw * 0.35, py1, pz], pCol, 4.0, 0.44);
+        batch.addQuad([px + hw, py0, pz], [px - hw, py0, pz], [px - hw * 0.35, py1, pz], [px + hw * 0.35, py1, pz], pCol, 4.0, 0.44);
+        batch.addQuad([px, py0, pz - hw], [px, py0, pz + hw], [px, py1, pz + hw * 0.35], [px, py1, pz - hw * 0.35], pCol, 4.0, 0.44);
+        batch.addQuad([px, py0, pz + hw], [px, py0, pz - hw], [px, py1, pz - hw * 0.35], [px, py1, pz + hw * 0.35], pCol, 4.0, 0.44);
+      }
     }
 
     if (batch.vertexCount > 0) this.cache.upload('ov:batch', batch.build());
@@ -2318,6 +2420,36 @@ export class Renderer3D {
       const recoilKickPitch = recoilRec && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'art')
         ? recoilRec.amt * 0.34
         : 0;
+
+      // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!
+      if (!march && !worldSoldierPoses && (u.typeId === 'inf' || u.typeId === 'ass') && this._pickupScenes.length > 0) {
+        const activePs = this._pickupScenes.find((ps) => ps.unitId === u.uid && ps.delayMs <= 0 && ps.elapsed < ps.duration);
+        if (activePs) {
+          const [cwx, cwy, cwz] = tileToWorld3D(activePs.x, activePs.y, getElevation(state, activePs.x, activePs.y));
+          const ringPoses = [];
+          for (let si = 0; si < 5; si++) {
+            const ang = (si / 5) * Math.PI * 2 + 0.35;
+            const rad = si === 0 ? 0.42 : 0.56;
+            const sx = cwx + Math.cos(ang) * rad;
+            const sz = cwz + Math.sin(ang) * rad;
+            const faceInYaw = Math.atan2(-(cwz - sz), cwx - sx);
+            const pryLean = si === 0 ? 0.48 + Math.sin((activePs.elapsed / activePs.duration) * Math.PI * 3) * 0.16 : 0.34;
+            ringPoses.push({
+              wx: sx,
+              wy: cwy - 0.09,
+              wz: sz,
+              yaw: faceInYaw,
+              pitch: pryLean,
+              roll: 0,
+              scaleY: 0.84,
+              hidden: false
+            });
+          }
+          worldSoldierPoses = ringPoses;
+          hideSquadStaticGear = true;
+        }
+      }
+
       const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch + recoilKickPitch, 1, 1, 1);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
@@ -2602,6 +2734,118 @@ export class Renderer3D {
         const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
         unitDrawCalls.push({ buf: fpvBuf, model: dMod, scars: zeroScars, tint: [0.95, 0.96, 0.98] });
       }
+    }
+
+    // Block 3: Render Contested Crossroads 3D Weapon Caches (visible through Fog of War!) + 0.8s Crowbar Pry-Open Micro-Scenes!
+    const livePickups = Array.isArray(uiState?.tacticalPickups) ? uiState.tacticalPickups : [];
+    if (livePickups.length > 0) {
+      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const meshMap = {
+        ammo_pallet: 'prim:pickup_ammo',
+        atgm_cache: 'prim:pickup_atgm',
+        armor_trophy: 'prim:pickup_shield',
+        recon_terminal: 'prim:pickup_recon'
+      };
+      const glowMap = {
+        ammo_pallet: [0.22, 0.78, 1.0],
+        atgm_cache: [1.0, 0.28, 0.38],
+        armor_trophy: [1.0, 0.82, 0.20],
+        recon_terminal: [0.20, 0.96, 0.58]
+      };
+      for (let pi = 0; pi < livePickups.length; pi++) {
+        const p = livePickups[pi];
+        if (!p || p.collected || !isInBounds(state, p.x, p.y)) continue;
+        const pBuf = this.cache._map.get(meshMap[p.typeId] || 'prim:pickup_ammo');
+        if (!pBuf) continue;
+        const [pwx, pwy, pwz] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
+        const pulseScale = 1.0 + Math.sin(timeSec * 3.4 + pi * 1.3) * 0.035;
+        const pMod = mat4TRS(pwx, pwy + 0.03, pwz, 0, 0.42 + (pi % 3) * 0.55, 0, pulseScale, pulseScale, pulseScale);
+        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: [1.12, 1.12, 1.12] });
+        shadowDrawList.push({ buf: pBuf, model: pMod });
+        if (this.vfx) {
+          const gc = glowMap[p.typeId] || [1, 0.8, 0.2];
+          const flk = 0.52 + 0.24 * Math.sin(timeSec * 4.5 + pi * 1.7);
+          this.vfx.emitFrameBillboard(pwx, pwy + 0.48, pwz, 0.88, 1, gc[0], gc[1], gc[2], flk, 0, true);
+        }
+      }
+    }
+
+    if (this._pickupScenes.length > 0) {
+      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const lidBuf = this.cache._map.get('prim:pickup_lid');
+      const crowBuf = this.cache._map.get('prim:crowbar');
+      const nextScenes = [];
+      for (let si = 0; si < this._pickupScenes.length; si++) {
+        const ps = this._pickupScenes[si];
+        if (ps.delayMs > 0) {
+          ps.delayMs -= effDtMs;
+          nextScenes.push(ps);
+          continue;
+        }
+        ps.elapsed += effDtMs;
+        if (ps.elapsed >= ps.duration) continue;
+        nextScenes.push(ps);
+
+        const u = clamp(ps.elapsed / ps.duration, 0, 1);
+        const [cwx, cwy, cwz] = tileToWorld3D(ps.x, ps.y, getElevation(state, ps.x, ps.y));
+        const crateBuf = this.cache._map.get(ps.meshKey || 'prim:pickup_atgm');
+        if (crateBuf) {
+          const cScale = u > 0.78 ? Math.max(0.1, 1.0 - (u - 0.78) / 0.22) : 1.0;
+          const cMod = mat4TRS(cwx, cwy + 0.03, cwz, 0, 0.45, 0, cScale, cScale, cScale);
+          unitDrawCalls.push({ buf: crateBuf, model: cMod, scars: zeroScars, tint: [1.18, 1.18, 1.18] });
+        }
+        // Levering crowbar (0..0.48)
+        if (crowBuf && u < 0.56) {
+          const leverT = clamp(u / 0.36, 0, 1);
+          const crowMod = mat4TRS(cwx + 0.24, cwy + 0.24, cwz + 0.08, 0, 0.35, -0.35 + leverT * 0.95, 1, 1, 1);
+          unitDrawCalls.push({ buf: crowBuf, model: crowMod, scars: zeroScars, tint: [1, 1, 1] });
+        }
+        // Flying wooden crate lid popping into the air (0.30..1.0)
+        if (lidBuf) {
+          const popT = u < 0.30 ? 0 : (u - 0.30) / 0.70;
+          const lidY = cwy + 0.24 + (popT > 0 ? Math.sin(popT * Math.PI * 0.85) * 0.92 : u * 0.08);
+          const lidX = cwx - popT * 0.42;
+          const lidRotZ = popT * 4.2;
+          const lidMod = mat4TRS(lidX, lidY, cwz, popT * 1.6, 0.45, lidRotZ, 1, 1, 1);
+          unitDrawCalls.push({ buf: lidBuf, model: lidMod, scars: zeroScars, tint: [1, 1, 1] });
+        }
+        // Bright colored artifact burst & sparks when lid pops!
+        if (this.vfx && u >= 0.30) {
+          const bc = ps.beaconRgb || [1, 0.8, 0.2];
+          if (!ps.burstFired) {
+            ps.burstFired = true;
+            for (let k = 0; k < 14; k++) {
+              const a = (k / 14) * Math.PI * 2;
+              this.vfx._pushParticle({
+                x: cwx,
+                y: cwy + 0.32,
+                z: cwz,
+                vx: Math.cos(a) * (1.2 + (k % 3) * 0.45),
+                vy: 2.1 + (k % 4) * 0.55,
+                vz: Math.sin(a) * (1.2 + (k % 3) * 0.45),
+                drag: 1.4,
+                grav: 4.8,
+                age: 0,
+                life: 0.62,
+                size0: 0.14,
+                size1: 0.03,
+                rot: k,
+                vrot: 4.0,
+                quad: 1,
+                additive: true,
+                ribbon: false,
+                r0: bc[0], g0: bc[1], b0: bc[2],
+                r1: 1.0, g1: 0.95, b1: 0.75,
+                a0: 0.98, a1: 0.0
+              });
+            }
+          }
+          const riseY = cwy + 0.42 + ((u - 0.30) / 0.70) * 1.15;
+          const fadeA = (1.0 - Math.max(0, (u - 0.65) / 0.35)) * 0.92;
+          this.vfx.emitFrameBillboard(cwx, riseY, cwz, 1.35, 1, bc[0], bc[1], bc[2], fadeA, timeSec * 1.5, true);
+        }
+      }
+      this._pickupScenes = nextScenes;
     }
 
     // 4. Shadow Map Pass (2048x2048 PCF soft shadows; skip in FLIR)

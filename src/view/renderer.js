@@ -41,6 +41,7 @@ import {
 import { impactCutaway } from './impactCutaway.js';
 import { soundEngine } from './sound.js';
 import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -4304,6 +4305,41 @@ export class Renderer {
         }
       }
 
+      // Block 3: Ruby Attack / Gold Defense Artifact mini-crests next to unit HP bar!
+      const uArts = getUnitArtifacts(state, u.uid);
+      if (uArts.attackArtifact || uArts.defenseArtifact) {
+        let ax = bx + bw + 5;
+        const ay = by + 3.5;
+        if (uArts.attackArtifact) {
+          ctx.fillStyle = 'rgba(136, 19, 55, 0.94)';
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(ax + 4, ay - 5);
+          ctx.lineTo(ax + 8, ay);
+          ctx.lineTo(ax + 4, ay + 5);
+          ctx.lineTo(ax, ay);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ax += 10;
+        }
+        if (uArts.defenseArtifact) {
+          ctx.fillStyle = 'rgba(120, 53, 15, 0.94)';
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay - 4.5);
+          ctx.lineTo(ax + 8, ay - 4.5);
+          ctx.lineTo(ax + 7, ay + 2);
+          ctx.lineTo(ax + 4, ay + 5);
+          ctx.lineTo(ax + 1, ay + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
       // Phase 3: Large unmistakable high-contrast Low-Ammo / Cut-Supply icon badge above cut-off squads (hidden during Frontline Chronicle demo!)
       if (!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 1) || u.inSupply === false)) {
         const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
@@ -4625,6 +4661,99 @@ export class Renderer {
           ctx.fillText(tipLabel, ix + 10, cy + 0.5);
           ctx.restore();
         }
+      }
+    }
+
+    // 2d. Block 3: Contested Crossroads Cache Beacon Tags + Rising Artifact Burst Emblem on Pry-Open!
+    const livePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups : [];
+    if (livePickups.length > 0 && !uiState.cinemaDemoActive) {
+      for (let pi = 0; pi < livePickups.length; pi++) {
+        const pk = livePickups[pi];
+        if (!pk || pk.collected) continue;
+        const pDef = PICKUP_TYPES[pk.typeId] || PICKUP_TYPES.ammo_pallet;
+        const psp = this.renderer3d.projectTileToScreen(state, pk.x, pk.y, 2.05);
+        if (!psp || !psp.visible) continue;
+        if (psp.x < 30 || psp.x > this.viewW - 30 || psp.y < 52 || psp.y > this.viewH - 36) continue;
+        const lbl = t(lang, pDef.shortKey);
+        const bobY = Math.sin(timeSec * 3.2 + pi * 1.4) * 2.5;
+        ctx.save();
+        ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+        const pw = ctx.measureText(lbl).width + 24;
+        const ph = 20;
+        const px0 = psp.x - pw * 0.5;
+        const py0 = psp.y - ph * 0.5 + bobY;
+        ctx.fillStyle = 'rgba(10, 16, 26, 0.90)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(px0, py0, pw, ph, 4);
+        else ctx.rect(px0, py0, pw, ph);
+        ctx.fill();
+        ctx.strokeStyle = pDef.colorHex;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Vector mini-emblem (crate / rocket / shield / dish — zero OS emoji!)
+        const vx = px0 + 10;
+        const vy = py0 + ph * 0.5;
+        ctx.fillStyle = pDef.colorHex;
+        ctx.strokeStyle = pDef.colorHex;
+        ctx.lineWidth = 1.4;
+        if (pk.typeId === 'atgm_cache') {
+          ctx.beginPath();
+          ctx.moveTo(vx - 4, vy + 3); ctx.lineTo(vx + 4, vy - 3);
+          ctx.moveTo(vx + 1, vy - 3.5); ctx.lineTo(vx + 4.5, vy - 3.5); ctx.lineTo(vx + 4.5, vy);
+          ctx.stroke();
+        } else if (pk.typeId === 'armor_trophy') {
+          ctx.beginPath();
+          ctx.moveTo(vx - 4, vy - 4); ctx.lineTo(vx + 4, vy - 4);
+          ctx.lineTo(vx + 3.5, vy + 1.5); ctx.lineTo(vx, vy + 4.5); ctx.lineTo(vx - 3.5, vy + 1.5);
+          ctx.closePath();
+          ctx.stroke();
+        } else if (pk.typeId === 'recon_terminal') {
+          ctx.beginPath();
+          ctx.arc(vx, vy + 1, 4, Math.PI * 1.1, Math.PI * 1.9);
+          ctx.moveTo(vx, vy + 1); ctx.lineTo(vx + 2.5, vy - 3.5);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(vx - 4, vy - 3.5, 8, 7);
+          ctx.fillRect(vx - 4, vy - 0.8, 8, 1.6);
+        }
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, px0 + 18, vy + 0.5);
+        ctx.restore();
+      }
+    }
+
+    const pScenes = this.renderer3d?._pickupScenes;
+    if (Array.isArray(pScenes) && pScenes.length > 0) {
+      for (let si = 0; si < pScenes.length; si++) {
+        const ps = pScenes[si];
+        if (ps.delayMs > 0 || ps.elapsed < 220) continue;
+        const u = clamp((ps.elapsed - 220) / Math.max(1, ps.duration - 220), 0, 1);
+        const pDef = PICKUP_TYPES[ps.typeId] || PICKUP_TYPES.atgm_cache;
+        const psp = this.renderer3d.projectTileToScreen(state, ps.x, ps.y, 1.35 + u * 1.45);
+        if (!psp || !psp.visible) continue;
+        const badgeTxt = t(lang, pDef.nameKey);
+        ctx.save();
+        ctx.globalAlpha = clamp(1 - u * u * 0.85, 0, 1);
+        ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
+        const bw2 = ctx.measureText(badgeTxt).width + 26;
+        const bh2 = 25;
+        ctx.fillStyle = 'rgba(11, 17, 28, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(psp.x - bw2 * 0.5, psp.y - bh2 * 0.5, bw2, bh2, 6);
+        else ctx.rect(psp.x - bw2 * 0.5, psp.y - bh2 * 0.5, bw2, bh2);
+        ctx.fill();
+        ctx.strokeStyle = pDef.colorHex;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.fillStyle = pDef.colorHex;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeTxt, psp.x, psp.y + 0.5);
+        ctx.restore();
       }
     }
 

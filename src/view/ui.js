@@ -6,6 +6,7 @@ import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -2810,6 +2811,11 @@ export class UIManager {
       parts.push(`<b style="color:${unit.team === 'player' ? '#7ae280' : '#ff8c8c'}">${t(lang, uDef.nameKey)} (${unit.hp}/${unit.maxHp})</b>`);
       extraHtml = buildMatchupHtml(unit.typeId, lang, true);
     }
+    const cacheAtHover = getPickupAt(state, hover.x, hover.y);
+    if (cacheAtHover) {
+      const cDef = PICKUP_TYPES[cacheAtHover.typeId] || PICKUP_TYPES.ammo_pallet;
+      parts.push(`<span class="tag" style="border-color:${cDef.colorHex};color:${cDef.colorHex}">${t(lang, cDef.nameKey)} — ${t(lang, cDef.descKey)}</span>`);
+    }
     if (uiState.hoverSafety) {
       const s = uiState.hoverSafety;
       if (s.truckLeashBroken) {
@@ -3143,6 +3149,7 @@ export class UIManager {
       ${(() => {
         if (def.staticObj || def.oneShot || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return '';
         const dp = getUnitDrillPips(u);
+        const arts = getUnitArtifacts(state, u.uid);
         return `
           <div class="drill-box">
             <div class="drill-head">
@@ -3154,6 +3161,16 @@ export class UIManager {
               <span class="drill-pip ${dp.firePip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_fire_tip')}">★ ${t(lang, 'drill.pip_fire')}</span>
               <span class="drill-pip ${dp.coverPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_cover_tip')}">★ ${t(lang, 'drill.pip_cover')}</span>
               <span class="drill-pip ${dp.airWatchPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_air_tip')}">★ ${t(lang, 'drill.pip_air')}</span>
+            </div>
+          </div>
+          <div class="artifact-slots-row">
+            <div class="artifact-slot ${arts.attackArtifact ? 'equipped ruby' : ''}" title="${t(lang, 'pickup.atgm_cache.desc')}">
+              <span class="art-lbl">${t(lang, 'pickup.slot_attack')}</span>
+              <strong>${t(lang, arts.attackArtifact ? 'pickup.atgm_cache.short' : 'pickup.slot_empty')}</strong>
+            </div>
+            <div class="artifact-slot ${arts.defenseArtifact ? 'equipped gold' : ''}" title="${t(lang, 'pickup.armor_trophy.desc')}">
+              <span class="art-lbl">${t(lang, 'pickup.slot_defense')}</span>
+              <strong>${t(lang, arts.defenseArtifact ? 'pickup.armor_trophy.short' : 'pickup.slot_empty')}</strong>
             </div>
           </div>
         `;

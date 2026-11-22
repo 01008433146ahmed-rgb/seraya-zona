@@ -57,6 +57,18 @@ import {
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
 } from './ui/hommLoopHud.js';
+import {
+  initTacticalPickups,
+  getActivePickups,
+  getPickupAt,
+  collectPickupsAlongPath,
+  computeArtifactAttackBonus,
+  applyArtifactAttackPostResolve,
+  interceptIncomingWithDefenseArtifact,
+  runEnemyCacheCompetition,
+  exportPickupsSnapshot,
+  restorePickupsSnapshot
+} from './ui/tacticalPickups.js';
 import { filterRearEchelonAdvice } from './view/adviceGuard.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
@@ -1763,11 +1775,12 @@ export class GameLoop {
       );
       return;
     }
-    const { snapshot, ruts, unitId, hommSnap } = this._undoStep;
+    const { snapshot, ruts, unitId, hommSnap, pickupsSnap } = this._undoStep;
     const lang = this.state.lang;
     this.state = deserializeState(snapshot);
     this.state.lang = lang;
     if (hommSnap) restoreHommHqSnapshot(this.state, hommSnap);
+    if (pickupsSnap) restorePickupsSnapshot(this.state, pickupsSnap);
     if (this.renderer && Array.isArray(ruts)) {
       this.renderer._trackMarks = new Map(ruts);
     }
@@ -1868,6 +1881,31 @@ export class GameLoop {
 
     if (this._matchSession !== session || !this.inGame || !this.state) return;
 
+    // Block 3: Enemy AI actively competes for neutral crossroads caches!
+    const enemyCacheSteps = runEnemyCacheCompetition(this.state);
+    for (const cStep of enemyCacheSteps) {
+      if (this._matchSession !== session || !this.inGame || !this.state) return;
+      this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+      const uDef = getUnitType(cStep.unit.typeId);
+      this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
+        moveCamMode: 'hq',
+        threatMap: this.uiState.threatMap
+      });
+      for (const ev of cStep.collected || []) {
+        this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
+        soundEngine.playAlert('warn');
+        const cName = t(this.state.lang, ev.def?.nameKey || 'pickup.atgm_cache.name');
+        this.renderer?.showTacticalAlert(
+          t(this.state.lang, 'pickup.enemy_captured', { name: cName }),
+          'warn',
+          2800
+        );
+      }
+      this.uiState.tacticalPickups = getActivePickups(this.state);
+      this.ui.updateHud(this.state, this.uiState);
+      await sleep(520);
+    }
+
     const vic = CombatSystem.checkVictory(this.state);
     if (vic?.over || this.state.over) {
       this.aiRunning = false;
@@ -1907,6 +1945,18 @@ export class GameLoop {
     const fromY = forcedMeta?.fromY ?? proj?.fromY ?? attacker?.y ?? null;
     const warhead = forcedMeta?.warhead ?? proj?.warhead ?? aDef?.warhead ?? 'kinetic';
     const attackerSprite = forcedMeta?.attackerSprite ?? proj?.spriteType ?? aDef?.spriteType ?? attacker?.typeId ?? 'inf';
+
+    // Block 3: Gold Defense Artifact (`armor_trophy`) cuts first incoming FPV/artillery/missile hit by 75%!
+    const shieldIntercepts = interceptIncomingWithDefenseArtifact(this.state, attackerSprite, warhead, events);
+    for (const sh of shieldIntercepts) {
+      this.renderer?.spawnFloatingText(
+        sh.x,
+        sh.y,
+        t(this.state.lang || 'ru', 'pickup.shield_triggered', { dmg: sh.prevented }),
+        '#fbbf24',
+        80
+      );
+    }
 
     let triggeredCutaway = false;
     for (const ev of events) {
@@ -2071,6 +2121,19 @@ export class GameLoop {
           moveCamMode: 'hq',
           threatMap: this.uiState.threatMap
         });
+        const aiPicked = collectPickupsAlongPath(this.state, mvUnit, path);
+        for (const ev of aiPicked) {
+          this.renderer?.renderer3d?.triggerPickupScene?.(ev, 260);
+          soundEngine.playAlert('warn');
+          this.renderer?.showTacticalAlert(
+            t(this.state.lang, 'pickup.enemy_captured', { name: t(this.state.lang, ev.def?.nameKey || 'pickup.atgm_cache.name') }),
+            'warn',
+            2600
+          );
+        }
+        if (aiPicked.length > 0) {
+          this.uiState.tacticalPickups = getActivePickups(this.state);
+        }
       }
       if (mvDef && (mvDef.chassis === 'tracked' || mvDef.chassis === 'wheeled')) {
         this.renderer?.recordTrackPath(path, mvDef.chassis);
@@ -2182,6 +2245,16 @@ export class GameLoop {
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
+    const artBoost = applyArtifactAttackPostResolve(this.state, attacker, pending.tx, pending.ty, res);
+    if (artBoost) {
+      this.renderer?.spawnFloatingText(
+        pending.tx,
+        pending.ty,
+        t(this.state.lang, 'pickup.atgm_boost_float', { dmg: artBoost.bonusDmg }),
+        '#fb7185',
+        90
+      );
+    }
     if (def?.category === 'drone') {
       soundEngine.playDrone(def.controlLink === 'fiber_optic');
     }
@@ -2683,6 +2756,12 @@ export class GameLoop {
     if (validHit || targetVisible) {
       const preview = CombatSystem.previewAttack(s, su, x, y);
       if (preview && preview.valid) {
+        const artBonus = computeArtifactAttackBonus(s, su, preview.expectedDamage || suDef?.damage || 24);
+        if (artBonus > 0) {
+          preview.expectedDamage = (preview.expectedDamage || 0) + artBonus;
+          if (preview.minDamage != null) preview.minDamage += artBonus;
+          if (preview.maxDamage != null) preview.maxDamage += artBonus;
+        }
         if (targetEnemy && targetVisible && validHit) {
           s.pendingCombat = {
             attackerId: su.uid,
@@ -2708,6 +2787,10 @@ export class GameLoop {
           const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
+          const artBoost2 = applyArtifactAttackPostResolve(s, su, x, y, res);
+          if (artBoost2) {
+            this.renderer?.spawnFloatingText(x, y, t(lang, 'pickup.atgm_boost_float', { dmg: artBoost2.bonusDmg }), '#fb7185', 90);
+          }
           if (suDef?.category === 'drone') {
             soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
           }
@@ -2753,6 +2836,7 @@ export class GameLoop {
       this._clearAntiGrailConfirm();
       const beforeSnapshot = serializeState(s);
       const beforeHommSnap = exportHommHqSnapshot(s);
+      const beforePickupsSnap = exportPickupsSnapshot(s);
       const beforeFogCount = this._countRevealedFog(s);
       const beforeVisibleIds = this._getVisibleEnemyIds(s).join(',');
       const beforeRuts = this.renderer?._trackMarks ? Array.from(this.renderer._trackMarks.entries()) : [];
@@ -2768,12 +2852,34 @@ export class GameLoop {
           : Array.isArray(reachable.path) && reachable.path.length >= 2
             ? reachable.path
             : [startPos, { x: su.x, y: su.y }];
+        const hasPickupOnPath = usedPath.some((pt) => Boolean(getPickupAt(s, pt.x, pt.y)));
         const marchRes = this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot', s, {
           moveCamMode: this.uiState.moveCamMode || 'mini_film',
           threatMap: this.uiState.threatMap,
+          isPickupMove: hasPickupOnPath,
           cinemaDemoActive: Boolean(this._cinemaDemo?.active)
         });
-        if (marchRes?.trigger?.triggerCam && marchRes.trigger.radioLineKey) {
+        const pickedEvents = collectPickupsAlongPath(s, su, usedPath);
+        if (pickedEvents.length > 0) {
+          const arrivalDelay = Math.max(140, Math.round(((marchRes?.durationMs || 920) * 0.84)));
+          for (const pEv of pickedEvents) {
+            this.renderer?.renderer3d?.triggerPickupScene?.(pEv, arrivalDelay);
+            this.renderer?.spawnFloatingText(
+              pEv.x,
+              pEv.y,
+              t(lang, pEv.def?.descKey || 'pickup.ammo_pallet.desc'),
+              pEv.def?.colorHex || '#38bdf8',
+              arrivalDelay + 120
+            );
+          }
+          const leadEv = pickedEvents[pickedEvents.length - 1];
+          setTimeout(() => {
+            soundEngine.playCrowbarCrateOpen();
+            if (this.inGame && this.state === s) {
+              this.speakRadioCustom('radio.callsign_platoon', leadEv.def?.radioKey || 'radio.move_pickup');
+            }
+          }, arrivalDelay);
+        } else if (marchRes?.trigger?.triggerCam && marchRes.trigger.radioLineKey) {
           this.speakRadioCustom(marchRes.trigger.radioCallsignKey, marchRes.trigger.radioLineKey);
         }
         if (suDef && (suDef.chassis === 'tracked' || suDef.chassis === 'wheeled')) {
@@ -2799,13 +2905,20 @@ export class GameLoop {
         const afterFogCount = this._countRevealedFog(s);
         const afterVisibleIds = this._getVisibleEnemyIds(s).join(',');
         const intelOrCombatOccurred =
+          pickedEvents.length > 0 ||
           afterFogCount > beforeFogCount ||
           afterVisibleIds !== beforeVisibleIds ||
           Boolean(moveRes.mineTriggered || moveRes.bogged || moveRes.evacuated);
         if (intelOrCombatOccurred) {
           this._clearUndo('undo.blocked_intel');
         } else {
-          this._undoStep = { snapshot: beforeSnapshot, ruts: beforeRuts, unitId: su.uid, hommSnap: beforeHommSnap };
+          this._undoStep = {
+            snapshot: beforeSnapshot,
+            ruts: beforeRuts,
+            unitId: su.uid,
+            hommSnap: beforeHommSnap,
+            pickupsSnap: beforePickupsSnap
+          };
           this.uiState.canUndoStep = true;
           this.uiState.undoBlockedReason = 'undo.btn';
         }
@@ -2967,6 +3080,8 @@ export class GameLoop {
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
+    initTacticalPickups(s);
+    this.uiState.tacticalPickups = getActivePickups(s);
     this.uiState.readySquadCount = s.activeTeam === 'player' && !s.over
       ? this._getActionablePlayerSquads(s).length
       : 0;

@@ -7037,3 +7037,58 @@ button, select {
   color: #fffbeb !important;
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.55) !important;
 }
+
+/* ── Block 3: Squad Artifact Slots (Ruby Attack / Gold Defense) ── */
+.artifact-slots-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 4px 0 6px;
+}
+
+.artifact-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(11, 18, 28, 0.88);
+  border: 1px dashed rgba(100, 116, 139, 0.42);
+  font-family: var(--font-mono);
+}
+
+.artifact-slot .art-lbl {
+  font-size: 8.8px;
+  color: #94a3b8;
+  letter-spacing: 0.2px;
+}
+
+.artifact-slot strong {
+  font-size: 9.8px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-slot.equipped.ruby {
+  border-style: solid;
+  border-color: rgba(251, 113, 133, 0.78);
+  background: linear-gradient(180deg, rgba(136, 19, 55, 0.42), rgba(24, 12, 20, 0.92));
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.28);
+}
+
+.artifact-slot.equipped.ruby strong {
+  color: #fecdd3;
+}
+
+.artifact-slot.equipped.gold {
+  border-style: solid;
+  border-color: rgba(251, 191, 36, 0.82);
+  background: linear-gradient(180deg, rgba(120, 53, 15, 0.45), rgba(24, 18, 10, 0.92));
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.28);
+}
+
+.artifact-slot.equipped.gold strong {
+  color: #fef08a;
+}
