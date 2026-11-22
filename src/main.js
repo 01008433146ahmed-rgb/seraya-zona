@@ -2544,6 +2544,11 @@ export class GameLoop {
     // or honestly explain "+20% target painting bonus" if recon only paints an already visible target.
     if (best && best.kind === 'recon' && best.toX != null && best.toY != null) {
       const fog = s.fog?.player;
+      const targetUnit = getUnitAt(s, best.toX, best.toY);
+      const targetIsVisibleEnemy = Boolean(
+        targetUnit && targetUnit.alive && targetUnit.team !== 'player' &&
+        (targetUnit.spotted || fog?.[best.toY]?.[best.toX] === 0)
+      );
       let fogAround = 0;
       if (fog) {
         for (let dy = -1; dy <= 1; dy++) {
@@ -2555,7 +2560,7 @@ export class GameLoop {
           }
         }
       }
-      const tileAlreadyOpen = fog?.[best.toY]?.[best.toX] === 0 && fogAround === 0;
+      const tileAlreadyOpen = fog?.[best.toY]?.[best.toX] === 0 && (fogAround === 0 || targetIsVisibleEnemy);
       if (tileAlreadyOpen) {
         const directStrike = this._findImmediateVisibleStrike(s, readyMobile);
         if (directStrike) {

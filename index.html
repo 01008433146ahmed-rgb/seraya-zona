@@ -29,48 +29,81 @@
           <div class="subtitle" id="title-subtitle"></div>
         </header>
 
-        <!-- SINGLE PRIMARY COMMAND CTA (Training if <3 lessons done, else Continue Campaign) -->
-        <div class="menu-primary-stage" id="newbie-hero">
-          <div class="menu-cta-kicker" id="nh-kicker"></div>
-          <button class="btn menu-primary-cta" id="hero-start-tut1-btn" type="button"></button>
-          <div class="menu-cta-sub" id="nh-sub"></div>
-          <button class="nh-reset-tut-btn hidden" id="hero-reset-tut-btn" type="button"></button>
+        <!-- TWO NOBLE PRIMARY COMMAND ROUTES: Flagship Bakhmut Campaign (Gold) & Quick Training (Emerald) -->
+        <div class="menu-dual-routes" id="newbie-hero">
+          <div class="menu-route-card route-campaign">
+            <div class="mr-top">
+              <span class="mr-icon mr-icon-gold" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              </span>
+              <span class="mr-kicker" id="mr-camp-kicker"></span>
+            </div>
+            <div class="mr-title" id="mr-camp-title"></div>
+            <div class="mr-sub" id="mr-camp-sub"></div>
+            <div class="mr-actions">
+              <button class="btn menu-cta-gold" id="menu-route-bakhmut" type="button"></button>
+              <button class="btn menu-sublink" id="menu-mode-missions" type="button"></button>
+            </div>
+          </div>
+
+          <div class="menu-route-card route-training">
+            <div class="mr-top">
+              <span class="mr-icon mr-icon-emerald" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+              </span>
+              <span class="mr-kicker" id="nh-kicker"></span>
+            </div>
+            <div class="mr-title" id="mr-train-title"></div>
+            <div class="mr-sub" id="nh-sub"></div>
+            <div class="mr-actions">
+              <button class="btn menu-cta-emerald" id="hero-start-tut1-btn" type="button"></button>
+              <button class="nh-reset-tut-btn hidden" id="hero-reset-tut-btn" type="button"></button>
+            </div>
+          </div>
         </div>
 
-        <!-- UNIFIED CALM MATTE-DARK SECONDARY MODES (Zero neon clutter) -->
-        <div class="menu-modes-grid" id="menu-modes-grid">
-          <button class="menu-mode-card" id="menu-mode-missions" type="button">
+        <!-- 4 CONTRASTING LIVELY SECONDARY MODE CARDS (Steel Blue, Copper, Teal, Ruby) -->
+        <div class="menu-modes-grid menu-modes-4" id="menu-modes-grid">
+          <button class="menu-mode-card mode-steel" id="menu-mode-free" type="button">
             <span class="mm-head">
-              <span class="mm-title" id="mm-missions-t"></span>
-              <span class="mm-badge" id="mm-missions-badge">7 + 3</span>
-            </span>
-            <span class="mm-desc" id="mm-missions-d"></span>
-          </button>
-          <button class="menu-mode-card" id="menu-mode-free" type="button">
-            <span class="mm-head">
+              <span class="mm-ico mm-ico-steel" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
+              </span>
               <span class="mm-title" id="mm-free-t"></span>
-              <span class="mm-badge">30 PT</span>
+              <span class="mm-badge mm-badge-steel">30 PT</span>
             </span>
             <span class="mm-desc" id="mm-free-d"></span>
           </button>
-          <button class="menu-mode-card" id="menu-mode-puzzles" type="button">
+
+          <button class="menu-mode-card mode-copper" id="menu-mode-puzzles" type="button">
             <span class="mm-head">
+              <span class="mm-ico mm-ico-copper" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M3 17h7m-3.5-3.5v7"/></svg>
+              </span>
               <span class="mm-title" id="mm-puzzles-t"></span>
-              <span class="mm-badge" id="mm-puzzles-badge">0/8</span>
+              <span class="mm-badge mm-badge-copper" id="mm-puzzles-badge">0/8</span>
             </span>
             <span class="mm-desc" id="mm-puzzles-d"></span>
           </button>
-          <button class="menu-mode-card" id="menu-mode-hangar" type="button">
+
+          <button class="menu-mode-card mode-teal" id="menu-mode-hangar" type="button">
             <span class="mm-head">
+              <span class="mm-ico mm-ico-teal" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 15h18l-2 4H5l-2-4z"/><path d="M7 15l2-5h6l2 5"/><line x1="15" y1="12" x2="22" y2="12"/></svg>
+              </span>
               <span class="mm-title" id="mm-hangar-t"></span>
-              <span class="mm-badge">26 3D</span>
+              <span class="mm-badge mm-badge-teal">26 3D</span>
             </span>
             <span class="mm-desc" id="mm-hangar-d"></span>
           </button>
-          <button class="menu-mode-card" id="menu-mode-demo" type="button">
+
+          <button class="menu-mode-card mode-ruby" id="menu-mode-demo" type="button">
             <span class="mm-head">
+              <span class="mm-ico mm-ico-ruby" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </span>
               <span class="mm-title" id="mm-demo-t"></span>
-              <span class="mm-badge">3D</span>
+              <span class="mm-badge mm-badge-ruby">LIVE 3D</span>
             </span>
             <span class="mm-desc" id="mm-demo-d"></span>
           </button>

@@ -655,13 +655,11 @@ export class UIManager {
       this.renderCareerProfile();
     }
 
-    // Single Primary CTA & Calm Matte Secondary Modes Hierarchy
+    // Two Noble Primary Command Routes (Gold Flagship Bakhmut Campaign + Emerald Quick Training)
     const hero = this._el('newbie-hero');
     const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
     const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
     const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
-    const nextCampaign =
-      SCENARIOS.find((sc) => sc.id !== 'free_battle' && !this.progress?.completed?.[sc.id]) || SCENARIOS[0];
 
     const setTxt = (id, text) => {
       const el = this._el(id);
@@ -670,23 +668,24 @@ export class UIManager {
 
     if (hero) {
       hero.classList.toggle('hero-done', allDone);
-      if (!allDone) {
-        setTxt('nh-kicker', t(lang, 'menu.cta_kicker_new'));
-        setTxt(
-          'hero-start-tut1-btn',
-          doneCount === 0
-            ? `▶ ${t(lang, 'menu.cta_train')}`
-            : `▶ ${t(lang, 'menu.cta_train_resume', { n: doneCount + 1 })}`
-        );
-        setTxt('nh-sub', t(lang, 'hero.sub'));
-      } else {
-        setTxt(
-          'nh-kicker',
-          t(lang, 'menu.cta_kicker_done', { mission: t(lang, nextCampaign.nameKey) })
-        );
-        setTxt('hero-start-tut1-btn', `▶ ${t(lang, 'menu.cta_campaign')}`);
-        setTxt('nh-sub', t(lang, nextCampaign.descKey));
-      }
+      // Route 1: Flagship Campaign / Battle of Bakhmut (Gold-Amber Accent)
+      setTxt('mr-camp-kicker', t(lang, 'menu.route_bakhmut_kicker'));
+      setTxt('mr-camp-title', t(lang, 'menu.route_bakhmut_title'));
+      setTxt('mr-camp-sub', t(lang, 'menu.route_bakhmut_sub'));
+      setTxt('menu-route-bakhmut', `▶ ${t(lang, 'menu.route_bakhmut_btn')}`);
+      setTxt('menu-mode-missions', t(lang, 'menu.route_all_missions'));
+
+      // Route 2: Quick Training (Emerald-Green Accent, ZERO technical grey-green tags!)
+      setTxt('nh-kicker', allDone ? t(lang, 'menu.route_train_done') : t(lang, 'menu.route_train_kicker'));
+      setTxt('mr-train-title', t(lang, 'menu.route_train_title'));
+      setTxt(
+        'hero-start-tut1-btn',
+        doneCount === 0 || allDone
+          ? `▶ ${t(lang, 'menu.cta_train')}`
+          : `▶ ${t(lang, 'menu.cta_train_resume', { n: doneCount + 1 })}`
+      );
+      setTxt('nh-sub', t(lang, 'hero.sub'));
+
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
         resetTutBtn.textContent = t(lang, 'hero.reset_tut_btn');
@@ -694,9 +693,7 @@ export class UIManager {
       }
     }
 
-    // Unified Calm Matte Secondary Mode Cards (1-line caption each, zero neon clutter)
-    setTxt('mm-missions-t', t(lang, 'menu.mode_missions_t'));
-    setTxt('mm-missions-d', t(lang, 'menu.mode_missions_d'));
+    // 4 Lively Contrasting Secondary Mode Cards (Steel Blue, Copper, Teal, Ruby)
     setTxt('mm-free-t', t(lang, 'menu.mode_free_t'));
     setTxt('mm-free-d', t(lang, 'menu.mode_free_d'));
     setTxt('mm-puzzles-t', t(lang, 'menu.mode_puzzles_t'));
@@ -3826,20 +3823,15 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onReturnMenu?.();
     });
+    this._el('menu-route-bakhmut')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._openScenarioWithNewbieGuard('bakhmut');
+    });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
-      const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
-      const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
-      if (!allDone) {
-        const nextTut =
-          TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
-        this._startTutorialLesson(nextTut);
-      } else {
-        const nextCamp =
-          SCENARIOS.find((sc) => sc.id !== 'free_battle' && !this.progress?.completed?.[sc.id]) || SCENARIOS[0];
-        if (nextCamp) this.showBriefing(nextCamp.id);
-      }
+      const nextTut =
+        TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
+      this._startTutorialLesson(nextTut);
     });
     this._el('menu-mode-missions')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

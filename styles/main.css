@@ -5617,3 +5617,222 @@ button, select {
   box-shadow: none !important;
   cursor: default;
 }
+
+/* ═══ SHOWCASE DUAL-ROUTE MAIN MENU (Gold Bakhmut + Emerald Training + 4 Vibrant Mode Cards) ═══ */
+.menu-dual-routes {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 760px) {
+  .menu-dual-routes {
+    grid-template-columns: 1fr;
+  }
+}
+
+.menu-route-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 22px 18px;
+  border-radius: 11px;
+  text-align: left;
+  transition: transform 0.16s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.menu-route-card:hover {
+  transform: translateY(-2px);
+}
+.menu-route-card.route-campaign {
+  background: linear-gradient(155deg, rgba(44, 34, 18, 0.94) 0%, rgba(20, 24, 31, 0.96) 68%);
+  border: 1.5px solid rgba(232, 179, 76, 0.62);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 224, 150, 0.16);
+}
+.menu-route-card.route-campaign:hover {
+  border-color: rgba(246, 203, 108, 0.90);
+  box-shadow: 0 16px 38px rgba(212, 154, 53, 0.24);
+}
+.menu-route-card.route-training {
+  background: linear-gradient(155deg, rgba(16, 44, 34, 0.94) 0%, rgba(16, 24, 30, 0.96) 68%);
+  border: 1.5px solid rgba(52, 211, 153, 0.58);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(167, 243, 208, 0.16);
+}
+.menu-route-card.route-training:hover {
+  border-color: rgba(110, 231, 183, 0.92);
+  box-shadow: 0 16px 38px rgba(16, 185, 129, 0.24);
+}
+
+.mr-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mr-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mr-icon-gold {
+  background: rgba(234, 179, 8, 0.18);
+  border: 1px solid rgba(245, 200, 96, 0.55);
+  color: #f6cc6d;
+}
+.mr-icon-emerald {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+.mr-kicker {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.route-campaign .mr-kicker {
+  color: #f0c56c;
+}
+.route-training .mr-kicker {
+  color: #6ee7b7;
+}
+.mr-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: #f4f8fc;
+  letter-spacing: 0.015em;
+  line-height: 1.24;
+}
+.mr-sub {
+  font-size: 14px;
+  line-height: 1.44;
+  color: #d2dfec;
+  flex: 1;
+}
+.mr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.menu-cta-gold {
+  padding: 12px 20px !important;
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.03em;
+  color: #0e1217 !important;
+  background: linear-gradient(180deg, #ecc05f 0%, #c88e28 100%) !important;
+  border: 1px solid #f7d88b !important;
+  border-radius: 7px !important;
+  box-shadow: 0 5px 18px rgba(218, 158, 48, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.36) !important;
+  cursor: pointer;
+}
+.menu-cta-gold:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.menu-cta-emerald {
+  padding: 12px 20px !important;
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.03em;
+  color: #062117 !important;
+  background: linear-gradient(180deg, #34d399 0%, #10b981 100%) !important;
+  border: 1px solid #6ee7b7 !important;
+  border-radius: 7px !important;
+  box-shadow: 0 5px 18px rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.34) !important;
+  cursor: pointer;
+}
+.menu-cta-emerald:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.menu-sublink {
+  padding: 10px 14px !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  color: #f0d8a8 !important;
+  background: rgba(232, 179, 76, 0.14) !important;
+  border: 1px solid rgba(232, 179, 76, 0.44) !important;
+  border-radius: 7px !important;
+  cursor: pointer;
+}
+.menu-sublink:hover,
+.menu-sublink.is-open {
+  background: rgba(232, 179, 76, 0.26) !important;
+  border-color: rgba(246, 203, 108, 0.80) !important;
+  color: #fff6df !important;
+}
+
+/* 4 Lively Contrasting Secondary Mode Cards */
+.menu-modes-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+@media (max-width: 680px) {
+  .menu-modes-4 {
+    grid-template-columns: 1fr !important;
+  }
+}
+.menu-modes-4 .menu-mode-card {
+  background: linear-gradient(160deg, rgba(25, 34, 46, 0.95) 0%, rgba(17, 23, 32, 0.96) 100%);
+  border: 1.5px solid rgba(148, 174, 202, 0.34);
+  padding: 15px 17px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+}
+.menu-modes-4 .mm-head {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.menu-modes-4 .mm-badge {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.menu-modes-4 .mm-title {
+  font-size: 16px;
+  color: #f3f8fc;
+}
+.menu-modes-4 .mm-desc {
+  font-size: 13.8px;
+  color: #c5d4e4;
+  white-space: normal;
+}
+.mm-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Steel Blue — Free Battle */
+.mode-steel { border-color: rgba(56, 189, 248, 0.42) !important; }
+.mode-steel:hover { border-color: rgba(56, 189, 248, 0.88) !important; box-shadow: 0 10px 26px rgba(56, 189, 248, 0.20) !important; }
+.mm-ico-steel { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.48); color: #7dd3fc; }
+.mm-badge-steel { background: rgba(56, 189, 248, 0.20) !important; border-color: rgba(56, 189, 248, 0.55) !important; color: #bae6fd !important; }
+
+/* Copper — Tactical Trainer (8 Puzzles) */
+.mode-copper { border-color: rgba(245, 158, 11, 0.42) !important; }
+.mode-copper:hover { border-color: rgba(251, 191, 36, 0.88) !important; box-shadow: 0 10px 26px rgba(245, 158, 11, 0.20) !important; }
+.mm-ico-copper { background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.48); color: #fcd34d; }
+.mm-badge-copper { background: rgba(245, 158, 11, 0.20) !important; border-color: rgba(245, 158, 11, 0.55) !important; color: #fde68a !important; }
+
+/* Teal — 3D Hangar & Armor X-Ray */
+.mode-teal { border-color: rgba(45, 212, 191, 0.42) !important; }
+.mode-teal:hover { border-color: rgba(45, 212, 191, 0.88) !important; box-shadow: 0 10px 26px rgba(45, 212, 191, 0.20) !important; }
+.mm-ico-teal { background: rgba(45, 212, 191, 0.16); border: 1px solid rgba(45, 212, 191, 0.48); color: #5eead4; }
+.mm-badge-teal { background: rgba(45, 212, 191, 0.20) !important; border-color: rgba(45, 212, 191, 0.55) !important; color: #99f6e4 !important; }
+
+/* Ruby — Live 3D Cinema Demo */
+.mode-ruby { border-color: rgba(251, 113, 133, 0.42) !important; }
+.mode-ruby:hover { border-color: rgba(251, 113, 133, 0.88) !important; box-shadow: 0 10px 26px rgba(244, 63, 94, 0.22) !important; }
+.mm-ico-ruby { background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(251, 113, 133, 0.50); color: #fda4af; }
+.mm-badge-ruby { background: rgba(244, 63, 94, 0.22) !important; border-color: rgba(251, 113, 133, 0.58) !important; color: #fecdd3 !important; }

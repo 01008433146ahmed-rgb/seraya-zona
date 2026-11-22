@@ -179,12 +179,14 @@ void main() {
 
 function buildHangarStageMesh() {
   const m = new MeshBuilder3D();
-  // Calm matte dark-graphite concrete floor (zero loud yellow hazard checkers!)
+  // Calm matte dark-graphite concrete floor with crisp subtle technical grid (zero loud yellow checkers!)
   m.addBox(0, -0.30, 0, 18, 0.36, 18, [0.095, 0.105, 0.120], { topCol: [0.105, 0.115, 0.130], spec: 0.07, heat: 0.06 });
-  // Barely noticeable recessed matte floor bay lines
-  for (let i = -6; i <= 6; i += 3) {
-    m.addBox(i, -0.116, 0, 0.032, 0.008, 14, [0.135, 0.148, 0.168], { spec: 0.08 });
-    m.addBox(0, -0.116, i, 14, 0.008, 0.032, [0.135, 0.148, 0.168], { spec: 0.08 });
+  for (let i = -7.5; i <= 7.5; i += 1.5) {
+    const isMajor = Math.abs(i % 3) < 0.01;
+    const col = isMajor ? [0.155, 0.175, 0.205] : [0.122, 0.134, 0.152];
+    const w = isMajor ? 0.030 : 0.016;
+    m.addBox(i, -0.116, 0, w, 0.008, 15, col, { spec: 0.08 });
+    m.addBox(0, -0.116, i, 15, 0.008, w, col, { spec: 0.08 });
   }
   // Matte dark-graphite circular inspection turntable with subtle brushed steel rim
   m.addCylinder(0, -0.05, 0, 1.74, 1.84, 0.13, 'y', 28, [0.155, 0.170, 0.192], { spec: 0.16, heat: 0.08 });
@@ -908,8 +910,9 @@ export class Hangar3DController {
         if (secProf) {
           xrayTint = secProf.col;
           const isFocus = sIdx === focusIdx;
-          xrayMix = isFocus ? 0.28 : 0.16;
-          rimEdge = isFocus ? 1.0 : 0.12;
+          // Strictly preserve >=75% natural military camo & shadows, with 25% soft tint + crisp contour on selected node!
+          xrayMix = isFocus ? 0.25 : 0.14;
+          rimEdge = isFocus ? 1.0 : 0.14;
         }
       }
       this._drawMesh(buf, vp, model, {
