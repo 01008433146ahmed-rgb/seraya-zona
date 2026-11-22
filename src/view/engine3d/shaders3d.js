@@ -350,7 +350,8 @@ void main() {
   float specStrength = mix(0.05, 0.62, smoothVal);
   float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * step(0.01, ndl);
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-  float rim = fresnel * (0.14 + smoothVal * 0.16);
+  float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
+  float rim = fresnel * (0.14 + smoothVal * 0.16 + isNight * 0.34);
 
   // Reflective rainwater puddle & wet mud-rut sky/fire reflections on Bakhmut streets!
   float isPuddle = smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y);
@@ -365,7 +366,9 @@ void main() {
   }
   albedo = mix(albedo, mix(albedo, puddleSky, 0.62 + fresnel * 0.34), isPuddle);
 
-  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + uLightCol * spec + uSkyCol * rim;
+  // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
+  vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));
+  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + uLightCol * spec + uSkyCol * rim + moonContour;
 
   // Add 4 dynamic frontline point lights (explosions, muzzle flashes & burning rooms casting glow on nearby walls!)
   col += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, vMat.x);
@@ -394,10 +397,20 @@ void main() {
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 0.5) {
-    float geoShade = 0.14 + 0.16 * ndl + 0.12 * rim;
-    float thermal = clamp(geoShade + (vMat.y + heatBoost) * 0.82 + uEmissive * 0.65, 0.06, 1.0);
-    vec3 flirCol = mix(vec3(0.05, 0.08, 0.12), vec3(0.97, 0.99, 1.0), thermal);
-    col = mix(flirCol, vec3(0.06, 0.08, 0.11), fogF * 0.55);
+    // High-contrast steel-grey FLIR WHOT terrain & architecture (guaranteed 22-44% readable background
+    // on both DAY & NIGHT maps via 3-axis facet normals + triplanar texture detail + road/concrete warmth!)
+    float facet = 0.21 + max(N.y, 0.0) * 0.11 + abs(N.x) * 0.08 + abs(N.z) * 0.05 + rim * 0.14;
+    float texLum = dot(texC, vec3(0.30, 0.55, 0.15));
+    float matWarmth = smoothstep(0.10, 0.44, vMat.x) * 0.075; // concrete walls & asphalt roads stand out cleanly
+    float baseCold = clamp(facet + (texLum - 0.5) * 0.14 + matWarmth, 0.20, 0.44);
+    float rawHeat = vMat.y + heatBoost + uEmissive * 0.72 + isHotFire * 0.65 + emberGlow * 0.70;
+    // Engines, soldiers, gun barrels, shots & fires blaze sharply white-hot (85-100%) against steel-grey terrain!
+    float hotSig = smoothstep(0.24, 0.88, rawHeat);
+    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.19, 1.0);
+    vec3 coldSteel = vec3(0.15, 0.18, 0.22);
+    vec3 whiteHot = vec3(0.97, 0.99, 1.0);
+    vec3 flirCol = mix(coldSteel, whiteHot, thermal);
+    col = mix(flirCol, vec3(0.17, 0.20, 0.24), fogF * 0.42);
   } else {
     // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
     vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
@@ -547,8 +560,8 @@ void main() {
   vec3 col = mix(waterCol, uFogCol, fogF);
 
   if (uFlir > 0.5) {
-    float fLum = 0.08 + bankEdge * 0.07 + wave * 0.03;
-    col = vec3(fLum * 0.85, fLum * 0.95, fLum * 1.1);
+    float fLum = 0.16 + bankEdge * 0.14 + wave * 0.05;
+    col = vec3(fLum * 0.86, fLum * 0.95, fLum * 1.06);
   }
 
   gl_FragColor = vec4(col, uFrozen > 0.5 ? 0.96 : 0.90);
@@ -642,8 +655,8 @@ void main() {
   col = mix(col, uFogCol, fogF);
 
   if (uFlir > 0.5) {
-    float fLum = 0.14 + tex.r * 0.10;
-    col = vec3(fLum * 0.88, fLum * 0.95, fLum * 1.05);
+    float fLum = 0.23 + tex.r * 0.14 + ndl * 0.07;
+    col = vec3(fLum * 0.88, fLum * 0.96, fLum * 1.04);
   }
   gl_FragColor = vec4(col, 1.0);
 }

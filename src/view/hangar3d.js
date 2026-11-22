@@ -626,9 +626,19 @@ export class Hangar3DController {
 
   close() {
     this.isOpen = false;
+    this._shot = null;
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
       this._rafId = 0;
+    }
+    // Free cached unit rig VBOs on close so repeated Hangar opens never bloat VRAM!
+    if (this.gl && this.buffers) {
+      for (const [key, entry] of Array.from(this.buffers.entries())) {
+        if (key.startsWith('rig:')) {
+          this.gl.deleteBuffer(entry.buf);
+          this.buffers.delete(key);
+        }
+      }
     }
     soundEngine.stopCamAudio?.();
     if (this.modal) this.modal.classList.add('hidden');

@@ -155,6 +155,9 @@ export class TitleDiorama3D {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this._fxTimer = 0;
+    // Free heavy dynamic terrain VBOs & post-processing FBOs while sleeping during gameplay!
+    this.renderer3d?.releaseTransientGpu?.();
   }
 }
 

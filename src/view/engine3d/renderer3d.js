@@ -39,15 +39,16 @@ import { PreBattleFlyover } from '../preBattleFlyover.js';
 
 function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
   if (timeOfDay === 'night') {
+    // Crisp cold silver-blue moonlight with strong roof/trench/road contour readability (ZERO pitch-black void!)
     return {
-      skyClear: [0.03, 0.05, 0.09],
-      lightDir: [-0.42, 0.85, -0.35],
-      lightCol: [0.36, 0.44, 0.62],
-      skyCol: [0.14, 0.20, 0.34],
-      groundCol: [0.06, 0.08, 0.11],
-      fogCol: [0.04, 0.06, 0.10],
-      fogStart: 18,
-      fogEnd: 56
+      skyClear: [0.06, 0.09, 0.15],
+      lightDir: [-0.52, 0.72, -0.45],
+      lightCol: [0.68, 0.80, 1.06],
+      skyCol: [0.24, 0.34, 0.54],
+      groundCol: [0.11, 0.15, 0.22],
+      fogCol: [0.08, 0.12, 0.19],
+      fogStart: 22,
+      fogEnd: 68
     };
   }
   if (timeOfDay === 'dusk') {
@@ -281,7 +282,10 @@ export class Renderer3D {
     this._trackRuts3D = [];
     this._supplyBursts = [];
     this._fx3d = [];
+    this._fireAnchors = [];
+    this._waterSplash = null;
     this._fpvCam = null;
+    this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 };
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
@@ -289,8 +293,21 @@ export class Renderer3D {
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
     if (this.cache) {
+      // Strictly free all dynamic GPU VBOs via gl.deleteBuffer so repeated match restarts keep ~3ms frame time!
       this.cache.deletePrefix('terrain:');
       this.cache.deletePrefix('ov:');
+      this.cache.deletePrefix('dome:');
+    }
+  }
+
+  /**
+   * Release dynamic VBOs & post-processing FBOs when this renderer sleeps (e.g. Title Diorama during active match)
+   * to prevent multi-context VRAM bloat and FPS degradation across repeated restarts.
+   */
+  releaseTransientGpu() {
+    this.resetMatch();
+    if (this.shaders && typeof this.shaders._disposePostTargets === 'function') {
+      this.shaders._disposePostTargets();
     }
   }
 
@@ -1167,8 +1184,13 @@ export class Renderer3D {
     const az = uiState.abilityZone || null;
     const azSig = az ? `${az.kind}:${az.castRange}:${az.borderTiles?.length || 0}:${az.targetTiles?.length || 0}` : '';
     const rhSig = uiState.reconHoverTiles ? `${hov?.x},${hov?.y}:${uiState.reconHoverTiles.length}` : '';
+    const isFlir = uiState.cameraMode === 'flir';
+    const step1Unit = !isHqMode && guideStep && guideStep.unitId != null && sel?.uid !== guideStep.unitId
+      ? (state.units || []).find((u) => u && u.alive && u.uid === guideStep.unitId) || null
+      : null;
+    const step1Sig = step1Unit ? `${step1Unit.uid}:${step1Unit.x},${step1Unit.y}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
-    const sig = `${state.turn}:${actMode}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1277,7 +1299,9 @@ export class Renderer3D {
                 : tile?.type === 'water'
                   ? -0.14
                   : 0.18;
-            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, [0.03, 0.05, 0.08], 0, 0.54, 0.0));
+            const fogCol3d = isFlir ? [0.09, 0.11, 0.14] : [0.03, 0.05, 0.08];
+            const fogAlpha3d = isFlir ? 0.42 : 0.54;
+            batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
           }
         }
       }
@@ -1362,6 +1386,12 @@ export class Renderer3D {
         const dist = Math.hypot(x1 - x0, z1 - z0);
         this._appendRibbonArc3D(batch, x0, y0 + 0.42, z0, x1, y1 + 0.42, z1, Math.min(2.1, 0.65 + dist * 0.16), [0.16, 0.92, 0.56], arcW, arcA, false);
       }
+    }
+
+    // 8a. Pulsing Golden Ground Ring strictly under Advisor's recommended unit (step.unitId) when NOT selected yet!
+    if (step1Unit && isInBounds(state, step1Unit.x, step1Unit.y)) {
+      const [s1x, s1y, s1z] = tileToWorld3D(step1Unit.x, step1Unit.y, getElevation(state, step1Unit.x, step1Unit.y));
+      batch.appendBuilder(buildTileOverlayQuad(s1x, s1y + 0.025, s1z, S * 1.02, [0.98, 0.78, 0.18], 4.0, 0.28, 1.0));
     }
 
     // 8. Stage 4: Glowing 3D Airborne Step-2 Guide Arrow (from Ready Squad directly to Target Tile!)
@@ -1987,7 +2017,7 @@ export class Renderer3D {
 
     // 5. Main Camera Pass
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    if (isFlir) gl.clearColor(0.04, 0.06, 0.09, 1);
+    if (isFlir) gl.clearColor(0.14, 0.17, 0.21, 1);
     else gl.clearColor(light.skyClear[0], light.skyClear[1], light.skyClear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);

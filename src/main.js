@@ -226,6 +226,7 @@ export class GameLoop {
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
+    this.renderer?.renderer3d?.releaseTransientGpu?.();
     this.ui.hideCombatPreview?.();
 
     this.uiState.graphicsMode = this._savedGfxMode || '3d';
@@ -506,6 +507,7 @@ export class GameLoop {
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
+    this.renderer?.renderer3d?.releaseTransientGpu?.();
     this.ui.hideCombatPreview?.();
     this.ui.hideIntelPopover?.();
     this.ui.hideEndTurnGuard?.();
@@ -2684,12 +2686,21 @@ export class GameLoop {
     }
     const isHqBest =
       best.kind === 'hq_satellite' || best.kind === 'hq_artillery' || best.kind === 'hq_missile';
+    // Strictly synchronize fromTile with live coordinates of best.unitId (ZERO Step-1 desync!)
+    const liveGuideUnit = best.unitId != null ? getUnitById(s, best.unitId) : null;
+    const liveFromTile =
+      liveGuideUnit && liveGuideUnit.alive
+        ? { x: liveGuideUnit.x, y: liveGuideUnit.y }
+        : best.fromX !== null && best.fromY !== null
+          ? { x: best.fromX, y: best.fromY }
+          : null;
     this.uiState.guideStep = {
       ...best,
+      fromX: liveFromTile ? liveFromTile.x : best.fromX,
+      fromY: liveFromTile ? liveFromTile.y : best.fromY,
       moveText: t(lang, best.moveKey, resolved),
       whyText: t(lang, best.whyKey, resolved),
-      fromTile:
-        best.fromX !== null && best.fromY !== null ? { x: best.fromX, y: best.fromY } : null,
+      fromTile: liveFromTile,
       toTile:
         (isHqBest || !best.needsBtnFirst) && best.toX !== null && best.toY !== null
           ? { x: best.toX, y: best.toY }
@@ -3362,9 +3373,14 @@ export class GameLoop {
   }
 
   _startRenderLoop() {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     const tick = () => {
       this.rafId = requestAnimationFrame(tick);
-      if (this.inGame && this.state && this.renderer) {
+      // Pause battlefield 3D render while modal 3D Hangar is open so two WebGL contexts never contend on GPU!
+      if (this.inGame && this.state && this.renderer && !hangar3d.isOpen) {
         if (this._cinemaDemo?.active) {
           this._tickCinemaDemo();
         }

@@ -4112,20 +4112,41 @@ export class Renderer {
         ctx.restore();
       };
 
-      const unitSelected = step.unitId != null && state.selectedUnitId === step.unitId;
-      const stepUnit = step.unitId != null ? (state.units || []).find((u) => u && u.uid === step.unitId) : null;
-      const isDroneAction = stepUnit && ['fpv', 'fpv_fiber', 'aid', 'bmb'].includes(stepUnit.typeId);
+      const stepUnit = step.unitId != null
+        ? (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === step.unitId) || null
+        : null;
+      const unitSelected = Boolean(stepUnit && state.selectedUnitId === stepUnit.uid);
+      const isDroneAction = Boolean(stepUnit && ['fpv', 'fpv_fiber', 'aid', 'bmb'].includes(stepUnit.typeId));
 
-      if (step.fromTile && !unitSelected) {
-        const sp1 = this.renderer3d.projectTileToScreen(state, step.fromTile.x, step.fromTile.y, 1.95);
-        if (sp1 && sp1.visible) {
-          drawPill(
-            sp1.x,
-            sp1.y - 24 - bounce,
-            t(lang, simpleUi ? 'beacon.step1_lmb' : 'beacon.step1_select'),
-            '#d9a94e',
-            simpleUi
-          );
+      // Strict STEP 1 binding: ALWAYS anchor strictly to the live coordinates of advice.unitId (stepUnit),
+      // NEVER to whatever unrelated unit the player happens to have selected right now!
+      if (stepUnit && !unitSelected) {
+        const sp1 = this.renderer3d.projectTileToScreen(state, stepUnit.x, stepUnit.y, 1.85);
+        // Only draw pill when recommended unit is actually on-screen (never clamp onto a random edge unit!)
+        if (sp1 && sp1.visible && sp1.x >= 20 && sp1.x <= this.viewW - 20 && sp1.y >= 40 && sp1.y <= this.viewH - 20) {
+          const pillY = clamp(sp1.y - 38 - bounce, 94, this.viewH - 68);
+          const pillX = clamp(sp1.x, 120, this.viewW - 120);
+          // Crisp golden leader line & anchor dot pointing straight to the exact recommended squad!
+          ctx.save();
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.90)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(pillX, pillY + 16);
+          ctx.lineTo(sp1.x, sp1.y + 6);
+          ctx.stroke();
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(sp1.x, sp1.y + 6, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          const uDef1 = UNIT_TYPES[stepUnit.typeId];
+          const uName1 = uDef1 ? t(lang, uDef1.nameKey) : stepUnit.typeId;
+          const wrongUnitPicked = state.selectedUnitId != null && state.selectedUnitId !== stepUnit.uid;
+          const step1Label = wrongUnitPicked
+            ? t(lang, 'beacon.step1_lmb_named', { unit: uName1 })
+            : t(lang, simpleUi ? 'beacon.step1_lmb' : 'beacon.step1_select');
+          drawPill(pillX, pillY, step1Label, '#facc15', simpleUi);
         }
       }
       if (step.toTile && isHqStep) {
@@ -4154,7 +4175,7 @@ export class Renderer {
             armed
           );
         }
-      } else if (step.toTile && !step.needsBtnFirst && (unitSelected || !simpleUi)) {
+      } else if (step.toTile && !step.needsBtnFirst && (!stepUnit || unitSelected)) {
         const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.95);
         if (sp2 && sp2.visible) {
           let k = 'beacon.step2_preview';
@@ -6235,13 +6256,21 @@ export class Renderer {
       }
     }
 
-    // Numbered STEP 1 beacon directly over the recommended squad when not selected yet
-    if (showNumberedBeacons && hasFrom && !unitAlreadySelected) {
-      const fp = this._tileToWorld(state, step.fromTile.x, step.fromTile.y);
+    // Numbered STEP 1 beacon strictly bound to the live coordinates of advice.unitId when not selected yet!
+    const liveStepUnit = step.unitId != null
+      ? (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === step.unitId) || null
+      : null;
+    if (showNumberedBeacons && liveStepUnit && state.selectedUnitId !== liveStepUnit.uid) {
+      const fp = this._tileToWorld(state, liveStepUnit.x, liveStepUnit.y);
+      const uDef2d = UNIT_TYPES[liveStepUnit.typeId];
+      const uName2d = uDef2d ? t(lang, uDef2d.nameKey) : liveStepUnit.typeId;
+      const lbl2d = state.selectedUnitId != null
+        ? t(lang, 'beacon.step1_lmb_named', { unit: uName2d })
+        : t(lang, 'beacon.step1_select');
       drawBeaconPill(
         fp.x,
         fp.y - 46 - bounce * 0.75,
-        t(lang, 'beacon.step1_select'),
+        lbl2d,
         'rgba(32, 22, 8, 0.96)',
         '#fbbf24',
         '#fef08a'
