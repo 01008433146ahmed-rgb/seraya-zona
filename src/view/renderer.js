@@ -2881,6 +2881,22 @@ export class Renderer {
     return Boolean(this.renderer3d?.isPreBattleFlyoverActive?.());
   }
 
+  registerPreStrikeTarget(snapshot, impactDelayMs = 460) {
+    this.renderer3d?.registerPreStrikeTarget?.(snapshot, impactDelayMs);
+  }
+
+  triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
+    return this.renderer3d?.triggerActionDuelCam?.(state, attacker, targetSnap, res) || false;
+  }
+
+  isDuelCamActive() {
+    return Boolean(this.renderer3d?.isDuelCamActive?.());
+  }
+
+  skipDuelCam() {
+    return this.renderer3d?.skipDuelCam?.() || false;
+  }
+
   resetCamera3D(state, immediate = false) {
     this._tiltPreset = 'std';
     if (state && this.renderer3d?.camera) {

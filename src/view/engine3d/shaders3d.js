@@ -82,6 +82,9 @@ uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles
 uniform float uShadowTexel;
 uniform float uAlpha;
 uniform float uTime;
+// Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
+uniform vec4 uOcclStart; // xyz = camera eye, w = fade strength (0..1)
+uniform vec4 uOcclEnd;   // xyz = focus target, w = corridor radius in world units
 
 // Up to 4 local-space battle scar decals: xyz = local center, w = radius
 uniform vec4 uScar0;
@@ -206,6 +209,27 @@ void main() {
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uEyePos - vWorldPos);
   vec3 H = normalize(L + V);
+
+  // Smooth ray-segment occlusion fade: buildings/poles on camera->target corridor become translucent
+  // without touching ground (y <= 0.34) or military units (uMatHint > 0.5)!
+  if (uOcclStart.w > 0.01 && uMatHint < 0.5 && vWorldPos.y > 0.34) {
+    vec3 ab = uOcclEnd.xyz - uOcclStart.xyz;
+    float abLen2 = max(0.01, dot(ab, ab));
+    float projT = dot(vWorldPos - uOcclStart.xyz, ab) / abLen2;
+    float nearEye = 1.0 - smoothstep(1.2, max(2.2, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float corridor = 0.0;
+    if (projT > 0.0 && projT < 0.96) {
+      vec3 closest = uOcclStart.xyz + ab * projT;
+      float distRay = length(vWorldPos.xz - closest.xz);
+      corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
+    }
+    float fade = max(corridor, nearEye) * uOcclStart.w;
+    if (fade > 0.08) {
+      vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
+      float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
+      if (bayer < fade * 0.88) discard;
+    }
+  }
 
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
@@ -563,10 +587,30 @@ uniform vec3 uFogCol;
 uniform float uFogStart;
 uniform float uFogEnd;
 uniform float uFlir;
+uniform vec4 uOcclStart;
+uniform vec4 uOcclEnd;
 
 void main() {
   vec4 tex = texture2D(uFoliageTex, vUv);
   if (tex.a < 0.34) discard;
+  if (uOcclStart.w > 0.01) {
+    vec3 ab = uOcclEnd.xyz - uOcclStart.xyz;
+    float abLen2 = max(0.01, dot(ab, ab));
+    float projT = dot(vWorldPos - uOcclStart.xyz, ab) / abLen2;
+    float nearEye = 1.0 - smoothstep(1.2, max(2.2, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float corridor = 0.0;
+    if (projT > 0.0 && projT < 0.96) {
+      vec3 closest = uOcclStart.xyz + ab * projT;
+      float distRay = length(vWorldPos.xz - closest.xz);
+      corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
+    }
+    float fade = max(corridor, nearEye) * uOcclStart.w;
+    if (fade > 0.08) {
+      vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
+      float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
+      if (bayer < fade * 0.88) discard;
+    }
+  }
 
   vec3 N = normalize(vNorm);
   vec3 L = normalize(uLightDir);
@@ -888,7 +932,7 @@ export class ShaderSuite3D {
         'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
-        'uShadowTexel', 'uAlpha', 'uTime',
+        'uShadowTexel', 'uAlpha', 'uTime', 'uOcclStart', 'uOcclEnd',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'
@@ -924,7 +968,7 @@ export class ShaderSuite3D {
       gl,
       linkProgram(gl, FOLIAGE_VERT, FOLIAGE_FRAG, 'foliageCards'),
       ['aPos', 'aNorm', 'aCol', 'aMat'],
-      ['uMvp', 'uModel', 'uTime', 'uFoliageTex', 'uEyePos', 'uLightDir', 'uLightCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uFlir']
+      ['uMvp', 'uModel', 'uTime', 'uFoliageTex', 'uEyePos', 'uLightDir', 'uLightCol', 'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uFlir', 'uOcclStart', 'uOcclEnd']
     );
 
     this.vfx = queryLocations(

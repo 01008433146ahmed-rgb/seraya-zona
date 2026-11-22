@@ -138,6 +138,9 @@ export class Renderer3D {
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
     this._fpvCam = null; // Stage 3: Active In-World 3D FPV Strike Camera state
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 }; // Optional gentle mouse weak-spot steering
+    this._duelCam = null; // Stage 2: Dramatic Over-the-Turret/Shoulder Action Duel 3D Camera
+    this._preStrikeGhosts = []; // Live target snapshots kept alive until exact millisecond of detonation
+    this._burntWrecks = []; // Smoldering charred vehicle/position husks left right after detonation
     this.flyover = new PreBattleFlyover(); // Pre-Battle Drone Flyover Staging Intro
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
@@ -279,6 +282,9 @@ export class Renderer3D {
     this._supplyBursts = [];
     this._fx3d = [];
     this._fpvCam = null;
+    this._duelCam = null;
+    this._preStrikeGhosts = [];
+    this._burntWrecks = [];
     this._analogGlitch = 0;
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
@@ -302,6 +308,213 @@ export class Renderer3D {
 
   isPreBattleFlyoverActive() {
     return Boolean(this.flyover && this.flyover.isActive());
+  }
+
+  /**
+   * Register a live pre-strike snapshot of an enemy unit BEFORE core damage removes it,
+   * guaranteeing the live 3D enemy model stays visible until the exact millisecond of detonation!
+   */
+  registerPreStrikeTarget(snapshot, impactDelayMs = 460) {
+    if (!snapshot || snapshot.x == null || snapshot.y == null) return;
+    const ms = clamp(impactDelayMs || 460, 120, 3200);
+    // Replace existing ghost for same uid/tile
+    this._preStrikeGhosts = this._preStrikeGhosts.filter(
+      (g) => !(g.uid != null && g.uid === snapshot.uid)
+    );
+    this._preStrikeGhosts.push({
+      uid: snapshot.uid ?? null,
+      typeId: snapshot.typeId || 'inf',
+      faction: snapshot.faction || 'red',
+      team: snapshot.team || 'enemy',
+      x: snapshot.x,
+      y: snapshot.y,
+      yaw: snapshot.yaw ?? Math.PI * 0.75,
+      sectors: Array.isArray(snapshot.sectors) ? [...snapshot.sectors] : [0, 0, 0, 0],
+      killed: Boolean(snapshot.killed),
+      isGarrisonTile: Boolean(snapshot.isGarrisonTile),
+      elapsed: 0,
+      impactMs: ms
+    });
+  }
+
+  /**
+   * Trigger a 1.65s dramatic frontline Action Duel 3D Camera positioned behind the firing turret/shoulder
+   * (2.5–3.8m high) showing muzzle flash, tracer/ATGM flight, and live enemy target simultaneously,
+   * with automatic ray-corridor translucency on any blocking buildings/trees/poles!
+   */
+  triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
+    if (!this.available || !state || !attacker || !targetSnap) return false;
+    if (this._fpvCam || this.isPreBattleFlyoverActive()) return false;
+    const aDef = UNIT_TYPES[attacker.typeId];
+    if (!aDef) return false;
+    const eligible = ['tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'snk', 'par', 'sam'];
+    if (!eligible.includes(aDef.id)) return false;
+
+    const aElev = getElevation(state, attacker.x, attacker.y);
+    const tElev = getElevation(state, targetSnap.x, targetSnap.y);
+    const [ax, ay, az] = tileToWorld3D(attacker.x, attacker.y, aElev);
+    const [tx, ty, tz] = tileToWorld3D(targetSnap.x, targetSnap.y, tElev);
+    const dist = Math.hypot(tx - ax, tz - az);
+    if (dist < 1.2) return false;
+
+    const impactMs = clamp(420 + dist * 24, 520, 780);
+    this.registerPreStrikeTarget(
+      { ...targetSnap, killed: Boolean(res?.killed || targetSnap.killed) },
+      impactMs
+    );
+
+    const yawToTarget = Math.atan2(-(tz - az), tx - ax);
+    this._unitAimYaw.set(attacker.uid, yawToTarget);
+
+    this._duelCam = {
+      attackerUid: attacker.uid,
+      attackerType: attacker.typeId,
+      warhead: aDef.warhead || 'kinetic',
+      ax, ay, az,
+      tx, ty, tz,
+      startEye: [...this.camera.eyePos],
+      startTarget: [this.camera.targetX, this.camera.targetY, this.camera.targetZ],
+      elapsed: 0,
+      enterEnd: 260,
+      fireMs: 240,
+      impactMs,
+      holdEnd: impactMs + 560,
+      totalMs: impactMs + 920,
+      shotFired: false,
+      impacted: false,
+      killed: Boolean(res?.killed || targetSnap.killed)
+    };
+    return true;
+  }
+
+  isDuelCamActive() {
+    return Boolean(this._duelCam);
+  }
+
+  skipDuelCam() {
+    if (!this._duelCam) return false;
+    this._duelCam = null;
+    return true;
+  }
+
+  _updateActionDuelCam(state, dtMs, timeSec) {
+    const d = this._duelCam;
+    if (!d || !state) return { active: false };
+    d.elapsed += dtMs;
+    if (d.elapsed >= d.totalMs) {
+      this._duelCam = null;
+      return { active: false };
+    }
+
+    const dx = d.tx - d.ax;
+    const dz = d.tz - d.az;
+    const len = Math.hypot(dx, dz) || 1;
+    const dirX = dx / len;
+    const dirZ = dz / len;
+    const rightX = -dirZ;
+    const rightZ = dirX;
+
+    // Dramatic low over-the-turret / over-the-shoulder framing (height 2.5–3.7m above ground!)
+    const isArmor = d.attackerType === 'tnk' || d.attackerType === 'apc' || d.attackerType === 'ifv';
+    const backDist = isArmor ? 3.85 : 3.15;
+    const sideOff = isArmor ? 1.45 : 1.15;
+    const camH = isArmor ? 3.25 : 2.65;
+
+    const duelEye = [
+      d.ax - dirX * backDist + rightX * sideOff,
+      Math.max(d.ay, d.ty) * 0.35 + d.ay * 0.65 + camH,
+      d.az - dirZ * backDist + rightZ * sideOff
+    ];
+    const duelLook = [
+      d.ax + dx * 0.66,
+      d.ay * 0.35 + d.ty * 0.65 + 0.85,
+      d.az + dz * 0.66
+    ];
+
+    // Trigger muzzle flash, turret recoil & bright tracer right as camera arrives behind turret!
+    if (!d.shotFired && d.elapsed >= d.fireMs) {
+      d.shotFired = true;
+      this._unitRecoil.set(d.attackerUid, { amt: isArmor ? 0.30 : 0.16, age: 0 });
+      if (this.vfx) {
+        this.vfx.spawnMuzzleFlash(d.ax + dirX * 0.95, d.ay + 0.92, d.az + dirZ * 0.95, dirX, 0.04, dirZ, isArmor);
+      }
+      this._fx3d.push({
+        kind: d.attackerType === 'atg' ? 'atgm' : 'shell',
+        sx: d.ax + dirX * 0.95,
+        sy: d.ay + 0.92,
+        sz: d.az + dirZ * 0.95,
+        tx: d.tx,
+        ty: d.ty + 0.65,
+        tz: d.tz,
+        elapsed: 0,
+        duration: Math.max(180, d.impactMs - d.fireMs)
+      });
+    }
+
+    // Impact shake!
+    let shakeX = 0, shakeY = 0;
+    if (d.elapsed >= d.impactMs && d.elapsed < d.impactMs + 280) {
+      const k = 1 - (d.elapsed - d.impactMs) / 280;
+      shakeX = Math.sin(timeSec * 65) * 0.14 * k;
+      shakeY = Math.cos(timeSec * 58) * 0.11 * k;
+    }
+
+    const smooth = (u) => {
+      const c = clamp(u, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
+
+    let eye = duelEye;
+    let look = duelLook;
+    let occlStrength = 0.95;
+    let fov = 48;
+
+    if (d.elapsed < d.enterEnd) {
+      const u = smooth(d.elapsed / d.enterEnd);
+      eye = [
+        d.startEye[0] + (duelEye[0] - d.startEye[0]) * u,
+        d.startEye[1] + (duelEye[1] - d.startEye[1]) * u,
+        d.startEye[2] + (duelEye[2] - d.startEye[2]) * u
+      ];
+      look = [
+        d.startTarget[0] + (duelLook[0] - d.startTarget[0]) * u,
+        d.startTarget[1] + (duelLook[1] - d.startTarget[1]) * u,
+        d.startTarget[2] + (duelLook[2] - d.startTarget[2]) * u
+      ];
+      fov = 42 + (48 - 42) * u;
+      occlStrength = u * 0.95;
+    } else if (d.elapsed > d.holdEnd) {
+      const u = smooth((d.elapsed - d.holdEnd) / Math.max(1, d.totalMs - d.holdEnd));
+      eye = [
+        duelEye[0] + (d.startEye[0] - duelEye[0]) * u,
+        duelEye[1] + (d.startEye[1] - duelEye[1]) * u,
+        duelEye[2] + (d.startEye[2] - duelEye[2]) * u
+      ];
+      look = [
+        duelLook[0] + (d.startTarget[0] - duelLook[0]) * u,
+        duelLook[1] + (d.startTarget[1] - duelLook[1]) * u,
+        duelLook[2] + (d.startTarget[2] - duelLook[2]) * u
+      ];
+      fov = 48 + (42 - 48) * u;
+      occlStrength = (1 - u) * 0.95;
+    } else {
+      // Gentle cinematic dolly push during firing & impact
+      const midU = clamp((d.elapsed - d.enterEnd) / Math.max(1, d.holdEnd - d.enterEnd), 0, 1);
+      eye = [
+        duelEye[0] + dirX * midU * 0.55 + shakeX,
+        duelEye[1] + shakeY,
+        duelEye[2] + dirZ * midU * 0.55
+      ];
+      look = [duelLook[0] + shakeX * 0.4, duelLook[1] + shakeY * 0.4, duelLook[2]];
+    }
+
+    this.camera.applyCinematicPose(eye, look, [0, 1, 0], fov, this.viewW, this.viewH);
+    return {
+      active: true,
+      hideTacticalOverlay: true,
+      occlStart: [eye[0], eye[1], eye[2], occlStrength],
+      occlEnd: [d.tx, d.ty + 0.7, d.tz, 2.7]
+    };
   }
 
   dispose() {
@@ -518,6 +731,9 @@ export class Renderer3D {
 
   stopInWorldFpvStrike() {
     this._fpvCam = null;
+    this._duelCam = null;
+    this._preStrikeGhosts = [];
+    this._burntWrecks = [];
     this._analogGlitch = 0;
   }
 
@@ -1277,16 +1493,30 @@ export class Renderer3D {
     const sh = this.shaders;
     const light = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
 
-    // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Stage 3 FPV Strike Cam!
+    // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Action Duel Cam OR FPV Strike Cam!
     const fpvStep = this._updateInWorldFpvCam(state, dtMs, timeSec);
     const flyStep = !fpvStep.active
       ? this.flyover.update(dtMs, timeSec, this.camera, this.viewW, this.viewH)
       : { active: false, staged: false, hideTacticalOverlay: false, hideEnemies: false, fadeAlpha: 0, emitExhaust: false };
-    if (!fpvStep.active && !flyStep.staged) {
+    const duelStep = !fpvStep.active && !flyStep.active
+      ? this._updateActionDuelCam(state, dtMs, timeSec)
+      : { active: false, hideTacticalOverlay: false };
+    if (!fpvStep.active && !flyStep.staged && !duelStep.active) {
       this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
     }
     const isFlir = !flyStep.staged && (uiState.cameraMode === 'flir' || fpvStep.forceFlir);
     const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
+
+    // Compute camera-ray occlusion fade corridor (Duel Cam / 360° Flyover make blocking buildings/trees translucent!)
+    let occlStart = [0, 0, 0, 0];
+    let occlEnd = [0, 0, 0, 2.5];
+    if (duelStep.active && duelStep.occlStart) {
+      occlStart = duelStep.occlStart;
+      occlEnd = duelStep.occlEnd;
+    } else if (flyStep.staged && flyStep.occlStart) {
+      occlStart = flyStep.occlStart;
+      occlEnd = flyStep.occlEnd;
+    }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
     this._ensureTerrainBuffers(state);
@@ -1304,11 +1534,43 @@ export class Renderer3D {
 
     if (solidTerrain) shadowDrawList.push({ buf: solidTerrain, model: ident });
 
+    // Active pre-strike ghost UIDs suppress duplicate/prematurely-charred units until exact detonation millisecond!
+    const activeGhostUids = new Set();
+    const nextGhosts = [];
+    for (let i = 0; i < this._preStrikeGhosts.length; i++) {
+      const g = this._preStrikeGhosts[i];
+      g.elapsed += effDtMs;
+      if (g.elapsed < g.impactMs) {
+        if (g.uid != null) activeGhostUids.add(g.uid);
+        nextGhosts.push(g);
+      } else {
+        // EXACT MILLISECOND OF CONTACT -> Detonation fireball, flying debris & charred burnt wreck!
+        const [gx, gy, gz] = tileToWorld3D(g.x, g.y, getElevation(state, g.x, g.y));
+        if (this.vfx) {
+          const cookoff = Boolean(g.killed && (g.typeId === 'tnk' || g.typeId === 'apc' || g.typeId === 'ifv'));
+          this.vfx.spawnExplosion(gx, gy + 0.55, gz, g.killed ? 1.45 : 1.05, cookoff);
+        }
+        if (g.killed) {
+          this._burntWrecks.push({
+            typeId: g.typeId,
+            faction: g.faction,
+            x: g.x,
+            y: g.y,
+            yaw: g.yaw + 0.14,
+            elapsed: 0,
+            duration: 5800
+          });
+        }
+      }
+    }
+    this._preStrikeGhosts = nextGhosts;
+
     const sel = getSelectedUnit(state);
     const units = state.units || [];
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (activeGhostUids.has(u.uid)) continue;
       // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
       if (flyStep.hideEnemies && u.team !== 'player') continue;
       const isVisible =
@@ -1497,6 +1759,63 @@ export class Renderer3D {
       }
     }
 
+    // Force-draw all Pre-Strike Live Enemy Ghosts (even on fog edge, RER contact, or rooftop garrison!)
+    // so NO strike ever hits empty space before exact detonation!
+    if (!flyStep.hideEnemies && this._preStrikeGhosts.length > 0) {
+      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      for (let gi = 0; gi < this._preStrikeGhosts.length; gi++) {
+        const g = this._preStrikeGhosts[gi];
+        const gTile = getTile(state, g.x, g.y);
+        const gElev = getElevation(state, g.x, g.y);
+        const [gwx, gwy, gwz] = tileToWorld3D(g.x, g.y, gElev);
+        const gRig = getUnitRig3D(g.typeId, g.faction);
+        const gDef = UNIT_TYPES[g.typeId];
+        const roofBoost = g.isGarrisonTile && gTile && (gTile.type === 'building' || gTile.type === 'urban_block')
+          ? getBuildingGarrisonAnchor3D(gTile, g.x, g.y).y
+          : 0;
+        const airLift = roofBoost > 0
+          ? roofBoost
+          : gDef?.chassis === 'air_high' ? 2.15 : gDef?.chassis === 'air_low' ? 1.25 : 0.02;
+        const gRoot = mat4TRS(gwx, gwy + airLift, gwz, 0, g.yaw, 0, 1, 1, 1);
+        const gNodeMats = gRig.computeNodeMatrices(gRoot, { turretYaw: 0, recoil: 0, timeSec, seed: g.uid || 41 });
+        for (let ni = 0; ni < gRig.nodes.length; ni++) {
+          const node = gRig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          const bufKey = `rig:${g.typeId}:${g.faction}:${node.name}`;
+          const buf = this.cache.getOrUpload(bufKey, node.vertices);
+          const model = gNodeMats.get(node.name) || gRoot;
+          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+          shadowDrawList.push({ buf, model });
+        }
+      }
+    }
+
+    // Draw smoldering charred 3D wrecks left behind right after enemy destruction!
+    if (this._burntWrecks.length > 0) {
+      const nextWrecks = [];
+      const charredScars = [[0, 0.4, 0, 1.4], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      for (let wi = 0; wi < this._burntWrecks.length; wi++) {
+        const w = this._burntWrecks[wi];
+        w.elapsed += effDtMs;
+        if (w.elapsed >= w.duration) continue;
+        nextWrecks.push(w);
+        const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const wRig = getUnitRig3D(w.typeId, w.faction);
+        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.08, w.yaw, -0.06, 0.94, 0.88, 0.94);
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: 0.45, recoil: 0, timeSec: 0, seed: 9 });
+        for (let ni = 0; ni < wRig.nodes.length; ni++) {
+          const node = wRig.nodes[ni];
+          if (!node.vertices || !node.vertices.length) continue;
+          const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
+          const buf = this.cache.getOrUpload(bufKey, node.vertices);
+          const model = wNodeMats.get(node.name) || wRoot;
+          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.26, 0.22, 0.20] });
+          shadowDrawList.push({ buf, model });
+        }
+      }
+      this._burntWrecks = nextWrecks;
+    }
+
     // Stage 3: If target unit was already killed in state.units, keep its real 3D articulated rig
     // alive & tracking our incoming FPV drone until the exact millisecond of impact!
     if (fpvStep.drawGhostTarget && this._fpvCam) {
@@ -1564,6 +1883,8 @@ export class Renderer3D {
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
     gl.uniform1f(P.u.uAlpha, 1.0);
     gl.uniform1f(P.u.uTime, timeSec);
+    gl.uniform4fv(P.u.uOcclStart, occlStart);
+    gl.uniform4fv(P.u.uOcclEnd, occlEnd);
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
@@ -1687,6 +2008,8 @@ export class Renderer3D {
       gl.uniform1f(Fp.u.uFogStart, light.fogStart);
       gl.uniform1f(Fp.u.uFogEnd, light.fogEnd);
       gl.uniform1f(Fp.u.uFlir, isFlir ? 1.0 : 0.0);
+      gl.uniform4fv(Fp.u.uOcclStart, occlStart);
+      gl.uniform4fv(Fp.u.uOcclEnd, occlEnd);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.textures.foliageAtlas);
       gl.uniform1i(Fp.u.uFoliageTex, 0);
@@ -1746,7 +2069,7 @@ export class Renderer3D {
     gl.uniform1f(Ov.u.uTime, timeSec);
     gl.uniform1f(Ov.u.uAlpha, 1.0);
 
-    const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay);
+    const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay || duelStep.hideTacticalOverlay);
     const ovBatch = this.cache._map.get('ov:batch');
     if (ovBatch && ovBatch.count > 0 && !hideOverlay) {
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);

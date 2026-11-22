@@ -87,6 +87,7 @@ export class GameLoop {
       guideEnabled: saved.guideEnabled !== false,
       flyoverEnabled: saved.flyoverEnabled !== false,
       autoCycleUnit: saved.autoCycleUnit !== false,
+      duelCamEnabled: saved.duelCamEnabled !== false,
       readySquadCount: 0,
       guideStep: null,
       activeIntelContact: null,
@@ -138,6 +139,7 @@ export class GameLoop {
       onToggleGuide: () => this.toggleGuide(),
       onToggleFlyover: () => this.toggleFlyover(),
       onToggleAutoCycle: () => this.toggleAutoCycle(),
+      onToggleDuelCam: () => this.toggleDuelCam(),
       onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: () => this.focusGuideStep(),
@@ -353,6 +355,49 @@ export class GameLoop {
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
+  toggleDuelCam() {
+    this.uiState.duelCamEnabled = this.uiState.duelCamEnabled === false;
+    this.profile = updateSavedSettings({ duelCamEnabled: this.uiState.duelCamEnabled });
+    soundEngine.playRadioClick();
+    if (!this.uiState.duelCamEnabled) this.renderer?.skipDuelCam?.();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  _capturePreStrikeTarget(defender, tx, ty) {
+    if (!this.state) return null;
+    const u = defender || getUnitAt(this.state, tx, ty);
+    if (!u) return null;
+    const tile = getTile(this.state, tx, ty);
+    const prevRec = damageTracker.getRecord(u);
+    return {
+      uid: u.uid,
+      typeId: u.typeId,
+      faction: u.faction || (u.team === 'player' ? 'blue' : 'red'),
+      team: u.team,
+      x: u.x,
+      y: u.y,
+      yaw: u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75,
+      sectors: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
+      isGarrisonTile: Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'))
+    };
+  }
+
+  _triggerDuelOrSnapshot(attacker, snap, res, tx, ty) {
+    if (!this.renderer || !attacker || !this.state || !snap) return;
+    const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
+    const fullSnap = { ...snap, killed };
+    const is3d = this.uiState.graphicsMode === '3d';
+    const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
+    if (is3d && !fpvActive && this.uiState.duelCamEnabled !== false && attacker.team === 'player') {
+      const triggered = this.renderer.triggerActionDuelCam(this.state, attacker, fullSnap, { killed });
+      if (triggered) return;
+    }
+    // Always preserve live 3D enemy model until exact projectile detonation millisecond (ZERO empty-tile hits!)
+    const aDef = getUnitType(attacker.typeId);
+    const delayMs = fpvActive ? 2100 : (aDef?.aoe || 0) > 0 ? 540 : 420;
+    this.renderer.registerPreStrikeTarget(fullSnap, delayMs);
+  }
+
   _cancelAutoCycleTimer() {
     if (this._autoCycleTimer) {
       clearTimeout(this._autoCycleTimer);
@@ -400,7 +445,11 @@ export class GameLoop {
       if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
       const cur = this.state;
       if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
-      if (cur.pendingCombat || this.renderer?.renderer3d?.isFpvCamActive?.()) return;
+      if (cur.pendingCombat) return;
+      if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
+        this._autoCycleTimer = setTimeout(attemptSwitch, 280);
+        return;
+      }
       // Only auto-switch if player hasn't manually selected a different unit meanwhile!
       if (cur.selectedUnitId !== originUnitId) return;
 
@@ -1522,6 +1571,7 @@ export class GameLoop {
     if (!attacker || !attacker.alive) return;
     const def = getUnitType(attacker.typeId);
     const defenderBefore = pending.defenderId ? getUnitById(this.state, pending.defenderId) : getUnitAt(this.state, pending.tx, pending.ty);
+    const preSnap = this._capturePreStrikeTarget(defenderBefore, pending.tx, pending.ty);
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
@@ -1530,6 +1580,7 @@ export class GameLoop {
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
     this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
+    this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty);
 
     this._triggerTerrainCollapses(res?.terrainChanges);
     if (res?.events?.length) {
@@ -1555,8 +1606,8 @@ export class GameLoop {
 
     const vic = CombatSystem.checkVictory(this.state);
     if (vic?.over || this.state.over) {
-      if (this.renderer?.renderer3d?.isFpvCamActive?.()) {
-        // Let the player enjoy the live In-World 3D FPV dive & Slow-Mo explosion payoff before showing Victory modal!
+      if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
+        // Let the player enjoy the live In-World 3D FPV / Action Duel payoff before showing Victory modal!
         this._pendingVictoryAfterFpv = true;
       } else {
         this._finishMatch();
@@ -1619,10 +1670,15 @@ export class GameLoop {
 
     // 1. HQ Off-Map Support Modes
     if (mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile') {
+      const hqPreSnap = mode !== 'hq_satellite' ? this._capturePreStrikeTarget(clickedUnit, x, y) : null;
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
+        if (hqPreSnap && !res.intercepted) {
+          const killedHq = Boolean(res.killed || (res.events || []).some((e) => e && e.type === 'damage' && e.killed));
+          this.renderer?.registerPreStrikeTarget({ ...hqPreSnap, killed: killedHq }, 580);
+        }
         if (mode === 'hq_satellite') soundEngine.playRadioClick();
         else if (res.intercepted) {
           soundEngine.playAlert('warn');
@@ -1989,12 +2045,14 @@ export class GameLoop {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
           const targetTypeId = targetEnemy?.typeId || 'for';
+          const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (suDef?.category === 'drone') {
             soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
           }
           soundEngine.playShot(suDef.warhead, suDef.spriteType);
-          this._maybeTriggerPipCam(su, targetTypeId, x, y, res);
+          this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy);
+          this._triggerDuelOrSnapshot(su, preSnap, res, x, y);
           if (res?.jammed) soundEngine.playEwHum();
           else soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
           this._triggerTerrainCollapses(res?.terrainChanges);
@@ -2006,8 +2064,15 @@ export class GameLoop {
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
           const vic = CombatSystem.checkVictory(s);
-          if (vic?.over || s.over) this._finishMatch();
-          else this._scheduleAutoNextSquad(su.uid, 420);
+          if (vic?.over || s.over) {
+            if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
+              this._pendingVictoryAfterFpv = true;
+            } else {
+              this._finishMatch();
+            }
+          } else {
+            this._scheduleAutoNextSquad(su.uid, 420);
+          }
           return;
         }
       } else if (targetEnemy && targetVisible) {
@@ -2118,9 +2183,11 @@ export class GameLoop {
       if (preview && preview.valid) {
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
+        const preSnap = this._capturePreStrikeTarget(clickedUnit, x, y);
         const res = CombatSystem.resolveAttack(s, su, x, y);
         soundEngine.playShot(suDef.warhead, suDef.spriteType);
         soundEngine.playExplosion(1.3);
+        this._triggerDuelOrSnapshot(su, preSnap, res, x, y);
         this._triggerTerrainCollapses(res?.terrainChanges);
         if (res?.events?.length) {
           this._enrichDamageEvents(res.events, su, clickedUnit);
@@ -2876,6 +2943,10 @@ export class GameLoop {
         this.skipPreBattleFlyover();
         return;
       }
+      if (this.renderer.isDuelCamActive?.()) {
+        this.renderer.skipDuelCam();
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -2994,6 +3065,13 @@ export class GameLoop {
       if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
         this.skipPreBattleFlyover();
+      }
+      return;
+    }
+    if (this.renderer?.isDuelCamActive?.()) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        this.renderer.skipDuelCam();
       }
       return;
     }
@@ -3291,7 +3369,11 @@ export class GameLoop {
           this._tickCinemaDemo();
         }
         this.renderer.render(this.state, this.uiState);
-        if (this._pendingVictoryAfterFpv && !this.renderer.renderer3d?.isFpvCamActive?.()) {
+        if (
+          this._pendingVictoryAfterFpv &&
+          !this.renderer.renderer3d?.isFpvCamActive?.() &&
+          !this.renderer.isDuelCamActive?.()
+        ) {
           this._pendingVictoryAfterFpv = false;
           this._finishMatch();
         }

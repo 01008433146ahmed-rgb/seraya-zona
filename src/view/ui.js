@@ -2244,6 +2244,13 @@ export class UIManager {
       autoCycleBtn.classList.toggle('active-toggle', acOn);
     }
 
+    const duelBtn = this._el('btn-duelcam-toggle');
+    if (duelBtn) {
+      const dcOn = uiState.duelCamEnabled !== false;
+      duelBtn.textContent = t(lang, dcOn ? 'duelcam.toggle_on' : 'duelcam.toggle_off');
+      duelBtn.classList.toggle('active-toggle', dcOn);
+    }
+
     const skipFlyBtn = this._el('btn-skip-flyover');
     if (skipFlyBtn) {
       skipFlyBtn.textContent = t(lang, 'flyover.skip_btn');
@@ -3661,6 +3668,10 @@ export class UIManager {
     this._el('btn-autocycle-toggle')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleAutoCycle?.();
+    });
+    this._el('btn-duelcam-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleDuelCam?.();
     });
     this._el('btn-skip-flyover')?.addEventListener('click', (e) => {
       e.stopPropagation();
