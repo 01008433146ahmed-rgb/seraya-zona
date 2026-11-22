@@ -8,16 +8,16 @@
 import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerUnitRigBuilder } from './unitCatalog3d.js';
 
-const DARK_METAL = [0.13, 0.14, 0.16];
-const GUN_STEEL = [0.22, 0.24, 0.27];
-const SANDBAG = [0.58, 0.52, 0.39];
-const HESCO = [0.50, 0.45, 0.34];
-const EARTH_DARK = [0.25, 0.21, 0.16];
-const LOG_WOOD = [0.36, 0.26, 0.16];
-const CONCRETE = [0.54, 0.54, 0.52];
-const CONCRETE_DARK = [0.36, 0.36, 0.35];
-const CRATE_GREEN = [0.24, 0.31, 0.20];
-const CAMO_NET = [0.24, 0.33, 0.21];
+const DARK_METAL = [0.12, 0.13, 0.15];
+const GUN_STEEL = [0.20, 0.22, 0.24];
+const SANDBAG = [0.40, 0.36, 0.28];
+const HESCO = [0.38, 0.34, 0.27];
+const EARTH_DARK = [0.21, 0.17, 0.12];
+const LOG_WOOD = [0.29, 0.21, 0.13];
+const CONCRETE = [0.42, 0.42, 0.41];
+const CONCRETE_DARK = [0.28, 0.28, 0.28];
+const CRATE_GREEN = [0.21, 0.26, 0.18];
+const CAMO_NET = [0.21, 0.26, 0.17];
 
 function addHescoGabion(b, cx, cy, cz, w, h, d, rotY = 0) {
   b.addBeveledBox(cx, cy + h * 0.5, cz, w, h, d, HESCO, 0.02, { rotY, spec: 0.08, heat: 0.08 });
@@ -38,41 +38,41 @@ function addAmmoCrate(b, cx, cy, cz, rotY = 0, col = CRATE_GREEN) {
 
 function buildInfantryRig(pal) {
   const hull = new MeshBuilder3D();
-  // Shallow firing pit earth berm base
-  hull.addCylinder(0, 0.03, 0, 0.72, 0.78, 0.06, 'y', 10, EARTH_DARK, { spec: 0.06, heat: 0.08 });
+  // Natural sloped crescent earthen foxhole berm feathered directly into ground soil (ZERO flat plinth!)
+  hull.addSlopedEarthBerm(0.06, 0.0, 0.0, 0.44, 0.86, 0.15, -Math.PI * 0.62, Math.PI * 0.62, 12, EARTH_DARK);
 
-  // 4 distinct volumetric soldiers (leader, 2 kneeling riflemen, 1 LMG gunner)
-  hull.addSoldier3D(0.16, 0.04, -0.26, -0.10, pal, { scale: 0.98, pose: 'kneel', weapon: 'lmg' });
-  hull.addSoldier3D(0.18, 0.04,  0.22,  0.14, pal, { scale: 0.96, pose: 'kneel', weapon: 'rifle' });
-  hull.addSoldier3D(-0.22, 0.04, -0.06, 0.05, pal, { scale: 1.02, pose: 'stand', weapon: 'rifle' });
-  hull.addSoldier3D(-0.24, 0.04,  0.34, -0.24, pal, { scale: 0.94, pose: 'kneel', weapon: 'rifle' });
+  // 4 realistic smoothly-shaded soldiers in natural mixed combat poses (1 prone LMG, 2 kneeling, 1 squad leader!)
+  hull.addSoldier3D(0.14, 0.0, -0.24, -0.08, pal, { scale: 0.98, pose: 'prone', weapon: 'lmg' });
+  hull.addSoldier3D(0.16, 0.0,  0.22,  0.14, pal, { scale: 0.96, pose: 'kneel', weapon: 'rifle' });
+  hull.addSoldier3D(-0.24, 0.0, -0.04, 0.06, pal, { scale: 1.00, pose: 'stand', weapon: 'rifle' });
+  hull.addSoldier3D(-0.20, 0.0,  0.34, -0.22, pal, { scale: 0.95, pose: 'kneel', weapon: 'rifle' });
 
-  // Faction tactical marker stake
-  hull.addCylinder(-0.52, 0.26, -0.44, 0.012, 0.012, 0.50, 'y', 5, LOG_WOOD);
-  hull.addBox(-0.44, 0.44, -0.44, 0.16, 0.10, 0.025, pal.iff, { heat: 0.22 });
+  // Low tactical stake marker
+  hull.addCylinder(-0.52, 0.20, -0.42, 0.011, 0.011, 0.42, 'y', 5, LOG_WOOD);
+  hull.addBox(-0.45, 0.35, -0.42, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
 
-  // Sector 0: Curved front sandbag parapet wall
+  // Sector 0: Curved interlocking rounded sandbag firing parapet
   const frontBags = new MeshBuilder3D();
-  frontBags.addSandbagRow(0.56, 0.02, -0.52, 0.62, 0.0, 4, 3, SANDBAG, 0.062);
-  frontBags.addSandbagRow(0.62, 0.02,  0.0, 0.52, 0.54, 4, 3, SANDBAG, 0.062);
+  frontBags.addSandbagRow(0.54, 0.0, -0.48, 0.62, 0.0, 4, 2, SANDBAG, 0.056);
+  frontBags.addSandbagRow(0.62, 0.0,  0.0, 0.50, 0.48, 4, 2, SANDBAG, 0.056);
 
   // Sector 1: Flank Hesco gabion & stacked ammo crates
   const flankCover = new MeshBuilder3D();
-  addHescoGabion(flankCover, 0.04, 0.02, -0.60, 0.44, 0.34, 0.28, 0.12);
-  addAmmoCrate(flankCover, 0.22, 0.04, -0.02, 0.35);
+  addHescoGabion(flankCover, 0.04, 0.0, -0.60, 0.42, 0.30, 0.26, 0.12);
+  addAmmoCrate(flankCover, 0.22, 0.0, -0.02, 0.35);
 
-  // Sector 2: Overhead field camo tarp + squad tactical radio mast
+  // Sector 2: Draped sagging field camo net with ragged edges + radio whip
   const overhead = new MeshBuilder3D();
-  overhead.addCylinder(-0.56, 0.42, 0.44, 0.014, 0.014, 0.80, 'y', 5, LOG_WOOD);
-  overhead.addCylinder(-0.08, 0.40, 0.56, 0.014, 0.014, 0.76, 'y', 5, LOG_WOOD);
-  overhead.addBox(-0.32, 0.78, 0.48, 0.62, 0.03, 0.44, CAMO_NET, { rotZ: -0.10, spec: 0.08 });
-  overhead.addCylinder(-0.30, 0.68, -0.10, 0.008, 0.010, 0.66, 'y', 5, [0.58, 0.60, 0.62]);
+  overhead.addCylinder(-0.56, 0.36, 0.44, 0.012, 0.014, 0.72, 'y', 5, LOG_WOOD);
+  overhead.addCylinder(-0.08, 0.34, 0.56, 0.012, 0.014, 0.68, 'y', 5, LOG_WOOD);
+  overhead.addDrapedCloth(-0.32, 0.70, 0.46, 0.68, 0.52, 5, 4, 0.075, 0.055, CAMO_NET, { tiltZ: -0.08 });
+  overhead.addCylinder(-0.30, 0.64, -0.10, 0.007, 0.009, 0.64, 'y', 5, [0.48, 0.50, 0.52]);
 
   // Sector 3: Rear supplies, spare rucksacks & water jerrycans
   const rearGear = new MeshBuilder3D();
-  addAmmoCrate(rearGear, -0.52, 0.04, 0.06, -0.22);
-  rearGear.addBeveledBox(-0.50, 0.16, -0.22, 0.14, 0.22, 0.10, [0.22, 0.36, 0.44], 0.015);
-  rearGear.addBeveledBox(-0.36, 0.12, -0.42, 0.18, 0.16, 0.16, shadeCol(pal.uniform, 0.78), 0.02);
+  addAmmoCrate(rearGear, -0.52, 0.0, 0.06, -0.22);
+  rearGear.addBeveledBox(-0.50, 0.12, -0.22, 0.14, 0.22, 0.10, [0.20, 0.30, 0.36], 0.015);
+  rearGear.addSmoothEllipsoid(-0.36, 0.09, -0.42, 0.11, 0.08, 0.09, shadeCol(pal.uniform, 0.78), { rings: 5, segs: 8, foldAmp: 0.06 });
 
   return new UnitRig3D('inf', [
     new RigNode3D('hull', hull),
@@ -81,7 +81,7 @@ function buildInfantryRig(pal) {
     new RigNode3D('camo_comms', overhead, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_supply', rearGear, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.58, 0.22, 0.0], [0.05, 0.22, -0.58], [-0.30, 0.74, 0.44], [-0.50, 0.18, -0.05]],
+    sectorCenters: [[0.58, 0.20, 0.0], [0.05, 0.20, -0.58], [-0.30, 0.68, 0.44], [-0.50, 0.16, -0.05]],
     boundsRadius: 1.05,
     camDist: 3.4,
     camHeight: 1.5
@@ -94,51 +94,47 @@ function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
   const darkPal = {
     ...pal,
-    uniform: shadeCol(pal.uniform, 0.74),
-    helmet: shadeCol(pal.helmet, 0.72)
+    uniform: shadeCol(pal.uniform, 0.76),
+    helmet: shadeCol(pal.helmet, 0.74)
   };
-  // Urban concrete rubble slab base
-  hull.addBox(0, 0.03, 0, 1.32, 0.06, 1.24, [0.30, 0.30, 0.31], { spec: 0.10 });
-  // Red-brick rubble scatter chunks
-  for (const [bx, bz, s] of [[-0.44, 0.42, 0.12], [0.48, -0.44, 0.14], [0.12, 0.50, 0.10], [-0.52, -0.36, 0.13]]) {
-    hull.addBox(bx, 0.08, bz, s, 0.06, s * 0.8, [0.46, 0.24, 0.19], { rotY: bx * 3.1 });
+  // Scattered urban brick & concrete debris chunks directly on the ground (ZERO flat square plinth!)
+  for (const [bx, bz, s] of [[-0.44, 0.42, 0.13], [0.48, -0.44, 0.15], [0.12, 0.50, 0.11], [-0.52, -0.36, 0.14], [0.34, 0.36, 0.10]]) {
+    hull.addBox(bx, 0.03, bz, s, 0.06, s * 0.8, [0.36, 0.22, 0.17], { rotY: bx * 3.1, rotZ: 0.12 });
   }
 
   // 4 aggressive stormtroopers in heavy dark assault kit
-  hull.addSoldier3D(0.26, 0.05,  0.04, 0.0,   darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
-  hull.addSoldier3D(0.06, 0.05, -0.30, -0.14, darkPal, { scale: 1.0,  pose: 'kneel', weapon: 'lmg' });
-  hull.addSoldier3D(-0.08, 0.05, 0.30,  0.18, darkPal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
-  hull.addSoldier3D(-0.34, 0.05, -0.04, 0.05, darkPal, { scale: 1.0,  pose: 'stand', weapon: 'rifle' });
+  hull.addSoldier3D(0.24, 0.0,  0.04, 0.0,   darkPal, { scale: 1.02, pose: 'stand', weapon: 'rifle' });
+  hull.addSoldier3D(0.06, 0.0, -0.30, -0.14, darkPal, { scale: 0.99, pose: 'kneel', weapon: 'lmg' });
+  hull.addSoldier3D(-0.08, 0.0, 0.30,  0.18, darkPal, { scale: 0.97, pose: 'kneel', weapon: 'rifle' });
+  hull.addSoldier3D(-0.34, 0.0, -0.04, 0.05, darkPal, { scale: 0.99, pose: 'stand', weapon: 'rifle' });
 
-  // Sector 0: Concrete Jersey road barrier with warning hazard stripes
+  // Sector 0: Concrete Jersey road barrier
   const barrier = new MeshBuilder3D();
-  barrier.addBox(0.58, 0.26, -0.12, 0.24, 0.42, 0.92, CONCRETE, { taperTopX: 0.44, spec: 0.12 });
-  barrier.addBox(0.58, 0.08, -0.12, 0.32, 0.10, 0.94, CONCRETE_DARK, { spec: 0.10 });
+  barrier.addBox(0.58, 0.21, -0.12, 0.24, 0.42, 0.92, CONCRETE, { taperTopX: 0.44, spec: 0.12 });
+  barrier.addBox(0.58, 0.05, -0.12, 0.32, 0.10, 0.94, CONCRETE_DARK, { spec: 0.10 });
   for (let i = -0.32; i <= 0.32; i += 0.22) {
-    barrier.addBox(0.66, 0.34, -0.12 + i, 0.02, 0.12, 0.08, [0.88, 0.66, 0.12], { rotZ: -0.22 });
+    barrier.addBox(0.66, 0.30, -0.12 + i, 0.02, 0.11, 0.08, [0.74, 0.56, 0.16], { rotZ: -0.22 });
   }
-  barrier.addBox(0.65, 0.24, 0.28, 0.03, 0.12, 0.20, pal.iff, { heat: 0.25 });
+  barrier.addBox(0.65, 0.20, 0.28, 0.03, 0.11, 0.18, pal.iff, { heat: 0.25 });
 
   // Sector 1: Heavy matte-black Ballistic Assault Shield held by point-man!
   const shield = new MeshBuilder3D();
-  shield.addBeveledBox(0.42, 0.40, 0.08, 0.05, 0.56, 0.34, [0.11, 0.12, 0.14], 0.015, { spec: 0.48, heat: 0.22 });
-  // Armored glass visor slit + tactical LED strobe
-  shield.addBox(0.45, 0.53, 0.08, 0.02, 0.07, 0.18, [0.22, 0.48, 0.62], { spec: 0.85, heat: 0.30 });
-  shield.addBox(0.45, 0.44, 0.08, 0.025, 0.05, 0.10, pal.accent, { spec: 0.7, heat: 0.55 });
+  shield.addBeveledBox(0.42, 0.36, 0.08, 0.048, 0.54, 0.32, [0.10, 0.11, 0.13], 0.014, { spec: 0.45, heat: 0.22 });
+  shield.addBox(0.45, 0.49, 0.08, 0.02, 0.065, 0.17, [0.18, 0.38, 0.48], { spec: 0.80, heat: 0.30 });
+  shield.addBox(0.45, 0.40, 0.08, 0.022, 0.045, 0.10, pal.accent, { spec: 0.6, heat: 0.55 });
 
-  // Sector 2: Heavy assault demo-satchel, sledgehammer & spare grenade cases
+  // Sector 2: Heavy assault demo-satchel & smoke canisters
   const breachKit = new MeshBuilder3D();
-  addAmmoCrate(breachKit, -0.16, 0.06, -0.46, 0.4, [0.20, 0.22, 0.20]);
-  breachKit.addBox(0.08, 0.14, 0.46, 0.22, 0.14, 0.16, [0.74, 0.22, 0.18], { spec: 0.25, heat: 0.35 });
-  // Smoke canisters
+  addAmmoCrate(breachKit, -0.16, 0.0, -0.46, 0.4, [0.18, 0.20, 0.18]);
+  breachKit.addBox(0.08, 0.08, 0.46, 0.20, 0.13, 0.15, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
   for (const oz of [0.36, 0.44]) {
-    breachKit.addCylinder(-0.34, 0.13, oz, 0.032, 0.032, 0.14, 'y', 7, [0.78, 0.80, 0.82], { spec: 0.45 });
+    breachKit.addCylinder(-0.34, 0.07, oz, 0.030, 0.030, 0.14, 'y', 7, [0.64, 0.66, 0.68], { spec: 0.42 });
   }
 
-  // Sector 3: Flank rubble barricade & RPG-7 disposable tubes
+  // Sector 3: Flank rounded sandbag barricade & RPG disposable tube
   const rearKit = new MeshBuilder3D();
-  rearKit.addSandbagRow(-0.56, 0.05, -0.42, -0.52, 0.42, 4, 2, [0.46, 0.43, 0.37], 0.06);
-  rearKit.addCylinder(-0.46, 0.24, 0.10, 0.032, 0.032, 0.58, 'x', 7, [0.26, 0.34, 0.20], { rotY: 0.6, rotZ: 0.35 });
+  rearKit.addSandbagRow(-0.56, 0.0, -0.42, -0.52, 0.42, 4, 2, [0.38, 0.35, 0.30], 0.056);
+  rearKit.addCylinder(-0.46, 0.18, 0.10, 0.030, 0.030, 0.56, 'x', 7, [0.22, 0.28, 0.18], { rotY: 0.6, rotZ: 0.35 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
@@ -147,7 +143,7 @@ function buildAssaultRig(pal) {
     new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_barricade', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.58, 0.28, -0.10], [0.42, 0.42, 0.08], [-0.08, 0.18, -0.42], [-0.52, 0.20, 0.0]],
+    sectorCenters: [[0.58, 0.24, -0.10], [0.42, 0.38, 0.08], [-0.08, 0.14, -0.42], [-0.52, 0.16, 0.0]],
     boundsRadius: 1.06,
     camDist: 3.4,
     camHeight: 1.5
@@ -158,40 +154,38 @@ function buildAssaultRig(pal) {
 
 function buildParatrooperRig(pal) {
   const hull = new MeshBuilder3D();
-  hull.addCylinder(0, 0.025, 0, 0.72, 0.76, 0.05, 'y', 10, [0.28, 0.30, 0.22], { spec: 0.05 });
+  // Low hasty foxhole earth ring (ZERO flat cylinder disc!)
+  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.48, 0.84, 0.10, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
   // 4 alert paratroopers forming 360° perimeter around drop pallet
-  hull.addSoldier3D(0.28, 0.04, -0.22, -0.28, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
-  hull.addSoldier3D(0.26, 0.04,  0.26,  0.32, pal, { scale: 0.98, pose: 'kneel', weapon: 'lmg' });
-  hull.addSoldier3D(-0.18, 0.04,  0.34, 0.95, pal, { scale: 0.96, pose: 'stand', weapon: 'rifle' });
-  hull.addSoldier3D(-0.14, 0.04, -0.34, -0.85, pal, { scale: 0.96, pose: 'stand', weapon: 'rifle' });
+  hull.addSoldier3D(0.28, 0.0, -0.22, -0.28, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
+  hull.addSoldier3D(0.26, 0.0,  0.26,  0.32, pal, { scale: 0.98, pose: 'prone', weapon: 'lmg' });
+  hull.addSoldier3D(-0.18, 0.0,  0.34, 0.95, pal, { scale: 0.96, pose: 'stand', weapon: 'rifle' });
+  hull.addSoldier3D(-0.14, 0.0, -0.34, -0.85, pal, { scale: 0.96, pose: 'kneel', weapon: 'rifle' });
 
-  // Sector 0: Hasty front drop-zone cover (ammo boxes + low sandbags)
+  // Sector 0: Hasty front rounded sandbag cover
   const frontCover = new MeshBuilder3D();
-  frontCover.addSandbagRow(0.54, 0.02, -0.40, 0.56, 0.40, 4, 2, SANDBAG, 0.058);
+  frontCover.addSandbagRow(0.54, 0.0, -0.40, 0.56, 0.40, 4, 2, SANDBAG, 0.054);
 
-  // Sector 1: Aluminum Airdrop Supply Pallet with orange recovery straps & IR beacon!
+  // Sector 1: Aluminum Airdrop Supply Pallet with muted recovery straps
   const dropPallet = new MeshBuilder3D();
-  dropPallet.addBox(-0.08, 0.07, 0.0, 0.48, 0.05, 0.44, [0.64, 0.66, 0.68], { spec: 0.55 });
-  dropPallet.addBeveledBox(-0.08, 0.22, 0.0, 0.40, 0.26, 0.36, [0.30, 0.38, 0.26], 0.02);
-  // Bright orange recovery rigging straps + blinking marker strobe
-  dropPallet.addBox(-0.08, 0.23, 0.0, 0.42, 0.27, 0.05, [0.92, 0.46, 0.12], { spec: 0.2 });
-  dropPallet.addBox(-0.08, 0.23, 0.0, 0.05, 0.27, 0.38, [0.92, 0.46, 0.12], { spec: 0.2 });
-  dropPallet.addCylinder(-0.08, 0.38, 0.0, 0.04, 0.045, 0.06, 'y', 8, pal.iff, { spec: 0.8, heat: 0.72 });
+  dropPallet.addBox(-0.08, 0.03, 0.0, 0.48, 0.05, 0.44, [0.50, 0.52, 0.54], { spec: 0.48 });
+  dropPallet.addBeveledBox(-0.08, 0.18, 0.0, 0.40, 0.25, 0.36, [0.24, 0.30, 0.21], 0.02);
+  dropPallet.addBox(-0.08, 0.19, 0.0, 0.42, 0.26, 0.045, [0.76, 0.40, 0.14], { spec: 0.2 });
+  dropPallet.addBox(-0.08, 0.19, 0.0, 0.045, 0.26, 0.38, [0.76, 0.40, 0.14], { spec: 0.2 });
+  dropPallet.addCylinder(-0.08, 0.34, 0.0, 0.036, 0.040, 0.05, 'y', 8, pal.iff, { spec: 0.6, heat: 0.72 });
 
-  // Sector 2: Collapsed billowing olive/cream silk parachute canopy draped behind pallet!
+  // Sector 2: Naturally draped collapsed silk parachute canopy cloth (ZERO stiff hemispheres!)
   const chute = new MeshBuilder3D();
-  chute.addHemisphere(-0.52, 0.04, -0.06, 0.34, 5, 10, [0.76, 0.74, 0.66], 0.08, 0.10);
-  chute.addHemisphere(-0.44, 0.03,  0.22, 0.24, 4, 9, [0.68, 0.66, 0.58], 0.08, 0.10);
-  // Parachute shroud lines stretching to drop pallet
+  chute.addDrapedCloth(-0.52, 0.18, 0.02, 0.62, 0.72, 6, 6, -0.14, 0.08, [0.62, 0.60, 0.53]);
   for (const lz of [-0.14, 0.0, 0.14]) {
-    chute.addCylinder(-0.30, 0.20, lz, 0.006, 0.006, 0.46, 'x', 4, [0.82, 0.82, 0.78], { rotZ: -0.18 });
+    chute.addCylinder(-0.30, 0.16, lz, 0.005, 0.005, 0.44, 'x', 4, [0.68, 0.68, 0.64], { rotZ: -0.18 });
   }
 
-  // Sector 3: Disposable AT tubes & portable satcom radio case
+  // Sector 3: Disposable AT tube & portable satcom radio case
   const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.42, 0.14, -0.36, 0.036, 0.036, 0.54, 'x', 7, [0.34, 0.40, 0.24], { rotY: 0.4 });
-  rearKit.addBeveledBox(-0.36, 0.10, 0.44, 0.22, 0.14, 0.18, DARK_METAL, 0.015, { heat: 0.48 });
+  rearKit.addCylinder(-0.42, 0.10, -0.36, 0.034, 0.034, 0.54, 'x', 7, [0.26, 0.31, 0.20], { rotY: 0.4 });
+  rearKit.addBeveledBox(-0.36, 0.07, 0.44, 0.22, 0.14, 0.18, DARK_METAL, 0.015, { heat: 0.48 });
 
   return new UnitRig3D('par', [
     new RigNode3D('hull', hull),
@@ -200,7 +194,7 @@ function buildParatrooperRig(pal) {
     new RigNode3D('parachute_canopy', chute, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('airborne_at', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.55, 0.18, 0.0], [-0.08, 0.26, 0.0], [-0.50, 0.24, 0.04], [-0.40, 0.16, -0.35]],
+    sectorCenters: [[0.55, 0.16, 0.0], [-0.08, 0.22, 0.0], [-0.50, 0.20, 0.04], [-0.40, 0.12, -0.35]],
     boundsRadius: 1.08,
     camDist: 3.5,
     camHeight: 1.5
@@ -211,47 +205,46 @@ function buildParatrooperRig(pal) {
 
 function buildEngineerRig(pal) {
   const hull = new MeshBuilder3D();
-  hull.addCylinder(0, 0.025, 0, 0.74, 0.78, 0.05, 'y', 10, EARTH_DARK, { spec: 0.06 });
+  // Subtle dug earth mound on flank (ZERO flat round podium!)
+  hull.addSlopedEarthBerm(-0.22, 0.0, -0.12, 0.36, 0.72, 0.11, Math.PI * 0.65, Math.PI * 1.45, 9, EARTH_DARK);
 
   // 3 Combat Sappers: lead sapper sweeping with mine-detector, 2nd kneeling demoman, 3rd guard
-  hull.addSoldier3D(0.18, 0.04,  0.04, 0.08,  pal, { scale: 1.0,  pose: 'stand', weapon: 'detector' });
-  hull.addSoldier3D(-0.14, 0.04, 0.28, -0.35, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
-  hull.addSoldier3D(-0.28, 0.04, -0.24, 0.18, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
+  hull.addSoldier3D(0.18, 0.0,  0.04, 0.08,  pal, { scale: 1.0,  pose: 'stand', weapon: 'detector' });
+  hull.addSoldier3D(-0.14, 0.0, 0.28, -0.35, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
+  hull.addSoldier3D(-0.28, 0.0, -0.24, 0.18, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
 
-  // Faction warning pennant
-  hull.addCylinder(-0.56, 0.26, 0.42, 0.012, 0.012, 0.48, 'y', 5, LOG_WOOD);
-  hull.addBox(-0.48, 0.44, 0.42, 0.16, 0.10, 0.025, pal.iff, { heat: 0.22 });
+  // Low faction warning pennant
+  hull.addCylinder(-0.56, 0.22, 0.42, 0.011, 0.011, 0.44, 'y', 5, LOG_WOOD);
+  hull.addBox(-0.49, 0.38, 0.42, 0.14, 0.09, 0.020, pal.iff, { heat: 0.22 });
 
-  // Sector 0: Metallic Concertina Barbed-Wire Coils along the front edge!
+  // Sector 0: Metallic Concertina Barbed-Wire Coils along the front edge
   const wire = new MeshBuilder3D();
   for (let i = -0.44; i <= 0.44; i += 0.18) {
-    wire.addCylinder(0.60, 0.18, i, 0.14, 0.14, 0.04, 'z', 10, [0.56, 0.58, 0.60], { spec: 0.72, noCaps: true });
+    wire.addCylinder(0.60, 0.15, i, 0.14, 0.14, 0.036, 'z', 10, [0.46, 0.48, 0.50], { spec: 0.62, noCaps: true });
   }
-  // Wooden stake posts anchoring the concertina wire
   for (const wz of [-0.48, 0.0, 0.48]) {
-    wire.addCylinder(0.60, 0.18, wz, 0.018, 0.020, 0.36, 'y', 5, LOG_WOOD);
+    wire.addCylinder(0.60, 0.16, wz, 0.016, 0.018, 0.34, 'y', 5, LOG_WOOD);
   }
 
-  // Sector 1: Stacked round TM-62 Anti-Tank Mines + red/white MINE WARNING triangle sign!
+  // Sector 1: Stacked round TM-62 Anti-Tank Mines + MINE WARNING sign
   const mines = new MeshBuilder3D();
-  for (const [mx, my, mz] of [[0.14, 0.07, 0.44], [0.14, 0.13, 0.44], [0.34, 0.07, 0.40], [0.02, 0.07, -0.46]]) {
-    mines.addCylinder(mx, my, mz, 0.10, 0.105, 0.055, 'y', 10, [0.24, 0.32, 0.22], { spec: 0.32 });
-    mines.addCylinder(mx, my + 0.032, mz, 0.036, 0.036, 0.016, 'y', 8, [0.76, 0.22, 0.18], { spec: 0.45 });
+  for (const [mx, my, mz] of [[0.14, 0.03, 0.44], [0.14, 0.09, 0.44], [0.34, 0.03, 0.40], [0.02, 0.03, -0.46]]) {
+    mines.addCylinder(mx, my, mz, 0.095, 0.10, 0.05, 'y', 10, [0.22, 0.27, 0.19], { spec: 0.30 });
+    mines.addCylinder(mx, my + 0.030, mz, 0.034, 0.034, 0.014, 'y', 8, [0.64, 0.20, 0.17], { spec: 0.40 });
   }
-  // Mine-hazard triangle post
-  mines.addCylinder(0.46, 0.22, -0.44, 0.012, 0.012, 0.42, 'y', 5, DARK_METAL);
-  mines.addBox(0.46, 0.40, -0.44, 0.03, 0.16, 0.16, [0.92, 0.22, 0.18], { rotX: 0.785, spec: 0.3 });
+  mines.addCylinder(0.46, 0.20, -0.44, 0.011, 0.011, 0.40, 'y', 5, DARK_METAL);
+  mines.addBox(0.46, 0.37, -0.44, 0.026, 0.15, 0.15, [0.78, 0.20, 0.17], { rotX: 0.785, spec: 0.26 });
 
-  // Sector 2: Dual Hesco Earth-Filled Gabions & engineer shovels
+  // Sector 2: Dual Hesco Earth-Filled Gabions
   const gabions = new MeshBuilder3D();
-  addHescoGabion(gabions, -0.46, 0.02, -0.36, 0.38, 0.38, 0.36, 0.18);
-  addHescoGabion(gabions, -0.52, 0.02,  0.04, 0.38, 0.38, 0.36, -0.05);
+  addHescoGabion(gabions, -0.46, 0.0, -0.36, 0.36, 0.34, 0.34, 0.18);
+  addHescoGabion(gabions, -0.52, 0.0,  0.04, 0.36, 0.34, 0.34, -0.05);
 
-  // Sector 3: Yellow Detonation Cable Spool Drum + Explosives Crate
+  // Sector 3: Detonation Cable Spool Drum + Explosives Crate
   const spool = new MeshBuilder3D();
-  addAmmoCrate(spool, -0.22, 0.04, 0.54, -0.15, [0.46, 0.36, 0.18]);
-  spool.addCylinder(-0.46, 0.18, 0.36, 0.11, 0.11, 0.16, 'x', 10, [0.90, 0.72, 0.14], { spec: 0.45 });
-  spool.addBox(-0.46, 0.08, 0.36, 0.22, 0.08, 0.18, DARK_METAL);
+  addAmmoCrate(spool, -0.22, 0.0, 0.54, -0.15, [0.38, 0.30, 0.16]);
+  spool.addCylinder(-0.46, 0.15, 0.36, 0.105, 0.105, 0.15, 'x', 10, [0.76, 0.62, 0.18], { spec: 0.40 });
+  spool.addBox(-0.46, 0.05, 0.36, 0.20, 0.07, 0.17, DARK_METAL);
 
   return new UnitRig3D('eng', [
     new RigNode3D('hull', hull),
@@ -260,7 +253,7 @@ function buildEngineerRig(pal) {
     new RigNode3D('hesco_wall', gabions, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('demo_spool', spool, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.60, 0.18, 0.0], [0.22, 0.14, 0.42], [-0.48, 0.24, -0.16], [-0.42, 0.18, 0.40]],
+    sectorCenters: [[0.60, 0.16, 0.0], [0.22, 0.12, 0.42], [-0.48, 0.22, -0.16], [-0.42, 0.16, 0.40]],
     boundsRadius: 1.08,
     camDist: 3.5,
     camHeight: 1.5
@@ -271,63 +264,59 @@ function buildEngineerRig(pal) {
 
 function buildAtgmRig(pal) {
   const hull = new MeshBuilder3D();
-  hull.addCylinder(0, 0.03, 0, 0.72, 0.78, 0.06, 'y', 10, EARTH_DARK, { spec: 0.06 });
+  // Sloped earthen ambush berm feathered naturally into soil (ZERO flat plinth!)
+  hull.addSlopedEarthBerm(0.08, 0.0, 0.0, 0.44, 0.86, 0.16, -Math.PI * 0.58, Math.PI * 0.58, 12, EARTH_DARK);
 
-  // 2-man ATGM crew: gunner kneeling behind sight + assistant loader with spare canisters
-  hull.addSoldier3D(-0.22, 0.04, 0.20, -0.18, pal, { scale: 0.98, pose: 'kneel', weapon: 'none' });
-  hull.addSoldier3D(-0.18, 0.04, -0.28, 0.25, pal, { scale: 0.95, pose: 'kneel', weapon: 'rifle' });
-  hull.addBox(-0.54, 0.18, 0.36, 0.04, 0.12, 0.22, pal.iff, { heat: 0.22 });
+  // 2-man ATGM crew: kneeling operator at launch sight + shoulder-aiming assistant spotter!
+  hull.addSoldier3D(-0.22, 0.0,  0.22, -0.18, pal, { scale: 0.98, pose: 'kneel', weapon: 'none' });
+  hull.addSoldier3D(-0.18, 0.0, -0.28,  0.14, pal, { scale: 0.96, pose: 'atgm',  weapon: 'atgm' });
+  hull.addBox(-0.54, 0.15, 0.36, 0.036, 0.10, 0.20, pal.iff, { heat: 0.22 });
 
   // Rotating ATGM Tripod + Launch Tube + Thermal CLU Sight (`turret` animRole!)
   const launcher = new MeshBuilder3D();
-  // 3 splayed steel tripod legs
   for (const [lx, lz, rx, rz] of [[0.14, 0.0, 0, 0.42], [-0.10, 0.14, -0.38, -0.22], [-0.10, -0.14, 0.38, -0.22]]) {
-    launcher.addCylinder(lx, -0.22, lz, 0.016, 0.018, 0.48, 'y', 6, DARK_METAL, { rotX: rx, rotZ: rz, spec: 0.55 });
+    launcher.addCylinder(lx, -0.22, lz, 0.015, 0.017, 0.48, 'y', 6, DARK_METAL, { rotX: rx, rotZ: rz, spec: 0.55 });
   }
-  // Elevation traverse pedestal
-  launcher.addCylinder(0, -0.02, 0, 0.055, 0.065, 0.14, 'y', 8, GUN_STEEL, { spec: 0.5 });
-  // Long ATGM Missile Container Tube (Kornet / Stugna / TOW silhouette)
-  launcher.addCylinder(0.06, 0.10, 0, 0.068, 0.068, 0.98, 'x', 10, [0.28, 0.38, 0.24], { spec: 0.36, heat: 0.42 });
-  // Flared front & rear protective end-caps
-  launcher.addCylinder(0.55, 0.10, 0, 0.082, 0.072, 0.08, 'x', 10, [0.16, 0.18, 0.16], { heat: 0.65 });
-  launcher.addCylinder(-0.44, 0.10, 0, 0.078, 0.085, 0.09, 'x', 10, [0.22, 0.20, 0.18], { heat: 0.55 });
-  // Boxy Thermal CLU Optical Guidance Unit mounted on side of tube
-  launcher.addBeveledBox(0.08, 0.12, 0.12, 0.24, 0.14, 0.12, [0.18, 0.20, 0.22], 0.015, { spec: 0.48, heat: 0.58 });
-  launcher.addCylinder(0.21, 0.12, 0.12, 0.036, 0.036, 0.04, 'x', 8, [0.18, 0.68, 0.88], { spec: 0.92, heat: 0.52 });
+  launcher.addCylinder(0, -0.02, 0, 0.052, 0.062, 0.14, 'y', 8, GUN_STEEL, { spec: 0.5 });
+  launcher.addCylinder(0.06, 0.10, 0, 0.064, 0.064, 0.98, 'x', 10, [0.23, 0.30, 0.20], { spec: 0.34, heat: 0.42 });
+  launcher.addCylinder(0.55, 0.10, 0, 0.078, 0.068, 0.08, 'x', 10, [0.15, 0.17, 0.15], { heat: 0.65 });
+  launcher.addCylinder(-0.44, 0.10, 0, 0.074, 0.080, 0.09, 'x', 10, [0.20, 0.18, 0.16], { heat: 0.55 });
+  launcher.addBeveledBox(0.08, 0.12, 0.12, 0.23, 0.13, 0.11, [0.16, 0.18, 0.20], 0.014, { spec: 0.48, heat: 0.58 });
+  launcher.addCylinder(0.20, 0.12, 0.12, 0.034, 0.034, 0.04, 'x', 8, [0.16, 0.58, 0.76], { spec: 0.90, heat: 0.52 });
 
-  // Sector 0: Curved low sandbag ambush parapet
+  // Sector 0: Curved low rounded sandbag ambush parapet
   const frontBags = new MeshBuilder3D();
-  frontBags.addSandbagRow(0.46, 0.02, -0.48, 0.58, 0.0, 4, 2, SANDBAG, 0.062);
-  frontBags.addSandbagRow(0.58, 0.02,  0.0, 0.46, 0.48, 4, 2, SANDBAG, 0.062);
+  frontBags.addSandbagRow(0.46, 0.0, -0.46, 0.58, 0.0, 4, 2, SANDBAG, 0.056);
+  frontBags.addSandbagRow(0.58, 0.0,  0.0, 0.46, 0.46, 4, 2, SANDBAG, 0.056);
 
-  // Sector 1: Rack of 3 Spare ATGM Missile Canisters ready for reload!
+  // Sector 1: Rack of 3 Spare ATGM Missile Canisters
   const spares = new MeshBuilder3D();
-  spares.addBox(-0.42, 0.08, -0.34, 0.72, 0.06, 0.32, LOG_WOOD);
+  spares.addBox(-0.42, 0.04, -0.34, 0.72, 0.05, 0.32, LOG_WOOD);
   for (let i = 0; i < 3; i++) {
-    spares.addCylinder(-0.42, 0.16, -0.44 + i * 0.10, 0.048, 0.048, 0.74, 'x', 8, [0.26, 0.36, 0.22], { rotY: 0.15, spec: 0.35 });
-    spares.addCylinder(-0.04, 0.16, -0.44 + i * 0.10, 0.052, 0.052, 0.05, 'x', 8, [0.86, 0.64, 0.16], { rotY: 0.15 });
+    spares.addCylinder(-0.42, 0.12, -0.44 + i * 0.10, 0.044, 0.044, 0.74, 'x', 8, [0.22, 0.29, 0.19], { rotY: 0.15, spec: 0.34 });
+    spares.addCylinder(-0.04, 0.12, -0.44 + i * 0.10, 0.048, 0.048, 0.05, 'x', 8, [0.72, 0.54, 0.16], { rotY: 0.15 });
   }
 
-  // Sector 2: Overhead camouflage scrim net & foliage brush
+  // Sector 2: Draped sagging camouflage scrim net with ragged edges!
   const camo = new MeshBuilder3D();
-  camo.addCylinder(-0.48, 0.36, -0.44, 0.014, 0.014, 0.68, 'y', 5, LOG_WOOD);
-  camo.addCylinder(-0.48, 0.36,  0.42, 0.014, 0.014, 0.68, 'y', 5, LOG_WOOD);
-  camo.addBox(-0.32, 0.68, -0.02, 0.56, 0.03, 0.92, CAMO_NET, { rotZ: 0.12, spec: 0.06 });
+  camo.addCylinder(-0.48, 0.33, -0.44, 0.013, 0.013, 0.66, 'y', 5, LOG_WOOD);
+  camo.addCylinder(-0.48, 0.33,  0.42, 0.013, 0.013, 0.66, 'y', 5, LOG_WOOD);
+  camo.addDrapedCloth(-0.32, 0.64, -0.02, 0.64, 0.96, 5, 6, 0.085, 0.065, CAMO_NET, { tiltZ: 0.10 });
 
-  // Sector 3: Remote Stugna-style Control Console Briefcase + Battery Pack
+  // Sector 3: Remote Stugna-style Control Console Briefcase
   const consoleBox = new MeshBuilder3D();
-  consoleBox.addBeveledBox(-0.48, 0.11, 0.20, 0.24, 0.14, 0.28, DARK_METAL, 0.015, { heat: 0.62 });
-  consoleBox.addBox(-0.36, 0.22, 0.20, 0.02, 0.14, 0.22, [0.14, 0.66, 0.78], { rotZ: 0.22, spec: 0.85, heat: 0.72 });
+  consoleBox.addBeveledBox(-0.48, 0.07, 0.20, 0.24, 0.13, 0.26, DARK_METAL, 0.014, { heat: 0.62 });
+  consoleBox.addBox(-0.36, 0.18, 0.20, 0.02, 0.13, 0.20, [0.14, 0.56, 0.68], { rotZ: 0.22, spec: 0.80, heat: 0.72 });
 
   return new UnitRig3D('atg', [
     new RigNode3D('hull', hull),
-    new RigNode3D('atgm_launcher', launcher, { parent: 'hull', pivot: [0.14, 0.42, 0], animRole: 'turret' }),
+    new RigNode3D('atgm_launcher', launcher, { parent: 'hull', pivot: [0.14, 0.39, 0], animRole: 'turret' }),
     new RigNode3D('front_bags', frontBags, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('spare_missiles', spares, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('camo_net', camo, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('remote_console', consoleBox, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.54, 0.16, 0.0], [-0.40, 0.18, -0.34], [-0.30, 0.68, 0.0], [-0.46, 0.18, 0.20]],
+    sectorCenters: [[0.54, 0.14, 0.0], [-0.40, 0.14, -0.34], [-0.30, 0.64, 0.0], [-0.46, 0.14, 0.20]],
     boundsRadius: 1.08,
     camDist: 3.5,
     camHeight: 1.5
@@ -338,66 +327,66 @@ function buildAtgmRig(pal) {
 
 function buildMortarRig(pal) {
   const hull = new MeshBuilder3D();
-  // Circular sunken mortar pit berm
-  hull.addCylinder(0, 0.05, 0, 0.76, 0.84, 0.10, 'y', 12, EARTH_DARK, { spec: 0.06, heat: 0.08 });
+  // Natural sloped circular earthen mortar pit berm feathered cleanly into soil!
+  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.50, 0.90, 0.19, 0, Math.PI * 2, 16, EARTH_DARK);
   // Heavy circular stamped-steel mortar baseplate in center
-  hull.addCylinder(0.02, 0.12, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
+  hull.addCylinder(0.02, 0.03, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
 
   // 2-man mortar crew: standing loader dropping shell + kneeling elevation gunner
-  hull.addSoldier3D(-0.18, 0.08,  0.30, -0.55, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
-  hull.addSoldier3D(-0.28, 0.08, -0.24,  0.42, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
-  hull.addBox(-0.56, 0.24, -0.32, 0.04, 0.12, 0.22, pal.iff, { heat: 0.22 });
+  hull.addSoldier3D(-0.18, 0.0,  0.30, -0.55, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  hull.addSoldier3D(-0.28, 0.0, -0.24,  0.42, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
+  hull.addBox(-0.56, 0.20, -0.32, 0.036, 0.10, 0.20, pal.iff, { heat: 0.22 });
 
   // Turret node: bipod & sight cradle
   const bipod = new MeshBuilder3D();
-  bipod.addCylinder(0.18, 0.24,  0.14, 0.018, 0.020, 0.56, 'y', 6, DARK_METAL, { rotX: -0.24, rotZ: -0.22, spec: 0.55 });
-  bipod.addCylinder(0.18, 0.24, -0.14, 0.018, 0.020, 0.56, 'y', 6, DARK_METAL, { rotX:  0.24, rotZ: -0.22, spec: 0.55 });
+  bipod.addCylinder(0.18, 0.24,  0.14, 0.017, 0.019, 0.56, 'y', 6, DARK_METAL, { rotX: -0.24, rotZ: -0.22, spec: 0.55 });
+  bipod.addCylinder(0.18, 0.24, -0.14, 0.017, 0.019, 0.56, 'y', 6, DARK_METAL, { rotX:  0.24, rotZ: -0.22, spec: 0.55 });
   bipod.addBox(0.24, 0.46, 0.0, 0.10, 0.08, 0.26, GUN_STEEL, { spec: 0.5 });
 
-  // Barrel node: High-angle 82mm mortar tube with muzzle ring (recoils on fire!)
+  // Barrel node: High-angle 82mm mortar tube with muzzle ring
   const tube = new MeshBuilder3D();
-  tube.addCylinder(0.38, 0.0, 0, 0.052, 0.060, 0.94, 'x', 10, [0.22, 0.25, 0.24], { spec: 0.58, heat: 0.86 });
-  tube.addCylinder(0.84, 0.0, 0, 0.068, 0.064, 0.08, 'x', 10, DARK_METAL, { spec: 0.65, heat: 0.94 });
-  tube.addCylinder(-0.06, 0.0, 0, 0.072, 0.058, 0.12, 'x', 10, GUN_STEEL, { heat: 0.72 });
+  tube.addCylinder(0.38, 0.0, 0, 0.050, 0.058, 0.94, 'x', 10, [0.20, 0.23, 0.22], { spec: 0.58, heat: 0.86 });
+  tube.addCylinder(0.84, 0.0, 0, 0.066, 0.062, 0.08, 'x', 10, DARK_METAL, { spec: 0.65, heat: 0.94 });
+  tube.addCylinder(-0.06, 0.0, 0, 0.070, 0.056, 0.12, 'x', 10, GUN_STEEL, { heat: 0.72 });
 
-  // Sector 0: Circular protective sandbag revetment wall
+  // Sector 0: Circular protective rounded sandbag revetment wall
   const revetment = new MeshBuilder3D();
-  revetment.addSandbagRow(0.56, 0.06, -0.50, 0.64, 0.0, 4, 3, SANDBAG, 0.062);
-  revetment.addSandbagRow(0.64, 0.06,  0.0, 0.56, 0.50, 4, 3, SANDBAG, 0.062);
+  revetment.addSandbagRow(0.56, 0.06, -0.48, 0.64, 0.0, 4, 2, SANDBAG, 0.056);
+  revetment.addSandbagRow(0.64, 0.06,  0.0, 0.56, 0.48, 4, 2, SANDBAG, 0.056);
 
-  // Sector 1: Timber pit lining & aiming stakes
+  // Sector 1: Aiming stakes + flank bags
   const stakes = new MeshBuilder3D();
   for (const [sx, sz] of [[0.46, -0.58], [0.46, 0.58]]) {
-    stakes.addCylinder(sx, 0.36, sz, 0.012, 0.012, 0.66, 'y', 5, [0.90, 0.24, 0.18]);
-    stakes.addCylinder(sx, 0.46, sz, 0.014, 0.014, 0.16, 'y', 5, [0.94, 0.94, 0.94]);
+    stakes.addCylinder(sx, 0.34, sz, 0.011, 0.011, 0.64, 'y', 5, [0.76, 0.22, 0.18]);
+    stakes.addCylinder(sx, 0.44, sz, 0.013, 0.013, 0.15, 'y', 5, [0.84, 0.84, 0.82]);
   }
-  stakes.addSandbagRow(-0.56, 0.06, -0.48, 0.42, -0.58, 5, 2, SANDBAG, 0.058);
+  stakes.addSandbagRow(-0.56, 0.06, -0.48, 0.42, -0.58, 5, 2, SANDBAG, 0.054);
 
-  // Sector 2: Open mortar-shell wooden trays with finned bombs visible!
+  // Sector 2: Open mortar-shell trays with smooth Lathe 82mm finned bombs!
   const shells = new MeshBuilder3D();
-  addAmmoCrate(shells, -0.44, 0.08, 0.40, 0.25);
-  addAmmoCrate(shells, -0.50, 0.08, 0.06, -0.10);
-  // 4 upright grey 82mm mortar shells standing beside crate
+  addAmmoCrate(shells, -0.44, 0.02, 0.40, 0.25);
+  addAmmoCrate(shells, -0.50, 0.02, 0.06, -0.10);
+  const mortarShellProf = [
+    [-0.12, 0.014], [-0.07, 0.016], [-0.02, 0.032], [0.05, 0.030], [0.10, 0.014], [0.125, 0.004, [0.76, 0.62, 0.22]]
+  ];
   for (let i = 0; i < 4; i++) {
-    const oz = -0.06 + i * 0.07;
-    shells.addCylinder(-0.34, 0.22, oz, 0.022, 0.032, 0.24, 'y', 7, [0.36, 0.40, 0.36], { spec: 0.45 });
-    shells.addCylinder(-0.34, 0.35, oz, 0.008, 0.022, 0.06, 'y', 6, [0.85, 0.68, 0.22], { spec: 0.65 });
+    shells.addLathe(-0.34, 0.16, -0.06 + i * 0.07, mortarShellProf, 'y', 8, [0.30, 0.33, 0.30], { spec: 0.44 });
   }
 
-  // Sector 3: Rear sandbag blast wall & rangefinder tripod
+  // Sector 3: Rear sandbag blast wall
   const rearWall = new MeshBuilder3D();
-  rearWall.addSandbagRow(-0.62, 0.06, -0.42, -0.60, 0.44, 5, 2, SANDBAG, 0.06);
+  rearWall.addSandbagRow(-0.62, 0.06, -0.42, -0.60, 0.44, 5, 2, SANDBAG, 0.056);
 
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
-    new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.14, 0], animRole: 'turret' }),
+    new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.06, 0], animRole: 'turret' }),
     new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, 0.96], animRole: 'barrel' }),
     new RigNode3D('front_revetment', revetment, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('aiming_stakes', stakes, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('mortar_shells', shells, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_revetment', rearWall, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.58, 0.24, 0.0], [0.46, 0.38, -0.54], [-0.42, 0.22, 0.24], [-0.60, 0.20, 0.0]],
+    sectorCenters: [[0.58, 0.22, 0.0], [0.46, 0.36, -0.54], [-0.42, 0.18, 0.24], [-0.60, 0.18, 0.0]],
     boundsRadius: 1.12,
     camDist: 3.6,
     camHeight: 1.7
@@ -520,10 +509,10 @@ function buildFortificationRig(pal) {
     wire.addCylinder(wx, 0.16, wz, 0.12, 0.12, 0.04, 'x', 8, [0.54, 0.56, 0.58], { spec: 0.7, noCaps: true });
   }
 
-  // Sector 2: Roof camouflage net & stacked roof sandbags
+  // Sector 2: Draped sagging roof camouflage net with ragged edges & stacked rounded roof sandbags
   const roofCamo = new MeshBuilder3D();
-  roofCamo.addBox(0, 0.80, 0, 1.06, 0.04, 1.02, CAMO_NET, { spec: 0.06, heat: 0.10 });
-  roofCamo.addSandbagRow(0.32, 0.78, -0.36, 0.32, 0.36, 4, 1, SANDBAG, 0.058);
+  roofCamo.addDrapedCloth(0, 0.80, 0, 1.18, 1.12, 5, 5, 0.04, 0.07, CAMO_NET);
+  roofCamo.addSandbagRow(0.32, 0.78, -0.36, 0.32, 0.36, 4, 1, SANDBAG, 0.054);
 
   // Sector 3: Rear armored blast hatch & stacked ammo crates
   const rearEntry = new MeshBuilder3D();

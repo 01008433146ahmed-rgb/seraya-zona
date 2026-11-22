@@ -17,60 +17,73 @@ const ROTOR_BLUR = [0.26, 0.28, 0.31];
 const GLASS = [0.10, 0.20, 0.28];
 
 /**
- * Shared 3D Battlefield UAV Launch Position Diorama:
- * Half-sunken timber dugout, curved sandbags, 2 operators in helmets & FPV goggles,
- * camo canopy on poles, relay antenna tripod / fiber spool, and battery cases.
+ * Shared 3D Battlefield UAV Launch Position Diorama (ZERO boxy dugout plinths!):
+ * Natural sloped earthen foxhole berm feathered into terrain, rounded sandbags,
+ * 2 smoothly sculpted operators leaning over RC/tablet, sagging ragged camo net,
+ * directional patch-antenna mast / fiber spool, AND tilted launch catapult for Recon UAV!
  */
 function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   const base = new MeshBuilder3D();
-  // Dugout timber bunker & earthen berm
-  base.addBox(-0.18, 0.16, -0.14, 0.86, 0.32, 0.72, [0.26, 0.22, 0.17], { taperTopX: 0.9, taperTopZ: 0.9, heat: 0.12 });
-  for (let i = -0.26; i <= 0.26; i += 0.13) {
-    base.addCylinder(-0.18, 0.34, -0.14 + i, 0.052, 0.052, 0.80, 'x', 6, LOG_WOOD, { heat: 0.10 });
-  }
-  // Curved protective sandbag wall in front
-  base.addSandbagRow(-0.62, 0.0, 0.44, 0.56, 0.44, 5, 2, SANDBAG, 0.06);
-  base.addSandbagRow(0.56, 0.0, 0.44, 0.62, -0.24, 3, 2, SANDBAG, 0.06);
+  // Natural crescent earthen foxhole berm blending smoothly into battlefield soil
+  base.addSlopedEarthBerm(-0.08, 0.0, -0.04, 0.42, 0.84, 0.16, Math.PI * 0.45, Math.PI * 1.65, 12, [0.21, 0.17, 0.12]);
+  // Interlocking rounded sandbags protecting operators
+  base.addSandbagRow(-0.56, 0.0, 0.44, 0.50, 0.44, 5, 2, SANDBAG, 0.054);
+  base.addSandbagRow(0.50, 0.0, 0.44, 0.56, -0.22, 3, 2, SANDBAG, 0.054);
 
-  // Two volumetric 3D UAV operators wearing helmets, chunky black FPV goggles & RC controllers!
+  // Two sculpted modern UAV operators leaning forward over RC transmitter / rugged tablet
   base.addSoldier3D(0.18, 0.0, 0.14, -0.35, pal, { scale: 0.96, pose: 'fpv_op' });
   base.addSoldier3D(-0.22, 0.0, 0.22, 0.28, pal, { scale: 0.92, pose: 'fpv_op' });
 
-  // Faction IFF pennant on dugout
-  base.addBox(-0.56, 0.26, 0.20, 0.04, 0.14, 0.24, pal.iff, { heat: 0.25 });
-
-  // Sector 0: Stretched volumetric camouflage net canopy over 4 corner poles
-  const canopy = new MeshBuilder3D();
-  for (const [px, pz] of [[-0.58, -0.46], [0.22, -0.46], [-0.58, 0.24], [0.22, 0.24]]) {
-    canopy.addCylinder(px, 0.32, pz, 0.015, 0.015, 0.64, 'y', 5, LOG_WOOD);
+  // For fixed-wing Recon UAV ('rec'): realistic tilted aluminum launch catapult rail right next to operator!
+  if (kind === 'rec') {
+    const railCol = [0.34, 0.36, 0.38];
+    // Twin A-frame tripod legs supporting angled launch rail
+    base.addSmoothCapsule([0.28, 0.0, -0.34], [0.42, 0.44, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
+    base.addSmoothCapsule([0.56, 0.0, -0.34], [0.42, 0.44, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
+    base.addSmoothCapsule([-0.26, 0.0, -0.32], [-0.14, 0.20, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
+    // Tilted 22° dual-rail aluminum launch track + bungee carriage sled
+    base.addSmoothCapsule([-0.24, 0.18, -0.28], [0.58, 0.52, -0.28], 0.014, 0.014, 6, railCol, { spec: 0.55 });
+    base.addSmoothCapsule([-0.24, 0.18, -0.20], [0.58, 0.52, -0.20], 0.014, 0.014, 6, railCol, { spec: 0.55 });
+    base.addBox(0.16, 0.36, -0.24, 0.16, 0.03, 0.12, [0.58, 0.48, 0.18], { rotZ: 0.39, spec: 0.40 });
   }
-  canopy.addBox(-0.18, 0.63, -0.11, 0.88, 0.035, 0.78, CAMO_NET, { spec: 0.08, heat: 0.12 });
 
-  // Sector 1: Tall Relay Antenna Tripod Mast OR Glowing Optical-Fiber Spool Drum
+  // Subtle low faction tactical marker
+  base.addBox(-0.54, 0.22, 0.20, 0.032, 0.11, 0.20, pal.iff, { heat: 0.25 });
+
+  // Sector 0: Draped sagging camouflage net canopy with ragged tattered edges on wooden stakes!
+  const canopy = new MeshBuilder3D();
+  for (const [px, pz] of [[-0.56, -0.44], [0.22, -0.44], [-0.56, 0.24], [0.22, 0.24]]) {
+    canopy.addSmoothCapsule([px, 0.0, pz], [px, 0.62, pz], 0.015, 0.012, 5, LOG_WOOD);
+  }
+  canopy.addDrapedCloth(-0.17, 0.62, -0.10, 0.90, 0.80, 5, 5, 0.08, 0.065, CAMO_NET);
+
+  // Sector 1: Collapsible Directional Patch-Antenna Tripod Mast OR Smooth Fiber-Optic Spool Drum
   const mast = new MeshBuilder3D();
   if (kind === 'fpv_fiber') {
-    // Oversized tactical fiber-optic cable drum + angled unspooling filament up to drone!
-    mast.addBox(0.46, 0.14, -0.18, 0.28, 0.16, 0.28, [0.16, 0.20, 0.24]);
-    mast.addCylinder(0.46, 0.28, -0.18, 0.13, 0.13, 0.22, 'x', 10, [0.18, 0.76, 0.98], { spec: 0.65, heat: 0.35 });
-    mast.addCylinder(0.46, 0.28, -0.18, 0.16, 0.16, 0.03, 'x', 10, [0.85, 0.68, 0.22]);
-    // Thin gleaming 3D fiber cable running from spool up to hovering quadcopter
-    mast.addCylinder(0.28, 0.68, -0.09, 0.008, 0.008, 0.88, 'y', 5, [0.55, 0.92, 1.0], { rotZ: 0.42, spec: 0.9, heat: 0.45 });
+    mast.addBox(0.46, 0.08, -0.18, 0.24, 0.12, 0.24, [0.16, 0.19, 0.22]);
+    const spoolProf = [
+      [-0.11, 0.14, [0.54, 0.46, 0.22]],
+      [-0.09, 0.11, [0.18, 0.58, 0.72]],
+      [ 0.09, 0.11, [0.18, 0.58, 0.72]],
+      [ 0.11, 0.14, [0.54, 0.46, 0.22]]
+    ];
+    mast.addLathe(0.46, 0.22, -0.18, spoolProf, 'x', 12, [0.18, 0.58, 0.72], { spec: 0.55, heat: 0.35 });
+    mast.addSmoothCapsule([0.44, 0.28, -0.18], [0.10, 1.04, 0.0], 0.005, 0.004, 4, [0.46, 0.82, 0.92], { spec: 0.85, heat: 0.40 });
   } else {
-    // Collapsible tripod legs + tall relay mast + patch directional antenna panel
-    for (const [lx, lz, rz] of [[0.44, -0.34, 0.25], [0.58, -0.22, -0.25], [0.40, -0.16, 0.12]]) {
-      mast.addCylinder(lx, 0.18, lz, 0.012, 0.012, 0.40, 'y', 4, DARK_METAL, { rotZ: rz });
+    for (const [lx, lz] of [[0.40, -0.36], [0.60, -0.22], [0.38, -0.14]]) {
+      mast.addSmoothCapsule([lx, 0.0, lz], [0.47, 0.36, -0.24], 0.011, 0.009, 5, DARK_METAL);
     }
-    mast.addCylinder(0.47, 0.66, -0.24, 0.016, 0.020, 1.02, 'y', 6, [0.62, 0.66, 0.70]);
-    mast.addBox(0.50, 1.12, -0.24, 0.06, 0.20, 0.22, kind === 'rec' ? [0.22, 0.74, 0.96] : [0.88, 0.66, 0.22], { spec: 0.5 });
+    mast.addSmoothCapsule([0.47, 0.22, -0.24], [0.47, 1.12, -0.24], 0.016, 0.011, 6, [0.48, 0.50, 0.54]);
+    // Directional patch antenna panel + small helical feed
+    mast.addBeveledBox(0.50, 1.08, -0.24, 0.045, 0.18, 0.20, kind === 'rec' ? [0.22, 0.52, 0.64] : [0.58, 0.46, 0.20], 0.008, { spec: 0.45 });
   }
 
-  // Sector 3: Stacked LiPo battery cases, Pelican cases & ground laptop
+  // Sector 3: Stacked LiPo battery cases & rugged field laptop
   const crates = new MeshBuilder3D();
-  crates.addBeveledBox(-0.48, 0.09, -0.44, 0.28, 0.16, 0.20, [0.20, 0.24, 0.20], 0.015, { heat: 0.52 });
-  crates.addBeveledBox(-0.18, 0.08, -0.48, 0.26, 0.14, 0.18, [0.46, 0.36, 0.18], 0.015, { heat: 0.45 });
-  // Rugged field tablet/laptop glowing screen on crate
-  crates.addBox(-0.18, 0.17, -0.46, 0.16, 0.02, 0.12, DARK_METAL, { heat: 0.68 });
-  crates.addBox(-0.18, 0.23, -0.52, 0.16, 0.11, 0.02, [0.18, 0.72, 0.88], { rotX: -0.25, spec: 0.8, heat: 0.75 });
+  crates.addBeveledBox(-0.48, 0.08, -0.44, 0.26, 0.15, 0.19, [0.18, 0.21, 0.18], 0.015, { heat: 0.52 });
+  crates.addBeveledBox(-0.18, 0.07, -0.48, 0.24, 0.13, 0.17, [0.36, 0.29, 0.16], 0.015, { heat: 0.45 });
+  crates.addBox(-0.18, 0.15, -0.46, 0.16, 0.018, 0.12, DARK_METAL, { heat: 0.68 });
+  crates.addBox(-0.18, 0.21, -0.52, 0.16, 0.105, 0.016, [0.16, 0.56, 0.68], { rotX: -0.25, spec: 0.78, heat: 0.75 });
 
   return [
     new RigNode3D('hull', base),
@@ -80,51 +93,64 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   ];
 }
 
-// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter (Matte Carbon X-Frame,
-//           LiPo Battery Pack, Slung PG-7V Warhead & Motion-Blur Rotor Discs!) ──
+// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter (Contoured Tapered Carbon Frame,
+//           Smooth Nose Camera, Sculpted Lathe PG-7V Warhead & Motion-Blur Rotor Discs!) ──
 
 function buildFpvRig(pal, isFiber = false) {
   const nodes = buildUavCrewBaseNodes(pal, isFiber ? 'fpv_fiber' : 'fpv');
 
   const drone = new MeshBuilder3D();
-  // Razor-slim matte-black carbon fiber X-frame arms + dual top/bottom standoff plates (ZERO cartoon thick crosses!)
-  drone.addBox(0, 0, 0, 0.54, 0.011, 0.020, CARBON, { rotY:  0.785, spec: 0.38, heat: 0.45 });
-  drone.addBox(0, 0, 0, 0.54, 0.011, 0.020, CARBON, { rotY: -0.785, spec: 0.38, heat: 0.45 });
-  drone.addBox(0, 0.012, 0, 0.19, 0.010, 0.095, CARBON, { spec: 0.36 });
-  drone.addBox(0, 0.044, 0, 0.17, 0.010, 0.085, CARBON, { spec: 0.36 });
-  // Top-mounted 6S LiPo battery brick wrapped in matte tape + black zip-tie straps!
-  drone.addBeveledBox(-0.02, 0.072, 0, 0.14, 0.048, 0.068, [0.14, 0.15, 0.17], 0.008, { spec: 0.30, heat: 0.82 });
-  drone.addBox(0.01, 0.073, 0, 0.016, 0.052, 0.072, [0.06, 0.06, 0.07]);
-  drone.addBox(-0.05, 0.073, 0, 0.016, 0.052, 0.072, [0.06, 0.06, 0.07]);
-  // Tiny front FPV wide-angle lens camera + rear VTX dipole/clover antenna OR fiber-optic micro-spool!
-  drone.addCylinder(0.10, 0.032, 0, 0.018, 0.020, 0.034, 'x', 8, DARK_METAL, { spec: 0.85, heat: 0.65 });
+  // Contoured tapered carbon X-frame arms (smooth capsules radiating from central fuselage deck)
+  const armTips = [[0.195, 0.195], [-0.195, 0.195], [0.195, -0.195], [-0.195, -0.195]];
+  for (const [mx, mz] of armTips) {
+    drone.addSmoothCapsule([mx * 0.22, 0.0, mz * 0.22], [mx, 0.008, mz], 0.014, 0.009, 6, CARBON, { spec: 0.40, heat: 0.46 });
+    // Brushless motor bell housing
+    drone.addCylinder(mx, 0.022, mz, 0.022, 0.024, 0.032, 'y', 10, DARK_METAL, { spec: 0.55, heat: 0.94 });
+  }
+  // Dual streamlined carbon deck plates + protective side camera cage plates
+  drone.addBeveledBox(0, 0.010, 0, 0.21, 0.012, 0.092, CARBON, 0.005, { spec: 0.38 });
+  drone.addBeveledBox(-0.01, 0.044, 0, 0.18, 0.010, 0.082, CARBON, 0.004, { spec: 0.38 });
+  // Smoothly sculpted top-mounted 6S LiPo battery pack + black velcro straps
+  drone.addSmoothEllipsoid(-0.02, 0.072, 0, 0.082, 0.028, 0.038, [0.13, 0.14, 0.16], { rings: 5, segs: 8, spec: 0.30, heat: 0.82 });
+  drone.addBox( 0.01, 0.072, 0, 0.014, 0.056, 0.074, [0.05, 0.05, 0.06]);
+  drone.addBox(-0.05, 0.072, 0, 0.014, 0.056, 0.074, [0.05, 0.05, 0.06]);
+  // Rounded nose FPV camera pod + dark glass wide-angle lens
+  drone.addSmoothEllipsoid(0.105, 0.032, 0, 0.024, 0.022, 0.022, DARK_METAL, { rings: 5, segs: 8, spec: 0.65, heat: 0.65 });
+  drone.addSmoothEllipsoid(0.125, 0.032, 0, 0.008, 0.015, 0.015, GLASS, { rings: 4, segs: 8, spec: 0.92 });
   if (isFiber) {
-    // Sleek compact fiber-optic bobbin spool mounted at tail
-    drone.addCylinder(-0.14, 0.032, 0, 0.034, 0.034, 0.085, 'x', 10, [0.18, 0.46, 0.58], { spec: 0.55, heat: 0.42 });
+    // Smooth cylindrical fiber-optic canister tube mounted aft
+    const tubeProf = [[-0.08, 0.022], [-0.06, 0.036], [0.06, 0.036], [0.075, 0.020]];
+    drone.addLathe(-0.15, 0.034, 0, tubeProf, 'x', 10, [0.18, 0.44, 0.56], { spec: 0.52, heat: 0.42 });
   } else {
-    drone.addCylinder(-0.13, 0.072, 0, 0.004, 0.004, 0.11, 'y', 5, DARK_METAL, { rotZ: -0.45 });
+    drone.addSmoothCapsule([-0.10, 0.04, 0], [-0.17, 0.11, 0], 0.004, 0.004, 5, DARK_METAL);
+    drone.addSmoothEllipsoid(-0.17, 0.115, 0, 0.014, 0.014, 0.014, [0.22, 0.24, 0.26], { rings: 4, segs: 6 });
   }
-  // Authentic slung PG-7V HEAT warhead cone underneath (muted olive casing, copper cone tip & contact whiskers!)
-  drone.addCylinder(-0.01, -0.046, 0, 0.030, 0.020, 0.22, 'x', 9, [0.22, 0.26, 0.17], { spec: 0.32, heat: 0.52 });
-  drone.addCylinder(0.135, -0.046, 0, 0.006, 0.030, 0.09, 'x', 9, [0.58, 0.34, 0.16], { spec: 0.56, heat: 0.58 });
-  // Twin contact detonator wire whiskers at nose
-  drone.addCylinder(0.20, -0.042,  0.014, 0.0025, 0.0025, 0.06, 'x', 4, [0.65, 0.66, 0.68]);
-  drone.addCylinder(0.20, -0.042, -0.014, 0.0025, 0.0025, 0.06, 'x', 4, [0.65, 0.66, 0.68]);
-  // 4 compact brushless motors at carbon tips
-  for (const [mx, mz] of [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]]) {
-    drone.addCylinder(mx, 0.018, mz, 0.022, 0.022, 0.034, 'y', 8, DARK_METAL, { heat: 0.94 });
-  }
+  // Sculpted Lathe PG-7V HEAT warhead slung underneath (copper piezo nose, tapered olive cone, tail tube & fins!)
+  const pg7Prof = [
+    [-0.18, 0.012, [0.18, 0.20, 0.16]],
+    [-0.09, 0.015, [0.21, 0.25, 0.16]],
+    [-0.02, 0.038, [0.23, 0.27, 0.17]],
+    [ 0.05, 0.038, [0.23, 0.27, 0.17]],
+    [ 0.14, 0.014, [0.54, 0.33, 0.16]],
+    [ 0.19, 0.004, [0.64, 0.42, 0.20]]
+  ];
+  drone.addLathe(0.01, -0.048, 0, pg7Prof, 'x', 12, [0.22, 0.26, 0.17], { spec: 0.44, heat: 0.54 });
+  // Contact detonator wire whiskers at nose + stabilizing tail fins
+  drone.addSmoothCapsule([0.18, -0.046,  0.008], [0.24, -0.036,  0.022], 0.0025, 0.002, 4, [0.64, 0.65, 0.68]);
+  drone.addSmoothCapsule([0.18, -0.046, -0.008], [0.24, -0.036, -0.022], 0.0025, 0.002, 4, [0.64, 0.65, 0.68]);
+  drone.addBox(-0.16, -0.048, 0, 0.055, 0.052, 0.006, DARK_METAL);
+  drone.addBox(-0.16, -0.048, 0, 0.055, 0.006, 0.052, DARK_METAL);
 
-  // Translucent-look ultra-thin motion-blur rotor discs + subtle blade glint (ZERO chunky white cross sticks!)
+  // Soft translucent-look motion-blur rotor discs + subtle dual blade glint
   const rotors = new MeshBuilder3D();
-  for (const [mx, mz] of [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]]) {
-    rotors.addCylinder(mx, 0, mz, 0.118, 0.118, 0.004, 'y', 14, ROTOR_BLUR, { spec: 0.48 });
-    rotors.addBox(mx, 0.003, mz, 0.22, 0.003, 0.014, [0.38, 0.40, 0.44], { spec: 0.55 });
+  for (const [mx, mz] of armTips) {
+    rotors.addCylinder(mx, 0, mz, 0.122, 0.122, 0.0035, 'y', 16, ROTOR_BLUR, { spec: 0.48 });
+    rotors.addBox(mx, 0.0025, mz, 0.225, 0.0025, 0.013, [0.38, 0.40, 0.44], { spec: 0.55 });
   }
 
   nodes.push(
     new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.08, 1.08, 0.02], animRole: 'hover', sectorIdx: 2 }),
-    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.040, 0], animRole: 'rotor' })
+    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.042, 0], animRole: 'rotor' })
   );
 
   return new UnitRig3D(isFiber ? 'fpv_fiber' : 'fpv', nodes, {
@@ -135,76 +161,125 @@ function buildFpvRig(pal, isFiber = false) {
   });
 }
 
-// ── 3. Autonomous AI Loitering Munition ("Ланцет" Double X-Wing) ──────────
+// ── 3. Autonomous AI Loitering Munition ("Ланцет" — Smooth Lathe Fuselage + Airfoil Double X-Wings!) ──
 
 function buildAiDroneRig(pal) {
   const nodes = buildUavCrewBaseNodes(pal, 'fpv');
   const lancet = new MeshBuilder3D();
-  // Sleek cylindrical grey fuselage + optical targeting seeker dome
-  lancet.addCylinder(0, 0, 0, 0.055, 0.065, 0.72, 'x', 8, [0.58, 0.62, 0.66], { spec: 0.45, heat: 0.62 });
-  lancet.addHemisphere(0.36, 0, 0, 0.055, 4, 8, [0.12, 0.16, 0.22], 0.85, 0.72, true);
-  // Signature double cruciform X-wings (front & rear!)
-  for (const wx of [0.06, -0.22]) {
-    const span = wx > 0 ? 0.74 : 0.48;
-    lancet.addBox(wx, 0, 0, 0.14, 0.02, span, [0.66, 0.70, 0.74], { rotX: 0.785, spec: 0.4 });
-    lancet.addBox(wx, 0, 0, 0.14, 0.02, span, [0.66, 0.70, 0.74], { rotX: -0.785, spec: 0.4 });
+  const bodyCol = [0.44, 0.47, 0.50];
+  const fusProf = [
+    [-0.42, 0.018], [-0.30, 0.046], [-0.08, 0.062], [0.22, 0.060], [0.34, 0.042], [0.40, 0.014, [0.12, 0.16, 0.22]]
+  ];
+  lancet.addLathe(0, 0, 0, fusProf, 'x', 12, bodyCol, { spec: 0.44, heat: 0.62 });
+  // Smooth optical target seeker dome at nose
+  lancet.addSmoothEllipsoid(0.39, 0, 0, 0.036, 0.034, 0.034, [0.11, 0.15, 0.20], { rings: 5, segs: 10, spec: 0.88, heat: 0.72 });
+  // Signature double cruciform swept X-wings (front & rear!)
+  for (const [wx, span, ch] of [[0.06, 0.78, 0.14], [-0.24, 0.50, 0.11]]) {
+    lancet.addBox(wx, 0, 0, ch, 0.016, span, [0.50, 0.53, 0.56], { rotX:  0.785, taperTopZ: 0.72, spec: 0.42 });
+    lancet.addBox(wx, 0, 0, ch, 0.016, span, [0.50, 0.53, 0.56], { rotX: -0.785, taperTopZ: 0.72, spec: 0.42 });
   }
-  lancet.addBox(0.10, 0.065, 0, 0.14, 0.02, 0.08, pal.iff);
+  // Pusher propeller blur disc at tail
+  lancet.addCylinder(-0.44, 0, 0, 0.12, 0.12, 0.005, 'x', 12, ROTOR_BLUR, { spec: 0.46 });
+  lancet.addBox(0.10, 0.062, 0, 0.13, 0.014, 0.07, pal.iff);
   nodes.push(new RigNode3D('lancet', lancet, { parent: 'hull', pivot: [0.06, 1.12, 0.02], animRole: 'hover', sectorIdx: 2 }));
   return new UnitRig3D('aid', nodes, { boundsRadius: 1.2, camDist: 3.7, camHeight: 1.65 });
 }
 
-// ── 4. Fixed-Wing Recon UAV (Орлан / Лелека: длинное крыло + оптика) ──────
+// ── 4. Fixed-Wing Recon UAV ("Орлан-10" / ZALA Aero — Smooth Lathe Fuselage,
+//       Cambered Airfoil Wing with Winglets, V-Tail, EO/FLIR Gimbal & Nose Prop!) ──
 
 function buildReconUavRig(pal) {
   const nodes = buildUavCrewBaseNodes(pal, 'rec');
   const uav = new MeshBuilder3D();
-  // Slender white/grey fuselage + twin tail booms + long high-aspect recon wing
-  uav.addCylinder(0.04, 0, 0, 0.055, 0.065, 0.64, 'x', 8, [0.76, 0.80, 0.84], { spec: 0.42, heat: 0.56 });
-  uav.addBox(0.06, 0.03, 0, 0.22, 0.024, 1.18, [0.80, 0.84, 0.88], { spec: 0.35, heat: 0.32 });
-  // Twin tail booms + H-tail stabilizer
-  uav.addCylinder(-0.22, 0.02,  0.18, 0.015, 0.015, 0.46, 'x', 6, DARK_METAL);
-  uav.addCylinder(-0.22, 0.02, -0.18, 0.015, 0.015, 0.46, 'x', 6, DARK_METAL);
-  uav.addBox(-0.44, 0.05, 0, 0.10, 0.02, 0.42, [0.74, 0.78, 0.82]);
-  // Gimbaled EO/FLIR surveillance turret sphere under belly
-  uav.addHemisphere(0.14, -0.075, 0, 0.065, 4, 8, [0.16, 0.78, 0.52], 0.8, 0.85, true);
-  // Wingtip faction stripes
-  uav.addBox(0.06, 0.046,  0.48, 0.16, 0.015, 0.12, pal.iff);
-  uav.addBox(0.06, 0.046, -0.48, 0.16, 0.015, 0.12, pal.iff);
+  const airframe = [0.64, 0.68, 0.72];
+  const airframeDark = [0.46, 0.50, 0.54];
+
+  // Sleek spindle-shaped aerodynamic Orlan-10 fuselage via Lathe (smooth Phong normals!)
+  const fusProf = [
+    [-0.56, 0.014, airframeDark],
+    [-0.36, 0.024, airframe],
+    [-0.14, 0.044, airframe],
+    [ 0.06, 0.068, airframe],
+    [ 0.24, 0.066, airframe],
+    [ 0.38, 0.046, airframeDark],
+    [ 0.45, 0.016, DARK_METAL]
+  ];
+  uav.addLathe(0, 0, 0, fusProf, 'x', 14, airframe, { spec: 0.44, heat: 0.56 });
+
+  // Spinning puller propeller motion-blur disc + spinner cone on nose (+X)
+  uav.addCylinder(0.47, 0, 0, 0.125, 0.125, 0.004, 'x', 14, ROTOR_BLUR, { spec: 0.52 });
+  uav.addBox(0.472, 0, 0, 0.004, 0.23, 0.016, [0.32, 0.34, 0.38]);
+
+  // High-aspect cambered airfoil main wing with upturned winglets!
+  uav.addAirfoilWing(0.10, 0.048, 0, 0.22, 0.13, 0.68, 0.032, -0.06, 0.035, [0.68, 0.72, 0.75], {
+    winglets: true,
+    spec: 0.38,
+    heat: 0.30
+  });
+  // Subtle wingtip tactical recognition bands
+  uav.addBox(0.06, 0.088,  0.54, 0.12, 0.012, 0.10, pal.iff);
+  uav.addBox(0.06, 0.088, -0.54, 0.12, 0.012, 0.10, pal.iff);
+
+  // Aerodynamic V-Tail / classic stabilizer empennage at rear (-X)
+  uav.addAirfoilWing(-0.48, 0.02, 0, 0.12, 0.07, 0.25, 0.016, -0.05, 0.13, airframeDark, { spec: 0.36 });
+  // Vertical tail fin
+  uav.addBox(-0.49, 0.10, 0, 0.13, 0.16, 0.014, airframeDark, { rotZ: -0.24, taperTopX: 0.58, spec: 0.38 });
+
+  // Gyro-stabilized EO/FLIR optical turret ball smoothly sculpted under belly!
+  uav.addSmoothEllipsoid(0.16, -0.072, 0, 0.058, 0.054, 0.054, [0.15, 0.17, 0.19], { rings: 6, segs: 12, spec: 0.72, heat: 0.85 });
+  uav.addSmoothEllipsoid(0.21, -0.078, 0, 0.020, 0.024, 0.024, [0.14, 0.62, 0.56], { rings: 5, segs: 8, spec: 0.96, heat: 0.90 });
 
   nodes.push(new RigNode3D('recon_uav', uav, { parent: 'hull', pivot: [0.05, 1.18, 0.0], animRole: 'hover', sectorIdx: 2 }));
-  return new UnitRig3D('rec', nodes, { boundsRadius: 1.25, camDist: 3.9, camHeight: 1.7 });
+  return new UnitRig3D('rec', nodes, { boundsRadius: 1.28, camDist: 3.9, camHeight: 1.7 });
 }
 
-// ── 5. Heavy 6-Rotor Bomber Hexacopter ("Баба Яга" с 2 минами 82мм и дисками винтов) ──
+// ── 5. Heavy 6-Rotor Bomber Hexacopter ("Баба-Яга" — Smooth Sculpted Cowling,
+//       Thermal Gimbal, Landing Skids, 2 Finned 82mm Lathe Bombs & 6 Blur Discs!) ──
 
 function buildBomberRig(pal) {
   const nodes = buildUavCrewBaseNodes(pal, 'bmb');
   const hex = new MeshBuilder3D();
-  // Slim matte carbon hexagonal hub + 6 slender tubular arms + landing skids
-  hex.addCylinder(0, 0.04, 0, 0.18, 0.20, 0.065, 'y', 6, CARBON, { spec: 0.42, heat: 0.82 });
-  hex.addBox(0, 0.095, 0, 0.22, 0.065, 0.18, [0.14, 0.15, 0.17], { heat: 0.78 }); // Dual battery pack
+  // Streamlined molded central carbon shell + twin battery pod
+  hex.addSmoothEllipsoid(0, 0.055, 0, 0.22, 0.068, 0.20, CARBON, { rings: 6, segs: 12, spec: 0.42, heat: 0.82 });
+  hex.addSmoothEllipsoid(0, 0.11, 0, 0.14, 0.042, 0.12, [0.14, 0.15, 0.17], { rings: 5, segs: 10, spec: 0.34, heat: 0.78 });
+  // Forward gyro-stabilized thermal camera gimbal ball
+  hex.addSmoothEllipsoid(0.20, -0.01, 0, 0.044, 0.042, 0.042, DARK_METAL, { rings: 5, segs: 10, spec: 0.75, heat: 0.84 });
+  hex.addSmoothEllipsoid(0.24, -0.012, 0, 0.015, 0.018, 0.018, [0.14, 0.52, 0.64], { rings: 4, segs: 8, spec: 0.94 });
+
+  // 6 tapered carbon tubular arms + cross braces + brushless motors
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    hex.addBox(Math.cos(a) * 0.22, 0.04, Math.sin(a) * 0.22, 0.40, 0.016, 0.018, CARBON, { rotY: -a });
-    hex.addCylinder(Math.cos(a) * 0.41, 0.056, Math.sin(a) * 0.41, 0.026, 0.026, 0.042, 'y', 8, DARK_METAL, { heat: 0.94 });
+    const ca = Math.cos(a), sa = Math.sin(a);
+    hex.addSmoothCapsule([ca * 0.14, 0.045, sa * 0.14], [ca * 0.43, 0.052, sa * 0.43], 0.015, 0.011, 6, CARBON, { spec: 0.40 });
+    hex.addCylinder(ca * 0.43, 0.066, sa * 0.43, 0.026, 0.028, 0.038, 'y', 10, DARK_METAL, { spec: 0.55, heat: 0.94 });
   }
-  // Landing skids + TWO visibly slung finned 82mm mortar bombs under drop rack!
-  for (const side of [-0.15, 0.15]) {
-    hex.addCylinder(0, -0.13, side, 0.012, 0.012, 0.42, 'x', 5, DARK_METAL);
-    hex.addCylinder(0, -0.065, side * 0.55, 0.036, 0.024, 0.28, 'x', 8, [0.22, 0.27, 0.18], { heat: 0.45 });
-    hex.addBox(-0.14, -0.065, side * 0.55, 0.055, 0.08, 0.08, [0.34, 0.32, 0.28]);
+  // Wide tubular landing skids with diagonal struts
+  for (const side of [-0.18, 0.18]) {
+    hex.addSmoothCapsule([-0.24, -0.15, side], [0.24, -0.15, side], 0.011, 0.011, 6, DARK_METAL);
+    hex.addSmoothCapsule([-0.10, -0.15, side], [-0.08, 0.02, side * 0.55], 0.009, 0.009, 5, DARK_METAL);
+    hex.addSmoothCapsule([ 0.10, -0.15, side], [ 0.08, 0.02, side * 0.55], 0.009, 0.009, 5, DARK_METAL);
   }
+  // Revolver bomb-drop drum + TWO sculpted Lathe finned 82mm mortar bombs!
+  hex.addCylinder(0, -0.025, 0, 0.08, 0.08, 0.18, 'x', 8, DARK_METAL, { spec: 0.45 });
+  const bombProf = [
+    [-0.15, 0.014], [-0.08, 0.016], [-0.01, 0.038], [0.06, 0.036], [0.12, 0.016], [0.15, 0.005, [0.68, 0.54, 0.20]]
+  ];
+  for (const side of [-0.085, 0.085]) {
+    hex.addLathe(0.01, -0.072, side, bombProf, 'x', 10, [0.22, 0.27, 0.18], { spec: 0.36, heat: 0.45 });
+    hex.addBox(-0.14, -0.072, side, 0.055, 0.075, 0.007, [0.30, 0.28, 0.24]);
+    hex.addBox(-0.14, -0.072, side, 0.055, 0.007, 0.075, [0.30, 0.28, 0.24]);
+  }
+  // 6 soft motion-blur rotor discs
   const rotors = new MeshBuilder3D();
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const rx = Math.cos(a) * 0.41, rz = Math.sin(a) * 0.41;
-    rotors.addCylinder(rx, 0, rz, 0.145, 0.145, 0.004, 'y', 14, ROTOR_BLUR, { spec: 0.46 });
-    rotors.addBox(rx, 0.003, rz, 0.27, 0.003, 0.016, [0.36, 0.39, 0.42], { spec: 0.52 });
+    const rx = Math.cos(a) * 0.43, rz = Math.sin(a) * 0.43;
+    rotors.addCylinder(rx, 0, rz, 0.152, 0.152, 0.004, 'y', 16, ROTOR_BLUR, { spec: 0.46 });
+    rotors.addBox(rx, 0.003, rz, 0.28, 0.003, 0.016, [0.36, 0.39, 0.42], { spec: 0.52 });
   }
   nodes.push(
     new RigNode3D('bomber_hex', hex, { parent: 'hull', pivot: [0.05, 1.15, 0.02], animRole: 'hover', sectorIdx: 2 }),
-    new RigNode3D('bomber_rotors', rotors, { parent: 'bomber_hex', pivot: [0, 0.080, 0], animRole: 'rotor' })
+    new RigNode3D('bomber_rotors', rotors, { parent: 'bomber_hex', pivot: [0, 0.090, 0], animRole: 'rotor' })
   );
   return new UnitRig3D('bmb', nodes, { boundsRadius: 1.25, camDist: 3.9, camHeight: 1.7 });
 }
