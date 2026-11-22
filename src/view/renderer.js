@@ -2981,12 +2981,9 @@ export class Renderer {
    * with a generous 30% margin so the player never has to scroll the mouse wheel manually!
    */
   /**
-   * Frame a unit's FULL reachable green movement envelope + optional extra target tiles
-   * + 2-tile breathing margin on all sides inside HUD-safe area (hard ceiling CAM <= 1.15X, dist >= 21.0).
+   * Collect unit + reachable green tiles + extra target tiles as [{x, y, elev}].
    */
-  frameUnitEnvelope3D(state, unit, reachableTiles = null, extraTiles = [], immediate = false) {
-    if (!state || !unit) return;
-    this._squadEyeActive = false;
+  _collectUnitEnvelopePoints(state, unit, reachableTiles = null, extraTiles = []) {
     const pts = [];
     const pushTile = (gx, gy) => {
       if (gx == null || gy == null) return;
@@ -2995,16 +2992,15 @@ export class Renderer {
       const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
       pts.push({ x: gx, y: gy, elev });
     };
-    pushTile(unit.x, unit.y);
+    if (unit) pushTile(unit.x, unit.y);
     const moves = Array.isArray(reachableTiles) && reachableTiles.length
       ? reachableTiles
-      : (state.selectedUnitId === unit.uid && Array.isArray(state.highlights?.move) ? state.highlights.move : []);
+      : (unit && state.selectedUnitId === unit.uid && Array.isArray(state.highlights?.move) ? state.highlights.move : []);
     if (moves.length > 0) {
       for (let i = 0; i < moves.length; i++) {
         pushTile(moves[i].x, moves[i].y);
       }
-    } else {
-      // Fallback envelope when unit has 0 AP or no move tiles: preserve comfortable tactical radius
+    } else if (unit) {
       const rad = Math.max(2, Math.min(4, unit.maxAp || 3));
       pushTile(unit.x - rad, unit.y - rad);
       pushTile(unit.x + rad, unit.y + rad);
@@ -3014,9 +3010,23 @@ export class Renderer {
         if (extraTiles[i]) pushTile(extraTiles[i].x, extraTiles[i].y);
       }
     }
-    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 900, this.viewH || 720, 2.0);
+    return pts;
+  }
 
-    // 2D / 2.5D isometric envelope framing with hard ceiling zoom <= 1.15
+  /**
+   * STEADY WARGAME CAMERA (ZOOM-OUT ONLY):
+   * Pans camera cleanly onto `unit` + its FULL green movement radius + optional target tiles.
+   * NEVER auto-zooms IN! Only zooms OUT if current zoom cuts off the movement radius / target.
+   */
+  frameUnitEnvelope3D(state, unit, reachableTiles = null, extraTiles = [], immediate = false) {
+    if (!state || !unit) return;
+    this._squadEyeActive = false;
+    const pts = this._collectUnitEnvelopePoints(state, unit, reachableTiles, extraTiles);
+    if (!pts.length) return;
+    const anchorTile = extraTiles && extraTiles.length > 0 ? null : pts[0];
+    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 1280, this.viewH || 720, 1.5, { anchorTile });
+
+    // 2D / 2.5D isometric pan + strictly ZOOM-OUT ONLY (never increases this.zoom automatically!)
     let minIsoX = Infinity, maxIsoX = -Infinity, minIsoY = Infinity, maxIsoY = -Infinity;
     for (let i = 0; i < pts.length; i++) {
       const p = this._isoFn(pts[i].x, pts[i].y, pts[i].elev);
@@ -3029,13 +3039,15 @@ export class Renderer {
       this.camTargetX = (minIsoX + maxIsoX) * 0.5;
       this.camTargetY = (minIsoY + maxIsoY) * 0.5;
       if (this._is3dActive && this.renderer3d?.camera) {
-        this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
+        // Keep 2D zoom mirror monotonic non-increasing too
+        this.zoom = Math.min(this.zoom || 1.0, this.renderer3d.camera.getZoomFactor(true));
       } else if (this.viewW > 120 && this.viewH > 120) {
-        const spanX = (maxIsoX - minIsoX) + TILE_W * 4.5;
-        const spanY = (maxIsoY - minIsoY) + TILE_H * 5.0;
+        const spanX = (maxIsoX - minIsoX) + TILE_W * 4.0;
+        const spanY = (maxIsoY - minIsoY) + TILE_H * 4.5;
         const safeW = Math.max(260, this.viewW - 140);
-        const safeH = Math.max(200, this.viewH - 200);
-        this.zoom = clamp(Math.min(safeW / Math.max(1, spanX), safeH / Math.max(1, spanY)), 0.58, 1.15);
+        const safeH = Math.max(200, this.viewH - 205);
+        const fitZoom = clamp(Math.min(safeW / Math.max(1, spanX), safeH / Math.max(1, spanY)), 0.55, 1.0);
+        this.zoom = Math.min(this.zoom || 1.0, fitZoom);
       }
       if (immediate) {
         this.camX = this.camTargetX;
@@ -3044,12 +3056,26 @@ export class Renderer {
     }
   }
 
+  /**
+   * Direct LMB click on a unit on the 3D/2D map:
+   * NEVER moves camera center and NEVER zooms in; only softly zooms out if extreme manual zoom clips the green radius!
+   */
+  ensureUnitRadiusFitsZoomOutOnly(state, unit, reachableTiles = null) {
+    if (!state || !unit) return;
+    if (!this._is3dActive || !this.renderer3d?.camera) return;
+    // Only engage if player manually zoomed WAY in (dist < 18); otherwise stay 100% motionless!
+    if ((this.renderer3d.camera.goalDistance || 26) >= 18.0) return;
+    const pts = this._collectUnitEnvelopePoints(state, unit, reachableTiles, []);
+    if (!pts.length) return;
+    this.renderer3d.camera.ensurePointsFitZoomOutOnly(pts, this.viewW || 1280, this.viewH || 720, 0.8);
+  }
+
   frameTwoTiles3D(state, tileA, tileB, immediate = false) {
     if (!state || !tileA || !tileB) return;
     this._squadEyeActive = false;
     const e1 = isInBounds(state, Math.round(tileA.x), Math.round(tileA.y)) ? getElevation(state, Math.round(tileA.x), Math.round(tileA.y)) : 0;
     const e2 = isInBounds(state, Math.round(tileB.x), Math.round(tileB.y)) ? getElevation(state, Math.round(tileB.x), Math.round(tileB.y)) : 0;
-    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 900, this.viewH || 720);
+    this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 1280, this.viewH || 720);
     const pA = this._isoFn(tileA.x, tileA.y, e1);
     const pB = this._isoFn(tileB.x, tileB.y, e2);
     const mx = (tileA.x + tileB.x) * 0.5;
@@ -3058,13 +3084,12 @@ export class Renderer {
     this.camTargetX = w.x;
     this.camTargetY = w.y;
     if (this._is3dActive && this.renderer3d?.camera) {
-      this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
+      this.zoom = Math.min(this.zoom || 1.0, this.renderer3d.camera.getZoomFactor(true));
     } else if (this.viewW > 120 && this.viewH > 120) {
       const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 4.5;
       const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 5.0;
-      const zW = Math.max(260, this.viewW - 140) / Math.max(1, dx2d);
-      const zH = Math.max(200, this.viewH - 200) / Math.max(1, dy2d);
-      this.zoom = clamp(Math.min(zW, zH), 0.62, 1.15);
+      const fitZoom = clamp(Math.min(Math.max(260, this.viewW - 140) / Math.max(1, dx2d), Math.max(200, this.viewH - 205) / Math.max(1, dy2d)), 0.55, 1.0);
+      this.zoom = Math.min(this.zoom || 1.0, fitZoom);
     }
     if (immediate) {
       this.camX = w.x;
@@ -3073,7 +3098,7 @@ export class Renderer {
   }
 
   /**
-   * Focus a single tactical target (e.g. HQ Satellite [9,4]) with hard auto-zoom ceiling (CAM <= 1.15X, dist >= 21.0).
+   * Focus a single tactical target (e.g. HQ Satellite [9,4]) strictly ZOOM-OUT ONLY (never auto-zooms in!).
    */
   focusSingleTile3D(state, gx, gy, radiusTiles = 3.5, immediate = false) {
     if (!state || gx == null || gy == null) return;
@@ -3081,16 +3106,17 @@ export class Renderer {
     const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
     const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
     const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
-    this.renderer3d?.camera.focusSingleTile(gx, gy, elev, immediate, this.viewW || 900, this.viewH || 720, radiusTiles);
+    this.renderer3d?.camera.focusSingleTile(gx, gy, elev, immediate, this.viewW || 1280, this.viewH || 720, radiusTiles);
     const w = this._isoFn(gx, gy, elev);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
     if (this._is3dActive && this.renderer3d?.camera) {
-      this.zoom = Math.min(1.15, this.renderer3d.camera.getZoomFactor(true));
+      this.zoom = Math.min(this.zoom || 1.0, this.renderer3d.camera.getZoomFactor(true));
     } else if (this.viewW > 120 && this.viewH > 120) {
       const spanX = (radiusTiles * 2 + 4) * TILE_W;
       const spanY = (radiusTiles * 2 + 4) * TILE_H;
-      this.zoom = clamp(Math.min(Math.max(260, this.viewW - 140) / spanX, Math.max(200, this.viewH - 200) / spanY), 0.65, 1.15);
+      const fitZoom = clamp(Math.min(Math.max(260, this.viewW - 140) / spanX, Math.max(200, this.viewH - 205) / spanY), 0.55, 1.0);
+      this.zoom = Math.min(this.zoom || 1.0, fitZoom);
     }
     if (immediate) {
       this.camX = w.x;

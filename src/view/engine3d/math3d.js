@@ -342,35 +342,73 @@ export function world3DToTileFloat(wx, wz) {
 export const TACTICAL_HOME_PITCH_RAD = 0.454; // ~26° live horizon tactical angle (shows sky, smoke & tall 9-story blocks!)
 export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle
 export const HIGH_OVERVIEW_PITCH_RAD = 0.785; // ~45° high tactical altitude angle
-export const AUTO_ZOOM_MIN_DIST = 21.0; // Hard ceiling for ANY auto-framing: dist >= 21.0 (>= 19.5) -> CAM <= 1.14X (<= 1.15X)!
-export const AUTO_ZOOM_MAX_CAM = 1.15;
+export const DEFAULT_TACTICAL_DIST = 25.5; // Steady default tactical overview distance (CAM ~0.95X, full squad + move radius!)
+export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
+export const MAX_TACTICAL_DIST = 58.0; // Generous ceiling so full cross-map routes always fit inside HUD!
+export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 /**
- * Compute HUD-safe viewport fraction accounting for left (300px), right (360px),
- * top (95px) and bottom (105px) HUD margins so the entire movement envelope & target stay unobstructed.
+ * Resolve exact HUD-safe pixel rectangle inside viewport (left: 300, right: 360, top: 100, bottom: 105).
+ * When canvas is already inset between DOM sidebars (#cv-wrap), maps global HUD margins cleanly into canvas space!
  */
-export function computeHudSafeFractions(viewportW = 1280, viewportH = 720) {
-  const vw = Math.max(320, viewportW || 1280);
-  const vh = Math.max(240, viewportH || 720);
-  const winW = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : Math.max(vw, 1920);
-  // If canvas spans full window, subtract full 300+360 side HUD; if canvas is already #cv-wrap between sidebars,
-  // still reserve inner HUD margin so side overlays/minimap/telemetry never clip green movement tiles!
-  const safeW = vw >= winW - 120
-    ? Math.max(320, vw - 300 - 360)
-    : Math.min(Math.max(300, vw - 140), Math.max(320, winW - 300 - 360));
-  const safeH = Math.max(220, vh - 95 - 105);
+export function resolveHudSafePixelBox(viewportW = 1920, viewportH = 1080, hudMargins = null) {
+  const vw = Math.max(320, viewportW || 1920);
+  const vh = Math.max(240, viewportH || 1080);
+  let left = hudMargins?.left ?? 300;
+  let right = hudMargins?.right ?? 360;
+  let top = hudMargins?.top ?? 100;
+  let bottom = hudMargins?.bottom ?? 105;
+
+  // If canvas is already narrower than window (inside #cv-wrap), offset global left/right sidebar widths
+  if (hudMargins == null && typeof window !== 'undefined' && window.innerWidth && vw < window.innerWidth - 200) {
+    const sideConsumed = window.innerWidth - vw;
+    left = Math.max(36, 300 - Math.round(sideConsumed * 0.40));
+    right = Math.max(36, 360 - Math.round(sideConsumed * 0.60));
+  }
+  // Ensure box stays valid even on compact viewports
+  if (left + right > vw * 0.56) {
+    const scale = (vw * 0.56) / Math.max(1, left + right);
+    left = Math.round(left * scale);
+    right = Math.round(right * scale);
+  }
+  if (top + bottom > vh * 0.42) {
+    const scale = (vh * 0.42) / Math.max(1, top + bottom);
+    top = Math.round(top * scale);
+    bottom = Math.round(bottom * scale);
+  }
   return {
-    safeFracX: clamp(safeW / vw, 0.46, 0.84),
-    safeFracY: clamp(safeH / vh, 0.52, 0.80)
+    minX: left,
+    maxX: vw - right,
+    minY: top,
+    maxY: vh - bottom
   };
 }
 
 /**
- * Smoothly link wheel zoom distance [6.2 .. 42.0] to camera pitch [13° .. 45°]:
+ * Pure projection helper using a candidate VP matrix (exact worldToScreen check!).
+ */
+function projectPointWithVp(vp, wx, wy, wz, viewportW, viewportH) {
+  const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
+  const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
+  const cz = vp[2] * wx + vp[6] * wy + vp[10] * wz + vp[14];
+  const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+  if (cw <= 0.001) return null;
+  const ndcX = cx / cw;
+  const ndcY = cy / cw;
+  const ndcZ = cz / cw;
+  return {
+    x: (ndcX * 0.5 + 0.5) * viewportW,
+    y: (0.5 - ndcY * 0.5) * viewportH,
+    visible: ndcZ >= -1 && ndcZ <= 1
+  };
+}
+
+/**
+ * Smoothly link wheel zoom distance [6.2 .. 52.0] to camera pitch [13° .. 45°]:
  * close to ground -> behind squad shoulder looking at horizon; high altitude -> clean tactical overview.
  */
 export function computeZoomLinkedPitch(distance) {
-  const u = clamp((distance - 6.2) / (42.0 - 6.2), 0, 1);
+  const u = clamp((distance - 6.2) / (46.0 - 6.2), 0, 1);
   const eased = Math.pow(u, 0.85);
   return lerp(SQUAD_EYE_PITCH_RAD, HIGH_OVERVIEW_PITCH_RAD, eased);
 }
@@ -506,7 +544,7 @@ export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) 
 
   const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.90);
   const distForDepth = (halfDepthWorld * Math.max(0.42, sinP)) / Math.max(0.18, tanHalfV * 0.76);
-  const distance = clamp(Math.max(distForWidth, distForDepth), AUTO_ZOOM_MIN_DIST, 36.0);
+  const distance = clamp(Math.max(distForWidth, distForDepth, DEFAULT_TACTICAL_DIST), DEFAULT_TACTICAL_DIST, 38.0);
 
   let elev = 0;
   const gxI = clamp(Math.round(targetGx), 0, W - 1);
@@ -537,8 +575,8 @@ export class TacticalCamera3D {
     this.targetY = 0.2;
     this.targetZ = 14;
     this.yaw = 0; // Behind friendly troops looking downrange toward the front
-    this.pitch = TACTICAL_HOME_PITCH_RAD; // ~50.4° high tactical command overview
-    this.distance = 21.0;
+    this.pitch = TACTICAL_HOME_PITCH_RAD; // ~26° live tactical horizon overview
+    this.distance = DEFAULT_TACTICAL_DIST;
     this.fovDeg = 42;
 
     // Saved per-map "home" command pose for C key camera reset
@@ -652,69 +690,160 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Frame an arbitrary tactical bounding box of tiles (e.g. unit + ALL reachable green movement tiles
-   * + advice target tile) with `padTiles` (default 2) breathing margin on every side inside the HUD-safe window
-   * (300px left, 360px right, 95px top, 105px bottom) and a hard auto-zoom ceiling (dist >= 21.0, CAM <= 1.15X).
+   * Build exact world-to-screen VP matrix for a candidate camera pose (center, yaw, pitch, dist).
    */
-  frameTileBounds(points, immediate = false, viewportW = 900, viewportH = 720, padTiles = 2.0) {
-    if (!Array.isArray(points) || points.length === 0) return;
-    const yaw = this.goalYaw ?? this.yaw ?? 0;
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
+  _buildCandidateVp(cx, cy, cz, yaw, pitch, dist, viewportW, viewportH) {
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+    const eye = [
+      cx + Math.sin(yaw) * cosP * dist,
+      cy + sinP * dist,
+      cz + Math.cos(yaw) * cosP * dist
+    ];
+    const aspect = Math.max(0.1, (viewportW || 1280) / Math.max(1, viewportH || 720));
+    const proj = mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 210);
+    const view = mat4LookAt(eye, [cx, cy, cz], [0, 1, 0]);
+    return mat4Mul(proj, view);
+  }
 
-    // Screen right in XZ = (cosY, -sinY), screen forward in XZ = (-sinY, -cosY)
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minDep = Infinity;
-    let maxDep = -Infinity;
-    let sumY = 0;
+  /**
+   * Exact worldToScreen check: returns true iff 100% of world points project inside the HUD-safe pixel box!
+   */
+  _allWorldPointsFitInHud(worldPts, cx, cy, cz, yaw, pitch, dist, viewportW, viewportH, box) {
+    const vp = this._buildCandidateVp(cx, cy, cz, yaw, pitch, dist, viewportW, viewportH);
+    for (let i = 0; i < worldPts.length; i++) {
+      const p = worldPts[i];
+      const sp = projectPointWithVp(vp, p[0], p[1], p[2], viewportW, viewportH);
+      if (!sp || !sp.visible) return false;
+      if (sp.x < box.minX || sp.x > box.maxX || sp.y < box.minY || sp.y > box.maxY) return false;
+    }
+    return true;
+  }
 
+  /**
+   * Convert tile list [{x, y, elev}] into padded world points (including +/- padTiles border)
+   * and compute geometric center.
+   */
+  _buildEnvelopeWorldPoints(points, padTiles = 1.2) {
+    const worldPts = [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, sumY = 0;
+    let count = 0;
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
       if (!pt || pt.x == null || pt.y == null) continue;
       const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, pt.elev || 0);
-      const lat = wx * cosY - wz * sinY;
-      const dep = -wx * sinY - wz * cosY;
-      if (lat < minLat) minLat = lat;
-      if (lat > maxLat) maxLat = lat;
-      if (dep < minDep) minDep = dep;
-      if (dep > maxDep) maxDep = dep;
+      worldPts.push([wx, wy + 0.35, wz]);
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wz < minZ) minZ = wz;
+      if (wz > maxZ) maxZ = wz;
       sumY += wy;
+      count++;
     }
-    if (!Number.isFinite(minLat) || !Number.isFinite(minDep)) return;
+    if (!count) return null;
+    const avgY = sumY / count;
+    const padW = Math.max(0.5, padTiles) * TILE_WORLD_SIZE;
+    // Add 4 outer padded corners so the bounding box gets clean breathing margin inside HUD!
+    worldPts.push(
+      [minX - padW, avgY + 0.25, minZ - padW],
+      [maxX + padW, avgY + 0.25, minZ - padW],
+      [minX - padW, avgY + 0.25, maxZ + padW],
+      [maxX + padW, avgY + 0.25, maxZ + padW]
+    );
+    return {
+      worldPts,
+      cx: (minX + maxX) * 0.5,
+      cy: avgY * 0.35,
+      cz: (minZ + maxZ) * 0.5
+    };
+  }
 
-    const midLat = (minLat + maxLat) * 0.5;
-    const midDep = (minDep + maxDep) * 0.5;
-    // Invert orthonormal XZ basis back to world (x, z)
-    this.goalX = midLat * cosY - midDep * sinY;
-    this.goalZ = -midLat * sinY - midDep * cosY;
-    this.goalY = (sumY / points.length) * 0.35;
+  /**
+   * STEADY WARGAME CAMERA (ZOOM-OUT ONLY):
+   * Smoothly pans center (goalX, goalZ) to frame `points` (e.g. unit + ALL reachableTiles + advice target)
+   * inside the exact HUD-safe pixel box via real worldToScreen projection!
+   *  - NEVER auto-zooms IN (`goalDistance` is strictly monotonic non-decreasing during auto-framing!).
+   *  - If all points already fit at current distance -> keeps exact current distance & pitch untouched!
+   *  - If current zoom is too close (manual zoom-in or distant advice target) -> smoothly zooms OUT to
+   *    `Math.max(currentDist, neededDistForFit, DEFAULT_TACTICAL_DIST)` until 100% of points fit!
+   */
+  frameTileBounds(points, immediate = false, viewportW = 1280, viewportH = 720, padTiles = 1.4, opts = {}) {
+    if (!Array.isArray(points) || points.length === 0) return;
+    const env = this._buildEnvelopeWorldPoints(points, padTiles);
+    if (!env) return;
 
-    const aspect = clamp((viewportW || 900) / Math.max(240, viewportH || 720), 0.72, 2.2);
-    const tanHalfV = Math.tan(this.fovDeg * 0.5 * DEG2RAD);
-    const tanHalfH = tanHalfV * aspect;
-    const { safeFracX, safeFracY } = computeHudSafeFractions(viewportW, viewportH);
+    const vw = Math.max(320, viewportW || 1280);
+    const vh = Math.max(240, viewportH || 720);
+    const box = resolveHudSafePixelBox(vw, vh, opts.hudMargins || null);
 
-    const padWorld = Math.max(1.5, padTiles) * TILE_WORLD_SIZE;
-    const halfLatWorld = (maxLat - minLat) * 0.5 + padWorld;
-    const halfDepthWorld = (maxDep - minDep) * 0.5 + padWorld;
+    // Optional center override (e.g. anchor tightly on selected unit when panning via Tab/Roster!)
+    let cx = env.cx;
+    let cy = env.cy;
+    let cz = env.cz;
+    if (opts.preserveCenter) {
+      cx = this.goalX;
+      cy = this.goalY;
+      cz = this.goalZ;
+    } else if (opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
+      const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
+      // Blend 65% anchor unit + 35% envelope midpoint so the unit is squarely visible & whole radius stays centered!
+      cx = lerp(env.cx, ax, 0.55);
+      cy = lerp(env.cy, ay * 0.35, 0.55);
+      cz = lerp(env.cz, az, 0.55);
+    }
 
-    // Comfortable mid-tactical pitch so entire green movement zone is legible without flat top-down
-    const spanTiles = Math.max(maxLat - minLat, maxDep - minDep) / TILE_WORLD_SIZE;
-    const desiredPitch = clamp(lerp(TACTICAL_HOME_PITCH_RAD, 0.66, clamp((spanTiles - 4.0) / 10.0, 0, 1)), TACTICAL_HOME_PITCH_RAD, 0.70);
+    if (!opts.preserveCenter) {
+      this.goalX = cx;
+      this.goalY = cy;
+      this.goalZ = cz;
+    }
 
-    const distW = halfLatWorld / Math.max(0.16, tanHalfH * safeFracX);
-    const distD = (halfDepthWorld * Math.max(0.42, Math.sin(desiredPitch))) / Math.max(0.14, tanHalfV * safeFracY);
-    // HARD AUTO-ZOOM CEILING: dist >= 21.0 (>= 19.5) -> CAM <= 1.14X (<= 1.15X)!
-    this.goalDistance = clamp(Math.max(distW, distD), AUTO_ZOOM_MIN_DIST, 44.0);
-    this.goalPitch = desiredPitch;
+    const yaw = this.goalYaw ?? this.yaw ?? 0;
+    const curDist = this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST;
+    const curPitch = this.goalPitch || this.pitch || TACTICAL_HOME_PITCH_RAD;
+
+    // 1. Check if 100% of points ALREADY fit at current distance -> ZERO zoom change (no accordion jitter!)
+    if (this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, curPitch, curDist, vw, vh, box)) {
+      if (immediate) this.snapToGoal();
+      return;
+    }
+
+    // 2. ZOOM-OUT ONLY: binary search exact minimum distance >= Math.max(curDist, DEFAULT_TACTICAL_DIST)
+    //    using real worldToScreen projection! Never zooms in, never clamps prematurely!
+    const fitPitch = Math.max(curPitch, TACTICAL_HOME_PITCH_RAD);
+    let lo = Math.max(curDist, DEFAULT_TACTICAL_DIST);
+    let hi = MAX_TACTICAL_DIST;
+    if (!this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, fitPitch, lo, vw, vh, box)) {
+      for (let iter = 0; iter < 12; iter++) {
+        const mid = (lo + hi) * 0.5;
+        if (this._allWorldPointsFitInHud(env.worldPts, cx, cy, cz, yaw, fitPitch, mid, vw, vh, box)) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      lo = hi;
+    }
+    this.goalDistance = clamp(Math.max(curDist, lo, DEFAULT_TACTICAL_DIST), curDist, MAX_TACTICAL_DIST);
+    if (curPitch < TACTICAL_HOME_PITCH_RAD) {
+      this.goalPitch = TACTICAL_HOME_PITCH_RAD;
+    }
     if (immediate) this.snapToGoal();
   }
 
   /**
-   * Auto-frame two tiles (e.g. unit + target) with >= 2-tile padding & hard auto-zoom ceiling (dist >= 21.0, CAM <= 1.15X).
+   * Soft Zoom-Out Only safety check for direct LMB unit click on map:
+   * NEVER moves camera center (goalX, goalZ) and NEVER zooms in; only zooms out if the unit's
+   * green movement radius is severely clipped by extreme manual zoom!
    */
-  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 900, viewportH = 720) {
+  ensurePointsFitZoomOutOnly(points, viewportW = 1280, viewportH = 720, padTiles = 0.8, hudMargins = null) {
+    this.frameTileBounds(points, false, viewportW, viewportH, padTiles, { preserveCenter: true, hudMargins });
+  }
+
+  /**
+   * Auto-frame two tiles (e.g. unit + target) strictly ZOOM-OUT ONLY (never auto-zooms in!).
+   */
+  frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 1280, viewportH = 720, hudMargins = null) {
     this.frameTileBounds(
       [
         { x: gx1, y: gy1, elev: e1 || 0 },
@@ -723,14 +852,15 @@ export class TacticalCamera3D {
       immediate,
       viewportW,
       viewportH,
-      2.0
+      1.8,
+      { hudMargins }
     );
   }
 
   /**
-   * Focus a single tactical sector (e.g. HQ Satellite [9,4] radius 4) with hard auto-zoom ceiling (dist >= 21.0, CAM <= 1.15X).
+   * Focus a single tactical sector (e.g. HQ Satellite [9,4] radius 4) strictly ZOOM-OUT ONLY!
    */
-  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 900, viewportH = 720, radiusTiles = 3.5) {
+  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 1280, viewportH = 720, radiusTiles = 3.5, hudMargins = null) {
     const r = Math.max(2.0, radiusTiles);
     this.frameTileBounds(
       [
@@ -741,7 +871,8 @@ export class TacticalCamera3D {
       immediate,
       viewportW,
       viewportH,
-      2.0
+      1.4,
+      { anchorTile: { x: gx, y: gy, elev }, hudMargins }
     );
   }
 
@@ -816,8 +947,8 @@ export class TacticalCamera3D {
   }
 
   zoomByFactor(factor) {
-    // factor > 1 zooms IN down to squad shoulder (~13° pitch), < 1 zooms OUT up to ~45° tactical height!
-    this.goalDistance = clamp(this.goalDistance / factor, 6.2, 42.0);
+    // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full theater (58.0)!
+    this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
   }
 
@@ -852,7 +983,7 @@ export class TacticalCamera3D {
     this.eyePos = [ex, ey, ez];
 
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 140, this.projMat);
+    mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 210, this.projMat);
     mat4LookAt(this.eyePos, [this.targetX, this.targetY, this.targetZ], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);

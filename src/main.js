@@ -582,10 +582,12 @@ export class GameLoop {
       const oy = orig ? orig.y : cur.height * 0.5;
       ready.sort((a, b) => (Math.abs(a.x - ox) + Math.abs(a.y - oy)) - (Math.abs(b.x - ox) + Math.abs(b.y - oy)));
       const next = ready[0];
-      this.selectUnitById(next.uid);
+      this.selectUnitById(next.uid, { noCamera: true });
+      this.panToUnitWithRadius(next, [], false);
+      this.ui.updateHud(cur, this.uiState);
     };
 
-    this._autoCycleTimer = setTimeout(attemptSwitch, delayMs);
+    this._autoCycleTimer = setTimeout(attemptSwitch, Math.max(360, delayMs));
   }
 
   replayMatch() {
@@ -1230,6 +1232,16 @@ export class GameLoop {
     this.renderer.centerOn(this.state, ax, ay, immediate);
   }
 
+  /**
+   * Unified steady-camera pan onto any friendly unit + its full green movement radius (+ optional target tile).
+   * Strictly ZOOM-OUT ONLY (never auto-zooms in!).
+   */
+  panToUnitWithRadius(unit, extraTiles = [], immediate = false) {
+    if (!this.state || !unit || !unit.alive) return;
+    const moves = MapEngine.getReachableTiles(this.state, unit) || [];
+    this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+  }
+
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
     this._cancelAutoCycleTimer();
@@ -1251,8 +1263,7 @@ export class GameLoop {
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     if (u && !opts?.noCamera) {
-      const moves = MapEngine.getReachableTiles(this.state, u) || [];
-      this.renderer?.frameUnitEnvelope3D(this.state, u, moves, [], false);
+      this.panToUnitWithRadius(u, [], false);
     }
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1266,8 +1277,7 @@ export class GameLoop {
     const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
     const next = ready[(curIdx + 1) % ready.length];
     this.selectUnitById(next.uid, { noCamera: true });
-    const moves = MapEngine.getReachableTiles(this.state, next) || [];
-    this.renderer?.frameUnitEnvelope3D(this.state, next, moves, [], false);
+    this.panToUnitWithRadius(next, [], false);
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -1328,6 +1338,7 @@ export class GameLoop {
       }
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
+      if (res?.ok) this._scheduleAutoNextSquad(su.uid, 380);
       return;
     }
 
@@ -1339,6 +1350,7 @@ export class GameLoop {
       }
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
+      if (res?.ok) this._scheduleAutoNextSquad(su.uid, 380);
       return;
     }
 
@@ -1360,6 +1372,8 @@ export class GameLoop {
       const vic = CombatSystem.checkVictory(this.state);
       if (vic?.over || this.state.over) {
         this._finishMatch();
+      } else if (res?.ok) {
+        this._scheduleAutoNextSquad(su.uid, 400);
       }
       return;
     }
@@ -1372,6 +1386,7 @@ export class GameLoop {
       setActionMode(this.state, 'normal');
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
+      if (res?.ok) this._scheduleAutoNextSquad(su.uid, 380);
       return;
     }
 
@@ -2362,6 +2377,9 @@ export class GameLoop {
       setSelectedUnit(s, clickedUnit.uid);
       soundEngine.playUiClick();
       this._recomputeHighlights();
+      // Direct LMB click on 3D map unit: NEVER pan center & NEVER zoom in;
+      // only gently zoom out if extreme manual zoom clipped the unit's green movement radius!
+      this.renderer?.ensureUnitRadiusFitsZoomOutOnly(s, clickedUnit, s.highlights?.move);
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
       const cDef = getUnitType(clickedUnit.typeId);
