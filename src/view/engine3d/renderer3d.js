@@ -304,14 +304,19 @@ export class Renderer3D {
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    this._supplyConvoys = [];
     this._analogGlitch = 0;
+    this._lastRenderTimeSec = 0;
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
     if (this.cache) {
-      // Strictly free all dynamic GPU VBOs via gl.deleteBuffer so repeated match restarts keep ~3ms frame time!
+      // Strictly free ALL dynamic GPU VBOs via gl.deleteBuffer so 3-5 consecutive games fly at ~2ms/frame!
       this.cache.deletePrefix('terrain:');
       this.cache.deletePrefix('ov:');
       this.cache.deletePrefix('dome:');
+      this.cache.deletePrefix('path:');
+      this.cache.deletePrefix('beam:');
+      this.cache.deletePrefix('ruin:');
     }
   }
 
@@ -2302,7 +2307,7 @@ export class Renderer3D {
 
     // 5. Main Camera Pass
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    if (isFlir) gl.clearColor(0.14, 0.17, 0.21, 1);
+    if (isFlir) gl.clearColor(0.025, 0.032, 0.044, 1);
     else gl.clearColor(light.skyClear[0], light.skyClear[1], light.skyClear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);

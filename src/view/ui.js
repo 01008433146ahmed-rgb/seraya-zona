@@ -2343,6 +2343,12 @@ export class UIManager {
       const tp = uiState.tilt3dPreset || 'std';
       tiltBtn.textContent = t(lang, tp === 'low' ? 'cam3d.tilt_low' : tp === 'high' ? 'cam3d.tilt_high' : 'cam3d.tilt_std');
     }
+    const squadEyeBtn = this._el('btn-cam3d-squad');
+    if (squadEyeBtn) {
+      const eyeOn = Boolean(uiState.squadEyeActive);
+      squadEyeBtn.textContent = t(lang, eyeOn ? 'cam3d.squad_eye_exit' : 'cam3d.squad_eye');
+      squadEyeBtn.classList.toggle('active-toggle', eyeOn);
+    }
     const rstBtn = this._el('btn-cam3d-reset');
     if (rstBtn) rstBtn.textContent = t(lang, 'cam3d.reset');
     const c3Hint = this._el('cam3d-hint');
@@ -2505,8 +2511,9 @@ export class UIManager {
     const enabled = uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand);
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    const hqMatchesAdvice = isHqTargeting && step && step.kind === mode;
 
-    if (!enabled || isHqTargeting || !isPlayerTurn || !step || !step.moveText) {
+    if (!enabled || (isHqTargeting && !hqMatchesAdvice) || !isPlayerTurn || !step || !step.moveText) {
       banner?.classList.add('hidden');
       return;
     }
@@ -3999,6 +4006,7 @@ export class UIManager {
     this._el('btn-cam3d-left')?.addEventListener('click', () => this.handlers.onOrbit3D?.(-0.30, 0));
     this._el('btn-cam3d-right')?.addEventListener('click', () => this.handlers.onOrbit3D?.(0.30, 0));
     this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
+    this._el('btn-cam3d-squad')?.addEventListener('click', () => this.handlers.onToggleSquadEye3D?.());
     this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 
     this._el('btn-help')?.addEventListener('click', () => {
@@ -4076,7 +4084,7 @@ export class UIManager {
     });
     this._el('menu-route-bakhmut')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.handlers.onQuickStartCampaign?.('bridgehead_2026');
+      this.handlers.onQuickStartCampaign?.('bakhmut');
     });
     this._el('menu-settings-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
@@ -4116,12 +4124,14 @@ export class UIManager {
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      if (this.handlers.onQuickStartTraining) {
-        this.handlers.onQuickStartTraining();
-      } else {
-        const nextTut =
-          TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id]) || TUTORIAL_SCENARIOS[0];
-        this._startTutorialLesson(nextTut);
+      // Open Commander School 3-lesson picker so Lesson 1 (daytime) launches immediately in 1 click (never silently jumps into Lesson 3 night!)
+      this.titleTab = 'tutorial';
+      this.renderTitleScreen();
+      const drawer = this._el('missions-drawer');
+      if (drawer) {
+        drawer.classList.remove('hidden');
+        this._el('menu-mode-missions')?.classList.add('is-open');
+        drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     });
     this._el('menu-mode-missions')?.addEventListener('click', () => {

@@ -471,7 +471,7 @@ export const I18N = {
     'commander.section_title': 'КОМАНДИР ОПЕРАЦИИ',
     'commander.reroll': 'Ротация штаба',
     'commander.reroll_count': 'Ротация штаба ({left}/{max})',
-    'commander.reroll_exhausted': 'Ротация (0/{max}) — лимит',
+    'commander.reroll_exhausted': 'Ротация штаба (0/{max})',
     'commander.reroll_hint': 'Обновить кандидатов штаба (осталось {left} из {max})',
     'commander.reroll_limit_tip': 'Попытки ротации штаба исчерпаны (макс. {max}). Выберите командира из текущего состава',
     'commander.selected': 'Назначен',
@@ -1480,12 +1480,12 @@ export const I18N = {
     'scenario.bridgehead_2026.lesson': 'Успешная операция строится на темпе: захват переправы → закрепление и муштра → точечные удары FPV и ночной штурм высот.',
 
     'menu.fp_subtitle': 'Тактический симулятор современного боя',
-    'menu.fp_continue': 'ПРОДОЛЖИТЬ БОЙ',
+    'menu.fp_continue': 'Продолжить операцию',
     'menu.fp_continue_meta': 'Ход {turn} • {scenario}',
-    'menu.fp_campaign': 'НОВАЯ КАМПАНИЯ (БИТВА ЗА ПЛАЦДАРМ)',
-    'menu.fp_training': 'УЧЕБНЫЙ ПОЛИГОН (ДЛЯ НОВИЧКА)',
-    'menu.fp_autodemo': 'АВТОБОЙ (ДЕМО-РЕЖИМ)',
-    'menu.fp_settings': 'ГРАФИКА И ЗВУК',
+    'menu.fp_campaign': 'Линия огня: Бахмут',
+    'menu.fp_training': 'Школа командира',
+    'menu.fp_autodemo': 'Хроника фронта',
+    'menu.fp_settings': 'Графика и звук',
     'menu.fp_all_ops': 'Все операции',
     'menu.fp_free': 'Свободный бой',
     'menu.fp_hangar': '3D-Ангар',
@@ -1582,7 +1582,9 @@ export const I18N = {
     'op.stage3_title': 'НОЧНОЙ ПРОРЫВ К КУРГАНУ',
     'op.stage3_sub': 'Ночь: включите ПНВ или Тепловизор [V] и возьмите господствующую высоту!',
     'summary.op_stage2': 'ЭТАП 2/3: Противник бросил в бой танковую контратаку и FPV-дроны!',
-    'summary.op_stage3': 'ЭТАП 3/3: Наступила ночь — включите тепловизор [V] и штурмуйте курган!'
+    'summary.op_stage3': 'ЭТАП 3/3: Наступила ночь — включите тепловизор [V] и штурмуйте курган!',
+    'cam3d.squad_eye': 'Глазами отряда [F]',
+    'cam3d.squad_eye_exit': 'Обзор карты [F]'
   },
 
   en: {
@@ -2048,8 +2050,8 @@ export const I18N = {
     // ── Commanders ──
     'commander.section_title': 'TASK FORCE COMMANDER',
     'commander.reroll': 'Rotate Staff',
-    'commander.reroll_count': 'Rotate Staff ({left}/{max})',
-    'commander.reroll_exhausted': 'Rotate (0/{max}) — limit',
+    'commander.reroll_count': 'Staff Rotation ({left}/{max})',
+    'commander.reroll_exhausted': 'Staff Rotation (0/{max})',
     'commander.reroll_hint': 'Draft new staff candidates ({left} of {max} left)',
     'commander.reroll_limit_tip': 'Staff rotation attempts exhausted (max {max}). Choose a commander from the current roster',
     'commander.selected': 'Assigned',
@@ -3058,12 +3060,12 @@ export const I18N = {
     'scenario.bridgehead_2026.lesson': 'Winning operations combine tempo and consolidation: seize crossings, drill dug-in squads, strike armor with FPVs, and push heights under thermal optics.',
 
     'menu.fp_subtitle': 'Modern Combined-Arms Tactical Command',
-    'menu.fp_continue': 'CONTINUE BATTLE',
+    'menu.fp_continue': 'Continue Operation',
     'menu.fp_continue_meta': 'Turn {turn} • {scenario}',
-    'menu.fp_campaign': 'NEW CAMPAIGN (BATTLE FOR THE BRIDGEHEAD)',
-    'menu.fp_training': 'TRAINING GROUND (NEWCOMER)',
-    'menu.fp_autodemo': 'AUTO-BATTLE (DEMO MODE)',
-    'menu.fp_settings': 'GRAPHICS & AUDIO',
+    'menu.fp_campaign': 'Line of Fire: Bakhmut',
+    'menu.fp_training': 'Commander School',
+    'menu.fp_autodemo': 'Frontline Chronicle',
+    'menu.fp_settings': 'Graphics & Audio',
     'menu.fp_all_ops': 'All Operations',
     'menu.fp_free': 'Free Battle',
     'menu.fp_hangar': '3D Hangar',
@@ -3160,7 +3162,9 @@ export const I18N = {
     'op.stage3_title': 'NIGHT BREAKTHROUGH TO THE KURGAN',
     'op.stage3_sub': 'Night: switch on Green NVG or White FLIR [V] and storm the commanding hill!',
     'summary.op_stage2': 'STAGE 2/3: Enemy launched an armored counterattack with FPV air support!',
-    'summary.op_stage3': 'STAGE 3/3: Nightfall — activate thermal optics [V] and storm the Kurgan hill!'
+    'summary.op_stage3': 'STAGE 3/3: Nightfall — activate thermal optics [V] and storm the Kurgan hill!',
+    'cam3d.squad_eye': 'Squad Eye [F]',
+    'cam3d.squad_eye_exit': 'Map View [F]'
   }
 };
 

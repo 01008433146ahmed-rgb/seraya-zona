@@ -2863,8 +2863,42 @@ export class Renderer {
 
   alignCamera3DToFront(state, immediate = false) {
     this._tiltPreset = 'std';
+    this._squadEyeActive = false;
     if (!this.renderer3d?.camera) return null;
-    return this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
+    const pose = this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
+    this.zoom = this.renderer3d.camera.getZoomFactor(true);
+    return pose;
+  }
+
+  toggleSquadEyeCamera3D(state, unit = null) {
+    if (!this.renderer3d?.camera || !state) return false;
+    if (this._squadEyeActive) {
+      this._squadEyeActive = false;
+      this._tiltPreset = 'std';
+      this.renderer3d.camera.alignToFront(state, false, this.viewW || 900, this.viewH || 720);
+      this.zoom = this.renderer3d.camera.getZoomFactor(true);
+      return false;
+    }
+    const target =
+      (unit && unit.alive ? unit : null) ||
+      (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === state.selectedUnitId) ||
+      (state.units || []).find((u) => u && u.alive && u.team === 'player' && !UNIT_TYPES[u.typeId]?.staticObj) ||
+      null;
+    if (!target) return false;
+    const elev = isInBounds(state, target.x, target.y) ? getElevation(state, target.x, target.y) : 0;
+    const frontYaw = this.renderer3d.camera.homeYaw ?? this.renderer3d.camera.yaw ?? 0;
+    this.renderer3d.camera.setSquadEyeView(target.x, target.y, elev, frontYaw, false);
+    this._squadEyeActive = true;
+    this._tiltPreset = 'low';
+    this.zoom = this.renderer3d.camera.getZoomFactor(true);
+    return true;
+  }
+
+  getLiveCameraZoom() {
+    if (this._is3dActive && this.renderer3d?.camera) {
+      return this.renderer3d.camera.getZoomFactor(false);
+    }
+    return this.zoom || 1.0;
   }
 
   adoptCamera3DPose(pose) {
@@ -2948,6 +2982,7 @@ export class Renderer {
    */
   frameTwoTiles3D(state, tileA, tileB, immediate = false) {
     if (!state || !tileA || !tileB) return;
+    this._squadEyeActive = false;
     const e1 = isInBounds(state, Math.round(tileA.x), Math.round(tileA.y)) ? getElevation(state, Math.round(tileA.x), Math.round(tileA.y)) : 0;
     const e2 = isInBounds(state, Math.round(tileB.x), Math.round(tileB.y)) ? getElevation(state, Math.round(tileB.x), Math.round(tileB.y)) : 0;
     this.renderer3d?.camera.frameTwoTiles(tileA.x, tileA.y, e1, tileB.x, tileB.y, e2, immediate, this.viewW || 900, this.viewH || 720);
@@ -2958,13 +2993,14 @@ export class Renderer {
     const w = this._isoFn(mx, my, (e1 + e2) * 0.5);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
-    // Also auto-fit 2D/2.5D zoom with 30% breathing margin around both points
-    const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 3.0;
-    const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 4.5;
-    if (this.viewW > 120 && this.viewH > 120) {
+    if (this._is3dActive && this.renderer3d?.camera) {
+      this.zoom = this.renderer3d.camera.getZoomFactor(true);
+    } else if (this.viewW > 120 && this.viewH > 120) {
+      const dx2d = Math.abs(pB.x - pA.x) + TILE_W * 3.0;
+      const dy2d = Math.abs(pB.y - pA.y) + TILE_H * 4.5;
       const zW = (this.viewW * 0.68) / Math.max(1, dx2d);
       const zH = (this.viewH * 0.64) / Math.max(1, dy2d);
-      this.zoom = clamp(Math.min(zW, zH), 0.72, 1.48);
+      this.zoom = clamp(Math.min(zW, zH), 0.72, 1.85);
     }
     if (immediate) {
       this.camX = w.x;
@@ -2973,10 +3009,11 @@ export class Renderer {
   }
 
   /**
-   * Focus a single tactical target (e.g. HQ Satellite [9,4]) at a comfortable medium overview zoom.
+   * Focus a single tactical target (e.g. HQ Satellite [9,4] wide or ready squad close-up).
    */
-  focusSingleTile3D(state, gx, gy, radiusTiles = 4, immediate = false) {
+  focusSingleTile3D(state, gx, gy, radiusTiles = 3.0, immediate = false) {
     if (!state || gx == null || gy == null) return;
+    this._squadEyeActive = false;
     const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
     const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
     const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
@@ -2984,10 +3021,12 @@ export class Renderer {
     const w = this._isoFn(gx, gy, elev);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
-    if (this.viewW > 120 && this.viewH > 120) {
+    if (this._is3dActive && this.renderer3d?.camera) {
+      this.zoom = this.renderer3d.camera.getZoomFactor(true);
+    } else if (this.viewW > 120 && this.viewH > 120) {
       const spanX = (radiusTiles * 2 + 3) * TILE_W;
       const spanY = (radiusTiles * 2 + 3) * TILE_H;
-      this.zoom = clamp(Math.min((this.viewW * 0.76) / spanX, (this.viewH * 0.72) / spanY), 0.80, 1.32);
+      this.zoom = clamp(Math.min((this.viewW * 0.76) / spanX, (this.viewH * 0.72) / spanY), 0.78, 1.85);
     }
     if (immediate) {
       this.camX = w.x;
@@ -4064,8 +4103,8 @@ export class Renderer {
         }
       }
 
-      // Phase 3: Large unmistakable high-contrast Low-Ammo / Cut-Supply icon badge above cut-off squads!
-      if (u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 1) || u.inSupply === false)) {
+      // Phase 3: Large unmistakable high-contrast Low-Ammo / Cut-Supply icon badge above cut-off squads (hidden during Frontline Chronicle demo!)
+      if (!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 1) || u.inSupply === false)) {
         const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
         const cutOff = u.inSupply === false;
         const warnTxt = t(lang, noAmmo ? 'hud.badge_no_ammo' : 'hud.badge_no_supply');
@@ -7467,9 +7506,12 @@ export class Renderer {
     const secs = Math.floor(timeSec) % 3600;
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
+    const liveCamZoom = this._is3dActive && this.renderer3d?.camera
+      ? this.renderer3d.camera.getZoomFactor(false)
+      : (this.zoom || 1.0);
     const gridRef = state.hoverTile
-      ? `X:${String(state.hoverTile.x).padStart(2, '0')} Y:${String(state.hoverTile.y).padStart(2, '0')}`
-      : `CAM ${this.zoom.toFixed(1)}X`;
+      ? `X:${String(state.hoverTile.x).padStart(2, '0')} Y:${String(state.hoverTile.y).padStart(2, '0')} • CAM ${liveCamZoom.toFixed(2)}X`
+      : `CAM ${liveCamZoom.toFixed(2)}X`;
     const batPct = Math.max(42, 98 - (state.turn - 1) * 2);
     const sigBars = Math.max(1, Math.round((1 - ewIntensity * 0.85) * 4));
     const sigStr = 'I'.repeat(sigBars) + '.'.repeat(4 - sigBars);

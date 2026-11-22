@@ -27,10 +27,10 @@ import {
   computeFrontCameraPose
 } from './engine3d/math3d.js';
 
-export const FLYOVER_TOTAL_SEC = 5.2;
-export const FLYOVER_SWEEP_END_SEC = 4.0;
-export const FLYOVER_SWAP_SEC = 4.4;
-export const FLYOVER_REVEAL_START_SEC = 4.58;
+export const FLYOVER_TOTAL_SEC = 5.15;
+export const FLYOVER_SWEEP_END_SEC = 4.20;
+export const FLYOVER_SWAP_SEC = 4.55;
+export const FLYOVER_REVEAL_START_SEC = 4.72;
 
 function smoothstep(edge0, edge1, x) {
   const u = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
@@ -488,8 +488,8 @@ export class PreBattleFlyover {
     let occlStart = null;
     let occlEnd = null;
     if (!this.swapped) {
-      const orbitU = smoothstep(0.0, 3.62, tSec);
-      const climbU = smoothstep(3.32, 4.34, tSec);
+      const orbitU = smoothstep(0.0, 3.85, tSec);
+      const climbU = smoothstep(3.55, 4.45, tSec);
       this.sweepProgress = orbitU;
 
       // Full 360° orbit (2π rad): 0.20 rad starts slightly off tank front-right -> full sweep around
@@ -534,8 +534,8 @@ export class PreBattleFlyover {
 
       // Occlusion corridor: smoothly fades EVERY building, tree & pole along camera trajectory
       // and inside the staging pad so ZERO units or badges are ever blocked!
-      occlStart = [eyeX, eyeY, eyeZ, 0.98];
-      occlEnd = [L.centerWx, L.centerWy + 0.9, L.centerWz, Math.max(4.6, (L.formationRadius || 3.0) + 1.85)];
+      occlStart = [eyeX, eyeY, eyeZ, 1.0];
+      occlEnd = [L.centerWx, L.centerWy + 0.9, L.centerWz, Math.max(5.8, (L.formationRadius || 3.0) + 2.85)];
 
       // Periodic engine idle exhaust smoke along staged armor vehicles
       this.exhaustAccumMs += dtMs || 16;

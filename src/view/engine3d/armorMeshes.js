@@ -365,16 +365,16 @@ function buildSupplyTruckRig(pal) {
   hull.addBox(0.80, 0.34,  0.24, 0.05, 0.05, 0.06, [0.95, 0.92, 0.72], { heat: 0.6 });
   hull.addBox(0.80, 0.34, -0.24, 0.05, 0.05, 0.06, [0.95, 0.92, 0.72], { heat: 0.6 });
 
-  // Open rear flatbed with bright yellow-ochre stacked ammo crates clearly visible from top-down!
+  // Open rear flatbed with muted olive-sand stacked ammo crates (restrained realism, zero acid yellow!)
   hull.addBox(-0.36, 0.38, 0, 0.98, 0.15, 0.74, shadeCol(pal.hull, 0.86));
-  hull.addBox(-0.74, 0.53, -0.16, 0.24, 0.16, 0.22, [0.80, 0.62, 0.18], { spec: 0.16, heat: 0.22 });
-  hull.addBox(-0.74, 0.53,  0.16, 0.24, 0.16, 0.22, [0.86, 0.68, 0.22], { spec: 0.16, heat: 0.22 });
-  hull.addBox(-0.72, 0.67,  0.00, 0.22, 0.13, 0.26, [0.88, 0.72, 0.24], { spec: 0.16, heat: 0.22 });
+  hull.addBox(-0.74, 0.53, -0.16, 0.24, 0.16, 0.22, [0.46, 0.42, 0.28], { spec: 0.14, heat: 0.22 });
+  hull.addBox(-0.74, 0.53,  0.16, 0.24, 0.16, 0.22, [0.50, 0.45, 0.30], { spec: 0.14, heat: 0.22 });
+  hull.addBox(-0.72, 0.67,  0.00, 0.22, 0.13, 0.26, [0.52, 0.47, 0.32], { spec: 0.14, heat: 0.22 });
 
   // Long Light-Sand Canvas Canopy with Large Crisp White Tactical Diamond on Roof! (instant WARNO readability!)
   const canopy = new MeshBuilder3D();
-  const canvasCol = [0.58, 0.53, 0.40];
-  const canvasTop = [0.64, 0.59, 0.46];
+  const canvasCol = [0.64, 0.59, 0.46];
+  const canvasTop = [0.70, 0.65, 0.52];
   canopy.addBox(-0.24, 0.65, 0, 0.78, 0.42, 0.72, canvasCol, {
     taperTopZ: 0.78,
     topCol: canvasTop,

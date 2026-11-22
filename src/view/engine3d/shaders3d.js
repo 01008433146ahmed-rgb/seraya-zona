@@ -227,10 +227,10 @@ void main() {
       corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
     }
     float fade = max(max(corridor, nearEye), nearStage) * uOcclStart.w;
-    if (fade > 0.08) {
+    if (fade > 0.06 && vWorldPos.y > 0.32) {
       vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
       float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
-      if (bayer < fade * 0.90) discard;
+      if (bayer < fade * 0.95) discard;
     }
   }
 
@@ -397,20 +397,20 @@ void main() {
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 0.5) {
-    // High-contrast military FLIR WHOT / Green NVG (razor-sharp roads, bridges, trenches, walls + blazing white-hot units!)
-    float facet = 0.18 + max(N.y, 0.0) * 0.10 + abs(N.x) * 0.22 + abs(N.z) * 0.18 + rim * 0.26;
+    // Crisp military FLIR WHOT (deep dark sky/ground, sharp architectural/road edges, zero grey milk, blazing hot armor!)
+    float facet = 0.08 + max(N.y, 0.0) * 0.07 + abs(N.x) * 0.28 + abs(N.z) * 0.24 + rim * 0.30;
     float texLum = dot(albedo, vec3(0.30, 0.55, 0.15));
-    float matWarmth = smoothstep(0.10, 0.42, vMat.x) * 0.18; // asphalt roads, bridges & concrete walls stand out sharply
-    float elevContour = clamp(vWorldPos.y * 0.055, -0.06, 0.16);
-    float baseCold = clamp(facet + (texLum - 0.32) * 0.42 + matWarmth + elevContour, 0.14, 0.56);
-    float rawHeat = vMat.y * 1.35 + heatBoost + uEmissive * 0.85 + isHotFire * 0.78 + emberGlow * 0.82;
-    // Engines, vehicles, soldiers, gun barrels, shots & fires blaze sharply white-hot (88-100%) against steel-grey terrain!
-    float hotSig = smoothstep(0.20, 0.72, rawHeat);
-    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.14, 1.0);
-    vec3 coldSteel = vec3(0.11, 0.14, 0.18);
+    float matWarmth = smoothstep(0.10, 0.42, vMat.x) * 0.25; // crisp concrete building edges, asphalt roads & bridges
+    float elevContour = clamp(vWorldPos.y * 0.052, -0.04, 0.18);
+    float baseCold = clamp(facet + (texLum - 0.32) * 0.36 + matWarmth + elevContour, 0.06, 0.48);
+    float rawHeat = vMat.y * 1.40 + heatBoost + uEmissive * 0.90 + isHotFire * 0.82 + emberGlow * 0.88;
+    // Hot engines, vehicles, soldiers, weapons & fires blaze cleanly white-hot against deep graphite night terrain!
+    float hotSig = smoothstep(0.22, 0.68, rawHeat);
+    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.06, 1.0);
+    vec3 coldSteel = vec3(0.040, 0.050, 0.068);
     vec3 whiteHot = vec3(0.98, 0.99, 1.0);
     vec3 flirCol = mix(coldSteel, whiteHot, thermal);
-    col = mix(flirCol, vec3(0.15, 0.18, 0.22), fogF * 0.38);
+    col = mix(flirCol, vec3(0.032, 0.040, 0.056), fogF * 0.18);
   } else {
     // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
     vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
@@ -564,8 +564,8 @@ void main() {
   vec3 col = mix(waterCol, uFogCol, fogF);
 
   if (uFlir > 0.5) {
-    float fLum = 0.16 + bankEdge * 0.14 + wave * 0.05;
-    col = vec3(fLum * 0.86, fLum * 0.95, fLum * 1.06);
+    float fLum = 0.08 + bankEdge * 0.14 + wave * 0.05;
+    col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
   }
 
   gl_FragColor = vec4(col, uFrozen > 0.5 ? 0.96 : 0.90);
@@ -640,10 +640,10 @@ void main() {
       corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
     }
     float fade = max(max(corridor, nearEye), nearStage) * uOcclStart.w;
-    if (fade > 0.08) {
+    if (fade > 0.06 && vWorldPos.y > 0.32) {
       vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
       float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
-      if (bayer < fade * 0.90) discard;
+      if (bayer < fade * 0.95) discard;
     }
   }
 
@@ -659,8 +659,8 @@ void main() {
   col = mix(col, uFogCol, fogF);
 
   if (uFlir > 0.5) {
-    float fLum = 0.23 + tex.r * 0.14 + ndl * 0.07;
-    col = vec3(fLum * 0.88, fLum * 0.96, fLum * 1.04);
+    float fLum = 0.12 + tex.r * 0.14 + ndl * 0.06;
+    col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
   }
   gl_FragColor = vec4(col, 1.0);
 }

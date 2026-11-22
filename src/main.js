@@ -47,6 +47,7 @@ import {
   sanitizeGuideStepOneClick,
   getReconHoverPreviewTiles
 } from './ui/interactionRules.js';
+import { filterRearEchelonAdvice } from './view/adviceGuard.js';
 import {
   loadProfile,
   updateSavedSettings,
@@ -126,13 +127,13 @@ export class GameLoop {
       onUiClick: () => soundEngine.playUiClick(),
       onStartScenario: (cfg) => this.startMatch(cfg),
       onContinueSavedMatch: () => this.continueSavedMatch(),
-      onQuickStartCampaign: (scId = 'bridgehead_2026') => this.startMatch({
+      onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
         scenarioId: scId,
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
-        seamlessFromMenu: true,
-        skipFlyover: true,
+        seamlessFromMenu: scId !== 'bakhmut',
+        skipFlyover: scId !== 'bakhmut',
         skipOpsBrief: true
       }),
       onQuickStartTraining: () => this.startMatch({
@@ -203,10 +204,20 @@ export class GameLoop {
       onCycleTilt3D: () => {
         const preset = this.renderer?.cycleTilt3D() || 'std';
         this.uiState.tilt3dPreset = preset;
+        this.uiState.squadEyeActive = false;
         if (this.state) this.ui.updateHud(this.state, this.uiState);
+      },
+      onToggleSquadEye3D: () => {
+        if (!this.state || this.uiState.graphicsMode !== '3d') return;
+        const active = this.renderer?.toggleSquadEyeCamera3D(this.state, getSelectedUnit(this.state)) || false;
+        this.uiState.squadEyeActive = active;
+        this.uiState.tilt3dPreset = active ? 'low' : 'std';
+        soundEngine.playUiClick();
+        this.ui.updateHud(this.state, this.uiState);
       },
       onResetCam3D: () => {
         this.uiState.tilt3dPreset = 'std';
+        this.uiState.squadEyeActive = false;
         this.renderer?.resetCamera3D(this.state);
         if (this.state) this.ui.updateHud(this.state, this.uiState);
       },
@@ -276,6 +287,12 @@ export class GameLoop {
     this.uiState.graphicsMode = this._savedGfxMode || '3d';
     this.uiState.cameraMode = 'optic';
     this.uiState.guideOnDemand = false;
+    this.uiState.cinemaDemoActive = false;
+    this.uiState.squadEyeActive = false;
+    if (this._radioBannerTimer) {
+      clearTimeout(this._radioBannerTimer);
+      this._radioBannerTimer = null;
+    }
     if (this.state.scenario?.isTutorial) {
       // Fix 1: Always force-enable Advisor & Simple UI when starting any Tutorial Lesson!
       this.uiState.beginnerMode = true;
@@ -326,10 +343,10 @@ export class GameLoop {
     this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');
 
-    // Auto-start Pre-Battle Tactical Drone Flyover ONLY in Campaign & Free Battle when 3D is active and not seamless menu lift
+    // Auto-start Pre-Battle 360° Tactical Drone Flyover in Bakhmut showcase & Campaign/Free Battle in 3D
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
-      !launchConfig?.seamlessFromMenu &&
+      (!launchConfig?.seamlessFromMenu || this.state.scenarioId === 'bakhmut') &&
       !this.state.scenario?.isTutorial &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
@@ -554,6 +571,11 @@ export class GameLoop {
     }
     this.stopCinemaDemo();
     this._cancelAutoCycleTimer();
+    if (this._radioBannerTimer) {
+      clearTimeout(this._radioBannerTimer);
+      this._radioBannerTimer = null;
+    }
+    this.uiState.squadEyeActive = false;
     this.renderer?.cancelPreBattleFlyover?.();
     this._cleanupFlyoverUi();
     this._matchSession = (this._matchSession || 0) + 1;
@@ -672,8 +694,8 @@ export class GameLoop {
       return;
     }
     if (activeStep.kind === 'toggle_flir') {
-      this.toggleCameraMode();
-      this._showPraise('praise.flir_on', '🔥');
+      // NEVER auto-enable fullscreen FLIR on regular Staff Advice click! Just highlight the optics toggle gently.
+      this.ui.updateHud(s, this.uiState);
       return;
     }
     if (
@@ -1156,7 +1178,8 @@ export class GameLoop {
     const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
     const next = ready[(curIdx + 1) % ready.length];
     this.selectUnitById(next.uid);
-    this.renderer?.focusSingleTile3D(this.state, next.x, next.y, 3.0, false);
+    this.renderer?.focusSingleTile3D(this.state, next.x, next.y, 2.5, false);
+    this.ui.updateHud(this.state, this.uiState);
   }
 
   cancelActionMode() {
@@ -2965,6 +2988,10 @@ export class GameLoop {
     const readyMobile = this._getReadyMobilePlayerUnits(s);
     let best = AIController.computeBestPlayerMove(s);
 
+    // Strictly guard rear-echelon units (supply_truck, ew, rer_station, hq_bunker):
+    // NEVER advise advancing logistics ahead of frontline, within <3 tiles of fog, or on Turns 1-2!
+    best = filterRearEchelonAdvice(s, best, { threatMap: this.uiState.threatMap });
+
     // Fix 2B: If player ALREADY cleared Fog of War (e.g. via HQ Satellite!), don't tell Recon UAV to
     // "clear fog" on an already open tile! Immediately switch to FPV combat strike if a target is in range,
     // or honestly explain "+20% target painting bonus" if recon only paints an already visible target.
@@ -3478,6 +3505,15 @@ export class GameLoop {
       this.toggleCameraMode();
       return;
     }
+    if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
+      e.preventDefault();
+      const active = this.renderer?.toggleSquadEyeCamera3D(this.state, getSelectedUnit(this.state)) || false;
+      this.uiState.squadEyeActive = active;
+      this.uiState.tilt3dPreset = active ? 'low' : 'std';
+      soundEngine.playUiClick();
+      this.ui.updateHud(this.state, this.uiState);
+      return;
+    }
     if (e.code === 'Tab') {
       e.preventDefault();
       this.cycleActiveUnit();
@@ -3556,6 +3592,7 @@ export class GameLoop {
     });
     this.ui.hideOpsBriefing?.();
     this.uiState.graphicsMode = '3d';
+    this.uiState.cinemaDemoActive = true;
     this.uiState.guideEnabled = false;
     this.uiState.guideStep = null;
     this.uiState.guideArc3D = null;
@@ -3627,6 +3664,7 @@ export class GameLoop {
   }
 
   stopCinemaDemo() {
+    this.uiState.cinemaDemoActive = false;
     if (!this._cinemaDemo) return;
     if (Array.isArray(this._cinemaDemo.timers)) {
       for (const tid of this._cinemaDemo.timers) clearTimeout(tid);

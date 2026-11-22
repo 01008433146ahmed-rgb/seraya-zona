@@ -339,7 +339,19 @@ export function world3DToTileFloat(wx, wz) {
 
 // ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
 
-export const TACTICAL_HOME_PITCH_RAD = 0.88; // ~50.4° high tactical command overview (48–52° band)
+export const TACTICAL_HOME_PITCH_RAD = 0.454; // ~26° live horizon tactical angle (shows sky, smoke & tall 9-story blocks!)
+export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle
+export const HIGH_OVERVIEW_PITCH_RAD = 0.785; // ~45° high tactical altitude angle
+
+/**
+ * Smoothly link wheel zoom distance [6.2 .. 42.0] to camera pitch [13° .. 45°]:
+ * close to ground -> behind squad shoulder looking at horizon; high altitude -> clean tactical overview.
+ */
+export function computeZoomLinkedPitch(distance) {
+  const u = clamp((distance - 6.2) / (42.0 - 6.2), 0, 1);
+  const eased = Math.pow(u, 0.85);
+  return lerp(SQUAD_EYE_PITCH_RAD, HIGH_OVERVIEW_PITCH_RAD, eased);
+}
 
 /**
  * Compute optimal "behind friendly troops looking straight downrange toward the front"
@@ -471,8 +483,8 @@ export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) 
   const halfDepthWorld = (Math.max(maxBehind + 1.0, maxAhead + 0.75)) * TILE_WORLD_SIZE;
 
   const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.90);
-  const distForDepth = (halfDepthWorld * sinP) / Math.max(0.18, tanHalfV * 0.74);
-  const distance = clamp(Math.max(distForWidth, distForDepth), 18.0, 40.5);
+  const distForDepth = (halfDepthWorld * Math.max(0.42, sinP)) / Math.max(0.18, tanHalfV * 0.76);
+  const distance = clamp(Math.max(distForWidth, distForDepth), 15.5, 31.0);
 
   let elev = 0;
   const gxI = clamp(Math.round(targetGx), 0, W - 1);
@@ -568,12 +580,12 @@ export class TacticalCamera3D {
     const w = state?.width || 20;
     const h = state?.height || 14;
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
-    const overviewDist = clamp(Math.max(pose.distance * 1.18, mapSpan * 0.62), 20.5, 42.0);
-    this.homeTargetGx = w * 0.5;
-    this.homeTargetGy = h * 0.52;
-    this.homeElev = 0.6;
+    const overviewDist = clamp(Math.max(pose.distance * 1.05, mapSpan * 0.44), 17.0, 32.0);
+    this.homeTargetGx = pose.targetGx;
+    this.homeTargetGy = pose.targetGy;
+    this.homeElev = pose.elev || 0.4;
     this.homeYaw = pose.yaw;
-    this.homePitch = clamp(pose.pitch + 0.08, 0.52, 0.88);
+    this.homePitch = TACTICAL_HOME_PITCH_RAD; // ~26° live horizon view behind friendly troops!
     this.homeDistance = overviewDist;
 
     this.goalYaw = this.homeYaw;
@@ -618,8 +630,10 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Smart auto-zoom framing BOTH our ready squad AND the target tile + airborne arrow arc
-   * simultaneously with a generous 30% HUD-safe margin (no manual mouse-wheel zoom needed!).
+   * Real two-way Auto-Zoom framing BOTH our ready squad (Step 1) AND target tile (Step 2)
+   * strictly inside the HUD-safe viewport between sidebars:
+   *  - Short street skirmishes -> zooms IN close (distance ~11.5–13.5, CAM ~1.9X–2.1X)
+   *  - Long-range strikes / distant sectors -> zooms OUT (distance ~26–33, CAM ~0.75X–0.92X)
    */
   frameTwoTiles(gx1, gy1, e1, gx2, gy2, e2, immediate = false, viewportW = 900, viewportH = 720) {
     const [x1, y1, z1] = tileToWorld3D(gx1, gy1, e1 || 0);
@@ -630,11 +644,10 @@ export class TacticalCamera3D {
 
     const dx = x2 - x1;
     const dz = z2 - z1;
+    const tileDist = Math.hypot(gx2 - gx1, gy2 - gy1);
     const yaw = this.goalYaw ?? this.yaw ?? 0;
-    const pitch = clamp(this.goalPitch ?? this.pitch ?? TACTICAL_HOME_PITCH_RAD, 0.42, 1.15);
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    // Screen right = (cosY, -sinY), Screen forward = (-sinY, -cosY)
     const latSpan = Math.abs(dx * cosY - dz * sinY);
     const depthSpan = Math.abs(-dx * sinY - dz * cosY);
 
@@ -642,30 +655,58 @@ export class TacticalCamera3D {
     const tanHalfV = Math.tan(this.fovDeg * 0.5 * DEG2RAD);
     const tanHalfH = tanHalfV * aspect;
 
-    // 30% breathing margin around both points, 3D arrow apex & Step 1/Step 2 pills
-    const halfLatWorld = latSpan * 0.5 + 2.6;
-    const halfDepthWorld = depthSpan * 0.5 + 2.8;
-    const distW = halfLatWorld / Math.max(0.18, tanHalfH * 0.62);
-    const distD = (halfDepthWorld * Math.sin(pitch)) / Math.max(0.15, tanHalfV * 0.56);
-    this.goalDistance = clamp(Math.max(distW, distD), 17.5, 42.0);
+    // Responsive pitch linked to engagement range: ~21° on close street duels -> ~36° on long range
+    const desiredPitch = clamp(lerp(0.37, 0.64, clamp((tileDist - 2.0) / 9.0, 0, 1)), 0.34, 0.72);
+    const halfLatWorld = latSpan * 0.5 + 2.15;
+    const halfDepthWorld = depthSpan * 0.5 + 2.25;
+    const distW = halfLatWorld / Math.max(0.18, tanHalfH * 0.68);
+    const distD = (halfDepthWorld * Math.max(0.36, Math.sin(desiredPitch))) / Math.max(0.15, tanHalfV * 0.60);
+    const desiredDist = clamp(Math.max(distW, distD), 11.2, 34.0);
+    this.goalDistance = desiredDist;
+    this.goalPitch = desiredPitch;
     if (immediate) this.snapToGoal();
   }
 
   /**
-   * Focus a single tactical target (e.g. HQ Satellite sector [9,4] or ready squad)
-   * at a comfortable medium overview zoom capturing surrounding streets & radius envelope.
+   * Focus a single tactical target (e.g. ready squad via Tab -> zooms IN ~2.0X;
+   * or HQ Satellite sector [9,4] radius 4 -> frames wide ~0.88X).
    */
-  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 900, viewportH = 720, radiusTiles = 3.5) {
+  focusSingleTile(gx, gy, elev = 0, immediate = false, viewportW = 900, viewportH = 720, radiusTiles = 3.0) {
     this.centerOnTile(gx, gy, elev, false);
     const aspect = clamp((viewportW || 900) / Math.max(240, viewportH || 720), 0.72, 2.2);
     const tanHalfV = Math.tan(this.fovDeg * 0.5 * DEG2RAD);
     const tanHalfH = tanHalfV * aspect;
-    const pitch = clamp(this.goalPitch ?? this.pitch ?? TACTICAL_HOME_PITCH_RAD, 0.48, 1.12);
-    const halfWorld = (Math.max(2.2, radiusTiles) + 1.35) * TILE_WORLD_SIZE;
-    const distW = halfWorld / Math.max(0.20, tanHalfH * 0.74);
-    const distD = (halfWorld * Math.sin(pitch)) / Math.max(0.16, tanHalfV * 0.66);
-    this.goalDistance = clamp(Math.max(distW, distD), 21.0, 36.0);
+    const rad = Math.max(1.5, radiusTiles);
+    const desiredPitch = rad <= 3.1 ? 0.38 : 0.56;
+    const halfWorld = (rad + 0.9) * TILE_WORLD_SIZE;
+    const distW = halfWorld / Math.max(0.20, tanHalfH * 0.78);
+    const distD = (halfWorld * Math.max(0.38, Math.sin(desiredPitch))) / Math.max(0.16, tanHalfV * 0.68);
+    const rawDist = Math.max(distW, distD);
+    this.goalDistance = rad <= 3.1 ? clamp(rawDist * 0.76, 11.4, 15.2) : clamp(rawDist, 22.0, 32.0);
+    this.goalPitch = desiredPitch;
     if (immediate) this.snapToGoal();
+  }
+
+  /**
+   * Shoulder-level "Squad Eye View [F]" right behind the selected unit facing downrange (~13° pitch!).
+   */
+  setSquadEyeView(gx, gy, elev = 0, facingYaw = null, immediate = false) {
+    this.centerOnTile(gx, gy, elev, false);
+    if (facingYaw != null && Number.isFinite(facingYaw)) {
+      this.goalYaw = facingYaw;
+    }
+    this.goalDistance = 7.4;
+    this.goalPitch = SQUAD_EYE_PITCH_RAD; // ~13° shoulder horizon!
+    if (immediate) this.snapToGoal();
+  }
+
+  /**
+   * Effective optical magnification derived directly from live 3D camera distance:
+   * ~24.0 world units = 1.0X baseline -> dist 12.0 = 2.0X close-up, dist 28.5 = 0.84X wide.
+   */
+  getZoomFactor(useGoal = false) {
+    const d = useGoal ? (this.goalDistance || this.distance || 24.0) : (this.distance || 24.0);
+    return clamp(24.0 / Math.max(5.5, d), 0.55, 3.6);
   }
 
   /**
@@ -700,18 +741,26 @@ export class TacticalCamera3D {
 
   orbitBy(deltaYaw, deltaPitch = 0) {
     this.goalYaw += deltaYaw;
-    this.goalPitch = clamp(this.goalPitch + deltaPitch, 0.34, 1.18);
+    this.goalPitch = clamp(this.goalPitch + deltaPitch, SQUAD_EYE_PITCH_RAD, 1.15);
   }
 
   setPitchPreset(mode) {
-    if (mode === 'low') this.goalPitch = 0.45;
-    else if (mode === 'high') this.goalPitch = 1.12;
-    else this.goalPitch = TACTICAL_HOME_PITCH_RAD;
+    if (mode === 'low') {
+      this.goalPitch = SQUAD_EYE_PITCH_RAD; // ~13° shoulder horizon
+      this.goalDistance = clamp(this.goalDistance, 6.8, 11.5);
+    } else if (mode === 'high') {
+      this.goalPitch = HIGH_OVERVIEW_PITCH_RAD; // ~45° high overview
+      this.goalDistance = clamp(this.goalDistance, 26.0, 38.0);
+    } else {
+      this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~26° live horizon
+      this.goalDistance = clamp(this.homeDistance || 22.0, 16.0, 30.0);
+    }
   }
 
   zoomByFactor(factor) {
-    // factor > 1 means zoom IN (down into any individual trench -> out to full unified front overview!)
-    this.goalDistance = clamp(this.goalDistance / factor, 4.8, 48.0);
+    // factor > 1 zooms IN down to squad shoulder (~13° pitch), < 1 zooms OUT up to ~45° tactical height!
+    this.goalDistance = clamp(this.goalDistance / factor, 6.2, 42.0);
+    this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
   }
 
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {
