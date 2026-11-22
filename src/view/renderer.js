@@ -3768,38 +3768,39 @@ export class Renderer {
       if (u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 0) || u.inSupply === false)) {
         const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
         const warnTxt = t(lang, noAmmo ? 'hud.badge_no_ammo' : 'hud.badge_no_supply');
-        const pulseA = 0.72 + 0.28 * Math.sin(timeSec * 6.5);
+        const pulseA = 0.78 + 0.22 * Math.sin(timeSec * 6.5);
         ctx.save();
         ctx.globalAlpha = pulseA;
-        ctx.font = 'bold 9px Consolas, monospace';
-        const ww = ctx.measureText(warnTxt).width + 8;
-        const wyBadge = by + 11;
-        ctx.fillStyle = noAmmo ? 'rgba(127, 29, 29, 0.92)' : 'rgba(120, 53, 15, 0.92)';
-        ctx.fillRect(sp.x - ww * 0.5, wyBadge, ww, 12);
+        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+        const ww = ctx.measureText(warnTxt).width + 12;
+        const wyBadge = by + 12;
+        ctx.fillStyle = noAmmo ? 'rgba(127, 29, 29, 0.94)' : 'rgba(120, 53, 15, 0.94)';
+        ctx.fillRect(sp.x - ww * 0.5, wyBadge, ww, 16);
         ctx.strokeStyle = noAmmo ? '#f87171' : '#fbbf24';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(sp.x - ww * 0.5, wyBadge, ww, 12);
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(sp.x - ww * 0.5, wyBadge, ww, 16);
         ctx.fillStyle = '#fff7ed';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(warnTxt, sp.x, wyBadge + 6);
+        ctx.fillText(warnTxt, sp.x, wyBadge + 8);
         ctx.restore();
       }
 
-      // Concise unit tag on selected or hovered unit or HQ
+      // Concise crisp unit tag on selected or hovered unit or HQ (readable 14px!)
       if (isSel || u.typeId === 'hq_bunker' || (state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y)) {
         const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
-        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(label).width;
-        ctx.fillStyle = 'rgba(8, 13, 21, 0.88)';
-        ctx.fillRect(sp.x - tw * 0.5 - 5, by - 16, tw + 10, 14);
-        ctx.strokeStyle = u.team === 'player' ? '#38bdf8' : '#ef4444';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(sp.x - tw * 0.5 - 5, by - 16, tw + 10, 14);
-        ctx.fillStyle = u.team === 'player' ? '#e0f2fe' : '#fecaca';
+        const th = 22;
+        ctx.fillStyle = 'rgba(11, 16, 22, 0.94)';
+        ctx.fillRect(sp.x - tw * 0.5 - 8, by - th - 4, tw + 16, th);
+        ctx.strokeStyle = u.team === 'player' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(sp.x - tw * 0.5 - 8, by - th - 4, tw + 16, th);
+        ctx.fillStyle = u.team === 'player' ? '#e8eef4' : '#fecaca';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, sp.x, by - 9);
+        ctx.fillText(label, sp.x, by - th * 0.5 - 4);
       }
     }
 
@@ -3813,46 +3814,45 @@ export class Renderer {
       const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
       const drawPill = (sx, sy, txt, border, withMouseIco = false) => {
         ctx.save();
-        ctx.font = simpleUi ? 'bold 11.5px system-ui, -apple-system, sans-serif' : 'bold 10px Consolas, monospace';
+        ctx.font = 'bold 14.5px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(txt).width;
-        const icoW = withMouseIco ? 20 : 0;
-        const pw = tw + 18 + icoW;
-        const ph = simpleUi ? 26 : 20;
-        const cx = clamp(sx, pw * 0.5 + 10, this.viewW - pw * 0.5 - 10);
-        const cy = clamp(sy, 90, this.viewH - 64);
-        ctx.fillStyle = 'rgba(9, 17, 28, 0.95)';
+        const icoW = withMouseIco ? 24 : 0;
+        const pw = tw + 24 + icoW;
+        const ph = 32;
+        const cx = clamp(sx, pw * 0.5 + 12, this.viewW - pw * 0.5 - 12);
+        const cy = clamp(sy, 94, this.viewH - 68);
+        ctx.fillStyle = 'rgba(12, 18, 26, 0.96)';
         ctx.strokeStyle = border;
-        ctx.lineWidth = simpleUi ? 2.0 : 1.6;
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, 6);
+        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, 7);
         else ctx.rect(cx - pw * 0.5, cy - ph * 0.5, pw, ph);
         ctx.fill();
         ctx.stroke();
 
         // Crisp procedural Left-Click Mouse Icon (no emoji!) pulsing golden on the left mouse button
         if (withMouseIco) {
-          const mx = cx - pw * 0.5 + 14;
+          const mx = cx - pw * 0.5 + 16;
           const my = cy;
           ctx.fillStyle = '#1e293b';
           ctx.strokeStyle = '#cbd5e1';
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(mx - 6, my - 8, 12, 16, 5);
-          else ctx.rect(mx - 6, my - 8, 12, 16);
+          if (ctx.roundRect) ctx.roundRect(mx - 6.5, my - 9, 13, 18, 5);
+          else ctx.rect(mx - 6.5, my - 9, 13, 18);
           ctx.fill();
           ctx.stroke();
-          // Pulsing left mouse button highlight!
           const lmbPulse = 0.55 + 0.45 * Math.sin(timeSec * 7.5);
           ctx.fillStyle = `rgba(250, 204, 21, ${lmbPulse.toFixed(2)})`;
-          ctx.fillRect(mx - 5, my - 7, 5, 7);
+          ctx.fillRect(mx - 5.5, my - 8, 5.5, 8);
           ctx.strokeStyle = '#94a3b8';
           ctx.beginPath();
-          ctx.moveTo(mx, my - 8); ctx.lineTo(mx, my);
-          ctx.moveTo(mx - 6, my); ctx.lineTo(mx + 6, my);
+          ctx.moveTo(mx, my - 9); ctx.lineTo(mx, my);
+          ctx.moveTo(mx - 6.5, my); ctx.lineTo(mx + 6.5, my);
           ctx.stroke();
         }
 
-        ctx.fillStyle = '#fef08a';
+        ctx.fillStyle = '#f8fafc';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(txt, cx + icoW * 0.5, cy);
@@ -3868,19 +3868,23 @@ export class Renderer {
         if (sp1 && sp1.visible) {
           drawPill(
             sp1.x,
-            sp1.y - 20 - bounce,
+            sp1.y - 24 - bounce,
             t(lang, simpleUi ? 'beacon.step1_lmb' : 'beacon.step1_select'),
-            '#fbbf24',
+            '#d9a94e',
             simpleUi
           );
         }
       }
-      if (step.toTile && (unitSelected || !simpleUi)) {
+      if (step.toTile && !step.needsBtnFirst && (unitSelected || !simpleUi)) {
         const sp2 = this.renderer3d.projectTileToScreen(state, step.toTile.x, step.toTile.y, 1.95);
         if (sp2 && sp2.visible) {
           let k = 'beacon.step2_preview';
           if (!step.fromTile || unitSelected) {
-            if (simpleUi) {
+            if (step.isApproachStep) {
+              k = step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach';
+            } else if (step.kind === 'resupply') {
+              k = 'beacon.step2_resupply';
+            } else if (simpleUi) {
               if (step.kind === 'attack' || step.kind === 'fpv') {
                 k = isDroneAction ? 'beacon.step2_drone_launch' : 'beacon.step2_fire_easy';
               } else if (step.kind === 'recon') {
@@ -3896,8 +3900,13 @@ export class Renderer {
                   : 'beacon.step2_move';
             }
           }
-          const col2 = step.kind === 'attack' || step.kind === 'fpv' ? '#fbbf24' : '#4ade80';
-          drawPill(sp2.x, sp2.y - 20 - bounce, t(lang, k), col2, simpleUi && unitSelected);
+          const col2 =
+            step.kind === 'attack' || step.kind === 'fpv'
+              ? '#f59e0b'
+              : step.kind === 'recon'
+                ? '#22d3ee'
+                : '#4ade80';
+          drawPill(sp2.x, sp2.y - 24 - bounce, t(lang, k), col2, simpleUi && unitSelected);
         }
       }
     }
@@ -3915,7 +3924,7 @@ export class Renderer {
       if (!sp || !sp.visible) continue;
       ctx.save();
       ctx.globalAlpha = clamp(1 - p * p, 0, 1);
-      ctx.font = 'bold 12px Consolas, monospace';
+      ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(0,0,0,0.75)';
       ctx.fillText(ft.text, sp.x + 1, sp.y + 1);
@@ -4427,6 +4436,36 @@ export class Renderer {
     const hw = TILE_W * 0.5;
     const hh = TILE_H * 0.5;
     const pulse = 0.55 + 0.45 * Math.sin(timeSec * 5);
+
+    // Special ability ground envelope (Recon UAV, RER, Supply Truck, Sappers — crisp cyan/teal dashed ring!)
+    if (uiState.abilityZone?.tiles?.length) {
+      const az = uiState.abilityZone;
+      const strokeCol = az.kind === 'resupply' ? 'rgba(45, 212, 191, 0.86)' : 'rgba(34, 211, 238, 0.86)';
+      const fillCol = az.kind === 'resupply' ? 'rgba(45, 212, 191, 0.065)' : 'rgba(34, 211, 238, 0.065)';
+      this._drawTileSetZone(ctx, state, az.tiles, {
+        fill: fillCol,
+        stroke: strokeCol,
+        lineWidth: 2.0,
+        dashed: true,
+        dashPattern: [7, 4]
+      });
+      if (az.targetTiles?.length) {
+        this._drawTileSetZone(ctx, state, az.targetTiles, {
+          fill: 'rgba(34, 211, 238, 0.20)',
+          stroke: 'rgba(103, 232, 249, 0.96)',
+          lineWidth: 2.2
+        });
+      }
+    }
+    if (uiState.reconHoverTiles?.length) {
+      this._drawTileSetZone(ctx, state, uiState.reconHoverTiles, {
+        fill: 'rgba(56, 189, 248, 0.14)',
+        stroke: 'rgba(125, 211, 252, 0.92)',
+        lineWidth: 1.8,
+        dashed: true,
+        dashPattern: [5, 3]
+      });
+    }
 
     this._drawTileSetZone(ctx, state, hi.fpvRange, {
       fill: 'rgba(251, 146, 60, 0.08)',
@@ -5761,12 +5800,12 @@ export class Renderer {
     const unitAlreadySelected =
       step.unitId != null && state.selectedUnitId === step.unitId;
 
-    const drawBeaconPill = (wx, wy, text, bg, border, fg = '#fefce8') => {
+    const drawBeaconPill = (wx, wy, text, bg, border, fg = '#f8fafc') => {
       ctx.save();
-      ctx.font = 'bold 9.5px Consolas, monospace';
+      ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(text).width;
-      const pw = tw + 14;
-      const ph = 18;
+      const pw = tw + 20;
+      const ph = 26;
       // Clamp horizontally inside visible canvas viewport so beacon text is NEVER clipped on left/right edge
       const minWx = (8 + pw * 0.5 - this.camX) / (this.zoom || 1);
       const maxWx = (this.viewW - 8 - pw * 0.5 - this.camX) / (this.zoom || 1);
@@ -5775,9 +5814,9 @@ export class Renderer {
       const py = wy - ph * 0.5;
       ctx.fillStyle = bg;
       ctx.strokeStyle = border;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 4);
+      if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 6);
       else ctx.rect(px, py, pw, ph);
       ctx.fill();
       ctx.stroke();
@@ -5821,21 +5860,24 @@ export class Renderer {
 
       if (showNumberedBeacons) {
         if (!hasFrom || unitAlreadySelected) {
-          const step2Key =
-            step.kind === 'attack' || step.kind === 'fpv'
-              ? 'beacon.step2_attack'
-              : step.kind === 'recon'
-                ? 'beacon.step2_recon'
-                : step.kind === 'hq' || step.kind === 'hq_satellite' || step.kind === 'hq_artillery'
-                  ? 'beacon.step2_hq'
-                  : 'beacon.step2_move';
+          const step2Key = step.isApproachStep
+            ? (step.approachFor === 'recon' ? 'beacon.step2_approach_recon' : 'beacon.step2_approach')
+            : step.kind === 'resupply'
+              ? 'beacon.step2_resupply'
+              : step.kind === 'attack' || step.kind === 'fpv'
+                ? 'beacon.step2_attack'
+                : step.kind === 'recon'
+                  ? (step.alreadyRevealed ? 'beacon.step2_spot_visible' : 'beacon.step2_recon')
+                  : step.kind === 'hq' || step.kind === 'hq_satellite' || step.kind === 'hq_artillery'
+                    ? 'beacon.step2_hq'
+                    : 'beacon.step2_move';
           drawBeaconPill(
             tp.x,
             tp.y - 62 - bounce * 0.7,
             t(lang, step2Key),
-            'rgba(10, 20, 30, 0.94)',
+            'rgba(11, 17, 24, 0.96)',
             accent,
-            '#fef08a'
+            '#f8fafc'
           );
         } else {
           drawBeaconPill(

@@ -906,13 +906,53 @@ export class Renderer3D {
       ? (uiState.guideArc3D || null)
       : null;
     const guideSig = guide ? `${guide.fromX},${guide.fromY}->${guide.toX},${guide.toY}:${guide.kind || 'move'}` : '';
+    const az = uiState.abilityZone || null;
+    const azSig = az ? `${az.kind}:${az.castRange}:${az.borderTiles?.length || 0}:${az.targetTiles?.length || 0}` : '';
+    const rhSig = uiState.reconHoverTiles ? `${hov?.x},${hov?.y}:${uiState.reconHoverTiles.length}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}`).join('|');
-    const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
     const batch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
+
+    // 0. Special Ability Ground Range Envelope (Recon UAV / RER / Supply Truck / Sappers — Cyan/Teal Dashed Ring!)
+    if (az) {
+      const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
+      const cyanFillCol = az.kind === 'resupply' ? [0.18, 0.86, 0.72] : [0.16, 0.82, 0.96];
+      if (Array.isArray(az.tiles)) {
+        for (let i = 0; i < az.tiles.length; i++) {
+          const tl = az.tiles[i];
+          if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
+          const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, 0.065, 0.0));
+        }
+      }
+      if (Array.isArray(az.borderTiles)) {
+        for (let i = 0; i < az.borderTiles.length; i++) {
+          const bt = az.borderTiles[i];
+          const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S, cyanFillCol, 1, 0.04, 0.88));
+        }
+      }
+      if (Array.isArray(az.targetTiles)) {
+        for (let i = 0; i < az.targetTiles.length; i++) {
+          const tt = az.targetTiles[i];
+          const [wx, wy, wz] = tileToWorld3D(tt.x, tt.y, getElevation(state, tt.x, tt.y));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S, [0.22, 0.94, 0.88], 0, 0.24, 0.96));
+        }
+      }
+    }
+
+    // 0b. Live Recon Scanner Hover Footprint Preview (shows exact reveal zone around cursor!)
+    if (Array.isArray(uiState.reconHoverTiles) && uiState.reconHoverTiles.length > 0) {
+      for (let i = 0; i < uiState.reconHoverTiles.length; i++) {
+        const rt = uiState.reconHoverTiles[i];
+        const [wx, wy, wz] = tileToWorld3D(rt.x, rt.y, getElevation(state, rt.x, rt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.018, wz, S, [0.24, 0.90, 1.0], 0, 0.14, 0.42));
+      }
+    }
 
     // 1. Reachable movement tiles (Emerald Green #22c55e)
     for (let i = 0; i < mv.length; i++) {
@@ -1012,7 +1052,8 @@ export class Renderer3D {
       const [gx1, gy1, gz1] = tileToWorld3D(guide.toX, guide.toY, getElevation(state, guide.toX, guide.toY));
       const gDist = Math.hypot(gx1 - gx0, gz1 - gz0);
       const isAtk = guide.kind === 'attack';
-      const gCol = isAtk ? [1.0, 0.72, 0.12] : [0.22, 0.96, 0.52];
+      const isRec = guide.kind === 'recon';
+      const gCol = isAtk ? [0.98, 0.70, 0.16] : isRec ? [0.20, 0.86, 0.98] : [0.22, 0.94, 0.50];
       this._appendRibbonArc3D(batch, gx0, gy0 + 0.85, gz0, gx1, gy1 + 0.62, gz1, Math.min(3.1, 1.15 + gDist * 0.22), gCol, 0.145, 0.92, true);
       // Pulsing target ground ring under the arrow tip
       batch.appendBuilder(buildTileOverlayQuad(gx1, gy1 + 0.03, gz1, S * 0.98, gCol, 0, 0.34, 0.98));

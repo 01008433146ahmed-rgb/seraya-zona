@@ -1976,6 +1976,16 @@ export class UIManager {
     if (easyNextBtn) {
       easyNextBtn.textContent = t(lang, 'simple.next_action');
       easyNextBtn.disabled = state.activeTeam !== 'player' || state.over;
+      easyNextBtn.classList.remove('idle-nudge');
+      if (this._idleHintTimer) {
+        clearTimeout(this._idleHintTimer);
+        this._idleHintTimer = null;
+      }
+      if (state.scenarioId === 'tut_1_fpv' && state.activeTeam === 'player' && !state.over) {
+        this._idleHintTimer = setTimeout(() => {
+          easyNextBtn.classList.add('idle-nudge');
+        }, 10000);
+      }
     }
     const moreBtn = this._el('btn-more-settings');
     if (moreBtn) {

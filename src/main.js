@@ -39,6 +39,13 @@ import { damageTracker } from './view/damageModel.js';
 import { hangar3d } from './view/hangar3d.js';
 import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
 import {
+  getReconCastRange,
+  getUnitSpecialAbilityZone,
+  resolveDirectAbilityClick,
+  sanitizeGuideStepOneClick,
+  getReconHoverPreviewTiles
+} from './ui/interactionRules.js';
+import {
   loadProfile,
   updateSavedSettings,
   recordMissionVictory,
@@ -1495,6 +1502,19 @@ export class GameLoop {
         return;
       }
       if (mode === 'recon_scan') {
+        const castRange = getReconCastRange(s, su);
+        const dist = Math.abs(su.x - x) + Math.abs(su.y - y);
+        if (dist > castRange) {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(
+            screenX,
+            screenY,
+            t(lang, 'click.recon_too_far_t', { need: dist - castRange }),
+            t(lang, 'click.recon_too_far_a'),
+            'warn'
+          );
+          return;
+        }
         const res = CombatSystem.executeRecon(s, su, x, y);
         if (res?.ok) {
           this._clearUndo('undo.blocked_intel');
@@ -1507,6 +1527,7 @@ export class GameLoop {
             this.renderer?.spawnFloatingText(x, y, t(lang, 'hud.jammed'), '#ff6b6b');
           }
           setActionMode(s, 'normal');
+          this.uiState.guideOnDemand = false;
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
           if (!res.jammed) {
@@ -1598,6 +1619,94 @@ export class GameLoop {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
         }
+        return;
+      }
+    }
+
+    // 2.9. FREE TURN — Direct 1-Click Special Ability on Support/Recon/Engineer units
+    // (Allows Recon UAV clicking visible enemy [6,2] or fogged sector inside cyan scanner range,
+    // Supply Truck clicking needy ally inside supply range, Sapper clicking adjacent mine/broken tank!)
+    if (mode === 'normal' && su && su.alive && su.team === 'player') {
+      const direct = resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
+      if (direct) {
+        if (direct.action === 'recon') {
+          const res = CombatSystem.executeRecon(s, su, x, y);
+          if (res?.ok) {
+            this._clearUndo('undo.blocked_intel');
+            this.uiState.activeIntelContact = null;
+            this.ui.hideIntelPopover();
+            this.ui.hideClickFeedback?.();
+            const suDef2 = getUnitType(su.typeId);
+            soundEngine.playDrone(suDef2?.controlLink === 'fiber_optic');
+            if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+            if (res.jammed) {
+              soundEngine.playEwHum();
+              this.renderer?.spawnFloatingText(x, y, t(lang, 'hud.jammed'), '#ff6b6b');
+            }
+            this.uiState.guideOnDemand = false;
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui.updateHud(s, this.uiState);
+            if (!res.jammed) {
+              this._showPraise('praise.recon_found', '🔭');
+              this._autoFrameSimpleCamera(false);
+            }
+            return;
+          }
+        } else if (direct.action === 'recon_out_of_range') {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(
+            screenX,
+            screenY,
+            t(lang, 'click.recon_too_far_t', { need: direct.need }),
+            t(lang, 'click.recon_too_far_a'),
+            'warn'
+          );
+          return;
+        } else if (direct.action === 'resupply' && direct.targetUnit) {
+          const res = UnitManager.resupplyUnit(s, su, direct.targetUnit);
+          if (res?.ok) {
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
+            soundEngine.playSupply();
+            this.renderer?.spawnCombatEvents([{ type: 'supply', x: direct.targetUnit.x, y: direct.targetUnit.y }], lang);
+            if (res.woundedEvacuated) {
+              this.renderer?.spawnFloatingText(direct.targetUnit.x, direct.targetUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+            }
+            this.uiState.guideOnDemand = false;
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui.updateHud(s, this.uiState);
+            this._showPraise('praise.supply_good', '📦');
+            return;
+          }
+        } else if (direct.action === 'engineer_disarm' || direct.action === 'repair') {
+          const res = UnitManager.executeEngineerAction(s, su, x, y, direct.action);
+          if (res?.ok) {
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
+            soundEngine.playSupply();
+            this.uiState.guideOnDemand = false;
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui.updateHud(s, this.uiState);
+            this._showPraise('praise.supply_good', '🛠');
+            this._autoFrameSimpleCamera(false);
+            return;
+          }
+        }
+      }
+      // Also allow 1-click self-tap on selected EW unit to activate jammer dome when guided
+      if (
+        su.typeId === 'ew' &&
+        x === su.x &&
+        y === su.y &&
+        !su.acted &&
+        (su.ap || 0) >= 1 &&
+        this.uiState.guideStep?.kind === 'ew' &&
+        this.uiState.guideStep?.unitId === su.uid
+      ) {
+        this.triggerUnitAction('ew_activate');
         return;
       }
     }
@@ -1904,6 +2013,8 @@ export class GameLoop {
     clearHighlights(s);
     this.uiState.priorityTarget = null;
     this.uiState.moveCostMap = null;
+    this.uiState.abilityZone = null;
+    this.uiState.reconHoverTiles = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
 
     if (s.activeTeam !== 'player' || s.over) {
@@ -1965,11 +2076,15 @@ export class GameLoop {
     }
 
     if (mode === 'recon_scan') {
+      const castRange = getReconCastRange(s, su);
       for (let y = 0; y < s.height; y++) {
         for (let x = 0; x < s.width; x++) {
-          s.highlights.recon.push({ x, y });
+          if (Math.abs(x - su.x) + Math.abs(y - su.y) <= castRange) {
+            s.highlights.recon.push({ x, y });
+          }
         }
       }
+      this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
       this._computeGuideStep();
       return;
     }
@@ -2040,6 +2155,8 @@ export class GameLoop {
 
     const targets = CombatSystem.getValidAttackTargets(s, su) || [];
     s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
+    // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
+    this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
     const pri = CombatSystem.getPriorityTarget(s, su);
     if (pri) {
       const pv = CombatSystem.previewAttack(s, su, pri.x, pri.y);
@@ -2251,10 +2368,14 @@ export class GameLoop {
       }
     }
 
+    // Strict 1-click validation: NEVER point STEP 2 to an unreachable/invalid tile!
+    // If recon/attack/resupply target is outside current range, auto-converts STEP 2 to green approach tile.
+    best = sanitizeGuideStepOneClick(s, best);
+
     // Fix 1: Never yield empty/end_turn recommendation while ready mobile squads still have AP > 0!
     if ((!best || best.kind === 'end_turn') && readyMobile.length > 0) {
       const fallback = this._buildFallbackReadyStep(s, readyMobile);
-      if (fallback) best = fallback;
+      if (fallback) best = sanitizeGuideStepOneClick(s, fallback) || fallback;
     }
 
     if (!best) {
@@ -2276,19 +2397,26 @@ export class GameLoop {
       whyText: t(lang, best.whyKey, resolved),
       fromTile:
         best.fromX !== null && best.fromY !== null ? { x: best.fromX, y: best.fromY } : null,
-      toTile: best.toX !== null && best.toY !== null ? { x: best.toX, y: best.toY } : null
+      toTile:
+        !best.needsBtnFirst && best.toX !== null && best.toY !== null ? { x: best.toX, y: best.toY } : null
     };
 
-    // Stage 4: Build glowing 3D airborne Step-2 arrow directly from selected ready squad to target tile!
+    // Stage 4: Build glowing 3D airborne Step-2 arrow strictly for 1-click executable tiles!
     const gs = this.uiState.guideStep;
     const isSelectedStep = gs.unitId != null && s.selectedUnitId === gs.unitId;
-    if (isSelectedStep && gs.fromTile && gs.toTile && (gs.fromTile.x !== gs.toTile.x || gs.fromTile.y !== gs.toTile.y)) {
+    if (
+      !gs.needsBtnFirst &&
+      isSelectedStep &&
+      gs.fromTile &&
+      gs.toTile &&
+      (gs.fromTile.x !== gs.toTile.x || gs.fromTile.y !== gs.toTile.y)
+    ) {
       this.uiState.guideArc3D = {
         fromX: gs.fromTile.x,
         fromY: gs.fromTile.y,
         toX: gs.toTile.x,
         toY: gs.toTile.y,
-        kind: gs.kind === 'attack' || gs.kind === 'fpv' ? 'attack' : 'move'
+        kind: gs.kind === 'attack' || gs.kind === 'fpv' ? 'attack' : gs.kind === 'recon' ? 'recon' : 'move'
       };
     } else {
       this.uiState.guideArc3D = null;
@@ -2314,6 +2442,24 @@ export class GameLoop {
       hu.team !== 'player' &&
       (hu.spotted || (!s.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
+    this.uiState.reconHoverTiles = null;
+
+    // Show live scanner preview footprint + crosshair cursor when hovering inside Recon UAV / RER range!
+    if (s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
+      const directPreview = s.activeActionMode === 'recon_scan'
+        ? { action: 'recon' }
+        : resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
+      if (directPreview && directPreview.action === 'recon') {
+        this.uiState.reconHoverTiles = getReconHoverPreviewTiles(s, su, x, y);
+      }
+      const cv = this.renderer?.canvas;
+      if (cv) {
+        cv.style.cursor =
+          directPreview && (directPreview.action === 'recon' || directPreview.action === 'resupply' || directPreview.action === 'engineer_disarm' || directPreview.action === 'repair')
+            ? 'crosshair'
+            : '';
+      }
+    }
 
     // Show tactical relationship arrows whenever a friendly unit is selected
     if (su && su.alive) {

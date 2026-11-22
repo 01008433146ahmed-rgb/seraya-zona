@@ -4752,21 +4752,43 @@ button, select {
   pointer-events: none !important;
 }
 
-/* ── Stage 4: "ПЕРВЫЙ БОЙ (ПРОСТОЙ ИНТЕРФЕЙС)" Progressive Non-Gamer UI ── */
-.btn-easy-next {
-  display: none;
-  background: linear-gradient(135deg, #0ea5e9 0%, #22c55e 100%) !important;
-  color: #031510 !important;
-  border: 1.5px solid #86efac !important;
-  font-weight: 900 !important;
-  letter-spacing: 0.3px;
-  padding: 5px 14px !important;
-  box-shadow: 0 0 14px rgba(34, 197, 94, 0.38);
+/* ── Calm Command-Post Staff Guidance Button ("Подсказка штаба") ── */
+@keyframes hqHintIdlePulse {
+  0%, 100% {
+    border-color: rgba(218, 170, 78, 0.55);
+    box-shadow: 0 0 0 0 rgba(218, 170, 78, 0.0);
+  }
+  50% {
+    border-color: rgba(236, 194, 108, 0.92);
+    box-shadow: 0 0 12px rgba(218, 170, 78, 0.34);
+  }
 }
 
-.btn-easy-next:hover {
-  filter: brightness(1.08);
+.btn-easy-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #1c242b !important;
+  color: #e8eef4 !important;
+  border: 1px solid rgba(218, 170, 78, 0.55) !important;
+  border-radius: 5px;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2px;
+  padding: 6px 14px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, transform 0.15s ease;
+}
+
+.btn-easy-next:hover:not(:disabled) {
+  background: #232e37 !important;
+  border-color: rgba(236, 194, 108, 0.90) !important;
+  box-shadow: 0 0 14px rgba(218, 170, 78, 0.32);
   transform: translateY(-1px);
+}
+
+.btn-easy-next.idle-nudge:not(:disabled) {
+  animation: hqHintIdlePulse 2.4s ease-in-out infinite;
 }
 
 .cmd-more-wrap {
@@ -4816,14 +4838,14 @@ button, select {
 #game-screen.simple-ui .btn-easy-next {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 13.5px !important;
 }
 
 #game-screen.simple-ui #btn-gfx-mode,
 #game-screen.simple-ui #btn-end-turn {
-  padding: 5px 13px !important;
-  font-size: 12px !important;
+  padding: 6px 14px !important;
+  font-size: 13.5px !important;
   font-weight: 800 !important;
 }
 
@@ -5052,4 +5074,248 @@ button, select {
   font-size: 10.5px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TACTICAL COMMAND READABILITY TYPOGRAPHY UPGRADE (+25-35%, #e8eef4 contrast)
+   Ensures every card, roster, HQ support strip, advisor banner & toast is
+   effortlessly legible from 1 meter away without neon eye-strain.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+#cmd-bar {
+  min-height: 44px;
+  padding: 5px 12px;
+  gap: 8px;
+}
+#cmd-bar .cmd-brand {
+  font-size: 15px;
+  color: #f1f5f9;
+}
+#cmd-bar .tag,
+#cmd-bar .btn-sm {
+  font-size: 13px;
+  line-height: 1.3;
+  color: #e8eef4;
+}
+
+/* Left HQ Support Panel */
+#hq-strip {
+  width: 186px;
+  padding: 10px 9px;
+}
+.hq-title {
+  font-size: 14px !important;
+  letter-spacing: 0.6px;
+  color: #e8c474 !important;
+  margin-bottom: 8px;
+}
+.hq-btn {
+  padding: 9px 10px !important;
+  color: #e8eef4 !important;
+  line-height: 1.38;
+}
+.hq-btn-top {
+  font-size: 14px !important;
+  font-weight: 700;
+  color: #f3f7fb !important;
+}
+.hq-btn-sub {
+  font-size: 12.5px !important;
+  color: #d6c08d !important;
+  margin-top: 2px;
+}
+.hq-btn-desc {
+  font-size: 13px !important;
+  line-height: 1.38 !important;
+  color: #cdd8e3 !important;
+  margin-top: 4px;
+}
+
+/* Right Tactical Inspector Sidebar, Squad Roster & Advisor */
+#sidebar {
+  width: 326px;
+  color: #e8eef4;
+}
+.sb-sec {
+  padding: 11px 12px;
+}
+.sb-sec h3 {
+  font-size: 15px !important;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #e8c474 !important;
+  margin-bottom: 8px;
+  line-height: 1.35;
+}
+.inspector-card {
+  padding: 11px;
+  color: #e8eef4;
+  font-size: 14px;
+  line-height: 1.42;
+}
+.insp-title {
+  font-size: 17px !important;
+  font-weight: 800;
+  color: #f4f8fc !important;
+  line-height: 1.28;
+}
+.insp-sub {
+  font-size: 13.5px !important;
+  color: #e2be74 !important;
+  line-height: 1.35;
+}
+.bar-row {
+  font-size: 13.5px !important;
+  color: #e8eef4;
+  line-height: 1.38;
+}
+.bar-lbl {
+  width: 72px;
+  color: #c8d5e2 !important;
+}
+.bar-track {
+  height: 8px;
+}
+.insp-grid {
+  font-size: 14px !important;
+  line-height: 1.42 !important;
+  color: #c8d5e2 !important;
+  gap: 5px 10px;
+}
+.insp-grid b {
+  color: #f1f6fa !important;
+}
+.insp-desc,
+.inspector-card p,
+.inspector-card .muted {
+  font-size: 13.5px !important;
+  line-height: 1.42 !important;
+  color: #dce5ee !important;
+}
+.insp-tags .tag {
+  font-size: 12.5px !important;
+  padding: 3px 7px;
+  color: #e8eef4;
+}
+.unit-actions .btn {
+  font-size: 13.5px !important;
+  padding: 6px 10px !important;
+  line-height: 1.3;
+  color: #eef4fa;
+}
+
+/* Squad Roster Lists ("Ваши силы" / "Силы врага") */
+.roster-list {
+  max-height: 210px;
+  gap: 5px;
+}
+.roster-row {
+  padding: 6px 8px !important;
+  font-size: 14px !important;
+  line-height: 1.38 !important;
+  color: #e8eef4 !important;
+}
+.roster-name {
+  font-size: 14px !important;
+  font-weight: 600;
+  color: #e8eef4 !important;
+}
+.roster-hp {
+  font-size: 13px !important;
+  color: #cbd7e3 !important;
+}
+
+/* Sidebar Advisor Box */
+.advisor-text,
+.adv-2line-do,
+.adv-2line-why {
+  font-size: 14px !important;
+  line-height: 1.44 !important;
+  color: #e8eef4 !important;
+}
+.adv-2line-why {
+  color: #d0dce8 !important;
+}
+
+/* Top Advisor Banner */
+#guide-banner {
+  max-width: min(760px, calc(100% - 64px));
+  padding: 10px 15px !important;
+  background: rgba(15, 22, 30, 0.96) !important;
+  border: 1.5px solid rgba(218, 170, 78, 0.72) !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.62) !important;
+  color: #eef4fa !important;
+  font-size: 14.5px !important;
+  line-height: 1.42 !important;
+}
+#guide-banner .guide-move-line {
+  font-size: 15px !important;
+  font-weight: 700;
+  color: #f4f8fc !important;
+}
+#guide-banner .guide-why-line {
+  font-size: 13.5px !important;
+  color: #d2dee9 !important;
+  margin-top: 2px;
+}
+#guide-banner .guide-lbl,
+#guide-banner .guide-why-lbl {
+  font-size: 13px !important;
+  color: #e8c474 !important;
+}
+#guide-focus-btn {
+  font-size: 13.5px !important;
+  padding: 6px 12px !important;
+}
+
+/* Combat Log ("Журнал боя") */
+#combat-log-wrap {
+  width: 320px;
+}
+.cl-toggle-btn {
+  font-size: 13.5px !important;
+  color: #e8eef4 !important;
+}
+.cl-list li {
+  font-size: 13.5px !important;
+  line-height: 1.42 !important;
+  color: #e2eaf2 !important;
+}
+
+/* Toasts, Mode Banner & Hint Bar */
+#click-feedback-toast {
+  padding: 11px 15px !important;
+  background: rgba(14, 20, 28, 0.97) !important;
+  max-width: 400px;
+}
+#click-feedback-toast .cft-title {
+  font-size: 15px !important;
+  line-height: 1.35 !important;
+}
+#click-feedback-toast .cft-advice {
+  font-size: 14px !important;
+  line-height: 1.42 !important;
+  color: #e2ebf4 !important;
+}
+#praise-toast {
+  font-size: 15px !important;
+  padding: 9px 18px !important;
+  background: rgba(15, 23, 32, 0.96) !important;
+  color: #f1f6fb !important;
+}
+#mode-banner {
+  font-size: 14.5px !important;
+  padding: 8px 14px !important;
+  color: #f1f6fb !important;
+}
+#hint-bar {
+  font-size: 13.5px !important;
+  color: #dde6f0 !important;
+  padding: 5px 12px;
+}
+#tile-telemetry {
+  font-size: 13.5px !important;
+  color: #e8eef4 !important;
+  line-height: 1.38;
 }

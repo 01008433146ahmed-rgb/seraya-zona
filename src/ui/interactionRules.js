@@ -1,0 +1,482 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — UI Interaction & 1-Click Guide Validator
+// Single source of truth for:
+//   1) Special ability ground range overlays (Recon UAV, RER, Supply Truck, Sappers)
+//   2) Direct 1-click special ability execution on non-combat / support units
+//   3) Strict 1-click reachability validation for Advisor ("Подсказка штаба")
+//      and 3D/2D Step-1/Step-2 arrows (2-step approach -> final target sync).
+// Pure presentation/UI helper layer (ZERO edits to src/core/).
+// ═══════════════════════════════════════════════════════════════════════════
+
+import { GAME_CONSTANTS, getUnitType } from '../core/config.js';
+import { getTile, getUnitAt, getUnitById, getAliveUnits, isInBounds } from '../core/state.js';
+import { MapEngine } from '../core/map.js';
+import { CombatSystem } from '../core/combat.js';
+
+export function getReconCastRange(state, unit) {
+  if (!unit) return 0;
+  const def = getUnitType(unit.typeId);
+  if (!def) return 0;
+  const ab = def.abilities || [];
+  if (ab.includes('global_recon') || def.id === 'sat') return 99;
+  if (ab.includes('sigint_scan') || def.id === 'rer_station') {
+    const base = def.rerRadius || 9;
+    const bonus = state?.commander?.rerRadiusBonus || 0;
+    return base + bonus;
+  }
+  if (ab.includes('recon_drone') || (def.reconRadius || 0) > 0) {
+    let r = Math.max(7, (def.vision || 5) + 3); // 8 tiles base for Recon UAV (covers tactical front realistically!)
+    if ((unit.traits || []).includes('uav_master')) r += 1;
+    if (state?.weather === 'fog_wind') r = Math.max(6, r - 1);
+    return r;
+  }
+  return 0;
+}
+
+export function getReconRevealRadius(state, unit) {
+  const def = unit ? getUnitType(unit.typeId) : null;
+  if (!def) return 4;
+  if (def.id === 'rer_station') return def.rerRadius || 9;
+  let r = def.reconRadius || GAME_CONSTANTS.RECON_REVEAL_RADIUS_FALLBACK || 4;
+  if ((unit.traits || []).includes('uav_master')) r += 1;
+  if (state?.weather === 'fog_wind' && def.id !== 'sat') r = Math.max(2, r - 1);
+  return r;
+}
+
+export function allyNeedsResupply(ally) {
+  if (!ally || !ally.alive) return false;
+  const lowAmmo = ally.maxAmmo != null && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
+  const lowBat = ally.maxBattery != null && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
+  const outSup = ally.inSupply === false;
+  return Boolean(lowAmmo || lowBat || outSup);
+}
+
+/**
+ * Compute visible special-ability ground envelope (cyan/teal dashed border + subtle tint)
+ * whenever a Recon UAV, RER Station, Supply Truck, or Sapper squad is selected.
+ */
+export function getUnitSpecialAbilityZone(state, unit) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return null;
+  const def = getUnitType(unit.typeId);
+  if (!def) return null;
+  const ab = def.abilities || [];
+
+  // 1. Recon UAV / Satellite / RER Station
+  if (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) {
+    const canAct =
+      !unit.acted &&
+      (unit.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+      (unit.battery == null || unit.battery > 0) &&
+      (unit.ammo == null || unit.ammo > 0);
+    if (!canAct) return null;
+    const isGlobal = ab.includes('global_recon') || def.id === 'sat';
+    const castRange = getReconCastRange(state, unit);
+    const effectRadius = getReconRevealRadius(state, unit);
+    const tiles = [];
+    const borderTiles = [];
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const d = Math.abs(x - unit.x) + Math.abs(y - unit.y);
+        if (isGlobal || d <= castRange) {
+          if (d > 0) tiles.push({ x, y });
+          const isMapEdge = x === 0 || y === 0 || x === state.width - 1 || y === state.height - 1;
+          if (isGlobal ? isMapEdge : d === castRange || (d < castRange && isMapEdge)) {
+            borderTiles.push({ x, y });
+          }
+        }
+      }
+    }
+    return {
+      kind: ab.includes('sigint_scan') ? 'rer' : 'recon',
+      castRange,
+      effectRadius,
+      isGlobal,
+      tiles,
+      borderTiles,
+      targetTiles: []
+    };
+  }
+
+  // 2. Supply Truck (Resupply radius + allies needing ammo/battery)
+  if (ab.includes('resupply') || def.id === 'supply_truck') {
+    const canAct = (unit.ap || 0) >= 1 && (unit.resupplyCharges ?? 0) > 0;
+    if (!canAct) return null;
+    const castRange = def.supplyRadius || 2;
+    const tiles = [];
+    const borderTiles = [];
+    const targetTiles = [];
+    for (let y = Math.max(0, unit.y - castRange); y <= Math.min(state.height - 1, unit.y + castRange); y++) {
+      for (let x = Math.max(0, unit.x - castRange); x <= Math.min(state.width - 1, unit.x + castRange); x++) {
+        const d = Math.abs(x - unit.x) + Math.abs(y - unit.y);
+        if (d >= 1 && d <= castRange) {
+          tiles.push({ x, y });
+          if (d === castRange) borderTiles.push({ x, y });
+          const ally = getUnitAt(state, x, y);
+          if (ally && ally.alive && ally.team === 'player' && ally.uid !== unit.uid && allyNeedsResupply(ally)) {
+            targetTiles.push({ x, y, uid: ally.uid });
+          }
+        }
+      }
+    }
+    return { kind: 'resupply', castRange, effectRadius: 0, isGlobal: false, tiles, borderTiles, targetTiles };
+  }
+
+  // 3. Sappers / Engineers (Adjacent disarm mine & repair immobilized armor!)
+  if (ab.includes('disarm_mine') || ab.includes('repair_unit') || def.id === 'eng') {
+    const canAct = !unit.acted && (unit.ap || 0) >= 1;
+    if (!canAct) return null;
+    const tiles = [];
+    const borderTiles = [];
+    const targetTiles = [];
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const nx = unit.x + dx;
+      const ny = unit.y + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      const tile = getTile(state, nx, ny);
+      tiles.push({ x: nx, y: ny });
+      borderTiles.push({ x: nx, y: ny });
+      const ally = getUnitAt(state, nx, ny);
+      if (tile?.type === 'minefield') {
+        targetTiles.push({ x: nx, y: ny, action: 'engineer_disarm' });
+      } else if (ally && ally.alive && ally.team === 'player' && ally.status === 'immobilized') {
+        targetTiles.push({ x: nx, y: ny, uid: ally.uid, action: 'repair' });
+      }
+    }
+    return { kind: 'engineer', castRange: 1, effectRadius: 0, isGlobal: false, tiles, borderTiles, targetTiles };
+  }
+
+  return null;
+}
+
+/**
+ * Determine whether clicking (tx, ty) in normal mode should immediately trigger
+ * a non-combat / support unit's primary special ability (1-click UX without hunting side buttons).
+ */
+export function resolveDirectAbilityClick(state, unit, tx, ty, guideStep = null) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || !isInBounds(state, tx, ty)) return null;
+  const def = getUnitType(unit.typeId);
+  if (!def) return null;
+  const ab = def.abilities || [];
+  const dist = Math.abs(unit.x - tx) + Math.abs(unit.y - ty);
+  const clickedUnit = getUnitAt(state, tx, ty);
+  const tile = getTile(state, tx, ty);
+  const fogged = state.fog?.player?.[ty]?.[tx] === 1;
+  const isReachable = (state.highlights?.move || []).some((m) => m.x === tx && m.y === ty);
+  const targetEnemy = clickedUnit && clickedUnit.alive && clickedUnit.team !== 'player' ? clickedUnit : null;
+  const enemyVisible = Boolean(targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true)));
+
+  // 1. Recon UAV / Satellite / RER Station — direct recon scan on enemies, fogged tiles, or out-of-move tiles inside castRange!
+  if ((ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) && (def.damage || 0) <= 0) {
+    const canAct =
+      !unit.acted &&
+      (unit.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+      (unit.battery == null || unit.battery > 0) &&
+      (unit.ammo == null || unit.ammo > 0);
+    if (!canAct) return null;
+    const castRange = getReconCastRange(state, unit);
+    const guideTargetsHere = Boolean(
+      guideStep &&
+      guideStep.kind === 'recon' &&
+      guideStep.unitId === unit.uid &&
+      guideStep.toX === tx &&
+      guideStep.toY === ty
+    );
+    // Do NOT intercept clicking another friendly unit (that should select the friend)
+    if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && clickedUnit.uid !== unit.uid) {
+      return null;
+    }
+    const wantsRecon = enemyVisible || fogged || !isReachable || guideTargetsHere || (tx === unit.x && ty === unit.y && ab.includes('sigint_scan'));
+    if (!wantsRecon) return null;
+    if (dist <= castRange) {
+      return { action: 'recon', tx, ty, castRange, effectRadius: getReconRevealRadius(state, unit) };
+    }
+    return { action: 'recon_out_of_range', tx, ty, dist, castRange, need: dist - castRange };
+  }
+
+  // 2. Supply Truck — 1-click resupply directly onto a needy ally inside supplyRadius!
+  if (ab.includes('resupply') || def.id === 'supply_truck') {
+    const castRange = def.supplyRadius || 2;
+    if (
+      clickedUnit &&
+      clickedUnit.alive &&
+      clickedUnit.team === 'player' &&
+      clickedUnit.uid !== unit.uid &&
+      dist >= 1 &&
+      dist <= castRange &&
+      (unit.ap || 0) >= 1 &&
+      (unit.resupplyCharges ?? 0) > 0 &&
+      allyNeedsResupply(clickedUnit)
+    ) {
+      return { action: 'resupply', targetUnit: clickedUnit, tx, ty };
+    }
+  }
+
+  // 3. Sappers — 1-click disarm adjacent minefield or repair adjacent immobilized ally!
+  if ((ab.includes('disarm_mine') || ab.includes('repair_unit') || def.id === 'eng') && !unit.acted && (unit.ap || 0) >= 1 && dist === 1) {
+    if (tile?.type === 'minefield' && ab.includes('disarm_mine')) {
+      return { action: 'engineer_disarm', tx, ty };
+    }
+    if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && clickedUnit.status === 'immobilized') {
+      return { action: 'repair', targetUnit: clickedUnit, tx, ty };
+    }
+  }
+
+  return null;
+}
+
+function pickBestApproachTile(state, unit, goalX, goalY, preferAttackGoal = false) {
+  const reach = MapEngine.getReachableTiles(state, unit) || [];
+  if (!reach.length) return null;
+  let best = null;
+  let bestScore = -Infinity;
+  const origDist = Math.abs(unit.x - goalX) + Math.abs(unit.y - goalY);
+  for (let i = 0; i < reach.length; i++) {
+    const r = reach[i];
+    const d = Math.abs(r.x - goalX) + Math.abs(r.y - goalY);
+    const tile = getTile(state, r.x, r.y);
+    // Avoid stepping blindly onto known mines during approach
+    if (tile?.type === 'minefield') continue;
+    let sc = (origDist - d) * 20 - d * 2 - (r.cost || 1) * 0.5;
+    if (preferAttackGoal) {
+      const def = getUnitType(unit.typeId);
+      const maxR = def?.range || 1;
+      const minR = def?.minRange || 0;
+      if (d <= maxR && d >= minR) sc += 35;
+    }
+    if (tile?.type === 'forest' || tile?.type === 'trench' || tile?.type === 'building') sc += 3;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = r;
+    }
+  }
+  return best || reach[0];
+}
+
+/**
+ * Strictly validate any Advisor recommendation so that STEP 2 is ALWAYS 100% executable
+ * with ONE valid click right now! If a recommended attack/recon/resupply is currently out
+ * of range, automatically converts STEP 2 into an explicit reachable GREEN approach tile
+ * ("Сначала подлетите/подойдите ближе сюда"), transitioning cleanly to the final target
+ * on the very next frame after arrival.
+ */
+export function sanitizeGuideStepOneClick(state, step) {
+  if (!state || !step || step.kind === 'end_turn' || step.kind === 'toggle_flir') return step;
+
+  const mode = state.activeActionMode || 'normal';
+
+  // HQ support actions: check availability & require button click first if mode not yet armed
+  if (step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile') {
+    if (!CombatSystem.canUseHqSupport(state, 'player', step.kind)) return null;
+    const btnMap = {
+      hq_satellite: 'hq-btn-hq_satellite',
+      hq_artillery: 'hq-btn-hq_artillery',
+      hq_missile: 'hq-btn-hq_missile'
+    };
+    if (mode !== step.kind) {
+      return {
+        ...step,
+        needsBtnFirst: true,
+        highlightBtnId: step.highlightBtnId || btnMap[step.kind]
+      };
+    }
+    return { ...step, needsBtnFirst: false };
+  }
+
+  const unit = step.unitId != null ? getUnitById(state, step.unitId) : null;
+  if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return null;
+  const uDef = getUnitType(unit.typeId);
+  if (!uDef) return null;
+
+  const hasDest = step.toX != null && step.toY != null && isInBounds(state, step.toX, step.toY);
+
+  // 1. Validate ATTACK / FPV strike
+  if (step.kind === 'attack' || step.kind === 'fpv') {
+    if (!hasDest) return null;
+    const pv = CombatSystem.previewAttack(state, unit, step.toX, step.toY);
+    if (pv && pv.valid) {
+      return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
+    }
+    // Out of range / no LOS right now -> convert into 1-click reachable GREEN approach step!
+    const hasAmmo = unit.maxAmmo == null || (unit.ammo ?? 0) > 0;
+    const hasBat = unit.maxBattery == null || (unit.battery ?? 0) > 0;
+    if (!unit.acted && (unit.ap || 0) >= 1 && hasAmmo && hasBat) {
+      const appr = pickBestApproachTile(state, unit, step.toX, step.toY, true);
+      if (appr) {
+        return {
+          ...step,
+          kind: 'move',
+          isApproachStep: true,
+          approachFor: 'attack',
+          finalGoal: { x: step.toX, y: step.toY },
+          fromX: unit.x,
+          fromY: unit.y,
+          toX: appr.x,
+          toY: appr.y,
+          accent: '#4ade80',
+          moveKey: 'coach.move_approach',
+          whyKey: 'coach.why_approach',
+          params: {
+            ...(step.params || {}),
+            unit: uDef.nameKey,
+            x: appr.x,
+            y: appr.y,
+            gx: step.toX,
+            gy: step.toY
+          },
+          validatedOneClick: true
+        };
+      }
+    }
+    return null;
+  }
+
+  // 2. Validate RECON scan
+  if (step.kind === 'recon') {
+    if (!hasDest) return null;
+    const canAct =
+      !unit.acted &&
+      (unit.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+      (unit.battery == null || unit.battery > 0) &&
+      (unit.ammo == null || unit.ammo > 0);
+    if (!canAct) return null;
+
+    const castRange = getReconCastRange(state, unit);
+    const dist = Math.abs(unit.x - step.toX) + Math.abs(unit.y - step.toY);
+    if (dist <= castRange) {
+      return {
+        ...step,
+        fromX: unit.x,
+        fromY: unit.y,
+        castRange,
+        validatedOneClick: true
+      };
+    }
+    // Target is outside Recon UAV's real scanner range -> STEP 2 MUST point to reachable GREEN approach tile!
+    const appr = pickBestApproachTile(state, unit, step.toX, step.toY, false);
+    if (appr) {
+      return {
+        ...step,
+        kind: 'move',
+        isApproachStep: true,
+        approachFor: 'recon',
+        finalGoal: { x: step.toX, y: step.toY },
+        fromX: unit.x,
+        fromY: unit.y,
+        toX: appr.x,
+        toY: appr.y,
+        accent: '#4ade80',
+        moveKey: 'coach.move_approach_recon',
+        whyKey: 'coach.why_approach_recon',
+        params: {
+          ...(step.params || {}),
+          unit: uDef.nameKey,
+          x: appr.x,
+          y: appr.y,
+          gx: step.toX,
+          gy: step.toY
+        },
+        validatedOneClick: true
+      };
+    }
+    return null;
+  }
+
+  // 3. Validate RESUPPLY
+  if (step.kind === 'resupply') {
+    if ((unit.ap || 0) < 1 || (unit.resupplyCharges ?? 0) <= 0) return null;
+    const targetAlly = step.targetId != null
+      ? getUnitById(state, step.targetId)
+      : (hasDest ? getUnitAt(state, step.toX, step.toY) : null);
+    if (!targetAlly || !targetAlly.alive || targetAlly.team !== 'player' || !allyNeedsResupply(targetAlly)) {
+      return null;
+    }
+    const r = uDef.supplyRadius || 2;
+    const dist = Math.abs(unit.x - targetAlly.x) + Math.abs(unit.y - targetAlly.y);
+    if (dist <= r) {
+      return {
+        ...step,
+        fromX: unit.x,
+        fromY: unit.y,
+        toX: targetAlly.x,
+        toY: targetAlly.y,
+        targetId: targetAlly.uid,
+        validatedOneClick: true
+      };
+    }
+    const appr = pickBestApproachTile(state, unit, targetAlly.x, targetAlly.y, false);
+    if (appr) {
+      return {
+        ...step,
+        kind: 'move',
+        isApproachStep: true,
+        approachFor: 'resupply',
+        finalGoal: { x: targetAlly.x, y: targetAlly.y },
+        fromX: unit.x,
+        fromY: unit.y,
+        toX: appr.x,
+        toY: appr.y,
+        accent: '#4ade80',
+        moveKey: 'coach.move_approach',
+        whyKey: 'coach.why_approach',
+        params: { ...(step.params || {}), unit: uDef.nameKey, x: appr.x, y: appr.y },
+        validatedOneClick: true
+      };
+    }
+    return null;
+  }
+
+  // 4. Validate EW activation
+  if (step.kind === 'ew') {
+    if (unit.acted || (unit.ap || 0) < 1) return null;
+    return { ...step, fromX: unit.x, fromY: unit.y, toX: unit.x, toY: unit.y, validatedOneClick: true };
+  }
+
+  // 5. Validate MOVE
+  if (step.kind === 'move') {
+    if (!hasDest) return null;
+    const reach = MapEngine.getReachableTiles(state, unit) || [];
+    if (!reach.length) return null;
+    const exact = reach.find((m) => m.x === step.toX && m.y === step.toY);
+    if (exact) {
+      return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
+    }
+    // Snap strictly to closest valid reachable tile so STEP 2 NEVER points to an unreachable tile!
+    const closest = pickBestApproachTile(state, unit, step.toX, step.toY, false);
+    if (closest) {
+      return {
+        ...step,
+        fromX: unit.x,
+        fromY: unit.y,
+        toX: closest.x,
+        toY: closest.y,
+        params: { ...(step.params || {}), x: closest.x, y: closest.y },
+        validatedOneClick: true
+      };
+    }
+    return null;
+  }
+
+  return step;
+}
+
+/**
+ * Compute hover preview tiles for Recon UAV / RER scanner radius around hovered (hx, hy)
+ * when hovering inside the unit's special ability cast range.
+ */
+export function getReconHoverPreviewTiles(state, unit, hx, hy) {
+  if (!state || !unit || !isInBounds(state, hx, hy)) return null;
+  const zone = getUnitSpecialAbilityZone(state, unit);
+  if (!zone || (zone.kind !== 'recon' && zone.kind !== 'rer')) return null;
+  const dist = Math.abs(unit.x - hx) + Math.abs(unit.y - hy);
+  if (!zone.isGlobal && dist > zone.castRange) return null;
+  const r = zone.kind === 'rer' ? 2 : zone.effectRadius;
+  const out = [];
+  for (let y = Math.max(0, hy - r); y <= Math.min(state.height - 1, hy + r); y++) {
+    for (let x = Math.max(0, hx - r); x <= Math.min(state.width - 1, hx + r); x++) {
+      if (Math.abs(x - hx) + Math.abs(y - hy) <= r) {
+        out.push({ x, y });
+      }
+    }
+  }
+  return out;
+}
