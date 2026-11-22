@@ -27,10 +27,10 @@ import {
   computeFrontCameraPose
 } from './engine3d/math3d.js';
 
-export const FLYOVER_TOTAL_SEC = 5.0;
-export const FLYOVER_SWEEP_END_SEC = 3.8;
-export const FLYOVER_SWAP_SEC = 4.2;
-export const FLYOVER_REVEAL_START_SEC = 4.38;
+export const FLYOVER_TOTAL_SEC = 5.2;
+export const FLYOVER_SWEEP_END_SEC = 4.0;
+export const FLYOVER_SWAP_SEC = 4.4;
+export const FLYOVER_REVEAL_START_SEC = 4.58;
 
 function smoothstep(edge0, edge1, x) {
   const u = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
@@ -73,32 +73,36 @@ function findCleanStagingAnchor(state, baseGx, baseGy, fwdX, fwdY, rightX, right
   const scoreTile = (gx, gy) => {
     const ix = Math.round(gx);
     const iy = Math.round(gy);
-    if (!isInBounds(state, ix, iy)) return -50;
+    if (!isInBounds(state, ix, iy)) return -60;
     const tile = getTile(state, ix, iy);
     const tp = tile?.type || 'grass';
-    if (tp === 'water') return -40;
-    if (tp === 'building' || tp === 'urban_block') return -18;
-    if (tp === 'ruins') return -8;
-    if (tp === 'road' || tp === 'bridge') return 6;
-    if (tp === 'grass' || tp === 'trench') return 5;
-    if (tp === 'forest') return 1;
-    return 2;
+    if (tp === 'water') return -55;
+    if (tp === 'building' || tp === 'urban_block') return -34;
+    if (tp === 'ruins') return -12;
+    if (tp === 'road' || tp === 'bridge') return 9;
+    if (tp === 'grass' || tp === 'trench') return 7;
+    if (tp === 'forest') return 0;
+    return 3;
   };
 
-  let bestGx = clamp(baseGx, 2.2, Math.max(2.2, W - 3.2));
-  let bestGy = clamp(baseGy, 2.2, Math.max(2.2, H - 3.2));
+  let bestGx = clamp(baseGx, 2.5, Math.max(2.5, W - 3.5));
+  let bestGy = clamp(baseGy, 2.5, Math.max(2.5, H - 3.5));
   let bestScore = -Infinity;
 
-  // Test small grid of shifts around friendly rear centroid
-  for (let df = -1.5; df <= 2.2; df += 0.7) {
-    for (let dl = -2.0; dl <= 2.0; dl += 1.0) {
-      const cx = clamp(baseGx + fwdX * df + rightX * dl, 2.0, Math.max(2.0, W - 3.0));
-      const cy = clamp(baseGy + fwdY * df + rightY * dl, 2.0, Math.max(2.0, H - 3.0));
-      let sc = -Math.hypot(df * 0.5, dl * 0.35);
-      // Sample 5 points along the formation span
-      for (let s = -2; s <= 2; s++) {
-        const u = (s / 2) * Math.min(halfSpanTiles, 3.8);
-        sc += scoreTile(cx + rightX * u, cy + rightY * u);
+  // Test 2D grid of shifts around friendly rear centroid to locate the clearest open plaza/road
+  // for a compact 2-rank formation with minimal surrounding tall buildings!
+  for (let df = -2.4; df <= 2.4; df += 0.8) {
+    for (let dl = -2.8; dl <= 2.8; dl += 0.95) {
+      const cx = clamp(baseGx + fwdX * df + rightX * dl, 2.2, Math.max(2.2, W - 3.2));
+      const cy = clamp(baseGy + fwdY * df + rightY * dl, 2.2, Math.max(2.2, H - 3.2));
+      let sc = -Math.hypot(df * 0.45, dl * 0.30);
+      // Sample 3 depth rows x 5 lateral points covering both ranks & camera clearance
+      for (let r = -1; r <= 1; r++) {
+        const rd = r * 1.15;
+        for (let s = -2; s <= 2; s++) {
+          const u = (s / 2) * Math.min(halfSpanTiles, 3.0);
+          sc += scoreTile(cx + rightX * u + fwdX * rd, cy + rightY * u + fwdY * rd);
+        }
       }
       if (sc > bestScore) {
         bestScore = sc;
@@ -149,9 +153,10 @@ export function computeFormationStaging(state) {
     return (a.uid || 0) - (b.uid || 0);
   });
 
-  // Decide 1-rank line (<= 7 units) vs tight 2-rank staggered frontline formation (> 7 units)
-  const useTwoRanks = sorted.length > 7;
-  const frontCount = useTwoRanks ? Math.ceil(sorted.length * 0.56) : sorted.length;
+  // Compact 2-rank battle formation (>= 4 units) so the entire BLUE force fits cleanly inside a 360° spiral orbit:
+  // Front rank = Tanks center + BTR/IFV + Assault/Infantry wings; Rear rank = UAVs, Artillery, Supply & EW tight behind!
+  const useTwoRanks = sorted.length >= 4;
+  const frontCount = useTwoRanks ? Math.ceil(sorted.length * 0.54) : sorted.length;
   const frontUnits = sorted.slice(0, frontCount);
   const rearUnits = useTwoRanks ? sorted.slice(frontCount) : [];
 
@@ -182,8 +187,8 @@ export function computeFormationStaging(state) {
   const frontOrdered = arrangeCenterOut(frontUnits);
   const rearOrdered = arrangeCenterOut(rearUnits);
 
-  const spacingWorld = sorted.length > 10 ? 2.05 : 2.25;
-  const rowDepthWorld = 2.35;
+  const spacingWorld = sorted.length > 9 ? 1.82 : 1.98;
+  const rowDepthWorld = 2.15;
   const maxRankCount = Math.max(1, frontOrdered.length, rearOrdered.length);
   const lineHalfWorld = ((maxRankCount - 1) * spacingWorld) * 0.5;
 
@@ -302,10 +307,32 @@ export function computeFormationStaging(state) {
     b.sweepU = clamp((b.lateral - minLat) / latSpan, 0, 1);
   }
 
+  // Compute compact formation centroid & enclosing radius for the 360° circular spiral orbit
+  const countPlaced = Math.max(1, placedEntries.length);
+  const centerWx = placedEntries.length
+    ? placedEntries.reduce((s, e) => s + e.wx, 0) / countPlaced
+    : anchorWx;
+  const centerWy = placedEntries.length
+    ? placedEntries.reduce((s, e) => s + e.wy, 0) / countPlaced
+    : anchorWy;
+  const centerWz = placedEntries.length
+    ? placedEntries.reduce((s, e) => s + e.wz, 0) / countPlaced
+    : anchorWz;
+  let formationRadius = 2.4;
+  for (let i = 0; i < placedEntries.length; i++) {
+    const e = placedEntries[i];
+    const r = Math.hypot(e.wx - centerWx, e.wz - centerWz);
+    if (r > formationRadius) formationRadius = r;
+  }
+
   return {
     anchorWx,
     anchorWy,
     anchorWz,
+    centerWx,
+    centerWy,
+    centerWz,
+    formationRadius,
     fwdX,
     fwdY,
     rightX,
@@ -454,45 +481,61 @@ export class PreBattleFlyover {
       this.fadeAlpha = 1.0 - smoothstep(FLYOVER_REVEAL_START_SEC, FLYOVER_TOTAL_SEC, tSec);
     }
 
-    // 4. Camera Pose during Staged Sweep (0.0 – 4.2s)
-    //    After 4.2s (reveal phase), normal behind-troops TacticalCamera3D is already snapped and takes over!
+    // 4. Camera Pose during Staged 360° Circular Spiral Orbit (0.0 – 4.4s)
+    //    Starts low (~3.35m) directly before center tank glacis, spirals a full 360° upward
+    //    around the entire compact 2-rank BLUE army, then turns behind troops toward the front!
     let emitExhaust = false;
+    let occlStart = null;
+    let occlEnd = null;
     if (!this.swapped) {
-      // Smooth low sweep along the formation line (0.0 – 3.05s), then climb & turn toward the front (3.05 – 4.2s)
-      const sweepU = smoothstep(0.0, 3.15, tSec);
-      const climbU = smoothstep(2.95, 4.15, tSec);
-      this.sweepProgress = sweepU;
+      const orbitU = smoothstep(0.0, 3.62, tSec);
+      const climbU = smoothstep(3.32, 4.34, tSec);
+      this.sweepProgress = orbitU;
 
-      const latStart = L.minLat - 1.6;
-      const latEnd = L.maxLat + 1.4;
-      const curLat = lerp(latStart, latEnd, sweepU);
-      const lookLat = lerp(L.minLat - 0.2, L.maxLat + 0.1, sweepU);
+      // Full 360° orbit (2π rad): 0.20 rad starts slightly off tank front-right -> full sweep around
+      // flanks, rear support rank, opposite flank, finishing smoothly behind friendly formation!
+      const theta = 0.20 + orbitU * Math.PI * 2.0;
+      const baseRad = clamp((L.formationRadius || 3.0) + 3.55, 5.8, 9.6);
+      const orbitRad = lerp(baseRad * 0.86, baseRad * 1.18, orbitU);
+
+      // Orbit offset around formation center
+      const dirX = L.fwdX * Math.cos(theta) + L.rightX * Math.sin(theta);
+      const dirZ = L.fwdY * Math.cos(theta) + L.rightY * Math.sin(theta);
+
+      // Final blend onto behind-troops tactical vantage facing enemy frontline
+      const behindX = -L.fwdX * (baseRad * 1.05);
+      const behindZ = -L.fwdY * (baseRad * 1.05);
+
+      const orbX = L.centerWx + dirX * orbitRad;
+      const orbZ = L.centerWz + dirZ * orbitRad;
+      const finX = L.centerWx + behindX;
+      const finZ = L.centerWz + behindZ;
 
       // Subtle authentic reconnaissance UAV gimbal stabilization sway
-      const swayX = Math.sin(timeSec * 2.15) * 0.11;
-      const swayY = Math.cos(timeSec * 1.65) * 0.08 + Math.sin(timeSec * 3.4) * 0.03;
-      const roll = Math.sin(timeSec * 1.45) * 0.022 * (1 - climbU * 0.7);
+      const swayX = Math.sin(timeSec * 2.1) * 0.09;
+      const swayY = Math.cos(timeSec * 1.6) * 0.07 + Math.sin(timeSec * 3.3) * 0.025;
+      const roll = Math.sin(timeSec * 1.55) * 0.024 * (1 - climbU * 0.75);
 
-      // Camera flies in front-quarter of the formation line looking diagonally across armor barrels,
-      // then pulls up & behind as it turns to survey the grim frontline ahead!
-      const fwdDist = lerp(6.2, -7.8, climbU);
-      const eyeHeight = lerp(3.15, 11.4, climbU);
-      const latDrift = lerp(curLat, (L.minLat + L.maxLat) * 0.5, climbU * 0.85);
+      const eyeHeight = lerp(lerp(3.35, 8.15, orbitU), 11.35, climbU);
+      const eyeX = lerp(orbX, finX, climbU) + L.rightX * swayX;
+      const eyeY = L.centerWy + eyeHeight + swayY;
+      const eyeZ = lerp(orbZ, finZ, climbU) + L.rightY * swayX;
 
-      const eyeX = L.anchorWx + L.rightX * latDrift + L.fwdX * fwdDist + L.rightX * swayX;
-      const eyeY = L.anchorWy + eyeHeight + swayY;
-      const eyeZ = L.anchorWz + L.rightY * latDrift + L.fwdY * fwdDist + L.rightY * swayX;
-
-      // Look target sweeps cleanly across the vehicles, then tilts far forward toward the enemy front!
-      const tgtLat = lerp(lookLat, (L.minLat + L.maxLat) * 0.5, climbU);
-      const tgtFwd = lerp(-0.55, 8.8, climbU);
-      const tgtY = L.anchorWy + lerp(0.82, 0.45, climbU);
-      const tgtX = L.anchorWx + L.rightX * tgtLat + L.fwdX * tgtFwd;
-      const tgtZ = L.anchorWz + L.rightY * tgtLat + L.fwdY * tgtFwd;
+      // Look target stays locked onto the compact army block during the 360° spiral,
+      // then sweeps forward toward the fog-shrouded frontline!
+      const tgtFwd = lerp(0.15, 9.2, climbU);
+      const tgtY = L.centerWy + lerp(0.92, 0.45, climbU);
+      const tgtX = L.centerWx + L.fwdX * tgtFwd;
+      const tgtZ = L.centerWz + L.fwdY * tgtFwd;
 
       const up = [Math.sin(roll) * L.rightX, Math.cos(roll), Math.sin(roll) * L.rightY];
-      const fov = lerp(41, 45, climbU);
+      const fov = lerp(42, 46, climbU);
       camera.applyCinematicPose([eyeX, eyeY, eyeZ], [tgtX, tgtY, tgtZ], up, fov, viewW, viewH);
+
+      // Occlusion corridor: smoothly fades EVERY building, tree & pole along camera trajectory
+      // and inside the staging pad so ZERO units or badges are ever blocked!
+      occlStart = [eyeX, eyeY, eyeZ, 0.98];
+      occlEnd = [L.centerWx, L.centerWy + 0.9, L.centerWz, Math.max(4.6, (L.formationRadius || 3.0) + 1.85)];
 
       // Periodic engine idle exhaust smoke along staged armor vehicles
       this.exhaustAccumMs += dtMs || 16;
@@ -512,6 +555,8 @@ export class PreBattleFlyover {
       sweepProgress: this.sweepProgress,
       elapsedSec: this.elapsedSec,
       emitExhaust,
+      occlStart,
+      occlEnd,
       layout: L
     };
   }
@@ -528,9 +573,9 @@ export class PreBattleFlyover {
 
     ctx.save();
 
-    // 1. Floating Tactical Formation Badges over staged squads/vehicle groups during UAV sweep
+    // 1. Floating Tactical Formation Badges over staged squads/vehicle groups during 360° UAV orbit
     if (staged && this.fadeAlpha < 0.92 && camera) {
-      const badgeVis = 1.0 - smoothstep(3.15, 3.85, this.elapsedSec);
+      const badgeVis = 1.0 - smoothstep(3.45, 4.05, this.elapsedSec);
       if (badgeVis > 0.02) {
         const placedBoxes = [];
         const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
@@ -541,10 +586,10 @@ export class PreBattleFlyover {
           if (!proj || !proj.visible) continue;
           if (proj.x < 42 || proj.x > W - 42 || proj.y < 64 || proj.y > H - 56) continue;
 
-          // Distance from UAV sweep focus highlights the current group cleanly!
-          const distU = Math.abs(b.sweepU - this.sweepProgress);
-          const spotlight = 1.0 - smoothstep(0.06, 0.34, distU);
-          const alpha = badgeVis * (0.44 + spotlight * 0.56);
+          // Screen-center proximity dynamically spotlights units passing center-frame during the 360° spiral!
+          const distCenter = Math.abs(proj.x - W * 0.5) / Math.max(120, W * 0.42);
+          const spotlight = 1.0 - smoothstep(0.08, 0.72, distCenter);
+          const alpha = badgeVis * (0.48 + spotlight * 0.52);
 
           const baseName = t(lang, b.nameKey);
           const label = b.count > 1 ? `${baseName} ×${b.count}` : baseName;

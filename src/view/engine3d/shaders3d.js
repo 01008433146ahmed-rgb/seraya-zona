@@ -216,18 +216,21 @@ void main() {
     vec3 ab = uOcclEnd.xyz - uOcclStart.xyz;
     float abLen2 = max(0.01, dot(ab, ab));
     float projT = dot(vWorldPos - uOcclStart.xyz, ab) / abLen2;
-    float nearEye = 1.0 - smoothstep(1.2, max(2.2, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float nearEye = 1.0 - smoothstep(1.2, max(2.4, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float nearStage = uOcclStart.w > 0.90
+      ? (1.0 - smoothstep(uOcclEnd.w * 0.62, uOcclEnd.w * 1.08, length(vWorldPos.xz - uOcclEnd.xz)))
+      : 0.0;
     float corridor = 0.0;
-    if (projT > 0.0 && projT < 0.96) {
+    if (projT > 0.0 && projT < 0.98) {
       vec3 closest = uOcclStart.xyz + ab * projT;
       float distRay = length(vWorldPos.xz - closest.xz);
       corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
     }
-    float fade = max(corridor, nearEye) * uOcclStart.w;
+    float fade = max(max(corridor, nearEye), nearStage) * uOcclStart.w;
     if (fade > 0.08) {
       vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
       float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
-      if (bayer < fade * 0.88) discard;
+      if (bayer < fade * 0.90) discard;
     }
   }
 
@@ -597,18 +600,21 @@ void main() {
     vec3 ab = uOcclEnd.xyz - uOcclStart.xyz;
     float abLen2 = max(0.01, dot(ab, ab));
     float projT = dot(vWorldPos - uOcclStart.xyz, ab) / abLen2;
-    float nearEye = 1.0 - smoothstep(1.2, max(2.2, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float nearEye = 1.0 - smoothstep(1.2, max(2.4, uOcclEnd.w * 1.15), length(vWorldPos.xz - uOcclStart.xz));
+    float nearStage = uOcclStart.w > 0.90
+      ? (1.0 - smoothstep(uOcclEnd.w * 0.62, uOcclEnd.w * 1.08, length(vWorldPos.xz - uOcclEnd.xz)))
+      : 0.0;
     float corridor = 0.0;
-    if (projT > 0.0 && projT < 0.96) {
+    if (projT > 0.0 && projT < 0.98) {
       vec3 closest = uOcclStart.xyz + ab * projT;
       float distRay = length(vWorldPos.xz - closest.xz);
       corridor = 1.0 - smoothstep(uOcclEnd.w * 0.42, uOcclEnd.w, distRay);
     }
-    float fade = max(corridor, nearEye) * uOcclStart.w;
+    float fade = max(max(corridor, nearEye), nearStage) * uOcclStart.w;
     if (fade > 0.08) {
       vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
       float bayer = fract(dot(p, vec2(0.25, 0.0625)) * 4.0 + (p.x + p.y) * 0.13);
-      if (bayer < fade * 0.88) discard;
+      if (bayer < fade * 0.90) discard;
     }
   }
 
