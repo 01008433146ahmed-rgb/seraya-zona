@@ -919,6 +919,29 @@ export class UnitRig3D {
         ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
       } else if (n.animRole === 'flag') {
         ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
+      } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
+        // Infantry tactical bounding overwatch in pairs during march:
+        // one pair crouches & sprints forward while the other holds kneeling cover!
+        if (anim.marchMode === 'bound_pairs') {
+          const ph = (anim.marchPhase || 0) * 4.2 + (n.animRole === 'squad_pair_b' ? Math.PI : 0);
+          const s = Math.sin(ph);
+          if (s > 0) {
+            tx += s * 0.22;
+            ty += Math.abs(Math.sin(ph * 3.0)) * 0.08 - 0.03;
+            rz -= 0.16 * s; // crouched forward sprint lean
+          } else {
+            tx += s * 0.08;
+            ty -= 0.09 * Math.abs(s); // kneeling cover posture
+          }
+        }
+      } else if (n.animRole === 'shield_wedge') {
+        // Stormtroopers tight cohesive advance locked right behind ballistic shield
+        if (anim.marchMode === 'shield_advance') {
+          const ph = (anim.marchPhase || 0) * 7.5;
+          ty += Math.abs(Math.sin(ph)) * 0.045;
+          rz -= 0.07;
+          rx += Math.sin(ph) * 0.025;
+        }
       }
 
       mat4TRS(tx, ty, tz, rx, ry, rz, 1, 1, 1, tmpLocal);

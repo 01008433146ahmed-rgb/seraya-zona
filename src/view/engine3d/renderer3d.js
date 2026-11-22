@@ -616,15 +616,28 @@ export class Renderer3D {
 
     const isAir = chassis === 'air_low' || chassis === 'air_high';
     const isVeh = chassis === 'tracked' || chassis === 'wheeled';
-    const speed = isAir ? 6.4 : isVeh ? 3.85 : 4.35; // tiles per second
+    const tid = unit.typeId || 'inf';
+    const speed =
+      isAir ? 6.4 :
+      tid === 'tec' || tid === 'apc' || tid === 'ifv' ? 4.45 :
+      tid === 'tnk' ? 3.35 :
+      tid === 'supply_truck' ? 3.70 :
+      tid === 'ass' ? 4.10 : 4.35;
+    const initYaw = this._unitFacingYaw.has(unit.uid)
+      ? this._unitFacingYaw.get(unit.uid)
+      : unit.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
     this._unitMarches.set(unit.uid, {
       path: pts,
+      typeId: tid,
       segIdx: 0,
       segT: 0,
       elapsed: 0,
       speed,
       isVeh,
       chassis,
+      curYaw: initYaw,
+      pivotPause: 0,
+      brakeSettle: 0,
       exhaustAccum: 0
     });
 
@@ -1586,57 +1599,167 @@ export class Renderer3D {
         ? [stagedPose.wx, stagedPose.wy, stagedPose.wz]
         : tileToWorld3D(u.x, u.y, elev);
 
-      // Stage 2: Smooth Physical 3D Unit March (hull heading, suspension pitch/roll, infantry sprint, exhaust!)
+      // Stage 5: Distinct Per-Class Physical 3D March Plastics!
+      //   - Tank (tnk): rear squat on launch, heavy nose/barrel dive on brake, neutral-steer turn kicking mud
+      //   - Supply Truck: soft spring roll sway + regular blue-grey diesel plumes
+      //   - BTR-82 (apc) & Buggy (tec): snappy launch, corner drift yaw slip & live sector turret scan
+      //   - Infantry (inf): crouched bounding pairs; Stormtroopers (ass): cohesive wedge advance behind shield
       let marchYaw = null;
       let marchPitch = 0;
       let marchRoll = 0;
+      let marchBarrelPitch = 0;
+      let marchTurretSweep = 0;
+      let marchMode = null;
+      let marchPhase = 0;
       const march = stagedPose ? null : this._unitMarches.get(u.uid);
       if (march) {
+        const dtSec = (dtMs || 16) * 0.001;
         march.elapsed += dtMs;
-        march.segT += (dtMs * 0.001) * march.speed;
-        while (march.segT >= 1.0 && march.segIdx < march.path.length - 2) {
-          march.segT -= 1.0;
-          march.segIdx++;
-        }
-        if (march.segIdx >= march.path.length - 2 && march.segT >= 1.0) {
-          this._unitMarches.delete(u.uid);
-        } else {
-          const pA = march.path[march.segIdx];
-          const pB = march.path[march.segIdx + 1];
-          const tSeg = clamp(march.segT, 0, 1);
-          const [ax, ay, az] = tileToWorld3D(pA.x, pA.y, getElevation(state, pA.x, pA.y));
-          const [bx, by, bz] = tileToWorld3D(pB.x, pB.y, getElevation(state, pB.x, pB.y));
-          wx = ax + (bx - ax) * tSeg;
-          wy = ay + (by - ay) * tSeg;
-          wz = az + (bz - az) * tSeg;
-          marchYaw = Math.atan2(-(bz - az), bx - ax);
-          this._unitFacingYaw.set(u.uid, marchYaw);
+        const mt = march.elapsed * 0.001;
+        const mType = march.typeId || u.typeId;
+        const totalSegs = Math.max(1, march.path.length - 1);
 
-          const mt = march.elapsed * 0.001;
-          if (march.isVeh) {
-            // Vehicle suspension bounce on uneven ground & bridge approaches!
-            marchPitch = Math.sin(mt * 14.0) * 0.048;
-            marchRoll = Math.cos(mt * 11.0) * 0.036;
-            wy += Math.abs(Math.sin(mt * 14.0)) * 0.035;
-            march.exhaustAccum += dtMs;
-            if (march.exhaustAccum >= 95) {
-              march.exhaustAccum = 0;
-              // Emit blue-grey diesel exhaust plume & mud spray behind rear tracks!
-              this._fx3d.push({
-                kind: 'diesel_mud',
-                wx: wx - Math.cos(marchYaw) * 0.85,
-                wy: wy + 0.38,
-                wz: wz + Math.sin(marchYaw) * 0.85,
-                yaw: marchYaw,
-                elapsed: 0,
-                duration: 680
-              });
+        const pA = march.path[march.segIdx];
+        const pB = march.path[Math.min(march.path.length - 1, march.segIdx + 1)];
+        const [ax, ay, az] = tileToWorld3D(pA.x, pA.y, getElevation(state, pA.x, pA.y));
+        const [bx, by, bz] = tileToWorld3D(pB.x, pB.y, getElevation(state, pB.x, pB.y));
+        const targetYaw = Math.atan2(-(bz - az), bx - ax);
+
+        // Shortest signed angle difference between current hull yaw & next segment direction
+        let dYaw = targetYaw - (march.curYaw ?? targetYaw);
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+
+        // Tracked tank neutral-steer in place on sharp corners, throwing mud clods from both tracks!
+        const isNeutralSteer = mType === 'tnk' && Math.abs(dYaw) > 0.24 && march.segT < 0.06;
+        if (isNeutralSteer) {
+          const turnRate = 4.6;
+          const step = Math.sign(dYaw) * Math.min(Math.abs(dYaw), turnRate * dtSec);
+          march.curYaw += step;
+          wx = ax; wy = ay; wz = az;
+          marchYaw = march.curYaw;
+          this._unitFacingYaw.set(u.uid, marchYaw);
+          marchRoll = Math.sin(mt * 18.0) * 0.032;
+          marchPitch = Math.cos(mt * 15.0) * 0.024;
+          march.exhaustAccum += dtMs;
+          if (march.exhaustAccum >= 58) {
+            march.exhaustAccum = 0;
+            if (this.vfx) {
+              this.vfx.spawnDieselExhaust(wx - Math.cos(marchYaw) * 0.65, wy + 0.34, wz + Math.sin(marchYaw) * 0.65, Math.cos(marchYaw), -Math.sin(marchYaw));
+              this.vfx.spawnDieselExhaust(wx + Math.sin(marchYaw) * 0.45, wy + 0.22, wz + Math.cos(marchYaw) * 0.45, -Math.sin(marchYaw), -Math.cos(marchYaw));
             }
-          } else if (march.chassis === 'foot') {
-            // Energetic running stride bob & forward sprint lean for infantry!
-            wy += Math.abs(Math.sin(mt * 16.0)) * 0.14;
-            marchPitch = -0.10;
-            marchRoll = Math.sin(mt * 16.0) * 0.06;
+          }
+        } else {
+          // Smooth angular catch-up (with subtle drift slip on wheeled APC/Buggy!)
+          const yawCatch = mType === 'apc' || mType === 'tec' ? 9.5 : 14.0;
+          march.curYaw = (march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * yawCatch, 0, 1);
+
+          // Advance along segment (brief heavy brake settle at end for tanks!)
+          const progTotal = clamp((march.segIdx + march.segT) / totalSegs, 0, 1);
+          let speedMul = 1.0;
+          if (mType === 'tnk') {
+            if (progTotal < 0.16) speedMul = 0.72 + (progTotal / 0.16) * 0.28;
+            else if (progTotal > 0.84) speedMul = Math.max(0.32, 1.0 - ((progTotal - 0.84) / 0.16) * 0.68);
+          } else if (mType === 'apc' || mType === 'tec') {
+            if (progTotal < 0.14) speedMul = 1.18; // snappy launch!
+          }
+          march.segT += dtSec * march.speed * speedMul;
+          while (march.segT >= 1.0 && march.segIdx < march.path.length - 2) {
+            march.segT -= 1.0;
+            march.segIdx++;
+          }
+          if (march.segIdx >= march.path.length - 2 && march.segT >= 1.0) {
+            // Brief 240ms damped brake-dive settle for heavy tanks after stopping!
+            if (mType === 'tnk' && march.brakeSettle < 240) {
+              march.segT = 1.0;
+              march.brakeSettle += dtMs;
+              const bp = march.brakeSettle / 240;
+              const dive = Math.sin(bp * Math.PI) * (1.0 - bp * 0.45);
+              wx = bx; wy = by; wz = bz;
+              marchYaw = targetYaw;
+              this._unitFacingYaw.set(u.uid, marchYaw);
+              marchPitch = -0.115 * dive; // sharp heavy tank nose dip on brake!
+              marchBarrelPitch = -0.095 * dive;
+            } else {
+              this._unitFacingYaw.set(u.uid, targetYaw);
+              this._unitMarches.delete(u.uid);
+            }
+          } else {
+            const pA2 = march.path[march.segIdx];
+            const pB2 = march.path[march.segIdx + 1];
+            const tSeg = clamp(march.segT, 0, 1);
+            const [ax2, ay2, az2] = tileToWorld3D(pA2.x, pA2.y, getElevation(state, pA2.x, pA2.y));
+            const [bx2, by2, bz2] = tileToWorld3D(pB2.x, pB2.y, getElevation(state, pB2.x, pB2.y));
+            wx = ax2 + (bx2 - ax2) * tSeg;
+            wy = ay2 + (by2 - ay2) * tSeg;
+            wz = az2 + (bz2 - az2) * tSeg;
+            const segYaw = Math.atan2(-(bz2 - az2), bx2 - ax2);
+            marchYaw = (mType === 'apc' || mType === 'tec') ? march.curYaw : segYaw;
+            this._unitFacingYaw.set(u.uid, marchYaw);
+
+            const fullProg = clamp((march.segIdx + tSeg) / totalSegs, 0, 1);
+            if (mType === 'tnk') {
+              // Heavy MBT: rear squat (+pitch) on start, track rumble mid-march, sharp brake dive (-pitch) approaching stop!
+              const launchSquat = fullProg < 0.24 ? Math.sin((fullProg / 0.24) * Math.PI) * 0.088 : 0;
+              const brakeDive = fullProg > 0.78 ? Math.sin(((fullProg - 0.78) / 0.22) * Math.PI) * 0.095 : 0;
+              marchPitch = launchSquat - brakeDive + Math.sin(mt * 13.0) * 0.024;
+              marchBarrelPitch = -brakeDive * 0.85 + Math.sin(mt * 13.0) * 0.015;
+              marchRoll = Math.cos(mt * 9.5) * 0.022;
+              wy += Math.abs(Math.sin(mt * 13.0)) * 0.022;
+            } else if (mType === 'supply_truck') {
+              // Heavy loaded truck: soft rhythmic side-to-side spring body-roll sway + steady blue-grey diesel puffs!
+              marchRoll = Math.sin(mt * 5.6) * 0.088 + dYaw * 0.14;
+              marchPitch = Math.sin(mt * 7.8) * 0.036;
+              wy += Math.abs(Math.sin(mt * 7.8)) * 0.038;
+            } else if (mType === 'apc' || mType === 'tec') {
+              // Agile wheeled recon/AA: slight drift yaw slip + outward corner body-roll + continuous live turret sector scan!
+              marchRoll = clamp(-dYaw * 0.28, -0.14, 0.14) + Math.cos(mt * 12.0) * 0.028;
+              marchPitch = (fullProg < 0.18 ? 0.055 : 0) + Math.sin(mt * 15.0) * 0.034;
+              marchTurretSweep = Math.sin(mt * 3.6) * 0.56; // scanning left-right sector on the move!
+              wy += Math.abs(Math.sin(mt * 15.0)) * 0.032;
+            } else if (march.isVeh) {
+              marchPitch = Math.sin(mt * 14.0) * 0.044;
+              marchRoll = Math.cos(mt * 11.0) * 0.034;
+              wy += Math.abs(Math.sin(mt * 14.0)) * 0.032;
+            } else if (mType === 'inf') {
+              // Infantry: bounding pairs (one pair crouched & sprinting, other pair kneeling overwatch!)
+              marchMode = 'bound_pairs';
+              marchPhase = mt;
+              wy += Math.abs(Math.sin(mt * 12.0)) * 0.05;
+            } else if (mType === 'ass') {
+              // Stormtroopers: tight disciplined advance behind lead ballistic shield
+              marchMode = 'shield_advance';
+              marchPhase = mt;
+              wy += Math.abs(Math.sin(mt * 14.0)) * 0.055;
+            } else if (march.chassis === 'foot') {
+              wy += Math.abs(Math.sin(mt * 16.0)) * 0.12;
+              marchPitch = -0.09;
+              marchRoll = Math.sin(mt * 16.0) * 0.05;
+            }
+
+            if (march.isVeh) {
+              march.exhaustAccum += dtMs;
+              const exhInterval = mType === 'supply_truck' ? 78 : mType === 'tnk' ? 88 : 115;
+              if (march.exhaustAccum >= exhInterval) {
+                march.exhaustAccum = 0;
+                const exX = wx - Math.cos(marchYaw) * 0.82;
+                const exY = wy + (mType === 'supply_truck' ? 0.42 : 0.36);
+                const exZ = wz + Math.sin(marchYaw) * 0.82;
+                if (this.vfx) {
+                  this.vfx.spawnDieselExhaust(exX, exY, exZ, Math.cos(marchYaw), -Math.sin(marchYaw));
+                } else {
+                  this._fx3d.push({
+                    kind: 'diesel_mud',
+                    wx: exX,
+                    wy: exY,
+                    wz: exZ,
+                    yaw: marchYaw,
+                    elapsed: 0,
+                    duration: 680
+                  });
+                }
+              }
+            }
           }
         }
       }
@@ -1719,8 +1842,11 @@ export class Renderer3D {
 
       const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch, 1, 1, 1);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
-        turretYaw,
+        turretYaw: turretYaw + marchTurretSweep,
+        barrelPitch: marchBarrelPitch,
         recoil,
+        marchMode,
+        marchPhase,
         timeSec,
         seed: u.uid || 1
       });

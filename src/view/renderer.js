@@ -3810,6 +3810,148 @@ export class Renderer {
     }
   }
 
+  /**
+   * WARNO-style Zoom-Adaptive Vector Tactical Class Pictogram beside HP bar (ZERO emoji!).
+   */
+  _draw3dLodRoleIcon(ctx, x, y, sz, typeId, isPlayer, isSel, alpha) {
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    const cx = x + sz * 0.5;
+    const cy = y + sz * 0.5;
+    const s = sz / 16;
+
+    // Matte dark tactical backing badge + crisp faction border
+    ctx.fillStyle = isSel ? 'rgba(18, 32, 46, 0.96)' : 'rgba(9, 15, 22, 0.90)';
+    ctx.fillRect(x, y, sz, sz);
+    ctx.strokeStyle = isSel ? '#facc15' : (isPlayer ? '#38bdf8' : '#ef4444');
+    ctx.lineWidth = isSel ? 1.4 : 1.05;
+    ctx.strokeRect(x + 0.5, y + 0.5, sz - 1, sz - 1);
+
+    const fg = isPlayer ? '#e2f2ff' : '#fecaca';
+    ctx.strokeStyle = fg;
+    ctx.fillStyle = fg;
+    ctx.lineWidth = Math.max(1.1, 1.35 * s);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (typeId === 'tnk') {
+      // MBT hull + long forward gun barrel
+      ctx.beginPath();
+      ctx.moveTo(cx - 5.2 * s, cy + 2.8 * s);
+      ctx.lineTo(cx - 3.6 * s, cy - 1.5 * s);
+      ctx.lineTo(cx + 3.4 * s, cy - 1.5 * s);
+      ctx.lineTo(cx + 5.2 * s, cy + 2.8 * s);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 0.5 * s, cy - 1.8 * s);
+      ctx.lineTo(cx + 6.0 * s, cy - 2.6 * s);
+      ctx.stroke();
+    } else if (typeId === 'apc' || typeId === 'ifv') {
+      // Wheeled BTR hull + 3 wheels + autocannon
+      ctx.beginPath();
+      ctx.moveTo(cx - 5.0 * s, cy + 1.4 * s);
+      ctx.lineTo(cx - 3.6 * s, cy - 2.2 * s);
+      ctx.lineTo(cx + 2.8 * s, cy - 2.2 * s);
+      ctx.lineTo(cx + 5.2 * s, cy + 1.4 * s);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 1.0 * s, cy - 2.6 * s);
+      ctx.lineTo(cx + 5.6 * s, cy - 3.6 * s);
+      ctx.stroke();
+      for (const ox of [-3.2, 0, 3.2]) {
+        ctx.beginPath();
+        ctx.arc(cx + ox * s, cy + 3.0 * s, 1.15 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (typeId === 'ass' || typeId === 'par') {
+      // Ballistic assault shield + lightning bolt
+      ctx.beginPath();
+      ctx.moveTo(cx - 4.0 * s, cy - 4.6 * s);
+      ctx.lineTo(cx + 4.0 * s, cy - 4.6 * s);
+      ctx.lineTo(cx + 4.0 * s, cy + 0.8 * s);
+      ctx.lineTo(cx, cy + 5.0 * s);
+      ctx.lineTo(cx - 4.0 * s, cy + 0.8 * s);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 1.0 * s, cy - 3.0 * s);
+      ctx.lineTo(cx - 1.5 * s, cy + 0.2 * s);
+      ctx.lineTo(cx + 0.8 * s, cy + 0.2 * s);
+      ctx.lineTo(cx - 1.2 * s, cy + 3.2 * s);
+      ctx.stroke();
+    } else if (typeId === 'supply_truck') {
+      // Logistics crate + white diamond
+      ctx.strokeRect(cx - 4.6 * s, cy - 3.6 * s, 9.2 * s, 7.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 2.5 * s);
+      ctx.lineTo(cx + 2.5 * s, cy);
+      ctx.lineTo(cx, cy + 2.5 * s);
+      ctx.lineTo(cx - 2.5 * s, cy);
+      ctx.closePath();
+      ctx.fill();
+    } else if (typeId === 'rec' || typeId === 'aid') {
+      // Wide swept fixed-wing Recon UAV silhouette
+      ctx.beginPath();
+      ctx.moveTo(cx - 5.8 * s, cy + 1.6 * s);
+      ctx.lineTo(cx, cy - 3.4 * s);
+      ctx.lineTo(cx + 5.8 * s, cy + 1.6 * s);
+      ctx.moveTo(cx, cy - 4.4 * s);
+      ctx.lineTo(cx, cy + 4.4 * s);
+      ctx.stroke();
+    } else if (typeId === 'fpv' || typeId === 'fpv_fiber' || typeId === 'bmb' || typeId === 'hel') {
+      // X-Quadcopter FPV frame + 4 corner rotor dots
+      ctx.beginPath();
+      ctx.moveTo(cx - 4.0 * s, cy - 4.0 * s);
+      ctx.lineTo(cx + 4.0 * s, cy + 4.0 * s);
+      ctx.moveTo(cx + 4.0 * s, cy - 4.0 * s);
+      ctx.lineTo(cx - 4.0 * s, cy + 4.0 * s);
+      ctx.stroke();
+      for (const [rx, ry] of [[-4.0, -4.0], [4.0, -4.0], [-4.0, 4.0], [4.0, 4.0]]) {
+        ctx.beginPath();
+        ctx.arc(cx + rx * s, cy + ry * s, 1.35 * s, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (typeId === 'mrl' || typeId === 'mor' || typeId === 'art' || typeId === 'bal') {
+      // Artillery impact reticle dot
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.4 * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.7 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'sam' || typeId === 'tec') {
+      // EW / AA radar arcs
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2.4 * s, 2.6 * s, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2.4 * s, 5.2 * s, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy + 3.0 * s, 1.2 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (typeId === 'hq_bunker') {
+      // Command flag
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.2 * s, cy + 4.8 * s);
+      ctx.lineTo(cx - 3.2 * s, cy - 4.6 * s);
+      ctx.lineTo(cx + 4.2 * s, cy - 2.2 * s);
+      ctx.lineTo(cx - 3.2 * s, cy + 0.4 * s);
+      ctx.stroke();
+    } else {
+      // Infantry helmet dome + chin rim
+      ctx.beginPath();
+      ctx.arc(cx, cy + 0.8 * s, 4.4 * s, Math.PI, 0);
+      ctx.lineTo(cx + 5.2 * s, cy + 2.6 * s);
+      ctx.lineTo(cx - 5.2 * s, cy + 2.6 * s);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   _render3dProjectedHud(ctx, state, uiState, dtMs, timeSec) {
     if (!this.renderer3d) return;
     const fog = state.fog?.player;
@@ -3817,7 +3959,13 @@ export class Renderer {
     const sel = getSelectedUnit(state);
     const units = state.units || [];
 
-    // 1. Unit HP / AP / Nameplates projected cleanly above every visible 3D unit
+    const camDist = this.renderer3d.camera?.distance ?? 18;
+    // WARNO Zoom-Adaptive Tactical LOD Class Icons:
+    // Full crisp vector icon beside HP bar at high staff zoom (>= 21.5), smoothly shrinking & fading out
+    // as player zooms down close to detailed 3D models (<= 14.5)!
+    const lodIconFactor = clamp((camDist - 14.5) / 7.5, 0, 1);
+
+    // 1. Unit HP / AP / Zoom-Adaptive LOD Role Icons / Nameplates projected cleanly above every visible 3D unit
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -3844,6 +3992,15 @@ export class Renderer {
       const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
       ctx.fillStyle = u.team === 'player' ? (hpFrac > 0.45 ? '#4ade80' : '#fbbf24') : '#ef4444';
       ctx.fillRect(bx, by, Math.round(bw * hpFrac), 5);
+
+      // Zoom-adaptive WARNO Vector Class Pictogram beside HP bar (ZERO emoji!)
+      if (lodIconFactor > 0.04) {
+        const icoScale = 0.62 + lodIconFactor * 0.42;
+        const icoSz = Math.round(16 * icoScale);
+        const ix = Math.round(bx - icoSz - 4);
+        const iy = Math.round(by + 2.5 - icoSz * 0.5);
+        this._draw3dLodRoleIcon(ctx, ix, iy, icoSz, u.typeId, u.team === 'player', isSel, lodIconFactor * 0.96);
+      }
 
       // Player ready-to-act AP dot pips below HP bar
       if (u.team === 'player' && !def?.staticObj && (u.ap || 0) >= 1 && !u.acted) {

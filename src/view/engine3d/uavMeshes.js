@@ -34,28 +34,35 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   base.addSoldier3D(0.18, 0.0, 0.14, -0.35, pal, { scale: 0.96, pose: 'fpv_op' });
   base.addSoldier3D(-0.22, 0.0, 0.22, 0.28, pal, { scale: 0.92, pose: 'fpv_op' });
 
-  // For fixed-wing Recon UAV ('rec'): realistic tilted aluminum launch catapult rail right next to operator!
+  // For fixed-wing Recon UAV ('rec'): prominent bright aluminum tilted launch catapult clearly visible from top-down!
   if (kind === 'rec') {
-    const railCol = [0.34, 0.36, 0.38];
+    const railCol = [0.64, 0.68, 0.72];
     // Twin A-frame tripod legs supporting angled launch rail
-    base.addSmoothCapsule([0.28, 0.0, -0.34], [0.42, 0.44, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
-    base.addSmoothCapsule([0.56, 0.0, -0.34], [0.42, 0.44, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
-    base.addSmoothCapsule([-0.26, 0.0, -0.32], [-0.14, 0.20, -0.24], 0.014, 0.012, 6, DARK_METAL, { spec: 0.48 });
-    // Tilted 22° dual-rail aluminum launch track + bungee carriage sled
-    base.addSmoothCapsule([-0.24, 0.18, -0.28], [0.58, 0.52, -0.28], 0.014, 0.014, 6, railCol, { spec: 0.55 });
-    base.addSmoothCapsule([-0.24, 0.18, -0.20], [0.58, 0.52, -0.20], 0.014, 0.014, 6, railCol, { spec: 0.55 });
-    base.addBox(0.16, 0.36, -0.24, 0.16, 0.03, 0.12, [0.58, 0.48, 0.18], { rotZ: 0.39, spec: 0.40 });
+    base.addSmoothCapsule([0.32, 0.0, -0.36], [0.46, 0.48, -0.22], 0.016, 0.014, 6, DARK_METAL, { spec: 0.48 });
+    base.addSmoothCapsule([0.62, 0.0, -0.36], [0.46, 0.48, -0.22], 0.016, 0.014, 6, DARK_METAL, { spec: 0.48 });
+    base.addSmoothCapsule([-0.32, 0.0, -0.32], [-0.18, 0.20, -0.22], 0.016, 0.014, 6, DARK_METAL, { spec: 0.48 });
+    // Long tilted 24° dual-rail aluminum launch track + high-visibility amber bungee launch sled
+    base.addSmoothCapsule([-0.32, 0.16, -0.28], [0.68, 0.56, -0.28], 0.018, 0.018, 6, railCol, { spec: 0.60 });
+    base.addSmoothCapsule([-0.32, 0.16, -0.16], [0.68, 0.56, -0.16], 0.018, 0.018, 6, railCol, { spec: 0.60 });
+    base.addBox(0.18, 0.37, -0.22, 0.20, 0.036, 0.15, [0.82, 0.62, 0.18], { rotZ: 0.39, spec: 0.42 });
   }
 
   // Subtle low faction tactical marker
   base.addBox(-0.54, 0.22, 0.20, 0.032, 0.11, 0.20, pal.iff, { heat: 0.25 });
 
-  // Sector 0: Draped sagging camouflage net canopy with ragged tattered edges on wooden stakes!
+  // Sector 0: Draped sagging camouflage net canopy (for Recon UAV, keep compact over rear operators so catapult stays exposed!)
   const canopy = new MeshBuilder3D();
-  for (const [px, pz] of [[-0.56, -0.44], [0.22, -0.44], [-0.56, 0.24], [0.22, 0.24]]) {
-    canopy.addSmoothCapsule([px, 0.0, pz], [px, 0.62, pz], 0.015, 0.012, 5, LOG_WOOD);
+  if (kind === 'rec') {
+    for (const [px, pz] of [[-0.56, 0.02], [-0.04, 0.02], [-0.56, 0.44], [-0.04, 0.44]]) {
+      canopy.addSmoothCapsule([px, 0.0, pz], [px, 0.56, pz], 0.014, 0.011, 5, LOG_WOOD);
+    }
+    canopy.addDrapedCloth(-0.30, 0.56, 0.23, 0.58, 0.48, 4, 4, 0.06, 0.05, CAMO_NET);
+  } else {
+    for (const [px, pz] of [[-0.56, -0.44], [0.22, -0.44], [-0.56, 0.24], [0.22, 0.24]]) {
+      canopy.addSmoothCapsule([px, 0.0, pz], [px, 0.62, pz], 0.015, 0.012, 5, LOG_WOOD);
+    }
+    canopy.addDrapedCloth(-0.17, 0.62, -0.10, 0.90, 0.80, 5, 5, 0.08, 0.065, CAMO_NET);
   }
-  canopy.addDrapedCloth(-0.17, 0.62, -0.10, 0.90, 0.80, 5, 5, 0.08, 0.065, CAMO_NET);
 
   // Sector 1: Collapsible Directional Patch-Antenna Tripod Mast OR Smooth Fiber-Optic Spool Drum
   const mast = new MeshBuilder3D();
@@ -191,8 +198,9 @@ function buildAiDroneRig(pal) {
 function buildReconUavRig(pal) {
   const nodes = buildUavCrewBaseNodes(pal, 'rec');
   const uav = new MeshBuilder3D();
-  const airframe = [0.64, 0.68, 0.72];
-  const airframeDark = [0.46, 0.50, 0.54];
+  // Crisp bright sky-white/light-grey fixed-wing airframe unmistakable from top-down WARNO zoom!
+  const airframe = [0.80, 0.84, 0.88];
+  const airframeDark = [0.58, 0.62, 0.66];
 
   // Sleek spindle-shaped aerodynamic Orlan-10 fuselage via Lathe (smooth Phong normals!)
   const fusProf = [
@@ -210,15 +218,15 @@ function buildReconUavRig(pal) {
   uav.addCylinder(0.47, 0, 0, 0.125, 0.125, 0.004, 'x', 14, ROTOR_BLUR, { spec: 0.52 });
   uav.addBox(0.472, 0, 0, 0.004, 0.23, 0.016, [0.32, 0.34, 0.38]);
 
-  // High-aspect cambered airfoil main wing with upturned winglets!
-  uav.addAirfoilWing(0.10, 0.048, 0, 0.22, 0.13, 0.68, 0.032, -0.06, 0.035, [0.68, 0.72, 0.75], {
+  // Extra-wide bright cambered airfoil main wing with upturned winglets!
+  uav.addAirfoilWing(0.10, 0.048, 0, 0.24, 0.14, 0.78, 0.032, -0.06, 0.04, [0.84, 0.88, 0.91], {
     winglets: true,
-    spec: 0.38,
+    spec: 0.40,
     heat: 0.30
   });
-  // Subtle wingtip tactical recognition bands
-  uav.addBox(0.06, 0.088,  0.54, 0.12, 0.012, 0.10, pal.iff);
-  uav.addBox(0.06, 0.088, -0.54, 0.12, 0.012, 0.10, pal.iff);
+  // Crisp wingtip tactical recognition bands
+  uav.addBox(0.06, 0.092,  0.62, 0.14, 0.014, 0.12, pal.iff);
+  uav.addBox(0.06, 0.092, -0.62, 0.14, 0.014, 0.12, pal.iff);
 
   // Aerodynamic V-Tail / classic stabilizer empennage at rear (-X)
   uav.addAirfoilWing(-0.48, 0.02, 0, 0.12, 0.07, 0.25, 0.016, -0.05, 0.13, airframeDark, { spec: 0.36 });
