@@ -16,7 +16,8 @@ const DEFAULT_SETTINGS = {
   guideEnabled: true,
   flyoverEnabled: true,
   autoCycleUnit: true,
-  duelCamEnabled: true
+  duelCamEnabled: true,
+  moveCamMode: 'mini_film'
 };
 
 function sanitizeProfile(raw) {
@@ -48,6 +49,9 @@ function sanitizeProfile(raw) {
     if (typeof s.flyoverEnabled === 'boolean') out.settings.flyoverEnabled = s.flyoverEnabled;
     if (typeof s.autoCycleUnit === 'boolean') out.settings.autoCycleUnit = s.autoCycleUnit;
     if (typeof s.duelCamEnabled === 'boolean') out.settings.duelCamEnabled = s.duelCamEnabled;
+    if (s.moveCamMode === 'mini_film' || s.moveCamMode === 'assault_only' || s.moveCamMode === 'hq') {
+      out.settings.moveCamMode = s.moveCamMode;
+    }
   }
 
   if (raw.completed && typeof raw.completed === 'object') {

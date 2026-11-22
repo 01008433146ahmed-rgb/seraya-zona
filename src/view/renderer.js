@@ -2710,10 +2710,10 @@ export class Renderer {
   }
 
   /**
-   * Stage 2: Animate smooth 3D troop march along path (hull turn, suspension bounce, exhaust, infantry sprint).
+   * Block 1: Animate story-driven 3D troop march along Cover-Hugging Spline + Bounding Overwatch + Breach!
    */
-  startUnitMarch(unit, path, chassis = 'foot') {
-    this.renderer3d?.startUnitMarch3D(unit, path, chassis);
+  startUnitMarch(unit, path, chassis = 'foot', state = null, opts = {}) {
+    return this.renderer3d?.startUnitMarch3D?.(unit, path, chassis, state, opts) || null;
   }
 
   /**
@@ -2942,6 +2942,14 @@ export class Renderer {
 
   skipDuelCam() {
     return this.renderer3d?.skipDuelCam?.() || false;
+  }
+
+  isStoryMoveCamActive() {
+    return Boolean(this.renderer3d?.isStoryMoveCamActive?.());
+  }
+
+  skipStoryMoveCam() {
+    return this.renderer3d?.skipStoryMoveCam?.() || false;
   }
 
   resetCamera3D(state, immediate = false) {
@@ -4155,10 +4163,16 @@ export class Renderer {
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!vis) continue;
       const tile = getTile(state, u.x, u.y);
-      const isBldg = tile && (tile.type === 'building' || tile.type === 'urban_block');
+      const livePos = this.renderer3d.getUnitLiveTilePos?.(u.uid);
+      const isMarchingNow = Boolean(livePos);
+      const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       const def = UNIT_TYPES[u.typeId];
-      const liftY = isBldg ? 2.85 : def?.chassis === 'air_high' ? 2.75 : def?.chassis === 'air_low' ? 2.0 : 1.38;
-      const sp = this.renderer3d.projectTileToScreen(state, u.x, u.y, liftY);
+      const liftY = isBldg
+        ? (tile.type === 'ruins' ? 1.55 : 2.85)
+        : def?.chassis === 'air_high' ? 2.75 : def?.chassis === 'air_low' ? 2.0 : 1.38;
+      const projX = livePos ? livePos.x : u.x;
+      const projY = livePos ? livePos.y : u.y;
+      const sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
       if (!sp || !sp.visible) continue;
 
       const isSel = sel && sel.uid === u.uid;
@@ -4172,6 +4186,51 @@ export class Renderer {
       const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
       ctx.fillStyle = u.team === 'player' ? (hpFrac > 0.45 ? '#4ade80' : '#fbbf24') : '#ef4444';
       ctx.fillRect(bx, by, Math.round(bw * hpFrac), 5);
+
+      // Block 1: Occupied Fortress Crenellated Tactical Crest (+35% Urban Stronghold) when garrisoning a building!
+      if (isBldg) {
+        const fKey = `${u.x},${u.y}`;
+        const fFlash = this.renderer3d._fortressFlashes?.get(fKey) || null;
+        let flashPulse = 0;
+        if (fFlash) {
+          fFlash.elapsed += dtMs;
+          if (fFlash.elapsed >= fFlash.duration) {
+            this.renderer3d._fortressFlashes.delete(fKey);
+          } else {
+            flashPulse = 1 - fFlash.elapsed / fFlash.duration;
+          }
+        }
+        const fx = bx + bw + 5;
+        const fy = by - 2;
+        ctx.save();
+        ctx.fillStyle = flashPulse > 0.2 ? '#f59e0b' : 'rgba(14, 24, 34, 0.94)';
+        ctx.strokeStyle = u.team === 'player' ? '#4ade80' : '#f87171';
+        ctx.lineWidth = 1.3;
+        ctx.fillRect(fx, fy, 12, 10);
+        ctx.strokeRect(fx, fy, 12, 10);
+        // Crenellated fortress battlements silhouette (ZERO emoji!)
+        ctx.fillStyle = flashPulse > 0.2 ? '#0f172a' : '#86efac';
+        ctx.fillRect(fx + 1.5, fy + 2, 2, 2.5);
+        ctx.fillRect(fx + 5, fy + 2, 2, 2.5);
+        ctx.fillRect(fx + 8.5, fy + 2, 2, 2.5);
+        ctx.fillRect(fx + 1.5, fy + 4.5, 9, 4);
+        if (flashPulse > 0.05) {
+          ctx.globalAlpha = clamp(flashPulse * 1.3, 0, 1);
+          const fortTxt = t(lang, 'story.fortress_occupied');
+          ctx.font = 'bold 12.5px system-ui, -apple-system, sans-serif';
+          const fw = ctx.measureText(fortTxt).width + 16;
+          ctx.fillStyle = 'rgba(10, 22, 18, 0.94)';
+          ctx.fillRect(sp.x - fw * 0.5, by - 34 - (1 - flashPulse) * 8, fw, 20);
+          ctx.strokeStyle = '#4ade80';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(sp.x - fw * 0.5, by - 34 - (1 - flashPulse) * 8, fw, 20);
+          ctx.fillStyle = '#bbf7d0';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(fortTxt, sp.x, by - 24 - (1 - flashPulse) * 8);
+        }
+        ctx.restore();
+      }
 
       // Zoom-adaptive WARNO Vector Class Pictogram beside HP bar (ZERO emoji!)
       if (lodIconFactor > 0.04) {
@@ -4434,6 +4493,31 @@ export class Renderer {
           drawPill(sp2.x, sp2.y - 24 - bounce, t(lang, k), col2, simpleUi && unitSelected);
         }
       }
+    }
+
+    // 2c. War-Correspondent Reportage Camera Indicator (`StoryMoveCam`)
+    if (this.isStoryMoveCamActive()) {
+      const recTxt = t(lang, 'story.cam_badge');
+      ctx.save();
+      ctx.font = 'bold 12px Consolas, monospace';
+      const rw = ctx.measureText(recTxt).width + 32;
+      const rx = this.viewW * 0.5 - rw * 0.5;
+      const ry = 14;
+      ctx.fillStyle = 'rgba(8, 13, 20, 0.84)';
+      ctx.fillRect(rx, ry, rw, 24);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(rx, ry, rw, 24);
+      // Pulsing REC dot
+      ctx.fillStyle = Math.sin(timeSec * 8.0) > -0.2 ? '#ef4444' : '#7f1d1d';
+      ctx.beginPath();
+      ctx.arc(rx + 12, ry + 12, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(recTxt, rx + 21, ry + 12.5);
+      ctx.restore();
     }
 
     // 3. Projected Floating Damage & Breach Texts

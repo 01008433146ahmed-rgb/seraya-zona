@@ -401,6 +401,159 @@ export class VfxSystem3D {
     }
   }
 
+  /**
+   * Room-clearing breach stun/frag grenade flash & grey smoke puff inside ground-floor doorway!
+   */
+  spawnBreachFlashSmoke(x, y, z, nx = 1, nz = 0) {
+    this._pushParticle({
+      x: x - nx * 0.12, y: y + 0.32, z: z - nz * 0.12,
+      vx: nx * 0.5, vy: 0.25, vz: nz * 0.5,
+      drag: 4.0, grav: 0,
+      age: 0, life: 0.14,
+      size0: 0.68, size1: 1.25,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.95, b0: 0.78,
+      r1: 1.0, g1: 0.58, b1: 0.16,
+      a0: 0.96, a1: 0.0
+    });
+    for (let i = 0; i < 6; i++) {
+      const sp = 0.7 + this._rnd() * 1.1;
+      const spread = (this._rnd() - 0.5) * 0.8;
+      this._pushParticle({
+        x, y: y + 0.22 + this._rnd() * 0.2, z,
+        vx: nx * sp - nz * spread,
+        vy: 0.45 + this._rnd() * 0.65,
+        vz: nz * sp + nx * spread,
+        drag: 2.2, grav: -0.20,
+        age: 0, life: 0.72 + this._rnd() * 0.38,
+        size0: 0.28, size1: 1.05,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.62, g0: 0.60, b0: 0.56,
+        r1: 0.32, g1: 0.32, b1: 0.34,
+        a0: 0.68, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Dust & soil puff when infantry squad leaps down into a frontline trench!
+   */
+  spawnTrenchJumpDust(x, y, z) {
+    for (let i = 0; i < 7; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 0.65 + this._rnd() * 1.15;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.24,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.24,
+        vx: Math.cos(ang) * spd,
+        vy: 0.55 + this._rnd() * 0.65,
+        vz: Math.sin(ang) * spd,
+        drag: 2.1, grav: 0.8,
+        age: 0, life: 0.58 + this._rnd() * 0.25,
+        size0: 0.24, size1: 0.82,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.44, g0: 0.38, b0: 0.29,
+        r1: 0.28, g1: 0.24, b1: 0.19,
+        a0: 0.64, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Thick black diesel soot cloud belched by heavy tank/APC on sudden throttle start!
+   */
+  spawnBlackDieselPlume(x, y, z, dirX, dirZ) {
+    for (let i = 0; i < 4; i++) {
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.18,
+        y: y + this._rnd() * 0.12,
+        z: z + (this._rnd() - 0.5) * 0.18,
+        vx: -dirX * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
+        vy: 0.65 + this._rnd() * 0.55,
+        vz: -dirZ * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
+        drag: 1.7, grav: -0.28,
+        age: 0, life: 0.85 + this._rnd() * 0.35,
+        size0: 0.26, size1: 1.05,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.1,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.07, g0: 0.07, b0: 0.08,
+        r1: 0.14, g1: 0.15, b1: 0.16,
+        a0: 0.78, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Concrete, brick & fence splinters crushed beneath tank treads!
+   */
+  spawnTrackDebrisCrush(x, y, z) {
+    for (let i = 0; i < 5; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 1.1 + this._rnd() * 1.8;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.36,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.36,
+        vx: Math.cos(ang) * spd,
+        vy: 1.4 + this._rnd() * 1.4,
+        vz: Math.sin(ang) * spd,
+        drag: 0.9, grav: 8.8, floorY: y + 0.02, bounce: 0.25,
+        age: 0, life: 0.48 + this._rnd() * 0.22,
+        size0: 0.12, size1: 0.18,
+        rot: this._rnd() * 6.28, vrot: 4.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.36, g0: 0.31, b0: 0.25,
+        r1: 0.24, g1: 0.21, b1: 0.17,
+        a0: 0.82, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Brick dust & hot ricochet sparks when an atmospheric stray bullet hits behind a sprinting soldier's heel!
+   */
+  spawnStreetRicochetDust(x, y, z) {
+    for (let i = 0; i < 4; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      this._pushParticle({
+        x, y: y + 0.08, z,
+        vx: Math.cos(ang) * (0.7 + this._rnd() * 0.9),
+        vy: 0.85 + this._rnd() * 0.9,
+        vz: Math.sin(ang) * (0.7 + this._rnd() * 0.9),
+        drag: 2.0, grav: 1.8,
+        age: 0, life: 0.52 + this._rnd() * 0.25,
+        size0: 0.18, size1: 0.65,
+        rot: this._rnd() * 6.28, vrot: 2.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.56, g0: 0.42, b0: 0.34,
+        r1: 0.38, g1: 0.34, b1: 0.30,
+        a0: 0.72, a1: 0.0
+      });
+    }
+    for (let s = 0; s < 6; s++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 2.6 + this._rnd() * 3.8;
+      this._pushParticle({
+        x, y: y + 0.10, z,
+        vx: Math.cos(ang) * spd,
+        vy: 1.8 + this._rnd() * 2.8,
+        vz: Math.sin(ang) * spd,
+        drag: 1.2, grav: 9.2, floorY: y + 0.02, bounce: 0.42,
+        age: 0, life: 0.34 + this._rnd() * 0.20,
+        size0: 0.042, size1: 0.018,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.06,
+        r0: 1.0, g0: 0.92, b0: 0.54,
+        r1: 1.0, g1: 0.38, b1: 0.08,
+        a0: 1.0, a1: 0.0
+      });
+    }
+  }
+
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
 
   _writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a) {

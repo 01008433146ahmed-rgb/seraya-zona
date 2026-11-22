@@ -903,6 +903,21 @@ export class UnitRig3D {
       const pMat = n.parent && out.has(n.parent) ? out.get(n.parent) : rootMat;
       let tx = n.pivot[0], ty = n.pivot[1], tz = n.pivot[2];
       let rx = n.baseRot[0], ry = n.baseRot[1], rz = n.baseRot[2];
+      let sc = 1.0;
+
+      // Direct world-space soldier choreography override (Cover-Hugging Spline + Bounding Overwatch + Doorway Breach!)
+      if (
+        (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
+        Array.isArray(anim.worldSoldierPoses) &&
+        n.soldierIdx >= 0 &&
+        anim.worldSoldierPoses[n.soldierIdx]
+      ) {
+        const sp = anim.worldSoldierPoses[n.soldierIdx];
+        const sVal = sp.scale ?? 1.0;
+        const wMat = mat4TRS(sp.wx, sp.wy, sp.wz, sp.roll || 0, sp.yaw || 0, sp.pitch || 0, sVal, sVal, sVal);
+        out.set(n.name, wMat);
+        continue;
+      }
 
       if (n.animRole === 'turret') {
         ry += anim.turretYaw || 0;
@@ -917,7 +932,62 @@ export class UnitRig3D {
       } else if (n.animRole === 'rotor') {
         ry += (anim.timeSec || 0) * 24.0;
       } else if (n.animRole === 'radar') {
-        ry += (anim.timeSec || 0) * 2.4;
+        if (anim.isMoving) {
+          const dp = anim.deployProgress || 0;
+          ty -= 0.24 * (1 - dp);
+          ry += dp * (anim.timeSec || 0) * 2.4;
+        } else {
+          ry += (anim.timeSec || 0) * 2.4;
+        }
+      } else if (n.animRole === 'stabilizer_jacks') {
+        const ext = anim.jacksDeployed ? 1.0 : (anim.deployProgress || 0);
+        ty -= 0.055 * ext;
+      } else if (n.animRole === 'supply_tailgate') {
+        const openP = anim.tailgateOpen ? 1.0 : (anim.deployProgress || 0);
+        rz += 1.32 * openP;
+      } else if (n.animRole === 'mortar_loader') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.48) {
+            // Lean forward lifting finned bomb over high-angle mortar muzzle!
+            const u = lp / 0.48;
+            tx += 0.16 * u;
+            tz -= 0.14 * u;
+            rz -= 0.14 * u;
+          } else {
+            // Sharply duck down & clamp ears as bomb slides down tube and baseplate slams mud!
+            const u = Math.min(1, (lp - 0.48) / 0.26);
+            tx -= 0.10 * u;
+            ty -= 0.21 * u;
+            rz -= 0.36 * u;
+          }
+        } else if (anim.deployProgress > 0) {
+          ty -= 0.12 * Math.sin(anim.deployProgress * Math.PI);
+        }
+      } else if (n.animRole === 'mortar_bomb_hand') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.44) {
+            const u = lp / 0.44;
+            tx += 0.18 * u;
+            ty += 0.22 * u;
+            rz -= 0.38 * u;
+            sc = 1.08;
+          } else if (lp < 0.62) {
+            // Bomb drops straight down inside the mortar tube!
+            const u = (lp - 0.44) / 0.18;
+            tx += 0.18 - 0.10 * u;
+            ty += 0.22 - 0.56 * u;
+            rz -= 0.38;
+            sc = Math.max(0.001, 1.08 * (1 - u));
+          } else {
+            sc = 0.001;
+          }
+        } else {
+          tx = 0.14;
+          ty = 0.36;
+          sc = 0.82;
+        }
       } else if (n.animRole === 'hover') {
         ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
       } else if (n.animRole === 'flag') {
@@ -970,7 +1040,7 @@ export class UnitRig3D {
         }
       }
 
-      mat4TRS(tx, ty, tz, rx, ry, rz, 1, 1, 1, tmpLocal);
+      mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc, sc, tmpLocal);
       const worldMat = mat4Mul(pMat, tmpLocal);
       out.set(n.name, worldMat);
     }

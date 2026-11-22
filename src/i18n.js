@@ -1621,7 +1621,26 @@ export const I18N = {
     'summary.op_stage2': 'ЭТАП 2/3: Противник бросил в бой танковую контратаку и FPV-дроны!',
     'summary.op_stage3': 'ЭТАП 3/3: Наступила ночь — включите тепловизор [V] и штурмуйте курган!',
     'cam3d.squad_eye': 'Глазами отряда [F]',
-    'cam3d.squad_eye_exit': 'Обзор карты [F]'
+    'cam3d.squad_eye_exit': 'Обзор карты [F]',
+    'story.fortress_occupied': 'КРЕПОСТЬ ЗАНЯТА +35%',
+    'story.cam_badge': 'РЕПОРТАЖ · [Клик / Пробел — Штаб]',
+    'settings.movecam_label': 'КАМЕРА ДВИЖЕНИЯ ОТРЯДОВ',
+    'settings.movecam_film_t': 'МИНИ-ФИЛЬМ',
+    'settings.movecam_film_d': 'Штурмы, улицы, прорывы',
+    'settings.movecam_assault_t': 'ТОЛЬКО ШТУРМ',
+    'settings.movecam_assault_d': 'Здания и схроны',
+    'settings.movecam_hq_t': 'ШТАБ',
+    'settings.movecam_hq_d': 'Без приближения на ходу',
+    'movecam.toggle_film': 'Камера хода: Мини-фильм',
+    'movecam.toggle_assault': 'Камера хода: Только штурм',
+    'movecam.toggle_hq': 'Камера хода: Штаб',
+    'radio.callsign_armor': 'БРОНЕГРУППА',
+    'radio.move_street': 'Держу проспект, перебегай двойками!',
+    'radio.move_breach': 'К стене, плотнее! Граната пошла — заходим в подъезд!',
+    'radio.move_trench': 'Рывок к брустверу! Прыгаем в траншею!',
+    'radio.move_tank_corner': 'Механик, выводи за угол! Башня влево, держу проспект!',
+    'radio.move_pickup': 'Вижу схрон на перекрёстке! Прикрой, вскрываем ящик!',
+    'radio.move_deploy': 'Встали под стену в слепой зоне, разворачиваем расчёт!'
   },
 
   en: {
@@ -3238,7 +3257,26 @@ export const I18N = {
     'summary.op_stage2': 'STAGE 2/3: Enemy launched an armored counterattack with FPV air support!',
     'summary.op_stage3': 'STAGE 3/3: Nightfall — activate thermal optics [V] and storm the Kurgan hill!',
     'cam3d.squad_eye': 'Squad Eye [F]',
-    'cam3d.squad_eye_exit': 'Map View [F]'
+    'cam3d.squad_eye_exit': 'Map View [F]',
+    'story.fortress_occupied': 'FORTRESS OCCUPIED +35%',
+    'story.cam_badge': 'WAR REPORTAGE · [Click / Space — HQ]',
+    'settings.movecam_label': 'MOVEMENT CAMERA MODE',
+    'settings.movecam_film_t': 'MINI-FILM',
+    'settings.movecam_film_d': 'Breaches, streets & breakthroughs',
+    'settings.movecam_assault_t': 'ASSAULT ONLY',
+    'settings.movecam_assault_d': 'Buildings & weapon caches',
+    'settings.movecam_hq_t': 'HQ OVERHEAD',
+    'settings.movecam_hq_d': 'Steady top-down view',
+    'movecam.toggle_film': 'Move Cam: Mini-Film',
+    'movecam.toggle_assault': 'Move Cam: Assault Only',
+    'movecam.toggle_hq': 'Move Cam: HQ',
+    'radio.callsign_armor': 'ARMOR LEAD',
+    'radio.move_street': 'Covering the avenue — bound across in pairs!',
+    'radio.move_breach': 'Stack tight on the wall! Frag out — breaching entryway!',
+    'radio.move_trench': 'Sprint to the parapet! Drop into the trench!',
+    'radio.move_tank_corner': 'Driver, ease round the corner! Turret left, pieing the street!',
+    'radio.move_pickup': 'Weapon cache spotted at the crossroads! Cover us, prying it open!',
+    'radio.move_deploy': 'Tucked into wall blind spot — deploying stabilizers!'
   }
 };
 

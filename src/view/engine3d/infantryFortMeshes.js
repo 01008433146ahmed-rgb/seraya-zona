@@ -45,7 +45,7 @@ function buildInfantryRig(pal) {
   hull.addCylinder(-0.52, 0.18, -0.38, 0.011, 0.011, 0.38, 'y', 5, LOG_WOOD);
   hull.addBox(-0.45, 0.32, -0.38, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
 
-  // 5 distinct volumetric equipped soldiers (losses visible directly by surviving figure count!)
+  // 5 distinct volumetric equipped soldiers (centered at local [0,0,0] with own pivot for StoryMove splines & breach!)
   const specs = [
     { name: 'soldier_1', x:  0.22, z: -0.38, rot: -0.10, pose: 'kneel', w: 'lmg',   hp: 0.00, col: [ 0.42,  0.38] },
     { name: 'soldier_2', x:  0.26, z:  0.12, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.20, col: [ 0.16, -0.12] },
@@ -55,9 +55,11 @@ function buildInfantryRig(pal) {
   ];
   const soldierNodes = specs.map((sp, idx) => {
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(sp.x, 0.0, sp.z, sp.rot, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w });
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w });
     return new RigNode3D(sp.name, mb, {
       parent: 'hull',
+      pivot: [sp.x, 0.0, sp.z],
+      baseRot: [0, sp.rot, 0],
       animRole: 'squad_soldier',
       minHpRatio: sp.hp,
       soldierIdx: idx,
@@ -111,9 +113,9 @@ function buildAssaultRig(pal) {
     helmet: [0.10, 0.11, 0.13]
   };
 
-  // Cohesive dark-graphite assault wedge anchor (`shield_wedge` + 5 individual stormtroopers!)
+  // Cohesive dark-graphite assault wedge anchor (`shield_wedge` = Soldier #0 pointman + 4 stormtroopers!)
   const wedge = new MeshBuilder3D();
-  wedge.addSoldier3D(0.28,  0.0,  0.00,  0.00, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
+  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
 
   const stormSpecs = [
     { name: 'storm_2', x: -0.02, z: -0.26, rot: -0.06, pose: 'kneel', w: 'lmg',   hp: 0.20, col: [ 0.12,  0.26] },
@@ -123,9 +125,11 @@ function buildAssaultRig(pal) {
   ];
   const stormNodes = stormSpecs.map((sp, idx) => {
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(sp.x, 0.0, sp.z, sp.rot, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w });
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w });
     return new RigNode3D(sp.name, mb, {
-      parent: 'assault_wedge',
+      parent: 'hull',
+      pivot: [sp.x, 0.0, sp.z],
+      baseRot: [0, sp.rot, 0],
       animRole: 'squad_soldier',
       minHpRatio: sp.hp,
       soldierIdx: idx + 1,
@@ -133,12 +137,12 @@ function buildAssaultRig(pal) {
     });
   });
 
-  // Sector 0 & 1: Prominent matte-black Rectangular Ballistic Assault Shield at the spearhead tip!
+  // Sector 0 & 1: Prominent matte-black Rectangular Ballistic Assault Shield held in front of pointman!
   const shield = new MeshBuilder3D();
-  shield.addBeveledBox(0.48, 0.38, 0.0, 0.055, 0.62, 0.40, [0.09, 0.10, 0.12], 0.014, { spec: 0.46, heat: 0.24 });
-  shield.addBox(0.515, 0.53, 0.0, 0.022, 0.075, 0.22, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
-  shield.addBox(0.515, 0.39, 0.0, 0.022, 0.055, 0.28, pal.accent, { spec: 0.60, heat: 0.55 });
-  shield.addBox(0.515, 0.25, 0.0, 0.022, 0.036, 0.18, [0.84, 0.86, 0.88], { spec: 0.40 });
+  shield.addBeveledBox(0.20, 0.38, 0.0, 0.055, 0.62, 0.40, [0.09, 0.10, 0.12], 0.014, { spec: 0.46, heat: 0.24 });
+  shield.addBox(0.235, 0.53, 0.0, 0.022, 0.075, 0.22, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
+  shield.addBox(0.235, 0.39, 0.0, 0.022, 0.055, 0.28, pal.accent, { spec: 0.60, heat: 0.55 });
+  shield.addBox(0.235, 0.25, 0.0, 0.022, 0.036, 0.18, [0.84, 0.86, 0.88], { spec: 0.40 });
 
   const breachKit = new MeshBuilder3D();
   breachKit.addBox(-0.16, 0.07, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
@@ -151,11 +155,11 @@ function buildAssaultRig(pal) {
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
-    new RigNode3D('assault_wedge', wedge, { parent: 'hull', animRole: 'shield_wedge' }),
+    new RigNode3D('assault_wedge', wedge, { parent: 'hull', pivot: [0.28, 0.0, 0.0], animRole: 'shield_wedge', soldierIdx: 0 }),
     ...stormNodes,
     new RigNode3D('ballistic_shield', shield, { parent: 'assault_wedge', sectorIdx: 0, hideWhenDestroyed: true }),
-    new RigNode3D('breach_kit', breachKit, { parent: 'assault_wedge', sectorIdx: 2, hideWhenDestroyed: true }),
-    new RigNode3D('rear_rpg', rearKit, { parent: 'assault_wedge', sectorIdx: 3, hideWhenDestroyed: true })
+    new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
+    new RigNode3D('rear_rpg', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
     sectorCenters: [[0.48, 0.38, 0.0], [0.0, 0.28, -0.25], [-0.16, 0.12, 0.0], [-0.40, 0.16, 0.14]],
     boundsRadius: 0.96,
@@ -346,8 +350,20 @@ function buildMortarRig(pal) {
   // Heavy circular stamped-steel mortar baseplate in center
   hull.addCylinder(0.02, 0.03, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
 
-  // 2-man mortar crew: standing loader dropping shell + kneeling elevation gunner
-  hull.addSoldier3D(-0.18, 0.0,  0.30, -0.55, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  // 2-man mortar crew: articulated loader dropping finned shell + kneeling elevation gunner
+  const loaderMb = new MeshBuilder3D();
+  loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  const handShellMb = new MeshBuilder3D();
+  const handShellProf = [
+    [-0.13, 0.014], [-0.08, 0.017], [-0.02, 0.034], [0.06, 0.032], [0.11, 0.015], [0.14, 0.005, [0.78, 0.64, 0.22]]
+  ];
+  handShellMb.addLathe(0.0, 0.0, 0.0, handShellProf, 'y', 8, [0.28, 0.32, 0.28], { spec: 0.48, heat: 0.55 });
+  // 4 tail stabilizer fins on mortar bomb!
+  for (let f = 0; f < 4; f++) {
+    const fa = (f / 4) * Math.PI * 2;
+    handShellMb.addBox(Math.cos(fa) * 0.022, -0.11, Math.sin(fa) * 0.022, 0.026, 0.045, 0.006, DARK_METAL, { rotY: -fa });
+  }
+
   hull.addSoldier3D(-0.28, 0.0, -0.24,  0.42, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
   hull.addBox(-0.56, 0.20, -0.32, 0.036, 0.10, 0.20, pal.iff, { heat: 0.22 });
 
@@ -393,6 +409,8 @@ function buildMortarRig(pal) {
 
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
+    new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.18, 0.0, 0.30], baseRot: [0, -0.55, 0], animRole: 'mortar_loader' }),
+    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.22, 0.56, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
     new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.06, 0], animRole: 'turret' }),
     new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, 0.96], animRole: 'barrel' }),
     new RigNode3D('front_revetment', revetment, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),

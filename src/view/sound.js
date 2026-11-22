@@ -1359,6 +1359,216 @@ export class SoundEngine {
     osc.start(startTime);
     osc.stop(startTime + 0.25);
   }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 5. STORY-MOVE REPORTAGE FOLEY (Boot Gravel, Heavy Breath, Ricochet, Breach, Crowbar)
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /**
+   * Synchronized close-mic war-correspondent sprint foley:
+   * broken glass & rubble crunching under boots, heavy tactical breathing, and rifle sling clinks.
+   */
+  playSquadSprintFoley(durationSec = 1.65) {
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const dur = Math.max(0.6, Math.min(2.4, durationSec));
+    const steps = Math.max(3, Math.floor(dur / 0.195));
+
+    for (let i = 0; i < steps; i++) {
+      const st = now + 0.03 + i * 0.19;
+      // Boot crunch on broken glass & gravel
+      const cr = this._track(ctx.createBufferSource(), this._camNodes);
+      cr.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1750 + (i % 3) * 380;
+      bp.Q.value = 1.9;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.058, st);
+      cg.gain.exponentialRampToValueAtTime(0.001, st + 0.068);
+      cr.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.camBus);
+      cr.start(st);
+      cr.stop(st + 0.078);
+
+      // Subtle metallic sling/kit rattle every second stride
+      if (i % 2 === 1) {
+        const cl = this._track(ctx.createOscillator(), this._camNodes);
+        const clg = ctx.createGain();
+        cl.type = 'triangle';
+        cl.frequency.setValueAtTime(2480 + (i % 2) * 310, st + 0.02);
+        cl.frequency.exponentialRampToValueAtTime(1180, st + 0.055);
+        clg.gain.setValueAtTime(0.018, st + 0.02);
+        clg.gain.exponentialRampToValueAtTime(0.0005, st + 0.06);
+        cl.connect(clg);
+        clg.connect(this.camBus);
+        cl.start(st + 0.02);
+        cl.stop(st + 0.065);
+      }
+    }
+
+    // Two muffled close-mic runner breath exhales
+    for (let b = 0; b < 2; b++) {
+      const bt = now + 0.16 + b * 0.62;
+      if (bt + 0.22 > now + dur) break;
+      const br = this._track(ctx.createBufferSource(), this._camNodes);
+      br.buffer = this.noiseBuffer;
+      const bbp = ctx.createBiquadFilter();
+      bbp.type = 'bandpass';
+      bbp.frequency.value = 720;
+      bbp.Q.value = 2.4;
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.001, bt);
+      bg.gain.linearRampToValueAtTime(0.038, bt + 0.05);
+      bg.gain.exponentialRampToValueAtTime(0.001, bt + 0.22);
+      br.connect(bbp);
+      bbp.connect(bg);
+      bg.connect(this.camBus);
+      br.start(bt);
+      br.stop(bt + 0.24);
+    }
+  }
+
+  /**
+   * Supersonic bullet whip-crack & brick ricochet whine during open-street crossings!
+   */
+  playNearMissSnap() {
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (this.noiseBuffer) {
+      const sn = this._track(ctx.createBufferSource(), this._camNodes);
+      sn.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 2100;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.11, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+      sn.connect(hp);
+      hp.connect(sg);
+      sg.connect(this.camBus);
+      sn.start(now);
+      sn.stop(now + 0.055);
+    }
+
+    const ric = this._track(ctx.createOscillator(), this._camNodes);
+    const rg = ctx.createGain();
+    ric.type = 'sine';
+    ric.frequency.setValueAtTime(2950, now + 0.025);
+    ric.frequency.exponentialRampToValueAtTime(760, now + 0.22);
+    rg.gain.setValueAtTime(0.045, now + 0.025);
+    rg.gain.exponentialRampToValueAtTime(0.0005, now + 0.23);
+    ric.connect(rg);
+    rg.connect(this.camBus);
+    ric.start(now + 0.025);
+    ric.stop(now + 0.24);
+  }
+
+  /**
+   * Muffled indoor room-clearing grenade thump right before squad dives into building breach!
+   */
+  playBreachGrenade() {
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const sub = this._track(ctx.createOscillator(), this._sfxNodes);
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(145, now);
+    sub.frequency.exponentialRampToValueAtTime(36, now + 0.28);
+    sg.gain.setValueAtTime(0.22, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+    sub.connect(sg);
+    sg.connect(this.sfxBus);
+    sub.start(now);
+    sub.stop(now + 0.32);
+
+    if (this.noiseBuffer) {
+      const n = this._track(ctx.createBufferSource(), this._sfxNodes);
+      n.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(680, now);
+      lp.frequency.exponentialRampToValueAtTime(140, now + 0.26);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.14, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      n.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.sfxBus);
+      n.start(now);
+      n.stop(now + 0.30);
+    }
+  }
+
+  /**
+   * Heavy tank/APC turbo-diesel rev & steel track-link clatter when cutting urban corners!
+   */
+  playArmorCornerRumble(durationSec = 1.45) {
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = Math.max(0.6, Math.min(2.2, durationSec));
+
+    const osc = this._track(ctx.createOscillator(), this._camNodes);
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(58, now);
+    osc.frequency.linearRampToValueAtTime(92, now + 0.28);
+    osc.frequency.linearRampToValueAtTime(64, now + dur);
+    lp.type = 'lowpass';
+    lp.frequency.value = 220;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.camBus);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+  }
+
+  /**
+   * Crowbar prying open a wooden weapon cache crate + metallic latch pop!
+   */
+  playCrowbarCrateOpen() {
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Metallic crowbar strain & pop
+    const pry = this._track(ctx.createOscillator(), this._sfxNodes);
+    const pg = ctx.createGain();
+    pry.type = 'sawtooth';
+    pry.frequency.setValueAtTime(320, now);
+    pry.frequency.linearRampToValueAtTime(540, now + 0.12);
+    pg.gain.setValueAtTime(0.06, now);
+    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    pry.connect(pg);
+    pg.connect(this.sfxBus);
+    pry.start(now);
+    pry.stop(now + 0.15);
+
+    // Crisp bright artifact unlock chime
+    for (const [dt, f] of [[0.14, 660], [0.21, 880], [0.29, 1180]]) {
+      const ch = this._track(ctx.createOscillator(), this._sfxNodes);
+      const cg = ctx.createGain();
+      ch.type = 'triangle';
+      ch.frequency.setValueAtTime(f, now + dt);
+      cg.gain.setValueAtTime(0.065, now + dt);
+      cg.gain.exponentialRampToValueAtTime(0.0008, now + dt + 0.22);
+      ch.connect(cg);
+      cg.connect(this.sfxBus);
+      ch.start(now + dt);
+      ch.stop(now + dt + 0.24);
+    }
+  }
 }
 
 export const soundEngine = new SoundEngine();

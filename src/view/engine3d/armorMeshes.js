@@ -293,10 +293,13 @@ function buildMlrsRig(pal) {
       hull.addWheel(wx, 0.18, side * 0.40, 0.175, 0.14, pal.hull, { segs: 10, heat: 0.42 });
     }
   }
-  // Heavy chassis rails & rear hydraulic stabilizer legs
+  // Heavy chassis rails & articulated rear hydraulic stabilizer jacks (`animRole: 'stabilizer_jacks'`)
   hull.addBox(0, 0.28, 0, 1.56, 0.11, 0.62, DARK_METAL, { spec: 0.35 });
-  hull.addBox(-0.74, 0.16,  0.34, 0.08, 0.24, 0.08, GUN_STEEL);
-  hull.addBox(-0.74, 0.16, -0.34, 0.08, 0.24, 0.08, GUN_STEEL);
+  const jacks = new MeshBuilder3D();
+  jacks.addBox(0, 0.0,  0.34, 0.08, 0.24, 0.08, GUN_STEEL);
+  jacks.addBox(0, -0.11,  0.34, 0.14, 0.03, 0.14, DARK_METAL);
+  jacks.addBox(0, 0.0, -0.34, 0.08, 0.24, 0.08, GUN_STEEL);
+  jacks.addBox(0, -0.11, -0.34, 0.14, 0.03, 0.14, DARK_METAL);
 
   // Iconic long Ural engine hood + armored cab (+X)
   hull.addBeveledBox(0.60, 0.46, 0, 0.42, 0.28, 0.58, pal.hull, 0.025, { spec: 0.28, heat: 0.90 });
@@ -324,6 +327,7 @@ function buildMlrsRig(pal) {
     'mrl',
     [
       new RigNode3D('hull', hull),
+      new RigNode3D('stabilizer_jacks', jacks, { parent: 'hull', pivot: [-0.74, 0.16, 0], animRole: 'stabilizer_jacks' }),
       new RigNode3D('launcher_pod', pod, { parent: 'hull', pivot: [-0.36, 0.34, 0], animRole: 'turret', sectorIdx: 2 })
     ],
     {
@@ -365,11 +369,14 @@ function buildSupplyTruckRig(pal) {
   hull.addBox(0.80, 0.34,  0.24, 0.05, 0.05, 0.06, [0.95, 0.92, 0.72], { heat: 0.6 });
   hull.addBox(0.80, 0.34, -0.24, 0.05, 0.05, 0.06, [0.95, 0.92, 0.72], { heat: 0.6 });
 
-  // Open rear flatbed with muted olive-sand stacked ammo crates (restrained realism, zero acid yellow!)
+  // Open rear flatbed with muted olive-sand stacked ammo crates + articulated drop-down tailgate (`supply_tailgate`)
   hull.addBox(-0.36, 0.38, 0, 0.98, 0.15, 0.74, shadeCol(pal.hull, 0.86));
   hull.addBox(-0.74, 0.53, -0.16, 0.24, 0.16, 0.22, [0.46, 0.42, 0.28], { spec: 0.14, heat: 0.22 });
   hull.addBox(-0.74, 0.53,  0.16, 0.24, 0.16, 0.22, [0.50, 0.45, 0.30], { spec: 0.14, heat: 0.22 });
   hull.addBox(-0.72, 0.67,  0.00, 0.22, 0.13, 0.26, [0.52, 0.47, 0.32], { spec: 0.14, heat: 0.22 });
+  const tailgate = new MeshBuilder3D();
+  tailgate.addBox(-0.02, 0.08, 0, 0.04, 0.18, 0.70, shadeCol(pal.hull, 0.76), { spec: 0.24 });
+  tailgate.addBox(-0.14, 0.02, 0.0, 0.18, 0.12, 0.26, [0.48, 0.43, 0.29], { spec: 0.16 });
 
   // Long Light-Sand Canvas Canopy with Large Crisp White Tactical Diamond on Roof! (instant WARNO readability!)
   const canopy = new MeshBuilder3D();
@@ -398,6 +405,7 @@ function buildSupplyTruckRig(pal) {
     'supply_truck',
     [
       new RigNode3D('hull', hull),
+      new RigNode3D('supply_tailgate', tailgate, { parent: 'hull', pivot: [-0.85, 0.38, 0], animRole: 'supply_tailgate' }),
       new RigNode3D('cargo_canopy', canopy, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
     ],
     {

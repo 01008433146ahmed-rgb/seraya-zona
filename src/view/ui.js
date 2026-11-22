@@ -687,10 +687,11 @@ export class UIManager {
     this._showScreen('game-screen');
   }
 
-  showSettingsModal(graphicsMode = '3d') {
+  showSettingsModal(graphicsMode = '3d', moveCamMode = null) {
     const modal = this._el('settings-modal');
     if (!modal) return;
-    this.syncSettingsModal(graphicsMode);
+    if (moveCamMode) this._lastMoveCamMode = moveCamMode;
+    this.syncSettingsModal(graphicsMode, this._lastMoveCamMode || 'mini_film');
     modal.classList.remove('hidden');
   }
 
@@ -698,7 +699,9 @@ export class UIManager {
     this._el('settings-modal')?.classList.add('hidden');
   }
 
-  syncSettingsModal(graphicsMode = '3d') {
+  syncSettingsModal(graphicsMode = '3d', moveCamMode = this._lastMoveCamMode || 'mini_film') {
+    this._lastGfxMode = graphicsMode;
+    this._lastMoveCamMode = moveCamMode;
     const lang = this.lang;
     const setTxt = (id, text) => {
       const el = this._el(id);
@@ -712,6 +715,13 @@ export class UIManager {
     setTxt('set-gfx-med-d', t(lang, 'settings.gfx_med_d'));
     setTxt('set-gfx-ultra-t', t(lang, 'settings.gfx_ultra_t'));
     setTxt('set-gfx-ultra-d', t(lang, 'settings.gfx_ultra_d'));
+    setTxt('set-movecam-label', t(lang, 'settings.movecam_label'));
+    setTxt('set-movecam-film-t', t(lang, 'settings.movecam_film_t'));
+    setTxt('set-movecam-film-d', t(lang, 'settings.movecam_film_d'));
+    setTxt('set-movecam-assault-t', t(lang, 'settings.movecam_assault_t'));
+    setTxt('set-movecam-assault-d', t(lang, 'settings.movecam_assault_d'));
+    setTxt('set-movecam-hq-t', t(lang, 'settings.movecam_hq_t'));
+    setTxt('set-movecam-hq-d', t(lang, 'settings.movecam_hq_d'));
     setTxt('set-audio-label', t(lang, 'settings.audio_label'));
     setTxt('set-vol-master-lbl', t(lang, 'settings.vol_master'));
     setTxt('set-vol-radio-lbl', t(lang, 'settings.vol_radio'));
@@ -720,6 +730,9 @@ export class UIManager {
     setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute_on' : 'hud.mute_off'));
     for (const [id, mode] of [['set-gfx-min', 'schematic'], ['set-gfx-med', 'hd25d'], ['set-gfx-ultra', '3d']]) {
       this._el(id)?.classList.toggle('active', graphicsMode === mode);
+    }
+    for (const [id, mc] of [['set-movecam-film', 'mini_film'], ['set-movecam-assault', 'assault_only'], ['set-movecam-hq', 'hq']]) {
+      this._el(id)?.classList.toggle('active', moveCamMode === mc);
     }
   }
 
@@ -2417,6 +2430,17 @@ export class UIManager {
       duelBtn.classList.toggle('active-toggle', dcOn);
     }
 
+    const moveCamBtn = this._el('btn-movecam-toggle');
+    if (moveCamBtn) {
+      const mcMode = uiState.moveCamMode || 'mini_film';
+      const mcKey =
+        mcMode === 'hq' ? 'movecam.toggle_hq' :
+        mcMode === 'assault_only' ? 'movecam.toggle_assault' :
+        'movecam.toggle_film';
+      moveCamBtn.textContent = t(lang, mcKey);
+      moveCamBtn.classList.toggle('active-toggle', mcMode !== 'hq');
+    }
+
     const skipFlyBtn = this._el('btn-skip-flyover');
     if (skipFlyBtn) {
       skipFlyBtn.textContent = t(lang, 'flyover.skip_btn');
@@ -3942,6 +3966,10 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleDuelCam?.();
     });
+    this._el('btn-movecam-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleMoveCamMode?.();
+    });
     this._el('btn-skip-flyover')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.handlers.onUiClick?.();
@@ -4135,6 +4163,13 @@ export class UIManager {
         this.handlers.onUiClick?.();
         this.handlers.onSetGraphicsMode?.(mode);
         this.syncSettingsModal(mode);
+      });
+    }
+    for (const [id, mc] of [['set-movecam-film', 'mini_film'], ['set-movecam-assault', 'assault_only'], ['set-movecam-hq', 'hq']]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetMoveCamMode?.(mc);
+        this.syncSettingsModal(this._lastGfxMode || '3d', mc);
       });
     }
     this._el('set-master-vol')?.addEventListener('input', (e) => {

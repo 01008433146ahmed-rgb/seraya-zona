@@ -95,6 +95,7 @@ export class GameLoop {
       flyoverEnabled: saved.flyoverEnabled !== false,
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamEnabled !== false,
+      moveCamMode: saved.moveCamMode || 'mini_film',
       readySquadCount: 0,
       guideStep: null,
       activeIntelContact: null,
@@ -148,9 +149,11 @@ export class GameLoop {
       }),
       onOpenSettings: () => {
         this.ui._lastGfxMode = this.uiState.graphicsMode || this._savedGfxMode || '3d';
-        this.ui.showSettingsModal(this.ui._lastGfxMode);
+        this.ui.showSettingsModal(this.ui._lastGfxMode, this.uiState.moveCamMode || 'mini_film');
       },
       onSetGraphicsMode: (mode) => this.setGraphicsMode(mode),
+      onSetMoveCamMode: (mode) => this.setMoveCamMode(mode),
+      onCycleMoveCamMode: () => this.cycleMoveCamMode(),
       onSetMasterVolume: (vol) => {
         if (soundEngine.masterGain && soundEngine.ctx) {
           soundEngine.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)) * 0.48, soundEngine.ctx.currentTime, 0.04);
@@ -447,6 +450,22 @@ export class GameLoop {
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
 
+  setMoveCamMode(mode) {
+    if (mode !== 'mini_film' && mode !== 'assault_only' && mode !== 'hq') return;
+    this.uiState.moveCamMode = mode;
+    this.profile = updateSavedSettings({ moveCamMode: mode });
+    soundEngine.playRadioClick();
+    if (mode === 'hq') this.renderer?.skipStoryMoveCam?.();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  cycleMoveCamMode() {
+    const order = ['mini_film', 'assault_only', 'hq'];
+    const cur = this.uiState.moveCamMode || 'mini_film';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.setMoveCamMode(next);
+  }
+
   _capturePreStrikeTarget(defender, tx, ty) {
     if (!this.state) return null;
     const u = defender || getUnitAt(this.state, tx, ty);
@@ -559,7 +578,11 @@ export class GameLoop {
       const cur = this.state;
       if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
       if (cur.pendingCombat) return;
-      if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
+      if (
+        this.renderer?.renderer3d?.isFpvCamActive?.() ||
+        this.renderer?.isDuelCamActive?.() ||
+        this.renderer?.isStoryMoveCamActive?.()
+      ) {
         this._autoCycleTimer = setTimeout(attemptSwitch, 280);
         return;
       }
@@ -1172,8 +1195,14 @@ export class GameLoop {
     };
     const spec = map[kind];
     if (!spec) return;
-    const csText = t(lang, spec.cs);
-    const lineText = t(lang, spec.line);
+    this.speakRadioCustom(spec.cs, spec.line);
+  }
+
+  speakRadioCustom(callsignKey, lineKey, params = {}) {
+    if (!this.state || this._demoMode) return;
+    const lang = this.state.lang || this.ui.lang || 'ru';
+    const csText = t(lang, callsignKey || 'radio.callsign_platoon');
+    const lineText = t(lang, lineKey, params);
     soundEngine.playRadioCallout(lineText, lang, this._radioVolume ?? 0.88);
     if (typeof document !== 'undefined') {
       const box = document.getElementById('radio-comms-banner');
@@ -1187,7 +1216,7 @@ export class GameLoop {
         this._radioBannerTimer = setTimeout(() => {
           box.classList.add('hidden');
           this._radioBannerTimer = null;
-        }, 4800);
+        }, 4200);
       }
     }
   }
@@ -1992,7 +2021,10 @@ export class GameLoop {
         ? act.path
         : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
       if (mvUnit) {
-        this.renderer?.startUnitMarch(mvUnit, path, mvDef?.chassis || 'foot');
+        this.renderer?.startUnitMarch(mvUnit, path, mvDef?.chassis || 'foot', this.state, {
+          moveCamMode: 'hq',
+          threatMap: this.uiState.threatMap
+        });
       }
       if (mvDef && (mvDef.chassis === 'tracked' || mvDef.chassis === 'wheeled')) {
         this.renderer?.recordTrackPath(path, mvDef.chassis);
@@ -2687,7 +2719,14 @@ export class GameLoop {
           : Array.isArray(reachable.path) && reachable.path.length >= 2
             ? reachable.path
             : [startPos, { x: su.x, y: su.y }];
-        this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot');
+        const marchRes = this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot', s, {
+          moveCamMode: this.uiState.moveCamMode || 'mini_film',
+          threatMap: this.uiState.threatMap,
+          cinemaDemoActive: Boolean(this._cinemaDemo?.active)
+        });
+        if (marchRes?.trigger?.triggerCam && marchRes.trigger.radioLineKey) {
+          this.speakRadioCustom(marchRes.trigger.radioCallsignKey, marchRes.trigger.radioLineKey);
+        }
         if (suDef && (suDef.chassis === 'tracked' || suDef.chassis === 'wheeled')) {
           this.renderer?.recordTrackPath(usedPath, suDef.chassis);
         }
@@ -3689,6 +3728,10 @@ export class GameLoop {
         this.renderer.skipDuelCam();
         return;
       }
+      if (this.renderer.isStoryMoveCamActive?.()) {
+        this.renderer.skipStoryMoveCam();
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -3826,6 +3869,13 @@ export class GameLoop {
       if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
         this.renderer.skipDuelCam();
+      }
+      return;
+    }
+    if (this.renderer?.isStoryMoveCamActive?.()) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        this.renderer.skipStoryMoveCam();
       }
       return;
     }
