@@ -347,12 +347,18 @@ function buildMortarRig(pal) {
   const hull = new MeshBuilder3D();
   // Natural sloped circular earthen mortar pit berm feathered cleanly into soil!
   hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.50, 0.90, 0.19, 0, Math.PI * 2, 16, EARTH_DARK);
-  // Heavy circular stamped-steel mortar baseplate in center
-  hull.addCylinder(0.02, 0.03, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
 
-  // 2-man mortar crew: articulated loader dropping finned shell + kneeling elevation gunner
+  // Articulated stamped-steel mortar baseplate (`animRole: 'mortar_baseplate'` slams into mud on firing!)
+  const baseplateMb = new MeshBuilder3D();
+  baseplateMb.addCylinder(0.0, 0.0, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
+
+  // 2-man mortar crew: articulated loader dropping finned shell with both hands & ducking/clamping ears!
   const loaderMb = new MeshBuilder3D();
   loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  const loaderArmsMb = new MeshBuilder3D();
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.11], [0.20, 0.12, -0.05], 0.030, 0.024, 5, pal.uniform);
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.11], [0.20, 0.12,  0.05], 0.030, 0.024, 5, pal.uniform);
+
   const handShellMb = new MeshBuilder3D();
   const handShellProf = [
     [-0.13, 0.014], [-0.08, 0.017], [-0.02, 0.034], [0.06, 0.032], [0.11, 0.015], [0.14, 0.005, [0.78, 0.64, 0.22]]
@@ -409,7 +415,9 @@ function buildMortarRig(pal) {
 
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
+    new RigNode3D('mortar_baseplate', baseplateMb, { parent: 'hull', pivot: [0.02, 0.03, 0], animRole: 'mortar_baseplate' }),
     new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.18, 0.0, 0.30], baseRot: [0, -0.55, 0], animRole: 'mortar_loader' }),
+    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.04, 0.42, 0.0], animRole: 'mortar_arms' }),
     new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.22, 0.56, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
     new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.06, 0], animRole: 'turret' }),
     new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, 0.96], animRole: 'barrel' }),

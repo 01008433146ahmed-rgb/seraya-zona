@@ -172,6 +172,9 @@ export class Renderer3D {
     this._fortressFlashes = new Map(); // "x,y" -> { elapsed, duration, isPlayer }
     this._unitParkOffsets = new Map(); // uid -> { x, y, ox, oz } blind-spot wall tuck
     this._pickupScenes = []; // Block 3: Crowbar crate-opening micro-scenes
+    this._hitStopRemainingMs = 0; // Block 4: 55ms Hit-Stop frame freeze on armor/roof penetration
+    this._mortarLoadAnims = new Map(); // uid -> phase 0..1
+    this._mrlRockAnims = new Map(); // uid -> rockOsc
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -361,6 +364,36 @@ export class Renderer3D {
     crow.addCylinder(0, 0, 0, 0.014, 0.014, 0.48, 'x', 6, [0.82, 0.18, 0.16], { spec: 0.62 });
     crow.addBox(0.24, 0.035, 0, 0.09, 0.022, 0.028, [0.68, 0.72, 0.76], { rotZ: 0.55, spec: 0.75 });
     this.cache.upload('prim:crowbar', crow.build());
+
+    // Block 4: Sculpted 3D Finned Mortar Bomb / Shell, Finned MLRS/ATGM Rocket, Brass Tank Casing & Roof Bricks!
+    const fShell = new MeshBuilder3D();
+    const fShellProf = [
+      [-0.22, 0.022], [-0.13, 0.026], [-0.04, 0.056], [0.10, 0.052], [0.19, 0.024], [0.24, 0.006, [0.86, 0.72, 0.24]]
+    ];
+    fShell.addLathe(0, 0, 0, fShellProf, 'x', 10, [0.28, 0.34, 0.28], { spec: 0.55, heat: 0.90 });
+    for (let f = 0; f < 4; f++) {
+      const fa = (f / 4) * Math.PI * 2;
+      fShell.addBox(-0.19, Math.cos(fa) * 0.042, Math.sin(fa) * 0.042, 0.085, 0.048, 0.008, [0.18, 0.20, 0.22], { rotX: fa, spec: 0.62 });
+    }
+    this.cache.upload('prim:finned_shell', fShell.build());
+
+    const fRock = new MeshBuilder3D();
+    fRock.addCylinder(0.02, 0, 0, 0.038, 0.038, 0.58, 'x', 10, [0.30, 0.35, 0.26], { spec: 0.52, heat: 0.92 });
+    fRock.addCylinder(0.37, 0, 0, 0.006, 0.038, 0.14, 'x', 10, [0.78, 0.26, 0.22], { spec: 0.58, heat: 0.95 });
+    for (let f = 0; f < 4; f++) {
+      const fa = (f / 4) * Math.PI * 2 + 0.39;
+      fRock.addBox(-0.24, Math.cos(fa) * 0.062, Math.sin(fa) * 0.062, 0.11, 0.072, 0.008, [0.20, 0.22, 0.24], { rotX: fa, spec: 0.65 });
+    }
+    this.cache.upload('prim:finned_rocket', fRock.build());
+
+    const casing = new MeshBuilder3D();
+    casing.addCylinder(0, 0, 0, 0.046, 0.048, 0.22, 'x', 10, [0.86, 0.68, 0.24], { spec: 0.85, heat: 0.98 });
+    casing.addCylinder(-0.11, 0, 0, 0.054, 0.054, 0.022, 'x', 10, [0.72, 0.56, 0.18], { spec: 0.88, heat: 0.98 });
+    this.cache.upload('prim:shell_casing', casing.build());
+
+    const rBrick = new MeshBuilder3D();
+    rBrick.addBeveledBox(0, 0, 0, 0.22, 0.09, 0.12, [0.68, 0.30, 0.22], 0.012, { spec: 0.18, heat: 0.55 });
+    this.cache.upload('prim:roof_brick', rBrick.build());
   }
 
   getBufferCount() {
@@ -406,6 +439,9 @@ export class Renderer3D {
     this._fortressFlashes.clear();
     this._unitParkOffsets.clear();
     this._pickupScenes = [];
+    this._hitStopRemainingMs = 0;
+    this._mortarLoadAnims.clear();
+    this._mrlRockAnims.clear();
     if (this.storyMoveCam) this.storyMoveCam.reset();
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
@@ -483,16 +519,21 @@ export class Renderer3D {
   }
 
   /**
-   * Trigger a 1.65s dramatic frontline Action Duel 3D Camera positioned behind the firing turret/shoulder
-   * (2.5–3.8m high) showing muzzle flash, tracer/ATGM flight, and live enemy target simultaneously,
-   * with automatic ray-corridor translucency on any blocking buildings/trees/poles!
+   * Block 4: 2-Act Tactile Reel Shot & Projectile Tail-Chase Camera:
+   * - Act 1 (0.0–0.8s Ground-Level Close-Up):
+   *   * Mortar (`mor`): loader drops finned bomb with both hands into tube, sharply ducks & clamps ears -> baseplate mud slam & fiery blast!
+   *   * MLRS (`mrl`/`tos`): cascading rocket launch while chassis rocks heavily on extended stabilizer jacks!
+   *   * Tank/APC (`tnk`/`apc`/`ifv`/`art`): crisp gun barrel recoil + smoking brass stub casing ejected from breech!
+   * - Act 2 (`FOV 45° -> 62°` Projectile Tail-Chase + `55 ms` Hit-Stop):
+   *   * Camera rockets right behind the 4 stabilizer fins high over Bakhmut's 9-story apartment roofs into `preStrikeTargetSnapshot`,
+   *     micro-freezes `55 ms` on penetration, and shatters 3D ERA bricks & roof masonry!
    */
   triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
     if (!this.available || !state || !attacker || !targetSnap) return false;
     if (this._fpvCam || this.isPreBattleFlyoverActive()) return false;
     const aDef = UNIT_TYPES[attacker.typeId];
     if (!aDef) return false;
-    const eligible = ['tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'snk', 'par', 'sam'];
+    const eligible = ['mor', 'mrl', 'tos', 'art', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'snk', 'par', 'sam'];
     if (!eligible.includes(aDef.id)) return false;
 
     const aElev = getElevation(state, attacker.x, attacker.y);
@@ -502,31 +543,73 @@ export class Renderer3D {
     const dist = Math.hypot(tx - ax, tz - az);
     if (dist < 1.2) return false;
 
-    const impactMs = clamp(420 + dist * 24, 520, 780);
-    this.registerPreStrikeTarget(
-      { ...targetSnap, killed: Boolean(res?.killed || targetSnap.killed) },
-      impactMs
-    );
+    const tid = aDef.id;
+    const isMortar = tid === 'mor';
+    const isMlrs = tid === 'mrl' || tid === 'tos';
+    const isArty = tid === 'art';
+    const isArmor = tid === 'tnk' || tid === 'apc' || tid === 'ifv';
+    const isAtgm = tid === 'atg';
+    const hasTailChase = isMortar || isMlrs || isArty || isArmor || isAtgm;
+
+    const reloadEnd = hasTailChase ? 800 : 260;
+    const fireMs = isMortar ? 650 : isMlrs ? 440 : hasTailChase ? 520 : 240;
+    const flightDur = hasTailChase
+      ? clamp((isMortar || isMlrs || isArty ? 820 : 620) + dist * 24, 700, 1120)
+      : clamp(320 + dist * 20, 340, 560);
+    const impactMs = (hasTailChase ? reloadEnd : fireMs) + flightDur;
+
+    if (!targetSnap.isStructureOnly) {
+      this.registerPreStrikeTarget(
+        { ...targetSnap, killed: Boolean(res?.killed || targetSnap.killed) },
+        impactMs
+      );
+    }
 
     const yawToTarget = Math.atan2(-(tz - az), tx - ax);
     this._unitAimYaw.set(attacker.uid, yawToTarget);
+    if (isMortar || isMlrs || isAtgm) {
+      this._unitFacingYaw.set(attacker.uid, yawToTarget);
+    }
+
+    const tTile = getTile(state, targetSnap.x, targetSnap.y);
+    const tDef = UNIT_TYPES[targetSnap.typeId];
+    const isVehTarget = Boolean(tDef && (tDef.chassis === 'tracked' || tDef.chassis === 'wheeled'));
+    const isBldgTarget = Boolean(
+      targetSnap.isGarrisonTile ||
+      targetSnap.isStructureOnly ||
+      (tTile && (tTile.type === 'building' || tTile.type === 'urban_block' || tTile.type === 'ruins' || tTile.type === 'bunker'))
+    );
 
     this._duelCam = {
       attackerUid: attacker.uid,
-      attackerType: attacker.typeId,
+      attackerType: tid,
       warhead: aDef.warhead || 'kinetic',
+      gx: targetSnap.x,
+      gy: targetSnap.y,
       ax, ay, az,
       tx, ty, tz,
+      dist,
+      isMortar,
+      isMlrs,
+      isArty,
+      isArmor,
+      isAtgm,
+      hasTailChase,
+      isVehTarget,
+      isBldgTarget,
       startEye: [...this.camera.eyePos],
       startTarget: [this.camera.targetX, this.camera.targetY, this.camera.targetZ],
       elapsed: 0,
-      enterEnd: 260,
-      fireMs: 240,
+      enterEnd: 180,
+      reloadEnd,
+      fireMs,
       impactMs,
       holdEnd: impactMs + 560,
-      totalMs: impactMs + 920,
+      totalMs: impactMs + 880,
       shotFired: false,
+      mlrsRocketsFired: 0,
       impacted: false,
+      tailProj: null,
       killed: Boolean(res?.killed || targetSnap.killed)
     };
     return true;
@@ -538,6 +621,8 @@ export class Renderer3D {
 
   skipDuelCam() {
     if (!this._duelCam) return false;
+    this._mortarLoadAnims.delete(this._duelCam.attackerUid);
+    this._mrlRockAnims.delete(this._duelCam.attackerUid);
     this._duelCam = null;
     return true;
   }
@@ -547,6 +632,8 @@ export class Renderer3D {
     if (!d || !state) return { active: false };
     d.elapsed += dtMs;
     if (d.elapsed >= d.totalMs) {
+      this._mortarLoadAnims.delete(d.attackerUid);
+      this._mrlRockAnims.delete(d.attackerUid);
       this._duelCam = null;
       return { active: false };
     }
@@ -559,98 +646,236 @@ export class Renderer3D {
     const rightX = -dirZ;
     const rightZ = dirX;
 
-    // Dramatic low over-the-turret / over-the-shoulder framing (height 2.5–3.7m above ground!)
-    const isArmor = d.attackerType === 'tnk' || d.attackerType === 'apc' || d.attackerType === 'ifv';
-    const backDist = isArmor ? 3.85 : 3.15;
-    const sideOff = isArmor ? 1.45 : 1.15;
-    const camH = isArmor ? 3.25 : 2.65;
-
-    const duelEye = [
-      d.ax - dirX * backDist + rightX * sideOff,
-      Math.max(d.ay, d.ty) * 0.35 + d.ay * 0.65 + camH,
-      d.az - dirZ * backDist + rightZ * sideOff
-    ];
-    const duelLook = [
-      d.ax + dx * 0.66,
-      d.ay * 0.35 + d.ty * 0.65 + 0.85,
-      d.az + dz * 0.66
-    ];
-
-    // Trigger muzzle flash, turret recoil & bright tracer right as camera arrives behind turret!
-    if (!d.shotFired && d.elapsed >= d.fireMs) {
-      d.shotFired = true;
-      this._unitRecoil.set(d.attackerUid, { amt: isArmor ? 0.30 : 0.16, age: 0 });
-      if (this.vfx) {
-        this.vfx.spawnMuzzleFlash(d.ax + dirX * 0.95, d.ay + 0.92, d.az + dirZ * 0.95, dirX, 0.04, dirZ, isArmor);
-      }
-      this._fx3d.push({
-        kind: d.attackerType === 'atg' ? 'atgm' : 'shell',
-        sx: d.ax + dirX * 0.95,
-        sy: d.ay + 0.92,
-        sz: d.az + dirZ * 0.95,
-        tx: d.tx,
-        ty: d.ty + 0.65,
-        tz: d.tz,
-        elapsed: 0,
-        duration: Math.max(180, d.impactMs - d.fireMs)
-      });
-    }
-
-    // Impact shake!
-    let shakeX = 0, shakeY = 0;
-    if (d.elapsed >= d.impactMs && d.elapsed < d.impactMs + 280) {
-      const k = 1 - (d.elapsed - d.impactMs) / 280;
-      shakeX = Math.sin(timeSec * 65) * 0.14 * k;
-      shakeY = Math.cos(timeSec * 58) * 0.11 * k;
-    }
-
     const smooth = (u) => {
       const c = clamp(u, 0, 1);
       return c * c * (3 - 2 * c);
     };
 
-    let eye = duelEye;
-    let look = duelLook;
-    let occlStrength = 0.95;
-    let fov = 48;
+    // ── Legacy fast over-the-shoulder duel for small-arms squads (`inf`, `ass`, `tec`, `snk`) ──
+    if (!d.hasTailChase) {
+      const duelEye = [
+        d.ax - dirX * 3.15 + rightX * 1.15,
+        Math.max(d.ay, d.ty) * 0.35 + d.ay * 0.65 + 2.55,
+        d.az - dirZ * 3.15 + rightZ * 1.15
+      ];
+      const duelLook = [d.ax + dx * 0.66, d.ay * 0.35 + d.ty * 0.65 + 0.85, d.az + dz * 0.66];
+      if (!d.shotFired && d.elapsed >= d.fireMs) {
+        d.shotFired = true;
+        this._unitRecoil.set(d.attackerUid, { amt: 0.16, age: 0 });
+        if (this.vfx) this.vfx.spawnMuzzleFlash(d.ax + dirX * 0.85, d.ay + 0.72, d.az + dirZ * 0.85, dirX, 0.04, dirZ, false);
+      }
+      if (!d.impacted && d.elapsed >= d.impactMs) {
+        d.impacted = true;
+        this._hitStopRemainingMs = 45;
+      }
+      let eye = duelEye;
+      let look = duelLook;
+      let fov = 48;
+      if (d.elapsed < d.enterEnd) {
+        const u = smooth(d.elapsed / d.enterEnd);
+        eye = [d.startEye[0] + (duelEye[0] - d.startEye[0]) * u, d.startEye[1] + (duelEye[1] - d.startEye[1]) * u, d.startEye[2] + (duelEye[2] - d.startEye[2]) * u];
+        look = [d.startTarget[0] + (duelLook[0] - d.startTarget[0]) * u, d.startTarget[1] + (duelLook[1] - d.startTarget[1]) * u, d.startTarget[2] + (duelLook[2] - d.startTarget[2]) * u];
+      } else if (d.elapsed > d.holdEnd) {
+        const u = smooth((d.elapsed - d.holdEnd) / Math.max(1, d.totalMs - d.holdEnd));
+        eye = [duelEye[0] + (d.startEye[0] - duelEye[0]) * u, duelEye[1] + (d.startEye[1] - duelEye[1]) * u, duelEye[2] + (d.startEye[2] - duelEye[2]) * u];
+        look = [duelLook[0] + (d.startTarget[0] - duelLook[0]) * u, duelLook[1] + (d.startTarget[1] - duelLook[1]) * u, duelLook[2] + (d.startTarget[2] - duelLook[2]) * u];
+      }
+      this.camera.applyCinematicPose(eye, look, [0, 1, 0], fov, this.viewW, this.viewH);
+      return {
+        active: true,
+        hideTacticalOverlay: true,
+        occlStart: [eye[0], eye[1], eye[2], 0.95],
+        occlEnd: [d.tx, d.ty + 0.7, d.tz, 2.7]
+      };
+    }
 
-    if (d.elapsed < d.enterEnd) {
-      const u = smooth(d.elapsed / d.enterEnd);
+    // ── ACT 1 (0 .. 800 ms): Tactile Ground-Level Reload & Launch Close-Up! ──
+    if (d.isMortar) {
+      if (d.elapsed <= d.reloadEnd + 160) {
+        this._mortarLoadAnims.set(d.attackerUid, clamp(d.elapsed / 780, 0, 1));
+      } else {
+        this._mortarLoadAnims.delete(d.attackerUid);
+      }
+    }
+
+    if (d.isMlrs) {
+      // Cascading 3-rocket launch with heavy chassis rocking on extended hydraulic stabilizer jacks!
+      const rocketTimes = [420, 560, 700];
+      while (d.mlrsRocketsFired < rocketTimes.length && d.elapsed >= rocketTimes[d.mlrsRocketsFired]) {
+        d.mlrsRocketsFired++;
+        d.shotFired = true;
+        if (this.vfx) {
+          this.vfx.spawnMlrsBackblast(d.ax, d.ay, d.az, dirX, dirZ);
+          this.vfx.spawnMuzzleFlash(d.ax + dirX * 0.55, d.ay + 0.85, d.az + dirZ * 0.55, dirX, 0.38, dirZ, true);
+        }
+      }
+      if (d.elapsed >= 400 && d.elapsed <= d.reloadEnd + 240) {
+        const rk = Math.sin((d.elapsed - 400) * 0.032) * Math.exp(-(d.elapsed - 400) * 0.0022);
+        this._mrlRockAnims.set(d.attackerUid, rk * 0.085);
+      } else {
+        this._mrlRockAnims.delete(d.attackerUid);
+      }
+    } else if (!d.shotFired && d.elapsed >= d.fireMs) {
+      d.shotFired = true;
+      this._unitRecoil.set(d.attackerUid, { amt: d.isArmor || d.isArty ? 0.38 : 0.24, age: 0 });
+      if (d.isMortar) {
+        if (this.vfx) this.vfx.spawnMortarBaseplateBlast(d.ax, d.ay, d.az, dirX, dirZ);
+      } else if (d.isArmor || d.isArty) {
+        if (this.vfx) this.vfx.spawnMuzzleFlash(d.ax + dirX * 1.15, d.ay + 0.72, d.az + dirZ * 1.15, dirX, 0.05, dirZ, true);
+        // Eject spinning smoking brass 125mm stub casing from turret breech hatch!
+        this._fx3d.push({
+          kind: 'casing_eject',
+          sx: d.ax - dirX * 0.28 + rightX * 0.22,
+          sy: d.ay + 0.74,
+          sz: d.az - dirZ * 0.28 + rightZ * 0.22,
+          vx: -dirX * 1.35 + rightX * 1.85,
+          vy: 2.35,
+          vz: -dirZ * 1.35 + rightZ * 1.85,
+          floorY: d.ay + 0.05,
+          elapsed: 0,
+          duration: 1150
+        });
+      } else if (this.vfx) {
+        this.vfx.spawnMuzzleFlash(d.ax + dirX * 0.65, d.ay + 0.55, d.az + dirZ * 0.65, dirX, 0.08, dirZ, true);
+      }
+    }
+
+    // Ground-level close-up camera anchor (0 .. 800 ms)
+    const groundEye = d.isMortar
+      ? [d.ax + dirX * 0.42 + rightX * 1.68, d.ay + 0.78, d.az + dirZ * 0.42 + rightZ * 1.68]
+      : d.isMlrs
+        ? [d.ax - dirX * 1.15 + rightX * 2.45, d.ay + 1.06, d.az - dirZ * 1.15 + rightZ * 2.45]
+        : [d.ax - dirX * 1.75 + rightX * 1.62, d.ay + 1.16, d.az - dirZ * 1.75 + rightZ * 1.62];
+    const groundLook = d.isMortar
+      ? [d.ax + dirX * 0.08, d.ay + 0.48, d.az + dirZ * 0.08]
+      : d.isMlrs
+        ? [d.ax - dirX * 0.12, d.ay + 0.66, d.az - dirZ * 0.12]
+        : [d.ax + dirX * 0.55, d.ay + 0.64, d.az + dirZ * 0.55];
+
+    // Ballistic / rooftop-clearing projectile curve from muzzle to preStrikeTargetSnapshot!
+    const highArc = d.isMortar || d.isMlrs || d.isArty;
+    const arcH = highArc ? Math.max(6.8, 4.8 + d.dist * 0.16) : 1.55;
+    const startP = [
+      d.ax + dirX * (d.isMortar ? 0.25 : 0.95),
+      d.ay + (d.isMortar ? 0.85 : 0.76),
+      d.az + dirZ * (d.isMortar ? 0.25 : 0.95)
+    ];
+    const endP = [d.tx, d.ty + (d.isBldgTarget ? 1.45 : 0.62), d.tz];
+    const evalProj = (fp) => [
+      startP[0] + (endP[0] - startP[0]) * fp,
+      startP[1] + (endP[1] - startP[1]) * fp + Math.sin(fp * Math.PI) * arcH,
+      startP[2] + (endP[2] - startP[2]) * fp
+    ];
+
+    let eye = groundEye;
+    let look = groundLook;
+    let fov = 45;
+    let occlStrength = 0.95;
+
+    if (d.elapsed < d.reloadEnd) {
+      d.tailProj = null;
+      const fireKick = d.shotFired ? Math.exp(-(d.elapsed - d.fireMs) * 0.012) * 0.09 : 0;
+      const gx = groundEye[0] + Math.sin(timeSec * 70) * fireKick;
+      const gy = groundEye[1] + Math.cos(timeSec * 62) * fireKick;
+      const gz = groundEye[2];
+      if (d.elapsed < d.enterEnd) {
+        const u = smooth(d.elapsed / d.enterEnd);
+        eye = [d.startEye[0] + (gx - d.startEye[0]) * u, d.startEye[1] + (gy - d.startEye[1]) * u, d.startEye[2] + (gz - d.startEye[2]) * u];
+        look = [d.startTarget[0] + (groundLook[0] - d.startTarget[0]) * u, d.startTarget[1] + (groundLook[1] - d.startTarget[1]) * u, d.startTarget[2] + (groundLook[2] - d.startTarget[2]) * u];
+      } else {
+        eye = [gx, gy, gz];
+        look = groundLook;
+      }
+      fov = 45;
+    } else if (d.elapsed < d.impactMs) {
+      // ── ACT 2: Projectile Tail-Chase (`FOV 45° -> 62°`) soaring over Bakhmut's 9-story apartment roofs! ──
+      const chaseU = clamp((d.elapsed - d.reloadEnd) / Math.max(1, d.impactMs - d.reloadEnd), 0, 1);
+      const fp = clamp(0.08 + chaseU * 0.92, 0.04, 0.995);
+      const pNow = evalProj(fp);
+      const pPrev = evalProj(Math.max(0, fp - 0.045));
+      const tvx = pNow[0] - pPrev[0];
+      const tvy = pNow[1] - pPrev[1];
+      const tvz = pNow[2] - pPrev[2];
+      const tLen = Math.hypot(tvx, tvy, tvz) || 1;
+      const tnx = tvx / tLen, tny = tvy / tLen, tnz = tvz / tLen;
+
+      d.tailProj = {
+        meshKey: (d.isMlrs || d.isAtgm) ? 'prim:finned_rocket' : 'prim:finned_shell',
+        pos: pNow,
+        prevPos: pPrev,
+        yaw: Math.atan2(-tnz, tnx),
+        pitch: Math.asin(clamp(tny, -0.92, 0.92)),
+        roll: timeSec * (d.isMlrs ? 12.0 : 5.5)
+      };
+
+      const tailBack = 1.15 - chaseU * 0.22;
+      const blendIn = smooth(chaseU / 0.18);
+      const rawChaseEye = [
+        pNow[0] - tnx * tailBack + rightX * 0.14 * (1 - chaseU),
+        pNow[1] - tny * tailBack + 0.24,
+        pNow[2] - tnz * tailBack + rightZ * 0.14 * (1 - chaseU)
+      ];
+      const rawChaseLook = [
+        pNow[0] + (endP[0] - pNow[0]) * 0.55,
+        pNow[1] + (endP[1] - pNow[1]) * 0.55,
+        pNow[2] + (endP[2] - pNow[2]) * 0.55
+      ];
       eye = [
-        d.startEye[0] + (duelEye[0] - d.startEye[0]) * u,
-        d.startEye[1] + (duelEye[1] - d.startEye[1]) * u,
-        d.startEye[2] + (duelEye[2] - d.startEye[2]) * u
+        groundEye[0] + (rawChaseEye[0] - groundEye[0]) * blendIn,
+        groundEye[1] + (rawChaseEye[1] - groundEye[1]) * blendIn,
+        groundEye[2] + (rawChaseEye[2] - groundEye[2]) * blendIn
       ];
       look = [
-        d.startTarget[0] + (duelLook[0] - d.startTarget[0]) * u,
-        d.startTarget[1] + (duelLook[1] - d.startTarget[1]) * u,
-        d.startTarget[2] + (duelLook[2] - d.startTarget[2]) * u
+        groundLook[0] + (rawChaseLook[0] - groundLook[0]) * blendIn,
+        groundLook[1] + (rawChaseLook[1] - groundLook[1]) * blendIn,
+        groundLook[2] + (rawChaseLook[2] - groundLook[2]) * blendIn
       ];
-      fov = 42 + (48 - 42) * u;
-      occlStrength = u * 0.95;
-    } else if (d.elapsed > d.holdEnd) {
-      const u = smooth((d.elapsed - d.holdEnd) / Math.max(1, d.totalMs - d.holdEnd));
-      eye = [
-        duelEye[0] + (d.startEye[0] - duelEye[0]) * u,
-        duelEye[1] + (d.startEye[1] - duelEye[1]) * u,
-        duelEye[2] + (d.startEye[2] - duelEye[2]) * u
-      ];
-      look = [
-        duelLook[0] + (d.startTarget[0] - duelLook[0]) * u,
-        duelLook[1] + (d.startTarget[1] - duelLook[1]) * u,
-        duelLook[2] + (d.startTarget[2] - duelLook[2]) * u
-      ];
-      fov = 48 + (42 - 48) * u;
-      occlStrength = (1 - u) * 0.95;
+      // Crisp FOV acceleration 45° -> 62° on the tail of the round!
+      fov = 45 + 17 * smooth(chaseU);
+      occlStrength = 0.35; // Keep city rooftops solid underneath as we soar above them!
     } else {
-      // Gentle cinematic dolly push during firing & impact
-      const midU = clamp((d.elapsed - d.enterEnd) / Math.max(1, d.holdEnd - d.enterEnd), 0, 1);
-      eye = [
-        duelEye[0] + dirX * midU * 0.55 + shakeX,
-        duelEye[1] + shakeY,
-        duelEye[2] + dirZ * midU * 0.55
+      // ── ACT 3: Exact 55ms Hit-Stop on Penetration + Flying ERA Bricks & Roof Masonry Payoff! ──
+      d.tailProj = null;
+      if (!d.impacted) {
+        d.impacted = true;
+        this._hitStopRemainingMs = 55;
+        this.spawnExplosion3D(d.gx, d.gy, highArc ? 1.45 : 1.18, Boolean(d.killed && d.isVehTarget));
+        this._fx3d.push({ kind: 'shock_ring', gx: d.gx, gy: d.gy, elapsed: 0, duration: 1050 });
+        if (d.isVehTarget || d.isArmor || d.isAtgm) {
+          this._fx3d.push({ kind: 'era_bricks', gx: d.gx, gy: d.gy, elapsed: 0, duration: 1350 });
+        }
+        if (d.isBldgTarget || highArc) {
+          this._fx3d.push({ kind: 'roof_bricks', gx: d.gx, gy: d.gy, liftY: d.isBldgTarget ? 1.35 : 0.25, elapsed: 0, duration: 1400 });
+        }
+      }
+      const payElapsed = d.elapsed - d.impactMs;
+      const shakeK = payElapsed < 300 ? (1 - payElapsed / 300) * 0.18 : 0;
+      const payEye = [
+        d.tx - dirX * 3.85 + rightX * 2.25 + Math.sin(timeSec * 68) * shakeK,
+        d.ty + (d.isBldgTarget ? 3.25 : 2.25) + Math.cos(timeSec * 59) * shakeK,
+        d.tz - dirZ * 3.85 + rightZ * 2.25
       ];
-      look = [duelLook[0] + shakeX * 0.4, duelLook[1] + shakeY * 0.4, duelLook[2]];
+      const payLook = [d.tx, d.ty + (d.isBldgTarget ? 1.20 : 0.65), d.tz];
+
+      if (d.elapsed <= d.holdEnd) {
+        eye = payEye;
+        look = payLook;
+        fov = 50;
+      } else {
+        const u = smooth((d.elapsed - d.holdEnd) / Math.max(1, d.totalMs - d.holdEnd));
+        eye = [
+          payEye[0] + (d.startEye[0] - payEye[0]) * u,
+          payEye[1] + (d.startEye[1] - payEye[1]) * u,
+          payEye[2] + (d.startEye[2] - payEye[2]) * u
+        ];
+        look = [
+          payLook[0] + (d.startTarget[0] - payLook[0]) * u,
+          payLook[1] + (d.startTarget[1] - payLook[1]) * u,
+          payLook[2] + (d.startTarget[2] - payLook[2]) * u
+        ];
+        fov = 50 + (42 - 50) * u;
+        occlStrength = (1 - u) * 0.85;
+      }
     }
 
     this.camera.applyCinematicPose(eye, look, [0, 1, 0], fov, this.viewW, this.viewH);
@@ -1133,7 +1358,7 @@ export class Renderer3D {
     const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
 
     const t = cam.elapsed;
-    const launchEnd = 360;
+    const launchEnd = cam.isFlirDrop ? 360 : 780;
     const slowStart = cam.jammed ? 2500 : 3750;
     let phase = 'cruise';
     let timeScale = 1.0;
@@ -1184,22 +1409,65 @@ export class Renderer3D {
     };
 
     if (t < launchEnd) {
-      // Phase 1: Camera dives from tactical view onto drone nose lifting off operator dugout!
       phase = 'launch';
       const u = clamp(t / launchEnd, 0, 1);
       const sm = u * u * (3 - 2 * u);
-      const d0 = computeDronePose(0.02);
-      eye = [
-        cam.startEye[0] + (d0.pos[0] - cam.startEye[0]) * sm,
-        cam.startEye[1] + (d0.pos[1] - cam.startEye[1]) * sm,
-        cam.startEye[2] + (d0.pos[2] - cam.startEye[2]) * sm
-      ];
-      look = [
-        cam.startTarget[0] + (d0.target[0] - cam.startTarget[0]) * sm,
-        cam.startTarget[1] + (d0.target[1] - cam.startTarget[1]) * sm,
-        cam.startTarget[2] + (d0.target[2] - cam.startTarget[2]) * sm
-      ];
-      fov = 42 + (72 - 42) * sm;
+      if (cam.isFlirDrop) {
+        const d0 = computeDronePose(0.02);
+        eye = [
+          cam.startEye[0] + (d0.pos[0] - cam.startEye[0]) * sm,
+          cam.startEye[1] + (d0.pos[1] - cam.startEye[1]) * sm,
+          cam.startEye[2] + (d0.pos[2] - cam.startEye[2]) * sm
+        ];
+        look = [
+          cam.startTarget[0] + (d0.target[0] - cam.startTarget[0]) * sm,
+          cam.startTarget[1] + (d0.target[1] - cam.startTarget[1]) * sm,
+          cam.startTarget[2] + (d0.target[2] - cam.startTarget[2]) * sm
+        ];
+        fov = 42 + (72 - 42) * sm;
+      } else {
+        // Block 4 (0 .. 0.78s): Ground-level FPV catapult rail launch whipping right past the camera lens!
+        const railStart = [sx0 - dirX * 0.08 + rightX * 0.18, sy0 + 0.24, sz0 - dirZ * 0.08 + rightZ * 0.18];
+        const d0 = computeDronePose(0.03);
+        const ripU = u < 0.38 ? 0 : Math.pow((u - 0.38) / 0.62, 1.35);
+        cam.droneWorldPos = [
+          railStart[0] + (d0.pos[0] - railStart[0]) * ripU,
+          railStart[1] + (d0.pos[1] - railStart[1]) * ripU,
+          railStart[2] + (d0.pos[2] - railStart[2]) * ripU
+        ];
+        cam.droneWorldYaw = Math.atan2(-dirZ, dirX);
+        cam.droneWorldPitch = 0.38 * (1 - ripU);
+        cam.droneWorldBank = 0;
+
+        // Lens sits low beside the catapult front tip so the drone rips past at 0.34m!
+        const lensEye = [
+          sx0 + dirX * 0.78 + rightX * 0.52,
+          sy0 + 0.56,
+          sz0 + dirZ * 0.78 + rightZ * 0.52
+        ];
+        const su = u > 0.72 ? clamp((u - 0.72) / 0.28, 0, 1) : 0;
+        const snapTail = su * su * (3 - 2 * su);
+        const tailEye0 = [d0.pos[0] - dirX * 1.15, d0.pos[1] + 0.30, d0.pos[2] - dirZ * 1.15];
+        const enterU = Math.min(1, u / 0.22);
+        const curLens = [
+          cam.startEye[0] + (lensEye[0] - cam.startEye[0]) * enterU,
+          cam.startEye[1] + (lensEye[1] - cam.startEye[1]) * enterU,
+          cam.startEye[2] + (lensEye[2] - cam.startEye[2]) * enterU
+        ];
+        eye = [
+          curLens[0] + (tailEye0[0] - curLens[0]) * snapTail,
+          curLens[1] + (tailEye0[1] - curLens[1]) * snapTail,
+          curLens[2] + (tailEye0[2] - curLens[2]) * snapTail
+        ];
+        look = snapTail > 0
+          ? [
+              cam.droneWorldPos[0] + (d0.target[0] - cam.droneWorldPos[0]) * snapTail,
+              cam.droneWorldPos[1] + (d0.target[1] - cam.droneWorldPos[1]) * snapTail,
+              cam.droneWorldPos[2] + (d0.target[2] - cam.droneWorldPos[2]) * snapTail
+            ]
+          : [...cam.droneWorldPos];
+        fov = 46 + 28 * ripU;
+      }
       this._analogGlitch = 0;
     } else if (t < cam.impactMs) {
       // Phase 2 & 3: Real-Time Chase Behind Flying 3D Quadcopter weaving low between trees + Defensive Smoke!
@@ -1313,8 +1581,13 @@ export class Renderer3D {
           const isTracks = cam.hitZone === 'tracks';
           const scaleExp = isRearCrit ? 1.60 : isTracks ? 1.18 : 1.02;
           const cookoff = Boolean((cam.killed || isRearCrit) && cam.isVehicleTarget && !isCage && !isTracks);
+          this._hitStopRemainingMs = 55;
           this.spawnExplosion3D(cam.toX, cam.toY, scaleExp, cookoff);
           this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1550 });
+          const hitTile = getTile(state, cam.toX, cam.toY);
+          if (hitTile && (hitTile.type === 'building' || hitTile.type === 'urban_block' || hitTile.type === 'ruins' || hitTile.type === 'bunker')) {
+            this._fx3d.push({ kind: 'roof_bricks', gx: cam.toX, gy: cam.toY, liftY: 1.25, elapsed: 0, duration: 1450 });
+          }
           this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1150 });
           if (cam.onHitZone) {
             try { cam.onHitZone(cam.hitZone); } catch (_) {}
@@ -2022,24 +2295,32 @@ export class Renderer3D {
     // Smooth continuous Time-of-Day lighting blend across turns (dawn -> day -> dusk -> night)
     const light = this._blendLighting(targetLight, dtMs);
 
+    // Block 4: 55ms Hit-Stop micro-freeze on armor/roof penetration!
+    let hitStopFreeze = false;
+    if (this._hitStopRemainingMs > 0) {
+      this._hitStopRemainingMs = Math.max(0, this._hitStopRemainingMs - dtMs);
+      hitStopFreeze = true;
+    }
+    const stepDtMs = hitStopFreeze ? 0 : dtMs;
+
     // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Action Duel Cam OR StoryMoveCam OR FPV Strike Cam!
-    const fpvStep = this._updateInWorldFpvCam(state, dtMs, timeSec);
+    const fpvStep = this._updateInWorldFpvCam(state, stepDtMs, timeSec);
     const flyStep = !fpvStep.active
-      ? this.flyover.update(dtMs, timeSec, this.camera, this.viewW, this.viewH)
+      ? this.flyover.update(stepDtMs, timeSec, this.camera, this.viewW, this.viewH)
       : { active: false, staged: false, hideTacticalOverlay: false, hideEnemies: false, fadeAlpha: 0, emitExhaust: false };
     const duelStep = !fpvStep.active && !flyStep.active
-      ? this._updateActionDuelCam(state, dtMs, timeSec)
+      ? this._updateActionDuelCam(state, stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
     const storyStep = !fpvStep.active && !flyStep.active && !duelStep.active
-      ? this._updateStoryMoveCam(dtMs, timeSec)
+      ? this._updateStoryMoveCam(stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
     if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active) {
-      this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
+      this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
     }
     const camMode = uiState.cameraMode || 'optic';
     const isFlir = !flyStep.staged && (camMode === 'flir' || camMode === 'flir_green' || fpvStep.forceFlir);
     const flirModeVal = !isFlir ? 0.0 : (camMode === 'flir_green' && !fpvStep.forceFlir ? 2.0 : 1.0);
-    const effDtMs = dtMs * (fpvStep.timeScale || 1.0);
+    const effDtMs = hitStopFreeze ? 0 : stepDtMs * (fpvStep.timeScale || 1.0);
 
     // Compute camera-ray occlusion fade corridor (Duel Cam / StoryMoveCam / 360° Flyover / Frontline Chronicle Demo:
     // any blocking buildings/trees in the ray cylinder dissolve to ~0.14 translucency!)
@@ -2450,7 +2731,8 @@ export class Renderer3D {
         }
       }
 
-      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll, baseYaw, marchPitch + recoilKickPitch, 1, 1, 1);
+      const mrlRockPitch = this._mrlRockAnims.get(u.uid) || 0;
+      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll + mrlRockPitch * 0.35, baseYaw, marchPitch + recoilKickPitch + mrlRockPitch, 1, 1, 1);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -2461,6 +2743,7 @@ export class Renderer3D {
         deployProgress: marchDeployProgress,
         jacksDeployed: !march && (u.typeId === 'mrl' || u.typeId === 'ew'),
         tailgateOpen: !march && u.typeId === 'supply_truck' && Boolean(parkOff),
+        mortarLoadPhase: this._mortarLoadAnims.has(u.uid) ? this._mortarLoadAnims.get(u.uid) : -1,
         worldSoldierPoses,
         onBridge: isOnBridge,
         inCover: isInCover,
@@ -2733,6 +3016,21 @@ export class Renderer3D {
         const dMod = mat4TRS(dp[0], dp[1], dp[2], this._fpvCam.droneWorldBank || 0, this._fpvCam.droneWorldYaw || 0, (this._fpvCam.droneWorldPitch || 0) - 0.16, 0.82, 0.82, 0.82);
         const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
         unitDrawCalls.push({ buf: fpvBuf, model: dMod, scars: zeroScars, tint: [0.95, 0.96, 0.98] });
+      }
+    }
+
+    // Block 4: Render real 3D Finned Mortar Bomb / MLRS Rocket soaring in front of Tail-Chase Camera!
+    if (this._duelCam?.tailProj) {
+      const tp = this._duelCam.tailProj;
+      const pBuf = this.cache._map.get(tp.meshKey || 'prim:finned_shell');
+      if (pBuf) {
+        const pMod = mat4TRS(tp.pos[0], tp.pos[1], tp.pos[2], tp.roll || 0, tp.yaw || 0, tp.pitch || 0, 1.12, 1.12, 1.12);
+        const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: [1.05, 1.05, 1.05] });
+      }
+      if (this.vfx && tp.prevPos) {
+        this.vfx.emitFrameRibbon(tp.prevPos[0], tp.prevPos[1], tp.prevPos[2], tp.pos[0], tp.pos[1], tp.pos[2], 0.12, 1.0, 0.78, 0.28, 0.94, true);
+        this.vfx.emitFrameBillboard(tp.pos[0], tp.pos[1], tp.pos[2], 0.36, 2, 1.0, 0.88, 0.45, 0.92, timeSec * 10, true);
       }
     }
 
@@ -3601,6 +3899,52 @@ export class Renderer3D {
             gl.uniform1f(P.u.uEmissive, p < 0.22 ? 0.55 : 0.04);
             gl.uniform3f(P.u.uTint, p < 0.22 ? 1.0 : 0.78, p < 0.22 ? 0.62 : 0.72, p < 0.22 ? 0.24 : 0.65);
             gl.drawArrays(gl.TRIANGLES, 0, brick.count);
+          }
+        }
+      } else if (fx.kind === 'roof_bricks') {
+        // Block 4: 3D Terracotta & concrete masonry bricks blasting off 9-story roofs & facades!
+        const rBrick = this.cache._map.get('prim:roof_brick');
+        if (rBrick) {
+          this._bindPbrAttribs(P, rBrick);
+          const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+          const liftY = fx.liftY ?? 1.25;
+          for (let k = 0; k < 14; k++) {
+            const a = (k / 14) * Math.PI * 2 + 0.22;
+            const rad = (0.35 + (k % 4) * 0.45) * p * 2.6;
+            const vy = 3.5 + (k % 3) * 0.95;
+            const py = Math.max(cy + 0.06, cy + liftY + vy * p - 5.4 * p * p);
+            const sc = 1.0 * (1 - p * 0.22);
+            const mod = mat4TRS(cx + Math.cos(a) * rad, py, cz + Math.sin(a) * rad, p * 9 + k, p * 12, p * 7 + k, sc, sc, sc);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, p < 0.18 ? 0.35 : 0.02);
+            const isGrey = k % 3 === 0;
+            gl.uniform3f(P.u.uTint, isGrey ? 0.72 : 0.96, isGrey ? 0.72 : 0.56, isGrey ? 0.74 : 0.44);
+            gl.drawArrays(gl.TRIANGLES, 0, rBrick.count);
+          }
+        }
+      } else if (fx.kind === 'casing_eject') {
+        // Block 4: Spinning smoking brass 125mm tank stub casing popping out of turret breech hatch!
+        const cMesh = this.cache._map.get('prim:shell_casing');
+        if (cMesh) {
+          const tSec = (fx.elapsed || 0) * 0.001;
+          const cx = fx.sx + fx.vx * tSec;
+          const cz = fx.sz + fx.vz * tSec;
+          let cy = fx.sy + fx.vy * tSec - 4.9 * tSec * tSec;
+          if (cy < fx.floorY) cy = fx.floorY + Math.abs(Math.sin(tSec * 12)) * 0.06 * (1 - p);
+          this._bindPbrAttribs(P, cMesh);
+          const mod = mat4TRS(cx, cy, cz, tSec * 14, tSec * 9, tSec * 16, 1.1, 1.1, 1.1);
+          mat4Mul(this.camera.vpMat, mod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, mod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, p < 0.35 ? 0.28 : 0.05);
+          gl.uniform3f(P.u.uTint, 1.0, 0.90, 0.55);
+          gl.drawArrays(gl.TRIANGLES, 0, cMesh.count);
+          fx.smokeAccum = (fx.smokeAccum || 0) + dtMs;
+          if (this.vfx && fx.smokeAccum >= 55 && p < 0.75) {
+            fx.smokeAccum = 0;
+            this.vfx.spawnBreechCasingSmoke(cx, cy, cz);
           }
         }
       } else if (fx.kind === 'shock_ring') {

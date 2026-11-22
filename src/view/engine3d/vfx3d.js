@@ -554,6 +554,115 @@ export class VfxSystem3D {
     }
   }
 
+  /**
+   * Block 4: Mortar baseplate mud slam ring + vertical fiery muzzle blast cone!
+   */
+  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7) {
+    // Mud & clods kicked outward around the jumping baseplate
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + this._rnd() * 0.3;
+      const spd = 1.6 + this._rnd() * 2.2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22,
+        y: y + 0.06,
+        z: z + Math.sin(ang) * 0.22,
+        vx: Math.cos(ang) * spd,
+        vy: 1.1 + this._rnd() * 1.6,
+        vz: Math.sin(ang) * spd,
+        drag: 1.4, grav: 8.6, floorY: y + 0.02, bounce: 0.2,
+        age: 0, life: 0.55 + this._rnd() * 0.25,
+        size0: 0.16, size1: 0.48,
+        rot: this._rnd() * 6.28, vrot: 3.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.28, g0: 0.22, b0: 0.16,
+        r1: 0.20, g1: 0.17, b1: 0.13,
+        a0: 0.88, a1: 0.0
+      });
+    }
+    // Fiery high-angle muzzle flash & smoke cone erupting from mortar tube!
+    const mx = x + dirX * 0.34;
+    const my = y + 0.78;
+    const mz = z + dirZ * 0.34;
+    for (let f = 0; f < 6; f++) {
+      this._pushParticle({
+        x: mx, y: my, z: mz,
+        vx: dirX * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
+        vy: 3.4 + f * 0.85,
+        vz: dirZ * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
+        drag: 3.2, grav: -0.5,
+        age: 0, life: 0.22 + this._rnd() * 0.12,
+        size0: 0.38, size1: 0.92,
+        rot: this._rnd() * 6.28, vrot: 4.5,
+        quad: 2, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.88, b0: 0.42,
+        r1: 1.0, g1: 0.34, b1: 0.06,
+        a0: 0.96, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Block 4: Billowing white-grey MLRS rocket backblast & orange exhaust behind stabilizer jacks!
+   */
+  spawnMlrsBackblast(x, y, z, dirX = 1, dirZ = 0) {
+    const bx = x - dirX * 0.75;
+    const bz = z - dirZ * 0.75;
+    for (let i = 0; i < 8; i++) {
+      this._pushParticle({
+        x: bx + (this._rnd() - 0.5) * 0.35,
+        y: y + 0.38 + this._rnd() * 0.18,
+        z: bz + (this._rnd() - 0.5) * 0.35,
+        vx: -dirX * (2.6 + this._rnd() * 2.4) + (this._rnd() - 0.5) * 1.1,
+        vy: 0.65 + this._rnd() * 0.95,
+        vz: -dirZ * (2.6 + this._rnd() * 2.4) + (this._rnd() - 0.5) * 1.1,
+        drag: 2.1, grav: -0.35,
+        age: 0, life: 0.78 + this._rnd() * 0.38,
+        size0: 0.36, size1: 1.55,
+        rot: this._rnd() * 6.28, vrot: 1.8,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.78, g0: 0.76, b0: 0.72,
+        r1: 0.42, g1: 0.42, b1: 0.44,
+        a0: 0.84, a1: 0.0
+      });
+    }
+    this._pushParticle({
+      x: bx, y: y + 0.45, z: bz,
+      vx: -dirX * 2.2, vy: 0.3, vz: -dirZ * 2.2,
+      drag: 3.5, grav: 0,
+      age: 0, life: 0.18,
+      size0: 0.55, size1: 1.05,
+      rot: this._rnd() * 6.28, vrot: 4.0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.78, b0: 0.32,
+      r1: 1.0, g1: 0.32, b1: 0.06,
+      a0: 0.94, a1: 0.0
+    });
+  }
+
+  /**
+   * Block 4: Hot curling cordite smoke trailing an ejected tank brass stub casing!
+   */
+  spawnBreechCasingSmoke(x, y, z) {
+    for (let i = 0; i < 3; i++) {
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.08,
+        y: y + (this._rnd() - 0.5) * 0.06,
+        z: z + (this._rnd() - 0.5) * 0.08,
+        vx: (this._rnd() - 0.5) * 0.35,
+        vy: 0.55 + this._rnd() * 0.45,
+        vz: (this._rnd() - 0.5) * 0.35,
+        drag: 1.8, grav: -0.25,
+        age: 0, life: 0.62 + this._rnd() * 0.25,
+        size0: 0.12, size1: 0.44,
+        rot: this._rnd() * 6.28, vrot: 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.76, g0: 0.74, b0: 0.68,
+        r1: 0.44, g1: 0.44, b1: 0.46,
+        a0: 0.62, a1: 0.0
+      });
+    }
+  }
+
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
 
   _writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a) {

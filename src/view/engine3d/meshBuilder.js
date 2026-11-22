@@ -945,6 +945,28 @@ export class UnitRig3D {
       } else if (n.animRole === 'supply_tailgate') {
         const openP = anim.tailgateOpen ? 1.0 : (anim.deployProgress || 0);
         rz += 1.32 * openP;
+      } else if (n.animRole === 'mortar_baseplate') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0.62) {
+          // Baseplate violently jumps & slams down into wet mud on shot ignition!
+          const kick = Math.sin(Math.min(1, (lp - 0.62) / 0.34) * Math.PI);
+          ty -= 0.062 * kick;
+          rz += 0.09 * kick;
+        }
+      } else if (n.animRole === 'mortar_arms') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.48) {
+            const u = lp / 0.48;
+            rz += 0.42 * u; // Lift bomb with both hands up to high-angle muzzle!
+          } else {
+            const u = Math.min(1, (lp - 0.48) / 0.24);
+            // Snap both hands back & up to clamp helmet ears as loader ducks!
+            tx -= 0.14 * u;
+            ty += 0.12 * u;
+            rz += 0.42 + 0.85 * u;
+          }
+        }
       } else if (n.animRole === 'mortar_loader') {
         const lp = anim.mortarLoadPhase;
         if (typeof lp === 'number' && lp >= 0) {

@@ -493,8 +493,24 @@ export class GameLoop {
   _capturePreStrikeTarget(defender, tx, ty) {
     if (!this.state) return null;
     const u = defender || getUnitAt(this.state, tx, ty);
-    if (!u) return null;
     const tile = getTile(this.state, tx, ty);
+    if (!u) {
+      if (tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'bunker' || tile.type === 'bridge')) {
+        return {
+          uid: null,
+          typeId: 'for',
+          faction: 'red',
+          team: 'enemy',
+          x: tx,
+          y: ty,
+          yaw: 0,
+          sectors: [0, 0, 0, 0],
+          isGarrisonTile: true,
+          isStructureOnly: true
+        };
+      }
+      return null;
+    }
     const prevRec = damageTracker.getRecord(u);
     return {
       uid: u.uid,
@@ -1324,7 +1340,7 @@ export class GameLoop {
       mode = 'fpv_fiber';
     } else if (aDef.id === 'bmb') {
       mode = 'bomber_flir';
-    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal' || aDef.id === 'atg') {
+    } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal') {
       mode = 'fpv_radio';
     } else if (aDef.category === 'infantry' && dist <= 3 && aDef.warhead === 'small_arms') {
       mode = 'assault';

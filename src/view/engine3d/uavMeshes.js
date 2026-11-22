@@ -45,6 +45,13 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
     base.addSmoothCapsule([-0.32, 0.16, -0.28], [0.68, 0.56, -0.28], 0.018, 0.018, 6, railCol, { spec: 0.60 });
     base.addSmoothCapsule([-0.32, 0.16, -0.16], [0.68, 0.56, -0.16], 0.018, 0.018, 6, railCol, { spec: 0.60 });
     base.addBox(0.18, 0.37, -0.22, 0.20, 0.036, 0.15, [0.82, 0.62, 0.18], { rotZ: 0.39, spec: 0.42 });
+  } else if (kind === 'fpv' || kind === 'fpv_fiber') {
+    // Compact tilted tactical FPV launch stand / catapult rail right in front of foxhole!
+    const fRailCol = [0.46, 0.50, 0.54];
+    base.addSmoothCapsule([0.08, 0.0, -0.34], [0.24, 0.32, -0.26], 0.013, 0.012, 5, DARK_METAL, { spec: 0.45 });
+    base.addSmoothCapsule([0.36, 0.0, -0.34], [0.24, 0.32, -0.26], 0.013, 0.012, 5, DARK_METAL, { spec: 0.45 });
+    base.addSmoothCapsule([-0.06, 0.14, -0.26], [0.54, 0.44, -0.26], 0.015, 0.015, 6, fRailCol, { spec: 0.62 });
+    base.addBox(0.24, 0.29, -0.26, 0.18, 0.025, 0.12, [0.86, 0.58, 0.14], { rotZ: 0.46, spec: 0.48 });
   }
 
   // Subtle low faction tactical marker
