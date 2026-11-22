@@ -1154,7 +1154,15 @@ export class Renderer3D {
       for (let x = 0; x < state.width; x++) {
         const tl = row[x];
         if (!tl) continue;
-        const code = (tl.type?.charCodeAt(0) || 0) + (tl.type?.charCodeAt(1) || 0) * 7 + (tl.damaged ? 31 : 0) + (tl.scorched ? 67 : 0);
+        const code =
+          (tl.type?.charCodeAt(0) || 0) +
+          (tl.type?.charCodeAt(1) || 0) * 7 +
+          (tl.damaged ? 31 : 0) +
+          (tl.scorched ? 67 : 0) +
+          (tl.felledTrees ? 131 : 0) +
+          (tl.antiDroneNet ? 257 : 0) +
+          (tl.destroyedBridge ? 521 : 0) +
+          (tl.hasWreck ? 1031 : 0);
         acc = Math.imul(acc ^ code, 16777619);
       }
     }

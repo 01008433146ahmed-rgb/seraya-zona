@@ -271,7 +271,12 @@
         <button class="btn btn-sm btn-next-squad" id="hud-active-units" type="button"></button>
         <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
-        <button class="btn btn-sm" id="btn-gfx-mode" type="button"></button>
+        <div class="gfx-eu4-bar" id="gfx-eu4-bar" role="group" aria-label="Качество графики">
+          <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
+          <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
+          <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
+        </div>
+        <button class="btn btn-sm hidden" id="btn-gfx-mode" type="button"></button>
         <div class="cmd-group end-turn-wrap">
           <button class="btn btn-sm hud-pro-only" id="btn-undo-step" type="button" disabled></button>
           <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>

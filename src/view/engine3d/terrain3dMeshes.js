@@ -534,12 +534,31 @@ function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
 
 // ── Realistic Alpha-Cutout Crossed Branch-Card Forest Cluster (ZERO Green Cones!) ──
 
-function addForestCluster(solid, foliage, cx, getY, cz, weather, scorched, rng) {
-  const trunkCol = scorched ? [0.11, 0.10, 0.09] : [0.21, 0.16, 0.12];
+function addForestCluster(solid, foliage, cx, getY, cz, weather, scorched, rng, felled = false) {
+  const trunkCol = scorched || felled ? [0.13, 0.11, 0.09] : [0.21, 0.16, 0.12];
   const pal = getBiomePalette(weather);
-  const count = 4;
+  const count = felled ? 3 : 4;
+
+  // Blasted/felled trees: snapped splintered stumps + fallen horizontal trunks across the soil!
+  if (felled) {
+    for (let f = 0; f < 3; f++) {
+      const fa = f * 2.1 + rng() * 0.7;
+      const sx = cx + Math.cos(fa) * (0.25 + rng() * 0.45);
+      const sz = cz + Math.sin(fa) * (0.25 + rng() * 0.45);
+      const sy = getY(sx, sz);
+      // Splintered stump
+      solid.addCylinder(sx, sy + 0.14, sz, 0.042, 0.068, 0.34, 'y', 6, trunkCol, { spec: 0.07 });
+      // Fallen trunk lying across soil
+      const fx = sx + Math.cos(fa + 0.4) * 0.48;
+      const fz = sz + Math.sin(fa + 0.4) * 0.48;
+      solid.addCylinder(fx, getY(fx, fz) + 0.06, fz, 0.032, 0.056, 0.96, 'x', 6, shadeCol(trunkCol, 0.88), {
+        rotY: fa + 0.4, rotZ: 0.06, spec: 0.07
+      });
+    }
+  }
 
   for (let i = 0; i < count; i++) {
+    if (felled && i >= 1) break; // Only 1 battered surviving snag left standing when forest is felled!
     const a = (i / count) * Math.PI * 2 + rng() * 0.75;
     const dist = 0.28 + rng() * 0.48;
     const tx = cx + Math.cos(a) * dist;
@@ -628,6 +647,83 @@ function addCzechHedgehog(mb, x, y, z) {
   mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: 0.72, rotY: 0.2, spec: 0.18 });
   mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: -0.72, rotY: 1.25, spec: 0.18 });
   mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: 0.72, rotY: 2.3, spec: 0.18 });
+}
+
+function addPontoonBridge3D(mb, cx, baseY, cz, alongX, rng) {
+  const olive = [0.25, 0.29, 0.21];
+  const deckTimber = [0.30, 0.24, 0.17];
+  const steelDark = [0.18, 0.20, 0.21];
+  const hazardYellow = [0.68, 0.56, 0.22];
+  const waterY = -0.15;
+  const rotY = alongX ? 0 : Math.PI * 0.5;
+
+  // 3 floating ribbed military steel pontoon floats sitting right on the waterline
+  for (const off of [-0.62, 0.0, 0.62]) {
+    const px = alongX ? cx + off : cx;
+    const pz = alongX ? cz : cz + off;
+    mb.addBox(px, waterY + 0.03, pz, alongX ? 0.46 : 1.72, 0.22, alongX ? 1.72 : 0.46, olive, { spec: 0.24 });
+    // Tapered prow tips slicing into the river current
+    const bowA = alongX ? [px, waterY + 0.05, pz - 0.92] : [px - 0.92, waterY + 0.05, pz];
+    const bowB = alongX ? [px, waterY + 0.05, pz + 0.92] : [px + 0.92, waterY + 0.05, pz];
+    mb.addBox(bowA[0], bowA[1], bowA[2], alongX ? 0.34 : 0.22, 0.16, alongX ? 0.22 : 0.34, shadeCol(olive, 0.85), { spec: 0.24 });
+    mb.addBox(bowB[0], bowB[1], bowB[2], alongX ? 0.34 : 0.22, 0.16, alongX ? 0.22 : 0.34, shadeCol(olive, 0.85), { spec: 0.24 });
+  }
+  // Timber & steel wheel treadway planks spanning the pontoon deck
+  mb.addBox(cx, waterY + 0.17, cz, TILE_WORLD_SIZE + 0.06, 0.08, 1.44, deckTimber, { rotY, spec: 0.14 });
+  for (const wheelTrack of [-0.34, 0.34]) {
+    const tx = alongX ? cx : cx + wheelTrack;
+    const tz = alongX ? cz + wheelTrack : cz;
+    mb.addBox(tx, waterY + 0.215, tz, alongX ? TILE_WORLD_SIZE : 0.30, 0.025, alongX ? 0.30 : TILE_WORLD_SIZE, steelDark, { spec: 0.36 });
+  }
+  // Low safety curbs + mooring bollards + diagonal upstream anchor cables
+  for (const side of [-0.70, 0.70]) {
+    const gx = alongX ? cx : cx + side;
+    const gz = alongX ? cz + side : cz;
+    mb.addBox(gx, waterY + 0.24, gz, alongX ? TILE_WORLD_SIZE : 0.08, 0.08, alongX ? 0.08 : TILE_WORLD_SIZE, hazardYellow, { spec: 0.22 });
+    mb.addCylinder(gx, waterY + 0.34, gz, 0.032, 0.036, 0.18, 'y', 6, steelDark, { spec: 0.35 });
+  }
+  // Diagonal anchor wire upstream into river
+  const cableDir = alongX ? [0, 0, -0.58] : [-0.58, 0, 0];
+  mb.addCylinder(cx + cableDir[0], waterY + 0.06, cz + cableDir[2], 0.012, 0.012, 0.92, alongX ? 'z' : 'x', 4, steelDark, { rotX: alongX ? 0.24 : 0, rotZ: alongX ? 0 : -0.24, spec: 0.32 });
+}
+
+function addAntiDroneNetFrame3D(mb, cx, sampleGroundY, cz, vert) {
+  const steel = [0.34, 0.36, 0.38];
+  const meshCol = [0.24, 0.27, 0.22];
+  const span = 0.86;
+  const height = 1.42;
+  for (const along of [-0.66, 0.66]) {
+    const p1x = vert ? cx - span : cx + along;
+    const p1z = vert ? cz + along : cz - span;
+    const p2x = vert ? cx + span : cx + along;
+    const p2z = vert ? cz + along : cz + span;
+    const y1 = sampleGroundY(p1x, p1z);
+    const y2 = sampleGroundY(p2x, p2z);
+    const topY = Math.max(y1, y2) + height;
+    // Left & right portal steel posts
+    mb.addCylinder(p1x, y1 + height * 0.5, p1z, 0.026, 0.032, height, 'y', 5, steel, { spec: 0.42 });
+    mb.addCylinder(p2x, y2 + height * 0.5, p2z, 0.026, 0.032, height, 'y', 5, steel, { spec: 0.42 });
+    // Overhead cross arch beam
+    mb.addBox(vert ? cx : cx + along, topY, vert ? cz + along : cz, vert ? span * 2.04 : 0.045, 0.045, vert ? 0.045 : span * 2.04, steel, { spec: 0.40 });
+    // Diagonal side bracing struts
+    mb.addCylinder(
+      (p1x + (vert ? cx - span * 0.72 : p1x)) * 0.5, topY - 0.18, (p1z + (vert ? p1z : cz - span * 0.72)) * 0.5,
+      0.015, 0.015, 0.38, 'y', 4, steel, { rotZ: vert ? -0.68 : 0, rotX: vert ? 0 : 0.68, spec: 0.35 }
+    );
+  }
+  // Overhead anti-drone wire mesh lattice strips (criss-cross cables & camo netting ribs!)
+  const midY = sampleGroundY(cx, cz) + height + 0.02;
+  for (let s = -0.68; s <= 0.69; s += 0.34) {
+    mb.addBox(
+      vert ? cx + s : cx, midY, vert ? cz : cz + s,
+      vert ? 0.024 : 1.74, 0.014, vert ? 1.74 : 0.024,
+      meshCol, { spec: 0.12 }
+    );
+  }
+  for (let d = -0.52; d <= 0.53; d += 0.52) {
+    mb.addBox(cx, midY + 0.01, cz + d * 0.2, 1.56, 0.012, 0.020, shadeCol(meshCol, 1.15), { rotY: 0.62, spec: 0.12 });
+    mb.addBox(cx, midY + 0.01, cz - d * 0.2, 1.56, 0.012, 0.020, shadeCol(meshCol, 1.15), { rotY: -0.62, spec: 0.12 });
+  }
 }
 
 function addBridge3D(mb, cx, baseY, cz, alongX, rng, hasCar = false) {
@@ -746,7 +842,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   const tileBaseColor = (tType, gx, gy) => {
     const vHash = 0.90 + (((gx * 73 + gy * 151 + rngBase) & 255) / 255) * 0.20;
-    if (tType === 'water' || tType === 'bridge') return pal.mudBank;
+    if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return pal.mudBank;
     if (tType === 'road') return pal.road;
     if (tType === 'crater') return shadeCol(pal.dirt, 0.56);
     if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol(pal.dirt, vHash * 0.92);
@@ -792,13 +888,13 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const ty = gyList[yi];
           const tl = getTileSafe(tx, ty);
           const tt = tl.type || 'grass';
-          const isWet = tt === 'water' || tt === 'bridge';
+          const isWet = tt === 'water' || tt === 'bridge' || tt === 'pontoon';
           const rawH = isWet ? -0.58 : getElevSafe(tx, ty) * ELEV_WORLD_STEP;
 
           sumH += rawH;
           if (isWet) wetCnt++;
           else landCnt++;
-          if (tt === 'building' || tt === 'urban_block' || tt === 'road' || tt === 'bridge') hasFlatStruct = true;
+          if (tt === 'building' || tt === 'urban_block' || tt === 'road' || tt === 'bridge' || tt === 'pontoon') hasFlatStruct = true;
           if (tt === 'crater') hasCrater = true;
           if (tt === 'trench') hasTrench = true;
 
@@ -1105,10 +1201,34 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           if ((gx * 3 + gy) % 3 === 1) addShoreDriftwood3D(solid, cx + (rng() - 0.5) * 0.6, Math.max(-0.22, sampleGroundY(cx, cz + hs)), cz + hs - 0.02, -0.18 + (rng() - 0.5) * 0.5, rng);
         }
 
-        if (destroyedBridgeSet && destroyedBridgeSet.has(`${gx},${gy}`)) {
+        if ((destroyedBridgeSet && destroyedBridgeSet.has(`${gx},${gy}`)) || tile.destroyedBridge) {
           solid.addBox(cx - 0.35, -0.16, cz, 0.95, 0.16, 1.32, [0.30, 0.31, 0.32], { rotZ: -0.34, spec: 0.16 });
           solid.addBox(cx + 0.45, -0.22, cz + 0.1, 0.82, 0.16, 1.24, [0.27, 0.28, 0.29], { rotZ: 0.42, rotY: 0.14, spec: 0.16 });
+          // Twisted protruding concrete rebar rods from collapsed span
+          solid.addCylinder(cx - 0.12, -0.02, cz - 0.22, 0.016, 0.016, 0.56, 'x', 4, [0.36, 0.20, 0.14], { rotZ: 0.32, spec: 0.28 });
+          solid.addCylinder(cx + 0.16, -0.06, cz + 0.24, 0.016, 0.016, 0.48, 'x', 4, [0.36, 0.20, 0.14], { rotZ: -0.28, spec: 0.28 });
         }
+        continue;
+      }
+
+      if (tType === 'pontoon') {
+        const wy = -0.17;
+        const hs = S * 0.5;
+        const pFoam = (u, v) => (Math.abs(u - 0.5) < 0.25 || Math.abs(v - 0.5) < 0.25 ? 0.66 : 0.22);
+        const steps = [0, 0.5, 1.0];
+        for (let iz = 0; iz < 2; iz++) {
+          for (let ix = 0; ix < 2; ix++) {
+            const u0 = steps[ix], u1 = steps[ix + 1];
+            const v0 = steps[iz], v1 = steps[iz + 1];
+            pushWaterQuad(
+              cx - hs + u0 * S, cx - hs + u1 * S, cz - hs + v0 * S, cz - hs + v1 * S, wy, pal.water,
+              pFoam(u0, v0), pFoam(u1, v0), pFoam(u1, v1), pFoam(u0, v1)
+            );
+          }
+        }
+        const alongX =
+          isType(gx - 1, gy, ['road', 'bridge', 'pontoon']) || isType(gx + 1, gy, ['road', 'bridge', 'pontoon']);
+        addPontoonBridge3D(solid, cx, Math.max(0.02, topY), cz, alongX && !isType(gx, gy - 1, ['road', 'pontoon']) && !isType(gx, gy + 1, ['road', 'pontoon']), rng);
         continue;
       }
 
@@ -1252,6 +1372,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
+        // Overhead Anti-Drone Net Frames (каркасы антидроновых сеток над шоссе!)
+        if (tile.antiDroneNet) {
+          addAntiDroneNetFrame3D(solid, cx, sampleGroundY, cz, vert || !horiz);
+        }
+
         // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Burnt Civilian & Military Wrecks!
         if (!nearBridge && !isIntersection) {
           const dressHash = (gx * 13 + gy * 17 + rngBase) % 19;
@@ -1278,7 +1403,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
-        addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng);
+        addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
       } else if (tType === 'trench') {
         addTrench3D(solid, cx, groundY, cz, pal);
       } else if (tType === 'crater') {

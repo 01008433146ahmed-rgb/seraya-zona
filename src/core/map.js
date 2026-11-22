@@ -1306,8 +1306,23 @@ export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false, al
     tile.scorched = true;
   }
 
+  // Persistent Battlefield Memory: artillery/HE blasts leave permanent craters in open ground
+  // and fell/shatter trees in forests (stripping enemy camouflage!)
+  if (destroysCover && dmg >= 15) {
+    if (oldType === 'grass') {
+      tile.type = 'crater';
+      tile.craterDepth = Math.min(2, (tile.craterDepth || 0) + 1);
+      tile.scorched = true;
+      return { damaged: true, degraded: true, oldType, newType: 'crater' };
+    }
+    if (oldType === 'forest' && !tile.felledTrees) {
+      tile.felledTrees = true;
+      tile.scorched = true;
+    }
+  }
+
   if (!def || !def.destructible || !destroysCover || dmg <= 0) {
-    return { damaged: false, degraded: false, oldType, newType: oldType };
+    return { damaged: Boolean(tile.felledTrees && oldType === 'forest'), degraded: false, oldType, newType: oldType };
   }
   // Prevent artillery/mortar splash from accidentally soft-locking river maps by collapsing bridges
   if (oldType === 'bridge' && !allowBridgeDestroy) {
@@ -1329,6 +1344,12 @@ export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false, al
     tile.mineOwner = null;
     tile.mineDetectedBy = [];
     tile.scorched = true;
+    if (oldType === 'bridge' || oldType === 'pontoon') {
+      tile.destroyedBridge = true;
+    }
+    if (newType === 'crater') {
+      tile.craterDepth = Math.min(2, (tile.craterDepth || 0) + 1);
+    }
 
     // If a bridge collapses into open water, ground vehicles/infantry on it are lost
     if (newType === 'water' && !WEATHER[state.weather]?.freezesWater) {
@@ -1795,7 +1816,8 @@ function paintFogClear(fogGrid, state, cx, cy, radius, observerUnit = null, bypa
           const terrain = tile ? TERRAIN[tile.type] : null;
           if (terrain && terrain.concealment > 0) {
             const thermalCut = unitHasThermal(observerUnit) ? 1 : 0;
-            const effConceal = Math.max(0, terrain.concealment - thermalCut);
+            const felledCut = tile?.felledTrees ? 1 : 0;
+            const effConceal = Math.max(0, terrain.concealment - thermalCut - felledCut);
             const detectRange = Math.max(1, r - effConceal);
             if (dist > detectRange) continue;
           }
@@ -1939,7 +1961,8 @@ export function updateFog(state) {
       const eType = getUnitType(enemy.typeId);
       const stealth = eType?.signature?.stealth ?? 3;
       const thermalSig = eType?.signature?.thermal ?? 3;
-      const coverConceal = terrain?.concealment ?? 0;
+      const rawConceal = terrain?.concealment ?? 0;
+      const coverConceal = tile?.felledTrees ? Math.max(0, rawConceal - 1) : rawConceal;
 
       const inSpottedZone = (state.spottedTiles || []).some(
         (s) => s.team === team && manhattanDist(s.x, s.y, enemy.x, enemy.y) <= s.radius

@@ -1503,7 +1503,14 @@ export const I18N = {
     'settings.vol_master': 'Общая громкость',
     'settings.vol_radio': 'Голос рации и эфир',
     'settings.lang_label': 'Язык интерфейса',
-    'settings.close': 'Готово'
+    'settings.close': 'Готово',
+    'hud.gfx_min': 'МИНИМУМ (2D)',
+    'hud.gfx_med': 'СРЕДНИЙ (2.5D)',
+    'hud.gfx_ultra': 'УЛЬТРА 3D',
+    'hud.mode_engineer_pontoon': 'Наведение понтона: кликните по соседней клетке воды',
+    'action.build_pontoon': 'Навести понтон (2 ОД)',
+    'terrain.felled_tag': 'Поваленный лес (слабая маскировка)',
+    'terrain.wreck_cover_tag': 'Остов бронетехники (+15% укрытие пехоте)'
   },
 
   en: {
@@ -3002,7 +3009,14 @@ export const I18N = {
     'settings.vol_master': 'Master Volume',
     'settings.vol_radio': 'Radio Voice & Comms',
     'settings.lang_label': 'Interface Language',
-    'settings.close': 'Done'
+    'settings.close': 'Done',
+    'hud.gfx_min': 'MIN (2D)',
+    'hud.gfx_med': 'MED (2.5D)',
+    'hud.gfx_ultra': 'ULTRA 3D',
+    'hud.mode_engineer_pontoon': 'Pontoon Deployment: click an adjacent water tile',
+    'action.build_pontoon': 'Deploy Pontoon (2 AP)',
+    'terrain.felled_tag': 'Felled Trees (low concealment)',
+    'terrain.wreck_cover_tag': 'Armored Wreck (+15% infantry cover)'
   }
 };
 

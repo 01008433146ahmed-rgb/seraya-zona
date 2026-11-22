@@ -157,6 +157,7 @@ export const TerrGfx = {
         this._drawRoad(ctx, state, tile, weather, hw, hh);
         break;
       case 'bridge':
+      case 'pontoon':
         this._drawBridge(ctx, state, tile, weather, timeSec, hw, hh);
         break;
       case 'forest':
@@ -4444,11 +4445,11 @@ export class Renderer {
     const hh = TILE_H * 0.5;
     const isRoadLike = (nx, ny) => {
       const nt = getTile(state, nx, ny);
-      return nt && (nt.type === 'road' || nt.type === 'bridge');
+      return nt && (nt.type === 'road' || nt.type === 'bridge' || nt.type === 'pontoon');
     };
     const isLandTile = (nx, ny) => {
       const nt = getTile(state, nx, ny);
-      return nt && nt.type !== 'water' && nt.type !== 'bridge';
+      return nt && nt.type !== 'water' && nt.type !== 'bridge' && nt.type !== 'pontoon';
     };
     const railRow = Math.min(state.height - 2, Math.floor(state.height / 2) + 4);
     const railCol = Math.max(1, Math.floor(state.width / 2) - 4);
@@ -4482,10 +4483,11 @@ export class Renderer {
             cIdx = 4;
           }
           sp = pack.roadClutter ? pack.roadClutter[cIdx][mask] : pack.road[mask];
-        } else if (type === 'bridge') {
+        } else if (type === 'bridge' || type === 'pontoon') {
           const alongX = isRoadLike(x - 1, y) || isRoadLike(x + 1, y);
           // River & random maps showcase BOTH capital concrete bridges AND military PMP pontoon crossings
           const isPontoon =
+            type === 'pontoon' ||
             (isRiverMap && x > Math.floor(state.width * 0.64)) ||
             (!isRiverMap && !isUrbanMap && ((x + y) % 5 === 0));
           const bVar = tileHashInt(x, y, 2, 149);

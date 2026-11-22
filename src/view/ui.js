@@ -2309,14 +2309,32 @@ export class UIManager {
     }
 
     const gfxBtn = this._el('btn-gfx-mode');
+    const gfxMode = uiState.graphicsMode || '3d';
     if (gfxBtn) {
-      const mode = uiState.graphicsMode || 'hd25d';
-      const key = mode === '3d' ? 'gfx.mode_3d' : mode === 'hd25d' ? 'gfx.hd25d' : 'gfx.schematic';
+      const key = gfxMode === '3d' ? 'gfx.mode_3d' : gfxMode === 'hd25d' ? 'gfx.hd25d' : 'gfx.schematic';
       gfxBtn.textContent = t(lang, key);
       gfxBtn.setAttribute('title', t(lang, 'gfx.toggle_title'));
-      gfxBtn.classList.toggle('active-hd', mode === 'hd25d');
-      gfxBtn.classList.toggle('active-3d', mode === '3d');
-      gfxBtn.dataset.gfxMode = mode;
+      gfxBtn.classList.toggle('active-hd', gfxMode === 'hd25d');
+      gfxBtn.classList.toggle('active-3d', gfxMode === '3d');
+      gfxBtn.dataset.gfxMode = gfxMode;
+    }
+    const gMin = this._el('btn-gfx-min');
+    const gMed = this._el('btn-gfx-med');
+    const gUlt = this._el('btn-gfx-ultra');
+    if (gMin) {
+      gMin.textContent = t(lang, 'hud.gfx_min');
+      gMin.title = `${t(lang, 'settings.gfx_min_t')} — ${t(lang, 'settings.gfx_min_d')}`;
+      gMin.classList.toggle('active', gfxMode === 'schematic');
+    }
+    if (gMed) {
+      gMed.textContent = t(lang, 'hud.gfx_med');
+      gMed.title = `${t(lang, 'settings.gfx_med_t')} — ${t(lang, 'settings.gfx_med_d')}`;
+      gMed.classList.toggle('active', gfxMode === 'hd25d');
+    }
+    if (gUlt) {
+      gUlt.textContent = t(lang, 'hud.gfx_ultra');
+      gUlt.title = `${t(lang, 'settings.gfx_ultra_t')} — ${t(lang, 'settings.gfx_ultra_d')}`;
+      gUlt.classList.toggle('active', gfxMode === '3d');
     }
 
     const tiltBtn = this._el('btn-cam3d-tilt');
@@ -3094,6 +3112,12 @@ export class UIManager {
     if (ab.includes('build_bunker') && (tType === 'grass' || tType === 'crater' || tType === 'trench') && u.ap >= engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST)) {
       actions.push({ id: 'engineer_bunker', labelKey: 'action.build_bunker', cls: 'btn-olive' });
     }
+    if ((u.typeId === 'eng' || ab.includes('build_trench')) && u.ap >= engCost(2)) {
+      const hasAdjWater = [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dx, dy]) => getTile(state, u.x + dx, u.y + dy)?.type === 'water');
+      if (hasAdjWater) {
+        actions.push({ id: 'engineer_pontoon', labelKey: 'action.build_pontoon', cls: 'btn-cyan' });
+      }
+    }
     if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
       actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
     }
@@ -3824,6 +3848,12 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleGraphicsMode?.();
     });
+    for (const [id, mode] of [['btn-gfx-min', 'schematic'], ['btn-gfx-med', 'hd25d'], ['btn-gfx-ultra', '3d']]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetGraphicsMode?.(mode);
+      });
+    }
     this._el('btn-cam-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleCameraMode?.();

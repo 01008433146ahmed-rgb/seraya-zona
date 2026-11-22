@@ -527,16 +527,19 @@ void main() {
   float spec = pow(max(dot(N, H), 0.0), 72.0) * 0.65;
   float broadGlint = pow(max(dot(N, H), 0.0), 16.0) * 0.16;
 
-  // Murky muddy clay bank edge + subtle cold water scum (NO bright white tropical beach foam!)
-  float siltWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.1) * 0.12 + cos(p.x * 3.1 - uTime * 1.4) * 0.07;
-  float bankEdge = smoothstep(0.28, 0.90, vMat.x + siltWave * smoothstep(0.05, 0.35, vMat.x));
+  // Directional downstream river current streaks + lively shoreline foam along banks & bridge/pontoon piers!
+  float flowStreak = sin(p.x * 2.8 - uTime * 2.6 + sin(p.y * 2.4) * 1.4) * 0.5 + 0.5;
+  float siltWave = sin(p.x * 5.2 + p.y * 4.3 - uTime * 2.4) * 0.14 + cos(p.x * 3.1 - uTime * 1.8) * 0.08;
+  float bankEdge = smoothstep(0.24, 0.88, vMat.x + siltWave * smoothstep(0.05, 0.35, vMat.x));
+  float shoreFoamBand = smoothstep(0.56, 0.92, vMat.x + sin(p.x * 7.5 - uTime * 3.2 + p.y * 5.0) * 0.14)
+                      * (0.55 + 0.45 * sin(p.x * 11.0 + p.y * 9.0 - uTime * 4.0));
 
-  // Grim dark leaden-olive river water (strictly forbidding bright swimming-pool blue!)
-  vec3 leadOlive = vec3(0.065, 0.088, 0.080);
-  vec3 deepCol = mix(leadOlive * 0.72, leadOlive * 1.18, wave * 0.45);
-  vec3 muddyShallow = vec3(0.155, 0.140, 0.102);
-  deepCol = mix(deepCol, muddyShallow, bankEdge * 0.62);
-  vec3 overcastRefl = mix(uSkyCol * 0.58, uLightCol * 0.44, broadGlint);
+  // Grim dark leaden-olive river water with subtle current highlights & crisp white-grey shore foam!
+  vec3 leadOlive = vec3(0.065, 0.092, 0.086);
+  vec3 deepCol = mix(leadOlive * 0.72, leadOlive * 1.24, wave * 0.45 + flowStreak * 0.18);
+  vec3 muddyShallow = vec3(0.155, 0.145, 0.112);
+  deepCol = mix(deepCol, muddyShallow, bankEdge * 0.58);
+  vec3 overcastRefl = mix(uSkyCol * 0.58, uLightCol * 0.48, broadGlint);
   vec3 waterCol = mix(deepCol, overcastRefl, clamp(fresnel * 0.68, 0.12, 0.76)) + uLightCol * spec;
 
   // Warm orange fire/explosion reflection dancing on the dark leaden ripples!
@@ -549,7 +552,8 @@ void main() {
     waterCol += uDynCol0 * (fAtten * fAtten * (0.28 + fSpec * 1.25));
   }
 
-  waterCol = mix(waterCol, vec3(0.46, 0.48, 0.44), clamp(bankEdge * 0.18 + splashFoam * 0.75, 0.0, 0.80));
+  vec3 foamCol = vec3(0.72, 0.76, 0.76);
+  waterCol = mix(waterCol, foamCol, clamp(shoreFoamBand * 0.56 + bankEdge * 0.14 + splashFoam * 0.78, 0.0, 0.85));
 
   if (uFrozen > 0.5) {
     waterCol = mix(vec3(0.42, 0.48, 0.52), vec3(0.64, 0.69, 0.72), wave * 0.35 + bankEdge * 0.3);

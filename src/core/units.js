@@ -2213,6 +2213,25 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
   const apCostFor = (base) => Math.max(1, base - discount);
   const abilities = uType.abilities || [];
 
+  if (mode === 'engineer_pontoon') {
+    const canBridge = unit.typeId === 'eng' || abilities.includes('build_trench') || abilities.includes('build_bunker');
+    if (!canBridge || dist > 1) return { ok: false, reasonKey: 'hud.mode_engineer_pontoon' };
+    if (tile.type !== 'water') return { ok: false, reasonKey: 'hud.mode_engineer_pontoon' };
+    const cost = apCostFor(2);
+    if (unit.ap < cost) return { ok: false, reasonKey: 'hud.mode_engineer_pontoon' };
+
+    tile.type = 'pontoon';
+    tile.hp = TERRAIN.pontoon.hp;
+    tile.maxHp = TERRAIN.pontoon.hp;
+    tile.destroyedBridge = false;
+    unit.ap = Math.max(0, unit.ap - cost);
+    unit.acted = true;
+    state.stats.pontoonsBuilt = (state.stats.pontoonsBuilt || 0) + 1;
+    MapEngine.updateSupplyLines?.(state);
+    MapEngine.updateFog(state);
+    return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'pontoon' };
+  }
+
   if (mode === 'engineer_trench') {
     if (!abilities.includes('build_trench')) return { ok: false, reasonKey: 'hud.mode_normal' };
     if (dist > 1) return { ok: false, reasonKey: 'hud.mode_engineer_trench' };

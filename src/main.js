@@ -2514,13 +2514,15 @@ export class GameLoop {
       return;
     }
 
-    if (mode === 'engineer_mine' || mode === 'engineer_disarm' || mode === 'repair' || mode === 'engineer_repair') {
+    if (mode === 'engineer_mine' || mode === 'engineer_disarm' || mode === 'repair' || mode === 'engineer_repair' || mode === 'engineer_pontoon') {
       for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0], [0, 0]]) {
         const nx = su.x + dx;
         const ny = su.y + dy;
         const tile = getTile(s, nx, ny);
         if (!tile) continue;
-        if (mode === 'engineer_mine' && (tile.type === 'grass' || tile.type === 'crater' || tile.type === 'road') && !getUnitAt(s, nx, ny) && (dx || dy)) {
+        if (mode === 'engineer_pontoon' && tile.type === 'water' && (dx || dy)) {
+          s.highlights.engineer.push({ x: nx, y: ny });
+        } else if (mode === 'engineer_mine' && (tile.type === 'grass' || tile.type === 'crater' || tile.type === 'road') && !getUnitAt(s, nx, ny) && (dx || dy)) {
           s.highlights.engineer.push({ x: nx, y: ny });
         } else if (mode === 'engineer_disarm' && tile.type === 'minefield') {
           s.highlights.engineer.push({ x: nx, y: ny });

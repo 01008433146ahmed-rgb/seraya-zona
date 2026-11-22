@@ -157,6 +157,32 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
     killedIds.push(targetUid);
     removeOwnedEwZones(state, targetUid);
 
+    // Permanent Battlefield Memory: destroyed armored/wheeled vehicles leave charred persistent wrecks
+    // until match end, smoking continuously & providing +15% cover bonus to infantry on this tile!
+    const deadChassis = targetType?.chassis || 'foot';
+    if (deadChassis === 'tracked' || deadChassis === 'wheeled') {
+      if (!Array.isArray(state.wrecks)) state.wrecks = [];
+      const wreckTile = getTile(state, target.x, target.y);
+      const alreadyHas = state.wrecks.some((w) => w && w.x === target.x && w.y === target.y);
+      if (!alreadyHas && wreckTile && wreckTile.type !== 'water') {
+        const yawSeed = ((target.x * 73 + target.y * 131 + state.turn * 17) % 628) * 0.01;
+        state.wrecks.push({
+          id: `wreck_${targetUid}_t${state.turn}`,
+          typeId: target.typeId,
+          faction: target.faction || (target.team === 'player' ? state.playerFaction : state.aiFaction),
+          x: target.x,
+          y: target.y,
+          yaw: yawSeed,
+          turretOff: Boolean(
+            (target.typeId === 'tnk' || target.typeId === 'apc') &&
+            (warheadDef?.id === 'top_attack' || amount >= 45)
+          )
+        });
+        wreckTile.hasWreck = true;
+        wreckTile.scorched = true;
+      }
+    }
+
     if (Array.isArray(target.cargoIds) && target.cargoIds.length > 0) {
       for (const pUid of target.cargoIds) {
         const passenger = getUnitById(state, pUid);
@@ -595,6 +621,14 @@ export function previewAttack(state, attacker, tx, ty) {
   const counterMult = computeCounterMultiplier(unitType, warhead, targetType, tile, attacker);
 
   let rawCover = terrain ? terrain.cover : 0;
+  // Blasted/felled trees lose half of their forest cover protection
+  if (tile?.felledTrees && tile.type === 'forest') {
+    rawCover = Math.min(rawCover, 0.14);
+  }
+  // Charred armored wrecks grant real +15% field cover to dismounted infantry standing on that tile!
+  if (tile?.hasWreck && target && (targetType?.chassis === 'foot' || targetType?.chassis === 'uav_crew')) {
+    rawCover = Math.min(0.65, rawCover + 0.15);
+  }
   if (target && hasTrait(target, 'urban_stalker') && (tile?.type === 'building' || tile?.type === 'ruins')) {
     rawCover = Math.min(0.85, rawCover + (VETERAN_TRAITS.urban_stalker.urbanCoverBonus || 0.15));
   }
