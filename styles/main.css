@@ -6709,3 +6709,91 @@ button, select {
     font-size: 18px !important;
   }
 }
+
+/* ═══ HOTFIX: SLIM 1-LINE TOP GUIDE STRIP (MAX 34px, POINTER-EVENTS NONE, INSTANT DISMISS) ═══ */
+#guide-banner {
+  position: absolute !important;
+  top: 6px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  height: 34px !important;
+  max-height: 34px !important;
+  min-height: 0 !important;
+  max-width: min(740px, calc(100% - 340px)) !important;
+  padding: 0 8px 0 12px !important;
+  gap: 8px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  border-radius: 6px !important;
+  background: rgba(11, 17, 25, 0.86) !important;
+  border: 1px solid rgba(224, 159, 62, 0.72) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+  pointer-events: none !important;
+  z-index: 36 !important;
+  overflow: hidden !important;
+}
+#guide-banner.hidden {
+  display: none !important;
+}
+#guide-banner .guide-dot {
+  width: 7px !important;
+  height: 7px !important;
+  flex-shrink: 0 !important;
+}
+#guide-banner .guide-body {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+#guide-banner .guide-move-line {
+  display: block !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  font-size: 14px !important;
+  line-height: 32px !important;
+  color: #f4f8fc !important;
+}
+#guide-banner .guide-lbl {
+  font-size: 13px !important;
+  margin-right: 5px !important;
+  color: #fbbf24 !important;
+}
+#guide-banner .guide-why-line {
+  display: none !important;
+}
+#guide-banner #guide-focus-btn {
+  pointer-events: auto !important;
+  flex-shrink: 0 !important;
+  height: 24px !important;
+  padding: 0 10px !important;
+  font-size: 13px !important;
+  line-height: 22px !important;
+  border-radius: 4px !important;
+}
+.guide-close-btn {
+  pointer-events: auto !important;
+  flex-shrink: 0 !important;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.78);
+  color: #cbd5e1;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  cursor: pointer;
+}
+.guide-close-btn:hover {
+  background: rgba(207, 74, 74, 0.85);
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+#btn-easy-next.guide-active-toggle {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.38) !important;
+  color: #fef3c7 !important;
+}

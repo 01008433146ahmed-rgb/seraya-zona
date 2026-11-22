@@ -2209,8 +2209,15 @@ export class UIManager {
 
     const easyNextBtn = this._el('btn-easy-next');
     if (easyNextBtn) {
+      const adviceShowing = Boolean(
+        state.activeTeam === 'player' &&
+        !state.over &&
+        uiState.guideStep &&
+        (uiState.guideOnDemand || uiState.guideEnabled !== false)
+      );
       easyNextBtn.textContent = t(lang, 'simple.next_action');
       easyNextBtn.disabled = state.activeTeam !== 'player' || state.over;
+      easyNextBtn.classList.toggle('guide-active-toggle', adviceShowing);
       easyNextBtn.classList.remove('idle-nudge');
       if (this._idleHintTimer) {
         clearTimeout(this._idleHintTimer);
@@ -2523,6 +2530,10 @@ export class UIManager {
     const whyLbl = this._el('guide-why-label');
     const whyTxt = this._el('guide-why-text');
     const focusBtn = this._el('guide-focus-btn');
+    const closeBtn = this._el('guide-close-btn');
+    if (closeBtn) {
+      closeBtn.title = t(lang, 'coach.dismiss_tip');
+    }
 
     const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
     if (moveLbl) moveLbl.textContent = t(lang, begOn ? 'coach.action_now_label' : 'coach.best_move_label');
@@ -2535,7 +2546,8 @@ export class UIManager {
         focusBtn.classList.remove('hidden', 'btn-primary');
         focusBtn.classList.add('btn-amber', 'guide-pulse');
       } else {
-        focusBtn.textContent = t(lang, 'coach.show_on_map');
+        focusBtn.textContent = t(lang, 'coach.show_short');
+        focusBtn.title = t(lang, 'coach.show_on_map');
         focusBtn.classList.remove('btn-amber', 'guide-pulse');
         focusBtn.classList.add('btn-primary');
         const isHqKind =
@@ -3766,7 +3778,12 @@ export class UIManager {
     });
     this._el('guide-focus-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.handlers.onFocusGuideStep?.();
+      this.handlers.onFocusGuideStep?.(false);
+    });
+    this._el('guide-close-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onDismissGuide?.();
     });
 
     for (const langBtnId of ['title-lang-btn', 'br-lang-btn', 'army-lang-btn', 'btn-lang']) {
@@ -4195,7 +4212,7 @@ export class UIManager {
     });
     this._el('btn-easy-next')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this.handlers.onFocusGuideStep?.();
+      this.handlers.onFocusGuideStep?.(true);
     });
     this._el('btn-more-settings')?.addEventListener('click', (e) => {
       e.stopPropagation();

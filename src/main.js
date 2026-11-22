@@ -185,7 +185,8 @@ export class GameLoop {
       onToggleDuelCam: () => this.toggleDuelCam(),
       onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
-      onFocusGuideStep: () => this.focusGuideStep(),
+      onFocusGuideStep: (allowToggleOff = false) => this.focusGuideStep(allowToggleOff),
+      onDismissGuide: () => this.dismissGuide(),
       onReconIntelContact: (contact) => this.reconIntelContact(contact),
       onCloseIntelPopover: () => {
         this.uiState.activeIntelContact = null;
@@ -660,10 +661,34 @@ export class GameLoop {
     }
   }
 
-  focusGuideStep() {
+  dismissGuide() {
+    const s = this.state;
+    this.uiState.guideOnDemand = false;
+    this.uiState.guideEnabled = false;
+    this.uiState.guideStep = null;
+    this.uiState.guideArc3D = null;
+    this.uiState.trainingBeamTile = null;
+    if (s) {
+      if (s.activeActionMode && s.activeActionMode !== 'normal') {
+        setActionMode(s, 'normal');
+      }
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+    }
+  }
+
+  focusGuideStep(allowToggleOff = false) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player') return;
     this._cancelAutoCycleTimer();
+
+    // Instant toggle-OFF on repeated click of "СОВЕТ ШТАБА" while advice strip is already visible!
+    const alreadyShowing = Boolean(this.uiState.guideStep && (this.uiState.guideOnDemand || this.uiState.guideEnabled !== false));
+    if (allowToggleOff && alreadyShowing) {
+      soundEngine.playRadioClick();
+      this.dismissGuide();
+      return;
+    }
 
     // Compute fresh Advisor move without dropping matching HQ targeting mode!
     const prevMode = s.activeActionMode || 'normal';
@@ -3374,6 +3399,10 @@ export class GameLoop {
         this.cancelActionMode();
         return;
       }
+      if (this.uiState.guideStep || this.uiState.guideOnDemand) {
+        this.dismissGuide();
+        return;
+      }
       setSelectedUnit(this.state, null);
       clearHighlights(this.state);
       this._computeGuideStep();
@@ -3535,6 +3564,7 @@ export class GameLoop {
       this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();
       else if (this.state.activeActionMode !== 'normal') this.cancelActionMode();
+      else if (this.uiState.guideStep || this.uiState.guideOnDemand) this.dismissGuide();
       else {
         setSelectedUnit(this.state, null);
         clearHighlights(this.state);
