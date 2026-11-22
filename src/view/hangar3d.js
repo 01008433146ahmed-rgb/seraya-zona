@@ -131,29 +131,43 @@ void main() {
   applyScar(uScar3, vLocalPos, base, heat, ember);
 
   if (uFlir > 0.5 && uPulseRim < 0.5) {
-    float nDotV = max(dot(N, V), 0.0);
-    float thermal = clamp(0.10 + heat * 0.76 + uEmissive * 0.62 + nDotV * 0.14 + ember * 0.48, 0.05, 1.0);
-    vec3 cool = vec3(0.08, 0.13, 0.18);
-    vec3 hot = vec3(0.96, 0.99, 1.0);
-    gl_FragColor = vec4(mix(cool, hot, smoothstep(0.08, 0.92, thermal)), uAlpha);
+    float facet = 0.22 + max(N.y, 0.0) * 0.12 + abs(N.x) * 0.08 + abs(N.z) * 0.05;
+    float hotSig = smoothstep(0.24, 0.88, heat + uEmissive * 0.72 + ember * 0.65);
+    float thermal = clamp(mix(facet, 1.0, hotSig), 0.20, 1.0);
+    vec3 cool = vec3(0.14, 0.18, 0.22);
+    vec3 hot = vec3(0.97, 0.99, 1.0);
+    gl_FragColor = vec4(mix(cool, hot, thermal), uAlpha);
     return;
   }
 
-  float diff = max(dot(N, L), 0.0);
-  float fill = max(dot(N, normalize(vec3(-0.6, 0.5, -0.5))), 0.0) * 0.28;
-  float hemi = 0.5 + 0.5 * N.y;
-  vec3 ambient = mix(vec3(0.17, 0.19, 0.22), vec3(0.36, 0.43, 0.52), hemi);
-  float spec = pow(max(dot(N, H), 0.0), 26.0) * (0.16 + specStr * 0.65);
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+  // Block 4 Serious Military Steel Material (0 extra samplers!):
+  // Procedural rolled-armor micro-grain, worn metallic bevel edges, deep crevice AO & filmic ACES contrast!
+  float g1 = sin(vLocalPos.x * 58.0 + sin(vLocalPos.z * 47.0) * 1.4) * cos(vLocalPos.y * 52.0 - vLocalPos.x * 31.0);
+  float g2 = sin(vLocalPos.x * 124.0 - vLocalPos.y * 96.0 + vLocalPos.z * 110.0);
+  float microGrain = (g1 * 0.62 + g2 * 0.38) * 0.048;
+  float edgeWear = pow(1.0 - abs(N.y), 2.2) * smoothstep(0.22, 0.65, specStr) * (0.55 + 0.45 * abs(g1));
+  vec3 weatheredBase = base * (1.0 + microGrain) + vec3(0.14, 0.15, 0.16) * (edgeWear * 0.24);
 
-  vec3 lit = base * (ambient + vec3(1.0, 0.97, 0.90) * (diff * 0.92 + fill)) + vec3(0.95, 0.96, 1.0) * spec;
-  lit += vec3(0.42, 0.66, 0.92) * (fresnel * 0.22);
+  // Hard directional hangar spotlight + cool steel rim + deep crevice/undercarriage darkening
+  float diff = max(dot(N, L), 0.0);
+  float fill = max(dot(N, normalize(vec3(-0.68, 0.36, -0.58))), 0.0) * 0.24;
+  float hemi = 0.5 + 0.5 * N.y;
+  float creviceAo = clamp(smoothstep(-0.06, 0.48, vWorldPos.y) * 0.38 + 0.62, 0.52, 1.0) * (0.68 + 0.32 * hemi);
+  vec3 ambient = mix(vec3(0.10, 0.115, 0.135), vec3(0.26, 0.31, 0.38), hemi) * creviceAo;
+
+  float roughSpec = clamp(0.18 + specStr * 0.68 + microGrain * 1.4, 0.08, 0.95);
+  float specPow = mix(16.0, 56.0, roughSpec);
+  float spec = pow(max(dot(N, H), 0.0), specPow) * (0.12 + roughSpec * 0.52) * step(0.01, diff);
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+
+  vec3 lit = weatheredBase * (ambient + vec3(1.06, 1.01, 0.93) * (diff * 1.08 + fill))
+    + vec3(0.88, 0.92, 0.96) * (spec + edgeWear * 0.07)
+    + vec3(0.32, 0.44, 0.58) * (fresnel * 0.18 * creviceAo);
   lit += vec3(1.0, 0.36, 0.06) * (ember * 0.95);
 
-  // Stage 6 Fix 3: Subtle Armor X-Ray — preserves 72-82% natural military camo & volumetric shading,
-  // tinting armor zones softly (<=28%) + crisp thin rim/edge contour on hovered/selected pin 1-4!
+  // Subtle Armor X-Ray — preserves >=75% natural military steel/camo + crisp rim on selected pin 1-4
   if (uXrayMix > 0.005) {
-    vec3 tinted = mix(lit, lit * 0.55 + uXrayTint * (0.34 + diff * 0.28), clamp(uXrayMix, 0.0, 0.30));
+    vec3 tinted = mix(lit, lit * 0.55 + uXrayTint * (0.34 + diff * 0.28), clamp(uXrayMix, 0.0, 0.28));
     lit = tinted;
   }
   if (uRimEdge > 0.05) {
@@ -162,6 +176,10 @@ void main() {
     lit += uXrayTint * (edgeFresnel * 0.85 * uRimEdge * edgePulse);
   }
 
+  // ACES Filmic compression & slight grim desaturation (eliminates plastic toy look at close zoom!)
+  vec3 aces = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
+  float luma = dot(aces, vec3(0.299, 0.587, 0.114));
+  lit = mix(vec3(luma), aces, 0.88);
   lit = mix(lit, base, clamp(uEmissive, 0.0, 1.0));
 
   float outAlpha = uAlpha;
@@ -461,22 +479,31 @@ export class Hangar3DController {
     this._el('h3d-ew-toggle-btn')?.addEventListener('click', () => {
       this.ewActive = !this.ewActive;
       this._syncUI();
-      this._setBanner(
-        this.ewActive ? t(this.lang, 'hangar.ew_on_msg') : t(this.lang, 'hangar.ew_off_msg'),
-        this.ewActive ? 'violet' : 'neutral'
-      );
+      this._updateRangeSummary(this._activeThreat || 'fpv_radio');
     });
     this._el('h3d-reset-dmg-btn')?.addEventListener('click', () => {
       this.sectors = [0, 0, 0, 0];
       this._shot = null;
       this._syncUI();
-      this._setBanner(t(this.lang, 'hangar.repaired_msg'), 'green');
+      this._setBanner(t(this.lang, 'hangar.repaired_msg'), this._getUnitBattleTip(), 'green');
     });
 
-    // Live 3D Firing Range buttons!
+    // Live 3D Firing Range buttons (5 Combat Threats + EW Toggle!)
+    this._el('h3d-fire-tank')?.addEventListener('click', () => this.fireTestShot('tank_front'));
+    this._el('h3d-fire-atgm')?.addEventListener('click', () => this.fireTestShot('atgm_flank'));
+    this._el('h3d-fire-mortar')?.addEventListener('click', () => this.fireTestShot('mortar_roof'));
     this._el('h3d-fire-radio')?.addEventListener('click', () => this.fireTestShot('fpv_radio'));
     this._el('h3d-fire-fiber')?.addEventListener('click', () => this.fireTestShot('fpv_fiber'));
-    this._el('h3d-fire-tank')?.addEventListener('click', () => this.fireTestShot('tank_front'));
+
+    // Direct Context Action CTA: Test in Free Battle (from Menu) OR Return to Squad Command (from Battle)
+    this._el('h3d-action-btn')?.addEventListener('click', () => {
+      const pickedType = this.typeId;
+      const fromBattle = Boolean(this.fromBattle);
+      this.close();
+      if (!fromBattle && typeof this.onTestInFreeBattle === 'function') {
+        this.onTestInFreeBattle(pickedType);
+      }
+    });
 
     // Zoom buttons
     this._el('h3d-zoom-in')?.addEventListener('click', () => {
@@ -524,8 +551,10 @@ export class Hangar3DController {
     this.lang = options.lang || this.lang || 'ru';
     this.typeId = UNIT_TYPES[options.typeId] ? options.typeId : 'tnk';
     this.faction = options.faction === 'red' ? 'red' : 'blue';
+    this.fromBattle = Boolean(options.fromBattle);
     this.sectors = Array.isArray(options.sectors) ? [...options.sectors] : [0, 0, 0, 0];
     this._shot = null;
+    this._activeThreat = 'tank_front';
     this.xray = options.xray !== undefined ? Boolean(options.xray) : true;
     this.ewActive = Boolean(options.ewActive);
     this.flir = Boolean(options.flir);
@@ -544,7 +573,7 @@ export class Hangar3DController {
     this.isOpen = true;
     this._renderUnitSelector();
     this._syncUI();
-    this._setBanner(t(this.lang, 'hangar.ready_msg'), 'neutral');
+    this._updateRangeSummary(this._activeThreat);
 
     if (typeof this.onInspectRecorded === 'function') {
       this.onInspectRecorded(this.typeId);
@@ -563,7 +592,7 @@ export class Hangar3DController {
     const rig = getUnitRig3D(this.typeId, this.faction);
     this.targetDist = clamp((rig.camDist || 4.0) * 1.06, 2.6, 5.8);
     this._syncUI();
-    this._setBanner(t(this.lang, 'hangar.ready_msg'), 'neutral');
+    this._updateRangeSummary(this._activeThreat || 'tank_front');
     if (typeof this.onInspectRecorded === 'function') {
       this.onInspectRecorded(this.typeId);
     }
@@ -579,26 +608,96 @@ export class Hangar3DController {
     this._syncUI();
   }
 
+  _getUnitBattleTip() {
+    const lang = this.lang;
+    const id = this.typeId;
+    if (id === 'tnk') return t(lang, 'hangar.tip.tnk');
+    if (id === 'apc' || id === 'ifv') return t(lang, 'hangar.tip.apc');
+    if (id === 'ass' || id === 'par') return t(lang, 'hangar.tip.ass');
+    if (id === 'fpv_fiber') return t(lang, 'hangar.tip.fpv_fiber');
+    if (id === 'fpv' || id === 'aid' || id === 'bmb') return t(lang, 'hangar.tip.fpv');
+    if (id === 'mor' || id === 'mrl' || id === 'art') return t(lang, 'hangar.tip.arty');
+    if (id === 'ew' || id === 'rer_station' || id === 'tec' || id === 'sam') return t(lang, 'hangar.tip.ew_aa');
+    if (id === 'supply_truck') return t(lang, 'hangar.tip.supply');
+    if (id === 'rec') return t(lang, 'hangar.tip.rec');
+    return t(lang, 'hangar.tip.inf');
+  }
+
+  _computeThreatForecast(kind) {
+    const lang = this.lang;
+    const isHeavy = HEAVY_ARMOR_UNITS.has(this.typeId);
+    const def = UNIT_TYPES[this.typeId];
+    const isSoft = !isHeavy && (def?.category === 'infantry' || def?.category === 'drone' || def?.category === 'recon' || def?.id === 'supply_truck');
+    if (kind === 'fpv_radio' && this.ewActive) {
+      return { res: t(lang, 'hangar.shot.result_jammed'), tone: 'violet' };
+    }
+    if (kind === 'fpv_fiber') {
+      return {
+        res: this.ewActive ? t(lang, 'hangar.shot.result_fiber_pierced') : t(lang, 'hangar.shot.result_roof_breach'),
+        tone: 'cyan'
+      };
+    }
+    if (kind === 'tank_front') {
+      return isHeavy
+        ? { res: t(lang, 'hangar.shot.result_era_blocked'), tone: 'green' }
+        : { res: t(lang, 'hangar.shot.result_tank_pierced'), tone: 'red' };
+    }
+    if (kind === 'atgm_flank') {
+      return isHeavy
+        ? { res: t(lang, 'hangar.shot.result_atgm_flank_heavy'), tone: 'red' }
+        : { res: t(lang, 'hangar.shot.result_atgm_flank_light'), tone: 'red' };
+    }
+    if (kind === 'mortar_roof') {
+      return isSoft
+        ? { res: t(lang, 'hangar.shot.result_mortar_soft'), tone: 'red' }
+        : { res: t(lang, 'hangar.shot.result_mortar_armor'), tone: 'amber' };
+    }
+    return { res: t(lang, 'hangar.shot.result_roof_breach'), tone: 'red' };
+  }
+
+  _updateRangeSummary(kind) {
+    this._activeThreat = kind || 'tank_front';
+    const fc = this._computeThreatForecast(this._activeThreat);
+    this._setBanner(fc.res, this._getUnitBattleTip(), fc.tone);
+    const mapIds = {
+      tank_front: 'h3d-fire-tank',
+      atgm_flank: 'h3d-fire-atgm',
+      mortar_roof: 'h3d-fire-mortar',
+      fpv_radio: 'h3d-fire-radio',
+      fpv_fiber: 'h3d-fire-fiber'
+    };
+    for (const [k, elId] of Object.entries(mapIds)) {
+      this._el(elId)?.classList.toggle('threat-selected', k === this._activeThreat);
+    }
+  }
+
   fireTestShot(kind) {
+    this._activeThreat = kind;
     const isHeavy = HEAVY_ARMOR_UNITS.has(this.typeId);
     const rig = getUnitRig3D(this.typeId, this.faction);
-    const targetSector = kind === 'tank_front' ? 0 : 2;
+    const targetSector =
+      kind === 'tank_front' ? 0 :
+      kind === 'atgm_flank' ? 1 : 2;
     const sc = rig.sectorCenters[targetSector] || [0, 0.55, 0];
     const jammed = kind === 'fpv_radio' && this.ewActive;
 
     this.autoRotate = false;
     this.selectedSector = targetSector;
-    this.targetYaw = kind === 'tank_front' ? 0.48 : 0.72;
-    this.targetPitch = kind === 'tank_front' ? 0.34 : 0.52;
+    this.targetYaw =
+      kind === 'tank_front' ? 0.42 :
+      kind === 'atgm_flank' ? 1.48 : 0.72;
+    this.targetPitch =
+      kind === 'tank_front' ? 0.30 :
+      kind === 'atgm_flank' ? 0.34 : 0.56;
 
     this._shot = {
-      kind, // 'fpv_radio' | 'fpv_fiber' | 'tank_front'
+      kind, // 'tank_front' | 'atgm_flank' | 'mortar_roof' | 'fpv_radio' | 'fpv_fiber'
       jammed,
       isHeavy,
       targetSector,
       hitPt: [...sc],
       elapsed: 0,
-      duration: kind === 'tank_front' ? 1400 : 1950,
+      duration: kind === 'tank_front' ? 1350 : kind === 'atgm_flank' ? 1550 : kind === 'mortar_roof' ? 1750 : 1950,
       impactTriggered: false,
       seed: Math.floor(this._timeSec * 1000) + 17
     };
@@ -610,18 +709,22 @@ export class Hangar3DController {
         jammed,
         durationSec: 1.15
       });
+    } else if (kind === 'mortar_roof') {
+      soundEngine.playShot?.('he_area', 'mor');
+    } else if (kind === 'atgm_flank') {
+      soundEngine.playShot?.('top_attack', 'atg');
     } else {
       soundEngine.playShot?.('kinetic', 'tnk');
     }
 
-    this._setBanner(
-      kind === 'fpv_fiber'
-        ? t(this.lang, 'hangar.shot.launch_fiber')
-        : kind === 'fpv_radio'
-          ? t(this.lang, 'hangar.shot.launch_radio')
-          : t(this.lang, 'hangar.shot.launch_tank'),
-      kind === 'fpv_fiber' ? 'cyan' : 'amber'
-    );
+    const launchKey =
+      kind === 'fpv_fiber' ? 'hangar.shot.launch_fiber' :
+      kind === 'fpv_radio' ? 'hangar.shot.launch_radio' :
+      kind === 'atgm_flank' ? 'hangar.shot.launch_atgm' :
+      kind === 'mortar_roof' ? 'hangar.shot.launch_mortar' :
+      'hangar.shot.launch_tank';
+    this._setBanner(t(this.lang, launchKey), this._getUnitBattleTip(), kind === 'fpv_fiber' ? 'cyan' : 'amber');
+    this._syncUI();
   }
 
   close() {
@@ -655,18 +758,37 @@ export class Hangar3DController {
     this.buffers.clear();
   }
 
-  _setBanner(text, tone = 'neutral') {
+  _setBanner(resultText, tipText = '', tone = 'neutral') {
     const el = this._el('h3d-range-banner');
     if (!el) return;
-    el.textContent = text;
     el.className = `h3d-range-banner tone-${tone}`;
+    const rEl = this._el('h3d-rb-result');
+    const tEl = this._el('h3d-rb-tip');
+    if (rEl && tEl) {
+      rEl.textContent = resultText;
+      tEl.textContent = tipText || this._getUnitBattleTip();
+    } else {
+      el.textContent = resultText;
+    }
   }
 
   _renderUnitSelector() {
     const list = this._el('h3d-unit-list');
     if (!list) return;
     list.innerHTML = '';
-    for (const u of UNIT_LIST) {
+    // Priority land-warfare ordering: Tank, BTR-82, Stormtroopers, Fiber-FPV right at the top;
+    // experimental naval USV pushed to the very bottom!
+    const LAND_PRIORITY = [
+      'tnk', 'apc', 'ass', 'fpv_fiber', 'inf', 'fpv', 'mor', 'rec', 'atg',
+      'supply_truck', 'ew', 'mrl', 'tec', 'sam', 'eng', 'snk', 'par',
+      'aid', 'bmb', 'rer_station', 'hel', 'crm', 'bal', 'hq_bunker', 'for', 'usv'
+    ];
+    const rankOf = (id) => {
+      const idx = LAND_PRIORITY.indexOf(id);
+      return idx >= 0 ? idx : 50;
+    };
+    const ordered = [...UNIT_LIST].sort((a, b) => rankOf(a.id) - rankOf(b.id));
+    for (const u of ordered) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `h3d-unit-chip${u.id === this.typeId ? ' active' : ''}`;
@@ -697,12 +819,20 @@ export class Hangar3DController {
     setText('h3d-xray-btn', this.xray ? t(lang, 'hangar.btn_xray_on') : t(lang, 'hangar.btn_xray_off'));
     setText('h3d-ew-toggle-btn', this.ewActive ? t(lang, 'hangar.btn_ew_on') : t(lang, 'hangar.btn_ew_off'));
     setText('h3d-reset-dmg-btn', t(lang, 'hangar.btn_repair'));
+    setText('h3d-fire-tank', t(lang, 'hangar.fire_tank'));
+    setText('h3d-fire-atgm', t(lang, 'hangar.fire_atgm'));
+    setText('h3d-fire-mortar', t(lang, 'hangar.fire_mortar'));
     setText('h3d-fire-radio', t(lang, 'hangar.fire_radio'));
     setText('h3d-fire-fiber', t(lang, 'hangar.fire_fiber'));
-    setText('h3d-fire-tank', t(lang, 'hangar.fire_tank'));
     setText('h3d-range-title', t(lang, 'hangar.range_title'));
     setText('h3d-xray-title', t(lang, 'hangar.xray_title'));
     setText('h3d-close-btn', t(lang, 'hangar.close_btn'));
+    setText(
+      'h3d-action-btn',
+      this.fromBattle
+        ? `↩ ${t(lang, 'hangar.cta_return_battle')}`
+        : `▶ ${t(lang, 'hangar.cta_test_free')}`
+    );
     setText('h3d-hint-orbit', t(lang, 'hangar.orbit_hint'));
     setText('h3d-spin-btn', this.autoRotate ? '⏸' : '▶');
 
@@ -985,23 +1115,46 @@ export class Hangar3DController {
       return;
     }
 
-    const impactT = s.kind === 'tank_front' ? 0.24 : 0.56;
+    const impactT = s.kind === 'tank_front' ? 0.24 : s.kind === 'atgm_flank' ? 0.40 : s.kind === 'mortar_roof' ? 0.48 : 0.56;
     const p = clamp(s.elapsed / s.duration, 0, 1);
     const hitW = [s.hitPt[0] * unitScale, s.hitPt[1] * unitScale + 0.04, s.hitPt[2] * unitScale];
-    const startW = s.kind === 'tank_front'
-      ? [hitW[0] + 5.6, hitW[1] + 0.15, hitW[2] + 0.2]
-      : [hitW[0] + 3.4, hitW[1] + 3.1, hitW[2] + 2.4];
+    const startW =
+      s.kind === 'tank_front' ? [hitW[0] + 5.6, hitW[1] + 0.15, hitW[2] + 0.2] :
+      s.kind === 'atgm_flank' ? [hitW[0] + 0.3, hitW[1] + 0.45, hitW[2] + 5.4] :
+      s.kind === 'mortar_roof' ? [hitW[0] + 1.1, hitW[1] + 6.2, hitW[2] + 0.9] :
+      [hitW[0] + 3.4, hitW[1] + 3.1, hitW[2] + 2.4];
 
     if (p < impactT) {
       const k = p / impactT;
       const px = startW[0] + (hitW[0] - startW[0]) * k;
-      const py = startW[1] + (hitW[1] - startW[1]) * k + (s.kind === 'tank_front' ? 0 : Math.sin(k * Math.PI) * 0.45);
+      const arcBoost =
+        s.kind === 'tank_front' ? 0 :
+        s.kind === 'atgm_flank' ? Math.sin(k * Math.PI) * 0.28 :
+        s.kind === 'mortar_roof' ? Math.sin(k * Math.PI) * 0.95 :
+        Math.sin(k * Math.PI) * 0.45;
+      const py = startW[1] + (hitW[1] - startW[1]) * k + arcBoost;
       const pz = startW[2] + (hitW[2] - startW[2]) * k;
       const yaw = Math.atan2(-(hitW[2] - startW[2]), hitW[0] - startW[0]);
 
-      if (s.kind === 'tank_front') {
+      if (s.kind === 'tank_front' || s.kind === 'atgm_flank' || s.kind === 'mortar_roof') {
         const sabot = this._getBuffer('h3d:sabot', buildSabotMesh);
-        this._drawMesh(sabot, vp, mat4TRS(px, py, pz, 0, yaw, 0, 1, 1, 1), { emissive: 0.95 });
+        const pitchM = s.kind === 'mortar_roof' ? -1.18 : s.kind === 'atgm_flank' ? -0.10 : 0;
+        const tintM = s.kind === 'atgm_flank' ? [1.0, 0.72, 0.28] : s.kind === 'mortar_roof' ? [0.95, 0.50, 0.22] : [1, 1, 1];
+        this._drawMesh(sabot, vp, mat4TRS(px, py, pz, 0, yaw, pitchM, 1, 1, 1), { tint: tintM, emissive: 0.92 });
+        if (s.kind === 'atgm_flank' || s.kind === 'mortar_roof') {
+          for (let i = 1; i <= 8; i++) {
+            const tk = Math.max(0, k - i * 0.045);
+            const sx = startW[0] + (hitW[0] - startW[0]) * tk;
+            const sy = startW[1] + (hitW[1] - startW[1]) * tk + (s.kind === 'mortar_roof' ? Math.sin(tk * Math.PI) * 0.95 : Math.sin(tk * Math.PI) * 0.28);
+            const sz = startW[2] + (hitW[2] - startW[2]) * tk;
+            const szP = 0.07 + i * 0.025;
+            this._drawMesh(cube, vp, mat4TRS(sx, sy, sz, i, i * 0.7, 0, szP, szP, szP), {
+              tint: i <= 2 ? [1.0, 0.78, 0.35] : [0.58, 0.60, 0.62],
+              emissive: i <= 2 ? 0.85 : 0.10,
+              alpha: Math.max(0.12, 0.72 - i * 0.08)
+            });
+          }
+        }
       } else {
         const isFiber = s.kind === 'fpv_fiber';
         const drone = this._getBuffer(isFiber ? 'h3d:fpv_fib' : 'h3d:fpv_rad', () => buildFpvDroneMesh(isFiber));
@@ -1027,25 +1180,19 @@ export class Hangar3DController {
     const postP = clamp((p - impactT) / (1 - impactT), 0, 1);
     if (!s.impactTriggered) {
       s.impactTriggered = true;
+      const fc = this._computeThreatForecast(s.kind);
       if (s.jammed) {
         soundEngine.playEwHum?.();
-        this._setBanner(t(this.lang, 'hangar.shot.result_jammed'), 'violet');
+        this._setBanner(fc.res, this._getUnitBattleTip(), fc.tone);
       } else if (s.kind === 'tank_front' && s.isHeavy) {
         this.sectors[0] = Math.max(this.sectors[0], NODE_DAMAGED);
         soundEngine.playImpactBreach?.({ killed: false, archetype: 'vehicle', sectorIdx: 0 });
-        this._setBanner(t(this.lang, 'hangar.shot.result_era_blocked'), 'green');
+        this._setBanner(fc.res, this._getUnitBattleTip(), fc.tone);
         this._syncUI();
       } else {
         this.sectors[s.targetSector] = NODE_DESTROYED;
         soundEngine.playImpactBreach?.({ killed: false, archetype: 'vehicle', sectorIdx: s.targetSector });
-        this._setBanner(
-          s.kind === 'fpv_fiber' && this.ewActive
-            ? t(this.lang, 'hangar.shot.result_fiber_pierced')
-            : s.kind === 'tank_front'
-              ? t(this.lang, 'hangar.shot.result_tank_pierced')
-              : t(this.lang, 'hangar.shot.result_roof_breach'),
-          s.kind === 'fpv_fiber' ? 'cyan' : 'red'
-        );
+        this._setBanner(fc.res, this._getUnitBattleTip(), fc.tone);
         this._syncUI();
       }
     }

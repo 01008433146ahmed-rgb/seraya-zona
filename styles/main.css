@@ -5902,3 +5902,41 @@ button, select {
     grid-template-columns: 1fr !important;
   }
 }
+
+/* ═══ BLOCK 4: 3D HANGAR & ARMOR FIRING RANGE ENHANCEMENTS ═══ */
+.h3d-range-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.h3d-range-actions .btn.threat-selected {
+  outline: 2px solid #facc15;
+  outline-offset: 1px;
+  filter: brightness(1.12);
+}
+.h3d-range-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px !important;
+  line-height: 1.38;
+}
+.h3d-rb-result {
+  font-weight: 800;
+  font-size: 13px;
+  color: #f8fafc;
+}
+.h3d-rb-tip {
+  font-size: 12.2px;
+  color: #cbd5e1;
+}
+.h3d-footer-act {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.h3d-action-btn {
+  flex: 1;
+  padding: 10px 12px !important;
+  font-size: 13.5px !important;
+}

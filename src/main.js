@@ -885,14 +885,19 @@ export class GameLoop {
   openHangar3D(opts = {}) {
     soundEngine.init();
     const lang = this.state?.lang || this.ui?.lang || 'ru';
+    const fromBattle = Boolean(this.inGame && this.state && !this._cinemaDemo?.active);
     hangar3d.onInspectRecorded = (tid) => {
       this.profile = recordHangarInspect(tid);
       this.ui?.setProgress?.(this.profile);
+    };
+    hangar3d.onTestInFreeBattle = (tid) => {
+      this.ui.openFreeBattleWithUnit?.(tid);
     };
     hangar3d.open({
       typeId: opts.typeId || 'tnk',
       faction: opts.faction || this.state?.playerFaction || 'blue',
       sectors: opts.sectors || [0, 0, 0, 0],
+      fromBattle,
       lang
     });
   }

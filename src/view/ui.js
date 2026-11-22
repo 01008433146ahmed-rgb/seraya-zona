@@ -610,6 +610,46 @@ export class UIManager {
     this.applyArmyPreset('commander', false);
   }
 
+  /**
+   * Direct Hangar CTA: launch Free Battle Army Builder with the inspected unit pre-selected in roster!
+   */
+  openFreeBattleWithUnit(typeId) {
+    const def = getUnitType(typeId);
+    this.selectedScenarioId = 'free_battle';
+    this.briefWeather = 'clear';
+    if (def && def.faction && def.faction !== 'both') {
+      this.briefFaction = def.faction;
+    } else if (!this.briefFaction) {
+      this.briefFaction = 'blue';
+    }
+    this.resetCommanderRerolls();
+    this._initBriefCommanderPool();
+    this.showArmyBuilder();
+    if (def && !def.isHq && (def.cost || 0) > 0) {
+      if ((this.armySelection[typeId] || 0) <= 0) {
+        // Ensure budget room for the showcased unit by trimming the lowest-priority duplicate if needed
+        const maxB = this.getArmyBudgetMax();
+        const getSpent = () => UNIT_LIST.reduce((s, u) => s + (this.armySelection[u.id] || 0) * (u.cost || 0), 0);
+        const trimOrder = ['inf', 'fpv', 'eng', 'rec', 'mor', 'ass', 'atg', 'apc', 'ew', 'mrl'];
+        let guard = 0;
+        while (maxB - getSpent() < def.cost && guard++ < 20) {
+          const victim = trimOrder.find((id) => id !== typeId && (this.armySelection[id] || 0) > 0)
+            || UNIT_LIST.find((u) => u.id !== typeId && (this.armySelection[u.id] || 0) > 0)?.id;
+          if (!victim) break;
+          this.armySelection[victim]--;
+        }
+        if (maxB - getSpent() >= def.cost) {
+          this.armySelection[typeId] = (this.armySelection[typeId] || 0) + 1;
+          this.activeArmyPreset = 'custom';
+          this.renderArmyBuilder();
+          this._flashArmyRosterPanel();
+        }
+      } else {
+        this._flashArmyRosterPanel();
+      }
+    }
+  }
+
   showGameScreen() {
     this.hideBriefing();
     this.hideOpsBriefing();
