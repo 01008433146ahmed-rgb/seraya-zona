@@ -35,6 +35,7 @@ import { CombatSystem } from './core/combat.js';
 import { AIController } from './core/ai.js';
 import { Renderer } from './view/renderer.js';
 import { soundEngine } from './view/sound.js';
+import { radioQueue } from './view/radioQueue.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
 import { hangar3d } from './view/hangar3d.js';
@@ -475,6 +476,7 @@ export class GameLoop {
     this._initMatchTactConveyor(launchConfig);
     this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
+    radioQueue.reset();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
@@ -589,6 +591,8 @@ export class GameLoop {
     if (!wantAutoBattle) soundEngine.playAdvisorPtt();
     if (this.state.scenarioId === 'bridgehead_2026') {
       this.speakRadio('start');
+    } else if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
+      this.playTacticalRadio('bakhmut_start');
     }
     // Focus camera squarely on the starting Turn 1 squad (e.g. Recon UAV) without any blocking modal!
     const startLead = getSelectedUnit(this.state);
@@ -674,6 +678,9 @@ export class GameLoop {
     if (!autoPending && !this._autoBattle?.active) {
       soundEngine.playAdvisorPtt();
       this.ui.announcePhase(this.state);
+    }
+    if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
+      this.playTacticalRadio('bakhmut_start');
     }
     const lead = getSelectedUnit(this.state);
     if (lead) {
@@ -1212,6 +1219,7 @@ export class GameLoop {
     this._lastStrikeReplay = null;
     this._turnHistory = [];
     this._unitBreachStats = new Map();
+    radioQueue.reset();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
     this.renderer?.resetMatchVisuals?.();
@@ -1784,27 +1792,65 @@ export class GameLoop {
     this.speakRadioCustom(spec.cs, spec.line);
   }
 
+  _showRadioSubtitleBanner(csText, lineText) {
+    if (typeof document === 'undefined' || this._demoMode) return;
+    const box = document.getElementById('radio-comms-banner');
+    const csEl = document.getElementById('radio-comms-callsign');
+    const txEl = document.getElementById('radio-comms-text');
+    if (box && csEl && txEl) {
+      csEl.textContent = csText;
+      txEl.textContent = lineText;
+      box.classList.remove('hidden');
+      if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
+      this._radioBannerTimer = setTimeout(() => {
+        box.classList.add('hidden');
+        this._radioBannerTimer = null;
+      }, 2200);
+    }
+  }
+
+  /**
+   * Stage 4: Play offline walkie-talkie clip via anti-spam `RadioQueue`
+   * (<= 1 active voice, >= 3.5s unit cooldown, 4x plays only start / HQ strikes / Victory).
+   */
+  playTacticalRadio(clipId, opts = {}) {
+    if (!clipId) return false;
+    if (!opts.isDemo && this.state?.scenario?.isPuzzle) return false;
+    const lang = this.state?.lang || this.ui.lang || 'ru';
+    const autoBattleSpeed = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
+    const isDemo = Boolean(opts.isDemo || this._demoMode || this.uiState?.isDemoMode);
+    return radioQueue.play(clipId, {
+      lang,
+      autoBattleSpeed,
+      isDemo,
+      volume: this._radioVolume ?? 0.92,
+      onSubtitle: (cs, txt) => this._showRadioSubtitleBanner(cs, txt)
+    });
+  }
+
+  _playUnitAttackRadio(attacker) {
+    if (!attacker || this._demoMode) return;
+    const isAmbush =
+      this._tactState?.currentTact === 4 ||
+      Boolean(this._tactState?.ambushWaitIds?.has?.(attacker.uid));
+    if (isAmbush) {
+      this.playTacticalRadio('tact4_ambush');
+    } else if (attacker.typeId === 'mor') {
+      this.playTacticalRadio('tact2_mortar');
+    } else if (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') {
+      this.playTacticalRadio('tact2_fpv');
+    } else if (attacker.typeId === 'tnk') {
+      this.playTacticalRadio('tact3_tank_fire');
+    }
+  }
+
   speakRadioCustom(callsignKey, lineKey, params = {}) {
     if (!this.state || this._demoMode) return;
     const lang = this.state.lang || this.ui.lang || 'ru';
     const csText = t(lang, callsignKey || 'radio.callsign_platoon');
     const lineText = t(lang, lineKey, params);
     soundEngine.playRadioCallout(lineText, lang, this._radioVolume ?? 0.88);
-    if (typeof document !== 'undefined') {
-      const box = document.getElementById('radio-comms-banner');
-      const csEl = document.getElementById('radio-comms-callsign');
-      const txEl = document.getElementById('radio-comms-text');
-      if (box && csEl && txEl) {
-        csEl.textContent = csText;
-        txEl.textContent = lineText;
-        box.classList.remove('hidden');
-        if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
-        this._radioBannerTimer = setTimeout(() => {
-          box.classList.add('hidden');
-          this._radioBannerTimer = null;
-        }, 2200);
-      }
-    }
+    this._showRadioSubtitleBanner(csText, lineText);
   }
 
   togglePip() {
@@ -2649,6 +2695,9 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     this.state.activeTeam = 'enemy';
+    if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
+      this.playTacticalRadio('enemy_turn');
+    }
     setSelectedUnit(this.state, null);
     setActionMode(this.state, 'normal');
     clearHighlights(this.state);
@@ -3194,6 +3243,7 @@ export class GameLoop {
       soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId, { pan: atkPan });
+    this._playUnitAttackRadio(attacker);
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv)
@@ -3258,6 +3308,7 @@ export class GameLoop {
     let earnedStars = 0;
     if (this.state.winner === 'player') {
       soundEngine.playVictory();
+      this.playTacticalRadio('bakhmut_victory');
       const rec = recordMissionVictory(this.state);
       this.profile = rec.profile;
       earnedStars = rec.stars;
@@ -3339,6 +3390,7 @@ export class GameLoop {
         if (mode === 'hq_satellite') {
           this._markTurnStep('recon');
           soundEngine.playRadioClick();
+          this.playTacticalRadio('tact1_satellite');
           this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
         }
         else if (res.intercepted) {
@@ -3349,8 +3401,10 @@ export class GameLoop {
           const hqPan = this._tilePan(x, y);
           if (mode === 'hq_artillery') {
             soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+            this.playTacticalRadio('tact2_hq_arty');
           } else {
             soundEngine.playHqCruiseStrike({ pan: hqPan });
+            this.playTacticalRadio('tact2_hq_missile');
           }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
@@ -3457,7 +3511,8 @@ export class GameLoop {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
           const suDef = getUnitType(su.typeId);
-          soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
+          soundEngine.playDrone(suDef?.controlLink === 'fiber_optic', this._tilePan(x, y));
+          this.playTacticalRadio('tact1_recon');
           if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
           if (res.jammed) {
             soundEngine.playEwHum();
@@ -3530,6 +3585,7 @@ export class GameLoop {
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
             soundEngine.playSupply(this._tilePan(clickedUnit.x, clickedUnit.y));
+            this.playTacticalRadio('tact5_supply');
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: clickedUnit.x, y: clickedUnit.y }], lang);
             if (res.woundedEvacuated) {
               this.renderer?.spawnFloatingText(clickedUnit.x, clickedUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -3554,6 +3610,7 @@ export class GameLoop {
           const engPan = this._tilePan(x, y);
           if (mode === 'engineer_mine' || mode === 'engineer_disarm') {
             soundEngine.playMineArm(engPan);
+            if (mode === 'engineer_mine') this.playTacticalRadio('tact3_sapper_mine');
           } else if (mode === 'engineer_trench' || mode === 'engineer_bunker' || mode === 'engineer_fort') {
             soundEngine.playTrenchDig(engPan);
           } else {
@@ -3587,7 +3644,8 @@ export class GameLoop {
             this.ui.hideIntelPopover();
             this.ui.hideClickFeedback?.();
             const suDef2 = getUnitType(su.typeId);
-            soundEngine.playDrone(suDef2?.controlLink === 'fiber_optic');
+            soundEngine.playDrone(suDef2?.controlLink === 'fiber_optic', this._tilePan(x, y));
+            this.playTacticalRadio('tact1_recon');
             if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
             if (res.jammed) {
               soundEngine.playEwHum();
@@ -3629,6 +3687,7 @@ export class GameLoop {
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
             soundEngine.playSupply(this._tilePan(direct.targetUnit.x, direct.targetUnit.y));
+            this.playTacticalRadio('tact5_supply');
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: direct.targetUnit.x, y: direct.targetUnit.y }], lang);
             if (res.woundedEvacuated) {
               this.renderer?.spawnFloatingText(direct.targetUnit.x, direct.targetUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -3904,6 +3963,9 @@ export class GameLoop {
           const destTile = getTile(s, su.x, su.y);
           if (destTile && ['building', 'urban_block', 'ruins', 'trench', 'bunker', 'forest'].includes(destTile.type)) {
             this._markTurnStep('cover');
+            if ((su.typeId === 'ass' || su.typeId === 'inf') && (destTile.type === 'building' || destTile.type === 'urban_block')) {
+              this.playTacticalRadio('tact3_assault_bldg');
+            }
           }
         }
         const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
@@ -5549,6 +5611,7 @@ export class GameLoop {
     }
 
     const lang = this.state?.lang || this.ui.lang || 'ru';
+    radioQueue.preloadDemoClips(lang);
     this._clearDemoFrameSelection();
     this.ui.setCinemaDemoMode(true, t(lang, 'demo.caption_breach'));
     this.ui.updateCinemaDemoOverlay?.(0.0, 1, 5, t(lang, 'demo.scene_short_1'));
@@ -5578,6 +5641,7 @@ export class GameLoop {
     this.uiState.cinemaDemoActive = false;
     this.uiState.isDemoMode = false;
     this.uiState.spectatorRevealAll = false;
+    radioQueue.cutActiveVoice();
     if (!this._cinemaDemo) return;
     if (Array.isArray(this._cinemaDemo.timers)) {
       for (const tid of this._cinemaDemo.timers) clearTimeout(tid);
@@ -5706,6 +5770,7 @@ export class GameLoop {
     // ── SCENE 1 (0.0 – 9.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Combat! ──
     if (demo.stage < 1 && sec >= 0.12) {
       demo.stage = 1;
+      this.playTacticalRadio('demo_s1_breach', { isDemo: true });
       if (heroAssault) {
         let roadAdj = { x: Math.max(0, assBldg.x - 1), y: assBldg.y };
         for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1], [0, -1]]) {
@@ -5752,6 +5817,10 @@ export class GameLoop {
     }
 
     // ── SCENE 2 (9.0 – 18.0s): Camera stands on focus >= 0.7s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
+    if (!demo._voicedS2 && sec >= 9.12) {
+      demo._voicedS2 = true;
+      this.playTacticalRadio('demo_s2_mortar', { isDemo: true });
+    }
     const scene2LaunchSec = 9.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 9.85s (0.85s >= 0.70s pre-launch camera hold!)
     if (demo.stage < 3 && sec >= scene2LaunchSec) {
       demo.stage = 3;
@@ -5788,6 +5857,7 @@ export class GameLoop {
     // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Open-Street LOS (4..5 tiles, ZERO buildings between barrel & APC!) ──
     if (demo.stage < 4 && sec >= 18.15) {
       demo.stage = 4;
+      this.playTacticalRadio('demo_s3_tank', { isDemo: true });
       r3d?.skipDuelCam?.();
       if (heroTank) {
         const duel3 = demo.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
@@ -5833,6 +5903,7 @@ export class GameLoop {
     // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Separated Supply Truck -> Kornet ATGM Salvo (ZERO soot/shield/overlap!) ──
     if (demo.stage < 6 && sec >= 27.05) {
       demo.stage = 6;
+      this.playTacticalRadio('demo_s4_supply', { isDemo: true });
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
       r3d?.vfx?.clearScorchMarks?.();
@@ -5920,12 +5991,13 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 5 (36.0 – 44.0s): Rooftop-Altitude (>= 14m) Fiber FPV Dive -> SINGLE Detonation Flash -> Immediate End! ──
+    // ── SCENE 5 (36.0 – 44.0s): 17m 1st-Person FPV Dive -> 0.3s NO VIDEO SIGNAL White Noise -> Overhead Recon Drone BDA! ──
     if (demo.stage < 9 && sec >= 36.02) {
       demo.stage = 9;
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
       r3d?.resetExplosionCount?.();
+      this.playTacticalRadio('demo_s5_fpv_in', { isDemo: true });
       const op = heroFpv || heroTank;
       const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
       const centerT = demo.fpvCenterTargetPos || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.5) };
@@ -5949,15 +6021,28 @@ export class GameLoop {
           jammed: false,
           inEwZone: true,
           cinemaDemoActive: true,
-          flightDurationMs: 7550,
-          onFinish: () => {
+          startAltM: 17.0,
+          flightDurationMs: 3680,
+          staticCutMs: 300,
+          onContactCut: () => {
+            radioQueue.cutActiveVoice();
+          },
+          onBdaStart: () => {
             if (this._cinemaDemo?.active) {
-              this._cinemaDemo.startMs = performance.now() - DEMO_LOOP_SEC * 1000;
+              this.playTacticalRadio('demo_s5_bda', { isDemo: true });
             }
           },
           lang
         });
       }
+    }
+    if (!demo._cutS5Voice && sec >= 39.70) {
+      demo._cutS5Voice = true;
+      radioQueue.cutActiveVoice();
+    }
+    if (!demo._voicedS5Bda && sec >= 40.02) {
+      demo._voicedS5Bda = true;
+      this.playTacticalRadio('demo_s5_bda', { isDemo: true });
     }
 
     // Seamless full reset at 44.0s with smooth cross-fade right back into Scene 1!
@@ -6240,6 +6325,7 @@ export class GameLoop {
         }
         if (deliveredCount > 0) {
           soundEngine.playSupply(this._tilePan(truck.x, truck.y));
+          this.playTacticalRadio('tact5_supply');
           this._markTurnStep('supply');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
@@ -6450,6 +6536,7 @@ export class GameLoop {
       if (decision.supportId === 'hq_satellite') {
         this._markTurnStep('recon');
         soundEngine.playRadioClick();
+        this.playTacticalRadio('tact1_satellite');
         this._handleNewlyRevealedEnemies(beforeVis, null);
       } else {
         if (!res.intercepted) {
@@ -6457,8 +6544,10 @@ export class GameLoop {
           const hqPan = this._tilePan(decision.toX, decision.toY);
           if (decision.supportId === 'hq_artillery') {
             soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+            this.playTacticalRadio('tact2_hq_arty');
           } else {
             soundEngine.playHqCruiseStrike({ pan: hqPan });
+            this.playTacticalRadio('tact2_hq_missile');
           }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
@@ -6486,7 +6575,8 @@ export class GameLoop {
       const res = CombatSystem.executeRecon(s, u, decision.toX, decision.toY);
       if (!res?.ok) return false;
       this._markTurnStep('recon');
-      soundEngine.playDrone(uDef?.controlLink === 'fiber_optic');
+      soundEngine.playDrone(uDef?.controlLink === 'fiber_optic', this._tilePan(decision.toX, decision.toY));
+      this.playTacticalRadio('tact1_recon');
       if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
       if (!res.jammed) this._handleNewlyRevealedEnemies(beforeVis, { x: u.x, y: u.y });
       return true;
@@ -6506,6 +6596,7 @@ export class GameLoop {
       const atkPan = this._tilePan(u.x, u.y);
       const hitPan = this._tilePan(decision.toX, decision.toY);
       soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId, { pan: atkPan });
+      this._playUnitAttackRadio(u);
       if (preSnap) {
         const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
         this.renderer?.registerPreStrikeTarget({ ...preSnap, killed }, 420);
@@ -6537,6 +6628,7 @@ export class GameLoop {
       const engPan = this._tilePan(decision.toX, decision.toY);
       if (engMode === 'engineer_mine' || engMode === 'engineer_disarm') {
         soundEngine.playMineArm(engPan);
+        if (engMode === 'engineer_mine') this.playTacticalRadio('tact3_sapper_mine');
       } else {
         soundEngine.playTrenchDig(engPan);
       }
@@ -6549,6 +6641,14 @@ export class GameLoop {
       const moveRes = UnitManager.moveUnit(s, u, decision.toX, decision.toY, decision.path || null);
       if (!moveRes?.ok) return false;
       movedSet?.add(u.uid);
+      const destTile = getTile(s, u.x, u.y);
+      if (
+        destTile &&
+        (u.typeId === 'ass' || u.typeId === 'inf') &&
+        (destTile.type === 'building' || destTile.type === 'urban_block')
+      ) {
+        this.playTacticalRadio('tact3_assault_bldg');
+      }
       const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
         ? moveRes.path
         : (decision.path || [startPos, { x: u.x, y: u.y }]);

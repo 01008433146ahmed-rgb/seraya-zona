@@ -1,0 +1,190 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Local Walkie-Talkie Radio Voice Queue (Stage 4)
+// Strict Anti-Spam Discipline:
+//   1. Max 1 active voice at any instant (never overlaps two speakers).
+//   2. >= 3.5s cooldown between unit barks (`UNIT_BARK_COOLDOWN_MS = 3500`).
+//   3. At auto-battle speed 4x, ONLY plays Battle Start, HQ Strikes & Victory.
+//   4. Plays local offline MP3s (`./assets/audio/radio/{ru,en}/<id>.mp3`) via
+//      WebAudio `radioBus` with automatic -7 dB sidechain ducking on combat!
+// ═══════════════════════════════════════════════════════════════════════
+
+import { soundEngine } from './sound.js';
+
+export const UNIT_BARK_COOLDOWN_MS = 3500;
+
+export const RADIO_CLIP_META = Object.freeze({
+  bakhmut_start:      Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Штаб на связи. Сектор Бахмут. Разведка вперёд, начинаем зачистку кварталов.', en: 'Command online. Sector Bakhmut. Recon forward, begin clearing urban blocks.' }),
+  tact1_recon:        Object.freeze({ role: 'recon',    allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'РАЗВЕДКА',             csEn: 'RECON',         ru: 'Птичка в небе! Вскрываю квадрат, даю целеуказание по опорному пункту.', en: 'Recon bird airborne! Scanning sector, relaying coordinates on the strongpoint.' }),
+  tact1_satellite:    Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Штаб: спутниковый снимок принят, позиции противника вскрыты.', en: 'Command: satellite pass complete, hostile positions exposed.' }),
+  tact2_hq_arty:      Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-АРТА',            csEn: 'HQ-ARTY',       ru: 'Штаб: батарея, беглым по укрепрайону! Огонь!', en: 'Command: artillery battery, rapid salvo on the strongpoint! Fire!' }),
+  tact2_hq_missile:   Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-КР',              csEn: 'HQ-STRIKE',     ru: 'Штаб: пуск крылатой ракеты по узлу обороны. Ждите прилёт!', en: 'Command: cruise missile away on defensive node. Standby for impact!' }),
+  tact2_mortar:       Object.freeze({ role: 'operator', allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'МИНОМЁТ',              csEn: 'MORTAR',        ru: 'Миномёт к бою! Навесной по укрепрайону, выстрел!', en: 'Mortar crew set! High-angle shell on strongpoint, shot out!' }),
+  tact2_fpv:          Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Оператор ФПВ: дрон пошёл на цель, захожу с кормы!', en: 'FPV operator: drone inbound on target, diving on rear deck!' }),
+  tact3_assault_bldg: Object.freeze({ role: 'assault',  allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ШТУРМ-1',              csEn: 'STORM-1',       ru: 'Штурмовая в здании! Этажи зачищены, держим периметр.', en: 'Assault squad inside the building! Floors clear, holding perimeter.' }),
+  tact3_tank_fire:    Object.freeze({ role: 'armor',    allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'БРОНЯ',                csEn: 'ARMOR',         ru: 'Танк на прямой наводке! Бронебойным — выстрел!', en: 'Main battle tank on line of sight! Sabot — firing!' }),
+  tact3_sapper_mine:  Object.freeze({ role: 'sapper',   allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'САПЁРЫ',               csEn: 'SAPPERS',       ru: 'Сапёры: минный заслон взведён, улица перекрыта.', en: 'Sappers: anti-armor mines armed, street approach sealed.' }),
+  tact4_ambush:       Object.freeze({ role: 'operator', allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ЗАСАДА',               csEn: 'AMBUSH',        ru: 'Расчёт из засады: цель открылась, работаем на поражение!', en: 'Ambush crew: target exposed, engaging to destroy!' }),
+  tact5_supply:       Object.freeze({ role: 'supply',   allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ТЫЛ',                  csEn: 'LOGISTICS',     ru: 'Грузовик снабжения на точке, ящики БК переданы.', en: 'Supply truck on station, ammunition crates handed off.' }),
+  enemy_turn:         Object.freeze({ role: 'hq',       allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Внимание в эфире: движение противника в секторе, держать укрытия!', en: 'All callsigns: hostile movement in sector, hold your cover!' }),
+  bakhmut_victory:    Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Штаб: укрепрайон взят, сектор полностью под нашим контролем. С победой!', en: 'Command: strongpoint secured, sector is under full control. Victory is ours!' }),
+
+  // ── 5 Demo Showcase Scenes ("Смотреть бой") ──
+  demo_s1_breach:     Object.freeze({ role: 'assault',  allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ШТУРМ-1',              csEn: 'STORM-1',       ru: 'Штурм-один: под прикрытием БТР входим в высотку! Закрепляемся на этажах!', en: 'Storm One: advancing under APC fire into the high-rise! Securing upper floors!' }),
+  demo_s2_mortar:     Object.freeze({ role: 'operator', allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'МИНОМЁТ',              csEn: 'MORTAR',        ru: 'Миномётный расчёт: цель — опорный пункт в высотке! Заряжай... Выстрел!', en: 'Mortar crew: target strongpoint in the high-rise! Load shell... Shot out!' }),
+  demo_s3_tank:       Object.freeze({ role: 'armor',    allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'БРОНЯ',                csEn: 'ARMOR',         ru: 'Броня на проспекте! Вижу технику противника по прямой — огонь!', en: 'Heavy armor on the avenue! Hostile vehicle dead ahead — main gun fire!' }),
+  demo_s4_supply:     Object.freeze({ role: 'supply',   allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ТЫЛ / ПТРК',           csEn: 'SUPPLY / ATGM', ru: 'Закрепились на перекрёстке! Принимаем ящики БК с грузовика — ПТУР, пуск!', en: 'Crossroads secured! Offloading ammo crates from the truck — missile away!' }),
+  demo_s5_fpv_in:     Object.freeze({ role: 'fpv',      allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ФПВ-УДАР',             csEn: 'FPV-STRIKE',    ru: 'Оператор, цель танк! Заходи с кормы под решётку башни... Есть захват!', en: 'Operator, target tank! Dive from the rear under the turret cage... Target locked!' }),
+  demo_s5_bda:        Object.freeze({ role: 'recon',    allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ОБЪЕКТИВНЫЙ КОНТРОЛЬ', csEn: 'RECON BDA',     ru: 'Объективный контроль: детонация боекомплекта. Цель уничтожена!', en: 'Recon drone overhead: ammunition cook-off confirmed. Target destroyed!' })
+});
+
+export class RadioQueue {
+  constructor() {
+    this.activeClipId = null;
+    this.lastUnitBarkEndMs = -99999;
+    this.lastUnitBarkStartMs = -99999;
+    this.cooldownMs = UNIT_BARK_COOLDOWN_MS;
+    this.playHistory = [];
+    this._token = 0;
+  }
+
+  _nowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
+  isBusy() {
+    return this.activeClipId !== null;
+  }
+
+  /**
+   * Immediately cut active radio voice (e.g. FPV contact static cut, scene hard-cut, or menu exit).
+   */
+  cutActiveVoice() {
+    this._token++;
+    this.activeClipId = null;
+    soundEngine.stopRadioVoice();
+  }
+
+  reset() {
+    this.cutActiveVoice();
+    this.lastUnitBarkEndMs = -99999;
+    this.lastUnitBarkStartMs = -99999;
+    this.playHistory = [];
+  }
+
+  /**
+   * Preload Demo clips into WebAudio memory so all 5 scenes trigger with zero fetch latency!
+   */
+  async preloadDemoClips(lang = 'ru') {
+    const safeLang = lang === 'en' ? 'en' : 'ru';
+    const ctx = soundEngine._ensureReady?.();
+    if (!ctx || typeof fetch !== 'function') return;
+    const ids = [
+      'demo_s1_breach',
+      'demo_s2_mortar',
+      'demo_s3_tank',
+      'demo_s4_supply',
+      'demo_s5_fpv_in',
+      'demo_s5_bda'
+    ];
+    await Promise.all(
+      ids.map(async (id) => {
+        const url = `./assets/audio/radio/${safeLang}/${id}.mp3`;
+        if (soundEngine._radioBufferCache.has(url)) return;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          const buf = await ctx.decodeAudioData(arr.slice(0));
+          soundEngine._radioBufferCache.set(url, buf);
+        } catch {
+          // ignore preload race
+        }
+      })
+    );
+  }
+
+  /**
+   * Request playback of a local walkie-talkie clip with strict anti-spam rules:
+   *  - Respects `soundEngine.getAudioMode() === 'all'`.
+   *  - At `autoBattleSpeed >= 4`, plays ONLY `allowAt4x` clips (start, HQ strikes, Victory).
+   *  - Never overlaps 2 voices (`activeClipId !== null` drops non-critical barks).
+   *  - Enforces `>= 3.5s` cooldown between routine unit barks.
+   */
+  play(clipId, {
+    lang = 'ru',
+    autoBattleSpeed = 1,
+    isDemo = false,
+    volume = 1.0,
+    onSubtitle = null
+  } = {}) {
+    const meta = RADIO_CLIP_META[clipId];
+    if (!meta) return false;
+    if (soundEngine.getAudioMode() !== 'all' || soundEngine.isMuted()) return false;
+
+    const spd = Number(autoBattleSpeed) || 1;
+    if (!isDemo && spd >= 4 && !meta.allowAt4x) {
+      return false;
+    }
+
+    const now = this._nowMs();
+    const isCritical = Boolean(meta.critical || isDemo);
+
+    // Rule 1: <= 1 active voice at once
+    if (this.activeClipId !== null) {
+      if (!isCritical && !meta.bypassCooldown) {
+        return false;
+      }
+      this.cutActiveVoice();
+    }
+
+    // Rule 2: >= 3.5s cooldown between unit barks
+    if (!isDemo && !meta.bypassCooldown) {
+      const sinceStart = now - this.lastUnitBarkStartMs;
+      const sinceEnd = now - this.lastUnitBarkEndMs;
+      if (sinceStart < this.cooldownMs || sinceEnd < this.cooldownMs) {
+        return false;
+      }
+    }
+
+    const safeLang = lang === 'en' ? 'en' : 'ru';
+    const url = `./assets/audio/radio/${safeLang}/${clipId}.mp3`;
+    const callsign = safeLang === 'en' ? meta.csEn : meta.csRu;
+    const text = safeLang === 'en' ? meta.en : meta.ru;
+
+    const myToken = ++this._token;
+    this.activeClipId = clipId;
+    if (!isDemo && !meta.bypassCooldown) {
+      this.lastUnitBarkStartMs = now;
+    }
+    this.playHistory.push({
+      clipId,
+      lang: safeLang,
+      url,
+      callsign,
+      text,
+      startedAtMs: now
+    });
+
+    if (typeof onSubtitle === 'function' && !isDemo) {
+      onSubtitle(callsign, text);
+    }
+
+    soundEngine.playRadioClipUrl(url, { volume }).then(() => {
+      if (this._token === myToken && this.activeClipId === clipId) {
+        this.activeClipId = null;
+        if (!isDemo && !meta.bypassCooldown) {
+          this.lastUnitBarkEndMs = this._nowMs();
+        }
+      }
+    });
+
+    return true;
+  }
+}
+
+export const radioQueue = new RadioQueue();
+if (typeof window !== 'undefined') {
+  window.__gzRadioQueue = radioQueue;
+}
