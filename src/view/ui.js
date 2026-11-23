@@ -823,7 +823,7 @@ export class UIManager {
       setTxt('menu-mode-missions', t(lang, 'menu.fp_all_ops'));
 
       setTxt('menu-training-label', t(lang, 'menu.card_training_t'));
-      setTxt('menu-training-desc', t(lang, 'menu.card_training_d', { done: doneCount, total: tutTotal }));
+      setTxt('menu-training-desc', t(lang, 'menu.card_training_d', { done: doneCount, total: tutIds.length }));
       for (let li = 0; li < 3; li++) {
         const tutSc = TUTORIAL_SCENARIOS[li];
         const chip = this._el(`menu-tut-${li + 1}`);

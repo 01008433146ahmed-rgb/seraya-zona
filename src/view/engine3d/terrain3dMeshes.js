@@ -1276,7 +1276,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           // Distant shelterbelt tree cluster / rubble mound
           const mw = 2.8 + horizonRng() * 3.0;
           const mh = 1.0 + horizonRng() * 1.1;
-          solid.addBox(bx, -0.22 + mh * 0.45, bz, mw, mh, 1.8 + horizonRng() * 1.5, shadeCol(pal.tree, 0.68), {
+          solid.addBox(bx, -0.22 + mh * 0.45, bz, mw, mh, 1.8 + horizonRng() * 1.5, shadeCol(pal.grass, 0.62), {
             rotY: horizonRng() * 1.5,
             taperTopX: 0.62,
             taperTopZ: 0.62,
@@ -1299,7 +1299,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         } else if (roll < 0.88) {
           const tw = 3.0 + horizonRng() * 3.2;
           const th = 1.1 + horizonRng() * 1.1;
-          solid.addBox(bx, -0.22 + th * 0.45, bz, tw, th, 1.6 + horizonRng() * 1.2, shadeCol(pal.tree, 0.72), {
+          solid.addBox(bx, -0.22 + th * 0.45, bz, tw, th, 1.6 + horizonRng() * 1.2, shadeCol(pal.grass, 0.64), {
             rotY: horizonRng() * 1.5,
             taperTopX: 0.58,
             taperTopZ: 0.58,
