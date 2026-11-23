@@ -2067,11 +2067,12 @@ export class Renderer3D {
   }
 
   _ensureOverlayBuffer(state, uiState) {
-    const hl = state.highlights || {};
-    const mv = hl.move || [];
-    const at = hl.attack || [];
-    const sel = getSelectedUnit(state);
-    const hov = state.hoverTile;
+    const isDemoClean = Boolean(uiState?.cinemaDemoActive);
+    const hl = isDemoClean ? {} : (state.highlights || {});
+    const mv = isDemoClean ? [] : (hl.move || []);
+    const at = isDemoClean ? [] : (hl.attack || []);
+    const sel = isDemoClean ? null : getSelectedUnit(state);
+    const hov = isDemoClean ? null : state.hoverTile;
     const fog = state.fog?.player;
     const actMode = state.activeActionMode || 'normal';
     const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';

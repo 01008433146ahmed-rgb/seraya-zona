@@ -5087,10 +5087,46 @@ button, select {
 #game-screen.cinema-demo-mode #combat-log-wrap,
 #game-screen.cinema-demo-mode #hint-bar,
 #game-screen.cinema-demo-mode #tile-info,
+#game-screen.cinema-demo-mode #tile-telemetry,
 #game-screen.cinema-demo-mode #turn-sequence-bar,
 #game-screen.cinema-demo-mode #center-ability-bar,
-#game-screen.cinema-demo-mode #click-feedback {
+#game-screen.cinema-demo-mode #click-feedback,
+#game-screen.cinema-demo-mode #click-feedback-toast,
+#game-screen.cinema-demo-mode #praise-toast,
+#game-screen.cinema-demo-mode #hover-warn-pill,
+#game-screen.cinema-demo-mode #enemy-turn-banner,
+#game-screen.cinema-demo-mode #cinema-scene-pill,
+#game-screen.cinema-demo-mode .demo-bar-left,
+#game-screen.cinema-demo-mode #btn-demo-takeover {
   display: none !important;
+}
+
+/* Clean Shorts-ready Demo frame: ONLY a subtle translucent "Выход [Esc]" button at top-right! */
+#game-screen.cinema-demo-mode #cinema-demo-bar {
+  top: 14px !important;
+  right: 16px !important;
+  left: auto !important;
+  bottom: auto !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+#game-screen.cinema-demo-mode #btn-demo-exit {
+  background: rgba(10, 16, 26, 0.56) !important;
+  border: 1px solid rgba(226, 232, 240, 0.34) !important;
+  color: rgba(241, 245, 249, 0.90) !important;
+  padding: 6px 13px !important;
+  border-radius: 7px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  backdrop-filter: blur(5px);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+#game-screen.cinema-demo-mode #btn-demo-exit:hover {
+  background: rgba(15, 23, 42, 0.85) !important;
+  border-color: rgba(248, 250, 252, 0.65) !important;
 }
 
 /* ── Fix 4: Clean Newbie Welcome Card (Quiet Tutorial Reset + Lesson Next-Step Badge) ── */

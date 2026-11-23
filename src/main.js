@@ -5007,6 +5007,7 @@ export class GameLoop {
     }
 
     const lang = this.state?.lang || this.ui.lang || 'ru';
+    this._clearDemoFrameSelection();
     this.ui.setCinemaDemoMode(true, t(lang, 'demo.caption_breach'));
     this.ui.updateCinemaDemoOverlay?.(0.0, 1, 5, t(lang, 'demo.scene_short_1'));
     this.renderer?.resize();
@@ -5045,6 +5046,26 @@ export class GameLoop {
     this.renderer?.skipDuelCam?.();
     this.renderer?.skipStoryMoveCam?.();
     this.renderer?.hidePipCam?.();
+  }
+
+  _clearDemoFrameSelection() {
+    if (!this.state) return;
+    setSelectedUnit(this.state, null);
+    setHoverTile(this.state, null);
+    setActionMode(this.state, 'normal');
+    clearHighlights(this.state);
+    this.uiState.attackRangeGrid = null;
+    this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.targetCallouts = { available: [], blocked: [], all: [] };
+    this.uiState.abilityZone = null;
+    this.uiState.priorityTarget = null;
+    this.uiState.coverMagnetTile = null;
+    this.uiState.hoverPath = null;
+    this.uiState.hommStepTrail = null;
+    this.uiState.reconHoverTiles = null;
+    if (this.renderer?.renderer3d) {
+      this.renderer.renderer3d._overlaySig = '';
+    }
   }
 
   _scheduleDemoTimer(fn, ms) {
@@ -5120,6 +5141,10 @@ export class GameLoop {
     if (cam && !fpvActive && !storyCamActive && !duelCamActive && frame) {
       const hardCut = demo._lastSceneIdx !== frame.sceneIdx;
       demo._lastSceneIdx = frame.sceneIdx;
+      if (hardCut) {
+        // Instantly purge any yellow/red selection or highlight frames across every demo scene cut!
+        this._clearDemoFrameSelection();
+      }
       cam.centerOnTile(frame.targetX, frame.targetY, frame.targetElev, hardCut);
       cam.goalPitch = frame.pitch;
       cam.goalDistance = frame.distance;

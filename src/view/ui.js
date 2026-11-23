@@ -1256,8 +1256,15 @@ export class UIManager {
     const curtain = this._el('cinema-demo-curtain');
     if (gs) gs.classList.toggle('cinema-demo-mode', Boolean(active));
     if (bar) bar.classList.toggle('hidden', !active);
-    if (pill) pill.classList.toggle('hidden', !active);
-    if (active) this._el('tile-info')?.classList.add('hidden');
+    // Clean Shorts frame: keep scene pill, tile telemetry & all bottom bars hidden in demo mode!
+    if (pill) pill.classList.add('hidden');
+    if (active) {
+      this._el('tile-info')?.classList.add('hidden');
+      this._el('tile-telemetry')?.classList.add('hidden');
+      this._el('enemy-turn-banner')?.classList.add('hidden');
+      this._el('praise-toast')?.classList.add('hidden');
+      this._el('click-feedback-toast')?.classList.add('hidden');
+    }
     if (curtain && !active) curtain.style.opacity = '0';
     if (active) {
       this.hideAllTransientOverlays();
@@ -1268,7 +1275,7 @@ export class UIManager {
       const capEl = this._el('demo-caption');
       if (badge) badge.textContent = t(lang, 'demo.badge');
       if (takeBtn) takeBtn.textContent = t(lang, 'demo.takeover');
-      if (exitBtn) exitBtn.textContent = t(lang, 'demo.exit');
+      if (exitBtn) exitBtn.textContent = t(lang, 'demo.exit_esc');
       if (capEl && caption) capEl.textContent = caption;
       const pa = this._el('phase-announce');
       if (pa) pa.classList.remove('vis');

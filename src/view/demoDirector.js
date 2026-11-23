@@ -57,8 +57,24 @@ export function computeDemoTransitionAlpha(sec) {
 }
 
 /**
+ * Clamp any Cinema Demo camera focus strictly inside the dense central urban core
+ * so the empty grey void outside the map grid NEVER enters the frame for even 1 frame!
+ */
+export function clampDemoUrbanFocus(state, x, y, marginX = 4.5, marginY = 3.5) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const effX = Math.min(marginX, Math.max(1, (W - 2) * 0.32));
+  const effY = Math.min(marginY, Math.max(1, (H - 2) * 0.30));
+  return {
+    x: clamp(x, effX, W - 1 - effX),
+    y: clamp(y, effY, H - 1 - effY)
+  };
+}
+
+/**
  * Score a candidate camera yaw around target (tx, ty) along a corridor of length `distTiles`:
- * heavily favors open roads/avenues and strongly penalizes tall buildings or map borders near the lens!
+ * heavily favors open roads/avenues and strongly penalizes tall buildings or map borders near the lens
+ * (both behind the lens and beyond the target so empty grey map borders NEVER appear in Shorts!).
  */
 export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles = 4.2) {
   if (!state || !state.grid) return preferredYaw;
@@ -79,17 +95,23 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
     const dirY = Math.cos(yaw);
     let score = 0;
 
+    // Penalize looking toward empty map edges beyond target
+    const farX = tx - dirX * (distTiles * 1.15);
+    const farY = ty - dirY * (distTiles * 1.15);
+    const farEdge = Math.min(farX, W - 1 - farX, farY, H - 1 - farY);
+    if (farEdge < 2.2) score -= (2.2 - farEdge) * 24;
+
     for (let s = 1; s <= 5; s++) {
       const frac = s / 5;
       const gx = Math.round(tx + dirX * distTiles * frac);
       const gy = Math.round(ty + dirY * distTiles * frac);
       if (!isInBounds(state, gx, gy)) {
-        score -= 32 * frac;
+        score -= 48 * frac;
         continue;
       }
-      // Prefer looking inward across city blocks rather than toward map edge
+      // Prefer looking inward across dense city blocks rather than toward map edge
       const edgeDist = Math.min(gx, W - 1 - gx, gy, H - 1 - gy);
-      if (edgeDist < 2) score -= 14 * frac;
+      if (edgeDist < 3) score -= (3 - edgeDist) * 18 * frac;
       const tile = getTile(state, gx, gy);
       const tp = tile?.type || 'grass';
       if (tp === 'road' || tp === 'bridge') {
@@ -200,17 +222,17 @@ export function selectDemoActors(state) {
     }
   }
 
-  // 2. Intact tall 9-story apartment block in north-central Bakhmut for Scene 2 Mortar Roof Collapse!
+  // 2. Intact tall 9-story apartment block (`building`) in central Bakhmut for Scene 2 Mortar Roof Collapse!
   const anchorX = Math.round(W * 0.52);
-  const anchorY = Math.round(H * 0.38);
+  const anchorY = Math.round(H * 0.42);
   let targetBldg = null;
   let bestD = Infinity;
+  // Pass 1: strictly prefer `tile.type === 'building'` in central dense core so mortar collapses a real multi-story roof!
   for (let gy = 3; gy <= H - 4; gy++) {
-    for (let gx = 3; gx <= W - 4; gx++) {
+    for (let gx = 4; gx <= W - 5; gx++) {
       if (gx === assaultBldg.x && gy === assaultBldg.y) continue;
       const tl = getTile(state, gx, gy);
-      if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
-      // Favor building with an adjacent open tile so enemy APC/crew sits visibly right beside it!
+      if (!tl || tl.type !== 'building') continue;
       const hasOpenAdj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
         const nb = getTile(state, gx + dx, gy + dy);
         return nb && (nb.type === 'road' || nb.type === 'grass' || nb.type === 'ruins');
@@ -219,6 +241,21 @@ export function selectDemoActors(state) {
       if (d < bestD) {
         bestD = d;
         targetBldg = { x: gx, y: gy };
+      }
+    }
+  }
+  // Pass 2 fallback: accept any `building` / `urban_block` if Pass 1 found none
+  if (!targetBldg) {
+    for (let gy = 2; gy <= H - 3; gy++) {
+      for (let gx = 2; gx <= W - 3; gx++) {
+        if (gx === assaultBldg.x && gy === assaultBldg.y) continue;
+        const tl = getTile(state, gx, gy);
+        if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
+        const d = Math.hypot(gx - anchorX, gy - anchorY);
+        if (d < bestD) {
+          bestD = d;
+          targetBldg = { x: gx, y: gy };
+        }
       }
     }
   }
@@ -265,7 +302,7 @@ export function selectDemoActors(state) {
     mortarAdjEnemyPos,
     fpvCenterTargetPos,
     scene1TargetPos: scene1Apc ? { x: scene1Apc.x, y: scene1Apc.y } : { x: targetBldg.x, y: targetBldg.y },
-    scene2TargetPos: mortarAdjEnemyPos,
+    scene2TargetPos: { x: targetBldg.x, y: targetBldg.y },
     scene3TargetPos: fpvCenterTargetPos,
     scene4TargetPos: scene4Enemy ? { x: scene4Enemy.x, y: scene4Enemy.y } : { x: targetBldg.x, y: targetBldg.y }
   };
@@ -300,8 +337,9 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const assPos = resolvePos(demo.heroAssaultId, demo.assaultBldg);
     const bldg = demo.assaultBldg || { x: assPos.x, y: assPos.y };
     const entered = sec >= 4.25;
-    const orbit = entered ? Math.sin((sec - 4.25) * 0.42) * 0.24 : 0;
-    const yaw = pickOpenStreetYaw(state, bldg.x, bldg.y, 0.35 + orbit, 3.8);
+    const clamped1 = clampDemoUrbanFocus(state, entered ? bldg.x : assPos.x, entered ? bldg.y : assPos.y);
+    const orbit = entered ? Math.sin((sec - 4.25) * 0.42) * 0.20 : 0;
+    const yaw = pickOpenStreetYaw(state, clamped1.x, clamped1.y, 0.35 + orbit, 3.8);
     return {
       sceneIdx: 0,
       sceneNumber: 1,
@@ -309,12 +347,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       transitionAlpha,
       focusKind: 'unit',
       focusEntityId: assPos.uid ?? 'breach_1',
-      targetX: entered ? bldg.x : assPos.x,
-      targetY: entered ? bldg.y : assPos.y,
+      targetX: clamped1.x,
+      targetY: clamped1.y,
       targetElev: entered ? 1.05 : 0.55,
       yaw,
-      pitch: entered ? 0.46 : 0.44,
-      distance: entered ? 15.2 : 14.6,
+      pitch: entered ? 0.54 : 0.52,
+      distance: entered ? 14.6 : 14.2,
       captionKey: sec < 4.25 ? 'demo.caption_breach' : 'demo.caption_breach_done'
     };
   }
@@ -324,9 +362,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const mortarPos = resolvePos(demo.heroMortarId);
     const bldg = demo.targetBldg || demo.scene2TargetPos;
     const dirYaw = Math.atan2(mortarPos.x - bldg.x, mortarPos.y - bldg.y);
-    const afterImpact = sec >= 12.6;
-    const drift = afterImpact ? (sec - 12.6) * 0.06 : 0;
-    const yaw = pickOpenStreetYaw(state, afterImpact ? bldg.x : mortarPos.x, afterImpact ? bldg.y : mortarPos.y, dirYaw + 0.28 + drift, 4.2);
+    const afterImpact = sec >= 11.4;
+    const rawTgtX = afterImpact ? bldg.x : lerp(mortarPos.x, bldg.x, smoothstep(9.0, 11.4, sec));
+    const rawTgtY = afterImpact ? bldg.y : lerp(mortarPos.y, bldg.y, smoothstep(9.0, 11.4, sec));
+    const clamped2 = clampDemoUrbanFocus(state, rawTgtX, rawTgtY);
+    const drift = afterImpact ? (sec - 11.4) * 0.045 : 0;
+    const yaw = pickOpenStreetYaw(state, clamped2.x, clamped2.y, dirYaw + 0.24 + drift, 4.0);
     return {
       sceneIdx: 1,
       sceneNumber: 2,
@@ -334,12 +375,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       transitionAlpha,
       focusKind: 'unit',
       focusEntityId: mortarPos.uid ?? 'mortar_2',
-      targetX: afterImpact ? bldg.x : mortarPos.x,
-      targetY: afterImpact ? bldg.y : mortarPos.y,
-      targetElev: afterImpact ? 1.05 : 0.45,
+      targetX: clamped2.x,
+      targetY: clamped2.y,
+      targetElev: afterImpact ? 1.15 : 0.55,
       yaw,
-      pitch: afterImpact ? 0.48 : 0.45,
-      distance: afterImpact ? 16.2 : 14.8,
+      pitch: afterImpact ? 0.55 : 0.52,
+      distance: afterImpact ? 15.0 : 14.4,
       captionKey: sec < 11.4 ? 'demo.caption_mortar_load' : sec < 13.4 ? 'demo.caption_3' : 'demo.caption_4'
     };
   }
@@ -352,7 +393,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const fired = sec >= 21.4;
     const midX = lerp(tankPos.x, apcPos.x, fired ? 0.65 : 0.42);
     const midY = lerp(tankPos.y, apcPos.y, fired ? 0.65 : 0.42);
-    const yaw = pickOpenStreetYaw(state, midX, midY, streetAxisYaw + 0.58, 4.0);
+    const clamped3 = clampDemoUrbanFocus(state, midX, midY);
+    const yaw = pickOpenStreetYaw(state, clamped3.x, clamped3.y, streetAxisYaw + 0.58, 3.8);
     return {
       sceneIdx: 2,
       sceneNumber: 3,
@@ -360,12 +402,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       transitionAlpha,
       focusKind: 'unit',
       focusEntityId: tankPos.uid ?? 'tank_3',
-      targetX: midX,
-      targetY: midY,
+      targetX: clamped3.x,
+      targetY: clamped3.y,
       targetElev: 0.48,
       yaw,
-      pitch: 0.44,
-      distance: fired ? 15.8 : 15.0,
+      pitch: 0.53,
+      distance: fired ? 14.8 : 14.4,
       captionKey: sec < 21.2 ? 'demo.caption_1' : 'demo.caption_2'
     };
   }
@@ -379,7 +421,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const firedAtgm = sec >= 32.8;
     const tx = firedAtgm ? lerp(cacheP.x, ePos.x, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.x, cacheP.x, u);
     const ty = firedAtgm ? lerp(cacheP.y, ePos.y, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.y, cacheP.y, u);
-    const yaw = pickOpenStreetYaw(state, tx, ty, -0.42, 3.6);
+    const clamped4 = clampDemoUrbanFocus(state, tx, ty);
+    const yaw = pickOpenStreetYaw(state, clamped4.x, clamped4.y, -0.42, 3.6);
     return {
       sceneIdx: 3,
       sceneNumber: 4,
@@ -387,12 +430,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       transitionAlpha,
       focusKind: 'unit',
       focusEntityId: sqPos.uid ?? 'cache_4',
-      targetX: tx,
-      targetY: ty,
+      targetX: clamped4.x,
+      targetY: clamped4.y,
       targetElev: 0.48,
       yaw,
-      pitch: 0.46,
-      distance: firedAtgm ? 15.6 : 14.5,
+      pitch: 0.54,
+      distance: firedAtgm ? 14.8 : 14.3,
       captionKey: sec < 29.6 ? 'demo.caption_cache' : sec < 32.4 ? 'demo.caption_cache_supply' : 'demo.caption_cache_open'
     };
   }
@@ -402,9 +445,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
   const centerTarget = demo.fpvCenterTargetPos || demo.scene3TargetPos;
   const tgt3Pos = resolvePos(demo.scene3TankId, centerTarget);
   const flyU = smoothstep(36.0, 41.4, sec);
-  const tx = lerp(fpvPos.x, tgt3Pos.x, flyU);
-  const ty = lerp(fpvPos.y, tgt3Pos.y, flyU);
-  const yaw = pickOpenStreetYaw(state, tgt3Pos.x, tgt3Pos.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.6);
+  const clamped5 = clampDemoUrbanFocus(state, lerp(fpvPos.x, tgt3Pos.x, flyU), lerp(fpvPos.y, tgt3Pos.y, flyU));
+  const yaw = pickOpenStreetYaw(state, clamped5.x, clamped5.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.6);
   return {
     sceneIdx: 4,
     sceneNumber: 5,
@@ -412,12 +454,12 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     transitionAlpha,
     focusKind: 'fpv',
     focusEntityId: tgt3Pos.uid ?? fpvPos.uid ?? 'fpv_chase_5',
-    targetX: tx,
-    targetY: ty,
+    targetX: clamped5.x,
+    targetY: clamped5.y,
     targetElev: lerp(1.05, 0.48, flyU),
     yaw,
-    pitch: 0.47,
-    distance: 15.4,
+    pitch: 0.54,
+    distance: 14.6,
     captionKey: 'demo.caption_5'
   };
 }
