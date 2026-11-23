@@ -122,8 +122,36 @@ export class UIManager {
     return this.battleGuide.open(state || this.lastState, opts);
   }
 
-  hideBattleGuide() {
-    return this.battleGuide.close();
+  hideBattleGuide(silent = false) {
+    return silent ? this.battleGuide.closeSilent() : this.battleGuide.close();
+  }
+
+  /**
+   * Stage 3 Overlay Isolation: unconditionally dismisses every transient HUD popover,
+   * Commander Tablet, 4-step turn sequence bar, Vanguard/Supply quick buttons, and drawers
+   * on screen transitions (Main Menu, 3D Hangar, Cinema Demo, Victory/Defeat).
+   */
+  hideAllTransientOverlays() {
+    this.battleGuide?.closeSilent();
+    this._el('turn-sequence-bar')?.classList.add('hidden');
+    this._el('turn-rhythm-bar')?.classList.add('hidden');
+    const gfxPopMenu = this._el('gfx-popover-menu');
+    const gfxPopBtn = this._el('btn-gfx-popover');
+    if (gfxPopMenu) gfxPopMenu.classList.add('hidden');
+    if (gfxPopBtn) gfxPopBtn.setAttribute('aria-expanded', 'false');
+    this._el('cmd-more-panel')?.classList.remove('open');
+    this._el('btn-deploy-vanguard')?.classList.add('hidden');
+    this._el('btn-supply-follow')?.classList.add('hidden');
+    this._el('guide-banner')?.classList.add('hidden');
+    this._el('mode-banner')?.classList.add('hidden');
+    this._el('missions-drawer')?.classList.add('hidden');
+    this._el('training-drawer')?.classList.add('hidden');
+    this._el('menu-mode-missions')?.classList.remove('is-open');
+    this._el('hero-start-tut1-btn')?.classList.remove('is-open');
+    this.hideIntelPopover();
+    this.hideClickFeedback();
+    this.updateHoverWarning(0, 0, '');
+    this._hideGlossTooltip();
   }
 
   isBattleGuideOpen() {
@@ -494,14 +522,8 @@ export class UIManager {
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
-    this._el('missions-drawer')?.classList.add('hidden');
-    this._el('training-drawer')?.classList.add('hidden');
-    this._el('battle-guide-modal')?.classList.add('hidden');
+    this.hideAllTransientOverlays();
     this._pendingGuardScenarioId = null;
-    this.hideClickFeedback();
-    this.updateHoverWarning(0, 0, '');
-    this._hideGlossTooltip();
-    this.hideIntelPopover();
     this._showScreen('title-screen');
     this.renderTitleScreen();
   }
@@ -1233,6 +1255,7 @@ export class UIManager {
     if (pill) pill.classList.toggle('hidden', !active);
     if (curtain && !active) curtain.style.opacity = '0';
     if (active) {
+      this.hideAllTransientOverlays();
       const lang = this.lang || 'ru';
       const badge = this._el('demo-badge');
       const takeBtn = this._el('btn-demo-takeover');
@@ -2377,11 +2400,15 @@ export class UIManager {
     }
     const seqBar = this._el('turn-sequence-bar');
     if (seqBar) {
-      const seqState = uiState.turnSequenceState || computeTurnSequenceState(state, uiState.turnStepTracker || {});
-      renderTurnSequenceBar(seqBar, state, seqState, lang, (step) => {
-        this.handlers.onUiClick?.();
-        this.handlers.onTurnSequenceStepClick?.(step);
-      });
+      if (uiState.cinemaDemoActive || state.over) {
+        seqBar.classList.add('hidden');
+      } else {
+        const seqState = uiState.turnSequenceState || computeTurnSequenceState(state, uiState.turnStepTracker || {});
+        renderTurnSequenceBar(seqBar, state, seqState, lang, (step) => {
+          this.handlers.onUiClick?.();
+          this.handlers.onTurnSequenceStepClick?.(step);
+        });
+      }
     }
     const bgBtn = this._el('btn-battle-guide');
     const bgLbl = this._el('btn-battle-guide-lbl');
@@ -2471,13 +2498,13 @@ export class UIManager {
     }
     const vanBtn = this._el('btn-deploy-vanguard');
     if (vanBtn) {
-      const showVan = Boolean(uiState.vanguardDeployAvailable && state.activeTeam === 'player' && !state.over);
+      const showVan = Boolean(uiState.vanguardDeployAvailable && !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over);
       vanBtn.classList.toggle('hidden', !showVan);
       vanBtn.textContent = t(lang, 'smart_hq.btn_deploy_vanguard');
     }
     const supBtn = this._el('btn-supply-follow');
     if (supBtn) {
-      const showSup = Boolean(uiState.supplyFollowAvailable && state.activeTeam === 'player' && !state.over);
+      const showSup = Boolean(uiState.supplyFollowAvailable && !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over);
       supBtn.classList.toggle('hidden', !showSup);
       supBtn.textContent = t(lang, 'smart_hq.btn_supply_follow');
     }
@@ -3946,6 +3973,7 @@ export class UIManager {
     this.lastState = state;
     this.lastAarData = aarData || this.lastAarData || {};
     this.hideOpsBriefing();
+    this.hideAllTransientOverlays();
 
     const lang = state.lang || this.lang;
     const isWin = state.winner === 'player';

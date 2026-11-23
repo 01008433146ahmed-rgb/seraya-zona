@@ -459,6 +459,11 @@ export class BattleBriefingGuide {
     return true;
   }
 
+  closeSilent() {
+    this.openState = false;
+    this._el('battle-guide-modal')?.classList.add('hidden');
+  }
+
   goToPage(idx) {
     const next = Math.max(0, Math.min(this.totalPages - 1, idx));
     if (next !== this.pageIndex) {

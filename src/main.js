@@ -299,6 +299,7 @@ export class GameLoop {
     this._bindMinimapInput(minimap);
     window.addEventListener('resize', () => this.renderer?.resize());
     window.addEventListener('keydown', (e) => this._handleKeyDown(e));
+    this._bindLifecyclePauseGuards();
 
     this.ui.setProgress?.(this.profile);
     if (this.profile.settings?.lang) {
@@ -1263,9 +1264,14 @@ export class GameLoop {
 
   setGraphicsMode(mode) {
     if (mode !== 'schematic' && mode !== 'hd25d' && mode !== '3d') return;
+    // Safely settle any active action cameras before switching renderer backend so camera never locks at ground level!
     if (this.renderer?.isPreBattleFlyoverActive?.()) {
       this.skipPreBattleFlyover();
     }
+    this.renderer?.skipDuelCam?.();
+    this.renderer?.skipStoryMoveCam?.();
+    this.renderer?.renderer3d?.stopInWorldFpvStrike?.();
+    this.uiState.squadEyeActive = false;
     this.uiState.graphicsMode = mode;
     this._savedGfxMode = mode;
     this.ui._lastGfxMode = mode;
@@ -1276,6 +1282,10 @@ export class GameLoop {
         this.renderer?.resize();
         this.uiState.tilt3dPreset = 'std';
         this.renderer?.alignCamera3DToFullOverview(this.state, false);
+        const cam = this.renderer?.renderer3d?.camera;
+        if (cam && cam.goalPitch < 0.663) {
+          cam.goalPitch = 0.698; // Keep >= 38° readable tactical pitch
+        }
       }
       this.ui.updateHud(this.state, this.uiState);
       if (this.inGame && this.renderer) {
@@ -1533,6 +1543,7 @@ export class GameLoop {
 
   openHangar3D(opts = {}) {
     soundEngine.init();
+    this.ui.hideAllTransientOverlays?.();
     const lang = this.state?.lang || this.ui?.lang || 'ru';
     const fromBattle = Boolean(this.inGame && this.state && !this._cinemaDemo?.active);
     hangar3d.onInspectRecorded = (tid) => {
@@ -2560,6 +2571,7 @@ export class GameLoop {
   _finishMatch() {
     this._pendingVictoryAfterFpv = false;
     if (!this.state) return;
+    this.ui.hideAllTransientOverlays?.();
     this._recordTurnSnapshot();
     soundEngine.stopCamAudio();
     let earnedStars = 0;
@@ -4961,19 +4973,71 @@ export class GameLoop {
     }
   }
 
+  _bindLifecyclePauseGuards() {
+    if (typeof document === 'undefined' || typeof window === 'undefined' || this._lifecycleBound) return;
+    this._lifecycleBound = true;
+    const onHide = () => this.pauseForBackground();
+    const onShow = () => {
+      if (!document.hidden) this.resumeFromBackground();
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) onHide();
+      else onShow();
+    });
+    window.addEventListener('blur', onHide);
+    window.addEventListener('focus', onShow);
+  }
+
+  pauseForBackground() {
+    if (this._bgPaused) return;
+    this._bgPaused = true;
+    this._bgPausedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this._cinemaDemo?.active && this._cinemaDemo.pausedAtMs == null) {
+      this._cinemaDemo.pausedAtMs = this._bgPausedAtMs;
+    }
+    soundEngine.suspendForBackground?.();
+  }
+
+  resumeFromBackground() {
+    if (!this._bgPaused) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this._bgPaused = false;
+    if (this._cinemaDemo?.active && this._cinemaDemo.pausedAtMs != null) {
+      const pausedDur = Math.max(0, now - this._cinemaDemo.pausedAtMs);
+      this._cinemaDemo.startMs += pausedDur;
+      this._cinemaDemo.pausedAtMs = null;
+    }
+    // Reset render clock so next frame has zero delta-time spike!
+    this._lastFrameTs = now;
+    if (this.renderer) this.renderer._lastFrameMs = now;
+    soundEngine.resumeFromBackground?.();
+    if (!this.rafId) {
+      this._startRenderLoop();
+    }
+  }
+
   _startRenderLoop() {
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    let lastFrameTs = performance.now();
+    if (this._bgPaused) return;
+    this._lastFrameTs = performance.now();
     let fpsAccumMs = 0;
     let fpsFrames = 0;
     const tick = () => {
+      if (this._bgPaused) {
+        this.rafId = null;
+        return;
+      }
       this.rafId = requestAnimationFrame(tick);
       const nowTs = performance.now();
-      const dtFrame = Math.max(1, nowTs - lastFrameTs);
-      lastFrameTs = nowTs;
+      const dtFrame = Math.min(80, Math.max(1, nowTs - (this._lastFrameTs || nowTs)));
+      this._lastFrameTs = nowTs;
       fpsAccumMs += dtFrame;
       fpsFrames++;
       if (fpsAccumMs >= 450) {

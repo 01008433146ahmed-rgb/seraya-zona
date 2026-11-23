@@ -2536,6 +2536,9 @@ export class Renderer3D {
     gl.useProgram(sh.shadow.prog);
 
     const mvp = new Float32Array(16);
+    for (let ai = 0; ai < 4; ai++) {
+      if (ai !== sh.shadow.a.aPos) gl.disableVertexAttribArray(ai);
+    }
     for (let i = 0; i < drawList.length; i++) {
       const item = drawList[i];
       if (!item.buf || !item.buf.count) continue;
@@ -4157,12 +4160,19 @@ export class Renderer3D {
 
     const drawQuad = (progLoc) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, sh.quadBuf);
+      for (let ai = 0; ai < 4; ai++) {
+        if (ai !== progLoc.a.aQuadPos) gl.disableVertexAttribArray(ai);
+      }
       if (progLoc.a.aQuadPos >= 0) {
         gl.enableVertexAttribArray(progLoc.a.aQuadPos);
         gl.vertexAttribPointer(progLoc.a.aQuadPos, 2, gl.FLOAT, false, 0, 0);
       }
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     };
+
+    // Unbind textures before ping-pong FBO transitions to prevent any WebGL2 feedback loop!
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
 
     // Pass 1: HDR Bright Extract -> bloomFboA (half-res)
     gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboA);
@@ -4175,6 +4185,8 @@ export class Renderer3D {
     drawQuad(sh.postExtract);
 
     // Pass 2: Horizontal Gaussian Blur -> bloomFboB
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboB);
     gl.useProgram(sh.postBlur.prog);
     gl.activeTexture(gl.TEXTURE0);
@@ -4184,6 +4196,8 @@ export class Renderer3D {
     drawQuad(sh.postBlur);
 
     // Pass 3: Vertical Gaussian Blur -> bloomFboA
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sh.bloomFboA);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sh.bloomTexB);

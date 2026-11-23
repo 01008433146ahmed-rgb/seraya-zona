@@ -23,8 +23,38 @@ export class SoundEngine {
     this._ambientWeather = 'clear';
     this._rumbleTimer = null;
     this._unlockBound = false;
+    this._bgSuspended = false;
 
     this._bindFirstGestureUnlock();
+  }
+
+  /**
+   * VK Play compliance: immediately suspend WebAudio context (radio hiss, engines, breathing,
+   * ambient wind) when browser tab is hidden or window loses focus.
+   */
+  suspendForBackground() {
+    this._bgSuspended = true;
+    if (this.ctx && this.ctx.state === 'running') {
+      try {
+        this.ctx.suspend().catch(() => {});
+      } catch {
+        // ignore WebAudio state race
+      }
+    }
+  }
+
+  /**
+   * Resume WebAudio context smoothly when tab/window regains focus (respecting mute flag).
+   */
+  resumeFromBackground() {
+    this._bgSuspended = false;
+    if (!this.muted && this.ctx && this.ctx.state === 'suspended') {
+      try {
+        this.ctx.resume().catch(() => {});
+      } catch {
+        // ignore WebAudio state race
+      }
+    }
   }
 
   /** @private */

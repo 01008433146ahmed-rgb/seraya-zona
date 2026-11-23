@@ -960,6 +960,10 @@ export class VfxSystem3D {
     gl.enable(gl.BLEND);
     gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
 
+    const usedAttribs = new Set([Vp.a.aPos, Vp.a.aUv, Vp.a.aCol]);
+    for (let ai = 0; ai < 4; ai++) {
+      if (!usedAttribs.has(ai)) gl.disableVertexAttribArray(ai);
+    }
     if (Vp.a.aPos >= 0) {
       gl.enableVertexAttribArray(Vp.a.aPos);
       gl.vertexAttribPointer(Vp.a.aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);

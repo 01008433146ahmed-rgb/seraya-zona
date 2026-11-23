@@ -17,7 +17,9 @@ const DEFAULT_SETTINGS = {
   flyoverEnabled: true,
   autoCycleUnit: true,
   duelCamEnabled: true,
-  moveCamMode: 'mini_film'
+  moveCamMode: 'mini_film',
+  smartHqAuto: true,
+  buildingCutawayMode: 'auto'
 };
 
 function sanitizeProfile(raw) {
@@ -51,6 +53,10 @@ function sanitizeProfile(raw) {
     if (typeof s.duelCamEnabled === 'boolean') out.settings.duelCamEnabled = s.duelCamEnabled;
     if (s.moveCamMode === 'mini_film' || s.moveCamMode === 'assault_only' || s.moveCamMode === 'hq') {
       out.settings.moveCamMode = s.moveCamMode;
+    }
+    if (typeof s.smartHqAuto === 'boolean') out.settings.smartHqAuto = s.smartHqAuto;
+    if (s.buildingCutawayMode === 'auto' || s.buildingCutawayMode === 'always_low' || s.buildingCutawayMode === 'full') {
+      out.settings.buildingCutawayMode = s.buildingCutawayMode;
     }
   }
 
@@ -258,10 +264,13 @@ export function resetTutorialProgress() {
 /**
  * Save/load active battle snapshot for the Main Menu "ПРОДОЛЖИТЬ БОЙ" button.
  */
+const MAX_ACTIVE_MATCH_BYTES = 512 * 1024; // 512 KB quota safety ceiling for VK Play WebViews
+
 export function saveActiveMatch(serializedState, meta = {}) {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return false;
     if (!serializedState || typeof serializedState !== 'string') return false;
+    if (serializedState.length > MAX_ACTIVE_MATCH_BYTES) return false;
     const payload = {
       v: 1,
       savedAt: Date.now(),
@@ -270,9 +279,13 @@ export function saveActiveMatch(serializedState, meta = {}) {
       stage: Math.max(1, Math.floor(Number(meta.stage) || 1)),
       stateJson: serializedState
     };
-    window.localStorage.setItem(ACTIVE_MATCH_KEY, JSON.stringify(payload));
+    const encoded = JSON.stringify(payload);
+    if (encoded.length > MAX_ACTIVE_MATCH_BYTES) return false;
+    window.localStorage.setItem(ACTIVE_MATCH_KEY, encoded);
     return true;
   } catch {
+    // Recover safely from QuotaExceededError without crashing gameplay
+    try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return false;
   }
 }
@@ -281,11 +294,18 @@ export function loadActiveMatch() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
     const raw = window.localStorage.getItem(ACTIVE_MATCH_KEY);
-    if (!raw) return null;
+    if (!raw || raw.length > MAX_ACTIVE_MATCH_BYTES) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.stateJson !== 'string') return null;
+    // Validate inner serialized state JSON is non-corrupted before exposing to UI
+    const inner = JSON.parse(parsed.stateJson);
+    if (!inner || typeof inner !== 'object' || !Array.isArray(inner.grid)) {
+      window.localStorage.removeItem(ACTIVE_MATCH_KEY);
+      return null;
+    }
     return parsed;
   } catch {
+    try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return null;
   }
 }
