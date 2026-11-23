@@ -49,6 +49,135 @@ export const OPEN_EXPOSED_TERRAIN_SET = new Set([
 
 export const FOG_SAFETY_MARGIN_TILES = 3;
 
+/**
+ * Strict Combat Turn Priority Order (Block 2):
+ *   0: Recon drones (rec, uav, sat) — ALWAYS start turn first to clear fog!
+ *   1: Assault groups & Infantry (ass, inf, par) — seize cover & buildings
+ *   2: Tanks, APCs & ATGMs (tnk, apc, ifv, atg, tec, hel) — armor spearhead
+ *   3: Mortars & Strike FPVs (mor, mrl, fpv, fpv_fiber, bmb, aid, crm, bal, sbm) — fire support
+ *   4: Sappers & Supply Truck / Rear (eng, supply_truck, ew, rer_station, for) — engineering & logistics
+ */
+export function getSquadTurnPriorityRank(typeId) {
+  switch (typeId) {
+    case 'rec':
+    case 'uav':
+    case 'sat':
+      return 0;
+    case 'ass':
+    case 'inf':
+    case 'par':
+      return 1;
+    case 'tnk':
+    case 'apc':
+    case 'ifv':
+    case 'atg':
+    case 'tec':
+    case 'hel':
+      return 2;
+    case 'mor':
+    case 'mrl':
+    case 'fpv':
+    case 'fpv_fiber':
+    case 'bmb':
+    case 'aid':
+    case 'crm':
+    case 'bal':
+    case 'sbm':
+      return 3;
+    case 'eng':
+    case 'supply_truck':
+    case 'ew':
+    case 'rer_station':
+    case 'for':
+    default:
+      return 4;
+  }
+}
+
+export function isSquadFreshFullAp(unit) {
+  if (!unit || !unit.alive) return false;
+  const maxAp = unit.maxAp || 1;
+  return !unit.moved && !unit.acted && (unit.ap || 0) >= maxAp - 0.01;
+}
+
+/**
+ * Sort actionable squads so untouched full-AP squads ALWAYS precede partially-moved squads,
+ * and within each tier follow strict tactical priority:
+ *   1) Recon -> 2) Assault & Infantry -> 3) Armor & ATGM -> 4) Mortar & Strike FPV -> 5) Sappers & Supply
+ */
+export function sortSquadsByTacticalPriority(units) {
+  if (!Array.isArray(units) || units.length <= 1) return Array.isArray(units) ? [...units] : [];
+  return [...units].sort((a, b) => {
+    const freshA = isSquadFreshFullAp(a) ? 0 : 1;
+    const freshB = isSquadFreshFullAp(b) ? 0 : 1;
+    if (freshA !== freshB) return freshA - freshB;
+
+    const rankA = getSquadTurnPriorityRank(a.typeId);
+    const rankB = getSquadTurnPriorityRank(b.typeId);
+    if (rankA !== rankB) return rankA - rankB;
+
+    // Within Assault & Infantry tier, prefer Assault (ass) slightly ahead of line infantry (inf)
+    if (rankA === 1 && a.typeId !== b.typeId) {
+      const sub = (id) => (id === 'ass' ? 0 : id === 'inf' ? 1 : 2);
+      if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
+    }
+    // Within Sappers & Supply tier, put Sappers (eng) before Supply Truck
+    if (rankA === 4 && a.typeId !== b.typeId) {
+      const sub = (id) => (id === 'eng' ? 0 : id === 'supply_truck' ? 1 : 2);
+      if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
+    }
+    return (a.uid || 0) - (b.uid || 0);
+  });
+}
+
+/**
+ * Pick the initial squad to auto-select at Turn 1 / start of every Player Turn:
+ * ALWAYS selects the first available Recon UAV (`rec` / `uav`) so the player opens by scouting fog!
+ */
+export function pickFirstTurnSquad(state, readyUnits = null) {
+  const pool = Array.isArray(readyUnits)
+    ? readyUnits.filter((u) => u && u.alive && (u.ap || 0) >= 1)
+    : getAliveUnits(state, 'player').filter((u) => {
+        const def = getUnitType(u.typeId);
+        return def && !def.staticObj && u.embarkedInId == null && (u.ap || 0) >= 1;
+      });
+  if (!pool.length) return null;
+  const recon = pool.find((u) => u.typeId === 'rec' || u.typeId === 'uav');
+  if (recon) return recon;
+  return sortSquadsByTacticalPriority(pool)[0] || null;
+}
+
+/**
+ * Pick the next squad for auto-switch (after 0.45s) or Tab cycling:
+ * - Never loops back to a half-moved unit while untouched full-AP squads (e.g. fresh Assault 4/4 AP) exist!
+ * - Strictly respects tactical echelon order 1..5.
+ */
+export function pickNextPrioritySquad(state, readyUnits, currentUnitId = null, visitedIds = null) {
+  const pool = (Array.isArray(readyUnits) ? readyUnits : []).filter((u) => u && u.alive);
+  if (!pool.length) return null;
+
+  const others = currentUnitId != null ? pool.filter((u) => u.uid !== currentUnitId) : pool;
+  const candidates = others.length > 0 ? others : pool;
+  const sorted = sortSquadsByTacticalPriority(candidates);
+
+  // Separate untouched full-AP squads from partially-moved squads
+  const freshAll = sorted.filter((u) => isSquadFreshFullAp(u));
+  if (freshAll.length > 0) {
+    if (visitedIds instanceof Set && visitedIds.size > 0) {
+      const freshUnvisited = freshAll.filter((u) => !visitedIds.has(u.uid));
+      if (freshUnvisited.length > 0) return freshUnvisited[0];
+    }
+    return freshAll[0];
+  }
+
+  // Only partially-moved squads remain: prefer unvisited ones so Tab never ping-pongs the same squad
+  if (visitedIds instanceof Set && visitedIds.size > 0) {
+    const partialUnvisited = sorted.filter((u) => !visitedIds.has(u.uid));
+    if (partialUnvisited.length > 0) return partialUnvisited[0];
+  }
+  return sorted[0];
+}
+
 export function isDroneUnit(unitOrType) {
   const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
   if (!typeId) return false;

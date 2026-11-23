@@ -1764,6 +1764,8 @@ export const I18N = {
     // ── Commander Tactical Briefing Tablet & Turn Sequence Bar ──
     'hud.battle_guide_btn': 'Механика боя',
     'hud.battle_guide_title': 'Открыть тактический планшет командира: состав, порядок хода и сетка ударов',
+    'hud.contact_alert': '⚠ КОНТАКТ!',
+    'hud.supply_maneuver_badge': 'ПОДВОЗ БК → ОТХОД В УКРЫТИЕ',
     'bguide.title': 'ТАКТИЧЕСКИЙ ПЛАНШЕТ КОМАНДИРА',
     'bguide.sub': 'Оперативный ввод в бой',
     'bguide.tab_0': '1. Твой состав и роли',
@@ -3597,6 +3599,8 @@ export const I18N = {
     // ── Commander Tactical Briefing Tablet & Turn Sequence Bar ──
     'hud.battle_guide_btn': 'Combat Guide',
     'hud.battle_guide_title': 'Open Commander Tactical Tablet: forces, turn sequence and strike grid',
+    'hud.contact_alert': '⚠ CONTACT!',
+    'hud.supply_maneuver_badge': 'AMMO RESUPPLY → RETREAT TO COVER',
     'bguide.title': 'COMMANDER TACTICAL TABLET',
     'bguide.sub': 'Combat Briefing',
     'bguide.tab_0': '1. Forces & Roles',

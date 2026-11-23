@@ -345,9 +345,9 @@ export const TACTICAL_HOME_PITCH_RAD = 0.698132; // 40.0° high readable top-dow
 export const ADVICE_PITCH_RAD = 0.733038; // 42.0° elevated advisor framing angle for crisp zero-miss tile clicks
 export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle (ONLY via Squad Eye [F]!)
 export const HIGH_OVERVIEW_PITCH_RAD = 0.802851; // 46.0° high tactical altitude angle
-export const DEFAULT_TACTICAL_DIST = 31.0; // Pulled-back (+21.5%) steady tactical overview distance (full squad + move radius + context!)
+export const DEFAULT_TACTICAL_DIST = 23.6; // Comfortable closer (-24%) working tactical distance so squads & houses read crisply!
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
-export const MAX_TACTICAL_DIST = 74.0; // Generous (+27.5%) wheel zoom-out ceiling for full-theater view!
+export const MAX_TACTICAL_DIST = 74.0; // Generous wheel zoom-out ceiling for full-theater view!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
@@ -620,12 +620,12 @@ export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) 
   const halfLatWorld = (halfLatTiles + 1.05) * TILE_WORLD_SIZE;
   const halfDepthWorld = (Math.max(maxBehind + 1.0, maxAhead + 0.75)) * TILE_WORLD_SIZE;
 
-  const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.90);
-  const distForDepth = (halfDepthWorld * Math.max(0.42, sinP)) / Math.max(0.18, tanHalfV * 0.76);
+  const distForWidth = halfLatWorld / Math.max(0.24, tanHalfH * 0.94);
+  const distForDepth = (halfDepthWorld * Math.max(0.42, sinP)) / Math.max(0.18, tanHalfV * 0.80);
   const distance = clamp(
-    Math.max(distForWidth * 1.16, distForDepth * 1.16, DEFAULT_TACTICAL_DIST),
+    Math.max(distForWidth * 0.90, distForDepth * 0.90, DEFAULT_TACTICAL_DIST),
     DEFAULT_TACTICAL_DIST,
-    46.0
+    34.5
   );
 
   let elev = 0;
@@ -722,7 +722,7 @@ export class TacticalCamera3D {
     const w = state?.width || 20;
     const h = state?.height || 14;
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
-    const overviewDist = clamp(Math.max(pose.distance * 1.08, mapSpan * 0.48), AUTO_ZOOM_MIN_DIST, 48.0);
+    const overviewDist = clamp(Math.max(pose.distance * 0.94, mapSpan * 0.36), AUTO_ZOOM_MIN_DIST, 35.0);
     this.homeTargetGx = pose.targetGx;
     this.homeTargetGy = pose.targetGy;
     this.homeElev = pose.elev || 0.4;

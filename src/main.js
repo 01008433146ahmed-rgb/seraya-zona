@@ -69,7 +69,7 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot
 } from './ui/tacticalPickups.js';
-import { filterRearEchelonAdvice } from './view/adviceGuard.js';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -80,7 +80,10 @@ import {
   isSecondEchelonUnit,
   computeAttackTargetCallouts,
   computeAttackRangeGrid,
-  classifyFpvTargetProfile
+  classifyFpvTargetProfile,
+  pickFirstTurnSquad,
+  pickNextPrioritySquad,
+  sortSquadsByTacticalPriority
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
@@ -111,6 +114,7 @@ export class GameLoop {
     this.tutorialShown = false;
     this.lastLaunchConfig = null;
     this.rafId = null;
+    this._tabVisitedThisTurn = new Set();
 
     this.profile = loadProfile();
     const saved = this.profile.settings;
@@ -342,6 +346,8 @@ export class GameLoop {
     UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
     this._resetTurnStepTracker();
+    this._tabVisitedThisTurn = new Set();
+    this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
@@ -506,7 +512,8 @@ export class GameLoop {
     if (!this.inGame || !this.state || !this.renderer) return;
     this.renderer.resize();
     this.uiState.tilt3dPreset = 'std';
-    // Land squarely on the pulled-back open tactical overview (34°, dist >= 31.0) right as Turn 1 opens!
+    // Select Recon UAV first on Turn 1 & land on closer readable tactical framing
+    this._selectTurnStartSquad(this.state);
     this.renderer.alignCamera3DToFullOverview(this.state, true);
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
@@ -688,14 +695,74 @@ export class GameLoop {
 
   _getActionablePlayerSquads(s) {
     if (!s) return [];
-    return getAliveUnits(s, 'player').filter((u) => this._unitHasUsefulActionLeft(s, u));
+    return sortSquadsByTacticalPriority(
+      getAliveUnits(s, 'player').filter((u) => this._unitHasUsefulActionLeft(s, u))
+    );
   }
 
   /**
-   * Civilization-style smart auto-cycle: after current squad completely exhausts its AP/actions
-   * and finishes its movement/attack animation, smoothly select & focus the nearest ready squad!
+   * Auto-select the lead Recon UAV (`rec` / `uav`) at the start of Turn 1 and every new Player Turn
+   * so the player always begins by illuminating the fog of war.
    */
-  _scheduleAutoNextSquad(originUnitId, delayMs = 360) {
+  _selectTurnStartSquad(s) {
+    if (!s || s.over || s.activeTeam !== 'player') return null;
+    const ready = this._getActionablePlayerSquads(s);
+    const lead = pickFirstTurnSquad(s, ready);
+    if (lead) {
+      setSelectedUnit(s, lead.uid);
+      setActionMode(s, 'normal');
+      return lead;
+    }
+    return null;
+  }
+
+  /**
+   * Detect any enemy units newly revealed out of Fog of War by a player action:
+   *  - Triggers 3 bright expanding red ground radar rings + dashed detection line + tall ⚠ КОНТАКТ! marker (3.5s)
+   *  - Smoothly pans/frames camera so newly revealed enemies are guaranteed inside the visible viewport!
+   */
+  _handleNewlyRevealedEnemies(beforeIds, sourceTile = null) {
+    const s = this.state;
+    if (!s || !Array.isArray(beforeIds)) return 0;
+    const beforeSet = new Set(beforeIds);
+    const afterIds = this._getVisibleEnemyIds(s);
+    const newlyFound = [];
+    for (let i = 0; i < afterIds.length; i++) {
+      const uid = afterIds[i];
+      if (!beforeSet.has(uid)) {
+        const enemy = getUnitById(s, uid);
+        if (enemy && enemy.alive) {
+          newlyFound.push({ uid: enemy.uid, x: enemy.x, y: enemy.y, typeId: enemy.typeId });
+        }
+      }
+    }
+    if (!newlyFound.length) return 0;
+
+    const lang = s.lang || 'ru';
+    soundEngine.playAlert('warn');
+    this.renderer?.spawnEnemyContactReveal?.(newlyFound, sourceTile, lang);
+
+    // Smoothly frame the newly revealed enemy (and scout if close) inside the screen
+    const lead = newlyFound[0];
+    const cx = newlyFound.reduce((acc, e) => acc + e.x, 0) / newlyFound.length;
+    const cy = newlyFound.reduce((acc, e) => acc + e.y, 0) / newlyFound.length;
+    if (sourceTile && Math.hypot(cx - sourceTile.x, cy - sourceTile.y) <= 8.5) {
+      this.renderer?.frameTwoTiles3D?.(s, sourceTile, { x: Math.round(cx), y: Math.round(cy) }, false);
+    } else if (this.renderer?.focusSingleTile3D) {
+      this.renderer.focusSingleTile3D(s, lead.x, lead.y, 3.6, false);
+    } else {
+      this.renderer?.centerOn?.(s, lead.x, lead.y, false);
+    }
+    return newlyFound.length;
+  }
+
+  /**
+   * Strict Tactical Priority Auto-Switch (0.45s delay):
+   * After current squad exhausts its actions, automatically selects the next untouched squad
+   * in combat priority order:
+   *   1) Recon UAV -> 2) Assault & Infantry -> 3) Armor & ATGM -> 4) Mortar & Strike FPV -> 5) Sappers & Supply
+   */
+  _scheduleAutoNextSquad(originUnitId, delayMs = 450) {
     this._cancelAutoCycleTimer();
     if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
     const s = this.state;
@@ -731,17 +798,14 @@ export class GameLoop {
       const ready = this._getActionablePlayerSquads(cur).filter((u) => u.uid !== originUnitId);
       if (!ready.length) return;
 
-      // Pick nearest ready squad to the finished squad so camera flow feels natural
-      const ox = orig ? orig.x : cur.width * 0.5;
-      const oy = orig ? orig.y : cur.height * 0.5;
-      ready.sort((a, b) => (Math.abs(a.x - ox) + Math.abs(a.y - oy)) - (Math.abs(b.x - ox) + Math.abs(b.y - oy)));
-      const next = ready[0];
+      const next = pickNextPrioritySquad(cur, ready, originUnitId, null);
+      if (!next) return;
       this.selectUnitById(next.uid, { noCamera: true });
       this.panToUnitWithRadius(next, [], false);
       this.ui.updateHud(cur, this.uiState);
     };
 
-    this._autoCycleTimer = setTimeout(attemptSwitch, Math.max(360, delayMs));
+    this._autoCycleTimer = setTimeout(attemptSwitch, Math.max(450, delayMs));
   }
 
   replayMatch() {
@@ -1649,8 +1713,17 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     const ready = this._getActionablePlayerSquads(this.state);
     if (!ready.length) return;
-    const curIdx = ready.findIndex((u) => u.uid === this.state.selectedUnitId);
-    const next = ready[(curIdx + 1) % ready.length];
+    if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
+    if (this.state.selectedUnitId != null) {
+      this._tabVisitedThisTurn.add(this.state.selectedUnitId);
+    }
+    const next = pickNextPrioritySquad(this.state, ready, this.state.selectedUnitId, this._tabVisitedThisTurn);
+    if (!next) return;
+    // Reset visited ring once all ready units have been cycled
+    if (this._tabVisitedThisTurn.size >= ready.length) {
+      this._tabVisitedThisTurn.clear();
+    }
+    this._tabVisitedThisTurn.add(next.uid);
     this.selectUnitById(next.uid, { noCamera: true });
     this.panToUnitWithRadius(next, [], false);
     this.ui.updateHud(this.state, this.uiState);
@@ -2043,7 +2116,7 @@ export class GameLoop {
       this.renderer?.startUnitMarch(truck, path, 'wheeled', s, { moveCamMode: 'hq', cinemaDemoActive: false });
       this.renderer?.recordTrackPath(path, 'wheeled');
       soundEngine.playUiClick();
-      this.renderer?.spawnFloatingText?.(truck.x, truck.y, t(s.lang || 'ru', 'smart_hq.supply_followed_tag'), '#34d399', 260);
+      this.renderer?.spawnFloatingText?.(truck.x, truck.y, t(s.lang || 'ru', 'hud.supply_maneuver_badge'), '#38bdf8', 120, 2400);
       this._recomputeHighlights();
       this.ui.updateHud(s, this.uiState);
     }
@@ -2181,15 +2254,21 @@ export class GameLoop {
     UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
     this._resetTurnStepTracker();
+    this._tabVisitedThisTurn = new Set();
+    this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
     this._checkBridgeheadOperationStage();
     this._recordTurnSnapshot();
     this.aiRunning = false;
 
+    const leadSquad = getSelectedUnit(this.state);
     this.ui.showTurnSummary(this.state);
-    this.centerOnPlayerArmy(false);
     this._recomputeHighlights();
-    this._autoFrameSimpleCamera(false);
+    if (leadSquad) {
+      this.panToUnitWithRadius(leadSquad, [], false);
+    } else {
+      this.centerOnPlayerArmy(false);
+    }
     this.ui.updateHud(this.state, this.uiState);
     this.ui.announcePhase(this.state);
   }
@@ -2382,6 +2461,21 @@ export class GameLoop {
           moveCamMode: 'hq',
           threatMap: this.uiState.threatMap
         });
+        // Clarify AI / rear supply truck maneuvers with an explicit tactical badge above the vehicle
+        if (mvUnit.typeId === 'supply_truck') {
+          const fog = this.state.fog?.player;
+          const visible = mvUnit.team === 'player' || mvUnit.spotted || fog?.[mvUnit.y]?.[mvUnit.x] === 0;
+          if (visible) {
+            this.renderer?.spawnFloatingText?.(
+              mvUnit.x,
+              mvUnit.y,
+              t(this.state.lang || 'ru', 'hud.supply_maneuver_badge'),
+              '#38bdf8',
+              80,
+              2400
+            );
+          }
+        }
         const aiPicked = collectPickupsAlongPath(this.state, mvUnit, path);
         for (const ev of aiPicked) {
           this.renderer?.renderer3d?.triggerPickupScene?.(ev, 260);
@@ -2559,7 +2653,7 @@ export class GameLoop {
         this._finishMatch();
       }
     } else {
-      this._scheduleAutoNextSquad(attacker.uid, 420);
+      this._scheduleAutoNextSquad(attacker.uid, 450);
     }
   }
 
@@ -2646,6 +2740,7 @@ export class GameLoop {
         : mode === 'hq_missile'
           ? this._capturePreStrikeArea(x, y, 0)
           : [];
+      const beforeVisibleIds = this._getVisibleEnemyIds(s);
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         consumeHommHqOrder(s, mode);
@@ -2657,6 +2752,7 @@ export class GameLoop {
         if (mode === 'hq_satellite') {
           this._markTurnStep('recon');
           soundEngine.playRadioClick();
+          this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
         }
         else if (res.intercepted) {
           soundEngine.playAlert('warn');
@@ -2872,6 +2968,7 @@ export class GameLoop {
       const direct = resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
       if (direct) {
         if (direct.action === 'recon') {
+          const beforeVis = this._getVisibleEnemyIds(s);
           const res = CombatSystem.executeRecon(s, su, x, y);
           if (res?.ok) {
             this._clearUndo('undo.blocked_intel');
@@ -2889,11 +2986,12 @@ export class GameLoop {
             this._recomputeHighlights();
             this._updateHoverContext();
             this.ui.updateHud(s, this.uiState);
+            const revealedN = res.jammed ? 0 : this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
             if (!res.jammed) {
               this._showPraise('praise.recon_found', '🔭');
-              this._autoFrameSimpleCamera(false);
+              if (!revealedN) this._autoFrameSimpleCamera(false);
             }
-            this._scheduleAutoNextSquad(su.uid, 380);
+            this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
             return;
           }
         } else if (direct.action === 'recon_out_of_range') {
@@ -2921,6 +3019,7 @@ export class GameLoop {
             this._updateHoverContext();
             this.ui.updateHud(s, this.uiState);
             this._showPraise('praise.supply_good', '📦');
+            this._scheduleAutoNextSquad(su.uid, 450);
             return;
           }
         } else if (direct.action === 'engineer_disarm' || direct.action === 'repair') {
@@ -2935,6 +3034,7 @@ export class GameLoop {
             this.ui.updateHud(s, this.uiState);
             this._showPraise('praise.supply_good', '🛠');
             this._autoFrameSimpleCamera(false);
+            this._scheduleAutoNextSquad(su.uid, 450);
             return;
           }
         }
@@ -3227,17 +3327,19 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        if (afterVisibleIds !== beforeVisibleIds || afterFogCount > beforeFogCount + 4) {
+        const beforeVisibleList = beforeVisibleIds ? beforeVisibleIds.split(',').filter(Boolean).map(Number) : [];
+        const revealedN = this._handleNewlyRevealedEnemies(beforeVisibleList, { x: su.x, y: su.y });
+        if (revealedN > 0 || afterVisibleIds !== beforeVisibleIds || afterFogCount > beforeFogCount + 4) {
           this._showPraise('praise.recon_found', '🔭');
         } else {
           this._showPraise('praise.move_good', '👍');
         }
-        if ((su.ap || 0) < 1) {
+        if ((su.ap || 0) < 1 && revealedN === 0) {
           this._autoFrameSimpleCamera(false);
         }
         const vic = CombatSystem.checkVictory(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, 360);
+        else this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
         return;
       }
     }
@@ -3245,6 +3347,7 @@ export class GameLoop {
     // 6. FREE TURN — Recon UAV clicking fogged/distant sector launches recon pass directly
     const ab = suDef?.abilities || [];
     if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !su.acted && su.ap >= GAME_CONSTANTS.RECON_AP_COST) {
+      const beforeVis = this._getVisibleEnemyIds(s);
       const res = CombatSystem.executeRecon(s, su, x, y);
       if (res?.ok) {
         this._clearUndo('undo.blocked_intel');
@@ -3257,10 +3360,12 @@ export class GameLoop {
         }
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
+        const revealedN = res.jammed ? 0 : this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
         if (!res.jammed) {
           this._showPraise('praise.recon_found', '🔭');
-          this._autoFrameSimpleCamera(false);
+          if (!revealedN) this._autoFrameSimpleCamera(false);
         }
+        this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
         return;
       }
     }
@@ -3872,6 +3977,8 @@ export class GameLoop {
     // Strictly guard rear-echelon units (supply_truck, ew, rer_station, hq_bunker):
     // NEVER advise advancing logistics ahead of frontline, within <3 tiles of fog, or on Turns 1-2!
     best = filterRearEchelonAdvice(s, best, { threatMap: this.uiState.threatMap });
+    // Enforce tactical priority order: never loop a half-moved squad while fresh 4/4 AP squads await orders!
+    best = enforceTacticalPriorityAdvice(s, best, { threatMap: this.uiState.threatMap });
 
     // HoMM HQ Castle 1/1 Order Slot & Budget guard: never recommend an HQ support strike
     // if the HQ 1/1 slot was already spent this turn or HQ Supply Points are insufficient!

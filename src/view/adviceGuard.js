@@ -12,6 +12,11 @@ import { UNIT_TYPES, TERRAIN, getUnitType } from '../core/config.js';
 import { getAliveUnits, getTile, getUnitAt, getUnitById, isInBounds } from '../core/state.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
+import {
+  isSquadFreshFullAp,
+  sortSquadsByTacticalPriority,
+  getSquadTurnPriorityRank
+} from '../ui/tacticalDirector.js';
 
 export const REAR_ECHELON_TYPES = Object.freeze(
   new Set(['supply_truck', 'ew', 'rer_station', 'hq_bunker'])
@@ -353,6 +358,168 @@ export function filterRearEchelonAdvice(state, advice, opts = {}) {
         params: {},
         accent: '#fbbf24',
         highlightBtnId: 'btn-end-turn'
+      };
+    }
+  }
+
+  return advice;
+}
+
+/**
+ * Enforce strict tactical turn priority on Staff Advisor ("Совет штаба"):
+ * - Never sends a half-moved unit around for a second loop while fresh untouched full-AP squads
+ *   (Recon UAV, Assault Group, Infantry, Armor) are waiting with full steps!
+ */
+export function enforceTacticalPriorityAdvice(state, advice, opts = {}) {
+  if (!state || !advice || advice.unitId == null) return advice;
+  // Immediate lethal/combat strikes & HQ support orders are always allowed
+  if (advice.kind === 'attack' || advice.kind === 'hq_satellite' || advice.kind === 'hq_artillery' || advice.kind === 'hq_missile') {
+    return advice;
+  }
+
+  const advisedUnit = getUnitById(state, advice.unitId);
+  if (!advisedUnit || !advisedUnit.alive) return advice;
+
+  const isHalfMoved = Boolean(advisedUnit.moved) && !isSquadFreshFullAp(advisedUnit);
+  const advisedRank = getSquadTurnPriorityRank(advisedUnit.typeId);
+
+  const freshCandidates = sortSquadsByTacticalPriority(
+    getAliveUnits(state, 'player').filter((u) => {
+      if (!u || !u.alive || u.embarkedInId != null || isRearEchelonUnit(u)) return false;
+      const d = getUnitType(u.typeId);
+      if (!d || d.staticObj) return false;
+      return isSquadFreshFullAp(u);
+    })
+  );
+
+  if (!freshCandidates.length) return advice;
+
+  // Redirect if Advisor picked a half-moved unit while fresh full-AP squads exist,
+  // OR if Advisor skipped a fresh Recon UAV to move a lower-priority unit without an immediate shot
+  const leadFresh = freshCandidates[0];
+  const skippedFreshRecon = leadFresh.typeId === 'rec' && advisedRank > 0 && advice.kind !== 'recon';
+  if (!isHalfMoved && !skippedFreshRecon) return advice;
+  if (leadFresh.uid === advisedUnit.uid) return advice;
+
+  const threatMap = opts.threatMap || MapEngine.computeThreatMap(state, 'player');
+  const fog = state.fog?.player;
+  const uDef = getUnitType(leadFresh.typeId);
+
+  // 1. Fresh Recon UAV: scan nearest fogged sector or advance toward fog
+  if ((leadFresh.typeId === 'rec' || leadFresh.typeId === 'uav') && fog) {
+    const rMoves = MapEngine.getReachableTiles(state, leadFresh) || [];
+    const axis = getFrontAxis(state);
+    let bestTile = null;
+    let bestSc = -1e9;
+    const castRange = Math.max(4, (uDef?.vision || 4) + (uDef?.reconRadius || 3));
+    for (let y = 1; y < (state.height || 12) - 1; y++) {
+      for (let x = 1; x < (state.width || 16) - 1; x++) {
+        if (fog[y]?.[x] !== 1) continue;
+        const dist = manhattan(leadFresh.x, leadFresh.y, x, y);
+        if (dist > castRange) continue;
+        const proj = (x - axis.px) * axis.fx + (y - axis.py) * axis.fy;
+        const sc = 30 - Math.abs(dist - Math.min(castRange, 5)) * 3 + proj * 1.5;
+        if (sc > bestSc) {
+          bestSc = sc;
+          bestTile = { x, y };
+        }
+      }
+    }
+    if (bestTile) {
+      return {
+        kind: 'recon',
+        unitId: leadFresh.uid,
+        unitNameKey: uDef?.nameKey || 'unit.rec.name',
+        fromX: leadFresh.x,
+        fromY: leadFresh.y,
+        toX: bestTile.x,
+        toY: bestTile.y,
+        moveKey: 'coach.move_recon',
+        whyKey: 'coach.why_recon',
+        params: { unit: uDef?.nameKey || 'unit.rec.name', x: bestTile.x, y: bestTile.y },
+        accent: '#38bdf8',
+        highlightBtnId: null
+      };
+    }
+    if (rMoves.length > 0) {
+      const m = rMoves[0];
+      return {
+        kind: 'move',
+        unitId: leadFresh.uid,
+        unitNameKey: uDef?.nameKey || 'unit.rec.name',
+        fromX: leadFresh.x,
+        fromY: leadFresh.y,
+        toX: m.x,
+        toY: m.y,
+        moveKey: 'coach.move_scout_fog',
+        whyKey: 'coach.why_scout_fog',
+        params: { unit: uDef?.nameKey || 'unit.rec.name', x: m.x, y: m.y },
+        accent: '#38bdf8',
+        highlightBtnId: null
+      };
+    }
+  }
+
+  // 2. Fresh Assault / Infantry / Armor: immediate attack if available, else advance into forward cover
+  const axis = getFrontAxis(state);
+  for (const cand of freshCandidates) {
+    const cDef = getUnitType(cand.typeId);
+    const tgs = CombatSystem.getValidAttackTargets(state, cand) || [];
+    if (tgs.length > 0) {
+      const tg = tgs[0];
+      const eUnit = getUnitAt(state, tg.x, tg.y);
+      const eDef = eUnit ? getUnitType(eUnit.typeId) : null;
+      return {
+        kind: 'attack',
+        unitId: cand.uid,
+        unitNameKey: cDef?.nameKey || cand.typeId,
+        fromX: cand.x,
+        fromY: cand.y,
+        toX: tg.x,
+        toY: tg.y,
+        moveKey: 'coach.move_attack',
+        whyKey: 'coach.why_strike_general',
+        params: {
+          unit: cDef?.nameKey || cand.typeId,
+          target: eDef?.nameKey || 'unit.inf.name',
+          x: tg.x,
+          y: tg.y,
+          dmg: Math.round(tg.expectedDamage || cDef?.damage || 25)
+        },
+        accent: '#f59e0b',
+        highlightBtnId: null
+      };
+    }
+    const moves = MapEngine.getReachableTiles(state, cand) || [];
+    if (!moves.length) continue;
+    const curProj = (cand.x - axis.px) * axis.fx + (cand.y - axis.py) * axis.fy;
+    let bestMove = null;
+    let bestSc = -1e9;
+    for (const m of moves) {
+      const proj = (m.x - axis.px) * axis.fx + (m.y - axis.py) * axis.fy;
+      const tile = getTile(state, m.x, m.y);
+      const cover = (TERRAIN[tile?.type]?.cover || 0) * 44;
+      const risk = (threatMap?.[m.y]?.[m.x] || 0) * 18;
+      const sc = (proj - curProj) * 22 + cover - risk;
+      if (sc > bestSc) {
+        bestSc = sc;
+        bestMove = m;
+      }
+    }
+    if (bestMove) {
+      return {
+        kind: 'move',
+        unitId: cand.uid,
+        unitNameKey: cDef?.nameKey || cand.typeId,
+        fromX: cand.x,
+        fromY: cand.y,
+        toX: bestMove.x,
+        toY: bestMove.y,
+        moveKey: 'coach.move_pos',
+        whyKey: 'coach.why_advance',
+        params: { unit: cDef?.nameKey || cand.typeId, x: bestMove.x, y: bestMove.y },
+        accent: '#4ade80',
+        highlightBtnId: null
       };
     }
   }
