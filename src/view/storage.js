@@ -1,11 +1,187 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Fault-Tolerant LocalStorage Progress & Settings
-// Safely survives corrupted JSON, missing keys, and restricted VK Play WebViews.
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Fault-Tolerant VK Play Chunked Storage
+// Enforces <= 4000 bytes per chunk + CRC32 integrity verification + automatic
+// failover to mirrored backup slot on corrupted JSON, plus async vkBridge sync.
 // Zero core mutations, zero external dependencies.
 // ═══════════════════════════════════════════════════════════════════════════
 
+import {
+  VK_STORAGE_CHUNK_MAX_BYTES,
+  crc32String,
+  vkPlayBridge
+} from '../platform/vkplayBridge.js';
+
 const STORAGE_KEY = 'gz2026_vkplay_profile_v1';
 const ACTIVE_MATCH_KEY = 'gz2026_active_match_v1';
+const PROFILE_SLOT_PREFIX = 'sz_profile_v2';
+const MATCH_SLOT_PREFIX = 'sz_active_match_v2';
+export const CHUNK_MAX_BYTES = VK_STORAGE_CHUNK_MAX_BYTES; // Strictly 4000 bytes per VK Storage chunk
+
+const _utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(str) {
+  return _utf8Encoder.encode(str).byteLength;
+}
+
+/**
+ * Split UTF-8 text into chunks where EVERY chunk is strictly <= maxBytes (default 4000 bytes)
+ * without splitting multi-byte UTF-8 characters or surrogate pairs.
+ */
+export function splitStringByUtf8Bytes(text, maxBytes = CHUNK_MAX_BYTES) {
+  const limit = Math.max(64, Math.min(CHUNK_MAX_BYTES, Math.floor(Number(maxBytes) || CHUNK_MAX_BYTES)));
+  const str = String(text ?? '');
+  if (str.length === 0) return [''];
+  const chunks = [];
+  let cur = '';
+  let curBytes = 0;
+  for (const ch of str) {
+    const chBytes = utf8ByteLength(ch);
+    if (curBytes + chBytes > limit && cur.length > 0) {
+      chunks.push(cur);
+      cur = ch;
+      curBytes = chBytes;
+    } else {
+      cur += ch;
+      curBytes += chBytes;
+    }
+  }
+  if (cur.length > 0) chunks.push(cur);
+  return chunks;
+}
+
+/**
+ * Encode any JSON-serializable payload into VK-compliant chunks (<= 4000 bytes each) + CRC32 metadata.
+ */
+export function encodeChunkedSlot(payload, maxBytes = CHUNK_MAX_BYTES) {
+  const json = JSON.stringify(payload);
+  const crc32 = crc32String(json);
+  const chunks = splitStringByUtf8Bytes(json, maxBytes);
+  const maxChunkBytes = chunks.reduce((m, c) => Math.max(m, utf8ByteLength(c)), 0);
+  const meta = {
+    v: 2,
+    chunks: chunks.length,
+    crc32,
+    byteLength: utf8ByteLength(json)
+  };
+  return { meta, chunks, maxChunkBytes };
+}
+
+function _writeOneChunkedSlot(kv, prefix, meta, chunks) {
+  let prevChunks = 0;
+  try {
+    const prevRaw = kv.getItem(`${prefix}_meta`);
+    if (prevRaw) prevChunks = Math.max(0, Number(JSON.parse(prevRaw)?.chunks) || 0);
+  } catch {
+    prevChunks = 0;
+  }
+  for (let i = 0; i < chunks.length; i++) {
+    kv.setItem(`${prefix}_c${i}`, chunks[i]);
+  }
+  const metaJson = JSON.stringify(meta);
+  if (utf8ByteLength(metaJson) > CHUNK_MAX_BYTES) {
+    throw new Error('Chunk metadata exceeds 4000 bytes');
+  }
+  kv.setItem(`${prefix}_meta`, metaJson);
+  for (let i = chunks.length; i < prevChunks; i++) {
+    try { kv.removeItem(`${prefix}_c${i}`); } catch (_) {}
+  }
+}
+
+function _readOneChunkedSlot(kv, prefix) {
+  const metaRaw = kv.getItem(`${prefix}_meta`);
+  if (!metaRaw) return { ok: false, data: null, error: 'missing_meta' };
+  let meta;
+  try {
+    meta = JSON.parse(metaRaw);
+  } catch {
+    return { ok: false, data: null, error: 'corrupted_meta_json' };
+  }
+  if (!meta || typeof meta.chunks !== 'number' || meta.chunks < 1 || meta.chunks > 256 || typeof meta.crc32 !== 'string') {
+    return { ok: false, data: null, error: 'invalid_meta' };
+  }
+  let joined = '';
+  for (let i = 0; i < meta.chunks; i++) {
+    const part = kv.getItem(`${prefix}_c${i}`);
+    if (typeof part !== 'string') {
+      return { ok: false, data: null, error: `missing_chunk_${i}` };
+    }
+    joined += part;
+  }
+  const actualCrc = crc32String(joined);
+  if (actualCrc !== meta.crc32) {
+    return { ok: false, data: null, error: `crc32_mismatch:${actualCrc}!=${meta.crc32}` };
+  }
+  try {
+    return { ok: true, data: JSON.parse(joined), crc32: actualCrc, chunks: meta.chunks };
+  } catch {
+    return { ok: false, data: null, error: 'corrupted_payload_json' };
+  }
+}
+
+function _clearOneChunkedSlot(kv, prefix) {
+  let prevChunks = 0;
+  try {
+    const prevRaw = kv.getItem(`${prefix}_meta`);
+    if (prevRaw) prevChunks = Math.max(0, Number(JSON.parse(prevRaw)?.chunks) || 0);
+  } catch {
+    prevChunks = 32;
+  }
+  try { kv.removeItem(`${prefix}_meta`); } catch (_) {}
+  for (let i = 0; i < Math.max(prevChunks, 16); i++) {
+    try { kv.removeItem(`${prefix}_c${i}`); } catch (_) {}
+  }
+}
+
+/**
+ * Atomically write a payload to primary + backup mirror chunked slots (strictly <= 4000 bytes per key + CRC32).
+ */
+export function writeChunkedLocalSlot(kv, prefix, payload) {
+  if (!kv) return { ok: false, chunks: 0, crc32: '', maxChunkBytes: 0 };
+  const { meta, chunks, maxChunkBytes } = encodeChunkedSlot(payload, CHUNK_MAX_BYTES);
+  _writeOneChunkedSlot(kv, prefix, meta, chunks);
+  _writeOneChunkedSlot(kv, `${prefix}_bak`, meta, chunks);
+  return { ok: true, chunks: chunks.length, crc32: meta.crc32, maxChunkBytes };
+}
+
+/**
+ * Read a chunked slot with CRC32 verification and automatic failover + self-heal from `_bak` slot on corrupted JSON!
+ */
+export function readChunkedLocalSlot(kv, prefix) {
+  if (!kv) return { ok: false, data: null, recoveredFromBackup: false, error: 'no_storage' };
+  const primary = _readOneChunkedSlot(kv, prefix);
+  if (primary.ok) {
+    return { ok: true, data: primary.data, recoveredFromBackup: false, crc32: primary.crc32, chunks: primary.chunks };
+  }
+  const backup = _readOneChunkedSlot(kv, `${prefix}_bak`);
+  if (backup.ok) {
+    try {
+      const { meta, chunks } = encodeChunkedSlot(backup.data, CHUNK_MAX_BYTES);
+      _writeOneChunkedSlot(kv, prefix, meta, chunks);
+    } catch {
+      // ignore self-heal failure on read-only storage
+    }
+    return {
+      ok: true,
+      data: backup.data,
+      recoveredFromBackup: true,
+      error: primary.error,
+      crc32: backup.crc32,
+      chunks: backup.chunks
+    };
+  }
+  return {
+    ok: false,
+    data: null,
+    recoveredFromBackup: false,
+    error: `primary=${primary.error}; backup=${backup.error}`
+  };
+}
+
+export function clearChunkedLocalSlot(kv, prefix) {
+  if (!kv) return;
+  _clearOneChunkedSlot(kv, prefix);
+  _clearOneChunkedSlot(kv, `${prefix}_bak`);
+}
 
 const DEFAULT_SETTINGS = {
   lang: 'ru',
@@ -92,9 +268,14 @@ export function loadProfile() {
     if (typeof window === 'undefined' || !window.localStorage) {
       return sanitizeProfile(null);
     }
+    // 1. Primary VK-chunked slot with CRC32 + automatic `_bak` failover
+    const chunked = readChunkedLocalSlot(window.localStorage, PROFILE_SLOT_PREFIX);
+    if (chunked.ok && chunked.data) {
+      return sanitizeProfile(chunked.data);
+    }
+    // 2. Seamless migration from legacy single-key storage
     const rawStr = window.localStorage.getItem(STORAGE_KEY);
     if (!rawStr) {
-      // Smoothly migrate legacy keys if present
       const legacy = sanitizeProfile(null);
       const gfx = window.localStorage.getItem('gz2026_gfx_mode');
       if (gfx === 'hd25d' || gfx === 'schematic') legacy.settings.graphicsMode = gfx;
@@ -114,7 +295,12 @@ export function saveProfile(profile) {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return false;
     const clean = sanitizeProfile(profile);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    writeChunkedLocalSlot(window.localStorage, PROFILE_SLOT_PREFIX, clean);
+    // Keep legacy mirror for backward compatibility if compact
+    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
+    if (vkPlayBridge.runtime === 'vkplay-web') {
+      vkPlayBridge.saveSlot('profile', clean).catch(() => {});
+    }
     return true;
   } catch {
     return false;
@@ -272,7 +458,7 @@ export function saveActiveMatch(serializedState, meta = {}) {
     if (!serializedState || typeof serializedState !== 'string') return false;
     if (serializedState.length > MAX_ACTIVE_MATCH_BYTES) return false;
     const payload = {
-      v: 1,
+      v: 2,
       savedAt: Date.now(),
       scenarioId: meta.scenarioId || 'bridgehead_2026',
       turn: Math.max(1, Math.floor(Number(meta.turn) || 1)),
@@ -281,10 +467,16 @@ export function saveActiveMatch(serializedState, meta = {}) {
     };
     const encoded = JSON.stringify(payload);
     if (encoded.length > MAX_ACTIVE_MATCH_BYTES) return false;
-    window.localStorage.setItem(ACTIVE_MATCH_KEY, encoded);
+    // Write VK-compliant <= 4000B chunks + CRC32 + automatic backup mirror slot
+    writeChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX, payload);
+    try { window.localStorage.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
+    if (vkPlayBridge.runtime === 'vkplay-web') {
+      vkPlayBridge.saveSlot('active_match', payload).catch(() => {});
+    }
     return true;
   } catch {
     // Recover safely from QuotaExceededError without crashing gameplay
+    try { clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX); } catch (_) {}
     try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return false;
   }
@@ -293,18 +485,27 @@ export function saveActiveMatch(serializedState, meta = {}) {
 export function loadActiveMatch() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(ACTIVE_MATCH_KEY);
-    if (!raw || raw.length > MAX_ACTIVE_MATCH_BYTES) return null;
-    const parsed = JSON.parse(raw);
+    // 1. Primary VK-chunked slot with CRC32 + automatic failover to `_bak` slot on corrupted JSON
+    const chunked = readChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
+    let parsed = chunked.ok ? chunked.data : null;
+    // 2. Legacy single-key fallback if present
+    if (!parsed) {
+      const raw = window.localStorage.getItem(ACTIVE_MATCH_KEY);
+      if (raw && raw.length <= MAX_ACTIVE_MATCH_BYTES) {
+        parsed = JSON.parse(raw);
+      }
+    }
     if (!parsed || typeof parsed.stateJson !== 'string') return null;
     // Validate inner serialized state JSON is non-corrupted before exposing to UI
     const inner = JSON.parse(parsed.stateJson);
     if (!inner || typeof inner !== 'object' || !Array.isArray(inner.grid)) {
+      clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
       window.localStorage.removeItem(ACTIVE_MATCH_KEY);
       return null;
     }
     return parsed;
   } catch {
+    try { clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX); } catch (_) {}
     try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return null;
   }
@@ -317,6 +518,7 @@ export function hasActiveMatch() {
 export function clearActiveMatch() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
+    clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
     window.localStorage.removeItem(ACTIVE_MATCH_KEY);
   } catch {
     // ignore storage errors

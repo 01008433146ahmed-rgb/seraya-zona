@@ -100,6 +100,7 @@ import {
   loadActiveMatch,
   clearActiveMatch
 } from './view/storage.js';
+import { vkPlayBridge } from './platform/vkplayBridge.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -118,6 +119,7 @@ export class GameLoop {
     this._tabVisitedThisTurn = new Set();
 
     this.profile = loadProfile();
+    vkPlayBridge.init().catch(() => {});
     const saved = this.profile.settings;
     this._savedGfxMode = saved.graphicsMode || '3d';
     this._savedBeginnerMode = saved.beginnerMode !== false;

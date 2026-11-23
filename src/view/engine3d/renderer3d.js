@@ -186,12 +186,83 @@ export class Renderer3D {
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
+    this.contextLost = false;
+    this._contextLossCount = 0;
+    this._contextRestoreCount = 0;
+    this._contextEventsBound = false;
+    this._lastState = null;
 
     this._initWebGL();
   }
 
+  _bindContextLossHandlers() {
+    if (!this.canvas || this._contextEventsBound) return;
+    this._contextEventsBound = true;
+    this._onContextLost = (e) => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      this.contextLost = true;
+      this.available = false;
+      this._contextLossCount++;
+      this.lastError = 'webgl_context_lost';
+    };
+    this._onContextRestored = () => {
+      this._handleContextRestored();
+    };
+    this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+  }
+
+  _handleContextRestored() {
+    try {
+      // Clear stale GPU cache & scene signatures so every shader, FBO, mesh, and texture rebuilds cleanly
+      this._terrainSig = '';
+      this._overlaySig = '';
+      this._buildings = [];
+      this._buildingCutMap.clear();
+      this._weatherBuf = null;
+      this.shaders = null;
+      this.textures = null;
+      this.vfx = null;
+      this.cache = null;
+
+      this._initWebGL();
+      if (this.available && this.gl && !this.gl.isContextLost?.()) {
+        if (this.viewW > 1 && this.viewH > 1) {
+          this.resize(this.viewW, this.viewH);
+        }
+        if (this._lastState && this._lastState.grid) {
+          this._ensureTerrainBuffers(this._lastState);
+        }
+        // Drain any residual context-lost flag from restoration transition and verify clean GL state
+        const err = this.gl.getError();
+        this.lastError = err === 0 ? '' : `gl_error_${err}`;
+        this.contextLost = false;
+        this._contextRestoreCount++;
+      }
+    } catch (err) {
+      this.available = false;
+      this.lastError = String(err?.message || err);
+    }
+  }
+
+  getContextHealth() {
+    const lost = Boolean(this.contextLost || !this.gl || this.gl.isContextLost?.());
+    return {
+      available: Boolean(this.available),
+      contextLost: lost,
+      lossCount: this._contextLossCount || 0,
+      restoreCount: this._contextRestoreCount || 0,
+      glError: lost ? -1 : this.gl.getError(),
+      hasShaders: Boolean(this.shaders),
+      hasTextures: Boolean(this.textures),
+      hasCache: Boolean(this.cache),
+      buildingCount: this._buildings.length
+    };
+  }
+
   _initWebGL() {
     if (!this.canvas || typeof document === 'undefined') return;
+    this._bindContextLossHandlers();
     try {
       if (!this.canvas.width || !this.canvas.height) {
         this.canvas.width = 1280;
@@ -202,8 +273,9 @@ export class Renderer3D {
         this.canvas.getContext('webgl2', attrs) ||
         this.canvas.getContext('webgl', attrs) ||
         this.canvas.getContext('experimental-webgl', attrs);
-      if (!gl) {
+      if (!gl || gl.isContextLost?.()) {
         this.lastError = 'no_webgl_ctx';
+        this.available = false;
         return;
       }
       this.gl = gl;
@@ -211,7 +283,9 @@ export class Renderer3D {
       this.textures = new TextureSuite3D(gl);
       this.vfx = new VfxSystem3D(gl);
       this.cache = new MeshGpuCache(gl);
+      this.contextLost = false;
       this.available = true;
+      this.lastError = '';
       this._initPrimitiveMeshes();
     } catch (err) {
       this.available = false;
@@ -2557,7 +2631,7 @@ export class Renderer3D {
   // ── Main Per-Frame Render Loop (< 6-8 ms @ 1920x1080) ───────────────────
 
   render(state, uiState = {}, dtMs = 16, timeSec = 0) {
-    if (!this.available || !this.gl || !state || !state.grid) return;
+    if (this.contextLost || !this.available || !this.gl || this.gl.isContextLost?.() || !state || !state.grid) return;
     this._lastState = state;
 
     const gl = this.gl;
