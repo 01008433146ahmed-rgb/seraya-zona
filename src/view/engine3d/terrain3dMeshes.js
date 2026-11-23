@@ -1605,7 +1605,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
         for (let fi = 0; fi < bFires.length; fi++) {
           const bf = bFires[fi];
-          fireAnchors.push({ ...bf, x: bf.x + cx, y: bf.y + topY, z: bf.z + cz });
+          fireAnchors.push({
+            ...bf,
+            x: bf.x + cx,
+            y: bf.y + topY,
+            z: bf.z + cz,
+            gx,
+            gy,
+            baseY: topY,
+            origY: bf.y + topY,
+            origIntensity: bf.intensity ?? 1.0,
+            isBuildingFire: true
+          });
         }
         const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy);
         const fullHeight = Math.max(1.4, (anchor?.y || 2.1) + 0.35);

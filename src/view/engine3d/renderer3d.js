@@ -476,7 +476,28 @@ export class Renderer3D {
   }
 
   startPreBattleFlyover(state, opts = {}) {
+    this.resetBuildingCutawayImmediate();
     return this.flyover ? this.flyover.start(state, opts) : false;
+  }
+
+  getBuildingCutawayFactor(gx, gy) {
+    return this._buildingCutMap.get(`${gx},${gy}`)?.currentCut || 0;
+  }
+
+  resetBuildingCutawayImmediate() {
+    for (let i = 0; i < this._buildings.length; i++) {
+      const b = this._buildings[i];
+      b.currentCut = 0;
+      b.wantCut = false;
+      b.currentHeight = b.fullHeight;
+    }
+    for (let i = 0; i < this._fireAnchors.length; i++) {
+      const fa = this._fireAnchors[i];
+      if (fa && fa.isBuildingFire) {
+        fa.y = fa.origY;
+        fa.intensity = fa.origIntensity;
+      }
+    }
   }
 
   skipPreBattleFlyover() {
@@ -1320,6 +1341,7 @@ export class Renderer3D {
     this._storyMoveCam = null;
     this._analogGlitch = 0;
     damageTracker.reset();
+    this.resetBuildingCutawayImmediate();
     this.invalidateTerrain();
   }
 
@@ -1337,6 +1359,7 @@ export class Renderer3D {
       gx,
       gy,
       bx,
+      baseY: by,
       by: by + Math.max(1.15, (anchor.y || 1.8) * 0.62),
       roofY: by + Math.max(1.85, (anchor.y || 2.1) + 0.15),
       bz,
@@ -1933,6 +1956,7 @@ export class Renderer3D {
           wz: b.wz,
           fullHeight: b.fullHeight,
           currentCut: 0,
+          wantCut: false,
           currentHeight: b.fullHeight,
           model: mat4TRS(b.wx, b.wy, b.wz, 0, 0, 0, 1, 1, 1)
         };
@@ -2082,8 +2106,9 @@ export class Renderer3D {
       const elev = getElevation(state, a.x, a.y);
       const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
       const aTile = getTile(state, a.x, a.y);
+      const aCut = this.getBuildingCutawayFactor(a.x, a.y);
       const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
-        ? wy + (getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08
+        ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
         : wy + 0.02;
       // Outer ruby-scarlet target tile frame + high-visibility roof reticle if garrisoned in a building
       batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.14, 0.24], 0, 0.34, 1.0));
@@ -2165,8 +2190,9 @@ export class Renderer3D {
           const en = harg.reachableEnemies[i];
           const [ex, ey, ez] = tileToWorld3D(en.x, en.y, getElevation(state, en.x, en.y));
           const eTile = getTile(state, en.x, en.y);
+          const eCut = this.getBuildingCutawayFactor(en.x, en.y);
           const eRoofY = (eTile?.type === 'building' || eTile?.type === 'urban_block')
-            ? ey + (getBuildingGarrisonAnchor3D(eTile, en.x, en.y)?.y || 1.9) + 0.12
+            ? ey + lerp((getBuildingGarrisonAnchor3D(eTile, en.x, en.y)?.y || 1.9) + 0.12, BUILDING_CUTAWAY_HEIGHT + 0.12, eCut)
             : ey + 0.45;
           const distT = Math.hypot(en.x - harg.origin.x, en.y - harg.origin.y);
           const archH = harg.isIndirect ? clamp(2.0 + distT * 0.30, 2.2, 4.6) : clamp(0.85 + distT * 0.14, 1.0, 2.4);
@@ -2597,28 +2623,61 @@ export class Renderer3D {
     this._ensureOverlayBuffer(state, uiState);
 
     // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
-    const cutawayMode = (uiState.cinemaDemoActive || uiState.isPanorama || flyStep.staged || fpvStep.active || duelStep.active)
-      ? 'full'
-      : (uiState.buildingCutawayMode || 'auto');
-    const selForCut = getSelectedUnit(state);
-    const fogForCut = state.fog?.player;
-    const visibleUnitsForCut = (state.units || []).filter(
-      (u) => u && u.alive && u.embarkedInId == null && (u.team === 'player' || u.spotted || fogForCut?.[u.y]?.[u.x] === 0)
+    // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & Action Cams so stray mouse hover
+    // NEVER cuts down the 9-story block targeted in Demo Scene 2 before the mortar shell collapses it!
+    const forceFullBuildings = Boolean(
+      uiState.cinemaDemoActive ||
+      uiState.isPanorama ||
+      flyStep.active ||
+      fpvStep.active ||
+      duelStep.active ||
+      storyStep.active
     );
+    const cutawayMode = forceFullBuildings ? 'full' : (uiState.buildingCutawayMode || 'auto');
+    const selForCut = forceFullBuildings ? null : getSelectedUnit(state);
+    const hoverForCut = forceFullBuildings ? null : state.hoverTile;
+    const fogForCut = state.fog?.player;
+    const visibleUnitsForCut = forceFullBuildings
+      ? []
+      : (state.units || []).filter(
+          (u) => u && u.alive && u.embarkedInId == null && (u.team === 'player' || u.spotted || fogForCut?.[u.y]?.[u.x] === 0)
+        );
     const cutDtSec = clamp((effDtMs || 16) * 0.001, 0.001, 0.08);
+    let anyCutChanged = false;
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
-      const tgt = computeBuildingCutawayTarget(b, {
-        mode: cutawayMode,
-        hoverTile: state.hoverTile,
-        selectedUnit: selForCut,
-        cameraEye: this.camera?.eyePos || null,
-        visibleUnits: visibleUnitsForCut
-      });
-      b.currentCut = damp(b.currentCut, tgt.cutFactor, 14.0, cutDtSec);
-      if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
-      else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
-      b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+      const prevCut = b.currentCut;
+      if (uiState.cinemaDemoActive || flyStep.active) {
+        b.wantCut = false;
+        b.currentCut = 0;
+        b.currentHeight = b.fullHeight;
+      } else {
+        const tgt = computeBuildingCutawayTarget(b, {
+          mode: cutawayMode,
+          wasCut: b.wantCut,
+          hoverTile: hoverForCut,
+          selectedUnit: selForCut,
+          cameraEye: this.camera?.eyePos || null,
+          visibleUnits: visibleUnitsForCut
+        });
+        b.wantCut = tgt.cutFactor > 0.5;
+        const cutLambda = tgt.cutFactor > b.currentCut ? 12.5 : 8.5;
+        b.currentCut = damp(b.currentCut, tgt.cutFactor, cutLambda, cutDtSec);
+        if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
+        else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+      }
+      if (Math.abs(b.currentCut - prevCut) > 0.05) anyCutChanged = true;
+    }
+    if (anyCutChanged) this._overlaySig = '';
+
+    // Synchronize building fire & smoke anchors with cutaway height so NO fire/smoke ever floats in midair!
+    for (let fi = 0; fi < this._fireAnchors.length; fi++) {
+      const fa = this._fireAnchors[fi];
+      if (!fa || !fa.isBuildingFire) continue;
+      const bCut = this.getBuildingCutawayFactor(fa.gx, fa.gy);
+      fa.y = lerp(fa.origY, fa.baseY + BUILDING_CUTAWAY_HEIGHT * 0.78, bCut);
+      fa.intensity = lerp(fa.origIntensity, fa.origIntensity * 0.35, bCut);
     }
 
     // 3. Collect Visible Units + Articulated Node Draw List (Frustum Culled)
@@ -3117,8 +3176,9 @@ export class Renderer3D {
         const [gwx, gwy, gwz] = tileToWorld3D(g.x, g.y, gElev);
         const gRig = getUnitRig3D(g.typeId, g.faction);
         const gDef = UNIT_TYPES[g.typeId];
+        const gCut = this.getBuildingCutawayFactor(g.x, g.y);
         const roofBoost = g.isGarrisonTile && gTile && (gTile.type === 'building' || gTile.type === 'urban_block')
-          ? getBuildingGarrisonAnchor3D(gTile, g.x, g.y).y
+          ? lerp(getBuildingGarrisonAnchor3D(gTile, g.x, g.y).y, BUILDING_CUTAWAY_HEIGHT + 0.04, gCut)
           : 0;
         const airLift = roofBoost > 0
           ? roofBoost
@@ -3476,26 +3536,31 @@ export class Renderer3D {
           const perpX = -nz;
           const perpZ = nx;
           const winSlot = (Math.floor(gf.elapsed / 220) % 3) - 1;
-          const floorOff = (Math.floor(gf.elapsed / 440) % 2) * 0.42;
+          const gfCut = this.getBuildingCutawayFactor(gf.gx, gf.gy);
+          const gfBaseY = gf.baseY ?? (gf.by - 1.15);
+          const floorOff = (Math.floor(gf.elapsed / 440) % 2) * 0.42 * (1 - gfCut);
           const wx = gf.bx + nx * 0.68 + perpX * (winSlot * 0.34);
-          const wy = gf.by + floorOff;
+          const wy = lerp(gf.by, gfBaseY + BUILDING_CUTAWAY_HEIGHT * 0.82, gfCut) + floorOff;
           const wz = gf.bz + nz * 0.68 + perpZ * (winSlot * 0.34);
-          this.vfx.spawnMuzzleFlash(wx, wy, wz, nx, -0.14, nz, false);
-          this._fx3d.push({
-            kind: 'tracer',
-            x0: wx,
-            y0: wy,
-            z0: wz,
-            x1: gf.tx + perpX * (winSlot * 0.45),
-            y1: gf.ty + 0.15,
-            z1: gf.tz + perpZ * (winSlot * 0.45),
-            elapsed: 0,
-            duration: 240,
-            color: [1.0, 0.84, 0.34]
-          });
-          // Combat smoke curl drifting from occupied building roof
-          if ((Math.floor(gf.elapsed / 220) % 2) === 0) {
-            this.vfx.spawnDieselExhaust(gf.bx + perpX * 0.25, gf.roofY, gf.bz + perpZ * 0.25, 0.25, 0.15);
+          const effRoofY = lerp(gf.roofY, gfBaseY + BUILDING_CUTAWAY_HEIGHT + 0.08, gfCut);
+          if (gfCut < 0.72) {
+            this.vfx.spawnMuzzleFlash(wx, wy, wz, nx, -0.14, nz, false);
+            this._fx3d.push({
+              kind: 'tracer',
+              x0: wx,
+              y0: wy,
+              z0: wz,
+              x1: gf.tx + perpX * (winSlot * 0.45),
+              y1: gf.ty + 0.15,
+              z1: gf.tz + perpZ * (winSlot * 0.45),
+              elapsed: 0,
+              duration: 240,
+              color: [1.0, 0.84, 0.34]
+            });
+          }
+          // Combat smoke curl drifting from occupied building roof (sinks cleanly to cutaway level!)
+          if ((Math.floor(gf.elapsed / 220) % 2) === 0 && gfCut < 0.85) {
+            this.vfx.spawnDieselExhaust(gf.bx + perpX * 0.25, effRoofY, gf.bz + perpZ * 0.25, 0.25, 0.15);
           }
         }
       }

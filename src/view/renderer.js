@@ -4172,8 +4172,11 @@ export class Renderer {
       const isMarchingNow = Boolean(livePos);
       const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       const def = UNIT_TYPES[u.typeId];
+      const bCut = (isBldg && tile.type !== 'ruins')
+        ? (this.renderer3d.getBuildingCutawayFactor?.(u.x, u.y) || 0)
+        : 0;
       const liftY = isBldg
-        ? (tile.type === 'ruins' ? 1.55 : 2.85)
+        ? (tile.type === 'ruins' ? 1.55 : (2.85 + (1.18 - 2.85) * bCut))
         : def?.chassis === 'air_high' ? 2.75 : def?.chassis === 'air_low' ? 2.0 : 1.38;
       const projX = livePos ? livePos.x : u.x;
       const projY = livePos ? livePos.y : u.y;
@@ -4386,8 +4389,9 @@ export class Renderer {
         const tg = avail[i];
         const tTile = getTile(state, tg.x, tg.y);
         const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
-        const baseSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? 2.2 : 0.9);
-        const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? 3.55 : 2.35);
+        const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(tg.x, tg.y) || 0) : 0;
+        const baseSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (2.2 - 1.45 * bCut) : 0.9);
+        const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (3.55 - 1.60 * bCut) : 2.35);
         if (!topSp || !topSp.visible) continue;
         const lbl = tg.isLethal
           ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
@@ -4430,7 +4434,8 @@ export class Renderer {
         if (!hovTileNow || bg.x !== hovTileNow.x || bg.y !== hovTileNow.y) continue;
         const tTile = getTile(state, bg.x, bg.y);
         const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
-        const sp = this.renderer3d.projectTileToScreen(state, bg.x, bg.y, isBldg ? 3.1 : 1.95);
+        const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(bg.x, bg.y) || 0) : 0;
+        const sp = this.renderer3d.projectTileToScreen(state, bg.x, bg.y, isBldg ? (3.1 - 1.50 * bCut) : 1.95);
         if (!sp || !sp.visible) continue;
         const rKey =
           bg.reason === 'ew_blocked' ? 'target.blocked_ew' :
@@ -4471,7 +4476,8 @@ export class Renderer {
           const en = harg.reachableEnemies[i];
           const tTile = getTile(state, en.x, en.y);
           const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
-          const sp = this.renderer3d.projectTileToScreen(state, en.x, en.y, isBldg ? 3.2 : 2.1);
+          const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(en.x, en.y) || 0) : 0;
+          const sp = this.renderer3d.projectTileToScreen(state, en.x, en.y, isBldg ? (3.2 - 1.50 * bCut) : 2.1);
           if (!sp || !sp.visible) continue;
           ctx.save();
           if (originSp && originSp.visible) {

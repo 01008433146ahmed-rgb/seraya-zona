@@ -352,11 +352,13 @@ export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
 export const BUILDING_CUTAWAY_RADIUS_TILES = 2.8; // Automatic cutaway radius around cursor & selected squad
+export const BUILDING_CUTAWAY_HYSTERESIS_TILES = 0.35; // Exit-radius margin to prevent flicker when moving mouse diagonally
 
 /**
  * Pure XCOM-style Building Cutaway evaluator (Node-testable & used at 60 FPS by renderer3d):
  * Determines whether a 3D multi-story building at (bldg.gx, bldg.gy) should smoothly fold down
  * to `BUILDING_CUTAWAY_HEIGHT` (0.45 m) foundation walls to expose alleys & ground tiles.
+ * Supports anti-jitter hysteresis (`ctx.wasCut`) with +0.35 tile exit margin.
  */
 export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   const fullH = Math.max(BUILDING_CUTAWAY_HEIGHT, bldg?.fullHeight ?? 2.4);
@@ -368,7 +370,9 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'always_low' };
   }
 
-  const rad = ctx.radiusTiles ?? BUILDING_CUTAWAY_RADIUS_TILES;
+  const baseRad = ctx.radiusTiles ?? BUILDING_CUTAWAY_RADIUS_TILES;
+  const hyst = ctx.hysteresisTiles ?? BUILDING_CUTAWAY_HYSTERESIS_TILES;
+  const rad = ctx.wasCut ? (baseRad + hyst) : baseRad;
   const gx = bldg.gx;
   const gy = bldg.gy;
 
@@ -396,7 +400,7 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     const bwz = bldg.wz ?? (gy + 0.5) * TILE_WORLD_SIZE;
     const ex = eye[0];
     const ez = eye[2];
-    const rayCorridor = TILE_WORLD_SIZE * 1.35;
+    const rayCorridor = TILE_WORLD_SIZE * (ctx.wasCut ? 1.52 : 1.35);
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive) continue;
