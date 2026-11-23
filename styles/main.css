@@ -5085,7 +5085,11 @@ button, select {
 #game-screen.cinema-demo-mode #cam3d-bar,
 #game-screen.cinema-demo-mode #mm-wrap,
 #game-screen.cinema-demo-mode #combat-log-wrap,
-#game-screen.cinema-demo-mode #hint-bar {
+#game-screen.cinema-demo-mode #hint-bar,
+#game-screen.cinema-demo-mode #tile-info,
+#game-screen.cinema-demo-mode #turn-sequence-bar,
+#game-screen.cinema-demo-mode #center-ability-bar,
+#game-screen.cinema-demo-mode #click-feedback {
   display: none !important;
 }
 

@@ -451,14 +451,14 @@ void main() {
     col = mix(col, hazeCol, fogF);
   }
 
-  // XCOM-style crisp foundation/ground-floor cutaway wall contour highlight
+  // XCOM-style crisp dark graphite concrete cutaway slab cap (#343942 — never a pale white square!)
   if (vCutRim > 0.05 && uMatHint < 0.5) {
     vec3 rimCol = uFlir > 1.5
-      ? vec3(0.18, 0.72, 0.34)
+      ? vec3(0.09, 0.34, 0.18)
       : uFlir > 0.5
-        ? vec3(0.46, 0.54, 0.64)
-        : vec3(0.68, 0.76, 0.84);
-    col = mix(col, rimCol, clamp(vCutRim * 0.62, 0.0, 0.62));
+        ? vec3(0.22, 0.26, 0.32)
+        : vec3(0.204, 0.224, 0.259);
+    col = mix(col, rimCol, clamp(vCutRim * 0.88, 0.0, 0.88));
   }
 
   gl_FragColor = vec4(col, uAlpha);
@@ -966,9 +966,9 @@ void main() {
       edgeBoost = smoothstep(0.22, 1.45, dGrad) * 0.14;
     }
     float tl = clamp(pow(clamp(rawLum, 0.0, 1.0), 0.92) + edgeBoost, 0.0, 1.0);
-    float scan = 0.965 + 0.035 * sin(uv.y * 540.0 + uTime * 6.0);
+    // Clean filmic Gen-3 NVG without VHS horizontal stripes
     float eopGrain = fract(sin(dot(floor(uv * vec2(640.0, 360.0)) + floor(uTime * 24.0), vec2(12.9898, 78.233))) * 43758.5453);
-    float grainMod = (eopGrain - 0.5) * 0.052;
+    float grainMod = (eopGrain - 0.5) * 0.026;
     vec3 cShadow = vec3(0.008, 0.032, 0.015);
     vec3 cWall   = vec3(0.048, 0.275, 0.125);
     vec3 cMid    = vec3(0.165, 0.660, 0.300);
@@ -976,7 +976,7 @@ void main() {
     vec3 nvOut = mix(cShadow, cWall, smoothstep(0.02, 0.28, tl));
     nvOut = mix(nvOut, cMid, smoothstep(0.26, 0.62, tl));
     nvOut = mix(nvOut, cHot, smoothstep(0.60, 0.94, tl));
-    col = clamp((nvOut + vec3(grainMod * 0.35, grainMod, grainMod * 0.45)) * scan, 0.0, 1.0);
+    col = clamp(nvOut + vec3(grainMod * 0.35, grainMod, grainMod * 0.45), 0.0, 1.0);
     vec2 vigG = (uv - 0.5) * 1.42;
     col *= clamp(1.0 - dot(vigG, vigG) * 0.24, 0.68, 1.0);
   } else {
@@ -993,11 +993,10 @@ void main() {
   }
 
   if (uAnalogGlitch > 0.01) {
+    // Subtle clean radio static during active FPV EW jam (zero striped VHS scan-bars)
     float grain = fract(sin(dot(uv * 240.0 + uTime * 31.0, vec2(12.9898, 78.233))) * 43758.5453);
-    // Authentic EW horizontal video interference scan-bars rolling across the FPV goggles!
-    float ewBar = smoothstep(0.72, 0.96, sin(uv.y * 26.0 - uTime * 11.5) * 0.5 + 0.5);
-    float barMix = clamp(uAnalogGlitch * (0.48 + ewBar * 0.45), 0.0, 0.94);
-    col = mix(col, vec3(grain * (0.72 + ewBar * 0.35)), barMix);
+    float staticMix = clamp(uAnalogGlitch * 0.38, 0.0, 0.60);
+    col = mix(col, vec3(grain * 0.72), staticMix);
   }
 
   gl_FragColor = vec4(col, 1.0);

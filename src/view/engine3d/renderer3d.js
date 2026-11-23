@@ -1934,6 +1934,7 @@ export class Renderer3D {
     // Release stale per-building GPU buffers before uploading new map buildings
     for (let i = 0; i < this._buildings.length; i++) {
       this.cache.deleteKey(this._buildings[i].key);
+      if (this._buildings[i].cutKey) this.cache.deleteKey(this._buildings[i].cutKey);
     }
     this._buildings = [];
     this._buildingCutMap.clear();
@@ -1949,14 +1950,21 @@ export class Renderer3D {
         const b = buildings[i];
         if (!b.data || b.data.length === 0) continue;
         this.cache.upload(b.key, b.data);
+        const cutKey = b.cutKey || `bldg_cut:${b.gx},${b.gy}`;
+        if (b.cutawayData && b.cutawayData.length > 0) {
+          this.cache.upload(cutKey, b.cutawayData);
+        }
         const rec = {
           key: b.key,
+          cutKey,
           gx: b.gx,
           gy: b.gy,
           wx: b.wx,
           wy: b.wy,
           wz: b.wz,
           fullHeight: b.fullHeight,
+          isEnterable: Boolean(b.isEnterable),
+          hasInteriorPartitions: Boolean(b.hasInteriorPartitions),
           currentCut: 0,
           wantCut: false,
           currentHeight: b.fullHeight,
@@ -2453,21 +2461,10 @@ export class Renderer3D {
         const ay = getAboveFogY(hx, hy, 0.22);
         batch.appendBuilder(buildTileOverlayQuad(wx, ay, wz, S * 1.0, hqCol, 4.0, 0.42, baseAlpha));
       }
-
-      // Volumetric 3D Pulsing Vertical Beacon Pillar rising 5.2m above fog over [hx, hy]!
-      const [bx, , bz] = tileToWorld3D(hx, hy, 0);
-      const by0 = getAboveFogY(hx, hy, 0.24);
-      const by1 = by0 + (armed ? 5.2 : 3.8);
-      const halfW = armed ? 0.24 : 0.16;
-      const pillarAlpha = armed ? 0.62 : 0.36;
-      // Crossed vertical translucent light ribbons (mode 4.0 -> pulsing animated shader!)
-      batch.addQuad([bx - halfW, by0, bz], [bx + halfW, by0, bz], [bx + halfW * 0.45, by1, bz], [bx - halfW * 0.45, by1, bz], hqCol, 4.0, pillarAlpha);
-      batch.addQuad([bx + halfW, by0, bz], [bx - halfW, by0, bz], [bx - halfW * 0.45, by1, bz], [bx + halfW * 0.45, by1, bz], hqCol, 4.0, pillarAlpha);
-      batch.addQuad([bx, by0, bz - halfW], [bx, by0, bz + halfW], [bx, by1, bz + halfW * 0.45], [bx, by1, bz - halfW * 0.45], hqCol, 4.0, pillarAlpha);
-      batch.addQuad([bx, by0, bz + halfW], [bx, by0, bz - halfW], [bx, by1, bz - halfW * 0.45], [bx, by1, bz + halfW * 0.45], hqCol, 4.0, pillarAlpha);
+      // Clean ground target ring only (ZERO giant vertical sky beacon pillars!)
     }
 
-    // 8c. Block 3: Contested Crossroads Tactical Caches — Glowing Pad & Volumetric Light Beacons ABOVE Fog of War!
+    // 8c. Block 3: Contested Crossroads Tactical Caches — Subtle Ground Pad ONLY (ZERO vertical sky pillars!)
     if (activePickups.length > 0) {
       const beaconColors = {
         ammo_pallet: [0.18, 0.72, 1.0],
@@ -2480,14 +2477,8 @@ export class Renderer3D {
         if (!isInBounds(state, p.x, p.y)) continue;
         const pCol = beaconColors[p.typeId] || [1.0, 0.78, 0.16];
         const [px, , pz] = tileToWorld3D(p.x, p.y, 0);
-        const py0 = getAboveFogY(p.x, p.y, 0.20);
-        const py1 = py0 + 3.15;
-        const hw = 0.14;
-        batch.appendBuilder(buildTileOverlayQuad(px, py0, pz, S * 0.74, pCol, 4.0, 0.26, 0.94));
-        batch.addQuad([px - hw, py0, pz], [px + hw, py0, pz], [px + hw * 0.35, py1, pz], [px - hw * 0.35, py1, pz], pCol, 4.0, 0.44);
-        batch.addQuad([px + hw, py0, pz], [px - hw, py0, pz], [px - hw * 0.35, py1, pz], [px + hw * 0.35, py1, pz], pCol, 4.0, 0.44);
-        batch.addQuad([px, py0, pz - hw], [px, py0, pz + hw], [px, py1, pz + hw * 0.35], [px, py1, pz - hw * 0.35], pCol, 4.0, 0.44);
-        batch.addQuad([px, py0, pz + hw], [px, py0, pz - hw], [px, py1, pz - hw * 0.35], [px, py1, pz + hw * 0.35], pCol, 4.0, 0.44);
+        const py0 = getAboveFogY(p.x, p.y, 0.14);
+        batch.appendBuilder(buildTileOverlayQuad(px, py0, pz, S * 0.72, pCol, 4.0, 0.22, 0.88));
       }
     }
 
@@ -3689,16 +3680,21 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
 
-    // 5a-2. Draw Individual 3D Buildings with Smooth XCOM-Style Physical Cutaway down to 0.45m foundation walls!
+    // 5a-2. Draw Individual 3D Buildings with Architectural Wall+Rooms Cutaway Plan (0.45m)!
     for (let i = 0; i < this._buildings.length; i++) {
       const b = this._buildings[i];
-      const bBuf = this.cache._map.get(b.key);
+      const useCutPlan = b.currentCut >= 0.45 && b.cutKey && this.cache._map.has(b.cutKey);
+      const bBuf = useCutPlan ? this.cache._map.get(b.cutKey) : this.cache._map.get(b.key);
       if (!bBuf || bBuf.count === 0) continue;
       if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.wy + 1.2, b.wz, 2.8)) continue;
       mat4Mul(this.camera.vpMat, b.model, mvp);
       gl.uniformMatrix4fv(P.u.uModel, false, b.model);
       gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-      gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
+      if (useCutPlan) {
+        gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
+      } else {
+        gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
+      }
       this._bindPbrAttribs(P, bBuf);
       gl.drawArrays(gl.TRIANGLES, 0, bBuf.count);
     }
@@ -4109,19 +4105,14 @@ export class Renderer3D {
       }
     }
 
-    // 7. Phase 6 Training Ground & Staff Advice Soft Volumetric 3D Vertical Light Beam!
-    //    Gently guides newcomers one action at a time directly on the 3D ground!
+    // 7. Subtle Ground Glow Highlight for Training Ground target tile (ZERO tall vertical sky pillars!)
     const beamTile = uiState?.trainingBeamTile || null;
     if (beamTile && isInBounds(state, beamTile.x, beamTile.y)) {
       const [bx, by, bz] = tileToWorld3D(beamTile.x, beamTile.y, getElevation(state, beamTile.x, beamTile.y));
       const pulse = 0.72 + 0.28 * Math.sin(timeSec * 3.8);
       const col = beamTile.color || [0.96, 0.78, 0.30];
-      // Outer soft golden light shaft descending from sky
-      this.vfx.emitFrameRibbon(bx, by + 0.08, bz, bx, by + 11.5, bz, 1.05, col[0], col[1], col[2], 0.22 * pulse, true);
-      // Inner concentrated core light column
-      this.vfx.emitFrameRibbon(bx, by + 0.08, bz, bx, by + 10.2, bz, 0.44, 1.0, 0.94, 0.72, 0.34 * pulse, true);
-      // Soft glowing pool on the ground tile
-      this.vfx.emitFrameBillboard(bx, by + 0.35, bz, 2.35 + pulse * 0.35, 1, col[0], col[1], col[2], 0.42 * pulse, 0, true);
+      // Soft glowing pool flush on the ground tile only (no sky-high vertical light column)
+      this.vfx.emitFrameBillboard(bx, by + 0.28, bz, 2.1 + pulse * 0.25, 1, col[0], col[1], col[2], 0.36 * pulse, 0, true);
     }
   }
 

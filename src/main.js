@@ -4889,8 +4889,8 @@ export class GameLoop {
           { x: assBldg.x, y: assBldg.y }
         ];
         this.renderer.startUnitMarch(heroAssault, breachPath, 'foot', this.state, {
-          moveCamMode: 'mini_film',
-          cinemaDemoActive: false
+          moveCamMode: 'hq',
+          cinemaDemoActive: true
         });
         if (heroApc) {
           r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, assBldg.x, Math.max(1, assBldg.y - 3), { warhead: 'kinetic', spriteType: 'apc' });
@@ -4923,11 +4923,9 @@ export class GameLoop {
           scene2Tank.alive = false;
           scene2Tank.hp = 0;
         }
-        if (bldgSnap) {
-          this.renderer.triggerActionDuelCam(this.state, heroMortar, bldgSnap, { killed: true });
-        }
+        r3d?.recordUnitFire(heroMortar.uid, heroMortar.x, heroMortar.y, bldg.x, bldg.y, { warhead: 'he_area', spriteType: 'mor' });
         soundEngine.playShot('he_area', 'mor');
-        const collapseDelay = Math.max(1650, r3d?._duelCam?.impactMs || 1850);
+        const collapseDelay = 1650;
         this._scheduleDemoTimer(() => {
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
@@ -4942,7 +4940,7 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Point-Blank Kill of Visible Enemy APC + Casing Eject! ──
+    // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Engagement (strict >= 2 tile separation, zero tank overlap!) ──
     if (demo.stage < 4 && sec >= 18.15) {
       demo.stage = 4;
       r3d?.skipDuelCam?.();
@@ -4951,8 +4949,16 @@ export class GameLoop {
         if (moves.length) {
           const aimX = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
           const aimY = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
-          moves.sort((a, b) => Math.hypot(a.x - aimX, a.y - aimY) - Math.hypot(b.x - aimX, b.y - aimY));
-          const best = moves[0];
+          const otherVehicles = getAliveUnits(this.state).filter(
+            (u) => u.uid !== heroTank.uid && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv')
+          );
+          const safeMoves = moves.filter((m) => {
+            if (Math.hypot(m.x - aimX, m.y - aimY) < 2.0) return false;
+            return !otherVehicles.some((ov) => Math.hypot(m.x - ov.x, m.y - ov.y) < 1.8);
+          });
+          const pool = safeMoves.length ? safeMoves : moves;
+          pool.sort((a, b) => Math.abs(Math.hypot(a.x - aimX, a.y - aimY) - 2.6) - Math.abs(Math.hypot(b.x - aimX, b.y - aimY) - 2.6));
+          const best = pool[0];
           const startPos = { x: heroTank.x, y: heroTank.y };
           const res = UnitManager.moveUnit(this.state, heroTank, best.x, best.y, best.path || null);
           if (res?.ok) {
@@ -4973,14 +4979,16 @@ export class GameLoop {
           scene1Apc.alive = false;
           scene1Apc.hp = 0;
         }
+        // Keep clean drone-altitude framing (>= 14m, zero jerky close-up duel hijacks!)
         if (apcSnap) {
-          this.renderer.triggerActionDuelCam(this.state, heroTank, { ...apcSnap, killed: true }, { killed: true });
+          this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
         }
+        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk' });
         soundEngine.playShot('kinetic', 'tnk');
-        const hitDelay = Math.max(1250, r3d?._duelCam?.impactMs || 1450);
         this._scheduleDemoTimer(() => {
+          r3d?.spawnExplosion3D(tx, ty, 1.55, true);
           soundEngine.playExplosion(1.40);
-        }, hitDelay);
+        }, 620);
       }
     }
 
@@ -5002,9 +5010,9 @@ export class GameLoop {
           { x: cacheP.x, y: cacheP.y }
         ];
         const mRes = this.renderer.startUnitMarch(heroCacheSquad, cachePath, 'foot', this.state, {
-          moveCamMode: 'mini_film',
+          moveCamMode: 'hq',
           isPickupMove: true,
-          cinemaDemoActive: false
+          cinemaDemoActive: true
         });
         const picked = collectPickupsAlongPath(this.state, heroCacheSquad, cachePath);
         this.uiState.tacticalPickups = getActivePickups(this.state);

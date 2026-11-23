@@ -1213,103 +1213,44 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
-  // Procedural 360-degree distant skyline: city panel blocks, factory halls, smokestacks & smoke plumes
+  // Smooth dark natural horizon ridge relief around the map perimeter:
+  // ZERO standalone giant grey cubes, ZERO smokestacks, ZERO floating smoke plumes outside map bounds!
   const horizonRng = makeRng3D(rngBase + 9187);
-  const addDistantBlock = (bx, bz, bw, bh, bd, rotY, isIndustrial) => {
-    const baseY = -0.22;
-    const tone = 0.58 + horizonRng() * 0.24;
-    const wall = isIndustrial
-      ? [0.28 * tone, 0.27 * tone, 0.26 * tone]
-      : [0.34 * tone, 0.33 * tone, 0.31 * tone];
-    const roof = shadeCol(wall, 0.70);
-    solid.addBox(bx, baseY + bh * 0.5, bz, bw, bh, bd, wall, { rotY, spec: 0.05, heat: 0.06 });
-    solid.addBox(bx, baseY + bh + 0.08, bz, bw * 0.96, 0.14, bd * 0.96, roof, { rotY, spec: 0.04, heat: 0.05 });
-    // Dark window bands on taller residential blocks so NVG & optic read genuine urban depth
-    if (!isIndustrial && bh > 2.2) {
-      const bands = bh > 4.2 ? 3 : 2;
-      for (let b = 0; b < bands; b++) {
-        const wy = baseY + 0.75 + (b + 0.4) * ((bh - 1.0) / bands);
-        solid.addBox(bx, wy, bz, bw + 0.06, 0.24, bd + 0.06, [0.11, 0.13, 0.15], { rotY, spec: 0.18, heat: 0.08 });
-      }
-    }
-  };
+  const darkEarth = shadeCol(pal.dirt || pal.grass, 0.46);
+  const darkSlate = [0.13, 0.145, 0.165];
+  const rimMix = [
+    darkEarth[0] * 0.55 + darkSlate[0] * 0.45,
+    darkEarth[1] * 0.55 + darkSlate[1] * 0.45,
+    darkEarth[2] * 0.55 + darkSlate[2] * 0.45
+  ];
 
-  let horizonSmokeCount = 0;
+  // Low, broad, smoothly tapered dark terrain embankments fading naturally into atmospheric horizon fog
   const ringSides = 4;
   for (let side = 0; side < ringSides; side++) {
-    const spanLen = (side < 2 ? mapW : mapH) + 26;
-    const count = isUrbanHorizon ? 14 : 9;
-    for (let i = 0; i < count; i++) {
-      const u = (i + 0.25 + horizonRng() * 0.5) / count;
-      const along = -13 + u * spanLen;
-      const outDist = 4.2 + horizonRng() * 24.0;
-      let bx = 0, bz = 0;
-      if (side === 0) { bx = along; bz = -outDist; }
-      else if (side === 1) { bx = along; bz = mapH + outDist; }
-      else if (side === 2) { bx = -outDist; bz = along; }
-      else { bx = mapW + outDist; bz = along; }
+    const spanLen = (side < 2 ? mapW : mapH) + 36;
+    const ridgeCount = 6;
+    for (let i = 0; i < ridgeCount; i++) {
+      const u = (i + 0.5) / ridgeCount;
+      const along = -18 + u * spanLen + (horizonRng() - 0.5) * 3.0;
+      const outDist = 14.0 + horizonRng() * 18.0;
+      let bx = 0, bz = 0, rotY = 0;
+      if (side === 0) { bx = along; bz = -outDist; rotY = (horizonRng() - 0.5) * 0.18; }
+      else if (side === 1) { bx = along; bz = mapH + outDist; rotY = (horizonRng() - 0.5) * 0.18; }
+      else if (side === 2) { bx = -outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
+      else { bx = mapW + outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
 
-      if (isUrbanHorizon) {
-        const roll = horizonRng();
-        if (roll < 0.56) {
-          // 5-9 story Soviet residential slab silhouette
-          const bw = 2.4 + horizonRng() * 2.8;
-          const bd = 1.6 + horizonRng() * 1.4;
-          const bh = 2.4 + horizonRng() * 4.4;
-          addDistantBlock(bx, bz, bw, bh, bd, (horizonRng() - 0.5) * 0.22, false);
-        } else if (roll < 0.82) {
-          // Industrial factory hall + tall smokestack
-          const bw = 3.2 + horizonRng() * 2.6;
-          const bd = 2.2 + horizonRng() * 1.6;
-          const bh = 1.6 + horizonRng() * 1.5;
-          addDistantBlock(bx, bz, bw, bh, bd, (horizonRng() - 0.5) * 0.16, true);
-          if (horizonRng() < 0.55) {
-            const stackH = 4.8 + horizonRng() * 3.8;
-            const sx = bx + bw * 0.36;
-            const sz = bz - bd * 0.25;
-            solid.addCylinder(sx, -0.22 + stackH * 0.5, sz, 0.22, 0.36, stackH, 'y', 7, [0.30, 0.26, 0.24], { spec: 0.06, heat: 0.22 });
-            if (horizonSmokeCount < 7 && outDist < 22) {
-              fireAnchors.push({ x: sx, y: -0.22 + stackH + 0.15, z: sz, intensity: 0.34, smoke: true });
-              horizonSmokeCount++;
-            }
-          }
-        } else {
-          // Distant shelterbelt tree cluster / rubble mound
-          const mw = 2.8 + horizonRng() * 3.0;
-          const mh = 1.0 + horizonRng() * 1.1;
-          solid.addBox(bx, -0.22 + mh * 0.45, bz, mw, mh, 1.8 + horizonRng() * 1.5, shadeCol(pal.grass, 0.62), {
-            rotY: horizonRng() * 1.5,
-            taperTopX: 0.62,
-            taperTopZ: 0.62,
-            spec: 0.04
-          });
-        }
-      } else {
-        // Rural / training ground horizon: rolling hills, windbreaks & occasional hangars
-        const roll = horizonRng();
-        if (roll < 0.65) {
-          const hw = 4.5 + horizonRng() * 5.5;
-          const hh = 0.85 + horizonRng() * 1.45;
-          const hd = 3.6 + horizonRng() * 4.0;
-          solid.addBox(bx, -0.25 + hh * 0.4, bz, hw, hh, hd, shadeCol(pal.grass, 0.72), {
-            rotY: horizonRng() * 1.2,
-            taperTopX: 0.45,
-            taperTopZ: 0.45,
-            spec: 0.04
-          });
-        } else if (roll < 0.88) {
-          const tw = 3.0 + horizonRng() * 3.2;
-          const th = 1.1 + horizonRng() * 1.1;
-          solid.addBox(bx, -0.22 + th * 0.45, bz, tw, th, 1.6 + horizonRng() * 1.2, shadeCol(pal.grass, 0.64), {
-            rotY: horizonRng() * 1.5,
-            taperTopX: 0.58,
-            taperTopZ: 0.58,
-            spec: 0.04
-          });
-        } else {
-          addDistantBlock(bx, bz, 2.8 + horizonRng() * 1.8, 1.4 + horizonRng() * 1.2, 2.0, (horizonRng() - 0.5) * 0.25, true);
-        }
-      }
+      const rw = 10.5 + horizonRng() * 7.5;
+      const rd = 7.5 + horizonRng() * 6.0;
+      const rh = 0.55 + horizonRng() * 0.65;
+      const ridgeCol = shadeCol(rimMix, 0.78 + horizonRng() * 0.24);
+      solid.addBox(bx, -0.42 + rh * 0.45, bz, rw, rh, rd, ridgeCol, {
+        rotY,
+        taperTopX: 0.36,
+        taperTopZ: 0.32,
+        topCol: shadeCol(ridgeCol, 0.88),
+        spec: 0.03,
+        heat: 0.02
+      });
     }
   }
 
@@ -1620,15 +1561,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
         const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy);
         const fullHeight = Math.max(1.4, (anchor?.y || 2.1) + 0.35);
+        const isEnterable = tType === 'building';
+        const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
         buildings.push({
           key: `bldg:${gx},${gy}`,
+          cutKey: `bldg_cut:${gx},${gy}`,
           gx,
           gy,
           wx: cx,
           wy: topY,
           wz: cz,
           fullHeight,
-          data: bMb.build()
+          isEnterable,
+          hasInteriorPartitions: true,
+          data: bMb.build(),
+          cutawayData
         });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
@@ -1761,6 +1708,83 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
     addEdge(cx + h2 - bw, cz - h2, cx + h2, cz + h2);
   }
   return mb;
+}
+
+/**
+ * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты", NOT a flat white square!):
+ *   - Dark graphite concrete top cut cap (#343942 = [0.204, 0.224, 0.259])
+ *   - Volumetric brick/panel outer perimeter walls (0.45m) with doorway opening
+ *   - Cross-shaped interior room & stairwell partitions over dark indoor concrete floor (#1b2028)
+ *   - Subtle emerald corner foundation bracket on enterable tactical buildings (+35% cover)
+ */
+export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
+  const mb = new MeshBuilder3D();
+  const wallH = 0.45;
+  const partH = 0.35;
+  const wallT = 0.14;
+  const partT = 0.08;
+
+  const w = variant === 2 ? 1.62 : variant === 1 ? 1.48 : 1.54;
+  const d = variant === 2 ? 1.34 : variant === 1 ? 1.24 : 1.30;
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+
+  // Dark graphite concrete slab cut edge (#343942)
+  const slabTopCol = [0.204, 0.224, 0.259];
+  // Deep interior room concrete floor (#1a2029)
+  const floorCol = [0.102, 0.125, 0.161];
+  // Outer wall facade matching building variant (brick vs panel concrete)
+  const outerCol = variant === 1
+    ? [0.40, 0.25, 0.19]
+    : variant === 2
+      ? [0.31, 0.33, 0.36]
+      : [0.38, 0.37, 0.35];
+  const innerWallCol = [0.24, 0.26, 0.30];
+
+  // 1. Dark recessed interior floor slab (sits cleanly inside outer perimeter)
+  mb.addBox(0, 0.03, 0, w - wallT * 1.4, 0.06, d - wallT * 1.4, floorCol, { topCol: floorCol, spec: 0.08 });
+
+  // 2. Four volumetric outer brick/panel perimeter walls with dark graphite concrete top cap (#343942)
+  // North wall (full)
+  mb.addBox(0, wallH * 0.5, -hd + wallT * 0.5, w, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
+  // West wall (full)
+  mb.addBox(-hw + wallT * 0.5, wallH * 0.5, 0, wallT, wallH, d - wallT * 2, outerCol, { topCol: slabTopCol, spec: 0.16 });
+  // East wall (full)
+  mb.addBox(hw - wallT * 0.5, wallH * 0.5, 0, wallT, wallH, d - wallT * 2, outerCol, { topCol: slabTopCol, spec: 0.16 });
+
+  // South wall: split with clean doorway entrance gap for enterable tactical buildings
+  if (isEnterable) {
+    const doorW = 0.34;
+    const segW = Math.max(0.22, (w - doorW) * 0.5);
+    mb.addBox(-hw + segW * 0.5, wallH * 0.5, hd - wallT * 0.5, segW, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
+    mb.addBox(hw - segW * 0.5, wallH * 0.5, hd - wallT * 0.5, segW, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
+    // Low doorway threshold step
+    mb.addBox(0, 0.04, hd - wallT * 0.5, doorW, 0.08, wallT * 0.9, [0.22, 0.30, 0.27], { topCol: [0.18, 0.52, 0.38], spec: 0.12 });
+  } else {
+    mb.addBox(0, wallH * 0.5, hd - wallT * 0.5, w, wallH, wallT, shadeCol(outerCol, 0.85), { topCol: slabTopCol, spec: 0.14 });
+  }
+
+  // 3. Cross-shaped interior room & stairwell partitions (4 distinct rooms + doorway pass-throughs)
+  const innerSpanX = w - wallT * 2.1;
+  const innerSpanZ = d - wallT * 2.1;
+  const gap = 0.22;
+  // Horizontal partition (left + right wings with center doorway gap)
+  const hSeg = Math.max(0.18, (innerSpanX - gap) * 0.5);
+  mb.addBox(-innerSpanX * 0.5 + hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+  mb.addBox(innerSpanX * 0.5 - hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+  // Vertical partition (north + south wings creating 4 rooms / entrance hallway)
+  const vSeg = Math.max(0.16, (innerSpanZ - gap) * 0.5);
+  mb.addBox(0.06, partH * 0.5, -innerSpanZ * 0.5 + vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+  mb.addBox(0.06, partH * 0.5, innerSpanZ * 0.5 - vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+
+  // 4. Corner architectural roof/cover bracket in foundation corner for enterable houses
+  if (isEnterable) {
+    const cornerCol = [0.16, 0.72, 0.48];
+    mb.addBox(-hw + 0.16, wallH + 0.012, -hd + 0.04, 0.32, 0.022, 0.06, cornerCol, { topCol: cornerCol, spec: 0.20 });
+    mb.addBox(-hw + 0.04, wallH + 0.012, -hd + 0.16, 0.06, 0.022, 0.32, cornerCol, { topCol: cornerCol, spec: 0.20 });
+  }
+
+  return mb.build();
 }
 
 export function buildEwDome3DMesh(radiusTiles = 3) {

@@ -311,10 +311,10 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       focusEntityId: assPos.uid ?? 'breach_1',
       targetX: entered ? bldg.x : assPos.x,
       targetY: entered ? bldg.y : assPos.y,
-      targetElev: entered ? 1.15 : 0.55,
+      targetElev: entered ? 1.05 : 0.55,
       yaw,
-      pitch: entered ? 0.28 : 0.23,
-      distance: entered ? 7.6 : 6.6,
+      pitch: entered ? 0.46 : 0.44,
+      distance: entered ? 15.2 : 14.6,
       captionKey: sec < 4.25 ? 'demo.caption_breach' : 'demo.caption_breach_done'
     };
   }
@@ -325,7 +325,7 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const bldg = demo.targetBldg || demo.scene2TargetPos;
     const dirYaw = Math.atan2(mortarPos.x - bldg.x, mortarPos.y - bldg.y);
     const afterImpact = sec >= 12.6;
-    const drift = afterImpact ? (sec - 12.6) * 0.08 : 0;
+    const drift = afterImpact ? (sec - 12.6) * 0.06 : 0;
     const yaw = pickOpenStreetYaw(state, afterImpact ? bldg.x : mortarPos.x, afterImpact ? bldg.y : mortarPos.y, dirYaw + 0.28 + drift, 4.2);
     return {
       sceneIdx: 1,
@@ -338,8 +338,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       targetY: afterImpact ? bldg.y : mortarPos.y,
       targetElev: afterImpact ? 1.05 : 0.45,
       yaw,
-      pitch: afterImpact ? 0.31 : 0.24,
-      distance: afterImpact ? 8.8 : 6.8,
+      pitch: afterImpact ? 0.48 : 0.45,
+      distance: afterImpact ? 16.2 : 14.8,
       captionKey: sec < 11.4 ? 'demo.caption_mortar_load' : sec < 13.4 ? 'demo.caption_3' : 'demo.caption_4'
     };
   }
@@ -350,8 +350,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const apcPos = resolvePos(demo.scene1ApcId, demo.scene1TargetPos);
     const streetAxisYaw = Math.atan2(apcPos.x - tankPos.x, apcPos.y - tankPos.y);
     const fired = sec >= 21.4;
-    const midX = lerp(tankPos.x, apcPos.x, fired ? 0.72 : 0.35);
-    const midY = lerp(tankPos.y, apcPos.y, fired ? 0.72 : 0.35);
+    const midX = lerp(tankPos.x, apcPos.x, fired ? 0.65 : 0.42);
+    const midY = lerp(tankPos.y, apcPos.y, fired ? 0.65 : 0.42);
     const yaw = pickOpenStreetYaw(state, midX, midY, streetAxisYaw + 0.58, 4.0);
     return {
       sceneIdx: 2,
@@ -364,8 +364,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       targetY: midY,
       targetElev: 0.48,
       yaw,
-      pitch: 0.21,
-      distance: fired ? 8.2 : 7.3,
+      pitch: 0.44,
+      distance: fired ? 15.8 : 15.0,
       captionKey: sec < 21.2 ? 'demo.caption_1' : 'demo.caption_2'
     };
   }
@@ -391,8 +391,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       targetY: ty,
       targetElev: 0.48,
       yaw,
-      pitch: 0.23,
-      distance: firedAtgm ? 7.8 : 6.4,
+      pitch: 0.46,
+      distance: firedAtgm ? 15.6 : 14.5,
       captionKey: sec < 29.6 ? 'demo.caption_cache' : sec < 32.4 ? 'demo.caption_cache_supply' : 'demo.caption_cache_open'
     };
   }
@@ -416,8 +416,8 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     targetY: ty,
     targetElev: lerp(1.05, 0.48, flyU),
     yaw,
-    pitch: 0.24,
-    distance: 7.2,
+    pitch: 0.47,
+    distance: 15.4,
     captionKey: 'demo.caption_5'
   };
 }

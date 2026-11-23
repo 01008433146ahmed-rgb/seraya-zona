@@ -1255,6 +1255,7 @@ export class UIManager {
     if (gs) gs.classList.toggle('cinema-demo-mode', Boolean(active));
     if (bar) bar.classList.toggle('hidden', !active);
     if (pill) pill.classList.toggle('hidden', !active);
+    if (active) this._el('tile-info')?.classList.add('hidden');
     if (curtain && !active) curtain.style.opacity = '0';
     if (active) {
       this.hideAllTransientOverlays();

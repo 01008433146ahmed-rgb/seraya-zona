@@ -5006,6 +5006,56 @@ export class Renderer {
       }
     }
 
+    // 2e. Block 4: Crisp corner roof pictogram "+35% ДОМ" on cut-down enterable buildings (wall+rooms readability!)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && this.renderer3d?._buildings?.length) {
+      const fogP = state.fog?.player;
+      const bldgBadgeTxt = t(lang, 'hud.bldg_cut_badge');
+      let drawnCutBadges = 0;
+      for (let bi = 0; bi < this.renderer3d._buildings.length && drawnCutBadges < 12; bi++) {
+        const b = this.renderer3d._buildings[bi];
+        if (!b || !b.isEnterable || (b.currentCut || 0) < 0.55) continue;
+        if (fogP?.[b.gy]?.[b.gx] === 1) continue;
+        const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx - 0.30, b.gy - 0.30, 0.52);
+        if (!cornerPt || !cornerPt.visible) continue;
+        if (cornerPt.x < 32 || cornerPt.x > this.viewW - 32 || cornerPt.y < 52 || cornerPt.y > this.viewH - 42) continue;
+        drawnCutBadges++;
+        ctx.save();
+        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+        const txtW = ctx.measureText(bldgBadgeTxt).width;
+        const bw = Math.ceil(txtW + 22);
+        const bh = 18;
+        const px = Math.round(cornerPt.x - bw * 0.5);
+        const py = Math.round(cornerPt.y - bh * 0.5);
+        ctx.fillStyle = 'rgba(13, 20, 28, 0.86)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
+        else ctx.rect(px, py, bw, bh);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Tiny house roof pictogram
+        const ix = px + 9;
+        const iy = py + 11;
+        ctx.strokeStyle = '#6ee7b7';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(ix - 4.5, iy - 1);
+        ctx.lineTo(ix, iy - 5.5);
+        ctx.lineTo(ix + 4.5, iy - 1);
+        ctx.moveTo(ix - 3, iy - 1);
+        ctx.lineTo(ix - 3, iy + 3);
+        ctx.lineTo(ix + 3, iy + 3);
+        ctx.lineTo(ix + 3, iy - 1);
+        ctx.stroke();
+        ctx.fillStyle = '#d1fae5';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(bldgBadgeTxt, px + 17, py + bh * 0.5 + 0.5);
+        ctx.restore();
+      }
+    }
+
     // 3. Projected Enemy Contact Reveal FX (3 expanding red radar rings + dashed line + tall ⚠ КОНТАКТ! marker for 3.5s)
     if (this.contactReveals && this.contactReveals.length > 0) {
       const nextContacts = [];
@@ -8149,23 +8199,13 @@ export class Renderer {
     const octx = off.getContext('2d');
     if (!octx) return;
 
-    // Baked subtle horizontal FLIR scanlines every 3px
-    octx.fillStyle = 'rgba(255, 255, 255, 0.032)';
-    for (let y = 0; y < size; y += 3) {
-      octx.fillRect(0, y, size, 1);
-    }
-    octx.fillStyle = 'rgba(0, 0, 0, 0.055)';
-    for (let y = 1; y < size; y += 3) {
-      octx.fillRect(0, y, size, 1);
-    }
-
-    // Baked fine microbolometer sensor grain speckles (deterministic, 1-time cost)
-    for (let i = 0; i < 340; i++) {
+    // Clean subtle microbolometer grain only (ZERO horizontal VHS scanline stripes!)
+    for (let i = 0; i < 240; i++) {
       const gx = Math.floor(hash2d(i, 7, 13) * size);
       const gy = Math.floor(hash2d(i, 19, 41) * size);
       const bright = hash2d(i, 31, 59) > 0.48;
-      octx.fillStyle = bright ? 'rgba(235, 246, 255, 0.045)' : 'rgba(6, 10, 14, 0.06)';
-      octx.fillRect(gx, gy, 2, 1);
+      octx.fillStyle = bright ? 'rgba(235, 246, 255, 0.028)' : 'rgba(6, 10, 14, 0.036)';
+      octx.fillRect(gx, gy, 1, 1);
     }
 
     this._flirNoiseCanvas = off;
