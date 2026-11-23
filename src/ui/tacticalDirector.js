@@ -761,6 +761,43 @@ export function diagnoseBuildingClick(state, unit, x, y) {
 }
 
 /**
+ * Build exact single-arc + 3x3 impact zone preview specification for HQ Artillery (`hq_artillery`)
+ * and HQ Missile (`hq_missile`) targeting modes.
+ * Guarantees STRICTLY ONE clean ballistic arc to the hovered tile (NEVER a 100-arc fan!)
+ * and a crisp 3x3 red-amber impact square on the ground.
+ */
+export function buildHqArtilleryPreviewSpec(state, hoverTile, mode = 'hq_artillery') {
+  if (!state || !hoverTile || !isInBounds(state, hoverTile.x, hoverTile.y)) {
+    return { mode, arcCount: 0, arc: null, impactTiles: [], center: null };
+  }
+  const W = state.width || 16;
+  const H = state.height || 12;
+  const playerHq = getAliveUnits(state, 'player').find((u) => u.typeId === 'hq_bunker');
+  const from = playerHq
+    ? { x: playerHq.x, y: playerHq.y }
+    : { x: Math.floor(W * 0.5), y: H - 1 };
+
+  const impactTiles = [];
+  const radius = mode === 'hq_artillery' ? 1 : 0;
+  for (let gy = Math.max(0, hoverTile.y - radius); gy <= Math.min(H - 1, hoverTile.y + radius); gy++) {
+    for (let gx = Math.max(0, hoverTile.x - radius); gx <= Math.min(W - 1, hoverTile.x + radius); gx++) {
+      impactTiles.push({ x: gx, y: gy, isCenter: gx === hoverTile.x && gy === hoverTile.y });
+    }
+  }
+
+  return {
+    mode,
+    arcCount: 1,
+    arc: {
+      from,
+      to: { x: hoverTile.x, y: hoverTile.y }
+    },
+    impactTiles,
+    center: { x: hoverTile.x, y: hoverTile.y }
+  };
+}
+
+/**
  * Pure helper (Node-testable): build exact core-truth ability buttons with AP costs & shortfall subtexts
  * for the bottom-center Command Bar (`#center-ability-bar`).
  * Includes `[Q] Закрепиться на позиции -> След. отряд` FIRST for every mobile squad,

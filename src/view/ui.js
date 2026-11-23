@@ -220,7 +220,7 @@ export class UIManager {
     this._praiseTimer = setTimeout(() => {
       el.classList.add('hidden');
       el.style.display = '';
-    }, 4500);
+    }, 2400);
   }
 
   setProgress(profile) {
@@ -402,20 +402,16 @@ export class UIManager {
     toast.className = `tone-${tone}`;
     toast.classList.remove('hidden');
 
-    const wRect = wrap.getBoundingClientRect();
-    const tw = toast.offsetWidth || 280;
-    const th = toast.offsetHeight || 64;
-    const rawX = typeof screenX === 'number' ? screenX + 14 : (wRect.width - tw) * 0.5;
-    const rawY = typeof screenY === 'number' ? screenY - th - 14 : 96;
-    const left = Math.max(12, Math.min(wRect.width - tw - 12, rawX));
-    const top = Math.max(54, Math.min(wRect.height - th - 50, rawY));
-    toast.style.left = `${Math.round(left)}px`;
-    toast.style.top = `${Math.round(top)}px`;
+    // Compact top-center zone strictly under #turn-sequence-bar — NEVER overlaps #center-ability-bar at bottom!
+    toast.style.left = '50%';
+    toast.style.top = '52px';
+    toast.style.bottom = 'auto';
+    toast.style.transform = 'translateX(-50%)';
 
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
-    }, 4200);
+    }, 2400);
   }
 
   hideClickFeedback() {

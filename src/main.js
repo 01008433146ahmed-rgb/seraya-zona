@@ -45,7 +45,9 @@ import {
   getUnitSpecialAbilityZone,
   resolveDirectAbilityClick,
   sanitizeGuideStepOneClick,
-  getReconHoverPreviewTiles
+  getReconHoverPreviewTiles,
+  isUnarmedReconScout,
+  resolveReconDroneEnemyClick
 } from './ui/interactionRules.js';
 import {
   getHommHqState,
@@ -2979,6 +2981,7 @@ export class GameLoop {
           );
           return;
         }
+        const beforeVisScan = this._getVisibleEnemyIds(s);
         const res = CombatSystem.executeRecon(s, su, x, y);
         if (res?.ok) {
           this._clearUndo('undo.blocked_intel');
@@ -2994,9 +2997,14 @@ export class GameLoop {
           this.uiState.guideOnDemand = false;
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
+          const revealedN = res.jammed ? 0 : this._handleNewlyRevealedEnemies(beforeVisScan, { x: su.x, y: su.y });
           if (!res.jammed) {
-            this._showPraise('praise.recon_found', '🔭');
-            this._autoFrameSimpleCamera(false);
+            if (revealedN > 0) {
+              this._showPraise('praise.recon_found', '🔭');
+            } else {
+              this._showPraise('praise.recon_clear', '🛰');
+              this._autoFrameSimpleCamera(false);
+            }
           }
         } else {
           soundEngine.playAlert('warn');
@@ -3114,13 +3122,21 @@ export class GameLoop {
             this.ui.updateHud(s, this.uiState);
             const revealedN = res.jammed ? 0 : this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
             if (!res.jammed) {
-              this._showPraise('praise.recon_found', '🔭');
-              if (!revealedN) this._autoFrameSimpleCamera(false);
+              if (revealedN > 0) {
+                this._showPraise('praise.recon_found', '🔭');
+              } else {
+                this._showPraise('praise.recon_clear', '🛰');
+                this._autoFrameSimpleCamera(false);
+              }
             }
             this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
             return;
           }
         } else if (direct.action === 'recon_out_of_range') {
+          const targetAtClick = getUnitAt(s, x, y);
+          if (targetAtClick && targetAtClick.alive && targetAtClick.team === 'enemy' && isUnarmedReconScout(su)) {
+            if (this._handleReconDroneEnemyClick(su, targetAtClick, screenX, screenY)) return;
+          }
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(
             screenX,
@@ -3208,7 +3224,7 @@ export class GameLoop {
       const cDef = getUnitType(clickedUnit.typeId);
       if (this.uiState.beginnerMode && cDef?.staticObj) {
         this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
-      } else if (this.uiState.beginnerMode && !cDef?.staticObj && ((clickedUnit.ap || 0) < 1 || clickedUnit.acted)) {
+      } else if (this.uiState.beginnerMode && !cDef?.staticObj && (clickedUnit.ap || 0) < 1) {
         this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
       }
       return;
@@ -3243,6 +3259,11 @@ export class GameLoop {
     const targetVisible = Boolean(
       targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
     );
+
+    // 3.9. Unarmed Recon Drone (`rec` / `uav`) clicking a visible enemy: NEVER show combat range error!
+    if (targetEnemy && targetVisible && isUnarmedReconScout(su)) {
+      if (this._handleReconDroneEnemyClick(su, targetEnemy, screenX, screenY)) return;
+    }
 
     // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)
     const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
@@ -3455,7 +3476,7 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         const beforeVisibleList = beforeVisibleIds ? beforeVisibleIds.split(',').filter(Boolean).map(Number) : [];
         const revealedN = this._handleNewlyRevealedEnemies(beforeVisibleList, { x: su.x, y: su.y });
-        if (revealedN > 0 || afterVisibleIds !== beforeVisibleIds || afterFogCount > beforeFogCount + 4) {
+        if (revealedN > 0) {
           this._showPraise('praise.recon_found', '🔭');
         } else {
           this._showPraise('praise.move_good', '👍');
@@ -3488,8 +3509,12 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         const revealedN = res.jammed ? 0 : this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
         if (!res.jammed) {
-          this._showPraise('praise.recon_found', '🔭');
-          if (!revealedN) this._autoFrameSimpleCamera(false);
+          if (revealedN > 0) {
+            this._showPraise('praise.recon_found', '🔭');
+          } else {
+            this._showPraise('praise.recon_clear', '🛰');
+            this._autoFrameSimpleCamera(false);
+          }
         }
         this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
         return;
@@ -3530,7 +3555,80 @@ export class GameLoop {
     this._explainInvalidMoveOrTerrain(su, suDef, x, y, fogged, screenX, screenY);
   }
 
+  _handleReconDroneEnemyClick(su, targetEnemy, screenX, screenY) {
+    const s = this.state;
+    if (!s || !su || !targetEnemy || !isUnarmedReconScout(su)) return false;
+    const lang = s.lang || 'ru';
+    const decision = resolveReconDroneEnemyClick(s, su, targetEnemy);
+    if (!decision) return false;
+
+    if (decision.kind === 'already_illuminated') {
+      soundEngine.playRadioClick();
+      this.renderer?.spawnFloatingText?.(targetEnemy.x, targetEnemy.y, '+20% 👁', '#22d3ee', 0);
+      this.ui.showClickFeedback(
+        screenX,
+        screenY,
+        t(lang, 'recon.already_illuminated_t'),
+        t(lang, 'recon.already_illuminated_a'),
+        'info'
+      );
+      return true;
+    }
+
+    if (decision.kind === 'fly_to_illuminate' && decision.tile) {
+      const startPos = { x: su.x, y: su.y };
+      const beforeVis = this._getVisibleEnemyIds(s);
+      const moveRes = UnitManager.moveUnit(s, su, decision.tile.x, decision.tile.y, decision.tile.path || null);
+      if (moveRes?.ok) {
+        this._clearUndo('undo.blocked_intel');
+        this.ui.hideClickFeedback?.();
+        const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
+          ? moveRes.path
+          : [startPos, { x: su.x, y: su.y }];
+        const suDef = getUnitType(su.typeId);
+        this.renderer?.startUnitMarch?.(su, usedPath, suDef?.chassis || 'air_low', s, {
+          moveCamMode: 'hq',
+          cinemaDemoActive: Boolean(this._cinemaDemo?.active)
+        });
+        soundEngine.playDrone(suDef?.controlLink === 'fiber_optic');
+        this._markTurnStep('recon');
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        const revealedN = this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
+        if (revealedN > 0) {
+          this._showPraise('praise.recon_found', '🔭');
+        } else {
+          this.ui.showClickFeedback(
+            screenX,
+            screenY,
+            t(lang, 'recon.fly_illuminate_t'),
+            t(lang, 'recon.fly_illuminate_a'),
+            'ok'
+          );
+        }
+        this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
+        return true;
+      }
+    }
+
+    soundEngine.playUiClick();
+    this.ui.showClickFeedback(
+      screenX,
+      screenY,
+      t(lang, 'recon.cannot_reach_illum_t'),
+      t(lang, 'recon.cannot_reach_illum_a'),
+      'info'
+    );
+    return true;
+  }
+
   _explainInvalidAttack(su, suDef, targetEnemy, preview, x, y, screenX, screenY) {
+    // Hard guard: unarmed Recon UAV (`rec` / `uav`) NEVER receives a combat attack-range error!
+    if (isUnarmedReconScout(su)) {
+      if (targetEnemy && this._handleReconDroneEnemyClick(su, targetEnemy, screenX, screenY)) return;
+      return;
+    }
     const s = this.state;
     const lang = s.lang;
     soundEngine.playAlert('warn');
@@ -3573,7 +3671,7 @@ export class GameLoop {
       this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
       return;
     }
-    if ((su.ap || 0) < 1 || su.acted) {
+    if ((su.ap || 0) < 1) {
       this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
       return;
     }

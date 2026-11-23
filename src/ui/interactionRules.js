@@ -52,6 +52,75 @@ export function allyNeedsResupply(ally) {
 }
 
 /**
+ * True for unarmed Recon UAVs (`rec` / `uav`) which illuminate targets (+20% accuracy/damage for allies)
+ * and NEVER fire direct weapons (`range === 0`, `damage === 0`).
+ */
+export function isUnarmedReconScout(unitOrType) {
+  const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
+  if (!typeId) return false;
+  const def = getUnitType(typeId);
+  if (!def) return false;
+  if ((def.damage || 0) > 0) return false;
+  const ab = def.abilities || [];
+  return typeId === 'rec' || typeId === 'uav' || ab.includes('recon_drone');
+}
+
+/**
+ * Dedicated Recon Drone (`rec`/`uav`) enemy-click resolver:
+ *   - NEVER emits a combat weapon range error (`range 0-0`)!
+ *   - If enemy is already inside illumination radius -> `{ kind: 'already_illuminated' }`
+ *   - If enemy is farther & drone has AP/moves -> picks safest reachable tile on the boundary of illumination (`{ kind: 'fly_to_illuminate', tile }`)
+ *   - Otherwise -> `{ kind: 'cannot_reach_illum' }`
+ */
+export function resolveReconDroneEnemyClick(state, unit, targetEnemy) {
+  if (!state || !unit || !unit.alive || !targetEnemy || !targetEnemy.alive) return null;
+  if (!isUnarmedReconScout(unit)) return null;
+  const def = getUnitType(unit.typeId);
+  const illumRadius = Math.max(3, def?.vision || 5);
+  const dist = Math.abs(unit.x - targetEnemy.x) + Math.abs(unit.y - targetEnemy.y);
+
+  if (dist <= illumRadius) {
+    return { kind: 'already_illuminated', dist, illumRadius };
+  }
+
+  // Try to fly onto the safest reachable tile on the boundary of the illumination radius
+  const reach = MapEngine.getReachableTiles(state, unit) || [];
+  let bestBoundary = null;
+  let bestBoundaryScore = -Infinity;
+  let bestApproach = null;
+  let bestApproachScore = -Infinity;
+
+  for (let i = 0; i < reach.length; i++) {
+    const r = reach[i];
+    const dToEnemy = Math.abs(r.x - targetEnemy.x) + Math.abs(r.y - targetEnemy.y);
+    if (dToEnemy <= illumRadius) {
+      // Prefer safe outer edge of illumination (dToEnemy close to illumRadius, at least 2 tiles away from enemy)
+      const safety = dToEnemy >= 2 ? 20 + dToEnemy * 4 : dToEnemy * 2;
+      const costPen = (r.cost || 1) * 1.5;
+      const sc = safety - costPen;
+      if (sc > bestBoundaryScore) {
+        bestBoundaryScore = sc;
+        bestBoundary = r;
+      }
+    } else if (dToEnemy < dist) {
+      const sc = (dist - dToEnemy) * 10 - (r.cost || 1) * 1.2;
+      if (sc > bestApproachScore) {
+        bestApproachScore = sc;
+        bestApproach = r;
+      }
+    }
+  }
+
+  if (bestBoundary) {
+    return { kind: 'fly_to_illuminate', tile: bestBoundary, reachesBoundary: true, dist, illumRadius };
+  }
+  if (bestApproach) {
+    return { kind: 'fly_to_illuminate', tile: bestApproach, reachesBoundary: false, dist, illumRadius };
+  }
+  return { kind: 'cannot_reach_illum', dist, illumRadius };
+}
+
+/**
  * Compute visible special-ability ground envelope (cyan/teal dashed border + subtle tint)
  * whenever a Recon UAV, RER Station, Supply Truck, or Sapper squad is selected.
  */
@@ -68,8 +137,37 @@ export function getUnitSpecialAbilityZone(state, unit) {
       (unit.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
       (unit.battery == null || unit.battery > 0) &&
       (unit.ammo == null || unit.ammo > 0);
-    if (!canAct) return null;
     const isGlobal = ab.includes('global_recon') || def.id === 'sat';
+    if (!canAct) {
+      // Unarmed Recon UAV (`rec`/`uav`) STILL radiates its active target-illumination contour (+20% accuracy/damage for allies!)
+      if (isUnarmedReconScout(unit)) {
+        const illumRadius = Math.max(3, def.vision || 5);
+        const tiles = [];
+        const borderTiles = [];
+        for (let y = Math.max(0, unit.y - illumRadius); y <= Math.min(state.height - 1, unit.y + illumRadius); y++) {
+          for (let x = Math.max(0, unit.x - illumRadius); x <= Math.min(state.width - 1, unit.x + illumRadius); x++) {
+            const d = Math.abs(x - unit.x) + Math.abs(y - unit.y);
+            if (d >= 1 && d <= illumRadius) {
+              tiles.push({ x, y });
+              const isMapEdge = x === 0 || y === 0 || x === state.width - 1 || y === state.height - 1;
+              if (d === illumRadius || (d < illumRadius && isMapEdge)) {
+                borderTiles.push({ x, y });
+              }
+            }
+          }
+        }
+        return {
+          kind: 'recon_designator',
+          castRange: illumRadius,
+          effectRadius: illumRadius,
+          isGlobal: false,
+          tiles,
+          borderTiles,
+          targetTiles: []
+        };
+      }
+      return null;
+    }
     const castRange = getReconCastRange(state, unit);
     const effectRadius = getReconRevealRadius(state, unit);
     const tiles = [];

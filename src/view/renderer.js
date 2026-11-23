@@ -29,7 +29,7 @@ import {
   screenToIsoWithElevation
 } from '../core/map.js';
 import { t } from '../i18n.js';
-import { resolveScreenBadgeCollisions } from '../ui/tacticalDirector.js';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec } from '../ui/tacticalDirector.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
 import { Renderer3D } from './engine3d/renderer3d.js';
@@ -5867,10 +5867,11 @@ export class Renderer {
         dashed: false
       });
     }
+    const isHqStrike2d = state.activeActionMode === 'hq_artillery' || state.activeActionMode === 'hq_missile';
     this._drawTileSetZone(ctx, state, hi.attack, {
-      fill: `rgba(239, 68, 68, ${(0.09 + pulse * 0.03).toFixed(3)})`,
-      stroke: 'rgba(248, 113, 113, 0.86)',
-      lineWidth: 1.9
+      fill: isHqStrike2d ? 'rgba(239, 68, 68, 0.04)' : `rgba(239, 68, 68, ${(0.09 + pulse * 0.03).toFixed(3)})`,
+      stroke: isHqStrike2d ? 'rgba(248, 113, 113, 0.24)' : 'rgba(248, 113, 113, 0.86)',
+      lineWidth: isHqStrike2d ? 1.0 : 1.9
     });
     this._drawTileSetZone(ctx, state, hi.recon, {
       fill: 'rgba(250, 204, 21, 0.085)',
@@ -7156,19 +7157,32 @@ export class Renderer {
             }
           }
         }
-      } else if (actMode === 'hq_artillery') {
-        for (let gy = Math.max(0, hov.y - 1); gy <= Math.min(state.height - 1, hov.y + 1); gy++) {
-          for (let gx = Math.max(0, hov.x - 1); gx <= Math.min(state.width - 1, hov.x + 1); gx++) {
-            const p = this._tileToWorld(state, gx, gy);
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
-            ctx.closePath();
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.24)';
-            ctx.fill();
-            ctx.strokeStyle = '#fbbf24';
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-          }
+      } else if (actMode === 'hq_artillery' || actMode === 'hq_missile') {
+        const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
+        for (const it of hqSpec.impactTiles) {
+          const p = this._tileToWorld(state, it.x, it.y);
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
+          ctx.closePath();
+          ctx.fillStyle = it.isCenter ? 'rgba(239, 68, 68, 0.32)' : 'rgba(245, 158, 11, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = it.isCenter ? '#f87171' : '#fbbf24';
+          ctx.lineWidth = it.isCenter ? 2.1 : 1.5;
+          ctx.stroke();
+        }
+        if (hqSpec.arcCount === 1 && hqSpec.arc) {
+          const pFrom = this._tileToWorld(state, hqSpec.arc.from.x, hqSpec.arc.from.y);
+          const pTo = this._tileToWorld(state, hqSpec.arc.to.x, hqSpec.arc.to.y);
+          const midX = (pFrom.x + pTo.x) * 0.5;
+          const midY = Math.min(pFrom.y, pTo.y) - Math.max(54, Math.hypot(pTo.x - pFrom.x, pTo.y - pFrom.y) * 0.28);
+          ctx.beginPath();
+          ctx.moveTo(pFrom.x, pFrom.y - 8);
+          ctx.quadraticCurveTo(midX, midY, pTo.x, pTo.y - 4);
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.92)';
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([7, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
         }
       }
       ctx.restore();

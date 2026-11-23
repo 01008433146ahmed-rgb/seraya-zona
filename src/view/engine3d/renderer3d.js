@@ -9,7 +9,7 @@
 import { getAliveUnits, getSelectedUnit, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { UNIT_TYPES } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
-import { isSecondEchelonUnit, classifyFpvTargetProfile } from '../../ui/tacticalDirector.js';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -2109,23 +2109,28 @@ export class Renderer3D {
     const batch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
 
-    // 0. Special Ability Ground Range Envelope (Recon UAV / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
+    // 0. Special Ability Ground Range Envelope (Recon UAV / Designator +20% / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
     if (az) {
       const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
-      const cyanFillCol = az.kind === 'resupply' ? [0.20, 0.76, 1.0] : [0.16, 0.82, 0.96];
+      const isDesig = az.kind === 'recon_designator';
+      const cyanFillCol = az.kind === 'resupply'
+        ? [0.20, 0.76, 1.0]
+        : isDesig
+          ? [0.14, 0.90, 0.90]
+          : [0.16, 0.82, 0.96];
       if (Array.isArray(az.tiles)) {
         for (let i = 0; i < az.tiles.length; i++) {
           const tl = az.tiles[i];
           if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
           const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : 0.065, 0.0));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : isDesig ? 0.032 : 0.065, 0.0));
         }
       }
       if (Array.isArray(az.borderTiles)) {
         for (let i = 0; i < az.borderTiles.length; i++) {
           const bt = az.borderTiles[i];
           const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S, cyanFillCol, 1, 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S, cyanFillCol, 1, isDesig ? 0.025 : 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
         }
       }
       if (Array.isArray(az.targetTiles)) {
@@ -2201,27 +2206,51 @@ export class Renderer3D {
       }
     }
 
-    // 2. Direct attack targets in range (High-Contrast Ruby-Scarlet target ring + overhead aiming arc!)
-    for (let i = 0; i < at.length; i++) {
-      const a = at[i];
-      const elev = getElevation(state, a.x, a.y);
-      const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
-      const aTile = getTile(state, a.x, a.y);
-      const aCut = this.getBuildingCutawayFactor(a.x, a.y);
-      const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
-        ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
-        : wy + 0.02;
-      // Outer ruby-scarlet target tile frame + high-visibility roof reticle if garrisoned in a building
-      batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.14, 0.24], 0, 0.34, 1.0));
-      batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.28, 0.32], 1, 0.12, 1.0));
-      // Thin targeting arc from selected unit straight to every strikeable enemy above rooftops!
-      if (sel && sel.alive && (sel.x !== a.x || sel.y !== a.y)) {
-        const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-        const sDef = UNIT_TYPES[sel.typeId];
-        const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
-        const distT = Math.hypot(a.x - sel.x, a.y - sel.y);
-        const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.2) : clamp(1.15 + distT * 0.16, 1.25, 2.8);
-        this._appendRibbonArc3D(batch, sx, sy + 0.65, sz, wx, roofY + 0.25, wz, archH, [1.0, 0.22, 0.30], 0.055, 0.86, true);
+    // 2. Direct attack targets in range (OR single-arc HQ Artillery / Missile targeting!)
+    const isHqStrikeMode = actMode === 'hq_artillery' || actMode === 'hq_missile';
+    if (isHqStrikeMode) {
+      // Strictly ZERO 100-arc fan! Subtle spotted-zone tint + ONE crisp ballistic arc to cursor + 3x3 impact square!
+      for (let i = 0; i < at.length; i++) {
+        const a = at[i];
+        const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, S, [0.95, 0.34, 0.22], 0, 0.055, 0.16));
+      }
+      const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
+      if (hqSpec.arcCount === 1 && hqSpec.arc) {
+        for (let i = 0; i < hqSpec.impactTiles.length; i++) {
+          const it = hqSpec.impactTiles[i];
+          const [ix, iy, iz] = tileToWorld3D(it.x, it.y, getElevation(state, it.x, it.y));
+          const col = it.isCenter ? [1.0, 0.24, 0.18] : [0.98, 0.54, 0.14];
+          batch.appendBuilder(buildTileOverlayQuad(ix, iy + 0.022, iz, S * 0.98, col, it.isCenter ? 0 : 1, it.isCenter ? 0.36 : 0.22, 0.98));
+        }
+        const [fx, fy, fz] = tileToWorld3D(hqSpec.arc.from.x, hqSpec.arc.from.y, getElevation(state, hqSpec.arc.from.x, hqSpec.arc.from.y));
+        const [tx, ty, tz] = tileToWorld3D(hqSpec.arc.to.x, hqSpec.arc.to.y, getElevation(state, hqSpec.arc.to.x, hqSpec.arc.to.y));
+        const dH = Math.hypot(hqSpec.arc.to.x - hqSpec.arc.from.x, hqSpec.arc.to.y - hqSpec.arc.from.y);
+        const archH = clamp(3.2 + dH * 0.36, 3.6, 7.2);
+        this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.42, 0.18], 0.09, 0.94, true);
+      }
+    } else {
+      for (let i = 0; i < at.length; i++) {
+        const a = at[i];
+        const elev = getElevation(state, a.x, a.y);
+        const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
+        const aTile = getTile(state, a.x, a.y);
+        const aCut = this.getBuildingCutawayFactor(a.x, a.y);
+        const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
+          ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
+          : wy + 0.02;
+        // Outer ruby-scarlet target tile frame + high-visibility roof reticle if garrisoned in a building
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.14, 0.24], 0, 0.34, 1.0));
+        batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.28, 0.32], 1, 0.12, 1.0));
+        // Thin targeting arc from selected unit straight to every strikeable enemy above rooftops!
+        if (sel && sel.alive && (sel.x !== a.x || sel.y !== a.y)) {
+          const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
+          const sDef = UNIT_TYPES[sel.typeId];
+          const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
+          const distT = Math.hypot(a.x - sel.x, a.y - sel.y);
+          const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.2) : clamp(1.15 + distT * 0.16, 1.25, 2.8);
+          this._appendRibbonArc3D(batch, sx, sy + 0.65, sz, wx, roofY + 0.25, wz, archH, [1.0, 0.22, 0.30], 0.055, 0.86, true);
+        }
       }
     }
 
