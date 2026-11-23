@@ -1170,8 +1170,12 @@ export class UIManager {
   setCinemaDemoMode(active, caption = '') {
     const gs = this._el('game-screen');
     const bar = this._el('cinema-demo-bar');
+    const pill = this._el('cinema-scene-pill');
+    const curtain = this._el('cinema-demo-curtain');
     if (gs) gs.classList.toggle('cinema-demo-mode', Boolean(active));
     if (bar) bar.classList.toggle('hidden', !active);
+    if (pill) pill.classList.toggle('hidden', !active);
+    if (curtain && !active) curtain.style.opacity = '0';
     if (active) {
       const lang = this.lang || 'ru';
       const badge = this._el('demo-badge');
@@ -1182,12 +1186,25 @@ export class UIManager {
       if (takeBtn) takeBtn.textContent = t(lang, 'demo.takeover');
       if (exitBtn) exitBtn.textContent = t(lang, 'demo.exit');
       if (capEl && caption) capEl.textContent = caption;
+      const pa = this._el('phase-announce');
+      if (pa) pa.classList.remove('vis');
     }
   }
 
   updateCinemaDemoCaption(caption) {
     const capEl = this._el('demo-caption');
     if (capEl) capEl.textContent = caption || '';
+  }
+
+  updateCinemaDemoOverlay(transitionAlpha = 0, sceneNumber = 1, totalScenes = 5, shortLabel = '') {
+    const curtain = this._el('cinema-demo-curtain');
+    if (curtain) {
+      curtain.style.opacity = String(Math.max(0, Math.min(0.95, transitionAlpha)).toFixed(3));
+    }
+    const numEl = this._el('cinema-scene-num');
+    const lblEl = this._el('cinema-scene-label');
+    if (numEl) numEl.textContent = `${sceneNumber}/${totalScenes}`;
+    if (lblEl && shortLabel) lblEl.textContent = shortLabel;
   }
 
   // ── Briefing Modal ──
@@ -3548,7 +3565,10 @@ export class UIManager {
     const pa = this._el('phase-announce');
     if (!pa || !state) return;
     // Never show turn banner during Cinema Demo / Battle Chronicle
-    if (document.body?.classList?.contains('cinema-demo-mode')) {
+    if (
+      document.body?.classList?.contains('cinema-demo-mode') ||
+      this._el('game-screen')?.classList?.contains('cinema-demo-mode')
+    ) {
       pa.classList.remove('vis');
       return;
     }

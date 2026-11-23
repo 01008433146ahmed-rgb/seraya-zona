@@ -175,6 +175,7 @@ export class Renderer3D {
     this._hitStopRemainingMs = 0; // Block 4: 55ms Hit-Stop frame freeze on armor/roof penetration
     this._mortarLoadAnims = new Map(); // uid -> phase 0..1
     this._mrlRockAnims = new Map(); // uid -> rockOsc
+    this._activeGarrisonFire = []; // Active 2nd/3rd-floor window gunfire, tracers & combat roof smoke!
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
@@ -1282,6 +1283,56 @@ export class Renderer3D {
     this._fpvSteer.ty = clamp(ny, -1, 1);
   }
 
+  /**
+   * Clean reset of transient cinema/battle visual queues so Demo Loop 2+ starts 100% fresh
+   * with intact ballistic shields, zero stale ghosts/wrecks, and clean terrain!
+   */
+  resetCinemaVisuals() {
+    this._unitMarches.clear();
+    this._pickupScenes = [];
+    this._mortarLoadAnims.clear();
+    this._mrlRockAnims.clear();
+    this._activeGarrisonFire = [];
+    this._preStrikeGhosts = [];
+    this._burntWrecks = [];
+    this._fx3d = [];
+    this._unitAimYaw.clear();
+    this._unitRecoil.clear();
+    this._hitStopRemainingMs = 0;
+    this._fpvCam = null;
+    this._duelCam = null;
+    this._storyMoveCam = null;
+    this._analogGlitch = 0;
+    damageTracker.reset();
+    this.invalidateTerrain();
+  }
+
+  /**
+   * Trigger active 2nd/3rd-floor window gunfire, outgoing tracer bursts & combat roof smoke
+   * from a freshly garrisoned urban building so breached blocks look fiercely alive!
+   */
+  triggerGarrisonWindowFire(state, gx, gy, targetGx, targetGy, durationMs = 4400) {
+    const elev = getElevation(state, gx, gy);
+    const tile = getTile(state, gx, gy);
+    const anchor = tile ? getBuildingGarrisonAnchor3D(tile, gx, gy) : { y: 1.85 };
+    const [bx, by, bz] = tileToWorld3D(gx, gy, elev);
+    const [tx, ty, tz] = tileToWorld3D(targetGx, targetGy, getElevation(state, targetGx, targetGy));
+    this._activeGarrisonFire.push({
+      gx,
+      gy,
+      bx,
+      by: by + Math.max(1.15, (anchor.y || 1.8) * 0.62),
+      roofY: by + Math.max(1.85, (anchor.y || 2.1) + 0.15),
+      bz,
+      tx,
+      ty: ty + 0.45,
+      tz,
+      elapsed: 0,
+      duration: durationMs,
+      burstCd: 0
+    });
+  }
+
   stopInWorldFpvStrike() {
     this._fpvCam = null;
     this._duelCam = null;
@@ -2339,8 +2390,9 @@ export class Renderer3D {
       occlEnd = flyStep.occlEnd;
     } else if (uiState.cinemaDemoActive && !fpvStep.active && this.camera?.eyePos) {
       const eye = this.camera.eyePos;
-      occlStart = [eye[0], eye[1], eye[2], 0.90];
-      occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.25];
+      // Dissolve blocking buildings between camera and squad down to ~0.14 visibility!
+      occlStart = [eye[0], eye[1], eye[2], 0.86];
+      occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.35];
     }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
@@ -2716,15 +2768,19 @@ export class Renderer3D {
             const sx = cwx + Math.cos(ang) * rad;
             const sz = cwz + Math.sin(ang) * rad;
             const faceInYaw = Math.atan2(-(cwz - sz), cwx - sx);
-            const pryLean = si === 0 ? 0.48 + Math.sin((activePs.elapsed / activePs.duration) * Math.PI * 3) * 0.16 : 0.34;
+            // Pointman #0 holds ballistic shield upright on security overwatch; soldier #1 leans in with crowbar!
+            const isShieldGuard = u.typeId === 'ass' && si === 0;
+            const pryLean = isShieldGuard
+              ? 0.10
+              : (si === 1 || si === 0 ? 0.44 + Math.sin((activePs.elapsed / activePs.duration) * Math.PI * 3) * 0.14 : 0.28);
             ringPoses.push({
               wx: sx,
-              wy: cwy - 0.09,
+              wy: cwy - (isShieldGuard ? 0.03 : 0.08),
               wz: sz,
-              yaw: faceInYaw,
+              yaw: isShieldGuard ? faceInYaw + Math.PI : faceInYaw,
               pitch: pryLean,
               roll: 0,
-              scaleY: 0.84,
+              scale: isShieldGuard ? 0.98 : 0.92,
               hidden: false
             });
           }
@@ -2775,6 +2831,11 @@ export class Renderer3D {
       }
 
       const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+      const leadPoseHidden = Boolean(
+        worldSoldierPoses &&
+        worldSoldierPoses[0] &&
+        (worldSoldierPoses[0].hidden || (worldSoldierPoses[0].scale ?? 1.0) < 0.08)
+      );
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
         if (!node.vertices || !node.vertices.length) continue;
@@ -2782,17 +2843,24 @@ export class Renderer3D {
         if (hideSquadStaticGear && (node.sectorIdx >= 0 || node.name === 'hull') && node.animRole !== 'shield_wedge') {
           if (node.name !== 'ballistic_shield') continue;
         }
+        // Keep ballistic shield 100% locked to pointman #0: if pointman has dived inside a building doorway,
+        // hide shield synchronously with pointman so it NEVER floats outside!
+        if (leadPoseHidden && (node.name === 'assault_wedge' || node.name === 'ballistic_shield')) {
+          continue;
+        }
         // Phase 3: Individual infantry figures vanish visually as squad takes casualties!
         if (node.minHpRatio > 0 && hpRatio <= node.minHpRatio) {
           continue;
         }
-        // Physically remove destroyed ERA bricks / skirts / masts!
-        if (node.hideWhenDestroyed && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED) {
+        // Physically remove destroyed ERA bricks / skirts / masts (never hides ballistic_shield)!
+        if (node.name !== 'ballistic_shield' && node.hideWhenDestroyed && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED) {
           continue;
         }
         const bufKey = `rig:${u.typeId}:${u.faction || 'blue'}:${node.name}`;
         const buf = this.cache.getOrUpload(bufKey, node.vertices);
-        const model = nodeMats.get(node.name) || rootMat;
+        const model = (node.name === 'ballistic_shield' && nodeMats.get('assault_wedge'))
+          ? nodeMats.get('assault_wedge')
+          : (nodeMats.get(node.name) || rootMat);
         const charred = node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
         unitDrawCalls.push({
           buf,
@@ -3146,6 +3214,51 @@ export class Renderer3D {
         }
       }
       this._pickupScenes = nextScenes;
+    }
+
+    // Active 2nd/3rd-floor window gunfire, outgoing street tracers & combat roof smoke from freshly occupied buildings!
+    if (this._activeGarrisonFire && this._activeGarrisonFire.length > 0 && this.vfx) {
+      const nextGarFire = [];
+      for (let gi = 0; gi < this._activeGarrisonFire.length; gi++) {
+        const gf = this._activeGarrisonFire[gi];
+        gf.elapsed += effDtMs;
+        if (gf.elapsed >= gf.duration) continue;
+        nextGarFire.push(gf);
+        gf.burstCd -= effDtMs;
+        if (gf.burstCd <= 0) {
+          gf.burstCd = 210 + ((gi * 53 + Math.floor(gf.elapsed)) % 140);
+          const dx = gf.tx - gf.bx;
+          const dz = gf.tz - gf.bz;
+          const len = Math.max(0.01, Math.hypot(dx, dz));
+          const nx = dx / len;
+          const nz = dz / len;
+          const perpX = -nz;
+          const perpZ = nx;
+          const winSlot = (Math.floor(gf.elapsed / 220) % 3) - 1;
+          const floorOff = (Math.floor(gf.elapsed / 440) % 2) * 0.42;
+          const wx = gf.bx + nx * 0.68 + perpX * (winSlot * 0.34);
+          const wy = gf.by + floorOff;
+          const wz = gf.bz + nz * 0.68 + perpZ * (winSlot * 0.34);
+          this.vfx.spawnMuzzleFlash(wx, wy, wz, nx, -0.14, nz, false);
+          this._fx3d.push({
+            kind: 'tracer',
+            x0: wx,
+            y0: wy,
+            z0: wz,
+            x1: gf.tx + perpX * (winSlot * 0.45),
+            y1: gf.ty + 0.15,
+            z1: gf.tz + perpZ * (winSlot * 0.45),
+            elapsed: 0,
+            duration: 240,
+            color: [1.0, 0.84, 0.34]
+          });
+          // Combat smoke curl drifting from occupied building roof
+          if ((Math.floor(gf.elapsed / 220) % 2) === 0) {
+            this.vfx.spawnDieselExhaust(gf.bx + perpX * 0.25, gf.roofY, gf.bz + perpZ * 0.25, 0.25, 0.15);
+          }
+        }
+      }
+      this._activeGarrisonFire = nextGarFire;
     }
 
     // 4. Shadow Map Pass (2048x2048 PCF soft shadows; keep active in Optic & NVG Green, skip only in WHOT FLIR!)

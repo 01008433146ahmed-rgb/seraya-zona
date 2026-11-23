@@ -1,29 +1,36 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 — "Frontline Chronicle" (Хроника фронта) 28s Non-Stop
+// GREY ZONE 2026 — "Frontline Chronicle" (Хроника фронта) 44s Smooth Cinema
 // Ultra-3D Bakhmut Action Director (100% pure presentation-layer choreography,
 // ZERO src/core/ edits!)
 //
-// 5-Scene 28.0s Continuous Loop:
-//   - 0.0–5.5s   Scene 1 (story_breach): War-correspondent `StoryMoveCam` squad assault on a 9-story building
-//                (wall-hugging bounding overwatch -> facade stack-up -> grenade flash -> window barrels!)
-//   - 5.5–10.5s  Scene 2 (cache_pry): Squad dashes onto Bakhmut crossroads [6,7] & pries open the Ruby ATGM Cache with a crowbar!
-//   - 10.5–16.5s Scene 3 (mortar_reel): 0.8s ground-level manual 2-hand mortar loading -> FOV 45°->62° tail-chase over 9-story roofs -> 55ms Hit-Stop & building collapse!
-//   - 16.5–22.5s Scene 4 (tank_push): Heavy MBT corner-pieing push -> main-gun salvo with smoking brass casing ejection & APC cook-off!
-//   - 22.5–28.0s Scene 5 (fpv_hunt): 0.78s ground catapult rail launch whipping past lens -> 3D FPV chase into enemy tank!
+// 5-Scene 44.0s Continuous Loop (~8.0–9.0s/scene, 1.6s+ live payoff holds,
+// 0.40s smooth cinema cross-fade transitions + lower-left scene caption pill):
+//   - 0.0–9.0s   Scene 1 (story_breach): Shield-led stormtrooper assault on 9-story block ->
+//                entryway grenade -> 2nd/3rd floor window gunfire, outgoing tracers, roof smoke & "+35% ARMOR"!
+//   - 9.0–18.0s  Scene 2 (mortar_reel): 0.8s manual 120mm mortar loading -> tail-chase straight onto
+//                intact 9-story roof with enemy APC/crew -> roof explosion & 3D upper-story collapse + 1.6s+ hold!
+//   - 18.0–27.0s Scene 3 (tank_push): Low front-side angle on heavy MBT (cope-cage + ERA) roaring down
+//                central avenue -> visible enemy APC/tank in same frame -> point-blank kill + brass casing eject!
+//   - 27.0–36.0s Scene 4 (cache_pry): Squad dashes wall-to-wall onto crossroads -> crowbar pries Ruby ATGM
+//                cache -> Supply Truck arrives behind building ("+AMMO RESUPPLIED") -> Kornet ATGM launch!
+//   - 36.0–44.0s Scene 5 (fpv_hunt): Fiber-optic FPV catapult launch strictly in CENTER of Bakhmut
+//                (>= 6 tiles from EVERY map edge!) through active EW dome into smoking turning tank!
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getTile, getUnitById, getAliveUnits, isInBounds } from '../core/state.js';
 import { getUnitType } from '../core/config.js';
 import { clamp, lerp } from './engine3d/math3d.js';
 
-export const DEMO_LOOP_SEC = 28.0;
+export const DEMO_LOOP_SEC = 44.0;
+export const DEMO_FADE_SEC = 0.40;
+export const DEMO_PAYOFF_HOLD_SEC = 1.60;
 
 export const DEMO_SCENES = Object.freeze([
-  Object.freeze({ id: 'story_breach', start: 0.0, end: 5.5, captionKey: 'demo.caption_breach' }),
-  Object.freeze({ id: 'cache_pry', start: 5.5, end: 10.5, captionKey: 'demo.caption_cache' }),
-  Object.freeze({ id: 'mortar_reel', start: 10.5, end: 16.5, captionKey: 'demo.caption_mortar_load' }),
-  Object.freeze({ id: 'tank_push', start: 16.5, end: 22.5, captionKey: 'demo.caption_1' }),
-  Object.freeze({ id: 'fpv_hunt', start: 22.5, end: 28.0, captionKey: 'demo.caption_5' })
+  Object.freeze({ id: 'story_breach', num: 1, start: 0.0,  end: 9.0,  captionKey: 'demo.caption_breach',      shortKey: 'demo.scene_short_1' }),
+  Object.freeze({ id: 'mortar_reel',  num: 2, start: 9.0,  end: 18.0, captionKey: 'demo.caption_mortar_load', shortKey: 'demo.scene_short_2' }),
+  Object.freeze({ id: 'tank_push',    num: 3, start: 18.0, end: 27.0, captionKey: 'demo.caption_1',           shortKey: 'demo.scene_short_3' }),
+  Object.freeze({ id: 'cache_pry',    num: 4, start: 27.0, end: 36.0, captionKey: 'demo.caption_cache',       shortKey: 'demo.scene_short_4' }),
+  Object.freeze({ id: 'fpv_hunt',     num: 5, start: 36.0, end: 44.0, captionKey: 'demo.caption_5',           shortKey: 'demo.scene_short_5' })
 ]);
 
 function smoothstep(a, b, x) {
@@ -32,12 +39,31 @@ function smoothstep(a, b, x) {
 }
 
 /**
+ * Compute smooth 0.40s cinema cross-fade alpha (0 = fully visible, up to 0.90 at exact scene cuts).
+ */
+export function computeDemoTransitionAlpha(sec) {
+  const half = DEMO_FADE_SEC * 0.5;
+  let alpha = 0;
+  for (let i = 0; i < DEMO_SCENES.length; i++) {
+    const s = DEMO_SCENES[i];
+    if (sec >= s.start && sec < s.start + half) {
+      alpha = Math.max(alpha, 1.0 - smoothstep(s.start, s.start + half, sec));
+    }
+    if (sec > s.end - half && sec <= s.end) {
+      alpha = Math.max(alpha, smoothstep(s.end - half, s.end, sec));
+    }
+  }
+  return clamp(alpha * 0.90, 0, 0.90);
+}
+
+/**
  * Score a candidate camera yaw around target (tx, ty) along a corridor of length `distTiles`:
- * heavily favors open roads/avenues and strongly penalizes tall buildings near the camera lens
- * or blocking the line of sight!
+ * heavily favors open roads/avenues and strongly penalizes tall buildings or map borders near the lens!
  */
 export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles = 4.2) {
   if (!state || !state.grid) return preferredYaw;
+  const W = state.width || 18;
+  const H = state.height || 14;
   const candidates = [];
   for (let i = 0; i < 12; i++) {
     candidates.push((i / 12) * Math.PI * 2);
@@ -58,21 +84,24 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
       const gx = Math.round(tx + dirX * distTiles * frac);
       const gy = Math.round(ty + dirY * distTiles * frac);
       if (!isInBounds(state, gx, gy)) {
-        score -= 18 * frac;
+        score -= 32 * frac;
         continue;
       }
+      // Prefer looking inward across city blocks rather than toward map edge
+      const edgeDist = Math.min(gx, W - 1 - gx, gy, H - 1 - gy);
+      if (edgeDist < 2) score -= 14 * frac;
       const tile = getTile(state, gx, gy);
       const tp = tile?.type || 'grass';
       if (tp === 'road' || tp === 'bridge') {
-        score += 16;
+        score += 18;
       } else if (tp === 'grass' || tp === 'crater' || tp === 'trench') {
         score += 6;
       } else if (tp === 'ruins') {
         score -= 4;
       } else if (tp === 'forest') {
-        score -= 12;
+        score -= 10;
       } else if (tp === 'building' || tp === 'urban_block') {
-        score -= (s >= 3 ? 65 : 42);
+        score -= (s >= 3 ? 62 : 40);
       }
     }
 
@@ -91,9 +120,51 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
 }
 
 /**
- * Resolve all 5 action-montage actors, 9-story assault building, crossroads cache & mortar target on Bakhmut!
+ * Pick a strictly central open street/ground tile in Bakhmut at least `minMargin` tiles from ALL 4 edges
+ * so Scene 5 FPV chase is 100% surrounded by urban blocks with ZERO map borders ever visible!
+ */
+export function pickCentralBakhmutFpvTile(state, excludeTiles = [], minMargin = 6) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const effMarginX = Math.min(minMargin, Math.floor((W - 2) / 2));
+  const effMarginY = Math.min(minMargin, Math.floor((H - 2) / 2));
+  const cx = (W - 1) * 0.5;
+  const cy = (H - 1) * 0.5;
+  let best = { x: Math.round(cx), y: Math.round(cy) };
+  let bestScore = -1e9;
+
+  for (let gy = effMarginY; gy <= H - 1 - effMarginY; gy++) {
+    for (let gx = effMarginX; gx <= W - 1 - effMarginX; gx++) {
+      if (excludeTiles.some((e) => e && e.x === gx && e.y === gy)) continue;
+      const tl = getTile(state, gx, gy);
+      if (!tl) continue;
+      if (tl.type === 'water' || tl.type === 'building' || tl.type === 'urban_block') continue;
+      let sc = 0;
+      if (tl.type === 'road') sc += 32;
+      else if (tl.type === 'grass' || tl.type === 'crater') sc += 16;
+      else if (tl.type === 'ruins') sc += 6;
+      // Reward being surrounded by multi-story blocks for urban canyon drama
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]]) {
+        const nb = getTile(state, gx + dx, gy + dy);
+        if (nb && (nb.type === 'building' || nb.type === 'urban_block' || nb.type === 'ruins')) sc += 7;
+      }
+      sc -= Math.hypot(gx - cx, gy - cy) * 3.5;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = { x: gx, y: gy };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolve all 5 action-montage actors, 9-story assault building, mortar roof target,
+ * avenue tank duel positions, crossroads cache & supply truck, and strictly central FPV target!
  */
 export function selectDemoActors(state) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
   const blues = getAliveUnits(state, 'player').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
   const reds = getAliveUnits(state, 'enemy').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
 
@@ -104,6 +175,7 @@ export function selectDemoActors(state) {
   const heroApc = blues.find((u) => u.typeId === 'apc') || blues.find((u) => u.uid !== heroTank?.uid) || heroTank;
   const heroMortar = blues.find((u) => u.typeId === 'mor') || blues[1] || heroTank;
   const heroFpv = blues.find((u) => u.typeId === 'fpv_fiber' || u.typeId === 'fpv') || blues[0] || null;
+  const heroSupply = blues.find((u) => u.typeId === 'supply_truck') || null;
 
   const redArmor = reds.filter((u) => ['tnk', 'apc', 'ifv'].includes(u.typeId));
   const scene1Apc = reds.find((u) => u.typeId === 'apc') || redArmor[0] || reds[0] || null;
@@ -111,14 +183,13 @@ export function selectDemoActors(state) {
   const scene3Tank = reds.find((u) => ['tnk', 'apc'].includes(u.typeId) && u.uid !== scene1Apc?.uid && u.uid !== scene2Tank?.uid) || scene2Tank || reds[0] || null;
   const scene4Enemy = reds.find((u) => ['inf', 'ass', 'atg'].includes(u.typeId)) || reds[reds.length - 1] || reds[0] || null;
 
-  // 1. Locate 9-story apartment block near avenue [7, 8..9] for Scene 1 Infantry Breach!
+  // 1. Locate 9-story apartment block near central avenue [7, 8..9] for Scene 1 Infantry Breach!
   let assaultBldg = { x: 7, y: 8 };
   let bestAssD = Infinity;
-  for (let gy = 7; gy <= Math.min((state.height || 14) - 3, 10); gy++) {
-    for (let gx = 4; gx <= Math.min((state.width || 18) - 4, 13); gx++) {
+  for (let gy = 6; gy <= Math.min(H - 3, 10); gy++) {
+    for (let gx = 4; gx <= Math.min(W - 4, 13); gx++) {
       const tl = getTile(state, gx, gy);
       if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
-      // Must have an adjacent road tile so squad sprints from street into doorway!
       const hasAdjRoad = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => getTile(state, gx + dx, gy + dy)?.type === 'road');
       if (!hasAdjRoad) continue;
       const d = Math.hypot(gx - 7, gy - 8.5);
@@ -129,20 +200,22 @@ export function selectDemoActors(state) {
     }
   }
 
-  // 2. Contested crossroads cache tile for Scene 2 (`[6, 7]` in Bakhmut)
-  const cachePos = { x: 6, y: 7 };
-
-  // 3. Intact multi-story apartment block in north-central sector for Scene 3 Mortar Demolition!
-  const anchorX = scene2Tank ? scene2Tank.x : (state.width || 18) * 0.5;
-  const anchorY = scene2Tank ? scene2Tank.y : (state.height || 14) * 0.42;
+  // 2. Intact tall 9-story apartment block in north-central Bakhmut for Scene 2 Mortar Roof Collapse!
+  const anchorX = Math.round(W * 0.52);
+  const anchorY = Math.round(H * 0.38);
   let targetBldg = null;
   let bestD = Infinity;
-  for (let gy = 2; gy < (state.height || 14) - 3; gy++) {
-    for (let gx = 2; gx < (state.width || 18) - 2; gx++) {
+  for (let gy = 3; gy <= H - 4; gy++) {
+    for (let gx = 3; gx <= W - 4; gx++) {
       if (gx === assaultBldg.x && gy === assaultBldg.y) continue;
       const tl = getTile(state, gx, gy);
       if (!tl || (tl.type !== 'building' && tl.type !== 'urban_block')) continue;
-      const d = Math.hypot(gx - anchorX, gy - anchorY);
+      // Favor building with an adjacent open tile so enemy APC/crew sits visibly right beside it!
+      const hasOpenAdj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+        const nb = getTile(state, gx + dx, gy + dy);
+        return nb && (nb.type === 'road' || nb.type === 'grass' || nb.type === 'ruins');
+      });
+      const d = Math.hypot(gx - anchorX, gy - anchorY) - (hasOpenAdj ? 1.8 : 0);
       if (d < bestD) {
         bestD = d;
         targetBldg = { x: gx, y: gy };
@@ -150,8 +223,29 @@ export function selectDemoActors(state) {
     }
   }
   if (!targetBldg) {
-    targetBldg = { x: Math.floor((state.width || 18) * 0.5), y: Math.floor((state.height || 14) * 0.42) };
+    targetBldg = { x: anchorX, y: anchorY };
   }
+
+  // Adjacent open tile right beside `targetBldg` where enemy APC/crew stands during Scene 2
+  let mortarAdjEnemyPos = { x: clamp(targetBldg.x + 1, 2, W - 3), y: targetBldg.y };
+  for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) {
+    const nx = targetBldg.x + dx;
+    const ny = targetBldg.y + dy;
+    const nb = getTile(state, nx, ny);
+    if (nb && (nb.type === 'road' || nb.type === 'grass' || nb.type === 'ruins')) {
+      mortarAdjEnemyPos = { x: nx, y: ny };
+      break;
+    }
+  }
+
+  // 3. Contested crossroads cache tile for Scene 4 (`[6, 7]` or nearest central road)
+  let cachePos = { x: 6, y: 7 };
+  if (!getTile(state, cachePos.x, cachePos.y) || getTile(state, cachePos.x, cachePos.y)?.type === 'building') {
+    cachePos = { x: Math.max(4, Math.floor(W * 0.38)), y: Math.floor(H * 0.5) };
+  }
+
+  // 4. Strictly central Bakhmut tile (>= 6 tiles from EVERY map border) for Scene 5 Fiber FPV Strike!
+  const fpvCenterTargetPos = pickCentralBakhmutFpvTile(state, [assaultBldg, targetBldg], 6);
 
   return {
     heroTankId: heroTank?.uid ?? null,
@@ -160,6 +254,7 @@ export function selectDemoActors(state) {
     heroFpvId: heroFpv?.uid ?? null,
     heroAssaultId: heroAssault?.uid ?? null,
     heroCacheSquadId: heroCacheSquad?.uid ?? null,
+    heroSupplyId: heroSupply?.uid ?? null,
     scene1ApcId: scene1Apc?.uid ?? null,
     scene2TankId: scene2Tank?.uid ?? null,
     scene3TankId: scene3Tank?.uid ?? null,
@@ -167,18 +262,22 @@ export function selectDemoActors(state) {
     assaultBldg,
     cachePos,
     targetBldg,
+    mortarAdjEnemyPos,
+    fpvCenterTargetPos,
     scene1TargetPos: scene1Apc ? { x: scene1Apc.x, y: scene1Apc.y } : { x: targetBldg.x, y: targetBldg.y },
-    scene2TargetPos: scene2Tank ? { x: scene2Tank.x, y: scene2Tank.y } : { x: targetBldg.x, y: targetBldg.y },
-    scene3TargetPos: scene3Tank ? { x: scene3Tank.x, y: scene3Tank.y } : { x: targetBldg.x, y: targetBldg.y },
+    scene2TargetPos: mortarAdjEnemyPos,
+    scene3TargetPos: fpvCenterTargetPos,
     scene4TargetPos: scene4Enemy ? { x: scene4Enemy.x, y: scene4Enemy.y } : { x: targetBldg.x, y: targetBldg.y }
   };
 }
 
 /**
- * Evaluate exact active camera target, open-street yaw & caption at timestamp `sec` in [0 .. 28.0).
+ * Evaluate exact active camera target, open-street yaw, smooth 0.40s cross-fade alpha & caption
+ * at timestamp `rawSec` in [0 .. 44.0).
  */
 export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
   const sec = ((rawSec % DEMO_LOOP_SEC) + DEMO_LOOP_SEC) % DEMO_LOOP_SEC;
+  const transitionAlpha = computeDemoTransitionAlpha(sec);
   const fallbackUnit = getAliveUnits(state, 'player').find((u) => !getUnitType(u.typeId)?.staticObj)
     || getAliveUnits(state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj)
     || null;
@@ -196,106 +295,129 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       : { x: (state?.width || 18) * 0.5, y: (state?.height || 14) * 0.5, alive: false, uid: null };
   };
 
-  // ── SCENE 1 (0.0 – 5.5s): War-Correspondent Squad Assault on 9-Story Apartment Block ──
-  if (sec < 5.5) {
+  // ── SCENE 1 (0.0 – 9.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Gunfire! ──
+  if (sec < 9.0) {
     const assPos = resolvePos(demo.heroAssaultId, demo.assaultBldg);
     const bldg = demo.assaultBldg || { x: assPos.x, y: assPos.y };
-    const yaw = pickOpenStreetYaw(state, bldg.x, bldg.y, 0.35, 3.6);
+    const entered = sec >= 4.25;
+    const orbit = entered ? Math.sin((sec - 4.25) * 0.42) * 0.24 : 0;
+    const yaw = pickOpenStreetYaw(state, bldg.x, bldg.y, 0.35 + orbit, 3.8);
     return {
       sceneIdx: 0,
+      sceneNumber: 1,
+      sceneShortKey: 'demo.scene_short_1',
+      transitionAlpha,
       focusKind: 'unit',
       focusEntityId: assPos.uid ?? 'breach_1',
-      targetX: sec < 2.6 ? assPos.x : bldg.x,
-      targetY: sec < 2.6 ? assPos.y : bldg.y,
-      targetElev: sec < 2.6 ? 0.55 : 0.95,
+      targetX: entered ? bldg.x : assPos.x,
+      targetY: entered ? bldg.y : assPos.y,
+      targetElev: entered ? 1.15 : 0.55,
       yaw,
-      pitch: 0.24,
-      distance: 6.8,
-      captionKey: sec < 2.8 ? 'demo.caption_breach' : 'demo.caption_breach_done'
+      pitch: entered ? 0.28 : 0.23,
+      distance: entered ? 7.6 : 6.6,
+      captionKey: sec < 4.25 ? 'demo.caption_breach' : 'demo.caption_breach_done'
     };
   }
 
-  // ── SCENE 2 (5.5 – 10.5s): Prying Open Contested Crossroads ATGM Cache [6,7] with Crowbar ──
-  if (sec < 10.5) {
-    const cacheP = demo.cachePos || { x: 6, y: 7 };
-    const sqPos = resolvePos(demo.heroCacheSquadId, cacheP);
-    const u = smoothstep(5.5, 7.2, sec);
-    const tx = lerp(sqPos.x, cacheP.x, u);
-    const ty = lerp(sqPos.y, cacheP.y, u);
-    const yaw = pickOpenStreetYaw(state, cacheP.x, cacheP.y, -0.45, 3.5);
-    return {
-      sceneIdx: 1,
-      focusKind: 'unit',
-      focusEntityId: sqPos.uid ?? 'cache_2',
-      targetX: tx,
-      targetY: ty,
-      targetElev: 0.45,
-      yaw,
-      pitch: 0.22,
-      distance: 6.2,
-      captionKey: sec < 7.6 ? 'demo.caption_cache' : 'demo.caption_cache_open'
-    };
-  }
-
-  // ── SCENE 3 (10.5 – 16.5s): 0.8s Manual Mortar Reload Close-Up -> Tail-Chase Over 9-Story Roofs -> Building Collapse! ──
-  if (sec < 16.5) {
+  // ── SCENE 2 (9.0 – 18.0s): 120mm Mortar Manual Load -> Tail-Chase -> 9-Story Roof Collapse + Hold! ──
+  if (sec < 18.0) {
     const mortarPos = resolvePos(demo.heroMortarId);
     const bldg = demo.targetBldg || demo.scene2TargetPos;
     const dirYaw = Math.atan2(mortarPos.x - bldg.x, mortarPos.y - bldg.y);
     const afterImpact = sec >= 12.6;
-    const yaw = pickOpenStreetYaw(state, afterImpact ? bldg.x : mortarPos.x, afterImpact ? bldg.y : mortarPos.y, dirYaw + 0.28, 4.2);
+    const drift = afterImpact ? (sec - 12.6) * 0.08 : 0;
+    const yaw = pickOpenStreetYaw(state, afterImpact ? bldg.x : mortarPos.x, afterImpact ? bldg.y : mortarPos.y, dirYaw + 0.28 + drift, 4.2);
     return {
-      sceneIdx: 2,
+      sceneIdx: 1,
+      sceneNumber: 2,
+      sceneShortKey: 'demo.scene_short_2',
+      transitionAlpha,
       focusKind: 'unit',
-      focusEntityId: mortarPos.uid ?? 'mortar_3',
+      focusEntityId: mortarPos.uid ?? 'mortar_2',
       targetX: afterImpact ? bldg.x : mortarPos.x,
       targetY: afterImpact ? bldg.y : mortarPos.y,
-      targetElev: afterImpact ? 0.95 : 0.45,
+      targetElev: afterImpact ? 1.05 : 0.45,
       yaw,
-      pitch: 0.30,
-      distance: afterImpact ? 8.8 : 7.0,
-      captionKey: sec < 11.6 ? 'demo.caption_mortar_load' : sec < 13.0 ? 'demo.caption_3' : 'demo.caption_4'
+      pitch: afterImpact ? 0.31 : 0.24,
+      distance: afterImpact ? 8.8 : 6.8,
+      captionKey: sec < 11.4 ? 'demo.caption_mortar_load' : sec < 13.4 ? 'demo.caption_3' : 'demo.caption_4'
     };
   }
 
-  // ── SCENE 4 (16.5 – 22.5s): Heavy Tank Avenue Push -> Main-Gun Salvo + Smoking Brass Casing Ejection ──
-  if (sec < 22.5) {
+  // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Point-Blank Kill of Visible Enemy APC/Tank! ──
+  if (sec < 27.0) {
     const tankPos = resolvePos(demo.heroTankId);
     const apcPos = resolvePos(demo.scene1ApcId, demo.scene1TargetPos);
     const streetAxisYaw = Math.atan2(apcPos.x - tankPos.x, apcPos.y - tankPos.y);
-    const fired = sec >= 19.3;
-    const yaw = pickOpenStreetYaw(state, fired ? apcPos.x : tankPos.x, fired ? apcPos.y : tankPos.y, streetAxisYaw + 0.35, 3.9);
+    const fired = sec >= 21.4;
+    const midX = lerp(tankPos.x, apcPos.x, fired ? 0.72 : 0.35);
+    const midY = lerp(tankPos.y, apcPos.y, fired ? 0.72 : 0.35);
+    const yaw = pickOpenStreetYaw(state, midX, midY, streetAxisYaw + 0.58, 4.0);
     return {
-      sceneIdx: 3,
+      sceneIdx: 2,
+      sceneNumber: 3,
+      sceneShortKey: 'demo.scene_short_3',
+      transitionAlpha,
       focusKind: 'unit',
-      focusEntityId: tankPos.uid ?? 'tank_4',
-      targetX: fired ? apcPos.x : tankPos.x,
-      targetY: fired ? apcPos.y : tankPos.y,
-      targetElev: 0.50,
+      focusEntityId: tankPos.uid ?? 'tank_3',
+      targetX: midX,
+      targetY: midY,
+      targetElev: 0.48,
       yaw,
-      pitch: 0.25,
-      distance: fired ? 8.0 : 7.4,
-      captionKey: sec < 19.2 ? 'demo.caption_1' : 'demo.caption_2'
+      pitch: 0.21,
+      distance: fired ? 8.2 : 7.3,
+      captionKey: sec < 21.2 ? 'demo.caption_1' : 'demo.caption_2'
     };
   }
 
-  // ── SCENE 5 (22.5 – 28.0s): Ground Catapult Rail Whip -> Real-Time 3D FPV Chase Into Enemy Tank ──
+  // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Supply Truck Resupply -> Kornet Launch! ──
+  if (sec < 36.0) {
+    const cacheP = demo.cachePos || { x: 6, y: 7 };
+    const sqPos = resolvePos(demo.heroCacheSquadId, cacheP);
+    const ePos = resolvePos(demo.scene4EnemyId, demo.scene4TargetPos);
+    const u = smoothstep(27.0, 29.0, sec);
+    const firedAtgm = sec >= 32.8;
+    const tx = firedAtgm ? lerp(cacheP.x, ePos.x, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.x, cacheP.x, u);
+    const ty = firedAtgm ? lerp(cacheP.y, ePos.y, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.y, cacheP.y, u);
+    const yaw = pickOpenStreetYaw(state, tx, ty, -0.42, 3.6);
+    return {
+      sceneIdx: 3,
+      sceneNumber: 4,
+      sceneShortKey: 'demo.scene_short_4',
+      transitionAlpha,
+      focusKind: 'unit',
+      focusEntityId: sqPos.uid ?? 'cache_4',
+      targetX: tx,
+      targetY: ty,
+      targetElev: 0.48,
+      yaw,
+      pitch: 0.23,
+      distance: firedAtgm ? 7.8 : 6.4,
+      captionKey: sec < 29.6 ? 'demo.caption_cache' : sec < 32.4 ? 'demo.caption_cache_supply' : 'demo.caption_cache_open'
+    };
+  }
+
+  // ── SCENE 5 (36.0 – 44.0s): Fiber-Optic FPV Through EW Dome Strictly in Center of Bakhmut! ──
   const fpvPos = resolvePos(demo.heroFpvId);
-  const tgt3Pos = resolvePos(demo.scene3TankId, demo.scene3TargetPos);
-  const flyU = smoothstep(22.5, 26.6, sec);
+  const centerTarget = demo.fpvCenterTargetPos || demo.scene3TargetPos;
+  const tgt3Pos = resolvePos(demo.scene3TankId, centerTarget);
+  const flyU = smoothstep(36.0, 41.4, sec);
   const tx = lerp(fpvPos.x, tgt3Pos.x, flyU);
   const ty = lerp(fpvPos.y, tgt3Pos.y, flyU);
-  const yaw = pickOpenStreetYaw(state, tgt3Pos.x, tgt3Pos.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.8);
+  const yaw = pickOpenStreetYaw(state, tgt3Pos.x, tgt3Pos.y, Math.atan2(fpvPos.x - tgt3Pos.x, fpvPos.y - tgt3Pos.y), 3.6);
   return {
     sceneIdx: 4,
+    sceneNumber: 5,
+    sceneShortKey: 'demo.scene_short_5',
+    transitionAlpha,
     focusKind: 'fpv',
     focusEntityId: tgt3Pos.uid ?? fpvPos.uid ?? 'fpv_chase_5',
     targetX: tx,
     targetY: ty,
-    targetElev: lerp(1.1, 0.45, flyU),
+    targetElev: lerp(1.05, 0.48, flyU),
     yaw,
     pitch: 0.24,
-    distance: 7.4,
+    distance: 7.2,
     captionKey: 'demo.caption_5'
   };
 }

@@ -4964,6 +4964,51 @@ button, select {
   transform: translateY(-1px);
 }
 
+#cinema-demo-curtain {
+  position: absolute;
+  inset: 0;
+  background: #06090f;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 55;
+  transition: opacity 0.08s linear;
+}
+
+#cinema-scene-pill.hidden {
+  display: none !important;
+}
+
+#cinema-scene-pill {
+  position: absolute;
+  left: 22px;
+  bottom: 78px;
+  z-index: 61;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: rgba(8, 13, 22, 0.84);
+  border: 1px solid rgba(245, 198, 92, 0.45);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+#cinema-scene-pill .csp-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbbf24;
+  letter-spacing: 0.6px;
+}
+
+#cinema-scene-pill .csp-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.3px;
+}
+
 #cinema-demo-bar.hidden {
   display: none !important;
 }

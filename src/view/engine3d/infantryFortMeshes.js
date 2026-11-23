@@ -157,7 +157,8 @@ function buildAssaultRig(pal) {
     new RigNode3D('hull', hull),
     new RigNode3D('assault_wedge', wedge, { parent: 'hull', pivot: [0.28, 0.0, 0.0], animRole: 'shield_wedge', soldierIdx: 0 }),
     ...stormNodes,
-    new RigNode3D('ballistic_shield', shield, { parent: 'assault_wedge', sectorIdx: 0, hideWhenDestroyed: true }),
+    // Ballistic shield is permanently locked to pointman #0's grip (`assault_wedge`) — NEVER detaches or vanishes on loop 2+!
+    new RigNode3D('ballistic_shield', shield, { parent: 'assault_wedge', sectorIdx: -1, hideWhenDestroyed: false }),
     new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_rpg', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {

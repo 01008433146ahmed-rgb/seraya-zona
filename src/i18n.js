@@ -1682,11 +1682,19 @@ export const I18N = {
     'radio.pickup_atgm': 'Командир, вскрыли оружейный схрон! Забираем «Корнет» и «Шмели» в расчёт!',
     'radio.pickup_armor': 'Трофей взят! Навешиваем блоки ДЗ и разворачиваем купол РЭБ!',
     'radio.pickup_recon': 'Подключились к терминалу разведки! Квадрат вскрыт, данные ушли в Штаб!',
-    'demo.caption_breach': 'СЦЕНА 1: Репортаж с плеча — перебежки двойками вдоль стен и штурм 9-этажки Бахмута!',
-    'demo.caption_breach_done': 'СЦЕНА 1: Бросок гранаты в пролом, вход группы и стволы в окнах 2–3 этажа (+35% КРЕПОСТЬ)!',
-    'demo.caption_cache': 'СЦЕНА 2: Рывок отделения на спорный перекрёсток к маячку оружейного схрона!',
-    'demo.caption_cache_open': 'СЦЕНА 2: Вскрытие ящика монтировкой — расчёт получает артефакт ПТУР «Корнет» (+35% к залпу)!',
-    'demo.caption_mortar_load': 'СЦЕНА 3: Ручная зарядка 82-мм мины у земли — присед расчёта, подскок плиты и полёт за хвостом мины!'
+    'demo.caption_breach': 'СЦЕНА 1: Репортаж с плеча — перебежки двойками за щитом и штурм 9-этажки Бахмута!',
+    'demo.caption_breach_done': 'СЦЕНА 1: Опорник занят (+35% БРОНЯ) — активный огонь и трассеры из окон 2–3 этажей!',
+    'demo.caption_cache': 'СЦЕНА 4: Перебежка на перекрёсток и вскрытие рубинового схрона ПТРК «Корнет»!',
+    'demo.caption_cache_supply': 'СЦЕНА 4: Грузовик снабжения за домом — +БК ПОПОЛНЕН для ударного расчёта!',
+    'demo.caption_cache_open': 'СЦЕНА 4: Пуск тяжёлой ракеты ПТРК «Корнет» вдоль проспекта по вражеской броне!',
+    'demo.caption_mortar_load': 'СЦЕНА 2: Ручная зарядка 120-мм миномёта — наводка по крыше 9-этажки с техникой врага!',
+    'demo.scene_short_1': 'Штурм 9-этажки • Опорник',
+    'demo.scene_short_2': 'Миномёт 120мм • Обрушение крыши',
+    'demo.scene_short_3': 'Танковый прорыв • Залп в упор',
+    'demo.scene_short_4': 'Схрон ПТРК • Подвоз БК',
+    'demo.scene_short_5': 'Оптоволоконный FPV • Центр Бахмута',
+    'demo.badge_fortress_occupied': 'ОПОРНИК ЗАНЯТ (+35% БРОНЯ)',
+    'demo.badge_ammo_resupplied': '+БК ПОПОЛНЕН'
   },
 
   en: {
@@ -3364,11 +3372,19 @@ export const I18N = {
     'radio.pickup_atgm': 'Commander, weapon cache pried open! Loading Kornet ATGM & thermobarics!',
     'radio.pickup_armor': 'Trophy secured! Mounting reactive armor blocks and portable EW dome!',
     'radio.pickup_recon': 'Hooked into the recon terminal! Sector revealed and uplinked to HQ!',
-    'demo.caption_breach': 'SCENE 1: War-correspondent cam — bounding in pairs along walls to storm a 9-story block!',
-    'demo.caption_breach_done': 'SCENE 1: Frag into entryway, sequential stack dive & rifles in 2nd-3rd floor windows (+35% FORTRESS)!',
-    'demo.caption_cache': 'SCENE 2: Squad dashes onto a contested crossroads toward the glowing weapon cache beacon!',
-    'demo.caption_cache_open': 'SCENE 2: Crowbar crate pry-open — squad equips the Ruby Kornet ATGM Artifact (+35% salvo)!',
-    'demo.caption_mortar_load': 'SCENE 3: Ground-level 2-hand mortar loading — crew ducks, baseplate slams mud & tail-chase over roofs!'
+    'demo.caption_breach': 'SCENE 1: War-correspondent cam — shield-led bounding pairs storm a 9-story Bakhmut block!',
+    'demo.caption_breach_done': 'SCENE 1: Strongpoint occupied (+35% ARMOR) — active 2nd/3rd-floor window gunfire & tracers!',
+    'demo.caption_cache': 'SCENE 4: Wall-to-wall dash to crossroads & crowbar pry-open of Ruby Kornet ATGM cache!',
+    'demo.caption_cache_supply': 'SCENE 4: Supply truck arrives behind cover — +AMMO RESUPPLIED for strike squad!',
+    'demo.caption_cache_open': 'SCENE 4: Heavy Kornet ATGM launched down the avenue into hostile armor!',
+    'demo.caption_mortar_load': 'SCENE 2: Manual 120mm mortar loading — targeting a 9-story rooftop with hostile APC!',
+    'demo.scene_short_1': '9-Story Breach • Strongpoint',
+    'demo.scene_short_2': '120mm Mortar • Roof Collapse',
+    'demo.scene_short_3': 'MBT Avenue Push • Point-Blank Kill',
+    'demo.scene_short_4': 'ATGM Cache • Ammo Resupply',
+    'demo.scene_short_5': 'Fiber FPV • Bakhmut Center',
+    'demo.badge_fortress_occupied': 'STRONGPOINT OCCUPIED (+35% ARMOR)',
+    'demo.badge_ammo_resupplied': '+AMMO RESUPPLIED'
   }
 };
 
