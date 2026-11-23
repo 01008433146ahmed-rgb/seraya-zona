@@ -45,18 +45,33 @@ function buildInfantryRig(pal) {
   hull.addCylinder(-0.52, 0.18, -0.38, 0.011, 0.011, 0.38, 'y', 5, LOG_WOOD);
   hull.addBox(-0.45, 0.32, -0.38, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
 
-  // 5 distinct volumetric equipped soldiers (centered at local [0,0,0] with own pivot for StoryMove splines & breach!)
+  // Helper: articulated running leg mesh rooted at hip [0,0,0] so legs swing in anti-phase during sprint!
+  const buildRunningLeg = (palIn, scaleIn = 0.99) => {
+    const legMb = new MeshBuilder3D();
+    const uni = palIn.uniform || palIn.hull;
+    const pants = shadeCol([uni[0] * 0.96, Math.min(1, uni[1] * 1.05), uni[2] * 0.90], 0.82);
+    const kneeCol = [0.14, 0.15, 0.13];
+    const bootCol = [0.10, 0.09, 0.08];
+    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.044 * scaleIn, 0.035 * scaleIn, 6, pants, { spec: 0.05, heat: 0.66 });
+    legMb.addSmoothEllipsoid(0.035 * scaleIn, -0.14 * scaleIn, 0.0, 0.032 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.08 });
+    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.034 * scaleIn, 0.026 * scaleIn, 6, pants, { spec: 0.05, heat: 0.62 });
+    legMb.addSmoothEllipsoid(0.022 * scaleIn, -0.285 * scaleIn, 0.0, 0.052 * scaleIn, 0.026 * scaleIn, 0.030 * scaleIn, bootCol, { rings: 4, segs: 6, spec: 0.08 });
+    return legMb;
+  };
+
+  // 5 distinct volumetric equipped soldiers with anti-phase articulated running legs!
   const specs = [
-    { name: 'soldier_1', x:  0.22, z: -0.38, rot: -0.10, pose: 'kneel', w: 'lmg',   hp: 0.00, col: [ 0.42,  0.38] },
-    { name: 'soldier_2', x:  0.26, z:  0.12, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.20, col: [ 0.16, -0.12] },
+    { name: 'soldier_1', x:  0.22, z: -0.38, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.42,  0.38] },
+    { name: 'soldier_2', x:  0.26, z:  0.12, rot:  0.08, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.16, -0.12] },
     { name: 'soldier_3', x: -0.08, z: -0.14, rot:  0.04, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.04,  0.14] },
-    { name: 'soldier_4', x:  0.06, z:  0.44, rot: -0.16, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.26, -0.44] },
+    { name: 'soldier_4', x:  0.06, z:  0.44, rot: -0.16, pose: 'stand', w: 'rifle', hp: 0.60, col: [-0.26, -0.44] },
     { name: 'soldier_5', x: -0.26, z:  0.20, rot:  0.12, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.24, -0.20] }
   ];
-  const soldierNodes = specs.map((sp, idx) => {
+  const soldierNodes = [];
+  specs.forEach((sp, idx) => {
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w });
-    return new RigNode3D(sp.name, mb, {
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w, skipLegs: true });
+    soldierNodes.push(new RigNode3D(sp.name, mb, {
       parent: 'hull',
       pivot: [sp.x, 0.0, sp.z],
       baseRot: [0, sp.rot, 0],
@@ -64,7 +79,21 @@ function buildInfantryRig(pal) {
       minHpRatio: sp.hp,
       soldierIdx: idx,
       colShift: sp.col
-    });
+    }));
+    soldierNodes.push(new RigNode3D(`${sp.name}_leg_l`, buildRunningLeg(pal, 0.99), {
+      parent: sp.name,
+      pivot: [0.0, 0.30, -0.056],
+      animRole: 'soldier_leg_l',
+      minHpRatio: sp.hp,
+      soldierIdx: idx
+    }));
+    soldierNodes.push(new RigNode3D(`${sp.name}_leg_r`, buildRunningLeg(pal, 0.99), {
+      parent: sp.name,
+      pivot: [0.0, 0.30, 0.056],
+      animRole: 'soldier_leg_r',
+      minHpRatio: sp.hp,
+      soldierIdx: idx
+    }));
   });
 
   // Sector 0: Wide unmistakable semicircular light-sandbag arc curving across the entire front!
@@ -353,12 +382,20 @@ function buildMortarRig(pal) {
   const baseplateMb = new MeshBuilder3D();
   baseplateMb.addCylinder(0.0, 0.0, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
 
-  // 2-man mortar crew: articulated loader dropping finned shell with both hands & ducking/clamping ears!
+  // 2-man mortar crew in authentic matte tactical olive camouflage & helmets (ZERO grey mannequins!)
+  const mortarCrewPal = {
+    ...pal,
+    uniform: [0.22, 0.29, 0.17],
+    helmet: [0.16, 0.21, 0.13]
+  };
+  const gloveCol = [0.12, 0.12, 0.11];
   const loaderMb = new MeshBuilder3D();
-  loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, mortarCrewPal, { scale: 0.98, pose: 'stand', weapon: 'none' });
   const loaderArmsMb = new MeshBuilder3D();
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.11], [0.20, 0.12, -0.05], 0.030, 0.024, 5, pal.uniform);
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.11], [0.20, 0.12,  0.05], 0.030, 0.024, 5, pal.uniform);
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.11], [0.18, 0.11, -0.055], 0.032, 0.025, 6, mortarCrewPal.uniform, { spec: 0.05, heat: 0.72 });
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.11], [0.18, 0.11,  0.055], 0.032, 0.025, 6, mortarCrewPal.uniform, { spec: 0.05, heat: 0.72 });
+  loaderArmsMb.addSmoothEllipsoid(0.20, 0.12, -0.05, 0.024, 0.022, 0.022, gloveCol, { rings: 4, segs: 6, spec: 0.08 });
+  loaderArmsMb.addSmoothEllipsoid(0.20, 0.12,  0.05, 0.024, 0.022, 0.022, gloveCol, { rings: 4, segs: 6, spec: 0.08 });
 
   const handShellMb = new MeshBuilder3D();
   const handShellProf = [
@@ -371,7 +408,7 @@ function buildMortarRig(pal) {
     handShellMb.addBox(Math.cos(fa) * 0.022, -0.11, Math.sin(fa) * 0.022, 0.026, 0.045, 0.006, DARK_METAL, { rotY: -fa });
   }
 
-  hull.addSoldier3D(-0.28, 0.0, -0.24,  0.42, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
+  hull.addSoldier3D(-0.28, 0.0, -0.24,  0.42, mortarCrewPal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
   hull.addBox(-0.56, 0.20, -0.32, 0.036, 0.10, 0.20, pal.iff, { heat: 0.22 });
 
   // Turret node: bipod & sight cradle

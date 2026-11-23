@@ -9,7 +9,7 @@
 import { getAliveUnits, getSelectedUnit, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { UNIT_TYPES } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
-import { isSecondEchelonUnit } from '../../ui/tacticalDirector.js';
+import { isSecondEchelonUnit, classifyFpvTargetProfile } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -535,7 +535,7 @@ export class Renderer3D {
     if (this._fpvCam || this.isPreBattleFlyoverActive()) return false;
     const aDef = UNIT_TYPES[attacker.typeId];
     if (!aDef) return false;
-    const eligible = ['mor', 'mrl', 'tos', 'art', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'snk', 'par', 'sam'];
+    const eligible = ['mor', 'mrl', 'tos', 'art', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'eng', 'snk', 'par', 'sam'];
     if (!eligible.includes(aDef.id)) return false;
 
     const aElev = getElevation(state, attacker.x, attacker.y);
@@ -543,7 +543,7 @@ export class Renderer3D {
     const [ax, ay, az] = tileToWorld3D(attacker.x, attacker.y, aElev);
     const [tx, ty, tz] = tileToWorld3D(targetSnap.x, targetSnap.y, tElev);
     const dist = Math.hypot(tx - ax, tz - az);
-    if (dist < 1.2) return false;
+    if (dist < 0.75) return false;
 
     const tid = aDef.id;
     const isMortar = tid === 'mor';
@@ -1231,7 +1231,9 @@ export class Renderer3D {
       smokePopped: false,
       autoStrike: false,
       hitZone: 'rear_turret',
+      fpvProfile: classifyFpvTargetProfile(spec.targetType || 'tnk', state),
       onHitZone: typeof spec.onHitZone === 'function' ? spec.onHitZone : null,
+      onFinish: typeof spec.onFinish === 'function' ? spec.onFinish : null,
       flakCd: 0,
       droneWorldPos: null,
       droneWorldYaw: 0,
@@ -1253,7 +1255,9 @@ export class Renderer3D {
         slowMo: false,
         autoStrike: false,
         hitZone: 'rear_turret',
-        weakSpotKey: 'fpv3d.weak_turret',
+        targetClass: classifyFpvTargetProfile(spec.targetType || 'tnk', state).targetClass,
+        autoBtnKey: classifyFpvTargetProfile(spec.targetType || 'tnk', state).autoBtnKey,
+        weakSpotKey: classifyFpvTargetProfile(spec.targetType || 'tnk', state).zones.center,
         reticleX: 0.5,
         reticleY: 0.5,
         flashAlpha: 0,
@@ -1335,11 +1339,15 @@ export class Renderer3D {
   }
 
   stopInWorldFpvStrike() {
+    const fin = this._fpvCam?.onFinish;
     this._fpvCam = null;
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
     this._analogGlitch = 0;
+    if (typeof fin === 'function') {
+      try { fin(); } catch (_) {}
+    }
   }
 
   isFpvCamActive() {
@@ -1359,8 +1367,12 @@ export class Renderer3D {
 
     cam.elapsed += dtMs;
     if (cam.elapsed >= cam.totalMs) {
+      const fin = cam.onFinish;
       this._fpvCam = null;
       this._analogGlitch = 0;
+      if (typeof fin === 'function') {
+        try { fin(); } catch (_) {}
+      }
       return { active: false, timeScale: 1.0, forceFlir: false, drawGhostTarget: false };
     }
 
@@ -1383,24 +1395,25 @@ export class Renderer3D {
     const dirZ = dz / horizDist;
     const rightX = -dirZ;
     const rightZ = dirX;
-    const startX = tx0 - dirX * Math.max(horizDist, 7.6);
-    const startZ = tz0 - dirZ * Math.max(horizDist, 7.6);
-    const startY = sy0 + 0.95;
+    const startX = sx0 + dirX * 1.45;
+    const startZ = sz0 + dirZ * 1.45;
+    const startY = sy0 + 1.15;
 
-    // Phase 5 Honest Hit-Zone Mapping (Cage / Tracks / Rear-Turret Ring!)
+    // Contextual Hit-Zone Mapping strictly matched to target class (Armor vs Infantry/Crews vs Soft Vehicles!)
+    const prof = cam.fpvProfile || classifyFpvTargetProfile(cam.targetType || 'tnk', state);
     const stX = cam.autoStrike ? 0 : this._fpvSteer.x;
     const stY = cam.autoStrike ? 0 : this._fpvSteer.y;
     let hitZone = 'rear_turret';
-    let weakSpotKey = 'fpv3d.weak_turret';
+    let weakSpotKey = prof.zones.center;
     if (!cam.autoStrike && stY < -0.26) {
       hitZone = 'cage';
-      weakSpotKey = 'fpv3d.zone_cage';
+      weakSpotKey = prof.zones.top;
     } else if (!cam.autoStrike && (stY > 0.28 || Math.abs(stX) > 0.44)) {
       hitZone = 'tracks';
-      weakSpotKey = 'fpv3d.zone_tracks';
+      weakSpotKey = prof.zones.side;
     } else {
       hitZone = 'rear_turret';
-      weakSpotKey = cam.autoStrike ? 'fpv3d.zone_auto_lock' : 'fpv3d.zone_rear_turret';
+      weakSpotKey = cam.autoStrike ? prof.zones.autoLock : prof.zones.center;
     }
     cam.hitZone = hitZone;
 
@@ -1478,29 +1491,29 @@ export class Renderer3D {
         ];
         fov = 42 + (72 - 42) * sm;
       } else {
-        // Block 4 (0 .. 0.78s): Ground-level FPV catapult rail launch whipping right past the camera lens!
-        const railStart = [sx0 - dirX * 0.08 + rightX * 0.18, sy0 + 0.24, sz0 - dirZ * 0.08 + rightZ * 0.18];
-        const d0 = computeDronePose(0.03);
-        const ripU = u < 0.38 ? 0 : Math.pow((u - 0.38) / 0.62, 1.35);
+        // Clean FPV launch 1.45m IN FRONT of & above the catapult rail — NEVER clips through operator crew meshes!
+        const railStart = [sx0 + dirX * 1.10 + rightX * 0.14, sy0 + 0.85, sz0 + dirZ * 1.10 + rightZ * 0.14];
+        const d0 = computeDronePose(0.04);
+        const ripU = u < 0.34 ? 0 : Math.pow((u - 0.34) / 0.66, 1.30);
         cam.droneWorldPos = [
           railStart[0] + (d0.pos[0] - railStart[0]) * ripU,
           railStart[1] + (d0.pos[1] - railStart[1]) * ripU,
           railStart[2] + (d0.pos[2] - railStart[2]) * ripU
         ];
         cam.droneWorldYaw = Math.atan2(-dirZ, dirX);
-        cam.droneWorldPitch = 0.38 * (1 - ripU);
+        cam.droneWorldPitch = 0.28 * (1 - ripU);
         cam.droneWorldBank = 0;
 
-        // Lens sits low beside the catapult front tip so the drone rips past at 0.34m!
+        // Lens starts cleanly 1.45m ahead & 1.08m above the catapult tip so ZERO crew heads/cylinders clip!
         const lensEye = [
-          sx0 + dirX * 0.78 + rightX * 0.52,
-          sy0 + 0.56,
-          sz0 + dirZ * 0.78 + rightZ * 0.52
+          sx0 + dirX * 1.45 + rightX * 0.44,
+          sy0 + 1.08,
+          sz0 + dirZ * 1.45 + rightZ * 0.44
         ];
-        const su = u > 0.72 ? clamp((u - 0.72) / 0.28, 0, 1) : 0;
+        const su = u > 0.68 ? clamp((u - 0.68) / 0.32, 0, 1) : 0;
         const snapTail = su * su * (3 - 2 * su);
-        const tailEye0 = [d0.pos[0] - dirX * 1.15, d0.pos[1] + 0.30, d0.pos[2] - dirZ * 1.15];
-        const enterU = Math.min(1, u / 0.22);
+        const tailEye0 = [d0.pos[0] - dirX * 1.05, d0.pos[1] + 0.32, d0.pos[2] - dirZ * 1.05];
+        const enterU = Math.min(1, u / 0.20);
         const curLens = [
           cam.startEye[0] + (lensEye[0] - cam.startEye[0]) * enterU,
           cam.startEye[1] + (lensEye[1] - cam.startEye[1]) * enterU,
@@ -1715,6 +1728,8 @@ export class Renderer3D {
       distM: Math.max(1, Math.round(remDist * 11)),
       countdownSec: Math.max(0, (cam.impactMs - t) / 1000).toFixed(1),
       slowMo: phase === 'slowmo' || phase === 'payoff',
+      targetClass: prof.targetClass,
+      autoBtnKey: prof.autoBtnKey,
       weakSpotKey,
       reticleX: clamp(0.5 + stX * 0.16, 0.25, 0.75),
       reticleY: clamp(0.5 + stY * 0.14, 0.28, 0.72),
@@ -1726,6 +1741,8 @@ export class Renderer3D {
     const existingAlive = cam.targetUid != null
       ? (state.units || []).some((u) => u && u.uid === cam.targetUid && u.alive)
       : false;
+    // Dissolve ALL buildings around the target tile to alpha = 0.14 during final 1.05s approach & 1.3s post-blast!
+    const xrayImpact = t >= cam.impactMs - 1050 && t <= cam.impactMs + 1300;
     return {
       active: true,
       phase,
@@ -1733,7 +1750,9 @@ export class Renderer3D {
       forceFlir: cam.isFlirDrop && t < cam.impactMs,
       drawGhostTarget: !cam.impactFired && !existingAlive && !cam.jammed,
       hideTacticalOverlay: phase !== 'return',
-      droneEye: eye
+      droneEye: eye,
+      occlStart: xrayImpact ? [eye[0], eye[1], eye[2], 0.86] : null,
+      occlEnd: xrayImpact ? [tx0, ty0 + 0.85, tz0, 4.35] : null
     };
   }
 
@@ -1793,20 +1812,42 @@ export class Renderer3D {
 
   screenToMapTile(state, sx, sy, opts = null) {
     if (!this.available || !state || !state.grid) return null;
-    const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
     const fog = state.fog?.player;
+    const visibleUnits = (state.units || []).filter(
+      (u) =>
+        u &&
+        u.alive &&
+        u.embarkedInId == null &&
+        (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
+    );
+
+    // Click-through skyscraper priority: clicking directly on any visible unit (or its rooftop target marker)
+    // ALWAYS selects/targets that unit even when an adjacent tall building roof overlaps the ground ray!
+    let bestUnit = null;
+    let bestPx = 28;
+    for (let i = 0; i < visibleUnits.length; i++) {
+      const u = visibleUnits[i];
+      const uTile = getTile(state, u.x, u.y);
+      const isBldg = uTile && (uTile.type === 'building' || uTile.type === 'urban_block');
+      const lift = isBldg ? 2.15 : 0.72;
+      const proj = this.projectTileToScreen(state, u.x, u.y, lift);
+      if (!proj || !proj.visible) continue;
+      const d = Math.hypot(proj.x - sx, proj.y - sy);
+      if (d < bestPx) {
+        bestPx = d;
+        bestUnit = u;
+      }
+    }
+    if (bestUnit) {
+      return { x: bestUnit.x, y: bestUnit.y };
+    }
+
+    const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
     const hit = raycastBattlefield(
       ray,
       state,
       (s, x, y) => getElevation(s, x, y),
-      (s) =>
-        (s.units || []).filter(
-          (u) =>
-            u &&
-            u.alive &&
-            u.embarkedInId == null &&
-            (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
-        ),
+      () => visibleUnits,
       opts
     );
     if (!hit || !isInBounds(state, hit.x, hit.y)) return null;
@@ -1991,12 +2032,27 @@ export class Renderer3D {
       }
     }
 
-    // 2. Direct attack targets in range (Amber Gold #f59e0b)
+    // 2. Direct attack targets in range (High-Contrast Ruby-Scarlet target ring + overhead aiming arc!)
     for (let i = 0; i < at.length; i++) {
       const a = at[i];
       const elev = getElevation(state, a.x, a.y);
       const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
-      batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.96, 0.62, 0.08], 0, 0.28, 0.95));
+      const aTile = getTile(state, a.x, a.y);
+      const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
+        ? wy + (getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08
+        : wy + 0.02;
+      // Outer ruby-scarlet target tile frame + high-visibility roof reticle if garrisoned in a building
+      batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.14, 0.24], 0, 0.34, 1.0));
+      batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.28, 0.32], 1, 0.12, 1.0));
+      // Thin targeting arc from selected unit straight to every strikeable enemy above rooftops!
+      if (sel && sel.alive && (sel.x !== a.x || sel.y !== a.y)) {
+        const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
+        const sDef = UNIT_TYPES[sel.typeId];
+        const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
+        const distT = Math.hypot(a.x - sel.x, a.y - sel.y);
+        const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.2) : clamp(1.15 + distT * 0.16, 1.25, 2.8);
+        this._appendRibbonArc3D(batch, sx, sy + 0.65, sz, wx, roofY + 0.25, wz, archH, [1.0, 0.22, 0.30], 0.055, 0.86, true);
+      }
     }
 
     // 3. Max weapon depth envelope (Dashed Cyan contour) when a combat unit is selected
@@ -2199,18 +2255,7 @@ export class Renderer3D {
       }
     }
 
-    // 7b. Physical Ground Supply Corridor (ZERO floating arcade dot arcs! Dark crimson ONLY when cut off!)
-    const cutUnits = (state.units || []).filter((u) => u && u.alive && u.team === 'player' && u.inSupply === false && u.typeId !== 'hq_bunker');
-    const playerHq = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker');
-    if (cutUnits.length > 0 && playerHq) {
-      const [hx, hy, hz] = tileToWorld3D(playerHq.x, playerHq.y, getElevation(state, playerHq.x, playerHq.y));
-      for (let ci = 0; ci < Math.min(4, cutUnits.length); ci++) {
-        const cu = cutUnits[ci];
-        const [cx, cy, cz] = tileToWorld3D(cu.x, cu.y, getElevation(state, cu.x, cu.y));
-        // Darkened crimson-charcoal ground ribbon along the severed supply line!
-        this._appendRibbonArc3D(batch, hx, hy + 0.12, hz, cx, cy + 0.12, cz, 0.05, [0.46, 0.10, 0.10], 0.095, 0.72, false);
-      }
-    }
+    // Supply-cut red HQ laser lines removed to keep battlefield clean (supply status lives in right-side Unit Card!)
 
     // 8a. Pulsing Golden Ground Ring strictly under Advisor's recommended unit (step.unitId) when NOT selected yet!
     if (step1Unit && isInBounds(state, step1Unit.x, step1Unit.y)) {
@@ -2413,11 +2458,16 @@ export class Renderer3D {
     const flirModeVal = !isFlir ? 0.0 : (camMode === 'flir_green' && !fpvStep.forceFlir ? 2.0 : 1.0);
     const effDtMs = hitStopFreeze ? 0 : stepDtMs * (fpvStep.timeScale || 1.0);
 
-    // Compute camera-ray occlusion fade corridor (Duel Cam / StoryMoveCam / 360° Flyover / Frontline Chronicle Demo:
-    // any blocking buildings/trees in the ray cylinder dissolve to ~0.14 translucency!)
+    // Compute camera-ray occlusion fade corridor:
+    //   - FPV Impact X-Ray (alpha=0.14 for 1.05s pre-impact & 1.3s post-blast)
+    //   - Duel Cam / StoryMoveCam / Flyover / Demo (alpha=0.14)
+    //   - Active Tactical Battle Auto X-Ray (alpha=0.16 for skyscrapers blocking units / enemies / hover cursor!)
     let occlStart = [0, 0, 0, 0];
     let occlEnd = [0, 0, 0, 2.5];
-    if (duelStep.active && duelStep.occlStart) {
+    if (fpvStep.active && fpvStep.occlStart) {
+      occlStart = fpvStep.occlStart;
+      occlEnd = fpvStep.occlEnd;
+    } else if (duelStep.active && duelStep.occlStart) {
       occlStart = duelStep.occlStart;
       occlEnd = duelStep.occlEnd;
     } else if (storyStep.active && storyStep.occlStart) {
@@ -2431,6 +2481,22 @@ export class Renderer3D {
       // Dissolve blocking buildings between camera and squad down to ~0.14 visibility!
       occlStart = [eye[0], eye[1], eye[2], 0.86];
       occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.35];
+    } else if (!uiState.isPanorama && !fpvStep.active && this.camera?.eyePos) {
+      // Tactical Battle Auto X-Ray: smoothly dissolve skyscrapers blocking cursor, selected unit or hovered enemy (alpha = 0.16)!
+      const eye = this.camera.eyePos;
+      const hov = state.hoverTile;
+      const selU = getSelectedUnit(state);
+      let focusTile = null;
+      if (hov && isInBounds(state, hov.x, hov.y)) {
+        focusTile = hov;
+      } else if (selU && selU.alive) {
+        focusTile = { x: selU.x, y: selU.y };
+      }
+      if (focusTile) {
+        const [fx, fy, fz] = tileToWorld3D(focusTile.x, focusTile.y, getElevation(state, focusTile.x, focusTile.y));
+        occlStart = [eye[0], eye[1], eye[2], 0.84];
+        occlEnd = [fx, fy + 0.55, fz, 2.75];
+      }
     }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
@@ -2881,8 +2947,15 @@ export class Renderer3D {
         if (hideSquadStaticGear && (node.sectorIdx >= 0 || node.name === 'hull') && node.animRole !== 'shield_wedge') {
           if (node.name !== 'ballistic_shield') continue;
         }
-        // Keep ballistic shield 100% locked to pointman #0: if pointman has dived inside a building doorway,
-        // hide shield synchronously with pointman so it NEVER floats outside!
+        // Keep ballistic shield & running limbs 100% synced: if soldier has dived inside doorway, hide synchronously!
+        if (
+          worldSoldierPoses &&
+          node.soldierIdx >= 0 &&
+          worldSoldierPoses[node.soldierIdx] &&
+          (worldSoldierPoses[node.soldierIdx].hidden || (worldSoldierPoses[node.soldierIdx].scale ?? 1.0) < 0.08)
+        ) {
+          continue;
+        }
         if (leadPoseHidden && (node.name === 'assault_wedge' || node.name === 'ballistic_shield')) {
           continue;
         }
@@ -3127,18 +3200,25 @@ export class Renderer3D {
       }
     }
 
-    // Block 4: Render real 3D Finned Mortar Bomb / MLRS Rocket soaring in front of Tail-Chase Camera!
+    // Block 4: Render realistic sleek 3D Finned Mortar Bomb (2.5x smaller steel teardrop, NO giant glowing blimp!) or MLRS Rocket
     if (this._duelCam?.tailProj) {
       const tp = this._duelCam.tailProj;
+      const isRocket = tp.meshKey === 'prim:finned_rocket';
       const pBuf = this.cache._map.get(tp.meshKey || 'prim:finned_shell');
       if (pBuf) {
-        const pMod = mat4TRS(tp.pos[0], tp.pos[1], tp.pos[2], tp.roll || 0, tp.yaw || 0, tp.pitch || 0, 1.12, 1.12, 1.12);
+        const sProj = isRocket ? 0.62 : 0.45;
+        const pMod = mat4TRS(tp.pos[0], tp.pos[1], tp.pos[2], tp.roll || 0, tp.yaw || 0, tp.pitch || 0, sProj, sProj, sProj);
         const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: [1.05, 1.05, 1.05] });
+        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: isRocket ? [0.85, 0.88, 0.84] : [0.58, 0.64, 0.60] });
       }
       if (this.vfx && tp.prevPos) {
-        this.vfx.emitFrameRibbon(tp.prevPos[0], tp.prevPos[1], tp.prevPos[2], tp.pos[0], tp.pos[1], tp.pos[2], 0.12, 1.0, 0.78, 0.28, 0.94, true);
-        this.vfx.emitFrameBillboard(tp.pos[0], tp.pos[1], tp.pos[2], 0.36, 2, 1.0, 0.88, 0.45, 0.92, timeSec * 10, true);
+        if (isRocket) {
+          this.vfx.emitFrameRibbon(tp.prevPos[0], tp.prevPos[1], tp.prevPos[2], tp.pos[0], tp.pos[1], tp.pos[2], 0.055, 1.0, 0.72, 0.24, 0.82, true);
+          this.vfx.emitFrameBillboard(tp.pos[0], tp.pos[1], tp.pos[2], 0.14, 2, 1.0, 0.82, 0.36, 0.78, timeSec * 10, true);
+        } else {
+          // Subtle thin steel-grey condensation slipstream behind mortar bomb (zero bright white orb!)
+          this.vfx.emitFrameRibbon(tp.prevPos[0], tp.prevPos[1], tp.prevPos[2], tp.pos[0], tp.pos[1], tp.pos[2], 0.028, 0.68, 0.70, 0.74, 0.42, false);
+        }
       }
     }
 
@@ -4302,37 +4382,7 @@ export class Renderer3D {
       }
     }
 
-    // 2b. Ambush / Cut-Supply Roadside Burning Truck whenever any friendly squad is cut off from supply!
-    const cutSquads = (state.units || []).filter((u) => u && u.alive && u.team === 'player' && u.inSupply === false && u.typeId !== 'hq_bunker');
-    const hqNode = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker');
-    if (cutSquads.length > 0 && hqNode) {
-      const cu = cutSquads[0];
-      const mx = Math.round((hqNode.x + cu.x) * 0.5);
-      const my = Math.round((hqNode.y + cu.y) * 0.5);
-      const mTile = getTile(state, mx, my);
-      if (mTile && mTile.type !== 'water') {
-        const [bx, by, bz] = tileToWorld3D(mx, my, getElevation(state, mx, my));
-        const rig = getUnitRig3D('supply_truck', state.playerFaction || 'blue');
-        const bRoot = mat4TRS(bx + 0.45, by + 0.01, bz - 0.35, 0.14, 0.82, -0.09, 0.72, 0.70, 0.72);
-        const nm = rig.computeNodeMatrices(bRoot, { turretYaw: 0, recoil: 0, timeSec: 0, seed: 88 });
-        for (let ni = 0; ni < rig.nodes.length; ni++) {
-          const node = rig.nodes[ni];
-          if (!node.vertices || !node.vertices.length) continue;
-          const buf = this.cache.getOrUpload(`rig:supply_truck:${state.playerFaction || 'blue'}:${node.name}`, node.vertices);
-          const model = nm.get(node.name) || bRoot;
-          this._bindPbrAttribs(P, buf);
-          mat4Mul(this.camera.vpMat, model, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, model);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, isFlir ? 0.80 : 0.14);
-          gl.uniform3f(P.u.uTint, 0.22, 0.18, 0.16);
-          gl.drawArrays(gl.TRIANGLES, 0, buf.count);
-        }
-        if (this.vfx) {
-          this.vfx.emitFrameBillboard(bx + 0.45, by + 0.42, bz - 0.35, 0.85, 1, 1.0, 0.42, 0.10, 0.56, 0, true);
-        }
-      }
-    }
+    // (Cut-supply roadside clutter removed; supply status is cleanly shown inside right-side Unit Card!)
 
     // 3. Subtle pulsing tactical radio LED beacon over friendly HQ Bunkers & Supply Trucks (GPU sprite, ZERO cubes!)
     if (this.vfx && !isFlir) {

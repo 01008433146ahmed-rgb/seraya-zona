@@ -402,37 +402,25 @@ export class VfxSystem3D {
   }
 
   /**
-   * Room-clearing breach stun/frag grenade flash & grey smoke puff inside ground-floor doorway!
+   * Subtle doorway breach dust & grey smoke puff (NO yellow-orange tank flash under infantry boots!)
    */
   spawnBreachFlashSmoke(x, y, z, nx = 1, nz = 0) {
-    this._pushParticle({
-      x: x - nx * 0.12, y: y + 0.32, z: z - nz * 0.12,
-      vx: nx * 0.5, vy: 0.25, vz: nz * 0.5,
-      drag: 4.0, grav: 0,
-      age: 0, life: 0.14,
-      size0: 0.68, size1: 1.25,
-      rot: this._rnd() * 6.28, vrot: 0,
-      quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.95, b0: 0.78,
-      r1: 1.0, g1: 0.58, b1: 0.16,
-      a0: 0.96, a1: 0.0
-    });
     for (let i = 0; i < 6; i++) {
-      const sp = 0.7 + this._rnd() * 1.1;
-      const spread = (this._rnd() - 0.5) * 0.8;
+      const sp = 0.65 + this._rnd() * 0.95;
+      const spread = (this._rnd() - 0.5) * 0.7;
       this._pushParticle({
         x, y: y + 0.22 + this._rnd() * 0.2, z,
         vx: nx * sp - nz * spread,
-        vy: 0.45 + this._rnd() * 0.65,
+        vy: 0.40 + this._rnd() * 0.55,
         vz: nz * sp + nx * spread,
-        drag: 2.2, grav: -0.20,
-        age: 0, life: 0.72 + this._rnd() * 0.38,
-        size0: 0.28, size1: 1.05,
+        drag: 2.3, grav: -0.18,
+        age: 0, life: 0.68 + this._rnd() * 0.34,
+        size0: 0.24, size1: 0.88,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.62, g0: 0.60, b0: 0.56,
-        r1: 0.32, g1: 0.32, b1: 0.34,
-        a0: 0.68, a1: 0.0
+        r0: 0.58, g0: 0.57, b0: 0.54,
+        r1: 0.30, g1: 0.30, b1: 0.32,
+        a0: 0.58, a1: 0.0
       });
     }
   }

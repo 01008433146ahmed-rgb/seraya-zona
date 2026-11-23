@@ -669,14 +669,16 @@ export class MeshBuilder3D {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const L = (lx, ly, lz) => [x + (lx * c + lz * s) * scale, y + ly * scale, z + (-lx * s + lz * c) * scale];
     const bodyHeat = 0.88;
-    const uniform = pal.uniform || pal.hull;
+    // Matte tactical olive-camo shading (zero shiny grey plastic!)
+    const rawUni = pal.uniform || pal.hull || [0.22, 0.27, 0.19];
+    const uniform = [rawUni[0] * 0.96, Math.min(1, rawUni[1] * 1.05), rawUni[2] * 0.90];
     const pants = shadeCol(uniform, 0.82);
     const vest = shadeCol(uniform, 0.66);
-    const pouchCol = shadeCol(uniform, 0.58);
-    const helmet = pal.helmet || shadeCol(uniform, 0.78);
-    const bootCol = [0.11, 0.10, 0.09];
+    const pouchCol = shadeCol(uniform, 0.56);
+    const helmet = pal.helmet || shadeCol(uniform, 0.74);
+    const bootCol = [0.10, 0.09, 0.08];
     const skin = [0.68, 0.53, 0.43];
-    const balaclava = [0.16, 0.18, 0.16];
+    const balaclava = [0.15, 0.18, 0.14];
     const gun = [0.13, 0.14, 0.16];
 
     // ── PRONE POSE (low firing position behind earthen berm!) ──
@@ -713,32 +715,34 @@ export class MeshBuilder3D {
     const leanX = pose === 'fpv_op' ? 0.08 : pose === 'atgm' ? 0.04 : isKneel ? 0.05 : 0.03;
     const shY = hipY + (pose === 'fpv_op' ? 0.22 : 0.25);
 
-    // 1. Articulated Smooth Legs + Kneepads + Combat Boots
-    if (isKneel) {
-      // Left leg forward foot planted, right knee resting on ground
-      this.addSmoothCapsule(L(-0.01, hipY, -0.058), L(0.08, 0.17, -0.072), 0.046 * scale, 0.038 * scale, 7, pants, { heat: bodyHeat * 0.72 });
-      this.addSmoothCapsule(L(0.08, 0.17, -0.072), L(0.10, 0.04, -0.072), 0.036 * scale, 0.028 * scale, 7, pants, { heat: bodyHeat * 0.70 });
-      this.addSmoothCapsule(L(-0.02, hipY,  0.058), L(-0.01, 0.05,  0.068), 0.046 * scale, 0.038 * scale, 7, pants, { heat: bodyHeat * 0.72 });
-      this.addSmoothCapsule(L(-0.01, 0.05,  0.068), L(-0.16, 0.05,  0.068), 0.035 * scale, 0.028 * scale, 7, pants, { heat: bodyHeat * 0.70 });
-      this.addSmoothEllipsoid(...L(0.12, 0.032, -0.072), 0.052 * scale, 0.030 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw });
-      this.addSmoothEllipsoid(...L(-0.18, 0.042,  0.068), 0.042 * scale, 0.034 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw });
-    } else {
-      // Natural tactical combat stance (front foot forward, slightly bent knees!)
-      this.addSmoothCapsule(L(0.0, hipY, -0.056), L(0.06, 0.17, -0.064), 0.046 * scale, 0.037 * scale, 7, pants, { heat: bodyHeat * 0.74 });
-      this.addSmoothCapsule(L(0.06, 0.17, -0.064), L(0.08, 0.035, -0.068), 0.036 * scale, 0.028 * scale, 7, pants, { heat: bodyHeat * 0.70 });
-      this.addSmoothCapsule(L(-0.01, hipY, 0.056), L(-0.05, 0.17,  0.066), 0.046 * scale, 0.037 * scale, 7, pants, { heat: bodyHeat * 0.74 });
-      this.addSmoothCapsule(L(-0.05, 0.17, 0.066), L(-0.08, 0.035,  0.070), 0.036 * scale, 0.028 * scale, 7, pants, { heat: bodyHeat * 0.70 });
-      this.addSmoothEllipsoid(...L(0.10, 0.030, -0.068), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw });
-      this.addSmoothEllipsoid(...L(-0.06, 0.030,  0.070), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw });
+    // 1. Articulated Smooth Legs + Kneepads + Combat Boots (skippable when separate running leg nodes are attached!)
+    if (!opts.skipLegs) {
+      if (isKneel) {
+        // Left leg forward foot planted, right knee resting on ground
+        this.addSmoothCapsule(L(-0.01, hipY, -0.058), L(0.08, 0.17, -0.072), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.72 });
+        this.addSmoothCapsule(L(0.08, 0.17, -0.072), L(0.10, 0.04, -0.072), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothCapsule(L(-0.02, hipY,  0.058), L(-0.01, 0.05,  0.068), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.72 });
+        this.addSmoothCapsule(L(-0.01, 0.05,  0.068), L(-0.16, 0.05,  0.068), 0.035 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothEllipsoid(...L(0.12, 0.032, -0.072), 0.052 * scale, 0.030 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        this.addSmoothEllipsoid(...L(-0.18, 0.042,  0.068), 0.042 * scale, 0.034 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+      } else {
+        // Natural tactical combat stance (front foot forward, slightly bent knees!)
+        this.addSmoothCapsule(L(0.0, hipY, -0.056), L(0.06, 0.17, -0.064), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.74 });
+        this.addSmoothCapsule(L(0.06, 0.17, -0.064), L(0.08, 0.035, -0.068), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothCapsule(L(-0.01, hipY, 0.056), L(-0.05, 0.17,  0.066), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.74 });
+        this.addSmoothCapsule(L(-0.05, 0.17, 0.066), L(-0.08, 0.035,  0.070), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothEllipsoid(...L(0.10, 0.030, -0.068), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        this.addSmoothEllipsoid(...L(-0.06, 0.030,  0.070), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+      }
     }
 
     // 2. Sculpted Pelvis, Contoured Torso, Plate-Carrier Armor Vest, Mag Pouches & Assault Pack
-    this.addSmoothEllipsoid(...L(0, hipY + 0.01, 0), 0.074 * scale, 0.062 * scale, 0.094 * scale, pants, { rings: 5, segs: 8, rotY: yaw });
+    this.addSmoothEllipsoid(...L(0, hipY + 0.01, 0), 0.074 * scale, 0.062 * scale, 0.094 * scale, pants, { rings: 5, segs: 8, rotY: yaw, spec: 0.05 });
     // Tapered organic torso capsule
-    this.addSmoothCapsule(L(0, hipY + 0.03, 0), L(leanX, shY, 0), 0.076 * scale, 0.092 * scale, 9, uniform, { heat: bodyHeat * 0.80 });
+    this.addSmoothCapsule(L(0, hipY + 0.03, 0), L(leanX, shY, 0), 0.076 * scale, 0.092 * scale, 9, uniform, { spec: 0.05, heat: bodyHeat * 0.80 });
     // Contoured Plate Carrier + 3 chest magazine pouches + rear tactical rucksack/hydration pack
     this.addSmoothEllipsoid(...L(leanX * 0.65, hipY + 0.145, 0), 0.086 * scale, 0.118 * scale, 0.104 * scale, vest, {
-      rings: 6, segs: 10, rotY: yaw, rotZ: -leanX * 1.4, foldAmp: 0.03, spec: 0.14, heat: bodyHeat * 0.82
+      rings: 6, segs: 10, rotY: yaw, rotZ: -leanX * 1.4, foldAmp: 0.03, spec: 0.06, heat: bodyHeat * 0.82
     });
     for (const pz of [-0.048, 0, 0.048]) {
       this.addBeveledBox(...L(leanX * 0.7 + 0.078, hipY + 0.105, pz), 0.032 * scale, 0.068 * scale, 0.038 * scale, pouchCol, 0.008 * scale, { rotY: yaw, spec: 0.10 });
@@ -919,7 +923,19 @@ export class UnitRig3D {
         continue;
       }
 
-      if (n.animRole === 'turret') {
+      // Articulated running legs & counter-swinging arms (anti-phase sin/cos cycle per individual soldier!)
+      if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {
+        const sp = Array.isArray(anim.worldSoldierPoses) && n.soldierIdx >= 0 ? anim.worldSoldierPoses[n.soldierIdx] : null;
+        const running = Boolean(sp?.isSprinting || (anim.isMoving && !sp));
+        if (running) {
+          const phase = (anim.timeSec || 0) * 14.5 + (n.soldierIdx || 0) * 1.37 + (anim.seed || 1) * 0.5;
+          const sign = n.animRole === 'soldier_leg_l' ? 1 : -1;
+          const stride = Math.sin(phase) * sign;
+          rz += stride * 0.72;
+          tx += stride * 0.03;
+          ty += Math.max(0, stride) * 0.035;
+        }
+      } else if (n.animRole === 'turret') {
         ry += anim.turretYaw || 0;
         if (anim.turretPopped) {
           ty += 0.28;

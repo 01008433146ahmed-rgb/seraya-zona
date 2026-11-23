@@ -428,7 +428,8 @@ export function interceptIncomingWithDefenseArtifact(state, attackerTypeOrMode, 
  * remaining AP within reach of an uncollected cache advances onto it and claims it!
  */
 export function runEnemyCacheCompetition(state) {
-  if (!state || state.over) return [];
+  // Never let AI steal contested caches on Turns 1–2 while the player is staging their vanguard!
+  if (!state || state.over || (state.turn || 1) <= 2) return [];
   const active = getActivePickups(state);
   if (!active.length) return [];
 

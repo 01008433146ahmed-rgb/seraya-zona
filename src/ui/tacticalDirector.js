@@ -17,8 +17,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js';
-import { getUnitType } from '../core/config.js';
+import { getUnitType, HQ_SUPPORT } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
+import { CombatSystem } from '../core/combat.js';
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg'
@@ -411,5 +412,233 @@ export function auditEndTurnSafety(state, team = 'player', smartHqAuto = true) {
   return {
     safe: exposedRearUnits.length === 0,
     exposedRearUnits
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INSTANT ATTACK TARGET CALLOUTS & CONTEXTUAL FPV TARGET PROFILES
+// (100% presentation/UI layer — ZERO src/core/ edits!)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Compute instant, complete target acquisition callouts for EVERY discovered enemy on the map
+ * whenever the player selects any unit or HQ strike mode:
+ *   - `available`: enemies that can be struck RIGHT NOW (with expected damage, hit%, cover%, lethal flag)
+ *   - `blocked`: discovered enemies that CANNOT be struck right now, with explicit reason:
+ *       'ew_blocked' | 'out_of_range' | 'too_close' | 'no_los' | 'no_ammo' | 'no_ap' | 'no_spotter'
+ */
+export function computeAttackTargetCallouts(state, attacker, opts = {}) {
+  const empty = { available: [], blocked: [], all: [] };
+  if (!state || state.activeTeam !== 'player' || state.over) return empty;
+  const hqMode = opts.hqMode || null;
+  const fog = state.fog?.player;
+
+  // Gather ALL discovered live enemies on the battlefield
+  const visibleEnemies = getAliveUnits(state, 'enemy').filter((e) => {
+    if (!e || !e.alive) return false;
+    const isFogged = fog?.[e.y]?.[e.x] === 1;
+    return Boolean(e.spotted || (!isFogged && e.concealedFor?.player !== true));
+  });
+  if (!visibleEnemies.length) return empty;
+
+  const available = [];
+  const blocked = [];
+
+  // Mode A: Off-map HQ Strike (Artillery / Missile)
+  if (hqMode === 'hq_artillery' || hqMode === 'hq_missile') {
+    const hqDef = HQ_SUPPORT[hqMode];
+    const baseDmg = hqDef?.damage || (hqMode === 'hq_missile' ? 58 : 26);
+    for (const e of visibleEnemies) {
+      const canHit = hqMode === 'hq_artillery'
+        ? CombatSystem.hasLiveSpotterForZone(state, 'player', e.x, e.y, 1)
+        : true;
+      const item = {
+        uid: e.uid,
+        x: e.x,
+        y: e.y,
+        typeId: e.typeId,
+        available: canHit,
+        expectedDamage: baseDmg,
+        minDamage: Math.round(baseDmg * 0.85),
+        maxDamage: Math.round(baseDmg * 1.15),
+        hitChance: 100,
+        coverPct: 0,
+        isLethal: baseDmg >= (e.hp || 1),
+        jammed: false,
+        reason: canHit ? null : 'no_spotter'
+      };
+      if (canHit) available.push(item);
+      else blocked.push(item);
+    }
+    return { available, blocked, all: [...available, ...blocked] };
+  }
+
+  // Mode B: Selected Combat Unit (Mortar, FPV Radio/Fiber, Tank, Infantry, ATGM, MLRS, etc.)
+  if (!attacker || !attacker.alive || attacker.team !== 'player') return empty;
+  const aDef = getUnitType(attacker.typeId);
+  if (!aDef || ((aDef.damage || 0) <= 0 && aDef.category !== 'drone')) return empty;
+
+  const bonusFn = typeof opts.computeArtifactBonusFn === 'function' ? opts.computeArtifactBonusFn : null;
+  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, attacker);
+  const validList = CombatSystem.getValidAttackTargets(state, attacker) || [];
+  const validSet = new Set(validList.map((tg) => `${tg.x},${tg.y}`));
+
+  for (const e of visibleEnemies) {
+    const preview = CombatSystem.previewAttack(state, attacker, e.x, e.y);
+    const inValid = validSet.has(`${e.x},${e.y}`);
+    const dist = Math.abs(attacker.x - e.x) + Math.abs(attacker.y - e.y);
+    const jammed = Boolean(preview?.jammed && aDef.controlLink === 'radio');
+
+    if (preview && preview.valid && inValid && !jammed) {
+      let expDmg = Math.round(preview.expectedDamage || aDef.damage || 20);
+      if (bonusFn) {
+        expDmg += Math.max(0, Math.round(bonusFn(expDmg) || 0));
+      }
+      const coverPct = Math.round((preview.coverReduction || preview.coverBonus || 0) * 100);
+      const hitChance = Math.round(
+        preview.hitChance != null
+          ? (preview.hitChance <= 1 ? preview.hitChance * 100 : preview.hitChance)
+          : 92
+      );
+      available.push({
+        uid: e.uid,
+        x: e.x,
+        y: e.y,
+        typeId: e.typeId,
+        available: true,
+        expectedDamage: expDmg,
+        minDamage: Math.round((preview.minDamage ?? expDmg * 0.85)),
+        maxDamage: Math.round((preview.maxDamage ?? expDmg * 1.15)),
+        hitChance,
+        coverPct,
+        isLethal: Boolean(preview.isLethal || expDmg >= (e.hp || 1)),
+        jammed: false,
+        reason: null
+      });
+    } else {
+      let reason = 'out_of_range';
+      const rk = String(preview?.reasonKey || '');
+      if (jammed || rk.includes('jam') || rk.includes('ew')) {
+        reason = 'ew_blocked';
+      } else if ((attacker.maxAmmo > 0 && (attacker.ammo || 0) <= 0) || rk.includes('ammo')) {
+        reason = 'no_ammo';
+      } else if ((attacker.ap || 0) <= 0 || rk.includes('ap') || rk.includes('fired')) {
+        reason = 'no_ap';
+      } else if (dist < (rangeInfo?.minRange || 0) || rk.includes('min_range') || rk.includes('too_close')) {
+        reason = 'too_close';
+      } else if (dist > (rangeInfo?.maxRange || aDef.range || 1) || rk.includes('range')) {
+        reason = 'out_of_range';
+      } else if (rk.includes('los') || rk.includes('line_of_sight')) {
+        reason = 'no_los';
+      }
+      blocked.push({
+        uid: e.uid,
+        x: e.x,
+        y: e.y,
+        typeId: e.typeId,
+        available: false,
+        expectedDamage: 0,
+        minDamage: 0,
+        maxDamage: 0,
+        hitChance: 0,
+        coverPct: 0,
+        isLethal: false,
+        jammed: reason === 'ew_blocked',
+        reason
+      });
+    }
+  }
+
+  return { available, blocked, all: [...available, ...blocked] };
+}
+
+const FPV_ARMOR_TYPES = new Set(['tnk', 'apc', 'ifv']);
+const FPV_INFANTRY_TYPES = new Set(['inf', 'ass', 'par', 'eng', 'atg', 'atgm', 'mor', 'mortar', 'uav', 'rec', 'fpv', 'fpv_fiber', 'bmb']);
+const FPV_SOFT_VEHICLE_TYPES = new Set(['supply_truck', 'ew', 'rer_station', 'mrl', 'mlrs', 'sam', 'aid', 'aa', 'art']);
+
+/**
+ * Resolve contextual FPV targeting zones, auto-strike button label & map-aware radio callout
+ * strictly matched to the target's real class (Armor vs Infantry/Crews vs Soft Vehicles/EW/AA)
+ * and battlefield biome (Urban city blocks vs open terrain)!
+ */
+export function classifyFpvTargetProfile(targetTypeId, state = null) {
+  let targetClass = 'armor';
+  if (FPV_INFANTRY_TYPES.has(targetTypeId)) {
+    targetClass = 'infantry';
+  } else if (FPV_SOFT_VEHICLE_TYPES.has(targetTypeId)) {
+    targetClass = 'soft_vehicle';
+  } else if (FPV_ARMOR_TYPES.has(targetTypeId)) {
+    targetClass = 'armor';
+  } else {
+    const def = getUnitType(targetTypeId);
+    if (def?.chassis === 'foot') targetClass = 'infantry';
+    else if (def?.chassis === 'wheeled') targetClass = 'soft_vehicle';
+  }
+
+  // Detect urban map so radio callout NEVER mentions "trees" in stone city blocks!
+  const scId = state?.scenarioId || '';
+  const mapGen = state?.scenario?.mapGen || '';
+  const isUrbanMap = Boolean(
+    scId === 'bakhmut' || scId === 'avdiivka' || scId === 'mariupol' ||
+    mapGen === 'urban' || mapGen === 'siege' || mapGen === 'industrial'
+  );
+
+  if (targetClass === 'infantry') {
+    return {
+      targetClass: 'infantry',
+      isUrbanMap,
+      autoBtnKey: 'fpv3d.auto_strike_infantry',
+      zones: {
+        top: 'fpv3d.inf_zone_window',
+        side: 'fpv3d.inf_zone_firing_point',
+        center: 'fpv3d.inf_zone_center',
+        autoLock: 'fpv3d.inf_zone_auto_lock'
+      },
+      hitFloats: {
+        top: 'fpv3d.inf_hit_window',
+        side: 'fpv3d.inf_hit_firing_point',
+        center: 'fpv3d.inf_hit_center'
+      },
+      radioKey: isUrbanMap ? 'radio.fpv_urban_infantry' : 'radio.fpv_field_infantry'
+    };
+  }
+
+  if (targetClass === 'soft_vehicle') {
+    return {
+      targetClass: 'soft_vehicle',
+      isUrbanMap,
+      autoBtnKey: 'fpv3d.auto_strike_soft',
+      zones: {
+        top: 'fpv3d.soft_zone_antenna',
+        side: 'fpv3d.soft_zone_cab',
+        center: 'fpv3d.soft_zone_cargo',
+        autoLock: 'fpv3d.soft_zone_auto_lock'
+      },
+      hitFloats: {
+        top: 'fpv3d.soft_hit_antenna',
+        side: 'fpv3d.soft_hit_cab',
+        center: 'fpv3d.soft_hit_cargo'
+      },
+      radioKey: isUrbanMap ? 'radio.fpv_urban_soft' : 'radio.fpv_field_soft'
+    };
+  }
+
+  return {
+    targetClass: 'armor',
+    isUrbanMap,
+    autoBtnKey: 'fpv3d.auto_strike_btn',
+    zones: {
+      top: 'fpv3d.zone_cage',
+      side: 'fpv3d.zone_tracks',
+      center: 'fpv3d.zone_rear_turret',
+      autoLock: 'fpv3d.zone_auto_lock'
+    },
+    hitFloats: {
+      top: 'fpv3d.hit_cage_float',
+      side: 'fpv3d.hit_tracks_float',
+      center: 'fpv3d.hit_rear_float'
+    },
+    radioKey: isUrbanMap ? 'radio.fpv_urban_armor' : 'radio.fpv_launch'
   };
 }

@@ -77,7 +77,9 @@ import {
   planVanguardCoverDeployment,
   findSupplyFollowCoverTile,
   auditEndTurnSafety,
-  isSecondEchelonUnit
+  isSecondEchelonUnit,
+  computeAttackTargetCallouts,
+  classifyFpvTargetProfile
 } from './ui/tacticalDirector.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
@@ -1377,10 +1379,27 @@ export class GameLoop {
       (res?.events || []).some((e) => e && e.type === 'damage' && e.killed) ||
       (tgtUnit && !tgtUnit.alive)
     );
+    const resolvedTargetType = targetTypeId || tgtUnit?.typeId || 'inf';
+    const fpvProfile = classifyFpvTargetProfile(resolvedTargetType, this.state);
+    const dmgEvents = (res?.events || []).filter((e) => e && e.type === 'damage');
+    const primaryDmg = dmgEvents.reduce((sum, e) => sum + Math.max(0, Math.round(e.damage || 0)), 0);
+    const remainingHp = tgtUnit && tgtUnit.alive ? Math.max(0, Math.round(tgtUnit.hp || 0)) : 0;
+    const maxHpVal = Math.max(1, Math.round(tgtUnit?.maxHp || tgtDef?.hp || 100));
+    let finishFloaterShown = false;
+    const showPostFpvDamageFloater = () => {
+      if (finishFloaterShown || !this.state || res?.jammed) return;
+      finishFloaterShown = true;
+      const lang = this.state.lang || 'ru';
+      const txt = killedNow
+        ? t(lang, 'fpv3d.result_killed_float')
+        : t(lang, 'fpv3d.result_dmg_float', { dmg: primaryDmg || Math.max(1, Math.round(aDef.damage || 25)), hp: remainingHp, maxHp: maxHpVal });
+      this.renderer?.spawnFloatingText?.(tx, ty, txt, killedNow ? '#f87171' : '#fbbf24', 0, 2250);
+    };
+
     const spec = {
       mode,
       attackerType: aDef.id,
-      targetType: targetTypeId || tgtUnit?.typeId || 'inf',
+      targetType: resolvedTargetType,
       targetFaction: tgtUnit?.faction || (attacker.faction === 'blue' ? 'red' : 'blue'),
       targetUid: tgtUnit?.uid ?? null,
       fromX: attacker.x,
@@ -1388,7 +1407,7 @@ export class GameLoop {
       toX: tx,
       toY: ty,
       killed: killedNow,
-      isVehicleTarget: Boolean(tgtDef && (tgtDef.chassis === 'tracked' || tgtDef.chassis === 'wheeled')),
+      isVehicleTarget: fpvProfile.targetClass !== 'infantry',
       terrainType: tileHere?.type || 'grass',
       sectorsBefore: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       attackYaw,
@@ -1397,27 +1416,30 @@ export class GameLoop {
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
       lang: this.state.lang || 'ru',
       durationMs: mode === 'assault' ? 2100 : 2300,
+      onFinish: showPostFpvDamageFloater,
       onHitZone: (zone) => {
         if (!this.state) return;
         const lang = this.state.lang || 'ru';
         if (zone === 'tracks') {
-          if (tgtUnit && tgtUnit.alive) {
+          if (fpvProfile.targetClass === 'armor' && tgtUnit && tgtUnit.alive) {
             tgtUnit.status = 'immobilized';
             tgtUnit._recoverTurn = (this.state.turn || 1) + 2;
           }
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_tracks_float'), '#facc15', 0);
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.side), '#facc15', 0);
         } else if (zone === 'cage') {
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_cage_float'), '#fb923c', 0);
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.top), '#fb923c', 0);
         } else if (zone === 'rear_turret') {
-          const wr = (this.state.wrecks || []).find((w) => w && w.x === tx && w.y === ty);
-          if (wr) wr.turretOff = true;
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, 'fpv3d.hit_rear_float'), '#f87171', 0);
+          if (fpvProfile.targetClass === 'armor') {
+            const wr = (this.state.wrecks || []).find((w) => w && w.x === tx && w.y === ty);
+            if (wr) wr.turretOff = true;
+          }
+          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.center), '#f87171', 0);
         }
         this.ui.updateHud(this.state, this.uiState);
       }
     };
     if (mode === 'fpv' || mode === 'fpv_fiber') {
-      this.speakRadio('fpv_launch');
+      this.speakRadioCustom('radio.callsign_fpv', fpvProfile.radioKey);
     }
     this._lastStrikeReplay = {
       ...(this._lastStrikeReplay || {}),
@@ -2572,6 +2594,7 @@ export class GameLoop {
         if (validHit || targetVisible) {
           const preview = CombatSystem.previewAttack(s, su, x, y);
           if (preview && preview.valid && targetEnemy) {
+            // Instant 1-click FPV launch — NO blocking "Combat Preview" modal!
             s.pendingCombat = {
               attackerId: su.uid,
               defenderId: targetEnemy.uid,
@@ -2581,7 +2604,7 @@ export class GameLoop {
             };
             setActionMode(s, 'normal');
             soundEngine.playUiClick();
-            this.ui.showCombatPreview(s, su, targetEnemy, preview);
+            this.confirmCombat();
             return;
           } else if (preview?.reasonKey) {
             soundEngine.playAlert('warn');
@@ -2891,6 +2914,7 @@ export class GameLoop {
           if (preview.maxDamage != null) preview.maxDamage += artBonus;
         }
         if (targetEnemy && targetVisible && validHit) {
+          // Instant 1-click combat execution — NO blocking "Combat Preview" modal!
           s.pendingCombat = {
             attackerId: su.uid,
             defenderId: targetEnemy.uid,
@@ -2899,13 +2923,12 @@ export class GameLoop {
             preview
           };
           soundEngine.playUiClick();
-          // Honest pre-attack warning if launching a radio drone into an enemy EW jammer dome!
           if (suDef?.controlLink === 'radio' && preview.jammed) {
             this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.ew_warn_t'), t(lang, 'click.ew_warn_a'), 'danger');
           } else {
             this.ui.hideClickFeedback?.();
           }
-          this.ui.showCombatPreview(s, su, targetEnemy, preview);
+          this.confirmCombat();
           return;
         }
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
@@ -3225,6 +3248,7 @@ export class GameLoop {
     if (!s) return;
     clearHighlights(s);
     this.uiState.priorityTarget = null;
+    this.uiState.targetCallouts = { available: [], blocked: [], all: [] };
     this.uiState.moveCostMap = null;
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
@@ -3271,6 +3295,7 @@ export class GameLoop {
           }
         }
       }
+      this.uiState.targetCallouts = computeAttackTargetCallouts(s, null, { hqMode: 'hq_artillery' });
       this._computeGuideStep();
       return;
     }
@@ -3284,6 +3309,7 @@ export class GameLoop {
           }
         }
       }
+      this.uiState.targetCallouts = computeAttackTargetCallouts(s, null, { hqMode: 'hq_missile' });
       this._computeGuideStep();
       return;
     }
@@ -3308,6 +3334,9 @@ export class GameLoop {
       }
       const targets = CombatSystem.getValidAttackTargets(s, su) || [];
       s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
+      this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
+        computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
+      });
       this._computeGuideStep();
       return;
     }
@@ -3398,6 +3427,10 @@ export class GameLoop {
 
     const targets = CombatSystem.getValidAttackTargets(s, su) || [];
     s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
+    // Instant target acquisition callouts across ALL discovered enemies (available + EW/range blocked!)
+    this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
+      computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
+    });
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
     const pri = CombatSystem.getPriorityTarget(s, su);

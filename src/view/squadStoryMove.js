@@ -924,7 +924,19 @@ export function evaluateStoryMoveTrigger(state, unit, path, plan, opts = {}) {
     }
   }
 
-  // Routine rear-echelon move: keep steady overhead HQ camera!
+  // 7. Uniform "Mini-Film" combat movement camera (1.4s, ZERO cooldowns!) on EVERY combat squad move >= 2 tiles!
+  const isCombatSquad = isFoot || isArmor || typeId === 'atg';
+  if (mode === 'mini_film' && isCombatSquad && steps >= 2) {
+    return {
+      triggerCam: true,
+      reason: 'combat_advance',
+      durationMs: 1420,
+      radioCallsignKey: isArmor ? 'radio.callsign_armor' : 'radio.callsign_platoon',
+      radioLineKey: isArmor ? 'radio.move_tank_corner' : 'radio.move_street'
+    };
+  }
+
+  // Routine 1-tile shuffle or rear-echelon move: keep steady overhead HQ camera!
   return { triggerCam: false, reason: 'routine_rear', radioKey: null };
 }
 
@@ -942,7 +954,7 @@ export class StoryMoveCameraController {
 
   start(spec) {
     if (!spec || !spec.plan || !spec.plan.valid) return false;
-    const dur = clamp(spec.durationMs || 2050, 1800, 2400);
+    const dur = clamp(spec.durationMs || 1420, 1280, 2350);
     this.active = true;
     this.session = {
       unitUid: spec.unitUid,

@@ -2492,8 +2492,7 @@ export const UnitGfx = {
     if (unit.status === 'concussed') drawBadge('#eab308', 'concuss');
     if (unit.status === 'suppressed') drawBadge('#f59e0b', 'excl');
     if (unit.status === 'immobilized') drawBadge('#ef4444', 'lock');
-    if (unit.status === 'exhausted') drawBadge('#dc2626', 'supply');
-    else if (!unit.inSupply || unit.status === 'out_of_supply') drawBadge('#a855f7', 'supply');
+    // Supply status lives cleanly in right-side Unit Card (zero map clutter!)
     if ((unit.ammo !== null && unit.ammo <= 1) || (unit.battery !== null && unit.battery <= 1)) {
       drawBadge('#ea580c', 'low');
     }
@@ -3448,15 +3447,18 @@ export class Renderer {
   /**
    * Spawn floating world-anchored combat text at tile (gx, gy).
    */
-  spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0) {
+  spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0, durationMs = 1400) {
     this.floatingTexts.push({
+      x: gx,
+      y: gy,
       gx,
       gy,
       text: String(text),
       color,
       delay: delayMs,
       elapsed: 0,
-      duration: 1200
+      duration: Math.max(800, durationMs || 1400),
+      large: (durationMs || 0) >= 2000
     });
   }
 
@@ -3496,7 +3498,8 @@ export class Renderer {
         const ctrl = document.getElementById('fpv3d-controls');
         if (ctrl) ctrl.classList.remove('hidden');
         const autoBtn = document.getElementById('btn-fpv-autostrike');
-        if (autoBtn) autoBtn.textContent = `🎯 ${t(lang, 'fpv3d.auto_strike_btn')}`;
+        const fpvNow = this.renderer3d.getFpvCamState?.();
+        if (autoBtn) autoBtn.textContent = `◎ ${t(lang, fpvNow?.autoBtnKey || 'fpv3d.auto_strike_btn')}`;
         const skipBtn = document.getElementById('btn-skip-fpv3d');
         if (skipBtn) {
           skipBtn.textContent = t(lang, 'fpv3d.skip');
@@ -4340,49 +4343,24 @@ export class Renderer {
         }
       }
 
-      // Phase 3: Large unmistakable high-contrast Low-Ammo / Cut-Supply icon badge above cut-off squads (hidden during Frontline Chronicle demo!)
-      if (!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && ((u.maxAmmo > 0 && (u.ammo || 0) <= 1) || u.inSupply === false)) {
-        const noAmmo = u.maxAmmo > 0 && (u.ammo || 0) <= 0;
-        const cutOff = u.inSupply === false;
-        const warnTxt = t(lang, noAmmo ? 'hud.badge_no_ammo' : 'hud.badge_no_supply');
-        const pulseA = 0.84 + 0.16 * Math.sin(timeSec * 6.0);
+      // Tiny discrete bullet icon ONLY when real remaining ammo <= 1 (ZERO "БЕЗ СНАБЖ." red banner spam on the map!)
+      if (!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && u.maxAmmo > 0 && (u.ammo || 0) <= 1) {
+        const noAmmo = (u.ammo || 0) <= 0;
+        const ix = bx + bw + 6;
+        const iy = by + 2.5;
         ctx.save();
-        ctx.globalAlpha = pulseA;
-        ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
-        const ww = ctx.measureText(warnTxt).width + 30;
-        const wh = 24;
-        const wyBadge = by + 13;
-        const lx = sp.x - ww * 0.5;
-        ctx.fillStyle = noAmmo || cutOff ? 'rgba(136, 22, 22, 0.96)' : 'rgba(133, 62, 14, 0.95)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(lx, wyBadge, ww, wh, 5);
-        else ctx.rect(lx, wyBadge, ww, wh);
-        ctx.fill();
-        ctx.strokeStyle = noAmmo || cutOff ? '#fca5a5' : '#fcd34d';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        // Crisp procedural ammo-shell / crossed-supply icon on left
-        const ix = lx + 11;
-        const iy = wyBadge + wh * 0.5;
-        ctx.fillStyle = '#fde047';
-        ctx.fillRect(ix - 2.5, iy - 5, 5, 10);
-        ctx.strokeStyle = '#ff4d4d';
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(ix - 6, iy - 6);
-        ctx.lineTo(ix + 6, iy + 6);
-        ctx.stroke();
-        ctx.fillStyle = '#fffbeb';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(warnTxt, lx + 22, wyBadge + wh * 0.5);
+        ctx.fillStyle = 'rgba(15, 23, 34, 0.90)';
+        ctx.fillRect(ix - 3, iy - 6, 8, 12);
+        ctx.fillStyle = noAmmo ? '#ef4444' : '#facc15';
+        ctx.fillRect(ix - 1, iy - 4, 4, 8);
         ctx.restore();
       }
 
-      // Concise crisp unit tag on selected or hovered unit or HQ (readable 14px!)
-      if (isSel || u.typeId === 'hq_bunker' || (state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y)) {
+      // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor!
+      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+      if (isSel || isHoveredUnit) {
         const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
-        ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+        ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(label).width;
         const th = 22;
         ctx.fillStyle = 'rgba(11, 16, 22, 0.94)';
@@ -4394,6 +4372,132 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(label, sp.x, by - th * 0.5 - 4);
+      }
+    }
+
+    // 1b. Instant High-Contrast Attack Target Callouts (Available Targets + EW/Range Blocked Badges + Hover Fire Card!)
+    const callouts = uiState.targetCallouts;
+    if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && callouts) {
+      const avail = Array.isArray(callouts.available) ? callouts.available : [];
+      const blocked = Array.isArray(callouts.blocked) ? callouts.blocked : [];
+      const pulse = 0.78 + 0.22 * Math.sin(timeSec * 6.5);
+
+      for (let i = 0; i < avail.length; i++) {
+        const tg = avail[i];
+        const tTile = getTile(state, tg.x, tg.y);
+        const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
+        const baseSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? 2.2 : 0.9);
+        const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? 3.55 : 2.35);
+        if (!topSp || !topSp.visible) continue;
+        const lbl = tg.isLethal
+          ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
+          : t(lang, 'target.in_sight_dmg', { dmg: tg.expectedDamage });
+
+        ctx.save();
+        // Vertical ruby acquisition stem straight down to target
+        if (baseSp && baseSp.visible) {
+          ctx.strokeStyle = `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(topSp.x, topSp.y + 11);
+          ctx.lineTo(baseSp.x, baseSp.y);
+          ctx.stroke();
+        }
+        ctx.font = 'bold 12.5px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(lbl).width + 20;
+        const th = 23;
+        const tx0 = clamp(topSp.x - tw * 0.5, 8, this.viewW - tw - 8);
+        const ty0 = clamp(topSp.y - th * 0.5, 56, this.viewH - 42);
+        ctx.fillStyle = tg.isLethal ? 'rgba(127, 29, 29, 0.96)' : 'rgba(64, 12, 22, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(tx0, ty0, tw, th, 5);
+        else ctx.rect(tx0, ty0, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = tg.isLethal ? '#fca5a5' : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#fff1f2';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, tx0 + tw * 0.5, ty0 + th * 0.5 + 0.5);
+        ctx.restore();
+      }
+
+      for (let i = 0; i < blocked.length; i++) {
+        const bg = blocked[i];
+        const tTile = getTile(state, bg.x, bg.y);
+        const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
+        const sp = this.renderer3d.projectTileToScreen(state, bg.x, bg.y, isBldg ? 3.1 : 1.95);
+        if (!sp || !sp.visible) continue;
+        const rKey =
+          bg.reason === 'ew_blocked' ? 'target.blocked_ew' :
+          bg.reason === 'no_ammo' ? 'target.blocked_ammo' :
+          bg.reason === 'no_los' ? 'target.blocked_los' :
+          bg.reason === 'too_close' ? 'target.blocked_close' :
+          'target.blocked_range';
+        const bTxt = t(lang, rKey);
+        const isEw = bg.reason === 'ew_blocked';
+        ctx.save();
+        ctx.globalAlpha = isEw ? 0.90 : 0.72;
+        ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+        const bw2 = ctx.measureText(bTxt).width + 16;
+        const bh2 = 19;
+        const bx0 = clamp(sp.x - bw2 * 0.5, 8, this.viewW - bw2 - 8);
+        const by0 = clamp(sp.y - bh2 * 0.5, 56, this.viewH - 40);
+        ctx.fillStyle = isEw ? 'rgba(59, 25, 74, 0.92)' : 'rgba(15, 23, 34, 0.86)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx0, by0, bw2, bh2, 4);
+        else ctx.rect(bx0, by0, bw2, bh2);
+        ctx.fill();
+        ctx.strokeStyle = isEw ? '#e879f9' : '#64748b';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = isEw ? '#fae8ff' : '#cbd5e1';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(bTxt, bx0 + bw2 * 0.5, by0 + bh2 * 0.5 + 0.5);
+        ctx.restore();
+      }
+
+      // Compact inline fire-summary card right by the hovered available enemy (replaces deleted Combat Preview modal!)
+      const hov = state.hoverTile;
+      const hovAvail = hov ? avail.find((a) => a.x === hov.x && a.y === hov.y) : null;
+      if (hovAvail) {
+        const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
+        if (sp && sp.visible) {
+          const line1 = t(lang, 'target.hover_fire_stats', {
+            dmg: hovAvail.expectedDamage,
+            hit: hovAvail.hitChance,
+            cov: hovAvail.coverPct
+          });
+          const line2 = t(lang, 'target.hover_lmb_fire');
+          ctx.save();
+          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+          const w1 = ctx.measureText(line1).width;
+          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+          const w2 = ctx.measureText(line2).width;
+          const cw = Math.max(w1, w2) + 22;
+          const ch = 40;
+          const cx0 = clamp(sp.x + 26, 10, this.viewW - cw - 10);
+          const cy0 = clamp(sp.y - ch * 0.5, 58, this.viewH - ch - 18);
+          ctx.fillStyle = 'rgba(16, 11, 18, 0.95)';
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(cx0, cy0, cw, ch, 6);
+          else ctx.rect(cx0, cy0, cw, ch);
+          ctx.fill();
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#fef08a';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(line1, cx0 + 11, cy0 + 6);
+          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#fda4af';
+          ctx.fillText(line2, cx0 + 11, cy0 + 23);
+          ctx.restore();
+        }
       }
     }
 
@@ -4582,11 +4686,11 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 2d. Block 2: HoMM Step-Trail Large Contextual Tip Emblem (`Штурм дома +35%`, `Прицел с уроном`, `Подбор схрона`)
+    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (suppress noisy "▶ НА СЛЕД. ХОД" on free hover!)
     const trailTip = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hommStepTrail?.tip || null
       : null;
-    if (trailTip && trailTip.kind && trailTip.kind !== 'move') {
+    if (trailTip && trailTip.kind && trailTip.kind !== 'move' && trailTip.kind !== 'next_turn' && trailTip.kind !== 'attack') {
       const tipTile = getTile(state, trailTip.x, trailTip.y);
       const tipLift = (tipTile?.type === 'building' || tipTile?.type === 'urban_block') ? 2.95 : 1.55;
       const tp = this.renderer3d.projectTileToScreen(state, trailTip.x, trailTip.y, tipLift);
@@ -4664,12 +4768,14 @@ export class Renderer {
       }
     }
 
-    // 2d. Block 3: Contested Crossroads Cache Beacon Tags + Rising Artifact Burst Emblem on Pry-Open!
+    // 2d. Block 3: Show Weapon Cache description ONLY when hovering directly over that crate (ZERO permanent floating signboards!)
     const livePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups : [];
-    if (livePickups.length > 0 && !uiState.cinemaDemoActive) {
+    const hovPk = state.hoverTile;
+    if (livePickups.length > 0 && hovPk && !uiState.cinemaDemoActive) {
       for (let pi = 0; pi < livePickups.length; pi++) {
         const pk = livePickups[pi];
         if (!pk || pk.collected) continue;
+        if (pk.x !== hovPk.x || pk.y !== hovPk.y) continue;
         const pDef = PICKUP_TYPES[pk.typeId] || PICKUP_TYPES.ammo_pallet;
         const psp = this.renderer3d.projectTileToScreen(state, pk.x, pk.y, 2.05);
         if (!psp || !psp.visible) continue;
@@ -4766,16 +4872,36 @@ export class Renderer {
       nextTexts.push(ft);
       if (ft.elapsed < (ft.delay || 0)) continue;
       const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
-      const sp = this.renderer3d.projectTileToScreen(state, ft.x, ft.y, 1.6 + p * 1.1);
+      const fx = ft.x ?? ft.gx;
+      const fy = ft.y ?? ft.gy;
+      const sp = this.renderer3d.projectTileToScreen(state, fx, fy, 1.75 + p * 1.15);
       if (!sp || !sp.visible) continue;
       ctx.save();
-      ctx.globalAlpha = clamp(1 - p * p, 0, 1);
-      ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.fillText(ft.text, sp.x + 1, sp.y + 1);
-      ctx.fillStyle = ft.color || '#fef08a';
-      ctx.fillText(ft.text, sp.x, sp.y);
+      ctx.globalAlpha = clamp(1 - p * p * 0.85, 0, 1);
+      if (ft.large) {
+        ctx.font = '800 16px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(ft.text).width + 24;
+        const th = 30;
+        ctx.fillStyle = 'rgba(10, 12, 18, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, sp.y - th * 0.5, tw, th, 6);
+        else ctx.rect(sp.x - tw * 0.5, sp.y - th * 0.5, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = ft.color || '#fbbf24';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.fillStyle = ft.color || '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ft.text, sp.x, sp.y + 0.5);
+      } else {
+        ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillText(ft.text, sp.x + 1, sp.y + 1);
+        ctx.fillStyle = ft.color || '#fef08a';
+        ctx.fillText(ft.text, sp.x, sp.y);
+      }
       ctx.restore();
     }
     this.floatingTexts = nextTexts;
