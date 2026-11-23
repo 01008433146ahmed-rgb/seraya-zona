@@ -2785,6 +2785,15 @@ export class Renderer {
     });
   }
 
+  clearBlockingAnimations() {
+    if (Array.isArray(this.animations)) {
+      for (const a of this.animations) {
+        if (a && a.blocking) a.blocking = false;
+      }
+    }
+    this._camGlide = null;
+  }
+
   /**
    * Smooth ease-out camera director glide over 220-280ms to a combat sector.
    */
@@ -2793,7 +2802,7 @@ export class Renderer {
     const ix = clamp(Math.round(gx), 0, state.width - 1);
     const iy = clamp(Math.round(gy), 0, state.height - 1);
     const elev = getElevation(state, ix, iy);
-    this.renderer3d?.camera.centerOnTile(gx, gy, elev, false);
+    this.renderer3d?.camera?.centerOnTile(gx, gy, elev, false);
     const target = this._isoFn(gx, gy, elev);
     this._camGlide = {
       startX: this.camX,
@@ -3046,13 +3055,26 @@ export class Renderer {
     this._squadEyeActive = false;
     const pts = this._collectUnitEnvelopePoints(state, unit, reachableTiles, extraTiles);
     if (!pts.length) return;
-    const anchorTile = extraTiles && extraTiles.length > 0 ? null : pts[0];
-    this.renderer3d?.camera.frameTileBounds(pts, immediate, this.viewW || 1280, this.viewH || 720, 1.5, {
+    const hasExtras = Boolean(extraTiles && extraTiles.length > 0);
+    const anchorTile = hasExtras ? null : pts[0];
+    this.renderer3d?.camera?.frameTileBounds(pts, immediate, this.viewW || 1280, this.viewH || 720, 1.5, {
       anchorTile,
+      centerOnAnchor: !hasExtras && !opts?.adviceMode,
+      preserveUserZoom: !opts?.adviceMode,
       adviceMode: Boolean(opts?.adviceMode)
     });
 
-    // 2D / 2.5D isometric pan + strictly ZOOM-OUT ONLY (never increases this.zoom automatically!)
+    // 2D / 2.5D isometric pan: center directly on selected unit when no extraTiles!
+    if (!hasExtras && pts[0]) {
+      const uIso = this._isoFn(pts[0].x, pts[0].y, pts[0].elev);
+      this.camTargetX = uIso.x;
+      this.camTargetY = uIso.y;
+      if (immediate) {
+        this.camX = this.camTargetX;
+        this.camY = this.camTargetY;
+      }
+      return;
+    }
     let minIsoX = Infinity, maxIsoX = -Infinity, minIsoY = Infinity, maxIsoY = -Infinity;
     for (let i = 0; i < pts.length; i++) {
       const p = this._isoFn(pts[i].x, pts[i].y, pts[i].elev);

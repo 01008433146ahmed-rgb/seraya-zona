@@ -180,9 +180,8 @@ export class TitleDiorama3D {
     const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.28, 0.56);
     const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 12.8, 21.0);
 
-    // Soft low-altitude cloud band sweeps past smoothly near waypoint transitions (localT ~ 0 / 1)
-    const edgeProx = Math.max(0, 1.0 - Math.min(localT, 1.0 - localT) / 0.22);
-    this._uiState.panoramaCloudWisp = edgeProx * edgeProx * 0.92;
+    // Crisp high-contrast live 3D Bakhmut quarters backdrop with ZERO whitish cloud haze!
+    this._uiState.panoramaCloudWisp = 0;
 
     cam.centerOnTile(gx, gy, elev, false);
     cam.goalYaw = yaw;

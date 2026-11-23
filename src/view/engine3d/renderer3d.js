@@ -366,33 +366,46 @@ export class Renderer3D {
     this.cache.upload('gar:blue:ruin', garBlueRuin);
     this.cache.upload('gar:red:ruin', garRedRuin);
 
-    // 2nd & 3rd floor blown-out window rifle/LMG barrels + sandbag sills for garrisoned urban buildings!
+    // 2nd & 3rd floor blown-out window garrison figures (helmets, shoulders, sandbag sills & rifle/LMG barrels)!
     const buildWinBarrels = (isBlue) => {
       const wb = new MeshBuilder3D();
       const iff = isBlue ? [0.22, 0.62, 0.94] : [0.88, 0.26, 0.22];
+      const uniform = isBlue ? [0.20, 0.28, 0.22] : [0.26, 0.22, 0.19];
+      const helmet = isBlue ? [0.16, 0.22, 0.18] : [0.22, 0.18, 0.16];
+      const skin = [0.68, 0.55, 0.45];
       const gunCol = [0.15, 0.17, 0.19];
       const bagCol = [0.36, 0.33, 0.26];
       for (const wy of [0.68, 1.16]) {
         for (const [fx, fz, rotY] of [
-          [ 0.56, -0.18, 0],
-          [ 0.56,  0.20, 0],
-          [-0.56,  0.16, Math.PI],
-          [ 0.18,  0.56, -Math.PI * 0.5],
-          [-0.18, -0.56, Math.PI * 0.5]
+          [ 0.64, -0.22, 0],
+          [ 0.64,  0.22, 0],
+          [-0.64,  0.18, Math.PI],
+          [ 0.20,  0.64, -Math.PI * 0.5],
+          [-0.20, -0.64, Math.PI * 0.5]
         ]) {
-          wb.addBox(fx, wy - 0.03, fz, 0.06, 0.045, 0.14, bagCol, { rotY });
+          const nx = Math.cos(rotY);
+          const nz = -Math.sin(rotY);
+          // Sandbag window sill
+          wb.addBox(fx, wy - 0.04, fz, 0.08, 0.055, 0.18, bagCol, { rotY });
+          // Visible garrison soldier shoulders/torso + helmet peeking inside window firing port!
+          wb.addBox(fx - nx * 0.02, wy + 0.05, fz - nz * 0.02, 0.09, 0.13, 0.15, uniform, { rotY, heat: 0.72 });
+          wb.addBox(fx + nx * 0.01, wy + 0.145, fz + nz * 0.01, 0.065, 0.055, 0.065, skin, { rotY, heat: 0.84 });
+          wb.addBox(fx + nx * 0.01, wy + 0.175, fz + nz * 0.01, 0.085, 0.055, 0.088, helmet, { rotY, spec: 0.25 });
+          // Team IFF shoulder patch
+          wb.addBox(fx + nx * 0.025, wy + 0.075, fz + nz * 0.025, 0.025, 0.032, 0.09, iff, { rotY, heat: 0.65 });
+          // Rifle / LMG barrel extending out of window over sandbag
           wb.addCylinder(
-            fx + Math.cos(rotY) * 0.13,
-            wy + 0.015,
-            fz - Math.sin(rotY) * 0.13,
-            0.011, 0.014, 0.26, 'x', 6, gunCol,
-            { rotY, spec: 0.58, heat: 0.82 }
+            fx + nx * 0.14,
+            wy + 0.02,
+            fz + nz * 0.14,
+            0.012, 0.015, 0.28, 'x', 6, gunCol,
+            { rotY, spec: 0.58, heat: 0.85 }
           );
         }
       }
-      // Subtle glowing tactical occupied-stronghold beacon on 2nd floor facade ledge
-      wb.addBox(0.57, 0.92, 0.0, 0.03, 0.07, 0.16, iff, { spec: 0.55, heat: 0.72 });
-      wb.addBox(-0.57, 0.92, 0.0, 0.03, 0.07, 0.16, iff, { spec: 0.55, heat: 0.72 });
+      // Subtle tactical occupied-stronghold marker on 2nd floor facade ledge
+      wb.addBox(0.65, 0.92, 0.0, 0.03, 0.06, 0.14, iff, { spec: 0.55, heat: 0.72 });
+      wb.addBox(-0.65, 0.92, 0.0, 0.03, 0.06, 0.14, iff, { spec: 0.55, heat: 0.72 });
       return wb.build();
     };
     this.cache.upload('gar:win:blue', buildWinBarrels(true));
@@ -1158,6 +1171,9 @@ export class Renderer3D {
       : clamp(650 + segCount * 280, 900, 2000);
 
     const startSp = storyPlan?.valid ? sampleSplinePoint(storyPlan, 0) : null;
+    const alignedStartYaw = (startSp && (tid === 'supply_truck' || opts?.cinemaDemoActive))
+      ? startSp.yaw
+      : initYaw;
     this._unitMarches.set(unit.uid, {
       path: pts,
       typeId: tid,
@@ -1168,7 +1184,7 @@ export class Renderer3D {
       speed,
       isVeh,
       chassis,
-      curYaw: initYaw,
+      curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
       curWz: startSp ? startSp.wz : undefined,
@@ -1493,6 +1509,7 @@ export class Renderer3D {
       const fin = cam.onFinish;
       this._fpvCam = null;
       this._analogGlitch = 0;
+      this.camera?.restoreUserCameraDistance?.();
       if (typeof fin === 'function') {
         try { fin(); } catch (_) {}
       }
@@ -1581,10 +1598,10 @@ export class Renderer3D {
       const px = startX + (impactPt[0] - startX) * fp + rightX * (sBank + jamVeer);
       const pz = startZ + (impactPt[2] - startZ) * fp + rightZ * (sBank + jamVeer);
       const py = startY + (impactPt[1] - startY) * fp + cruiseArch + (1 - fp) * 0.65 - jamVeer * 0.45;
-      const vib = (1 - fp * 0.5) * 0.026;
+      const vib = 0; // Steady FPV optical feed with zero jitter on terminal approach!
       const pos = [
-        px + Math.sin(timeSec * 42) * vib,
-        Math.max(ty0 + 0.46, py + Math.cos(timeSec * 37) * vib),
+        px,
+        Math.max(ty0 + 0.46, py),
         pz
       ];
       const lookAhead = [
@@ -1614,71 +1631,45 @@ export class Renderer3D {
         ];
         fov = 42 + (72 - 42) * sm;
       } else {
-        // Clean FPV launch 1.45m IN FRONT of & above the catapult rail — NEVER clips through operator crew meshes!
-        const railStart = [sx0 + dirX * 1.10 + rightX * 0.14, sy0 + 0.85, sz0 + dirZ * 1.10 + rightZ * 0.14];
-        const d0 = computeDronePose(0.04);
-        const ripU = u < 0.34 ? 0 : Math.pow((u - 0.34) / 0.66, 1.30);
+        cam.hideDroneMesh = true;
+        // Clean first-person FPV launch right off the catapult nose with steady FOV (ZERO frame/prop mesh & ZERO zoom jerk!)
+        const d0 = computeDronePose(0.03);
+        const ripU = u < 0.25 ? 0 : Math.pow((u - 0.25) / 0.75, 1.15);
+        const noseLaunch = [
+          sx0 + dirX * 1.45,
+          sy0 + 1.12,
+          sz0 + dirZ * 1.45
+        ];
         cam.droneWorldPos = [
-          railStart[0] + (d0.pos[0] - railStart[0]) * ripU,
-          railStart[1] + (d0.pos[1] - railStart[1]) * ripU,
-          railStart[2] + (d0.pos[2] - railStart[2]) * ripU
+          noseLaunch[0] + (d0.pos[0] - noseLaunch[0]) * ripU,
+          noseLaunch[1] + (d0.pos[1] - noseLaunch[1]) * ripU,
+          noseLaunch[2] + (d0.pos[2] - noseLaunch[2]) * ripU
         ];
         cam.droneWorldYaw = Math.atan2(-dirZ, dirX);
-        cam.droneWorldPitch = 0.28 * (1 - ripU);
+        cam.droneWorldPitch = 0.0;
         cam.droneWorldBank = 0;
-
-        // Lens starts cleanly 1.45m ahead & 1.08m above the catapult tip so ZERO crew heads/cylinders clip!
-        const lensEye = [
-          sx0 + dirX * 1.45 + rightX * 0.44,
-          sy0 + 1.08,
-          sz0 + dirZ * 1.45 + rightZ * 0.44
-        ];
-        const su = u > 0.68 ? clamp((u - 0.68) / 0.32, 0, 1) : 0;
-        const snapTail = su * su * (3 - 2 * su);
-        const tailEye0 = [d0.pos[0] - dirX * 1.05, d0.pos[1] + 0.32, d0.pos[2] - dirZ * 1.05];
-        const enterU = Math.min(1, u / 0.20);
-        const curLens = [
-          cam.startEye[0] + (lensEye[0] - cam.startEye[0]) * enterU,
-          cam.startEye[1] + (lensEye[1] - cam.startEye[1]) * enterU,
-          cam.startEye[2] + (lensEye[2] - cam.startEye[2]) * enterU
-        ];
-        eye = [
-          curLens[0] + (tailEye0[0] - curLens[0]) * snapTail,
-          curLens[1] + (tailEye0[1] - curLens[1]) * snapTail,
-          curLens[2] + (tailEye0[2] - curLens[2]) * snapTail
-        ];
-        look = snapTail > 0
-          ? [
-              cam.droneWorldPos[0] + (d0.target[0] - cam.droneWorldPos[0]) * snapTail,
-              cam.droneWorldPos[1] + (d0.target[1] - cam.droneWorldPos[1]) * snapTail,
-              cam.droneWorldPos[2] + (d0.target[2] - cam.droneWorldPos[2]) * snapTail
-            ]
-          : [...cam.droneWorldPos];
-        fov = 46 + 28 * ripU;
+        eye = [...cam.droneWorldPos];
+        look = [...d0.target];
+        fov = 66;
       }
       this._analogGlitch = 0;
     } else if (t < cam.impactMs) {
-      // Phase 2 & 3: Real-Time Chase Behind Flying 3D Quadcopter weaving low between trees + Defensive Smoke!
+      // Phase 2 & 3: True First-Person FPV Nose View (drone frame/propellers 100% hidden, rock-steady FOV!)
       phase = t >= slowStart ? 'slowmo' : 'cruise';
       timeScale = phase === 'slowmo' ? 0.36 : 1.0;
       const pose = computeDronePose(flightP);
-      // Place camera slightly behind & above the actual flying 3D quadcopter chassis so player sees it banking!
       const fwdV = [pose.target[0] - pose.pos[0], pose.target[1] - pose.pos[1], pose.target[2] - pose.pos[2]];
       const fLen = Math.hypot(fwdV[0], fwdV[1], fwdV[2]) || 1;
       const fnx = fwdV[0] / fLen, fny = fwdV[1] / fLen, fnz = fwdV[2] / fLen;
+      cam.hideDroneMesh = !cam.isFlirDrop;
       cam.droneWorldPos = [...pose.pos];
       cam.droneWorldYaw = Math.atan2(-fnz, fnx);
       cam.droneWorldPitch = Math.asin(clamp(fny, -0.8, 0.8));
       cam.droneWorldBank = pose.bank;
-      const chaseBack = cam.isFlirDrop ? 0.0 : (1.18 - flightP * 0.55);
-      eye = [
-        pose.pos[0] - fnx * chaseBack,
-        pose.pos[1] - fny * chaseBack + (cam.isFlirDrop ? 0 : 0.30),
-        pose.pos[2] - fnz * chaseBack
-      ];
+      eye = [...pose.pos];
       look = pose.target;
       up = [Math.sin(pose.bank) * rightX, Math.cos(pose.bank), Math.sin(pose.bank) * rightZ];
-      fov = cam.isFlirDrop ? 48 : 74 - flightP * 14;
+      fov = cam.isFlirDrop ? 48 : 66;
 
       // Physical optical-fiber filament trailing continuously from rear of flying 3D quadcopter back to dugout!
       if (cam.isFiber && this.vfx) {
@@ -2794,7 +2785,7 @@ export class Renderer3D {
           visibleUnits: visibleUnitsForCut
         });
         b.wantCut = tgt.cutFactor > 0.5;
-        const cutLambda = tgt.cutFactor > b.currentCut ? 12.5 : 8.5;
+        const cutLambda = tgt.cutFactor > b.currentCut ? 14.0 : 12.5;
         b.currentCut = damp(b.currentCut, tgt.cutFactor, cutLambda, cutDtSec);
         if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
         else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
@@ -3068,8 +3059,9 @@ export class Renderer3D {
       // Frustum sphere culling!
       if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.8)) continue;
 
-      // Garrisoned infantry/crew inside building/ruins — anchored strictly onto the exact roof slab + 2nd/3rd floor window barrels!
-      // NEVER render floating roof sandbags while unit is staged on open parade ground during Flyover!
+      // Garrisoned infantry/crew inside building/ruins:
+      // - Intact building: rooftop parapet + 2nd/3rd floor window garrison soldiers & barrels
+      // - Cutaway building (`bCutFactor >= 0.35`): draw the actual 3D squad figures INSIDE the rooms on the 0.45 m floor!
       const isBldgTile = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'));
       const isGarrison = !stagedPose && !march && isBldgTile;
       if (isGarrison || (breachWindowBarrelsNow && isBldgTile)) {
@@ -3078,7 +3070,8 @@ export class Renderer3D {
         const gBuf = this.cache._map.get(gKey);
         const bCutRec = this._buildingCutMap.get(`${u.x},${u.y}`);
         const bCutFactor = bCutRec ? bCutRec.currentCut : 0;
-        if (gBuf) {
+        const showInteriorSquad = isGarrison && tile.type !== 'ruins' && bCutFactor >= 0.35;
+        if (gBuf && !showInteriorSquad) {
           const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
           const garY = tile.type === 'ruins'
             ? anchor.y
@@ -3094,7 +3087,14 @@ export class Renderer3D {
             garrisonDrawCalls.push({ buf: wBuf, model: wMat });
           }
         }
-        if (isGarrison) continue;
+        if (showInteriorSquad) {
+          // Seat 3D garrison squad figures directly inside cutaway building rooms on the 0.45 m floor slab!
+          wx = bwx;
+          wy = bwy + BUILDING_CUTAWAY_HEIGHT + 0.02;
+          wz = bwz;
+        } else if (isGarrison) {
+          continue;
+        }
       }
 
       // Compute Battleships 4-sector damage states & local 3D scar uniforms
@@ -3521,8 +3521,8 @@ export class Renderer3D {
       }
     }
 
-    // Render the real 3D FPV quadcopter flying directly in front of the chase camera!
-    if (this._fpvCam?.droneWorldPos && !this._fpvCam.isFlirDrop) {
+    // Strictly HIDE the 3D FPV quadcopter frame & propellers mesh in First-Person FPV View (`hideDroneMesh === true`)!
+    if (this._fpvCam?.droneWorldPos && !this._fpvCam.isFlirDrop && !this._fpvCam.hideDroneMesh) {
       const fpvBuf = this.cache._map.get('prim:fpv_mini');
       if (fpvBuf) {
         const dp = this._fpvCam.droneWorldPos;
@@ -3676,7 +3676,7 @@ export class Renderer3D {
         nextGarFire.push(gf);
         gf.burstCd -= effDtMs;
         if (gf.burstCd <= 0) {
-          gf.burstCd = 210 + ((gi * 53 + Math.floor(gf.elapsed)) % 140);
+          gf.burstCd = 110 + ((gi * 37 + Math.floor(gf.elapsed)) % 75);
           const dx = gf.tx - gf.bx;
           const dz = gf.tz - gf.bz;
           const len = Math.max(0.01, Math.hypot(dx, dz));
@@ -3684,28 +3684,33 @@ export class Renderer3D {
           const nz = dz / len;
           const perpX = -nz;
           const perpZ = nx;
-          const winSlot = (Math.floor(gf.elapsed / 220) % 3) - 1;
+          const winSlot = (Math.floor(gf.elapsed / 140) % 3) - 1;
           const gfCut = this.getBuildingCutawayFactor(gf.gx, gf.gy);
           const gfBaseY = gf.baseY ?? (gf.by - 1.15);
-          const floorOff = (Math.floor(gf.elapsed / 440) % 2) * 0.42 * (1 - gfCut);
+          const floorOff = (Math.floor(gf.elapsed / 280) % 2) * 0.42 * (1 - gfCut);
           const wx = gf.bx + nx * 0.68 + perpX * (winSlot * 0.34);
           const wy = lerp(gf.by, gfBaseY + BUILDING_CUTAWAY_HEIGHT * 0.82, gfCut) + floorOff;
           const wz = gf.bz + nz * 0.68 + perpZ * (winSlot * 0.34);
           const effRoofY = lerp(gf.roofY, gfBaseY + BUILDING_CUTAWAY_HEIGHT + 0.08, gfCut);
           if (gfCut < 0.72) {
-            this.vfx.spawnMuzzleFlash(wx, wy, wz, nx, -0.14, nz, false);
-            this._fx3d.push({
-              kind: 'tracer',
-              x0: wx,
-              y0: wy,
-              z0: wz,
-              x1: gf.tx + perpX * (winSlot * 0.45),
-              y1: gf.ty + 0.15,
-              z1: gf.tz + perpZ * (winSlot * 0.45),
-              elapsed: 0,
-              duration: 240,
-              color: [1.0, 0.84, 0.34]
-            });
+            // Dense dual-window tracer bursts from 2nd & 3rd floor strongpoint windows!
+            for (const pairOff of [-0.22, 0.22]) {
+              const pwx = wx + perpX * pairOff;
+              const pwz = wz + perpZ * pairOff;
+              this.vfx.spawnMuzzleFlash(pwx, wy, pwz, nx, -0.14, nz, false);
+              this._fx3d.push({
+                kind: 'tracer',
+                x0: pwx,
+                y0: wy,
+                z0: pwz,
+                x1: gf.tx + perpX * ((winSlot + pairOff) * 0.55),
+                y1: gf.ty + 0.15,
+                z1: gf.tz + perpZ * ((winSlot + pairOff) * 0.55),
+                elapsed: 0,
+                duration: 240,
+                color: [1.0, 0.86, 0.36]
+              });
+            }
           }
           // Combat smoke curl drifting from occupied building roof (sinks cleanly to cutaway level!)
           if ((Math.floor(gf.elapsed / 220) % 2) === 0 && gfCut < 0.85) {
@@ -3828,7 +3833,9 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
 
-    // 5a-2. Draw Individual 3D Buildings with Architectural Wall+Rooms Cutaway Plan (0.45m)!
+    // 5a-2. Draw Individual 3D Buildings with Architectural Wall+Rooms Cutaway Plan (0.45m) + polygonOffset anti-Z-fighting!
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.0, 1.5);
     for (let i = 0; i < this._buildings.length; i++) {
       const b = this._buildings[i];
       const useCutPlan = b.currentCut >= 0.45 && b.cutKey && this.cache._map.has(b.cutKey);
@@ -3846,6 +3853,7 @@ export class Renderer3D {
       this._bindPbrAttribs(P, bBuf);
       gl.drawArrays(gl.TRIANGLES, 0, bBuf.count);
     }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
 
     // 5b. Draw 3D Garrison Fortifications

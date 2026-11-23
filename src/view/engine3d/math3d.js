@@ -351,14 +351,14 @@ export const MAX_TACTICAL_DIST = 74.0; // Generous wheel zoom-out ceiling for fu
 export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
-export const BUILDING_CUTAWAY_RADIUS_TILES = 2.8; // Automatic cutaway radius around cursor & selected squad
-export const BUILDING_CUTAWAY_HYSTERESIS_TILES = 0.35; // Exit-radius margin to prevent flicker when moving mouse diagonally
+export const BUILDING_CUTAWAY_RADIUS_TILES = 0.0; // Strictly 1 exact tile under cursor (+ active player squad tile)
+export const BUILDING_CUTAWAY_HYSTERESIS_TILES = 0.0; // Instant grow-back when cursor leaves the tile
 
 /**
  * Pure XCOM-style Building Cutaway evaluator (Node-testable & used at 60 FPS by renderer3d):
- * Determines whether a 3D multi-story building at (bldg.gx, bldg.gy) should smoothly fold down
- * to `BUILDING_CUTAWAY_HEIGHT` (0.45 m) foundation walls to expose alleys & ground tiles.
- * Supports anti-jitter hysteresis (`ctx.wasCut`) with +0.35 tile exit margin.
+ * Strictly cuts ONLY the single 3D multi-story building at exact cursor tile (hoverX, hoverY)
+ * plus the exact tile of the player's currently selected squad down to 0.45 m floorplan.
+ * Neighboring buildings >= 1 tile away ALWAYS stay intact (`cutFactor === 0`).
  */
 export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   const fullH = Math.max(BUILDING_CUTAWAY_HEIGHT, bldg?.fullHeight ?? 2.4);
@@ -370,54 +370,22 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'always_low' };
   }
 
-  const baseRad = ctx.radiusTiles ?? BUILDING_CUTAWAY_RADIUS_TILES;
-  const hyst = ctx.hysteresisTiles ?? BUILDING_CUTAWAY_HYSTERESIS_TILES;
-  const rad = ctx.wasCut ? (baseRad + hyst) : baseRad;
-  const gx = bldg.gx;
-  const gy = bldg.gy;
+  const gx = Math.round(bldg.gx);
+  const gy = Math.round(bldg.gy);
 
-  // 1. Radius around mouse hover tile
+  // 1. Strictly exact single building under mouse cursor (hoverX, hoverY)
   const hov = ctx.hoverTile;
   if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
-    if (Math.hypot(gx - hov.x, gy - hov.y) <= rad) {
+    if (Math.round(hov.x) === gx && Math.round(hov.y) === gy) {
       return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'cursor' };
     }
   }
 
-  // 2. Radius around selected squad
+  // 2. Exact building occupied by the player's active selected squad
   const sel = ctx.selectedUnit;
   if (sel && sel.alive && Number.isFinite(sel.x) && Number.isFinite(sel.y)) {
-    if (Math.hypot(gx - sel.x, gy - sel.y) <= rad) {
+    if (Math.round(sel.x) === gx && Math.round(sel.y) === gy) {
       return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'selected_unit' };
-    }
-  }
-
-  // 3. Camera ray to units (any building standing in front of a visible unit along camera line-of-sight)
-  const eye = ctx.cameraEye;
-  const units = ctx.visibleUnits;
-  if (eye && Array.isArray(units) && units.length > 0) {
-    const bwx = bldg.wx ?? (gx + 0.5) * TILE_WORLD_SIZE;
-    const bwz = bldg.wz ?? (gy + 0.5) * TILE_WORLD_SIZE;
-    const ex = eye[0];
-    const ez = eye[2];
-    const rayCorridor = TILE_WORLD_SIZE * (ctx.wasCut ? 1.52 : 1.35);
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i];
-      if (!u || !u.alive) continue;
-      const uwx = (u.x + 0.5) * TILE_WORLD_SIZE;
-      const uwz = (u.y + 0.5) * TILE_WORLD_SIZE;
-      const vx = uwx - ex;
-      const vz = uwz - ez;
-      const vLen2 = vx * vx + vz * vz;
-      if (vLen2 < 0.25) continue;
-      const tProj = ((bwx - ex) * vx + (bwz - ez) * vz) / vLen2;
-      if (tProj > 0.12 && tProj < 0.99) {
-        const px = ex + vx * tProj;
-        const pz = ez + vz * tProj;
-        if (Math.hypot(bwx - px, bwz - pz) <= rayCorridor) {
-          return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'camera_ray' };
-        }
-      }
     }
   }
 
@@ -676,6 +644,8 @@ export class TacticalCamera3D {
     this.goalYaw = this.yaw;
     this.goalPitch = this.pitch;
     this.goalDistance = this.distance;
+    // Preserved player wheel/button zoom distance: NEVER reset on squad switch, Tab, or action-cam return!
+    this.userCameraDistance = null;
 
     this.viewMat = mat4Identity();
     this.projMat = mat4Identity();
@@ -860,7 +830,7 @@ export class TacticalCamera3D {
     const vh = Math.max(240, viewportH || 720);
     const box = resolveHudSafePixelBox(vw, vh, opts.hudMargins || null);
 
-    // Optional center override (e.g. anchor tightly on selected unit when panning via Tab/Roster!)
+    // Optional center override (e.g. anchor directly on selected unit when panning via Tab/Roster/Auto-switch!)
     let cx = env.cx;
     let cy = env.cy;
     let cz = env.cz;
@@ -868,6 +838,11 @@ export class TacticalCamera3D {
       cx = this.goalX;
       cy = this.goalY;
       cz = this.goalZ;
+    } else if (opts.centerOnAnchor && opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
+      const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
+      cx = ax;
+      cy = ay * 0.35;
+      cz = az;
     } else if (opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
       const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
       // Blend 55% anchor unit + 45% envelope midpoint so the unit is squarely visible & whole radius stays centered!
@@ -880,6 +855,18 @@ export class TacticalCamera3D {
       this.goalX = cx;
       this.goalY = cy;
       this.goalZ = cz;
+    }
+
+    // Strictly preserve player's wheel/button zoom (`userCameraDistance`) when switching units or returning from HQ/action cams!
+    if (!isAdvice && this.userCameraDistance != null && Number.isFinite(this.userCameraDistance)) {
+      this.goalDistance = clamp(this.userCameraDistance, 6.2, MAX_TACTICAL_DIST);
+      this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
+      if (immediate) this.snapToGoal();
+      return;
+    }
+    if (opts.preserveUserZoom && !isAdvice) {
+      if (immediate) this.snapToGoal();
+      return;
     }
 
     const yaw = this.goalYaw ?? this.yaw ?? 0;
@@ -1048,6 +1035,22 @@ export class TacticalCamera3D {
     // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full theater (74.0)!
     this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
+    this.userCameraDistance = this.goalDistance;
+  }
+
+  setUserCameraDistance(dist) {
+    if (!Number.isFinite(dist)) return;
+    const clamped = clamp(dist, 6.2, MAX_TACTICAL_DIST);
+    this.userCameraDistance = clamped;
+    this.goalDistance = clamped;
+    this.goalPitch = computeZoomLinkedPitch(clamped);
+  }
+
+  restoreUserCameraDistance() {
+    if (this.userCameraDistance != null && Number.isFinite(this.userCameraDistance)) {
+      this.goalDistance = clamp(this.userCameraDistance, 6.2, MAX_TACTICAL_DIST);
+      this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
+    }
   }
 
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {

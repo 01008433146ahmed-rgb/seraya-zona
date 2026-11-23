@@ -752,8 +752,11 @@ export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYa
 
   const sp = sampleSplinePoint(plan, driveU);
   const yawRate = typeId === 'tnk' ? 6.8 : (typeId === 'apc' || typeId === 'tec') ? 9.8 : 7.5;
-  const hullYaw = lerpAngle(curYaw, sp.yaw, clamp(dtSec * yawRate, 0.05, 1));
-  const dYaw = shortestAngleDiff(sp.yaw, hullYaw);
+  // Once settled at arrival (`settleU > 0`), lock hullYaw strictly so trucks NEVER spin in place!
+  const hullYaw = settleU > 0
+    ? curYaw
+    : lerpAngle(curYaw, sp.yaw, clamp(dtSec * yawRate, 0.05, 0.45));
+  const dYaw = settleU > 0 ? 0 : shortestAngleDiff(sp.yaw, hullYaw);
 
   let pitch = 0;
   let roll = 0;

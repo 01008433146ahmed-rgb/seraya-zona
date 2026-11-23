@@ -363,24 +363,25 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         const wh = stepY * 0.50;
 
         for (const side of [1, -1]) {
-          const fz = z + side * (d * 0.5 + 0.008);
-          // Deep dark interior void / cold dusk glass
-          mb.addBox(x + ox, wy, fz, ww, wh, 0.022, wCol, { spec: isFireRoom ? 0.10 : isBroken ? 0.04 : 0.58, heat });
+          // Strict >= 0.036 m Z-separation from base wall plane to eliminate facade Z-fighting at all camera distances!
+          const fz = z + side * (d * 0.5 + 0.036);
+          // Deep dark interior void / cold dusk glass (0.016 thick -> back face stays >= 0.028 m clear of wall)
+          mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isFireRoom ? 0.10 : isBroken ? 0.04 : 0.58, heat });
           // Protruding top concrete lintel & bottom sill casting real depth shadow around the opening!
-          mb.addBox(x + ox, wy + wh * 0.54, fz + side * 0.026, ww + 0.06, 0.036, 0.065, lintelCol, { spec: 0.15 });
-          mb.addBox(x + ox, wy - wh * 0.54, fz + side * 0.030, ww + 0.07, 0.036, 0.075, frameCol, { spec: 0.15 });
+          mb.addBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.06, 0.036, 0.056, lintelCol, { spec: 0.15 });
+          mb.addBox(x + ox, wy - wh * 0.54, fz + side * 0.034, ww + 0.07, 0.036, 0.064, frameCol, { spec: 0.15 });
           // Left & right protruding masonry jambs + center mullion bar (unless blown out)
-          mb.addBox(x + ox - ww * 0.51, wy, fz + side * 0.020, 0.032, wh, 0.052, frameCol, { spec: 0.15 });
-          mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.020, 0.032, wh, 0.052, frameCol, { spec: 0.15 });
+          mb.addBox(x + ox - ww * 0.51, wy, fz + side * 0.026, 0.032, wh, 0.046, frameCol, { spec: 0.15 });
+          mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.032, wh, 0.046, frameCol, { spec: 0.15 });
           if (!isBroken) {
-            mb.addBox(x + ox, wy, fz + side * 0.015, 0.018, wh * 0.96, 0.020, [0.22, 0.23, 0.24], { spec: 0.14 });
+            mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
           } else {
             // Heavy charred blast soot tongues licking upward over blown window frames (Bakhmut signature!)
-            mb.addBox(x + ox, wy + wh * 0.78, fz + side * 0.007, ww * 0.94, wh * 0.74, 0.014, [0.045, 0.042, 0.044], {
+            mb.addBox(x + ox, wy + wh * 0.78, fz + side * 0.016, ww * 0.94, wh * 0.74, 0.012, [0.045, 0.042, 0.044], {
               taperTopX: 0.55, spec: 0.05
             });
             if (isFireRoom) {
-              mb.addBox(x + ox, wy + wh * 1.18, fz + side * 0.006, ww * 0.62, wh * 0.58, 0.012, [0.06, 0.055, 0.055], {
+              mb.addBox(x + ox, wy + wh * 1.18, fz + side * 0.022, ww * 0.62, wh * 0.58, 0.012, [0.06, 0.055, 0.055], {
                 taperTopX: 0.38, spec: 0.05
               });
             }
@@ -391,7 +392,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           fireAnchors.push({ x: x + ox, y: wy + 0.25, z: z + d * 0.5 + 0.30, intensity: isDamaged ? 1.15 : 0.68, smoke: isDamaged });
         }
       }
-      // Side facade windows with concrete frames
+      // Side facade windows with concrete frames (strict >= 0.036 m separation from side walls!)
       const sideCols = Math.max(2, Math.floor(cols * 0.65));
       const stepZ = (d * 0.74) / sideCols;
       for (let c = 0; c < sideCols; c++) {
@@ -399,10 +400,10 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         const sWh = stepY * 0.48;
         const sWw = stepZ * 0.54;
         for (const xSide of [1, -1]) {
-          const fx = x + xSide * (w * 0.5 + 0.008);
-          mb.addBox(fx, wy, z + oz, 0.022, sWh, sWw, deepDarkRoom, { spec: 0.06, heat: 0.10 });
-          mb.addBox(fx + xSide * 0.024, wy - sWh * 0.53, z + oz, 0.062, 0.034, sWw + 0.05, frameCol, { spec: 0.15 });
-          mb.addBox(fx + xSide * 0.022, wy + sWh * 0.53, z + oz, 0.058, 0.034, sWw + 0.05, lintelCol, { spec: 0.15 });
+          const fx = x + xSide * (w * 0.5 + 0.036);
+          mb.addBox(fx, wy, z + oz, 0.016, sWh, sWw, deepDarkRoom, { spec: 0.06, heat: 0.10 });
+          mb.addBox(fx + xSide * 0.028, wy - sWh * 0.53, z + oz, 0.054, 0.034, sWw + 0.05, frameCol, { spec: 0.15 });
+          mb.addBox(fx + xSide * 0.026, wy + sWh * 0.53, z + oz, 0.050, 0.034, sWw + 0.05, lintelCol, { spec: 0.15 });
         }
       }
     }
@@ -469,8 +470,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       });
     }
     mb.addBox(cx, baseY + h + 0.09, cz, 0.62, 0.18, 0.96, shadeCol(wall, 0.88), { topCol: roofCol, spec: 0.17 });
-    mb.addBox(cx - 0.22, baseY + 0.36, cz + d * 0.5 + 0.015, 0.54, 0.68, 0.05, deepDarkRoom, { spec: 0.06 });
-    mb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.015, 0.48, 0.26, 0.05, coldGlass, { spec: 0.52 });
+    mb.addBox(cx - 0.22, baseY + 0.36, cz + d * 0.5 + 0.042, 0.54, 0.68, 0.032, deepDarkRoom, { spec: 0.06 });
+    mb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.042, 0.48, 0.26, 0.032, coldGlass, { spec: 0.52 });
     mb.addCylinder(cx + 0.58, baseY + h + 0.78, cz - 0.42, 0.11, 0.18, 1.68, 'y', 9, rust, { spec: 0.17, heat: 0.42 });
     mb.addCylinder(cx + 0.58, baseY + h + 1.38, cz - 0.42, 0.122, 0.128, 0.22, 'y', 9, [0.58, 0.20, 0.16], { spec: 0.16 });
     if (fireAnchors) {
@@ -494,15 +495,15 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   const doorX = variant === 3 ? cx - 0.36 : cx;
   const doorFrameCol = [0.28, 0.31, 0.33];
   const doorAccentCol = [0.12, 0.80, 0.62]; // Turquoise-emerald tactical entrance marker
-  // Deep dark open doorway void
-  mb.addBox(doorX, baseY + 0.23, doorZ + 0.014, 0.40, 0.46, 0.055, [0.02, 0.025, 0.03], { spec: 0.04 });
+  // Deep dark open doorway void (>= 0.036 m clear of facade wall!)
+  mb.addBox(doorX, baseY + 0.23, doorZ + 0.040, 0.40, 0.46, 0.032, [0.02, 0.025, 0.03], { spec: 0.04 });
   // Protruding concrete doorway surround (lintel + side jambs + step)
-  mb.addBox(doorX, baseY + 0.48, doorZ + 0.042, 0.52, 0.065, 0.11, doorFrameCol, { spec: 0.16 });
-  mb.addBox(doorX - 0.23, baseY + 0.23, doorZ + 0.036, 0.065, 0.46, 0.09, doorFrameCol, { spec: 0.16 });
-  mb.addBox(doorX + 0.23, baseY + 0.23, doorZ + 0.036, 0.065, 0.46, 0.09, doorFrameCol, { spec: 0.16 });
+  mb.addBox(doorX, baseY + 0.48, doorZ + 0.062, 0.52, 0.065, 0.085, doorFrameCol, { spec: 0.16 });
+  mb.addBox(doorX - 0.23, baseY + 0.23, doorZ + 0.058, 0.065, 0.46, 0.075, doorFrameCol, { spec: 0.16 });
+  mb.addBox(doorX + 0.23, baseY + 0.23, doorZ + 0.058, 0.065, 0.46, 0.075, doorFrameCol, { spec: 0.16 });
   // Low concrete threshold step + turquoise-green tactical cover doorway strip
-  mb.addBox(doorX, baseY + 0.03, doorZ + 0.075, 0.48, 0.055, 0.14, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.16 });
-  mb.addBox(doorX, baseY + 0.515, doorZ + 0.068, 0.44, 0.026, 0.055, doorAccentCol, { topCol: doorAccentCol, spec: 0.22 });
+  mb.addBox(doorX, baseY + 0.03, doorZ + 0.088, 0.48, 0.055, 0.13, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.16 });
+  mb.addBox(doorX, baseY + 0.515, doorZ + 0.082, 0.44, 0.026, 0.048, doorAccentCol, { topCol: doorAccentCol, spec: 0.22 });
 
   if (isDamaged) {
     // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
@@ -555,9 +556,9 @@ function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
     mb.addBox(cx + w * 0.5 + 0.025, baseY + h * 0.5, cz + oz, 0.05, h * 0.96, 0.10, darkRib, { spec: 0.14 });
   }
 
-  // Bricked-up sealed blind concrete bays on front wall (clearly walled off, never open windows!)
+  // Bricked-up sealed blind concrete bays on front wall (strict >= 0.036 m Z-offset!)
   for (const ox of [-0.42, 0.42]) {
-    mb.addBox(cx + ox, baseY + h * 0.58, cz + d * 0.5 + 0.012, 0.34, 0.24, 0.025, [0.27, 0.21, 0.19], { spec: 0.12 });
+    mb.addBox(cx + ox, baseY + h * 0.58, cz + d * 0.5 + 0.038, 0.34, 0.24, 0.020, [0.27, 0.21, 0.19], { spec: 0.12 });
   }
 
   // Sealed front barricade: heavy concrete barrier + piled brick & rubble choking the front apron

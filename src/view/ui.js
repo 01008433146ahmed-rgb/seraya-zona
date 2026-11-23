@@ -857,27 +857,24 @@ export class UIManager {
 
     if (hero) {
       hero.classList.toggle('hero-done', allDone);
-      setTxt('title-subtitle', t(lang, 'menu.fp_subtitle'));
+      setTxt('title-subtitle', t(lang, 'menu.aaa_subtitle'));
 
-      // Structured Framed Main Menu Cards with micro-descriptions (ZERO grey footer bar!)
+      // Clean AAA single-column vertical text menu (Company of Heroes / Broken Arrow aesthetic)
       const savedMatch = loadActiveMatch();
       const contBtn = this._el('menu-continue-btn');
       if (contBtn) {
         contBtn.classList.toggle('hidden', !savedMatch);
         if (savedMatch) {
-          const scObj = getScenarioById(savedMatch.scenarioId);
-          const scName = scObj ? t(lang, scObj.nameKey) : savedMatch.scenarioId;
-          setTxt('menu-continue-label', t(lang, 'menu.fp_continue'));
-          setTxt('menu-continue-meta', t(lang, 'menu.fp_continue_meta', { turn: savedMatch.turn || 1, scenario: scName }));
+          setTxt('menu-continue-label', t(lang, 'menu.aaa_continue'));
         }
       }
-      setTxt('menu-campaign-label', t(lang, 'menu.card_campaign_t'));
-      setTxt('menu-campaign-desc', t(lang, 'menu.card_campaign_d'));
-      setTxt('menu-missions-label', t(lang, 'menu.fp_all_ops'));
-      setTxt('menu-missions-desc', t(lang, 'menu.mode_missions_d'));
+      setTxt('menu-campaign-label', t(lang, 'menu.aaa_bakhmut'));
+      setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
+      setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
+      setTxt('menu-training-label', t(lang, 'menu.aaa_training'));
+      setTxt('menu-hangar-label', t(lang, 'menu.aaa_hangar'));
+      setTxt('menu-settings-label', t(lang, 'menu.aaa_settings'));
 
-      setTxt('menu-training-label', t(lang, 'menu.card_training_t'));
-      setTxt('menu-training-desc', t(lang, 'menu.card_training_d', { done: doneCount, total: tutIds.length }));
       setTxt('train-drawer-title', t(lang, 'menu.train_drawer_title'));
       setTxt('train-drawer-sub', t(lang, 'menu.train_drawer_sub'));
       for (let li = 0; li < 3; li++) {
@@ -902,15 +899,7 @@ export class UIManager {
 
       const rotDone = Math.min(5, Object.keys(this.progress?.completed || {}).length);
       const rotStr = t(lang, 'menu.rotation_badge', { cur: Math.max(5 - rotDone, 0), max: 5 });
-      setTxt('menu-free-label', t(lang, 'menu.card_free_t'));
-      setTxt('menu-free-desc', `${t(lang, 'menu.card_free_d')} • ${rotStr}`);
       setTxt('menu-rotation-badge', rotStr);
-
-      setTxt('menu-demo-label', t(lang, 'menu.card_demo_t'));
-      setTxt('menu-demo-desc', t(lang, 'menu.card_demo_d'));
-      setTxt('menu-hangar-label', t(lang, 'menu.card_hangar_t'));
-      setTxt('menu-hangar-desc', t(lang, 'menu.card_hangar_d'));
-      setTxt('menu-settings-label', t(lang, 'menu.fp_settings'));
 
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
@@ -2508,12 +2497,15 @@ export class UIManager {
       popFpvBtn.classList.toggle('active-toggle', pOn);
     }
 
-    // Semi-Auto "Smart HQ [Auto]" Pill + 1-Click Vanguard Deploy (Turns 1-2) + Supply Truck Follow Cover
+    // Semi-Auto "Smart HQ [ON/OFF]" Pill + 1-Click Vanguard Deploy (Turns 1-2) + Supply Truck Follow Cover
     const smartBtn = this._el('btn-smart-hq');
     if (smartBtn) {
       const sOn = uiState.smartHqAuto !== false;
       smartBtn.textContent = t(lang, sOn ? 'smart_hq.pill_on' : 'smart_hq.pill_off');
       smartBtn.classList.toggle('active-toggle', sOn);
+      smartBtn.classList.toggle('smart-hq-off', !sOn);
+      smartBtn.setAttribute('aria-pressed', String(sOn));
+      smartBtn.disabled = false;
       smartBtn.title = t(lang, 'smart_hq.pill_title');
     }
     const vanBtn = this._el('btn-deploy-vanguard');
@@ -3627,7 +3619,8 @@ export class UIManager {
     // Bottom-center Command & Ability Bar (Hold [Q], Supply Aura status, Post-Salvo hint, Sapper/Infantry AP costs)
     if (centerBar) {
       const specs = buildCenterAbilityBarSpecs(state, u, uiState);
-      if (!specs.length || uiState?.cinemaDemoActive) {
+      const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
+      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || uiState?.cinemaDemoActive) {
         centerBar.classList.add('hidden');
       } else {
         centerBar.classList.remove('hidden');

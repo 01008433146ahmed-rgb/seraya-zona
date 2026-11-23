@@ -142,9 +142,17 @@ function buildAssaultRig(pal) {
     helmet: [0.10, 0.11, 0.13]
   };
 
-  // Cohesive dark-graphite assault wedge anchor (`shield_wedge` = Soldier #0 pointman + 4 stormtroopers!)
+  // Cohesive dark-graphite assault pointman #0 WITH ballistic assault shield rigidly fused to his forearm/chest!
+  // Physically indivisible from the stormtrooper model so the shield NEVER detaches or floats away in any scene!
   const wedge = new MeshBuilder3D();
   wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
+  // Forearm grip brace connecting torso to shield backplate
+  wedge.addBox(0.08, 0.37, -0.05, 0.11, 0.055, 0.06, darkPal.uniform, { spec: 0.22 });
+  // Matte-black Rectangular Ballistic Assault Shield held tight against pointman #0!
+  wedge.addBeveledBox(0.145, 0.38, 0.0, 0.048, 0.60, 0.38, [0.09, 0.10, 0.12], 0.012, { spec: 0.46, heat: 0.24 });
+  wedge.addBox(0.175, 0.52, 0.0, 0.020, 0.072, 0.20, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
+  wedge.addBox(0.175, 0.38, 0.0, 0.020, 0.052, 0.26, pal.accent, { spec: 0.60, heat: 0.55 });
+  wedge.addBox(0.175, 0.25, 0.0, 0.020, 0.034, 0.16, [0.84, 0.86, 0.88], { spec: 0.40 });
 
   const stormSpecs = [
     { name: 'storm_2', x: -0.02, z: -0.26, rot: -0.06, pose: 'kneel', w: 'lmg',   hp: 0.20, col: [ 0.12,  0.26] },
@@ -166,13 +174,6 @@ function buildAssaultRig(pal) {
     });
   });
 
-  // Sector 0 & 1: Prominent matte-black Rectangular Ballistic Assault Shield held in front of pointman!
-  const shield = new MeshBuilder3D();
-  shield.addBeveledBox(0.20, 0.38, 0.0, 0.055, 0.62, 0.40, [0.09, 0.10, 0.12], 0.014, { spec: 0.46, heat: 0.24 });
-  shield.addBox(0.235, 0.53, 0.0, 0.022, 0.075, 0.22, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
-  shield.addBox(0.235, 0.39, 0.0, 0.022, 0.055, 0.28, pal.accent, { spec: 0.60, heat: 0.55 });
-  shield.addBox(0.235, 0.25, 0.0, 0.022, 0.036, 0.18, [0.84, 0.86, 0.88], { spec: 0.40 });
-
   const breachKit = new MeshBuilder3D();
   breachKit.addBox(-0.16, 0.07, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
   for (const oz of [0.08, 0.15]) {
@@ -186,8 +187,6 @@ function buildAssaultRig(pal) {
     new RigNode3D('hull', hull),
     new RigNode3D('assault_wedge', wedge, { parent: 'hull', pivot: [0.28, 0.0, 0.0], animRole: 'shield_wedge', soldierIdx: 0 }),
     ...stormNodes,
-    // Ballistic shield is permanently locked to pointman #0's grip (`assault_wedge`) — NEVER detaches or vanishes on loop 2+!
-    new RigNode3D('ballistic_shield', shield, { parent: 'assault_wedge', sectorIdx: -1, hideWhenDestroyed: false }),
     new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_rpg', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {

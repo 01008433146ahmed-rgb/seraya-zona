@@ -12,6 +12,29 @@ import { MapEngine } from '../core/map.js';
 import { UnitManager } from '../core/units.js';
 import { grantHommHqSupply } from './hommLoopHud.js';
 
+export const INFANTRY_ARMOR_TYPES = new Set(['inf', 'ass', 'eng', 'atg', 'atgm', 'par']);
+
+/**
+ * Pure helper: resolve honest infantry vs armored-vehicle copy keys for `armor_trophy` pickup.
+ * Infantry (`inf`, `ass`, `eng`, `atg`/`atgm`) receives SAPI body-armor plates & ammo text,
+ * NEVER tank ERA (`ДЗ`) text!
+ */
+export function getArmorPickupCopyKeys(unit) {
+  const tid = typeof unit === 'string' ? unit : (unit?.typeId || '');
+  const def = tid ? getUnitType(tid) : null;
+  const isInfantry = INFANTRY_ARMOR_TYPES.has(tid) || def?.chassis === 'foot';
+  if (isInfantry) {
+    return {
+      descKey: 'pickup.armor_trophy.desc_inf',
+      radioKey: 'radio.pickup_armor_inf'
+    };
+  }
+  return {
+    descKey: 'pickup.armor_trophy.desc',
+    radioKey: 'radio.pickup_armor'
+  };
+}
+
 export const PICKUP_TYPES = Object.freeze({
   ammo_pallet: {
     id: 'ammo_pallet',

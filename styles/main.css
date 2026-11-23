@@ -5652,8 +5652,15 @@ button, select {
 }
 
 #game-screen.flyover-active #hq-strip,
-#game-screen.flyover-active #sidebar {
+#game-screen.flyover-active #sidebar,
+#game-screen.flyover-active #center-ability-bar,
+#game-screen.flyover-active #op-stage-pill,
+#game-screen.flyover-active #radio-comms-banner,
+#game-screen.flyover-active #enemy-turn-banner,
+#game-screen.flyover-active .cbar-role-head {
   display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 #game-screen.flyover-active #guide-banner,
 #game-screen.flyover-active #turn-rhythm-bar,
@@ -6086,9 +6093,7 @@ button, select {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(6, 9, 14, 0.90) 0%, rgba(7, 10, 16, 0.70) 28%, rgba(8, 12, 18, 0.24) 50%, rgba(8, 12, 18, 0.0) 70%),
-    linear-gradient(180deg, rgba(6, 9, 14, 0.32) 0%, rgba(6, 9, 14, 0.0) 22%, rgba(6, 9, 14, 0.0) 78%, rgba(6, 9, 14, 0.48) 100%);
+  background: linear-gradient(90deg, rgba(8, 10, 14, 0.92) 0%, rgba(8, 10, 14, 0.58) 32%, transparent 62%);
 }
 
 .fp-menu-rail {
@@ -7485,17 +7490,33 @@ button, select {
   text-align: center;
 }
 
-/* Semi-Auto Smart HQ [Auto] & 1-Click Deployment Pills */
+/* Semi-Auto Smart HQ [ON/OFF] & 1-Click Deployment Pills */
+#cmd-bar {
+  position: relative;
+  z-index: 60;
+  pointer-events: auto;
+}
+
 .btn-smart-hq {
-  border-color: rgba(52, 211, 153, 0.55) !important;
-  color: #a7f3d0 !important;
+  position: relative;
+  z-index: 62;
+  pointer-events: auto !important;
+  cursor: pointer;
+  border-color: rgba(148, 163, 184, 0.45) !important;
+  color: #cbd5e1 !important;
   font-weight: 700;
 }
 
 .btn-smart-hq.active-toggle {
-  background: rgba(16, 185, 129, 0.22) !important;
+  background: rgba(16, 185, 129, 0.24) !important;
   border-color: #34d399 !important;
   color: #ecfdf5 !important;
+}
+
+.btn-smart-hq.smart-hq-off {
+  background: rgba(51, 65, 85, 0.65) !important;
+  border-color: rgba(148, 163, 184, 0.50) !important;
+  color: #94a3b8 !important;
 }
 
 .btn-vanguard-auto {
@@ -8870,4 +8891,85 @@ button, select {
   .fp-strict-nav .fp-duo-card {
     padding: 9px 12px;
   }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BLOCK 5: AAA TACTICAL MAIN MENU (Company of Heroes / Broken Arrow Standard)
+   Zero boxes, zero colored borders, pure crisp vertical typography + 3px amber tick
+   ═══════════════════════════════════════════════════════════════════════════ */
+.aaa-menu-rail {
+  justify-content: flex-start !important;
+  gap: clamp(32px, 5.5vh, 62px);
+  padding: clamp(44px, 7vh, 84px) 48px 40px clamp(44px, 5.5vw, 88px) !important;
+  max-width: 560px !important;
+}
+
+.aaa-subtitle {
+  font-size: clamp(13px, 1.15vw, 16px) !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.22em !important;
+  color: rgba(203, 213, 225, 0.78) !important;
+}
+
+.aaa-menu-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.aaa-menu-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  background: transparent !important;
+  border: none !important;
+  border-left: 3px solid transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 9px 18px 9px 14px !important;
+  margin: 0 !important;
+  margin-left: -17px !important;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: clamp(19px, 1.85vw, 25px);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  line-height: 1.25;
+  text-transform: uppercase;
+  color: rgba(218, 226, 236, 0.84) !important;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.92);
+  transition: transform 0.16s ease, color 0.16s ease, border-left-color 0.16s ease;
+}
+
+.aaa-menu-item.hidden {
+  display: none !important;
+}
+
+.aaa-menu-item.aaa-menu-primary {
+  color: rgba(248, 250, 252, 0.96) !important;
+  font-weight: 800;
+}
+
+.aaa-menu-item.aaa-menu-continue {
+  color: rgba(245, 211, 128, 0.92) !important;
+  font-weight: 800;
+}
+
+.aaa-menu-item:hover,
+.aaa-menu-item:focus-visible {
+  outline: none;
+  background: transparent !important;
+  border-left: 3px solid #f59e0b !important;
+  transform: translateX(10px) !important;
+  color: #ffffff !important;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.95), 0 0 14px rgba(245, 158, 11, 0.25);
+}
+
+#title-screen.fp-panorama-screen .fp-training-drawer {
+  left: clamp(410px, 38vw, 520px);
 }

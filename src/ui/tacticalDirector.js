@@ -886,20 +886,23 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   );
   const specs = [];
 
-  // 0. FIRST ITEM ON EVERY MOBILE SQUAD: Hold Position -> Next Squad [Q]
-  specs.push({
-    id: 'hold_position',
-    labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
-    apCost: 0,
-    allAp: false,
-    isHoldBtn: true,
-    hotkeyBadge: 'Q',
-    disabled: false,
-    shortfall: null,
-    reasonKey: null,
-    cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
-    active: isHeld
-  });
+  // 0. HARD RULE: Render Hold Position [Q] ONLY while the squad genuinely has AP left (`ap > 0`)!
+  // At `ap === 0`, NEVER show Hold Position [Q] so exhausted squads auto-switch cleanly without dead-ending!
+  if (rawAp > 0) {
+    specs.push({
+      id: 'hold_position',
+      labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
+      apCost: 0,
+      allAp: false,
+      isHoldBtn: true,
+      hotkeyBadge: 'Q',
+      disabled: false,
+      shortfall: null,
+      reasonKey: null,
+      cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
+      active: isHeld
+    });
+  }
 
   // 0b. Supply Truck Aura Status Pill (3-tile auto-resupply aura + standby/needy state)
   if (unit.typeId === 'supply_truck') {
@@ -1054,12 +1057,13 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
   const canMove = moves.length > 0;
 
   let canAttack = false;
-  if (!unit.acted && hasRemainingStep) {
+  if (!unit.acted) {
     const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
     canAttack = targets.length > 0;
   }
 
   // Check ALL non-hold interactive buttons on #center-ability-bar + unit special abilities
+  // Passive counters (drone battery, supply aura pill, empty attack slot with 0 targets) NEVER block auto-switch!
   const barSpecs = buildCenterAbilityBarSpecs(state, unit, uiState);
   let canUseAnyAbility = barSpecs.some((sp) => !sp.disabled && !sp.isHoldBtn && !sp.isStatusOnly);
   if (!canUseAnyAbility && !unit.acted && hasRemainingStep) {
@@ -1082,7 +1086,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
       canUseAnyAbility = true;
     }
   }
-  if (!canUseAnyAbility && Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0) {
+  if (!canUseAnyAbility && hasRemainingStep && Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0) {
     canUseAnyAbility = true;
   }
 
@@ -1523,4 +1527,38 @@ export function classifyFpvTargetProfile(targetTypeId, state = null) {
     },
     radioKey: isUrbanMap ? 'radio.fpv_urban_armor' : 'radio.fpv_launch'
   };
+}
+
+/**
+ * Hard per-unit AI step watchdog (3.5s) — guarantees the Enemy Turn phase
+ * NEVER deadlocks even if a camera promise, VFX timer, or animation hangs.
+ */
+export const AI_UNIT_STEP_WATCHDOG_MS = 3500;
+
+export function runWithStepWatchdog(stepPromise, watchdogMs = AI_UNIT_STEP_WATCHDOG_MS, onTimeout = null) {
+  const limit = Math.max(50, Number(watchdogMs) || AI_UNIT_STEP_WATCHDOG_MS);
+  let timerId = null;
+  let settled = false;
+  return new Promise((resolve) => {
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      resolve(res);
+    };
+    timerId = setTimeout(() => {
+      if (typeof onTimeout === 'function') {
+        try {
+          onTimeout();
+        } catch (_) {}
+      }
+      finish({ timedOut: true, ok: false });
+    }, limit);
+    Promise.resolve(stepPromise)
+      .then((value) => finish({ timedOut: false, ok: true, value }))
+      .catch((error) => finish({ timedOut: false, ok: false, error }));
+  });
 }
