@@ -200,7 +200,14 @@ const supTile = findSupplyFollowCoverTile(smartState, truck);
 check(supTile !== null, `Supply truck 1-click follow behind infantry found safe tile ${supTile ? `[${supTile.x},${supTile.y}]` : 'null'}`);
 const etAudit = auditEndTurnSafety(smartState, 'player', true);
 check(typeof etAudit.safe === 'boolean', 'auditEndTurnSafety returns structured safety audit');
-check(SECOND_ECHELON_TYPES.includes('supply_truck') && SECOND_ECHELON_TYPES.includes('mrl') && SECOND_ECHELON_TYPES.includes('fpv_fiber'), 'SECOND_ECHELON_TYPES contains all fragile support roles');
+check(
+  SECOND_ECHELON_TYPES.includes('supply_truck') &&
+    SECOND_ECHELON_TYPES.includes('mrl') &&
+    SECOND_ECHELON_TYPES.includes('mor') &&
+    SECOND_ECHELON_TYPES.includes('ew') &&
+    !SECOND_ECHELON_TYPES.includes('fpv_fiber'),
+  'SECOND_ECHELON_TYPES protects ground rear support roles while exempting FPV/UAV drones'
+);
 
 // 4. Static checks: No grey footer in index.html, compact graphics popover, NVG PBR branch, RU/EN parity, 0 bytes src/core/
 const html = fs.readFileSync('index.html', 'utf8');
