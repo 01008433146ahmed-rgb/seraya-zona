@@ -442,7 +442,9 @@ export class GameLoop {
   }
 
   startMatch(launchConfig) {
+    const isDemoLaunch = Boolean(launchConfig?.isDemo);
     this.stopCinemaDemo();
+    this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
     soundEngine.resumeAudio();
     this.lastLaunchConfig = launchConfig;
@@ -486,8 +488,8 @@ export class GameLoop {
     this.uiState.graphicsMode = this._savedGfxMode || '3d';
     this.uiState.cameraMode = 'optic';
     this.uiState.guideOnDemand = false;
-    this.uiState.cinemaDemoActive = false;
-    this.uiState.isDemoMode = false;
+    this.uiState.cinemaDemoActive = isDemoLaunch;
+    this.uiState.isDemoMode = isDemoLaunch;
     this.uiState.squadEyeActive = false;
     if (this._radioBannerTimer) {
       clearTimeout(this._radioBannerTimer);
@@ -5493,7 +5495,8 @@ export class GameLoop {
       attachments: {},
       skipFlyover: true,
       skipBattleGuide: true,
-      skipSeamless: true
+      skipSeamless: true,
+      isDemo: true
     });
     this.renderer?.renderer3d?.resetCinemaVisuals?.();
     this.ui.hideOpsBriefing?.();
@@ -5584,6 +5587,9 @@ export class GameLoop {
       actors.scene1TargetPos = { x: duel3.apcPos.x, y: duel3.apcPos.y };
     }
 
+    // Scene 1 Guard: strictly separate Supply Truck & ALL Tanks (and all alive units) onto distinct non-overlapping tiles!
+    this._separateDemoUnits(this.state, actors);
+
     // Keep Scene 4 crossroads free of armor_trophy (`prim:pickup_shield`) & clutter; retain crisp ATGM cache at cachePos!
     if (Array.isArray(this.state.tacticalPickups) && actors.cachePos) {
       this.state.tacticalPickups = this.state.tacticalPickups.filter(
@@ -5632,7 +5638,65 @@ export class GameLoop {
       this.renderer.renderer3d.camera.goalPitch = f0.pitch;
       this.renderer.renderer3d.camera.goalDistance = f0.distance;
       this.renderer.renderer3d.camera.goalYaw = f0.yaw;
-      this.renderer.renderer3d.camera.snapToGoal();
+      this.renderer.renderer3d.camera.snapToGoal(this.renderer.viewW || 1280, this.renderer.viewH || 720);
+    }
+  }
+
+  /**
+   * Ensure zero alive units ever share the same (x, y) tile in Cinema Demo, and keep
+   * `supply_truck` cleanly separated (>= 2 tiles) from every `tnk` at the lower crossroads!
+   */
+  _separateDemoUnits(state, actors = {}) {
+    if (!state?.units) return;
+    const W = state.width || 18;
+    const H = state.height || 14;
+    const taken = new Set();
+    const tanks = state.units.filter((u) => u && u.alive && u.typeId === 'tnk');
+    const isVehiclePassable = (gx, gy) => {
+      if (!isInBounds(state, gx, gy)) return false;
+      const tl = getTile(state, gx, gy);
+      if (!tl) return false;
+      return tl.type !== 'water' && tl.type !== 'building' && tl.type !== 'urban_block' && tl.type !== 'bunker';
+    };
+
+    // Reserve pinned hero actors first (tanks, APC, assault target)
+    const priorityOrder = [...state.units].filter((u) => u && u.alive).sort((a, b) => {
+      const rank = (u) => (u.typeId === 'tnk' ? 0 : u.typeId === 'apc' ? 1 : u.typeId === 'supply_truck' ? 3 : 2);
+      return rank(a) - rank(b);
+    });
+
+    for (const u of priorityOrder) {
+      const key = `${u.x},${u.y}`;
+      const isSupply = u.typeId === 'supply_truck';
+      const tooCloseToTank = isSupply && tanks.some((tk) => tk.uid !== u.uid && Math.hypot(tk.x - u.x, tk.y - u.y) < 2.0);
+      if (!taken.has(key) && !tooCloseToTank) {
+        taken.add(key);
+        continue;
+      }
+      // Relocate onto nearest free open tile (preferring road/grass >= 2 tiles from tanks for supply_truck)
+      let best = null;
+      let bestD = Infinity;
+      for (let gy = 1; gy <= H - 2; gy++) {
+        for (let gx = 1; gx <= W - 2; gx++) {
+          const candKey = `${gx},${gy}`;
+          if (taken.has(candKey)) continue;
+          if (!isVehiclePassable(gx, gy)) continue;
+          if (actors?.assaultBldg && gx === actors.assaultBldg.x && gy === actors.assaultBldg.y) continue;
+          if (isSupply && tanks.some((tk) => Math.hypot(tk.x - gx, tk.y - gy) < 2.1)) continue;
+          const d = Math.hypot(gx - u.x, gy - u.y) + (getTile(state, gx, gy)?.type === 'road' ? -0.4 : 0);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: gx, y: gy };
+          }
+        }
+      }
+      if (best) {
+        u.x = best.x;
+        u.y = best.y;
+        taken.add(`${best.x},${best.y}`);
+      } else {
+        taken.add(key);
+      }
     }
   }
 
@@ -5749,16 +5813,21 @@ export class GameLoop {
       const hardCut = demo._lastSceneIdx !== frame.sceneIdx;
       demo._lastSceneIdx = frame.sceneIdx;
       if (hardCut) {
-        // Instant 1-frame scene boundary cut: kill lingering action cams, clear selection & reset camera lerp/inertia!
+        // Instant 1-frame scene boundary cut (1->2, 2->3, 3->4, 4->5): zero ALL camera spring/lerp inertia & lingering FX!
         r3d?.skipStoryMoveCam?.();
         r3d?.skipDuelCam?.();
         r3d?.stopInWorldFpvStrike?.();
+        r3d?._unitMarches?.clear?.();
+        if (Array.isArray(r3d?._fx3d)) r3d._fx3d.length = 0;
         this._clearDemoFrameSelection();
         cam.centerOnTile(frame.targetX, frame.targetY, frame.targetElev, true);
         cam.goalPitch = frame.pitch;
         cam.goalDistance = frame.distance;
         cam.goalYaw = frame.yaw;
-        cam.snapToGoal();
+        cam.snapToGoal(this.renderer.viewW || 1280, this.renderer.viewH || 720);
+        this.renderer._camGlide = null;
+        this.renderer.camX = this.renderer.camTargetX;
+        this.renderer.camY = this.renderer.camTargetY;
       } else if (!fpvActive && !storyCamActive && !duelCamActive) {
         cam.centerOnTile(frame.targetX, frame.targetY, frame.targetElev, false);
         cam.goalPitch = frame.pitch;
@@ -5786,10 +5855,11 @@ export class GameLoop {
         const midY = clampVal(roadAdj.y + 1, 1, this.state.height - 2);
         const occ = getUnitAt(this.state, assBldg.x, assBldg.y);
         if (occ && occ.uid !== heroAssault.uid) {
-          occ.x = clampVal(assBldg.x + 1, 0, this.state.width - 1);
+          occ.x = clampVal(assBldg.x + 1, 1, this.state.width - 2);
         }
         heroAssault.x = assBldg.x;
         heroAssault.y = assBldg.y;
+        this._separateDemoUnits(this.state, demo);
         const breachPath = [
           { x: startX, y: startY },
           { x: startX, y: midY },
@@ -5842,13 +5912,17 @@ export class GameLoop {
         });
         soundEngine.playShot('he_area', 'mor', { pan: this._tilePan(heroMortar.x, heroMortar.y), whistleSec: 1.05 });
         this._scheduleDemoTimer(() => {
+          if (demo._scene2Detonated) return;
+          demo._scene2Detonated = true;
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
             tile.type = 'ruins';
             tile.damaged = true;
+            r3d?.invalidateTerrain?.();
           }
-          this.renderer.spawnStructureCollapse(bldg.x, bldg.y, false);
-          r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.95, false);
+          // Single crisp mortar detonation (ZERO secondary/duplicate explosion!)
+          r3d?.spawnStructureCollapse3D?.(bldg.x, bldg.y, false);
+          r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.85, false);
           soundEngine.playExplosion(1.65, { pan: this._tilePan(bldg.x, bldg.y) });
         }, flightMs);
       }
@@ -6002,13 +6076,21 @@ export class GameLoop {
       const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
       const centerT = demo.fpvCenterTargetPos || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.5) };
       if (op && tgt) {
+        // Keep central intersection 100% clear of bystander vehicles so nothing overlaps or drives through the burning tank!
+        for (const u of this.state.units || []) {
+          if (!u || !u.alive || u.uid === tgt.uid) continue;
+          if (Math.hypot(u.x - centerT.x, u.y - centerT.y) <= 2.2) {
+            u.x = clampVal(centerT.x - 4, 1, this.state.width - 2);
+            u.y = clampVal(centerT.y + 3, 1, this.state.height - 2);
+          }
+        }
         tgt.alive = true;
         tgt.hp = Math.max(tgt.hp || 100, 100);
         tgt.x = centerT.x;
         tgt.y = centerT.y;
         this.renderer.triggerPipCam({
-          mode: 'fpv_fiber',
-          attackerType: 'fpv_fiber',
+          mode: 'fpv_radio',
+          attackerType: 'fpv',
           targetType: 'tnk',
           targetFaction: tgt.faction || 'red',
           targetUid: tgt.uid,
@@ -6024,11 +6106,14 @@ export class GameLoop {
           startAltM: 17.0,
           flightDurationMs: 3680,
           staticCutMs: 300,
+          bdaHoldMs: 3980,
           onContactCut: () => {
+            if (this._cinemaDemo) this._cinemaDemo._cutS5Voice = true;
             radioQueue.cutActiveVoice();
           },
           onBdaStart: () => {
-            if (this._cinemaDemo?.active) {
+            if (this._cinemaDemo?.active && !this._cinemaDemo._voicedS5Bda) {
+              this._cinemaDemo._voicedS5Bda = true;
               this.playTacticalRadio('demo_s5_bda', { isDemo: true });
             }
           },

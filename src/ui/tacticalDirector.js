@@ -2269,9 +2269,10 @@ export function countFriendlyActiveMines(state, team = 'player') {
 
 export function isEnemyMobileUnit(unit) {
   if (!unit || !unit.alive || unit.embarkedInId != null) return false;
-  if (unit.typeId === 'hq_bunker' || unit.typeId === 'for') return false;
+  if (unit.typeId === 'hq_bunker' || unit.typeId === 'for' || unit.typeId === 'supply_truck') return false;
   const def = getUnitType(unit.typeId);
   if (!def || def.staticObj || (def.ap || unit.maxAp || 0) <= 0) return false;
+  if ((def.damage || 0) <= 0) return false;
   if (unit.status === 'immobilized') return false;
   return true;
 }
@@ -2765,6 +2766,12 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           clusterScore += (md === 0 ? 40 : 28) + (inBldg ? 24 : 0);
         }
       }
+      if (endgameNoMobileEnemies && (e.typeId === 'hq_bunker' || e.typeId === 'for')) {
+        clusterScore += 65;
+      }
+      if (playerHqUnit && Math.abs(e.x - playerHqUnit.x) + Math.abs(e.y - playerHqUnit.y) <= 6) {
+        clusterScore += 95;
+      }
       const allyNear = allAllies.some((a) => Math.abs(a.x - e.x) <= 1 && Math.abs(a.y - e.y) <= 1);
       if (allyNear) clusterScore -= 120;
       if (clusterScore > bestArtyScore) {
@@ -2795,6 +2802,12 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     let bestVal = -1e9;
     for (const e of visibleEnemies) {
       let val = 40;
+      if (endgameNoMobileEnemies && (e.typeId === 'hq_bunker' || e.typeId === 'for')) {
+        val += 95;
+      }
+      if (playerHqUnit && Math.abs(e.x - playerHqUnit.x) + Math.abs(e.y - playerHqUnit.y) <= 6) {
+        val += 135;
+      }
       if (dId === 'armor_spearhead') {
         if (['tnk', 'apc', 'atg', 'ass'].includes(e.typeId)) val += 55;
         val += e.y * 5;
@@ -2926,9 +2939,13 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const killBonus = dmg >= (enemy.hp || 1) ? 45 : 0;
         const spotBonus = enemy.spotted ? 18 : 0;
         const tact4FinisherBonus = currentTact === 4 ? 55 : 0;
-        const endgameStrongholdBonus = isStrongholdTarget && (endgameNoMobileEnemies || u.typeId === 'eng') ? 135 : 0;
+        const hvtBonus = ['mrl', 'mor', 'tnk', 'ew'].includes(enemy.typeId) ? 46 : 0;
+        const playerHq = allAllies.find((a) => a.typeId === 'hq_bunker');
+        const hqDefenseBonus =
+          playerHq && Math.abs(enemy.x - playerHq.x) + Math.abs(enemy.y - playerHq.y) <= 5 ? 145 : 0;
+        const endgameStrongholdBonus = isStrongholdTarget && (endgameNoMobileEnemies || u.typeId === 'eng') ? 145 : 0;
 
-        let sc = 115 + dmg * 0.8 + killBonus + spotBonus + tact4FinisherBonus + endgameStrongholdBonus;
+        let sc = 115 + dmg * 0.8 + killBonus + spotBonus + hvtBonus + hqDefenseBonus + tact4FinisherBonus + endgameStrongholdBonus;
 
         if (dId === 'urban_assault') {
           if (u.typeId === 'mor') sc += 62 + (eInBldg ? 32 : 0);
@@ -3059,6 +3076,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       (endgameNoMobileEnemies || (!mineAxis.miningAllowed && !hasNearbyDirectShooters))
     );
     const curDistToEnemy = Math.hypot(u.x - enemyAnchor.x, u.y - enemyAnchor.y);
+    const curManhattanToEnemy = Math.abs(u.x - enemyAnchor.x) + Math.abs(u.y - enemyAnchor.y);
     const effRange = CombatSystem.getEffectiveAttackRange(state, u)?.maxRange || def.range || 3;
 
     // Nearest active supply truck for dry (`ammo === 0`) crews & sappers needing replenishment
@@ -3078,9 +3096,10 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     const holdAmbushLine = dId === 'drone_ambush' && mineAxis.enemyMobileGroundCount >= 3 && u.y <= 7;
     const needForwardPush =
       !holdAmbushLine &&
+      !isDryAmmo &&
       curUnitTargets.length === 0 &&
-      (endgameNoMobileEnemies || !anyAllyFireInSight || curDistToEnemy > effRange + 0.5) &&
-      curDistToEnemy > 1.35;
+      (endgameNoMobileEnemies || !anyAllyFireInSight || curManhattanToEnemy > effRange) &&
+      curManhattanToEnemy > 1;
 
     let bestMove = null;
     let bestMoveScore = -1e9;
@@ -3153,12 +3172,48 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         if (reconAlreadyLoiteringOverRemaining) continue;
         const curFog = _countFogAround(state, u.x, u.y, 4);
         const nextFog = _countFogAround(state, m.x, m.y, 4);
-        const minEnemyMd = allEnemies.reduce((acc, e) => Math.min(acc, Math.abs(m.x - e.x) + Math.abs(m.y - e.y)), Infinity);
-        if (minEnemyMd < 4) continue;
-        if (nextFog <= curFog && u.y <= 8) continue;
-        const northPush = Math.max(0, u.y - m.y) * 6.5;
-        mSc = nextFog * 7.5 + northPush + progress * 8 - threat * 6;
-        if (dId === 'urban_assault' || dId === 'drone_ambush') mSc += 48;
+        const minArmedEnemyMd = allEnemies.reduce((acc, e) => {
+          const ed = getUnitType(e.typeId);
+          if (!ed || (ed.damage || 0) <= 0) return acc;
+          return Math.min(acc, Math.abs(m.x - e.x) + Math.abs(m.y - e.y));
+        }, Infinity);
+        const minAnyEnemyMd = allEnemies.reduce(
+          (acc, e) => Math.min(acc, Math.abs(m.x - e.x) + Math.abs(m.y - e.y)),
+          Infinity
+        );
+        if (minArmedEnemyMd < 4 || minAnyEnemyMd < 2) continue;
+
+        let fogSumX = 0;
+        let fogSumY = 0;
+        let fogCnt = 0;
+        const fogGrid = state.fog?.player;
+        if (Array.isArray(fogGrid)) {
+          const H = state.height || 14;
+          const W = state.width || 18;
+          for (let gy = 1; gy <= Math.max(2, H - 4); gy++) {
+            for (let gx = 1; gx < W - 1; gx++) {
+              if (fogGrid[gy]?.[gx] === 1) {
+                fogSumX += gx;
+                fogSumY += gy;
+                fogCnt++;
+              }
+            }
+          }
+        }
+        const scoutTx = unspottedPriorityEnemy
+          ? unspottedPriorityEnemy.x
+          : fogCnt > 0
+            ? fogSumX / fogCnt
+            : enemyAnchor.x;
+        const scoutTy = unspottedPriorityEnemy
+          ? unspottedPriorityEnemy.y
+          : fogCnt > 0
+            ? fogSumY / fogCnt
+            : enemyAnchor.y;
+        const scoutGain = Math.hypot(u.x - scoutTx, u.y - scoutTy) - Math.hypot(m.x - scoutTx, m.y - scoutTy);
+        if (scoutGain <= 0.25 && nextFog <= curFog) continue;
+        mSc = 112 + nextFog * 6.5 + scoutGain * 18 - threat * 6;
+        if (dId === 'urban_assault' || dId === 'drone_ambush') mSc += 42;
       } else if (OPERATOR_LEASH_UNIT_SET.has(u.typeId) && curUnitTargets.length === 0 && !isDryAmmo) {
         // Leashed operator (`mor`, `fpv`, `fpv_fiber`, `atg`/`atgm`) with ammo & 0 targets:
         // Advance into Manhattan firing envelope (5..6 tiles) strictly behind forward `ass/inf/eng/tnk`!
@@ -3175,13 +3230,15 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const bProg = nearestBldg
           ? Math.hypot(u.x - nearestBldg.x, u.y - nearestBldg.y) - Math.hypot(m.x - nearestBldg.x, m.y - nearestBldg.y)
           : progress;
-        if (mt.type === 'building' && progress > 0.4) {
-          mSc = 166 + progress * 24 + bProg * 14 - threat * 10;
-        } else if ((mt.type === 'ruins' || mt.type === 'trench' || mt.type === 'bunker') && (progress > 0.4 || bProg > 0.5)) {
-          mSc = 114 + progress * 18 + bProg * 16 - threat * 10;
-        } else if (progress > 0.55 || bProg > 0.65) {
+        const nextMdToEnemy = Math.abs(m.x - enemyAnchor.x) + Math.abs(m.y - enemyAnchor.y);
+        const entersWeaponRange = nextMdToEnemy <= effRange && nextMdToEnemy < curManhattanToEnemy;
+        if (mt.type === 'building' && (progress > 0.35 || entersWeaponRange)) {
+          mSc = 166 + progress * 24 + bProg * 14 + (entersWeaponRange ? 28 : 0) - threat * 10;
+        } else if ((mt.type === 'ruins' || mt.type === 'trench' || mt.type === 'bunker') && (progress > 0.35 || bProg > 0.45 || entersWeaponRange)) {
+          mSc = 118 + progress * 18 + bProg * 16 + (entersWeaponRange ? 26 : 0) - threat * 10;
+        } else if (entersWeaponRange || progress > 0.5 || bProg > 0.65) {
           const adjWall = _isAdjacentToCapitalBuilding(state, m.x, m.y) ? 18 : 0;
-          mSc = 88 + progress * 18 + bProg * 18 + cover * 32 + adjWall - threat * 12;
+          mSc = 92 + progress * 18 + bProg * 18 + cover * 32 + adjWall + (entersWeaponRange ? 36 : 0) - threat * 12;
         } else {
           mSc = -80;
         }

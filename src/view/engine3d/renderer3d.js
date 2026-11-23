@@ -1351,13 +1351,18 @@ export class Renderer3D {
     const toX = spec.toX ?? 6;
     const toY = spec.toY ?? 6;
     const jammed = Boolean(spec.jammed);
-    // Real-time 3D rooftop-to-target FPV dive -> single detonation flash -> immediate clean finish (ZERO 2nd external cam!)
     const impactMs = Number.isFinite(spec.flightDurationMs)
       ? spec.flightDurationMs
-      : (jammed ? 3400 : 4650);
-    const flashMs = spec.cinemaDemoActive ? 340 : 260;
-    const payoffEndMs = impactMs + flashMs;
+      : (jammed ? 3400 : 4200);
+    const staticCutMs = Number.isFinite(spec.staticCutMs) ? spec.staticCutMs : 300;
+    const bdaHoldMs = jammed
+      ? 0
+      : Number.isFinite(spec.bdaHoldMs)
+        ? spec.bdaHoldMs
+        : (spec.cinemaDemoActive ? 3950 : 1250);
+    const payoffEndMs = impactMs + staticCutMs + bdaHoldMs;
     const totalMs = payoffEndMs;
+    const startAltM = Number.isFinite(spec.startAltM) ? spec.startAltM : 17.0;
 
     const fpvProfile = classifyFpvTargetProfile(spec.targetType || 'tnk', spec.state || this._lastState || null);
 
@@ -1372,6 +1377,8 @@ export class Renderer3D {
       toElev: spec.toElev ?? 0,
       isFiber,
       isFlirDrop,
+      isDemo: Boolean(spec.cinemaDemoActive),
+      startAltM,
       jammed,
       inEwZone: Boolean(spec.inEwZone || jammed),
       killed: Boolean(spec.killed),
@@ -1383,14 +1390,20 @@ export class Renderer3D {
       lang: spec.lang || 'ru',
       elapsed: 0,
       impactMs,
+      staticCutMs,
+      bdaHoldMs,
       payoffEndMs,
       totalMs,
       impactFired: false,
+      bdaFired: false,
+      cookoffPulseAccum: 0,
       smokePopped: false,
       autoStrike: false,
       hitZone: 'rear_turret',
       fpvProfile,
       onHitZone: typeof spec.onHitZone === 'function' ? spec.onHitZone : null,
+      onContactCut: typeof spec.onContactCut === 'function' ? spec.onContactCut : null,
+      onBdaStart: typeof spec.onBdaStart === 'function' ? spec.onBdaStart : null,
       onFinish: typeof spec.onFinish === 'function' ? spec.onFinish : null,
       flakCd: 0,
       droneWorldPos: null,
@@ -1402,14 +1415,18 @@ export class Renderer3D {
       telemetry: {
         active: true,
         phase: 'launch',
+        isDemo: Boolean(spec.cinemaDemoActive),
         isFiber,
         isFlir: isFlirDrop,
+        vtxLabel: '5.8G',
+        voltageV: '16.1',
+        rollRad: 0,
         jammed,
         inEwZone: Boolean(spec.inEwZone || jammed),
-        altM: 28,
-        speedKmh: 92,
-        distM: 280,
-        countdownSec: '4.6',
+        altM: Math.round(startAltM),
+        speedKmh: 96,
+        distM: 240,
+        countdownSec: (impactMs * 0.001).toFixed(1),
         slowMo: false,
         autoStrike: false,
         hitZone: 'rear_turret',
@@ -1586,13 +1603,24 @@ export class Renderer3D {
     const dirZ = dz / horizDist;
     const rightX = -dirZ;
     const rightZ = dirX;
-    // Launch strictly above rooftops (>= 16m / 3.65 world units) so camera NEVER stares into a blind apartment wall!
-    const startLiftWorld = cam.isFlirDrop ? 4.25 : 3.68;
-    const startX = sx0 + dirX * 1.15;
-    const startZ = sz0 + dirZ * 1.15;
+    // Launch strictly from 17m (`startAltM / 4.5` world units) and dive steeply into the street canyon
+    // straight into the tank's REAR under the turret cope-cage (ZERO high wide-shot hang & ZERO yellow beam!)
+    const startLiftWorld = cam.isFlirDrop ? 4.25 : ((cam.startAltM || 17.0) / 4.5);
+    const startX = sx0 + dirX * 0.85;
+    const startZ = sz0 + dirZ * 0.85;
     const startY = Math.max(sy0, ty0) + startLiftWorld;
 
-    // Contextual Hit-Zone Mapping strictly matched to target class (Armor vs Infantry/Crews vs Soft Vehicles!)
+    // Orient target tank facing AWAY down the street (`dirX, dirZ`) so our FPV approaches cleanly from the REAR (`с кормы`)!
+    const tankForwardYaw = Math.atan2(-dirZ, dirX);
+    if (cam.targetUid != null) {
+      this._unitAimYaw.set(cam.targetUid, tankForwardYaw);
+      const liveTgt = (state.units || []).find((u) => u && u.uid === cam.targetUid);
+      if (liveTgt) {
+        liveTgt.facingYaw = tankForwardYaw;
+      }
+    }
+
+    // Contextual Hit-Zone Mapping: aim squarely at the vulnerable rear hull/turret gap underneath the cope-cage (`мангал`)!
     const prof = cam.fpvProfile || classifyFpvTargetProfile(cam.targetType || 'tnk', state);
     const stX = cam.autoStrike ? 0 : this._fpvSteer.x;
     const stY = cam.autoStrike ? 0 : this._fpvSteer.y;
@@ -1610,32 +1638,35 @@ export class Renderer3D {
     }
     cam.hitZone = hitZone;
 
-    const aimOffX = rightX * stX * 0.42;
-    const aimOffZ = rightZ * stX * 0.42;
-    const aimOffY = clamp(0.68 - stY * 0.34, 0.28, 1.05);
+    const rearOffset = cam.isVehicleTarget ? -0.36 : 0.0;
+    const aimOffX = dirX * rearOffset + rightX * stX * 0.36;
+    const aimOffZ = dirZ * rearOffset + rightZ * stX * 0.36;
+    const aimOffY = clamp(0.48 - stY * 0.24, 0.28, 0.88);
     const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
 
     const t = cam.elapsed;
-    const launchEnd = cam.isFlirDrop ? 360 : 780;
-    const slowStart = cam.jammed ? 2500 : 3750;
+    const launchEnd = cam.isFlirDrop ? 320 : 420;
+    const slowStart = Math.max(launchEnd + 600, cam.impactMs - 780);
+    const staticEndMs = cam.impactMs + (cam.staticCutMs || 300);
     let phase = 'cruise';
     let timeScale = 1.0;
-    let fov = cam.isFlirDrop ? 50 : 76;
+    let fov = cam.isFlirDrop ? 50 : 72;
     let eye = [startX, startY, startZ];
     let look = [...impactPt];
     let up = [0, 1, 0];
     let flashAlpha = 0;
+    let rollRad = 0;
 
-    // Flight progress curve (fast cinematic snap + dramatic Slow-Mo stretch in final 0.7s!)
-    const flightSpan = cam.impactMs - launchEnd;
-    let flightP = clamp((t - launchEnd) / Math.max(1, flightSpan), 0, 1);
+    // Flight progress curve
+    const flightSpan = Math.max(1, cam.impactMs - launchEnd);
+    let flightP = clamp((t - launchEnd) / flightSpan, 0, 1);
     if (!cam.jammed && t > slowStart && t < cam.impactMs) {
       const preP = (slowStart - launchEnd) / flightSpan;
-      const remP = (t - slowStart) / (cam.impactMs - slowStart);
-      flightP = preP + (1 - preP) * (0.30 * remP + 0.70 * remP * remP);
+      const remP = (t - slowStart) / Math.max(1, cam.impactMs - slowStart);
+      flightP = preP + (1 - preP) * (0.42 * remP + 0.58 * remP * remP);
     }
 
-    // Compute dramatic low-altitude rooftop/highway FPV nose pose over real 3D terrain!
+    // Steep predator dive from 17m rooftop altitude down to 1.2m street level right behind the tank's rear engine deck!
     const computeDronePose = (fp) => {
       if (cam.isFlirDrop) {
         const dropH = 8.8 * (1 - fp * 0.76) + 1.25;
@@ -1645,24 +1676,27 @@ export class Renderer3D {
           bank: 0
         };
       }
-      const sBank = Math.sin(fp * Math.PI * 1.35) * 0.72 * (1 - fp);
-      const cruiseArch = Math.sin(fp * Math.PI) * 1.48;
+      const sBank = Math.sin(fp * Math.PI * 1.65) * 0.85 * Math.pow(1 - fp, 1.15);
       const jamVeer = cam.jammed && fp > 0.68 ? Math.pow((fp - 0.68) / 0.32, 2) * 3.4 : 0;
       const px = startX + (impactPt[0] - startX) * fp + rightX * (sBank + jamVeer);
       const pz = startZ + (impactPt[2] - startZ) * fp + rightZ * (sBank + jamVeer);
-      const py = startY + (impactPt[1] - startY) * fp + cruiseArch + (1 - fp) * 0.65 - jamVeer * 0.45;
-      const vib = 0; // Steady FPV optical feed with zero jitter on terminal approach!
+      // Fast descent curve `(1 - fp)^1.65` so drone drops out of 17m overview into low street-level rear run!
+      const altCurve = Math.pow(1 - fp, 1.65);
+      const py = impactPt[1] + (startY - impactPt[1]) * altCurve - jamVeer * 0.35;
       const pos = [
         px,
-        Math.max(ty0 + 0.46, py),
+        Math.max(ty0 + 0.38, py),
         pz
       ];
       const lookAhead = [
-        impactPt[0] + rightX * (sBank * 0.14 + jamVeer * 1.4),
-        impactPt[1] - jamVeer * 0.55,
-        impactPt[2] + rightZ * (sBank * 0.14 + jamVeer * 1.4)
+        impactPt[0] + rightX * (sBank * 0.16 + jamVeer * 1.4),
+        impactPt[1] + 0.04 - jamVeer * 0.45,
+        impactPt[2] + rightZ * (sBank * 0.16 + jamVeer * 1.4)
       ];
-      const bank = Math.cos(fp * Math.PI * 1.35) * 0.22 * (1 - fp) + (cam.jammed && fp > 0.68 ? 0.65 : 0) - stX * 0.16;
+      const bank =
+        Math.cos(fp * Math.PI * 1.65) * 0.34 * Math.pow(1 - fp, 0.85) +
+        (cam.jammed && fp > 0.68 ? 0.65 : 0) -
+        stX * 0.22;
       return { pos, target: lookAhead, bank };
     };
 
@@ -1685,31 +1719,22 @@ export class Renderer3D {
         fov = 42 + (72 - 42) * sm;
       } else {
         cam.hideDroneMesh = true;
-        // Clean first-person FPV launch right off the catapult nose with steady FOV (ZERO frame/prop mesh & ZERO zoom jerk!)
-        const d0 = computeDronePose(0.03);
-        const ripU = u < 0.25 ? 0 : Math.pow((u - 0.25) / 0.75, 1.15);
-        const noseLaunch = [
-          sx0 + dirX * 1.15,
-          startY,
-          sz0 + dirZ * 1.15
-        ];
-        cam.droneWorldPos = [
-          noseLaunch[0] + (d0.pos[0] - noseLaunch[0]) * ripU,
-          noseLaunch[1] + (d0.pos[1] - noseLaunch[1]) * ripU,
-          noseLaunch[2] + (d0.pos[2] - noseLaunch[2]) * ripU
-        ];
+        const d0 = computeDronePose(0.02 * sm);
+        cam.droneWorldPos = [...d0.pos];
         cam.droneWorldYaw = Math.atan2(-dirZ, dirX);
-        cam.droneWorldPitch = 0.0;
-        cam.droneWorldBank = 0;
-        eye = [...cam.droneWorldPos];
+        cam.droneWorldPitch = -0.22;
+        cam.droneWorldBank = d0.bank * sm;
+        rollRad = d0.bank * sm;
+        eye = [...d0.pos];
         look = [...d0.target];
-        fov = 66;
+        up = [Math.sin(rollRad) * rightX, Math.cos(rollRad), Math.sin(rollRad) * rightZ];
+        fov = 72;
       }
       this._analogGlitch = 0;
     } else if (t < cam.impactMs) {
-      // Phase 2 & 3: True First-Person FPV Nose View (drone frame/propellers 100% hidden, rock-steady FOV!)
+      // Phase A: True 1st-Person FPV Dive from 17m into Tank Rear under Turret Cope-Cage with Roll Banking!
       phase = t >= slowStart ? 'slowmo' : 'cruise';
-      timeScale = phase === 'slowmo' ? 0.36 : 1.0;
+      timeScale = phase === 'slowmo' ? 0.45 : 1.0;
       const pose = computeDronePose(flightP);
       const fwdV = [pose.target[0] - pose.pos[0], pose.target[1] - pose.pos[1], pose.target[2] - pose.pos[2]];
       const fLen = Math.hypot(fwdV[0], fwdV[1], fwdV[2]) || 1;
@@ -1719,130 +1744,158 @@ export class Renderer3D {
       cam.droneWorldYaw = Math.atan2(-fnz, fnx);
       cam.droneWorldPitch = Math.asin(clamp(fny, -0.8, 0.8));
       cam.droneWorldBank = pose.bank;
+      rollRad = pose.bank;
       eye = [...pose.pos];
       look = pose.target;
-      up = [Math.sin(pose.bank) * rightX, Math.cos(pose.bank), Math.sin(pose.bank) * rightZ];
-      fov = cam.isFlirDrop ? 48 : 66;
+      up = [Math.sin(rollRad) * rightX, Math.cos(rollRad), Math.sin(rollRad) * rightZ];
+      fov = cam.isFlirDrop ? 48 : 72;
 
-      // Physical optical-fiber filament trailing continuously from rear of flying 3D quadcopter back to dugout!
-      if (cam.isFiber && this.vfx) {
-        const segs = 10;
+      if (cam.isFiber && !cam.isDemo && this.vfx) {
+        const segs = 8;
         for (let k = 0; k < segs; k++) {
           const pA = computeDronePose((flightP * k) / segs).pos;
           const pB = computeDronePose((flightP * (k + 1)) / segs).pos;
-          this.vfx.emitFrameRibbon(pA[0], pA[1] - 0.04, pA[2], pB[0], pB[1] - 0.04, pB[2], 0.018, 0.60, 0.92, 1.0, 0.68, true);
+          this.vfx.emitFrameRibbon(pA[0], pA[1] - 0.04, pA[2], pB[0], pB[1] - 0.04, pB[2], 0.014, 0.60, 0.92, 1.0, 0.48, true);
         }
       }
 
-      // Live enemy reaction: rotate target turret toward incoming drone, pop defensive smoke grenades & fire MG tracers!
-      if (flightP > 0.22 && flightP < 0.92 && !cam.jammed) {
-        if (cam.targetUid != null) {
-          const defendYaw = Math.atan2(-(eye[2] - tz0), eye[0] - tx0);
-          this._unitAimYaw.set(cam.targetUid, defendYaw);
-        }
-        // Tank pops billowing white-grey defensive smoke screen mid-approach!
-        if (!cam.smokePopped && flightP > 0.44 && cam.isVehicleTarget && this.vfx) {
-          cam.smokePopped = true;
-          for (let sm = 0; sm < 12; sm++) {
-            const ang = (sm / 12) * Math.PI * 2;
-            this.vfx._pushParticle({
-              x: tx0 + Math.cos(ang) * 0.6,
-              y: ty0 + 0.85,
-              z: tz0 + Math.sin(ang) * 0.6,
-              vx: Math.cos(ang) * 1.35 + dirX * -0.4,
-              vy: 0.9 + (sm % 3) * 0.28,
-              vz: Math.sin(ang) * 1.35 + dirZ * -0.4,
-              drag: 1.5,
-              grav: -0.15,
-              age: 0,
-              life: 2.6,
-              size0: 0.45,
-              size1: 2.1,
-              rot: sm * 0.7,
-              vrot: 0.6,
-              quad: 0,
-              additive: false,
-              ribbon: false,
-              r0: 0.78, g0: 0.80, b0: 0.82,
-              r1: 0.56, g1: 0.58, b1: 0.60,
-              a0: 0.68, a1: 0.0
-            });
-          }
-        }
-        cam.flakCd -= dtMs;
-        if (cam.flakCd <= 0) {
-          cam.flakCd = phase === 'slowmo' ? 240 : 170;
-          this._fx3d.push({
-            kind: 'mg_flak',
-            sx: tx0,
-            sy: ty0 + 0.92,
-            sz: tz0,
-            tx: eye[0] + rightX * (Math.sin(timeSec * 19) * 1.1),
-            ty: eye[1] + 0.35,
-            tz: eye[2] + rightZ * (Math.cos(timeSec * 17) * 1.1),
-            elapsed: 0,
-            duration: 380
+      // Subtle grey diesel/exhaust puff behind the moving tank (ZERO yellow `mg_flak` laser beams!)
+      if (!cam.smokePopped && flightP > 0.48 && cam.isVehicleTarget && !cam.jammed && this.vfx) {
+        cam.smokePopped = true;
+        for (let sm = 0; sm < 8; sm++) {
+          const ang = (sm / 8) * Math.PI * 2;
+          this.vfx._pushParticle({
+            x: tx0 - dirX * 0.5 + Math.cos(ang) * 0.35,
+            y: ty0 + 0.55,
+            z: tz0 - dirZ * 0.5 + Math.sin(ang) * 0.35,
+            vx: Math.cos(ang) * 0.75 - dirX * 0.35,
+            vy: 0.55 + (sm % 3) * 0.18,
+            vz: Math.sin(ang) * 0.75 - dirZ * 0.35,
+            drag: 1.5,
+            grav: -0.12,
+            age: 0,
+            life: 1.8,
+            size0: 0.32,
+            size1: 1.35,
+            rot: sm * 0.7,
+            vrot: 0.5,
+            quad: 0,
+            additive: false,
+            ribbon: false,
+            r0: 0.52, g0: 0.54, b0: 0.56,
+            r1: 0.38, g1: 0.40, b1: 0.42,
+            a0: 0.42, a1: 0.0
           });
         }
       }
 
-      // Analog signal noise near EW dome (ZERO static for optical fiber!)
-      if (cam.isFiber) {
-        this._analogGlitch = 0.0;
-      } else if (cam.jammed && flightP > 0.62) {
+      // Analog RF break-up as FPV dives below rooftops into EW / concrete shadow
+      if (cam.jammed && flightP > 0.62) {
         this._analogGlitch = clamp(0.35 + (flightP - 0.62) * 1.85, 0.35, 0.96);
         if (!cam.ewSparkFired && flightP > 0.72) {
           cam.ewSparkFired = true;
           this._fx3d.push({ kind: 'ew_spark', wx: eye[0] + dirX * 1.2, wy: eye[1] - 0.2, wz: eye[2] + dirZ * 1.2, elapsed: 0, duration: 750 });
         }
-      } else if (cam.inEwZone) {
-        this._analogGlitch = clamp(0.14 + flightP * 0.26, 0.14, 0.42);
       } else {
-        this._analogGlitch = clamp(flightP * flightP * 0.12, 0, 0.14);
+        this._analogGlitch = clamp(0.05 + Math.pow(flightP, 2.2) * 0.22, 0.04, 0.28);
       }
-    } else {
-      // Phase 4: Single First-Person Detonation Flash -> Immediate Clean Finish (ZERO 2nd external side camera & ZERO Skip button!)
+    } else if (t < staticEndMs) {
+      // Phase B1 (0.30s): Instant Contact Cut -> Fullscreen "NO VIDEO SIGNAL" White Noise!
       if (!cam.impactFired) {
         cam.impactFired = true;
         cam.droneWorldPos = null;
         if (typeof document !== 'undefined') {
           document.getElementById('fpv3d-controls')?.classList.add('hidden');
         }
+        if (cam.onContactCut) {
+          try { cam.onContactCut(); } catch (_) {}
+        }
         if (cam.jammed) {
           this._fx3d.push({ kind: 'ew_spark', wx: tx0 + rightX * 2.1, wy: ty0 + 0.8, wz: tz0 + rightZ * 2.1, elapsed: 0, duration: 900 });
         } else {
-          const isRearCrit = cam.hitZone === 'rear_turret';
-          const isCage = cam.hitZone === 'cage';
-          const isTracks = cam.hitZone === 'tracks';
-          const scaleExp = isRearCrit ? 1.60 : isTracks ? 1.18 : 1.02;
-          const cookoff = Boolean((cam.killed || isRearCrit) && cam.isVehicleTarget && !isCage && !isTracks);
-          this._hitStopRemainingMs = 45;
-          this.spawnExplosion3D(cam.toX, cam.toY, scaleExp, cookoff);
-          this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1550 });
-          const hitTile = getTile(state, cam.toX, cam.toY);
-          if (hitTile && (hitTile.type === 'building' || hitTile.type === 'urban_block' || hitTile.type === 'ruins' || hitTile.type === 'bunker')) {
-            this._fx3d.push({ kind: 'roof_bricks', gx: cam.toX, gy: cam.toY, liftY: 1.25, elapsed: 0, duration: 1450 });
+          // Mark target tank destroyed & spawn charred hull wreck so Recon Drone BDA sees burning tank!
+          if (cam.targetUid != null) {
+            const liveTgt = (state.units || []).find((u) => u && u.uid === cam.targetUid);
+            if (liveTgt && cam.killed) {
+              liveTgt.alive = false;
+              liveTgt.hp = 0;
+            }
           }
-          this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1150 });
+          if (cam.killed && cam.isVehicleTarget) {
+            this._burntWrecks.push({
+              x: cam.toX,
+              y: cam.toY,
+              typeId: cam.targetType || 'tnk',
+              faction: cam.targetFaction || 'red',
+              yaw: tankForwardYaw,
+              turretOff: true,
+              persistent: true,
+              elapsed: 0,
+              duration: 60000
+            });
+          }
           if (cam.onHitZone) {
             try { cam.onHitZone(cam.hitZone); } catch (_) {}
           }
         }
       }
-      const payElapsed = t - cam.impactMs;
-      const payP = clamp(payElapsed / Math.max(1, cam.totalMs - cam.impactMs), 0, 1);
-      phase = 'impact';
-      timeScale = 0.65;
-      this._analogGlitch = cam.isFiber ? 0.0 : (1 - payP) * 0.82;
-      flashAlpha = (1 - payP) * (cam.isFiber ? 0.92 : 0.72);
-      // Hold first-person impact nose pose right through the detonation flash (never cuts to an external 2nd camera!)
+      phase = 'no_signal';
+      timeScale = 1.0;
+      this._analogGlitch = 1.0;
+      flashAlpha = 0.0;
       eye = [
-        impactPt[0] - dirX * 0.95,
-        impactPt[1] + 0.45,
-        impactPt[2] - dirZ * 0.95
+        impactPt[0] - dirX * 0.55,
+        impactPt[1] + 0.22,
+        impactPt[2] - dirZ * 0.55
       ];
       look = [...impactPt];
-      fov = 66;
+      fov = 72;
+    } else {
+      // Phase B2: Clean Cut to Overhead "Recon Drone" Objective-Control BDA Camera Over Cooking-Off Tank!
+      if (!cam.bdaFired) {
+        cam.bdaFired = true;
+        this._analogGlitch = 0.0;
+        if (!cam.jammed) {
+          const isRearCrit = cam.hitZone === 'rear_turret';
+          const isCage = cam.hitZone === 'cage';
+          const isTracks = cam.hitZone === 'tracks';
+          const scaleExp = isRearCrit ? 1.85 : isTracks ? 1.25 : 1.10;
+          const cookoff = Boolean((cam.killed || isRearCrit) && cam.isVehicleTarget && !isCage && !isTracks);
+          this.spawnExplosion3D(cam.toX, cam.toY, scaleExp, cookoff);
+          this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1850 });
+          this._fx3d.push({ kind: 'shock_ring', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1250 });
+          if (cookoff) {
+            this._fx3d.push({ kind: 'turret_cookoff', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 2400 });
+          }
+        }
+        if (cam.onBdaStart) {
+          try { cam.onBdaStart(); } catch (_) {}
+        }
+      }
+      phase = 'bda_recon';
+      timeScale = 1.0;
+      this._analogGlitch = 0.0;
+      flashAlpha = 0.0;
+
+      // Continuous secondary ammunition cook-off fireballs & thick black smoke column during Recon BDA!
+      cam.cookoffPulseAccum = (cam.cookoffPulseAccum || 0) + dtMs;
+      if (!cam.jammed && cam.killed && cam.isVehicleTarget && this.vfx && cam.cookoffPulseAccum >= 380) {
+        cam.cookoffPulseAccum = 0;
+        this.vfx.spawnExplosion(tx0, ty0 + 0.35, tz0, 0.95, true);
+      }
+
+      const bdaSec = Math.max(0, (t - staticEndMs) * 0.001);
+      const orbitAng = Math.atan2(-dirZ, -dirX) + 0.32 + bdaSec * 0.14;
+      const bdaHorizR = 6.2;
+      const bdaHeight = 10.8; // ~48m Recon UAV objective-control altitude
+      eye = [
+        tx0 + Math.cos(orbitAng) * bdaHorizR,
+        ty0 + bdaHeight,
+        tz0 + Math.sin(orbitAng) * bdaHorizR
+      ];
+      look = [tx0, ty0 + 0.35, tz0];
+      up = [0, 1, 0];
+      fov = 45;
     }
 
     this.camera.applyCinematicPose(eye, look, up, fov, this.viewW, this.viewH);
@@ -1850,19 +1903,24 @@ export class Renderer3D {
     // Project 3D target & update live transparent OSD telemetry
     const tgtProj = this.camera.projectToScreen(impactPt[0], impactPt[1], impactPt[2], this.viewW, this.viewH);
     const remDist = Math.hypot(impactPt[0] - eye[0], impactPt[1] - eye[1], impactPt[2] - eye[2]);
+    const liveVolt = (16.1 - clamp(flightP, 0, 1) * 1.3).toFixed(1);
     cam.telemetry = {
       active: true,
       phase,
+      isDemo: cam.isDemo,
       isFiber: cam.isFiber,
       isFlir: cam.isFlirDrop,
+      vtxLabel: '5.8G',
+      voltageV: liveVolt,
+      rollRad,
       jammed: cam.jammed,
       inEwZone: cam.inEwZone,
       killed: cam.killed,
       altM: Math.max(1, Math.round((eye[1] - ty0) * 4.5)),
-      speedKmh: phase === 'slowmo' ? 42 : cam.isFlirDrop ? 26 : Math.round(104 + flightP * 54),
+      speedKmh: phase === 'bda_recon' ? 68 : phase === 'slowmo' ? 118 : cam.isFlirDrop ? 26 : Math.round(108 + flightP * 56),
       distM: Math.max(1, Math.round(remDist * 11)),
       countdownSec: Math.max(0, (cam.impactMs - t) / 1000).toFixed(1),
-      slowMo: phase === 'slowmo' || phase === 'payoff',
+      slowMo: phase === 'slowmo',
       targetClass: prof.targetClass,
       autoBtnKey: prof.autoBtnKey,
       weakSpotKey,
@@ -1876,18 +1934,17 @@ export class Renderer3D {
     const existingAlive = cam.targetUid != null
       ? (state.units || []).some((u) => u && u.uid === cam.targetUid && u.alive)
       : false;
-    // Dissolve ALL buildings around the target tile to alpha = 0.14 during final 1.05s approach & 1.3s post-blast!
-    const xrayImpact = t >= cam.impactMs - 1050 && t <= cam.impactMs + 1300;
+    const xrayImpact = t >= cam.impactMs - 1400;
     return {
       active: true,
       phase,
       timeScale,
       forceFlir: cam.isFlirDrop && t < cam.impactMs,
       drawGhostTarget: !cam.impactFired && !existingAlive && !cam.jammed,
-      hideTacticalOverlay: phase !== 'return',
+      hideTacticalOverlay: true,
       droneEye: eye,
       occlStart: xrayImpact ? [eye[0], eye[1], eye[2], 0.86] : null,
-      occlEnd: xrayImpact ? [tx0, ty0 + 0.85, tz0, 4.35] : null
+      occlEnd: xrayImpact ? [tx0, ty0 + 0.85, tz0, 3.85] : null
     };
   }
 
@@ -3535,16 +3592,15 @@ export class Renderer3D {
       const cam = this._fpvCam;
       const gElev = getElevation(state, cam.toX, cam.toY);
       const [gwx, gwy, gwz] = tileToWorld3D(cam.toX, cam.toY, gElev);
+      const [sxG, , szG] = tileToWorld3D(cam.fromX, cam.fromY, getElevation(state, cam.fromX, cam.fromY));
       const gRig = getUnitRig3D(cam.targetType || 'tnk', cam.targetFaction || 'red');
       const gDef = UNIT_TYPES[cam.targetType];
-      const baseYaw = Math.PI * 0.75;
-      const aimYaw = fpvStep.droneEye
-        ? Math.atan2(-(fpvStep.droneEye[2] - gwz), fpvStep.droneEye[0] - gwx)
-        : baseYaw;
+      // Keep tank facing AWAY downrange so incoming FPV dives cleanly into its rear turret gap!
+      const baseYaw = Math.atan2(-(gwz - szG), gwx - sxG);
       const airLift = gDef?.chassis === 'air_high' ? 2.15 : gDef?.chassis === 'air_low' ? 1.25 : 0.02;
       const gRoot = mat4TRS(gwx, gwy + airLift, gwz, 0, baseYaw, 0, 1, 1, 1);
       const gNodeMats = gRig.computeNodeMatrices(gRoot, {
-        turretYaw: aimYaw - baseYaw,
+        turretYaw: 0,
         recoil: 0,
         timeSec,
         seed: 77
@@ -4822,17 +4878,41 @@ export class Renderer3D {
       }
     }
 
-    // 2. Phase 3 Physical Road Logistics (ZERO arcade dot swarms!):
-    //    Real 3D supply trucks & tactical pickups physically drive along the road/terrain
-    //    from rear supply depots to frontline squads; cut-off routes show a burning truck on the roadside!
-    const links = this._computeSupplyLinks(state);
+    // 2. Phase 3 Physical Road Logistics (strictly blocked near active vehicles, burning wrecks & Cinema Demo / FPV!)
+    const links = (!this._fpvCam && !uiState?.cinemaDemoActive && !uiState?.isDemoMode)
+      ? this._computeSupplyLinks(state)
+      : [];
     if (links.length > 0 && !uiState?.isPanorama) {
+      // Collect world-space exclusion zones around all vehicles & wrecks so background trucks NEVER drive through a tank!
+      const blockedPts = [];
+      for (const u of state.units || []) {
+        if (!u || !u.alive) continue;
+        const [ux, , uz] = tileToWorld3D(u.x, u.y, 0);
+        blockedPts.push([ux, uz]);
+      }
+      for (const w of state.wrecks || []) {
+        if (!w) continue;
+        const [wx, , wz] = tileToWorld3D(w.x, w.y, 0);
+        blockedPts.push([wx, wz]);
+      }
+      for (const bw of this._burntWrecks || []) {
+        if (!bw) continue;
+        const [wx, , wz] = tileToWorld3D(bw.x, bw.y, 0);
+        blockedPts.push([wx, wz]);
+      }
+      if (this.textures?.armorTex && this.textures?.armorNorm) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.armorTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.armorNorm);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      gl.uniform1f(P.u.uMatHint, 1.0);
       const roadConvoyCount = Math.min(3, links.length);
       for (let i = 0; i < roadConvoyCount; i++) {
         const lnk = links[i];
         const [x0, y0, z0] = tileToWorld3D(lnk.src.x, lnk.src.y, getElevation(state, lnk.src.x, lnk.src.y));
         const [x1, y1, z1] = tileToWorld3D(lnk.dst.x, lnk.dst.y, getElevation(state, lnk.dst.x, lnk.dst.y));
-        // L-shaped road-hugging drive (vertical road leg -> horizontal flank turn) so trucks follow roads cleanly
         const midX = x0;
         const midZ = z1;
         const midY = (y0 + y1) * 0.5;
@@ -4859,6 +4939,7 @@ export class Renderer3D {
           dirX = goingOut ? (x1 - x0) : (x0 - x1);
           dirZ = goingOut ? (z1 - z0) : (z0 - z1);
         }
+        if (blockedPts.some(([bx, bz]) => Math.hypot(px - bx, pz - bz) < 3.1)) continue;
         if (!frustumIntersectsSphere(this.camera.frustum, px, py + 0.4, pz, 1.8)) continue;
         const yaw = Math.atan2(-dirZ, dirX);
         const vehType = i % 2 === 0 ? 'supply_truck' : 'tec';
@@ -4874,11 +4955,19 @@ export class Renderer3D {
           mat4Mul(this.camera.vpMat, model, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, model);
           gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, isFlir ? 0.45 : 0.04);
-          gl.uniform3f(P.u.uTint, 0.96, 0.96, 0.94);
+          gl.uniform1f(P.u.uEmissive, isFlir ? 0.45 : 0.02);
+          gl.uniform3f(P.u.uTint, 0.92, 0.92, 0.90);
           gl.drawArrays(gl.TRIANGLES, 0, buf.count);
         }
       }
+      if (this.textures?.concreteTex && this.textures?.concreteNorm) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteTex);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteNorm);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      gl.uniform1f(P.u.uMatHint, 0.0);
     }
 
     // (Cut-supply roadside clutter removed; supply status is cleanly shown inside right-side Unit Card!)

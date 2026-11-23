@@ -77,10 +77,10 @@ function buildTankRig(pal) {
   // Sharp low-angle sloped upper & lower glacis beak (+X)
   hull.addBox(0.80, 0.21, 0, 0.36, 0.12, 0.80, tankSteelLight, { rotZ: -0.52, spec: 0.38, heat: 0.24 });
   hull.addBox(0.84, 0.10, 0, 0.24, 0.09, 0.78, shadeCol(tankSteel, 0.76), { rotZ: 0.46, spec: 0.26, heat: 0.22 });
-  // Tow hooks + recessed driver periscope + armored blackout headlights
-  hull.addBox(0.58, 0.34, 0, 0.13, 0.045, 0.18, DARK_METAL, { spec: 0.58, heat: 0.28 });
-  hull.addBox(0.88, 0.26,  0.37, 0.05, 0.045, 0.055, [0.76, 0.74, 0.56], { spec: 0.65, heat: 0.52 });
-  hull.addBox(0.88, 0.26, -0.37, 0.05, 0.045, 0.055, [0.76, 0.74, 0.56], { spec: 0.65, heat: 0.52 });
+  // Tow hooks + recessed driver periscope + smoked armored blackout headlights (zero bright white boxes!)
+  hull.addBox(0.58, 0.34, 0, 0.13, 0.045, 0.18, DARK_METAL, { spec: 0.34, heat: 0.28 });
+  hull.addBox(0.88, 0.26,  0.37, 0.05, 0.045, 0.055, [0.28, 0.31, 0.27], { spec: 0.32, heat: 0.42 });
+  hull.addBox(0.88, 0.26, -0.37, 0.05, 0.045, 0.055, [0.28, 0.31, 0.27], { spec: 0.32, heat: 0.42 });
 
   // Hot rear engine deck radiator louvres & side exhaust port (-X, blazing white in FLIR!)
   hull.addBox(-0.54, 0.335, 0, 0.48, 0.032, 0.64, DARK_METAL, { spec: 0.46, heat: 0.96 });
@@ -129,16 +129,16 @@ function buildTankRig(pal) {
   turret.addBox(0.32, 0.10, -0.22, 0.30, 0.16, 0.26, tankSteel, { rotY: -0.46, taperTopZ: 0.72, spec: 0.40 });
   // Rear turret bustle ammo stowage box
   turret.addBeveledBox(-0.48, 0.11, 0, 0.24, 0.145, 0.54, shadeCol(tankSteel, 0.88), 0.02, { spec: 0.34, heat: 0.28 });
-  // Low commander cupola + 12.7mm Kord heavy MG + Sosna-U thermal gunner optic pod
-  turret.addCylinder(-0.08, 0.225, -0.18, 0.115, 0.125, 0.065, 'y', 8, DARK_METAL, { spec: 0.45, heat: 0.38 });
-  turret.addBox(-0.08, 0.28, -0.18, 0.05, 0.055, 0.05, GUN_STEEL);
+  // Low commander cupola + 12.7mm Kord heavy MG + matte olive-armored Sosna-U thermal gunner housing
+  turret.addCylinder(-0.08, 0.225, -0.18, 0.115, 0.125, 0.065, 'y', 8, DARK_METAL, { spec: 0.32, heat: 0.38 });
+  turret.addBox(-0.08, 0.28, -0.18, 0.05, 0.055, 0.05, GUN_STEEL, { spec: 0.28 });
   turret.addCylinder(0.08, 0.31, -0.18, 0.012, 0.014, 0.38, 'x', 6, DARK_METAL, { heat: 0.55 });
-  turret.addBox(0.22, 0.23, 0.17, 0.12, 0.075, 0.11, DARK_METAL, { spec: 0.65, heat: 0.44 });
+  turret.addBox(0.22, 0.225, 0.17, 0.12, 0.072, 0.11, shadeCol(tankSteel, 0.82), { spec: 0.24, heat: 0.44 });
   // Twin banks of 81mm Tucha smoke grenade launchers
   for (const side of [-1, 1]) {
     turret.addCylinder(0.28, 0.12, side * 0.40, 0.019, 0.019, 0.14, 'x', 5, GUN_STEEL, { rotZ: 0.48, rotY: side * 0.34 });
     turret.addCylinder(0.21, 0.12, side * 0.42, 0.019, 0.019, 0.14, 'x', 5, GUN_STEEL, { rotZ: 0.48, rotY: side * 0.34 });
-    turret.addBox(-0.30, 0.12, side * 0.38, 0.18, 0.05, 0.02, pal.iff, { spec: 0.22, heat: 0.25 });
+    turret.addBox(-0.30, 0.12, side * 0.38, 0.16, 0.042, 0.016, shadeCol(pal.iff, 0.78), { spec: 0.16, heat: 0.22 });
   }
   // Thin whip radio antenna
   turret.addCylinder(-0.38, 0.48, 0.22, 0.006, 0.009, 0.68, 'y', 5, [0.46, 0.48, 0.50]);
@@ -378,27 +378,27 @@ function buildSupplyTruckRig(pal) {
   tailgate.addBox(-0.02, 0.08, 0, 0.04, 0.18, 0.70, shadeCol(pal.hull, 0.76), { spec: 0.24 });
   tailgate.addBox(-0.14, 0.02, 0.0, 0.18, 0.12, 0.26, [0.48, 0.43, 0.29], { spec: 0.16 });
 
-  // Long Light-Sand Canvas Canopy with Large Crisp White Tactical Diamond on Roof! (instant WARNO readability!)
+  // Subdued olive-khaki canvas canopy with muted tactical logistics stencil (ZERO unpainted white blocks!)
   const canopy = new MeshBuilder3D();
-  const canvasCol = [0.64, 0.59, 0.46];
-  const canvasTop = [0.70, 0.65, 0.52];
+  const canvasCol = [0.36, 0.38, 0.29];
+  const canvasTop = [0.41, 0.43, 0.33];
+  const stencilCol = [0.54, 0.53, 0.44];
   canopy.addBox(-0.24, 0.65, 0, 0.78, 0.42, 0.72, canvasCol, {
     taperTopZ: 0.78,
     topCol: canvasTop,
     spec: 0.08,
     heat: 0.22
   });
-  // Large unmistakable white tactical logistics diamond painted on top of the light-sand roof!
-  canopy.addBox(-0.24, 0.868, 0, 0.34, 0.016, 0.34, [0.92, 0.94, 0.92], { rotY: Math.PI * 0.25, spec: 0.18, heat: 0.26 });
-  canopy.addBox(-0.24, 0.874, 0, 0.16, 0.016, 0.16, pal.iff, { rotY: Math.PI * 0.25, spec: 0.20, heat: 0.26 });
-  // Canvas support ribs + faction side panels
+  canopy.addBox(-0.24, 0.868, 0, 0.30, 0.014, 0.30, stencilCol, { rotY: Math.PI * 0.25, spec: 0.12, heat: 0.24 });
+  canopy.addBox(-0.24, 0.874, 0, 0.15, 0.014, 0.15, shadeCol(pal.iff, 0.82), { rotY: Math.PI * 0.25, spec: 0.16, heat: 0.24 });
+  // Canvas support ribs + subdued faction side markings
   for (const rx of [-0.56, -0.34, -0.12, 0.08]) {
     canopy.addBox(rx, 0.66, 0, 0.028, 0.44, 0.74, shadeCol(canvasCol, 0.80), { taperTopZ: 0.78 });
   }
   for (const side of [-1, 1]) {
-    canopy.addBox(-0.24, 0.62, side * 0.37, 0.22, 0.18, 0.02, [0.90, 0.93, 0.90]);
-    canopy.addBox(-0.24, 0.62, side * 0.38, 0.14, 0.045, 0.02, pal.iff);
-    canopy.addBox(-0.24, 0.62, side * 0.38, 0.045, 0.14, 0.02, pal.iff);
+    canopy.addBox(-0.24, 0.62, side * 0.37, 0.20, 0.15, 0.016, stencilCol, { spec: 0.12 });
+    canopy.addBox(-0.24, 0.62, side * 0.38, 0.13, 0.042, 0.016, shadeCol(pal.iff, 0.82));
+    canopy.addBox(-0.24, 0.62, side * 0.38, 0.042, 0.13, 0.016, shadeCol(pal.iff, 0.82));
   }
 
   return new UnitRig3D(

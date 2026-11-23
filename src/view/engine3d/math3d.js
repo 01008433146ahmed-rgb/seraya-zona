@@ -655,13 +655,20 @@ export class TacticalCamera3D {
     this.frustum = new Float32Array(24);
   }
 
-  snapToGoal() {
+  snapToGoal(viewportW = 1280, viewportH = 720) {
     this.targetX = this.goalX;
     this.targetY = this.goalY;
     this.targetZ = this.goalZ;
     this.yaw = this.goalYaw;
     this.pitch = this.goalPitch;
     this.distance = this.goalDistance;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.velDist = 0;
+    this.update(0, viewportW, viewportH);
   }
 
   /**
@@ -1094,11 +1101,11 @@ export class TacticalCamera3D {
    * Project tile (gx, gy, elev) onto normalized stereo pan [-0.85 .. +0.85] by screen X position.
    */
   getTileScreenPan(gx, gy, elev = 0, viewportW = 1280, viewportH = 720) {
-    if (gx == null || gy == null) return 0;
+    if (gx == null || gy == null || !this.vpMat) return 0;
     const vw = Math.max(320, viewportW || 1280);
     const vh = Math.max(240, viewportH || 720);
     const [wx, wy, wz] = tileToWorld3D(gx, gy, elev || 0);
-    const sp = projectPointWithVp(this.viewProj, wx, wy + 0.35, wz, vw, vh);
+    const sp = projectPointWithVp(this.vpMat, wx, wy + 0.35, wz, vw, vh);
     if (!sp || !Number.isFinite(sp.x)) return 0;
     return clamp(((sp.x / vw) * 2.0 - 1.0) * 0.85, -0.85, 0.85);
   }
