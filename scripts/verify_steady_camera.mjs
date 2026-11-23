@@ -164,8 +164,8 @@ const homeDeg = (TACTICAL_HOME_PITCH_RAD * 180) / Math.PI;
 const adviceDeg = (ADVICE_PITCH_RAD * 180) / Math.PI;
 assert.ok(DEFAULT_TACTICAL_DIST >= 30.5, `DEFAULT_TACTICAL_DIST must be >= 30.5, got ${DEFAULT_TACTICAL_DIST}`);
 assert.ok(MAX_TACTICAL_DIST >= 72.0, `MAX_TACTICAL_DIST must be >= 72.0, got ${MAX_TACTICAL_DIST}`);
-assert.ok(homeDeg >= 33.0 && homeDeg <= 35.0, `Home pitch must be ~34°, got ${homeDeg.toFixed(1)}°`);
-assert.ok(adviceDeg >= 37.0 && adviceDeg <= 39.0, `Advice pitch must be ~38°, got ${adviceDeg.toFixed(1)}°`);
+assert.ok(homeDeg >= 38.0 && homeDeg <= 46.0, `Home pitch must be in 38..46°, got ${homeDeg.toFixed(1)}°`);
+assert.ok(adviceDeg >= 38.0 && adviceDeg <= 46.0, `Advice pitch must be in 38..46°, got ${adviceDeg.toFixed(1)}°`);
 
 // Advice framing MUST open pitch to ~38° and pull back >= DEFAULT_TACTICAL_DIST * 1.10!
 cam.alignToFront(state, true, W, H);

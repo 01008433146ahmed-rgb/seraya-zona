@@ -29,6 +29,7 @@ attribute vec2 aMat; // x = specularity/metalness (>0.88 = reflective puddle), y
 uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat4 uLightVp;
+uniform vec2 uCutaway; // x = local max height in meters (e.g. 0.45), y = active (0 or 1)
 
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
@@ -36,17 +37,25 @@ varying vec3 vNorm;
 varying vec3 vCol;
 varying vec2 vMat;
 varying vec4 vLightPos;
+varying float vCutRim;
 
 void main() {
-  vec4 wp = uModel * vec4(aPos, 1.0);
+  vec3 pos = aPos;
+  vCutRim = 0.0;
+  if (uCutaway.y > 0.5) {
+    float cutY = uCutaway.x;
+    vCutRim = smoothstep(cutY - 0.08, cutY + 0.005, pos.y);
+    pos.y = min(pos.y, cutY);
+  }
+  vec4 wp = uModel * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
-  vLocalPos = aPos;
+  vLocalPos = pos;
   mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
   vNorm = normalize(nMat * aNorm);
   vCol = aCol;
   vMat = aMat;
   vLightPos = uLightVp * wp;
-  gl_Position = uMvp * vec4(aPos, 1.0);
+  gl_Position = uMvp * vec4(pos, 1.0);
 }
 `;
 
@@ -57,6 +66,7 @@ varying vec3 vNorm;
 varying vec3 vCol;
 varying vec2 vMat;
 varying vec4 vLightPos;
+varying float vCutRim;
 
 uniform vec3 uEyePos;
 uniform vec3 uLightDir;
@@ -433,6 +443,16 @@ void main() {
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
     vec3 hazeCol = mix(uFogCol, uLightCol * 0.48, sunAlign * 0.35);
     col = mix(col, hazeCol, fogF);
+  }
+
+  // XCOM-style crisp foundation/ground-floor cutaway wall contour highlight
+  if (vCutRim > 0.05 && uMatHint < 0.5) {
+    vec3 rimCol = uFlir > 1.5
+      ? vec3(0.18, 0.72, 0.34)
+      : uFlir > 0.5
+        ? vec3(0.46, 0.54, 0.64)
+        : vec3(0.68, 0.76, 0.84);
+    col = mix(col, rimCol, clamp(vCutRim * 0.62, 0.0, 0.62));
   }
 
   gl_FragColor = vec4(col, uAlpha);
@@ -1020,7 +1040,7 @@ export class ShaderSuite3D {
         'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
-        'uShadowTexel', 'uAlpha', 'uTime', 'uOcclStart', 'uOcclEnd',
+        'uShadowTexel', 'uAlpha', 'uTime', 'uOcclStart', 'uOcclEnd', 'uCutaway',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

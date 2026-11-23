@@ -852,9 +852,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const solid = new MeshBuilder3D();
   const water = new MeshBuilder3D();
   const foliage = new MeshBuilder3D();
+  const buildings = [];
   const fireAnchors = [];
   if (!state || !state.grid) {
-    return { solid: solid.build(), water: water.build(), foliage: foliage.build(), fireAnchors };
+    return { solid: solid.build(), water: water.build(), foliage: foliage.build(), buildings, fireAnchors };
   }
 
   const W = state.width;
@@ -1599,7 +1600,25 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       } else if (tType === 'building' || tType === 'urban_block') {
         const variant = (gx * 7 + gy * 13 + (tile.variant || 0)) % 4;
         const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
-        addBuildingVariant(solid, cx, topY, cz, variant, weather, isDamaged, rng, fireAnchors);
+        const bMb = new MeshBuilder3D();
+        const bFires = [];
+        addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+        for (let fi = 0; fi < bFires.length; fi++) {
+          const bf = bFires[fi];
+          fireAnchors.push({ ...bf, x: bf.x + cx, y: bf.y + topY, z: bf.z + cz });
+        }
+        const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy);
+        const fullHeight = Math.max(1.4, (anchor?.y || 2.1) + 0.35);
+        buildings.push({
+          key: `bldg:${gx},${gy}`,
+          gx,
+          gy,
+          wx: cx,
+          wy: topY,
+          wz: cz,
+          fullHeight,
+          data: bMb.build()
+        });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
       } else if (tType === 'forest') {
@@ -1641,6 +1660,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     solid: solid.build(),
     water: water.build(),
     foliage: foliage.build(),
+    buildings,
     fireAnchors: fireAnchors.slice(0, 16)
   };
 }

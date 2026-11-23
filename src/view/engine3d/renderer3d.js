@@ -14,6 +14,8 @@ import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
   clamp,
+  lerp,
+  damp,
   mat4Identity,
   mat4Mul,
   mat4Ortho,
@@ -23,7 +25,9 @@ import {
   sampleTerrainHeightWorld,
   frustumIntersectsSphere,
   TacticalCamera3D,
-  raycastBattlefield
+  raycastBattlefield,
+  BUILDING_CUTAWAY_HEIGHT,
+  computeBuildingCutawayTarget
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
@@ -159,6 +163,8 @@ export class Renderer3D {
     this._supplyBursts = []; // Animated 3D resupply ammo crate drops
     this._fx3d = []; // 3D projectiles, explosions, diesel exhaust, mud spray, turret pop-offs
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
+    this._buildings = []; // Individual 3D multi-story buildings with smooth XCOM cutaway height
+    this._buildingCutMap = new Map(); // "gx,gy" -> building cutaway record
     this._waterSplash = null; // { x, z, elapsed, duration }
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
     this._fpvCam = null; // Stage 3: Active In-World 3D FPV Strike Camera state
@@ -1821,15 +1827,17 @@ export class Renderer3D {
         (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
     );
 
-    // Click-through skyscraper priority: clicking directly on any visible unit (or its rooftop target marker)
-    // ALWAYS selects/targets that unit even when an adjacent tall building roof overlaps the ground ray!
+    // Click-through skyscraper priority: clicking directly on any visible unit
+    // selects that unit, with lift dynamically adjusted to building cutaway height
+    // so cut-down roofs NEVER hijack clicks aimed at alleys between houses!
     let bestUnit = null;
-    let bestPx = 28;
+    let bestPx = 22;
     for (let i = 0; i < visibleUnits.length; i++) {
       const u = visibleUnits[i];
       const uTile = getTile(state, u.x, u.y);
       const isBldg = uTile && (uTile.type === 'building' || uTile.type === 'urban_block');
-      const lift = isBldg ? 2.15 : 0.72;
+      const bCut = isBldg ? (this._buildingCutMap.get(`${u.x},${u.y}`)?.currentCut || 0) : 0;
+      const lift = isBldg ? lerp(2.05, BUILDING_CUTAWAY_HEIGHT + 0.25, bCut) : 0.65;
       const proj = this.projectTileToScreen(state, u.x, u.y, lift);
       if (!proj || !proj.visible) continue;
       const d = Math.hypot(proj.x - sx, proj.y - sy);
@@ -1893,13 +1901,40 @@ export class Renderer3D {
     const sig = this._computeTerrainSig(state);
     if (sig === this._terrainSig && this.cache._map.has('terrain:solid')) return;
     this._terrainSig = sig;
-    const { solid, water, foliage, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    // Release stale per-building GPU buffers before uploading new map buildings
+    for (let i = 0; i < this._buildings.length; i++) {
+      this.cache.deleteKey(this._buildings[i].key);
+    }
+    this._buildings = [];
+    this._buildingCutMap.clear();
+    const { solid, water, foliage, buildings, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._fireAnchors = fireAnchors || [];
     this.cache.upload('terrain:solid', solid);
     if (water.length > 0) this.cache.upload('terrain:water', water);
     else this.cache.deleteKey('terrain:water');
     if (foliage && foliage.length > 0) this.cache.upload('terrain:foliage', foliage);
     else this.cache.deleteKey('terrain:foliage');
+    if (Array.isArray(buildings)) {
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        if (!b.data || b.data.length === 0) continue;
+        this.cache.upload(b.key, b.data);
+        const rec = {
+          key: b.key,
+          gx: b.gx,
+          gy: b.gy,
+          wx: b.wx,
+          wy: b.wy,
+          wz: b.wz,
+          fullHeight: b.fullHeight,
+          currentCut: 0,
+          currentHeight: b.fullHeight,
+          model: mat4TRS(b.wx, b.wy, b.wz, 0, 0, 0, 1, 1, 1)
+        };
+        this._buildings.push(rec);
+        this._buildingCutMap.set(`${b.gx},${b.gy}`, rec);
+      }
+    }
   }
 
   _ensureOverlayBuffer(state, uiState) {
@@ -2547,26 +2582,39 @@ export class Renderer3D {
       occlStart = [eye[0], eye[1], eye[2], 0.86];
       occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.35];
     } else if (!uiState.isPanorama && !fpvStep.active && this.camera?.eyePos) {
-      // Tactical Battle Auto X-Ray: smoothly dissolve skyscrapers blocking cursor, selected unit or hovered enemy (alpha = 0.16)!
-      const eye = this.camera.eyePos;
-      const hov = state.hoverTile;
-      const selU = getSelectedUnit(state);
-      let focusTile = null;
-      if (hov && isInBounds(state, hov.x, hov.y)) {
-        focusTile = hov;
-      } else if (selU && selU.alive) {
-        focusTile = { x: selU.x, y: selU.y };
-      }
-      if (focusTile) {
-        const [fx, fy, fz] = tileToWorld3D(focusTile.x, focusTile.y, getElevation(state, focusTile.x, focusTile.y));
-        occlStart = [eye[0], eye[1], eye[2], 0.84];
-        occlEnd = [fx, fy + 0.55, fz, 2.75];
-      }
+      // Tactical Battle uses crisp physical XCOM-style building cutaway (0.45m foundation walls)
+      // instead of hazy full-height transparency! Keep occlStart disabled for normal battle.
+      occlStart = [0, 0, 0, 0];
     }
 
     // 2. Sync Static Batched Terrain & Tactical Overlays
     this._ensureTerrainBuffers(state);
     this._ensureOverlayBuffer(state, uiState);
+
+    // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
+    const cutawayMode = (uiState.cinemaDemoActive || uiState.isPanorama || flyStep.staged || fpvStep.active || duelStep.active)
+      ? 'full'
+      : (uiState.buildingCutawayMode || 'auto');
+    const selForCut = getSelectedUnit(state);
+    const fogForCut = state.fog?.player;
+    const visibleUnitsForCut = (state.units || []).filter(
+      (u) => u && u.alive && u.embarkedInId == null && (u.team === 'player' || u.spotted || fogForCut?.[u.y]?.[u.x] === 0)
+    );
+    const cutDtSec = clamp((effDtMs || 16) * 0.001, 0.001, 0.08);
+    for (let bi = 0; bi < this._buildings.length; bi++) {
+      const b = this._buildings[bi];
+      const tgt = computeBuildingCutawayTarget(b, {
+        mode: cutawayMode,
+        hoverTile: state.hoverTile,
+        selectedUnit: selForCut,
+        cameraEye: this.camera?.eyePos || null,
+        visibleUnits: visibleUnitsForCut
+      });
+      b.currentCut = damp(b.currentCut, tgt.cutFactor, 14.0, cutDtSec);
+      if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
+      else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
+      b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+    }
 
     // 3. Collect Visible Units + Articulated Node Draw List (Frustum Culled)
     const fog = state.fog?.player;
@@ -2831,13 +2879,18 @@ export class Renderer3D {
         const [bwx, bwy, bwz] = tileToWorld3D(u.x, u.y, elev);
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
         const gBuf = this.cache._map.get(gKey);
+        const bCutRec = this._buildingCutMap.get(`${u.x},${u.y}`);
+        const bCutFactor = bCutRec ? bCutRec.currentCut : 0;
         if (gBuf) {
           const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
-          const gMat = mat4TRS(bwx + anchor.ox, bwy + anchor.y, bwz + anchor.oz, 0, 0, 0, anchor.scale, anchor.scale, anchor.scale);
+          const garY = tile.type === 'ruins'
+            ? anchor.y
+            : lerp(anchor.y, BUILDING_CUTAWAY_HEIGHT + 0.04, bCutFactor);
+          const gMat = mat4TRS(bwx + anchor.ox, bwy + garY, bwz + anchor.oz, 0, 0, 0, anchor.scale, anchor.scale, anchor.scale);
           garrisonDrawCalls.push({ buf: gBuf, model: gMat });
           shadowDrawList.push({ buf: gBuf, model: gMat });
         }
-        if (tile.type !== 'ruins') {
+        if (tile.type !== 'ruins' && bCutFactor < 0.45) {
           const wBuf = this.cache._map.get(`gar:win:${u.team === 'player' ? 'blue' : 'red'}`);
           if (wBuf) {
             const wMat = mat4TRS(bwx, bwy, bwz, 0, 0, 0, 1, 1, 1);
@@ -3445,6 +3498,14 @@ export class Renderer3D {
     }
 
     // 4. Shadow Map Pass (2048x2048 PCF soft shadows; keep active in Optic & NVG Green, skip only in WHOT FLIR!)
+    for (let bi = 0; bi < this._buildings.length; bi++) {
+      const b = this._buildings[bi];
+      if (b.currentCut >= 0.45) continue; // Cutaway buildings don't cast giant dark shadows over revealed alleys!
+      const bBuf = this.cache._map.get(b.key);
+      if (bBuf && bBuf.count > 0) {
+        shadowDrawList.push({ buf: bBuf, model: b.model });
+      }
+    }
     const isWhiteFlir = flirModeVal > 0.5 && flirModeVal < 1.5;
     const isNvgGreen = flirModeVal > 1.5;
     const useShadow = !isWhiteFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
@@ -3533,14 +3594,30 @@ export class Renderer3D {
 
     const mvp = new Float32Array(16);
 
-    // 5a. Draw Batched Solid Terrain, Cities, Bridges & Roads (uMatHint = 0.0 -> Concrete/Asphalt/Soil triplanar)
+    // 5a. Draw Batched Solid Terrain, Bridges & Roads (uMatHint = 0.0 -> Concrete/Asphalt/Soil triplanar)
     gl.uniform1f(P.u.uMatHint, 0.0);
+    gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
     if (solidTerrain && solidTerrain.count > 0) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, solidTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
+
+    // 5a-2. Draw Individual 3D Buildings with Smooth XCOM-Style Physical Cutaway down to 0.45m foundation walls!
+    for (let i = 0; i < this._buildings.length; i++) {
+      const b = this._buildings[i];
+      const bBuf = this.cache._map.get(b.key);
+      if (!bBuf || bBuf.count === 0) continue;
+      if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.wy + 1.2, b.wz, 2.8)) continue;
+      mat4Mul(this.camera.vpMat, b.model, mvp);
+      gl.uniformMatrix4fv(P.u.uModel, false, b.model);
+      gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+      gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
+      this._bindPbrAttribs(P, bBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, bBuf.count);
+    }
+    gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
 
     // 5b. Draw 3D Garrison Fortifications
     for (let i = 0; i < garrisonDrawCalls.length; i++) {

@@ -339,14 +339,86 @@ export function world3DToTileFloat(wx, wz) {
 
 // ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
 
-export const TACTICAL_HOME_PITCH_RAD = 0.593; // ~34° open tactical overview angle (tiles read cleanly, skyline & 9-story blocks still shine!)
-export const ADVICE_PITCH_RAD = 0.663; // ~38° elevated advisor framing angle for crisp zero-miss tile clicks
-export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle
-export const HIGH_OVERVIEW_PITCH_RAD = 0.785; // ~45° high tactical altitude angle
+export const TACTICAL_ZOOM_MIN_PITCH_RAD = 0.663225; // 38.0° minimum wheel-zoom pitch (keeps alleys open for precise clicks!)
+export const TACTICAL_ZOOM_MAX_PITCH_RAD = 0.802851; // 46.0° maximum wheel-zoom pitch
+export const TACTICAL_HOME_PITCH_RAD = 0.698132; // 40.0° high readable top-down tactical angle (38°..46° band!)
+export const ADVICE_PITCH_RAD = 0.733038; // 42.0° elevated advisor framing angle for crisp zero-miss tile clicks
+export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle (ONLY via Squad Eye [F]!)
+export const HIGH_OVERVIEW_PITCH_RAD = 0.802851; // 46.0° high tactical altitude angle
 export const DEFAULT_TACTICAL_DIST = 31.0; // Pulled-back (+21.5%) steady tactical overview distance (full squad + move radius + context!)
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
 export const MAX_TACTICAL_DIST = 74.0; // Generous (+27.5%) wheel zoom-out ceiling for full-theater view!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
+
+export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
+export const BUILDING_CUTAWAY_RADIUS_TILES = 2.8; // Automatic cutaway radius around cursor & selected squad
+
+/**
+ * Pure XCOM-style Building Cutaway evaluator (Node-testable & used at 60 FPS by renderer3d):
+ * Determines whether a 3D multi-story building at (bldg.gx, bldg.gy) should smoothly fold down
+ * to `BUILDING_CUTAWAY_HEIGHT` (0.45 m) foundation walls to expose alleys & ground tiles.
+ */
+export function computeBuildingCutawayTarget(bldg, ctx = {}) {
+  const fullH = Math.max(BUILDING_CUTAWAY_HEIGHT, bldg?.fullHeight ?? 2.4);
+  const mode = ctx.mode || 'auto';
+  if (mode === 'full') {
+    return { cutFactor: 0, targetHeight: fullH, reason: 'full' };
+  }
+  if (mode === 'always_low') {
+    return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'always_low' };
+  }
+
+  const rad = ctx.radiusTiles ?? BUILDING_CUTAWAY_RADIUS_TILES;
+  const gx = bldg.gx;
+  const gy = bldg.gy;
+
+  // 1. Radius around mouse hover tile
+  const hov = ctx.hoverTile;
+  if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
+    if (Math.hypot(gx - hov.x, gy - hov.y) <= rad) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'cursor' };
+    }
+  }
+
+  // 2. Radius around selected squad
+  const sel = ctx.selectedUnit;
+  if (sel && sel.alive && Number.isFinite(sel.x) && Number.isFinite(sel.y)) {
+    if (Math.hypot(gx - sel.x, gy - sel.y) <= rad) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'selected_unit' };
+    }
+  }
+
+  // 3. Camera ray to units (any building standing in front of a visible unit along camera line-of-sight)
+  const eye = ctx.cameraEye;
+  const units = ctx.visibleUnits;
+  if (eye && Array.isArray(units) && units.length > 0) {
+    const bwx = bldg.wx ?? (gx + 0.5) * TILE_WORLD_SIZE;
+    const bwz = bldg.wz ?? (gy + 0.5) * TILE_WORLD_SIZE;
+    const ex = eye[0];
+    const ez = eye[2];
+    const rayCorridor = TILE_WORLD_SIZE * 1.35;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive) continue;
+      const uwx = (u.x + 0.5) * TILE_WORLD_SIZE;
+      const uwz = (u.y + 0.5) * TILE_WORLD_SIZE;
+      const vx = uwx - ex;
+      const vz = uwz - ez;
+      const vLen2 = vx * vx + vz * vz;
+      if (vLen2 < 0.25) continue;
+      const tProj = ((bwx - ex) * vx + (bwz - ez) * vz) / vLen2;
+      if (tProj > 0.12 && tProj < 0.99) {
+        const px = ex + vx * tProj;
+        const pz = ez + vz * tProj;
+        if (Math.hypot(bwx - px, bwz - pz) <= rayCorridor) {
+          return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'camera_ray' };
+        }
+      }
+    }
+  }
+
+  return { cutFactor: 0, targetHeight: fullH, reason: 'none' };
+}
 
 /**
  * Resolve exact HUD-safe pixel rectangle inside viewport (left: 300, right: 360, top: 100, bottom: 105).
@@ -405,22 +477,14 @@ function projectPointWithVp(vp, wx, wy, wz, viewportW, viewportH) {
 }
 
 /**
- * Smoothly link wheel zoom distance [6.2 .. 74.0] to camera pitch [13° .. 45°]:
- * - close manual zoom (6.2 .. 18.0) keeps dramatic low horizon (13° .. 23°)
- * - normal tactical band (18.0 .. 31.0) opens smoothly to 34° (TACTICAL_HOME_PITCH_RAD)
- * - high overview zoom-out (31.0 .. 60.0) rises smoothly to 45° (HIGH_OVERVIEW_PITCH_RAD)
+ * Tactically locked wheel-zoom pitch: keeps a crisp, open top-down viewing angle
+ * strictly within 38°..46° (TACTICAL_ZOOM_MIN_PITCH_RAD .. TACTICAL_ZOOM_MAX_PITCH_RAD)
+ * across the entire working zoom range so streets between buildings stay wide & clickable!
+ * Low ground-level pitch is ONLY activated via explicit "Squad Eye [F]" toggle.
  */
 export function computeZoomLinkedPitch(distance) {
-  if (distance <= 18.0) {
-    const u = clamp((distance - 6.2) / (18.0 - 6.2), 0, 1);
-    return lerp(SQUAD_EYE_PITCH_RAD, 0.402, u); // 13° -> ~23°
-  }
-  if (distance <= DEFAULT_TACTICAL_DIST) {
-    const u = clamp((distance - 18.0) / Math.max(1, DEFAULT_TACTICAL_DIST - 18.0), 0, 1);
-    return lerp(0.402, TACTICAL_HOME_PITCH_RAD, u); // ~23° -> 34°
-  }
-  const u = clamp((distance - DEFAULT_TACTICAL_DIST) / (60.0 - DEFAULT_TACTICAL_DIST), 0, 1);
-  return lerp(TACTICAL_HOME_PITCH_RAD, HIGH_OVERVIEW_PITCH_RAD, u); // 34° -> 45°
+  const u = clamp((distance - 7.0) / (58.0 - 7.0), 0, 1);
+  return lerp(TACTICAL_ZOOM_MIN_PITCH_RAD, TACTICAL_ZOOM_MAX_PITCH_RAD, u);
 }
 
 /**

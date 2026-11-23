@@ -1823,7 +1823,10 @@ export const I18N = {
     'tseq.tip_cover': 'Кликни, чтобы выбрать 1-й эшелон (пехота/броня) и занять укрытия +35%',
     'tseq.tip_strike': 'Кликни, чтобы выбрать боевой отряд для удара по вскрытым целям',
     'tseq.tip_supply': 'Кликни, чтобы выбрать Грузовик БК или РЭБ и подтянуть за линию укрытий',
-    'range.can_hit_from_here': 'Достанет отсюда!'
+    'range.can_hit_from_here': 'Достанет отсюда!',
+    'cam3d.cutaway_auto': 'Срез крыш [X]: Авто',
+    'cam3d.cutaway_low': 'Срез крыш [X]: Всегда низкие',
+    'cam3d.cutaway_full': 'Срез крыш [X]: Полные дома'
   },
 
   en: {
@@ -3642,7 +3645,10 @@ export const I18N = {
     'tseq.tip_cover': 'Click to select a 1st-echelon squad (infantry/armor) to claim +35% cover',
     'tseq.tip_strike': 'Click to select a ready combat unit to strike spotted enemies',
     'tseq.tip_supply': 'Click to select Supply Truck or EW to reposition behind cover',
-    'range.can_hit_from_here': 'Can hit from here!'
+    'range.can_hit_from_here': 'Can hit from here!',
+    'cam3d.cutaway_auto': 'Roof Cut [X]: Auto',
+    'cam3d.cutaway_low': 'Roof Cut [X]: Always Low',
+    'cam3d.cutaway_full': 'Roof Cut [X]: Full Height'
   }
 };
 

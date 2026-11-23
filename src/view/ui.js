@@ -2473,6 +2473,12 @@ export class UIManager {
       const tp = uiState.tilt3dPreset || 'std';
       tiltBtn.textContent = t(lang, tp === 'low' ? 'cam3d.tilt_low' : tp === 'high' ? 'cam3d.tilt_high' : 'cam3d.tilt_std');
     }
+    const cutBtn = this._el('btn-cam3d-cutaway');
+    if (cutBtn) {
+      const cm3 = uiState.buildingCutawayMode || 'auto';
+      cutBtn.textContent = t(lang, cm3 === 'always_low' ? 'cam3d.cutaway_low' : cm3 === 'full' ? 'cam3d.cutaway_full' : 'cam3d.cutaway_auto');
+      cutBtn.classList.toggle('active-toggle', cm3 !== 'full');
+    }
     const squadEyeBtn = this._el('btn-cam3d-squad');
     if (squadEyeBtn) {
       const eyeOn = Boolean(uiState.squadEyeActive);
@@ -4359,6 +4365,7 @@ export class UIManager {
     this._el('btn-cam3d-left')?.addEventListener('click', () => this.handlers.onOrbit3D?.(-0.30, 0));
     this._el('btn-cam3d-right')?.addEventListener('click', () => this.handlers.onOrbit3D?.(0.30, 0));
     this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
+    this._el('btn-cam3d-cutaway')?.addEventListener('click', () => this.handlers.onCycleCutaway3D?.());
     this._el('btn-cam3d-squad')?.addEventListener('click', () => this.handlers.onToggleSquadEye3D?.());
     this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 

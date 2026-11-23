@@ -132,6 +132,7 @@ export class GameLoop {
       duelCamEnabled: saved.duelCamEnabled !== false,
       moveCamMode: saved.moveCamMode || 'mini_film',
       smartHqAuto: saved.smartHqAuto !== false,
+      buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       coverMagnetTile: null,
       vanguardDeployAvailable: false,
       supplyFollowAvailable: false,
@@ -266,6 +267,7 @@ export class GameLoop {
         this.uiState.squadEyeActive = false;
         if (this.state) this.ui.updateHud(this.state, this.uiState);
       },
+      onCycleCutaway3D: () => this.cycleBuildingCutawayMode(),
       onToggleSquadEye3D: () => {
         if (!this.state || this.uiState.graphicsMode !== '3d') return;
         const active = this.renderer?.toggleSquadEyeCamera3D(this.state, getSelectedUnit(this.state)) || false;
@@ -532,6 +534,17 @@ export class GameLoop {
     this.profile = updateSavedSettings({ flyoverEnabled: this.uiState.flyoverEnabled });
     soundEngine.playRadioClick();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  cycleBuildingCutawayMode() {
+    const order = ['auto', 'always_low', 'full'];
+    const cur = this.uiState.buildingCutawayMode || 'auto';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.uiState.buildingCutawayMode = next;
+    this.profile = updateSavedSettings({ buildingCutawayMode: next });
+    soundEngine.playUiClick();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    return next;
   }
 
   toggleAutoCycle() {
@@ -4393,6 +4406,11 @@ export class GameLoop {
     }
     if (e.code === 'KeyV') {
       this.toggleCameraMode();
+      return;
+    }
+    if (e.code === 'KeyX' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
+      e.preventDefault();
+      this.cycleBuildingCutawayMode();
       return;
     }
     if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
