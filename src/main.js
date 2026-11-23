@@ -391,9 +391,9 @@ export class GameLoop {
 
     // Capture live Frostpunk panorama camera pose BEFORE dissolving title screen for zero-cut handoff!
     const fromTitle = !document.getElementById('title-screen')?.classList.contains('hidden');
-    const handoffPose = fromTitle ? titleDiorama3d.getCameraPose?.() : null;
+    const handoffPose = (fromTitle && !launchConfig?.skipSeamless) ? titleDiorama3d.getCameraPose?.() : null;
 
-    this.ui.showGameScreen({ seamless: Boolean(fromTitle) });
+    this.ui.showGameScreen({ seamless: Boolean(fromTitle && !launchConfig?.skipSeamless) });
     this.renderer.resize();
     this.renderer.zoom = 1.32;
     this.centerOnPlayerArmy(true);
@@ -4301,6 +4301,11 @@ export class GameLoop {
   }
 
   _handleKeyDown(e) {
+    if (e.key === 'Escape' && this._cinemaDemo?.active) {
+      e.preventDefault();
+      this.returnToMenu();
+      return;
+    }
     if (this.ui.isCheatSheetOpen?.()) {
       if (e.key === 'Escape' || e.code === 'KeyH') {
         e.preventDefault();
@@ -4483,6 +4488,7 @@ export class GameLoop {
 
   startCinemaDemo() {
     soundEngine.init();
+    this._demoMode = true;
     this.renderer?.renderer3d?.resetCinemaVisuals?.();
     const demoSelection = [
       { id: 'tnk', n: 2 },
@@ -4501,10 +4507,13 @@ export class GameLoop {
       customSelection: demoSelection,
       commander: null,
       attachments: {},
-      skipFlyover: true
+      skipFlyover: true,
+      skipBattleGuide: true,
+      skipSeamless: true
     });
     this.renderer?.renderer3d?.resetCinemaVisuals?.();
     this.ui.hideOpsBriefing?.();
+    this.ui.hideBattleGuide?.();
     this.uiState.graphicsMode = '3d';
     this.uiState.cinemaDemoActive = true;
     this.uiState.spectatorRevealAll = true;
@@ -4602,6 +4611,7 @@ export class GameLoop {
   }
 
   stopCinemaDemo() {
+    this._demoMode = false;
     this.uiState.cinemaDemoActive = false;
     this.uiState.spectatorRevealAll = false;
     if (!this._cinemaDemo) return;

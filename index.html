@@ -18,7 +18,7 @@
       <!-- Top-Right Utility Capsules: Settings, Language, Brigadier Badge -->
       <div class="fp-top-pills" id="fp-top-pills">
         <button class="fp-top-pill" id="menu-settings-btn" type="button">
-          <span aria-hidden="true">⚙</span>
+          <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span id="menu-settings-label">Графика и звук</span>
         </button>
         <button class="fp-top-pill" id="title-lang-btn" type="button">RU / EN</button>
@@ -35,56 +35,88 @@
           <div class="fp-subtitle" id="title-subtitle"></div>
         </header>
 
-        <nav class="fp-nav-list" id="newbie-hero" aria-label="Главное меню">
+        <nav class="fp-nav-list fp-strict-nav" id="newbie-hero" aria-label="Главное меню">
           <button class="fp-card-btn fp-nav-continue hidden" id="menu-continue-btn" type="button">
-            <span class="fp-card-title" id="menu-continue-label">ПРОДОЛЖИТЬ БОЙ</span>
+            <span class="fp-card-title-row">
+              <svg class="btn-svg-ico fp-card-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span class="fp-card-title" id="menu-continue-label">ПРОДОЛЖИТЬ БОЙ</span>
+            </span>
             <span class="fp-card-desc" id="menu-continue-meta"></span>
           </button>
 
-          <div class="fp-card-group">
-            <button class="fp-card-btn fp-card-primary" id="menu-route-bakhmut" type="button">
+          <button class="fp-card-btn fp-card-primary" id="menu-route-bakhmut" type="button">
+            <span class="fp-card-title-row">
+              <svg class="btn-svg-ico fp-card-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
               <span class="fp-card-title" id="menu-campaign-label">КАМПАНИЯ: БАХМУТ</span>
-              <span class="fp-card-desc" id="menu-campaign-desc"></span>
-            </button>
-            <button class="fp-card-corner-btn" id="menu-mode-missions" type="button"></button>
-          </div>
+            </span>
+            <span class="fp-card-desc" id="menu-campaign-desc"></span>
+          </button>
 
-          <div class="fp-card-training" id="menu-training-card">
-            <div class="fp-train-head">
-              <button class="fp-card-btn fp-card-train-main" id="hero-start-tut1-btn" type="button">
+          <div class="fp-card-grid-2">
+            <button class="fp-card-btn fp-card-ops" id="menu-mode-missions" type="button">
+              <span class="fp-card-title-row">
+                <svg class="btn-svg-ico fp-card-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+                <span class="fp-card-title" id="menu-missions-label">ВСЕ ОПЕРАЦИИ</span>
+              </span>
+              <span class="fp-card-desc" id="menu-missions-desc"></span>
+            </button>
+
+            <button class="fp-card-btn fp-card-train-clean" id="hero-start-tut1-btn" type="button">
+              <span class="fp-card-title-row">
+                <svg class="btn-svg-ico fp-card-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                 <span class="fp-card-title" id="menu-training-label">ОБУЧЕНИЕ</span>
-                <span class="fp-card-desc" id="menu-training-desc"></span>
-              </button>
-            </div>
-            <div class="fp-train-lessons" id="fp-train-lessons">
-              <button class="fp-lesson-chip" id="menu-tut-1" data-tut="tut_1" type="button">1</button>
-              <button class="fp-lesson-chip" id="menu-tut-2" data-tut="tut_2" type="button">2</button>
-              <button class="fp-lesson-chip" id="menu-tut-3" data-tut="tut_3" type="button">3</button>
-              <button class="fp-lesson-chip fp-lesson-puzzle" id="menu-mode-puzzles" type="button"></button>
-              <button class="fp-lesson-chip fp-lesson-reset hidden" id="hero-reset-tut-btn" type="button"></button>
-            </div>
+              </span>
+              <span class="fp-card-desc" id="menu-training-desc"></span>
+            </button>
           </div>
 
           <button class="fp-card-btn fp-card-free" id="menu-mode-free" type="button">
-            <span class="fp-card-row">
+            <span class="fp-card-title-row">
+              <svg class="btn-svg-ico fp-card-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
               <span class="fp-card-title" id="menu-free-label">СВОБОДНЫЙ БОЙ</span>
-              <span class="fp-rotation-pill" id="menu-rotation-badge">5/5</span>
             </span>
             <span class="fp-card-desc" id="menu-free-desc"></span>
+            <span class="hidden" id="menu-rotation-badge">5/5</span>
           </button>
 
-          <!-- Two Bright Side-by-Side Showcase Cards -->
+          <!-- Two Aligned Showcase Cards: Watch Battle + 3D Hangar (Strict Monochrome SVG Icons) -->
           <div class="fp-duo-cards">
             <button class="fp-duo-card fp-duo-demo" id="menu-mode-demo" type="button">
-              <span class="fp-duo-title" id="menu-demo-label">▶ СМОТРЕТЬ БОЙ</span>
+              <span class="fp-card-title-row">
+                <svg class="btn-svg-ico fp-duo-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span class="fp-duo-title" id="menu-demo-label">СМОТРЕТЬ БОЙ</span>
+              </span>
               <span class="fp-duo-desc" id="menu-demo-desc"></span>
             </button>
             <button class="fp-duo-card fp-duo-hangar" id="menu-mode-hangar" type="button">
-              <span class="fp-duo-title" id="menu-hangar-label">🛡 3D-АНГАР И БРОНЯ</span>
+              <span class="fp-card-title-row">
+                <svg class="btn-svg-ico fp-duo-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3.2v5.4c0 4.8-3.2 8.2-7.5 9.6-4.3-1.4-7.5-4.8-7.5-9.6V6.2L12 3z"/></svg>
+                <span class="fp-duo-title" id="menu-hangar-label">3D-АНГАР И БРОНЯ</span>
+              </span>
               <span class="fp-duo-desc" id="menu-hangar-desc"></span>
             </button>
           </div>
         </nav>
+      </div>
+
+      <!-- CLEAN SLIDE-OUT TRAINING & PUZZLES DRAWER (Opened by clicking Обучение) -->
+      <div class="missions-drawer fp-training-drawer hidden" id="training-drawer">
+        <div class="missions-drawer-head">
+          <div>
+            <div class="td-title" id="train-drawer-title">ШКОЛА КОМАНДИРА И ТРЕНАЖЁР</div>
+            <div class="td-sub" id="train-drawer-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-title-quiet" id="training-drawer-close" type="button">×</button>
+        </div>
+        <div class="td-grid">
+          <button class="td-lesson-card" id="menu-tut-1" data-tut="tut_1" type="button"></button>
+          <button class="td-lesson-card" id="menu-tut-2" data-tut="tut_2" type="button"></button>
+          <button class="td-lesson-card" id="menu-tut-3" data-tut="tut_3" type="button"></button>
+          <button class="td-lesson-card td-lesson-puzzle" id="menu-mode-puzzles" type="button"></button>
+        </div>
+        <div class="td-footer">
+          <button class="btn btn-sm btn-danger-outline hidden" id="hero-reset-tut-btn" type="button"></button>
+        </div>
       </div>
 
       <!-- EXPANDABLE ALL-OPERATIONS SELECTOR OVERLAY -->
@@ -322,7 +354,11 @@
         <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
         <div class="gfx-popover-wrap" id="gfx-eu4-bar">
-          <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">⚙ Графика: УЛЬТРА 3D ▾</button>
+          <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">
+            <svg class="btn-svg-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span id="btn-gfx-popover-lbl">Графика: УЛЬТРА 3D</span>
+            <svg class="btn-svg-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
           <div class="gfx-popover-menu hidden" id="gfx-popover-menu" role="menu">
             <div class="gfx-pop-sec-label" id="gfx-pop-preset-lbl">КАЧЕСТВО ГРАФИКИ</div>
             <div class="gfx-pop-presets" role="group">
@@ -471,7 +507,7 @@
             <div class="pip-sub" id="pip-sub"></div>
           </div>
           <div class="fpv3d-controls hidden" id="fpv3d-controls">
-            <button class="btn-fpv-autostrike" id="btn-fpv-autostrike" type="button">🎯 АВТО-УДАР</button>
+            <button class="btn-fpv-autostrike" id="btn-fpv-autostrike" type="button">АВТО-УДАР</button>
             <button class="btn-skip-fpv3d" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
           </div>
           <div id="radio-comms-banner" class="hidden" role="status" aria-live="polite">

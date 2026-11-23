@@ -422,20 +422,26 @@ void main() {
     vec3 nvCol = vec3(nvSig * 0.32, nvSig * 1.00, nvSig * 0.46);
     col = mix(nvCol, nvNightFog, fogF * 0.26);
   } else if (uFlir > 0.5) {
-    // Crisp military FLIR WHOT (deep dark sky/ground, sharp architectural/road edges, zero grey milk, blazing hot armor!)
-    float facet = 0.08 + max(N.y, 0.0) * 0.07 + abs(N.x) * 0.28 + abs(N.z) * 0.24 + rim * 0.30;
+    // High-readability Military FLIR Thermal (WHOT):
+    // Cold blue-grey / graphite thermal gradient for roads, asphalt, craters & all building walls
+    // with guaranteed ambient luminance >= 0.22 + crisp roof/window contrast, and blazing white-yellow hot units/fires!
+    float wallContrast = abs(N.x) * 0.24 + abs(N.z) * 0.20 + (1.0 - abs(N.y)) * 0.10;
+    float roofLight = max(N.y, 0.0) * 0.14;
     float texLum = dot(albedo, vec3(0.30, 0.55, 0.15));
-    float matWarmth = smoothstep(0.10, 0.42, vMat.x) * 0.25; // crisp concrete building edges, asphalt roads & bridges
-    float elevContour = clamp(vWorldPos.y * 0.052, -0.04, 0.18);
-    float baseCold = clamp(facet + (texLum - 0.32) * 0.36 + matWarmth + elevContour, 0.06, 0.48);
-    float rawHeat = vMat.y * 1.40 + heatBoost + uEmissive * 0.90 + isHotFire * 0.82 + emberGlow * 0.88;
-    // Hot engines, vehicles, soldiers, weapons & fires blaze cleanly white-hot against deep graphite night terrain!
-    float hotSig = smoothstep(0.22, 0.68, rawHeat);
-    float thermal = clamp(mix(baseCold, 1.0, hotSig), 0.06, 1.0);
-    vec3 coldSteel = vec3(0.040, 0.050, 0.068);
-    vec3 whiteHot = vec3(0.98, 0.99, 1.0);
-    vec3 flirCol = mix(coldSteel, whiteHot, thermal);
-    col = mix(flirCol, vec3(0.032, 0.040, 0.056), fogF * 0.18);
+    float matThermal = smoothstep(0.08, 0.44, vMat.x) * 0.20; // concrete panels, asphalt roads, craters
+    float elevContour = clamp(vWorldPos.y * 0.055, -0.02, 0.18);
+    float baseCold = clamp(0.24 + roofLight + wallContrast + (texLum - 0.28) * 0.26 + matThermal + elevContour + rim * 0.24, 0.22, 0.62);
+    float unitHeat = step(0.5, uMatHint) * (0.48 + vMat.y * 0.55 + rim * 0.26);
+    float rawHeat = unitHeat + vMat.y * 1.15 + heatBoost + uEmissive * 0.92 + isHotFire * 0.95 + emberGlow * 0.95;
+    float hotSig = smoothstep(0.26, 0.72, rawHeat);
+    vec3 coldSlate = vec3(0.14, 0.19, 0.26);
+    vec3 coldGraphite = vec3(0.46, 0.55, 0.66);
+    vec3 warmYellow = vec3(1.00, 0.94, 0.68);
+    vec3 whiteHot = vec3(1.00, 0.99, 0.94);
+    vec3 coldCol = mix(coldSlate, coldGraphite, smoothstep(0.22, 0.62, baseCold));
+    vec3 hotCol = mix(warmYellow, whiteHot, smoothstep(0.55, 1.0, hotSig));
+    vec3 flirCol = mix(coldCol, hotCol, hotSig);
+    col = mix(flirCol, vec3(0.11, 0.15, 0.21), fogF * 0.22);
   } else {
     // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
     vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
@@ -602,8 +608,8 @@ void main() {
     float nLum = 0.06 + bankEdge * 0.18 + wave * 0.06 + shoreFoamBand * 0.14;
     col = vec3(nLum * 0.22, nLum * 0.86, nLum * 0.38);
   } else if (uFlir > 0.5) {
-    float fLum = 0.08 + bankEdge * 0.14 + wave * 0.05;
-    col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
+    float fLum = 0.22 + bankEdge * 0.18 + wave * 0.08;
+    col = vec3(fLum * 0.78, fLum * 0.92, fLum * 1.12);
   }
 
   gl_FragColor = vec4(col, uFrozen > 0.5 ? 0.96 : 0.90);
@@ -700,8 +706,8 @@ void main() {
     float nLum = 0.07 + tex.g * 0.18 + ndl * 0.10;
     col = vec3(nLum * 0.24, nLum * 0.88, nLum * 0.36);
   } else if (uFlir > 0.5) {
-    float fLum = 0.12 + tex.r * 0.14 + ndl * 0.06;
-    col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
+    float fLum = 0.24 + tex.r * 0.16 + ndl * 0.08;
+    col = vec3(fLum * 0.78, fLum * 0.92, fLum * 1.10);
   }
   gl_FragColor = vec4(col, 1.0);
 }
@@ -974,8 +980,16 @@ void main() {
     vec2 vigG = (uv - 0.5) * 1.42;
     col *= clamp(1.0 - dot(vigG, vigG) * 0.24, 0.68, 1.0);
   } else {
-    // Crisp thermal bloom on white-hot engines/fires without altering WHOT palette
-    col = clamp(col + bloom * (uBloomStrength * 0.35), 0.0, 1.0);
+    // Crisp thermal architectural edge enhancement + white-hot bloom on engines/fires (zero black void!)
+    float edgeBoost = 0.0;
+    if (uHasDepth > 0.5) {
+      float dC = linearizeDepth(texture2D(uDepthTex, uv).r);
+      float dR = linearizeDepth(texture2D(uDepthTex, uv + vec2(uTexelSize.x * 1.4, 0.0)).r);
+      float dU = linearizeDepth(texture2D(uDepthTex, uv + vec2(0.0, uTexelSize.y * 1.4)).r);
+      float dGrad = abs(dC - dR) + abs(dC - dU);
+      edgeBoost = smoothstep(0.20, 1.35, dGrad) * 0.16;
+    }
+    col = clamp(col + vec3(edgeBoost * 0.80, edgeBoost * 0.92, edgeBoost * 1.08) + bloom * (uBloomStrength * 0.42), 0.0, 1.0);
   }
 
   if (uAnalogGlitch > 0.01) {

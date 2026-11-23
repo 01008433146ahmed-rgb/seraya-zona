@@ -3520,7 +3520,7 @@ export class Renderer3D {
     // 5. Main Camera Pass
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     if (isNvgGreen) gl.clearColor(0.010, 0.038, 0.016, 1);
-    else if (isWhiteFlir) gl.clearColor(0.025, 0.032, 0.044, 1);
+    else if (isWhiteFlir) gl.clearColor(0.088, 0.115, 0.155, 1);
     else gl.clearColor(light.skyClear[0], light.skyClear[1], light.skyClear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -3559,10 +3559,15 @@ export class Renderer3D {
       gl.uniform3f(P.u[`uDynCol${li}`], dl.cr, dl.cg, dl.cb);
     }
 
-    if (useShadow && sh.shadowTex) {
+    // CRITICAL WebGL2 Feedback Loop Guard: ALWAYS rebind TEXTURE0 away from sh.sceneTex
+    // even when useShadow === false (e.g. WHOT FLIR thermal mode!), otherwise ANGLE rejects all pbrMain draws!
+    if (sh.shadowTex) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sh.shadowTex);
       gl.uniform1i(P.u.uShadowMap, 0);
+    } else {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
     // Bind seamless 512x512 REPEAT+MIPMAP+Aniso PBR Textures (7 total samplers < 16!)
@@ -4141,7 +4146,13 @@ export class Renderer3D {
     gl.uniform1f(Pc.u.uAnalogGlitch, this._analogGlitch || 0.0);
     gl.uniform1f(Pc.u.uTime, timeSec);
     drawQuad(Pc);
+    // Unbind FBO color/depth textures immediately after composite so next frame never forms a WebGL2 feedback loop!
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   _renderFx3D(state, dtMs, timeSec, P, mvp) {

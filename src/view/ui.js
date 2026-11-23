@@ -495,6 +495,8 @@ export class UIManager {
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
     this._el('missions-drawer')?.classList.add('hidden');
+    this._el('training-drawer')?.classList.add('hidden');
+    this._el('battle-guide-modal')?.classList.add('hidden');
     this._pendingGuardScenarioId = null;
     this.hideClickFeedback();
     this.updateHoverWarning(0, 0, '');
@@ -845,26 +847,38 @@ export class UIManager {
       }
       setTxt('menu-campaign-label', t(lang, 'menu.card_campaign_t'));
       setTxt('menu-campaign-desc', t(lang, 'menu.card_campaign_d'));
-      setTxt('menu-mode-missions', t(lang, 'menu.fp_all_ops'));
+      setTxt('menu-missions-label', t(lang, 'menu.fp_all_ops'));
+      setTxt('menu-missions-desc', t(lang, 'menu.mode_missions_d'));
 
       setTxt('menu-training-label', t(lang, 'menu.card_training_t'));
       setTxt('menu-training-desc', t(lang, 'menu.card_training_d', { done: doneCount, total: tutIds.length }));
+      setTxt('train-drawer-title', t(lang, 'menu.train_drawer_title'));
+      setTxt('train-drawer-sub', t(lang, 'menu.train_drawer_sub'));
       for (let li = 0; li < 3; li++) {
         const tutSc = TUTORIAL_SCENARIOS[li];
         const chip = this._el(`menu-tut-${li + 1}`);
         if (chip && tutSc) {
           const isDone = Boolean(this.progress?.completed?.[tutSc.id]);
-          chip.textContent = `${isDone ? '✓ ' : ''}${t(lang, 'menu.tut_chip', { n: li + 1 })}`;
+          const scTitle = t(lang, tutSc.nameKey);
+          const scSub = t(lang, tutSc.descKey || tutSc.subtitleKey || '');
+          const badge = isDone
+            ? `<span class="td-done-tag"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-10.5"/></svg>${t(lang, 'menu.tut_done_badge')}</span>`
+            : `<span class="td-step-tag">0${li + 1}</span>`;
+          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${t(lang, 'menu.tut_chip', { n: li + 1 })}: ${scTitle}</span>${badge}</span><span class="td-card-desc">${scSub}</span>`;
           chip.classList.toggle('done', isDone);
         }
       }
       const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
-      setTxt('menu-mode-puzzles', `${t(lang, 'menu.fp_puzzles')} ${pDoneCount}/8`);
+      const puzEl = this._el('menu-mode-puzzles');
+      if (puzEl) {
+        puzEl.innerHTML = `<span class="td-card-head"><span class="td-card-title">${t(lang, 'menu.mode_puzzles_t')}</span><span class="td-step-tag">${pDoneCount}/8</span></span><span class="td-card-desc">${t(lang, 'menu.mode_puzzles_d')}</span>`;
+      }
 
       const rotDone = Math.min(5, Object.keys(this.progress?.completed || {}).length);
+      const rotStr = t(lang, 'menu.rotation_badge', { cur: Math.max(5 - rotDone, 0), max: 5 });
       setTxt('menu-free-label', t(lang, 'menu.card_free_t'));
-      setTxt('menu-free-desc', t(lang, 'menu.card_free_d'));
-      setTxt('menu-rotation-badge', t(lang, 'menu.rotation_badge', { cur: Math.max(5 - rotDone, 0), max: 5 }));
+      setTxt('menu-free-desc', `${t(lang, 'menu.card_free_d')} • ${rotStr}`);
+      setTxt('menu-rotation-badge', rotStr);
 
       setTxt('menu-demo-label', t(lang, 'menu.card_demo_t'));
       setTxt('menu-demo-desc', t(lang, 'menu.card_demo_d'));
@@ -2414,15 +2428,15 @@ export class UIManager {
       gUlt.classList.toggle('active', gfxMode === '3d');
     }
 
-    // Compact Top-Bar Graphics Popover Button ("⚙ Графика: УЛЬТРА 3D ▾") + Action-Cam toggles + FPS
-    const gfxPopBtn = this._el('btn-gfx-popover');
-    if (gfxPopBtn) {
+    // Compact Top-Bar Graphics Popover Button (monochrome SVG gear, zero emoji)
+    const gfxPopLbl = this._el('btn-gfx-popover-lbl');
+    if (gfxPopLbl) {
       const modeName = gfxMode === '3d'
         ? t(lang, 'settings.gfx_ultra_t')
         : gfxMode === 'hd25d'
           ? t(lang, 'settings.gfx_med_t')
           : t(lang, 'settings.gfx_min_t');
-      gfxPopBtn.textContent = `⚙ ${t(lang, 'hud.gfx_popover_lbl', { mode: modeName })} ▾`;
+      gfxPopLbl.textContent = t(lang, 'hud.gfx_popover_lbl', { mode: modeName });
     }
     const popPresetLbl = this._el('gfx-pop-preset-lbl');
     if (popPresetLbl) popPresetLbl.textContent = t(lang, 'settings.gfx_label');
@@ -4285,6 +4299,8 @@ export class UIManager {
       chip?.addEventListener('click', (e) => {
         e.stopPropagation();
         this.handlers.onUiClick?.();
+        this._el('training-drawer')?.classList.add('hidden');
+        this._el('hero-start-tut1-btn')?.classList.remove('is-open');
         const tutSc = TUTORIAL_SCENARIOS[li];
         if (tutSc) this._startTutorialLesson(tutSc);
       });
@@ -4491,18 +4507,24 @@ export class UIManager {
     });
     this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      // Open Commander School 3-lesson picker so Lesson 1 (daytime) launches immediately in 1 click (never silently jumps into Lesson 3 night!)
-      this.titleTab = 'tutorial';
-      this.renderTitleScreen();
-      const drawer = this._el('missions-drawer');
-      if (drawer) {
-        drawer.classList.remove('hidden');
-        this._el('menu-mode-missions')?.classList.add('is-open');
-        drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      this._el('missions-drawer')?.classList.add('hidden');
+      this._el('menu-mode-missions')?.classList.remove('is-open');
+      const tDrawer = this._el('training-drawer');
+      if (tDrawer) {
+        const willOpen = tDrawer.classList.contains('hidden');
+        tDrawer.classList.toggle('hidden', !willOpen);
+        this._el('hero-start-tut1-btn')?.classList.toggle('is-open', willOpen);
       }
+    });
+    this._el('training-drawer-close')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
     });
     this._el('menu-mode-missions')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
       const drawer = this._el('missions-drawer');
       if (!drawer) return;
       const willOpen = drawer.classList.contains('hidden');
@@ -4523,14 +4545,21 @@ export class UIManager {
     });
     this._el('menu-mode-puzzles')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
       this.handlers.onOpenPuzzles?.();
     });
     this._el('menu-mode-hangar')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
       this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
     });
-    this._el('menu-mode-demo')?.addEventListener('click', () => {
+    this._el('menu-mode-demo')?.addEventListener('click', (e) => {
+      e.preventDefault();
       this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
       this.handlers.onStartCinemaDemo?.();
     });
     this._el('ng-train-btn')?.addEventListener('click', () => {
