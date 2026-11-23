@@ -1230,6 +1230,8 @@ export class Renderer3D {
     const payoffEndMs = jammed ? 4450 : 6150;
     const totalMs = jammed ? 4850 : 6600;
 
+    const fpvProfile = classifyFpvTargetProfile(spec.targetType || 'tnk', spec.state || this._lastState || null);
+
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 };
     this._fpvCam = {
       spec,
@@ -1258,7 +1260,7 @@ export class Renderer3D {
       smokePopped: false,
       autoStrike: false,
       hitZone: 'rear_turret',
-      fpvProfile: classifyFpvTargetProfile(spec.targetType || 'tnk', state),
+      fpvProfile,
       onHitZone: typeof spec.onHitZone === 'function' ? spec.onHitZone : null,
       onFinish: typeof spec.onFinish === 'function' ? spec.onFinish : null,
       flakCd: 0,
@@ -1282,9 +1284,9 @@ export class Renderer3D {
         slowMo: false,
         autoStrike: false,
         hitZone: 'rear_turret',
-        targetClass: classifyFpvTargetProfile(spec.targetType || 'tnk', state).targetClass,
-        autoBtnKey: classifyFpvTargetProfile(spec.targetType || 'tnk', state).autoBtnKey,
-        weakSpotKey: classifyFpvTargetProfile(spec.targetType || 'tnk', state).zones.center,
+        targetClass: fpvProfile.targetClass,
+        autoBtnKey: fpvProfile.autoBtnKey,
+        weakSpotKey: fpvProfile.zones.center,
         reticleX: 0.5,
         reticleY: 0.5,
         flashAlpha: 0,
@@ -2558,6 +2560,7 @@ export class Renderer3D {
 
   render(state, uiState = {}, dtMs = 16, timeSec = 0) {
     if (!this.available || !this.gl || !state || !state.grid) return;
+    this._lastState = state;
 
     const gl = this.gl;
     const sh = this.shaders;
