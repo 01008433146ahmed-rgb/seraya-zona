@@ -9,7 +9,9 @@ import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/h
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
-  shouldSkipSupplyTruckInQueue
+  shouldSkipSupplyTruckInQueue,
+  shouldShowTileInfoCard,
+  getUnitCombatRoleBadge
 } from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
@@ -434,10 +436,10 @@ export class UIManager {
     pill.className = `tone-${tone}`;
     pill.classList.remove('hidden');
     const wRect = wrap.getBoundingClientRect();
-    const pw = pill.offsetWidth || 240;
-    const ph = pill.offsetHeight || 28;
-    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) + 16));
-    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) + 18));
+    const pw = pill.offsetWidth || 220;
+    const ph = pill.offsetHeight || 24;
+    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) - pw * 0.5));
+    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) - ph - 38));
     pill.style.left = `${Math.round(left)}px`;
     pill.style.top = `${Math.round(top)}px`;
   }
@@ -2370,6 +2372,14 @@ export class UIManager {
     }
 
     const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
+    const isEnemyTurnNow = Boolean(!isPlayerTurn && !state.over && !uiState?.cinemaDemoActive);
+    const gsEl = this._el('game-screen');
+    if (gsEl) gsEl.classList.toggle('enemy-turn-active', isEnemyTurnNow);
+    const etBanner = this._el('enemy-turn-banner');
+    if (etBanner) {
+      etBanner.textContent = t(lang, 'hud.enemy_turn_banner');
+      etBanner.classList.toggle('hidden', !isEnemyTurnNow);
+    }
     const endBtn = this._el('btn-end-turn');
     const endNudge = this._el('end-turn-nudge');
     const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
@@ -2923,9 +2933,11 @@ export class UIManager {
 
   _renderTileTelemetry(state, uiState) {
     const el = this._el('tile-telemetry');
+    const legacyTileInfo = this._el('tile-info');
+    if (legacyTileInfo) legacyTileInfo.classList.add('hidden');
     if (!el) return;
     const hover = state.hoverTile;
-    if (!hover) {
+    if (!hover || uiState?.cinemaDemoActive) {
       el.classList.add('hidden');
       return;
     }
@@ -2957,6 +2969,21 @@ export class UIManager {
       urban_block: 'terrain.urban_block.bonus'
     };
     const bonusKey = tDef.bonusKey || bonusKeyMap[tile.type] || null;
+
+    // Quietly update bottom #hint-bar with hovered terrain & cover so top-left never blinks!
+    const hintBar = this._el('hint-bar');
+    if (hintBar) {
+      const covTxt = bonusKey ? t(lang, bonusKey) : t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) });
+      const baseHint = hintBar.dataset.baseHint || hintBar.textContent || '';
+      if (!hintBar.dataset.baseHint && baseHint) hintBar.dataset.baseHint = baseHint;
+      hintBar.textContent = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt} • ${t(lang, 'hud.hint_alt_tile')}`;
+    }
+
+    // Hide giant black tile card in battle by default; reveal ONLY while holding Alt!
+    if (!shouldShowTileInfoCard(uiState)) {
+      el.classList.add('hidden');
+      return;
+    }
     let parts = [
       `<b>[${hover.x},${hover.y}]</b>`,
       `<span>${t(lang, tDef.nameKey)}</span>`,
@@ -3296,6 +3323,10 @@ export class UIManager {
                   ? 'era'
                   : '';
     const matchupHtml = buildMatchupHtml(u.typeId, lang, false);
+    const roleBadge = getUnitCombatRoleBadge(u.typeId);
+    const roleBadgeHtml = roleBadge
+      ? `<div class="role-combat-badge role-tone-${roleBadge.tone}">${t(lang, roleBadge.labelKey)}</div>`
+      : '';
 
     box.innerHTML = `
       ${enemyScanHtml}
@@ -3306,6 +3337,7 @@ export class UIManager {
           <div class="insp-sub">${stars}${t(lang, `rank.${rankNum}`)}</div>
         </div>
       </div>
+      ${roleBadgeHtml}
       <div class="stat-bars">${barsHtml}</div>
       ${(() => {
         if (def.staticObj || def.oneShot || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return '';
@@ -3593,6 +3625,15 @@ export class UIManager {
       } else {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
+
+        // High-contrast combat role badge in #center-ability-bar header ("WHO IT BEATS / HOW TO USE")
+        const cbarRole = getUnitCombatRoleBadge(u.typeId);
+        if (cbarRole) {
+          const roleEl = document.createElement('div');
+          roleEl.className = `role-combat-badge cbar-role-head role-tone-${cbarRole.tone}`;
+          roleEl.textContent = t(lang, cbarRole.labelKey);
+          centerBar.appendChild(roleEl);
+        }
 
         // Post-salvo calm reminder for fire-support crews (`mor`, `fpv`, `fpv_fiber`, `atg`, `mrl`)
         if (isFireSupportCrew(u) && u.acted && (u.ap || 0) >= 1) {

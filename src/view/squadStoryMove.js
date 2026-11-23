@@ -1023,16 +1023,17 @@ export class StoryMoveCameraController {
     const rightZ = fwdX;
 
     const isArmor = s.unitType === 'tnk' || s.unitType === 'apc' || s.unitType === 'ifv';
-    // Low war-correspondent framing: 1.65–2.15m off the ground!
-    const backDist = isArmor ? 3.55 : s.reason === 'assault_building' ? 2.85 : 2.65;
+    // Elevated tactical follow framing (9.5–11.0m off ground!) so camera NEVER hits grey building walls
+    // and keeps smooth rooftop cutaway over the moving squad!
+    const backDist = isArmor ? 9.8 : s.reason === 'assault_building' ? 8.8 : 9.0;
     const sideSign = (s.plan.controlPoints[s.plan.controlPoints.length - 1]?.ox || 0) >= 0 ? -1 : 1;
-    const sideDist = (isArmor ? 1.48 : 1.12) * sideSign;
-    const camHeight = isArmor ? 2.12 : s.reason === 'assault_building' ? 1.88 : 1.72;
+    const sideDist = (isArmor ? 2.8 : 2.4) * sideSign;
+    const camHeight = isArmor ? 10.6 : s.reason === 'assault_building' ? 9.8 : 9.4;
 
-    // Subtle cameraman running step cadence + natural breathing (organic reportage feel!)
+    // Gentle tactical drone stabilization sway
     const runCadence = prog < 0.88 ? 1.0 : 0.25;
-    const stepBobY = Math.sin(timeSec * 13.5) * 0.036 * runCadence + Math.sin(timeSec * 2.4) * 0.018;
-    const stepSwaySide = Math.cos(timeSec * 6.75) * 0.028 * runCadence;
+    const stepBobY = Math.sin(timeSec * 3.2) * 0.06 * runCadence;
+    const stepSwaySide = Math.cos(timeSec * 2.4) * 0.05 * runCadence;
 
     const goalEye = [
       sp.wx - fwdX * backDist + rightX * (sideDist + stepSwaySide),

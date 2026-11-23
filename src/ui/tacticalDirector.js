@@ -96,6 +96,65 @@ export function shouldSkipSupplyTruckInQueue(state, unit) {
   return isArmyAmmoFull(state, unit.team || 'player', 0.95);
 }
 
+/**
+ * Tile telemetry card (`#tile-telemetry` / `#tile-info`) is hidden by default during battle
+ * so it doesn't blink in the top-left corner on every mouse move; shown ONLY when Alt is held
+ * (and never in Cinema Demo mode).
+ */
+export function shouldShowTileInfoCard(uiState = {}) {
+  if (!uiState || uiState.cinemaDemoActive) return false;
+  return Boolean(uiState.altHeld);
+}
+
+/**
+ * Single-Strike Guarantee: hard-blocks secondary action cameras (`ReelShotCam / StoryMoveCam / DuelCam`)
+ * whenever a strike was ALREADY shown via `InWorldFpvStrike` (or is an FPV/bomber drone strike).
+ */
+export function shouldBlockSecondaryStrikeCam(attackerOrType, opts = {}) {
+  if (opts?.handledByInWorldFpv || opts?.fpvCamActive) return true;
+  const typeId = typeof attackerOrType === 'string' ? attackerOrType : attackerOrType?.typeId;
+  return typeId === 'fpv' || typeId === 'fpv_fiber' || typeId === 'bmb' || typeId === 'aid';
+}
+
+/**
+ * Instant-read tactical role badge ("WHO IT BEATS / HOW TO USE IT") shown at the top of the
+ * right-hand unit card AND in the `#center-ability-bar` header.
+ */
+export function getUnitCombatRoleBadge(typeId) {
+  switch (typeId) {
+    case 'fpv':
+    case 'fpv_fiber':
+    case 'atg':
+      return { labelKey: 'role.badge.anti_armor', tone: 'amber' };
+    case 'mor':
+    case 'mrl':
+    case 'art':
+      return { labelKey: 'role.badge.indirect_fire', tone: 'orange' };
+    case 'inf':
+    case 'ass':
+    case 'par':
+      return { labelKey: 'role.badge.assault_inf', tone: 'emerald' };
+    case 'eng':
+      return { labelKey: 'role.badge.sappers', tone: 'cyan' };
+    case 'rec':
+    case 'uav':
+    case 'sat':
+      return { labelKey: 'role.badge.recon_uav', tone: 'sky' };
+    case 'tnk':
+    case 'apc':
+    case 'ifv':
+    case 'tec':
+      return { labelKey: 'role.badge.armor_spear', tone: 'blue' };
+    case 'supply_truck':
+      return { labelKey: 'role.badge.supply', tone: 'sky' };
+    case 'ew':
+    case 'rer_station':
+      return { labelKey: 'role.badge.ew_sigint', tone: 'purple' };
+    default:
+      return null;
+  }
+}
+
 export const COVER_TERRAIN_SET = new Set([
   'building', 'ruins', 'trench', 'bunker', 'forest'
 ]);

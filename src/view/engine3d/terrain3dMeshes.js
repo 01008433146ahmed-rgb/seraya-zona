@@ -1669,12 +1669,26 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       } else if (tType === 'bunker') {
         addFieldBunker3D(solid, cx, groundY, cz);
       } else if (tType === 'minefield') {
-        for (let m = 0; m < 4; m++) {
-          const mx = cx + (rng() - 0.5) * 1.25;
-          const mz = cz + (rng() - 0.5) * 1.25;
-          solid.addCylinder(mx, sampleGroundY(mx, mz) + 0.025, mz, 0.11, 0.12, 0.05, 'y', 7, [0.22, 0.24, 0.18], { spec: 0.08 });
+        // High-visibility 3D anti-tank mine cluster (5 TM-62 discs + bright crimson/amber fuse caps + twin hazard stakes!)
+        const mineOffsets = [
+          [-0.46, -0.34], [0.44, -0.28], [0.0, 0.04], [-0.38, 0.42], [0.48, 0.38]
+        ];
+        for (let m = 0; m < mineOffsets.length; m++) {
+          const mx = cx + mineOffsets[m][0];
+          const mz = cz + mineOffsets[m][1];
+          const my = sampleGroundY(mx, mz);
+          // Outer heavy steel/olive mine body
+          solid.addCylinder(mx, my + 0.06, mz, 0.22, 0.24, 0.11, 'y', 8, [0.24, 0.28, 0.18], { spec: 0.20, heat: 0.35 });
+          // Bright crimson-yellow fuse pressure plate so mines pop unmistakably on roads & grass!
+          solid.addCylinder(mx, my + 0.13, mz, 0.11, 0.12, 0.05, 'y', 8, [0.96, 0.26, 0.16], { spec: 0.30, heat: 0.92 });
+          solid.addCylinder(mx, my + 0.16, mz, 0.05, 0.05, 0.03, 'y', 6, [0.98, 0.84, 0.18], { spec: 0.40, heat: 0.96 });
         }
-        solid.addCylinder(cx - 0.65, sampleGroundY(cx - 0.65, cz - 0.65) + 0.16, cz - 0.65, 0.015, 0.015, 0.32, 'y', 4, [0.64, 0.18, 0.15], { spec: 0.14 });
+        // Twin diagonal yellow-red hazard stakes with triangular warning flags
+        for (const [sx, sz] of [[-0.78, -0.72], [0.78, 0.72]]) {
+          const sy = sampleGroundY(cx + sx, cz + sz);
+          solid.addCylinder(cx + sx, sy + 0.34, cz + sz, 0.032, 0.036, 0.68, 'y', 6, [0.94, 0.78, 0.14], { spec: 0.22, heat: 0.82 });
+          solid.addBox(cx + sx + 0.14, sy + 0.58, cz + sz, 0.28, 0.18, 0.03, [0.95, 0.18, 0.14], { spec: 0.24, heat: 0.95 });
+        }
       } else if (tType === 'grass') {
         if (weather === 'mud_thaw' && rng() < 0.22) {
           const px = cx + (rng() - 0.5) * 0.85;
@@ -1893,4 +1907,42 @@ export function buildEwDome3DMesh(radiusTiles = 3) {
   const r = Math.max(1.2, radiusTiles * TILE_WORLD_SIZE);
   mb.addHemisphere(0, 0, 0, r, 8, 24, [0.64, 0.28, 0.96], 3.0, 1.0, false);
   return mb;
+}
+
+/**
+ * Volumetric 3D semicircular sandbag parapet wall placed around any entrenched squad (`u.entrenched === true`).
+ * Zero extra textures — pure vertex-colored geometry batched through the existing solid shader!
+ */
+export function buildEntrenchedParapet3D() {
+  const mb = new MeshBuilder3D();
+  const bagCol1 = [0.76, 0.67, 0.48];
+  const bagCol2 = [0.68, 0.59, 0.42];
+  const earthCol = [0.36, 0.30, 0.22];
+  const stakeCol = [0.32, 0.22, 0.14];
+
+  // Semicircular earth berm base (11 segments sweeping 215 degrees around front & flanks)
+  const segs = 11;
+  const r = 0.86;
+  const startAng = -Math.PI * 0.60;
+  const endAng = Math.PI * 0.60;
+  for (let i = 0; i < segs; i++) {
+    const t = i / (segs - 1);
+    const ang = startAng + (endAng - startAng) * t;
+    const cx = Math.cos(ang) * r;
+    const cz = Math.sin(ang) * r;
+    const rotY = -ang;
+    // Lower earthen parapet rim
+    mb.addBox(cx, 0.09, cz, 0.24, 0.18, 0.34, earthCol, { rotY, taperTopX: 0.78, spec: 0.06 });
+    // Course 1 sandbag
+    mb.addBox(cx, 0.24, cz, 0.19, 0.13, 0.31, i % 2 === 0 ? bagCol1 : bagCol2, { rotY, taperTopX: 0.88, spec: 0.10 });
+    // Course 2 upper sandbag (staggered)
+    if (i > 0 && i < segs - 1) {
+      mb.addBox(cx * 0.98, 0.36, cz * 0.98, 0.17, 0.12, 0.27, i % 2 === 0 ? bagCol2 : bagCol1, { rotY, taperTopX: 0.86, spec: 0.10 });
+    }
+    // Timber revetment stakes on inner rim
+    if (i % 2 === 0) {
+      mb.addCylinder(cx * 0.84, 0.22, cz * 0.84, 0.024, 0.026, 0.44, 'y', 5, stakeCol, { spec: 0.08 });
+    }
+  }
+  return mb.build();
 }

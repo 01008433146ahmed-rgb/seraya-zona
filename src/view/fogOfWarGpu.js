@@ -42,24 +42,23 @@ const FOG_FRAG = /* glsl */ `
     if (uv.x < -0.02 || uv.x > 1.02 || uv.y < -0.02 || uv.y > 1.02) discard;
 
     vec2 fogSample = texture2D(uFogTex, clamp(uv, 0.0, 1.0)).rg;
-    float visible  = smoothstep(0.18, 0.82, fogSample.r); // 1 = active LOS
-    float explored = smoothstep(0.18, 0.82, fogSample.g); // 1 = map memory
+    float visible  = smoothstep(0.10, 0.90, fogSample.r); // 1 = active LOS
+    float explored = smoothstep(0.10, 0.90, fogSample.g); // 1 = map memory
 
     if (visible > 0.98) discard;
 
-    // Cold tactical slate-blue tint on previously scouted "map memory" tiles;
-    // deeper slate-navy shroud on unexplored sectors
-    vec3 memoryColor     = uFlir > 0.5 ? vec3(0.05, 0.07, 0.09) : vec3(0.07, 0.13, 0.20);
-    vec3 unexploredColor = uFlir > 0.5 ? vec3(0.02, 0.03, 0.04) : vec3(0.03, 0.06, 0.10);
+    // Soft translucent dark-slate haze (alpha ~ 0.68 on unexplored) so city blocks & road outlines remain gently readable
+    vec3 memoryColor     = uFlir > 0.5 ? vec3(0.06, 0.08, 0.11) : vec3(0.10, 0.16, 0.24);
+    vec3 unexploredColor = uFlir > 0.5 ? vec3(0.04, 0.06, 0.08) : vec3(0.08, 0.13, 0.20);
 
     vec3 fogRgb = mix(unexploredColor, memoryColor, explored);
-    float fogAlpha = mix(0.84, 0.52, explored) * (1.0 - visible);
+    float fogAlpha = mix(0.68, 0.42, explored) * (1.0 - visible);
 
     // Subtle soft glowing recon frontier rim where active LOS transitions to memory
     float frontier = visible * (1.0 - visible) * 4.0;
-    fogRgb += vec3(0.14, 0.44, 0.62) * frontier * 0.25;
+    fogRgb += vec3(0.16, 0.48, 0.68) * frontier * 0.22;
 
-    gl_FragColor = vec4(fogRgb, clamp(fogAlpha, 0.0, 0.88));
+    gl_FragColor = vec4(fogRgb, clamp(fogAlpha, 0.0, 0.70));
   }
 `;
 

@@ -3316,20 +3316,21 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'explosion') {
-        if (!this.renderer3d?.isFpvCamActive?.()) {
+        const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
+        if (!fpv3dActive) {
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
+          this.animations.push({
+            kind: 'delayed_explosion',
+            x: ev.x,
+            y: ev.y,
+            scale: ev.scale || 1,
+            elapsed: 0,
+            delay: projectileEndMs > 0 ? projectileEndMs * 0.85 : 0,
+            duration: 100,
+            triggered: false,
+            blocking: true
+          });
         }
-        this.animations.push({
-          kind: 'delayed_explosion',
-          x: ev.x,
-          y: ev.y,
-          scale: ev.scale || 1,
-          elapsed: 0,
-          delay: projectileEndMs > 0 ? projectileEndMs * 0.85 : 0,
-          duration: 100,
-          triggered: false,
-          blocking: true
-        });
       } else if (ev.type === 'damage') {
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
@@ -3533,6 +3534,7 @@ export class Renderer {
       this._pendingCutaways = [];
       impactCutaway.dismiss();
       if (this.pipWrap) this.pipWrap.classList.add('hidden');
+      spec._usedInWorldFpv = true;
       this.renderer3d.startInWorldFpvStrike(spec);
       if (typeof document !== 'undefined') {
         const ctrl = document.getElementById('fpv3d-controls');
@@ -4453,6 +4455,43 @@ export class Renderer {
           font: 'bold 13px system-ui, -apple-system, sans-serif'
         });
       }
+    }
+
+    // 1a-mine. Pulsing yellow-red "МИНЫ" beacons above every visible/friendly minefield tile in 3D!
+    if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.grid)) {
+      const mineLbl = t(lang, 'hud.mine_beacon');
+      const mPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
+      ctx.save();
+      ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
+      const mw = ctx.measureText(mineLbl).width + 14;
+      const mh = 18;
+      for (let gy = 0; gy < state.height; gy++) {
+        for (let gx = 0; gx < state.width; gx++) {
+          const mt = state.grid[gy]?.[gx];
+          if (!mt || mt.type !== 'minefield') continue;
+          const visibleMine =
+            mt.mineOwner === 'player' ||
+            (Array.isArray(mt.mineDetectedBy) && mt.mineDetectedBy.includes('player'));
+          if (!visibleMine) continue;
+          const sp = this.renderer3d.projectTileToScreen(state, gx, gy, 0.92);
+          if (!sp || !sp.visible) continue;
+          const mx0 = sp.x - mw * 0.5;
+          const my0 = sp.y - mh * 0.5;
+          ctx.fillStyle = `rgba(127, 29, 29, ${(0.88 * mPulse).toFixed(2)})`;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(mx0, my0, mw, mh, 4);
+          else ctx.rect(mx0, my0, mw, mh);
+          ctx.fill();
+          ctx.strokeStyle = `rgba(250, 204, 21, ${(0.85 + 0.15 * mPulse).toFixed(2)})`;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#fef08a';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mineLbl, sp.x, sp.y + 0.5);
+        }
+      }
+      ctx.restore();
     }
 
     // 1a-sup. Blue "НУЖЕН БК" markers over allies needing resupply whenever Supply Truck is selected!
@@ -6834,8 +6873,8 @@ export class Renderer {
 
     const hw = TILE_W * 0.5;
     const hh = TILE_H * 0.5;
-    const fillCol = isFlir ? 'rgba(6, 8, 10, 0.78)' : 'rgba(7, 11, 18, 0.72)';
-    const strokeCol = isFlir ? 'rgba(220, 230, 240, 0.06)' : 'rgba(56, 189, 248, 0.08)';
+    const fillCol = isFlir ? 'rgba(12, 16, 22, 0.64)' : 'rgba(18, 30, 46, 0.66)';
+    const strokeCol = isFlir ? 'rgba(220, 230, 240, 0.03)' : 'rgba(56, 189, 248, 0.04)';
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         if (!fog[y]?.[x]) continue;

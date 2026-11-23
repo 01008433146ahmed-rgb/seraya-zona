@@ -90,7 +90,8 @@ import {
   buildCenterAbilityBarSpecs,
   evaluateUnitAutoSwitchEligibility,
   shouldSkipSupplyTruckInQueue,
-  isFireSupportCrew
+  isFireSupportCrew,
+  shouldBlockSecondaryStrikeCam
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
@@ -169,6 +170,7 @@ export class GameLoop {
       turnStepTracker: { reconDone: false, coverDone: false, strikeDone: false, supplyDone: false },
       turnSequenceState: null,
       heldUnitIds: this._heldUnitIdsThisTurn,
+      altHeld: false,
       canUseHq: (id) => this._canUseHq(id)
     };
 
@@ -322,7 +324,25 @@ export class GameLoop {
     trackAbilityHover(document.getElementById('unit-actions'));
     trackAbilityHover(document.getElementById('unit-actions-secondary'));
     window.addEventListener('resize', () => this.renderer?.resize());
-    window.addEventListener('keydown', (e) => this._handleKeyDown(e));
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Alt' && !this.uiState.altHeld) {
+        this.uiState.altHeld = true;
+        if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
+      }
+      this._handleKeyDown(e);
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt' && this.uiState.altHeld) {
+        this.uiState.altHeld = false;
+        if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
+      }
+    });
+    window.addEventListener('blur', () => {
+      if (this.uiState.altHeld) {
+        this.uiState.altHeld = false;
+        if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
+      }
+    });
     this._bindLifecyclePauseGuards();
 
     this.ui.setProgress?.(this.profile);
@@ -673,13 +693,17 @@ export class GameLoop {
     }
   }
 
-  _triggerDuelOrSnapshot(attacker, snap, res, tx, ty) {
+  _triggerDuelOrSnapshot(attacker, snap, res, tx, ty, opts = {}) {
     if (!this.renderer || !attacker || !this.state || !snap) return;
     const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
     const fullSnap = { ...snap, killed };
     const is3d = this.uiState.graphicsMode === '3d';
     const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
-    if (is3d && !fpvActive && this.uiState.duelCamEnabled !== false && attacker.team === 'player') {
+    const blockSecondary = shouldBlockSecondaryStrikeCam(attacker, {
+      fpvCamActive: fpvActive,
+      handledByInWorldFpv: Boolean(opts?.handledByInWorldFpv)
+    });
+    if (is3d && !blockSecondary && this.uiState.duelCamEnabled !== false && attacker.team === 'player') {
       const triggered = this.renderer.triggerActionDuelCam(this.state, attacker, fullSnap, { killed });
       if (triggered) return;
     }
@@ -2743,8 +2767,10 @@ export class GameLoop {
       soundEngine.playDrone(def.controlLink === 'fiber_optic');
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
-    this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
-    this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty);
+    const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
+    this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
+      handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv)
+    });
     if (areaSnaps.length > 0) {
       this._registerAreaPreStrikeGhosts(areaSnaps, res, 580);
     }
@@ -3310,8 +3336,10 @@ export class GameLoop {
             soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
           }
           soundEngine.playShot(suDef.warhead, suDef.spriteType);
-          this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy);
-          this._triggerDuelOrSnapshot(su, preSnap, res, x, y);
+          const pipSpec2 = this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy);
+          this._triggerDuelOrSnapshot(su, preSnap, res, x, y, {
+            handledByInWorldFpv: Boolean(pipSpec2?._usedInWorldFpv)
+          });
           if (areaSnaps.length > 0) {
             this._registerAreaPreStrikeGhosts(areaSnaps, res, 580);
           }

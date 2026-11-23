@@ -538,26 +538,17 @@ export class PreBattleFlyover {
       };
     }
 
-    // 3. Phase & Soft 1.4s Final Overview Hold + Dip-to-Black Curtain Curve
+    // 3. Phase & Soft 1.4s Final Overview Hold — ZERO black screen curtain between flyover and 4-diorama tablet!
     const holdEnd = this.holdEndSec ?? this.sweepEndSec;
     if (tSec < this.sweepEndSec) {
       this.phase = 'sweep';
       this.fadeAlpha = 0;
     } else if (tSec < holdEnd) {
       this.phase = 'hold';
-      // Gentle cinematic fade begins only in the final 0.55s of the 1.4s hold so labels never cut abruptly
-      const tailStart = Math.max(this.sweepEndSec + 0.55, holdEnd - 0.55);
-      this.fadeAlpha = 0.28 * smoothstep(tailStart, holdEnd, tSec);
-    } else if (tSec < this.revealStartSec) {
-      this.phase = 'dip';
-      if (tSec < this.swapSec) {
-        this.fadeAlpha = lerp(0.28, 1.0, smoothstep(holdEnd, this.swapSec - 0.03, tSec));
-      } else {
-        this.fadeAlpha = 1.0;
-      }
+      this.fadeAlpha = 0;
     } else {
       this.phase = 'reveal';
-      this.fadeAlpha = 1.0 - smoothstep(this.revealStartSec, this.totalSec, tSec);
+      this.fadeAlpha = 0;
     }
 
     // Determine active chapter for HUD title & card spotlighting
@@ -916,39 +907,7 @@ export class PreBattleFlyover {
       this._drawUavTelemetryFrame(ctx, W, H, lang, scName, L.unitPoses.size, timeSec);
     }
 
-    // 2. Smooth Dip-to-Black Curtain + Deployment Status Caption (11.5–12.5s)
-    if (this.fadeAlpha > 0.005) {
-      ctx.globalAlpha = clamp(this.fadeAlpha, 0, 1);
-      ctx.fillStyle = '#070b10';
-      ctx.fillRect(0, 0, W, H);
-
-      if (this.fadeAlpha > 0.35) {
-        const txtAlpha = smoothstep(0.35, 0.85, this.fadeAlpha);
-        ctx.globalAlpha = txtAlpha;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        const statusText = t(lang, 'flyover.deploying');
-        ctx.font = '700 17px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = '#e8eef4';
-        ctx.fillText(statusText, W * 0.5, H * 0.5 - 6);
-
-        const barW = Math.min(280, W * 0.45);
-        const barX = (W - barW) * 0.5;
-        const barY = H * 0.5 + 16;
-        const holdEnd = this.holdEndSec ?? this.sweepEndSec;
-        const p = clamp(
-          (this.elapsedSec - holdEnd) / Math.max(0.2, this.totalSec - holdEnd),
-          0,
-          1
-        );
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
-        ctx.fillRect(barX, barY, barW, 3);
-        ctx.fillStyle = '#e0ae4e';
-        ctx.fillRect(barX, barY, barW * p, 3);
-      }
-    }
-
+    // Seamless handoff directly onto live 3D battlefield (zero black "DEPLOYING..." curtain!)
     ctx.restore();
   }
 

@@ -9,7 +9,7 @@
 import { getAliveUnits, getSelectedUnit, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { UNIT_TYPES } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec } from '../../ui/tacticalDirector.js';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -38,7 +38,8 @@ import {
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
-  buildEwDome3DMesh
+  buildEwDome3DMesh,
+  buildEntrenchedParapet3D
 } from './terrain3dMeshes.js';
 import { getUnitRig3D } from './unitCatalog3d.js';
 import { PreBattleFlyover } from '../preBattleFlyover.js';
@@ -634,6 +635,12 @@ export class Renderer3D {
   triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
     if (!this.available || !state || !attacker || !targetSnap) return false;
     if (this._fpvCam || this.isPreBattleFlyoverActive()) return false;
+    if (shouldBlockSecondaryStrikeCam(attacker, { fpvCamActive: Boolean(this._fpvCam), handledByInWorldFpv: Boolean(res?.handledByInWorldFpv) })) {
+      return false;
+    }
+    const targetKey = `${targetSnap.uid ?? 't'}:${targetSnap.x},${targetSnap.y}`;
+    const recentFpvTs = this._fpvHandledTargets?.get(targetKey) || 0;
+    if (recentFpvTs && (Date.now() - recentFpvTs) < 10000) return false;
     const aDef = UNIT_TYPES[attacker.typeId];
     if (!aDef) return false;
     const eligible = ['mor', 'mrl', 'tos', 'art', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'ass', 'inf', 'eng', 'snk', 'par', 'sam'];
@@ -1292,6 +1299,12 @@ export class Renderer3D {
 
   startInWorldFpvStrike(spec) {
     if (!spec || !this.available) return false;
+    // Strictly ONE strike = ONE explosion scene: cancel any competing Duel/Reel/Story camera immediately!
+    this._duelCam = null;
+    this._reelShotCam = null;
+    this._storyCam?.reset?.();
+    if (!this._fpvHandledTargets) this._fpvHandledTargets = new Map();
+    this._fpvHandledTargets.set(`${spec.targetUid ?? 't'}:${spec.toX ?? 0},${spec.toY ?? 0}`, Date.now());
     const isFiber = spec.mode === 'fpv_fiber' || spec.attackerType === 'fpv_fiber';
     const isFlirDrop = spec.mode === 'bomber_flir' || spec.attackerType === 'bmb';
     const fromX = spec.fromX ?? Math.max(0, (spec.toX ?? 6) - 4);
@@ -2367,8 +2380,8 @@ export class Renderer3D {
                   ? -0.14
                   : 0.18;
             const hasCache = pickupSet.has(`${gx},${gy}`);
-            const fogCol3d = isNvg ? [0.008, 0.032, 0.014] : isFlir ? [0.09, 0.11, 0.14] : [0.03, 0.05, 0.08];
-            const fogAlpha3d = hasCache ? 0.18 : (isNvg ? 0.42 : isFlir ? 0.42 : 0.54);
+            const fogCol3d = isNvg ? [0.014, 0.042, 0.022] : isFlir ? [0.09, 0.11, 0.14] : [0.08, 0.13, 0.20];
+            const fogAlpha3d = hasCache ? 0.16 : (isNvg ? 0.40 : isFlir ? 0.40 : 0.48);
             batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
           }
         }
@@ -2740,18 +2753,20 @@ export class Renderer3D {
     this._ensureOverlayBuffer(state, uiState);
 
     // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
-    // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & Action Cams so stray mouse hover
-    // NEVER cuts down the 9-story block targeted in Demo Scene 2 before the mortar shell collapses it!
+    // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & FPV/Duel cams,
+    // while KEEPING building cutaway ACTIVE during StoryMoveCam so running squads NEVER disappear behind grey walls!
     const forceFullBuildings = Boolean(
       uiState.cinemaDemoActive ||
       uiState.isPanorama ||
       flyStep.active ||
       fpvStep.active ||
-      duelStep.active ||
-      storyStep.active
+      duelStep.active
     );
     const cutawayMode = forceFullBuildings ? 'full' : (uiState.buildingCutawayMode || 'auto');
-    const selForCut = forceFullBuildings ? null : getSelectedUnit(state);
+    const storyUnitForCut = storyStep.active && this._storyCam?.session?.unitId != null
+      ? (state.units || []).find((u) => u && u.alive && u.uid === this._storyCam.session.unitId) || null
+      : null;
+    const selForCut = forceFullBuildings ? null : (storyUnitForCut || getSelectedUnit(state));
     const hoverForCut = forceFullBuildings ? null : state.hoverTile;
     const fogForCut = state.fog?.player;
     const visibleUnitsForCut = forceFullBuildings
@@ -3279,6 +3294,22 @@ export class Renderer3D {
           tint: charred ? [0.46, 0.40, 0.36] : [1, 1, 1]
         });
         shadowDrawList.push({ buf, model });
+      }
+
+      // Volumetric 3D semicircular sandbag parapet around any entrenched ground squad (`u.entrenched === true`)!
+      if (!march && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
+        if (!this._entrenchParapetVerts) {
+          this._entrenchParapetVerts = buildEntrenchedParapet3D();
+        }
+        const parapetBuf = this.cache.getOrUpload('entrench:parapet', this._entrenchParapetVerts);
+        const parapetMat = mat4TRS(wx, wy + 0.01, wz, 0, baseYaw, 0, 1, 1, 1);
+        unitDrawCalls.push({
+          buf: parapetBuf,
+          model: parapetMat,
+          scars: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+          tint: [1, 1, 1]
+        });
+        shadowDrawList.push({ buf: parapetBuf, model: parapetMat });
       }
     }
 
