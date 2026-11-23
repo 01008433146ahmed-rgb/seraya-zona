@@ -19,13 +19,16 @@
 
 import { getTile, getUnitById, getAliveUnits, isInBounds } from '../core/state.js';
 import { getUnitType } from '../core/config.js';
+import { MapEngine } from '../core/map.js';
 import { clamp, lerp } from './engine3d/math3d.js';
 
 export const DEMO_LOOP_SEC = 44.0;
 export const DEMO_FADE_SEC = 0.40;
 export const DEMO_PAYOFF_HOLD_SEC = 1.60;
 export const DEMO_MAX_DRIFT_RAD_PER_SEC = (1.15 * Math.PI) / 180; // Strictly <= 1.2 deg/sec inside every scene!
-export const DEMO_SCENE3_MIN_TANK_APC_TILES = 4.0; // Enemy APC stops strictly >= 4 tiles before friendly tank!
+export const DEMO_SCENE2_LAUNCH_OFFSET_SEC = 0.85; // Camera holds on focus >= 0.7s BEFORE mortar shell launch!
+export const DEMO_SCENE2_FLIGHT_SEC = 2.15; // Smooth ballistic tracking before roof detonation at 12.0s!
+export const DEMO_SCENE3_MIN_TANK_APC_TILES = 4.0; // Enemy APC stops strictly 4..5 tiles down the same open street!
 
 export const DEMO_SCENES = Object.freeze([
   Object.freeze({ id: 'story_breach', num: 1, start: 0.0,  end: 9.0,  captionKey: 'demo.caption_breach',      shortKey: 'demo.scene_short_1' }),
@@ -74,29 +77,160 @@ export function clampDemoUrbanFocus(state, x, y, marginX = 5.0, marginY = 4.0) {
 }
 
 /**
- * Pure Scene 3 spacing guard: ensure Enemy APC sits strictly >= 4.0 tiles away from the friendly tank
- * along an open central street/ground tile (ZERO APC-inside-tank overlap!).
+ * Count how many capital building / bunker tiles intersect the straight line from (x0, y0) to (x1, y1).
+ * Must be STRICTLY 0 for Scene 3 Tank vs APC open-avenue engagement!
+ */
+export function countBlockingBuildingsOnLine(state, x0, y0, x1, y1) {
+  if (!state) return 0;
+  const steps = Math.max(8, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 6));
+  const visited = new Set();
+  let count = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const gx = Math.round(lerp(x0, x1, t));
+    const gy = Math.round(lerp(y0, y1, t));
+    const key = `${gx},${gy}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const tl = getTile(state, gx, gy);
+    if (tl && (tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker')) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Find a 100% unobstructed straight open avenue in central Bakhmut for Scene 3 Tank vs APC duel:
+ *   - `tankStart` -> `tankFire` (1 tile advance along the same avenue) -> `apcPos` (4..5 tiles ahead)
+ *   - ZERO `building` / `urban_block` / `water` tiles anywhere on the line AND `MapEngine.hasLos === true`!
+ */
+export function resolveScene3CleanAvenueDuel(state) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const cx = (W - 1) * 0.5;
+  const cy = (H - 1) * 0.5;
+  const dirs = [
+    [0, -1], // North along vertical avenue
+    [1, 0],  // East along horizontal avenue
+    [-1, 0], // West along horizontal avenue
+    [0, 1]   // South along vertical avenue
+  ];
+  const isOpenVehicleTile = (gx, gy) => {
+    if (!isInBounds(state, gx, gy)) return false;
+    const tl = getTile(state, gx, gy);
+    if (!tl) return false;
+    return tl.type !== 'building' && tl.type !== 'urban_block' && tl.type !== 'bunker' && tl.type !== 'water';
+  };
+
+  let best = null;
+  let bestScore = -1e9;
+
+  for (let gy = 2; gy <= H - 3; gy++) {
+    for (let gx = 2; gx <= W - 3; gx++) {
+      if (!isOpenVehicleTile(gx, gy)) continue;
+      for (const [dx, dy] of dirs) {
+        for (const fireDist of [4, 5]) {
+          const ax = gx + dx * fireDist;
+          const ay = gy + dy * fireDist;
+          if (ax < 2 || ax > W - 3 || ay < 2 || ay > H - 3) continue;
+          if (!isOpenVehicleTile(ax, ay)) continue;
+
+          // Verify every intermediate cell on the straight segment is open & building-free
+          let allClear = true;
+          let roadCount = 0;
+          for (let s = 0; s <= fireDist; s++) {
+            const sx = gx + dx * s;
+            const sy = gy + dy * s;
+            if (!isOpenVehicleTile(sx, sy)) {
+              allClear = false;
+              break;
+            }
+            if (getTile(state, sx, sy)?.type === 'road') roadCount++;
+          }
+          if (!allClear) continue;
+          if (countBlockingBuildingsOnLine(state, gx, gy, ax, ay) !== 0) continue;
+          if (!MapEngine.hasLos(state, gx, gy, ax, ay)) continue;
+
+          // Optional 1-tile start position right behind tankFire on the same open street
+          const backX = gx - dx;
+          const backY = gy - dy;
+          const hasBackStep =
+            backX >= 2 && backX <= W - 3 && backY >= 2 && backY <= H - 3 &&
+            isOpenVehicleTile(backX, backY) &&
+            countBlockingBuildingsOnLine(state, backX, backY, ax, ay) === 0 &&
+            MapEngine.hasLos(state, backX, backY, ax, ay);
+
+          const midX = (gx + ax) * 0.5;
+          const midY = (gy + ay) * 0.5;
+          const sc =
+            roadCount * 24 +
+            (hasBackStep ? 26 : 0) +
+            (dy === -1 ? 14 : 0) -
+            Math.hypot(midX - cx, midY - cy) * 5.5;
+
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = {
+              tankStart: hasBackStep ? { x: backX, y: backY } : { x: gx, y: gy },
+              tankFire: { x: gx, y: gy },
+              apcPos: { x: ax, y: ay },
+              dist: fireDist
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (best) return best;
+  return {
+    tankStart: { x: 6, y: 8 },
+    tankFire: { x: 6, y: 7 },
+    apcPos: { x: 6, y: 3 },
+    dist: 4
+  };
+}
+
+/**
+ * Pure Scene 3 spacing & clean-LOS guard: ensure Enemy APC sits strictly 4..5 tiles away from the friendly tank
+ * along an unobstructed line of sight with ZERO buildings (`countBlockingBuildingsOnLine === 0`).
  */
 export function resolveScene3ApcPosition(state, tankPos, currentApcPos, minTiles = DEMO_SCENE3_MIN_TANK_APC_TILES) {
   const W = state?.width || 18;
   const H = state?.height || 14;
   const tx = tankPos?.x ?? Math.floor(W * 0.5);
   const ty = tankPos?.y ?? Math.floor(H * 0.65);
-  if (currentApcPos && Math.hypot(currentApcPos.x - tx, currentApcPos.y - ty) >= minTiles) {
-    return { x: currentApcPos.x, y: currentApcPos.y, adjusted: false };
+  if (currentApcPos) {
+    const curDist = Math.hypot(currentApcPos.x - tx, currentApcPos.y - ty);
+    const curTl = getTile(state, currentApcPos.x, currentApcPos.y);
+    if (
+      curDist >= minTiles &&
+      curDist <= 5.5 &&
+      curTl &&
+      curTl.type !== 'water' &&
+      curTl.type !== 'building' &&
+      curTl.type !== 'urban_block' &&
+      countBlockingBuildingsOnLine(state, tx, ty, currentApcPos.x, currentApcPos.y) === 0 &&
+      MapEngine.hasLos(state, tx, ty, currentApcPos.x, currentApcPos.y)
+    ) {
+      return { x: currentApcPos.x, y: currentApcPos.y, adjusted: false };
+    }
   }
   let best = null;
   let bestScore = -1e9;
   for (let gy = 2; gy <= H - 3; gy++) {
-    for (let gx = 3; gx <= W - 4; gx++) {
+    for (let gx = 2; gx <= W - 3; gx++) {
       const dist = Math.hypot(gx - tx, gy - ty);
-      if (dist < minTiles) continue;
+      if (dist < minTiles || dist > 5.6) continue;
       const tl = getTile(state, gx, gy);
-      if (!tl || tl.type === 'water' || tl.type === 'building' || tl.type === 'urban_block') continue;
-      let sc = -Math.abs(dist - (minTiles + 0.25)) * 12;
-      if (tl.type === 'road') sc += 16;
+      if (!tl || tl.type === 'water' || tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker') continue;
+      if (countBlockingBuildingsOnLine(state, tx, ty, gx, gy) !== 0) continue;
+      if (!MapEngine.hasLos(state, tx, ty, gx, gy)) continue;
+      const straightAxis = (gx === tx || gy === ty) ? 28 : 0;
+      let sc = straightAxis - Math.abs(dist - 4.4) * 12;
+      if (tl.type === 'road') sc += 20;
       else if (tl.type === 'grass' || tl.type === 'crater') sc += 8;
-      // Prefer north of tank (downrange avenue)
       if (gy < ty) sc += 6;
       if (sc > bestScore) {
         bestScore = sc;
@@ -105,11 +239,8 @@ export function resolveScene3ApcPosition(state, tankPos, currentApcPos, minTiles
     }
   }
   if (best) return best;
-  return {
-    x: clamp(tx, 2, W - 3),
-    y: clamp(ty - Math.ceil(minTiles), 1, H - 2),
-    adjusted: true
-  };
+  const duel = resolveScene3CleanAvenueDuel(state);
+  return { x: duel.apcPos.x, y: duel.apcPos.y, adjusted: true };
 }
 
 /**
@@ -232,8 +363,11 @@ export function selectDemoActors(state) {
   const reds = getAliveUnits(state, 'enemy').filter((u) => u && u.typeId !== 'usv' && !getUnitType(u.typeId)?.staticObj);
 
   const footSquads = blues.filter((u) => u.typeId === 'ass' || u.typeId === 'inf');
-  const heroAssault = footSquads[0] || blues[0] || null;
-  const heroCacheSquad = footSquads[1] || footSquads[0] || blues[0] || null;
+  const heroAssault = blues.find((u) => u.typeId === 'ass') || footSquads[0] || blues[0] || null;
+  const heroCacheSquad =
+    blues.find((u) => u.typeId === 'inf' && u.uid !== heroAssault?.uid) ||
+    footSquads.find((u) => u.uid !== heroAssault?.uid) ||
+    heroAssault;
   const heroTank = blues.find((u) => u.typeId === 'tnk') || blues[0] || null;
   const heroApc = blues.find((u) => u.typeId === 'apc') || blues.find((u) => u.uid !== heroTank?.uid) || heroTank;
   const heroMortar = blues.find((u) => u.typeId === 'mor') || blues[1] || heroTank;
@@ -325,10 +459,22 @@ export function selectDemoActors(state) {
   // 4. Strictly central Bakhmut tile (>= 6 tiles from EVERY map border) for Scene 5 Fiber FPV Strike!
   const fpvCenterTargetPos = pickCentralBakhmutFpvTile(state, [assaultBldg, targetBldg], 6);
 
-  // 5. Enforce Scene 3 APC position strictly >= 4.0 tiles ahead of heroTank!
-  const tankAnchor = heroTank ? { x: heroTank.x, y: heroTank.y } : { x: Math.floor(W * 0.5), y: Math.floor(H * 0.65) };
-  const rawApcAnchor = scene1Apc ? { x: scene1Apc.x, y: scene1Apc.y } : { x: targetBldg.x, y: targetBldg.y };
-  const safeScene3ApcPos = resolveScene3ApcPosition(state, tankAnchor, rawApcAnchor, DEMO_SCENE3_MIN_TANK_APC_TILES);
+  // 5. Enforce Scene 3 Tank & Enemy APC strictly on ONE straight unobstructed open avenue (4..5 tiles, 0 buildings!)
+  const scene3Duel = resolveScene3CleanAvenueDuel(state);
+  const tankAnchor = scene3Duel.tankFire;
+  const safeScene3ApcPos = scene3Duel.apcPos;
+
+  // Separate open road tile >= 2 tiles from cachePos for Scene 4 Supply Truck (zero unit pile-up!)
+  let cacheSupplyPos = { x: clamp(cachePos.x + 2, 2, W - 3), y: cachePos.y };
+  for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [1, 1], [-1, 1]]) {
+    const sx = cachePos.x + dx;
+    const sy = cachePos.y + dy;
+    const stl = getTile(state, sx, sy);
+    if (stl && (stl.type === 'road' || stl.type === 'grass') && (sx !== cachePos.x || sy !== cachePos.y)) {
+      cacheSupplyPos = { x: sx, y: sy };
+      break;
+    }
+  }
 
   // 6. Precompute one fixed open-street baseYaw per scene so camera NEVER snaps between 30° bins mid-scene!
   const c1 = clampDemoUrbanFocus(state, assaultBldg.x, assaultBldg.y);
@@ -358,6 +504,8 @@ export function selectDemoActors(state) {
     scene4EnemyId: scene4Enemy?.uid ?? null,
     assaultBldg,
     cachePos,
+    cacheSupplyPos,
+    scene3Duel,
     targetBldg,
     mortarAdjEnemyPos,
     fpvCenterTargetPos,
@@ -421,14 +569,29 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     };
   }
 
-  // ── SCENE 2 (9.0 – 18.0s): 120mm Mortar Manual Load -> Tail-Chase -> 9-Story Roof Collapse + Hold! ──
+  // ── SCENE 2 (9.0 – 18.0s): Camera holds on focus 0.85s (>= 0.7s) BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
   if (sec < 18.0) {
     const mortarPos = resolvePos(demo.heroMortarId);
     const bldg = demo.targetBldg || demo.scene2TargetPos;
     const localSec = sec - 9.0;
-    const afterImpact = sec >= 11.4;
-    const rawTgtX = afterImpact ? bldg.x : lerp(mortarPos.x, bldg.x, smoothstep(9.0, 11.4, sec));
-    const rawTgtY = afterImpact ? bldg.y : lerp(mortarPos.y, bldg.y, smoothstep(9.0, 11.4, sec));
+    const launchSec = 9.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 9.85s (>= 0.70s pre-launch camera hold!)
+    const impactSec = launchSec + DEMO_SCENE2_FLIGHT_SEC;  // 12.00s
+    const startFocusX = lerp(mortarPos.x, bldg.x, 0.18);
+    const startFocusY = lerp(mortarPos.y, bldg.y, 0.18);
+    let rawTgtX = startFocusX;
+    let rawTgtY = startFocusY;
+    let tgtElev = 0.55;
+    if (sec >= impactSec) {
+      rawTgtX = bldg.x;
+      rawTgtY = bldg.y;
+      tgtElev = 1.15;
+    } else if (sec > launchSec) {
+      const trackP = smoothstep(launchSec, impactSec - 0.22, sec);
+      const arcP = clamp((sec - launchSec) / DEMO_SCENE2_FLIGHT_SEC, 0, 1);
+      rawTgtX = lerp(startFocusX, bldg.x, trackP);
+      rawTgtY = lerp(startFocusY, bldg.y, trackP);
+      tgtElev = lerp(0.55, 1.15, trackP) + Math.sin(arcP * Math.PI) * 0.85;
+    }
     const clamped2 = clampDemoUrbanFocus(state, rawTgtX, rawTgtY);
     const yaw = baseYaws[1] + localSec * DEMO_MAX_DRIFT_RAD_PER_SEC * 0.85;
     return {
@@ -440,11 +603,11 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       focusEntityId: mortarPos.uid ?? 'mortar_2',
       targetX: clamped2.x,
       targetY: clamped2.y,
-      targetElev: afterImpact ? 1.15 : 0.55,
+      targetElev: tgtElev,
       yaw,
       pitch: 0.55,
       distance: 14.2,
-      captionKey: sec < 11.4 ? 'demo.caption_mortar_load' : sec < 13.4 ? 'demo.caption_3' : 'demo.caption_4'
+      captionKey: sec < impactSec ? 'demo.caption_mortar_load' : sec < 14.0 ? 'demo.caption_3' : 'demo.caption_4'
     };
   }
 

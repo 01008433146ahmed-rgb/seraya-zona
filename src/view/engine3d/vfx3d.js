@@ -72,13 +72,17 @@ export class VfxSystem3D {
       x,
       y: y + 0.042,
       z,
-      radius,
+      radius: Math.min(0.68, radius * 0.50),
       rot: this._rnd() * Math.PI * 2,
-      alpha: 0.72
+      alpha: 0.26
     });
-    if (this._scorchMarks.length > 42) {
+    if (this._scorchMarks.length > 32) {
       this._scorchMarks.shift();
     }
+  }
+
+  clearScorchMarks() {
+    this._scorchMarks.length = 0;
   }
 
   /**

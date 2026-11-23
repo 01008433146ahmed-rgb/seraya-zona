@@ -227,7 +227,7 @@ const missingEn = ruKeys.filter((k) => !(k in I18N.en));
 const missingRu = enKeys.filter((k) => !(k in I18N.ru));
 check(missingEn.length === 0 && missingRu.length === 0, `100% RU/EN i18n parity (${ruKeys.length} keys)`);
 
-const coreDiff = execSync('git diff e1b5cc0..HEAD -- src/core/', { encoding: 'utf8' });
+const coreDiff = execSync('git diff e1b5cc0..HEAD -- src/core/', { encoding: 'utf8', windowsHide: true });
 check(coreDiff.length === 0, `git diff e1b5cc0..HEAD -- src/core/ is strictly 0 bytes (got ${coreDiff.length})`);
 
 const ms = Date.now() - t0;

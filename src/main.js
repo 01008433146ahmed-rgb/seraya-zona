@@ -95,6 +95,8 @@ import {
   shouldBlockSecondaryStrikeCam,
   AI_UNIT_STEP_WATCHDOG_MS,
   AUTO_BATTLE_STEP_WATCHDOG_MS,
+  AUTO_BATTLE_SPEEDS,
+  getAutoBattleStepTimings,
   AUTO_BATTLE_DOCTRINES,
   getAutoBattleDoctrine,
   evaluateBestAutoMove,
@@ -111,7 +113,10 @@ import {
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
   DEMO_LOOP_SEC,
+  DEMO_SCENE2_LAUNCH_OFFSET_SEC,
+  DEMO_SCENE2_FLIGHT_SEC,
   DEMO_SCENE3_MIN_TANK_APC_TILES,
+  resolveScene3CleanAvenueDuel,
   selectDemoActors,
   evaluateDemoFrame,
   resolveScene3ApcPosition
@@ -185,7 +190,8 @@ export class GameLoop {
       guideEnabled: saved.guideEnabled === true,
       flyoverEnabled: saved.flyoverEnabled !== false,
       autoCycleUnit: saved.autoCycleUnit !== false,
-      duelCamEnabled: saved.duelCamEnabled !== false,
+      duelCamEnabled: saved.duelCamV2Enabled === true,
+      impactCutawayEnabled: saved.impactCutawayEnabled === true,
       moveCamMode: saved.moveCamMode || 'mini_film',
       smartHqAuto: saved.smartHqAuto !== false,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
@@ -216,6 +222,7 @@ export class GameLoop {
       rearSupplyAuto: true,
       suppressedTiles: [],
       autoBattleActive: false,
+      isSpectatorAutoBattle: false,
       autoBattleDoctrine: 'urban_assault',
       autoBattlePaused: false,
       autoBattleSpeed: 1,
@@ -699,8 +706,11 @@ export class GameLoop {
   }
 
   toggleDuelCam() {
-    this.uiState.duelCamEnabled = this.uiState.duelCamEnabled === false;
-    this.profile = updateSavedSettings({ duelCamEnabled: this.uiState.duelCamEnabled });
+    this.uiState.duelCamEnabled = !this.uiState.duelCamEnabled;
+    this.profile = updateSavedSettings({
+      duelCamV2Enabled: this.uiState.duelCamEnabled,
+      duelCamEnabled: this.uiState.duelCamEnabled
+    });
     soundEngine.playRadioClick();
     if (!this.uiState.duelCamEnabled) this.renderer?.skipDuelCam?.();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
@@ -796,7 +806,7 @@ export class GameLoop {
       fpvCamActive: fpvActive,
       handledByInWorldFpv: Boolean(opts?.handledByInWorldFpv)
     });
-    if (is3d && !blockSecondary && this.uiState.duelCamEnabled !== false && attacker.team === 'player') {
+    if (is3d && !blockSecondary && this.uiState.duelCamEnabled === true && attacker.team === 'player') {
       const triggered = this.renderer.triggerActionDuelCam(this.state, attacker, fullSnap, { killed });
       if (triggered) return;
     }
@@ -2629,12 +2639,16 @@ export class GameLoop {
               console.warn('[AI Turn] Step visual/HUD error:', fxErr);
               this._forceCloseAiStepAnims();
             }
-            const abSpd = this._autoBattle?.active ? Math.max(1, this._autoBattle.speed || 1) : 1;
-            const rawWait = act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240;
-            const waitMs = Math.min(AI_UNIT_STEP_WATCHDOG_MS - 300, Math.round(rawWait / abSpd));
+            const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
+            const rawWait = act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 280;
+            const aiWatchdog = abSpd < 1 ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / abSpd) : AI_UNIT_STEP_WATCHDOG_MS;
+            const waitMs = Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
             await sleep(waitMs);
           })();
-          await runWithStepWatchdog(stepWork, AI_UNIT_STEP_WATCHDOG_MS, () => {
+          const aiStepLimit = this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
+            ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / 0.5)
+            : AI_UNIT_STEP_WATCHDOG_MS;
+          await runWithStepWatchdog(stepWork, aiStepLimit, () => {
             console.warn('[AI Turn] Step watchdog (>3.5s) forced animation close for action:', act.type, act.unitId);
             this._forceCloseAiStepAnims();
           });
@@ -2677,10 +2691,10 @@ export class GameLoop {
             console.warn('[AI Turn] Cache step error:', cFxErr);
             this._forceCloseAiStepAnims();
           }
-          const abSpdCache = this._autoBattle?.active ? Math.max(1, this._autoBattle.speed || 1) : 1;
+          const abSpdCache = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
           await sleep(Math.round(520 / abSpdCache));
         })();
-        await runWithStepWatchdog(cacheWork, AI_UNIT_STEP_WATCHDOG_MS, () => {
+        await runWithStepWatchdog(cacheWork, AI_UNIT_STEP_WATCHDOG_MS * 2, () => {
           this._forceCloseAiStepAnims();
         });
       }
@@ -5309,7 +5323,8 @@ export class GameLoop {
       { id: 'tnk', n: 2 },
       { id: 'apc', n: 1 },
       { id: 'mor', n: 1 },
-      { id: 'ass', n: 2 },
+      { id: 'ass', n: 1 },
+      { id: 'inf', n: 1 },
       { id: 'fpv', n: 1 },
       { id: 'fpv_fiber', n: 1 },
       { id: 'supply_truck', n: 1 }
@@ -5378,18 +5393,57 @@ export class GameLoop {
       scene3Tank.x = actors.fpvCenterTargetPos.x;
       scene3Tank.y = actors.fpvCenterTargetPos.y;
     }
-    // Stage Scene 3 enemy APC on the same avenue 3-4 tiles ahead of heroTank so BOTH are in the same frame!
+    // Stage Scene 3 friendly Tank & enemy APC strictly on ONE unobstructed open avenue (4..5 tiles, ZERO buildings on LOS!)
     const heroTank = actors.heroTankId != null ? getUnitById(this.state, actors.heroTankId) : null;
     const scene1Apc = actors.scene1ApcId != null ? getUnitById(this.state, actors.scene1ApcId) : null;
-    if (heroTank && scene1Apc) {
-      const targetY = clampVal(heroTank.y - 4, 3, this.state.height - 4);
-      const targetX = clampVal(heroTank.x, 4, this.state.width - 5);
-      const tl = getTile(this.state, targetX, targetY);
-      if (tl && tl.type !== 'water' && tl.type !== 'building' && tl.type !== 'urban_block') {
-        scene1Apc.x = targetX;
-        scene1Apc.y = targetY;
-        actors.scene1TargetPos = { x: targetX, y: targetY };
+    const duel3 = actors.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
+    actors.scene3Duel = duel3;
+    const relocateOffCorridor = (gx, gy, keepIds) => {
+      const occ = getUnitAt(this.state, gx, gy);
+      if (!occ || keepIds.includes(occ.uid)) return;
+      for (let ry = 1; ry < this.state.height - 1; ry++) {
+        for (let rx = 1; rx < this.state.width - 1; rx++) {
+          if (Math.abs(rx - gx) <= 1 && Math.abs(ry - gy) <= 1) continue;
+          const rtl = getTile(this.state, rx, ry);
+          if (!rtl || rtl.type === 'water' || rtl.type === 'building' || rtl.type === 'urban_block') continue;
+          if (!getUnitAt(this.state, rx, ry)) {
+            occ.x = rx;
+            occ.y = ry;
+            return;
+          }
+        }
       }
+    };
+    if (heroTank && scene1Apc && duel3) {
+      const keepDuelIds = [heroTank.uid, scene1Apc.uid];
+      const stepsClear = Math.max(1, Math.round(Math.hypot(duel3.apcPos.x - duel3.tankStart.x, duel3.apcPos.y - duel3.tankStart.y)));
+      for (let s = 0; s <= stepsClear; s++) {
+        const cx = Math.round(duel3.tankStart.x + ((duel3.apcPos.x - duel3.tankStart.x) * s) / stepsClear);
+        const cy = Math.round(duel3.tankStart.y + ((duel3.apcPos.y - duel3.tankStart.y) * s) / stepsClear);
+        relocateOffCorridor(cx, cy, keepDuelIds);
+      }
+      heroTank.x = duel3.tankStart.x;
+      heroTank.y = duel3.tankStart.y;
+      scene1Apc.x = duel3.apcPos.x;
+      scene1Apc.y = duel3.apcPos.y;
+      actors.scene1TargetPos = { x: duel3.apcPos.x, y: duel3.apcPos.y };
+    }
+
+    // Keep Scene 4 crossroads free of armor_trophy (`prim:pickup_shield`) & clutter; retain crisp ATGM cache at cachePos!
+    if (Array.isArray(this.state.tacticalPickups) && actors.cachePos) {
+      this.state.tacticalPickups = this.state.tacticalPickups.filter(
+        (p) => p && p.typeId !== 'armor_trophy' && (Math.hypot(p.x - actors.cachePos.x, p.y - actors.cachePos.y) > 2.5 || p.typeId === 'atgm_cache')
+      );
+      if (!this.state.tacticalPickups.some((p) => p.x === actors.cachePos.x && p.y === actors.cachePos.y)) {
+        this.state.tacticalPickups.push({
+          id: 'demo_atgm_cache',
+          typeId: 'atgm_cache',
+          x: actors.cachePos.x,
+          y: actors.cachePos.y,
+          collected: false
+        });
+      }
+      this.uiState.tacticalPickups = getActivePickups(this.state);
     }
     // Add an active enemy EW dome around central Bakhmut so Scene 5 Fiber FPV visually flies right through EW!
     if (Array.isArray(this.state.ewZones) && actors.fpvCenterTargetPos) {
@@ -5604,23 +5658,27 @@ export class GameLoop {
       soundEngine.playShot('small_arms', 'ass');
     }
 
-    // ── SCENE 2 (9.0 – 18.0s): 120mm Mortar Manual Load -> Exact 9-Story Roof Strike & Collapse + 1.6s+ Hold! ──
-    if (demo.stage < 3 && sec >= 9.15) {
+    // ── SCENE 2 (9.0 – 18.0s): Camera stands on focus >= 0.7s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
+    const scene2LaunchSec = 9.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 9.85s (0.85s >= 0.70s pre-launch camera hold!)
+    if (demo.stage < 3 && sec >= scene2LaunchSec) {
       demo.stage = 3;
       r3d?.skipStoryMoveCam?.();
       if (heroMortar) {
+        const flightMs = Math.round(DEMO_SCENE2_FLIGHT_SEC * 1000); // 2150ms -> detonation at 12.00s!
         const tx2 = scene2Tank ? scene2Tank.x : (demo.mortarAdjEnemyPos?.x ?? bldg.x);
         const ty2 = scene2Tank ? scene2Tank.y : (demo.mortarAdjEnemyPos?.y ?? bldg.y);
-        const bldgSnap = this._capturePreStrikeTarget(null, bldg.x, bldg.y);
         const tankSnap = scene2Tank ? this._capturePreStrikeTarget(scene2Tank, tx2, ty2) : null;
         if (tankSnap) {
-          this.renderer.registerPreStrikeTarget({ ...tankSnap, killed: true }, 2400);
+          this.renderer.registerPreStrikeTarget({ ...tankSnap, killed: true }, flightMs + 120);
           scene2Tank.alive = false;
           scene2Tank.hp = 0;
         }
-        r3d?.recordUnitFire(heroMortar.uid, heroMortar.x, heroMortar.y, bldg.x, bldg.y, { warhead: 'he_area', spriteType: 'mor' });
+        r3d?.recordUnitFire(heroMortar.uid, heroMortar.x, heroMortar.y, bldg.x, bldg.y, {
+          warhead: 'he_area',
+          spriteType: 'mor',
+          flightDurationMs: flightMs
+        });
         soundEngine.playShot('he_area', 'mor');
-        const collapseDelay = 1650;
         this._scheduleDemoTimer(() => {
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
@@ -5631,48 +5689,30 @@ export class GameLoop {
           r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.95, false);
           if (scene2Tank) r3d?.spawnExplosion3D(tx2, ty2, 1.60, true);
           soundEngine.playExplosion(1.65);
-        }, collapseDelay);
+        }, flightMs);
       }
     }
 
-    // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Strict >= 4-tile separation between Tank & Enemy APC! ──
+    // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Open-Street LOS (4..5 tiles, ZERO buildings between barrel & APC!) ──
     if (demo.stage < 4 && sec >= 18.15) {
       demo.stage = 4;
       r3d?.skipDuelCam?.();
       if (heroTank) {
-        // Enforce Enemy APC stopped strictly >= 4.0 tiles ahead of our tank (zero APC-inside-tank overlap!)
+        const duel3 = demo.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
+        demo.scene3Duel = duel3;
         if (scene1Apc) {
-          const safeApc = resolveScene3ApcPosition(this.state, heroTank, scene1Apc, DEMO_SCENE3_MIN_TANK_APC_TILES);
-          scene1Apc.x = safeApc.x;
-          scene1Apc.y = safeApc.y;
-          demo.scene1TargetPos = { x: safeApc.x, y: safeApc.y };
+          scene1Apc.x = duel3.apcPos.x;
+          scene1Apc.y = duel3.apcPos.y;
+          demo.scene1TargetPos = { x: duel3.apcPos.x, y: duel3.apcPos.y };
         }
-        const aimX = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
-        const aimY = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
-        const moves = MapEngine.getReachableTiles(this.state, heroTank) || [];
-        if (moves.length) {
-          const otherVehicles = getAliveUnits(this.state).filter(
-            (u) => u.uid !== heroTank.uid && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv')
-          );
-          const safeMoves = moves.filter((m) => {
-            if (Math.hypot(m.x - aimX, m.y - aimY) < DEMO_SCENE3_MIN_TANK_APC_TILES) return false;
-            return !otherVehicles.some((ov) => Math.hypot(m.x - ov.x, m.y - ov.y) < 2.2);
-          });
-          if (safeMoves.length) {
-            safeMoves.sort(
-              (a, b) =>
-                Math.abs(Math.hypot(a.x - aimX, a.y - aimY) - (DEMO_SCENE3_MIN_TANK_APC_TILES + 0.2)) -
-                Math.abs(Math.hypot(b.x - aimX, b.y - aimY) - (DEMO_SCENE3_MIN_TANK_APC_TILES + 0.2))
-            );
-            const best = safeMoves[0];
-            const startPos = { x: heroTank.x, y: heroTank.y };
-            const res = UnitManager.moveUnit(this.state, heroTank, best.x, best.y, best.path || null);
-            if (res?.ok) {
-              const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: heroTank.x, y: heroTank.y }];
-              this.renderer.startUnitMarch(heroTank, path, 'tracked', this.state, { moveCamMode: 'hq', cinemaDemoActive: true });
-              this.renderer.recordTrackPath(path, 'tracked');
-            }
-          }
+        const startPos = { x: duel3.tankStart.x, y: duel3.tankStart.y };
+        const firePos = { x: duel3.tankFire.x, y: duel3.tankFire.y };
+        heroTank.x = firePos.x;
+        heroTank.y = firePos.y;
+        if (startPos.x !== firePos.x || startPos.y !== firePos.y) {
+          const path = [startPos, firePos];
+          this.renderer.startUnitMarch(heroTank, path, 'tracked', this.state, { moveCamMode: 'hq', cinemaDemoActive: true });
+          this.renderer.recordTrackPath(path, 'tracked');
         }
       }
     }
@@ -5686,7 +5726,6 @@ export class GameLoop {
           scene1Apc.alive = false;
           scene1Apc.hp = 0;
         }
-        // Keep clean drone-altitude framing (>= 14m, zero jerky close-up duel hijacks!)
         if (apcSnap) {
           this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
         }
@@ -5699,16 +5738,26 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Supply Truck (+AMMO) -> Kornet ATGM Salvo! ──
-    if (demo.stage < 6 && sec >= 27.15) {
+    // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Separated Supply Truck -> Kornet ATGM Salvo (ZERO soot/shield/overlap!) ──
+    if (demo.stage < 6 && sec >= 27.05) {
       demo.stage = 6;
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
-      if (heroCacheSquad) {
-        const occC = getUnitAt(this.state, cacheP.x, cacheP.y);
-        if (occC && occC.uid !== heroCacheSquad.uid) {
-          occC.x = clampVal(cacheP.x - 1, 0, this.state.width - 1);
+      r3d?.vfx?.clearScorchMarks?.();
+      const supStop = demo.cacheSupplyPos || { x: clampVal(cacheP.x + 2, 2, this.state.width - 3), y: cacheP.y };
+      // Clear any bystander units off BOTH cacheP and supStop so infantry & truck NEVER pile onto one tile!
+      for (const u of this.state.units || []) {
+        if (!u || !u.alive || u.uid === heroCacheSquad?.uid || u.uid === heroSupply?.uid) continue;
+        if ((u.x === cacheP.x && u.y === cacheP.y) || (u.x === supStop.x && u.y === supStop.y)) {
+          u.x = clampVal(cacheP.x - 2, 1, this.state.width - 2);
+          u.y = clampVal(cacheP.y + 2, 1, this.state.height - 2);
         }
+      }
+      if (heroSupply && heroSupply.x === cacheP.x && heroSupply.y === cacheP.y) {
+        heroSupply.x = supStop.x;
+        heroSupply.y = supStop.y;
+      }
+      if (heroCacheSquad) {
         heroCacheSquad.x = cacheP.x;
         heroCacheSquad.y = cacheP.y;
         const cachePath = [
@@ -5741,9 +5790,11 @@ export class GameLoop {
     if (demo.stage < 7 && sec >= 29.85) {
       demo.stage = 7;
       r3d?.skipStoryMoveCam?.();
+      r3d?.vfx?.clearScorchMarks?.();
       if (heroSupply) {
-        const dstX = clampVal(cacheP.x + 1, 1, this.state.width - 2);
-        const dstY = clampVal(cacheP.y + 1, 1, this.state.height - 2);
+        const supStop = demo.cacheSupplyPos || { x: clampVal(cacheP.x + 2, 2, this.state.width - 3), y: cacheP.y };
+        const dstX = supStop.x;
+        const dstY = supStop.y;
         const midY = clampVal(dstY + 1, 1, this.state.height - 2);
         const startY = clampVal(dstY + 2, 1, this.state.height - 2);
         const supplyPath = [
@@ -5753,7 +5804,6 @@ export class GameLoop {
         ];
         heroSupply.x = dstX;
         heroSupply.y = dstY;
-        // Clean straight street pull-up facing north along the avenue (ZERO spinning in place!)
         this.renderer.startUnitMarch(heroSupply, supplyPath, 'wheeled', this.state, {
           moveCamMode: 'hq',
           cinemaDemoActive: true
@@ -5771,17 +5821,18 @@ export class GameLoop {
         r3d?.recordUnitFire(heroCacheSquad.uid, cacheP.x, cacheP.y, tgt4X, tgt4Y, { warhead: 'top_attack', spriteType: 'atg' });
         soundEngine.playShot('top_attack', 'atg');
         this._scheduleDemoTimer(() => {
-          r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.50, true);
+          r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.40, true);
           soundEngine.playExplosion(1.35);
         }, 680);
       }
     }
 
-    // ── SCENE 5 (36.0 – 44.0s): Fiber-Optic FPV Through EW Dome Strictly in Center of Bakhmut! ──
-    if (demo.stage < 9 && sec >= 36.15) {
+    // ── SCENE 5 (36.0 – 44.0s): Rooftop-Altitude (>= 14m) Fiber FPV Dive -> SINGLE Detonation Flash -> Immediate End! ──
+    if (demo.stage < 9 && sec >= 36.02) {
       demo.stage = 9;
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
+      r3d?.resetExplosionCount?.();
       const op = heroFpv || heroTank;
       const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
       const centerT = demo.fpvCenterTargetPos || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.5) };
@@ -5790,8 +5841,6 @@ export class GameLoop {
         tgt.hp = Math.max(tgt.hp || 100, 100);
         tgt.x = centerT.x;
         tgt.y = centerT.y;
-        // Smoke screen + turret turn right inside central Bakhmut city blocks!
-        r3d?.spawnExplosion3D(tgt.x, tgt.y, 0.55, false);
         this.renderer.triggerPipCam({
           mode: 'fpv_fiber',
           attackerType: 'fpv_fiber',
@@ -5806,6 +5855,13 @@ export class GameLoop {
           isVehicleTarget: true,
           jammed: false,
           inEwZone: true,
+          cinemaDemoActive: true,
+          flightDurationMs: 7550,
+          onFinish: () => {
+            if (this._cinemaDemo?.active) {
+              this._cinemaDemo.startMs = performance.now() - DEMO_LOOP_SEC * 1000;
+            }
+          },
           lang
         });
       }
@@ -6146,10 +6202,12 @@ export class GameLoop {
   // ── Block 3: Dev Auto-Battle (3 Chess Doctrines Over 5 Tacts) ──
 
   _syncAutoBattleUiState() {
-    this.uiState.autoBattleActive = Boolean(this._autoBattle.active);
+    const active = Boolean(this._autoBattle.active);
+    this.uiState.autoBattleActive = active;
+    this.uiState.isSpectatorAutoBattle = active;
     this.uiState.autoBattleDoctrine = this._autoBattle.doctrineId || 'urban_assault';
     this.uiState.autoBattlePaused = Boolean(this._autoBattle.paused);
-    this.uiState.autoBattleSpeed = this._autoBattle.speed || 1;
+    this.uiState.autoBattleSpeed = Number(this._autoBattle.speed) || 1;
     this.uiState.autoBattleStatus = this._autoBattle.statusText || '';
     this.uiState.autoBattleCycleAll = Boolean(this._autoBattle.cycleAll);
   }
@@ -6166,13 +6224,14 @@ export class GameLoop {
       this._autoBattle.cycleAll = false;
     }
     this.uiState.guideArc3D = null;
+    this.uiState.hoverPath = null;
     this._syncAutoBattleUiState();
   }
 
   startAutoBattleDevMatch(docId = 'urban_assault', opts = {}) {
     const doc = getAutoBattleDoctrine(docId);
     const customSelection = doc.customSelection.map((it) => ({ ...it }));
-    if (opts?.speed && [1, 2, 4].includes(Number(opts.speed))) {
+    if (opts?.speed && AUTO_BATTLE_SPEEDS.includes(Number(opts.speed))) {
       this._autoBattle.speed = Number(opts.speed);
     } else {
       this._autoBattle.speed = 1;
@@ -6246,7 +6305,7 @@ export class GameLoop {
   }
 
   setAutoBattleSpeed(spd) {
-    const val = [1, 2, 4].includes(Number(spd)) ? Number(spd) : 1;
+    const val = AUTO_BATTLE_SPEEDS.includes(Number(spd)) ? Number(spd) : 1;
     this._autoBattle.speed = val;
     this._syncAutoBattleUiState();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
@@ -6493,9 +6552,9 @@ export class GameLoop {
         this._syncAutoBattleUiState();
         this.ui.updateHud(s, this.uiState);
 
+        const stepTimings = getAutoBattleStepTimings(this._autoBattle.speed || 1);
         const stepWork = (async () => {
-          const spd = Math.max(1, this._autoBattle.speed || 1);
-          // 1) 0.35s camera centering onto active squad/sector while strictly preserving userCameraDistance
+          // 1) Smooth camera pan (`0.55s` at 1x, `0.85s` at 0.5x) onto active squad/sector while preserving zoom
           if (decision.unitId != null) {
             setSelectedUnit(s, decision.unitId);
           } else {
@@ -6506,10 +6565,10 @@ export class GameLoop {
           this.renderer?.centerOn?.(s, decision.fromX, decision.fromY, false);
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(s, this.uiState);
-          await sleep(Math.round(350 / spd));
+          await sleep(stepTimings.panMs);
           if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
 
-          // 2) 0.40s highlight target tile & 3D strike/move line
+          // 2) Clear visual intent pause (`0.85s` at 1x, `1.45s` at 0.5x) with ground route / aiming line
           const hasLine = decision.fromX !== decision.toX || decision.fromY !== decision.toY;
           this.uiState.guideArc3D = hasLine
             ? {
@@ -6525,14 +6584,21 @@ export class GameLoop {
                       : 'move'
               }
             : null;
+          this.uiState.hoverPath = decision.kind === 'move' && Array.isArray(decision.path) ? decision.path : null;
+          if (hasLine) {
+            const midX = (decision.fromX + decision.toX) * 0.5;
+            const midY = (decision.fromY + decision.toY) * 0.5;
+            this.renderer?.centerOn?.(s, midX, midY, false);
+          }
           setHoverTile(s, { x: decision.toX, y: decision.toY });
           this.ui.updateHud(s, this.uiState);
-          await sleep(Math.round(400 / spd));
+          await sleep(stepTimings.intentMs);
           if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
 
-          // 3) Execute action cleanly & settle
+          // 3) Execute action cleanly & hold comfortable post-action pause (`0.55s` at 1x, `0.95s` at 0.5x)
           const execOk = this._executeSingleAutoDecision(decision, movedInTact);
           this.uiState.guideArc3D = null;
+          this.uiState.hoverPath = null;
           setHoverTile(s, null);
           if (!execOk) {
             if (decision.unitId != null) {
@@ -6551,13 +6617,17 @@ export class GameLoop {
             this._finishMatch();
             return;
           }
-          await sleep(Math.round(220 / spd));
+          const animSettleMs = execOk && decision.kind === 'move'
+            ? Math.round(Math.min(550, 420 / Math.max(0.75, stepTimings.speed)))
+            : 0;
+          await sleep(animSettleMs + stepTimings.postMs);
         })();
 
-        // Hard 4-second anti-freeze watchdog per unit step!
-        await runWithStepWatchdog(stepWork, AUTO_BATTLE_STEP_WATCHDOG_MS, () => {
-          console.warn('[AutoBattle] Step watchdog (>4s) recovered unit:', decision?.unitId, decision?.kind);
+        // Dynamic anti-freeze watchdog scaled cleanly for 0.5x..4x!
+        await runWithStepWatchdog(stepWork, stepTimings.watchdogMs, () => {
+          console.warn('[AutoBattle] Step watchdog recovered unit:', decision?.unitId, decision?.kind);
           this.uiState.guideArc3D = null;
+          this.uiState.hoverPath = null;
           if (decision?.unitId != null) {
             movedInTact.add(decision.unitId);
             this._heldUnitIdsThisTurn.add(decision.unitId);

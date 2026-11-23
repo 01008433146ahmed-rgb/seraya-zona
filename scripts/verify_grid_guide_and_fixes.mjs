@@ -192,7 +192,7 @@ const onlyEn = enKeys.filter((k) => !(k in I18N.ru));
 assert.equal(onlyRu.length, 0, `Missing EN keys: ${onlyRu.join(', ')}`);
 assert.equal(onlyEn.length, 0, `Missing RU keys: ${onlyEn.join(', ')}`);
 
-const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8' });
+const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8', windowsHide: true });
 assert.equal(coreDiff.length, 0, 'src/core/ MUST have 0 bytes diff!');
 console.log(`[5/5] RU/EN 100% parity (${ruKeys.length}/${enKeys.length}) & src/core/ diff = 0 bytes: PASS`);
 console.log('ALL BLOCK 1-4 VERIFICATION CHECKS: 100% PASSED!');

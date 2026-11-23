@@ -420,8 +420,14 @@ function _computeAllyNeedUrgency(allyUnit) {
   if (allyUnit.inSupply === false || allyUnit.status === 'out_of_supply') {
     frac = Math.min(frac, 0.25);
   }
-  // Higher score = more urgent need
+  // Higher score = more urgent need; completely dry (ammo === 0) FPV/Mortar/ATGM crews get #1 priority!
   let urgency = (1.0 - frac) * 100;
+  const isDryAmmo = allyUnit.maxAmmo != null && allyUnit.maxAmmo > 0 && (allyUnit.ammo ?? 0) <= 0;
+  if (isDryAmmo && ['fpv_fiber', 'fpv', 'mor', 'atg', 'mrl'].includes(allyUnit.typeId)) {
+    urgency += 165;
+  } else if (isDryAmmo) {
+    urgency += 95;
+  }
   if (allyUnit.hasWounded) urgency += 35;
   if (allyUnit.status === 'immobilized') urgency += 25;
   if (['tnk', 'mor', 'fpv_fiber', 'fpv', 'atg', 'ass'].includes(allyUnit.typeId)) urgency += 8;
@@ -520,9 +526,10 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
     };
   }
 
-  // No safe tile within 3 tiles of needy units (they are right under enemy guns!):
-  // Wait safely behind the nearest cover / capital building without advancing into danger!
+  // No safe tile within 3 tiles of needy units yet (either far away or right under enemy guns):
+  // Advance safely behind cover / capital buildings toward the highest-priority dry crew without entering enemy LOS!
   const leadNeedy = needyUnits[0];
+  const leadIsDryCrew = leadNeedy.maxAmmo != null && (leadNeedy.ammo ?? 0) <= 0;
   let bestWait = null;
   let bestWaitScore = -1e9;
   for (const cand of safeCandidates) {
@@ -534,7 +541,8 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
     const tl = getTile(state, cand.x, cand.y);
     const shielded = _isAdjacentToCapitalBuilding(state, cand.x, cand.y) || isCoverTerrain(tl);
     const dNeedy = Math.hypot(cand.x - leadNeedy.x, cand.y - leadNeedy.y);
-    const sc = (shielded ? 45 : 0) - Math.abs(dNeedy - 4.5) * 6.0 - cand.cost * 2.0;
+    const targetGap = leadIsDryCrew ? 2.6 : 3.6;
+    const sc = (shielded ? 45 : 0) - Math.abs(dNeedy - targetGap) * 9.5 - cand.cost * 1.6;
     if (sc > bestWaitScore) {
       bestWaitScore = sc;
       bestWait = cand;
@@ -1379,6 +1387,10 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.activeTeam !== 'player' || state.over) {
     return [];
   }
+  // Strictly hide manual ability bar during Spectator Auto-Battle so buttons never bounce over the 5-tact strip!
+  if (uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive) {
+    return [];
+  }
   const def = getUnitType(unit.typeId);
   if (!def || def.staticObj) return [];
 
@@ -2122,7 +2134,28 @@ export function runWithStepWatchdog(stepPromise, watchdogMs = AI_UNIT_STEP_WATCH
 // 100% honest core-rule evaluation (ZERO src/core/ edits!)
 // ═══════════════════════════════════════════════════════════════════════════
 
-export const AUTO_BATTLE_STEP_WATCHDOG_MS = 4000;
+export const AUTO_BATTLE_STEP_WATCHDOG_MS = 5500;
+export const AUTO_BATTLE_SPEEDS = Object.freeze([0.5, 1, 2, 4]);
+
+/**
+ * Comfortable Spectator Auto-Battle step timings:
+ *   - 0.5x (detailed study): 0.85s pan -> 1.45s highlighted route/aim pause -> action -> 0.95s post-action pause
+ *   - 1x   (default):        0.55s pan -> 0.85s highlighted route/aim pause -> action -> 0.55s post-action pause
+ *   - 2x / 4x:               fast forward
+ */
+export function getAutoBattleStepTimings(rawSpeed = 1) {
+  const spd = Number(rawSpeed);
+  if (Math.abs(spd - 0.5) < 0.01) {
+    return { speed: 0.5, panMs: 850, intentMs: 1450, postMs: 950, watchdogMs: 7200 };
+  }
+  if (Math.abs(spd - 2) < 0.01) {
+    return { speed: 2, panMs: 280, intentMs: 425, postMs: 275, watchdogMs: 4200 };
+  }
+  if (Math.abs(spd - 4) < 0.01) {
+    return { speed: 4, panMs: 140, intentMs: 215, postMs: 140, watchdogMs: 3600 };
+  }
+  return { speed: 1, panMs: 550, intentMs: 850, postMs: 550, watchdogMs: 5500 };
+}
 
 export const AUTO_BATTLE_DOCTRINES = Object.freeze([
   Object.freeze({
@@ -2212,49 +2245,184 @@ function _countAdjRoadNeighbors(state, x, y) {
   return n;
 }
 
+/**
+ * Compute vector from the center of friendly forward assault squads toward the center of mass
+ * of revealed enemy forces (or nearest enemy control point / northern HQ sector when 0 contacts exist).
+ */
+export function computeCombatMineAxis(state, team = 'player') {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const enemyTeam = team === 'player' ? 'enemy' : 'player';
+  const allies = getAliveUnits(state, team).filter((u) => u && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj);
+  const vanguard = allies.filter((u) => ['ass', 'inf', 'par', 'tnk', 'apc', 'ifv'].includes(u.typeId));
+  const vanPool = vanguard.length > 0 ? vanguard : allies;
+  const vanguardCenter = vanPool.length > 0
+    ? {
+        x: vanPool.reduce((s, u) => s + u.x, 0) / vanPool.length,
+        y: vanPool.reduce((s, u) => s + u.y, 0) / vanPool.length
+      }
+    : { x: W * 0.5, y: H * 0.72 };
+
+  const allEnemies = getAliveUnits(state, enemyTeam).filter((e) => e && e.alive && e.embarkedInId == null);
+  const visibleEnemies = team === 'player'
+    ? allEnemies.filter((e) => _isVisibleEnemyForAuto(state, e))
+    : allEnemies.filter((e) => e.spotted || state.fog?.ai?.[e.y]?.[e.x] === 0);
+
+  let enemyFocus = null;
+  if (visibleEnemies.length > 0) {
+    enemyFocus = {
+      x: visibleEnemies.reduce((s, e) => s + e.x, 0) / visibleEnemies.length,
+      y: visibleEnemies.reduce((s, e) => s + e.y, 0) / visibleEnemies.length
+    };
+  } else {
+    const enemyHq = getAliveUnits(state, enemyTeam).find((e) => e.typeId === 'hq_bunker');
+    enemyFocus = enemyHq
+      ? { x: enemyHq.x, y: enemyHq.y }
+      : { x: Math.floor(W * 0.5), y: 2 };
+  }
+
+  let dirX = enemyFocus.x - vanguardCenter.x;
+  let dirY = enemyFocus.y - vanguardCenter.y;
+  const len = Math.hypot(dirX, dirY);
+  if (len < 0.5) {
+    dirX = 0;
+    dirY = team === 'player' ? -1 : 1;
+  } else {
+    dirX /= len;
+    dirY /= len;
+  }
+
+  const rearUnits = allies.filter((u) => ['mor', 'supply_truck'].includes(u.typeId));
+  const rearCenter = rearUnits.length > 0
+    ? {
+        x: rearUnits.reduce((s, u) => s + u.x, 0) / rearUnits.length,
+        y: rearUnits.reduce((s, u) => s + u.y, 0) / rearUnits.length
+      }
+    : null;
+
+  return {
+    vanguardCenter,
+    enemyFocus,
+    rearCenter,
+    dirX,
+    dirY,
+    hasContacts: visibleEnemies.length > 0
+  };
+}
+
+/**
+ * Score a candidate sapper mine tile `(mx, my)` strictly along the forward combat vector:
+ *   - Must sit on a road or road intersection (`road` or >= 2 road neighbors) in the forward hemisphere
+ *   - Heavily rejects/penalizes deep rear tiles (near rear mortars/spawn) and off-axis flank corners!
+ */
+export function evaluateMineTileScore(state, sapper, mx, my, mineAxis = null) {
+  if (!state || !isInBounds(state, mx, my)) {
+    return { allowed: false, score: -1e9, forwardProj: -99, lateralDist: 99, adjRoads: 0 };
+  }
+  const mt = getTile(state, mx, my);
+  if (!mt || !['road', 'grass', 'crater'].includes(mt.type) || mt.type === 'minefield') {
+    return { allowed: false, score: -1e9, forwardProj: -99, lateralDist: 99, adjRoads: 0 };
+  }
+  if (getUnitAt(state, mx, my)) {
+    return { allowed: false, score: -1e9, forwardProj: -99, lateralDist: 99, adjRoads: 0 };
+  }
+  const H = state.height || 14;
+  const adjRoads = _countAdjRoadNeighbors(state, mx, my);
+  const onRoadOrCross = mt.type === 'road' || adjRoads >= 2;
+  if (!onRoadOrCross) {
+    return { allowed: false, score: -1e9, forwardProj: -99, lateralDist: 99, adjRoads };
+  }
+
+  const ax = mineAxis || computeCombatMineAxis(state, sapper?.team || 'player');
+  const relX = mx - ax.vanguardCenter.x;
+  const relY = my - ax.vanguardCenter.y;
+  const forwardProj = relX * ax.dirX + relY * ax.dirY;
+  const lateralDist = Math.abs(-relX * ax.dirY + relY * ax.dirX);
+
+  // Hard reject rear spawn zone, behind-vanguard hemisphere, and far off-axis corners!
+  if (my >= H - 4 || my < 2) {
+    return { allowed: false, score: -1e9, forwardProj, lateralDist, adjRoads };
+  }
+  if (forwardProj < -0.85 || lateralDist > 3.85) {
+    return { allowed: false, score: -1e9, forwardProj, lateralDist, adjRoads };
+  }
+  if (ax.rearCenter) {
+    const rearProj = (mx - ax.rearCenter.x) * ax.dirX + (my - ax.rearCenter.y) * ax.dirY;
+    if (rearProj < 1.2) {
+      return { allowed: false, score: -1e9, forwardProj, lateralDist, adjRoads };
+    }
+  }
+
+  const dEnemy = Math.hypot(mx - ax.enemyFocus.x, my - ax.enemyFocus.y);
+  const score =
+    136 +
+    (mt.type === 'road' ? 32 : 0) +
+    adjRoads * 14 +
+    Math.min(5.0, Math.max(0, forwardProj)) * 10 -
+    lateralDist * 14 -
+    Math.max(0, dEnemy - 6.5) * 4;
+
+  return { allowed: score > 95, score, forwardProj, lateralDist, adjRoads };
+}
+
 function _findNearestFreeBuilding(state, x, y, enemyAnchor) {
   const W = state.width || 18;
   const H = state.height || 14;
-  let best = null;
-  let bestScore = -1e9;
-  for (let gy = 2; gy <= H - 3; gy++) {
+  const curDistEn = Math.hypot(x - enemyAnchor.x, y - enemyAnchor.y);
+  let bestForward = null;
+  let bestForwardScore = -1e9;
+  let bestFallback = null;
+  let bestFallbackScore = -1e9;
+
+  for (let gy = 1; gy <= H - 3; gy++) {
     for (let gx = 1; gx <= W - 2; gx++) {
+      if (gx === x && gy === y) continue;
       const tl = getTile(state, gx, gy);
-      if (!tl || tl.type !== 'building') continue;
+      if (!tl || (tl.type !== 'building' && tl.type !== 'bunker' && tl.type !== 'ruins' && tl.type !== 'trench')) continue;
       const occ = getUnitAt(state, gx, gy);
       if (occ && occ.alive) continue;
       const dSelf = Math.hypot(gx - x, gy - y);
       const dEn = Math.hypot(gx - enemyAnchor.x, gy - enemyAnchor.y);
-      const sc = -dSelf * 4.5 - dEn * 2.2;
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = { x: gx, y: gy };
+      const typeBonus = tl.type === 'building' ? 42 : tl.type === 'bunker' ? 34 : 14;
+      if (dEn < curDistEn - 0.65) {
+        const fSc = typeBonus + (curDistEn - dEn) * 14 - dSelf * 5.2;
+        if (fSc > bestForwardScore) {
+          bestForwardScore = fSc;
+          bestForward = { x: gx, y: gy, type: tl.type };
+        }
+      } else {
+        const sc = typeBonus - dSelf * 4.5 - dEn * 2.5;
+        if (sc > bestFallbackScore) {
+          bestFallbackScore = sc;
+          bestFallback = { x: gx, y: gy, type: tl.type };
+        }
       }
     }
   }
-  return best;
+  return bestForward || bestFallback;
 }
 
-function _findKeyCrossroad(state, x, y) {
+function _findKeyCrossroad(state, x, y, mineAxis = null) {
   const W = state.width || 18;
   const H = state.height || 14;
-  const midY = Math.floor(H * 0.50);
+  const ax = mineAxis || computeCombatMineAxis(state, 'player');
   let best = null;
   let bestScore = -1e9;
-  for (let gy = Math.max(3, midY - 2); gy <= Math.min(H - 3, midY + 3); gy++) {
-    for (let gx = 3; gx <= W - 4; gx++) {
-      const tl = getTile(state, gx, gy);
-      if (!tl || (tl.type !== 'road' && tl.type !== 'grass' && tl.type !== 'crater')) continue;
-      const adjRoads = _countAdjRoadNeighbors(state, gx, gy);
-      if (adjRoads < 2) continue;
-      const sc = adjRoads * 16 - Math.abs(gy - midY) * 6 - Math.hypot(gx - x, gy - y) * 2.5;
+  for (let gy = 3; gy <= H - 5; gy++) {
+    for (let gx = 2; gx <= W - 3; gx++) {
+      const evalMine = evaluateMineTileScore(state, { team: 'player' }, gx, gy, ax);
+      if (!evalMine.allowed) continue;
+      const sc = evalMine.score - Math.hypot(gx - x, gy - y) * 3.2;
       if (sc > bestScore) {
         bestScore = sc;
         best = { x: gx, y: gy };
       }
     }
   }
-  return best || { x: Math.floor(W * 0.5), y: midY };
+  if (best) return best;
+  const fallbackX = Math.max(2, Math.min(W - 3, Math.round((ax.vanguardCenter.x + ax.enemyFocus.x) * 0.5)));
+  const fallbackY = Math.max(3, Math.min(H - 5, Math.round((ax.vanguardCenter.y + ax.enemyFocus.y) * 0.5)));
+  return { x: fallbackX, y: fallbackY };
 }
 
 /**
@@ -2300,14 +2468,45 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
   const allEnemies = getAliveUnits(state, 'enemy').filter((e) => e && e.alive && e.embarkedInId == null);
   const visibleEnemies = allEnemies.filter((e) => _isVisibleEnemyForAuto(state, e));
-  const enemyAnchor = visibleEnemies.length
-    ? {
-        x: visibleEnemies.reduce((s, e) => s + e.x, 0) / visibleEnemies.length,
-        y: visibleEnemies.reduce((s, e) => s + e.y, 0) / visibleEnemies.length
-      }
-    : { x: Math.floor((state.width || 18) * 0.5), y: 2 };
+  const mineAxis = computeCombatMineAxis(state, 'player');
+
+  // Objective anchor prioritizes northern EW / Mortar / HQ targets or nearest revealed enemy (never stalls in midfield!)
+  const priorityEnemy = visibleEnemies.length
+    ? (visibleEnemies.find((e) => e.typeId === 'ew') ||
+        [...visibleEnemies].sort(
+          (a, b) =>
+            Math.hypot(a.x - mineAxis.vanguardCenter.x, a.y - mineAxis.vanguardCenter.y) -
+            Math.hypot(b.x - mineAxis.vanguardCenter.x, b.y - mineAxis.vanguardCenter.y)
+        )[0])
+    : null;
+  const enemyAnchor = priorityEnemy
+    ? { x: priorityEnemy.x, y: priorityEnemy.y }
+    : mineAxis.enemyFocus;
 
   const axis = computeFrontlineAxis(state, 'player');
+  const supplyTrucks = allAllies.filter(
+    (a) => a.typeId === 'supply_truck' && a.alive && (a.resupplyCharges == null || a.resupplyCharges > 0)
+  );
+
+  // Check whether ANY friendly combat squad currently has a live enemy inside firing range
+  const anyAllyFireInSight = allAllies.some((a) => {
+    const ad = getUnitType(a.typeId);
+    if (!ad || (ad.damage || 0) <= 0 || a.typeId === 'supply_truck') return false;
+    if (a.maxAmmo != null && (a.ammo ?? 0) <= 0) return false;
+    const tgs = CombatSystem.getValidAttackTargets(state, a) || [];
+    return tgs.some((tg) => {
+      const en = getUnitAt(state, tg.x, tg.y);
+      if (!en || !en.alive || en.team === 'player') return false;
+      const pv = CombatSystem.previewAttack(state, a, tg.x, tg.y);
+      return Boolean(pv && pv.valid && !(pv.ewJammed && ad.controlLink === 'radio'));
+    });
+  });
+
+  const vanguardSquads = allAllies.filter((a) => ['ass', 'inf', 'par', 'tnk', 'apc', 'ifv'].includes(a.typeId));
+  const vanguardLeadY = vanguardSquads.length > 0
+    ? Math.min(...vanguardSquads.map((v) => v.y))
+    : Math.floor((state.height || 14) * 0.65);
+
   const candidates = [];
 
   // ── A. HQ SUPPORT ACTIONS (Tact 1: Satellite ONLY; Tact 2: Artillery & Cruise Missile ONLY) ──
@@ -2442,23 +2641,29 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     const alreadyMoved = movedUnitIds.has(u.uid);
     const tileHere = getTile(state, u.x, u.y);
     const ab = def.abilities || [];
+    const isDryAmmo = u.maxAmmo != null && u.maxAmmo > 0 && (u.ammo ?? 0) <= 0;
+    const curUnitTargets = !u.acted && !isDryAmmo
+      ? (CombatSystem.getValidAttackTargets(state, u) || []).filter((tg) => {
+          const en = getUnitAt(state, tg.x, tg.y);
+          if (!en || !en.alive || en.team === 'player') return false;
+          const pv = CombatSystem.previewAttack(state, u, tg.x, tg.y);
+          return Boolean(pv && pv.valid && !(pv.ewJammed && def.controlLink === 'radio'));
+        })
+      : [];
 
     // B0. Tact 2 Ambush Deferral `[W]` -> Tact 4 (`finisher`):
-    // Reserve part of FPV/ATGM crews for Tact 4 corner-reveal finisher, OR defer any Tact 2 crew with zero current targets!
+    // IMPORTANT: If a fire-support crew has ZERO targets in range (or `ammo === 0`), let it MOVE first
+    // (forward behind infantry, or back toward supply truck) BEFORE deferring to Tact 4!
     if (currentTact === 2 && !u.acted && getUnitBaseTact(u) === 2 && !ambushWaitIds.has(u.uid)) {
-      const curTargets = (CombatSystem.getValidAttackTargets(state, u) || []).filter((tg) => {
-        const en = getUnitAt(state, tg.x, tg.y);
-        if (!en || !en.alive || en.team === 'player') return false;
-        const pv = CombatSystem.previewAttack(state, u, tg.x, tg.y);
-        return Boolean(pv && pv.valid && !(pv.ewJammed && def.controlLink === 'radio'));
-      });
       const isFpvOrAtgm = ['fpv_fiber', 'fpv', 'atg'].includes(u.typeId);
-      const shouldReserveForFinisher =
+      const shouldReserveWithTargets =
+        !isDryAmmo &&
         isFpvOrAtgm &&
         ambushWaitIds.size < desiredAmbushReserve &&
-        (readyFpvOrAtgmInTact2.length >= 2 || curTargets.length === 0);
+        curUnitTargets.length > 0 &&
+        readyFpvOrAtgmInTact2.length >= 2;
 
-      if (shouldReserveForFinisher) {
+      if (shouldReserveWithTargets) {
         candidates.push({
           kind: 'ambush_wait',
           unitId: u.uid,
@@ -2466,10 +2671,10 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           fromY: u.y,
           toX: u.x,
           toY: u.y,
-          score: curTargets.length === 0 ? 198 : (dId === 'drone_ambush' ? 188 : 162),
+          score: dId === 'drone_ambush' ? 188 : 162,
           actionLabelKey: 'autobattle.act_ambush_wait'
         });
-      } else if (curTargets.length === 0 && alreadyMoved) {
+      } else if (curUnitTargets.length === 0 && !isDryAmmo && alreadyMoved) {
         candidates.push({
           kind: 'ambush_wait',
           unitId: u.uid,
@@ -2477,7 +2682,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           fromY: u.y,
           toX: u.x,
           toY: u.y,
-          score: 95,
+          score: 118,
           actionLabelKey: 'autobattle.act_ambush_wait'
         });
       }
@@ -2601,36 +2806,20 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       for (const [dx, dy] of mineDirs) {
         const mx = u.x + dx;
         const my = u.y + dy;
-        const mt = getTile(state, mx, my);
-        if (!mt || !['road', 'grass', 'crater'].includes(mt.type)) continue;
-        if (getUnitAt(state, mx, my)) continue;
-        const adjRoads = _countAdjRoadNeighbors(state, mx, my);
-        const onFrontHalf = my <= Math.floor((state.height || 14) * 0.72) && my >= 3;
-        if (dId === 'drone_ambush' && (adjRoads >= 2 || onFrontHalf)) {
-          candidates.push({
-            kind: 'engineer_mine',
-            mode: 'engineer_mine',
-            unitId: u.uid,
-            fromX: u.x,
-            fromY: u.y,
-            toX: mx,
-            toY: my,
-            score: 172 + adjRoads * 14 + (mt.type === 'road' ? 18 : 0),
-            actionLabelKey: 'autobattle.act_mine'
-          });
-        } else if (onFrontHalf && adjRoads >= 2) {
-          candidates.push({
-            kind: 'engineer_mine',
-            mode: 'engineer_mine',
-            unitId: u.uid,
-            fromX: u.x,
-            fromY: u.y,
-            toX: mx,
-            toY: my,
-            score: 124 + adjRoads * 8,
-            actionLabelKey: 'autobattle.act_mine'
-          });
-        }
+        const mineEval = evaluateMineTileScore(state, u, mx, my, mineAxis);
+        if (!mineEval.allowed) continue;
+        const docMineBoost = dId === 'drone_ambush' ? 32 : 0;
+        candidates.push({
+          kind: 'engineer_mine',
+          mode: 'engineer_mine',
+          unitId: u.uid,
+          fromX: u.x,
+          fromY: u.y,
+          toX: mx,
+          toY: my,
+          score: mineEval.score + docMineBoost,
+          actionLabelKey: 'autobattle.act_mine'
+        });
       }
     }
 
@@ -2639,9 +2828,10 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       !u.acted &&
       rawAp >= (GAME_CONSTANTS.BUILD_TRENCH_AP_COST || 3) &&
       (tileHere?.type === 'grass' || tileHere?.type === 'crater') &&
-      u.y <= Math.floor((state.height || 14) * 0.75)
+      u.y <= Math.floor((state.height || 14) * 0.68) &&
+      Math.abs((u.x - mineAxis.vanguardCenter.x) * -mineAxis.dirY + (u.y - mineAxis.vanguardCenter.y) * mineAxis.dirX) <= 3.5
     ) {
-      const trSc = dId === 'drone_ambush' && u.typeId === 'eng' ? 132 : 84;
+      const trSc = dId === 'drone_ambush' && u.typeId === 'eng' ? 126 : 78;
       candidates.push({
         kind: 'engineer_trench',
         mode: 'engineer_trench',
@@ -2664,9 +2854,28 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     const nearestBldg = (u.typeId === 'inf' || u.typeId === 'ass')
       ? _findNearestFreeBuilding(state, u.x, u.y, enemyAnchor)
       : null;
-    const keyCross = u.typeId === 'eng' ? _findKeyCrossroad(state, u.x, u.y) : null;
+    const keyCross = u.typeId === 'eng' ? _findKeyCrossroad(state, u.x, u.y, mineAxis) : null;
     const curDistToEnemy = Math.hypot(u.x - enemyAnchor.x, u.y - enemyAnchor.y);
     const effRange = CombatSystem.getEffectiveAttackRange(state, u)?.maxRange || def.range || 3;
+
+    // Nearest active supply truck for dry (`ammo === 0`) crews needing replenishment
+    let nearestTruck = null;
+    let curTruckManhattan = Infinity;
+    if (isDryAmmo && supplyTrucks.length > 0) {
+      for (const tr of supplyTrucks) {
+        const md = Math.abs(u.x - tr.x) + Math.abs(u.y - tr.y);
+        if (md < curTruckManhattan) {
+          curTruckManhattan = md;
+          nearestTruck = tr;
+        }
+      }
+    }
+
+    // Detect stalemate / out-of-range condition requiring forward house-hopping & fire-support displacement!
+    const needForwardPush =
+      curUnitTargets.length === 0 &&
+      (!anyAllyFireInSight || curDistToEnemy > effRange + 0.5) &&
+      curDistToEnemy > 2.1;
 
     let bestMove = null;
     let bestMoveScore = -1e9;
@@ -2677,7 +2886,15 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       if (!mt) continue;
       if (isSecondEchelonUnit(u) && !DRONE_EXEMPT_SET.has(u.typeId)) {
         const chk = evaluateSecondEchelonMove(state, u, m.x, m.y, { smartHqAuto: true, axis });
-        if (chk.forbidden) continue;
+        if (chk.forbidden) {
+          // Allow mortar/rear support to follow 3+ tiles safely behind our vanguard even if map-edge fog is nearby
+          const safelyBehindInf =
+            chk.reason === 'too_close_to_fog' &&
+            axis.frontUnitsCount > 0 &&
+            axis.project(m.x, m.y) <= axis.frontlineMaxProj - 2.6 &&
+            !isTileUnderVisibleEnemyDirectFire(state, m.x, m.y, 'player');
+          if (!safelyBehindInf) continue;
+        }
       }
 
       const dEnemy = Math.hypot(m.x - enemyAnchor.x, m.y - enemyAnchor.y);
@@ -2685,15 +2902,58 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       const threat = threatMap?.[m.y]?.[m.x] || 0;
       const cover = TERRAIN[mt.type]?.cover || 0;
       const hasPickup = Boolean(getPickupAt(state, m.x, m.y));
-      let mSc = 0;
+      let mSc = -1e6;
 
-      if (u.typeId === 'rec' || u.typeId === 'uav') {
+      // Priority 0: Dry FPV / Mortar / ATGM crew (`ammo === 0`) steps toward Supply Truck cover when > 3 tiles away!
+      if (isDryAmmo && nearestTruck && curTruckManhattan > AUTO_RESUPPLY_RADIUS) {
+        const nextTruckMd = Math.abs(m.x - nearestTruck.x) + Math.abs(m.y - nearestTruck.y);
+        const closerBy = curTruckManhattan - nextTruckMd;
+        if (closerBy > 0 && !isTileUnderVisibleEnemyDirectFire(state, m.x, m.y, 'player')) {
+          mSc = 154 + closerBy * 26 + cover * 24 - threat * 18;
+        }
+      } else if (isDryAmmo && ['fpv_fiber', 'fpv', 'mor', 'atg', 'mrl'].includes(u.typeId)) {
+        // Already within <= 3 tiles of truck: stay in cover waiting for Tact 5 replenishment!
+        continue;
+      } else if (u.typeId === 'rec' || u.typeId === 'uav') {
         const fogGain = _countFogAround(state, m.x, m.y, 4);
-        mSc = fogGain * 6.5 + progress * 10 - threat * 4;
+        const northPush = Math.max(0, u.y - m.y) * 5.5;
+        mSc = fogGain * 6.5 + progress * 11 + northPush - threat * 4;
         if (dId === 'urban_assault' || dId === 'drone_ambush') mSc += 58;
         else mSc += 32;
+      } else if (['mor', 'fpv', 'fpv_fiber', 'atg'].includes(u.typeId) && curUnitTargets.length === 0 && !isDryAmmo) {
+        // Fire-support crew with remaining ammo & 0 targets in current grid:
+        // Advance 2-3 tiles forward behind infantry (keeping ~3-4 tiles behind frontline vanguard) to reach northern sector!
+        const distBehindVanguard = m.y - vanguardLeadY;
+        if (distBehindVanguard < 1.8 && u.typeId === 'mor') {
+          mSc = -200;
+        } else {
+          const stepAdvance = progress;
+          const followGapPenalty = Math.abs(distBehindVanguard - 3.3) * 8.5;
+          if (stepAdvance > 0.45 || dEnemy < curDistToEnemy - 0.45) {
+            mSc = 96 + stepAdvance * 22 - followGapPenalty + cover * 24 - threat * 18;
+          } else {
+            const idealDist = Math.max(3.5, effRange - 1.2);
+            mSc = 48 - Math.abs(dEnemy - idealDist) * 12 + cover * 20 - threat * 16;
+          }
+        }
+      } else if ((u.typeId === 'inf' || u.typeId === 'ass') && needForwardPush) {
+        // House-to-House Bounding Advance (Turns 3-10): NEVER camp in rear building when enemy is further north!
+        const bProg = nearestBldg
+          ? Math.hypot(u.x - nearestBldg.x, u.y - nearestBldg.y) - Math.hypot(m.x - nearestBldg.x, m.y - nearestBldg.y)
+          : progress;
+        if (mt.type === 'building' && progress > 0.4) {
+          mSc = 166 + progress * 24 + bProg * 14 - threat * 10;
+        } else if ((mt.type === 'ruins' || mt.type === 'trench' || mt.type === 'bunker') && (progress > 0.4 || bProg > 0.5)) {
+          mSc = 114 + progress * 18 + bProg * 16 - threat * 10;
+        } else if (progress > 0.55 || bProg > 0.65) {
+          const adjWall = _isAdjacentToCapitalBuilding(state, m.x, m.y) ? 18 : 0;
+          mSc = 88 + progress * 18 + bProg * 18 + cover * 32 + adjWall - threat * 12;
+        } else {
+          mSc = -80;
+        }
       } else if (dId === 'urban_assault') {
         if (u.typeId === 'inf' || u.typeId === 'ass') {
+          mSc = 0;
           if (mt.type === 'building') {
             mSc += 118 + progress * 12;
           } else if (mt.type === 'ruins' || mt.type === 'trench') {
@@ -2711,7 +2971,8 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           const cProg = keyCross
             ? Math.hypot(u.x - keyCross.x, u.y - keyCross.y) - Math.hypot(m.x - keyCross.x, m.y - keyCross.y)
             : progress;
-          mSc = 68 + cProg * 16 + cover * 24 - threat * 10;
+          const offAxis = Math.abs((m.x - mineAxis.vanguardCenter.x) * -mineAxis.dirY + (m.y - mineAxis.vanguardCenter.y) * mineAxis.dirX);
+          mSc = 72 + cProg * 20 + progress * 8 + cover * 22 - offAxis * 8 - threat * 10;
         } else if (u.typeId === 'mor') {
           const idealDist = Math.max(4, effRange - 1.5);
           mSc = 55 - Math.abs(dEnemy - idealDist) * 14 + cover * 25 - threat * 22;
@@ -2727,7 +2988,8 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
             ? Math.hypot(u.x - keyCross.x, u.y - keyCross.y) - Math.hypot(m.x - keyCross.x, m.y - keyCross.y)
             : progress;
           const adjR = _countAdjRoadNeighbors(state, m.x, m.y);
-          mSc = 85 + cProg * 22 + adjR * 9 + cover * 22 - threat * 10;
+          const offAxis = Math.abs((m.x - mineAxis.vanguardCenter.x) * -mineAxis.dirY + (m.y - mineAxis.vanguardCenter.y) * mineAxis.dirX);
+          mSc = 85 + cProg * 22 + adjR * 9 + cover * 22 - offAxis * 8 - threat * 10;
         } else if (u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'atg') {
           const idealDist = Math.max(3.5, effRange - 0.8);
           const distImprovement = Math.abs(curDistToEnemy - idealDist) - Math.abs(dEnemy - idealDist);

@@ -192,7 +192,9 @@ const DEFAULT_SETTINGS = {
   guideEnabled: true,
   flyoverEnabled: true,
   autoCycleUnit: true,
-  duelCamEnabled: true,
+  duelCamEnabled: false,
+  duelCamV2Enabled: false,
+  impactCutawayEnabled: false,
   moveCamMode: 'mini_film',
   smartHqAuto: true,
   buildingCutawayMode: 'auto',
@@ -228,7 +230,11 @@ function sanitizeProfile(raw) {
     if (typeof s.guideEnabled === 'boolean') out.settings.guideEnabled = s.guideEnabled;
     if (typeof s.flyoverEnabled === 'boolean') out.settings.flyoverEnabled = s.flyoverEnabled;
     if (typeof s.autoCycleUnit === 'boolean') out.settings.autoCycleUnit = s.autoCycleUnit;
-    if (typeof s.duelCamEnabled === 'boolean') out.settings.duelCamEnabled = s.duelCamEnabled;
+    if (typeof s.duelCamV2Enabled === 'boolean') {
+      out.settings.duelCamV2Enabled = s.duelCamV2Enabled;
+      out.settings.duelCamEnabled = s.duelCamV2Enabled;
+    }
+    if (typeof s.impactCutawayEnabled === 'boolean') out.settings.impactCutawayEnabled = s.impactCutawayEnabled;
     if (s.moveCamMode === 'mini_film' || s.moveCamMode === 'assault_only' || s.moveCamMode === 'hq') {
       out.settings.moveCamMode = s.moveCamMode;
     }

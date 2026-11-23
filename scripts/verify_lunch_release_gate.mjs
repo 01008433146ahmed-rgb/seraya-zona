@@ -90,7 +90,7 @@ async function main() {
   fs.rmSync(RELEASE_ZIP, { force: true });
   execSync(
     `powershell -NoProfile -Command "Compress-Archive -Path '${RELEASE_DIR}\\*' -DestinationPath '${RELEASE_ZIP}' -Force"`,
-    { stdio: 'pipe' }
+    { stdio: 'pipe', windowsHide: true }
   );
   const zipSizeKb = Math.round(fs.statSync(RELEASE_ZIP).size / 1024);
   console.log(`[1/4] Isolated export -> ${RELEASE_DIR} & ZIP (${zipSizeKb} KB): ${RELEASE_ZIP}`);

@@ -137,7 +137,7 @@ async function main() {
       '-show_entries', 'stream=codec_name,width,height,r_frame_rate,avg_frame_rate,nb_read_frames:format=duration,size',
       '-of', 'json',
       outVideoPath
-    ], { encoding: 'utf8' });
+    ], { encoding: 'utf8', windowsHide: true });
 
     const probe = JSON.parse(ffprobeRaw);
     const stream = probe.streams?.[0] || {};

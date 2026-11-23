@@ -260,7 +260,7 @@ const reds = getAliveUnits(s, 'enemy');
   }
 
   // Verify src/core/ is 100% untouched since v0.2_pre_playtest10_fix
-  const coreDiff = execSync('git diff v0.2_pre_playtest10_fix -- src/core/', { encoding: 'utf8' }).trim();
+  const coreDiff = execSync('git diff v0.2_pre_playtest10_fix -- src/core/', { encoding: 'utf8', windowsHide: true }).trim();
   assert.equal(coreDiff.length, 0, 'IRON INVARIANT VIOLATION: src/core/ was modified!');
   console.log('[4/4] Demo Scene 2 building roof target, central urban focus clamp & 0B src/core/ diff: PASS');
 }

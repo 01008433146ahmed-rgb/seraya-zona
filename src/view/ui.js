@@ -2528,7 +2528,7 @@ export class UIManager {
     }
     const popDuelBtn = this._el('gfx-pop-duelcam');
     if (popDuelBtn) {
-      const dOn = uiState.duelCamEnabled !== false;
+      const dOn = uiState.duelCamEnabled === true;
       popDuelBtn.textContent = t(lang, dOn ? 'hud.duelcam_on' : 'hud.duelcam_off');
       popDuelBtn.classList.toggle('active-toggle', dOn);
     }
@@ -2578,8 +2578,15 @@ export class UIManager {
       rearBtn.classList.toggle('hidden', Boolean(uiState.cinemaDemoActive || state.scenario?.isTutorial || state.scenario?.isPuzzle));
     }
 
-    const abActive = Boolean(uiState.autoBattleActive && !uiState.cinemaDemoActive && !state.over);
+    const abActive = Boolean((uiState.autoBattleActive || uiState.isSpectatorAutoBattle) && !uiState.cinemaDemoActive && !state.over);
     if (gsEl) gsEl.classList.toggle('autobattle-active', abActive);
+    if (abActive) {
+      const cbarHide = this._el('center-ability-bar');
+      if (cbarHide) {
+        cbarHide.classList.add('hidden');
+        cbarHide.innerHTML = '';
+      }
+    }
     const abToggleBtn = this._el('btn-autobattle-toggle');
     const abDocSel = this._el('select-autobattle-doc');
     const abCurDoc = getAutoBattleDoctrine(uiState.autoBattleDoctrine || 'urban_assault');
@@ -2624,9 +2631,10 @@ export class UIManager {
         if (cBtn) cBtn.textContent = t(lang, 'autobattle.btn_cycle_doc');
         const tkBtn = this._el('ab-btn-takeover');
         if (tkBtn) tkBtn.textContent = t(lang, 'autobattle.btn_takeover');
-        const curSpd = uiState.autoBattleSpeed || 1;
+        const curSpd = Number(uiState.autoBattleSpeed) || 1;
+        this._el('ab-btn-spd-05')?.classList.toggle('active', Math.abs(curSpd - 0.5) < 0.01);
         for (const sVal of [1, 2, 4]) {
-          this._el(`ab-btn-spd-${sVal}`)?.classList.toggle('active', curSpd === sVal);
+          this._el(`ab-btn-spd-${sVal}`)?.classList.toggle('active', Math.abs(curSpd - sVal) < 0.01);
         }
       }
     }
@@ -2716,7 +2724,7 @@ export class UIManager {
 
     const duelBtn = this._el('btn-duelcam-toggle');
     if (duelBtn) {
-      const dcOn = uiState.duelCamEnabled !== false;
+      const dcOn = uiState.duelCamEnabled === true;
       duelBtn.textContent = t(lang, dcOn ? 'duelcam.toggle_on' : 'duelcam.toggle_off');
       duelBtn.classList.toggle('active-toggle', dcOn);
     }
@@ -3861,12 +3869,14 @@ export class UIManager {
       }
     }
 
-    // Bottom-center Command & Ability Bar (Hold [Q], Supply Aura status, Post-Salvo hint, Sapper/Infantry AP costs)
+    // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle === true!)
     if (centerBar) {
-      const specs = buildCenterAbilityBarSpecs(state, u, uiState);
+      const isSpecAb = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive);
+      const specs = isSpecAb ? [] : buildCenterAbilityBarSpecs(state, u, uiState);
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
-      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || uiState?.cinemaDemoActive) {
+      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || uiState?.cinemaDemoActive || isSpecAb) {
         centerBar.classList.add('hidden');
+        if (isSpecAb) centerBar.innerHTML = '';
       } else {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
@@ -4936,8 +4946,8 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleAutoBattlePause?.();
     });
-    for (const spd of [1, 2, 4]) {
-      this._el(`ab-btn-spd-${spd}`)?.addEventListener('click', () => {
+    for (const [btnId, spd] of [['ab-btn-spd-05', 0.5], ['ab-btn-spd-1', 1], ['ab-btn-spd-2', 2], ['ab-btn-spd-4', 4]]) {
+      this._el(btnId)?.addEventListener('click', () => {
         this.handlers.onUiClick?.();
         this.handlers.onSetAutoBattleSpeed?.(spd);
       });

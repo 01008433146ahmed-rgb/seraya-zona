@@ -63,8 +63,8 @@ function makeMatch(scenarioId = 'bakhmut', seed = 4242) {
 }
 
 // ── 0. Zero-Byte src/core/ Purity Check & RU/EN Dictionary Parity ───────────
-const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8' });
-const coreStatus = execSync('git status --porcelain -- src/core/', { encoding: 'utf8' });
+const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8', windowsHide: true });
+const coreStatus = execSync('git status --porcelain -- src/core/', { encoding: 'utf8', windowsHide: true });
 assert(coreDiff.length === 0 && coreStatus.trim().length === 0, 'src/core/ must have 0 bytes modified');
 
 const ruKeys = Object.keys(I18N.ru);

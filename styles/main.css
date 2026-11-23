@@ -9101,7 +9101,11 @@ button, select {
   color: #fffbeb;
 }
 
-/* Keep center map crystal-clear during Auto-Battle viewing: silence noisy helper banners & toasts */
+/* Keep center map crystal-clear during Auto-Battle viewing: silence noisy helper banners, ability bar & duel cutaway */
+#impact-cutaway-wrap:not(.ic-manual-open),
+#game-screen.autobattle-active #impact-cutaway-wrap,
+#game-screen.autobattle-active #center-ability-bar,
+#game-screen.autobattle-active .center-ability-bar,
 #game-screen.autobattle-active #guide-banner,
 #game-screen.autobattle-active #praise-toast,
 #game-screen.autobattle-active #click-feedback-toast,

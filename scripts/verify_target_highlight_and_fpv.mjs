@@ -167,7 +167,7 @@ const mEn = ruKeys.filter((k) => !(k in I18N.en));
 const mRu = enKeys.filter((k) => !(k in I18N.ru));
 check(mEn.length === 0 && mRu.length === 0, `100% RU/EN i18n parity (${ruKeys.length} keys)`);
 
-const coreDiff = execSync('git diff e1b5cc0..HEAD -- src/core/', { encoding: 'utf8' });
+const coreDiff = execSync('git diff e1b5cc0..HEAD -- src/core/', { encoding: 'utf8', windowsHide: true });
 check(coreDiff.length === 0, `src/core/ untouched (0 bytes diff)`);
 
 const ms = Date.now() - t0;

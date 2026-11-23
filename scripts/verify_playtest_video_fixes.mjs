@@ -257,7 +257,7 @@ const missingRu = enKeys.filter((k) => !(k in I18N.ru));
 assert.equal(missingEn.length, 0, `Missing EN i18n keys: ${missingEn.join(', ')}`);
 assert.equal(missingRu.length, 0, `Missing RU i18n keys: ${missingRu.join(', ')}`);
 
-const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8' });
+const coreDiff = execSync('git diff HEAD -- src/core/', { encoding: 'utf8', windowsHide: true });
 assert.equal(coreDiff.length, 0, 'src/core/ MUST have 0 bytes diff!');
 
 console.log(`[4/4] 4 SVG visual guide cards, 1.4s flyover hold, ${t3d.buildings.length} wall+rooms cutaway meshes, 0 sky pillars, >=14m demo, RU/EN ${ruKeys.length}/${enKeys.length}, src/core=0B: PASS`);

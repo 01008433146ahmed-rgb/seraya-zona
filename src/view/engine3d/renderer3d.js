@@ -1068,13 +1068,14 @@ export class Renderer3D {
           salvoIdx: s,
           trailAccum: 0,
           elapsed: -s * salvoDelay,
-          duration: kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : 280
+          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : 280)
         });
       }
     }
   }
 
   spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false) {
+    this._explosionCount = (this._explosionCount || 0) + 1;
     this._fx3d.push({
       kind: 'explosion',
       gx,
@@ -1341,10 +1342,13 @@ export class Renderer3D {
     const toX = spec.toX ?? 6;
     const toY = spec.toY ?? 6;
     const jammed = Boolean(spec.jammed);
-    // Phase 5: Exhilarating 6.5-second real-time 3D FPV chase behind quadcopter (with Auto-Strike acceleration!)
-    const impactMs = jammed ? 3400 : 4650;
-    const payoffEndMs = jammed ? 4450 : 6150;
-    const totalMs = jammed ? 4850 : 6600;
+    // Real-time 3D rooftop-to-target FPV dive -> single detonation flash -> immediate clean finish (ZERO 2nd external cam!)
+    const impactMs = Number.isFinite(spec.flightDurationMs)
+      ? spec.flightDurationMs
+      : (jammed ? 3400 : 4650);
+    const flashMs = spec.cinemaDemoActive ? 340 : 260;
+    const payoffEndMs = impactMs + flashMs;
+    const totalMs = payoffEndMs;
 
     const fpvProfile = classifyFpvTargetProfile(spec.targetType || 'tnk', spec.state || this._lastState || null);
 
@@ -1450,7 +1454,10 @@ export class Renderer3D {
     this._activeGarrisonFire = [];
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    this._trackRuts3D = [];
     this._fx3d = [];
+    this._explosionCount = 0;
+    this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
     this._unitRecoil.clear();
     this._hitStopRemainingMs = 0;
@@ -1458,9 +1465,25 @@ export class Renderer3D {
     this._duelCam = null;
     this._storyMoveCam = null;
     this._analogGlitch = 0;
+    this.vfx?.clear?.();
+    if (typeof document !== 'undefined') {
+      document.getElementById('fpv3d-controls')?.classList.add('hidden');
+    }
     damageTracker.reset();
     this.resetBuildingCutawayImmediate();
     this.invalidateTerrain();
+  }
+
+  getExplosionCount() {
+    return this._explosionCount || 0;
+  }
+
+  resetExplosionCount() {
+    this._explosionCount = 0;
+  }
+
+  getVisibleGarrisonUnitIds() {
+    return Array.from(this._lastVisibleGarrisonIds || []);
   }
 
   /**
@@ -1497,6 +1520,9 @@ export class Renderer3D {
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
     this._analogGlitch = 0;
+    if (typeof document !== 'undefined') {
+      document.getElementById('fpv3d-controls')?.classList.add('hidden');
+    }
     if (typeof fin === 'function') {
       try { fin(); } catch (_) {}
     }
@@ -1522,6 +1548,9 @@ export class Renderer3D {
       const fin = cam.onFinish;
       this._fpvCam = null;
       this._analogGlitch = 0;
+      if (typeof document !== 'undefined') {
+        document.getElementById('fpv3d-controls')?.classList.add('hidden');
+      }
       this.camera?.restoreUserCameraDistance?.();
       if (typeof fin === 'function') {
         try { fin(); } catch (_) {}
@@ -1548,9 +1577,11 @@ export class Renderer3D {
     const dirZ = dz / horizDist;
     const rightX = -dirZ;
     const rightZ = dirX;
-    const startX = sx0 + dirX * 1.45;
-    const startZ = sz0 + dirZ * 1.45;
-    const startY = sy0 + 1.15;
+    // Launch strictly above rooftops (>= 16m / 3.65 world units) so camera NEVER stares into a blind apartment wall!
+    const startLiftWorld = cam.isFlirDrop ? 4.25 : 3.68;
+    const startX = sx0 + dirX * 1.15;
+    const startZ = sz0 + dirZ * 1.15;
+    const startY = Math.max(sy0, ty0) + startLiftWorld;
 
     // Contextual Hit-Zone Mapping strictly matched to target class (Armor vs Infantry/Crews vs Soft Vehicles!)
     const prof = cam.fpvProfile || classifyFpvTargetProfile(cam.targetType || 'tnk', state);
@@ -1649,9 +1680,9 @@ export class Renderer3D {
         const d0 = computeDronePose(0.03);
         const ripU = u < 0.25 ? 0 : Math.pow((u - 0.25) / 0.75, 1.15);
         const noseLaunch = [
-          sx0 + dirX * 1.45,
-          sy0 + 1.12,
-          sz0 + dirZ * 1.45
+          sx0 + dirX * 1.15,
+          startY,
+          sz0 + dirZ * 1.15
         ];
         cam.droneWorldPos = [
           noseLaunch[0] + (d0.pos[0] - noseLaunch[0]) * ripU,
@@ -1760,11 +1791,14 @@ export class Renderer3D {
       } else {
         this._analogGlitch = clamp(flightP * flightP * 0.12, 0, 0.14);
       }
-    } else if (t < cam.payoffEndMs) {
-      // Phase 4: Impact Glitch -> External 6m-Side Slow-Motion Payoff Cutaway!
+    } else {
+      // Phase 4: Single First-Person Detonation Flash -> Immediate Clean Finish (ZERO 2nd external side camera & ZERO Skip button!)
       if (!cam.impactFired) {
         cam.impactFired = true;
         cam.droneWorldPos = null;
+        if (typeof document !== 'undefined') {
+          document.getElementById('fpv3d-controls')?.classList.add('hidden');
+        }
         if (cam.jammed) {
           this._fx3d.push({ kind: 'ew_spark', wx: tx0 + rightX * 2.1, wy: ty0 + 0.8, wz: tz0 + rightZ * 2.1, elapsed: 0, duration: 900 });
         } else {
@@ -1773,7 +1807,7 @@ export class Renderer3D {
           const isTracks = cam.hitZone === 'tracks';
           const scaleExp = isRearCrit ? 1.60 : isTracks ? 1.18 : 1.02;
           const cookoff = Boolean((cam.killed || isRearCrit) && cam.isVehicleTarget && !isCage && !isTracks);
-          this._hitStopRemainingMs = 55;
+          this._hitStopRemainingMs = 45;
           this.spawnExplosion3D(cam.toX, cam.toY, scaleExp, cookoff);
           this._fx3d.push({ kind: 'era_bricks', gx: cam.toX, gy: cam.toY, elapsed: 0, duration: 1550 });
           const hitTile = getTile(state, cam.toX, cam.toY);
@@ -1787,54 +1821,19 @@ export class Renderer3D {
         }
       }
       const payElapsed = t - cam.impactMs;
-      const payP = clamp(payElapsed / Math.max(1, cam.payoffEndMs - cam.impactMs), 0, 1);
-      phase = payElapsed < 130 ? 'impact' : 'payoff';
-      timeScale = 0.36; // Dramatic Slow-Motion explosion, flying ERA bricks & turret cook-off!
-
-      // Brief 120ms analog static glitch on radio impact; crisp bright flash for optical fiber!
-      if (payElapsed < 140) {
-        this._analogGlitch = cam.isFiber ? 0.0 : 0.88;
-        flashAlpha = (1 - payElapsed / 140) * (cam.isFiber ? 0.88 : 0.65);
-      } else {
-        this._analogGlitch = cam.jammed ? Math.max(0, 0.65 - payP * 0.8) : 0.0;
-        flashAlpha = 0;
-      }
-
-      // External cinematic camera positioned ~5.8m sideways at turret height, slowly orbiting!
-      const orbitAng = Math.atan2(dirZ, dirX) + Math.PI * 0.56 + payP * 0.42;
-      const rad = 5.65 + payP * 0.9;
-      const shake = payElapsed < 360 ? (1 - payElapsed / 360) * 0.22 : 0;
+      const payP = clamp(payElapsed / Math.max(1, cam.totalMs - cam.impactMs), 0, 1);
+      phase = 'impact';
+      timeScale = 0.65;
+      this._analogGlitch = cam.isFiber ? 0.0 : (1 - payP) * 0.82;
+      flashAlpha = (1 - payP) * (cam.isFiber ? 0.92 : 0.72);
+      // Hold first-person impact nose pose right through the detonation flash (never cuts to an external 2nd camera!)
       eye = [
-        tx0 + Math.cos(orbitAng) * rad + Math.sin(timeSec * 65) * shake,
-        ty0 + 2.25 + payP * 0.55 + Math.cos(timeSec * 58) * shake,
-        tz0 + Math.sin(orbitAng) * rad
+        impactPt[0] - dirX * 0.95,
+        impactPt[1] + 0.45,
+        impactPt[2] - dirZ * 0.95
       ];
-      look = [tx0, ty0 + 0.72 + (cam.killed && cam.isVehicleTarget ? payP * 0.65 : 0), tz0];
-      fov = 48;
-    } else {
-      // Phase 5: Smooth return glide back to tactical commander view!
-      phase = 'return';
-      const u = clamp((t - cam.payoffEndMs) / Math.max(1, cam.totalMs - cam.payoffEndMs), 0, 1);
-      const sm = u * u * (3 - 2 * u);
-      const orbitAng = Math.atan2(dirZ, dirX) + Math.PI * 0.56 + 0.42;
-      const fromEye = [tx0 + Math.cos(orbitAng) * 6.55, ty0 + 2.80, tz0 + Math.sin(orbitAng) * 6.55];
-      const fromLook = [tx0, ty0 + 0.72, tz0];
-      // Compute tactical destination eye
-      this.camera.update(dtMs * 0.001, this.viewW, this.viewH);
-      const tacEye = [...this.camera.eyePos];
-      const tacLook = [this.camera.targetX, this.camera.targetY, this.camera.targetZ];
-      eye = [
-        fromEye[0] + (tacEye[0] - fromEye[0]) * sm,
-        fromEye[1] + (tacEye[1] - fromEye[1]) * sm,
-        fromEye[2] + (tacEye[2] - fromEye[2]) * sm
-      ];
-      look = [
-        fromLook[0] + (tacLook[0] - fromLook[0]) * sm,
-        fromLook[1] + (tacLook[1] - fromLook[1]) * sm,
-        fromLook[2] + (tacLook[2] - fromLook[2]) * sm
-      ];
-      fov = 48 + (42 - 48) * sm;
-      this._analogGlitch = 0;
+      look = [...impactPt];
+      fov = 66;
     }
 
     this.camera.applyCinematicPose(eye, look, up, fov, this.viewW, this.viewH);
@@ -2744,9 +2743,14 @@ export class Renderer3D {
       occlEnd = flyStep.occlEnd;
     } else if (uiState.cinemaDemoActive && !fpvStep.active && this.camera?.eyePos) {
       const eye = this.camera.eyePos;
-      // Dissolve blocking buildings between camera and squad down to ~0.14 visibility!
+      // Dissolve ONLY foreground buildings between camera and target (stop 2.4m short of target so occupied house stays solid!)
+      const rx = this.camera.targetX - eye[0];
+      const ry = (this.camera.targetY + 0.85) - eye[1];
+      const rz = this.camera.targetZ - eye[2];
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      const stopFrac = Math.max(0.25, (rLen - 2.4) / rLen);
       occlStart = [eye[0], eye[1], eye[2], 0.86];
-      occlEnd = [this.camera.targetX, this.camera.targetY + 0.85, this.camera.targetZ, 3.35];
+      occlEnd = [eye[0] + rx * stopFrac, eye[1] + ry * stopFrac, eye[2] + rz * stopFrac, 2.05];
     } else if (!uiState.isPanorama && !fpvStep.active && this.camera?.eyePos) {
       // Tactical Battle uses crisp physical XCOM-style building cutaway (0.45m foundation walls)
       // instead of hazy full-height transparency! Keep occlStart disabled for normal battle.
@@ -2869,6 +2873,7 @@ export class Renderer3D {
 
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive || uiState.isPanorama);
     const sel = getSelectedUnit(state);
+    this._lastVisibleGarrisonIds = new Set();
     const units = state.units || [];
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -3073,10 +3078,14 @@ export class Renderer3D {
       if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.8)) continue;
 
       // Garrisoned infantry/crew inside building/ruins:
-      // - Intact building: rooftop parapet + 2nd/3rd floor window garrison soldiers & barrels
+      // - Intact building: rooftop parapet + 2nd/3rd floor window garrison soldiers + visible 3D squad figures in windows!
       // - Cutaway building (`bCutFactor >= 0.35`): draw the actual 3D squad figures INSIDE the rooms on the 0.45 m floor!
+      if (!this._lastVisibleGarrisonIds) this._lastVisibleGarrisonIds = new Set();
       const isBldgTile = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'));
       const isGarrison = !stagedPose && !march && isBldgTile;
+      if (breachWindowBarrelsNow && isBldgTile) {
+        this._lastVisibleGarrisonIds.add(u.uid);
+      }
       if (isGarrison || (breachWindowBarrelsNow && isBldgTile)) {
         const [bwx, bwy, bwz] = tileToWorld3D(u.x, u.y, elev);
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
@@ -3105,8 +3114,44 @@ export class Renderer3D {
           wx = bwx;
           wy = bwy + BUILDING_CUTAWAY_HEIGHT + 0.02;
           wz = bwz;
+          this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
-          continue;
+          const uDefGar = UNIT_TYPES[u.typeId];
+          if (uDefGar?.chassis === 'foot') {
+            // Place 5 full 3D squad figures visibly in the 2nd/3rd floor window bays & roof embrasure (NEVER vanish!)
+            const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
+            const roofTopY = tile.type === 'ruins' ? (anchor.y || 0.35) : Math.max(1.65, anchor.y || 1.85);
+            const winStations = tile.type === 'ruins'
+              ? [
+                  [-0.28, 0.16, -0.24, -Math.PI * 0.25],
+                  [ 0.28, 0.16, -0.20,  0.0],
+                  [-0.24, 0.16,  0.26,  Math.PI * 0.5],
+                  [ 0.24, 0.16,  0.26, -Math.PI * 0.5],
+                  [ 0.00, 0.20,  0.00, -Math.PI * 0.25]
+                ]
+              : [
+                  [ 0.58, 0.66, -0.22,  0.0],
+                  [ 0.58, 0.66,  0.22,  0.0],
+                  [ 0.22, 0.66,  0.58, -Math.PI * 0.5],
+                  [-0.22, 1.14, -0.58,  Math.PI * 0.5],
+                  [ anchor.ox || 0.0, roofTopY + 0.02, anchor.oz || 0.0, -Math.PI * 0.25]
+                ];
+            worldSoldierPoses = winStations.map(([ox, oy, oz, syaw], sIdx) => ({
+              wx: bwx + ox,
+              wy: bwy + oy,
+              wz: bwz + oz,
+              yaw: syaw + Math.sin(timeSec * 1.4 + sIdx) * 0.08,
+              pitch: -0.06,
+              roll: 0,
+              scale: 0.92,
+              hidden: false
+            }));
+            hideSquadStaticGear = true;
+            this._lastVisibleGarrisonIds.add(u.uid);
+          } else {
+            this._lastVisibleGarrisonIds.add(u.uid);
+            continue;
+          }
         }
       }
 
@@ -3631,13 +3676,12 @@ export class Renderer3D {
           const crowMod = mat4TRS(cwx + 0.24, cwy + 0.24, cwz + 0.08, 0, 0.35, -0.35 + leverT * 0.95, 1, 1, 1);
           unitDrawCalls.push({ buf: crowBuf, model: crowMod, scars: zeroScars, tint: [1, 1, 1] });
         }
-        // Flying wooden crate lid popping into the air (0.30..1.0)
-        if (lidBuf) {
-          const popT = u < 0.30 ? 0 : (u - 0.30) / 0.70;
-          const lidY = cwy + 0.24 + (popT > 0 ? Math.sin(popT * Math.PI * 0.85) * 0.92 : u * 0.08);
-          const lidX = cwx - popT * 0.42;
-          const lidRotZ = popT * 4.2;
-          const lidMod = mat4TRS(lidX, lidY, cwz, popT * 1.6, 0.45, lidRotZ, 1, 1, 1);
+        // Compact crate lid splinter pop (0.28..0.48 ONLY — never leaves a floating flat shield/plate in midair!)
+        if (lidBuf && u >= 0.26 && u <= 0.48) {
+          const popT = (u - 0.26) / 0.22;
+          const lidY = cwy + 0.20 + Math.sin(popT * Math.PI) * 0.38;
+          const lidX = cwx - popT * 0.22;
+          const lidMod = mat4TRS(lidX, lidY, cwz, popT * 1.1, 0.45, popT * 2.2, 0.46, 0.46, 0.46);
           unitDrawCalls.push({ buf: lidBuf, model: lidMod, scars: zeroScars, tint: [1, 1, 1] });
         }
         // Bright colored artifact burst & sparks when lid pops!
@@ -3868,6 +3912,8 @@ export class Renderer3D {
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
+    // CRITICAL: Disable building camera-ray occlusion BEFORE drawing garrison figures & 3D units so soldiers NEVER dissolve!
+    gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
 
     // 5b. Draw 3D Garrison Fortifications
     for (let i = 0; i < garrisonDrawCalls.length; i++) {

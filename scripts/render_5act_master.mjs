@@ -220,7 +220,7 @@ async function main() {
     );
 
     console.log(`[5act-film] Muxing master MP4 with FFmpeg (audio=${hasAudio}, ass=${hasAss})...`);
-    execFileSync(FFMPEG, ffArgs, { stdio: 'inherit' });
+    execFileSync(FFMPEG, ffArgs, { stdio: 'inherit', windowsHide: true });
 
     // Also copy master MP4 into morning_showcase/
     const showcaseMp4 = join(SHOWCASE, 'grey_zone_5act_master.mp4');
@@ -237,7 +237,7 @@ async function main() {
           '-of', 'json',
           OUT_MP4
         ],
-        { encoding: 'utf8' }
+        { encoding: 'utf8', windowsHide: true }
       )
     );
 

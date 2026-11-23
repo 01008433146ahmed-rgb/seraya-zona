@@ -216,14 +216,14 @@ async function main() {
     '-crf', '20',
     '-movflags', '+faststart',
     REEL_MP4
-  ], { stdio: 'pipe' });
+  ], { stdio: 'pipe', windowsHide: true });
 
   const probe = execFileSync(FFPROBE, [
     '-v', 'error',
     '-show_entries', 'format=duration,size:stream=width,height,codec_name',
     '-of', 'default=noprint_wrappers=1',
     REEL_MP4
-  ], { encoding: 'utf8' }).trim().replace(/\r?\n/g, ' | ');
+  ], { encoding: 'utf8', windowsHide: true }).trim().replace(/\r?\n/g, ' | ');
   console.log(`[2/3] Rendered review video -> ${REEL_MP4} (${probe})`);
 
   // Generate self-contained REVIEW_BOARD.html

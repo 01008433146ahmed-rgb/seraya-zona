@@ -3365,8 +3365,14 @@ export class Renderer {
         if (rep) {
           const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
           this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
-          // Sync large 2.5D Armor Destruction Cutaway (skipped when live In-World 3D FPV Payoff is active!)
-          if (!fpv3dActive) {
+          // Bottom-left 3D Duel/Impact Cutaway card is strictly OFF by default in all battle & auto-battle modes!
+          const allowCutaway = Boolean(
+            this._lastUiState?.impactCutawayEnabled === true &&
+            !this._lastUiState?.autoBattleActive &&
+            !this._lastUiState?.isSpectatorAutoBattle &&
+            !this._lastUiState?.cinemaDemoActive
+          );
+          if (!fpv3dActive && allowCutaway) {
             this._pendingCutaways.push({
               report: rep,
               lang,
@@ -3459,7 +3465,13 @@ export class Renderer {
           ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
           : t(lang, 'dmg.badge.veh.flank_left');
         this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
-        if (ev.impactReport) {
+        const allowMineCutaway = Boolean(
+          this._lastUiState?.impactCutawayEnabled === true &&
+          !this._lastUiState?.autoBattleActive &&
+          !this._lastUiState?.isSpectatorAutoBattle &&
+          !this._lastUiState?.cinemaDemoActive
+        );
+        if (ev.impactReport && allowMineCutaway) {
           this._pendingCutaways.push({ report: ev.impactReport, lang, delay: 80 });
         }
       }
@@ -3581,16 +3593,21 @@ export class Renderer {
       if (this.pipWrap) this.pipWrap.classList.add('hidden');
       spec._usedInWorldFpv = true;
       this.renderer3d.startInWorldFpvStrike(spec);
+      const isDemoFpv = Boolean(spec.cinemaDemoActive || this._lastUiState?.cinemaDemoActive);
       if (typeof document !== 'undefined') {
         const ctrl = document.getElementById('fpv3d-controls');
-        if (ctrl) ctrl.classList.remove('hidden');
-        const autoBtn = document.getElementById('btn-fpv-autostrike');
-        const fpvNow = this.renderer3d.getFpvCamState?.();
-        if (autoBtn) autoBtn.textContent = `◎ ${t(lang, fpvNow?.autoBtnKey || 'fpv3d.auto_strike_btn')}`;
-        const skipBtn = document.getElementById('btn-skip-fpv3d');
-        if (skipBtn) {
-          skipBtn.textContent = t(lang, 'fpv3d.skip');
-          skipBtn.classList.remove('hidden');
+        if (isDemoFpv) {
+          if (ctrl) ctrl.classList.add('hidden');
+        } else {
+          if (ctrl) ctrl.classList.remove('hidden');
+          const autoBtn = document.getElementById('btn-fpv-autostrike');
+          const fpvNow = this.renderer3d.getFpvCamState?.();
+          if (autoBtn) autoBtn.textContent = `◎ ${t(lang, fpvNow?.autoBtnKey || 'fpv3d.auto_strike_btn')}`;
+          const skipBtn = document.getElementById('btn-skip-fpv3d');
+          if (skipBtn) {
+            skipBtn.textContent = t(lang, 'fpv3d.skip');
+            skipBtn.classList.remove('hidden');
+          }
         }
       }
       soundEngine.playFpvDive({
@@ -3695,6 +3712,7 @@ export class Renderer {
 
     const cameraMode = uiState.cameraMode || 'optic';
     this._lastCameraMode = cameraMode;
+    this._lastUiState = uiState;
     const isFlir = cameraMode === 'flir' || cameraMode === 'flir_green';
     const is3d = uiState.graphicsMode === '3d' && Boolean(this.renderer3d?.available);
     const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
@@ -3862,7 +3880,16 @@ export class Renderer {
       this._updateAndRenderPip(dtMs, timeSec);
     }
 
-    if (this._pendingCutaways.length > 0) {
+    const allowCutawayNow = Boolean(
+      uiState?.impactCutawayEnabled === true &&
+      !uiState?.autoBattleActive &&
+      !uiState?.isSpectatorAutoBattle &&
+      !uiState?.cinemaDemoActive
+    );
+    if (!allowCutawayNow) {
+      if (this._pendingCutaways.length) this._pendingCutaways = [];
+      if (impactCutaway.isActive()) impactCutaway.dismiss();
+    } else if (this._pendingCutaways.length > 0) {
       const nextCut = [];
       for (const item of this._pendingCutaways) {
         item.delay -= dtMs;

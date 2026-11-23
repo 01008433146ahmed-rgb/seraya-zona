@@ -565,7 +565,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   let fortressBadgeActive = false;
 
   if (hasBreach && breachU >= 0.28) grenadeFlashDue = true;
-  if (hasBreach && breachU >= 0.78) {
+  if (hasBreach && breachU >= 0.36) {
     showWindowBarrels = true;
     fortressBadgeActive = true;
   }
@@ -675,21 +675,24 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       pitch = pitch * (1 - stackBlend) - 0.08 * stackBlend;
       stateTag = 'stack_up';
 
-      // Staggered sequential dive through the doorway after stun/frag flash (breachU 0.34..0.92)
+      // Staggered sequential entry into 2nd/3rd floor window & interior garrison stations (ZERO vanishing in thin air!)
       const diveStart = 0.34 + idx * 0.105;
-      const diveSpan = 0.20;
+      const diveSpan = 0.26;
       if (breachU > diveStart) {
         const dp = smoothstep01(clamp((breachU - diveStart) / diveSpan, 0, 1));
-        const insideWx = f.doorWx - f.nx * 0.28;
-        const insideWz = f.doorWz - f.nz * 0.28;
-        wx = stackWx + (insideWx - stackWx) * dp;
-        wz = stackWz + (insideWz - stackWz) * dp;
-        wy = stackWy + Math.sin(dp * Math.PI) * 0.06 - dp * 0.05;
-        yaw = f.inwardYaw;
-        pitch = -0.28;
-        // Cleanly shrink to 0 right inside dark doorway threshold -> ZERO limbs poking out of walls!
-        scale = dp > 0.62 ? Math.max(0.001, 1.0 - (dp - 0.62) / 0.38) : 1.0;
-        stateTag = dp >= 0.98 ? 'inside_building' : 'door_dive';
+        const winLat = [-0.26, 0.24, -0.22, 0.22, 0.0][idx % 5];
+        const winLift = [0.66, 0.66, 1.14, 1.14, (f.roofY || 1.82) + 0.04][idx % 5];
+        const winOut = idx === 4 ? 0.18 : 0.56;
+        const stationWx = f.bldgWx + f.nx * winOut + f.tx * winLat;
+        const stationWz = f.bldgWz + f.nz * winOut + f.tz * winLat;
+        const stationWy = f.bldgWy + winLift;
+        wx = stackWx + (stationWx - stackWx) * dp;
+        wz = stackWz + (stationWz - stackWz) * dp;
+        wy = stackWy + (stationWy - stackWy) * dp;
+        yaw = lerpAngle(f.inwardYaw, f.outwardYaw, smoothstep01(clamp((dp - 0.35) / 0.65, 0, 1)));
+        pitch = -0.10 * (1 - dp);
+        scale = 0.94;
+        stateTag = dp >= 0.96 ? 'garrison_window' : 'door_dive';
       }
     }
 
