@@ -1756,7 +1756,7 @@ export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0) {
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
-  const iff = isPlayer ? [0.18, 0.56, 0.84] : [0.78, 0.24, 0.22];
+  const iff = isPlayer ? [0.14, 0.88, 0.72] : [0.95, 0.22, 0.24];
   const netCol = [0.17, 0.22, 0.14];
   const bagCol = [0.31, 0.30, 0.24];
   // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
@@ -1772,9 +1772,10 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   // Twin LMG barrels poking slightly across front sandbags
   mb.addCylinder(-0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
   mb.addCylinder( 0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
-  // Compact mast & faction pennant tucked strictly inside footprint (never overhanging past roof edge!)
+  // Compact mast, faction pennant & glowing tactical roof beacon tucked inside footprint
   mb.addCylinder(0.14, 0.24, -0.10, 0.009, 0.011, 0.48, 'y', 5, [0.46, 0.48, 0.50]);
-  mb.addBox(0.04, 0.41, -0.10, 0.20, 0.11, 0.018, iff, { spec: 0.18, heat: 0.35 });
+  mb.addBox(0.04, 0.41, -0.10, 0.20, 0.11, 0.018, iff, { spec: 0.28, heat: 0.85 });
+  mb.addCylinder(0.14, 0.50, -0.10, 0.032, 0.026, 0.075, 'y', 6, iff, { spec: 0.65, heat: 0.95 });
   return mb.build();
 }
 
@@ -1945,5 +1946,70 @@ export function buildEntrenchedParapet3D() {
       mb.addCylinder(cx * 0.84, 0.22, cz * 0.84, 0.024, 0.026, 0.44, 'y', 5, stakeCol, { spec: 0.08 });
     }
   }
+  return mb.build();
+}
+
+/**
+ * Pure 3D visual stronghold occupancy indicator (ZERO 2D text signboards!):
+ * Glowing perimeter strip seated flush around building/stronghold foundation + corner brackets.
+ *   side = 'ally'    -> cyan-emerald ([0.12, 0.90, 0.72])
+ *   side = 'enemy'   -> scarlet-crimson ([0.96, 0.20, 0.24])
+ *   side = 'neutral' -> muted amber ([0.72, 0.48, 0.16])
+ */
+export function buildStrongholdFoundationPerimeter3D(side = 'neutral') {
+  const mb = new MeshBuilder3D();
+  const col = side === 'ally'
+    ? [0.12, 0.90, 0.72]
+    : side === 'enemy'
+      ? [0.96, 0.20, 0.24]
+      : [0.68, 0.46, 0.16];
+  const isOccupied = side === 'ally' || side === 'enemy';
+  const span = 1.66;
+  const half = span * 0.5;
+  const thick = isOccupied ? 0.068 : 0.038;
+  const h = isOccupied ? 0.045 : 0.024;
+  const y = h * 0.5 + 0.012;
+  const heat = isOccupied ? 0.94 : 0.42;
+
+  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.55, heat });
+  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.55, heat });
+  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.55, heat });
+  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.55, heat });
+
+  if (isOccupied) {
+    // Crisp raised tactical corner pylons around occupied foundation
+    const ch = 0.095;
+    const cw = 0.095;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      mb.addBox(sx * half, ch * 0.5 + 0.012, sz * half, cw, ch, cw, col, { spec: 0.65, heat: 0.98 });
+    }
+  }
+  return mb.build();
+}
+
+/**
+ * Compact 3D tactical faction beacon seated on building/bunker roof slab:
+ *   side = 'ally'    -> cyan-emerald ([0.14, 0.92, 0.74])
+ *   side = 'enemy'   -> scarlet-crimson ([0.98, 0.22, 0.24])
+ *   side = 'neutral' -> dim amber ([0.72, 0.48, 0.16])
+ */
+export function buildStrongholdRoofBeacon3D(side = 'neutral') {
+  const mb = new MeshBuilder3D();
+  const col = side === 'ally'
+    ? [0.14, 0.92, 0.74]
+    : side === 'enemy'
+      ? [0.98, 0.22, 0.24]
+      : [0.68, 0.46, 0.16];
+  const isOccupied = side === 'ally' || side === 'enemy';
+  const baseCol = [0.20, 0.22, 0.25];
+  const mastH = isOccupied ? 0.28 : 0.16;
+  mb.addCylinder(0, 0.025, 0, 0.085, 0.105, 0.05, 'y', 6, baseCol, { spec: 0.35 });
+  mb.addCylinder(0, 0.05 + mastH * 0.5, 0, 0.014, 0.018, mastH, 'y', 5, baseCol, { spec: 0.40 });
+  const topY = 0.05 + mastH;
+  const rTop = isOccupied ? 0.058 : 0.036;
+  mb.addCylinder(0, topY + 0.04, 0, rTop * 0.85, rTop, isOccupied ? 0.085 : 0.055, 'y', 6, col, {
+    spec: 0.72,
+    heat: isOccupied ? 0.98 : 0.45
+  });
   return mb.build();
 }

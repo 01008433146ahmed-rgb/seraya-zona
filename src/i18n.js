@@ -236,7 +236,7 @@ export const I18N = {
     'scenario.kyiv_highway_2022.lesson': 'Тактика распутицы: сковывание колонн на дорогах, удар по логистике и засады из зелёнки.',
 
     'scenario.bakhmut.name': 'Штурм Бахмута',
-    'scenario.bakhmut.desc': 'Плотный городской бой среди многоэтажек и руин. Каждый дом — крепость, улицы простреливаются перекрёстным огнём.',
+    'scenario.bakhmut.desc': 'Плотный городской бой среди многоэтажек и руин. Каждый дом — опорный пункт, улицы простреливаются перекрёстным огнём.',
     'scenario.bakhmut.obj': 'Прорвите городские кварталы и уничтожьте гарнизон.',
     'scenario.bakhmut.tips': 'Штурмовики зачищают здания, миномёты и дроны выбивают оборону сверху. Обходите узкие улицы через дворы.',
     'scenario.bakhmut.lesson': 'Городской бой: штурм кварталов малыми группами, фланговые обходы и разрушение опорников.',
@@ -1480,7 +1480,7 @@ export const I18N = {
     'pz.resupply_front.refilled': 'Снаряды пополнены (БК 4/4)! Теперь кликните по вражескому БТР — танк готов к выстрелу!',
     'pz.resupply_front.win': '✓ ЛОГИСТИКА РЕШАЕТ БОЙ! Грузовик мгновенно вернул танку боезапас, и враг уничтожен!',
 
-    'pz.house_garrison.title': 'Крепость в доме',
+    'pz.house_garrison.title': 'Опорный пункт в доме',
     'pz.house_garrison.desc': 'Напротив вашей пехоты — тяжёлый танк. В открытом поле пехота погибнет! Успейте укрыться в ближайшем бетонном здании.',
     'pz.house_garrison.goal': 'Задача: заведите пехоту в соседний ДОМ (зелёная клетка), чтобы получить -60% укрытия.',
     'pz.house_garrison.hint': 'Кликните по зелёной клетке с бетонным домом рядом с пехотой — дом превратится в опорный пункт!',
@@ -1686,7 +1686,7 @@ export const I18N = {
     'summary.op_stage3': 'ЭТАП 3/3: Наступила ночь — включите тепловизор [V] и штурмуйте курган!',
     'cam3d.squad_eye': 'Глазами отряда [F]',
     'cam3d.squad_eye_exit': 'Обзор карты [F]',
-    'story.fortress_occupied': 'КРЕПОСТЬ ЗАНЯТА +35%',
+    'story.fortress_occupied': 'УКРЕПРАЙОН / ОПОРНЫЙ ПУНКТ',
     'story.cam_badge': 'РЕПОРТАЖ · [Клик / Пробел — Штаб]',
     'settings.movecam_label': 'КАМЕРА ДВИЖЕНИЯ ОТРЯДОВ',
     'settings.movecam_film_t': 'МИНИ-ФИЛЬМ',
@@ -2218,7 +2218,7 @@ export const I18N = {
     'scenario.avdiivka.desc': 'Fortified industrial plant surrounded by trench networks and minefields under heavy fog.',
     'scenario.avdiivka.obj': 'Breach the industrial bastion and neutralize enemy forces.',
     'scenario.avdiivka.tips': 'Triangulate hidden EW in the fog with your RER station, clear lanes with sappers, and punch armor with ATGMs.',
-    'scenario.avdiivka.lesson': 'Fortress assault: SIGINT triangulation, minefield breaching, and combined-arms coordination.',
+    'scenario.avdiivka.lesson': 'Strongpoint assault: SIGINT triangulation, minefield breaching, and combined-arms coordination.',
 
     'scenario.dnipro.name': 'Dnipro River Crossing',
     'scenario.dnipro.desc': 'Contested amphibious crossing across destructible bridges. Establish and hold a bridgehead.',
@@ -3453,7 +3453,7 @@ export const I18N = {
     'pz.resupply_front.refilled': 'Ammo refilled (4/4)! Now click the red enemy APC to blow it away!',
     'pz.resupply_front.win': '✓ LOGISTICS WINS BATTLES! Your Supply Truck reloaded the tank and secured the kill!',
 
-    'pz.house_garrison.title': 'Fortress in a House',
+    'pz.house_garrison.title': 'Strongpoint in a House',
     'pz.house_garrison.desc': 'A heavy enemy tank faces your Infantry in an open road. In the open they die — garrison the adjacent brick house!',
     'pz.house_garrison.goal': 'Goal: move your Infantry into the neighboring HOUSE (green tile) for -60% cover.',
     'pz.house_garrison.hint': 'Click the green tile with the concrete house right beside your infantry to fortify it!',
@@ -3659,7 +3659,7 @@ export const I18N = {
     'summary.op_stage3': 'STAGE 3/3: Nightfall — activate thermal optics [V] and storm the Kurgan hill!',
     'cam3d.squad_eye': 'Squad Eye [F]',
     'cam3d.squad_eye_exit': 'Map View [F]',
-    'story.fortress_occupied': 'FORTRESS OCCUPIED +35%',
+    'story.fortress_occupied': 'FORTIFIED DISTRICT / STRONGPOINT',
     'story.cam_badge': 'WAR REPORTAGE · [Click / Space — HQ]',
     'settings.movecam_label': 'MOVEMENT CAMERA MODE',
     'settings.movecam_film_t': 'MINI-FILM',

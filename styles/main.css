@@ -6496,6 +6496,10 @@ button, select {
   font-size: 16px;
 }
 
+#radio-comms-banner.hidden {
+  display: none !important;
+}
+
 #radio-comms-banner {
   position: absolute;
   bottom: 92px;
@@ -6716,7 +6720,11 @@ button, select {
     font-size: 18px !important;
     padding: 5px 10px !important;
   }
-  #radio-comms-banner {
+  #radio-comms-banner.hidden {
+  display: none !important;
+}
+
+#radio-comms-banner {
     bottom: 108px !important;
     left: 14px !important;
   }
@@ -9101,11 +9109,20 @@ button, select {
   color: #fffbeb;
 }
 
-/* Keep center map crystal-clear during Auto-Battle viewing: silence noisy helper banners, ability bar & duel cutaway */
+#title-career-btn,
+.fp-top-pill-rank {
+  display: none !important;
+}
+
+/* Keep center map crystal-clear during Auto-Battle & Cinema Demo viewing: silence noisy helper banners, ability bar & duel cutaway */
 #impact-cutaway-wrap:not(.ic-manual-open),
 #game-screen.autobattle-active #impact-cutaway-wrap,
 #game-screen.autobattle-active #center-ability-bar,
 #game-screen.autobattle-active .center-ability-bar,
+#game-screen.demo-mode-active #center-ability-bar,
+#game-screen.demo-mode-active .center-ability-bar,
+#game-screen.cinema-demo-mode #center-ability-bar,
+#game-screen.cinema-demo-mode .center-ability-bar,
 #game-screen.autobattle-active #guide-banner,
 #game-screen.autobattle-active #praise-toast,
 #game-screen.autobattle-active #click-feedback-toast,

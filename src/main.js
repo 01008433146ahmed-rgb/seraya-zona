@@ -221,6 +221,7 @@ export class GameLoop {
       conveyorMode: 'strict',
       rearSupplyAuto: true,
       suppressedTiles: [],
+      isDemoMode: false,
       autoBattleActive: false,
       isSpectatorAutoBattle: false,
       autoBattleDoctrine: 'urban_assault',
@@ -472,6 +473,7 @@ export class GameLoop {
     this.uiState.cameraMode = 'optic';
     this.uiState.guideOnDemand = false;
     this.uiState.cinemaDemoActive = false;
+    this.uiState.isDemoMode = false;
     this.uiState.squadEyeActive = false;
     if (this._radioBannerTimer) {
       clearTimeout(this._radioBannerTimer);
@@ -977,8 +979,25 @@ export class GameLoop {
   }
 
   /**
+   * Returns true if `unit` is a Recon Drone (`rec`/`uav`) that is skipping its turn
+   * (either exhausted/held, or already illuminating all remaining live enemy units/HQ nodes).
+   */
+  _isSkippingReconDrone(s, unit) {
+    if (!s || !unit || !unit.alive) return false;
+    if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return false;
+    if ((unit.ap || 0) <= 0 || unit.acted || this._heldUnitIdsThisTurn?.has(unit.uid)) return true;
+    const fog = s.fog?.player;
+    const enemies = (s.units || []).filter((u) => u && u.alive && u.team !== 'player' && u.embarkedInId == null);
+    if (!enemies.length) return true;
+    const allAlreadyVisible = enemies.every(
+      (en) => en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true)
+    );
+    return allAlreadyVisible;
+  }
+
+  /**
    * Auto-select the lead Recon UAV (`rec` / `uav`) at the start of Turn 1 and every new Player Turn
-   * (or the first non-empty Tact's lead squad when 5-tact conveyor is active).
+   * (or skip straight past a loitering Recon Drone that already illuminates all remaining enemies).
    */
   _selectTurnStartSquad(s) {
     if (!s || s.over || s.activeTeam !== 'player') return null;
@@ -986,8 +1005,12 @@ export class GameLoop {
       for (let tact = 1; tact <= 4; tact++) {
         const pool = this._getActionableSquadsForTact(s, tact);
         if (pool.length > 0) {
+          const nonSkipping = pool.find((u) => !this._isSkippingReconDrone(s, u));
+          if (!nonSkipping && tact === 1) {
+            continue;
+          }
           this._tactState.currentTact = tact;
-          const lead = pool[0];
+          const lead = nonSkipping || pool[0];
           setSelectedUnit(s, lead.uid);
           setActionMode(s, 'normal');
           return lead;
@@ -996,7 +1019,8 @@ export class GameLoop {
       this._tactState.currentTact = 1;
     }
     const ready = this._getActionablePlayerSquads(s);
-    const lead = pickFirstTurnSquad(s, ready);
+    const filtered = ready.filter((u) => !this._isSkippingReconDrone(s, u));
+    const lead = pickFirstTurnSquad(s, filtered.length > 0 ? filtered : ready);
     if (lead) {
       setSelectedUnit(s, lead.uid);
       setActionMode(s, 'normal');
@@ -1756,7 +1780,7 @@ export class GameLoop {
         this._radioBannerTimer = setTimeout(() => {
           box.classList.add('hidden');
           this._radioBannerTimer = null;
-        }, 4200);
+        }, 2200);
       }
     }
   }
@@ -2000,14 +2024,33 @@ export class GameLoop {
     this.renderer.centerOn(this.state, ax, ay, immediate);
   }
 
+  get isDemoMode() {
+    return Boolean(this._demoMode || this._cinemaDemo?.active || this.uiState?.isDemoMode || this.uiState?.cinemaDemoActive);
+  }
+
   /**
    * Unified steady-camera pan onto any friendly unit + its full green movement radius (+ optional target tile).
-   * Strictly ZOOM-OUT ONLY (never auto-zooms in!).
+   * Enforces the 60% central viewport deadzone, skips camera jumps to loitering Recon Drones,
+   * and strictly preserves `userCameraDistance`!
    */
-  panToUnitWithRadius(unit, extraTiles = [], immediate = false) {
+  panToUnitWithRadius(unit, extraTiles = [], immediate = false, opts = {}) {
     if (!this.state || !unit || !unit.alive) return;
+    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    if (!opts?.forceCenter && this._isSkippingReconDrone(this.state, unit)) {
+      return;
+    }
+    if (
+      !immediate &&
+      !opts?.forceCenter &&
+      (!Array.isArray(extraTiles) || extraTiles.length === 0) &&
+      this.renderer?.isTileInCentralDeadzone?.(this.state, unit.x, unit.y, 0.60)
+    ) {
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      return;
+    }
     const moves = MapEngine.getReachableTiles(this.state, unit) || [];
     this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
   }
 
   _cancelHqReturnTimer() {
@@ -2630,8 +2673,11 @@ export class GameLoop {
               const fx = act.toX ?? act.fromX;
               const fy = act.toY ?? act.fromY;
               if (fx !== undefined && fy !== undefined) {
-                const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
-                this.renderer?.glideTo(this.state, fx, fy, glideDur);
+                if (!this.renderer?.isTileInCentralDeadzone?.(this.state, fx, fy, 0.60)) {
+                  const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
+                  this.renderer?.glideTo(this.state, fx, fy, glideDur);
+                }
+                this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
               }
               this._playStepEffects(act);
               this.ui.updateHud(this.state, this.uiState);
@@ -5346,6 +5392,7 @@ export class GameLoop {
     this.ui.hideBattleGuide?.();
     this.uiState.graphicsMode = '3d';
     this.uiState.cinemaDemoActive = true;
+    this.uiState.isDemoMode = true;
     this.uiState.spectatorRevealAll = true;
     this.uiState.guideEnabled = false;
     this.uiState.guideStep = null;
@@ -5483,6 +5530,7 @@ export class GameLoop {
   stopCinemaDemo() {
     this._demoMode = false;
     this.uiState.cinemaDemoActive = false;
+    this.uiState.isDemoMode = false;
     this.uiState.spectatorRevealAll = false;
     if (!this._cinemaDemo) return;
     if (Array.isArray(this._cinemaDemo.timers)) {
@@ -5647,14 +5695,13 @@ export class GameLoop {
         }
       }
     }
-    // Scene 1 Payoff (4.25 – 9.0s): Active 2nd/3rd floor window gunfire, tracers, roof smoke & crisp fortress badge!
+    // Scene 1 Payoff (4.25 – 9.0s): Active 2nd/3rd floor window gunfire, tracers, roof smoke & pure 3D visual stronghold glow!
     if (demo.stage < 2 && sec >= 4.25) {
       demo.stage = 2;
       r3d?.skipStoryMoveCam?.();
       const fireTgtX = clampVal(assBldg.x, 1, this.state.width - 2);
       const fireTgtY = clampVal(assBldg.y - 4, 1, this.state.height - 2);
       r3d?.triggerGarrisonWindowFire?.(this.state, assBldg.x, assBldg.y, fireTgtX, fireTgtY, 4400);
-      this.renderer?.spawnFloatingText?.(assBldg.x, assBldg.y, t(lang, 'demo.badge_fortress_occupied'), '#34d399', 0);
       soundEngine.playShot('small_arms', 'ass');
     }
 
@@ -5936,8 +5983,6 @@ export class GameLoop {
       }
     }
     this.uiState.suppressedTiles = Array.from(this._tactState.suppressedMap.values());
-    const lang = s.lang || 'ru';
-    this.renderer?.spawnFloatingText?.(tx, ty, t(lang, 'tact.suppressed_badge'), '#fb923c', 60, 1650);
   }
 
   setConveyorMode(mode) {
@@ -6087,7 +6132,11 @@ export class GameLoop {
       // When all allies have >= 95% ammo/battery, Tact 5 skips in 0 sec!
       if (plan.skipZeroSec) continue;
 
-      this.renderer?.centerOn?.(s, plan.move?.x ?? truck.x, plan.move?.y ?? truck.y, false);
+      const supX = plan.move?.x ?? truck.x;
+      const supY = plan.move?.y ?? truck.y;
+      if (!this.renderer?.isTileInCentralDeadzone?.(s, supX, supY, 0.60)) {
+        this.renderer?.centerOn?.(s, supX, supY, false);
+      }
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
 
       if (plan.move) {
@@ -6554,7 +6603,8 @@ export class GameLoop {
 
         const stepTimings = getAutoBattleStepTimings(this._autoBattle.speed || 1);
         const stepWork = (async () => {
-          // 1) Smooth camera pan (`0.55s` at 1x, `0.85s` at 0.5x) onto active squad/sector while preserving zoom
+          // 1) Smooth camera pan (`0.55s` at 1x, `0.85s` at 0.85s) ONLY if active squad is outside the 60% central viewport deadzone!
+          const decUnit = decision.unitId != null ? getUnitById(s, decision.unitId) : null;
           if (decision.unitId != null) {
             setSelectedUnit(s, decision.unitId);
           } else {
@@ -6562,7 +6612,15 @@ export class GameLoop {
           }
           setActionMode(s, 'normal');
           this._recomputeHighlights();
-          this.renderer?.centerOn?.(s, decision.fromX, decision.fromY, false);
+          const skipReconCam = Boolean(decUnit && this._isSkippingReconDrone(s, decUnit));
+          if (
+            !skipReconCam &&
+            decision.fromX != null &&
+            decision.fromY != null &&
+            !this.renderer?.isTileInCentralDeadzone?.(s, decision.fromX, decision.fromY, 0.60)
+          ) {
+            this.renderer?.centerOn?.(s, decision.fromX, decision.fromY, false);
+          }
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(s, this.uiState);
           await sleep(stepTimings.panMs);
@@ -6585,10 +6643,17 @@ export class GameLoop {
               }
             : null;
           this.uiState.hoverPath = decision.kind === 'move' && Array.isArray(decision.path) ? decision.path : null;
-          if (hasLine) {
+          if (
+            hasLine &&
+            !skipReconCam &&
+            decision.toX != null &&
+            decision.toY != null &&
+            !this.renderer?.isTileInCentralDeadzone?.(s, decision.toX, decision.toY, 0.60)
+          ) {
             const midX = (decision.fromX + decision.toX) * 0.5;
             const midY = (decision.fromY + decision.toY) * 0.5;
             this.renderer?.centerOn?.(s, midX, midY, false);
+            this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           }
           setHoverTile(s, { x: decision.toX, y: decision.toY });
           this.ui.updateHud(s, this.uiState);

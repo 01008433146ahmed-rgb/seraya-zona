@@ -3120,6 +3120,28 @@ export class Renderer {
     this.renderer3d.camera.ensurePointsFitZoomOutOnly(pts, this.viewW || 1280, this.viewH || 720, 0.8);
   }
 
+  /**
+   * 60% Central Viewport Deadzone Check:
+   * Returns true iff tile (gx, gy) is already visible inside the central 60% of the viewport
+   * under the current `userCameraDistance`. Strictly preserves `userCameraDistance`.
+   */
+  isTileInCentralDeadzone(state, gx, gy, deadzoneRatio = 0.60) {
+    if (!state || gx == null || gy == null) return false;
+    const ix = clamp(Math.round(gx), 0, (state.width || 1) - 1);
+    const iy = clamp(Math.round(gy), 0, (state.height || 1) - 1);
+    const elev = isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
+    const vw = Math.max(320, this.viewW || 1280);
+    const vh = Math.max(240, this.viewH || 720);
+    if (this._is3dActive && this.renderer3d?.camera) {
+      return this.renderer3d.camera.isTileInCentralDeadzone(gx, gy, elev, vw, vh, deadzoneRatio);
+    }
+    const p = this._isoFn(gx, gy, elev);
+    const sx = (p.x - this.camTargetX) * (this.zoom || 1.0) + vw * 0.5;
+    const sy = (p.y - this.camTargetY) * (this.zoom || 1.0) + vh * 0.5;
+    const mx = (1.0 - clamp(deadzoneRatio, 0.25, 0.90)) * 0.5;
+    return sx >= vw * mx && sx <= vw * (1.0 - mx) && sy >= vh * mx && sy <= vh * (1.0 - mx);
+  }
+
   frameTwoTiles3D(state, tileA, tileB, immediate = false, opts = null) {
     if (!state || !tileA || !tileB) return;
     this._squadEyeActive = false;
@@ -3392,7 +3414,7 @@ export class Renderer {
           }
         }
       } else if (ev.type === 'suppress') {
-        this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.suppressed.name')}!`, '#f59e0b', projectileEndMs * 0.9);
+        // Suppressed state is rendered strictly as a compact stun bolt next to live enemy HP bars (ZERO map text clutter!)
       } else if (ev.type === 'concuss') {
         this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', projectileEndMs * 0.9);
       } else if (ev.type === 'wounded') {
@@ -4337,53 +4359,40 @@ export class Renderer {
       ctx.fillStyle = u.team === 'player' ? (hpFrac > 0.45 ? '#4ade80' : '#fbbf24') : '#ef4444';
       ctx.fillRect(bx, by, Math.round(bw * hpFrac), 5);
 
-      // Block 1: Occupied Fortress Crenellated Tactical Crest (+35% Urban Stronghold) when garrisoning a building!
-      if (isBldg) {
-        const fKey = `${u.x},${u.y}`;
-        const fFlash = this.renderer3d._fortressFlashes?.get(fKey) || null;
-        let flashPulse = 0;
-        if (fFlash) {
-          fFlash.elapsed += dtMs;
-          if (fFlash.elapsed >= fFlash.duration) {
-            this.renderer3d._fortressFlashes.delete(fKey);
-          } else {
-            flashPulse = 1 - fFlash.elapsed / fFlash.duration;
-          }
-        }
-        const fx = bx + bw + 5;
-        const fy = by - 2;
+      // Compact Stun Bolt Icon (`⚡`) right beside the HP bar of a LIVE suppressed enemy (ZERO text plates on tiles/wrecks!)
+      const isSuppressedLiveEnemy = Boolean(
+        u.alive &&
+        u.team !== 'player' &&
+        (
+          u.status === 'suppressed' ||
+          u.suppressed ||
+          (Array.isArray(uiState?.suppressedTiles) && uiState.suppressedTiles.some((st) => st && st.x === u.x && st.y === u.y))
+        )
+      );
+      if (isSuppressedLiveEnemy) {
+        const sxBolt = Math.round(bx + bw + 3);
+        const syBolt = Math.round(by - 2);
         ctx.save();
-        ctx.fillStyle = flashPulse > 0.2 ? '#f59e0b' : 'rgba(14, 24, 34, 0.94)';
-        ctx.strokeStyle = u.team === 'player' ? '#4ade80' : '#f87171';
-        ctx.lineWidth = 1.3;
-        ctx.fillRect(fx, fy, 12, 10);
-        ctx.strokeRect(fx, fy, 12, 10);
-        // Crenellated fortress battlements silhouette (ZERO emoji!)
-        ctx.fillStyle = flashPulse > 0.2 ? '#0f172a' : '#86efac';
-        ctx.fillRect(fx + 1.5, fy + 2, 2, 2.5);
-        ctx.fillRect(fx + 5, fy + 2, 2, 2.5);
-        ctx.fillRect(fx + 8.5, fy + 2, 2, 2.5);
-        ctx.fillRect(fx + 1.5, fy + 4.5, 9, 4);
-        if (flashPulse > 0.05) {
-          const fortTxt = t(lang, 'story.fortress_occupied');
-          ctx.font = 'bold 12.5px system-ui, -apple-system, sans-serif';
-          const fw = ctx.measureText(fortTxt).width + 16;
-          floatingBadges.push({
-            kind: 'fortress',
-            priority: 76,
-            x: sp.x - fw * 0.5,
-            y: by - 34 - (1 - flashPulse) * 8,
-            w: fw,
-            h: 20,
-            alpha: clamp(flashPulse * 1.3, 0, 1),
-            text: fortTxt,
-            bg: 'rgba(10, 22, 18, 0.94)',
-            border: '#4ade80',
-            fg: '#bbf7d0',
-            font: 'bold 12.5px system-ui, -apple-system, sans-serif'
-          });
-        }
+        ctx.fillStyle = 'rgba(28, 16, 4, 0.92)';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(sxBolt, syBolt, 11, 10);
+        ctx.strokeRect(sxBolt, syBolt, 11, 10);
+        // Crisp vector lightning bolt glyph inside compact badge
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(sxBolt + 6.8, syBolt + 1.2);
+        ctx.lineTo(sxBolt + 3.0, syBolt + 5.4);
+        ctx.lineTo(sxBolt + 5.6, syBolt + 5.4);
+        ctx.lineTo(sxBolt + 4.2, syBolt + 8.9);
+        ctx.lineTo(sxBolt + 8.2, syBolt + 4.5);
+        ctx.lineTo(sxBolt + 5.5, syBolt + 4.5);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
+      }
+      if (isBldg && this.renderer3d?._fortressFlashes?.has(`${u.x},${u.y}`)) {
+        this.renderer3d._fortressFlashes.delete(`${u.x},${u.y}`);
       }
 
       // Zoom-adaptive WARNO Vector Class Pictogram beside HP bar (ZERO emoji!)
@@ -4975,8 +4984,9 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (suppress noisy "▶ НА СЛЕД. ХОД" on free hover!)
-    const trailTip = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (strictly manual player turn only; hidden in Auto-Battle & Demo!)
+    const isAutoOrDemo = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive || uiState.isSpectatorAutoBattle);
+    const trailTip = !isAutoOrDemo && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hommStepTrail?.tip || null
       : null;
     if (trailTip && trailTip.kind && trailTip.kind !== 'move' && trailTip.kind !== 'next_turn' && trailTip.kind !== 'attack') {
@@ -5162,67 +5172,61 @@ export class Renderer {
       }
     }
 
-    // 2e. Stage 1: Crisp turquoise-green corner badge "+35% ДОМ" on enterable `building` tiles ONLY
-    //     (BOTH in full 3D AND cutaway 0.45m when infantry/sappers/foot unit is selected; NEVER on `urban_block`!)
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && this.renderer3d?._buildings?.length) {
+    // 2e. Building Cover Bonus Tooltip: shown ONLY on the SINGLE building tile under mouse cursor
+    //     during manual infantry move selection (100% hidden in Auto-Battle, Demo, Panorama & non-hovered houses!)
+    if (
+      !isAutoOrDemo &&
+      !uiState.isPanorama &&
+      state.activeTeam === 'player' &&
+      !state.over &&
+      (state.activeActionMode || 'normal') === 'normal' &&
+      state.hoverTile &&
+      this.renderer3d?._buildings?.length
+    ) {
       const selUnitForBldg = getSelectedUnit(state);
       const selDefForBldg = selUnitForBldg ? UNIT_TYPES[selUnitForBldg.typeId] : null;
-      const footSelected = Boolean(
+      const hovX = state.hoverTile.x;
+      const hovY = state.hoverTile.y;
+      const footManualMove = Boolean(
         selUnitForBldg &&
         selUnitForBldg.alive &&
         selUnitForBldg.team === 'player' &&
-        selDefForBldg?.chassis === 'foot'
+        (selUnitForBldg.ap || 0) > 0 &&
+        selDefForBldg?.chassis === 'foot' &&
+        Array.isArray(state.highlights?.move) &&
+        state.highlights.move.some((m) => m && m.x === hovX && m.y === hovY)
       );
-      if (footSelected) {
-        const fogP = state.fog?.player;
-        const bldgBadgeTxt = t(lang, 'hud.bldg_cut_badge');
-        let drawnCutBadges = 0;
-        for (let bi = 0; bi < this.renderer3d._buildings.length && drawnCutBadges < 14; bi++) {
-          const b = this.renderer3d._buildings[bi];
-          if (!b || !b.isEnterable) continue;
-          const bTile = getTile(state, b.gx, b.gy);
-          if (!bTile || bTile.type !== 'building') continue;
-          if (fogP?.[b.gy]?.[b.gx] === 1) continue;
+      const alreadyHasTrailTip = Boolean(trailTip && trailTip.x === hovX && trailTip.y === hovY && (trailTip.kind === 'occupy_bldg' || trailTip.kind === 'assault_bldg'));
+      if (footManualMove && !alreadyHasTrailTip) {
+        const b = this.renderer3d._buildings.find((it) => it && it.isEnterable && it.gx === hovX && it.gy === hovY);
+        const bTile = b ? getTile(state, b.gx, b.gy) : null;
+        if (b && bTile && bTile.type === 'building' && state.fog?.player?.[b.gy]?.[b.gx] !== 1) {
           const isCut = (b.currentCut || 0) >= 0.45;
-          const badgeY = isCut ? 0.54 : Math.min((b.fullHeight || 1.9) + 0.12, 2.30);
-          const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx - 0.30, b.gy - 0.30, badgeY);
-          if (!cornerPt || !cornerPt.visible) continue;
-          if (cornerPt.x < 32 || cornerPt.x > this.viewW - 32 || cornerPt.y < 54 || cornerPt.y > this.viewH - 44) continue;
-          drawnCutBadges++;
-          ctx.save();
-          ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-          const txtW = ctx.measureText(bldgBadgeTxt).width;
-          const bw = Math.ceil(txtW + 22);
-          const bh = 18;
-          const px = Math.round(cornerPt.x - bw * 0.5);
-          const py = Math.round(cornerPt.y - bh * 0.5);
-          ctx.fillStyle = 'rgba(8, 22, 24, 0.88)';
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
-          else ctx.rect(px, py, bw, bh);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(45, 212, 191, 0.86)';
-          ctx.lineWidth = 1.3;
-          ctx.stroke();
-          // Tiny turquoise-green house roof & doorway pictogram
-          const ix = px + 9;
-          const iy = py + 11;
-          ctx.strokeStyle = '#2dd4bf';
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(ix - 4.5, iy - 1);
-          ctx.lineTo(ix, iy - 5.5);
-          ctx.lineTo(ix + 4.5, iy - 1);
-          ctx.moveTo(ix - 3, iy - 1);
-          ctx.lineTo(ix - 3, iy + 3);
-          ctx.lineTo(ix + 3, iy + 3);
-          ctx.lineTo(ix + 3, iy - 1);
-          ctx.stroke();
-          ctx.fillStyle = '#ccfbf1';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(bldgBadgeTxt, px + 17, py + bh * 0.5 + 0.5);
-          ctx.restore();
+          const badgeY = isCut ? 0.58 : Math.min((b.fullHeight || 1.9) + 0.14, 2.30);
+          const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx, b.gy, badgeY);
+          if (cornerPt && cornerPt.visible && cornerPt.x >= 32 && cornerPt.x <= this.viewW - 32 && cornerPt.y >= 54 && cornerPt.y <= this.viewH - 44) {
+            const covTxt = t(lang, 'homm.tip_occupy_bldg', { pct: 35 });
+            ctx.save();
+            ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+            const txtW = ctx.measureText(covTxt).width;
+            const bw = Math.ceil(txtW + 18);
+            const bh = 20;
+            const px = Math.round(cornerPt.x - bw * 0.5);
+            const py = Math.round(cornerPt.y - bh * 0.5);
+            ctx.fillStyle = 'rgba(8, 22, 24, 0.92)';
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
+            else ctx.rect(px, py, bw, bh);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(45, 212, 191, 0.90)';
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+            ctx.fillStyle = '#ccfbf1';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(covTxt, cornerPt.x, py + bh * 0.5 + 0.5);
+            ctx.restore();
+          }
         }
       }
     }
@@ -5317,37 +5321,7 @@ export class Renderer {
       this.contactReveals = nextContacts;
     }
 
-    // 3b. Tact 2 Suppressed Buildings/Tiles Badges (`ПОДАВЛЕНО`) & Tact 5 Sky-Blue Supply Arcs
-    const supTiles = Array.isArray(uiState?.suppressedTiles) ? uiState.suppressedTiles : [];
-    if (supTiles.length > 0 && !uiState?.cinemaDemoActive) {
-      const supLabel = t(lang, 'tact.suppressed_badge');
-      for (let si = 0; si < supTiles.length; si++) {
-        const st = supTiles[si];
-        if (!st) continue;
-        const sp = this.renderer3d.projectTileToScreen(state, st.x, st.y, 2.15);
-        if (!sp || !sp.visible) continue;
-        if (sp.x < 28 || sp.x > this.viewW - 28 || sp.y < 50 || sp.y > this.viewH - 44) continue;
-        ctx.save();
-        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(supLabel).width + 14);
-        const th = 17;
-        const bx = Math.round(sp.x - tw * 0.5);
-        const by = Math.round(sp.y - th * 0.5);
-        ctx.fillStyle = 'rgba(69, 26, 3, 0.90)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(bx, by, tw, th, 4);
-        else ctx.rect(bx, by, tw, th);
-        ctx.fill();
-        ctx.strokeStyle = '#fb923c';
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-        ctx.fillStyle = '#fed7aa';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(supLabel, sp.x, by + th * 0.5 + 0.5);
-        ctx.restore();
-      }
-    }
+    // 3b. Tact 5 Sky-Blue Supply Arcs (ZERO `ПОДАВЛЕНО` text plates on empty asphalt or wrecks!)
 
     if (Array.isArray(this.supplyArcs) && this.supplyArcs.length > 0) {
       const aliveArcs = [];
@@ -5956,23 +5930,27 @@ export class Renderer {
       });
     }
 
-    // Weapon Attack Range Grid (2D / 2.5D mode): Amber-Red contour from current position + Dashed Move-and-Fire Preview!
-    if (uiState.attackRangeGrid?.tiles?.length) {
+    // Weapon Attack Range Contour (2D / 2.5D mode): Thin dashed contour ONLY when ap > 0 (ZERO solid yellow fill on empty tiles!)
+    const sel2d = getSelectedUnit(state);
+    const sel2dHasAp = Boolean(sel2d && sel2d.alive && (sel2d.ap || 0) > 0);
+    if (sel2dHasAp && !sel2d.acted && uiState.attackRangeGrid?.tiles?.length) {
       const dim = Boolean(uiState.hoverAttackRangeGrid);
       this._drawTileSetZone(ctx, state, uiState.attackRangeGrid.tiles, {
-        fill: dim ? 'rgba(234, 88, 12, 0.035)' : 'rgba(234, 88, 12, 0.075)',
-        stroke: dim ? 'rgba(234, 88, 12, 0.42)' : 'rgba(251, 113, 48, 0.82)',
-        lineWidth: 1.9
+        fill: 'rgba(0, 0, 0, 0)',
+        stroke: dim ? 'rgba(245, 158, 11, 0.32)' : 'rgba(245, 158, 11, 0.65)',
+        lineWidth: 1.25,
+        dashed: true,
+        dashPattern: [5, 4]
       });
     }
-    if (uiState.hoverAttackRangeGrid?.tiles?.length) {
+    if (sel2dHasAp && uiState.hoverAttackRangeGrid?.tiles?.length) {
       const harg = uiState.hoverAttackRangeGrid;
       this._drawTileSetZone(ctx, state, harg.tiles, {
-        fill: 'rgba(249, 115, 22, 0.07)',
-        stroke: 'rgba(251, 146, 60, 0.94)',
-        lineWidth: 2.1,
+        fill: 'rgba(0, 0, 0, 0)',
+        stroke: 'rgba(251, 146, 60, 0.80)',
+        lineWidth: 1.4,
         dashed: true,
-        dashPattern: [7, 4]
+        dashPattern: [6, 4]
       });
       if (harg.reachableEnemies?.length) {
         const p0 = this._tileToWorld(state, harg.origin.x, harg.origin.y);
@@ -6007,50 +5985,63 @@ export class Renderer {
       }
     }
 
-    this._drawTileSetZone(ctx, state, hi.fpvRange, {
-      fill: 'rgba(251, 146, 60, 0.08)',
-      stroke: 'rgba(251, 146, 60, 0.58)',
-      lineWidth: 1.4,
-      dashed: true
-    });
-    const calmMoves = (hi.move || []).filter((m) => m && m.smartTier === 'post_salvo_calm');
-    const activeMoves = (hi.move || []).filter((m) => m && m.smartTier !== 'post_salvo_calm');
+    if (sel2dHasAp && hi.fpvRange?.length) {
+      this._drawTileSetZone(ctx, state, hi.fpvRange, {
+        fill: 'rgba(0, 0, 0, 0)',
+        stroke: 'rgba(251, 146, 60, 0.58)',
+        lineWidth: 1.2,
+        dashed: true,
+        dashPattern: [5, 4]
+      });
+    }
+    const calmMoves = sel2dHasAp ? (hi.move || []).filter((m) => m && m.smartTier === 'post_salvo_calm') : [];
+    const activeMoves = (sel2dHasAp || state.activeActionMode === 'paratroop') ? (hi.move || []).filter((m) => m && m.smartTier !== 'post_salvo_calm') : [];
     if (activeMoves.length > 0) {
       this._drawTileSetZone(ctx, state, activeMoves, {
-        fill: 'rgba(34, 197, 94, 0.09)',
-        stroke: 'rgba(74, 222, 128, 0.72)',
-        lineWidth: 1.7
+        fill: 'rgba(34, 197, 94, 0.08)',
+        stroke: 'rgba(74, 222, 128, 0.66)',
+        lineWidth: 1.5
       });
     }
     if (calmMoves.length > 0) {
       this._drawTileSetZone(ctx, state, calmMoves, {
-        fill: 'rgba(74, 222, 128, 0.03)',
-        stroke: 'rgba(134, 239, 172, 0.34)',
-        lineWidth: 1.2,
+        fill: 'rgba(74, 222, 128, 0.025)',
+        stroke: 'rgba(134, 239, 172, 0.30)',
+        lineWidth: 1.1,
         dashed: true,
         dashPattern: [5, 5]
       });
     }
-    const canMineMoves = (hi.move || []).filter((m) => m && m.canMineAfterMove);
+    const canMineMoves = sel2dHasAp ? (hi.move || []).filter((m) => m && m.canMineAfterMove) : [];
     if (canMineMoves.length > 0) {
       this._drawTileSetZone(ctx, state, canMineMoves, {
-        fill: 'rgba(34, 211, 238, 0.06)',
-        stroke: 'rgba(34, 211, 238, 0.92)',
-        lineWidth: 2.0,
+        fill: 'rgba(34, 211, 238, 0.05)',
+        stroke: 'rgba(34, 211, 238, 0.88)',
+        lineWidth: 1.8,
         dashed: false
       });
     }
-    const isHqStrike2d = state.activeActionMode === 'hq_artillery' || state.activeActionMode === 'hq_missile';
-    this._drawTileSetZone(ctx, state, hi.attack, {
-      fill: isHqStrike2d ? 'rgba(239, 68, 68, 0.04)' : `rgba(239, 68, 68, ${(0.09 + pulse * 0.03).toFixed(3)})`,
-      stroke: isHqStrike2d ? 'rgba(248, 113, 113, 0.24)' : 'rgba(248, 113, 113, 0.86)',
-      lineWidth: isHqStrike2d ? 1.0 : 1.9
+    const liveAttackTiles2d = (hi.attack || []).filter((a) => {
+      if (!a) return false;
+      const en = getUnitAt(state, a.x, a.y);
+      return Boolean(en && en.alive && en.team !== 'player');
     });
-    this._drawTileSetZone(ctx, state, hi.recon, {
-      fill: 'rgba(250, 204, 21, 0.085)',
-      stroke: 'rgba(250, 204, 21, 0.74)',
-      lineWidth: 1.65
-    });
+    if (liveAttackTiles2d.length > 0) {
+      this._drawTileSetZone(ctx, state, liveAttackTiles2d, {
+        fill: `rgba(249, 68, 22, ${(0.20 + pulse * 0.06).toFixed(3)})`,
+        stroke: 'rgba(251, 113, 48, 0.95)',
+        lineWidth: 2.1
+      });
+    }
+    if (sel2dHasAp && hi.recon?.length) {
+      this._drawTileSetZone(ctx, state, hi.recon, {
+        fill: 'rgba(0, 0, 0, 0)',
+        stroke: 'rgba(56, 189, 248, 0.65)',
+        lineWidth: 1.35,
+        dashed: true,
+        dashPattern: [5, 4]
+      });
+    }
     this._drawTileSetZone(ctx, state, hi.engineer, {
       fill: 'rgba(56, 189, 248, 0.09)',
       stroke: 'rgba(56, 189, 248, 0.78)',

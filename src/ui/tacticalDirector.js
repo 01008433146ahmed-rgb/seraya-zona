@@ -1387,8 +1387,8 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.activeTeam !== 'player' || state.over) {
     return [];
   }
-  // Strictly hide manual ability bar during Spectator Auto-Battle so buttons never bounce over the 5-tact strip!
-  if (uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive) {
+  // Strictly hide manual ability bar during Spectator Auto-Battle & Cinema Demo so buttons never bounce over the viewport!
+  if (uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive) {
     return [];
   }
   const def = getUnitType(unit.typeId);

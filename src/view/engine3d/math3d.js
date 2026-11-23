@@ -1053,6 +1053,43 @@ export class TacticalCamera3D {
     }
   }
 
+  /**
+   * 60% Central Viewport Deadzone Check:
+   * Returns true iff tile (gx, gy, elev) already projects inside the central 60% of the viewport
+   * ([20%..80%] W x [20%..80%] H) under the current camera goal center & preserved `userCameraDistance`!
+   * Strictly preserves `userCameraDistance`.
+   */
+  isTileInCentralDeadzone(gx, gy, elev = 0, viewportW = 1280, viewportH = 720, deadzoneRatio = 0.60) {
+    if (gx == null || gy == null) return false;
+    const vw = Math.max(320, viewportW || 1280);
+    const vh = Math.max(240, viewportH || 720);
+    const hasUserZoom = this.userCameraDistance != null && Number.isFinite(this.userCameraDistance);
+    const dist = hasUserZoom
+      ? clamp(this.userCameraDistance, 6.2, MAX_TACTICAL_DIST)
+      : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
+    const pitch = hasUserZoom
+      ? computeZoomLinkedPitch(dist)
+      : (this.goalPitch || this.pitch || TACTICAL_HOME_PITCH_RAD);
+    if (hasUserZoom) {
+      this.goalDistance = dist;
+      this.goalPitch = pitch;
+    }
+    const yaw = this.goalYaw ?? this.yaw ?? 0;
+    const vp = this._buildCandidateVp(this.goalX, this.goalY, this.goalZ, yaw, pitch, dist, vw, vh);
+    const [wx, wy, wz] = tileToWorld3D(gx, gy, elev || 0);
+    const sp = projectPointWithVp(vp, wx, wy + 0.35, wz, vw, vh);
+    if (!sp || !sp.visible) return false;
+    const ratio = clamp(deadzoneRatio, 0.25, 0.90);
+    const mx = (1.0 - ratio) * 0.5;
+    const my = (1.0 - ratio) * 0.5;
+    return (
+      sp.x >= vw * mx &&
+      sp.x <= vw * (1.0 - mx) &&
+      sp.y >= vh * my &&
+      sp.y <= vh * (1.0 - my)
+    );
+  }
+
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {
     const scale = (this.distance * 0.0021);
     const cosY = Math.cos(this.yaw);

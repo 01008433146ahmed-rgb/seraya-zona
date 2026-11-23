@@ -687,13 +687,12 @@ export class PreBattleFlyover {
 
     ctx.save();
 
-    // 1. Non-overlapping 2-Line "Who's Who" Cards over Staged Formation
+    // 1. Non-overlapping 2-Line "Who's Who" Cards over Staged Formation (100% immediate contrast!)
     if (staged && this.fadeAlpha < 0.92 && camera) {
       const holdEnd = this.holdEndSec ?? this.sweepEndSec;
-      const badgeFadeIn = smoothstep(0.15, 0.75, this.elapsedSec);
-      // Keep squad labels cleanly readable through the first half of the 1.4s final hold, then gently fade out
+      // Immediate 100% contrast from t=0 (no dim fade-in or low-alpha ghosting!)
       const badgeFadeOut = 1.0 - smoothstep(Math.max(this.sweepEndSec + 0.45, holdEnd - 0.75), holdEnd, this.elapsedSec);
-      const badgeVis = badgeFadeIn * badgeFadeOut;
+      const badgeVis = badgeFadeOut;
       const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
 
       if (badgeVis > 0.02) {
@@ -719,9 +718,9 @@ export class PreBattleFlyover {
             focusWeight = 0.0;
           }
 
-          const isHighlighted = matchesChapter || (isOverview && centerProximity > 0.45);
-          // Calm 35% opacity for distant/non-active groups; crisp 100% for active chapter!
-          const alpha = badgeVis * (isOverview ? lerp(0.55, 0.86, centerProximity) : (matchesChapter ? lerp(0.90, 1.0, centerProximity) : 0.35));
+          // Always render displayed flyover squad cards with crisp 100% contrast!
+          const isHighlighted = true;
+          const alpha = badgeVis;
 
           const baseName = t(lang, b.nameKey);
           const titleLine = b.count > 1 ? `${baseName} ×${b.count}` : baseName;

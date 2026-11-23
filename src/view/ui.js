@@ -155,6 +155,19 @@ export class UIManager {
     this._el('btn-deploy-vanguard')?.classList.add('hidden');
     this._el('btn-supply-follow')?.classList.add('hidden');
     this._el('center-ability-bar')?.classList.add('hidden');
+    const cBar = this._el('center-ability-bar');
+    if (cBar) cBar.innerHTML = '';
+    const rBanner = this._el('radio-comms-banner');
+    if (rBanner) rBanner.classList.add('hidden');
+    if (this._praiseTimer) {
+      clearTimeout(this._praiseTimer);
+      this._praiseTimer = null;
+    }
+    const pToast = this._el('praise-toast');
+    if (pToast) {
+      pToast.classList.add('hidden');
+      pToast.style.display = '';
+    }
     this._el('guide-banner')?.classList.add('hidden');
     this._el('mode-banner')?.classList.add('hidden');
     this._el('missions-drawer')?.classList.add('hidden');
@@ -220,14 +233,15 @@ export class UIManager {
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
     el.dataset.lastPraise = text;
+    el.style.display = '';
     el.classList.remove('hidden');
-    el.style.display = 'inline-flex';
     el.style.opacity = '1';
     if (this._praiseTimer) clearTimeout(this._praiseTimer);
     this._praiseTimer = setTimeout(() => {
       el.classList.add('hidden');
       el.style.display = '';
-    }, 2400);
+      this._praiseTimer = null;
+    }, 2200);
   }
 
   setProgress(profile) {
@@ -418,7 +432,7 @@ export class UIManager {
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
-    }, 2400);
+    }, 2200);
   }
 
   hideClickFeedback() {
@@ -842,8 +856,8 @@ export class UIManager {
     }
     const crBtn = this._el('title-career-btn');
     if (crBtn) {
-      const career = computeCommanderCareer(this.progress);
-      crBtn.textContent = `★ ${t(lang, 'career.btn_fmt', { rank: t(lang, career.rank.key), medals: career.unlockedMedals })}`;
+      crBtn.textContent = '';
+      crBtn.classList.add('hidden');
     }
     if (!this._isHidden('career-modal')) {
       this.renderCareerProfile();
@@ -1281,11 +1295,19 @@ export class UIManager {
     const bar = this._el('cinema-demo-bar');
     const pill = this._el('cinema-scene-pill');
     const curtain = this._el('cinema-demo-curtain');
-    if (gs) gs.classList.toggle('cinema-demo-mode', Boolean(active));
+    if (gs) {
+      gs.classList.toggle('cinema-demo-mode', Boolean(active));
+      gs.classList.toggle('demo-mode-active', Boolean(active));
+    }
     if (bar) bar.classList.toggle('hidden', !active);
-    // Clean Shorts frame: keep scene pill, tile telemetry & all bottom bars hidden in demo mode!
+    // Clean Demo frame: keep scene pill, tile telemetry & #center-ability-bar strictly hidden in demo mode!
     if (pill) pill.classList.add('hidden');
     if (active) {
+      const cbarDemo = this._el('center-ability-bar');
+      if (cbarDemo) {
+        cbarDemo.classList.add('hidden');
+        cbarDemo.innerHTML = '';
+      }
       this._el('tile-info')?.classList.add('hidden');
       this._el('tile-telemetry')?.classList.add('hidden');
       this._el('enemy-turn-banner')?.classList.add('hidden');
@@ -2578,9 +2600,13 @@ export class UIManager {
       rearBtn.classList.toggle('hidden', Boolean(uiState.cinemaDemoActive || state.scenario?.isTutorial || state.scenario?.isPuzzle));
     }
 
-    const abActive = Boolean((uiState.autoBattleActive || uiState.isSpectatorAutoBattle) && !uiState.cinemaDemoActive && !state.over);
-    if (gsEl) gsEl.classList.toggle('autobattle-active', abActive);
-    if (abActive) {
+    const isDemoModeNow = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode);
+    const abActive = Boolean((uiState.autoBattleActive || uiState.isSpectatorAutoBattle) && !isDemoModeNow && !state.over);
+    if (gsEl) {
+      gsEl.classList.toggle('autobattle-active', abActive);
+      gsEl.classList.toggle('demo-mode-active', isDemoModeNow);
+    }
+    if (abActive || isDemoModeNow) {
       const cbarHide = this._el('center-ability-bar');
       if (cbarHide) {
         cbarHide.classList.add('hidden');
@@ -3869,14 +3895,14 @@ export class UIManager {
       }
     }
 
-    // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle === true!)
+    // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle OR isDemoMode === true!)
     if (centerBar) {
-      const isSpecAb = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive);
-      const specs = isSpecAb ? [] : buildCenterAbilityBarSpecs(state, u, uiState);
+      const isHiddenMode = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive);
+      const specs = isHiddenMode ? [] : buildCenterAbilityBarSpecs(state, u, uiState);
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
-      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || uiState?.cinemaDemoActive || isSpecAb) {
+      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || isHiddenMode) {
         centerBar.classList.add('hidden');
-        if (isSpecAb) centerBar.innerHTML = '';
+        if (isHiddenMode) centerBar.innerHTML = '';
       } else {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
