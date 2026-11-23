@@ -70,6 +70,15 @@ import {
   restorePickupsSnapshot
 } from './ui/tacticalPickups.js';
 import { filterRearEchelonAdvice } from './view/adviceGuard.js';
+import {
+  annotateReachableMoves,
+  evaluateSecondEchelonMove,
+  findCursorCoverMagnet,
+  planVanguardCoverDeployment,
+  findSupplyFollowCoverTile,
+  auditEndTurnSafety,
+  isSecondEchelonUnit
+} from './ui/tacticalDirector.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
   loadProfile,
@@ -118,6 +127,12 @@ export class GameLoop {
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamEnabled !== false,
       moveCamMode: saved.moveCamMode || 'mini_film',
+      smartHqAuto: saved.smartHqAuto !== false,
+      coverMagnetTile: null,
+      vanguardDeployAvailable: false,
+      supplyFollowAvailable: false,
+      liveFps: 60,
+      liveFrameMs: 16,
       readySquadCount: 0,
       guideStep: null,
       activeIntelContact: null,
@@ -209,6 +224,9 @@ export class GameLoop {
       onToggleFlyover: () => this.toggleFlyover(),
       onToggleAutoCycle: () => this.toggleAutoCycle(),
       onToggleDuelCam: () => this.toggleDuelCam(),
+      onToggleSmartHq: () => this.toggleSmartHqAuto(),
+      onDeployVanguard: () => this.deployVanguardToCover(),
+      onSupplyFollow: () => this.pullSupplyTruckBehindInfantry(),
       onSkipFlyover: () => this.skipPreBattleFlyover(),
       onToggleBeginnerMode: () => this.toggleBeginnerMode(),
       onFocusGuideStep: (allowToggleOff = false) => this.focusGuideStep(allowToggleOff),
@@ -1826,8 +1844,102 @@ export class GameLoop {
     });
   }
 
+  toggleSmartHqAuto() {
+    this.uiState.smartHqAuto = !this.uiState.smartHqAuto;
+    this._saveUiPref('smartHqAuto', this.uiState.smartHqAuto);
+    this.uiState.coverMagnetTile = null;
+    soundEngine.playUiClick();
+    this._recomputeHighlights();
+    this.ui.updateHud(this.state, this.uiState);
+  }
+
+  deployVanguardToCover() {
+    const s = this.state;
+    if (!s || s.activeTeam !== 'player' || this.aiRunning || s.over) return;
+    const plan = planVanguardCoverDeployment(s, 'player');
+    if (!plan.length) {
+      soundEngine.playAlert('warn');
+      return;
+    }
+    const lang = s.lang || 'ru';
+    let movedCount = 0;
+    for (const step of plan) {
+      const u = getUnitById(s, step.unitId);
+      if (!u || !u.alive || (u.ap || 0) <= 0) continue;
+      const startPos = { x: u.x, y: u.y };
+      const res = UnitManager.moveUnit(s, u, step.toX, step.toY, step.path || null);
+      if (res?.ok) {
+        movedCount++;
+        const def = getUnitType(u.typeId);
+        const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: u.x, y: u.y }];
+        this.renderer?.startUnitMarch(u, path, def?.chassis || 'foot', s, {
+          moveCamMode: 'hq',
+          cinemaDemoActive: false
+        });
+        if (def && (def.chassis === 'tracked' || def.chassis === 'wheeled')) {
+          this.renderer?.recordTrackPath(path, def.chassis);
+        }
+      }
+    }
+    if (movedCount > 0) {
+      soundEngine.playRadioClick();
+      this.speakRadioCustom('radio.callsign_hq', 'smart_hq.vanguard_deployed_radio');
+      this._showPraise('smart_hq.vanguard_deployed_toast', '⚡');
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+    }
+  }
+
+  pullSupplyTruckBehindInfantry() {
+    const s = this.state;
+    if (!s || s.activeTeam !== 'player' || this.aiRunning || s.over) return;
+    const su = getSelectedUnit(s);
+    const truck = (su && su.alive && su.typeId === 'supply_truck')
+      ? su
+      : getAliveUnits(s, 'player').find((u) => u.typeId === 'supply_truck' && (u.ap || 0) > 0);
+    if (!truck) return;
+    const best = findSupplyFollowCoverTile(s, truck);
+    if (!best) {
+      soundEngine.playAlert('warn');
+      this.renderer?.spawnFloatingText?.(truck.x, truck.y, t(s.lang || 'ru', 'smart_hq.supply_no_safe_tile'), '#fbbf24', 0);
+      return;
+    }
+    const startPos = { x: truck.x, y: truck.y };
+    const res = UnitManager.moveUnit(s, truck, best.x, best.y, best.path || null);
+    if (res?.ok) {
+      const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: truck.x, y: truck.y }];
+      this.renderer?.startUnitMarch(truck, path, 'wheeled', s, { moveCamMode: 'hq', cinemaDemoActive: false });
+      this.renderer?.recordTrackPath(path, 'wheeled');
+      soundEngine.playUiClick();
+      this.renderer?.spawnFloatingText?.(truck.x, truck.y, t(s.lang || 'ru', 'smart_hq.supply_followed_tag'), '#34d399', 260);
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+    }
+  }
+
   requestEndPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    // Smart HQ End-Turn Safety Guard: warn if fragile 2nd-echelon units are exposed ahead of frontline or < 3 tiles from fog!
+    const safety = auditEndTurnSafety(this.state, 'player', this.uiState.smartHqAuto !== false);
+    if (!safety.safe && safety.exposedRearUnits.length > 0 && !this._confirmedExposedEndTurn) {
+      this._confirmedExposedEndTurn = true;
+      const first = safety.exposedRearUnits[0];
+      const u = getUnitById(this.state, first.uid);
+      if (u) {
+        this.selectUnitById(u.uid);
+        this.renderer?.spawnFloatingText?.(
+          u.x,
+          u.y,
+          t(this.state.lang || 'ru', 'smart_hq.end_turn_rear_warn'),
+          '#f87171',
+          0
+        );
+      }
+      soundEngine.playAlert('warn');
+      this.ui.showEndTurnGuard(safety.exposedRearUnits.length);
+      return;
+    }
+    this._confirmedExposedEndTurn = false;
     if (this.uiState.beginnerMode) {
       const idle = this._getIdleCombatSquads();
       if (idle.length > 0) {
@@ -2358,7 +2470,7 @@ export class GameLoop {
     );
   }
 
-  _handleMapClick(x, y, screenX = null, screenY = null) {
+  _handleMapClick(x, y, screenX = null, screenY = null, opts = {}) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || s.pendingCombat) return;
     if (this.renderer?.hasActiveAnimations()) return;
@@ -2846,9 +2958,30 @@ export class GameLoop {
       }
     }
 
-    // 5. FREE TURN — Movement on any reachable tile (with safe pre-intel Undo snapshot!)
+    // 5. FREE TURN — Movement on any reachable tile (with Smart HQ 2nd-echelon click guard + safe Undo snapshot!)
     const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
     if (reachable) {
+      // Smart HQ [Auto] physical block for fragile 2nd-echelon units (Alt+Click intentionally overrides!)
+      const echelonGuard = evaluateSecondEchelonMove(s, su, x, y, {
+        smartHqAuto: this.uiState.smartHqAuto !== false,
+        altOverride: Boolean(opts?.altKey)
+      });
+      if (echelonGuard.forbidden) {
+        soundEngine.playAlert('warn');
+        const reasonKey = echelonGuard.reason === 'too_close_to_fog'
+          ? 'smart_hq.block_fog'
+          : 'smart_hq.block_frontline';
+        this.renderer?.spawnFloatingText?.(x, y, t(lang, 'smart_hq.block_short'), '#f87171', 0);
+        this.ui.showClickFeedback?.(
+          screenX,
+          screenY,
+          t(lang, 'smart_hq.block_title'),
+          t(lang, reasonKey),
+          'warn'
+        );
+        return;
+      }
+      this._confirmedExposedEndTurn = false;
       this._clearAntiGrailConfirm();
       const beforeSnapshot = serializeState(s);
       const beforeHommSnap = exportHommHqSnapshot(s);
@@ -3102,6 +3235,25 @@ export class GameLoop {
       ? this._getActionablePlayerSquads(s).length
       : 0;
 
+    // Smart HQ [Auto] Turn 1–2 Vanguard Cover Deployment & Supply Truck Follow availability
+    this.uiState.vanguardDeployAvailable = Boolean(
+      this.uiState.smartHqAuto !== false &&
+      (s.turn || 1) <= 2 &&
+      !this._cinemaDemo?.active &&
+      planVanguardCoverDeployment(s, 'player').length > 0
+    );
+    const selNow = getSelectedUnit(s);
+    this.uiState.supplyFollowAvailable = Boolean(
+      this.uiState.smartHqAuto !== false &&
+      !this._cinemaDemo?.active &&
+      selNow &&
+      selNow.alive &&
+      selNow.team === 'player' &&
+      selNow.typeId === 'supply_truck' &&
+      (selNow.ap || 0) > 0 &&
+      Boolean(findSupplyFollowCoverTile(s, selNow))
+    );
+
     if (s.activeTeam !== 'player' || s.over) {
       this.uiState.guideStep = null;
       return;
@@ -3232,7 +3384,11 @@ export class GameLoop {
     }
 
     // FREE TURN: simultaneously highlight reachable move tiles AND valid attack targets!
-    const reachable = MapEngine.getReachableTiles(s, su) || [];
+    const rawReachable = MapEngine.getReachableTiles(s, su) || [];
+    const { annotated } = annotateReachableMoves(s, su, rawReachable, {
+      smartHqAuto: this.uiState.smartHqAuto !== false
+    });
+    const reachable = annotated;
     s.highlights.move = reachable;
     const costMap = {};
     for (const item of reachable) {
@@ -3743,6 +3899,13 @@ export class GameLoop {
 
     // Hover movement path + HoMM multi-turn step boots + danger/mud safety indicator (Free Turn!)
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'normal') {
+      this.uiState.coverMagnetTile = findCursorCoverMagnet(
+        s,
+        su,
+        s.hoverTile,
+        s.highlights?.move || [],
+        this.uiState.smartHqAuto !== false
+      );
       this.uiState.hommStepTrail = computeHoMMStepTrail(s, su, x, y, {
         getPickupAt: (gx, gy) => this._getPickupAt?.(gx, gy) || null
       });
@@ -3932,7 +4095,7 @@ export class GameLoop {
       const sy = e.clientY - rect.top;
       const tile = this._resolveAdviceAwareTile(sx, sy, false);
       if (tile) {
-        this._handleMapClick(tile.x, tile.y, sx, sy);
+        this._handleMapClick(tile.x, tile.y, sx, sy, { altKey: Boolean(e.altKey) });
       }
     });
 
@@ -4630,8 +4793,26 @@ export class GameLoop {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    let lastFrameTs = performance.now();
+    let fpsAccumMs = 0;
+    let fpsFrames = 0;
     const tick = () => {
       this.rafId = requestAnimationFrame(tick);
+      const nowTs = performance.now();
+      const dtFrame = Math.max(1, nowTs - lastFrameTs);
+      lastFrameTs = nowTs;
+      fpsAccumMs += dtFrame;
+      fpsFrames++;
+      if (fpsAccumMs >= 450) {
+        const avgMs = fpsAccumMs / Math.max(1, fpsFrames);
+        const fps = Math.round(1000 / Math.max(1, avgMs));
+        this.uiState.liveFps = Math.min(144, Math.max(1, fps));
+        this.uiState.liveFrameMs = Math.round(avgMs);
+        const fpsEl = document.getElementById('gfx-live-fps');
+        if (fpsEl) fpsEl.textContent = `${this.uiState.liveFps} FPS • ${this.uiState.liveFrameMs} ms`;
+        fpsAccumMs = 0;
+        fpsFrames = 0;
+      }
       // Pause battlefield 3D render while modal 3D Hangar is open so two WebGL contexts never contend on GPU!
       if (this.inGame && this.state && this.renderer && !hangar3d.isOpen) {
         if (this._cinemaDemo?.active) {

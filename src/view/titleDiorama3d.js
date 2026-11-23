@@ -25,21 +25,21 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-// 5 scenic spline keyframes sweeping across the unified open Bridgehead theater
-// (river crossing -> dirt highway convoy -> trenches & wrecks -> windbreak flank -> commanding Kurgan)
+// 5 scenic spline keyframes sweeping across dry urban frontline Bakhmut (NO river/water!)
+// (central boulevard -> 9-story residential quarters -> industrial rubble -> northern smoke skyline -> command plaza)
 const SPLINE_WAYPOINTS = [
-  { gx: 10.6, gy: 7.4,  elev: 0.4, yaw: 0.48,  pitch: 0.34, dist: 14.8 }, // Low dawn pass over misty river & capital bridge
-  { gx: 10.2, gy: 10.8, elev: 0.7, yaw: 0.14,  pitch: 0.38, dist: 15.6 }, // Supply road, anti-drone nets & truck headlights
-  { gx: 14.4, gy: 6.8,  elev: 0.5, yaw: -0.52, pitch: 0.36, dist: 16.4 }, // Eastern pontoon crossing, trenches & smoking wrecks
-  { gx: 11.0, gy: 3.4,  elev: 1.5, yaw: -0.82, pitch: 0.42, dist: 17.6 }, // Commanding Kurgan hill & distant horizon flashes
-  { gx: 7.2,  gy: 7.6,  elev: 0.7, yaw: 0.88,  pitch: 0.39, dist: 16.2 }  // Western ravine & forest windbreaks sweeping back to bridge
+  { gx: 9.2,  gy: 7.4,  elev: 0.6, yaw: 0.44,  pitch: 0.34, dist: 14.2 },
+  { gx: 11.4, gy: 9.6,  elev: 0.7, yaw: 0.16,  pitch: 0.37, dist: 14.8 },
+  { gx: 12.6, gy: 5.8,  elev: 0.6, yaw: -0.48, pitch: 0.35, dist: 15.2 },
+  { gx: 7.8,  gy: 4.8,  elev: 0.8, yaw: -0.82, pitch: 0.40, dist: 15.8 },
+  { gx: 6.4,  gy: 8.6,  elev: 0.7, yaw: 0.86,  pitch: 0.36, dist: 14.6 }
 ];
 
 const CONVOY_ROAD_PATH = [
-  { x: 10, y: 14 }, { x: 10, y: 12 }, { x: 10, y: 11 },
-  { x: 13, y: 11 }, { x: 16, y: 11 }, { x: 16, y: 8 },
-  { x: 16, y: 6 },  { x: 16, y: 4 },  { x: 12, y: 4 },
-  { x: 10, y: 4 },  { x: 10, y: 7 },  { x: 10, y: 10 }
+  { x: 6, y: 11 }, { x: 6, y: 9 }, { x: 6, y: 7 },
+  { x: 8, y: 7 },  { x: 10, y: 7 }, { x: 11, y: 7 },
+  { x: 11, y: 5 }, { x: 11, y: 9 }, { x: 9, y: 10 },
+  { x: 7, y: 10 }
 ];
 
 export class TitleDiorama3D {
@@ -85,9 +85,9 @@ export class TitleDiorama3D {
   }
 
   _buildShowcaseState() {
-    // Full unified open "Битва за Плацдарм" dawn theater (ZERO isolated small arenas, ZERO naval boats!)
+    // Pure dry urban frontline city panorama ("bakhmut" — ZERO river/water, ZERO naval boats!)
     const st = createInitialState({
-      scenarioId: 'bridgehead_2026',
+      scenarioId: 'bakhmut',
       aiDifficulty: 'medium',
       weather: 'clear',
       timeOfDay: 'dawn',
@@ -96,6 +96,15 @@ export class TitleDiorama3D {
       rngSeed: 202607
     });
     MapEngine.generateMap(st);
+    // Guarantee zero water/river tiles on the title urban backdrop
+    for (let y = 0; y < st.height; y++) {
+      for (let x = 0; x < st.width; x++) {
+        const tl = st.grid?.[y]?.[x];
+        if (tl && (tl.type === 'water' || tl.type === 'bridge' || tl.type === 'pontoon')) {
+          tl.type = 'road';
+        }
+      }
+    }
     const panoramaSelection = [
       { id: 'tnk', n: 2 },
       { id: 'apc', n: 1 },

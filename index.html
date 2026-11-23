@@ -10,10 +10,23 @@
 <body>
   <div id="app">
 
-    <!-- ═══ SCREEN 1: FROSTPUNK-STYLE FULLSCREEN LIVE 3D PANORAMA MAIN MENU ═══ -->
+    <!-- ═══ SCREEN 1: STRUCTURED LIVE 3D URBAN FRONTLINE MAIN MENU (NO GREY FOOTER!) ═══ -->
     <section id="title-screen" class="fp-panorama-screen">
       <canvas id="title-bg-canvas"></canvas>
       <div class="fp-left-scrim" aria-hidden="true"></div>
+
+      <!-- Top-Right Utility Capsules: Settings, Language, Brigadier Badge -->
+      <div class="fp-top-pills" id="fp-top-pills">
+        <button class="fp-top-pill" id="menu-settings-btn" type="button">
+          <span aria-hidden="true">⚙</span>
+          <span id="menu-settings-label">Графика и звук</span>
+        </button>
+        <button class="fp-top-pill" id="title-lang-btn" type="button">RU / EN</button>
+        <button class="fp-top-pill fp-top-pill-rank" id="title-career-btn" type="button"></button>
+        <button class="hidden" id="title-cheatsheet-btn" type="button"></button>
+        <button class="hidden" id="title-beginner-btn" type="button"></button>
+        <button class="hidden" id="title-mute-btn" type="button"></button>
+      </div>
 
       <div class="fp-menu-rail">
         <header class="fp-brand-block">
@@ -23,36 +36,55 @@
         </header>
 
         <nav class="fp-nav-list" id="newbie-hero" aria-label="Главное меню">
-          <button class="fp-nav-item fp-nav-continue hidden" id="menu-continue-btn" type="button">
-            <span class="fp-nav-label" id="menu-continue-label">Продолжить операцию</span>
-            <span class="fp-nav-meta" id="menu-continue-meta"></span>
+          <button class="fp-card-btn fp-nav-continue hidden" id="menu-continue-btn" type="button">
+            <span class="fp-card-title" id="menu-continue-label">ПРОДОЛЖИТЬ БОЙ</span>
+            <span class="fp-card-desc" id="menu-continue-meta"></span>
           </button>
-          <button class="fp-nav-item fp-nav-primary" id="menu-route-bakhmut" type="button">
-            <span class="fp-nav-label" id="menu-campaign-label">Линия огня: Бахмут</span>
-          </button>
-          <button class="fp-nav-item" id="hero-start-tut1-btn" type="button">
-            <span class="fp-nav-label" id="menu-training-label">Школа командира</span>
-          </button>
-          <button class="fp-nav-item" id="menu-mode-demo" type="button">
-            <span class="fp-nav-label" id="menu-demo-label">Хроника фронта</span>
-          </button>
-          <button class="fp-nav-item" id="menu-settings-btn" type="button">
-            <span class="fp-nav-label" id="menu-settings-label">Графика и звук</span>
-          </button>
-        </nav>
 
-        <div class="fp-secondary-links">
-          <button class="fp-sub-link" id="menu-mode-missions" type="button"></button>
-          <button class="fp-sub-link" id="menu-mode-free" type="button"></button>
-          <button class="fp-sub-link" id="menu-mode-hangar" type="button"></button>
-          <button class="fp-sub-link" id="menu-mode-puzzles" type="button"></button>
-          <button class="fp-sub-link" id="title-career-btn" type="button"></button>
-          <button class="fp-sub-link" id="title-lang-btn" type="button"></button>
-          <button class="fp-sub-link hidden" id="hero-reset-tut-btn" type="button"></button>
-          <button class="hidden" id="title-cheatsheet-btn" type="button"></button>
-          <button class="hidden" id="title-beginner-btn" type="button"></button>
-          <button class="hidden" id="title-mute-btn" type="button"></button>
-        </div>
+          <div class="fp-card-group">
+            <button class="fp-card-btn fp-card-primary" id="menu-route-bakhmut" type="button">
+              <span class="fp-card-title" id="menu-campaign-label">КАМПАНИЯ: БАХМУТ</span>
+              <span class="fp-card-desc" id="menu-campaign-desc"></span>
+            </button>
+            <button class="fp-card-corner-btn" id="menu-mode-missions" type="button"></button>
+          </div>
+
+          <div class="fp-card-training" id="menu-training-card">
+            <div class="fp-train-head">
+              <button class="fp-card-btn fp-card-train-main" id="hero-start-tut1-btn" type="button">
+                <span class="fp-card-title" id="menu-training-label">ОБУЧЕНИЕ</span>
+                <span class="fp-card-desc" id="menu-training-desc"></span>
+              </button>
+            </div>
+            <div class="fp-train-lessons" id="fp-train-lessons">
+              <button class="fp-lesson-chip" id="menu-tut-1" data-tut="tut_1" type="button">1</button>
+              <button class="fp-lesson-chip" id="menu-tut-2" data-tut="tut_2" type="button">2</button>
+              <button class="fp-lesson-chip" id="menu-tut-3" data-tut="tut_3" type="button">3</button>
+              <button class="fp-lesson-chip fp-lesson-puzzle" id="menu-mode-puzzles" type="button"></button>
+              <button class="fp-lesson-chip fp-lesson-reset hidden" id="hero-reset-tut-btn" type="button"></button>
+            </div>
+          </div>
+
+          <button class="fp-card-btn fp-card-free" id="menu-mode-free" type="button">
+            <span class="fp-card-row">
+              <span class="fp-card-title" id="menu-free-label">СВОБОДНЫЙ БОЙ</span>
+              <span class="fp-rotation-pill" id="menu-rotation-badge">5/5</span>
+            </span>
+            <span class="fp-card-desc" id="menu-free-desc"></span>
+          </button>
+
+          <!-- Two Bright Side-by-Side Showcase Cards -->
+          <div class="fp-duo-cards">
+            <button class="fp-duo-card fp-duo-demo" id="menu-mode-demo" type="button">
+              <span class="fp-duo-title" id="menu-demo-label">▶ СМОТРЕТЬ БОЙ</span>
+              <span class="fp-duo-desc" id="menu-demo-desc"></span>
+            </button>
+            <button class="fp-duo-card fp-duo-hangar" id="menu-mode-hangar" type="button">
+              <span class="fp-duo-title" id="menu-hangar-label">🛡 3D-АНГАР И БРОНЯ</span>
+              <span class="fp-duo-desc" id="menu-hangar-desc"></span>
+            </button>
+          </div>
+        </nav>
       </div>
 
       <!-- EXPANDABLE ALL-OPERATIONS SELECTOR OVERLAY -->
@@ -289,12 +321,28 @@
         <button class="btn btn-sm btn-next-squad" id="hud-active-units" type="button"></button>
         <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
-        <div class="gfx-eu4-bar" id="gfx-eu4-bar" role="group" aria-label="Качество графики">
-          <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
-          <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
-          <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
+        <div class="gfx-popover-wrap" id="gfx-eu4-bar">
+          <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">⚙ Графика: УЛЬТРА 3D ▾</button>
+          <div class="gfx-popover-menu hidden" id="gfx-popover-menu" role="menu">
+            <div class="gfx-pop-sec-label" id="gfx-pop-preset-lbl">КАЧЕСТВО ГРАФИКИ</div>
+            <div class="gfx-pop-presets" role="group">
+              <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
+              <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
+              <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
+            </div>
+            <div class="gfx-pop-sec-label" id="gfx-pop-cams-lbl">ЭКШЕН-КАМЕРЫ</div>
+            <div class="gfx-pop-toggles">
+              <button class="btn btn-sm active-toggle" id="gfx-pop-movecam" type="button"></button>
+              <button class="btn btn-sm active-toggle" id="gfx-pop-duelcam" type="button"></button>
+              <button class="btn btn-sm active-toggle" id="gfx-pop-fpv" type="button"></button>
+            </div>
+            <div class="gfx-pop-perf" id="gfx-live-fps">60 FPS • 16 ms</div>
+          </div>
         </div>
         <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
+        <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
+        <button class="btn btn-sm btn-vanguard-auto hidden" id="btn-deploy-vanguard" type="button"></button>
+        <button class="btn btn-sm btn-supply-follow hidden" id="btn-supply-follow" type="button"></button>
         <button class="btn btn-sm hidden" id="btn-gfx-mode" type="button"></button>
         <div class="cmd-group end-turn-wrap">
           <button class="btn btn-sm hud-pro-only" id="btn-undo-step" type="button" disabled></button>

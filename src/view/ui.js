@@ -806,7 +806,7 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.fp_subtitle'));
 
-      // Frostpunk Left-Rail Borderless Menu Items (20–26px, #e09f3e primary accent)
+      // Structured Framed Main Menu Cards with micro-descriptions (ZERO grey footer bar!)
       const savedMatch = loadActiveMatch();
       const contBtn = this._el('menu-continue-btn');
       if (contBtn) {
@@ -818,21 +818,38 @@ export class UIManager {
           setTxt('menu-continue-meta', t(lang, 'menu.fp_continue_meta', { turn: savedMatch.turn || 1, scenario: scName }));
         }
       }
-      setTxt('menu-campaign-label', t(lang, 'menu.fp_campaign'));
-      setTxt('menu-training-label', t(lang, 'menu.fp_training'));
-      setTxt('menu-demo-label', t(lang, 'menu.fp_autodemo'));
-      setTxt('menu-settings-label', t(lang, 'menu.fp_settings'));
-
-      // Subtle Secondary Utility Links at bottom-left
+      setTxt('menu-campaign-label', t(lang, 'menu.card_campaign_t'));
+      setTxt('menu-campaign-desc', t(lang, 'menu.card_campaign_d'));
       setTxt('menu-mode-missions', t(lang, 'menu.fp_all_ops'));
-      setTxt('menu-mode-free', t(lang, 'menu.fp_free'));
-      setTxt('menu-mode-hangar', t(lang, 'menu.fp_hangar'));
+
+      setTxt('menu-training-label', t(lang, 'menu.card_training_t'));
+      setTxt('menu-training-desc', t(lang, 'menu.card_training_d', { done: doneCount, total: tutTotal }));
+      for (let li = 0; li < 3; li++) {
+        const tutSc = TUTORIAL_SCENARIOS[li];
+        const chip = this._el(`menu-tut-${li + 1}`);
+        if (chip && tutSc) {
+          const isDone = Boolean(this.progress?.completed?.[tutSc.id]);
+          chip.textContent = `${isDone ? '✓ ' : ''}${t(lang, 'menu.tut_chip', { n: li + 1 })}`;
+          chip.classList.toggle('done', isDone);
+        }
+      }
       const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
-      setTxt('menu-mode-puzzles', `${t(lang, 'menu.fp_puzzles')} (${pDoneCount}/8)`);
+      setTxt('menu-mode-puzzles', `${t(lang, 'menu.fp_puzzles')} ${pDoneCount}/8`);
+
+      const rotDone = Math.min(5, Object.keys(this.progress?.completed || {}).length);
+      setTxt('menu-free-label', t(lang, 'menu.card_free_t'));
+      setTxt('menu-free-desc', t(lang, 'menu.card_free_d'));
+      setTxt('menu-rotation-badge', t(lang, 'menu.rotation_badge', { cur: Math.max(5 - rotDone, 0), max: 5 }));
+
+      setTxt('menu-demo-label', t(lang, 'menu.card_demo_t'));
+      setTxt('menu-demo-desc', t(lang, 'menu.card_demo_d'));
+      setTxt('menu-hangar-label', t(lang, 'menu.card_hangar_t'));
+      setTxt('menu-hangar-desc', t(lang, 'menu.card_hangar_d'));
+      setTxt('menu-settings-label', t(lang, 'menu.fp_settings'));
 
       const resetTutBtn = this._el('hero-reset-tut-btn');
       if (resetTutBtn) {
-        resetTutBtn.textContent = t(lang, 'hero.reset_tut_btn');
+        resetTutBtn.textContent = t(lang, 'menu.tut_reset_short');
         resetTutBtn.classList.toggle('hidden', doneCount === 0);
       }
     }
@@ -2375,6 +2392,60 @@ export class UIManager {
       gUlt.textContent = t(lang, 'hud.gfx_ultra');
       gUlt.title = `${t(lang, 'settings.gfx_ultra_t')} — ${t(lang, 'settings.gfx_ultra_d')}`;
       gUlt.classList.toggle('active', gfxMode === '3d');
+    }
+
+    // Compact Top-Bar Graphics Popover Button ("⚙ Графика: УЛЬТРА 3D ▾") + Action-Cam toggles + FPS
+    const gfxPopBtn = this._el('btn-gfx-popover');
+    if (gfxPopBtn) {
+      const modeName = gfxMode === '3d'
+        ? t(lang, 'settings.gfx_ultra_t')
+        : gfxMode === 'hd25d'
+          ? t(lang, 'settings.gfx_med_t')
+          : t(lang, 'settings.gfx_min_t');
+      gfxPopBtn.textContent = `⚙ ${t(lang, 'hud.gfx_popover_lbl', { mode: modeName })} ▾`;
+    }
+    const popPresetLbl = this._el('gfx-pop-preset-lbl');
+    if (popPresetLbl) popPresetLbl.textContent = t(lang, 'settings.gfx_label');
+    const popCamsLbl = this._el('gfx-pop-cams-lbl');
+    if (popCamsLbl) popCamsLbl.textContent = t(lang, 'hud.gfx_pop_cams');
+    const popMoveBtn = this._el('gfx-pop-movecam');
+    if (popMoveBtn) {
+      const mc = uiState.moveCamMode || 'mini_film';
+      popMoveBtn.textContent = t(lang, mc === 'hq' ? 'hud.movecam_hq' : mc === 'assault_only' ? 'hud.movecam_assault' : 'hud.movecam_film');
+      popMoveBtn.classList.toggle('active-toggle', mc !== 'hq');
+    }
+    const popDuelBtn = this._el('gfx-pop-duelcam');
+    if (popDuelBtn) {
+      const dOn = uiState.duelCamEnabled !== false;
+      popDuelBtn.textContent = t(lang, dOn ? 'hud.duelcam_on' : 'hud.duelcam_off');
+      popDuelBtn.classList.toggle('active-toggle', dOn);
+    }
+    const popFpvBtn = this._el('gfx-pop-fpv');
+    if (popFpvBtn) {
+      const pOn = uiState.pipEnabled !== false;
+      popFpvBtn.textContent = t(lang, pOn ? 'hud.pip_on' : 'hud.pip_off');
+      popFpvBtn.classList.toggle('active-toggle', pOn);
+    }
+
+    // Semi-Auto "Smart HQ [Auto]" Pill + 1-Click Vanguard Deploy (Turns 1-2) + Supply Truck Follow Cover
+    const smartBtn = this._el('btn-smart-hq');
+    if (smartBtn) {
+      const sOn = uiState.smartHqAuto !== false;
+      smartBtn.textContent = t(lang, sOn ? 'smart_hq.pill_on' : 'smart_hq.pill_off');
+      smartBtn.classList.toggle('active-toggle', sOn);
+      smartBtn.title = t(lang, 'smart_hq.pill_title');
+    }
+    const vanBtn = this._el('btn-deploy-vanguard');
+    if (vanBtn) {
+      const showVan = Boolean(uiState.vanguardDeployAvailable && state.activeTeam === 'player' && !state.over);
+      vanBtn.classList.toggle('hidden', !showVan);
+      vanBtn.textContent = t(lang, 'smart_hq.btn_deploy_vanguard');
+    }
+    const supBtn = this._el('btn-supply-follow');
+    if (supBtn) {
+      const showSup = Boolean(uiState.supplyFollowAvailable && state.activeTeam === 'player' && !state.over);
+      supBtn.classList.toggle('hidden', !showSup);
+      supBtn.textContent = t(lang, 'smart_hq.btn_supply_follow');
     }
 
     const tiltBtn = this._el('btn-cam3d-tilt');
@@ -4130,10 +4201,60 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleGraphicsMode?.();
     });
+    const gfxPopBtn = this._el('btn-gfx-popover');
+    const gfxPopMenu = this._el('gfx-popover-menu');
+    gfxPopBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      if (!gfxPopMenu) return;
+      const willOpen = gfxPopMenu.classList.contains('hidden');
+      gfxPopMenu.classList.toggle('hidden', !willOpen);
+      gfxPopBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('click', (e) => {
+      if (!gfxPopMenu || gfxPopMenu.classList.contains('hidden')) return;
+      if (!e.target?.closest?.('#gfx-eu4-bar')) {
+        gfxPopMenu.classList.add('hidden');
+        gfxPopBtn?.setAttribute('aria-expanded', 'false');
+      }
+    });
     for (const [id, mode] of [['btn-gfx-min', 'schematic'], ['btn-gfx-med', 'hd25d'], ['btn-gfx-ultra', '3d']]) {
       this._el(id)?.addEventListener('click', () => {
         this.handlers.onUiClick?.();
         this.handlers.onSetGraphicsMode?.(mode);
+        gfxPopMenu?.classList.add('hidden');
+        gfxPopBtn?.setAttribute('aria-expanded', 'false');
+      });
+    }
+    this._el('gfx-pop-movecam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleMoveCamMode?.();
+    });
+    this._el('gfx-pop-duelcam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleDuelCam?.();
+    });
+    this._el('gfx-pop-fpv')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTogglePip?.();
+    });
+    this._el('btn-smart-hq')?.addEventListener('click', () => {
+      this.handlers.onToggleSmartHq?.();
+    });
+    this._el('btn-deploy-vanguard')?.addEventListener('click', () => {
+      this.handlers.onDeployVanguard?.();
+    });
+    this._el('btn-supply-follow')?.addEventListener('click', () => {
+      this.handlers.onSupplyFollow?.();
+    });
+    // 1-Click Tutorial Lesson chips right inside Main Menu Training card
+    for (let li = 0; li < 3; li++) {
+      const chip = this._el(`menu-tut-${li + 1}`);
+      chip?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.onUiClick?.();
+        const tutSc = TUTORIAL_SCENARIOS[li];
+        if (tutSc) this._startTutorialLesson(tutSc);
       });
     }
     this._el('btn-cam-mode')?.addEventListener('click', () => {

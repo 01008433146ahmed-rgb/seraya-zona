@@ -9,6 +9,7 @@
 import { getAliveUnits, getSelectedUnit, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { UNIT_TYPES } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
+import { isSecondEchelonUnit } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -1900,8 +1901,12 @@ export class Renderer3D {
       : '';
     const activePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups.filter((p) => p && !p.collected) : [];
     const pickupSig = activePickups.map((p) => `${p.x},${p.y}:${p.typeId}`).join(',');
+    const smartOn = uiState.smartHqAuto !== false;
+    const magT = uiState.coverMagnetTile || null;
+    const magSig = magT ? `${magT.x},${magT.y}` : '';
+    const mvTierSig = mv.map((m) => m.smartTier ? m.smartTier[0] : 'n').join('');
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1945,12 +1950,45 @@ export class Renderer3D {
       }
     }
 
-    // 1. Reachable movement tiles (Emerald Green #22c55e)
+    // 1. Reachable movement tiles with Smart HQ [Auto] tiers:
+    //    - emerald_cover: bright emerald (+35% building/trench/ruins/forest)
+    //    - dim_spawn: muted low-contrast asphalt near rear spawn
+    //    - forbidden: red-hatched warning block for fragile 2nd-echelon units (Alt+Click override)
+    //    - normal / rear_safe: clean tactical green
     for (let i = 0; i < mv.length; i++) {
       const m = mv[i];
       const elev = getElevation(state, m.x, m.y);
       const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
-      batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.16, 0.84, 0.42], 0, 0.20, 0.82));
+      if (m.smartTier === 'forbidden') {
+        // Red diagonal hatching + dashed border so 2nd-echelon forbidden zone is unmistakable!
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.96, 0.20, 0.24], 1, 0.22, 0.92));
+        batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.075, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
+        batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.075, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+      } else if (m.smartTier === 'emerald_cover') {
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.08, 0.96, 0.50], 0, 0.30, 0.98));
+      } else if (m.smartTier === 'dim_spawn') {
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.22, 0.44, 0.34], 0, 0.08, 0.28));
+      } else {
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.16, 0.84, 0.42], 0, 0.20, 0.82));
+      }
+    }
+
+    // 1b. Gentle emerald cover-magnet highlight when cursor hovers open asphalt beside cover
+    if (magT) {
+      const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
+      batch.appendBuilder(buildTileOverlayQuad(mx, my + 0.020, mz, S * 0.96, [0.18, 1.0, 0.62], 0, 0.36, 1.0));
+    }
+
+    // 1c. Amber dashed rear-tech perimeter around 2nd-echelon support/artillery/UAV units (visual 1st vs 2nd echelon contrast!)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
+      const playerUnits = state.units || [];
+      for (let i = 0; i < playerUnits.length; i++) {
+        const u = playerUnits[i];
+        if (!u || !u.alive || u.team !== 'player' || u.embarkedInId != null) continue;
+        if (!isSecondEchelonUnit(u.typeId)) continue;
+        const [ux, uy, uz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+        batch.appendBuilder(buildTileOverlayQuad(ux, uy + 0.012, uz, S * 1.04, [0.96, 0.68, 0.16], 1, 0.06, 0.86));
+      }
     }
 
     // 2. Direct attack targets in range (Amber Gold #f59e0b)
@@ -2799,8 +2837,8 @@ export class Renderer3D {
         marchPhase,
         isMoving: Boolean(march && marchDeployProgress === 0),
         deployProgress: marchDeployProgress,
-        jacksDeployed: !march && (u.typeId === 'mrl' || u.typeId === 'ew'),
-        tailgateOpen: !march && u.typeId === 'supply_truck' && Boolean(parkOff),
+        jacksDeployed: !march && isSecondEchelonUnit(u.typeId),
+        tailgateOpen: !march && (u.typeId === 'supply_truck' || (isSecondEchelonUnit(u.typeId) && Boolean(parkOff))),
         mortarLoadPhase: this._mortarLoadAnims.has(u.uid) ? this._mortarLoadAnims.get(u.uid) : -1,
         worldSoldierPoses,
         onBridge: isOnBridge,

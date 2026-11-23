@@ -7138,3 +7138,336 @@ button, select {
 .artifact-slot.equipped.gold strong {
   color: #fef08a;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * DAYTIME PATCH STEP 3 — Structured Main Menu (NO Grey Footer),
+ * Compact Top-Bar Graphics Popover & Semi-Auto "Smart HQ [Auto]" Controls
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+.fp-top-pills {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-top-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(10, 15, 24, 0.80);
+  backdrop-filter: blur(8px);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, transform 0.12s;
+}
+
+.fp-top-pill:hover {
+  border-color: rgba(245, 198, 92, 0.72);
+  background: rgba(18, 26, 40, 0.92);
+  transform: translateY(-1px);
+}
+
+.fp-top-pill-rank {
+  border-color: rgba(245, 198, 92, 0.55);
+  color: #fbbf24;
+}
+
+.fp-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(410px, 92vw);
+}
+
+.fp-card-group {
+  position: relative;
+}
+
+.fp-card-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 16px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: linear-gradient(135deg, rgba(12, 19, 30, 0.86), rgba(9, 14, 22, 0.90));
+  backdrop-filter: blur(8px);
+  color: #f1f5f9;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, transform 0.12s, box-shadow 0.16s;
+}
+
+.fp-card-btn:hover {
+  border-color: rgba(56, 189, 248, 0.68);
+  background: linear-gradient(135deg, rgba(18, 28, 44, 0.94), rgba(11, 18, 29, 0.96));
+  transform: translateX(3px);
+}
+
+.fp-card-primary {
+  border-color: rgba(245, 198, 92, 0.72);
+  background: linear-gradient(135deg, rgba(44, 30, 12, 0.88), rgba(16, 18, 26, 0.94));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.fp-card-primary:hover {
+  border-color: #fbbf24;
+  box-shadow: 0 10px 28px rgba(245, 158, 11, 0.22);
+}
+
+.fp-card-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #f8fafc;
+}
+
+.fp-card-primary .fp-card-title {
+  color: #fbbf24;
+}
+
+.fp-card-desc {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.fp-card-corner-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 198, 92, 0.42);
+  background: rgba(15, 23, 38, 0.86);
+  color: #fcd34d;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fp-card-corner-btn:hover {
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.fp-card-training {
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: linear-gradient(135deg, rgba(12, 19, 30, 0.86), rgba(9, 14, 22, 0.90));
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+
+.fp-card-train-main {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding-bottom: 8px;
+}
+
+.fp-train-lessons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 11px;
+}
+
+.fp-lesson-chip {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(15, 28, 44, 0.85);
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.fp-lesson-chip:hover {
+  background: rgba(14, 116, 144, 0.45);
+  border-color: #38bdf8;
+}
+
+.fp-lesson-chip.done {
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+
+.fp-lesson-reset {
+  border-color: rgba(248, 113, 113, 0.40);
+  color: #fca5a5;
+}
+
+.fp-card-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fp-rotation-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.46);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.fp-duo-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.fp-duo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 13px;
+  border-radius: 9px;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.14s, box-shadow 0.16s, border-color 0.16s;
+}
+
+.fp-duo-card:hover {
+  transform: translateY(-2px);
+}
+
+.fp-duo-demo {
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  background: linear-gradient(135deg, rgba(12, 42, 66, 0.88), rgba(10, 18, 30, 0.94));
+  box-shadow: 0 6px 20px rgba(14, 165, 233, 0.16);
+}
+
+.fp-duo-hangar {
+  border: 1px solid rgba(52, 211, 153, 0.58);
+  background: linear-gradient(135deg, rgba(10, 44, 34, 0.88), rgba(10, 18, 26, 0.94));
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.15);
+}
+
+.fp-duo-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #f8fafc;
+}
+
+.fp-duo-desc {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  line-height: 1.28;
+}
+
+/* Compact Top-Bar Graphics Popover */
+.gfx-popover-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-gfx-popover {
+  font-weight: 700;
+  border-color: rgba(56, 189, 248, 0.48) !important;
+  color: #e0f2fe !important;
+  white-space: nowrap;
+}
+
+.gfx-popover-menu.hidden {
+  display: none !important;
+}
+
+.gfx-popover-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 80;
+  min-width: 240px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(9, 14, 22, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gfx-pop-sec-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.gfx-pop-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.gfx-pop-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gfx-pop-perf {
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #34d399;
+  text-align: center;
+}
+
+/* Semi-Auto Smart HQ [Auto] & 1-Click Deployment Pills */
+.btn-smart-hq {
+  border-color: rgba(52, 211, 153, 0.55) !important;
+  color: #a7f3d0 !important;
+  font-weight: 700;
+}
+
+.btn-smart-hq.active-toggle {
+  background: rgba(16, 185, 129, 0.22) !important;
+  border-color: #34d399 !important;
+  color: #ecfdf5 !important;
+}
+
+.btn-vanguard-auto {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.34), rgba(5, 150, 105, 0.42)) !important;
+  border-color: #34d399 !important;
+  color: #ecfdf5 !important;
+  font-weight: 800;
+}
+
+.btn-supply-follow {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(180, 83, 9, 0.38)) !important;
+  border-color: #fbbf24 !important;
+  color: #fef3c7 !important;
+  font-weight: 800;
+}
