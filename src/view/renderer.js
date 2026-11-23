@@ -29,6 +29,7 @@ import {
   screenToIsoWithElevation
 } from '../core/map.js';
 import { t } from '../i18n.js';
+import { resolveScreenBadgeCollisions } from '../ui/tacticalDirector.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
 import { Renderer3D } from './engine3d/renderer3d.js';
@@ -4002,7 +4003,8 @@ export class Renderer {
   }
 
   /**
-   * WARNO-style Zoom-Adaptive Vector Tactical Class Pictogram beside HP bar (ZERO emoji!).
+   * Crisp Role-Silhouette Emblem beside unit HP bar (ZERO NATO square boxes/crosses/circles, ZERO emoji!).
+   * Silhouettes: Tank, APC/BTR, Infantry Helmet, Assault Shield, Quadcopter, Mortar Tube, Supply Truck, EW Radar.
    */
   _draw3dLodRoleIcon(ctx, x, y, sz, typeId, isPlayer, isSel, alpha) {
     ctx.save();
@@ -4011,134 +4013,159 @@ export class Renderer {
     const cy = y + sz * 0.5;
     const s = sz / 16;
 
-    // Matte dark tactical backing badge + crisp faction border
-    ctx.fillStyle = isSel ? 'rgba(18, 32, 46, 0.96)' : 'rgba(9, 15, 22, 0.90)';
-    ctx.fillRect(x, y, sz, sz);
-    ctx.strokeStyle = isSel ? '#facc15' : (isPlayer ? '#38bdf8' : '#ef4444');
-    ctx.lineWidth = isSel ? 1.4 : 1.05;
-    ctx.strokeRect(x + 0.5, y + 0.5, sz - 1, sz - 1);
+    // Clean circular matte tactical emblem (replaces NATO square box!)
+    ctx.beginPath();
+    ctx.arc(cx, cy, sz * 0.52, 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? 'rgba(20, 34, 48, 0.96)' : 'rgba(9, 15, 22, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = isSel ? '#facc15' : (isPlayer ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)');
+    ctx.lineWidth = isSel ? 1.45 : 1.05;
+    ctx.stroke();
 
-    const fg = isPlayer ? '#e2f2ff' : '#fecaca';
+    const fg = isPlayer ? '#e8f4ff' : '#fecaca';
     ctx.strokeStyle = fg;
     ctx.fillStyle = fg;
-    ctx.lineWidth = Math.max(1.1, 1.35 * s);
+    ctx.lineWidth = Math.max(1.1, 1.3 * s);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
     if (typeId === 'tnk') {
-      // MBT hull + long forward gun barrel
+      // Tank silhouette: tracked lower hull + low turret + long gun barrel
       ctx.beginPath();
-      ctx.moveTo(cx - 5.2 * s, cy + 2.8 * s);
-      ctx.lineTo(cx - 3.6 * s, cy - 1.5 * s);
-      ctx.lineTo(cx + 3.4 * s, cy - 1.5 * s);
-      ctx.lineTo(cx + 5.2 * s, cy + 2.8 * s);
+      ctx.moveTo(cx - 5.2 * s, cy + 3.0 * s);
+      ctx.lineTo(cx - 4.4 * s, cy + 0.4 * s);
+      ctx.lineTo(cx + 4.4 * s, cy + 0.4 * s);
+      ctx.lineTo(cx + 5.2 * s, cy + 3.0 * s);
       ctx.closePath();
-      ctx.stroke();
+      ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(cx - 0.5 * s, cy - 1.8 * s);
-      ctx.lineTo(cx + 6.0 * s, cy - 2.6 * s);
+      ctx.moveTo(cx - 2.6 * s, cy + 0.4 * s);
+      ctx.lineTo(cx - 1.6 * s, cy - 2.3 * s);
+      ctx.lineTo(cx + 2.0 * s, cy - 2.3 * s);
+      ctx.lineTo(cx + 2.6 * s, cy + 0.4 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 1.4 * s, cy - 1.3 * s);
+      ctx.lineTo(cx + 6.0 * s, cy - 1.8 * s);
       ctx.stroke();
-    } else if (typeId === 'apc' || typeId === 'ifv') {
-      // Wheeled BTR hull + 3 wheels + autocannon
+    } else if (typeId === 'apc' || typeId === 'ifv' || typeId === 'tec') {
+      // BTR / APC silhouette: sloped armored body + 3 wheels + autocannon
       ctx.beginPath();
       ctx.moveTo(cx - 5.0 * s, cy + 1.4 * s);
-      ctx.lineTo(cx - 3.6 * s, cy - 2.2 * s);
-      ctx.lineTo(cx + 2.8 * s, cy - 2.2 * s);
-      ctx.lineTo(cx + 5.2 * s, cy + 1.4 * s);
+      ctx.lineTo(cx - 3.8 * s, cy - 1.6 * s);
+      ctx.lineTo(cx + 2.6 * s, cy - 1.6 * s);
+      ctx.lineTo(cx + 5.0 * s, cy + 1.4 * s);
       ctx.closePath();
-      ctx.stroke();
+      ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(cx + 1.0 * s, cy - 2.6 * s);
-      ctx.lineTo(cx + 5.6 * s, cy - 3.6 * s);
+      ctx.moveTo(cx + 0.6 * s, cy - 1.8 * s);
+      ctx.lineTo(cx + 5.4 * s, cy - 3.2 * s);
       ctx.stroke();
-      for (const ox of [-3.2, 0, 3.2]) {
+      for (const ox of [-3.1, 0, 3.1]) {
         ctx.beginPath();
-        ctx.arc(cx + ox * s, cy + 3.0 * s, 1.15 * s, 0, Math.PI * 2);
+        ctx.arc(cx + ox * s, cy + 3.1 * s, 1.2 * s, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (typeId === 'ass' || typeId === 'par') {
-      // Ballistic assault shield + lightning bolt
+    } else if (typeId === 'ass') {
+      // Stormtrooper ballistic shield silhouette with dark viewport visor slit
       ctx.beginPath();
-      ctx.moveTo(cx - 4.0 * s, cy - 4.6 * s);
-      ctx.lineTo(cx + 4.0 * s, cy - 4.6 * s);
-      ctx.lineTo(cx + 4.0 * s, cy + 0.8 * s);
+      ctx.moveTo(cx - 3.8 * s, cy - 4.4 * s);
+      ctx.lineTo(cx + 3.8 * s, cy - 4.4 * s);
+      ctx.lineTo(cx + 3.8 * s, cy + 1.0 * s);
       ctx.lineTo(cx, cy + 5.0 * s);
-      ctx.lineTo(cx - 4.0 * s, cy + 0.8 * s);
+      ctx.lineTo(cx - 3.8 * s, cy + 1.0 * s);
       ctx.closePath();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + 1.0 * s, cy - 3.0 * s);
-      ctx.lineTo(cx - 1.5 * s, cy + 0.2 * s);
-      ctx.lineTo(cx + 0.8 * s, cy + 0.2 * s);
-      ctx.lineTo(cx - 1.2 * s, cy + 3.2 * s);
-      ctx.stroke();
+      ctx.fill();
+      ctx.fillStyle = '#0b131f';
+      ctx.fillRect(cx - 2.3 * s, cy - 2.6 * s, 4.6 * s, 1.4 * s);
     } else if (typeId === 'supply_truck') {
-      // Logistics crate + white diamond
-      ctx.strokeRect(cx - 4.6 * s, cy - 3.6 * s, 9.2 * s, 7.2 * s);
+      // Military logistics truck silhouette (cargo canopy + front cab + 2 wheels)
+      ctx.fillRect(cx - 5.2 * s, cy - 2.8 * s, 6.4 * s, 4.4 * s);
       ctx.beginPath();
-      ctx.moveTo(cx, cy - 2.5 * s);
-      ctx.lineTo(cx + 2.5 * s, cy);
-      ctx.lineTo(cx, cy + 2.5 * s);
-      ctx.lineTo(cx - 2.5 * s, cy);
+      ctx.moveTo(cx + 1.6 * s, cy - 1.8 * s);
+      ctx.lineTo(cx + 3.8 * s, cy - 1.8 * s);
+      ctx.lineTo(cx + 5.0 * s, cy + 0.2 * s);
+      ctx.lineTo(cx + 5.0 * s, cy + 1.6 * s);
+      ctx.lineTo(cx + 1.6 * s, cy + 1.6 * s);
       ctx.closePath();
       ctx.fill();
-    } else if (typeId === 'rec' || typeId === 'aid') {
-      // Wide swept fixed-wing Recon UAV silhouette
-      ctx.beginPath();
-      ctx.moveTo(cx - 5.8 * s, cy + 1.6 * s);
-      ctx.lineTo(cx, cy - 3.4 * s);
-      ctx.lineTo(cx + 5.8 * s, cy + 1.6 * s);
-      ctx.moveTo(cx, cy - 4.4 * s);
-      ctx.lineTo(cx, cy + 4.4 * s);
-      ctx.stroke();
-    } else if (typeId === 'fpv' || typeId === 'fpv_fiber' || typeId === 'bmb' || typeId === 'hel') {
-      // X-Quadcopter FPV frame + 4 corner rotor dots
-      ctx.beginPath();
-      ctx.moveTo(cx - 4.0 * s, cy - 4.0 * s);
-      ctx.lineTo(cx + 4.0 * s, cy + 4.0 * s);
-      ctx.moveTo(cx + 4.0 * s, cy - 4.0 * s);
-      ctx.lineTo(cx - 4.0 * s, cy + 4.0 * s);
-      ctx.stroke();
-      for (const [rx, ry] of [[-4.0, -4.0], [4.0, -4.0], [-4.0, 4.0], [4.0, 4.0]]) {
+      for (const ox of [-3.0, 3.0]) {
         ctx.beginPath();
-        ctx.arc(cx + rx * s, cy + ry * s, 1.35 * s, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.arc(cx + ox * s, cy + 3.0 * s, 1.35 * s, 0, Math.PI * 2);
+        ctx.fill();
       }
-    } else if (typeId === 'mrl' || typeId === 'mor' || typeId === 'art' || typeId === 'bal') {
-      // Artillery impact reticle dot
+    } else if (
+      typeId === 'rec' || typeId === 'uav' || typeId === 'fpv' ||
+      typeId === 'fpv_fiber' || typeId === 'bmb' || typeId === 'aid' || typeId === 'hel'
+    ) {
+      // Quadcopter silhouette: central fuselage + 4 diagonal arms + 4 spinning rotor discs
+      ctx.lineWidth = Math.max(1.0, 1.15 * s);
       ctx.beginPath();
-      ctx.arc(cx, cy, 4.4 * s, 0, Math.PI * 2);
+      ctx.moveTo(cx - 3.6 * s, cy - 3.4 * s);
+      ctx.lineTo(cx + 3.6 * s, cy + 3.4 * s);
+      ctx.moveTo(cx + 3.6 * s, cy - 3.4 * s);
+      ctx.lineTo(cx - 3.6 * s, cy + 3.4 * s);
+      ctx.stroke();
+      ctx.fillRect(cx - 1.6 * s, cy - 2.0 * s, 3.2 * s, 4.0 * s);
+      for (const [rx, ry] of [[-3.9, -3.5], [3.9, -3.5], [-3.9, 3.5], [3.9, 3.5]]) {
+        ctx.beginPath();
+        ctx.arc(cx + rx * s, cy + ry * s, 1.55 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (typeId === 'mrl' || typeId === 'mor' || typeId === 'atg' || typeId === 'art' || typeId === 'bal') {
+      // Mortar tube silhouette on baseplate & bipod legs (replaces NATO artillery circle!)
+      ctx.beginPath();
+      ctx.moveTo(cx - 4.6 * s, cy + 4.0 * s);
+      ctx.lineTo(cx + 4.4 * s, cy + 4.0 * s);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1.8, 2.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(cx - 2.6 * s, cy + 3.6 * s);
+      ctx.lineTo(cx + 3.4 * s, cy - 3.8 * s);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1.0, 1.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(cx + 0.4 * s, cy + 0.0 * s);
+      ctx.lineTo(cx + 3.2 * s, cy + 3.8 * s);
+      ctx.stroke();
+    } else if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'sam') {
+      // EW / SIGINT parabolic radar dish on mast + signal wave arcs
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.2 * s, cy + 4.2 * s);
+      ctx.lineTo(cx - 1.0 * s, cy + 0.6 * s);
+      ctx.lineTo(cx + 1.2 * s, cy + 4.2 * s);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(cx, cy, 1.7 * s, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (typeId === 'ew' || typeId === 'rer_station' || typeId === 'sam' || typeId === 'tec') {
-      // EW / AA radar arcs
-      ctx.beginPath();
-      ctx.arc(cx, cy + 2.4 * s, 2.6 * s, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.arc(cx - 1.0 * s, cy - 0.6 * s, 2.8 * s, Math.PI * 0.65, Math.PI * 1.45);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(cx, cy + 2.4 * s, 5.2 * s, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.arc(cx + 0.2 * s, cy - 1.0 * s, 3.2 * s, -Math.PI * 0.42, Math.PI * 0.18);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(cx, cy + 3.0 * s, 1.2 * s, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(cx + 0.2 * s, cy - 1.0 * s, 5.2 * s, -Math.PI * 0.42, Math.PI * 0.18);
+      ctx.stroke();
     } else if (typeId === 'hq_bunker') {
-      // Command flag
+      // Command bunker flag silhouette
       ctx.beginPath();
-      ctx.moveTo(cx - 3.2 * s, cy + 4.8 * s);
-      ctx.lineTo(cx - 3.2 * s, cy - 4.6 * s);
-      ctx.lineTo(cx + 4.2 * s, cy - 2.2 * s);
-      ctx.lineTo(cx - 3.2 * s, cy + 0.4 * s);
+      ctx.moveTo(cx - 2.8 * s, cy + 4.6 * s);
+      ctx.lineTo(cx - 2.8 * s, cy - 4.4 * s);
       ctx.stroke();
-    } else {
-      // Infantry helmet dome + chin rim
       ctx.beginPath();
-      ctx.arc(cx, cy + 0.8 * s, 4.4 * s, Math.PI, 0);
-      ctx.lineTo(cx + 5.2 * s, cy + 2.6 * s);
-      ctx.lineTo(cx - 5.2 * s, cy + 2.6 * s);
+      ctx.moveTo(cx - 2.4 * s, cy - 4.2 * s);
+      ctx.lineTo(cx + 4.4 * s, cy - 2.0 * s);
+      ctx.lineTo(cx - 2.4 * s, cy + 0.4 * s);
       ctx.closePath();
-      ctx.stroke();
+      ctx.fill();
+    } else {
+      // Infantry combat helmet silhouette (dome + visor + neck guard — zero NATO cross!)
+      ctx.beginPath();
+      ctx.arc(cx - 0.3 * s, cy + 0.8 * s, 4.3 * s, Math.PI * 1.04, -0.05);
+      ctx.lineTo(cx + 5.2 * s, cy + 1.6 * s);
+      ctx.lineTo(cx + 4.4 * s, cy + 2.8 * s);
+      ctx.lineTo(cx - 4.8 * s, cy + 2.8 * s);
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -4158,6 +4185,7 @@ export class Renderer {
 
     // 1. Unit HP / AP / Zoom-Adaptive LOD Role Icons / Nameplates projected cleanly above every visible 3D unit
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive);
+    const floatingBadges = [];
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -4223,19 +4251,23 @@ export class Renderer {
         ctx.fillRect(fx + 8.5, fy + 2, 2, 2.5);
         ctx.fillRect(fx + 1.5, fy + 4.5, 9, 4);
         if (flashPulse > 0.05) {
-          ctx.globalAlpha = clamp(flashPulse * 1.3, 0, 1);
           const fortTxt = t(lang, 'story.fortress_occupied');
           ctx.font = 'bold 12.5px system-ui, -apple-system, sans-serif';
           const fw = ctx.measureText(fortTxt).width + 16;
-          ctx.fillStyle = 'rgba(10, 22, 18, 0.94)';
-          ctx.fillRect(sp.x - fw * 0.5, by - 34 - (1 - flashPulse) * 8, fw, 20);
-          ctx.strokeStyle = '#4ade80';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(sp.x - fw * 0.5, by - 34 - (1 - flashPulse) * 8, fw, 20);
-          ctx.fillStyle = '#bbf7d0';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(fortTxt, sp.x, by - 24 - (1 - flashPulse) * 8);
+          floatingBadges.push({
+            kind: 'fortress',
+            priority: 76,
+            x: sp.x - fw * 0.5,
+            y: by - 34 - (1 - flashPulse) * 8,
+            w: fw,
+            h: 20,
+            alpha: clamp(flashPulse * 1.3, 0, 1),
+            text: fortTxt,
+            bg: 'rgba(10, 22, 18, 0.94)',
+            border: '#4ade80',
+            fg: '#bbf7d0',
+            font: 'bold 12.5px system-ui, -apple-system, sans-serif'
+          });
         }
         ctx.restore();
       }
@@ -4363,18 +4395,23 @@ export class Renderer {
       const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
       if (isSel || isHoveredUnit) {
         const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
-        ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(label).width;
+        ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(label).width + 16;
         const th = 22;
-        ctx.fillStyle = 'rgba(11, 16, 22, 0.94)';
-        ctx.fillRect(sp.x - tw * 0.5 - 8, by - th - 4, tw + 16, th);
-        ctx.strokeStyle = u.team === 'player' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)';
-        ctx.lineWidth = 1.4;
-        ctx.strokeRect(sp.x - tw * 0.5 - 8, by - th - 4, tw + 16, th);
-        ctx.fillStyle = u.team === 'player' ? '#e8eef4' : '#fecaca';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, sp.x, by - th * 0.5 - 4);
+        floatingBadges.push({
+          kind: 'nameplate',
+          priority: isHoveredUnit ? 84 : 80,
+          x: sp.x - tw * 0.5,
+          y: by - th - 4,
+          w: tw,
+          h: th,
+          alpha: 0.96,
+          text: label,
+          bg: 'rgba(11, 16, 22, 0.94)',
+          border: u.team === 'player' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)',
+          fg: u.team === 'player' ? '#e8eef4' : '#fecaca',
+          font: 'bold 13px system-ui, -apple-system, sans-serif'
+        });
       }
     }
 
@@ -4396,35 +4433,25 @@ export class Renderer {
         const lbl = tg.isLethal
           ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
           : t(lang, 'target.in_sight_dmg', { dmg: tg.expectedDamage });
-
-        ctx.save();
-        // Vertical ruby acquisition stem straight down to target
-        if (baseSp && baseSp.visible) {
-          ctx.strokeStyle = `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.moveTo(topSp.x, topSp.y + 11);
-          ctx.lineTo(baseSp.x, baseSp.y);
-          ctx.stroke();
-        }
         ctx.font = 'bold 12.5px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(lbl).width + 20;
         const th = 23;
-        const tx0 = clamp(topSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-        const ty0 = clamp(topSp.y - th * 0.5, 56, this.viewH - 42);
-        ctx.fillStyle = tg.isLethal ? 'rgba(127, 29, 29, 0.96)' : 'rgba(64, 12, 22, 0.94)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(tx0, ty0, tw, th, 5);
-        else ctx.rect(tx0, ty0, tw, th);
-        ctx.fill();
-        ctx.strokeStyle = tg.isLethal ? '#fca5a5' : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-        ctx.fillStyle = '#fff1f2';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, tx0 + tw * 0.5, ty0 + th * 0.5 + 0.5);
-        ctx.restore();
+        const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
+        floatingBadges.push({
+          kind: 'target_avail',
+          priority: (isHovTg ? 105 : 96) + (tg.isLethal ? 3 : 0),
+          x: topSp.x - tw * 0.5,
+          y: topSp.y - th * 0.5,
+          w: tw,
+          h: th,
+          alpha: 0.98,
+          text: lbl,
+          bg: tg.isLethal ? 'rgba(127, 29, 29, 0.96)' : 'rgba(64, 12, 22, 0.94)',
+          border: tg.isLethal ? '#fca5a5' : `rgba(251, 113, 133, ${pulse.toFixed(2)})`,
+          fg: '#fff1f2',
+          font: 'bold 12.5px system-ui, -apple-system, sans-serif',
+          stemTo: baseSp && baseSp.visible ? { x: baseSp.x, y: baseSp.y, col: `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`, dashed: false } : null
+        });
       }
 
       // Show out-of-range / blocked reason ONLY on the single enemy currently hovered by cursor (zero clutter forest!)
@@ -4445,26 +4472,23 @@ export class Renderer {
           'target.blocked_range';
         const bTxt = t(lang, rKey);
         const isEw = bg.reason === 'ew_blocked';
-        ctx.save();
-        ctx.globalAlpha = 0.94;
         ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
         const bw2 = ctx.measureText(bTxt).width + 16;
         const bh2 = 21;
-        const bx0 = clamp(sp.x - bw2 * 0.5, 8, this.viewW - bw2 - 8);
-        const by0 = clamp(sp.y - bh2 * 0.5, 56, this.viewH - 40);
-        ctx.fillStyle = isEw ? 'rgba(59, 25, 74, 0.94)' : 'rgba(15, 23, 34, 0.92)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(bx0, by0, bw2, bh2, 4);
-        else ctx.rect(bx0, by0, bw2, bh2);
-        ctx.fill();
-        ctx.strokeStyle = isEw ? '#e879f9' : '#94a3b8';
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
-        ctx.fillStyle = isEw ? '#fae8ff' : '#e2e8f0';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(bTxt, bx0 + bw2 * 0.5, by0 + bh2 * 0.5 + 0.5);
-        ctx.restore();
+        floatingBadges.push({
+          kind: 'target_blocked',
+          priority: 88,
+          x: sp.x - bw2 * 0.5,
+          y: sp.y - bh2 * 0.5,
+          w: bw2,
+          h: bh2,
+          alpha: 0.94,
+          text: bTxt,
+          bg: isEw ? 'rgba(59, 25, 74, 0.94)' : 'rgba(15, 23, 34, 0.92)',
+          border: isEw ? '#e879f9' : '#94a3b8',
+          fg: isEw ? '#fae8ff' : '#e2e8f0',
+          font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+        });
       }
 
       // Move-and-Fire Preview: "Can hit from here!" pill over enemies reachable from the hovered green move tile
@@ -4479,35 +4503,24 @@ export class Renderer {
           const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(en.x, en.y) || 0) : 0;
           const sp = this.renderer3d.projectTileToScreen(state, en.x, en.y, isBldg ? (3.2 - 1.50 * bCut) : 2.1);
           if (!sp || !sp.visible) continue;
-          ctx.save();
-          if (originSp && originSp.visible) {
-            ctx.setLineDash([6, 4]);
-            ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(originSp.x, originSp.y);
-            ctx.lineTo(sp.x, sp.y + 10);
-            ctx.stroke();
-            ctx.setLineDash([]);
-          }
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
           const pw = ctx.measureText(hitLbl).width + 16;
           const ph = 21;
-          const px0 = clamp(sp.x - pw * 0.5, 8, this.viewW - pw - 8);
-          const py0 = clamp(sp.y - ph * 0.5 - 12, 56, this.viewH - 42);
-          ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(px0, py0, pw, ph, 4);
-          else ctx.rect(px0, py0, pw, ph);
-          ctx.fill();
-          ctx.strokeStyle = '#fb923c';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = '#ffedd5';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(hitLbl, px0 + pw * 0.5, py0 + ph * 0.5 + 0.5);
-          ctx.restore();
+          floatingBadges.push({
+            kind: 'move_fire_preview',
+            priority: 92 - i,
+            x: sp.x - pw * 0.5,
+            y: sp.y - ph * 0.5 - 12,
+            w: pw,
+            h: ph,
+            alpha: 0.96,
+            text: hitLbl,
+            bg: 'rgba(67, 20, 7, 0.94)',
+            border: '#fb923c',
+            fg: '#ffedd5',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif',
+            stemTo: originSp && originSp.visible ? { x: originSp.x, y: originSp.y, col: 'rgba(251, 146, 60, 0.85)', dashed: true } : null
+          });
         }
       }
 
@@ -4550,6 +4563,48 @@ export class Renderer {
           ctx.fillText(line2, cx0 + 11, cy0 + 23);
           ctx.restore();
         }
+      }
+    }
+
+    // 1c. Screen-Space Badge Collision Solver (Stage 2): max 3 highest-priority floating badges, >= 6px Y separation
+    if (floatingBadges.length > 0) {
+      const resolvedBadges = resolveScreenBadgeCollisions(floatingBadges, {
+        gapY: 6,
+        gapX: 6,
+        maxVisible: 3,
+        minX: 8,
+        maxX: this.viewW - 8,
+        minY: 54,
+        maxY: this.viewH - 42
+      });
+      for (let i = 0; i < resolvedBadges.length; i++) {
+        const b = resolvedBadges[i];
+        ctx.save();
+        ctx.globalAlpha = b.alpha ?? 0.96;
+        if (b.stemTo) {
+          if (b.stemTo.dashed) ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = b.stemTo.col;
+          ctx.lineWidth = b.stemTo.dashed ? 1.5 : 1.8;
+          ctx.beginPath();
+          ctx.moveTo(b.x + b.w * 0.5, b.y + b.h);
+          ctx.lineTo(b.stemTo.x, b.stemTo.y);
+          ctx.stroke();
+          if (b.stemTo.dashed) ctx.setLineDash([]);
+        }
+        ctx.fillStyle = b.bg;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, 4);
+        else ctx.rect(b.x, b.y, b.w, b.h);
+        ctx.fill();
+        ctx.strokeStyle = b.border;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.font = b.font || 'bold 12px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = b.fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.text, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
+        ctx.restore();
       }
     }
 

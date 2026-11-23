@@ -695,6 +695,81 @@ export function computeAttackRangeGrid(state, unit, fromPos = null) {
   };
 }
 
+/**
+ * Screen-Space Badge Collision Solver (Stage 2):
+ * Prevents floating 3D tactical badges ("IN SIGHT", "Can hit from here!", selected squad nameplate,
+ * "+35% COVER", "OUT OF RANGE") from overlapping on screen.
+ *   - Keeps at most `maxVisible` (default 3) highest-priority badges simultaneously
+ *   - Pushes colliding rects apart vertically by >= `gapY` (default 6px) inside [minY..maxY]
+ */
+export function resolveScreenBadgeCollisions(items, opts = {}) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const gapY = opts.gapY ?? 6;
+  const gapX = opts.gapX ?? 6;
+  const maxVisible = opts.maxVisible ?? 3;
+  const minX = opts.minX ?? 8;
+  const maxX = opts.maxX ?? 1272;
+  const minY = opts.minY ?? 54;
+  const maxY = opts.maxY ?? 680;
+
+  // Sort by priority desc, preserving stable order on tie
+  const ranked = items
+    .map((it, idx) => ({ ...it, _origIdx: idx, priority: it.priority ?? 0 }))
+    .sort((a, b) => (b.priority - a.priority) || (a._origIdx - b._origIdx))
+    .slice(0, Math.max(1, maxVisible));
+
+  const overlaps = (ax, ay, aw, ah, b) =>
+    ax < b.x + b.w + gapX &&
+    ax + aw + gapX > b.x &&
+    ay < b.y + b.h + gapY &&
+    ay + ah + gapY > b.y;
+
+  const placed = [];
+  for (let i = 0; i < ranked.length; i++) {
+    const it = ranked[i];
+    const w = Math.max(20, it.w || 80);
+    const h = Math.max(16, it.h || 22);
+    const x = Math.max(minX, Math.min(Math.max(minX, maxX - w), it.x ?? minX));
+    const baseY = Math.max(minY, Math.min(Math.max(minY, maxY - h), it.y ?? minY));
+
+    let y = baseY;
+    let found = !placed.some((p) => overlaps(x, y, w, h, p));
+
+    // Try nudging upward first (keeping badge above unit/target), then downward if hitting top HUD
+    if (!found) {
+      let candUp = baseY;
+      for (let step = 0; step < 8; step++) {
+        const hit = placed.find((p) => overlaps(x, candUp, w, h, p));
+        if (!hit) {
+          y = candUp;
+          found = true;
+          break;
+        }
+        candUp = hit.y - h - gapY;
+        if (candUp < minY) break;
+      }
+    }
+    if (!found) {
+      let candDown = baseY;
+      for (let step = 0; step < 8; step++) {
+        const hit = placed.find((p) => overlaps(x, candDown, w, h, p));
+        if (!hit) {
+          y = candDown;
+          found = true;
+          break;
+        }
+        candDown = hit.y + hit.h + gapY;
+        if (candDown + h > maxY) break;
+      }
+    }
+
+    y = Math.max(minY, Math.min(Math.max(minY, maxY - h), y));
+    placed.push({ ...it, x, y, w, h });
+  }
+
+  return placed;
+}
+
 const FPV_ARMOR_TYPES = new Set(['tnk', 'apc', 'ifv']);
 const FPV_INFANTRY_TYPES = new Set(['inf', 'ass', 'par', 'eng', 'atg', 'atgm', 'mor', 'mortar', 'uav', 'rec', 'fpv', 'fpv_fiber', 'bmb']);
 const FPV_SOFT_VEHICLE_TYPES = new Set(['supply_truck', 'ew', 'rer_station', 'mrl', 'mlrs', 'sam', 'aid', 'aa', 'art']);

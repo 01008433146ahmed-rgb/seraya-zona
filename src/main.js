@@ -866,7 +866,9 @@ export class GameLoop {
       if (s.activeActionMode && s.activeActionMode !== 'normal') {
         setActionMode(s, 'normal');
       }
+      this.uiState.hoverAttackRangeGrid = null;
       this._recomputeHighlights();
+      this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
     }
   }
@@ -1643,10 +1645,30 @@ export class GameLoop {
     this.ui.updateHud(this.state, this.uiState);
   }
 
+  _clearSelectionAndPreviews() {
+    if (!this.state) return;
+    setSelectedUnit(this.state, null);
+    setActionMode(this.state, 'normal');
+    clearHighlights(this.state);
+    this.uiState.attackRangeGrid = null;
+    this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.targetCallouts = { available: [], blocked: [], all: [] };
+    this.uiState.abilityZone = null;
+    this.uiState.coverMagnetTile = null;
+    this.uiState.hoverPath = null;
+    this.uiState.hommStepTrail = null;
+    this.uiState.hoverSafety = null;
+    this.uiState.reconHoverTiles = null;
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(this.state, this.uiState);
+  }
+
   cancelActionMode() {
     if (!this.state) return;
     setActionMode(this.state, 'normal');
     this.uiState.guideOnDemand = false;
+    this.uiState.hoverAttackRangeGrid = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -1679,6 +1701,10 @@ export class GameLoop {
       return;
     }
     if (!this._canUseHq(supportId)) return;
+    this.uiState.attackRangeGrid = null;
+    this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.hoverPath = null;
+    this.uiState.hommStepTrail = null;
     setActionMode(this.state, def.actionMode);
     soundEngine.playRadioClick();
     // Preserve Advisor guide ONLY if it is recommending THIS exact HQ support action!
@@ -4246,15 +4272,11 @@ export class GameLoop {
         this.cancelCombat();
         return;
       }
-      if (this.state.activeActionMode !== 'normal' || this.uiState.guideStep || this.uiState.guideOnDemand) {
+      if (this.state.activeActionMode !== 'normal' || this.uiState.guideOnDemand) {
         this.dismissGuide();
         return;
       }
-      setSelectedUnit(this.state, null);
-      clearHighlights(this.state);
-      this._computeGuideStep();
-      this._updateHoverContext();
-      this.ui.updateHud(this.state, this.uiState);
+      this._clearSelectionAndPreviews();
     });
 
     canvas.addEventListener(
@@ -4451,12 +4473,9 @@ export class GameLoop {
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();
-      else if (this.state.activeActionMode !== 'normal' || this.uiState.guideStep || this.uiState.guideOnDemand) this.dismissGuide();
+      else if (this.state.activeActionMode !== 'normal' || this.uiState.guideOnDemand) this.dismissGuide();
       else {
-        setSelectedUnit(this.state, null);
-        clearHighlights(this.state);
-        this._computeGuideStep();
-        this.ui.updateHud(this.state, this.uiState);
+        this._clearSelectionAndPreviews();
       }
     } else if (e.code === 'KeyQ' && this.uiState.graphicsMode === '3d') {
       this.renderer?.orbit3D(-0.22, 0);
