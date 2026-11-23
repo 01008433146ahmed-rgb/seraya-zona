@@ -81,6 +81,7 @@ import {
   computeAttackTargetCallouts,
   classifyFpvTargetProfile
 } from './ui/tacticalDirector.js';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
 import {
   loadProfile,
@@ -148,8 +149,12 @@ export class GameLoop {
       priorityTarget: null,
       relationships: null,
       moveCostMap: null,
+      turnStepTracker: { reconDone: false, coverDone: false, strikeDone: false, supplyDone: false },
+      turnSequenceState: null,
       canUseHq: (id) => this._canUseHq(id)
     };
+
+    this._battleGuideShownThisMatch = false;
 
     this._lastHoverKey = '';
     this._lastHoverScreen = { x: 0, y: 0 };
@@ -227,6 +232,11 @@ export class GameLoop {
       onToggleAutoCycle: () => this.toggleAutoCycle(),
       onToggleDuelCam: () => this.toggleDuelCam(),
       onToggleSmartHq: () => this.toggleSmartHqAuto(),
+      onOpenBattleGuide: () => this.openBattleBriefingGuide(),
+      onBattleGuideClosed: () => {
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      },
+      onTurnSequenceStepClick: (step) => this.handleTurnSequenceStepClick(step),
       onDeployVanguard: () => this.deployVanguardToCover(),
       onSupplyFollow: () => this.pullSupplyTruckBehindInfantry(),
       onSkipFlyover: () => this.skipPreBattleFlyover(),
@@ -327,6 +337,7 @@ export class GameLoop {
     );
     UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
+    this._resetTurnStepTracker();
     this._clearAntiGrailConfirm();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
@@ -358,6 +369,9 @@ export class GameLoop {
     this.uiState.hoveredEnemy = null;
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
+    this._battleGuideShownThisMatch = false;
+    this._resetTurnStepTracker();
+    this.ui.hideBattleGuide?.();
     this._clearUndo('undo.blocked_empty');
     this._lastStrikeReplay = null;
     this._turnHistory = [];
@@ -425,17 +439,55 @@ export class GameLoop {
       this.speakRadio('start');
     }
 
-    // Show concise Pre-Battle Ops Staff Tactical Card only when not launched seamlessly from main menu
-    const isCampaignMission =
-      !launchConfig?.skipOpsBrief &&
-      !launchConfig?.seamlessFromMenu &&
-      !this.state.scenario?.isTutorial &&
-      this.state.scenarioId !== 'free_battle';
-    if (isCampaignMission) {
-      this.ui.showOpsBriefing(this.state);
-    } else if (!this.tutorialShown && !launchConfig?.seamlessFromMenu && !this.state.scenario?.isTutorial) {
-      this.tutorialShown = true;
-      this.ui.showTutorial();
+    // Show Commander Tactical Briefing Tablet on Turn 1 when flyover is skipped/disabled (except demo/puzzle)
+    if (!this._cinemaDemo?.active && !this.state.scenario?.isPuzzle && !launchConfig?.skipBattleGuide) {
+      this.openBattleBriefingGuide({ auto: true });
+    }
+  }
+
+  _resetTurnStepTracker() {
+    this.uiState.turnStepTracker = {
+      reconDone: false,
+      coverDone: false,
+      strikeDone: false,
+      supplyDone: false
+    };
+  }
+
+  _markTurnStep(stepName) {
+    if (!this.uiState.turnStepTracker) this._resetTurnStepTracker();
+    if (stepName === 'recon') this.uiState.turnStepTracker.reconDone = true;
+    else if (stepName === 'cover') this.uiState.turnStepTracker.coverDone = true;
+    else if (stepName === 'strike') this.uiState.turnStepTracker.strikeDone = true;
+    else if (stepName === 'supply') this.uiState.turnStepTracker.supplyDone = true;
+  }
+
+  openBattleBriefingGuide({ auto = false } = {}) {
+    if (!this.state || !this.inGame) return false;
+    if (auto && (this._battleGuideShownThisMatch || this._cinemaDemo?.active || this.state.scenario?.isPuzzle)) {
+      return false;
+    }
+    this._battleGuideShownThisMatch = true;
+    this.ui.hideOpsBriefing?.();
+    return this.ui.showBattleGuide?.(this.state, { startPage: 0 }) || false;
+  }
+
+  handleTurnSequenceStepClick(step) {
+    if (!step || !this.state || !this.inGame || this.state.activeTeam !== 'player' || this.state.over) return;
+    if (step.hqActionId) {
+      this.toggleHqMode(step.hqActionId);
+      return;
+    }
+    if (step.targetUnitId != null) {
+      const u = getUnitById(this.state, step.targetUnitId);
+      if (u && u.alive && u.team === 'player') {
+        this.selectUnitById(u.uid);
+        this.renderer?.glideTo(this.state, u.x, u.y, 260);
+        return;
+      }
+    }
+    if (step.id === 'recon' && this._canUseHq?.('hq_satellite')) {
+      this.toggleHqMode('hq_satellite');
     }
   }
 
@@ -461,6 +513,9 @@ export class GameLoop {
     if (!this.inGame || !this.state) return;
     soundEngine.playAdvisorPtt();
     this.ui.announcePhase(this.state);
+    if (this.state.turn === 1 && !this._cinemaDemo?.active && !this.state.scenario?.isPuzzle) {
+      this.openBattleBriefingGuide({ auto: true });
+    }
   }
 
   skipPreBattleFlyover() {
@@ -693,6 +748,7 @@ export class GameLoop {
       this._radioBannerTimer = null;
     }
     this.uiState.squadEyeActive = false;
+    this.ui.hideBattleGuide?.();
     this.renderer?.cancelPreBattleFlyover?.();
     this._cleanupFlyoverUi();
     this._matchSession = (this._matchSession || 0) + 1;
@@ -705,6 +761,9 @@ export class GameLoop {
     this.uiState.activeIntelContact = null;
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
+    this._battleGuideShownThisMatch = false;
+    this._resetTurnStepTracker();
+    this.ui.hideBattleGuide?.();
     this._clearUndo('undo.blocked_empty');
     this._lastStrikeReplay = null;
     this._turnHistory = [];
@@ -2070,6 +2129,7 @@ export class GameLoop {
     setPhase(this.state, 0);
     UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
+    this._resetTurnStepTracker();
     this._clearAntiGrailConfirm();
     this._checkBridgeheadOperationStage();
     this._recordTurnSnapshot();
@@ -2395,6 +2455,7 @@ export class GameLoop {
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
+    if (res?.ok) this._markTurnStep('strike');
     const artBoost = applyArtifactAttackPostResolve(this.state, attacker, pending.tx, pending.ty, res);
     if (artBoost) {
       this.renderer?.spawnFloatingText(
@@ -2541,7 +2602,10 @@ export class GameLoop {
         if (hqAreaSnaps.length && !res.intercepted) {
           this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, mode === 'hq_artillery' ? 680 : 580);
         }
-        if (mode === 'hq_satellite') soundEngine.playRadioClick();
+        if (mode === 'hq_satellite') {
+          this._markTurnStep('recon');
+          soundEngine.playRadioClick();
+        }
         else if (res.intercepted) {
           soundEngine.playAlert('warn');
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
@@ -2938,6 +3002,7 @@ export class GameLoop {
           const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
+          if (res?.ok) this._markTurnStep('strike');
           const artBoost2 = applyArtifactAttackPostResolve(s, su, x, y, res);
           if (artBoost2) {
             this.renderer?.spawnFloatingText(x, y, t(lang, 'pickup.atgm_boost_float', { dmg: artBoost2.bonusDmg }), '#fb7185', 90);
@@ -3019,6 +3084,16 @@ export class GameLoop {
       const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
         this.ui.hideClickFeedback?.();
+        if (su.typeId === 'rec' || su.typeId === 'uav') {
+          this._markTurnStep('recon');
+        } else if (su.typeId === 'supply_truck' || su.typeId === 'ew' || su.typeId === 'rer_station') {
+          this._markTurnStep('supply');
+        } else {
+          const destTile = getTile(s, su.x, su.y);
+          if (destTile && ['building', 'urban_block', 'ruins', 'trench', 'bunker', 'forest'].includes(destTile.type)) {
+            this._markTurnStep('cover');
+          }
+        }
         const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
           ? moveRes.path
           : Array.isArray(reachable.path) && reachable.path.length >= 2
@@ -3258,6 +3333,7 @@ export class GameLoop {
     this.uiState.readySquadCount = s.activeTeam === 'player' && !s.over
       ? this._getActionablePlayerSquads(s).length
       : 0;
+    this.uiState.turnSequenceState = computeTurnSequenceState(s, this.uiState.turnStepTracker || {});
 
     // Smart HQ [Auto] Turn 1–2 Vanguard Cover Deployment & Supply Truck Follow availability
     this.uiState.vanguardDeployAvailable = Boolean(
@@ -4268,6 +4344,10 @@ export class GameLoop {
         e.preventDefault();
         this.renderer.skipStoryMoveCam();
       }
+      return;
+    }
+    if (this.ui.isBattleGuideOpen?.()) {
+      this.ui.handleBattleGuideKeyDown(e);
       return;
     }
     if (this.ui.isOpsBriefingOpen?.()) {

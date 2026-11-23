@@ -340,6 +340,10 @@
           </div>
         </div>
         <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
+        <button class="btn btn-sm btn-battle-guide" id="btn-battle-guide" type="button" title="Механика боя">
+          <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
+          <span id="btn-battle-guide-lbl">Механика боя</span>
+        </button>
         <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
         <button class="btn btn-sm btn-vanguard-auto hidden" id="btn-deploy-vanguard" type="button"></button>
         <button class="btn btn-sm btn-supply-follow hidden" id="btn-supply-follow" type="button"></button>
@@ -412,6 +416,7 @@
             <span class="osp-tag" id="op-stage-tag"></span>
             <span class="osp-sub" id="op-stage-sub"></span>
           </div>
+          <div id="turn-sequence-bar" class="hidden" role="navigation"></div>
           <div id="turn-rhythm-bar" class="hidden"></div>
           <div id="tile-telemetry" class="hidden"></div>
           <div id="click-feedback-toast" class="hidden" role="status">
@@ -903,6 +908,40 @@
         <div class="modal-actions ng-actions">
           <button class="btn menu-primary-cta ng-train-btn" id="ng-train-btn" type="button"></button>
           <button class="btn btn-title-quiet ng-proceed-btn" id="ng-proceed-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ COMMANDER TACTICAL BRIEFING TABLET (BLOCK 1) ═══ -->
+    <section id="battle-guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bguide-title">
+      <div class="terminal-panel bguide-shell">
+        <div class="panel-header bguide-head">
+          <div class="bguide-head-left">
+            <span class="bguide-emblem" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
+            </span>
+            <div>
+              <h2 id="bguide-title">ТАКТИЧЕСКИЙ ПЛАНШЕТ КОМАНДИРА</h2>
+              <div class="bguide-sub" id="bguide-sub"></div>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="bguide-close-top" type="button" aria-label="Close">×</button>
+        </div>
+
+        <div class="bguide-tabs" role="tablist">
+          <button class="bguide-tab active" id="bguide-tab-0" type="button" role="tab"></button>
+          <button class="bguide-tab" id="bguide-tab-1" type="button" role="tab"></button>
+          <button class="bguide-tab" id="bguide-tab-2" type="button" role="tab"></button>
+        </div>
+
+        <div class="bguide-body" id="bguide-body"></div>
+
+        <div class="bguide-footer">
+          <div class="bguide-nav-group">
+            <button class="btn btn-sm" id="bguide-prev-btn" type="button"></button>
+            <button class="btn btn-sm btn-cyan" id="bguide-next-btn" type="button"></button>
+          </div>
+          <button class="btn btn-primary bguide-go-btn" id="bguide-battle-btn" type="button"></button>
         </div>
       </div>
     </section>

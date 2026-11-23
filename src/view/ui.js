@@ -8,6 +8,11 @@ import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
+  BattleBriefingGuide,
+  computeTurnSequenceState,
+  renderTurnSequenceBar
+} from '../ui/battleBriefingGuide.js';
+import {
   damageTracker,
   getSectorCatalog,
   drawDamageSilhouetteDiagram,
@@ -107,6 +112,26 @@ export class UIManager {
     this._titleAnimId = null;
     this._titleParticles = [];
     this._domBound = false;
+    this.battleGuide = new BattleBriefingGuide({
+      onClickSound: () => this.handlers.onUiClick?.(),
+      onClose: () => this.handlers.onBattleGuideClosed?.()
+    });
+  }
+
+  showBattleGuide(state, opts = {}) {
+    return this.battleGuide.open(state || this.lastState, opts);
+  }
+
+  hideBattleGuide() {
+    return this.battleGuide.close();
+  }
+
+  isBattleGuideOpen() {
+    return this.battleGuide.isOpen();
+  }
+
+  handleBattleGuideKeyDown(e) {
+    return this.battleGuide.handleKeyDown(e);
   }
 
   bindHandlers(handlers = {}) {
@@ -2331,31 +2356,26 @@ export class UIManager {
       undoBtn.setAttribute('title', undoTip);
     }
 
-    // Step-by-Step Turn Rhythm Bar (Beginner Mode)
+    // Live 4-step Turn Sequence Indicator (replaces noisy yellow rhythm/coach banners)
     const rhythmBar = this._el('turn-rhythm-bar');
     if (rhythmBar) {
-      if (begOn && !state.over) {
-        const su = getSelectedUnit(state);
-        if (!isPlayerTurn) {
-          rhythmBar.textContent = t(lang, 'rhythm.enemy_turn');
-          rhythmBar.className = 'rhythm-enemy';
-        } else if (allDoneReady) {
-          rhythmBar.textContent = t(lang, 'rhythm.all_done');
-          rhythmBar.className = 'rhythm-done';
-        } else if (su && su.alive && su.team === 'player') {
-          const sDef = getUnitType(su.typeId);
-          rhythmBar.textContent = t(lang, 'rhythm.unit_selected', {
-            name: sDef ? t(lang, sDef.nameKey) : su.typeId
-          });
-          rhythmBar.className = 'rhythm-selected';
-        } else {
-          rhythmBar.textContent = t(lang, 'rhythm.your_turn', { ready: readySquads });
-          rhythmBar.className = 'rhythm-active';
-        }
-        rhythmBar.classList.remove('hidden');
-      } else {
-        rhythmBar.classList.add('hidden');
-      }
+      rhythmBar.classList.add('hidden');
+    }
+    const seqBar = this._el('turn-sequence-bar');
+    if (seqBar) {
+      const seqState = uiState.turnSequenceState || computeTurnSequenceState(state, uiState.turnStepTracker || {});
+      renderTurnSequenceBar(seqBar, state, seqState, lang, (step) => {
+        this.handlers.onUiClick?.();
+        this.handlers.onTurnSequenceStepClick?.(step);
+      });
+    }
+    const bgBtn = this._el('btn-battle-guide');
+    const bgLbl = this._el('btn-battle-guide-lbl');
+    if (bgLbl) bgLbl.textContent = t(lang, 'hud.battle_guide_btn');
+    if (bgBtn) bgBtn.title = t(lang, 'hud.battle_guide_title');
+    if (this.battleGuide?.isOpen()) {
+      this.battleGuide._state = state;
+      this.battleGuide.render();
     }
 
     const begBtn = this._el('btn-beginner-mode');
@@ -2629,7 +2649,9 @@ export class UIManager {
 
     const mode = state.activeActionMode || 'normal';
     const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
-    const enabled = uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand);
+    // Keep noisy yellow coach banner hidden by default (replaced by 4-step Turn Sequence Bar);
+    // show only when explicitly requested on-demand by the player.
+    const enabled = Boolean(uiState.guideOnDemand);
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
     const hqMatchesAdvice = isHqTargeting && step && step.kind === mode;
@@ -4237,6 +4259,10 @@ export class UIManager {
     this._el('gfx-pop-fpv')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onTogglePip?.();
+    });
+    this._el('btn-battle-guide')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenBattleGuide?.();
     });
     this._el('btn-smart-hq')?.addEventListener('click', () => {
       this.handlers.onToggleSmartHq?.();
