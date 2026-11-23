@@ -1822,7 +1822,8 @@ export const I18N = {
     'tseq.tip_recon': 'Кликни, чтобы выбрать Разведдрон или Спутник для снятия тумана войны',
     'tseq.tip_cover': 'Кликни, чтобы выбрать 1-й эшелон (пехота/броня) и занять укрытия +35%',
     'tseq.tip_strike': 'Кликни, чтобы выбрать боевой отряд для удара по вскрытым целям',
-    'tseq.tip_supply': 'Кликни, чтобы выбрать Грузовик БК или РЭБ и подтянуть за линию укрытий'
+    'tseq.tip_supply': 'Кликни, чтобы выбрать Грузовик БК или РЭБ и подтянуть за линию укрытий',
+    'range.can_hit_from_here': 'Достанет отсюда!'
   },
 
   en: {
@@ -3640,7 +3641,8 @@ export const I18N = {
     'tseq.tip_recon': 'Click to select Recon UAV or HQ Satellite to clear fog of war',
     'tseq.tip_cover': 'Click to select a 1st-echelon squad (infantry/armor) to claim +35% cover',
     'tseq.tip_strike': 'Click to select a ready combat unit to strike spotted enemies',
-    'tseq.tip_supply': 'Click to select Supply Truck or EW to reposition behind cover'
+    'tseq.tip_supply': 'Click to select Supply Truck or EW to reposition behind cover',
+    'range.can_hit_from_here': 'Can hit from here!'
   }
 };
 

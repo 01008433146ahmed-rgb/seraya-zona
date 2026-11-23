@@ -79,6 +79,7 @@ import {
   auditEndTurnSafety,
   isSecondEchelonUnit,
   computeAttackTargetCallouts,
+  computeAttackRangeGrid,
   classifyFpvTargetProfile
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
@@ -3324,6 +3325,8 @@ export class GameLoop {
     clearHighlights(s);
     this.uiState.priorityTarget = null;
     this.uiState.targetCallouts = { available: [], blocked: [], all: [] };
+    this.uiState.attackRangeGrid = null;
+    this.uiState.hoverAttackRangeGrid = null;
     this.uiState.moveCostMap = null;
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
@@ -3413,6 +3416,7 @@ export class GameLoop {
       this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
         computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
       });
+      this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
       this._computeGuideStep();
       return;
     }
@@ -3507,6 +3511,8 @@ export class GameLoop {
     this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
       computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
     });
+    // Immediate weapon strike range grid from current tile (minRange..maxRange ring!)
+    this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
     const pri = CombatSystem.getPriorityTarget(s, su);
@@ -3961,6 +3967,7 @@ export class GameLoop {
       this.uiState.hommStepTrail = null;
       this.uiState.hoverSafety = null;
       this.uiState.hoveredEnemy = null;
+      this.uiState.hoverAttackRangeGrid = null;
       this.uiState.relationships = null;
       return;
     }
@@ -4020,6 +4027,10 @@ export class GameLoop {
       });
       const reach = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
       if (reach) {
+        // Dynamic Move-and-Fire Preview: compute weapon strike grid FROM this hovered green move tile!
+        this.uiState.hoverAttackRangeGrid = reach.smartTier !== 'forbidden'
+          ? computeAttackRangeGrid(s, su, { x, y })
+          : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;
         const threats = this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player');
@@ -4078,11 +4089,13 @@ export class GameLoop {
       } else {
         this.uiState.hoverPath = null;
         this.uiState.hoverSafety = null;
+        this.uiState.hoverAttackRangeGrid = null;
       }
     } else {
       this.uiState.hoverPath = null;
       this.uiState.hommStepTrail = null;
       this.uiState.hoverSafety = null;
+      this.uiState.hoverAttackRangeGrid = null;
     }
 
     // Update live cursor Danger / EW hover warning pill

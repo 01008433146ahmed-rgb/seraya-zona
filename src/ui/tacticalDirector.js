@@ -22,14 +22,21 @@ import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
-  'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg'
+  'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'
 ]);
 
+// Drones & UAVs are NEVER restricted by the 2nd-echelon rear barrier — they fly freely into fog & ahead of infantry!
+export const DRONE_EXEMPT_TYPES = Object.freeze([
+  'uav', 'rec', 'fpv', 'fpv_fiber', 'bmb', 'aid', 'sat'
+]);
+
+// Ground unarmored rear support & artillery/EW crews ONLY
 export const SECOND_ECHELON_TYPES = Object.freeze([
-  'supply_truck', 'mrl', 'sam', 'aid', 'ew', 'rer_station', 'mor', 'rec', 'fpv', 'fpv_fiber', 'bmb'
+  'supply_truck', 'mor', 'mortar', 'mrl', 'mlrs', 'sam', 'aa', 'ew', 'sigint', 'rer_station', 'hq', 'hq_bunker'
 ]);
 
 const FIRST_ECHELON_SET = new Set(FIRST_ECHELON_TYPES);
+const DRONE_EXEMPT_SET = new Set(DRONE_EXEMPT_TYPES);
 const SECOND_ECHELON_SET = new Set(SECOND_ECHELON_TYPES);
 
 export const COVER_TERRAIN_SET = new Set([
@@ -42,11 +49,26 @@ export const OPEN_EXPOSED_TERRAIN_SET = new Set([
 
 export const FOG_SAFETY_MARGIN_TILES = 3;
 
+export function isDroneUnit(unitOrType) {
+  const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
+  if (!typeId) return false;
+  if (DRONE_EXEMPT_SET.has(typeId)) return true;
+  const def = getUnitType(typeId);
+  if (!def) return false;
+  return Boolean(
+    def.category === 'drone' ||
+    def.category === 'uav' ||
+    def.chassis === 'uav_crew' ||
+    def.chassis === 'air_high'
+  );
+}
+
 export function getUnitEchelon(typeId) {
+  if (isDroneUnit(typeId)) return 0; // Aerial/UAV tier — exempt from 2nd-echelon ground barrier
   if (SECOND_ECHELON_SET.has(typeId)) return 2;
   if (FIRST_ECHELON_SET.has(typeId)) return 1;
   const def = getUnitType(typeId);
-  if (def && (def.category === 'support' || def.category === 'artillery' || def.category === 'uav' || def.category === 'recon')) {
+  if (def && (def.category === 'support' || def.category === 'artillery')) {
     return 2;
   }
   return 1;
@@ -238,6 +260,9 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
           tier = isCoverTerrain(tile) ? 'emerald_cover' : 'rear_safe';
           if (tier === 'emerald_cover') emeraldCoverTiles.push({ x: m.x, y: m.y });
         }
+      } else if (echelon === 0) {
+        // Drones / UAVs: unrestricted tactical air mobility (never dimmed or blocked!)
+        tier = 'normal';
       } else {
         // 1st Echelon: light up forward real cover (+35%) in bright emerald; dim exposed open asphalt near spawn!
         const isCov = isCoverTerrain(tile);
@@ -551,6 +576,123 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
   }
 
   return { available, blocked, all: [...available, ...blocked] };
+}
+
+/**
+ * Compute full weapon Attack Range Grid (both from current unit position and dynamically
+ * from a hovered green movement tile for Move-and-Fire Preview!).
+ * Respects minRange..maxRange (e.g. Mortar 2–7 ring), LOS for direct-fire weapons,
+ * and returns visible enemies reachable from `origin` so the renderer can draw live sightlines
+ * and "Can hit from here!" badges before the player commits the move.
+ */
+export function computeAttackRangeGrid(state, unit, fromPos = null) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || state.over) return null;
+  const def = getUnitType(unit.typeId);
+  if (!def) return null;
+
+  const isCombat = (def.damage || 0) > 0 && (def.range || 0) > 0;
+  if (!isCombat) return null;
+
+  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, unit) || {};
+  const minRange = Math.max(1, rangeInfo.minRange ?? def.minRange ?? 1);
+  const maxRange = Math.min(12, rangeInfo.maxRange ?? def.range ?? 0);
+  if (maxRange <= 0) return null;
+
+  const ox = fromPos && Number.isFinite(fromPos.x) ? fromPos.x : unit.x;
+  const oy = fromPos && Number.isFinite(fromPos.y) ? fromPos.y : unit.y;
+  const isPreview = Boolean(fromPos && (ox !== unit.x || oy !== unit.y));
+
+  const W = state.width || 16;
+  const H = state.height || 12;
+  const tiles = [];
+  const tileSet = new Set();
+
+  const x0 = Math.max(0, ox - maxRange);
+  const x1 = Math.min(W - 1, ox + maxRange);
+  const y0 = Math.max(0, oy - maxRange);
+  const y1 = Math.min(H - 1, oy + maxRange);
+
+  for (let gy = y0; gy <= y1; gy++) {
+    for (let gx = x0; gx <= x1; gx++) {
+      const d = Math.abs(gx - ox) + Math.abs(gy - oy);
+      if (d >= minRange && d <= maxRange) {
+        tiles.push({ x: gx, y: gy, dist: d });
+        tileSet.add(`${gx},${gy}`);
+      }
+    }
+  }
+
+  const borderTiles = [];
+  for (let i = 0; i < tiles.length; i++) {
+    const tl = tiles[i];
+    const n = !tileSet.has(`${tl.x},${tl.y - 1}`);
+    const s = !tileSet.has(`${tl.x},${tl.y + 1}`);
+    const e = !tileSet.has(`${tl.x + 1},${tl.y}`);
+    const w = !tileSet.has(`${tl.x - 1},${tl.y}`);
+    if (n || s || e || w) {
+      borderTiles.push({ x: tl.x, y: tl.y, n, s, e, w });
+    }
+  }
+
+  // Determine which currently discovered live enemies would be in sights from (ox, oy)
+  const isIndirect = Boolean(
+    def.category === 'artillery' ||
+    def.category === 'drone' ||
+    def.category === 'strike' ||
+    unit.typeId === 'mor' ||
+    unit.typeId === 'mrl' ||
+    def.indirect
+  );
+  const fog = state.fog?.player;
+  const visibleEnemies = getAliveUnits(state, 'enemy').filter((en) => {
+    if (!en || !en.alive) return false;
+    const isFogged = fog?.[en.y]?.[en.x] === 1;
+    return Boolean(en.spotted || (!isFogged && en.concealedFor?.player !== true));
+  });
+
+  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
+  const reachableEnemies = [];
+  if (hasAmmo) {
+    for (const en of visibleEnemies) {
+      const d = Math.abs(en.x - ox) + Math.abs(en.y - oy);
+      if (d < minRange || d > maxRange) continue;
+      if (!isIndirect && !MapEngine.hasLos(state, ox, oy, en.x, en.y)) continue;
+      // Radio drones respect visible enemy EW domes
+      let jammed = false;
+      if (def.controlLink === 'radio' && Array.isArray(state.ewZones)) {
+        for (const z of state.ewZones) {
+          if (z && z.team && z.team !== unit.team) {
+            const dz = Math.abs(en.x - z.x) + Math.abs(en.y - z.y);
+            if (dz <= (z.radius || 3)) {
+              jammed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (jammed) continue;
+      reachableEnemies.push({
+        uid: en.uid,
+        x: en.x,
+        y: en.y,
+        typeId: en.typeId,
+        dist: d
+      });
+    }
+  }
+
+  return {
+    unitId: unit.uid,
+    typeId: unit.typeId,
+    origin: { x: ox, y: oy },
+    minRange,
+    maxRange,
+    isPreview,
+    isIndirect,
+    tiles,
+    borderTiles,
+    reachableEnemies
+  };
 }
 
 const FPV_ARMOR_TYPES = new Set(['tnk', 'apc', 'ifv']);

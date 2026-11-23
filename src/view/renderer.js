@@ -4423,8 +4423,11 @@ export class Renderer {
         ctx.restore();
       }
 
+      // Show out-of-range / blocked reason ONLY on the single enemy currently hovered by cursor (zero clutter forest!)
+      const hovTileNow = state.hoverTile;
       for (let i = 0; i < blocked.length; i++) {
         const bg = blocked[i];
+        if (!hovTileNow || bg.x !== hovTileNow.x || bg.y !== hovTileNow.y) continue;
         const tTile = getTile(state, bg.x, bg.y);
         const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
         const sp = this.renderer3d.projectTileToScreen(state, bg.x, bg.y, isBldg ? 3.1 : 1.95);
@@ -4438,25 +4441,68 @@ export class Renderer {
         const bTxt = t(lang, rKey);
         const isEw = bg.reason === 'ew_blocked';
         ctx.save();
-        ctx.globalAlpha = isEw ? 0.90 : 0.72;
-        ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+        ctx.globalAlpha = 0.94;
+        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
         const bw2 = ctx.measureText(bTxt).width + 16;
-        const bh2 = 19;
+        const bh2 = 21;
         const bx0 = clamp(sp.x - bw2 * 0.5, 8, this.viewW - bw2 - 8);
         const by0 = clamp(sp.y - bh2 * 0.5, 56, this.viewH - 40);
-        ctx.fillStyle = isEw ? 'rgba(59, 25, 74, 0.92)' : 'rgba(15, 23, 34, 0.86)';
+        ctx.fillStyle = isEw ? 'rgba(59, 25, 74, 0.94)' : 'rgba(15, 23, 34, 0.92)';
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(bx0, by0, bw2, bh2, 4);
         else ctx.rect(bx0, by0, bw2, bh2);
         ctx.fill();
-        ctx.strokeStyle = isEw ? '#e879f9' : '#64748b';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isEw ? '#e879f9' : '#94a3b8';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
-        ctx.fillStyle = isEw ? '#fae8ff' : '#cbd5e1';
+        ctx.fillStyle = isEw ? '#fae8ff' : '#e2e8f0';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(bTxt, bx0 + bw2 * 0.5, by0 + bh2 * 0.5 + 0.5);
         ctx.restore();
+      }
+
+      // Move-and-Fire Preview: "Can hit from here!" pill over enemies reachable from the hovered green move tile
+      const harg = uiState.hoverAttackRangeGrid;
+      if (harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+        const originSp = this.renderer3d.projectTileToScreen(state, harg.origin.x, harg.origin.y, 0.55);
+        const hitLbl = t(lang, 'range.can_hit_from_here');
+        for (let i = 0; i < harg.reachableEnemies.length; i++) {
+          const en = harg.reachableEnemies[i];
+          const tTile = getTile(state, en.x, en.y);
+          const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
+          const sp = this.renderer3d.projectTileToScreen(state, en.x, en.y, isBldg ? 3.2 : 2.1);
+          if (!sp || !sp.visible) continue;
+          ctx.save();
+          if (originSp && originSp.visible) {
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(originSp.x, originSp.y);
+            ctx.lineTo(sp.x, sp.y + 10);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+          const pw = ctx.measureText(hitLbl).width + 16;
+          const ph = 21;
+          const px0 = clamp(sp.x - pw * 0.5, 8, this.viewW - pw - 8);
+          const py0 = clamp(sp.y - ph * 0.5 - 12, 56, this.viewH - 42);
+          ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(px0, py0, pw, ph, 4);
+          else ctx.rect(px0, py0, pw, ph);
+          ctx.fill();
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = '#ffedd5';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(hitLbl, px0 + pw * 0.5, py0 + ph * 0.5 + 0.5);
+          ctx.restore();
+        }
       }
 
       // Compact inline fire-summary card right by the hovered available enemy (replaces deleted Combat Preview modal!)
@@ -5438,6 +5484,57 @@ export class Renderer {
         dashed: true,
         dashPattern: [5, 3]
       });
+    }
+
+    // Weapon Attack Range Grid (2D / 2.5D mode): Amber-Red contour from current position + Dashed Move-and-Fire Preview!
+    if (uiState.attackRangeGrid?.tiles?.length) {
+      const dim = Boolean(uiState.hoverAttackRangeGrid);
+      this._drawTileSetZone(ctx, state, uiState.attackRangeGrid.tiles, {
+        fill: dim ? 'rgba(234, 88, 12, 0.035)' : 'rgba(234, 88, 12, 0.075)',
+        stroke: dim ? 'rgba(234, 88, 12, 0.42)' : 'rgba(251, 113, 48, 0.82)',
+        lineWidth: 1.9
+      });
+    }
+    if (uiState.hoverAttackRangeGrid?.tiles?.length) {
+      const harg = uiState.hoverAttackRangeGrid;
+      this._drawTileSetZone(ctx, state, harg.tiles, {
+        fill: 'rgba(249, 115, 22, 0.07)',
+        stroke: 'rgba(251, 146, 60, 0.94)',
+        lineWidth: 2.1,
+        dashed: true,
+        dashPattern: [7, 4]
+      });
+      if (harg.reachableEnemies?.length) {
+        const p0 = this._tileToWorld(state, harg.origin.x, harg.origin.y);
+        const lang = state.lang || 'ru';
+        const hitLbl = t(lang, 'range.can_hit_from_here');
+        ctx.save();
+        for (let i = 0; i < harg.reachableEnemies.length; i++) {
+          const en = harg.reachableEnemies[i];
+          const p1 = this._tileToWorld(state, en.x, en.y);
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.92)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
+          const pw = ctx.measureText(hitLbl).width + 12;
+          const ph = 18;
+          ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
+          ctx.fillRect(p1.x - pw * 0.5, p1.y - 36, pw, ph);
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(p1.x - pw * 0.5, p1.y - 36, pw, ph);
+          ctx.fillStyle = '#ffedd5';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(hitLbl, p1.x, p1.y - 27);
+        }
+        ctx.restore();
+      }
     }
 
     this._drawTileSetZone(ctx, state, hi.fpvRange, {

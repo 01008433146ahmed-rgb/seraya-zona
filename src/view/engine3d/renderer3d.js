@@ -1946,8 +1946,12 @@ export class Renderer3D {
     const magT = uiState.coverMagnetTile || null;
     const magSig = magT ? `${magT.x},${magT.y}` : '';
     const mvTierSig = mv.map((m) => m.smartTier ? m.smartTier[0] : 'n').join('');
+    const arg = uiState.attackRangeGrid || null;
+    const harg = uiState.hoverAttackRangeGrid || null;
+    const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
+    const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -2055,23 +2059,84 @@ export class Renderer3D {
       }
     }
 
-    // 3. Max weapon depth envelope (Dashed Cyan contour) when a combat unit is selected
-    if (sel && sel.alive) {
-      const def = UNIT_TYPES[sel.typeId];
-      const maxR = def?.range || 0;
-      if (maxR >= 2 && maxR <= 9) {
-        const minR = def?.minRange || 0;
-        for (let gy = Math.max(0, sel.y - maxR); gy <= Math.min(state.height - 1, sel.y + maxR); gy++) {
-          for (let gx = Math.max(0, sel.x - maxR); gx <= Math.min(state.width - 1, sel.x + maxR); gx++) {
-            const d = Math.abs(gx - sel.x) + Math.abs(gy - sel.y);
-            if (d === maxR && d >= minR) {
-              const elev = getElevation(state, gx, gy);
-              const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
-              batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.22, 0.74, 0.97], 1, 0.0, 0.62));
+    // 3. Weapon Attack Range Grid (Amber-Red perimeter + light tactical grid from current tile)
+    //    + Dynamic Move-and-Fire Preview Grid (Dashed Orange-Red contour from hovered green move tile + sightlines!)
+    const moveTileKeys = new Set(mv.map((m) => `${m.x},${m.y}`));
+    const appendRangeBorder = (borderList, col, yOff, dashed) => {
+      const half = S * 0.49;
+      const thick = dashed ? 0.085 : 0.11;
+      for (let i = 0; i < borderList.length; i++) {
+        const b = borderList[i];
+        const [wx, wy, wz] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
+        const y0 = wy + yOff;
+        const addEdge = (cx, cz, sx, sz) => {
+          if (!dashed) {
+            batch.addBox(cx, y0, cz, sx, 0.022, sz, col, { heat: 0.78 });
+          } else {
+            // Two crisp dashes per tile side
+            const isHoriz = sx > sz;
+            const dLen = (isHoriz ? sx : sz) * 0.34;
+            const dOff = (isHoriz ? sx : sz) * 0.24;
+            if (isHoriz) {
+              batch.addBox(cx - dOff, y0, cz, dLen, 0.024, sz, col, { heat: 0.85 });
+              batch.addBox(cx + dOff, y0, cz, dLen, 0.024, sz, col, { heat: 0.85 });
+            } else {
+              batch.addBox(cx, y0, cz - dOff, sx, 0.024, dLen, col, { heat: 0.85 });
+              batch.addBox(cx, y0, cz + dOff, sx, 0.024, dLen, col, { heat: 0.85 });
             }
           }
+        };
+        if (b.n) addEdge(wx, wz - half, S, thick);
+        if (b.s) addEdge(wx, wz + half, S, thick);
+        if (b.w) addEdge(wx - half, wz, thick, S);
+        if (b.e) addEdge(wx + half, wz, thick, S);
+      }
+    };
+
+    if (arg && Array.isArray(arg.tiles) && arg.tiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+      const dimBase = Boolean(harg);
+      const tileFill = dimBase ? 0.032 : 0.068;
+      const tileEdge = dimBase ? 0.14 : 0.28;
+      for (let i = 0; i < arg.tiles.length; i++) {
+        const rt = arg.tiles[i];
+        if (moveTileKeys.has(`${rt.x},${rt.y}`)) continue; // keep green movement tiles unobstructed
+        const [wx, wy, wz] = tileToWorld3D(rt.x, rt.y, getElevation(state, rt.x, rt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.005, wz, S, [0.98, 0.38, 0.16], 0, tileFill, tileEdge));
+      }
+      if (Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0) {
+        appendRangeBorder(arg.borderTiles, dimBase ? [0.76, 0.30, 0.14] : [1.0, 0.36, 0.14], 0.028, false);
+      }
+    }
+
+    if (harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+      // Subtle warm tint on preview range tiles + crisp dashed amber-red outer/inner perimeter
+      for (let i = 0; i < harg.tiles.length; i++) {
+        const rt = harg.tiles[i];
+        if (moveTileKeys.has(`${rt.x},${rt.y}`)) continue;
+        const [wx, wy, wz] = tileToWorld3D(rt.x, rt.y, getElevation(state, rt.x, rt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.009, wz, S, [1.0, 0.46, 0.14], 0, 0.055, 0.18));
+      }
+      appendRangeBorder(harg.borderTiles, [1.0, 0.48, 0.12], 0.042, true);
+
+      // Live sightlines from hovered green move tile to every discovered enemy reachable FROM THERE!
+      if (Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+        const [ox, oy, oz] = tileToWorld3D(harg.origin.x, harg.origin.y, getElevation(state, harg.origin.x, harg.origin.y));
+        for (let i = 0; i < harg.reachableEnemies.length; i++) {
+          const en = harg.reachableEnemies[i];
+          const [ex, ey, ez] = tileToWorld3D(en.x, en.y, getElevation(state, en.x, en.y));
+          const eTile = getTile(state, en.x, en.y);
+          const eRoofY = (eTile?.type === 'building' || eTile?.type === 'urban_block')
+            ? ey + (getBuildingGarrisonAnchor3D(eTile, en.x, en.y)?.y || 1.9) + 0.12
+            : ey + 0.45;
+          const distT = Math.hypot(en.x - harg.origin.x, en.y - harg.origin.y);
+          const archH = harg.isIndirect ? clamp(2.0 + distT * 0.30, 2.2, 4.6) : clamp(0.85 + distT * 0.14, 1.0, 2.4);
+          this._appendRibbonArc3D(batch, ox, oy + 0.48, oz, ex, eRoofY, ez, archH, [1.0, 0.54, 0.16], 0.044, 0.88, true);
+          batch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.018, ez, S * 1.04, [1.0, 0.50, 0.14], 1, 0.18, 0.96));
         }
       }
+    }
+
+    if (sel && sel.alive) {
       // Selected unit base glow ring
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
       batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.015, sz, S * 0.94, [0.98, 0.80, 0.16], 0, 0.26, 0.98));
