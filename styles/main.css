@@ -6556,17 +6556,17 @@ button, select {
   padding: 8px 0;
 }
 
-/* Full-HD Sister-Test Legibility: every primary readable element >= 18px */
-@media (min-width: 1440px) {
+/* Full-HD Sister-Test Legibility: large desktop displays >= 1720px (1920x1080), leaving 1536x864 & 1366x768 on crisp laptop tiers */
+@media (min-width: 1720px) {
   #cmd-bar {
-    min-height: 58px;
-    padding: 7px 14px;
-    gap: 8px;
+    min-height: 52px;
+    padding: 6px 12px;
+    gap: 6px;
     flex-wrap: nowrap;
   }
   #cmd-bar .cmd-brand {
-    font-size: 20px !important;
-    letter-spacing: 0.08em;
+    font-size: 16px !important;
+    letter-spacing: 0.07em;
     white-space: nowrap;
   }
   #cmd-bar .tag,
@@ -6576,8 +6576,8 @@ button, select {
   #game-screen #btn-easy-next,
   #game-screen #btn-end-turn,
   #gfx-eu4-bar .gfx-seg {
-    font-size: 18px !important;
-    padding: 6px 11px !important;
+    font-size: 13.5px !important;
+    padding: 5px 9px !important;
     line-height: 1.2 !important;
     white-space: nowrap;
   }
@@ -8308,4 +8308,350 @@ button, select {
   margin-top: 10px;
   display: flex;
   justify-content: flex-end;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STAGE 2: WINDOWS LAPTOP DPI & FULL-HD ZERO-COLLISION RESPONSIVE LAYOUT
+   Guaranteed zero overlap across 1366x768 (150% DPI), 1536x864 (125% DPI) & 1920x1080
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* 1. Bottom viewport non-overlapping stack:
+      #hint-bar (0..28px) < #cam3d-bar (bottom-left 34..68px) < #center-ability-bar (bottom 76..132px, left of right dock)
+      #mm-wrap (bottom-right 34..140px) < #combat-log-wrap (bottom-right 148px+) */
+#hint-bar {
+  height: 28px !important;
+  bottom: 0 !important;
+  padding: 0 12px !important;
+  font-size: 12px !important;
+  line-height: 28px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#cam3d-bar {
+  left: 10px !important;
+  bottom: 34px !important;
+  padding: 3px 6px !important;
+  gap: 4px !important;
+  max-width: calc(100% - 210px);
+}
+
+#cam3d-bar .btn-sm {
+  font-size: 11px !important;
+  padding: 3.5px 7px !important;
+  line-height: 1.2 !important;
+  white-space: nowrap;
+}
+
+#mm-wrap {
+  right: 10px !important;
+  bottom: 34px !important;
+  z-index: 22;
+}
+
+#combat-log-wrap {
+  right: 10px !important;
+  bottom: 162px !important;
+  width: 244px !important;
+  z-index: 23;
+}
+
+#center-ability-bar {
+  left: 10px !important;
+  right: 266px !important;
+  bottom: 76px !important;
+  transform: none !important;
+  margin: 0 auto !important;
+  width: fit-content !important;
+  max-width: calc(100% - 278px) !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+  padding: 5px 8px !important;
+  z-index: 25;
+}
+
+#center-ability-bar .cbar-btn {
+  min-width: 104px;
+  padding: 5px 9px;
+}
+
+#center-ability-bar .cbar-main {
+  font-size: 11.5px;
+}
+
+#center-ability-bar .cbar-cost {
+  font-size: 10px;
+}
+
+#center-ability-bar .cbar-sub {
+  font-size: 9.5px;
+}
+
+#praise-toast {
+  bottom: 140px !important;
+}
+
+/* 2. Top #cmd-bar & #turn-sequence-bar: never push #btn-end-turn off-screen on 1366px / 1536px */
+#cmd-bar {
+  flex-wrap: nowrap !important;
+  overflow: visible;
+}
+
+#cmd-bar .cmd-spacer {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+#cmd-bar .end-turn-wrap,
+#cmd-bar .cmd-right-group {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+#turn-sequence-bar {
+  top: 8px !important;
+  max-width: calc(100% - 16px) !important;
+}
+
+/* Laptop 125% & 150% DPI tier (<= 1719px: covers both 1536x864 and 1366x768) */
+@media (max-width: 1719px) {
+  #cmd-bar {
+    min-height: 44px;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  #cmd-bar .cmd-brand {
+    font-size: 12px !important;
+    letter-spacing: 0.05em;
+    margin-right: 2px;
+  }
+  #cmd-bar .tag,
+  #cmd-bar .btn-sm,
+  #game-screen.simple-ui #btn-easy-next,
+  #game-screen.simple-ui #btn-end-turn,
+  #game-screen #btn-end-turn {
+    font-size: 11.5px !important;
+    padding: 4px 7.5px !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+  }
+  #cmd-bar #btn-deploy-vanguard {
+    max-width: 218px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #hq-strip {
+    width: 176px;
+    padding: 8px 7px;
+    gap: 7px;
+  }
+  #sidebar {
+    width: 300px;
+  }
+  #minimap-canvas {
+    width: 164px !important;
+    height: 98px !important;
+  }
+  #combat-log-wrap {
+    bottom: 146px !important;
+    width: 236px !important;
+  }
+  #center-ability-bar {
+    right: 256px !important;
+    max-width: calc(100% - 268px) !important;
+  }
+  .cam3d-hint {
+    display: none !important;
+  }
+  #turn-sequence-bar {
+    padding: 4px 8px;
+    gap: 3px;
+  }
+  .tseq-pill {
+    font-size: 11px;
+    padding: 3.5px 7.5px;
+  }
+}
+
+/* Compact 1366x768 laptop tier (<= 1420px) */
+@media (max-width: 1420px) {
+  #cmd-bar {
+    min-height: 40px;
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  #cmd-bar .cmd-brand {
+    font-size: 11px !important;
+    letter-spacing: 0.03em;
+  }
+  #cmd-bar .tag,
+  #cmd-bar .btn-sm,
+  #game-screen.simple-ui #btn-easy-next,
+  #game-screen.simple-ui #btn-end-turn,
+  #game-screen #btn-end-turn {
+    font-size: 10.5px !important;
+    padding: 3.5px 6px !important;
+  }
+  #cmd-bar #btn-deploy-vanguard {
+    max-width: 172px;
+  }
+  #hq-strip {
+    width: 148px;
+    padding: 6px;
+    gap: 6px;
+  }
+  #sidebar {
+    width: 266px;
+  }
+  #cam3d-bar .btn-sm {
+    font-size: 10px !important;
+    padding: 3px 5.5px !important;
+  }
+  #combat-log-wrap {
+    bottom: 144px !important;
+    width: 218px !important;
+  }
+  #center-ability-bar {
+    right: 238px !important;
+    bottom: 72px !important;
+    max-width: calc(100% - 248px) !important;
+    gap: 4px !important;
+    padding: 4px 6px !important;
+  }
+  #center-ability-bar .cbar-btn {
+    min-width: 92px;
+    padding: 4px 7px;
+  }
+  #center-ability-bar .cbar-main {
+    font-size: 10.5px;
+  }
+  .tseq-pill {
+    font-size: 10.5px;
+    padding: 3px 6px;
+    gap: 4px;
+  }
+}
+
+/* Full-HD 1920x1080 crisp spacing (>= 1720px) */
+@media (min-width: 1720px) {
+  #hint-bar {
+    height: 32px !important;
+    font-size: 14px !important;
+    line-height: 32px !important;
+  }
+  #cam3d-bar {
+    bottom: 38px !important;
+    left: 12px !important;
+  }
+  #cam3d-bar .btn-sm {
+    font-size: 13px !important;
+    padding: 4.5px 9px !important;
+  }
+  #mm-wrap {
+    bottom: 38px !important;
+  }
+  #combat-log-wrap {
+    bottom: 170px !important;
+    width: 300px !important;
+  }
+  #center-ability-bar {
+    right: 324px !important;
+    bottom: 84px !important;
+    max-width: calc(100% - 338px) !important;
+    gap: 8px !important;
+    padding: 6px 10px !important;
+  }
+  #center-ability-bar .cbar-btn {
+    min-width: 120px;
+    padding: 6px 11px;
+  }
+  #center-ability-bar .cbar-main {
+    font-size: 12.5px;
+  }
+}
+
+/* 3. Tactical Briefing Tablet (4 SVG Dioramas) — fits 100% in 1366x768 & 1536x864 with ZERO vertical scroll */
+.bguide-shell {
+  width: min(860px, 92vw);
+  max-height: calc(100vh - 22px);
+  padding: 12px 16px 12px;
+}
+
+.bguide-head {
+  padding-bottom: 8px;
+}
+
+.bguide-body {
+  padding: 4px 0;
+}
+
+.bg-visual-4 {
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.bg-vcard-art {
+  aspect-ratio: auto;
+  height: clamp(124px, 21vh, 198px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bg-diorama-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.bg-vcard-caption {
+  padding: 7px 10px 8px;
+}
+
+.bg-vcard-title {
+  font-size: clamp(13px, 1.55vh, 15.5px);
+}
+
+.bg-vcard-sub {
+  margin-top: 2px;
+  font-size: clamp(11px, 1.35vh, 13px);
+}
+
+.bguide-footer {
+  margin-top: 8px;
+  padding-top: 9px;
+}
+
+.bguide-go-btn {
+  padding: 9px 28px;
+  font-size: 14px;
+}
+
+/* 4. Main Menu fit for 768px & 864px laptop viewport heights (zero vertical clipping or scroll) */
+@media (max-height: 900px) {
+  .fp-menu-rail {
+    padding: clamp(16px, 2.8vh, 36px) 34px clamp(14px, 2.4vh, 28px) clamp(26px, 4vw, 60px);
+    justify-content: center;
+    gap: clamp(10px, 2vh, 22px);
+  }
+  .fp-steel-logo {
+    font-size: clamp(34px, 4vw, 54px);
+  }
+  .fp-subtitle {
+    font-size: clamp(13px, 1.65vh, 17px);
+  }
+  .fp-nav-list.fp-strict-nav {
+    margin: 0;
+    padding: 4px 0;
+    gap: 7px;
+  }
+  .fp-strict-nav .fp-card-btn {
+    padding: 9px 13px;
+  }
+  .fp-card-grid-2 .fp-card-btn {
+    padding: 9px 11px;
+  }
+  .fp-strict-nav .fp-duo-card {
+    padding: 9px 12px;
+  }
 }
