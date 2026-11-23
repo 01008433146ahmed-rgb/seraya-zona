@@ -7951,14 +7951,77 @@ button, select {
   padding-top: 12px;
   border-top: 1px solid rgba(148, 163, 184, 0.2);
 }
+.bguide-footer-single {
+  justify-content: center;
+}
 .bguide-nav-group {
   display: flex;
   gap: 8px;
 }
 .bguide-go-btn {
-  padding: 8px 22px;
+  padding: 11px 34px;
+  font-size: 14.5px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
+  min-width: 240px;
+}
+
+/* Single-Screen 4-Card Visual Diorama Guide */
+.bg-visual-4 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  padding-top: 10px;
+}
+@media (max-width: 720px) {
+  .bg-visual-4 { grid-template-columns: 1fr; }
+}
+.bg-vcard {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid rgba(148, 163, 184, 0.26);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+.bg-vcard-cyan { border-color: rgba(56, 189, 248, 0.55); }
+.bg-vcard-emerald { border-color: rgba(52, 211, 153, 0.55); }
+.bg-vcard-amber { border-color: rgba(250, 204, 21, 0.62); }
+.bg-vcard-blue { border-color: rgba(96, 165, 250, 0.55); }
+.bg-vcard-art {
+  width: 100%;
+  aspect-ratio: 280 / 148;
+  background: #0a101b;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+.bg-diorama-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.bg-vcard-caption {
+  padding: 11px 14px 13px;
+  text-align: center;
+}
+.bg-vcard-title {
+  font-size: 15.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+  line-height: 1.25;
+}
+.bg-vcard-cyan .bg-vcard-title { color: #7dd3fc; }
+.bg-vcard-emerald .bg-vcard-title { color: #6ee7b7; }
+.bg-vcard-amber .bg-vcard-title { color: #fde047; }
+.bg-vcard-blue .bg-vcard-title { color: #93c5fd; }
+.bg-vcard-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #cbd5e1;
+  line-height: 1.3;
 }
 
 

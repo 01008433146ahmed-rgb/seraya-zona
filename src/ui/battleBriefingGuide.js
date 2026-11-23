@@ -397,17 +397,213 @@ export function renderTurnSequenceBar(container, state, seqState, lang = 'ru', o
 }
 
 /**
- * Interactive Commander Tactical Briefing Tablet ("Тактический планшет командира")
- * 3 crisp military screens:
- *   0: Your Force & Roles (3 columns: EYES / SHIELD / FIRE & REAR with real mission counts)
- *   1: Proper Turn Order (4-step horizontal chain)
- *   2: How to Read the Ground Grid (Green move / +35% shield cover / Amber-red strike grid / Scarlet lock)
+ * 4 large, colorful military SVG tactical dioramas for the single-screen Commander Briefing Tablet.
+ * Zero external assets, zero emoji, instant 3-second visual comprehension.
+ */
+export function getVisualGuideDioramaSvg(kind) {
+  switch (kind) {
+    case 'recon':
+      // 1. СВЕТИ ТУМАН: drone/satellite silhouette illuminates red target in grey urban blocks
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <radialGradient id="bgRecBeam" cx="62%" cy="62%" r="48%">
+            <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.48"/>
+            <stop offset="58%" stop-color="#0284c7" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="bgFog" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#1e293b" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#0f172a" stop-opacity="0.96"/>
+          </linearGradient>
+        </defs>
+        <rect width="280" height="148" rx="8" fill="url(#bgFog)"/>
+        <!-- Grey city grid & fogged blocks -->
+        <g stroke="#334155" stroke-width="1" opacity="0.6">
+          <path d="M24 128L140 72L256 128M60 144L176 88M104 144L220 88"/>
+          <path d="M40 94L156 144M92 78L208 134"/>
+        </g>
+        <!-- Fogged grey buildings -->
+        <g fill="#334155" stroke="#475569" stroke-width="1.2">
+          <polygon points="34,94 64,80 90,92 60,106"/>
+          <polygon points="34,94 60,106 60,122 34,110" fill="#1e293b"/>
+          <polygon points="90,92 60,106 60,122 90,108" fill="#273449"/>
+          <polygon points="196,62 228,48 254,60 222,74"/>
+          <polygon points="196,62 222,74 222,92 196,80" fill="#1e293b"/>
+        </g>
+        <!-- Cleared recon spotlight cone -->
+        <polygon points="64,34 126,120 236,104 188,52" fill="#38bdf8" opacity="0.13"/>
+        <ellipse cx="176" cy="92" rx="64" ry="34" fill="url(#bgRecBeam)" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="6 4"/>
+        <ellipse cx="176" cy="92" rx="34" ry="18" stroke="#7dd3fc" stroke-width="1.2" opacity="0.75"/>
+        <!-- Exposed Red Enemy Target inside cleared fog -->
+        <g transform="translate(176,92)">
+          <polygon points="-14,-4 4,-12 18,-4 0,4" fill="#ef4444" stroke="#fecaca" stroke-width="1.4"/>
+          <line x1="6" y1="-8" x2="22" y2="-15" stroke="#fca5a5" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="0" cy="-3" r="18" stroke="#f43f5e" stroke-width="2"/>
+          <path d="M0 -25v8M0 11v8M-24 -3h8M16 -3h8" stroke="#fb7185" stroke-width="2" stroke-linecap="round"/>
+        </g>
+        <!-- Friendly Recon UAV Silhouette top-left -->
+        <g transform="translate(62,32)">
+          <circle cx="-18" cy="-8" r="7" stroke="#7dd3fc" stroke-width="1.6" fill="#0c4a6e" fill-opacity="0.55"/>
+          <circle cx="18" cy="-8" r="7" stroke="#7dd3fc" stroke-width="1.6" fill="#0c4a6e" fill-opacity="0.55"/>
+          <circle cx="-16" cy="10" r="7" stroke="#7dd3fc" stroke-width="1.6" fill="#0c4a6e" fill-opacity="0.55"/>
+          <circle cx="16" cy="10" r="7" stroke="#7dd3fc" stroke-width="1.6" fill="#0c4a6e" fill-opacity="0.55"/>
+          <path d="M-14 -5L14 7M14 -5L-14 7" stroke="#bae6fd" stroke-width="2.2"/>
+          <rect x="-7" y="-5" width="14" height="11" rx="3" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.4"/>
+          <circle cx="0" cy="1" r="2.2" fill="#0f172a"/>
+        </g>
+        <text x="176" y="136" text-anchor="middle" fill="#fda4af" font-family="system-ui,sans-serif" font-size="11" font-weight="800" letter-spacing="0.06em">КОНТАКТ!</text>
+      </svg>`;
+
+    case 'cover':
+      // 2. ЗАЙМИ ДОМА ПЕХОТОЙ: soldiers enter building cutaway -> +35% armor shield
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="280" height="148" rx="8" fill="#0f1a1b"/>
+        <!-- Street & green reachable highlight under building -->
+        <polygon points="104,88 188,50 250,78 166,116" fill="#10b981" fill-opacity="0.22" stroke="#34d399" stroke-width="2"/>
+        <!-- Cutaway 3D building walls + interior rooms -->
+        <g>
+          <!-- Interior dark floor -->
+          <polygon points="122,86 184,58 232,80 170,108" fill="#1e293b"/>
+          <!-- Interior cross partitions -->
+          <line x1="153" y1="72" x2="201" y2="94" stroke="#475569" stroke-width="3"/>
+          <line x1="146" y1="97" x2="208" y2="69" stroke="#475569" stroke-width="3"/>
+          <!-- Outer cutaway concrete-brick rim -->
+          <polygon points="122,86 184,58 232,80 170,108" fill="none" stroke="#cbd5e1" stroke-width="4.5" stroke-linejoin="round"/>
+          <polygon points="122,86 170,108 170,122 122,100" fill="#475569" stroke="#64748b" stroke-width="1.2"/>
+          <polygon points="232,80 170,108 170,122 232,94" fill="#334155" stroke="#64748b" stroke-width="1.2"/>
+          <!-- Door entrance glow -->
+          <polygon points="134,94 148,100 148,112 134,106" fill="#34d399" fill-opacity="0.65"/>
+        </g>
+        <!-- Friendly Infantry entering building with curved green arrow -->
+        <g transform="translate(56,94)">
+          <circle cx="-10" cy="-12" r="5" fill="#60a5fa"/>
+          <path d="M-16 2c0-5 3-8 6-8s6 3 6 8v6h-12v-6z" fill="#3b82f6" stroke="#bfdbfe" stroke-width="1.2"/>
+          <circle cx="8" cy="-7" r="5" fill="#60a5fa"/>
+          <path d="M2 7c0-5 3-8 6-8s6 3 6 8v6H2V7z" fill="#2563eb" stroke="#bfdbfe" stroke-width="1.2"/>
+        </g>
+        <path d="M78 96 Q102 82 132 95" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 4"/>
+        <polygon points="136,97 125,89 127,101" fill="#34d399"/>
+        <!-- Emerald Shield +35% Badge -->
+        <g transform="translate(184,36)">
+          <path d="M0 -22 L20 -14 V0 C20 13 11 21 0 25 C-11 21 -20 13 -20 0 V-14 Z" fill="#065f46" stroke="#34d399" stroke-width="2.4"/>
+          <text x="0" y="5" text-anchor="middle" fill="#ecfdf5" font-family="system-ui,sans-serif" font-size="13" font-weight="900">+35%</text>
+        </g>
+      </svg>`;
+
+    case 'strike':
+      // 3. БЕЙ ПО ЖЁЛТОЙ СЕТКЕ: mortar/FPV strikes enemy inside bright yellow attack range grid
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="280" height="148" rx="8" fill="#18130d"/>
+        <!-- Yellow Attack Range Grid (preserved signature mechanic!) -->
+        <g transform="translate(128,82)">
+          <polygon points="0,-46 106,0 0,46 -106,0" fill="#facc15" fill-opacity="0.14" stroke="#facc15" stroke-width="2.4"/>
+          <line x1="-53" y1="-23" x2="53" y2="23" stroke="#fde047" stroke-width="1.1" stroke-opacity="0.5"/>
+          <line x1="-53" y1="23" x2="53" y2="-23" stroke="#fde047" stroke-width="1.1" stroke-opacity="0.5"/>
+          <line x1="-26" y1="-34" x2="80" y2="12" stroke="#fde047" stroke-width="0.9" stroke-opacity="0.35"/>
+          <line x1="-80" y1="-12" x2="26" y2="34" stroke="#fde047" stroke-width="0.9" stroke-opacity="0.35"/>
+        </g>
+        <!-- Friendly Mortar / FPV crew left -->
+        <g transform="translate(46,104)">
+          <circle cx="0" cy="0" r="14" fill="#1e3a8a" fill-opacity="0.7" stroke="#60a5fa" stroke-width="2"/>
+          <path d="M-8 6h16M-4 6L6 -9l4 2.5L0 6" stroke="#93c5fd" stroke-width="2.2" stroke-linecap="round"/>
+        </g>
+        <!-- High parabolic strike arc over house -->
+        <path d="M54 94 Q138 4 202 74" stroke="#fbbf24" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 4"/>
+        <!-- FPV / Shell silhouette mid-arc -->
+        <g transform="translate(136,42) rotate(12)">
+          <polygon points="-9,-4 10,0 -9,4 -5,0" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/>
+        </g>
+        <!-- Crimson Target + Blast inside Yellow Grid -->
+        <g transform="translate(204,80)">
+          <polygon points="0,-24 7,-9 23,-10 11,2 16,18 0,9 -16,18 -11,2 -23,-10 -7,-9" fill="#f97316" fill-opacity="0.45" stroke="#fbbf24" stroke-width="1.5"/>
+          <rect x="-13" y="-11" width="26" height="22" rx="3" fill="none" stroke="#f43f5e" stroke-width="2.4"/>
+          <circle cx="0" cy="0" r="6" fill="#ef4444" stroke="#fecaca" stroke-width="1.6"/>
+        </g>
+      </svg>`;
+
+    case 'supply':
+    default:
+      // 4. ПОДВЕЗИ ПАТРОНЫ: supply truck tucked behind building refills blue ammo bar
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="280" height="148" rx="8" fill="#0d1522"/>
+        <!-- Blue Supply Aura Ring -->
+        <ellipse cx="146" cy="86" rx="84" ry="40" fill="#38bdf8" fill-opacity="0.11" stroke="#38bdf8" stroke-width="2" stroke-dasharray="7 5"/>
+        <!-- Protective Building between Truck and Front -->
+        <g>
+          <polygon points="108,74 146,56 178,70 140,88" fill="#475569" stroke="#94a3b8" stroke-width="1.6"/>
+          <polygon points="108,74 140,88 140,108 108,94" fill="#334155"/>
+          <polygon points="178,70 140,88 140,108 178,90" fill="#1e293b"/>
+        </g>
+        <!-- Friendly Supply Truck safely behind building (left-bottom) -->
+        <g transform="translate(66,94)">
+          <rect x="-24" y="-14" width="32" height="20" rx="2.5" fill="#0284c7" stroke="#bae6fd" stroke-width="1.6"/>
+          <path d="M8 -8h13l6 7v7H8V-8z" fill="#0369a1" stroke="#bae6fd" stroke-width="1.6"/>
+          <circle cx="-14" cy="9" r="4.5" fill="#0f172a" stroke="#7dd3fc" stroke-width="2"/>
+          <circle cx="16" cy="9" r="4.5" fill="#0f172a" stroke="#7dd3fc" stroke-width="2"/>
+          <path d="M-12 -4h8M-8 -8v8" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round"/>
+        </g>
+        <!-- Resupply Link to Frontline Squad -->
+        <path d="M98 92 Q150 116 198 88" stroke="#38bdf8" stroke-width="2.6" stroke-dasharray="5 3" stroke-linecap="round"/>
+        <polygon points="203,85 191,84 196,94" fill="#38bdf8"/>
+        <!-- Frontline Squad + Blue Refilling Ammo Bar -->
+        <g transform="translate(216,80)">
+          <circle cx="0" cy="-2" r="14" fill="#1e3a8a" stroke="#60a5fa" stroke-width="2"/>
+          <path d="M-6 4l6-12 6 12z" fill="#93c5fd"/>
+          <!-- Blue Ammo Bar -->
+          <rect x="-28" y="-34" width="56" height="13" rx="3" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+          <rect x="-25" y="-31" width="11" height="7" rx="1.2" fill="#38bdf8"/>
+          <rect x="-12" y="-31" width="11" height="7" rx="1.2" fill="#38bdf8"/>
+          <rect x="1" y="-31" width="11" height="7" rx="1.2" fill="#38bdf8"/>
+          <rect x="14" y="-31" width="11" height="7" rx="1.2" fill="#7dd3fc"/>
+          <text x="0" y="-40" text-anchor="middle" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="10.5" font-weight="800">БК 100%</text>
+        </g>
+      </svg>`;
+  }
+}
+
+/**
+ * Pure helper (Node-testable): 4 visual cards with colorful SVG dioramas and concise 5-6 word captions.
+ */
+export function buildVisualGuideCards(lang = 'ru') {
+  const specs = [
+    { id: 'recon', accent: 'cyan', titleKey: 'bguide.card1.title', subKey: 'bguide.card1.sub' },
+    { id: 'cover', accent: 'emerald', titleKey: 'bguide.card2.title', subKey: 'bguide.card2.sub' },
+    { id: 'strike', accent: 'amber', titleKey: 'bguide.card3.title', subKey: 'bguide.card3.sub' },
+    { id: 'supply', accent: 'blue', titleKey: 'bguide.card4.title', subKey: 'bguide.card4.sub' }
+  ];
+  return specs.map((sp) => ({
+    ...sp,
+    title: t(lang, sp.titleKey),
+    sub: t(lang, sp.subKey),
+    svg: getVisualGuideDioramaSvg(sp.id)
+  }));
+}
+
+export function renderVisualGuideHtml(lang = 'ru') {
+  const cards = buildVisualGuideCards(lang);
+  return `
+    <div class="bg-visual-4">
+      ${cards.map((c) => `
+        <article class="bg-vcard bg-vcard-${c.accent}" data-guide-card="${c.id}">
+          <div class="bg-vcard-art">${c.svg}</div>
+          <div class="bg-vcard-caption">
+            <div class="bg-vcard-title">${c.title}</div>
+            <div class="bg-vcard-sub">${c.sub}</div>
+          </div>
+        </article>
+      `).join('')}
+    </div>`;
+}
+
+/**
+ * Single-screen visual Commander Tactical Briefing Tablet ("Тактический планшет командира")
+ * 4 large colorful SVG dioramas + concise 5-6 word captions + 1-click "НАЧАТЬ БОЙ [Пробел]".
  */
 export class BattleBriefingGuide {
   constructor(opts = {}) {
     this.openState = false;
     this.pageIndex = 0;
-    this.totalPages = 3;
+    this.totalPages = 1;
     this._state = null;
     this._onClose = opts.onClose || null;
     this._onClickSound = opts.onClickSound || null;
@@ -424,26 +620,20 @@ export class BattleBriefingGuide {
 
     this._el('bguide-close-top')?.addEventListener('click', () => this.close());
     this._el('bguide-battle-btn')?.addEventListener('click', () => this.close());
-    this._el('bguide-prev-btn')?.addEventListener('click', () => this.prevPage());
-    this._el('bguide-next-btn')?.addEventListener('click', () => this.nextPage());
 
     this._el('battle-guide-modal')?.addEventListener('click', (e) => {
       if (e.target === this._el('battle-guide-modal')) this.close();
     });
-
-    for (let i = 0; i < this.totalPages; i++) {
-      this._el(`bguide-tab-${i}`)?.addEventListener('click', () => this.goToPage(i));
-    }
   }
 
   isOpen() {
     return this.openState;
   }
 
-  open(state, { startPage = 0 } = {}) {
+  open(state) {
     this.bind();
     this._state = state || this._state;
-    this.pageIndex = Math.max(0, Math.min(this.totalPages - 1, startPage));
+    this.pageIndex = 0;
     this.openState = true;
     this.render();
     this._el('battle-guide-modal')?.classList.remove('hidden');
@@ -464,49 +654,23 @@ export class BattleBriefingGuide {
     this._el('battle-guide-modal')?.classList.add('hidden');
   }
 
-  goToPage(idx) {
-    const next = Math.max(0, Math.min(this.totalPages - 1, idx));
-    if (next !== this.pageIndex) {
-      this.pageIndex = next;
-      this._onClickSound?.();
-      this.render();
-    }
+  goToPage() {
+    this.pageIndex = 0;
   }
 
   nextPage() {
-    if (this.pageIndex < this.totalPages - 1) {
-      this.goToPage(this.pageIndex + 1);
-    } else {
-      this.close();
-    }
+    this.close();
   }
 
   prevPage() {
-    if (this.pageIndex > 0) {
-      this.goToPage(this.pageIndex - 1);
-    }
+    this.pageIndex = 0;
   }
 
   handleKeyDown(e) {
     if (!this.openState) return false;
-    if (e.code === 'Space' || e.key === 'Escape') {
+    if (e.code === 'Space' || e.key === 'Escape' || e.code === 'Enter') {
       e.preventDefault();
       this.close();
-      return true;
-    }
-    if (e.code === 'ArrowRight' || e.code === 'Enter') {
-      e.preventDefault();
-      this.nextPage();
-      return true;
-    }
-    if (e.code === 'ArrowLeft') {
-      e.preventDefault();
-      this.prevPage();
-      return true;
-    }
-    if (e.key === '1' || e.key === '2' || e.key === '3') {
-      e.preventDefault();
-      this.goToPage(Number(e.key) - 1);
       return true;
     }
     return false;
@@ -526,159 +690,14 @@ export class BattleBriefingGuide {
       subEl.textContent = scName ? `${t(lang, 'bguide.sub')} — ${scName}` : t(lang, 'bguide.sub');
     }
 
-    const tabKeys = ['bguide.tab_0', 'bguide.tab_1', 'bguide.tab_2'];
-    for (let i = 0; i < this.totalPages; i++) {
-      const tb = this._el(`bguide-tab-${i}`);
-      if (tb) {
-        tb.textContent = t(lang, tabKeys[i]);
-        tb.classList.toggle('active', i === this.pageIndex);
-      }
-    }
-
     const bodyEl = this._el('bguide-body');
     if (bodyEl) {
-      if (this.pageIndex === 0) bodyEl.innerHTML = this._renderPageForces(state, lang);
-      else if (this.pageIndex === 1) bodyEl.innerHTML = this._renderPageTurnOrder(lang);
-      else bodyEl.innerHTML = this._renderPageGridLegend(lang);
+      bodyEl.innerHTML = renderVisualGuideHtml(lang);
     }
 
-    const prevBtn = this._el('bguide-prev-btn');
-    const nextBtn = this._el('bguide-next-btn');
     const goBtn = this._el('bguide-battle-btn');
-    if (prevBtn) {
-      prevBtn.textContent = t(lang, 'bguide.prev');
-      prevBtn.disabled = this.pageIndex === 0;
-    }
-    if (nextBtn) {
-      nextBtn.textContent = this.pageIndex < this.totalPages - 1 ? t(lang, 'bguide.next') : t(lang, 'bguide.finish_read');
-      nextBtn.classList.toggle('hidden', this.pageIndex === this.totalPages - 1);
-    }
     if (goBtn) {
       goBtn.textContent = t(lang, 'bguide.to_battle');
     }
-  }
-
-  _renderPageForces(state, lang) {
-    const cols = buildMissionForceColumns(state);
-    const renderUnitRow = (it) => {
-      const name = t(lang, it.nameKey);
-      const qty = it.count > 1 ? `<span class="bg-qty">×${it.count}</span>` : '';
-      const rng = it.rangeLabel ? `<span class="bg-stat">${it.rangeLabel}</span>` : '';
-      const dmg = it.damage > 0 ? `<span class="bg-stat bg-stat-dmg">${t(lang, 'bguide.dmg_short', { n: it.damage })}</span>` : '';
-      return `
-        <div class="bg-unit-row">
-          <span class="bg-unit-ico">${getTacticalSvg(it.icon, 16)}</span>
-          <div class="bg-unit-info">
-            <div class="bg-unit-name">${name} ${qty}</div>
-            <div class="bg-unit-role">${t(lang, it.roleKey)}</div>
-          </div>
-          <div class="bg-unit-stats">${rng}${dmg}</div>
-        </div>`;
-    };
-
-    const emptyMsg = `<div class="bg-empty">${t(lang, 'bguide.none_in_mission')}</div>`;
-
-    return `
-      <div class="bg-page-lead">${t(lang, 'bguide.p1_lead')}</div>
-      <div class="bg-cols-3">
-        <div class="bg-col bg-col-eyes">
-          <div class="bg-col-head">
-            <span class="bg-col-ico">${getTacticalSvg('recon', 18)}</span>
-            <div>
-              <div class="bg-col-title">${t(lang, 'bguide.col_eyes_title')}</div>
-              <div class="bg-col-sub">${t(lang, 'bguide.col_eyes_sub')}</div>
-            </div>
-          </div>
-          <div class="bg-col-desc">${t(lang, 'bguide.col_eyes_desc')}</div>
-          <div class="bg-unit-list">${cols.eyes.length ? cols.eyes.map(renderUnitRow).join('') : emptyMsg}</div>
-        </div>
-
-        <div class="bg-col bg-col-shield">
-          <div class="bg-col-head">
-            <span class="bg-col-ico">${getTacticalSvg('shield', 18)}</span>
-            <div>
-              <div class="bg-col-title">${t(lang, 'bguide.col_shield_title')}</div>
-              <div class="bg-col-sub">${t(lang, 'bguide.col_shield_sub')}</div>
-            </div>
-          </div>
-          <div class="bg-col-desc">${t(lang, 'bguide.col_shield_desc')}</div>
-          <div class="bg-unit-list">${cols.shield.length ? cols.shield.map(renderUnitRow).join('') : emptyMsg}</div>
-        </div>
-
-        <div class="bg-col bg-col-fire">
-          <div class="bg-col-head">
-            <span class="bg-col-ico">${getTacticalSvg('crosshair', 18)}</span>
-            <div>
-              <div class="bg-col-title">${t(lang, 'bguide.col_fire_title')}</div>
-              <div class="bg-col-sub">${t(lang, 'bguide.col_fire_sub')}</div>
-            </div>
-          </div>
-          <div class="bg-col-desc">${t(lang, 'bguide.col_fire_desc')}</div>
-          <div class="bg-unit-list">${cols.fireRear.length ? cols.fireRear.map(renderUnitRow).join('') : emptyMsg}</div>
-        </div>
-      </div>`;
-  }
-
-  _renderPageTurnOrder(lang) {
-    const steps = [
-      { n: 1, icon: 'recon', cls: 'cyan', tk: 'bguide.s1_title', dk: 'bguide.s1_desc' },
-      { n: 2, icon: 'shield', cls: 'emerald', tk: 'bguide.s2_title', dk: 'bguide.s2_desc' },
-      { n: 3, icon: 'crosshair', cls: 'amber', tk: 'bguide.s3_title', dk: 'bguide.s3_desc' },
-      { n: 4, icon: 'supply', cls: 'steel', tk: 'bguide.s4_title', dk: 'bguide.s4_desc' }
-    ];
-    return `
-      <div class="bg-page-lead">${t(lang, 'bguide.p2_lead')}</div>
-      <div class="bg-chain-4">
-        ${steps.map((s, idx) => `
-          <div class="bg-step-card bg-tone-${s.cls}">
-            <div class="bg-step-top">
-              <span class="bg-step-badge">0${s.n}</span>
-              <span class="bg-step-ico">${getTacticalSvg(s.icon, 20)}</span>
-            </div>
-            <div class="bg-step-title">${t(lang, s.tk)}</div>
-            <div class="bg-step-desc">${t(lang, s.dk)}</div>
-          </div>
-          ${idx < steps.length - 1 ? `<div class="bg-chain-arrow">${getTacticalSvg('arrow', 18)}</div>` : ''}
-        `).join('')}
-      </div>
-      <div class="bg-tip-strip">
-        <span class="bg-tip-ico">${getTacticalSvg('help', 16)}</span>
-        <span>${t(lang, 'bguide.p2_tip')}</span>
-      </div>`;
-  }
-
-  _renderPageGridLegend(lang) {
-    return `
-      <div class="bg-page-lead">${t(lang, 'bguide.p3_lead')}</div>
-      <div class="bg-legend-3">
-        <div class="bg-leg-card bg-leg-move">
-          <div class="bg-leg-swatch">
-            <div class="bg-sw-tile bg-sw-green"></div>
-            <div class="bg-sw-tile bg-sw-cover">${getTacticalSvg('shield', 16)}<span>+35%</span></div>
-          </div>
-          <div class="bg-leg-title">${t(lang, 'bguide.leg_move_title')}</div>
-          <div class="bg-leg-desc">${t(lang, 'bguide.leg_move_desc')}</div>
-        </div>
-
-        <div class="bg-leg-card bg-leg-range">
-          <div class="bg-leg-swatch">
-            <div class="bg-sw-tile bg-sw-amber-grid">${getTacticalSvg('grid', 18)}</div>
-          </div>
-          <div class="bg-leg-title">${t(lang, 'bguide.leg_range_title')}</div>
-          <div class="bg-leg-desc">${t(lang, 'bguide.leg_range_desc')}</div>
-        </div>
-
-        <div class="bg-leg-card bg-leg-target">
-          <div class="bg-leg-swatch">
-            <div class="bg-sw-tile bg-sw-crimson">${getTacticalSvg('crosshair', 18)}</div>
-          </div>
-          <div class="bg-leg-title">${t(lang, 'bguide.leg_target_title')}</div>
-          <div class="bg-leg-desc">${t(lang, 'bguide.leg_target_desc')}</div>
-        </div>
-      </div>
-      <div class="bg-tip-strip">
-        <span class="bg-tip-ico">${getTacticalSvg('grid', 16)}</span>
-        <span>${t(lang, 'bguide.p3_tip')}</span>
-      </div>`;
   }
 }

@@ -28,12 +28,14 @@ import {
   computeFrontCameraPose
 } from './engine3d/math3d.js';
 
-export const FLYOVER_CAMPAIGN_TOTAL_SEC = 12.5;
-export const FLYOVER_TUTORIAL_TOTAL_SEC = 7.5;
+export const FLYOVER_FINAL_HOLD_SEC = 1.4;
+export const FLYOVER_CAMPAIGN_TOTAL_SEC = 13.9;
+export const FLYOVER_TUTORIAL_TOTAL_SEC = 8.9;
 export const FLYOVER_TOTAL_SEC = FLYOVER_CAMPAIGN_TOTAL_SEC;
 export const FLYOVER_SWEEP_END_SEC = 11.5;
-export const FLYOVER_SWAP_SEC = 12.02;
-export const FLYOVER_REVEAL_START_SEC = 12.12;
+export const FLYOVER_HOLD_END_SEC = FLYOVER_SWEEP_END_SEC + FLYOVER_FINAL_HOLD_SEC;
+export const FLYOVER_SWAP_SEC = FLYOVER_HOLD_END_SEC + 0.52;
+export const FLYOVER_REVEAL_START_SEC = FLYOVER_HOLD_END_SEC + 0.64;
 
 function smoothstep(edge0, edge1, x) {
   const u = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
@@ -397,6 +399,8 @@ export class PreBattleFlyover {
     this.elapsedSec = 0;
     this.totalSec = FLYOVER_CAMPAIGN_TOTAL_SEC;
     this.sweepEndSec = FLYOVER_SWEEP_END_SEC;
+    this.holdDurationSec = FLYOVER_FINAL_HOLD_SEC;
+    this.holdEndSec = FLYOVER_HOLD_END_SEC;
     this.swapSec = FLYOVER_SWAP_SEC;
     this.revealStartSec = FLYOVER_REVEAL_START_SEC;
     this.ch1EndSec = 4.5;
@@ -406,7 +410,7 @@ export class PreBattleFlyover {
     this.layout = null;
     this.swapped = false;
     this.fadeAlpha = 0;
-    this.phase = 'idle'; // 'idle' | 'sweep' | 'dip' | 'reveal'
+    this.phase = 'idle'; // 'idle' | 'sweep' | 'hold' | 'dip' | 'reveal'
     this.sweepProgress = 0;
     this.exhaustAccumMs = 0;
     this._onSwapCb = null;
@@ -436,15 +440,17 @@ export class PreBattleFlyover {
 
     this.isTutorialMode = isTut;
     this.totalSec = total;
-    // Last 1.0s (campaign) / 0.85s (tutorial) = smooth fade & swap onto real Turn 1 positions
+    // Soft 1.4s final overview hold + smooth fade-out curtain (1.0s campaign / 0.85s tutorial)
     const fadeDur = isTut ? 0.85 : 1.0;
-    this.sweepEndSec = total - fadeDur;
-    this.swapSec = this.sweepEndSec + fadeDur * 0.52;
-    this.revealStartSec = this.sweepEndSec + fadeDur * 0.64;
+    this.holdDurationSec = Math.min(FLYOVER_FINAL_HOLD_SEC, Math.max(0.9, total - fadeDur - 1.5));
+    this.holdEndSec = total - fadeDur;
+    this.sweepEndSec = Math.max(1.2, this.holdEndSec - this.holdDurationSec);
+    this.swapSec = this.holdEndSec + fadeDur * 0.52;
+    this.revealStartSec = this.holdEndSec + fadeDur * 0.64;
 
     // 3 paced chapters:
-    //   Campaign 12.5s -> 0.0–4.5s (Armor), 4.5–8.5s (Infantry), 8.5–11.5s (Drones/EW/Supply + Overview)
-    //   Tutorial  7.5s -> 0.0–2.6s, 2.6–4.9s, 4.9–6.65s
+    //   Campaign 13.9s -> 0.0–4.5s (Armor), 4.5–8.5s (Infantry), 8.5–11.5s (Drones/EW/Supply + Overview), 11.5–12.9s (1.4s Hold), 12.9–13.9s (Soft Fade)
+    //   Tutorial  8.9s -> 0.0–2.6s, 2.6–4.9s, 4.9–6.65s, 6.65–8.05s (1.4s Hold), 8.05–8.9s (Soft Fade)
     const k = this.sweepEndSec / 11.5;
     this.ch1EndSec = 4.5 * k;
     this.ch2EndSec = 8.5 * k;
@@ -532,14 +538,20 @@ export class PreBattleFlyover {
       };
     }
 
-    // 3. Phase & Dip-to-Black Curtain Curve (11.5–12.5s in campaign)
+    // 3. Phase & Soft 1.4s Final Overview Hold + Dip-to-Black Curtain Curve
+    const holdEnd = this.holdEndSec ?? this.sweepEndSec;
     if (tSec < this.sweepEndSec) {
       this.phase = 'sweep';
       this.fadeAlpha = 0;
+    } else if (tSec < holdEnd) {
+      this.phase = 'hold';
+      // Gentle cinematic fade begins only in the final 0.55s of the 1.4s hold so labels never cut abruptly
+      const tailStart = Math.max(this.sweepEndSec + 0.55, holdEnd - 0.55);
+      this.fadeAlpha = 0.28 * smoothstep(tailStart, holdEnd, tSec);
     } else if (tSec < this.revealStartSec) {
       this.phase = 'dip';
       if (tSec < this.swapSec) {
-        this.fadeAlpha = smoothstep(this.sweepEndSec, this.swapSec - 0.03, tSec);
+        this.fadeAlpha = lerp(0.28, 1.0, smoothstep(holdEnd, this.swapSec - 0.03, tSec));
       } else {
         this.fadeAlpha = 1.0;
       }
@@ -557,10 +569,10 @@ export class PreBattleFlyover {
     } else if (tSec < overviewStartSec) {
       this.activeChapter = 2;
     } else {
-      this.activeChapter = 3; // Grand overview of entire task force before fade
+      this.activeChapter = 3; // Grand overview + 1.4s calm hold of entire task force before fade
     }
 
-    // 4. Slow, Majestic 185° Panoramic Front-Line Arc (4.5–6.5m height -> 8.6m grand overview)
+    // 4. Slow, Majestic 185° Panoramic Front-Line Arc (4.5–6.5m height -> 8.8m grand overview + 1.4s soft hold)
     let emitExhaust = false;
     let occlStart = null;
     let occlEnd = null;
@@ -568,13 +580,15 @@ export class PreBattleFlyover {
       const rawU = clamp(tSec / Math.max(0.5, this.sweepEndSec), 0, 1);
       const dwellU = computeDwellSweepProgress(rawU);
       const overviewU = smoothstep(overviewStartSec, this.sweepEndSec, tSec);
+      const holdU = clamp((tSec - this.sweepEndSec) / Math.max(0.2, this.holdDurationSec || FLYOVER_FINAL_HOLD_SEC), 0, 1);
       this.sweepProgress = dwellU;
 
       // Front-inward cinematic arc: camera stays on the staging rear-flank (-fwd ± 42°)
       // looking OVER our task force INWARD into the deep city blocks & skyline (never facing the empty map edge!).
       const startTheta = -0.74;
       const endTheta = 0.74;
-      const theta = lerp(startTheta, endTheta, dwellU);
+      // During the 1.4s final overview hold, glide softly to rest with subtle micro-drift (zero harsh freeze)
+      const theta = lerp(startTheta, endTheta, dwellU) + smoothstep(0, 1, holdU) * 0.045;
 
       // Smoothly transition look target through Chapter 1 (Armor) -> Chapter 2 (Infantry) -> Chapter 3 (Drones/EW/Logistics) -> Formation + City Depth
       const a0 = L.chapterAnchors[0];
@@ -684,8 +698,10 @@ export class PreBattleFlyover {
 
     // 1. Non-overlapping 2-Line "Who's Who" Cards over Staged Formation
     if (staged && this.fadeAlpha < 0.92 && camera) {
+      const holdEnd = this.holdEndSec ?? this.sweepEndSec;
       const badgeFadeIn = smoothstep(0.15, 0.75, this.elapsedSec);
-      const badgeFadeOut = 1.0 - smoothstep(this.sweepEndSec - 0.55, this.sweepEndSec, this.elapsedSec);
+      // Keep squad labels cleanly readable through the first half of the 1.4s final hold, then gently fade out
+      const badgeFadeOut = 1.0 - smoothstep(Math.max(this.sweepEndSec + 0.45, holdEnd - 0.75), holdEnd, this.elapsedSec);
       const badgeVis = badgeFadeIn * badgeFadeOut;
       const scName = state?.scenario?.nameKey ? t(lang, state.scenario.nameKey) : '';
 
@@ -920,8 +936,9 @@ export class PreBattleFlyover {
         const barW = Math.min(280, W * 0.45);
         const barX = (W - barW) * 0.5;
         const barY = H * 0.5 + 16;
+        const holdEnd = this.holdEndSec ?? this.sweepEndSec;
         const p = clamp(
-          (this.elapsedSec - this.sweepEndSec) / Math.max(0.2, this.totalSec - this.sweepEndSec),
+          (this.elapsedSec - holdEnd) / Math.max(0.2, this.totalSec - holdEnd),
           0,
           1
         );
@@ -1054,7 +1071,8 @@ export class PreBattleFlyover {
     ctx.fillText(sub, pad + 20, pad + 44);
 
     // Subtle smooth progress bar along bottom edge of telemetry box
-    const prog = clamp(this.elapsedSec / Math.max(0.5, this.sweepEndSec), 0, 1);
+    const holdEnd = this.holdEndSec ?? this.sweepEndSec;
+    const prog = clamp(this.elapsedSec / Math.max(0.5, holdEnd), 0, 1);
     ctx.fillStyle = 'rgba(148, 163, 184, 0.20)';
     ctx.fillRect(pad + 9, pad + 8 + boxH - 3, boxW - 2, 2.5);
     ctx.fillStyle = '#e8b954';
