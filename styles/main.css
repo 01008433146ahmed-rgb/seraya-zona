@@ -8973,3 +8973,331 @@ button, select {
 #title-screen.fp-panorama-screen .fp-training-drawer {
   left: clamp(410px, 38vw, 520px);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DEV AUTO-BATTLE ("HEROES-STYLE") MENU, TOP-BAR TOGGLE & CLEAN VIEWER PILL
+   ═══════════════════════════════════════════════════════════════════════════ */
+.aaa-menu-item.aaa-menu-dev-ab {
+  color: rgba(251, 191, 36, 0.90) !important;
+  font-size: clamp(16px, 1.45vw, 20px);
+  letter-spacing: 0.08em;
+}
+
+.fp-autobattle-drawer .ab-drawer-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.fp-autobattle-drawer .ab-doc-cycle {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(120, 53, 15, 0.24);
+}
+
+.autobattle-cmd-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  z-index: 62;
+  pointer-events: auto;
+}
+
+.btn-autobattle-toggle {
+  position: relative;
+  z-index: 62;
+  pointer-events: auto !important;
+  border-color: rgba(245, 158, 11, 0.55) !important;
+  color: #fde68a !important;
+  font-weight: 700;
+}
+
+.btn-autobattle-toggle.active-toggle {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(180, 83, 9, 0.44)) !important;
+  border-color: #fbbf24 !important;
+  color: #fffbeb !important;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.32);
+}
+
+.autobattle-doc-select {
+  height: 26px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.40);
+  background: rgba(15, 23, 42, 0.94);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#autobattle-hud-pill {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 49;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: rgba(9, 13, 21, 0.92);
+  border: 1px solid rgba(245, 158, 11, 0.62);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  max-width: min(500px, calc(100% - 24px));
+  pointer-events: auto;
+}
+
+#autobattle-hud-pill.hidden {
+  display: none !important;
+}
+
+.ab-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #fef3c7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ab-hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+  flex-shrink: 0;
+}
+
+#autobattle-hud-pill.is-paused .ab-hud-dot {
+  background: #94a3b8;
+  box-shadow: none;
+}
+
+.ab-hud-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ab-hud-controls .btn-xs {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 4px;
+}
+
+.ab-hud-controls .ab-spd-btn.active {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+
+/* Keep center map crystal-clear during Auto-Battle viewing: silence noisy helper banners & toasts */
+#game-screen.autobattle-active #guide-banner,
+#game-screen.autobattle-active #praise-toast,
+#game-screen.autobattle-active #click-feedback-toast,
+#game-screen.autobattle-active #turn-summary,
+#game-screen.autobattle-active #phase-announce,
+#game-screen.autobattle-active #end-turn-nudge,
+#game-screen.flyover-active #autobattle-hud-pill,
+#game-screen.flyover-active #initiative-strip,
+#game-screen.cinema-demo-mode #initiative-strip {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   5-TACT ROUND CONVEYOR (`#initiative-strip`), SAFE AUTO-REAR & MENU LOCK
+   ═══════════════════════════════════════════════════════════════════════════ */
+#initiative-strip {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(8, 13, 21, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  max-width: calc(100% - 220px);
+  pointer-events: auto;
+}
+
+#initiative-strip.hidden {
+  display: none !important;
+}
+
+#game-screen.conveyor-5step-active .center-ability-bar {
+  bottom: 78px;
+}
+
+#game-screen.enemy-turn-active #initiative-strip {
+  opacity: 0.38 !important;
+  pointer-events: none !important;
+}
+
+.init-tact-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.85);
+  color: #94a3b8;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.init-tact-step.status-active {
+  border-color: #38bdf8;
+  background: linear-gradient(180deg, rgba(14, 58, 86, 0.94) 0%, rgba(9, 32, 52, 0.96) 100%);
+  color: #f0f9ff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.34);
+}
+
+.init-tact-step.status-done {
+  border-color: rgba(34, 197, 94, 0.38);
+  background: rgba(12, 34, 24, 0.72);
+  color: #86efac;
+}
+
+.init-tact-step.status-skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.init-tact-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+}
+
+.init-tact-badge.ambush {
+  background: rgba(120, 53, 15, 0.85);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+.init-tact-badge.rear {
+  background: rgba(12, 74, 110, 0.82);
+  color: #bae6fd;
+}
+
+.init-next-tact-btn {
+  padding: 4px 9px !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  background: rgba(14, 52, 82, 0.88) !important;
+  color: #e0f2fe !important;
+}
+
+.btn-conveyor-mode {
+  border-color: rgba(56, 189, 248, 0.52) !important;
+  color: #bae6fd !important;
+  font-weight: 700;
+}
+
+.btn-rear-supply {
+  border-color: rgba(56, 189, 248, 0.52) !important;
+  color: #7dd3fc !important;
+  font-weight: 700;
+}
+
+.btn-rear-supply.rear-stopped {
+  border-color: rgba(248, 113, 113, 0.65) !important;
+  background: rgba(127, 29, 29, 0.38) !important;
+  color: #fecaca !important;
+}
+
+#hq-strip.hq-strip-dimmed {
+  opacity: 0.52;
+  transition: opacity 0.2s ease;
+}
+
+.hq-btn.hq-tact-locked {
+  opacity: 0.42 !important;
+  filter: grayscale(0.5);
+}
+
+.insp-tact-lock-note {
+  margin: 6px 0 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(69, 34, 8, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.68);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.cbar-btn.cbar-btn-ambush {
+  border-color: rgba(251, 191, 36, 0.72) !important;
+  background: linear-gradient(180deg, rgba(92, 45, 10, 0.94) 0%, rgba(56, 26, 6, 0.96) 100%) !important;
+  color: #fef3c7 !important;
+}
+
+#menu-mode-free.is-locked {
+  opacity: 0.62;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.menu-free-lock-note {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #fbbf24;
+}
+
+.menu-free-lock-note.hidden {
+  display: none !important;
+}
+
+@keyframes menuLockShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
+.menu-free-lock-note.lock-shake {
+  animation: menuLockShake 0.28s ease;
+}
+
+.fp-top-pill-dev {
+  border-color: rgba(245, 158, 11, 0.52) !important;
+  color: #fde68a !important;
+}
+
+.fp-top-pill-dev.active-toggle {
+  background: rgba(20, 83, 45, 0.78) !important;
+  border-color: #4ade80 !important;
+  color: #dcfce7 !important;
+}

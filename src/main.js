@@ -94,7 +94,19 @@ import {
   isFireSupportCrew,
   shouldBlockSecondaryStrikeCam,
   AI_UNIT_STEP_WATCHDOG_MS,
-  runWithStepWatchdog
+  AUTO_BATTLE_STEP_WATCHDOG_MS,
+  AUTO_BATTLE_DOCTRINES,
+  getAutoBattleDoctrine,
+  evaluateBestAutoMove,
+  runWithStepWatchdog,
+  TACT_STEPS,
+  CONVEYOR_MODES,
+  getUnitBaseTact,
+  getEffectiveUnitTact,
+  canUnitActInTact,
+  canDeferToAmbushTact4,
+  planSafeAutoSupplyTurn,
+  applySafeTruckResupply
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
@@ -135,6 +147,25 @@ export class GameLoop {
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
     this._pointerOverAbilityBar = false;
+    this._autoBattle = {
+      active: false,
+      pendingAfterFlyover: false,
+      doctrineId: 'urban_assault',
+      cycleAll: false,
+      paused: false,
+      speed: 1,
+      runningLoop: false,
+      token: 0,
+      statusText: ''
+    };
+    this._tactState = {
+      enabled: true,
+      mode: 'strict',
+      currentTact: 1,
+      ambushWaitIds: new Set(),
+      suppressedMap: new Map(),
+      runningTact5: false
+    };
 
     this.profile = loadProfile();
     vkPlayBridge.init().catch(() => {});
@@ -180,6 +211,16 @@ export class GameLoop {
       turnSequenceState: null,
       heldUnitIds: this._heldUnitIdsThisTurn,
       altHeld: false,
+      tactState: this._tactState,
+      conveyorMode: 'strict',
+      rearSupplyAuto: true,
+      suppressedTiles: [],
+      autoBattleActive: false,
+      autoBattleDoctrine: 'urban_assault',
+      autoBattlePaused: false,
+      autoBattleSpeed: 1,
+      autoBattleStatus: '',
+      autoBattleCycleAll: false,
       canUseHq: (id) => this._canUseHq(id)
     };
 
@@ -261,6 +302,18 @@ export class GameLoop {
       onToggleAutoCycle: () => this.toggleAutoCycle(),
       onToggleDuelCam: () => this.toggleDuelCam(),
       onToggleSmartHq: () => this.toggleSmartHqAuto(),
+      onCycleConveyorMode: () => this.cycleConveyorMode(),
+      onToggleRearSupplyAuto: () => this.toggleRearSupplyAuto(),
+      onToggleDevFreeUnlock: () => this.toggleDevFreeUnlock(),
+      onInitiativeTactClick: (tactNum) => this.handleInitiativeTactClick(tactNum),
+      onAdvanceTact: () => this.advanceToNextTact(),
+      onStartDevAutoBattle: (docId, opts) => this.startAutoBattleDevMatch(docId, opts),
+      onToggleAutoBattle: () => this.toggleAutoBattle(),
+      onSelectAutoBattleDoctrine: (docId) => this.setAutoBattleDoctrine(docId),
+      onToggleAutoBattlePause: () => this.toggleAutoBattlePause(),
+      onSetAutoBattleSpeed: (spd) => this.setAutoBattleSpeed(spd),
+      onCycleAutoBattleDoctrine: () => this.cycleAutoBattleDoctrine(),
+      onTakeoverAutoBattle: () => this.takeoverFromAutoBattle(),
       onOpenBattleGuide: () => this.openBattleBriefingGuide(),
       onBattleGuideClosed: () => {
         if (this.state) this.ui.updateHud(this.state, this.uiState);
@@ -369,6 +422,7 @@ export class GameLoop {
 
   startMatch(launchConfig) {
     this.stopCinemaDemo();
+    this.stopAutoBattle({ keepDoctrine: true });
     soundEngine.init();
     this.lastLaunchConfig = launchConfig;
     // Reset staff rotation attempts (5/5) for the next battle preparation session!
@@ -398,6 +452,7 @@ export class GameLoop {
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+    this._initMatchTactConveyor(launchConfig);
     this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
     soundEngine.stopAll();
@@ -469,13 +524,22 @@ export class GameLoop {
     this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');
 
-    // Auto-start slow cinematic Pre-Battle "Who's Who" Flyover in Campaign, Free Battle (12.5s) & Commander School lessons (7.5s)
+    // Auto-start slow cinematic Pre-Battle "Who's Who" Flyover in Campaign, Free Battle & Dev Auto-Battle!
+    const wantAutoBattle = Boolean(launchConfig?.autoBattleDoctrine);
+    if (wantAutoBattle) {
+      const doc = getAutoBattleDoctrine(launchConfig.autoBattleDoctrine);
+      this._autoBattle.doctrineId = doc.id;
+      this._autoBattle.cycleAll = Boolean(launchConfig.autoBattleCycleAll);
+      this._autoBattle.paused = false;
+      this._syncAutoBattleUiState();
+    }
+
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
       !this.state.scenario?.isPuzzle &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
-      this.uiState.flyoverEnabled !== false;
+      (wantAutoBattle || this.uiState.flyoverEnabled !== false);
 
     if (shouldFlyover) {
       document.getElementById('game-screen')?.classList.add('flyover-active');
@@ -485,6 +549,11 @@ export class GameLoop {
         onComplete: () => this._onFlyoverComplete()
       });
       if (started) {
+        if (wantAutoBattle) {
+          this._autoBattle.pendingAfterFlyover = true;
+          this._autoBattle.active = true;
+          this._syncAutoBattleUiState();
+        }
         this.ui.hideOpsBriefing?.();
         return;
       }
@@ -493,10 +562,10 @@ export class GameLoop {
       this.renderer.alignCamera3DToFullOverview(this.state, true);
     }
 
-    if (this.state.scenarioId !== 'training_ground') {
+    if (this.state.scenarioId !== 'training_ground' && !wantAutoBattle) {
       this.ui.announcePhase(this.state);
     }
-    soundEngine.playAdvisorPtt();
+    if (!wantAutoBattle) soundEngine.playAdvisorPtt();
     if (this.state.scenarioId === 'bridgehead_2026') {
       this.speakRadio('start');
     }
@@ -504,6 +573,9 @@ export class GameLoop {
     const startLead = getSelectedUnit(this.state);
     if (startLead) {
       this.panToUnitWithRadius(startLead, [], true);
+    }
+    if (wantAutoBattle) {
+      this._beginAutoBattleLoop();
     }
   }
 
@@ -577,11 +649,18 @@ export class GameLoop {
   _onFlyoverComplete() {
     this._cleanupFlyoverUi();
     if (!this.inGame || !this.state) return;
-    soundEngine.playAdvisorPtt();
-    this.ui.announcePhase(this.state);
+    const autoPending = Boolean(this._autoBattle?.pendingAfterFlyover);
+    if (!autoPending && !this._autoBattle?.active) {
+      soundEngine.playAdvisorPtt();
+      this.ui.announcePhase(this.state);
+    }
     const lead = getSelectedUnit(this.state);
     if (lead) {
       this.panToUnitWithRadius(lead, [], false);
+    }
+    if (autoPending) {
+      this._autoBattle.pendingAfterFlyover = false;
+      this._beginAutoBattleLoop();
     }
   }
 
@@ -713,7 +792,7 @@ export class GameLoop {
     const fullSnap = { ...snap, killed };
     const is3d = this.uiState.graphicsMode === '3d';
     const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
-    const blockSecondary = shouldBlockSecondaryStrikeCam(attacker, {
+    const blockSecondary = Boolean(this._autoBattle?.active) || shouldBlockSecondaryStrikeCam(attacker, {
       fpvCamActive: fpvActive,
       handledByInWorldFpv: Boolean(opts?.handledByInWorldFpv)
     });
@@ -744,16 +823,29 @@ export class GameLoop {
     return Boolean(hu.spotted || (!fogged && hu.concealedFor?.player !== true));
   }
 
+  _isConveyor5Active(s = this.state) {
+    return Boolean(
+      s &&
+      !s.over &&
+      !this._cinemaDemo?.active &&
+      this._tactState?.enabled &&
+      this._tactState.mode !== 'free'
+    );
+  }
+
   _unitHasUsefulActionLeft(s, u) {
     if (!s || !u || !u.alive || u.team !== 'player' || u.embarkedInId != null) return false;
     if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
-    if (shouldSkipSupplyTruckInQueue(s, u)) return false;
+    if (shouldSkipSupplyTruckInQueue(s, u, { conveyorEnabled: this._tactState?.enabled !== false })) return false;
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
     if ((u.ap || 0) < 1) return false;
     const moves = MapEngine.getReachableTiles(s, u) || [];
     if (moves.length > 0) return true;
-    const barSpecs = buildCenterAbilityBarSpecs(s, u, this.uiState);
+    const barSpecs = buildCenterAbilityBarSpecs(s, u, {
+      ...this.uiState,
+      tactState: { enabled: false }
+    });
     if (barSpecs.some((sp) => !sp.disabled && !sp.isHoldBtn && !sp.isStatusOnly)) return true;
     if (!u.acted) {
       const targets = CombatSystem.getValidAttackTargets(s, u) || [];
@@ -767,13 +859,20 @@ export class GameLoop {
     return false;
   }
 
+  _getActionableSquadsForTact(s, tactNum) {
+    if (!s) return [];
+    const allReady = this._getActionablePlayerSquads(s);
+    return allReady.filter((u) => getEffectiveUnitTact(u, this._tactState?.ambushWaitIds) === tactNum);
+  }
+
   holdCurrentUnitPosition(unitId = null) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
     const u = unitId != null ? getUnitById(s, unitId) : getSelectedUnit(s);
     if (!u || !u.alive || u.team !== 'player') return false;
     const def = getUnitType(u.typeId);
-    if (!def || def.staticObj) return false;
+    if (!def || def.staticObj || (u.ap || 0) <= 0) return false;
+    if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
 
     this._cancelAutoCycleTimer();
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
@@ -788,6 +887,20 @@ export class GameLoop {
       '#38bdf8',
       0
     );
+
+    if (this._isConveyor5Active(s)) {
+      const tactPool = this._getActionableSquadsForTact(s, this._tactState.currentTact).filter((cand) => cand.uid !== u.uid);
+      if (tactPool.length > 0) {
+        const nextT = tactPool[0];
+        this.selectUnitById(nextT.uid, { noCamera: true, fromTactSync: true });
+        this.panToUnitWithRadius(nextT, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this.ui.updateHud(s, this.uiState);
+        return true;
+      }
+      this.advanceToNextTact();
+      return true;
+    }
 
     const ready = this._getActionablePlayerSquads(s).filter((cand) => cand.uid !== u.uid);
     if (ready.length > 0) {
@@ -804,6 +917,48 @@ export class GameLoop {
     return true;
   }
 
+  /**
+   * Key Ambush `[W]` Mechanic in Tact 2:
+   * Defers the selected fire-support crew (`mor`, `fpv_fiber`, `fpv`, `atg`) NOT to the end of Tact 2,
+   * but straight into **Tact 4 (Fire Finisher)** so it can finish off tanks/strongpoints revealed by Tact 3 infantry!
+   */
+  deferUnitToTact4Ambush(unitId = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const u = unitId != null ? getUnitById(s, unitId) : getSelectedUnit(s);
+    if (!u || !canDeferToAmbushTact4(s, u, this._tactState)) return false;
+
+    this._cancelAutoCycleTimer();
+    this._tactState.ambushWaitIds.add(u.uid);
+    setActionMode(s, 'normal');
+    soundEngine.playRadioClick();
+    this.renderer?.spawnFloatingText?.(
+      u.x,
+      u.y,
+      t(s.lang || 'ru', 'hud.ambush_wait_float'),
+      '#fbbf24',
+      0,
+      1650
+    );
+
+    if (!this._autoBattle?.active) {
+      const tact2Left = this._getActionableSquadsForTact(s, 2);
+      if (tact2Left.length > 0) {
+        const nextU = tact2Left[0];
+        this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
+        this.panToUnitWithRadius(nextU, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this.ui.updateHud(s, this.uiState);
+      } else {
+        this.advanceToNextTact();
+      }
+    } else {
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+    }
+    return true;
+  }
+
   _getActionablePlayerSquads(s) {
     if (!s) return [];
     return sortSquadsByTacticalPriority(
@@ -813,10 +968,23 @@ export class GameLoop {
 
   /**
    * Auto-select the lead Recon UAV (`rec` / `uav`) at the start of Turn 1 and every new Player Turn
-   * so the player always begins by illuminating the fog of war.
+   * (or the first non-empty Tact's lead squad when 5-tact conveyor is active).
    */
   _selectTurnStartSquad(s) {
     if (!s || s.over || s.activeTeam !== 'player') return null;
+    if (this._isConveyor5Active(s)) {
+      for (let tact = 1; tact <= 4; tact++) {
+        const pool = this._getActionableSquadsForTact(s, tact);
+        if (pool.length > 0) {
+          this._tactState.currentTact = tact;
+          const lead = pool[0];
+          setSelectedUnit(s, lead.uid);
+          setActionMode(s, 'normal');
+          return lead;
+        }
+      }
+      this._tactState.currentTact = 1;
+    }
     const ready = this._getActionablePlayerSquads(s);
     const lead = pickFirstTurnSquad(s, ready);
     if (lead) {
@@ -827,11 +995,6 @@ export class GameLoop {
     return null;
   }
 
-  /**
-   * Detect any enemy units newly revealed out of Fog of War by a player action:
-   *  - Triggers 3 bright expanding red ground radar rings + dashed detection line + tall ⚠ КОНТАКТ! marker (3.5s)
-   *  - Smoothly pans/frames camera so newly revealed enemies are guaranteed inside the visible viewport!
-   */
   _handleNewlyRevealedEnemies(beforeIds, sourceTile = null) {
     const s = this.state;
     if (!s || !Array.isArray(beforeIds)) return 0;
@@ -853,7 +1016,12 @@ export class GameLoop {
     soundEngine.playAlert('warn');
     this.renderer?.spawnEnemyContactReveal?.(newlyFound, sourceTile, lang);
 
-    // Smoothly frame the newly revealed enemy (and scout if close) inside the screen
+    // During Auto-Battle, keep steady tactical rhythm & preserve userCameraDistance!
+    if (this._autoBattle?.active) {
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      return newlyFound.length;
+    }
+
     const lead = newlyFound[0];
     const cx = newlyFound.reduce((acc, e) => acc + e.x, 0) / newlyFound.length;
     const cy = newlyFound.reduce((acc, e) => acc + e.y, 0) / newlyFound.length;
@@ -864,13 +1032,10 @@ export class GameLoop {
     } else {
       this.renderer?.centerOn?.(s, lead.x, lead.y, false);
     }
+    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     return newlyFound.length;
   }
 
-  /**
-   * Returns true while any action camera (ReelShot/DuelCam, FPV 3D, StoryMoveCam, Cutaway/PiP),
-   * active projectile flight, or origin squad 3D march is still running.
-   */
   _isActionCameraOrProjectileBusy(originUnitId = null) {
     const r = this.renderer;
     const r3d = r?.renderer3d;
@@ -890,43 +1055,39 @@ export class GameLoop {
   }
 
   /**
-   * Strict Tactical Priority Auto-Switch (0.45s delay AFTER any active action camera completes):
-   * After current squad exhausts its actions, automatically selects the next untouched squad
-   * in combat priority order:
-   *   1) Recon UAV -> 2) Assault & Infantry -> 3) Armor & ATGM -> 4) Mortar & Strike FPV -> 5) Sappers & Supply
+   * 0.3s Auto-Switch when a squad exhausts its actions (`ap === 0` without targets/abilities):
+   * Advances within the active Tact first, and when the Tact is empty, smoothly transitions to the next Tact!
    */
   _scheduleAutoNextSquad(originUnitId, delayMs = 300) {
     this._cancelAutoCycleTimer();
+    if (this._autoBattle?.active) return;
     if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
     const s = this.state;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
-    const settleMs = Math.max(300, delayMs);
+    const settleMs = Math.max(280, Math.min(340, delayMs || 300));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
       this._autoCycleTimer = null;
+      if (this._autoBattle?.active) return;
       if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
       const cur = this.state;
       if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
       if (cur.pendingCombat) return;
       if (this._isActionCameraOrProjectileBusy(originUnitId)) {
         waitedForActionCam = true;
-        this._autoCycleTimer = setTimeout(attemptSwitch, 140);
+        this._autoCycleTimer = setTimeout(attemptSwitch, 120);
         return;
       }
-      // After an action camera / unit march finishes, grant the 0.3s calm settle!
       if (waitedForActionCam) {
         waitedForActionCam = false;
         this._autoCycleTimer = setTimeout(attemptSwitch, 300);
         return;
       }
-      // Only auto-switch if player hasn't manually selected a different unit meanwhile!
       if (cur.selectedUnitId !== originUnitId) return;
 
       const orig = getUnitById(cur, originUnitId);
-      // STRICT GUARD: NEVER steal selection while unit still has ANY step, attack, or #center-ability-bar action,
-      // OR while cursor hovers over #center-ability-bar or an enemy tile!
       const elig = evaluateUnitAutoSwitchEligibility(cur, orig, {
         ...this.uiState,
         pointerOverAbilityBar: this._pointerOverAbilityBar,
@@ -935,6 +1096,21 @@ export class GameLoop {
       });
       if (!elig.canAutoSwitch) return;
 
+      if (this._isConveyor5Active(cur)) {
+        const curTact = this._tactState.currentTact;
+        const tactReady = this._getActionableSquadsForTact(cur, curTact).filter((u) => u.uid !== originUnitId);
+        if (tactReady.length > 0) {
+          const nextU = tactReady[0];
+          this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
+          this.panToUnitWithRadius(nextU, [], false);
+          this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          this.ui.updateHud(cur, this.uiState);
+          return;
+        }
+        this.advanceToNextTact();
+        return;
+      }
+
       const ready = this._getActionablePlayerSquads(cur).filter((u) => u.uid !== originUnitId);
       if (!ready.length) return;
 
@@ -942,6 +1118,7 @@ export class GameLoop {
       if (!next) return;
       this.selectUnitById(next.uid, { noCamera: true });
       this.panToUnitWithRadius(next, [], false);
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       this.ui.updateHud(cur, this.uiState);
     };
 
@@ -961,6 +1138,7 @@ export class GameLoop {
       this._autosaveActiveMatch();
     }
     this.stopCinemaDemo();
+    this.stopAutoBattle({ keepDoctrine: true });
     this._cancelAutoCycleTimer();
     if (this._radioBannerTimer) {
       clearTimeout(this._radioBannerTimer);
@@ -1741,7 +1919,7 @@ export class GameLoop {
     };
     this.uiState.hasLastStrike = true;
 
-    if (this.uiState.strikeCamMode !== 'off' && this.uiState.pipEnabled) {
+    if (this.uiState.strikeCamMode !== 'off' && this.uiState.pipEnabled && !this._autoBattle?.active) {
       this.renderer.triggerPipCam(spec);
     }
     return spec;
@@ -1853,10 +2031,30 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer();
     this._clearAntiGrailConfirm();
+    const cand = getUnitById(this.state, uid);
+    // In Flexible conveyor mode, manually selecting a ready non-truck squad jumps the conveyor to its Tact!
+    if (
+      cand &&
+      cand.alive &&
+      cand.team === 'player' &&
+      cand.typeId !== 'supply_truck' &&
+      !opts?.fromTactSync &&
+      this._tactState?.enabled &&
+      this._tactState.mode === 'flexible'
+    ) {
+      const targetTact = getEffectiveUnitTact(cand, this._tactState.ambushWaitIds);
+      if (targetTact >= 1 && targetTact <= 4) {
+        this._tactState.currentTact = targetTact;
+      }
+    }
+    const isStrictLocked = Boolean(
+      cand &&
+      this._isConveyor5Active(this.state) &&
+      !canUnitActInTact(this.state, cand, this._tactState)
+    );
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
     if (!opts?.fromGuide) {
-      // Manual squad selection from right-side roster: clear stale unrelated advice/HQ targeting
       const matchesGuide = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === uid);
       if (!matchesGuide) {
         this.uiState.guideOnDemand = false;
@@ -1870,8 +2068,9 @@ export class GameLoop {
     }
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
-    if (u && !opts?.noCamera) {
+    if (u && !opts?.noCamera && !isStrictLocked) {
       this.panToUnitWithRadius(u, [], false);
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     }
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -1880,7 +2079,9 @@ export class GameLoop {
   cycleActiveUnit() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
     this._cancelAutoCycleTimer();
-    const ready = this._getActionablePlayerSquads(this.state);
+    const ready = this._isConveyor5Active(this.state)
+      ? this._getActionableSquadsForTact(this.state, this._tactState.currentTact)
+      : this._getActionablePlayerSquads(this.state);
     if (!ready.length) return;
     if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
     if (this.state.selectedUnitId != null) {
@@ -1888,13 +2089,13 @@ export class GameLoop {
     }
     const next = pickNextPrioritySquad(this.state, ready, this.state.selectedUnitId, this._tabVisitedThisTurn);
     if (!next) return;
-    // Reset visited ring once all ready units have been cycled
     if (this._tabVisitedThisTurn.size >= ready.length) {
       this._tabVisitedThisTurn.clear();
     }
     this._tabVisitedThisTurn.add(next.uid);
-    this.selectUnitById(next.uid, { noCamera: true });
+    this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
     this.panToUnitWithRadius(next, [], false);
+    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -1939,7 +2140,7 @@ export class GameLoop {
 
   _canUseHq(supportId) {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return false;
-    return canIssueHommHqOrder(this.state, supportId);
+    return canIssueHommHqOrder(this.state, supportId, this._tactState);
   }
 
   toggleHqMode(supportId) {
@@ -1984,9 +2185,15 @@ export class GameLoop {
     if (!this.state || this.aiRunning || this.state.activeTeam !== 'player') return;
     const su = getSelectedUnit(this.state);
     if (!su || !su.alive) return;
+    if (this._isConveyor5Active(this.state) && !canUnitActInTact(this.state, su, this._tactState)) return;
 
     if (actionId === 'hold_position') {
       this.holdCurrentUnitPosition(su.uid);
+      return;
+    }
+
+    if (actionId === 'ambush_wait') {
+      this.deferUnitToTact4Ambush(su.uid);
       return;
     }
 
@@ -2422,7 +2629,9 @@ export class GameLoop {
               console.warn('[AI Turn] Step visual/HUD error:', fxErr);
               this._forceCloseAiStepAnims();
             }
-            const waitMs = Math.min(AI_UNIT_STEP_WATCHDOG_MS - 300, act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240);
+            const abSpd = this._autoBattle?.active ? Math.max(1, this._autoBattle.speed || 1) : 1;
+            const rawWait = act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240;
+            const waitMs = Math.min(AI_UNIT_STEP_WATCHDOG_MS - 300, Math.round(rawWait / abSpd));
             await sleep(waitMs);
           })();
           await runWithStepWatchdog(stepWork, AI_UNIT_STEP_WATCHDOG_MS, () => {
@@ -2468,7 +2677,8 @@ export class GameLoop {
             console.warn('[AI Turn] Cache step error:', cFxErr);
             this._forceCloseAiStepAnims();
           }
-          await sleep(520);
+          const abSpdCache = this._autoBattle?.active ? Math.max(1, this._autoBattle.speed || 1) : 1;
+          await sleep(Math.round(520 / abSpdCache));
         })();
         await runWithStepWatchdog(cacheWork, AI_UNIT_STEP_WATCHDOG_MS, () => {
           this._forceCloseAiStepAnims();
@@ -2498,6 +2708,7 @@ export class GameLoop {
       this._tabVisitedThisTurn = new Set();
       this._heldUnitIdsThisTurn = new Set();
       this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+      this._resetRoundTactConveyor();
       this._selectTurnStartSquad(this.state);
       this._clearAntiGrailConfirm();
       this._checkBridgeheadOperationStage();
@@ -2508,15 +2719,20 @@ export class GameLoop {
 
       const leadSquad = getSelectedUnit(this.state);
       try {
-        this.ui.showTurnSummary(this.state);
+        if (!this._autoBattle?.active && !this._isConveyor5Active(this.state)) {
+          this.ui.showTurnSummary(this.state);
+        }
         this._recomputeHighlights();
         if (leadSquad) {
           this.panToUnitWithRadius(leadSquad, [], false);
         } else {
           this.centerOnPlayerArmy(false);
         }
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
         this.ui.updateHud(this.state, this.uiState);
-        this.ui.announcePhase(this.state);
+        if (!this._autoBattle?.active) {
+          this.ui.announcePhase(this.state);
+        }
       } catch (handoffErr) {
         console.warn('[AI Turn] Player handoff UI error:', handoffErr);
       }
@@ -2873,7 +3089,12 @@ export class GameLoop {
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
-    if (res?.ok) this._markTurnStep('strike');
+    if (res?.ok) {
+      this._markTurnStep('strike');
+      if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(attacker) === 2)) {
+        this._recordTact2Suppression(pending.tx, pending.ty, def?.aoe || 0);
+      }
+    }
     const artBoost = applyArtifactAttackPostResolve(this.state, attacker, pending.tx, pending.ty, res);
     if (artBoost) {
       this.renderer?.spawnFloatingText(
@@ -2928,7 +3149,7 @@ export class GameLoop {
         this._finishMatch();
       }
     } else {
-      this._scheduleAutoNextSquad(attacker.uid, 450);
+      this._scheduleAutoNextSquad(attacker.uid, 300);
     }
   }
 
@@ -3033,6 +3254,7 @@ export class GameLoop {
           soundEngine.playAlert('warn');
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
         } else {
+          this._recordTact2Suppression(x, y, mode === 'hq_artillery' ? 1 : 0);
           soundEngine.playShot('he_area', 'crm');
           soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
         }
@@ -3354,7 +3576,20 @@ export class GameLoop {
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       this.ui.hideClickFeedback?.();
-      // If player manually picks any friendly squad on the map, dismiss unrelated old advice & any lingering HQ mode
+      if (
+        this._tactState?.enabled &&
+        this._tactState.mode === 'flexible' &&
+        clickedUnit.typeId !== 'supply_truck' &&
+        !getUnitType(clickedUnit.typeId)?.staticObj
+      ) {
+        const jumpTact = getEffectiveUnitTact(clickedUnit, this._tactState.ambushWaitIds);
+        if (jumpTact >= 1 && jumpTact <= 4) {
+          this._tactState.currentTact = jumpTact;
+        }
+      }
+      const isStrictOutOfTact = Boolean(
+        this._isConveyor5Active(s) && !canUnitActInTact(s, clickedUnit, this._tactState)
+      );
       const matchesGuideUnit = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === clickedUnit.uid);
       if (mode !== 'normal') setActionMode(s, 'normal');
       if (!matchesGuideUnit) {
@@ -3370,15 +3605,19 @@ export class GameLoop {
       this._cancelHqReturnTimer();
       soundEngine.playUiClick();
       this._recomputeHighlights();
-      // Smoothly center the selected squad inside the free map window while preserving player zoom (`userCameraDistance`)!
-      this.panToUnitWithRadius(clickedUnit, [], false);
+      if (!isStrictOutOfTact) {
+        this.panToUnitWithRadius(clickedUnit, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      }
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
-      const cDef = getUnitType(clickedUnit.typeId);
-      if (this.uiState.beginnerMode && cDef?.staticObj) {
-        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
-      } else if (this.uiState.beginnerMode && !cDef?.staticObj && (clickedUnit.ap || 0) < 1) {
-        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
+      if (!isStrictOutOfTact) {
+        const cDef = getUnitType(clickedUnit.typeId);
+        if (this.uiState.beginnerMode && cDef?.staticObj) {
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
+        } else if (this.uiState.beginnerMode && !cDef?.staticObj && (clickedUnit.ap || 0) < 1) {
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
+        }
       }
       return;
     }
@@ -3403,6 +3642,14 @@ export class GameLoop {
     if (!su || !su.alive || su.team !== 'player') {
       soundEngine.playAlert('warn');
       this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_unit_t'), t(lang, 'click.no_unit_a'), 'info');
+      return;
+    }
+    // Strict Conveyor Guard: if player inspected an out-of-tact unit and clicked the ground, refocus the active tact squad!
+    if (this._isConveyor5Active(s) && !canUnitActInTact(s, su, this._tactState)) {
+      const tactLead = this._getActionableSquadsForTact(s, this._tactState.currentTact)[0];
+      if (tactLead) {
+        this.selectUnitById(tactLead.uid, { fromTactSync: true });
+      }
       return;
     }
     const suDef = getUnitType(su.typeId);
@@ -3454,7 +3701,12 @@ export class GameLoop {
           const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
-          if (res?.ok) this._markTurnStep('strike');
+          if (res?.ok) {
+            this._markTurnStep('strike');
+            if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(su) === 2)) {
+              this._recordTact2Suppression(x, y, suDef?.aoe || 0);
+            }
+          }
           const artBoost2 = applyArtifactAttackPostResolve(s, su, x, y, res);
           if (artBoost2) {
             this.renderer?.spawnFloatingText(x, y, t(lang, 'pickup.atgm_boost_float', { dmg: artBoost2.bonusDmg }), '#fb7185', 90);
@@ -3948,6 +4200,9 @@ export class GameLoop {
     const su = getSelectedUnit(s);
     if (!su || !su.alive || su.team !== 'player') {
       this._computeGuideStep();
+      return;
+    }
+    if (this._isConveyor5Active(s) && !canUnitActInTact(s, su, this._tactState)) {
       return;
     }
     const def = getUnitType(su.typeId);
@@ -5020,6 +5275,16 @@ export class GameLoop {
       } else {
         this.centerOnPlayerArmy(false);
       }
+    } else if (e.code === 'KeyW' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const selW = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
+        ? getSelectedUnit(this.state)
+        : null;
+      if (selW && canDeferToAmbushTact4(this.state, selW, this._tactState)) {
+        e.preventDefault();
+        this.deferUnitToTact4Ambush(selW.uid);
+        return;
+      }
+      this.renderer?.panBy(0, -28, this.state);
     } else if (e.key === 'w' || e.key === 'ArrowUp') {
       this.renderer?.panBy(0, -28, this.state);
     } else if (e.key === 's' || e.key === 'ArrowDown') {
@@ -5549,6 +5814,788 @@ export class GameLoop {
     // Seamless full reset at 44.0s with smooth cross-fade right back into Scene 1!
     if (sec >= DEMO_LOOP_SEC) {
       this.startCinemaDemo();
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 5-TACT CONVEYOR, SAFE TACT-5 AUTO-SUPPLY & 3-DOCTRINE DEV AUTO-BATTLE
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  _initMatchTactConveyor(launchConfig = {}) {
+    const isTutOrPuz = Boolean(this.state?.scenario?.isTutorial || this.state?.scenario?.isPuzzle);
+    const isBakhmut = this.state?.scenarioId === 'bakhmut';
+    const reqMode = launchConfig?.conveyorMode;
+    const savedMode = this.profile?.settings?.conveyorMode;
+    const defaultMode = isBakhmut ? 'strict' : (CONVEYOR_MODES.includes(savedMode) ? savedMode : 'free');
+    const mode = CONVEYOR_MODES.includes(reqMode) ? reqMode : defaultMode;
+
+    this._tactState.enabled = !isTutOrPuz;
+    this._tactState.mode = isTutOrPuz ? 'free' : mode;
+    this._tactState.currentTact = 1;
+    this._tactState.ambushWaitIds = new Set();
+    this._tactState.suppressedMap = new Map();
+    this._tactState.runningTact5 = false;
+
+    this.uiState.tactState = this._tactState;
+    this.uiState.conveyorMode = this._tactState.mode;
+    this.uiState.suppressedTiles = [];
+    if (launchConfig?.rearSupplyAuto !== undefined) {
+      this.uiState.rearSupplyAuto = Boolean(launchConfig.rearSupplyAuto);
+    } else if (this.uiState.rearSupplyAuto === undefined) {
+      this.uiState.rearSupplyAuto = true;
+    }
+
+    // Keep noisy unsolicited advice banners off on the 5-tact Bakhmut conveyor
+    if (this._tactState.enabled && this._tactState.mode !== 'free' && !isTutOrPuz) {
+      this.uiState.guideEnabled = false;
+      this.uiState.guideOnDemand = false;
+      this.uiState.guideStep = null;
+      this.uiState.guideArc3D = null;
+    }
+  }
+
+  _resetRoundTactConveyor() {
+    if (!this._tactState) return;
+    this._tactState.currentTact = 1;
+    this._tactState.ambushWaitIds.clear();
+    this._tactState.suppressedMap.clear();
+    this._tactState.runningTact5 = false;
+    this.uiState.suppressedTiles = [];
+  }
+
+  _recordTact2Suppression(tx, ty, aoeRadius = 0) {
+    const s = this.state;
+    if (!s || tx == null || ty == null || !this._tactState?.suppressedMap) return;
+    const r = Math.max(0, Number(aoeRadius) || 0);
+    for (let gy = Math.max(0, ty - r); gy <= Math.min(s.height - 1, ty + r); gy++) {
+      for (let gx = Math.max(0, tx - r); gx <= Math.min(s.width - 1, tx + r); gx++) {
+        const tl = getTile(s, gx, gy);
+        if (!tl) continue;
+        const en = getUnitAt(s, gx, gy);
+        const isCenter = gx === tx && gy === ty;
+        const isTargetable = isCenter || tl.type === 'building' || tl.type === 'ruins' || Boolean(en && en.alive && en.team !== 'player');
+        if (isTargetable) {
+          this._tactState.suppressedMap.set(`${gx},${gy}`, { x: gx, y: gy, turn: s.turn || 1 });
+        }
+      }
+    }
+    this.uiState.suppressedTiles = Array.from(this._tactState.suppressedMap.values());
+    const lang = s.lang || 'ru';
+    this.renderer?.spawnFloatingText?.(tx, ty, t(lang, 'tact.suppressed_badge'), '#fb923c', 60, 1650);
+  }
+
+  setConveyorMode(mode) {
+    if (!CONVEYOR_MODES.includes(mode)) return false;
+    this._tactState.mode = mode;
+    this._tactState.enabled = Boolean(this.state && !this.state.scenario?.isTutorial && !this.state.scenario?.isPuzzle);
+    this.uiState.conveyorMode = mode;
+    this.profile = updateSavedSettings({ conveyorMode: mode });
+    if (this.state && this.state.activeTeam === 'player' && !this.state.over) {
+      setActionMode(this.state, 'normal');
+      if (mode === 'strict') {
+        const curSel = getSelectedUnit(this.state);
+        if (!curSel || !canUnitActInTact(this.state, curSel, this._tactState)) {
+          const lead = this._getActionableSquadsForTact(this.state, this._tactState.currentTact)[0] ||
+            this._selectTurnStartSquad(this.state);
+          if (lead) {
+            setSelectedUnit(this.state, lead.uid);
+            this.panToUnitWithRadius(lead, [], false);
+            this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          }
+        }
+      }
+      this._recomputeHighlights();
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return true;
+  }
+
+  cycleConveyorMode() {
+    const cur = this._tactState?.mode || 'strict';
+    const next = CONVEYOR_MODES[(CONVEYOR_MODES.indexOf(cur) + 1) % CONVEYOR_MODES.length];
+    return this.setConveyorMode(next);
+  }
+
+  setRearSupplyAuto(enabled) {
+    this.uiState.rearSupplyAuto = Boolean(enabled);
+    if (this.state) {
+      this._recomputeHighlights();
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return this.uiState.rearSupplyAuto;
+  }
+
+  toggleRearSupplyAuto() {
+    return this.setRearSupplyAuto(this.uiState.rearSupplyAuto === false);
+  }
+
+  toggleDevFreeUnlock() {
+    const next = !Boolean(this.profile?.settings?.devUnlockFreeBattle);
+    this.profile = updateSavedSettings({ devUnlockFreeBattle: next });
+    this.ui.setProgress?.(this.profile);
+    this.ui.renderTitleScreen?.();
+    return next;
+  }
+
+  handleInitiativeTactClick(tactNum) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || this._autoBattle?.active) return;
+    const target = Math.max(1, Math.min(5, Number(tactNum) || 1));
+    const cur = Number(this._tactState.currentTact) || 1;
+
+    if (this._tactState.mode === 'flexible') {
+      if (target === 5) {
+        void this._runTact5AndEndTurn();
+        return;
+      }
+      this._tactState.currentTact = target;
+      setActionMode(s, 'normal');
+      const lead = this._getActionableSquadsForTact(s, target)[0];
+      if (lead) {
+        this.selectUnitById(lead.uid, { noCamera: true, fromTactSync: true });
+        this.panToUnitWithRadius(lead, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      } else {
+        this._recomputeHighlights();
+      }
+      this.ui.updateHud(s, this.uiState);
+      return;
+    }
+
+    // Strict mode: clicking active tact focuses lead squad; clicking forward tact advances conveyor cleanly
+    if (target === cur) {
+      const lead = this._getActionableSquadsForTact(s, cur)[0];
+      if (lead) {
+        this.selectUnitById(lead.uid, { noCamera: true, fromTactSync: true });
+        this.panToUnitWithRadius(lead, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this.ui.updateHud(s, this.uiState);
+      }
+    } else if (target > cur) {
+      this.advanceToNextTact();
+    }
+  }
+
+  advanceToNextTact() {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || this._tactState.runningTact5) return false;
+    this._cancelAutoCycleTimer();
+    this._cancelHqReturnTimer();
+    setActionMode(s, 'normal');
+
+    let next = (Number(this._tactState.currentTact) || 1) + 1;
+    while (next <= 4) {
+      const pool = this._getActionableSquadsForTact(s, next);
+      if (pool.length > 0) {
+        this._tactState.currentTact = next;
+        const lead = pool[0];
+        this.selectUnitById(lead.uid, { noCamera: true, fromTactSync: true });
+        this.panToUnitWithRadius(lead, [], false);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this.ui.updateHud(s, this.uiState);
+        return true;
+      }
+      // Tact 4 without deferred [W] crews lasts 0 sec and passes straight through to Tact 5!
+      next++;
+    }
+
+    void this._runTact5AndEndTurn();
+    return true;
+  }
+
+  async _executeAutonomousSupplyTact5({ speed = 1 } = {}) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player') {
+      return { skipped: true, resuppliedCount: 0 };
+    }
+    const trucks = getAliveUnits(s, 'player').filter(
+      (u) => u && u.alive && u.typeId === 'supply_truck' && u.embarkedInId == null
+    );
+    if (!trucks.length || this.uiState.rearSupplyAuto === false) {
+      return {
+        skipped: true,
+        stoppedByToggle: this.uiState.rearSupplyAuto === false,
+        resuppliedCount: 0
+      };
+    }
+
+    const lang = s.lang || 'ru';
+    const spd = Math.max(1, Number(speed) || 1);
+    let totalResupplied = 0;
+
+    for (const truck of trucks) {
+      if (!this.inGame || this.state !== s || s.over) break;
+      const plan = planSafeAutoSupplyTurn(s, truck, {
+        rearSupplyAuto: this.uiState.rearSupplyAuto !== false
+      });
+      // When all allies have >= 95% ammo/battery, Tact 5 skips in 0 sec!
+      if (plan.skipZeroSec) continue;
+
+      this.renderer?.centerOn?.(s, plan.move?.x ?? truck.x, plan.move?.y ?? truck.y, false);
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+
+      if (plan.move) {
+        const startPos = { x: truck.x, y: truck.y };
+        const mvRes = UnitManager.moveUnit(s, truck, plan.move.x, plan.move.y, plan.move.path || null);
+        if (mvRes?.ok) {
+          const usedPath = Array.isArray(mvRes.path) && mvRes.path.length >= 2
+            ? mvRes.path
+            : (plan.move.path || [startPos, { x: truck.x, y: truck.y }]);
+          this.renderer?.startUnitMarch?.(truck, usedPath, 'wheeled', s, {
+            moveCamMode: 'hq',
+            cinemaDemoActive: false
+          });
+          this.renderer?.recordTrackPath?.(usedPath, 'wheeled');
+          this._markTurnStep('supply');
+          this.ui.updateHud(s, this.uiState);
+          await sleep(Math.round(360 / spd));
+        }
+      }
+
+      if (plan.waitBehindCover) {
+        this.renderer?.spawnFloatingText?.(
+          truck.x,
+          truck.y,
+          t(lang, 'rear.waiting_behind_cover'),
+          '#fbbf24',
+          0,
+          2200
+        );
+        this.ui.updateHud(s, this.uiState);
+        await sleep(Math.round(360 / spd));
+        continue;
+      }
+
+      if (Array.isArray(plan.resupplyTargets) && plan.resupplyTargets.length > 0) {
+        const cappedTargets = plan.resupplyTargets.slice(0, 2);
+        let deliveredCount = 0;
+        for (let idx = 0; idx < cappedTargets.length; idx++) {
+          const ally = getUnitById(s, cappedTargets[idx].uid) || cappedTargets[idx];
+          if (!ally || !ally.alive) continue;
+          const rRes = applySafeTruckResupply(s, truck, ally);
+          if (rRes?.ok) {
+            deliveredCount++;
+            totalResupplied++;
+            const arcLbl = t(lang, 'rear.resupply_arc_float', { i: deliveredCount, max: 2 });
+            this.renderer?.spawnSupplyArc?.(
+              truck.x,
+              truck.y,
+              ally.x,
+              ally.y,
+              arcLbl,
+              Math.round(800 / spd)
+            );
+          }
+        }
+        if (deliveredCount > 0) {
+          soundEngine.playSupply();
+          this._markTurnStep('supply');
+          this._recomputeHighlights();
+          this.ui.updateHud(s, this.uiState);
+          await sleep(Math.round(800 / spd));
+        }
+      }
+    }
+
+    return { skipped: totalResupplied === 0, resuppliedCount: totalResupplied };
+  }
+
+  async _runTact5AndEndTurn() {
+    if (
+      this._tactState.runningTact5 ||
+      this.aiRunning ||
+      !this.inGame ||
+      !this.state ||
+      this.state.over ||
+      this.state.activeTeam !== 'player'
+    ) {
+      return;
+    }
+    const session = this._matchSession;
+    this._cancelAutoCycleTimer();
+    this._tactState.runningTact5 = true;
+    this._tactState.currentTact = 5;
+    setSelectedUnit(this.state, null);
+    setActionMode(this.state, 'normal');
+    this._recomputeHighlights();
+    this.ui.updateHud(this.state, this.uiState);
+
+    try {
+      const spd = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
+      await runWithStepWatchdog(
+        this._executeAutonomousSupplyTact5({ speed: spd }),
+        AUTO_BATTLE_STEP_WATCHDOG_MS,
+        () => this._forceCloseAiStepAnims()
+      );
+    } finally {
+      this._tactState.runningTact5 = false;
+    }
+
+    if (
+      this._matchSession === session &&
+      this.inGame &&
+      this.state &&
+      !this.state.over &&
+      this.state.activeTeam === 'player' &&
+      !this.aiRunning
+    ) {
+      await this.endPlayerTurn();
+    }
+  }
+
+  // ── Block 3: Dev Auto-Battle (3 Chess Doctrines Over 5 Tacts) ──
+
+  _syncAutoBattleUiState() {
+    this.uiState.autoBattleActive = Boolean(this._autoBattle.active);
+    this.uiState.autoBattleDoctrine = this._autoBattle.doctrineId || 'urban_assault';
+    this.uiState.autoBattlePaused = Boolean(this._autoBattle.paused);
+    this.uiState.autoBattleSpeed = this._autoBattle.speed || 1;
+    this.uiState.autoBattleStatus = this._autoBattle.statusText || '';
+    this.uiState.autoBattleCycleAll = Boolean(this._autoBattle.cycleAll);
+  }
+
+  stopAutoBattle({ keepDoctrine = true } = {}) {
+    this._autoBattle.token = (this._autoBattle.token || 0) + 1;
+    this._autoBattle.active = false;
+    this._autoBattle.pendingAfterFlyover = false;
+    this._autoBattle.paused = false;
+    this._autoBattle.runningLoop = false;
+    this._autoBattle.statusText = '';
+    if (!keepDoctrine) {
+      this._autoBattle.doctrineId = 'urban_assault';
+      this._autoBattle.cycleAll = false;
+    }
+    this.uiState.guideArc3D = null;
+    this._syncAutoBattleUiState();
+  }
+
+  startAutoBattleDevMatch(docId = 'urban_assault', opts = {}) {
+    const doc = getAutoBattleDoctrine(docId);
+    const customSelection = doc.customSelection.map((it) => ({ ...it }));
+    if (opts?.speed && [1, 2, 4].includes(Number(opts.speed))) {
+      this._autoBattle.speed = Number(opts.speed);
+    } else {
+      this._autoBattle.speed = 1;
+    }
+    this.startMatch({
+      scenarioId: 'bakhmut',
+      difficulty: 'medium',
+      weather: 'clear',
+      playerFaction: 'blue',
+      customSelection,
+      conveyorMode: 'strict',
+      skipFlyover: Boolean(opts?.skipFlyover),
+      skipOpsBrief: true,
+      skipSeamless: Boolean(opts?.skipSeamless),
+      autoBattleDoctrine: doc.id,
+      autoBattleCycleAll: Boolean(opts?.cycleAll)
+    });
+  }
+
+  toggleAutoBattle() {
+    if (!this.inGame || !this.state || this.state.over) return;
+    if (this._autoBattle.active) {
+      this.takeoverFromAutoBattle();
+      return;
+    }
+    this._autoBattle.active = true;
+    this._autoBattle.paused = false;
+    this._tactState.enabled = true;
+    this._tactState.mode = 'strict';
+    this.uiState.conveyorMode = 'strict';
+    this.ui.hideAllTransientOverlays?.();
+    this._syncAutoBattleUiState();
+    this.ui.updateHud(this.state, this.uiState);
+    if (!this.renderer?.isPreBattleFlyoverActive?.()) {
+      void this._beginAutoBattleLoop();
+    } else {
+      this._autoBattle.pendingAfterFlyover = true;
+    }
+  }
+
+  setAutoBattleDoctrine(docId) {
+    const doc = getAutoBattleDoctrine(docId);
+    this._autoBattle.doctrineId = doc.id;
+    this._syncAutoBattleUiState();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+  }
+
+  cycleAutoBattleDoctrine() {
+    const idx = AUTO_BATTLE_DOCTRINES.findIndex((d) => d.id === this._autoBattle.doctrineId);
+    const nextDoc = AUTO_BATTLE_DOCTRINES[(idx + 1) % AUTO_BATTLE_DOCTRINES.length];
+    if (this.inGame && this.state && this._autoBattle.active) {
+      // Restart clean Bakhmut match on the next chess doctrine!
+      this.startAutoBattleDevMatch(nextDoc.id, {
+        cycleAll: this._autoBattle.cycleAll,
+        speed: this._autoBattle.speed,
+        skipFlyover: false,
+        skipSeamless: true
+      });
+      return nextDoc.id;
+    }
+    this.setAutoBattleDoctrine(nextDoc.id);
+    return nextDoc.id;
+  }
+
+  toggleAutoBattlePause() {
+    if (!this._autoBattle.active) return false;
+    this._autoBattle.paused = !this._autoBattle.paused;
+    this._syncAutoBattleUiState();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    return this._autoBattle.paused;
+  }
+
+  setAutoBattleSpeed(spd) {
+    const val = [1, 2, 4].includes(Number(spd)) ? Number(spd) : 1;
+    this._autoBattle.speed = val;
+    this._syncAutoBattleUiState();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    return val;
+  }
+
+  takeoverFromAutoBattle() {
+    if (!this.state) return false;
+    this.stopAutoBattle({ keepDoctrine: true });
+    if (this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
+      setActionMode(this.state, 'normal');
+      const curTact = Math.max(1, Math.min(4, Number(this._tactState.currentTact) || 1));
+      const lead = this._getActionableSquadsForTact(this.state, curTact)[0] ||
+        this._selectTurnStartSquad(this.state);
+      if (lead) {
+        setSelectedUnit(this.state, lead.uid);
+      }
+      this._recomputeHighlights();
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    }
+    this.ui.updateHud(this.state, this.uiState);
+    return true;
+  }
+
+  _formatAutoDecisionStatus(decision) {
+    const s = this.state;
+    const lang = s?.lang || 'ru';
+    if (!decision) return t(lang, 'autobattle.status_thinking');
+    const u = decision.unitId != null ? getUnitById(s, decision.unitId) : null;
+    const uDef = u ? getUnitType(u.typeId) : null;
+    const unitName = uDef ? t(lang, uDef.nameKey) : '';
+    return t(lang, decision.actionLabelKey || 'autobattle.act_move', { unit: unitName });
+  }
+
+  _executeSingleAutoDecision(decision, movedSet) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || !decision) return false;
+    const lang = s.lang || 'ru';
+
+    if (decision.kind === 'hq_support' && decision.supportId) {
+      if (!this._canUseHq(decision.supportId)) return false;
+      const beforeVis = this._getVisibleEnemyIds(s);
+      const res = CombatSystem.executeHqSupport(s, 'player', decision.supportId, decision.toX, decision.toY);
+      if (!res?.ok) return false;
+      consumeHommHqOrder(s, decision.supportId);
+      if (decision.supportId === 'hq_satellite') {
+        this._markTurnStep('recon');
+        soundEngine.playRadioClick();
+        this._handleNewlyRevealedEnemies(beforeVis, null);
+      } else {
+        if (!res.intercepted) {
+          this._recordTact2Suppression(decision.toX, decision.toY, decision.supportId === 'hq_artillery' ? 1 : 0);
+          soundEngine.playShot('he_area', 'crm');
+          soundEngine.playExplosion(decision.supportId === 'hq_artillery' ? 1.4 : 1.2);
+        }
+        this._triggerTerrainCollapses(res?.terrainChanges);
+      }
+      if (res.events?.length) {
+        this._enrichDamageEvents(res.events, null, getUnitAt(s, decision.toX, decision.toY), {
+          warhead: 'he_area',
+          attackerSprite: decision.supportId === 'hq_missile' ? 'crm' : 'mrl'
+        });
+        this.renderer?.spawnCombatEvents(res.events, lang);
+      }
+      return true;
+    }
+
+    const u = decision.unitId != null ? getUnitById(s, decision.unitId) : null;
+    if (!u || !u.alive || u.team !== 'player') return false;
+    const uDef = getUnitType(u.typeId);
+
+    if (decision.kind === 'ambush_wait') {
+      return this.deferUnitToTact4Ambush(u.uid);
+    }
+
+    if (decision.kind === 'recon_scan') {
+      const beforeVis = this._getVisibleEnemyIds(s);
+      const res = CombatSystem.executeRecon(s, u, decision.toX, decision.toY);
+      if (!res?.ok) return false;
+      this._markTurnStep('recon');
+      soundEngine.playDrone(uDef?.controlLink === 'fiber_optic');
+      if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
+      if (!res.jammed) this._handleNewlyRevealedEnemies(beforeVis, { x: u.x, y: u.y });
+      return true;
+    }
+
+    if (decision.kind === 'attack') {
+      const defenderBefore = getUnitAt(s, decision.toX, decision.toY);
+      const preSnap = this._capturePreStrikeTarget(defenderBefore, decision.toX, decision.toY);
+      const areaSnaps = (uDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(decision.toX, decision.toY, uDef.aoe) : [];
+      const res = CombatSystem.resolveAttack(s, u, decision.toX, decision.toY);
+      if (!res?.ok) return false;
+      this._markTurnStep('strike');
+      if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(u) === 2)) {
+        this._recordTact2Suppression(decision.toX, decision.toY, uDef?.aoe || 0);
+      }
+      applyArtifactAttackPostResolve(s, u, decision.toX, decision.toY, res);
+      soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId);
+      if (preSnap) {
+        const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
+        this.renderer?.registerPreStrikeTarget({ ...preSnap, killed }, 420);
+      }
+      if (areaSnaps.length > 0) this._registerAreaPreStrikeGhosts(areaSnaps, res, 480);
+      this._triggerTerrainCollapses(res?.terrainChanges);
+      if (res.events?.length) {
+        this._enrichDamageEvents(res.events, u, defenderBefore);
+        this.renderer?.spawnCombatEvents(res.events, lang);
+        if (res.events.some((ev) => ev.type === 'explosion')) soundEngine.playExplosion(1.1);
+      }
+      return true;
+    }
+
+    if (
+      decision.kind === 'engineer_disarm' ||
+      decision.kind === 'engineer_mine' ||
+      decision.kind === 'engineer_trench'
+    ) {
+      const res = UnitManager.executeEngineerAction(
+        s,
+        u,
+        decision.toX,
+        decision.toY,
+        decision.mode || decision.kind
+      );
+      if (!res?.ok) return false;
+      soundEngine.playSupply();
+      return true;
+    }
+
+    if (decision.kind === 'move') {
+      const startPos = { x: u.x, y: u.y };
+      const beforeVis = this._getVisibleEnemyIds(s);
+      const moveRes = UnitManager.moveUnit(s, u, decision.toX, decision.toY, decision.path || null);
+      if (!moveRes?.ok) return false;
+      movedSet?.add(u.uid);
+      const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
+        ? moveRes.path
+        : (decision.path || [startPos, { x: u.x, y: u.y }]);
+      this.renderer?.startUnitMarch?.(u, usedPath, uDef?.chassis || 'foot', s, {
+        moveCamMode: 'hq',
+        cinemaDemoActive: false
+      });
+      if (uDef && (uDef.chassis === 'tracked' || uDef.chassis === 'wheeled')) {
+        this.renderer?.recordTrackPath?.(usedPath, uDef.chassis);
+      }
+      const picked = collectPickupsAlongPath(s, u, usedPath);
+      if (picked.length > 0) {
+        this.uiState.tacticalPickups = getActivePickups(s);
+      }
+      this._handleNewlyRevealedEnemies(beforeVis, { x: u.x, y: u.y });
+      return true;
+    }
+
+    return false;
+  }
+
+  async _beginAutoBattleLoop() {
+    if (!this.inGame || !this.state) return;
+    const myToken = ++this._autoBattle.token;
+    const session = this._matchSession;
+    this._autoBattle.active = true;
+    this._autoBattle.runningLoop = true;
+    this._tactState.enabled = true;
+    this._tactState.mode = 'strict';
+    this.uiState.conveyorMode = 'strict';
+    this.ui.hideAllTransientOverlays?.();
+    this._syncAutoBattleUiState();
+    this.ui.updateHud(this.state, this.uiState);
+
+    let activeTactKey = '';
+    let movedInTact = new Set();
+    let blockedSupportInTact = new Set();
+    let tactActionCount = 0;
+
+    try {
+      while (
+        this._autoBattle.active &&
+        this._autoBattle.token === myToken &&
+        this._matchSession === session &&
+        this.inGame &&
+        this.state &&
+        !this.state.over
+      ) {
+        if (this._autoBattle.paused || this.renderer?.isPreBattleFlyoverActive?.()) {
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(this.state, this.uiState);
+          await sleep(110);
+          continue;
+        }
+        if (this.aiRunning || this.state.activeTeam !== 'player') {
+          this._autoBattle.statusText = t(this.state.lang || 'ru', 'autobattle.status_enemy_turn');
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(this.state, this.uiState);
+          await sleep(110);
+          continue;
+        }
+
+        const s = this.state;
+        const curTact = Math.max(1, Math.min(5, Number(this._tactState.currentTact) || 1));
+        const keyNow = `${s.turn}:${curTact}`;
+        if (keyNow !== activeTactKey) {
+          activeTactKey = keyNow;
+          movedInTact = new Set();
+          blockedSupportInTact = new Set();
+          tactActionCount = 0;
+        }
+
+        // Tact 5: Autonomous Safe Supply Truck -> Automatic Enemy Turn Handoff
+        if (curTact >= 5) {
+          this._autoBattle.statusText = t(s.lang || 'ru', 'autobattle.act_auto_rear');
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(s, this.uiState);
+          await this._runTact5AndEndTurn();
+          continue;
+        }
+
+        const decision = tactActionCount < 32
+          ? evaluateBestAutoMove(s, this._autoBattle.doctrineId, {
+              currentTact: curTact,
+              ambushWaitIds: this._tactState.ambushWaitIds,
+              heldUnitIds: this._heldUnitIdsThisTurn,
+              movedUnitIds: movedInTact,
+              blockedSupportIds: blockedSupportInTact,
+              threatMap: this.uiState.threatMap,
+              canUseHq: (id) => this._canUseHq(id)
+            })
+          : null;
+
+        if (!decision) {
+          // Advance conveyor strictly: 1 -> 2 -> 3 -> 4 (0s if no [W] crews!) -> 5
+          let nextTact = curTact + 1;
+          if (nextTact === 4 && this._getActionableSquadsForTact(s, 4).length === 0) {
+            nextTact = 5;
+          }
+          this._tactState.currentTact = nextTact;
+          this.uiState.guideArc3D = null;
+          this._recomputeHighlights();
+          this.ui.updateHud(s, this.uiState);
+          continue;
+        }
+
+        tactActionCount++;
+        this._autoBattle.statusText = this._formatAutoDecisionStatus(decision);
+        this._syncAutoBattleUiState();
+        this.ui.updateHud(s, this.uiState);
+
+        const stepWork = (async () => {
+          const spd = Math.max(1, this._autoBattle.speed || 1);
+          // 1) 0.35s camera centering onto active squad/sector while strictly preserving userCameraDistance
+          if (decision.unitId != null) {
+            setSelectedUnit(s, decision.unitId);
+          } else {
+            setSelectedUnit(s, null);
+          }
+          setActionMode(s, 'normal');
+          this._recomputeHighlights();
+          this.renderer?.centerOn?.(s, decision.fromX, decision.fromY, false);
+          this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          this.ui.updateHud(s, this.uiState);
+          await sleep(Math.round(350 / spd));
+          if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
+
+          // 2) 0.40s highlight target tile & 3D strike/move line
+          const hasLine = decision.fromX !== decision.toX || decision.fromY !== decision.toY;
+          this.uiState.guideArc3D = hasLine
+            ? {
+                fromX: decision.fromX,
+                fromY: decision.fromY,
+                toX: decision.toX,
+                toY: decision.toY,
+                kind:
+                  decision.kind === 'attack' || decision.kind === 'hq_support'
+                    ? 'attack'
+                    : decision.kind === 'recon_scan'
+                      ? 'recon'
+                      : 'move'
+              }
+            : null;
+          setHoverTile(s, { x: decision.toX, y: decision.toY });
+          this.ui.updateHud(s, this.uiState);
+          await sleep(Math.round(400 / spd));
+          if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
+
+          // 3) Execute action cleanly & settle
+          const execOk = this._executeSingleAutoDecision(decision, movedInTact);
+          this.uiState.guideArc3D = null;
+          setHoverTile(s, null);
+          if (!execOk) {
+            if (decision.unitId != null) {
+              movedInTact.add(decision.unitId);
+              this._heldUnitIdsThisTurn.add(decision.unitId);
+            }
+            if (decision.supportId != null) {
+              blockedSupportInTact.add(decision.supportId);
+            }
+          }
+          const vic = CombatSystem.checkVictory(s);
+          this._recomputeHighlights();
+          this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          this.ui.updateHud(s, this.uiState);
+          if (vic?.over || s.over) {
+            this._finishMatch();
+            return;
+          }
+          await sleep(Math.round(220 / spd));
+        })();
+
+        // Hard 4-second anti-freeze watchdog per unit step!
+        await runWithStepWatchdog(stepWork, AUTO_BATTLE_STEP_WATCHDOG_MS, () => {
+          console.warn('[AutoBattle] Step watchdog (>4s) recovered unit:', decision?.unitId, decision?.kind);
+          this.uiState.guideArc3D = null;
+          if (decision?.unitId != null) {
+            movedInTact.add(decision.unitId);
+            this._heldUnitIdsThisTurn.add(decision.unitId);
+          }
+          this._forceCloseAiStepAnims();
+        });
+      }
+
+      // Auto-cycle to next doctrine if match finished under `cycleAll`!
+      if (
+        this._autoBattle.active &&
+        this._autoBattle.cycleAll &&
+        this._autoBattle.token === myToken &&
+        this.inGame &&
+        this.state?.over
+      ) {
+        await sleep(1600);
+        if (this._autoBattle.active && this._autoBattle.token === myToken) {
+          const curIdx = AUTO_BATTLE_DOCTRINES.findIndex((d) => d.id === this._autoBattle.doctrineId);
+          const nextDoc = AUTO_BATTLE_DOCTRINES[(curIdx + 1) % AUTO_BATTLE_DOCTRINES.length];
+          this.startAutoBattleDevMatch(nextDoc.id, {
+            cycleAll: true,
+            speed: this._autoBattle.speed,
+            skipFlyover: false,
+            skipSeamless: true
+          });
+          return;
+        }
+      }
+    } finally {
+      if (this._autoBattle.token === myToken) {
+        this._autoBattle.runningLoop = false;
+        if (this.state?.over) {
+          this._autoBattle.active = false;
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(this.state, this.uiState);
+        }
+      }
     }
   }
 

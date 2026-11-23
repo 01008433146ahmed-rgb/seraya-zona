@@ -2649,6 +2649,7 @@ export class Renderer {
     this.animations = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyArcs = [];
     this.contactReveals = [];
     this.weatherParticles = [];
     this._wrecks = [];
@@ -2698,6 +2699,7 @@ export class Renderer {
     this.animations = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyArcs = [];
     this.contactReveals = [];
     this._wrecks = [];
     this._unitRecoils = [];
@@ -3497,6 +3499,27 @@ export class Renderer {
       duration: Math.max(800, durationMs || 1400),
       large: (durationMs || 0) >= 2000
     });
+  }
+
+  /**
+   * Tact 5: Spawn sky-blue resupply arc + 3D crate drop + `+БК (1/2)` floating label (0.8s).
+   */
+  spawnSupplyArc(fromX, fromY, toX, toY, labelText = '', durationMs = 800) {
+    const dur = Math.max(500, durationMs || 800);
+    this.supplyArcs.push({
+      fromX,
+      fromY,
+      toX,
+      toY,
+      labelText: String(labelText || ''),
+      elapsed: 0,
+      duration: dur
+    });
+    this.renderer3d?.spawnSupplyArc3D?.(fromX, fromY, toX, toY, dur);
+    this.renderer3d?.spawnSupplyDrop3D?.(toX, toY);
+    if (labelText) {
+      this.spawnFloatingText(toX, toY, labelText, '#38bdf8', 0, dur + 450);
+    }
   }
 
   /**
@@ -5265,6 +5288,68 @@ export class Renderer {
         ctx.restore();
       }
       this.contactReveals = nextContacts;
+    }
+
+    // 3b. Tact 2 Suppressed Buildings/Tiles Badges (`ПОДАВЛЕНО`) & Tact 5 Sky-Blue Supply Arcs
+    const supTiles = Array.isArray(uiState?.suppressedTiles) ? uiState.suppressedTiles : [];
+    if (supTiles.length > 0 && !uiState?.cinemaDemoActive) {
+      const supLabel = t(lang, 'tact.suppressed_badge');
+      for (let si = 0; si < supTiles.length; si++) {
+        const st = supTiles[si];
+        if (!st) continue;
+        const sp = this.renderer3d.projectTileToScreen(state, st.x, st.y, 2.15);
+        if (!sp || !sp.visible) continue;
+        if (sp.x < 28 || sp.x > this.viewW - 28 || sp.y < 50 || sp.y > this.viewH - 44) continue;
+        ctx.save();
+        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(supLabel).width + 14);
+        const th = 17;
+        const bx = Math.round(sp.x - tw * 0.5);
+        const by = Math.round(sp.y - th * 0.5);
+        ctx.fillStyle = 'rgba(69, 26, 3, 0.90)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx, by, tw, th, 4);
+        else ctx.rect(bx, by, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.fillStyle = '#fed7aa';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(supLabel, sp.x, by + th * 0.5 + 0.5);
+        ctx.restore();
+      }
+    }
+
+    if (Array.isArray(this.supplyArcs) && this.supplyArcs.length > 0) {
+      const aliveArcs = [];
+      for (let ai = 0; ai < this.supplyArcs.length; ai++) {
+        const arc = this.supplyArcs[ai];
+        arc.elapsed += dtMs;
+        if (arc.elapsed >= arc.duration) continue;
+        aliveArcs.push(arc);
+        const p = clamp(arc.elapsed / arc.duration, 0, 1);
+        const p0 = this.renderer3d.projectTileToScreen(state, arc.fromX, arc.fromY, 0.85);
+        const p1 = this.renderer3d.projectTileToScreen(state, arc.toX, arc.toY, 1.05);
+        if (!p0 || !p1 || (!p0.visible && !p1.visible)) continue;
+        const mx = (p0.x + p1.x) * 0.5;
+        const my = Math.min(p0.y, p1.y) - 48;
+        ctx.save();
+        ctx.globalAlpha = p > 0.78 ? (1 - p) / 0.22 : 0.95;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3.2;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -arc.elapsed * 0.06;
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.quadraticCurveTo(mx, my, p1.x, p1.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      this.supplyArcs = aliveArcs;
     }
 
     // 4. Projected Floating Damage & Breach Texts
@@ -8096,6 +8181,30 @@ export class Renderer {
       ctx.restore();
 
       next.push(ft);
+    }
+    if (Array.isArray(this.supplyArcs) && this.supplyArcs.length > 0) {
+      const aliveArcs2d = [];
+      for (const arc of this.supplyArcs) {
+        arc.elapsed += dtMs;
+        if (arc.elapsed >= arc.duration) continue;
+        aliveArcs2d.push(arc);
+        const p = clamp(arc.elapsed / arc.duration, 0, 1);
+        const p0 = this._tileToWorld(state, arc.fromX, arc.fromY);
+        const p1 = this._tileToWorld(state, arc.toX, arc.toY);
+        const mx = (p0.x + p1.x) * 0.5;
+        const my = Math.min(p0.y, p1.y) - 34;
+        ctx.save();
+        ctx.globalAlpha = p > 0.78 ? (1 - p) / 0.22 : 0.92;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y - 10);
+        ctx.quadraticCurveTo(mx, my, p1.x, p1.y - 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+      this.supplyArcs = aliveArcs2d;
     }
     this.floatingTexts = next;
   }

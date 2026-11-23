@@ -195,7 +195,9 @@ const DEFAULT_SETTINGS = {
   duelCamEnabled: true,
   moveCamMode: 'mini_film',
   smartHqAuto: true,
-  buildingCutawayMode: 'auto'
+  buildingCutawayMode: 'auto',
+  conveyorMode: 'strict',
+  devUnlockFreeBattle: false
 };
 
 function sanitizeProfile(raw) {
@@ -233,6 +235,12 @@ function sanitizeProfile(raw) {
     if (typeof s.smartHqAuto === 'boolean') out.settings.smartHqAuto = s.smartHqAuto;
     if (s.buildingCutawayMode === 'auto' || s.buildingCutawayMode === 'always_low' || s.buildingCutawayMode === 'full') {
       out.settings.buildingCutawayMode = s.buildingCutawayMode;
+    }
+    if (s.conveyorMode === 'strict' || s.conveyorMode === 'flexible' || s.conveyorMode === 'free') {
+      out.settings.conveyorMode = s.conveyorMode;
+    }
+    if (typeof s.devUnlockFreeBattle === 'boolean') {
+      out.settings.devUnlockFreeBattle = s.devUnlockFreeBattle;
     }
   }
 

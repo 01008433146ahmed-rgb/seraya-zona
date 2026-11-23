@@ -162,6 +162,7 @@ export class Renderer3D {
     this._unitRecoil = new Map(); // uid -> { amt, age }
     this._trackRuts3D = []; // Persistent 3D mud track ruts behind vehicles
     this._supplyBursts = []; // Animated 3D resupply ammo crate drops
+    this._supplyArcs3D = []; // Tact 5 sky-blue parabolic resupply arcs (+БК 1/2, 2/2)
     this._fx3d = []; // 3D projectiles, explosions, diesel exhaust, mud spray, turret pop-offs
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
     this._buildings = []; // Individual 3D multi-story buildings with smooth XCOM cutaway height
@@ -521,6 +522,7 @@ export class Renderer3D {
     this._unitRecoil.clear();
     this._trackRuts3D = [];
     this._supplyBursts = [];
+    this._supplyArcs3D = [];
     this._fx3d = [];
     this._fireAnchors = [];
     this._waterSplash = null;
@@ -1311,6 +1313,17 @@ export class Renderer3D {
     this._supplyBursts.push({ gx, gy, elapsed: 0, duration: 1550 });
   }
 
+  spawnSupplyArc3D(fromX, fromY, toX, toY, durationMs = 820) {
+    this._supplyArcs3D.push({
+      fromX,
+      fromY,
+      toX,
+      toY,
+      elapsed: 0,
+      duration: Math.max(400, durationMs || 820)
+    });
+  }
+
   // ── Stage 3: Real-Time In-World 3D FPV Strike Camera & Slow-Mo Payoff ───
 
   startInWorldFpvStrike(spec) {
@@ -2075,7 +2088,7 @@ export class Renderer3D {
       guideStep.toTile
     );
     const hqStepActive = isHqStep && (!isHqMode || actMode === guideStep.kind);
-    const guide = guideVisibleBase && !isHqMode
+    const guide = (guideVisibleBase || Boolean(uiState.autoBattleActive)) && !isHqMode
       ? (uiState.guideArc3D || null)
       : null;
     const guideSig = guide ? `${guide.fromX},${guide.fromY}->${guide.toX},${guide.toY}:${guide.kind || 'move'}` : '';
@@ -4811,6 +4824,38 @@ export class Renderer3D {
         gl.drawArrays(gl.TRIANGLES, 0, crateMesh.count);
       }
       this._supplyBursts = aliveBursts;
+    }
+
+    // 5. Tact 5 Sky-Blue 3D Parabolic Resupply Arcs (+БК 1/2, +БК 2/2)
+    if (crateMesh && this._supplyArcs3D.length > 0) {
+      this._bindPbrAttribs(P, crateMesh);
+      const aliveArcs = [];
+      for (let i = 0; i < this._supplyArcs3D.length; i++) {
+        const sa = this._supplyArcs3D[i];
+        sa.elapsed += dtMs;
+        if (sa.elapsed >= sa.duration) continue;
+        aliveArcs.push(sa);
+        const p = clamp(sa.elapsed / sa.duration, 0, 1);
+        const [sx, sy, sz] = tileToWorld3D(sa.fromX, sa.fromY, getElevation(state, sa.fromX, sa.fromY));
+        const [ex, ey, ez] = tileToWorld3D(sa.toX, sa.toY, getElevation(state, sa.toX, sa.toY));
+        const fade = p > 0.78 ? (1 - p) / 0.22 : 1.0;
+        for (let seg = 0; seg <= 8; seg++) {
+          const tSeg = seg / 8;
+          const bx = sx + (ex - sx) * tSeg;
+          const bz = sz + (ez - sz) * tSeg;
+          const by = sy + (ey - sy) * tSeg + 0.42 + Math.sin(tSeg * Math.PI) * 1.45;
+          const pulse = Math.abs(tSeg - p) < 0.22 ? 0.34 : 0.21;
+          const sc = pulse * fade;
+          const aMod = mat4TRS(bx, by, bz, 0, p * 3.0 + seg * 0.4, 0, sc, sc * 0.65, sc);
+          mat4Mul(this.camera.vpMat, aMod, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, aMod);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, 0.72 * fade);
+          gl.uniform3f(P.u.uTint, 0.22, 0.80, 1.0);
+          gl.drawArrays(gl.TRIANGLES, 0, crateMesh.count);
+        }
+      }
+      this._supplyArcs3D = aliveArcs;
     }
 
     gl.uniform1f(P.u.uEmissive, 0.0);

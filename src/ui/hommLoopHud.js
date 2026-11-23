@@ -74,11 +74,28 @@ export function getHqOrderCost(supportId) {
 }
 
 /**
- * Check whether the Field HQ Castle can issue `supportId` this turn:
- * requires 1/1 turn slot available + enough HQ Supply Points + core cooldown/charges ready.
+ * Check whether `supportId` is allowed in the active 5-Tact conveyor phase:
+ *   - Tact 1 (Recon): ONLY `hq_satellite`
+ *   - Tact 2 (Suppression): ONLY `hq_artillery` and `hq_missile`
+ *   - Tact 3, 4, 5: HQ Strip is dimmed / inactive (`false`)
+ *   - Free mode (`conveyorMode === 'free'` or conveyor disabled): all HQ supports allowed
  */
-export function canIssueHommHqOrder(state, supportId) {
+export function isHommHqAllowedInTact(supportId, tactOpts = null) {
+  if (!tactOpts || !tactOpts.enabled || tactOpts.mode === 'free') return true;
+  const tact = Number(tactOpts.currentTact) || 1;
+  if (tact === 1) return supportId === 'hq_satellite';
+  if (tact === 2) return supportId === 'hq_artillery' || supportId === 'hq_missile';
+  return false;
+}
+
+/**
+ * Check whether the Field HQ Castle can issue `supportId` this turn:
+ * requires 1/1 turn slot available + enough HQ Supply Points + core cooldown/charges ready
+ * + allowed in the active 5-Tact conveyor window (if active).
+ */
+export function canIssueHommHqOrder(state, supportId, tactOpts = null) {
   if (!state || state.activeTeam !== 'player' || state.over) return false;
+  if (!isHommHqAllowedInTact(supportId, tactOpts)) return false;
   const rec = getHommHqState(state);
   if (rec.ordersLeft < 1) return false;
   const cost = getHqOrderCost(supportId);
