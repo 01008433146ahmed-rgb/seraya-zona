@@ -10,7 +10,7 @@ import { t } from '../i18n.js';
 
 const EYES_TYPES = new Set(['rec', 'uav', 'sat', 'rer_station']);
 const SHIELD_TYPES = new Set(['tnk', 'apc', 'ifv', 'tec', 'ass', 'inf', 'par', 'eng', 'hel']);
-const COVER_TYPES = new Set(['building', 'urban_block', 'ruins', 'trench', 'bunker', 'forest']);
+const COVER_TYPES = new Set(['building', 'ruins', 'trench', 'bunker', 'forest']);
 const SUPPLY_REAR_TYPES = new Set(['supply_truck', 'ew', 'rer_station']);
 
 /**

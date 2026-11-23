@@ -488,6 +488,22 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     mb.addSandbagRow(cx + 0.12, baseY, cz + 0.26, cx + 0.64, cz + 0.56, 4, 2, [0.36, 0.34, 0.27], 0.038);
   }
 
+  // Clear open ground-floor doorway entrance on front (+z) facade of enterable tactical buildings (`building`),
+  // so players immediately distinguish enterable strongpoints from sealed blind `urban_block` compounds even in full 3D!
+  const doorZ = variant === 2 ? cz + 0.68 : variant === 1 ? cz + 0.62 : variant === 3 ? cz + 0.66 : cz + 0.59;
+  const doorX = variant === 3 ? cx - 0.36 : cx;
+  const doorFrameCol = [0.28, 0.31, 0.33];
+  const doorAccentCol = [0.12, 0.80, 0.62]; // Turquoise-emerald tactical entrance marker
+  // Deep dark open doorway void
+  mb.addBox(doorX, baseY + 0.23, doorZ + 0.014, 0.40, 0.46, 0.055, [0.02, 0.025, 0.03], { spec: 0.04 });
+  // Protruding concrete doorway surround (lintel + side jambs + step)
+  mb.addBox(doorX, baseY + 0.48, doorZ + 0.042, 0.52, 0.065, 0.11, doorFrameCol, { spec: 0.16 });
+  mb.addBox(doorX - 0.23, baseY + 0.23, doorZ + 0.036, 0.065, 0.46, 0.09, doorFrameCol, { spec: 0.16 });
+  mb.addBox(doorX + 0.23, baseY + 0.23, doorZ + 0.036, 0.065, 0.46, 0.09, doorFrameCol, { spec: 0.16 });
+  // Low concrete threshold step + turquoise-green tactical cover doorway strip
+  mb.addBox(doorX, baseY + 0.03, doorZ + 0.075, 0.48, 0.055, 0.14, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.16 });
+  mb.addBox(doorX, baseY + 0.515, doorZ + 0.068, 0.44, 0.026, 0.055, doorAccentCol, { topCol: doorAccentCol, spec: 0.22 });
+
   if (isDamaged) {
     // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
     mb.addBox(cx - 0.44, baseY + 0.92, cz + 0.58, 0.36, 0.42, 0.08, [0.05, 0.048, 0.05], { spec: 0.05 });
@@ -502,6 +518,63 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       mb.addBox(rx, baseY + 0.07, rz, 0.28, 0.15, 0.24, i % 2 === 0 ? [0.34, 0.22, 0.18] : [0.28, 0.27, 0.26], { rotY: rng() * 3, spec: 0.15 });
     }
   }
+}
+
+/**
+ * Impassable blind industrial warehouse / rubble-choked concrete compound (`urban_block`).
+ * Visually unmistakable from enterable `building` WITHOUT clicking:
+ *   - Darker corrugated/monolith concrete walls with buttress columns, NO open windows, NO doorway
+ *   - Sealed brick/concrete rubble barricade across front yard + heavy flat tar roof with vents
+ *   - ZERO turquoise/green cover accents
+ */
+function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
+  const snow = weather === 'winter_frost';
+  const blindWall = variant % 2 === 0 ? [0.21, 0.23, 0.26] : [0.24, 0.23, 0.24];
+  const darkRib = [0.14, 0.15, 0.18];
+  const roofTar = snow ? [0.56, 0.60, 0.64] : [0.15, 0.16, 0.18];
+  const brickRubble = [0.34, 0.20, 0.16];
+  const concreteSlab = [0.28, 0.29, 0.30];
+
+  const w = variant === 2 ? 1.66 : 1.58;
+  const d = variant === 2 ? 1.36 : 1.30;
+  const h = variant === 0 ? 1.38 : variant === 1 ? 1.18 : variant === 2 ? 1.28 : 1.44;
+
+  // Heavy sunken concrete plinth (zero floating corners)
+  mb.addBox(cx, baseY - 0.10, cz, w + 0.08, 0.34, d + 0.08, [0.15, 0.16, 0.18], { spec: 0.14 });
+  // Monolithic sealed blind industrial body (NO windows, NO doorway!)
+  mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, blindWall, { topCol: roofTar, spec: 0.14, heat: 0.05 });
+
+  // Vertical concrete industrial buttress pilasters along front, back & side walls
+  for (let i = -2; i <= 2; i++) {
+    const px = cx + i * (w * 0.22);
+    mb.addBox(px, baseY + h * 0.5, cz + d * 0.5 + 0.025, 0.10, h * 0.96, 0.05, darkRib, { spec: 0.14 });
+    mb.addBox(px, baseY + h * 0.5, cz - d * 0.5 - 0.025, 0.10, h * 0.96, 0.05, darkRib, { spec: 0.14 });
+  }
+  for (const oz of [-d * 0.26, d * 0.26]) {
+    mb.addBox(cx - w * 0.5 - 0.025, baseY + h * 0.5, cz + oz, 0.05, h * 0.96, 0.10, darkRib, { spec: 0.14 });
+    mb.addBox(cx + w * 0.5 + 0.025, baseY + h * 0.5, cz + oz, 0.05, h * 0.96, 0.10, darkRib, { spec: 0.14 });
+  }
+
+  // Bricked-up sealed blind concrete bays on front wall (clearly walled off, never open windows!)
+  for (const ox of [-0.42, 0.42]) {
+    mb.addBox(cx + ox, baseY + h * 0.58, cz + d * 0.5 + 0.012, 0.34, 0.24, 0.025, [0.27, 0.21, 0.19], { spec: 0.12 });
+  }
+
+  // Sealed front barricade: heavy concrete barrier + piled brick & rubble choking the front apron
+  mb.addBox(cx, baseY + 0.16, cz + d * 0.5 + 0.08, 0.88, 0.30, 0.14, concreteSlab, { taperTopZ: 0.52, spec: 0.14 });
+  for (let r = 0; r < 5; r++) {
+    const rx = cx + (r - 2) * 0.24 + (rng() - 0.5) * 0.08;
+    const rz = cz + d * 0.5 + 0.10 + (rng() - 0.5) * 0.08;
+    mb.addBox(rx, baseY + 0.08 + (r % 2) * 0.05, rz, 0.24, 0.14, 0.18, r % 2 === 0 ? brickRubble : concreteSlab, {
+      rotY: rng() * 2.8, rotZ: (rng() - 0.5) * 0.35, spec: 0.13
+    });
+  }
+
+  // Heavy industrial flat parapet + steel roof vents / concrete pipe blocks (no rooftop garrison deck)
+  mb.addBox(cx, baseY + h + 0.05, cz, w + 0.08, 0.10, d + 0.08, darkRib, { topCol: roofTar, spec: 0.14 });
+  mb.addBox(cx - 0.34, baseY + h + 0.18, cz - 0.16, 0.42, 0.18, 0.36, [0.20, 0.21, 0.23], { spec: 0.16 });
+  mb.addBox(cx + 0.32, baseY + h + 0.16, cz + 0.18, 0.34, 0.14, 0.28, [0.26, 0.19, 0.15], { spec: 0.16 });
+  mb.addBox(cx + 0.02, baseY + h + 0.12, cz - 0.02, 0.72, 0.08, 0.12, [0.22, 0.23, 0.25], { rotY: 0.42, spec: 0.15 });
 }
 
 function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
@@ -1541,9 +1614,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       } else if (tType === 'building' || tType === 'urban_block') {
         const variant = (gx * 7 + gy * 13 + (tile.variant || 0)) % 4;
         const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
+        const isEnterable = tType === 'building';
         const bMb = new MeshBuilder3D();
         const bFires = [];
-        addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+        if (isEnterable) {
+          addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+        } else {
+          addUrbanBlockVariant(bMb, 0, 0, 0, variant, weather, rng);
+        }
         for (let fi = 0; fi < bFires.length; fi++) {
           const bf = bFires[fi];
           fireAnchors.push({
@@ -1560,12 +1638,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           });
         }
         const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy);
-        const fullHeight = Math.max(1.4, (anchor?.y || 2.1) + 0.35);
-        const isEnterable = tType === 'building';
+        const fullHeight = isEnterable ? Math.max(1.4, (anchor?.y || 2.1) + 0.35) : 1.48;
         const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
+          tileType: tType,
           gx,
           gy,
           wx: cx,
@@ -1573,7 +1651,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           wz: cz,
           fullHeight,
           isEnterable,
-          hasInteriorPartitions: true,
+          hasDoorway: isEnterable,
+          hasInteriorPartitions: isEnterable,
+          isBlockedCourtyard: !isEnterable,
           data: bMb.build(),
           cutawayData
         });
@@ -1711,17 +1791,18 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
 }
 
 /**
- * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты", NOT a flat white square!):
- *   - Dark graphite concrete top cut cap (#343942 = [0.204, 0.224, 0.259])
- *   - Volumetric brick/panel outer perimeter walls (0.45m) with doorway opening
- *   - Cross-shaped interior room & stairwell partitions over dark indoor concrete floor (#1b2028)
- *   - Subtle emerald corner foundation bracket on enterable tactical buildings (+35% cover)
+ * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты" for `building` vs
+ * sealed brick-rubble concrete compound for impassable `urban_block`!):
+ *   - Enterable `building` (isEnterable=true): 0.45m outer perimeter with wide open doorway &
+ *     turquoise-green threshold, 4 distinct interior rooms via cross partitions, turquoise corner L-bracket.
+ *   - Impassable `urban_block` (isEnterable=false): completely sealed 4-wall dark industrial perimeter
+ *     (ZERO doorway, ZERO rooms, ZERO green cover accent) filled with brick rubble & concrete blocks.
  */
 export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
   const mb = new MeshBuilder3D();
   const wallH = 0.45;
   const partH = 0.35;
-  const wallT = 0.14;
+  const wallT = isEnterable ? 0.14 : 0.18;
   const partT = 0.08;
 
   const w = variant === 2 ? 1.62 : variant === 1 ? 1.48 : 1.54;
@@ -1730,21 +1811,23 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
   const hd = d * 0.5;
 
   // Dark graphite concrete slab cut edge (#343942)
-  const slabTopCol = [0.204, 0.224, 0.259];
-  // Deep interior room concrete floor (#1a2029)
-  const floorCol = [0.102, 0.125, 0.161];
-  // Outer wall facade matching building variant (brick vs panel concrete)
-  const outerCol = variant === 1
-    ? [0.40, 0.25, 0.19]
-    : variant === 2
-      ? [0.31, 0.33, 0.36]
-      : [0.38, 0.37, 0.35];
+  const slabTopCol = isEnterable ? [0.204, 0.224, 0.259] : [0.16, 0.17, 0.19];
+  // Deep interior room concrete floor (#1a2029) vs dusty grey rubble courtyard floor
+  const floorCol = isEnterable ? [0.102, 0.125, 0.161] : [0.17, 0.165, 0.16];
+  // Outer wall facade matching building variant (brick vs panel concrete) vs dark blind industrial slate
+  const outerCol = !isEnterable
+    ? [0.21, 0.22, 0.25]
+    : variant === 1
+      ? [0.40, 0.25, 0.19]
+      : variant === 2
+        ? [0.31, 0.33, 0.36]
+        : [0.38, 0.37, 0.35];
   const innerWallCol = [0.24, 0.26, 0.30];
 
-  // 1. Dark recessed interior floor slab (sits cleanly inside outer perimeter)
+  // 1. Interior floor slab (sits cleanly inside outer perimeter)
   mb.addBox(0, 0.03, 0, w - wallT * 1.4, 0.06, d - wallT * 1.4, floorCol, { topCol: floorCol, spec: 0.08 });
 
-  // 2. Four volumetric outer brick/panel perimeter walls with dark graphite concrete top cap (#343942)
+  // 2. Outer perimeter walls (0.45m) with dark graphite concrete top cap
   // North wall (full)
   mb.addBox(0, wallH * 0.5, -hd + wallT * 0.5, w, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
   // West wall (full)
@@ -1752,36 +1835,54 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
   // East wall (full)
   mb.addBox(hw - wallT * 0.5, wallH * 0.5, 0, wallT, wallH, d - wallT * 2, outerCol, { topCol: slabTopCol, spec: 0.16 });
 
-  // South wall: split with clean doorway entrance gap for enterable tactical buildings
   if (isEnterable) {
-    const doorW = 0.34;
-    const segW = Math.max(0.22, (w - doorW) * 0.5);
+    // South wall: split with unmistakable wide open doorway entrance gap + turquoise-green threshold!
+    const doorW = 0.44;
+    const segW = Math.max(0.20, (w - doorW) * 0.5);
     mb.addBox(-hw + segW * 0.5, wallH * 0.5, hd - wallT * 0.5, segW, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
     mb.addBox(hw - segW * 0.5, wallH * 0.5, hd - wallT * 0.5, segW, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.16 });
-    // Low doorway threshold step
-    mb.addBox(0, 0.04, hd - wallT * 0.5, doorW, 0.08, wallT * 0.9, [0.22, 0.30, 0.27], { topCol: [0.18, 0.52, 0.38], spec: 0.12 });
+    // Doorway jamb posts & low turquoise-green threshold step
+    mb.addBox(-doorW * 0.5, wallH * 0.5, hd - wallT * 0.5, 0.045, wallH + 0.01, wallT + 0.03, [0.28, 0.32, 0.35], { topCol: [0.14, 0.84, 0.64], spec: 0.18 });
+    mb.addBox(doorW * 0.5, wallH * 0.5, hd - wallT * 0.5, 0.045, wallH + 0.01, wallT + 0.03, [0.28, 0.32, 0.35], { topCol: [0.14, 0.84, 0.64], spec: 0.18 });
+    mb.addBox(0, 0.04, hd - wallT * 0.5, doorW, 0.08, wallT * 1.15, [0.16, 0.34, 0.30], { topCol: [0.14, 0.86, 0.66], spec: 0.16 });
+
+    // 3. Cross-shaped interior room & stairwell partitions (4 distinct rooms + doorway pass-throughs)
+    const innerSpanX = w - wallT * 2.1;
+    const innerSpanZ = d - wallT * 2.1;
+    const gap = 0.24;
+    const hSeg = Math.max(0.18, (innerSpanX - gap) * 0.5);
+    mb.addBox(-innerSpanX * 0.5 + hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+    mb.addBox(innerSpanX * 0.5 - hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+    const vSeg = Math.max(0.16, (innerSpanZ - gap) * 0.5);
+    mb.addBox(0.06, partH * 0.5, -innerSpanZ * 0.5 + vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+    mb.addBox(0.06, partH * 0.5, innerSpanZ * 0.5 - vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
+
+    // 4. Crisp turquoise-emerald corner L-bracket on enterable tactical building (+35% cover)
+    const cornerCol = [0.14, 0.86, 0.66];
+    mb.addBox(-hw + 0.18, wallH + 0.014, -hd + 0.045, 0.36, 0.026, 0.07, cornerCol, { topCol: cornerCol, spec: 0.22 });
+    mb.addBox(-hw + 0.045, wallH + 0.014, -hd + 0.18, 0.07, 0.026, 0.36, cornerCol, { topCol: cornerCol, spec: 0.22 });
   } else {
-    mb.addBox(0, wallH * 0.5, hd - wallT * 0.5, w, wallH, wallT, shadeCol(outerCol, 0.85), { topCol: slabTopCol, spec: 0.14 });
-  }
-
-  // 3. Cross-shaped interior room & stairwell partitions (4 distinct rooms + doorway pass-throughs)
-  const innerSpanX = w - wallT * 2.1;
-  const innerSpanZ = d - wallT * 2.1;
-  const gap = 0.22;
-  // Horizontal partition (left + right wings with center doorway gap)
-  const hSeg = Math.max(0.18, (innerSpanX - gap) * 0.5);
-  mb.addBox(-innerSpanX * 0.5 + hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
-  mb.addBox(innerSpanX * 0.5 - hSeg * 0.5, partH * 0.5, -0.04, hSeg, partH, partT, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
-  // Vertical partition (north + south wings creating 4 rooms / entrance hallway)
-  const vSeg = Math.max(0.16, (innerSpanZ - gap) * 0.5);
-  mb.addBox(0.06, partH * 0.5, -innerSpanZ * 0.5 + vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
-  mb.addBox(0.06, partH * 0.5, innerSpanZ * 0.5 - vSeg * 0.5, partT, partH, vSeg, innerWallCol, { topCol: slabTopCol, spec: 0.14 });
-
-  // 4. Corner architectural roof/cover bracket in foundation corner for enterable houses
-  if (isEnterable) {
-    const cornerCol = [0.16, 0.72, 0.48];
-    mb.addBox(-hw + 0.16, wallH + 0.012, -hd + 0.04, 0.32, 0.022, 0.06, cornerCol, { topCol: cornerCol, spec: 0.20 });
-    mb.addBox(-hw + 0.04, wallH + 0.012, -hd + 0.16, 0.06, 0.022, 0.32, cornerCol, { topCol: cornerCol, spec: 0.20 });
+    // Impassable `urban_block`: COMPLETELY SEALED solid South wall (ZERO doorway!),
+    // NO interior habitable rooms, interior choked with piled brick rubble & fallen concrete slabs!
+    mb.addBox(0, wallH * 0.5, hd - wallT * 0.5, w, wallH, wallT, outerCol, { topCol: slabTopCol, spec: 0.14 });
+    const brickCol = [0.36, 0.21, 0.17];
+    const rubbleDark = [0.25, 0.25, 0.26];
+    const beamCol = [0.22, 0.23, 0.24];
+    // Diagonal collapsed concrete cross-beams sealing the blind courtyard
+    mb.addBox(0, 0.17, 0, w - wallT * 2.4, 0.16, 0.18, beamCol, { rotY: 0.58, topCol: slabTopCol, spec: 0.13 });
+    mb.addBox(0, 0.16, 0, w - wallT * 2.5, 0.14, 0.16, rubbleDark, { rotY: -0.58, topCol: slabTopCol, spec: 0.13 });
+    // Piled brick & broken concrete rubble mounds choking all 4 quadrants of the yard
+    const piles = [
+      [-0.28, -0.20, 0.38, 0.22, 0.30, 0.25, brickCol],
+      [ 0.28, -0.18, 0.36, 0.24, 0.28, -0.35, rubbleDark],
+      [-0.24,  0.22, 0.34, 0.20, 0.26, -0.22, rubbleDark],
+      [ 0.26,  0.20, 0.38, 0.22, 0.30, 0.30, brickCol],
+      [ 0.00,  0.00, 0.34, 0.28, 0.30, 0.18, brickCol]
+    ];
+    for (let i = 0; i < piles.length; i++) {
+      const [px, pz, pw, ph, pd, rotY, col] = piles[i];
+      mb.addBox(px, 0.06 + ph * 0.5, pz, pw, ph, pd, col, { rotY, taperTopX: 0.72, taperTopZ: 0.72, spec: 0.12 });
+    }
   }
 
   return mb.build();

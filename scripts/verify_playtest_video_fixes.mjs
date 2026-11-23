@@ -215,14 +215,24 @@ for (let step = 0; step < 300; step++) {
 }
 assert.ok(sawHoldPhase, 'Pre-battle flyover must enter the 1.4s final overview hold phase');
 
-// 3D Building cutaway architectural floorplan ("стена + комнаты") + 0 horizon smoke + 0 sky light pillars
+// 3D Building cutaway architectural floorplan ("стена + комнаты" for enterable `building`,
+// sealed brick-rubble concrete courtyard with ZERO doorway/rooms for impassable `urban_block`)
 const t3d = buildBattlefieldTerrain3D(s);
 assert.ok(t3d.buildings.length > 0, 'Bakhmut must generate 3D buildings');
-const cutPlanSample = buildBuildingCutawayPlanMesh(0, true);
-assert.ok(cutPlanSample.length > 2000, 'Cutaway building plan mesh must contain outer walls + interior room partitions');
+const cutPlanEnterable = buildBuildingCutawayPlanMesh(0, true);
+const cutPlanBlocked = buildBuildingCutawayPlanMesh(0, false);
+assert.ok(cutPlanEnterable.length > 2000, 'Enterable cutaway building plan mesh must contain outer walls + doorway + interior room partitions');
+assert.ok(cutPlanBlocked.length > 1000 && cutPlanBlocked.length !== cutPlanEnterable.length, 'Impassable urban_block cutaway must have distinct sealed rubble geometry');
+const enterableBldgs = t3d.buildings.filter((b) => b.isEnterable);
+const blockedBlocks = t3d.buildings.filter((b) => !b.isEnterable);
+assert.ok(enterableBldgs.length > 0, 'Bakhmut must include enterable tactical buildings');
 assert.ok(
-  t3d.buildings.every((b) => b.hasInteriorPartitions && b.cutawayData && b.cutawayData.length > 0),
-  'Every 3D building must include cutaway interior room partitions'
+  enterableBldgs.every((b) => b.hasDoorway && b.hasInteriorPartitions && b.cutawayData && b.cutawayData.length > 0),
+  'Every enterable `building` must include open doorway + interior room partitions'
+);
+assert.ok(
+  blockedBlocks.every((b) => !b.hasDoorway && !b.hasInteriorPartitions && b.isBlockedCourtyard && b.cutawayData && b.cutawayData.length > 0),
+  'Every impassable `urban_block` must be sealed without doorway or interior room partitions'
 );
 const horizonFire = t3d.fireAnchors.filter((f) => f.x < 0 || f.z < 0 || f.x > s.width * 2 || f.z > s.height * 2);
 assert.equal(horizonFire.length, 0, 'Must have 0 floating smoke/fire anchors outside map bounds');

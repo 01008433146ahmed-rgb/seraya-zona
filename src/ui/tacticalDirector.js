@@ -40,7 +40,7 @@ const DRONE_EXEMPT_SET = new Set(DRONE_EXEMPT_TYPES);
 const SECOND_ECHELON_SET = new Set(SECOND_ECHELON_TYPES);
 
 export const COVER_TERRAIN_SET = new Set([
-  'building', 'urban_block', 'ruins', 'trench', 'bunker', 'forest'
+  'building', 'ruins', 'trench', 'bunker', 'forest'
 ]);
 
 export const OPEN_EXPOSED_TERRAIN_SET = new Set([
@@ -471,7 +471,7 @@ export function findCursorCoverMagnet(state, unit, hoverTile, reachableTiles, sm
     if (Math.max(Math.abs(m.x - hoverTile.x), Math.abs(m.y - hoverTile.y)) > 1) continue;
     const tl = getTile(state, m.x, m.y);
     if (!isCoverTerrain(tl)) continue;
-    const bonus = (tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker') ? 30
+    const bonus = (tl.type === 'building' || tl.type === 'bunker') ? 30
       : (tl.type === 'trench' || tl.type === 'ruins') ? 22 : 14;
     const score = bonus + axis.project(m.x, m.y) * 2.5 - Math.hypot(m.x - hoverTile.x, m.y - hoverTile.y) * 4;
     if (score > bestScore) {
@@ -494,7 +494,7 @@ export function planVanguardCoverDeployment(state, team = 'player') {
     if (getUnitEchelon(u.typeId) !== 1) return false;
     const curTile = getTile(state, u.x, u.y);
     // Skip infantry already fortified inside a strong building/trench/bunker
-    if ((u.typeId === 'inf' || u.typeId === 'ass') && curTile && (curTile.type === 'building' || curTile.type === 'urban_block' || curTile.type === 'bunker')) {
+    if ((u.typeId === 'inf' || u.typeId === 'ass') && curTile && (curTile.type === 'building' || curTile.type === 'bunker')) {
       return false;
     }
     return true;
@@ -521,7 +521,7 @@ export function planVanguardCoverDeployment(state, team = 'player') {
 
       let sc = gain * 9.0;
       if (isCov) {
-        if (tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker') sc += 32;
+        if (tl.type === 'building' || tl.type === 'bunker') sc += 32;
         else if (tl.type === 'trench' || tl.type === 'ruins') sc += 25;
         else if (tl.type === 'forest') sc += 18;
       } else if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') {

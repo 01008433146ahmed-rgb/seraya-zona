@@ -551,6 +551,12 @@ export const TerrGfx = {
         }
       }
 
+      // Clear ground-floor open doorway + turquoise-green tactical cover lintel on enterable `building`
+      ctx.fillStyle = '#070b10';
+      ctx.fillRect(bx + bw * 0.5 - 3, by + bh - 6.5, 6, 6.5);
+      ctx.fillStyle = '#2dd4bf';
+      ctx.fillRect(bx + bw * 0.5 - 3.5, by + bh - 7.5, 7, 1.3);
+
       // Battle damage cracks
       if (isDamaged || tile.scorched) {
         ctx.strokeStyle = 'rgba(20, 18, 18, 0.75)';
@@ -566,7 +572,7 @@ export const TerrGfx = {
     }
 
     if (type === 'urban_block') {
-      // Impassable blind industrial/warehouse barrier — lower, darker, flat roof, NO windows
+      // Impassable blind industrial/warehouse barrier — lower, darker, flat roof, NO windows, NO doorway, rubble barrier
       const bw = 24;
       const bh = 13 + Math.floor(hash2d(tile.x, tile.y, 41) * 5);
       const bx = -12;
@@ -583,18 +589,23 @@ export const TerrGfx = {
       ctx.closePath();
       ctx.fill();
 
-      // Dark blind front concrete wall (no windows)
-      ctx.fillStyle = '#2e333c';
+      // Dark blind front concrete wall (no windows, no doorway)
+      ctx.fillStyle = '#262b33';
       ctx.fillRect(bx, by, bw, bh);
       // Subtle industrial corrugation ribs
-      ctx.strokeStyle = 'rgba(14, 18, 24, 0.45)';
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = 'rgba(12, 15, 20, 0.55)';
+      ctx.lineWidth = 0.8;
       for (let rx = bx + 4; rx < bx + bw; rx += 5) {
         ctx.beginPath();
         ctx.moveTo(rx, by + 1);
         ctx.lineTo(rx, by + bh - 1);
         ctx.stroke();
       }
+      // Sealed brick-rubble barricade across bottom front edge
+      ctx.fillStyle = '#5c372d';
+      ctx.fillRect(bx + 3, by + bh - 3.5, 7, 3.2);
+      ctx.fillStyle = '#474c54';
+      ctx.fillRect(bx + 11, by + bh - 4.0, 9, 3.8);
 
       // Darker side wall
       ctx.fillStyle = '#1d2128';
@@ -4828,8 +4839,11 @@ export class Renderer {
       : null;
     if (trailTip && trailTip.kind && trailTip.kind !== 'move' && trailTip.kind !== 'next_turn' && trailTip.kind !== 'attack') {
       const tipTile = getTile(state, trailTip.x, trailTip.y);
-      const tipLift = (tipTile?.type === 'building' || tipTile?.type === 'urban_block') ? 2.95 : 1.55;
-      const tp = this.renderer3d.projectTileToScreen(state, trailTip.x, trailTip.y, tipLift);
+      const isSealedUrbanBlock = tipTile?.type === 'urban_block';
+      const tipLift = tipTile?.type === 'building' ? 2.95 : 1.55;
+      const tp = (!isSealedUrbanBlock || (trailTip.kind !== 'occupy_bldg' && trailTip.kind !== 'assault_bldg'))
+        ? this.renderer3d.projectTileToScreen(state, trailTip.x, trailTip.y, tipLift)
+        : null;
       if (tp && tp.visible) {
         let tipLabel = '';
         let tipAccent = '#4ade80';
@@ -5006,53 +5020,68 @@ export class Renderer {
       }
     }
 
-    // 2e. Block 4: Crisp corner roof pictogram "+35% ДОМ" on cut-down enterable buildings (wall+rooms readability!)
+    // 2e. Stage 1: Crisp turquoise-green corner badge "+35% ДОМ" on enterable `building` tiles ONLY
+    //     (BOTH in full 3D AND cutaway 0.45m when infantry/sappers/foot unit is selected; NEVER on `urban_block`!)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && this.renderer3d?._buildings?.length) {
-      const fogP = state.fog?.player;
-      const bldgBadgeTxt = t(lang, 'hud.bldg_cut_badge');
-      let drawnCutBadges = 0;
-      for (let bi = 0; bi < this.renderer3d._buildings.length && drawnCutBadges < 12; bi++) {
-        const b = this.renderer3d._buildings[bi];
-        if (!b || !b.isEnterable || (b.currentCut || 0) < 0.55) continue;
-        if (fogP?.[b.gy]?.[b.gx] === 1) continue;
-        const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx - 0.30, b.gy - 0.30, 0.52);
-        if (!cornerPt || !cornerPt.visible) continue;
-        if (cornerPt.x < 32 || cornerPt.x > this.viewW - 32 || cornerPt.y < 52 || cornerPt.y > this.viewH - 42) continue;
-        drawnCutBadges++;
-        ctx.save();
-        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-        const txtW = ctx.measureText(bldgBadgeTxt).width;
-        const bw = Math.ceil(txtW + 22);
-        const bh = 18;
-        const px = Math.round(cornerPt.x - bw * 0.5);
-        const py = Math.round(cornerPt.y - bh * 0.5);
-        ctx.fillStyle = 'rgba(13, 20, 28, 0.86)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
-        else ctx.rect(px, py, bw, bh);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        // Tiny house roof pictogram
-        const ix = px + 9;
-        const iy = py + 11;
-        ctx.strokeStyle = '#6ee7b7';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(ix - 4.5, iy - 1);
-        ctx.lineTo(ix, iy - 5.5);
-        ctx.lineTo(ix + 4.5, iy - 1);
-        ctx.moveTo(ix - 3, iy - 1);
-        ctx.lineTo(ix - 3, iy + 3);
-        ctx.lineTo(ix + 3, iy + 3);
-        ctx.lineTo(ix + 3, iy - 1);
-        ctx.stroke();
-        ctx.fillStyle = '#d1fae5';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(bldgBadgeTxt, px + 17, py + bh * 0.5 + 0.5);
-        ctx.restore();
+      const selUnitForBldg = getSelectedUnit(state);
+      const selDefForBldg = selUnitForBldg ? UNIT_TYPES[selUnitForBldg.typeId] : null;
+      const footSelected = Boolean(
+        selUnitForBldg &&
+        selUnitForBldg.alive &&
+        selUnitForBldg.team === 'player' &&
+        selDefForBldg?.chassis === 'foot'
+      );
+      if (footSelected) {
+        const fogP = state.fog?.player;
+        const bldgBadgeTxt = t(lang, 'hud.bldg_cut_badge');
+        let drawnCutBadges = 0;
+        for (let bi = 0; bi < this.renderer3d._buildings.length && drawnCutBadges < 14; bi++) {
+          const b = this.renderer3d._buildings[bi];
+          if (!b || !b.isEnterable) continue;
+          const bTile = getTile(state, b.gx, b.gy);
+          if (!bTile || bTile.type !== 'building') continue;
+          if (fogP?.[b.gy]?.[b.gx] === 1) continue;
+          const isCut = (b.currentCut || 0) >= 0.45;
+          const badgeY = isCut ? 0.54 : Math.min((b.fullHeight || 1.9) + 0.12, 2.30);
+          const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx - 0.30, b.gy - 0.30, badgeY);
+          if (!cornerPt || !cornerPt.visible) continue;
+          if (cornerPt.x < 32 || cornerPt.x > this.viewW - 32 || cornerPt.y < 54 || cornerPt.y > this.viewH - 44) continue;
+          drawnCutBadges++;
+          ctx.save();
+          ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+          const txtW = ctx.measureText(bldgBadgeTxt).width;
+          const bw = Math.ceil(txtW + 22);
+          const bh = 18;
+          const px = Math.round(cornerPt.x - bw * 0.5);
+          const py = Math.round(cornerPt.y - bh * 0.5);
+          ctx.fillStyle = 'rgba(8, 22, 24, 0.88)';
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
+          else ctx.rect(px, py, bw, bh);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(45, 212, 191, 0.86)';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          // Tiny turquoise-green house roof & doorway pictogram
+          const ix = px + 9;
+          const iy = py + 11;
+          ctx.strokeStyle = '#2dd4bf';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(ix - 4.5, iy - 1);
+          ctx.lineTo(ix, iy - 5.5);
+          ctx.lineTo(ix + 4.5, iy - 1);
+          ctx.moveTo(ix - 3, iy - 1);
+          ctx.lineTo(ix - 3, iy + 3);
+          ctx.lineTo(ix + 3, iy + 3);
+          ctx.lineTo(ix + 3, iy - 1);
+          ctx.stroke();
+          ctx.fillStyle = '#ccfbf1';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(bldgBadgeTxt, px + 17, py + bh * 0.5 + 0.5);
+          ctx.restore();
+        }
       }
     }
 

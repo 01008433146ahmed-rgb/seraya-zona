@@ -1957,6 +1957,7 @@ export class Renderer3D {
         const rec = {
           key: b.key,
           cutKey,
+          tileType: b.tileType || (b.isEnterable ? 'building' : 'urban_block'),
           gx: b.gx,
           gy: b.gy,
           wx: b.wx,
@@ -1964,7 +1965,9 @@ export class Renderer3D {
           wz: b.wz,
           fullHeight: b.fullHeight,
           isEnterable: Boolean(b.isEnterable),
+          hasDoorway: Boolean(b.hasDoorway),
           hasInteriorPartitions: Boolean(b.hasInteriorPartitions),
+          isBlockedCourtyard: Boolean(b.isBlockedCourtyard),
           currentCut: 0,
           wantCut: false,
           currentHeight: b.fullHeight,

@@ -378,7 +378,7 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
       kind: 'pickup',
       pickupType: pickupHere.kind
     };
-  } else if (def.chassis === 'foot' && (dType === 'building' || dType === 'urban_block' || dType === 'ruins')) {
+  } else if (def.chassis === 'foot' && (dType === 'building' || dType === 'ruins')) {
     const garrison = getUnitAt(state, goalX, goalY);
     const hasEnemyGarrison = Boolean(
       garrison &&
@@ -413,7 +413,7 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
 
 // ── 4. "Anti-Grail" Protection for Turn-Burning `Окопаться / Муштра` ─────────
 
-const COVER_TERRAIN_SET = new Set(['building', 'urban_block', 'ruins', 'trench', 'bunker', 'crater', 'forest']);
+const COVER_TERRAIN_SET = new Set(['building', 'ruins', 'trench', 'bunker', 'crater', 'forest']);
 
 /**
  * Returns true if `unit` has FULL movement points (`ap >= maxAp`) and is standing exposed
