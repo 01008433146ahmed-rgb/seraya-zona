@@ -5,6 +5,7 @@
   "type": "module",
   "description": "GREY ZONE 2026 — Tactical 2.5D HD Wargame & Documentary Cartographic Engine",
   "scripts": {
+    "dev": "node scripts/dev_server.mjs",
     "guard": "node scripts/guard_invariants.mjs",
     "sim": "node scripts/night_sim.mjs",
     "vendor:sync": "node scripts/sync_vendor.mjs",
