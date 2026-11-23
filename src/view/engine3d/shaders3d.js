@@ -396,7 +396,22 @@ void main() {
   float lowMist = smoothstep(1.42, -0.18, vWorldPos.y) * smoothstep(4.2, 23.0, dist) * 0.27;
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
-  if (uFlir > 0.5) {
+  if (uFlir > 1.5) {
+    // Gen-3 Military NVG (ПНВ ЗЕЛЁНЫЙ): preserve full 3D shadows, crisp dark-emerald architecture,
+    // clear roads/craters & bright highlighted vehicle/infantry silhouettes (ZERO flat green washout!)
+    float baseLum = dot(col, vec3(0.28, 0.58, 0.14));
+    float wallEdge = abs(N.x) * 0.22 + abs(N.z) * 0.18 + (1.0 - abs(N.y)) * 0.10;
+    float roofSep = smoothstep(0.65, 0.98, N.y) * 0.08 + clamp(vWorldPos.y * 0.032, 0.0, 0.14);
+    float roadContrast = smoothstep(0.18, 0.42, vMat.x) * 0.11;
+    // Highlight combat units & hot armor/soldiers (uMatHint > 0.5) clearly over dark-emerald ground!
+    float unitPop = step(0.5, uMatHint) * (0.26 + vMat.y * 0.34 + rim * 0.36);
+    float firePop = isHotFire * 0.72 + emberGlow * 0.75 + uEmissive * 0.55;
+    float nvSig = clamp(baseLum * 0.92 + wallEdge * 0.52 + roofSep + roadContrast + rim * 0.18 + unitPop + firePop, 0.02, 1.35);
+    vec3 nvNightFog = vec3(0.014, 0.046, 0.020);
+    // Keep neutral-encoded green-tinted luminance for crisp post-process EOP grading + SSAO!
+    vec3 nvCol = vec3(nvSig * 0.32, nvSig * 1.00, nvSig * 0.46);
+    col = mix(nvCol, nvNightFog, fogF * 0.26);
+  } else if (uFlir > 0.5) {
     // Crisp military FLIR WHOT (deep dark sky/ground, sharp architectural/road edges, zero grey milk, blazing hot armor!)
     float facet = 0.08 + max(N.y, 0.0) * 0.07 + abs(N.x) * 0.28 + abs(N.z) * 0.24 + rim * 0.30;
     float texLum = dot(albedo, vec3(0.30, 0.55, 0.15));
@@ -563,7 +578,10 @@ void main() {
   float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
   vec3 col = mix(waterCol, uFogCol, fogF);
 
-  if (uFlir > 0.5) {
+  if (uFlir > 1.5) {
+    float nLum = 0.06 + bankEdge * 0.18 + wave * 0.06 + shoreFoamBand * 0.14;
+    col = vec3(nLum * 0.22, nLum * 0.86, nLum * 0.38);
+  } else if (uFlir > 0.5) {
     float fLum = 0.08 + bankEdge * 0.14 + wave * 0.05;
     col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
   }
@@ -658,7 +676,10 @@ void main() {
   float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
   col = mix(col, uFogCol, fogF);
 
-  if (uFlir > 0.5) {
+  if (uFlir > 1.5) {
+    float nLum = 0.07 + tex.g * 0.18 + ndl * 0.10;
+    col = vec3(nLum * 0.24, nLum * 0.88, nLum * 0.36);
+  } else if (uFlir > 0.5) {
     float fLum = 0.12 + tex.r * 0.14 + ndl * 0.06;
     col = vec3(fLum * 0.84, fLum * 0.94, fLum * 1.06);
   }
@@ -858,9 +879,9 @@ void main() {
   vec3 scene = texture2D(uSceneTex, uv).rgb;
   vec3 bloom = texture2D(uBloomTex, uv).rgb;
 
-  // Screen-Space Ambient Occlusion (SSAO): true 8-tap depth crevice darkening on WebGL2!
+  // Screen-Space Ambient Occlusion (SSAO): active in Optic, NVG Green AND subtle in FLIR WHOT!
   float ao = 1.0;
-  if (uHasDepth > 0.5 && uFlir < 0.5) {
+  if (uHasDepth > 0.5) {
     float centerD = texture2D(uDepthTex, uv).r;
     if (centerD < 0.998) {
       float linC = linearizeDepth(centerD);
@@ -883,7 +904,8 @@ void main() {
           occ += smoothstep(0.06, 0.65, diff) * (1.0 - smoothstep(0.65, 1.35, diff));
         }
       }
-      ao = clamp(1.0 - (occ / 8.0) * 0.50, 0.56, 1.0);
+      float aoStrength = (uFlir > 0.5 && uFlir < 1.5) ? 0.34 : 0.54;
+      ao = clamp(1.0 - (occ / 8.0) * aoStrength, 0.48, 1.0);
     }
   }
 
@@ -904,17 +926,33 @@ void main() {
     float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);
     col *= vAmt;
   } else if (uFlir > 1.5) {
-    // Phase 5: High-Contrast Military Green Phosphor Thermal / NVG (ПНВ ЗЕЛЁНЫЙ — 0 extra samplers!)
-    vec3 baseTherm = clamp(col + bloom * (uBloomStrength * 0.45), 0.0, 1.0);
-    float tl = clamp(dot(baseTherm, vec3(0.299, 0.587, 0.114)) * 1.42 + 0.08, 0.0, 1.0);
-    float scan = 0.94 + 0.06 * sin(uv.y * 540.0 + uTime * 8.0);
-    vec3 darkGreen = vec3(0.05, 0.22, 0.10);
-    vec3 midGreen = vec3(0.22, 0.84, 0.42);
-    vec3 hotGreen = vec3(0.88, 1.00, 0.92);
-    col = mix(darkGreen, midGreen, smoothstep(0.12, 0.62, tl));
-    col = mix(col, hotGreen, smoothstep(0.60, 0.95, tl)) * scan;
-    vec2 vigG = (uv - 0.5) * 1.48;
-    col *= clamp(1.0 - dot(vigG, vigG) * 0.22, 0.72, 1.0);
+    // High-Contrast Gen-3 Military Green Phosphor NVG (ПНВ ЗЕЛЁНЫЙ — crisp dark-emerald buildings/roads,
+    // bright vehicle silhouettes, subtle EOP phosphor grain, 0 extra samplers!)
+    vec3 baseNvg = clamp(col + bloom * (uBloomStrength * 0.34), 0.0, 1.4);
+    float rawLum = dot(baseNvg, vec3(0.24, 0.66, 0.10));
+    // Depth-edge architectural contour enhancement so dark roofs/streets always read razor-sharp!
+    float edgeBoost = 0.0;
+    if (uHasDepth > 0.5) {
+      float dC = linearizeDepth(texture2D(uDepthTex, uv).r);
+      float dR = linearizeDepth(texture2D(uDepthTex, uv + vec2(uTexelSize.x * 1.4, 0.0)).r);
+      float dU = linearizeDepth(texture2D(uDepthTex, uv + vec2(0.0, uTexelSize.y * 1.4)).r);
+      float dGrad = abs(dC - dR) + abs(dC - dU);
+      edgeBoost = smoothstep(0.22, 1.45, dGrad) * 0.14;
+    }
+    float tl = clamp(pow(clamp(rawLum, 0.0, 1.0), 0.92) + edgeBoost, 0.0, 1.0);
+    float scan = 0.965 + 0.035 * sin(uv.y * 540.0 + uTime * 6.0);
+    float eopGrain = fract(sin(dot(floor(uv * vec2(640.0, 360.0)) + floor(uTime * 24.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float grainMod = (eopGrain - 0.5) * 0.052;
+    vec3 cShadow = vec3(0.008, 0.032, 0.015);
+    vec3 cWall   = vec3(0.048, 0.275, 0.125);
+    vec3 cMid    = vec3(0.165, 0.660, 0.300);
+    vec3 cHot    = vec3(0.760, 1.000, 0.805);
+    vec3 nvOut = mix(cShadow, cWall, smoothstep(0.02, 0.28, tl));
+    nvOut = mix(nvOut, cMid, smoothstep(0.26, 0.62, tl));
+    nvOut = mix(nvOut, cHot, smoothstep(0.60, 0.94, tl));
+    col = clamp((nvOut + vec3(grainMod * 0.35, grainMod, grainMod * 0.45)) * scan, 0.0, 1.0);
+    vec2 vigG = (uv - 0.5) * 1.42;
+    col *= clamp(1.0 - dot(vigG, vigG) * 0.24, 0.68, 1.0);
   } else {
     // Crisp thermal bloom on white-hot engines/fires without altering WHOT palette
     col = clamp(col + bloom * (uBloomStrength * 0.35), 0.0, 1.0);

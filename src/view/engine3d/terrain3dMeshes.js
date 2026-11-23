@@ -633,10 +633,64 @@ function addTrench3D(mb, cx, baseY, cz, pal) {
 }
 
 function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
-  // Subtle charred scorch crust & glowing embers seated INSIDE the real depressed heightmap crater!
-  const pit = [0.06, 0.055, 0.05];
-  mb.addCylinder(cx, baseY + 0.02, cz, 0.52, 0.46, 0.05, 'y', 12, pit, { spec: 0.05, heat: 0.34 });
-  mb.addCylinder(cx, baseY + 0.04, cz, 0.20, 0.16, 0.03, 'y', 8, [0.88, 0.34, 0.07], { spec: 0.08, heat: 0.94 });
+  // Irregular jagged blast crater seated inside the depressed heightmap:
+  // NO flat smooth circles — layered uneven scorch crust, jagged berm clods & glowing embers.
+  const pit = [0.058, 0.052, 0.048];
+  const ash = [0.13, 0.12, 0.11];
+  const clodCol = shadeCol(pal?.grass || [0.22, 0.25, 0.17], 0.42);
+  const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233)) * 43758.5453;
+  const seed = h - Math.floor(h);
+  // 3 asymmetrical overlapping charred pit slabs instead of a round disc
+  for (let i = 0; i < 3; i++) {
+    const a = seed * 6.28 + i * 2.09;
+    const ox = Math.cos(a) * 0.14;
+    const oz = Math.sin(a) * 0.14;
+    const w = 0.54 + ((i * 37 + seed * 19) % 10) * 0.028;
+    const d = 0.42 + ((i * 53 + seed * 23) % 10) * 0.026;
+    mb.addBox(cx + ox, baseY + 0.015 + i * 0.004, cz + oz, w, 0.036, d, i === 1 ? ash : pit, {
+      rotY: a * 0.75 + 0.3,
+      spec: 0.05,
+      heat: 0.28
+    });
+  }
+  // Ragged earth/rubble rim clods around uneven blast radius
+  const rimCount = 8;
+  for (let i = 0; i < rimCount; i++) {
+    const frac = (i + 0.35 * Math.sin(i * 3.1 + seed * 9.0)) / rimCount;
+    const ang = frac * Math.PI * 2.0 + seed * 1.9;
+    const r = 0.40 + 0.15 * Math.abs(Math.sin(i * 4.7 + seed * 11.3));
+    const rw = 0.18 + 0.12 * Math.abs(Math.cos(i * 2.9 + seed * 7.1));
+    const rh = 0.075 + 0.065 * Math.abs(Math.sin(i * 5.3 + seed * 5.7));
+    const rd = 0.14 + 0.09 * Math.abs(Math.sin(i * 6.1 + seed * 3.3));
+    const col = i % 3 === 0 ? [0.22, 0.21, 0.20] : shadeCol(clodCol, 0.78 + (i % 3) * 0.14);
+    mb.addBox(
+      cx + Math.cos(ang) * r,
+      baseY + rh * 0.42,
+      cz + Math.sin(ang) * r,
+      rw,
+      rh,
+      rd,
+      col,
+      {
+        rotY: ang + 0.45,
+        rotX: 0.16 * Math.sin(i * 2.3),
+        rotZ: 0.18 * Math.cos(i * 1.7),
+        spec: 0.06,
+        heat: 0.12
+      }
+    );
+  }
+  // Two asymmetric glowing embers inside the scorched pocket
+  mb.addBox(cx + 0.06, baseY + 0.035, cz - 0.04, 0.18, 0.028, 0.14, [0.88, 0.34, 0.07], {
+    rotY: seed * 3.1,
+    spec: 0.08,
+    heat: 0.94
+  });
+  mb.addBox(cx - 0.11, baseY + 0.032, cz + 0.08, 0.12, 0.024, 0.10, [0.76, 0.26, 0.05], {
+    rotY: seed * 5.4,
+    spec: 0.06,
+    heat: 0.86
+  });
   if (fireAnchors) {
     fireAnchors.push({ x: cx, y: baseY + 0.20, z: cz, intensity: 0.42, smoke: true });
   }
@@ -1082,34 +1136,181 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     return (y00 * (1 - fx) + y10 * fx) * (1 - fz) + (y01 * (1 - fx) + y11 * fx) * fz;
   };
 
-  // Seamless countryside horizon skirt sloping gently outward from exact border heights!
+  // Seamless wide horizon skirt extending to the far skyline + distant procedural city/industrial backdrop
+  // Eliminates any exposed grey board edge in all camera angles & flyovers (0 extra draw calls / samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const pad = 34;
-  const hCol = shadeCol(pal.grass, 0.78);
-  const skirtY = -0.20;
-  const emitBorderSkirt = (x0, y0, z0, x1, y1, z1, ox0, oz0, ox1, oz1) => {
-    solid.addQuad([x0, y0, z0], [x1, y1, z1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], hCol, 0.06, 0.06);
+  const nearPad = 14;
+  const pad = 92;
+  const hCol = shadeCol(pal.grass, 0.80);
+  const farCol = shadeCol(pal.grass, 0.62);
+  const nearY = -0.10;
+  const skirtY = -0.35;
+  const emitTwoStepSkirt = (x0, y0, z0, x1, y1, z1, nx0, nz0, nx1, nz1, ox0, oz0, ox1, oz1) => {
+    solid.addQuad([x0, y0, z0], [x1, y1, z1], [nx1, nearY, nz1], [nx0, nearY, nz0], hCol, 0.06, 0.06);
+    solid.addQuad([nx0, nearY, nz0], [nx1, nearY, nz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.05);
   };
   for (let ix = 0; ix < NX - 1; ix++) {
     const x0 = ix * step, x1 = (ix + 1) * step;
-    emitBorderSkirt(x1, gridY[ix + 1], 0, x0, gridY[ix], 0, x1, -pad, x0, -pad);
+    emitTwoStepSkirt(x1, gridY[ix + 1], 0, x0, gridY[ix], 0, x1, -nearPad, x0, -nearPad, x1, -pad, x0, -pad);
     const b0 = (NZ - 1) * NX + ix;
-    emitBorderSkirt(x0, gridY[b0], mapH, x1, gridY[b0 + 1], mapH, x0, mapH + pad, x1, mapH + pad);
+    emitTwoStepSkirt(x0, gridY[b0], mapH, x1, gridY[b0 + 1], mapH, x0, mapH + nearPad, x1, mapH + nearPad, x0, mapH + pad, x1, mapH + pad);
   }
   for (let iz = 0; iz < NZ - 1; iz++) {
     const z0 = iz * step, z1 = (iz + 1) * step;
-    emitBorderSkirt(0, gridY[iz * NX], z0, 0, gridY[(iz + 1) * NX], z1, -pad, z0, -pad, z1);
+    emitTwoStepSkirt(0, gridY[iz * NX], z0, 0, gridY[(iz + 1) * NX], z1, -nearPad, z0, -nearPad, z1, -pad, z0, -pad, z1);
     const r0 = iz * NX + (NX - 1);
     const r1 = (iz + 1) * NX + (NX - 1);
-    emitBorderSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + pad, z1, mapW + pad, z0);
+    emitTwoStepSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + nearPad, z1, mapW + nearPad, z0, mapW + pad, z1, mapW + pad, z0);
   }
-  // 4 outer corner apron quads
+  // 4 outer corner apron quads (full 92-unit radius)
   const c00 = gridY[0], c10 = gridY[NX - 1], c01 = gridY[(NZ - 1) * NX], c11 = gridY[NZ * NX - 1];
-  solid.addQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, c00, 0], [-pad, skirtY, 0], hCol, 0.06, 0.06);
-  solid.addQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, 0], [mapW, c10, 0], hCol, 0.06, 0.06);
-  solid.addQuad([-pad, skirtY, mapH], [0, c01, mapH], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], hCol, 0.06, 0.06);
-  solid.addQuad([mapW, c11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], hCol, 0.06, 0.06);
+  solid.addQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, c00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.05);
+  solid.addQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, 0], [mapW, c10, 0], farCol, 0.05, 0.05);
+  solid.addQuad([-pad, skirtY, mapH], [0, c01, mapH], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.05);
+  solid.addQuad([mapW, c11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.05);
+
+  // Count urban tiles to style the outer horizon ring (dense distant quarters vs rural hills/hangars)
+  let urbanTileCount = 0;
+  for (let gy = 0; gy < H; gy++) {
+    for (let gx = 0; gx < W; gx++) {
+      const tt = state.grid[gy]?.[gx]?.type;
+      if (tt === 'building' || tt === 'ruins' || tt === 'urban_block') urbanTileCount++;
+    }
+  }
+  const isUrbanHorizon =
+    urbanTileCount >= 7 ||
+    state.scenarioId === 'bakhmut' ||
+    state.scenarioId === 'avdiivka' ||
+    state.scenarioId === 'mariupol';
+
+  // Extend border roads smoothly out into the horizon apron so highways never terminate abruptly
+  const roadStripCol = shadeCol(pal.road, 0.84);
+  const roadExtLen = 38;
+  for (let gx = 0; gx < W; gx++) {
+    const topT = state.grid[0]?.[gx]?.type;
+    if (topT === 'road' || topT === 'bridge') {
+      const rx = (gx + 0.5) * S;
+      solid.addQuad([rx - 0.68, nearY + 0.04, 0], [rx + 0.68, nearY + 0.04, 0], [rx + 0.68, skirtY + 0.08, -roadExtLen], [rx - 0.68, skirtY + 0.08, -roadExtLen], roadStripCol, 0.08, 0.08);
+    }
+    const botT = state.grid[H - 1]?.[gx]?.type;
+    if (botT === 'road' || botT === 'bridge') {
+      const rx = (gx + 0.5) * S;
+      solid.addQuad([rx - 0.68, nearY + 0.04, mapH], [rx - 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, nearY + 0.04, mapH], roadStripCol, 0.08, 0.08);
+    }
+  }
+  for (let gy = 0; gy < H; gy++) {
+    const leftT = state.grid[gy]?.[0]?.type;
+    if (leftT === 'road' || leftT === 'bridge') {
+      const rz = (gy + 0.5) * S;
+      solid.addQuad([0, nearY + 0.04, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz + 0.68], [0, nearY + 0.04, rz + 0.68], roadStripCol, 0.08, 0.08);
+    }
+    const rightT = state.grid[gy]?.[W - 1]?.type;
+    if (rightT === 'road' || rightT === 'bridge') {
+      const rz = (gy + 0.5) * S;
+      solid.addQuad([mapW, nearY + 0.04, rz - 0.68], [mapW, nearY + 0.04, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz - 0.68], roadStripCol, 0.08, 0.08);
+    }
+  }
+
+  // Procedural 360-degree distant skyline: city panel blocks, factory halls, smokestacks & smoke plumes
+  const horizonRng = makeRng3D(rngBase + 9187);
+  const addDistantBlock = (bx, bz, bw, bh, bd, rotY, isIndustrial) => {
+    const baseY = -0.22;
+    const tone = 0.58 + horizonRng() * 0.24;
+    const wall = isIndustrial
+      ? [0.28 * tone, 0.27 * tone, 0.26 * tone]
+      : [0.34 * tone, 0.33 * tone, 0.31 * tone];
+    const roof = shadeCol(wall, 0.70);
+    solid.addBox(bx, baseY + bh * 0.5, bz, bw, bh, bd, wall, { rotY, spec: 0.05, heat: 0.06 });
+    solid.addBox(bx, baseY + bh + 0.08, bz, bw * 0.96, 0.14, bd * 0.96, roof, { rotY, spec: 0.04, heat: 0.05 });
+    // Dark window bands on taller residential blocks so NVG & optic read genuine urban depth
+    if (!isIndustrial && bh > 2.2) {
+      const bands = bh > 4.2 ? 3 : 2;
+      for (let b = 0; b < bands; b++) {
+        const wy = baseY + 0.75 + (b + 0.4) * ((bh - 1.0) / bands);
+        solid.addBox(bx, wy, bz, bw + 0.06, 0.24, bd + 0.06, [0.11, 0.13, 0.15], { rotY, spec: 0.18, heat: 0.08 });
+      }
+    }
+  };
+
+  let horizonSmokeCount = 0;
+  const ringSides = 4;
+  for (let side = 0; side < ringSides; side++) {
+    const spanLen = (side < 2 ? mapW : mapH) + 26;
+    const count = isUrbanHorizon ? 14 : 9;
+    for (let i = 0; i < count; i++) {
+      const u = (i + 0.25 + horizonRng() * 0.5) / count;
+      const along = -13 + u * spanLen;
+      const outDist = 4.2 + horizonRng() * 24.0;
+      let bx = 0, bz = 0;
+      if (side === 0) { bx = along; bz = -outDist; }
+      else if (side === 1) { bx = along; bz = mapH + outDist; }
+      else if (side === 2) { bx = -outDist; bz = along; }
+      else { bx = mapW + outDist; bz = along; }
+
+      if (isUrbanHorizon) {
+        const roll = horizonRng();
+        if (roll < 0.56) {
+          // 5-9 story Soviet residential slab silhouette
+          const bw = 2.4 + horizonRng() * 2.8;
+          const bd = 1.6 + horizonRng() * 1.4;
+          const bh = 2.4 + horizonRng() * 4.4;
+          addDistantBlock(bx, bz, bw, bh, bd, (horizonRng() - 0.5) * 0.22, false);
+        } else if (roll < 0.82) {
+          // Industrial factory hall + tall smokestack
+          const bw = 3.2 + horizonRng() * 2.6;
+          const bd = 2.2 + horizonRng() * 1.6;
+          const bh = 1.6 + horizonRng() * 1.5;
+          addDistantBlock(bx, bz, bw, bh, bd, (horizonRng() - 0.5) * 0.16, true);
+          if (horizonRng() < 0.55) {
+            const stackH = 4.8 + horizonRng() * 3.8;
+            const sx = bx + bw * 0.36;
+            const sz = bz - bd * 0.25;
+            solid.addCylinder(sx, -0.22 + stackH * 0.5, sz, 0.22, 0.36, stackH, 'y', 7, [0.30, 0.26, 0.24], { spec: 0.06, heat: 0.22 });
+            if (horizonSmokeCount < 7 && outDist < 22) {
+              fireAnchors.push({ x: sx, y: -0.22 + stackH + 0.15, z: sz, intensity: 0.34, smoke: true });
+              horizonSmokeCount++;
+            }
+          }
+        } else {
+          // Distant shelterbelt tree cluster / rubble mound
+          const mw = 2.8 + horizonRng() * 3.0;
+          const mh = 1.0 + horizonRng() * 1.1;
+          solid.addBox(bx, -0.22 + mh * 0.45, bz, mw, mh, 1.8 + horizonRng() * 1.5, shadeCol(pal.tree, 0.68), {
+            rotY: horizonRng() * 1.5,
+            taperTopX: 0.62,
+            taperTopZ: 0.62,
+            spec: 0.04
+          });
+        }
+      } else {
+        // Rural / training ground horizon: rolling hills, windbreaks & occasional hangars
+        const roll = horizonRng();
+        if (roll < 0.65) {
+          const hw = 4.5 + horizonRng() * 5.5;
+          const hh = 0.85 + horizonRng() * 1.45;
+          const hd = 3.6 + horizonRng() * 4.0;
+          solid.addBox(bx, -0.25 + hh * 0.4, bz, hw, hh, hd, shadeCol(pal.grass, 0.72), {
+            rotY: horizonRng() * 1.2,
+            taperTopX: 0.45,
+            taperTopZ: 0.45,
+            spec: 0.04
+          });
+        } else if (roll < 0.88) {
+          const tw = 3.0 + horizonRng() * 3.2;
+          const th = 1.1 + horizonRng() * 1.1;
+          solid.addBox(bx, -0.22 + th * 0.45, bz, tw, th, 1.6 + horizonRng() * 1.2, shadeCol(pal.tree, 0.72), {
+            rotY: horizonRng() * 1.5,
+            taperTopX: 0.58,
+            taperTopZ: 0.58,
+            spec: 0.04
+          });
+        } else {
+          addDistantBlock(bx, bz, 2.8 + horizonRng() * 1.8, 1.4 + horizonRng() * 1.2, 2.0, (horizonRng() - 0.5) * 0.25, true);
+        }
+      }
+    }
+  }
 
   // ═════════════════════════════════════════════════════════════════════════
   // 2. WATER SURFACE, REEDS, BRIDGES, CONFORMING ROADS, CITIES & FOREST CARDS

@@ -3547,13 +3547,19 @@ export class UIManager {
   announcePhase(state) {
     const pa = this._el('phase-announce');
     if (!pa || !state) return;
+    // Never show turn banner during Cinema Demo / Battle Chronicle
+    if (document.body?.classList?.contains('cinema-demo-mode')) {
+      pa.classList.remove('vis');
+      return;
+    }
     const lang = state.lang || this.lang;
     const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
     this._el('pa-title').textContent = `${t(lang, 'hud.turn', { turn: state.turn })} • ${t(lang, tDef.nameKey).toUpperCase()}`;
-    this._el('pa-sub').textContent = t(lang, 'hud.free_turn_hint');
+    const subEl = this._el('pa-sub');
+    if (subEl) subEl.textContent = '';
     pa.classList.add('vis');
     clearTimeout(this._announceTimer);
-    this._announceTimer = setTimeout(() => pa.classList.remove('vis'), 1800);
+    this._announceTimer = setTimeout(() => pa.classList.remove('vis'), 1500);
   }
 
   showCombatPreview(state, attacker, defender, preview) {

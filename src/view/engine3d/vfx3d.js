@@ -961,7 +961,7 @@ export class VfxSystem3D {
     const Vp = shaders.vfx;
     gl.useProgram(Vp.prog);
     gl.uniformMatrix4fv(Vp.u.uVp, false, camera.vpMat);
-    gl.uniform1f(Vp.u.uFlir, isFlir ? 1.0 : 0.0);
+    gl.uniform1f(Vp.u.uFlir, typeof isFlir === 'number' ? isFlir : (isFlir ? 1.0 : 0.0));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, textures.vfxAtlas);
     gl.uniform1i(Vp.u.uVfxTex, 0);

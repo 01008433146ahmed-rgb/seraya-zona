@@ -1332,32 +1332,33 @@ button, select {
 
 #phase-announce {
   position: absolute;
-  top: 42%;
+  top: 52px;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -6px);
   pointer-events: none;
   text-align: center;
-  padding: 12px 26px;
-  background: rgba(11, 15, 20, 0.86);
-  border: 1px solid var(--amber);
-  border-radius: 6px;
+  padding: 5px 16px;
+  background: rgba(11, 15, 20, 0.78);
+  border: 1px solid rgba(245, 198, 92, 0.45);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
   z-index: 12;
   opacity: 0;
-  transition: opacity 0.25s;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 #phase-announce.vis {
   opacity: 1;
+  transform: translate(-50%, 0);
 }
 #phase-announce .pa-title {
-  font-size: 24px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 2px;
+  letter-spacing: 1.6px;
   color: var(--amber);
+  white-space: nowrap;
 }
 #phase-announce .pa-sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--cyan);
+  display: none;
 }
 
 #turn-summary {

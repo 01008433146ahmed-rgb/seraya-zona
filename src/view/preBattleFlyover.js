@@ -570,14 +570,13 @@ export class PreBattleFlyover {
       const overviewU = smoothstep(overviewStartSec, this.sweepEndSec, tSec);
       this.sweepProgress = dwellU;
 
-      // Smooth 185° panoramic arc across the front of the formation:
-      // Starts front-left (-92° = -1.606 rad) -> passes squarely in front (0°) -> sweeps to front-right (+93° = +1.623 rad)
-      // Total arc = 3.229 rad ≈ 185° (zero dizzy 360° centrifuge!)
-      const startTheta = -1.606;
-      const endTheta = 1.623;
+      // Front-inward cinematic arc: camera stays on the staging rear-flank (-fwd ± 42°)
+      // looking OVER our task force INWARD into the deep city blocks & skyline (never facing the empty map edge!).
+      const startTheta = -0.74;
+      const endTheta = 0.74;
       const theta = lerp(startTheta, endTheta, dwellU);
 
-      // Smoothly transition look target through Chapter 1 (Armor) -> Chapter 2 (Infantry) -> Chapter 3 (Drones/EW/Logistics) -> Formation Center
+      // Smoothly transition look target through Chapter 1 (Armor) -> Chapter 2 (Infantry) -> Chapter 3 (Drones/EW/Logistics) -> Formation + City Depth
       const a0 = L.chapterAnchors[0];
       const a1 = L.chapterAnchors[1];
       const a2 = L.chapterAnchors[2];
@@ -593,39 +592,42 @@ export class PreBattleFlyover {
       focusY = lerp(focusY, a2.wy, blend12);
       focusZ = lerp(focusZ, a2.wz, blend12);
 
-      // Final 1.35s pulls focus smoothly back onto full formation center with urban skyline & smoke behind
-      focusX = lerp(focusX, L.centerWx + L.fwdX * 1.4, overviewU);
+      // Push gaze slightly forward into the urban district ahead so city ruins & smoke frame the background
+      const cityLead = lerp(1.65, 3.35, overviewU);
+      focusX = lerp(focusX, L.centerWx, overviewU) + L.fwdX * cityLead;
       focusY = lerp(focusY, L.centerWy, overviewU);
-      focusZ = lerp(focusZ, L.centerWz + L.fwdY * 1.4, overviewU);
+      focusZ = lerp(focusZ, L.centerWz, overviewU) + L.fwdY * cityLead;
 
-      // Camera orbits at calm, readable viewing distance along the front-facing 185° arc
-      const baseRad = clamp((L.formationRadius || 3.0) + 4.3, 6.8, 11.2);
-      const arcRad = lerp(baseRad * 0.90, baseRad * 1.02, Math.sin(dwellU * Math.PI));
-      const grandRad = baseRad * 1.42;
+      // Camera stays on the staging side (-fwd) sweeping across the flanks while looking inward
+      const baseRad = clamp((L.formationRadius || 3.0) + 4.4, 7.0, 11.4);
+      const arcRad = lerp(baseRad * 0.92, baseRad * 1.04, Math.sin(dwellU * Math.PI));
+      const grandRad = baseRad * 1.38;
       const curRad = lerp(arcRad, grandRad, overviewU);
 
-      const dirX = L.fwdX * Math.cos(theta) + L.rightX * Math.sin(theta);
-      const dirZ = L.fwdY * Math.cos(theta) + L.rightY * Math.sin(theta);
+      const backX = -L.fwdX;
+      const backZ = -L.fwdY;
+      const dirX = backX * Math.cos(theta) + L.rightX * Math.sin(theta);
+      const dirZ = backZ * Math.cos(theta) + L.rightY * Math.sin(theta);
 
       // Gentle gimbal stabilization sway (slow, heavy cinema drone feel)
       const swayX = Math.sin(timeSec * 0.95) * 0.08;
       const swayY = Math.cos(timeSec * 0.78) * 0.06;
       const roll = Math.sin(timeSec * 0.72) * 0.014 * (1 - overviewU * 0.8);
 
-      // Eye altitude stays strictly in comfortable 4.5–6.5m showcase band, rising to ~8.6m for grand overview!
-      const bandHeight = lerp(4.75, 6.35, smoothstep(0.0, 0.85, rawU));
-      const eyeHeight = lerp(bandHeight, 8.65, overviewU);
+      // Eye altitude stays strictly in comfortable 4.6–6.4m showcase band, rising to ~8.8m for grand overview!
+      const bandHeight = lerp(4.65, 6.25, smoothstep(0.0, 0.85, rawU));
+      const eyeHeight = lerp(bandHeight, 8.85, overviewU);
 
       // Orbit center tracks halfway between formation center and active chapter anchor so close-ups feel intimate!
-      const pivotX = lerp(L.centerWx, focusX, 0.48 * (1 - overviewU));
-      const pivotZ = lerp(L.centerWz, focusZ, 0.48 * (1 - overviewU));
+      const pivotX = lerp(L.centerWx, focusX - L.fwdX * cityLead, 0.42 * (1 - overviewU));
+      const pivotZ = lerp(L.centerWz, focusZ - L.fwdY * cityLead, 0.42 * (1 - overviewU));
 
       const eyeX = pivotX + dirX * curRad + L.rightX * swayX;
       const eyeY = L.centerWy + eyeHeight + swayY;
       const eyeZ = pivotZ + dirZ * curRad + L.rightY * swayX;
 
       const tgtX = focusX;
-      const tgtY = focusY + lerp(0.95, 0.65, overviewU);
+      const tgtY = focusY + lerp(0.88, 0.62, overviewU);
       const tgtZ = focusZ;
 
       const up = [Math.sin(roll) * L.rightX, Math.cos(roll), Math.sin(roll) * L.rightY];
@@ -749,31 +751,35 @@ export class PreBattleFlyover {
           });
         }
 
-        // Place highlighted (active chapter) cards FIRST so they claim prime screen space,
-        // then resolve ALL bounding-box collisions cleanly across the viewport!
+        // Strictly cap simultaneous visible cards to max 3 focused cards (zero 8-card staircase clutter!)
         items.sort((a, b) => {
           if (a.isHighlighted !== b.isHighlighted) return a.isHighlighted ? -1 : 1;
-          if (Math.abs(b.focusWeight - a.focusWeight) > 0.05) return b.focusWeight - a.focusWeight;
-          return a.proj.x - b.proj.x;
+          if (Math.abs(b.focusWeight - a.focusWeight) > 0.04) return b.focusWeight - a.focusWeight;
+          return Math.abs(a.proj.x - W * 0.5) - Math.abs(b.proj.x - W * 0.5);
         });
+        const maxVisibleCards = 3;
+        const focusedItems = items
+          .filter((it) => it.isHighlighted || it.focusWeight > 0.25)
+          .slice(0, maxVisibleCards);
+        const visibleItems = focusedItems.length > 0 ? focusedItems : items.slice(0, Math.min(2, items.length));
 
         const placedBoxes = [];
         const resolved = [];
-        const padEdge = 14;
-        const maxBottomY = H - 54;
+        const padEdge = 16;
+        const maxBottomY = H - 56;
 
         const collides = (x, y, w, h) => {
           for (let k = 0; k < placedBoxes.length; k++) {
             const p = placedBoxes[k];
-            if (x < p.x + p.w + 8 && x + w + 8 > p.x && y < p.y + p.h + 6 && y + h + 6 > p.y) {
+            if (x < p.x + p.w + 10 && x + w + 10 > p.x && y < p.y + p.h + 8 && y + h + 8 > p.y) {
               return p;
             }
           }
           return null;
         };
 
-        for (let i = 0; i < items.length; i++) {
-          const it = items[i];
+        for (let i = 0; i < visibleItems.length; i++) {
+          const it = visibleItems[i];
           const minTopY = it.proj.x < 560 ? 96 : 78;
           const prefX = clamp(Math.round(it.proj.x - it.boxW * 0.5), padEdge, Math.max(padEdge, W - it.boxW - padEdge));
           const prefY = clamp(Math.round(it.proj.y - it.boxH - 18), minTopY, Math.max(minTopY, maxBottomY - it.boxH));

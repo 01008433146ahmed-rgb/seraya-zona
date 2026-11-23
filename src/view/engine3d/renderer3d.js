@@ -1834,7 +1834,9 @@ export class Renderer3D {
     const az = uiState.abilityZone || null;
     const azSig = az ? `${az.kind}:${az.castRange}:${az.borderTiles?.length || 0}:${az.targetTiles?.length || 0}` : '';
     const rhSig = uiState.reconHoverTiles ? `${hov?.x},${hov?.y}:${uiState.reconHoverTiles.length}` : '';
-    const isFlir = uiState.cameraMode === 'flir';
+    const camModeOv = uiState.cameraMode || 'optic';
+    const isFlir = camModeOv === 'flir';
+    const isNvg = camModeOv === 'flir_green';
     const step1Unit = !isHqMode && guideStep && guideStep.unitId != null && sel?.uid !== guideStep.unitId
       ? (state.units || []).find((u) => u && u.alive && u.uid === guideStep.unitId) || null
       : null;
@@ -1848,7 +1850,7 @@ export class Renderer3D {
     const activePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups.filter((p) => p && !p.collected) : [];
     const pickupSig = activePickups.map((p) => `${p.x},${p.y}:${p.typeId}`).join(',');
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const sig = `${state.turn}:${actMode}:${isFlir ? 1 : 0}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${sel?.uid || -1}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -1959,8 +1961,8 @@ export class Renderer3D {
                   ? -0.14
                   : 0.18;
             const hasCache = pickupSet.has(`${gx},${gy}`);
-            const fogCol3d = isFlir ? [0.09, 0.11, 0.14] : [0.03, 0.05, 0.08];
-            const fogAlpha3d = hasCache ? 0.18 : (isFlir ? 0.42 : 0.54);
+            const fogCol3d = isNvg ? [0.008, 0.032, 0.014] : isFlir ? [0.09, 0.11, 0.14] : [0.03, 0.05, 0.08];
+            const fogAlpha3d = hasCache ? 0.18 : (isNvg ? 0.42 : isFlir ? 0.42 : 0.54);
             batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
           }
         }
@@ -3146,8 +3148,10 @@ export class Renderer3D {
       this._pickupScenes = nextScenes;
     }
 
-    // 4. Shadow Map Pass (2048x2048 PCF soft shadows; skip in FLIR)
-    const useShadow = !isFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
+    // 4. Shadow Map Pass (2048x2048 PCF soft shadows; keep active in Optic & NVG Green, skip only in WHOT FLIR!)
+    const isWhiteFlir = flirModeVal > 0.5 && flirModeVal < 1.5;
+    const isNvgGreen = flirModeVal > 1.5;
+    const useShadow = !isWhiteFlir && this._drawShadowPass(state, light.lightDir, shadowDrawList);
 
     // 4b. Collect up to 4 Live Dynamic Frontline Point Lights (Explosions, Muzzle Flashes, Burning Ruins & Damaged Rooms!)
     const dynLights = this._collectDynamicLights(state, timeSec);
@@ -3158,7 +3162,8 @@ export class Renderer3D {
 
     // 5. Main Camera Pass
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    if (isFlir) gl.clearColor(0.025, 0.032, 0.044, 1);
+    if (isNvgGreen) gl.clearColor(0.010, 0.038, 0.016, 1);
+    else if (isWhiteFlir) gl.clearColor(0.025, 0.032, 0.044, 1);
     else gl.clearColor(light.skyClear[0], light.skyClear[1], light.skyClear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -3176,7 +3181,7 @@ export class Renderer3D {
     gl.uniform3fv(P.u.uFogCol, light.fogCol);
     gl.uniform1f(P.u.uFogStart, flyStep.staged ? light.fogStart * 0.58 : light.fogStart);
     gl.uniform1f(P.u.uFogEnd, flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd);
-    gl.uniform1f(P.u.uFlir, isFlir ? 1.0 : 0.0);
+    gl.uniform1f(P.u.uFlir, flirModeVal);
     gl.uniform1f(P.u.uUseShadow, useShadow ? 1.0 : 0.0);
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
     gl.uniform1f(P.u.uAlpha, 1.0);
@@ -3305,7 +3310,7 @@ export class Renderer3D {
       gl.uniform3fv(Fp.u.uFogCol, light.fogCol);
       gl.uniform1f(Fp.u.uFogStart, light.fogStart);
       gl.uniform1f(Fp.u.uFogEnd, light.fogEnd);
-      gl.uniform1f(Fp.u.uFlir, isFlir ? 1.0 : 0.0);
+      gl.uniform1f(Fp.u.uFlir, flirModeVal);
       gl.uniform4fv(Fp.u.uOcclStart, occlStart);
       gl.uniform4fv(Fp.u.uOcclEnd, occlEnd);
       gl.activeTexture(gl.TEXTURE0);
@@ -3331,7 +3336,7 @@ export class Renderer3D {
       gl.uniform1f(Wp.u.uFogStart, light.fogStart);
       gl.uniform1f(Wp.u.uFogEnd, light.fogEnd);
       gl.uniform1f(Wp.u.uTime, timeSec);
-      gl.uniform1f(Wp.u.uFlir, isFlir ? 1.0 : 0.0);
+      gl.uniform1f(Wp.u.uFlir, flirModeVal);
       gl.uniform1f(Wp.u.uFrozen, state.weather === 'winter_frost' ? 1.0 : 0.0);
       const l0 = dynLights[0];
       gl.uniform4f(Wp.u.uDynPos0, l0.x, l0.y, l0.z, l0.r);
@@ -3360,7 +3365,7 @@ export class Renderer3D {
 
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
     if (this.vfx) {
-      this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, this._fireAnchors, isFlir);
+      this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, this._fireAnchors, flirModeVal);
     }
 
     // 7. 3D Tactical Markup + Volumetric Violet 3D EW Jammer Domes Pass
