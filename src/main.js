@@ -83,7 +83,8 @@ import {
   classifyFpvTargetProfile,
   pickFirstTurnSquad,
   pickNextPrioritySquad,
-  sortSquadsByTacticalPriority
+  sortSquadsByTacticalPriority,
+  diagnoseBuildingClick
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
@@ -3453,6 +3454,22 @@ export class GameLoop {
     }
     const tile = getTile(s, x, y);
     if (!tile) return;
+
+    // Honest building / urban_block diagnosis using src/core/ passability truth (never lies about "Vehicles" for Infantry/Sappers!)
+    if (tile.type === 'building' || tile.type === 'urban_block') {
+      const diag = diagnoseBuildingClick(s, su, x, y);
+      if (diag) {
+        this.ui.showClickFeedback(
+          screenX,
+          screenY,
+          t(lang, diag.titleKey, diag.params || {}),
+          t(lang, diag.adviceKey, diag.params || {}),
+          diag.level || 'warn'
+        );
+        return;
+      }
+    }
+
     if (fogged && (s.highlights?.move?.length || 0) > 0 && !Number.isFinite(MapEngine.getMoveCost(s, su, x, y))) {
       this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
       return;
@@ -3461,8 +3478,6 @@ export class GameLoop {
     if (!Number.isFinite(moveCost)) {
       if (tile.type === 'water') {
         this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_water_t'), t(lang, 'click.impassable_water_a'), 'warn');
-      } else if (tile.type === 'building' || tile.type === 'urban_block') {
-        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_bldg_t'), t(lang, 'click.impassable_bldg_a'), 'warn');
       } else {
         this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_t'), t(lang, 'click.impassable_a'), 'warn');
       }

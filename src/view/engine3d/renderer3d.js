@@ -2011,7 +2011,7 @@ export class Renderer3D {
     const smartOn = uiState.smartHqAuto !== false;
     const magT = uiState.coverMagnetTile || null;
     const magSig = magT ? `${magT.x},${magT.y}` : '';
-    const mvTierSig = mv.map((m) => m.smartTier ? m.smartTier[0] : 'n').join('');
+    const mvTierSig = mv.map((m) => `${m.smartTier ? m.smartTier[0] : 'n'}${m.canMineAfterMove ? 'm' : ''}`).join('');
     const arg = uiState.attackRangeGrid || null;
     const harg = uiState.hoverAttackRangeGrid || null;
     const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
@@ -2081,6 +2081,10 @@ export class Renderer3D {
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.22, 0.44, 0.34], 0, 0.08, 0.28));
       } else {
         batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.16, 0.84, 0.42], 0, 0.20, 0.82));
+      }
+      // Inner cyan contour for Sapper (eng) tiles where remaining AP after move is STILL enough to lay a mine!
+      if (m.canMineAfterMove) {
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S * 0.78, [0.10, 0.90, 0.98], 0, 0.05, 0.98));
       }
     }
 

@@ -8024,6 +8024,88 @@ button, select {
   line-height: 1.3;
 }
 
+/* Bottom-Center Sapper & Infantry Ability Toolbar (Block 3) */
+.center-ability-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 240px);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(9, 14, 23, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+.cbar-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 122px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(74, 222, 128, 0.48);
+  background: linear-gradient(180deg, rgba(22, 46, 38, 0.92) 0%, rgba(14, 29, 26, 0.95) 100%);
+  color: #f1f5f9;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.15s, background 0.15s;
+}
+.cbar-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #6ee7b7;
+  background: linear-gradient(180deg, rgba(28, 64, 52, 0.96) 0%, rgba(17, 38, 34, 0.98) 100%);
+}
+.cbar-btn-mine { border-color: rgba(34, 211, 238, 0.65); }
+.cbar-btn-disarm { border-color: rgba(56, 189, 248, 0.65); }
+.cbar-btn-drill {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: linear-gradient(180deg, rgba(42, 36, 18, 0.9) 0%, rgba(26, 22, 12, 0.95) 100%);
+}
+.cbar-btn.active-toggle {
+  border-color: #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+}
+.cbar-btn.cbar-disabled,
+.cbar-btn:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  border-color: rgba(100, 116, 139, 0.38);
+  background: rgba(15, 23, 42, 0.85);
+}
+.cbar-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.cbar-cost {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+.cbar-disabled .cbar-cost {
+  color: #94a3b8;
+}
+.cbar-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+
 
 /* ═══════════════════════════════════════════════════════════════════════════
    BLOCK 4: STRICT MILITARY MAIN MENU, MONOCHROME SVG ICONS & TRAINING DRAWER

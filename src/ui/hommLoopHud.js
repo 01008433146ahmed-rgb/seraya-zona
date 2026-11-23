@@ -379,10 +379,18 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
       pickupType: pickupHere.kind
     };
   } else if (def.chassis === 'foot' && (dType === 'building' || dType === 'urban_block' || dType === 'ruins')) {
+    const garrison = getUnitAt(state, goalX, goalY);
+    const hasEnemyGarrison = Boolean(
+      garrison &&
+      garrison.alive &&
+      garrison.team !== 'player' &&
+      (garrison.spotted || state.fog?.player?.[goalY]?.[goalX] === 0)
+    );
     tip = {
       x: goalX,
       y: goalY,
-      kind: 'assault_bldg',
+      kind: hasEnemyGarrison ? 'assault_bldg' : 'occupy_bldg',
+      hasEnemyGarrison,
       coverBonusPct: dType === 'ruins' ? 25 : 35
     };
   } else if (def.chassis === 'foot' && (dType === 'trench' || dType === 'bunker')) {

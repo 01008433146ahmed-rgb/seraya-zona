@@ -4834,9 +4834,16 @@ export class Renderer {
         let tipLabel = '';
         let tipAccent = '#4ade80';
         let tipBg = 'rgba(9, 20, 18, 0.94)';
-        if (trailTip.kind === 'assault_bldg') {
-          tipLabel = t(lang, 'homm.tip_assault_bldg', { pct: trailTip.coverBonusPct || 35 });
-          tipAccent = '#4ade80';
+        if (trailTip.kind === 'occupy_bldg') {
+          tipLabel = t(lang, 'homm.tip_occupy_bldg', { pct: trailTip.coverBonusPct || 35 });
+          tipAccent = '#34d399';
+        } else if (trailTip.kind === 'assault_bldg') {
+          const occNow = getUnitAt(state, trailTip.x, trailTip.y);
+          const hasEnemyNow = Boolean(occNow && occNow.alive && occNow.team !== 'player');
+          tipLabel = hasEnemyNow
+            ? t(lang, 'homm.tip_assault_bldg')
+            : t(lang, 'homm.tip_occupy_bldg', { pct: trailTip.coverBonusPct || 35 });
+          tipAccent = hasEnemyNow ? '#f97316' : '#34d399';
         } else if (trailTip.kind === 'trench') {
           tipLabel = t(lang, 'homm.tip_trench', { pct: trailTip.coverBonusPct || 25 });
           tipAccent = '#4ade80';
@@ -5728,6 +5735,15 @@ export class Renderer {
       stroke: 'rgba(74, 222, 128, 0.72)',
       lineWidth: 1.7
     });
+    const canMineMoves = (hi.move || []).filter((m) => m && m.canMineAfterMove);
+    if (canMineMoves.length > 0) {
+      this._drawTileSetZone(ctx, state, canMineMoves, {
+        fill: 'rgba(34, 211, 238, 0.06)',
+        stroke: 'rgba(34, 211, 238, 0.92)',
+        lineWidth: 2.0,
+        dashed: false
+      });
+    }
     this._drawTileSetZone(ctx, state, hi.attack, {
       fill: `rgba(239, 68, 68, ${(0.09 + pulse * 0.03).toFixed(3)})`,
       stroke: 'rgba(248, 113, 113, 0.86)',

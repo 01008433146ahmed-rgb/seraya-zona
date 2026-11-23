@@ -6,6 +6,7 @@ import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
+import { buildCenterAbilityBarSpecs } from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
   BattleBriefingGuide,
@@ -142,6 +143,7 @@ export class UIManager {
     this._el('cmd-more-panel')?.classList.remove('open');
     this._el('btn-deploy-vanguard')?.classList.add('hidden');
     this._el('btn-supply-follow')?.classList.add('hidden');
+    this._el('center-ability-bar')?.classList.add('hidden');
     this._el('guide-banner')?.classList.add('hidden');
     this._el('mode-banner')?.classList.add('hidden');
     this._el('missions-drawer')?.classList.add('hidden');
@@ -3142,6 +3144,7 @@ export class UIManager {
       : '';
 
     if (!u || !u.alive) {
+      this._el('center-ability-bar')?.classList.add('hidden');
       box.innerHTML =
         enemyScanHtml +
         `<div class="insp-empty-hint">${t(lang, 'hud.select_unit')}</div>`;
@@ -3384,12 +3387,14 @@ export class UIManager {
   _renderUnitActions(state, u, def, uiState) {
     const wrap = this._el('unit-actions');
     const secWrap = this._el('unit-actions-secondary');
+    const centerBar = this._el('center-ability-bar');
     if (!wrap) return;
     const lang = state.lang || this.lang;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over && u.team === 'player';
     if (!isPlayerTurn) {
       wrap.classList.add('hidden');
       secWrap?.classList.add('hidden');
+      centerBar?.classList.add('hidden');
       return;
     }
 
@@ -3559,6 +3564,49 @@ export class UIManager {
             this.handlers.onUnitAction?.(act.id);
           });
           secWrap.appendChild(btn);
+        }
+      }
+    }
+
+    // Bottom-center Engineer / Infantry Ability Bar with explicit src/core/ AP step prices & shortfall subtext
+    if (centerBar) {
+      const specs = buildCenterAbilityBarSpecs(state, u, uiState);
+      if (!specs.length || uiState?.cinemaDemoActive) {
+        centerBar.classList.add('hidden');
+      } else {
+        centerBar.classList.remove('hidden');
+        centerBar.innerHTML = '';
+        for (const sp of specs) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.id = `cbar-action-${sp.id}`;
+          btn.className = `cbar-btn ${sp.cls || ''}${sp.active ? ' active-toggle' : ''}${sp.disabled ? ' cbar-disabled' : ''}`;
+          btn.disabled = Boolean(sp.disabled);
+
+          const costBadge = sp.allAp
+            ? t(lang, 'cbar.ap_all')
+            : (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost }));
+
+          let subHtml = '';
+          if (sp.shortfall) {
+            const subKey = sp.shortfall.need === 1 ? 'cbar.need_step_one' : 'cbar.need_steps';
+            subHtml = `<span class="cbar-sub">${t(lang, subKey, sp.shortfall)}</span>`;
+          } else if (sp.reasonKey) {
+            subHtml = `<span class="cbar-sub">${t(lang, sp.reasonKey)}</span>`;
+          }
+
+          btn.innerHTML = `
+            <span class="cbar-main">
+              <span class="cbar-lbl">${t(lang, sp.labelKey)}</span>
+              <span class="cbar-cost">[${costBadge}]</span>
+            </span>${subHtml}`;
+
+          btn.addEventListener('click', () => {
+            if (sp.disabled) return;
+            this.handlers.onUiClick?.();
+            this.handlers.onUnitAction?.(sp.id);
+          });
+          centerBar.appendChild(btn);
         }
       }
     }

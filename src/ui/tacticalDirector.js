@@ -17,7 +17,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js';
-import { getUnitType, HQ_SUPPORT } from '../core/config.js';
+import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, GAME_CONSTANTS, VETERAN_TRAITS } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 
@@ -370,6 +370,29 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
   const forbiddenTiles = [];
   const emeraldCoverTiles = [];
   const dimSpawnTiles = [];
+  const canMineTiles = [];
+
+  const uDef = getUnitType(unit.typeId);
+  const canLayMineUnit = Boolean(!unit.acted && (unit.typeId === 'eng' || uDef?.abilities?.includes('lay_mine')));
+  const sapperDiscount = unit.traits?.includes('sapper_expert')
+    ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
+    : 0;
+  const mineApCost = Math.max(1, (GAME_CONSTANTS.LAY_MINE_AP_COST || 2) - sapperDiscount);
+
+  const hasAdjacentMineSpot = (gx, gy) => {
+    const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    for (let d = 0; d < dirs.length; d++) {
+      const nx = gx + dirs[d][0];
+      const ny = gy + dirs[d][1];
+      if (!isInBounds(state, nx, ny)) continue;
+      const nt = getTile(state, nx, ny);
+      if (!nt || (nt.type !== 'grass' && nt.type !== 'crater' && nt.type !== 'road')) continue;
+      const occ = getUnitAt(state, nx, ny);
+      if (occ && occ.uid !== unit.uid) continue;
+      return true;
+    }
+    return false;
+  };
 
   for (let i = 0; i < reachableTiles.length; i++) {
     const m = reachableTiles[i];
@@ -407,14 +430,27 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
       }
     }
 
+    const apAfter = Math.max(0, Number(((unit.ap || 0) - (m.cost || 0)).toFixed(2)));
+    const canMineAfterMove = Boolean(
+      canLayMineUnit &&
+      tier !== 'forbidden' &&
+      apAfter >= mineApCost - 1e-6 &&
+      hasAdjacentMineSpot(m.x, m.y)
+    );
+    if (canMineAfterMove) {
+      canMineTiles.push({ x: m.x, y: m.y, apAfter });
+    }
+
     annotated.push({
       ...m,
       smartTier: tier,
-      forbidReason
+      forbidReason,
+      apAfter,
+      canMineAfterMove
     });
   }
 
-  return { annotated, forbiddenTiles, emeraldCoverTiles, dimSpawnTiles };
+  return { annotated, forbiddenTiles, emeraldCoverTiles, dimSpawnTiles, canMineTiles };
 }
 
 /**
@@ -567,6 +603,224 @@ export function auditEndTurnSafety(state, team = 'player', smartHqAuto = true) {
     safe: exposedRearUnits.length === 0,
     exposedRearUnits
   };
+}
+
+/**
+ * Pure honest diagnosis for clicking a `building` or `urban_block` tile outside `reachable` (Block 3):
+ * Strictly follows `src/core/` passability truth (foot/uav_crew CAN enter `building`; only vehicles cannot;
+ * `urban_block` is an impassable barrier for all ground units).
+ * NEVER lies about "Vehicles cannot enter buildings" when Infantry or Sappers are selected!
+ */
+export function diagnoseBuildingClick(state, unit, x, y) {
+  if (!state || !unit) return null;
+  const tile = getTile(state, x, y);
+  if (!tile || (tile.type !== 'building' && tile.type !== 'urban_block')) return null;
+
+  const uDef = getUnitType(unit.typeId);
+  const chassisId = uDef?.chassis || unit.chassis || 'foot';
+  const chassis = CHASSIS[chassisId] || CHASSIS.foot;
+  const terrain = TERRAIN[tile.type];
+
+  // Vehicle attempting to enter building or urban_block -> honest vehicle message
+  if (chassis?.isVehicle && !terrain?.vehiclePassable) {
+    return {
+      kind: 'vehicle_building',
+      titleKey: 'click.impassable_bldg_t',
+      adviceKey: 'click.impassable_bldg_a',
+      params: {},
+      level: 'warn'
+    };
+  }
+
+  // Foot / UAV crew clicking an impassable solid `urban_block` (not an enterable tactical strongpoint)
+  if (tile.type === 'urban_block' && !terrain?.footPassable) {
+    if (unit.typeId === 'eng') {
+      return {
+        kind: 'sapper_street',
+        titleKey: 'click.sapper_street_t',
+        adviceKey: 'click.sapper_street_a',
+        params: {},
+        level: 'info'
+      };
+    }
+    return {
+      kind: 'urban_block_sealed',
+      titleKey: 'click.urban_block_t',
+      adviceKey: 'click.urban_block_a',
+      params: {},
+      level: 'info'
+    };
+  }
+
+  // Foot / UAV crew clicking a real enterable `building` (src/core/ permits entry, cost = 2 AP + elev)
+  if (tile.type === 'building' && terrain?.footPassable && !chassis?.isVehicle) {
+    const occ = getUnitAt(state, x, y);
+    if (occ && occ.uid !== unit.uid) {
+      if (occ.team !== unit.team) {
+        return {
+          kind: 'building_enemy',
+          titleKey: 'click.bldg_enemy_t',
+          adviceKey: 'click.bldg_enemy_a',
+          params: {},
+          level: 'warn'
+        };
+      }
+      return {
+        kind: 'building_ally',
+        titleKey: 'click.impassable_t',
+        adviceKey: 'click.impassable_a',
+        params: {},
+        level: 'info'
+      };
+    }
+
+    const pathRes = MapEngine.findPath(state, unit, x, y);
+    if (pathRes.reachable && pathRes.cost > (unit.ap || 0) + 1e-6) {
+      const need = Math.ceil(pathRes.cost);
+      const left = Math.max(0, Math.floor(unit.ap || 0));
+      return {
+        kind: 'building_need_ap',
+        titleKey: 'click.bldg_need_ap_t',
+        adviceKey: 'click.bldg_need_ap_a',
+        params: { need, left },
+        level: 'warn'
+      };
+    }
+    return {
+      kind: 'building_blocked',
+      titleKey: 'click.bldg_blocked_t',
+      adviceKey: 'click.bldg_blocked_a',
+      params: {},
+      level: 'warn'
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Pure helper (Node-testable): build exact core-truth ability buttons with AP costs & shortfall subtexts
+ * for the bottom-center Engineer / Infantry Command Bar (Block 3).
+ */
+export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || state.activeTeam !== 'player' || state.over) {
+    return [];
+  }
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return [];
+  // Dedicated bottom-center ability dock for Sappers & Infantry squads
+  if (!['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId)) return [];
+
+  const ab = def.abilities || [];
+  const tile = getTile(state, unit.x, unit.y);
+  const tType = tile?.type || 'grass';
+  const discount = unit.traits?.includes('sapper_expert')
+    ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
+    : 0;
+  const engCost = (base) => Math.max(1, base - discount);
+  const curAp = Math.max(0, Math.floor(unit.ap || 0));
+  const rawAp = unit.ap || 0;
+  const specs = [];
+
+  // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
+  if (ab.includes('lay_mine')) {
+    const cost = engCost(GAME_CONSTANTS.LAY_MINE_AP_COST || 2);
+    const hasAp = rawAp >= cost - 1e-6;
+    specs.push({
+      id: 'engineer_mine',
+      labelKey: 'cbar.lay_mine',
+      apCost: cost,
+      allAp: false,
+      disabled: !hasAp,
+      shortfall: !hasAp ? { need: cost, left: curAp } : null,
+      cls: 'cbar-btn-mine',
+      active: state.activeActionMode === 'engineer_mine'
+    });
+  }
+
+  // 2. Build Trench (eng, inf) — exact core AP cost: GAME_CONSTANTS.BUILD_TRENCH_AP_COST (3 AP, 2 with sapper_expert)
+  if (ab.includes('build_trench')) {
+    const cost = engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST || 3);
+    const terrainOk = tType === 'grass' || tType === 'crater';
+    const hasAp = rawAp >= cost - 1e-6;
+    specs.push({
+      id: 'engineer_trench',
+      labelKey: 'cbar.build_trench',
+      apCost: cost,
+      allAp: false,
+      disabled: !hasAp || !terrainOk,
+      shortfall: !hasAp ? { need: cost, left: curAp } : null,
+      reasonKey: hasAp && !terrainOk ? 'cbar.need_open_ground' : null,
+      cls: 'cbar-btn-trench',
+      active: state.activeActionMode === 'engineer_trench'
+    });
+  }
+
+  // 3. Disarm Mine (eng) — exact core AP cost: GAME_CONSTANTS.DISARM_MINE_AP_COST (1 AP)
+  if (ab.includes('clear_mine')) {
+    const cost = engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST || 1);
+    let hasNearbyMine = false;
+    for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const mt = getTile(state, unit.x + dx, unit.y + dy);
+      if (
+        mt &&
+        mt.type === 'minefield' &&
+        (mt.mineOwner === 'player' || (Array.isArray(mt.mineDetectedBy) && mt.mineDetectedBy.includes('player')))
+      ) {
+        hasNearbyMine = true;
+        break;
+      }
+    }
+    const hasAp = rawAp >= cost - 1e-6;
+    specs.push({
+      id: 'engineer_disarm',
+      labelKey: 'cbar.disarm_mine',
+      apCost: cost,
+      allAp: false,
+      disabled: !hasAp || !hasNearbyMine,
+      shortfall: !hasAp ? { need: cost, left: curAp } : null,
+      reasonKey: hasAp && !hasNearbyMine ? 'cbar.no_mines_near' : null,
+      cls: 'cbar-btn-disarm',
+      active: state.activeActionMode === 'engineer_disarm'
+    });
+  }
+
+  // 4. Build Bunker (eng) — exact core AP cost: GAME_CONSTANTS.BUILD_BUNKER_AP_COST (3 AP, 2 with sapper_expert)
+  if (ab.includes('build_bunker')) {
+    const cost = engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST || 3);
+    const terrainOk = tType === 'grass' || tType === 'crater' || tType === 'trench';
+    const hasAp = rawAp >= cost - 1e-6;
+    specs.push({
+      id: 'engineer_bunker',
+      labelKey: 'cbar.build_bunker',
+      apCost: cost,
+      allAp: false,
+      disabled: !hasAp || !terrainOk,
+      shortfall: !hasAp ? { need: cost, left: curAp } : null,
+      reasonKey: hasAp && !terrainOk ? 'cbar.need_open_ground' : null,
+      cls: 'cbar-btn-bunker',
+      active: state.activeActionMode === 'engineer_bunker'
+    });
+  }
+
+  // 5. Drill / Entrench in place (consumes ALL remaining AP, requires >= 1 AP & !acted)
+  if (!def.oneShot) {
+    const hasAp = rawAp >= 1 && !unit.acted;
+    const armedConfirm = uiState?.antiGrailArmedUid === unit.uid;
+    specs.push({
+      id: 'drill_entrench',
+      labelKey: armedConfirm ? 'homm.antigrail_btn_confirm' : 'cbar.drill',
+      apCost: null,
+      allAp: true,
+      disabled: !hasAp,
+      shortfall: rawAp < 1 ? { need: 1, left: curAp } : null,
+      reasonKey: rawAp >= 1 && unit.acted ? 'cbar.already_acted' : null,
+      cls: armedConfirm ? 'cbar-btn-armed' : 'cbar-btn-drill',
+      active: false
+    });
+  }
+
+  return specs;
 }
 
 
