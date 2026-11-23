@@ -108,7 +108,8 @@ import {
   canUnitActInTact,
   canDeferToAmbushTact4,
   planSafeAutoSupplyTurn,
-  applySafeTruckResupply
+  applySafeTruckResupply,
+  evaluateSectorCollapseVictory
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
@@ -2309,7 +2310,7 @@ export class GameLoop {
       setActionMode(this.state, 'normal');
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
-      const vic = CombatSystem.checkVictory(this.state);
+      const vic = this._checkVictoryWithSectorCollapse(this.state);
       if (vic?.over || this.state.over) {
         this._finishMatch();
       } else if (res?.ok) {
@@ -2747,7 +2748,7 @@ export class GameLoop {
 
       if (this._matchSession !== session || !this.inGame || !this.state) return;
 
-      const vic = CombatSystem.checkVictory(this.state);
+      const vic = this._checkVictoryWithSectorCollapse(this.state);
       if (vic?.over || this.state.over) {
         this.aiRunning = false;
         this.uiState.aiRunning = false;
@@ -3218,6 +3219,12 @@ export class GameLoop {
     this.ui.hideCombatPreview();
   }
 
+  _checkVictoryWithSectorCollapse(s = this.state) {
+    if (!s) return { over: false, winner: null, winReasonKey: null };
+    evaluateSectorCollapseVictory(s, damageTracker);
+    return CombatSystem.checkVictory(s);
+  }
+
   _finishMatch() {
     this._pendingVictoryAfterFpv = false;
     if (!this.state) return;
@@ -3340,7 +3347,7 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         if (mode === 'hq_satellite') this._showPraise('praise.sat_good', '🛰');
         else this._showPraise('praise.hit_good', '💥');
-        const vic = CombatSystem.checkVictory(s);
+        const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) {
           this._finishMatch();
         } else if (this._prevSelectedUnitIdBeforeHq != null) {
@@ -3794,7 +3801,7 @@ export class GameLoop {
           this._recomputeHighlights();
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
-          const vic = CombatSystem.checkVictory(s);
+          const vic = this._checkVictoryWithSectorCollapse(s);
           if (vic?.over || s.over) {
             if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
               this._pendingVictoryAfterFpv = true;
@@ -3954,7 +3961,7 @@ export class GameLoop {
         if ((su.ap || 0) < 1 && revealedN === 0) {
           this._autoFrameSimpleCamera(false);
         }
-        const vic = CombatSystem.checkVictory(s);
+        const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
         else this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
         return;
@@ -4014,7 +4021,7 @@ export class GameLoop {
         if ((su.ap || 0) < 1) {
           this._autoFrameSimpleCamera(false);
         }
-        const vic = CombatSystem.checkVictory(s);
+        const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
         else this._scheduleAutoNextSquad(su.uid, 420);
         return;
@@ -6674,7 +6681,7 @@ export class GameLoop {
               blockedSupportInTact.add(decision.supportId);
             }
           }
-          const vic = CombatSystem.checkVictory(s);
+          const vic = this._checkVictoryWithSectorCollapse(s);
           this._recomputeHighlights();
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(s, this.uiState);
