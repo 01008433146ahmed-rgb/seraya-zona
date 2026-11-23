@@ -1298,6 +1298,11 @@ export class Renderer3D {
    * Clean reset of transient cinema/battle visual queues so Demo Loop 2+ starts 100% fresh
    * with intact ballistic shields, zero stale ghosts/wrecks, and clean terrain!
    */
+  invalidateTerrain() {
+    this._terrainSig = '';
+    this._overlaySig = '';
+  }
+
   resetCinemaVisuals() {
     this._unitMarches.clear();
     this._pickupScenes = [];
