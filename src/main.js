@@ -249,6 +249,7 @@ export class GameLoop {
     this.renderer = new Renderer(canvas, minimap);
 
     this.ui.bindHandlers({
+      onAudioUnlock: () => soundEngine.resumeAudio(),
       onUiClick: () => soundEngine.playUiClick(),
       onStartScenario: (cfg) => this.startMatch(cfg),
       onContinueSavedMatch: () => this.continueSavedMatch(),
@@ -278,15 +279,15 @@ export class GameLoop {
       onSetMoveCamMode: (mode) => this.setMoveCamMode(mode),
       onCycleMoveCamMode: () => this.cycleMoveCamMode(),
       onSetMasterVolume: (vol) => {
-        if (soundEngine.masterGain && soundEngine.ctx) {
-          soundEngine.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1, vol)) * 0.48, soundEngine.ctx.currentTime, 0.04);
-        }
+        soundEngine.setMasterVolume(vol);
       },
       onSetRadioVolume: (vol) => {
         this._radioVolume = Math.max(0, Math.min(1, vol));
+        soundEngine.setRadioVolume(this._radioVolume);
       },
       onToggleLang: () => this.toggleLanguage(),
       onToggleMute: () => this.toggleMute(),
+      onCycleAudioMode: () => this.cycleAudioMode(),
       onSelectUnit: (uid) => this.selectUnitById(uid),
       onCycleActiveUnit: () => this.cycleActiveUnit(),
       onSkipPhase: () => this.skipPhase(),
@@ -420,19 +421,29 @@ export class GameLoop {
     if (this.profile.settings?.lang) {
       this.ui.setLanguage(this.profile.settings.lang);
     }
-    if (this.profile.settings?.muted) {
-      soundEngine.muted = true;
-      this.ui.setMuted(true);
+    if (this.profile.settings?.audioMode) {
+      soundEngine.setAudioMode(this.profile.settings.audioMode);
+      this.ui.setAudioMode(this.profile.settings.audioMode);
+    } else if (this.profile.settings?.muted) {
+      soundEngine.setAudioMode('off');
+      this.ui.setAudioMode('off');
+    } else {
+      this.ui.setAudioMode('all');
     }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
     this._startRenderLoop();
   }
 
+  _tilePan(gx, gy) {
+    if (!this.renderer || gx == null || gy == null) return 0;
+    return this.renderer.getTileAudioPan?.(this.state, gx, gy) || 0;
+  }
+
   startMatch(launchConfig) {
     this.stopCinemaDemo();
     this.stopAutoBattle({ keepDoctrine: true });
-    soundEngine.init();
+    soundEngine.resumeAudio();
     this.lastLaunchConfig = launchConfig;
     // Reset staff rotation attempts (5/5) for the next battle preparation session!
     this.ui.resetCommanderRerolls?.();
@@ -1614,10 +1625,20 @@ export class GameLoop {
   }
 
   toggleMute() {
-    soundEngine.init();
+    soundEngine.resumeAudio();
     const muted = soundEngine.toggleMute();
-    this.profile = updateSavedSettings({ muted });
-    this.ui.setMuted(muted);
+    const audioMode = soundEngine.getAudioMode();
+    this.profile = updateSavedSettings({ muted, audioMode });
+    this.ui.setAudioMode(audioMode);
+  }
+
+  cycleAudioMode() {
+    soundEngine.resumeAudio();
+    const audioMode = soundEngine.cycleAudioMode();
+    const muted = audioMode === 'off';
+    this.profile = updateSavedSettings({ muted, audioMode });
+    this.ui.setAudioMode(audioMode);
+    if (!muted) soundEngine.playUiClick();
   }
 
   toggleOverlay(which) {
@@ -2322,7 +2343,7 @@ export class GameLoop {
     if (actionId === 'engineer_trench' || actionId === 'engineer_bunker' || actionId === 'engineer_fort') {
       const res = UnitManager.executeEngineerAction(this.state, su, su.x, su.y, actionId);
       if (res?.ok) {
-        soundEngine.playSupply();
+        soundEngine.playTrenchDig(this._tilePan(su.x, su.y));
       }
       setActionMode(this.state, 'normal');
       this._recomputeHighlights();
@@ -3059,9 +3080,10 @@ export class GameLoop {
       this._enrichDamageEvents(events, att, tgt, meta);
       this.renderer?.spawnCombatEvents(events, this.state.lang);
       for (const ev of events) {
-        if (ev.type === 'projectile') soundEngine.playShot(ev.warhead, ev.spriteType);
-        else if (ev.type === 'explosion') soundEngine.playExplosion(ev.scale || 1);
-        else if (ev.type === 'jam') soundEngine.playEwHum();
+        const evPan = this._tilePan(ev.toX ?? ev.x ?? act.toX, ev.toY ?? ev.y ?? act.toY);
+        if (ev.type === 'projectile') soundEngine.playShot(ev.warhead, ev.spriteType, { pan: evPan });
+        else if (ev.type === 'explosion') soundEngine.playExplosion(ev.scale || 1, { pan: evPan });
+        else if (ev.type === 'jam') soundEngine.playEwHum(evPan);
       }
     }
     if (act.type === 'fire' && act.unitId != null) {
@@ -3166,10 +3188,12 @@ export class GameLoop {
         90
       );
     }
+    const atkPan = this._tilePan(attacker.x, attacker.y);
+    const hitPan = this._tilePan(pending.tx, pending.ty);
     if (def?.category === 'drone') {
-      soundEngine.playDrone(def.controlLink === 'fiber_optic');
+      soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
     }
-    soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId);
+    soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId, { pan: atkPan });
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv)
@@ -3183,10 +3207,10 @@ export class GameLoop {
       this._enrichDamageEvents(res.events, attacker, defenderBefore);
       this.renderer?.spawnCombatEvents(res.events, this.state.lang);
       if (res.events.some((ev) => ev.type === 'explosion')) {
-        soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1);
+        soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1, { pan: hitPan });
       }
       if (res.jammed) {
-        soundEngine.playEwHum();
+        soundEngine.playEwHum(hitPan);
       }
     }
 
@@ -3322,8 +3346,12 @@ export class GameLoop {
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
         } else {
           this._recordTact2Suppression(x, y, mode === 'hq_artillery' ? 1 : 0);
-          soundEngine.playShot('he_area', 'crm');
-          soundEngine.playExplosion(mode === 'hq_artillery' ? 1.5 : 1.2);
+          const hqPan = this._tilePan(x, y);
+          if (mode === 'hq_artillery') {
+            soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+          } else {
+            soundEngine.playHqCruiseStrike({ pan: hqPan });
+          }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
         if (res.events?.length) {
@@ -3501,7 +3529,7 @@ export class GameLoop {
             resupplied = true;
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            soundEngine.playSupply();
+            soundEngine.playSupply(this._tilePan(clickedUnit.x, clickedUnit.y));
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: clickedUnit.x, y: clickedUnit.y }], lang);
             if (res.woundedEvacuated) {
               this.renderer?.spawnFloatingText(clickedUnit.x, clickedUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -3523,7 +3551,14 @@ export class GameLoop {
         if (res?.ok) {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
-          soundEngine.playSupply();
+          const engPan = this._tilePan(x, y);
+          if (mode === 'engineer_mine' || mode === 'engineer_disarm') {
+            soundEngine.playMineArm(engPan);
+          } else if (mode === 'engineer_trench' || mode === 'engineer_bunker' || mode === 'engineer_fort') {
+            soundEngine.playTrenchDig(engPan);
+          } else {
+            soundEngine.playSupply(engPan);
+          }
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
@@ -3593,7 +3628,7 @@ export class GameLoop {
           if (res?.ok) {
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            soundEngine.playSupply();
+            soundEngine.playSupply(this._tilePan(direct.targetUnit.x, direct.targetUnit.y));
             this.renderer?.spawnCombatEvents([{ type: 'supply', x: direct.targetUnit.x, y: direct.targetUnit.y }], lang);
             if (res.woundedEvacuated) {
               this.renderer?.spawnFloatingText(direct.targetUnit.x, direct.targetUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -3611,7 +3646,11 @@ export class GameLoop {
           if (res?.ok) {
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            soundEngine.playSupply();
+            if (direct.action === 'engineer_disarm') {
+              soundEngine.playMineArm(this._tilePan(x, y));
+            } else {
+              soundEngine.playSupply(this._tilePan(x, y));
+            }
             this.uiState.guideOnDemand = false;
             this._recomputeHighlights();
             this._updateHoverContext();
@@ -5369,7 +5408,7 @@ export class GameLoop {
   //   Scene 3 (22–35s):   First-person In-World 3D FPV dive between city blocks into enemy tank (Slow-Mo ERA + Cook-Off!)
 
   startCinemaDemo() {
-    soundEngine.init();
+    soundEngine.resumeAudio();
     this._demoMode = true;
     this.renderer?.renderer3d?.resetCinemaVisuals?.();
     const demoSelection = [
@@ -5698,7 +5737,7 @@ export class GameLoop {
         });
         if (heroApc) {
           r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, assBldg.x, Math.max(1, assBldg.y - 3), { warhead: 'kinetic', spriteType: 'apc' });
-          soundEngine.playShot('kinetic', 'apc');
+          soundEngine.playShot('kinetic', 'apc', { pan: this._tilePan(heroApc.x, heroApc.y) });
         }
       }
     }
@@ -5709,7 +5748,7 @@ export class GameLoop {
       const fireTgtX = clampVal(assBldg.x, 1, this.state.width - 2);
       const fireTgtY = clampVal(assBldg.y - 4, 1, this.state.height - 2);
       r3d?.triggerGarrisonWindowFire?.(this.state, assBldg.x, assBldg.y, fireTgtX, fireTgtY, 4400);
-      soundEngine.playShot('small_arms', 'ass');
+      soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(assBldg.x, assBldg.y) });
     }
 
     // ── SCENE 2 (9.0 – 18.0s): Camera stands on focus >= 0.7s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
@@ -5732,7 +5771,7 @@ export class GameLoop {
           spriteType: 'mor',
           flightDurationMs: flightMs
         });
-        soundEngine.playShot('he_area', 'mor');
+        soundEngine.playShot('he_area', 'mor', { pan: this._tilePan(heroMortar.x, heroMortar.y), whistleSec: 1.05 });
         this._scheduleDemoTimer(() => {
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
@@ -5741,8 +5780,7 @@ export class GameLoop {
           }
           this.renderer.spawnStructureCollapse(bldg.x, bldg.y, false);
           r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.95, false);
-          if (scene2Tank) r3d?.spawnExplosion3D(tx2, ty2, 1.60, true);
-          soundEngine.playExplosion(1.65);
+          soundEngine.playExplosion(1.65, { pan: this._tilePan(bldg.x, bldg.y) });
         }, flightMs);
       }
     }
@@ -5784,10 +5822,10 @@ export class GameLoop {
           this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
         }
         r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk' });
-        soundEngine.playShot('kinetic', 'tnk');
+        soundEngine.playShot('kinetic', 'tnk', { pan: this._tilePan(heroTank.x, heroTank.y) });
         this._scheduleDemoTimer(() => {
           r3d?.spawnExplosion3D(tx, ty, 1.55, true);
-          soundEngine.playExplosion(1.40);
+          soundEngine.playExplosion(1.40, { pan: this._tilePan(tx, ty) });
         }, 620);
       }
     }
@@ -5863,6 +5901,7 @@ export class GameLoop {
           cinemaDemoActive: true
         });
         this._scheduleDemoTimer(() => {
+          soundEngine.playSupply(this._tilePan(dstX, dstY));
           this.renderer?.spawnFloatingText?.(cacheP.x, cacheP.y, t(lang, 'demo.badge_ammo_resupplied'), '#34d399', 0);
         }, 720);
       }
@@ -5873,10 +5912,10 @@ export class GameLoop {
         const tgt4X = scene4Enemy ? scene4Enemy.x : clampVal(cacheP.x, 2, this.state.width - 3);
         const tgt4Y = scene4Enemy ? scene4Enemy.y : clampVal(cacheP.y - 4, 2, this.state.height - 3);
         r3d?.recordUnitFire(heroCacheSquad.uid, cacheP.x, cacheP.y, tgt4X, tgt4Y, { warhead: 'top_attack', spriteType: 'atg' });
-        soundEngine.playShot('top_attack', 'atg');
+        soundEngine.playShot('top_attack', 'atg', { pan: this._tilePan(cacheP.x, cacheP.y) });
         this._scheduleDemoTimer(() => {
           r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.40, true);
-          soundEngine.playExplosion(1.35);
+          soundEngine.playExplosion(1.35, { pan: this._tilePan(tgt4X, tgt4Y) });
         }, 680);
       }
     }
@@ -6200,7 +6239,7 @@ export class GameLoop {
           }
         }
         if (deliveredCount > 0) {
-          soundEngine.playSupply();
+          soundEngine.playSupply(this._tilePan(truck.x, truck.y));
           this._markTurnStep('supply');
           this._recomputeHighlights();
           this.ui.updateHud(s, this.uiState);
@@ -6285,6 +6324,7 @@ export class GameLoop {
   }
 
   startAutoBattleDevMatch(docId = 'urban_assault', opts = {}) {
+    soundEngine.resumeAudio();
     const doc = getAutoBattleDoctrine(docId);
     const customSelection = doc.customSelection.map((it) => ({ ...it }));
     if (opts?.speed && AUTO_BATTLE_SPEEDS.includes(Number(opts.speed))) {
@@ -6414,8 +6454,12 @@ export class GameLoop {
       } else {
         if (!res.intercepted) {
           this._recordTact2Suppression(decision.toX, decision.toY, decision.supportId === 'hq_artillery' ? 1 : 0);
-          soundEngine.playShot('he_area', 'crm');
-          soundEngine.playExplosion(decision.supportId === 'hq_artillery' ? 1.4 : 1.2);
+          const hqPan = this._tilePan(decision.toX, decision.toY);
+          if (decision.supportId === 'hq_artillery') {
+            soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+          } else {
+            soundEngine.playHqCruiseStrike({ pan: hqPan });
+          }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
       }
@@ -6459,7 +6503,9 @@ export class GameLoop {
         this._recordTact2Suppression(decision.toX, decision.toY, uDef?.aoe || 0);
       }
       applyArtifactAttackPostResolve(s, u, decision.toX, decision.toY, res);
-      soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId);
+      const atkPan = this._tilePan(u.x, u.y);
+      const hitPan = this._tilePan(decision.toX, decision.toY);
+      soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId, { pan: atkPan });
       if (preSnap) {
         const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
         this.renderer?.registerPreStrikeTarget({ ...preSnap, killed }, 420);
@@ -6469,7 +6515,7 @@ export class GameLoop {
       if (res.events?.length) {
         this._enrichDamageEvents(res.events, u, defenderBefore);
         this.renderer?.spawnCombatEvents(res.events, lang);
-        if (res.events.some((ev) => ev.type === 'explosion')) soundEngine.playExplosion(1.1);
+        if (res.events.some((ev) => ev.type === 'explosion')) soundEngine.playExplosion(1.15, { pan: hitPan });
       }
       return true;
     }
@@ -6479,15 +6525,21 @@ export class GameLoop {
       decision.kind === 'engineer_mine' ||
       decision.kind === 'engineer_trench'
     ) {
+      const engMode = decision.mode || decision.kind;
       const res = UnitManager.executeEngineerAction(
         s,
         u,
         decision.toX,
         decision.toY,
-        decision.mode || decision.kind
+        engMode
       );
       if (!res?.ok) return false;
-      soundEngine.playSupply();
+      const engPan = this._tilePan(decision.toX, decision.toY);
+      if (engMode === 'engineer_mine' || engMode === 'engineer_disarm') {
+        soundEngine.playMineArm(engPan);
+      } else {
+        soundEngine.playTrenchDig(engPan);
+      }
       return true;
     }
 

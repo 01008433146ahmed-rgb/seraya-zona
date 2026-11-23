@@ -2774,7 +2774,7 @@ export class Renderer {
    * Play expressive concrete collapse / bridge demolition animation with billowing grey dust & flying debris.
    */
   spawnStructureCollapse(gx, gy, isBridge = false) {
-    soundEngine.playStructureCollapse(isBridge);
+    soundEngine.playStructureCollapse(isBridge, this.getTileAudioPan(this._lastState, gx, gy));
     this.renderer3d?.spawnStructureCollapse3D(gx, gy, isBridge);
     this.animations.push({
       kind: 'structure_collapse',
@@ -3140,6 +3140,25 @@ export class Renderer {
     const sy = (p.y - this.camTargetY) * (this.zoom || 1.0) + vh * 0.5;
     const mx = (1.0 - clamp(deadzoneRatio, 0.25, 0.90)) * 0.5;
     return sx >= vw * mx && sx <= vw * (1.0 - mx) && sy >= vh * mx && sy <= vh * (1.0 - mx);
+  }
+
+  /**
+   * Compute normalized stereo pan [-0.85 .. +0.85] for event at tile (gx, gy).
+   */
+  getTileAudioPan(state, gx, gy) {
+    const s = state || this._lastState;
+    if (!s || gx == null || gy == null) return 0;
+    const ix = clamp(Math.round(gx), 0, (s.width || 1) - 1);
+    const iy = clamp(Math.round(gy), 0, (s.height || 1) - 1);
+    const elev = isInBounds(s, ix, iy) ? getElevation(s, ix, iy) : 0;
+    const vw = Math.max(320, this.viewW || 1280);
+    const vh = Math.max(240, this.viewH || 720);
+    if (this._is3dActive && this.renderer3d?.camera?.getTileScreenPan) {
+      return this.renderer3d.camera.getTileScreenPan(gx, gy, elev, vw, vh);
+    }
+    const p = this._isoFn(gx, gy, elev);
+    const sx = (p.x - this.camTargetX) * (this.zoom || 1.0) + vw * 0.5;
+    return clamp(((sx / vw) * 2.0 - 1.0) * 0.85, -0.85, 0.85);
   }
 
   frameTwoTiles3D(state, tileA, tileB, immediate = false, opts = null) {
@@ -3632,11 +3651,17 @@ export class Renderer {
           }
         }
       }
+      const diveDurSec = Number.isFinite(spec.flightDurationMs)
+        ? Math.max(0.75, spec.flightDurationMs * 0.001)
+        : (spec.jammed ? 3.4 : 4.65);
       soundEngine.playFpvDive({
         isFiber: mode === 'fpv_fiber' || Boolean(spec.isFiber),
         inEwZone: Boolean(spec.inEwZone || spec.jammed),
         jammed: Boolean(spec.jammed),
-        durationSec: spec.jammed ? 3.4 : 4.6
+        durationSec: diveDurSec,
+        contactTimeSec: diveDurSec,
+        pan: this.getTileAudioPan(this._lastState, spec.toX, spec.toY),
+        triggerCookoff: Boolean(spec.killed || spec.isVehicleTarget)
       });
       return;
     }

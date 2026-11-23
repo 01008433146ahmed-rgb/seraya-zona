@@ -1,23 +1,45 @@
 // ═══════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Multi-Layer Procedural Combat Audio Engine
-// Pure Web Audio API (zero external audio files, zero oscillator leaks,
-// instant clean Mute/Unmute across SFX / Cam / Ambience buses).
+// Web Audio API with StereoPannerNode spatialization, WaveShaper saturation,
+// 3-state Audio/Radio mode ('all' | 'combat_only' | 'off'), and -7 dB
+// Sidechain Ducking on combat & -28 dB ambient buses during radio comms.
 // ═══════════════════════════════════════════════════════════════════════
+
+const DUCK_LINEAR_GAIN = Math.pow(10, -7 / 20); // -7 dB (~0.4467) sidechain ducking
+const AMBIENT_BED_GAIN = 0.28; // Scales subtle -28 dB urban ambient sub-layers cleanly
+
+function clampPan(pan) {
+  const n = Number(pan);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-0.86, Math.min(0.86, n));
+}
 
 export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
+    this.duckingBus = null;
     this.sfxBus = null;
     this.camBus = null;
     this.ambientBus = null;
+    this.radioBus = null;
+    this._masterCompressor = null;
+    this._recordingDest = null;
     this.noiseBuffer = null;
+    this._satCurve = null;
+
     this.muted = false;
+    this.radioMuted = false;
+    this.audioMode = 'all'; // 'all' | 'combat_only' | 'off'
+    this.masterVolume = 0.85;
+    this.radioVolume = 0.92;
+    this._duckRefCount = 0;
 
     // Active node registries for guaranteed leak-free teardown on menu/restart/skip
     this._sfxNodes = new Set();
     this._camNodes = new Set();
     this._ambientNodes = new Set();
+    this._radioNodes = new Set();
     this._timers = new Set();
     this._ambientActive = false;
     this._ambientWeather = 'clear';
@@ -25,19 +47,20 @@ export class SoundEngine {
     this._unlockBound = false;
     this._bgSuspended = false;
 
-    // Stage 3: Anti-clipping per-SFX cooldown (120 ms) preventing stacked audio distortion
-    // during multi-enemy "КОНТАКТ!" reveals and rapid tracer/impact salvos
-    this.sfxCooldownMs = 120;
+    // Stage 4/5 local radio buffer cache & active voice handle
+    this._radioBufferCache = new Map();
+    this._activeRadioSource = null;
+    this._activeRadioAudioEl = null;
+
+    // Anti-clipping per-SFX cooldown preventing stacked audio distortion
+    this.sfxCooldownMs = 95;
     this._sfxCooldowns = new Map();
 
     this._bindFirstGestureUnlock();
   }
 
   /**
-   * Anti-clipping gate: allows an identical SFX key at most once every `cooldownMs` (default 120 ms).
-   * @param {string} key
-   * @param {number} [cooldownMs]
-   * @returns {boolean}
+   * Anti-clipping gate: allows an identical SFX key at most once every `cooldownMs`.
    */
   _allowSfx(key, cooldownMs = this.sfxCooldownMs) {
     const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -52,11 +75,14 @@ export class SoundEngine {
   }
 
   /**
-   * VK Play compliance: immediately suspend WebAudio context (radio hiss, engines, breathing,
-   * ambient wind) when browser tab is hidden or window loses focus.
+   * VK Play & Stage 3 invariant: immediately suspend WebAudio context + HTMLAudio radio
+   * when browser tab is hidden or window loses focus.
    */
   suspendForBackground() {
     this._bgSuspended = true;
+    if (this._activeRadioAudioEl && !this._activeRadioAudioEl.paused) {
+      try { this._activeRadioAudioEl.pause(); } catch {}
+    }
     if (this.ctx && this.ctx.state === 'running') {
       try {
         this.ctx.suspend().catch(() => {});
@@ -67,11 +93,11 @@ export class SoundEngine {
   }
 
   /**
-   * Resume WebAudio context smoothly when tab/window regains focus (respecting mute flag).
+   * Resume WebAudio context smoothly when tab/window regains focus (respecting mute/audioMode).
    */
   resumeFromBackground() {
     this._bgSuspended = false;
-    if (!this.muted && this.ctx && this.ctx.state === 'suspended') {
+    if (!this.muted && this.audioMode !== 'off' && this.ctx && this.ctx.state === 'suspended') {
       try {
         this.ctx.resume().catch(() => {});
       } catch {
@@ -80,26 +106,42 @@ export class SoundEngine {
     }
   }
 
+  /**
+   * Explicit user-gesture AudioContext unlock & resume (called on Main Menu clicks:
+   * ОПЕРАЦИЯ: БАХМУТ, ДЕВ: АВТОБОЙ БАХМУТ, СМОТРЕТЬ БОЙ, and HUD audio button).
+   */
+  resumeAudio() {
+    this._bgSuspended = false;
+    if (!this.ctx) {
+      this.init();
+    }
+    if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.audioMode !== 'off') {
+      try {
+        this.ctx.resume().catch(() => {});
+      } catch {
+        // ignore gesture race
+      }
+    }
+    return Boolean(this.ctx);
+  }
+
   /** @private */
   _bindFirstGestureUnlock() {
     if (typeof window === 'undefined' || this._unlockBound) return;
     this._unlockBound = true;
     const unlock = () => {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      } else if (!this.ctx && !this.muted) {
-        this.init();
+      this.resumeAudio();
+      if (this.ctx && this.ctx.state === 'running') {
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
       }
-      window.removeEventListener('pointerdown', unlock, true);
-      window.removeEventListener('keydown', unlock, true);
     };
     window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
     window.addEventListener('keydown', unlock, { capture: true, passive: true });
   }
 
   /**
-   * Initialize or resume Web Audio context & 3-bus mixer. Safe to call repeatedly.
-   * @returns {boolean}
+   * Initialize or resume Web Audio context & sidechain-ducked multi-bus mixer.
    */
   init() {
     if (typeof window === 'undefined') return false;
@@ -110,7 +152,13 @@ export class SoundEngine {
       if (!this.ctx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.muted ? 0 : 0.74;
+        this.masterGain.gain.value = (this.muted || this.audioMode === 'off')
+          ? 0
+          : Math.max(0.05, this.masterVolume) * 0.84;
+
+        // Sidechain ducking bus: attenuates combat SFX, camera foley & -28 dB ambient bed by -7 dB during radio speech
+        this.duckingBus = this.ctx.createGain();
+        this.duckingBus.gain.value = this._duckRefCount > 0 ? DUCK_LINEAR_GAIN : 1.0;
 
         this.sfxBus = this.ctx.createGain();
         this.sfxBus.gain.value = 1.0;
@@ -119,30 +167,37 @@ export class SoundEngine {
         this.camBus.gain.value = 1.0;
 
         this.ambientBus = this.ctx.createGain();
-        this.ambientBus.gain.value = 0.85;
+        this.ambientBus.gain.value = AMBIENT_BED_GAIN;
 
-        this.sfxBus.connect(this.masterGain);
-        this.camBus.connect(this.masterGain);
-        this.ambientBus.connect(this.masterGain);
+        // Radio bus bypasses duckingBus so walkie-talkie voices cut cleanly over explosions!
+        this.radioBus = this.ctx.createGain();
+        this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
-        // Soft limiter prevents clipping during heavy MLRS/AOE salvos & detonations
+        this.sfxBus.connect(this.duckingBus);
+        this.camBus.connect(this.duckingBus);
+        this.ambientBus.connect(this.duckingBus);
+        this.duckingBus.connect(this.masterGain);
+        this.radioBus.connect(this.masterGain);
+
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
-          comp.threshold.value = -12;
-          comp.knee.value = 18;
-          comp.ratio.value = 6;
-          comp.attack.value = 0.004;
+          comp.threshold.value = -11;
+          comp.knee.value = 16;
+          comp.ratio.value = 5.5;
+          comp.attack.value = 0.003;
           comp.release.value = 0.14;
           this.masterGain.connect(comp);
           comp.connect(this.ctx.destination);
+          this._masterCompressor = comp;
         } else {
           this.masterGain.connect(this.ctx.destination);
         }
 
-        this.noiseBuffer = this._createNoiseBuffer(2.0);
+        this.noiseBuffer = this._createNoiseBuffer(2.4);
+        this._satCurve = this._createSaturationCurve(2.6);
       }
 
-      if (this.ctx.state === 'suspended') {
+      if (!this._bgSuspended && !this.muted && this.audioMode !== 'off' && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
       return true;
@@ -151,9 +206,24 @@ export class SoundEngine {
     }
   }
 
+  /**
+   * Optional MediaStreamAudioDestination tap for headless WebM/MP4 showcase video capture (Stage 5).
+   */
+  enableRecordingTap() {
+    if (!this.init() || !this.ctx || typeof this.ctx.createMediaStreamDestination !== 'function') {
+      return null;
+    }
+    if (!this._recordingDest) {
+      this._recordingDest = this.ctx.createMediaStreamDestination();
+      const tapSource = this._masterCompressor || this.masterGain;
+      tapSource.connect(this._recordingDest);
+    }
+    return this._recordingDest.stream;
+  }
+
   /** @private */
   _ensureReady() {
-    if (this.muted) return null;
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) return null;
     if (!this.ctx) {
       if (!this.init()) return null;
     }
@@ -173,6 +243,96 @@ export class SoundEngine {
       data[i] = Math.random() * 2 - 1;
     }
     return buffer;
+  }
+
+  /** @private Warm analog tanh saturation curve for 42-85 Hz mortar/tank/bunker sub-impacts. */
+  _createSaturationCurve(drive = 2.5) {
+    const n = 1024;
+    const curve = new Float32Array(n);
+    const norm = Math.tanh(drive) || 1;
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / (n - 1) - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
+    }
+    return curve;
+  }
+
+  /**
+   * @private Create a spatial StereoPannerNode connected to `targetBus` when `pan` != 0.
+   */
+  _panned(targetBus, pan = 0, atTime = null) {
+    const bus = targetBus || this.sfxBus;
+    const p = clampPan(pan);
+    if (!this.ctx || typeof this.ctx.createStereoPanner !== 'function' || Math.abs(p) < 0.015) {
+      return bus;
+    }
+    const panner = this.ctx.createStereoPanner();
+    const t = atTime ?? this.ctx.currentTime;
+    panner.pan.setValueAtTime(p, t);
+    panner.connect(bus);
+    return panner;
+  }
+
+  /** @private Create a saturated sub-bass punch node chain into `dest`. */
+  _playSaturatedSubImpact(startTime, dur, freqStart, freqEnd, peakGain, dest) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+    const shaper = ctx.createWaveShaper();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(42, freqStart), startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(28, freqEnd), startTime + dur * 0.88);
+
+    if (this._satCurve) {
+      shaper.curve = this._satCurve;
+      shaper.oversample = '2x';
+    }
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(145, startTime);
+    lp.frequency.exponentialRampToValueAtTime(62, startTime + dur);
+
+    g.gain.setValueAtTime(0.001, startTime);
+    g.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, startTime + dur);
+
+    osc.connect(shaper);
+    shaper.connect(lp);
+    lp.connect(g);
+    g.connect(dest);
+    osc.start(startTime);
+    osc.stop(startTime + dur + 0.02);
+  }
+
+  /** @private Urban canyon concrete slapback echo (two filtered reflections across the street). */
+  _playUrbanEcho(startTime, baseGain = 0.08, pan = 0) {
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuffer) return;
+    const taps = [
+      { dt: 0.145, dur: 0.24, freq: 520, gain: baseGain, pan: clampPan(-pan * 0.55 + 0.18) },
+      { dt: 0.295, dur: 0.32, freq: 340, gain: baseGain * 0.58, pan: clampPan(pan * 0.45 - 0.22) }
+    ];
+    for (const tap of taps) {
+      const t = startTime + tap.dt;
+      const n = this._track(ctx.createBufferSource(), this._sfxNodes);
+      n.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(tap.freq, t);
+      bp.Q.value = 1.35;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(tap.gain, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + tap.dur);
+      const out = this._panned(this.sfxBus, tap.pan, t);
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      n.start(t);
+      n.stop(t + tap.dur + 0.02);
+    }
   }
 
   /** @private Track a stoppable AudioScheduledSourceNode so zero nodes can ever leak. */
@@ -200,36 +360,215 @@ export class SoundEngine {
   _schedule(fn, delayMs) {
     const id = setTimeout(() => {
       this._timers.delete(id);
-      if (!this.muted) fn();
+      if (!this.muted && this.audioMode !== 'off' && !this._bgSuspended) fn();
     }, delayMs);
     this._timers.add(id);
     return id;
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // SIDECHAIN DUCKING (-7 dB) & 3-STATE AUDIO / RADIO MODE
+  // ═══════════════════════════════════════════════════════════════════════
+
   /**
-   * Instant clean Mute/Unmute across all buses without clipped tails.
+   * Smoothly duck combat SFX, camera foley & -28 dB urban ambient bed by -7 dB while radio voice speaks.
    */
-  setMuted(muted) {
-    this.muted = Boolean(muted);
+  beginRadioDucking() {
+    this._duckRefCount = Math.max(0, this._duckRefCount) + 1;
+    if (this.duckingBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.duckingBus.gain.cancelScheduledValues(now);
+      this.duckingBus.gain.setTargetAtTime(DUCK_LINEAR_GAIN, now, 0.032);
+    }
+  }
+
+  /**
+   * Restore combat & ambient buses smoothly after radio voice finishes.
+   */
+  endRadioDucking() {
+    this._duckRefCount = Math.max(0, this._duckRefCount - 1);
+    if (this._duckRefCount === 0 && this.duckingBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.duckingBus.gain.cancelScheduledValues(now);
+      this.duckingBus.gain.setTargetAtTime(1.0, now, 0.095);
+    }
+  }
+
+  isRadioDuckingActive() {
+    return this._duckRefCount > 0;
+  }
+
+  /**
+   * Set 3-state Audio / Radio mode:
+   *  - `'all'`: Combat + Ambient + Radio Voice ON
+   *  - `'combat_only'`: Combat + Ambient ON, Radio Voice OFF
+   *  - `'off'`: All audio muted
+   */
+  setAudioMode(mode) {
+    const valid = mode === 'combat_only' || mode === 'off' ? mode : 'all';
+    this.audioMode = valid;
+    this.muted = valid === 'off';
+    this.radioMuted = valid !== 'all';
+
+    if (!this.muted) {
+      this.init();
+    }
+
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.74, now, 0.015);
+      const targetGain = this.muted ? 0 : Math.max(0.05, this.masterVolume) * 0.84;
+      this.masterGain.gain.setTargetAtTime(targetGain, now, 0.018);
+    }
+    if (this.radioBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.radioBus.gain.cancelScheduledValues(now);
+      this.radioBus.gain.setTargetAtTime(this.radioMuted ? 0 : this.radioVolume, now, 0.015);
+    }
+
+    if (this.radioMuted) {
+      this.stopRadioVoice();
     }
     if (this.muted) {
       this.stopCamAudio();
     } else if (this._ambientActive && this._ambientNodes.size === 0) {
       this._spawnAmbientLayers(this._ambientWeather);
     }
+    return this.audioMode;
+  }
+
+  getAudioMode() {
+    return this.audioMode;
+  }
+
+  cycleAudioMode() {
+    const order = ['all', 'combat_only', 'off'];
+    const idx = order.indexOf(this.audioMode);
+    const next = order[(idx + 1) % order.length];
+    return this.setAudioMode(next);
+  }
+
+  setMasterVolume(vol) {
+    this.masterVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (this.masterGain && this.ctx && !this.muted && this.audioMode !== 'off') {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(this.masterVolume * 0.84, now, 0.03);
+    }
+  }
+
+  setRadioVolume(vol) {
+    this.radioVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (this.radioBus && this.ctx && !this.radioMuted) {
+      const now = this.ctx.currentTime;
+      this.radioBus.gain.setTargetAtTime(this.radioVolume, now, 0.03);
+    }
+  }
+
+  /**
+   * Instant clean Mute/Unmute across all buses without clipped tails.
+   */
+  setMuted(muted) {
+    this.setAudioMode(muted ? 'off' : 'all');
   }
 
   isMuted() {
-    return this.muted;
+    return this.muted || this.audioMode === 'off';
   }
 
   toggleMute() {
-    this.setMuted(!this.muted);
-    return this.muted;
+    this.setMuted(!this.isMuted());
+    return this.isMuted();
+  }
+
+  /**
+   * Stop any currently playing walkie-talkie voice clip & release sidechain ducking cleanly.
+   */
+  stopRadioVoice() {
+    if (this._activeRadioSource) {
+      const src = this._activeRadioSource;
+      this._activeRadioSource = null;
+      try { src.stop(0); } catch {}
+      try { src.disconnect(); } catch {}
+    }
+    if (this._activeRadioAudioEl) {
+      const el = this._activeRadioAudioEl;
+      this._activeRadioAudioEl = null;
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {}
+    }
+    this._stopBucket(this._radioNodes);
+    this._duckRefCount = 0;
+    if (this.duckingBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.duckingBus.gain.cancelScheduledValues(now);
+      this.duckingBus.gain.setTargetAtTime(1.0, now, 0.04);
+    }
+    try {
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
+  }
+
+  /**
+   * Play a pre-generated offline walkie-talkie clip (`assets/audio/radio/...`) through `radioBus`
+   * with automatic -7 dB sidechain ducking on combat & ambient buses!
+   * Resolves with `{ ok, durationSec }` when playback finishes (or `{ ok: false }` if muted/skipped).
+   */
+  async playRadioClipUrl(url, { volume = 1.0 } = {}) {
+    if (!url || this.muted || this.radioMuted || this.audioMode !== 'all' || this._bgSuspended) {
+      return { ok: false, durationSec: 0 };
+    }
+    const ctx = this._ensureReady();
+    if (!ctx || !this.radioBus) return { ok: false, durationSec: 0 };
+
+    try {
+      let audioBuf = this._radioBufferCache.get(url);
+      if (!audioBuf) {
+        const res = await fetch(url);
+        if (!res.ok) return { ok: false, durationSec: 0 };
+        const arr = await res.arrayBuffer();
+        audioBuf = await ctx.decodeAudioData(arr.slice(0));
+        this._radioBufferCache.set(url, audioBuf);
+      }
+      if (this.muted || this.radioMuted || this.audioMode !== 'all' || this._bgSuspended) {
+        return { ok: false, durationSec: 0 };
+      }
+
+      this.stopRadioVoice();
+      this.beginRadioDucking();
+
+      return await new Promise((resolve) => {
+        const src = this._track(ctx.createBufferSource(), this._radioNodes);
+        src.buffer = audioBuf;
+        const g = ctx.createGain();
+        g.gain.value = Math.max(0.05, Math.min(1.35, volume));
+        src.connect(g);
+        g.connect(this.radioBus);
+        this._activeRadioSource = src;
+
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (this._activeRadioSource === src) this._activeRadioSource = null;
+          this.endRadioDucking();
+          resolve({ ok: true, durationSec: audioBuf.duration || 0 });
+        };
+
+        const prevEnd = src.onended;
+        src.onended = () => {
+          if (typeof prevEnd === 'function') prevEnd();
+          finish();
+        };
+        src.start(ctx.currentTime);
+      });
+    } catch {
+      this.endRadioDucking();
+      return { ok: false, durationSec: 0 };
+    }
   }
 
   /**
@@ -262,33 +601,34 @@ export class SoundEngine {
   }
 
   /**
-   * Hard cleanup of ALL transient SFX, camera audio, timers, and ambient layers on menu exit / restart.
+   * Hard cleanup of ALL transient SFX, camera audio, radio voice, timers, and ambient layers.
    */
   stopAll() {
     for (const id of this._timers) clearTimeout(id);
     this._timers.clear();
     this._sfxCooldowns.clear();
+    this.stopRadioVoice();
     this.stopCamAudio();
     this._stopBucket(this._sfxNodes);
     this.stopAmbient();
   }
 
   /**
-   * Diagnostic count of live scheduled audio nodes (used in Stage 5 leak stress tests).
+   * Diagnostic count of live scheduled audio nodes.
    */
   getActiveNodeCount() {
-    return this._sfxNodes.size + this._camNodes.size + this._ambientNodes.size;
+    return this._sfxNodes.size + this._camNodes.size + this._ambientNodes.size + this._radioNodes.size;
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // 1. FRONTLINE AMBIENCE (Wind, Distant Horizon Artillery, HQ Generator)
+  // 1. FRONTLINE AMBIENCE (-28 dB Urban Wind, Distant Artillery, Generator)
   // ═══════════════════════════════════════════════════════════════════════
 
   startAmbient(weather = 'clear') {
     this._ambientWeather = weather || 'clear';
     if (this._ambientActive && this._ambientNodes.size > 0) return;
     this._ambientActive = true;
-    if (this.muted) return;
+    if (this.muted || this.audioMode === 'off') return;
     this._spawnAmbientLayers(this._ambientWeather);
   }
 
@@ -305,7 +645,7 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const isWindy = weather === 'fog_wind' || weather === 'winter_frost' || weather === 'mud_thaw';
 
-    // Layer A: Subtle frontline steppe/urban wind bed (LFO-swept bandpass noise)
+    // Layer A: Subtle -28 dB urban frontline wind bed (LFO-swept bandpass noise)
     const windSrc = this._track(ctx.createBufferSource(), this._ambientNodes);
     windSrc.buffer = this.noiseBuffer;
     windSrc.loop = true;
@@ -325,7 +665,7 @@ export class SoundEngine {
 
     const windGain = ctx.createGain();
     windGain.gain.setValueAtTime(0.0001, now);
-    windGain.gain.linearRampToValueAtTime(isWindy ? 0.022 : 0.013, now + 0.9);
+    windGain.gain.linearRampToValueAtTime(isWindy ? 0.036 : 0.024, now + 0.9);
 
     windSrc.connect(windBp);
     windBp.connect(windGain);
@@ -333,7 +673,7 @@ export class SoundEngine {
     windLfo.start(now);
     windSrc.start(now);
 
-    // Layer B: Steady quiet HQ field diesel-generator hum (52 Hz + 104 Hz soft filtered drone)
+    // Layer B: Quiet field diesel-generator hum (52 Hz + 104 Hz soft filtered drone)
     const genOsc = this._track(ctx.createOscillator(), this._ambientNodes);
     const genHarm = this._track(ctx.createOscillator(), this._ambientNodes);
     const genLp = ctx.createBiquadFilter();
@@ -345,7 +685,7 @@ export class SoundEngine {
     genLp.type = 'lowpass';
     genLp.frequency.value = 155;
     genGain.gain.setValueAtTime(0.0001, now);
-    genGain.gain.linearRampToValueAtTime(0.012, now + 1.1);
+    genGain.gain.linearRampToValueAtTime(0.020, now + 1.1);
 
     genOsc.connect(genLp);
     genHarm.connect(genLp);
@@ -354,38 +694,16 @@ export class SoundEngine {
     genOsc.start(now);
     genHarm.start(now);
 
-    // Layer B2: Gentle river water lap & periodic radio static crackle
-    const waterSrc = this._track(ctx.createBufferSource(), this._ambientNodes);
-    waterSrc.buffer = this.noiseBuffer;
-    waterSrc.loop = true;
-    const waterBp = ctx.createBiquadFilter();
-    waterBp.type = 'bandpass';
-    waterBp.frequency.value = 620;
-    waterBp.Q.value = 2.4;
-    const waterLfo = this._track(ctx.createOscillator(), this._ambientNodes);
-    const waterLfoG = ctx.createGain();
-    waterLfo.type = 'sine';
-    waterLfo.frequency.value = 0.34;
-    waterLfoG.gain.value = 180;
-    waterLfo.connect(waterLfoG);
-    waterLfoG.connect(waterBp.frequency);
-    const waterGain = ctx.createGain();
-    waterGain.gain.setValueAtTime(0.0001, now);
-    waterGain.gain.linearRampToValueAtTime(0.009, now + 1.2);
-    waterSrc.connect(waterBp);
-    waterBp.connect(waterGain);
-    waterGain.connect(this.ambientBus);
-    waterLfo.start(now);
-    waterSrc.start(now);
-
-    // Layer C: Occasional distant artillery rumble on the horizon (every 10-18s)
+    // Layer C: Occasional distant artillery rumble on the horizon (every 9-16s, stereo panned)
     const scheduleRumble = () => {
       if (!this._ambientActive) return;
-      const nextMs = 9500 + Math.random() * 8500;
+      const nextMs = 9000 + Math.random() * 7500;
       this._rumbleTimer = setTimeout(() => {
         this._rumbleTimer = null;
         if (!this._ambientActive) return;
-        if (!this.muted) this._playDistantHorizonRumble();
+        if (!this.muted && this.audioMode !== 'off' && !this._bgSuspended) {
+          this._playDistantHorizonRumble((Math.random() * 1.4) - 0.7);
+        }
         scheduleRumble();
       }, nextMs);
     };
@@ -393,183 +711,353 @@ export class SoundEngine {
   }
 
   /** @private */
-  _playDistantHorizonRumble() {
+  _playDistantHorizonRumble(pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
-    const dur = 1.15;
+    const dur = 1.25;
 
     const n = this._track(ctx.createBufferSource(), this._ambientNodes);
     n.buffer = this.noiseBuffer;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(145, now);
-    lp.frequency.exponentialRampToValueAtTime(55, now + dur);
+    lp.frequency.setValueAtTime(140, now);
+    lp.frequency.exponentialRampToValueAtTime(48, now + dur);
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.032, now + 0.14);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.14);
     g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
 
+    const out = this._panned(this.ambientBus, pan, now);
     n.connect(lp);
     lp.connect(g);
-    g.connect(this.ambientBus);
+    g.connect(out);
     n.start(now);
     n.stop(now + dur + 0.04);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // 2. FPV STRIKE CAM & CRUISE MISSILE AUDIO (Dive Whine, EW Crackle, Cut)
+  // 2. FPV STRIKE CAM & CRUISE MISSILE AUDIO
+  //    Twin-motor rising dive whine -> instant NO SIGNAL white-noise burst ->
+  //    0.25s speed-of-sound delay -> deep muffled tank ammo cook-off blast!
   // ═══════════════════════════════════════════════════════════════════════
 
-  /**
-   * Escalating brushless FPV quadcopter dive whine + EW RF crackle + analog static impact cut.
-   */
-  playFpvDive({ isFiber = false, inEwZone = false, jammed = false, durationSec = 1.65 } = {}) {
+  playFpvDive({
+    isFiber = false,
+    inEwZone = false,
+    jammed = false,
+    durationSec = 3.6,
+    contactTimeSec = null,
+    pan = 0,
+    triggerCookoff = true
+  } = {}) {
     const ctx = this._ensureReady();
     if (!ctx) return;
 
     this.stopCamAudio();
     const now = ctx.currentTime;
-    const dur = Math.max(0.55, Math.min(2.6, durationSec));
-    const cutTime = jammed ? dur * 0.56 : dur * 0.86;
+    const dur = Math.max(0.65, Math.min(8.5, Number(durationSec) || 3.6));
+    const cutTime = Number.isFinite(contactTimeSec) && contactTimeSec > 0.25
+      ? Math.min(dur, contactTimeSec)
+      : (jammed ? dur * 0.62 : dur);
 
-    // Twin detuned high-RPM brushless motor whine escalating in pitch during dive
-    const baseStart = isFiber ? 520 : 410;
-    const baseEnd = isFiber ? 1680 : 1420;
+    const outCam = this._panned(this.camBus, pan * 0.45, now);
 
-    for (const detune of [-14, 17]) {
+    // 1. Twin detuned high-RPM brushless motor whine rising steeply in pitch on terminal dive
+    const baseStart = isFiber ? 500 : 410;
+    const baseMid = isFiber ? 820 : 690;
+    const baseEnd = isFiber ? 1820 : 1580;
+
+    for (const detune of [-16, 19]) {
       const osc = this._track(ctx.createOscillator(), this._camNodes);
       const bp = ctx.createBiquadFilter();
       const g = ctx.createGain();
-      osc.type = isFiber ? 'triangle' : 'sawtooth';
+      osc.type = isFiber ? 'sawtooth' : 'sawtooth';
       osc.detune.value = detune;
       osc.frequency.setValueAtTime(baseStart, now);
-      osc.frequency.exponentialRampToValueAtTime(baseStart * 1.32, now + cutTime * 0.5);
+      osc.frequency.exponentialRampToValueAtTime(baseMid, now + cutTime * 0.62);
       osc.frequency.exponentialRampToValueAtTime(baseEnd, now + cutTime);
 
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(baseStart * 2.0, now);
-      bp.frequency.exponentialRampToValueAtTime(baseEnd * 1.45, now + cutTime);
-      bp.Q.value = isFiber ? 3.4 : 2.2;
+      bp.frequency.setValueAtTime(baseStart * 1.9, now);
+      bp.frequency.exponentialRampToValueAtTime(baseEnd * 1.38, now + cutTime);
+      bp.Q.value = isFiber ? 3.0 : 2.1;
 
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(isFiber ? 0.055 : 0.068, now + 0.08);
-      g.gain.linearRampToValueAtTime(isFiber ? 0.085 : 0.098, now + cutTime - 0.03);
+      g.gain.linearRampToValueAtTime(isFiber ? 0.062 : 0.074, now + Math.min(0.16, cutTime * 0.2));
+      g.gain.linearRampToValueAtTime(isFiber ? 0.115 : 0.130, Math.max(now + 0.18, now + cutTime - 0.02));
+      // Instant carrier cut at contact!
       g.gain.setValueAtTime(0.0001, now + cutTime);
 
       osc.connect(bp);
       bp.connect(g);
-      g.connect(this.camBus);
+      g.connect(outCam);
       osc.start(now);
-      osc.stop(now + cutTime + 0.02);
+      osc.stop(now + cutTime + 0.015);
     }
 
-    // Propeller buzz LFO grit
+    // Quadrotor prop-blade chop modulation rising with dive airspeed
     const lfo = this._track(ctx.createOscillator(), this._camNodes);
     const lfoG = ctx.createGain();
     lfo.type = 'square';
-    lfo.frequency.setValueAtTime(32, now);
-    lfo.frequency.linearRampToValueAtTime(64, now + cutTime);
-    lfoG.gain.value = 0.016;
+    lfo.frequency.setValueAtTime(34, now);
+    lfo.frequency.linearRampToValueAtTime(78, now + cutTime);
+    lfoG.gain.setValueAtTime(0.018, now);
+    lfoG.gain.setValueAtTime(0.0001, now + cutTime);
     lfo.connect(lfoG);
-    lfoG.connect(this.camBus);
+    lfoG.connect(outCam);
     lfo.start(now);
     lfo.stop(now + cutTime + 0.01);
 
-    // EW dome radio static crackle bursts during signal sag (non-fiber only!)
+    // EW dome radio static sag bursts (radio-link drones only; fiber-optic stays clean!)
     if ((inEwZone || jammed) && !isFiber && this.noiseBuffer) {
       const bursts = jammed ? 5 : 3;
       for (let i = 0; i < bursts; i++) {
-        const bt = now + 0.14 + i * (cutTime / (bursts + 0.8));
+        const bt = now + 0.18 + i * (cutTime / (bursts + 0.9));
         const n = this._track(ctx.createBufferSource(), this._camNodes);
         n.buffer = this.noiseBuffer;
         const hp = ctx.createBiquadFilter();
         hp.type = 'bandpass';
-        hp.frequency.setValueAtTime(2200 + i * 320, bt);
-        hp.Q.value = 2.6;
+        hp.frequency.setValueAtTime(2150 + i * 310, bt);
+        hp.Q.value = 2.4;
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.075, bt);
-        ng.gain.exponentialRampToValueAtTime(0.001, bt + 0.085);
+        ng.gain.setValueAtTime(0.085, bt);
+        ng.gain.exponentialRampToValueAtTime(0.001, bt + 0.09);
         n.connect(hp);
         hp.connect(ng);
-        ng.connect(this.camBus);
+        ng.connect(outCam);
         n.start(bt);
-        n.stop(bt + 0.095);
+        n.stop(bt + 0.10);
       }
     }
 
-    // Hard analog white-noise cut right on detonation / loss of carrier!
+    // 2. Instant hard cut into crisp analog white noise "NO SIGNAL" burst (0.28s) right on contact!
+    const staticDur = 0.28;
     if (this.noiseBuffer) {
-      const cutN = this._track(ctx.createBufferSource(), this._camNodes);
+      const cutN = this._track(ctx.createBufferSource(), this._sfxNodes);
       cutN.buffer = this.noiseBuffer;
+      cutN.loop = true;
       const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 1400;
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2450, now + cutTime);
+      hp.Q.value = 0.85;
       const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.11, now + cutTime);
-      cg.gain.setValueAtTime(0.085, now + cutTime + 0.11);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + cutTime + 0.17);
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.setValueAtTime(0.19, now + cutTime);
+      cg.gain.setValueAtTime(0.15, now + cutTime + staticDur * 0.72);
+      cg.gain.exponentialRampToValueAtTime(0.0008, now + cutTime + staticDur);
       cutN.connect(hp);
       hp.connect(cg);
-      cg.connect(this.camBus);
+      cg.connect(this.sfxBus);
       cutN.start(now + cutTime);
-      cutN.stop(now + cutTime + 0.18);
+      cutN.stop(now + cutTime + staticDur + 0.02);
+    }
+
+    // 3. Speed-of-sound 0.25s delay -> deep muffled heavy tank ammo cook-off detonation!
+    if (triggerCookoff && !jammed) {
+      const boomAt = now + cutTime + 0.25;
+      const outBoom = this._panned(this.sfxBus, pan, boomAt);
+      this._playSaturatedSubImpact(boomAt, 0.92, 78, 32, 0.42, outBoom);
+
+      if (this.noiseBuffer) {
+        // Muffled internal armor hull blast + roaring turret cook-off flame
+        const hull = this._track(ctx.createBufferSource(), this._sfxNodes);
+        hull.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(640, boomAt);
+        lp.frequency.exponentialRampToValueAtTime(115, boomAt + 0.95);
+        const hg = ctx.createGain();
+        hg.gain.setValueAtTime(0.32, boomAt);
+        hg.gain.exponentialRampToValueAtTime(0.001, boomAt + 0.98);
+        hull.connect(lp);
+        lp.connect(hg);
+        hg.connect(outBoom);
+        hull.start(boomAt);
+        hull.stop(boomAt + 1.0);
+
+        // Secondary ammunition propellant pop + flame hiss (+0.18s)
+        const cook = this._track(ctx.createBufferSource(), this._sfxNodes);
+        cook.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(920, boomAt + 0.18);
+        bp.frequency.exponentialRampToValueAtTime(240, boomAt + 1.25);
+        bp.Q.value = 1.2;
+        const kg = ctx.createGain();
+        kg.gain.setValueAtTime(0.001, boomAt + 0.16);
+        kg.gain.linearRampToValueAtTime(0.24, boomAt + 0.23);
+        kg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.28);
+        cook.connect(bp);
+        bp.connect(kg);
+        kg.connect(outBoom);
+        cook.start(boomAt + 0.16);
+        cook.stop(boomAt + 1.30);
+      }
+      this._playUrbanEcho(boomAt + 0.08, 0.095, pan);
     }
   }
 
   /**
-   * Cruise missile turbojet scream & sharp analog cut at terminal dive.
+   * Cruise missile low turbojet flyby scream.
    */
-  playCruiseWhistle(durationSec = 0.65) {
+  playCruiseWhistle(durationSec = 0.78, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = Math.max(0.35, durationSec);
+    const dur = Math.max(0.42, durationSec);
+    const out = this._panned(this.sfxBus, pan, now);
 
-    const osc = this._track(ctx.createOscillator(), this._camNodes);
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(1420, now);
-    osc.frequency.exponentialRampToValueAtTime(380, now + dur);
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.075, now + 0.06);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    // Low turbofan core roar + compressor scream
+    for (const [type, f0, f1, gainVal] of [
+      ['sawtooth', 175, 92, 0.14],
+      ['sawtooth', 1560, 460, 0.085]
+    ]) {
+      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f0 * 1.2, now);
+      bp.frequency.exponentialRampToValueAtTime(f1 * 1.25, now + dur);
+      bp.Q.value = 2.2;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(gainVal, now + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
 
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1500, now);
-    bp.frequency.exponentialRampToValueAtTime(480, now + dur);
-    bp.Q.value = 3.0;
+  /**
+   * Off-map HQ Artillery Salvo: staggered battery tube thumps -> descending whistles (0.9-1.1s) ->
+   * cascade of 3-4 spatially separated saturated concrete impacts & urban echo!
+   */
+  playHqArtillerySalvo({ pan = 0, count = 4 } = {}) {
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const now = ctx.currentTime;
+    const shells = Math.max(3, Math.min(4, count));
+    const offsets = [-0.22, 0.19, -0.11, 0.24];
 
-    osc.connect(bp);
-    bp.connect(g);
-    g.connect(this.camBus);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    for (let i = 0; i < shells; i++) {
+      const fireAt = now + i * 0.21;
+      const whistleDur = 0.92 + (i % 2) * 0.12; // 0.92 - 1.04s descending whistle
+      const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
+      this._playMortarThumpAndWhistle(fireAt, shellPan, whistleDur);
+      this._playHeavyConcreteImpact(fireAt + whistleDur, 1.42, shellPan);
+    }
+    return true;
+  }
+
+  /**
+   * Off-map HQ Cruise Missile Strike: low turbojet flyby sweep -> heavy bunker-buster concrete blast!
+   */
+  playHqCruiseStrike({ pan = 0 } = {}) {
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const now = ctx.currentTime;
+    const flyDur = 0.82;
+
+    if (typeof ctx.createStereoPanner === 'function') {
+      const sweepPan = ctx.createStereoPanner();
+      sweepPan.pan.setValueAtTime(clampPan(pan - 0.65), now);
+      sweepPan.pan.linearRampToValueAtTime(clampPan(pan), now + flyDur);
+      sweepPan.connect(this.sfxBus);
+
+      if (this.noiseBuffer) {
+        const jet = this._track(ctx.createBufferSource(), this._sfxNodes);
+        jet.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(720, now);
+        bp.frequency.exponentialRampToValueAtTime(280, now + flyDur);
+        bp.Q.value = 1.4;
+        const jg = ctx.createGain();
+        jg.gain.setValueAtTime(0.01, now);
+        jg.gain.linearRampToValueAtTime(0.22, now + flyDur * 0.65);
+        jg.gain.exponentialRampToValueAtTime(0.001, now + flyDur);
+        jet.connect(bp);
+        bp.connect(jg);
+        jg.connect(sweepPan);
+        jet.start(now);
+        jet.stop(now + flyDur + 0.02);
+      }
+    }
+    this.playCruiseWhistle(flyDur, pan);
+    this._playHeavyConcreteImpact(now + flyDur - 0.04, 1.85, pan);
+    return true;
+  }
+
+  /** @private Heavy saturated 42-85 Hz sub-impact + collapsing concrete rubble + urban echo. */
+  _playHeavyConcreteImpact(startTime, scale = 1.4, pan = 0) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const s = Math.max(0.7, Math.min(2.2, scale));
+    const dur = 0.48 + s * 0.24;
+    const out = this._panned(this.sfxBus, pan, startTime);
+
+    // 42-85 Hz saturated sub-bass удар
+    this._playSaturatedSubImpact(startTime, dur, 84, 42, Math.min(0.46, 0.28 * s), out);
+
+    if (this.noiseBuffer) {
+      // Initial supersonic blast crack
+      const blast = this._track(ctx.createBufferSource(), this._sfxNodes);
+      blast.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2100, startTime);
+      lp.frequency.exponentialRampToValueAtTime(115, startTime + dur);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(Math.min(0.38, 0.23 * s), startTime);
+      bg.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+      blast.connect(lp);
+      lp.connect(bg);
+      bg.connect(out);
+      blast.start(startTime);
+      blast.stop(startTime + dur + 0.02);
+
+      // Cascading concrete & brick debris crumble
+      for (let r = 0; r < 4; r++) {
+        const rt = startTime + 0.09 + r * 0.095;
+        const deb = this._track(ctx.createBufferSource(), this._sfxNodes);
+        deb.buffer = this.noiseBuffer;
+        const dbp = ctx.createBiquadFilter();
+        dbp.type = 'bandpass';
+        dbp.frequency.setValueAtTime(640 + r * 230, rt);
+        dbp.Q.value = 1.9;
+        const dg = ctx.createGain();
+        dg.gain.setValueAtTime(0.095 * (1 - r * 0.16), rt);
+        dg.gain.exponentialRampToValueAtTime(0.001, rt + 0.11);
+        deb.connect(dbp);
+        dbp.connect(dg);
+        dg.connect(out);
+        deb.start(rt);
+        deb.stop(rt + 0.12);
+      }
+    }
+    this._playUrbanEcho(startTime + 0.06, Math.min(0.11, 0.065 * s), pan);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
   // 3. 2.5D ARMOR & STRONGPOINT IMPACT CUTAWAY FOLEY
   // ═══════════════════════════════════════════════════════════════════════
 
-  /**
-   * Multi-layered physical armor/dugout destruction foley synced to ImpactCutaway report:
-   * - Shaped-charge HEAT snap
-   * - Metallic armor clang & flying ERA brick clatter
-   * - Tearing steel tracks & bouncing road wheel (flank)
-   * - Muffled internal engine/ammo cook-off blast (rear / killed)
-   * - Brick/timber rubble cascade & snapped antenna twang (strongpoint)
-   */
-  playImpactBreach(report) {
+  playImpactBreach(report, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx || !report) return;
 
     const now = ctx.currentTime;
     const isVeh = report.archetype === 'vehicle';
     const sec = report.sectorIdx ?? 0;
+    const out = this._panned(this.camBus, pan, now);
 
-    // Layer 1: Crisp supersonic shaped-charge / penetration snap ("хлесткий кумулятивный хлопок")
     if (this.noiseBuffer) {
       const snap = this._track(ctx.createBufferSource(), this._camNodes);
       snap.buffer = this.noiseBuffer;
@@ -583,13 +1071,12 @@ export class SoundEngine {
       sg.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
       snap.connect(bp);
       bp.connect(sg);
-      sg.connect(this.camBus);
+      sg.connect(out);
       snap.start(now);
       snap.stop(now + 0.095);
     }
 
     if (isVeh) {
-      // Layer 2: Resonant metallic armor plate ring + ERA brick clatter
       const partials = sec === 2 ? [760, 1480, 2320] : [580, 1140, 1940, 2760];
       partials.forEach((freq, idx) => {
         const osc = this._track(ctx.createOscillator(), this._camNodes);
@@ -600,12 +1087,11 @@ export class SoundEngine {
         g.gain.setValueAtTime(0.055 / (idx + 1), now + 0.01);
         g.gain.exponentialRampToValueAtTime(0.0005, now + 0.26 + idx * 0.04);
         osc.connect(g);
-        g.connect(this.camBus);
+        g.connect(out);
         osc.start(now + 0.01);
         osc.stop(now + 0.32 + idx * 0.04);
       });
 
-      // Layer 3a: Tearing steel track screech & bouncing road-wheel clang (flank / tracks)
       if (sec === 1) {
         const scr = this._track(ctx.createOscillator(), this._camNodes);
         const sbp = ctx.createBiquadFilter();
@@ -620,28 +1106,15 @@ export class SoundEngine {
         sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
         scr.connect(sbp);
         sbp.connect(sg);
-        sg.connect(this.camBus);
+        sg.connect(out);
         scr.start(now + 0.04);
         scr.stop(now + 0.38);
       }
 
-      // Layer 3b: Muffled internal MTO / ammo rack blast & cook-off hiss (rear or kill!)
       if (sec === 3 || report.killed) {
         const t2 = now + (report.killed ? 0.14 : 0.04);
-        const sub = this._track(ctx.createOscillator(), this._camNodes);
-        const subG = ctx.createGain();
-        sub.type = 'sine';
-        sub.frequency.setValueAtTime(report.killed ? 98 : 82, t2);
-        sub.frequency.exponentialRampToValueAtTime(22, t2 + 0.56);
-        subG.gain.setValueAtTime(report.killed ? 0.34 : 0.22, t2);
-        subG.gain.exponentialRampToValueAtTime(0.001, t2 + 0.6);
-        sub.connect(subG);
-        subG.connect(this.camBus);
-        sub.start(t2);
-        sub.stop(t2 + 0.62);
-
+        this._playSaturatedSubImpact(t2, 0.62, report.killed ? 84 : 72, 34, report.killed ? 0.36 : 0.24, out);
         if (report.killed && this.noiseBuffer) {
-          // Ammo cook-off jet flame roar
           const jet = this._track(ctx.createBufferSource(), this._camNodes);
           jet.buffer = this.noiseBuffer;
           const jbp = ctx.createBiquadFilter();
@@ -654,13 +1127,12 @@ export class SoundEngine {
           jg.gain.exponentialRampToValueAtTime(0.001, t2 + 0.75);
           jet.connect(jbp);
           jbp.connect(jg);
-          jg.connect(this.camBus);
+          jg.connect(out);
           jet.start(t2);
           jet.stop(t2 + 0.78);
         }
       }
     } else {
-      // Strongpoint / Dugout foley: cascading brick/earth crumble + snapped antenna wire twang
       if (this.noiseBuffer) {
         for (let k = 0; k < 6; k++) {
           const ct = now + 0.04 + k * 0.062;
@@ -675,13 +1147,12 @@ export class SoundEngine {
           cg.gain.exponentialRampToValueAtTime(0.001, ct + 0.075);
           cr.connect(cbp);
           cbp.connect(cg);
-          cg.connect(this.camBus);
+          cg.connect(out);
           cr.start(ct);
           cr.stop(ct + 0.085);
         }
       }
       if (sec === 1) {
-        // Snapped steel antenna mast twang
         const tw = this._track(ctx.createOscillator(), this._camNodes);
         const twg = ctx.createGain();
         tw.type = 'sawtooth';
@@ -690,7 +1161,7 @@ export class SoundEngine {
         twg.gain.setValueAtTime(0.075, now + 0.05);
         twg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
         tw.connect(twg);
-        twg.connect(this.camBus);
+        twg.connect(out);
         tw.start(now + 0.05);
         tw.stop(now + 0.4);
       }
@@ -700,54 +1171,57 @@ export class SoundEngine {
   /**
    * Collapsing building concrete rumble or bridge demolition blast & splash.
    */
-  playStructureCollapse(isBridge = false) {
+  playStructureCollapse(isBridge = false, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
-    const dur = isBridge ? 0.92 : 0.78;
+    const dur = isBridge ? 0.95 : 0.85;
+    const out = this._panned(this.sfxBus, pan, now);
+
+    this._playSaturatedSubImpact(now, dur * 0.85, 76, 38, 0.28, out);
 
     const n = this._track(ctx.createBufferSource(), this._sfxNodes);
     n.buffer = this.noiseBuffer;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(isBridge ? 950 : 620, now);
+    lp.frequency.setValueAtTime(isBridge ? 980 : 680, now);
     lp.frequency.exponentialRampToValueAtTime(95, now + dur);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.22, now);
+    g.gain.setValueAtTime(0.24, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     n.connect(lp);
     lp.connect(g);
-    g.connect(this.sfxBus);
+    g.connect(out);
     n.start(now);
     n.stop(now + dur + 0.03);
 
-    // Cascading concrete rubble impacts
     for (let i = 0; i < 5; i++) {
       const t = now + 0.08 + i * 0.11;
       const r = this._track(ctx.createBufferSource(), this._sfxNodes);
       r.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = isBridge ? 1150 - i * 140 : 650 + i * 180;
+      bp.frequency.value = isBridge ? 1150 - i * 140 : 620 + i * 190;
       bp.Q.value = 1.8;
       const rg = ctx.createGain();
-      rg.gain.setValueAtTime(0.085, t);
-      rg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      rg.gain.setValueAtTime(0.095, t);
+      rg.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
       r.connect(bp);
       bp.connect(rg);
-      rg.connect(this.sfxBus);
+      rg.connect(out);
       r.start(t);
-      r.stop(t + 0.1);
+      r.stop(t + 0.11);
     }
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // 4. UI, RADIO PTT, WEAPONS & EXPLOSIONS (All Routed Through sfxBus)
+  // 4. UI, RADIO PTT, WEAPONS, ENGINEER & LOGISTICS FOLEY
   // ═══════════════════════════════════════════════════════════════════════
 
   playUiClick() {
-    if (!this._allowSfx('ui_click')) return false;
+    this.resumeAudio();
+    if (!this._allowSfx('ui_click', 45)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
@@ -758,30 +1232,27 @@ export class SoundEngine {
     osc.frequency.setValueAtTime(980, now);
     osc.frequency.exponentialRampToValueAtTime(520, now + 0.038);
 
-    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.setValueAtTime(0.072, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
 
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.045);
+    return true;
   }
 
   /**
-   * Authentic short tactical PTT tangent click on important Advisor / HQ calls.
-   */
-  /**
-   * Phase 5: Live Commander Radio Voice Callout with authentic PTT squelch burst
-   * + Russian/English Web Speech API voice filter (100% offline, graceful fallback).
+   * Fallback Web Speech / PTT callout when no pre-generated MP3 clip ID is mapped.
+   * Respects `audioMode === 'all'` and engages -7 dB sidechain ducking!
    */
   playRadioCallout(phraseText, lang = 'ru', volume = 0.88) {
-    if (this.muted || !phraseText) return;
-    // 1. Authentic PTT squelch open click + radio bandpass static burst
+    if (this.muted || this.radioMuted || this.audioMode !== 'all' || !phraseText) return;
     this.playAdvisorPtt();
     const ctx = this._ensureReady();
-    if (ctx && this.sfxBus && this.noiseBuffer) {
+    if (ctx && this.radioBus && this.noiseBuffer) {
       const now = ctx.currentTime;
-      const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+      const sq = this._track(ctx.createBufferSource(), this._radioNodes);
       sq.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
@@ -793,48 +1264,57 @@ export class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
       sq.connect(bp);
       bp.connect(g);
-      g.connect(this.sfxBus);
+      g.connect(this.radioBus);
       sq.start(now);
       sq.stop(now + 0.26);
     }
-    // 2. Native browser speech synthesis (zero external audio files, zero network calls!)
     try {
       if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
         window.speechSynthesis.cancel();
         const utt = new SpeechSynthesisUtterance(String(phraseText));
         utt.lang = lang === 'en' ? 'en-US' : 'ru-RU';
-        utt.rate = 1.12;
+        utt.rate = 1.10;
         utt.pitch = 0.90;
-        utt.volume = Math.max(0, Math.min(1, volume));
+        utt.volume = Math.max(0, Math.min(1, volume * this.radioVolume));
         const voices = window.speechSynthesis.getVoices?.() || [];
         const match = voices.find((v) => (v.lang || '').toLowerCase().startsWith(lang === 'en' ? 'en' : 'ru'));
         if (match) utt.voice = match;
+        this.beginRadioDucking();
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          this.endRadioDucking();
+        };
+        utt.onend = release;
+        utt.onerror = release;
+        this._schedule(release, 2800);
         window.speechSynthesis.speak(utt);
       }
-    } catch (_) {
-      // Headless or speech-restricted WebView -> procedural radio squelch & visual ticker still work!
+    } catch {
+      // Headless or speech-restricted WebView
     }
   }
 
   playAdvisorPtt() {
+    if (this.radioMuted || this.audioMode !== 'all') return;
     const ctx = this._ensureReady();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const bus = this.radioBus || this.sfxBus;
 
-    // Mechanical PTT micro-switch click
     const clk = this._track(ctx.createOscillator(), this._sfxNodes);
     const cg = ctx.createGain();
     clk.type = 'square';
     clk.frequency.setValueAtTime(1920, now);
     clk.frequency.exponentialRampToValueAtTime(640, now + 0.016);
-    cg.gain.setValueAtTime(0.06, now);
+    cg.gain.setValueAtTime(0.055, now);
     cg.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
     clk.connect(cg);
-    cg.connect(this.sfxBus);
+    cg.connect(bus);
     clk.start(now);
     clk.stop(now + 0.02);
 
-    // Subtle 45ms filtered radio squelch tail
     if (this.noiseBuffer) {
       const n = this._track(ctx.createBufferSource(), this._sfxNodes);
       n.buffer = this.noiseBuffer;
@@ -843,23 +1323,22 @@ export class SoundEngine {
       bp.frequency.value = 2250;
       bp.Q.value = 3.8;
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.045, now + 0.012);
+      ng.gain.setValueAtTime(0.042, now + 0.012);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
       n.connect(bp);
       bp.connect(ng);
-      ng.connect(this.sfxBus);
+      ng.connect(bus);
       n.start(now + 0.012);
       n.stop(now + 0.06);
     }
   }
 
   playRadioClick() {
-    if (!this._allowSfx('radio_click')) return false;
+    if (!this._allowSfx('radio_click', 60)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
     const now = ctx.currentTime;
-
     if (this.noiseBuffer) {
       const noise = this._track(ctx.createBufferSource(), this._sfxNodes);
       noise.buffer = this.noiseBuffer;
@@ -869,34 +1348,36 @@ export class SoundEngine {
       bp.Q.value = 3.2;
 
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.085, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      nGain.gain.setValueAtTime(0.075, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
 
       noise.connect(bp);
       bp.connect(nGain);
       nGain.connect(this.sfxBus);
       noise.start(now);
-      noise.stop(now + 0.08);
+      noise.stop(now + 0.075);
     }
 
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const oGain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(1680, now);
-    osc.frequency.exponentialRampToValueAtTime(1120, now + 0.05);
-    oGain.gain.setValueAtTime(0.05, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(1120, now + 0.048);
+    oGain.gain.setValueAtTime(0.045, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
     osc.connect(oGain);
     oGain.connect(this.sfxBus);
     osc.start(now);
-    osc.stop(now + 0.06);
+    osc.stop(now + 0.058);
+    return true;
   }
 
-  playEwHum() {
+  playEwHum(pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
 
     const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
     const osc1 = this._track(ctx.createOscillator(), this._sfxNodes);
     const osc2 = this._track(ctx.createOscillator(), this._sfxNodes);
     const lfo = this._track(ctx.createOscillator(), this._sfxNodes);
@@ -932,7 +1413,7 @@ export class SoundEngine {
     osc1.connect(filter);
     osc2.connect(filter);
     filter.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(out);
 
     lfo.start(now);
     osc1.start(now);
@@ -942,12 +1423,13 @@ export class SoundEngine {
     osc2.stop(now + 0.46);
   }
 
-  playDrone(isFiber = false) {
+  playDrone(isFiber = false, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const dur = isFiber ? 0.34 : 0.38;
+    const dur = isFiber ? 0.38 : 0.42;
+    const out = this._panned(this.sfxBus, pan, now);
 
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const mod = this._track(ctx.createOscillator(), this._sfxNodes);
@@ -956,28 +1438,28 @@ export class SoundEngine {
     const gain = ctx.createGain();
 
     osc.type = isFiber ? 'triangle' : 'sawtooth';
-    const baseFreq = isFiber ? 480 : 350;
+    const baseFreq = isFiber ? 490 : 370;
     osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.52, now + dur * 0.65);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.15, now + dur);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.58, now + dur * 0.68);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.22, now + dur);
 
     mod.type = 'sine';
-    mod.frequency.value = isFiber ? 36 : 26;
-    modGain.gain.value = isFiber ? 20 : 32;
+    mod.frequency.value = isFiber ? 38 : 28;
+    modGain.gain.value = isFiber ? 22 : 34;
     mod.connect(modGain);
     modGain.connect(osc.frequency);
 
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isFiber ? 1200 : 900, now);
-    bp.Q.value = isFiber ? 3.5 : 1.8;
+    bp.frequency.setValueAtTime(isFiber ? 1250 : 940, now);
+    bp.Q.value = isFiber ? 3.2 : 1.8;
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(isFiber ? 0.075 : 0.09, now + 0.04);
+    gain.gain.linearRampToValueAtTime(isFiber ? 0.08 : 0.095, now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     osc.connect(bp);
     bp.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(out);
 
     mod.start(now);
     osc.start(now);
@@ -985,141 +1467,230 @@ export class SoundEngine {
     osc.stop(now + dur + 0.02);
   }
 
-  playShot(warhead, spriteType = '') {
-    if (!this._allowSfx(`shot:${warhead || 'std'}:${spriteType || 'gen'}`)) return false;
+  /**
+   * Main weapon fire synthesis with spatial `pan` and physical weapon signatures:
+   * - `mor`: hollow tube exit thump -> 0.95s descending mortar whistle
+   * - `tnk`: supersonic cannon crack + metallic breech clank
+   * - `apc`: 3-round 30mm autocannon burst
+   * - `atg` / `atgm`: hissing solid-rocket ATGM launch + shaped-charge HEAT breach
+   * - `inf` / `ass`: crisp dry urban bursts with concrete wall reflection
+   */
+  playShot(warhead, spriteType = '', opts = {}) {
+    const pan = typeof opts === 'number' ? opts : (opts?.pan ?? 0);
+    if (!this._allowSfx(`shot:${warhead || 'std'}:${spriteType || 'gen'}`, 75)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
     const now = ctx.currentTime;
 
     if (spriteType === 'fpv_fiber') {
-      this.playDrone(true);
-      return;
+      this.playDrone(true, pan);
+      return true;
     }
     if (spriteType === 'fpv' || spriteType === 'bmb' || spriteType === 'aid') {
-      this.playDrone(false);
-      return;
+      this.playDrone(false, pan);
+      return true;
     }
 
     if (spriteType === 'bal' || spriteType === 'crm' || spriteType === 'sbm') {
-      this._playMissileRoar(now, spriteType === 'bal' ? 0.65 : 0.5);
-      if (spriteType === 'crm') this.playCruiseWhistle(0.55);
-      return;
+      this._playMissileRoar(now, spriteType === 'bal' ? 0.68 : 0.55, pan);
+      if (spriteType === 'crm') this.playCruiseWhistle(0.65, pan);
+      return true;
     }
 
     if (warhead === 'emp_jam') {
-      this.playEwHum();
-      this._playEmpZap(now);
-      return;
+      this.playEwHum(pan);
+      this._playEmpZap(now, pan);
+      return true;
     }
 
     if (warhead === 'recon') {
       this.playAlert('spot');
-      return;
+      return true;
     }
 
     if (warhead === 'he_area') {
       if (spriteType === 'mrl') {
-        // 5-tube roaring MLRS ripple salvo ("залповый рёв пакета РСЗО")
         for (let i = 0; i < 5; i++) {
-          this._playRocketWhoosh(now + i * 0.062, 0.28, 490 + i * 52);
+          this._playRocketWhoosh(now + i * 0.068, 0.30, 490 + i * 52, pan);
         }
       } else {
-        // Hollow mortar tube exit + descending whistle before detonation!
-        this._playMortarThumpAndWhistle(now);
+        const whistleSec = Number.isFinite(opts?.whistleSec) ? opts.whistleSec : 0.96;
+        this._playMortarThumpAndWhistle(now, pan, whistleSec);
       }
-      return;
+      return true;
+    }
+
+    if (spriteType === 'atg' || spriteType === 'atgm' || (warhead === 'top_attack' && spriteType !== 'usv')) {
+      this._playAtgmLaunchAndBreach(now, pan);
+      return true;
     }
 
     if (warhead === 'kinetic') {
       if (spriteType === 'tnk') {
-        this._playCannonBoom(now);
-      } else if (spriteType === 'apc') {
-        // Crisp 30mm 2A72 autocannon 3-round dry rhythmic bark
-        this._playAutocannon30mm(now);
+        this._playCannonBoom(now, pan);
+      } else if (spriteType === 'apc' || spriteType === 'ifv') {
+        this._playAutocannon30mm(now, pan);
       } else {
-        this._playRocketWhoosh(now, 0.34, 720);
+        this._playAtgmLaunchAndBreach(now, pan);
       }
-      return;
+      return true;
     }
 
     if (warhead === 'top_attack') {
-      if (spriteType === 'usv') {
-        this._playRocketWhoosh(now, 0.28, 380);
-      } else {
-        this.playDrone(false);
-      }
-      return;
+      this._playRocketWhoosh(now, 0.30, 420, pan);
+      return true;
     }
 
-    const count = spriteType === 'tec' || spriteType === 'ass' ? 4 : 3;
-    this._playBurst(now, count, 0.052, 1420);
+    // Infantry / Assault / Sniper: crisp dry urban bursts with street wall reflection
+    const count = spriteType === 'tec' || spriteType === 'ass' ? 4 : (spriteType === 'snp' ? 1 : 3);
+    this._playBurst(now, count, 0.056, spriteType === 'snp' ? 1780 : 1480, pan);
+    return true;
   }
 
-  playExplosion(scale = 1) {
-    if (!this._allowSfx('explosion')) return false;
+  /**
+   * Multi-layered physical explosion with 42-85 Hz WaveShaper sub-bass, concrete rubble & urban echo.
+   */
+  playExplosion(scale = 1, opts = {}) {
+    const pan = typeof opts === 'number' ? opts : (opts?.pan ?? 0);
+    if (!this._allowSfx('explosion', 75)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
     const s = Math.max(0.45, Math.min(2.2, Number(scale) || 1));
-    const now = ctx.currentTime;
-    const dur = 0.28 + s * 0.22;
-
-    const sub = this._track(ctx.createOscillator(), this._sfxNodes);
-    const subGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(118 / Math.sqrt(s), now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + dur * 0.85);
-    subGain.gain.setValueAtTime(Math.min(0.32, 0.2 * s), now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.9);
-    sub.connect(subGain);
-    subGain.connect(this.sfxBus);
-    sub.start(now);
-    sub.stop(now + dur);
-
-    if (this.noiseBuffer) {
-      const noise = this._track(ctx.createBufferSource(), this._sfxNodes);
-      noise.buffer = this.noiseBuffer;
-
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1800 * Math.min(1.4, s), now);
-      lp.frequency.exponentialRampToValueAtTime(110, now + dur);
-
-      const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(Math.min(0.34, 0.21 * s), now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-      noise.connect(lp);
-      lp.connect(nGain);
-      nGain.connect(this.sfxBus);
-      noise.start(now);
-      noise.stop(now + dur + 0.02);
-    }
+    this._playHeavyConcreteImpact(ctx.currentTime, s, pan);
+    return true;
   }
 
-  playSupply() {
+  /**
+   * Sapper Mine Arming: crisp metallic safety-pin pull & pressure-plate arming click.
+   */
+  playMineArm(pan = 0) {
     const ctx = this._ensureReady();
-    if (!ctx) return;
-
+    if (!ctx) return false;
     const now = ctx.currentTime;
-    const freqs = [320, 480, 720];
-    freqs.forEach((f, idx) => {
-      const t = now + idx * 0.055;
+    const out = this._panned(this.sfxBus, pan, now);
+
+    // Pin pull scrape + sharp dual mechanical sear click
+    const clicks = [
+      [0.00, 2650, 1480, 0.085],
+      [0.075, 3200, 1920, 0.110],
+      [0.145, 1180, 620, 0.075]
+    ];
+    for (const [dt, f0, f1, gVal] of clicks) {
       const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-      const gain = ctx.createGain();
-      osc.type = idx === 2 ? 'triangle' : 'square';
-      osc.frequency.setValueAtTime(f, t);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.65, t + 0.045);
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(f0, now + dt);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + dt + 0.022);
+      g.gain.setValueAtTime(gVal, now + dt);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + dt + 0.028);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + dt);
+      osc.stop(now + dt + 0.032);
+    }
+    return true;
+  }
 
-      gain.gain.setValueAtTime(idx === 2 ? 0.08 : 0.055, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  /**
+   * Sapper Trench / Fortification: gritty canvas sandbag rustle & shovel earth scrape.
+   */
+  playTrenchDig(pan = 0) {
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return false;
+    const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
 
-      osc.connect(gain);
-      gain.connect(this.sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.055);
-    });
+    for (let i = 0; i < 3; i++) {
+      const st = now + i * 0.155;
+      const bag = this._track(ctx.createBufferSource(), this._sfxNodes);
+      bag.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(980 + i * 240, st);
+      bp.Q.value = 1.65;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.11, st + 0.028);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.13);
+      bag.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      bag.start(st);
+      bag.stop(st + 0.14);
+
+      // Soft sandbag thud
+      const th = this._track(ctx.createOscillator(), this._sfxNodes);
+      const tg = ctx.createGain();
+      th.type = 'sine';
+      th.frequency.setValueAtTime(135, st + 0.04);
+      th.frequency.exponentialRampToValueAtTime(52, st + 0.12);
+      tg.gain.setValueAtTime(0.09, st + 0.04);
+      tg.gain.exponentialRampToValueAtTime(0.001, st + 0.13);
+      th.connect(tg);
+      tg.connect(out);
+      th.start(st + 0.04);
+      th.stop(st + 0.14);
+    }
+    return true;
+  }
+
+  /**
+   * Supply Truck Resupply: heavy wooden/metal ammo crate thuds & steel latch clank.
+   */
+  playSupply(pan = 0) {
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
+
+    // Two heavy wooden ammo crate drops + brass belt/latch clink
+    for (let c = 0; c < 2; c++) {
+      const ct = now + c * 0.14;
+      const box = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bg = ctx.createGain();
+      box.type = 'triangle';
+      box.frequency.setValueAtTime(168 - c * 18, ct);
+      box.frequency.exponentialRampToValueAtTime(56, ct + 0.095);
+      bg.gain.setValueAtTime(0.15, ct);
+      bg.gain.exponentialRampToValueAtTime(0.001, ct + 0.105);
+      box.connect(bg);
+      bg.connect(out);
+      box.start(ct);
+      box.stop(ct + 0.11);
+
+      if (this.noiseBuffer) {
+        const slide = this._track(ctx.createBufferSource(), this._sfxNodes);
+        slide.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1350, ct);
+        bp.Q.value = 2.0;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.085, ct);
+        sg.gain.exponentialRampToValueAtTime(0.001, ct + 0.075);
+        slide.connect(bp);
+        bp.connect(sg);
+        sg.connect(out);
+        slide.start(ct);
+        slide.stop(ct + 0.08);
+      }
+    }
+
+    // Metallic crate latch lock click
+    const latch = this._track(ctx.createOscillator(), this._sfxNodes);
+    const lg = ctx.createGain();
+    latch.type = 'square';
+    latch.frequency.setValueAtTime(2150, now + 0.28);
+    latch.frequency.exponentialRampToValueAtTime(980, now + 0.32);
+    lg.gain.setValueAtTime(0.075, now + 0.28);
+    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+    latch.connect(lg);
+    lg.connect(out);
+    latch.start(now + 0.28);
+    latch.stop(now + 0.34);
+    return true;
   }
 
   playAlert(kind = 'warn') {
@@ -1129,8 +1700,8 @@ export class SoundEngine {
 
     const now = ctx.currentTime;
     if (kind === 'jam') {
-      this._playEmpZap(now);
-      return;
+      this._playEmpZap(now, 0);
+      return true;
     }
 
     const pattern = kind === 'spot'
@@ -1145,13 +1716,14 @@ export class SoundEngine {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.075, t);
+      gain.gain.setValueAtTime(0.072, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
       osc.connect(gain);
       gain.connect(this.sfxBus);
       osc.start(t);
       osc.stop(t + 0.075);
     });
+    return true;
   }
 
   playVictory() {
@@ -1212,45 +1784,61 @@ export class SoundEngine {
     });
   }
 
-  /** @private 30mm 2A72 APC autocannon dry mechanical 3-round bark */
-  _playAutocannon30mm(startTime) {
+  /** @private 30mm 2A72 APC autocannon 3-round burst with metallic bolt clatter & street slapback. */
+  _playAutocannon30mm(startTime, pan = 0) {
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
     for (let i = 0; i < 3; i++) {
-      const t = startTime + i * 0.095;
+      const t = startTime + i * 0.098;
       const osc = this._track(ctx.createOscillator(), this._sfxNodes);
       const og = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(290, t);
-      osc.frequency.exponentialRampToValueAtTime(58, t + 0.065);
-      og.gain.setValueAtTime(0.16, t);
-      og.gain.exponentialRampToValueAtTime(0.001, t + 0.072);
+      osc.frequency.setValueAtTime(310, t);
+      osc.frequency.exponentialRampToValueAtTime(54, t + 0.07);
+      og.gain.setValueAtTime(0.22, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.078);
       osc.connect(og);
-      og.connect(this.sfxBus);
+      og.connect(out);
       osc.start(t);
-      osc.stop(t + 0.078);
+      osc.stop(t + 0.082);
 
       if (this.noiseBuffer) {
         const n = this._track(ctx.createBufferSource(), this._sfxNodes);
         n.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(920, t);
-        bp.Q.value = 1.4;
+        bp.frequency.setValueAtTime(1120, t);
+        bp.Q.value = 1.3;
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.18, t);
-        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+        ng.gain.setValueAtTime(0.22, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
         n.connect(bp);
         bp.connect(ng);
-        ng.connect(this.sfxBus);
+        ng.connect(out);
         n.start(t);
-        n.stop(t + 0.06);
+        n.stop(t + 0.065);
       }
+
+      // Feeder bolt clack
+      const bolt = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bg = ctx.createGain();
+      bolt.type = 'square';
+      bolt.frequency.setValueAtTime(2250, t + 0.035);
+      bolt.frequency.exponentialRampToValueAtTime(1100, t + 0.055);
+      bg.gain.setValueAtTime(0.045, t + 0.035);
+      bg.gain.exponentialRampToValueAtTime(0.0008, t + 0.06);
+      bolt.connect(bg);
+      bg.connect(out);
+      bolt.start(t + 0.035);
+      bolt.stop(t + 0.064);
     }
+    this._playUrbanEcho(startTime + 0.24, 0.065, pan);
   }
 
-  /** @private */
-  _playBurst(startTime, shots, interval, centerFreq) {
+  /** @private Crisp dry infantry bursts in urban cover with tight concrete wall slap. */
+  _playBurst(startTime, shots, interval, centerFreq, pan = 0) {
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
     for (let i = 0; i < shots; i++) {
       const t = startTime + i * interval;
       if (this.noiseBuffer) {
@@ -1258,99 +1846,228 @@ export class SoundEngine {
         n.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(centerFreq, t);
-        bp.Q.value = 1.25;
+        bp.frequency.setValueAtTime(centerFreq + (i % 2) * 140, t);
+        bp.Q.value = 1.45;
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.14, t);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
+        g.gain.setValueAtTime(0.16, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.038);
         n.connect(bp);
         bp.connect(g);
-        g.connect(this.sfxBus);
+        g.connect(out);
         n.start(t);
-        n.stop(t + 0.048);
+        n.stop(t + 0.044);
       }
 
       const osc = this._track(ctx.createOscillator(), this._sfxNodes);
       const og = ctx.createGain();
       osc.type = 'square';
-      osc.frequency.setValueAtTime(240, t);
-      osc.frequency.exponentialRampToValueAtTime(75, t + 0.032);
-      og.gain.setValueAtTime(0.065, t);
-      og.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
+      osc.frequency.setValueAtTime(255, t);
+      osc.frequency.exponentialRampToValueAtTime(78, t + 0.030);
+      og.gain.setValueAtTime(0.072, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.034);
       osc.connect(og);
-      og.connect(this.sfxBus);
+      og.connect(out);
       osc.start(t);
-      osc.stop(t + 0.04);
+      osc.stop(t + 0.038);
     }
+    this._playUrbanEcho(startTime + shots * interval, 0.042, pan);
   }
 
-  /** @private */
-  _playCannonBoom(startTime) {
+  /** @private Supersonic 125mm tank cannon crack + heavy metallic autoloader breech clank! */
+  _playCannonBoom(startTime, pan = 0) {
     const ctx = this.ctx;
-    const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-    const og = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(160, startTime);
-    osc.frequency.exponentialRampToValueAtTime(34, startTime + 0.28);
-    og.gain.setValueAtTime(0.24, startTime);
-    og.gain.exponentialRampToValueAtTime(0.001, startTime + 0.3);
-    osc.connect(og);
-    og.connect(this.sfxBus);
-    osc.start(startTime);
-    osc.stop(startTime + 0.32);
+    const out = this._panned(this.sfxBus, pan, startTime);
+
+    this._playSaturatedSubImpact(startTime, 0.36, 158, 42, 0.36, out);
 
     if (this.noiseBuffer) {
+      // Supersonic muzzle whip-crack
+      const crack = this._track(ctx.createBufferSource(), this._sfxNodes);
+      crack.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(1650, startTime);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.28, startTime);
+      cg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.055);
+      crack.connect(hp);
+      hp.connect(cg);
+      cg.connect(out);
+      crack.start(startTime);
+      crack.stop(startTime + 0.062);
+
+      // Cannon blast wave
       const n = this._track(ctx.createBufferSource(), this._sfxNodes);
       n.buffer = this.noiseBuffer;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1450, startTime);
-      lp.frequency.exponentialRampToValueAtTime(175, startTime + 0.26);
+      lp.frequency.setValueAtTime(1650, startTime);
+      lp.frequency.exponentialRampToValueAtTime(165, startTime + 0.30);
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.21, startTime);
-      ng.gain.exponentialRampToValueAtTime(0.001, startTime + 0.27);
+      ng.gain.setValueAtTime(0.25, startTime);
+      ng.gain.exponentialRampToValueAtTime(0.001, startTime + 0.32);
       n.connect(lp);
       lp.connect(ng);
-      ng.connect(this.sfxBus);
+      ng.connect(out);
       n.start(startTime);
-      n.stop(startTime + 0.28);
+      n.stop(startTime + 0.33);
+    }
+
+    // Metallic autoloader breech block clank & stub-case ring (+0.26s)
+    for (const [dt, f0, f1, gVal] of [
+      [0.25, 1940, 1120, 0.085],
+      [0.31, 2780, 1680, 0.065]
+    ]) {
+      const cl = this._track(ctx.createOscillator(), this._sfxNodes);
+      const clg = ctx.createGain();
+      cl.type = 'triangle';
+      cl.frequency.setValueAtTime(f0, startTime + dt);
+      cl.frequency.exponentialRampToValueAtTime(f1, startTime + dt + 0.075);
+      clg.gain.setValueAtTime(gVal, startTime + dt);
+      clg.gain.exponentialRampToValueAtTime(0.0006, startTime + dt + 0.085);
+      cl.connect(clg);
+      clg.connect(out);
+      cl.start(startTime + dt);
+      cl.stop(startTime + dt + 0.09);
+    }
+    this._playUrbanEcho(startTime + 0.06, 0.085, pan);
+  }
+
+  /** @private ATGM Kornet/Javelin hissing tube launch -> shaped-charge HEAT armor breach! */
+  _playAtgmLaunchAndBreach(startTime, pan = 0) {
+    const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
+
+    // Expulsion charge pop + sustained solid-propellant hiss (0.42s)
+    const pop = this._track(ctx.createOscillator(), this._sfxNodes);
+    const pg = ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(280, startTime);
+    pop.frequency.exponentialRampToValueAtTime(84, startTime + 0.11);
+    pg.gain.setValueAtTime(0.16, startTime);
+    pg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+    pop.connect(pg);
+    pg.connect(out);
+    pop.start(startTime);
+    pop.stop(startTime + 0.13);
+
+    if (this.noiseBuffer) {
+      const hiss = this._track(ctx.createBufferSource(), this._sfxNodes);
+      hiss.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1850, startTime + 0.03);
+      bp.frequency.exponentialRampToValueAtTime(3100, startTime + 0.22);
+      bp.frequency.exponentialRampToValueAtTime(1250, startTime + 0.44);
+      bp.Q.value = 1.9;
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(0.01, startTime + 0.03);
+      hg.gain.linearRampToValueAtTime(0.19, startTime + 0.08);
+      hg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.45);
+      hiss.connect(bp);
+      bp.connect(hg);
+      hg.connect(out);
+      hiss.start(startTime + 0.03);
+      hiss.stop(startTime + 0.46);
+
+      // Shaped-charge HEAT cumulative jet snap (+0.44s)
+      const bt = startTime + 0.44;
+      const jet = this._track(ctx.createBufferSource(), this._sfxNodes);
+      jet.buffer = this.noiseBuffer;
+      const jhp = ctx.createBiquadFilter();
+      jhp.type = 'bandpass';
+      jhp.frequency.setValueAtTime(2600, bt);
+      jhp.frequency.exponentialRampToValueAtTime(480, bt + 0.11);
+      jhp.Q.value = 1.3;
+      const jg = ctx.createGain();
+      jg.gain.setValueAtTime(0.28, bt);
+      jg.gain.exponentialRampToValueAtTime(0.001, bt + 0.12);
+      jet.connect(jhp);
+      jhp.connect(jg);
+      jg.connect(out);
+      jet.start(bt);
+      jet.stop(bt + 0.13);
+
+      this._playSaturatedSubImpact(bt, 0.34, 82, 42, 0.28, out);
     }
   }
 
-  /** @private Mortar tube hollow thump + realistic incoming shell whistle before impact */
-  _playMortarThumpAndWhistle(startTime) {
+  /** @private Hollow mortar tube exit thump -> 0.9-1.1s descending incoming shell whistle! */
+  _playMortarThumpAndWhistle(startTime, pan = 0, whistleSec = 0.96) {
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
+
+    // 1. Hollow 120mm mortar baseplate & tube exit thump ("глухой вышибной хлопок трубы")
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(235, startTime);
-    osc.frequency.exponentialRampToValueAtTime(60, startTime + 0.22);
-    gain.gain.setValueAtTime(0.19, startTime);
+    osc.frequency.setValueAtTime(248, startTime);
+    osc.frequency.exponentialRampToValueAtTime(54, startTime + 0.22);
+    gain.gain.setValueAtTime(0.24, startTime);
     gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.24);
     osc.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(out);
     osc.start(startTime);
     osc.stop(startTime + 0.25);
 
-    // Descending mortar shell whistle before blast ("свист мины перед разрывом")
-    const wt = startTime + 0.2;
+    if (this.noiseBuffer) {
+      const puff = this._track(ctx.createBufferSource(), this._sfxNodes);
+      puff.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(580, startTime);
+      bp.Q.value = 2.2;
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.14, startTime);
+      pg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+      puff.connect(bp);
+      bp.connect(pg);
+      pg.connect(out);
+      puff.start(startTime);
+      puff.stop(startTime + 0.13);
+    }
+
+    // 2. Descending incoming mortar shell whistle (0.9 - 1.1s before impact!)
+    const wDur = Math.max(0.88, Math.min(1.15, whistleSec));
+    const wt = startTime + 0.16;
     const wh = this._track(ctx.createOscillator(), this._sfxNodes);
     const wg = ctx.createGain();
     wh.type = 'sine';
-    wh.frequency.setValueAtTime(1240, wt);
-    wh.frequency.exponentialRampToValueAtTime(440, wt + 0.36);
+    wh.frequency.setValueAtTime(1420, wt);
+    wh.frequency.exponentialRampToValueAtTime(385, wt + wDur);
     wg.gain.setValueAtTime(0.001, wt);
-    wg.gain.linearRampToValueAtTime(0.048, wt + 0.08);
-    wg.gain.exponentialRampToValueAtTime(0.001, wt + 0.37);
+    wg.gain.linearRampToValueAtTime(0.068, wt + wDur * 0.35);
+    wg.gain.linearRampToValueAtTime(0.095, wt + wDur * 0.88);
+    wg.gain.exponentialRampToValueAtTime(0.001, wt + wDur);
     wh.connect(wg);
-    wg.connect(this.sfxBus);
+    wg.connect(out);
     wh.start(wt);
-    wh.stop(wt + 0.38);
+    wh.stop(wt + wDur + 0.02);
+
+    if (this.noiseBuffer) {
+      const air = this._track(ctx.createBufferSource(), this._sfxNodes);
+      air.buffer = this.noiseBuffer;
+      const abp = ctx.createBiquadFilter();
+      abp.type = 'bandpass';
+      abp.frequency.setValueAtTime(1680, wt);
+      abp.frequency.exponentialRampToValueAtTime(520, wt + wDur);
+      abp.Q.value = 5.5;
+      const ag = ctx.createGain();
+      ag.gain.setValueAtTime(0.001, wt);
+      ag.gain.linearRampToValueAtTime(0.055, wt + wDur * 0.65);
+      ag.gain.exponentialRampToValueAtTime(0.001, wt + wDur);
+      air.connect(abp);
+      abp.connect(ag);
+      ag.connect(out);
+      air.start(wt);
+      air.stop(wt + wDur + 0.02);
+    }
   }
 
   /** @private */
-  _playRocketWhoosh(startTime, dur, centerFreq) {
+  _playRocketWhoosh(startTime, dur, centerFreq, pan = 0) {
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
     if (this.noiseBuffer) {
       const n = this._track(ctx.createBufferSource(), this._sfxNodes);
       n.buffer = this.noiseBuffer;
@@ -1363,12 +2080,12 @@ export class SoundEngine {
 
       const ng = ctx.createGain();
       ng.gain.setValueAtTime(0.01, startTime);
-      ng.gain.linearRampToValueAtTime(0.15, startTime + 0.04);
+      ng.gain.linearRampToValueAtTime(0.16, startTime + 0.04);
       ng.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
 
       n.connect(bp);
       bp.connect(ng);
-      ng.connect(this.sfxBus);
+      ng.connect(out);
       n.start(startTime);
       n.stop(startTime + dur + 0.02);
     }
@@ -1378,34 +2095,36 @@ export class SoundEngine {
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(230, startTime);
     osc.frequency.exponentialRampToValueAtTime(92, startTime + dur);
-    og.gain.setValueAtTime(0.055, startTime);
+    og.gain.setValueAtTime(0.06, startTime);
     og.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
     osc.connect(og);
-    og.connect(this.sfxBus);
+    og.connect(out);
     osc.start(startTime);
     osc.stop(startTime + dur + 0.02);
   }
 
   /** @private */
-  _playMissileRoar(startTime, dur) {
-    this._playRocketWhoosh(startTime, dur, 480);
+  _playMissileRoar(startTime, dur, pan = 0) {
+    this._playRocketWhoosh(startTime, dur, 480, pan);
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
     const sub = this._track(ctx.createOscillator(), this._sfxNodes);
     const sg = ctx.createGain();
     sub.type = 'sawtooth';
-    sub.frequency.setValueAtTime(110, startTime);
-    sub.frequency.linearRampToValueAtTime(50, startTime + dur);
-    sg.gain.setValueAtTime(0.13, startTime);
+    sub.frequency.setValueAtTime(115, startTime);
+    sub.frequency.linearRampToValueAtTime(48, startTime + dur);
+    sg.gain.setValueAtTime(0.14, startTime);
     sg.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
     sub.connect(sg);
-    sg.connect(this.sfxBus);
+    sg.connect(out);
     sub.start(startTime);
     sub.stop(startTime + dur + 0.02);
   }
 
   /** @private */
-  _playEmpZap(startTime) {
+  _playEmpZap(startTime, pan = 0) {
     const ctx = this.ctx;
+    const out = this._panned(this.sfxBus, pan, startTime);
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
@@ -1414,7 +2133,7 @@ export class SoundEngine {
     gain.gain.setValueAtTime(0.11, startTime);
     gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.24);
     osc.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(out);
     osc.start(startTime);
     osc.stop(startTime + 0.25);
   }
@@ -1423,10 +2142,6 @@ export class SoundEngine {
   // 5. STORY-MOVE REPORTAGE FOLEY (Boot Gravel, Heavy Breath, Ricochet, Breach, Crowbar)
   // ═══════════════════════════════════════════════════════════════════════
 
-  /**
-   * Synchronized close-mic war-correspondent sprint foley:
-   * broken glass & rubble crunching under boots, heavy tactical breathing, and rifle sling clinks.
-   */
   playSquadSprintFoley(durationSec = 1.65) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
@@ -1436,7 +2151,6 @@ export class SoundEngine {
 
     for (let i = 0; i < steps; i++) {
       const st = now + 0.03 + i * 0.19;
-      // Boot crunch on broken glass & gravel
       const cr = this._track(ctx.createBufferSource(), this._camNodes);
       cr.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
@@ -1452,7 +2166,6 @@ export class SoundEngine {
       cr.start(st);
       cr.stop(st + 0.078);
 
-      // Subtle metallic sling/kit rattle every second stride
       if (i % 2 === 1) {
         const cl = this._track(ctx.createOscillator(), this._camNodes);
         const clg = ctx.createGain();
@@ -1468,7 +2181,6 @@ export class SoundEngine {
       }
     }
 
-    // Two muffled close-mic runner breath exhales
     for (let b = 0; b < 2; b++) {
       const bt = now + 0.16 + b * 0.62;
       if (bt + 0.22 > now + dur) break;
@@ -1490,14 +2202,12 @@ export class SoundEngine {
     }
   }
 
-  /**
-   * Supersonic bullet whip-crack & brick ricochet whine during open-street crossings!
-   */
-  playNearMissSnap() {
+  playNearMissSnap(pan = 0) {
     if (!this._allowSfx('near_miss_snap')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
+    const out = this._panned(this.camBus, pan, now);
 
     if (this.noiseBuffer) {
       const sn = this._track(ctx.createBufferSource(), this._camNodes);
@@ -1510,7 +2220,7 @@ export class SoundEngine {
       sg.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
       sn.connect(hp);
       hp.connect(sg);
-      sg.connect(this.camBus);
+      sg.connect(out);
       sn.start(now);
       sn.stop(now + 0.055);
     }
@@ -1523,31 +2233,20 @@ export class SoundEngine {
     rg.gain.setValueAtTime(0.045, now + 0.025);
     rg.gain.exponentialRampToValueAtTime(0.0005, now + 0.23);
     ric.connect(rg);
-    rg.connect(this.camBus);
+    rg.connect(out);
     ric.start(now + 0.025);
     ric.stop(now + 0.24);
+    return true;
   }
 
-  /**
-   * Muffled indoor room-clearing grenade thump right before squad dives into building breach!
-   */
-  playBreachGrenade() {
+  playBreachGrenade(pan = 0) {
     if (!this._allowSfx('breach_grenade')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
 
-    const sub = this._track(ctx.createOscillator(), this._sfxNodes);
-    const sg = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(145, now);
-    sub.frequency.exponentialRampToValueAtTime(36, now + 0.28);
-    sg.gain.setValueAtTime(0.22, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
-    sub.connect(sg);
-    sg.connect(this.sfxBus);
-    sub.start(now);
-    sub.stop(now + 0.32);
+    this._playSaturatedSubImpact(now, 0.32, 138, 42, 0.26, out);
 
     if (this.noiseBuffer) {
       const n = this._track(ctx.createBufferSource(), this._sfxNodes);
@@ -1557,24 +2256,23 @@ export class SoundEngine {
       lp.frequency.setValueAtTime(680, now);
       lp.frequency.exponentialRampToValueAtTime(140, now + 0.26);
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.14, now);
+      ng.gain.setValueAtTime(0.15, now);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       n.connect(lp);
       lp.connect(ng);
-      ng.connect(this.sfxBus);
+      ng.connect(out);
       n.start(now);
       n.stop(now + 0.30);
     }
+    return true;
   }
 
-  /**
-   * Heavy tank/APC turbo-diesel rev & steel track-link clatter when cutting urban corners!
-   */
-  playArmorCornerRumble(durationSec = 1.45) {
+  playArmorCornerRumble(durationSec = 1.45, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
     const now = ctx.currentTime;
     const dur = Math.max(0.6, Math.min(2.2, durationSec));
+    const out = this._panned(this.camBus, pan, now);
 
     const osc = this._track(ctx.createOscillator(), this._camNodes);
     const lp = ctx.createBiquadFilter();
@@ -1590,33 +2288,29 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(lp);
     lp.connect(g);
-    g.connect(this.camBus);
+    g.connect(out);
     osc.start(now);
     osc.stop(now + dur + 0.03);
   }
 
-  /**
-   * Crowbar prying open a wooden weapon cache crate + metallic latch pop!
-   */
-  playCrowbarCrateOpen() {
+  playCrowbarCrateOpen(pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
 
-    // Metallic crowbar strain & pop
     const pry = this._track(ctx.createOscillator(), this._sfxNodes);
     const pg = ctx.createGain();
     pry.type = 'sawtooth';
     pry.frequency.setValueAtTime(320, now);
     pry.frequency.linearRampToValueAtTime(540, now + 0.12);
-    pg.gain.setValueAtTime(0.06, now);
+    pg.gain.setValueAtTime(0.065, now);
     pg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     pry.connect(pg);
-    pg.connect(this.sfxBus);
+    pg.connect(out);
     pry.start(now);
     pry.stop(now + 0.15);
 
-    // Crisp bright artifact unlock chime
     for (const [dt, f] of [[0.14, 660], [0.21, 880], [0.29, 1180]]) {
       const ch = this._track(ctx.createOscillator(), this._sfxNodes);
       const cg = ctx.createGain();
@@ -1625,7 +2319,7 @@ export class SoundEngine {
       cg.gain.setValueAtTime(0.065, now + dt);
       cg.gain.exponentialRampToValueAtTime(0.0008, now + dt + 0.22);
       ch.connect(cg);
-      cg.connect(this.sfxBus);
+      cg.connect(out);
       ch.start(now + dt);
       ch.stop(now + dt + 0.24);
     }

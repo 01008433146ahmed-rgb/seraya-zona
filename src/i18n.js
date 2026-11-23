@@ -399,6 +399,9 @@ export const I18N = {
     // ── Extra HUD, Categories & Unit Actions ──
     'hud.mute': 'Звук выкл',
     'hud.unmute': 'Звук вкл',
+    'hud.audio_mode_all': '🔊 Звук / Рация: Все',
+    'hud.audio_mode_combat': '🔊 Звук / Рация: Бой',
+    'hud.audio_mode_off': '🔇 Звук / Рация: Выкл',
     'hud.help': 'Справка',
     'hud.menu': 'Меню',
     'hud.zoom_in': 'Приблизить',
@@ -2372,6 +2375,9 @@ export const I18N = {
     // ── Extra HUD, Categories & Unit Actions ──
     'hud.mute': 'Mute',
     'hud.unmute': 'Audio',
+    'hud.audio_mode_all': '🔊 Sound / Radio: All',
+    'hud.audio_mode_combat': '🔊 Sound / Radio: Combat',
+    'hud.audio_mode_off': '🔇 Sound / Radio: Off',
     'hud.help': 'Manual',
     'hud.menu': 'Menu',
     'hud.zoom_in': 'Zoom +',

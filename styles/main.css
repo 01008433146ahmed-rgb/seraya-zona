@@ -5113,6 +5113,7 @@ button, select {
   box-shadow: none !important;
   backdrop-filter: none !important;
 }
+#game-screen.cinema-demo-mode #btn-demo-audio-mode,
 #game-screen.cinema-demo-mode #btn-demo-exit {
   background: rgba(10, 16, 26, 0.56) !important;
   border: 1px solid rgba(226, 232, 240, 0.34) !important;
@@ -5124,9 +5125,18 @@ button, select {
   backdrop-filter: blur(5px);
   transition: background 0.15s ease, border-color 0.15s ease;
 }
+#game-screen.cinema-demo-mode #btn-demo-audio-mode:hover,
 #game-screen.cinema-demo-mode #btn-demo-exit:hover {
   background: rgba(15, 23, 42, 0.85) !important;
   border-color: rgba(248, 250, 252, 0.65) !important;
+}
+.btn-audio-header.audio-combat-only {
+  border-color: rgba(251, 191, 36, 0.55) !important;
+  color: #fde68a !important;
+}
+.btn-audio-header.audio-off {
+  border-color: rgba(248, 113, 113, 0.55) !important;
+  color: #fca5a5 !important;
 }
 
 /* ── Fix 4: Clean Newbie Welcome Card (Quiet Tutorial Reset + Lesson Next-Step Badge) ── */

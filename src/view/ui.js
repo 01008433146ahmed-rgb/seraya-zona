@@ -211,6 +211,15 @@ export class UIManager {
 
   setMuted(muted) {
     this.muted = !!muted;
+    if (this.muted) this.audioMode = 'off';
+    else if (this.audioMode === 'off' || !this.audioMode) this.audioMode = 'all';
+    this._updateAudioButtons();
+  }
+
+  setAudioMode(mode) {
+    const valid = mode === 'combat_only' || mode === 'off' ? mode : 'all';
+    this.audioMode = valid;
+    this.muted = valid === 'off';
     this._updateAudioButtons();
   }
 
@@ -1300,6 +1309,7 @@ export class UIManager {
       gs.classList.toggle('demo-mode-active', Boolean(active));
     }
     if (bar) bar.classList.toggle('hidden', !active);
+    this._updateAudioButtons();
     // Clean Demo frame: keep scene pill, tile telemetry & #center-ability-bar strictly hidden in demo mode!
     if (pill) pill.classList.add('hidden');
     if (active) {
@@ -3000,12 +3010,29 @@ export class UIManager {
   }
 
   _updateAudioButtons() {
+    const mode = this.audioMode || (this.muted ? 'off' : 'all');
     const label = t(this.lang, this.muted ? 'hud.mute' : 'hud.unmute');
     for (const id of ['btn-mute', 'title-mute-btn']) {
       const b = this._el(id);
       if (b) {
         b.textContent = label;
         b.classList.toggle('active-danger', this.muted);
+      }
+    }
+    const modeKey =
+      mode === 'combat_only'
+        ? 'hud.audio_mode_combat'
+        : mode === 'off'
+          ? 'hud.audio_mode_off'
+          : 'hud.audio_mode_all';
+    const modeLabel = t(this.lang, modeKey);
+    for (const id of ['btn-audio-mode', 'btn-demo-audio-mode']) {
+      const hb = this._el(id);
+      if (hb) {
+        hb.textContent = modeLabel;
+        hb.dataset.audioMode = mode;
+        hb.classList.toggle('audio-combat-only', mode === 'combat_only');
+        hb.classList.toggle('audio-off', mode === 'off');
       }
     }
   }
@@ -4552,6 +4579,11 @@ export class UIManager {
         this.handlers.onToggleMute?.();
       });
     }
+    for (const audioBtnId of ['btn-audio-mode', 'btn-demo-audio-mode']) {
+      this._el(audioBtnId)?.addEventListener('click', () => {
+        this.handlers.onCycleAudioMode?.();
+      });
+    }
 
     this._el('br-diff')?.addEventListener('change', (e) => {
       this.briefDifficulty = e.target.value;
@@ -4927,11 +4959,13 @@ export class UIManager {
       this.handlers.onContinueSavedMatch?.();
     });
     this._el('menu-route-bakhmut')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
       this.handlers.onUiClick?.();
       this._el('autobattle-drawer')?.classList.add('hidden');
       this.handlers.onQuickStartCampaign?.('bakhmut');
     });
     this._el('menu-dev-autobattle')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
       this.handlers.onUiClick?.();
       this._el('training-drawer')?.classList.add('hidden');
       this._el('missions-drawer')?.classList.add('hidden');
@@ -5090,6 +5124,7 @@ export class UIManager {
     });
     this._el('menu-mode-demo')?.addEventListener('click', (e) => {
       e.preventDefault();
+      this.handlers.onAudioUnlock?.();
       this.handlers.onUiClick?.();
       this._el('training-drawer')?.classList.add('hidden');
       this._el('missions-drawer')?.classList.add('hidden');

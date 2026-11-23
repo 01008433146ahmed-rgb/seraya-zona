@@ -1090,6 +1090,19 @@ export class TacticalCamera3D {
     );
   }
 
+  /**
+   * Project tile (gx, gy, elev) onto normalized stereo pan [-0.85 .. +0.85] by screen X position.
+   */
+  getTileScreenPan(gx, gy, elev = 0, viewportW = 1280, viewportH = 720) {
+    if (gx == null || gy == null) return 0;
+    const vw = Math.max(320, viewportW || 1280);
+    const vh = Math.max(240, viewportH || 720);
+    const [wx, wy, wz] = tileToWorld3D(gx, gy, elev || 0);
+    const sp = projectPointWithVp(this.viewProj, wx, wy + 0.35, wz, vw, vh);
+    if (!sp || !Number.isFinite(sp.x)) return 0;
+    return clamp(((sp.x / vw) * 2.0 - 1.0) * 0.85, -0.85, 0.85);
+  }
+
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {
     const scale = (this.distance * 0.0021);
     const cosY = Math.cos(this.yaw);
