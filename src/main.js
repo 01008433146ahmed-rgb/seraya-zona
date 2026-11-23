@@ -758,7 +758,29 @@ export class GameLoop {
   }
 
   /**
-   * Strict Tactical Priority Auto-Switch (0.45s delay):
+   * Returns true while any action camera (ReelShot/DuelCam, FPV 3D, StoryMoveCam, Cutaway/PiP),
+   * active projectile flight, or origin squad 3D march is still running.
+   */
+  _isActionCameraOrProjectileBusy(originUnitId = null) {
+    const r = this.renderer;
+    const r3d = r?.renderer3d;
+    if (r3d?.isFpvCamActive?.()) return true;
+    if (r?.isDuelCamActive?.() || r3d?.isDuelCamActive?.() || r3d?._reelShotCam) return true;
+    if (r?.isStoryMoveCamActive?.() || r3d?.isStoryMoveCamActive?.()) return true;
+    if (r?.isCutawayActive?.() || r?.isPipCamActive?.()) return true;
+    if (
+      Array.isArray(r3d?._fx3d) &&
+      r3d._fx3d.some((f) => f && (f.kind === 'projectile' || f.kind === 'missile' || f.kind === 'shell' || f.kind === 'rocket' || f.kind === 'tracer'))
+    ) {
+      return true;
+    }
+    if (Array.isArray(r?.projectiles) && r.projectiles.length > 0) return true;
+    if (originUnitId != null && r3d?._unitMarches?.has(originUnitId)) return true;
+    return false;
+  }
+
+  /**
+   * Strict Tactical Priority Auto-Switch (0.45s delay AFTER any active action camera completes):
    * After current squad exhausts its actions, automatically selects the next untouched squad
    * in combat priority order:
    *   1) Recon UAV -> 2) Assault & Infantry -> 3) Armor & ATGM -> 4) Mortar & Strike FPV -> 5) Sappers & Supply
@@ -769,6 +791,8 @@ export class GameLoop {
     const s = this.state;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
+    const settleMs = Math.max(450, delayMs);
+    let waitedForActionCam = false;
 
     const attemptSwitch = () => {
       this._autoCycleTimer = null;
@@ -776,23 +800,21 @@ export class GameLoop {
       const cur = this.state;
       if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
       if (cur.pendingCombat) return;
-      if (
-        this.renderer?.renderer3d?.isFpvCamActive?.() ||
-        this.renderer?.isDuelCamActive?.() ||
-        this.renderer?.isStoryMoveCamActive?.()
-      ) {
-        this._autoCycleTimer = setTimeout(attemptSwitch, 280);
+      if (this._isActionCameraOrProjectileBusy(originUnitId)) {
+        waitedForActionCam = true;
+        this._autoCycleTimer = setTimeout(attemptSwitch, 180);
+        return;
+      }
+      // After an action camera (ReelShotCam / FPV / StoryMoveCam) finishes, grant the full 0.45s calm settle!
+      if (waitedForActionCam) {
+        waitedForActionCam = false;
+        this._autoCycleTimer = setTimeout(attemptSwitch, 450);
         return;
       }
       // Only auto-switch if player hasn't manually selected a different unit meanwhile!
       if (cur.selectedUnitId !== originUnitId) return;
 
       const orig = getUnitById(cur, originUnitId);
-      // If origin unit is still physically marching in 3D, wait briefly until its march ends
-      if (orig && this.renderer?.renderer3d?._unitMarches?.has(originUnitId)) {
-        this._autoCycleTimer = setTimeout(attemptSwitch, 220);
-        return;
-      }
       // If origin unit STILL has moves or attacks available, keep focus on it!
       if (orig && this._unitHasUsefulActionLeft(cur, orig)) return;
 
@@ -806,7 +828,7 @@ export class GameLoop {
       this.ui.updateHud(cur, this.uiState);
     };
 
-    this._autoCycleTimer = setTimeout(attemptSwitch, Math.max(450, delayMs));
+    this._autoCycleTimer = setTimeout(attemptSwitch, settleMs);
   }
 
   replayMatch() {
@@ -2172,6 +2194,7 @@ export class GameLoop {
     this.ui.hideClickFeedback?.();
     this.ui.updateHoverWarning?.(0, 0, '');
     this.aiRunning = true;
+    this.uiState.aiRunning = true;
     this.state.activeTeam = 'enemy';
     setSelectedUnit(this.state, null);
     setActionMode(this.state, 'normal');
@@ -2189,89 +2212,108 @@ export class GameLoop {
     this.ui.hideIntelPopover();
     this.ui.updateHud(this.state, this.uiState);
 
-    UnitManager.startTeamTurn(this.state, 'enemy');
-    AIController.resetAiQueue(this.state);
-
     const session = this._matchSession || 0;
-    let safetyCounter = 0;
-    while (safetyCounter++ < 120 && this._matchSession === session && this.state && !this.state.over && this.inGame) {
-      const step = AIController.executeNextAiAction(this.state);
-      if (!step || step.done) break;
-      const act = step.action;
-      if (act) {
-        const fx = act.toX ?? act.fromX;
-        const fy = act.toY ?? act.fromY;
-        if (fx !== undefined && fy !== undefined) {
-          // Smooth fast camera director glide (250ms) to enemy combat actions
-          const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
-          this.renderer?.glideTo(this.state, fx, fy, glideDur);
+    let handedBackToPlayer = false;
+    try {
+      UnitManager.startTeamTurn(this.state, 'enemy');
+      AIController.resetAiQueue(this.state);
+
+      let safetyCounter = 0;
+      while (safetyCounter++ < 120 && this._matchSession === session && this.state && !this.state.over && this.inGame) {
+        const step = AIController.executeNextAiAction(this.state);
+        if (!step || step.done) break;
+        const act = step.action;
+        if (act) {
+          const fx = act.toX ?? act.fromX;
+          const fy = act.toY ?? act.fromY;
+          if (fx !== undefined && fy !== undefined) {
+            // Smooth fast camera director glide (250ms) to enemy combat actions
+            const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
+            this.renderer?.glideTo(this.state, fx, fy, glideDur);
+          }
+          this._playStepEffects(act);
+          this.ui.updateHud(this.state, this.uiState);
+          await sleep(act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240);
+          if (this._matchSession !== session || !this.inGame || !this.state) return;
         }
-        this._playStepEffects(act);
-        this.ui.updateHud(this.state, this.uiState);
-        await sleep(act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 240);
-        if (this._matchSession !== session || !this.inGame || !this.state) return;
       }
-    }
 
-    if (this._matchSession !== session || !this.inGame || !this.state) return;
-
-    // Block 3: Enemy AI actively competes for neutral crossroads caches!
-    const enemyCacheSteps = runEnemyCacheCompetition(this.state);
-    for (const cStep of enemyCacheSteps) {
       if (this._matchSession !== session || !this.inGame || !this.state) return;
-      this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
-      const uDef = getUnitType(cStep.unit.typeId);
-      this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
-        moveCamMode: 'hq',
-        threatMap: this.uiState.threatMap
-      });
-      for (const ev of cStep.collected || []) {
-        this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
-        soundEngine.playAlert('warn');
-        const cName = t(this.state.lang, ev.def?.nameKey || 'pickup.atgm_cache.name');
-        this.renderer?.showTacticalAlert(
-          t(this.state.lang, 'pickup.enemy_captured', { name: cName }),
-          'warn',
-          2800
-        );
+
+      // Block 3: Enemy AI actively competes for neutral crossroads caches!
+      const enemyCacheSteps = runEnemyCacheCompetition(this.state);
+      for (const cStep of enemyCacheSteps) {
+        if (this._matchSession !== session || !this.inGame || !this.state) return;
+        this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+        const uDef = getUnitType(cStep.unit.typeId);
+        this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
+          moveCamMode: 'hq',
+          threatMap: this.uiState.threatMap
+        });
+        for (const ev of cStep.collected || []) {
+          this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
+          soundEngine.playAlert('warn');
+          const cName = t(this.state.lang, ev.def?.nameKey || 'pickup.atgm_cache.name');
+          this.renderer?.showTacticalAlert(
+            t(this.state.lang, 'pickup.enemy_captured', { name: cName }),
+            'warn',
+            2800
+          );
+        }
+        this.uiState.tacticalPickups = getActivePickups(this.state);
+        this.ui.updateHud(this.state, this.uiState);
+        await sleep(520);
       }
-      this.uiState.tacticalPickups = getActivePickups(this.state);
-      this.ui.updateHud(this.state, this.uiState);
-      await sleep(520);
-    }
 
-    const vic = CombatSystem.checkVictory(this.state);
-    if (vic?.over || this.state.over) {
+      if (this._matchSession !== session || !this.inGame || !this.state) return;
+
+      const vic = CombatSystem.checkVictory(this.state);
+      if (vic?.over || this.state.over) {
+        this.aiRunning = false;
+        this.uiState.aiRunning = false;
+        this.ui.updateHud(this.state, this.uiState);
+        this._finishMatch();
+        handedBackToPlayer = true;
+        return;
+      }
+
+      // Begin next player turn
+      this.state.turn += 1;
+      this.state.activeTeam = 'player';
+      setPhase(this.state, 0);
+      UnitManager.startTeamTurn(this.state, 'player');
+      resetHommHqTurnSlot(this.state);
+      this._resetTurnStepTracker();
+      this._tabVisitedThisTurn = new Set();
+      this._selectTurnStartSquad(this.state);
+      this._clearAntiGrailConfirm();
+      this._checkBridgeheadOperationStage();
+      this._recordTurnSnapshot();
       this.aiRunning = false;
+      this.uiState.aiRunning = false;
+      handedBackToPlayer = true;
+
+      const leadSquad = getSelectedUnit(this.state);
+      this.ui.showTurnSummary(this.state);
+      this._recomputeHighlights();
+      if (leadSquad) {
+        this.panToUnitWithRadius(leadSquad, [], false);
+      } else {
+        this.centerOnPlayerArmy(false);
+      }
       this.ui.updateHud(this.state, this.uiState);
-      this._finishMatch();
-      return;
+      this.ui.announcePhase(this.state);
+    } finally {
+      // Guarantee End-Turn button and turn queue NEVER hang stuck even on abrupt session reset/error
+      if (!handedBackToPlayer && this._matchSession === session) {
+        this.aiRunning = false;
+        this.uiState.aiRunning = false;
+        if (this.state && !this.state.over && this.inGame && this.state.activeTeam === 'enemy') {
+          this.state.activeTeam = 'player';
+          this.ui.updateHud(this.state, this.uiState);
+        }
+      }
     }
-
-    // Begin next player turn
-    this.state.turn += 1;
-    this.state.activeTeam = 'player';
-    setPhase(this.state, 0);
-    UnitManager.startTeamTurn(this.state, 'player');
-    resetHommHqTurnSlot(this.state);
-    this._resetTurnStepTracker();
-    this._tabVisitedThisTurn = new Set();
-    this._selectTurnStartSquad(this.state);
-    this._clearAntiGrailConfirm();
-    this._checkBridgeheadOperationStage();
-    this._recordTurnSnapshot();
-    this.aiRunning = false;
-
-    const leadSquad = getSelectedUnit(this.state);
-    this.ui.showTurnSummary(this.state);
-    this._recomputeHighlights();
-    if (leadSquad) {
-      this.panToUnitWithRadius(leadSquad, [], false);
-    } else {
-      this.centerOnPlayerArmy(false);
-    }
-    this.ui.updateHud(this.state, this.uiState);
-    this.ui.announcePhase(this.state);
   }
 
   /**
@@ -4555,6 +4597,14 @@ export class GameLoop {
         this.ui.hideEndTurnGuard();
       }
       return;
+    }
+    // Stage 3: Strict Enemy Turn anti-spam guard — block Space, Esc, Tab, Enter & Z during AI turn
+    // so turn queue NEVER desyncs and End Turn button NEVER hangs!
+    if (this.aiRunning || this.state.activeTeam !== 'player') {
+      if (e.code === 'Space' || e.key === 'Escape' || e.code === 'Tab' || e.code === 'Enter' || e.code === 'KeyZ') {
+        e.preventDefault();
+        return;
+      }
     }
     if (e.code === 'KeyZ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();

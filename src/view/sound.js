@@ -25,7 +25,30 @@ export class SoundEngine {
     this._unlockBound = false;
     this._bgSuspended = false;
 
+    // Stage 3: Anti-clipping per-SFX cooldown (120 ms) preventing stacked audio distortion
+    // during multi-enemy "КОНТАКТ!" reveals and rapid tracer/impact salvos
+    this.sfxCooldownMs = 120;
+    this._sfxCooldowns = new Map();
+
     this._bindFirstGestureUnlock();
+  }
+
+  /**
+   * Anti-clipping gate: allows an identical SFX key at most once every `cooldownMs` (default 120 ms).
+   * @param {string} key
+   * @param {number} [cooldownMs]
+   * @returns {boolean}
+   */
+  _allowSfx(key, cooldownMs = this.sfxCooldownMs) {
+    const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+    const lastMs = this._sfxCooldowns.get(key);
+    if (lastMs !== undefined && nowMs - lastMs < cooldownMs) {
+      return false;
+    }
+    this._sfxCooldowns.set(key, nowMs);
+    return true;
   }
 
   /**
@@ -244,6 +267,7 @@ export class SoundEngine {
   stopAll() {
     for (const id of this._timers) clearTimeout(id);
     this._timers.clear();
+    this._sfxCooldowns.clear();
     this.stopCamAudio();
     this._stopBucket(this._sfxNodes);
     this.stopAmbient();
@@ -723,8 +747,9 @@ export class SoundEngine {
   // ═══════════════════════════════════════════════════════════════════════
 
   playUiClick() {
+    if (!this._allowSfx('ui_click')) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
 
     const now = ctx.currentTime;
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
@@ -829,8 +854,9 @@ export class SoundEngine {
   }
 
   playRadioClick() {
+    if (!this._allowSfx('radio_click')) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
 
     const now = ctx.currentTime;
 
@@ -960,8 +986,9 @@ export class SoundEngine {
   }
 
   playShot(warhead, spriteType = '') {
+    if (!this._allowSfx(`shot:${warhead || 'std'}:${spriteType || 'gen'}`)) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
 
     const now = ctx.currentTime;
 
@@ -1030,8 +1057,9 @@ export class SoundEngine {
   }
 
   playExplosion(scale = 1) {
+    if (!this._allowSfx('explosion')) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
 
     const s = Math.max(0.45, Math.min(2.2, Number(scale) || 1));
     const now = ctx.currentTime;
@@ -1095,8 +1123,9 @@ export class SoundEngine {
   }
 
   playAlert(kind = 'warn') {
+    if (!this._allowSfx(`alert:${kind || 'warn'}`)) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
 
     const now = ctx.currentTime;
     if (kind === 'jam') {
@@ -1465,8 +1494,9 @@ export class SoundEngine {
    * Supersonic bullet whip-crack & brick ricochet whine during open-street crossings!
    */
   playNearMissSnap() {
+    if (!this._allowSfx('near_miss_snap')) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
     const now = ctx.currentTime;
 
     if (this.noiseBuffer) {
@@ -1502,8 +1532,9 @@ export class SoundEngine {
    * Muffled indoor room-clearing grenade thump right before squad dives into building breach!
    */
   playBreachGrenade() {
+    if (!this._allowSfx('breach_grenade')) return false;
     const ctx = this._ensureReady();
-    if (!ctx) return;
+    if (!ctx) return false;
     const now = ctx.currentTime;
 
     const sub = this._track(ctx.createOscillator(), this._sfxNodes);

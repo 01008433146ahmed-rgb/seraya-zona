@@ -2369,7 +2369,7 @@ export class UIManager {
       }
     }
 
-    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
     const endBtn = this._el('btn-end-turn');
     const endNudge = this._el('end-turn-nudge');
     const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
@@ -3391,11 +3391,14 @@ export class UIManager {
     const centerBar = this._el('center-ability-bar');
     if (!wrap) return;
     const lang = state.lang || this.lang;
-    const isPlayerTurn = state.activeTeam === 'player' && !state.over && u.team === 'player';
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && u.team === 'player';
     if (!isPlayerTurn) {
       wrap.classList.add('hidden');
       secWrap?.classList.add('hidden');
-      centerBar?.classList.add('hidden');
+      if (centerBar) {
+        centerBar.classList.add('hidden');
+        centerBar.innerHTML = '';
+      }
       return;
     }
 
@@ -3603,7 +3606,7 @@ export class UIManager {
             </span>${subHtml}`;
 
           btn.addEventListener('click', () => {
-            if (sp.disabled) return;
+            if (sp.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
             this.handlers.onUiClick?.();
             this.handlers.onUnitAction?.(sp.id);
           });
