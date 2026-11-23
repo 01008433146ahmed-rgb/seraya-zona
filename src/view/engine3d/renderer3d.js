@@ -2109,30 +2109,37 @@ export class Renderer3D {
     const batch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
 
-    // 0. Special Ability Ground Range Envelope (Recon UAV / RER / Supply Truck / Sappers — Cyan/Teal Dashed Ring!)
+    // 0. Special Ability Ground Range Envelope (Recon UAV / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
     if (az) {
       const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
-      const cyanFillCol = az.kind === 'resupply' ? [0.18, 0.86, 0.72] : [0.16, 0.82, 0.96];
+      const cyanFillCol = az.kind === 'resupply' ? [0.20, 0.76, 1.0] : [0.16, 0.82, 0.96];
       if (Array.isArray(az.tiles)) {
         for (let i = 0; i < az.tiles.length; i++) {
           const tl = az.tiles[i];
           if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
           const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, 0.065, 0.0));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : 0.065, 0.0));
         }
       }
       if (Array.isArray(az.borderTiles)) {
         for (let i = 0; i < az.borderTiles.length; i++) {
           const bt = az.borderTiles[i];
           const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S, cyanFillCol, 1, 0.04, 0.88));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S, cyanFillCol, 1, 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
         }
       }
       if (Array.isArray(az.targetTiles)) {
         for (let i = 0; i < az.targetTiles.length; i++) {
           const tt = az.targetTiles[i];
           const [wx, wy, wz] = tileToWorld3D(tt.x, tt.y, getElevation(state, tt.x, tt.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S, [0.22, 0.94, 0.88], 0, 0.24, 0.96));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S, [0.22, 0.86, 1.0], 0, 0.28, 0.98));
+        }
+      }
+      if (az.kind === 'resupply' && Array.isArray(az.needyAllies)) {
+        for (let i = 0; i < az.needyAllies.length; i++) {
+          const na = az.needyAllies[i];
+          const [wx, wy, wz] = tileToWorld3D(na.x, na.y, getElevation(state, na.x, na.y));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.96, [0.18, 0.72, 1.0], 1, 0.20, 0.98));
         }
       }
     }
@@ -2162,6 +2169,9 @@ export class Renderer3D {
         batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.075, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
       } else if (m.smartTier === 'emerald_cover') {
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.08, 0.96, 0.50], 0, 0.30, 0.98));
+      } else if (m.smartTier === 'post_salvo_calm') {
+        // Post-salvo fire crew: calm subtle outline instead of loud inviting green fill!
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.34, 0.62, 0.48], 1, 0.04, 0.34));
       } else if (m.smartTier === 'dim_spawn') {
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.22, 0.44, 0.34], 0, 0.08, 0.28));
       } else {

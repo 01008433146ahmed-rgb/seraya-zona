@@ -6,7 +6,11 @@ import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
-import { buildCenterAbilityBarSpecs } from '../ui/tacticalDirector.js';
+import {
+  buildCenterAbilityBarSpecs,
+  isFireSupportCrew,
+  shouldSkipSupplyTruckInQueue
+} from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
   BattleBriefingGuide,
@@ -3412,6 +3416,19 @@ export class UIManager {
       : 0;
     const engCost = (base) => Math.max(1, base - discount);
 
+    // First action on every mobile unit card: Hold Position -> Next Squad [Q]
+    if (!def.staticObj) {
+      const heldSet = uiState?.heldUnitIds;
+      const isHeld = Boolean(
+        heldSet instanceof Set ? heldSet.has(u.uid) : (Array.isArray(heldSet) && heldSet.includes(u.uid))
+      );
+      actions.push({
+        id: 'hold_position',
+        labelKey: isHeld ? 'action.hold_done' : 'action.hold_position',
+        cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
+      });
+    }
+
     // Free Turn: explicit FPV launch button + all valid unit actions without phase locks!
     if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
       const canLaunch =
@@ -3572,7 +3589,7 @@ export class UIManager {
       }
     }
 
-    // Bottom-center Engineer / Infantry Ability Bar with explicit src/core/ AP step prices & shortfall subtext
+    // Bottom-center Command & Ability Bar (Hold [Q], Supply Aura status, Post-Salvo hint, Sapper/Infantry AP costs)
     if (centerBar) {
       const specs = buildCenterAbilityBarSpecs(state, u, uiState);
       if (!specs.length || uiState?.cinemaDemoActive) {
@@ -3580,23 +3597,51 @@ export class UIManager {
       } else {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
+
+        // Post-salvo calm reminder for fire-support crews (`mor`, `fpv`, `fpv_fiber`, `atg`, `mrl`)
+        if (isFireSupportCrew(u) && u.acted && (u.ap || 0) >= 1) {
+          const hint = document.createElement('div');
+          hint.className = 'cbar-post-salvo-hint';
+          hint.id = 'cbar-post-salvo-hint';
+          hint.textContent = t(lang, 'cbar.post_salvo_hint');
+          centerBar.appendChild(hint);
+        }
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'cbar-btn-row';
         for (const sp of specs) {
+          if (sp.isStatusOnly) {
+            const pill = document.createElement('div');
+            pill.id = `cbar-action-${sp.id}`;
+            pill.className = `cbar-status-pill ${sp.cls || ''}`;
+            const subTxt = sp.reasonKey ? t(lang, sp.reasonKey, sp.reasonParams || {}) : '';
+            pill.innerHTML = `
+              <span class="cbar-main">
+                <span class="cbar-lbl">${t(lang, sp.labelKey)}</span>
+              </span>
+              ${subTxt ? `<span class="cbar-sub">${subTxt}</span>` : ''}`;
+            btnRow.appendChild(pill);
+            continue;
+          }
+
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.id = `cbar-action-${sp.id}`;
           btn.className = `cbar-btn ${sp.cls || ''}${sp.active ? ' active-toggle' : ''}${sp.disabled ? ' cbar-disabled' : ''}`;
           btn.disabled = Boolean(sp.disabled);
 
-          const costBadge = sp.allAp
-            ? t(lang, 'cbar.ap_all')
-            : (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost }));
+          const costBadge = sp.hotkeyBadge
+            ? sp.hotkeyBadge
+            : sp.allAp
+              ? t(lang, 'cbar.ap_all')
+              : (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost }));
 
           let subHtml = '';
           if (sp.shortfall) {
             const subKey = sp.shortfall.need === 1 ? 'cbar.need_step_one' : 'cbar.need_steps';
             subHtml = `<span class="cbar-sub">${t(lang, subKey, sp.shortfall)}</span>`;
           } else if (sp.reasonKey) {
-            subHtml = `<span class="cbar-sub">${t(lang, sp.reasonKey)}</span>`;
+            subHtml = `<span class="cbar-sub">${t(lang, sp.reasonKey, sp.reasonParams || {})}</span>`;
           }
 
           btn.innerHTML = `
@@ -3610,8 +3655,9 @@ export class UIManager {
             this.handlers.onUiClick?.();
             this.handlers.onUnitAction?.(sp.id);
           });
-          centerBar.appendChild(btn);
+          btnRow.appendChild(btn);
         }
+        centerBar.appendChild(btnRow);
       }
     }
   }
@@ -3655,9 +3701,18 @@ export class UIManager {
             ${rFlask.hasMana ? `<i class="rf-mana" style="opacity:${rFlask.curMana > 0 ? 1 : 0.28}">${rFlask.curMana}</i>` : ''}
           </span>`
         : `<span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>`;
+      const isStandbyTruck = u.alive && u.typeId === 'supply_truck' && shouldSkipSupplyTruckInQueue(state, u);
+      const isHeldUnit = u.alive && Boolean(
+        uiState.heldUnitIds instanceof Set ? uiState.heldUnitIds.has(u.uid) : false
+      );
+      const standbyHtml = isStandbyTruck
+        ? `<span class="roster-standby-tag" title="${t(lang, 'roster.truck_standby_full')}">${t(lang, 'roster.truck_standby_short')}</span>`
+        : isHeldUnit
+          ? `<span class="roster-held-tag" title="${t(lang, 'hud.hold_position_float')}">✓</span>`
+          : '';
       row.innerHTML = `
         <span class="roster-dot" style="background:${u.alive ? dotColor : '#444'}"></span>
-        <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+        <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}${standbyHtml}</span>
         ${miniFlaskHtml}
         <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
       `;

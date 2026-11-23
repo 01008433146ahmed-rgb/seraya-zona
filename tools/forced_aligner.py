@@ -20,6 +20,7 @@ import argparse
 import gc
 import json
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -311,11 +312,27 @@ def align_timeline_file(
     timeline_path: Path,
     out_ass: Path,
     fps: int = 60,
+    vad_pad_ms: float = 60.0,
 ) -> dict[str, Any]:
     timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
     audio, sr = sf.read(str(wav_path), dtype="float32")
     if audio.ndim > 1:
         audio = audio.mean(axis=-1)
+
+    # Strictly CPU float32 Silero VAD pre-trimmer (0 MB VRAM, 60 ms safety pad)
+    vad_trimmer = None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vad_trimmer import SileroVadTrimmer
+
+        vad_trimmer = SileroVadTrimmer(pad_ms=vad_pad_ms)
+        print(
+            f"[aligner] Pre-alignment SileroVadTrimmer active (engine={vad_trimmer.engine}, "
+            f"device={vad_trimmer.device}, dtype={vad_trimmer.dtype_str}, pad={vad_trimmer.pad_ms:.0f}ms, vram=0.0 MB)",
+            flush=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[aligner] SileroVadTrimmer unavailable ({exc}); proceeding without VAD pre-trim.", flush=True)
 
     aligner: MmsForcedAligner | None = None
     method = "mms_fa_ctc"
@@ -329,12 +346,13 @@ def align_timeline_file(
     try:
         aligner = MmsForcedAligner()
     except Exception as exc:  # noqa: BLE001
-        print(f"[aligner] MMS_FA unavailable ({exc}); using acoustic RMS VAD + syllable aligner.", flush=True)
-        method = "rms_vad_syllable"
+        print(f"[aligner] MMS_FA unavailable ({exc}); using acoustic VAD + syllable aligner.", flush=True)
+        method = "silero_vad_syllable" if (vad_trimmer and vad_trimmer.is_silero_active) else "rms_vad_syllable"
     finally:
         socket.setdefaulttimeout(prev_timeout)
 
     total_words = 0
+    total_vad_trimmed_sec = 0.0
     try:
         for utt in timeline.get("utterances", []):
             s_sec = float(utt["start_sec"])
@@ -347,15 +365,27 @@ def align_timeline_file(
             i1 = min(len(audio), int(round(e_sec * sr)))
             seg_wav = audio[i0:i1]
 
-            if aligner is not None and len(seg_wav) > int(sr * 0.08):
+            eff_s_sec = s_sec
+            eff_e_sec = e_sec
+            eff_wav = seg_wav
+            if vad_trimmer is not None and len(seg_wav) > int(sr * 0.15):
+                eff_wav, vres = vad_trimmer.trim_waveform(seg_wav, sr)
+                eff_s_sec = round(s_sec + vres.start_sec, 4)
+                eff_e_sec = round(min(e_sec, s_sec + vres.end_sec), 4)
+                total_vad_trimmed_sec += vres.trimmed_lead_sec + vres.trimmed_tail_sec
+                utt["vad_speech_start_sec"] = eff_s_sec
+                utt["vad_speech_end_sec"] = eff_e_sec
+                utt["vad_trimmed_tail_sec"] = vres.trimmed_tail_sec
+
+            if aligner is not None and len(eff_wav) > int(sr * 0.08):
                 try:
-                    spoken_spans = aligner.align_utterance(seg_wav, sr, spoken_text)
-                    words = map_spoken_spans_to_display_words(display_words, spoken_spans, s_sec, e_sec, fps=fps)
+                    spoken_spans = aligner.align_utterance(eff_wav, sr, spoken_text)
+                    words = map_spoken_spans_to_display_words(display_words, spoken_spans, eff_s_sec, eff_e_sec, fps=fps)
                 except Exception as exc:  # noqa: BLE001
                     print(f"[aligner] MMS_FA utterance #{utt.get('index')} fallback: {exc}", flush=True)
-                    words = align_words_vad_fallback_from_bounds(display_words, s_sec, e_sec, fps=fps, seg_wav=seg_wav, sr=sr)
+                    words = align_words_vad_fallback_from_bounds(display_words, eff_s_sec, eff_e_sec, fps=fps, seg_wav=eff_wav, sr=sr)
             else:
-                words = align_words_vad_fallback_from_bounds(display_words, s_sec, e_sec, fps=fps, seg_wav=seg_wav, sr=sr)
+                words = align_words_vad_fallback_from_bounds(display_words, eff_s_sec, eff_e_sec, fps=fps, seg_wav=eff_wav, sr=sr)
 
             utt["words"] = words
             total_words += len(words)
@@ -368,7 +398,7 @@ def align_timeline_file(
                     cue["time_sec"] = words[w_idx]["start_sec"]
                     cue["frame_60fps"] = words[w_idx]["frame_start_60fps"]
                 else:
-                    cue["time_sec"] = round(s_sec + (e_sec - s_sec) * anchor_ratio, 4)
+                    cue["time_sec"] = round(eff_s_sec + (eff_e_sec - eff_s_sec) * anchor_ratio, 4)
                     cue["frame_60fps"] = int(round(cue["time_sec"] * fps))
 
         if aligner is not None:
@@ -396,6 +426,10 @@ def align_timeline_file(
         "cues_count": len(flat_cues),
         "elapsed_sec": round(time.perf_counter() - t0, 3),
         "peak_vram_mb": aligner_vram_mb,
+        "vad_pretrim": {
+            **(vad_trimmer.meta_dict() if vad_trimmer is not None else {"engine": "none", "device": "cpu", "dtype": "float32", "vram_mb": 0.0, "pad_ms": vad_pad_ms}),
+            "total_trimmed_sec": round(total_vad_trimmed_sec, 4),
+        },
     }
 
     timeline_path.write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")

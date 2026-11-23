@@ -250,7 +250,13 @@ def probe_audio_ffprobe(audio_path: Path, ffprobe_bin: str | None) -> dict[str, 
 class Qwen3TtsPascalBackend:
     """Pascal SM 6.1 safe wrapper: strict float16 (NO bfloat16), sdpa/eager (NO flash-attn)."""
 
-    def __init__(self, model_id: str, language: str = "Russian", attn_preference: str = "sdpa"):
+    def __init__(
+        self,
+        model_id: str,
+        language: str = "Russian",
+        attn_preference: str = "sdpa",
+        vad_trimmer: Any | None = None,
+    ):
         import torch
         from qwen_tts import Qwen3TTSModel
 
@@ -263,6 +269,7 @@ class Qwen3TtsPascalBackend:
 
         self.model_id = model_id
         self.language = language
+        self.vad_trimmer = vad_trimmer
         self.supports_instruct = "1.7B" in model_id or "VoiceDesign" in model_id
         self.attn_used = attn_preference
 
@@ -310,26 +317,38 @@ class Qwen3TtsPascalBackend:
             flush=True,
         )
 
-    def _trim_silence(self, wav: np.ndarray, sr: int) -> np.ndarray:
-        """Trim dead trailing/leading silence while preserving 80ms natural decay."""
+    def _trim_silence(self, wav: np.ndarray, sr: int) -> tuple[np.ndarray, dict[str, Any]]:
+        """Trim dead leading/trailing silence & breath tails via CPU float32 silero-vad (60 ms safety pad)."""
+        if self.vad_trimmer is not None:
+            trimmed, res = self.vad_trimmer.trim_waveform(wav, sr)
+            return trimmed, {
+                "engine": res.engine,
+                "trimmed_lead_sec": res.trimmed_lead_sec,
+                "trimmed_tail_sec": res.trimmed_tail_sec,
+                "orig_dur_sec": res.orig_dur_sec,
+                "trimmed_dur_sec": res.trimmed_dur_sec,
+            }
         if len(wav) < int(sr * 0.3):
-            return wav
+            return wav, {"engine": "passthrough", "trimmed_lead_sec": 0.0, "trimmed_tail_sec": 0.0}
         win = max(1, int(sr * 0.02))
         n_frames = len(wav) // win
         frames = wav[: n_frames * win].reshape(n_frames, win)
         rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-12)
         peak_rms = float(np.max(rms))
         if peak_rms < 1e-4:
-            return wav
+            return wav, {"engine": "passthrough", "trimmed_lead_sec": 0.0, "trimmed_tail_sec": 0.0}
         thresh = max(0.008, peak_rms * 0.08)
         active = np.where(rms > thresh)[0]
         if len(active) == 0:
-            return wav
-        pad_lead = int(sr * 0.04)
-        pad_tail = int(sr * 0.09)
-        start_i = max(0, int(active[0]) * win - pad_lead)
-        end_i = min(len(wav), int(active[-1] + 1) * win + pad_tail)
-        return wav[start_i:end_i]
+            return wav, {"engine": "passthrough", "trimmed_lead_sec": 0.0, "trimmed_tail_sec": 0.0}
+        pad = int(round(sr * 0.06))
+        start_i = max(0, int(active[0]) * win - pad)
+        end_i = min(len(wav), int(active[-1] + 1) * win + pad)
+        return wav[start_i:end_i], {
+            "engine": "rms-fallback",
+            "trimmed_lead_sec": round(start_i / float(sr), 4),
+            "trimmed_tail_sec": round(max(0.0, (len(wav) - end_i) / float(sr)), 4),
+        }
 
     def synthesize_line(self, text: str, speaker_name: str, style: str, seed: int) -> tuple[np.ndarray, int]:
         import torch
@@ -391,7 +410,7 @@ class Qwen3TtsPascalBackend:
             wav = np.asarray(wavs[0], dtype=np.float32)
             if wav.ndim > 1:
                 wav = wav.mean(axis=-1)
-            wav = self._trim_silence(wav, int(sr))
+            wav, self.last_trim_stats = self._trim_silence(wav, int(sr))
             dur = len(wav) / float(sr)
             rms = float(np.sqrt(np.mean(wav ** 2) + 1e-12))
             score = dur * min(1.0, rms / 0.03)
@@ -486,6 +505,21 @@ def run_dialogue_synthesis(
         except Exception as exc:  # noqa: BLE001
             print(f"[tts] RussianSpeechPreprocessor skipped ({exc})", flush=True)
 
+    # Strictly CPU float32 Silero VAD trimmer (0 MB VRAM, 60 ms safety pad)
+    vad_trimmer = None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from vad_trimmer import SileroVadTrimmer
+
+        vad_trimmer = SileroVadTrimmer(pad_ms=60.0)
+        print(
+            f"[tts] SileroVadTrimmer active (engine={vad_trimmer.engine}, device={vad_trimmer.device}, "
+            f"dtype={vad_trimmer.dtype_str}, pad={vad_trimmer.pad_ms:.0f}ms, vram=0.0 MB)",
+            flush=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[tts] SileroVadTrimmer unavailable ({exc}); using built-in RMS fallback.", flush=True)
+
     role_map = {
         "Speaker_A": {**DEFAULT_ROLE_BANK["Speaker_A"], "qwen_speaker": speaker_a},
         "Speaker_B": {**DEFAULT_ROLE_BANK["Speaker_B"], "qwen_speaker": speaker_b},
@@ -499,7 +533,12 @@ def run_dialogue_synthesis(
     load_time_sec = 0.0
 
     try:
-        backend = Qwen3TtsPascalBackend(model_id=model_id, language="Russian", attn_preference="sdpa")
+        backend = Qwen3TtsPascalBackend(
+            model_id=model_id,
+            language="Russian",
+            attn_preference="sdpa",
+            vad_trimmer=vad_trimmer,
+        )
         attn_used = backend.attn_used
         load_time_sec = backend.load_time_sec
     except Exception as exc:  # noqa: BLE001
@@ -515,6 +554,8 @@ def run_dialogue_synthesis(
     timeline_entries: list[dict[str, Any]] = []
     sample_rate = 24000
     cursor_sec = 0.0
+    total_vad_trimmed_sec = 0.0
+    vad_trimmed_segments = 0
     synth_t0 = time.perf_counter()
 
     try:
@@ -533,11 +574,13 @@ def run_dialogue_synthesis(
             prep_res = ru_prep.prepare(seg.text) if ru_prep is not None else None
             display_text = prep_res.display_text if prep_res is not None else seg.text
             spoken_text = prep_res.spoken_text if prep_res is not None else seg.text
+            trim_stats: dict[str, Any] = {}
 
             if backend is not None:
                 try:
                     wav, sr = backend.synthesize_line(spoken_text, role["qwen_speaker"], seg.style, seg_seed)
                     voice_used = role["qwen_speaker"]
+                    trim_stats = getattr(backend, "last_trim_stats", {}) or {}
                 except Exception as exc:  # noqa: BLE001
                     if not allow_edge_fallback:
                         raise
@@ -547,10 +590,29 @@ def run_dialogue_synthesis(
                     backend = None
                     engine_name = "edge-tts-fallback"
                     wav, sr = synthesize_line_edge_tts(spoken_text, role["edge_voice"], ffmpeg_bin)
+                    if vad_trimmer is not None:
+                        wav, vr = vad_trimmer.trim_waveform(wav, sr)
+                        trim_stats = {
+                            "engine": vr.engine,
+                            "trimmed_lead_sec": vr.trimmed_lead_sec,
+                            "trimmed_tail_sec": vr.trimmed_tail_sec,
+                        }
                     voice_used = role["edge_voice"]
             else:
                 wav, sr = synthesize_line_edge_tts(spoken_text, role["edge_voice"], ffmpeg_bin)
+                if vad_trimmer is not None:
+                    wav, vr = vad_trimmer.trim_waveform(wav, sr)
+                    trim_stats = {
+                        "engine": vr.engine,
+                        "trimmed_lead_sec": vr.trimmed_lead_sec,
+                        "trimmed_tail_sec": vr.trimmed_tail_sec,
+                    }
                 voice_used = role["edge_voice"]
+
+            seg_trimmed = float(trim_stats.get("trimmed_lead_sec", 0.0)) + float(trim_stats.get("trimmed_tail_sec", 0.0))
+            if seg_trimmed > 0.0:
+                total_vad_trimmed_sec += seg_trimmed
+                vad_trimmed_segments += 1
 
             # Resample cleanly if sample rate differs
             if chunks and sr != sample_rate:
@@ -673,6 +735,11 @@ def run_dialogue_synthesis(
             "rtf": rtf,
             "peak_vram_mb": peak_vram_mb,
             "fallback_reason": fallback_reason,
+            "vad_trim": {
+                **(vad_trimmer.meta_dict() if vad_trimmer is not None else {"engine": "rms-fallback", "device": "cpu", "dtype": "float32", "vram_mb": 0.0, "pad_ms": 60.0}),
+                "trimmed_segments": vad_trimmed_segments,
+                "total_trimmed_sec": round(total_vad_trimmed_sec, 4),
+            },
             "audio_probe": probe_info,
             "loudness": norm_info,
         },

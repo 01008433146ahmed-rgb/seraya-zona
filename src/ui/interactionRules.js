@@ -97,28 +97,42 @@ export function getUnitSpecialAbilityZone(state, unit) {
     };
   }
 
-  // 2. Supply Truck (Resupply radius + allies needing ammo/battery)
+  // 2. Supply Truck (3-tile cyan/blue dashed supply aura + allies needing ammo/battery)
   if (ab.includes('resupply') || def.id === 'supply_truck') {
-    const canAct = (unit.ap || 0) >= 1 && (unit.resupplyCharges ?? 0) > 0;
-    if (!canAct) return null;
-    const castRange = def.supplyRadius || 2;
+    const auraRadius = Math.max(3, def.supplyRadius || 3);
+    const activeRadius = def.supplyRadius || 2;
     const tiles = [];
     const borderTiles = [];
     const targetTiles = [];
-    for (let y = Math.max(0, unit.y - castRange); y <= Math.min(state.height - 1, unit.y + castRange); y++) {
-      for (let x = Math.max(0, unit.x - castRange); x <= Math.min(state.width - 1, unit.x + castRange); x++) {
+    const needyAllies = [];
+    for (let y = Math.max(0, unit.y - auraRadius); y <= Math.min(state.height - 1, unit.y + auraRadius); y++) {
+      for (let x = Math.max(0, unit.x - auraRadius); x <= Math.min(state.width - 1, unit.x + auraRadius); x++) {
         const d = Math.abs(x - unit.x) + Math.abs(y - unit.y);
-        if (d >= 1 && d <= castRange) {
+        if (d >= 1 && d <= auraRadius) {
           tiles.push({ x, y });
-          if (d === castRange) borderTiles.push({ x, y });
+          if (d === auraRadius) borderTiles.push({ x, y });
           const ally = getUnitAt(state, x, y);
           if (ally && ally.alive && ally.team === 'player' && ally.uid !== unit.uid && allyNeedsResupply(ally)) {
-            targetTiles.push({ x, y, uid: ally.uid });
+            if (d <= activeRadius) {
+              targetTiles.push({ x, y, uid: ally.uid });
+            }
           }
         }
       }
     }
-    return { kind: 'resupply', castRange, effectRadius: 0, isGlobal: false, tiles, borderTiles, targetTiles };
+    const allAllies = getAliveUnits(state, 'player');
+    for (let i = 0; i < allAllies.length; i++) {
+      const a = allAllies[i];
+      if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
+      const dDef = getUnitType(a.typeId);
+      if (!dDef || dDef.staticObj) continue;
+      const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) < 0.95;
+      const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) < 0.95;
+      if (lowAmmo || lowBat || a.inSupply === false) {
+        needyAllies.push({ x: a.x, y: a.y, uid: a.uid });
+      }
+    }
+    return { kind: 'resupply', castRange: auraRadius, effectRadius: auraRadius, isGlobal: false, tiles, borderTiles, targetTiles, needyAllies };
   }
 
   // 3. Sappers / Engineers (Adjacent disarm mine & repair immobilized armor!)

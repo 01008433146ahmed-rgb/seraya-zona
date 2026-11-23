@@ -35,9 +35,66 @@ export const SECOND_ECHELON_TYPES = Object.freeze([
   'supply_truck', 'mor', 'mortar', 'mrl', 'mlrs', 'sam', 'aa', 'ew', 'sigint', 'rer_station', 'hq', 'hq_bunker'
 ]);
 
+export const FIRE_SUPPORT_CREW_TYPES = Object.freeze([
+  'mor', 'fpv', 'fpv_fiber', 'atg', 'mrl'
+]);
+
 const FIRST_ECHELON_SET = new Set(FIRST_ECHELON_TYPES);
 const DRONE_EXEMPT_SET = new Set(DRONE_EXEMPT_TYPES);
 const SECOND_ECHELON_SET = new Set(SECOND_ECHELON_TYPES);
+const FIRE_SUPPORT_CREW_SET = new Set(FIRE_SUPPORT_CREW_TYPES);
+
+export function isFireSupportCrew(unitOrType) {
+  const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
+  return FIRE_SUPPORT_CREW_SET.has(typeId);
+}
+
+/**
+ * Returns all alive friendly units (excluding supply trucks & static objects)
+ * whose ammo or battery is below `threshold` (default 95%) or which are out of supply.
+ */
+export function getAlliesNeedingResupply(state, team = 'player', threshold = 0.95) {
+  if (!state) return [];
+  const allies = getAliveUnits(state, team);
+  const needy = [];
+  for (let i = 0; i < allies.length; i++) {
+    const a = allies[i];
+    if (!a || !a.alive || a.typeId === 'supply_truck') continue;
+    const d = getUnitType(a.typeId);
+    if (!d || d.staticObj) continue;
+    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) < threshold;
+    const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) < threshold;
+    const outSup = a.inSupply === false;
+    if (lowAmmo || lowBat || outSup) {
+      needy.push({
+        uid: a.uid,
+        x: a.x,
+        y: a.y,
+        typeId: a.typeId,
+        lowAmmo,
+        lowBat,
+        outSup
+      });
+    }
+  }
+  return needy;
+}
+
+/**
+ * True when ALL friendly combat units on the map have >= 95% ammo/battery and are in supply.
+ */
+export function isArmyAmmoFull(state, team = 'player', threshold = 0.95) {
+  return getAlliesNeedingResupply(state, team, threshold).length === 0;
+}
+
+/**
+ * Smart Supply Truck queue filter: skip `supply_truck` from auto-selection & Tab cycling
+ * whenever all friendly units on the map have full ammo (>= 95%) and nobody needs logistics!
+ */
+export function shouldSkipSupplyTruckInQueue(state, unit) {
+  if (!state || !unit || unit.typeId !== 'supply_truck') return false;
+  return isArmyAmmoFull(state, unit.team || 'player', 0.95);
+}
 
 export const COVER_TERRAIN_SET = new Set([
   'building', 'ruins', 'trench', 'bunker', 'forest'
@@ -431,6 +488,10 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     }
 
     const apAfter = Math.max(0, Number(((unit.ap || 0) - (m.cost || 0)).toFixed(2)));
+    const postSalvoCalm = Boolean(isFireSupportCrew(unit) && unit.acted && tier !== 'forbidden');
+    if (postSalvoCalm) {
+      tier = 'post_salvo_calm';
+    }
     const canMineAfterMove = Boolean(
       canLayMineUnit &&
       tier !== 'forbidden' &&
@@ -444,6 +505,7 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     annotated.push({
       ...m,
       smartTier: tier,
+      postSalvoCalm,
       forbidReason,
       apAfter,
       canMineAfterMove
@@ -700,7 +762,9 @@ export function diagnoseBuildingClick(state, unit, x, y) {
 
 /**
  * Pure helper (Node-testable): build exact core-truth ability buttons with AP costs & shortfall subtexts
- * for the bottom-center Engineer / Infantry Command Bar (Block 3).
+ * for the bottom-center Command Bar (`#center-ability-bar`).
+ * Includes `[Q] Закрепиться на позиции -> След. отряд` FIRST for every mobile squad,
+ * exact core engineer/infantry AP abilities, and Supply Truck 3-tile aura status!
  */
 export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.activeTeam !== 'player' || state.over) {
@@ -708,8 +772,6 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   }
   const def = getUnitType(unit.typeId);
   if (!def || def.staticObj) return [];
-  // Dedicated bottom-center ability dock for Sappers & Infantry squads
-  if (!['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId)) return [];
 
   const ab = def.abilities || [];
   const tile = getTile(state, unit.x, unit.y);
@@ -720,7 +782,48 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   const engCost = (base) => Math.max(1, base - discount);
   const curAp = Math.max(0, Math.floor(unit.ap || 0));
   const rawAp = unit.ap || 0;
+  const heldSet = uiState?.heldUnitIds;
+  const isHeld = Boolean(
+    heldSet instanceof Set
+      ? heldSet.has(unit.uid)
+      : (Array.isArray(heldSet) && heldSet.includes(unit.uid))
+  );
   const specs = [];
+
+  // 0. FIRST ITEM ON EVERY MOBILE SQUAD: Hold Position -> Next Squad [Q]
+  specs.push({
+    id: 'hold_position',
+    labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
+    apCost: 0,
+    allAp: false,
+    isHoldBtn: true,
+    hotkeyBadge: 'Q',
+    disabled: false,
+    shortfall: null,
+    reasonKey: null,
+    cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
+    active: isHeld
+  });
+
+  // 0b. Supply Truck Aura Status Pill (3-tile auto-resupply aura + standby/needy state)
+  if (unit.typeId === 'supply_truck') {
+    const needy = getAlliesNeedingResupply(state, 'player', 0.95);
+    specs.push({
+      id: 'supply_aura_status',
+      labelKey: 'cbar.supply_aura_status',
+      apCost: 0,
+      allAp: false,
+      isStatusOnly: true,
+      disabled: true,
+      shortfall: null,
+      reasonKey: needy.length > 0 ? 'cbar.supply_need_count' : 'cbar.supply_standby_full',
+      reasonParams: needy.length > 0 ? { n: needy.length } : null,
+      cls: needy.length > 0 ? 'cbar-status-supply cbar-status-supply-need' : 'cbar-status-supply',
+      active: false
+    });
+  }
+
+  const isInfantryOrSapper = ['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId);
 
   // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
   if (ab.includes('lay_mine')) {
@@ -803,8 +906,8 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
-  // 5. Drill / Entrench in place (consumes ALL remaining AP, requires >= 1 AP & !acted)
-  if (!def.oneShot) {
+  // 5. Drill / Entrench in place (for infantry/sappers/ATGM — consumes ALL remaining AP, requires >= 1 AP & !acted)
+  if (isInfantryOrSapper && !def.oneShot) {
     const hasAp = rawAp >= 1 && !unit.acted;
     const armedConfirm = uiState?.antiGrailArmedUid === unit.uid;
     specs.push({
@@ -821,6 +924,89 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   }
 
   return specs;
+}
+
+/**
+ * STRICT Auto-Switch Eligibility Guard (Playtest-10 Fix):
+ * Automatic timer switch to the next squad is permitted ONLY when the current squad has
+ * truly exhausted ALL possible actions (`canMove === false && canAttack === false && canUseAnyAbility === false && hasRemainingStep === false`),
+ * every action camera (`ReelShotCam / FPV / StoryMoveCam`) has finished, AND the player's cursor
+ * is NOT hovering over `#center-ability-bar` or over a visible enemy tile!
+ */
+export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
+  const base = {
+    canAutoSwitch: false,
+    canMove: false,
+    canAttack: false,
+    canUseAnyAbility: false,
+    hasRemainingStep: false,
+    pointerBusy: Boolean(uiState?.pointerOverAbilityBar || uiState?.pointerOverEnemyTile),
+    actionCamBusy: Boolean(uiState?.actionCamBusy)
+  };
+  if (!state || state.over || state.activeTeam !== 'player') return base;
+  if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) {
+    return { ...base, canAutoSwitch: !base.pointerBusy && !base.actionCamBusy };
+  }
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) {
+    return { ...base, canAutoSwitch: !base.pointerBusy && !base.actionCamBusy };
+  }
+
+  const rawAp = unit.ap || 0;
+  const hasRemainingStep = rawAp >= 1;
+  const moves = hasRemainingStep ? (MapEngine.getReachableTiles(state, unit) || []) : [];
+  const canMove = moves.length > 0;
+
+  let canAttack = false;
+  if (!unit.acted && hasRemainingStep) {
+    const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
+    canAttack = targets.length > 0;
+  }
+
+  // Check ALL non-hold interactive buttons on #center-ability-bar + unit special abilities
+  const barSpecs = buildCenterAbilityBarSpecs(state, unit, uiState);
+  let canUseAnyAbility = barSpecs.some((sp) => !sp.disabled && !sp.isHoldBtn && !sp.isStatusOnly);
+  if (!canUseAnyAbility && !unit.acted && hasRemainingStep) {
+    const ab = def.abilities || [];
+    if (ab.includes('jam_drones') && !unit.ewActive && (unit.battery == null || unit.battery > 0)) {
+      canUseAnyAbility = true;
+    } else if (
+      (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
+      rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
+      (unit.battery == null || unit.battery > 0)
+    ) {
+      canUseAnyAbility = true;
+    } else if (
+      !def.oneShot &&
+      def.chassis !== 'air_low' &&
+      def.chassis !== 'air_high' &&
+      def.chassis !== 'naval'
+    ) {
+      // Any eligible ground squad with >= 1 AP and !acted can still use Entrench/Drill!
+      canUseAnyAbility = true;
+    }
+  }
+  if (!canUseAnyAbility && Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0) {
+    canUseAnyAbility = true;
+  }
+
+  const canAutoSwitch =
+    !base.actionCamBusy &&
+    !base.pointerBusy &&
+    !hasRemainingStep &&
+    !canMove &&
+    !canAttack &&
+    !canUseAnyAbility;
+
+  return {
+    canAutoSwitch,
+    canMove,
+    canAttack,
+    canUseAnyAbility,
+    hasRemainingStep,
+    pointerBusy: base.pointerBusy,
+    actionCamBusy: base.actionCamBusy
+  };
 }
 
 

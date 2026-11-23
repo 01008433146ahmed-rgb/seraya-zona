@@ -4455,6 +4455,37 @@ export class Renderer {
       }
     }
 
+    // 1a-sup. Blue "НУЖЕН БК" markers over allies needing resupply whenever Supply Truck is selected!
+    if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over) {
+      const selU = getSelectedUnit(state);
+      const azSup = uiState.abilityZone;
+      if (selU && selU.alive && selU.typeId === 'supply_truck' && azSup?.kind === 'resupply' && Array.isArray(azSup.needyAllies)) {
+        const needLbl = t(lang, 'supply.needs_ammo_badge');
+        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+        const nw = ctx.measureText(needLbl).width + 16;
+        const nh = 21;
+        for (let i = 0; i < azSup.needyAllies.length; i++) {
+          const na = azSup.needyAllies[i];
+          const sp = this.renderer3d.projectTileToScreen(state, na.x, na.y, 2.05);
+          if (!sp || !sp.visible) continue;
+          floatingBadges.push({
+            kind: 'needs_ammo',
+            priority: 98 - i,
+            x: sp.x - nw * 0.5,
+            y: sp.y - nh * 0.5,
+            w: nw,
+            h: nh,
+            alpha: 0.96,
+            text: needLbl,
+            bg: 'rgba(12, 42, 72, 0.95)',
+            border: '#38bdf8',
+            fg: '#e0f2fe',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          });
+        }
+      }
+    }
+
     // 1b. Instant High-Contrast Attack Target Callouts (Available Targets + EW/Range Blocked Badges + Hover Fire Card!)
     const callouts = uiState.targetCallouts;
     if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && callouts) {
@@ -5809,11 +5840,24 @@ export class Renderer {
       lineWidth: 1.4,
       dashed: true
     });
-    this._drawTileSetZone(ctx, state, hi.move, {
-      fill: 'rgba(34, 197, 94, 0.09)',
-      stroke: 'rgba(74, 222, 128, 0.72)',
-      lineWidth: 1.7
-    });
+    const calmMoves = (hi.move || []).filter((m) => m && m.smartTier === 'post_salvo_calm');
+    const activeMoves = (hi.move || []).filter((m) => m && m.smartTier !== 'post_salvo_calm');
+    if (activeMoves.length > 0) {
+      this._drawTileSetZone(ctx, state, activeMoves, {
+        fill: 'rgba(34, 197, 94, 0.09)',
+        stroke: 'rgba(74, 222, 128, 0.72)',
+        lineWidth: 1.7
+      });
+    }
+    if (calmMoves.length > 0) {
+      this._drawTileSetZone(ctx, state, calmMoves, {
+        fill: 'rgba(74, 222, 128, 0.03)',
+        stroke: 'rgba(134, 239, 172, 0.34)',
+        lineWidth: 1.2,
+        dashed: true,
+        dashPattern: [5, 5]
+      });
+    }
     const canMineMoves = (hi.move || []).filter((m) => m && m.canMineAfterMove);
     if (canMineMoves.length > 0) {
       this._drawTileSetZone(ctx, state, canMineMoves, {
@@ -5961,23 +6005,44 @@ export class Renderer {
       );
     }
 
-    // 2. Supply Truck distribution zone (R=4) with transparent interior (alpha 0.09) + crisp outer contour
+    // 2. Supply Truck distribution zone (3-tile cyan/blue dashed ring) + blue "НУЖЕН БК" badges
     const trucksToShow = showAll
       ? playerUnits.filter((u) => u.typeId === 'supply_truck' && u.embarkedInId === null)
       : selIsTruck
         ? [sel]
         : [];
     for (const truck of trucksToShow) {
-      const ok = Boolean(truck.relayActive);
-      const r = truck.supplyRadius || 4;
+      const r = 3;
       drawSupplyZone(
         truck.x,
         truck.y,
         r,
-        ok ? 'rgba(74, 222, 128, 0.82)' : 'rgba(239, 68, 68, 0.80)',
-        ok ? 'rgba(74, 222, 128, 0.09)' : 'rgba(239, 68, 68, 0.09)',
-        !ok
+        'rgba(56, 189, 248, 0.90)',
+        'rgba(56, 189, 248, 0.09)',
+        true
       );
+    }
+    if (selIsTruck && Array.isArray(uiState.abilityZone?.needyAllies)) {
+      const needLbl = t(lang, 'supply.needs_ammo_badge');
+      ctx.save();
+      ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+      for (const na of uiState.abilityZone.needyAllies) {
+        const np = this._tileToWorld(state, na.x, na.y);
+        const tw = ctx.measureText(needLbl).width + 12;
+        const bx = np.x - tw * 0.5;
+        const by = np.y - 44;
+        roundRectPath(ctx, bx, by, tw, 17, 4);
+        ctx.fillStyle = 'rgba(12, 42, 72, 0.95)';
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(needLbl, np.x, by + 8.5);
+      }
+      ctx.restore();
     }
 
     // 3. Chain links (HQ -> Truck -> Squads) ONLY when "Supply" overlay button is ON (or HQ->Truck link when truck selected)

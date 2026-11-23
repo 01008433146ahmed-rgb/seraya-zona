@@ -3,6 +3,7 @@
 // Pure presentation/UI layer module (ZERO src/core/ edits, ZERO emoji — strict tactical SVG)
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { isArmyAmmoFull } from './tacticalDirector.js';
 import { getAliveUnits, getTile } from '../core/state.js';
 import { getUnitType } from '../core/config.js';
 import { CombatSystem } from '../core/combat.js';
@@ -257,17 +258,22 @@ export function computeTurnSequenceState(state, tracker = {}) {
   );
   const strikeTargetUnit = fireWithTargets || readyFire[0] || fireUnits[0] || null;
 
-  // 4. Supply / Logistics step
+  // 4. Supply / Logistics step (skip Supply Truck standby when ALL friendly units have full ammo >= 95%!)
+  const armyAmmoFull = isArmyAmmoFull(state, 'player', 0.95);
   const supplyUnits = alive.filter((u) => SUPPLY_REAR_TYPES.has(u.typeId));
-  const readySupply = supplyUnits.filter((u) => (u.ap || 0) > 0);
+  const actionableSupply = supplyUnits.filter((u) => {
+    if ((u.ap || 0) <= 0) return false;
+    if (u.typeId === 'supply_truck' && armyAmmoFull) return false;
+    return true;
+  });
   const supplyDone = Boolean(
     tracker.supplyDone ||
     supplyUnits.length === 0 ||
-    readySupply.length === 0
+    actionableSupply.length === 0
   );
   const supplyTargetUnit =
-    readySupply.find((u) => u.typeId === 'supply_truck') ||
-    readySupply[0] ||
+    actionableSupply.find((u) => u.typeId === 'supply_truck') ||
+    actionableSupply[0] ||
     supplyUnits[0] ||
     null;
 
@@ -313,7 +319,7 @@ export function computeTurnSequenceState(state, tracker = {}) {
       labelKey: 'tseq.step4',
       done: supplyDone,
       hasAssets: supplyUnits.length > 0,
-      readyCount: readySupply.length,
+      readyCount: actionableSupply.length,
       targetUnitId: supplyTargetUnit ? supplyTargetUnit.uid : null,
       hqActionId: null
     }

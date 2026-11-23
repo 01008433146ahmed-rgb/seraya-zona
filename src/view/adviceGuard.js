@@ -15,7 +15,8 @@ import { CombatSystem } from '../core/combat.js';
 import {
   isSquadFreshFullAp,
   sortSquadsByTacticalPriority,
-  getSquadTurnPriorityRank
+  getSquadTurnPriorityRank,
+  shouldSkipSupplyTruckInQueue
 } from '../ui/tacticalDirector.js';
 
 export const REAR_ECHELON_TYPES = Object.freeze(
@@ -320,6 +321,26 @@ export function filterRearEchelonAdvice(state, advice, opts = {}) {
   if (!state || !advice || advice.unitId == null) return advice;
   const u = getUnitById(state, advice.unitId);
   if (!u || !u.alive || !isRearEchelonUnit(u)) return advice;
+
+  // Smart Supply Truck Standby: when ALL friendly units have full ammo (>= 95%), never nag to drive the truck!
+  if (shouldSkipSupplyTruckInQueue(state, u)) {
+    const threatMapFull = opts.threatMap || MapEngine.computeThreatMap(state, 'player');
+    const replacement = buildSafeFrontlineFallback(state, threatMapFull);
+    if (replacement) return replacement;
+    return {
+      kind: 'end_turn',
+      unitId: null,
+      fromX: null,
+      fromY: null,
+      toX: null,
+      toY: null,
+      moveKey: 'coach.move_end_turn',
+      whyKey: 'coach.why_end_turn',
+      params: {},
+      accent: '#fbbf24',
+      highlightBtnId: 'btn-end-turn'
+    };
+  }
 
   // Resupplying an adjacent friendly unit in-place or activating EW in-place without advancing is safe
   if (advice.kind === 'ew' || advice.kind === 'sigint' || advice.kind === 'resupply') {

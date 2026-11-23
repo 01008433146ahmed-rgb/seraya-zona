@@ -84,7 +84,11 @@ import {
   pickFirstTurnSquad,
   pickNextPrioritySquad,
   sortSquadsByTacticalPriority,
-  diagnoseBuildingClick
+  diagnoseBuildingClick,
+  buildCenterAbilityBarSpecs,
+  evaluateUnitAutoSwitchEligibility,
+  shouldSkipSupplyTruckInQueue,
+  isFireSupportCrew
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import { DEMO_LOOP_SEC, selectDemoActors, evaluateDemoFrame } from './view/demoDirector.js';
@@ -117,6 +121,8 @@ export class GameLoop {
     this.lastLaunchConfig = null;
     this.rafId = null;
     this._tabVisitedThisTurn = new Set();
+    this._heldUnitIdsThisTurn = new Set();
+    this._pointerOverAbilityBar = false;
 
     this.profile = loadProfile();
     vkPlayBridge.init().catch(() => {});
@@ -160,6 +166,7 @@ export class GameLoop {
       moveCostMap: null,
       turnStepTracker: { reconDone: false, coverDone: false, strikeDone: false, supplyDone: false },
       turnSequenceState: null,
+      heldUnitIds: this._heldUnitIdsThisTurn,
       canUseHq: (id) => this._canUseHq(id)
     };
 
@@ -304,6 +311,14 @@ export class GameLoop {
 
     this._bindCanvasInput(canvas);
     this._bindMinimapInput(minimap);
+    const trackAbilityHover = (el) => {
+      if (!el) return;
+      el.addEventListener('mouseenter', () => { this._pointerOverAbilityBar = true; });
+      el.addEventListener('mouseleave', () => { this._pointerOverAbilityBar = false; });
+    };
+    trackAbilityHover(document.getElementById('center-ability-bar'));
+    trackAbilityHover(document.getElementById('unit-actions'));
+    trackAbilityHover(document.getElementById('unit-actions-secondary'));
     window.addEventListener('resize', () => this.renderer?.resize());
     window.addEventListener('keydown', (e) => this._handleKeyDown(e));
     this._bindLifecyclePauseGuards();
@@ -350,6 +365,8 @@ export class GameLoop {
     resetHommHqTurnSlot(this.state);
     this._resetTurnStepTracker();
     this._tabVisitedThisTurn = new Set();
+    this._heldUnitIdsThisTurn = new Set();
+    this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
     soundEngine.stopAll();
@@ -677,13 +694,27 @@ export class GameLoop {
     }
   }
 
+  _isPointerOverEnemyTile() {
+    const s = this.state;
+    const hov = s?.hoverTile;
+    if (!s || !hov) return false;
+    const hu = getUnitAt(s, hov.x, hov.y);
+    if (!hu || !hu.alive || hu.team === 'player') return false;
+    const fogged = s.fog?.player?.[hu.y]?.[hu.x] === 1;
+    return Boolean(hu.spotted || (!fogged && hu.concealedFor?.player !== true));
+  }
+
   _unitHasUsefulActionLeft(s, u) {
     if (!s || !u || !u.alive || u.team !== 'player' || u.embarkedInId != null) return false;
+    if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
+    if (shouldSkipSupplyTruckInQueue(s, u)) return false;
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
     if ((u.ap || 0) < 1) return false;
     const moves = MapEngine.getReachableTiles(s, u) || [];
     if (moves.length > 0) return true;
+    const barSpecs = buildCenterAbilityBarSpecs(s, u, this.uiState);
+    if (barSpecs.some((sp) => !sp.disabled && !sp.isHoldBtn && !sp.isStatusOnly)) return true;
     if (!u.acted) {
       const targets = CombatSystem.getValidAttackTargets(s, u) || [];
       if (targets.length > 0) return true;
@@ -694,6 +725,43 @@ export class GameLoop {
       if (def.id === 'ew' && !u.ewActive) return true;
     }
     return false;
+  }
+
+  holdCurrentUnitPosition(unitId = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const u = unitId != null ? getUnitById(s, unitId) : getSelectedUnit(s);
+    if (!u || !u.alive || u.team !== 'player') return false;
+    const def = getUnitType(u.typeId);
+    if (!def || def.staticObj) return false;
+
+    this._cancelAutoCycleTimer();
+    if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
+    this._heldUnitIdsThisTurn.add(u.uid);
+    this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+    setActionMode(s, 'normal');
+    soundEngine.playUiClick();
+    this.renderer?.spawnFloatingText?.(
+      u.x,
+      u.y,
+      t(s.lang || 'ru', 'hud.hold_position_float'),
+      '#38bdf8',
+      0
+    );
+
+    const ready = this._getActionablePlayerSquads(s).filter((cand) => cand.uid !== u.uid);
+    if (ready.length > 0) {
+      const next = pickNextPrioritySquad(s, ready, u.uid, this._tabVisitedThisTurn);
+      if (next) {
+        this.selectUnitById(next.uid, { noCamera: true });
+        this.panToUnitWithRadius(next, [], false);
+        this.ui.updateHud(s, this.uiState);
+        return true;
+      }
+    }
+    this._recomputeHighlights();
+    this.ui.updateHud(s, this.uiState);
+    return true;
   }
 
   _getActionablePlayerSquads(s) {
@@ -817,8 +885,15 @@ export class GameLoop {
       if (cur.selectedUnitId !== originUnitId) return;
 
       const orig = getUnitById(cur, originUnitId);
-      // If origin unit STILL has moves or attacks available, keep focus on it!
-      if (orig && this._unitHasUsefulActionLeft(cur, orig)) return;
+      // STRICT GUARD: NEVER steal selection while unit still has ANY step, attack, or #center-ability-bar action,
+      // OR while cursor hovers over #center-ability-bar or an enemy tile!
+      const elig = evaluateUnitAutoSwitchEligibility(cur, orig, {
+        ...this.uiState,
+        pointerOverAbilityBar: this._pointerOverAbilityBar,
+        pointerOverEnemyTile: this._isPointerOverEnemyTile(),
+        actionCamBusy: false
+      });
+      if (!elig.canAutoSwitch) return;
 
       const ready = this._getActionablePlayerSquads(cur).filter((u) => u.uid !== originUnitId);
       if (!ready.length) return;
@@ -1836,6 +1911,11 @@ export class GameLoop {
     const su = getSelectedUnit(this.state);
     if (!su || !su.alive) return;
 
+    if (actionId === 'hold_position') {
+      this.holdCurrentUnitPosition(su.uid);
+      return;
+    }
+
     if (actionId === 'activate_ew') {
       const res = CombatSystem.activateEw(this.state, su);
       if (res?.ok) {
@@ -2062,13 +2142,12 @@ export class GameLoop {
 
   _getIdleCombatSquads() {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return [];
-    const visibleEnemies = this._getVisibleEnemyIds(this.state);
     return getAliveUnits(this.state, 'player').filter((u) => {
+      if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
+      if (shouldSkipSupplyTruckInQueue(this.state, u)) return false;
       const def = getUnitType(u.typeId);
       if (!def || def.staticObj || u.embarkedInId != null) return false;
       if ((u.ap || 0) < 1 || u.acted) return false;
-      // Ignore pure support trucks unless enemies are visible and truck hasn't moved
-      if (def.id === 'supply_truck' && visibleEnemies.length === 0) return false;
       // Only flag untouched squads (full AP) so partial moves don't nag endlessly
       return (u.ap || 0) >= (u.maxAp || 1) - 0.01;
     });
@@ -2287,6 +2366,8 @@ export class GameLoop {
       resetHommHqTurnSlot(this.state);
       this._resetTurnStepTracker();
       this._tabVisitedThisTurn = new Set();
+      this._heldUnitIdsThisTurn = new Set();
+      this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
       this._selectTurnStartSquad(this.state);
       this._clearAntiGrailConfirm();
       this._checkBridgeheadOperationStage();
@@ -4663,8 +4744,16 @@ export class GameLoop {
       else {
         this._clearSelectionAndPreviews();
       }
-    } else if (e.code === 'KeyQ' && this.uiState.graphicsMode === '3d') {
-      this.renderer?.orbit3D(-0.22, 0);
+    } else if (e.code === 'KeyQ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const selQ = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
+        ? getSelectedUnit(this.state)
+        : null;
+      if (!e.shiftKey && selQ && selQ.alive && selQ.team === 'player' && !getUnitType(selQ.typeId)?.staticObj) {
+        e.preventDefault();
+        this.holdCurrentUnitPosition(selQ.uid);
+      } else if (this.uiState.graphicsMode === '3d') {
+        this.renderer?.orbit3D(-0.22, 0);
+      }
     } else if (e.code === 'KeyE' && this.uiState.graphicsMode === '3d') {
       this.renderer?.orbit3D(0.22, 0);
     } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
