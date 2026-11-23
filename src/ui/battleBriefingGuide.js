@@ -404,7 +404,7 @@ export function getVisualGuideDioramaSvg(kind) {
   switch (kind) {
     case 'recon':
       // 1. СВЕТИ ТУМАН: drone/satellite silhouette illuminates red target in grey urban blocks
-      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" aria-hidden="true">
         <defs>
           <radialGradient id="bgRecBeam" cx="62%" cy="62%" r="48%">
             <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.48"/>
@@ -456,7 +456,7 @@ export function getVisualGuideDioramaSvg(kind) {
 
     case 'cover':
       // 2. ЗАЙМИ ДОМА ПЕХОТОЙ: soldiers enter building cutaway -> +35% armor shield
-      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" aria-hidden="true">
         <rect width="280" height="148" rx="8" fill="#0f1a1b"/>
         <!-- Street & green reachable highlight under building -->
         <polygon points="104,88 188,50 250,78 166,116" fill="#10b981" fill-opacity="0.22" stroke="#34d399" stroke-width="2"/>
@@ -492,7 +492,7 @@ export function getVisualGuideDioramaSvg(kind) {
 
     case 'strike':
       // 3. БЕЙ ПО ЖЁЛТОЙ СЕТКЕ: mortar/FPV strikes enemy inside bright yellow attack range grid
-      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" aria-hidden="true">
         <rect width="280" height="148" rx="8" fill="#18130d"/>
         <!-- Yellow Attack Range Grid (preserved signature mechanic!) -->
         <g transform="translate(128,82)">
@@ -524,7 +524,7 @@ export function getVisualGuideDioramaSvg(kind) {
     case 'supply':
     default:
       // 4. ПОДВЕЗИ ПАТРОНЫ: supply truck tucked behind building refills blue ammo bar
-      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      return `<svg class="bg-diorama-svg" viewBox="0 0 280 148" fill="none" aria-hidden="true">
         <rect width="280" height="148" rx="8" fill="#0d1522"/>
         <!-- Blue Supply Aura Ring -->
         <ellipse cx="146" cy="86" rx="84" ry="40" fill="#38bdf8" fill-opacity="0.11" stroke="#38bdf8" stroke-width="2" stroke-dasharray="7 5"/>
