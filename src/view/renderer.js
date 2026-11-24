@@ -4555,36 +4555,54 @@ export class Renderer {
       ctx.fillStyle = u.team === 'player' ? (hpFrac > 0.45 ? '#4ade80' : '#fbbf24') : '#ef4444';
       ctx.fillRect(bx, by, Math.round(bw * hpFrac), 5);
 
-      // Compact Stun Bolt Icon (`⚡`) right beside the HP bar of a LIVE suppressed enemy (ZERO text plates on tiles/wrecks!)
-      const isSuppressedLiveEnemy = Boolean(
+      // Compact Status Pills above HP bar (strictly for LIVE units: Suppressed / Armor Shielded / Overwatch Ready)
+      const isSuppressedLive = Boolean(
         u.alive &&
-        u.team !== 'player' &&
+        (u.hp || 0) > 0 &&
         (
           u.status === 'suppressed' ||
+          u.status === 'concussed' ||
           u.suppressed ||
-          (Array.isArray(uiState?.suppressedTiles) && uiState.suppressedTiles.some((st) => st && st.x === u.x && st.y === u.y))
+          (u.team !== 'player' && Array.isArray(uiState?.suppressedTiles) && uiState.suppressedTiles.some((st) => st && st.x === u.x && st.y === u.y))
         )
       );
-      if (isSuppressedLiveEnemy) {
-        const sxBolt = Math.round(bx + bw + 3);
-        const syBolt = Math.round(by - 2);
+      let statusPillText = '';
+      let statusPillBg = '';
+      let statusPillBorder = '';
+      let statusPillFg = '';
+      if (isSuppressedLive) {
+        statusPillText = t(lang, 'pill.suppressed_no_ow');
+        statusPillBg = 'rgba(42, 20, 4, 0.94)';
+        statusPillBorder = '#f59e0b';
+        statusPillFg = '#fde047';
+      } else if (u.alive && (u.hp || 0) > 0 && u.armorShielded) {
+        statusPillText = t(lang, 'pill.armor_shielded');
+        statusPillBg = 'rgba(10, 44, 24, 0.94)';
+        statusPillBorder = '#4ade80';
+        statusPillFg = '#bbf7d0';
+      } else if (u.alive && (u.hp || 0) > 0 && u.overwatchReady) {
+        statusPillText = t(lang, 'pill.overwatch_ready');
+        statusPillBg = u.team !== 'player' ? 'rgba(64, 12, 16, 0.94)' : 'rgba(10, 32, 52, 0.94)';
+        statusPillBorder = u.team !== 'player' ? '#f87171' : '#38bdf8';
+        statusPillFg = u.team !== 'player' ? '#fecaca' : '#bae6fd';
+      }
+      if (statusPillText) {
         ctx.save();
-        ctx.fillStyle = 'rgba(28, 16, 4, 0.92)';
-        ctx.strokeStyle = '#f59e0b';
+        ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
+        const pw = ctx.measureText(statusPillText).width + 10;
+        const ph = 14;
+        const px = Math.round(sp.x - pw * 0.5);
+        const py = Math.round(by - ph - 9);
+        ctx.fillStyle = statusPillBg;
+        ctx.strokeStyle = statusPillBorder;
         ctx.lineWidth = 1.1;
-        ctx.fillRect(sxBolt, syBolt, 11, 10);
-        ctx.strokeRect(sxBolt, syBolt, 11, 10);
-        // Crisp vector lightning bolt glyph inside compact badge
-        ctx.fillStyle = '#fde047';
-        ctx.beginPath();
-        ctx.moveTo(sxBolt + 6.8, syBolt + 1.2);
-        ctx.lineTo(sxBolt + 3.0, syBolt + 5.4);
-        ctx.lineTo(sxBolt + 5.6, syBolt + 5.4);
-        ctx.lineTo(sxBolt + 4.2, syBolt + 8.9);
-        ctx.lineTo(sxBolt + 8.2, syBolt + 4.5);
-        ctx.lineTo(sxBolt + 5.5, syBolt + 4.5);
-        ctx.closePath();
+        roundRectPath(ctx, px, py, pw, ph, 3);
         ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = statusPillFg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(statusPillText, sp.x, py + ph * 0.5 + 0.5);
         ctx.restore();
       }
       if (isBldg && this.renderer3d?._fortressFlashes?.has(`${u.x},${u.y}`)) {
@@ -4952,6 +4970,75 @@ export class Renderer {
         }
       }
     }
+
+    // 1b-bis. Pre-Click Blueprint Telemetry (Overwatch red dashed line + tooltip, Armor Shielding green shield tooltip!)
+    const hovTelemetry = state.hoverTile;
+    let owTooltipRendered = '';
+    let shieldTooltipRendered = '';
+    if (hovTelemetry && isInBounds(state, hovTelemetry.x, hovTelemetry.y) && !uiState.cinemaDemoActive) {
+      const hSp = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 0.35);
+      if (hSp && hSp.visible) {
+        if (Array.isArray(uiState.hoverOverwatchThreats) && uiState.hoverOverwatchThreats.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.95)';
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([7, 5]);
+          for (let wi = 0; wi < uiState.hoverOverwatchThreats.length; wi++) {
+            const w = uiState.hoverOverwatchThreats[wi];
+            const wSp = this.renderer3d.projectTileToScreen(state, w.x, w.y, 1.35);
+            if (!wSp || !wSp.visible) continue;
+            ctx.beginPath();
+            ctx.moveTo(wSp.x, wSp.y);
+            ctx.lineTo(hSp.x, hSp.y);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          owTooltipRendered = t(lang, 'telemetry.overwatch_warn');
+          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+          const tw = ctx.measureText(owTooltipRendered).width + 18;
+          const th = 22;
+          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
+          const ty = clamp(hSp.y - 36, 56, this.viewH - th - 12);
+          roundRectPath(ctx, tx, ty, tw, th, 5);
+          ctx.fillStyle = 'rgba(69, 10, 10, 0.95)';
+          ctx.fill();
+          ctx.strokeStyle = '#f87171';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = '#fecaca';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(owTooltipRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5);
+          ctx.restore();
+        }
+        if (uiState.hoverArmorShielded) {
+          ctx.save();
+          shieldTooltipRendered = t(lang, 'telemetry.armor_shield');
+          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+          const tw = ctx.measureText(shieldTooltipRendered).width + 18;
+          const th = 22;
+          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
+          const ty = clamp(hSp.y - (owTooltipRendered ? 62 : 36), 56, this.viewH - th - 12);
+          roundRectPath(ctx, tx, ty, tw, th, 5);
+          ctx.fillStyle = 'rgba(6, 46, 24, 0.95)';
+          ctx.fill();
+          ctx.strokeStyle = '#4ade80';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = '#bbf7d0';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(shieldTooltipRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5);
+          ctx.restore();
+        }
+      }
+    }
+    this._lastTelemetrySnapshot = {
+      overwatchTooltip: owTooltipRendered,
+      armorShieldTooltip: shieldTooltipRendered,
+      fireLine: uiState.hoverFireLine || null,
+      activeArcCount: uiState.hoverFireLine ? 1 : 0
+    };
 
     // 1c. Screen-Space Badge Collision Solver (Stage 2): max 3 highest-priority floating badges, >= 6px Y separation
     if (floatingBadges.length > 0) {

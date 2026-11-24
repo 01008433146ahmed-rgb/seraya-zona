@@ -9385,3 +9385,62 @@ button, select {
   border-color: #4ade80 !important;
   color: #dcfce7 !important;
 }
+
+/* ═══ STEP 1 TELEMETRY, TESTING BAR & RECORDING CONTROLS ═══ */
+.etalon-seed-select {
+  max-width: 118px;
+  font-size: 11px;
+  padding: 2px 5px;
+}
+
+.btn-test-ctrl {
+  padding: 2px 7px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+
+.btn-test-ctrl.is-paused {
+  background: rgba(146, 64, 14, 0.88) !important;
+  border-color: #fbbf24 !important;
+  color: #fef3c7 !important;
+}
+
+.btn-record-run.is-recording {
+  background: rgba(153, 27, 27, 0.94) !important;
+  border-color: #f87171 !important;
+  color: #fee2e2 !important;
+  font-weight: 800;
+}
+
+.cbar-btn.cbar-btn-smoke {
+  border-color: rgba(148, 163, 184, 0.82) !important;
+  background: linear-gradient(180deg, rgba(51, 65, 85, 0.94) 0%, rgba(30, 41, 59, 0.96) 100%) !important;
+  color: #e2e8f0 !important;
+}
+
+.cbar-btn.cbar-btn-smoke.active-toggle {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+}
+
+.tt-ow-warn {
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(127, 29, 29, 0.92);
+  border: 1px solid #f87171;
+  color: #fecaca;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.tt-armor-shield {
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(20, 83, 45, 0.92);
+  border: 1px solid #4ade80;
+  color: #bbf7d0;
+  font-size: 10.5px;
+  font-weight: 800;
+}

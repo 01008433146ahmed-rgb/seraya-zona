@@ -335,6 +335,14 @@
         <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
         <div class="autobattle-cmd-wrap" id="autobattle-cmd-wrap">
+          <select class="autobattle-doc-select etalon-seed-select" id="select-etalon-seed" aria-label="Etalon Seed">
+            <option value="" id="opt-etalon-default">Эталон...</option>
+            <option value="A" id="opt-etalon-a">Эталон А (Город)</option>
+            <option value="B" id="opt-etalon-b">Эталон Б (Встречный)</option>
+            <option value="C" id="opt-etalon-c">Эталон В (Поле)</option>
+          </select>
+          <button class="btn btn-sm btn-test-ctrl" id="btn-test-pause" type="button">⏸ Пауза</button>
+          <button class="btn btn-sm btn-test-ctrl" id="btn-test-step" type="button">▶ Шаг</button>
           <button class="btn btn-sm btn-autobattle-toggle" id="btn-autobattle-toggle" type="button"></button>
           <select class="autobattle-doc-select" id="select-autobattle-doc" aria-label="Doctrine">
             <option value="urban_assault" id="opt-ab-urban">1: Штурм кварталов</option>
@@ -378,6 +386,7 @@
                   <div class="gfx-pop-perf" id="gfx-live-fps">60 FPS • 16 ms</div>
                 </div>
               </div>
+              <button class="btn btn-sm btn-record-run" id="btn-record-run" type="button">⏺ Запись прогона</button>
               <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
               <button class="btn btn-sm btn-battle-guide" id="btn-battle-guide" type="button" title="Механика боя">
                 <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>

@@ -2237,7 +2237,18 @@ export class Renderer3D {
     const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
     const selApSig = sel ? `${sel.ap || 0}:${sel.acted ? 1 : 0}` : '';
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}`;
+    const owThrSig = Array.isArray(uiState.hoverOverwatchThreats)
+      ? uiState.hoverOverwatchThreats.map((w) => `${w.x},${w.y}`).join('|')
+      : '';
+    const armShSig = uiState.hoverArmorShielded ? '1' : '0';
+    const fireLine = uiState.hoverFireLine || null;
+    const flSig = fireLine ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}` : '';
+    const smTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
+    const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
+    const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
+    const smHov = Array.isArray(uiState.hoverSmokeTiles) ? uiState.hoverSmokeTiles : [];
+    const smHlSig = `${smHl.length}:${smHov.length}`;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -2369,17 +2380,92 @@ export class Renderer3D {
         const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
           ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
           : wy + 0.02;
-        // Bright amber-red target marker strictly on live enemy / HQ node tile!
+        // Bright amber-red target marker strictly on live enemy / HQ node tile (zero stale rings on dead hp<=0!)
+        if (!aUnit || !aUnit.alive || (aUnit.hp || 0) <= 0) continue;
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.24, 0.12], 0, 0.34, 1.0));
         batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.36, 0.16], 1, 0.12, 1.0));
-        if (sel && sel.alive && (sel.x !== a.x || sel.y !== a.y)) {
-          const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-          const sDef = UNIT_TYPES[sel.typeId];
-          const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
-          const distT = Math.hypot(a.x - sel.x, a.y - sel.y);
-          const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.2) : clamp(1.15 + distT * 0.16, 1.25, 2.8);
-          this._appendRibbonArc3D(batch, sx, sy + 0.65, sz, wx, roofY + 0.25, wz, archH, [1.0, 0.28, 0.16], 0.052, 0.86, true);
+      }
+    }
+
+    // 2b. Single crisp color-coded Line of Fire on enemy hover (green=clear, orange=cover, red=wall/smoke; ZERO duplicate arcs!)
+    if (fireLine && sel && sel.alive && (sel.hp || 0) > 0 && isInBounds(state, fireLine.toX, fireLine.toY)) {
+      const targetAtFl = getUnitAt(state, fireLine.toX, fireLine.toY);
+      if (targetAtFl && targetAtFl.alive && (targetAtFl.hp || 0) > 0) {
+        const [sx, sy, sz] = tileToWorld3D(fireLine.fromX, fireLine.fromY, getElevation(state, fireLine.fromX, fireLine.fromY));
+        const [ex, ey, ez] = tileToWorld3D(fireLine.toX, fireLine.toY, getElevation(state, fireLine.toX, fireLine.toY));
+        const flTile = getTile(state, fireLine.toX, fireLine.toY);
+        const flCut = this.getBuildingCutawayFactor(fireLine.toX, fireLine.toY);
+        const flRoofY = (flTile?.type === 'building' || flTile?.type === 'urban_block')
+          ? ey + lerp((getBuildingGarrisonAnchor3D(flTile, fireLine.toX, fireLine.toY)?.y || 1.9) + 0.10, BUILDING_CUTAWAY_HEIGHT + 0.10, flCut)
+          : ey + 0.42;
+        const sDef = UNIT_TYPES[sel.typeId];
+        const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
+        const distT = Math.hypot(fireLine.toX - fireLine.fromX, fireLine.toY - fireLine.fromY);
+        const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.0) : clamp(0.45 + distT * 0.08, 0.55, 1.45);
+        const flCol = fireLine.status === 'clear'
+          ? [0.18, 0.94, 0.46]
+          : fireLine.status === 'cover'
+            ? [0.98, 0.58, 0.14]
+            : [0.96, 0.20, 0.22];
+        this._appendRibbonArc3D(batch, sx, sy + 0.62, sz, ex, flRoofY, ez, archH, flCol, 0.072, 0.95, true);
+      }
+    }
+
+    // 2c. Pre-Click Blueprint Telemetry: Overwatch red dashed threat lines & Armor Shielding green contour (0 new textures!)
+    if (hov && isInBounds(state, hov.x, hov.y) && Array.isArray(uiState.hoverOverwatchThreats) && uiState.hoverOverwatchThreats.length > 0) {
+      const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
+      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.032, hz, S * 0.98, [0.98, 0.18, 0.18], 1, 0.26, 0.98));
+      for (let wi = 0; wi < uiState.hoverOverwatchThreats.length; wi++) {
+        const w = uiState.hoverOverwatchThreats[wi];
+        const [wx0, wy0, wz0] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const wTile = getTile(state, w.x, w.y);
+        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.55 : 0.72;
+        const segs = 9;
+        for (let si = 0; si < segs; si += 2) {
+          const t0 = si / segs;
+          const t1 = Math.min(1, (si + 1.15) / segs);
+          const ax = wx0 + (hx - wx0) * t0;
+          const ay = (wy0 + wLift) + (hy + 0.28 - (wy0 + wLift)) * t0;
+          const az = wz0 + (hz - wz0) * t0;
+          const bx = wx0 + (hx - wx0) * t1;
+          const by = (wy0 + wLift) + (hy + 0.28 - (wy0 + wLift)) * t1;
+          const bz = wz0 + (hz - wz0) * t1;
+          const dx = bx - ax;
+          const dz = bz - az;
+          const len = Math.hypot(dx, dz);
+          const rotY = Math.atan2(dx, dz);
+          batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, 0.085, 0.04, Math.max(0.12, len), [0.98, 0.18, 0.18], { rotY, heat: 0.92 });
         }
+      }
+    }
+    if (hov && isInBounds(state, hov.x, hov.y) && uiState.hoverArmorShielded) {
+      const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
+      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.036, hz, S * 0.98, [0.18, 0.96, 0.52], 0, 0.24, 1.0));
+    }
+
+    // 2d. Active Smoke Screens & Smoke Target Radius Contour (procedural geometry only, 0 sampler2D!)
+    if (smHl.length > 0 && actMode === 'smoke') {
+      for (let i = 0; i < smHl.length; i++) {
+        const pt = smHl[i];
+        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.68, 0.80, 0.92], 1, 0.14, 0.78));
+      }
+    }
+    if (smHov.length > 0 && actMode === 'smoke') {
+      for (let i = 0; i < smHov.length; i++) {
+        const pt = smHov[i];
+        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.028, wz, S * 0.98, [0.86, 0.93, 1.0], 0, 0.34, 0.98));
+      }
+    }
+    if (smTiles.length > 0) {
+      const curTurnSm = state.turn || 1;
+      for (let i = 0; i < smTiles.length; i++) {
+        const st = smTiles[i];
+        if (!st || (st.expiresTurn ?? curTurnSm) < curTurnSm) continue;
+        const [wx, wy, wz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.025, wz, S * 1.02, [0.80, 0.85, 0.90], 0, 0.44, 0.85));
+        batch.addBox(wx, wy + 0.72, wz, S * 0.68, 1.35, S * 0.68, [0.82, 0.86, 0.90], { rotY: (st.x * 0.7 + st.y * 1.1) % 3.14, heat: 0.18 });
       }
     }
 
@@ -2631,8 +2717,8 @@ export class Renderer3D {
       batch.appendBuilder(buildTileOverlayQuad(s1x, s1y + 0.025, s1z, S * 1.02, [0.98, 0.78, 0.18], 4.0, 0.28, 1.0));
     }
 
-    // 8. Stage 4: Glowing 3D Airborne Step-2 Guide Arrow (from Ready Squad directly to Target Tile!)
-    if (guide && isInBounds(state, guide.fromX, guide.fromY) && isInBounds(state, guide.toX, guide.toY)) {
+    // 8. Stage 4: Glowing 3D Airborne Step-2 Guide Arrow — suppressed whenever player hovers an enemy or move path (no duplicate yellow arc!)
+    if (guide && !fireLine && !(hPath && hPath.length >= 2) && isInBounds(state, guide.fromX, guide.fromY) && isInBounds(state, guide.toX, guide.toY)) {
       const [gx0, gy0, gz0] = tileToWorld3D(guide.fromX, guide.fromY, getElevation(state, guide.fromX, guide.fromY));
       const [gx1, gy1, gz1] = tileToWorld3D(guide.toX, guide.toY, getElevation(state, guide.toX, guide.toY));
       const gDist = Math.hypot(gx1 - gx0, gz1 - gz0);

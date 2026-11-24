@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import { canUseSmoke, getSmokeRange } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -2627,9 +2628,43 @@ export class UIManager {
     const abDocSel = this._el('select-autobattle-doc');
     const abCurDoc = getAutoBattleDoctrine(uiState.autoBattleDoctrine || 'urban_assault');
     if (abToggleBtn) {
-      abToggleBtn.textContent = t(lang, abActive ? 'autobattle.btn_toggle_on' : 'autobattle.btn_toggle_off');
+      abToggleBtn.textContent = t(lang, abActive ? 'testbar.takeover' : 'testbar.auto');
       abToggleBtn.classList.toggle('active-toggle', abActive);
       abToggleBtn.setAttribute('aria-pressed', String(abActive));
+    }
+    const etSel = this._el('select-etalon-seed');
+    if (etSel) {
+      const oDef = this._el('opt-etalon-default');
+      const oA = this._el('opt-etalon-a');
+      const oB = this._el('opt-etalon-b');
+      const oC = this._el('opt-etalon-c');
+      if (oDef) oDef.textContent = t(lang, 'etalon.select_default');
+      if (oA) oA.textContent = t(lang, 'etalon.seed_a.label');
+      if (oB) oB.textContent = t(lang, 'etalon.seed_b.label');
+      if (oC) oC.textContent = t(lang, 'etalon.seed_c.label');
+      const curEt = uiState.activeEtalonSeed || '';
+      if (etSel.value !== curEt) etSel.value = curEt;
+    }
+    const testPauseBtn = this._el('btn-test-pause');
+    if (testPauseBtn) {
+      const isPausedNow = Boolean(uiState.autoBattlePaused || uiState.manualTestPaused);
+      testPauseBtn.textContent = t(lang, isPausedNow ? 'testbar.resume' : 'testbar.pause');
+      testPauseBtn.classList.toggle('is-paused', isPausedNow);
+    }
+    const testStepBtn = this._el('btn-test-step');
+    if (testStepBtn) {
+      testStepBtn.textContent = t(lang, 'testbar.step');
+      testStepBtn.disabled = Boolean(state.over || uiState.aiRunning);
+    }
+    const recBtn = this._el('btn-record-run');
+    if (recBtn) {
+      const recOn = Boolean(uiState.recordingActive);
+      const sec = Math.max(0, Math.floor(Number(uiState.recordingSeconds) || 0));
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      recBtn.textContent = recOn ? t(lang, 'record.stop', { time: `${mm}:${ss}` }) : t(lang, 'record.start');
+      recBtn.classList.toggle('is-recording', recOn);
+      recBtn.setAttribute('aria-pressed', String(recOn));
     }
     if (abDocSel) {
       const optU = this._el('opt-ab-urban');
@@ -3791,6 +3826,19 @@ export class UIManager {
     if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !u.acted && u.ap >= GAME_CONSTANTS.RECON_AP_COST && (u.battery == null || u.battery > 0)) {
       actions.push({ id: 'recon_scan', labelKey: 'action.recon_scan', cls: 'btn-cyan' });
     }
+    if (u.typeId === 'mor' || u.typeId === 'inf' || u.typeId === 'ass') {
+      const smRange = getSmokeRange(state, u);
+      const smReady = canUseSmoke(state, u);
+      const smCd = Math.max(0, Number(u.smokeCooldown) || 0);
+      actions.push({
+        id: 'smoke',
+        labelText: smCd > 0
+          ? t(lang, 'action.smoke_cd', { cd: smCd })
+          : t(lang, 'action.smoke', { min: smRange?.minRange ?? 1, max: smRange?.maxRange ?? 2 }),
+        cls: 'btn-cyan',
+        disabled: !smReady && state.activeActionMode !== 'smoke'
+      });
+    }
     if (ab.includes('paradrop') && !u.moved && state.turn === 1 && u.ap >= GAME_CONSTANTS.PARADROP_AP_COST) {
       actions.push({ id: 'paratroop', labelKey: 'action.paradrop', cls: 'btn-primary' });
     }
@@ -3926,7 +3974,23 @@ export class UIManager {
     // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle OR isDemoMode === true!)
     if (centerBar) {
       const isHiddenMode = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive);
-      const specs = isHiddenMode ? [] : buildCenterAbilityBarSpecs(state, u, uiState);
+      const specs = isHiddenMode ? [] : [...buildCenterAbilityBarSpecs(state, u, uiState)];
+      if (!isHiddenMode && (u.typeId === 'mor' || u.typeId === 'inf' || u.typeId === 'ass')) {
+        const smRange = getSmokeRange(state, u);
+        const smReady = canUseSmoke(state, u);
+        const smCd = Math.max(0, Number(u.smokeCooldown) || 0);
+        specs.push({
+          id: 'smoke',
+          labelText: smCd > 0
+            ? t(lang, 'action.smoke_cd', { cd: smCd })
+            : t(lang, 'action.smoke', { min: smRange?.minRange ?? 1, max: smRange?.maxRange ?? 2 }),
+          labelKey: 'action.smoke',
+          apCost: GAME_CONSTANTS.SMOKE_AP_COST || 1,
+          cls: 'cbar-btn-smoke',
+          active: state.activeActionMode === 'smoke',
+          disabled: !smReady && state.activeActionMode !== 'smoke'
+        });
+      }
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
       if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || isHiddenMode) {
         centerBar.classList.add('hidden');
@@ -3992,7 +4056,7 @@ export class UIManager {
 
           btn.innerHTML = `
             <span class="cbar-main">
-              <span class="cbar-lbl">${t(lang, sp.labelKey)}</span>
+              <span class="cbar-lbl">${sp.labelText || t(lang, sp.labelKey)}</span>
               <span class="cbar-cost">[${costBadge}]</span>
             </span>${subHtml}`;
 
@@ -4998,6 +5062,24 @@ export class UIManager {
     this._el('btn-autobattle-toggle')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleAutoBattle?.();
+    });
+    this._el('select-etalon-seed')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectEtalonSeed?.(val);
+    });
+    this._el('btn-test-pause')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTestPauseToggle?.();
+    });
+    this._el('btn-test-step')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTestStepOnce?.();
+    });
+    this._el('btn-record-run')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleRunRecording?.();
     });
     this._el('select-autobattle-doc')?.addEventListener('change', (e) => {
       this.handlers.onUiClick?.();

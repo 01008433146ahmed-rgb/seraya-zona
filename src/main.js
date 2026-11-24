@@ -10,6 +10,7 @@ import {
   TERRAIN,
   UNIT_TYPES,
   HQ_SUPPORT,
+  ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
 } from './core/config.js';
@@ -323,6 +324,10 @@ export class GameLoop {
       onAdvanceTact: () => this.advanceToNextTact(),
       onStartDevAutoBattle: (docId, opts) => this.startAutoBattleDevMatch(docId, opts),
       onToggleAutoBattle: () => this.toggleAutoBattle(),
+      onSelectEtalonSeed: (etalonId) => this.startEtalonSeed(etalonId),
+      onTestPauseToggle: () => this.toggleTestPause(),
+      onTestStepOnce: () => this.stepTestOnce(),
+      onToggleRunRecording: () => this.toggleRunRecording(),
       onSelectAutoBattleDoctrine: (docId) => this.setAutoBattleDoctrine(docId),
       onToggleAutoBattlePause: () => this.toggleAutoBattlePause(),
       onSetAutoBattleSpeed: (spd) => this.setAutoBattleSpeed(spd),
@@ -460,10 +465,20 @@ export class GameLoop {
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
       loadoutAttachments: launchConfig.attachments || {},
+      rngSeed: launchConfig.rngSeed,
       lang: this.ui.lang
     });
 
     MapEngine.generateMap(this.state);
+    if (Array.isArray(launchConfig.enemySelection) && launchConfig.enemySelection.length > 0 && this.state.scenario) {
+      this.state.scenario = {
+        ...this.state.scenario,
+        presetForces: {
+          ...(this.state.scenario.presetForces || {}),
+          enemy: launchConfig.enemySelection.map((it) => ({ ...it }))
+        }
+      };
+    }
     UnitManager.spawnScenarioForces(
       this.state,
       launchConfig.customSelection || null,
@@ -472,6 +487,8 @@ export class GameLoop {
         attachments: launchConfig.attachments || {}
       }
     );
+    this.uiState.activeEtalonSeed = launchConfig.etalonSeedId || '';
+    this.uiState.manualTestPaused = false;
     UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
     this._resetTurnStepTracker();
@@ -2622,7 +2639,7 @@ export class GameLoop {
     soundEngine.playUiClick();
     this.ui.hideClickFeedback();
     this.uiState.guideOnDemand = false;
-    this._checkBridgeheadOperationStage();
+    this._purgeDeadUnitSelectionAndHover();
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -3393,6 +3410,61 @@ export class GameLoop {
     else if (act.type === 'resupply') soundEngine.playSupply();
   }
 
+  _purgeDeadUnitSelectionAndHover() {
+    const s = this.state;
+    if (!s) return;
+    if (s.selectedUnitId != null) {
+      const su = getUnitById(s, s.selectedUnitId);
+      if (!su || !su.alive || (su.hp || 0) <= 0) {
+        setSelectedUnit(s, null);
+        setActionMode(s, 'normal');
+        clearHighlights(s);
+      }
+    }
+    const he = this.uiState.hoveredEnemy;
+    if (he && (!he.alive || (he.hp || 0) <= 0)) {
+      this.uiState.hoveredEnemy = null;
+      this.uiState.hoverFireLine = null;
+      if (s.hoverTile && s.hoverTile.x === he.x && s.hoverTile.y === he.y) {
+        setHoverTile(s, null);
+      }
+    }
+    if (s.hoverTile) {
+      const uAtHov = (s.units || []).find((u) => u && u.x === s.hoverTile.x && u.y === s.hoverTile.y && (!u.alive || (u.hp || 0) <= 0));
+      const aliveAtHov = getUnitAt(s, s.hoverTile.x, s.hoverTile.y);
+      if (uAtHov && !aliveAtHov) {
+        setHoverTile(s, null);
+        this.uiState.hoveredEnemy = null;
+        this.uiState.hoverFireLine = null;
+        this.uiState.hoverPath = null;
+      }
+    }
+    if (Array.isArray(s.highlights?.attack)) {
+      s.highlights.attack = s.highlights.attack.filter((a) => {
+        if (a.targetId == null) return true;
+        const u = getUnitById(s, a.targetId);
+        return Boolean(u && u.alive && (u.hp || 0) > 0);
+      });
+    }
+    if (this.uiState.targetCallouts) {
+      if (Array.isArray(this.uiState.targetCallouts.available)) {
+        this.uiState.targetCallouts.available = this.uiState.targetCallouts.available.filter((a) => {
+          const u = a.unitId != null ? getUnitById(s, a.unitId) : getUnitAt(s, a.x, a.y);
+          return Boolean(u && u.alive && (u.hp || 0) > 0);
+        });
+      }
+      if (Array.isArray(this.uiState.targetCallouts.blocked)) {
+        this.uiState.targetCallouts.blocked = this.uiState.targetCallouts.blocked.filter((a) => {
+          const u = a.unitId != null ? getUnitById(s, a.unitId) : getUnitAt(s, a.x, a.y);
+          return Boolean(u && u.alive && (u.hp || 0) > 0);
+        });
+      }
+    }
+    if (this.renderer?.renderer3d) {
+      this.renderer.renderer3d._overlaySig = '';
+    }
+  }
+
   confirmCombat() {
     if (!this.state || !this.state.pendingCombat) return;
     this._clearUndo('undo.blocked_intel');
@@ -3454,6 +3526,20 @@ export class GameLoop {
     }
 
     this.uiState.guideOnDemand = false;
+    if (res?.urbanBreached && defenderBefore) {
+      const aDef = getUnitType(attacker.typeId);
+      const dDef = getUnitType(defenderBefore.typeId);
+      const killedTarget = !defenderBefore.alive || (defenderBefore.hp || 0) <= 0;
+      this._pushCombatLog({
+        kind: 'breach',
+        text: t(this.state.lang, killedTarget ? 'log.urban_breach_kill' : 'log.urban_breach', {
+          attacker: t(this.state.lang, aDef?.nameKey || attacker.typeId),
+          target: t(this.state.lang, dDef?.nameKey || defenderBefore.typeId),
+          damage: res.damageDealt || 0
+        })
+      });
+    }
+    this._purgeDeadUnitSelectionAndHover();
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -3677,6 +3763,34 @@ export class GameLoop {
           );
         } else {
           this.cancelActionMode();
+        }
+        return;
+      }
+      if (mode === 'smoke') {
+        const res = CombatSystem.executeSmoke(s, su, x, y);
+        if (res?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
+          const suDef = getUnitType(su.typeId);
+          soundEngine.playExplosion(0.65, { pan: this._tilePan(x, y) });
+          this.renderer?.spawnFloatingText(x, y, t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }), '#cbd5e1', 0);
+          this._pushCombatLog({
+            kind: 'smoke',
+            text: t(lang, 'log.smoke_deployed', {
+              unit: t(lang, suDef?.nameKey || su.typeId),
+              x,
+              y
+            })
+          });
+          setActionMode(s, 'normal');
+          this.uiState.hoverSmokeTiles = null;
+          if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
         }
         return;
       }
@@ -4583,6 +4697,23 @@ export class GameLoop {
       return;
     }
 
+    if (mode === 'smoke') {
+      const smRange = CombatSystem.getSmokeRange(s, su);
+      s.highlights.smoke = [];
+      if (smRange && CombatSystem.canUseSmoke(s, su)) {
+        for (let y = 0; y < s.height; y++) {
+          for (let x = 0; x < s.width; x++) {
+            const d = Math.abs(x - su.x) + Math.abs(y - su.y);
+            if (d >= smRange.minRange && d <= smRange.maxRange) {
+              s.highlights.smoke.push({ x, y });
+            }
+          }
+        }
+      }
+      this._computeGuideStep();
+      return;
+    }
+
     if (mode === 'recon_scan') {
       const castRange = getReconCastRange(s, su);
       for (let y = 0; y < s.height; y++) {
@@ -5132,6 +5263,10 @@ export class GameLoop {
       this.uiState.hoverSafety = null;
       this.uiState.hoveredEnemy = null;
       this.uiState.hoverAttackRangeGrid = null;
+      this.uiState.hoverOverwatchThreats = null;
+      this.uiState.hoverArmorShielded = false;
+      this.uiState.hoverFireLine = null;
+      this.uiState.hoverSmokeTiles = null;
       this.uiState.relationships = null;
       return;
     }
@@ -5142,10 +5277,58 @@ export class GameLoop {
     const isVisibleEnemy =
       hu &&
       hu.alive &&
+      (hu.hp || 0) > 0 &&
       hu.team !== 'player' &&
       (hu.spotted || (!s.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
     this.uiState.reconHoverTiles = null;
+    this.uiState.hoverOverwatchThreats = null;
+    this.uiState.hoverArmorShielded = false;
+    this.uiState.hoverFireLine = null;
+    this.uiState.hoverSmokeTiles = null;
+
+    // Smoke target radius-1 preview when in 'smoke' action mode
+    if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {
+      const inSmokeRange = (s.highlights?.smoke || []).some((pt) => pt.x === x && pt.y === y);
+      if (inSmokeRange) {
+        const smTiles = [];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) > 1) continue;
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx >= 0 && ny >= 0 && nx < s.width && ny < s.height) {
+              smTiles.push({ x: nx, y: ny });
+            }
+          }
+        }
+        this.uiState.hoverSmokeTiles = smTiles;
+      }
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = inSmokeRange ? 'crosshair' : '';
+    }
+
+    // Single crisp color-coded line of fire when hovering any alive visible enemy
+    if (s.activeTeam === 'player' && su && su.alive && isVisibleEnemy && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch')) {
+      const suDef = getUnitType(su.typeId);
+      const pv = CombatSystem.previewAttack(s, su, x, y);
+      const eTile = getTile(s, x, y);
+      const eCover = eTile ? (TERRAIN[eTile.type]?.cover || 0) : 0;
+      const isIndirect = Boolean(suDef?.abilities?.includes('indirect') || suDef?.category === 'drone');
+      const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
+      let lineStatus = 'blocked';
+      if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
+        lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
+      }
+      this.uiState.hoverFireLine = {
+        fromX: su.x,
+        fromY: su.y,
+        toX: x,
+        toY: y,
+        status: lineStatus,
+        expectedDamage: pv?.expectedDamage || 0,
+        isUrbanBreach: Boolean(pv?.isUrbanBreach)
+      };
+    }
 
     // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile)
     const isHqTargetMode =
@@ -5197,6 +5380,10 @@ export class GameLoop {
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;
+        // Pre-click blueprint telemetry: Overwatch danger & Armor Shielding at hovered move tile!
+        const owThreats = MapEngine.getOverwatchThreatsForTile(s, su, x, y, { visibleOnly: true }) || [];
+        this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
+        this.uiState.hoverArmorShielded = MapEngine.isArmorShieldedAt(s, su, x, y);
         const threats = this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player');
         const safe = !(threats?.[y]?.[x] > 0);
         const def = getUnitType(su.typeId);
@@ -6852,6 +7039,7 @@ export class GameLoop {
   takeoverFromAutoBattle() {
     if (!this.state) return false;
     this.stopAutoBattle({ keepDoctrine: true });
+    this.uiState.manualTestPaused = false;
     if (this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
       setActionMode(this.state, 'normal');
       const curTact = Math.max(1, Math.min(4, Number(this._tactState.currentTact) || 1));
@@ -6865,6 +7053,172 @@ export class GameLoop {
     }
     this.ui.updateHud(this.state, this.uiState);
     return true;
+  }
+
+  startEtalonSeed(etalonId = 'A', opts = {}) {
+    const key = String(etalonId || 'A').toUpperCase();
+    const spec = ETALON_SEEDS[key] || ETALON_SEEDS.A;
+    if (!spec) return false;
+    soundEngine.resumeAudio();
+    this._autoBattle.doctrineId = spec.doctrineId || 'urban_assault';
+    this.startMatch({
+      scenarioId: spec.scenarioId,
+      difficulty: spec.aiDifficulty || 'medium',
+      weather: spec.weather || 'clear',
+      playerFaction: 'blue',
+      rngSeed: spec.seed,
+      etalonSeedId: spec.id,
+      customSelection: spec.customSelection.map((it) => ({ ...it })),
+      enemySelection: spec.enemySelection ? spec.enemySelection.map((it) => ({ ...it })) : null,
+      conveyorMode: opts?.conveyorMode || 'free',
+      skipFlyover: true,
+      skipOpsBrief: true,
+      skipSeamless: true
+    });
+    return true;
+  }
+
+  toggleTestPause() {
+    if (!this.inGame || !this.state || this.state.over) return false;
+    if (this._autoBattle.active) {
+      return this.toggleAutoBattlePause();
+    }
+    this.uiState.manualTestPaused = !this.uiState.manualTestPaused;
+    this.ui.updateHud(this.state, this.uiState);
+    return this.uiState.manualTestPaused;
+  }
+
+  stepTestOnce() {
+    const s = this.state;
+    if (!this.inGame || !s || s.over || this.aiRunning) return false;
+    if (s.activeTeam !== 'player') return false;
+    if (this._autoBattle.active && !this._autoBattle.paused) {
+      this._autoBattle.paused = true;
+      this._syncAutoBattleUiState();
+    }
+    const tact = this._isConveyor5Active(s) ? (Number(this._tactState.currentTact) || 1) : null;
+    const dec = evaluateBestAutoMove(s, this._autoBattle.doctrineId || 'urban_assault', {
+      currentTact: tact,
+      ambushWaitIds: this._tactState.ambushWaitIds,
+      heldUnitIds: this._heldUnitIdsThisTurn,
+      movedUnitIds: new Set(),
+      blockedSupportIds: new Set(),
+      threatMap: this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player'),
+      canUseHq: (id) => this._canUseHq(id)
+    });
+    if (!dec) {
+      if (this._isConveyor5Active(s) && (this._tactState.currentTact || 1) < 4) {
+        this._tactState.currentTact = (this._tactState.currentTact || 1) + 1;
+        this._recomputeHighlights();
+        this.ui.updateHud(s, this.uiState);
+        return true;
+      }
+      this.endPlayerTurn();
+      return true;
+    }
+    if (dec.unitId != null) setSelectedUnit(s, dec.unitId);
+    const ok = this._executeSingleAutoDecision(dec, new Set());
+    this._purgeDeadUnitSelectionAndHover();
+    const vic = this._checkVictoryWithSectorCollapse(s);
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    if (vic?.over || s.over) this._finishMatch();
+    return ok;
+  }
+
+  toggleRunRecording() {
+    if (this._runRecorder && this._runRecorder.state === 'recording') {
+      try {
+        this._runRecorder.stop();
+      } catch (_) {}
+      return false;
+    }
+    if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
+      soundEngine.playAlert('warn');
+      return false;
+    }
+    const cv2d = document.getElementById('game-canvas');
+    const cv3d = document.getElementById('game-canvas-3d');
+    const use3d = Boolean(cv3d && !cv3d.classList.contains('hidden') && cv3d.width > 0 && cv3d.height > 0);
+    const srcCanvas = use3d ? cv3d : cv2d;
+    if (!srcCanvas || typeof srcCanvas.captureStream !== 'function') {
+      soundEngine.playAlert('warn');
+      return false;
+    }
+    try {
+      const videoStream = srcCanvas.captureStream(24);
+      const tracks = [...videoStream.getVideoTracks()];
+      try {
+        const audioStream = soundEngine.enableRecordingTap?.();
+        if (audioStream) {
+          for (const at of audioStream.getAudioTracks()) tracks.push(at);
+        }
+      } catch (_) {}
+      const mixedStream = new MediaStream(tracks);
+      const candidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm'
+      ];
+      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recOpts = { videoBitsPerSecond: 1200000 };
+      if (mimeType) recOpts.mimeType = mimeType;
+      const chunks = [];
+      const recorder = new MediaRecorder(mixedStream, recOpts);
+      const startedAt = Date.now();
+      this._runRecorder = recorder;
+      this._runRecordChunks = chunks;
+      this.uiState.recordingActive = true;
+      this.uiState.recordingSeconds = 0;
+      if (this._runRecordTimer) clearInterval(this._runRecordTimer);
+      this._runRecordTimer = setInterval(() => {
+        if (!this.uiState.recordingActive) return;
+        this.uiState.recordingSeconds = Math.floor((Date.now() - startedAt) / 1000);
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      }, 500);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        if (this._runRecordTimer) {
+          clearInterval(this._runRecordTimer);
+          this._runRecordTimer = null;
+        }
+        this.uiState.recordingActive = false;
+        const blobType = recorder.mimeType || mimeType || 'video/webm';
+        const blob = new Blob(chunks, { type: blobType });
+        const url = URL.createObjectURL(blob);
+        this._lastRecordedRun = {
+          size: blob.size,
+          type: blob.type || blobType,
+          chunksCount: chunks.length,
+          durationSec: Math.max(0.1, (Date.now() - startedAt) / 1000),
+          blobUrl: url
+        };
+        if (blob.size > 0) {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `greyzone_run_${this.state?.scenarioId || 'battle'}_s${this.state?.rngSeed || 0}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => a.remove(), 120);
+        }
+        for (const tr of videoStream.getTracks()) tr.stop();
+        this._runRecorder = null;
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      };
+      recorder.start(250);
+      if (this.state) this.ui.updateHud(this.state, this.uiState);
+      return true;
+    } catch (err) {
+      console.warn('[RecordRun] failed to start MediaRecorder:', err);
+      this.uiState.recordingActive = false;
+      this._runRecorder = null;
+      return false;
+    }
   }
 
   _formatAutoDecisionStatus(decision) {
@@ -6928,6 +7282,18 @@ export class GameLoop {
 
     if (decision.kind === 'ambush_wait') {
       return this.deferUnitToTact4Ambush(u.uid);
+    }
+
+    if (decision.kind === 'smoke') {
+      const res = CombatSystem.executeSmoke(s, u, decision.toX, decision.toY);
+      if (!res?.ok) return false;
+      soundEngine.playExplosion(0.65, { pan: this._tilePan(decision.toX, decision.toY) });
+      this.renderer?.spawnFloatingText(decision.toX, decision.toY, t(lang, 'summary.smoke_deployed', { unit: t(lang, uDef?.nameKey || u.typeId) }), '#cbd5e1', 0);
+      this._pushCombatLog({
+        kind: 'smoke',
+        text: t(lang, 'log.smoke_deployed', { unit: t(lang, uDef?.nameKey || u.typeId), x: decision.toX, y: decision.toY })
+      });
+      return true;
     }
 
     if (decision.kind === 'recon_scan') {
@@ -7268,6 +7634,7 @@ export class GameLoop {
             }
           }
           const vic = this._checkVictoryWithSectorCollapse(s);
+          this._purgeDeadUnitSelectionAndHover();
           this._recomputeHighlights();
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(s, this.uiState);
