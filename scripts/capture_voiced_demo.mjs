@@ -35,6 +35,7 @@ async function main() {
 
   const rawMuxWebm = path.join(TMP_VIDEO_DIR, 'demo_av_raw.webm');
   let browser = null;
+  let capturedMimeType = '';
 
   try {
     browser = await chromium.launch({
@@ -226,6 +227,7 @@ async function main() {
       };
     });
 
+    capturedMimeType = prepInfo.mimeType || '';
     console.log(
       `[capture_voiced_demo] Compositing WebGL(${prepInfo.webglSize}) + HUD(${prepInfo.hudSize}) (${prepInfo.mimeType}), Audio=${prepInfo.ctxState}@${prepInfo.sampleRate}Hz`
     );
@@ -304,16 +306,16 @@ async function main() {
   }
 
   // Fast FFmpeg H.264 + EBU R128 -16 LUFS stereo AAC master into .research/demo_voiced_showcase.mp4!
+  const vArgs = capturedMimeType.includes('h264')
+    ? ['-c:v', 'copy']
+    : ['-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-threads', '0'];
   execFileSync(
     FFMPEG_BIN,
     [
       '-y',
       '-i', rawMuxWebm,
       '-t', '46.2',
-      '-vf', 'fps=30,format=yuv420p',
-      '-c:v', 'libx264',
-      '-preset', 'ultrafast',
-      '-crf', '18',
+      ...vArgs,
       '-af', 'loudnorm=I=-16:TP=-1.5:LRA=7',
       '-c:a', 'aac',
       '-b:a', '160k',
