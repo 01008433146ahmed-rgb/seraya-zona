@@ -11,6 +11,7 @@
 import { soundEngine } from './sound.js';
 
 export const UNIT_BARK_COOLDOWN_MS = 3500;
+export const RADIO_AIR_GAP_MS = 280; // 0.28s air pause strictly AFTER current clip `ended` event!
 
 export const RADIO_CLIP_META = Object.freeze({
   bakhmut_start:      Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Штаб на связи. Сектор Бахмут. Разведка вперёд, начинаем зачистку кварталов.', en: 'Command online. Sector Bakhmut. Recon forward, begin clearing urban blocks.' }),
@@ -43,7 +44,11 @@ export class RadioQueue {
     this.lastUnitBarkEndMs = -99999;
     this.lastUnitBarkStartMs = -99999;
     this.cooldownMs = UNIT_BARK_COOLDOWN_MS;
+    this.airGapMs = RADIO_AIR_GAP_MS;
+    this.pendingQueue = [];
     this.playHistory = [];
+    this.interruptedCount = 0;
+    this._gapTimer = null;
     this._token = 0;
   }
 
@@ -54,23 +59,36 @@ export class RadioQueue {
   }
 
   isBusy() {
-    return this.activeClipId !== null;
+    return this.activeClipId !== null || this._gapTimer !== null;
+  }
+
+  _clearGapTimer() {
+    if (this._gapTimer !== null) {
+      clearTimeout(this._gapTimer);
+      this._gapTimer = null;
+    }
   }
 
   /**
-   * Immediately cut active radio voice (e.g. FPV contact static cut, scene hard-cut, or menu exit).
+   * Hard stop ONLY for explicit menu exit, match reset or Demo stop — NEVER called by `play()`!
    */
-  cutActiveVoice() {
+  cutActiveVoice({ isMenuOrReset = true } = {}) {
+    if (!isMenuOrReset && this.activeClipId !== null) {
+      this.interruptedCount++;
+    }
     this._token++;
+    this._clearGapTimer();
     this.activeClipId = null;
+    this.pendingQueue = [];
     soundEngine.stopRadioVoice();
   }
 
   reset() {
-    this.cutActiveVoice();
+    this.cutActiveVoice({ isMenuOrReset: true });
     this.lastUnitBarkEndMs = -99999;
     this.lastUnitBarkStartMs = -99999;
     this.playHistory = [];
+    this.interruptedCount = 0;
   }
 
   /**
@@ -106,10 +124,11 @@ export class RadioQueue {
   }
 
   /**
-   * Request playback of a local walkie-talkie clip with strict anti-spam rules:
-   *  - Respects `soundEngine.getAudioMode() === 'all'`.
+   * Request playback of a local walkie-talkie clip with ZERO mid-sentence cutoffs:
+   *  - NEVER calls `.pause()` or cuts an already-playing voice clip for the next line!
+   *  - Priority HQ / Demo / BDA lines enqueue at the FRONT of `pendingQueue` and fire
+   *    strictly AFTER the current clip's `ended` event + `0.28s` air pause!
    *  - At `autoBattleSpeed >= 4`, plays ONLY `allowAt4x` clips (start, HQ strikes, Victory).
-   *  - Never overlaps 2 voices (`activeClipId !== null` drops non-critical barks).
    *  - Enforces `>= 3.5s` cooldown between routine unit barks.
    */
   play(clipId, {
@@ -130,16 +149,33 @@ export class RadioQueue {
 
     const now = this._nowMs();
     const isCritical = Boolean(meta.critical || isDemo);
+    const isPriority = Boolean(isCritical || meta.bypassCooldown || meta.role === 'hq' || meta.role === 'recon');
 
-    // Rule 1: <= 1 active voice at once
-    if (this.activeClipId !== null) {
-      if (!isCritical && !meta.bypassCooldown) {
+    // Rule 1: NEVER cut an active voice mid-sentence! Queue priority HQ/BDA/Demo lines instead.
+    if (this.isBusy()) {
+      if (!isPriority) {
         return false;
       }
-      this.cutActiveVoice();
+      if (this.activeClipId === clipId || this.pendingQueue.some((q) => q.clipId === clipId)) {
+        return true;
+      }
+      const item = { clipId, lang, autoBattleSpeed, isDemo, volume, onSubtitle, priority: isCritical ? 2 : 1 };
+      if (isDemo) {
+        // Demo scenes preserve exact chronological narrative order without cutting the active clip
+        this.pendingQueue.push(item);
+      } else {
+        // Priority HQ / BDA lines jump ahead of lower-priority pending items
+        const insertIdx = this.pendingQueue.findIndex((q) => q.priority < item.priority);
+        if (insertIdx === -1) this.pendingQueue.push(item);
+        else this.pendingQueue.splice(insertIdx, 0, item);
+      }
+      if (this.pendingQueue.length > 4) {
+        this.pendingQueue.length = 4;
+      }
+      return true;
     }
 
-    // Rule 2: >= 3.5s cooldown between unit barks
+    // Rule 2: >= 3.5s cooldown between routine unit barks
     if (!isDemo && !meta.bypassCooldown) {
       const sinceStart = now - this.lastUnitBarkStartMs;
       const sinceEnd = now - this.lastUnitBarkEndMs;
@@ -148,35 +184,60 @@ export class RadioQueue {
       }
     }
 
+    return this._startPlaybackNow(clipId, { lang, isDemo, volume, onSubtitle, meta });
+  }
+
+  _startPlaybackNow(clipId, { lang = 'ru', isDemo = false, volume = 1.0, onSubtitle = null, meta = null } = {}) {
+    const m = meta || RADIO_CLIP_META[clipId];
+    if (!m) return false;
+    const now = this._nowMs();
     const safeLang = lang === 'en' ? 'en' : 'ru';
     const url = `./assets/audio/radio/${safeLang}/${clipId}.mp3`;
-    const callsign = safeLang === 'en' ? meta.csEn : meta.csRu;
-    const text = safeLang === 'en' ? meta.en : meta.ru;
+    const callsign = safeLang === 'en' ? m.csEn : m.csRu;
+    const text = safeLang === 'en' ? m.en : m.ru;
 
     const myToken = ++this._token;
     this.activeClipId = clipId;
-    if (!isDemo && !meta.bypassCooldown) {
+    if (!isDemo && !m.bypassCooldown) {
       this.lastUnitBarkStartMs = now;
     }
-    this.playHistory.push({
+    const histEntry = {
       clipId,
       lang: safeLang,
       url,
       callsign,
       text,
-      startedAtMs: now
-    });
+      startedAtMs: now,
+      endedAtMs: null,
+      interrupted: false
+    };
+    this.playHistory.push(histEntry);
 
     if (typeof onSubtitle === 'function' && !isDemo) {
       onSubtitle(callsign, text);
     }
 
     soundEngine.playRadioClipUrl(url, { volume }).then(() => {
-      if (this._token === myToken && this.activeClipId === clipId) {
-        this.activeClipId = null;
-        if (!isDemo && !meta.bypassCooldown) {
-          this.lastUnitBarkEndMs = this._nowMs();
-        }
+      if (this._token !== myToken) return;
+      const endedAt = this._nowMs();
+      histEntry.endedAtMs = endedAt;
+      this.activeClipId = null;
+      if (!isDemo && !m.bypassCooldown) {
+        this.lastUnitBarkEndMs = endedAt;
+      }
+      if (this.pendingQueue.length > 0) {
+        this._clearGapTimer();
+        this._gapTimer = setTimeout(() => {
+          this._gapTimer = null;
+          if (this._token !== myToken || this.activeClipId !== null) return;
+          const next = this.pendingQueue.shift();
+          if (!next) return;
+          if (soundEngine.getAudioMode() !== 'all' || soundEngine.isMuted()) {
+            this.pendingQueue = [];
+            return;
+          }
+          this._startPlaybackNow(next.clipId, next);
+        }, this.airGapMs);
       }
     });
 

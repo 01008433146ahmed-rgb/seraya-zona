@@ -5,8 +5,9 @@
 // Sidechain Ducking on combat & -28 dB ambient buses during radio comms.
 // ═══════════════════════════════════════════════════════════════════════
 
-const DUCK_LINEAR_GAIN = Math.pow(10, -7 / 20); // -7 dB (~0.4467) sidechain ducking
+const DUCK_LINEAR_GAIN = Math.pow(10, -4 / 20); // Gentle -4 dB (~0.631) sidechain ducking so explosions stay punchy!
 const AMBIENT_BED_GAIN = 0.28; // Scales subtle -28 dB urban ambient sub-layers cleanly
+const IMPACT_BUS_GAIN = 1.36; // Dedicated punchy explosion & HQ strike bus so blasts never get swallowed by speech
 
 function clampPan(pan) {
   const n = Number(pan);
@@ -20,6 +21,7 @@ export class SoundEngine {
     this.masterGain = null;
     this.duckingBus = null;
     this.sfxBus = null;
+    this.impactBus = null;
     this.camBus = null;
     this.ambientBus = null;
     this.radioBus = null;
@@ -161,7 +163,10 @@ export class SoundEngine {
         this.duckingBus.gain.value = this._duckRefCount > 0 ? DUCK_LINEAR_GAIN : 1.0;
 
         this.sfxBus = this.ctx.createGain();
-        this.sfxBus.gain.value = 1.0;
+        this.sfxBus.gain.value = 1.08;
+
+        this.impactBus = this.ctx.createGain();
+        this.impactBus.gain.value = IMPACT_BUS_GAIN;
 
         this.camBus = this.ctx.createGain();
         this.camBus.gain.value = 1.0;
@@ -169,11 +174,12 @@ export class SoundEngine {
         this.ambientBus = this.ctx.createGain();
         this.ambientBus.gain.value = AMBIENT_BED_GAIN;
 
-        // Radio bus bypasses duckingBus so walkie-talkie voices cut cleanly over explosions!
+        // Radio bus bypasses duckingBus so walkie-talkie voices stay clear while blasts punch through at -4 dB!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
         this.sfxBus.connect(this.duckingBus);
+        this.impactBus.connect(this.duckingBus);
         this.camBus.connect(this.duckingBus);
         this.ambientBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
@@ -1000,11 +1006,11 @@ export class SoundEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     const s = Math.max(0.7, Math.min(2.2, scale));
-    const dur = 0.48 + s * 0.24;
-    const out = this._panned(this.sfxBus, pan, startTime);
+    const dur = 0.50 + s * 0.24;
+    const out = this._panned(this.impactBus || this.sfxBus, pan, startTime);
 
-    // 42-85 Hz saturated sub-bass удар
-    this._playSaturatedSubImpact(startTime, dur, 84, 42, Math.min(0.46, 0.28 * s), out);
+    // 42-85 Hz saturated sub-bass punch
+    this._playSaturatedSubImpact(startTime, dur, 84, 42, Math.min(0.56, 0.34 * s), out);
 
     if (this.noiseBuffer) {
       // Initial supersonic blast crack
@@ -1012,10 +1018,10 @@ export class SoundEngine {
       blast.buffer = this.noiseBuffer;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(2100, startTime);
+      lp.frequency.setValueAtTime(2200, startTime);
       lp.frequency.exponentialRampToValueAtTime(115, startTime + dur);
       const bg = ctx.createGain();
-      bg.gain.setValueAtTime(Math.min(0.38, 0.23 * s), startTime);
+      bg.gain.setValueAtTime(Math.min(0.46, 0.28 * s), startTime);
       bg.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
       blast.connect(lp);
       lp.connect(bg);
@@ -1176,7 +1182,7 @@ export class SoundEngine {
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
     const dur = isBridge ? 0.95 : 0.85;
-    const out = this._panned(this.sfxBus, pan, now);
+    const out = this._panned(this.impactBus || this.sfxBus, pan, now);
 
     this._playSaturatedSubImpact(now, dur * 0.85, 76, 38, 0.28, out);
 
@@ -1637,7 +1643,7 @@ export class SoundEngine {
   }
 
   /**
-   * Supply Truck Resupply: heavy wooden/metal ammo crate thuds & steel latch clank.
+   * Supply Truck Resupply: dry heavy wooden/metal ammo crate thuds & steel latch clank (ZERO 8-bit melody!).
    */
   playSupply(pan = 0) {
     const ctx = this._ensureReady();
@@ -1645,51 +1651,58 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
-    // Two heavy wooden ammo crate drops + brass belt/latch clink
+    // Two dry heavy ammo crate drops + filtered wood/metal scuff
     for (let c = 0; c < 2; c++) {
-      const ct = now + c * 0.14;
-      const box = this._track(ctx.createOscillator(), this._sfxNodes);
-      const bg = ctx.createGain();
-      box.type = 'triangle';
-      box.frequency.setValueAtTime(168 - c * 18, ct);
-      box.frequency.exponentialRampToValueAtTime(56, ct + 0.095);
-      bg.gain.setValueAtTime(0.15, ct);
-      bg.gain.exponentialRampToValueAtTime(0.001, ct + 0.105);
-      box.connect(bg);
-      bg.connect(out);
-      box.start(ct);
-      box.stop(ct + 0.11);
-
+      const ct = now + c * 0.145;
       if (this.noiseBuffer) {
-        const slide = this._track(ctx.createBufferSource(), this._sfxNodes);
-        slide.buffer = this.noiseBuffer;
+        const thud = this._track(ctx.createBufferSource(), this._sfxNodes);
+        thud.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(290 - c * 40, ct);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.24, ct);
+        tg.gain.exponentialRampToValueAtTime(0.001, ct + 0.085);
+        thud.connect(lp);
+        lp.connect(tg);
+        tg.connect(out);
+        thud.start(ct);
+        thud.stop(ct + 0.09);
+
+        const clank = this._track(ctx.createBufferSource(), this._sfxNodes);
+        clank.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(1350, ct);
-        bp.Q.value = 2.0;
-        const sg = ctx.createGain();
-        sg.gain.setValueAtTime(0.085, ct);
-        sg.gain.exponentialRampToValueAtTime(0.001, ct + 0.075);
-        slide.connect(bp);
-        bp.connect(sg);
-        sg.connect(out);
-        slide.start(ct);
-        slide.stop(ct + 0.08);
+        bp.frequency.setValueAtTime(1750 + c * 320, ct + 0.02);
+        bp.Q.value = 3.2;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.11, ct + 0.02);
+        cg.gain.exponentialRampToValueAtTime(0.001, ct + 0.075);
+        clank.connect(bp);
+        bp.connect(cg);
+        cg.connect(out);
+        clank.start(ct + 0.02);
+        clank.stop(ct + 0.082);
       }
     }
 
-    // Metallic crate latch lock click
-    const latch = this._track(ctx.createOscillator(), this._sfxNodes);
-    const lg = ctx.createGain();
-    latch.type = 'square';
-    latch.frequency.setValueAtTime(2150, now + 0.28);
-    latch.frequency.exponentialRampToValueAtTime(980, now + 0.32);
-    lg.gain.setValueAtTime(0.075, now + 0.28);
-    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
-    latch.connect(lg);
-    lg.connect(out);
-    latch.start(now + 0.28);
-    latch.stop(now + 0.34);
+    // Dry steel crate latch snap (noise burst, no tonal arpeggio)
+    if (this.noiseBuffer) {
+      const latch = this._track(ctx.createBufferSource(), this._sfxNodes);
+      latch.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2850, now + 0.28);
+      hp.Q.value = 4.2;
+      const lg = ctx.createGain();
+      lg.gain.setValueAtTime(0.12, now + 0.28);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + 0.325);
+      latch.connect(hp);
+      hp.connect(lg);
+      lg.connect(out);
+      latch.start(now + 0.28);
+      latch.stop(now + 0.33);
+    }
     return true;
   }
 
@@ -1704,25 +1717,23 @@ export class SoundEngine {
       return true;
     }
 
-    const pattern = kind === 'spot'
-      ? [1180, 1560]
-      : kind === 'danger'
-        ? [880, 620, 880]
-        : [780, 940];
-
-    pattern.forEach((freq, idx) => {
-      const t = now + idx * 0.085;
-      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.072, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-      osc.connect(gain);
-      gain.connect(this.sfxBus);
-      osc.start(t);
-      osc.stop(t + 0.075);
-    });
+    // Dry tactical comms click/pip (no musical 8-bit jingle)
+    if (this.noiseBuffer) {
+      const burst = this._track(ctx.createBufferSource(), this._sfxNodes);
+      burst.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(kind === 'danger' ? 1450 : 2100, now);
+      bp.Q.value = 3.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(kind === 'danger' ? 0.11 : 0.065, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      burst.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      burst.start(now);
+      burst.stop(now + 0.06);
+    }
     return true;
   }
 
@@ -2299,30 +2310,39 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
-    const pry = this._track(ctx.createOscillator(), this._sfxNodes);
-    const pg = ctx.createGain();
-    pry.type = 'sawtooth';
-    pry.frequency.setValueAtTime(320, now);
-    pry.frequency.linearRampToValueAtTime(540, now + 0.12);
-    pg.gain.setValueAtTime(0.065, now);
-    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    pry.connect(pg);
-    pg.connect(out);
-    pry.start(now);
-    pry.stop(now + 0.15);
+    // Dry steel crowbar pry + wood splinter + heavy metal crate latch clank (ZERO 8-bit arpeggio!)
+    if (this.noiseBuffer) {
+      const pry = this._track(ctx.createBufferSource(), this._sfxNodes);
+      pry.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920, now);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + 0.13);
+      bp.Q.value = 2.6;
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.14, now);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      pry.connect(bp);
+      bp.connect(pg);
+      pg.connect(out);
+      pry.start(now);
+      pry.stop(now + 0.15);
 
-    for (const [dt, f] of [[0.14, 660], [0.21, 880], [0.29, 1180]]) {
-      const ch = this._track(ctx.createOscillator(), this._sfxNodes);
-      const cg = ctx.createGain();
-      ch.type = 'triangle';
-      ch.frequency.setValueAtTime(f, now + dt);
-      cg.gain.setValueAtTime(0.065, now + dt);
-      cg.gain.exponentialRampToValueAtTime(0.0008, now + dt + 0.22);
-      ch.connect(cg);
-      cg.connect(out);
-      ch.start(now + dt);
-      ch.stop(now + dt + 0.24);
+      const lid = this._track(ctx.createBufferSource(), this._sfxNodes);
+      lid.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, now + 0.15);
+      const lg = ctx.createGain();
+      lg.gain.setValueAtTime(0.20, now + 0.15);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      lid.connect(lp);
+      lp.connect(lg);
+      lg.connect(out);
+      lid.start(now + 0.15);
+      lid.stop(now + 0.27);
     }
+    this.playSupply(pan);
   }
 }
 

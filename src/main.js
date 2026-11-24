@@ -478,6 +478,7 @@ export class GameLoop {
     this._initMatchTactConveyor(launchConfig);
     this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
+    this._lastSupplyRadioTurn = -99;
     radioQueue.reset();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
@@ -1821,13 +1822,48 @@ export class GameLoop {
     const lang = this.state?.lang || this.ui.lang || 'ru';
     const autoBattleSpeed = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
     const isDemo = Boolean(opts.isDemo || this._demoMode || this.uiState?.isDemoMode);
-    return radioQueue.play(clipId, {
+
+    // Supply truck radio report has a strict >= 3 full rounds cooldown
+    if (!isDemo && clipId === 'tact5_supply') {
+      const curTurn = Number(this.state?.turn) || 1;
+      if (curTurn - (this._lastSupplyRadioTurn ?? -99) < 3) {
+        return false;
+      }
+    }
+
+    const played = radioQueue.play(clipId, {
       lang,
       autoBattleSpeed,
       isDemo,
       volume: this._radioVolume ?? 0.92,
       onSubtitle: (cs, txt) => this._showRadioSubtitleBanner(cs, txt)
     });
+    if (played && !isDemo && clipId === 'tact5_supply') {
+      this._lastSupplyRadioTurn = Number(this.state?.turn) || 1;
+    }
+    return played;
+  }
+
+  /**
+   * Play `tact3_assault_bldg` ("Штурмовая в здании! Этажи зачищены!") ONLY when securing a building
+   * in the central/northern combat zone or knocking an enemy out of a strongpoint — NEVER for
+   * line infantry stepping into an empty rear southern house on Turns 1–2!
+   */
+  _maybePlayBuildingSecuredRadio(state, unit, destTile, { clearedEnemy = false } = {}) {
+    if (!state || !unit || this._demoMode) return false;
+    if (clearedEnemy) {
+      return this.playTacticalRadio('tact3_assault_bldg');
+    }
+    if (!destTile || (destTile.type !== 'building' && destTile.type !== 'urban_block')) return false;
+    const H = state.height || 14;
+    const turn = state.turn || 1;
+    const inCombatZone = unit.y <= Math.floor(H * 0.55);
+    if (!inCombatZone) return false;
+    if (unit.typeId === 'inf' && turn <= 2) return false;
+    if (unit.typeId === 'ass' || unit.typeId === 'inf') {
+      return this.playTacticalRadio('tact3_assault_bldg');
+    }
+    return false;
   }
 
   _playUnitAttackRadio(attacker) {
@@ -3048,6 +3084,7 @@ export class GameLoop {
       if (!tc || !tc.degraded) continue;
       if (tc.oldType === 'building' && tc.newType === 'ruins') {
         this.renderer?.spawnStructureCollapse(tc.x, tc.y, false);
+        soundEngine.playStructureCollapse(false, this._tilePan(tc.x, tc.y));
         this._pushCombatLog({
           x: tc.x,
           y: tc.y,
@@ -3058,6 +3095,7 @@ export class GameLoop {
         });
       } else if (tc.oldType === 'bridge' && tc.newType === 'water') {
         this.renderer?.spawnStructureCollapse(tc.x, tc.y, true);
+        soundEngine.playStructureCollapse(true, this._tilePan(tc.x, tc.y));
         this._pushCombatLog({
           x: tc.x,
           y: tc.y,
@@ -3118,6 +3156,8 @@ export class GameLoop {
     }
     this._triggerTerrainCollapses(act.terrainChanges);
     const events = act.events || [];
+    let playedShotSfx = false;
+    let playedExplosionSfx = false;
     if (events.length) {
       const att = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
       const tgt = act.toX != null && act.toY != null ? getUnitAt(this.state, act.toX, act.toY) : null;
@@ -3132,15 +3172,51 @@ export class GameLoop {
       this.renderer?.spawnCombatEvents(events, this.state.lang);
       for (const ev of events) {
         const evPan = this._tilePan(ev.toX ?? ev.x ?? act.toX, ev.toY ?? ev.y ?? act.toY);
-        if (ev.type === 'projectile') soundEngine.playShot(ev.warhead, ev.spriteType, { pan: evPan });
-        else if (ev.type === 'explosion') soundEngine.playExplosion(ev.scale || 1, { pan: evPan });
-        else if (ev.type === 'jam') soundEngine.playEwHum(evPan);
+        if (ev.type === 'projectile') {
+          if (act.type !== 'hq') {
+            soundEngine.playShot(ev.warhead, ev.spriteType, { pan: evPan });
+            playedShotSfx = true;
+          }
+        } else if (ev.type === 'explosion') {
+          if (act.type !== 'hq') {
+            soundEngine.playExplosion(ev.scale || 1.2, { pan: evPan });
+            playedExplosionSfx = true;
+          }
+        } else if (ev.type === 'jam') {
+          soundEngine.playEwHum(evPan);
+        }
       }
     }
     if (act.type === 'fire' && act.unitId != null) {
       const att = getUnitById(this.state, act.unitId);
       const tgt = getUnitAt(this.state, act.toX, act.toY);
       const jammed = events.some((e) => e.type === 'jam');
+      const attDef = att ? getUnitType(att.typeId) : null;
+      const shotPan = this._tilePan(act.fromX ?? att?.x, act.fromY ?? att?.y);
+      const hitPan = this._tilePan(act.toX, act.toY);
+      if (attDef && !playedShotSfx && !jammed) {
+        soundEngine.playShot(attDef.warhead || 'small_arms', attDef.spriteType || att.typeId, { pan: shotPan });
+      }
+      const isHeavyFire = Boolean(
+        attDef &&
+        (attDef.warhead === 'he_area' ||
+          attDef.warhead === 'top_attack' ||
+          att.typeId === 'tnk' ||
+          att.typeId === 'mor' ||
+          att.typeId === 'mrl' ||
+          att.typeId === 'atg' ||
+          att.typeId === 'fpv' ||
+          att.typeId === 'fpv_fiber')
+      );
+      if (!playedExplosionSfx && !jammed && (isHeavyFire || events.some((e) => e && e.type === 'damage' && e.killed))) {
+        const delayMs = att?.typeId === 'mor' ? 880 : att?.typeId === 'tnk' ? 140 : 280;
+        const scale = att?.typeId === 'mor' || att?.typeId === 'mrl' ? 1.45 : att?.typeId === 'tnk' ? 1.30 : 1.15;
+        setTimeout(() => {
+          if (this.inGame && !this._bgPaused) {
+            soundEngine.playExplosion(scale, { pan: hitPan });
+          }
+        }, delayMs);
+      }
       // If an enemy fires at our unit from Fog of War, show directional compass launch bearing!
       const fromX = act.fromX ?? att?.x;
       const fromY = act.fromY ?? att?.y;
@@ -3182,15 +3258,20 @@ export class GameLoop {
     }
     if (act.type === 'hq' && act.supportId) {
       const lang = this.state?.lang || 'ru';
+      const hqPan = this._tilePan(act.toX, act.toY);
       if (act.supportId === 'hq_artillery') {
-        soundEngine.playAlert('danger');
+        soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
         this.renderer?.showTacticalAlert(
           t(lang, 'alert.enemy_hq_arty', { x: act.toX, y: act.toY }),
           'danger',
           3600
         );
       } else if (act.supportId === 'hq_missile') {
-        soundEngine.playAlert(act.intercepted ? 'warn' : 'danger');
+        if (act.intercepted) {
+          soundEngine.playExplosion(1.2, { pan: hqPan });
+        } else {
+          soundEngine.playHqCruiseStrike({ pan: hqPan });
+        }
         this.renderer?.showTacticalAlert(
           t(lang, act.intercepted ? 'alert.missile_intercepted' : 'alert.enemy_hq_missile', {
             x: act.toX,
@@ -3965,9 +4046,7 @@ export class GameLoop {
           const destTile = getTile(s, su.x, su.y);
           if (destTile && ['building', 'urban_block', 'ruins', 'trench', 'bunker', 'forest'].includes(destTile.type)) {
             this._markTurnStep('cover');
-            if ((su.typeId === 'ass' || su.typeId === 'inf') && (destTile.type === 'building' || destTile.type === 'urban_block')) {
-              this.playTacticalRadio('tact3_assault_bldg');
-            }
+            this._maybePlayBuildingSecuredRadio(s, su, destTile);
           }
         }
         const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
@@ -6109,7 +6188,7 @@ export class GameLoop {
           bdaHoldMs: 3980,
           onContactCut: () => {
             if (this._cinemaDemo) this._cinemaDemo._cutS5Voice = true;
-            radioQueue.cutActiveVoice();
+            // NEVER cut active voice mid-sentence! Let `demo_s5_fpv_in` finish cleanly; `demo_s5_bda` queues after +0.28s air pause.
           },
           onBdaStart: () => {
             if (this._cinemaDemo?.active && !this._cinemaDemo._voicedS5Bda) {
@@ -6120,10 +6199,6 @@ export class GameLoop {
           lang
         });
       }
-    }
-    if (!demo._cutS5Voice && sec >= 39.70) {
-      demo._cutS5Voice = true;
-      radioQueue.cutActiveVoice();
     }
     if (!demo._voicedS5Bda && sec >= 40.02) {
       demo._voicedS5Bda = true;
@@ -6727,13 +6802,7 @@ export class GameLoop {
       if (!moveRes?.ok) return false;
       movedSet?.add(u.uid);
       const destTile = getTile(s, u.x, u.y);
-      if (
-        destTile &&
-        (u.typeId === 'ass' || u.typeId === 'inf') &&
-        (destTile.type === 'building' || destTile.type === 'urban_block')
-      ) {
-        this.playTacticalRadio('tact3_assault_bldg');
-      }
+      this._maybePlayBuildingSecuredRadio(s, u, destTile);
       const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
         ? moveRes.path
         : (decision.path || [startPos, { x: u.x, y: u.y }]);
