@@ -8,8 +8,10 @@
 //   3. Runtime offline bundle: zero external http(s):// URLs in HTML/JS/CSS
 // ═══════════════════════════════════════════════════════════════════════
 
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { I18N } from '../src/i18n.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -155,11 +157,67 @@ export function runGuard({ checkOffline = true } = {}) {
   return { ok: violations.length === 0, violations, shaderReport };
 }
 
+export function runCoreGuardSubprocess() {
+  const scriptPath = join(ROOT, '.agents', 'skills', 'greyzone-core-guard', 'scripts', 'check_engine_invariants.mjs');
+  const stdout = execFileSync(process.execPath, [scriptPath], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    windowsHide: true
+  });
+  const parsed = JSON.parse(stdout);
+  return parsed;
+}
+
+export function checkI18nParity() {
+  const ruKeys = Object.keys(I18N.ru || {});
+  const enKeys = Object.keys(I18N.en || {});
+  const missingInEn = ruKeys.filter((k) => !(k in I18N.en));
+  const missingInRu = enKeys.filter((k) => !(k in I18N.ru));
+  return {
+    ok: missingInEn.length === 0 && missingInRu.length === 0,
+    ruCount: ruKeys.length,
+    enCount: enKeys.length,
+    missingInEn,
+    missingInRu
+  };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  const coreAudit = runCoreGuardSubprocess();
+  if (!coreAudit?.ok || coreAudit.violationsCount !== 0) {
+    console.error(`[guard] FAILED core audit (violationsCount=${coreAudit?.violationsCount ?? 'err'}):`, coreAudit?.violations || []);
+    process.exit(1);
+  }
+
   const res = runGuard();
+  const i18n = checkI18nParity();
+  if (!i18n.ok) {
+    res.ok = false;
+    res.violations.push({
+      file: 'src/i18n.js',
+      line: 1,
+      rule: 'i18n-parity',
+      detail: `RU/EN parity mismatch: missingInEn=${i18n.missingInEn.join(',') || 'none'} | missingInRu=${i18n.missingInRu.join(',') || 'none'}`
+    });
+  }
+
+  const shaders3dBudget = (coreAudit.shaderBudgets || []).find((b) => b.file === 'src/view/engine3d/shaders3d.js');
+  if (shaders3dBudget && shaders3dBudget.maxSamplersPerProgram > 14) {
+    res.ok = false;
+    res.violations.push({
+      file: 'src/view/engine3d/shaders3d.js',
+      line: 1,
+      rule: 'shader-sampler-step1-cap',
+      detail: `shaders3d.js declares ${shaders3dBudget.maxSamplersPerProgram}/15 samplers (must be <= 14/15)`
+    });
+  }
+
   if (res.shaderReport.length) {
     console.log('[guard] Shader fragment samplers:', res.shaderReport.map((s) => `${s.file}=${s.samplers}/15`).join(', '));
   }
+  console.log(`[guard] Core invariant audit: violationsCount=${coreAudit.violationsCount}, coreFilesChecked=${coreAudit.coreFilesChecked}`);
+  console.log(`[guard] RU/EN parity: ${i18n.ok ? '100%' : 'FAIL'} (${i18n.ruCount}/${i18n.enCount} keys)`);
+
   if (!res.ok) {
     console.error(`[guard] FAILED with ${res.violations.length} violation(s):`);
     for (const v of res.violations) {
@@ -167,5 +225,5 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     }
     process.exit(1);
   }
-  console.log('[guard] PASS — src/core purity, shader sampler budget (<16), and offline runtime invariants verified.');
+  console.log('[guard] PASS — src/core purity (violationsCount=0), shaders3d<=14/15, RU/EN 100%, and offline runtime invariants verified.');
 }
