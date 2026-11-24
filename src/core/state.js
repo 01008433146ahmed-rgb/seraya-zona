@@ -32,6 +32,7 @@ export const ACTION_MODES = Object.freeze([
   'engineer_repair',
   'engineer_pontoon',
   'drill_entrench',
+  'smoke',
   'repair',
   'resupply'
 ]);
@@ -238,6 +239,7 @@ export function createInitialState(options = {}) {
     units: [],
     supplyNodes,
     ewZones: [],
+    smokeTiles: [],
     rerBearings: [],
     intelContacts: [],
 
@@ -263,7 +265,8 @@ export function createInitialState(options = {}) {
       attack: [],
       recon: [],
       engineer: [],
-      resupply: []
+      resupply: [],
+      smoke: []
     },
 
     // Match Outcome & Telemetry
@@ -276,6 +279,14 @@ export function createInitialState(options = {}) {
       enemyKills: 0,
       playerDamage: 0,
       enemyDamage: 0,
+      playerUnitDamage: 0,
+      playerHqDamage: 0,
+      enemyUnitDamage: 0,
+      enemyHqDamage: 0,
+      overwatchShots: 0,
+      smokeDeployed: 0,
+      urbanBreaches: 0,
+      armorShieldBlocks: 0,
       shotsFired: 0,
       dronesLaunched: 0,
       dronesJammed: 0,
@@ -326,6 +337,7 @@ export function deserializeState(json) {
   parsed.units = Array.isArray(parsed.units) ? parsed.units : [];
   parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
+  parsed.smokeTiles = Array.isArray(parsed.smokeTiles) ? parsed.smokeTiles : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
   parsed.wrecks = Array.isArray(parsed.wrecks) ? parsed.wrecks : [];
@@ -334,7 +346,8 @@ export function deserializeState(json) {
   parsed.stageHistory = Array.isArray(parsed.stageHistory) ? parsed.stageHistory : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
   parsed.turnSummary = Array.isArray(parsed.turnSummary) ? parsed.turnSummary : [];
-  parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [] };
+  parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [], smoke: [] };
+  if (!Array.isArray(parsed.highlights.smoke)) parsed.highlights.smoke = [];
   parsed.hqSupport = parsed.hqSupport || {
     player: createTeamHqSupport(),
     ai: createTeamHqSupport()
@@ -359,6 +372,14 @@ export function deserializeState(json) {
       enemyKills: 0,
       playerDamage: 0,
       enemyDamage: 0,
+      playerUnitDamage: 0,
+      playerHqDamage: 0,
+      enemyUnitDamage: 0,
+      enemyHqDamage: 0,
+      overwatchShots: 0,
+      smokeDeployed: 0,
+      urbanBreaches: 0,
+      armorShieldBlocks: 0,
       shotsFired: 0,
       dronesLaunched: 0,
       dronesJammed: 0,
@@ -467,7 +488,8 @@ export function clearHighlights(state) {
     recon: [],
     engineer: [],
     resupply: [],
-    fpvRange: []
+    fpvRange: [],
+    smoke: []
   };
 }
 

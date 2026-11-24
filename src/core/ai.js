@@ -434,6 +434,44 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
     }
   }
 
+  const isBacklineAnchor = ['mor', 'fpv', 'fpv_fiber', 'supply_truck'].includes(unitType.id);
+  const allAliveOpps = getAliveUnits(state, oppTeam).filter((o) => o && o.alive && o.embarkedInId == null);
+  const ownFrontUnits = ownUnits.filter((a) => ['inf', 'ass', 'eng', 'par', 'tnk', 'apc', 'ifv'].includes(a.typeId));
+  let ownFrontMaxY = -Infinity;
+  let ownFrontMinY = Infinity;
+  for (let fi = 0; fi < ownFrontUnits.length; fi++) {
+    const fy = ownFrontUnits[fi].y;
+    if (fy > ownFrontMaxY) ownFrontMaxY = fy;
+    if (fy < ownFrontMinY) ownFrontMinY = fy;
+  }
+  // If a backline anchor (`mor`/`fpv`/`fpv_fiber`) already has a target in range from a safe (>=4) tile, hold position (0 shuttling!)
+  if (isBacklineAnchor && unitType.id !== 'supply_truck') {
+    let curSafeDist = Infinity;
+    for (let oi = 0; oi < allAliveOpps.length; oi++) {
+      const d = manhattanDist(unit.x, unit.y, allAliveOpps[oi].x, allAliveOpps[oi].y);
+      if (d < curSafeDist) curSafeDist = d;
+    }
+    const hasTargetNow = !unit.acted && (CombatSystem.getValidAttackTargets(state, unit) || []).length > 0;
+    if (curSafeDist >= 4 && (hasTargetNow || unit.acted)) {
+      return null;
+    }
+  }
+
+  const teamEwZones = [];
+  if (diff.focusFire && (unitType.id === 'tnk' || unitType.id === 'apc') && Array.isArray(state.ewZones)) {
+    for (let i = 0; i < state.ewZones.length; i++) {
+      const z = state.ewZones[i];
+      if (z && z.active !== false && z.team === team) teamEwZones.push(z);
+    }
+  }
+  const ownArmorUnits = [];
+  if (diff.focusFire && unitType.category === 'infantry') {
+    for (let i = 0; i < ownUnits.length; i++) {
+      const ut = getTypeDef(ownUnits[i]);
+      if (ut?.category === 'armor') ownArmorUnits.push(ownUnits[i]);
+    }
+  }
+
   const scoreTile = (x, y) => {
     const tile = getTile(state, x, y);
     const terrain = TERRAIN[tile?.type] || TERRAIN.grass;
@@ -441,6 +479,22 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
     const threat = threatMap?.[y]?.[x] || 0;
     const elev = getElevation(state, x, y);
     let score = 0;
+
+    if (isBacklineAnchor) {
+      let minOppD = Infinity;
+      for (let oi = 0; oi < allAliveOpps.length; oi++) {
+        const d = manhattanDist(x, y, allAliveOpps[oi].x, allAliveOpps[oi].y);
+        if (d < minOppD) minOppD = d;
+      }
+      if (minOppD < 4) return -10000;
+      if (ownFrontUnits.length > 0) {
+        if (team === 'enemy') {
+          if (y > ownFrontMaxY) return -10000;
+        } else {
+          if (y < ownFrontMinY) return -10000;
+        }
+      }
+    }
 
     if (isMud) {
       if (unitType.chassis === 'wheeled' && !terrain.isRoad) score -= 250;
@@ -485,19 +539,24 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         score -= threat * (unitType.category === 'armor' ? 0.45 : 1.1);
       }
 
-      if (diff.focusFire && (unitType.id === 'tnk' || unitType.id === 'apc')) {
-        const coveredByEw = (state.ewZones || []).some(
-          (z) => z && z.active !== false && z.team === team && manhattanDist(x, y, z.x, z.y) <= (z.radius || 4)
-        );
-        if (coveredByEw) score += 18;
+      if (teamEwZones.length > 0) {
+        for (let zi = 0; zi < teamEwZones.length; zi++) {
+          const z = teamEwZones[zi];
+          if (Math.abs(x - z.x) + Math.abs(y - z.y) <= (z.radius || 4)) {
+            score += 18;
+            break;
+          }
+        }
       }
 
-      if (diff.focusFire && unitType.category === 'infantry') {
-        const nearArmor = ownUnits.some((u) => {
-          const ut = getTypeDef(u);
-          return ut?.category === 'armor' && manhattanDist(x, y, u.x, u.y) <= 2;
-        });
-        if (nearArmor) score += 16;
+      if (ownArmorUnits.length > 0) {
+        for (let ai = 0; ai < ownArmorUnits.length; ai++) {
+          const au = ownArmorUnits[ai];
+          if (Math.abs(x - au.x) + Math.abs(y - au.y) <= 2) {
+            score += 16;
+            break;
+          }
+        }
       }
     }
 
@@ -627,8 +686,12 @@ function runStage0(state, q, diff) {
 
 function runStage1(state, q, diff) {
   const team = q.team || 'enemy';
-  const knownOpps = getKnownOpponents(state, team, true);
-  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  const knownOpps = q._stage1Opps || (q._stage1Opps = getKnownOpponents(state, team, true));
+  const ownUnits = [];
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i];
+    if (u && u.alive && u.team === team && u.embarkedInId == null) ownUnits.push(u);
+  }
 
   if (diff.usesHqSupport && !q.hqStrikeUsed && knownOpps.length > 0) {
     if (CombatSystem.canUseHqSupport(state, team, 'hq_missile')) {
@@ -720,17 +783,43 @@ function runStage1(state, q, diff) {
     }
   }
 
-  const shooters = [...ownUnits].sort((a, b) => getFireOrderPriority(a) - getFireOrderPriority(b));
-  for (const unit of shooters) {
-    const uid = getUid(unit);
+  if (!q._sortedShooterIds) {
+    q._sortedShooterIds = [...ownUnits]
+      .sort((a, b) => getFireOrderPriority(a) - getFireOrderPriority(b))
+      .map((u) => getUid(u));
+  }
+  for (let si = 0; si < q._sortedShooterIds.length; si++) {
+    const uid = q._sortedShooterIds[si];
     if (q.processedFire.includes(uid)) continue;
     q.processedFire.push(uid);
+    let unit = null;
+    for (let oi = 0; oi < ownUnits.length; oi++) {
+      if (getUid(ownUnits[oi]) === uid) {
+        unit = ownUnits[oi];
+        break;
+      }
+    }
+    if (!unit || !unit.alive) continue;
 
     const uType = getTypeDef(unit);
     if (!uType || uType.damage <= 0 || uType.range <= 0) continue;
     if (unit.acted || unit.ap < GAME_CONSTANTS.ATTACK_AP_COST) continue;
     if (unit.ammo !== null && unit.ammo !== undefined && unit.ammo <= 0) continue;
     if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) continue;
+
+    // Fast Manhattan pre-check: skip getValidAttackTargets when no known opponent is within max range + 2!
+    const approxMaxR = (uType.range || 3) + 2;
+    let anyInRange = approxMaxR >= 50;
+    if (!anyInRange) {
+      for (let ki = 0; ki < knownOpps.length; ki++) {
+        const opp = knownOpps[ki];
+        if (opp && opp.alive && Math.abs(opp.x - unit.x) + Math.abs(opp.y - unit.y) <= approxMaxR) {
+          anyInRange = true;
+          break;
+        }
+      }
+    }
+    if (!anyInRange) continue;
 
     const targetItem = findBestFireTarget(state, team, unit, diff, ownUnits);
     if (!targetItem) continue;
@@ -757,10 +846,13 @@ function runStage1(state, q, diff) {
 
 function runStage2(state, q, diff) {
   const team = q.team || 'enemy';
-  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
-  const knownOpps = getKnownOpponents(state, team, true);
-  const threatMap =
-    state.aiDifficulty === 'easy' ? null : MapEngine.computeThreatMap?.(state, team);
+  const ownUnits = [];
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i];
+    if (u && u.alive && u.team === team && u.embarkedInId == null) ownUnits.push(u);
+  }
+  let knownOpps = q._stage2Opps || null;
+  let threatMap = state.aiDifficulty === 'easy' ? null : (q._threatMap || null);
 
   for (const unit of ownUnits) {
     const uid = getUid(unit);
@@ -771,15 +863,37 @@ function runStage2(state, q, diff) {
     if (!uType || uType.staticObj || uType.oneShot || unit.embarkedInId != null) continue;
     if (unit.moved || unit.ap <= 0 || unit.status === 'immobilized') continue;
 
-    const reachable = MapEngine.getReachableTiles?.(state, unit) || [];
+    // Fast skip for backline anchors already holding a safe (>=4) position after firing
+    if (unit.acted && (uType.id === 'mor' || uType.id === 'fpv' || uType.id === 'fpv_fiber')) {
+      const oppTeam2 = getOppTeam(team);
+      let safe4 = true;
+      for (let oi = 0; oi < state.units.length; oi++) {
+        const ou = state.units[oi];
+        if (ou && ou.alive && ou.team === oppTeam2 && ou.embarkedInId == null && Math.abs(ou.x - unit.x) + Math.abs(ou.y - unit.y) < 4) {
+          safe4 = false;
+          break;
+        }
+      }
+      if (safe4) continue;
+    }
+
+    const reachable = MapEngine.getReachableTiles?.(state, unit, { includePath: false }) || [];
     if (!reachable.length) continue;
+
+    if (!knownOpps) {
+      knownOpps = q._stage2Opps = getKnownOpponents(state, team, true);
+    }
+    if (state.aiDifficulty !== 'easy' && !threatMap) {
+      threatMap = q._threatMap = MapEngine.computeThreatMap?.(state, team) || null;
+    }
 
     const dest = chooseMoveDestination(state, team, unit, reachable, diff, threatMap, knownOpps, ownUnits);
     if (!dest || (dest.x === unit.x && dest.y === unit.y)) continue;
 
     const fromX = unit.x;
     const fromY = unit.y;
-    const moveRes = UnitManager.moveUnit?.(state, unit, dest.x, dest.y, dest.path || null);
+    const destPath = dest.path || MapEngine.reconstructPathFromReachable?.(reachable, dest.key) || null;
+    const moveRes = UnitManager.moveUnit?.(state, unit, dest.x, dest.y, destPath);
     if (moveRes?.ok) {
       q.summary.moveCount += 1;
       const events = [];
@@ -808,25 +922,27 @@ function runStage3(state, q, diff) {
   const team = q.team || 'enemy';
   const oppTeam = getOppTeam(team);
 
-  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  const engUnits = [];
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i];
+    if (!u || !u.alive || u.team !== team || u.embarkedInId != null || u.ap < 1) continue;
+    const uid = getUid(u);
+    if (q.processedEng.includes(uid)) continue;
+    const ab = getTypeDef(u)?.abilities;
+    if (!ab || ab.length === 0) continue;
+    if (ab.includes('build_trench') || ab.includes('build_bunker') || ab.includes('lay_mine') || ab.includes('clear_mine')) {
+      engUnits.push(u);
+    }
+  }
+  if (engUnits.length === 0) return null;
   const knownOpps = getKnownOpponents(state, team, true);
   const focal = getSuspectedOpponentFocalPoint(state, team);
 
-  for (const unit of ownUnits) {
+  for (const unit of engUnits) {
     const uid = getUid(unit);
-    if (q.processedEng.includes(uid)) continue;
     q.processedEng.push(uid);
-
     const uType = getTypeDef(unit);
     const ab = uType?.abilities || [];
-    if (
-      !ab.includes('build_trench') &&
-      !ab.includes('build_bunker') &&
-      !ab.includes('lay_mine') &&
-      !ab.includes('clear_mine')
-    ) {
-      continue;
-    }
 
     const discount = Array.isArray(unit.traits) && unit.traits.includes('sapper_expert') ? 1 : 0;
 

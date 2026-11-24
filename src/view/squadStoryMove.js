@@ -303,6 +303,11 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
   const destType = destTile?.type || 'grass';
 
   const isFoot = chassis === 'foot';
+  const isStrictCenterVehicle = Boolean(
+    chassis === 'tracked' ||
+    chassis === 'wheeled' ||
+    ['supply_truck', 'apc', 'tnk', 'mrl', 'mlrs', 'ew', 'rer_station', 'tec', 'ifv'].includes(typeId)
+  );
   const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block' || destType === 'ruins');
   const isTrenchEntry = isFoot && (destType === 'trench' || destType === 'bunker');
   const startInBuilding = isFoot && firstTile && (firstTile.type === 'building' || firstTile.type === 'urban_block');
@@ -355,6 +360,12 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       oz = (adz / aL) * standOff;
       coverKind = 'breach_facade';
       coverScore = 1.0;
+    } else if (isStrictCenterVehicle) {
+      // Ground vehicles follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
+      ox = 0;
+      oz = 0;
+      coverKind = 'road_center';
+      coverScore = 0;
     } else if (!isStart || isFoot) {
       const shift = computeTileCoverShift(state, cur.x, cur.y, tanX, tanZ, chassis, isEnd, typeId);
       // Dampen start point slightly so unit doesn't teleport sideways at t=0
@@ -463,6 +474,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     typeId,
     chassis,
     team,
+    strictCenterWaypoints: isStrictCenterVehicle,
     tilePath: pts,
     controlPoints,
     totalWorldLen: Math.max(0.01, totalWorldLen),
@@ -505,17 +517,31 @@ export function sampleSplinePoint(plan, uT) {
   const p2 = cps[idx + 1];
   const p3 = cps[Math.min(cps.length - 1, idx + 2)];
 
-  const wx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, localT);
-  const wy = p1.wy + (p2.wy - p1.wy) * localT;
-  const wz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, localT);
+  let wx;
+  let wy;
+  let wz;
+  let yaw;
+  if (plan?.strictCenterWaypoints) {
+    // Strictly piecewise-linear interpolation between waypoint tile centers (0 diagonal AABB clipping!)
+    wx = p1.wx + (p2.wx - p1.wx) * localT;
+    wy = p1.wy + (p2.wy - p1.wy) * localT;
+    wz = p1.wz + (p2.wz - p1.wz) * localT;
+    const dx = p2.wx - p1.wx;
+    const dz = p2.wz - p1.wz;
+    yaw = Math.hypot(dx, dz) > 0.0005 ? Math.atan2(-dz, dx) : p1.yaw;
+  } else {
+    wx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, localT);
+    wy = p1.wy + (p2.wy - p1.wy) * localT;
+    wz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, localT);
 
-  // Tangent derivative via finite step
-  const eps = 0.02;
-  const tA = clamp(localT - eps, 0, 1);
-  const tB = clamp(localT + eps, 0, 1);
-  const dx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tB) - catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tA);
-  const dz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tB) - catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tA);
-  const yaw = Math.hypot(dx, dz) > 0.0005 ? Math.atan2(-dz, dx) : p1.yaw;
+    // Tangent derivative via finite step
+    const eps = 0.02;
+    const tA = clamp(localT - eps, 0, 1);
+    const tB = clamp(localT + eps, 0, 1);
+    const dx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tB) - catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tA);
+    const dz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tB) - catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tA);
+    yaw = Math.hypot(dx, dz) > 0.0005 ? Math.atan2(-dz, dx) : p1.yaw;
+  }
 
   const pieYaw = p2.cornerPieYaw !== null ? p2.cornerPieYaw : p1.cornerPieYaw;
 

@@ -25,6 +25,17 @@ export const GAME_CONSTANTS = Object.freeze({
   LAY_MINE_AP_COST: 2,
   DISARM_MINE_AP_COST: 1,
   RESUPPLY_AP_COST: 1,
+  SMOKE_AP_COST: 1,
+  SMOKE_COOLDOWN: 2,
+  SMOKE_RADIUS: 1,
+
+  // Tactical Close-Combat & Mobility Rules (Step 1 Core)
+  OVERWATCH_RANGE: 4,
+  OVERWATCH_DAMAGE_MULT: 0.5,
+  OVERWATCH_AP_PENALTY: 1,
+  ARMOR_SHIELD_DEFENSE: 0.35,
+  VEHICLE_ROAD_COST: 1,
+  VEHICLE_OPEN_COST: 3,
 
   // Combat & Tactical Modifiers
   SPOTTED_DAMAGE_MULT: 1.2,
@@ -313,7 +324,7 @@ export const CHASSIS = Object.freeze({
     isVehicle: true,
     isAir: false,
     isNaval: false,
-    roadCost: 0.5,
+    roadCost: 1.0,
     mudPenaltyMult: 3.0,
     bogChanceInMud: 0.45
   }),
@@ -324,7 +335,7 @@ export const CHASSIS = Object.freeze({
     isVehicle: true,
     isAir: false,
     isNaval: false,
-    roadCost: 0.5,
+    roadCost: 1.0,
     mudPenaltyMult: 1.8,
     bogChanceInMud: 0.12
   }),
@@ -695,7 +706,7 @@ export const TERRAIN = Object.freeze({
     footMoveCost: 1,
     concealment: 1,
     blocksLos: false,
-    vehiclePassable: true,
+    vehiclePassable: false,
     wheeledPassable: false,
     footPassable: true,
     navalPassable: false,
@@ -933,7 +944,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'small_arms',
     spriteType: 'inf',
     armor: 0,
-    abilities: ['build_trench'],
+    abilities: ['build_trench', 'smoke'],
     counters: Object.freeze({ strongAgainst: ['atg', 'rec'], weakAgainst: ['mor', 'mrl', 'bmb'] }),
     nameKey: 'unit.inf.name',
     descKey: 'unit.inf.desc'
@@ -1008,7 +1019,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'he_area',
     spriteType: 'mor',
     armor: 0,
-    abilities: ['indirect', 'aoe', 'destroy_cover'],
+    abilities: ['indirect', 'aoe', 'destroy_cover', 'smoke'],
     counters: Object.freeze({ strongAgainst: ['inf', 'atg', 'for', 'ew'], weakAgainst: ['fpv', 'par', 'mrl'] }),
     nameKey: 'unit.mor.name',
     descKey: 'unit.mor.desc'
@@ -2268,3 +2279,80 @@ export function unitHasThermal(unit) {
   const uType = getUnitType(unit.typeId || unit.id);
   return Boolean(uType?.hasThermal);
 }
+
+/**
+ * 3 curated benchmark Etalon Seeds from the 2000-battle anti-cheese bench (`scripts/sim_core_batch.mjs`)
+ * for instant deterministic manual inspection & regression testing.
+ */
+export const ETALON_SEEDS = Object.freeze({
+  A: Object.freeze({
+    id: 'A',
+    labelKey: 'etalon.seed_a.label',
+    descKey: 'etalon.seed_a.desc',
+    scenarioId: 'bakhmut',
+    seed: 1101,
+    doctrineId: 'armor_spearhead',
+    weather: 'clear',
+    aiDifficulty: 'medium',
+    customSelection: Object.freeze([
+      { id: 'tnk', n: 2 },
+      { id: 'apc', n: 2 },
+      { id: 'ass', n: 2 },
+      { id: 'inf', n: 2 },
+      { id: 'mor', n: 2 },
+      { id: 'fpv_fiber', n: 2 },
+      { id: 'rec', n: 1 },
+      { id: 'supply_truck', n: 1 }
+    ])
+  }),
+  B: Object.freeze({
+    id: 'B',
+    labelKey: 'etalon.seed_b.label',
+    descKey: 'etalon.seed_b.desc',
+    scenarioId: 'bakhmut',
+    seed: 1227,
+    doctrineId: 'armor_spearhead',
+    weather: 'clear',
+    aiDifficulty: 'medium',
+    customSelection: Object.freeze([
+      { id: 'tnk', n: 2 },
+      { id: 'apc', n: 2 },
+      { id: 'ass', n: 2 },
+      { id: 'inf', n: 2 },
+      { id: 'mor', n: 2 },
+      { id: 'fpv_fiber', n: 2 },
+      { id: 'rec', n: 1 },
+      { id: 'supply_truck', n: 1 }
+    ])
+  }),
+  C: Object.freeze({
+    id: 'C',
+    labelKey: 'etalon.seed_c.label',
+    descKey: 'etalon.seed_c.desc',
+    scenarioId: 'free_battle',
+    seed: 5024,
+    doctrineId: 'urban_assault',
+    weather: 'clear',
+    aiDifficulty: 'medium',
+    customSelection: Object.freeze([
+      { id: 'tnk', n: 2 },
+      { id: 'apc', n: 2 },
+      { id: 'ass', n: 2 },
+      { id: 'inf', n: 2 },
+      { id: 'mor', n: 2 },
+      { id: 'fpv_fiber', n: 2 },
+      { id: 'rec', n: 1 },
+      { id: 'supply_truck', n: 1 }
+    ]),
+    enemySelection: Object.freeze([
+      { id: 'tnk', n: 1 },
+      { id: 'apc', n: 1 },
+      { id: 'inf', n: 2 },
+      { id: 'ass', n: 1 },
+      { id: 'atg', n: 1 },
+      { id: 'mor', n: 1 },
+      { id: 'ew', n: 1 },
+      { id: 'fpv', n: 1 }
+    ])
+  })
+});
