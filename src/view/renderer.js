@@ -3537,13 +3537,16 @@ export class Renderer {
         : (entry.large ? 2 : 1);
     entry.priority = prio;
 
-    // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)`
+    // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)` — STRICT <= 1 tag per explosion tile!
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
       if (sameTile) {
+        if (ex.kind === 'breach_tag' && entry.kind !== 'breach_tag') {
+          return; // Never stack secondary status texts on top of primary blast/breach outcome
+        }
         if (sameText || (ex.priority || 1) >= prio) {
           return; // Keep existing equal-or-higher-priority tag on this tile
         }
@@ -3825,7 +3828,14 @@ export class Renderer {
     const H = this.viewH;
 
     if (is3d) {
-      this.renderer3d.render(state, uiState, dtMs, timeSec);
+      try {
+        this.renderer3d.render(state, uiState, dtMs, timeSec);
+      } catch (err3d) {
+        if (nowMs - (this._last3dErrWarnMs || 0) > 2000) {
+          this._last3dErrWarnMs = nowMs;
+          console.warn('[Renderer] WebGL frame exception recovered safely:', err3d);
+        }
+      }
       const fpv3d = this.renderer3d.getFpvCamState?.() || null;
       const isDemoNow = Boolean(uiState?.isDemoMode || uiState?.cinemaDemoActive || fpv3d?.isDemo);
       const showFpvInteractiveCtrl = Boolean(fpv3d && !isDemoNow && fpv3d.phase !== 'no_signal' && fpv3d.phase !== 'bda_recon');

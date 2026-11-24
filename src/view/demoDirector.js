@@ -22,20 +22,20 @@ import { getUnitType } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { clamp, lerp } from './engine3d/math3d.js';
 
-export const DEMO_LOOP_SEC = 46.5;
+export const DEMO_LOOP_SEC = 37.2;
 export const DEMO_FADE_SEC = 0.40;
 export const DEMO_PAYOFF_HOLD_SEC = 1.60;
 export const DEMO_MAX_DRIFT_RAD_PER_SEC = (1.15 * Math.PI) / 180; // Strictly <= 1.2 deg/sec inside every scene!
-export const DEMO_SCENE2_LAUNCH_OFFSET_SEC = 0.85; // Camera holds on focus >= 0.7s BEFORE mortar shell launch!
-export const DEMO_SCENE2_FLIGHT_SEC = 2.15; // Smooth ballistic tracking before roof detonation at 12.0s!
+export const DEMO_SCENE2_LAUNCH_OFFSET_SEC = 0.80; // Camera holds on focus >= 0.7s BEFORE mortar shell launch!
+export const DEMO_SCENE2_FLIGHT_SEC = 2.00; // Smooth ballistic tracking before roof detonation at 9.80s!
 export const DEMO_SCENE3_MIN_TANK_APC_TILES = 4.0; // Enemy APC stops strictly 4..5 tiles down the same open street!
 
 export const DEMO_SCENES = Object.freeze([
-  Object.freeze({ id: 'story_breach', num: 1, start: 0.0,  end: 9.0,  captionKey: 'demo.caption_breach',      shortKey: 'demo.scene_short_1' }),
-  Object.freeze({ id: 'mortar_reel',  num: 2, start: 9.0,  end: 18.0, captionKey: 'demo.caption_mortar_load', shortKey: 'demo.scene_short_2' }),
-  Object.freeze({ id: 'tank_push',    num: 3, start: 18.0, end: 27.0, captionKey: 'demo.caption_1',           shortKey: 'demo.scene_short_3' }),
-  Object.freeze({ id: 'cache_pry',    num: 4, start: 27.0, end: 36.0, captionKey: 'demo.caption_cache',       shortKey: 'demo.scene_short_4' }),
-  Object.freeze({ id: 'fpv_hunt',     num: 5, start: 36.0, end: 46.5, captionKey: 'demo.caption_5',           shortKey: 'demo.scene_short_5' })
+  Object.freeze({ id: 'story_breach', num: 1, start: 0.0,  end: 7.0,  captionKey: 'demo.caption_breach',       shortKey: 'demo.scene_short_1' }),
+  Object.freeze({ id: 'mortar_reel',  num: 2, start: 7.0,  end: 13.8, captionKey: 'demo.caption_mortar_load',  shortKey: 'demo.scene_short_2' }),
+  Object.freeze({ id: 'tank_push',    num: 3, start: 13.8, end: 20.2, captionKey: 'demo.caption_1',            shortKey: 'demo.scene_short_3' }),
+  Object.freeze({ id: 'cache_pry',    num: 4, start: 20.2, end: 27.4, captionKey: 'demo.caption_cache_supply', shortKey: 'demo.scene_short_4' }),
+  Object.freeze({ id: 'fpv_hunt',     num: 5, start: 27.4, end: 37.2, captionKey: 'demo.caption_5',            shortKey: 'demo.scene_short_5' })
 ]);
 
 function smoothstep(a, b, x) {
@@ -300,8 +300,9 @@ export function pickOpenStreetYaw(state, tx, ty, preferredYaw = 0.0, distTiles =
     }
 
     let diff = yaw - preferredYaw;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
+    let wrapGuard = 0;
+    while (diff > Math.PI && wrapGuard++ < 16) diff -= Math.PI * 2;
+    while (diff < -Math.PI && wrapGuard++ < 16) diff += Math.PI * 2;
     score -= Math.abs(diff) * 2.2;
 
     if (score > bestScore) {
@@ -353,6 +354,197 @@ export function pickCentralBakhmutFpvTile(state, excludeTiles = [], minMargin = 
 }
 
 /**
+ * Resolve Scene 4 street stage:
+ *  - `atgPos`: calm sidewalk/wall corner tile beside an open street (`grass`/`crater`/`road`, next to building wall)
+ *  - `supStart -> supMid -> supStop`: strictly 100% `road` lane parallel beside `atgPos` (truck never collides or crosses sidewalk!)
+ *  - `enemyPos`: 3..4 tiles down the open street with 0 blocking buildings & clear ATGM rocket LOS!
+ */
+export function resolveScene4StreetStage(state, excludeTiles = []) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const cx = (W - 1) * 0.5;
+  const cy = (H - 1) * 0.5;
+  const isExcluded = (gx, gy) => excludeTiles.some((e) => e && Math.hypot(e.x - gx, e.y - gy) < 1.2);
+  const isOpenFoot = (gx, gy) => {
+    if (!isInBounds(state, gx, gy)) return false;
+    const tl = getTile(state, gx, gy);
+    return Boolean(tl && (tl.type === 'grass' || tl.type === 'road' || tl.type === 'crater' || tl.type === 'ruins'));
+  };
+  const isRoad = (gx, gy) => Boolean(isInBounds(state, gx, gy) && getTile(state, gx, gy)?.type === 'road');
+  const isOpenVeh = (gx, gy) => {
+    if (!isInBounds(state, gx, gy)) return false;
+    const tl = getTile(state, gx, gy);
+    return Boolean(tl && (tl.type === 'road' || tl.type === 'grass' || tl.type === 'crater'));
+  };
+
+  let best = null;
+  let bestScore = -1e9;
+  const streetDirs = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+
+  for (let gy = 3; gy <= H - 4; gy++) {
+    for (let gx = 3; gx <= W - 4; gx++) {
+      if (!isOpenFoot(gx, gy) || isExcluded(gx, gy)) continue;
+      const atgTl = getTile(state, gx, gy);
+      let adjWalls = 0;
+      for (const [wx, wy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const wtl = getTile(state, gx + wx, gy + wy);
+        if (wtl && (wtl.type === 'building' || wtl.type === 'urban_block')) adjWalls++;
+      }
+
+      for (const [dx, dy] of streetDirs) {
+        // Road lane offset laterally (-dy, dx) or (dy, -dx) parallel to ATGM curb!
+        for (const sideSign of [1, -1]) {
+          const sxStop = gx - dy * sideSign;
+          const syStop = gy + dx * sideSign;
+          const sxMid = sxStop - dx;
+          const syMid = syStop - dy;
+          const sxStart = sxStop - dx * 2;
+          const syStart = syStop - dy * 2;
+          if (sxStop < 2 || sxStop > W - 3 || syStop < 2 || syStop > H - 3) continue;
+          if (sxStart < 1 || sxStart > W - 2 || syStart < 1 || syStart > H - 2) continue;
+          if (!isRoad(sxStop, syStop) || !isRoad(sxMid, syMid) || !isRoad(sxStart, syStart)) continue;
+
+          // Target enemy straight ahead down the street from the curb or street lane
+          for (const dist of [3, 4]) {
+            for (const targetLat of [0, 1]) {
+              const ex = gx + dx * dist + (-dy * sideSign) * targetLat;
+              const ey = gy + dy * dist + (dx * sideSign) * targetLat;
+              if (ex < 2 || ex > W - 3 || ey < 2 || ey > H - 3) continue;
+              if (!isOpenVeh(ex, ey) || isExcluded(ex, ey)) continue;
+              if (countBlockingBuildingsOnLine(state, gx, gy, ex, ey) !== 0) continue;
+              if (!MapEngine.hasLos(state, gx, gy, ex, ey)) continue;
+
+              // Ensure supply stop never sits directly on ATGM flight ray!
+              const rayLen = Math.hypot(ex - gx, ey - gy) || 1;
+              const cross = Math.abs((sxStop - gx) * (ey - gy) - (syStop - gy) * (ex - gx)) / rayLen;
+              if (cross < 0.72) continue;
+
+              const enemyTl = getTile(state, ex, ey);
+              let sc = 0;
+              if (atgTl.type === 'grass' && adjWalls >= 1) sc += 34; // True sidewalk right next to building wall!
+              else if (atgTl.type === 'road') sc += 14;
+              if (enemyTl.type === 'road') sc += 26;
+              if (dist === 4) sc += 8;
+              sc += Math.min(2, adjWalls) * 10;
+              sc -= Math.hypot((gx + ex) * 0.5 - cx, (gy + ey) * 0.5 - cy) * 4.2;
+
+              if (sc > bestScore) {
+                bestScore = sc;
+                best = {
+                  atgPos: { x: gx, y: gy },
+                  supStart: { x: sxStart, y: syStart },
+                  supMid: { x: sxMid, y: syMid },
+                  supStop: { x: sxStop, y: syStop },
+                  enemyPos: { x: ex, y: ey },
+                  streetMid: {
+                    x: gx * 0.45 + sxStop * 0.15 + ex * 0.40,
+                    y: gy * 0.45 + syStop * 0.15 + ey * 0.40
+                  }
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (best) return best;
+  const fx = clamp(Math.floor(W * 0.36), 3, W - 5);
+  const fy = clamp(Math.floor(H * 0.55), 3, H - 4);
+  return {
+    atgPos: { x: fx, y: fy },
+    supStart: { x: fx - 1, y: Math.min(H - 2, fy + 2) },
+    supMid: { x: fx - 1, y: fy + 1 },
+    supStop: { x: fx - 1, y: fy },
+    enemyPos: { x: fx, y: Math.max(2, fy - 3) },
+    streetMid: { x: fx - 0.15, y: fy - 1.2 }
+  };
+}
+
+/**
+ * Resolve Scene 5 wide open cardinal road corridor (`4..5` tiles long) ending at a central Bakhmut intersection
+ * with 0 building/ruin beams anywhere along flight axis!
+ */
+export function resolveScene5OpenAvenueCorridor(state, excludeTiles = []) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const cx = (W - 1) * 0.5;
+  const cy = (H - 1) * 0.5;
+  const isClearRoadCell = (gx, gy) => {
+    if (!isInBounds(state, gx, gy)) return false;
+    const tl = getTile(state, gx, gy);
+    return Boolean(tl && (tl.type === 'road' || tl.type === 'grass' || tl.type === 'crater'));
+  };
+  let best = null;
+  let bestScore = -1e9;
+  const dirs = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+
+  for (let ty = 4; ty <= H - 5; ty++) {
+    for (let tx = 4; tx <= W - 5; tx++) {
+      if (excludeTiles.some((e) => e && e.x === tx && e.y === ty)) continue;
+      const ttl = getTile(state, tx, ty);
+      if (!ttl || ttl.type !== 'road') continue;
+
+      let canyonWalls = 0;
+      for (const [bx, by] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]]) {
+        const btl = getTile(state, tx + bx, ty + by);
+        if (btl && (btl.type === 'building' || btl.type === 'urban_block')) canyonWalls++;
+      }
+
+      for (const [dx, dy] of dirs) {
+        for (const dist of [4, 5]) {
+          const fx = tx - dx * dist;
+          const fy = ty - dy * dist;
+          if (fx < 2 || fx > W - 3 || fy < 2 || fy > H - 3) continue;
+          let openCount = 0;
+          let roadCount = 0;
+          let blocked = false;
+          for (let s = 0; s <= dist; s++) {
+            const gx = fx + dx * s;
+            const gy = fy + dy * s;
+            if (!isClearRoadCell(gx, gy)) {
+              blocked = true;
+              break;
+            }
+            openCount++;
+            if (getTile(state, gx, gy)?.type === 'road') roadCount++;
+          }
+          if (blocked || openCount < dist + 1) continue;
+          if (countBlockingBuildingsOnLine(state, fx, fy, tx, ty) !== 0) continue;
+
+          const sc =
+            roadCount * 36 +
+            canyonWalls * 8 +
+            (dist === 4 ? 10 : 6) -
+            Math.hypot(tx - cx, ty - cy) * 5.0;
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = {
+              fromX: fx,
+              fromY: fy,
+              toX: tx,
+              toY: ty,
+              avenueYaw: Math.atan2(-(ty - fy), tx - fx)
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (best) return best;
+  const c = pickCentralBakhmutFpvTile(state, excludeTiles, 5);
+  return {
+    fromX: c.x,
+    fromY: clamp(c.y + 4, 2, H - 3),
+    toX: c.x,
+    toY: c.y,
+    avenueYaw: Math.PI * 0.5
+  };
+}
+
+/**
  * Resolve all 5 action-montage actors, 9-story assault building, mortar roof target,
  * avenue tank duel positions, crossroads cache & supply truck, and strictly central FPV target!
  */
@@ -378,7 +570,13 @@ export function selectDemoActors(state) {
   const scene1Apc = reds.find((u) => u.typeId === 'apc') || redArmor[0] || reds[0] || null;
   const scene2Tank = reds.find((u) => u.typeId === 'tnk' && u.uid !== scene1Apc?.uid) || redArmor[1] || redArmor[0] || reds[0] || null;
   const scene3Tank = reds.find((u) => ['tnk', 'apc'].includes(u.typeId) && u.uid !== scene1Apc?.uid && u.uid !== scene2Tank?.uid) || scene2Tank || reds[0] || null;
-  const scene4Enemy = reds.find((u) => ['inf', 'ass', 'atg'].includes(u.typeId)) || reds[reds.length - 1] || reds[0] || null;
+  const scene4Enemy =
+    reds.find((u) => ['apc', 'ifv', 'tnk'].includes(u.typeId) && u.uid !== scene3Tank?.uid) ||
+    redArmor[0] ||
+    reds.find((u) => ['inf', 'ass', 'atg'].includes(u.typeId)) ||
+    reds[reds.length - 1] ||
+    reds[0] ||
+    null;
 
   // 1. Locate 9-story apartment block near central avenue [7, 8..9] for Scene 1 Infantry Breach!
   let assaultBldg = { x: 7, y: 8 };
@@ -450,44 +648,33 @@ export function selectDemoActors(state) {
     }
   }
 
-  // 3. Contested crossroads cache tile for Scene 4 (`[6, 7]` or nearest central road)
-  let cachePos = { x: 6, y: 7 };
-  if (!getTile(state, cachePos.x, cachePos.y) || getTile(state, cachePos.x, cachePos.y)?.type === 'building') {
-    cachePos = { x: Math.max(4, Math.floor(W * 0.38)), y: Math.floor(H * 0.5) };
-  }
+  // 3. Contested Scene 4 street stage (calm sidewalk ATGM + parallel road supply truck + open street target)
+  const scene4Street = resolveScene4StreetStage(state, [assaultBldg, targetBldg]);
+  const cachePos = scene4Street.atgPos;
+  const cacheSupplyPos = scene4Street.supStop;
 
-  // 4. Strictly central Bakhmut tile (>= 6 tiles from EVERY map border) for Scene 5 Fiber FPV Strike!
-  const fpvCenterTargetPos = pickCentralBakhmutFpvTile(state, [assaultBldg, targetBldg], 6);
+  // 4. Open central Bakhmut straight road corridor for Scene 5 Fiber FPV Strike (0 building/ruin clipping!)
+  const fpvCorridor = resolveScene5OpenAvenueCorridor(state, [assaultBldg, targetBldg, cachePos, scene4Street.enemyPos]);
+  const fpvCenterTargetPos = { x: fpvCorridor.toX, y: fpvCorridor.toY };
 
   // 5. Enforce Scene 3 Tank & Enemy APC strictly on ONE straight unobstructed open avenue (4..5 tiles, 0 buildings!)
   const scene3Duel = resolveScene3CleanAvenueDuel(state);
   const tankAnchor = scene3Duel.tankFire;
   const safeScene3ApcPos = scene3Duel.apcPos;
 
-  // Separate open road tile >= 2 tiles from cachePos for Scene 4 Supply Truck (zero unit pile-up!)
-  let cacheSupplyPos = { x: clamp(cachePos.x + 2, 2, W - 3), y: cachePos.y };
-  for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [1, 1], [-1, 1]]) {
-    const sx = cachePos.x + dx;
-    const sy = cachePos.y + dy;
-    const stl = getTile(state, sx, sy);
-    if (stl && (stl.type === 'road' || stl.type === 'grass') && (sx !== cachePos.x || sy !== cachePos.y)) {
-      cacheSupplyPos = { x: sx, y: sy };
-      break;
-    }
-  }
-
   // 6. Precompute one fixed open-street baseYaw per scene so camera NEVER snaps between 30° bins mid-scene!
   const c1 = clampDemoUrbanFocus(state, assaultBldg.x, assaultBldg.y);
   const c2 = clampDemoUrbanFocus(state, targetBldg.x, targetBldg.y);
   const c3 = clampDemoUrbanFocus(state, (tankAnchor.x + safeScene3ApcPos.x) * 0.5, (tankAnchor.y + safeScene3ApcPos.y) * 0.5);
-  const c4 = clampDemoUrbanFocus(state, cachePos.x, cachePos.y);
+  const c4 = clampDemoUrbanFocus(state, scene4Street.streetMid.x, scene4Street.streetMid.y);
   const c5 = clampDemoUrbanFocus(state, fpvCenterTargetPos.x, fpvCenterTargetPos.y);
+  const s4PrefYaw = Math.atan2(scene4Street.enemyPos.x - cachePos.x, scene4Street.enemyPos.y - cachePos.y) + 0.42;
   const sceneBaseYaws = [
     pickOpenStreetYaw(state, c1.x, c1.y, 0.35, 3.8),
     pickOpenStreetYaw(state, c2.x, c2.y, 0.24, 4.0),
     pickOpenStreetYaw(state, c3.x, c3.y, Math.atan2(safeScene3ApcPos.x - tankAnchor.x, safeScene3ApcPos.y - tankAnchor.y) + 0.58, 3.8),
-    pickOpenStreetYaw(state, c4.x, c4.y, -0.42, 3.6),
-    pickOpenStreetYaw(state, c5.x, c5.y, 0.20, 3.6)
+    pickOpenStreetYaw(state, c4.x, c4.y, s4PrefYaw, 4.2),
+    pickOpenStreetYaw(state, c5.x, c5.y, fpvCorridor.avenueYaw + 0.22, 3.8)
   ];
 
   return {
@@ -505,6 +692,8 @@ export function selectDemoActors(state) {
     assaultBldg,
     cachePos,
     cacheSupplyPos,
+    scene4Street,
+    fpvCorridor,
     scene3Duel,
     targetBldg,
     mortarAdjEnemyPos,
@@ -513,13 +702,13 @@ export function selectDemoActors(state) {
     scene1TargetPos: { x: safeScene3ApcPos.x, y: safeScene3ApcPos.y },
     scene2TargetPos: { x: targetBldg.x, y: targetBldg.y },
     scene3TargetPos: fpvCenterTargetPos,
-    scene4TargetPos: scene4Enemy ? { x: scene4Enemy.x, y: scene4Enemy.y } : { x: targetBldg.x, y: targetBldg.y }
+    scene4TargetPos: { x: scene4Street.enemyPos.x, y: scene4Street.enemyPos.y }
   };
 }
 
 /**
  * Evaluate exact active camera target, open-street yaw, smooth 0.40s cross-fade alpha & caption
- * at timestamp `rawSec` in [0 .. 44.0).
+ * at timestamp `rawSec` in [0 .. 37.2).
  */
 export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
   const sec = ((rawSec % DEMO_LOOP_SEC) + DEMO_LOOP_SEC) % DEMO_LOOP_SEC;
@@ -545,11 +734,11 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     ? demo.sceneBaseYaws
     : [0.35, 0.24, 0.58, -0.42, 0.20];
 
-  // ── SCENE 1 (0.0 – 9.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Gunfire! ──
-  if (sec < 9.0) {
+  // ── SCENE 1 (0.0 – 7.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Gunfire! ──
+  if (sec < 7.0) {
     const assPos = resolvePos(demo.heroAssaultId, demo.assaultBldg);
     const bldg = demo.assaultBldg || { x: assPos.x, y: assPos.y };
-    const entered = sec >= 4.25;
+    const entered = sec >= 3.70;
     const clamped1 = clampDemoUrbanFocus(state, entered ? bldg.x : lerp(assPos.x, bldg.x, 0.5), entered ? bldg.y : lerp(assPos.y, bldg.y, 0.5));
     const yaw = baseYaws[0] + sec * DEMO_MAX_DRIFT_RAD_PER_SEC * 0.85;
     return {
@@ -565,17 +754,17 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       yaw,
       pitch: 0.55,
       distance: 13.8,
-      captionKey: sec < 4.25 ? 'demo.caption_breach' : 'demo.caption_breach_done'
+      captionKey: sec < 3.70 ? 'demo.caption_breach' : 'demo.caption_breach_done'
     };
   }
 
-  // ── SCENE 2 (9.0 – 18.0s): Camera holds on focus 0.85s (>= 0.7s) BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
-  if (sec < 18.0) {
+  // ── SCENE 2 (7.0 – 13.8s): Camera holds on focus 0.80s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
+  if (sec < 13.8) {
     const mortarPos = resolvePos(demo.heroMortarId);
     const bldg = demo.targetBldg || demo.scene2TargetPos;
-    const localSec = sec - 9.0;
-    const launchSec = 9.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 9.85s (>= 0.70s pre-launch camera hold!)
-    const impactSec = launchSec + DEMO_SCENE2_FLIGHT_SEC;  // 12.00s
+    const localSec = sec - 7.0;
+    const launchSec = 7.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 7.80s (>= 0.70s pre-launch camera hold!)
+    const impactSec = launchSec + DEMO_SCENE2_FLIGHT_SEC;  // 9.80s
     const startFocusX = lerp(mortarPos.x, bldg.x, 0.18);
     const startFocusY = lerp(mortarPos.y, bldg.y, 0.18);
     let rawTgtX = startFocusX;
@@ -607,16 +796,15 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       yaw,
       pitch: 0.55,
       distance: 14.2,
-      captionKey: sec < impactSec ? 'demo.caption_mortar_load' : sec < 14.0 ? 'demo.caption_3' : 'demo.caption_4'
+      captionKey: sec < impactSec ? 'demo.caption_mortar_load' : sec < 11.4 ? 'demo.caption_3' : 'demo.caption_4'
     };
   }
 
-  // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Engagement (>= 4 tiles tank-APC spacing!) ──
-  if (sec < 27.0) {
-    const localSec = sec - 18.0;
+  // ── SCENE 3 (13.8 – 20.2s): Heavy MBT Avenue Push -> Clean Engagement (>= 4 tiles tank-APC spacing!) ──
+  if (sec < 20.2) {
+    const localSec = sec - 13.8;
     const tankPos = resolvePos(demo.heroTankId);
     const apcPos = resolvePos(demo.scene1ApcId, demo.scene1TargetPos);
-    const fired = sec >= 21.4;
     const midX = lerp(tankPos.x, apcPos.x, 0.50);
     const midY = lerp(tankPos.y, apcPos.y, 0.50);
     const clamped3 = clampDemoUrbanFocus(state, midX, midY);
@@ -634,21 +822,20 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       yaw,
       pitch: 0.55,
       distance: 14.2,
-      captionKey: sec < 21.2 ? 'demo.caption_1' : 'demo.caption_2'
+      captionKey: sec < 16.65 ? 'demo.caption_1' : 'demo.caption_2'
     };
   }
 
-  // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Supply Truck Resupply -> Kornet Launch! ──
-  if (sec < 36.0) {
-    const localSec = sec - 27.0;
-    const cacheP = demo.cachePos || { x: 6, y: 7 };
-    const sqPos = resolvePos(demo.heroCacheSquadId, cacheP);
-    const ePos = resolvePos(demo.scene4EnemyId, demo.scene4TargetPos);
-    const u = smoothstep(27.0, 29.0, sec);
-    const firedAtgm = sec >= 32.0;
-    const tx = firedAtgm ? lerp(cacheP.x, ePos.x, smoothstep(32.0, 33.0, sec)) : lerp(sqPos.x, cacheP.x, u);
-    const ty = firedAtgm ? lerp(cacheP.y, ePos.y, smoothstep(32.0, 33.0, sec)) : lerp(sqPos.y, cacheP.y, u);
-    const clamped4 = clampDemoUrbanFocus(state, tx, ty);
+  // ── SCENE 4 (20.2 – 27.4s): Calm Street ATGM Squad + Parallel Supply Truck Resupply -> Horizontal ATGM Shot (0 jump!) ──
+  if (sec < 27.4) {
+    const localSec = sec - 20.2;
+    const st4 = demo.scene4Street || {};
+    const atgP = st4.atgPos || demo.cachePos || { x: 6, y: 7 };
+    const eP = st4.enemyPos || demo.scene4TargetPos || { x: atgP.x, y: Math.max(2, atgP.y - 3) };
+    const mid = st4.streetMid || { x: lerp(atgP.x, eP.x, 0.44), y: lerp(atgP.y, eP.y, 0.44) };
+    // Continuous steady street framing: subtle 0.16 drift along open street without any abrupt snap to target!
+    const settlePan = smoothstep(23.8, 25.4, sec) * 0.16;
+    const clamped4 = clampDemoUrbanFocus(state, lerp(mid.x, eP.x, settlePan), lerp(mid.y, eP.y, settlePan));
     const yaw = baseYaws[3] + localSec * DEMO_MAX_DRIFT_RAD_PER_SEC * 0.85;
     return {
       sceneIdx: 3,
@@ -656,24 +843,28 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
       sceneShortKey: 'demo.scene_short_4',
       transitionAlpha,
       focusKind: 'unit',
-      focusEntityId: sqPos.uid ?? 'cache_4',
+      focusEntityId: demo.heroCacheSquadId ?? 'cache_4',
       targetX: clamped4.x,
       targetY: clamped4.y,
       targetElev: 0.48,
       yaw,
-      pitch: 0.55,
-      distance: 14.0,
-      captionKey: sec < 29.6 ? 'demo.caption_cache' : sec < 32.4 ? 'demo.caption_cache_supply' : 'demo.caption_cache_open'
+      pitch: 0.56,
+      distance: 15.6,
+      captionKey: sec < 23.95 ? 'demo.caption_cache_supply' : 'demo.caption_cache_open'
     };
   }
 
-  // ── SCENE 5 (36.0 – 44.0s): Fiber-Optic FPV Through EW Dome Strictly in Center of Bakhmut! ──
-  const localSec5 = sec - 36.0;
-  const fpvPos = resolvePos(demo.heroFpvId);
-  const centerTarget = demo.fpvCenterTargetPos || demo.scene3TargetPos;
-  const tgt3Pos = resolvePos(demo.scene3TankId, centerTarget);
-  const flyU = smoothstep(36.0, 41.4, sec);
-  const clamped5 = clampDemoUrbanFocus(state, lerp(fpvPos.x, tgt3Pos.x, flyU), lerp(fpvPos.y, tgt3Pos.y, flyU));
+  // ── SCENE 5 (27.4 – 37.2s): Fiber-Optic FPV Down Open Bakhmut Avenue -> Clean BDA! ──
+  const localSec5 = sec - 27.4;
+  const corr = demo.fpvCorridor || {
+    fromX: demo.fpvCenterTargetPos?.x ?? 9,
+    fromY: Math.min((state?.height || 14) - 3, (demo.fpvCenterTargetPos?.y ?? 7) + 4),
+    toX: demo.fpvCenterTargetPos?.x ?? 9,
+    toY: demo.fpvCenterTargetPos?.y ?? 7
+  };
+  const tgt3Pos = resolvePos(demo.scene3TankId, { x: corr.toX, y: corr.toY });
+  const flyU = smoothstep(27.4, 31.1, sec);
+  const clamped5 = clampDemoUrbanFocus(state, lerp(corr.fromX, tgt3Pos.x, flyU), lerp(corr.fromY, tgt3Pos.y, flyU));
   const yaw = baseYaws[4] + localSec5 * DEMO_MAX_DRIFT_RAD_PER_SEC * 0.85;
   return {
     sceneIdx: 4,
@@ -681,7 +872,7 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     sceneShortKey: 'demo.scene_short_5',
     transitionAlpha,
     focusKind: 'fpv',
-    focusEntityId: tgt3Pos.uid ?? fpvPos.uid ?? 'fpv_chase_5',
+    focusEntityId: tgt3Pos.uid ?? 'fpv_chase_5',
     targetX: clamped5.x,
     targetY: clamped5.y,
     targetElev: lerp(1.05, 0.48, flyU),

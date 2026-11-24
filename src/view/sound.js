@@ -5,9 +5,11 @@
 // Sidechain Ducking on combat & -28 dB ambient buses during radio comms.
 // ═══════════════════════════════════════════════════════════════════════
 
-const DUCK_LINEAR_GAIN = Math.pow(10, -4 / 20); // Gentle -4 dB (~0.631) sidechain ducking so explosions stay punchy!
-const AMBIENT_BED_GAIN = 0.28; // Scales subtle -28 dB urban ambient sub-layers cleanly
-const IMPACT_BUS_GAIN = 1.36; // Dedicated punchy explosion & HQ strike bus so blasts never get swallowed by speech
+const DUCK_LINEAR_GAIN = Math.pow(10, -2.5 / 20); // Subtle -2.5 dB (~0.750) sidechain ducking so explosions dominate monitor speakers!
+const AMBIENT_BED_GAIN = 0.24; // Subtle urban ambient sub-layers bypassing combatBus
+const IMPACT_BUS_GAIN = 1.24; // Pre-compressor punch scaling into combatBus
+const COMBAT_MAKEUP_GAIN = Math.pow(10, 15 / 20); // +15 dB (~5.623x) makeup gain on compressed+soft-clipped combat bus
+const DEFAULT_RADIO_VOLUME = 0.65; // ~ -19.5 LUFS radio speech balance under -3..-2 dBFS blasts
 
 function clampPan(pan) {
   const n = Number(pan);
@@ -20,6 +22,11 @@ export class SoundEngine {
     this.ctx = null;
     this.masterGain = null;
     this.duckingBus = null;
+    this.combatBus = null;
+    this._combatCompressor = null;
+    this._combatShaper = null;
+    this.combatMakeupGain = null;
+    this.uiBus = null;
     this.sfxBus = null;
     this.impactBus = null;
     this.camBus = null;
@@ -34,7 +41,7 @@ export class SoundEngine {
     this.radioMuted = false;
     this.audioMode = 'all'; // 'all' | 'combat_only' | 'off'
     this.masterVolume = 0.85;
-    this.radioVolume = 0.92;
+    this.radioVolume = DEFAULT_RADIO_VOLUME;
     this._duckRefCount = 0;
 
     // Active node registries for guaranteed leak-free teardown on menu/restart/skip
@@ -153,54 +160,83 @@ export class SoundEngine {
     try {
       if (!this.ctx) {
         this.ctx = new AudioCtx();
+        this.noiseBuffer = this._createNoiseBuffer(2.4);
+        this._satCurve = this._createSaturationCurve(2.6);
+
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = (this.muted || this.audioMode === 'off')
           ? 0
-          : Math.max(0.05, this.masterVolume) * 0.84;
+          : Math.max(0.05, this.masterVolume) * 0.96;
 
-        // Sidechain ducking bus: attenuates combat SFX, camera foley & -28 dB ambient bed by -7 dB during radio speech
+        // Subtle -2.5 dB sidechain ducking bus on combat & ambient beds during radio speech
         this.duckingBus = this.ctx.createGain();
         this.duckingBus.gain.value = this._duckRefCount > 0 ? DUCK_LINEAR_GAIN : 1.0;
 
+        // Tight Combat Mastering Bus: DynamicsCompressor + WaveShaper soft-clip + +15 dB makeupGain
+        this.combatBus = this.ctx.createGain();
+        this.combatBus.gain.value = 1.0;
+        this._combatShaper = this.ctx.createWaveShaper();
+        this._combatShaper.curve = this._createSaturationCurve(1.85);
+        this._combatShaper.oversample = '2x';
+        this.combatMakeupGain = this.ctx.createGain();
+        this.combatMakeupGain.gain.value = COMBAT_MAKEUP_GAIN;
+
+        if (typeof this.ctx.createDynamicsCompressor === 'function') {
+          const cComp = this.ctx.createDynamicsCompressor();
+          cComp.threshold.value = -22;
+          cComp.knee.value = 10;
+          cComp.ratio.value = 6.5;
+          cComp.attack.value = 0.002;
+          cComp.release.value = 0.13;
+          this.combatBus.connect(cComp);
+          cComp.connect(this._combatShaper);
+          this._combatCompressor = cComp;
+        } else {
+          this.combatBus.connect(this._combatShaper);
+        }
+        this._combatShaper.connect(this.combatMakeupGain);
+        this.combatMakeupGain.connect(this.duckingBus);
+
         this.sfxBus = this.ctx.createGain();
-        this.sfxBus.gain.value = 1.08;
+        this.sfxBus.gain.value = 1.0;
 
         this.impactBus = this.ctx.createGain();
         this.impactBus.gain.value = IMPACT_BUS_GAIN;
 
         this.camBus = this.ctx.createGain();
-        this.camBus.gain.value = 1.0;
+        this.camBus.gain.value = 0.92;
+
+        this.uiBus = this.ctx.createGain();
+        this.uiBus.gain.value = 0.45;
 
         this.ambientBus = this.ctx.createGain();
         this.ambientBus.gain.value = AMBIENT_BED_GAIN;
 
-        // Radio bus bypasses duckingBus so walkie-talkie voices stay clear while blasts punch through at -4 dB!
+        // Radio bus sits at 0.65 (~ -19.5 LUFS) bypassing duckingBus while combat thunders at -3..-2 dBFS!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
-        this.sfxBus.connect(this.duckingBus);
-        this.impactBus.connect(this.duckingBus);
-        this.camBus.connect(this.duckingBus);
+        this.sfxBus.connect(this.combatBus);
+        this.impactBus.connect(this.combatBus);
+        this.camBus.connect(this.combatBus);
         this.ambientBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
+        this.uiBus.connect(this.masterGain);
         this.radioBus.connect(this.masterGain);
 
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
-          comp.threshold.value = -11;
-          comp.knee.value = 16;
-          comp.ratio.value = 5.5;
-          comp.attack.value = 0.003;
-          comp.release.value = 0.14;
+          comp.threshold.value = -2.8;
+          comp.knee.value = 4;
+          comp.ratio.value = 16.0;
+          comp.attack.value = 0.001;
+          comp.release.value = 0.09;
           this.masterGain.connect(comp);
           comp.connect(this.ctx.destination);
           this._masterCompressor = comp;
         } else {
           this.masterGain.connect(this.ctx.destination);
         }
-
-        this.noiseBuffer = this._createNoiseBuffer(2.4);
-        this._satCurve = this._createSaturationCurve(2.6);
       }
 
       if (!this._bgSuspended && !this.muted && this.audioMode !== 'off' && this.ctx.state === 'suspended') {
@@ -277,6 +313,57 @@ export class SoundEngine {
     panner.pan.setValueAtTime(p, t);
     panner.connect(bus);
     return panner;
+  }
+
+  /** @private Dense 160-380 Hz monitor-speaker punch + 750-1800 Hz transient crack for impacts & ordnance. */
+  _playCombatBodySnap(startTime, dest, {
+    bodyFreqFrom = 310,
+    bodyFreqTo = 165,
+    bodyDur = 0.24,
+    bodyGain = 0.28,
+    snapFreq = 1220,
+    snapDur = 0.085,
+    snapGain = 0.26
+  } = {}) {
+    const ctx = this.ctx;
+    if (!ctx || !dest) return;
+    const punch = this._track(ctx.createOscillator(), this._sfxNodes);
+    const pShaper = ctx.createWaveShaper();
+    const pBp = ctx.createBiquadFilter();
+    const pGain = ctx.createGain();
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(Math.max(160, bodyFreqFrom), startTime);
+    punch.frequency.exponentialRampToValueAtTime(Math.max(150, bodyFreqTo), startTime + bodyDur * 0.9);
+    if (this._satCurve) pShaper.curve = this._satCurve;
+    pBp.type = 'bandpass';
+    pBp.frequency.setValueAtTime(255, startTime);
+    pBp.Q.value = 0.95;
+    pGain.gain.setValueAtTime(0.001, startTime);
+    pGain.gain.linearRampToValueAtTime(bodyGain, startTime + 0.006);
+    pGain.gain.exponentialRampToValueAtTime(0.0008, startTime + bodyDur);
+    punch.connect(pShaper);
+    pShaper.connect(pBp);
+    pBp.connect(pGain);
+    pGain.connect(dest);
+    punch.start(startTime);
+    punch.stop(startTime + bodyDur + 0.02);
+
+    if (this.noiseBuffer) {
+      const snap = this._track(ctx.createBufferSource(), this._sfxNodes);
+      snap.buffer = this.noiseBuffer;
+      const sBp = ctx.createBiquadFilter();
+      sBp.type = 'bandpass';
+      sBp.frequency.setValueAtTime(Math.max(750, Math.min(1800, snapFreq)), startTime);
+      sBp.Q.value = 1.15;
+      const sGain = ctx.createGain();
+      sGain.gain.setValueAtTime(snapGain, startTime);
+      sGain.gain.exponentialRampToValueAtTime(0.0008, startTime + snapDur);
+      snap.connect(sBp);
+      sBp.connect(sGain);
+      sGain.connect(dest);
+      snap.start(startTime);
+      snap.stop(startTime + snapDur + 0.015);
+    }
   }
 
   /** @private Create a saturated sub-bass punch node chain into `dest`. */
@@ -423,7 +510,7 @@ export class SoundEngine {
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      const targetGain = this.muted ? 0 : Math.max(0.05, this.masterVolume) * 0.84;
+      const targetGain = this.muted ? 0 : Math.max(0.05, this.masterVolume) * 0.96;
       this.masterGain.gain.setTargetAtTime(targetGain, now, 0.018);
     }
     if (this.radioBus && this.ctx) {
@@ -458,7 +545,7 @@ export class SoundEngine {
     this.masterVolume = Math.max(0, Math.min(1, Number(vol) || 0));
     if (this.masterGain && this.ctx && !this.muted && this.audioMode !== 'off') {
       const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(this.masterVolume * 0.84, now, 0.03);
+      this.masterGain.gain.setTargetAtTime(this.masterVolume * 0.96, now, 0.03);
     }
   }
 
@@ -860,11 +947,20 @@ export class SoundEngine {
       cutN.stop(now + cutTime + staticDur + 0.02);
     }
 
-    // 3. Speed-of-sound 0.22s delay -> deep muffled heavy tank ammo cook-off detonation!
+    // 3. Speed-of-sound 0.22s delay -> deep muffled heavy tank ammo cook-off detonation (-3..-2 dBFS punch)!
     if (triggerCookoff && !jammed) {
       const boomAt = now + cutTime + 0.22;
-      const outBoom = this._panned(this.sfxBus, pan, boomAt);
-      this._playSaturatedSubImpact(boomAt, 1.05, 68, 30, 0.56, outBoom);
+      const outBoom = this._panned(this.impactBus || this.sfxBus, pan, boomAt);
+      this._playSaturatedSubImpact(boomAt, 1.05, 74, 34, 0.44, outBoom);
+      this._playCombatBodySnap(boomAt, outBoom, {
+        bodyFreqFrom: 300,
+        bodyFreqTo: 165,
+        bodyDur: 0.34,
+        bodyGain: 0.30,
+        snapFreq: 1180,
+        snapDur: 0.095,
+        snapGain: 0.28
+      });
 
       if (this.noiseBuffer) {
         // Muffled internal armor hull blast + roaring turret cook-off flame
@@ -872,10 +968,10 @@ export class SoundEngine {
         hull.buffer = this.noiseBuffer;
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(680, boomAt);
-        lp.frequency.exponentialRampToValueAtTime(105, boomAt + 1.02);
+        lp.frequency.setValueAtTime(780, boomAt);
+        lp.frequency.exponentialRampToValueAtTime(115, boomAt + 1.02);
         const hg = ctx.createGain();
-        hg.gain.setValueAtTime(0.46, boomAt);
+        hg.gain.setValueAtTime(0.38, boomAt);
         hg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.05);
         hull.connect(lp);
         lp.connect(hg);
@@ -888,12 +984,12 @@ export class SoundEngine {
         cook.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(920, boomAt + 0.18);
+        bp.frequency.setValueAtTime(980, boomAt + 0.18);
         bp.frequency.exponentialRampToValueAtTime(240, boomAt + 1.25);
         bp.Q.value = 1.2;
         const kg = ctx.createGain();
         kg.gain.setValueAtTime(0.001, boomAt + 0.16);
-        kg.gain.linearRampToValueAtTime(0.34, boomAt + 0.23);
+        kg.gain.linearRampToValueAtTime(0.30, boomAt + 0.23);
         kg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.32);
         cook.connect(bp);
         bp.connect(kg);
@@ -961,15 +1057,15 @@ export class SoundEngine {
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
-    const shells = Math.max(3, Math.min(4, count));
-    const offsets = [-0.22, 0.19, -0.11, 0.24];
+    const shells = 4;
+    const offsets = [-0.46, 0.28, -0.20, 0.48];
 
     for (let i = 0; i < shells; i++) {
       const fireAt = now + i * 0.22;
-      const approachDur = 0.35; // Dry 0.35s filtered air-shear approach before detonation
-      const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
+      const approachDur = 0.34; // Dry filtered air-shear approach across stereo panorama before detonation
+      const shellPan = clampPan(pan + (offsets[i] || 0));
       this._playMortarThumpAndWhistle(fireAt, shellPan, approachDur);
-      this._playHeavyConcreteImpact(fireAt + 0.08 + approachDur, 1.48, shellPan);
+      this._playHeavyConcreteImpact(fireAt + 0.07 + approachDur, 1.65, shellPan);
     }
     return true;
   }
@@ -1013,16 +1109,26 @@ export class SoundEngine {
     return true;
   }
 
-  /** @private Sharp shockwave sub-punch (52 Hz) + crisp wideband crack + concrete rubble + urban echo. */
+  /** @private Sharp shockwave sub-punch (52 Hz) + 160-380 Hz body + 750-1800 Hz crack + concrete rubble + echo. */
   _playHeavyConcreteImpact(startTime, scale = 1.4, pan = 0) {
     const ctx = this.ctx;
     if (!ctx) return;
     const s = Math.max(0.7, Math.min(2.2, scale));
-    const dur = 0.48 + s * 0.22;
+    const dur = 0.50 + s * 0.22;
     const out = this._panned(this.impactBus || this.sfxBus, pan, startTime);
 
     // 52 Hz sharp shockwave sub-bass punch
-    this._playSaturatedSubImpact(startTime, dur, 72, 52, Math.min(0.62, 0.38 * s), out);
+    this._playSaturatedSubImpact(startTime, dur, 78, 52, Math.min(0.46, 0.28 * s), out);
+    // Dense 160-380 Hz mid-bass impact punch & 750-1800 Hz sharp crack for monitor speakers
+    this._playCombatBodySnap(startTime, out, {
+      bodyFreqFrom: 340,
+      bodyFreqTo: 165,
+      bodyDur: 0.28,
+      bodyGain: Math.min(0.36, 0.24 * s),
+      snapFreq: 1320,
+      snapDur: 0.09,
+      snapGain: Math.min(0.36, 0.23 * s)
+    });
 
     if (this.noiseBuffer) {
       // Crisp supersonic wideband crack (initial 65ms transient snap)
@@ -1269,7 +1375,7 @@ export class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
 
     osc.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(this.uiBus || this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.045);
     return true;
@@ -1279,7 +1385,7 @@ export class SoundEngine {
    * Fallback Web Speech / PTT callout when no pre-generated MP3 clip ID is mapped.
    * Respects `audioMode === 'all'` and engages -7 dB sidechain ducking!
    */
-  playRadioCallout(phraseText, lang = 'ru', volume = 0.88) {
+  playRadioCallout(phraseText, lang = 'ru', volume = DEFAULT_RADIO_VOLUME) {
     if (this.muted || this.radioMuted || this.audioMode !== 'all' || !phraseText) return;
     this.playAdvisorPtt();
     const ctx = this._ensureReady();
@@ -1386,7 +1492,7 @@ export class SoundEngine {
 
       noise.connect(bp);
       bp.connect(nGain);
-      nGain.connect(this.sfxBus);
+      nGain.connect(this.uiBus || this.sfxBus);
       noise.start(now);
       noise.stop(now + 0.075);
     }
@@ -1399,7 +1505,7 @@ export class SoundEngine {
     oGain.gain.setValueAtTime(0.045, now);
     oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
     osc.connect(oGain);
-    oGain.connect(this.sfxBus);
+    oGain.connect(this.uiBus || this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.058);
     return true;
@@ -1916,7 +2022,16 @@ export class SoundEngine {
     const ctx = this.ctx;
     const out = this._panned(this.sfxBus, pan, startTime);
 
-    this._playSaturatedSubImpact(startTime, 0.36, 158, 42, 0.36, out);
+    this._playSaturatedSubImpact(startTime, 0.38, 158, 42, 0.34, out);
+    this._playCombatBodySnap(startTime, out, {
+      bodyFreqFrom: 300,
+      bodyFreqTo: 168,
+      bodyDur: 0.24,
+      bodyGain: 0.30,
+      snapFreq: 1380,
+      snapDur: 0.075,
+      snapGain: 0.28
+    });
 
     if (this.noiseBuffer) {
       // Supersonic muzzle whip-crack
@@ -1977,6 +2092,15 @@ export class SoundEngine {
     const out = this._panned(this.sfxBus, pan, startTime);
 
     // Expulsion charge pop + sustained solid-propellant hiss (0.42s)
+    this._playCombatBodySnap(startTime, out, {
+      bodyFreqFrom: 295,
+      bodyFreqTo: 162,
+      bodyDur: 0.16,
+      bodyGain: 0.22,
+      snapFreq: 1120,
+      snapDur: 0.06,
+      snapGain: 0.18
+    });
     const pop = this._track(ctx.createOscillator(), this._sfxNodes);
     const pg = ctx.createGain();
     pop.type = 'triangle';
@@ -2035,6 +2159,16 @@ export class SoundEngine {
     const ctx = this.ctx;
     const out = this._panned(this.sfxBus, pan, startTime);
 
+    // Dense 160-340 Hz mortar tube kick & 980 Hz primer crack
+    this._playCombatBodySnap(startTime, out, {
+      bodyFreqFrom: 260,
+      bodyFreqTo: 162,
+      bodyDur: 0.15,
+      bodyGain: 0.24,
+      snapFreq: 980,
+      snapDur: 0.065,
+      snapGain: 0.20
+    });
     // 1. Tube exit: short dull metallic propellant charge impulse (105 Hz thump)
     const thump = this._track(ctx.createOscillator(), this._sfxNodes);
     const thumpGain = ctx.createGain();

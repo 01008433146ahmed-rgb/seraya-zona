@@ -10,6 +10,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -25,7 +26,57 @@ const OUTPUT_MP4 = path.join(RESEARCH_DIR, 'demo_voiced_showcase.mp4');
 
 const FFMPEG_BIN = 'C:\\Project\\radar\\bin\\ffmpeg.exe';
 const FFPROBE_BIN = 'C:\\Project\\radar\\bin\\ffprobe.exe';
-const BASE_URL = 'http://127.0.0.1:8765/index.html';
+const HOST = '127.0.0.1';
+const PORT = 8765;
+const BASE_URL = `http://${HOST}:${PORT}/index.html`;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary',
+  '.mp3': 'audio/mpeg'
+};
+
+async function ensurePort8765Server() {
+  try {
+    const probe = await fetch(BASE_URL);
+    if (probe.ok) return { server: null, owned: false };
+  } catch (_) {}
+  const server = http.createServer((req, res) => {
+    const rawUrl = (req.url || '/').split('?')[0];
+    const relPath = decodeURIComponent(rawUrl === '/' ? '/index.html' : rawUrl);
+    const safePath = path.normalize(path.join(ROOT_DIR, relPath));
+    if (!safePath.startsWith(ROOT_DIR)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    fs.stat(safePath, (err, st) => {
+      if (err || !st.isFile()) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(safePath).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store'
+      });
+      fs.createReadStream(safePath).pipe(res);
+    });
+  });
+  await new Promise((resolve) => server.listen(PORT, HOST, resolve));
+  return { server, owned: true };
+}
 
 async function main() {
   const t0 = Date.now();
@@ -33,6 +84,7 @@ async function main() {
   fs.rmSync(TMP_VIDEO_DIR, { recursive: true, force: true });
   fs.mkdirSync(TMP_VIDEO_DIR, { recursive: true });
 
+  const srv = await ensurePort8765Server();
   const rawMuxWebm = path.join(TMP_VIDEO_DIR, 'demo_av_raw.webm');
   let browser = null;
   let capturedMimeType = '';
@@ -232,14 +284,14 @@ async function main() {
       `[capture_voiced_demo] Compositing WebGL(${prepInfo.webglSize}) + HUD(${prepInfo.hudSize}) (${prepInfo.mimeType}), Audio=${prepInfo.ctxState}@${prepInfo.sampleRate}Hz`
     );
 
-    // Wait until full 46.5s Demo finishes Scene 5 BDA voiceover (`46.10s`, cleanly before `46.5s` loop reset!)
+    // Wait until full 37.2s Demo finishes Scene 5 BDA voiceover (`36.85s`, cleanly before `37.2s` loop reset!)
     await page.waitForFunction(
       () => {
         const d = window.__gzLoop?._cinemaDemo;
-        return Boolean(d && d.active && performance.now() - d.startMs >= 46100);
+        return Boolean(d && d.active && performance.now() - d.startMs >= 36850);
       },
       undefined,
-      { polling: 50, timeout: 56000 }
+      { polling: 50, timeout: 48000 }
     );
 
     const recSummary = await page.evaluate(async () => {
@@ -303,6 +355,9 @@ async function main() {
       await browser.close().catch(() => {});
       browser = null;
     }
+    if (srv?.owned && srv.server) {
+      await new Promise((r) => srv.server.close(r));
+    }
   }
 
   // Fast FFmpeg H.264 + EBU R128 -16 LUFS stereo AAC master into .research/demo_voiced_showcase.mp4!
@@ -314,7 +369,7 @@ async function main() {
     [
       '-y',
       '-i', rawMuxWebm,
-      '-t', '46.2',
+      '-t', '36.9',
       ...vArgs,
       '-af', 'loudnorm=I=-16:TP=-1.5:LRA=7',
       '-c:a', 'aac',
@@ -349,7 +404,7 @@ async function main() {
 
   assert.ok(vStream && vStream.width === 1920 && vStream.height === 1080, 'Output MP4 must be 1920x1080');
   assert.ok(aStream && aStream.codec_name === 'aac', 'Output MP4 must contain AAC audio stream');
-  assert.ok(durSec >= 43.0 && durSec <= 48.0, `Unexpected MP4 duration: ${durSec}s`);
+  assert.ok(durSec >= 34.0 && durSec <= 40.0, `Unexpected MP4 duration: ${durSec}s`);
   assert.ok(Number(totalElapsedSec) <= 75.0, `capture_voiced_demo exceeded 75s budget: ${totalElapsedSec}s`);
 
   console.log(

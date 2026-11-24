@@ -1710,8 +1710,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
-  // Cap ambient ruin smoke wisps at strictly <= 2 subtle wisps so the northern skyline is crystal clear!
-  const ambientWisps = fireAnchors.filter((f) => f && f.smoke && f.isAmbientRuinWisp).slice(0, 2);
+  // Suppress ambient black smoke plumes near northern buildings/ruins (reserve smoke strictly for live battle wrecks & hits)
+  const ambientWisps = [];
   const ambientGlows = fireAnchors.filter((f) => f && !f.smoke).slice(0, 6);
   return {
     solid: solid.build(),
@@ -2015,5 +2015,32 @@ export function buildStrongholdRoofBeacon3D(side = 'neutral') {
     spec: 0.72,
     heat: isOccupied ? 0.98 : 0.45
   });
+  return mb.build();
+}
+
+/**
+ * Procedural concentric cyan-blue EM wave ring for active EW suppression stations (0 extra textures!).
+ */
+export function buildEwPulseRings3DMesh(radiusTiles = 4) {
+  const mb = new MeshBuilder3D();
+  const R = Math.max(1.8, (radiusTiles || 4) * 1.92);
+  const segs = 36;
+  const col = [0.16, 0.82, 1.0];
+  for (const [innerF, outerF, yOff, alpha] of [
+    [0.86, 1.0, 0.14, 0.85],
+    [0.58, 0.68, 0.24, 0.62]
+  ]) {
+    const r0 = R * innerF;
+    const r1 = R * outerF;
+    for (let s = 0; s < segs; s++) {
+      const a0 = (s / segs) * Math.PI * 2;
+      const a1 = ((s + 1) / segs) * Math.PI * 2;
+      const p0 = [Math.cos(a0) * r0, yOff, Math.sin(a0) * r0];
+      const p1 = [Math.cos(a0) * r1, yOff, Math.sin(a0) * r1];
+      const p2 = [Math.cos(a1) * r1, yOff, Math.sin(a1) * r1];
+      const p3 = [Math.cos(a1) * r0, yOff, Math.sin(a1) * r0];
+      mb.addQuad(p0, p1, p2, p3, col, 4.0, alpha);
+    }
+  }
   return mb.build();
 }

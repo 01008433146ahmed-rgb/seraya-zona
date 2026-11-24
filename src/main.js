@@ -115,10 +115,13 @@ import {
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
   DEMO_LOOP_SEC,
+  DEMO_SCENES,
   DEMO_SCENE2_LAUNCH_OFFSET_SEC,
   DEMO_SCENE2_FLIGHT_SEC,
   DEMO_SCENE3_MIN_TANK_APC_TILES,
   resolveScene3CleanAvenueDuel,
+  resolveScene4StreetStage,
+  resolveScene5OpenAvenueCorridor,
   selectDemoActors,
   evaluateDemoFrame,
   resolveScene3ApcPosition
@@ -779,6 +782,8 @@ export class GameLoop {
       return null;
     }
     const prevRec = damageTracker.getRecord(u);
+    const liveOri = this.renderer?.renderer3d?.getUnitOrientation?.(u.uid);
+    const fallbackYaw = u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
     return {
       uid: u.uid,
       typeId: u.typeId,
@@ -786,7 +791,7 @@ export class GameLoop {
       team: u.team,
       x: u.x,
       y: u.y,
-      yaw: u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75,
+      yaw: liveOri?.hullYaw ?? u.facingYaw ?? fallbackYaw,
       sectors: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
       isGarrisonTile: Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'))
     };
@@ -875,6 +880,8 @@ export class GameLoop {
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
     if ((u.ap || 0) < 1) return false;
+    // Skip already-fired Tact-2 fire-support crews left with <= 1 AP in 0ms (cannot fire again!)
+    if ((getUnitBaseTact(u) === 2 || isFireSupportCrew(u)) && u.acted && (u.ap || 0) <= 1) return false;
     const moves = MapEngine.getReachableTiles(s, u) || [];
     if (moves.length > 0) return true;
     const barSpecs = buildCenterAbilityBarSpecs(s, u, {
@@ -897,7 +904,11 @@ export class GameLoop {
   _getActionableSquadsForTact(s, tactNum) {
     if (!s) return [];
     const allReady = this._getActionablePlayerSquads(s);
-    return allReady.filter((u) => getEffectiveUnitTact(u, this._tactState?.ambushWaitIds) === tactNum);
+    return allReady.filter(
+      (u) =>
+        getEffectiveUnitTact(u, this._tactState?.ambushWaitIds) === tactNum &&
+        !(tactNum === 2 && u.acted && (u.ap || 0) <= 1)
+    );
   }
 
   holdCurrentUnitPosition(unitId = null) {
@@ -1820,12 +1831,26 @@ export class GameLoop {
   playTacticalRadio(clipId, opts = {}) {
     if (!clipId) return false;
     if (!opts.isDemo && this.state?.scenario?.isPuzzle) return false;
+    const isDemo = Boolean(opts.isDemo || this._demoMode || this.uiState?.isDemoMode);
+    // Strict friendly-team enforcement on ALL unit voice triggers (enemy units NEVER trigger player voices!)
+    if (!isDemo && opts.unit && opts.unit.team !== 'player') return false;
+    if (!isDemo && opts.team && opts.team !== 'player') return false;
+
     const lang = this.state?.lang || this.ui.lang || 'ru';
     const autoBattleSpeed = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
-    const isDemo = Boolean(opts.isDemo || this._demoMode || this.uiState?.isDemoMode);
+
+    // Never say "on strongpoint / defensive node" when HQ strikes enemy vehicles/armor!
+    let resolvedClipId = clipId;
+    if (clipId === 'tact2_hq_arty' || clipId === 'tact2_hq_missile') {
+      const tgtU = opts.targetUnit || null;
+      const vehSet = new Set(['tnk', 'apc', 'ifv', 'mrl', 'mlrs', 'ew', 'supply_truck', 'tec']);
+      if (tgtU && vehSet.has(tgtU.typeId)) {
+        resolvedClipId = clipId === 'tact2_hq_arty' ? 'tact2_hq_arty_veh' : 'tact2_hq_missile_veh';
+      }
+    }
 
     // Supply truck radio report has a strict >= 3 full rounds cooldown
-    if (!isDemo && clipId === 'tact5_supply') {
+    if (!isDemo && resolvedClipId === 'tact5_supply') {
       const curTurn = Number(this.state?.turn) || 1;
       if (curTurn - (this._lastSupplyRadioTurn ?? -99) < 3) {
         return false;
@@ -1833,7 +1858,7 @@ export class GameLoop {
     }
 
     // Enemy-turn warning plays ONLY on Turn 1 or real enemy HQ strikes (arty/missile) with strict >= 5 rounds cooldown!
-    if (!isDemo && clipId === 'enemy_turn') {
+    if (!isDemo && resolvedClipId === 'enemy_turn') {
       const curTurn = Number(this.state?.turn) || 1;
       const isTurn1 = curTurn === 1;
       const isEnemyHqStrike = Boolean(opts.enemyHqStrike);
@@ -1845,17 +1870,19 @@ export class GameLoop {
       }
     }
 
-    const played = radioQueue.play(clipId, {
+    const played = radioQueue.play(resolvedClipId, {
       lang,
       autoBattleSpeed,
       isDemo,
-      volume: this._radioVolume ?? 0.92,
+      volume: this._radioVolume ?? 0.65,
+      ttlMs: opts.ttlMs ?? null,
+      team: opts.team || opts.unit?.team || 'player',
       onSubtitle: (cs, txt) => this._showRadioSubtitleBanner(cs, txt)
     });
-    if (played && !isDemo && clipId === 'tact5_supply') {
+    if (played && !isDemo && resolvedClipId === 'tact5_supply') {
       this._lastSupplyRadioTurn = Number(this.state?.turn) || 1;
     }
-    if (played && !isDemo && clipId === 'enemy_turn') {
+    if (played && !isDemo && resolvedClipId === 'enemy_turn') {
       this._lastEnemyTurnRadioTurn = Number(this.state?.turn) || 1;
     }
     return played;
@@ -1867,9 +1894,9 @@ export class GameLoop {
    * line infantry stepping into an empty rear southern house on Turns 1–2!
    */
   _maybePlayBuildingSecuredRadio(state, unit, destTile, { clearedEnemy = false } = {}) {
-    if (!state || !unit || this._demoMode) return false;
+    if (!state || !unit || unit.team !== 'player' || this._demoMode) return false;
     if (clearedEnemy) {
-      return this.playTacticalRadio('tact3_assault_bldg');
+      return this.playTacticalRadio('tact3_assault_bldg', { unit, team: 'player' });
     }
     if (!destTile || (destTile.type !== 'building' && destTile.type !== 'urban_block')) return false;
     const H = state.height || 14;
@@ -1878,33 +1905,38 @@ export class GameLoop {
     if (!inCombatZone) return false;
     if (unit.typeId === 'inf' && turn <= 2) return false;
     if (unit.typeId === 'ass' || unit.typeId === 'inf') {
-      return this.playTacticalRadio('tact3_assault_bldg');
+      return this.playTacticalRadio('tact3_assault_bldg', { unit, team: 'player' });
     }
     return false;
   }
 
-  _playUnitAttackRadio(attacker) {
-    if (!attacker || this._demoMode) return;
+  _playUnitAttackRadio(attacker, target = null, opts = {}) {
+    if (!attacker || attacker.team !== 'player' || this._demoMode) return false;
     const isAmbush =
       this._tactState?.currentTact === 4 ||
       Boolean(this._tactState?.ambushWaitIds?.has?.(attacker.uid));
+    const ttlMs = opts.ttlMs ?? 1100;
+    const tgtType = target?.typeId || opts.targetTypeId || '';
+    const isArmorTarget = ['tnk', 'apc', 'ifv', 'mrl', 'mlrs'].includes(tgtType);
     if (isAmbush) {
-      this.playTacticalRadio('tact4_ambush');
+      return this.playTacticalRadio('tact4_ambush', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'mor') {
-      this.playTacticalRadio('tact2_mortar');
+      return this.playTacticalRadio('tact2_mortar', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') {
-      this.playTacticalRadio('tact2_fpv');
+      // Allow "захожу с кормы!" strictly vs armored vehicles; use infantry position strike otherwise
+      return this.playTacticalRadio(isArmorTarget ? 'tact2_fpv' : 'tact2_fpv_pos', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'tnk') {
-      this.playTacticalRadio('tact3_tank_fire');
+      return this.playTacticalRadio('tact3_tank_fire', { unit: attacker, team: 'player', ttlMs });
     }
+    return false;
   }
 
   speakRadioCustom(callsignKey, lineKey, params = {}) {
     if (!this.state || this._demoMode) return;
     const lang = this.state.lang || this.ui.lang || 'ru';
     const csText = t(lang, callsignKey || 'radio.callsign_platoon');
-    const lineText = t(lang, lineKey, params);
-    soundEngine.playRadioCallout(lineText, lang, this._radioVolume ?? 0.88);
+    const lineText = stripDuplicateRadioPrefix(csText, t(lang, lineKey, params));
+    soundEngine.playRadioCallout(lineText, lang, this._radioVolume ?? 0.65);
     this._showRadioSubtitleBanner(csText, lineText);
   }
 
@@ -1976,7 +2008,7 @@ export class GameLoop {
   }
 
   _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res, defenderBefore = null) {
-    if (!this.renderer || !attacker || !this.state) return null;
+    if (!this.renderer || !attacker || attacker.team !== 'player' || !this.state) return null;
     const aDef = getUnitType(attacker.typeId);
     if (!aDef) return null;
     const dist = Math.abs(attacker.x - tx) + Math.abs(attacker.y - ty);
@@ -2064,7 +2096,7 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
       }
     };
-    if (mode === 'fpv' || mode === 'fpv_fiber') {
+    if (!this._demoMode && attacker.team === 'player' && (mode === 'fpv' || mode === 'fpv_fiber') && !radioQueue.isBusy()) {
       this.speakRadioCustom('radio.callsign_fpv', fpvProfile.radioKey);
     }
     this._lastStrikeReplay = {
@@ -2750,6 +2782,7 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     this.state.activeTeam = 'enemy';
+    radioQueue.clearPendingUnitClips?.();
     if (!this._demoMode && this.state.scenarioId === 'bakhmut' && (Number(this.state.turn) || 1) === 1) {
       this.playTacticalRadio('enemy_turn');
     }
@@ -2782,7 +2815,11 @@ export class GameLoop {
       AIController.resetAiQueue(this.state);
 
       let safetyCounter = 0;
-      while (safetyCounter++ < 120 && this._matchSession === session && this.state && !this.state.over && this.inGame) {
+      let lastActKey = '';
+      let repeatActCount = 0;
+      const maxAiSteps = 96;
+      while (safetyCounter++ < maxAiSteps && this._matchSession === session && this.state && !this.state.over && this.inGame) {
+        if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
         let step = null;
         try {
           step = AIController.executeNextAiAction(this.state);
@@ -2794,11 +2831,25 @@ export class GameLoop {
         if (!step || step.done) break;
         const act = step.action;
         if (act) {
+          const actKey = `${act.type || ''}:${act.unitId ?? 'hq'}:${act.fromX ?? ''},${act.fromY ?? ''}->${act.toX ?? ''},${act.toY ?? ''}`;
+          repeatActCount = actKey === lastActKey ? repeatActCount + 1 : 0;
+          lastActKey = actKey;
+          if (repeatActCount >= 5) {
+            console.warn('[AI Turn] Breaking repeated AI loop cleanly:', actKey);
+            this._forceCloseAiStepAnims();
+            break;
+          }
           const stepWork = (async () => {
             try {
               const fx = act.toX ?? act.fromX;
               const fy = act.toY ?? act.fromY;
-              if (fx !== undefined && fy !== undefined) {
+              const actUnit = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+              const isVisibleToPlayer = Boolean(
+                actUnit?.team === 'player' ||
+                (fx != null && fy != null && !this.state.fog?.player?.[fy]?.[fx] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true)) ||
+                (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player')
+              );
+              if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
                 if (!this.renderer?.isTileInCentralDeadzone?.(this.state, fx, fy, 0.60)) {
                   const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
                   this.renderer?.glideTo(this.state, fx, fy, glideDur);
@@ -2825,6 +2876,7 @@ export class GameLoop {
             this._forceCloseAiStepAnims();
           });
           if (this._matchSession !== session || !this.inGame || !this.state) return;
+          if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
         }
       }
 
@@ -2832,16 +2884,26 @@ export class GameLoop {
 
       // Block 3: Enemy AI actively competes for neutral crossroads caches!
       let enemyCacheSteps = [];
-      try {
-        enemyCacheSteps = runEnemyCacheCompetition(this.state) || [];
-      } catch (cacheErr) {
-        console.warn('[AI Turn] Cache competition error:', cacheErr);
+      if (!this.state.over) {
+        try {
+          enemyCacheSteps = runEnemyCacheCompetition(this.state) || [];
+        } catch (cacheErr) {
+          console.warn('[AI Turn] Cache competition error:', cacheErr);
+        }
       }
       for (const cStep of enemyCacheSteps) {
-        if (this._matchSession !== session || !this.inGame || !this.state) return;
+        if (this._matchSession !== session || !this.inGame || !this.state || this.state.over) break;
         const cacheWork = (async () => {
           try {
-            this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+            const cVisible = Boolean(
+              cStep.toX != null &&
+              cStep.toY != null &&
+              !this.state.fog?.player?.[cStep.toY]?.[cStep.toX] &&
+              (!cStep.unit || cStep.unit.spotted || cStep.unit.concealedFor?.player !== true)
+            );
+            if (cVisible) {
+              this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+            }
             const uDef = getUnitType(cStep.unit.typeId);
             this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
               moveCamMode: 'hq',
@@ -3289,7 +3351,7 @@ export class GameLoop {
           isTurningPoint: false
         });
       }
-      if (att) {
+      if (att && att.team === 'player') {
         this._maybeTriggerPipCam(att, tgt?.typeId || 'inf', act.toX, act.toY, { jammed });
       }
     }
@@ -3370,7 +3432,7 @@ export class GameLoop {
       soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
     }
     soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId, { pan: atkPan });
-    this._playUnitAttackRadio(attacker);
+    this._playUnitAttackRadio(attacker, defenderBefore, { ttlMs: 1100 });
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore);
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv)
@@ -3402,7 +3464,7 @@ export class GameLoop {
       this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '🏆' : '🎯');
     }
 
-    const vic = CombatSystem.checkVictory(this.state);
+    const vic = this._checkVictoryWithSectorCollapse(this.state);
     if (vic?.over || this.state.over) {
       if (this.renderer?.renderer3d?.isFpvCamActive?.() || this.renderer?.isDuelCamActive?.()) {
         // Let the player enjoy the live In-World 3D FPV / Action Duel payoff before showing Victory modal!
@@ -3528,10 +3590,10 @@ export class GameLoop {
           const hqPan = this._tilePan(x, y);
           if (mode === 'hq_artillery') {
             soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
-            this.playTacticalRadio('tact2_hq_arty');
+            this.playTacticalRadio('tact2_hq_arty', { team: 'player', targetUnit: clickedUnit, ttlMs: 1100 });
           } else {
             soundEngine.playHqCruiseStrike({ pan: hqPan });
-            this.playTacticalRadio('tact2_hq_missile');
+            this.playTacticalRadio('tact2_hq_missile', { team: 'player', targetUnit: clickedUnit, ttlMs: 1100 });
           }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
@@ -5718,21 +5780,36 @@ export class GameLoop {
     // Scene 1 Guard: strictly separate Supply Truck & ALL Tanks (and all alive units) onto distinct non-overlapping tiles!
     this._separateDemoUnits(this.state, actors);
 
-    // Keep Scene 4 crossroads free of armor_trophy (`prim:pickup_shield`) & clutter; retain crisp ATGM cache at cachePos!
+    // Keep Scene 4 calm street clear of armor_trophy (`prim:pickup_shield`) & clutter on the sidewalk/road; retain crates visually inside flatbed!
     if (Array.isArray(this.state.tacticalPickups) && actors.cachePos) {
       this.state.tacticalPickups = this.state.tacticalPickups.filter(
-        (p) => p && p.typeId !== 'armor_trophy' && (Math.hypot(p.x - actors.cachePos.x, p.y - actors.cachePos.y) > 2.5 || p.typeId === 'atgm_cache')
+        (p) => p && p.typeId !== 'armor_trophy' && Math.hypot(p.x - actors.cachePos.x, p.y - actors.cachePos.y) > 3.2
       );
-      if (!this.state.tacticalPickups.some((p) => p.x === actors.cachePos.x && p.y === actors.cachePos.y)) {
-        this.state.tacticalPickups.push({
-          id: 'demo_atgm_cache',
-          typeId: 'atgm_cache',
-          x: actors.cachePos.x,
-          y: actors.cachePos.y,
-          collected: false
-        });
-      }
       this.uiState.tacticalPickups = getActivePickups(this.state);
+    }
+    const st4Init = actors.scene4Street;
+    const heroCacheSquadInit = actors.heroCacheSquadId != null ? getUnitById(this.state, actors.heroCacheSquadId) : null;
+    const heroSupplyInit = actors.heroSupplyId != null ? getUnitById(this.state, actors.heroSupplyId) : null;
+    const scene4EnemyInit = actors.scene4EnemyId != null ? getUnitById(this.state, actors.scene4EnemyId) : null;
+    if (st4Init && heroCacheSquadInit && heroSupplyInit && scene4EnemyInit) {
+      relocateOffCorridor(st4Init.atgPos.x, st4Init.atgPos.y, [heroCacheSquadInit.uid]);
+      relocateOffCorridor(st4Init.supStop.x, st4Init.supStop.y, [heroSupplyInit.uid]);
+      relocateOffCorridor(st4Init.enemyPos.x, st4Init.enemyPos.y, [scene4EnemyInit.uid]);
+      heroCacheSquadInit.x = st4Init.atgPos.x;
+      heroCacheSquadInit.y = st4Init.atgPos.y;
+      heroCacheSquadInit.entrenched = true;
+      heroSupplyInit.x = st4Init.supStart.x;
+      heroSupplyInit.y = st4Init.supStart.y;
+      scene4EnemyInit.x = st4Init.enemyPos.x;
+      scene4EnemyInit.y = st4Init.enemyPos.y;
+      const atgmYawInit = Math.atan2(-(st4Init.enemyPos.y - st4Init.atgPos.y), st4Init.enemyPos.x - st4Init.atgPos.x);
+      const supYawInit = Math.atan2(-(st4Init.supStop.y - st4Init.supStart.y), st4Init.supStop.x - st4Init.supStart.x);
+      heroCacheSquadInit.facingYaw = atgmYawInit;
+      heroSupplyInit.facingYaw = supYawInit;
+      scene4EnemyInit.facingYaw = atgmYawInit + Math.PI;
+      this.renderer?.renderer3d?.setUnitOrientation?.(heroCacheSquadInit.uid, atgmYawInit, atgmYawInit, { lockAim: true });
+      this.renderer?.renderer3d?.setUnitOrientation?.(heroSupplyInit.uid, supYawInit, supYawInit, { lockAim: true });
+      this.renderer?.renderer3d?.setUnitOrientation?.(scene4EnemyInit.uid, atgmYawInit + Math.PI, atgmYawInit + Math.PI, { lockAim: true });
     }
     // Add an active enemy EW dome around central Bakhmut so Scene 5 Fiber FPV visually flies right through EW!
     if (Array.isArray(this.state.ewZones) && actors.fpvCenterTargetPos) {
@@ -5964,7 +6041,7 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 1 (0.0 – 9.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Combat! ──
+    // ── SCENE 1 (0.0 – 7.0s): Shield-Led 9-Story Assault -> Active 2nd/3rd Floor Window Combat! ──
     if (demo.stage < 1 && sec >= 0.12) {
       demo.stage = 1;
       this.playTacticalRadio('demo_s1_breach', { isDemo: true });
@@ -6004,27 +6081,27 @@ export class GameLoop {
         }
       }
     }
-    // Scene 1 Payoff (4.25 – 9.0s): Active 2nd/3rd floor window gunfire, tracers, roof smoke & pure 3D visual stronghold glow!
-    if (demo.stage < 2 && sec >= 4.25) {
+    // Scene 1 Payoff (3.70 – 7.0s): Active 2nd/3rd floor window gunfire, tracers, roof smoke & pure 3D visual stronghold glow!
+    if (demo.stage < 2 && sec >= 3.70) {
       demo.stage = 2;
       r3d?.skipStoryMoveCam?.();
       const fireTgtX = clampVal(assBldg.x, 1, this.state.width - 2);
       const fireTgtY = clampVal(assBldg.y - 4, 1, this.state.height - 2);
-      r3d?.triggerGarrisonWindowFire?.(this.state, assBldg.x, assBldg.y, fireTgtX, fireTgtY, 4400);
+      r3d?.triggerGarrisonWindowFire?.(this.state, assBldg.x, assBldg.y, fireTgtX, fireTgtY, 3100);
       soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(assBldg.x, assBldg.y) });
     }
 
-    // ── SCENE 2 (9.0 – 18.0s): Camera stands on focus >= 0.7s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
-    if (!demo._voicedS2 && sec >= 9.12) {
+    // ── SCENE 2 (7.0 – 13.8s): Camera stands on focus >= 0.7s BEFORE mortar launch -> smooth shell tracking -> roof collapse! ──
+    if (!demo._voicedS2 && sec >= 7.08) {
       demo._voicedS2 = true;
       this.playTacticalRadio('demo_s2_mortar', { isDemo: true });
     }
-    const scene2LaunchSec = 9.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 9.85s (0.85s >= 0.70s pre-launch camera hold!)
+    const scene2LaunchSec = 7.0 + DEMO_SCENE2_LAUNCH_OFFSET_SEC; // 7.80s (0.80s >= 0.70s pre-launch camera hold!)
     if (demo.stage < 3 && sec >= scene2LaunchSec) {
       demo.stage = 3;
       r3d?.skipStoryMoveCam?.();
       if (heroMortar) {
-        const flightMs = Math.round(DEMO_SCENE2_FLIGHT_SEC * 1000); // 2150ms -> detonation at 12.00s!
+        const flightMs = Math.round(DEMO_SCENE2_FLIGHT_SEC * 1000); // 2000ms -> detonation at 9.80s!
         // Scene 2: single mortar shell hits STRICTLY the 1 targeted high-rise tile (`bldg`) — NEVER damages/kills the tank behind the building!
         if (scene2Tank) {
           scene2Tank.alive = true;
@@ -6054,24 +6131,26 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Open-Street LOS (4..5 tiles, ZERO buildings between barrel & APC!) ──
-    if (sec >= 18.0 && sec < 27.0 && heroTank) {
+    // ── SCENE 3 (13.8 – 20.2s): Heavy MBT Avenue Push -> Clean Open-Street LOS (4..5 tiles, ZERO sideways APC jerk!) ──
+    if (sec >= 13.8 && sec < 20.2 && heroTank) {
       const duel3 = demo.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
       demo.scene3Duel = duel3;
       const tx3 = scene1Apc ? duel3.apcPos.x : demo.scene1TargetPos.x;
       const ty3 = scene1Apc ? duel3.apcPos.y : demo.scene1TargetPos.y;
       const avenueYaw = Math.atan2(-(ty3 - duel3.tankStart.y), tx3 - duel3.tankStart.x);
       demo.scene3AvenueYaw = avenueYaw;
-      // Smooth 2.5° -> 0.0° fine gun-laying settle onto dead-center of enemy APC right before "Огонь!" (error strictly < 3° from t=0.0s!)
-      const fineU = Math.max(0, Math.min(1, (sec - 19.2) / 1.75));
+      const fineU = Math.max(0, Math.min(1, (sec - 14.8) / 1.65));
       const fineSmooth = fineU * fineU * (3 - 2 * fineU);
-      const fineLeadRad = sec >= 21.0 ? 0.0 : (2.5 * Math.PI / 180) * (1 - fineSmooth);
+      const fineLeadRad = sec >= 16.45 ? 0.0 : (2.5 * Math.PI / 180) * (1 - fineSmooth);
       r3d?.setUnitOrientation?.(heroTank.uid, avenueYaw, avenueYaw + fineLeadRad, { lockAim: true });
-      if (scene1Apc && scene1Apc.alive) {
-        r3d?.setUnitOrientation?.(scene1Apc.uid, avenueYaw + Math.PI, avenueYaw + Math.PI, { lockAim: true });
+      if (scene1Apc) {
+        scene1Apc.facingYaw = avenueYaw + Math.PI;
+        if (scene1Apc.alive) {
+          r3d?.setUnitOrientation?.(scene1Apc.uid, avenueYaw + Math.PI, avenueYaw + Math.PI, { lockAim: true });
+        }
       }
     }
-    if (demo.stage < 4 && sec >= 18.0) {
+    if (demo.stage < 4 && sec >= 13.8) {
       demo.stage = 4;
       this.playTacticalRadio('demo_s3_tank', { isDemo: true });
       r3d?.skipDuelCam?.();
@@ -6079,6 +6158,8 @@ export class GameLoop {
         const duel3 = demo.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
         demo.scene3Duel = duel3;
         if (scene1Apc) {
+          scene1Apc.alive = true;
+          scene1Apc.hp = Math.max(scene1Apc.hp || 100, 100);
           scene1Apc.x = duel3.apcPos.x;
           scene1Apc.y = duel3.apcPos.y;
           demo.scene1TargetPos = { x: duel3.apcPos.x, y: duel3.apcPos.y };
@@ -6088,6 +6169,10 @@ export class GameLoop {
         const avenueYaw = Math.atan2(-(duel3.apcPos.y - startPos.y), duel3.apcPos.x - startPos.x);
         demo.scene3AvenueYaw = avenueYaw;
         r3d?.setUnitOrientation?.(heroTank.uid, avenueYaw, avenueYaw + (2.5 * Math.PI / 180), { lockAim: true });
+        if (scene1Apc) {
+          scene1Apc.facingYaw = avenueYaw + Math.PI;
+          r3d?.setUnitOrientation?.(scene1Apc.uid, avenueYaw + Math.PI, avenueYaw + Math.PI, { lockAim: true });
+        }
         heroTank.x = firePos.x;
         heroTank.y = firePos.y;
         if (startPos.x !== firePos.x || startPos.y !== firePos.y) {
@@ -6097,13 +6182,18 @@ export class GameLoop {
         }
       }
     }
-    if (demo.stage < 5 && sec >= 21.05) {
+    if (demo.stage < 5 && sec >= 16.50) {
       demo.stage = 5;
       if (heroTank) {
         const tx = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
         const ty = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
         const fireYaw = Math.atan2(-(ty - heroTank.y), tx - heroTank.x);
         r3d?.setUnitOrientation?.(heroTank.uid, fireYaw, fireYaw, { lockAim: true });
+        if (scene1Apc) {
+          // Guarantee exact facing lock BEFORE snapshot so pre-strike ghost keeps avenue alignment with 0° snap!
+          scene1Apc.facingYaw = fireYaw + Math.PI;
+          r3d?.setUnitOrientation?.(scene1Apc.uid, fireYaw + Math.PI, fireYaw + Math.PI, { lockAim: true });
+        }
         const apcSnap = this._capturePreStrikeTarget(scene1Apc, tx, ty);
         if (scene1Apc) {
           scene1Apc.alive = false;
@@ -6121,107 +6211,115 @@ export class GameLoop {
       }
     }
 
-    // ── SCENE 4 (27.0 – 36.0s): Crossroads ATGM Cache Pry -> Separated Supply Truck -> Kornet ATGM Salvo (ZERO soot/shield/overlap!) ──
-    if (demo.stage < 6 && sec >= 27.05) {
+    // ── SCENE 4 (20.2 – 27.4s): Calm Street ATGM Squad + Parallel Supply Truck Crate Toss -> Horizontal Kornet Rocket! ──
+    if (demo.stage < 6 && sec >= 20.24) {
       demo.stage = 6;
       this.playTacticalRadio('demo_s4_supply', { isDemo: true });
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
       r3d?.vfx?.clearScorchMarks?.();
-      const supStop = demo.cacheSupplyPos || { x: clampVal(cacheP.x + 2, 2, this.state.width - 3), y: cacheP.y };
-      // Clear any bystander units off BOTH cacheP and supStop so infantry & truck NEVER pile onto one tile!
+      const st4 = demo.scene4Street || resolveScene4StreetStage(this.state);
+      demo.scene4Street = st4;
+      const atgPos = st4.atgPos || cacheP;
+      const supStart = st4.supStart || { x: clampVal(atgPos.x - 1, 1, this.state.width - 2), y: clampVal(atgPos.y + 2, 1, this.state.height - 2) };
+      const supMid = st4.supMid || { x: supStart.x, y: clampVal(atgPos.y + 1, 1, this.state.height - 2) };
+      const supStop = st4.supStop || demo.cacheSupplyPos || { x: clampVal(atgPos.x - 1, 1, this.state.width - 2), y: atgPos.y };
+      const enemyPos = st4.enemyPos || demo.scene4TargetPos;
+
+      // Clear any bystanders off the entire street zone so zero crosswalk crowding or overlaps happen
+      const streetFocal = [atgPos, supStart, supMid, supStop, enemyPos];
       for (const u of this.state.units || []) {
-        if (!u || !u.alive || u.uid === heroCacheSquad?.uid || u.uid === heroSupply?.uid) continue;
-        if ((u.x === cacheP.x && u.y === cacheP.y) || (u.x === supStop.x && u.y === supStop.y)) {
-          u.x = clampVal(cacheP.x - 2, 1, this.state.width - 2);
-          u.y = clampVal(cacheP.y + 2, 1, this.state.height - 2);
+        if (!u || !u.alive || u.uid === heroCacheSquad?.uid || u.uid === heroSupply?.uid || u.uid === scene4Enemy?.uid) continue;
+        if (streetFocal.some((pt) => Math.hypot(u.x - pt.x, u.y - pt.y) <= 2.4)) {
+          u.x = clampVal(atgPos.x > 6 ? 1 : this.state.width - 2, 1, this.state.width - 2);
+          u.y = clampVal(atgPos.y > 6 ? 1 : this.state.height - 2, 1, this.state.height - 2);
         }
       }
-      if (heroSupply && heroSupply.x === cacheP.x && heroSupply.y === cacheP.y) {
-        heroSupply.x = supStop.x;
-        heroSupply.y = supStop.y;
+
+      const atgmYaw = Math.atan2(-(enemyPos.y - atgPos.y), enemyPos.x - atgPos.x);
+      if (scene4Enemy) {
+        scene4Enemy.alive = true;
+        scene4Enemy.hp = Math.max(scene4Enemy.hp || 100, 100);
+        scene4Enemy.x = enemyPos.x;
+        scene4Enemy.y = enemyPos.y;
+        scene4Enemy.facingYaw = atgmYaw + Math.PI;
+        r3d?.setUnitOrientation?.(scene4Enemy.uid, atgmYaw + Math.PI, atgmYaw + Math.PI, { lockAim: true });
       }
       if (heroCacheSquad) {
-        heroCacheSquad.x = cacheP.x;
-        heroCacheSquad.y = cacheP.y;
-        const cachePath = [
-          { x: cacheP.x, y: Math.min(this.state.height - 2, cacheP.y + 2) },
-          { x: cacheP.x, y: Math.min(this.state.height - 2, cacheP.y + 1) },
-          { x: cacheP.x, y: cacheP.y }
-        ];
-        const mRes = this.renderer.startUnitMarch(heroCacheSquad, cachePath, 'foot', this.state, {
-          moveCamMode: 'hq',
-          isPickupMove: true,
-          cinemaDemoActive: true
-        });
-        const picked = collectPickupsAlongPath(this.state, heroCacheSquad, cachePath);
-        this.uiState.tacticalPickups = getActivePickups(this.state);
-        const delay = Math.max(360, Math.round((mRes?.durationMs || 1250) * 0.80));
-        const pEv = picked[0] || {
-          x: cacheP.x,
-          y: cacheP.y,
-          unitId: heroCacheSquad.uid,
-          team: 'player',
-          pickup: { typeId: 'atgm_cache' },
-          def: { meshKey: 'prim:pickup_atgm', beaconRgb: [1.0, 0.22, 0.34] }
-        };
-        r3d?.triggerPickupScene?.(pEv, delay);
-        this._scheduleDemoTimer(() => {
-          soundEngine.playCrowbarCrateOpen();
-        }, delay);
+        heroCacheSquad.alive = true;
+        heroCacheSquad.hp = Math.max(heroCacheSquad.hp || 100, 100);
+        heroCacheSquad.x = atgPos.x;
+        heroCacheSquad.y = atgPos.y;
+        heroCacheSquad.entrenched = true;
+        heroCacheSquad.facingYaw = atgmYaw;
+        r3d?._unitMarches?.delete?.(heroCacheSquad.uid);
+        r3d?.setUnitOrientation?.(heroCacheSquad.uid, atgmYaw, atgmYaw, { lockAim: true });
       }
-    }
-    if (demo.stage < 7 && sec >= 29.85) {
-      demo.stage = 7;
-      r3d?.skipStoryMoveCam?.();
-      r3d?.vfx?.clearScorchMarks?.();
       if (heroSupply) {
-        const supStop = demo.cacheSupplyPos || { x: clampVal(cacheP.x + 2, 2, this.state.width - 3), y: cacheP.y };
-        const dstX = supStop.x;
-        const dstY = supStop.y;
-        const midY = clampVal(dstY + 1, 1, this.state.height - 2);
-        const startY = clampVal(dstY + 2, 1, this.state.height - 2);
-        const supplyPath = [
-          { x: dstX, y: startY },
-          { x: dstX, y: midY },
-          { x: dstX, y: dstY }
-        ];
-        heroSupply.x = dstX;
-        heroSupply.y = dstY;
+        heroSupply.alive = true;
+        heroSupply.hp = Math.max(heroSupply.hp || 100, 100);
+        const supplyPath = [supStart, supMid, supStop];
+        heroSupply.x = supStop.x;
+        heroSupply.y = supStop.y;
         this.renderer.startUnitMarch(heroSupply, supplyPath, 'wheeled', this.state, {
           moveCamMode: 'hq',
           cinemaDemoActive: true
         });
-        this._scheduleDemoTimer(() => {
-          soundEngine.playSupply(this._tilePan(dstX, dstY));
-          this.renderer?.spawnFloatingText?.(cacheP.x, cacheP.y, t(lang, 'demo.badge_ammo_resupplied'), '#34d399', 0);
-        }, 720);
       }
     }
-    if (demo.stage < 8 && sec >= 32.05) {
+    if (demo.stage < 7 && sec >= 21.95) {
+      demo.stage = 7;
+      r3d?.skipStoryMoveCam?.();
+      r3d?.vfx?.clearScorchMarks?.();
+      const st4 = demo.scene4Street || {};
+      const atgPos = st4.atgPos || cacheP;
+      const supStop = st4.supStop || demo.cacheSupplyPos || { x: clampVal(atgPos.x - 1, 2, this.state.width - 3), y: atgPos.y };
+      const supYaw = Math.atan2(-(supStop.y - (st4.supStart?.y ?? supStop.y + 1)), supStop.x - (st4.supStart?.x ?? supStop.x));
+      if (heroSupply) {
+        heroSupply.facingYaw = supYaw;
+        r3d?.setUnitOrientation?.(heroSupply.uid, supYaw, supYaw, { lockAim: true });
+      }
+      // Synchronized +БК ПОПОЛНЕН badge + 3 staggered 3D crate tosses straight from supply truck flatbed to ATGM team!
+      soundEngine.playSupply(this._tilePan(supStop.x, supStop.y));
+      this.renderer?.spawnFloatingText?.(atgPos.x, atgPos.y, t(lang, 'demo.badge_ammo_resupplied'), '#34d399', 0);
+      this.renderer?.spawnSupplyArc?.(supStop.x, supStop.y, atgPos.x, atgPos.y, '', 700);
+      this._scheduleDemoTimer(() => r3d?.spawnSupplyArc3D?.(supStop.x, supStop.y, atgPos.x, atgPos.y, 680), 140);
+      this._scheduleDemoTimer(() => r3d?.spawnSupplyArc3D?.(supStop.x, supStop.y, atgPos.x, atgPos.y, 650), 280);
+    }
+    if (demo.stage < 8 && sec >= 23.95) {
       demo.stage = 8;
+      const st4 = demo.scene4Street || {};
+      const atgPos = st4.atgPos || cacheP;
       if (heroCacheSquad) {
-        const tgt4X = scene4Enemy ? scene4Enemy.x : clampVal(cacheP.x, 2, this.state.width - 3);
-        const tgt4Y = scene4Enemy ? scene4Enemy.y : clampVal(cacheP.y - 3, 2, this.state.height - 3);
+        const tgt4X = st4.enemyPos?.x ?? (scene4Enemy ? scene4Enemy.x : clampVal(atgPos.x, 2, this.state.width - 3));
+        const tgt4Y = st4.enemyPos?.y ?? (scene4Enemy ? scene4Enemy.y : clampVal(atgPos.y - 3, 2, this.state.height - 3));
+        const atgmYaw = Math.atan2(-(tgt4Y - atgPos.y), tgt4X - atgPos.x);
+        r3d?.setUnitOrientation?.(heroCacheSquad.uid, atgmYaw, atgmYaw, { lockAim: true });
         if (scene4Enemy) {
           scene4Enemy.alive = true;
           scene4Enemy.hp = Math.max(scene4Enemy.hp || 100, 100);
+          scene4Enemy.facingYaw = atgmYaw + Math.PI;
+          r3d?.setUnitOrientation?.(scene4Enemy.uid, atgmYaw + Math.PI, atgmYaw + Math.PI, { lockAim: true });
           const s4Snap = this._capturePreStrikeTarget(scene4Enemy, tgt4X, tgt4Y);
-          if (s4Snap) this.renderer.registerPreStrikeTarget({ ...s4Snap, killed: true }, 740);
+          if (s4Snap) this.renderer.registerPreStrikeTarget({ ...s4Snap, killed: true }, 560);
           scene4Enemy.alive = false;
           scene4Enemy.hp = 0;
         }
-        r3d?.recordUnitFire(heroCacheSquad.uid, cacheP.x, cacheP.y, tgt4X, tgt4Y, { warhead: 'top_attack', spriteType: 'atg' });
-        soundEngine.playShot('top_attack', 'atg', { pan: this._tilePan(cacheP.x, cacheP.y) });
+        r3d?.recordUnitFire(heroCacheSquad.uid, atgPos.x, atgPos.y, tgt4X, tgt4Y, {
+          warhead: 'kinetic',
+          spriteType: 'atg',
+          flightDurationMs: 560
+        });
+        soundEngine.playShot('kinetic', 'atg', { pan: this._tilePan(atgPos.x, atgPos.y) });
         this._scheduleDemoTimer(() => {
           r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.55, true);
           soundEngine.playExplosion(1.45, { pan: this._tilePan(tgt4X, tgt4Y) });
-        }, 720);
+        }, 560);
       }
     }
 
-    // ── SCENE 5 (36.0 – 46.5s): 17m 1st-Person FPV Dive -> 0.3s NO VIDEO SIGNAL -> Overhead Recon Drone BDA (full unclipped speech!) ──
-    if (demo.stage < 9 && sec >= 36.02) {
+    // ── SCENE 5 (27.4 – 37.2s): Straight Open-Avenue FPV Dive -> 0.3s NO VIDEO SIGNAL (1.2m pre-turret) -> Overhead BDA! ──
+    if (demo.stage < 9 && sec >= 27.42) {
       demo.stage = 9;
       r3d?.skipDuelCam?.();
       r3d?.skipStoryMoveCam?.();
@@ -6229,10 +6327,11 @@ export class GameLoop {
       this.playTacticalRadio('demo_s5_fpv_in', { isDemo: true });
       const op = heroFpv || heroTank;
       const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
-      const centerT = demo.fpvCenterTargetPos || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.5) };
+      const corr = demo.fpvCorridor || resolveScene5OpenAvenueCorridor(this.state, [assBldg, bldg, cacheP]);
+      demo.fpvCorridor = corr;
+      const centerT = { x: corr.toX, y: corr.toY };
+      demo.fpvCenterTargetPos = centerT;
       if (op && tgt) {
-        // Clear stale marches/ghosts/pickups and relocate ALL bystander units within <= 6.5 tiles of the BDA intersection
-        // onto open far-edge ground tiles so ZERO floating infantry / building garrison soldiers appear next to the burning tank!
         if (r3d) {
           r3d._unitMarches?.clear?.();
           r3d._preStrikeGhosts = [];
@@ -6261,27 +6360,28 @@ export class GameLoop {
         }
         tgt.alive = true;
         tgt.hp = Math.max(tgt.hp || 100, 100);
-        tgt.x = centerT.x;
-        tgt.y = centerT.y;
+        tgt.x = corr.toX;
+        tgt.y = corr.toY;
         this.renderer.triggerPipCam({
           mode: 'fpv_radio',
           attackerType: 'fpv',
           targetType: 'tnk',
           targetFaction: tgt.faction || 'red',
           targetUid: tgt.uid,
-          fromX: clampVal(centerT.x - 4, 2, this.state.width - 3),
-          fromY: clampVal(centerT.y + 3, 2, this.state.height - 3),
-          toX: centerT.x,
-          toY: centerT.y,
+          fromX: corr.fromX,
+          fromY: corr.fromY,
+          toX: corr.toX,
+          toY: corr.toY,
           killed: true,
           isVehicleTarget: true,
+          strictAvenue: true,
           jammed: false,
           inEwZone: true,
           cinemaDemoActive: true,
-          startAltM: 17.0,
-          flightDurationMs: 4250,
+          startAltM: 12.0,
+          flightDurationMs: 3650,
           staticCutMs: 300,
-          bdaHoldMs: 5850,
+          bdaHoldMs: 5800,
           onContactCut: () => {
             if (this._cinemaDemo) this._cinemaDemo._cutS5Voice = true;
           },
@@ -6295,12 +6395,12 @@ export class GameLoop {
         });
       }
     }
-    if (!demo._voicedS5Bda && sec >= 40.65) {
+    if (!demo._voicedS5Bda && sec >= 31.42) {
       demo._voicedS5Bda = true;
       this.playTacticalRadio('demo_s5_bda', { isDemo: true });
     }
 
-    // Seamless full reset at 44.0s with smooth cross-fade right back into Scene 1!
+    // Seamless full reset at 37.2s with smooth cross-fade right back into Scene 1!
     if (sec >= DEMO_LOOP_SEC) {
       this.startCinemaDemo();
     }
@@ -6788,10 +6888,11 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', decision.supportId, decision.toX, decision.toY);
       if (!res?.ok) return false;
       consumeHommHqOrder(s, decision.supportId);
+      const hqTargetUnit = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
       if (decision.supportId === 'hq_satellite') {
         this._markTurnStep('recon');
         soundEngine.playRadioClick();
-        this.playTacticalRadio('tact1_satellite');
+        if (!decision._preVoiced) this.playTacticalRadio('tact1_satellite', { team: 'player' });
         this._handleNewlyRevealedEnemies(beforeVis, null);
       } else {
         if (!res.intercepted) {
@@ -6799,10 +6900,14 @@ export class GameLoop {
           const hqPan = this._tilePan(decision.toX, decision.toY);
           if (decision.supportId === 'hq_artillery') {
             soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
-            this.playTacticalRadio('tact2_hq_arty');
+            if (!decision._preVoiced) {
+              this.playTacticalRadio('tact2_hq_arty', { team: 'player', targetUnit: hqTargetUnit, ttlMs: 1100 });
+            }
           } else {
             soundEngine.playHqCruiseStrike({ pan: hqPan });
-            this.playTacticalRadio('tact2_hq_missile');
+            if (!decision._preVoiced) {
+              this.playTacticalRadio('tact2_hq_missile', { team: 'player', targetUnit: hqTargetUnit, ttlMs: 1100 });
+            }
           }
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
@@ -6855,7 +6960,9 @@ export class GameLoop {
         soundEngine.playDrone(uDef.controlLink === 'fiber_optic', atkPan);
       }
       soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId, { pan: atkPan });
-      this._playUnitAttackRadio(u);
+      if (!decision._preVoiced) {
+        this._playUnitAttackRadio(u, defenderBefore, { ttlMs: 1100 });
+      }
       const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
       if (preSnap) {
         this.renderer?.registerPreStrikeTarget({ ...preSnap, killed }, 420);
@@ -6994,6 +7101,11 @@ export class GameLoop {
         }
 
         const s = this.state;
+        const preVic = this._checkVictoryWithSectorCollapse(s);
+        if (preVic?.over || s.over) {
+          this._finishMatch();
+          return;
+        }
         const curTact = Math.max(1, Math.min(5, Number(this._tactState.currentTact) || 1));
         const keyNow = `${s.turn}:${curTact}`;
         if (keyNow !== activeTactKey) {
@@ -7023,6 +7135,22 @@ export class GameLoop {
               canUseHq: (id) => this._canUseHq(id)
             })
           : null;
+
+        // Instant 0ms skip for empty / wait / hold plans or already-fired 1-AP Tact-2 crews (ZERO idle selection stall!)
+        const decUnitNow = decision?.unitId != null ? getUnitById(s, decision.unitId) : null;
+        if (
+          decision &&
+          (decision.kind === 'skip' ||
+            decision.kind === 'wait' ||
+            decision.kind === 'hold' ||
+            (curTact === 2 && decUnitNow && decUnitNow.acted && (decUnitNow.ap || 0) <= 1))
+        ) {
+          if (decision.unitId != null) {
+            movedInTact.add(decision.unitId);
+            this._heldUnitIdsThisTurn.add(decision.unitId);
+          }
+          continue;
+        }
 
         if (!decision) {
           // Advance conveyor strictly: 1 -> 2 -> 3 -> 4 (0s if no Tact-4 unit has a real firing target!) -> 5
@@ -7108,6 +7236,19 @@ export class GameLoop {
             this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           }
           setHoverTile(s, { x: decision.toX, y: decision.toY });
+          // Launch shot radio command ~0.7s BEFORE projectile fires (start of aiming phase) with strict ttlMs=1100!
+          if (!decision._preVoiced) {
+            if (decision.kind === 'hq_support' && (decision.supportId === 'hq_artillery' || decision.supportId === 'hq_missile')) {
+              const hqPreTgt = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
+              const hqClip = decision.supportId === 'hq_artillery' ? 'tact2_hq_arty' : 'tact2_hq_missile';
+              this.playTacticalRadio(hqClip, { team: 'player', targetUnit: hqPreTgt, ttlMs: 1100 });
+              decision._preVoiced = true;
+            } else if (decision.kind === 'attack' && decUnit && decUnit.team === 'player') {
+              const preTgt = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
+              this._playUnitAttackRadio(decUnit, preTgt, { ttlMs: 1100 });
+              decision._preVoiced = true;
+            }
+          }
           this.ui.updateHud(s, this.uiState);
           await sleep(stepTimings.intentMs);
           if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
@@ -7134,9 +7275,17 @@ export class GameLoop {
             this._finishMatch();
             return;
           }
-          const animSettleMs = execOk && decision.kind === 'move'
+          const hqSettleMs = decision.kind === 'hq_support'
+            ? decision.supportId === 'hq_artillery'
+              ? Math.round(1250 / Math.max(0.75, stepTimings.speed))
+              : decision.supportId === 'hq_missile'
+                ? Math.round(920 / Math.max(0.75, stepTimings.speed))
+                : 0
+            : 0;
+          const moveSettleMs = execOk && decision.kind === 'move'
             ? Math.round(Math.min(550, 420 / Math.max(0.75, stepTimings.speed)))
             : 0;
+          const animSettleMs = Math.max(hqSettleMs, moveSettleMs);
           await sleep(animSettleMs + stepTimings.postMs);
         })();
 
@@ -7265,17 +7414,25 @@ export class GameLoop {
       }
       // Pause battlefield 3D render while modal 3D Hangar is open so two WebGL contexts never contend on GPU!
       if (this.inGame && this.state && this.renderer && !hangar3d.isOpen) {
-        if (this._cinemaDemo?.active) {
-          this._tickCinemaDemo();
-        }
-        this.renderer.render(this.state, this.uiState);
-        if (
-          this._pendingVictoryAfterFpv &&
-          !this.renderer.renderer3d?.isFpvCamActive?.() &&
-          !this.renderer.isDuelCamActive?.()
-        ) {
-          this._pendingVictoryAfterFpv = false;
-          this._finishMatch();
+        try {
+          if (this._cinemaDemo?.active) {
+            this._tickCinemaDemo();
+          }
+          this.renderer.render(this.state, this.uiState);
+          if (
+            this._pendingVictoryAfterFpv &&
+            !this.renderer.renderer3d?.isFpvCamActive?.() &&
+            !this.renderer.isDuelCamActive?.()
+          ) {
+            this._pendingVictoryAfterFpv = false;
+            this._finishMatch();
+          }
+        } catch (renderErr) {
+          const nowLog = nowTs;
+          if (nowLog - (this._lastRenderErrLogMs || 0) > 2000) {
+            this._lastRenderErrLogMs = nowLog;
+            console.warn('[RenderLoop] Frame exception recovered safely:', renderErr);
+          }
         }
       }
     };

@@ -4,8 +4,8 @@
   "sampleRate": 24000,
   "bitrateKbps": 48,
   "loudnessTargetLufs": -16.0,
-  "totalFiles": 40,
-  "totalBytes": 903576,
+  "totalFiles": 46,
+  "totalBytes": 1036182,
   "clips": {
     "bakhmut_start": {
       "id": "bakhmut_start",
@@ -425,6 +425,69 @@
       "durationSec": {
         "ru": 3.903,
         "en": 3.676
+      }
+    },
+    "tact2_hq_arty_veh": {
+      "id": "tact2_hq_arty_veh",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-АРТА",
+        "en": "HQ-ARTY"
+      },
+      "text": {
+        "ru": "Штаб: батарея, беглым по району техники! Огонь!",
+        "en": "Command: artillery battery, rapid salvo on enemy armor sector! Fire!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_arty_veh.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_arty_veh.mp3"
+      },
+      "durationSec": {
+        "ru": 3.258,
+        "en": 4.191
+      }
+    },
+    "tact2_hq_missile_veh": {
+      "id": "tact2_hq_missile_veh",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-КР",
+        "en": "HQ-STRIKE"
+      },
+      "text": {
+        "ru": "Штаб: пуск крылатой ракеты по бронетехнике. Ждите прилёт!",
+        "en": "Command: cruise missile away on enemy armor. Standby for impact!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_missile_veh.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_missile_veh.mp3"
+      },
+      "durationSec": {
+        "ru": 3.758,
+        "en": 3.689
+      }
+    },
+    "tact2_fpv_pos": {
+      "id": "tact2_fpv_pos",
+      "role": "fpv",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ОПЕРАТОР ФПВ",
+        "en": "FPV CREW"
+      },
+      "text": {
+        "ru": "Оператор ФПВ: дрон пошёл на цель, бью по позиции!",
+        "en": "FPV crew: drone inbound on target, hitting infantry position!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_fpv_pos.mp3",
+        "en": "./assets/audio/radio/en/tact2_fpv_pos.mp3"
+      },
+      "durationSec": {
+        "ru": 3.263,
+        "en": 3.498
       }
     }
   }

@@ -12,15 +12,19 @@ import { soundEngine } from './sound.js';
 
 export const UNIT_BARK_COOLDOWN_MS = 3500;
 export const RADIO_AIR_GAP_MS = 280; // 0.28s air pause strictly AFTER current clip `ended` event!
+export const DEFAULT_RADIO_VOLUME = 0.65;
 
 export const RADIO_CLIP_META = Object.freeze({
   bakhmut_start:      Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'На связи. Сектор Бахмут. Разведка вперёд, начинаем зачистку кварталов.', en: 'Online. Sector Bakhmut. Recon forward, begin clearing urban blocks.' }),
   tact1_recon:        Object.freeze({ role: 'recon',    allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'РАЗВЕДКА',             csEn: 'RECON',         ru: 'Птичка в небе! Вскрываю квадрат, даю целеуказание по опорному пункту.', en: 'Bird airborne! Scanning sector, relaying coordinates on the strongpoint.' }),
   tact1_satellite:    Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ',                 csEn: 'HQ',            ru: 'Спутниковый снимок принят, позиции противника вскрыты.', en: 'Satellite pass complete, hostile positions exposed.' }),
   tact2_hq_arty:      Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-АРТА',            csEn: 'HQ-ARTY',       ru: 'Батарея, беглым по укрепрайону! Огонь!', en: 'Artillery battery, rapid salvo on the strongpoint! Fire!' }),
+  tact2_hq_arty_veh:  Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-АРТА',            csEn: 'HQ-ARTY',       ru: 'Батарея, беглым по району техники! Огонь!', en: 'Artillery battery, rapid salvo on enemy armor sector! Fire!' }),
   tact2_hq_missile:   Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-КР',              csEn: 'HQ-STRIKE',     ru: 'Пуск крылатой ракеты по узлу обороны. Ждите прилёт!', en: 'Cruise missile away on defensive node. Standby for impact!' }),
+  tact2_hq_missile_veh: Object.freeze({ role: 'hq',     allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-КР',              csEn: 'HQ-STRIKE',     ru: 'Пуск крылатой ракеты по бронетехнике. Ждите прилёт!', en: 'Cruise missile away on enemy armor. Standby for impact!' }),
   tact2_mortar:       Object.freeze({ role: 'operator', allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'МИНОМЁТ',              csEn: 'MORTAR',        ru: 'К бою! Навесной по цели, выстрел!', en: 'Ready! High-angle shell on target, shot out!' }),
   tact2_fpv:          Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Дрон пошёл на цель, захожу с кормы!', en: 'Drone inbound on target, diving on rear deck!' }),
+  tact2_fpv_pos:      Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Дрон пошёл на цель, бью по позиции!', en: 'Drone inbound on target, hitting infantry position!' }),
   tact3_assault_bldg: Object.freeze({ role: 'assault',  allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ШТУРМ-1',              csEn: 'STORM-1',       ru: 'В здании! Этажи зачищены, держим периметр.', en: 'Inside the building! Floors clear, holding perimeter.' }),
   tact3_tank_fire:    Object.freeze({ role: 'armor',    allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'БРОНЯ',                csEn: 'ARMOR',         ru: 'Танк на прямой наводке! Бронебойным — выстрел!', en: 'Main battle tank on line of sight! Sabot — firing!' }),
   tact3_sapper_mine:  Object.freeze({ role: 'sapper',   allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'САПЁРЫ',               csEn: 'SAPPERS',       ru: 'Минный заслон взведён, улица перекрыта.', en: 'Anti-armor mines armed, street approach sealed.' }),
@@ -101,6 +105,15 @@ export class RadioQueue {
     }
   }
 
+  clearPendingUnitClips() {
+    this.pendingQueue = this.pendingQueue.filter(
+      (q) => q && (q.isDemo || q.clipId === 'bakhmut_victory' || q.clipId === 'enemy_turn')
+    );
+    if (this.pendingQueue.length === 0 && !this.activeClipId) {
+      this._clearGapTimer();
+    }
+  }
+
   /**
    * Hard stop ONLY for explicit menu exit, match reset or Demo stop — NEVER called by `play()`!
    */
@@ -167,9 +180,12 @@ export class RadioQueue {
     lang = 'ru',
     autoBattleSpeed = 1,
     isDemo = false,
-    volume = 1.0,
+    volume = DEFAULT_RADIO_VOLUME,
+    ttlMs = null,
+    team = 'player',
     onSubtitle = null
   } = {}) {
+    if (!isDemo && team && team !== 'player') return false;
     const meta = RADIO_CLIP_META[clipId];
     if (!meta) return false;
     if (soundEngine.getAudioMode() !== 'all' || soundEngine.isMuted()) return false;
@@ -191,7 +207,18 @@ export class RadioQueue {
       if (this.activeClipId === clipId || this.pendingQueue.some((q) => q.clipId === clipId)) {
         return true;
       }
-      const item = { clipId, lang, autoBattleSpeed, isDemo, volume, onSubtitle, priority: isCritical ? 2 : 1 };
+      const resolvedTtl = Number.isFinite(ttlMs) ? Math.max(100, ttlMs) : null;
+      const item = {
+        clipId,
+        lang,
+        autoBattleSpeed,
+        isDemo,
+        volume,
+        onSubtitle,
+        queuedAtMs: now,
+        ttlMs: resolvedTtl,
+        priority: isCritical ? 2 : 1
+      };
       if (isDemo) {
         // Demo scenes preserve exact chronological narrative order without cutting the active clip
         this.pendingQueue.push(item);
@@ -219,7 +246,7 @@ export class RadioQueue {
     return this._startPlaybackNow(clipId, { lang, isDemo, volume, onSubtitle, meta });
   }
 
-  _startPlaybackNow(clipId, { lang = 'ru', isDemo = false, volume = 1.0, onSubtitle = null, meta = null } = {}) {
+  _startPlaybackNow(clipId, { lang = 'ru', isDemo = false, volume = DEFAULT_RADIO_VOLUME, onSubtitle = null, meta = null } = {}) {
     const m = meta || RADIO_CLIP_META[clipId];
     if (!m) return false;
     const now = this._nowMs();
@@ -262,7 +289,18 @@ export class RadioQueue {
         this._gapTimer = setTimeout(() => {
           this._gapTimer = null;
           if (this._token !== myToken || this.activeClipId !== null) return;
-          const next = this.pendingQueue.shift();
+          const nowDeq = this._nowMs();
+          let next = null;
+          while (this.pendingQueue.length > 0) {
+            const cand = this.pendingQueue.shift();
+            if (!cand) continue;
+            // Drop stale combat pre-fire/shot commands once their TTL (e.g. 1100 ms) has expired
+            if (cand.ttlMs && cand.queuedAtMs != null && nowDeq - cand.queuedAtMs > cand.ttlMs) {
+              continue;
+            }
+            next = cand;
+            break;
+          }
           if (!next) return;
           if (soundEngine.getAudioMode() !== 'all' || soundEngine.isMuted()) {
             this.pendingQueue = [];

@@ -39,6 +39,7 @@ import {
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
   buildEwDome3DMesh,
+  buildEwPulseRings3DMesh,
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
@@ -126,11 +127,11 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
       skyCol: [0.35, 0.40, 0.46],
       groundCol: [0.13, 0.12, 0.10],
       fogCol: [0.17, 0.19, 0.21],
-      fogStart: 34,
-      fogEnd: 102
+      fogStart: 48,
+      fogEnd: 138
     };
   }
-  // High-contrast Eastern-Front Daylight: crisp roofs, roads & vehicle silhouettes (no grey milky haze!)
+  // High-contrast Eastern-Front Daylight: crisp roofs, roads & vehicle silhouettes (zero whitish milky haze!)
   return {
     skyClear: [0.16, 0.185, 0.215],
     lightDir: [0.72, 0.48, 0.42],
@@ -138,8 +139,8 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
     skyCol: [0.34, 0.40, 0.47],
     groundCol: [0.14, 0.135, 0.12],
     fogCol: [0.18, 0.205, 0.23],
-    fogStart: 38,
-    fogEnd: 112
+    fogStart: 56,
+    fogEnd: 155
   };
 }
 
@@ -1065,8 +1066,10 @@ export class Renderer3D {
       ? this._unitAimLock.get(uid)
       : (this._unitAimYaw.has(uid) ? this._unitAimYaw.get(uid) : hullYaw);
     let turretYaw = (hullYaw != null && aimYaw != null) ? (aimYaw - hullYaw) : 0;
-    while (turretYaw > Math.PI) turretYaw -= Math.PI * 2;
-    while (turretYaw < -Math.PI) turretYaw += Math.PI * 2;
+    let wrapGuard = 0;
+    while (Number.isFinite(turretYaw) && turretYaw > Math.PI && wrapGuard++ < 16) turretYaw -= Math.PI * 2;
+    while (Number.isFinite(turretYaw) && turretYaw < -Math.PI && wrapGuard++ < 16) turretYaw += Math.PI * 2;
+    if (!Number.isFinite(turretYaw)) turretYaw = 0;
     return { hullYaw, aimYaw, turretYaw, locked };
   }
 
@@ -1081,13 +1084,16 @@ export class Renderer3D {
     }
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
+      const isAtgm = meta.spriteType === 'atg' || meta.spriteType === 'atgm';
       const isBurst = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'inf' || meta.spriteType === 'aa';
       const isHeavy = meta.spriteType === 'tnk' || meta.spriteType === 'art' || isMrl || meta.warhead === 'he_area';
-      const kind = meta.warhead === 'he_area' || meta.spriteType === 'mor' || isMrl
-        ? 'arc_shell'
-        : meta.spriteType === 'fpv' || meta.spriteType === 'fpv_fiber' || meta.spriteType === 'bmb'
-          ? 'fpv_dive'
-          : 'tracer';
+      const kind = isAtgm
+        ? 'atgm_missile'
+        : meta.warhead === 'he_area' || meta.spriteType === 'mor' || isMrl
+          ? 'arc_shell'
+          : meta.spriteType === 'fpv' || meta.spriteType === 'fpv_fiber' || meta.spriteType === 'bmb'
+            ? 'fpv_dive'
+            : 'tracer';
       if (kind !== 'fpv_dive') {
         const flashCount = (meta.spriteType === 'inf' || meta.spriteType === 'ass') ? 3 : 1;
         for (let f = 0; f < flashCount; f++) {
@@ -1119,7 +1125,7 @@ export class Renderer3D {
           salvoIdx: s,
           trailAccum: 0,
           elapsed: -s * salvoDelay,
-          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : 280)
+          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : kind === 'atgm_missile' ? 560 : 280)
         });
       }
     }
@@ -1420,6 +1426,7 @@ export class Renderer3D {
       isFiber,
       isFlirDrop,
       isDemo: Boolean(spec.cinemaDemoActive),
+      strictAvenue: Boolean(spec.strictAvenue),
       startAltM,
       jammed,
       inEwZone: Boolean(spec.inEwZone || jammed),
@@ -1680,7 +1687,7 @@ export class Renderer3D {
     }
     cam.hitZone = hitZone;
 
-    const rearOffset = cam.isVehicleTarget ? -0.36 : 0.0;
+    const rearOffset = cam.isVehicleTarget ? ((cam.strictAvenue || cam.isDemo) ? -1.20 : -0.36) : 0.0;
     const aimOffX = dirX * rearOffset + rightX * stX * 0.36;
     const aimOffZ = dirZ * rearOffset + rightZ * stX * 0.36;
     const aimOffY = clamp(0.48 - stY * 0.24, 0.28, 0.88);
@@ -1718,7 +1725,8 @@ export class Renderer3D {
           bank: 0
         };
       }
-      const sBank = Math.sin(fp * Math.PI * 1.65) * 0.85 * Math.pow(1 - fp, 1.15);
+      const sBankAmp = cam.strictAvenue ? 0.08 : (cam.isDemo ? 0.24 : 0.85);
+      const sBank = Math.sin(fp * Math.PI * 1.65) * sBankAmp * Math.pow(1 - fp, 1.15);
       const jamVeer = cam.jammed && fp > 0.68 ? Math.pow((fp - 0.68) / 0.32, 2) * 3.4 : 0;
       const px = startX + (impactPt[0] - startX) * fp + rightX * (sBank + jamVeer);
       const pz = startZ + (impactPt[2] - startZ) * fp + rightZ * (sBank + jamVeer);
@@ -1735,8 +1743,9 @@ export class Renderer3D {
         impactPt[1] + 0.04 - jamVeer * 0.45,
         impactPt[2] + rightZ * (sBank * 0.16 + jamVeer * 1.4)
       ];
+      const bankAmp = cam.strictAvenue ? 0.08 : 0.34;
       const bank =
-        Math.cos(fp * Math.PI * 1.65) * 0.34 * Math.pow(1 - fp, 0.85) +
+        Math.cos(fp * Math.PI * 1.65) * bankAmp * Math.pow(1 - fp, 0.85) +
         (cam.jammed && fp > 0.68 ? 0.65 : 0) -
         stX * 0.22;
       return { pos, target: lookAhead, bank };
@@ -2797,7 +2806,11 @@ export class Renderer3D {
       ? this._updateStoryMoveCam(stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
     if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active) {
+      this.camera.setMapBounds?.(state.width || 18, state.height || 14);
+      this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive);
       this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
+    } else {
+      this.camera.bypassBoundsClamp = true;
     }
     const camMode = uiState.cameraMode || 'optic';
     const isFlir = !flyStep.staged && (camMode === 'flir' || camMode === 'flir_green' || fpvStep.forceFlir);
@@ -2983,11 +2996,16 @@ export class Renderer3D {
       if (!isVisible) continue;
 
       const stagedPose = flyStep.staged ? flyStep.layout?.unitPoses?.get(u.uid) || null : null;
-      const tile = stagedPose ? null : getTile(state, u.x, u.y);
+      const panPose = (!stagedPose && uiState.isPanorama && uiState.panoramaUnitOverrides)
+        ? uiState.panoramaUnitOverrides[u.uid] || null
+        : null;
+      const tile = (stagedPose || panPose) ? null : getTile(state, u.x, u.y);
       const elev = getElevation(state, u.x, u.y);
       let [wx, wy, wz] = stagedPose
         ? [stagedPose.wx, stagedPose.wy, stagedPose.wz]
-        : tileToWorld3D(u.x, u.y, elev);
+        : panPose
+          ? [panPose.wx, panPose.wy, panPose.wz]
+          : tileToWorld3D(u.x, u.y, elev);
 
       // Stage 5: Distinct Per-Class Physical 3D March Plastics!
       //   - Tank (tnk): rear squat on launch, heavy nose/barrel dive on brake, neutral-steer turn kicking mud
@@ -3142,11 +3160,14 @@ export class Renderer3D {
           const [bx, by, bz] = tileToWorld3D(pB.x, pB.y, getElevation(state, pB.x, pB.y));
           const targetYaw = Math.atan2(-(bz - az), bx - ax);
           let dYaw = targetYaw - (march.curYaw ?? targetYaw);
-          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          let dyGuard = 0;
+          while (Number.isFinite(dYaw) && dYaw > Math.PI && dyGuard++ < 16) dYaw -= Math.PI * 2;
+          while (Number.isFinite(dYaw) && dYaw < -Math.PI && dyGuard++ < 16) dYaw += Math.PI * 2;
+          if (!Number.isFinite(dYaw)) dYaw = 0;
           march.curYaw = (march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * 12.0, 0, 1);
           march.segT += dtSec * march.speed;
-          while (march.segT >= 1.0 && march.segIdx < march.path.length - 2) {
+          let segGuard = 0;
+          while (march.segT >= 1.0 && march.segIdx < march.path.length - 2 && segGuard++ < 64) {
             march.segT -= 1.0;
             march.segIdx++;
           }
@@ -3261,9 +3282,11 @@ export class Renderer3D {
       // Hull heading + subtle trench idle scan life (or crisp parade alignment during Pre-Battle Flyover!)
       let baseYaw = stagedPose
         ? stagedPose.yaw
-        : this._unitFacingYaw.has(u.uid)
-          ? this._unitFacingYaw.get(u.uid)
-          : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+        : panPose && Number.isFinite(panPose.yaw)
+          ? panPose.yaw
+          : this._unitFacingYaw.has(u.uid)
+            ? this._unitFacingYaw.get(u.uid)
+            : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
       if (marchYaw !== null) {
         baseYaw = marchYaw;
       } else if (!stagedPose && def?.chassis === 'foot' && !def?.staticObj) {
@@ -3311,8 +3334,10 @@ export class Renderer3D {
           turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
         }
       }
-      while (turretYaw > Math.PI) turretYaw -= Math.PI * 2;
-      while (turretYaw < -Math.PI) turretYaw += Math.PI * 2;
+      let tWrapGuard = 0;
+      while (Number.isFinite(turretYaw) && turretYaw > Math.PI && tWrapGuard++ < 16) turretYaw -= Math.PI * 2;
+      while (Number.isFinite(turretYaw) && turretYaw < -Math.PI && tWrapGuard++ < 16) turretYaw += Math.PI * 2;
+      if (!Number.isFinite(turretYaw)) turretYaw = 0;
       let recoil = 0;
       const recState = this._unitRecoil.get(u.uid);
       if (recState) {
@@ -4248,12 +4273,12 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Volumetric 3D Violet EW Jammer Domes (strictly hidden during Pre-Battle Flyover!)
-    if (!hideOverlay && uiState.showEwOverlay !== false && Array.isArray(state.ewZones)) {
+    // Volumetric EW Jammer Domes + Cyan-Blue EM Pulse Rings (0 extra texture samplers!)
+    if (!hideOverlay && (uiState.showEwOverlay !== false || uiState.isPanorama) && Array.isArray(state.ewZones)) {
       for (let i = 0; i < state.ewZones.length; i++) {
         const z = state.ewZones[i];
         if (!z || !z.active) continue;
-        if (z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
+        if (!revealAll && z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
         const rad = Math.max(1, z.radius || 3);
         const domeKey = `dome:${rad}`;
         let domeBuf = this.cache._map.get(domeKey);
@@ -4261,15 +4286,37 @@ export class Renderer3D {
           const verts = buildEwDome3DMesh(rad);
           if (verts && verts.length) domeBuf = this.cache.upload(domeKey, verts);
         }
-        if (!domeBuf || !domeBuf.buf || !domeBuf.count) continue;
+        const ringsKey = `ew_rings:${rad}`;
+        let ringsBuf = this.cache._map.get(ringsKey);
+        if (!ringsBuf) {
+          const rVerts = buildEwPulseRings3DMesh(rad);
+          if (rVerts && rVerts.length) ringsBuf = this.cache.upload(ringsKey, rVerts);
+        }
         const [wx, wy, wz] = tileToWorld3D(z.x, z.y, getElevation(state, z.x, z.y));
-        const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 0.55, 1);
-        mat4Mul(this.camera.vpMat, dMat, mvp);
-        gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
-        gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-        gl.uniform1f(Ov.u.uAlpha, z.team === 'player' ? 0.55 : 0.85);
-        if (this._bindPbrAttribs(Ov, domeBuf)) {
-          gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
+        if (domeBuf && domeBuf.buf && domeBuf.count) {
+          const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 0.55, 1);
+          mat4Mul(this.camera.vpMat, dMat, mvp);
+          gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
+          gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
+          gl.uniform1f(Ov.u.uAlpha, uiState.isPanorama ? 0.42 : (z.team === 'player' ? 0.55 : 0.85));
+          if (this._bindPbrAttribs(Ov, domeBuf)) {
+            gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
+          }
+        }
+        if (ringsBuf && ringsBuf.buf && ringsBuf.count) {
+          for (let wIdx = 0; wIdx < 2; wIdx++) {
+            const ph = (timeSec * 0.55 + wIdx * 0.5 + i * 0.23) % 1.0;
+            const ringScale = 0.26 + ph * 0.82;
+            const ringAlpha = (1.0 - ph) * (uiState.isPanorama ? 0.88 : 0.65);
+            const rMat = mat4TRS(wx, wy + 0.04, wz, 0, timeSec * (wIdx === 0 ? 0.35 : -0.25), 0, ringScale, 1.0, ringScale);
+            mat4Mul(this.camera.vpMat, rMat, mvp);
+            gl.uniformMatrix4fv(Ov.u.uModel, false, rMat);
+            gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
+            gl.uniform1f(Ov.u.uAlpha, ringAlpha);
+            if (this._bindPbrAttribs(Ov, ringsBuf)) {
+              gl.drawArrays(gl.TRIANGLES, 0, ringsBuf.count);
+            }
+          }
         }
       }
     }
@@ -4332,25 +4379,25 @@ export class Renderer3D {
     const h = state.height || 14;
     const S = TILE_WORLD_SIZE;
 
-    // 1. Oblique Dawn / Dusk Golden Sun Shafts (косые лучи рассвета)
-    if (tod === 'dawn' || tod === 'dusk' || isPanorama) {
-      const isDawn = tod === 'dawn' || isPanorama;
+    // 1. Oblique Dawn / Dusk Sun Shafts (battlefield dawn/dusk ONLY — removed from menu panorama edge to avoid lens streaks!)
+    if ((tod === 'dawn' || tod === 'dusk') && !isPanorama) {
+      const isDawn = tod === 'dawn';
       const sx = isDawn ? 1.0 : 0.85;
       const sy = 0.44;
       const sz = isDawn ? -0.48 : 0.42;
-      const shaftCount = 7;
+      const shaftCount = 5;
       for (let i = 0; i < shaftCount; i++) {
-        const bx = (w * (0.14 + (i / (shaftCount - 1)) * 0.74)) * S + Math.sin(timeSec * 0.18 + i * 1.4) * 1.1;
-        const bz = (h * (0.28 + ((i * 3) % 5) * 0.12)) * S;
+        const bx = (w * (0.20 + (i / (shaftCount - 1)) * 0.60)) * S + Math.sin(timeSec * 0.18 + i * 1.4) * 0.9;
+        const bz = (h * (0.34 + ((i * 3) % 4) * 0.11)) * S;
         const by = 0.4;
-        const len = 14.5;
+        const len = 9.5;
         const shimmer = 0.72 + 0.28 * Math.sin(timeSec * 0.65 + i * 2.1);
-        const alpha = (isDawn ? 0.105 : 0.085) * shimmer;
+        const alpha = (isDawn ? 0.065 : 0.055) * shimmer;
         this.vfx.emitFrameRibbon(
           bx, by, bz,
           bx + sx * len, by + sy * len, bz + sz * len,
-          1.45 + (i % 3) * 0.42,
-          isDawn ? 1.0 : 1.0,
+          1.25 + (i % 3) * 0.32,
+          1.0,
           isDawn ? 0.78 : 0.56,
           isDawn ? 0.42 : 0.28,
           alpha,
@@ -4359,10 +4406,10 @@ export class Renderer3D {
       }
     }
 
-    // 2. Low Valley River Mist (туман в низине у реки)
-    if (tod === 'dawn' || tod === 'night' || state.weather === 'fog_wind' || isPanorama) {
+    // 2. Low Valley River Mist (gentle river haze — softened so urban streets stay crisp!)
+    if (tod === 'dawn' || tod === 'night' || state.weather === 'fog_wind') {
       const mistStep = 2;
-      const mistAlphaBase = isPanorama ? 0.21 : tod === 'dawn' ? 0.16 : state.weather === 'fog_wind' ? 0.24 : 0.12;
+      const mistAlphaBase = isPanorama ? 0.08 : tod === 'dawn' ? 0.11 : state.weather === 'fog_wind' ? 0.18 : 0.10;
       const mr = tod === 'dawn' || isPanorama ? 0.78 : tod === 'night' ? 0.34 : 0.74;
       const mg = tod === 'dawn' || isPanorama ? 0.76 : tod === 'night' ? 0.44 : 0.77;
       const mb = tod === 'dawn' || isPanorama ? 0.80 : tod === 'night' ? 0.60 : 0.80;
@@ -4473,19 +4520,19 @@ export class Renderer3D {
       }
     }
 
-    // 5. Periodic Distant Horizon Flashes (редкие вспышки на горизонте)
-    if (isPanorama || tod === 'dawn' || tod === 'dusk' || tod === 'night') {
-      for (let f = 0; f < 3; f++) {
-        const period = 4.6 + f * 2.3;
-        const ph = (timeSec + f * 1.9) % period;
-        if (ph < 0.38) {
-          const env = Math.sin((ph / 0.38) * Math.PI);
-          const fx = (w * (0.18 + f * 0.32) + Math.sin(Math.floor(timeSec / period) * 7.1 + f) * 2.5) * S;
-          const fz = -2.2 * S;
-          const fy = 2.4 + (f % 2) * 0.9;
-          this.vfx.emitFrameBillboard(fx, fy, fz, 7.5 + env * 5.0, 1, 1.0, 0.56, 0.18, 0.38 * env, 0, true);
-          this.vfx.emitFrameBillboard(fx, fy - 0.6, fz, 2.8 + env * 1.6, 2, 1.0, 0.88, 0.52, 0.62 * env, 0, true);
-        }
+    // 5. Orbiting Recon Drone Search Cones in Main Menu Panorama (off-map horizon void flashes removed!)
+    if (isPanorama && Array.isArray(uiState?.panoramaSearchBeams)) {
+      for (let bi = 0; bi < uiState.panoramaSearchBeams.length; bi++) {
+        const bm = uiState.panoramaSearchBeams[bi];
+        this.vfx.emitFrameRibbon(
+          bm.x, bm.y, bm.z,
+          bm.tx, bm.ty, bm.tz,
+          0.42,
+          0.52, 0.88, 1.0,
+          0.18,
+          true
+        );
+        this.vfx.emitFrameBillboard(bm.tx, bm.ty + 0.06, bm.tz, 1.25, 0, 0.36, 0.86, 1.0, 0.22, 0, true);
       }
     }
 
@@ -4648,6 +4695,7 @@ export class Renderer3D {
     if (!this._fx3d.length) return;
     const gl = this.gl;
     const fpvMesh = this.cache._map.get('prim:fpv_mini');
+    const rocketMesh = this.cache._map.get('prim:finned_rocket');
     const turretDebris = this.cache._map.get('prim:turret_debris');
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
@@ -4678,12 +4726,12 @@ export class Renderer3D {
           const muzzleY = fx.isTankCannon ? 0.48 : 0.56;
           this.vfx.spawnMuzzleFlash(x0 + dirX * muzzleDist, y0 + muzzleY, z0 + dirZ * muzzleDist, dirX, 0.04, dirZ, fx.heavy !== false);
         }
-      } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'tracer') {
+      } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'atgm_missile' || fx.kind === 'tracer') {
         const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
         const [x1, y1, z1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
         const spreadIdx = (fx.salvoIdx || 0) - 1;
-        const salvoSpread = fx.kind === 'arc_shell' ? spreadIdx * 0.24 : spreadIdx * 0.07;
-        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? 2.65 : 0.24;
+        const salvoSpread = fx.kind === 'arc_shell' ? spreadIdx * 0.24 : fx.kind === 'atgm_missile' ? 0 : spreadIdx * 0.07;
+        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? 2.65 : fx.kind === 'atgm_missile' ? 0.18 : 0.24;
 
         const ptAt = (t) => {
           const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.42 * (1 - t) : 0;
@@ -4694,7 +4742,7 @@ export class Renderer3D {
           ];
         };
         const [px, py, pz] = ptAt(p);
-        const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : 0.08)));
+        const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : fx.kind === 'atgm_missile' ? 0.16 : 0.08)));
 
         if (fx.kind === 'fpv_dive') {
           // Real slim matte-carbon FPV quadcopter diving toward target (ZERO yellow tint!)
@@ -4717,6 +4765,30 @@ export class Renderer3D {
               const a = ptAt((p * k) / segs);
               const b = ptAt((p * (k + 1)) / segs);
               this.vfx.emitFrameRibbon(a[0], a[1], a[2], b[0], b[1], b[2], 0.022, 0.55, 0.92, 1.0, 0.55, true);
+            }
+          }
+        } else if (fx.kind === 'atgm_missile') {
+          // Low flat Kornet ATGM missile body + bright rocket flare + dense white-grey smoke cord straight down the street!
+          if (rocketMesh) {
+            const yaw = Math.atan2(-(pz - tz), px - tx);
+            const pitch = Math.atan2(py - ty, Math.max(0.05, Math.hypot(px - tx, pz - tz)));
+            this._bindPbrAttribs(P, rocketMesh);
+            const mod = mat4TRS(px, py, pz, p * 4.5, yaw, pitch, 0.64, 0.64, 0.64);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, 0.14);
+            gl.uniform3f(P.u.uTint, 0.84, 0.88, 0.82);
+            gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
+          }
+          if (this.vfx) {
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, 0.085, 0.92, 0.94, 0.96, 0.72, false);
+            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, 0.06, 1.0, 0.74, 0.24, 0.95, true);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.28, 2, 1.0, 0.86, 0.44, 0.95, timeSec * 12, true);
+            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+            if (fx.trailAccum >= 18) {
+              fx.trailAccum = 0;
+              this.vfx.spawnRocketTrailPuff(px, py, pz, false);
             }
           }
         } else if (fx.kind === 'arc_shell') {

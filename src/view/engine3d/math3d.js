@@ -648,6 +648,9 @@ export class TacticalCamera3D {
     this.goalDistance = this.distance;
     // Preserved player wheel/button zoom distance: NEVER reset on squad switch, Tab, or action-cam return!
     this.userCameraDistance = null;
+    this.mapW = 18;
+    this.mapH = 14;
+    this.bypassBoundsClamp = false;
 
     this.viewMat = mat4Identity();
     this.projMat = mat4Identity();
@@ -657,7 +660,32 @@ export class TacticalCamera3D {
     this.frustum = new Float32Array(24);
   }
 
+  setMapBounds(mapW, mapH) {
+    if (Number.isFinite(mapW) && mapW > 0) this.mapW = mapW;
+    if (Number.isFinite(mapH) && mapH > 0) this.mapH = mapH;
+  }
+
+  /**
+   * Clamp battle camera goal target so zoom & pitch never drag the top frustum past northern grey void.
+   */
+  clampGoalToBattlefield(mapW = this.mapW, mapH = this.mapH) {
+    if (this.bypassBoundsClamp) return;
+    const W = Math.max(8, mapW || 18);
+    const H = Math.max(8, mapH || 14);
+    const S = TILE_WORLD_SIZE;
+    const dist = this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST;
+    const yaw = this.goalYaw ?? this.yaw ?? 0;
+    const cosY = Math.cos(yaw);
+    const minZ = clamp(S * 1.9 + dist * 0.12 * Math.max(0.2, cosY), 4.8, H * S * 0.44);
+    const maxZ = Math.max(minZ + 1.0, H * S - S * 1.25);
+    const minX = S * 1.5;
+    const maxX = Math.max(minX + 1.0, W * S - S * 1.5);
+    this.goalX = clamp(this.goalX, minX, maxX);
+    this.goalZ = clamp(this.goalZ, minZ, maxZ);
+  }
+
   snapToGoal(viewportW = 1280, viewportH = 720) {
+    this.clampGoalToBattlefield();
     this.targetX = this.goalX;
     this.targetY = this.goalY;
     this.targetZ = this.goalZ;
@@ -697,6 +725,7 @@ export class TacticalCamera3D {
    * while allowing smooth scroll-wheel zoom all the way down to a single trench!
    */
   alignToFullFrontOverview(state, immediate = false, viewportW = 1280, viewportH = 720) {
+    this.setMapBounds(state?.width, state?.height);
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const w = state?.width || 20;
     const h = state?.height || 14;
@@ -727,6 +756,7 @@ export class TacticalCamera3D {
    * toward the front line, and store this pose as the map's C-key reset view.
    */
   alignToFront(state, immediate = false, viewportW = 900, viewportH = 720) {
+    this.setMapBounds(state?.width, state?.height);
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     this.homeTargetGx = pose.targetGx;
     this.homeTargetGy = pose.targetGy;
@@ -747,6 +777,7 @@ export class TacticalCamera3D {
     this.goalX = wx;
     this.goalY = wy * 0.4;
     this.goalZ = wz;
+    this.clampGoalToBattlefield();
     if (immediate) this.snapToGoal();
   }
 
@@ -864,6 +895,7 @@ export class TacticalCamera3D {
       this.goalX = cx;
       this.goalY = cy;
       this.goalZ = cz;
+      this.clampGoalToBattlefield();
     }
 
     // Strictly preserve player's wheel/button zoom (`userCameraDistance`) when switching units or returning from HQ/action cams!
@@ -1113,6 +1145,7 @@ export class TacticalCamera3D {
   }
 
   panScreenDelta(dxPx, dyPx, mapW = 16, mapH = 14) {
+    this.setMapBounds(mapW, mapH);
     const scale = (this.distance * 0.0021);
     const cosY = Math.cos(this.yaw);
     const sinY = Math.sin(this.yaw);
@@ -1121,11 +1154,13 @@ export class TacticalCamera3D {
     const rightZ = -sinY;
     const fwdX = -sinY;
     const fwdZ = -cosY;
-    this.goalX = clamp(this.goalX + (dxPx * rightX - dyPx * fwdX) * scale, 0.5, mapW * TILE_WORLD_SIZE - 0.5);
-    this.goalZ = clamp(this.goalZ + (dxPx * rightZ - dyPx * fwdZ) * scale, 0.5, mapH * TILE_WORLD_SIZE - 0.5);
+    this.goalX += (dxPx * rightX - dyPx * fwdX) * scale;
+    this.goalZ += (dxPx * rightZ - dyPx * fwdZ) * scale;
+    this.clampGoalToBattlefield(mapW, mapH);
   }
 
   update(dtSec, viewportW, viewportH) {
+    this.clampGoalToBattlefield();
     const dt = clamp(dtSec || 0.016, 0.001, 0.08);
     const lambda = 11.5;
     this.targetX = damp(this.targetX, this.goalX, lambda, dt);

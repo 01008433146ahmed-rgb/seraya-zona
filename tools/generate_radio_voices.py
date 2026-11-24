@@ -88,6 +88,15 @@ RADIO_CLIPS = [
         "en": "Command: artillery battery, rapid salvo on the strongpoint! Fire!",
     },
     {
+        "id": "tact2_hq_arty_veh",
+        "role": "hq",
+        "allowAt4x": True,
+        "callsign_ru": "ШТАБ-АРТА",
+        "callsign_en": "HQ-ARTY",
+        "ru": "Штаб: батарея, беглым по району техники! Огонь!",
+        "en": "Command: artillery battery, rapid salvo on enemy armor sector! Fire!",
+    },
+    {
         "id": "tact2_hq_missile",
         "role": "hq",
         "allowAt4x": True,
@@ -95,6 +104,15 @@ RADIO_CLIPS = [
         "callsign_en": "HQ-STRIKE",
         "ru": "Штаб: пуск крылатой ракеты по узлу обороны. Ждите прилёт!",
         "en": "Command: cruise missile away on defensive node. Standby for impact!",
+    },
+    {
+        "id": "tact2_hq_missile_veh",
+        "role": "hq",
+        "allowAt4x": True,
+        "callsign_ru": "ШТАБ-КР",
+        "callsign_en": "HQ-STRIKE",
+        "ru": "Штаб: пуск крылатой ракеты по бронетехнике. Ждите прилёт!",
+        "en": "Command: cruise missile away on enemy armor. Standby for impact!",
     },
     {
         "id": "tact2_mortar",
@@ -113,6 +131,15 @@ RADIO_CLIPS = [
         "callsign_en": "FPV CREW",
         "ru": "Оператор ФПВ: дрон пошёл на цель, захожу с кормы!",
         "en": "FPV operator: drone inbound on target, diving on rear deck!",
+    },
+    {
+        "id": "tact2_fpv_pos",
+        "role": "fpv",
+        "allowAt4x": False,
+        "callsign_ru": "ОПЕРАТОР ФПВ",
+        "callsign_en": "FPV CREW",
+        "ru": "Оператор ФПВ: дрон пошёл на цель, бью по позиции!",
+        "en": "FPV crew: drone inbound on target, hitting infantry position!",
     },
     {
         "id": "tact3_assault_bldg",

@@ -407,8 +407,8 @@ void main() {
 
   // Crisp atmospheric perspective with minimal street mist so roofs, roads & vehicle silhouettes stay high-contrast (0 extra samplers!)
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.34);
-  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * 0.07;
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.24);
+  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * 0.035;
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 1.5) {
@@ -606,7 +606,7 @@ void main() {
   }
 
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.42);
   vec3 col = mix(waterCol, uFogCol, fogF);
 
   if (uFlir > 1.5) {
@@ -704,7 +704,7 @@ void main() {
   vec3 col = tex.rgb * vCol * (ambient + uLightCol * ndl * 0.85);
 
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.42);
   col = mix(col, uFogCol, fogF);
 
   if (uFlir > 1.5) {
@@ -814,8 +814,8 @@ void main() {
     float scan = sin(vLocalPos.y * 14.0 - uTime * 5.2) * 0.5 + 0.5;
     float grid = step(0.90, fract(vLocalPos.x * 2.4)) + step(0.90, fract(vLocalPos.z * 2.4));
     float band = smoothstep(0.68, 0.98, scan) * 0.35 + clamp(grid, 0.0, 1.0) * 0.14;
-    a *= clamp(0.10 + rim * 0.58 + band, 0.06, 0.78);
-    col = mix(vCol, vec3(0.88, 0.72, 1.0), rim * 0.55 + band * 0.4);
+    a *= clamp(0.12 + rim * 0.58 + band, 0.08, 0.82);
+    col = mix(vCol, clamp(vCol * 1.42 + vec3(0.14, 0.24, 0.32), 0.0, 1.0), rim * 0.55 + band * 0.4);
   } else if (mode > 1.5) {
     float stripe = fract((vWorldPos.x + vWorldPos.z) * 2.6 - uTime * 0.35);
     if (stripe > 0.38) discard;

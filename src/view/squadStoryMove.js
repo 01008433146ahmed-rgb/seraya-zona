@@ -27,9 +27,10 @@ const SOFT_COVER_TYPES = new Set(['crater', 'trench', 'forest']);
 
 function shortestAngleDiff(target, current) {
   let d = target - current;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
+  let guard = 0;
+  while (Number.isFinite(d) && d > Math.PI && guard++ < 16) d -= Math.PI * 2;
+  while (Number.isFinite(d) && d < -Math.PI && guard++ < 16) d += Math.PI * 2;
+  return Number.isFinite(d) ? d : 0;
 }
 
 function lerpAngle(a, b, t) {

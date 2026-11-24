@@ -360,15 +360,15 @@ async function main() {
       const camNear = r3d?.camera?.near ?? 0;
       const camFar = r3d?.camera?.far ?? 9999;
 
-      // 3b. Launch Cinema Demo ("СМОТРЕТЬ БОЙ") and inspect Scene 3 (t = 18.02s) & Scene 5 BDA (t = 41.2s)
+      // 3b. Launch Cinema Demo ("СМОТРЕТЬ БОЙ") and inspect Scene 3 (t = 13.82s) & Scene 5 BDA (t = 31.8s)
       loop.stopAutoBattle?.();
       loop.startCinemaDemo();
       await new Promise((r) => setTimeout(r, 120));
       const demo = loop._cinemaDemo;
       const r3dDemo = loop.renderer?.renderer3d;
 
-      // Seek to exact Scene 3 start (t = 18.02s, i.e. 0.02s into Scene 3!)
-      demo.startMs = performance.now() - 18020;
+      // Seek to exact Scene 3 start (t = 13.82s, i.e. 0.02s into Scene 3!)
+      demo.startMs = performance.now() - 13820;
       loop._tickCinemaDemo();
       loop.renderer.render(loop.state, loop.uiState);
 
@@ -379,20 +379,20 @@ async function main() {
         ? Math.atan2(-(scene1Apc.y - heroTank.y), scene1Apc.x - heroTank.x)
         : 0;
 
-      // Seek to Scene 3 pre-fire moment (t = 20.98s)
-      demo.startMs = performance.now() - 20980;
+      // Seek to Scene 3 pre-fire moment (t = 16.46s)
+      demo.startMs = performance.now() - 16460;
       loop._tickCinemaDemo();
       loop.renderer.render(loop.state, loop.uiState);
       const tankOrientPreFire = r3dDemo?.getUnitOrientation?.(heroTank?.uid) || null;
 
-      // Seek to Scene 5 FPV Dive + BDA phase (t = 36.05s to trigger FPV cam, then advance to BDA phase at +4.65s!)
-      demo.startMs = performance.now() - 36050;
+      // Seek to Scene 5 FPV Dive + BDA phase (t = 27.45s to trigger FPV cam, then advance to BDA phase at +4.35s!)
+      demo.startMs = performance.now() - 27450;
       loop._tickCinemaDemo();
       loop.renderer.render(loop.state, loop.uiState);
       if (r3dDemo?._fpvCam) {
-        r3dDemo._fpvCam.elapsed = (r3dDemo._fpvCam.impactMs || 4250) + (r3dDemo._fpvCam.staticCutMs || 300) + 600;
+        r3dDemo._fpvCam.elapsed = (r3dDemo._fpvCam.impactMs || 3650) + (r3dDemo._fpvCam.staticCutMs || 300) + 600;
       }
-      demo.startMs = performance.now() - 41200;
+      demo.startMs = performance.now() - 31800;
       loop._tickCinemaDemo();
       loop.renderer.render(loop.state, loop.uiState);
 
