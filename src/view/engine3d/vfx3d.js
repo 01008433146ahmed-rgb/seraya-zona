@@ -831,21 +831,41 @@ export class VfxSystem3D {
     }
     this._frameRibbons.length = 0;
 
-    // 4. Tall Dense Oily Black Smoke Pillars, Flickering Flames & Rising Sparks over Burning Bakhmut Blocks!
+    // 4. Subtle Pale Grey Wisps on Ruins (<=2) + Dense Black Smoke ONLY on Real Combat Destruction Anchors!
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
-      const maxCols = Math.min(fireAnchors.length, 14);
+      const maxCols = Math.min(fireAnchors.length, 8);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
         if (!fa || !fa.smoke) continue;
-        // 10 overlapping dense oily-black smoke puffs per fire anchor -> dramatic unbroken frontline smoke column!
-        for (let k = 0; k < 10; k++) {
-          const ph = (timeSec * 0.24 + k * 0.10 + i * 0.19) % 1.0;
-          const sy = fa.y + ph * 5.2;
-          const windX = ph * 2.15 + Math.sin(timeSec * 1.15 + k * 1.7 + i) * 0.28;
-          const windZ = ph * 0.82 + Math.cos(timeSec * 0.85 + k * 1.3) * 0.22;
-          const sz = 0.58 + ph * 1.92;
-          const a = (ph < 0.12 ? ph / 0.12 : (1.0 - ph)) * 0.82;
-          const shade = 0.045 + ph * 0.095;
+        if (fa.isAmbientRuinWisp) {
+          // Subtle thin light-grey ruin haze (zero tall black smoke fence at match start!)
+          for (let k = 0; k < 3; k++) {
+            const ph = (timeSec * 0.16 + k * 0.33 + i * 0.27) % 1.0;
+            const sy = fa.y + ph * 1.95;
+            const windX = ph * 0.85 + Math.sin(timeSec * 0.9 + k * 1.5 + i) * 0.14;
+            const windZ = ph * 0.35 + Math.cos(timeSec * 0.7 + k * 1.2) * 0.12;
+            const sz = 0.26 + ph * 0.62;
+            const a = (ph < 0.18 ? ph / 0.18 : (1.0 - ph)) * 0.22;
+            const shade = 0.48 + ph * 0.14;
+            this._writeBillboard(
+              this._alphaData, alphaRef,
+              fa.x + windX, sy, fa.z + windZ,
+              sz, ph * 1.6 + k * 1.1 + i,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[0], shade, shade * 1.01, shade * 1.03, a
+            );
+          }
+          continue;
+        }
+        // Combat destruction smoke column (thick dark soot + embers)
+        for (let k = 0; k < 8; k++) {
+          const ph = (timeSec * 0.24 + k * 0.125 + i * 0.19) % 1.0;
+          const sy = fa.y + ph * 4.4;
+          const windX = ph * 1.85 + Math.sin(timeSec * 1.15 + k * 1.7 + i) * 0.24;
+          const windZ = ph * 0.72 + Math.cos(timeSec * 0.85 + k * 1.3) * 0.18;
+          const sz = 0.52 + ph * 1.62;
+          const a = (ph < 0.12 ? ph / 0.12 : (1.0 - ph)) * 0.78;
+          const shade = 0.05 + ph * 0.095;
           this._writeBillboard(
             this._alphaData, alphaRef,
             fa.x + windX, sy, fa.z + windZ,

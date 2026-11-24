@@ -3638,6 +3638,7 @@ export class UIManager {
       ${roleBadgeHtml}
       <div class="stat-bars">${barsHtml}</div>
       ${(() => {
+        if (uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive) return '';
         if (def.staticObj || def.oneShot || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return '';
         const dp = getUnitDrillPips(u);
         const arts = getUnitArtifacts(state, u.uid);

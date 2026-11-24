@@ -3108,6 +3108,25 @@ export class GameLoop {
     }
   }
 
+  _describeSector(x, y, lang = 'ru') {
+    const s = this.state;
+    const W = s?.width || 18;
+    const H = s?.height || 14;
+    const gx = Number(x);
+    const gy = Number(y);
+    if (s && Number.isFinite(gx) && Number.isFinite(gy)) {
+      const nearStronghold = (s.units || []).some(
+        (u) => u && u.alive && (u.typeId === 'hq_bunker' || u.typeId === 'for') && Math.abs(u.x - gx) + Math.abs(u.y - gy) <= 3
+      );
+      if (nearStronghold) return t(lang, 'sector.strongpoint');
+      if (gy <= Math.floor(H * 0.34)) return t(lang, 'sector.north_block');
+      if (gy >= Math.ceil(H * 0.68)) return t(lang, 'sector.south_flank');
+      if (gx < Math.floor(W * 0.35)) return t(lang, 'sector.west_flank');
+      if (gx > Math.ceil(W * 0.65)) return t(lang, 'sector.east_flank');
+    }
+    return t(lang, 'sector.central_block');
+  }
+
   _playStepEffects(act) {
     if (!act) return;
     if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
@@ -3259,10 +3278,11 @@ export class GameLoop {
     if (act.type === 'hq' && act.supportId) {
       const lang = this.state?.lang || 'ru';
       const hqPan = this._tilePan(act.toX, act.toY);
+      const sector = this._describeSector(act.toX, act.toY, lang);
       if (act.supportId === 'hq_artillery') {
         soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
         this.renderer?.showTacticalAlert(
-          t(lang, 'alert.enemy_hq_arty', { x: act.toX, y: act.toY }),
+          t(lang, 'alert.enemy_hq_arty', { sector }),
           'danger',
           3600
         );
@@ -3274,8 +3294,7 @@ export class GameLoop {
         }
         this.renderer?.showTacticalAlert(
           t(lang, act.intercepted ? 'alert.missile_intercepted' : 'alert.enemy_hq_missile', {
-            x: act.toX,
-            y: act.toY
+            sector
           }),
           act.intercepted ? 'intercept' : 'danger',
           3800

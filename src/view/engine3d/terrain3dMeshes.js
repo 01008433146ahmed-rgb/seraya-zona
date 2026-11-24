@@ -389,7 +389,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         }
         if (isFireRoom && !spawnedFire && fireAnchors) {
           spawnedFire = true;
-          fireAnchors.push({ x: x + ox, y: wy + 0.25, z: z + d * 0.5 + 0.30, intensity: isDamaged ? 1.15 : 0.68, smoke: isDamaged });
+          // ZERO black smoke pillars on intact buildings at match start; keep warm interior glow only
+          fireAnchors.push({ x: x + ox, y: wy + 0.25, z: z + d * 0.5 + 0.30, intensity: isDamaged ? 0.55 : 0.25, smoke: false });
         }
       }
       // Side facade windows with concrete frames (strict >= 0.036 m separation from side walls!)
@@ -474,9 +475,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     mb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.042, 0.48, 0.26, 0.032, coldGlass, { spec: 0.52 });
     mb.addCylinder(cx + 0.58, baseY + h + 0.78, cz - 0.42, 0.11, 0.18, 1.68, 'y', 9, rust, { spec: 0.17, heat: 0.42 });
     mb.addCylinder(cx + 0.58, baseY + h + 1.38, cz - 0.42, 0.122, 0.128, 0.22, 'y', 9, [0.58, 0.20, 0.16], { spec: 0.16 });
-    if (fireAnchors) {
-      fireAnchors.push({ x: cx + 0.58, y: baseY + h + 1.62, z: cz - 0.42, intensity: 0.25, smoke: true });
-    }
+    // No ambient smokestack black column on intact factories at match start
   } else {
     // ── Variant 3: L-Shaped Corner Concrete Quarter + Rooftop Parapet & Courtyard Barricade ──
     const h = isDamaged ? 1.54 : 1.96;
@@ -587,7 +586,8 @@ function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
   mb.addBox(cx - 0.10, baseY + 0.10, cz + 0.36, 0.66, 0.14, 0.52, dark, { rotX: 0.22, spec: 0.14 });
   mb.addBox(cx - 0.12, baseY + 0.07, cz - 0.06, 0.46, 0.08, 0.42, [0.96, 0.44, 0.08], { spec: 0.08, heat: 0.98 });
   if (fireAnchors) {
-    fireAnchors.push({ x: cx - 0.12, y: baseY + 0.42, z: cz - 0.06, intensity: 1.20, smoke: true });
+    // At most 1–2 subtle pale grey wisps on ruins at match start (thick black smoke reserved strictly for destroyed combat wrecks/HQ!)
+    fireAnchors.push({ x: cx - 0.12, y: baseY + 0.42, z: cz - 0.06, intensity: 0.18, smoke: true, isAmbientRuinWisp: true });
   }
   for (let i = 0; i < 6; i++) {
     const rx = cx + (rng() - 0.5) * 1.3;
@@ -1609,7 +1609,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             addBurntCar3D(solid, wx, sampleGroundY(wx, wz) + 0.02, wz, 0.42 + rng() * 0.5);
           } else if (dressHash === 15) {
             const mx = cx - 0.76, mz = cz - 0.60;
-            addBurntMilitaryWreck3D(solid, mx, sampleGroundY(mx, mz) + 0.02, mz, -0.35 + rng() * 0.5, fireAnchors);
+            addBurntMilitaryWreck3D(solid, mx, sampleGroundY(mx, mz) + 0.02, mz, -0.35 + rng() * 0.5, null);
           }
         }
       } else if (tType === 'building' || tType === 'urban_block') {
@@ -1666,7 +1666,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       } else if (tType === 'trench') {
         addTrench3D(solid, cx, groundY, cz, pal);
       } else if (tType === 'crater') {
-        addCrater3D(solid, cx, groundY, cz, pal, fireAnchors);
+        addCrater3D(solid, cx, groundY, cz, pal, null);
       } else if (tType === 'bunker') {
         addFieldBunker3D(solid, cx, groundY, cz);
       } else if (tType === 'minefield') {
@@ -1709,12 +1709,15 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
+  // Cap ambient ruin smoke wisps at strictly <= 2 subtle wisps so the northern skyline is crystal clear!
+  const ambientWisps = fireAnchors.filter((f) => f && f.smoke && f.isAmbientRuinWisp).slice(0, 2);
+  const ambientGlows = fireAnchors.filter((f) => f && !f.smoke).slice(0, 6);
   return {
     solid: solid.build(),
     water: water.build(),
     foliage: foliage.build(),
     buildings,
-    fireAnchors: fireAnchors.slice(0, 16)
+    fireAnchors: [...ambientWisps, ...ambientGlows]
   };
 }
 

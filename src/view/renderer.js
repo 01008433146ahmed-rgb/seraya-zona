@@ -3520,11 +3520,60 @@ export class Renderer {
   }
 
   /**
+   * Anti-overlap deduplicator for world-anchored combat callout tags:
+   *  - Strictly <= 1 main result tag per tile `(gx, gy)` (no stacked caps duplicates!)
+   *  - Higher priority (`kill` > `breach` > status/utility) replaces weaker tags on the same tile
+   *  - Neighboring tiles (`<= 1` tile apart) get vertical `slotOffsetPx` separation so labels never collide!
+   */
+  _pushDedupedFloatingText(entry) {
+    const gx = entry.gx ?? entry.x;
+    const gy = entry.gy ?? entry.y;
+    const cleanText = String(entry.text || '').trim();
+    if (!cleanText) return;
+    entry.text = cleanText;
+    const prio =
+      entry.kind === 'breach_tag'
+        ? (entry.severity === 'kill' ? 3 : 2)
+        : (entry.large ? 2 : 1);
+    entry.priority = prio;
+
+    // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)`
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ex = this.floatingTexts[i];
+      if (!ex || ex.elapsed >= ex.duration) continue;
+      const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
+      const sameText = ex.text === cleanText;
+      if (sameTile) {
+        if (sameText || (ex.priority || 1) >= prio) {
+          return; // Keep existing equal-or-higher-priority tag on this tile
+        }
+        this.floatingTexts.splice(i, 1); // Replace weaker tag with primary combat outcome
+      } else if (sameText && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
+        return; // Avoid duplicate AOE status text on adjacent tiles
+      }
+    }
+
+    // 2. Vertical stagger when an adjacent tile (`<= 1` tile away) already shows a floating label
+    let nearbyCount = 0;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ex = this.floatingTexts[i];
+      if (!ex || ex.elapsed >= ex.duration) continue;
+      if (Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
+        nearbyCount++;
+      }
+    }
+    entry.slotOffsetPx = nearbyCount * 28;
+    this.floatingTexts.push(entry);
+  }
+
+  /**
    * Spawn crisp tactical subsystem breach callout tag (replaces arcade "-70" jumping numbers).
    */
   spawnBreachTag(gx, gy, text, severity = 'breach', delayMs = 0) {
-    this.floatingTexts.push({
+    this._pushDedupedFloatingText({
       kind: 'breach_tag',
+      x: gx,
+      y: gy,
       gx,
       gy,
       text: String(text),
@@ -3540,7 +3589,7 @@ export class Renderer {
    * Spawn floating world-anchored combat text at tile (gx, gy).
    */
   spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0, durationMs = 1400) {
-    this.floatingTexts.push({
+    this._pushDedupedFloatingText({
       x: gx,
       y: gy,
       gx,
@@ -5503,6 +5552,7 @@ export class Renderer {
       const fy = ft.y ?? ft.gy;
       const sp = this.renderer3d.projectTileToScreen(state, fx, fy, 1.75 + p * 1.15);
       if (!sp || !sp.visible) continue;
+      const drawY = sp.y - (ft.slotOffsetPx || 0);
       ctx.save();
       ctx.globalAlpha = clamp(1 - p * p * 0.85, 0, 1);
       if (ft.large) {
@@ -5511,8 +5561,8 @@ export class Renderer {
         const th = 30;
         ctx.fillStyle = 'rgba(10, 12, 18, 0.94)';
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, sp.y - th * 0.5, tw, th, 6);
-        else ctx.rect(sp.x - tw * 0.5, sp.y - th * 0.5, tw, th);
+        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 6);
+        else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
         ctx.strokeStyle = ft.color || '#fbbf24';
         ctx.lineWidth = 2.0;
@@ -5520,14 +5570,14 @@ export class Renderer {
         ctx.fillStyle = ft.color || '#fef08a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ft.text, sp.x, sp.y + 0.5);
+        ctx.fillText(ft.text, sp.x, drawY + 0.5);
       } else {
         ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
-        ctx.fillText(ft.text, sp.x + 1, sp.y + 1);
+        ctx.fillText(ft.text, sp.x + 1, drawY + 1);
         ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, sp.x, sp.y);
+        ctx.fillText(ft.text, sp.x, drawY);
       }
       ctx.restore();
     }
@@ -8987,8 +9037,13 @@ export class Renderer {
    */
   showTacticalAlert(text, severity = 'danger', durationMs = 3400) {
     if (!text) return;
+    // Strip any raw grid coordinates like `(10,9)` or `[10,9]` so banners always read like human radio alerts
+    const clean = String(text)
+      .replace(/\s*(?:по\s+квадрату|at|over)\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/gi, '')
+      .replace(/\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/g, '')
+      .trim();
     this._tacticalAlert = {
-      text: String(text),
+      text: clean,
       severity,
       elapsed: 0,
       duration: durationMs

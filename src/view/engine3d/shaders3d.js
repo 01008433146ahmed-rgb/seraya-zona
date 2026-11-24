@@ -400,10 +400,10 @@ void main() {
     col += vec3(1.35, 0.46, 0.08) * emberGlow;
   }
 
-  // Atmospheric distance haze + low ground-hugging street/valley mist (0 extra samplers!)
+  // Crisp atmospheric perspective with minimal street mist so roofs, roads & vehicle silhouettes stay high-contrast (0 extra samplers!)
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.82);
-  float lowMist = smoothstep(1.42, -0.18, vWorldPos.y) * smoothstep(4.2, 23.0, dist) * 0.27;
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.34);
+  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * 0.07;
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
 
   if (uFlir > 1.5) {
@@ -443,11 +443,11 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), fogF * 0.22);
   } else {
-    // Low smoky street haze in valleys & between city blocks, then overcast aerial perspective
-    vec3 streetMistCol = mix(uFogCol, vec3(0.46, 0.50, 0.54), 0.35);
-    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.34));
+    // Subtle street depth haze without milky grey washout over open city blocks
+    vec3 streetMistCol = mix(uFogCol, vec3(0.42, 0.46, 0.50), 0.25);
+    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.10));
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
-    vec3 hazeCol = mix(uFogCol, uLightCol * 0.48, sunAlign * 0.35);
+    vec3 hazeCol = mix(uFogCol, uLightCol * 0.44, sunAlign * 0.28);
     col = mix(col, hazeCol, fogF);
   }
 
