@@ -159,7 +159,9 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
+    this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
     this._unitFacingYaw = new Map(); // uid -> current hull/squad heading yaw
+    this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
     this._trackRuts3D = []; // Persistent 3D mud track ruts behind vehicles
@@ -526,7 +528,9 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
+    this._unitAimLock.clear();
     this._unitFacingYaw.clear();
+    this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
     this._trackRuts3D = [];
@@ -1032,11 +1036,48 @@ export class Renderer3D {
 
   // ── External Gameplay Sync Hooks (Turret Tracking, Recoil, 3D VFX) ──────
 
+  /**
+   * Explicitly orient a 3D unit's hull and turret world yaw (radians, 0 = +X, +PI/2 = -Z/North).
+   * When `lockAim` is true, turret tracking stays locked to `aimYaw` without idle sway or march sweep.
+   */
+  setUnitOrientation(uid, hullYaw, aimYaw = hullYaw, { lockAim = false } = {}) {
+    if (uid == null) return;
+    if (Number.isFinite(hullYaw)) {
+      this._unitFacingYaw.set(uid, hullYaw);
+    }
+    if (Number.isFinite(aimYaw)) {
+      this._unitAimYaw.set(uid, aimYaw);
+      if (lockAim) {
+        this._unitAimLock.set(uid, aimYaw);
+      } else {
+        this._unitAimLock.delete(uid);
+      }
+    } else if (!lockAim) {
+      this._unitAimLock.delete(uid);
+    }
+  }
+
+  getUnitOrientation(uid) {
+    if (uid == null) return null;
+    const hullYaw = this._unitFacingYaw.has(uid) ? this._unitFacingYaw.get(uid) : null;
+    const locked = this._unitAimLock.has(uid);
+    const aimYaw = locked
+      ? this._unitAimLock.get(uid)
+      : (this._unitAimYaw.has(uid) ? this._unitAimYaw.get(uid) : hullYaw);
+    let turretYaw = (hullYaw != null && aimYaw != null) ? (aimYaw - hullYaw) : 0;
+    while (turretYaw > Math.PI) turretYaw -= Math.PI * 2;
+    while (turretYaw < -Math.PI) turretYaw += Math.PI * 2;
+    return { hullYaw, aimYaw, turretYaw, locked };
+  }
+
   recordUnitFire(attackerUid, fromX, fromY, toX, toY, meta = {}) {
     if (attackerUid != null && fromX != null && toX != null) {
       const yaw = Math.atan2(-(toY - fromY), toX - fromX);
       this._unitAimYaw.set(attackerUid, yaw);
-      this._unitRecoil.set(attackerUid, { amt: 0.24, age: 0 });
+      if (this._unitAimLock.has(attackerUid)) {
+        this._unitAimLock.set(attackerUid, yaw);
+      }
+      this._unitRecoil.set(attackerUid, { amt: meta.spriteType === 'tnk' ? 0.34 : 0.24, age: 0 });
     }
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
@@ -1057,6 +1098,7 @@ export class Renderer3D {
             toX,
             toY,
             heavy: isHeavy,
+            isTankCannon: meta.spriteType === 'tnk' || Boolean(meta.isTankCannon),
             spawnedVfx: false,
             elapsed: -f * 68,
             duration: 185
@@ -2913,6 +2955,10 @@ export class Renderer3D {
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive || uiState.isPanorama);
     const sel = getSelectedUnit(state);
     this._lastVisibleGarrisonIds = new Set();
+    this._lastRenderInfantryPositions = [];
+    const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
+    const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
+    const demoBdaTy = demoFpvBdaActive ? this._fpvCam.toY : -999;
     const units = state.units || [];
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -2920,6 +2966,15 @@ export class Renderer3D {
       if (activeGhostUids.has(u.uid)) continue;
       // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
       if (flyStep.hideEnemies && u.team !== 'player') continue;
+      // Scene 5 Objective-Control BDA guard: NEVER render bystander foot soldiers / elevated building garrisons
+      // floating near the detonating target tank in the 4.0X overhead recon frame!
+      if (demoFpvBdaActive && u.uid !== this._fpvCam?.targetUid) {
+        const uDefBda = UNIT_TYPES[u.typeId];
+        const distBda = Math.hypot(u.x - demoBdaTx, u.y - demoBdaTy);
+        if (distBda <= 6.5 && (uDefBda?.chassis === 'foot' || uDefBda?.chassis === 'uav_crew')) {
+          continue;
+        }
+      }
       const isVisible =
         revealAll ||
         u.team === 'player' ||
@@ -3032,7 +3087,10 @@ export class Renderer3D {
             march.curYaw = marchYaw;
             this._unitFacingYaw.set(u.uid, marchYaw);
 
-            if (vk.turretWorldYaw !== null) {
+            if (this._unitAimLock.has(u.uid)) {
+              this._unitAimYaw.set(u.uid, this._unitAimLock.get(u.uid));
+              marchTurretSweep = 0;
+            } else if (vk.turretWorldYaw !== null) {
               this._unitAimYaw.set(u.uid, vk.turretWorldYaw);
             }
             if (vk.emitBlackDiesel && !march.blackDieselFired) {
@@ -3235,17 +3293,26 @@ export class Renderer3D {
         }
       }
 
-      // Turret tracking (during Flyover, turrets steadily sweep their fire sector; in battle aims at hover/watch arc)
+      // Turret tracking (during Flyover, turrets steadily sweep their fire sector; locked demo aims stay dead-on!)
       let turretYaw = stagedPose
         ? Math.sin(timeSec * 0.72 + (u.uid || 1) * 1.4) * 0.24
         : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
-      if (!stagedPose && sel && sel.uid === u.uid && state.hoverTile) {
-        const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
-        this._unitAimYaw.set(u.uid, aimWorld);
+      if (this._unitAimLock.has(u.uid)) {
+        const lockedYaw = this._unitAimLock.get(u.uid);
+        this._unitAimYaw.set(u.uid, lockedYaw);
+        turretYaw = lockedYaw - baseYaw;
+        marchTurretSweep = 0;
+      } else {
+        if (!stagedPose && sel && sel.uid === u.uid && state.hoverTile) {
+          const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
+          this._unitAimYaw.set(u.uid, aimWorld);
+        }
+        if (!stagedPose && this._unitAimYaw.has(u.uid)) {
+          turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
+        }
       }
-      if (!stagedPose && this._unitAimYaw.has(u.uid)) {
-        turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
-      }
+      while (turretYaw > Math.PI) turretYaw -= Math.PI * 2;
+      while (turretYaw < -Math.PI) turretYaw += Math.PI * 2;
       let recoil = 0;
       const recState = this._unitRecoil.get(u.uid);
       if (recState) {
@@ -3302,6 +3369,20 @@ export class Renderer3D {
           }
           worldSoldierPoses = ringPoses;
           hideSquadStaticGear = true;
+        }
+      }
+
+      // Record rendered foot/crew positions for anti-floating-soldier inspection (especially during Scene 5 BDA)
+      if (def?.chassis === 'foot' || def?.chassis === 'uav_crew') {
+        if (Array.isArray(worldSoldierPoses) && worldSoldierPoses.length > 0) {
+          for (let sp = 0; sp < worldSoldierPoses.length; sp++) {
+            const p = worldSoldierPoses[sp];
+            if (p && !p.hidden) {
+              this._lastRenderInfantryPositions.push({ uid: u.uid, x: u.x, y: u.y, wy: p.wy });
+            }
+          }
+        } else {
+          this._lastRenderInfantryPositions.push({ uid: u.uid, x: u.x, y: u.y, wy: wy + airLift });
         }
       }
 
@@ -4587,7 +4668,9 @@ export class Renderer3D {
           const len = Math.hypot(dx, dz) || 1;
           const dirX = dx / len;
           const dirZ = dz / len;
-          this.vfx.spawnMuzzleFlash(x0 + dirX * 0.92, y0 + 0.56, z0 + dirZ * 0.92, dirX, 0.08, dirZ, fx.heavy !== false);
+          const muzzleDist = fx.isTankCannon ? 1.82 : 0.92;
+          const muzzleY = fx.isTankCannon ? 0.48 : 0.56;
+          this.vfx.spawnMuzzleFlash(x0 + dirX * muzzleDist, y0 + muzzleY, z0 + dirZ * muzzleDist, dirX, 0.04, dirZ, fx.heavy !== false);
         }
       } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'tracer') {
         const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));

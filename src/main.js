@@ -5708,6 +5708,11 @@ export class GameLoop {
       scene1Apc.x = duel3.apcPos.x;
       scene1Apc.y = duel3.apcPos.y;
       actors.scene1TargetPos = { x: duel3.apcPos.x, y: duel3.apcPos.y };
+      const r3dInit = this.renderer?.renderer3d;
+      const avenueYawInit = Math.atan2(-(duel3.apcPos.y - duel3.tankStart.y), duel3.apcPos.x - duel3.tankStart.x);
+      actors.scene3AvenueYaw = avenueYawInit;
+      r3dInit?.setUnitOrientation?.(heroTank.uid, avenueYawInit, avenueYawInit + 0.044, { lockAim: true });
+      r3dInit?.setUnitOrientation?.(scene1Apc.uid, avenueYawInit + Math.PI, avenueYawInit + Math.PI, { lockAim: true });
     }
 
     // Scene 1 Guard: strictly separate Supply Truck & ALL Tanks (and all alive units) onto distinct non-overlapping tiles!
@@ -6050,7 +6055,23 @@ export class GameLoop {
     }
 
     // ── SCENE 3 (18.0 – 27.0s): Heavy MBT Avenue Push -> Clean Open-Street LOS (4..5 tiles, ZERO buildings between barrel & APC!) ──
-    if (demo.stage < 4 && sec >= 18.15) {
+    if (sec >= 18.0 && sec < 27.0 && heroTank) {
+      const duel3 = demo.scene3Duel || resolveScene3CleanAvenueDuel(this.state);
+      demo.scene3Duel = duel3;
+      const tx3 = scene1Apc ? duel3.apcPos.x : demo.scene1TargetPos.x;
+      const ty3 = scene1Apc ? duel3.apcPos.y : demo.scene1TargetPos.y;
+      const avenueYaw = Math.atan2(-(ty3 - duel3.tankStart.y), tx3 - duel3.tankStart.x);
+      demo.scene3AvenueYaw = avenueYaw;
+      // Smooth 2.5° -> 0.0° fine gun-laying settle onto dead-center of enemy APC right before "Огонь!" (error strictly < 3° from t=0.0s!)
+      const fineU = Math.max(0, Math.min(1, (sec - 19.2) / 1.75));
+      const fineSmooth = fineU * fineU * (3 - 2 * fineU);
+      const fineLeadRad = sec >= 21.0 ? 0.0 : (2.5 * Math.PI / 180) * (1 - fineSmooth);
+      r3d?.setUnitOrientation?.(heroTank.uid, avenueYaw, avenueYaw + fineLeadRad, { lockAim: true });
+      if (scene1Apc && scene1Apc.alive) {
+        r3d?.setUnitOrientation?.(scene1Apc.uid, avenueYaw + Math.PI, avenueYaw + Math.PI, { lockAim: true });
+      }
+    }
+    if (demo.stage < 4 && sec >= 18.0) {
       demo.stage = 4;
       this.playTacticalRadio('demo_s3_tank', { isDemo: true });
       r3d?.skipDuelCam?.();
@@ -6064,6 +6085,9 @@ export class GameLoop {
         }
         const startPos = { x: duel3.tankStart.x, y: duel3.tankStart.y };
         const firePos = { x: duel3.tankFire.x, y: duel3.tankFire.y };
+        const avenueYaw = Math.atan2(-(duel3.apcPos.y - startPos.y), duel3.apcPos.x - startPos.x);
+        demo.scene3AvenueYaw = avenueYaw;
+        r3d?.setUnitOrientation?.(heroTank.uid, avenueYaw, avenueYaw + (2.5 * Math.PI / 180), { lockAim: true });
         heroTank.x = firePos.x;
         heroTank.y = firePos.y;
         if (startPos.x !== firePos.x || startPos.y !== firePos.y) {
@@ -6078,6 +6102,8 @@ export class GameLoop {
       if (heroTank) {
         const tx = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
         const ty = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
+        const fireYaw = Math.atan2(-(ty - heroTank.y), tx - heroTank.x);
+        r3d?.setUnitOrientation?.(heroTank.uid, fireYaw, fireYaw, { lockAim: true });
         const apcSnap = this._capturePreStrikeTarget(scene1Apc, tx, ty);
         if (scene1Apc) {
           scene1Apc.alive = false;
@@ -6086,7 +6112,7 @@ export class GameLoop {
         if (apcSnap) {
           this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
         }
-        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk' });
+        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk', isTankCannon: true });
         soundEngine.playShot('kinetic', 'tnk', { pan: this._tilePan(heroTank.x, heroTank.y) });
         this._scheduleDemoTimer(() => {
           r3d?.spawnExplosion3D(tx, ty, 1.55, true);
@@ -6205,12 +6231,32 @@ export class GameLoop {
       const tgt = scene3Tank || getAliveUnits(this.state, 'enemy').find((u) => !getUnitType(u.typeId)?.staticObj);
       const centerT = demo.fpvCenterTargetPos || { x: Math.floor(this.state.width * 0.5), y: Math.floor(this.state.height * 0.5) };
       if (op && tgt) {
-        // Keep central intersection 100% clear of bystander vehicles so nothing overlaps or drives through the burning tank!
+        // Clear stale marches/ghosts/pickups and relocate ALL bystander units within <= 6.5 tiles of the BDA intersection
+        // onto open far-edge ground tiles so ZERO floating infantry / building garrison soldiers appear next to the burning tank!
+        if (r3d) {
+          r3d._unitMarches?.clear?.();
+          r3d._preStrikeGhosts = [];
+          r3d._pickupScenes = [];
+          r3d._activeGarrisonFire = [];
+        }
+        const findFarOpenGround = (excludeUid) => {
+          for (let ry = this.state.height - 1; ry >= 0; ry--) {
+            for (let rx = 0; rx < this.state.width; rx++) {
+              if (Math.hypot(rx - centerT.x, ry - centerT.y) < 6.5) continue;
+              const rtl = getTile(this.state, rx, ry);
+              if (!rtl || rtl.type === 'building' || rtl.type === 'urban_block' || rtl.type === 'ruins' || rtl.type === 'water') continue;
+              const occ = getUnitAt(this.state, rx, ry);
+              if (!occ || occ.uid === excludeUid) return { x: rx, y: ry };
+            }
+          }
+          return { x: 0, y: this.state.height - 1 };
+        };
         for (const u of this.state.units || []) {
           if (!u || !u.alive || u.uid === tgt.uid) continue;
-          if (Math.hypot(u.x - centerT.x, u.y - centerT.y) <= 2.2) {
-            u.x = clampVal(centerT.x - 4, 1, this.state.width - 2);
-            u.y = clampVal(centerT.y + 3, 1, this.state.height - 2);
+          if (Math.hypot(u.x - centerT.x, u.y - centerT.y) <= 6.5) {
+            const safeFar = findFarOpenGround(u.uid);
+            u.x = safeFar.x;
+            u.y = safeFar.y;
           }
         }
         tgt.alive = true;
