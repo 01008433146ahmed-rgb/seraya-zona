@@ -5995,13 +5995,10 @@ export class GameLoop {
       r3d?.skipStoryMoveCam?.();
       if (heroMortar) {
         const flightMs = Math.round(DEMO_SCENE2_FLIGHT_SEC * 1000); // 2150ms -> detonation at 12.00s!
-        const tx2 = scene2Tank ? scene2Tank.x : (demo.mortarAdjEnemyPos?.x ?? bldg.x);
-        const ty2 = scene2Tank ? scene2Tank.y : (demo.mortarAdjEnemyPos?.y ?? bldg.y);
-        const tankSnap = scene2Tank ? this._capturePreStrikeTarget(scene2Tank, tx2, ty2) : null;
-        if (tankSnap) {
-          this.renderer.registerPreStrikeTarget({ ...tankSnap, killed: true }, flightMs + 120);
-          scene2Tank.alive = false;
-          scene2Tank.hp = 0;
+        // Scene 2: single mortar shell hits STRICTLY the 1 targeted high-rise tile (`bldg`) — NEVER damages/kills the tank behind the building!
+        if (scene2Tank) {
+          scene2Tank.alive = true;
+          scene2Tank.hp = Math.max(scene2Tank.hp || 100, 100);
         }
         r3d?.recordUnitFire(heroMortar.uid, heroMortar.x, heroMortar.y, bldg.x, bldg.y, {
           warhead: 'he_area',
@@ -6012,16 +6009,17 @@ export class GameLoop {
         this._scheduleDemoTimer(() => {
           if (demo._scene2Detonated) return;
           demo._scene2Detonated = true;
+          demo._scene2Explosions = (demo._scene2Explosions || 0) + 1;
           const tile = getTile(this.state, bldg.x, bldg.y);
           if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
             tile.type = 'ruins';
             tile.damaged = true;
             r3d?.invalidateTerrain?.();
           }
-          // Single crisp mortar detonation (ZERO secondary/duplicate explosion!)
+          // Strictly ONE grey-concrete dust & rubble collapse on the targeted high-rise (zero damage to tank behind it!)
           r3d?.spawnStructureCollapse3D?.(bldg.x, bldg.y, false);
-          r3d?.spawnExplosion3D(bldg.x, bldg.y, 1.85, false);
-          soundEngine.playExplosion(1.65, { pan: this._tilePan(bldg.x, bldg.y) });
+          soundEngine.playStructureCollapse(false, this._tilePan(bldg.x, bldg.y));
+          soundEngine.playExplosion(1.55, { pan: this._tilePan(bldg.x, bldg.y) });
         }, flightMs);
       }
     }
@@ -6149,21 +6147,29 @@ export class GameLoop {
         }, 720);
       }
     }
-    if (demo.stage < 8 && sec >= 32.35) {
+    if (demo.stage < 8 && sec >= 32.05) {
       demo.stage = 8;
       if (heroCacheSquad) {
         const tgt4X = scene4Enemy ? scene4Enemy.x : clampVal(cacheP.x, 2, this.state.width - 3);
-        const tgt4Y = scene4Enemy ? scene4Enemy.y : clampVal(cacheP.y - 4, 2, this.state.height - 3);
+        const tgt4Y = scene4Enemy ? scene4Enemy.y : clampVal(cacheP.y - 3, 2, this.state.height - 3);
+        if (scene4Enemy) {
+          scene4Enemy.alive = true;
+          scene4Enemy.hp = Math.max(scene4Enemy.hp || 100, 100);
+          const s4Snap = this._capturePreStrikeTarget(scene4Enemy, tgt4X, tgt4Y);
+          if (s4Snap) this.renderer.registerPreStrikeTarget({ ...s4Snap, killed: true }, 740);
+          scene4Enemy.alive = false;
+          scene4Enemy.hp = 0;
+        }
         r3d?.recordUnitFire(heroCacheSquad.uid, cacheP.x, cacheP.y, tgt4X, tgt4Y, { warhead: 'top_attack', spriteType: 'atg' });
         soundEngine.playShot('top_attack', 'atg', { pan: this._tilePan(cacheP.x, cacheP.y) });
         this._scheduleDemoTimer(() => {
-          r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.40, true);
-          soundEngine.playExplosion(1.35, { pan: this._tilePan(tgt4X, tgt4Y) });
-        }, 680);
+          r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.55, true);
+          soundEngine.playExplosion(1.45, { pan: this._tilePan(tgt4X, tgt4Y) });
+        }, 720);
       }
     }
 
-    // ── SCENE 5 (36.0 – 44.0s): 17m 1st-Person FPV Dive -> 0.3s NO VIDEO SIGNAL White Noise -> Overhead Recon Drone BDA! ──
+    // ── SCENE 5 (36.0 – 46.5s): 17m 1st-Person FPV Dive -> 0.3s NO VIDEO SIGNAL -> Overhead Recon Drone BDA (full unclipped speech!) ──
     if (demo.stage < 9 && sec >= 36.02) {
       demo.stage = 9;
       r3d?.skipDuelCam?.();
@@ -6202,12 +6208,11 @@ export class GameLoop {
           inEwZone: true,
           cinemaDemoActive: true,
           startAltM: 17.0,
-          flightDurationMs: 3680,
+          flightDurationMs: 4250,
           staticCutMs: 300,
-          bdaHoldMs: 3980,
+          bdaHoldMs: 5850,
           onContactCut: () => {
             if (this._cinemaDemo) this._cinemaDemo._cutS5Voice = true;
-            // NEVER cut active voice mid-sentence! Let `demo_s5_fpv_in` finish cleanly; `demo_s5_bda` queues after +0.28s air pause.
           },
           onBdaStart: () => {
             if (this._cinemaDemo?.active && !this._cinemaDemo._voicedS5Bda) {
@@ -6219,7 +6224,7 @@ export class GameLoop {
         });
       }
     }
-    if (!demo._voicedS5Bda && sec >= 40.02) {
+    if (!demo._voicedS5Bda && sec >= 40.65) {
       demo._voicedS5Bda = true;
       this.playTacticalRadio('demo_s5_bda', { isDemo: true });
     }

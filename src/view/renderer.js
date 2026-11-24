@@ -8804,6 +8804,8 @@ export class Renderer {
   }
 
   _computeEwInterference(state) {
+    // Keep Demo Scenes 1–4 100% clean (Scene 5 FPV static is rendered exclusively inside `_renderInWorldFpvHud`)
+    if (this._lastUiState?.isDemoMode || this._lastUiState?.cinemaDemoActive) return 0;
     let intensity = 0;
     if (this._ewGlitchMs > 0) {
       intensity = Math.max(intensity, clamp(this._ewGlitchMs / 950, 0.25, 0.92));

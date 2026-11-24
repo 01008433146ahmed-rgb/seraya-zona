@@ -22,7 +22,7 @@ import { getUnitType } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { clamp, lerp } from './engine3d/math3d.js';
 
-export const DEMO_LOOP_SEC = 44.0;
+export const DEMO_LOOP_SEC = 46.5;
 export const DEMO_FADE_SEC = 0.40;
 export const DEMO_PAYOFF_HOLD_SEC = 1.60;
 export const DEMO_MAX_DRIFT_RAD_PER_SEC = (1.15 * Math.PI) / 180; // Strictly <= 1.2 deg/sec inside every scene!
@@ -35,7 +35,7 @@ export const DEMO_SCENES = Object.freeze([
   Object.freeze({ id: 'mortar_reel',  num: 2, start: 9.0,  end: 18.0, captionKey: 'demo.caption_mortar_load', shortKey: 'demo.scene_short_2' }),
   Object.freeze({ id: 'tank_push',    num: 3, start: 18.0, end: 27.0, captionKey: 'demo.caption_1',           shortKey: 'demo.scene_short_3' }),
   Object.freeze({ id: 'cache_pry',    num: 4, start: 27.0, end: 36.0, captionKey: 'demo.caption_cache',       shortKey: 'demo.scene_short_4' }),
-  Object.freeze({ id: 'fpv_hunt',     num: 5, start: 36.0, end: 44.0, captionKey: 'demo.caption_5',           shortKey: 'demo.scene_short_5' })
+  Object.freeze({ id: 'fpv_hunt',     num: 5, start: 36.0, end: 46.5, captionKey: 'demo.caption_5',           shortKey: 'demo.scene_short_5' })
 ]);
 
 function smoothstep(a, b, x) {
@@ -645,9 +645,9 @@ export function evaluateDemoFrame(state, demo, rawSec, livePosFn = null) {
     const sqPos = resolvePos(demo.heroCacheSquadId, cacheP);
     const ePos = resolvePos(demo.scene4EnemyId, demo.scene4TargetPos);
     const u = smoothstep(27.0, 29.0, sec);
-    const firedAtgm = sec >= 32.8;
-    const tx = firedAtgm ? lerp(cacheP.x, ePos.x, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.x, cacheP.x, u);
-    const ty = firedAtgm ? lerp(cacheP.y, ePos.y, smoothstep(32.8, 34.4, sec)) : lerp(sqPos.y, cacheP.y, u);
+    const firedAtgm = sec >= 32.0;
+    const tx = firedAtgm ? lerp(cacheP.x, ePos.x, smoothstep(32.0, 33.0, sec)) : lerp(sqPos.x, cacheP.x, u);
+    const ty = firedAtgm ? lerp(cacheP.y, ePos.y, smoothstep(32.0, 33.0, sec)) : lerp(sqPos.y, cacheP.y, u);
     const clamped4 = clampDemoUrbanFocus(state, tx, ty);
     const yaw = baseYaws[3] + localSec * DEMO_MAX_DRIFT_RAD_PER_SEC * 0.85;
     return {
