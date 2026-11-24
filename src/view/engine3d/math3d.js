@@ -628,6 +628,8 @@ export class TacticalCamera3D {
     this.pitch = TACTICAL_HOME_PITCH_RAD; // ~26° live tactical horizon overview
     this.distance = DEFAULT_TACTICAL_DIST;
     this.fovDeg = 42;
+    this.near = 1.5; // High Z-buffer precision across distant Bakhmut blocks (strictly >= 1.5, far <= 450)
+    this.far = 360;
 
     // Saved per-map "home" command pose for C key camera reset
     this.homeTargetGx = 7;
@@ -760,7 +762,7 @@ export class TacticalCamera3D {
       cz + Math.cos(yaw) * cosP * dist
     ];
     const aspect = Math.max(0.1, (viewportW || 1280) / Math.max(1, viewportH || 720));
-    const proj = mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 260);
+    const proj = mat4Perspective(this.fovDeg * DEG2RAD, aspect, this.near || 1.5, this.far || 360);
     const view = mat4LookAt(eye, [cx, cy, cz], [0, 1, 0]);
     return mat4Mul(proj, view);
   }
@@ -1141,7 +1143,7 @@ export class TacticalCamera3D {
     this.eyePos = [ex, ey, ez];
 
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective(this.fovDeg * DEG2RAD, aspect, 0.4, 260, this.projMat);
+    mat4Perspective(this.fovDeg * DEG2RAD, aspect, this.near || 1.5, this.far || 360, this.projMat);
     mat4LookAt(this.eyePos, [this.targetX, this.targetY, this.targetZ], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);

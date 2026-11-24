@@ -4061,12 +4061,15 @@ export class Renderer3D {
         const pulse = side === 'neutral' ? 0.14 : (0.52 + 0.18 * Math.sin(timeSec * 4.2 + gx * 0.7 + gy * 1.1));
         gl.uniform1f(P.u.uEmissive, pulse);
         if (perimBuf && perimBuf.count > 0) {
-          const pMat = mat4TRS(swx, swy, swz, 0, 0, 0, 1, 1, 1);
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-2.0, -2.0);
+          const pMat = mat4TRS(swx, swy + 0.042, swz, 0, 0, 0, 1, 1, 1);
           mat4Mul(this.camera.vpMat, pMat, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, pMat);
           gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
           this._bindPbrAttribs(P, perimBuf);
           gl.drawArrays(gl.TRIANGLES, 0, perimBuf.count);
+          gl.disable(gl.POLYGON_OFFSET_FILL);
         }
         if (beaconBuf && beaconBuf.count > 0) {
           const bMat = mat4TRS(swx + beaconOx, roofWorldY, swz + beaconOz, 0, 0, 0, 1, 1, 1);
@@ -4236,10 +4239,13 @@ export class Renderer3D {
     const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay || duelStep.hideTacticalOverlay || storyStep.hideTacticalOverlay);
     const ovBatch = this.cache._map.get('ov:batch');
     if (ovBatch && ovBatch.count > 0 && !hideOverlay) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-2.0, -2.0);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovBatch);
       gl.drawArrays(gl.TRIANGLES, 0, ovBatch.count);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
     // Volumetric 3D Violet EW Jammer Domes (strictly hidden during Pre-Battle Flyover!)
@@ -4938,8 +4944,10 @@ export class Renderer3D {
     gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
-    // 1. Persistent 3D Muddy Tank/APC Track Ruts stamped into roads & soil
+    // 1. Persistent 3D Muddy Tank/APC Track Ruts stamped into roads & soil (polygonOffset anti-Z-fighting!)
     if (rutMesh && this._trackRuts3D.length > 0) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-2.0, -2.0);
       this._bindPbrAttribs(P, rutMesh);
       gl.uniform1f(P.u.uEmissive, 0.0);
       gl.uniform3f(P.u.uTint, 0.85, 0.80, 0.76);
@@ -4950,7 +4958,7 @@ export class Renderer3D {
         const [x0, y0, z0] = tileToWorld3D(r.ax, r.ay, eA);
         const [x1, y1, z1] = tileToWorld3D(r.gx, r.gy, eB);
         const mx = (x0 + x1) * 0.5;
-        const my = (y0 + y1) * 0.5 + 0.018;
+        const my = (y0 + y1) * 0.5 + 0.068;
         const mz = (z0 + z1) * 0.5;
         if (!frustumIntersectsSphere(this.camera.frustum, mx, my, mz, 1.8)) continue;
         const rMod = mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0);
@@ -4959,6 +4967,7 @@ export class Renderer3D {
         gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
         gl.drawArrays(gl.TRIANGLES, 0, rutMesh.count);
       }
+      gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
     // 2. Phase 3 Physical Road Logistics (strictly blocked near active vehicles, burning wrecks & Cinema Demo / FPV!)

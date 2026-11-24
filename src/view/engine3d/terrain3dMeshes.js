@@ -1490,22 +1490,22 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const edgeMarkCol = [0.56, 0.58, 0.56];
 
         if (horiz || !vert) {
-          // Crushed gravel & mud transition shoulder beneath asphalt so tile edges blend seamlessly!
-          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.013, shoulderCol, 0.09);
+          // Crushed gravel & mud transition shoulder beneath asphalt (delta Y >= 0.036 between base -> asphalt -> markings!)
+          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.014, shoulderCol, 0.09);
           // Two conforming asphalt halves meeting smoothly across tile edges & gentle hills!
-          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.025, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.025, pal.road, 0.30);
-          // Worn white shoulder edge stripes
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.026, sampleGroundY, 0.033, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.050, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.050, pal.road, 0.30);
+          // Worn white shoulder edge stripes (+0.036 above asphalt to eliminate distant Z-fighting!)
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.026, sampleGroundY, 0.086, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.026, sampleGroundY, 0.086, edgeMarkCol, 0.25);
           // Deep muddy wheel ruts with glossy rainwater reflection streak inside each track!
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.105, sampleGroundY, 0.036, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.105, sampleGroundY, 0.036, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.042, sampleGroundY, 0.039, [0.10, 0.13, 0.16], 0.94);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.042, sampleGroundY, 0.039, [0.10, 0.13, 0.16], 0.94);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.105, sampleGroundY, 0.088, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.105, sampleGroundY, 0.088, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.042, sampleGroundY, 0.092, [0.10, 0.13, 0.16], 0.94);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.042, sampleGroundY, 0.092, [0.10, 0.13, 0.16], 0.94);
           // Weathered centerline dash
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx - 0.38, cz, cx + 0.38, cz, 0.036, sampleGroundY, 0.040, [0.58, 0.52, 0.30], 0.26);
+            addConformingRoadQuad(solid, cx - 0.38, cz, cx + 0.38, cz, 0.036, sampleGroundY, 0.090, [0.58, 0.52, 0.30], 0.26);
           }
           // Metal highway guardrails along open/bridge-approach straightaways
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 0))) {
@@ -1516,17 +1516,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
         if (vert) {
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.015, shoulderCol, 0.09);
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, 0.028, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, 0.028, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.026, sampleGroundY, 0.035, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.105, sampleGroundY, 0.038, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.105, sampleGroundY, 0.038, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.042, sampleGroundY, 0.041, [0.10, 0.13, 0.16], 0.94);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.042, sampleGroundY, 0.041, [0.10, 0.13, 0.16], 0.94);
+          const vertAsphY = isIntersection ? 0.056 : 0.050;
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.018, shoulderCol, 0.09);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, pal.road, 0.30);
+          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.026, sampleGroundY, vertAsphY + 0.036, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.026, sampleGroundY, vertAsphY + 0.036, edgeMarkCol, 0.25);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.105, sampleGroundY, vertAsphY + 0.038, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.105, sampleGroundY, vertAsphY + 0.038, [0.11, 0.095, 0.08], 0.38);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.042, sampleGroundY, vertAsphY + 0.042, [0.10, 0.13, 0.16], 0.94);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.042, sampleGroundY, vertAsphY + 0.042, [0.10, 0.13, 0.16], 0.94);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx, cz - 0.38, cx, cz + 0.38, 0.036, sampleGroundY, 0.042, [0.58, 0.52, 0.30], 0.26);
+            addConformingRoadQuad(solid, cx, cz - 0.38, cx, cz + 0.38, 0.036, sampleGroundY, vertAsphY + 0.040, [0.58, 0.52, 0.30], 0.26);
           }
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 1))) {
             addRoadGuardrail3D(solid, cx + 0.78, cz - 0.86, cx + 0.78, cz + 0.86, sampleGroundY);
@@ -1536,13 +1537,13 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
-        // Urban crosswalk zebra stripes at intersections / city blocks
+        // Urban crosswalk zebra stripes cleanly elevated (>= +0.038 above asphalt!) at intersections / city blocks
         if (nearUrban && (isIntersection || (gx + gy) % 4 === 0)) {
           for (let s = -0.36; s <= 0.37; s += 0.18) {
             if (vert) {
-              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.045, sampleGroundY, 0.043, [0.58, 0.59, 0.57], 0.24);
+              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.045, sampleGroundY, 0.096, [0.58, 0.59, 0.57], 0.24);
             } else {
-              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.045, sampleGroundY, 0.043, [0.58, 0.59, 0.57], 0.24);
+              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.045, sampleGroundY, 0.096, [0.58, 0.59, 0.57], 0.24);
             }
           }
         }
@@ -1551,14 +1552,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         if ((gx * 7 + gy * 11 + rngBase) % 5 === 0) {
           const sx = cx + (rng() - 0.5) * 0.48;
           const sz = cz + (rng() - 0.5) * 0.48;
-          addAsphaltShellScar3D(solid, sx, sampleGroundY(sx, sz), sz, rng);
+          addAsphaltShellScar3D(solid, sx, sampleGroundY(sx, sz) + 0.042, sz, rng);
         }
 
         // Reflective rainwater puddle on wet asphalt
         if ((gx * 3 + gy * 5) % 4 === 0) {
           const px = cx + (rng() - 0.5) * 0.55;
           const pz = cz + (rng() - 0.5) * 0.45;
-          solid.addCylinder(px, sampleGroundY(px, pz) + 0.038, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
+          solid.addCylinder(px, sampleGroundY(px, pz) + 0.088, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
         }
 
         // Frontline Checkpoints at intersections & bridgeheads (FBS concrete blocks + hedgehogs + sandbags + road signs!)

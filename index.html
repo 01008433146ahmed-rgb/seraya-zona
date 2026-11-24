@@ -334,36 +334,6 @@
         <button class="btn btn-sm btn-next-squad" id="hud-active-units" type="button"></button>
         <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
-        <div class="gfx-popover-wrap" id="gfx-eu4-bar">
-          <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">
-            <svg class="btn-svg-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span id="btn-gfx-popover-lbl">Графика: УЛЬТРА 3D</span>
-            <svg class="btn-svg-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="gfx-popover-menu hidden" id="gfx-popover-menu" role="menu">
-            <div class="gfx-pop-sec-label" id="gfx-pop-preset-lbl">КАЧЕСТВО ГРАФИКИ</div>
-            <div class="gfx-pop-presets" role="group">
-              <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
-              <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
-              <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
-            </div>
-            <div class="gfx-pop-sec-label" id="gfx-pop-cams-lbl">ЭКШЕН-КАМЕРЫ</div>
-            <div class="gfx-pop-toggles">
-              <button class="btn btn-sm active-toggle" id="gfx-pop-movecam" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="gfx-pop-duelcam" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="gfx-pop-fpv" type="button"></button>
-            </div>
-            <div class="gfx-pop-perf" id="gfx-live-fps">60 FPS • 16 ms</div>
-          </div>
-        </div>
-        <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
-        <button class="btn btn-sm btn-battle-guide" id="btn-battle-guide" type="button" title="Механика боя">
-          <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
-          <span id="btn-battle-guide-lbl">Механика боя</span>
-        </button>
-        <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
-        <button class="btn btn-sm btn-conveyor-mode active-toggle" id="btn-conveyor-mode" type="button">Конвейер: Строгий</button>
-        <button class="btn btn-sm btn-rear-supply active-toggle" id="btn-rear-supply-toggle" type="button">🚚 Тыл: Авто</button>
         <div class="autobattle-cmd-wrap" id="autobattle-cmd-wrap">
           <button class="btn btn-sm btn-autobattle-toggle" id="btn-autobattle-toggle" type="button"></button>
           <select class="autobattle-doc-select" id="select-autobattle-doc" aria-label="Doctrine">
@@ -382,10 +352,40 @@
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group cmd-right-group">
-          <button class="btn btn-sm btn-audio-header" id="btn-audio-mode" type="button">🔊 Звук / Рация: Все</button>
+          <button class="btn btn-sm btn-audio-header" id="btn-audio-mode" type="button">🔊 Звук</button>
           <div class="cmd-more-wrap">
-            <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button"></button>
+            <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button">⚙ Опции</button>
             <div class="cmd-more-panel" id="cmd-more-panel">
+              <div class="gfx-popover-wrap" id="gfx-eu4-bar">
+                <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">
+                  <svg class="btn-svg-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span id="btn-gfx-popover-lbl">Графика: УЛЬТРА 3D</span>
+                  <svg class="btn-svg-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="gfx-popover-menu hidden" id="gfx-popover-menu" role="menu">
+                  <div class="gfx-pop-sec-label" id="gfx-pop-preset-lbl">КАЧЕСТВО ГРАФИКИ</div>
+                  <div class="gfx-pop-presets" role="group">
+                    <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
+                    <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
+                    <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
+                  </div>
+                  <div class="gfx-pop-sec-label" id="gfx-pop-cams-lbl">ЭКШЕН-КАМЕРЫ</div>
+                  <div class="gfx-pop-toggles">
+                    <button class="btn btn-sm active-toggle" id="gfx-pop-movecam" type="button"></button>
+                    <button class="btn btn-sm active-toggle" id="gfx-pop-duelcam" type="button"></button>
+                    <button class="btn btn-sm active-toggle" id="gfx-pop-fpv" type="button"></button>
+                  </div>
+                  <div class="gfx-pop-perf" id="gfx-live-fps">60 FPS • 16 ms</div>
+                </div>
+              </div>
+              <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
+              <button class="btn btn-sm btn-battle-guide" id="btn-battle-guide" type="button" title="Механика боя">
+                <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
+                <span id="btn-battle-guide-lbl">Механика боя</span>
+              </button>
+              <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
+              <button class="btn btn-sm btn-conveyor-mode active-toggle" id="btn-conveyor-mode" type="button">Конвейер: Строгий</button>
+              <button class="btn btn-sm btn-rear-supply active-toggle" id="btn-rear-supply-toggle" type="button">🚚 Тыл: Авто</button>
               <button class="btn btn-sm active-toggle" id="btn-beginner-mode" type="button"></button>
               <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
               <button class="btn btn-sm active-toggle" id="btn-flyover-toggle" type="button"></button>

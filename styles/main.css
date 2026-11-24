@@ -4800,18 +4800,58 @@ button, select {
 }
 
 .btn-more-settings {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: rgba(30, 41, 59, 0.92) !important;
   border: 1px solid rgba(148, 163, 184, 0.45) !important;
   color: #e2e8f0 !important;
   font-weight: 700;
+  white-space: nowrap;
 }
 
-/* In Commander (Pro) mode, show all secondary toggles inline as before */
+/* Compact unified Options dropdown in ALL UI modes so #cmd-bar NEVER overflows 1920px! */
 .cmd-more-panel {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 95;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 260px;
+  max-height: min(76vh, 620px);
+  overflow-y: auto;
+  padding: 10px;
+  background: rgba(10, 16, 26, 0.97);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  border-radius: 8px;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.65);
+}
+
+.cmd-more-panel.open {
+  display: flex;
+}
+
+.cmd-more-panel .btn,
+.cmd-more-panel .gfx-popover-wrap,
+.cmd-more-panel .btn-gfx-popover {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 6px 10px;
+}
+
+.cmd-more-panel .gfx-popover-wrap {
+  padding: 0;
+}
+
+.cmd-more-panel .gfx-popover-menu {
+  position: static;
+  margin-top: 6px;
+  width: 100%;
+  box-shadow: none;
 }
 
 /* In Simple ("ПЕРВЫЙ БОЙ") mode: hide clutter, show 3 big crystal-clear buttons + clean dropdown! */

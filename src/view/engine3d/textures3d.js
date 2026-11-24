@@ -612,9 +612,10 @@ function uploadRgbaTexture(gl, size, pixels, repeat = true, mipmap = true) {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
-      || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+      || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+      || gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
     if (aniso) {
-      const maxA = Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4);
+      const maxA = Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 8);
       gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, maxA);
     }
   } else {
@@ -636,6 +637,13 @@ function uploadCanvasTexture(gl, canvas) {
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const anisoC = gl.getExtension('EXT_texture_filter_anisotropic')
+    || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+    || gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+  if (anisoC) {
+    const maxAC = Math.min(16, gl.getParameter(anisoC.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 8);
+    gl.texParameterf(gl.TEXTURE_2D, anisoC.TEXTURE_MAX_ANISOTROPY_EXT, maxAC);
+  }
   gl.bindTexture(gl.TEXTURE_2D, null);
   return tex;
 }

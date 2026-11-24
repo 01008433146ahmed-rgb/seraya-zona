@@ -246,6 +246,9 @@ void main() {
 
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
+  // Distant anti-shimmer filter for far building windows/roofs & road stripes (ZERO extra samplers!)
+  float camDist = length(uEyePos - vWorldPos);
+  float distAntiShimmer = smoothstep(20.0, 58.0, camDist);
 
   // Textured PBR Albedo + Normal/Bump + Roughness Pipeline (WARNO / Broken Arrow realistic materials!)
   if (uHasTextures > 0.5) {
@@ -266,11 +269,12 @@ void main() {
       albedo = mix(albedo, vec3(0.18, 0.15, 0.11), clamp(mudMask * 0.70, 0.0, 0.70));
       rough = mix(rough, 0.94, clamp(mudMask * 0.65, 0.0, 0.65));
     } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
-      // Vertical walls, concrete curbs, bridge piers, FBS blocks -> crisp Soviet concrete panels & grime
+      // Vertical walls, concrete curbs, bridge piers, FBS blocks -> smooth high-frequency panel/window contrast at distance!
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, texC, bumpN, texR);
-      albedo *= mix(vec3(1.0), texC * 1.14, 0.90);
-      N = normalize(mix(N, bumpN, 0.62));
-      rough = mix(rough, texR, 0.82);
+      vec3 smoothWallTex = mix(texC * 1.14, vec3(0.96), distAntiShimmer * 0.72);
+      albedo *= mix(vec3(1.0), smoothWallTex, 0.90);
+      N = normalize(mix(N, bumpN, 0.62 * (1.0 - distAntiShimmer * 0.78)));
+      rough = mix(mix(rough, texR, 0.82), 0.92, distAntiShimmer * 0.68);
       float baseGrime = smoothstep(0.58, 0.0, vWorldPos.y) * 0.34;
       albedo *= (1.0 - baseGrime);
     } else {
@@ -329,9 +333,10 @@ void main() {
       vec3 gravelMud = mix(vec3(0.22, 0.20, 0.17), vec3(0.28, 0.27, 0.24), gritPatch);
       albedo = mix(albedo, gravelMud, shoulderBand * 0.34);
 
-      albedo *= mix(vec3(1.0), texC * 1.14, 0.91);
-      N = normalize(mix(N, bumpN, 0.56));
-      rough = mix(rough, texR, 0.85);
+      vec3 smoothGroundTex = mix(texC * 1.14, vec3(0.95), distAntiShimmer * 0.62);
+      albedo *= mix(vec3(1.0), smoothGroundTex, 0.91);
+      N = normalize(mix(N, bumpN, 0.56 * (1.0 - distAntiShimmer * 0.72)));
+      rough = mix(mix(rough, texR, 0.85), 0.92, distAntiShimmer * 0.58);
     }
   } else {
     albedo *= surfaceGrain(vWorldPos);
