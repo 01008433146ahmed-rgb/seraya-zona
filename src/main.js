@@ -6828,10 +6828,21 @@ export class GameLoop {
           : null;
 
         if (!decision) {
-          // Advance conveyor strictly: 1 -> 2 -> 3 -> 4 (0s if no [W] crews!) -> 5
+          // Advance conveyor strictly: 1 -> 2 -> 3 -> 4 (0s if no Tact-4 unit has a real firing target!) -> 5
           let nextTact = curTact + 1;
-          if (nextTact === 4 && this._getActionableSquadsForTact(s, 4).length === 0) {
-            nextTact = 5;
+          if (nextTact === 4) {
+            const tact4Check = evaluateBestAutoMove(s, this._autoBattle.doctrineId, {
+              currentTact: 4,
+              ambushWaitIds: this._tactState.ambushWaitIds,
+              heldUnitIds: this._heldUnitIdsThisTurn,
+              movedUnitIds: new Set(),
+              blockedSupportIds: blockedSupportInTact,
+              threatMap: this.uiState.threatMap,
+              canUseHq: () => false
+            });
+            if (!tact4Check) {
+              nextTact = 5;
+            }
           }
           this._tactState.currentTact = nextTact;
           this.uiState.guideArc3D = null;

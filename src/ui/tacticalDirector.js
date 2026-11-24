@@ -52,11 +52,14 @@ export function isFireSupportCrew(unitOrType) {
   return FIRE_SUPPORT_CREW_SET.has(typeId);
 }
 
+export const AUTO_SUPPLY_TRIGGER_THRESHOLD = 0.50;
+
 /**
  * Returns all alive friendly units (excluding supply trucks & static objects)
- * whose ammo or battery is below `threshold` (default 95%) or which are out of supply.
+ * whose ammo or battery dropped to `<= threshold` (default 50%: e.g. <= 1/3 for FPV/mortar or <= 2/4..5 for inf/tank)
+ * or which are out of supply.
  */
-export function getAlliesNeedingResupply(state, team = 'player', threshold = 0.95) {
+export function getAlliesNeedingResupply(state, team = 'player', threshold = AUTO_SUPPLY_TRIGGER_THRESHOLD) {
   if (!state) return [];
   const allies = getAliveUnits(state, team);
   const needy = [];
@@ -65,8 +68,8 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = 0.9
     if (!a || !a.alive || a.typeId === 'supply_truck') continue;
     const d = getUnitType(a.typeId);
     if (!d || d.staticObj) continue;
-    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) < threshold;
-    const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) < threshold;
+    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) <= threshold + 1e-6;
+    const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) <= threshold + 1e-6;
     const outSup = a.inSupply === false;
     if (lowAmmo || lowBat || outSup) {
       needy.push({
@@ -84,21 +87,21 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = 0.9
 }
 
 /**
- * True when ALL friendly combat units on the map have >= 95% ammo/battery and are in supply.
+ * True when NO friendly combat unit needs urgent resupply (all have > 50% ammo/battery and are in supply).
  */
-export function isArmyAmmoFull(state, team = 'player', threshold = 0.95) {
+export function isArmyAmmoFull(state, team = 'player', threshold = AUTO_SUPPLY_TRIGGER_THRESHOLD) {
   return getAlliesNeedingResupply(state, team, threshold).length === 0;
 }
 
 /**
  * Smart Supply Truck queue filter:
  * Excludes `supply_truck` from manual click-through & Tab cycling whenever the 5-tact
- * autonomous rear conveyor is enabled (`conveyorEnabled !== false`), or when all allies have >= 95% ammo!
+ * autonomous rear conveyor is enabled (`conveyorEnabled !== false`), or when all allies have > 50% ammo!
  */
 export function shouldSkipSupplyTruckInQueue(state, unit, opts = {}) {
   if (!state || !unit || unit.typeId !== 'supply_truck') return false;
   if (opts?.conveyorEnabled === true) return true;
-  return isArmyAmmoFull(state, unit.team || 'player', 0.95);
+  return isArmyAmmoFull(state, unit.team || 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -211,7 +214,7 @@ export function computeInitiativeStripModel(state, tactState = null, uiState = {
     const unitsInStep = mobile.filter((u) => getEffectiveUnitTact(u, ambushIds) === st.num);
     const readyUnits = unitsInStep.filter((u) => {
       if (st.num === 5) {
-        return uiState?.rearSupplyAuto !== false && !isArmyAmmoFull(state, 'player', 0.95);
+        return uiState?.rearSupplyAuto !== false && !isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
       }
       if (_hasUidInCollection(heldSet, u.uid)) return false;
       return (u.ap || 0) >= 1;
@@ -225,7 +228,7 @@ export function computeInitiativeStripModel(state, tactState = null, uiState = {
       status = 'active';
     } else if (st.num === 4 && unitsInStep.length === 0 && curTact > 2) {
       status = 'skipped';
-    } else if (st.num === 5 && (unitsInStep.length === 0 || uiState?.rearSupplyAuto === false || isArmyAmmoFull(state, 'player', 0.95))) {
+    } else if (st.num === 5 && (unitsInStep.length === 0 || uiState?.rearSupplyAuto === false || isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD))) {
       status = curTact === 5 ? 'active' : 'pending';
     }
     return {
@@ -463,7 +466,7 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
   }
 
   const team = truck.team || 'player';
-  const rawNeedy = getAlliesNeedingResupply(state, team, 0.95);
+  const rawNeedy = getAlliesNeedingResupply(state, team, AUTO_SUPPLY_TRIGGER_THRESHOLD);
   if (rawNeedy.length === 0) {
     return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
   }
@@ -1476,7 +1479,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
 
   // 0b. Supply Truck Aura Status Pill (fallback when 5-tact conveyor is disabled)
   if (unit.typeId === 'supply_truck') {
-    const needy = getAlliesNeedingResupply(state, 'player', 0.95);
+    const needy = getAlliesNeedingResupply(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
     specs.push({
       id: 'supply_aura_status',
       labelKey: 'cbar.supply_aura_status',
@@ -2250,8 +2253,18 @@ function _countAdjRoadNeighbors(state, x, y) {
 }
 
 export const OPERATOR_LEASH_UNIT_SET = new Set(['fpv', 'fpv_fiber', 'atg', 'atgm', 'mor']);
-export const OPERATOR_LEASH_MIN_TILES = 5;
+export const FPV_OPERATOR_LEASH_UNIT_SET = new Set(['fpv', 'fpv_fiber']);
+export const FPV_OPERATOR_LEASH_MIN_TILES = 3;
+export const HEAVY_OPERATOR_LEASH_MIN_TILES = 4;
+export const OPERATOR_LEASH_MIN_TILES = FPV_OPERATOR_LEASH_MIN_TILES;
 export const MAX_FRIENDLY_ACTIVE_MINES = 3;
+
+export function getOperatorLeashMinTiles(unitOrType) {
+  const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
+  if (FPV_OPERATOR_LEASH_UNIT_SET.has(typeId)) return FPV_OPERATOR_LEASH_MIN_TILES;
+  if (OPERATOR_LEASH_UNIT_SET.has(typeId)) return HEAVY_OPERATOR_LEASH_MIN_TILES;
+  return 0;
+}
 
 export function countFriendlyActiveMines(state, team = 'player') {
   if (!state || !Array.isArray(state.grid)) return 0;
@@ -2293,16 +2306,17 @@ export function countEnemyMobileGroundUnits(state, enemyTeam = 'enemy') {
 }
 
 /**
- * Hard 5-tile safety leash for `fpv`, `fpv_fiber`, `atg`/`atgm` and `mor` operators:
- *   1) Distance >= 5 tiles (Euclidean >= 5.0 AND Manhattan >= 5) to EVERY live enemy or intact enemy Stronghold/HQ node.
- *   2) Strictly behind friendly forward vanguard (`ass` / `inf` / `eng` / `tnk`)!
+ * Safety leash for fire-support operators:
+ *   - `fpv` / `fpv_fiber`: >= 3 tiles from every live enemy AND >= 2 tiles behind friendly vanguard (`ass`/`inf`/`eng`/`tnk`)
+ *   - `mor` / `atg` / `atgm`: >= 4 tiles from every live enemy AND behind friendly vanguard
  */
 export function evaluateOperatorLeash(state, unit, tx, ty, axis = null) {
   if (!state || !unit || !OPERATOR_LEASH_UNIT_SET.has(unit.typeId)) {
-    return { allowed: true, minEnemyDist: Infinity, behindFront: true, isRetreat: false };
+    return { allowed: true, minEnemyDist: Infinity, requiredMinDist: 0, behindFront: true, isRetreat: false };
   }
   const team = unit.team || 'player';
   const enemyTeam = team === 'player' ? 'enemy' : 'player';
+  const minEnemyLeash = getOperatorLeashMinTiles(unit);
   const liveEnemies = getAliveUnits(state, enemyTeam).filter((e) => e && e.alive && e.embarkedInId == null);
 
   let curMinDist = Infinity;
@@ -2322,6 +2336,7 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null) {
     : allies.filter((a) => ['par', 'apc', 'ifv'].includes(a.typeId));
 
   const ax = axis || computeFrontlineAxis(state, team);
+  const H = state.height || 14;
   let behindFront = true;
   if (frontPool.length > 0) {
     let frontMaxProj = -Infinity;
@@ -2333,15 +2348,17 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null) {
       if (f.y < frontLeadY) frontLeadY = f.y;
     }
     const nextProj = ax.project(tx, ty);
-    if (nextProj > frontMaxProj - 0.65) behindFront = false;
-    if (team === 'player' && ax.dirY < -0.35 && ty <= frontLeadY) behindFront = false;
+    const rearMargin = frontLeadY <= H - 4 ? 2 : 1;
+    if (nextProj > frontMaxProj - (rearMargin - 0.25)) behindFront = false;
+    if (team === 'player' && ax.dirY < -0.35 && ty < frontLeadY + rearMargin) behindFront = false;
   }
 
-  const allowed = nextMinDist >= OPERATOR_LEASH_MIN_TILES && behindFront;
-  const isRetreat = allowed && curMinDist < OPERATOR_LEASH_MIN_TILES;
+  const allowed = nextMinDist >= minEnemyLeash && behindFront;
+  const isRetreat = allowed && curMinDist < minEnemyLeash;
   return {
     allowed,
     minEnemyDist: nextMinDist,
+    requiredMinDist: minEnemyLeash,
     behindFront,
     isRetreat
   };
@@ -2864,10 +2881,25 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         })
       : [];
 
+    // Fast Tact 4 (`finisher`): deferred ambush crews ONLY fire at revealed targets; if 0 targets exist, skip instantly (0s)!
+    if (currentTact === 4 && curUnitTargets.length === 0) {
+      continue;
+    }
+
     // B0. Tact 2 Ambush Deferral `[W]` -> Tact 4 (`finisher`):
-    // Defer to Tact 4 ONLY when fire-support crew currently has ZERO valid targets in Tact 2 (waiting for Tact 3 infantry spotters)!
+    // NEVER defer blindly from southern spawn! Move forward behind infantry FIRST; defer `[W]` ONLY when
+    // already standing in forward working overwatch (3..5 tiles from frontline/enemy) waiting for assault spotters!
     if (currentTact === 2 && !u.acted && getUnitBaseTact(u) === 2 && !ambushWaitIds.has(u.uid)) {
-      if (curUnitTargets.length === 0 && !isDryAmmo && alreadyMoved) {
+      const H = state.height || 14;
+      const curMdAnchor = Math.abs(u.x - enemyAnchor.x) + Math.abs(u.y - enemyAnchor.y);
+      const distBehindLead = Math.max(0, u.y - vanguardLeadY);
+      const effR = CombatSystem.getEffectiveAttackRange(state, u)?.maxRange || def.range || 4;
+      const onForwardOverwatch =
+        u.y <= H - 4 &&
+        distBehindLead >= 2 &&
+        distBehindLead <= 5 &&
+        curMdAnchor <= Math.max(effR + 2, 6);
+      if (curUnitTargets.length === 0 && !isDryAmmo && onForwardOverwatch) {
         candidates.push({
           kind: 'ambush_wait',
           unitId: u.uid,
@@ -2875,7 +2907,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           fromY: u.y,
           toX: u.x,
           toY: u.y,
-          score: 118,
+          score: 88,
           actionLabelKey: 'autobattle.act_ambush_wait'
         });
       }
@@ -3215,15 +3247,28 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         mSc = 112 + nextFog * 6.5 + scoutGain * 18 - threat * 6;
         if (dId === 'urban_assault' || dId === 'drone_ambush') mSc += 42;
       } else if (OPERATOR_LEASH_UNIT_SET.has(u.typeId) && curUnitTargets.length === 0 && !isDryAmmo) {
-        // Leashed operator (`mor`, `fpv`, `fpv_fiber`, `atg`/`atgm`) with ammo & 0 targets:
-        // Advance into Manhattan firing envelope (5..6 tiles) strictly behind forward `ass/inf/eng/tnk`!
+        // Leashed operator (`fpv`/`fpv_fiber` >= 3 tiles, `mor`/`atg`/`atgm` >= 4 tiles) with ammo & 0 targets:
+        // ALWAYS move forward behind infantry into working strike range FIRST before ever deferring to Tact 4!
+        const minOpDist = getOperatorLeashMinTiles(u);
+        const isFpvOp = FPV_OPERATOR_LEASH_UNIT_SET.has(u.typeId);
         const curMd = Math.abs(u.x - enemyAnchor.x) + Math.abs(u.y - enemyAnchor.y);
         const nextMd = Math.abs(m.x - enemyAnchor.x) + Math.abs(m.y - enemyAnchor.y);
-        const idealMd = Math.max(OPERATOR_LEASH_MIN_TILES, Math.min(Math.max(OPERATOR_LEASH_MIN_TILES, effRange), 6));
+        const idealMd = isFpvOp
+          ? Math.max(minOpDist, Math.min(effRange, 4))
+          : Math.max(minOpDist, Math.min(effRange, 6));
         const curGapErr = Math.abs(curMd - idealMd);
         const nextGapErr = Math.abs(nextMd - idealMd);
-        if (nextGapErr < curGapErr) {
-          mSc = 108 + (curGapErr - nextGapErr) * 24 + cover * 22 - threat * 16;
+        const targetCoverY = Math.min((state.height || 14) - 2, vanguardLeadY + 2);
+        const northGain = Math.max(0, Math.abs(u.y - targetCoverY) - Math.abs(m.y - targetCoverY));
+        const entersRange = nextMd <= effRange && nextMd < curMd;
+        if (nextGapErr < curGapErr || northGain > 0 || entersRange) {
+          mSc =
+            (isFpvOp ? 142 : 126) +
+            Math.max(0, curGapErr - nextGapErr) * 26 +
+            northGain * 16 +
+            (entersRange ? 36 : 0) +
+            cover * 22 -
+            threat * 14;
         }
       } else if ((u.typeId === 'inf' || u.typeId === 'ass') && needForwardPush) {
         // House-to-House Bounding Advance (Turns 3-10): NEVER camp in rear building when enemy is further north!
