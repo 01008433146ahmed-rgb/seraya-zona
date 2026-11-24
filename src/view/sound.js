@@ -791,8 +791,8 @@ export class SoundEngine {
       bp.Q.value = isFiber ? 3.0 : 2.1;
 
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(isFiber ? 0.062 : 0.074, now + Math.min(0.16, cutTime * 0.2));
-      g.gain.linearRampToValueAtTime(isFiber ? 0.115 : 0.130, Math.max(now + 0.18, now + cutTime - 0.02));
+      g.gain.linearRampToValueAtTime(isFiber ? 0.092 : 0.110, now + Math.min(0.16, cutTime * 0.2));
+      g.gain.linearRampToValueAtTime(isFiber ? 0.175 : 0.198, Math.max(now + 0.18, now + cutTime - 0.02));
       // Instant carrier cut at contact!
       g.gain.setValueAtTime(0.0001, now + cutTime);
 
@@ -860,11 +860,11 @@ export class SoundEngine {
       cutN.stop(now + cutTime + staticDur + 0.02);
     }
 
-    // 3. Speed-of-sound 0.25s delay -> deep muffled heavy tank ammo cook-off detonation!
+    // 3. Speed-of-sound 0.22s delay -> deep muffled heavy tank ammo cook-off detonation!
     if (triggerCookoff && !jammed) {
-      const boomAt = now + cutTime + 0.25;
+      const boomAt = now + cutTime + 0.22;
       const outBoom = this._panned(this.sfxBus, pan, boomAt);
-      this._playSaturatedSubImpact(boomAt, 0.92, 78, 32, 0.42, outBoom);
+      this._playSaturatedSubImpact(boomAt, 1.05, 68, 30, 0.56, outBoom);
 
       if (this.noiseBuffer) {
         // Muffled internal armor hull blast + roaring turret cook-off flame
@@ -872,16 +872,16 @@ export class SoundEngine {
         hull.buffer = this.noiseBuffer;
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(640, boomAt);
-        lp.frequency.exponentialRampToValueAtTime(115, boomAt + 0.95);
+        lp.frequency.setValueAtTime(680, boomAt);
+        lp.frequency.exponentialRampToValueAtTime(105, boomAt + 1.02);
         const hg = ctx.createGain();
-        hg.gain.setValueAtTime(0.32, boomAt);
-        hg.gain.exponentialRampToValueAtTime(0.001, boomAt + 0.98);
+        hg.gain.setValueAtTime(0.46, boomAt);
+        hg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.05);
         hull.connect(lp);
         lp.connect(hg);
         hg.connect(outBoom);
         hull.start(boomAt);
-        hull.stop(boomAt + 1.0);
+        hull.stop(boomAt + 1.08);
 
         // Secondary ammunition propellant pop + flame hiss (+0.18s)
         const cook = this._track(ctx.createBufferSource(), this._sfxNodes);
@@ -893,57 +893,69 @@ export class SoundEngine {
         bp.Q.value = 1.2;
         const kg = ctx.createGain();
         kg.gain.setValueAtTime(0.001, boomAt + 0.16);
-        kg.gain.linearRampToValueAtTime(0.24, boomAt + 0.23);
-        kg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.28);
+        kg.gain.linearRampToValueAtTime(0.34, boomAt + 0.23);
+        kg.gain.exponentialRampToValueAtTime(0.001, boomAt + 1.32);
         cook.connect(bp);
         bp.connect(kg);
         kg.connect(outBoom);
         cook.start(boomAt + 0.16);
-        cook.stop(boomAt + 1.30);
+        cook.stop(boomAt + 1.35);
       }
-      this._playUrbanEcho(boomAt + 0.08, 0.095, pan);
+      this._playUrbanEcho(boomAt + 0.08, 0.115, pan);
     }
   }
 
   /**
-   * Cruise missile low turbojet flyby scream.
+   * Cruise missile dry subsonic turbojet roar (filtered broadband jet airflow, zero cartoon whistle!).
    */
-  playCruiseWhistle(durationSec = 0.78, pan = 0) {
+  playCruiseWhistle(durationSec = 0.72, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = Math.max(0.42, durationSec);
+    const dur = Math.max(0.35, durationSec);
     const out = this._panned(this.sfxBus, pan, now);
 
-    // Low turbofan core roar + compressor scream
-    for (const [type, f0, f1, gainVal] of [
-      ['sawtooth', 175, 92, 0.14],
-      ['sawtooth', 1560, 460, 0.085]
-    ]) {
-      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+    // Filtered broadband turbojet air-shear (ZERO tonal pitch-sweep whistle!)
+    if (this.noiseBuffer) {
+      const air = this._track(ctx.createBufferSource(), this._sfxNodes);
+      air.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
-      const g = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(f0, now);
-      osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(f0 * 1.2, now);
-      bp.frequency.exponentialRampToValueAtTime(f1 * 1.25, now + dur);
-      bp.Q.value = 2.2;
+      bp.frequency.setValueAtTime(920, now);
+      bp.frequency.exponentialRampToValueAtTime(310, now + dur);
+      bp.Q.value = 1.9;
+      const g = ctx.createGain();
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(gainVal, now + 0.09);
+      g.gain.linearRampToValueAtTime(0.20, now + 0.10);
       g.gain.exponentialRampToValueAtTime(0.001, now + dur);
-      osc.connect(bp);
+      air.connect(bp);
       bp.connect(g);
       g.connect(out);
-      osc.start(now);
-      osc.stop(now + dur + 0.02);
+      air.start(now);
+      air.stop(now + dur + 0.02);
+
+      // Low turbine exhaust rumble
+      const low = this._track(ctx.createBufferSource(), this._sfxNodes);
+      low.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(210, now);
+      lp.frequency.exponentialRampToValueAtTime(95, now + dur);
+      const lg = ctx.createGain();
+      lg.gain.setValueAtTime(0.001, now);
+      lg.gain.linearRampToValueAtTime(0.18, now + 0.12);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      low.connect(lp);
+      lp.connect(lg);
+      lg.connect(out);
+      low.start(now);
+      low.stop(now + dur + 0.02);
     }
   }
 
   /**
-   * Off-map HQ Artillery Salvo: staggered battery tube thumps -> descending whistles (0.9-1.1s) ->
-   * cascade of 3-4 spatially separated saturated concrete impacts & urban echo!
+   * Off-map HQ Artillery Salvo: dry propellant tube thumps -> 0.35s filtered air-shear rustle ->
+   * cascade of 3-4 crisp shockwave concrete impacts & urban echo (ZERO cartoon whistle!).
    */
   playHqArtillerySalvo({ pan = 0, count = 4 } = {}) {
     const ctx = this._ensureReady();
@@ -953,11 +965,11 @@ export class SoundEngine {
     const offsets = [-0.22, 0.19, -0.11, 0.24];
 
     for (let i = 0; i < shells; i++) {
-      const fireAt = now + i * 0.21;
-      const whistleDur = 0.92 + (i % 2) * 0.12; // 0.92 - 1.04s descending whistle
+      const fireAt = now + i * 0.22;
+      const approachDur = 0.35; // Dry 0.35s filtered air-shear approach before detonation
       const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
-      this._playMortarThumpAndWhistle(fireAt, shellPan, whistleDur);
-      this._playHeavyConcreteImpact(fireAt + whistleDur, 1.42, shellPan);
+      this._playMortarThumpAndWhistle(fireAt, shellPan, approachDur);
+      this._playHeavyConcreteImpact(fireAt + 0.08 + approachDur, 1.48, shellPan);
     }
     return true;
   }
@@ -1001,27 +1013,42 @@ export class SoundEngine {
     return true;
   }
 
-  /** @private Heavy saturated 42-85 Hz sub-impact + collapsing concrete rubble + urban echo. */
+  /** @private Sharp shockwave sub-punch (52 Hz) + crisp wideband crack + concrete rubble + urban echo. */
   _playHeavyConcreteImpact(startTime, scale = 1.4, pan = 0) {
     const ctx = this.ctx;
     if (!ctx) return;
     const s = Math.max(0.7, Math.min(2.2, scale));
-    const dur = 0.50 + s * 0.24;
+    const dur = 0.48 + s * 0.22;
     const out = this._panned(this.impactBus || this.sfxBus, pan, startTime);
 
-    // 42-85 Hz saturated sub-bass punch
-    this._playSaturatedSubImpact(startTime, dur, 84, 42, Math.min(0.56, 0.34 * s), out);
+    // 52 Hz sharp shockwave sub-bass punch
+    this._playSaturatedSubImpact(startTime, dur, 72, 52, Math.min(0.62, 0.38 * s), out);
 
     if (this.noiseBuffer) {
-      // Initial supersonic blast crack
+      // Crisp supersonic wideband crack (initial 65ms transient snap)
+      const crack = this._track(ctx.createBufferSource(), this._sfxNodes);
+      crack.buffer = this.noiseBuffer;
+      const chp = ctx.createBiquadFilter();
+      chp.type = 'highpass';
+      chp.frequency.setValueAtTime(950, startTime);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(Math.min(0.50, 0.32 * s), startTime);
+      cg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.075);
+      crack.connect(chp);
+      chp.connect(cg);
+      cg.connect(out);
+      crack.start(startTime);
+      crack.stop(startTime + 0.085);
+
+      // Dense blast body
       const blast = this._track(ctx.createBufferSource(), this._sfxNodes);
       blast.buffer = this.noiseBuffer;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(2200, startTime);
-      lp.frequency.exponentialRampToValueAtTime(115, startTime + dur);
+      lp.frequency.setValueAtTime(2400, startTime);
+      lp.frequency.exponentialRampToValueAtTime(110, startTime + dur);
       const bg = ctx.createGain();
-      bg.gain.setValueAtTime(Math.min(0.46, 0.28 * s), startTime);
+      bg.gain.setValueAtTime(Math.min(0.50, 0.31 * s), startTime);
       bg.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
       blast.connect(lp);
       lp.connect(bg);
@@ -1483,7 +1510,7 @@ export class SoundEngine {
    */
   playShot(warhead, spriteType = '', opts = {}) {
     const pan = typeof opts === 'number' ? opts : (opts?.pan ?? 0);
-    if (!this._allowSfx(`shot:${warhead || 'std'}:${spriteType || 'gen'}`, 75)) return false;
+    if (!this._allowSfx(`shot:${warhead || 'std'}:${spriteType || 'gen'}`, 45)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
@@ -1521,8 +1548,8 @@ export class SoundEngine {
           this._playRocketWhoosh(now + i * 0.068, 0.30, 490 + i * 52, pan);
         }
       } else {
-        const whistleSec = Number.isFinite(opts?.whistleSec) ? opts.whistleSec : 0.96;
-        this._playMortarThumpAndWhistle(now, pan, whistleSec);
+        const approachSec = Number.isFinite(opts?.whistleSec) ? opts.whistleSec : 0.35;
+        this._playMortarThumpAndWhistle(now, pan, approachSec);
       }
       return true;
     }
@@ -1559,7 +1586,7 @@ export class SoundEngine {
    */
   playExplosion(scale = 1, opts = {}) {
     const pan = typeof opts === 'number' ? opts : (opts?.pan ?? 0);
-    if (!this._allowSfx('explosion', 75)) return false;
+    if (!this._allowSfx('explosion', 45)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
@@ -2003,23 +2030,39 @@ export class SoundEngine {
     }
   }
 
-  /** @private Hollow mortar tube exit thump -> 0.9-1.1s descending incoming shell whistle! */
-  _playMortarThumpAndWhistle(startTime, pan = 0, whistleSec = 0.96) {
+  /** @private Dry military 120mm mortar physics: dull 105Hz propellant thump + 580Hz 0.08s tube ring -> 0.35s filtered noise air-shear (ZERO tonal pitch-sweep whistle!). */
+  _playMortarThumpAndWhistle(startTime, pan = 0, approachSec = 0.35) {
     const ctx = this.ctx;
     const out = this._panned(this.sfxBus, pan, startTime);
 
-    // 1. Hollow 120mm mortar baseplate & tube exit thump ("глухой вышибной хлопок трубы")
-    const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(248, startTime);
-    osc.frequency.exponentialRampToValueAtTime(54, startTime + 0.22);
-    gain.gain.setValueAtTime(0.24, startTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.24);
-    osc.connect(gain);
-    gain.connect(out);
-    osc.start(startTime);
-    osc.stop(startTime + 0.25);
+    // 1. Tube exit: short dull metallic propellant charge impulse (105 Hz thump)
+    const thump = this._track(ctx.createOscillator(), this._sfxNodes);
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(105, startTime);
+    thumpGain.gain.setValueAtTime(0.28, startTime);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.085);
+    thump.connect(thumpGain);
+    thumpGain.connect(out);
+    thump.start(startTime);
+    thump.stop(startTime + 0.095);
+
+    // Brief metallic mortar barrel ring (fixed 580 Hz damped over 0.08s, zero pitch-glide!)
+    const ring = this._track(ctx.createOscillator(), this._sfxNodes);
+    const ringBp = ctx.createBiquadFilter();
+    const ringGain = ctx.createGain();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime(580, startTime);
+    ringBp.type = 'bandpass';
+    ringBp.frequency.setValueAtTime(580, startTime);
+    ringBp.Q.value = 4.5;
+    ringGain.gain.setValueAtTime(0.075, startTime);
+    ringGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.08);
+    ring.connect(ringBp);
+    ringBp.connect(ringGain);
+    ringGain.connect(out);
+    ring.start(startTime);
+    ring.stop(startTime + 0.09);
 
     if (this.noiseBuffer) {
       const puff = this._track(ctx.createBufferSource(), this._sfxNodes);
@@ -2027,51 +2070,38 @@ export class SoundEngine {
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
       bp.frequency.setValueAtTime(580, startTime);
-      bp.Q.value = 2.2;
+      bp.Q.value = 2.0;
       const pg = ctx.createGain();
-      pg.gain.setValueAtTime(0.14, startTime);
-      pg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
+      pg.gain.setValueAtTime(0.16, startTime);
+      pg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.08);
       puff.connect(bp);
       bp.connect(pg);
       pg.connect(out);
       puff.start(startTime);
-      puff.stop(startTime + 0.13);
+      puff.stop(startTime + 0.09);
     }
 
-    // 2. Descending incoming mortar shell whistle (0.9 - 1.1s before impact!)
-    const wDur = Math.max(0.88, Math.min(1.15, whistleSec));
-    const wt = startTime + 0.16;
-    const wh = this._track(ctx.createOscillator(), this._sfxNodes);
-    const wg = ctx.createGain();
-    wh.type = 'sine';
-    wh.frequency.setValueAtTime(1420, wt);
-    wh.frequency.exponentialRampToValueAtTime(385, wt + wDur);
-    wg.gain.setValueAtTime(0.001, wt);
-    wg.gain.linearRampToValueAtTime(0.068, wt + wDur * 0.35);
-    wg.gain.linearRampToValueAtTime(0.095, wt + wDur * 0.88);
-    wg.gain.exponentialRampToValueAtTime(0.001, wt + wDur);
-    wh.connect(wg);
-    wg.connect(out);
-    wh.start(wt);
-    wh.stop(wt + wDur + 0.02);
-
+    // 2. Incoming approach (0.35s before burst): quiet narrowband air-shear rustle from filtered noise ONLY
+    //    (bandpass noise 950 -> 420 Hz, ZERO tonal sine/triangle oscillator whistle!)
+    const shearDur = Math.max(0.28, Math.min(0.45, Number(approachSec) || 0.35));
+    const shearStart = startTime + 0.08;
     if (this.noiseBuffer) {
       const air = this._track(ctx.createBufferSource(), this._sfxNodes);
       air.buffer = this.noiseBuffer;
       const abp = ctx.createBiquadFilter();
       abp.type = 'bandpass';
-      abp.frequency.setValueAtTime(1680, wt);
-      abp.frequency.exponentialRampToValueAtTime(520, wt + wDur);
-      abp.Q.value = 5.5;
+      abp.frequency.setValueAtTime(950, shearStart);
+      abp.frequency.exponentialRampToValueAtTime(420, shearStart + shearDur);
+      abp.Q.value = 3.2;
       const ag = ctx.createGain();
-      ag.gain.setValueAtTime(0.001, wt);
-      ag.gain.linearRampToValueAtTime(0.055, wt + wDur * 0.65);
-      ag.gain.exponentialRampToValueAtTime(0.001, wt + wDur);
+      ag.gain.setValueAtTime(0.001, shearStart);
+      ag.gain.linearRampToValueAtTime(0.052, shearStart + shearDur * 0.65);
+      ag.gain.exponentialRampToValueAtTime(0.001, shearStart + shearDur);
       air.connect(abp);
       abp.connect(ag);
       ag.connect(out);
-      air.start(wt);
-      air.stop(wt + wDur + 0.02);
+      air.start(shearStart);
+      air.stop(shearStart + shearDur + 0.02);
     }
   }
 

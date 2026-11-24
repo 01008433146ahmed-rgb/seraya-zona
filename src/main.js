@@ -35,7 +35,7 @@ import { CombatSystem } from './core/combat.js';
 import { AIController } from './core/ai.js';
 import { Renderer } from './view/renderer.js';
 import { soundEngine } from './view/sound.js';
-import { radioQueue } from './view/radioQueue.js';
+import { radioQueue, stripDuplicateRadioPrefix } from './view/radioQueue.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
 import { hangar3d } from './view/hangar3d.js';
@@ -479,6 +479,7 @@ export class GameLoop {
     this._selectTurnStartSquad(this.state);
     this._clearAntiGrailConfirm();
     this._lastSupplyRadioTurn = -99;
+    this._lastEnemyTurnRadioTurn = -99;
     radioQueue.reset();
     soundEngine.stopAll();
     this.renderer?.hidePipCam();
@@ -1802,7 +1803,7 @@ export class GameLoop {
     const txEl = document.getElementById('radio-comms-text');
     if (box && csEl && txEl) {
       csEl.textContent = csText;
-      txEl.textContent = lineText;
+      txEl.textContent = stripDuplicateRadioPrefix(csText, lineText);
       box.classList.remove('hidden');
       if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = setTimeout(() => {
@@ -1831,6 +1832,19 @@ export class GameLoop {
       }
     }
 
+    // Enemy-turn warning plays ONLY on Turn 1 or real enemy HQ strikes (arty/missile) with strict >= 5 rounds cooldown!
+    if (!isDemo && clipId === 'enemy_turn') {
+      const curTurn = Number(this.state?.turn) || 1;
+      const isTurn1 = curTurn === 1;
+      const isEnemyHqStrike = Boolean(opts.enemyHqStrike);
+      if (!isTurn1 && !isEnemyHqStrike) {
+        return false;
+      }
+      if (curTurn - (this._lastEnemyTurnRadioTurn ?? -99) < 5) {
+        return false;
+      }
+    }
+
     const played = radioQueue.play(clipId, {
       lang,
       autoBattleSpeed,
@@ -1840,6 +1854,9 @@ export class GameLoop {
     });
     if (played && !isDemo && clipId === 'tact5_supply') {
       this._lastSupplyRadioTurn = Number(this.state?.turn) || 1;
+    }
+    if (played && !isDemo && clipId === 'enemy_turn') {
+      this._lastEnemyTurnRadioTurn = Number(this.state?.turn) || 1;
     }
     return played;
   }
@@ -2733,7 +2750,7 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     this.state.activeTeam = 'enemy';
-    if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
+    if (!this._demoMode && this.state.scenarioId === 'bakhmut' && (Number(this.state.turn) || 1) === 1) {
       this.playTacticalRadio('enemy_turn');
     }
     setSelectedUnit(this.state, null);
@@ -3228,10 +3245,11 @@ export class GameLoop {
           att.typeId === 'fpv_fiber')
       );
       if (!playedExplosionSfx && !jammed && (isHeavyFire || events.some((e) => e && e.type === 'damage' && e.killed))) {
-        const delayMs = att?.typeId === 'mor' ? 880 : att?.typeId === 'tnk' ? 140 : 280;
-        const scale = att?.typeId === 'mor' || att?.typeId === 'mrl' ? 1.45 : att?.typeId === 'tnk' ? 1.30 : 1.15;
+        const delayMs = att?.typeId === 'mor' ? 430 : att?.typeId === 'tnk' ? 130 : att?.typeId === 'fpv' || att?.typeId === 'fpv_fiber' ? 300 : 220;
+        const scale = att?.typeId === 'mor' || att?.typeId === 'mrl' ? 1.48 : att?.typeId === 'tnk' ? 1.35 : 1.22;
         setTimeout(() => {
           if (this.inGame && !this._bgPaused) {
+            soundEngine.resumeAudio();
             soundEngine.playExplosion(scale, { pan: hitPan });
           }
         }, delayMs);
@@ -3276,11 +3294,15 @@ export class GameLoop {
       }
     }
     if (act.type === 'hq' && act.supportId) {
+      soundEngine.resumeAudio();
       const lang = this.state?.lang || 'ru';
       const hqPan = this._tilePan(act.toX, act.toY);
       const sector = this._describeSector(act.toX, act.toY, lang);
       if (act.supportId === 'hq_artillery') {
         soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+        if (!this._demoMode && this.state?.scenarioId === 'bakhmut') {
+          this.playTacticalRadio('enemy_turn', { enemyHqStrike: true });
+        }
         this.renderer?.showTacticalAlert(
           t(lang, 'alert.enemy_hq_arty', { sector }),
           'danger',
@@ -3288,9 +3310,12 @@ export class GameLoop {
         );
       } else if (act.supportId === 'hq_missile') {
         if (act.intercepted) {
-          soundEngine.playExplosion(1.2, { pan: hqPan });
+          soundEngine.playExplosion(1.25, { pan: hqPan });
         } else {
           soundEngine.playHqCruiseStrike({ pan: hqPan });
+          if (!this._demoMode && this.state?.scenarioId === 'bakhmut') {
+            this.playTacticalRadio('enemy_turn', { enemyHqStrike: true });
+          }
         }
         this.renderer?.showTacticalAlert(
           t(lang, act.intercepted ? 'alert.missile_intercepted' : 'alert.enemy_hq_missile', {
@@ -6005,7 +6030,7 @@ export class GameLoop {
           spriteType: 'mor',
           flightDurationMs: flightMs
         });
-        soundEngine.playShot('he_area', 'mor', { pan: this._tilePan(heroMortar.x, heroMortar.y), whistleSec: 1.05 });
+        soundEngine.playShot('he_area', 'mor', { pan: this._tilePan(heroMortar.x, heroMortar.y), whistleSec: 0.35 });
         this._scheduleDemoTimer(() => {
           if (demo._scene2Detonated) return;
           demo._scene2Detonated = true;
@@ -6779,10 +6804,14 @@ export class GameLoop {
       applyArtifactAttackPostResolve(s, u, decision.toX, decision.toY, res);
       const atkPan = this._tilePan(u.x, u.y);
       const hitPan = this._tilePan(decision.toX, decision.toY);
+      soundEngine.resumeAudio();
+      if (uDef?.category === 'drone') {
+        soundEngine.playDrone(uDef.controlLink === 'fiber_optic', atkPan);
+      }
       soundEngine.playShot(uDef?.warhead || 'small_arms', uDef?.spriteType || u.typeId, { pan: atkPan });
       this._playUnitAttackRadio(u);
+      const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
       if (preSnap) {
-        const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
         this.renderer?.registerPreStrikeTarget({ ...preSnap, killed }, 420);
       }
       if (areaSnaps.length > 0) this._registerAreaPreStrikeGhosts(areaSnaps, res, 480);
@@ -6790,7 +6819,36 @@ export class GameLoop {
       if (res.events?.length) {
         this._enrichDamageEvents(res.events, u, defenderBefore);
         this.renderer?.spawnCombatEvents(res.events, lang);
-        if (res.events.some((ev) => ev.type === 'explosion')) soundEngine.playExplosion(1.15, { pan: hitPan });
+      }
+      const hasImmediateBoom = Boolean((res.events || []).some((ev) => ev.type === 'explosion'));
+      const isHeavyAutoFire = Boolean(
+        uDef &&
+        (uDef.warhead === 'he_area' ||
+          uDef.warhead === 'top_attack' ||
+          u.typeId === 'tnk' ||
+          u.typeId === 'apc' ||
+          u.typeId === 'mor' ||
+          u.typeId === 'mrl' ||
+          u.typeId === 'atg' ||
+          u.typeId === 'fpv' ||
+          u.typeId === 'fpv_fiber')
+      );
+      if (!res.jammed && (hasImmediateBoom || isHeavyAutoFire || killed)) {
+        const boomDelayMs =
+          u.typeId === 'mor' ? 430 :
+          u.typeId === 'fpv' || u.typeId === 'fpv_fiber' ? 300 :
+          u.typeId === 'atg' ? 240 :
+          u.typeId === 'tnk' ? 120 : 140;
+        const boomScale =
+          killed ? 1.55 :
+          u.typeId === 'mor' || u.typeId === 'mrl' ? 1.48 :
+          u.typeId === 'tnk' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' ? 1.32 : 1.12;
+        setTimeout(() => {
+          if (this.inGame && !this._bgPaused) {
+            soundEngine.resumeAudio();
+            soundEngine.playExplosion(boomScale, { pan: hitPan });
+          }
+        }, boomDelayMs);
       }
       return true;
     }
