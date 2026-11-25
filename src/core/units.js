@@ -321,6 +321,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     acted: false,
     moved: false,
     suppressed: false,
+    overwatch: false,
     overwatchUsedThisTurn: false,
     overwatchReady: false,
     smokeCooldown: 0,
@@ -1542,6 +1543,7 @@ export function syncUnitTacticalStatuses(state) {
       u.suppressed = false;
       u.armorShielded = false;
       u.overwatchReady = false;
+      u.overwatch = false;
       continue;
     }
     const isSupp = u.status === 'suppressed' || u.status === 'concussed';
@@ -1586,6 +1588,7 @@ export function syncUnitTacticalStatuses(state) {
         : (tt === 'building' || tt === 'ruins' || tt === 'bunker' || tt === 'trench');
     }
     u.overwatchReady = owReady;
+    u.overwatch = owReady;
   }
 }
 
@@ -1812,13 +1815,16 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           const wType = getUnitType(watcher.typeId);
           watcher.overwatchUsedThisTurn = true;
           watcher.overwatchReady = false;
+          watcher.overwatch = false;
           if (watcher.ammo !== null && watcher.ammo !== undefined) {
             watcher.ammo = Math.max(0, watcher.ammo - 1);
           }
 
-          const dmg = thr.damage;
+          const hpBefore = unit.hp;
+          const rawDmg = thr.damage;
           const apPen = thr.apPenalty || 1;
-          unit.hp = Math.max(0, unit.hp - dmg);
+          unit.hp = Math.max(0, unit.hp - rawDmg);
+          const dmg = Math.max(0, hpBefore - unit.hp);
           apLeft = Math.max(0, Math.round((apLeft - apPen) * 100) / 100);
           overwatchTriggered = true;
           overwatchDamage += dmg;
@@ -1860,6 +1866,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             toY: step.y,
             targetId: unit.uid,
             damage: dmg,
+            hpBefore,
+            hpAfter: unit.hp,
             apLost: apPen,
             killed: owKilled
           });

@@ -1630,6 +1630,39 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
 }
 
 /**
+ * Compute all opposing Overwatch watchers that would trigger along any step of `path`
+ * (skipping index 0, which is the unit's current tile), deduplicated by watcherId.
+ * Synchronizes pre-click hover warnings 1:1 with `UnitManager.moveUnit`.
+ * @param {object} state
+ * @param {object} movingUnit
+ * @param {Array<{ x: number, y: number }>} path
+ * @param {{ visibleOnly?: boolean }} [opts]
+ * @returns {Array<{ watcherId: number, typeId: string, x: number, y: number, dist: number, damage: number, apPenalty: number, triggerX: number, triggerY: number }>}
+ */
+export function getOverwatchThreatsForPath(state, movingUnit, path, opts = {}) {
+  if (!state || !movingUnit || !movingUnit.alive || !Array.isArray(path) || path.length === 0) return [];
+  const startIdx = path.length > 1 ? 1 : 0;
+  const seen = {};
+  const merged = [];
+  for (let i = startIdx; i < path.length; i++) {
+    const step = path[i];
+    if (!step) continue;
+    const stepThreats = getOverwatchThreatsForTile(state, movingUnit, step.x, step.y, opts);
+    for (let j = 0; j < stepThreats.length; j++) {
+      const thr = stepThreats[j];
+      if (!seen[thr.watcherId]) {
+        seen[thr.watcherId] = true;
+        merged.push({ ...thr, triggerX: step.x, triggerY: step.y });
+      }
+    }
+  }
+  if (merged.length > 1) {
+    merged.sort((a, b) => (a.dist - b.dist) || (a.watcherId - b.watcherId));
+  }
+  return merged;
+}
+
+/**
  * Grid Bresenham raycheck from (x1, y1) to (x2, y2) respecting blocksLos terrain, smokeTiles, and elevation.
  * Intermediate obstacles and smoke block sight; smoke on endpoints also blocks sight for dist > 1.
  * @param {object} state
@@ -2688,6 +2721,7 @@ export const MapEngine = Object.freeze({
   isArmorShieldedAt,
   isOverwatchUnitReady,
   getOverwatchThreatsForTile,
+  getOverwatchThreatsForPath,
   hasLos,
   applyTerrainDamage,
   getSupplyParams,

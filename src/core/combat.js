@@ -305,6 +305,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
             nu.status = 'suppressed';
             nu.suppressed = true;
             nu.overwatchReady = false;
+            nu.overwatch = false;
             nu._recoverTurn = (state.turn || 1) + 1;
             const nuUid = getUid(nu);
             if (!suppressedIds.includes(nuUid)) suppressedIds.push(nuUid);
@@ -341,6 +342,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
         target.status = 'concussed';
         target.suppressed = true;
         target.overwatchReady = false;
+        target.overwatch = false;
         target._recoverTurn = state.turn + 1;
         suppressedIds.push(targetUid);
         if (state.stats) state.stats.concussions = (state.stats.concussions || 0) + 1;
@@ -349,6 +351,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
         target.status = 'suppressed';
         target.suppressed = true;
         target.overwatchReady = false;
+        target.overwatch = false;
         target._recoverTurn = state.turn + 1;
         suppressedIds.push(targetUid);
         events.push({ type: 'suppress', unitId: targetUid, x: target.x, y: target.y });
@@ -2203,6 +2206,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
             unit.status = 'concussed';
             unit.suppressed = true;
             unit.overwatchReady = false;
+            unit.overwatch = false;
             unit._recoverTurn = state.turn + 1;
             const uUid = getUid(unit);
             if (!suppressedIds.includes(uUid)) suppressedIds.push(uUid);
