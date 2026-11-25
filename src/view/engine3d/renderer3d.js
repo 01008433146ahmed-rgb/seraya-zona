@@ -278,7 +278,7 @@ export class Renderer3D {
         this.canvas.width = 1280;
         this.canvas.height = 720;
       }
-      const attrs = { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' };
+      const attrs = { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' };
       const gl =
         this.canvas.getContext('webgl2', attrs) ||
         this.canvas.getContext('webgl', attrs) ||
@@ -1436,6 +1436,9 @@ export class Renderer3D {
       jammed,
       inEwZone: Boolean(spec.inEwZone || jammed),
       killed: Boolean(spec.killed),
+      damageDealt: Math.max(0, Math.round(spec.damageDealt || 0)),
+      targetHpAfter: Math.max(0, Math.round(spec.targetHpAfter ?? (spec.killed ? 0 : 1))),
+      targetSuppressed: Boolean(spec.targetSuppressed),
       isVehicleTarget: Boolean(spec.isVehicleTarget),
       targetUid: spec.targetUid ?? null,
       targetType: spec.targetType || 'tnk',
@@ -1477,6 +1480,12 @@ export class Renderer3D {
         rollRad: 0,
         jammed,
         inEwZone: Boolean(spec.inEwZone || jammed),
+        killed: Boolean(spec.killed),
+        targetType: spec.targetType || 'tnk',
+        isVehicleTarget: Boolean(spec.isVehicleTarget),
+        damageDealt: Math.max(0, Math.round(spec.damageDealt || 0)),
+        targetHpAfter: Math.max(0, Math.round(spec.targetHpAfter ?? (spec.killed ? 0 : 1))),
+        targetSuppressed: Boolean(spec.targetSuppressed),
         altM: Math.round(startAltM),
         speedKmh: 96,
         distM: 240,
@@ -1976,6 +1985,11 @@ export class Renderer3D {
       jammed: cam.jammed,
       inEwZone: cam.inEwZone,
       killed: cam.killed,
+      targetType: cam.targetType,
+      isVehicleTarget: cam.isVehicleTarget,
+      damageDealt: cam.damageDealt || 0,
+      targetHpAfter: cam.targetHpAfter ?? (cam.killed ? 0 : 1),
+      targetSuppressed: Boolean(cam.targetSuppressed),
       altM: Math.max(1, Math.round((eye[1] - ty0) * 4.5)),
       speedKmh: phase === 'bda_recon' ? 68 : phase === 'slowmo' ? 118 : cam.isFlirDrop ? 26 : Math.round(108 + flightP * 56),
       distM: Math.max(1, Math.round(remDist * 11)),
@@ -2239,7 +2253,7 @@ export class Renderer3D {
     const smartOn = uiState.smartHqAuto !== false;
     const magT = uiState.coverMagnetTile || null;
     const magSig = magT ? `${magT.x},${magT.y}` : '';
-    const mvTierSig = mv.map((m) => `${m.smartTier ? m.smartTier[0] : 'n'}${m.canMineAfterMove ? 'm' : ''}`).join('');
+    const mvTierSig = mv.map((m) => `${m.smartTier ? m.smartTier[0] : 'n'}${m.isSprintNoFire ? 's' : ''}${m.canMineAfterMove ? 'm' : ''}`).join('');
     const arg = uiState.attackRangeGrid || null;
     const harg = uiState.hoverAttackRangeGrid || null;
     const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
@@ -2336,14 +2350,17 @@ export class Renderer3D {
           batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.96, 0.20, 0.24], 1, 0.18, 0.86));
           batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.068, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
           batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.068, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+        } else if (m.isSprintNoFire) {
+          // Two-zone movement highlight (0 new sampler2D!): amber-yellow sprint tiles (remainingAp < fireApCost)
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, S, [0.96, 0.72, 0.14], 0, 0.20, 0.86));
         } else if (m.smartTier === 'emerald_cover') {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.10, 0.90, 0.50], 0, 0.20, 0.86));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.10, 0.90, 0.56], 0, 0.22, 0.88));
         } else if (m.smartTier === 'post_salvo_calm') {
           batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.34, 0.62, 0.48], 1, 0.03, 0.28));
         } else if (m.smartTier === 'dim_spawn') {
           batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.22, 0.44, 0.34], 0, 0.06, 0.24));
         } else {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.16, 0.82, 0.42], 0, 0.14, 0.68));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.14, 0.84, 0.52], 0, 0.16, 0.74));
         }
         if (m.canMineAfterMove) {
           batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S * 0.78, [0.10, 0.90, 0.98], 0, 0.04, 0.90));
@@ -2398,7 +2415,7 @@ export class Renderer3D {
           ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
           : wy + 0.02;
         // Bright amber-red target marker strictly on live enemy / HQ node tile (zero stale rings on dead hp<=0!)
-        if (!aUnit || !aUnit.alive || (aUnit.hp || 0) <= 0) continue;
+        if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0) continue;
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.24, 0.12], 0, 0.34, 1.0));
         batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.36, 0.16], 1, 0.12, 1.0));
       }
@@ -2552,12 +2569,13 @@ export class Renderer3D {
       }
     };
 
+    const isAimFireMode = actMode === 'fire_mode' || actMode === 'fpv_launch';
     if (selHasAp && !sel.acted && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
-      const dimBase = Boolean(harg);
-      appendRangeBorder(arg.borderTiles, dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22], 0.024);
+      const dimBase = Boolean(harg) && !isAimFireMode;
+      appendRangeBorder(arg.borderTiles, isAimFireMode ? [1.0, 0.44, 0.16] : (dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22]), 0.024);
     }
 
-    if (selHasAp && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    if (selHasAp && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       appendRangeBorder(harg.borderTiles, [0.98, 0.56, 0.16], 0.036);
 
       // Live sightlines from hovered green move tile to every discovered enemy reachable FROM THERE!
@@ -2573,8 +2591,13 @@ export class Renderer3D {
             : ey + 0.45;
           const distT = Math.hypot(en.x - harg.origin.x, en.y - harg.origin.y);
           const archH = harg.isIndirect ? clamp(2.0 + distT * 0.30, 2.2, 4.6) : clamp(0.85 + distT * 0.14, 1.0, 2.4);
-          this._appendRibbonArc3D(batch, ox, oy + 0.48, oz, ex, eRoofY, ez, archH, [1.0, 0.48, 0.16], 0.044, 0.88, true);
-          batch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.018, ez, S * 1.04, [1.0, 0.32, 0.14], 1, 0.22, 0.98));
+          const arcCol = en.ewStatus === 'jam_risk'
+            ? [0.98, 0.18, 0.22]
+            : en.ewStatus === 'pierce'
+              ? [0.18, 0.94, 0.52]
+              : [1.0, 0.48, 0.16];
+          this._appendRibbonArc3D(batch, ox, oy + 0.48, oz, ex, eRoofY, ez, archH, arcCol, 0.044, 0.88, true);
+          batch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.018, ez, S * 1.04, arcCol, 1, 0.22, 0.98));
         }
       }
     }
@@ -3015,9 +3038,16 @@ export class Renderer3D {
       occlStart = [0, 0, 0, 0];
     }
 
-    // 2. Sync Static Batched Terrain & Tactical Overlays
+    // 2. Sync Static Batched Terrain & Tactical Overlays (isolated overlay guard so 3D scene NEVER blanks to black!)
     this._ensureTerrainBuffers(state);
-    this._ensureOverlayBuffer(state, uiState);
+    try {
+      this._ensureOverlayBuffer(state, uiState);
+    } catch (ovErr) {
+      if (!this._lastOvErrTs || performance.now() - this._lastOvErrTs > 2000) {
+        this._lastOvErrTs = performance.now();
+        console.warn('[Renderer3D] Overlay rebuild recovered safely:', ovErr);
+      }
+    }
 
     // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
     // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & FPV/Duel cams,

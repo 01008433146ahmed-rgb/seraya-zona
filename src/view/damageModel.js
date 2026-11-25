@@ -14,15 +14,33 @@ export const NODE_DESTROYED = 2;
 const VEHICLE_SPRITES = new Set([
   'tnk',
   'apc',
+  'ifv',
   'mrl',
+  'mlrs',
   'bal',
   'supply_truck',
+  'ew',
+  'rer_station',
   'tec',
   'hel',
   'usv',
   'crm',
   'sbm',
   'sat'
+]);
+
+const MOBILE_VEHICLE_TYPES = new Set([
+  'tnk',
+  'apc',
+  'ifv',
+  'mrl',
+  'mlrs',
+  'supply_truck',
+  'ew',
+  'rer_station',
+  'tec',
+  'hel',
+  'usv'
 ]);
 
 export const VEHICLE_SECTORS = [
@@ -45,9 +63,10 @@ export function getUnitUid(unit) {
 }
 
 export function getDamageArchetype(typeId) {
+  if (MOBILE_VEHICLE_TYPES.has(typeId)) return 'vehicle';
   const def = UNIT_TYPES[typeId];
   const sp = def?.spriteType || typeId;
-  if (VEHICLE_SPRITES.has(sp)) return 'vehicle';
+  if (VEHICLE_SPRITES.has(sp) || def?.chassis === 'tracked' || def?.chassis === 'wheeled') return 'vehicle';
   return 'strongpoint';
 }
 
@@ -326,9 +345,11 @@ function getVerdictAndBadgeKeys(archetype, sectorIdx, side, nextState, killed, r
     };
   }
 
-  const isTrueArmor = typeId ? ARMOR_COMBAT_TYPES.has(typeId) : archetype === 'vehicle';
-  if (archetype === 'vehicle' && !isTrueArmor) {
-    // Soft/support vehicles (supply_truck, mrl, ew, tec, hel, usv, etc.) — no tank turret/ERA jargon!
+  const isMobileVehicle = Boolean(typeId && MOBILE_VEHICLE_TYPES.has(typeId));
+  const effArchetype = isMobileVehicle ? 'vehicle' : archetype;
+  const isTrueArmor = typeId ? ARMOR_COMBAT_TYPES.has(typeId) : effArchetype === 'vehicle';
+  if (effArchetype === 'vehicle' && !isTrueArmor) {
+    // Soft/support vehicles (supply_truck, mrl, ew, tec, hel, usv, etc.) — NEVER tank turret/ERA nor fortification parapet/log-roof/field-ammo jargon!
     if (killed) {
       return {
         verdictKey: 'dmg.verdict.veh.cookoff',
@@ -346,7 +367,7 @@ function getVerdictAndBadgeKeys(archetype, sectorIdx, side, nextState, killed, r
   }
 
   if (killed) {
-    return archetype === 'vehicle'
+    return effArchetype === 'vehicle'
       ? {
           verdictKey: 'dmg.verdict.veh.cookoff',
           verdictParams: {},
@@ -362,7 +383,7 @@ function getVerdictAndBadgeKeys(archetype, sectorIdx, side, nextState, killed, r
   }
 
   const isKo = nextState >= NODE_DESTROYED;
-  if (archetype === 'vehicle') {
+  if (effArchetype === 'vehicle') {
     if (sectorIdx === 0) {
       return {
         verdictKey: isKo ? 'dmg.verdict.veh.front_kill' : 'dmg.verdict.veh.front_dmg',

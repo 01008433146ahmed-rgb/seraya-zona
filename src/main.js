@@ -199,7 +199,7 @@ export class GameLoop {
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamV2Enabled === true,
       impactCutawayEnabled: saved.impactCutawayEnabled === true,
-      moveCamMode: saved.moveCamMode || 'mini_film',
+      moveCamMode: saved.moveCamMode || 'hq',
       smartHqAuto: saved.smartHqAuto !== false,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       coverMagnetTile: null,
@@ -1996,15 +1996,95 @@ export class GameLoop {
   }
 
   _getCompassDirKey(fromX, fromY, toX, toY) {
-    // Convert grid delta to screen-isometric compass azimuth
+    // True battlefield compass: y=0 is North (top/enemy rear), y=H-1 is South (bottom/player rear), x+ is East, x- is West.
+    // Guarantees shooter.y < target.y -> 'log.dir.n' (С СЕВЕРА) and shooter.y > target.y -> 'log.dir.s' (С ЮГА)!
     const dx = (fromX ?? toX) - (toX ?? 0);
     const dy = (fromY ?? toY) - (toY ?? 0);
-    const sx = dx - dy;
-    const sy = (dx + dy) * 0.5;
-    const ang = Math.atan2(sy, sx); // 0 = East, -PI/2 = North, PI/2 = South
+    const ang = Math.atan2(dy, dx); // 0 = East, +PI/2 = South, PI = West, -PI/2 = North
     const dirs = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];
     const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
     return `log.dir.${dirs[idx]}`;
+  }
+
+  _recordMoveOverwatchEvents(overwatchEvents, movingUnit = null) {
+    if (!this.state || !Array.isArray(overwatchEvents) || overwatchEvents.length === 0) return;
+    const s = this.state;
+    const lang = s.lang || 'ru';
+    for (let i = 0; i < overwatchEvents.length; i++) {
+      const ow = overwatchEvents[i];
+      if (!ow) continue;
+      const watcher = ow.watcherId != null ? getUnitById(s, ow.watcherId) : null;
+      const target = movingUnit || (ow.targetId != null ? getUnitById(s, ow.targetId) : null);
+      const wTypeId = watcher?.typeId || ow.watcherTypeId || 'inf';
+      const tTypeId = target?.typeId || 'inf';
+      const wDef = getUnitType(wTypeId);
+      const tDef = getUnitType(tTypeId);
+      const dmg = Math.max(1, Math.round(ow.damage || 1));
+      const killed = Boolean(ow.killed || (target && (!target.alive || target.hp <= 0)));
+      const report = target
+        ? damageTracker.recordHit({
+            attacker: watcher,
+            target,
+            fromX: ow.fromX ?? watcher?.x ?? 0,
+            fromY: ow.fromY ?? watcher?.y ?? 0,
+            toX: ow.toX ?? target.x,
+            toY: ow.toY ?? target.y,
+            warhead: wDef?.warhead || 'kinetic',
+            attackerSprite: wDef?.spriteType || wTypeId,
+            damage: dmg,
+            killed,
+            hpAfter: target.hp ?? 0,
+            maxHp: target.maxHp ?? tDef?.hp ?? 100
+          })
+        : null;
+      if (killed && target?.team === 'player') {
+        radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
+      }
+      this._pushCombatLog({
+        x: ow.toX ?? target?.x ?? 0,
+        y: ow.toY ?? target?.y ?? 0,
+        kind: killed ? 'kill' : 'breach',
+        key: 'log.ev.overwatch_hit',
+        params: {
+          attackerKey: wDef?.nameKey || wTypeId,
+          ax: ow.fromX ?? watcher?.x ?? 0,
+          ay: ow.fromY ?? watcher?.y ?? 0,
+          targetKey: tDef?.nameKey || tTypeId,
+          tx: ow.toX ?? target?.x ?? 0,
+          ty: ow.toY ?? target?.y ?? 0,
+          dmg,
+          detailKey: report?.badgeKey || (killed ? 'dmg.badge.inf.destroyed' : 'dmg.badge.inf.direct')
+        },
+        isTurningPoint: true
+      });
+      this.renderer?.spawnCombatEvents?.(
+        [
+          {
+            type: 'projectile',
+            warhead: wDef?.warhead || 'kinetic',
+            animType: wTypeId === 'atg' ? 'missile' : 'tracer',
+            spriteType: wDef?.spriteType || wTypeId,
+            fromX: ow.fromX ?? watcher?.x ?? 0,
+            fromY: ow.fromY ?? watcher?.y ?? 0,
+            toX: ow.toX ?? target?.x ?? 0,
+            toY: ow.toY ?? target?.y ?? 0,
+            team: watcher?.team || 'enemy'
+          },
+          {
+            type: 'damage',
+            unitId: target?.uid ?? ow.targetId,
+            x: ow.toX ?? target?.x ?? 0,
+            y: ow.toY ?? target?.y ?? 0,
+            amount: dmg,
+            killed
+          }
+        ],
+        lang
+      );
+      soundEngine.playShot(wDef?.warhead || 'kinetic', wDef?.spriteType || wTypeId, {
+        pan: this._tilePan(ow.fromX ?? watcher?.x, ow.fromY ?? watcher?.y)
+      });
+    }
   }
 
   _pushCombatLog(entry) {
@@ -2051,8 +2131,16 @@ export class GameLoop {
     const resolvedTargetType = targetTypeId || tgtUnit?.typeId || 'inf';
     const fpvProfile = classifyFpvTargetProfile(resolvedTargetType, this.state);
     const dmgEvents = (res?.events || []).filter((e) => e && e.type === 'damage');
-    const primaryDmg = dmgEvents.reduce((sum, e) => sum + Math.max(0, Math.round(e.damage || 0)), 0);
+    const primaryDmg =
+      dmgEvents.reduce((sum, e) => sum + Math.max(0, Math.round(e.amount ?? e.damage ?? 0)), 0) ||
+      Math.max(0, Math.round(res?.damageDealt || 0));
     const remainingHp = tgtUnit && tgtUnit.alive ? Math.max(0, Math.round(tgtUnit.hp || 0)) : 0;
+    const targetSuppressedNow = Boolean(
+      tgtUnit?.suppressed ||
+      tgtUnit?.status === 'suppressed' ||
+      tgtUnit?.status === 'concussed' ||
+      (Array.isArray(res?.suppressedIds) && tgtUnit && res.suppressedIds.includes(tgtUnit.uid))
+    );
     const maxHpVal = Math.max(1, Math.round(tgtUnit?.maxHp || tgtDef?.hp || 100));
     let finishFloaterShown = false;
     const showPostFpvDamageFloater = () => {
@@ -2076,6 +2164,9 @@ export class GameLoop {
       toX: tx,
       toY: ty,
       killed: killedNow,
+      damageDealt: primaryDmg,
+      targetHpAfter: remainingHp,
+      targetSuppressed: targetSuppressedNow,
       isVehicleTarget: fpvProfile.targetClass !== 'infantry',
       terrainType: tileHere?.type || 'grass',
       sectorsBefore: prevRec?.sectors ? [...prevRec.sectors] : [0, 0, 0, 0],
@@ -2201,7 +2292,12 @@ export class GameLoop {
    */
   panToUnitWithRadius(unit, extraTiles = [], immediate = false, opts = {}) {
     if (!this.state || !unit || !unit.alive) return;
-    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    const cam3d = this.renderer?.renderer3d?.camera || null;
+    const lockedDist = cam3d
+      ? (Number.isFinite(cam3d.userCameraDistance) ? cam3d.userCameraDistance : cam3d.goalDistance)
+      : null;
+    const lockedPitch = cam3d ? cam3d.goalPitch : null;
+    cam3d?.restoreUserCameraDistance?.();
     if (!opts?.forceCenter && this._isSkippingReconDrone(this.state, unit)) {
       return;
     }
@@ -2211,12 +2307,22 @@ export class GameLoop {
       (!Array.isArray(extraTiles) || extraTiles.length === 0) &&
       this.renderer?.isTileInCentralDeadzone?.(this.state, unit.x, unit.y, 0.60)
     ) {
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      if (cam3d && Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
+      if (cam3d && Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
       return;
     }
     const moves = MapEngine.getReachableTiles(this.state, unit) || [];
     this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
-    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    // Strictly preserve commander camera height/zoom in manual 3D (never zoom in tightly on step or Tab!)
+    if (cam3d && !immediate && !opts?.allowZoom) {
+      if (Number.isFinite(lockedDist)) {
+        cam3d.goalDistance = lockedDist;
+        if (!Number.isFinite(cam3d.userCameraDistance)) cam3d.userCameraDistance = lockedDist;
+      }
+      if (Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
+    } else {
+      cam3d?.restoreUserCameraDistance?.();
+    }
   }
 
   _cancelHqReturnTimer() {
@@ -2509,12 +2615,17 @@ export class GameLoop {
       return;
     }
 
-    if (actionId === 'fpv_launch') {
-      if (this.state.activeActionMode === 'fpv_launch') {
+    if (actionId === 'fpv_launch' || actionId === 'fire_mode') {
+      if (this.state.activeActionMode === actionId) {
         this.cancelActionMode();
         return;
       }
-      setActionMode(this.state, 'fpv_launch');
+      const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+      if (su.acted || (su.ap || 0) < fireApCost || (su.ammo != null && su.ammo <= 0)) {
+        soundEngine.playAlert('warn');
+        return;
+      }
+      setActionMode(this.state, actionId);
       this._recomputeHighlights();
       const rangeInfo = CombatSystem.getEffectiveAttackRange(this.state, su);
       if ((this.state.highlights?.attack?.length || 0) === 0) {
@@ -2680,6 +2791,7 @@ export class GameLoop {
       const startPos = { x: u.x, y: u.y };
       const res = UnitManager.moveUnit(s, u, step.toX, step.toY, step.path || null);
       if (res?.ok) {
+        this._recordMoveOverwatchEvents(res.overwatchEvents, u);
         movedCount++;
         const def = getUnitType(u.typeId);
         const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: u.x, y: u.y }];
@@ -2718,6 +2830,7 @@ export class GameLoop {
     const startPos = { x: truck.x, y: truck.y };
     const res = UnitManager.moveUnit(s, truck, best.x, best.y, best.path || null);
     if (res?.ok) {
+      this._recordMoveOverwatchEvents(res.overwatchEvents, truck);
       const path = Array.isArray(res.path) && res.path.length >= 2 ? res.path : [startPos, { x: truck.x, y: truck.y }];
       this.renderer?.startUnitMarch(truck, path, 'wheeled', s, { moveCamMode: 'hq', cinemaDemoActive: false });
       this.renderer?.recordTrackPath(path, 'wheeled');
@@ -3296,6 +3409,12 @@ export class GameLoop {
       if (mvDef && (mvDef.chassis === 'tracked' || mvDef.chassis === 'wheeled')) {
         this.renderer?.recordTrackPath(path, mvDef.chassis);
       }
+      if (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) {
+        this._recordMoveOverwatchEvents(act.overwatchEvents, mvUnit);
+      }
+    } else if (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) {
+      const owTarget = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+      this._recordMoveOverwatchEvents(act.overwatchEvents, owTarget);
     }
     this._triggerTerrainCollapses(act.terrainChanges);
     const events = act.events || [];
@@ -3750,7 +3869,7 @@ export class GameLoop {
 
     // 2. Unit Special Target Modes
     if (su && su.alive && mode !== 'normal') {
-      if (mode === 'fpv_launch') {
+      if (mode === 'fpv_launch' || mode === 'fire_mode') {
         const fogged = s.fog?.player?.[y]?.[x] === 1;
         const targetEnemy =
           clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
@@ -4285,6 +4404,7 @@ export class GameLoop {
         (Math.abs(rp[1].x - rp[0].x) + Math.abs(rp[1].y - rp[0].y)) > 1;
       const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
+        this._recordMoveOverwatchEvents(moveRes.overwatchEvents, su);
         this.ui.hideClickFeedback?.();
         if (su.typeId === 'rec' || su.typeId === 'uav') {
           this._markTurnStep('recon');
@@ -4304,7 +4424,7 @@ export class GameLoop {
             : [startPos, { x: su.x, y: su.y }];
         const hasPickupOnPath = usedPath.some((pt) => Boolean(getPickupAt(s, pt.x, pt.y)));
         const marchRes = this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot', s, {
-          moveCamMode: this.uiState.moveCamMode || 'mini_film',
+          moveCamMode: this._cinemaDemo?.active ? (this.uiState.moveCamMode || 'mini_film') : 'hq',
           threatMap: this.uiState.threatMap,
           isPickupMove: hasPickupOnPath,
           cinemaDemoActive: Boolean(this._cinemaDemo?.active)
@@ -4388,8 +4508,9 @@ export class GameLoop {
         } else {
           this._showPraise('praise.move_good', '👍');
         }
-        if ((su.ap || 0) < 1 && revealedN === 0) {
-          this._autoFrameSimpleCamera(false);
+        // Calm manual 3D camera: preserve player's zoom/height and gently pan ONLY if unit stepped outside 60% deadzone!
+        if (revealedN === 0 && !this._cinemaDemo?.active) {
+          this.panToUnitWithRadius(su, [], false);
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
@@ -4487,6 +4608,7 @@ export class GameLoop {
       const beforeVis = this._getVisibleEnemyIds(s);
       const moveRes = UnitManager.moveUnit(s, su, decision.tile.x, decision.tile.y, decision.tile.path || null);
       if (moveRes?.ok) {
+        this._recordMoveOverwatchEvents(moveRes.overwatchEvents, su);
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
         const usedPath = Array.isArray(moveRes.path) && moveRes.path.length >= 2
@@ -4704,7 +4826,7 @@ export class GameLoop {
     }
     const def = getUnitType(su.typeId);
 
-    if (mode === 'fpv_launch') {
+    if (mode === 'fpv_launch' || mode === 'fire_mode') {
       const { minRange, maxRange } = CombatSystem.getEffectiveAttackRange(s, su);
       s.highlights.fpvRange = [];
       for (let y = 0; y < s.height; y++) {
@@ -5295,6 +5417,7 @@ export class GameLoop {
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverArmorShieldProvider = null;
       this.uiState.hoverReachableMove = false;
+      this.uiState.hoverSprintNoFire = false;
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
       this.uiState.hoverSmokeTiles = null;
@@ -5317,6 +5440,7 @@ export class GameLoop {
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverArmorShieldProvider = null;
     this.uiState.hoverReachableMove = false;
+    this.uiState.hoverSprintNoFire = false;
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
     this.uiState.hoverSmokeTiles = null;
@@ -5342,7 +5466,7 @@ export class GameLoop {
     }
 
     // Single crisp color-coded line of fire when hovering any alive visible enemy
-    if (s.activeTeam === 'player' && su && su.alive && isVisibleEnemy && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch')) {
+    if (s.activeTeam === 'player' && su && su.alive && isVisibleEnemy && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch' || s.activeActionMode === 'fire_mode')) {
       const suDef = getUnitType(su.typeId);
       const pv = CombatSystem.previewAttack(s, su, x, y);
       const eTile = getTile(s, x, y);
@@ -5414,8 +5538,9 @@ export class GameLoop {
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;
-        // Pre-click blueprint telemetry: Full Incoming Fire Fan, Overwatch danger & Armor Shielding link at hovered move tile!
+        // Pre-click blueprint telemetry: Full Incoming Fire Fan, Overwatch danger, Sprint warning & Armor Shielding link at hovered move tile!
         this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
+        this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
         const owThreats = MapEngine.getOverwatchThreatsForTile(s, su, x, y, { visibleOnly: true }) || [];
         this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
         const owWatcherIds = new Set(owThreats.map((w) => w.watcherId));
@@ -6912,6 +7037,7 @@ export class GameLoop {
         const startPos = { x: truck.x, y: truck.y };
         const mvRes = UnitManager.moveUnit(s, truck, plan.move.x, plan.move.y, plan.move.path || null);
         if (mvRes?.ok) {
+          this._recordMoveOverwatchEvents(mvRes.overwatchEvents, truck);
           const usedPath = Array.isArray(mvRes.path) && mvRes.path.length >= 2
             ? mvRes.path
             : (plan.move.path || [startPos, { x: truck.x, y: truck.y }]);
@@ -7511,6 +7637,7 @@ export class GameLoop {
       const beforeVis = this._getVisibleEnemyIds(s);
       const moveRes = UnitManager.moveUnit(s, u, decision.toX, decision.toY, decision.path || null);
       if (!moveRes?.ok) return false;
+      this._recordMoveOverwatchEvents(moveRes.overwatchEvents, u);
       movedSet?.add(u.uid);
       const destTile = getTile(s, u.x, u.y);
       this._maybePlayBuildingSecuredRadio(s, u, destTile);

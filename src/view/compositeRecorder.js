@@ -514,7 +514,7 @@ export class CompositeHudRecorder {
       const ammoStr = sel.maxAmmo ? `  •  ${lang === 'en' ? 'AMMO' : 'БК'}: ${sel.ammo ?? 0}/${sel.maxAmmo}` : '';
       const statusBits = [];
       if (sel.suppressed) statusBits.push(lang === 'en' ? '⚡SUPP' : '⚡ПОДАВЛ');
-      if (sel.overwatchReady) statusBits.push(lang === 'en' ? '👁OW' : '👁ПЕРЕХВ');
+      if (sel.overwatchReady) statusBits.push(lang === 'en' ? '◎ AMBUSH' : '◎ ЗАСАДА');
       if (sel.armorShielded) statusBits.push(lang === 'en' ? '🛡SHIELD' : '🛡БРОНЯ');
       ctx.fillStyle = '#7dd3fc';
       ctx.fillText(`${apStr}${ammoStr}${statusBits.length ? '  ' + statusBits.join(' ') : ''}`, cx + 12, cy + 56);
@@ -570,6 +570,7 @@ export class CompositeHudRecorder {
     for (let li = 0; li < rawLog.length; li++) {
       const ev = rawLog[li];
       const rp = { ...(ev?.params || {}) };
+      if (rp.attackerKey) rp.attacker = t(lang, rp.attackerKey);
       if (rp.targetKey) rp.target = t(lang, rp.targetKey);
       if (rp.unitKey) rp.unit = t(lang, rp.unitKey);
       if (rp.detailKey) rp.detail = t(lang, rp.detailKey);
@@ -583,34 +584,14 @@ export class CompositeHudRecorder {
         .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
         .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
         .trim();
-      const formatted = `T${ev?.turn || turnNum}: ${lineTxt}`.slice(0, 62);
+      const formatted = `T${ev?.turn || turnNum}: ${lineTxt}`.slice(0, 72);
       ctx.fillStyle = ev?.isTurningPoint ? '#fde047' : '#e2e8f0';
       ctx.fillText(formatted, lx + 12, ly + 27 + li * 22);
     }
 
-    // 5. Threat / Tooltip Pill near cursor (if active)
-    const snap = renderer?._lastTelemetrySnapshot || null;
+    // 5. Cursor coordinates (do NOT re-draw incomingFirePill / sector_clear here — canvas2d already renders it once!)
     const cursorX = Math.round(this._cursorNorm.x * W);
     const cursorY = Math.round(this._cursorNorm.y * H);
-    const pillTxt = snap?.incomingFirePill || snap?.overwatchTooltip || snap?.armorShieldTooltip || '';
-    if (pillTxt && this._cursorNorm.visible) {
-      ctx.font = '800 12px system-ui, -apple-system, sans-serif';
-      const pw = Math.ceil(ctx.measureText(pillTxt).width) + 20;
-      const ph = 24;
-      const px = Math.max(12, Math.min(W - pw - 12, cursorX - pw * 0.5));
-      const py = Math.max(52, Math.min(H - ph - 16, cursorY - 38));
-      const isSafe = pillTxt.includes('✓');
-      roundRect(ctx, px, py, pw, ph, 5);
-      ctx.fillStyle = isSafe ? 'rgba(6, 52, 32, 0.95)' : 'rgba(92, 14, 14, 0.96)';
-      ctx.fill();
-      ctx.strokeStyle = isSafe ? '#34d399' : '#fb7185';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.fillStyle = isSafe ? '#a7f3d0' : '#fecaca';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(pillTxt, px + pw * 0.5, py + ph * 0.5 + 0.5);
-    }
 
     // 6. Victory / Defeat Banner when battle ended
     if (state?.over) {

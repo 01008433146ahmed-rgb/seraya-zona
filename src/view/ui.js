@@ -428,21 +428,33 @@ export class UIManager {
     const toast = this._el('click-feedback-toast');
     const wrap = this._el('cv-wrap');
     if (!toast || !wrap) return;
+    const nextKey = `${tone}|${title || ''}|${advice || ''}`;
+    // Hide competing hover-warn-pill so top banners NEVER stack in duplicate rows!
+    this._el('hover-warn-pill')?.classList.add('hidden');
+    if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
+      if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
+      this._clickToastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 1900);
+      return;
+    }
+    this._lastClickFeedbackKey = nextKey;
     this._el('cft-title').textContent = title || '';
     this._el('cft-advice').textContent = advice || '';
     toast.className = `tone-${tone}`;
     toast.classList.remove('hidden');
 
-    // Compact top-center zone strictly under #turn-sequence-bar — NEVER overlaps #center-ability-bar at bottom!
+    // Compact single-line safe top zone strictly under #cmd-bar — NEVER overlaps enemy badges or #center-ability-bar!
     toast.style.left = '50%';
-    toast.style.top = '52px';
+    toast.style.top = '46px';
     toast.style.bottom = 'auto';
     toast.style.transform = 'translateX(-50%)';
+    toast.style.maxWidth = 'min(520px, calc(100% - 28px))';
 
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
-    }, 2200);
+    }, 1900);
   }
 
   hideClickFeedback() {
@@ -3450,6 +3462,7 @@ export class UIManager {
       const li = document.createElement('li');
       li.className = `cl-item ${ev.kind || 'breach'}`;
       const resolvedParams = { ...(ev.params || {}) };
+      if (resolvedParams.attackerKey) resolvedParams.attacker = t(lang, resolvedParams.attackerKey);
       if (resolvedParams.targetKey) resolvedParams.target = t(lang, resolvedParams.targetKey);
       if (resolvedParams.unitKey) resolvedParams.unit = t(lang, resolvedParams.unitKey);
       if (resolvedParams.detailKey) resolvedParams.detail = t(lang, resolvedParams.detailKey);
@@ -4026,8 +4039,14 @@ export class UIManager {
           disabled: !smReady && state.activeActionMode !== 'smoke'
         });
       }
+      const readySquadCount = typeof uiState?.readySquadCount === 'number'
+        ? uiState.readySquadCount
+        : getAliveUnits(state, 'player').filter((pu) => {
+            const pDef = getUnitType(pu.typeId);
+            return pDef && !pDef.staticObj && pu.embarkedInId == null && (pu.ap || 0) >= 1 && !uiState?.heldUnitIds?.has?.(pu.uid);
+          }).length;
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
-      if (!specs.length || ((u.ap || 0) <= 0 && !hasInteractiveBtn) || isHiddenMode) {
+      if ((!specs.length && readySquadCount <= 0) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && readySquadCount <= 0) || isHiddenMode) {
         centerBar.classList.add('hidden');
         if (isHiddenMode) centerBar.innerHTML = '';
       } else {
@@ -4102,6 +4121,21 @@ export class UIManager {
           });
           btnRow.appendChild(btn);
         }
+
+        // Prominent bottom order-bar Next Squad button: `След. отряд (N) [Tab]`
+        const nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.id = 'cbar-next-squad';
+        nextBtn.className = `cbar-btn cbar-btn-next-squad${readySquadCount <= 0 ? ' cbar-disabled' : ''}`;
+        nextBtn.disabled = readySquadCount <= 0;
+        nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${t(lang, 'cbar.next_squad', { n: readySquadCount })}</span></span>`;
+        nextBtn.addEventListener('click', () => {
+          if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
+          this.handlers.onUiClick?.();
+          this.handlers.onCycleActiveUnit?.();
+        });
+        btnRow.appendChild(nextBtn);
+
         centerBar.appendChild(btnRow);
       }
     }

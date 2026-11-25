@@ -9437,6 +9437,38 @@ button, select {
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
 }
 
+.cbar-btn.cbar-btn-fire {
+  border-color: rgba(248, 113, 113, 0.88) !important;
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.94) 0%, rgba(84, 16, 16, 0.96) 100%) !important;
+  color: #fee2e2 !important;
+}
+
+.cbar-btn.cbar-btn-fire.active-toggle {
+  border-color: #fde047 !important;
+  box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.72);
+}
+
+.cbar-btn.cbar-btn-fire.cbar-disabled,
+.cbar-btn.cbar-btn-fire:disabled {
+  opacity: 0.45 !important;
+  border-color: rgba(100, 116, 139, 0.7) !important;
+  background: rgba(30, 41, 59, 0.85) !important;
+  color: #94a3b8 !important;
+  cursor: not-allowed !important;
+}
+
+.cbar-btn.cbar-btn-next-squad {
+  border-color: rgba(56, 189, 248, 0.88) !important;
+  background: linear-gradient(180deg, rgba(12, 74, 110, 0.94) 0%, rgba(8, 47, 73, 0.96) 100%) !important;
+  color: #e0f2fe !important;
+  font-weight: 800;
+}
+
+.cbar-btn.cbar-btn-next-squad:hover:not(:disabled) {
+  border-color: #7dd3fc !important;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+}
+
 .tt-ow-warn {
   margin-top: 2px;
   padding: 2px 6px;

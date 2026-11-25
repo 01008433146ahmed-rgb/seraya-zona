@@ -337,6 +337,24 @@ export function computeSafeSupplyTruckReachable(state, truck, directFireGrid = n
   const open = [startIdx];
   const visited = new Uint8Array(W * H);
 
+  const oppTeam = team === 'player' ? 'enemy' : 'player';
+  const fogKey = team === 'player' ? 'player' : 'ai';
+  const fogGrid = state.fog?.[fogKey];
+  const visibleEnemiesForLeash = getAliveUnits(state, oppTeam).filter((e) => {
+    if (!e || !e.alive || e.embarkedInId != null) return false;
+    return Boolean(e.spotted || (fogGrid?.[e.y]?.[e.x] === 0 && e.concealedFor?.[team] !== true));
+  });
+  const isTooCloseToVisibleEnemy = (qx, qy, tileType = null) => {
+    const reqDist = (tileType === 'road' || tileType === 'bridge') ? 4 : 3;
+    for (let ei = 0; ei < visibleEnemiesForLeash.length; ei++) {
+      const en = visibleEnemiesForLeash[ei];
+      if (Math.abs(qx - en.x) + Math.abs(qy - en.y) < reqDist) return true;
+    }
+    return false;
+  };
+  const startTileHere = getTile(state, truck.x, truck.y);
+  const startTooClose = isTooCloseToVisibleEnemy(truck.x, truck.y, startTileHere?.type);
+
   const maxDijkstraSteps = W * H * 4;
   let dijkstraSteps = 0;
   while (open.length > 0 && dijkstraSteps++ < maxDijkstraSteps) {
@@ -375,8 +393,9 @@ export function computeSafeSupplyTruckReachable(state, truck, directFireGrid = n
       ) {
         continue;
       }
-      // Hard survival filter on every route step!
+      // Hard survival filter on every route step: NEVER cross direct-fire avenues or step <3-4 tiles from visible enemies!
       if (directFireGrid && directFireGrid[nIdx] !== -1 ? directFireGrid[nIdx] === 1 : isTileUnderVisibleEnemyDirectFire(state, nx, ny, team)) continue;
+      if (!startTooClose && isTooCloseToVisibleEnemy(nx, ny, tile.type)) continue;
 
       const occ = getUnitAt(state, nx, ny);
       if (occ && occ.alive && occ.uid !== truck.uid) {
@@ -1154,6 +1173,16 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     }
 
     const apAfter = Math.max(0, Number(((unit.ap || 0) - (m.cost || 0)).toFixed(2)));
+    const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+    const canStillFireNow = Boolean(
+      !unit.acted &&
+      (uDef?.damage || 0) > 0 &&
+      (uDef?.range || 0) > 0 &&
+      (unit.ammo == null || unit.ammo > 0) &&
+      (unit.battery == null || unit.battery > 0)
+    );
+    const canFireAfterMove = canStillFireNow && apAfter >= fireApCost - 1e-6;
+    const isSprintNoFire = canStillFireNow && tier !== 'forbidden' && apAfter < fireApCost - 1e-6;
     const postSalvoCalm = Boolean(isFireSupportCrew(unit) && unit.acted && tier !== 'forbidden');
     if (postSalvoCalm) {
       tier = 'post_salvo_calm';
@@ -1174,6 +1203,8 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
       postSalvoCalm,
       forbidReason,
       apAfter,
+      canFireAfterMove,
+      isSprintNoFire,
       canMineAfterMove
     });
   }
@@ -1574,6 +1605,44 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
+  // 0c. Explicit Fire / Aim Order Button (`fire_mode`) for all combat units:
+  // Visually disabled whenever unit already fired (`acted`), lacks AP (`ap < fireApCost`), or has 0 ammo!
+  if ((def.damage || 0) > 0 && (def.range || 0) > 0) {
+    const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+    const outOfAmmo = unit.ammo != null && unit.ammo <= 0;
+    const outOfBattery = unit.battery != null && unit.battery <= 0;
+    const lackAp = rawAp < fireApCost - 1e-6;
+    const alreadyFired = Boolean(unit.acted);
+    const fireDisabled = alreadyFired || lackAp || outOfAmmo || outOfBattery;
+    let fireReasonKey = null;
+    let fireReasonParams = null;
+    if (alreadyFired) {
+      fireReasonKey = 'target.blocked_acted';
+    } else if (lackAp) {
+      fireReasonKey = 'target.blocked_ap';
+      fireReasonParams = { need: fireApCost };
+    } else if (outOfAmmo) {
+      fireReasonKey = 'target.blocked_ammo';
+    } else if (outOfBattery) {
+      fireReasonKey = 'fail.no_battery';
+    }
+    const isFpvLaunch = unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber';
+    const fireActionId = isFpvLaunch ? 'fpv_launch' : 'fire_mode';
+    specs.push({
+      id: fireActionId,
+      labelKey: 'cbar.fire',
+      apCost: fireApCost,
+      allAp: false,
+      hotkeyBadge: 'A',
+      disabled: fireDisabled,
+      shortfall: null,
+      reasonKey: fireReasonKey,
+      reasonParams: fireReasonParams,
+      cls: 'cbar-btn-fire',
+      active: state.activeActionMode === fireActionId
+    });
+  }
+
   const isInfantryOrSapper = ['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId);
 
   // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
@@ -1848,6 +1917,9 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
 
   const bonusFn = typeof opts.computeArtifactBonusFn === 'function' ? opts.computeArtifactBonusFn : null;
   const rangeInfo = CombatSystem.getEffectiveAttackRange(state, attacker);
+  const minR = rangeInfo?.minRange ?? aDef.minRange ?? 1;
+  const maxR = rangeInfo?.maxRange ?? aDef.range ?? 1;
+  const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
   const validList = CombatSystem.getValidAttackTargets(state, attacker) || [];
   const validSet = new Set(validList.map((tg) => `${tg.x},${tg.y}`));
 
@@ -1862,7 +1934,12 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
       if (bonusFn) {
         expDmg += Math.max(0, Math.round(bonusFn(expDmg) || 0));
       }
-      const coverPct = Math.round((preview.coverReduction || preview.coverBonus || 0) * 100);
+      // Single source of truth: read `coverPct` directly from CombatSystem.previewAttack!
+      const coverPct = Math.round(
+        preview.coverPct != null
+          ? preview.coverPct
+          : (preview.coverReduction || preview.coverBonus || 0) * 100
+      );
       const hitChance = Math.round(
         preview.hitChance != null
           ? (preview.hitChance <= 1 ? preview.hitChance * 100 : preview.hitChance)
@@ -1881,23 +1958,38 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         coverPct,
         isLethal: Boolean(preview.isLethal || expDmg >= (e.hp || 1)),
         jammed: false,
-        reason: null
+        ewPierce: Boolean(preview.ewPierce),
+        ewJamChance: preview.ewJamChance || 0,
+        reason: null,
+        reasonParams: {}
       });
     } else {
+      // Strict fire-denial priority (NEVER show false OUT OF RANGE when already acted / low AP / 0 ammo!):
+      // 1. already_acted -> 2. no_ap -> 3. no_ammo -> 4. too_close / out_of_range -> 5. no_los -> 6. ew_blocked
       let reason = 'out_of_range';
+      let reasonParams = { max: maxR };
       const rk = String(preview?.reasonKey || '');
-      if (jammed || rk.includes('jam') || rk.includes('ew')) {
-        reason = 'ew_blocked';
-      } else if ((attacker.maxAmmo > 0 && (attacker.ammo || 0) <= 0) || rk.includes('ammo')) {
-        reason = 'no_ammo';
-      } else if ((attacker.ap || 0) <= 0 || rk.includes('ap') || rk.includes('fired')) {
+      if (attacker.acted || rk === 'fail.already_acted') {
+        reason = 'already_acted';
+        reasonParams = {};
+      } else if ((attacker.ap || 0) < fireApCost || rk === 'fail.no_ap') {
         reason = 'no_ap';
-      } else if (dist < (rangeInfo?.minRange || 0) || rk.includes('min_range') || rk.includes('too_close')) {
+        reasonParams = { need: fireApCost };
+      } else if ((attacker.maxAmmo > 0 && (attacker.ammo || 0) <= 0) || rk === 'fail.no_ammo') {
+        reason = 'no_ammo';
+        reasonParams = {};
+      } else if (dist < minR || rk === 'fail.too_close' || rk.includes('min_range')) {
         reason = 'too_close';
-      } else if (dist > (rangeInfo?.maxRange || aDef.range || 1) || rk.includes('range')) {
+        reasonParams = { min: minR };
+      } else if (dist > maxR || rk === 'fail.too_far' || rk.includes('range')) {
         reason = 'out_of_range';
-      } else if (rk.includes('los') || rk.includes('line_of_sight')) {
+        reasonParams = { max: maxR };
+      } else if (rk === 'fail.no_los' || rk.includes('los') || rk.includes('line_of_sight')) {
         reason = 'no_los';
+        reasonParams = {};
+      } else if (jammed || rk.includes('jam') || rk.includes('ew')) {
+        reason = 'ew_blocked';
+        reasonParams = {};
       }
       blocked.push({
         uid: e.uid,
@@ -1912,7 +2004,8 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         coverPct: 0,
         isLethal: false,
         jammed: reason === 'ew_blocked',
-        reason
+        reason,
+        reasonParams
       });
     }
   }
@@ -1999,26 +2092,23 @@ export function computeAttackRangeGrid(state, unit, fromPos = null) {
       const d = Math.abs(en.x - ox) + Math.abs(en.y - oy);
       if (d < minRange || d > maxRange) continue;
       if (!isIndirect && !MapEngine.hasLos(state, ox, oy, en.x, en.y)) continue;
-      // Radio drones respect visible enemy EW domes
-      let jammed = false;
-      if (def.controlLink === 'radio' && Array.isArray(state.ewZones)) {
-        for (const z of state.ewZones) {
-          if (z && z.team && z.team !== unit.team) {
-            const dz = Math.abs(en.x - z.x) + Math.abs(en.y - z.y);
-            if (dz <= (z.radius || 3)) {
-              jammed = true;
-              break;
-            }
-          }
+      // Check visible enemy EW dome status for FPV / FPV-Fiber pre-click badges (`⚠ 85% СРЫВ` vs `100% ПРОБОЙ`)
+      let ewStatus = null;
+      if (unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber' || def.controlLink === 'radio') {
+        const ewVis = CombatSystem.isTileInEnemyEwDome?.(state, unit.team || 'player', en.x, en.y, { visibleOnly: true });
+        if (ewVis?.inDome) {
+          ewStatus = (unit.typeId === 'fpv_fiber' || def.controlLink === 'fiber_optic' || def.abilities?.includes('ew_immune'))
+            ? 'pierce'
+            : 'jam_risk';
         }
       }
-      if (jammed) continue;
       reachableEnemies.push({
         uid: en.uid,
         x: en.x,
         y: en.y,
         typeId: en.typeId,
-        dist: d
+        dist: d,
+        ewStatus
       });
     }
   }
@@ -2404,11 +2494,14 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null, precomp 
   let nextMinDist = Infinity;
   const enemyDistPool = isStrictBackline ? allAliveEnemies : (liveMobileEnemies.length > 0 ? liveMobileEnemies : allAliveEnemies);
   let effectiveMinLeash = isStrictBackline ? 4 : minEnemyLeash;
-  if (isFpvOp) {
-    const fpvEffR = precomp?.unitEffRange ?? (CombatSystem.getEffectiveAttackRange(state, unit)?.maxRange || 4);
-    // Allow FPV/Fiber-FPV crews to close within effective firing range (3 vs mobile, 2 in endgame/static-only)
-    effectiveMinLeash = Math.min(liveMobileEnemies.length === 0 ? 2 : 3, Math.max(2, fpvEffR));
-  }
+    if (isFpvOp) {
+      const fpvEffR = precomp?.unitEffRange ?? (CombatSystem.getEffectiveAttackRange(state, unit)?.maxRange || 4);
+      // Strict rear leash for fpv_fiber / fpv: >= 3 tiles from live enemies (and >= 4 on open roads/avenues for fpv_fiber!)
+      const destTileLeash = getTile(state, tx, ty);
+      const onOpenRoad = Boolean(destTileLeash && (destTileLeash.type === 'road' || destTileLeash.type === 'bridge'));
+      const baseFpvLeash = (unit.typeId === 'fpv_fiber' && onOpenRoad) ? 4 : 3;
+      effectiveMinLeash = Math.min(liveMobileEnemies.length === 0 ? 2 : baseFpvLeash, Math.max(2, fpvEffR));
+    }
   const ux = unit.x;
   const uy = unit.y;
   for (let i = 0; i < enemyDistPool.length; i++) {
@@ -3388,7 +3481,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       let val = 0;
       if (isLiveMobileTarget(e)) {
         let base = 42 + getHvtPriorityBonus(e);
-        if (['mor', 'atg', 'atgm', 'fpv_fiber'].includes(e.typeId)) base += 65;
+        if (['mor', 'atg', 'atgm', 'fpv_fiber'].includes(e.typeId)) base += (e.typeId === 'atg' || e.typeId === 'atgm') ? 115 : 65;
         else if (['ass', 'inf', 'fpv'].includes(e.typeId)) base += 34;
         const missingFrac = 1 - Math.max(0, e.hp || 0) / Math.max(1, e.maxHp || 100);
         base += missingFrac * 55;
@@ -3703,11 +3796,23 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         //   and ALWAYS fire at any visible target in range before idle maneuvers!
         // - Mortar & MRL smash HVT & clusters of live enemy infantry / assault / mortars in buildings!
         if (u.typeId === 'fpv_fiber' || u.typeId === 'fpv') {
+          // Conserve scarce fiber-optic spools (maxAmmo=2): NEVER spend them on garrisoned infantry for < 25 dmg
+          // while priority enemy HVTs (`ew`, `mrl`, `tnk`, `apc`, `atg`) are still alive on the map!
+          if (
+            u.typeId === 'fpv_fiber' &&
+            !willKill &&
+            dmg < 25 &&
+            eInBldg &&
+            ['inf', 'ass', 'eng', 'par'].includes(enemy.typeId) &&
+            allEnemies.some((ae) => ae && ae.alive && ['ew', 'mrl', 'mlrs', 'tnk', 'apc', 'ifv', 'atg', 'atgm'].includes(ae.typeId))
+          ) {
+            continue;
+          }
           let fpvTier = 115; // inf, ass, eng, rec, other
           if (enemy.typeId === 'ew') fpvTier = 490;
           else if (enemy.typeId === 'mrl' || enemy.typeId === 'mlrs') fpvTier = 445;
+          else if (enemy.typeId === 'atg' || enemy.typeId === 'atgm') fpvTier = 405;
           else if (enemy.typeId === 'tnk') fpvTier = 355;
-          else if (enemy.typeId === 'atg' || enemy.typeId === 'atgm') fpvTier = 335;
           else if (enemy.typeId === 'apc' || enemy.typeId === 'ifv') fpvTier = 315;
           else if (enemy.typeId === 'mor') fpvTier = 295;
           else if (enemy.typeId === 'fpv_fiber' || enemy.typeId === 'fpv') fpvTier = 215;
@@ -3720,7 +3825,8 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           else roleBase += 18;
         } else if (u.typeId === 'mor' || u.typeId === 'mrl') {
           if (enemy.typeId === 'atg' || enemy.typeId === 'atgm' || enemy.typeId === 'mor' || enemy.typeId === 'mrl') {
-            roleBase += 235 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 65 : 0);
+            const atgFocus = (enemy.typeId === 'atg' || enemy.typeId === 'atgm') ? 55 : 0;
+            roleBase += 235 + atgFocus + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 65 : 0);
           } else if (isInfClusterTarget) {
             roleBase += 135 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 55 : 0);
           } else if (enemy.typeId === 'ew') {
@@ -4298,9 +4404,13 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         (isArmoredDry || !queryDirectFireAt(m.x, m.y))
       );
 
-      // Backline Anchor (`mor`, `fpv`, `fpv_fiber`, `supply_truck`): HARD >= 4 tiles from EVERY alive enemy along ENTIRE path!
+      // Backline Anchor (`mor`, `fpv`, `fpv_fiber`, `supply_truck`): HARD >= 4 tiles from EVERY alive enemy along ENTIRE path
+      // AND forbid stepping onto exposed enemy-covered road avenues (`fpv_fiber` / `supply_truck`)!
       let operatorLeash = null;
       if (isStrictBackline) {
+        if ((u.typeId === 'fpv_fiber' || u.typeId === 'supply_truck') && (mt.type === 'road' || mt.type === 'bridge') && queryDirectFireAt(m.x, m.y)) {
+          continue;
+        }
         operatorLeash = evaluateOperatorLeash(state, u, m.x, m.y, axis, leashPrecomp);
         if (!operatorLeash.allowed) continue;
         // Also ensure no intermediate waypoint dips < 4 tiles from any alive enemy (prevents Overwatch mid-path stop <4!)
