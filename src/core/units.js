@@ -1898,7 +1898,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
   }
   unit.ap = apLeft;
-  const actualCost = Math.max(0, Math.round((startAp - apLeft) * 100) / 100);
+  trimUnusableFractionalAp(state, unit);
+  const actualCost = Math.max(0, Math.round((startAp - unit.ap) * 100) / 100);
 
   // Mud thaw bogging roll if surviving unit ended on non-road ground
   if (unit.alive && !killed && !mineTriggered && state.weather === 'mud_thaw') {
@@ -2014,6 +2015,89 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     evacuated,
     hqCaptured
   };
+}
+
+/**
+ * Zero out dead leftover AP stubs (e.g. `0.5/4` or `0.5/5` after slope movement, or a trapped
+ * vehicle with 1 AP surrounded only by 3-AP offroad) whenever the unit cannot fire, cannot use
+ * any special ability, and has AP strictly below the cheapest passable adjacent step.
+ * 100% pure & deterministic.
+ * @param {object} state
+ * @param {object} unit
+ * @returns {boolean}
+ */
+export function trimUnusableFractionalAp(state, unit) {
+  if (!state || !unit || !unit.alive || (unit.ap || 0) <= 0) return false;
+  const uDef = getUnitType(unit.typeId);
+  if (!uDef || uDef.staticObj) return false;
+
+  const curAp = unit.ap;
+  const hasFired = Boolean(unit.acted || unit.attacked);
+  const fireApCost = uDef.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
+  const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
+  if (
+    !hasFired &&
+    curAp >= fireApCost - 1e-6 &&
+    (uDef.damage || 0) > 0 &&
+    (uDef.range || 0) > 0 &&
+    hasAmmo &&
+    hasBattery
+  ) {
+    return false;
+  }
+
+  // If AP >= 1, keep it if any 1-AP special action is still available
+  if (curAp >= 1 - 1e-6) {
+    const ab = uDef.abilities || [];
+    if (
+      !hasFired &&
+      (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
+      (unit.smokeCooldown || 0) <= 0 &&
+      (unit.smokeCharges == null || unit.smokeCharges > 0) &&
+      curAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6
+    ) {
+      return false;
+    }
+    if (!hasFired && ab.includes('jam_drones') && !unit.ewActive && hasBattery) return false;
+    if (
+      !hasFired &&
+      (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
+      hasBattery
+    ) {
+      return false;
+    }
+    if (unit.typeId === 'supply_truck' && (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0) return false;
+    if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0) return false;
+    if (
+      ab.includes('lay_mine') ||
+      ab.includes('clear_mine') ||
+      ab.includes('build_trench') ||
+      ab.includes('build_bunker') ||
+      ab.includes('repair_unit')
+    ) {
+      return false;
+    }
+  }
+
+  let minStepCost = Infinity;
+  for (let d = 0; d < CARDINAL_DIRS.length; d++) {
+    const nx = unit.x + CARDINAL_DIRS[d][0];
+    const ny = unit.y + CARDINAL_DIRS[d][1];
+    if (!isInBounds(state, nx, ny)) continue;
+    const occ = getUnitAt(state, nx, ny);
+    if (occ && occ.alive && occ.uid !== unit.uid) continue;
+    const sc = MapEngine.getStepCost(state, unit, unit.x, unit.y, nx, ny);
+    if (Number.isFinite(sc) && sc < minStepCost) {
+      minStepCost = sc;
+    }
+  }
+
+  if (curAp + 1e-6 < minStepCost) {
+    unit.ap = 0;
+    return true;
+  }
+  return false;
 }
 
 function handleCarrierDestroyedCargo(state, carrier) {
@@ -3447,6 +3531,7 @@ export const UnitManager = Object.freeze({
   checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
   moveUnit,
+  trimUnusableFractionalAp,
   deployParatrooper,
   embarkUnit,
   disembarkUnit,

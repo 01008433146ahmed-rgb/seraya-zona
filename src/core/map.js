@@ -1112,7 +1112,7 @@ export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null)
   const tile = getTile(state, toX, toY);
   const terrain = tile ? TERRAIN[tile.type] : null;
 
-  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad) {
+  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building') {
     return base;
   }
 
@@ -1348,7 +1348,7 @@ export function getReachableTiles(state, unit, opts = null) {
             stepCost = footRoadCost;
           } else {
             const base = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) * offroadMult;
-            const eDiff = (elevGrid[ny][nx] ?? 0) - curElev;
+            const eDiff = tile.type === 'building' ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
             stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
           }
         }

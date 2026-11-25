@@ -861,6 +861,7 @@ export function previewAttack(state, attacker, tx, ty) {
     target &&
     !targetType?.armor &&
     !targetType?.staticObj &&
+    targetType?.id !== 'rec' &&
     (tile?.type === 'building' || tile?.type === 'ruins')
   ) {
     const urbanFloor = tile.type === 'building'
@@ -1272,6 +1273,7 @@ export function resolveAttack(state, attacker, tx, ty) {
 
   attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
   attacker.acted = true;
+  UnitManager.trimUnusableFractionalAp?.(state, attacker);
 
   if (state.stats) {
     state.stats.shotsFired = (state.stats.shotsFired || 0) + 1;
