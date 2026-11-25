@@ -839,7 +839,7 @@ async function main() {
         const distBeforeEdge = cam.goalDistance;
         if (r._edgeEnemyMarkers?.[0]) {
           const em = r._edgeEnemyMarkers[0];
-          r.centerOn(em.targetX, em.targetY, s, false);
+          r.centerOn(s, em.targetX, em.targetY, false);
           cam.restoreUserCameraDistance?.();
         }
         zoomUnchangedOnPan = Math.abs(cam.goalDistance - distBeforeEdge) < 0.05;
@@ -1681,15 +1681,246 @@ async function main() {
     assert.ok(step25Check.recFinalized, 'Auto-stopped recorder must finalize a valid non-empty WebM blob');
     console.log('[step2-smoke] 4.8. All Step 2.5 Idle Recovery, Repair, Real Round-1 Auto-Switch & Recorder Auto-Stop checks PASS:', JSON.stringify(step25Check));
 
-    // Re-enter Bakhmut battle after returnToMenu() test for Step 5 live auto-battle victory verification!
+    // Re-enter Bakhmut battle after returnToMenu() test for Step 3 checks & Step 5 live auto-battle victory verification!
     await page.click('#menu-route-bakhmut');
     await page.waitForFunction(() => Boolean(window.__gzLoop.inGame && window.__gzLoop.state?.scenarioId === 'bakhmut'), { timeout: 10000 });
-    await page.evaluate(() => {
-      window.__gzLoop.skipPreBattleFlyover?.();
-      const opsStart = document.getElementById('ops-start-btn');
-      if (opsStart && !opsStart.closest('.hidden')) opsStart.click();
-    });
+    await page.waitForFunction(() => !document.getElementById('ops-brief-modal')?.classList.contains('hidden'), { timeout: 6000 });
+
+    // 4.9. Verify Step 3: 3-Difficulty UI Factory (Перевес / Паритет / Меньшинство), Victory Progress Pill,
+    //      Muted Dashed EW Dome, SE Camera Clamp (no clipped ring + no grey void), and ОБНАРУЖЕН / SPOTTED reveal!
+    const diffSnapshots = {};
+    for (const opDiffId of ['advantage', 'parity', 'minority']) {
+      await page.click(`#ops-diff-${opDiffId}`);
+      await waitFrames(page, 4);
+      diffSnapshots[opDiffId] = await page.evaluate(async () => {
+        const loop = window.__gzLoop;
+        const s = loop.state;
+        const { getHommHqState } = await import('/src/ui/hommLoopHud.js');
+        const hq = getHommHqState(s);
+        const pUnits = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId !== 'hq_bunker');
+        const eUnits = s.units.filter((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker');
+        const tnk = pUnits.find((u) => u.typeId === 'tnk');
+        const apcCount = pUnits.filter((u) => u.typeId === 'apc').length;
+        const tnkCount = pUnits.filter((u) => u.typeId === 'tnk').length;
+        const truck = pUnits.find((u) => u.typeId === 'supply_truck');
+        const fpv = pUnits.find((u) => u.typeId === 'fpv');
+        return {
+          opDiff: s.operationDifficulty,
+          aiDiff: s.aiDifficulty,
+          hqBudget: s.hqSupplyBudget,
+          hommSupply: hq?.supplyPoints ?? null,
+          playerCount: pUnits.length,
+          enemyCount: eUnits.length,
+          tnkCount,
+          apcCount,
+          tnkMaxHp: tnk?.maxHp ?? null,
+          supplyPool: truck?.supplyPool ?? null,
+          fpvAmmo: fpv?.ammo ?? null,
+          reserveLossRatio: s.reserveLossRatio,
+          opsModalStillOpen: !document.getElementById('ops-brief-modal')?.classList.contains('hidden'),
+          cmdSelectCount: document.querySelectorAll('#cmd-bar select').length
+        };
+      });
+    }
+    // Reset back to advantage and close Ops Briefing via UI button
+    await page.click('#ops-diff-advantage');
+    await waitFrames(page, 3);
+    await page.click('#ops-start-btn');
     await waitFrames(page, 4);
+
+    assert.equal(diffSnapshots.advantage.opDiff, 'advantage');
+    assert.equal(diffSnapshots.advantage.hqBudget, 150);
+    assert.equal(diffSnapshots.advantage.hommSupply, 150);
+    assert.equal(diffSnapshots.advantage.supplyPool, 6);
+    assert.equal(diffSnapshots.advantage.tnkCount, 2);
+    assert.equal(diffSnapshots.advantage.apcCount, 2);
+    assert.equal(diffSnapshots.advantage.fpvAmmo, 3);
+    assert.equal(diffSnapshots.advantage.reserveLossRatio, 0.45);
+    assert.equal(diffSnapshots.advantage.cmdSelectCount, 3, 'Must NOT add any new <select> to #cmd-bar');
+
+    assert.equal(diffSnapshots.parity.opDiff, 'parity');
+    assert.equal(diffSnapshots.parity.hqBudget, 100);
+    assert.equal(diffSnapshots.parity.hommSupply, 100);
+    assert.equal(diffSnapshots.parity.supplyPool, 5);
+    assert.equal(diffSnapshots.parity.apcCount, 1, 'Parity removes 1 APC');
+    assert.equal(diffSnapshots.parity.fpvAmmo, 2, 'Parity reduces starting ammo by 1');
+    assert.equal(diffSnapshots.parity.reserveLossRatio, 0.36);
+    assert.equal(diffSnapshots.parity.tnkMaxHp, diffSnapshots.advantage.tnkMaxHp, 'Zero synthetic HP bloat on Parity');
+
+    assert.equal(diffSnapshots.minority.opDiff, 'minority');
+    assert.equal(diffSnapshots.minority.hqBudget, 90);
+    assert.equal(diffSnapshots.minority.hommSupply, 90);
+    assert.equal(diffSnapshots.minority.supplyPool, 4);
+    assert.equal(diffSnapshots.minority.tnkCount, 1, 'Minority removes 1 MBT');
+    assert.equal(diffSnapshots.minority.fpvAmmo, 2, 'Minority reduces starting ammo by 1');
+    assert.equal(diffSnapshots.minority.reserveLossRatio, 0.30);
+    assert.equal(diffSnapshots.minority.tnkMaxHp, diffSnapshots.advantage.tnkMaxHp, 'Zero synthetic HP bloat on Minority');
+
+    const step3Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      const { CombatSystem } = await import('/src/core/combat.js');
+
+      // A. Victory progress pill visible + live update when an enemy combat threat is destroyed + anti-drag collapse check
+      s.lang = 'ru';
+      loop.ui.setLanguage?.('ru');
+      loop.ui.updateHud(s, loop.uiState);
+      const pill = document.getElementById('victory-progress-pill');
+      const pillVisible = Boolean(pill && !pill.classList.contains('hidden'));
+      const progBefore = CombatSystem.getVictoryProgress(s);
+      const pillPctBefore = Number(pill?.dataset?.collapsePct ?? -1);
+      const pillThrBefore = Number(pill?.dataset?.threatsLeft ?? -1);
+
+      const victim = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker' && u.typeId !== 'for' && u.typeId !== 'ew' && u.typeId !== 'supply_truck' && u.typeId !== 'rec');
+      let pillPctAfter = pillPctBefore;
+      let pillThrAfter = pillThrBefore;
+      let pillTextAfter = '';
+      if (victim) {
+        victim.hp = 0;
+        victim.alive = false;
+        loop.ui.updateHud(s, loop.uiState);
+        pillPctAfter = Number(pill?.dataset?.collapsePct ?? -1);
+        pillThrAfter = Number(pill?.dataset?.threatsLeft ?? -1);
+        pillTextAfter = pill?.textContent || '';
+        victim.hp = victim.maxHp;
+        victim.alive = true;
+        loop.ui.updateHud(s, loop.uiState);
+      }
+
+      // Verify core anti-drag collapse: on isolated clone with reserveTriggered=true, no enemy HQ & 1 broken lone survivor -> immediate player victory!
+      const collapseClone = JSON.parse(JSON.stringify(s));
+      collapseClone.over = false;
+      collapseClone.winner = null;
+      collapseClone.reserveTriggered = true;
+      let keptOne = false;
+      for (const u of collapseClone.units) {
+        if (u.team === 'enemy' && u.alive) {
+          if (u.typeId === 'hq_bunker' || u.typeId === 'for') {
+            u.hp = 0; u.alive = false;
+          } else if (!keptOne && u.typeId === 'ew') {
+            keptOne = true;
+          } else {
+            u.hp = 0; u.alive = false;
+          }
+        }
+      }
+      const collapseCheck = CombatSystem.checkVictory(collapseClone);
+
+      // B. Muted EW dome telemetry check (dashed perimeter, low fill & ring alpha, 1 wave)
+      const ew = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'ew');
+      if (ew) {
+        ew.spotted = true;
+        s.fog.player[ew.y][ew.x] = 0;
+      }
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))));
+      const ewStyle = r?._lastTelemetrySnapshot?.ewDomeStyle || null;
+
+      // C. SE corner camera clamp: place fpv_fiber at extreme SE tile (W-2, H-2), select & focus -> ring not clipped, rightBorderPct >= 80
+      const fiber = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      const cam = r?.renderer3d?.camera;
+      let seUnitScreen = null;
+      let seRingNotClipped = false;
+      let seRightBorderPct = 0;
+      if (fiber && cam && r?.renderer3d) {
+        const svF = { x: fiber.x, y: fiber.y };
+        const seX = Math.max(0, s.width - 2);
+        const seY = Math.max(0, s.height - 2);
+        const occ = s.units.find((u) => u.alive && u.uid !== fiber.uid && u.x === seX && u.y === seY);
+        if (occ) { occ.x = svF.x; occ.y = svF.y; }
+        fiber.x = seX;
+        fiber.y = seY;
+        const cvW = r.renderer3d.viewW || 866;
+        const cvH = r.renderer3d.viewH || 676;
+        cam.goalDistance = 23.6;
+        cam.userCameraDistance = 23.6;
+        cam.goalYaw = 0;
+        loop.selectUnitById(fiber.uid, { noCamera: false });
+        cam.snapToGoal(cvW, cvH);
+        const sp = r.renderer3d.projectTileToScreen(s, fiber.x, fiber.y, 0.25);
+        const rb = cam.projectToScreen(s.width * 2.0, 0, cam.goalZ, cvW, cvH);
+        seUnitScreen = sp ? { x: Math.round(sp.x), y: Math.round(sp.y), cvW, cvH } : null;
+        seRingNotClipped = Boolean(sp && sp.visible && sp.x >= 44 && sp.x <= cvW - 44 && sp.y >= 48 && sp.y <= cvH - 58);
+        seRightBorderPct = rb && rb.visible ? Number(((rb.x / cvW) * 100).toFixed(1)) : 100;
+        if (occ) { occ.x = seX; occ.y = seY; }
+        fiber.x = svF.x;
+        fiber.y = svF.y;
+      }
+
+      // D. Fog reveal during player turn shows ОБНАРУЖЕН (RU) and SPOTTED (EN) instead of ⚠ КОНТАКТ!
+      const hiddenEn = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker');
+      let revealLabelRu = '';
+      let revealLabelEn = '';
+      if (hiddenEn) {
+        s.activeTeam = 'player';
+        s.lang = 'ru';
+        hiddenEn.spotted = true;
+        s.fog.player[hiddenEn.y][hiddenEn.x] = 0;
+        loop._handleNewlyRevealedEnemies([], { x: fiber?.x ?? 5, y: fiber?.y ?? 10 });
+        revealLabelRu = r?._lastContactRevealLabel || '';
+        s.lang = 'en';
+        loop._handleNewlyRevealedEnemies([], { x: fiber?.x ?? 5, y: fiber?.y ?? 10 });
+        revealLabelEn = r?._lastContactRevealLabel || '';
+        s.lang = 'ru';
+        loop.ui.setLanguage?.('ru');
+      }
+
+      // Re-verify RU 1280x720 header <= 1235px and Record button fully inside viewport
+      const cmdBar = document.getElementById('cmd-bar');
+      const cmdChildren = Array.from(cmdBar.querySelectorAll('button, select, span.tag')).filter((el) => {
+        const st = getComputedStyle(el);
+        const rc = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && !el.classList.contains('hidden') && rc.width > 0 && rc.height > 0;
+      });
+      const ruMaxRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
+      const recRight = Math.ceil(document.getElementById('btn-record-run')?.getBoundingClientRect()?.right || 9999);
+
+      return {
+        pillVisible,
+        progBeforePct: progBefore.collapsePct,
+        pillPctBefore,
+        pillPctAfter,
+        pillThrBefore,
+        pillThrAfter,
+        pillTextAfter,
+        collapseOver: collapseCheck.over,
+        collapseWinner: collapseCheck.winner,
+        ewStyle,
+        seUnitScreen,
+        seRingNotClipped,
+        seRightBorderPct,
+        revealLabelRu,
+        revealLabelEn,
+        ruMaxRight,
+        recRight
+      };
+    });
+
+    assert.ok(step3Check.pillVisible, 'Victory progress pill must be visible in battle');
+    assert.equal(step3Check.pillPctBefore, step3Check.progBeforePct, 'Victory pill % must match getVictoryProgress(state)');
+    assert.ok(step3Check.pillPctAfter > step3Check.pillPctBefore, `Victory pill % must increase on kill (${step3Check.pillPctBefore} -> ${step3Check.pillPctAfter})`);
+    assert.equal(step3Check.pillThrAfter, step3Check.pillThrBefore - 1, `Threats left must decrement by 1 (${step3Check.pillThrBefore} -> ${step3Check.pillThrAfter})`);
+    assert.ok(step3Check.collapseOver && step3Check.collapseWinner === 'player', 'Anti-drag core collapse must end battle cleanly when only non-threat EW remains');
+    assert.ok(step3Check.ewStyle?.dashedPerimeter && step3Check.ewStyle.domeAlpha <= 0.25 && step3Check.ewStyle.maxRingAlpha <= 0.30, `Expected muted dashed EW style, got: ${JSON.stringify(step3Check.ewStyle)}`);
+    assert.ok(step3Check.seRingNotClipped, `SE corner unit selection ring must NOT clip screen edge: ${JSON.stringify(step3Check.seUnitScreen)}`);
+    assert.ok(step3Check.seRightBorderPct >= 80, `SE clamp must not open grey void (rightBorderPct=${step3Check.seRightBorderPct}%)`);
+    assert.equal(step3Check.revealLabelRu, 'ОБНАРУЖЕН', `Expected RU fog reveal ОБНАРУЖЕН, got "${step3Check.revealLabelRu}"`);
+    assert.equal(step3Check.revealLabelEn, 'SPOTTED', `Expected EN fog reveal SPOTTED, got "${step3Check.revealLabelEn}"`);
+    assert.ok(step3Check.ruMaxRight <= 1235, `Expected RU #cmd-bar maxRight <= 1235px, got ${step3Check.ruMaxRight}`);
+    assert.ok(step3Check.recRight <= 1280, `Expected ⏺ Запись inside 1280px viewport, got right=${step3Check.recRight}`);
+    console.log('[step2-smoke] 4.9. All Step 3 Difficulties, Victory Progress, Muted EW, SE Camera & SPOTTED checks PASS:', JSON.stringify({
+      diffs: {
+        adv: { hq: diffSnapshots.advantage.hqBudget, sup: diffSnapshots.advantage.supplyPool, p: diffSnapshots.advantage.playerCount },
+        par: { hq: diffSnapshots.parity.hqBudget, sup: diffSnapshots.parity.supplyPool, p: diffSnapshots.parity.playerCount },
+        min: { hq: diffSnapshots.minority.hqBudget, sup: diffSnapshots.minority.supplyPool, p: diffSnapshots.minority.playerCount }
+      },
+      victoryPill: { before: step3Check.pillPctBefore, after: step3Check.pillPctAfter, thr: `${step3Check.pillThrBefore}->${step3Check.pillThrAfter}` },
+      ewStyle: step3Check.ewStyle,
+      seUnitScreen: step3Check.seUnitScreen,
+      seRightBorderPct: step3Check.seRightBorderPct,
+      reveal: `${step3Check.revealLabelRu}/${step3Check.revealLabelEn}`,
+      ruMaxRight: step3Check.ruMaxRight
+    }));
 
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');

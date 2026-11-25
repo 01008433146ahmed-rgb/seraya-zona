@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { getAliveUnits, getUnitById, getUnitAt } from '../src/core/state.js';
-import { PROCEDURAL_DEFENSE_PRESETS } from '../src/core/config.js';
+import { PROCEDURAL_DEFENSE_PRESETS, OPERATION_DIFFICULTY_IDS } from '../src/core/config.js';
 import { MapEngine } from '../src/core/map.js';
 import { UnitManager } from '../src/core/units.js';
 import { CombatSystem } from '../src/core/combat.js';
@@ -38,9 +38,16 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-const PER_PRESET_BAKHMUT = 375;
-const PER_PRESET_FIELD = 125;
+// Step 3 Matrix: 4 presets x 3 difficulties x 250 battles/cell = 3000 battles
+const PER_CELL_BAKHMUT = 188;
+const PER_CELL_FIELD = 62;
 const MAX_TURNS = 16;
+
+const DIFFICULTY_CORRIDORS = Object.freeze({
+  advantage: { label: 'Перевес', min: 85.0, max: 92.0 },
+  parity: { label: 'Паритет', min: 55.0, max: 72.0 },
+  minority: { label: 'Меньшинство', min: 25.0, max: 45.0 }
+});
 
 function computeFrontlineMetric(state) {
   const vanguard = getAliveUnits(state, 'player').filter((u) =>
@@ -52,13 +59,13 @@ function computeFrontlineMetric(state) {
   return ys.length >= 2 ? (ys[0] + ys[1]) * 0.5 : ys[0];
 }
 
-function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', doctrineIdx = 0, captureLog = false }) {
+function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', operationDifficulty = 'advantage', doctrineIdx = 0, captureLog = false }) {
   const isField = scenarioId === 'free_battle';
   const doctrine = AUTO_BATTLE_DOCTRINES[doctrineIdx % AUTO_BATTLE_DOCTRINES.length];
   // Zero synthetic roster overrides: uses the exact same UnitManager.createScenarioBattle() factory as the live browser!
   const s = UnitManager.createScenarioBattle({
     scenarioId,
-    aiDifficulty: 'medium',
+    operationDifficulty,
     weather: 'clear',
     playerFaction: 'blue',
     rngSeed: seed,
@@ -410,7 +417,9 @@ function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', d
   const totalPlayerDmg = Math.max(1, unitDmg + hqDmg);
   const directShare = unitDmg / totalPlayerDmg;
   const won = Boolean(s.over && s.winner === 'player');
-  const inTurnCorridor = s.turn >= 8 && s.turn <= 13;
+  const inTurnCorridor = operationDifficulty === 'advantage'
+    ? (s.turn >= 8 && s.turn <= 13)
+    : (s.turn >= 7 && s.turn <= MAX_TURNS);
   const frontlineOk = maxFrontlineStallStreak <= 3;
   const antiCheesePass = won && directShare >= 0.65 && frontlineOk && inTurnCorridor;
 
@@ -425,6 +434,7 @@ function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', d
   return {
     scenarioId,
     defensePreset: s.defensePreset || defensePreset,
+    operationDifficulty: s.operationDifficulty || operationDifficulty,
     seed,
     doctrineId: doctrine.id,
     doctrineIdx,
@@ -485,26 +495,31 @@ if (!isMainThread) {
   async function main() {
     const t0 = Date.now();
     const tasks = [];
-    let seedCursor = 1;
-    for (let pi = 0; pi < PROCEDURAL_DEFENSE_PRESETS.length; pi++) {
-      const preset = PROCEDURAL_DEFENSE_PRESETS[pi];
-      for (let i = 0; i < PER_PRESET_BAKHMUT; i++) {
-        const seed = seedCursor++;
-        tasks.push({
-          scenarioId: 'bakhmut',
-          defensePreset: preset,
-          seed,
-          doctrineIdx: i % AUTO_BATTLE_DOCTRINES.length
-        });
-      }
-      for (let i = 0; i < PER_PRESET_FIELD; i++) {
-        const seed = 5000 + pi * 200 + i + 1;
-        tasks.push({
-          scenarioId: 'free_battle',
-          defensePreset: preset,
-          seed,
-          doctrineIdx: 0
-        });
+    for (let di = 0; di < OPERATION_DIFFICULTY_IDS.length; di++) {
+      const opDiff = OPERATION_DIFFICULTY_IDS[di];
+      let seedCursor = 1 + di * 2000;
+      for (let pi = 0; pi < PROCEDURAL_DEFENSE_PRESETS.length; pi++) {
+        const preset = PROCEDURAL_DEFENSE_PRESETS[pi];
+        for (let i = 0; i < PER_CELL_BAKHMUT; i++) {
+          const seed = seedCursor++;
+          tasks.push({
+            scenarioId: 'bakhmut',
+            defensePreset: preset,
+            operationDifficulty: opDiff,
+            seed,
+            doctrineIdx: i % AUTO_BATTLE_DOCTRINES.length
+          });
+        }
+        for (let i = 0; i < PER_CELL_FIELD; i++) {
+          const seed = 7000 + di * 1000 + pi * 200 + i + 1;
+          tasks.push({
+            scenarioId: 'free_battle',
+            defensePreset: preset,
+            operationDifficulty: opDiff,
+            seed,
+            doctrineIdx: 0
+          });
+        }
       }
     }
 
@@ -621,9 +636,19 @@ if (!isMainThread) {
     const sBakhmut = summarize(bakhmutRes);
     const sField = summarize(fieldRes);
     const sAll = summarize(results);
+    const matrixSummaries = [];
+    for (const opDiff of OPERATION_DIFFICULTY_IDS) {
+      for (const presetId of PROCEDURAL_DEFENSE_PRESETS) {
+        const cellList = results.filter((r) => r.operationDifficulty === opDiff && r.defensePreset === presetId);
+        const corr = DIFFICULTY_CORRIDORS[opDiff];
+        const summary = summarize(cellList);
+        const pass = summary.activeWinPct >= corr.min && summary.activeWinPct <= corr.max && summary.freezeV === 0;
+        matrixSummaries.push({ opDiff, presetId, corr, summary, pass });
+      }
+    }
     const presetSummaries = PROCEDURAL_DEFENSE_PRESETS.map((presetId) => ({
       presetId,
-      summary: summarize(results.filter((r) => r.defensePreset === presetId))
+      summary: summarize(results.filter((r) => r.operationDifficulty === 'advantage' && r.defensePreset === presetId))
     }));
 
     // Verify procedural EW coordinate shift across presets (same seed, zero hardcoded coords!)
@@ -682,24 +707,34 @@ if (!isMainThread) {
     const logB = etalonB ? runSingleBattle({ scenarioId: etalonB.scenarioId, defensePreset: etalonB.defensePreset, seed: etalonB.seed, doctrineIdx: etalonB.doctrineIdx, captureLog: true }) : null;
     const logC = etalonC ? runSingleBattle({ scenarioId: etalonC.scenarioId, defensePreset: etalonC.defensePreset, seed: etalonC.seed, doctrineIdx: etalonC.doctrineIdx, captureLog: true }) : null;
 
+    const matrixTableRows = matrixSummaries.map(({ opDiff, presetId, corr, summary: cs, pass }) =>
+      `| \`${presetId}\` | \`${opDiff}\` (${corr.label}) | ${cs.n} | ${cs.winPct.toFixed(1)}% (${cs.wins}) | **${cs.activeWinPct.toFixed(1)}%** (${corr.min}–${corr.max}%) ${pass ? 'PASS' : 'MISS'} | ${cs.avgTurns.toFixed(2)} | ${cs.mortarMaxTankDmg} HP | ${cs.fieldDressings} (${cs.playerFieldDressings}/${cs.enemyFieldDressings}) | ${cs.fieldRepairs} (${cs.playerFieldRepairs}/${cs.enemyFieldRepairs}) | ${cs.reserveTriggered} | ${cs.freezeV} |`
+    );
+
     const presetTableRows = presetSummaries.map(({ presetId, summary: ps }) =>
       `| \`${presetId}\` | ${ps.n} | ${ps.winPct.toFixed(1)}% (${ps.wins}) | **${ps.activeWinPct.toFixed(1)}%** (${ps.activeWins}) | ${ps.avgTurns.toFixed(2)} | ${ps.reserveTriggered} (${((ps.reserveTriggered / Math.max(1, ps.n)) * 100).toFixed(1)}%) | ${ps.ewSuppressed} | ${ps.cbSignatures} | ${ps.mlrsScoots} | ${ps.freezeV} |`
     );
 
     const reportLines = [
-      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 2: Дефицит БК, РЭБ 85%, КБ-пеленги, 4 пресета обороны и Мобильный резерв)',
+      '# GREY ZONE 2026 — Отчёт стенда 3000 боёв (Шаг 3: Матрица 4 пресета × 3 сложности + Прогресс победы)',
       '',
-      `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров)`,
-      `- **Всего партий:** ${sAll.n} (по 500 партий на каждый из 4 пресетов: 375 Бахмут + 125 Открытый сектор)`,
-      `- **Ростер игрока:** \`1x fpv\` (радио, БК 3) + \`1x fpv_fiber\` (оптоволокно, БК 2), \`supplyPool = 6\`, ограниченный дым (\`2/3\`)`,
-      `- **Механики Шага 2:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
+      `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров, лимит <= 65 сек)`,
+      `- **Всего партий:** ${sAll.n} (12 ячеек = 4 пресета × 3 сложности × 250 боёв: 188 Бахмут + 62 Открытый сектор на ячейку)`,
+      `- **Уровни сложности (без раздувания HP/брони):** \`advantage\` («Перевес», 85–92%), \`parity\` («Паритет», 55–72%), \`minority\` («Меньшинство», 25–45%)`,
+      `- **Механики Шага 2–3:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
       `- **Механики Шага 2.5 (Простой и Полевой ремонт):** Перевязок пехоты (\`fieldDressings\`): **${sAll.fieldDressings}** (игрок: ${sAll.playerFieldDressings}, враг: ${sAll.enemyFieldDressings}) | Ремонтов техники у грузовика (\`fieldRepairs\`): **${sAll.fieldRepairs}** (игрок: ${sAll.playerFieldRepairs}, враг: ${sAll.enemyFieldRepairs})`,
       `- **Координаты станции РЭБ (seed=1, Бахмут):** \`etalon=(${ewPosEtalon})\`, \`ew_fortress=(${ewPosFortress})\`, \`crossfire_atgm=(${ewPosCrossfire})\`, \`roaming_arty=(${ewPosArty})\`, \`elastic_defense=(${ewPosElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFortressShifted ? 'ДА' : 'НЕТ'}**)`,
       `- **Проверка баланса:** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
       '',
-      '## Разбивка по 4 сменным пресетам обороны (по 500 боёв)',
+      '## Матрица 12 комбинаций (4 пресета × 3 сложности, по 250 боёв)',
       '',
-      '| Пресет обороны | Партий | Общий Winrate | Активный Winrate (>=85%) | Ср. ходов | Выход резерва | Срывов РЭБ (85%) | КБ-пеленгов | Откатов РСЗО | Зависания |',
+      '| Пресет обороны | Сложность | Партий | Общий Winrate | Активный Winrate (Коридор) | Ср. ходов | maxMorTankDmg | Перевязки (И/В) | Ремонты (И/В) | Резерв | Зависания |',
+      '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+      ...matrixTableRows,
+      '',
+      '## Детализация «Перевес» (`advantage`) по 4 пресетам',
+      '',
+      '| Пресет обороны | Партий | Общий Winrate | Активный Winrate (85–92%) | Ср. ходов | Выход резерва | Срывов РЭБ (85%) | КБ-пеленгов | Откатов РСЗО | Зависания |',
       '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
       ...presetTableRows,
       '',
@@ -740,10 +775,10 @@ if (!isMainThread) {
     fs.writeFileSync(path.join(ROOT_DIR, '.research', 'core_sim_2000_report.md'), reportLines.join('\n'), 'utf8');
 
     console.log('═══════════════════════════════════════════════════════════════════════');
-    console.log(`SIM_CORE_BATCH 2000 — STEP 2 (${elapsedSec.toFixed(2)}s, ${numWorkers} workers)`);
-    for (const { presetId, summary: ps } of presetSummaries) {
+    console.log(`SIM_CORE_BATCH 3000 — STEP 3 MATRIX (${elapsedSec.toFixed(2)}s, ${numWorkers} workers)`);
+    for (const { opDiff, presetId, corr, summary: cs, pass } of matrixSummaries) {
       console.log(
-        `  PRESET ${presetId.padEnd(16)} (${ps.n}): win=${ps.winPct.toFixed(1)}% | activeWin=${ps.activeWinPct.toFixed(1)}% | avgT=${ps.avgTurns.toFixed(2)} | res=${ps.reserveTriggered} | ewJam=${ps.ewSuppressed} | cb=${ps.cbSignatures} | scoot=${ps.mlrsScoots} | frz=${ps.freezeV}`
+        `  [${pass ? 'PASS' : 'MISS'}] ${opDiff.padEnd(10)} | ${presetId.padEnd(16)} (${cs.n}): win=${cs.winPct.toFixed(1)}% | activeWin=${cs.activeWinPct.toFixed(1)}% [${corr.min}-${corr.max}%] | avgT=${cs.avgTurns.toFixed(2)} | maxMor=${cs.mortarMaxTankDmg} | dress=${cs.fieldDressings} | rep=${cs.fieldRepairs} | res=${cs.reserveTriggered} | frz=${cs.freezeV}`
       );
     }
     console.log(`  BAKHMUT (${sBakhmut.n}): win=${sBakhmut.winPct.toFixed(1)}% | activeWin=${sBakhmut.activeWinPct.toFixed(1)}% | avgT=${sBakhmut.avgTurns.toFixed(2)} | OW=${sBakhmut.totalOw} Smoke=${sBakhmut.totalSmoke} Breach=${sBakhmut.totalBreach} Shield=${sBakhmut.totalShield}`);
@@ -756,10 +791,10 @@ if (!isMainThread) {
     console.log('═══════════════════════════════════════════════════════════════════════');
 
     const ewPresetSummary = presetSummaries.find((p) => p.presetId === 'ew_fortress')?.summary;
-    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.activeWinPct <= 92.0 && ps.freezeV === 0);
+    const allCellsPass = matrixSummaries.every((c) => c.pass);
     const ok =
-      elapsedSec <= 35.0 &&
-      allPresetsPass &&
+      elapsedSec <= 65.0 &&
+      allCellsPass &&
       ewFortressShifted &&
       (ewPresetSummary?.ewSuppressed || 0) > 0 &&
       sAll.reserveTriggered > 0 &&
@@ -776,7 +811,7 @@ if (!isMainThread) {
       console.error('[sim_core_batch] GATE NOT YET MET — inspect metrics above to tune weights.');
       process.exit(1);
     }
-    console.log('[sim_core_batch] PASS — 2000 battles across all 4 presets verified!');
+    console.log('[sim_core_batch] PASS — 3000 battles across all 12 cells (4 presets x 3 difficulties) verified!');
   }
 
   main().catch((err) => {
