@@ -758,10 +758,6 @@ export const FOG_SAFETY_MARGIN_TILES = 3;
  */
 export function getSquadTurnPriorityRank(typeId) {
   switch (typeId) {
-    case 'rec':
-    case 'uav':
-    case 'sat':
-      return 0;
     case 'ass':
     case 'inf':
     case 'par':
@@ -788,6 +784,11 @@ export function getSquadTurnPriorityRank(typeId) {
     case 'ew':
     case 'rer_station':
     case 'for':
+      return 4;
+    case 'rec':
+    case 'uav':
+    case 'sat':
+      return 5; // Recon UAVs stay controllable by click & at the END of the Tab cycle
     default:
       return 4;
   }
@@ -830,8 +831,10 @@ export function sortSquadsByTacticalPriority(units) {
 }
 
 /**
- * Pick the initial squad to auto-select at Turn 1 / start of every Player Turn:
- * ALWAYS selects the first available Recon UAV (`rec` / `uav`) so the player opens by scouting fog!
+ * Pick the initial squad to auto-select at Turn 1 / start of every Player Turn (Step 4):
+ * NEVER forces Recon UAV (`rec` / `uav` / `sat`) into the opening autofocus slot!
+ * Prioritizes the first combat-ready ground/strike squad (favoring squads in active contact
+ * or assault/armor vanguard); Recon UAV remains controllable by click & at the end of Tab.
  */
 export function pickFirstTurnSquad(state, readyUnits = null) {
   const pool = Array.isArray(readyUnits)
@@ -841,9 +844,34 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
         return def && !def.staticObj && u.embarkedInId == null && (u.ap || 0) >= 1;
       });
   if (!pool.length) return null;
-  const recon = pool.find((u) => u.typeId === 'rec' || u.typeId === 'uav');
-  if (recon) return recon;
-  return sortSquadsByTacticalPriority(pool)[0] || null;
+
+  const isReconType = (tId) => tId === 'rec' || tId === 'uav' || tId === 'sat';
+  const groundStrike = pool.filter((u) => !isReconType(u.typeId));
+  const candidates = groundStrike.length > 0 ? groundStrike : pool;
+  const sorted = sortSquadsByTacticalPriority(candidates);
+
+  if (state && groundStrike.length > 0) {
+    const fog = state.fog?.player;
+    const visEnemies = getAliveUnits(state, 'enemy').filter((e) => {
+      if (!e || !e.alive || e.embarkedInId != null) return false;
+      return Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+    });
+    if (visEnemies.length > 0) {
+      const inContact = sorted.filter((u) => {
+        const def = getUnitType(u.typeId);
+        if (!def) return false;
+        const hasFireTarget =
+          !u.acted &&
+          (u.ap || 0) >= (GAME_CONSTANTS.ATTACK_AP_COST || 2) &&
+          (CombatSystem.getValidAttackTargets(state, u) || []).length > 0;
+        if (hasFireTarget && getSquadTurnPriorityRank(u.typeId) <= 3) return true;
+        return visEnemies.some((e) => Math.abs(e.x - u.x) + Math.abs(e.y - u.y) <= 5) && getSquadTurnPriorityRank(u.typeId) <= 2;
+      });
+      if (inContact.length > 0) return inContact[0];
+    }
+  }
+
+  return sorted[0] || null;
 }
 
 /**
@@ -1862,6 +1890,7 @@ export function isPrimaryReady(unit, state, uiState = {}) {
 
   const rawAp = unit.ap || 0;
   if (rawAp < 1 - 1e-6) return false;
+  if (!hasMeaningfulActions(state, unit, uiState)) return false;
 
   // Recon drone exits Round 1 after first move or while already illuminating an enemy
   if ((unit.typeId === 'rec' || unit.typeId === 'uav') && isReconDroneDoneForPrimary(state, unit)) {
@@ -1939,8 +1968,9 @@ export function isPrimaryReady(unit, state, uiState = {}) {
 
 /**
  * Round 2 Queue (`isCleanupReady` — manual "Доводка / Cleanup" via Tab or direct map click):
- * Not in Round 1 (`!isPrimaryReady`), still has `ap > 0` and at least one reachable move tile
- * (e.g. post-shot pullback with leftover AP, or 1-AP step adjustment).
+ * Not in Round 1 (`!isPrimaryReady`), still has `ap > 0` AND `hasMeaningfulActions(state, unit) === true`
+ * (e.g., a real 1-AP step, shot, smoke, medkit/field-dressing, truck repair/resupply, or ambush).
+ * Dead-end units with `1 AP` and `hasMeaningfulActions === false` are automatically excluded!
  */
 export function isCleanupReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
@@ -1960,12 +1990,148 @@ export function isCleanupReady(unit, state, uiState = {}) {
   const rawAp = unit.ap || 0;
   if (rawAp <= 0) return false;
   if (isPrimaryReady(unit, state, uiState)) return false;
-  const moves = MapEngine.getReachableTiles(state, unit) || [];
-  return moves.length > 0;
+  return hasMeaningfulActions(state, unit, uiState);
 }
 
-export function hasMeaningfulActions(unit, state, uiState = {}) {
-  return isPrimaryReady(unit, state, uiState);
+/**
+ * Pure UI check for Step 4 dead-end `1 AP` auto-closing:
+ * Supports both `(state, unit, uiState)` and `(unit, state, uiState)` signatures.
+ * Returns `true` iff `unit` has at least one real tactical action remaining this turn:
+ *   1) >= 1 reachable move tile, OR
+ *   2) >= 1 valid attack target with sufficient AP/ammo/battery, OR
+ *   3) >= 1 usable active skill / consumable (infantry field dressing with `fieldDressingsLeft > 0` & `hp < maxHp`,
+ *      smoke screen, truck resupply/repair, EW dome, recon/SIGINT scan, cargo unload, ambush deferral, or engineer skill).
+ */
+export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
+  const isFirstState = Boolean(arg1 && Array.isArray(arg1.grid));
+  const state = isFirstState ? arg1 : arg2;
+  const unit = isFirstState ? arg2 : arg1;
+
+  if (!state || state.over || state.activeTeam !== 'player') return false;
+  if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+
+  const rawAp = unit.ap || 0;
+  if (rawAp <= 0) return false;
+
+  // 1. At least one reachable move tile
+  const moves = MapEngine.getReachableTiles(state, unit) || [];
+  if (moves.length > 0) return true;
+
+  // 2. At least one valid fire target right now
+  const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
+  const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
+  const hasFired = Boolean(unit.acted || unit.attacked);
+  if (
+    !hasFired &&
+    rawAp >= fireApCost - 1e-6 &&
+    hasAmmo &&
+    hasBattery &&
+    (def.damage || 0) > 0 &&
+    (def.range || 0) > 0
+  ) {
+    const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
+    if (targets.length > 0) return true;
+  }
+
+  // 3. Active skills & consumables
+  // 3a. Infantry field dressing / idle recovery (`fieldDressingsLeft > 0` & `hp < maxHp`) or truck field repair
+  const idlePrev = previewIdleRecovery(unit, state);
+  if (idlePrev?.eligible) return true;
+  if (
+    ['inf', 'ass', 'par', 'eng', 'atg'].includes(unit.typeId) &&
+    (unit.fieldDressingsLeft || 0) > 0 &&
+    (unit.hp || 0) < (unit.maxHp || 1) &&
+    !unit.moved &&
+    !hasFired
+  ) {
+    return true;
+  }
+
+  // 3b. Smoke screen (1 AP, !acted, cooldown 0, charges > 0)
+  if (
+    (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
+    !hasFired &&
+    rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6 &&
+    (unit.smokeCooldown || 0) <= 0 &&
+    (unit.smokeCharges == null || unit.smokeCharges > 0)
+  ) {
+    return true;
+  }
+
+  // 3c. Ambush deferral [W]
+  if (canDeferToAmbushTact4(state, unit, uiState?.tactState)) {
+    return true;
+  }
+
+  const ab = def.abilities || [];
+
+  // 3d. EW dome activation
+  if (ab.includes('jam_drones') && !unit.ewActive && rawAp >= 1 - 1e-6 && hasBattery) {
+    return true;
+  }
+
+  // 3e. Recon / SIGINT scan
+  if (
+    !hasFired &&
+    (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
+    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6 &&
+    hasBattery
+  ) {
+    return true;
+  }
+
+  // 3f. Supply truck resupply or repair of adjacent/in-radius ally
+  if (
+    unit.typeId === 'supply_truck' &&
+    rawAp >= (GAME_CONSTANTS.RESUPPLY_AP_COST || 1) - 1e-6 &&
+    (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0
+  ) {
+    const supR = Math.max(2, def.supplyRadius || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2);
+    const allies = getAliveUnits(state, 'player');
+    for (let i = 0; i < allies.length; i++) {
+      const a = allies[i];
+      if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
+      if (Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) > supR) continue;
+      const needsAmmo = a.maxAmmo != null && (a.ammo ?? a.maxAmmo) < a.maxAmmo;
+      const needsBat = a.maxBattery != null && (a.battery ?? a.maxBattery) < a.maxBattery;
+      const needsHp = (a.hp || 0) < (a.maxHp || 1);
+      if (needsAmmo || needsBat || needsHp || a.inSupply === false) return true;
+    }
+  }
+
+  // 3g. Cargo unload
+  if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && rawAp >= 1 - 1e-6) {
+    return true;
+  }
+
+  // 3h. Engineer / sapper / repair abilities
+  if (
+    ab.includes('lay_mine') ||
+    ab.includes('clear_mine') ||
+    ab.includes('build_trench') ||
+    ab.includes('build_bunker') ||
+    ab.includes('repair_unit')
+  ) {
+    const barSpecs = buildCenterAbilityBarSpecs(state, unit, {
+      ...uiState,
+      tactState: { enabled: false }
+    });
+    const hasActiveEngSkill = barSpecs.some(
+      (sp) =>
+        !sp.disabled &&
+        !sp.isHoldBtn &&
+        !sp.isStatusOnly &&
+        sp.id !== 'fire_mode' &&
+        sp.id !== 'fpv_launch' &&
+        sp.id !== 'drill_entrench'
+    );
+    if (hasActiveEngSkill) return true;
+  }
+
+  return false;
 }
 
 /**

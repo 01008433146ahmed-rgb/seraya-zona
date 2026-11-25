@@ -551,6 +551,9 @@ export class GameLoop {
     this._cleanupFlyoverUi();
     this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
+    if (typeof document !== 'undefined') {
+      document.getElementById('turn-summary')?.classList.add('hidden');
+    }
 
     // Capture live Frostpunk panorama camera pose BEFORE dissolving title screen for zero-cut handoff!
     const fromTitle = !document.getElementById('title-screen')?.classList.contains('hidden');
@@ -1017,8 +1020,35 @@ export class GameLoop {
     return true;
   }
 
+  _autoCloseDeadEndUnits(s) {
+    if (!s || s.over || s.activeTeam !== 'player') return 0;
+    if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
+    const ctx = {
+      ...this.uiState,
+      heldUnitIds: this._heldUnitIdsThisTurn,
+      tactState: this._tactState
+    };
+    const allies = getAliveUnits(s, 'player');
+    let closed = 0;
+    for (let i = 0; i < allies.length; i++) {
+      const u = allies[i];
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      const def = getUnitType(u.typeId);
+      if (!def || def.staticObj || u.typeId === 'supply_truck') continue;
+      if ((u.ap || 0) <= 0) continue;
+      if (this._heldUnitIdsThisTurn.has(u.uid)) continue;
+      if (!hasMeaningfulActions(s, u, ctx)) {
+        this._heldUnitIdsThisTurn.add(u.uid);
+        closed++;
+      }
+    }
+    this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+    return closed;
+  }
+
   _getPrimaryPlayerSquads(s) {
     if (!s) return [];
+    this._autoCloseDeadEndUnits(s);
     const ctx = {
       ...this.uiState,
       heldUnitIds: this._heldUnitIdsThisTurn,
@@ -1031,6 +1061,7 @@ export class GameLoop {
 
   _getCleanupPlayerSquads(s) {
     if (!s) return [];
+    this._autoCloseDeadEndUnits(s);
     const ctx = {
       ...this.uiState,
       heldUnitIds: this._heldUnitIdsThisTurn,
@@ -1063,31 +1094,51 @@ export class GameLoop {
   }
 
   /**
-   * Auto-select the lead Recon UAV (`rec` / `uav`) at the start of Turn 1 and every new Player Turn
-   * (or skip straight past a loitering Recon Drone that already illuminates all remaining enemies).
+   * Auto-select the lead combat-ready ground/strike squad at the start of Turn 1 and every new Player Turn (Step 4).
+   * NEVER forces Recon UAV (`rec` / `uav` / `sat`) into the opening autofocus slot when ground/strike units exist;
+   * Recon UAV stays controllable by direct click and at the end of the Tab cycle.
    */
   _selectTurnStartSquad(s) {
     if (!s || s.over || s.activeTeam !== 'player') return null;
+    const isReconType = (tId) => tId === 'rec' || tId === 'uav' || tId === 'sat';
     if (this._isConveyor5Active(s)) {
-      for (let tact = 1; tact <= 4; tact++) {
-        const pool = this._getActionableSquadsForTact(s, tact);
-        if (pool.length > 0) {
-          const nonSkipping = pool.find((u) => !this._isSkippingReconDrone(s, u));
-          if (!nonSkipping && tact === 1) {
-            continue;
+      // Preserve validated 5-tact 1->2->3->4->5 order during Auto-Battle!
+      if (this._autoBattle?.active) {
+        for (let tact = 1; tact <= 4; tact++) {
+          const pool = this._getActionableSquadsForTact(s, tact);
+          if (pool.length > 0) {
+            this._tactState.currentTact = tact;
+            const lead = pool[0];
+            setSelectedUnit(s, lead.uid);
+            setActionMode(s, 'normal');
+            return lead;
           }
-          this._tactState.currentTact = tact;
-          const lead = nonSkipping || pool[0];
-          setSelectedUnit(s, lead.uid);
-          setActionMode(s, 'normal');
-          return lead;
         }
+        this._tactState.currentTact = 1;
+      } else {
+        // Human player turn start (Step 4): NEVER autofocus Recon Drone (`rec`/`uav`/`sat`);
+        // start on first combat-ready ground/strike squad (assault/in-contact priority)!
+        for (const tact of [3, 2, 4, 1]) {
+          const pool = this._getActionableSquadsForTact(s, tact);
+          if (pool.length > 0) {
+            const nonRecon = pool.filter((u) => !isReconType(u.typeId));
+            if (tact === 1 && nonRecon.length === 0) {
+              const nonSkipping = pool.find((u) => !this._isSkippingReconDrone(s, u));
+              if (!nonSkipping) continue;
+            }
+            this._tactState.currentTact = tact;
+            const lead = pickFirstTurnSquad(s, nonRecon.length > 0 ? nonRecon : pool) || pool[0];
+            setSelectedUnit(s, lead.uid);
+            setActionMode(s, 'normal');
+            return lead;
+          }
+        }
+        this._tactState.currentTact = 3;
       }
-      this._tactState.currentTact = 1;
     }
     const ready = this._getActionablePlayerSquads(s);
-    const filtered = ready.filter((u) => !this._isSkippingReconDrone(s, u));
-    const lead = pickFirstTurnSquad(s, filtered.length > 0 ? filtered : ready);
+    const nonReconReady = ready.filter((u) => !isReconType(u.typeId));
+    const lead = pickFirstTurnSquad(s, nonReconReady.length > 0 ? nonReconReady : ready);
     if (lead) {
       setSelectedUnit(s, lead.uid);
       setActionMode(s, 'normal');
@@ -2534,13 +2585,7 @@ export class GameLoop {
       this.uiState.guideOnDemand = false;
     }
     this._recomputeHighlights();
-
-    // Auto-pan & medium-overview zoom camera straight to the recommended HQ sector (e.g. [9,4])!
-    const step = this.uiState.guideStep;
-    if (hadGuide && step && step.kind === supportId && step.toTile) {
-      const rad = supportId === 'hq_satellite' ? 4.0 : supportId === 'hq_artillery' ? 2.5 : 2.2;
-      this.renderer?.focusSingleTile3D(this.state, step.toTile.x, step.toTile.y, rad, false, { adviceMode: true });
-    }
+    // Step 4: NEVER jerk or pan camera when arming a left-panel HQ strike/satellite button!
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -3021,6 +3066,10 @@ export class GameLoop {
     this.ui.hideIntelPopover?.();
 
     const session = this._matchSession || 0;
+    const cam3dBeforeTurn = this.renderer?.renderer3d?.camera || null;
+    const savedPlayerZoomDist = cam3dBeforeTurn
+      ? (Number.isFinite(cam3dBeforeTurn.userCameraDistance) ? cam3dBeforeTurn.userCameraDistance : cam3dBeforeTurn.goalDistance)
+      : null;
     let handedBackToPlayer = false;
     let turnIncremented = false;
     try {
@@ -3242,7 +3291,12 @@ export class GameLoop {
         } else {
           this.centerOnPlayerArmy(false);
         }
-        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        const cam3dAfterTurn = this.renderer?.renderer3d?.camera || null;
+        if (cam3dAfterTurn && Number.isFinite(savedPlayerZoomDist)) {
+          cam3dAfterTurn.setUserCameraDistance(savedPlayerZoomDist);
+        } else {
+          cam3dAfterTurn?.restoreUserCameraDistance?.();
+        }
         this.ui.updateHud(this.state, this.uiState);
         if (!this._autoBattle?.active) {
           this.ui.announcePhase(this.state);
@@ -5546,6 +5600,7 @@ export class GameLoop {
       this.uiState.hoverFireLine = null;
       this.uiState.hoverSmokeTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
+      this.uiState.hoverBlockedTile = null;
       this.uiState.relationships = null;
       return;
     }
@@ -5571,6 +5626,7 @@ export class GameLoop {
     this.uiState.hoverFireLine = null;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverInaccessibleBuilding = null;
+    this.uiState.hoverBlockedTile = null;
 
     // Smoke target radius-1 preview when in 'smoke' action mode
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {
@@ -5813,6 +5869,29 @@ export class GameLoop {
               kind: diag.kind,
               textKey: keyMap[diag.kind] || 'hover.bldg_blocked',
               params: diag.params || {}
+            };
+          }
+        }
+        // Step 4: Explicit RED ground-level blocked cut-off before click on impassable or adjacent/diagonal obstacle tiles!
+        if (notFogged && !this.uiState.hoveredEnemy && hovTileObj && !(su.x === x && su.y === y)) {
+          const stepCostHere = MapEngine.getMoveCost(s, su, x, y);
+          const dxS = Math.abs(x - su.x);
+          const dyS = Math.abs(y - su.y);
+          const chebS = Math.max(dxS, dyS);
+          const isImpassable = !Number.isFinite(stepCostHere);
+          const isAdjOrDiagBlocked = chebS === 1;
+          if (isImpassable || isAdjOrDiagBlocked) {
+            const reasonKey = this.uiState.hoverInaccessibleBuilding?.textKey
+              || (hovTileObj.type === 'water'
+                ? 'hover.tile_impassable_water'
+                : (dxS === 1 && dyS === 1 ? 'hover.tile_blocked_diag' : 'hover.tile_blocked'));
+            this.uiState.hoverBlockedTile = {
+              x,
+              y,
+              reasonKey,
+              isImpassable,
+              isAdjacentOrDiag: isAdjOrDiagBlocked,
+              tileType: hovTileObj.type
             };
           }
         }
@@ -6171,6 +6250,23 @@ export class GameLoop {
       e.preventDefault();
       this.cycleActiveUnit();
       return;
+    }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        this.toggleHqMode('hq_satellite');
+        return;
+      }
+      if (e.code === 'Digit2') {
+        e.preventDefault();
+        this.toggleHqMode('hq_artillery');
+        return;
+      }
+      if (e.code === 'Digit3') {
+        e.preventDefault();
+        this.toggleHqMode('hq_missile');
+        return;
+      }
     }
     if (e.code === 'Space' && (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.())) {
       e.preventDefault();
@@ -7955,6 +8051,7 @@ export class GameLoop {
         if (s.turn !== turnTracked) {
           turnTracked = s.turn;
           actionsThisTurn = 0;
+          this._tactState.currentTact = 1;
           this._autoBattle.turnStartPos = new Map();
           for (const u of getAliveUnits(s, 'player')) {
             this._autoBattle.turnStartPos.set(u.uid, { x: u.x, y: u.y });
