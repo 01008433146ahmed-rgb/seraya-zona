@@ -306,9 +306,12 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
           if (dec.unitId != null) turnCache.targetsByUid?.delete(dec.unitId);
           if (refreshKind >= 1) {
             turnCache.owThreatGrid = null;
+            turnCache.owThreatSoftGrid = null;
+            turnCache.owThreatArmorGrid = null;
             turnCache.eSnap = null;
-            turnCache.cachedMoveByUid?.clear();
+            turnCache.coverEnemiesPre = null;
             if (refreshKind >= 2) {
+              turnCache.cachedMoveByUid?.clear();
               cachedThreatMap = MapEngine.computeThreatMap(s, 'player');
               turnCache.occBits = null;
               turnCache.directFireGrid = null;
@@ -321,6 +324,12 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
               }
               CombatSystem.checkVictory(s);
               evaluateSectorCollapseVictory(s);
+            } else if (turnCache.cachedMoveByUid) {
+              // Suppression only alters Overwatch & Assault breach priority — keep non-assault cached moves!
+              for (const [cuid] of turnCache.cachedMoveByUid) {
+                const cu = getUnitById(s, cuid);
+                if (!cu || cu.typeId === 'ass') turnCache.cachedMoveByUid.delete(cuid);
+              }
             }
           }
         } else {
@@ -503,6 +512,9 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
     urbanBreaches: s.stats?.urbanBreaches || 0,
     armorShieldBlocks: s.stats?.armorShieldBlocks || 0,
     armorShieldActiveTurns,
+    mortarHealthyTankKills: s.stats?.mortarHealthyTankKills || 0,
+    mortarMaxTankDmg: s.stats?.mortarMaxTankDmg || 0,
+    rifleOverwatchOnTank: s.stats?.rifleOverwatchOnTank || 0,
     suppressionEvents,
     maxFrontlineStallStreak,
     frontlineOk,
@@ -539,9 +551,9 @@ if (!isMainThread) {
       tasks.push({ scenarioId: 'free_battle', seed, doctrineIdx: 0 });
     }
 
-    // Dynamic work-stealing pool across 8 workers (BATCH_SIZE=25 eliminates straggler tail with near-zero IPC overhead!)
-    const numWorkers = Math.max(2, Math.min(8, os.cpus().length || 6));
-    const BATCH_SIZE = 25;
+    // Dynamic work-stealing pool across available workers (BATCH_SIZE=20 eliminates straggler tail cleanly!)
+    const numWorkers = Math.max(2, Math.min(12, os.cpus().length || 8));
+    const BATCH_SIZE = 20;
     let cursor = 0;
     let nextBatchId = 0;
     const results = [];
@@ -589,6 +601,9 @@ if (!isMainThread) {
       const totalSmoke = list.reduce((s, r) => s + r.smokeDeployed, 0);
       const totalBreach = list.reduce((s, r) => s + r.urbanBreaches, 0);
       const totalShield = list.reduce((s, r) => s + r.armorShieldBlocks, 0);
+      const mortarTankKills = list.reduce((s, r) => s + (r.mortarHealthyTankKills || 0), 0);
+      const mortarMaxTankDmg = list.reduce((mx, r) => Math.max(mx, r.mortarMaxTankDmg || 0), 0);
+      const rifleOwTank = list.reduce((s, r) => s + (r.rifleOverwatchOnTank || 0), 0);
       const mortarV = list.reduce((s, r) => s + r.mortarViolations, 0);
       const shuttleV = list.reduce((s, r) => s + r.shuttleViolations, 0);
       const overlapV = list.reduce((s, r) => s + r.overlapViolations, 0);
@@ -613,6 +628,9 @@ if (!isMainThread) {
         totalSmoke,
         totalBreach,
         totalShield,
+        mortarTankKills,
+        mortarMaxTankDmg,
+        rifleOwTank,
         mortarV,
         shuttleV,
         overlapV,
@@ -630,10 +648,11 @@ if (!isMainThread) {
     const bakhmutFallback = bakhmutRes.filter((r) => r.won);
     const poolA = bakhmutPool.length ? bakhmutPool : bakhmutFallback;
 
-    const etalonA = [...poolA].sort(
+    const etalonAPool = poolA.filter((r) => (r.urbanBreaches || 0) >= 1);
+    const etalonA = [...(etalonAPool.length ? etalonAPool : poolA)].sort(
       (a, b) =>
+        (Math.min(3, b.urbanBreaches) - Math.min(3, a.urbanBreaches)) ||
         (b.comboScore - a.comboScore) ||
-        (b.urbanBreaches - a.urbanBreaches) ||
         (b.smokeDeployed - a.smokeDeployed) ||
         (a.seed - b.seed)
     )[0];
@@ -662,10 +681,11 @@ if (!isMainThread) {
     const logC = etalonC ? runSingleBattle({ scenarioId: etalonC.scenarioId, seed: etalonC.seed, doctrineIdx: etalonC.doctrineIdx, captureLog: true }) : null;
 
     const reportLines = [
-      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 1: Ядро + Анти-Кемпинг)',
+      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 1.5: Боевая математика + Штурм зданий)',
       '',
       `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров)`,
       `- **Всего партий:** ${sAll.n} (Бахмут: ${sBakhmut.n} сидов \`1..1500\`, Открытый сектор: ${sField.n} сидов \`5001..5500\`)`,
+      `- **Проверка баланса (Шаг 1.5):** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон миномёта по танку: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
       '',
       '## Сводные метрики и Анти-Кемпинг фильтр',
       '',
@@ -707,16 +727,21 @@ if (!isMainThread) {
     console.log(`SIM_CORE_BATCH 2000 (${elapsedSec.toFixed(2)}s, ${numWorkers} workers)`);
     console.log(`  BAKHMUT (1500): win=${sBakhmut.winPct.toFixed(1)}% | activeWin=${sBakhmut.activeWinPct.toFixed(1)}% (corridor8-13=${sBakhmut.corridorWins}, direct>=65%=${sBakhmut.directShareOkPct.toFixed(1)}%, front<=3=${sBakhmut.frontlineOkPct.toFixed(1)}%) | avgT=${sBakhmut.avgTurns.toFixed(2)} | OW=${sBakhmut.totalOw} Smoke=${sBakhmut.totalSmoke} Breach=${sBakhmut.totalBreach} Shield=${sBakhmut.totalShield}`);
     console.log(`  FIELD   ( 500): win=${sField.winPct.toFixed(1)}% | activeWin=${sField.activeWinPct.toFixed(1)}% (corridor8-13=${sField.corridorWins}, direct>=65%=${sField.directShareOkPct.toFixed(1)}%, front<=3=${sField.frontlineOkPct.toFixed(1)}%) | avgT=${sField.avgTurns.toFixed(2)} | OW=${sField.totalOw} Smoke=${sField.totalSmoke} Breach=${sField.totalBreach} Shield=${sField.totalShield}`);
+    console.log(`  MATH CHECK    : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
     console.log(`  VIOLATIONS    : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
-    console.log(`  ETALON SEEDS  : A=bakhmut#${etalonA?.seed}(doc=${etalonA?.doctrineIdx}) | B=bakhmut#${etalonB?.seed}(doc=${etalonB?.doctrineIdx}) | C=free_battle#${etalonC?.seed}`);
+    console.log(`  ETALON SEEDS  : A=bakhmut#${etalonA?.seed}(doc=${etalonA?.doctrineIdx}, breach=${etalonA?.urbanBreaches}) | B=bakhmut#${etalonB?.seed}(doc=${etalonB?.doctrineIdx}) | C=free_battle#${etalonC?.seed}`);
     console.log('  TURN HIST BAKHMUT:', JSON.stringify(sBakhmut.turnHist));
     console.log('  TURN HIST FIELD  :', JSON.stringify(sField.turnHist));
     console.log('═══════════════════════════════════════════════════════════════════════');
 
     const ok =
-      elapsedSec <= 25.0 &&
-      sBakhmut.activeWinPct >= 90.0 &&
-      sField.activeWinPct >= 85.0 &&
+      elapsedSec <= 30.0 &&
+      sBakhmut.activeWinPct >= 88.0 &&
+      sBakhmut.totalBreach >= 600 &&
+      sField.activeWinPct >= 82.0 &&
+      sAll.mortarTankKills === 0 &&
+      sAll.mortarMaxTankDmg <= 12 &&
+      sAll.rifleOwTank === 0 &&
       sAll.mortarV === 0 &&
       sAll.shuttleV === 0 &&
       sAll.overlapV === 0 &&

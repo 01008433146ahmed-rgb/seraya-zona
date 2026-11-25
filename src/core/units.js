@@ -1171,28 +1171,53 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
  * Synchronize derived deterministic tactical flags (`suppressed`, `armorShielded`, `overwatchReady`)
  * on every alive unit so Core, AI, and UI share 100% identical state truth.
  */
+// Zero-allocation scratch buffers reset at entry of syncUnitTacticalStatuses (100% pure & deterministic)
+const _syncPArmorX = new Int16Array(64);
+const _syncPArmorY = new Int16Array(64);
+const _syncEArmorX = new Int16Array(64);
+const _syncEArmorY = new Int16Array(64);
+const _syncPPosX = new Int16Array(128);
+const _syncPPosY = new Int16Array(128);
+const _syncEPosX = new Int16Array(128);
+const _syncEPosY = new Int16Array(128);
+
 export function syncUnitTacticalStatuses(state) {
   if (!state || !Array.isArray(state.units)) return;
   const units = state.units;
   const n = units.length;
-  const pArmorX = [];
-  const pArmorY = [];
-  const eArmorX = [];
-  const eArmorY = [];
+  let pArmN = 0;
+  let eArmN = 0;
+  let pPosN = 0;
+  let ePosN = 0;
   for (let i = 0; i < n; i++) {
     const u = units[i];
     if (!u || !u.alive || u.embarkedInId !== null) continue;
-    if (u.typeId === 'tnk' || u.typeId === 'apc') {
-      if (u.team === 'player') {
-        pArmorX.push(u.x);
-        pArmorY.push(u.y);
-      } else {
-        eArmorX.push(u.x);
-        eArmorY.push(u.y);
+    if (u.team === 'player') {
+      if (pPosN < 128) {
+        _syncPPosX[pPosN] = u.x;
+        _syncPPosY[pPosN] = u.y;
+        pPosN++;
+      }
+      if ((u.typeId === 'tnk' || u.typeId === 'apc') && pArmN < 64) {
+        _syncPArmorX[pArmN] = u.x;
+        _syncPArmorY[pArmN] = u.y;
+        pArmN++;
+      }
+    } else {
+      if (ePosN < 128) {
+        _syncEPosX[ePosN] = u.x;
+        _syncEPosY[ePosN] = u.y;
+        ePosN++;
+      }
+      if ((u.typeId === 'tnk' || u.typeId === 'apc') && eArmN < 64) {
+        _syncEArmorX[eArmN] = u.x;
+        _syncEArmorY[eArmN] = u.y;
+        eArmN++;
       }
     }
   }
   const grid = state.grid;
+  const contactRange = GAME_CONSTANTS.ARMOR_SHIELD_CONTACT_RANGE || 6;
   for (let i = 0; i < n; i++) {
     const u = units[i];
     if (!u) continue;
@@ -1207,12 +1232,26 @@ export function syncUnitTacticalStatuses(state) {
     const tid = u.typeId;
     let shielded = false;
     if (tid === 'inf' || tid === 'ass' || tid === 'eng') {
-      const ax = u.team === 'player' ? pArmorX : eArmorX;
-      const ay = u.team === 'player' ? pArmorY : eArmorY;
-      for (let j = 0; j < ax.length; j++) {
+      const isPlayer = u.team === 'player';
+      const ax = isPlayer ? _syncPArmorX : _syncEArmorX;
+      const ay = isPlayer ? _syncPArmorY : _syncEArmorY;
+      const aLen = isPlayer ? pArmN : eArmN;
+      let adjArmor = false;
+      for (let j = 0; j < aLen; j++) {
         if (Math.abs(u.x - ax[j]) + Math.abs(u.y - ay[j]) === 1) {
-          shielded = true;
+          adjArmor = true;
           break;
+        }
+      }
+      if (adjArmor) {
+        const ox = isPlayer ? _syncEPosX : _syncPPosX;
+        const oy = isPlayer ? _syncEPosY : _syncPPosY;
+        const oLen = isPlayer ? ePosN : pPosN;
+        for (let k = 0; k < oLen; k++) {
+          if (Math.abs(u.x - ox[k]) + Math.abs(u.y - oy[k]) <= contactRange) {
+            shielded = true;
+            break;
+          }
         }
       }
     }
@@ -1221,11 +1260,13 @@ export function syncUnitTacticalStatuses(state) {
     if (
       !isSupp &&
       !u.overwatchUsedThisTurn &&
-      (tid === 'inf' || tid === 'ass' || tid === 'atg') &&
+      (tid === 'inf' || tid === 'ass' || tid === 'atg' || tid === 'tnk') &&
       (u.ammo === null || u.ammo === undefined || u.ammo > 0)
     ) {
       const tt = grid[u.y]?.[u.x]?.type;
-      owReady = tt === 'building' || tt === 'ruins' || tt === 'bunker' || tt === 'trench';
+      owReady = tid === 'tnk'
+        ? tt !== 'water'
+        : (tt === 'building' || tt === 'ruins' || tt === 'bunker' || tt === 'trench');
     }
     u.overwatchReady = owReady;
   }
@@ -1467,6 +1508,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
 
           if (state.stats) {
             state.stats.overwatchShots = (state.stats.overwatchShots || 0) + 1;
+            if ((watcher.typeId === 'inf' || watcher.typeId === 'ass') && unit.typeId === 'tnk') {
+              state.stats.rifleOverwatchOnTank = (state.stats.rifleOverwatchOnTank || 0) + 1;
+            }
             if (watcher.team === 'player') {
               state.stats.playerDamage = (state.stats.playerDamage || 0) + dmg;
               state.stats.playerUnitDamage = (state.stats.playerUnitDamage || 0) + dmg;

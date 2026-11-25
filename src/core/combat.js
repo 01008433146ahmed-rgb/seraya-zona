@@ -681,9 +681,32 @@ export function previewAttack(state, attacker, tx, ty) {
   const armorShielded = Boolean(target && rawCover <= 0 && MapEngine.isArmorShieldedAt?.(state, target, tx, ty));
   const armorShieldMult = armorShielded ? (1 - (GAME_CONSTANTS.ARMOR_SHIELD_DEFENSE || 0.35)) : 1.0;
 
-  const effectiveCover = Math.max(0, Math.min(0.85, rawCover * (1 - bypass)));
+  let effectiveCover = Math.max(0, Math.min(0.85, rawCover * (1 - bypass)));
+  // Step 1.5 Urban Fortification Rule: concrete buildings (70%) and ruins (65%) strongly shield infantry inside
+  // against all ranged fire (dist > 1: small arms, tanks, mortars) — requiring Assault (`ass`) Urban Breach at dist === 1!
+  const isHeavyStrategicStrike = unitType.id === 'crm' || unitType.id === 'bal' || unitType.id === 'sbm';
+  if (
+    !isUrbanBreach &&
+    !isHeavyStrategicStrike &&
+    dist > 1 &&
+    target &&
+    !targetType?.armor &&
+    !targetType?.staticObj &&
+    (tile?.type === 'building' || tile?.type === 'ruins')
+  ) {
+    const urbanFloor = tile.type === 'building'
+      ? (GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70)
+      : (GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65);
+    effectiveCover = Math.max(effectiveCover, urbanFloor);
+  }
+
   const coverPct = Math.round((armorShielded ? (GAME_CONSTANTS.ARMOR_SHIELD_DEFENSE || 0.35) : effectiveCover) * 100);
   let coverMult = (1 - effectiveCover) * armorShieldMult;
+  // Close-quarters Urban Breach grenades punish garrisons (especially suppressed defenders) so `ass` clears & occupies!
+  if (isUrbanBreach) {
+    const breachMult = (target?.suppressed || target?.status === 'suppressed' || target?.status === 'concussed') ? 1.60 : 1.45;
+    coverMult *= breachMult;
+  }
   // Trenches provide extra fragmentation protection against HE artillery/mortar salvos
   if (warhead.id === 'he_area' && terrain?.artySplashReduction > 0 && (!targetType || !targetType.armor)) {
     coverMult *= 1 - terrain.artySplashReduction;
@@ -822,9 +845,28 @@ export function previewAttack(state, attacker, tx, ty) {
     drillDefMult *
     entrenchMult;
 
-  const expectedDamage = Math.max(1, Math.round(rawDamage));
-  const minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
-  const maxDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
+  let expectedDamage = Math.max(1, Math.round(rawDamage));
+  let minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
+  let maxDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
+
+  // Step 1.5 Honest Armor vs 82mm Infantry Mortar (`mor`):
+  // - Heavy Tank (`tnk`, armor >= 2): capped at 6..12 HP (optics knock + guaranteed suppression)
+  // - APC/IFV (`apc`, armor === 1): capped at 18..25 HP
+  if (unitType.id === 'mor' && targetType && !targetType.staticObj) {
+    if (targetType.id === 'tnk' || targetType.armor >= 2) {
+      const capMin = GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6;
+      const capMax = GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 12;
+      expectedDamage = Math.max(capMin, Math.min(capMax - 2, Math.round(rawDamage * 0.22)));
+      minDamage = Math.max(capMin, Math.round(expectedDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
+      maxDamage = Math.min(capMax, Math.round(expectedDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
+    } else if (targetType.id === 'apc' || targetType.id === 'ifv' || targetType.armor === 1) {
+      const capMin = GAME_CONSTANTS.MORTAR_VS_APC_MIN_DMG || 18;
+      const capMax = GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25;
+      expectedDamage = Math.max(capMin, Math.min(capMax - 2, Math.round(rawDamage * 0.55)));
+      minDamage = Math.max(capMin - 2, Math.round(expectedDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
+      maxDamage = Math.min(capMax, Math.round(expectedDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
+    }
+  }
 
   const hitStatusMult =
     attacker.status === 'concussed'
@@ -852,7 +894,9 @@ export function previewAttack(state, attacker, tx, ty) {
   if (target && !hasTrait(target, 'iron_commander') && !targetType?.staticObj) {
     suppressChance = warhead.suppressChance || 0;
     if (unitType.id === 'mor') {
-      suppressChance = Math.max(suppressChance, 0.85);
+      suppressChance = (targetType?.id === 'tnk' || (targetType?.armor || 0) >= 2)
+        ? 1.0
+        : Math.max(suppressChance, 0.85);
     }
     if (unitType.abilities?.includes('suppressing_fire')) {
       suppressChance = Math.min(0.9, suppressChance + 0.25);
@@ -1182,7 +1226,35 @@ export function resolveAttack(state, attacker, tx, ty) {
     team: attacker.team
   });
 
-  const primaryDamage = resolveRollDamage(state, preview.expectedDamage);
+  let primaryDamage = resolveRollDamage(state, preview.expectedDamage);
+  const primaryTargetPre = getUnitAt(state, tx, ty);
+  const primaryTargetPreType = primaryTargetPre ? getTypeDef(primaryTargetPre) : null;
+  if (unitType.id === 'mor' && primaryTargetPre && primaryTargetPreType && !primaryTargetPreType.staticObj) {
+    if (primaryTargetPreType.id === 'tnk' || primaryTargetPreType.armor >= 2) {
+      primaryDamage = Math.max(
+        GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6,
+        Math.min(GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 12, primaryDamage)
+      );
+    } else if (primaryTargetPreType.id === 'apc' || primaryTargetPreType.id === 'ifv' || primaryTargetPreType.armor === 1) {
+      primaryDamage = Math.max(
+        GAME_CONSTANTS.MORTAR_VS_APC_MIN_DMG || 18,
+        Math.min(GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25, primaryDamage)
+      );
+    }
+  }
+  // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot!
+  if (
+    primaryTargetPre &&
+    primaryTargetPre.alive &&
+    primaryTargetPre.team !== attacker.team &&
+    primaryTargetPre.hp === primaryTargetPre.maxHp &&
+    primaryTargetPre.maxHp >= 65 &&
+    primaryTargetPre.typeId !== 'hq_bunker' &&
+    !unitType.oneShot &&
+    !isEnemyKnownToTeam(state, primaryTargetPre.team, attacker, false)
+  ) {
+    primaryDamage = Math.min(primaryDamage, Math.floor(primaryTargetPre.maxHp * 0.80));
+  }
   const explosionScale = unitType.aoe > 0 ? 1 + unitType.aoe * 0.4 : (primaryDamage >= 80 ? 1.3 : 0.9);
   events.push({
     type: 'explosion',
@@ -1196,6 +1268,8 @@ export function resolveAttack(state, attacker, tx, ty) {
   let urbanBreached = false;
   const target = getUnitAt(state, tx, ty);
   if (target && target.alive && target.team !== attacker.team) {
+    const preTargetHp = target.hp;
+    const preTargetMaxHp = target.maxHp || 100;
     if (preview.armorShielded && state.stats) {
       state.stats.armorShieldBlocks = (state.stats.armorShieldBlocks || 0) + 1;
     }
@@ -1224,6 +1298,12 @@ export function resolveAttack(state, attacker, tx, ty) {
       suppressedIds
     );
     totalDamage += res.amount;
+    if (unitType.id === 'mor' && target.typeId === 'tnk' && state.stats) {
+      state.stats.mortarMaxTankDmg = Math.max(state.stats.mortarMaxTankDmg || 0, res.amount);
+      if (res.killed && preTargetHp >= preTargetMaxHp * 0.5) {
+        state.stats.mortarHealthyTankKills = (state.stats.mortarHealthyTankKills || 0) + 1;
+      }
+    }
 
     // Urban Breach: Assault squad (`ass`) attacking adjacent (dist === 1) building/ruins/trench
     // neutralizes 100% cover and occupies the cleared cover tile on kill in the same action!
@@ -1265,7 +1345,20 @@ export function resolveAttack(state, attacker, tx, ty) {
       const distMult = splashDist >= 2 ? 0.32 : GAME_CONSTANTS.AOE_SPLASH_MULT;
       const splashRawCover = splashTerr?.cover || 0;
       const splashBypass = warhead.coverBypassRatio || 0;
-      const effSplashCover = Math.max(0, Math.min(0.85, splashRawCover * (1 - splashBypass)));
+      let effSplashCover = Math.max(0, Math.min(0.85, splashRawCover * (1 - splashBypass)));
+      if (
+        !splashType?.armor &&
+        !splashType?.staticObj &&
+        (splashTile?.type === 'building' || splashTile?.type === 'ruins') &&
+        unitType.id !== 'crm' && unitType.id !== 'bal' && unitType.id !== 'sbm'
+      ) {
+        effSplashCover = Math.max(
+          effSplashCover,
+          splashTile.type === 'building'
+            ? (GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70)
+            : (GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65)
+        );
+      }
       let splashCoverMult = 1 - effSplashCover;
       if (unitType.id === 'mrl' && (!splashType || !splashType.armor)) {
         if (splashTile?.type === 'building' || splashTile?.type === 'bunker' || splashTile?.type === 'trench') {
@@ -1276,10 +1369,17 @@ export function resolveAttack(state, attacker, tx, ty) {
         warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
           ? 1 - splashTerr.artySplashReduction
           : 1;
-      const splashDmg = Math.max(
+      let splashDmg = Math.max(
         1,
         Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult)
       );
+      if (unitType.id === 'mor' && splashType && !splashType.staticObj) {
+        if (splashType.id === 'tnk' || splashType.armor >= 2) {
+          splashDmg = Math.min(6, splashDmg);
+        } else if (splashType.id === 'apc' || splashType.id === 'ifv' || splashType.armor === 1) {
+          splashDmg = Math.min(12, splashDmg);
+        }
+      }
       events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: splashDist >= 2 ? 0.5 : 0.65, warhead: unitType.warhead });
       const res = applyDamageToUnit(
         state,

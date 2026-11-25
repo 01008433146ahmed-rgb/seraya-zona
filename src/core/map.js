@@ -1464,10 +1464,42 @@ export function reconstructPathFromReachable(reachable, tileKey) {
   return path.length >= 2 ? path : null;
 }
 
-export const OVERWATCH_UNIT_TYPES = Object.freeze(['inf', 'ass', 'atg']);
+export const OVERWATCH_UNIT_TYPES = Object.freeze(['inf', 'ass', 'atg', 'tnk']);
 export const OVERWATCH_COVER_TYPES = Object.freeze(['building', 'ruins', 'bunker', 'trench']);
 export const ARMOR_SHIELD_PROVIDERS = Object.freeze(['tnk', 'apc']);
 export const ARMOR_SHIELD_RECEIVERS = Object.freeze(['inf', 'ass', 'eng']);
+
+/**
+ * Returns true if `(gx, gy)` is within tactical contact (`<= contactRange` tiles)
+ * of at least one living opposing unit.
+ */
+export function isUnitInTacticalContact(state, team, gx, gy, contactRange = GAME_CONSTANTS.ARMOR_SHIELD_CONTACT_RANGE || 6) {
+  if (!state || !Number.isInteger(gx) || !Number.isInteger(gy)) return false;
+  const enemyTeam = team === 'player' ? 'enemy' : 'player';
+  const units = state.units;
+  for (let i = 0; i < units.length; i++) {
+    const e = units[i];
+    if (!e || !e.alive || e.team !== enemyTeam || e.embarkedInId != null) continue;
+    if (Math.abs(gx - e.x) + Math.abs(gy - e.y) <= contactRange) return true;
+  }
+  return false;
+}
+
+/**
+ * Overwatch Fire Discipline:
+ * - Rifle squads (`inf`, `ass`) IGNORE heavy/medium armor (`tnk`, `apc`, `ifv`) and hold fire for open infantry / unarmored trucks.
+ * - Anti-armor Overwatch (`atg`, `tnk`) intercepts armored vehicles (`tnk`, `apc`, `ifv`).
+ */
+export function canWatcherOverwatchTarget(watcherTypeId, targetTypeId, targetArmor = 0) {
+  const isArmored = targetArmor > 0 || targetTypeId === 'tnk' || targetTypeId === 'apc' || targetTypeId === 'ifv';
+  if (watcherTypeId === 'inf' || watcherTypeId === 'ass') {
+    return !isArmored;
+  }
+  if (watcherTypeId === 'atg' || watcherTypeId === 'tnk') {
+    return isArmored;
+  }
+  return false;
+}
 
 /**
  * Returns true if tile (x, y) is currently covered by active smoke.
@@ -1487,7 +1519,8 @@ export function isTileSmoked(state, x, y) {
 
 /**
  * Returns true if infantry (`inf`, `ass`, `eng`) at `(gx, gy)` is adjacent (dist === 1)
- * to a living friendly `tnk` or `apc`, granting +35% open-ground defense & Overwatch immunity.
+ * to a living friendly `tnk` or `apc` AND inside tactical contact (`<= 6` tiles to nearest living enemy),
+ * granting +35% open-ground defense & Overwatch immunity without Turn-1 HQ inflation.
  */
 export function isArmorShieldedAt(state, unit, gx = unit?.x, gy = unit?.y) {
   if (!state || !unit || !unit.alive || unit.embarkedInId != null) return false;
@@ -1497,11 +1530,20 @@ export function isArmorShieldedAt(state, unit, gx = unit?.x, gy = unit?.y) {
   const units = state.units;
   const team = unit.team;
   const uid = unit.uid;
+  const contactRange = GAME_CONSTANTS.ARMOR_SHIELD_CONTACT_RANGE || 6;
+  let adjArmor = false;
+  let inContact = false;
   for (let i = 0; i < units.length; i++) {
-    const ally = units[i];
-    if (!ally || !ally.alive || ally.team !== team || ally.uid === uid || ally.embarkedInId != null) continue;
-    if (ally.typeId !== 'tnk' && ally.typeId !== 'apc') continue;
-    if (Math.abs(gx - ally.x) + Math.abs(gy - ally.y) === 1) return true;
+    const other = units[i];
+    if (!other || !other.alive || other.uid === uid || other.embarkedInId != null) continue;
+    if (other.team === team) {
+      if (!adjArmor && (other.typeId === 'tnk' || other.typeId === 'apc')) {
+        if (Math.abs(gx - other.x) + Math.abs(gy - other.y) === 1) adjArmor = true;
+      }
+    } else if (!inContact) {
+      if (Math.abs(gx - other.x) + Math.abs(gy - other.y) <= contactRange) inContact = true;
+    }
+    if (adjArmor && inContact) return true;
   }
   return false;
 }
@@ -1512,12 +1554,15 @@ export function isArmorShieldedAt(state, unit, gx = unit?.x, gy = unit?.y) {
 export function isOverwatchUnitReady(state, watcher) {
   if (!state || !watcher || !watcher.alive || watcher.embarkedInId != null) return false;
   const wtid = watcher.typeId;
-  if (wtid !== 'inf' && wtid !== 'ass' && wtid !== 'atg') return false;
+  if (wtid !== 'inf' && wtid !== 'ass' && wtid !== 'atg' && wtid !== 'tnk') return false;
   if (watcher.suppressed || watcher.status === 'suppressed' || watcher.status === 'concussed') return false;
   if (watcher.overwatchUsedThisTurn) return false;
   if (watcher.ammo !== null && watcher.ammo !== undefined && watcher.ammo <= 0) return false;
   const tile = state.grid[watcher.y]?.[watcher.x];
   if (!tile) return false;
+  if (wtid === 'tnk') {
+    return tile.type !== 'water';
+  }
   const tt = tile.type;
   return tt === 'building' || tt === 'ruins' || tt === 'bunker' || tt === 'trench';
 }
@@ -1548,6 +1593,7 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
   for (let i = 0; i < units.length; i++) {
     const w = units[i];
     if (!w || !w.alive || w.team !== enemyTeam || w.embarkedInId != null) continue;
+    if (!canWatcherOverwatchTarget(w.typeId, movingUnit.typeId, mType?.armor || 0)) continue;
     const dist = Math.abs(w.x - gx) + Math.abs(w.y - gy);
     if (dist < 1 || dist > maxOwRange) continue;
     if (!isOverwatchUnitReady(state, w)) continue;
@@ -1562,8 +1608,8 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
 
     const wType = getUnitType(w.typeId);
     let armorFactor = 1.0;
-    if (mType?.armor > 0 && wType?.warhead === 'small_arms') {
-      armorFactor = 0.5;
+    if ((mType?.armor || 0) > 0 && w.typeId === 'atg') {
+      armorFactor = 1.25;
     }
     const damage = Math.max(1, Math.round((wType?.damage || 20) * dmgMult * armorFactor));
     threats.push({
@@ -2637,6 +2683,8 @@ export const MapEngine = Object.freeze({
   getReachableTiles,
   reconstructPathFromReachable,
   isTileSmoked,
+  isUnitInTacticalContact,
+  canWatcherOverwatchTarget,
   isArmorShieldedAt,
   isOverwatchUnitReady,
   getOverwatchThreatsForTile,

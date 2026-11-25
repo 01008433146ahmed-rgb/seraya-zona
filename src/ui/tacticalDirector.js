@@ -3149,59 +3149,83 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
   const mapHPre = state.height || 14;
   const mapSizePre = mapWPre * mapHPre;
 
-  // 1) Friendly Armor Shielding grid (adjacent to living friendly tnk/apc)
+  // 1) Friendly Armor Shielding grid (adjacent to living friendly tnk/apc AND within <= 6 tiles tactical contact!)
   let _armorShieldGrid = turnCache?.armorShieldGrid || null;
   const getArmorShieldGrid = () => {
     if (_armorShieldGrid) return _armorShieldGrid;
     _armorShieldGrid = new Uint8Array(mapSizePre);
+    const contactRange = GAME_CONSTANTS.ARMOR_SHIELD_CONTACT_RANGE || 6;
+    const tryMark = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= mapWPre || gy >= mapHPre) return;
+      for (let ei = 0; ei < allEnemies.length; ei++) {
+        const en = allEnemies[ei];
+        if (Math.abs(gx - en.x) + Math.abs(gy - en.y) <= contactRange) {
+          _armorShieldGrid[gy * mapWPre + gx] = 1;
+          return;
+        }
+      }
+    };
     for (let i = 0; i < allAllies.length; i++) {
       const a = allAllies[i];
       if (a.typeId !== 'tnk' && a.typeId !== 'apc') continue;
-      if (a.x > 0) _armorShieldGrid[a.y * mapWPre + (a.x - 1)] = 1;
-      if (a.x + 1 < mapWPre) _armorShieldGrid[a.y * mapWPre + (a.x + 1)] = 1;
-      if (a.y > 0) _armorShieldGrid[(a.y - 1) * mapWPre + a.x] = 1;
-      if (a.y + 1 < mapHPre) _armorShieldGrid[(a.y + 1) * mapWPre + a.x] = 1;
+      tryMark(a.x - 1, a.y);
+      tryMark(a.x + 1, a.y);
+      tryMark(a.x, a.y - 1);
+      tryMark(a.x, a.y + 1);
     }
     if (turnCache) turnCache.armorShieldGrid = _armorShieldGrid;
     return _armorShieldGrid;
   };
 
-  // 2) Lazy per-cell Visible Enemy Overwatch threat cache (-1=unknown, >=0=watcher count)
-  let _owThreatGrid = turnCache?.owThreatGrid || null;
-  let _owWatchers = null;
+  // 2) Lazy per-cell Visible Enemy Overwatch threat cache split by target armor discipline (soft vs armor)
+  let _owThreatSoftGrid = turnCache?.owThreatSoftGrid || null;
+  let _owThreatArmorGrid = turnCache?.owThreatArmorGrid || null;
+  let _owSoftWatchers = null;
+  let _owArmorWatchers = null;
   const maxOwRPre = GAME_CONSTANTS.OVERWATCH_RANGE || 4;
-  const queryOwThreatAt = (gx, gy) => {
+  const queryOwThreatAt = (gx, gy, isArmoredMover = false) => {
     const idx = gy * mapWPre + gx;
-    if (!_owThreatGrid) {
-      _owThreatGrid = new Int8Array(mapSizePre);
-      _owThreatGrid.fill(-1);
-      if (turnCache) turnCache.owThreatGrid = _owThreatGrid;
+    let gridRef = isArmoredMover ? _owThreatArmorGrid : _owThreatSoftGrid;
+    if (!gridRef) {
+      gridRef = new Int8Array(mapSizePre);
+      gridRef.fill(-1);
+      if (isArmoredMover) {
+        _owThreatArmorGrid = gridRef;
+        if (turnCache) turnCache.owThreatArmorGrid = gridRef;
+      } else {
+        _owThreatSoftGrid = gridRef;
+        if (turnCache) turnCache.owThreatSoftGrid = gridRef;
+      }
     }
-    const cached = _owThreatGrid[idx];
+    const cached = gridRef[idx];
     if (cached !== -1) return cached;
     const tl = state.grid[gy]?.[gx];
     if (!tl || (TERRAIN[tl.type]?.cover || 0) > 0 || MapEngine.isTileSmoked(state, gx, gy)) {
-      _owThreatGrid[idx] = 0;
+      gridRef[idx] = 0;
       return 0;
     }
-    if (!_owWatchers) {
-      _owWatchers = [];
+    let watchers = isArmoredMover ? _owArmorWatchers : _owSoftWatchers;
+    if (!watchers) {
+      watchers = [];
       for (let i = 0; i < visibleMobileEnemies.length; i++) {
         const w = visibleMobileEnemies[i];
-        if (w.overwatchReady && !w.suppressed && !MapEngine.isTileSmoked(state, w.x, w.y)) {
-          _owWatchers.push(w);
+        if (!w.overwatchReady || w.suppressed || MapEngine.isTileSmoked(state, w.x, w.y)) continue;
+        if (isArmoredMover ? (w.typeId === 'atg' || w.typeId === 'tnk') : (w.typeId === 'inf' || w.typeId === 'ass')) {
+          watchers.push(w);
         }
       }
+      if (isArmoredMover) _owArmorWatchers = watchers;
+      else _owSoftWatchers = watchers;
     }
     let cnt = 0;
-    for (let i = 0; i < _owWatchers.length; i++) {
-      const w = _owWatchers[i];
+    for (let i = 0; i < watchers.length; i++) {
+      const w = watchers[i];
       const d = Math.abs(gx - w.x) + Math.abs(gy - w.y);
       if (d >= 1 && d <= maxOwRPre && MapEngine.hasLos(state, w.x, w.y, gx, gy)) {
         cnt++;
       }
     }
-    _owThreatGrid[idx] = cnt;
+    gridRef[idx] = cnt;
     return cnt;
   };
 
@@ -3625,25 +3649,50 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           else roleBase += 18;
           if (enemy.typeId === 'ew' && u.typeId === 'fpv_fiber') roleBase += 95;
         } else if (u.typeId === 'mor' || u.typeId === 'mrl') {
-          if (isInfClusterTarget) roleBase += 82 + (eInBldg ? 36 : 0);
-          else if (enemy.typeId === 'ew' || enemy.typeId === 'mrl') roleBase += 95;
-          // Count splash hits on neighboring live enemies (avoid friendly fire!)
+          if (isInfClusterTarget) {
+            roleBase += 125 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 55 : 0);
+          } else if (enemy.typeId === 'ew' || enemy.typeId === 'mrl') {
+            roleBase += 110;
+          } else if (u.typeId === 'mor' && enemy.typeId === 'tnk') {
+            // 82mm mortar only scratches heavy tank optics (6-12 HP) — prefer suppressing infantry/ATGM/EW unless tank is unsuppressed priority
+            roleBase -= enemy.suppressed ? 240 : 125;
+          } else if (u.typeId === 'mor' && (enemy.typeId === 'apc' || enemy.typeId === 'ifv')) {
+            roleBase -= 45;
+          }
+          // Count splash hits on neighboring live enemies (avoid friendly fire & danger-close on breaching Assault!)
           const aoeRad = def.aoe || 1;
           let splashLive = 0;
           let splashAlly = false;
+          let assAtDoorway = false;
           for (const oe of visibleEnemies) {
             if (oe.uid === enemy.uid || !isLiveMobileTarget(oe)) continue;
             if (Math.abs(oe.x - enemy.x) + Math.abs(oe.y - enemy.y) <= aoeRad) splashLive++;
           }
           for (const al of allAllies) {
-            if (Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y) <= aoeRad) {
+            const ad = Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y);
+            if (ad <= aoeRad) {
               splashAlly = true;
+              if (eInBldg && al.typeId === 'ass' && !al.acted && (al.ap || 0) >= 2 && (al.ammo == null || al.ammo > 0)) {
+                assAtDoorway = true;
+              }
               break;
             }
           }
-          roleBase += splashLive * 75 - (splashAlly ? 240 : 0);
+          // Danger-Close Fire Shift: never shell a building where our own Assault squad is at the doorway ready to breach!
+          if (assAtDoorway && visibleMobileEnemies.length > 1) {
+            continue;
+          }
+          roleBase += splashLive * 75 - (splashAlly ? 280 : 0);
+          // Once a building garrison is already suppressed and an Assault squad is closing in (<=3 tiles), shift mortar fire to unsuppressed targets!
+          if (eInBldg && enemy.suppressed) {
+            const assClosing = allAllies.some(
+              (al) => al.typeId === 'ass' && !al.acted && (al.ap || 0) >= 2 && (al.ammo == null || al.ammo > 0) && Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y) <= 3
+            );
+            if (assClosing) roleBase -= 180;
+          }
         } else if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') {
-          roleBase += (isArmorOrHvt ? 92 : 38) + (enemy.y * 2);
+          roleBase += (isArmorOrHvt ? 115 : 38) + (enemy.y * 2);
+          if (eInBldg && isInfClusterTarget) roleBase -= 40;
         } else {
           // Infantry / Assault / Sapper: focus nearest forward & wounded threats
           const dClose = Math.abs(u.x - enemy.x) + Math.abs(u.y - enemy.y);
@@ -3652,8 +3701,12 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
         // Apply x10 live-enemy multiplier + Urban Breach bonus + +8000 Emergency HQ Defense!
         let sc = roleBase * 10;
+        const distShot = Math.abs(u.x - enemy.x) + Math.abs(u.y - enemy.y);
         if (pv.isUrbanBreach) {
-          sc += 1850 + (willKill ? 900 : 0);
+          sc += 18000 + (willKill ? 6000 : 0) + (enemy.suppressed ? 2000 : 0);
+        } else if (u.typeId === 'ass' && eInBldg && distShot > 1 && !alreadyMoved && rawAp >= 3) {
+          // Don't waste `ass` turn shooting into 70% concrete from dist===2 when it can step adjacent & breach with grenades!
+          sc = Math.min(sc, 145);
         }
         if (enemy.overwatchReady && !enemy.suppressed) {
           // Prioritize suppressing or eliminating active enemy Overwatch defenders in windows!
@@ -3824,9 +3877,41 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
   // If Pass 1 already produced a live combat strike / HQ order / recon / smoke (score >= 220) and there is no HQ emergency,
   // only allow Pass 2 for Assault Urban Breach setup (`ass` with >=2 AP) or urgent dry-ammo resupply steps!
+  // If Pass 1 already produced a live combat strike / HQ order / recon / smoke (score >= 220) and there is no HQ emergency,
+  // only allow Pass 2 for Assault Urban Breach setup (`ass` with >=3 AP & within <=4 tiles of cover enemy) or urgent dry-ammo resupply!
   const bestPass1Score = candidates.reduce((mx, c) => Math.max(mx, c.score), -1e9);
+  let coverEnemiesPre = turnCache?.coverEnemiesPre;
+  if (!coverEnemiesPre) {
+    coverEnemiesPre = [];
+    for (let i = 0; i < visibleMobileEnemies.length; i++) {
+      const ve = visibleMobileEnemies[i];
+      const vt = state.grid[ve.y]?.[ve.x]?.type;
+      if (vt === 'building' || vt === 'ruins' || vt === 'trench') coverEnemiesPre.push(ve);
+    }
+    if (turnCache) turnCache.coverEnemiesPre = coverEnemiesPre;
+  }
+  const hasVisibleCoverEnemy = coverEnemiesPre.length > 0;
+  // Prioritize `ass` first in Pass 2 only in Tact 3 when a visible enemy sits in cover
+  if (currentTact === 3 && hasVisibleCoverEnemy && moveEvalQueue.length > 1) {
+    let firstAssIdx = -1;
+    for (let i = 1; i < moveEvalQueue.length; i++) {
+      if (moveEvalQueue[i].u.typeId === 'ass') { firstAssIdx = i; break; }
+    }
+    if (firstAssIdx > 0) {
+      moveEvalQueue.sort((a, b) => (a.u.typeId === 'ass' ? 0 : 1) - (b.u.typeId === 'ass' ? 0 : 1));
+    }
+  }
+  const canAssReachBreachQuick = (it) => {
+    if (currentTact !== 3 || !hasVisibleCoverEnemy || bestPass1Score >= 14000) return false;
+    if (it.u.typeId !== 'ass' || it.u.acted || it.isDryAmmo || it.rawAp < 3) return false;
+    for (let i = 0; i < coverEnemiesPre.length; i++) {
+      const ve = coverEnemiesPre[i];
+      if (Math.abs(ve.x - it.u.x) + Math.abs(ve.y - it.u.y) <= 4) return true;
+    }
+    return false;
+  };
   const pass2HighBar = !hqThreatEnemy && bestPass1Score >= 220;
-  const runPass2Moves = !pass2HighBar || moveEvalQueue.some((it) => (it.u.typeId === 'ass' && !it.u.acted && !it.isDryAmmo && it.rawAp >= 3) || (it.isDryAmmo && bestPass1Score < 500));
+  const runPass2Moves = !pass2HighBar || (bestPass1Score < 14000 && moveEvalQueue.some((it) => canAssReachBreachQuick(it) || (it.isDryAmmo && bestPass1Score < 500)));
   const armorShieldGrid = runPass2Moves ? getArmorShieldGrid() : null;
   // Precompute operator-leash frontline bounds ONCE for Pass 2 (eliminates millions of per-tile .filter() calls!)
   let leashFrontMaxProj = -Infinity;
@@ -3864,7 +3949,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
   for (let qi = 0; runPass2Moves && qi < moveEvalQueue.length; qi++) {
     const { u, def, ab, rawAp, isDryAmmo, tileHere, curUnitTargets } = moveEvalQueue[qi];
-    if (pass2HighBar && !((u.typeId === 'ass' && !u.acted && !isDryAmmo && rawAp >= 3) || (isDryAmmo && bestPass1Score < 500))) {
+    if (pass2HighBar && !(canAssReachBreachQuick(moveEvalQueue[qi]) || (isDryAmmo && bestPass1Score < 500))) {
       continue;
     }
     // Backline Anchor Hold Rule: if `mor`, `fpv`, `fpv_fiber` already has a target in range (or already fired)
@@ -4081,10 +4166,11 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       const canReceiveArmorShield = u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'eng';
       const isArmorShieldedMove = canReceiveArmorShield && armorShieldGrid[m.y * mapWPre + m.x] === 1;
       const isSmokedDest = MapEngine.isTileSmoked(state, m.x, m.y);
+      const isArmoredMover = (def.armor || 0) > 0 || u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv';
       let owStepCount = 0;
       if (hasActiveVisibleOw) {
         if (cover <= 0 && !isArmorShieldedMove && !isSmokedDest) {
-          owStepCount += queryOwThreatAt(m.x, m.y);
+          owStepCount += queryOwThreatAt(m.x, m.y, isArmoredMover);
         }
         // Check intermediate tiles along path via O(1) lazy owThreat cache!
         if (movesCameFrom && m.key != null) {
@@ -4094,7 +4180,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           while (tr !== -1 && tr !== startK && trGuard++ < 12) {
             if (!canReceiveArmorShield || armorShieldGrid[tr] === 0) {
               const wx = tr % movesWidth;
-              owStepCount += queryOwThreatAt(wx, (tr - wx) / movesWidth);
+              owStepCount += queryOwThreatAt(wx, (tr - wx) / movesWidth, isArmoredMover);
             }
             tr = movesCameFrom[tr];
           }
@@ -4447,9 +4533,32 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       if (owStepCount > 0) {
         mSc -= owStepCount * (u.typeId === 'tnk' ? 28 : 165);
       }
-      // 3) Urban Breach setup: Assault (`ass`) moving adjacent (dist===1) to enemy inside building/ruins/trench with >=2 AP left!
-      if (isAdjBreachSetup && !alreadyAdjBreachHere) {
-        mSc = Math.max(mSc, 140) + 2150;
+      // 3) Urban Breach setup & active close-in: Assault (`ass`) aggressively closes on buildings/ruins/trenches
+      //    occupied by enemy infantry (especially suppressed garrisons under smoke or armor shield), NEVER suiciding into active Overwatch!
+      let isAdjBreachSuppressed = false;
+      let breachApproachBonus = 0;
+      if (breachCoverEnemies && breachCoverEnemies.length > 0 && !alreadyAdjBreachHere) {
+        for (let bi = 0; bi < breachCoverEnemies.length; bi++) {
+          const ve = breachCoverEnemies[bi];
+          const dNow = Math.abs(ve.x - u.x) + Math.abs(ve.y - u.y);
+          const dNext = Math.abs(ve.x - m.x) + Math.abs(ve.y - m.y);
+          if (dNext === 1 && isAdjBreachSetup && ve.suppressed) {
+            isAdjBreachSuppressed = true;
+          }
+          if (owStepCount === 0 && dNow <= 6 && dNext < dNow && dNext <= 4) {
+            const gain = dNow - dNext;
+            const suppBoost = ve.suppressed ? 240 : 95;
+            const protectBoost = (isDestCover || isArmorShieldedMove || isSmokedDest) ? 180 : 0;
+            const closeBonus = dNext === 1 ? 360 : dNext === 2 ? 190 : 0;
+            const candBonus = 220 + gain * 90 + suppBoost + protectBoost + closeBonus;
+            if (candBonus > breachApproachBonus) breachApproachBonus = candBonus;
+          }
+        }
+      }
+      if (isAdjBreachSetup && !alreadyAdjBreachHere && (owStepCount === 0 || isAdjBreachSuppressed || isDestCover || isArmorShieldedMove || isSmokedDest)) {
+        mSc = Math.max(mSc, 200) + 14000 + (isAdjBreachSuppressed ? 2400 : 0) + ((isDestCover || isArmorShieldedMove || isSmokedDest) ? 650 : 0) - owStepCount * 1200;
+      } else if (breachApproachBonus > 0 && !alreadyAdjBreachHere && (!pass2HighBar || bestPass1Score < 900)) {
+        mSc = Math.max(mSc, 120) + breachApproachBonus;
       }
 
       if (mSc > 0 && canEverFireAfterMove && apAfterMove >= atkApReq) {
