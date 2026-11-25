@@ -17,6 +17,7 @@ import {
 
 export const ACTION_MODES = Object.freeze([
   'normal',
+  'fire_mode',
   'recon_scan',
   'fpv_launch',
   'hq_satellite',

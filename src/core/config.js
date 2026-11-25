@@ -1717,8 +1717,7 @@ export const DEFENSE_PRESETS = Object.freeze({
       Object.freeze({ id: 'tnk', n: 1 }),
       Object.freeze({ id: 'apc', n: 1 }),
       Object.freeze({ id: 'mor', n: 1 }),
-      Object.freeze({ id: 'ew', n: 1 }),
-      Object.freeze({ id: 'fpv', n: 1 })
+      Object.freeze({ id: 'ew', n: 1 })
     ])
   }),
   ew_fortress: Object.freeze({
@@ -1728,8 +1727,8 @@ export const DEFENSE_PRESETS = Object.freeze({
     descKey: 'preset.ew_fortress.desc',
     enemyRoster: Object.freeze([
       Object.freeze({ id: 'ew', n: 1 }),
-      Object.freeze({ id: 'tnk', n: 1 }),
-      Object.freeze({ id: 'apc', n: 2 }),
+      Object.freeze({ id: 'tnk', n: 2 }),
+      Object.freeze({ id: 'apc', n: 1 }),
       Object.freeze({ id: 'inf', n: 2 }),
       Object.freeze({ id: 'ass', n: 1 }),
       Object.freeze({ id: 'mor', n: 1 }),
@@ -1745,6 +1744,7 @@ export const DEFENSE_PRESETS = Object.freeze({
     enemyRoster: Object.freeze([
       Object.freeze({ id: 'mor', n: 2 }),
       Object.freeze({ id: 'mrl', n: 1 }),
+      Object.freeze({ id: 'atg', n: 1 }),
       Object.freeze({ id: 'inf', n: 2 }),
       Object.freeze({ id: 'ass', n: 1 }),
       Object.freeze({ id: 'tnk', n: 1 }),

@@ -1879,18 +1879,19 @@ function getHqSlot(state, team, supportId) {
 export function hasAirDefenseCover(state, tx, ty, defenderTeam, targetUnitUid = null) {
   if (!state || !defenderTeam) return false;
   const r = GAME_CONSTANTS.HQ_AIRDEF_RADIUS || 4;
+  const targetUnit = targetUnitUid != null ? getUnitById(state, targetUnitUid) : getUnitAt(state, tx, ty);
+  const isTargetHq = Boolean(targetUnit && targetUnit.typeId === 'hq_bunker');
   return getAliveUnits(state, defenderTeam).some((u) => {
     if (u.embarkedInId != null) return false;
     const def = getTypeDef(u);
     if (!def) return false;
     const isDedicatedAa = Boolean(def.abilities?.includes('aa_light') || def.abilities?.includes('air_defense'));
+    // EW/Radar escorts shield the Field HQ bunker against off-map decapitation missiles,
+    // while field garrisons/armor in buildings are ONLY intercepted by dedicated AA (`aa_light`/`air_defense`)!
     const isEwEscort =
-      u.typeId === 'ew' ||
-      u.typeId === 'rer_station' ||
-      Boolean(def.abilities?.includes('jam_drones'));
+      isTargetHq &&
+      (u.typeId === 'ew' || u.typeId === 'rer_station' || Boolean(def.abilities?.includes('jam_drones')));
     if (!isDedicatedAa && !isEwEscort) return false;
-    // An isolated EW station without dedicated AA can be struck directly by a cruise missile;
-    // it intercepts missiles aimed at OTHER allies or the Field HQ!
     if (!isDedicatedAa && targetUnitUid != null && getUid(u) === targetUnitUid) return false;
     return manhattanDist(u.x, u.y, tx, ty) <= r;
   });
@@ -2269,17 +2270,28 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
 
     if (unit && unit.alive && unit.team !== team) {
       const uType = getTypeDef(unit);
-      // Surgical scalpel scaling:
-      // - Unarmored priority targets (MRL 85, EW 55, Truck 70, Mortar 50): ~101 dmg -> clean kill!
+      const tgtTile = getTile(state, tx, ty);
+      // Concrete-piercing precision missile (`hq_missile`):
+      // Ignores 70% building/ruins cover (at most 15-18% cover reduction vs garrisons in structures),
+      // so it NEVER deals 9 HP to an infantry garrison in a building!
+      // - Unarmored priority targets / garrisons in buildings: ~82-101 dmg -> decisive bunker-buster hit!
       // - Heavy Tank (265-307 HP, armor 2): ~163 dmg -> leaves ~35-45% HP + status 300 (never one-shots!)
       // - APC (155-180 HP, armor 1): ~110 dmg -> leaves ~30-40% HP
       // - Field HQ (450 HP): 65% off-map resist -> ~57 dmg
       const targetMult =
         uType?.armor >= 2 ? 1.85 : uType?.armor === 1 ? 1.25 : 1.15;
+      const busterCoverMult =
+        unit.typeId === 'hq_bunker'
+          ? 1.0
+          : (tgtTile?.type === 'building' || tgtTile?.type === 'bunker')
+            ? 0.82
+            : (tgtTile?.type === 'ruins' || tgtTile?.type === 'trench')
+              ? 0.85
+              : 1.0;
       const hqResistMult =
         unit.typeId === 'hq_bunker' ? 1 - (GAME_CONSTANTS.HQ_OFFMAP_RESIST || 0.65) : 1.0;
       const adCutMult = intercepted ? 1 - (GAME_CONSTANTS.HQ_AIRDEF_MISSILE_CUT || 0.9) : 1.0;
-      let expected = Math.max(1, Math.round((def.damage || 88) * targetMult * hqResistMult * adCutMult));
+      let expected = Math.max(1, Math.round((def.damage || 88) * targetMult * busterCoverMult * hqResistMult * adCutMult));
       let dmg = resolveRollDamage(state, expected);
 
       // Guarantee a full-HP heavy tank is NEVER one-shot by a single cruise missile (leaves >=35% HP)

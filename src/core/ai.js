@@ -504,6 +504,9 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         if (d < minOppD) minOppD = d;
       }
       if (minOppD < 4) return -10000;
+      if ((unitType.id === 'supply_truck' || unitType.id === 'fpv_fiber') && terrain.isRoad && threat > 0) {
+        return -10000;
+      }
       if (ownFrontUnits.length > 0) {
         if (team === 'enemy') {
           if (y > ownFrontMaxY) return -10000;
@@ -851,6 +854,7 @@ function runStage1(state, q, diff) {
       // Step 2 Shoot-and-Scoot: immediately after firing, enemy MLRS (`mrl`) relocates 1-2 passable road tiles,
       // leaving its counter-battery signature (`cbSignatures`) pinned on the old launch tile!
       let scootedTo = null;
+      let scootOwEvents = [];
       if (unit.typeId === 'mrl' && unit.alive && unit.status !== 'immobilized') {
         const savedAp = unit.ap;
         unit.ap = Math.max(unit.ap || 0, 2);
@@ -880,6 +884,9 @@ function runStage1(state, q, diff) {
           const mvRes = UnitManager.moveUnit?.(state, unit, bestScoot.x, bestScoot.y, scootPath);
           if (mvRes?.ok) {
             scootedTo = { x: unit.x, y: unit.y };
+            if (Array.isArray(mvRes.overwatchEvents) && mvRes.overwatchEvents.length > 0) {
+              scootOwEvents = mvRes.overwatchEvents;
+            }
             if (state.stats) state.stats.mlrsScoots = (state.stats.mlrsScoots || 0) + 1;
             q.processedMove.push(uid);
           } else {
@@ -898,6 +905,7 @@ function runStage1(state, q, diff) {
         toX: targetItem.x,
         toY: targetItem.y,
         scootedTo,
+        overwatchEvents: scootOwEvents,
         events: res.events || [],
         summaryKey: 'summary.attacked'
       };
@@ -971,6 +979,9 @@ function runStage2(state, q, diff) {
         fromY,
         toX: unit.x,
         toY: unit.y,
+        overwatchTriggered: Boolean(moveRes.overwatchTriggered),
+        overwatchDamage: moveRes.overwatchDamage || 0,
+        overwatchEvents: Array.isArray(moveRes.overwatchEvents) ? moveRes.overwatchEvents : [],
         events,
         summaryKey: 'summary.moved'
       };

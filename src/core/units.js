@@ -599,6 +599,28 @@ function hasRoadLosFromTile(state, x, y, maxDist = 5) {
   return false;
 }
 
+function countDomeTacticalTiles(state, x, y, radius = 4) {
+  let coverCount = 0;
+  let roadCount = 0;
+  const w = state.width;
+  const h = state.height;
+  const x0 = Math.max(0, x - radius);
+  const x1 = Math.min(w - 1, x + radius);
+  const y0 = Math.max(0, y - radius);
+  const y1 = Math.min(h - 1, y + radius);
+  for (let gy = y0; gy <= y1; gy++) {
+    for (let gx = x0; gx <= x1; gx++) {
+      if (Math.abs(gx - x) + Math.abs(gy - y) > radius) continue;
+      const t = state.grid[gy]?.[gx];
+      if (!t) continue;
+      const tr = TERRAIN[t.type];
+      if (tr?.isRoad) roadCount++;
+      if ((tr?.cover || 0) > 0) coverCount++;
+    }
+  }
+  return { coverCount, roadCount };
+}
+
 function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAllies, ewUnit, flankSign) {
   const tile = state.grid[y]?.[x];
   const terr = tile ? TERRAIN[tile.type] : null;
@@ -611,6 +633,7 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
   const isUrbanCover = tile?.type === 'building' || tile?.type === 'ruins' || tile?.type === 'trench' || tile?.type === 'bunker';
   const adjRoads = countAdjacentRoads(state, x, y);
   const hqDist = manhattanDist(x, y, cx, cy);
+  const ewRadius = GAME_CONSTANTS.EW_DOME_RADIUS || 4;
 
   let score = 0;
 
@@ -624,7 +647,7 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
       score += isUrbanCover ? 70 : cover > 0 ? 45 : -25;
       if (hasRoadLosFromTile(state, x, y, 6)) score += 65;
       if (adjRoads > 0) score += 20;
-      score += y * 14; // push onto forward overlooking band (y = 2..5)
+      score += y * 10; // overlooking belt without over-extending into early stalemate
     } else if (uType.id === 'inf' || uType.id === 'ass') {
       score += isUrbanCover ? 75 : cover > 0 ? 35 : -20;
       if (adjRoads > 0) score += 32;
@@ -635,60 +658,94 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
       score += y * 8;
       score -= Math.abs(x - cx) * 2.5;
     } else if (uType.id === 'ew') {
-      score -= y * 12;
-      score -= Math.abs(x - cx) * 3;
-      if (cover > 0) score += 22;
+      // Rear flank EW station offset from HQ so it never clumps on the HQ tile, staying in the rear belt (y <= cy)
+      const desiredX = Math.max(1, Math.min(w - 2, cx - flankSign * 4));
+      score -= Math.abs(x - desiredX) * 20;
+      score -= Math.abs(y - cy) * 18;
+      if (y > cy) score -= 90;
+      if (hqDist <= 1) score -= 180;
+      else if (hqDist >= 3 && hqDist <= 6) score += 65;
+      if (cover > 0) score += 24;
+      if (isRoad || adjRoads > 0) score += 16;
     } else {
       score -= y * 10;
       if (cover > 0) score += 25;
     }
   } else if (presetId === 'ew_fortress') {
     if (uType.id === 'ew') {
-      // Shifted EW dome laterally offset 3..5 tiles from center so its R=4 dome covers armor + HQ asymmetrically!
-      const desiredX = Math.max(2, Math.min(w - 3, cx + flankSign * 3));
-      score -= Math.abs(x - desiredX) * 22;
-      score -= Math.abs(y - 2) * 18;
-      if (isUrbanCover || cover > 0) score += 28;
-      if (isRoad) score += 16;
+      // Central-forward EW Fortress node: shifted off HQ into the heart of the defensive line (y = cy + 2),
+      // shielding main armor group + HQ approaches with R=4 dome while staying behind front infantry screen!
+      const forwardY = Math.min(Math.floor(h * 0.30), Math.max(cy + 2, 2));
+      const desiredX = Math.max(2, Math.min(w - 3, cx + flankSign * 2));
+      const domeStats = countDomeTacticalTiles(state, x, y, ewRadius);
+      score -= Math.abs(x - desiredX) * 18;
+      score -= Math.abs(y - forwardY) * 26;
+      if (y === forwardY || y === forwardY + 1) score += 125;
+      else if (y > forwardY + 1) score -= 50;
+      else score -= 110;
+      if (hqDist <= 1) score -= 240;
+      else if (hqDist >= 2 && hqDist <= ewRadius) score += 135;
+      else if (hqDist === ewRadius + 1) score += 45;
+      score += Math.min(48, domeStats.roadCount * 3.5 + domeStats.coverCount * 2.2);
+      if (isUrbanCover || cover > 0) score += 32;
+      if (isRoad || adjRoads > 0) score += 26;
     } else if (uType.id === 'tnk' || uType.id === 'apc') {
-      const ewX = ewUnit ? ewUnit.x : Math.max(2, Math.min(w - 3, cx + flankSign * 3));
-      const ewY = ewUnit ? ewUnit.y : 2;
+      const ewX = ewUnit ? ewUnit.x : Math.max(2, Math.min(w - 3, cx + flankSign * 2));
+      const ewY = ewUnit ? ewUnit.y : Math.min(Math.floor(h * 0.36), Math.max(cy + 2, 3));
       const dEw = manhattanDist(x, y, ewX, ewY);
-      score += dEw <= 3 ? 120 : dEw <= 4 ? 75 : -80;
+      score += dEw <= 3 ? 145 : dEw <= ewRadius ? 95 : -95;
       score += isRoad ? 35 : 0;
-      score += y * 6;
+      score += y * 8;
     } else if (uType.id === 'inf' || uType.id === 'ass') {
       const ewX = ewUnit ? ewUnit.x : cx;
-      const ewY = ewUnit ? ewUnit.y : 2;
+      const ewY = ewUnit ? ewUnit.y : Math.max(cy + 2, 3);
       const dEw = manhattanDist(x, y, ewX, ewY);
-      score += dEw <= 4 ? 70 : -20;
-      score += isUrbanCover ? 60 : cover > 0 ? 30 : -10;
-      score += y * 12;
+      score += dEw <= ewRadius ? 85 : -20;
+      score += isUrbanCover ? 65 : cover > 0 ? 32 : -10;
+      score += y * 14;
     } else {
-      score -= y * 10;
+      const ewX = ewUnit ? ewUnit.x : cx;
+      const ewY = ewUnit ? ewUnit.y : Math.max(cy + 2, 3);
+      const dEw = manhattanDist(x, y, ewX, ewY);
+      score += dEw <= ewRadius ? 45 : 0;
+      score -= y * 8;
       score -= hqDist * 4;
       if (cover > 0 || isRoad) score += 20;
     }
   } else if (presetId === 'roaming_arty') {
     if (uType.id === 'mrl') {
       // Roaming MLRS strictly on road corridor with >= 2 adjacent road tiles for shoot-and-scoot!
-      score += isRoad ? 140 : -120;
-      score += adjRoads * 45;
-      score -= y * 14; // 2nd line rear road
-      score += Math.abs(x - cx) >= 2 ? 24 : 0;
+      score += isRoad ? 145 : -120;
+      score += adjRoads * 48;
+      score -= y * 12; // 2nd line rear road
+      score += Math.abs(x - cx) >= 2 ? 28 : 0;
     } else if (uType.id === 'mor') {
       score -= y * 10;
-      score += isUrbanCover ? 65 : cover > 0 ? 45 : 0;
+      score += isUrbanCover ? 68 : cover > 0 ? 48 : 0;
       // Spread 2 mortars onto opposite sides of center
       const placedMors = placedAllies.filter((a) => a.typeId === 'mor');
       const side = placedMors.length % 2 === 0 ? -1 : 1;
-      score += (x - cx) * side >= 2 ? 55 : 0;
+      score += (x - cx) * side >= 2 ? 58 : 0;
+    } else if (uType.id === 'atg') {
+      // Forward road-screen ATGM protecting artillery avenues from armored spearhead
+      score += isUrbanCover ? 80 : cover > 0 ? 45 : -25;
+      if (hasRoadLosFromTile(state, x, y, 6)) score += 72;
+      if (adjRoads > 0) score += 25;
+      score += y * 15;
+    } else if (uType.id === 'ew') {
+      // Rear flank road EW protecting artillery park, offset from HQ
+      const desiredX = Math.max(1, Math.min(w - 2, cx + flankSign * 4));
+      score -= Math.abs(x - desiredX) * 18;
+      score -= Math.abs(y - Math.max(0, cy)) * 10;
+      if (hqDist <= 1) score -= 180;
+      else if (hqDist >= 3 && hqDist <= 6) score += 60;
+      if (isRoad || adjRoads > 0) score += 28;
     } else if (uType.id === 'inf' || uType.id === 'ass') {
       score += y * 18;
-      score += isUrbanCover ? 75 : cover > 0 ? 35 : -15;
+      score += isUrbanCover ? 78 : cover > 0 ? 38 : -15;
     } else if (uType.id === 'tnk' || uType.id === 'apc') {
       score += isRoad ? 45 : 0;
-      score += y * 10;
+      score += y * 12;
     } else {
       score -= y * 10;
       score -= Math.abs(x - cx) * 3;
@@ -707,6 +764,14 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
     } else if (uType.id === 'tnk' || uType.id === 'apc') {
       score += hqDist <= 4 ? 85 : -hqDist * 10;
       score += isRoad ? 40 : 0;
+    } else if (uType.id === 'ew') {
+      // Deep lateral EW beside HQ (2..4 tiles away, never on HQ doorstep!)
+      const desiredX = Math.max(1, Math.min(w - 2, cx + flankSign * 3));
+      score -= Math.abs(x - desiredX) * 20;
+      score -= Math.abs(y - cy) * 14;
+      if (hqDist <= 1) score -= 180;
+      else if (hqDist >= 2 && hqDist <= 4) score += 80;
+      if (cover > 0 || isRoad) score += 20;
     } else {
       score += hqDist <= 3 ? 75 : -hqDist * 12;
       if (cover > 0) score += 20;
@@ -755,14 +820,14 @@ function findSpawnTileForUnit(state, uType, team, presetOpts = null) {
       ? Math.min(h - 1, 2)
       : Math.min(Math.floor(h * 0.25), 2);
 
-  // Procedural defense presets can place forward ambush/ATGM/assault elements onto the enemy defense belt (y <= 4..5)
+  // Procedural defense presets can place forward ambush/ATGM/assault/EW-fortress elements onto the enemy defense belt (y <= 4..5)
   if (presetId) {
     const maxPresetY = Math.min(Math.floor(h * 0.42), 5);
     if (
       (presetId === 'crossfire_atgm' && (uType.id === 'atg' || uType.id === 'inf' || uType.id === 'ass')) ||
       (presetId === 'elastic_defense' && (uType.id === 'ass' || uType.id === 'atg')) ||
-      (presetId === 'roaming_arty' && (uType.id === 'inf' || uType.id === 'ass')) ||
-      (presetId === 'ew_fortress' && (uType.id === 'inf' || uType.id === 'ass' || uType.id === 'apc'))
+      (presetId === 'roaming_arty' && (uType.id === 'inf' || uType.id === 'ass' || uType.id === 'atg')) ||
+      (presetId === 'ew_fortress' && (uType.id === 'ew' || uType.id === 'inf' || uType.id === 'ass' || uType.id === 'apc' || uType.id === 'tnk'))
     ) {
       enemyBandBottom = Math.max(enemyBandBottom, maxPresetY);
     } else {
