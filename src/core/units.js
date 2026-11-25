@@ -640,6 +640,8 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
   const cy = hub ? hub.y : 1;
   const cover = terr?.cover || 0;
   const isRoad = Boolean(terr?.isRoad);
+  const isForest = tile?.type === 'forest';
+  const isOpenSector = state.scenarioId === 'free_battle';
   const isUrbanCover = tile?.type === 'building' || tile?.type === 'ruins' || tile?.type === 'trench' || tile?.type === 'bunker';
   const adjRoads = countAdjacentRoads(state, x, y);
   const hqDist = manhattanDist(x, y, cx, cy);
@@ -655,11 +657,20 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
       const sideOffset = (x - cx) * targetSide;
       score += sideOffset >= 2 ? 95 : sideOffset > 0 ? 35 : -55;
       score += isUrbanCover ? 70 : cover > 0 ? 45 : -25;
+      if (isOpenSector) {
+        // Open Sector: lock ATGMs into opposite-flank bunkers/strongpoints/windbreaks holding flanking corridors
+        if (tile?.type === 'bunker' || tile?.type === 'building') score += 80;
+        else if (tile?.type === 'trench') score += 62;
+        else if (isForest) score += 48;
+        if (sideOffset >= 3) score += 45;
+        if (y >= 3 && y <= 5) score += 32;
+      }
       if (hasRoadLosFromTile(state, x, y, 6)) score += 65;
       if (adjRoads > 0) score += 20;
       score += y * 10; // overlooking belt without over-extending into early stalemate
     } else if (uType.id === 'inf' || uType.id === 'ass') {
       score += isUrbanCover ? 75 : cover > 0 ? 35 : -20;
+      if (isOpenSector && isForest) score += 28;
       if (adjRoads > 0) score += 32;
       score += y * 16;
     } else if (uType.id === 'tnk' || uType.id === 'apc') {
@@ -685,14 +696,17 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
     if (uType.id === 'ew') {
       // Central-forward EW Fortress node: shifted off HQ into the heart of the defensive line (y = cy + 2),
       // shielding main armor group + HQ approaches with R=4 dome while staying behind front infantry screen!
-      const forwardY = Math.min(Math.floor(h * 0.30), Math.max(cy + 2, 2));
-      const desiredX = Math.max(2, Math.min(w - 3, cx + flankSign * 2));
+      const forwardY = isOpenSector
+        ? Math.min(Math.floor(h * 0.32), Math.max(cy + 2, 3))
+        : Math.min(Math.floor(h * 0.30), Math.max(cy + 2, 2));
+      const desiredX = Math.max(2, Math.min(w - 3, cx + flankSign * (isOpenSector ? 1 : 2)));
       const domeStats = countDomeTacticalTiles(state, x, y, ewRadius);
       score -= Math.abs(x - desiredX) * 18;
       score -= Math.abs(y - forwardY) * 26;
       if (y === forwardY || y === forwardY + 1) score += 125;
       else if (y > forwardY + 1) score -= 50;
       else score -= 110;
+      if (isOpenSector && y <= cy + 1) score -= 140;
       if (hqDist <= 1) score -= 240;
       else if (hqDist >= 2 && hqDist <= ewRadius) score += 135;
       else if (hqDist === ewRadius + 1) score += 45;
@@ -764,11 +778,14 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
     // Deep echeloned defense near HQ with assault ambushes along road approaches
     if (uType.id === 'ass') {
       score += isUrbanCover ? 95 : cover > 0 ? 40 : -35;
+      if (isOpenSector && (tile?.type === 'bunker' || tile?.type === 'building' || tile?.type === 'trench')) score += 32;
+      else if (isOpenSector && isForest) score += 22;
       if (adjRoads > 0) score += 48;
       score += hqDist >= 2 && hqDist <= 5 ? 70 : -hqDist * 8;
       score += y * 10;
     } else if (uType.id === 'inf' || uType.id === 'atg') {
       score += isUrbanCover ? 75 : cover > 0 ? 35 : -20;
+      if (isOpenSector && (tile?.type === 'bunker' || tile?.type === 'trench' || isForest)) score += 24;
       score += hqDist <= 4 ? 65 : -hqDist * 6;
       if (hasRoadLosFromTile(state, x, y, 5)) score += 35;
     } else if (uType.id === 'tnk' || uType.id === 'apc') {
@@ -3850,9 +3867,17 @@ export function checkAndTriggerMobileReserve(state) {
   const enteredFarThird = playerCombat.some((u) => u.y <= farThirdY);
 
   const opDiff = getOperationDifficulty(state.operationDifficulty || 'advantage');
-  const lossThreshold = Number.isFinite(state.reserveLossRatio)
+  let lossThreshold = Number.isFinite(state.reserveLossRatio)
     ? state.reserveLossRatio
     : (opDiff.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
+  // Open Sector maneuver tuning: counter-flank reserve commits earlier on open steppe when defending high-pressure presets
+  if (state.scenarioId === 'free_battle') {
+    if (opDiff.id === 'parity' && state.defensePreset === 'ew_fortress') {
+      lossThreshold = Math.min(lossThreshold, 0.26);
+    } else if (opDiff.id === 'minority' && state.defensePreset === 'crossfire_atgm') {
+      lossThreshold = Math.min(lossThreshold, 0.22);
+    }
+  }
   if (lostRatio < lossThreshold && !enteredFarThird) {
     return empty;
   }
@@ -3868,7 +3893,7 @@ export function checkAndTriggerMobileReserve(state) {
         : state.defensePreset === 'elastic_defense'
           ? 0.62
           : state.defensePreset === 'roaming_arty'
-            ? 0.35
+            ? (state.scenarioId === 'free_battle' ? 0.82 : 0.35)
             : 0.25;
   const tankReserveChance = Math.min(1, baseTankReserveChance + (opDiff.reserveTankBonus || 0));
   const preferTank = nextRand(state) < tankReserveChance;
@@ -3948,6 +3973,16 @@ export function checkAndTriggerMobileReserve(state) {
     ...(opDiff.reserveExtraUnits || []),
     ...(opDiff.reserveExtraUnitsByPreset?.[state.defensePreset] || [])
   ];
+  // Open Sector: roaming_arty & fortified steppe counter-flanks commit an extra escort squad to match urban choke density
+  if (state.scenarioId === 'free_battle') {
+    if (opDiff.id === 'advantage' && state.defensePreset === 'roaming_arty') {
+      extraReserveTypes.push('ass');
+    } else if (opDiff.id === 'parity' && state.defensePreset === 'ew_fortress') {
+      extraReserveTypes.push('inf');
+    } else if (opDiff.id === 'minority' && state.defensePreset === 'crossfire_atgm') {
+      extraReserveTypes.push('inf');
+    }
+  }
   for (let ei = 0; ei < extraReserveTypes.length; ei++) {
     const exTypeId = extraReserveTypes[ei];
     const exType = getUnitType(exTypeId);

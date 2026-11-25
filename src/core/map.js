@@ -544,63 +544,222 @@ function genDefense(state) {
 function genRandomBattle(state) {
   const w = state.width;
   const h = state.height;
-  // Guarantee deep safe rear (>= 6-7 tiles from both HQs to any river bridge!)
   const midY = Math.floor(h / 2);
   const centerX = Math.floor(w / 2);
-  const playerHqY = h - 2;
-  const enemyHqY = 1;
 
-  // Place two bridges at safe flanking axes so EVERY bridge is >= 7-8 Manhattan tiles from both HQs (never 3 tiles!)
-  // while keeping the battlefield brisk and traversable within supply truck reach.
-  const minVert = Math.min(Math.abs(midY - playerHqY), Math.abs(midY - enemyHqY));
-  const minLatOffset = Math.max(3, 8 - minVert);
-  let bx1 = Math.max(2, centerX - minLatOffset);
-  let bx2 = Math.min(w - 3, centerX + minLatOffset);
+  // Open Sector («Открытый сектор»): steppe maneuver operation with rolling terrain folds,
+  // wide West/East armored flanking corridors, windbreak tree belts (лесополосы), and sparse farmstead strongpoints (хутора).
+  const westX = Math.max(2, Math.min(3, 2 + (nextRand(state) < 0.5 ? 0 : 1)));
+  const eastX = Math.min(w - 3, Math.max(w - 4, w - 3 - (nextRand(state) < 0.5 ? 0 : 1)));
+  const midTrackY = midY + (nextRand(state) < 0.5 ? 0 : 1);
+  const centralRoadX = Math.max(westX + 3, Math.min(eastX - 3, centerX + (nextRand(state) < 0.5 ? 0 : -1)));
 
-  // Rolling hills kept away from immediate HQ rear spawn tiles
-  for (let i = 0; i < 4; i++) {
-    const hx = nextRandInt(state, 2, w - 3);
-    const hy = nextRandInt(state, 3, h - 4);
-    const hr = nextRandInt(state, 1, 2);
+  // 1. Rolling steppe terrain folds (складки местности — балки и высоты):
+  //    Northern defensive ridge (y=2..4) overlooking the central steppe valley, plus two mid-sector tactical rises.
+  for (let y = 2; y <= 4; y++) {
+    for (let x = 2; x <= w - 3; x++) {
+      if (x === westX || x === eastX || x === centralRoadX) continue;
+      if (y === 3 || (y === 4 && (x <= westX + 2 || x >= eastX - 2 || Math.abs(x - centralRoadX) <= 2))) {
+        setTileElevation(state, x, y, 1);
+      }
+    }
+  }
+  const hillCenters = [
+    { hx: nextRandInt(state, westX + 1, Math.max(westX + 2, centerX - 2)), hy: nextRandInt(state, 5, 8), hr: 2 },
+    { hx: nextRandInt(state, Math.min(eastX - 2, centerX + 2), eastX - 1), hy: nextRandInt(state, 5, 8), hr: 2 },
+    { hx: centerX + (nextRand(state) < 0.5 ? -1 : 1), hy: nextRandInt(state, 5, 7), hr: 1 }
+  ];
+  for (const { hx, hy, hr } of hillCenters) {
     for (let dy = -hr; dy <= hr; dy++) {
       for (let dx = -hr; dx <= hr; dx++) {
-        if (Math.abs(dx) + Math.abs(dy) <= hr && isInBounds(state, hx + dx, hy + dy)) {
-          setTileElevation(state, hx + dx, hy + dy, dx === 0 && dy === 0 ? 2 : 1);
+        const nx = hx + dx;
+        const ny = hy + dy;
+        if (Math.abs(dx) + Math.abs(dy) > hr) continue;
+        if (!isInBounds(state, nx, ny) || ny <= 1 || ny >= h - 2) continue;
+        const targetElev = dx === 0 && dy === 0 && hr >= 2 ? 2 : 1;
+        if (getElevation(state, nx, ny) < targetElev) {
+          setTileElevation(state, nx, ny, targetElev);
         }
       }
     }
   }
 
-  // Central river/stream strictly through the middle belt (minimum 6 tiles from both HQ lines on h>=14)
-  for (let x = 0; x < w; x++) {
-    const sy = Math.max(4, Math.min(h - 5, midY));
-    setTileTerrain(state, x, sy, 'water');
-    setTileElevation(state, x, sy, 0);
+  // 2. Wide armored maneuver road network: West & East flanking highways, northern/southern lateral roads,
+  //    mid-steppe cross-track, and central approach track (ensuring flanking reserve entry & MLRS shoot-and-scoot).
+  carveOrthogonalRoad(state, [
+    { x: 0, y: 1 },
+    { x: w - 1, y: 1 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: 1, y: h - 2 },
+    { x: w - 2, y: h - 2 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: westX, y: 1 },
+    { x: westX, y: h - 2 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: eastX, y: 1 },
+    { x: eastX, y: h - 2 }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: westX, y: midTrackY },
+    { x: eastX, y: midTrackY }
+  ]);
+  carveOrthogonalRoad(state, [
+    { x: centralRoadX, y: 1 },
+    { x: centralRoadX, y: h - 2 }
+  ]);
+  // Flank entry spurs at y=3..4 so mobile reserve vehicles always have clean road entry on both flanks
+  setTileTerrain(state, 0, 3, 'road');
+  setTileTerrain(state, 1, 3, 'road');
+  setTileTerrain(state, w - 1, 3, 'road');
+  setTileTerrain(state, w - 2, 3, 'road');
+
+  const isWideCorridorLane = (x, y) => {
+    if (y <= 1 || y >= h - 2) return true;
+    // Keep 2-3 tile wide open armored corridors around westX & eastX free of heavy obstacles
+    const nearWest = x >= westX - 1 && x <= westX + 1 && y >= 5 && y <= h - 3;
+    const nearEast = x >= eastX - 1 && x <= eastX + 1 && y >= 5 && y <= h - 3;
+    return nearWest || nearEast;
+  };
+
+  // 3. Steppe windbreak tree belts (лесополосы) with clean armor bypass gaps
+  const placeForestIfGrass = (x, y) => {
+    if (!isInBounds(state, x, y)) return;
+    const t = getTile(state, x, y);
+    if (t && t.type === 'grass') setTileTerrain(state, x, y, 'forest');
+  };
+
+  // Northern defense windbreaks (y=3..4) — primary ATGM crossfire & ambush anchor belts flanking center & corridors
+  const northBeltY = nextRand(state) < 0.5 ? 3 : 4;
+  for (let x = westX + 1; x <= Math.min(centralRoadX - 1, westX + 3); x++) {
+    placeForestIfGrass(x, northBeltY);
+  }
+  for (let x = Math.max(centralRoadX + 1, eastX - 3); x <= eastX - 1; x++) {
+    placeForestIfGrass(x, northBeltY);
+  }
+  // Outer flank edge windbreaks (broken strips on x=0 and x=w-1)
+  for (const fy of [5, 6, 8, 9]) {
+    if (nextRand(state) < 0.78) placeForestIfGrass(0, fy);
+    if (nextRand(state) < 0.78) placeForestIfGrass(w - 1, fy);
+  }
+  // Mid-steppe shelterbelt segments flanking center field (never sealing West/East wide corridors)
+  const midBeltLeftY = midTrackY - 1;
+  const midBeltRightY = midTrackY + 1;
+  for (let x = westX + 2; x <= centralRoadX - 1; x++) {
+    if (nextRand(state) < 0.72) placeForestIfGrass(x, midBeltLeftY);
+  }
+  for (let x = centralRoadX + 1; x <= eastX - 2; x++) {
+    if (nextRand(state) < 0.72) placeForestIfGrass(x, midBeltRightY);
+  }
+  // Southern staging windbreaks (y=h-4) for player infantry/ATGM stepping-stone cover
+  const southBeltY = h - 4;
+  for (const sx of [westX + 2, westX + 3, eastX - 3, eastX - 2]) {
+    if (sx !== centralRoadX && nextRand(state) < 0.75) placeForestIfGrass(sx, southBeltY);
   }
 
-  // Cross-map roads & bridges linking both flanks cleanly without cutting into HQ bunkers
-  carveOrthogonalRoad(state, [
-    { x: 2, y: h - 2 },
-    { x: bx1, y: h - 2 },
-    { x: bx1, y: 2 },
-    { x: w - 3, y: 1 }
-  ]);
-  carveOrthogonalRoad(state, [
-    { x: bx1, y: Math.min(h - 3, midY + 3) },
-    { x: bx2, y: Math.min(h - 3, midY + 3) },
-    { x: bx2, y: 1 }
-  ]);
+  // 4. Sparse farmsteads / strongpoints (редкие опорники / хутора) — 2..3 compact clusters, zero urban_block!
+  const farmsteads = [
+    // North-central strongpoint overlooking central road & approaches (ideal anchor for ew_fortress / elastic_defense)
+    {
+      bx: centralRoadX + (centralRoadX >= centerX ? -1 : 1),
+      by: 4,
+      auxDx: 0,
+      auxDy: -1,
+      auxType: 'trench'
+    },
+    // Mid-West outpost farmstead flanking the west corridor
+    {
+      bx: Math.min(centralRoadX - 1, westX + 2),
+      by: midTrackY,
+      auxDx: 0,
+      auxDy: -1,
+      auxType: nextRand(state) < 0.55 ? 'ruins' : 'trench'
+    },
+    // Mid-East outpost farmstead flanking the east corridor
+    {
+      bx: Math.max(centralRoadX + 1, eastX - 2),
+      by: midTrackY - 1,
+      auxDx: 0,
+      auxDy: 1,
+      auxType: nextRand(state) < 0.55 ? 'ruins' : 'trench'
+    }
+  ];
 
-  // Scattered woods, strongpoint buildings (great bridgehead cover!), ruins, craters
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
+  for (const fm of farmsteads) {
+    if (isInBounds(state, fm.bx, fm.by)) {
+      const bt = getTile(state, fm.bx, fm.by);
+      if (bt && bt.type !== 'road') {
+        setTileTerrain(state, fm.bx, fm.by, 'building');
+        setTileElevation(state, fm.bx, fm.by, Math.max(1, getElevation(state, fm.bx, fm.by)));
+      }
+    }
+    const ax = fm.bx + fm.auxDx;
+    const ay = fm.by + fm.auxDy;
+    if (isInBounds(state, ax, ay)) {
+      const at = getTile(state, ax, ay);
+      if (at && at.type !== 'road' && at.type !== 'building') {
+        setTileTerrain(state, ax, ay, fm.auxType);
+      }
+    }
+  }
+
+  // 5. Forward enemy defensive strongpoint line (bunkers + trenches along y=3..4 + screened off-road mine barriers)
+  const bunkerSpots = [
+    [Math.max(1, westX + 1), 3],
+    [Math.min(w - 2, eastX - 1), 3]
+  ];
+  for (const [bx, by] of bunkerSpots) {
+    const bt = getTile(state, bx, by);
+    if (bt && bt.type !== 'road' && bt.type !== 'building') {
+      setTileTerrain(state, bx, by, 'bunker');
+      setTileElevation(state, bx, by, 1);
+    }
+  }
+
+  const trenchXs = [westX - 1, westX + 2, centralRoadX - 1, centralRoadX + 1, eastX - 2, eastX + 1];
+  for (const tx of trenchXs) {
+    if (!isInBounds(state, tx, 3)) continue;
+    const tt = getTile(state, tx, 3);
+    if (tt && (tt.type === 'grass' || tt.type === 'forest')) {
+      setTileTerrain(state, tx, 3, 'trench');
+    }
+  }
+  // 2nd-line defensive trenches at y=2 flanking HQ approaches
+  for (const tx of [centerX - 2, centerX + 2]) {
+    if (!isInBounds(state, tx, 2)) continue;
+    const tt = getTile(state, tx, 2);
+    if (tt && tt.type === 'grass') {
+      setTileTerrain(state, tx, 2, 'trench');
+    }
+  }
+  // Tactical anti-armor mine patches guarding northern approaches (y=4..5, strictly leaving wide outer flank roads clear)
+  const mineCandidates = [
+    [westX + 1, 5],
+    [eastX - 1, 5],
+    [centralRoadX + (centralRoadX >= centerX ? 1 : -1), 5],
+    [Math.max(1, westX - 1), 4],
+    [Math.min(w - 2, eastX + 1), 4]
+  ];
+  for (const [mx, my] of mineCandidates) {
+    const mt = getTile(state, mx, my);
+    if (mt && mt.type === 'grass') {
+      setTileTerrain(state, mx, my, 'minefield', 'enemy');
+    }
+  }
+
+  for (let y = 2; y <= h - 3; y++) {
+    for (let x = 1; x <= w - 2; x++) {
       const tile = getTile(state, x, y);
       if (!tile || tile.type !== 'grass') continue;
+      if (isWideCorridorLane(x, y)) {
+        if (nextRand(state) < 0.035) setTileTerrain(state, x, y, 'crater');
+        continue;
+      }
       const r = nextRand(state);
-      if (r < 0.14) setTileTerrain(state, x, y, 'forest');
-      else if (r < 0.20 && y >= 2 && y <= h - 3) setTileTerrain(state, x, y, 'building');
-      else if (r < 0.24) setTileTerrain(state, x, y, 'ruins');
-      else if (r < 0.28) setTileTerrain(state, x, y, 'crater');
+      if (r < 0.055) setTileTerrain(state, x, y, 'crater');
+      else if (r < 0.095 && y >= 3 && y <= 5) setTileTerrain(state, x, y, 'trench');
     }
   }
 }

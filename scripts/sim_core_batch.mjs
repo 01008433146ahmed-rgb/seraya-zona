@@ -652,14 +652,15 @@ if (!isMainThread) {
     }));
 
     // Verify procedural EW coordinate shift across presets (same seed, zero hardcoded coords!)
-    const ewPosForPreset = (presetId) => {
+    const ewPosForPreset = (presetId, scId = 'bakhmut', seedVal = 1) => {
       const st = UnitManager.createScenarioBattle({
-        scenarioId: 'bakhmut',
+        scenarioId: scId,
         aiDifficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
-        rngSeed: 1,
-        defensePreset: presetId
+        rngSeed: seedVal,
+        defensePreset: presetId,
+        useFieldBenchDefaults: scId === 'free_battle'
       });
       const ew = getAliveUnits(st, 'enemy').find((u) => u.typeId === 'ew');
       return ew ? `${ew.x},${ew.y}` : 'none';
@@ -670,6 +671,13 @@ if (!isMainThread) {
     const ewPosArty = ewPosForPreset('roaming_arty');
     const ewPosElastic = ewPosForPreset('elastic_defense');
     const ewFortressShifted = ewPosFortress !== 'none' && ewPosFortress !== ewPosEtalon;
+
+    const ewFieldEtalon = ewPosForPreset('etalon', 'free_battle', 7001);
+    const ewFieldFortress = ewPosForPreset('ew_fortress', 'free_battle', 7001);
+    const ewFieldCrossfire = ewPosForPreset('crossfire_atgm', 'free_battle', 7001);
+    const ewFieldArty = ewPosForPreset('roaming_arty', 'free_battle', 7001);
+    const ewFieldElastic = ewPosForPreset('elastic_defense', 'free_battle', 7001);
+    const ewFieldShifted = ewFieldFortress !== 'none' && ewFieldFortress !== ewFieldEtalon;
 
     // Select 3 Etalon Seeds (A, B, C) from anti-cheese passing runs (fallback to winning runs if needed)
     const bakhmutPool = bakhmutRes.filter((r) => r.antiCheesePass && r.mortarViolations === 0 && r.shuttleViolations === 0);
@@ -724,6 +732,7 @@ if (!isMainThread) {
       `- **Механики Шага 2–3:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
       `- **Механики Шага 2.5 (Простой и Полевой ремонт):** Перевязок пехоты (\`fieldDressings\`): **${sAll.fieldDressings}** (игрок: ${sAll.playerFieldDressings}, враг: ${sAll.enemyFieldDressings}) | Ремонтов техники у грузовика (\`fieldRepairs\`): **${sAll.fieldRepairs}** (игрок: ${sAll.playerFieldRepairs}, враг: ${sAll.enemyFieldRepairs})`,
       `- **Координаты станции РЭБ (seed=1, Бахмут):** \`etalon=(${ewPosEtalon})\`, \`ew_fortress=(${ewPosFortress})\`, \`crossfire_atgm=(${ewPosCrossfire})\`, \`roaming_arty=(${ewPosArty})\`, \`elastic_defense=(${ewPosElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFortressShifted ? 'ДА' : 'НЕТ'}**)`,
+      `- **Координаты станции РЭБ (seed=7001, Открытый сектор):** \`etalon=(${ewFieldEtalon})\`, \`ew_fortress=(${ewFieldFortress})\`, \`crossfire_atgm=(${ewFieldCrossfire})\`, \`roaming_arty=(${ewFieldArty})\`, \`elastic_defense=(${ewFieldElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFieldShifted ? 'ДА' : 'НЕТ'}**)`,
       `- **Проверка баланса:** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
       '',
       '## Матрица 12 комбинаций (4 пресета × 3 сложности, по 250 боёв)',
@@ -787,6 +796,7 @@ if (!isMainThread) {
     console.log(`  STEP 2.5 RECOVER: fieldDressings=${sAll.fieldDressings} (P:${sAll.playerFieldDressings}/E:${sAll.enemyFieldDressings}) | fieldRepairs=${sAll.fieldRepairs} (P:${sAll.playerFieldRepairs}/E:${sAll.enemyFieldRepairs})`);
     console.log(`  MATH CHECK      : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
     console.log(`  EW POS (seed=1) : etalon=(${ewPosEtalon}) | ew_fortress=(${ewPosFortress}) | crossfire=(${ewPosCrossfire}) | roaming_arty=(${ewPosArty}) | elastic=(${ewPosElastic}) | shifted=${ewFortressShifted}`);
+    console.log(`  EW FIELD (7001) : etalon=(${ewFieldEtalon}) | ew_fortress=(${ewFieldFortress}) | crossfire=(${ewFieldCrossfire}) | roaming_arty=(${ewFieldArty}) | elastic=(${ewFieldElastic}) | shifted=${ewFieldShifted}`);
     console.log(`  VIOLATIONS      : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
     console.log('═══════════════════════════════════════════════════════════════════════');
 
