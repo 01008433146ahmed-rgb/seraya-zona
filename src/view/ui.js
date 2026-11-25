@@ -37,6 +37,7 @@ import {
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
+  DEFENSE_PRESETS,
   OPERATION_DIFFICULTY_IDS,
   OPERATION_DIFFICULTIES,
   getOperationDifficulty,
@@ -103,6 +104,7 @@ export class UIManager {
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
     this.briefOperationDifficulty = 'advantage';
+    this.briefDefensePreset = 'auto';
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
     this.armyFilterCategory = 'all';
@@ -1434,8 +1436,43 @@ export class UIManager {
     `;
 
     this._el('br-diff-label').textContent = t(lang, 'briefing.difficulty');
+    this._el('br-preset-label').textContent = t(lang, 'briefing.defense_preset');
     this._el('br-weather-label').textContent = t(lang, 'briefing.weather');
     this._el('br-faction-label').textContent = t(lang, 'briefing.faction');
+
+    const mapSec = this._el('br-map-sec');
+    const isTut = Boolean(sc.isTutorial);
+    if (mapSec) {
+      mapSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const mapLbl = this._el('br-map-label');
+        if (mapLbl) mapLbl.textContent = t(lang, 'briefing.map_label');
+        const btnBakh = this._el('br-map-bakhmut');
+        if (btnBakh) {
+          btnBakh.classList.toggle('active', sc.id === 'bakhmut');
+          btnBakh.setAttribute('aria-checked', String(sc.id === 'bakhmut'));
+          btnBakh.innerHTML = `<strong>${t(lang, 'briefing.map_bakhmut')}</strong><span>${t(lang, 'briefing.map_bakhmut_sub')}</span>`;
+        }
+        const btnOpen = this._el('br-map-free_battle');
+        if (btnOpen) {
+          btnOpen.classList.toggle('active', sc.id === 'free_battle');
+          btnOpen.setAttribute('aria-checked', String(sc.id === 'free_battle'));
+          btnOpen.innerHTML = `<strong>${t(lang, 'briefing.map_free_battle')}</strong><span>${t(lang, 'briefing.map_free_battle_sub')}</span>`;
+        }
+      }
+    }
+
+    const presetSel = this._el('br-defense-preset');
+    if (presetSel) {
+      const presetOrder = ['auto', 'crossfire_atgm', 'ew_fortress', 'roaming_arty', 'elastic_defense', 'etalon'];
+      presetSel.innerHTML = presetOrder
+        .filter((pid) => Boolean(DEFENSE_PRESETS[pid]))
+        .map((pid) => {
+          const pDef = DEFENSE_PRESETS[pid];
+          return `<option value="${pid}" ${pid === (this.briefDefensePreset || 'auto') ? 'selected' : ''}>${t(lang, pDef.nameKey)}</option>`;
+        })
+        .join('');
+    }
 
     const diffSel = this._el('br-diff');
     diffSel.innerHTML = Object.values(AI_DIFFICULTIES)
@@ -1470,9 +1507,8 @@ export class UIManager {
     this._el('br-back-btn').textContent = t(lang, 'app.back');
     const customBtn = this._el('br-custom-btn');
     customBtn.textContent = t(lang, 'briefing.custom_army');
-    customBtn.classList.toggle('hidden', sc.id === 'free_battle' || Boolean(sc.isTutorial));
+    customBtn.classList.toggle('hidden', isTut);
 
-    const isTut = Boolean(sc.isTutorial);
     document.querySelector('.brief-settings')?.classList.toggle('hidden', isTut);
     const brOpSec = this._el('br-opdiff-sec');
     if (brOpSec) {
@@ -1491,9 +1527,7 @@ export class UIManager {
     const startBtn = this._el('br-start-btn');
     startBtn.textContent = isTut
       ? t(lang, 'tutorial.start_btn')
-      : sc.id === 'free_battle'
-        ? t(lang, 'briefing.custom_army')
-        : t(lang, 'briefing.start');
+      : t(lang, 'briefing.start');
 
     if (!isTut) {
       this._renderBriefCommanderAndAttachments();
@@ -2020,6 +2054,7 @@ export class UIManager {
       scenarioId: this.selectedScenarioId,
       difficulty: this.briefDifficulty,
       operationDifficulty: this.briefOperationDifficulty || 'advantage',
+      defensePreset: this.briefDefensePreset || 'auto',
       weather: this.briefWeather,
       playerFaction: this.briefFaction,
       customSelection: this.getArmySelectionList(),
@@ -4947,6 +4982,18 @@ export class UIManager {
       });
     }
 
+    for (const [btnId, scId] of [
+      ['br-map-bakhmut', 'bakhmut'],
+      ['br-map-free_battle', 'free_battle']
+    ]) {
+      this._el(btnId)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.showBriefing(scId);
+      });
+    }
+    this._el('br-defense-preset')?.addEventListener('change', (e) => {
+      this.briefDefensePreset = e.target.value || 'auto';
+    });
     this._el('br-diff')?.addEventListener('change', (e) => {
       this.briefDifficulty = e.target.value;
     });
@@ -4976,20 +5023,18 @@ export class UIManager {
     });
     this._el('br-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      if (this.selectedScenarioId === 'free_battle') {
-        this.showArmyBuilder();
-      } else {
-        this.handlers.onStartScenario?.({
-          scenarioId: this.selectedScenarioId,
-          difficulty: this.briefDifficulty,
-          operationDifficulty: this.briefOperationDifficulty || 'advantage',
-          weather: this.briefWeather,
-          playerFaction: this.briefFaction,
-          customSelection: null,
-          commander: this.getSelectedCommander(),
-          attachments: { ...this.briefAttachments }
-        });
-      }
+      this.handlers.onStartScenario?.({
+        scenarioId: this.selectedScenarioId,
+        difficulty: this.briefDifficulty,
+        operationDifficulty: this.briefOperationDifficulty || 'advantage',
+        defensePreset: this.briefDefensePreset || 'auto',
+        useFieldBenchDefaults: this.selectedScenarioId === 'free_battle',
+        weather: this.briefWeather,
+        playerFaction: this.briefFaction,
+        customSelection: null,
+        commander: this.getSelectedCommander(),
+        attachments: { ...this.briefAttachments }
+      });
     });
 
     this._el('army-role-filter-clear')?.addEventListener('click', () => {

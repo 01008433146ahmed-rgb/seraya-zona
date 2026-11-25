@@ -174,6 +174,7 @@ export class Renderer3D {
     this._fx3d = []; // 3D projectiles, explosions, diesel exhaust, mud spray, turret pop-offs
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
     this._buildings = []; // Individual 3D multi-story buildings with smooth XCOM cutaway height
+    this._fpvObstacles = []; // Buildings + forest tree canopies + bunkers for FPV killcam vertical clearance
     this._buildingCutMap = new Map(); // "gx,gy" -> building cutaway record
     this._waterSplash = null; // { x, z, elapsed, duration }
     this._analogGlitch = 0; // 0..1 brief static glitch for FPV impact/jam
@@ -1677,13 +1678,14 @@ export class Renderer3D {
     const startLiftWorld = cam.isFlirDrop ? 4.45 : Math.max(3.85, (cam.startAltM || 17.0) / 4.5);
     const startX = sx0 + dirX * 0.85;
     const startZ = sz0 + dirZ * 0.85;
+    const fpvObs = this._fpvObstacles && this._fpvObstacles.length > 0 ? this._fpvObstacles : this._buildings;
     const targetTileRef = { x: cam.toX, y: cam.toY };
     let maxCorridorRoofY = -Infinity;
     for (let si = 0; si <= 12; si++) {
       const frac = (si / 12) * 0.86;
       const rx = startX + (tx0 - startX) * frac;
       const rz = startZ + (tz0 - startZ) * frac;
-      const rY = computeFpvRoofEnvelopeY(this._buildings, rx, rz, frac > 0.78 ? targetTileRef : null, 1.52);
+      const rY = computeFpvRoofEnvelopeY(fpvObs, rx, rz, frac > 0.78 ? targetTileRef : null, 1.52);
       if (rY > maxCorridorRoofY) maxCorridorRoofY = rY;
     }
     const roofLaunchFloor = Number.isFinite(maxCorridorRoofY) ? maxCorridorRoofY + 1.85 : -Infinity;
@@ -1762,7 +1764,7 @@ export class Renderer3D {
         rightZ,
         ty0,
         groundY,
-        buildings: this._buildings,
+        buildings: fpvObs,
         targetTile: targetTileRef,
         isVehicleTarget: cam.isVehicleTarget,
         isFlirDrop: cam.isFlirDrop,
@@ -2014,7 +2016,7 @@ export class Renderer3D {
 
     const eyeGroundY = sampleTerrainHeightWorld(state, eye[0], eye[2], getElevation);
     const eyeGroundClearance = Number((eye[1] - eyeGroundY).toFixed(3));
-    const eyeRoofY = computeFpvRoofEnvelopeY(this._buildings, eye[0], eye[2], flightP > 0.80 ? targetTileRef : null, 1.52);
+    const eyeRoofY = computeFpvRoofEnvelopeY(fpvObs, eye[0], eye[2], flightP > 0.80 ? targetTileRef : null, 1.52);
     const eyeRoofMargin = Number.isFinite(eyeRoofY) ? Number((eye[1] - eyeRoofY).toFixed(3)) : 99;
     const eyeTargetDist = Number(Math.hypot(impactPt[0] - eye[0], impactPt[1] - eye[1], impactPt[2] - eye[2]).toFixed(3));
     if (!cam.clearanceStats) {
@@ -2197,8 +2199,9 @@ export class Renderer3D {
       if (this._buildings[i].cutKey) this.cache.deleteKey(this._buildings[i].cutKey);
     }
     this._buildings = [];
+    this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, buildings, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, buildings, canopyObstacles, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._fireAnchors = fireAnchors || [];
     this.cache.upload('terrain:solid', solid);
     if (water.length > 0) this.cache.upload('terrain:water', water);
@@ -2237,6 +2240,10 @@ export class Renderer3D {
         this._buildingCutMap.set(`${b.gx},${b.gy}`, rec);
       }
     }
+    this._fpvObstacles = [
+      ...this._buildings,
+      ...(Array.isArray(canopyObstacles) ? canopyObstacles : [])
+    ];
   }
 
   _ensureOverlayBuffer(state, uiState) {

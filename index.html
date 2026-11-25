@@ -200,6 +200,15 @@
           <h2 id="br-title"></h2>
           <button class="btn btn-sm btn-cyan" id="br-lang-btn" type="button"></button>
         </div>
+        <div class="brief-map-sec" id="br-map-sec">
+          <div class="brief-sec-head">
+            <strong id="br-map-label">ТЕАТР БОЕВЫХ ДЕЙСТВИЙ</strong>
+          </div>
+          <div class="brief-map-bar" id="br-map-bar" role="radiogroup" aria-label="Battlefield Sector">
+            <button type="button" class="brief-map-btn active" id="br-map-bakhmut" data-scenario="bakhmut"></button>
+            <button type="button" class="brief-map-btn" id="br-map-free_battle" data-scenario="free_battle"></button>
+          </div>
+        </div>
         <div class="brief-meta" id="br-meta"></div>
         <p class="brief-desc" id="br-desc"></p>
         <div class="brief-block">
@@ -211,6 +220,10 @@
           <div id="br-tips"></div>
         </div>
         <div class="brief-settings">
+          <div class="field-group" id="br-preset-group">
+            <label for="br-defense-preset" id="br-preset-label"></label>
+            <select id="br-defense-preset"></select>
+          </div>
           <div class="field-group">
             <label for="br-diff" id="br-diff-label"></label>
             <select id="br-diff"></select>

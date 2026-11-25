@@ -392,6 +392,57 @@ button, select {
   letter-spacing: 0.5px;
 }
 
+.brief-map-sec {
+  margin-bottom: 8px;
+}
+
+.brief-map-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.brief-map-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.brief-map-btn:hover {
+  border-color: var(--cyan);
+}
+
+.brief-map-btn.active {
+  border-color: var(--amber);
+  background: rgba(245, 166, 35, 0.12);
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.brief-map-btn strong {
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  color: var(--text);
+}
+
+.brief-map-btn.active strong {
+  color: var(--amber);
+}
+
+.brief-map-btn span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
 .brief-meta {
   display: flex;
   flex-wrap: wrap;
@@ -436,7 +487,7 @@ button, select {
 
 .brief-settings {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
   gap: 8px;
   margin: 8px 0;
   padding: 8px 10px;

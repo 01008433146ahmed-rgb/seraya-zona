@@ -927,9 +927,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const water = new MeshBuilder3D();
   const foliage = new MeshBuilder3D();
   const buildings = [];
+  const canopyObstacles = [];
   const fireAnchors = [];
   if (!state || !state.grid) {
-    return { solid: solid.build(), water: water.build(), foliage: foliage.build(), buildings, fireAnchors };
+    return { solid: solid.build(), water: water.build(), foliage: foliage.build(), buildings, canopyObstacles, fireAnchors };
   }
 
   const W = state.width;
@@ -1211,12 +1212,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     return (y00 * (1 - fx) + y10 * fx) * (1 - fz) + (y01 * (1 - fx) + y11 * fx) * fz;
   };
 
-  // Seamless wide horizon skirt extending to the far skyline + distant procedural city/industrial backdrop
-  // Eliminates any exposed grey board edge in all camera angles & flyovers (0 extra draw calls / samplers).
+  // Seamless wide horizon skirt extending to the far skyline + distant procedural city/steppe backdrop
+  // Covers full MAX_TACTICAL_DIST=90.0 zoom & 4-corner pan with ZERO grey void (0 extra draw calls / samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const nearPad = 16;
-  const pad = 168;
+  const nearPad = 24;
+  const pad = 260;
   const hCol = shadeCol(pal.grass, 0.80);
   const farCol = shadeCol(pal.grass, 0.62);
   const nearY = -0.10;
@@ -1301,21 +1302,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Low, broad, smoothly tapered dark terrain embankments fading naturally into atmospheric horizon fog
   const ringSides = 4;
   for (let side = 0; side < ringSides; side++) {
-    const spanLen = (side < 2 ? mapW : mapH) + 36;
-    const ridgeCount = 6;
+    const spanLen = (side < 2 ? mapW : mapH) + 52;
+    const ridgeCount = isUrbanHorizon ? 6 : 8;
     for (let i = 0; i < ridgeCount; i++) {
       const u = (i + 0.5) / ridgeCount;
-      const along = -18 + u * spanLen + (horizonRng() - 0.5) * 3.0;
-      const outDist = 14.0 + horizonRng() * 18.0;
+      const along = -26 + u * spanLen + (horizonRng() - 0.5) * 3.0;
+      const outDist = isUrbanHorizon ? (14.0 + horizonRng() * 18.0) : (16.0 + horizonRng() * 34.0);
       let bx = 0, bz = 0, rotY = 0;
       if (side === 0) { bx = along; bz = -outDist; rotY = (horizonRng() - 0.5) * 0.18; }
       else if (side === 1) { bx = along; bz = mapH + outDist; rotY = (horizonRng() - 0.5) * 0.18; }
       else if (side === 2) { bx = -outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
       else { bx = mapW + outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
 
-      const rw = 10.5 + horizonRng() * 7.5;
-      const rd = 7.5 + horizonRng() * 6.0;
-      const rh = 0.55 + horizonRng() * 0.65;
+      const rw = (isUrbanHorizon ? 10.5 : 14.5) + horizonRng() * 8.5;
+      const rd = (isUrbanHorizon ? 7.5 : 10.0) + horizonRng() * 7.0;
+      const rh = (isUrbanHorizon ? 0.55 : 0.48) + horizonRng() * 0.62;
       const ridgeCol = shadeCol(rimMix, 0.78 + horizonRng() * 0.24);
       solid.addBox(bx, -0.42 + rh * 0.45, bz, rw, rh, rd, ridgeCol, {
         rotY,
@@ -1325,6 +1326,54 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         spec: 0.03,
         heat: 0.02
       });
+    }
+  }
+
+  // Open-steppe agricultural patchwork & distant shelterbelt strips for MAX_TACTICAL_DIST=90.0 full-horizon richness (0 extra samplers!)
+  if (!isUrbanHorizon) {
+    const fieldCols = [
+      shadeCol(pal.grass, 0.72),
+      shadeCol(pal.dirt, 0.76),
+      shadeCol(pal.grass, 0.58),
+      shadeCol(pal.mudBank, 0.82)
+    ];
+    const beltCol = [0.11, 0.145, 0.095];
+    const patchSize = 36;
+    const minP = -144;
+    const maxPX = mapW + 144;
+    const maxPZ = mapH + 144;
+    for (let pz = minP; pz < maxPZ; pz += patchSize) {
+      for (let px = minP; px < maxPX; px += patchSize) {
+        const cxP = px + patchSize * 0.5;
+        const czP = pz + patchSize * 0.5;
+        // Skip inner playable map & immediate near border
+        if (cxP > -10 && cxP < mapW + 10 && czP > -10 && czP < mapH + 10) continue;
+        const pCol = fieldCols[Math.floor(horizonRng() * fieldCols.length)];
+        const yPatch = skirtY + 0.05;
+        solid.addQuad(
+          [px + 0.8, yPatch, pz + 0.8],
+          [px + patchSize - 0.8, yPatch, pz + 0.8],
+          [px + patchSize - 0.8, yPatch, pz + patchSize - 0.8],
+          [px + 0.8, yPatch, pz + patchSize - 0.8],
+          pCol,
+          0.04,
+          0.04
+        );
+        // Low distant steppe windbreak strip along patch edge
+        if (horizonRng() < 0.42 && Math.hypot(cxP - mapW * 0.5, czP - mapH * 0.5) < 125) {
+          const horiz = horizonRng() < 0.5;
+          solid.addBox(
+            cxP,
+            yPatch + 0.34,
+            horiz ? pz + 1.2 : czP,
+            horiz ? patchSize * 0.78 : 1.15,
+            0.72,
+            horiz ? 1.15 : patchSize * 0.78,
+            shadeCol(beltCol, 0.82 + horizonRng() * 0.28),
+            { taperTopX: 0.62, taperTopZ: 0.62, spec: 0.04, heat: 0.02 }
+          );
+        }
+      }
     }
   }
 
@@ -1664,12 +1713,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
         addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
+        if (!tile.felledTrees) {
+          canopyObstacles.push({ gx, gy, wx: cx, wy: groundY, wz: cz, fullHeight: 1.85, tileType: 'forest' });
+        }
       } else if (tType === 'trench') {
         addTrench3D(solid, cx, groundY, cz, pal);
       } else if (tType === 'crater') {
         addCrater3D(solid, cx, groundY, cz, pal, null);
       } else if (tType === 'bunker') {
         addFieldBunker3D(solid, cx, groundY, cz);
+        canopyObstacles.push({ gx, gy, wx: cx, wy: groundY, wz: cz, fullHeight: 0.95, tileType: 'bunker' });
       } else if (tType === 'minefield') {
         // High-visibility 3D anti-tank mine cluster (5 TM-62 discs + bright crimson/amber fuse caps + twin hazard stakes!)
         const mineOffsets = [
@@ -1718,6 +1771,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     water: water.build(),
     foliage: foliage.build(),
     buildings,
+    canopyObstacles,
     fireAnchors: [...ambientWisps, ...ambientGlows]
   };
 }
