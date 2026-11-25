@@ -179,6 +179,9 @@ export class Renderer3D {
     this._duelCam = null; // Stage 2: Dramatic Over-the-Turret/Shoulder Action Duel 3D Camera
     this._preStrikeGhosts = []; // Live target snapshots kept alive until exact millisecond of detonation
     this._burntWrecks = []; // Smoldering charred vehicle/position husks left right after detonation
+    this._wreckSeenAtMs = new Map(); // Tracks first-seen elapsed ms per persistent wreck for 1.2s flash fadeout
+    this._wreckClockMs = 0;
+    this._activeWreckOrangeGlowCount = 0;
     this._smoothedLight = null; // Continuous smooth Time-of-Day lighting blend across turns
     this._wreckSmokeAccum = 0;
     this.flyover = new PreBattleFlyover(); // Pre-Battle Drone Flyover Staging Intro
@@ -545,6 +548,8 @@ export class Renderer3D {
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
+    this._wreckClockMs = 0;
     this._supplyConvoys = [];
     this._analogGlitch = 0;
     this._lastRenderTimeSec = 0;
@@ -1529,6 +1534,8 @@ export class Renderer3D {
     this._activeGarrisonFire = [];
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
+    this._wreckClockMs = 0;
     this._trackRuts3D = [];
     this._fx3d = [];
     this._explosionCount = 0;
@@ -1594,6 +1601,8 @@ export class Renderer3D {
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
+    this._wreckClockMs = 0;
     this._analogGlitch = 0;
     if (typeof document !== 'undefined') {
       document.getElementById('fpv3d-controls')?.classList.add('hidden');
@@ -2240,6 +2249,12 @@ export class Renderer3D {
     const owThrSig = Array.isArray(uiState.hoverOverwatchThreats)
       ? uiState.hoverOverwatchThreats.map((w) => `${w.x},${w.y}`).join('|')
       : '';
+    const fanSig = Array.isArray(uiState.hoverIncomingFireFan)
+      ? uiState.hoverIncomingFireFan.map((w) => `${w.x},${w.y}:${w.isOverwatch ? 1 : 0}:${w.isHeavy ? 1 : 0}`).join('|')
+      : '';
+    const shieldProvSig = uiState.hoverArmorShieldProvider
+      ? `${uiState.hoverArmorShieldProvider.x},${uiState.hoverArmorShieldProvider.y}`
+      : '';
     const armShSig = uiState.hoverArmorShielded ? '1' : '0';
     const fireLine = uiState.hoverFireLine || null;
     const flSig = fireLine ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}` : '';
@@ -2248,7 +2263,7 @@ export class Renderer3D {
     const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
     const smHov = Array.isArray(uiState.hoverSmokeTiles) ? uiState.hoverSmokeTiles : [];
     const smHlSig = `${smHl.length}:${smHov.length}`;
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}`;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -2411,36 +2426,73 @@ export class Renderer3D {
       }
     }
 
-    // 2c. Pre-Click Blueprint Telemetry: Overwatch red dashed threat lines & Armor Shielding green contour (0 new textures!)
-    if (hov && isInBounds(state, hov.x, hov.y) && Array.isArray(uiState.hoverOverwatchThreats) && uiState.hoverOverwatchThreats.length > 0) {
+    // 2c. Pre-Click Blueprint Telemetry: Full Incoming Fire Fan (Overwatch red dashed + Next-Turn orange-red beams) & Armor Shielding green link (0 new textures!)
+    const incomingFan = Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : [];
+    const owListPre = Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : [];
+    if (hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.032, hz, S * 0.98, [0.98, 0.18, 0.18], 1, 0.26, 0.98));
-      for (let wi = 0; wi < uiState.hoverOverwatchThreats.length; wi++) {
-        const w = uiState.hoverOverwatchThreats[wi];
+      const hasOw = owListPre.length > 0 || incomingFan.some((f) => f.isOverwatch);
+      const hasHeavy = incomingFan.some((f) => f.isHeavy);
+      batch.appendBuilder(
+        buildTileOverlayQuad(
+          hx,
+          hy + 0.032,
+          hz,
+          S * 0.98,
+          hasOw ? [0.98, 0.16, 0.16] : hasHeavy ? [1.0, 0.34, 0.10] : [0.98, 0.50, 0.14],
+          1,
+          0.28,
+          0.98
+        )
+      );
+      const fanDraw = incomingFan.length > 0 ? incomingFan : owListPre.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
+      for (let wi = 0; wi < fanDraw.length; wi++) {
+        const w = fanDraw[wi];
         const [wx0, wy0, wz0] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wTile = getTile(state, w.x, w.y);
-        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.55 : 0.72;
-        const segs = 9;
-        for (let si = 0; si < segs; si += 2) {
-          const t0 = si / segs;
-          const t1 = Math.min(1, (si + 1.15) / segs);
-          const ax = wx0 + (hx - wx0) * t0;
-          const ay = (wy0 + wLift) + (hy + 0.28 - (wy0 + wLift)) * t0;
-          const az = wz0 + (hz - wz0) * t0;
-          const bx = wx0 + (hx - wx0) * t1;
-          const by = (wy0 + wLift) + (hy + 0.28 - (wy0 + wLift)) * t1;
-          const bz = wz0 + (hz - wz0) * t1;
-          const dx = bx - ax;
-          const dz = bz - az;
+        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.65 : 0.78;
+        if (w.isOverwatch) {
+          // Bright crimson-red dashed segments for immediate reactive Overwatch
+          const segs = 9;
+          for (let si = 0; si < segs; si += 2) {
+            const t0 = si / segs;
+            const t1 = Math.min(1, (si + 1.15) / segs);
+            const ax = wx0 + (hx - wx0) * t0;
+            const ay = (wy0 + wLift) + (hy + 0.30 - (wy0 + wLift)) * t0;
+            const az = wz0 + (hz - wz0) * t0;
+            const bx = wx0 + (hx - wx0) * t1;
+            const by = (wy0 + wLift) + (hy + 0.30 - (wy0 + wLift)) * t1;
+            const bz = wz0 + (hz - wz0) * t1;
+            const dx = bx - ax;
+            const dz = bz - az;
+            const len = Math.hypot(dx, dz);
+            const rotY = Math.atan2(dx, dz);
+            batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, w.isHeavy ? 0.115 : 0.088, 0.045, Math.max(0.12, len), [1.0, 0.14, 0.16], { rotY, heat: 0.96 });
+          }
+        } else {
+          // Orange-red incoming fire beam for next enemy turn (thicker for heavy Tank/ATGM!)
+          const dx = hx - wx0;
+          const dz = hz - wz0;
           const len = Math.hypot(dx, dz);
           const rotY = Math.atan2(dx, dz);
-          batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, 0.085, 0.04, Math.max(0.12, len), [0.98, 0.18, 0.18], { rotY, heat: 0.92 });
+          const col = w.isHeavy ? [1.0, 0.26, 0.10] : [0.98, 0.52, 0.14];
+          const thick = w.isHeavy ? 0.098 : 0.056;
+          batch.addBox((wx0 + hx) * 0.5, ((wy0 + wLift) + (hy + 0.26)) * 0.5, (wz0 + hz) * 0.5, thick, 0.036, Math.max(0.18, len), col, { rotY, heat: w.isHeavy ? 0.92 : 0.78 });
         }
       }
     }
     if (hov && isInBounds(state, hov.x, hov.y) && uiState.hoverArmorShielded) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.036, hz, S * 0.98, [0.18, 0.96, 0.52], 0, 0.24, 1.0));
+      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.036, hz, S * 0.98, [0.16, 0.96, 0.52], 0, 0.26, 1.0));
+      const prov = uiState.hoverArmorShieldProvider;
+      if (prov && isInBounds(state, prov.x, prov.y)) {
+        const [px, py, pz] = tileToWorld3D(prov.x, prov.y, getElevation(state, prov.x, prov.y));
+        const dx = hx - px;
+        const dz = hz - pz;
+        const len = Math.hypot(dx, dz);
+        const rotY = Math.atan2(dx, dz);
+        batch.addBox((px + hx) * 0.5, (py + hy) * 0.5 + 0.42, (pz + hz) * 0.5, 0.095, 0.045, Math.max(0.2, len), [0.16, 0.98, 0.54], { rotY, heat: 0.90 });
+      }
     }
 
     // 2d. Active Smoke Screens & Smoke Target Radius Contour (procedural geometry only, 0 sampler2D!)
@@ -3636,11 +3688,13 @@ export class Renderer3D {
     }
 
     // Persistent Battlefield Memory: render ALL charred armored wrecks stored in state.wrecks
-    // (stay on the battlefield until match end with rising black smoke columns & grant infantry cover!)
+    // Step 1.5: Explosion flash fades out within 1.2s -> leaves ONLY dark charred hull + light grey smoke (ZERO permanent orange rings/glow!).
     const persistentWrecks = Array.isArray(state.wrecks) ? state.wrecks : [];
+    this._wreckClockMs = (this._wreckClockMs || 0) + effDtMs;
     this._wreckSmokeAccum += effDtMs;
-    const emitWreckSmoke = this._wreckSmokeAccum >= 180;
+    const emitWreckSmoke = this._wreckSmokeAccum >= 240;
     if (emitWreckSmoke) this._wreckSmokeAccum = 0;
+    this._activeWreckOrangeGlowCount = 0;
 
     if (persistentWrecks.length > 0) {
       const charredScars = [[0, 0.4, 0, 1.5], [0.25, 0.2, 0.15, 1.1], [0, 0, 0, 0], [0, 0, 0, 0]];
@@ -3650,6 +3704,11 @@ export class Renderer3D {
         // Never show a burnt wreck BEFORE its live pre-strike ghost has detonated!
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
         if (!revealAll && fog?.[w.y]?.[w.x] === 1) continue;
+        const wKey = w.id || `${w.x},${w.y}`;
+        if (!this._wreckSeenAtMs.has(wKey)) {
+          this._wreckSeenAtMs.set(wKey, this._wreckClockMs);
+        }
+        const ageMs = Math.max(0, this._wreckClockMs - (this._wreckSeenAtMs.get(wKey) || 0));
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
@@ -3665,37 +3724,40 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.22, 0.19, 0.17] });
+          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.18, 0.16, 0.15] });
           shadowDrawList.push({ buf, model });
         }
-        // Continuous rising dark black smoke column + warm ember glow at base of every wreck!
+        // Light grey smoke drift + brief 1.2s detonation fadeout (0 eternal orange circles!)
         if (this.vfx) {
           if (emitWreckSmoke) {
             this.vfx._pushParticle({
-              x: wwx + (Math.sin(timeSec * 3.1 + wi) * 0.14),
-              y: wwy + 0.52,
-              z: wwz + (Math.cos(timeSec * 2.7 + wi) * 0.14),
-              vx: 0.32 + Math.sin(timeSec * 0.7 + wi) * 0.14,
-              vy: 1.05 + (wi % 3) * 0.14,
-              vz: -0.18,
-              drag: 0.25,
-              grav: -0.18,
+              x: wwx + (Math.sin(timeSec * 2.4 + wi) * 0.12),
+              y: wwy + 0.48,
+              z: wwz + (Math.cos(timeSec * 2.1 + wi) * 0.12),
+              vx: 0.24 + Math.sin(timeSec * 0.6 + wi) * 0.10,
+              vy: 0.85 + (wi % 3) * 0.10,
+              vz: -0.14,
+              drag: 0.30,
+              grav: -0.14,
               age: 0,
-              life: 3.1,
-              size0: 0.42,
-              size1: 1.85,
+              life: 2.4,
+              size0: 0.32,
+              size1: 1.25,
               rot: (timeSec + wi) % 6.28,
-              vrot: (wi % 2 === 0 ? 0.55 : -0.55),
+              vrot: (wi % 2 === 0 ? 0.38 : -0.38),
               quad: 0,
               additive: false,
               ribbon: false,
-              r0: 0.08, g0: 0.08, b0: 0.085,
-              r1: 0.14, g1: 0.14, b1: 0.15,
-              a0: 0.78, a1: 0.0
+              r0: 0.24, g0: 0.25, b0: 0.27,
+              r1: 0.34, g1: 0.35, b1: 0.37,
+              a0: 0.44, a1: 0.0
             });
           }
-          const flick = 0.65 + 0.35 * Math.sin(timeSec * 9.0 + wi * 2.1);
-          this.vfx.emitFrameBillboard(wwx, wwy + 0.44, wwz, 0.72, 1, 1.0, 0.42, 0.10, isFlir ? 0.78 : 0.42 * flick, 0, true);
+          if (ageMs < 1200) {
+            const fade = Math.max(0, 1 - ageMs / 1200);
+            this._activeWreckOrangeGlowCount++;
+            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.62 * (0.45 + 0.55 * fade), 1, 1.0, 0.42, 0.10, (isFlir ? 0.65 : 0.40) * fade, 0, true);
+          }
         }
       }
     }
@@ -3749,30 +3811,34 @@ export class Renderer3D {
         if (this.vfx) {
           if (emitWreckSmoke) {
             this.vfx._pushParticle({
-              x: wwx + Math.sin(timeSec * 3.0 + wi) * 0.14,
-              y: wwy + 0.54,
-              z: wwz + Math.cos(timeSec * 2.5 + wi) * 0.14,
-              vx: 0.28 + Math.sin(timeSec * 0.8 + wi) * 0.14,
-              vy: 1.15,
-              vz: -0.16,
-              drag: 0.24,
-              grav: -0.18,
+              x: wwx + Math.sin(timeSec * 2.4 + wi) * 0.12,
+              y: wwy + 0.48,
+              z: wwz + Math.cos(timeSec * 2.1 + wi) * 0.12,
+              vx: 0.22 + Math.sin(timeSec * 0.6 + wi) * 0.10,
+              vy: 0.88,
+              vz: -0.14,
+              drag: 0.28,
+              grav: -0.14,
               age: 0,
-              life: 3.0,
-              size0: 0.45,
-              size1: 1.95,
+              life: 2.3,
+              size0: 0.32,
+              size1: 1.25,
               rot: (timeSec + wi) % 6.28,
-              vrot: wi % 2 === 0 ? 0.5 : -0.5,
+              vrot: wi % 2 === 0 ? 0.36 : -0.36,
               quad: 0,
               additive: false,
               ribbon: false,
-              r0: 0.07, g0: 0.07, b0: 0.075,
-              r1: 0.14, g1: 0.14, b1: 0.15,
-              a0: 0.82, a1: 0.0
+              r0: 0.24, g0: 0.25, b0: 0.27,
+              r1: 0.34, g1: 0.35, b1: 0.37,
+              a0: 0.44, a1: 0.0
             });
           }
-          const flick = 0.68 + 0.32 * Math.sin(timeSec * 10.0 + wi * 2.3);
-          this.vfx.emitFrameBillboard(wwx, wwy + 0.46, wwz, 0.78, 1, 1.0, 0.44, 0.10, isFlir ? 0.82 : 0.48 * flick, 0, true);
+          // Step 1.5: Explosion glow strictly fades out over 1.2s — NO permanent bright orange pancakes on dead hulls!
+          if ((w.elapsed || 0) < 1200) {
+            const fade = Math.max(0, 1 - (w.elapsed || 0) / 1200);
+            this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
+            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.65 * (0.45 + 0.55 * fade), 1, 1.0, 0.44, 0.10, (isFlir ? 0.68 : 0.42) * fade, 0, true);
+          }
         }
       }
       this._burntWrecks = nextWrecks;
@@ -5091,6 +5157,10 @@ export class Renderer3D {
    * animated 3D cargo quadcopters ferrying wooden ammo crates along active supply arcs,
    * and dramatic ammo-crate drop bursts upon resupply!
    */
+  getActiveWreckOrangeGlowCount() {
+    return this._activeWreckOrangeGlowCount || 0;
+  }
+
   _renderLivingLogistics3D(state, dtMs, timeSec, P, mvp, isFlir, uiState = null) {
     const gl = this.gl;
     const rutMesh = this.cache._map.get('prim:track_rut');

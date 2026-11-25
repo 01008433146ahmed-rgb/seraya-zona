@@ -9405,11 +9405,25 @@ button, select {
   color: #fef3c7 !important;
 }
 
-.btn-record-run.is-recording {
-  background: rgba(153, 27, 27, 0.94) !important;
+.btn-record-run {
+  border-color: rgba(248, 113, 113, 0.55) !important;
+  background: rgba(69, 10, 10, 0.72) !important;
+  color: #fecaca !important;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.btn-record-run:hover {
   border-color: #f87171 !important;
-  color: #fee2e2 !important;
+  background: rgba(127, 29, 29, 0.88) !important;
+}
+
+.btn-record-run.is-recording {
+  background: rgba(185, 28, 28, 0.96) !important;
+  border-color: #fca5a5 !important;
+  color: #ffffff !important;
   font-weight: 800;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
 }
 
 .cbar-btn.cbar-btn-smoke {

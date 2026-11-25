@@ -552,6 +552,7 @@ export class UIManager {
     this._el('endturn-guard-modal')?.classList.add('hidden');
     this._el('newbie-guard-modal')?.classList.add('hidden');
     this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._el('combat-log-wrap')?.classList.add('collapsed');
@@ -747,6 +748,7 @@ export class UIManager {
     this.hideTutorial();
     this.hideSettingsModal();
     this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
     this._el('combat-preview')?.classList.add('hidden');
     this._el('budget-warn-modal')?.classList.add('hidden');
     this._hideArmyBudgetToast();
@@ -4594,7 +4596,16 @@ export class UIManager {
       lessonEl.textContent = '';
     }
 
-    this._el('go-menu-btn').textContent = t(lang, 'gameover.replay');
+    this._el('go-menu-btn').textContent = t(lang, 'gameover.to_menu');
+    const inspectBtn = this._el('go-inspect-btn');
+    if (inspectBtn) {
+      inspectBtn.textContent = t(lang, 'gameover.inspect_field');
+    }
+    const retAarBtn = this._el('btn-return-aar');
+    if (retAarBtn) {
+      retAarBtn.textContent = t(lang, 'gameover.back_to_summary');
+      retAarBtn.classList.add('hidden');
+    }
     const replayBtn = this._el('go-replay-btn');
     if (replayBtn) {
       const isTrainingWin = isWin && state.scenarioId === 'training_ground';
@@ -5318,12 +5329,26 @@ export class UIManager {
 
     this._el('go-menu-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      this._el('btn-return-aar')?.classList.add('hidden');
       this.handlers.onReturnMenu?.();
+    });
+    this._el('go-inspect-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
+      this._el('btn-return-aar')?.classList.remove('hidden');
+    });
+    this._el('btn-return-aar')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('btn-return-aar')?.classList.add('hidden');
+      this._el('gameover-modal')?.classList.remove('hidden');
     });
     this._el('go-replay-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       const launchCamp = this._el('go-replay-btn')?.dataset.launchCampaign === '1';
       this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
+      this._el('btn-return-aar')?.classList.add('hidden');
       if (launchCamp && this.handlers.onQuickStartCampaign) {
         this.handlers.onQuickStartCampaign('bridgehead_2026');
       } else {
