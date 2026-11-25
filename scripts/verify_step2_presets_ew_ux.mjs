@@ -940,7 +940,9 @@ async function main() {
       const ruMaxRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
       const recBtn = document.getElementById('btn-record-run');
       const recRect = recBtn?.getBoundingClientRect();
-      const ruRecVisible = Boolean(recRect && recRect.width > 20 && recRect.right <= 1268 && recBtn.textContent.includes('Запись'));
+      const ruRecRight = recRect ? Math.ceil(recRect.right) : 9999;
+      const ruRecVisible = Boolean(recRect && recRect.width > 20 && ruRecRight <= 1235 && recBtn.textContent.includes('Запись'));
+      const cmdBarNoOverflow = cmdBar.scrollWidth <= cmdBar.clientWidth + 1;
 
       // B. Honest Mortar previewAttack vs tnk (<= 11 HP) and vs apc (matches actual resolveAttack range)
       const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
@@ -1146,7 +1148,9 @@ async function main() {
 
       return {
         ruMaxRight,
+        ruRecRight,
         ruRecVisible,
+        cmdBarNoOverflow,
         morVsTnkExpected: morVsTnkPrev?.expectedDamage ?? null,
         morVsTnkMax: morVsTnkPrev?.maxDamage ?? null,
         morVsTnkCalloutDmg: morVsTnkCallout?.expectedDamage ?? null,
@@ -1171,8 +1175,9 @@ async function main() {
       };
     });
 
-    assert.ok(step23Check.ruMaxRight <= 1268, `Russian #cmd-bar at 1280x720 must keep >= 12px margin (<= 1268), got ${step23Check.ruMaxRight}`);
-    assert.ok(step23Check.ruRecVisible, 'Expected ⏺ Запись visible and unclipped on RU 1280x720 header');
+    assert.ok(step23Check.ruMaxRight <= 1235, `Russian #cmd-bar at 1280x720 must keep >= 45px margin (<= 1235), got ${step23Check.ruMaxRight}`);
+    assert.ok(step23Check.ruRecVisible && step23Check.ruRecRight <= 1235, `Expected ⏺ Запись visible and <= 1235px on RU 1280x720 header, got right=${step23Check.ruRecRight}`);
+    assert.ok(step23Check.cmdBarNoOverflow, 'Expected zero horizontal overflow in #cmd-bar at 1280x720');
     assert.ok(step23Check.morVsTnkExpected <= 11 && step23Check.morVsTnkMax <= 11, `Mortar preview vs tnk must be <= 11 HP, got exp=${step23Check.morVsTnkExpected} max=${step23Check.morVsTnkMax}`);
     assert.ok(step23Check.morVsTnkCalloutDmg <= 11, `Mortar В ПРИЦЕЛЕ callout vs tnk must be <= 11 HP, got ${step23Check.morVsTnkCalloutDmg}`);
     assert.ok(step23Check.morVsTnkActual <= 11 && step23Check.morVsTnkActual >= 6, `Mortar actual dmg vs tnk must be in 6..11 HP, got ${step23Check.morVsTnkActual}`);
@@ -1188,6 +1193,203 @@ async function main() {
     assert.ok(step23Check.rightBorderPct >= 80, `Right flank viewport clamp failed (too much grey void on right): map right border at ${step23Check.rightBorderPct}% of canvas width`);
     assert.ok(step23Check.rightFlankUnitClickable, 'Right flank squad must remain visible and clickable inside viewport after clamp');
     console.log('[step2-smoke] 4.6. All Step 2.3 Final Repair checks PASS:', JSON.stringify(step23Check));
+
+    // 4.7. Verify Step 2.4 Final UX Close Pack:
+    //   - fpv & fpv_fiber can enter building & ruins and get 70% ranged cover + green fire-capable tiles at AP=4/4
+    //   - Clean Round 1 exit: tank/mortar/fpv exit Round 1 immediately after firing (even with smoke charges & pullback AP),
+    //     recon exits Round 1 after 1st move, 0.5 AP unusable stub trimmed to 0
+    //   - Explicit hover tooltip on inaccessible building (vehicle -> Техника не входит в здания, sealed -> Непроходимый блок)
+    //   - Tab / auto-switch camera centering places selected unit inside clean central visible canvas region!
+    const step24Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { isPrimaryReady, isCleanupReady } = await import('/src/ui/tacticalDirector.js');
+      if (loop._tactState) loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+
+      // A. fpv & fpv_fiber enter building (cost 2, leaving 2/4 AP -> GREEN canFireAfterMove!) & get 70% cover from ranged fire
+      const fpv = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv');
+      const fiber = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      const enemyInf = s.units.find((u) => u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      let fpvGreenAt4 = 0;
+      let fiberGreenAt4 = 0;
+      let fpvEnteredBuilding = false;
+      let fpvBuildingCoverPct = 0;
+      if (fpv && fiber) {
+        fpv.acted = false; fpv.ap = 4; fpv.ammo = 3;
+        fiber.acted = false; fiber.ap = 4; fiber.ammo = 2;
+        const bx = Math.max(1, Math.min(s.width - 2, fpv.x));
+        const by = Math.max(1, fpv.y - 1);
+        for (const u of s.units) {
+          if (u.alive && u.uid !== fpv.uid && u.x === bx && u.y === by) {
+            u.x = 0; u.y = u.team === 'enemy' ? 0 : s.height - 1;
+          }
+        }
+        const savedTileType = s.grid[by][bx].type;
+        const savedElev = s.elevation?.[by]?.[bx] ?? 0;
+        s.grid[by][bx].type = 'building';
+        s.grid[by][bx].hp = 140;
+        s.grid[by][bx].maxHp = 140;
+        if (s.elevation?.[by]) s.elevation[by][bx] = 1;
+
+        loop.selectUnitById(fpv.uid, { noCamera: true });
+        const fpvMv = s.highlights?.move || [];
+        fpvGreenAt4 = fpvMv.filter((m) => m.canFireAfterMove && !m.isSprintNoFire).length;
+        const bldgEntry = fpvMv.find((m) => m.x === bx && m.y === by);
+        const bldgEntryIsGreen = Boolean(bldgEntry && bldgEntry.canFireAfterMove && !bldgEntry.isSprintNoFire);
+
+        const cloneB = JSON.parse(JSON.stringify(s));
+        const fpvB = cloneB.units.find((u) => u.uid === fpv.uid);
+        const mvB = UnitManager.moveUnit(cloneB, fpvB, bx, by);
+        fpvEnteredBuilding = Boolean(mvB?.ok && fpvB.x === bx && fpvB.y === by && bldgEntryIsGreen);
+        if (enemyInf) {
+          const enB = cloneB.units.find((u) => u.uid === enemyInf.uid);
+          if (enB) {
+            enB.x = bx;
+            enB.y = Math.max(0, by - 2);
+            enB.ap = 4;
+            enB.acted = false;
+            enB.ammo = 5;
+            const pvB = CombatSystem.previewAttack(cloneB, enB, bx, by);
+            fpvBuildingCoverPct = pvB?.coverPct || 0;
+          }
+        }
+        s.grid[by][bx].type = savedTileType;
+        if (s.elevation?.[by]) s.elevation[by][bx] = savedElev;
+
+        loop.selectUnitById(fiber.uid, { noCamera: true });
+        fiberGreenAt4 = (s.highlights?.move || []).filter((m) => m.canFireAfterMove && !m.isSprintNoFire).length;
+      }
+
+      // B. Clean Round 1 auto-switch: mortar/tank/fpv after firing exit Round 1 (even with smoke & leftover AP), recon exits after 1st move, 0.5 AP stub -> 0!
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const tnk = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      let morExitsWithSmoke = false;
+      let tnkExitsAfterFireWithPullback = false;
+      let tnkAutoSwitched = false;
+      let recExitsAfter1Move = false;
+      let halfApTrimmedToZero = false;
+      const ctxQ = { ...loop.uiState, heldUnitIds: loop._heldUnitIdsThisTurn, tactState: loop._tactState };
+      if (mor) {
+        const sv = { ap: mor.ap, acted: mor.acted, sm: mor.smokeCharges, cd: mor.smokeCooldown };
+        mor.acted = false; mor.ap = 1; mor.smokeCharges = 3; mor.smokeCooldown = 0;
+        const primaryAt1WithSmoke = isPrimaryReady(mor, s, ctxQ);
+        mor.acted = true; mor.ap = 1;
+        const primaryAfterFire = isPrimaryReady(mor, s, ctxQ);
+        morExitsWithSmoke = !primaryAt1WithSmoke && !primaryAfterFire;
+        mor.ap = sv.ap; mor.acted = sv.acted; mor.smokeCharges = sv.sm; mor.smokeCooldown = sv.cd;
+      }
+      if (tnk) {
+        const sv = { ap: tnk.ap, acted: tnk.acted };
+        tnk.acted = true;
+        tnk.ap = 3; // 3 AP left for pullback after firing
+        tnkExitsAfterFireWithPullback = !isPrimaryReady(tnk, s, ctxQ) && isCleanupReady(tnk, s, ctxQ);
+        loop.selectUnitById(tnk.uid, { noCamera: true });
+        loop._scheduleAutoNextSquad(tnk.uid, 350);
+        await new Promise((res) => setTimeout(res, 480));
+        tnkAutoSwitched = s.selectedUnitId !== tnk.uid;
+        tnk.ap = sv.ap; tnk.acted = sv.acted;
+      }
+      if (rec) {
+        const sv = { ap: rec.ap, moved: rec.moved, acted: rec.acted };
+        rec.moved = true; rec.acted = false; rec.ap = 3;
+        recExitsAfter1Move = !isPrimaryReady(rec, s, ctxQ) && isCleanupReady(rec, s, ctxQ);
+        rec.ap = sv.ap; rec.moved = sv.moved; rec.acted = sv.acted;
+      }
+      if (fpv) {
+        const cloneTrim = JSON.parse(JSON.stringify(s));
+        const fpvT = cloneTrim.units.find((u) => u.uid === fpv.uid);
+        fpvT.acted = true;
+        fpvT.ap = 0.5;
+        UnitManager.trimUnusableFractionalAp(cloneTrim, fpvT);
+        halfApTrimmedToZero = fpvT.ap === 0;
+      }
+
+      // C. Inaccessible building hover tooltip (Tank hovering a building -> Техника не входит в здания!)
+      let vehicleBldgTooltip = '';
+      if (tnk) {
+        const bTilePos = (() => {
+          for (let y = 0; y < s.height; y++) {
+            for (let x = 0; x < s.width; x++) {
+              if (s.grid[y]?.[x]?.type === 'building') {
+                s.fog.player[y][x] = 0;
+                return { x, y };
+              }
+            }
+          }
+          return null;
+        })();
+        if (bTilePos) {
+          // Ensure no enemy occupies that building for vehicle-entry reason check
+          for (const u of s.units) {
+            if (u.alive && u.x === bTilePos.x && u.y === bTilePos.y) {
+              u.x = 0; u.y = u.team === 'enemy' ? 0 : s.height - 1;
+            }
+          }
+          loop.selectUnitById(tnk.uid, { noCamera: true });
+          s.hoverTile = { x: bTilePos.x, y: bTilePos.y };
+          loop._updateHoverContext();
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          vehicleBldgTooltip = r._lastTelemetrySnapshot?.inaccessibleBuildingTooltip || '';
+        }
+      }
+
+      // D. Camera centering on Tab: cycle to next unit, settle camera, check unit projects cleanly inside visible central canvas (NOT under bottom bar / off-screen!)
+      const cam = r?.renderer3d?.camera;
+      let tabCenteredOk = false;
+      let tabScreenPos = null;
+      if (cam && r?.renderer3d) {
+        const cvW = r.renderer3d.viewW || 866;
+        const cvH = r.renderer3d.viewH || 676;
+        cam.goalDistance = 23.6;
+        cam.userCameraDistance = 23.6;
+        cam.goalYaw = 0;
+        // Start camera far away (top-left) then Tab to a squad
+        cam.goalX = 4;
+        cam.goalZ = 4;
+        cam.snapToGoal(cvW, cvH);
+        loop.cycleActiveUnit();
+        cam.snapToGoal(cvW, cvH);
+        const selNow = s.units.find((u) => u.uid === s.selectedUnitId);
+        if (selNow) {
+          const sp = r.renderer3d.projectTileToScreen(s, selNow.x, selNow.y, 0.5);
+          tabScreenPos = sp ? { x: Math.round(sp.x), y: Math.round(sp.y), cvW, cvH } : null;
+          // Must sit cleanly inside central visible zone: [12%..88%] W and [14%..78%] H (strictly above bottom order bar!)
+          tabCenteredOk = Boolean(sp && sp.visible && sp.x >= cvW * 0.12 && sp.x <= cvW * 0.88 && sp.y >= cvH * 0.14 && sp.y <= cvH * 0.78);
+        }
+      }
+
+      return {
+        fpvGreenAt4,
+        fiberGreenAt4,
+        fpvEnteredBuilding,
+        fpvBuildingCoverPct,
+        morExitsWithSmoke,
+        tnkExitsAfterFireWithPullback,
+        tnkAutoSwitched,
+        recExitsAfter1Move,
+        halfApTrimmedToZero,
+        vehicleBldgTooltip,
+        tabCenteredOk,
+        tabScreenPos
+      };
+    });
+
+    assert.ok(step24Check.fpvGreenAt4 > 0 && step24Check.fiberGreenAt4 > 0, `fpv & fpv_fiber at AP=4/4 must have green fire-capable move tiles, got fpv=${step24Check.fpvGreenAt4}, fiber=${step24Check.fiberGreenAt4}`);
+    assert.ok(step24Check.fpvEnteredBuilding, 'fpv crew must be able to enter building with green remaining AP');
+    assert.equal(step24Check.fpvBuildingCoverPct, 70, `fpv crew inside building must get 70% ranged cover, got ${step24Check.fpvBuildingCoverPct}`);
+    assert.ok(step24Check.morExitsWithSmoke, 'Mortar with smoke charges must NOT stick in Round 1');
+    assert.ok(step24Check.tnkExitsAfterFireWithPullback, 'Fired tank with pullback AP must exit Round 1 into Round 2 Cleanup');
+    assert.ok(step24Check.tnkAutoSwitched, 'Fired tank must auto-switch to next Round 1 squad in ~350ms');
+    assert.ok(step24Check.recExitsAfter1Move, 'Recon drone must exit Round 1 after its 1st move');
+    assert.ok(step24Check.halfApTrimmedToZero, 'Unusable 0.5 AP stub must be trimmed to 0');
+    assert.ok(step24Check.vehicleBldgTooltip.includes('Техника не входит в здания'), `Expected vehicle inaccessible building hover tooltip, got: "${step24Check.vehicleBldgTooltip}"`);
+    assert.ok(step24Check.tabCenteredOk, `Selected squad after Tab must project inside clean visible center, got: ${JSON.stringify(step24Check.tabScreenPos)}`);
+    console.log('[step2-smoke] 4.7. All Step 2.4 Final UX Close checks PASS:', JSON.stringify(step24Check));
 
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');

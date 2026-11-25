@@ -705,7 +705,7 @@ export class TacticalCamera3D {
     }
 
     const northMargin = clamp(Math.max(S * 2.2, dist * 0.28 * Math.max(0.35, absCosY)), S * 2.2, worldH * 0.46);
-    const southMargin = clamp(Math.max(S * 2.0, worldHalfSouth * 0.92 - S * 0.40), S * 2.0, worldH * 0.47);
+    const southMargin = clamp(Math.max(S * 1.8, worldHalfSouth * 0.68 - S * 0.40), S * 1.8, worldH * 0.40);
     let minZ = northMargin;
     let maxZ = worldH - southMargin;
     if (minZ > maxZ) {
@@ -915,9 +915,14 @@ export class TacticalCamera3D {
       cz = this.goalZ;
     } else if (opts.centerOnAnchor && opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
       const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
-      cx = ax;
+      // Offset focus slightly south along camera view axis so the squad lands squarely in the clean visual center
+      // above the bottom #center-ability-bar instead of sitting behind bottom buttons!
+      const yawNow = this.goalYaw ?? this.yaw ?? 0;
+      const distNow = this.userCameraDistance ?? this.goalDistance ?? this.distance ?? DEFAULT_TACTICAL_DIST;
+      const bottomBarShift = clamp(distNow * 0.036, 0.55, 1.35);
+      cx = ax + Math.sin(yawNow) * bottomBarShift;
       cy = ay * 0.35;
-      cz = az;
+      cz = az + Math.cos(yawNow) * bottomBarShift;
     } else if (opts.anchorTile && opts.anchorTile.x != null && opts.anchorTile.y != null) {
       const [ax, ay, az] = tileToWorld3D(opts.anchorTile.x, opts.anchorTile.y, opts.anchorTile.elev || 0);
       // Blend 55% anchor unit + 45% envelope midpoint so the unit is squarely visible & whole radius stays centered!
@@ -1157,12 +1162,13 @@ export class TacticalCamera3D {
     if (!sp || !sp.visible) return false;
     const ratio = clamp(deadzoneRatio, 0.25, 0.90);
     const mx = (1.0 - ratio) * 0.5;
-    const my = (1.0 - ratio) * 0.5;
+    const topLim = vh * Math.max(0.16, (1.0 - ratio) * 0.5);
+    const botLim = vh * Math.min(0.72, 1.0 - (1.0 - ratio) * 0.5);
     return (
       sp.x >= vw * mx &&
       sp.x <= vw * (1.0 - mx) &&
-      sp.y >= vh * my &&
-      sp.y <= vh * (1.0 - my)
+      sp.y >= topLim &&
+      sp.y <= botLim
     );
   }
 
