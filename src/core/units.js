@@ -21,9 +21,11 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
+  getScenarioDefaultRoster,
   unitHasThermal
 } from './config.js';
 import {
+  createInitialState,
   nextRand,
   nextRandInt,
   isInBounds,
@@ -2892,7 +2894,62 @@ export function advanceBridgeheadStage(state) {
   return { changed: false, stage: curStage, spawnedIds: [] };
 }
 
+/**
+ * Single Source of Truth Battle Factory used identically by BOTH live browser (`src/main.js`)
+ * and the 2000-battle headless bench (`scripts/sim_core_batch.mjs`).
+ * Guarantees 100% parity of starting terrain, rosters, HQ placement, supply lines, and PRNG sequence.
+ * @param {object} [options]
+ * @returns {object}
+ */
+export function createScenarioBattle(options = {}) {
+  const scenarioId = options.scenarioId || 'bakhmut';
+  const state = createInitialState({
+    scenarioId,
+    aiDifficulty: options.aiDifficulty ?? options.difficulty ?? 'medium',
+    weather: options.weather,
+    playerFaction: options.playerFaction,
+    loadoutAttachments: options.attachments || options.loadoutAttachments || {},
+    rngSeed: options.rngSeed ?? options.seed,
+    lang: options.lang
+  });
+
+  MapEngine.generateMap(state);
+
+  const defaults = getScenarioDefaultRoster(scenarioId, {
+    useFieldBenchDefaults: Boolean(options.useFieldBenchDefaults)
+  });
+
+  const explicitEnemy =
+    Array.isArray(options.enemySelection) && options.enemySelection.length > 0
+      ? options.enemySelection
+      : (!state.scenario?.presetForces?.enemy && defaults?.enemy ? defaults.enemy : null);
+
+  if (explicitEnemy && state.scenario) {
+    state.scenario = {
+      ...state.scenario,
+      presetForces: {
+        ...(state.scenario.presetForces || {}),
+        enemy: explicitEnemy.map((it) => ({ ...it }))
+      }
+    };
+  }
+
+  const explicitPlayer =
+    options.customSelection ||
+    options.playerSelection ||
+    (!state.scenario?.presetForces?.player && defaults?.player ? defaults.player : null);
+
+  spawnScenarioForces(state, explicitPlayer, {
+    commander: options.commander || null,
+    attachments: options.attachments || options.loadoutAttachments || {}
+  });
+
+  startTeamTurn(state, 'player');
+  return state;
+}
+
 export const UnitManager = Object.freeze({
+  createScenarioBattle,
   createUnit,
   buildCommanderBattlegroup,
   spawnScenarioForces,

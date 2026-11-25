@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-import { createInitialState, getAliveUnits, getUnitById, getUnitAt } from '../src/core/state.js';
+import { getAliveUnits, getUnitById, getUnitAt } from '../src/core/state.js';
 import { MapEngine } from '../src/core/map.js';
 import { UnitManager } from '../src/core/units.js';
 import { CombatSystem } from '../src/core/combat.js';
@@ -41,64 +41,6 @@ const BAKHMUT_COUNT = 1500;
 const FIELD_COUNT = 500;
 const MAX_TURNS = 16;
 
-// Combined-arms 4-unit core showcase rosters (parity ~38-40 pts vs 37-pt Red Bakhmut force with +13% armor bonus,
-// every roster carries Armor + Infantry/Assault + Mortar/FPV + Recon + Supply so all 4 close-combat synergies fire naturally!)
-const COMBINED_ARMS_ROSTERS = [
-  [
-    { id: 'tnk', n: 2 },
-    { id: 'apc', n: 2 },
-    { id: 'ass', n: 2 },
-    { id: 'inf', n: 2 },
-    { id: 'mor', n: 2 },
-    { id: 'fpv_fiber', n: 2 },
-    { id: 'rec', n: 1 },
-    { id: 'supply_truck', n: 1 }
-  ],
-  [
-    { id: 'tnk', n: 2 },
-    { id: 'apc', n: 2 },
-    { id: 'ass', n: 2 },
-    { id: 'inf', n: 1 },
-    { id: 'eng', n: 1 },
-    { id: 'mor', n: 2 },
-    { id: 'fpv_fiber', n: 2 },
-    { id: 'rec', n: 1 },
-    { id: 'supply_truck', n: 1 }
-  ],
-  [
-    { id: 'tnk', n: 2 },
-    { id: 'apc', n: 2 },
-    { id: 'ass', n: 2 },
-    { id: 'inf', n: 2 },
-    { id: 'mor', n: 2 },
-    { id: 'fpv_fiber', n: 2 },
-    { id: 'rec', n: 1 },
-    { id: 'supply_truck', n: 1 }
-  ]
-];
-
-const FIELD_PLAYER_ROSTER = [
-  { id: 'tnk', n: 2 },
-  { id: 'apc', n: 2 },
-  { id: 'ass', n: 2 },
-  { id: 'inf', n: 2 },
-  { id: 'mor', n: 2 },
-  { id: 'fpv_fiber', n: 2 },
-  { id: 'rec', n: 1 },
-  { id: 'supply_truck', n: 1 }
-];
-
-const FIELD_ENEMY_ROSTER = [
-  { id: 'tnk', n: 1 },
-  { id: 'apc', n: 1 },
-  { id: 'inf', n: 2 },
-  { id: 'ass', n: 1 },
-  { id: 'atg', n: 1 },
-  { id: 'mor', n: 1 },
-  { id: 'ew', n: 1 },
-  { id: 'fpv', n: 1 }
-];
-
 function computeFrontlineMetric(state) {
   const vanguard = getAliveUnits(state, 'player').filter((u) =>
     ['inf', 'ass', 'eng', 'par', 'tnk', 'apc', 'ifv'].includes(u.typeId)
@@ -112,30 +54,15 @@ function computeFrontlineMetric(state) {
 function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false }) {
   const isField = scenarioId === 'free_battle';
   const doctrine = AUTO_BATTLE_DOCTRINES[doctrineIdx % AUTO_BATTLE_DOCTRINES.length];
-  const s = createInitialState({
+  // Zero synthetic roster overrides: uses the exact same UnitManager.createScenarioBattle() factory as the live browser!
+  const s = UnitManager.createScenarioBattle({
     scenarioId,
     aiDifficulty: 'medium',
     weather: 'clear',
     playerFaction: 'blue',
-    rngSeed: seed
+    rngSeed: seed,
+    useFieldBenchDefaults: isField
   });
-  MapEngine.generateMap(s);
-  if (isField) {
-    // Give open field balanced combined-arms rosters on both sides
-    s.scenario.presetForces = {
-      player: FIELD_PLAYER_ROSTER.map((x) => ({ ...x })),
-      enemy: FIELD_ENEMY_ROSTER.map((x) => ({ ...x }))
-    };
-    UnitManager.spawnScenarioForces(s, null, null);
-  } else {
-    const roster = COMBINED_ARMS_ROSTERS[doctrineIdx % COMBINED_ARMS_ROSTERS.length];
-    UnitManager.spawnScenarioForces(
-      s,
-      roster.map((it) => ({ ...it })),
-      null
-    );
-  }
-  UnitManager.startTeamTurn(s, 'player');
 
   let mortarViolations = 0;
   let shuttleViolations = 0;
@@ -545,7 +472,7 @@ if (!isMainThread) {
     const t0 = Date.now();
     const tasks = [];
     for (let seed = 1; seed <= BAKHMUT_COUNT; seed++) {
-      tasks.push({ scenarioId: 'bakhmut', seed, doctrineIdx: (seed - 1) % COMBINED_ARMS_ROSTERS.length });
+      tasks.push({ scenarioId: 'bakhmut', seed, doctrineIdx: (seed - 1) % AUTO_BATTLE_DOCTRINES.length });
     }
     for (let seed = 5001; seed <= 5000 + FIELD_COUNT; seed++) {
       tasks.push({ scenarioId: 'free_battle', seed, doctrineIdx: 0 });
@@ -681,7 +608,7 @@ if (!isMainThread) {
     const logC = etalonC ? runSingleBattle({ scenarioId: etalonC.scenarioId, seed: etalonC.seed, doctrineIdx: etalonC.doctrineIdx, captureLog: true }) : null;
 
     const reportLines = [
-      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 1.5: Боевая математика + Штурм зданий)',
+      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 1.6: Единый ростер, честное поражение, фикс FPV и Штаба)',
       '',
       `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров)`,
       `- **Всего партий:** ${sAll.n} (Бахмут: ${sBakhmut.n} сидов \`1..1500\`, Открытый сектор: ${sField.n} сидов \`5001..5500\`)`,

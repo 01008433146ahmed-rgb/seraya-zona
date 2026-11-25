@@ -1104,6 +1104,12 @@ export function resolveAttack(state, attacker, tx, ty) {
     if (unitType.category === 'drone' || unitType.abilities?.includes('drone')) {
       state.stats.dronesLaunched = (state.stats.dronesLaunched || 0) + 1;
     }
+    if (attacker.team === 'player' && (unitType.id === 'fpv_fiber' || unitType.id === 'fpv')) {
+      state.stats.playerFpvShots = (state.stats.playerFpvShots || 0) + 1;
+      if (unitType.id === 'fpv_fiber') {
+        state.stats.playerFpvFiberShots = (state.stats.playerFpvFiberShots || 0) + 1;
+      }
+    }
   }
 
   if (attacker.ammo !== null && attacker.ammo !== undefined) {
@@ -1905,6 +1911,9 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
 
   slot.charges -= 1;
   slot.cooldownLeft = slot.maxCooldown ?? def.cooldown;
+  if (state.stats && team === 'player') {
+    state.stats.playerHqOrders = (state.stats.playerHqOrders || 0) + 1;
+  }
 
   const events = [];
   const killedIds = [];
@@ -2304,6 +2313,40 @@ export function canCaptureHq(state, hqUnit) {
   return !guarded;
 }
 
+/**
+ * Check whether `team` still has at least one combat-capable squad able to inflict damage:
+ * any alive non-static, non-recon squad with `damage > 0` (e.g. `tnk`, `apc`, `inf`, `ass`, `eng`,
+ * `mor`, `fpv`, `fpv_fiber`, `atg`, `mrl`, `bmb`, `par`, `tec`, `hel`, `aid`, `usv`) that either
+ * currently has ammo & battery remaining (`ammo > 0` / unlimited), OR can be resupplied by a living
+ * friendly `supply_truck` with remaining resupply charges.
+ * @param {object} state
+ * @param {'player'|'enemy'} [team='player']
+ * @returns {boolean}
+ */
+export function hasCombatCapableForces(state, team = 'player') {
+  if (!state) return false;
+  const alive = getAliveUnits(state, team);
+  const hasActiveSupplyTruck = alive.some(
+    (u) =>
+      u &&
+      u.alive &&
+      u.embarkedInId == null &&
+      u.typeId === 'supply_truck' &&
+      (u.resupplyCharges == null || u.resupplyCharges > 0)
+  );
+  return alive.some((u) => {
+    if (!u || !u.alive || u.embarkedInId != null) return false;
+    if (u.typeId === 'hq_bunker' || u.typeId === 'for' || u.typeId === 'supply_truck') return false;
+    const def = getTypeDef(u);
+    if (!def || def.staticObj || def.category === 'recon') return false;
+    if ((def.damage || 0) <= 0) return false;
+    const hasAmmo = u.ammo === null || u.ammo === undefined || u.ammo > 0;
+    const hasBattery = u.battery === null || u.battery === undefined || u.battery > 0;
+    if (hasAmmo && hasBattery) return true;
+    return hasActiveSupplyTruck;
+  });
+}
+
 export function checkVictory(state) {
   if (!state) return { over: false, winner: null, winReasonKey: null };
   if (state.over) {
@@ -2322,6 +2365,8 @@ export function checkVictory(state) {
   // Decapitation victory/defeat: destroying or capturing the Field HQ Bunker (КП) ends the battle immediately
   const playerHqDown = Boolean(playerHq && !playerHq.alive);
   const enemyHqDown = Boolean(enemyHq && !enemyHq.alive);
+  const vc = state.scenario?.victoryCondition;
+  const maxTurnLimit = Number.isFinite(vc?.maxTurns) ? vc.maxTurns : (Number.isFinite(state.maxTurns) ? state.maxTurns : null);
 
   if (playerHqDown && enemyHqDown) {
     over = true;
@@ -2356,8 +2401,20 @@ export function checkVictory(state) {
     over = true;
     winner = 'enemy';
     winReasonKey = 'summary.defeat_elim';
+  } else if (
+    !hasCombatCapableForces(state, 'player') &&
+    enemyAlive.length > 0 &&
+    !state.scenario?.isPuzzle &&
+    state.scenarioId !== 'training_ground'
+  ) {
+    over = true;
+    winner = 'enemy';
+    winReasonKey = 'summary.defeat_elim';
+  } else if (maxTurnLimit !== null && state.turn > maxTurnLimit) {
+    over = true;
+    winner = 'enemy';
+    winReasonKey = 'summary.defeat_elim';
   } else {
-    const vc = state.scenario?.victoryCondition;
     if (vc?.type === 'hold_turns' && vc.turns && state.turn > vc.turns) {
       over = true;
       winner = 'player';
@@ -2524,5 +2581,6 @@ export const CombatSystem = Object.freeze({
   canUseHqSupport,
   executeHqSupport,
   getUnitRelationships,
+  hasCombatCapableForces,
   checkVictory
 });
