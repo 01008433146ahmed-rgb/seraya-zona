@@ -947,7 +947,9 @@ export class UIManager {
           setTxt('menu-continue-label', t(lang, 'menu.aaa_continue'));
         }
       }
-      setTxt('menu-campaign-label', t(lang, 'menu.aaa_bakhmut'));
+      setTxt('menu-campaign-label', t(lang, 'menu.aaa_deploy'));
+      setTxt('menu-campaign-sub', t(lang, 'menu.aaa_bakhmut'));
+      setTxt('menu-briefing-label', t(lang, 'menu.aaa_briefing'));
       setTxt('menu-dev-autobattle-label', t(lang, 'menu.aaa_dev_autobattle'));
       setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
       setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
@@ -5323,7 +5325,16 @@ export class UIManager {
       this.handlers.onAudioUnlock?.();
       this.handlers.onUiClick?.();
       this._el('autobattle-drawer')?.classList.add('hidden');
+      this._el('training-drawer')?.classList.add('hidden');
       this.handlers.onQuickStartCampaign?.('bakhmut');
+    });
+    this._el('menu-mode-briefing')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._el('autobattle-drawer')?.classList.add('hidden');
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
+      this.showBriefing('bakhmut');
     });
     this._el('menu-dev-autobattle')?.addEventListener('click', () => {
       this.handlers.onAudioUnlock?.();
