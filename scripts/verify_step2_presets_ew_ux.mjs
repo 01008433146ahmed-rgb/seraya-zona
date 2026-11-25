@@ -593,6 +593,296 @@ async function main() {
       nextBtnText: step21Check.nextBtnText
     }));
 
+    // 4.5. Verify Step 2.2 Manual Polish Pack (Overwatch single-shot & exact delta, Reserve banner/ping,
+    //      Instant reachable targets respecting LOS, Honest sprint 0 arcs + AP preview, Unified click toast,
+    //      Clean HQ artillery aim, Smart auto-cycle <=1 AP + manual re-click, 1280x720 header fit, Camera clamp + Off-screen edge markers!)
+    const step22Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      if (loop._tactState) loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+
+      // A. Top header #cmd-bar fit at 1280x720 (no duplicate #hud-active-units, #btn-record-run right <= 1280!)
+      const activeUnitsStyle = getComputedStyle(document.getElementById('hud-active-units'));
+      const activeUnitsHidden = activeUnitsStyle.display === 'none' || document.getElementById('hud-active-units').classList.contains('hidden');
+      const cmdBar = document.getElementById('cmd-bar');
+      const cmdChildren = Array.from(cmdBar.querySelectorAll('button, select, span.tag')).filter((el) => {
+        const st = getComputedStyle(el);
+        const rc = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && !el.classList.contains('hidden') && rc.width > 0 && rc.height > 0;
+      });
+      const maxCmdRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
+      const recRect = document.getElementById('btn-record-run')?.getBoundingClientRect();
+      const recRight = recRect ? Math.ceil(recRect.right) : 9999;
+
+      // B. Single-shot Overwatch consumption + exact hpBefore-hpAfter log delta + path hover sync (enemy tank vs 2 allied armor units!)
+      const enemyTnk = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'tnk') || s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'atg');
+      const allyArm1 = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const allyArm2 = s.units.find((u) => u.alive && u.team === 'player' && u.uid !== allyArm1?.uid && (u.typeId === 'apc' || u.typeId === 'tnk'));
+      let owFirstShots = 0;
+      let owSecondShots = 0;
+      let owFlagAfter = true;
+      let owExactDeltaMatch = false;
+      let owPathHoverSynced = false;
+      if (enemyTnk && allyArm1 && allyArm2) {
+        // Place enemy tank in open & two player armored units nearby on clean grass tiles
+        const cx = 6;
+        const cy = 5;
+        for (let gy = cy - 1; gy <= cy + 3; gy++) {
+          for (let gx = cx - 2; gx <= cx + 2; gx++) {
+            if (s.grid[gy]?.[gx]) s.grid[gy][gx].type = 'road';
+            if (s.elevation?.[gy]) s.elevation[gy][gx] = 0;
+            if (s.fog?.player?.[gy]) s.fog.player[gy][gx] = 0;
+          }
+        }
+        // Clear any other units from test patch
+        for (const u of s.units) {
+          if (u.alive && u.uid !== enemyTnk.uid && u.uid !== allyArm1.uid && u.uid !== allyArm2.uid) {
+            if (Math.abs(u.x - cx) <= 2 && Math.abs(u.y - (cy + 1)) <= 2) {
+              u.x = Math.max(0, Math.min(s.width - 1, u.team === 'enemy' ? 1 : s.width - 2));
+              u.y = u.team === 'enemy' ? 1 : s.height - 2;
+            }
+          }
+        }
+        enemyTnk.x = cx;
+        enemyTnk.y = cy;
+        enemyTnk.spotted = true;
+        enemyTnk.suppressed = false;
+        enemyTnk.status = 'combat_ready';
+        enemyTnk.overwatchUsedThisTurn = false;
+        enemyTnk.overwatchReady = true;
+        enemyTnk.overwatch = true;
+        enemyTnk.ammo = 6;
+        allyArm1.x = cx;
+        allyArm1.y = cy + 3;
+        allyArm1.hp = 98;
+        allyArm1.maxHp = 100;
+        allyArm1.ap = 6;
+        allyArm2.x = cx + 1;
+        allyArm2.y = cy + 3;
+        allyArm2.hp = 100;
+        allyArm2.ap = 6;
+        // Put crater cover on (cx, cy+1) (vehiclePassable + cover>0) so stepping (cx,cy+3)->(cx,cy+2 road/open)->(cx,cy+1 crater) triggers overwatch on intermediate tile!
+        s.grid[cy + 1][cx].type = 'crater';
+        s.smokeTiles = [];
+        loop.cancelActionMode?.();
+        loop.selectUnitById(allyArm1.uid, { noCamera: true });
+        s.hoverTile = { x: cx, y: cy + 1 };
+        loop._updateHoverContext();
+        owPathHoverSynced = Array.isArray(loop.uiState.hoverOverwatchThreats) && loop.uiState.hoverOverwatchThreats.some((w) => w.watcherId === enemyTnk.uid);
+
+        const hpBefore1 = allyArm1.hp;
+        const mv1 = await import('/src/core/units.js').then((m) => m.UnitManager.moveUnit(s, allyArm1, cx, cy + 1));
+        const hpAfter1 = allyArm1.hp;
+        owFirstShots = (mv1?.overwatchEvents || []).filter((ev) => ev.watcherId === enemyTnk.uid).length;
+        owFlagAfter = Boolean(enemyTnk.overwatch || enemyTnk.overwatchReady || !enemyTnk.overwatchUsedThisTurn);
+        const ev0 = (mv1?.overwatchEvents || []).find((ev) => ev.watcherId === enemyTnk.uid);
+        owExactDeltaMatch = Boolean(ev0 && ev0.hpBefore === hpBefore1 && ev0.hpAfter === hpAfter1 && ev0.damage === (hpBefore1 - hpAfter1));
+        loop._recordMoveOverwatchEvents(mv1?.overwatchEvents, allyArm1);
+
+        // Second armored unit steps into open tile right next to tank on SAME turn -> tank MUST NOT fire Overwatch a 2nd time!
+        const mv2 = await import('/src/core/units.js').then((m) => m.UnitManager.moveUnit(s, allyArm2, cx + 1, cy + 2));
+        owSecondShots = (mv2?.overwatchEvents || []).filter((ev) => ev.watcherId === enemyTnk.uid).length;
+        s.grid[cy + 1][cx].type = 'grass';
+      }
+
+      // C. Reserve arrival banner (3.0s with [x,y]) + procedural pulsing ping
+      r.showTacticalAlert('⚠ МОБИЛЬНЫЙ РЕЗЕРВ ВРАГА НА ФЛАНГЕ [1,2]', 'danger', 3000, { preserveCoords: true, maxDurationMs: 3200 });
+      r.spawnReservePing(1, 2, 3000);
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const resSnap = r._lastTelemetrySnapshot || {};
+      const reserveBannerOk = Boolean(resSnap.tacticalAlert?.text?.includes('[1,2]') && resSnap.reservePingActive);
+
+      // D. Instant reachable targets on selection (fpv_fiber & tnk) respecting buildings/range
+      const fiber = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      const allyTnk = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      let fiberInstantCount = 0;
+      if (fiber) {
+        fiber.acted = false;
+        fiber.ap = 4;
+        fiber.ammo = 2;
+        if (enemyTnk) {
+          fiber.x = enemyTnk.x;
+          fiber.y = Math.min(s.height - 1, enemyTnk.y + 4);
+        }
+        loop.selectUnitById(fiber.uid, { noCamera: true });
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        fiberInstantCount = r._lastTelemetrySnapshot?.instantReachableCount || 0;
+      }
+      let tnkBlockedBehindBldgExcluded = true;
+      if (allyTnk && enemyTnk) {
+        allyTnk.acted = false;
+        allyTnk.ap = 4;
+        allyTnk.ammo = 6;
+        allyTnk.x = 6;
+        allyTnk.y = 8;
+        enemyTnk.x = 6;
+        enemyTnk.y = 5;
+        s.grid[6][6].type = 'building';
+        s.grid[7][6].type = 'building';
+        loop.selectUnitById(allyTnk.uid, { noCamera: true });
+        const availIds = (loop.uiState.targetCallouts?.available || []).map((a) => a.uid);
+        tnkBlockedBehindBldgExcluded = !availIds.includes(enemyTnk.uid);
+        s.grid[6][6].type = 'grass';
+        s.grid[7][6].type = 'grass';
+      }
+
+      // E. Honest sprint (0 bright arcs on amber tile) + AP preview in hover & inspector
+      let sprintArcCount = -1;
+      let apPreviewText = '';
+      let inspApText = '';
+      if (allyTnk) {
+        allyTnk.ap = 4;
+        allyTnk.acted = false;
+        loop.selectUnitById(allyTnk.uid, { noCamera: true });
+        const spTile = (s.highlights?.move || []).find((m) => m.isSprintNoFire);
+        if (spTile) {
+          s.hoverTile = { x: spTile.x, y: spTile.y };
+          loop._updateHoverContext();
+          loop.ui.updateHud(s, loop.uiState);
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          sprintArcCount = r._lastTelemetrySnapshot?.sprintHoverArcCount ?? -1;
+          apPreviewText = r._lastTelemetrySnapshot?.apPreviewText || '';
+          inspApText = document.getElementById('insp-ap-label')?.textContent || '';
+        }
+      }
+
+      // F. Unified click error toast at AP 0/4 -> "НЕ ХВАТАЕТ ОД" (never "Враг слишком далеко")
+      let clickLowApTitle = '';
+      if (allyTnk && enemyTnk) {
+        allyTnk.ap = 0;
+        allyTnk.acted = false;
+        loop._recomputeHighlights();
+        const pv0 = await import('/src/core/combat.js').then((m) => m.CombatSystem.previewAttack(s, allyTnk, enemyTnk.x, enemyTnk.y));
+        loop._explainInvalidAttack(allyTnk, null, enemyTnk, pv0, enemyTnk.x, enemyTnk.y, 400, 300);
+        clickLowApTitle = document.getElementById('click-feedback-toast')?.textContent || '';
+        loop.ui.hideClickFeedback();
+      }
+
+      // G. Clean HQ artillery aim: 0 unit arcs & 0 unit target callouts
+      loop.toggleHqMode('hq_artillery');
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const hqSnap = r._lastTelemetrySnapshot || {};
+      const hqAimClean = (hqSnap.activeArcCount || 0) === 0 && (hqSnap.instantReachableCount || 0) === 0;
+      loop.cancelActionMode();
+
+      // H. Smart auto-cycle when acted && ap <= 1 (excluded from Tab, still manually clickable!)
+      let autoSwitched = false;
+      let manualReclickWorked = false;
+      let exhaustedInTabPool = true;
+      if (allyTnk) {
+        allyTnk.acted = true;
+        allyTnk.ap = 1;
+        loop.selectUnitById(allyTnk.uid, { noCamera: true });
+        const tabPoolIds = loop._getActionablePlayerSquads(s).map((u) => u.uid);
+        exhaustedInTabPool = tabPoolIds.includes(allyTnk.uid);
+        loop._scheduleAutoNextSquad(allyTnk.uid, 380);
+        await new Promise((res) => setTimeout(res, 520));
+        autoSwitched = s.selectedUnitId !== allyTnk.uid;
+        // Manually clicking exhausted tank still selects it
+        loop.selectUnitById(allyTnk.uid, { noCamera: true });
+        manualReclickWorked = s.selectedUnitId === allyTnk.uid;
+      }
+
+      // I. Strict camera clamp & clickable off-screen enemy edge markers (mouse move never changes zoom)
+      const cam = r?.renderer3d?.camera;
+      let camClampedOk = false;
+      let edgeMarkersCount = 0;
+      let zoomUnchangedOnPan = true;
+      if (cam) {
+        const distInit = cam.goalDistance;
+        cam.goalX = -500;
+        cam.goalZ = -500;
+        cam.clampGoalToBattlefield(s.width, s.height, 1280, 720);
+        const minClampedX = cam.goalX;
+        const minClampedZ = cam.goalZ;
+        cam.goalX = 500;
+        cam.goalZ = 500;
+        cam.clampGoalToBattlefield(s.width, s.height, 1280, 720);
+        const maxClampedX = cam.goalX;
+        const maxClampedZ = cam.goalZ;
+        camClampedOk = minClampedX > 2 && minClampedZ > 2 && maxClampedX < s.width * 2.2 && maxClampedZ < s.height * 2.2;
+
+        // Zoom close to bottom-right so northern visible enemies fall off-screen -> check red edge markers!
+        cam.goalDistance = 9.0;
+        cam.userCameraDistance = 9.0;
+        cam.goalX = s.width * 1.8;
+        cam.goalZ = s.height * 1.8;
+        cam.snapToGoal(1280, 720);
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        edgeMarkersCount = (r._lastTelemetrySnapshot?.offscreenEdgeMarkers || []).length;
+        const distBeforeEdge = cam.goalDistance;
+        if (r._edgeEnemyMarkers?.[0]) {
+          const em = r._edgeEnemyMarkers[0];
+          r.centerOn(em.targetX, em.targetY, s, false);
+          cam.restoreUserCameraDistance?.();
+        }
+        zoomUnchangedOnPan = Math.abs(cam.goalDistance - distBeforeEdge) < 0.05;
+        cam.goalDistance = distInit;
+        cam.userCameraDistance = distInit;
+        cam.snapToGoal(1280, 720);
+      }
+
+      return {
+        activeUnitsHidden,
+        maxCmdRight,
+        recRight,
+        owPathHoverSynced,
+        owFirstShots,
+        owSecondShots,
+        owFlagAfter,
+        owExactDeltaMatch,
+        reserveBannerOk,
+        fiberInstantCount,
+        tnkBlockedBehindBldgExcluded,
+        sprintArcCount,
+        apPreviewText,
+        inspApText,
+        clickLowApTitle,
+        hqAimClean,
+        exhaustedInTabPool,
+        autoSwitched,
+        manualReclickWorked,
+        camClampedOk,
+        edgeMarkersCount,
+        zoomUnchangedOnPan
+      };
+    });
+
+    assert.ok(step22Check.activeUnitsHidden, 'Duplicate #hud-active-units must be hidden from top #cmd-bar');
+    assert.ok(step22Check.maxCmdRight <= 1280, `Top #cmd-bar overflowed 1280px: maxRight=${step22Check.maxCmdRight}`);
+    assert.ok(step22Check.recRight <= 1280, `#btn-record-run clipped beyond 1280px: right=${step22Check.recRight}`);
+    assert.ok(step22Check.owPathHoverSynced, 'Hover overwatch warning must detect ambush along intermediate path steps');
+    assert.equal(step22Check.owFirstShots, 1, 'Expected 1 Overwatch shot on first exposure');
+    assert.equal(step22Check.owFlagAfter, false, 'Overwatch flag must immediately reset to false after firing');
+    assert.equal(step22Check.owSecondShots, 0, 'Same tank must NOT fire Overwatch twice in one turn');
+    assert.ok(step22Check.owExactDeltaMatch, 'Overwatch event must carry exact hpBefore - hpAfter delta');
+    assert.ok(step22Check.reserveBannerOk, 'Reserve arrival must show [x,y] tactical banner and pulsing ping');
+    assert.ok(step22Check.fiberInstantCount > 0, 'Expected instant reachable targets immediately on fpv_fiber selection');
+    assert.ok(step22Check.tnkBlockedBehindBldgExcluded, 'Enemy behind buildings must be excluded from direct-fire reachable targets');
+    assert.equal(step22Check.sprintArcCount, 0, 'Amber sprint tile hover must render 0 bright attack arcs');
+    assert.ok(step22Check.apPreviewText.includes('→'), `Expected ОД: X → Y preview in hover, got: "${step22Check.apPreviewText}"`);
+    assert.ok(step22Check.inspApText.includes('→'), `Expected AP preview on inspector card, got: "${step22Check.inspApText}"`);
+    assert.ok(step22Check.clickLowApTitle.includes('НЕ ХВАТАЕТ ОД'), `Expected unified click toast НЕ ХВАТАЕТ ОД, got: "${step22Check.clickLowApTitle}"`);
+    assert.ok(step22Check.hqAimClean, 'HQ artillery mode must hide all unit arcs and unit target callouts');
+    assert.equal(step22Check.exhaustedInTabPool, false, 'Exhausted squad (acted && ap<=1) must be excluded from Tab cycle');
+    assert.ok(step22Check.autoSwitched, 'Exhausted squad must auto-switch to next actionable squad after ~380ms');
+    assert.ok(step22Check.manualReclickWorked, 'Exhausted squad must remain manually selectable by click');
+    assert.ok(step22Check.camClampedOk, 'Camera clamp must keep goal target strictly within battlefield margins');
+    assert.ok(step22Check.edgeMarkersCount > 0, 'Expected red off-screen enemy edge markers when visible enemies are outside viewport');
+    assert.ok(step22Check.zoomUnchangedOnPan, 'Panning via edge marker must preserve camera zoom');
+    console.log('[step2-smoke] 4.5. All Step 2.2 Manual Polish checks PASS:', JSON.stringify({
+      maxCmdRight: step22Check.maxCmdRight,
+      recRight: step22Check.recRight,
+      owFirstShots: step22Check.owFirstShots,
+      owSecondShots: step22Check.owSecondShots,
+      fiberInstantCount: step22Check.fiberInstantCount,
+      sprintArcCount: step22Check.sprintArcCount,
+      apPreviewText: step22Check.apPreviewText,
+      edgeMarkersCount: step22Check.edgeMarkersCount
+    }));
+
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');
     await waitFrames(page, 4);
