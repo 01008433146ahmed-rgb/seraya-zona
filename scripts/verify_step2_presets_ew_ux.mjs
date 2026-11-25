@@ -1391,6 +1391,306 @@ async function main() {
     assert.ok(step24Check.tabCenteredOk, `Selected squad after Tab must project inside clean visible center, got: ${JSON.stringify(step24Check.tabScreenPos)}`);
     console.log('[step2-smoke] 4.7. All Step 2.4 Final UX Close checks PASS:', JSON.stringify(step24Check));
 
+    // 4.8. Verify Step 2.5 Idle Recovery, Supply Truck Field Repair, Real Manual Round-1 Auto-Switch,
+    //      Reserve Canvas Label Pin & Clean Recorder Auto-Stop on Exit to Menu!
+    const step25Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      const { UnitManager, previewIdleRecovery } = await import('/src/core/units.js');
+      if (loop._tactState) loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      s.lang = 'ru';
+      loop.ui.setLanguage?.('ru');
+
+      // A. Symmetric idle recovery unit tests on isolated cloned state + live UI preview & combat log
+      const cloneRec = JSON.parse(JSON.stringify(s));
+      cloneRec.over = false;
+      cloneRec.activeTeam = 'player';
+      cloneRec._currentTurnOwner = 'player';
+      // Clear positions cleanly
+      const pInf = cloneRec.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const pAss = cloneRec.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
+      const eInf = cloneRec.units.find((u) => u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      const pTnk = cloneRec.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const pApc = cloneRec.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'apc');
+      const pTruck = cloneRec.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+      // Spread all other units away from test strip
+      for (const u of cloneRec.units) {
+        if (!u.alive) continue;
+        u.moved = false;
+        u.acted = false;
+        u.didActionThisTurn = false;
+        u.overwatchUsedThisTurn = false;
+        u.inSupply = true;
+        u.suppressed = false;
+        u.status = 'combat_ready';
+        if (u.uid !== pInf?.uid && u.uid !== pAss?.uid && u.uid !== eInf?.uid && u.uid !== pTnk?.uid && u.uid !== pApc?.uid && u.uid !== pTruck?.uid) {
+          u.x = u.team === 'enemy' ? 0 : cloneRec.width - 1;
+          u.y = u.team === 'enemy' ? 0 : cloneRec.height - 1;
+        }
+      }
+      // 1) Player infantry in building at 50/80 HP (cap = floor(80*0.8)=64, +round(80*0.12)=+10 -> 60/80)
+      cloneRec.grid[8][4].type = 'building';
+      pInf.x = 4; pInf.y = 8; pInf.maxHp = 80; pInf.hp = 50;
+      const infPreview = previewIdleRecovery(pInf, cloneRec);
+      // 2) Second infantry in building that ALREADY acted -> must NOT heal!
+      cloneRec.grid[8][6].type = 'building';
+      pAss.x = 6; pAss.y = 8; pAss.maxHp = 75; pAss.hp = 40; pAss.acted = true; pAss.didActionThisTurn = true;
+      // 3) Enemy infantry in building at 55/80 HP -> symmetric healing on enemy turn end (55 + 10 = 65 -> capped at 64!)
+      cloneRec.grid[2][4].type = 'building';
+      eInf.x = 4; eInf.y = 2; eInf.maxHp = 80; eInf.hp = 55;
+      // 4) Player tank suppressed & wounded (120/265 HP) + APC wounded (100/155 HP) near supply_truck (cargo=6 -> 5 for tnk, 4 for apc; tnk has higher loss ratio 54.7% > 35.5% -> priority 1!)
+      cloneRec.grid[10][8].type = 'road';
+      cloneRec.grid[10][9].type = 'road';
+      cloneRec.grid[10][10].type = 'road';
+      pTnk.x = 8; pTnk.y = 10; pTnk.maxHp = 265; pTnk.hp = 120; pTnk.suppressed = true; pTnk.status = 'suppressed';
+      pTruck.x = 9; pTruck.y = 10; pTruck.supplyPool = 6; pTruck.resupplyCharges = 6; pTruck.maxSupplyPool = 6;
+      pApc.x = 10; pApc.y = 10; pApc.maxHp = 155; pApc.hp = 100;
+      const tnkPreview = previewIdleRecovery(pTnk, cloneRec);
+
+      const pEnd = UnitManager.endTeamTurn(cloneRec, 'player');
+      const pInfHealedTo = pInf.hp;
+      const pAssStayedAt = pAss.hp;
+      const pTnkHpAfter = pTnk.hp;
+      const pTnkSuppressedAfter = Boolean(pTnk.suppressed || pTnk.status === 'suppressed');
+      const truckPoolAfterBoth = pTruck.supplyPool;
+      const repairOrderFirstUid = (pEnd.recoveryEvents || []).find((e) => e.type === 'field_repair')?.unitId ?? null;
+
+      // Test enemy-adjacent blocks infantry dressing
+      pInf.hp = 45;
+      pInf.acted = false; pInf.moved = false; pInf.didActionThisTurn = false;
+      eInf.x = 4; eInf.y = 7; eInf.spotted = true; // dist === 1 from pInf(4,8)!
+      cloneRec.fog.player[7][4] = 0;
+      const adjBlockedPreview = previewIdleRecovery(pInf, cloneRec);
+      UnitManager.endTeamTurn(cloneRec, 'player');
+      const infHpWithAdjEnemy = pInf.hp;
+
+      // Move enemy back to (4,2) and verify symmetric enemy dressing capped strictly at floor(80*0.80) = 64!
+      eInf.x = 4; eInf.y = 2; eInf.hp = 58; eInf.acted = false; eInf.moved = false; eInf.didActionThisTurn = false;
+      const eEnd = UnitManager.endTeamTurn(cloneRec, 'enemy');
+      const eInfCappedAt = eInf.hp;
+
+      // Verify UI preview on live Hold Position button + Unit Inspector card + combat log formatting for ПЕРЕВЯЗКА & ПОЛЕВОЙ РЕМОНТ!
+      const liveInf = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      let holdBtnHasHealPreview = false;
+      let inspCardHasHealPreview = false;
+      let holdBtnHasRepairPreview = false;
+      if (liveInf) {
+        const svInf = { x: liveInf.x, y: liveInf.y, hp: liveInf.hp, acted: liveInf.acted, moved: liveInf.moved, did: liveInf.didActionThisTurn, tile: s.grid[liveInf.y][liveInf.x].type };
+        s.grid[liveInf.y][liveInf.x].type = 'building';
+        liveInf.hp = Math.floor(liveInf.maxHp * 0.5);
+        liveInf.ap = liveInf.maxAp;
+        liveInf.acted = false; liveInf.moved = false; liveInf.didActionThisTurn = false; liveInf.overwatchUsedThisTurn = false;
+        liveInf.inSupply = true; liveInf.suppressed = false; liveInf.status = 'combat_ready';
+        // Ensure no enemy adjacent
+        for (const en of s.units) {
+          if (en.alive && en.team === 'enemy' && Math.abs(en.x - liveInf.x) + Math.abs(en.y - liveInf.y) <= 1) {
+            en.y = Math.max(0, en.y - 3);
+          }
+        }
+        loop.selectUnitById(liveInf.uid, { noCamera: true });
+        loop.ui.updateHud(s, loop.uiState);
+        const holdBtnTxt = document.getElementById('cbar-action-hold_position')?.textContent || '';
+        const inspRecTxt = document.getElementById('insp-idle-recovery')?.textContent || '';
+        holdBtnHasHealPreview = holdBtnTxt.includes('HP') && holdBtnTxt.includes('конце хода');
+        inspCardHasHealPreview = inspRecTxt.includes('HP') && inspRecTxt.includes('конце хода');
+        s.grid[svInf.y][svInf.x].type = svInf.tile;
+        liveInf.hp = svInf.hp; liveInf.acted = svInf.acted; liveInf.moved = svInf.moved; liveInf.didActionThisTurn = svInf.did;
+      }
+
+      const liveTnk = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const liveTruck = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+      if (liveTnk && liveTruck) {
+        const svT = { x: liveTnk.x, y: liveTnk.y, hp: liveTnk.hp, acted: liveTnk.acted, moved: liveTnk.moved, did: liveTnk.didActionThisTurn };
+        const svTr = { x: liveTruck.x, y: liveTruck.y, pool: liveTruck.supplyPool };
+        liveTnk.hp = Math.floor(liveTnk.maxHp * 0.5);
+        liveTnk.ap = liveTnk.maxAp;
+        liveTnk.acted = false; liveTnk.moved = false; liveTnk.didActionThisTurn = false; liveTnk.overwatchUsedThisTurn = false;
+        liveTruck.x = Math.max(0, Math.min(s.width - 1, liveTnk.x + (liveTnk.x < s.width - 1 ? 1 : -1)));
+        liveTruck.y = liveTnk.y;
+        liveTruck.supplyPool = 6; liveTruck.resupplyCharges = 6;
+        loop.selectUnitById(liveTnk.uid, { noCamera: true });
+        loop.ui.updateHud(s, loop.uiState);
+        const holdTnkTxt = document.getElementById('cbar-action-hold_position')?.textContent || '';
+        holdBtnHasRepairPreview = holdTnkTxt.includes('Ремонт') && holdTnkTxt.includes('ТЫЛ');
+        liveTnk.x = svT.x; liveTnk.y = svT.y; liveTnk.hp = svT.hp; liveTnk.acted = svT.acted; liveTnk.moved = svT.moved; liveTnk.didActionThisTurn = svT.did;
+        liveTruck.x = svTr.x; liveTruck.y = svTr.y; liveTruck.supplyPool = svTr.pool; liveTruck.resupplyCharges = svTr.pool;
+      }
+
+      // Feed recovery events into live _handleRecoveryEvents & verify combat log contains ПЕРЕВЯЗКА & ПОЛЕВОЙ РЕМОНТ!
+      loop._handleRecoveryEvents([
+        { type: 'field_dressing', team: 'player', unitId: liveInf?.uid || 1, typeId: 'inf', x: 4, y: 8, hpBefore: 50, hpAfter: 60, healed: 10, maxHp: 80, capHp: 64 },
+        { type: 'field_repair', team: 'player', unitId: liveTnk?.uid || 2, typeId: 'tnk', x: 8, y: 10, hpBefore: 120, hpAfter: 160, healed: 40, maxHp: 265, capHp: 212, truckId: liveTruck?.uid || 3, poolBefore: 6, poolAfter: 5, maxPool: 6 }
+      ]);
+      loop.ui.updateHud(s, loop.uiState);
+      const recLogText = document.getElementById('combat-log-list')?.textContent || '';
+
+      // B. REAL manual Round-1 auto-switch flow (NO direct _scheduleAutoNextSquad call — actual _onCanvasTileClick!):
+      //    1) Click mortar shot with 3/3 AP -> leaves 1/3 AP, cursor STILL on enemy tile -> after 500ms selectedUnitId MUST change!
+      //    2) Click tank step leaving 1/5 AP (unable to fire) -> after 500ms selectedUnitId MUST change!
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const enemyTarget = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker');
+      let morManualShotAutoSwitched = false;
+      let morApAfterShot = -1;
+      let tnkManualStepAutoSwitched = false;
+      let tnkApAfterStep = -1;
+
+      // Ensure at least 2 other player units are ready in Round 1
+      for (const pu of s.units) {
+        if (pu.alive && pu.team === 'player' && pu.typeId !== 'hq_bunker' && pu.typeId !== 'for' && pu.typeId !== 'supply_truck') {
+          pu.acted = false; pu.moved = false; pu.ap = pu.maxAp; pu.ammo = pu.maxAmmo;
+        }
+      }
+      loop._heldUnitIdsThisTurn = new Set();
+      loop.uiState.heldUnitIds = loop._heldUnitIdsThisTurn;
+
+      if (mor && enemyTarget) {
+        mor.acted = false; mor.ap = 3; mor.ammo = 6;
+        const tx = Math.max(1, Math.min(s.width - 2, mor.x));
+        const ty = Math.max(1, mor.y - 4);
+        for (const u of s.units) {
+          if (u.alive && u.uid !== mor.uid && u.uid !== enemyTarget.uid && u.x === tx && u.y === ty) {
+            u.x = 0; u.y = u.team === 'enemy' ? 0 : s.height - 1;
+          }
+        }
+        enemyTarget.x = tx; enemyTarget.y = ty; enemyTarget.hp = Math.max(80, enemyTarget.maxHp); enemyTarget.spotted = true;
+        s.fog.player[ty][tx] = 0;
+        loop.selectUnitById(mor.uid, { noCamera: true });
+        // Ensure no leftover animations from previous step block the click
+        r.animations = [];
+        r.projectiles = [];
+        // Keep mouse hover RIGHT OVER the enemy tile (real user click flow!)
+        s.hoverTile = { x: tx, y: ty };
+        loop._updateHoverContext();
+        loop._handleMapClick(tx, ty, 500, 350, {});
+        morApAfterShot = mor.ap;
+        await new Promise((res) => setTimeout(res, 500));
+        morManualShotAutoSwitched = s.selectedUnitId !== mor.uid && s.selectedUnitId != null;
+      }
+
+      if (liveTnk) {
+        r.animations = [];
+        r.projectiles = [];
+        liveTnk.acted = false; liveTnk.moved = false; liveTnk.ap = 2; liveTnk.ammo = 5;
+        // Clear 1 adjacent road tile so moving 1 step costs 1 AP and leaves 1/5 AP (cannot fire!)
+        const stepX = Math.max(1, Math.min(s.width - 2, liveTnk.x));
+        const stepY = Math.max(1, liveTnk.y - 1);
+        for (const u of s.units) {
+          if (u.alive && u.uid !== liveTnk.uid && u.x === stepX && u.y === stepY) {
+            u.x = 0; u.y = u.team === 'enemy' ? 0 : s.height - 1;
+          }
+        }
+        s.grid[liveTnk.y][liveTnk.x].type = 'road';
+        s.grid[stepY][stepX].type = 'road';
+        if (s.elevation?.[liveTnk.y]) s.elevation[liveTnk.y][liveTnk.x] = 0;
+        if (s.elevation?.[stepY]) s.elevation[stepY][stepX] = 0;
+        loop.selectUnitById(liveTnk.uid, { noCamera: true });
+        s.hoverTile = { x: stepX, y: stepY };
+        loop._updateHoverContext();
+        loop._handleMapClick(stepX, stepY, 520, 420, {});
+        tnkApAfterStep = liveTnk.ap;
+        await new Promise((res) => setTimeout(res, 500));
+        tnkManualStepAutoSwitched = s.selectedUnitId !== liveTnk.uid && s.selectedUnitId != null;
+      }
+
+      // C. Reserve arrival canvas ping + contrasting text label on 2D overlay
+      r.spawnReservePing(1, 2, 3600, '⚠ РЕЗЕРВ ВРАГА [1,2]');
+      r.centerOn(s, 1, 2, true);
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))));
+      const pingSnap = r._lastTelemetrySnapshot || {};
+      const reserveCanvasLabelOk = Boolean(pingSnap.reservePingActive && String(pingSnap.reservePingLabel || '').includes('[1,2]'));
+
+      return {
+        infPreviewOk: Boolean(infPreview.eligible && infPreview.kind === 'field_dressing' && infPreview.healAmount === 10),
+        tnkPreviewOk: Boolean(tnkPreview.eligible && tnkPreview.kind === 'field_repair' && tnkPreview.healAmount === 40 && tnkPreview.supplyCost === 1),
+        pInfHealedTo,
+        pAssStayedAt,
+        pTnkHpAfter,
+        pTnkSuppressedAfter,
+        truckPoolAfterBoth,
+        repairPriorityCorrect: repairOrderFirstUid === pTnk.uid,
+        adjBlockedOk: !adjBlockedPreview.eligible && infHpWithAdjEnemy === 45,
+        eInfCappedAt,
+        holdBtnHasHealPreview,
+        inspCardHasHealPreview,
+        holdBtnHasRepairPreview,
+        recLogHasDressing: recLogText.includes('ПЕРЕВЯЗКА') && recLogText.includes('50→60'),
+        recLogHasRepair: recLogText.includes('ПОЛЕВОЙ РЕМОНТ') && recLogText.includes('120→160') && recLogText.includes('ТЫЛ 5/6'),
+        morApAfterShot,
+        morManualShotAutoSwitched,
+        tnkApAfterStep,
+        tnkManualStepAutoSwitched,
+        reserveCanvasLabelOk
+      };
+    });
+
+    // D. Real user click flow for composite recorder auto-stop on exit to Main Menu (`#btn-record-run` -> `#btn-menu`)
+    await page.evaluate(() => {
+      window.__gzSkipRecordDownload = true;
+      window.__gzLoop._lastRecordedRun = null;
+    });
+    await page.mouse.move(640, 360);
+    await page.click('#btn-record-run');
+    await page.waitForTimeout(800);
+    const recPreExit = await page.evaluate(() => ({
+      recStarted: Boolean(window.__gzLoop?._compositeRecorder?.active),
+      recActiveBeforeExit: Boolean(window.__gzLoop?._compositeRecorder?.active && window.__gzLoop?.uiState?.recordingActive),
+      framesBeforeExit: window.__gzLoop?._compositeRecorder?._frameCount || 0
+    }));
+    await page.click('#btn-menu');
+    const recPostExit = await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      const recActiveAfterExit = Boolean(loop?._compositeRecorder?.active || loop?.uiState?.recordingActive);
+      const framesAtExit = loop?._compositeRecorder?._frameCount || 0;
+      // Attempting to render composite frame with null state must be ignored (0 extra frames)
+      loop?._compositeRecorder?.renderCompositeFrame({ state: null, uiState: loop?.uiState }, true);
+      const framesAfterNullAttempt = loop?._compositeRecorder?._frameCount || 0;
+      return {
+        recActiveAfterExit,
+        noNullTailFrames: framesAfterNullAttempt === framesAtExit
+      };
+    });
+    await page.waitForFunction(() => Boolean(window.__gzLoop?._lastRecordedRun?.size > 0), null, { timeout: 8000 });
+    const recFinalized = await page.evaluate(() => Boolean(window.__gzLoop?._lastRecordedRun?.size > 0));
+    Object.assign(step25Check, recPreExit, recPostExit, { recFinalized });
+
+    assert.ok(step25Check.infPreviewOk, 'previewIdleRecovery must predict +10 HP field_dressing for wounded idle infantry in building');
+    assert.ok(step25Check.tnkPreviewOk, 'previewIdleRecovery must predict +40 HP field_repair (1 supply) for wounded tank near supply_truck');
+    assert.equal(step25Check.pInfHealedTo, 60, `Expected player inf 50 -> 60 HP, got ${step25Check.pInfHealedTo}`);
+    assert.equal(step25Check.pAssStayedAt, 40, `Acted infantry must NOT heal, got ${step25Check.pAssStayedAt}`);
+    assert.equal(step25Check.pTnkHpAfter, 160, `Expected wounded tank 120 -> 160 HP repair, got ${step25Check.pTnkHpAfter}`);
+    assert.equal(step25Check.pTnkSuppressedAfter, false, 'Idle armor must clear suppression at end of turn');
+    assert.equal(step25Check.truckPoolAfterBoth, 4, `Expected supply_truck cargo 6 -> 4 after 2 vehicle repairs, got ${step25Check.truckPoolAfterBoth}`);
+    assert.ok(step25Check.repairPriorityCorrect, 'Higher loss-ratio vehicle must receive repair priority first');
+    assert.ok(step25Check.adjBlockedOk, 'Infantry with adjacent enemy (dist<=1) must NOT dress wounds');
+    assert.equal(step25Check.eInfCappedAt, 64, `Symmetric enemy infantry healing must cap strictly at floor(80*0.8)=64, got ${step25Check.eInfCappedAt}`);
+    assert.ok(step25Check.holdBtnHasHealPreview, 'Hold Position button must show +X HP в конце хода preview');
+    assert.ok(step25Check.inspCardHasHealPreview, 'Unit inspector card must show +X HP в конце хода preview');
+    assert.ok(step25Check.holdBtnHasRepairPreview, 'Hold Position button must show Ремонт +X HP (1 ТЫЛ) preview');
+    assert.ok(step25Check.recLogHasDressing, 'Combat log must record ПЕРЕВЯЗКА with exact hpBefore→hpAfter');
+    assert.ok(step25Check.recLogHasRepair, 'Combat log must record ПОЛЕВОЙ РЕМОНТ with exact hpBefore→hpAfter and ТЫЛ 5/6');
+    assert.equal(step25Check.morApAfterShot, 1, `Expected mortar AP=1 after shot, got ${step25Check.morApAfterShot}`);
+    assert.ok(step25Check.morManualShotAutoSwitched, 'Real manual mortar shot leaving 1/3 AP must auto-switch Round 1 squad within 500ms without Tab');
+    assert.equal(step25Check.tnkApAfterStep, 1, `Expected tank AP=1 after step, got ${step25Check.tnkApAfterStep}`);
+    assert.ok(step25Check.tnkManualStepAutoSwitched, 'Real manual tank step leaving 1/5 AP must auto-switch Round 1 squad within 500ms without Tab');
+    assert.ok(step25Check.reserveCanvasLabelOk, 'Reserve arrival ping must render pulsing rings AND contrasting [x,y] text label on canvas');
+    assert.ok(step25Check.recStarted && step25Check.recActiveBeforeExit, 'Composite recorder must start cleanly');
+    assert.equal(step25Check.recActiveAfterExit, false, 'Exiting to menu must immediately auto-stop recorder');
+    assert.ok(step25Check.noNullTailFrames, 'Recorder must refuse to paint tail frames after state becomes null');
+    assert.ok(step25Check.recFinalized, 'Auto-stopped recorder must finalize a valid non-empty WebM blob');
+    console.log('[step2-smoke] 4.8. All Step 2.5 Idle Recovery, Repair, Real Round-1 Auto-Switch & Recorder Auto-Stop checks PASS:', JSON.stringify(step25Check));
+
+    // Re-enter Bakhmut battle after returnToMenu() test for Step 5 live auto-battle victory verification!
+    await page.click('#menu-route-bakhmut');
+    await page.waitForFunction(() => Boolean(window.__gzLoop.inGame && window.__gzLoop.state?.scenarioId === 'bakhmut'), { timeout: 10000 });
+    await page.evaluate(() => {
+      window.__gzLoop.skipPreBattleFlyover?.();
+      const opsStart = document.getElementById('ops-start-btn');
+      if (opsStart && !opsStart.closest('.hidden')) opsStart.click();
+    });
+    await waitFrames(page, 4);
+
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');
     await waitFrames(page, 4);
