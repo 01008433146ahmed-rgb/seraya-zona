@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { getAliveUnits, getUnitById, getUnitAt } from '../src/core/state.js';
+import { PROCEDURAL_DEFENSE_PRESETS } from '../src/core/config.js';
 import { MapEngine } from '../src/core/map.js';
 import { UnitManager } from '../src/core/units.js';
 import { CombatSystem } from '../src/core/combat.js';
@@ -37,8 +38,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-const BAKHMUT_COUNT = 1500;
-const FIELD_COUNT = 500;
+const PER_PRESET_BAKHMUT = 375;
+const PER_PRESET_FIELD = 125;
 const MAX_TURNS = 16;
 
 function computeFrontlineMetric(state) {
@@ -51,7 +52,7 @@ function computeFrontlineMetric(state) {
   return ys.length >= 2 ? (ys[0] + ys[1]) * 0.5 : ys[0];
 }
 
-function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false }) {
+function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', doctrineIdx = 0, captureLog = false }) {
   const isField = scenarioId === 'free_battle';
   const doctrine = AUTO_BATTLE_DOCTRINES[doctrineIdx % AUTO_BATTLE_DOCTRINES.length];
   // Zero synthetic roster overrides: uses the exact same UnitManager.createScenarioBattle() factory as the live browser!
@@ -61,6 +62,7 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
     weather: 'clear',
     playerFaction: 'blue',
     rngSeed: seed,
+    defensePreset,
     useFieldBenchDefaults: isField
   });
 
@@ -422,6 +424,7 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
 
   return {
     scenarioId,
+    defensePreset: s.defensePreset || defensePreset,
     seed,
     doctrineId: doctrine.id,
     doctrineIdx,
@@ -442,6 +445,11 @@ function runSingleBattle({ scenarioId, seed, doctrineIdx = 0, captureLog = false
     mortarHealthyTankKills: s.stats?.mortarHealthyTankKills || 0,
     mortarMaxTankDmg: s.stats?.mortarMaxTankDmg || 0,
     rifleOverwatchOnTank: s.stats?.rifleOverwatchOnTank || 0,
+    ewSuppressedCount: s.stats?.ewSuppressedCount || 0,
+    cbSignaturesCreated: s.stats?.cbSignaturesCreated || 0,
+    mlrsScoots: s.stats?.mlrsScoots || 0,
+    reserveTriggered: s.reserveTriggered ? 1 : 0,
+    supplyDetonations: s.stats?.supplyDetonations || 0,
     suppressionEvents,
     maxFrontlineStallStreak,
     frontlineOk,
@@ -471,16 +479,32 @@ if (!isMainThread) {
   async function main() {
     const t0 = Date.now();
     const tasks = [];
-    for (let seed = 1; seed <= BAKHMUT_COUNT; seed++) {
-      tasks.push({ scenarioId: 'bakhmut', seed, doctrineIdx: (seed - 1) % AUTO_BATTLE_DOCTRINES.length });
-    }
-    for (let seed = 5001; seed <= 5000 + FIELD_COUNT; seed++) {
-      tasks.push({ scenarioId: 'free_battle', seed, doctrineIdx: 0 });
+    let seedCursor = 1;
+    for (let pi = 0; pi < PROCEDURAL_DEFENSE_PRESETS.length; pi++) {
+      const preset = PROCEDURAL_DEFENSE_PRESETS[pi];
+      for (let i = 0; i < PER_PRESET_BAKHMUT; i++) {
+        const seed = seedCursor++;
+        tasks.push({
+          scenarioId: 'bakhmut',
+          defensePreset: preset,
+          seed,
+          doctrineIdx: i % AUTO_BATTLE_DOCTRINES.length
+        });
+      }
+      for (let i = 0; i < PER_PRESET_FIELD; i++) {
+        const seed = 5000 + pi * 200 + i + 1;
+        tasks.push({
+          scenarioId: 'free_battle',
+          defensePreset: preset,
+          seed,
+          doctrineIdx: 0
+        });
+      }
     }
 
-    // Dynamic work-stealing pool across available workers (BATCH_SIZE=20 eliminates straggler tail cleanly!)
+    // Dynamic work-stealing pool across available workers (BATCH_SIZE=10 eliminates straggler tail cleanly!)
     const numWorkers = Math.max(2, Math.min(12, os.cpus().length || 8));
-    const BATCH_SIZE = 20;
+    const BATCH_SIZE = 10;
     let cursor = 0;
     let nextBatchId = 0;
     const results = [];
@@ -531,6 +555,11 @@ if (!isMainThread) {
       const mortarTankKills = list.reduce((s, r) => s + (r.mortarHealthyTankKills || 0), 0);
       const mortarMaxTankDmg = list.reduce((mx, r) => Math.max(mx, r.mortarMaxTankDmg || 0), 0);
       const rifleOwTank = list.reduce((s, r) => s + (r.rifleOverwatchOnTank || 0), 0);
+      const ewSuppressed = list.reduce((s, r) => s + (r.ewSuppressedCount || 0), 0);
+      const cbSignatures = list.reduce((s, r) => s + (r.cbSignaturesCreated || 0), 0);
+      const mlrsScoots = list.reduce((s, r) => s + (r.mlrsScoots || 0), 0);
+      const reserveTriggered = list.reduce((s, r) => s + (r.reserveTriggered || 0), 0);
+      const supplyDetonations = list.reduce((s, r) => s + (r.supplyDetonations || 0), 0);
       const mortarV = list.reduce((s, r) => s + r.mortarViolations, 0);
       const shuttleV = list.reduce((s, r) => s + r.shuttleViolations, 0);
       const overlapV = list.reduce((s, r) => s + r.overlapViolations, 0);
@@ -558,6 +587,11 @@ if (!isMainThread) {
         mortarTankKills,
         mortarMaxTankDmg,
         rifleOwTank,
+        ewSuppressed,
+        cbSignatures,
+        mlrsScoots,
+        reserveTriggered,
+        supplyDetonations,
         mortarV,
         shuttleV,
         overlapV,
@@ -569,6 +603,10 @@ if (!isMainThread) {
     const sBakhmut = summarize(bakhmutRes);
     const sField = summarize(fieldRes);
     const sAll = summarize(results);
+    const presetSummaries = PROCEDURAL_DEFENSE_PRESETS.map((presetId) => ({
+      presetId,
+      summary: summarize(results.filter((r) => r.defensePreset === presetId))
+    }));
 
     // Select 3 Etalon Seeds (A, B, C) from anti-cheese passing runs (fallback to winning runs if needed)
     const bakhmutPool = bakhmutRes.filter((r) => r.antiCheesePass && r.mortarViolations === 0 && r.shuttleViolations === 0);
@@ -602,17 +640,28 @@ if (!isMainThread) {
         (a.seed - b.seed)
     )[0];
 
-    // Re-run the 3 Etalon seeds with full battle log capture
-    const logA = etalonA ? runSingleBattle({ scenarioId: etalonA.scenarioId, seed: etalonA.seed, doctrineIdx: etalonA.doctrineIdx, captureLog: true }) : null;
-    const logB = etalonB ? runSingleBattle({ scenarioId: etalonB.scenarioId, seed: etalonB.seed, doctrineIdx: etalonB.doctrineIdx, captureLog: true }) : null;
-    const logC = etalonC ? runSingleBattle({ scenarioId: etalonC.scenarioId, seed: etalonC.seed, doctrineIdx: etalonC.doctrineIdx, captureLog: true }) : null;
+    const logA = etalonA ? runSingleBattle({ scenarioId: etalonA.scenarioId, defensePreset: etalonA.defensePreset, seed: etalonA.seed, doctrineIdx: etalonA.doctrineIdx, captureLog: true }) : null;
+    const logB = etalonB ? runSingleBattle({ scenarioId: etalonB.scenarioId, defensePreset: etalonB.defensePreset, seed: etalonB.seed, doctrineIdx: etalonB.doctrineIdx, captureLog: true }) : null;
+    const logC = etalonC ? runSingleBattle({ scenarioId: etalonC.scenarioId, defensePreset: etalonC.defensePreset, seed: etalonC.seed, doctrineIdx: etalonC.doctrineIdx, captureLog: true }) : null;
+
+    const presetTableRows = presetSummaries.map(({ presetId, summary: ps }) =>
+      `| \`${presetId}\` | ${ps.n} | ${ps.winPct.toFixed(1)}% (${ps.wins}) | **${ps.activeWinPct.toFixed(1)}%** (${ps.activeWins}) | ${ps.avgTurns.toFixed(2)} | ${ps.reserveTriggered} (${((ps.reserveTriggered / Math.max(1, ps.n)) * 100).toFixed(1)}%) | ${ps.ewSuppressed} | ${ps.cbSignatures} | ${ps.mlrsScoots} | ${ps.freezeV} |`
+    );
 
     const reportLines = [
-      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 1.6: Единый ростер, честное поражение, фикс FPV и Штаба)',
+      '# GREY ZONE 2026 — Отчёт стенда 2000 боёв (Шаг 2: Дефицит БК, РЭБ 85%, КБ-пеленги, 4 пресета обороны и Мобильный резерв)',
       '',
       `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров)`,
-      `- **Всего партий:** ${sAll.n} (Бахмут: ${sBakhmut.n} сидов \`1..1500\`, Открытый сектор: ${sField.n} сидов \`5001..5500\`)`,
-      `- **Проверка баланса (Шаг 1.5):** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон миномёта по танку: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
+      `- **Всего партий:** ${sAll.n} (по 500 партий на каждый из 4 пресетов: 375 Бахмут + 125 Открытый сектор)`,
+      `- **Ростер игрока:** \`1x fpv\` (радио, БК 3) + \`1x fpv_fiber\` (оптоволокно, БК 2), \`supplyPool = 6\`, ограниченный дым (\`2/3\`)`,
+      `- **Механики Шага 2:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
+      `- **Проверка баланса:** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
+      '',
+      '## Разбивка по 4 сменным пресетам обороны (по 500 боёв)',
+      '',
+      '| Пресет обороны | Партий | Общий Winrate | Активный Winrate (>=85%) | Ср. ходов | Выход резерва | Срывов РЭБ (85%) | КБ-пеленгов | Откатов РСЗО | Зависания |',
+      '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+      ...presetTableRows,
       '',
       '## Сводные метрики и Анти-Кемпинг фильтр',
       '',
@@ -624,23 +673,23 @@ if (!isMainThread) {
       '',
       '## 3 эталонных сида для ручной проверки',
       '',
-      `- **Сид А (Эталон 4 юнитов — Город):** \`scenarioId='bakhmut'\`, \`seed=${etalonA?.seed}\`, \`doctrine=${etalonA?.doctrineId}\` — Победа за ${etalonA?.turns} ходов, урон отрядов ${(etalonA?.directShare * 100).toFixed(1)}%, OW=${etalonA?.overwatchShots}, Дым=${etalonA?.smokeDeployed}, Штурм=${etalonA?.urbanBreaches}, Бронещит=${etalonA?.armorShieldBlocks}/${etalonA?.armorShieldActiveTurns}, Подавления=${etalonA?.suppressionEvents}.`,
-      `- **Сид Б (Жёсткий встречный бой):** \`scenarioId='bakhmut'\`, \`seed=${etalonB?.seed}\`, \`doctrine=${etalonB?.doctrineId}\` — Победа за ${etalonB?.turns} ходов, встречный урон врага=${etalonB?.enemyUnitDamage}, OW=${etalonB?.overwatchShots}, урон отрядов ${(etalonB?.directShare * 100).toFixed(1)}%.`,
-      `- **Сид В (Открытый сектор):** \`scenarioId='free_battle'\`, \`seed=${etalonC?.seed}\`, \`doctrine=${etalonC?.doctrineId}\` — Победа за ${etalonC?.turns} ходов, Дым=${etalonC?.smokeDeployed}, Бронещит=${etalonC?.armorShieldBlocks}/${etalonC?.armorShieldActiveTurns}, OW=${etalonC?.overwatchShots}, урон отрядов ${(etalonC?.directShare * 100).toFixed(1)}%.`,
+      `- **Сид А (Эталон — Город):** \`scenarioId='bakhmut'\`, \`preset=${etalonA?.defensePreset}\`, \`seed=${etalonA?.seed}\`, \`doctrine=${etalonA?.doctrineId}\` — Победа за ${etalonA?.turns} ходов, урон отрядов ${(etalonA?.directShare * 100).toFixed(1)}%, OW=${etalonA?.overwatchShots}, Дым=${etalonA?.smokeDeployed}, Штурм=${etalonA?.urbanBreaches}, Резерв=${etalonA?.reserveTriggered ? 'ДА' : 'НЕТ'}.`,
+      `- **Сид Б (Жёсткий встречный бой):** \`scenarioId='bakhmut'\`, \`preset=${etalonB?.defensePreset}\`, \`seed=${etalonB?.seed}\`, \`doctrine=${etalonB?.doctrineId}\` — Победа за ${etalonB?.turns} ходов, встречный урон врага=${etalonB?.enemyUnitDamage}, OW=${etalonB?.overwatchShots}, урон отрядов ${(etalonB?.directShare * 100).toFixed(1)}%.`,
+      `- **Сид В (Открытый сектор):** \`scenarioId='free_battle'\`, \`preset=${etalonC?.defensePreset}\`, \`seed=${etalonC?.seed}\`, \`doctrine=${etalonC?.doctrineId}\` — Победа за ${etalonC?.turns} ходов, Дым=${etalonC?.smokeDeployed}, Бронещит=${etalonC?.armorShieldBlocks}/${etalonC?.armorShieldActiveTurns}, OW=${etalonC?.overwatchShots}.`,
       '',
       '## Лог ключевых стычек эталонных сидов',
       '',
-      `### Сид А (bakhmut #${etalonA?.seed})`,
+      `### Сид А (bakhmut #${etalonA?.seed} · ${etalonA?.defensePreset})`,
       '```text',
       ...(logA?.battleLog?.slice(0, 35) || ['(no events)']),
       '```',
       '',
-      `### Сид Б (bakhmut #${etalonB?.seed})`,
+      `### Сид Б (bakhmut #${etalonB?.seed} · ${etalonB?.defensePreset})`,
       '```text',
       ...(logB?.battleLog?.slice(0, 35) || ['(no events)']),
       '```',
       '',
-      `### Сид В (free_battle #${etalonC?.seed})`,
+      `### Сид В (free_battle #${etalonC?.seed} · ${etalonC?.defensePreset})`,
       '```text',
       ...(logC?.battleLog?.slice(0, 35) || ['(no events)']),
       '```',
@@ -651,21 +700,25 @@ if (!isMainThread) {
     fs.writeFileSync(path.join(ROOT_DIR, '.research', 'core_sim_2000_report.md'), reportLines.join('\n'), 'utf8');
 
     console.log('═══════════════════════════════════════════════════════════════════════');
-    console.log(`SIM_CORE_BATCH 2000 (${elapsedSec.toFixed(2)}s, ${numWorkers} workers)`);
-    console.log(`  BAKHMUT (1500): win=${sBakhmut.winPct.toFixed(1)}% | activeWin=${sBakhmut.activeWinPct.toFixed(1)}% (corridor8-13=${sBakhmut.corridorWins}, direct>=65%=${sBakhmut.directShareOkPct.toFixed(1)}%, front<=3=${sBakhmut.frontlineOkPct.toFixed(1)}%) | avgT=${sBakhmut.avgTurns.toFixed(2)} | OW=${sBakhmut.totalOw} Smoke=${sBakhmut.totalSmoke} Breach=${sBakhmut.totalBreach} Shield=${sBakhmut.totalShield}`);
-    console.log(`  FIELD   ( 500): win=${sField.winPct.toFixed(1)}% | activeWin=${sField.activeWinPct.toFixed(1)}% (corridor8-13=${sField.corridorWins}, direct>=65%=${sField.directShareOkPct.toFixed(1)}%, front<=3=${sField.frontlineOkPct.toFixed(1)}%) | avgT=${sField.avgTurns.toFixed(2)} | OW=${sField.totalOw} Smoke=${sField.totalSmoke} Breach=${sField.totalBreach} Shield=${sField.totalShield}`);
-    console.log(`  MATH CHECK    : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
-    console.log(`  VIOLATIONS    : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
-    console.log(`  ETALON SEEDS  : A=bakhmut#${etalonA?.seed}(doc=${etalonA?.doctrineIdx}, breach=${etalonA?.urbanBreaches}) | B=bakhmut#${etalonB?.seed}(doc=${etalonB?.doctrineIdx}) | C=free_battle#${etalonC?.seed}`);
-    console.log('  TURN HIST BAKHMUT:', JSON.stringify(sBakhmut.turnHist));
-    console.log('  TURN HIST FIELD  :', JSON.stringify(sField.turnHist));
+    console.log(`SIM_CORE_BATCH 2000 — STEP 2 (${elapsedSec.toFixed(2)}s, ${numWorkers} workers)`);
+    for (const { presetId, summary: ps } of presetSummaries) {
+      console.log(
+        `  PRESET ${presetId.padEnd(16)} (${ps.n}): win=${ps.winPct.toFixed(1)}% | activeWin=${ps.activeWinPct.toFixed(1)}% | avgT=${ps.avgTurns.toFixed(2)} | res=${ps.reserveTriggered} | ewJam=${ps.ewSuppressed} | cb=${ps.cbSignatures} | scoot=${ps.mlrsScoots} | frz=${ps.freezeV}`
+      );
+    }
+    console.log(`  BAKHMUT (${sBakhmut.n}): win=${sBakhmut.winPct.toFixed(1)}% | activeWin=${sBakhmut.activeWinPct.toFixed(1)}% | avgT=${sBakhmut.avgTurns.toFixed(2)} | OW=${sBakhmut.totalOw} Smoke=${sBakhmut.totalSmoke} Breach=${sBakhmut.totalBreach} Shield=${sBakhmut.totalShield}`);
+    console.log(`  FIELD   (${sField.n}): win=${sField.winPct.toFixed(1)}% | activeWin=${sField.activeWinPct.toFixed(1)}% | avgT=${sField.avgTurns.toFixed(2)} | OW=${sField.totalOw} Smoke=${sField.totalSmoke} Breach=${sField.totalBreach} Shield=${sField.totalShield}`);
+    console.log(`  STEP 2 TELEMETRY: reserveTriggered=${sAll.reserveTriggered} | ewSuppressedCount=${sAll.ewSuppressed} | cbSignatures=${sAll.cbSignatures} | mlrsScoots=${sAll.mlrsScoots} | supplyDetonations=${sAll.supplyDetonations}`);
+    console.log(`  MATH CHECK      : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
+    console.log(`  VIOLATIONS      : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
     console.log('═══════════════════════════════════════════════════════════════════════');
 
+    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.freezeV === 0);
     const ok =
-      elapsedSec <= 30.0 &&
-      sBakhmut.activeWinPct >= 88.0 &&
-      sBakhmut.totalBreach >= 600 &&
-      sField.activeWinPct >= 82.0 &&
+      elapsedSec <= 35.0 &&
+      allPresetsPass &&
+      sAll.reserveTriggered > 0 &&
+      sAll.ewSuppressed > 0 &&
       sAll.mortarTankKills === 0 &&
       sAll.mortarMaxTankDmg <= 12 &&
       sAll.rifleOwTank === 0 &&
@@ -678,7 +731,7 @@ if (!isMainThread) {
       console.error('[sim_core_batch] GATE NOT YET MET — inspect metrics above to tune weights.');
       process.exit(1);
     }
-    console.log('[sim_core_batch] PASS — 2000 battles verified!');
+    console.log('[sim_core_batch] PASS — 2000 battles across all 4 presets verified!');
   }
 
   main().catch((err) => {

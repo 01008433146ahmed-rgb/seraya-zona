@@ -68,8 +68,14 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = AUT
     if (!a || !a.alive || a.typeId === 'supply_truck') continue;
     const d = getUnitType(a.typeId);
     if (!d || d.staticObj) continue;
-    // Strict Tact 5 ammo trigger threshold: only dispatch Supply Truck when an ally's ammo <= 50% maxAmmo!
-    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) <= threshold + 1e-6;
+    // Strict Tact 5 ammo trigger threshold: frugal with finite supplyPool=6 — resupply dry crews or low-ammo key units (<=50%)
+    const curAmmo = a.ammo ?? a.maxAmmo;
+    const isPriorityAmmoUnit = a.typeId === 'fpv_fiber' || a.typeId === 'fpv' || a.typeId === 'mor' || a.typeId === 'tnk';
+    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && (
+      curAmmo <= 0 ||
+      (isPriorityAmmoUnit && curAmmo <= 1) ||
+      (a.maxAmmo >= 4 && (curAmmo / a.maxAmmo) <= 0.35 + 1e-6)
+    );
     if (!lowAmmo) continue;
     const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) <= threshold + 1e-6;
     const outSup = a.inSupply === false;
@@ -465,7 +471,8 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
   if (!rearSupplyAuto) {
     return { skipZeroSec: true, stoppedByToggle: true, move: null, resupplyTargets: [], waitBehindCover: false };
   }
-  if (typeof truck.resupplyCharges === 'number' && truck.resupplyCharges <= 0) {
+  const truckPool = truck.supplyPool ?? truck.resupplyCharges;
+  if (typeof truckPool === 'number' && truckPool <= 0) {
     return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
   }
 
@@ -490,8 +497,8 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
   }
 
   const axis = computeFrontlineAxis(state, team);
-  const maxCharges = typeof truck.resupplyCharges === 'number'
-    ? Math.min(MAX_AUTO_RESUPPLY_TARGETS, truck.resupplyCharges)
+  const maxCharges = typeof truckPool === 'number'
+    ? Math.min(MAX_AUTO_RESUPPLY_TARGETS, truckPool)
     : MAX_AUTO_RESUPPLY_TARGETS;
 
   let bestDelivery = null;
@@ -598,7 +605,8 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   if (!isWithinTruckResupplyRadius(truck.x, truck.y, targetUnit.x, targetUnit.y, AUTO_RESUPPLY_RADIUS)) {
     return { ok: false };
   }
-  if (typeof truck.resupplyCharges === 'number' && truck.resupplyCharges <= 0) {
+  const remPool = truck.supplyPool ?? truck.resupplyCharges;
+  if (typeof remPool === 'number' && remPool <= 0) {
     return { ok: false };
   }
 
@@ -615,6 +623,10 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   }
   if (targetUnit.maxBattery != null && (targetUnit.battery ?? targetUnit.maxBattery) < targetUnit.maxBattery) {
     targetUnit.battery = targetUnit.maxBattery;
+    changed = true;
+  }
+  if (targetUnit.maxSmokeCharges != null && (targetUnit.smokeCharges ?? 0) < targetUnit.maxSmokeCharges) {
+    targetUnit.smokeCharges = targetUnit.maxSmokeCharges;
     changed = true;
   }
   if (targetUnit.status === 'immobilized') {
@@ -636,8 +648,10 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
 
   truck.ap = Math.max(0, (truck.ap || 0) - 1);
   truck.acted = true;
-  if (typeof truck.resupplyCharges === 'number') {
-    truck.resupplyCharges = Math.max(0, truck.resupplyCharges - 1);
+  if (typeof remPool === 'number') {
+    const nextPool = Math.max(0, remPool - 1);
+    truck.supplyPool = nextPool;
+    truck.resupplyCharges = nextPool;
   }
   if (state.stats) {
     state.stats.resupplies = (state.stats.resupplies || 0) + 1;
@@ -3285,10 +3299,13 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     if (!e) return 0;
     const turn = state.turn || 1;
     const earlyWave = turn >= 2 && turn <= 5 ? 1.25 : 1.0;
-    if (e.typeId === 'mrl' || e.typeId === 'mlrs') return Math.round(165 * earlyWave);
-    if (e.typeId === 'ew') return Math.round(155 * earlyWave);
-    if (e.typeId === 'tnk') return Math.round(140 * earlyWave);
-    if (e.typeId === 'apc' || e.typeId === 'ifv') return Math.round(98 * earlyWave);
+    if (e.typeId === 'mrl' || e.typeId === 'mlrs') return Math.round(180 * earlyWave);
+    if (e.typeId === 'ew') return Math.round(165 * earlyWave);
+    if (e.typeId === 'atg' || e.typeId === 'atgm') return Math.round(150 * earlyWave);
+    if (e.typeId === 'mor') return Math.round(135 * earlyWave);
+    if (e.typeId === 'tnk') return Math.round(145 * earlyWave);
+    if (e.typeId === 'apc' || e.typeId === 'ifv') return Math.round(105 * earlyWave);
+    if (e.isReserve) return Math.round(115 * earlyWave);
     return 0;
   };
 
@@ -3408,6 +3425,30 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       });
     }
   }
+  // 3b) Counter-Battery HQ Artillery on active `cbSignatures` (when enemy mor fires from fog without burning scarce HQ Missile!)
+  if (canArty && Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0) {
+    const curTurnCb = state.turn || 1;
+    for (const sig of state.cbSignatures) {
+      if (!sig || sig.team === 'player' || curTurnCb > (sig.expiresTurn ?? curTurnCb)) continue;
+      if (sig.unitType === 'mor') {
+        const allyNear = allAllies.some((a) => Math.abs(a.x - sig.x) <= 1 && Math.abs(a.y - sig.y) <= 1);
+        if (!allyNear) {
+          candidates.push({
+            kind: 'hq_support',
+            supportId: 'hq_artillery',
+            unitId: null,
+            fromX: sig.x,
+            fromY: sig.y,
+            toX: sig.x,
+            toY: sig.y,
+            score: (currentTact === 2 ? 24200 : 0) + 1750,
+            actionLabelKey: 'autobattle.act_hq_arty'
+          });
+          break;
+        }
+      }
+    }
+  }
 
   // ── B. PER-UNIT ACTIONS WITHIN CURRENT TACT (Two-Pass: Pass 1 = Combat/Recon/Smoke/Eng; Pass 2 = Ordered Combined-Arms Movement) ──
   const readyFpvOrAtgmInTact2 = currentTact === 2
@@ -3462,10 +3503,24 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     for (let ti = 0; ti < rawTargetsForUnit.length; ti++) {
       const tg = rawTargetsForUnit[ti];
       const en = eByPos ? eByPos.get(tg.y * mapWPre + tg.x) : getUnitAt(state, tg.x, tg.y);
-      if (!en || !en.alive || en.team === 'player') continue;
       const pv = tg.preview || CombatSystem.previewAttack(state, u, tg.x, tg.y);
       if (!pv || !pv.valid) continue;
-      if ((pv.jammed || pv.ewJammed) && def.controlLink === 'radio') continue;
+      if ((pv.jammed || pv.ewJammed) && def.controlLink === 'radio') {
+        // Honest Fog of War: only avoid enemy EW dome when the enemy EW unit is actually visible!
+        const visEw = CombatSystem.isTileInEnemyEwDome?.(state, 'player', tg.x, tg.y, { visibleOnly: true });
+        if (visEw?.inDome) continue;
+      }
+      if (!en || !en.alive || en.team === 'player') {
+        // Allow counter-battery shelling of active `cbSignatures` bearings in fog by mortars
+        if (tg.isCbSignature && (u.typeId === 'mor' || u.typeId === 'mrl')) {
+          validTargetEntries.push({
+            tg,
+            enemy: { uid: -1, typeId: 'mor', x: tg.x, y: tg.y, hp: 50, maxHp: 50, alive: true, team: 'enemy', isCbProxy: true },
+            pv
+          });
+        }
+        continue;
+      }
       validTargetEntries.push({ tg, enemy: en, pv });
     }
     const isFpvUnit = u.typeId === 'fpv_fiber' || u.typeId === 'fpv';
@@ -3536,8 +3591,28 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     ) {
       const unspottedArmor = visibleEnemies.find((e) => !e.spotted && ['tnk', 'apc', 'ifv', 'ew', 'mrl'].includes(e.typeId));
       const scanTarget = unspottedArmor || visibleEnemies.find((e) => !e.spotted) || null;
+      const activeCbSig = Array.isArray(state.cbSignatures)
+        ? state.cbSignatures.find(
+            (sig) =>
+              sig &&
+              sig.team !== 'player' &&
+              (state.turn || 1) <= (sig.expiresTurn ?? (state.turn || 1)) &&
+              Math.abs(sig.x - u.x) + Math.abs(sig.y - u.y) <= (def.reconRadius || 5) + 2
+          )
+        : null;
       const fogHere = _countFogAround(state, u.x, u.y, 4);
-      if (scanTarget && Math.abs(scanTarget.x - u.x) + Math.abs(scanTarget.y - u.y) <= (def.reconRadius || 5) + 1) {
+      if (activeCbSig) {
+        candidates.push({
+          kind: 'recon_scan',
+          unitId: u.uid,
+          fromX: u.x,
+          fromY: u.y,
+          toX: activeCbSig.x,
+          toY: activeCbSig.y,
+          score: 248,
+          actionLabelKey: 'autobattle.act_recon'
+        });
+      } else if (scanTarget && Math.abs(scanTarget.x - u.x) + Math.abs(scanTarget.y - u.y) <= (def.reconRadius || 5) + 1) {
         const sc = (dId === 'drone_ambush' ? 232 : dId === 'urban_assault' ? 228 : 190) + (unspottedArmor ? 22 : 0);
         candidates.push({
           kind: 'recon_scan',
@@ -3619,7 +3694,9 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const tact4FinisherBonus = currentTact === 4 ? 50 : 0;
 
         const roleHvtBonus = getHvtPriorityBonus(enemy);
-        let roleBase = 65 + dmg * 0.65 + killBonus + focusFireBonus + spotBonus + tact4FinisherBonus + roleHvtBonus;
+        const reserveFlankBonus = enemy.isReserve ? 135 : 0;
+        const cbBonus = CombatSystem.hasCbSignatureAt?.(state, 'player', tg.x, tg.y) ? (enemy.isCbProxy ? 65 : 185) : 0;
+        let roleBase = 65 + dmg * 0.65 + killBonus + focusFireBonus + spotBonus + tact4FinisherBonus + roleHvtBonus + reserveFlankBonus + cbBonus;
 
         // Role specialization:
         // - FPV & FPV-Fiber strictly enforce priority: ew -> mrl/mlrs -> tnk/apc -> hq_bunker/mor -> infantry,
@@ -3627,23 +3704,27 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         // - Mortar & MRL smash HVT & clusters of live enemy infantry / assault / mortars in buildings!
         if (u.typeId === 'fpv_fiber' || u.typeId === 'fpv') {
           let fpvTier = 115; // inf, ass, eng, rec, other
-          if (enemy.typeId === 'ew') fpvTier = 460;
-          else if (enemy.typeId === 'mrl' || enemy.typeId === 'mlrs') fpvTier = 395;
-          else if (enemy.typeId === 'tnk') fpvTier = 335;
-          else if (enemy.typeId === 'apc' || enemy.typeId === 'ifv') fpvTier = 300;
-          else if (enemy.typeId === 'mor' || enemy.typeId === 'atg' || enemy.typeId === 'atgm') fpvTier = 230;
-          else if (enemy.typeId === 'fpv_fiber' || enemy.typeId === 'fpv') fpvTier = 200;
+          if (enemy.typeId === 'ew') fpvTier = 490;
+          else if (enemy.typeId === 'mrl' || enemy.typeId === 'mlrs') fpvTier = 445;
+          else if (enemy.typeId === 'tnk') fpvTier = 355;
+          else if (enemy.typeId === 'atg' || enemy.typeId === 'atgm') fpvTier = 335;
+          else if (enemy.typeId === 'apc' || enemy.typeId === 'ifv') fpvTier = 315;
+          else if (enemy.typeId === 'mor') fpvTier = 295;
+          else if (enemy.typeId === 'fpv_fiber' || enemy.typeId === 'fpv') fpvTier = 215;
           roleBase += fpvTier;
-          if (enemy.typeId === 'ew' && u.typeId === 'fpv_fiber') roleBase += 95;
+          if (enemy.typeId === 'ew' && u.typeId === 'fpv_fiber') roleBase += 220;
+          if (pv.ewPierce && u.typeId === 'fpv_fiber') roleBase += 95;
         } else if (u.typeId === 'atg' || u.typeId === 'atgm') {
           if (isArmorOrHvt) roleBase += 145;
           else if (isDangerousCrew) roleBase += 75;
           else roleBase += 18;
         } else if (u.typeId === 'mor' || u.typeId === 'mrl') {
-          if (isInfClusterTarget) {
-            roleBase += 125 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 55 : 0);
-          } else if (enemy.typeId === 'ew' || enemy.typeId === 'mrl') {
-            roleBase += 110;
+          if (enemy.typeId === 'atg' || enemy.typeId === 'atgm' || enemy.typeId === 'mor' || enemy.typeId === 'mrl') {
+            roleBase += 235 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 65 : 0);
+          } else if (isInfClusterTarget) {
+            roleBase += 135 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 55 : 0);
+          } else if (enemy.typeId === 'ew') {
+            roleBase += 165;
           } else if (u.typeId === 'mor' && enemy.typeId === 'tnk') {
             // 82mm mortar only scratches heavy tank optics (6-12 HP) — prefer suppressing infantry/ATGM/EW unless tank is unsuppressed priority
             roleBase -= enemy.suppressed ? 240 : 125;
