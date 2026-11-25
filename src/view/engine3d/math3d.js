@@ -666,25 +666,53 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Clamp battle camera goal target so zoom, pitch & viewport aspect never drag any frustum edge into grey void.
+   * Clamp battle camera goal target by actual viewport frustum corners on the ground plane
+   * so selecting extreme left/right/south flank squads never opens 35-40% empty grey void!
    */
   clampGoalToBattlefield(mapW = this.mapW, mapH = this.mapH, viewportW = this._lastViewportW || 1280, viewportH = this._lastViewportH || 720) {
     if (this.bypassBoundsClamp) return;
     const W = Math.max(8, mapW || 18);
     const H = Math.max(8, mapH || 14);
     const S = TILE_WORLD_SIZE;
-    const dist = this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST;
+    const worldW = W * S;
+    const worldH = H * S;
+    const dist = Math.max(6.2, this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
     const yaw = this.goalYaw ?? this.yaw ?? 0;
-    const cosY = Math.cos(yaw);
-    const aspect = clamp((viewportW || 1280) / Math.max(240, viewportH || 720), 1.0, 2.4);
-    const tanHalfFov = Math.tan(((this.fovDeg || 42) * 0.5) * Math.PI / 180);
-    const halfVisX = dist * tanHalfFov * aspect * 0.36;
-    const marginX = clamp(S * 1.8 + halfVisX * 0.52, S * 1.8, W * S * 0.44);
-    const minX = marginX;
-    const maxX = Math.max(minX + 0.5, W * S - marginX);
-    const minZ = clamp(S * 2.1 + dist * 0.22 * Math.max(0.25, cosY), S * 2.1, H * S * 0.45);
-    const southMargin = clamp(S * 1.65 + dist * 0.12, S * 1.65, H * S * 0.42);
-    const maxZ = Math.max(minZ + 0.5, H * S - southMargin);
+    const pitch = clamp(this.goalPitch ?? this.pitch ?? TACTICAL_HOME_PITCH_RAD, SQUAD_EYE_PITCH_RAD, 1.25);
+    const absCosY = Math.abs(Math.cos(yaw));
+    const absSinY = Math.abs(Math.sin(yaw));
+    const aspect = clamp((viewportW || 1280) / Math.max(240, viewportH || 720), 0.9, 2.4);
+    const halfFovRad = ((this.fovDeg || 42) * 0.5) * DEG2RAD;
+    const tanHalfFov = Math.tan(halfFovRad);
+
+    // Exact visible half-width on ground plane at focus depth & south ground extent to bottom screen edge
+    const latHalf = dist * tanHalfFov * aspect;
+    const eyeH = dist * Math.sin(pitch);
+    const eyeBack = dist * Math.cos(pitch);
+    const bottomAngle = Math.min(Math.PI * 0.48, pitch + halfFovRad);
+    const southHalf = Math.max(S * 1.5, eyeBack - eyeH / Math.tan(bottomAngle));
+
+    const worldHalfX = absCosY * latHalf + absSinY * Math.min(latHalf, southHalf);
+    const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
+
+    // Pin viewport edges tight against battlefield skirt (keeps rightmost flank units clickable while eliminating 35-40% grey void!)
+    const marginX = clamp(Math.max(S * 2.0, worldHalfX * 0.78 - S * 0.40), S * 2.0, worldW * 0.46);
+    let minX = marginX;
+    let maxX = worldW - marginX;
+    if (minX > maxX) {
+      minX = worldW * 0.5;
+      maxX = worldW * 0.5;
+    }
+
+    const northMargin = clamp(Math.max(S * 2.2, dist * 0.28 * Math.max(0.35, absCosY)), S * 2.2, worldH * 0.46);
+    const southMargin = clamp(Math.max(S * 2.0, worldHalfSouth * 0.92 - S * 0.40), S * 2.0, worldH * 0.47);
+    let minZ = northMargin;
+    let maxZ = worldH - southMargin;
+    if (minZ > maxZ) {
+      minZ = worldH * 0.5;
+      maxZ = worldH * 0.5;
+    }
+
     this.goalX = clamp(this.goalX, minX, maxX);
     this.goalZ = clamp(this.goalZ, minZ, maxZ);
   }
@@ -902,7 +930,7 @@ export class TacticalCamera3D {
       this.goalX = cx;
       this.goalY = cy;
       this.goalZ = cz;
-      this.clampGoalToBattlefield();
+      this.clampGoalToBattlefield(this.mapW, this.mapH, vw, vh);
     }
 
     // Strictly preserve player's wheel/button zoom (`userCameraDistance`) when switching units or returning from HQ/action cams!

@@ -76,7 +76,12 @@ function startStaticServer() {
           return;
         }
         const ext = path.extname(full).toLowerCase();
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0'
+        });
         res.end(data);
       });
     });
@@ -130,7 +135,26 @@ async function main() {
     const pageErrors = [];
     page.on('pageerror', (err) => pageErrors.push(String(err)));
 
-    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    // 0. Verify HTTP 200 + Cache-Control: no-store on http://127.0.0.1:8765 for HTML, JS & CSS
+    const mainResp = await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    assert.equal(mainResp?.status(), 200, 'Expected HTTP 200 from http://127.0.0.1:8765/');
+    const htmlCacheHdr = String(mainResp?.headers()?.['cache-control'] || '').toLowerCase();
+    assert.ok(htmlCacheHdr.includes('no-store'), `Expected Cache-Control: no-store on index.html, got: "${htmlCacheHdr}"`);
+    const assetCacheCheck = await page.evaluate(async () => {
+      const jsRes = await fetch('/src/core/combat.js');
+      const cssRes = await fetch('/styles/main.css');
+      return {
+        jsStatus: jsRes.status,
+        jsCache: String(jsRes.headers.get('cache-control') || '').toLowerCase(),
+        cssStatus: cssRes.status,
+        cssCache: String(cssRes.headers.get('cache-control') || '').toLowerCase()
+      };
+    });
+    assert.equal(assetCacheCheck.jsStatus, 200);
+    assert.ok(assetCacheCheck.jsCache.includes('no-store'), `Expected no-store on JS, got: "${assetCacheCheck.jsCache}"`);
+    assert.equal(assetCacheCheck.cssStatus, 200);
+    assert.ok(assetCacheCheck.cssCache.includes('no-store'), `Expected no-store on CSS, got: "${assetCacheCheck.cssCache}"`);
+    console.log('[step2-smoke] 0. Dev server 127.0.0.1:8765 Cache-Control: no-store PASS:', JSON.stringify({ htmlCacheHdr, ...assetCacheCheck }));
     await page.waitForFunction(() => Boolean(window.__gzLoop && window.__gzLoop.ui), { timeout: 12000 });
 
     // 1. Launch Bakhmut campaign & verify starting roster scarcity + Turn-1 tank ambush fix
@@ -882,6 +906,288 @@ async function main() {
       apPreviewText: step22Check.apPreviewText,
       edgeMarkersCount: step22Check.edgeMarkersCount
     }));
+
+    // 4.6. Verify Step 2.3 Final Repair Pack:
+    //   - Honest mortar previewAttack vs tnk (<= 11 HP) and vs apc (matches actual resolveAttack range)
+    //   - Multi-Overwatch (2 watchers on 1 step -> 2 events whose damage sum === exact HP delta)
+    //   - Hard prohibition on hover attack arcs when acted/attacked === true + 0 green tiles on fpv_fiber at ap === fireApCost
+    //   - Two-round queue: Round 1 empty -> NO auto-jump to Round 2, End Turn highlighted, button switches to Доводка (M) [Tab], Tab cycles Round 2
+    //   - Russian #cmd-bar header at 1280x720 with longest preset: maxRight <= 1268 (>= 12px margin) & ⏺ Запись visible
+    //   - Right-flank camera viewport clamp: no 35-40% grey void on right when selecting right-flank unit!
+    await page.selectOption('#select-defense-preset', 'auto');
+    await waitFrames(page, 4);
+    const step23Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { GAME_CONSTANTS } = await import('/src/core/config.js');
+      if (loop._tactState) loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      s.lang = 'ru';
+      loop.ui.setLanguage?.('ru');
+      loop.ui.updateHud(s, loop.uiState);
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+
+      // A. Russian #cmd-bar fit at 1280x720 with >= 12px right margin (maxRight <= 1268) & ⏺ Запись visible
+      const cmdBar = document.getElementById('cmd-bar');
+      const cmdChildren = Array.from(cmdBar.querySelectorAll('button, select, span.tag')).filter((el) => {
+        const st = getComputedStyle(el);
+        const rc = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && !el.classList.contains('hidden') && rc.width > 0 && rc.height > 0;
+      });
+      const ruMaxRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
+      const recBtn = document.getElementById('btn-record-run');
+      const recRect = recBtn?.getBoundingClientRect();
+      const ruRecVisible = Boolean(recRect && recRect.width > 20 && recRect.right <= 1268 && recBtn.textContent.includes('Запись'));
+
+      // B. Honest Mortar previewAttack vs tnk (<= 11 HP) and vs apc (matches actual resolveAttack range)
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const enemyTnk = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'tnk');
+      const enemyApc = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'apc');
+      let morVsTnkPrev = null;
+      let morVsTnkCallout = null;
+      let morVsTnkActual = null;
+      let morVsApcPrev = null;
+      let morVsApcActual = null;
+      if (mor && enemyTnk && enemyApc) {
+        mor.acted = false;
+        mor.ap = 3;
+        mor.ammo = 6;
+        // Put tnk & apc cleanly in mortar range (dist 4) on open road tiles
+        const txTnk = Math.max(1, Math.min(s.width - 2, mor.x));
+        const tyTnk = Math.max(1, mor.y - 4);
+        const txApc = Math.max(1, Math.min(s.width - 2, mor.x + 1));
+        const tyApc = Math.max(1, mor.y - 4);
+        for (const u of s.units) {
+          if (u.alive && u.uid !== mor.uid && u.uid !== enemyTnk.uid && u.uid !== enemyApc.uid) {
+            if ((u.x === txTnk && u.y === tyTnk) || (u.x === txApc && u.y === tyApc)) {
+              u.x = 0;
+              u.y = u.team === 'enemy' ? 0 : s.height - 1;
+            }
+          }
+        }
+        s.grid[tyTnk][txTnk].type = 'road';
+        s.grid[tyApc][txApc].type = 'road';
+        enemyTnk.x = txTnk;
+        enemyTnk.y = tyTnk;
+        enemyTnk.hp = enemyTnk.maxHp;
+        enemyTnk.spotted = true;
+        s.fog.player[tyTnk][txTnk] = 0;
+        enemyApc.x = txApc;
+        enemyApc.y = tyApc;
+        enemyApc.hp = enemyApc.maxHp;
+        enemyApc.spotted = true;
+        s.fog.player[tyApc][txApc] = 0;
+
+        loop.selectUnitById(mor.uid, { noCamera: true });
+        morVsTnkPrev = CombatSystem.previewAttack(s, mor, enemyTnk.x, enemyTnk.y);
+        morVsTnkCallout = (loop.uiState.targetCallouts?.available || []).find((a) => a.uid === enemyTnk.uid) || null;
+        morVsApcPrev = CombatSystem.previewAttack(s, mor, enemyApc.x, enemyApc.y);
+
+        // Resolve actual hits on cloned state snapshots so live state stays pristine
+        const clone1 = JSON.parse(JSON.stringify(s));
+        const morC1 = clone1.units.find((u) => u.uid === mor.uid);
+        const tnkC1 = clone1.units.find((u) => u.uid === enemyTnk.uid);
+        const hpBeforeTnk = tnkC1.hp;
+        CombatSystem.resolveAttack(clone1, morC1, tnkC1.x, tnkC1.y);
+        morVsTnkActual = hpBeforeTnk - tnkC1.hp;
+
+        const clone2 = JSON.parse(JSON.stringify(s));
+        const morC2 = clone2.units.find((u) => u.uid === mor.uid);
+        const apcC2 = clone2.units.find((u) => u.uid === enemyApc.uid);
+        const hpBeforeApc = apcC2.hp;
+        CombatSystem.resolveAttack(clone2, morC2, apcC2.x, apcC2.y);
+        morVsApcActual = hpBeforeApc - apcC2.hp;
+      }
+
+      // C. Multi-Overwatch (2 watchers on 1 step -> 2 separate events summing strictly to exact HP loss + 2 log lines!)
+      const cloneOw = JSON.parse(JSON.stringify(s));
+      const owTarget = cloneOw.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const owWatchers = cloneOw.units.filter((u) => u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass')).slice(0, 2);
+      let multiOwCount = 0;
+      let multiOwSumMatch = false;
+      if (owTarget && owWatchers.length === 2) {
+        for (let gy = 4; gy <= 8; gy++) {
+          for (let gx = 4; gx <= 9; gx++) {
+            cloneOw.grid[gy][gx].type = 'road';
+            if (cloneOw.elevation?.[gy]) cloneOw.elevation[gy][gx] = 0;
+          }
+        }
+        for (const u of cloneOw.units) {
+          if (u.alive && u.uid !== owTarget.uid && u.uid !== owWatchers[0].uid && u.uid !== owWatchers[1].uid) {
+            if (u.x >= 4 && u.x <= 9 && u.y >= 4 && u.y <= 8) {
+              u.x = 0;
+              u.y = u.team === 'enemy' ? 0 : cloneOw.height - 1;
+            }
+          }
+        }
+        cloneOw.grid[5][5].type = 'trench';
+        cloneOw.grid[5][7].type = 'trench';
+        owWatchers[0].x = 5; owWatchers[0].y = 5;
+        owWatchers[1].x = 7; owWatchers[1].y = 5;
+        for (const w of owWatchers) {
+          w.overwatchUsedThisTurn = false;
+          w.overwatchReady = true;
+          w.overwatch = true;
+          w.suppressed = false;
+          w.status = 'combat_ready';
+          w.ammo = 6;
+        }
+        owTarget.x = 6; owTarget.y = 8; owTarget.ap = 4; owTarget.hp = 80; owTarget.maxHp = 80;
+        const hpStartOw = owTarget.hp;
+        const mvOw = UnitManager.moveUnit(cloneOw, owTarget, 6, 7);
+        const evs = mvOw?.overwatchEvents || [];
+        multiOwCount = evs.length;
+        const sumEv = evs.reduce((acc, ev) => acc + (ev.hpBefore - ev.hpAfter), 0);
+        const logLenBefore = (loop.uiState.combatLog || []).length;
+        loop._recordMoveOverwatchEvents(evs, owTarget);
+        const addedLogs = (loop.uiState.combatLog || []).slice(logLenBefore);
+        const sumLogDmg = addedLogs.reduce((acc, l) => acc + (l?.params?.dmg || 0), 0);
+        multiOwSumMatch =
+          multiOwCount === 2 &&
+          addedLogs.length === 2 &&
+          sumEv === (hpStartOw - owTarget.hp) &&
+          sumLogDmg === (hpStartOw - owTarget.hp) &&
+          evs.every((ev) => ev.damage === (ev.hpBefore - ev.hpAfter));
+      }
+
+      // D. fpv_fiber at ap === fireApCost (2/4): 0 green tiles (ALL tiles isSprintNoFire) + acted === true: 0 hover arcs / В ДОСЯГАЕМОСТИ!
+      const fiber = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      let fiberGreenAtAp2 = -1;
+      let fiberAmberAtAp2 = 0;
+      let actedHoverGridNull = false;
+      let actedHoverArcCount = -1;
+      if (fiber) {
+        const fireAp = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+        fiber.acted = false;
+        fiber.attacked = false;
+        fiber.ap = fireAp;
+        fiber.ammo = 2;
+        loop.selectUnitById(fiber.uid, { noCamera: true });
+        const mvF = (s.highlights?.move || []).filter((m) => m.smartTier !== 'forbidden');
+        fiberGreenAtAp2 = mvF.filter((m) => m.canFireAfterMove || !m.isSprintNoFire).length;
+        fiberAmberAtAp2 = mvF.filter((m) => m.isSprintNoFire).length;
+
+        // Now mark fiber as already fired (`acted = true`, `attacked = true`) with 2 AP remaining -> hover move tile MUST draw 0 arcs!
+        fiber.acted = true;
+        fiber.attacked = true;
+        fiber.ap = 2;
+        loop.selectUnitById(fiber.uid, { noCamera: true });
+        const mvAfter = (s.highlights?.move || [])[0];
+        if (mvAfter) {
+          s.hoverTile = { x: mvAfter.x, y: mvAfter.y };
+          loop._updateHoverContext();
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          actedHoverGridNull = loop.uiState.hoverAttackRangeGrid === null;
+          actedHoverArcCount = r._lastTelemetrySnapshot?.sprintHoverArcCount ?? -1;
+        }
+      }
+
+      // E. Two-round queue: empty Round 1 while 2 squads remain in Round 2 (ap=1, acted=true) ->
+      //    NO auto-jump, End Turn highlighted (.end-turn-ready), button switches to `Доводка (M) [Tab]`, Tab switches to Round 2!
+      const savedUnitStates = s.units.map((u) => ({ uid: u.uid, ap: u.ap, acted: u.acted, smokeCharges: u.smokeCharges, ewActive: u.ewActive }));
+      const mobileAllies = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId !== 'hq_bunker' && u.typeId !== 'for' && u.typeId !== 'supply_truck');
+      for (const u of mobileAllies) {
+        u.acted = true;
+        u.ap = 0;
+        if (u.smokeCharges != null) u.smokeCharges = 0;
+      }
+      const cleanupPair = mobileAllies.slice(0, 2);
+      for (const cu of cleanupPair) {
+        cu.acted = true;
+        cu.ap = 1;
+      }
+      const originCleanup = cleanupPair[0];
+      loop.selectUnitById(originCleanup.uid, { noCamera: true });
+      loop._recomputeHighlights();
+      loop.ui.updateHud(s, loop.uiState);
+      const cleanupBtnText = document.getElementById('cbar-next-squad')?.textContent || '';
+      const cleanupBtnHasClass = Boolean(document.getElementById('cbar-next-squad')?.classList.contains('cbar-btn-cleanup'));
+      const endTurnHighlighted = Boolean(document.getElementById('btn-end-turn')?.classList.contains('end-turn-ready'));
+      loop._scheduleAutoNextSquad(originCleanup.uid, 380);
+      await new Promise((res) => setTimeout(res, 500));
+      const noAutoJumpOnEmptyPrimary = s.selectedUnitId === originCleanup.uid;
+      loop.cycleActiveUnit();
+      const tabCyclesCleanup = s.selectedUnitId === cleanupPair[1].uid;
+
+      // Restore unit AP/acted state for remaining checks
+      for (const sv of savedUnitStates) {
+        const u = s.units.find((x) => x.uid === sv.uid);
+        if (u) {
+          u.ap = sv.ap;
+          u.acted = sv.acted;
+          u.smokeCharges = sv.smokeCharges;
+          u.ewActive = sv.ewActive;
+          delete u.attacked;
+        }
+      }
+      loop._recomputeHighlights();
+
+      // F. Right-flank camera viewport clamp: select rightmost flank tile ->
+      //    mid-row map right border stays >= 80% of canvas width (no 35-40% grey void) AND flank tile (s.width-2, s.height-2) stays clickable inside canvas!
+      const cam = r?.renderer3d?.camera;
+      let rightBorderPct = 0;
+      let rightFlankUnitClickable = false;
+      if (cam && r?.renderer3d) {
+        const cvW = r.renderer3d.viewW || 866;
+        const cvH = r.renderer3d.viewH || 676;
+        cam.goalDistance = 23.6;
+        cam.userCameraDistance = 23.6;
+        cam.goalYaw = 0;
+        cam.centerOnTile(s.width - 1, s.height - 2, 0, true);
+        cam.snapToGoal(cvW, cvH);
+        const rightEdgeSp = cam.projectToScreen(s.width * 2.0, 0, cam.goalZ, cvW, cvH);
+        const flankUnitSp = cam.projectToScreen((s.width - 2 + 0.5) * 2.0, 0, (s.height - 2 + 0.5) * 2.0, cvW, cvH);
+        rightBorderPct = rightEdgeSp ? Number(((rightEdgeSp.x / cvW) * 100).toFixed(1)) : 0;
+        rightFlankUnitClickable = Boolean(flankUnitSp && flankUnitSp.visible && flankUnitSp.x >= 12 && flankUnitSp.x <= cvW - 12 && flankUnitSp.y >= 12 && flankUnitSp.y <= cvH - 12);
+      }
+
+      return {
+        ruMaxRight,
+        ruRecVisible,
+        morVsTnkExpected: morVsTnkPrev?.expectedDamage ?? null,
+        morVsTnkMax: morVsTnkPrev?.maxDamage ?? null,
+        morVsTnkCalloutDmg: morVsTnkCallout?.expectedDamage ?? null,
+        morVsTnkActual,
+        morVsApcExpected: morVsApcPrev?.expectedDamage ?? null,
+        morVsApcMin: morVsApcPrev?.minDamage ?? null,
+        morVsApcMax: morVsApcPrev?.maxDamage ?? null,
+        morVsApcActual,
+        multiOwCount,
+        multiOwSumMatch,
+        fiberGreenAtAp2,
+        fiberAmberAtAp2,
+        actedHoverGridNull,
+        actedHoverArcCount,
+        cleanupBtnText,
+        cleanupBtnHasClass,
+        endTurnHighlighted,
+        noAutoJumpOnEmptyPrimary,
+        tabCyclesCleanup,
+        rightBorderPct,
+        rightFlankUnitClickable
+      };
+    });
+
+    assert.ok(step23Check.ruMaxRight <= 1268, `Russian #cmd-bar at 1280x720 must keep >= 12px margin (<= 1268), got ${step23Check.ruMaxRight}`);
+    assert.ok(step23Check.ruRecVisible, 'Expected ⏺ Запись visible and unclipped on RU 1280x720 header');
+    assert.ok(step23Check.morVsTnkExpected <= 11 && step23Check.morVsTnkMax <= 11, `Mortar preview vs tnk must be <= 11 HP, got exp=${step23Check.morVsTnkExpected} max=${step23Check.morVsTnkMax}`);
+    assert.ok(step23Check.morVsTnkCalloutDmg <= 11, `Mortar В ПРИЦЕЛЕ callout vs tnk must be <= 11 HP, got ${step23Check.morVsTnkCalloutDmg}`);
+    assert.ok(step23Check.morVsTnkActual <= 11 && step23Check.morVsTnkActual >= 6, `Mortar actual dmg vs tnk must be in 6..11 HP, got ${step23Check.morVsTnkActual}`);
+    assert.ok(step23Check.morVsApcActual >= step23Check.morVsApcMin && step23Check.morVsApcActual <= step23Check.morVsApcMax, `Mortar actual dmg vs apc (${step23Check.morVsApcActual}) must match preview range [${step23Check.morVsApcMin}, ${step23Check.morVsApcMax}]`);
+    assert.ok(step23Check.multiOwSumMatch, `Expected 2+ Overwatch events with exact HP delta sum, got count=${step23Check.multiOwCount}`);
+    assert.equal(step23Check.fiberGreenAtAp2, 0, `fpv_fiber at ap === fireApCost must have 0 green tiles, got ${step23Check.fiberGreenAtAp2}`);
+    assert.ok(step23Check.fiberAmberAtAp2 > 0, 'fpv_fiber at ap === fireApCost must have amber sprint tiles');
+    assert.ok(step23Check.actedHoverGridNull && step23Check.actedHoverArcCount === 0, `Already-fired unit must NEVER draw hover attack arcs: gridNull=${step23Check.actedHoverGridNull}, arcs=${step23Check.actedHoverArcCount}`);
+    assert.ok(step23Check.cleanupBtnText.includes('Доводка (2) [Tab]') && step23Check.cleanupBtnHasClass, `Expected muted Доводка (2) [Tab] button when Round 1 empty, got: "${step23Check.cleanupBtnText}"`);
+    assert.ok(step23Check.endTurnHighlighted, 'Expected End Turn button highlighted when Round 1 empty');
+    assert.ok(step23Check.noAutoJumpOnEmptyPrimary, 'Must NOT auto-jump to Round 2 when Round 1 empties');
+    assert.ok(step23Check.tabCyclesCleanup, 'Tab must cycle Round 2 (Cleanup) squads');
+    assert.ok(step23Check.rightBorderPct >= 80, `Right flank viewport clamp failed (too much grey void on right): map right border at ${step23Check.rightBorderPct}% of canvas width`);
+    assert.ok(step23Check.rightFlankUnitClickable, 'Right flank squad must remain visible and clickable inside viewport after clamp');
+    console.log('[step2-smoke] 4.6. All Step 2.3 Final Repair checks PASS:', JSON.stringify(step23Check));
 
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');

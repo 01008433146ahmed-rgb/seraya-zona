@@ -8769,15 +8769,16 @@ button, select {
   }
 }
 
-/* Compact 1280x720 & 1366x768 laptop tier (<= 1420px): 100% of #cmd-bar fits inside 1280px with zero clipping! */
+/* Compact 1280x720 & 1366x768 laptop tier (<= 1420px): 100% of RU #cmd-bar fits inside 1280px with >= 12px margin! */
 @media (max-width: 1420px) {
-  #cmd-bar {
+  #cmd-bar,
+  #game-screen.simple-ui #cmd-bar {
     min-height: 36px;
-    padding: 2px 4px;
-    gap: 2px;
+    padding: 2px 14px !important;
+    gap: 2px !important;
   }
   #cmd-bar .cmd-brand {
-    font-size: 9.5px !important;
+    font-size: 9px !important;
     letter-spacing: 0 !important;
     margin-right: 0;
   }
@@ -8786,8 +8787,8 @@ button, select {
   #game-screen.simple-ui #btn-easy-next,
   #game-screen.simple-ui #btn-end-turn,
   #game-screen #btn-end-turn {
-    font-size: 10px !important;
-    padding: 2.5px 4.5px !important;
+    font-size: 9.5px !important;
+    padding: 2px 4px !important;
   }
   #cmd-bar #hud-active-units {
     display: none !important;
@@ -8798,23 +8799,35 @@ button, select {
     gap: 2px;
   }
   #cmd-bar .autobattle-doc-select {
-    height: 23px;
-    padding: 1px 3px;
-    font-size: 9.5px;
-    max-width: 96px;
+    height: 22px;
+    padding: 1px 2px;
+    font-size: 9px;
+    max-width: 86px;
   }
   #cmd-bar #select-etalon-seed {
-    max-width: 74px;
+    max-width: 68px;
   }
   #cmd-bar #select-defense-preset {
-    max-width: 96px;
+    max-width: 92px;
   }
   #cmd-bar #select-autobattle-doc {
-    max-width: 88px;
+    max-width: 82px;
   }
   #cmd-bar #btn-deploy-vanguard {
-    max-width: 138px;
+    max-width: 122px;
   }
+}
+
+.cbar-btn.cbar-btn-cleanup {
+  background: rgba(30, 41, 59, 0.84) !important;
+  border-color: rgba(148, 163, 184, 0.62) !important;
+  color: #cbd5e1 !important;
+  opacity: 0.86;
+}
+.cbar-btn.cbar-btn-cleanup:hover:not(:disabled) {
+  opacity: 1;
+  border-color: #fbbf24 !important;
+  color: #fef3c7 !important;
 }
 
 .bar-fill-spend {
