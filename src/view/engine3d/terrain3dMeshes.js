@@ -754,16 +754,16 @@ function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
       }
     );
   }
-  // Two asymmetric glowing embers inside the scorched pocket
-  mb.addBox(cx + 0.06, baseY + 0.035, cz - 0.04, 0.18, 0.028, 0.14, [0.88, 0.34, 0.07], {
+  // Two asymmetric charred ash/slag pockets inside the crater (ZERO permanent orange glow patches!)
+  mb.addBox(cx + 0.06, baseY + 0.032, cz - 0.04, 0.18, 0.024, 0.14, [0.13, 0.12, 0.11], {
     rotY: seed * 3.1,
-    spec: 0.08,
-    heat: 0.94
-  });
-  mb.addBox(cx - 0.11, baseY + 0.032, cz + 0.08, 0.12, 0.024, 0.10, [0.76, 0.26, 0.05], {
-    rotY: seed * 5.4,
     spec: 0.06,
-    heat: 0.86
+    heat: 0.18
+  });
+  mb.addBox(cx - 0.11, baseY + 0.028, cz + 0.08, 0.12, 0.020, 0.10, [0.10, 0.095, 0.09], {
+    rotY: seed * 5.4,
+    spec: 0.05,
+    heat: 0.14
   });
   if (fireAnchors) {
     fireAnchors.push({ x: cx, y: baseY + 0.20, z: cz, intensity: 0.42, smoke: true });

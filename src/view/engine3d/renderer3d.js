@@ -3084,8 +3084,11 @@ export class Renderer3D {
           this.vfx.spawnExplosion(gx, gy + 0.55, gz, g.killed ? 1.50 : 1.05, cookoff);
         }
         if (g.killed) {
+          const gDefW = UNIT_TYPES[g.typeId];
+          const isVehicleWreck = gDefW && (gDefW.chassis === 'tracked' || gDefW.chassis === 'wheeled');
           const hasAlready = this._burntWrecks.some((w) => w.x === g.x && w.y === g.y);
-          if (!hasAlready) {
+          const hasInState = Array.isArray(state.wrecks) && state.wrecks.some((w) => w && w.x === g.x && w.y === g.y);
+          if (isVehicleWreck && !hasAlready && !hasInState) {
             this._burntWrecks.push({
               typeId: g.typeId,
               faction: g.faction,
@@ -3688,8 +3691,11 @@ export class Renderer3D {
     }
 
     // Persistent Battlefield Memory: render ALL charred armored wrecks stored in state.wrecks
-    // Step 1.5: Explosion flash fades out within 1.2s -> leaves ONLY dark charred hull + light grey smoke (ZERO permanent orange rings/glow!).
+    // Step 1.6: BOTH orange shader scars (`uScar0..3`) AND explosion flash billboards strictly fade out within 1.2s
+    // -> after 1.2s leaves ONLY dark charred soot hull + subtle grey smoke (ZERO permanent orange patches!).
     const persistentWrecks = Array.isArray(state.wrecks) ? state.wrecks : [];
+    const persistentWreckTiles = new Set();
+    const coldZeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
     this._wreckClockMs = (this._wreckClockMs || 0) + effDtMs;
     this._wreckSmokeAccum += effDtMs;
     const emitWreckSmoke = this._wreckSmokeAccum >= 240;
@@ -3697,10 +3703,10 @@ export class Renderer3D {
     this._activeWreckOrangeGlowCount = 0;
 
     if (persistentWrecks.length > 0) {
-      const charredScars = [[0, 0.4, 0, 1.5], [0.25, 0.2, 0.15, 1.1], [0, 0, 0, 0], [0, 0, 0, 0]];
       for (let wi = 0; wi < persistentWrecks.length; wi++) {
         const w = persistentWrecks[wi];
         if (!w || !isInBounds(state, w.x, w.y)) continue;
+        persistentWreckTiles.add(`${w.x},${w.y}`);
         // Never show a burnt wreck BEFORE its live pre-strike ghost has detonated!
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
         if (!revealAll && fog?.[w.y]?.[w.x] === 1) continue;
@@ -3709,6 +3715,10 @@ export class Renderer3D {
           this._wreckSeenAtMs.set(wKey, this._wreckClockMs);
         }
         const ageMs = Math.max(0, this._wreckClockMs - (this._wreckSeenAtMs.get(wKey) || 0));
+        const flashFade = ageMs < 1200 ? Math.max(0, 1 - ageMs / 1200) : 0;
+        const wreckScars = flashFade > 0.01
+          ? [[0, 0.4, 0, 0.85 * flashFade], [0.22, 0.2, 0.14, 0.55 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
+          : coldZeroScars;
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
@@ -3724,10 +3734,10 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.18, 0.16, 0.15] });
+          unitDrawCalls.push({ buf, model, scars: wreckScars, tint: [0.16, 0.15, 0.15] });
           shadowDrawList.push({ buf, model });
         }
-        // Light grey smoke drift + brief 1.2s detonation fadeout (0 eternal orange circles!)
+        // Light grey smoke drift + brief 1.2s detonation fadeout (0 eternal orange circles or glowing scars!)
         if (this.vfx) {
           if (emitWreckSmoke) {
             this.vfx._pushParticle({
@@ -3753,11 +3763,12 @@ export class Renderer3D {
               a0: 0.44, a1: 0.0
             });
           }
-          if (ageMs < 1200) {
-            const fade = Math.max(0, 1 - ageMs / 1200);
+          if (flashFade > 0.01) {
             this._activeWreckOrangeGlowCount++;
-            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.62 * (0.45 + 0.55 * fade), 1, 1.0, 0.42, 0.10, (isFlir ? 0.65 : 0.40) * fade, 0, true);
+            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.62 * (0.45 + 0.55 * flashFade), 1, 1.0, 0.42, 0.10, (isFlir ? 0.65 : 0.40) * flashFade, 0, true);
           }
+        } else if (flashFade > 0.01) {
+          this._activeWreckOrangeGlowCount++;
         }
       }
     }
@@ -3782,16 +3793,21 @@ export class Renderer3D {
       }
     }
 
-    // Draw persistent smoldering charred 3D wrecks left behind right after vehicle destruction (with live flame & black smoke!)
+    // Draw fallback charred 3D vehicle wrecks (only when not already covered by state.wrecks; 1.2s flash cutoff!)
     if (this._burntWrecks.length > 0) {
       const nextWrecks = [];
-      const charredScars = [[0, 0.4, 0, 1.4], [0.25, 0.2, 0.15, 1.0], [0, 0, 0, 0], [0, 0, 0, 0]];
       for (let wi = 0; wi < this._burntWrecks.length; wi++) {
         const w = this._burntWrecks[wi];
         w.elapsed += effDtMs;
         if (!w.persistent && w.elapsed >= w.duration) continue;
+        // Deduplicate against state.wrecks so no tile ever gets double-drawn or double-lit
+        if (persistentWreckTiles.has(`${w.x},${w.y}`)) continue;
         nextWrecks.push(w);
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
+        const flashFade = (w.elapsed || 0) < 1200 ? Math.max(0, 1 - (w.elapsed || 0) / 1200) : 0;
+        const burntScars = flashFade > 0.01
+          ? [[0, 0.4, 0, 0.82 * flashFade], [0.22, 0.2, 0.14, 0.52 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
+          : coldZeroScars;
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wRig = getUnitRig3D(w.typeId, w.faction);
         const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.08, w.yaw, -0.06, 0.94, 0.88, 0.94);
@@ -3805,7 +3821,7 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: charredScars, tint: [0.21, 0.18, 0.16] });
+          unitDrawCalls.push({ buf, model, scars: burntScars, tint: [0.16, 0.15, 0.15] });
           shadowDrawList.push({ buf, model });
         }
         if (this.vfx) {
@@ -3833,12 +3849,13 @@ export class Renderer3D {
               a0: 0.44, a1: 0.0
             });
           }
-          // Step 1.5: Explosion glow strictly fades out over 1.2s — NO permanent bright orange pancakes on dead hulls!
-          if ((w.elapsed || 0) < 1200) {
-            const fade = Math.max(0, 1 - (w.elapsed || 0) / 1200);
+          // Step 1.6: Explosion glow & scar emission strictly fade out over 1.2s — ZERO permanent bright orange patches!
+          if (flashFade > 0.01) {
             this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
-            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.65 * (0.45 + 0.55 * fade), 1, 1.0, 0.44, 0.10, (isFlir ? 0.68 : 0.42) * fade, 0, true);
+            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.65 * (0.45 + 0.55 * flashFade), 1, 1.0, 0.44, 0.10, (isFlir ? 0.68 : 0.42) * flashFade, 0, true);
           }
+        } else if (flashFade > 0.01) {
+          this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
         }
       }
       this._burntWrecks = nextWrecks;

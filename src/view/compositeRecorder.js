@@ -572,9 +572,17 @@ export class CompositeHudRecorder {
       const rp = { ...(ev?.params || {}) };
       if (rp.targetKey) rp.target = t(lang, rp.targetKey);
       if (rp.unitKey) rp.unit = t(lang, rp.unitKey);
+      if (rp.detailKey) rp.detail = t(lang, rp.detailKey);
+      else if (rp.badgeKey) rp.detail = t(lang, rp.badgeKey);
+      if (rp.badgeKey) rp.badge = t(lang, rp.badgeKey);
+      if (rp.dirKey) rp.dir = t(lang, rp.dirKey);
       if (rp.attacker && String(rp.attacker).includes('.')) rp.attacker = t(lang, rp.attacker);
       if (rp.target && String(rp.target).includes('.')) rp.target = t(lang, rp.target);
-      const lineTxt = ev?.key ? t(lang, ev.key, rp) : (ev?.text || '');
+      const rawLine = ev?.key ? t(lang, ev.key, rp) : (ev?.text || '');
+      const lineTxt = String(rawLine)
+        .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
+        .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
+        .trim();
       const formatted = `T${ev?.turn || turnNum}: ${lineTxt}`.slice(0, 62);
       ctx.fillStyle = ev?.isTurningPoint ? '#fde047' : '#e2e8f0';
       ctx.fillText(formatted, lx + 12, ly + 27 + li * 22);
