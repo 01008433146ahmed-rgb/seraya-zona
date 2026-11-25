@@ -5,11 +5,14 @@
 // Sidechain Ducking on combat & -28 dB ambient buses during radio comms.
 // ═══════════════════════════════════════════════════════════════════════
 
-const DUCK_LINEAR_GAIN = Math.pow(10, -2.5 / 20); // Subtle -2.5 dB (~0.750) sidechain ducking so explosions dominate monitor speakers!
-const AMBIENT_BED_GAIN = 0.24; // Subtle urban ambient sub-layers bypassing combatBus
-const IMPACT_BUS_GAIN = 1.24; // Pre-compressor punch scaling into combatBus
-const COMBAT_MAKEUP_GAIN = Math.pow(10, 15 / 20); // +15 dB (~5.623x) makeup gain on compressed+soft-clipped combat bus
-const DEFAULT_RADIO_VOLUME = 0.65; // ~ -19.5 LUFS radio speech balance under -3..-2 dBFS blasts
+const DUCK_LINEAR_GAIN = Math.pow(10, -7.5 / 20); // Clear -7.5 dB sidechain ducking so radio reports always cut through explosions!
+const AMBIENT_BED_GAIN = 0.22; // Subtle urban ambient sub-layers bypassing combatBus
+const IMPACT_BUS_GAIN = 0.78; // Clean pre-limiter impact headroom (zero digital clipping!)
+const COMBAT_MAKEUP_GAIN = Math.pow(10, 2.5 / 20); // Clean +2.5 dB makeup gain (replaces clipping +15 dB overdrive)
+const SUB_OSC_ATTEN_LINEAR = Math.pow(10, -8.0 / 20); // -8 dB attenuation on sub-bass oscillator to remove mud/clipping
+const EXPLOSION_LIMITER_THRESHOLD_DB = -3.5; // Hard -3.5 dBFS explosion bus ceiling so radio voice stays intelligible
+const EXPLOSION_HPF_HZ = 65; // 65 Hz highpass filter on explosion bus removes sub-sonic rumble & distortion
+const DEFAULT_RADIO_VOLUME = 0.85; // Crisp radio speech clarity over -3.5 dBFS mastered blasts
 
 function clampPan(pan) {
   const n = Number(pan);
@@ -161,33 +164,33 @@ export class SoundEngine {
       if (!this.ctx) {
         this.ctx = new AudioCtx();
         this.noiseBuffer = this._createNoiseBuffer(2.4);
-        this._satCurve = this._createSaturationCurve(2.6);
+        this._satCurve = this._createSaturationCurve(1.25);
 
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = (this.muted || this.audioMode === 'off')
           ? 0
-          : Math.max(0.05, this.masterVolume) * 0.96;
+          : Math.max(0.05, this.masterVolume) * 0.94;
 
-        // Subtle -2.5 dB sidechain ducking bus on combat & ambient beds during radio speech
+        // Clean -7.5 dB sidechain ducking bus on combat & ambient beds during radio speech
         this.duckingBus = this.ctx.createGain();
         this.duckingBus.gain.value = this._duckRefCount > 0 ? DUCK_LINEAR_GAIN : 1.0;
 
-        // Tight Combat Mastering Bus: DynamicsCompressor + WaveShaper soft-clip + +15 dB makeupGain
+        // Clean Combat Mastering Bus: DynamicsCompressor + gentle WaveShaper soft-clip + +2.5 dB makeupGain
         this.combatBus = this.ctx.createGain();
         this.combatBus.gain.value = 1.0;
         this._combatShaper = this.ctx.createWaveShaper();
-        this._combatShaper.curve = this._createSaturationCurve(1.85);
+        this._combatShaper.curve = this._createSaturationCurve(1.15);
         this._combatShaper.oversample = '2x';
         this.combatMakeupGain = this.ctx.createGain();
         this.combatMakeupGain.gain.value = COMBAT_MAKEUP_GAIN;
 
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const cComp = this.ctx.createDynamicsCompressor();
-          cComp.threshold.value = -22;
-          cComp.knee.value = 10;
-          cComp.ratio.value = 6.5;
-          cComp.attack.value = 0.002;
-          cComp.release.value = 0.13;
+          cComp.threshold.value = -16;
+          cComp.knee.value = 12;
+          cComp.ratio.value = 4.0;
+          cComp.attack.value = 0.003;
+          cComp.release.value = 0.14;
           this.combatBus.connect(cComp);
           cComp.connect(this._combatShaper);
           this._combatCompressor = cComp;
@@ -198,13 +201,33 @@ export class SoundEngine {
         this.combatMakeupGain.connect(this.duckingBus);
 
         this.sfxBus = this.ctx.createGain();
-        this.sfxBus.gain.value = 1.0;
+        this.sfxBus.gain.value = 0.88;
 
+        // Dedicated Explosion / Impact Bus: 65 Hz Highpass -> -3.5 dBFS brickwall limiter -> combatBus
         this.impactBus = this.ctx.createGain();
         this.impactBus.gain.value = IMPACT_BUS_GAIN;
+        this._impactHighpass = this.ctx.createBiquadFilter();
+        this._impactHighpass.type = 'highpass';
+        this._impactHighpass.frequency.value = EXPLOSION_HPF_HZ;
+        this._impactHighpass.Q.value = 0.707;
+        this.impactBus.connect(this._impactHighpass);
+
+        if (typeof this.ctx.createDynamicsCompressor === 'function') {
+          const impLim = this.ctx.createDynamicsCompressor();
+          impLim.threshold.value = EXPLOSION_LIMITER_THRESHOLD_DB;
+          impLim.knee.value = 2.5;
+          impLim.ratio.value = 20.0;
+          impLim.attack.value = 0.001;
+          impLim.release.value = 0.085;
+          this._impactHighpass.connect(impLim);
+          impLim.connect(this.combatBus);
+          this._impactLimiter = impLim;
+        } else {
+          this._impactHighpass.connect(this.combatBus);
+        }
 
         this.camBus = this.ctx.createGain();
-        this.camBus.gain.value = 0.92;
+        this.camBus.gain.value = 0.84;
 
         this.uiBus = this.ctx.createGain();
         this.uiBus.gain.value = 0.45;
@@ -212,12 +235,11 @@ export class SoundEngine {
         this.ambientBus = this.ctx.createGain();
         this.ambientBus.gain.value = AMBIENT_BED_GAIN;
 
-        // Radio bus sits at 0.65 (~ -19.5 LUFS) bypassing duckingBus while combat thunders at -3..-2 dBFS!
+        // Radio bus sits clearly at 0.85 bypassing duckingBus while combat ducks -7.5 dB & explosions cap at -3.5 dBFS!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
         this.sfxBus.connect(this.combatBus);
-        this.impactBus.connect(this.combatBus);
         this.camBus.connect(this.combatBus);
         this.ambientBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
@@ -226,9 +248,9 @@ export class SoundEngine {
 
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
-          comp.threshold.value = -2.8;
-          comp.knee.value = 4;
-          comp.ratio.value = 16.0;
+          comp.threshold.value = EXPLOSION_LIMITER_THRESHOLD_DB;
+          comp.knee.value = 3;
+          comp.ratio.value = 18.0;
           comp.attack.value = 0.001;
           comp.release.value = 0.09;
           this.masterGain.connect(comp);
@@ -366,7 +388,7 @@ export class SoundEngine {
     }
   }
 
-  /** @private Create a saturated sub-bass punch node chain into `dest`. */
+  /** @private Create a clean -8 dB attenuated sub-bass punch node chain into `dest` (zero rumble clipping). */
   _playSaturatedSubImpact(startTime, dur, freqStart, freqEnd, peakGain, dest) {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -376,19 +398,20 @@ export class SoundEngine {
     const g = ctx.createGain();
 
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(Math.max(42, freqStart), startTime);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(28, freqEnd), startTime + dur * 0.88);
+    osc.frequency.setValueAtTime(Math.max(68, freqStart), startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(58, freqEnd), startTime + dur * 0.88);
 
     if (this._satCurve) {
       shaper.curve = this._satCurve;
       shaper.oversample = '2x';
     }
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(145, startTime);
-    lp.frequency.exponentialRampToValueAtTime(62, startTime + dur);
+    lp.frequency.setValueAtTime(165, startTime);
+    lp.frequency.exponentialRampToValueAtTime(75, startTime + dur);
 
+    const safePeak = Math.max(0.01, peakGain * SUB_OSC_ATTEN_LINEAR);
     g.gain.setValueAtTime(0.001, startTime);
-    g.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+    g.gain.linearRampToValueAtTime(safePeak, startTime + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0008, startTime + dur);
 
     osc.connect(shaper);

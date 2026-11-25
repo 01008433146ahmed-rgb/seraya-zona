@@ -35,6 +35,7 @@ import { UnitManager } from './core/units.js';
 import { CombatSystem } from './core/combat.js';
 import { AIController } from './core/ai.js';
 import { Renderer } from './view/renderer.js';
+import { CompositeHudRecorder } from './view/compositeRecorder.js';
 import { soundEngine } from './view/sound.js';
 import { radioQueue, stripDuplicateRadioPrefix } from './view/radioQueue.js';
 import { UIManager } from './view/ui.js';
@@ -242,6 +243,7 @@ export class GameLoop {
 
     this._lastHoverKey = '';
     this._lastHoverScreen = { x: 0, y: 0 };
+    this._compositeRecorder = new CompositeHudRecorder();
     this._undoStep = null;
     this._lastStrikeReplay = null;
     this._turnHistory = [];
@@ -5264,6 +5266,9 @@ export class GameLoop {
       this.uiState.hoveredEnemy = null;
       this.uiState.hoverAttackRangeGrid = null;
       this.uiState.hoverOverwatchThreats = null;
+      this.uiState.hoverIncomingFireFan = null;
+      this.uiState.hoverArmorShieldProvider = null;
+      this.uiState.hoverReachableMove = false;
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
       this.uiState.hoverSmokeTiles = null;
@@ -5283,6 +5288,9 @@ export class GameLoop {
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
     this.uiState.reconHoverTiles = null;
     this.uiState.hoverOverwatchThreats = null;
+    this.uiState.hoverIncomingFireFan = null;
+    this.uiState.hoverArmorShieldProvider = null;
+    this.uiState.hoverReachableMove = false;
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
     this.uiState.hoverSmokeTiles = null;
@@ -5380,10 +5388,59 @@ export class GameLoop {
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;
-        // Pre-click blueprint telemetry: Overwatch danger & Armor Shielding at hovered move tile!
+        // Pre-click blueprint telemetry: Full Incoming Fire Fan, Overwatch danger & Armor Shielding link at hovered move tile!
+        this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
         const owThreats = MapEngine.getOverwatchThreatsForTile(s, su, x, y, { visibleOnly: true }) || [];
         this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
-        this.uiState.hoverArmorShielded = MapEngine.isArmorShieldedAt(s, su, x, y);
+        const owWatcherIds = new Set(owThreats.map((w) => w.watcherId));
+        const armorShieldedHere = MapEngine.isArmorShieldedAt(s, su, x, y);
+        this.uiState.hoverArmorShielded = armorShieldedHere;
+        let shieldProvider = null;
+        if (armorShieldedHere) {
+          const prov = getAliveUnits(s, 'player').find(
+            (a) => a.uid !== su.uid && a.embarkedInId == null && (a.typeId === 'tnk' || a.typeId === 'apc') && Math.abs(a.x - x) + Math.abs(a.y - y) === 1
+          );
+          if (prov) shieldProvider = { unitId: prov.uid, typeId: prov.typeId, x: prov.x, y: prov.y };
+        }
+        this.uiState.hoverArmorShieldProvider = shieldProvider;
+
+        // Compute ALL visible/discovered enemies whose firing envelope (range + clear LOS) covers (x, y)!
+        const fan = [];
+        const visEnemiesAll = getAliveUnits(s, 'enemy').filter((e) => {
+          if (!e || !e.alive || e.embarkedInId != null) return false;
+          const eFog = s.fog?.player?.[e.y]?.[e.x] === 1;
+          return Boolean(e.spotted || (!eFog && e.concealedFor?.player !== true));
+        });
+        for (let ei = 0; ei < visEnemiesAll.length; ei++) {
+          const e = visEnemiesAll[ei];
+          const ed = getUnitType(e.typeId);
+          if (!ed || (ed.damage || 0) <= 0 || (ed.range || 0) <= 0 || (ed.range || 0) >= 50) continue;
+          if (e.ammo != null && e.ammo <= 0) continue;
+          if (e.battery != null && e.battery <= 0) continue;
+          const rEff = CombatSystem.getEffectiveAttackRange(s, e);
+          const distE = Math.abs(e.x - x) + Math.abs(e.y - y);
+          if (distE < (rEff.minRange || 0) || distE > (rEff.maxRange || ed.range || 1)) continue;
+          const isIndirect = Boolean(
+            ed.abilities?.includes('indirect') ||
+            ed.chassis === 'air_low' ||
+            ed.chassis === 'air_high' ||
+            (ed.category === 'drone' && ed.chassis !== 'naval')
+          );
+          if (!isIndirect && !MapEngine.hasLos(s, e.x, e.y, x, y)) continue;
+          const isHeavy = e.typeId === 'tnk' || e.typeId === 'atg' || e.typeId === 'mrl' || e.typeId === 'hel';
+          fan.push({
+            unitId: e.uid,
+            typeId: e.typeId,
+            x: e.x,
+            y: e.y,
+            dist: distE,
+            isHeavy,
+            isIndirect,
+            isOverwatch: owWatcherIds.has(e.uid)
+          });
+        }
+        fan.sort((a, b) => Number(b.isOverwatch) - Number(a.isOverwatch) || Number(b.isHeavy) - Number(a.isHeavy) || a.dist - b.dist);
+        this.uiState.hoverIncomingFireFan = fan.length > 0 ? fan : null;
         const threats = this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player');
         const safe = !(threats?.[y]?.[x] > 0);
         const def = getUnitType(su.typeId);
@@ -5514,6 +5571,11 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
+      this._compositeRecorder?.setCursorPosition(
+        sx / Math.max(1, rect.width),
+        sy / Math.max(1, rect.height),
+        true
+      );
       // Stage 3: Gentle optional mouse steering during live In-World 3D FPV Strike Cam!
       if (this.renderer.renderer3d?.isFpvCamActive?.()) {
         const nx = (sx / Math.max(1, rect.width)) * 2 - 1;
@@ -5566,6 +5628,11 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
+      this._compositeRecorder?.setCursorPosition(
+        sx / Math.max(1, rect.width),
+        sy / Math.max(1, rect.height),
+        true
+      );
       const tile = this._resolveAdviceAwareTile(sx, sy, false);
       if (tile) {
         this._handleMapClick(tile.x, tile.y, sx, sy, { altKey: Boolean(e.altKey) });
@@ -7128,77 +7195,53 @@ export class GameLoop {
   }
 
   toggleRunRecording() {
-    if (this._runRecorder && this._runRecorder.state === 'recording') {
-      try {
-        this._runRecorder.stop();
-      } catch (_) {}
+    if (this._compositeRecorder?.active) {
+      this._compositeRecorder.stop();
       return false;
     }
     if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
       soundEngine.playAlert('warn');
       return false;
     }
-    const cv2d = document.getElementById('game-canvas');
-    const cv3d = document.getElementById('game-canvas-3d');
-    const use3d = Boolean(cv3d && !cv3d.classList.contains('hidden') && cv3d.width > 0 && cv3d.height > 0);
-    const srcCanvas = use3d ? cv3d : cv2d;
-    if (!srcCanvas || typeof srcCanvas.captureStream !== 'function') {
-      soundEngine.playAlert('warn');
-      return false;
-    }
+    let audioStream = null;
     try {
-      const videoStream = srcCanvas.captureStream(24);
-      const tracks = [...videoStream.getVideoTracks()];
-      try {
-        const audioStream = soundEngine.enableRecordingTap?.();
-        if (audioStream) {
-          for (const at of audioStream.getAudioTracks()) tracks.push(at);
-        }
-      } catch (_) {}
-      const mixedStream = new MediaStream(tracks);
-      const candidates = [
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm'
-      ];
-      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const recOpts = { videoBitsPerSecond: 1200000 };
-      if (mimeType) recOpts.mimeType = mimeType;
-      const chunks = [];
-      const recorder = new MediaRecorder(mixedStream, recOpts);
-      const startedAt = Date.now();
-      this._runRecorder = recorder;
-      this._runRecordChunks = chunks;
-      this.uiState.recordingActive = true;
-      this.uiState.recordingSeconds = 0;
-      if (this._runRecordTimer) clearInterval(this._runRecordTimer);
-      this._runRecordTimer = setInterval(() => {
+      audioStream = soundEngine.enableRecordingTap?.() || null;
+    } catch (_) {}
+
+    const getContext = () => ({
+      state: this.state,
+      uiState: this.uiState,
+      renderer: this.renderer,
+      canvas3d: document.getElementById('game-canvas-3d'),
+      canvas2d: document.getElementById('game-canvas')
+    });
+
+    const started = this._compositeRecorder.start({
+      audioStream,
+      getContext,
+      onTick: (sec) => {
         if (!this.uiState.recordingActive) return;
-        this.uiState.recordingSeconds = Math.floor((Date.now() - startedAt) / 1000);
-        if (this.state) this.ui.updateHud(this.state, this.uiState);
-      }, 500);
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = () => {
-        if (this._runRecordTimer) {
-          clearInterval(this._runRecordTimer);
-          this._runRecordTimer = null;
+        if (this.uiState.recordingSeconds !== sec) {
+          this.uiState.recordingSeconds = sec;
+          if (this.state) this.ui.updateHud(this.state, this.uiState);
         }
+      },
+      onFinish: (info) => {
         this.uiState.recordingActive = false;
-        const blobType = recorder.mimeType || mimeType || 'video/webm';
-        const blob = new Blob(chunks, { type: blobType });
-        const url = URL.createObjectURL(blob);
+        const url = info?.blob ? URL.createObjectURL(info.blob) : '';
         this._lastRecordedRun = {
-          size: blob.size,
-          type: blob.type || blobType,
-          chunksCount: chunks.length,
-          durationSec: Math.max(0.1, (Date.now() - startedAt) / 1000),
-          blobUrl: url
+          size: info?.size || 0,
+          type: info?.type || 'video/webm',
+          chunksCount: info?.chunksCount || 0,
+          durationSec: info?.durationSec || 0,
+          frames: info?.frames || 0,
+          width: info?.width || 1280,
+          height: info?.height || 720,
+          fps: info?.fps || 15,
+          blobUrl: url,
+          blob: info?.blob || null
         };
-        if (blob.size > 0) {
+        if (info?.blob && info.blob.size > 0 && !window.__gzSkipRecordDownload) {
           const a = document.createElement('a');
           a.href = url;
           a.download = `greyzone_run_${this.state?.scenarioId || 'battle'}_s${this.state?.rngSeed || 0}.webm`;
@@ -7206,19 +7249,19 @@ export class GameLoop {
           a.click();
           setTimeout(() => a.remove(), 120);
         }
-        for (const tr of videoStream.getTracks()) tr.stop();
-        this._runRecorder = null;
         if (this.state) this.ui.updateHud(this.state, this.uiState);
-      };
-      recorder.start(250);
-      if (this.state) this.ui.updateHud(this.state, this.uiState);
-      return true;
-    } catch (err) {
-      console.warn('[RecordRun] failed to start MediaRecorder:', err);
+      }
+    });
+
+    if (!started) {
+      soundEngine.playAlert('warn');
       this.uiState.recordingActive = false;
-      this._runRecorder = null;
       return false;
     }
+    this.uiState.recordingActive = true;
+    this.uiState.recordingSeconds = 0;
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    return true;
   }
 
   _formatAutoDecisionStatus(decision) {
@@ -7786,6 +7829,15 @@ export class GameLoop {
             this._tickCinemaDemo();
           }
           this.renderer.render(this.state, this.uiState);
+          if (this._compositeRecorder?.active) {
+            this._compositeRecorder.renderCompositeFrame({
+              state: this.state,
+              uiState: this.uiState,
+              renderer: this.renderer,
+              canvas3d: document.getElementById('game-canvas-3d'),
+              canvas2d: document.getElementById('game-canvas')
+            });
+          }
           if (
             this._pendingVictoryAfterFpv &&
             !this.renderer.renderer3d?.isFpvCamActive?.() &&
