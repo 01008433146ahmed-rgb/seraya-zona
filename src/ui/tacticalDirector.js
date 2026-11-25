@@ -1172,10 +1172,12 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
       }
     }
 
-    const apAfter = Math.max(0, Number(((unit.ap || 0) - (m.cost || 0)).toFixed(2)));
-    const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+    const moveCost = Number.isFinite(m.cost) ? m.cost : 1;
+    const apAfter = Math.max(0, Number(((unit.ap || 0) - moveCost).toFixed(2)));
+    const fireApCost = uDef?.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+    const hasFired = Boolean(unit.acted || unit.attacked);
     const canStillFireNow = Boolean(
-      !unit.acted &&
+      !hasFired &&
       (uDef?.damage || 0) > 0 &&
       (uDef?.range || 0) > 0 &&
       (unit.ammo == null || unit.ammo > 0) &&
@@ -1183,7 +1185,7 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     );
     const canFireAfterMove = canStillFireNow && apAfter >= fireApCost - 1e-6;
     const isSprintNoFire = canStillFireNow && tier !== 'forbidden' && apAfter < fireApCost - 1e-6;
-    const postSalvoCalm = Boolean(isFireSupportCrew(unit) && unit.acted && tier !== 'forbidden');
+    const postSalvoCalm = Boolean(isFireSupportCrew(unit) && hasFired && tier !== 'forbidden');
     if (postSalvoCalm) {
       tier = 'post_salvo_calm';
     }
@@ -1781,7 +1783,13 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
  *   - it cannot use a meaningful special ability (smoke / supply / recon / EW / engineer / unload), AND
  *   - either `ap <= 1` OR it has 0 reachable move tiles.
  */
-export function hasMeaningfulActions(unit, state, uiState = {}) {
+/**
+ * Round 1 Queue (`isPrimaryReady`):
+ * Squad can fire (`!acted && ap >= fireApCost && ammo > 0` with valid targets),
+ * use a meaningful special action (smoke / supply / recon / EW / engineer / unload),
+ * or still has `ap >= 2` with reachable move tiles.
+ */
+export function isPrimaryReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
   if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
   const def = getUnitType(unit.typeId);
@@ -1799,11 +1807,12 @@ export function hasMeaningfulActions(unit, state, uiState = {}) {
   const rawAp = unit.ap || 0;
   if (rawAp < 1) return false;
 
-  const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+  const hasFired = Boolean(unit.acted || unit.attacked);
+  const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
   const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
   const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
   const canFireNow = Boolean(
-    !unit.acted &&
+    !hasFired &&
     rawAp >= fireApCost - 1e-6 &&
     hasAmmo &&
     hasBattery &&
@@ -1817,10 +1826,11 @@ export function hasMeaningfulActions(unit, state, uiState = {}) {
 
   // Meaningful special abilities (smoke, recon, EW, supply, engineer, cargo unload)
   const ab = def.abilities || [];
-  if (!unit.acted) {
+  if (!hasFired) {
     if (
       (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
       (unit.smokeCooldown || 0) <= 0 &&
+      (unit.smokeCharges == null || unit.smokeCharges > 0) &&
       rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1)
     ) {
       return true;
@@ -1865,10 +1875,41 @@ export function hasMeaningfulActions(unit, state, uiState = {}) {
     if (hasEngineerSpec) return true;
   }
 
-  // Meaningful movement: only if squad still has >= 2 AP (or can still fire after moving) AND has reachable tiles
-  if (rawAp <= 1) return false;
+  // Meaningful movement in Round 1: only if squad still has >= 2 AP AND reachable tiles
+  if (rawAp < 2 - 1e-6) return false;
   const moves = MapEngine.getReachableTiles(state, unit) || [];
   return moves.length > 0;
+}
+
+/**
+ * Round 2 Queue (`isCleanupReady` — manual "Доводка / Cleanup" via Tab or direct map click):
+ * Not in Round 1 (`!isPrimaryReady`), still has `0 < ap <= 1` (or leftover step AP < 2)
+ * and at least one reachable move tile.
+ */
+export function isCleanupReady(unit, state, uiState = {}) {
+  if (!state || state.over || state.activeTeam !== 'player') return false;
+  if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  const heldSet = uiState?.heldUnitIds;
+  if (
+    (heldSet instanceof Set && heldSet.has(unit.uid)) ||
+    (Array.isArray(heldSet) && heldSet.includes(unit.uid))
+  ) {
+    return false;
+  }
+  const conveyorEnabled = uiState?.tactState?.enabled !== false;
+  if (shouldSkipSupplyTruckInQueue(state, unit, { conveyorEnabled })) return false;
+
+  const rawAp = unit.ap || 0;
+  if (rawAp <= 0 || rawAp > 1 + 1e-6) return false;
+  if (isPrimaryReady(unit, state, uiState)) return false;
+  const moves = MapEngine.getReachableTiles(state, unit) || [];
+  return moves.length > 0;
+}
+
+export function hasMeaningfulActions(unit, state, uiState = {}) {
+  return isPrimaryReady(unit, state, uiState);
 }
 
 /**
@@ -1885,7 +1926,7 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
   const rk = String(preview?.reasonKey || '');
   const jammed = Boolean(preview?.jammed && aDef?.controlLink === 'radio');
 
-  if (attacker?.acted || rk === 'fail.already_acted') {
+  if (attacker?.acted || attacker?.attacked || rk === 'fail.already_acted') {
     return {
       reason: 'already_acted',
       reasonParams: {},
@@ -2087,6 +2128,16 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
       let expDmg = Math.round(preview.expectedDamage || aDef.damage || 20);
       if (bonusFn) {
         expDmg += Math.max(0, Math.round(bonusFn(expDmg) || 0));
+        if (attacker.typeId === 'mor') {
+          const eDef = getUnitType(e.typeId);
+          if (eDef && !eDef.staticObj) {
+            if (eDef.id === 'tnk' || (eDef.armor || 0) >= 2) {
+              expDmg = Math.min(Math.min(11, GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 11), expDmg);
+            } else if (eDef.id === 'apc' || eDef.id === 'ifv' || eDef.armor === 1) {
+              expDmg = Math.min(GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25, expDmg);
+            }
+          }
+        }
       }
       // Single source of truth: read `coverPct` directly from CombatSystem.previewAttack!
       const coverPct = Math.round(
@@ -2187,6 +2238,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
  */
 export function computeAttackRangeGrid(state, unit, fromPos = null) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.over) return null;
+  if (fromPos && (unit.acted || unit.attacked)) return null;
   const def = getUnitType(unit.typeId);
   if (!def) return null;
 

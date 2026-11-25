@@ -2471,7 +2471,7 @@ export class UIManager {
       endBtn.disabled = !isPlayerTurn;
       endBtn.classList.toggle('hidden', conveyor5Active);
       endBtn.classList.toggle('end-turn-ready', allDoneReady && !conveyor5Active);
-      endBtn.classList.toggle('end-turn-ready-pulse', begOn && allDoneReady && !conveyor5Active);
+      endBtn.classList.toggle('end-turn-ready-pulse', allDoneReady && !conveyor5Active);
     }
     if (endNudge) {
       endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
@@ -4055,8 +4055,12 @@ export class UIManager {
             const pDef = getUnitType(pu.typeId);
             return pDef && !pDef.staticObj && pu.embarkedInId == null && (pu.ap || 0) >= 1 && !uiState?.heldUnitIds?.has?.(pu.uid);
           }).length;
+      const cleanupSquadCount = typeof uiState?.cleanupSquadCount === 'number'
+        ? uiState.cleanupSquadCount
+        : 0;
+      const totalQueueCount = readySquadCount > 0 ? readySquadCount : cleanupSquadCount;
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
-      if ((!specs.length && readySquadCount <= 0) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && readySquadCount <= 0) || isHiddenMode) {
+      if ((!specs.length && totalQueueCount <= 0) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && totalQueueCount <= 0) || isHiddenMode) {
         centerBar.classList.add('hidden');
         if (isHiddenMode) centerBar.innerHTML = '';
       } else {
@@ -4132,13 +4136,20 @@ export class UIManager {
           btnRow.appendChild(btn);
         }
 
-        // Prominent bottom order-bar Next Squad button: `След. отряд (N) [Tab]`
+        // Bottom order-bar Next Squad / Cleanup button:
+        //   Round 1 (`readySquadCount > 0`): `След. отряд (N) [Tab]`
+        //   Round 2 (`readySquadCount === 0 && cleanupSquadCount > 0`): muted `Доводка (M) [Tab]`
         const nextBtn = document.createElement('button');
         nextBtn.type = 'button';
         nextBtn.id = 'cbar-next-squad';
-        nextBtn.className = `cbar-btn cbar-btn-next-squad${readySquadCount <= 0 ? ' cbar-disabled' : ''}`;
-        nextBtn.disabled = readySquadCount <= 0;
-        nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${t(lang, 'cbar.next_squad', { n: readySquadCount })}</span></span>`;
+        const isCleanupMode = readySquadCount <= 0 && cleanupSquadCount > 0;
+        const canCycle = readySquadCount > 0 || cleanupSquadCount > 0;
+        nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled' : ''}`;
+        nextBtn.disabled = !canCycle;
+        const nextLbl = isCleanupMode
+          ? t(lang, 'cbar.cleanup_squad', { n: cleanupSquadCount })
+          : t(lang, 'cbar.next_squad', { n: readySquadCount });
+        nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${nextLbl}</span></span>`;
         nextBtn.addEventListener('click', () => {
           if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
           this.handlers.onUiClick?.();

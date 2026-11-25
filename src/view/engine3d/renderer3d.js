@@ -2259,7 +2259,7 @@ export class Renderer3D {
     const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
     const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}:${uiState.hoverSprintNoFire ? 1 : 0}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
-    const selApSig = sel ? `${sel.ap || 0}:${sel.acted ? 1 : 0}` : '';
+    const selApSig = sel ? `${sel.ap || 0}:${(sel.acted || sel.attacked) ? 1 : 0}` : '';
     const owThrSig = Array.isArray(uiState.hoverOverwatchThreats)
       ? uiState.hoverOverwatchThreats.map((w) => `${w.x},${w.y}`).join('|')
       : '';
@@ -2570,12 +2570,13 @@ export class Renderer3D {
     };
 
     const isAimFireMode = actMode === 'fire_mode' || actMode === 'fpv_launch';
-    if (selHasAp && !sel.acted && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    const selFired = Boolean(sel && (sel.acted || sel.attacked));
+    if (selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       const dimBase = Boolean(harg) && !isAimFireMode;
       appendRangeBorder(arg.borderTiles, isAimFireMode ? [1.0, 0.44, 0.16] : (dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22]), 0.024);
     }
 
-    if (!isHqMode && selHasAp && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    if (!isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       const sprintMuted = Boolean(uiState.hoverSprintNoFire);
       appendRangeBorder(harg.borderTiles, sprintMuted ? [0.52, 0.56, 0.62] : [0.98, 0.56, 0.16], 0.036);
 

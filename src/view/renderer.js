@@ -30,7 +30,7 @@ import {
 } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { t } from '../i18n.js';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, hasMeaningfulActions } from '../ui/tacticalDirector.js';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js';
 import { hdAtlas } from './hdAssets.js';
 import { webglStrikeEngine } from './webglStrikeEngine.js';
 import { Renderer3D } from './engine3d/renderer3d.js';
@@ -4665,17 +4665,34 @@ export class Renderer {
       const bw = isSel ? 54 : (isEnemy ? 46 : 44);
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 6);
+      const unitPrimary = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        isPrimaryReady(u, state, uiState)
+      );
+      const unitCleanup = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        !unitPrimary &&
+        isCleanupReady(u, state, uiState)
+      );
       const unitExhausted = Boolean(
         !isEnemy &&
         !def?.staticObj &&
-        !hasMeaningfulActions(u, state, uiState)
+        !unitPrimary &&
+        !unitCleanup
       );
       const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel;
       if (dimOtherAlly) markerStats.dimmedAllyBadges++;
+      if (unitCleanup && !isSel) {
+        markerStats.cleanupDimmedBadges = (markerStats.cleanupDimmedBadges || 0) + 1;
+      }
       if (unitExhausted && !isSel) {
         markerStats.exhaustedDimmedBadges = (markerStats.exhaustedDimmedBadges || 0) + 1;
       }
-      const allyBadgeAlpha = isSel ? 1.0 : (unitExhausted ? 0.42 : (dimOtherAlly ? 0.62 : 1.0));
+      const allyBadgeAlpha = isSel
+        ? 1.0
+        : (unitExhausted ? 0.38 : (unitCleanup ? 0.48 : (dimOtherAlly ? 0.62 : 1.0)));
 
       // Contrasting Tactical Class Tag directly above HP bar (Enemy: bright crimson; Ally: crisp teal-emerald; Selected: high-contrast Gold!; Exhausted: alpha 0.42 + gray border)
       if (!uiState.cinemaDemoActive) {
@@ -5156,7 +5173,8 @@ export class Renderer {
       // - On AMBER sprint tiles (`hoverSprintNoFire`): ZERO bright red/orange arcs or red badges; only muted gray "В СЛЕД. ХОДУ"
       const harg = uiState.hoverAttackRangeGrid;
       const isSprintHover = Boolean(uiState.hoverSprintNoFire);
-      if (harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+      const selCanFireForHover = Boolean(sel && !(sel.acted || sel.attacked));
+      if (selCanFireForHover && harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
         const originSp = this.renderer3d.projectTileToScreen(state, harg.origin.x, harg.origin.y, 0.55);
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];

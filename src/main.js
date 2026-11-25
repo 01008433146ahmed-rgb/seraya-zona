@@ -92,6 +92,8 @@ import {
   sortSquadsByTacticalPriority,
   diagnoseBuildingClick,
   buildCenterAbilityBarSpecs,
+  isPrimaryReady,
+  isCleanupReady,
   hasMeaningfulActions,
   getAttackDenialReason,
   evaluateUnitAutoSwitchEligibility,
@@ -999,11 +1001,32 @@ export class GameLoop {
     return true;
   }
 
-  _getActionablePlayerSquads(s) {
+  _getPrimaryPlayerSquads(s) {
     if (!s) return [];
+    const ctx = {
+      ...this.uiState,
+      heldUnitIds: this._heldUnitIdsThisTurn,
+      tactState: this._tactState
+    };
     return sortSquadsByTacticalPriority(
-      getAliveUnits(s, 'player').filter((u) => this._unitHasUsefulActionLeft(s, u))
+      getAliveUnits(s, 'player').filter((u) => isPrimaryReady(u, s, ctx))
     );
+  }
+
+  _getCleanupPlayerSquads(s) {
+    if (!s) return [];
+    const ctx = {
+      ...this.uiState,
+      heldUnitIds: this._heldUnitIdsThisTurn,
+      tactState: this._tactState
+    };
+    return sortSquadsByTacticalPriority(
+      getAliveUnits(s, 'player').filter((u) => isCleanupReady(u, s, ctx))
+    );
+  }
+
+  _getActionablePlayerSquads(s) {
+    return this._getPrimaryPlayerSquads(s);
   }
 
   /**
@@ -1173,8 +1196,14 @@ export class GameLoop {
         return;
       }
 
-      const ready = this._getActionablePlayerSquads(cur).filter((u) => u.uid !== originUnitId);
-      if (!ready.length) return;
+      const ready = this._getPrimaryPlayerSquads(cur).filter((u) => u.uid !== originUnitId);
+      if (!ready.length) {
+        // Round 1 queue is empty: NEVER auto-jump to Round 2 (Cleanup); gently highlight End Turn & switch button to Доводка (M) [Tab]!
+        this.uiState.readySquadCount = 0;
+        this.uiState.cleanupSquadCount = this._getCleanupPlayerSquads(cur).length;
+        this.ui.updateHud(cur, this.uiState);
+        return;
+      }
 
       const next = pickNextPrioritySquad(cur, ready, originUnitId, null);
       if (!next) return;
@@ -2005,7 +2034,10 @@ export class GameLoop {
       const dmg = (ow.hpBefore != null && ow.hpAfter != null)
         ? Math.max(0, Math.round(ow.hpBefore - ow.hpAfter))
         : Math.max(0, Math.round(ow.damage || 0));
-      const killed = Boolean(ow.killed || (target && (!target.alive || target.hp <= 0)));
+      const hpAfterEv = ow.hpAfter != null ? ow.hpAfter : (target?.hp ?? 0);
+      const killed = ow.killed != null
+        ? Boolean(ow.killed)
+        : Boolean(target && (!target.alive || hpAfterEv <= 0));
       const report = target
         ? damageTracker.recordHit({
             attacker: watcher,
@@ -2018,7 +2050,7 @@ export class GameLoop {
             attackerSprite: wDef?.spriteType || wTypeId,
             damage: dmg,
             killed,
-            hpAfter: target.hp ?? 0,
+            hpAfter: hpAfterEv,
             maxHp: target.maxHp ?? tDef?.hp ?? 100
           })
         : null;
@@ -2389,9 +2421,13 @@ export class GameLoop {
   cycleActiveUnit() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
     this._cancelAutoCycleTimer();
-    const ready = this._isConveyor5Active(this.state)
-      ? this._getActionableSquadsForTact(this.state, this._tactState.currentTact)
-      : this._getActionablePlayerSquads(this.state);
+    let ready;
+    if (this._isConveyor5Active(this.state)) {
+      ready = this._getActionableSquadsForTact(this.state, this._tactState.currentTact);
+    } else {
+      const primary = this._getPrimaryPlayerSquads(this.state);
+      ready = primary.length > 0 ? primary : this._getCleanupPlayerSquads(this.state);
+    }
     if (!ready.length) return;
     if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
     if (this.state.selectedUnitId != null) {
@@ -4284,6 +4320,21 @@ export class GameLoop {
           preview.expectedDamage = (preview.expectedDamage || 0) + artBonus;
           if (preview.minDamage != null) preview.minDamage += artBonus;
           if (preview.maxDamage != null) preview.maxDamage += artBonus;
+          if (su.typeId === 'mor' && targetEnemy) {
+            const tDefCap = getUnitType(targetEnemy.typeId);
+            if (tDefCap && !tDefCap.staticObj) {
+              const hardCap = (tDefCap.id === 'tnk' || (tDefCap.armor || 0) >= 2)
+                ? Math.min(11, GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 11)
+                : ((tDefCap.id === 'apc' || tDefCap.id === 'ifv' || tDefCap.armor === 1)
+                    ? (GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25)
+                    : null);
+              if (hardCap != null) {
+                preview.expectedDamage = Math.min(hardCap, preview.expectedDamage);
+                if (preview.minDamage != null) preview.minDamage = Math.min(hardCap, preview.minDamage);
+                if (preview.maxDamage != null) preview.maxDamage = Math.min(hardCap, preview.maxDamage);
+              }
+            }
+          }
         }
         if (targetEnemy && targetVisible && validHit) {
           // Instant 1-click combat execution — NO blocking "Combat Preview" modal!
@@ -4732,7 +4783,10 @@ export class GameLoop {
     initTacticalPickups(s);
     this.uiState.tacticalPickups = getActivePickups(s);
     this.uiState.readySquadCount = s.activeTeam === 'player' && !s.over
-      ? this._getActionablePlayerSquads(s).length
+      ? this._getPrimaryPlayerSquads(s).length
+      : 0;
+    this.uiState.cleanupSquadCount = s.activeTeam === 'player' && !s.over
+      ? this._getCleanupPlayerSquads(s).length
       : 0;
     this.uiState.turnSequenceState = computeTurnSequenceState(s, this.uiState.turnStepTracker || {});
 
@@ -5509,8 +5563,10 @@ export class GameLoop {
       });
       const reach = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
       if (reach) {
-        // Dynamic Move-and-Fire Preview: compute weapon strike grid FROM this hovered green move tile!
-        this.uiState.hoverAttackRangeGrid = reach.smartTier !== 'forbidden'
+        // Dynamic Move-and-Fire Preview: compute weapon strike grid FROM this hovered green move tile
+        // (STRICTLY disabled when unit already fired this turn: acted/attacked === true!)
+        const hasFiredThisTurn = Boolean(su.acted || su.attacked);
+        this.uiState.hoverAttackRangeGrid = (reach.smartTier !== 'forbidden' && !hasFiredThisTurn)
           ? computeAttackRangeGrid(s, su, { x, y })
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
