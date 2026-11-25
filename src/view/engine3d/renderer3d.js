@@ -3306,6 +3306,7 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     this._lastVisibleGarrisonIds = new Set();
     this._lastRenderInfantryPositions = [];
+    let menuUnitCarpetCount = 0;
     const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
     const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
     const demoBdaTy = demoFpvBdaActive ? this._fpvCam.toY : -999;
@@ -3790,6 +3791,15 @@ export class Renderer3D {
       }
 
       const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+      const isPanoramaAirborneUav = Boolean(
+        uiState.isPanorama &&
+        panPose &&
+        (u.typeId === 'rec' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'aid' || u.typeId === 'bmb')
+      );
+      // Step 5: In main-menu panorama, infantry stand/patrol directly on asphalt without static diorama plates/stakes/sandbags!
+      if (uiState.isPanorama && def?.chassis === 'foot' && !def?.staticObj) {
+        hideSquadStaticGear = true;
+      }
       const leadPoseHidden = Boolean(
         worldSoldierPoses &&
         worldSoldierPoses[0] &&
@@ -3798,9 +3808,21 @@ export class Renderer3D {
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
         if (!node.vertices || !node.vertices.length) continue;
-        // Hide static ground sandbags/crates while infantry squad is sprinting between cover!
+        // Step 5: Airborne UAVs in menu panorama fly in clean sky — NEVER lift their ground berm/tarp/mast/crates ("ковёр-самолёт")!
+        if (isPanoramaAirborneUav && (node.name === 'hull' || node.name === 'camo_canopy' || node.name === 'relay_mast' || node.name === 'battery_crates')) {
+          continue;
+        }
+        // Hide static ground sandbags/crates while infantry squad is sprinting between cover (or in clean menu panorama)!
         if (hideSquadStaticGear && (node.sectorIdx >= 0 || node.name === 'hull') && node.animRole !== 'shield_wedge') {
           if (node.name !== 'ballistic_shield') continue;
+        }
+        if (uiState.isPanorama) {
+          if (isPanoramaAirborneUav && (node.name === 'hull' || node.name === 'camo_canopy')) {
+            menuUnitCarpetCount++;
+          }
+          if (def?.chassis === 'foot' && !def?.staticObj && node.name === 'hull') {
+            menuUnitCarpetCount++;
+          }
         }
         // Keep ballistic shield & running limbs 100% synced: if soldier has dived inside doorway, hide synchronously!
         if (
@@ -3838,7 +3860,7 @@ export class Renderer3D {
       }
 
       // Volumetric 3D semicircular sandbag parapet around any entrenched ground squad (`u.entrenched === true`)!
-      if (!march && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
+      if (!uiState.isPanorama && !march && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
         if (!this._entrenchParapetVerts) {
           this._entrenchParapetVerts = buildEntrenchedParapet3D();
         }
@@ -4440,7 +4462,7 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, g.buf.count);
     }
 
-    if (!flyStep.staged && Array.isArray(state.grid)) {
+    if (!flyStep.staged && !uiState.isPanorama && Array.isArray(state.grid)) {
       const drawnStrongholdKeys = new Set();
       const resolveOccSide = (gx, gy) => {
         const occ = getUnitAt(state, gx, gy);
@@ -4636,7 +4658,13 @@ export class Renderer3D {
     gl.uniform1f(Ov.u.uTime, timeSec);
     gl.uniform1f(Ov.u.uAlpha, 1.0);
 
-    const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay || duelStep.hideTacticalOverlay || storyStep.hideTacticalOverlay);
+    const hideOverlay = Boolean(
+      uiState.isPanorama ||
+      fpvStep.hideTacticalOverlay ||
+      flyStep.hideTacticalOverlay ||
+      duelStep.hideTacticalOverlay ||
+      storyStep.hideTacticalOverlay
+    );
     const ovGround = this.cache._map.get('ov:ground');
     if (ovGround && ovGround.count > 0 && !hideOverlay) {
       gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -4666,7 +4694,7 @@ export class Renderer3D {
     }
 
     // Volumetric EW Jammer Domes + Cyan-Blue EM Pulse Rings (0 extra texture samplers!)
-    if (!hideOverlay && (uiState.showEwOverlay !== false || uiState.isPanorama) && Array.isArray(state.ewZones)) {
+    if (!hideOverlay && uiState.showEwOverlay !== false && Array.isArray(state.ewZones)) {
       for (let i = 0; i < state.ewZones.length; i++) {
         const z = state.ewZones[i];
         if (!z || !z.active) continue;
@@ -4724,6 +4752,17 @@ export class Renderer3D {
     // 8. ULTRA 3D Multi-Pass Post-Processing (HDR Bloom + WebGL2 Depth SSAO + ACES Filmic!)
     if (usePost) {
       this._runPostProcess(flirModeVal, timeSec);
+    }
+
+    if (uiState.isPanorama && typeof window !== 'undefined') {
+      const prev = window.__gzDebugShowcase && typeof window.__gzDebugShowcase === 'object'
+        ? window.__gzDebugShowcase
+        : {};
+      window.__gzDebugShowcase = {
+        ...prev,
+        menuUnitCarpetCount,
+        menuPanoramaActive: true
+      };
     }
   }
 
@@ -4864,52 +4903,54 @@ export class Renderer3D {
       }
     }
 
-    // 4. Warm Headlight Cones on Supply Trucks & Armored Vehicles (dawn / dusk / night / panorama!)
+    // 4. Warm Headlight Cones on Supply Trucks & Armored Vehicles (dawn / dusk / night / restrained in panorama)
     if (tod === 'dawn' || tod === 'dusk' || tod === 'night' || isPanorama) {
-      const headAlpha = tod === 'night' ? 0.34 : 0.24;
+      const headAlpha = isPanorama ? 0.11 : (tod === 'night' ? 0.34 : 0.24);
       const units = state.units || [];
-      for (let i = 0; i < units.length; i++) {
-        const u = units[i];
-        if (!u || !u.alive || u.embarkedInId != null) continue;
-        if (u.typeId !== 'supply_truck' && u.typeId !== 'apc' && u.typeId !== 'tnk' && u.typeId !== 'tec') continue;
-        const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
-        const yaw = this._unitFacingYaw.get(u.uid) ?? (u.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5);
-        const fx = Math.cos(yaw), fz = -Math.sin(yaw);
-        const rx = -fz, rz = fx;
-        const beamLen = u.typeId === 'supply_truck' ? 3.4 : 2.5;
-        for (const side of [-0.22, 0.22]) {
-          const hx = wx + fx * 0.62 + rx * side;
-          const hy = wy + 0.36;
-          const hz = wz + fz * 0.62 + rz * side;
-          this.vfx.emitFrameBillboard(hx, hy, hz, 0.36, 2, 1.0, 0.94, 0.72, headAlpha * 2.2, 0, true);
-          this.vfx.emitFrameRibbon(
-            hx, hy, hz,
-            hx + fx * beamLen, Math.max(0.08, hy - 0.26), hz + fz * beamLen,
-            0.32,
-            1.0, 0.90, 0.62,
-            headAlpha,
-            true
-          );
+      if (!isPanorama) {
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (!u || !u.alive || u.embarkedInId != null) continue;
+          if (u.typeId !== 'supply_truck' && u.typeId !== 'apc' && u.typeId !== 'tnk' && u.typeId !== 'tec') continue;
+          const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+          const yaw = this._unitFacingYaw.get(u.uid) ?? (u.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5);
+          const fx = Math.cos(yaw), fz = -Math.sin(yaw);
+          const rx = -fz, rz = fx;
+          const beamLen = u.typeId === 'supply_truck' ? 3.4 : 2.5;
+          for (const side of [-0.22, 0.22]) {
+            const hx = wx + fx * 0.62 + rx * side;
+            const hy = wy + 0.36;
+            const hz = wz + fz * 0.62 + rz * side;
+            this.vfx.emitFrameBillboard(hx, hy, hz, 0.36, 2, 1.0, 0.94, 0.72, headAlpha * 2.2, 0, true);
+            this.vfx.emitFrameRibbon(
+              hx, hy, hz,
+              hx + fx * beamLen, Math.max(0.08, hy - 0.26), hz + fz * beamLen,
+              0.32,
+              1.0, 0.90, 0.62,
+              headAlpha,
+              true
+            );
+          }
         }
       }
-      // Also render moving panorama convoy trucks with blazing headlights along the dirt highway!
+      // Restrained warm headlights on moving panorama convoy trucks along the avenue
       const convoys = uiState?.panoramaConvoys;
       if (Array.isArray(convoys)) {
         for (let ci = 0; ci < convoys.length; ci++) {
           const cv = convoys[ci];
-          const [hx, hy, hz] = [cv.x, cv.y + 0.38, cv.z];
+          const [hx, hy, hz] = [cv.x, cv.y + 0.36, cv.z];
           const fx = Math.cos(cv.yaw), fz = -Math.sin(cv.yaw);
           const rx = -fz, rz = fx;
-          for (const side of [-0.22, 0.22]) {
+          for (const side of [-0.21, 0.21]) {
             const lx = hx + fx * 0.55 + rx * side;
             const lz = hz + fz * 0.55 + rz * side;
-            this.vfx.emitFrameBillboard(lx, hy, lz, 0.44, 2, 1.0, 0.95, 0.74, 0.85, 0, true);
+            this.vfx.emitFrameBillboard(lx, hy, lz, 0.28, 2, 1.0, 0.93, 0.74, 0.42, 0, true);
             this.vfx.emitFrameRibbon(
               lx, hy, lz,
-              lx + fx * 3.8, Math.max(0.08, hy - 0.28), lz + fz * 3.8,
-              0.38,
-              1.0, 0.90, 0.64,
-              0.32,
+              lx + fx * 2.8, Math.max(0.08, hy - 0.24), lz + fz * 2.8,
+              0.24,
+              1.0, 0.88, 0.64,
+              0.14,
               true
             );
           }
@@ -4917,19 +4958,23 @@ export class Renderer3D {
       }
     }
 
-    // 5. Orbiting Recon Drone Search Cones in Main Menu Panorama (off-map horizon void flashes removed!)
-    if (isPanorama && Array.isArray(uiState?.panoramaSearchBeams)) {
-      for (let bi = 0; bi < uiState.panoramaSearchBeams.length; bi++) {
-        const bm = uiState.panoramaSearchBeams[bi];
-        this.vfx.emitFrameRibbon(
-          bm.x, bm.y, bm.z,
-          bm.tx, bm.ty, bm.tz,
-          0.42,
-          0.52, 0.88, 1.0,
-          0.18,
+    // 5. Step 5: Subtle Distant Horizon Artillery Glow in Main Menu Panorama (ZERO cyan UAV ground discs/carpets!)
+    if (isPanorama && uiState?.panoramaHorizonFlash) {
+      const hf = uiState.panoramaHorizonFlash;
+      if (hf.alpha > 0.01) {
+        this.vfx.emitFrameBillboard(
+          hf.x,
+          hf.y,
+          hf.z,
+          hf.size || 6.8,
+          1,
+          0.92,
+          0.56,
+          0.26,
+          Math.min(0.24, hf.alpha),
+          0,
           true
         );
-        this.vfx.emitFrameBillboard(bm.tx, bm.ty + 0.06, bm.tz, 1.25, 0, 0.36, 0.86, 1.0, 0.22, 0, true);
       }
     }
 
