@@ -177,6 +177,81 @@ function resolveRollDamage(state, expectedDamage) {
   return Math.max(1, Math.round(expectedDamage * roll));
 }
 
+/**
+ * Shared deterministic armor damage reduction & capping for indirect mortar / HE strikes.
+ * Used identically by `previewAttack` and `resolveAttack` (direct + splash) so UI forecasts
+ * never diverge from actual combat resolution.
+ * @param {object} unitType
+ * @param {object|null} targetType
+ * @param {number} rawDamage
+ * @param {{ isSplash?: boolean }} [opts]
+ * @returns {{ expectedDamage: number, minDamage: number, maxDamage: number, capMin: number|null, capMax: number|null }}
+ */
+export function computeIndirectArmorDamageRange(unitType, targetType, rawDamage, opts = {}) {
+  const minRoll = GAME_CONSTANTS.MIN_DAMAGE_ROLL ?? 0.9;
+  const maxRoll = GAME_CONSTANTS.MAX_DAMAGE_ROLL ?? 1.1;
+  const baseExpected = Math.max(1, Math.round(rawDamage));
+  let expectedDamage = baseExpected;
+  let minDamage = Math.max(1, Math.round(rawDamage * minRoll));
+  let maxDamage = Math.max(1, Math.round(rawDamage * maxRoll));
+  let capMin = null;
+  let capMax = null;
+
+  if (unitType?.id === 'mor' && targetType && !targetType.staticObj) {
+    if (opts.isSplash) {
+      if (targetType.id === 'tnk' || (targetType.armor || 0) >= 2) {
+        capMax = 6;
+        expectedDamage = Math.min(capMax, baseExpected);
+        minDamage = Math.min(capMax, minDamage);
+        maxDamage = Math.min(capMax, maxDamage);
+      } else if (targetType.id === 'apc' || targetType.id === 'ifv' || targetType.armor === 1) {
+        capMax = 12;
+        expectedDamage = Math.min(capMax, baseExpected);
+        minDamage = Math.min(capMax, minDamage);
+        maxDamage = Math.min(capMax, maxDamage);
+      }
+    } else if (targetType.id === 'tnk' || (targetType.armor || 0) >= 2) {
+      // Heavy MBT armor vs 82mm mortar fragmentation: strict <= 11 HP cap (optics/tracks + guaranteed suppression)
+      capMin = GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6;
+      capMax = Math.min(11, GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 11);
+      const scaled = Math.round(rawDamage * 0.22);
+      expectedDamage = Math.max(capMin, Math.min(capMax - 1, scaled));
+      minDamage = Math.max(capMin, Math.round(expectedDamage * minRoll));
+      maxDamage = Math.min(capMax, Math.round(expectedDamage * maxRoll));
+    } else if (targetType.id === 'apc' || targetType.id === 'ifv' || targetType.armor === 1) {
+      // Medium APC/IFV armor vs 82mm mortar: respects cover reduction while capping open-field hits at 18..25 HP
+      capMin = GAME_CONSTANTS.MORTAR_VS_APC_MIN_DMG || 18;
+      capMax = GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25;
+      const scaled = Math.max(1, Math.round(rawDamage * 0.55));
+      const coverAdjustedMin = rawDamage < capMin ? Math.max(1, Math.min(capMin, scaled)) : capMin;
+      expectedDamage = Math.max(coverAdjustedMin, Math.min(capMax - 2, scaled));
+      minDamage = Math.max(Math.min(capMin - 2, coverAdjustedMin), Math.round(expectedDamage * minRoll));
+      maxDamage = Math.min(capMax, Math.round(expectedDamage * maxRoll));
+      capMin = minDamage;
+    }
+  }
+
+  return { expectedDamage, minDamage, maxDamage, capMin, capMax };
+}
+
+function clampRolledDamageToPreview(rolledDamage, unitType, targetType, preview) {
+  let dmg = Math.max(1, Math.round(rolledDamage));
+  if (unitType?.id === 'mor' && targetType && !targetType.staticObj) {
+    if (preview && preview.minDamage > 0 && preview.maxDamage >= preview.minDamage) {
+      dmg = Math.max(preview.minDamage, Math.min(preview.maxDamage, dmg));
+    }
+    if (targetType.id === 'tnk' || (targetType.armor || 0) >= 2) {
+      const capMin = GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6;
+      const capMax = Math.min(11, GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 11);
+      dmg = Math.max(capMin, Math.min(capMax, dmg));
+    } else if (targetType.id === 'apc' || targetType.id === 'ifv' || targetType.armor === 1) {
+      const capMax = GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25;
+      dmg = Math.min(capMax, dmg);
+    }
+  }
+  return dmg;
+}
+
 function removeOwnedEwZones(state, unitUid) {
   if (!Array.isArray(state.ewZones) || unitUid === null || unitUid === undefined) return;
   state.ewZones = state.ewZones.filter((z) => z && z.unitUid !== unitUid && z.unitId !== unitUid);
@@ -939,28 +1014,10 @@ export function previewAttack(state, attacker, tx, ty) {
     drillDefMult *
     entrenchMult;
 
-  let expectedDamage = Math.max(1, Math.round(rawDamage));
-  let minDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
-  let maxDamage = Math.max(1, Math.round(rawDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
-
-  // Step 1.5 Honest Armor vs 82mm Infantry Mortar (`mor`):
-  // - Heavy Tank (`tnk`, armor >= 2): capped at 6..12 HP (optics knock + guaranteed suppression)
-  // - APC/IFV (`apc`, armor === 1): capped at 18..25 HP
-  if (unitType.id === 'mor' && targetType && !targetType.staticObj) {
-    if (targetType.id === 'tnk' || targetType.armor >= 2) {
-      const capMin = GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6;
-      const capMax = GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 12;
-      expectedDamage = Math.max(capMin, Math.min(capMax - 2, Math.round(rawDamage * 0.22)));
-      minDamage = Math.max(capMin, Math.round(expectedDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
-      maxDamage = Math.min(capMax, Math.round(expectedDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
-    } else if (targetType.id === 'apc' || targetType.id === 'ifv' || targetType.armor === 1) {
-      const capMin = GAME_CONSTANTS.MORTAR_VS_APC_MIN_DMG || 18;
-      const capMax = GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25;
-      expectedDamage = Math.max(capMin, Math.min(capMax - 2, Math.round(rawDamage * 0.55)));
-      minDamage = Math.max(capMin - 2, Math.round(expectedDamage * GAME_CONSTANTS.MIN_DAMAGE_ROLL));
-      maxDamage = Math.min(capMax, Math.round(expectedDamage * GAME_CONSTANTS.MAX_DAMAGE_ROLL));
-    }
-  }
+  const dmgRange = computeIndirectArmorDamageRange(unitType, targetType, rawDamage, { isSplash: false });
+  const expectedDamage = dmgRange.expectedDamage;
+  const minDamage = dmgRange.minDamage;
+  const maxDamage = dmgRange.maxDamage;
 
   const hitStatusMult =
     attacker.status === 'concussed'
@@ -1359,22 +1416,14 @@ export function resolveAttack(state, attacker, tx, ty) {
     team: attacker.team
   });
 
-  let primaryDamage = resolveRollDamage(state, preview.expectedDamage);
   const primaryTargetPre = getUnitAt(state, tx, ty);
   const primaryTargetPreType = primaryTargetPre ? getTypeDef(primaryTargetPre) : null;
-  if (unitType.id === 'mor' && primaryTargetPre && primaryTargetPreType && !primaryTargetPreType.staticObj) {
-    if (primaryTargetPreType.id === 'tnk' || primaryTargetPreType.armor >= 2) {
-      primaryDamage = Math.max(
-        GAME_CONSTANTS.MORTAR_VS_TANK_MIN_DMG || 6,
-        Math.min(GAME_CONSTANTS.MORTAR_VS_TANK_MAX_DMG || 12, primaryDamage)
-      );
-    } else if (primaryTargetPreType.id === 'apc' || primaryTargetPreType.id === 'ifv' || primaryTargetPreType.armor === 1) {
-      primaryDamage = Math.max(
-        GAME_CONSTANTS.MORTAR_VS_APC_MIN_DMG || 18,
-        Math.min(GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25, primaryDamage)
-      );
-    }
-  }
+  let primaryDamage = clampRolledDamageToPreview(
+    resolveRollDamage(state, preview.expectedDamage),
+    unitType,
+    primaryTargetPreType,
+    preview
+  );
   // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot,
   // EXCEPT precision `fpv_fiber` strikes and counter-battery strikes onto `cbSignatures` bearings!
   const isPrecisionOrCbStrike =
@@ -1507,17 +1556,11 @@ export function resolveAttack(state, attacker, tx, ty) {
         warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
           ? 1 - splashTerr.artySplashReduction
           : 1;
-      let splashDmg = Math.max(
+      const rawSplashDmg = Math.max(
         1,
         Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult)
       );
-      if (unitType.id === 'mor' && splashType && !splashType.staticObj) {
-        if (splashType.id === 'tnk' || splashType.armor >= 2) {
-          splashDmg = Math.min(6, splashDmg);
-        } else if (splashType.id === 'apc' || splashType.id === 'ifv' || splashType.armor === 1) {
-          splashDmg = Math.min(12, splashDmg);
-        }
-      }
+      const splashDmg = computeIndirectArmorDamageRange(unitType, splashType, rawSplashDmg, { isSplash: true }).expectedDamage;
       events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: splashDist >= 2 ? 0.5 : 0.65, warhead: unitType.warhead });
       const res = applyDamageToUnit(
         state,
@@ -2751,6 +2794,7 @@ export const CombatSystem = Object.freeze({
   isTileInEnemyEwDome,
   hasCbSignatureAt,
   getEffectiveAttackRange,
+  computeIndirectArmorDamageRange,
   previewAttack,
   getValidAttackTargets,
   getPriorityTarget,
