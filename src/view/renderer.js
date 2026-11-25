@@ -230,7 +230,7 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
       continue;
     }
 
-    const maxShift = p.maxShift ?? (p.kind === 'unit_plate' ? 148 : 96);
+    const maxShift = Math.min(52, p.maxShift ?? (p.kind === 'unit_plate' ? 50 : 52));
     const candidates = [];
 
     // 1. Direct push-apart proposals around every colliding blocker (deterministic order: up, down, left, right)
@@ -252,10 +252,10 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
       );
     }
 
-    // 2. Deterministic concentric ring search (vertical bias first, then horizontal & diagonals)
-    const stepY = Math.max(14, Math.round(p.h * 0.65) + gap);
-    const stepX = Math.max(24, Math.round(p.w * 0.45) + gap);
-    for (let ring = 1; ring <= 6; ring++) {
+    // 2. Deterministic concentric ring search tightly bounded within maxShift <= 52px
+    const stepY = Math.max(9, Math.min(14, Math.round(p.h * 0.42) + 2));
+    const stepX = Math.max(12, Math.min(20, Math.round(p.w * 0.34) + 2));
+    for (let ring = 1; ring <= 5; ring++) {
       const dy = ring * stepY;
       const dx = ring * stepX;
       candidates.push(
@@ -283,12 +283,12 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
       }
     }
 
-    // Fallback pass with tighter 1px gap if 3px gap couldn't fit
+    // Fallback pass with tighter 1px gap strictly inside maxShift (never overshoot 52px!)
     if (!bestSlot) {
       for (let ci = 0; ci < candidates.length; ci++) {
         const c = clampPos(candidates[ci].x, candidates[ci].y, p.w, p.h);
         const distSq = (c.x - base.x) * (c.x - base.x) + (c.y - base.y) * (c.y - base.y);
-        if (distSq > maxShift * maxShift * 1.4) continue;
+        if (distSq > maxShift * maxShift) continue;
         if (distSq >= bestDistSq) continue;
         if (isFree(c.x, c.y, p.w, p.h, 1)) {
           bestDistSq = distSq;
@@ -4984,9 +4984,9 @@ export class Renderer {
       let statusPillFg = '#f8fafc';
       if (isCoverTile && !def?.staticObj && isEnemy) {
         statusParts.push(t(lang, 'pill.in_cover'));
-        statusPillBg = 'rgba(42, 24, 14, 0.94)';
-        statusPillBorder = '#f59e0b';
-        statusPillFg = '#fef3c7';
+        statusPillBg = 'rgba(64, 24, 6, 0.97)';
+        statusPillBorder = '#fbbf24';
+        statusPillFg = '#fef08a';
       }
       if (isSuppressedLive) {
         statusParts.push(t(lang, 'pill.suppressed_no_ow'));
@@ -5062,7 +5062,7 @@ export class Renderer {
         priority: isHoveredUnit ? 96 : (isSel ? 95 : (isEnemy ? 88 : (unitExhausted ? 76 : 84))),
         zOrder: isSel || isHoveredUnit ? 14 : 10,
         canHide: !isSel && !isHoveredUnit && !isEnemy,
-        maxShift: 156,
+        maxShift: 50,
         x: plateLeft,
         y: plateTop,
         w: plateW,
@@ -5072,7 +5072,7 @@ export class Renderer {
           const oy = ry - plateTop;
           if (shiftDist > 6 && !uiState.cinemaDemoActive) {
             c.save();
-            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.55)' : (isSel ? 'rgba(250, 204, 21, 0.72)' : 'rgba(94, 234, 212, 0.45)');
+            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.65)' : (isSel ? 'rgba(250, 204, 21, 0.72)' : 'rgba(94, 234, 212, 0.45)');
             c.lineWidth = 1.2;
             c.beginPath();
             c.moveTo(rx + plateW * 0.5, ry + plateH);
@@ -5088,12 +5088,17 @@ export class Renderer {
             c.save();
             if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
             c.font = '800 10.5px system-ui, -apple-system, sans-serif';
-            roundRectPath(c, tagX, tagY, tagW, tagH, 4);
             if (isEnemy) {
-              c.fillStyle = isSel ? 'rgba(220, 38, 38, 0.98)' : 'rgba(185, 28, 28, 0.95)';
-              c.strokeStyle = '#fecaca';
-              c.lineWidth = 1.4;
+              // Step 4: High-contrast obsidian outer halo so living enemies POP crisply over cover & late-turn cold haze!
+              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 5);
+              c.fillStyle = 'rgba(8, 4, 8, 0.92)';
+              c.fill();
+              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
+              c.fillStyle = isSel ? 'rgba(220, 32, 32, 0.99)' : 'rgba(176, 18, 28, 0.98)';
+              c.strokeStyle = isSel ? '#fef08a' : '#ffe4e6';
+              c.lineWidth = 1.8;
             } else {
+              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
               c.fillStyle = unitExhausted ? 'rgba(30, 41, 59, 0.85)' : (isSel ? 'rgba(20, 94, 88, 0.98)' : 'rgba(15, 118, 110, 0.92)');
               c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#64748b' : '#5eead4');
               c.lineWidth = isSel ? 2.5 : 1.25;
@@ -5152,11 +5157,21 @@ export class Renderer {
 
           c.save();
           if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
-          c.fillStyle = 'rgba(7, 12, 18, 0.92)';
+          c.fillStyle = isEnemy ? 'rgba(6, 8, 14, 0.98)' : 'rgba(7, 12, 18, 0.92)';
           c.fillRect(bx - 1, by - 1, bw + 2, 8);
           const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
-          c.fillStyle = isEnemy ? '#ff3b3b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
-          c.fillRect(bx, by, Math.round(bw * hpFrac), 6);
+          const hpW = Math.round(bw * hpFrac);
+          c.fillStyle = isEnemy ? '#ff333b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
+          c.fillRect(bx, by, hpW, 6);
+          if (isEnemy) {
+            if (hpW > 1) {
+              c.fillStyle = 'rgba(255, 168, 174, 0.62)';
+              c.fillRect(bx, by, hpW, 1.5);
+            }
+            c.strokeStyle = 'rgba(254, 202, 202, 0.85)';
+            c.lineWidth = 1.1;
+            c.strokeRect(bx - 1.5, by - 1.5, bw + 3, 9);
+          }
           c.restore();
 
           if (statusPillText && !uiState.cinemaDemoActive) {
@@ -5867,9 +5882,11 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Step 2 Pre-Click EW Dome Hover Telemetry:
+    // Step 4: Isolated Fixed Top EW Status Banner (strictly decoupled from AABB plate obstacles so
+    // enemy tank/APC badges NEVER get pushed upward on long stems when selecting radio/fiber FPV!)
     let ewHoverTooltipRendered = '';
     let ewHoverKind = null;
+    let fixedEwBannerSpec = null;
     if (
       !uiState.cinemaDemoActive &&
       state.activeTeam === 'player' &&
@@ -5877,38 +5894,31 @@ export class Renderer {
       sel &&
       sel.alive &&
       sel.team === 'player' &&
-      (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber') &&
-      hovTelemetry &&
-      isInBounds(state, hovTelemetry.x, hovTelemetry.y)
+      (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber')
     ) {
-      const ewVis = CombatSystem.isTileInEnemyEwDome?.(state, 'player', hovTelemetry.x, hovTelemetry.y, { visibleOnly: true });
-      if (ewVis?.inDome) {
-        const isFiber = sel.typeId === 'fpv_fiber';
+      const isFiber = sel.typeId === 'fpv_fiber';
+      const ewVisHover = hovTelemetry && isInBounds(state, hovTelemetry.x, hovTelemetry.y)
+        ? CombatSystem.isTileInEnemyEwDome?.(state, 'player', hovTelemetry.x, hovTelemetry.y, { visibleOnly: true })
+        : null;
+      const hasJammedCallout = !isFiber && Array.isArray(callouts?.available) && callouts.available.some((tg) => tg?.ewStatus === 'jam_risk');
+      const hasVisibleEnemyEwDome = Array.isArray(state.ewZones) && state.ewZones.some((z) => {
+        if (!z || !z.active || z.team === 'player') return false;
+        return revealAll || fog?.[z.y]?.[z.x] !== 1;
+      });
+      if (ewVisHover?.inDome) {
         ewHoverKind = isFiber ? 'pierce' : 'jam_risk';
         ewHoverTooltipRendered = t(lang, isFiber ? 'telemetry.ew_fiber_pierce' : 'telemetry.ew_jam_risk');
-        const hSpEw = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 1.85);
-        if (hSpEw && hSpEw.visible) {
-          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          const tw = Math.ceil(ctx.measureText(ewHoverTooltipRendered).width + 22);
-          const th = 26;
-          pushTextPlate({
-            id: 'ew_hover_tip',
-            kind: 'ew_hover',
-            priority: 94,
-            zOrder: 29,
-            x: clamp(hSpEw.x - tw * 0.5, 10, this.viewW - tw - 10),
-            y: clamp(hSpEw.y - 34, 58, this.viewH - th - 14),
-            w: tw,
-            h: th,
-            radius: 6,
-            lineWidth: 1.8,
-            text: ewHoverTooltipRendered,
-            bg: isFiber ? 'rgba(6, 56, 30, 0.96)' : 'rgba(110, 12, 20, 0.96)',
-            border: isFiber ? '#4ade80' : '#f87171',
-            fg: isFiber ? '#bbf7d0' : '#fee2e2',
-            font: 'bold 12px system-ui, -apple-system, sans-serif'
-          });
-        }
+        fixedEwBannerSpec = {
+          text: ewHoverTooltipRendered,
+          isFiber,
+          kind: ewHoverKind
+        };
+      } else if (!isFiber && (hasJammedCallout || hasVisibleEnemyEwDome)) {
+        fixedEwBannerSpec = {
+          text: t(lang, 'telemetry.ew_jam_risk'),
+          isFiber: false,
+          kind: 'jam_risk'
+        };
       }
     }
 
@@ -6561,8 +6571,44 @@ export class Renderer {
           lineWidth: 1.4,
           text: reasonTxt,
           bg: 'rgba(42, 18, 12, 0.94)',
-          border: inaccBldg.kind === 'urban_block_sealed' ? '#94a3b8' : '#f59e0b',
-          fg: inaccBldg.kind === 'urban_block_sealed' ? '#e2e8f0' : '#fef3c7',
+          border: inaccBldg.kind === 'urban_block_sealed' ? '#f87171' : '#f59e0b',
+          fg: inaccBldg.kind === 'urban_block_sealed' ? '#fee2e2' : '#fef3c7',
+          font: '800 11px system-ui, -apple-system, sans-serif'
+        });
+      }
+    }
+
+    // Step 4: Compact Red Pre-Click Blocked / Impassable Tile Label (when not already covered by inaccessible building plate)
+    const blkTile = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over
+      ? uiState.hoverBlockedTile
+      : null;
+    if (
+      blkTile &&
+      (!inaccBldg || inaccBldg.x !== blkTile.x || inaccBldg.y !== blkTile.y) &&
+      isInBounds(state, blkTile.x, blkTile.y)
+    ) {
+      const bPt = this.renderer3d.projectTileToScreen(state, blkTile.x, blkTile.y, 0.72);
+      if (bPt && bPt.visible) {
+        const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked');
+        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(blkTxt).width + 18));
+        const bh = 21;
+        pushTextPlate({
+          id: `blocked_tile_${blkTile.x}_${blkTile.y}`,
+          kind: 'blocked_tile',
+          priority: 91,
+          zOrder: 27,
+          maxShift: 44,
+          x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
+          y: clamp(Math.round(bPt.y - bh - 10), 54, this.viewH - bh - 44),
+          w: bw,
+          h: bh,
+          radius: 5,
+          lineWidth: 1.5,
+          text: blkTxt,
+          bg: 'rgba(92, 12, 18, 0.95)',
+          border: '#f87171',
+          fg: '#fee2e2',
           font: '800 11px system-ui, -apple-system, sans-serif'
         });
       }
@@ -6659,9 +6705,11 @@ export class Renderer {
       this.contactReveals = nextContacts;
     }
 
-    // 3a. Step 3.1 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card!
+    // 3a. Step 3.1/4 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card + Isolated Top EW Banner!
     const fixedObstacles = [];
     let victoryPillClearOfCmdBar = true;
+    let lowestTopPillBottomCanvasY = 44;
+    let victoryPillBottomCanvasY = 44;
     if (typeof document !== 'undefined' && this.canvas) {
       const cvRect = this.canvas.getBoundingClientRect();
       const cmdEl = document.getElementById('cmd-bar');
@@ -6672,8 +6720,13 @@ export class Renderer {
         if (!el || el.classList.contains('hidden')) continue;
         const r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) continue;
-        if (domPillIds[di] === 'victory-progress-pill' && cmdRect && cmdRect.height > 0) {
-          victoryPillClearOfCmdBar = r.top >= cmdRect.bottom - 1;
+        const relBottom = Math.ceil(r.bottom - cvRect.top);
+        if (relBottom > lowestTopPillBottomCanvasY) lowestTopPillBottomCanvasY = relBottom;
+        if (domPillIds[di] === 'victory-progress-pill') {
+          victoryPillBottomCanvasY = relBottom;
+          if (cmdRect && cmdRect.height > 0) {
+            victoryPillClearOfCmdBar = r.top >= cmdRect.bottom - 1;
+          }
         }
         fixedObstacles.push({
           x: Math.floor(r.left - cvRect.left - 4),
@@ -6709,10 +6762,40 @@ export class Renderer {
     const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, hoverCardRect);
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
+    let maxUnitPlateOffsetPx = 0;
+    let maxPlateOffsetPx = 0;
     for (let i = 0; i < drawSortedPlates.length; i++) {
       const item = drawSortedPlates[i];
       item.plate.draw(ctx, item.rect.x, item.rect.y, item.shiftDist);
       drawnPlateRects.push(item.rect);
+      const sd = Number(item.shiftDist || 0);
+      if (sd > maxPlateOffsetPx) maxPlateOffsetPx = sd;
+      if (item.plate.kind === 'unit_plate' && sd > maxUnitPlateOffsetPx) maxUnitPlateOffsetPx = sd;
+    }
+
+    // Draw Isolated Fixed Top EW Status Banner strictly below #victory-progress-pill (NEVER in AABB obstacles!)
+    let ewBannerRect = null;
+    let ewBannerBelowVictoryPill = true;
+    if (fixedEwBannerSpec) {
+      ctx.save();
+      ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+      const ewTw = Math.min(this.viewW - 28, Math.ceil(ctx.measureText(fixedEwBannerSpec.text).width + 24));
+      const ewTh = 24;
+      const ewX = Math.round(clamp((this.viewW - ewTw) * 0.5, 12, Math.max(12, this.viewW - ewTw - 12)));
+      const ewY = Math.round(Math.max(48, lowestTopPillBottomCanvasY + 8));
+      ewBannerRect = { x: ewX, y: ewY, w: ewTw, h: ewTh };
+      ewBannerBelowVictoryPill = ewY >= victoryPillBottomCanvasY;
+      ctx.fillStyle = fixedEwBannerSpec.isFiber ? 'rgba(6, 56, 30, 0.94)' : 'rgba(104, 12, 20, 0.94)';
+      roundRectPath(ctx, ewX, ewY, ewTw, ewTh, 6);
+      ctx.fill();
+      ctx.strokeStyle = fixedEwBannerSpec.isFiber ? '#4ade80' : '#f87171';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = fixedEwBannerSpec.isFiber ? '#bbf7d0' : '#fee2e2';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fixedEwBannerSpec.text, ewX + ewTw * 0.5, ewY + ewTh * 0.5 + 0.5, ewTw - 12);
+      ctx.restore();
     }
 
     // Draw Black Hover Fire Card STRICTLY LAST (highest Z-order over all 2D plates & markers!)
@@ -6749,7 +6832,15 @@ export class Renderer {
     }
 
     const overlapCount = countAabbOverlaps(drawnPlateRects);
-    const ovCounts3d = this.renderer3d?._lastOverlayCounts || { fireArcs3dCount: 0, threatLines3dCount: 0, stepGridTileCount: 0, routeSegCount: 0 };
+    const ovCounts3d = this.renderer3d?._lastOverlayCounts || {
+      fireArcs3dCount: 0,
+      threatLines3dCount: 0,
+      stepGridTileCount: 0,
+      routeSegCount: 0,
+      reconSolidGridTilesDrawn: 0,
+      reconPerimeterEdgesDrawn: 0,
+      blockedHoverOutlineDrawn: false
+    };
     const ovDepth3d = this.renderer3d?._lastOverlayDepthState || { stepGridDepthTest: false, depthFunc: null, polygonOffset: null, groundVerts: 0 };
     const debugOverlay = {
       fireArcsDrawn: ovCounts3d.fireArcs3dCount || 0,
@@ -6759,11 +6850,23 @@ export class Renderer {
       hoverCardSide,
       platesDrawn: drawnPlateRects.length,
       overlapCount,
+      maxUnitPlateOffsetPx: Number(maxUnitPlateOffsetPx.toFixed(1)),
+      maxPlateOffsetPx: Number(maxPlateOffsetPx.toFixed(1)),
       contactRevealCount: uniqueContactRevealsRendered,
       stepGridDepthTest: Boolean(ovDepth3d.stepGridDepthTest),
       stepGridPolygonOffset: ovDepth3d.polygonOffset,
       stepGridTileCount: ovCounts3d.stepGridTileCount || 0,
-      victoryPillClearOfCmdBar
+      victoryPillClearOfCmdBar,
+      buildingXrayCount: this.renderer3d?._lastBuildingXrayCount ?? 0,
+      reconSolidGridTilesDrawn: ovCounts3d.reconSolidGridTilesDrawn || 0,
+      reconPerimeterEdgesDrawn: ovCounts3d.reconPerimeterEdgesDrawn || 0,
+      blockedHoverOutlineDrawn: Boolean(ovCounts3d.blockedHoverOutlineDrawn),
+      ewBannerVisible: Boolean(ewBannerRect),
+      ewBannerFixedTop: Boolean(ewBannerRect),
+      ewBannerInAabbObstacles: false,
+      ewBannerRect: ewBannerRect ? { ...ewBannerRect } : null,
+      ewBannerBelowVictoryPill,
+      fpvClearance: this.renderer3d?._lastFpvClearanceTelemetry || null
     };
     this._lastDebugOverlay = debugOverlay;
     if (typeof window !== 'undefined') window.__gzDebugOverlay = debugOverlay;
@@ -7378,11 +7481,14 @@ export class Renderer {
     const hh = TILE_H * 0.5;
     const pulse = 0.55 + 0.45 * Math.sin(timeSec * 5);
 
-    // Special ability ground envelope (Recon UAV, RER, Supply Truck, Sappers — crisp cyan/teal dashed ring!)
+    // Special ability ground envelope (Step 4: transparent interior contour for Recon UAV!)
     if (uiState.abilityZone?.tiles?.length) {
       const az = uiState.abilityZone;
+      const isReconAz = az.kind === 'recon' || az.kind === 'recon_designator';
       const strokeCol = az.kind === 'resupply' ? 'rgba(45, 212, 191, 0.86)' : 'rgba(34, 211, 238, 0.86)';
-      const fillCol = az.kind === 'resupply' ? 'rgba(45, 212, 191, 0.065)' : 'rgba(34, 211, 238, 0.065)';
+      const fillCol = isReconAz
+        ? 'rgba(0, 0, 0, 0)'
+        : (az.kind === 'resupply' ? 'rgba(45, 212, 191, 0.065)' : 'rgba(34, 211, 238, 0.065)');
       this._drawTileSetZone(ctx, state, az.tiles, {
         fill: fillCol,
         stroke: strokeCol,
@@ -7400,7 +7506,7 @@ export class Renderer {
     }
     if (uiState.reconHoverTiles?.length) {
       this._drawTileSetZone(ctx, state, uiState.reconHoverTiles, {
-        fill: 'rgba(56, 189, 248, 0.14)',
+        fill: 'rgba(0, 0, 0, 0)',
         stroke: 'rgba(125, 211, 252, 0.92)',
         lineWidth: 1.8,
         dashed: true,
@@ -7474,10 +7580,11 @@ export class Renderer {
     }
     const calmMoves = sel2dHasAp ? (hi.move || []).filter((m) => m && m.smartTier === 'post_salvo_calm') : [];
     const activeMoves = (sel2dHasAp || state.activeActionMode === 'paratroop') ? (hi.move || []).filter((m) => m && m.smartTier !== 'post_salvo_calm') : [];
+    const isRecon2d = Boolean(sel2d && (sel2d.typeId === 'rec' || sel2d.typeId === 'uav'));
     if (activeMoves.length > 0) {
       this._drawTileSetZone(ctx, state, activeMoves, {
-        fill: 'rgba(34, 197, 94, 0.08)',
-        stroke: 'rgba(74, 222, 128, 0.66)',
+        fill: isRecon2d ? 'rgba(0, 0, 0, 0)' : 'rgba(34, 197, 94, 0.08)',
+        stroke: isRecon2d ? 'rgba(45, 212, 191, 0.78)' : 'rgba(74, 222, 128, 0.66)',
         lineWidth: 1.5
       });
     }
@@ -7531,16 +7638,31 @@ export class Renderer {
       lineWidth: 1.8
     });
 
-    // Hovered tile crisp outline
+    // Hovered tile crisp outline (red cut-off + X when hovering impassable/blocked tile!)
     const hov = state.hoverTile;
+    const hBlk2d = uiState.hoverBlockedTile;
     if (hov && isInBounds(state, hov.x, hov.y)) {
       const p = this._tileToWorld(state, hov.x, hov.y);
       ctx.save();
       ctx.translate(p.x, p.y);
       drawIsoDiamondPath(ctx, hw, hh);
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+      if (hBlk2d && hBlk2d.x === hov.x && hBlk2d.y === hov.y) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.96)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-hw * 0.42, -hh * 0.42);
+        ctx.lineTo(hw * 0.42, hh * 0.42);
+        ctx.moveTo(hw * 0.42, -hh * 0.42);
+        ctx.lineTo(-hw * 0.42, hh * 0.42);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }

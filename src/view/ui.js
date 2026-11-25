@@ -3333,6 +3333,12 @@ export class UIManager {
       bFill.style.width = `${bPct}%`;
     }
 
+    const HQ_HOTKEYS = {
+      hq_satellite: '1',
+      hq_artillery: '2',
+      hq_missile: '3'
+    };
+
     for (const def of Object.values(HQ_SUPPORT)) {
       const btn = this._el(`hq-btn-${def.id}`);
       if (!btn) continue;
@@ -3370,12 +3376,16 @@ export class UIManager {
         statusText = t(lang, 'hq.ready', { charges: slot.charges });
       }
 
+      const isReady = Boolean(canUse && !armed && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const hk = HQ_HOTKEYS[def.id] || '';
       btn.disabled = !canUse && !armed;
       btn.classList.toggle('armed', armed);
+      btn.classList.toggle('hq-ready', isReady);
       btn.classList.toggle('hq-tact-locked', !allowedInTact);
+      btn.dataset.hotkey = hk;
       btn.innerHTML = `
         <div class="hq-btn-top">
-          <span>${t(lang, def.nameKey)}</span>
+          <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span>${t(lang, def.nameKey)}</span></span>
           <span class="hq-cost-tag ${hommHq.supplyPoints < cost ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
         </div>
         <div class="hq-btn-sub" style="${!commsOnline ? 'color:#ff7676' : ''}">${statusText}</div>
