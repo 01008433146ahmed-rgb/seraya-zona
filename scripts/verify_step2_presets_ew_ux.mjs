@@ -2290,6 +2290,393 @@ async function main() {
       camera: { maxDist: step32Check.maxTacticalDist, reached: step32Check.zoomedOutDist, bothFlanks: step32Check.bothFlanksVisible, seOk: step32Check.seUnitVisibleAtMaxZoom, clampOk: step32Check.panClampedCenterOk, skirtOk: step32Check.allFourCornersOnTerrainSkirt, raycastExact: step32Check.raycastAllExact, luma: step32Check.maxZoomLuma }
     }));
 
+    // 4.12. Verify Step 4 Combat Polish:
+    //   - buildingXrayCount === 0 at turn start & on Recon Drone selection; solid recon grid fill disabled (perimeter only)
+    //   - player zoom (distance >= 85) preserved across Tab switching AND full enemy turn cycle (|distAfter - distBefore| <= 1.0)
+    //   - FPV killcam trajectory clearance over 3D building roofs, ground clearance >= 1.2 (incl. EW jam), safe target standoff
+    //   - radio FPV in EW zone: fixed top EW banner outside AABB obstacles, maxUnitPlateOffsetPx <= 52, overlapCount === 0
+    //   - red pre-click impassable hover cut-off outline rendered with depthTest: true
+    //   - dead-end 1-AP unit auto-skipped from Tab & Round 2, while actionable 1-AP unit stays in Round 2 Cleanup
+    //   - turn-start autofocus is NOT on Recon Drone (`rec`/`uav`)
+    //   - ready left-panel HQ button gets `.hq-ready` + `.hq-hotkey-badge` and arming it NEVER moves camera!
+    const step412Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const r = loop.renderer;
+      const r3d = r?.renderer3d;
+      const cam = r3d?.camera;
+      const { computeFpvFlightPose, computeFpvRoofEnvelopeY, tileToWorld3D, FPV_MIN_GROUND_CLEARANCE } = await import('/src/view/engine3d/math3d.js');
+      const { hasMeaningfulActions, isCleanupReady, pickFirstTurnSquad } = await import('/src/ui/tacticalDirector.js');
+      const { MapEngine } = await import('/src/core/map.js');
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+
+      // Start fresh Bakhmut turn-1 state to inspect true turn-start autofocus & monolithic buildings
+      loop.startMatch({ scenarioId: 'bakhmut', defensePreset: 'ew_fortress', skipFlyover: true, skipOpsBrief: true, skipSeamless: true });
+      await wait4();
+      const s = loop.state;
+
+      // A. Turn-start autofocus must NOT be on Recon Drone (`rec`/`uav`) + buildingXrayCount === 0!
+      const startSel = s.units.find((u) => u.uid === s.selectedUnitId) || null;
+      const turnStartTypeId = startSel?.typeId || null;
+      const pickedFirst = pickFirstTurnSquad(s);
+      s.hoverTile = null;
+      loop._updateHoverContext();
+      await wait4();
+      const startOverlayDbg = { ...(window.__gzDebugOverlay || {}) };
+
+      // B. Select Recon Drone (with full active flight + recon radius in free mode) ->
+      //    buildingXrayCount === 0, solid city grid disabled (0 interior quads), clean outer perimeter edges > 12!
+      loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      const recDrone = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'rec' || u.typeId === 'uav'));
+      let reconOverlayDbg = null;
+      if (recDrone) {
+        loop.selectUnitById(recDrone.uid, { noCamera: true });
+        s.hoverTile = null;
+        loop._updateHoverContext();
+        await wait4();
+        reconOverlayDbg = { ...(window.__gzDebugOverlay || {}) };
+      }
+
+      // C. Impassable tile hover -> red ground-level cut-off outline (`blockedHoverOutlineDrawn === true`)
+      const groundInf = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      let blockedHoverDbg = null;
+      if (groundInf) {
+        loop.selectUnitById(groundInf.uid, { noCamera: true });
+        let blkCoord = null;
+        for (let gy = 0; gy < s.height && !blkCoord; gy++) {
+          for (let gx = 0; gx < s.width && !blkCoord; gx++) {
+            const tl = s.grid[gy]?.[gx];
+            if (tl && (tl.type === 'urban_block' || tl.type === 'water') && s.fog.player[gy]?.[gx] !== 1) {
+              blkCoord = { x: gx, y: gy };
+            }
+          }
+        }
+        if (!blkCoord) {
+          const bx = Math.min(s.width - 1, groundInf.x + 1);
+          const by = groundInf.y;
+          s.grid[by][bx].type = 'urban_block';
+          s.fog.player[by][bx] = 0;
+          blkCoord = { x: bx, y: by };
+        }
+        s.hoverTile = blkCoord;
+        loop._updateHoverContext();
+        await wait4();
+        blockedHoverDbg = { ...(window.__gzDebugOverlay || {}), hasHoverBlockedState: Boolean(loop.uiState.hoverBlockedTile) };
+        s.hoverTile = null;
+        loop._updateHoverContext();
+      }
+
+      // D. Player zoom preservation (distance >= 85) across Tab switching AND full enemy turn cycle!
+      const cvW = r3d?.viewW || 866;
+      const cvH = r3d?.viewH || 676;
+      let distBefore = 0;
+      let distAfterTab = 0;
+      let distAfterEnemyTurn = 0;
+      let turnAfterEnemy = s.turn;
+      let turn2StartTypeId = null;
+      if (cam) {
+        cam.setUserCameraDistance(88.0);
+        cam.snapToGoal(cvW, cvH);
+        await wait4();
+        distBefore = Number(cam.distance.toFixed(2));
+
+        // Tab switch 3 times
+        loop.cycleActiveUnit();
+        await wait4();
+        loop.cycleActiveUnit();
+        await wait4();
+        cam.snapToGoal(cvW, cvH);
+        distAfterTab = Number(cam.distance.toFixed(2));
+
+        // Complete full enemy turn and return to player turn
+        const prevFast = window.__gzFastAutoBattle;
+        window.__gzFastAutoBattle = true;
+        await loop.endPlayerTurn();
+        window.__gzFastAutoBattle = prevFast;
+        await wait4();
+        cam.snapToGoal(cvW, cvH);
+        distAfterEnemyTurn = Number(cam.distance.toFixed(2));
+        turnAfterEnemy = loop.state.turn;
+        const turn2Sel = loop.state.units.find((u) => u.uid === loop.state.selectedUnitId) || null;
+        turn2StartTypeId = turn2Sel?.typeId || null;
+      }
+
+      // E. FPV killcam clearance over 3D building roofs, EW jam ground floor >= 1.2, and safe standoff!
+      const bldgs = r3d?._buildings || [];
+      let sampleBldg = bldgs[0] || { gx: 6, gy: 5, wx: 13, wy: 0, wz: 11, fullHeight: 3.2 };
+      for (let i = 0; i < bldgs.length; i++) {
+        if ((bldgs[i]?.fullHeight || 0) > (sampleBldg.fullHeight || 0)) sampleBldg = bldgs[i];
+      }
+      const fromGx = Math.max(1, sampleBldg.gx - 3);
+      const fromGy = sampleBldg.gy;
+      const toGx = Math.min(loop.state.width - 2, sampleBldg.gx + 3);
+      const toGy = sampleBldg.gy;
+      const [sx0, sy0, sz0] = tileToWorld3D(fromGx, fromGy, 0);
+      const [tx0, ty0, tz0] = tileToWorld3D(toGx, toGy, 0);
+      const dx = tx0 - sx0;
+      const dz = tz0 - sz0;
+      const dLen = Math.hypot(dx, dz) || 1;
+      const dirX = dx / dLen;
+      const dirZ = dz / dLen;
+      const rightX = -dirZ;
+      const rightZ = dirX;
+      const corridorRoof = Math.max(sampleBldg.wy + sampleBldg.fullHeight, computeFpvRoofEnvelopeY(bldgs, sampleBldg.wx, sampleBldg.wz, null, 1.52));
+      const startY = Math.max(sy0 + 4.0, ty0 + 4.0, corridorRoof + 1.85);
+      const impactPtVeh = [tx0, ty0 + 0.62, tz0];
+
+      const evalFpvSweep = (jammed, isVehicle) => {
+        let minGroundClr = Infinity;
+        let minRoofMargin = Infinity;
+        let roofClips = 0;
+        let minTargetDist = Infinity;
+        for (let k = 0; k <= 24; k++) {
+          const fp = k / 24;
+          const p = computeFpvFlightPose({
+            fp,
+            startX: sx0,
+            startY,
+            startZ: sz0,
+            impactPt: impactPtVeh,
+            dirX,
+            dirZ,
+            rightX,
+            rightZ,
+            ty0,
+            groundY: ty0,
+            buildings: bldgs,
+            targetTile: { x: toGx, y: toGy },
+            isVehicleTarget: isVehicle,
+            jammed
+          });
+          const gClr = p.pos[1] - ty0;
+          if (gClr < minGroundClr) minGroundClr = gClr;
+          if (Number.isFinite(p.localRoofY)) {
+            const rMargin = p.pos[1] - p.localRoofY;
+            if (rMargin < minRoofMargin) minRoofMargin = rMargin;
+            if (rMargin <= 0) roofClips++;
+          }
+          if (p.distToTarget < minTargetDist) minTargetDist = p.distToTarget;
+        }
+        return {
+          minGroundClr: Number(minGroundClr.toFixed(3)),
+          minRoofMargin: Number.isFinite(minRoofMargin) ? Number(minRoofMargin.toFixed(3)) : 99,
+          roofClips,
+          minTargetDist: Number(minTargetDist.toFixed(3))
+        };
+      };
+      const fpvClearanceVehicle = evalFpvSweep(false, true);
+      const fpvClearanceJammed = evalFpvSweep(true, true);
+      const fpvClearanceInfantry = evalFpvSweep(false, false);
+
+      // F. Radio FPV in EW zone: fixed top EW banner outside AABB obstacles, maxUnitPlateOffsetPx <= 52, overlapCount === 0!
+      const curS = loop.state;
+      loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      if (cam) {
+        cam.setUserCameraDistance(28.0);
+        cam.snapToGoal(cvW, cvH);
+      }
+      const radioFpv = curS.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv');
+      const ewZone = (curS.ewZones || []).find((z) => z && z.active && z.team !== 'player');
+      let ewPlateDbg = null;
+      if (radioFpv && ewZone) {
+        curS.fog.player[ewZone.y][ewZone.x] = 0;
+        const enemiesInView = curS.units.filter((u) => u.alive && u.team !== 'player').slice(0, 3);
+        for (const en of enemiesInView) {
+          en.spotted = true;
+          curS.fog.player[en.y][en.x] = 0;
+        }
+        loop.selectUnitById(radioFpv.uid, { noCamera: true });
+        curS.hoverTile = { x: ewZone.x, y: ewZone.y };
+        loop._updateHoverContext();
+        await wait4();
+        ewPlateDbg = { ...(window.__gzDebugOverlay || {}) };
+        curS.hoverTile = null;
+        loop._updateHoverContext();
+      }
+
+      // G. Dead-end 1-AP unit auto-skipped from Tab & Round 2, while actionable 1-AP unit stays in Round 2 Cleanup!
+      const mobileAllies = curS.units.filter((u) => u.alive && u.team === 'player' && u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck');
+      let deadEndAutoSkipped = false;
+      let deadEndMeaningful = true;
+      let actionable1ApMeaningful = false;
+      let actionable1ApInRound2 = false;
+      let tabVisitedDeadEnd = true;
+      let tabReachedActionable1Ap = false;
+
+      if (mobileAllies.length >= 2) {
+        // Exhaust all other units so Round 1 is empty and only our 2 test units have 1 AP left!
+        const deadU = curS.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'atg')) || mobileAllies[0];
+        const actU = curS.units.find((u) => u.alive && u.team === 'player' && u.uid !== deadU.uid && (u.typeId === 'inf' || u.typeId === 'ass')) || mobileAllies[1];
+        for (const u of mobileAllies) {
+          if (u.uid !== deadU.uid && u.uid !== actU.uid) {
+            u.ap = 0;
+            u.acted = true;
+          }
+        }
+        // Surround deadU with impassable urban_blocks so 1 AP has 0 reachable tiles, 0 fire targets, 0 skills!
+        deadU.ap = 1;
+        deadU.acted = true;
+        deadU.attacked = true;
+        deadU.moved = true;
+        deadU.smokeCharges = 0;
+        deadU.fieldDressingsLeft = 0;
+        for (const [dxN, dyN] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+          const nx = deadU.x + dxN;
+          const ny = deadU.y + dyN;
+          if (nx >= 0 && ny >= 0 && nx < curS.width && ny < curS.height) {
+            if (!curS.units.some((u) => u.alive && u.x === nx && u.y === ny)) {
+              curS.grid[ny][nx].type = 'urban_block';
+            }
+          }
+        }
+        // Give actU 1 AP on open road/grass so it has >= 1 real reachable step (or smoke)!
+        actU.ap = 1;
+        actU.acted = true;
+        actU.attacked = true;
+        actU.moved = false;
+        for (const [dxN, dyN] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+          const nx = actU.x + dxN;
+          const ny = actU.y + dyN;
+          if (nx >= 0 && ny >= 0 && nx < curS.width && ny < curS.height) {
+            if (!curS.units.some((u) => u.alive && u.x === nx && u.y === ny)) {
+              curS.grid[ny][nx].type = 'road';
+              break;
+            }
+          }
+        }
+        loop._heldUnitIdsThisTurn.clear();
+        loop._tabVisitedThisTurn.clear();
+        const deadMoves = MapEngine.getReachableTiles(curS, deadU) || [];
+        const actMoves = MapEngine.getReachableTiles(curS, actU) || [];
+        deadEndMeaningful = hasMeaningfulActions(curS, deadU, { ...loop.uiState, tactState: loop._tactState });
+        actionable1ApMeaningful = hasMeaningfulActions(curS, actU, { ...loop.uiState, tactState: loop._tactState });
+        const round2List = loop._getCleanupPlayerSquads(curS);
+        deadEndAutoSkipped = !round2List.some((u) => u.uid === deadU.uid) && loop._heldUnitIdsThisTurn.has(deadU.uid);
+        actionable1ApInRound2 = round2List.some((u) => u.uid === actU.uid) && isCleanupReady(actU, curS, { ...loop.uiState, heldUnitIds: loop._heldUnitIdsThisTurn, tactState: loop._tactState });
+
+        curS.selectedUnitId = null;
+        loop.cycleActiveUnit();
+        const firstTabUid = curS.selectedUnitId;
+        loop.cycleActiveUnit();
+        const secondTabUid = curS.selectedUnitId;
+        tabVisitedDeadEnd = firstTabUid === deadU.uid || secondTabUid === deadU.uid;
+        tabReachedActionable1Ap = firstTabUid === actU.uid || secondTabUid === actU.uid;
+        void deadMoves;
+        void actMoves;
+      }
+
+      // H. Ready left-panel HQ button gets `.hq-ready` + `.hq-hotkey-badge`, and clicking it NEVER moves camera!
+      curS.hqSupport.player.hq_satellite = { charges: 2, cooldownLeft: 0 };
+      if (curS.hommHq?.player) {
+        curS.hommHq.player.supplyPoints = Math.max(curS.hommHq.player.supplyPoints || 0, 120);
+        curS.hommHq.player.ordersLeft = 1;
+      }
+      curS.activeActionMode = 'normal';
+      loop.ui.updateHud(curS, loop.uiState);
+      await wait4();
+      const satBtn = document.getElementById('hq-btn-hq_satellite');
+      const hqReadyClass = Boolean(satBtn?.classList.contains('hq-ready'));
+      const hqHotkeyBadge = satBtn?.querySelector('.hq-hotkey-badge')?.textContent?.trim() || '';
+      const camBeforeHq = cam ? { x: cam.goalX, z: cam.goalZ, dist: cam.goalDistance } : null;
+      satBtn?.click();
+      await wait4();
+      const camAfterHq = cam ? { x: cam.goalX, z: cam.goalZ, dist: cam.goalDistance } : null;
+      const hqArmedAfterClick = curS.activeActionMode === 'hq_satellite';
+      const hqCamDelta = camBeforeHq && camAfterHq
+        ? Number((Math.abs(camAfterHq.x - camBeforeHq.x) + Math.abs(camAfterHq.z - camBeforeHq.z) + Math.abs(camAfterHq.dist - camBeforeHq.dist)).toFixed(4))
+        : 0;
+      loop.cancelActionMode();
+      // Cleanly dismiss any turn-summary modal & restore camera/conveyor before Step 5 Auto-Battle
+      document.getElementById('turn-summary')?.classList.add('hidden');
+      if (cam) cam.userCameraDistance = null;
+      loop._tactState.mode = 'strict';
+      loop.uiState.conveyorMode = 'strict';
+
+      return {
+        turnStartTypeId,
+        pickedFirstTypeId: pickedFirst?.typeId || null,
+        turn2StartTypeId,
+        startBuildingXray: startOverlayDbg.buildingXrayCount,
+        reconBuildingXray: reconOverlayDbg?.buildingXrayCount,
+        reconSolidGridTilesDrawn: reconOverlayDbg?.reconSolidGridTilesDrawn,
+        reconPerimeterEdgesDrawn: reconOverlayDbg?.reconPerimeterEdgesDrawn,
+        blockedHoverOutlineDrawn: blockedHoverDbg?.blockedHoverOutlineDrawn,
+        hasHoverBlockedState: blockedHoverDbg?.hasHoverBlockedState,
+        distBefore,
+        distAfterTab,
+        distAfterEnemyTurn,
+        turnAfterEnemy,
+        fpvMinGroundThreshold: FPV_MIN_GROUND_CLEARANCE,
+        fpvClearanceVehicle,
+        fpvClearanceJammed,
+        fpvClearanceInfantry,
+        ewPlateDbg: ewPlateDbg ? {
+          ewBannerVisible: ewPlateDbg.ewBannerVisible,
+          ewBannerFixedTop: ewPlateDbg.ewBannerFixedTop,
+          ewBannerInAabbObstacles: ewPlateDbg.ewBannerInAabbObstacles,
+          ewBannerBelowVictoryPill: ewPlateDbg.ewBannerBelowVictoryPill,
+          maxUnitPlateOffsetPx: ewPlateDbg.maxUnitPlateOffsetPx,
+          overlapCount: ewPlateDbg.overlapCount
+        } : null,
+        deadEndMeaningful,
+        deadEndAutoSkipped,
+        actionable1ApMeaningful,
+        actionable1ApInRound2,
+        tabVisitedDeadEnd,
+        tabReachedActionable1Ap,
+        hqReadyClass,
+        hqHotkeyBadge,
+        hqArmedAfterClick,
+        hqCamDelta
+      };
+    });
+
+    assert.equal(step412Check.startBuildingXray, 0, `Expected buildingXrayCount===0 at turn start, got ${step412Check.startBuildingXray}`);
+    assert.equal(step412Check.reconBuildingXray, 0, `Expected buildingXrayCount===0 on Recon Drone select, got ${step412Check.reconBuildingXray}`);
+    assert.equal(step412Check.reconSolidGridTilesDrawn, 0, `Expected 0 solid interior recon grid tiles, got ${step412Check.reconSolidGridTilesDrawn}`);
+    assert.ok(step412Check.reconPerimeterEdgesDrawn > 12, `Expected clean recon perimeter contour edges > 12, got ${step412Check.reconPerimeterEdgesDrawn}`);
+    assert.equal(step412Check.blockedHoverOutlineDrawn, true, 'Expected red ground-level blocked cut-off outline on impassable hover');
+    assert.equal(step412Check.hasHoverBlockedState, true, 'Expected hoverBlockedTile state populated on impassable hover');
+
+    assert.ok(step412Check.distBefore >= 85, `Expected user zoom >= 85 before test, got ${step412Check.distBefore}`);
+    assert.ok(Math.abs(step412Check.distAfterTab - step412Check.distBefore) <= 1.0, `Zoom drifted after Tab: before=${step412Check.distBefore}, after=${step412Check.distAfterTab}`);
+    assert.ok(step412Check.turnAfterEnemy >= 2, `Expected turn to advance after enemy turn, got ${step412Check.turnAfterEnemy}`);
+    assert.ok(Math.abs(step412Check.distAfterEnemyTurn - step412Check.distBefore) <= 1.0, `Zoom drifted after enemy turn: before=${step412Check.distBefore}, after=${step412Check.distAfterEnemyTurn}`);
+
+    assert.equal(step412Check.fpvClearanceVehicle.roofClips, 0, `FPV vehicle dive clipped roofs: ${JSON.stringify(step412Check.fpvClearanceVehicle)}`);
+    assert.ok(step412Check.fpvClearanceVehicle.minGroundClr >= 1.2, `FPV vehicle ground clearance < 1.2: ${JSON.stringify(step412Check.fpvClearanceVehicle)}`);
+    assert.ok(step412Check.fpvClearanceVehicle.minTargetDist >= 1.5, `FPV vehicle clipped into hull: ${JSON.stringify(step412Check.fpvClearanceVehicle)}`);
+    assert.equal(step412Check.fpvClearanceJammed.roofClips, 0, `FPV EW-jammed dive clipped roofs: ${JSON.stringify(step412Check.fpvClearanceJammed)}`);
+    assert.ok(step412Check.fpvClearanceJammed.minGroundClr >= 1.2, `FPV EW-jammed ground clearance < 1.2: ${JSON.stringify(step412Check.fpvClearanceJammed)}`);
+    assert.ok(step412Check.fpvClearanceInfantry.minTargetDist >= 1.9, `FPV infantry dive clipped inside soldier meshes: ${JSON.stringify(step412Check.fpvClearanceInfantry)}`);
+
+    assert.ok(step412Check.ewPlateDbg, 'Expected EW plate check result');
+    assert.equal(step412Check.ewPlateDbg.ewBannerVisible, true, 'Expected fixed top EW banner visible for radio FPV in EW zone');
+    assert.equal(step412Check.ewPlateDbg.ewBannerFixedTop, true, 'Expected EW banner fixed at top band');
+    assert.equal(step412Check.ewPlateDbg.ewBannerInAabbObstacles, false, 'EW banner MUST NOT be an AABB obstacle pushing unit plates');
+    assert.equal(step412Check.ewPlateDbg.ewBannerBelowVictoryPill, true, 'EW banner must sit cleanly below #victory-progress-pill');
+    assert.ok(step412Check.ewPlateDbg.maxUnitPlateOffsetPx <= 52, `Unit plate offset exceeded 52px: ${step412Check.ewPlateDbg.maxUnitPlateOffsetPx}`);
+    assert.equal(step412Check.ewPlateDbg.overlapCount, 0, `Expected 0 AABB overlaps with radio FPV in EW zone, got ${step412Check.ewPlateDbg.overlapCount}`);
+
+    assert.equal(step412Check.deadEndMeaningful, false, 'Dead-end 1-AP unit must have hasMeaningfulActions === false');
+    assert.equal(step412Check.deadEndAutoSkipped, true, 'Dead-end 1-AP unit must be auto-closed and excluded from Round 2 without pressing Q');
+    assert.equal(step412Check.tabVisitedDeadEnd, false, 'Tab cycle must skip dead-end 1-AP unit');
+    assert.equal(step412Check.actionable1ApMeaningful, true, 'Actionable 1-AP unit must have hasMeaningfulActions === true');
+    assert.equal(step412Check.actionable1ApInRound2, true, 'Actionable 1-AP unit must remain in Round 2 Cleanup');
+    assert.equal(step412Check.tabReachedActionable1Ap, true, 'Tab cycle must reach actionable 1-AP unit in Round 2');
+
+    assert.ok(step412Check.turnStartTypeId && step412Check.turnStartTypeId !== 'rec' && step412Check.turnStartTypeId !== 'uav', `Turn 1 autofocus must NOT be Recon Drone, got ${step412Check.turnStartTypeId}`);
+    assert.ok(step412Check.pickedFirstTypeId && step412Check.pickedFirstTypeId !== 'rec' && step412Check.pickedFirstTypeId !== 'uav', `pickFirstTurnSquad must NOT pick Recon Drone, got ${step412Check.pickedFirstTypeId}`);
+    assert.ok(step412Check.turn2StartTypeId && step412Check.turn2StartTypeId !== 'rec' && step412Check.turn2StartTypeId !== 'uav', `Turn 2 autofocus must NOT be Recon Drone, got ${step412Check.turn2StartTypeId}`);
+
+    assert.equal(step412Check.hqReadyClass, true, 'Ready HQ button must receive .hq-ready class');
+    assert.equal(step412Check.hqHotkeyBadge, '1', `Expected HQ Satellite hotkey badge "1", got "${step412Check.hqHotkeyBadge}"`);
+    assert.equal(step412Check.hqArmedAfterClick, true, 'Clicking ready HQ button must arm HQ mode');
+    assert.ok(step412Check.hqCamDelta <= 0.01, `Clicking left HQ button MUST NOT move camera, got delta=${step412Check.hqCamDelta}`);
+
+    console.log('[step2-smoke] 4.12. All Step 4 Combat Polish checks PASS:', JSON.stringify(step412Check));
+
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');
     await waitFrames(page, 4);
