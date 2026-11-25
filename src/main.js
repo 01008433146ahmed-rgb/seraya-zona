@@ -1150,7 +1150,7 @@ export class GameLoop {
     const s = this.state;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
-    const settleMs = Math.max(320, Math.min(440, delayMs || 380));
+    const settleMs = Math.max(300, Math.min(390, delayMs || 350));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -1187,7 +1187,7 @@ export class GameLoop {
         if (tactReady.length > 0) {
           const nextU = tactReady[0];
           this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
-          this.panToUnitWithRadius(nextU, [], false);
+          this.panToUnitWithRadius(nextU, [], false, { forceCenter: true });
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(cur, this.uiState);
           return;
@@ -1208,7 +1208,7 @@ export class GameLoop {
       const next = pickNextPrioritySquad(cur, ready, originUnitId, null);
       if (!next) return;
       this.selectUnitById(next.uid, { noCamera: true });
-      this.panToUnitWithRadius(next, [], false);
+      this.panToUnitWithRadius(next, [], false, { forceCenter: true });
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       this.ui.updateHud(cur, this.uiState);
     };
@@ -2440,7 +2440,7 @@ export class GameLoop {
     }
     this._tabVisitedThisTurn.add(next.uid);
     this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-    this.panToUnitWithRadius(next, [], false);
+    this.panToUnitWithRadius(next, [], false, { forceCenter: true });
     this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -5451,6 +5451,7 @@ export class GameLoop {
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
       this.uiState.hoverSmokeTiles = null;
+      this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.relationships = null;
       return;
     }
@@ -5475,6 +5476,7 @@ export class GameLoop {
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
     this.uiState.hoverSmokeTiles = null;
+    this.uiState.hoverInaccessibleBuilding = null;
 
     // Smoke target radius-1 preview when in 'smoke' action mode
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {
@@ -5690,6 +5692,36 @@ export class GameLoop {
         this.uiState.hoverPath = null;
         this.uiState.hoverSafety = null;
         this.uiState.hoverAttackRangeGrid = null;
+        // Explicit hover reason tooltip on any inaccessible building or sealed urban_block!
+        const hovTileObj = getTile(s, x, y);
+        const notFogged = s.fog?.player?.[y]?.[x] !== 1;
+        if (
+          notFogged &&
+          !this.uiState.hoveredEnemy &&
+          hovTileObj &&
+          (hovTileObj.type === 'building' || hovTileObj.type === 'urban_block') &&
+          !(su.x === x && su.y === y)
+        ) {
+          const diag = diagnoseBuildingClick(s, su, x, y);
+          if (diag) {
+            const keyMap = {
+              vehicle_building: 'hover.bldg_vehicle',
+              building_need_ap: 'hover.bldg_need_ap',
+              building_ally: 'hover.bldg_occupied',
+              building_enemy: 'hover.bldg_occupied',
+              urban_block_sealed: 'hover.bldg_impassable',
+              sapper_street: 'hover.bldg_impassable',
+              building_blocked: 'hover.bldg_blocked'
+            };
+            this.uiState.hoverInaccessibleBuilding = {
+              x,
+              y,
+              kind: diag.kind,
+              textKey: keyMap[diag.kind] || 'hover.bldg_blocked',
+              params: diag.params || {}
+            };
+          }
+        }
       }
     } else {
       this.uiState.hoverPath = null;

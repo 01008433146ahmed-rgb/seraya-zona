@@ -5719,6 +5719,7 @@ export class Renderer {
       ewHoverKind,
       cbDiamondsDrawn,
       coverTooltipText: '',
+      inaccessibleBuildingTooltip: '',
       sprintTooltip: this._lastSprintTooltip || '',
       apPreviewText: this._lastApPreviewText || '',
       instantReachableCount,
@@ -6176,7 +6177,7 @@ export class Renderer {
         selUnitForBldg.alive &&
         selUnitForBldg.team === 'player' &&
         (selUnitForBldg.ap || 0) > 0 &&
-        selDefForBldg?.chassis === 'foot' &&
+        (selDefForBldg?.chassis === 'foot' || selUnitForBldg.typeId === 'fpv' || selUnitForBldg.typeId === 'fpv_fiber') &&
         Array.isArray(state.highlights?.move) &&
         state.highlights.move.some((m) => m && m.x === hovX && m.y === hovY)
       );
@@ -6214,6 +6215,39 @@ export class Renderer {
             ctx.restore();
           }
         }
+      }
+    }
+
+    // 2e-bis. Explicit Hover Reason Tooltip on Inaccessible Buildings / Sealed Urban Blocks
+    const inaccBldg = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+      ? uiState.hoverInaccessibleBuilding
+      : null;
+    if (inaccBldg && state.hoverTile && inaccBldg.x === state.hoverTile.x && inaccBldg.y === state.hoverTile.y) {
+      const bObj = this.renderer3d?._buildings?.find((it) => it && it.gx === inaccBldg.x && it.gy === inaccBldg.y);
+      const liftY = bObj ? Math.min((bObj.fullHeight || 1.9) + 0.25, 2.45) : 1.75;
+      const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
+      if (bPt && bPt.visible) {
+        const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
+        if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.inaccessibleBuildingTooltip = reasonTxt;
+        ctx.save();
+        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reasonTxt).width + 20));
+        const bh = 22;
+        const px = clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10);
+        const py = clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44);
+        ctx.fillStyle = 'rgba(42, 18, 12, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 5);
+        else ctx.rect(px, py, bw, bh);
+        ctx.fill();
+        ctx.strokeStyle = inaccBldg.kind === 'urban_block_sealed' ? '#94a3b8' : '#f59e0b';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = inaccBldg.kind === 'urban_block_sealed' ? '#e2e8f0' : '#fef3c7';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(reasonTxt, px + bw * 0.5, py + bh * 0.5 + 0.5, bw - 10);
+        ctx.restore();
       }
     }
 

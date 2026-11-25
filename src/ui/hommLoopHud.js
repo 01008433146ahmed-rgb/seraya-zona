@@ -395,7 +395,7 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
       kind: 'pickup',
       pickupType: pickupHere.kind
     };
-  } else if (def.chassis === 'foot' && (dType === 'building' || dType === 'ruins')) {
+  } else if ((def.chassis === 'foot' || unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') && (dType === 'building' || dType === 'ruins')) {
     const garrison = getUnitAt(state, goalX, goalY);
     const hasEnemyGarrison = Boolean(
       garrison &&
@@ -413,7 +413,7 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
         ? Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65) * 100)
         : Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100)
     };
-  } else if (def.chassis === 'foot' && (dType === 'trench' || dType === 'bunker')) {
+  } else if ((def.chassis === 'foot' || unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') && (dType === 'trench' || dType === 'bunker')) {
     tip = {
       x: goalX,
       y: goalY,

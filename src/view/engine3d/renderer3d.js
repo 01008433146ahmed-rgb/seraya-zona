@@ -3434,7 +3434,7 @@ export class Renderer3D {
           this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
           const uDefGar = UNIT_TYPES[u.typeId];
-          if (uDefGar?.chassis === 'foot') {
+          if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
             // Place 5 full 3D squad figures visibly in the 2nd/3rd floor window bays & roof embrasure (NEVER vanish!)
             const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
             const roofTopY = tile.type === 'ruins' ? (anchor.y || 0.35) : Math.max(1.65, anchor.y || 1.85);

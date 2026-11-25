@@ -1155,8 +1155,13 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
           if (tier === 'emerald_cover') emeraldCoverTiles.push({ x: m.x, y: m.y });
         }
       } else if (echelon === 0) {
-        // Drones / UAVs: unrestricted tactical air mobility (never dimmed or blocked!)
-        tier = 'normal';
+        // Drones / UAVs: unrestricted tactical mobility; dismounted FPV crews also highlight enterable cover!
+        if ((unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') && isCoverTerrain(tile)) {
+          tier = 'emerald_cover';
+          emeraldCoverTiles.push({ x: m.x, y: m.y });
+        } else {
+          tier = 'normal';
+        }
       } else {
         // 1st Echelon: light up forward real cover (+35%) in bright emerald; dim exposed open asphalt near spawn!
         const isCov = isCoverTerrain(tile);
@@ -1784,10 +1789,35 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
  *   - either `ap <= 1` OR it has 0 reachable move tiles.
  */
 /**
+ * Returns true if a Recon UAV (`rec` / `uav`) has fulfilled its Round 1 duty this turn:
+ * either it already moved once (`unit.moved`), acted, OR it is already loitering in sensor
+ * range illuminating at least one visible enemy squad.
+ */
+export function isReconDroneDoneForPrimary(state, unit) {
+  if (!state || !unit || !unit.alive) return false;
+  if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return false;
+  if (unit.moved || unit.acted || unit.attacked) return true;
+  const def = getUnitType(unit.typeId);
+  const visR = Math.max(4, def?.vision || 5);
+  const fog = state.fog?.player;
+  const enemies = getAliveUnits(state, 'enemy');
+  for (let i = 0; i < enemies.length; i++) {
+    const en = enemies[i];
+    if (!en || !en.alive || en.embarkedInId != null) continue;
+    if (Math.abs(en.x - unit.x) + Math.abs(en.y - unit.y) <= visR) {
+      const visible = Boolean(en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true));
+      if (visible) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Round 1 Queue (`isPrimaryReady`):
- * Squad can fire (`!acted && ap >= fireApCost && ammo > 0` with valid targets),
- * use a meaningful special action (smoke / supply / recon / EW / engineer / unload),
- * or still has `ap >= 2` with reachable move tiles.
+ * - Smoke (`smoke`) does NOT hold units in Round 1 (remains manually usable via click).
+ * - Any squad that already fired (`acted || attacked`) immediately exits Round 1 (falls into Round 2 Cleanup if AP remains).
+ * - Recon UAV (`rec` / `uav`) exits Round 1 after its 1st move this turn or if already spotting an enemy.
+ * - Otherwise stays in Round 1 if it can fire at a valid target, use a non-smoke special ability, or has `ap >= 2` & moves.
  */
 export function isPrimaryReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
@@ -1805,14 +1835,24 @@ export function isPrimaryReady(unit, state, uiState = {}) {
   if (shouldSkipSupplyTruckInQueue(state, unit, { conveyorEnabled })) return false;
 
   const rawAp = unit.ap || 0;
-  if (rawAp < 1) return false;
+  if (rawAp < 1 - 1e-6) return false;
 
+  // Recon drone exits Round 1 after first move or while already illuminating an enemy
+  if ((unit.typeId === 'rec' || unit.typeId === 'uav') && isReconDroneDoneForPrimary(state, unit)) {
+    return false;
+  }
+
+  // Any squad that already fired cannot fire again -> immediately exits Round 1 into Round 2 (Cleanup) if AP remains!
   const hasFired = Boolean(unit.acted || unit.attacked);
+  if (hasFired) {
+    if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && rawAp >= 1) return true;
+    return false;
+  }
+
   const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
   const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
   const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
   const canFireNow = Boolean(
-    !hasFired &&
     rawAp >= fireApCost - 1e-6 &&
     hasAmmo &&
     hasBattery &&
@@ -1824,27 +1864,17 @@ export function isPrimaryReady(unit, state, uiState = {}) {
     if (targets.length > 0) return true;
   }
 
-  // Meaningful special abilities (smoke, recon, EW, supply, engineer, cargo unload)
+  // Non-smoke meaningful special abilities (EW, recon/sigint, supply, cargo unload, engineer)
   const ab = def.abilities || [];
-  if (!hasFired) {
-    if (
-      (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
-      (unit.smokeCooldown || 0) <= 0 &&
-      (unit.smokeCharges == null || unit.smokeCharges > 0) &&
-      rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1)
-    ) {
-      return true;
-    }
-    if (ab.includes('jam_drones') && !unit.ewActive && rawAp >= 1 && hasBattery) {
-      return true;
-    }
-    if (
-      (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
-      rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
-      hasBattery
-    ) {
-      return true;
-    }
+  if (ab.includes('jam_drones') && !unit.ewActive && rawAp >= 1 && hasBattery) {
+    return true;
+  }
+  if (
+    (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
+    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
+    hasBattery
+  ) {
+    return true;
   }
   if (unit.typeId === 'supply_truck' && (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0 && rawAp >= 1) {
     return true;
@@ -1883,8 +1913,8 @@ export function isPrimaryReady(unit, state, uiState = {}) {
 
 /**
  * Round 2 Queue (`isCleanupReady` — manual "Доводка / Cleanup" via Tab or direct map click):
- * Not in Round 1 (`!isPrimaryReady`), still has `0 < ap <= 1` (or leftover step AP < 2)
- * and at least one reachable move tile.
+ * Not in Round 1 (`!isPrimaryReady`), still has `ap > 0` and at least one reachable move tile
+ * (e.g. post-shot pullback with leftover AP, or 1-AP step adjustment).
  */
 export function isCleanupReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
@@ -1902,7 +1932,7 @@ export function isCleanupReady(unit, state, uiState = {}) {
   if (shouldSkipSupplyTruckInQueue(state, unit, { conveyorEnabled })) return false;
 
   const rawAp = unit.ap || 0;
-  if (rawAp <= 0 || rawAp > 1 + 1e-6) return false;
+  if (rawAp <= 0) return false;
   if (isPrimaryReady(unit, state, uiState)) return false;
   const moves = MapEngine.getReachableTiles(state, unit) || [];
   return moves.length > 0;
