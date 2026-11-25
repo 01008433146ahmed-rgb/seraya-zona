@@ -608,6 +608,26 @@ if (!isMainThread) {
       summary: summarize(results.filter((r) => r.defensePreset === presetId))
     }));
 
+    // Verify procedural EW coordinate shift across presets (same seed, zero hardcoded coords!)
+    const ewPosForPreset = (presetId) => {
+      const st = UnitManager.createScenarioBattle({
+        scenarioId: 'bakhmut',
+        aiDifficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        rngSeed: 1,
+        defensePreset: presetId
+      });
+      const ew = getAliveUnits(st, 'enemy').find((u) => u.typeId === 'ew');
+      return ew ? `${ew.x},${ew.y}` : 'none';
+    };
+    const ewPosEtalon = ewPosForPreset('etalon');
+    const ewPosFortress = ewPosForPreset('ew_fortress');
+    const ewPosCrossfire = ewPosForPreset('crossfire_atgm');
+    const ewPosArty = ewPosForPreset('roaming_arty');
+    const ewPosElastic = ewPosForPreset('elastic_defense');
+    const ewFortressShifted = ewPosFortress !== 'none' && ewPosFortress !== ewPosEtalon;
+
     // Select 3 Etalon Seeds (A, B, C) from anti-cheese passing runs (fallback to winning runs if needed)
     const bakhmutPool = bakhmutRes.filter((r) => r.antiCheesePass && r.mortarViolations === 0 && r.shuttleViolations === 0);
     const bakhmutFallback = bakhmutRes.filter((r) => r.won);
@@ -655,6 +675,7 @@ if (!isMainThread) {
       `- **Всего партий:** ${sAll.n} (по 500 партий на каждый из 4 пресетов: 375 Бахмут + 125 Открытый сектор)`,
       `- **Ростер игрока:** \`1x fpv\` (радио, БК 3) + \`1x fpv_fiber\` (оптоволокно, БК 2), \`supplyPool = 6\`, ограниченный дым (\`2/3\`)`,
       `- **Механики Шага 2:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
+      `- **Координаты станции РЭБ (seed=1, Бахмут):** \`etalon=(${ewPosEtalon})\`, \`ew_fortress=(${ewPosFortress})\`, \`crossfire_atgm=(${ewPosCrossfire})\`, \`roaming_arty=(${ewPosArty})\`, \`elastic_defense=(${ewPosElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFortressShifted ? 'ДА' : 'НЕТ'}**)`,
       `- **Проверка баланса:** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
       '',
       '## Разбивка по 4 сменным пресетам обороны (по 500 боёв)',
@@ -710,13 +731,17 @@ if (!isMainThread) {
     console.log(`  FIELD   (${sField.n}): win=${sField.winPct.toFixed(1)}% | activeWin=${sField.activeWinPct.toFixed(1)}% | avgT=${sField.avgTurns.toFixed(2)} | OW=${sField.totalOw} Smoke=${sField.totalSmoke} Breach=${sField.totalBreach} Shield=${sField.totalShield}`);
     console.log(`  STEP 2 TELEMETRY: reserveTriggered=${sAll.reserveTriggered} | ewSuppressedCount=${sAll.ewSuppressed} | cbSignatures=${sAll.cbSignatures} | mlrsScoots=${sAll.mlrsScoots} | supplyDetonations=${sAll.supplyDetonations}`);
     console.log(`  MATH CHECK      : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
+    console.log(`  EW POS (seed=1) : etalon=(${ewPosEtalon}) | ew_fortress=(${ewPosFortress}) | crossfire=(${ewPosCrossfire}) | roaming_arty=(${ewPosArty}) | elastic=(${ewPosElastic}) | shifted=${ewFortressShifted}`);
     console.log(`  VIOLATIONS      : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
     console.log('═══════════════════════════════════════════════════════════════════════');
 
-    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.freezeV === 0);
+    const ewPresetSummary = presetSummaries.find((p) => p.presetId === 'ew_fortress')?.summary;
+    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.activeWinPct <= 92.5 && ps.freezeV === 0);
     const ok =
       elapsedSec <= 35.0 &&
       allPresetsPass &&
+      ewFortressShifted &&
+      (ewPresetSummary?.ewSuppressed || 0) > 0 &&
       sAll.reserveTriggered > 0 &&
       sAll.ewSuppressed > 0 &&
       sAll.mortarTankKills === 0 &&
