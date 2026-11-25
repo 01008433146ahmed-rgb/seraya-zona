@@ -2652,6 +2652,23 @@ export class UIManager {
       const curEt = uiState.activeEtalonSeed || '';
       if (etSel.value !== curEt) etSel.value = curEt;
     }
+    const presetSel = this._el('select-defense-preset');
+    if (presetSel) {
+      const oEt = this._el('opt-preset-etalon');
+      const oAu = this._el('opt-preset-auto');
+      const oCr = this._el('opt-preset-crossfire');
+      const oEw = this._el('opt-preset-ew');
+      const oAr = this._el('opt-preset-arty');
+      const oEl = this._el('opt-preset-elastic');
+      if (oEt) oEt.textContent = t(lang, 'preset.etalon.name');
+      if (oAu) oAu.textContent = t(lang, 'preset.auto.name');
+      if (oCr) oCr.textContent = t(lang, 'preset.crossfire_atgm.name');
+      if (oEw) oEw.textContent = t(lang, 'preset.ew_fortress.name');
+      if (oAr) oAr.textContent = t(lang, 'preset.roaming_arty.name');
+      if (oEl) oEl.textContent = t(lang, 'preset.elastic_defense.name');
+      const curPr = state?.defensePresetMode || state?.defensePreset || 'auto';
+      if (presetSel.value !== curPr) presetSel.value = curPr;
+    }
     const testPauseBtn = this._el('btn-test-pause');
     if (testPauseBtn) {
       const isPausedNow = Boolean(uiState.autoBattlePaused || uiState.manualTestPaused);
@@ -3557,12 +3574,16 @@ export class UIManager {
           <div class="bar-track"><div class="bar-fill" style="width:${bPct}%;background:#a855f7"></div></div>
         </div>`;
     }
-    if (u.resupplyCharges !== null && u.resupplyCharges !== undefined) {
-      const sMax = Math.max(1, u.maxResupplyCharges ?? u.resupplyCharges ?? 1);
-      const sPct = Math.round((u.resupplyCharges / sMax) * 100);
+    if (u.supplyPool !== null && u.supplyPool !== undefined || (u.resupplyCharges !== null && u.resupplyCharges !== undefined)) {
+      const curPool = u.supplyPool ?? u.resupplyCharges ?? 0;
+      const sMax = Math.max(1, u.maxSupplyPool ?? u.maxResupplyCharges ?? curPool ?? 6);
+      const sPct = Math.round((curPool / sMax) * 100);
+      const poolLabel = u.typeId === 'supply_truck'
+        ? t(lang, 'hud.supply_pool_val', { cur: curPool, max: sMax })
+        : `${supLbl} ${curPool}/${sMax}`;
       barsHtml += `
         <div class="bar-row">
-          <span class="bar-lbl gloss-term" data-gloss="ammo">${supLbl} ${u.resupplyCharges}/${sMax}</span>
+          <span class="bar-lbl gloss-term" data-gloss="ammo">${poolLabel}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${sPct}%;background:#4caf50"></div></div>
         </div>`;
     }
@@ -4134,12 +4155,20 @@ export class UIManager {
         : isHeldUnit
           ? `<span class="roster-held-tag" title="${t(lang, 'hud.hold_position_float')}">✓</span>`
           : '';
-      row.innerHTML = `
-        <span class="roster-dot" style="background:${u.alive ? dotColor : '#444'}"></span>
-        <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}${standbyHtml}</span>
-        ${miniFlaskHtml}
-        <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
-      `;
+      if (!u.alive) {
+        row.innerHTML = `
+          <span class="roster-dot" style="background:#444"></span>
+          <span class="roster-name roster-lost-name" style="text-decoration:line-through;opacity:0.65">${t(lang, def.nameKey)}</span>
+          <span class="roster-lost-tag" style="color:#f87171;font-size:10px;font-weight:700;letter-spacing:0.03em">${t(lang, 'hud.contact_lost')}</span>
+        `;
+      } else {
+        row.innerHTML = `
+          <span class="roster-dot" style="background:${dotColor}"></span>
+          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}${standbyHtml}</span>
+          ${miniFlaskHtml}
+          <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+        `;
+      }
       if (u.alive) {
         row.addEventListener('click', () => {
           this.handlers.onUiClick?.();
@@ -5098,6 +5127,12 @@ export class UIManager {
       if (!val) return;
       this.handlers.onUiClick?.();
       this.handlers.onSelectEtalonSeed?.(val);
+    });
+    this._el('select-defense-preset')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectDefensePreset?.(val);
     });
     this._el('btn-test-pause')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

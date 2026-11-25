@@ -327,6 +327,7 @@ export class GameLoop {
       onStartDevAutoBattle: (docId, opts) => this.startAutoBattleDevMatch(docId, opts),
       onToggleAutoBattle: () => this.toggleAutoBattle(),
       onSelectEtalonSeed: (etalonId) => this.startEtalonSeed(etalonId),
+      onSelectDefensePreset: (presetId) => this.selectDefensePreset(presetId),
       onTestPauseToggle: () => this.toggleTestPause(),
       onTestStepOnce: () => this.stepTestOnce(),
       onToggleRunRecording: () => this.toggleRunRecording(),
@@ -473,6 +474,7 @@ export class GameLoop {
       commander: launchConfig.commander || null,
       attachments: launchConfig.attachments || {},
       rngSeed: launchConfig.rngSeed,
+      defensePreset: launchConfig.defensePreset || (launchConfig.etalonSeedId ? 'etalon' : 'auto'),
       lang: this.ui.lang
     });
     this._autoBattle.prevPosByUnit = new Map();
@@ -2820,7 +2822,26 @@ export class GameLoop {
         console.warn('[AI Turn] Initial HUD update error:', hudErr);
       }
 
+      const wasReserveTriggered = Boolean(this.state.reserveTriggered);
       UnitManager.startTeamTurn(this.state, 'enemy');
+      if (!wasReserveTriggered && this.state.reserveTriggered) {
+        const sp0 = this.state.reserveSpawnCoords?.[0] || { x: 0, y: 2 };
+        const langNow = this.state.lang || this.ui.lang || 'ru';
+        this._pushCombatLog({
+          x: sp0.x,
+          y: sp0.y,
+          kind: 'kill',
+          key: 'log.ev.enemy_reserve',
+          params: { x: sp0.x, y: sp0.y },
+          isTurningPoint: true
+        });
+        this.renderer?.spawnFloatingText?.(sp0.x, sp0.y, t(langNow, 'banner.enemy_reserve'), '#f97316', 0);
+        const bannerEl = document.getElementById('enemy-turn-banner');
+        if (bannerEl) {
+          bannerEl.textContent = t(langNow, 'banner.enemy_reserve');
+          bannerEl.classList.remove('hidden');
+        }
+      }
       AIController.resetAiQueue(this.state);
 
       let safetyCounter = 0;
@@ -3107,11 +3128,15 @@ export class GameLoop {
           prevList.push(report.sectorNameKey);
           this._unitBreachStats.set(attacker.uid, prevList);
         }
+        if (report.killed && target.team === 'player') {
+          // Step 2 16+ Dry Casualty Cut: dry PTT click + 180 ms narrowband white noise & СВЯЗЬ ПОТЕРЯНА log!
+          radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
+        }
         this._pushCombatLog({
           x: ev.x ?? target.x,
           y: ev.y ?? target.y,
           kind: report.killed ? 'kill' : 'breach',
-          key: report.killed ? 'log.ev.kill' : 'log.ev.breach',
+          key: report.killed ? (target.team === 'player' ? 'log.ev.contact_lost' : 'log.ev.kill') : 'log.ev.breach',
           params: {
             targetKey: tgtDef?.nameKey || target.typeId,
             x: ev.x ?? target.x,
@@ -3150,6 +3175,15 @@ export class GameLoop {
           key: 'log.ev.jam',
           params: { x: ev.x, y: ev.y },
           isTurningPoint: false
+        });
+      } else if (ev.type === 'explosion' && ev.ammoCookoff) {
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'kill',
+          key: 'log.ev.supply_detonated',
+          params: { x: ev.x, y: ev.y },
+          isTurningPoint: true
         });
       } else if (ev.type === 'hq_intercept') {
         this._pushCombatLog({
@@ -7118,6 +7152,26 @@ export class GameLoop {
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     }
     this.ui.updateHud(this.state, this.uiState);
+    return true;
+  }
+
+  selectDefensePreset(presetId = 'auto') {
+    if (!this.inGame && !this.lastLaunchConfig) return false;
+    const baseCfg = this.lastLaunchConfig || {
+      scenarioId: this.state?.scenarioId || 'bakhmut',
+      difficulty: this.state?.aiDifficulty || 'medium',
+      weather: this.state?.weather || 'clear',
+      playerFaction: this.state?.playerFaction || 'blue'
+    };
+    soundEngine.resumeAudio();
+    this.startMatch({
+      ...baseCfg,
+      defensePreset: presetId,
+      etalonSeedId: presetId === 'etalon' ? (baseCfg.etalonSeedId || '') : '',
+      skipFlyover: true,
+      skipOpsBrief: true,
+      skipSeamless: true
+    });
     return true;
   }
 

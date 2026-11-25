@@ -342,6 +342,14 @@
             <option value="B" id="opt-etalon-b">Эталон Б (Встречный)</option>
             <option value="C" id="opt-etalon-c">Эталон В (Поле)</option>
           </select>
+          <select class="autobattle-doc-select defense-preset-select" id="select-defense-preset" aria-label="Defense Preset">
+            <option value="etalon" id="opt-preset-etalon">Оборона: Эталон</option>
+            <option value="auto" id="opt-preset-auto" selected>Оборона: Авто-пресет</option>
+            <option value="crossfire_atgm" id="opt-preset-crossfire">1: Перекрёст ПТРК</option>
+            <option value="ew_fortress" id="opt-preset-ew">2: Крепость РЭБ</option>
+            <option value="roaming_arty" id="opt-preset-arty">3: Кочующая арта</option>
+            <option value="elastic_defense" id="opt-preset-elastic">4: Эшелон у штаба</option>
+          </select>
           <button class="btn btn-sm btn-test-ctrl" id="btn-test-pause" type="button">⏸ Пауза</button>
           <button class="btn btn-sm btn-test-ctrl" id="btn-test-step" type="button">▶ Шаг</button>
           <button class="btn btn-sm btn-autobattle-toggle" id="btn-autobattle-toggle" type="button"></button>

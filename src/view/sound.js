@@ -688,6 +688,71 @@ export class SoundEngine {
   }
 
   /**
+   * Step 2 16+ Dry Casualty Audio: immediately cut active radio voice with a dry PTT squelch click
+   * followed by 180 ms of narrowband white noise static (zero melodrama, zero blood).
+   */
+  playLostContactStatic() {
+    this.stopRadioVoice();
+    this._lostContactStaticCount = (this._lostContactStaticCount || 0) + 1;
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      return { ok: false, durationMs: 180 };
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return { ok: false, durationMs: 180 };
+    try {
+      const now = ctx.currentTime;
+      const dest = this.radioBus || this.masterBus || ctx.destination;
+
+      // 1. Dry PTT squelch click (~18 ms sharp transient)
+      const clickOsc = this._track(ctx.createOscillator(), this._sfxNodes);
+      const clickGain = ctx.createGain();
+      clickOsc.type = 'square';
+      clickOsc.frequency.setValueAtTime(1450, now);
+      clickOsc.frequency.exponentialRampToValueAtTime(420, now + 0.016);
+      clickGain.gain.setValueAtTime(0.24, now);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+      clickOsc.connect(clickGain);
+      clickGain.connect(dest);
+      clickOsc.start(now);
+      clickOsc.stop(now + 0.02);
+
+      // 2. 180 ms narrowband white noise static burst (radio carrier drop)
+      const durSec = 0.18;
+      const sampleRate = ctx.sampleRate || 44100;
+      const len = Math.max(1, Math.floor(sampleRate * durSec));
+      const buf = ctx.createBuffer(1, len, sampleRate);
+      const data = buf.getChannelData(0);
+      let seed = 0x5f3759df;
+      for (let i = 0; i < len; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        data[i] = ((seed / 4294967296) * 2 - 1);
+      }
+      const noiseSrc = this._track(ctx.createBufferSource(), this._sfxNodes);
+      noiseSrc.buffer = buf;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1150, now + 0.015);
+      bp.Q.setValueAtTime(2.6, now + 0.015);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.0001, now + 0.014);
+      nGain.gain.linearRampToValueAtTime(0.28, now + 0.024);
+      nGain.gain.setValueAtTime(0.25, now + 0.165);
+      nGain.gain.linearRampToValueAtTime(0.0001, now + 0.015 + durSec);
+
+      noiseSrc.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dest);
+      noiseSrc.start(now + 0.015);
+      noiseSrc.stop(now + 0.015 + durSec + 0.005);
+      return { ok: true, durationMs: 180 };
+    } catch {
+      return { ok: false, durationMs: 180 };
+    }
+  }
+
+  /**
    * Immediately cut active FPV/Cutaway camera audio (e.g. on Space/Click skip or menu exit).
    */
   stopCamAudio() {

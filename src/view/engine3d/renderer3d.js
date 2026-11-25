@@ -2263,7 +2263,9 @@ export class Renderer3D {
     const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
     const smHov = Array.isArray(uiState.hoverSmokeTiles) ? uiState.hoverSmokeTiles : [];
     const smHlSig = `${smHl.length}:${smHov.length}`;
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}`;
+    const cbSigs = Array.isArray(state.cbSignatures) ? state.cbSignatures : [];
+    const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}`;
     if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
     this._overlaySig = sig;
 
@@ -2577,10 +2579,34 @@ export class Renderer3D {
       }
     }
 
-    // Selected unit base ring: turn OFF completely when ap === 0 and there are NO valid targets!
-    if (sel && sel.alive && (selHasAp || validLiveTargetCount > 0)) {
+    // Step 2 Selected Allied Unit Golden Ring + Vertical Golden Chevron Marker (100% procedural geometry, 0 new sampler2D!)
+    if (sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-      batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.015, sz, S * 0.94, [0.22, 0.90, 0.56], 0, 0.16, 0.88));
+      const goldCol = [1.0, 0.85, 0.18];
+      const goldWarm = [1.0, 0.72, 0.12];
+      batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.96, goldCol, 1, 0.24, 0.98));
+      batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.026, sz, S * 0.68, goldWarm, 0, 0.18, 0.92));
+      // Vertical golden chevron beacon floating directly above selected unit
+      const chevY = sy + 2.35;
+      batch.addBox(sx - 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, goldCol, { rotZ: -0.68, heat: 0.92 });
+      batch.addBox(sx + 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, goldCol, { rotZ: 0.68, heat: 0.92 });
+      batch.addBox(sx, chevY - 0.14, sz, 0.10, 0.28, 0.10, goldWarm, { heat: 0.85 });
+    }
+
+    // Step 2 Counter-Battery Signatures (`cbSignatures`): Procedural Orange Diamond visible through Fog of War!
+    if (cbSigs.length > 0 && !uiState.cinemaDemoActive) {
+      const curTurnCb = state.turn || 1;
+      const orangeCol = [1.0, 0.48, 0.08];
+      const amberCol = [1.0, 0.76, 0.22];
+      for (let i = 0; i < cbSigs.length; i++) {
+        const cs = cbSigs[i];
+        if (!cs || cs.team === 'player' || curTurnCb > (cs.expiresTurn ?? curTurnCb)) continue;
+        if (!isInBounds(state, cs.x, cs.y)) continue;
+        const [cx, cy, cz] = tileToWorld3D(cs.x, cs.y, getElevation(state, cs.x, cs.y));
+        batch.appendBuilder(buildTileOverlayQuad(cx, cy + 0.24, cz, S * 0.86, orangeCol, 1, 0.34, 0.98));
+        batch.addBox(cx, cy + 1.25, cz, 0.42, 0.42, 0.42, orangeCol, { rotY: 0.785, rotZ: 0.785, heat: 0.95 });
+        batch.addBox(cx, cy + 1.25, cz, 0.24, 0.24, 0.24, amberCol, { rotY: 0.785, rotZ: 0.785, heat: 1.0 });
+      }
     }
 
     // 4. Enemy threat overlay (Hatched Crimson) when Threat Map toggle is ON

@@ -407,8 +407,11 @@ export function computeHoMMStepTrail(state, unit, tx, ty, opts = {}) {
       x: goalX,
       y: goalY,
       kind: hasEnemyGarrison ? 'assault_bldg' : 'occupy_bldg',
+      terrainType: dType,
       hasEnemyGarrison,
-      coverBonusPct: dType === 'ruins' ? 25 : 35
+      coverBonusPct: dType === 'ruins'
+        ? Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65) * 100)
+        : Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100)
     };
   } else if (def.chassis === 'foot' && (dType === 'trench' || dType === 'bunker')) {
     tip = {

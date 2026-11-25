@@ -84,6 +84,7 @@ export class RadioQueue {
     this.pendingQueue = [];
     this.playHistory = [];
     this.interruptedCount = 0;
+    this.lostContactEvents = [];
     this._gapTimer = null;
     this._token = 0;
   }
@@ -128,12 +129,34 @@ export class RadioQueue {
     soundEngine.stopRadioVoice();
   }
 
+  /**
+   * Step 2 16+ Casualty Cut: immediately sever active radio line on allied squad loss
+   * with dry PTT click + 180 ms narrowband white noise (`playLostContactStatic`).
+   */
+  interruptOnUnitLost(unitTypeId = 'inf', unitUid = null) {
+    this._token++;
+    this._clearGapTimer();
+    const hadActive = this.activeClipId !== null;
+    if (hadActive) this.interruptedCount++;
+    this.activeClipId = null;
+    this.pendingQueue = this.pendingQueue.filter((q) => q && (q.isDemo || q.clipId === 'bakhmut_victory'));
+    this.lostContactEvents.push({
+      unitTypeId,
+      unitUid,
+      cutActive: hadActive,
+      atMs: this._nowMs()
+    });
+    soundEngine.playLostContactStatic?.();
+    return { cutActive: hadActive, durationMs: 180 };
+  }
+
   reset() {
     this.cutActiveVoice({ isMenuOrReset: true });
     this.lastUnitBarkEndMs = -99999;
     this.lastUnitBarkStartMs = -99999;
     this.playHistory = [];
     this.interruptedCount = 0;
+    this.lostContactEvents = [];
   }
 
   /**
