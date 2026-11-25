@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  IDLE_DRESSING_TYPES,
   HQ_SUPPORT,
   PHASES,
   WEATHER,
@@ -380,6 +381,19 @@ export function deserializeState(json) {
   parsed.rngSeed = (parsed.rngSeed >>> 0) || GAME_CONSTANTS.DEFAULT_RNG_SEED;
   parsed.nextUnitId = parsed.nextUnitId || (parsed.units?.length || 0) + 1;
   parsed.units = Array.isArray(parsed.units) ? parsed.units : [];
+  const defaultMedkits = GAME_CONSTANTS.IDLE_FIELD_DRESSING_CHARGES ?? 2;
+  for (let ui = 0; ui < parsed.units.length; ui++) {
+    const u = parsed.units[ui];
+    if (!u) continue;
+    const isDressing = IDLE_DRESSING_TYPES.includes(u.typeId);
+    if (isDressing) {
+      if (!Number.isFinite(u.maxFieldDressings)) u.maxFieldDressings = defaultMedkits;
+      if (!Number.isFinite(u.fieldDressingsLeft)) u.fieldDressingsLeft = u.maxFieldDressings;
+    } else {
+      if (!Number.isFinite(u.maxFieldDressings)) u.maxFieldDressings = 0;
+      if (!Number.isFinite(u.fieldDressingsLeft)) u.fieldDressingsLeft = 0;
+    }
+  }
   parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.smokeTiles = Array.isArray(parsed.smokeTiles) ? parsed.smokeTiles : [];

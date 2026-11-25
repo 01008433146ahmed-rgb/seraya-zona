@@ -2947,18 +2947,21 @@ export class GameLoop {
       const uDef = getUnitType(ev.typeId);
       if (ev.type === 'field_dressing' && (ev.healed || 0) > 0) {
         this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, '#4ade80', 0, 1700);
+        const hasCharges = ev.dressingsAfter != null && ev.maxDressings != null;
         this._pushCombatLog({
           x: ev.x,
           y: ev.y,
           kind: 'heal',
-          key: 'log.ev.field_dressing',
+          key: hasCharges ? 'log.ev.field_dressing_charges' : 'log.ev.field_dressing',
           params: {
             unitKey: uDef?.nameKey || ev.typeId,
             x: ev.x,
             y: ev.y,
             hpBefore: ev.hpBefore,
             hpAfter: ev.hpAfter,
-            healed: ev.healed
+            healed: ev.healed,
+            left: ev.dressingsAfter,
+            max: ev.maxDressings
           },
           isTurningPoint: false
         });

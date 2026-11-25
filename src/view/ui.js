@@ -3781,7 +3781,11 @@ export class UIManager {
     const idleRecPreview = u.team === 'player' ? previewIdleRecovery(u, state) : null;
     const idleRecText = idleRecPreview?.eligible
       ? idleRecPreview.kind === 'field_dressing'
-        ? t(lang, 'recovery.preview_dressing', { hp: idleRecPreview.healAmount })
+        ? t(lang, 'recovery.preview_dressing_charges', {
+            hp: idleRecPreview.healAmount,
+            left: idleRecPreview.fieldDressingsLeft ?? 0,
+            max: idleRecPreview.maxFieldDressings ?? 2
+          })
         : idleRecPreview.kind === 'field_repair'
           ? t(lang, 'recovery.preview_repair', { hp: idleRecPreview.healAmount })
           : idleRecPreview.kind === 'clear_suppression'
@@ -3791,6 +3795,14 @@ export class UIManager {
     const idleRecTag = idleRecText
       ? `<span class="tag ${idleRecPreview.kind === 'field_repair' ? 'tag-cyan' : 'tag-green'}" id="insp-idle-recovery">${idleRecText}</span>`
       : '';
+    const medkitTag =
+      (u.maxFieldDressings || 0) > 0
+        ? `<span class="tag ${(u.fieldDressingsLeft || 0) > 0 ? 'tag-green' : 'tag-amber'}" id="insp-medkits-tag">${t(
+            lang,
+            (u.fieldDressingsLeft || 0) > 0 ? 'recovery.medkits_badge' : 'recovery.medkits_empty',
+            { left: u.fieldDressingsLeft ?? 0, max: u.maxFieldDressings }
+          )}</span>`
+        : '';
 
     const selfDmgHtml = this._buildDamageBlockHtml(u, lang, {
       isEnemyScan: false,
@@ -3916,6 +3928,7 @@ export class UIManager {
         ${thermalTag}
         ${deployingTag}
         ${truckLeashTag}
+        ${medkitTag}
         ${idleRecTag}
         ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
         ${u.ewActive ? `<span class="tag tag-cyan gloss-term" data-gloss="ew">${t(lang, 'hud.ew_active')}</span>` : ''}
@@ -3986,7 +3999,11 @@ export class UIManager {
       const idleRecAct = previewIdleRecovery(u, state);
       const holdRecSuffix = idleRecAct?.eligible
         ? idleRecAct.kind === 'field_dressing'
-          ? ` (${t(lang, 'recovery.preview_dressing', { hp: idleRecAct.healAmount })})`
+          ? ` (${t(lang, 'recovery.preview_dressing_charges', {
+              hp: idleRecAct.healAmount,
+              left: idleRecAct.fieldDressingsLeft ?? 0,
+              max: idleRecAct.maxFieldDressings ?? 2
+            })})`
           : idleRecAct.kind === 'field_repair'
             ? ` (${t(lang, 'recovery.preview_repair', { hp: idleRecAct.healAmount })})`
             : idleRecAct.kind === 'clear_suppression'

@@ -2852,10 +2852,10 @@ export function checkVictory(state) {
           const turnNow = state.turn || 1;
           const hqCollapses =
             hqRatio <= 0.15 ||
-            (turnNow >= 8 && hqRatio <= 0.45 && nearHq >= 1) ||
-            (turnNow >= 9 && prog.enemyAlive === 0 && hqRatio <= 0.45) ||
-            (turnNow >= 9 && hqRatio <= 0.50 && nearHq >= 1) ||
-            (turnNow >= 10 && encircleHq >= 2 && hqRatio <= 0.68);
+            (turnNow >= 6 && hqRatio <= 0.45 && nearHq >= 1) ||
+            (turnNow >= 7 && prog.enemyAlive === 0 && hqRatio <= 0.50) ||
+            (turnNow >= 8 && hqRatio <= 0.55 && nearHq >= 1) ||
+            (turnNow >= 8 && encircleHq >= 2 && hqRatio <= 0.75);
           if (hqCollapses) {
             enemyHq.hp = 0;
             enemyHq.alive = false;

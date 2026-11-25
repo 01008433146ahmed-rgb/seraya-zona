@@ -51,6 +51,7 @@ export const GAME_CONSTANTS = Object.freeze({
   RESERVE_LOSS_TRIGGER_RATIO: 0.45,
   IDLE_RECOVERY_CAP_RATIO: 0.80,
   IDLE_INFANTRY_HEAL_RATIO: 0.12,
+  IDLE_FIELD_DRESSING_CHARGES: 1,
   IDLE_VEHICLE_REPAIR_RATIO: 0.15,
   IDLE_REPAIR_TRUCK_RADIUS: 2,
 
@@ -108,6 +109,8 @@ export const GAME_CONSTANTS = Object.freeze({
   HQ_CAPTURE_MAX_HP_RATIO: 0.15,
   HQ_CAPTURE_GUARD_RADIUS: 2
 });
+
+export const IDLE_DRESSING_TYPES = Object.freeze(['inf', 'ass', 'fpv', 'fpv_fiber']);
 
 export const DRILL_CONFIG = Object.freeze({
   ACTION_GAIN: 35,
@@ -1706,8 +1709,13 @@ export const OPERATION_DIFFICULTIES = Object.freeze({
     enemyRosterAddByPreset: Object.freeze({}),
     reserveLossRatio: 0.45,
     reserveExtraUnits: Object.freeze([]),
-    reserveExtraUnitsByPreset: Object.freeze({}),
-    reserveTankBonus: 0
+    reserveExtraUnitsByPreset: Object.freeze({
+      crossfire_atgm: Object.freeze(['ass']),
+      ew_fortress: Object.freeze(['atg']),
+      roaming_arty: Object.freeze([]),
+      elastic_defense: Object.freeze([])
+    }),
+    reserveTankBonus: 0.15
   }),
   parity: Object.freeze({
     id: 'parity',
@@ -1723,15 +1731,15 @@ export const OPERATION_DIFFICULTIES = Object.freeze({
     playerRosterRemove: Object.freeze([Object.freeze({ id: 'apc', n: 1 })]),
     enemyRosterAddGlobal: Object.freeze([]),
     enemyRosterAddByPreset: Object.freeze({
-      crossfire_atgm: Object.freeze([Object.freeze({ id: 'atg', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      crossfire_atgm: Object.freeze([Object.freeze({ id: 'atg', n: 1 }), Object.freeze({ id: 'apc', n: 1 })]),
       ew_fortress: Object.freeze([Object.freeze({ id: 'atg', n: 1 })]),
-      roaming_arty: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      roaming_arty: Object.freeze([Object.freeze({ id: 'apc', n: 1 })]),
       elastic_defense: Object.freeze([Object.freeze({ id: 'atg', n: 1 })])
     }),
     reserveLossRatio: 0.36,
     reserveExtraUnits: Object.freeze([]),
     reserveExtraUnitsByPreset: Object.freeze({}),
-    reserveTankBonus: 0.35
+    reserveTankBonus: 0.40
   }),
   minority: Object.freeze({
     id: 'minority',
@@ -1747,15 +1755,17 @@ export const OPERATION_DIFFICULTIES = Object.freeze({
     playerRosterRemove: Object.freeze([Object.freeze({ id: 'tnk', n: 1 })]),
     enemyRosterAddGlobal: Object.freeze([]),
     enemyRosterAddByPreset: Object.freeze({
-      crossfire_atgm: Object.freeze([Object.freeze({ id: 'tnk', n: 1 }), Object.freeze({ id: 'atg', n: 1 })]),
-      ew_fortress: Object.freeze([Object.freeze({ id: 'atg', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
-      roaming_arty: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
-      elastic_defense: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'atg', n: 1 })])
+      crossfire_atgm: Object.freeze([Object.freeze({ id: 'tnk', n: 1 })]),
+      ew_fortress: Object.freeze([Object.freeze({ id: 'atg', n: 1 })]),
+      roaming_arty: Object.freeze([Object.freeze({ id: 'atg', n: 1 })]),
+      elastic_defense: Object.freeze([Object.freeze({ id: 'apc', n: 1 })])
     }),
     reserveLossRatio: 0.30,
     reserveExtraUnits: Object.freeze([]),
-    reserveExtraUnitsByPreset: Object.freeze({}),
-    reserveTankBonus: 0.55
+    reserveExtraUnitsByPreset: Object.freeze({
+      elastic_defense: Object.freeze(['atg'])
+    }),
+    reserveTankBonus: 0.40
   })
 });
 

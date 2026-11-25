@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  IDLE_DRESSING_TYPES,
   FACTIONS,
   CHASSIS,
   WEATHER,
@@ -283,6 +284,9 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
   }
 
   const uid = state.nextUnitId++;
+  const maxFieldDressings = isIdleDressingType(uType.id)
+    ? (GAME_CONSTANTS.IDLE_FIELD_DRESSING_CHARGES ?? 2)
+    : 0;
 
   const unit = {
     uid,
@@ -303,6 +307,8 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     maxBattery: baseBattery,
     smokeCharges: uType.smokeCharges ?? null,
     maxSmokeCharges: uType.smokeCharges ?? null,
+    fieldDressingsLeft: maxFieldDressings,
+    maxFieldDressings,
     supplyPool: uType.supplyPool ?? (uType.id === 'supply_truck' ? (GAME_CONSTANTS.SUPPLY_TRUCK_POOL || 6) : null),
     maxSupplyPool: uType.supplyPool ?? (uType.id === 'supply_truck' ? (GAME_CONSTANTS.SUPPLY_TRUCK_POOL || 6) : null),
     resupplyCharges: uType.supplyPool ?? uType.resupplyCharges ?? null,
@@ -2805,7 +2811,23 @@ export function updateIntelContacts(state) {
 }
 
 function isIdleDressingType(typeId) {
-  return typeId === 'inf' || typeId === 'ass' || typeId === 'fpv' || typeId === 'fpv_fiber';
+  return IDLE_DRESSING_TYPES.includes(typeId);
+}
+
+function getMaxFieldDressings(unit) {
+  if (!unit || !isIdleDressingType(unit.typeId)) return 0;
+  if (Number.isFinite(unit.maxFieldDressings)) {
+    return Math.max(0, Math.floor(unit.maxFieldDressings));
+  }
+  return GAME_CONSTANTS.IDLE_FIELD_DRESSING_CHARGES ?? 2;
+}
+
+function getFieldDressingsLeft(unit) {
+  if (!unit || !isIdleDressingType(unit.typeId)) return 0;
+  if (Number.isFinite(unit.fieldDressingsLeft)) {
+    return Math.max(0, Math.floor(unit.fieldDressingsLeft));
+  }
+  return getMaxFieldDressings(unit);
 }
 
 function isIdleCoverTerrain(terrainType) {
@@ -2880,6 +2902,8 @@ export function previewIdleRecovery(unit, state) {
   const maxHp = Math.max(1, Number(unit?.maxHp) || 1);
   const hpBefore = Math.max(0, Number(unit?.hp) || 0);
   const capHp = Math.floor(maxHp * capRatio);
+  const dressingsLeft = getFieldDressingsLeft(unit);
+  const maxDressings = getMaxFieldDressings(unit);
   const none = {
     eligible: false,
     kind: null,
@@ -2890,6 +2914,8 @@ export function previewIdleRecovery(unit, state) {
     supplyCost: 0,
     truckId: null,
     truckPool: 0,
+    fieldDressingsLeft: dressingsLeft,
+    maxFieldDressings: maxDressings,
     clearsSuppression: false,
     reason: null
   };
@@ -2899,6 +2925,7 @@ export function previewIdleRecovery(unit, state) {
   const isSupp = Boolean(unit.suppressed || unit.status === 'suppressed' || unit.status === 'concussed');
 
   if (isIdleDressingType(unit.typeId)) {
+    if (dressingsLeft <= 0) return { ...none, reason: 'no_medkits' };
     const tile = getTile(state, unit.x, unit.y);
     if (!tile || !isIdleCoverTerrain(tile.type)) return { ...none, reason: 'no_cover' };
     if (isSupp) return { ...none, reason: 'suppressed' };
@@ -2922,6 +2949,8 @@ export function previewIdleRecovery(unit, state) {
       supplyCost: 0,
       truckId: null,
       truckPool: 0,
+      fieldDressingsLeft: dressingsLeft,
+      maxFieldDressings: maxDressings,
       clearsSuppression: false,
       reason: null
     };
@@ -3009,7 +3038,8 @@ export function endTeamTurn(state, team, opts = null) {
     const isSupp = Boolean(unit.suppressed || unit.status === 'suppressed' || unit.status === 'concussed');
 
     if (isIdleDressingType(unit.typeId)) {
-      if (isSupp || unit.hp >= capHp) continue;
+      const dressingsBefore = getFieldDressingsLeft(unit);
+      if (isSupp || unit.hp >= capHp || dressingsBefore <= 0) continue;
       const tile = getTile(state, unit.x, unit.y);
       const inCover = Boolean(tile && isIdleCoverTerrain(tile.type));
       const inSupply = unit.inSupply !== false && unit.status !== 'out_of_supply' && unit.status !== 'exhausted';
@@ -3019,7 +3049,11 @@ export function endTeamTurn(state, team, opts = null) {
         const hpAfter = Math.min(capHp, hpBefore + rawHeal);
         const healed = Math.max(0, hpAfter - hpBefore);
         if (healed > 0) {
+          const maxDressings = getMaxFieldDressings(unit);
+          const dressingsAfter = Math.max(0, dressingsBefore - 1);
           unit.hp = hpAfter;
+          unit.fieldDressingsLeft = dressingsAfter;
+          unit.maxFieldDressings = maxDressings;
           if (state.stats) {
             state.stats.fieldDressings = (state.stats.fieldDressings || 0) + 1;
             if (team === 'player') state.stats.playerFieldDressings = (state.stats.playerFieldDressings || 0) + 1;
@@ -3036,12 +3070,23 @@ export function endTeamTurn(state, team, opts = null) {
             hpAfter,
             healed,
             maxHp,
-            capHp
+            capHp,
+            dressingsBefore,
+            dressingsAfter,
+            maxDressings
           });
           addSummaryEvent(
             state,
             'summary.field_dressing',
-            { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, healed, hpBefore, hpAfter },
+            {
+              unit: uType?.nameKey || unit.typeId,
+              unitKey: uType?.nameKey || unit.typeId,
+              healed,
+              hpBefore,
+              hpAfter,
+              left: dressingsAfter,
+              max: maxDressings
+            },
             team
           );
         }

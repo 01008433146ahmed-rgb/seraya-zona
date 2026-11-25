@@ -1568,8 +1568,12 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     let isRecoveryHint = false;
     if (idlePreview?.eligible) {
       if (idlePreview.kind === 'field_dressing') {
-        holdReasonKey = 'recovery.preview_dressing';
-        holdReasonParams = { hp: idlePreview.healAmount };
+        holdReasonKey = 'recovery.preview_dressing_charges';
+        holdReasonParams = {
+          hp: idlePreview.healAmount,
+          left: idlePreview.fieldDressingsLeft ?? 0,
+          max: idlePreview.maxFieldDressings ?? 2
+        };
         isRecoveryHint = true;
       } else if (idlePreview.kind === 'field_repair') {
         holdReasonKey = 'recovery.preview_repair';
@@ -2875,9 +2879,9 @@ export function evaluateSectorCollapseVictory(state, damageTrackerRef = null) {
   const sectors = Array.isArray(dmgRec?.sectors) ? dmgRec.sectors : null;
   const destroyedNodes = sectors ? sectors.filter((v) => v >= 2).length : 0;
   const crippledNodes = sectors ? sectors.filter((v) => v >= 1).length : 0;
-  // Hold garrison surrender until Turn >= 8 unless HQ is already critically shattered (<= 15% HP), preventing premature Turn 6-7 snowballs
-  const surrenderThreshold = (state.turn || 1) >= 8 ? 0.45 : 0.15;
-  const threeOfFourOut = destroyedNodes >= 3 || hpRatio <= surrenderThreshold || ((state.turn || 1) >= 8 && crippledNodes >= 3 && hpRatio <= 0.50);
+  // Allow clean garrison surrender from Turn >= 6 once all mobile defenders are eliminated & HQ is broken/encircled
+  const surrenderThreshold = (state.turn || 1) >= 6 ? 0.45 : 0.15;
+  const threeOfFourOut = destroyedNodes >= 3 || hpRatio <= surrenderThreshold || ((state.turn || 1) >= 7 && crippledNodes >= 3 && hpRatio <= 0.55);
   if (!threeOfFourOut) {
     return { collapsed: false };
   }
