@@ -4521,30 +4521,35 @@ export class Renderer3D {
         }
         const [wx, wy, wz] = tileToWorld3D(z.x, z.y, getElevation(state, z.x, z.y));
         if (domeBuf && domeBuf.buf && domeBuf.count) {
-          const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 0.55, 1);
+          const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 1.0, 1);
           mat4Mul(this.camera.vpMat, dMat, mvp);
           gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
           gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-          gl.uniform1f(Ov.u.uAlpha, uiState.isPanorama ? 0.42 : (z.team === 'player' ? 0.55 : 0.85));
+          const domeAlpha = uiState.isPanorama ? 0.24 : (z.team === 'player' ? 0.16 : 0.22);
+          gl.uniform1f(Ov.u.uAlpha, domeAlpha);
           if (this._bindPbrAttribs(Ov, domeBuf)) {
             gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
           }
         }
         if (ringsBuf && ringsBuf.buf && ringsBuf.count) {
-          for (let wIdx = 0; wIdx < 2; wIdx++) {
-            const ph = (timeSec * 0.55 + wIdx * 0.5 + i * 0.23) % 1.0;
-            const ringScale = 0.26 + ph * 0.82;
-            const ringAlpha = (1.0 - ph) * (uiState.isPanorama ? 0.88 : 0.65);
-            const rMat = mat4TRS(wx, wy + 0.04, wz, 0, timeSec * (wIdx === 0 ? 0.35 : -0.25), 0, ringScale, 1.0, ringScale);
-            mat4Mul(this.camera.vpMat, rMat, mvp);
-            gl.uniformMatrix4fv(Ov.u.uModel, false, rMat);
-            gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-            gl.uniform1f(Ov.u.uAlpha, ringAlpha);
-            if (this._bindPbrAttribs(Ov, ringsBuf)) {
-              gl.drawArrays(gl.TRIANGLES, 0, ringsBuf.count);
-            }
+          const ph = (timeSec * 0.36 + i * 0.23) % 1.0;
+          const ringScale = 0.34 + ph * 0.66;
+          const ringAlpha = (1.0 - ph) * (uiState.isPanorama ? 0.34 : 0.24);
+          const rMat = mat4TRS(wx, wy + 0.03, wz, 0, timeSec * 0.18, 0, ringScale, 1.0, ringScale);
+          mat4Mul(this.camera.vpMat, rMat, mvp);
+          gl.uniformMatrix4fv(Ov.u.uModel, false, rMat);
+          gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
+          gl.uniform1f(Ov.u.uAlpha, ringAlpha);
+          if (this._bindPbrAttribs(Ov, ringsBuf)) {
+            gl.drawArrays(gl.TRIANGLES, 0, ringsBuf.count);
           }
         }
+        this._lastEwStyleTelemetry = {
+          dashedPerimeter: true,
+          domeAlpha: uiState.isPanorama ? 0.24 : (z.team === 'player' ? 0.16 : 0.22),
+          maxRingAlpha: uiState.isPanorama ? 0.34 : 0.24,
+          waveCount: 1
+        };
       }
     }
 

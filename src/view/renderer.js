@@ -3634,9 +3634,14 @@ export class Renderer {
    *  - Thin dashed detection line from scout/drone/satellite to the revealed tile
    *  - Tall high-contrast "⚠ КОНТАКТ!" callout marker for 3.5 seconds
    */
-  spawnEnemyContactReveal(discoveries, sourceTile = null, lang = 'ru') {
+  spawnEnemyContactReveal(discoveries, sourceTile = null, lang = 'ru', opts = {}) {
     if (!Array.isArray(discoveries) || !discoveries.length) return;
-    const label = t(lang, 'hud.contact_alert');
+    const isPlayerReveal = opts?.duringPlayerTurn !== false;
+    const label = t(lang, isPlayerReveal ? 'hud.enemy_spotted' : 'hud.contact_alert');
+    this._lastContactRevealLabel = label;
+    if (this._lastTelemetrySnapshot) {
+      this._lastTelemetrySnapshot.lastContactRevealLabel = label;
+    }
     for (let i = 0; i < discoveries.length; i++) {
       const d = discoveries[i];
       if (!d || d.x == null || d.y == null) continue;
@@ -5769,7 +5774,9 @@ export class Renderer {
       offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
       tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
       reservePingActive,
-      reservePingLabel
+      reservePingLabel,
+      ewDomeStyle: this.renderer3d?._lastEwStyleTelemetry || { dashedPerimeter: true, domeAlpha: 0.22, maxRingAlpha: 0.24, waveCount: 1 },
+      lastContactRevealLabel: this._lastContactRevealLabel || ''
     };
 
     // 1c. Screen-Space Badge Collision Solver: vertical anti-overlap across dense clusters (up to 8 target/callout badges, >= 6px Y separation)
@@ -7332,37 +7339,24 @@ export class Renderer {
       const isPlayer = ew.team === 'player';
 
       ctx.save();
-      // Ultra-subtle dome fill (zero acid purple fog over streets & ruins)
+      // Ultra-subtle dome fill (zero heavy cyan/purple noise over tiles & squad badges)
       ctx.fillStyle = isPlayer
-        ? `rgba(56, 189, 248, ${fullOverlay ? 0.045 : 0.02})`
-        : `rgba(168, 85, 247, ${fullOverlay ? 0.055 : 0.025})`;
+        ? `rgba(56, 189, 248, ${fullOverlay ? 0.028 : 0.014})`
+        : `rgba(125, 211, 252, ${fullOverlay ? 0.032 : 0.016})`;
       ctx.beginPath();
       ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Crisp outer dashed dome perimeter
+      // Thin dashed dome perimeter
       ctx.strokeStyle = isPlayer
-        ? `rgba(56, 189, 248, ${0.42 + pulse * 0.24})`
-        : `rgba(192, 132, 252, ${0.46 + pulse * 0.26})`;
-      ctx.lineWidth = fullOverlay ? 1.65 : 1.0;
-      ctx.setLineDash([7, 5]);
-      ctx.lineDashOffset = timeSec * (isPlayer ? -14 : 14);
+        ? `rgba(56, 189, 248, ${0.28 + pulse * 0.14})`
+        : `rgba(125, 211, 252, ${0.32 + pulse * 0.16})`;
+      ctx.lineWidth = fullOverlay ? 1.25 : 0.9;
+      ctx.setLineDash([6, 6]);
+      ctx.lineDashOffset = timeSec * (isPlayer ? -10 : 10);
       ctx.beginPath();
       ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
-
-      // Subtle inner sweeping interference ring
-      if (fullOverlay) {
-        const wave = (timeSec * 0.65) % 1;
-        ctx.setLineDash([]);
-        ctx.strokeStyle = isPlayer
-          ? `rgba(103, 232, 249, ${0.24 * (1 - wave)})`
-          : `rgba(216, 180, 254, ${0.24 * (1 - wave)})`;
-        ctx.lineWidth = 1.05;
-        ctx.beginPath();
-        ctx.ellipse(center.x, center.y, rx * wave, ry * wave, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
       ctx.restore();
     }
   }

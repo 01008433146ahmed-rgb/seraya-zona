@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { canUseSmoke, getSmokeRange } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -37,6 +37,9 @@ import {
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
+  OPERATION_DIFFICULTY_IDS,
+  OPERATION_DIFFICULTIES,
+  getOperationDifficulty,
   PHASES,
   FACTIONS,
   CHASSIS,
@@ -99,6 +102,7 @@ export class UIManager {
     this.handlers = {};
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
+    this.briefOperationDifficulty = 'advantage';
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
     this.armyFilterCategory = 'all';
@@ -583,6 +587,22 @@ export class UIManager {
     this._el('ops-brief-modal')?.classList.add('hidden');
   }
 
+  _renderOpDiffCards(prefix, activeId, lang) {
+    const curId = OPERATION_DIFFICULTIES[activeId] ? activeId : 'advantage';
+    for (const id of OPERATION_DIFFICULTY_IDS) {
+      const btn = this._el(`${prefix}-${id}`);
+      const def = OPERATION_DIFFICULTIES[id];
+      if (!btn || !def) continue;
+      const isAct = id === curId;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      btn.innerHTML = `
+        <span class="opd-top"><span class="opd-name">${t(lang, def.nameKey)}</span></span>
+        <span class="opd-summary">${t(lang, def.summaryKey)}</span>
+      `;
+    }
+  }
+
   /**
    * Concise Pre-Battle Ops Staff Tactical Card (1-click or Space/Enter launch).
    */
@@ -603,6 +623,21 @@ export class UIManager {
 
     this._el('ops-weather-lbl').textContent = t(lang, 'ops.weather_vis');
     this._el('ops-weather-val').textContent = `${t(lang, tdDef.nameKey)} — ${t(lang, wDef.descKey)}`;
+
+    const diffCard = this._el('ops-diff-card');
+    const isTut = Boolean(sc.isTutorial || sc.isPuzzle || sc.id === 'training_ground');
+    if (diffCard) {
+      diffCard.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const activeOpDiff = state.operationDifficulty || this.briefOperationDifficulty || 'advantage';
+        this.briefOperationDifficulty = activeOpDiff;
+        const lbl = this._el('ops-diff-lbl');
+        const note = this._el('ops-diff-note');
+        if (lbl) lbl.textContent = t(lang, 'opdiff.title');
+        if (note) note.textContent = t(lang, 'opdiff.note');
+        this._renderOpDiffCards('ops-diff', activeOpDiff, lang);
+      }
+    }
 
     // Auto-scan live sector threats from map + enemy force composition (read-only!)
     const threats = [];
@@ -1437,6 +1472,17 @@ export class UIManager {
 
     const isTut = Boolean(sc.isTutorial);
     document.querySelector('.brief-settings')?.classList.toggle('hidden', isTut);
+    const brOpSec = this._el('br-opdiff-sec');
+    if (brOpSec) {
+      brOpSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const brOpTitle = this._el('br-opdiff-title');
+        const brOpNote = this._el('br-opdiff-note');
+        if (brOpTitle) brOpTitle.textContent = t(lang, 'opdiff.title');
+        if (brOpNote) brOpNote.textContent = t(lang, 'opdiff.note');
+        this._renderOpDiffCards('br-opdiff', this.briefOperationDifficulty || 'advantage', lang);
+      }
+    }
     document.querySelector('.brief-commander-sec')?.classList.toggle('hidden', isTut);
     document.querySelector('.brief-attach-sec')?.classList.toggle('hidden', isTut);
 
@@ -1971,6 +2017,7 @@ export class UIManager {
     this.handlers.onStartScenario?.({
       scenarioId: this.selectedScenarioId,
       difficulty: this.briefDifficulty,
+      operationDifficulty: this.briefOperationDifficulty || 'advantage',
       weather: this.briefWeather,
       playerFaction: this.briefFaction,
       customSelection: this.getArmySelectionList(),
@@ -2886,7 +2933,14 @@ export class UIManager {
     }
 
     // 3-Stage Operation Banner for Flagship Battle for the Bridgehead
+    const opsBriefBtn = this._el('btn-open-ops-brief');
+    if (opsBriefBtn) {
+      opsBriefBtn.textContent = t(lang, 'hud.op_brief_btn');
+      opsBriefBtn.classList.toggle('hidden', Boolean(state.scenario?.isTutorial || state.scenarioId === 'training_ground'));
+    }
+
     this._renderOpStagePill(state);
+    this._renderVictoryProgressPill(state, uiState);
 
     // Guided Tactical Assistant Banner & Recommended HUD Button Glow
     this._renderGuideHud(state, uiState);
@@ -2932,6 +2986,77 @@ export class UIManager {
     if (subEl) {
       subEl.textContent = t(lang, `op.stage${stage}_sub`);
     }
+    pill.classList.remove('hidden');
+  }
+
+  _renderVictoryProgressPill(state, uiState = {}) {
+    const pill = this._el('victory-progress-pill');
+    if (!pill) return;
+    if (
+      !state ||
+      state.scenario?.isTutorial ||
+      state.scenario?.isPuzzle ||
+      state.scenarioId === 'training_ground' ||
+      uiState?.cinemaDemoActive ||
+      uiState?.isDemoMode
+    ) {
+      pill.classList.add('hidden');
+      return;
+    }
+
+    const lang = state.lang || this.lang;
+    const prog = getVictoryProgress(state);
+    const opDiffId = state.operationDifficulty || 'advantage';
+    const opDiffDef = getOperationDifficulty(opDiffId);
+
+    const stagePill = this._el('op-stage-pill');
+    const stageVisible = Boolean(stagePill && !stagePill.classList.contains('hidden'));
+    pill.classList.toggle('below-stage-pill', stageVisible);
+    pill.classList.toggle('stage-endgame', prog.stage === 'endgame');
+    pill.classList.toggle('stage-victory', prog.stage === 'victory');
+    pill.dataset.collapsePct = String(prog.collapsePct);
+    pill.dataset.threatsLeft = String(prog.enemiesToCollapse);
+    pill.dataset.stage = prog.stage;
+
+    const diffBtn = this._el('vp-diff-tag');
+    if (diffBtn) {
+      diffBtn.dataset.opdiff = opDiffDef.id;
+      diffBtn.textContent = t(lang, opDiffDef.shortKey);
+      diffBtn.title = `${t(lang, 'opdiff.title')}: ${t(lang, opDiffDef.nameKey)} — ${t(lang, opDiffDef.summaryKey)}`;
+    }
+
+    const stageEl = this._el('vp-stage');
+    if (stageEl) {
+      stageEl.textContent = `${t(lang, 'victory_progress.label')}: ${t(lang, prog.stageKey)}`;
+    }
+
+    const fillEl = this._el('vp-bar-fill');
+    if (fillEl) {
+      fillEl.style.width = `${Math.max(0, Math.min(100, prog.collapsePct))}%`;
+    }
+
+    const pctEl = this._el('vp-pct');
+    if (pctEl) {
+      pctEl.textContent = `${prog.collapsePct}%`;
+    }
+
+    const detailEl = this._el('vp-detail');
+    if (detailEl) {
+      const parts = [];
+      parts.push(
+        prog.enemiesToCollapse > 0
+          ? t(lang, 'victory_progress.threats_left', { n: prog.enemiesToCollapse })
+          : t(lang, 'victory_progress.threats_zero')
+      );
+      if (prog.hqExists && prog.hqHpPct !== null) {
+        parts.push(t(lang, 'victory_progress.hq_hp', { pct: prog.hqHpPct }));
+      }
+      if (prog.reservePending) {
+        parts.push(t(lang, 'victory_progress.reserve_pending'));
+      }
+      detailEl.textContent = parts.join(' • ');
+    }
+
     pill.classList.remove('hidden');
   }
 
@@ -4828,6 +4953,7 @@ export class UIManager {
         this.handlers.onStartScenario?.({
           scenarioId: this.selectedScenarioId,
           difficulty: this.briefDifficulty,
+          operationDifficulty: this.briefOperationDifficulty || 'advantage',
           weather: this.briefWeather,
           playerFaction: this.briefFaction,
           customSelection: null,
@@ -5451,6 +5577,30 @@ export class UIManager {
     this._el('ops-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.hideOpsBriefing();
+    });
+    for (const opId of OPERATION_DIFFICULTY_IDS) {
+      this._el(`ops-diff-${opId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefOperationDifficulty = opId;
+        this._renderOpDiffCards('ops-diff', opId, this.lang);
+        this.handlers.onSelectOperationDifficulty?.(opId);
+      });
+      this._el(`br-opdiff-${opId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefOperationDifficulty = opId;
+        this._renderOpDiffCards('br-opdiff', opId, this.lang);
+      });
+    }
+    this._el('vp-diff-tag')?.addEventListener('click', () => {
+      if (!this.lastState) return;
+      this.handlers.onUiClick?.();
+      this.showOpsBriefing(this.lastState);
+    });
+    this._el('btn-open-ops-brief')?.addEventListener('click', () => {
+      if (!this.lastState) return;
+      this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.remove('open');
+      this.showOpsBriefing(this.lastState);
     });
     this._el('btn-menu')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

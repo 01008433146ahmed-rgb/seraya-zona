@@ -214,6 +214,17 @@
         </div>
         <div class="field-note" id="br-weather-note"></div>
         <div class="field-note" id="br-faction-note"></div>
+        <div class="brief-opdiff-sec" id="br-opdiff-sec">
+          <div class="brief-sec-head">
+            <strong id="br-opdiff-title">СЛОЖНОСТЬ ОПЕРАЦИИ</strong>
+            <span class="opdiff-note" id="br-opdiff-note"></span>
+          </div>
+          <div class="opdiff-grid" id="br-opdiff-bar" role="radiogroup" aria-label="Operation Difficulty">
+            <button type="button" class="opdiff-card active" id="br-opdiff-advantage" data-opdiff="advantage"></button>
+            <button type="button" class="opdiff-card" id="br-opdiff-parity" data-opdiff="parity"></button>
+            <button type="button" class="opdiff-card" id="br-opdiff-minority" data-opdiff="minority"></button>
+          </div>
+        </div>
         <div class="brief-commander-sec">
           <div class="brief-sec-head">
             <strong id="br-cmd-title"></strong>
@@ -401,6 +412,7 @@
                 <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
                 <span id="btn-battle-guide-lbl">Механика боя</span>
               </button>
+              <button class="btn btn-sm" id="btn-open-ops-brief" type="button">📋 Сводка / Сложность</button>
               <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
               <button class="btn btn-sm btn-conveyor-mode active-toggle" id="btn-conveyor-mode" type="button">Конвейер: Строгий</button>
               <button class="btn btn-sm btn-rear-supply active-toggle" id="btn-rear-supply-toggle" type="button">🚚 Тыл: Авто</button>
@@ -462,6 +474,13 @@
           <div id="op-stage-pill" class="hidden" role="status">
             <span class="osp-tag" id="op-stage-tag"></span>
             <span class="osp-sub" id="op-stage-sub"></span>
+          </div>
+          <div id="victory-progress-pill" class="hidden" role="status" aria-live="polite">
+            <button type="button" class="vp-diff-tag" id="vp-diff-tag"></button>
+            <span class="vp-stage" id="vp-stage"></span>
+            <div class="vp-bar"><div class="vp-bar-fill" id="vp-bar-fill"></div></div>
+            <span class="vp-pct" id="vp-pct">0%</span>
+            <span class="vp-detail" id="vp-detail"></span>
           </div>
           <div id="turn-sequence-bar" class="hidden" role="navigation"></div>
           <div id="enemy-turn-banner" class="hidden" role="alert"></div>
@@ -689,6 +708,17 @@
           <div class="ops-card">
             <div class="ops-lbl" id="ops-threats-lbl"></div>
             <div class="ops-threats" id="ops-threats-list"></div>
+          </div>
+          <div class="ops-card ops-full ops-diff-card" id="ops-diff-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-diff-lbl">СЛОЖНОСТЬ ОПЕРАЦИИ</div>
+              <span class="opdiff-note" id="ops-diff-note"></span>
+            </div>
+            <div class="opdiff-grid" id="ops-diff-bar" role="radiogroup" aria-label="Operation Difficulty">
+              <button type="button" class="opdiff-card active" id="ops-diff-advantage" data-opdiff="advantage"></button>
+              <button type="button" class="opdiff-card" id="ops-diff-parity" data-opdiff="parity"></button>
+              <button type="button" class="opdiff-card" id="ops-diff-minority" data-opdiff="minority"></button>
+            </div>
           </div>
           <div class="ops-card ops-full">
             <div class="ops-lbl" id="ops-obj-lbl"></div>

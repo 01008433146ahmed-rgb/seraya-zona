@@ -1909,10 +1909,44 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
 }
 
 export function buildEwDome3DMesh(radiusTiles = 3) {
+  // Subtle low-alpha flat tactical ground footprint + crisp thin dashed perimeter (0 extra samplers!)
   const mb = new MeshBuilder3D();
   const r = Math.max(1.2, radiusTiles * TILE_WORLD_SIZE);
-  mb.addHemisphere(0, 0, 0, r, 8, 24, [0.64, 0.28, 0.96], 3.0, 1.0, false);
-  return mb;
+  const segs = 36;
+  const fillCol = [0.22, 0.56, 0.72];
+  const yFill = 0.04;
+  for (let s = 0; s < segs; s++) {
+    const a0 = (s / segs) * Math.PI * 2;
+    const a1 = ((s + 1) / segs) * Math.PI * 2;
+    mb.addTri(
+      [0, yFill, 0],
+      [Math.cos(a0) * r, yFill, Math.sin(a0) * r],
+      [Math.cos(a1) * r, yFill, Math.sin(a1) * r],
+      fillCol,
+      0.0,
+      0.24
+    );
+  }
+  // Thin dashed outer contour (48 segments, even dashes only) so tiles & unit badges stay crystal clear
+  const dashSegs = 48;
+  const r0 = r * 0.968;
+  const r1 = r * 1.0;
+  const rimCol = [0.34, 0.76, 0.88];
+  const yRim = 0.07;
+  for (let s = 0; s < dashSegs; s += 2) {
+    const a0 = (s / dashSegs) * Math.PI * 2;
+    const a1 = ((s + 0.72) / dashSegs) * Math.PI * 2;
+    mb.addQuad(
+      [Math.cos(a0) * r0, yRim, Math.sin(a0) * r0],
+      [Math.cos(a0) * r1, yRim, Math.sin(a0) * r1],
+      [Math.cos(a1) * r1, yRim, Math.sin(a1) * r1],
+      [Math.cos(a1) * r0, yRim, Math.sin(a1) * r0],
+      rimCol,
+      0.8,
+      0.72
+    );
+  }
+  return mb.build();
 }
 
 /**
@@ -2019,28 +2053,24 @@ export function buildStrongholdRoofBeacon3D(side = 'neutral') {
 }
 
 /**
- * Procedural concentric cyan-blue EM wave ring for active EW suppression stations (0 extra textures!).
+ * Subtle thin dashed EM wave contour for active EW stations (0 extra textures, zero visual clutter!).
  */
 export function buildEwPulseRings3DMesh(radiusTiles = 4) {
   const mb = new MeshBuilder3D();
-  const R = Math.max(1.8, (radiusTiles || 4) * 1.92);
-  const segs = 36;
-  const col = [0.16, 0.82, 1.0];
-  for (const [innerF, outerF, yOff, alpha] of [
-    [0.86, 1.0, 0.14, 0.85],
-    [0.58, 0.68, 0.24, 0.62]
-  ]) {
-    const r0 = R * innerF;
-    const r1 = R * outerF;
-    for (let s = 0; s < segs; s++) {
-      const a0 = (s / segs) * Math.PI * 2;
-      const a1 = ((s + 1) / segs) * Math.PI * 2;
-      const p0 = [Math.cos(a0) * r0, yOff, Math.sin(a0) * r0];
-      const p1 = [Math.cos(a0) * r1, yOff, Math.sin(a0) * r1];
-      const p2 = [Math.cos(a1) * r1, yOff, Math.sin(a1) * r1];
-      const p3 = [Math.cos(a1) * r0, yOff, Math.sin(a1) * r0];
-      mb.addQuad(p0, p1, p2, p3, col, 4.0, alpha);
-    }
+  const R = Math.max(1.8, (radiusTiles || 4) * 1.96);
+  const segs = 48;
+  const col = [0.34, 0.78, 0.90];
+  const r0 = R * 0.975;
+  const r1 = R * 1.0;
+  const yOff = 0.09;
+  for (let s = 0; s < segs; s += 2) {
+    const a0 = (s / segs) * Math.PI * 2;
+    const a1 = ((s + 0.65) / segs) * Math.PI * 2;
+    const p0 = [Math.cos(a0) * r0, yOff, Math.sin(a0) * r0];
+    const p1 = [Math.cos(a0) * r1, yOff, Math.sin(a0) * r1];
+    const p2 = [Math.cos(a1) * r1, yOff, Math.sin(a1) * r1];
+    const p3 = [Math.cos(a1) * r0, yOff, Math.sin(a1) * r0];
+    mb.addQuad(p0, p1, p2, p3, col, 1.0, 0.48);
   }
   return mb.build();
 }

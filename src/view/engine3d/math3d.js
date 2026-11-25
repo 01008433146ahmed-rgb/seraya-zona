@@ -695,8 +695,9 @@ export class TacticalCamera3D {
     const worldHalfX = absCosY * latHalf + absSinY * Math.min(latHalf, southHalf);
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
-    // Pin viewport edges tight against battlefield skirt (keeps rightmost flank units clickable while eliminating 35-40% grey void!)
-    const marginX = clamp(Math.max(S * 2.0, worldHalfX * 0.78 - S * 0.40), S * 2.0, worldW * 0.46);
+    // Pin viewport edges cleanly against battlefield skirt (rightBorderPct >= 83% -> zero grey void)
+    // while letting extreme SE flank squads (FPV Fiber, right-flank APC) sit well inside visible frame!
+    const marginX = clamp(Math.max(S * 1.8, worldHalfX * 0.68), S * 1.8, worldW * 0.45);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
@@ -704,8 +705,8 @@ export class TacticalCamera3D {
       maxX = worldW * 0.5;
     }
 
-    const northMargin = clamp(Math.max(S * 2.2, dist * 0.28 * Math.max(0.35, absCosY)), S * 2.2, worldH * 0.46);
-    const southMargin = clamp(Math.max(S * 1.8, worldHalfSouth * 0.68 - S * 0.40), S * 1.8, worldH * 0.40);
+    const northMargin = clamp(Math.max(S * 2.0, dist * 0.26 * Math.max(0.35, absCosY)), S * 2.0, worldH * 0.44);
+    const southMargin = clamp(Math.max(S * 1.15, worldHalfSouth * 0.48 - S * 0.35), S * 1.15, worldH * 0.36);
     let minZ = northMargin;
     let maxZ = worldH - southMargin;
     if (minZ > maxZ) {

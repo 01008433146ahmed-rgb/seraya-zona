@@ -266,12 +266,13 @@ export class GameLoop {
       onContinueSavedMatch: () => this.continueSavedMatch(),
       onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
         scenarioId: scId,
+        operationDifficulty: this.ui.briefOperationDifficulty || 'advantage',
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
         seamlessFromMenu: false,
-        skipFlyover: false,
-        skipOpsBrief: true
+        skipFlyover: true,
+        skipOpsBrief: false
       }),
       onQuickStartTraining: () => this.startMatch({
         scenarioId: 'training_ground',
@@ -332,6 +333,7 @@ export class GameLoop {
       onToggleAutoBattle: () => this.toggleAutoBattle(),
       onSelectEtalonSeed: (etalonId) => this.startEtalonSeed(etalonId),
       onSelectDefensePreset: (presetId) => this.selectDefensePreset(presetId),
+      onSelectOperationDifficulty: (opDiffId) => this.selectOperationDifficulty(opDiffId),
       onTestPauseToggle: () => this.toggleTestPause(),
       onTestStepOnce: () => this.stepTestOnce(),
       onToggleRunRecording: () => this.toggleRunRecording(),
@@ -470,6 +472,7 @@ export class GameLoop {
     // Single Source of Truth battle creation — 100% identical to scripts/sim_core_batch.mjs!
     this.state = UnitManager.createScenarioBattle({
       scenarioId: launchConfig.scenarioId,
+      operationDifficulty: launchConfig.operationDifficulty || 'advantage',
       aiDifficulty: launchConfig.difficulty,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
@@ -617,10 +620,22 @@ export class GameLoop {
     } else if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
       this.playTacticalRadio('bakhmut_start');
     }
-    // Focus camera squarely on the starting Turn 1 squad (e.g. Recon UAV) without any blocking modal!
+    // Focus camera squarely on the starting Turn 1 squad (e.g. Recon UAV)
     const startLead = getSelectedUnit(this.state);
     if (startLead) {
       this.panToUnitWithRadius(startLead, [], true);
+    }
+    const wantOpsBrief =
+      !launchConfig?.skipOpsBrief &&
+      !wantAutoBattle &&
+      !isDemoLaunch &&
+      !this.state.scenario?.isTutorial &&
+      !this.state.scenario?.isPuzzle &&
+      this.state.scenarioId !== 'training_ground';
+    if (wantOpsBrief) {
+      this.ui.showOpsBriefing?.(this.state);
+    } else {
+      this.ui.hideOpsBriefing?.();
     }
     if (wantAutoBattle) {
       this._beginAutoBattleLoop();
@@ -1100,7 +1115,9 @@ export class GameLoop {
 
     const lang = s.lang || 'ru';
     soundEngine.playAlert('warn');
-    this.renderer?.spawnEnemyContactReveal?.(newlyFound, sourceTile, lang);
+    this.renderer?.spawnEnemyContactReveal?.(newlyFound, sourceTile, lang, {
+      duringPlayerTurn: s.activeTeam === 'player'
+    });
 
     // During Auto-Battle, keep steady tactical rhythm & preserve userCameraDistance!
     if (this._autoBattle?.active) {
@@ -2408,7 +2425,7 @@ export class GameLoop {
     }
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
-    if (u && !opts?.noCamera && !isStrictLocked) {
+    if (u && !opts?.noCamera) {
       this.panToUnitWithRadius(u, [], false);
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
     }
@@ -7445,6 +7462,7 @@ export class GameLoop {
     if (!this.inGame && !this.lastLaunchConfig) return false;
     const baseCfg = this.lastLaunchConfig || {
       scenarioId: this.state?.scenarioId || 'bakhmut',
+      operationDifficulty: this.state?.operationDifficulty || 'advantage',
       difficulty: this.state?.aiDifficulty || 'medium',
       weather: this.state?.weather || 'clear',
       playerFaction: this.state?.playerFaction || 'blue'
@@ -7452,10 +7470,33 @@ export class GameLoop {
     soundEngine.resumeAudio();
     this.startMatch({
       ...baseCfg,
+      operationDifficulty: this.state?.operationDifficulty || baseCfg.operationDifficulty || 'advantage',
       defensePreset: presetId,
       etalonSeedId: presetId === 'etalon' ? (baseCfg.etalonSeedId || '') : '',
       skipFlyover: true,
       skipOpsBrief: true,
+      skipSeamless: true
+    });
+    return true;
+  }
+
+  selectOperationDifficulty(opDiffId = 'advantage') {
+    if (!this.inGame && !this.lastLaunchConfig) return false;
+    const keepOpsOpen = Boolean(this.ui.isOpsBriefingOpen?.());
+    const baseCfg = this.lastLaunchConfig || {
+      scenarioId: this.state?.scenarioId || 'bakhmut',
+      difficulty: this.state?.aiDifficulty || 'medium',
+      weather: this.state?.weather || 'clear',
+      playerFaction: this.state?.playerFaction || 'blue',
+      defensePreset: this.state?.defensePresetMode || 'auto'
+    };
+    soundEngine.resumeAudio();
+    this.startMatch({
+      ...baseCfg,
+      operationDifficulty: opDiffId,
+      defensePreset: this.state?.defensePresetMode || baseCfg.defensePreset || 'auto',
+      skipFlyover: true,
+      skipOpsBrief: !keepOpsOpen,
       skipSeamless: true
     });
     return true;
