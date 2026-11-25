@@ -2279,12 +2279,21 @@ export class Renderer3D {
     const smHlSig = `${smHl.length}:${smHov.length}`;
     const cbSigs = Array.isArray(state.cbSignatures) ? state.cbSignatures : [];
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}`;
-    if (sig === this._overlaySig && this.cache._map.has('ov:batch')) return;
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    if (
+      sig === this._overlaySig &&
+      (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
+      (this._overlayGroundEmpty || this.cache._map.has('ov:ground'))
+    ) return;
     this._overlaySig = sig;
 
+    const groundBatch = new MeshBuilder3D();
     const batch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
+    let fireArcs3dCount = 0;
+    let threatLines3dCount = 0;
+    let stepGridTileCount = 0;
+    let routeSegCount = 0;
 
     // 0. Special Ability Ground Range Envelope (Recon UAV / Designator +20% / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
     if (az && !isHqMode) {
@@ -2335,35 +2344,42 @@ export class Renderer3D {
       }
     }
 
-    // 1. Soft tactical green movement zone when ap > 0:
-    //    - emerald_cover: soft emerald (+35% building/trench/ruins/forest)
-    //    - dim_spawn: muted low-contrast asphalt near rear spawn
-    //    - forbidden: red-hatched warning block for fragile 2nd-echelon units (Alt+Click override)
-    //    - normal / rear_safe: soft clean green
+    // 1. Depth-tested ground movement zone (never bleeds through adjacent 3D building facades!):
+    //    - emerald_cover: clean threshold/foundation contour for enterable buildings & ruins (infantry/FPV)
+    //    - isSprintNoFire: amber-yellow sprint tiles (remainingAp < fireApCost)
+    //    - forbidden / dim_spawn / normal: clean ground quads on surface level
     const selHasAp = Boolean(!isHqMode && sel && sel.alive && (sel.ap || 0) > 0);
     if ((selHasAp || actMode === 'paratroop') && !isHqMode) {
       for (let i = 0; i < mv.length; i++) {
         const m = mv[i];
         const elev = getElevation(state, m.x, m.y);
         const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
+        const mTile = getTile(state, m.x, m.y);
+        const isEnterableCover = Boolean(mTile && (mTile.type === 'building' || mTile.type === 'ruins'));
+        const tileSpan = isEnterableCover ? S * 0.90 : S * 0.94;
+        stepGridTileCount++;
         if (m.smartTier === 'forbidden') {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.96, 0.20, 0.24], 1, 0.18, 0.86));
-          batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.068, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
-          batch.addBox(wx, wy + 0.032, wz, S * 0.86, 0.012, 0.068, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82));
+          groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
+          groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
         } else if (m.isSprintNoFire) {
           // Two-zone movement highlight (0 new sampler2D!): amber-yellow sprint tiles (remainingAp < fireApCost)
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, S, [0.96, 0.72, 0.14], 0, 0.20, 0.86));
-        } else if (m.smartTier === 'emerald_cover') {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.10, 0.90, 0.56], 0, 0.22, 0.88));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.96, 0.72, 0.14], 0, 0.18, 0.82));
+        } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
+          // Crisp emerald threshold & foundation contour for enterable buildings/ruins without overlapping neighboring urban_blocks
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.10, 0.92, 0.58], 0, isEnterableCover ? 0.24 : 0.20, 0.92));
+          if (isEnterableCover) {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 0.84, [0.22, 0.98, 0.68], 1, 0.0, 0.96));
+          }
         } else if (m.smartTier === 'post_salvo_calm') {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.34, 0.62, 0.48], 1, 0.03, 0.28));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.34, 0.62, 0.48], 1, 0.03, 0.26));
         } else if (m.smartTier === 'dim_spawn') {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, S, [0.22, 0.44, 0.34], 0, 0.06, 0.24));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.22, 0.44, 0.34], 0, 0.05, 0.22));
         } else {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S, [0.14, 0.84, 0.52], 0, 0.16, 0.74));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.14, 0.84, 0.52], 0, 0.14, 0.72));
         }
         if (m.canMineAfterMove) {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S * 0.78, [0.10, 0.90, 0.98], 0, 0.04, 0.90));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));
         }
       }
     }
@@ -2371,7 +2387,7 @@ export class Renderer3D {
     // 1b. Gentle emerald cover-magnet highlight when cursor hovers open asphalt beside cover
     if (magT && selHasAp) {
       const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
-      batch.appendBuilder(buildTileOverlayQuad(mx, my + 0.020, mz, S * 0.96, [0.18, 0.96, 0.60], 0, 0.26, 0.94));
+      groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.18, 0.96, 0.60], 0, 0.22, 0.92));
     }
 
     // 2. Direct attack targets in range: bright amber-red marker ONLY on tiles with live enemies / HQ nodes!
@@ -2400,6 +2416,7 @@ export class Renderer3D {
         const dH = Math.hypot(hqSpec.arc.to.x - hqSpec.arc.from.x, hqSpec.arc.to.y - hqSpec.arc.from.y);
         const archH = clamp(3.2 + dH * 0.36, 3.6, 7.2);
         this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.42, 0.18], 0.09, 0.94, true);
+        fireArcs3dCount++;
       }
     } else {
       for (let i = 0; i < at.length; i++) {
@@ -2442,61 +2459,64 @@ export class Renderer3D {
             ? [0.98, 0.58, 0.14]
             : [0.96, 0.20, 0.22];
         this._appendRibbonArc3D(batch, sx, sy + 0.62, sz, ex, flRoofY, ez, archH, flCol, 0.072, 0.95, true);
+        fireArcs3dCount++;
       }
     }
 
-    // 2c. Pre-Click Blueprint Telemetry: Full Incoming Fire Fan (Overwatch red dashed + Next-Turn orange-red beams) & Armor Shielding green link (0 new textures!)
+    // 2c. Pre-Click Blueprint Telemetry: Incoming Fire / Overwatch Lines ONLY when hovering a reachable move tile OR a single hovered enemy!
     const incomingFan = isHqMode ? [] : (Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : []);
     const owListPre = isHqMode ? [] : (Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : []);
-    if (hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
+    const allowThreatLinesHere = Boolean(uiState.hoverReachableMove || uiState.hoveredEnemy);
+    if (allowThreatLinesHere && hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
       const hasOw = owListPre.length > 0 || incomingFan.some((f) => f.isOverwatch);
       const hasHeavy = incomingFan.some((f) => f.isHeavy);
-      batch.appendBuilder(
+      groundBatch.appendBuilder(
         buildTileOverlayQuad(
           hx,
-          hy + 0.032,
+          hy + 0.016,
           hz,
-          S * 0.98,
+          S * 0.94,
           hasOw ? [0.98, 0.16, 0.16] : hasHeavy ? [1.0, 0.34, 0.10] : [0.98, 0.50, 0.14],
           1,
-          0.28,
-          0.98
+          0.22,
+          0.92
         )
       );
       const fanDraw = incomingFan.length > 0 ? incomingFan : owListPre.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
       for (let wi = 0; wi < fanDraw.length; wi++) {
         const w = fanDraw[wi];
+        threatLines3dCount++;
         const [wx0, wy0, wz0] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wTile = getTile(state, w.x, w.y);
-        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.65 : 0.78;
+        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.15 : 0.45;
         if (w.isOverwatch) {
-          // Bright crimson-red dashed segments for immediate reactive Overwatch
+          // Crisp crimson-red dashed segments for immediate reactive Overwatch (depth-tested!)
           const segs = 9;
           for (let si = 0; si < segs; si += 2) {
             const t0 = si / segs;
-            const t1 = Math.min(1, (si + 1.15) / segs);
+            const t1 = Math.min(1, (si + 1.05) / segs);
             const ax = wx0 + (hx - wx0) * t0;
-            const ay = (wy0 + wLift) + (hy + 0.30 - (wy0 + wLift)) * t0;
+            const ay = (wy0 + wLift) + (hy + 0.22 - (wy0 + wLift)) * t0;
             const az = wz0 + (hz - wz0) * t0;
             const bx = wx0 + (hx - wx0) * t1;
-            const by = (wy0 + wLift) + (hy + 0.30 - (wy0 + wLift)) * t1;
+            const by = (wy0 + wLift) + (hy + 0.22 - (wy0 + wLift)) * t1;
             const bz = wz0 + (hz - wz0) * t1;
             const dx = bx - ax;
             const dz = bz - az;
             const len = Math.hypot(dx, dz);
             const rotY = Math.atan2(dx, dz);
-            batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, w.isHeavy ? 0.115 : 0.088, 0.045, Math.max(0.12, len), [1.0, 0.14, 0.16], { rotY, heat: 0.96 });
+            batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, w.isHeavy ? 0.088 : 0.068, 0.032, Math.max(0.12, len), [1.0, 0.14, 0.16], { rotY, heat: 0.92 });
           }
         } else {
-          // Orange-red incoming fire beam for next enemy turn (thicker for heavy Tank/ATGM!)
+          // Subtle orange-red incoming fire line for next enemy turn
           const dx = hx - wx0;
           const dz = hz - wz0;
           const len = Math.hypot(dx, dz);
           const rotY = Math.atan2(dx, dz);
           const col = w.isHeavy ? [1.0, 0.26, 0.10] : [0.98, 0.52, 0.14];
-          const thick = w.isHeavy ? 0.098 : 0.056;
-          batch.addBox((wx0 + hx) * 0.5, ((wy0 + wLift) + (hy + 0.26)) * 0.5, (wz0 + hz) * 0.5, thick, 0.036, Math.max(0.18, len), col, { rotY, heat: w.isHeavy ? 0.92 : 0.78 });
+          const thick = w.isHeavy ? 0.072 : 0.044;
+          batch.addBox((wx0 + hx) * 0.5, ((wy0 + wLift) + (hy + 0.20)) * 0.5, (wz0 + hz) * 0.5, thick, 0.026, Math.max(0.18, len), col, { rotY, heat: w.isHeavy ? 0.88 : 0.72 });
         }
       }
     }
@@ -2556,9 +2576,9 @@ export class Renderer3D {
           for (const offFrac of [-0.33, 0.0, 0.33]) {
             const off = span * offFrac;
             if (isHoriz) {
-              batch.addBox(cx + off, y0, cz, dLen, 0.018, sz, col, { heat: 0.72 });
+              groundBatch.addBox(cx + off, y0, cz, dLen, 0.014, sz, col, { heat: 0.72 });
             } else {
-              batch.addBox(cx, y0, cz + off, sx, 0.018, dLen, col, { heat: 0.72 });
+              groundBatch.addBox(cx, y0, cz + off, sx, 0.014, dLen, col, { heat: 0.72 });
             }
           }
         };
@@ -2578,28 +2598,19 @@ export class Renderer3D {
 
     if (!isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       const sprintMuted = Boolean(uiState.hoverSprintNoFire);
-      appendRangeBorder(harg.borderTiles, sprintMuted ? [0.52, 0.56, 0.62] : [0.98, 0.56, 0.16], 0.036);
+      appendRangeBorder(harg.borderTiles, sprintMuted ? [0.52, 0.56, 0.62] : [0.98, 0.56, 0.16], 0.022);
 
-      // Live sightlines strictly on GREEN move tiles (remainingAp >= fireApCost)! ZERO bright red/orange arcs on amber sprint tiles!
+      // Step 3.1: ZERO fan of multi-target arcs across rooftops! Keep only subtle ground availability rings on reachable enemies!
       if (!sprintMuted && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
-        const [ox, oy, oz] = tileToWorld3D(harg.origin.x, harg.origin.y, getElevation(state, harg.origin.x, harg.origin.y));
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];
           const [ex, ey, ez] = tileToWorld3D(en.x, en.y, getElevation(state, en.x, en.y));
-          const eTile = getTile(state, en.x, en.y);
-          const eCut = this.getBuildingCutawayFactor(en.x, en.y);
-          const eRoofY = (eTile?.type === 'building' || eTile?.type === 'urban_block')
-            ? ey + lerp((getBuildingGarrisonAnchor3D(eTile, en.x, en.y)?.y || 1.9) + 0.12, BUILDING_CUTAWAY_HEIGHT + 0.12, eCut)
-            : ey + 0.45;
-          const distT = Math.hypot(en.x - harg.origin.x, en.y - harg.origin.y);
-          const archH = harg.isIndirect ? clamp(2.0 + distT * 0.30, 2.2, 4.6) : clamp(0.85 + distT * 0.14, 1.0, 2.4);
           const arcCol = en.ewStatus === 'jam_risk'
             ? [0.98, 0.18, 0.22]
             : en.ewStatus === 'pierce'
               ? [0.18, 0.94, 0.52]
               : [1.0, 0.48, 0.16];
-          this._appendRibbonArc3D(batch, ox, oy + 0.48, oz, ex, eRoofY, ez, archH, arcCol, 0.044, 0.88, true);
-          batch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.018, ez, S * 1.04, arcCol, 1, 0.22, 0.98));
+          groundBatch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.012, ez, S * 0.94, arcCol, 1, 0.18, 0.92));
         }
       }
     }
@@ -2609,8 +2620,8 @@ export class Renderer3D {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
       const goldCol = [1.0, 0.85, 0.18];
       const goldWarm = [1.0, 0.72, 0.12];
-      batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.96, goldCol, 1, 0.24, 0.98));
-      batch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.026, sz, S * 0.68, goldWarm, 0, 0.18, 0.92));
+      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.94, goldCol, 1, 0.24, 0.98));
+      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, goldWarm, 0, 0.18, 0.92));
       // Vertical golden chevron beacon floating directly above selected unit
       const chevY = sy + 2.35;
       batch.addBox(sx - 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, goldCol, { rotZ: -0.68, heat: 0.92 });
@@ -2691,11 +2702,16 @@ export class Renderer3D {
       return wy + hBoost + extra;
     };
 
-    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode!)
+    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode; ground depth-tested otherwise!)
     if (hov && isInBounds(state, hov.x, hov.y)) {
       const [wx, , wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      const hy = isHqMode ? getAboveFogY(hov.x, hov.y, 0.16) : getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.02;
-      batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      if (isHqMode) {
+        const hy = getAboveFogY(hov.x, hov.y, 0.16);
+        batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      } else {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.014;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      }
     }
 
     // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
@@ -2737,9 +2753,7 @@ export class Renderer3D {
       }
     }
 
-    // 7. Stage 2: Living Logistics 3D Supply Thread Arcs (HQ / Supply Truck -> Frontline Squads)
-    // 7a. Phase 3: Terrain-Conforming Color-Coded 3D Move Path Ribbon!
-    //     Emerald Green = Road/Bridge | Amber Yellow = Mud/Forest/Crater/Rough | Cobalt Blue = Pontoon/Ford!
+    // 7a. Depth-Tested Ground Move Path Ribbon (hugs terrain surface so 3D buildings naturally occlude hidden segments!)
     const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
     if (hPath && hPath.length >= 2 && !isHqMode) {
       const isMudWeather = state.weather === 'mud_thaw';
@@ -2761,7 +2775,8 @@ export class Renderer3D {
           segCol = [0.96, 0.78, 0.22]; // Amber yellow (mud / rough / churned ground)
         }
         const isLast = pi === hPath.length - 2;
-        this._appendRibbonArc3D(batch, x0, y0 + 0.14, z0, x1, y1 + 0.14, z1, 0.06, segCol, 0.14, 0.90, isLast);
+        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.065, z0, x1, y1 + 0.065, z1, 0.02, segCol, 0.12, 0.88, isLast);
+        routeSegCount++;
       }
       const dst = hPath[hPath.length - 1];
       if (isInBounds(state, dst.x, dst.y)) {
@@ -2772,21 +2787,20 @@ export class Renderer3D {
           : (dType === 'forest' || dType === 'crater' || state.weather === 'mud_thaw') && dType !== 'road' && dType !== 'bridge'
             ? [0.98, 0.80, 0.24]
             : [0.20, 0.90, 0.50];
-        batch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.03, dz, S * 0.94, dCol, 0, 0.30, 0.96));
+        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.90, dCol, 0, 0.26, 0.94));
       }
     }
 
-    // 7a-bis. Block 2 HoMM3-Style Step "Boots" (Directional 3D Chevrons: Emerald Green = This Turn, Translucent Grey = Next Turn!)
+    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (depth-tested against 3D facades, never floating on roofs!)
     const hommSteps = !isHqMode && Array.isArray(uiState.hommStepTrail?.steps) ? uiState.hommStepTrail.steps : null;
     if (hommSteps && hommSteps.length > 0) {
       for (let si = 0; si < hommSteps.length; si++) {
         const st = hommSteps[si];
         if (!isInBounds(state, st.x, st.y)) continue;
         const [cx, cy, cz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-        const liftY = getAboveFogY(st.x, st.y, 0.19);
-        const y0 = Math.max(cy + 0.19, liftY);
+        const y0 = cy + 0.085;
         const col = st.thisTurn ? [0.18, 0.95, 0.50] : [0.66, 0.72, 0.80];
-        const alpha = st.thisTurn ? 0.96 : 0.46;
+        const alpha = st.thisTurn ? 0.94 : 0.44;
         const fx = Math.cos(st.yaw || 0);
         const fz = -Math.sin(st.yaw || 0);
         const rx = -fz;
@@ -2802,12 +2816,12 @@ export class Renderer3D {
           const rWingOut = [ox - fx * 0.18 + rx * 0.26, y0, oz - fz * 0.18 + rz * 0.26];
           const rWingIn  = [ox - fx * 0.28 + rx * 0.18, y0, oz - fz * 0.28 + rz * 0.18];
           const mode = st.thisTurn ? 4.0 : 0.0;
-          batch.addQuad(lWingOut, tip, midBack, lWingIn, col, mode, alpha);
-          batch.addQuad(tip, rWingOut, rWingIn, midBack, col, mode, alpha);
+          groundBatch.addQuad(lWingOut, tip, midBack, lWingIn, col, mode, alpha);
+          groundBatch.addQuad(tip, rWingOut, rWingIn, midBack, col, mode, alpha);
         }
         // Subtle grey next-turn tile outline when beyond current turn's AP
         if (!st.thisTurn) {
-          batch.appendBuilder(buildTileOverlayQuad(cx, y0 - 0.14, cz, S * 0.88, [0.62, 0.68, 0.76], 1, 0.05, 0.42));
+          groundBatch.appendBuilder(buildTileOverlayQuad(cx, cy + 0.008, cz, S * 0.86, [0.62, 0.68, 0.76], 1, 0.04, 0.40));
         }
       }
     }
@@ -2894,8 +2908,20 @@ export class Renderer3D {
       }
     }
 
+    this._overlayGroundEmpty = groundBatch.vertexCount <= 0;
+    if (groundBatch.vertexCount > 0) this.cache.upload('ov:ground', groundBatch.build());
+    else this.cache.deleteKey('ov:ground');
+
+    this._overlayBatchEmpty = batch.vertexCount <= 0;
     if (batch.vertexCount > 0) this.cache.upload('ov:batch', batch.build());
     else this.cache.deleteKey('ov:batch');
+
+    this._lastOverlayCounts = {
+      fireArcs3dCount,
+      threatLines3dCount,
+      stepGridTileCount,
+      routeSegCount
+    };
   }
 
   // ── WebGL Draw Binding Helpers ──────────────────────────────────────────
@@ -4479,7 +4505,11 @@ export class Renderer3D {
     }
 
     // 7. 3D Tactical Markup + Volumetric Violet 3D EW Jammer Domes Pass
+    // Step 3.1: Explicitly re-assert DEPTH_TEST (LEQUAL) so step grids & routes on the ground
+    // are honestly occluded by 3D building facades instead of bleeding over roofs!
     const Ov = sh.overlay;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
@@ -4489,10 +4519,27 @@ export class Renderer3D {
     gl.uniform1f(Ov.u.uAlpha, 1.0);
 
     const hideOverlay = Boolean(fpvStep.hideTacticalOverlay || flyStep.hideTacticalOverlay || duelStep.hideTacticalOverlay || storyStep.hideTacticalOverlay);
+    const ovGround = this.cache._map.get('ov:ground');
+    if (ovGround && ovGround.count > 0 && !hideOverlay) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-0.5, -1.0);
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(Ov, ovGround);
+      gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+    this._lastOverlayDepthState = {
+      stepGridDepthTest: true,
+      depthFunc: 'LEQUAL',
+      polygonOffset: [-0.5, -1.0],
+      groundVerts: ovGround?.count || 0
+    };
+
     const ovBatch = this.cache._map.get('ov:batch');
     if (ovBatch && ovBatch.count > 0 && !hideOverlay) {
       gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(-2.0, -2.0);
+      gl.polygonOffset(-0.8, -1.0);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovBatch);

@@ -109,6 +109,208 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// ── Deterministic 2D Overlay Plate AABB De-Overlap Solver (Step 3.1) ────
+
+function aabbIntersects(a, b, pad = 0) {
+  return (
+    a.x < b.x + b.w + pad &&
+    a.x + a.w + pad > b.x &&
+    a.y < b.y + b.h + pad &&
+    a.y + a.h + pad > b.y
+  );
+}
+
+function aabbOverlapArea(a, b) {
+  const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (oy <= 0) return 0;
+  return ox * oy;
+}
+
+function countAabbOverlaps(rects) {
+  let overlaps = 0;
+  for (let i = 0; i < rects.length; i++) {
+    const a = rects[i];
+    for (let j = i + 1; j < rects.length; j++) {
+      if (aabbIntersects(a, rects[j], 0)) overlaps++;
+    }
+  }
+  return overlaps;
+}
+
+function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, bounds) {
+  const minX = bounds.minX;
+  const maxX = Math.max(minX, bounds.maxX - cw);
+  const minY = bounds.minY;
+  const maxY = Math.max(minY, bounds.maxY - ch);
+  const rawCands = [
+    { side: 'right', x: sp.x + 30, y: sp.y - ch * 0.5 },
+    { side: 'left', x: sp.x - cw - 30, y: sp.y - ch * 0.5 },
+    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 34 },
+    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 30 }
+  ];
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < rawCands.length; i++) {
+    const rc = rawCands[i];
+    const cx = Math.round(clamp(rc.x, minX, maxX));
+    const cy = Math.round(clamp(rc.y, minY, maxY));
+    const rect = { x: cx, y: cy, w: cw, h: ch, side: rc.side };
+    let score = i * 4; // subtle preference right > left > top > bottom when tied
+    score += (Math.abs(cx - rc.x) + Math.abs(cy - rc.y)) * 3.0;
+    for (let oi = 0; oi < obstacles.length; oi++) {
+      score += aabbOverlapArea(rect, obstacles[oi]) * 25.0;
+    }
+    for (let pi = 0; pi < candidatePlates.length; pi++) {
+      score += aabbOverlapArea(rect, candidatePlates[pi]) * 1.5;
+    }
+    if (score < bestScore) {
+      bestScore = score;
+      best = rect;
+    }
+  }
+  return best || {
+    x: Math.round(clamp(sp.x + 30, minX, maxX)),
+    y: Math.round(clamp(sp.y - ch * 0.5, minY, maxY)),
+    w: cw,
+    h: ch,
+    side: 'right'
+  };
+}
+
+function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect = null) {
+  const sorted = plates.slice().sort((a, b) => {
+    if ((b.priority || 0) !== (a.priority || 0)) return (b.priority || 0) - (a.priority || 0);
+    const dy = Math.round(a.y) - Math.round(b.y);
+    if (dy !== 0) return dy;
+    const dx = Math.round(a.x) - Math.round(b.x);
+    if (dx !== 0) return dx;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  });
+
+  const hardObstacles = fixedObstacles.slice();
+  if (hoverCardRect) {
+    hardObstacles.push({
+      x: hoverCardRect.x - 4,
+      y: hoverCardRect.y - 4,
+      w: hoverCardRect.w + 8,
+      h: hoverCardRect.h + 8
+    });
+  }
+
+  const placed = [];
+  const gap = 3;
+  const isFree = (rx, ry, w, h, pad) => {
+    const test = { x: rx, y: ry, w, h };
+    for (let i = 0; i < hardObstacles.length; i++) {
+      if (aabbIntersects(test, hardObstacles[i], 0)) return false;
+    }
+    for (let i = 0; i < placed.length; i++) {
+      if (aabbIntersects(test, placed[i].rect, pad)) return false;
+    }
+    return true;
+  };
+
+  const clampPos = (x, y, w, h) => ({
+    x: Math.round(clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - w))),
+    y: Math.round(clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - h)))
+  });
+
+  for (let i = 0; i < sorted.length; i++) {
+    const p = sorted[i];
+    const base = clampPos(p.x, p.y, p.w, p.h);
+
+    // If a secondary plate's natural anchor sits directly underneath the black hover aim card,
+    // prefer nudging away cleanly, or hide it if no close slot exists so the card stays crisp.
+    const underHoverCard = Boolean(hoverCardRect && aabbIntersects({ x: base.x, y: base.y, w: p.w, h: p.h }, hoverCardRect, 2));
+
+    if (isFree(base.x, base.y, p.w, p.h, gap)) {
+      placed.push({ plate: p, rect: { x: base.x, y: base.y, w: p.w, h: p.h }, shiftDist: 0 });
+      continue;
+    }
+
+    const maxShift = p.maxShift ?? (p.kind === 'unit_plate' ? 148 : 96);
+    const candidates = [];
+
+    // 1. Direct push-apart proposals around every colliding blocker (deterministic order: up, down, left, right)
+    const testBase = { x: base.x, y: base.y, w: p.w, h: p.h };
+    const blockers = [];
+    for (let hi = 0; hi < hardObstacles.length; hi++) {
+      if (aabbIntersects(testBase, hardObstacles[hi], gap)) blockers.push(hardObstacles[hi]);
+    }
+    for (let pi = 0; pi < placed.length; pi++) {
+      if (aabbIntersects(testBase, placed[pi].rect, gap)) blockers.push(placed[pi].rect);
+    }
+    for (let bi = 0; bi < blockers.length; bi++) {
+      const b = blockers[bi];
+      candidates.push(
+        { x: base.x, y: b.y - p.h - gap },
+        { x: base.x, y: b.y + b.h + gap },
+        { x: b.x - p.w - gap, y: base.y },
+        { x: b.x + b.w + gap, y: base.y }
+      );
+    }
+
+    // 2. Deterministic concentric ring search (vertical bias first, then horizontal & diagonals)
+    const stepY = Math.max(14, Math.round(p.h * 0.65) + gap);
+    const stepX = Math.max(24, Math.round(p.w * 0.45) + gap);
+    for (let ring = 1; ring <= 6; ring++) {
+      const dy = ring * stepY;
+      const dx = ring * stepX;
+      candidates.push(
+        { x: base.x, y: base.y - dy },
+        { x: base.x, y: base.y + dy },
+        { x: base.x - dx, y: base.y },
+        { x: base.x + dx, y: base.y },
+        { x: base.x - dx, y: base.y - dy },
+        { x: base.x + dx, y: base.y - dy },
+        { x: base.x - dx, y: base.y + dy },
+        { x: base.x + dx, y: base.y + dy }
+      );
+    }
+
+    let bestSlot = null;
+    let bestDistSq = Infinity;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const c = clampPos(candidates[ci].x, candidates[ci].y, p.w, p.h);
+      const distSq = (c.x - base.x) * (c.x - base.x) + (c.y - base.y) * (c.y - base.y);
+      if (distSq > maxShift * maxShift) continue;
+      if (distSq >= bestDistSq) continue;
+      if (isFree(c.x, c.y, p.w, p.h, gap)) {
+        bestDistSq = distSq;
+        bestSlot = c;
+      }
+    }
+
+    // Fallback pass with tighter 1px gap if 3px gap couldn't fit
+    if (!bestSlot) {
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const c = clampPos(candidates[ci].x, candidates[ci].y, p.w, p.h);
+        const distSq = (c.x - base.x) * (c.x - base.x) + (c.y - base.y) * (c.y - base.y);
+        if (distSq > maxShift * maxShift * 1.4) continue;
+        if (distSq >= bestDistSq) continue;
+        if (isFree(c.x, c.y, p.w, p.h, 1)) {
+          bestDistSq = distSq;
+          bestSlot = c;
+        }
+      }
+    }
+
+    if (bestSlot) {
+      const shiftDist = Math.hypot(bestSlot.x - base.x, bestSlot.y - base.y);
+      // Secondary labels pushed far out from underneath the hover fire card are suppressed to keep aim view clean
+      if (underHoverCard && p.canHide !== false && shiftDist > 68) {
+        continue;
+      }
+      placed.push({ plate: p, rect: { x: bestSlot.x, y: bestSlot.y, w: p.w, h: p.h }, shiftDist });
+    }
+    // If no collision-free slot exists, drop low-priority plate cleanly -> guarantees overlapCount === 0
+  }
+
+  return placed;
+}
+
 function getFactionPalette(faction) {
   if (faction === 'red') {
     return {
@@ -3645,7 +3847,12 @@ export class Renderer {
     for (let i = 0; i < discoveries.length; i++) {
       const d = discoveries[i];
       if (!d || d.x == null || d.y == null) continue;
-      this.contactReveals = this.contactReveals.filter((c) => !(c.x === d.x && c.y === d.y));
+      // Step 3.1: Deduplicate ОБНАРУЖЕН strictly by unit uid AND tile (x,y) so badges never stack!
+      this.contactReveals = this.contactReveals.filter((c) => {
+        if (d.uid != null && c.uid != null && c.uid === d.uid) return false;
+        if (c.x === d.x && c.y === d.y) return false;
+        return true;
+      });
       this.contactReveals.push({
         uid: d.uid ?? null,
         x: d.x,
@@ -4531,7 +4738,51 @@ export class Renderer {
 
     // 1. High-Contrast Tactical Markers, HP Bars, Class Tags & Status Chips above every visible 3D unit
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive);
-    const floatingBadges = [];
+    const overlayPlates = [];
+    const pushTextPlate = (spec) => {
+      overlayPlates.push({
+        id: spec.id || `${spec.kind}_${overlayPlates.length}`,
+        kind: spec.kind,
+        priority: spec.priority ?? 80,
+        zOrder: spec.zOrder ?? 20,
+        canHide: spec.canHide !== false,
+        maxShift: spec.maxShift,
+        x: spec.x,
+        y: spec.y,
+        w: spec.w,
+        h: spec.h,
+        draw(c, rx, ry) {
+          c.save();
+          c.globalAlpha = spec.alpha ?? 0.96;
+          if (spec.stemTo) {
+            if (spec.stemTo.dashed) c.setLineDash([6, 4]);
+            c.strokeStyle = spec.stemTo.col;
+            c.lineWidth = spec.stemTo.dashed ? 1.5 : 1.8;
+            c.beginPath();
+            c.moveTo(rx + spec.w * 0.5, ry + spec.h);
+            c.lineTo(spec.stemTo.x, spec.stemTo.y);
+            c.stroke();
+            if (spec.stemTo.dashed) c.setLineDash([]);
+          }
+          c.fillStyle = spec.bg;
+          roundRectPath(c, rx, ry, spec.w, spec.h, spec.radius ?? 4);
+          c.fill();
+          c.strokeStyle = spec.border;
+          c.lineWidth = spec.lineWidth ?? 1.5;
+          c.stroke();
+          c.font = spec.font || 'bold 12px system-ui, -apple-system, sans-serif';
+          c.fillStyle = spec.fg;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText(spec.text, rx + spec.w * 0.5, ry + spec.h * 0.5 + 0.5, spec.w - 8);
+          c.restore();
+        }
+      });
+    };
+    let hoverFireCardSpec = null;
+    let coverTooltipTextRendered = '';
+    let inaccessibleBuildingTooltipRendered = '';
+    let uniqueContactRevealsRendered = 0;
     const hasSelectedAlly = Boolean(sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive);
     const markerStats = {
       visibleEnemies: 0,
@@ -4699,93 +4950,17 @@ export class Renderer {
         ? 1.0
         : (unitExhausted ? 0.38 : (unitCleanup ? 0.48 : (dimOtherAlly ? 0.62 : 1.0)));
 
-      // Contrasting Tactical Class Tag directly above HP bar (Enemy: bright crimson; Ally: crisp teal-emerald; Selected: high-contrast Gold!; Exhausted: alpha 0.42 + gray border)
-      if (!uiState.cinemaDemoActive) {
-        ctx.save();
-        if (!isEnemy && allyBadgeAlpha < 0.99) ctx.globalAlpha = allyBadgeAlpha;
-        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 14 : 18));
-        const tagH = 16;
-        const tagX = Math.round(sp.x - tagW * 0.5);
-        const tagY = by - tagH - 2;
-
-        roundRectPath(ctx, tagX, tagY, tagW, tagH, 4);
-        if (isEnemy) {
-          ctx.fillStyle = isSel ? 'rgba(220, 38, 38, 0.98)' : 'rgba(185, 28, 28, 0.95)';
-          ctx.strokeStyle = '#fecaca';
-          ctx.lineWidth = 1.4;
-        } else {
-          ctx.fillStyle = unitExhausted ? 'rgba(30, 41, 59, 0.85)' : (isSel ? 'rgba(20, 94, 88, 0.98)' : 'rgba(15, 118, 110, 0.92)');
-          ctx.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#64748b' : '#5eead4');
-          ctx.lineWidth = isSel ? 2.5 : 1.25;
-        }
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ecfdf5'));
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
-
-        // Vertical golden chevron marker directly above selected allied unit
-        if (isSel && !isEnemy) {
-          const bob = Math.sin(timeSec * 5.8) * 3.0;
-          const cyCh = tagY - 12 + bob;
-          ctx.beginPath();
-          ctx.moveTo(sp.x - 7, cyCh - 4);
-          ctx.lineTo(sp.x, cyCh + 4);
-          ctx.lineTo(sp.x + 7, cyCh - 4);
-          ctx.lineTo(sp.x + 4, cyCh - 7);
-          ctx.lineTo(sp.x, cyCh - 1);
-          ctx.lineTo(sp.x - 4, cyCh - 7);
-          ctx.closePath();
-          ctx.fillStyle = '#facc15';
-          ctx.strokeStyle = '#18181b';
-          ctx.lineWidth = 1.2;
-          ctx.fill();
-          ctx.stroke();
-          markerStats.selectedChevronDrawn = true;
-        }
-
-        // Friendly AP / Action readiness dots directly inside/under badge when player unit
-        if (!isEnemy && !def?.staticObj) {
-          const maxApDots = Math.min(5, Math.max(1, Math.round(u.maxAp || def?.ap || 4)));
-          const curApDots = Math.min(maxApDots, Math.max(0, Math.floor(u.ap || 0)));
-          const dotGap = 6;
-          const dotsW = (maxApDots - 1) * dotGap;
-          const dotStartX = sp.x - dotsW * 0.5;
-          const dotY = by + 13;
-          ctx.fillStyle = 'rgba(6, 12, 18, 0.85)';
-          roundRectPath(ctx, dotStartX - 5, dotY - 4, dotsW + 10, 8, 3);
-          ctx.fill();
-          for (let di = 0; di < maxApDots; di++) {
-            ctx.beginPath();
-            ctx.arc(dotStartX + di * dotGap, dotY, 2.2, 0, Math.PI * 2);
-            ctx.fillStyle = di < curApDots ? '#2dd4bf' : 'rgba(71, 85, 105, 0.75)';
-            ctx.fill();
-          }
-          // Fire action ready indicator dot (gold) to the right of AP dots
-          if (!u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0) && (def?.damage || 0) > 0) {
-            ctx.beginPath();
-            ctx.arc(dotStartX + dotsW + 7, dotY, 2.5, 0, Math.PI * 2);
-            ctx.fillStyle = '#facc15';
-            ctx.fill();
-          }
-        }
-        ctx.restore();
+      // Measure & collect full unit marker block into unified AABB plate solver (tag + HP bar + status chip + flasks + icons move cleanly as one unit!)
+      ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 14 : 18));
+      const tagH = 16;
+      const tagX = Math.round(sp.x - tagW * 0.5);
+      const tagY = by - tagH - 2;
+      if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
+        markerStats.selectedChevronDrawn = true;
       }
 
-      // Dark backing pill + crisp HP bar (dimmed to alpha ~0.42 on exhausted allies, ~0.62 on other non-selected allies)
-      ctx.save();
-      if (!isEnemy && allyBadgeAlpha < 0.99) ctx.globalAlpha = allyBadgeAlpha;
-      ctx.fillStyle = 'rgba(7, 12, 18, 0.92)';
-      ctx.fillRect(bx - 1, by - 1, bw + 2, 8);
-      const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
-      ctx.fillStyle = isEnemy ? '#ff3b3b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
-      ctx.fillRect(bx, by, Math.round(bw * hpFrac), 6);
-      ctx.restore();
-
-      // Compact Status Chips above Class Tag (🏠 УКРЫТИЕ, ◎ ЗАСАДА, ⚡ ПОДАВЛЕН, 🛡 ЗА БРОНЁЙ)
+      // Compact Status Chips above Class Tag (УКРЫТИЕ, ЗАСАДА, ПОДАВЛЕН, ЗА БРОНЁЙ)
       const isSuppressedLive = Boolean(
         u.alive &&
         (u.hp || 0) > 0 &&
@@ -4831,160 +5006,291 @@ export class Renderer {
         if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
       }
       const statusPillText = statusParts.join(' • ');
+      let statusPw = 0;
+      const statusPh = 14;
+      let statusPx = 0;
+      const statusPy = Math.round(by - statusPh - 21);
       if (statusPillText && !uiState.cinemaDemoActive) {
-        ctx.save();
         ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
-        const pw = ctx.measureText(statusPillText).width + 10;
-        const ph = 14;
-        const px = Math.round(sp.x - pw * 0.5);
-        const py = Math.round(by - ph - 21);
-        ctx.fillStyle = statusPillBg;
-        ctx.strokeStyle = statusPillBorder;
-        ctx.lineWidth = 1.1;
-        roundRectPath(ctx, px, py, pw, ph, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = statusPillFg;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(statusPillText, sp.x, py + ph * 0.5 + 0.5);
-        ctx.restore();
+        statusPw = Math.ceil(ctx.measureText(statusPillText).width + 10);
+        statusPx = Math.round(sp.x - statusPw * 0.5);
       }
       if (isBldg && this.renderer3d?._fortressFlashes?.has(`${u.x},${u.y}`)) {
         this.renderer3d._fortressFlashes.delete(`${u.x},${u.y}`);
       }
 
-      // Zoom-adaptive WARNO Vector Class Pictogram beside HP bar (ZERO emoji!)
-      if (lodIconFactor > 0.04) {
-        const icoScale = 0.62 + lodIconFactor * 0.42;
-        const icoSz = Math.round(16 * icoScale);
-        const ix = Math.round(bx - icoSz - 4);
-        const iy = Math.round(by + 2.5 - icoSz * 0.5);
-        this._draw3dLodRoleIcon(ctx, ix, iy, icoSz, u.typeId, u.team === 'player', isSel, lodIconFactor * 0.96);
-      }
-
-      // Phase 4: Glowing Golden Drill Pips (Шевроны муштры: 1..3) directly on every unit's nameplate!
+      const icoSz = lodIconFactor > 0.04 ? Math.round(16 * (0.62 + lodIconFactor * 0.42)) : 0;
       const drillPips = getUnitDrillPips(u);
-      if (drillPips.totalPips > 0) {
-        const pCount = drillPips.totalPips;
-        const gap = 9;
-        const startX = sp.x - ((pCount - 1) * gap) * 0.5;
-        const py = by - 7;
-        ctx.save();
-        for (let pi = 0; pi < pCount; pi++) {
-          const px = startX + pi * gap;
-          // Crisp golden military chevron (ZERO emoji!)
-          ctx.beginPath();
-          ctx.moveTo(px - 3.6, py + 1.8);
-          ctx.lineTo(px, py - 2.6);
-          ctx.lineTo(px + 3.6, py + 1.8);
-          ctx.lineTo(px + 3.6, py + 4.2);
-          ctx.lineTo(px, py - 0.1);
-          ctx.lineTo(px - 3.6, py + 4.2);
-          ctx.closePath();
-          ctx.fillStyle = '#facc15';
-          ctx.strokeStyle = '#18181b';
-          ctx.lineWidth = 1.1;
-          ctx.fill();
-          ctx.stroke();
-        }
-        ctx.restore();
+      const fl = (u.team === 'player' && !def?.staticObj) ? computeUnitFlaskMetrics(u) : null;
+      const uArts = getUnitArtifacts(state, u.uid);
+      const showLowAmmoIco = Boolean(!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && u.maxAmmo > 0 && (u.ammo || 0) <= 1);
+      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+
+      const leftCandidates = [bx - 1];
+      const rightCandidates = [bx + bw + 1];
+      const topCandidates = [by - 1];
+      const bottomCandidates = [by + 7];
+      if (!uiState.cinemaDemoActive) {
+        leftCandidates.push(tagX);
+        rightCandidates.push(tagX + tagW);
+        topCandidates.push(tagY);
+        if (isSel && !isEnemy) topCandidates.push(tagY - 19);
+        if (!isEnemy && !def?.staticObj) bottomCandidates.push(by + 17);
       }
+      if (statusPillText && !uiState.cinemaDemoActive) {
+        leftCandidates.push(statusPx);
+        rightCandidates.push(statusPx + statusPw);
+        topCandidates.push(statusPy);
+      }
+      if (icoSz > 0) leftCandidates.push(Math.round(bx - icoSz - 4));
+      if (fl) bottomCandidates.push(by + 12);
+      if (uArts.attackArtifact || uArts.defenseArtifact) {
+        rightCandidates.push(bx + bw + 5 + (uArts.attackArtifact ? 10 : 0) + (uArts.defenseArtifact ? 9 : 0));
+      }
+      if (showLowAmmoIco) rightCandidates.push(bx + bw + 11);
 
-      // Block 2: Dual Segmented HoMM Flasks ("Ходилка" Emerald Walk Flask + "Мана" Bright-Blue Ammo/Battery Flask!)
-      if (u.team === 'player' && !def?.staticObj) {
-        const fl = computeUnitFlaskMetrics(u);
-        if (fl) {
-          const fy = by + 6.5;
-          const totalW = bw;
-          const walkW = fl.hasMana ? Math.floor(totalW * 0.50) - 1 : totalW;
-          const manaW = fl.hasMana ? totalW - walkW - 2 : 0;
+      const plateLeft = Math.floor(Math.min(...leftCandidates));
+      const plateRight = Math.ceil(Math.max(...rightCandidates));
+      const plateTop = Math.floor(Math.min(...topCandidates));
+      const plateBottom = Math.ceil(Math.max(...bottomCandidates));
+      const plateW = Math.max(24, plateRight - plateLeft);
+      const plateH = Math.max(12, plateBottom - plateTop);
 
-          // Backing frame for dual flasks
-          ctx.fillStyle = 'rgba(6, 10, 16, 0.90)';
-          ctx.fillRect(bx - 1, fy - 0.5, totalW + 2, 5.5);
-
-          // 1) Segmented Emerald-Green Walk Flask ("Ходилка")
-          const wSegW = Math.max(2, (walkW - (fl.maxWalk - 1)) / fl.maxWalk);
-          for (let s = 0; s < fl.maxWalk; s++) {
-            const sxSeg = bx + s * (wSegW + 1);
-            ctx.fillStyle = s < fl.curWalk ? '#22c55e' : 'rgba(30, 41, 59, 0.85)';
-            ctx.fillRect(sxSeg, fy + 0.5, wSegW, 3.5);
+      overlayPlates.push({
+        id: `unit_${u.uid}`,
+        kind: 'unit_plate',
+        priority: isHoveredUnit ? 96 : (isSel ? 95 : (isEnemy ? 88 : (unitExhausted ? 76 : 84))),
+        zOrder: isSel || isHoveredUnit ? 14 : 10,
+        canHide: !isSel && !isHoveredUnit && !isEnemy,
+        maxShift: 156,
+        x: plateLeft,
+        y: plateTop,
+        w: plateW,
+        h: plateH,
+        draw: (c, rx, ry, shiftDist) => {
+          const ox = rx - plateLeft;
+          const oy = ry - plateTop;
+          if (shiftDist > 6 && !uiState.cinemaDemoActive) {
+            c.save();
+            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.55)' : (isSel ? 'rgba(250, 204, 21, 0.72)' : 'rgba(94, 234, 212, 0.45)');
+            c.lineWidth = 1.2;
+            c.beginPath();
+            c.moveTo(rx + plateW * 0.5, ry + plateH);
+            c.lineTo(sp.x, sp.y + 4);
+            c.stroke();
+            c.restore();
           }
 
-          // 2) Segmented Bright-Blue Mana/Ammo/Battery Flask ("Мана")
-          if (fl.hasMana && fl.maxMana > 0) {
-            const mx0 = bx + walkW + 2;
-            const mSegW = Math.max(2, (manaW - (fl.maxMana - 1)) / fl.maxMana);
-            for (let s = 0; s < fl.maxMana; s++) {
-              const sxSeg = mx0 + s * (mSegW + 1);
-              ctx.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(23, 37, 84, 0.72)';
-              ctx.fillRect(sxSeg, fy + 0.5, mSegW, 3.5);
+          c.save();
+          c.translate(ox, oy);
+
+          if (!uiState.cinemaDemoActive) {
+            c.save();
+            if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
+            c.font = '800 10.5px system-ui, -apple-system, sans-serif';
+            roundRectPath(c, tagX, tagY, tagW, tagH, 4);
+            if (isEnemy) {
+              c.fillStyle = isSel ? 'rgba(220, 38, 38, 0.98)' : 'rgba(185, 28, 28, 0.95)';
+              c.strokeStyle = '#fecaca';
+              c.lineWidth = 1.4;
+            } else {
+              c.fillStyle = unitExhausted ? 'rgba(30, 41, 59, 0.85)' : (isSel ? 'rgba(20, 94, 88, 0.98)' : 'rgba(15, 118, 110, 0.92)');
+              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#64748b' : '#5eead4');
+              c.lineWidth = isSel ? 2.5 : 1.25;
+            }
+            c.fill();
+            c.stroke();
+
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ecfdf5'));
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
+
+            if (isSel && !isEnemy) {
+              const bob = Math.sin(timeSec * 5.8) * 3.0;
+              const cyCh = tagY - 12 + bob;
+              c.beginPath();
+              c.moveTo(sp.x - 7, cyCh - 4);
+              c.lineTo(sp.x, cyCh + 4);
+              c.lineTo(sp.x + 7, cyCh - 4);
+              c.lineTo(sp.x + 4, cyCh - 7);
+              c.lineTo(sp.x, cyCh - 1);
+              c.lineTo(sp.x - 4, cyCh - 7);
+              c.closePath();
+              c.fillStyle = '#facc15';
+              c.strokeStyle = '#18181b';
+              c.lineWidth = 1.2;
+              c.fill();
+              c.stroke();
+            }
+
+            if (!isEnemy && !def?.staticObj) {
+              const maxApDots = Math.min(5, Math.max(1, Math.round(u.maxAp || def?.ap || 4)));
+              const curApDots = Math.min(maxApDots, Math.max(0, Math.floor(u.ap || 0)));
+              const dotGap = 6;
+              const dotsW = (maxApDots - 1) * dotGap;
+              const dotStartX = sp.x - dotsW * 0.5;
+              const dotY = by + 13;
+              c.fillStyle = 'rgba(6, 12, 18, 0.85)';
+              roundRectPath(c, dotStartX - 5, dotY - 4, dotsW + 10, 8, 3);
+              c.fill();
+              for (let di = 0; di < maxApDots; di++) {
+                c.beginPath();
+                c.arc(dotStartX + di * dotGap, dotY, 2.2, 0, Math.PI * 2);
+                c.fillStyle = di < curApDots ? '#2dd4bf' : 'rgba(71, 85, 105, 0.75)';
+                c.fill();
+              }
+              if (!u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0) && (def?.damage || 0) > 0) {
+                c.beginPath();
+                c.arc(dotStartX + dotsW + 7, dotY, 2.5, 0, Math.PI * 2);
+                c.fillStyle = '#facc15';
+                c.fill();
+              }
+            }
+            c.restore();
+          }
+
+          c.save();
+          if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
+          c.fillStyle = 'rgba(7, 12, 18, 0.92)';
+          c.fillRect(bx - 1, by - 1, bw + 2, 8);
+          const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+          c.fillStyle = isEnemy ? '#ff3b3b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
+          c.fillRect(bx, by, Math.round(bw * hpFrac), 6);
+          c.restore();
+
+          if (statusPillText && !uiState.cinemaDemoActive) {
+            c.save();
+            c.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
+            c.fillStyle = statusPillBg;
+            c.strokeStyle = statusPillBorder;
+            c.lineWidth = 1.1;
+            roundRectPath(c, statusPx, statusPy, statusPw, statusPh, 3);
+            c.fill();
+            c.stroke();
+            c.fillStyle = statusPillFg;
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.fillText(statusPillText, sp.x, statusPy + statusPh * 0.5 + 0.5);
+            c.restore();
+          }
+
+          if (icoSz > 0) {
+            const ix = Math.round(bx - icoSz - 4);
+            const iy = Math.round(by + 2.5 - icoSz * 0.5);
+            this._draw3dLodRoleIcon(c, ix, iy, icoSz, u.typeId, u.team === 'player', isSel, lodIconFactor * 0.96);
+          }
+
+          if (drillPips.totalPips > 0) {
+            const pCount = drillPips.totalPips;
+            const gap = 9;
+            const startX = sp.x - ((pCount - 1) * gap) * 0.5;
+            const py = by - 7;
+            c.save();
+            for (let pi = 0; pi < pCount; pi++) {
+              const px = startX + pi * gap;
+              c.beginPath();
+              c.moveTo(px - 3.6, py + 1.8);
+              c.lineTo(px, py - 2.6);
+              c.lineTo(px + 3.6, py + 1.8);
+              c.lineTo(px + 3.6, py + 4.2);
+              c.lineTo(px, py - 0.1);
+              c.lineTo(px - 3.6, py + 4.2);
+              c.closePath();
+              c.fillStyle = '#facc15';
+              c.strokeStyle = '#18181b';
+              c.lineWidth = 1.1;
+              c.fill();
+              c.stroke();
+            }
+            c.restore();
+          }
+
+          if (fl) {
+            const fy = by + 6.5;
+            const totalW = bw;
+            const walkW = fl.hasMana ? Math.floor(totalW * 0.50) - 1 : totalW;
+            const manaW = fl.hasMana ? totalW - walkW - 2 : 0;
+            c.fillStyle = 'rgba(6, 10, 16, 0.90)';
+            c.fillRect(bx - 1, fy - 0.5, totalW + 2, 5.5);
+            const wSegW = Math.max(2, (walkW - (fl.maxWalk - 1)) / fl.maxWalk);
+            for (let s = 0; s < fl.maxWalk; s++) {
+              const sxSeg = bx + s * (wSegW + 1);
+              c.fillStyle = s < fl.curWalk ? '#22c55e' : 'rgba(30, 41, 59, 0.85)';
+              c.fillRect(sxSeg, fy + 0.5, wSegW, 3.5);
+            }
+            if (fl.hasMana && fl.maxMana > 0) {
+              const mx0 = bx + walkW + 2;
+              const mSegW = Math.max(2, (manaW - (fl.maxMana - 1)) / fl.maxMana);
+              for (let s = 0; s < fl.maxMana; s++) {
+                const sxSeg = mx0 + s * (mSegW + 1);
+                c.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(23, 37, 84, 0.72)';
+                c.fillRect(sxSeg, fy + 0.5, mSegW, 3.5);
+              }
             }
           }
-        }
-      }
 
-      // Block 3: Ruby Attack / Gold Defense Artifact mini-crests next to unit HP bar!
-      const uArts = getUnitArtifacts(state, u.uid);
-      if (uArts.attackArtifact || uArts.defenseArtifact) {
-        let ax = bx + bw + 5;
-        const ay = by + 3.5;
-        if (uArts.attackArtifact) {
-          ctx.fillStyle = 'rgba(136, 19, 55, 0.94)';
-          ctx.strokeStyle = '#fb7185';
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(ax + 4, ay - 5);
-          ctx.lineTo(ax + 8, ay);
-          ctx.lineTo(ax + 4, ay + 5);
-          ctx.lineTo(ax, ay);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ax += 10;
-        }
-        if (uArts.defenseArtifact) {
-          ctx.fillStyle = 'rgba(120, 53, 15, 0.94)';
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(ax, ay - 4.5);
-          ctx.lineTo(ax + 8, ay - 4.5);
-          ctx.lineTo(ax + 7, ay + 2);
-          ctx.lineTo(ax + 4, ay + 5);
-          ctx.lineTo(ax + 1, ay + 2);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
+          if (uArts.attackArtifact || uArts.defenseArtifact) {
+            let ax = bx + bw + 5;
+            const ay = by + 3.5;
+            if (uArts.attackArtifact) {
+              c.fillStyle = 'rgba(136, 19, 55, 0.94)';
+              c.strokeStyle = '#fb7185';
+              c.lineWidth = 1.2;
+              c.beginPath();
+              c.moveTo(ax + 4, ay - 5);
+              c.lineTo(ax + 8, ay);
+              c.lineTo(ax + 4, ay + 5);
+              c.lineTo(ax, ay);
+              c.closePath();
+              c.fill();
+              c.stroke();
+              ax += 10;
+            }
+            if (uArts.defenseArtifact) {
+              c.fillStyle = 'rgba(120, 53, 15, 0.94)';
+              c.strokeStyle = '#fbbf24';
+              c.lineWidth = 1.2;
+              c.beginPath();
+              c.moveTo(ax, ay - 4.5);
+              c.lineTo(ax + 8, ay - 4.5);
+              c.lineTo(ax + 7, ay + 2);
+              c.lineTo(ax + 4, ay + 5);
+              c.lineTo(ax + 1, ay + 2);
+              c.closePath();
+              c.fill();
+              c.stroke();
+            }
+          }
 
-      // Tiny discrete bullet icon ONLY when real remaining ammo <= 1 (ZERO "БЕЗ СНАБЖ." red banner spam on the map!)
-      if (!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && u.maxAmmo > 0 && (u.ammo || 0) <= 1) {
-        const noAmmo = (u.ammo || 0) <= 0;
-        const ix = bx + bw + 6;
-        const iy = by + 2.5;
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 34, 0.90)';
-        ctx.fillRect(ix - 3, iy - 6, 8, 12);
-        ctx.fillStyle = noAmmo ? '#ef4444' : '#facc15';
-        ctx.fillRect(ix - 1, iy - 4, 4, 8);
-        ctx.restore();
-      }
+          if (showLowAmmoIco) {
+            const noAmmo = (u.ammo || 0) <= 0;
+            const ix = bx + bw + 6;
+            const iy = by + 2.5;
+            c.fillStyle = 'rgba(15, 23, 34, 0.90)';
+            c.fillRect(ix - 3, iy - 6, 8, 12);
+            c.fillStyle = noAmmo ? '#ef4444' : '#facc15';
+            c.fillRect(ix - 1, iy - 4, 4, 8);
+          }
+
+          c.restore();
+        }
+      });
 
       // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor!
-      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
       if (isSel || isHoveredUnit) {
         const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
         ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(label).width + 16;
+        const tw = Math.ceil(ctx.measureText(label).width + 16);
         const th = 22;
-        floatingBadges.push({
+        pushTextPlate({
+          id: `nameplate_${u.uid}`,
           kind: 'nameplate',
-          priority: isHoveredUnit ? 84 : 80,
+          priority: isHoveredUnit ? 83 : 79,
+          zOrder: 24,
+          canHide: true,
           x: sp.x - tw * 0.5,
-          y: by - th - 4,
+          y: plateTop - th - 4,
           w: tw,
           h: th,
           alpha: 0.96,
@@ -4999,13 +5305,12 @@ export class Renderer {
 
     this._lastUnitMarkerStats = markerStats;
 
-    // 1a-mine. Pulsing yellow-red "МИНЫ" beacons above every visible/friendly minefield tile in 3D!
+    // 1a-mine. Pulsing yellow-red "МИНЫ" beacons routed through AABB plate solver!
     if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.grid)) {
       const mineLbl = t(lang, 'hud.mine_beacon');
       const mPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
-      ctx.save();
       ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
-      const mw = ctx.measureText(mineLbl).width + 14;
+      const mw = Math.ceil(ctx.measureText(mineLbl).width + 14);
       const mh = 18;
       for (let gy = 0; gy < state.height; gy++) {
         for (let gx = 0; gx < state.width; gx++) {
@@ -5017,23 +5322,25 @@ export class Renderer {
           if (!visibleMine) continue;
           const sp = this.renderer3d.projectTileToScreen(state, gx, gy, 0.92);
           if (!sp || !sp.visible) continue;
-          const mx0 = sp.x - mw * 0.5;
-          const my0 = sp.y - mh * 0.5;
-          ctx.fillStyle = `rgba(127, 29, 29, ${(0.88 * mPulse).toFixed(2)})`;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(mx0, my0, mw, mh, 4);
-          else ctx.rect(mx0, my0, mw, mh);
-          ctx.fill();
-          ctx.strokeStyle = `rgba(250, 204, 21, ${(0.85 + 0.15 * mPulse).toFixed(2)})`;
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          ctx.fillStyle = '#fef08a';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(mineLbl, sp.x, sp.y + 0.5);
+          pushTextPlate({
+            id: `mine_${gx}_${gy}`,
+            kind: 'mine_beacon',
+            priority: 74,
+            zOrder: 18,
+            x: sp.x - mw * 0.5,
+            y: sp.y - mh * 0.5,
+            w: mw,
+            h: mh,
+            alpha: 0.94,
+            text: mineLbl,
+            bg: `rgba(127, 29, 29, ${(0.88 * mPulse).toFixed(2)})`,
+            border: `rgba(250, 204, 21, ${(0.85 + 0.15 * mPulse).toFixed(2)})`,
+            fg: '#fef08a',
+            font: 'bold 10.5px system-ui, -apple-system, sans-serif',
+            lineWidth: 1.4
+          });
         }
       }
-      ctx.restore();
     }
 
     // 1a-sup. Blue "НУЖЕН БК" markers over allies needing resupply whenever Supply Truck is selected!
@@ -5043,15 +5350,17 @@ export class Renderer {
       if (selU && selU.alive && selU.typeId === 'supply_truck' && azSup?.kind === 'resupply' && Array.isArray(azSup.needyAllies)) {
         const needLbl = t(lang, 'supply.needs_ammo_badge');
         ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const nw = ctx.measureText(needLbl).width + 16;
+        const nw = Math.ceil(ctx.measureText(needLbl).width + 16);
         const nh = 21;
         for (let i = 0; i < azSup.needyAllies.length; i++) {
           const na = azSup.needyAllies[i];
           const sp = this.renderer3d.projectTileToScreen(state, na.x, na.y, 2.05);
           if (!sp || !sp.visible) continue;
-          floatingBadges.push({
+          pushTextPlate({
+            id: `needs_ammo_${na.x}_${na.y}`,
             kind: 'needs_ammo',
-            priority: 98 - i,
+            priority: 92 - i,
+            zOrder: 22,
             x: sp.x - nw * 0.5,
             y: sp.y - nh * 0.5,
             w: nw,
@@ -5067,7 +5376,7 @@ export class Renderer {
       }
     }
 
-    // 1b. Instant High-Contrast Attack Target Callouts (Available Targets + EW/Range Blocked Badges + Hover Fire Card!)
+    // 1b. Instant High-Contrast Attack Target Callouts (Compact availability badges + Z-top Hover Fire Card!)
     const actModeHud = state.activeActionMode || 'normal';
     const isHqTargetModeHud = actModeHud === 'hq_satellite' || actModeHud === 'hq_artillery' || actModeHud === 'hq_missile';
     const callouts = isHqTargetModeHud ? null : uiState.targetCallouts;
@@ -5095,7 +5404,7 @@ export class Renderer {
               ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
               : t(lang, 'target.in_sight_dmg', { dmg: tg.expectedDamage });
         ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(lbl).width + 18;
+        const tw = Math.ceil(ctx.measureText(lbl).width + 18);
         const th = 22;
         const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
         const bgCol = tg.ewStatus === 'jam_risk'
@@ -5112,9 +5421,12 @@ export class Renderer {
             : tg.isLethal
               ? '#fde047'
               : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
-        floatingBadges.push({
+        pushTextPlate({
+          id: `target_avail_${tg.uid ?? `${tg.x}_${tg.y}`}`,
           kind: 'target_avail',
           priority: (isHovTg ? 108 : 97) + (tg.isLethal ? 3 : 0),
+          zOrder: 26,
+          canHide: !isHovTg,
           x: topSp.x - tw * 0.5,
           y: topSp.y - th * 0.5,
           w: tw,
@@ -5129,7 +5441,7 @@ export class Renderer {
         });
       }
 
-      // Show strict-priority fire denial reason ONLY on the single enemy currently hovered by cursor (zero clutter forest!)
+      // Show strict-priority fire denial reason ONLY on the single enemy currently hovered by cursor
       let blockedTargetTooltipRendered = '';
       let hoverFireCardSnapshot = null;
       const hovTileNow = state.hoverTile;
@@ -5155,11 +5467,14 @@ export class Renderer {
         const isEw = bg.reason === 'ew_blocked';
         const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
         ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const bw2 = Math.min(this.viewW - 24, ctx.measureText(bTxt).width + 18);
+        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 18));
         const bh2 = 22;
-        floatingBadges.push({
+        pushTextPlate({
+          id: `target_blocked_${bg.x}_${bg.y}`,
           kind: 'target_blocked',
           priority: 94,
+          zOrder: 28,
+          canHide: false,
           x: clamp(sp.x - bw2 * 0.5, 10, this.viewW - bw2 - 10),
           y: sp.y - bh2 * 0.5,
           w: bw2,
@@ -5173,14 +5488,11 @@ export class Renderer {
         });
       }
 
-      // Move-and-Fire Preview:
-      // - On GREEN move tiles (`!hoverSprintNoFire`): bright "🎯 В ДОСЯГАЕМОСТИ" + dashed sightline strictly to real reachable enemies
-      // - On AMBER sprint tiles (`hoverSprintNoFire`): ZERO bright red/orange arcs or red badges; only muted gray "В СЛЕД. ХОДУ"
+      // Step 3.1 Move-and-Fire Preview: compact target availability badges ONLY (ZERO long dashed fan lines across rooftops!)
       const harg = uiState.hoverAttackRangeGrid;
       const isSprintHover = Boolean(uiState.hoverSprintNoFire);
       const selCanFireForHover = Boolean(sel && !(sel.acted || sel.attacked));
       if (selCanFireForHover && harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
-        const originSp = this.renderer3d.projectTileToScreen(state, harg.origin.x, harg.origin.y, 0.55);
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];
           const tTile = getTile(state, en.x, en.y);
@@ -5191,11 +5503,13 @@ export class Renderer {
           if (isSprintHover) {
             const mutedLbl = t(lang, 'range.next_turn_muted');
             ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
-            const pw = Math.min(this.viewW - 24, ctx.measureText(mutedLbl).width + 14);
+            const pw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(mutedLbl).width + 14));
             const ph = 18;
-            floatingBadges.push({
+            pushTextPlate({
+              id: `move_fire_next_${en.uid ?? i}`,
               kind: 'move_fire_next_turn',
-              priority: 76 - i,
+              priority: 72 - i,
+              zOrder: 20,
               x: clamp(sp.x - pw * 0.5, 10, this.viewW - pw - 10),
               y: sp.y - ph * 0.5 - 12,
               w: pw,
@@ -5210,7 +5524,6 @@ export class Renderer {
             });
             continue;
           }
-          sprintHoverArcCount++;
           const hitLbl = en.ewStatus === 'jam_risk'
             ? t(lang, 'range.can_hit_ew_jam')
             : en.ewStatus === 'pierce'
@@ -5232,11 +5545,13 @@ export class Renderer {
               ? '#bbf7d0'
               : '#ffedd5';
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const pw = Math.min(this.viewW - 24, ctx.measureText(hitLbl).width + 16);
+          const pw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(hitLbl).width + 16));
           const ph = 21;
-          floatingBadges.push({
+          pushTextPlate({
+            id: `move_fire_${en.uid ?? i}`,
             kind: 'move_fire_preview',
-            priority: 92 - i,
+            priority: 86 - i,
+            zOrder: 22,
             x: clamp(sp.x - pw * 0.5, 10, this.viewW - pw - 10),
             y: sp.y - ph * 0.5 - 12,
             w: pw,
@@ -5247,12 +5562,12 @@ export class Renderer {
             border: bdCol,
             fg: fgCol,
             font: 'bold 11.5px system-ui, -apple-system, sans-serif',
-            stemTo: originSp && originSp.visible ? { x: originSp.x, y: originSp.y, col: bdCol, dashed: true } : null
+            stemTo: null
           });
         }
       }
 
-      // Compact inline fire-summary card right by the hovered available enemy (shared CombatSystem.previewAttack truth!)
+      // Capture compact inline fire-summary card spec (placed on clearest side & drawn LAST at highest Z-order!)
       const hov = state.hoverTile;
       const hovAvail = hov ? avail.find((a) => a.x === hov.x && a.y === hov.y) : null;
       if (hovAvail) {
@@ -5270,32 +5585,13 @@ export class Renderer {
             text: line1
           };
           const line2 = t(lang, 'target.hover_lmb_fire');
-          ctx.save();
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
           const w1 = ctx.measureText(line1).width;
           ctx.font = '700 11px system-ui, -apple-system, sans-serif';
           const w2 = ctx.measureText(line2).width;
-          const cw = Math.min(this.viewW - 24, Math.max(w1, w2) + 22);
+          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
           const ch = 40;
-          const cx0 = clamp(sp.x + 26, 10, this.viewW - cw - 10);
-          const cy0 = clamp(sp.y - ch * 0.5, 58, this.viewH - ch - 18);
-          ctx.fillStyle = 'rgba(16, 11, 18, 0.95)';
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(cx0, cy0, cw, ch, 6);
-          else ctx.rect(cx0, cy0, cw, ch);
-          ctx.fill();
-          ctx.strokeStyle = '#fb7185';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          ctx.fillStyle = '#fef08a';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
-          ctx.fillText(line1, cx0 + 11, cy0 + 6, cw - 20);
-          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-          ctx.fillStyle = '#fda4af';
-          ctx.fillText(line2, cx0 + 11, cy0 + 23, cw - 20);
-          ctx.restore();
+          hoverFireCardSpec = { sp, line1, line2, cw, ch };
         }
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
@@ -5305,7 +5601,7 @@ export class Renderer {
       this._lastHoverFireCard = null;
     }
 
-    // 1b-bis. Pre-Click Blueprint Telemetry: Full Incoming Fire Fan (Overwatch ⚡ dashed + Next-Turn orange-red rays + Green Armor Shield link + Cursor Pill!)
+    // 1b-bis. Pre-Click Blueprint Telemetry: Incoming Fire / Overwatch lines ONLY on hovered move tile or hovered enemy (zero map-wide spiderweb!)
     const hovTelemetry = state.hoverTile;
     let owTooltipRendered = '';
     let shieldTooltipRendered = '';
@@ -5313,11 +5609,12 @@ export class Renderer {
     let fanRaysDrawn = 0;
     let owRaysDrawn = 0;
     let shieldLinkDrawn = false;
+    const allowHoverThreatLines2d = Boolean(!isHqTargetModeHud && (uiState.hoverReachableMove || uiState.hoveredEnemy));
     if (hovTelemetry && isInBounds(state, hovTelemetry.x, hovTelemetry.y) && !uiState.cinemaDemoActive) {
       const hSp = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 0.35);
       if (hSp && hSp.visible) {
-        const fanList = Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : [];
-        const owList = Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : [];
+        const fanList = allowHoverThreatLines2d && Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : [];
+        const owList = allowHoverThreatLines2d && Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : [];
         const drawList = fanList.length > 0
           ? fanList
           : owList.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
@@ -5346,7 +5643,6 @@ export class Renderer {
             ctx.lineTo(hSp.x, hSp.y);
             ctx.stroke();
 
-            // Midpoint icon badge: ⚡ for instant Overwatch, ⚠ for heavy Tank/ATGM line
             const mx = (wSp.x + hSp.x) * 0.5;
             const my = (wSp.y + hSp.y) * 0.5;
             if (w.isOverwatch) {
@@ -5366,6 +5662,7 @@ export class Renderer {
             }
           }
           ctx.setLineDash([]);
+          ctx.restore();
 
           const hasOw = owRaysDrawn > 0 || owList.length > 0;
           const hasHeavy = drawList.some((w) => w.isHeavy);
@@ -5378,127 +5675,144 @@ export class Renderer {
           }
 
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, ctx.measureText(fanBannerRendered).width + 20);
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(fanBannerRendered).width + 20));
           const th = 24;
-          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-          const ty = clamp(hSp.y - 40, 56, this.viewH - th - 12);
-          roundRectPath(ctx, tx, ty, tw, th, 6);
-          ctx.fillStyle = hasOw ? 'rgba(92, 10, 14, 0.96)' : (hasHeavy ? 'rgba(84, 22, 10, 0.96)' : 'rgba(67, 24, 8, 0.95)');
-          ctx.fill();
-          ctx.strokeStyle = hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c');
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.fillStyle = hasOw ? '#fecaca' : '#ffedd5';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(fanBannerRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5, tw - 12);
-          ctx.restore();
+          pushTextPlate({
+            id: 'fan_banner',
+            kind: 'fan_banner',
+            priority: 93,
+            zOrder: 28,
+            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+            y: clamp(hSp.y - 40, 56, this.viewH - th - 12),
+            w: tw,
+            h: th,
+            radius: 6,
+            lineWidth: 1.6,
+            text: fanBannerRendered,
+            bg: hasOw ? 'rgba(92, 10, 14, 0.96)' : (hasHeavy ? 'rgba(84, 22, 10, 0.96)' : 'rgba(67, 24, 8, 0.95)'),
+            border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
+            fg: hasOw ? '#fecaca' : '#ffedd5',
+            font: 'bold 12px system-ui, -apple-system, sans-serif'
+          });
         } else if (uiState.hoverReachableMove) {
-          // Safe sector banner when hovering a reachable move tile with ZERO visible incoming fire!
-          ctx.save();
           fanBannerRendered = t(lang, 'telemetry.sector_clear');
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, ctx.measureText(fanBannerRendered).width + 18);
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(fanBannerRendered).width + 18));
           const th = 22;
-          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-          const ty = clamp(hSp.y - 38, 56, this.viewH - th - 12);
-          roundRectPath(ctx, tx, ty, tw, th, 5);
-          ctx.fillStyle = 'rgba(6, 46, 28, 0.94)';
-          ctx.fill();
-          ctx.strokeStyle = '#34d399';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          ctx.fillStyle = '#a7f3d0';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(fanBannerRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5, tw - 12);
-          ctx.restore();
+          pushTextPlate({
+            id: 'fan_banner_clear',
+            kind: 'fan_banner',
+            priority: 90,
+            zOrder: 26,
+            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+            y: clamp(hSp.y - 38, 56, this.viewH - th - 12),
+            w: tw,
+            h: th,
+            radius: 5,
+            lineWidth: 1.4,
+            text: fanBannerRendered,
+            bg: 'rgba(6, 46, 28, 0.94)',
+            border: '#34d399',
+            fg: '#a7f3d0',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          });
         }
 
-        // AP deduction preview & Two-zone movement sprint warning tooltip (`ОД: 4 → 2` / `ОД: 4 → 0 (РЫВОК — без выстрела)`)
+        // AP deduction preview & Two-zone movement sprint warning tooltip
         const apPrev = uiState.hoverApPreview;
         let apPreviewRendered = '';
         if (apPrev && !isHqTargetModeHud) {
-          ctx.save();
           apPreviewRendered = apPrev.isSprint
             ? t(lang, 'telemetry.ap_preview_sprint', { cur: apPrev.cur, next: apPrev.next })
             : t(lang, 'telemetry.ap_preview', { cur: apPrev.cur, next: apPrev.next });
           this._lastSprintTooltip = apPrev.isSprint ? t(lang, 'telemetry.sprint_no_fire') : '';
           this._lastApPreviewText = apPreviewRendered;
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, ctx.measureText(apPreviewRendered).width + 20);
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(apPreviewRendered).width + 20));
           const th = 22;
-          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-          const ty = clamp(hSp.y + 18, 56, this.viewH - th - 12);
-          roundRectPath(ctx, tx, ty, tw, th, 5);
-          ctx.fillStyle = apPrev.isSprint ? 'rgba(72, 42, 6, 0.96)' : 'rgba(6, 44, 34, 0.95)';
-          ctx.fill();
-          ctx.strokeStyle = apPrev.isSprint ? '#f59e0b' : '#34d399';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = apPrev.isSprint ? '#fef08a' : '#a7f3d0';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(apPreviewRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5, tw - 12);
-          ctx.restore();
+          pushTextPlate({
+            id: 'ap_preview',
+            kind: 'ap_preview',
+            priority: 91,
+            zOrder: 27,
+            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+            y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
+            w: tw,
+            h: th,
+            radius: 5,
+            lineWidth: 1.5,
+            text: apPreviewRendered,
+            bg: apPrev.isSprint ? 'rgba(72, 42, 6, 0.96)' : 'rgba(6, 44, 34, 0.95)',
+            border: apPrev.isSprint ? '#f59e0b' : '#34d399',
+            fg: apPrev.isSprint ? '#fef08a' : '#a7f3d0',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          });
         } else if (uiState.hoverSprintNoFire && !isHqTargetModeHud) {
-          ctx.save();
           const sprintTxt = t(lang, 'telemetry.sprint_no_fire');
           this._lastSprintTooltip = sprintTxt;
           this._lastApPreviewText = sprintTxt;
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, ctx.measureText(sprintTxt).width + 20);
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(sprintTxt).width + 20));
           const th = 22;
-          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-          const ty = clamp(hSp.y + 18, 56, this.viewH - th - 12);
-          roundRectPath(ctx, tx, ty, tw, th, 5);
-          ctx.fillStyle = 'rgba(72, 42, 6, 0.96)';
-          ctx.fill();
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = '#fef08a';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sprintTxt, tx + tw * 0.5, ty + th * 0.5 + 0.5, tw - 12);
-          ctx.restore();
+          pushTextPlate({
+            id: 'ap_preview_sprint',
+            kind: 'ap_preview',
+            priority: 91,
+            zOrder: 27,
+            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+            y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
+            w: tw,
+            h: th,
+            radius: 5,
+            lineWidth: 1.5,
+            text: sprintTxt,
+            bg: 'rgba(72, 42, 6, 0.96)',
+            border: '#f59e0b',
+            fg: '#fef08a',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          });
         } else {
           this._lastSprintTooltip = '';
           this._lastApPreviewText = '';
         }
 
         if (uiState.hoverArmorShielded) {
-          ctx.save();
           const prov = uiState.hoverArmorShieldProvider;
           if (prov && isInBounds(state, prov.x, prov.y)) {
             const pSp = this.renderer3d.projectTileToScreen(state, prov.x, prov.y, 0.72);
             if (pSp && pSp.visible) {
               shieldLinkDrawn = true;
+              ctx.save();
               ctx.strokeStyle = 'rgba(52, 211, 153, 0.96)';
               ctx.lineWidth = 3.0;
               ctx.beginPath();
               ctx.moveTo(pSp.x, pSp.y);
               ctx.lineTo(hSp.x, hSp.y);
               ctx.stroke();
+              ctx.restore();
             }
           }
           shieldTooltipRendered = t(lang, 'telemetry.armor_shield');
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = ctx.measureText(shieldTooltipRendered).width + 18;
+          const tw = Math.ceil(ctx.measureText(shieldTooltipRendered).width + 18);
           const th = 22;
-          const tx = clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8);
-          const ty = clamp(hSp.y - (fanBannerRendered ? 66 : 38), 56, this.viewH - th - 12);
-          roundRectPath(ctx, tx, ty, tw, th, 5);
-          ctx.fillStyle = 'rgba(6, 46, 24, 0.95)';
-          ctx.fill();
-          ctx.strokeStyle = '#4ade80';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = '#bbf7d0';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(shieldTooltipRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5);
-          ctx.restore();
+          pushTextPlate({
+            id: 'armor_shield',
+            kind: 'armor_shield',
+            priority: 85,
+            zOrder: 25,
+            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+            y: clamp(hSp.y - (fanBannerRendered ? 66 : 38), 56, this.viewH - th - 12),
+            w: tw,
+            h: th,
+            radius: 5,
+            lineWidth: 1.5,
+            text: shieldTooltipRendered,
+            bg: 'rgba(6, 46, 24, 0.95)',
+            border: '#4ade80',
+            fg: '#bbf7d0',
+            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          });
         }
       }
     }
@@ -5530,27 +5844,30 @@ export class Renderer {
         ctx.stroke();
 
         ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(cbLbl).width + 14;
+        const tw = Math.ceil(ctx.measureText(cbLbl).width + 14);
         const th = 18;
-        const tx = Math.round(sp.x - tw * 0.5);
-        const ty = Math.round(sp.y - r - th - 4);
-        roundRectPath(ctx, tx, ty, tw, th, 4);
-        ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
-        ctx.strokeStyle = '#fb923c';
-        ctx.lineWidth = 1.3;
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#ffedd5';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(cbLbl, sp.x, ty + th * 0.5 + 0.5);
+        pushTextPlate({
+          id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
+          kind: 'cb_label',
+          priority: 83,
+          zOrder: 22,
+          x: Math.round(sp.x - tw * 0.5),
+          y: Math.round(sp.y - r - th - 4),
+          w: tw,
+          h: th,
+          radius: 4,
+          lineWidth: 1.3,
+          text: cbLbl,
+          bg: 'rgba(67, 20, 7, 0.94)',
+          border: '#fb923c',
+          fg: '#ffedd5',
+          font: '800 10.5px system-ui, -apple-system, sans-serif'
+        });
       }
       ctx.restore();
     }
 
     // Step 2 Pre-Click EW Dome Hover Telemetry:
-    // - Radio `fpv` hovering inside visible enemy EW dome -> RED `⚠ КУПОЛ РЭБ: 85% СРЫВ КАНАЛА (нужно Оптоволокно)`
-    // - `fpv_fiber` hovering inside visible enemy EW dome -> GREEN `100% ПРОБОЙ РЭБ`
     let ewHoverTooltipRendered = '';
     let ewHoverKind = null;
     if (
@@ -5571,23 +5888,26 @@ export class Renderer {
         ewHoverTooltipRendered = t(lang, isFiber ? 'telemetry.ew_fiber_pierce' : 'telemetry.ew_jam_risk');
         const hSpEw = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 1.85);
         if (hSpEw && hSpEw.visible) {
-          ctx.save();
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          const tw = ctx.measureText(ewHoverTooltipRendered).width + 22;
+          const tw = Math.ceil(ctx.measureText(ewHoverTooltipRendered).width + 22);
           const th = 26;
-          const tx = clamp(hSpEw.x - tw * 0.5, 10, this.viewW - tw - 10);
-          const ty = clamp(hSpEw.y - 34, 58, this.viewH - th - 14);
-          roundRectPath(ctx, tx, ty, tw, th, 6);
-          ctx.fillStyle = isFiber ? 'rgba(6, 56, 30, 0.96)' : 'rgba(110, 12, 20, 0.96)';
-          ctx.strokeStyle = isFiber ? '#4ade80' : '#f87171';
-          ctx.lineWidth = 1.8;
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = isFiber ? '#bbf7d0' : '#fee2e2';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(ewHoverTooltipRendered, tx + tw * 0.5, ty + th * 0.5 + 0.5);
-          ctx.restore();
+          pushTextPlate({
+            id: 'ew_hover_tip',
+            kind: 'ew_hover',
+            priority: 94,
+            zOrder: 29,
+            x: clamp(hSpEw.x - tw * 0.5, 10, this.viewW - tw - 10),
+            y: clamp(hSpEw.y - 34, 58, this.viewH - th - 14),
+            w: tw,
+            h: th,
+            radius: 6,
+            lineWidth: 1.8,
+            text: ewHoverTooltipRendered,
+            bg: isFiber ? 'rgba(6, 56, 30, 0.96)' : 'rgba(110, 12, 20, 0.96)',
+            border: isFiber ? '#4ade80' : '#f87171',
+            fg: isFiber ? '#bbf7d0' : '#fee2e2',
+            font: 'bold 12px system-ui, -apple-system, sans-serif'
+          });
         }
       }
     }
@@ -5638,7 +5958,7 @@ export class Renderer {
         ctx.arc(pSp.x, pSp.y, 4.5, 0, Math.PI * 2);
         ctx.fill();
 
-        // Contrasting canvas overlay callout label (guaranteed captured in live view & composite recorder!)
+        // Contrasting canvas overlay callout label routed through AABB plate solver
         const pinLabel = rp.label || t(state?.lang || 'ru', 'banner.enemy_reserve_pin', { x: rp.x, y: rp.y });
         reservePingLabel = pinLabel;
         ctx.font = '800 12px system-ui, -apple-system, sans-serif';
@@ -5647,16 +5967,24 @@ export class Renderer {
         const ph = 24;
         const px = clamp(Math.round(pSp.x - pw * 0.5), 10, Math.max(10, this.viewW - pw - 10));
         const py = clamp(Math.round(pSp.y - 68), 52, Math.max(52, this.viewH - ph - 48));
-        ctx.fillStyle = 'rgba(69, 10, 10, 0.94)';
-        roundRectPath(ctx, px, py, pw, ph, 5);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(251, 146, 60, ${0.85 + 0.15 * pulse})`;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-        ctx.fillStyle = '#fef08a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(pinLabel, px + pw * 0.5, py + ph * 0.5 + 0.5);
+        pushTextPlate({
+          id: `reserve_ping_${rp.x}_${rp.y}_${i}`,
+          kind: 'reserve_ping_label',
+          priority: 87,
+          zOrder: 25,
+          x: px,
+          y: py,
+          w: pw,
+          h: ph,
+          alpha: fade,
+          radius: 5,
+          lineWidth: 1.8,
+          text: pinLabel,
+          bg: 'rgba(69, 10, 10, 0.94)',
+          border: `rgba(251, 146, 60, ${(0.85 + 0.15 * pulse).toFixed(2)})`,
+          fg: '#fef08a',
+          font: '800 12px system-ui, -apple-system, sans-serif'
+        });
         ctx.restore();
       }
       this._reservePings = nextPings;
@@ -5750,76 +6078,7 @@ export class Renderer {
       drawEdgePill('right', edgeGroups.right);
     }
 
-    this._lastTelemetrySnapshot = {
-      overwatchTooltip: owTooltipRendered,
-      armorShieldTooltip: shieldTooltipRendered,
-      incomingFirePill: fanBannerRendered,
-      incomingFireFanCount: fanRaysDrawn,
-      overwatchCount: owRaysDrawn,
-      armorShieldLinkRendered: shieldLinkDrawn,
-      fireLine: isHqTargetModeHud ? null : (uiState.hoverFireLine || null),
-      activeArcCount: isHqTargetModeHud ? 0 : (uiState.hoverFireLine ? 1 : 0),
-      ewHoverTooltip: ewHoverTooltipRendered,
-      ewHoverKind,
-      cbDiamondsDrawn,
-      coverTooltipText: '',
-      inaccessibleBuildingTooltip: '',
-      sprintTooltip: this._lastSprintTooltip || '',
-      apPreviewText: this._lastApPreviewText || '',
-      instantReachableCount,
-      sprintHoverArcCount,
-      blockedTargetTooltip: this._lastBlockedTooltip || '',
-      hoverFireCard: this._lastHoverFireCard || null,
-      unitMarkerStats: this._lastUnitMarkerStats || null,
-      offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
-      tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
-      reservePingActive,
-      reservePingLabel,
-      ewDomeStyle: this.renderer3d?._lastEwStyleTelemetry || { dashedPerimeter: true, domeAlpha: 0.22, maxRingAlpha: 0.24, waveCount: 1 },
-      lastContactRevealLabel: this._lastContactRevealLabel || ''
-    };
-
-    // 1c. Screen-Space Badge Collision Solver: vertical anti-overlap across dense clusters (up to 8 target/callout badges, >= 6px Y separation)
-    if (floatingBadges.length > 0) {
-      const resolvedBadges = resolveScreenBadgeCollisions(floatingBadges, {
-        gapY: 6,
-        gapX: 6,
-        maxVisible: 8,
-        minX: 8,
-        maxX: this.viewW - 8,
-        minY: 54,
-        maxY: this.viewH - 42
-      });
-      for (let i = 0; i < resolvedBadges.length; i++) {
-        const b = resolvedBadges[i];
-        ctx.save();
-        ctx.globalAlpha = b.alpha ?? 0.96;
-        if (b.stemTo) {
-          if (b.stemTo.dashed) ctx.setLineDash([6, 4]);
-          ctx.strokeStyle = b.stemTo.col;
-          ctx.lineWidth = b.stemTo.dashed ? 1.5 : 1.8;
-          ctx.beginPath();
-          ctx.moveTo(b.x + b.w * 0.5, b.y + b.h);
-          ctx.lineTo(b.stemTo.x, b.stemTo.y);
-          ctx.stroke();
-          if (b.stemTo.dashed) ctx.setLineDash([]);
-        }
-        ctx.fillStyle = b.bg;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, 4);
-        else ctx.rect(b.x, b.y, b.w, b.h);
-        ctx.fill();
-        ctx.strokeStyle = b.border;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.font = b.font || 'bold 12px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = b.fg;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(b.text, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
-        ctx.restore();
-      }
-    }
+    // (Step 3.1: unified AABB layout, Z-top hoverFireCard & telemetry snapshot run right after contactReveals below!)
 
     // 2. Stage 4: Numbered Onboarding Beacons with Live LMB Mouse Icon (ШАГ 1 / ШАГ 2) projected into 3D!
     const actMode = state.activeActionMode || 'normal';
@@ -6028,7 +6287,7 @@ export class Renderer {
             ? Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65) * 100)
             : Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100);
           tipLabel = t(lang, isRuinsTip ? 'homm.tip_occupy_ruins' : 'homm.tip_occupy_bldg', { pct: covPct });
-          if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.coverTooltipText = tipLabel;
+          coverTooltipTextRendered = tipLabel;
           tipAccent = '#34d399';
         } else if (trailTip.kind === 'assault_bldg') {
           const occNow = getUnitAt(state, trailTip.x, trailTip.y);
@@ -6040,7 +6299,7 @@ export class Renderer {
           tipLabel = hasEnemyNow
             ? t(lang, 'homm.tip_assault_bldg')
             : t(lang, isRuinsTip ? 'homm.tip_occupy_ruins' : 'homm.tip_occupy_bldg', { pct: covPct });
-          if (!hasEnemyNow && this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.coverTooltipText = tipLabel;
+          if (!hasEnemyNow) coverTooltipTextRendered = tipLabel;
           tipAccent = hasEnemyNow ? '#f97316' : '#34d399';
         } else if (trailTip.kind === 'trench') {
           tipLabel = t(lang, 'homm.tip_trench', { pct: trailTip.coverBonusPct || 25 });
@@ -6059,52 +6318,62 @@ export class Renderer {
           tipBg = 'rgba(15, 23, 34, 0.90)';
         }
         if (tipLabel) {
-          ctx.save();
           ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
-          const tw = ctx.measureText(tipLabel).width + 32;
+          const tw = Math.ceil(ctx.measureText(tipLabel).width + 32);
           const th = 26;
           const cx = clamp(tp.x, tw * 0.5 + 10, this.viewW - tw * 0.5 - 10);
           const cy = clamp(tp.y - 18, 62, this.viewH - 44);
-          ctx.fillStyle = tipBg;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(cx - tw * 0.5, cy - th * 0.5, tw, th, 6);
-          else ctx.rect(cx - tw * 0.5, cy - th * 0.5, tw, th);
-          ctx.fill();
-          ctx.strokeStyle = tipAccent;
-          ctx.lineWidth = 1.7;
-          ctx.stroke();
-
-          // Vector contextual icon on left (fortress / crosshair / crate / chevron — ZERO emoji!)
-          const ix = cx - tw * 0.5 + 13;
-          const iy = cy;
-          ctx.strokeStyle = tipAccent;
-          ctx.fillStyle = tipAccent;
-          ctx.lineWidth = 1.5;
-          if (trailTip.kind === 'attack') {
-            ctx.beginPath();
-            ctx.arc(ix, iy, 5.2, 0, Math.PI * 2);
-            ctx.moveTo(ix - 7.5, iy); ctx.lineTo(ix + 7.5, iy);
-            ctx.moveTo(ix, iy - 7.5); ctx.lineTo(ix, iy + 7.5);
-            ctx.stroke();
-          } else if (trailTip.kind === 'pickup') {
-            ctx.strokeRect(ix - 5, iy - 4.5, 10, 9);
-            ctx.fillRect(ix - 5, iy - 1, 10, 2);
-          } else if (trailTip.kind === 'assault_bldg' || trailTip.kind === 'trench') {
-            ctx.fillRect(ix - 5, iy - 4.5, 2.5, 2.5);
-            ctx.fillRect(ix - 1.2, iy - 4.5, 2.5, 2.5);
-            ctx.fillRect(ix + 2.5, iy - 4.5, 2.5, 2.5);
-            ctx.fillRect(ix - 5, iy - 2, 10, 6.5);
-          } else {
-            ctx.beginPath();
-            ctx.moveTo(ix - 3, iy - 4.5); ctx.lineTo(ix + 3, iy); ctx.lineTo(ix - 3, iy + 4.5);
-            ctx.stroke();
-          }
-
-          ctx.fillStyle = '#f8fafc';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(tipLabel, ix + 10, cy + 0.5);
-          ctx.restore();
+          overlayPlates.push({
+            id: 'trail_tip',
+            kind: 'trail_tip',
+            priority: 89,
+            zOrder: 26,
+            canHide: true,
+            x: cx - tw * 0.5,
+            y: cy - th * 0.5,
+            w: tw,
+            h: th,
+            draw(c, rx, ry) {
+              const rcy = ry + th * 0.5;
+              c.save();
+              c.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
+              c.fillStyle = tipBg;
+              roundRectPath(c, rx, ry, tw, th, 6);
+              c.fill();
+              c.strokeStyle = tipAccent;
+              c.lineWidth = 1.7;
+              c.stroke();
+              const ix = rx + 13;
+              const iy = rcy;
+              c.strokeStyle = tipAccent;
+              c.fillStyle = tipAccent;
+              c.lineWidth = 1.5;
+              if (trailTip.kind === 'attack') {
+                c.beginPath();
+                c.arc(ix, iy, 5.2, 0, Math.PI * 2);
+                c.moveTo(ix - 7.5, iy); c.lineTo(ix + 7.5, iy);
+                c.moveTo(ix, iy - 7.5); c.lineTo(ix, iy + 7.5);
+                c.stroke();
+              } else if (trailTip.kind === 'pickup') {
+                c.strokeRect(ix - 5, iy - 4.5, 10, 9);
+                c.fillRect(ix - 5, iy - 1, 10, 2);
+              } else if (trailTip.kind === 'assault_bldg' || trailTip.kind === 'trench') {
+                c.fillRect(ix - 5, iy - 4.5, 2.5, 2.5);
+                c.fillRect(ix - 1.2, iy - 4.5, 2.5, 2.5);
+                c.fillRect(ix + 2.5, iy - 4.5, 2.5, 2.5);
+                c.fillRect(ix - 5, iy - 2, 10, 6.5);
+              } else {
+                c.beginPath();
+                c.moveTo(ix - 3, iy - 4.5); c.lineTo(ix + 3, iy); c.lineTo(ix - 3, iy + 4.5);
+                c.stroke();
+              }
+              c.fillStyle = '#f8fafc';
+              c.textAlign = 'left';
+              c.textBaseline = 'middle';
+              c.fillText(tipLabel, ix + 10, rcy + 0.5);
+              c.restore();
+            }
+          });
         }
       }
     }
@@ -6239,27 +6508,27 @@ export class Renderer {
           if (cornerPt && cornerPt.visible && cornerPt.x >= 32 && cornerPt.x <= this.viewW - 32 && cornerPt.y >= 54 && cornerPt.y <= this.viewH - 44) {
             const bldgCovPct = Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100);
             const covTxt = t(lang, 'homm.tip_occupy_bldg', { pct: bldgCovPct });
-            if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.coverTooltipText = covTxt;
-            ctx.save();
+            coverTooltipTextRendered = covTxt;
             ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-            const txtW = ctx.measureText(covTxt).width;
-            const bw = Math.ceil(txtW + 18);
+            const bw = Math.ceil(ctx.measureText(covTxt).width + 18);
             const bh = 20;
-            const px = Math.round(cornerPt.x - bw * 0.5);
-            const py = Math.round(cornerPt.y - bh * 0.5);
-            ctx.fillStyle = 'rgba(8, 22, 24, 0.92)';
-            ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 4);
-            else ctx.rect(px, py, bw, bh);
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(45, 212, 191, 0.90)';
-            ctx.lineWidth = 1.3;
-            ctx.stroke();
-            ctx.fillStyle = '#ccfbf1';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(covTxt, cornerPt.x, py + bh * 0.5 + 0.5);
-            ctx.restore();
+            pushTextPlate({
+              id: `cover_tip_${b.gx}_${b.gy}`,
+              kind: 'cover_tooltip',
+              priority: 89,
+              zOrder: 26,
+              x: Math.round(cornerPt.x - bw * 0.5),
+              y: Math.round(cornerPt.y - bh * 0.5),
+              w: bw,
+              h: bh,
+              radius: 4,
+              lineWidth: 1.3,
+              text: covTxt,
+              bg: 'rgba(8, 22, 24, 0.92)',
+              border: 'rgba(45, 212, 191, 0.90)',
+              fg: '#ccfbf1',
+              font: '800 11px system-ui, -apple-system, sans-serif'
+            });
           }
         }
       }
@@ -6275,36 +6544,43 @@ export class Renderer {
       const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
       if (bPt && bPt.visible) {
         const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
-        if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.inaccessibleBuildingTooltip = reasonTxt;
-        ctx.save();
+        inaccessibleBuildingTooltipRendered = reasonTxt;
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reasonTxt).width + 20));
         const bh = 22;
-        const px = clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10);
-        const py = clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44);
-        ctx.fillStyle = 'rgba(42, 18, 12, 0.94)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(px, py, bw, bh, 5);
-        else ctx.rect(px, py, bw, bh);
-        ctx.fill();
-        ctx.strokeStyle = inaccBldg.kind === 'urban_block_sealed' ? '#94a3b8' : '#f59e0b';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.fillStyle = inaccBldg.kind === 'urban_block_sealed' ? '#e2e8f0' : '#fef3c7';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(reasonTxt, px + bw * 0.5, py + bh * 0.5 + 0.5, bw - 10);
-        ctx.restore();
+        pushTextPlate({
+          id: `inacc_bldg_${inaccBldg.x}_${inaccBldg.y}`,
+          kind: 'inaccessible_bldg',
+          priority: 90,
+          zOrder: 27,
+          x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
+          y: clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44),
+          w: bw,
+          h: bh,
+          radius: 5,
+          lineWidth: 1.4,
+          text: reasonTxt,
+          bg: 'rgba(42, 18, 12, 0.94)',
+          border: inaccBldg.kind === 'urban_block_sealed' ? '#94a3b8' : '#f59e0b',
+          fg: inaccBldg.kind === 'urban_block_sealed' ? '#e2e8f0' : '#fef3c7',
+          font: '800 11px system-ui, -apple-system, sans-serif'
+        });
       }
     }
 
-    // 3. Projected Enemy Contact Reveal FX (3 expanding red radar rings + dashed line + tall ⚠ КОНТАКТ! marker for 3.5s)
+    // 3. Projected Enemy Contact Reveal FX (deduplicated per unit/tile + pill routed through AABB plate solver!)
     if (this.contactReveals && this.contactReveals.length > 0) {
       const nextContacts = [];
+      const seenContactUid = new Set();
+      const seenContactTile = new Set();
       for (let i = 0; i < this.contactReveals.length; i++) {
         const cr = this.contactReveals[i];
         cr.elapsed += dtMs;
         if (cr.elapsed >= cr.duration) continue;
+        const tileKey = `${cr.x},${cr.y}`;
+        if ((cr.uid != null && seenContactUid.has(cr.uid)) || seenContactTile.has(tileKey)) continue;
+        if (cr.uid != null) seenContactUid.add(cr.uid);
+        seenContactTile.add(tileKey);
         nextContacts.push(cr);
 
         const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
@@ -6316,7 +6592,6 @@ export class Renderer {
         ctx.save();
         ctx.globalAlpha = fade;
 
-        // 3a. Thin dashed detection line from scout/drone (or overhead satellite) to revealed enemy
         let srcPt = null;
         if (cr.fromX != null && cr.fromY != null) {
           srcPt = this.renderer3d.projectTileToScreen(state, cr.fromX, cr.fromY, 1.15);
@@ -6336,7 +6611,6 @@ export class Renderer {
         ctx.stroke();
         ctx.restore();
 
-        // 3b. 3 bright expanding red ground radar rings (projected perspective ellipse via neighbor tile scale)
         const refX = this.renderer3d.projectTileToScreen(state, cr.x + 1, cr.y, 0.08);
         const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 24, 140) : 52;
         for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
@@ -6353,40 +6627,176 @@ export class Renderer {
           ctx.stroke();
           ctx.restore();
         }
+        ctx.restore();
 
-        // 3c. Tall vertical radar pin + high-contrast ⚠ КОНТАКТ! pill
         const mx = topPt && topPt.visible ? topPt.x : groundPt.x;
         const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 54) : groundPt.y - 68;
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(groundPt.x, groundPt.y);
-        ctx.lineTo(mx, my + 14);
-        ctx.stroke();
-
         const pulse = 0.72 + 0.28 * Math.sin(cr.elapsed * 0.014);
         ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
         const pillW = Math.ceil(ctx.measureText(cr.label).width + 24);
         const pillH = 26;
-        const px = mx - pillW * 0.5;
-        const py = my - pillH * 0.5;
-        ctx.fillStyle = 'rgba(28, 7, 10, 0.95)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(px, py, pillW, pillH, 5);
-        else ctx.rect(px, py, pillW, pillH);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(255, 72, 72, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-        ctx.fillStyle = '#fecaca';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(cr.label, mx, my + 0.5);
-
-        ctx.restore();
+        uniqueContactRevealsRendered++;
+        pushTextPlate({
+          id: `contact_${cr.uid ?? tileKey}`,
+          kind: 'contact_reveal',
+          priority: 93,
+          zOrder: 27,
+          x: mx - pillW * 0.5,
+          y: my - pillH * 0.5,
+          w: pillW,
+          h: pillH,
+          alpha: fade,
+          radius: 5,
+          lineWidth: 2.2,
+          text: cr.label,
+          bg: 'rgba(28, 7, 10, 0.95)',
+          border: `rgba(255, 72, 72, ${pulse.toFixed(2)})`,
+          fg: '#fecaca',
+          font: '900 13.5px system-ui, -apple-system, sans-serif',
+          stemTo: { x: groundPt.x, y: groundPt.y, col: '#ef4444', dashed: false }
+        });
       }
       this.contactReveals = nextContacts;
     }
+
+    // 3a. Step 3.1 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card!
+    const fixedObstacles = [];
+    let victoryPillClearOfCmdBar = true;
+    if (typeof document !== 'undefined' && this.canvas) {
+      const cvRect = this.canvas.getBoundingClientRect();
+      const cmdEl = document.getElementById('cmd-bar');
+      const cmdRect = cmdEl ? cmdEl.getBoundingClientRect() : null;
+      const domPillIds = ['victory-progress-pill', 'op-stage-pill'];
+      for (let di = 0; di < domPillIds.length; di++) {
+        const el = document.getElementById(domPillIds[di]);
+        if (!el || el.classList.contains('hidden')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (domPillIds[di] === 'victory-progress-pill' && cmdRect && cmdRect.height > 0) {
+          victoryPillClearOfCmdBar = r.top >= cmdRect.bottom - 1;
+        }
+        fixedObstacles.push({
+          x: Math.floor(r.left - cvRect.left - 4),
+          y: Math.floor(r.top - cvRect.top - 4),
+          w: Math.ceil(r.width + 8),
+          h: Math.ceil(r.height + 8)
+        });
+      }
+    }
+
+    const plateBounds = {
+      minX: 8,
+      maxX: Math.max(40, this.viewW - 8),
+      minY: 10,
+      maxY: Math.max(60, this.viewH - 40)
+    };
+
+    let hoverCardRect = null;
+    let hoverCardSide = null;
+    if (hoverFireCardSpec) {
+      const placedCard = pickBestHoverCardPlacement(
+        hoverFireCardSpec.sp,
+        hoverFireCardSpec.cw,
+        hoverFireCardSpec.ch,
+        fixedObstacles,
+        overlayPlates,
+        plateBounds
+      );
+      hoverCardRect = { x: placedCard.x, y: placedCard.y, w: placedCard.w, h: placedCard.h };
+      hoverCardSide = placedCard.side;
+    }
+
+    const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, hoverCardRect);
+    const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
+    const drawnPlateRects = [];
+    for (let i = 0; i < drawSortedPlates.length; i++) {
+      const item = drawSortedPlates[i];
+      item.plate.draw(ctx, item.rect.x, item.rect.y, item.shiftDist);
+      drawnPlateRects.push(item.rect);
+    }
+
+    // Draw Black Hover Fire Card STRICTLY LAST (highest Z-order over all 2D plates & markers!)
+    if (hoverFireCardSpec && hoverCardRect) {
+      const { sp, line1, line2 } = hoverFireCardSpec;
+      const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
+      ctx.save();
+      // Subtle connector stem from card edge to target marker
+      const anchorX = clamp(sp.x, cx0 + 6, cx0 + cw - 6);
+      const anchorY = clamp(sp.y, cy0 + 6, cy0 + ch - 6);
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.78)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(anchorX, anchorY);
+      ctx.lineTo(sp.x, sp.y);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(14, 10, 17, 0.97)';
+      roundRectPath(ctx, cx0, cy0, cw, ch, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#fef08a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(line1, cx0 + 11, cy0 + 6, cw - 20);
+      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(line2, cx0 + 11, cy0 + 23, cw - 20);
+      ctx.restore();
+      drawnPlateRects.push(hoverCardRect);
+    }
+
+    const overlapCount = countAabbOverlaps(drawnPlateRects);
+    const ovCounts3d = this.renderer3d?._lastOverlayCounts || { fireArcs3dCount: 0, threatLines3dCount: 0, stepGridTileCount: 0, routeSegCount: 0 };
+    const ovDepth3d = this.renderer3d?._lastOverlayDepthState || { stepGridDepthTest: false, depthFunc: null, polygonOffset: null, groundVerts: 0 };
+    const debugOverlay = {
+      fireArcsDrawn: ovCounts3d.fireArcs3dCount || 0,
+      threatLinesDrawn: Math.max(fanRaysDrawn, ovCounts3d.threatLines3dCount || 0),
+      hoverCardVisible: Boolean(hoverCardRect),
+      hoverCardRect: hoverCardRect ? { ...hoverCardRect } : null,
+      hoverCardSide,
+      platesDrawn: drawnPlateRects.length,
+      overlapCount,
+      contactRevealCount: uniqueContactRevealsRendered,
+      stepGridDepthTest: Boolean(ovDepth3d.stepGridDepthTest),
+      stepGridPolygonOffset: ovDepth3d.polygonOffset,
+      stepGridTileCount: ovCounts3d.stepGridTileCount || 0,
+      victoryPillClearOfCmdBar
+    };
+    this._lastDebugOverlay = debugOverlay;
+    if (typeof window !== 'undefined') window.__gzDebugOverlay = debugOverlay;
+
+    this._lastTelemetrySnapshot = {
+      overwatchTooltip: owTooltipRendered,
+      armorShieldTooltip: shieldTooltipRendered,
+      incomingFirePill: fanBannerRendered,
+      incomingFireFanCount: fanRaysDrawn,
+      overwatchCount: owRaysDrawn,
+      armorShieldLinkRendered: shieldLinkDrawn,
+      fireLine: isHqTargetModeHud ? null : (uiState.hoverFireLine || null),
+      activeArcCount: isHqTargetModeHud ? 0 : (uiState.hoverFireLine ? 1 : 0),
+      ewHoverTooltip: ewHoverTooltipRendered,
+      ewHoverKind,
+      cbDiamondsDrawn,
+      coverTooltipText: coverTooltipTextRendered,
+      inaccessibleBuildingTooltip: inaccessibleBuildingTooltipRendered,
+      sprintTooltip: this._lastSprintTooltip || '',
+      apPreviewText: this._lastApPreviewText || '',
+      instantReachableCount,
+      sprintHoverArcCount,
+      blockedTargetTooltip: this._lastBlockedTooltip || '',
+      hoverFireCard: this._lastHoverFireCard || null,
+      unitMarkerStats: this._lastUnitMarkerStats || null,
+      offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
+      tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
+      reservePingActive,
+      reservePingLabel,
+      ewDomeStyle: this.renderer3d?._lastEwStyleTelemetry || { dashedPerimeter: true, domeAlpha: 0.22, maxRingAlpha: 0.24, waveCount: 1 },
+      lastContactRevealLabel: this._lastContactRevealLabel || '',
+      debugOverlay
+    };
 
     // 3b. Tact 5 Sky-Blue Supply Arcs (ZERO `ПОДАВЛЕНО` text plates on empty asphalt or wrecks!)
 
