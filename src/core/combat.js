@@ -1273,6 +1273,7 @@ export function resolveAttack(state, attacker, tx, ty) {
 
   attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
   attacker.acted = true;
+  attacker.didActionThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);
 
   if (state.stats) {
@@ -1715,6 +1716,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
 
   unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.RECON_AP_COST);
   unit.acted = true;
+  unit.didActionThisTurn = true;
 
   if (unitType.category === 'drone' || unitType.abilities?.includes('drone')) {
     if (state.stats) state.stats.dronesLaunched = (state.stats.dronesLaunched || 0) + 1;
@@ -1879,6 +1881,7 @@ export function activateEw(state, unit) {
   const unitUid = getUid(unit);
   unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.EW_AP_COST);
   unit.acted = true;
+  unit.didActionThisTurn = true;
   unit.ewActive = true;
   if (unit.battery !== null && unit.battery !== undefined) {
     unit.battery = Math.max(0, unit.battery - 1);
@@ -2727,6 +2730,7 @@ export function executeSmoke(state, unit, tx, ty) {
 
   unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
   unit.acted = true;
+  unit.didActionThisTurn = true;
   unit.smokeCooldown = GAME_CONSTANTS.SMOKE_COOLDOWN || 2;
   if (typeof unit.smokeCharges === 'number') {
     unit.smokeCharges = Math.max(0, unit.smokeCharges - 1);

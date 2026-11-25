@@ -320,6 +320,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     kills: 0,
     acted: false,
     moved: false,
+    didActionThisTurn: false,
     suppressed: false,
     overwatch: false,
     overwatchUsedThisTurn: false,
@@ -1753,6 +1754,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     prevX = step.x;
     prevY = step.y;
     unit.moved = true;
+    unit.didActionThisTurn = true;
     unit.entrenched = false;
     walkedPath.push({ x: step.x, y: step.y });
 
@@ -1814,6 +1816,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           if (!watcher || !watcher.alive || watcher.overwatchUsedThisTurn) continue;
           const wType = getUnitType(watcher.typeId);
           watcher.overwatchUsedThisTurn = true;
+          watcher.didActionThisTurn = true;
           watcher.overwatchReady = false;
           watcher.overwatch = false;
           if (watcher.ammo !== null && watcher.ammo !== undefined) {
@@ -2146,6 +2149,7 @@ export function deployParatrooper(state, unit, tx, ty) {
   unit.x = tx;
   unit.y = ty;
   unit.moved = true;
+  unit.didActionThisTurn = true;
 
   let mineTriggered = false;
   let mineDamage = 0;
@@ -2233,6 +2237,7 @@ export function embarkUnit(state, passenger, carrier) {
 
   passenger.ap = Math.max(0, passenger.ap - 1);
   passenger.moved = true;
+  passenger.didActionThisTurn = true;
   passenger.embarkedInId = carrier.uid;
   passenger.x = -1;
   passenger.y = -1;
@@ -2284,6 +2289,7 @@ export function disembarkUnit(state, carrier, tx, ty) {
   passenger.x = tx;
   passenger.y = ty;
   passenger.moved = true;
+  passenger.didActionThisTurn = true;
 
   let mineTriggered = false;
   let killed = false;
@@ -2403,6 +2409,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
 
   truckUnit.ap = Math.max(0, truckUnit.ap - GAME_CONSTANTS.RESUPPLY_AP_COST);
   truckUnit.acted = true;
+  truckUnit.didActionThisTurn = true;
   if (typeof remPool === 'number') {
     const nextPool = Math.max(0, remPool - 1);
     truckUnit.supplyPool = nextPool;
@@ -2724,14 +2731,371 @@ export function updateIntelContacts(state) {
   return state.intelContacts;
 }
 
+function isIdleDressingType(typeId) {
+  return typeId === 'inf' || typeId === 'ass' || typeId === 'fpv' || typeId === 'fpv_fiber';
+}
+
+function isIdleCoverTerrain(terrainType) {
+  return terrainType === 'building' || terrainType === 'ruins' || terrainType === 'trench' || terrainType === 'bunker';
+}
+
+function isIdleVehicleType(typeId) {
+  return typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv' || typeId === 'mrl' || typeId === 'ew';
+}
+
+function isUnitIdleForRecovery(unit) {
+  if (!unit || !unit.alive || unit.embarkedInId != null) return false;
+  return !unit.moved && !unit.acted && !unit.attacked && !unit.didActionThisTurn && !unit.overwatchUsedThisTurn;
+}
+
+function hasAdjacentEnemyForRecovery(state, unit, visibleOnly = false) {
+  const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
+  const fogKey = unit.team === 'enemy' ? 'ai' : 'player';
+  const fogGrid = visibleOnly ? state.fog?.[fogKey] : null;
+  const fogInitialized = Boolean(visibleOnly && Array.isArray(fogGrid) && fogGrid[unit.y]?.[unit.x] === 0);
+  const units = state.units || [];
+  for (let i = 0; i < units.length; i++) {
+    const e = units[i];
+    if (!e || !e.alive || e.team !== oppTeam || e.embarkedInId != null) continue;
+    if (Math.abs(e.x - unit.x) + Math.abs(e.y - unit.y) > 1) continue;
+    if (!visibleOnly || !fogInitialized) return true;
+    const isVisible = Boolean(
+      e.spotted || (fogGrid[e.y]?.[e.x] === 0 && e.concealedFor?.[unit.team] !== true)
+    );
+    if (isVisible) return true;
+  }
+  return false;
+}
+
+function findRepairSupplyTruck(state, unit) {
+  const maxR = GAME_CONSTANTS.IDLE_REPAIR_TRUCK_RADIUS || 2;
+  const units = state.units || [];
+  let bestTruck = null;
+  let bestPool = -1;
+  let bestDist = 999;
+  for (let i = 0; i < units.length; i++) {
+    const tr = units[i];
+    if (!tr || !tr.alive || tr.team !== unit.team || tr.embarkedInId != null) continue;
+    if (tr.typeId !== 'supply_truck') continue;
+    const pool = tr.supplyPool ?? tr.resupplyCharges ?? 0;
+    if (pool <= 0) continue;
+    const d = Math.abs(tr.x - unit.x) + Math.abs(tr.y - unit.y);
+    if (d < 1 || d > maxR) continue;
+    if (
+      !bestTruck ||
+      pool > bestPool ||
+      (pool === bestPool && d < bestDist) ||
+      (pool === bestPool && d === bestDist && (tr.uid ?? tr.id ?? 0) < (bestTruck.uid ?? bestTruck.id ?? 0))
+    ) {
+      bestTruck = tr;
+      bestPool = pool;
+      bestDist = d;
+    }
+  }
+  return bestTruck;
+}
+
 /**
- * Initialize a team's turn: decrement HQ cooldowns, clear own expired EW zones,
+ * Pure deterministic preview of expected end-of-turn idle recovery or truck field repair for `unit`.
+ * Performs ZERO state mutations; shared by core & UI/inspector/Hold-Position button.
+ * @param {object} unit
+ * @param {object} state
+ * @returns {{ eligible: boolean, kind: 'field_dressing'|'field_repair'|'clear_suppression'|null, healAmount: number, hpBefore: number, hpAfter: number, capHp: number, supplyCost: number, truckId: number|null, truckPool: number, clearsSuppression: boolean, reason: string|null }}
+ */
+export function previewIdleRecovery(unit, state) {
+  const capRatio = GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80;
+  const maxHp = Math.max(1, Number(unit?.maxHp) || 1);
+  const hpBefore = Math.max(0, Number(unit?.hp) || 0);
+  const capHp = Math.floor(maxHp * capRatio);
+  const none = {
+    eligible: false,
+    kind: null,
+    healAmount: 0,
+    hpBefore,
+    hpAfter: hpBefore,
+    capHp,
+    supplyCost: 0,
+    truckId: null,
+    truckPool: 0,
+    clearsSuppression: false,
+    reason: null
+  };
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return none;
+  if (!isUnitIdleForRecovery(unit)) return { ...none, reason: 'acted' };
+
+  const isSupp = Boolean(unit.suppressed || unit.status === 'suppressed' || unit.status === 'concussed');
+
+  if (isIdleDressingType(unit.typeId)) {
+    const tile = getTile(state, unit.x, unit.y);
+    if (!tile || !isIdleCoverTerrain(tile.type)) return { ...none, reason: 'no_cover' };
+    if (isSupp) return { ...none, reason: 'suppressed' };
+    if (unit.inSupply === false || unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+      return { ...none, reason: 'out_of_supply' };
+    }
+    if (hasAdjacentEnemyForRecovery(state, unit, true)) return { ...none, reason: 'enemy_adjacent' };
+    if (hpBefore >= capHp) return { ...none, reason: 'at_cap' };
+
+    const rawHeal = Math.max(1, Math.round(maxHp * (GAME_CONSTANTS.IDLE_INFANTRY_HEAL_RATIO ?? 0.12)));
+    const hpAfter = Math.min(capHp, hpBefore + rawHeal);
+    const healAmount = Math.max(0, hpAfter - hpBefore);
+    if (healAmount <= 0) return { ...none, reason: 'at_cap' };
+    return {
+      eligible: true,
+      kind: 'field_dressing',
+      healAmount,
+      hpBefore,
+      hpAfter,
+      capHp,
+      supplyCost: 0,
+      truckId: null,
+      truckPool: 0,
+      clearsSuppression: false,
+      reason: null
+    };
+  }
+
+  if (isIdleVehicleType(unit.typeId)) {
+    const enemyAdj = hasAdjacentEnemyForRecovery(state, unit, false);
+    if (!enemyAdj && hpBefore < capHp) {
+      const truck = findRepairSupplyTruck(state, unit);
+      if (truck) {
+        const rawRepair = Math.max(1, Math.round(maxHp * (GAME_CONSTANTS.IDLE_VEHICLE_REPAIR_RATIO ?? 0.15)));
+        const hpAfter = Math.min(capHp, hpBefore + rawRepair);
+        const healAmount = Math.max(0, hpAfter - hpBefore);
+        if (healAmount > 0) {
+          return {
+            eligible: true,
+            kind: 'field_repair',
+            healAmount,
+            hpBefore,
+            hpAfter,
+            capHp,
+            supplyCost: 1,
+            truckId: truck.uid ?? truck.id ?? null,
+            truckPool: truck.supplyPool ?? truck.resupplyCharges ?? 0,
+            clearsSuppression: isSupp,
+            reason: null
+          };
+        }
+      }
+    }
+    if (isSupp) {
+      return {
+        eligible: true,
+        kind: 'clear_suppression',
+        healAmount: 0,
+        hpBefore,
+        hpAfter: hpBefore,
+        capHp,
+        supplyCost: 0,
+        truckId: null,
+        truckPool: 0,
+        clearsSuppression: true,
+        reason: null
+      };
+    }
+    return { ...none, reason: enemyAdj ? 'enemy_adjacent' : (hpBefore >= capHp ? 'at_cap' : 'no_truck') };
+  }
+
+  return none;
+}
+
+/**
+ * Process symmetric end-of-turn idle recovery for `team`:
+ *   - Infantry/Assault/UAV crews (`inf`, `ass`, `fpv`, `fpv_fiber`, excl. `rec`) idle in cover,
+ *     unsuppressed, in supply, with no visible enemy at dist<=1 and hp < floor(maxHp*0.80):
+ *     heal +Math.round(maxHp * 0.12) capped at Math.floor(maxHp * 0.80) (`field_dressing`).
+ *   - Armor & special vehicles (`tnk`, `apc`, `ifv`, `mrl`, `ew`) idle:
+ *     always clear suppression; repair +Math.round(maxHp * 0.15) (cap 80%) ONLY if no adjacent
+ *     enemy (dist<=1) and alive friendly `supply_truck` within 1..2 tiles has cargo > 0
+ *     (spends 1 cargo charge per repair; deterministic priority by loss ratio desc, then uid asc).
+ * @param {object} state
+ * @param {'player'|'enemy'} team
+ * @returns {{ recoveryEvents: Array<object> }}
+ */
+export function endTeamTurn(state, team, opts = null) {
+  const recoveryEvents = [];
+  if (!state || state.over) {
+    return { recoveryEvents };
+  }
+
+  const capRatio = GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80;
+  const infRatio = GAME_CONSTANTS.IDLE_INFANTRY_HEAL_RATIO ?? 0.12;
+  const vehRatio = GAME_CONSTANTS.IDLE_VEHICLE_REPAIR_RATIO ?? 0.15;
+  const allUnits = state.units || [];
+  const repairCandidates = [];
+
+  for (let i = 0; i < allUnits.length; i++) {
+    const unit = allUnits[i];
+    if (!unit || !unit.alive || unit.team !== team || unit.embarkedInId != null) continue;
+    if (!isUnitIdleForRecovery(unit)) continue;
+
+    const uType = getUnitType(unit.typeId);
+    const maxHp = Math.max(1, Number(unit.maxHp) || 1);
+    const capHp = Math.floor(maxHp * capRatio);
+    const isSupp = Boolean(unit.suppressed || unit.status === 'suppressed' || unit.status === 'concussed');
+
+    if (isIdleDressingType(unit.typeId)) {
+      if (isSupp || unit.hp >= capHp) continue;
+      const tile = getTile(state, unit.x, unit.y);
+      const inCover = Boolean(tile && isIdleCoverTerrain(tile.type));
+      const inSupply = unit.inSupply !== false && unit.status !== 'out_of_supply' && unit.status !== 'exhausted';
+      if (inCover && inSupply && !hasAdjacentEnemyForRecovery(state, unit, true)) {
+        const hpBefore = unit.hp;
+        const rawHeal = Math.max(1, Math.round(maxHp * infRatio));
+        const hpAfter = Math.min(capHp, hpBefore + rawHeal);
+        const healed = Math.max(0, hpAfter - hpBefore);
+        if (healed > 0) {
+          unit.hp = hpAfter;
+          if (state.stats) {
+            state.stats.fieldDressings = (state.stats.fieldDressings || 0) + 1;
+            if (team === 'player') state.stats.playerFieldDressings = (state.stats.playerFieldDressings || 0) + 1;
+            else state.stats.enemyFieldDressings = (state.stats.enemyFieldDressings || 0) + 1;
+          }
+          recoveryEvents.push({
+            type: 'field_dressing',
+            team,
+            unitId: unit.uid,
+            typeId: unit.typeId,
+            x: unit.x,
+            y: unit.y,
+            hpBefore,
+            hpAfter,
+            healed,
+            maxHp,
+            capHp
+          });
+          addSummaryEvent(
+            state,
+            'summary.field_dressing',
+            { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, healed, hpBefore, hpAfter },
+            team
+          );
+        }
+      }
+      continue;
+    }
+
+    if (isIdleVehicleType(unit.typeId)) {
+      if (isSupp) {
+        unit.suppressed = false;
+        unit.status = unit.inSupply === false ? 'out_of_supply' : 'combat_ready';
+        delete unit._recoverTurn;
+        recoveryEvents.push({
+          type: 'suppression_cleared',
+          team,
+          unitId: unit.uid,
+          typeId: unit.typeId,
+          x: unit.x,
+          y: unit.y,
+          clearedSuppression: true
+        });
+      }
+      if (unit.hp < capHp && !hasAdjacentEnemyForRecovery(state, unit, false)) {
+        repairCandidates.push(unit);
+      }
+    }
+  }
+
+  // Deterministic repair priority: highest loss fraction first, then lowest unit id
+  if (repairCandidates.length > 0) {
+    repairCandidates.sort((a, b) => {
+      const lossA = (Math.max(1, a.maxHp) - a.hp) / Math.max(1, a.maxHp);
+      const lossB = (Math.max(1, b.maxHp) - b.hp) / Math.max(1, b.maxHp);
+      if (Math.abs(lossB - lossA) > 1e-9) return lossB - lossA;
+      return (a.uid ?? a.id ?? 0) - (b.uid ?? b.id ?? 0);
+    });
+
+    for (let i = 0; i < repairCandidates.length; i++) {
+      const unit = repairCandidates[i];
+      const truck = findRepairSupplyTruck(state, unit);
+      if (!truck) continue;
+      const maxHp = Math.max(1, Number(unit.maxHp) || 1);
+      const capHp = Math.floor(maxHp * capRatio);
+      const hpBefore = unit.hp;
+      const rawRepair = Math.max(1, Math.round(maxHp * vehRatio));
+      const hpAfter = Math.min(capHp, hpBefore + rawRepair);
+      const healed = Math.max(0, hpAfter - hpBefore);
+      if (healed <= 0) continue;
+
+      unit.hp = hpAfter;
+      const poolBefore = truck.supplyPool ?? truck.resupplyCharges ?? 0;
+      const poolAfter = Math.max(0, poolBefore - 1);
+      truck.supplyPool = poolAfter;
+      truck.resupplyCharges = poolAfter;
+      const maxPool = truck.maxSupplyPool ?? truck.maxResupplyCharges ?? GAME_CONSTANTS.SUPPLY_TRUCK_POOL ?? 6;
+      const uType = getUnitType(unit.typeId);
+
+      if (state.stats) {
+        state.stats.fieldRepairs = (state.stats.fieldRepairs || 0) + 1;
+        if (team === 'player') state.stats.playerFieldRepairs = (state.stats.playerFieldRepairs || 0) + 1;
+        else state.stats.enemyFieldRepairs = (state.stats.enemyFieldRepairs || 0) + 1;
+      }
+      recoveryEvents.push({
+        type: 'field_repair',
+        team,
+        unitId: unit.uid,
+        typeId: unit.typeId,
+        x: unit.x,
+        y: unit.y,
+        hpBefore,
+        hpAfter,
+        healed,
+        maxHp,
+        capHp,
+        truckId: truck.uid,
+        truckX: truck.x,
+        truckY: truck.y,
+        poolBefore,
+        poolAfter,
+        maxPool
+      });
+      addSummaryEvent(
+        state,
+        'summary.field_repair',
+        {
+          unit: uType?.nameKey || unit.typeId,
+          unitKey: uType?.nameKey || unit.typeId,
+          healed,
+          hpBefore,
+          hpAfter,
+          poolAfter,
+          maxPool
+        },
+        team
+      );
+    }
+  }
+
+  for (let i = 0; i < allUnits.length; i++) {
+    const u = allUnits[i];
+    if (u && u.team === team) u.didActionThisTurn = false;
+  }
+
+  state.lastRecoveryEvents = recoveryEvents;
+  state._currentTurnOwner = null;
+  if (!opts?.skipSync) {
+    syncUnitTacticalStatuses(state);
+  }
+  return { recoveryEvents };
+}
+
+/**
+ * Initialize a team's turn: finalize opposing side's end-of-turn idle recovery if not yet processed,
+ * decrement HQ cooldowns, clear own expired EW zones,
  * refresh supply lines, apply status AP penalties/recovery, drain/recharge UAV batteries,
  * and refresh RER bearings & fog of war.
  * @param {object} state
  * @param {'player'|'enemy'} team
+ * @returns {{ recoveryEvents: Array<object> }}
  */
 export function startTeamTurn(state, team) {
+  let recoveryEvents = [];
+  const endingTeam = team === 'player' ? 'enemy' : 'player';
+  if (state._currentTurnOwner === endingTeam && !state.over) {
+    const endRes = endTeamTurn(state, endingTeam, { skipSync: true });
+    recoveryEvents = endRes.recoveryEvents || [];
+  }
   const weather = WEATHER[state.weather] || WEATHER.clear;
   const timeSync =
     state.scenarioId === 'training_ground'
@@ -3023,6 +3387,7 @@ export function startTeamTurn(state, team) {
       const nextPool = Math.max(0, curPool - 1);
       nearbyTruck.supplyPool = nextPool;
       nearbyTruck.resupplyCharges = nextPool;
+      nearbyTruck.didActionThisTurn = true;
       if (state.stats) state.stats.resupplies = (state.stats.resupplies || 0) + 1;
     }
   }
@@ -3037,6 +3402,8 @@ export function startTeamTurn(state, team) {
   MapEngine.updateFog(state, smokeExpired ? null : team);
   updateIntelContacts(state);
   syncUnitTacticalStatuses(state);
+  state._currentTurnOwner = team;
+  return { recoveryEvents };
 }
 
 /**
@@ -3077,6 +3444,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     tile.destroyedBridge = false;
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     state.stats.pontoonsBuilt = (state.stats.pontoonsBuilt || 0) + 1;
     MapEngine.updateSupplyLines?.(state);
     MapEngine.updateFog(state);
@@ -3099,6 +3467,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     tile.maxHp = TERRAIN.trench.hp;
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     state.stats.trenchesBuilt = (state.stats.trenchesBuilt || 0) + 1;
     MapEngine.updateFog(state);
     return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'trench' };
@@ -3120,6 +3489,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     tile.maxHp = TERRAIN.bunker.hp;
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     state.stats.bunkersBuilt = (state.stats.bunkersBuilt || 0) + 1;
     MapEngine.updateFog(state);
     return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'bunker' };
@@ -3139,6 +3509,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
       tile.hp = TERRAIN.bunker.hp;
       tile.maxHp = TERRAIN.bunker.hp;
       unit.acted = true;
+      unit.didActionThisTurn = true;
       state.stats.bunkersBuilt = (state.stats.bunkersBuilt || 0) + 1;
       MapEngine.updateFog(state);
       return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'bunker' };
@@ -3165,6 +3536,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     tile.mineDetectedBy = [unit.team];
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     state.stats.minesLaid = (state.stats.minesLaid || 0) + 1;
     return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'minefield' };
   }
@@ -3184,6 +3556,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     tile.mineDetectedBy = [];
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     return { ok: true, reasonKey: null, mode, tx, ty, newTerrain: 'grass' };
   }
 
@@ -3205,6 +3578,7 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     target.hp = Math.min(target.maxHp, target.hp + 10);
     unit.ap = Math.max(0, unit.ap - cost);
     unit.acted = true;
+    unit.didActionThisTurn = true;
     return { ok: true, reasonKey: null, mode, tx, ty, repairedUnitId: target.uid };
   }
 
@@ -3227,6 +3601,7 @@ export function executeDrill(state, unit) {
   unit.drilledThisTurn = true;
   unit.ap = 0;
   unit.acted = true;
+  unit.didActionThisTurn = true;
   const pipsInfo = getUnitDrillPips(unit);
   const gainedPip = pipsInfo.totalPips > prevPips;
   awardXp(state, unit, 10, false);
@@ -3363,11 +3738,16 @@ export function checkAndTriggerMobileReserve(state) {
 
   const w = state.width || 18;
   const h = state.height || 14;
-  // Choose vehicle type deterministically via core PRNG: Tank in 30% (or ew_fortress/elastic_defense), APC otherwise
-  const preferTank =
-    (state.defensePreset === 'ew_fortress' || state.defensePreset === 'elastic_defense')
-      ? nextRand(state) < 0.40
-      : nextRand(state) < 0.25;
+  // Choose vehicle type deterministically via core PRNG: balanced per defense preset so all 4 sit comfortably in 85..92% active winrate
+  const tankReserveChance =
+    state.defensePreset === 'crossfire_atgm'
+      ? 0.72
+      : (state.defensePreset === 'ew_fortress' || state.defensePreset === 'elastic_defense')
+        ? 0.40
+        : state.defensePreset === 'roaming_arty'
+          ? 0.05
+          : 0.25;
+  const preferTank = nextRand(state) < tankReserveChance;
   const vehTypeId = preferTank ? 'tnk' : 'apc';
   const vehType = getUnitType(vehTypeId);
   const assType = getUnitType('ass');
@@ -3542,6 +3922,8 @@ export const UnitManager = Object.freeze({
   updateRerBearings,
   updateIntelContacts,
   recordDynamicIntelContact,
+  previewIdleRecovery,
+  endTeamTurn,
   startTeamTurn,
   executeEngineerAction,
   detectNearbyMines,

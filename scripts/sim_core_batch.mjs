@@ -450,6 +450,12 @@ function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', d
     mlrsScoots: s.stats?.mlrsScoots || 0,
     reserveTriggered: s.reserveTriggered ? 1 : 0,
     supplyDetonations: s.stats?.supplyDetonations || 0,
+    fieldDressings: s.stats?.fieldDressings || 0,
+    fieldRepairs: s.stats?.fieldRepairs || 0,
+    playerFieldDressings: s.stats?.playerFieldDressings || 0,
+    enemyFieldDressings: s.stats?.enemyFieldDressings || 0,
+    playerFieldRepairs: s.stats?.playerFieldRepairs || 0,
+    enemyFieldRepairs: s.stats?.enemyFieldRepairs || 0,
     suppressionEvents,
     maxFrontlineStallStreak,
     frontlineOk,
@@ -560,6 +566,12 @@ if (!isMainThread) {
       const mlrsScoots = list.reduce((s, r) => s + (r.mlrsScoots || 0), 0);
       const reserveTriggered = list.reduce((s, r) => s + (r.reserveTriggered || 0), 0);
       const supplyDetonations = list.reduce((s, r) => s + (r.supplyDetonations || 0), 0);
+      const fieldDressings = list.reduce((s, r) => s + (r.fieldDressings || 0), 0);
+      const fieldRepairs = list.reduce((s, r) => s + (r.fieldRepairs || 0), 0);
+      const playerFieldDressings = list.reduce((s, r) => s + (r.playerFieldDressings || 0), 0);
+      const enemyFieldDressings = list.reduce((s, r) => s + (r.enemyFieldDressings || 0), 0);
+      const playerFieldRepairs = list.reduce((s, r) => s + (r.playerFieldRepairs || 0), 0);
+      const enemyFieldRepairs = list.reduce((s, r) => s + (r.enemyFieldRepairs || 0), 0);
       const mortarV = list.reduce((s, r) => s + r.mortarViolations, 0);
       const shuttleV = list.reduce((s, r) => s + r.shuttleViolations, 0);
       const overlapV = list.reduce((s, r) => s + r.overlapViolations, 0);
@@ -592,6 +604,12 @@ if (!isMainThread) {
         mlrsScoots,
         reserveTriggered,
         supplyDetonations,
+        fieldDressings,
+        fieldRepairs,
+        playerFieldDressings,
+        enemyFieldDressings,
+        playerFieldRepairs,
+        enemyFieldRepairs,
         mortarV,
         shuttleV,
         overlapV,
@@ -675,6 +693,7 @@ if (!isMainThread) {
       `- **Всего партий:** ${sAll.n} (по 500 партий на каждый из 4 пресетов: 375 Бахмут + 125 Открытый сектор)`,
       `- **Ростер игрока:** \`1x fpv\` (радио, БК 3) + \`1x fpv_fiber\` (оптоволокно, БК 2), \`supplyPool = 6\`, ограниченный дым (\`2/3\`)`,
       `- **Механики Шага 2:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
+      `- **Механики Шага 2.5 (Простой и Полевой ремонт):** Перевязок пехоты (\`fieldDressings\`): **${sAll.fieldDressings}** (игрок: ${sAll.playerFieldDressings}, враг: ${sAll.enemyFieldDressings}) | Ремонтов техники у грузовика (\`fieldRepairs\`): **${sAll.fieldRepairs}** (игрок: ${sAll.playerFieldRepairs}, враг: ${sAll.enemyFieldRepairs})`,
       `- **Координаты станции РЭБ (seed=1, Бахмут):** \`etalon=(${ewPosEtalon})\`, \`ew_fortress=(${ewPosFortress})\`, \`crossfire_atgm=(${ewPosCrossfire})\`, \`roaming_arty=(${ewPosArty})\`, \`elastic_defense=(${ewPosElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFortressShifted ? 'ДА' : 'НЕТ'}**)`,
       `- **Проверка баланса:** Убийств целого танка миномётом: **${sAll.mortarTankKills}** (макс. урон: **${sAll.mortarMaxTankDmg} HP**), стрелковых Overwatch по \`tnk\`: **${sAll.rifleOwTank}**`,
       '',
@@ -730,13 +749,14 @@ if (!isMainThread) {
     console.log(`  BAKHMUT (${sBakhmut.n}): win=${sBakhmut.winPct.toFixed(1)}% | activeWin=${sBakhmut.activeWinPct.toFixed(1)}% | avgT=${sBakhmut.avgTurns.toFixed(2)} | OW=${sBakhmut.totalOw} Smoke=${sBakhmut.totalSmoke} Breach=${sBakhmut.totalBreach} Shield=${sBakhmut.totalShield}`);
     console.log(`  FIELD   (${sField.n}): win=${sField.winPct.toFixed(1)}% | activeWin=${sField.activeWinPct.toFixed(1)}% | avgT=${sField.avgTurns.toFixed(2)} | OW=${sField.totalOw} Smoke=${sField.totalSmoke} Breach=${sField.totalBreach} Shield=${sField.totalShield}`);
     console.log(`  STEP 2 TELEMETRY: reserveTriggered=${sAll.reserveTriggered} | ewSuppressedCount=${sAll.ewSuppressed} | cbSignatures=${sAll.cbSignatures} | mlrsScoots=${sAll.mlrsScoots} | supplyDetonations=${sAll.supplyDetonations}`);
+    console.log(`  STEP 2.5 RECOVER: fieldDressings=${sAll.fieldDressings} (P:${sAll.playerFieldDressings}/E:${sAll.enemyFieldDressings}) | fieldRepairs=${sAll.fieldRepairs} (P:${sAll.playerFieldRepairs}/E:${sAll.enemyFieldRepairs})`);
     console.log(`  MATH CHECK      : mortarHealthyTankKills=${sAll.mortarTankKills} (maxMorTankDmg=${sAll.mortarMaxTankDmg} HP) | rifleOwOnTank=${sAll.rifleOwTank}`);
     console.log(`  EW POS (seed=1) : etalon=(${ewPosEtalon}) | ew_fortress=(${ewPosFortress}) | crossfire=(${ewPosCrossfire}) | roaming_arty=(${ewPosArty}) | elastic=(${ewPosElastic}) | shifted=${ewFortressShifted}`);
     console.log(`  VIOLATIONS      : mortar(<4)=${sAll.mortarV} | shuttle=${sAll.shuttleV} | overlap=${sAll.overlapV} | freezes=${sAll.freezeV}`);
     console.log('═══════════════════════════════════════════════════════════════════════');
 
     const ewPresetSummary = presetSummaries.find((p) => p.presetId === 'ew_fortress')?.summary;
-    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.activeWinPct <= 92.5 && ps.freezeV === 0);
+    const allPresetsPass = presetSummaries.every(({ summary: ps }) => ps.activeWinPct >= 85.0 && ps.activeWinPct <= 92.0 && ps.freezeV === 0);
     const ok =
       elapsedSec <= 35.0 &&
       allPresetsPass &&
@@ -745,7 +765,7 @@ if (!isMainThread) {
       sAll.reserveTriggered > 0 &&
       sAll.ewSuppressed > 0 &&
       sAll.mortarTankKills === 0 &&
-      sAll.mortarMaxTankDmg <= 12 &&
+      sAll.mortarMaxTankDmg <= 11 &&
       sAll.rifleOwTank === 0 &&
       sAll.mortarV === 0 &&
       sAll.shuttleV === 0 &&

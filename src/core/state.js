@@ -235,6 +235,8 @@ export function createInitialState(options = {}) {
     turn: 1,
     phase: 0,
     activeTeam: 'player',
+    _currentTurnOwner: null,
+    lastRecoveryEvents: [],
 
     // Forces & Electronic Battlefield
     units: [],
@@ -310,6 +312,12 @@ export function createInitialState(options = {}) {
       minesLaid: 0,
       minesTriggered: 0,
       resupplies: 0,
+      fieldDressings: 0,
+      fieldRepairs: 0,
+      playerFieldDressings: 0,
+      enemyFieldDressings: 0,
+      playerFieldRepairs: 0,
+      enemyFieldRepairs: 0,
       woundedCount: 0,
       woundedEvacuated: 0,
       woundedLost: 0,
@@ -368,6 +376,8 @@ export function deserializeState(json) {
   parsed.stageHistory = Array.isArray(parsed.stageHistory) ? parsed.stageHistory : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
   parsed.turnSummary = Array.isArray(parsed.turnSummary) ? parsed.turnSummary : [];
+  parsed._currentTurnOwner = parsed._currentTurnOwner || null;
+  parsed.lastRecoveryEvents = Array.isArray(parsed.lastRecoveryEvents) ? parsed.lastRecoveryEvents : [];
   parsed.highlights = parsed.highlights || { move: [], attack: [], recon: [], engineer: [], resupply: [], smoke: [] };
   if (!Array.isArray(parsed.highlights.smoke)) parsed.highlights.smoke = [];
   parsed.hqSupport = parsed.hqSupport || {
@@ -415,6 +425,12 @@ export function deserializeState(json) {
       minesLaid: 0,
       minesTriggered: 0,
       resupplies: 0,
+      fieldDressings: 0,
+      fieldRepairs: 0,
+      playerFieldDressings: 0,
+      enemyFieldDressings: 0,
+      playerFieldRepairs: 0,
+      enemyFieldRepairs: 0,
       woundedCount: 0,
       woundedEvacuated: 0,
       woundedLost: 0,
