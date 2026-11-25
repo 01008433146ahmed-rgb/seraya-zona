@@ -458,6 +458,7 @@ export class GameLoop {
 
   startMatch(launchConfig) {
     const isDemoLaunch = Boolean(launchConfig?.isDemo);
+    this.stopRunRecordingIfActive();
     this.stopCinemaDemo();
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
@@ -1128,29 +1129,23 @@ export class GameLoop {
     if (r?.isDuelCamActive?.() || r3d?.isDuelCamActive?.() || r3d?._reelShotCam) return true;
     if (r?.isStoryMoveCamActive?.() || r3d?.isStoryMoveCamActive?.()) return true;
     if (r?.isCutawayActive?.() || r?.isPipCamActive?.()) return true;
-    if (
-      Array.isArray(r3d?._fx3d) &&
-      r3d._fx3d.some((f) => f && (f.kind === 'projectile' || f.kind === 'missile' || f.kind === 'shell' || f.kind === 'rocket' || f.kind === 'tracer'))
-    ) {
-      return true;
-    }
-    if (Array.isArray(r?.projectiles) && r.projectiles.length > 0) return true;
-    if (originUnitId != null && r3d?._unitMarches?.has(originUnitId)) return true;
     return false;
   }
 
   /**
-   * 0.3s Auto-Switch when a squad exhausts its actions (`ap === 0` without targets/abilities):
-   * Advances within the active Tact first, and when the Tact is empty, smoothly transitions to the next Tact!
+   * ~350ms Auto-Switch when a squad exits Round 1 (`!isPrimaryReady`, e.g. mortar fired with 1/3 AP
+   * or tank stepped to 1/5 AP without firing capability):
+   * Advances within the active Tact / Round 1 first, and when Round 1 empties, highlights End Turn
+   * and switches the bottom button to `Доводка (M) [Tab]` without jumping into Round 2.
    */
-  _scheduleAutoNextSquad(originUnitId, delayMs = 300) {
+  _scheduleAutoNextSquad(originUnitId, delayMs = 350) {
     this._cancelAutoCycleTimer();
     if (this._autoBattle?.active) return;
     if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
     const s = this.state;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
-    const settleMs = Math.max(300, Math.min(390, delayMs || 350));
+    const settleMs = Math.max(280, Math.min(360, delayMs || 350));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -1162,12 +1157,12 @@ export class GameLoop {
       if (cur.pendingCombat) return;
       if (this._isActionCameraOrProjectileBusy(originUnitId)) {
         waitedForActionCam = true;
-        this._autoCycleTimer = setTimeout(attemptSwitch, 120);
+        this._autoCycleTimer = setTimeout(attemptSwitch, 100);
         return;
       }
       if (waitedForActionCam) {
         waitedForActionCam = false;
-        this._autoCycleTimer = setTimeout(attemptSwitch, 300);
+        this._autoCycleTimer = setTimeout(attemptSwitch, 260);
         return;
       }
       if (cur.selectedUnitId !== originUnitId) return;
@@ -1175,6 +1170,8 @@ export class GameLoop {
       const orig = getUnitById(cur, originUnitId);
       const elig = evaluateUnitAutoSwitchEligibility(cur, orig, {
         ...this.uiState,
+        heldUnitIds: this._heldUnitIdsThisTurn,
+        tactState: this._tactState,
         pointerOverAbilityBar: this._pointerOverAbilityBar,
         pointerOverEnemyTile: this._isPointerOverEnemyTile(),
         actionCamBusy: false
@@ -1225,6 +1222,7 @@ export class GameLoop {
   }
 
   returnToMenu() {
+    this.stopRunRecordingIfActive();
     if (this.inGame && this.state && !this.state.over && !this._demoMode) {
       this._autosaveActiveMatch();
     }
@@ -2917,6 +2915,60 @@ export class GameLoop {
     }
   }
 
+  _handleRecoveryEvents(recoveryEvents) {
+    const s = this.state;
+    if (!s || !Array.isArray(recoveryEvents) || recoveryEvents.length === 0) return;
+    const fogP = s.fog?.player;
+    for (let i = 0; i < recoveryEvents.length; i++) {
+      const ev = recoveryEvents[i];
+      if (!ev) continue;
+      const unit = getUnitById(s, ev.unitId);
+      const isVisible =
+        ev.team === 'player' ||
+        Boolean(unit?.spotted || (fogP?.[ev.y]?.[ev.x] === 0 && unit?.concealedFor?.player !== true));
+      if (!isVisible) continue;
+      const uDef = getUnitType(ev.typeId);
+      if (ev.type === 'field_dressing' && (ev.healed || 0) > 0) {
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, '#4ade80', 0, 1700);
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'heal',
+          key: 'log.ev.field_dressing',
+          params: {
+            unitKey: uDef?.nameKey || ev.typeId,
+            x: ev.x,
+            y: ev.y,
+            hpBefore: ev.hpBefore,
+            hpAfter: ev.hpAfter,
+            healed: ev.healed
+          },
+          isTurningPoint: false
+        });
+      } else if (ev.type === 'field_repair' && (ev.healed || 0) > 0) {
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, '#38bdf8', 0, 1700);
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'repair',
+          key: 'log.ev.field_repair',
+          params: {
+            unitKey: uDef?.nameKey || ev.typeId,
+            x: ev.x,
+            y: ev.y,
+            hpBefore: ev.hpBefore,
+            hpAfter: ev.hpAfter,
+            healed: ev.healed,
+            poolBefore: ev.poolBefore,
+            poolAfter: ev.poolAfter,
+            maxPool: ev.maxPool
+          },
+          isTurningPoint: false
+        });
+      }
+    }
+  }
+
   async endPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
     this._cancelAutoCycleTimer();
@@ -2952,6 +3004,8 @@ export class GameLoop {
     let handedBackToPlayer = false;
     let turnIncremented = false;
     try {
+      const playerEndRes = UnitManager.endTeamTurn(this.state, 'player');
+      this._handleRecoveryEvents(playerEndRes?.recoveryEvents);
       try {
         this.ui.updateHud(this.state, this.uiState);
       } catch (hudErr) {
@@ -2971,19 +3025,32 @@ export class GameLoop {
           params: { x: sp0.x, y: sp0.y },
           isTurningPoint: true
         });
-        this.renderer?.spawnFloatingText?.(sp0.x, sp0.y, t(langNow, 'banner.enemy_reserve'), '#f97316', 0);
+        this.renderer?.spawnFloatingText?.(sp0.x, sp0.y, t(langNow, 'banner.enemy_reserve'), '#f97316', 0, 2400);
         this.renderer?.showTacticalAlert?.(
           t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y }),
           'danger',
-          3000,
-          { preserveCoords: true, maxDurationMs: 3200 }
+          3200,
+          { preserveCoords: true, maxDurationMs: 3400 }
         );
-        this.renderer?.spawnReservePing?.(sp0.x, sp0.y, 3000);
+        this.renderer?.spawnReservePing?.(
+          sp0.x,
+          sp0.y,
+          3800,
+          t(langNow, 'banner.enemy_reserve_pin', { x: sp0.x, y: sp0.y })
+        );
+        this.renderer?.glideTo?.(this.state, sp0.x, sp0.y, 320);
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
         const bannerEl = document.getElementById('enemy-turn-banner');
         if (bannerEl) {
           bannerEl.textContent = t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y });
           bannerEl.classList.remove('hidden');
         }
+        try {
+          this.ui.updateHud(this.state, this.uiState);
+        } catch (_) {}
+        const fastReserve = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+        await sleep(fastReserve ? 10 : 1200);
+        if (this._matchSession !== session || !this.inGame || !this.state) return;
       }
       AIController.resetAiQueue(this.state);
 
@@ -3119,6 +3186,10 @@ export class GameLoop {
         handedBackToPlayer = true;
         return;
       }
+
+      // Finalize enemy end-of-turn idle recovery before advancing turn counter
+      const enemyEndRes = UnitManager.endTeamTurn(this.state, 'enemy');
+      this._handleRecoveryEvents(enemyEndRes?.recoveryEvents);
 
       // Begin next player turn
       this.state.turn += 1;
@@ -3717,6 +3788,7 @@ export class GameLoop {
       });
     }
     this._purgeDeadUnitSelectionAndHover();
+    setActionMode(this.state, 'normal');
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -3736,7 +3808,7 @@ export class GameLoop {
         this._finishMatch();
       }
     } else {
-      this._scheduleAutoNextSquad(attacker.uid, 300);
+      this._scheduleAutoNextSquad(attacker.uid, 350);
     }
   }
 
@@ -3965,6 +4037,7 @@ export class GameLoop {
           this._recomputeHighlights();
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
+          this._scheduleAutoNextSquad(su.uid, 350);
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -4011,6 +4084,7 @@ export class GameLoop {
               this._autoFrameSimpleCamera(false);
             }
           }
+          this._scheduleAutoNextSquad(su.uid, 350);
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -4559,7 +4633,7 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 380);
+        else this._scheduleAutoNextSquad(su.uid, 350);
         return;
       }
     }
@@ -7459,9 +7533,16 @@ export class GameLoop {
     return ok;
   }
 
+  stopRunRecordingIfActive() {
+    if (!this._compositeRecorder?.active && !this.uiState?.recordingActive) return false;
+    this.uiState.recordingActive = false;
+    const stopped = Boolean(this._compositeRecorder?.stop?.());
+    return stopped;
+  }
+
   toggleRunRecording() {
     if (this._compositeRecorder?.active) {
-      this._compositeRecorder.stop();
+      this.stopRunRecordingIfActive();
       return false;
     }
     if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
@@ -7472,6 +7553,9 @@ export class GameLoop {
     try {
       audioStream = soundEngine.enableRecordingTap?.() || null;
     } catch (_) {}
+
+    const recScenarioId = this.state?.scenarioId || 'battle';
+    const recSeed = this.state?.rngSeed || 0;
 
     const getContext = () => ({
       state: this.state,
@@ -7509,7 +7593,7 @@ export class GameLoop {
         if (info?.blob && info.blob.size > 0 && !window.__gzSkipRecordDownload) {
           const a = document.createElement('a');
           a.href = url;
-          a.download = `greyzone_run_${this.state?.scenarioId || 'battle'}_s${this.state?.rngSeed || 0}.webm`;
+          a.download = `greyzone_run_${recScenarioId}_s${recSeed}.webm`;
           document.body.appendChild(a);
           a.click();
           setTimeout(() => a.remove(), 120);

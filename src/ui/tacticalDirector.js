@@ -20,7 +20,8 @@ import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js'
 import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
-import { UnitManager } from '../core/units.js';
+import { UnitManager, previewIdleRecovery } from '../core/units.js';
+export { previewIdleRecovery };
 import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js';
 import { getPickupAt, getActivePickups } from './tacticalPickups.js';
 
@@ -1561,6 +1562,25 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   // 0. HARD RULE: Render Hold Position [Q] ONLY while the squad genuinely has AP left (`ap > 0`)!
   // At `ap === 0`, NEVER show Hold Position [Q] so exhausted squads auto-switch cleanly without dead-ending!
   if (rawAp > 0) {
+    const idlePreview = previewIdleRecovery(unit, state);
+    let holdReasonKey = null;
+    let holdReasonParams = null;
+    let isRecoveryHint = false;
+    if (idlePreview?.eligible) {
+      if (idlePreview.kind === 'field_dressing') {
+        holdReasonKey = 'recovery.preview_dressing';
+        holdReasonParams = { hp: idlePreview.healAmount };
+        isRecoveryHint = true;
+      } else if (idlePreview.kind === 'field_repair') {
+        holdReasonKey = 'recovery.preview_repair';
+        holdReasonParams = { hp: idlePreview.healAmount };
+        isRecoveryHint = true;
+      } else if (idlePreview.kind === 'clear_suppression') {
+        holdReasonKey = 'recovery.preview_unsuppress';
+        holdReasonParams = {};
+        isRecoveryHint = true;
+      }
+    }
     specs.push({
       id: 'hold_position',
       labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
@@ -1570,7 +1590,9 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
       hotkeyBadge: 'Q',
       disabled: false,
       shortfall: null,
-      reasonKey: null,
+      reasonKey: holdReasonKey,
+      reasonParams: holdReasonParams,
+      isRecoveryHint,
       cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
       active: isHeld
     });
@@ -2039,7 +2061,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
     return { ...base, canAutoSwitch: !base.pointerBusy && !base.actionCamBusy };
   }
 
-  const meaningful = hasMeaningfulActions(unit, state, uiState);
+  const meaningful = isPrimaryReady(unit, state, uiState);
   const rawAp = unit.ap || 0;
   const hasRemainingStep = rawAp >= 2;
   const moves = hasRemainingStep ? (MapEngine.getReachableTiles(state, unit) || []) : [];
@@ -2050,9 +2072,10 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
     canAttack = targets.length > 0;
   }
 
+  // Once a unit exits Round 1 (`!meaningful`, e.g. mortar fired with 1/3 AP left or tank stepped to 1/5 AP
+  // without fire capability), hovering the just-clicked enemy tile or ability bar must NEVER stall Round 1 auto-switch!
   const canAutoSwitch =
     !base.actionCamBusy &&
-    !base.pointerBusy &&
     !meaningful;
 
   return {

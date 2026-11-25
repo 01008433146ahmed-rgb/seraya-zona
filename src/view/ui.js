@@ -17,7 +17,8 @@ import {
   getEffectiveUnitTact,
   canUnitActInTact,
   canDeferToAmbushTact4,
-  computeInitiativeStripModel
+  computeInitiativeStripModel,
+  previewIdleRecovery
 } from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
@@ -3652,6 +3653,20 @@ export class UIManager {
           }</span>`
         : '';
 
+    const idleRecPreview = u.team === 'player' ? previewIdleRecovery(u, state) : null;
+    const idleRecText = idleRecPreview?.eligible
+      ? idleRecPreview.kind === 'field_dressing'
+        ? t(lang, 'recovery.preview_dressing', { hp: idleRecPreview.healAmount })
+        : idleRecPreview.kind === 'field_repair'
+          ? t(lang, 'recovery.preview_repair', { hp: idleRecPreview.healAmount })
+          : idleRecPreview.kind === 'clear_suppression'
+            ? t(lang, 'recovery.preview_unsuppress')
+            : ''
+      : '';
+    const idleRecTag = idleRecText
+      ? `<span class="tag ${idleRecPreview.kind === 'field_repair' ? 'tag-cyan' : 'tag-green'}" id="insp-idle-recovery">${idleRecText}</span>`
+      : '';
+
     const selfDmgHtml = this._buildDamageBlockHtml(u, lang, {
       isEnemyScan: false,
       canvasId: 'insp-self-dmg-canvas'
@@ -3776,6 +3791,7 @@ export class UIManager {
         ${thermalTag}
         ${deployingTag}
         ${truckLeashTag}
+        ${idleRecTag}
         ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
         ${u.ewActive ? `<span class="tag tag-cyan gloss-term" data-gloss="ew">${t(lang, 'hud.ew_active')}</span>` : ''}
         ${attachmentsHtml}
@@ -3842,9 +3858,21 @@ export class UIManager {
       const isHeld = Boolean(
         heldSet instanceof Set ? heldSet.has(u.uid) : (Array.isArray(heldSet) && heldSet.includes(u.uid))
       );
+      const idleRecAct = previewIdleRecovery(u, state);
+      const holdRecSuffix = idleRecAct?.eligible
+        ? idleRecAct.kind === 'field_dressing'
+          ? ` (${t(lang, 'recovery.preview_dressing', { hp: idleRecAct.healAmount })})`
+          : idleRecAct.kind === 'field_repair'
+            ? ` (${t(lang, 'recovery.preview_repair', { hp: idleRecAct.healAmount })})`
+            : idleRecAct.kind === 'clear_suppression'
+              ? ` (${t(lang, 'recovery.preview_unsuppress')})`
+              : ''
+        : '';
+      const baseHoldLabel = t(lang, isHeld ? 'action.hold_done' : 'action.hold_position');
       actions.push({
         id: 'hold_position',
         labelKey: isHeld ? 'action.hold_done' : 'action.hold_position',
+        labelText: holdRecSuffix ? `${baseHoldLabel}${holdRecSuffix}` : baseHoldLabel,
         cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
       });
     }
@@ -4119,7 +4147,8 @@ export class UIManager {
             const subKey = sp.shortfall.need === 1 ? 'cbar.need_step_one' : 'cbar.need_steps';
             subHtml = `<span class="cbar-sub">${t(lang, subKey, sp.shortfall)}</span>`;
           } else if (sp.reasonKey) {
-            subHtml = `<span class="cbar-sub">${t(lang, sp.reasonKey, sp.reasonParams || {})}</span>`;
+            const recCls = sp.isRecoveryHint ? ' cbar-sub-recovery' : '';
+            subHtml = `<span class="cbar-sub${recCls}">${t(lang, sp.reasonKey, sp.reasonParams || {})}</span>`;
           }
 
           btn.innerHTML = `

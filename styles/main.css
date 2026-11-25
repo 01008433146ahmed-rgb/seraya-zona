@@ -8656,6 +8656,10 @@ button, select {
 #center-ability-bar .cbar-sub {
   font-size: 9.5px;
 }
+#center-ability-bar .cbar-sub.cbar-sub-recovery {
+  color: #4ade80;
+  font-weight: 700;
+}
 
 #praise-toast {
   top: 52px !important;

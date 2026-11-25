@@ -349,8 +349,17 @@ export class CompositeHudRecorder {
   }
 
   stop() {
+    this._active = false;
+    if (this._fallbackTimer) {
+      clearInterval(this._fallbackTimer);
+      this._fallbackTimer = null;
+    }
+    this._lastContextProvider = null;
     if (!this._recorder || this._recorder.state !== 'recording') return false;
     try {
+      if (typeof this._recorder.requestData === 'function') {
+        try { this._recorder.requestData(); } catch {}
+      }
       this._recorder.stop();
       return true;
     } catch {
@@ -364,6 +373,9 @@ export class CompositeHudRecorder {
    */
   renderCompositeFrame(ctxData, force = false) {
     if (!this._active && !force) return;
+    const { state, uiState, renderer, canvas3d, canvas2d } = ctxData || {};
+    // Guard against post-exit/empty-state tail frames (never bake broken "ХОД 1 | СИЛЫ: 0 vs ВРАГ: 0" HUD into WebM!)
+    if (!state || !Array.isArray(state.units) || state.units.length === 0) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!force && now - this._lastFrameMs < REC_FRAME_INTERVAL_MS - 2) return;
     this._lastFrameMs = now;
@@ -372,7 +384,6 @@ export class CompositeHudRecorder {
     const ctx = this._ctx;
     if (!cv || !ctx) return;
 
-    const { state, uiState, renderer, canvas3d, canvas2d } = ctxData || {};
     const W = REC_WIDTH;
     const H = REC_HEIGHT;
 

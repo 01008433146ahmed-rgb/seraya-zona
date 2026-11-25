@@ -5587,8 +5587,9 @@ export class Renderer {
       }
     }
 
-    // 1c-pre. Procedural Pulsing Mobile Reserve Arrival Ping + Clickable Off-Screen Enemy Edge Markers
+    // 1c-pre. Procedural Pulsing Mobile Reserve Arrival Ping + Contrasting Canvas Label + Off-Screen Enemy Edge Markers
     let reservePingActive = false;
+    let reservePingLabel = '';
     if (this._reservePings && this._reservePings.length > 0) {
       const nextPings = [];
       for (let i = 0; i < this._reservePings.length; i++) {
@@ -5601,18 +5602,56 @@ export class Renderer {
         if (!pSp || !pSp.visible) continue;
         const pFrac = clamp(rp.elapsed / Math.max(1, rp.duration), 0, 1);
         const fade = pFrac > 0.8 ? clamp((1 - pFrac) / 0.2, 0, 1) : 1.0;
+        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 12);
         ctx.save();
         ctx.globalAlpha = fade;
+        // Expanding high-contrast tactical alert rings on reserve entry point
         for (let ring = 0; ring < 3; ring++) {
           const phase = (timeSec * 1.45 + ring * 0.33) % 1.0;
-          const rx = 14 + phase * 44;
+          const rx = 16 + phase * 52;
           const ry = rx * 0.56;
-          ctx.strokeStyle = `rgba(249, 115, 22, ${(1 - phase) * 0.95})`;
-          ctx.lineWidth = 2.6 - phase * 1.4;
+          ctx.strokeStyle = ring === 0
+            ? `rgba(239, 68, 68, ${(1 - phase) * 0.98})`
+            : `rgba(251, 146, 60, ${(1 - phase) * 0.96})`;
+          ctx.lineWidth = 3.2 - phase * 1.4;
           ctx.beginPath();
           ctx.ellipse(pSp.x, pSp.y, rx, ry, 0, 0, Math.PI * 2);
           ctx.stroke();
         }
+        // Vertical flare beacon & center anchor dot
+        const grad = ctx.createLinearGradient(pSp.x, pSp.y - 54, pSp.x, pSp.y);
+        grad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+        grad.addColorStop(1, `rgba(239, 68, 68, ${0.85 * pulse})`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(pSp.x, pSp.y - 54);
+        ctx.lineTo(pSp.x, pSp.y);
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(pSp.x, pSp.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Contrasting canvas overlay callout label (guaranteed captured in live view & composite recorder!)
+        const pinLabel = rp.label || t(state?.lang || 'ru', 'banner.enemy_reserve_pin', { x: rp.x, y: rp.y });
+        reservePingLabel = pinLabel;
+        ctx.font = '800 12px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(pinLabel).width;
+        const pw = Math.ceil(tw + 20);
+        const ph = 24;
+        const px = clamp(Math.round(pSp.x - pw * 0.5), 10, Math.max(10, this.viewW - pw - 10));
+        const py = clamp(Math.round(pSp.y - 68), 52, Math.max(52, this.viewH - ph - 48));
+        ctx.fillStyle = 'rgba(69, 10, 10, 0.94)';
+        roundRectPath(ctx, px, py, pw, ph, 5);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${0.85 + 0.15 * pulse})`;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pinLabel, px + pw * 0.5, py + ph * 0.5 + 0.5);
         ctx.restore();
       }
       this._reservePings = nextPings;
@@ -5729,7 +5768,8 @@ export class Renderer {
       unitMarkerStats: this._lastUnitMarkerStats || null,
       offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
       tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
-      reservePingActive
+      reservePingActive,
+      reservePingLabel
     };
 
     // 1c. Screen-Space Badge Collision Solver: vertical anti-overlap across dense clusters (up to 8 target/callout badges, >= 6px Y separation)
@@ -9866,15 +9906,16 @@ export class Renderer {
   }
 
   /**
-   * Spawn a procedural pulsing ground ring ping (e.g. Mobile Reserve flank arrival).
+   * Spawn a procedural pulsing ground ring ping + canvas overlay label (e.g. Mobile Reserve flank arrival).
    */
-  spawnReservePing(x, y, durationMs = 3000) {
+  spawnReservePing(x, y, durationMs = 3600, label = '') {
     if (!this._reservePings) this._reservePings = [];
     this._reservePings.push({
       x,
       y,
+      label: String(label || ''),
       elapsed: 0,
-      duration: Math.max(1200, durationMs || 3000)
+      duration: Math.max(1200, durationMs || 3600)
     });
   }
 
