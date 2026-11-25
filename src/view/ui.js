@@ -3560,6 +3560,16 @@ export class UIManager {
       `
       : '';
 
+    const apPrev = uiState?.hoverApPreview && u.team === 'player' ? uiState.hoverApPreview : null;
+    const apNextPct = apPrev && u.maxAp > 0 ? Math.max(0, Math.min(100, Math.round((apPrev.next / u.maxAp) * 100))) : apPct;
+    const apSpendPct = apPrev ? Math.max(0, apPct - apNextPct) : 0;
+    const apLabelText = apPrev
+      ? `${apLbl} ${apPrev.cur} → ${apPrev.next}${apPrev.isSprint ? ' ⚠' : ''}`
+      : `${apLbl} ${u.ap}/${u.maxAp}`;
+    const apTrackInner = apPrev && apSpendPct > 0
+      ? `<div class="bar-fill" style="width:${apNextPct}%;background:${apPrev.isSprint ? '#f59e0b' : '#22c55e'}"></div><div class="bar-fill bar-fill-spend" style="left:${apNextPct}%;width:${apSpendPct}%;background:${apPrev.isSprint ? 'rgba(245,158,11,0.55)' : 'rgba(52,211,153,0.45)'}"></div>`
+      : `<div class="bar-fill" style="width:${apPct}%;background:#22c55e"></div>`;
+
     let barsHtml = `
       <div class="bar-row">
         <span class="bar-lbl gloss-term" data-gloss="hp">${hpLbl} ${u.hp}/${u.maxHp}</span>
@@ -3567,8 +3577,8 @@ export class UIManager {
       </div>
       ${flasksHtml}
       <div class="bar-row">
-        <span class="bar-lbl gloss-term" data-gloss="ap">${apLbl} ${u.ap}/${u.maxAp}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${apPct}%;background:#22c55e"></div></div>
+        <span class="bar-lbl gloss-term" id="insp-ap-label" data-gloss="ap">${apLabelText}</span>
+        <div class="bar-track" style="position:relative">${apTrackInner}</div>
       </div>
     `;
     if (u.maxAmmo !== null && u.maxAmmo !== undefined) {

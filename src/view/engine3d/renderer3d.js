@@ -2254,10 +2254,10 @@ export class Renderer3D {
     const magT = uiState.coverMagnetTile || null;
     const magSig = magT ? `${magT.x},${magT.y}` : '';
     const mvTierSig = mv.map((m) => `${m.smartTier ? m.smartTier[0] : 'n'}${m.isSprintNoFire ? 's' : ''}${m.canMineAfterMove ? 'm' : ''}`).join('');
-    const arg = uiState.attackRangeGrid || null;
-    const harg = uiState.hoverAttackRangeGrid || null;
+    const arg = isHqMode ? null : (uiState.attackRangeGrid || null);
+    const harg = isHqMode ? null : (uiState.hoverAttackRangeGrid || null);
     const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
-    const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}` : '';
+    const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}:${uiState.hoverSprintNoFire ? 1 : 0}` : '';
     const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}`).join('|');
     const selApSig = sel ? `${sel.ap || 0}:${sel.acted ? 1 : 0}` : '';
     const owThrSig = Array.isArray(uiState.hoverOverwatchThreats)
@@ -2270,7 +2270,7 @@ export class Renderer3D {
       ? `${uiState.hoverArmorShieldProvider.x},${uiState.hoverArmorShieldProvider.y}`
       : '';
     const armShSig = uiState.hoverArmorShielded ? '1' : '0';
-    const fireLine = uiState.hoverFireLine || null;
+    const fireLine = isHqMode ? null : (uiState.hoverFireLine || null);
     const flSig = fireLine ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}` : '';
     const smTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
     const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
@@ -2287,7 +2287,7 @@ export class Renderer3D {
     const S = TILE_WORLD_SIZE;
 
     // 0. Special Ability Ground Range Envelope (Recon UAV / Designator +20% / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
-    if (az) {
+    if (az && !isHqMode) {
       const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
       const isDesig = az.kind === 'recon_designator';
       const cyanFillCol = az.kind === 'resupply'
@@ -2340,8 +2340,8 @@ export class Renderer3D {
     //    - dim_spawn: muted low-contrast asphalt near rear spawn
     //    - forbidden: red-hatched warning block for fragile 2nd-echelon units (Alt+Click override)
     //    - normal / rear_safe: soft clean green
-    const selHasAp = Boolean(sel && sel.alive && (sel.ap || 0) > 0);
-    if (selHasAp || actMode === 'paratroop') {
+    const selHasAp = Boolean(!isHqMode && sel && sel.alive && (sel.ap || 0) > 0);
+    if ((selHasAp || actMode === 'paratroop') && !isHqMode) {
       for (let i = 0; i < mv.length; i++) {
         const m = mv[i];
         const elev = getElevation(state, m.x, m.y);
@@ -2446,8 +2446,8 @@ export class Renderer3D {
     }
 
     // 2c. Pre-Click Blueprint Telemetry: Full Incoming Fire Fan (Overwatch red dashed + Next-Turn orange-red beams) & Armor Shielding green link (0 new textures!)
-    const incomingFan = Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : [];
-    const owListPre = Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : [];
+    const incomingFan = isHqMode ? [] : (Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : []);
+    const owListPre = isHqMode ? [] : (Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : []);
     if (hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
       const hasOw = owListPre.length > 0 || incomingFan.some((f) => f.isOverwatch);
@@ -2575,11 +2575,12 @@ export class Renderer3D {
       appendRangeBorder(arg.borderTiles, isAimFireMode ? [1.0, 0.44, 0.16] : (dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22]), 0.024);
     }
 
-    if (selHasAp && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
-      appendRangeBorder(harg.borderTiles, [0.98, 0.56, 0.16], 0.036);
+    if (!isHqMode && selHasAp && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+      const sprintMuted = Boolean(uiState.hoverSprintNoFire);
+      appendRangeBorder(harg.borderTiles, sprintMuted ? [0.52, 0.56, 0.62] : [0.98, 0.56, 0.16], 0.036);
 
-      // Live sightlines from hovered green move tile to every discovered enemy reachable FROM THERE!
-      if (Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+      // Live sightlines strictly on GREEN move tiles (remainingAp >= fireApCost)! ZERO bright red/orange arcs on amber sprint tiles!
+      if (!sprintMuted && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
         const [ox, oy, oz] = tileToWorld3D(harg.origin.x, harg.origin.y, getElevation(state, harg.origin.x, harg.origin.y));
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];
@@ -2603,7 +2604,7 @@ export class Renderer3D {
     }
 
     // Step 2 Selected Allied Unit Golden Ring + Vertical Golden Chevron Marker (100% procedural geometry, 0 new sampler2D!)
-    if (sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
+    if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
       const goldCol = [1.0, 0.85, 0.18];
       const goldWarm = [1.0, 0.72, 0.12];

@@ -92,6 +92,8 @@ import {
   sortSquadsByTacticalPriority,
   diagnoseBuildingClick,
   buildCenterAbilityBarSpecs,
+  hasMeaningfulActions,
+  getAttackDenialReason,
   evaluateUnitAutoSwitchEligibility,
   shouldSkipSupplyTruckInQueue,
   isFireSupportCrew,
@@ -885,31 +887,12 @@ export class GameLoop {
   }
 
   _unitHasUsefulActionLeft(s, u) {
-    if (!s || !u || !u.alive || u.team !== 'player' || u.embarkedInId != null) return false;
-    if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
-    if (shouldSkipSupplyTruckInQueue(s, u, { conveyorEnabled: this._tactState?.enabled !== false })) return false;
-    const def = getUnitType(u.typeId);
-    if (!def || def.staticObj) return false;
-    if ((u.ap || 0) < 1) return false;
-    // Skip already-fired Tact-2 fire-support crews left with <= 1 AP in 0ms (cannot fire again!)
-    if ((getUnitBaseTact(u) === 2 || isFireSupportCrew(u)) && u.acted && (u.ap || 0) <= 1) return false;
-    const moves = MapEngine.getReachableTiles(s, u) || [];
-    if (moves.length > 0) return true;
-    const barSpecs = buildCenterAbilityBarSpecs(s, u, {
+    if (!s || !u) return false;
+    return hasMeaningfulActions(u, s, {
       ...this.uiState,
-      tactState: { enabled: false }
+      heldUnitIds: this._heldUnitIdsThisTurn,
+      tactState: this._tactState
     });
-    if (barSpecs.some((sp) => !sp.disabled && !sp.isHoldBtn && !sp.isStatusOnly)) return true;
-    if (!u.acted) {
-      const targets = CombatSystem.getValidAttackTargets(s, u) || [];
-      if (targets.length > 0) return true;
-      const zone = getUnitSpecialAbilityZone(s, u);
-      if (zone && (zone.kind === 'recon' || zone.kind === 'rer' || (zone.targetTiles && zone.targetTiles.length > 0))) {
-        return true;
-      }
-      if (def.id === 'ew' && !u.ewActive) return true;
-    }
-    return false;
   }
 
   _getActionableSquadsForTact(s, tactNum) {
@@ -1144,7 +1127,7 @@ export class GameLoop {
     const s = this.state;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
-    const settleMs = Math.max(280, Math.min(340, delayMs || 300));
+    const settleMs = Math.max(320, Math.min(440, delayMs || 380));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -2019,7 +2002,9 @@ export class GameLoop {
       const tTypeId = target?.typeId || 'inf';
       const wDef = getUnitType(wTypeId);
       const tDef = getUnitType(tTypeId);
-      const dmg = Math.max(1, Math.round(ow.damage || 1));
+      const dmg = (ow.hpBefore != null && ow.hpAfter != null)
+        ? Math.max(0, Math.round(ow.hpBefore - ow.hpAfter))
+        : Math.max(0, Math.round(ow.damage || 0));
       const killed = Boolean(ow.killed || (target && (!target.alive || target.hp <= 0)));
       const report = target
         ? damageTracker.recordHit({
@@ -2487,6 +2472,8 @@ export class GameLoop {
     }
     this.uiState.attackRangeGrid = null;
     this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.hoverFireLine = null;
+    this.uiState.hoverApPreview = null;
     this.uiState.hoverPath = null;
     this.uiState.hommStepTrail = null;
     setActionMode(this.state, def.actionMode);
@@ -2949,9 +2936,16 @@ export class GameLoop {
           isTurningPoint: true
         });
         this.renderer?.spawnFloatingText?.(sp0.x, sp0.y, t(langNow, 'banner.enemy_reserve'), '#f97316', 0);
+        this.renderer?.showTacticalAlert?.(
+          t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y }),
+          'danger',
+          3000,
+          { preserveCoords: true, maxDurationMs: 3200 }
+        );
+        this.renderer?.spawnReservePing?.(sp0.x, sp0.y, 3000);
         const bannerEl = document.getElementById('enemy-turn-banner');
         if (bannerEl) {
-          bannerEl.textContent = t(langNow, 'banner.enemy_reserve');
+          bannerEl.textContent = t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y });
           bannerEl.classList.remove('hidden');
         }
       }
@@ -4514,7 +4508,7 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
+        else this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 380);
         return;
       }
     }
@@ -4661,34 +4655,15 @@ export class GameLoop {
     const s = this.state;
     const lang = s.lang;
     soundEngine.playAlert('warn');
-    const rk = preview?.reasonKey || '';
-    const dist = Math.abs(su.x - x) + Math.abs(su.y - y);
-    const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
-    const maxR = rangeInfo?.maxRange ?? suDef?.range ?? 1;
-    const minR = rangeInfo?.minRange ?? suDef?.minRange ?? 0;
 
-    let title = rk ? t(lang, rk, preview?.reasonParams || {}) : t(lang, 'click.out_of_range_t', { need: Math.max(1, dist - maxR) });
-    let advice = '';
-    if (rk === 'combat.no_ammo' || (su.maxAmmo != null && (su.ammo ?? 0) <= 0)) {
-      title = t(lang, 'click.no_ammo_t');
-      advice = t(lang, 'click.no_ammo_a');
-    } else if (rk === 'combat.no_los') {
-      title = t(lang, 'click.no_los_t');
-      advice = t(lang, 'click.no_los_a');
-    } else if (rk === 'combat.too_close' || dist < minR) {
-      title = t(lang, 'click.too_close_t');
-      advice = t(lang, 'click.too_close_a', { min: minR });
-    } else if (rk === 'combat.out_of_range' || dist > maxR) {
-      title = t(lang, 'click.out_of_range_t', { need: Math.max(1, dist - maxR) });
-      advice = t(lang, 'click.out_of_range_a');
-    } else if (rk === 'combat.already_acted' || rk === 'combat.no_ap' || su.acted || (su.ap || 0) < 1) {
-      title = t(lang, 'click.no_ap_t');
-      advice = t(lang, 'click.no_ap_a');
-    } else if (targetEnemy?.typeId === 'hq_bunker') {
+    // Unified strict-priority denial reason shared 1:1 with hover tooltip (no false "too far" at 0 AP & zero duplicate floating+toast spam!)
+    const denial = getAttackDenialReason(s, su, x, y, preview);
+    let title = t(lang, denial.titleKey, denial.reasonParams || {});
+    let advice = t(lang, denial.adviceKey, denial.reasonParams || {});
+    if (denial.reason === 'no_los' && targetEnemy?.typeId === 'hq_bunker' && preview?.reasonKey !== 'fail.no_los') {
       title = t(lang, 'click.hq_capture_t');
       advice = t(lang, 'click.hq_capture_a');
     }
-    this.renderer?.spawnFloatingText(x, y, title, '#ff6b6b', 0);
     this.ui.showClickFeedback(screenX, screenY, title, advice, 'danger');
   }
 
@@ -5418,6 +5393,7 @@ export class GameLoop {
       this.uiState.hoverArmorShieldProvider = null;
       this.uiState.hoverReachableMove = false;
       this.uiState.hoverSprintNoFire = false;
+      this.uiState.hoverApPreview = null;
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
       this.uiState.hoverSmokeTiles = null;
@@ -5441,6 +5417,7 @@ export class GameLoop {
     this.uiState.hoverArmorShieldProvider = null;
     this.uiState.hoverReachableMove = false;
     this.uiState.hoverSprintNoFire = false;
+    this.uiState.hoverApPreview = null;
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
     this.uiState.hoverSmokeTiles = null;
@@ -5538,10 +5515,18 @@ export class GameLoop {
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;
-        // Pre-click blueprint telemetry: Full Incoming Fire Fan, Overwatch danger, Sprint warning & Armor Shielding link at hovered move tile!
+        // Pre-click blueprint telemetry: Full Incoming Fire Fan, path-synced Overwatch danger, AP deduction preview & Armor Shielding link!
         this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
         this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
-        const owThreats = MapEngine.getOverwatchThreatsForTile(s, su, x, y, { visibleOnly: true }) || [];
+        const curApNow = Math.max(0, Math.floor(su.ap || 0));
+        const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
+        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
+          ? { cur: curApNow, next: nextApNow, cost: reach.cost || 0, isSprint: Boolean(reach.isSprintNoFire) }
+          : null;
+        const fullMovePath = Array.isArray(pathRes?.path) && pathRes.path.length >= 2
+          ? pathRes.path
+          : [{ x: su.x, y: su.y }, { x, y }];
+        const owThreats = MapEngine.getOverwatchThreatsForPath(s, su, fullMovePath, { visibleOnly: true }) || [];
         this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
         const owWatcherIds = new Set(owThreats.map((w) => w.watcherId));
         const armorShieldedHere = MapEngine.isArmorShieldedAt(s, su, x, y);
@@ -5784,6 +5769,19 @@ export class GameLoop {
         sy / Math.max(1, rect.height),
         true
       );
+      // Clickable off-screen enemy edge marker: gently pan to off-screen enemies without changing zoom!
+      const edgeHit = this.renderer?.hitTestEdgeEnemyMarker?.(sx, sy);
+      if (edgeHit) {
+        soundEngine.playUiClick();
+        const cam3d = this.renderer?.renderer3d?.camera;
+        const prevDist = cam3d?.userCameraDistance ?? cam3d?.goalDistance ?? null;
+        this.renderer.centerOn(edgeHit.targetX, edgeHit.targetY, this.state, false);
+        if (cam3d && prevDist != null && Number.isFinite(prevDist)) {
+          cam3d.goalDistance = prevDist;
+          cam3d.restoreUserCameraDistance?.();
+        }
+        return;
+      }
       const tile = this._resolveAdviceAwareTile(sx, sy, false);
       if (tile) {
         this._handleMapClick(tile.x, tile.y, sx, sy, { altKey: Boolean(e.altKey) });

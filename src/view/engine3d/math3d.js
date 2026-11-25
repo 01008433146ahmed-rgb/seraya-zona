@@ -666,9 +666,9 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Clamp battle camera goal target so zoom & pitch never drag the top frustum past northern grey void.
+   * Clamp battle camera goal target so zoom, pitch & viewport aspect never drag any frustum edge into grey void.
    */
-  clampGoalToBattlefield(mapW = this.mapW, mapH = this.mapH) {
+  clampGoalToBattlefield(mapW = this.mapW, mapH = this.mapH, viewportW = this._lastViewportW || 1280, viewportH = this._lastViewportH || 720) {
     if (this.bypassBoundsClamp) return;
     const W = Math.max(8, mapW || 18);
     const H = Math.max(8, mapH || 14);
@@ -676,16 +676,23 @@ export class TacticalCamera3D {
     const dist = this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST;
     const yaw = this.goalYaw ?? this.yaw ?? 0;
     const cosY = Math.cos(yaw);
-    const minZ = clamp(S * 1.9 + dist * 0.12 * Math.max(0.2, cosY), 4.8, H * S * 0.44);
-    const maxZ = Math.max(minZ + 1.0, H * S - S * 1.25);
-    const minX = S * 1.5;
-    const maxX = Math.max(minX + 1.0, W * S - S * 1.5);
+    const aspect = clamp((viewportW || 1280) / Math.max(240, viewportH || 720), 1.0, 2.4);
+    const tanHalfFov = Math.tan(((this.fovDeg || 42) * 0.5) * Math.PI / 180);
+    const halfVisX = dist * tanHalfFov * aspect * 0.36;
+    const marginX = clamp(S * 1.8 + halfVisX * 0.52, S * 1.8, W * S * 0.44);
+    const minX = marginX;
+    const maxX = Math.max(minX + 0.5, W * S - marginX);
+    const minZ = clamp(S * 2.1 + dist * 0.22 * Math.max(0.25, cosY), S * 2.1, H * S * 0.45);
+    const southMargin = clamp(S * 1.65 + dist * 0.12, S * 1.65, H * S * 0.42);
+    const maxZ = Math.max(minZ + 0.5, H * S - southMargin);
     this.goalX = clamp(this.goalX, minX, maxX);
     this.goalZ = clamp(this.goalZ, minZ, maxZ);
   }
 
   snapToGoal(viewportW = 1280, viewportH = 720) {
-    this.clampGoalToBattlefield();
+    this._lastViewportW = viewportW || this._lastViewportW || 1280;
+    this._lastViewportH = viewportH || this._lastViewportH || 720;
+    this.clampGoalToBattlefield(this.mapW, this.mapH, this._lastViewportW, this._lastViewportH);
     this.targetX = this.goalX;
     this.targetY = this.goalY;
     this.targetZ = this.goalZ;
@@ -1160,7 +1167,11 @@ export class TacticalCamera3D {
   }
 
   update(dtSec, viewportW, viewportH) {
-    this.clampGoalToBattlefield();
+    if (viewportW && viewportH) {
+      this._lastViewportW = viewportW;
+      this._lastViewportH = viewportH;
+    }
+    this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
     const dt = clamp(dtSec || 0.016, 0.001, 0.08);
     const lambda = 11.5;
     this.targetX = damp(this.targetX, this.goalX, lambda, dt);
