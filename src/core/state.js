@@ -11,6 +11,8 @@ import {
   TIME_OF_DAY,
   FACTIONS,
   AI_DIFFICULTIES,
+  OPERATION_DIFFICULTIES,
+  getOperationDifficulty,
   getScenarioById,
   getTimeOfDayForTurn
 } from './config.js';
@@ -168,9 +170,26 @@ export function createInitialState(options = {}) {
     ? options.aiFaction
     : (scenario?.aiFaction || (playerFaction === 'blue' ? 'red' : 'blue'));
 
+  const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
+    ? options.operationDifficulty
+    : 'advantage';
+  const opDiffDef = getOperationDifficulty(operationDifficulty);
+
   const aiDifficulty = AI_DIFFICULTIES[options.aiDifficulty]
     ? options.aiDifficulty
-    : 'medium';
+    : (opDiffDef.aiDifficulty || 'medium');
+
+  const defaultHqBudget = scenario?.isTutorial
+    ? 150
+    : (scenario?.id === 'free_battle' && operationDifficulty === 'advantage'
+      ? 160
+      : (opDiffDef.hqSupplyBudget ?? 150));
+  const hqSupplyBudget = Number.isFinite(options.hqSupplyBudget)
+    ? options.hqSupplyBudget
+    : defaultHqBudget;
+  const reserveLossRatio = Number.isFinite(options.reserveLossRatio)
+    ? options.reserveLossRatio
+    : (opDiffDef.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
 
   const lang = options.lang === 'en' || options.lang === 'ru' ? options.lang : 'ru';
   const rngSeed = options.rngSeed !== undefined
@@ -207,6 +226,9 @@ export function createInitialState(options = {}) {
     playerFaction,
     aiFaction,
     aiDifficulty,
+    operationDifficulty,
+    hqSupplyBudget,
+    reserveLossRatio,
     budget: options.budget ?? scenario?.budget ?? GAME_CONSTANTS.DEFAULT_BUDGET,
     lang,
 
@@ -366,6 +388,10 @@ export function deserializeState(json) {
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
   parsed.defensePresetMode = parsed.defensePresetMode || 'auto';
   parsed.defensePreset = parsed.defensePreset || 'etalon';
+  parsed.operationDifficulty = OPERATION_DIFFICULTIES[parsed.operationDifficulty] ? parsed.operationDifficulty : 'advantage';
+  const parsedOpDiff = getOperationDifficulty(parsed.operationDifficulty);
+  parsed.hqSupplyBudget = Number.isFinite(parsed.hqSupplyBudget) ? parsed.hqSupplyBudget : (parsedOpDiff.hqSupplyBudget ?? 150);
+  parsed.reserveLossRatio = Number.isFinite(parsed.reserveLossRatio) ? parsed.reserveLossRatio : (parsedOpDiff.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
   parsed.reserveTriggered = Boolean(parsed.reserveTriggered);
   parsed.reserveTriggerTurn = Number.isFinite(parsed.reserveTriggerTurn) ? parsed.reserveTriggerTurn : null;
   parsed.reserveSpawnCoords = Array.isArray(parsed.reserveSpawnCoords) ? parsed.reserveSpawnCoords : [];

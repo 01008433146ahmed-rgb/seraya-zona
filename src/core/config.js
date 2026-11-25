@@ -1687,6 +1687,82 @@ export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
   Object.freeze({ id: 'supply_truck', n: 1 })
 ]);
 
+export const OPERATION_DIFFICULTY_IDS = Object.freeze(['advantage', 'parity', 'minority']);
+
+export const OPERATION_DIFFICULTIES = Object.freeze({
+  advantage: Object.freeze({
+    id: 'advantage',
+    nameKey: 'opdiff.advantage.name',
+    shortKey: 'opdiff.advantage.short',
+    descKey: 'opdiff.advantage.desc',
+    summaryKey: 'opdiff.advantage.summary',
+    aiDifficulty: 'medium',
+    hqSupplyBudget: 150,
+    playerSupplyPool: 6,
+    playerAmmoDelta: 0,
+    playerSmokeDelta: 0,
+    playerRosterRemove: Object.freeze([]),
+    enemyRosterAddGlobal: Object.freeze([]),
+    enemyRosterAddByPreset: Object.freeze({}),
+    reserveLossRatio: 0.45,
+    reserveExtraUnits: Object.freeze([]),
+    reserveExtraUnitsByPreset: Object.freeze({}),
+    reserveTankBonus: 0
+  }),
+  parity: Object.freeze({
+    id: 'parity',
+    nameKey: 'opdiff.parity.name',
+    shortKey: 'opdiff.parity.short',
+    descKey: 'opdiff.parity.desc',
+    summaryKey: 'opdiff.parity.summary',
+    aiDifficulty: 'hard',
+    hqSupplyBudget: 100,
+    playerSupplyPool: 5,
+    playerAmmoDelta: -1,
+    playerSmokeDelta: 0,
+    playerRosterRemove: Object.freeze([Object.freeze({ id: 'apc', n: 1 })]),
+    enemyRosterAddGlobal: Object.freeze([]),
+    enemyRosterAddByPreset: Object.freeze({
+      crossfire_atgm: Object.freeze([Object.freeze({ id: 'atg', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      ew_fortress: Object.freeze([Object.freeze({ id: 'atg', n: 1 })]),
+      roaming_arty: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      elastic_defense: Object.freeze([Object.freeze({ id: 'atg', n: 1 })])
+    }),
+    reserveLossRatio: 0.36,
+    reserveExtraUnits: Object.freeze([]),
+    reserveExtraUnitsByPreset: Object.freeze({}),
+    reserveTankBonus: 0.35
+  }),
+  minority: Object.freeze({
+    id: 'minority',
+    nameKey: 'opdiff.minority.name',
+    shortKey: 'opdiff.minority.short',
+    descKey: 'opdiff.minority.desc',
+    summaryKey: 'opdiff.minority.summary',
+    aiDifficulty: 'hard',
+    hqSupplyBudget: 90,
+    playerSupplyPool: 4,
+    playerAmmoDelta: -1,
+    playerSmokeDelta: 0,
+    playerRosterRemove: Object.freeze([Object.freeze({ id: 'tnk', n: 1 })]),
+    enemyRosterAddGlobal: Object.freeze([]),
+    enemyRosterAddByPreset: Object.freeze({
+      crossfire_atgm: Object.freeze([Object.freeze({ id: 'tnk', n: 1 }), Object.freeze({ id: 'atg', n: 1 })]),
+      ew_fortress: Object.freeze([Object.freeze({ id: 'atg', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      roaming_arty: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'inf', n: 1 })]),
+      elastic_defense: Object.freeze([Object.freeze({ id: 'apc', n: 1 }), Object.freeze({ id: 'atg', n: 1 })])
+    }),
+    reserveLossRatio: 0.30,
+    reserveExtraUnits: Object.freeze([]),
+    reserveExtraUnitsByPreset: Object.freeze({}),
+    reserveTankBonus: 0.55
+  })
+});
+
+export function getOperationDifficulty(id) {
+  return OPERATION_DIFFICULTIES[id] || OPERATION_DIFFICULTIES.advantage;
+}
+
 export const PROCEDURAL_DEFENSE_PRESETS = Object.freeze([
   'crossfire_atgm',
   'ew_fortress',

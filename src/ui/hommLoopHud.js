@@ -26,6 +26,7 @@ const hommRegistry = new WeakMap();
 
 function computeInitialSupplyBudget(state) {
   if (!state) return 140;
+  if (Number.isFinite(state.hqSupplyBudget)) return state.hqSupplyBudget;
   if (state.scenario?.isTutorial) return 150;
   const scId = state.scenarioId || '';
   if (scId === 'bakhmut' || scId === 'mariupol' || scId === 'avdiivka') return 150;

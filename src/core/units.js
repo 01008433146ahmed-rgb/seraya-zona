@@ -18,6 +18,8 @@ import {
   K9_CALLSIGNS,
   UNIT_LIST,
   AI_DIFFICULTIES,
+  OPERATION_DIFFICULTIES,
+  getOperationDifficulty,
   DRILL_CONFIG,
   DEFENSE_PRESETS,
   PROCEDURAL_DEFENSE_PRESETS,
@@ -1262,6 +1264,51 @@ function placeTutorialForces(state) {
   return false;
 }
 
+/**
+ * Apply pure tactical difficulty adjustments (roster delta ONLY — never synthetic HP/armor inflation)
+ * for the `(presetId, operationDifficulty)` factory.
+ */
+export function applyOperationDifficultyToRosters(playerList, enemyList, presetId, operationDifficultyId = 'advantage', opts = {}) {
+  const opDiff = getOperationDifficulty(operationDifficultyId);
+  const pMap = new Map();
+  for (const it of playerList || []) {
+    if (it && it.id && it.n > 0) pMap.set(it.id, (pMap.get(it.id) || 0) + it.n);
+  }
+  const eMap = new Map();
+  for (const it of enemyList || []) {
+    if (it && it.id && it.n > 0) eMap.set(it.id, (eMap.get(it.id) || 0) + it.n);
+  }
+
+  if (opDiff.id !== 'advantage') {
+    if (!opts.lockPlayerRoster) {
+      for (const rem of opDiff.playerRosterRemove || []) {
+        const cur = pMap.get(rem.id) || 0;
+        const next = Math.max(0, cur - (rem.n || 0));
+        if (next > 0) pMap.set(rem.id, next);
+        else pMap.delete(rem.id);
+      }
+    }
+    if (!opts.lockEnemyRoster) {
+      for (const add of opDiff.enemyRosterAddGlobal || []) {
+        if (add && add.id && add.n > 0) {
+          eMap.set(add.id, (eMap.get(add.id) || 0) + add.n);
+        }
+      }
+      const presetAdds = opDiff.enemyRosterAddByPreset?.[presetId] || [];
+      for (const add of presetAdds) {
+        if (add && add.id && add.n > 0) {
+          eMap.set(add.id, (eMap.get(add.id) || 0) + add.n);
+        }
+      }
+    }
+  }
+
+  return {
+    playerList: Array.from(pMap.entries()).map(([id, n]) => ({ id, n })),
+    enemyList: Array.from(eMap.entries()).map(([id, n]) => ({ id, n }))
+  };
+}
+
 export function spawnScenarioForces(state, playerSelection = null, loadoutOptions = null) {
   state.units = [];
   state.nextUnitId = 1;
@@ -1386,6 +1433,17 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     );
   }
 
+  const opDiffId = state.operationDifficulty || 'advantage';
+  const opDiff = getOperationDifficulty(opDiffId);
+  if (isProceduralEligible && opDiff.id !== 'advantage') {
+    const adjusted = applyOperationDifficultyToRosters(playerList, enemyList, activePreset, opDiff.id, {
+      lockPlayerRoster: Boolean(loadoutOptions?.lockPlayerRoster),
+      lockEnemyRoster: Boolean(loadoutOptions?.lockEnemyRoster)
+    });
+    playerList = adjusted.playerList;
+    enemyList = adjusted.enemyList;
+  }
+
   if (state.scenarioId === 'bridgehead_2026') {
     state.opStage = 1;
   }
@@ -1439,6 +1497,21 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
         const pos = findSpawnTileForUnit(state, uType, team, presetOpts);
         if (pos) {
           const u = createUnit(state, entry.id, team, pos.x, pos.y);
+          if (team === 'player' && isProceduralEligible && opDiff.id !== 'advantage') {
+            if (u.typeId === 'supply_truck' && Number.isFinite(opDiff.playerSupplyPool)) {
+              u.supplyPool = opDiff.playerSupplyPool;
+              u.maxSupplyPool = opDiff.playerSupplyPool;
+              u.resupplyCharges = opDiff.playerSupplyPool;
+              u.maxResupplyCharges = opDiff.playerSupplyPool;
+            }
+            if ((opDiff.playerAmmoDelta || 0) < 0 && typeof u.ammo === 'number' && u.ammo > 1) {
+              u.ammo = Math.max(1, u.ammo + opDiff.playerAmmoDelta);
+            }
+            if ((opDiff.playerSmokeDelta || 0) < 0 && typeof u.smokeCharges === 'number' && u.smokeCharges > 1) {
+              u.smokeCharges = Math.max(1, u.smokeCharges + opDiff.playerSmokeDelta);
+              u.maxSmokeCharges = Math.max(1, u.smokeCharges);
+            }
+          }
           if (team === 'enemy' && activePreset === 'roaming_arty' && entry.id === 'mrl') {
             u.deployCooldownLeft = 1; // Roaming MLRS ready from Turn 2!
           }
@@ -3731,22 +3804,28 @@ export function checkAndTriggerMobileReserve(state) {
   });
   const enteredFarThird = playerCombat.some((u) => u.y <= farThirdY);
 
-  const lossThreshold = GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45;
+  const opDiff = getOperationDifficulty(state.operationDifficulty || 'advantage');
+  const lossThreshold = Number.isFinite(state.reserveLossRatio)
+    ? state.reserveLossRatio
+    : (opDiff.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
   if (lostRatio < lossThreshold && !enteredFarThird) {
     return empty;
   }
 
   const w = state.width || 18;
   const h = state.height || 14;
-  // Choose vehicle type deterministically via core PRNG: balanced per defense preset so all 4 sit comfortably in 85..92% active winrate
-  const tankReserveChance =
+  // Choose vehicle type deterministically via core PRNG: balanced per defense preset + operation difficulty
+  const baseTankReserveChance =
     state.defensePreset === 'crossfire_atgm'
       ? 0.72
-      : (state.defensePreset === 'ew_fortress' || state.defensePreset === 'elastic_defense')
-        ? 0.40
-        : state.defensePreset === 'roaming_arty'
-          ? 0.05
-          : 0.25;
+      : state.defensePreset === 'ew_fortress'
+        ? 0.80
+        : state.defensePreset === 'elastic_defense'
+          ? 0.62
+          : state.defensePreset === 'roaming_arty'
+            ? 0.35
+            : 0.25;
+  const tankReserveChance = Math.min(1, baseTankReserveChance + (opDiff.reserveTankBonus || 0));
   const preferTank = nextRand(state) < tankReserveChance;
   const vehTypeId = preferTank ? 'tnk' : 'apc';
   const vehType = getUnitType(vehTypeId);
@@ -3819,6 +3898,41 @@ export function checkAndTriggerMobileReserve(state) {
     spawned.push(ass);
   }
 
+  // Extra mobile reserve reinforcements for higher operation difficulties (parity / minority)
+  const extraReserveTypes = [
+    ...(opDiff.reserveExtraUnits || []),
+    ...(opDiff.reserveExtraUnitsByPreset?.[state.defensePreset] || [])
+  ];
+  for (let ei = 0; ei < extraReserveTypes.length; ei++) {
+    const exTypeId = extraReserveTypes[ei];
+    const exType = getUnitType(exTypeId);
+    if (!exType) continue;
+    let bestExPos = null;
+    let bestExScore = -Infinity;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d < 1 || d > 3) continue;
+        const nx = bestVehPos.x + dx;
+        const ny = bestVehPos.y + dy;
+        if (!canPlaceOnTile(state, exType, 'enemy', nx, ny)) continue;
+        const tl = getTile(state, nx, ny);
+        const terr = tl ? TERRAIN[tl.type] : null;
+        const sc = (d === 1 ? 45 : d === 2 ? 25 : 10) + ((terr?.cover || 0) * 50) + (tl?.type === 'road' ? 22 : 0) + nextRand(state) * 0.5;
+        if (sc > bestExScore) {
+          bestExScore = sc;
+          bestExPos = { x: nx, y: ny };
+        }
+      }
+    }
+    if (bestExPos) {
+      const exUnit = createUnit(state, exTypeId, 'enemy', bestExPos.x, bestExPos.y);
+      exUnit.isReserve = true;
+      state.units.push(exUnit);
+      spawned.push(exUnit);
+    }
+  }
+
   state.reserveTriggered = true;
   state.reserveTriggerTurn = state.turn || 1;
   state.reserveSpawnCoords = spawned.map((u) => ({ uid: u.uid, typeId: u.typeId, x: u.x, y: u.y }));
@@ -3855,9 +3969,19 @@ export function checkAndTriggerMobileReserve(state) {
  */
 export function createScenarioBattle(options = {}) {
   const scenarioId = options.scenarioId || 'bakhmut';
+  const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
+    ? options.operationDifficulty
+    : 'advantage';
+  const opDiffDef = getOperationDifficulty(operationDifficulty);
+  const resolvedAiDifficulty = options.operationDifficulty
+    ? (options.aiDifficultyOverride || opDiffDef.aiDifficulty || 'medium')
+    : (options.aiDifficulty ?? options.difficulty ?? opDiffDef.aiDifficulty ?? 'medium');
+
   const state = createInitialState({
     scenarioId,
-    aiDifficulty: options.aiDifficulty ?? options.difficulty ?? 'medium',
+    operationDifficulty,
+    aiDifficulty: resolvedAiDifficulty,
+    hqSupplyBudget: options.hqSupplyBudget,
     weather: options.weather,
     playerFaction: options.playerFaction,
     loadoutAttachments: options.attachments || options.loadoutAttachments || {},
@@ -3896,6 +4020,7 @@ export function createScenarioBattle(options = {}) {
     commander: options.commander || null,
     attachments: options.attachments || options.loadoutAttachments || {},
     defensePreset: state.defensePresetMode,
+    lockPlayerRoster: Boolean(options.customSelection || options.playerSelection),
     lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
 
@@ -3905,6 +4030,7 @@ export function createScenarioBattle(options = {}) {
 
 export const UnitManager = Object.freeze({
   createScenarioBattle,
+  applyOperationDifficultyToRosters,
   createUnit,
   buildCommanderBattlegroup,
   spawnScenarioForces,

@@ -2574,6 +2574,189 @@ export function hasCombatCapableForces(state, team = 'player') {
   });
 }
 
+/**
+ * Pure deterministic victory progress & defense-collapse evaluator (`src/core/`).
+ * Returns concrete numbers toward victory (key points / HQ, remaining combat-capable threats,
+ * collapse percentage 0..100, and concise battle stage key) without mutating state.
+ * @param {object} state
+ * @returns {object}
+ */
+export function getVictoryProgress(state) {
+  if (!state) {
+    return {
+      over: false,
+      winner: null,
+      keyPointsCaptured: 0,
+      keyPointsTotal: 0,
+      keyPointsRemaining: 0,
+      hqExists: false,
+      hqAlive: false,
+      hqHp: 0,
+      hqMaxHp: 0,
+      hqHpPct: null,
+      hqThresholdPct: 45,
+      enemyInitial: 0,
+      enemyAlive: 0,
+      enemyThreatsAlive: 0,
+      enemiesToCollapse: 0,
+      reservePending: false,
+      isBrokenLoneSurvivor: false,
+      defenseForcesBroken: false,
+      collapsePct: 0,
+      stage: 'opening',
+      stageKey: 'victory_progress.stage.opening'
+    };
+  }
+
+  const allUnits = Array.isArray(state.units) ? state.units : [];
+  const enemyHq = getTeamHqUnit(state, 'enemy');
+  const enemyHasTruck = allUnits.some(
+    (u) =>
+      u &&
+      u.alive &&
+      u.team === 'enemy' &&
+      u.embarkedInId == null &&
+      u.typeId === 'supply_truck' &&
+      (u.supplyPool == null || u.supplyPool > 0) &&
+      (u.resupplyCharges == null || u.resupplyCharges > 0)
+  );
+  const playerHasTruck = allUnits.some(
+    (u) =>
+      u &&
+      u.alive &&
+      u.team === 'player' &&
+      u.embarkedInId == null &&
+      u.typeId === 'supply_truck' &&
+      (u.supplyPool == null || u.supplyPool > 0) &&
+      (u.resupplyCharges == null || u.resupplyCharges > 0)
+  );
+
+  const isCombatThreat = (u, hasTruck) => {
+    if (!u || !u.alive || u.embarkedInId != null) return false;
+    if (u.typeId === 'hq_bunker' || u.typeId === 'for' || u.typeId === 'supply_truck' || u.typeId === 'rec' || u.typeId === 'ew') {
+      return false;
+    }
+    const def = getTypeDef(u);
+    if (!def || def.staticObj || def.category === 'recon' || (def.damage || 0) <= 0) return false;
+    const hasAmmo = u.ammo === null || u.ammo === undefined || u.ammo > 0;
+    const hasBattery = u.battery === null || u.battery === undefined || u.battery > 0;
+    return (hasAmmo && hasBattery) || hasTruck;
+  };
+
+  const enemyCombatAll = allUnits.filter(
+    (u) => u && u.team === 'enemy' && u.typeId !== 'hq_bunker' && u.typeId !== 'for'
+  );
+  const enemyMobileAlive = enemyCombatAll.filter((u) => u.alive);
+  const enemyThreats = enemyMobileAlive.filter((u) => isCombatThreat(u, enemyHasTruck));
+  const playerCombatAlive = allUnits.filter(
+    (u) => u && u.team === 'player' && isCombatThreat(u, playerHasTruck)
+  ).length;
+
+  const isReserveEligible =
+    !state.scenario?.isTutorial &&
+    !state.scenario?.isPuzzle &&
+    state.scenarioId !== 'training_ground' &&
+    (state.initialEnemyCombatCount || 0) >= 4;
+  const reservePending = Boolean(isReserveEligible && !state.reserveTriggered);
+
+  let isBrokenLoneSurvivor = false;
+  if (!reservePending && enemyMobileAlive.length === 1 && playerCombatAlive >= 3) {
+    const lone = enemyMobileAlive[0];
+    const loneHpRatio = (lone.hp || 0) / Math.max(1, lone.maxHp || 1);
+    const loneIsThreat = isCombatThreat(lone, enemyHasTruck);
+    if (!loneIsThreat || loneHpRatio <= 0.35) {
+      isBrokenLoneSurvivor = true;
+    }
+  }
+
+  const defenseForcesBroken = !reservePending && (enemyThreats.length === 0 || isBrokenLoneSurvivor);
+  const enemiesToCollapse = state.over && state.winner === 'player'
+    ? 0
+    : (defenseForcesBroken ? 0 : enemyThreats.length);
+
+  // Key points / HQ tracking
+  const vc = state.scenario?.victoryCondition;
+  const isCaptureObjective = vc?.type === 'capture' || vc?.type === 'reach_objective';
+  const hqExists = Boolean(enemyHq);
+  const hqAlive = Boolean(enemyHq && enemyHq.alive);
+  const hqMaxHp = hqExists ? Math.max(1, enemyHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) : 0;
+  const hqHp = hqAlive ? Math.max(0, Math.round(enemyHq.hp || 0)) : 0;
+  const hqHpPct = hqExists ? (hqAlive ? Math.round((hqHp / hqMaxHp) * 100) : 0) : null;
+  const hqThresholdPct = 45;
+
+  let keyPointsTotal = 0;
+  let keyPointsCaptured = 0;
+  if (isCaptureObjective) {
+    keyPointsTotal = 1;
+    keyPointsCaptured = state.over && state.winner === 'player' ? 1 : 0;
+  } else if (hqExists) {
+    keyPointsTotal = 1;
+    keyPointsCaptured = hqAlive ? 0 : 1;
+  }
+  const keyPointsRemaining = Math.max(0, keyPointsTotal - keyPointsCaptured);
+
+  // Collapse percentage (0..100%)
+  const enemyInitial = Math.max(state.initialEnemyCombatCount || 0, enemyCombatAll.length);
+  const enemyDestroyed = Math.max(0, enemyCombatAll.length - enemyMobileAlive.length);
+  let collapsePct = 0;
+  if (state.over && state.winner === 'player') {
+    collapsePct = 100;
+  } else if (hqExists && !hqAlive) {
+    collapsePct = 100;
+  } else {
+    const effectiveTotal = Math.max(1, enemyCombatAll.length + (reservePending ? 2 : 0));
+    const forceRatio = defenseForcesBroken
+      ? 1.0
+      : Math.max(0, Math.min(1, enemyDestroyed / effectiveTotal));
+    if (hqExists) {
+      const hqDmgProgress = Math.max(0, Math.min(1, (100 - (hqHpPct ?? 100)) / (100 - hqThresholdPct)));
+      collapsePct = Math.round(forceRatio * 72 + hqDmgProgress * 28);
+    } else {
+      collapsePct = Math.round(forceRatio * 100);
+    }
+    if (!state.over) {
+      collapsePct = Math.max(0, Math.min(99, collapsePct));
+    }
+  }
+
+  let stage = 'opening';
+  if (state.over) {
+    stage = state.winner === 'player' ? 'victory' : 'defeat';
+  } else if (collapsePct >= 82 || (defenseForcesBroken && (!hqExists || (hqHpPct ?? 100) <= 60)) || enemiesToCollapse <= 1) {
+    stage = 'endgame';
+  } else if (collapsePct >= 55) {
+    stage = 'breakthrough';
+  } else if (collapsePct >= 28) {
+    stage = 'pressure';
+  } else if (collapsePct >= 8 || (state.turn || 1) >= 2) {
+    stage = 'engagement';
+  }
+
+  return {
+    over: Boolean(state.over),
+    winner: state.winner || null,
+    keyPointsCaptured,
+    keyPointsTotal,
+    keyPointsRemaining,
+    hqExists,
+    hqAlive,
+    hqHp,
+    hqMaxHp,
+    hqHpPct,
+    hqThresholdPct,
+    enemyInitial,
+    enemyAlive: enemyMobileAlive.length,
+    enemyThreatsAlive: enemyThreats.length,
+    enemiesToCollapse,
+    reservePending,
+    isBrokenLoneSurvivor,
+    defenseForcesBroken,
+    collapsePct,
+    stage,
+    stageKey: `victory_progress.stage.${stage}`
+  };
+}
+
 export function checkVictory(state) {
   if (!state) return { over: false, winner: null, winReasonKey: null };
   if (state.over) {
@@ -2642,7 +2825,50 @@ export function checkVictory(state) {
     winner = 'enemy';
     winReasonKey = 'summary.defeat_elim';
   } else {
-    if (vc?.type === 'hold_turns' && vc.turns && state.turn > vc.turns) {
+    // Pure core anti-drag defense collapse rule (prevents 4-5 empty fog-hunting turns when enemy has no combat threats left)
+    if (
+      !state.scenario?.isPuzzle &&
+      !state.scenario?.isTutorial &&
+      state.scenarioId !== 'training_ground'
+    ) {
+      const prog = getVictoryProgress(state);
+      if (prog.defenseForcesBroken) {
+        const enemyFortsAlive = enemyAlive.some((u) => u.typeId === 'for');
+        if ((!enemyHq || !enemyHq.alive) && !enemyFortsAlive) {
+          over = true;
+          winner = 'player';
+          winReasonKey = 'summary.victory_collapse';
+        } else if (enemyHq && enemyHq.alive && !enemyFortsAlive) {
+          const maxHp = Math.max(1, enemyHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450);
+          const hqRatio = (enemyHq.hp || 0) / maxHp;
+          const groundAllies = playerAlive.filter((u) => {
+            if (!u || !u.alive || u.embarkedInId != null) return false;
+            const d = getTypeDef(u);
+            if (!d || d.staticObj || d.chassis === 'air_low' || d.chassis === 'air_high' || d.chassis === 'naval') return false;
+            return u.typeId !== 'rec' && u.typeId !== 'supply_truck';
+          });
+          const nearHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 4).length;
+          const encircleHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 5).length;
+          const turnNow = state.turn || 1;
+          const hqCollapses =
+            hqRatio <= 0.15 ||
+            (turnNow >= 8 && hqRatio <= 0.45 && nearHq >= 1) ||
+            (turnNow >= 9 && prog.enemyAlive === 0 && hqRatio <= 0.45) ||
+            (turnNow >= 9 && hqRatio <= 0.50 && nearHq >= 1) ||
+            (turnNow >= 10 && encircleHq >= 2 && hqRatio <= 0.68);
+          if (hqCollapses) {
+            enemyHq.hp = 0;
+            enemyHq.alive = false;
+            enemyHq.captured = true;
+            over = true;
+            winner = 'player';
+            winReasonKey = 'summary.victory_hq_captured';
+          }
+        }
+      }
+    }
+
+    if (!over && vc?.type === 'hold_turns' && vc.turns && state.turn > vc.turns) {
       over = true;
       winner = 'player';
       winReasonKey = 'gameover.victory';
@@ -2820,5 +3046,6 @@ export const CombatSystem = Object.freeze({
   executeHqSupport,
   getUnitRelationships,
   hasCombatCapableForces,
+  getVictoryProgress,
   checkVictory
 });
