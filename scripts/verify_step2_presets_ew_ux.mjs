@@ -2048,6 +2048,248 @@ async function main() {
       dedup: { contactReveals: step31Check.dedupDbg.contactRevealCount, overlaps: step31Check.dedupDbg.overlapCount }
     }));
 
+    // 4.11. Verify Step 3.2:
+    //   - Symmetric field-dressing medkit limit in state (charge consumption & strict block at 0 for both player & enemy + inspector badge)
+    //   - Expanded 3D zoom-out ceiling (MAX_TACTICAL_DIST ~90 > old 74), simultaneous dual-flank view in Bakhmut,
+    //     dynamic corner clamp with zero grey void outside terrain skirt, SE corner unit unclipped,
+    //     exact 3D raycast accuracy on 4 spread tiles, and Step 3.1 AABB/depthTest preserved at max zoom-out!
+    const step32Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      const r3d = r?.renderer3d;
+      const cam = r3d?.camera;
+      const { UnitManager, previewIdleRecovery } = await import('/src/core/units.js');
+      const { GAME_CONSTANTS } = await import('/src/core/config.js');
+      const { MAX_TACTICAL_DIST, TILE_WORLD_SIZE } = await import('/src/view/engine3d/math3d.js');
+      const wait3 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))));
+
+      // A. Symmetric field dressing medkit limit on isolated JSON-cloned state
+      const clone = JSON.parse(JSON.stringify(s));
+      const pInf = clone.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const eInf = clone.units.find((u) => u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      for (const u of clone.units) {
+        if (!u.alive) continue;
+        if (u.uid !== pInf?.uid && u.uid !== eInf?.uid) {
+          u.x = u.team === 'enemy' ? 0 : clone.width - 1;
+          u.y = u.team === 'enemy' ? 0 : clone.height - 1;
+        }
+      }
+      const expectedCharges = GAME_CONSTANTS.IDLE_FIELD_DRESSING_CHARGES ?? 1;
+      let playerInitial = -1;
+      let playerAfterSpend = -1;
+      let playerExhaustedBlocked = false;
+      let playerExhaustedReason = null;
+      let playerExhaustedHpStayed = false;
+      let enemyInitial = -1;
+      let enemyExhaustedBlocked = false;
+      let enemyExhaustedHpStayed = false;
+
+      if (pInf && eInf) {
+        clone.grid[8][4].type = 'building';
+        clone.grid[2][4].type = 'building';
+        pInf.x = 4; pInf.y = 8; pInf.maxHp = 80; pInf.hp = 40; pInf.inSupply = true; pInf.suppressed = false; pInf.status = 'combat_ready';
+        eInf.x = 4; eInf.y = 2; eInf.maxHp = 80; eInf.hp = 40; eInf.inSupply = true; eInf.suppressed = false; eInf.status = 'combat_ready';
+        playerInitial = pInf.fieldDressingsLeft;
+        enemyInitial = eInf.fieldDressingsLeft;
+
+        for (let k = 0; k < expectedCharges; k++) {
+          pInf.hp = 40;
+          pInf.acted = false; pInf.moved = false; pInf.attacked = false; pInf.didActionThisTurn = false; pInf.overwatchUsedThisTurn = false;
+          UnitManager.endTeamTurn(clone, 'player');
+        }
+        playerAfterSpend = pInf.fieldDressingsLeft;
+        pInf.hp = 40;
+        pInf.acted = false; pInf.moved = false; pInf.attacked = false; pInf.didActionThisTurn = false; pInf.overwatchUsedThisTurn = false;
+        const pExPrev = previewIdleRecovery(pInf, clone);
+        playerExhaustedBlocked = !pExPrev.eligible;
+        playerExhaustedReason = pExPrev.reason;
+        UnitManager.endTeamTurn(clone, 'player');
+        playerExhaustedHpStayed = pInf.hp === 40 && pInf.fieldDressingsLeft === 0;
+
+        for (let k = 0; k < expectedCharges; k++) {
+          eInf.hp = 40;
+          eInf.acted = false; eInf.moved = false; eInf.attacked = false; eInf.didActionThisTurn = false; eInf.overwatchUsedThisTurn = false;
+          UnitManager.endTeamTurn(clone, 'enemy');
+        }
+        eInf.hp = 40;
+        eInf.acted = false; eInf.moved = false; eInf.attacked = false; eInf.didActionThisTurn = false; eInf.overwatchUsedThisTurn = false;
+        const eExPrev = previewIdleRecovery(eInf, clone);
+        enemyExhaustedBlocked = !eExPrev.eligible && eExPrev.reason === 'no_medkits';
+        UnitManager.endTeamTurn(clone, 'enemy');
+        enemyExhaustedHpStayed = eInf.hp === 40 && eInf.fieldDressingsLeft === 0;
+      }
+
+      // Live inspector medkit badge check
+      const liveInf = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      let medkitTagText = '';
+      if (liveInf) {
+        loop.selectUnitById(liveInf.uid, { noCamera: true });
+        loop.ui.updateHud(s, loop.uiState);
+        medkitTagText = document.getElementById('insp-medkits-tag')?.textContent || '';
+      }
+
+      // B. Expanded zoom-out ceiling, dual-flank visibility, dynamic clamp, zero grey void, SE unclipped & exact raycast!
+      const cvW = r3d?.viewW || 866;
+      const cvH = r3d?.viewH || 676;
+      const savedCam = cam ? { x: cam.goalX, z: cam.goalZ, dist: cam.goalDistance, userDist: cam.userCameraDistance, yaw: cam.goalYaw } : null;
+      let zoomedOutDist = 0;
+      let bothFlanksVisible = false;
+      let seUnitVisibleAtMaxZoom = false;
+      let seUnitScreenMaxZoom = null;
+      let panClampedCenterOk = false;
+      let allFourCornersOnTerrainSkirt = false;
+      let raycastAllExact = false;
+      let raycastResults = [];
+      let maxZoomOverlaps = -1;
+      let maxZoomDepthTest = false;
+      let maxZoomLuma = { avgLuma: 0, nonBlackPct: 0 };
+
+      if (cam && r3d) {
+        cam.goalYaw = 0;
+        cam.setUserCameraDistance(23.6);
+        for (let z = 0; z < 20; z++) {
+          r.zoomBy(0.87);
+        }
+        zoomedOutDist = Number(cam.goalDistance.toFixed(2));
+        cam.snapToGoal(cvW, cvH);
+        await wait3();
+
+        // Check both west & east flanks simultaneously inside viewport
+        const westSp = r3d.projectTileToScreen(s, 1, Math.floor(s.height * 0.5), 0.25);
+        const eastSp = r3d.projectTileToScreen(s, s.width - 2, Math.floor(s.height * 0.5), 0.25);
+        bothFlanksVisible = Boolean(
+          westSp?.visible && eastSp?.visible &&
+          westSp.x >= 20 && westSp.x <= cvW - 20 &&
+          eastSp.x >= 20 && eastSp.x <= cvW - 20 &&
+          westSp.y >= 20 && westSp.y <= cvH - 20 &&
+          eastSp.y >= 20 && eastSp.y <= cvH - 20
+        );
+
+        // Check extreme SE corner tile (W-2, H-2) unclipped at max zoom-out
+        const seSp = r3d.projectTileToScreen(s, s.width - 2, s.height - 2, 0.25);
+        seUnitScreenMaxZoom = seSp ? { x: Math.round(seSp.x), y: Math.round(seSp.y), cvW, cvH } : null;
+        seUnitVisibleAtMaxZoom = Boolean(seSp?.visible && seSp.x >= 44 && seSp.x <= cvW - 44 && seSp.y >= 48 && seSp.y <= cvH - 58);
+
+        // Attempt aggressive panning toward extreme SE & NW corners -> clamp must hold center & zero grey void outside terrain skirt (pad=168)!
+        cam.panScreenDelta(4000, 4000, s.width, s.height);
+        cam.snapToGoal(cvW, cvH);
+        const seClampOk = Math.abs(cam.goalX - s.width * TILE_WORLD_SIZE * 0.5) <= 2.5 && Math.abs(cam.goalZ - s.height * TILE_WORLD_SIZE * 0.5) <= 2.5;
+        cam.panScreenDelta(-4000, -4000, s.width, s.height);
+        cam.snapToGoal(cvW, cvH);
+        const nwClampOk = Math.abs(cam.goalX - s.width * TILE_WORLD_SIZE * 0.5) <= 2.5 && Math.abs(cam.goalZ - s.height * TILE_WORLD_SIZE * 0.5) <= 2.5;
+        panClampedCenterOk = seClampOk && nwClampOk;
+
+        const worldW = s.width * TILE_WORLD_SIZE;
+        const worldH = s.height * TILE_WORLD_SIZE;
+        const skirtPad = 165;
+        const cornerPts = [[8, 8], [cvW - 8, 8], [8, cvH - 8], [cvW - 8, cvH - 8]];
+        allFourCornersOnTerrainSkirt = cornerPts.every(([sx, sy]) => {
+          const ray = cam.screenToRay(sx, sy, cvW, cvH);
+          if (!ray || ray.dir[1] >= -0.02) return false;
+          const tHit = (-0.35 - ray.origin[1]) / ray.dir[1];
+          if (tHit <= 0) return false;
+          const hx = ray.origin[0] + ray.dir[0] * tHit;
+          const hz = ray.origin[2] + ray.dir[2] * tHit;
+          return hx >= -skirtPad && hx <= worldW + skirtPad && hz >= -skirtPad && hz <= worldH + skirtPad;
+        });
+
+        // Exact 3D raycast accuracy on 4 spread tiles at max zoom-out
+        const probeTiles = [
+          { x: Math.floor(s.width * 0.5), y: Math.floor(s.height * 0.5) },
+          { x: 2, y: Math.floor(s.height * 0.5) },
+          { x: s.width - 3, y: Math.floor(s.height * 0.5) },
+          { x: s.width - 2, y: s.height - 2 }
+        ];
+        raycastResults = probeTiles.map((pt) => {
+          const sp = r3d.projectTileToScreen(s, pt.x, pt.y, 0);
+          const hit = sp ? r3d.screenToMapTile(s, sp.x, sp.y, { terrainOnly: true }) : null;
+          return { expected: pt, hit, ok: Boolean(hit && hit.x === pt.x && hit.y === pt.y) };
+        });
+        raycastAllExact = raycastResults.every((item) => item.ok);
+
+        await wait3();
+        const maxDbg = window.__gzDebugOverlay || {};
+        maxZoomOverlaps = maxDbg.overlapCount ?? -1;
+        maxZoomDepthTest = Boolean(maxDbg.stepGridDepthTest);
+
+        // Verify WebGL frame is crisp & non-black at max zoom-out
+        const c3d = document.getElementById('game-canvas-3d');
+        if (c3d && c3d.width > 0 && c3d.height > 0) {
+          const tmp = document.createElement('canvas');
+          tmp.width = 64; tmp.height = 36;
+          const c2 = tmp.getContext('2d');
+          c2.drawImage(c3d, 0, 0, 64, 36);
+          const data = c2.getImageData(0, 0, 64, 36).data;
+          let sum = 0; let nb = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            sum += lum;
+            if (lum > 8) nb++;
+          }
+          maxZoomLuma = { avgLuma: Number((sum / (64 * 36)).toFixed(1)), nonBlackPct: Number(((nb / (64 * 36)) * 100).toFixed(1)) };
+        }
+
+        // Restore camera to normal tactical distance
+        if (savedCam) {
+          cam.goalYaw = savedCam.yaw;
+          cam.userCameraDistance = savedCam.userDist;
+          cam.goalDistance = savedCam.dist;
+          cam.goalX = savedCam.x;
+          cam.goalZ = savedCam.z;
+          cam.snapToGoal(cvW, cvH);
+        }
+      }
+
+      return {
+        expectedCharges,
+        playerInitial,
+        playerAfterSpend,
+        playerExhaustedBlocked,
+        playerExhaustedReason,
+        playerExhaustedHpStayed,
+        enemyInitial,
+        enemyExhaustedBlocked,
+        enemyExhaustedHpStayed,
+        medkitTagText,
+        maxTacticalDist: MAX_TACTICAL_DIST,
+        zoomedOutDist,
+        bothFlanksVisible,
+        seUnitVisibleAtMaxZoom,
+        seUnitScreenMaxZoom,
+        panClampedCenterOk,
+        allFourCornersOnTerrainSkirt,
+        raycastAllExact,
+        raycastResults,
+        maxZoomOverlaps,
+        maxZoomDepthTest,
+        maxZoomLuma
+      };
+    });
+
+    assert.equal(step32Check.playerInitial, step32Check.expectedCharges, `Expected player inf initial fieldDressingsLeft=${step32Check.expectedCharges}, got ${step32Check.playerInitial}`);
+    assert.equal(step32Check.enemyInitial, step32Check.expectedCharges, `Expected symmetric enemy inf initial fieldDressingsLeft=${step32Check.expectedCharges}, got ${step32Check.enemyInitial}`);
+    assert.equal(step32Check.playerAfterSpend, 0, `Expected player fieldDressingsLeft=0 after exhausting charges, got ${step32Check.playerAfterSpend}`);
+    assert.ok(step32Check.playerExhaustedBlocked && step32Check.playerExhaustedReason === 'no_medkits', `Expected previewIdleRecovery blocked with no_medkits, got ${step32Check.playerExhaustedReason}`);
+    assert.ok(step32Check.playerExhaustedHpStayed, 'Player infantry MUST NOT heal after medkits reach 0');
+    assert.ok(step32Check.enemyExhaustedBlocked && step32Check.enemyExhaustedHpStayed, 'Enemy infantry MUST symmetrically stop healing after medkits reach 0');
+    assert.ok(step32Check.medkitTagText.includes('Аптечки:'), `Expected inspector medkit badge Аптечки:, got "${step32Check.medkitTagText}"`);
+
+    assert.ok(step32Check.maxTacticalDist >= 88 && step32Check.maxTacticalDist <= 95, `Expected expanded MAX_TACTICAL_DIST in [88..95], got ${step32Check.maxTacticalDist}`);
+    assert.ok(step32Check.zoomedOutDist > 78 && Math.abs(step32Check.zoomedOutDist - step32Check.maxTacticalDist) < 0.2, `Expected zoom-out to reach ${step32Check.maxTacticalDist}, got ${step32Check.zoomedOutDist}`);
+    assert.ok(step32Check.bothFlanksVisible, 'Expected both west & east Bakhmut flanks simultaneously visible at max zoom-out');
+    assert.ok(step32Check.seUnitVisibleAtMaxZoom, `SE corner unit must stay unclipped at max zoom-out: ${JSON.stringify(step32Check.seUnitScreenMaxZoom)}`);
+    assert.ok(step32Check.panClampedCenterOk, 'Panning toward corners at max zoom-out must stay clamped near battlefield center');
+    assert.ok(step32Check.allFourCornersOnTerrainSkirt, 'All 4 viewport corners at max zoom-out must land on terrain skirt (zero grey backdrop void)');
+    assert.ok(step32Check.raycastAllExact, `Exact 3D raycast failed at max zoom-out: ${JSON.stringify(step32Check.raycastResults)}`);
+    assert.equal(step32Check.maxZoomOverlaps, 0, `Expected 0 AABB plate overlaps at max zoom-out, got ${step32Check.maxZoomOverlaps}`);
+    assert.equal(step32Check.maxZoomDepthTest, true, 'Expected depthTest active for step grid at max zoom-out');
+    assert.ok(step32Check.maxZoomLuma.avgLuma > 15 && step32Check.maxZoomLuma.nonBlackPct > 55, `WebGL black/washed frame at max zoom-out: ${JSON.stringify(step32Check.maxZoomLuma)}`);
+    console.log('[step2-smoke] 4.11. All Step 3.2 Medkit Limit & Expanded Zoom-Out Camera checks PASS:', JSON.stringify({
+      medkits: { init: step32Check.playerInitial, after: step32Check.playerAfterSpend, reason: step32Check.playerExhaustedReason, symEnemyBlock: step32Check.enemyExhaustedBlocked, tag: step32Check.medkitTagText },
+      camera: { maxDist: step32Check.maxTacticalDist, reached: step32Check.zoomedOutDist, bothFlanks: step32Check.bothFlanksVisible, seOk: step32Check.seUnitVisibleAtMaxZoom, clampOk: step32Check.panClampedCenterOk, skirtOk: step32Check.allFourCornersOnTerrainSkirt, raycastExact: step32Check.raycastAllExact, luma: step32Check.maxZoomLuma }
+    }));
+
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');
     await waitFrames(page, 4);

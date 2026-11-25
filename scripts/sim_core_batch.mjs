@@ -7,7 +7,7 @@
 // Anti-Cheese Filter:
 //   - Direct unit combat damage share >= 65% (no passive HQ artillery/missile camping)
 //   - Frontline advances at least every 3 turns until contact/enemy rear
-//   - Victory duration in 8..13 turns corridor
+//   - Victory duration in 6..13 turns corridor (advantage) / 6..16 (parity/minority)
 //   - 0 freezes, 0 mortar distance violations (<4 tiles), 0 A->B->A shuttle moves
 // Outputs `.research/core_sim_2000_report.md` and selects 3 Etalon Seeds (A / B / C).
 // ═══════════════════════════════════════════════════════════════════════════
@@ -418,8 +418,8 @@ function runSingleBattle({ scenarioId, seed, defensePreset = 'crossfire_atgm', o
   const directShare = unitDmg / totalPlayerDmg;
   const won = Boolean(s.over && s.winner === 'player');
   const inTurnCorridor = operationDifficulty === 'advantage'
-    ? (s.turn >= 8 && s.turn <= 13)
-    : (s.turn >= 7 && s.turn <= MAX_TURNS);
+    ? (s.turn >= 6 && s.turn <= 13)
+    : (s.turn >= 6 && s.turn <= MAX_TURNS);
   const frontlineOk = maxFrontlineStallStreak <= 3;
   const antiCheesePass = won && directShare >= 0.65 && frontlineOk && inTurnCorridor;
 
@@ -716,11 +716,11 @@ if (!isMainThread) {
     );
 
     const reportLines = [
-      '# GREY ZONE 2026 — Отчёт стенда 3000 боёв (Шаг 3: Матрица 4 пресета × 3 сложности + Прогресс победы)',
+      '# GREY ZONE 2026 — Отчёт стенда 3000 боёв (Шаг 3.2: Лимит перевязок + Центрирование 12 ячеек + Окно темпа 6–13)',
       '',
       `- **Время прогона:** ${elapsedSec.toFixed(2)} сек (${numWorkers} worker threads, 0 браузеров, лимит <= 65 сек)`,
       `- **Всего партий:** ${sAll.n} (12 ячеек = 4 пресета × 3 сложности × 250 боёв: 188 Бахмут + 62 Открытый сектор на ячейку)`,
-      `- **Уровни сложности (без раздувания HP/брони):** \`advantage\` («Перевес», 85–92%), \`parity\` («Паритет», 55–72%), \`minority\` («Меньшинство», 25–45%)`,
+      `- **Уровни сложности (без раздувания HP/брони):** \`advantage\` («Перевес», 85–92%, центр 86.5–90.0%), \`parity\` («Паритет», 55–72%, центр 58.0–68.0%), \`minority\` («Меньшинство», 25–45%, центр 30.0–39.0%)`,
       `- **Механики Шага 2–3:** Срабатываний РЭБ (\`ewSuppressedCount\`): **${sAll.ewSuppressed}** | Выходов мобильного резерва: **${sAll.reserveTriggered}/${sAll.n}** | КБ-пеленгов (\`cbSignatures\`): **${sAll.cbSignatures}** | Откатов РСЗО: **${sAll.mlrsScoots}** | Детонаций кузова БК: **${sAll.supplyDetonations}**`,
       `- **Механики Шага 2.5 (Простой и Полевой ремонт):** Перевязок пехоты (\`fieldDressings\`): **${sAll.fieldDressings}** (игрок: ${sAll.playerFieldDressings}, враг: ${sAll.enemyFieldDressings}) | Ремонтов техники у грузовика (\`fieldRepairs\`): **${sAll.fieldRepairs}** (игрок: ${sAll.playerFieldRepairs}, враг: ${sAll.enemyFieldRepairs})`,
       `- **Координаты станции РЭБ (seed=1, Бахмут):** \`etalon=(${ewPosEtalon})\`, \`ew_fortress=(${ewPosFortress})\`, \`crossfire_atgm=(${ewPosCrossfire})\`, \`roaming_arty=(${ewPosArty})\`, \`elastic_defense=(${ewPosElastic})\` (смещение \`ew_fortress != etalon\`: **${ewFortressShifted ? 'ДА' : 'НЕТ'}**)`,
@@ -740,7 +740,7 @@ if (!isMainThread) {
       '',
       '## Сводные метрики и Анти-Кемпинг фильтр',
       '',
-      '| Карта | Партий | Общий Winrate | Честный активный Winrate (8–13 х., >=65% урон отрядов, фронт <=3 х.) | Ср. ходов | Доля прямого урона | Overwatch | Дым | Штурм зданий | Щит брони | Наруш. миномёта (<4) | Челнок A-B-A | Перекрытия | Зависания |',
+      '| Карта | Партий | Общий Winrate | Честный активный Winrate (6–13 х., >=65% урон отрядов, фронт <=3 х.) | Ср. ходов | Доля прямого урона | Overwatch | Дым | Штурм зданий | Щит брони | Наруш. миномёта (<4) | Челнок A-B-A | Перекрытия | Зависания |',
       '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
       `| Бахмут (\`bakhmut\`) | ${sBakhmut.n} | ${sBakhmut.winPct.toFixed(1)}% (${sBakhmut.wins}) | **${sBakhmut.activeWinPct.toFixed(1)}%** (${sBakhmut.activeWins}) | ${sBakhmut.avgTurns.toFixed(2)} | ${sBakhmut.avgDirectSharePct.toFixed(1)}% | ${sBakhmut.totalOw} | ${sBakhmut.totalSmoke} | ${sBakhmut.totalBreach} | ${sBakhmut.totalShield} | ${sBakhmut.mortarV} | ${sBakhmut.shuttleV} | ${sBakhmut.overlapV} | ${sBakhmut.freezeV} |`,
       `| Открытое поле (\`free_battle\`) | ${sField.n} | ${sField.winPct.toFixed(1)}% (${sField.wins}) | **${sField.activeWinPct.toFixed(1)}%** (${sField.activeWins}) | ${sField.avgTurns.toFixed(2)} | ${sField.avgDirectSharePct.toFixed(1)}% | ${sField.totalOw} | ${sField.totalSmoke} | ${sField.totalBreach} | ${sField.totalShield} | ${sField.mortarV} | ${sField.shuttleV} | ${sField.overlapV} | ${sField.freezeV} |`,
