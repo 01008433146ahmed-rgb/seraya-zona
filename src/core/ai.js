@@ -318,7 +318,24 @@ function findBestFireTarget(state, team, unit, diff, ownUnits) {
   let candidates = validTargets;
 
   if (state.aiDifficulty !== 'easy') {
-    candidates = validTargets.filter((t) => t.preview && !t.preview.jammed && t.preview.expectedDamage > 0);
+    candidates = validTargets.filter(
+      (t) => t.preview && (!t.preview.jammed || (t.preview.ewJamChance || 0) < 0.5) && t.preview.expectedDamage > 0
+    );
+  }
+
+  // Artillery (`mor`, `mrl`) can shell opposing counter-battery signatures (`cbSignatures`) through fog!
+  if (!candidates.length) {
+    const unitType = getTypeDef(unit);
+    if (unitType && unitType.aoe > 0 && Array.isArray(state.cbSignatures)) {
+      const curTurn = state.turn || 1;
+      for (const sig of state.cbSignatures) {
+        if (!sig || sig.team === team || curTurn > (sig.expiresTurn ?? curTurn)) continue;
+        const prev = CombatSystem.previewAttack(state, unit, sig.x, sig.y);
+        if (prev.valid && !prev.jammed) {
+          candidates.push({ x: sig.x, y: sig.y, targetId: null, preview: prev });
+        }
+      }
+    }
   }
 
   // Hard AI can also shell detected RER bearings with indirect / AOE artillery
@@ -824,17 +841,63 @@ function runStage1(state, q, diff) {
     const targetItem = findBestFireTarget(state, team, unit, diff, ownUnits);
     if (!targetItem) continue;
 
+    const launchX = unit.x;
+    const launchY = unit.y;
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
     if (res?.ok) {
       q.summary.attackCount += 1;
       q.summary.attackDamage += res.damageDealt || 0;
+
+      // Step 2 Shoot-and-Scoot: immediately after firing, enemy MLRS (`mrl`) relocates 1-2 passable road tiles,
+      // leaving its counter-battery signature (`cbSignatures`) pinned on the old launch tile!
+      let scootedTo = null;
+      if (unit.typeId === 'mrl' && unit.alive && unit.status !== 'immobilized') {
+        const savedAp = unit.ap;
+        unit.ap = Math.max(unit.ap || 0, 2);
+        const reach = MapEngine.getReachableTiles?.(state, unit, { includePath: false }) || [];
+        const scootCandidates = reach.filter((r) => {
+          const d = manhattanDist(launchX, launchY, r.x, r.y);
+          if (d < 1 || d > 2) return false;
+          const tl = getTile(state, r.x, r.y);
+          if (!tl || (tl.mineOwner && tl.mineOwner !== team && tl.mineDetectedBy?.includes(team))) return false;
+          return true;
+        });
+        if (scootCandidates.length > 0) {
+          const oppFocal = getSuspectedOpponentFocalPoint(state, team);
+          scootCandidates.sort((a, b) => {
+            const ta = getTile(state, a.x, a.y);
+            const tb = getTile(state, b.x, b.y);
+            const roadA = ta?.type === 'road' ? 1 : 0;
+            const roadB = tb?.type === 'road' ? 1 : 0;
+            if (roadB !== roadA) return roadB - roadA;
+            const dA = manhattanDist(a.x, a.y, oppFocal.x, oppFocal.y);
+            const dB = manhattanDist(b.x, b.y, oppFocal.x, oppFocal.y);
+            if (dB !== dA) return dB - dA;
+            return manhattanDist(launchX, launchY, b.x, b.y) - manhattanDist(launchX, launchY, a.x, a.y);
+          });
+          const bestScoot = scootCandidates[0];
+          const scootPath = MapEngine.reconstructPathFromReachable?.(reach, bestScoot.key) || null;
+          const mvRes = UnitManager.moveUnit?.(state, unit, bestScoot.x, bestScoot.y, scootPath);
+          if (mvRes?.ok) {
+            scootedTo = { x: unit.x, y: unit.y };
+            if (state.stats) state.stats.mlrsScoots = (state.stats.mlrsScoots || 0) + 1;
+            q.processedMove.push(uid);
+          } else {
+            unit.ap = savedAp;
+          }
+        } else {
+          unit.ap = savedAp;
+        }
+      }
+
       return {
         type: 'fire',
         unitId: uid,
-        fromX: unit.x,
-        fromY: unit.y,
+        fromX: launchX,
+        fromY: launchY,
         toX: targetItem.x,
         toY: targetItem.y,
+        scootedTo,
         events: res.events || [],
         summaryKey: 'summary.attacked'
       };

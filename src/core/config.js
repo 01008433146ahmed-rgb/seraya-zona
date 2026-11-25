@@ -29,7 +29,7 @@ export const GAME_CONSTANTS = Object.freeze({
   SMOKE_COOLDOWN: 2,
   SMOKE_RADIUS: 1,
 
-  // Tactical Close-Combat & Mobility Rules (Step 1 / 1.5 Core)
+  // Tactical Close-Combat & Mobility Rules (Step 1 / 1.5 / 2 Core)
   OVERWATCH_RANGE: 4,
   OVERWATCH_DAMAGE_MULT: 0.5,
   OVERWATCH_AP_PENALTY: 1,
@@ -43,6 +43,12 @@ export const GAME_CONSTANTS = Object.freeze({
   MORTAR_VS_APC_MAX_DMG: 25,
   VEHICLE_ROAD_COST: 1,
   VEHICLE_OPEN_COST: 3,
+  EW_DOME_RADIUS: 4,
+  EW_RADIO_JAM_CHANCE: 0.85,
+  SUPPLY_TRUCK_POOL: 6,
+  SUPPLY_COOKOFF_MIN_DMG: 25,
+  SUPPLY_COOKOFF_MAX_DMG: 35,
+  RESERVE_LOSS_TRIGGER_RATIO: 0.45,
 
   // Combat & Tactical Modifiers
   SPOTTED_DAMAGE_MULT: 1.2,
@@ -948,6 +954,7 @@ export const UNIT_TYPES = Object.freeze({
     signature: Object.freeze({ thermal: 2, radioEmit: 1, stealth: 6 }),
     ammo: null,
     battery: null,
+    smokeCharges: 2,
     warhead: 'small_arms',
     spriteType: 'inf',
     armor: 0,
@@ -973,6 +980,7 @@ export const UNIT_TYPES = Object.freeze({
     signature: Object.freeze({ thermal: 3, radioEmit: 1, stealth: 5 }),
     ammo: 6,
     battery: null,
+    smokeCharges: 2,
     warhead: 'small_arms',
     spriteType: 'ass',
     armor: 0,
@@ -1023,6 +1031,7 @@ export const UNIT_TYPES = Object.freeze({
     signature: Object.freeze({ thermal: 5, radioEmit: 1, stealth: 4 }),
     ammo: 6,
     battery: null,
+    smokeCharges: 3,
     warhead: 'he_area',
     spriteType: 'mor',
     armor: 0,
@@ -1071,7 +1080,7 @@ export const UNIT_TYPES = Object.freeze({
     chassis: 'uav_crew',
     controlLink: 'fiber_optic',
     signature: Object.freeze({ thermal: 2, radioEmit: 0, stealth: 7 }),
-    ammo: 3,
+    ammo: 2,
     battery: 3,
     warhead: 'top_attack',
     spriteType: 'fpv_fiber',
@@ -1200,7 +1209,8 @@ export const UNIT_TYPES = Object.freeze({
     aoe: 0,
     vision: 3,
     supplyRadius: 2,
-    resupplyCharges: 8,
+    resupplyCharges: 6,
+    supplyPool: 6,
     chassis: 'wheeled',
     controlLink: 'crew',
     signature: Object.freeze({ thermal: 6, radioEmit: 2, stealth: 2 }),
@@ -1667,10 +1677,97 @@ export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
   Object.freeze({ id: 'ass', n: 2 }),
   Object.freeze({ id: 'inf', n: 2 }),
   Object.freeze({ id: 'mor', n: 2 }),
-  Object.freeze({ id: 'fpv_fiber', n: 2 }),
+  Object.freeze({ id: 'fpv', n: 1 }),
+  Object.freeze({ id: 'fpv_fiber', n: 1 }),
   Object.freeze({ id: 'rec', n: 1 }),
   Object.freeze({ id: 'supply_truck', n: 1 })
 ]);
+
+export const PROCEDURAL_DEFENSE_PRESETS = Object.freeze([
+  'crossfire_atgm',
+  'ew_fortress',
+  'roaming_arty',
+  'elastic_defense'
+]);
+
+export const DEFENSE_PRESETS = Object.freeze({
+  etalon: Object.freeze({
+    id: 'etalon',
+    nameKey: 'preset.etalon.name',
+    shortKey: 'preset.etalon.short',
+    descKey: 'preset.etalon.desc',
+    enemyRoster: null
+  }),
+  auto: Object.freeze({
+    id: 'auto',
+    nameKey: 'preset.auto.name',
+    shortKey: 'preset.auto.short',
+    descKey: 'preset.auto.desc',
+    enemyRoster: null
+  }),
+  crossfire_atgm: Object.freeze({
+    id: 'crossfire_atgm',
+    nameKey: 'preset.crossfire_atgm.name',
+    shortKey: 'preset.crossfire_atgm.short',
+    descKey: 'preset.crossfire_atgm.desc',
+    enemyRoster: Object.freeze([
+      Object.freeze({ id: 'atg', n: 2 }),
+      Object.freeze({ id: 'inf', n: 2 }),
+      Object.freeze({ id: 'ass', n: 1 }),
+      Object.freeze({ id: 'tnk', n: 1 }),
+      Object.freeze({ id: 'apc', n: 1 }),
+      Object.freeze({ id: 'mor', n: 1 }),
+      Object.freeze({ id: 'ew', n: 1 }),
+      Object.freeze({ id: 'fpv', n: 1 })
+    ])
+  }),
+  ew_fortress: Object.freeze({
+    id: 'ew_fortress',
+    nameKey: 'preset.ew_fortress.name',
+    shortKey: 'preset.ew_fortress.short',
+    descKey: 'preset.ew_fortress.desc',
+    enemyRoster: Object.freeze([
+      Object.freeze({ id: 'ew', n: 1 }),
+      Object.freeze({ id: 'tnk', n: 1 }),
+      Object.freeze({ id: 'apc', n: 2 }),
+      Object.freeze({ id: 'inf', n: 2 }),
+      Object.freeze({ id: 'ass', n: 1 }),
+      Object.freeze({ id: 'mor', n: 1 }),
+      Object.freeze({ id: 'fpv_fiber', n: 1 }),
+      Object.freeze({ id: 'mrl', n: 1 })
+    ])
+  }),
+  roaming_arty: Object.freeze({
+    id: 'roaming_arty',
+    nameKey: 'preset.roaming_arty.name',
+    shortKey: 'preset.roaming_arty.short',
+    descKey: 'preset.roaming_arty.desc',
+    enemyRoster: Object.freeze([
+      Object.freeze({ id: 'mor', n: 2 }),
+      Object.freeze({ id: 'mrl', n: 1 }),
+      Object.freeze({ id: 'inf', n: 2 }),
+      Object.freeze({ id: 'ass', n: 1 }),
+      Object.freeze({ id: 'tnk', n: 1 }),
+      Object.freeze({ id: 'apc', n: 1 }),
+      Object.freeze({ id: 'ew', n: 1 })
+    ])
+  }),
+  elastic_defense: Object.freeze({
+    id: 'elastic_defense',
+    nameKey: 'preset.elastic_defense.name',
+    shortKey: 'preset.elastic_defense.short',
+    descKey: 'preset.elastic_defense.desc',
+    enemyRoster: Object.freeze([
+      Object.freeze({ id: 'ass', n: 3 }),
+      Object.freeze({ id: 'inf', n: 2 }),
+      Object.freeze({ id: 'atg', n: 1 }),
+      Object.freeze({ id: 'tnk', n: 1 }),
+      Object.freeze({ id: 'apc', n: 1 }),
+      Object.freeze({ id: 'mor', n: 1 }),
+      Object.freeze({ id: 'ew', n: 1 })
+    ])
+  })
+});
 
 export const FIELD_BENCH_PLAYER_ROSTER = BAKHMUT_PLAYER_ROSTER;
 

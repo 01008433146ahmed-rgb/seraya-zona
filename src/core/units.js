@@ -19,6 +19,8 @@ import {
   UNIT_LIST,
   AI_DIFFICULTIES,
   DRILL_CONFIG,
+  DEFENSE_PRESETS,
+  PROCEDURAL_DEFENSE_PRESETS,
   getUnitDrillPips,
   getUnitType,
   getScenarioDefaultRoster,
@@ -297,8 +299,12 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     maxAmmo: uType.ammo,
     battery: baseBattery,
     maxBattery: baseBattery,
-    resupplyCharges: uType.resupplyCharges ?? null,
-    maxResupplyCharges: uType.resupplyCharges ?? null,
+    smokeCharges: uType.smokeCharges ?? null,
+    maxSmokeCharges: uType.smokeCharges ?? null,
+    supplyPool: uType.supplyPool ?? (uType.id === 'supply_truck' ? (GAME_CONSTANTS.SUPPLY_TRUCK_POOL || 6) : null),
+    maxSupplyPool: uType.supplyPool ?? (uType.id === 'supply_truck' ? (GAME_CONSTANTS.SUPPLY_TRUCK_POOL || 6) : null),
+    resupplyCharges: uType.supplyPool ?? uType.resupplyCharges ?? null,
+    maxResupplyCharges: uType.supplyPool ?? uType.resupplyCharges ?? null,
     deployCooldownLeft: uType.initialDeployCooldown || 0,
     hasThermal: Boolean(uType.hasThermal),
     status: 'combat_ready',
@@ -565,7 +571,169 @@ function scoreSpawnTile(state, uType, team, x, y, hub, placedAllies = null, team
   return score;
 }
 
-function findSpawnTileForUnit(state, uType, team) {
+function countAdjacentRoads(state, x, y) {
+  let count = 0;
+  for (let i = 0; i < CARDINAL_DIRS.length; i++) {
+    const t = getTile(state, x + CARDINAL_DIRS[i][0], y + CARDINAL_DIRS[i][1]);
+    if (t && (t.type === 'road' || t.type === 'bridge')) count++;
+  }
+  return count;
+}
+
+function hasRoadLosFromTile(state, x, y, maxDist = 5) {
+  const h = state.height;
+  const w = state.width;
+  for (let dy = 1; dy <= maxDist; dy++) {
+    const ny = y + dy;
+    if (ny >= h) break;
+    for (let dx = -2; dx <= 2; dx++) {
+      const nx = x + dx;
+      if (nx < 0 || nx >= w) continue;
+      if (Math.abs(dx) + dy > maxDist) continue;
+      const t = state.grid[ny]?.[nx];
+      if (t && (t.type === 'road' || t.type === 'bridge')) {
+        if (MapEngine.hasLos(state, x, y, nx, ny)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAllies, ewUnit, flankSign) {
+  const tile = state.grid[y]?.[x];
+  const terr = tile ? TERRAIN[tile.type] : null;
+  const w = state.width;
+  const h = state.height;
+  const cx = hub ? hub.x : Math.floor(w / 2);
+  const cy = hub ? hub.y : 1;
+  const cover = terr?.cover || 0;
+  const isRoad = Boolean(terr?.isRoad);
+  const isUrbanCover = tile?.type === 'building' || tile?.type === 'ruins' || tile?.type === 'trench' || tile?.type === 'bunker';
+  const adjRoads = countAdjacentRoads(state, x, y);
+  const hqDist = manhattanDist(x, y, cx, cy);
+
+  let score = 0;
+
+  if (presetId === 'crossfire_atgm') {
+    if (uType.id === 'atg') {
+      // Opposite-flank crossfire ATGMs in building/ruins/trench/forest with LOS onto road avenues
+      const placedAtgs = placedAllies.filter((a) => a.typeId === 'atg');
+      const targetSide = placedAtgs.length % 2 === 0 ? -1 : 1;
+      const sideOffset = (x - cx) * targetSide;
+      score += sideOffset >= 2 ? 95 : sideOffset > 0 ? 35 : -55;
+      score += isUrbanCover ? 70 : cover > 0 ? 45 : -25;
+      if (hasRoadLosFromTile(state, x, y, 6)) score += 65;
+      if (adjRoads > 0) score += 20;
+      score += y * 14; // push onto forward overlooking band (y = 2..5)
+    } else if (uType.id === 'inf' || uType.id === 'ass') {
+      score += isUrbanCover ? 75 : cover > 0 ? 35 : -20;
+      if (adjRoads > 0) score += 32;
+      score += y * 16;
+    } else if (uType.id === 'tnk' || uType.id === 'apc') {
+      score += isRoad ? 55 : 0;
+      if (adjRoads >= 2) score += 25;
+      score += y * 8;
+      score -= Math.abs(x - cx) * 2.5;
+    } else if (uType.id === 'ew') {
+      score -= y * 12;
+      score -= Math.abs(x - cx) * 3;
+      if (cover > 0) score += 22;
+    } else {
+      score -= y * 10;
+      if (cover > 0) score += 25;
+    }
+  } else if (presetId === 'ew_fortress') {
+    if (uType.id === 'ew') {
+      // Shifted EW dome laterally offset 3..5 tiles from center so its R=4 dome covers armor + HQ asymmetrically!
+      const desiredX = Math.max(2, Math.min(w - 3, cx + flankSign * 3));
+      score -= Math.abs(x - desiredX) * 22;
+      score -= Math.abs(y - 2) * 18;
+      if (isUrbanCover || cover > 0) score += 28;
+      if (isRoad) score += 16;
+    } else if (uType.id === 'tnk' || uType.id === 'apc') {
+      const ewX = ewUnit ? ewUnit.x : Math.max(2, Math.min(w - 3, cx + flankSign * 3));
+      const ewY = ewUnit ? ewUnit.y : 2;
+      const dEw = manhattanDist(x, y, ewX, ewY);
+      score += dEw <= 3 ? 120 : dEw <= 4 ? 75 : -80;
+      score += isRoad ? 35 : 0;
+      score += y * 6;
+    } else if (uType.id === 'inf' || uType.id === 'ass') {
+      const ewX = ewUnit ? ewUnit.x : cx;
+      const ewY = ewUnit ? ewUnit.y : 2;
+      const dEw = manhattanDist(x, y, ewX, ewY);
+      score += dEw <= 4 ? 70 : -20;
+      score += isUrbanCover ? 60 : cover > 0 ? 30 : -10;
+      score += y * 12;
+    } else {
+      score -= y * 10;
+      score -= hqDist * 4;
+      if (cover > 0 || isRoad) score += 20;
+    }
+  } else if (presetId === 'roaming_arty') {
+    if (uType.id === 'mrl') {
+      // Roaming MLRS strictly on road corridor with >= 2 adjacent road tiles for shoot-and-scoot!
+      score += isRoad ? 140 : -120;
+      score += adjRoads * 45;
+      score -= y * 14; // 2nd line rear road
+      score += Math.abs(x - cx) >= 2 ? 24 : 0;
+    } else if (uType.id === 'mor') {
+      score -= y * 10;
+      score += isUrbanCover ? 65 : cover > 0 ? 45 : 0;
+      // Spread 2 mortars onto opposite sides of center
+      const placedMors = placedAllies.filter((a) => a.typeId === 'mor');
+      const side = placedMors.length % 2 === 0 ? -1 : 1;
+      score += (x - cx) * side >= 2 ? 55 : 0;
+    } else if (uType.id === 'inf' || uType.id === 'ass') {
+      score += y * 18;
+      score += isUrbanCover ? 75 : cover > 0 ? 35 : -15;
+    } else if (uType.id === 'tnk' || uType.id === 'apc') {
+      score += isRoad ? 45 : 0;
+      score += y * 10;
+    } else {
+      score -= y * 10;
+      score -= Math.abs(x - cx) * 3;
+    }
+  } else if (presetId === 'elastic_defense') {
+    // Deep echeloned defense near HQ with assault ambushes along road approaches
+    if (uType.id === 'ass') {
+      score += isUrbanCover ? 95 : cover > 0 ? 40 : -35;
+      if (adjRoads > 0) score += 48;
+      score += hqDist >= 2 && hqDist <= 5 ? 70 : -hqDist * 8;
+      score += y * 10;
+    } else if (uType.id === 'inf' || uType.id === 'atg') {
+      score += isUrbanCover ? 75 : cover > 0 ? 35 : -20;
+      score += hqDist <= 4 ? 65 : -hqDist * 6;
+      if (hasRoadLosFromTile(state, x, y, 5)) score += 35;
+    } else if (uType.id === 'tnk' || uType.id === 'apc') {
+      score += hqDist <= 4 ? 85 : -hqDist * 10;
+      score += isRoad ? 40 : 0;
+    } else {
+      score += hqDist <= 3 ? 75 : -hqDist * 12;
+      if (cover > 0) score += 20;
+    }
+  }
+
+  // Hard supply proximity & anti-cluster dispersion
+  const hqRadius = GAME_CONSTANTS.HQ_SUPPLY_RADIUS || 5;
+  if (hqDist <= hqRadius + 2) score += 160;
+  else score -= (hqDist - hqRadius) * 25;
+
+  for (let ai = 0; ai < placedAllies.length; ai++) {
+    const ally = placedAllies[ai];
+    const d = Math.abs(x - ally.x) + Math.abs(y - ally.y);
+    if (ally.typeId === 'hq_bunker') {
+      if (d === 1 && uType.id !== 'inf' && uType.id !== 'ass') score -= 24;
+      continue;
+    }
+    if (d === 1) score -= 125;
+    else if (d === 2) score -= 20;
+  }
+
+  score += nextRand(state) * 0.5;
+  return score;
+}
+
+function findSpawnTileForUnit(state, uType, team, presetOpts = null) {
   const w = state.width;
   const h = state.height;
   const hub = (state.supplyNodes || []).find((n) => n.team === team) || null;
@@ -573,6 +741,7 @@ function findSpawnTileForUnit(state, uType, team) {
   const mapGen = state.scenario?.mapGen || 'random';
   const isUrban = mapGen === 'urban' || mapGen === 'siege';
   const isDefense = mapGen === 'defense';
+  const presetId = !isPlayer && presetOpts?.presetId && presetOpts.presetId !== 'etalon' ? presetOpts.presetId : null;
 
   // Wide neutral buffer zone between armies on Turn 1 so enemy tanks NEVER reach our HQ on Turn 1!
   const playerBandTop = isUrban
@@ -580,24 +749,43 @@ function findSpawnTileForUnit(state, uType, team) {
     : isDefense
       ? Math.max(0, h - 4)
       : Math.max(Math.ceil(h * 0.68), h - 3);
-  const enemyBandBottom = isUrban
+  let enemyBandBottom = isUrban
     ? Math.min(h - 1, 2)
     : isDefense
       ? Math.min(h - 1, 2)
       : Math.min(Math.floor(h * 0.25), 2);
+
+  // Procedural defense presets can place forward ambush/ATGM/assault elements onto the enemy defense belt (y <= 4..5)
+  if (presetId) {
+    const maxPresetY = Math.min(Math.floor(h * 0.42), 5);
+    if (
+      (presetId === 'crossfire_atgm' && (uType.id === 'atg' || uType.id === 'inf' || uType.id === 'ass')) ||
+      (presetId === 'elastic_defense' && (uType.id === 'ass' || uType.id === 'atg')) ||
+      (presetId === 'roaming_arty' && (uType.id === 'inf' || uType.id === 'ass')) ||
+      (presetId === 'ew_fortress' && (uType.id === 'inf' || uType.id === 'ass' || uType.id === 'apc'))
+    ) {
+      enemyBandBottom = Math.max(enemyBandBottom, maxPresetY);
+    } else {
+      enemyBandBottom = Math.max(enemyBandBottom, Math.min(3, Math.floor(h * 0.30)));
+    }
+  }
 
   const yStart = uType.chassis === 'naval' ? 0 : isPlayer ? playerBandTop : 0;
   const yEnd = uType.chassis === 'naval' ? h - 1 : isPlayer ? h - 1 : enemyBandBottom;
 
   const placedAllies = (state.units || []).filter((u) => u.alive && u.team === team);
   const teamTrucks = placedAllies.filter((u) => u.typeId === 'supply_truck');
+  const ewUnit = presetId ? placedAllies.find((u) => u.typeId === 'ew') || null : null;
+  const flankSign = presetOpts?.flankSign ?? 1;
   let best = null;
   let bestScore = -Infinity;
 
   for (let y = yStart; y <= yEnd; y++) {
     for (let x = 0; x < w; x++) {
       if (!canPlaceOnTile(state, uType, team, x, y)) continue;
-      const sc = scoreSpawnTile(state, uType, team, x, y, hub, placedAllies, teamTrucks);
+      const sc = presetId
+        ? scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAllies, ewUnit, flankSign)
+        : scoreSpawnTile(state, uType, team, x, y, hub, placedAllies, teamTrucks);
       if (sc > bestScore) {
         bestScore = sc;
         best = { x, y };
@@ -1082,8 +1270,39 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     return sum + (t ? t.cost * item.n : 0);
   }, 0);
 
+  // Resolve defense preset deterministically via core PRNG for non-tutorial battles
+  const requestedPreset = loadoutOptions?.defensePreset || state.defensePresetMode || 'auto';
+  const isProceduralEligible =
+    !state.scenario?.isTutorial &&
+    !state.scenario?.isPuzzle &&
+    state.scenarioId !== 'training_ground' &&
+    state.scenarioId !== 'kyiv_highway_2022';
+
+  let activePreset = 'etalon';
+  if (isProceduralEligible) {
+    if (PROCEDURAL_DEFENSE_PRESETS.includes(requestedPreset)) {
+      activePreset = requestedPreset;
+    } else if (requestedPreset === 'auto') {
+      const idx = nextRandInt(state, 0, PROCEDURAL_DEFENSE_PRESETS.length - 1);
+      activePreset = PROCEDURAL_DEFENSE_PRESETS[idx];
+    } else {
+      activePreset = 'etalon';
+    }
+  }
+  state.defensePresetMode = requestedPreset;
+  state.defensePreset = activePreset;
+  state.reserveTriggered = false;
+  state.reserveTriggerTurn = null;
+  state.reserveSpawnCoords = [];
+  state.cbSignatures = [];
+
+  const presetDef = DEFENSE_PRESETS[activePreset] || null;
+  const presetFlankSign = nextRand(state) < 0.5 ? -1 : 1;
+
   let enemyList = [];
-  if (scenario?.presetForces?.enemy) {
+  if (activePreset !== 'etalon' && presetDef?.enemyRoster && !loadoutOptions?.lockEnemyRoster) {
+    enemyList = normalizeSelectionList(presetDef.enemyRoster);
+  } else if (scenario?.presetForces?.enemy) {
     enemyList = normalizeSelectionList(scenario.presetForces.enemy);
   } else {
     // Free Battle parity: keep AI budget equal to player's (no unfair army-size snowball; Hard AI wins via tactics/focusFire!)
@@ -1135,24 +1354,55 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     ['player', playerList],
     ['enemy', enemyList]
   ]) {
-    // Spawn supply_truck FIRST so its relay dome is known when dispersing flank squads
-    const list = [...rawList].sort((a, b) => (a.id === 'supply_truck' ? -1 : b.id === 'supply_truck' ? 1 : 0));
-    // Spawn supply_truck first so its flank dome is established before remaining squads pick tiles
-    const orderedList = [
-      ...list.filter((e) => e.id === 'supply_truck'),
-      ...list.filter((e) => e.id !== 'supply_truck')
-    ];
+    // Spawn priority: supply_truck first; for enemy ew_fortress spawn EW dome first; for roaming_arty spawn MRL/MOR early
+    const spawnPriority = (id) => {
+      if (id === 'supply_truck') return 0;
+      if (team === 'enemy' && activePreset === 'ew_fortress' && id === 'ew') return 1;
+      if (team === 'enemy' && activePreset === 'roaming_arty' && (id === 'mrl' || id === 'mor')) return 1;
+      if (team === 'enemy' && activePreset === 'crossfire_atgm' && id === 'atg') return 1;
+      if (team === 'enemy' && activePreset === 'elastic_defense' && id === 'ass') return 1;
+      return 2;
+    };
+    const orderedList = [...rawList].sort((a, b) => spawnPriority(a.id) - spawnPriority(b.id));
+    const presetOpts = team === 'enemy' ? { presetId: activePreset, flankSign: presetFlankSign } : null;
     for (const entry of orderedList) {
       const uType = getUnitType(entry.id);
       if (!uType) continue;
       for (let i = 0; i < entry.n; i++) {
-        const pos = findSpawnTileForUnit(state, uType, team);
+        const pos = findSpawnTileForUnit(state, uType, team, presetOpts);
         if (pos) {
-          state.units.push(createUnit(state, entry.id, team, pos.x, pos.y));
+          const u = createUnit(state, entry.id, team, pos.x, pos.y);
+          if (team === 'enemy' && activePreset === 'roaming_arty' && entry.id === 'mrl') {
+            u.deployCooldownLeft = 1; // Roaming MLRS ready from Turn 2!
+          }
+          state.units.push(u);
         }
       }
     }
   }
+
+  // Activate defending enemy EW dome at battle start (radius 4) so Turn-1 EW physics & hover telemetry are immediately live!
+  const enemyEwUnits = getAliveUnits(state, 'enemy').filter((u) => u.typeId === 'ew');
+  for (const ew of enemyEwUnits) {
+    ew.ewActive = true;
+    const r = GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+    state.ewZones.push({
+      unitUid: ew.uid,
+      unitId: ew.uid,
+      team: 'enemy',
+      x: ew.x,
+      y: ew.y,
+      radius: r,
+      turn: 1,
+      turnsLeft: 2,
+      active: true
+    });
+  }
+
+  // Record initial enemy combat count for Step 2 Mobile Reserve (>=45% loss trigger)
+  state.initialEnemyCombatCount = getAliveUnits(state, 'enemy').filter(
+    (u) => u.typeId !== 'hq_bunker' && u.typeId !== 'for'
+  ).length;
 
   const playerAtts = loadoutOptions?.attachments || state.loadoutAttachments || {};
   applyLoadoutAttachments(state, 'player', playerAtts);
@@ -1946,7 +2196,8 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (truckUnit.ap < GAME_CONSTANTS.RESUPPLY_AP_COST) {
     return fail('hud.mode_resupply');
   }
-  if (typeof truckUnit.resupplyCharges === 'number' && truckUnit.resupplyCharges <= 0) {
+  const remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  if (typeof remPool === 'number' && remPool <= 0) {
     return fail('hud.no_ammo');
   }
 
@@ -1957,6 +2208,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
 
   let ammoRestored = 0;
   let batteryRestored = 0;
+  let smokeRestored = 0;
   let unbogged = false;
   let woundedEvacuated = false;
   let supplyRestored = false;
@@ -1968,6 +2220,10 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (targetUnit.maxBattery !== null && targetUnit.battery < targetUnit.maxBattery) {
     batteryRestored = targetUnit.maxBattery - targetUnit.battery;
     targetUnit.battery = targetUnit.maxBattery;
+  }
+  if (targetUnit.maxSmokeCharges !== null && targetUnit.maxSmokeCharges !== undefined && (targetUnit.smokeCharges ?? 0) < targetUnit.maxSmokeCharges) {
+    smokeRestored = targetUnit.maxSmokeCharges - (targetUnit.smokeCharges ?? 0);
+    targetUnit.smokeCharges = targetUnit.maxSmokeCharges;
   }
   if (targetUnit.status === 'immobilized') {
     targetUnit.status = targetUnit.inSupply ? 'combat_ready' : 'out_of_supply';
@@ -1984,14 +2240,16 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     woundedEvacuated = evacuateWounded(state, targetUnit, 'supply_truck').ok;
   }
 
-  if (ammoRestored === 0 && batteryRestored === 0 && !unbogged && !woundedEvacuated && !supplyRestored) {
+  if (ammoRestored === 0 && batteryRestored === 0 && smokeRestored === 0 && !unbogged && !woundedEvacuated && !supplyRestored) {
     return fail('hud.supply_ok');
   }
 
   truckUnit.ap = Math.max(0, truckUnit.ap - GAME_CONSTANTS.RESUPPLY_AP_COST);
   truckUnit.acted = true;
-  if (typeof truckUnit.resupplyCharges === 'number') {
-    truckUnit.resupplyCharges = Math.max(0, truckUnit.resupplyCharges - 1);
+  if (typeof remPool === 'number') {
+    const nextPool = Math.max(0, remPool - 1);
+    truckUnit.supplyPool = nextPool;
+    truckUnit.resupplyCharges = nextPool;
   }
   state.stats.resupplies = (state.stats.resupplies || 0) + 1;
 
@@ -2000,6 +2258,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     reasonKey: null,
     ammoRestored,
     batteryRestored,
+    smokeRestored,
     unbogged,
     woundedEvacuated
   };
@@ -2347,6 +2606,11 @@ export function startTeamTurn(state, team) {
   if (Array.isArray(state.ewZones)) {
     state.ewZones = state.ewZones.filter((z) => z.team !== team);
   }
+  // Prune expired counter-battery signatures (`expiresTurn < curTurn`)
+  if (Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0) {
+    const curTurnCb = state.turn || 1;
+    state.cbSignatures = state.cbSignatures.filter((sig) => sig && curTurnCb <= (sig.expiresTurn ?? curTurnCb));
+  }
   // Expire this team's smoke screens after 1 full round
   let smokeExpired = false;
   if (Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
@@ -2548,27 +2812,14 @@ export function startTeamTurn(state, team) {
       }
     }
 
-    // Supply truck replenishes cargo when near HQ / rear hub (<=3 tiles)
-    if (
-      unit.typeId === 'supply_truck' &&
-      unit.maxResupplyCharges !== null
-    ) {
-      const nearHq =
-        (typeof unit.hqDistance === 'number' && unit.hqDistance <= 3) ||
-        (state.supplyNodes || []).some(
-          (n) => n.team === team && n.active && manhattanDist(unit.x, unit.y, n.x, n.y) <= 2
-        );
-      if (nearHq) {
-        unit.resupplyCharges = unit.maxResupplyCharges;
-      }
-    }
+    // Step 2 Scarcity: supply_truck cargo (`supplyPool = 6`) is strictly finite for the entire battle (no infinite HQ refill)!
   }
 
-  // Turn-start automatic resupply within 1-2 tiles of HQ (free) or Supply Truck (consumes 1 cargo charge)
+  // Turn-start automatic resupply within 1-2 tiles of HQ (free) or Supply Truck (consumes 1 cargo from finite supplyPool)
   const resupplyR = GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
   const teamHqUnit = teamUnits.find((u) => u.typeId === 'hq_bunker' && u.alive);
   const teamTrucks = teamUnits.filter(
-    (u) => u.typeId === 'supply_truck' && u.alive && u.embarkedInId === null && (u.resupplyCharges || 0) > 0
+    (u) => u.typeId === 'supply_truck' && u.alive && u.embarkedInId === null && (u.supplyPool ?? u.resupplyCharges ?? 0) > 0
   );
 
   for (const unit of teamUnits) {
@@ -2577,8 +2828,9 @@ export function startTeamTurn(state, team) {
     }
     const needsAmmo = unit.maxAmmo !== null && unit.ammo < unit.maxAmmo;
     const needsBat = unit.maxBattery !== null && unit.battery < unit.maxBattery;
+    const needsSmoke = unit.maxSmokeCharges !== null && unit.maxSmokeCharges !== undefined && (unit.smokeCharges ?? 0) < unit.maxSmokeCharges;
     const needsMed = Boolean(unit.hasWounded);
-    if (!needsAmmo && !needsBat && !needsMed) continue;
+    if (!needsAmmo && !needsBat && !needsSmoke && !needsMed) continue;
 
     const nearHq =
       (teamHqUnit && manhattanDist(unit.x, unit.y, teamHqUnit.x, teamHqUnit.y) <= resupplyR) ||
@@ -2589,20 +2841,38 @@ export function startTeamTurn(state, team) {
     if (nearHq) {
       if (needsAmmo) unit.ammo = unit.maxAmmo;
       if (needsBat) unit.battery = unit.maxBattery;
+      if (needsSmoke) unit.smokeCharges = unit.maxSmokeCharges;
       if (needsMed) evacuateWounded(state, unit, 'hq_bunker');
       continue;
     }
 
+    // Auto-truck resupply at turn start only triggers when unit is truly low (ammo <= 1 or battery <= 1 or wounded)
+    // so the finite 6-charge supplyPool isn't burned on 1 spent smoke/shell!
+    const urgentNeed =
+      (needsAmmo && (unit.ammo ?? 0) <= Math.floor((unit.maxAmmo || 2) * 0.5)) ||
+      (needsBat && (unit.battery ?? 0) <= 1) ||
+      needsMed;
+    if (!urgentNeed) continue;
+
     const nearbyTruck = teamTrucks.find(
-      (tr) => (tr.resupplyCharges || 0) > 0 && manhattanDist(unit.x, unit.y, tr.x, tr.y) <= resupplyR
+      (tr) => (tr.supplyPool ?? tr.resupplyCharges ?? 0) > 0 && manhattanDist(unit.x, unit.y, tr.x, tr.y) <= resupplyR
     );
     if (nearbyTruck) {
       if (needsAmmo) unit.ammo = unit.maxAmmo;
       if (needsBat) unit.battery = unit.maxBattery;
+      if (needsSmoke) unit.smokeCharges = unit.maxSmokeCharges;
       if (needsMed) evacuateWounded(state, unit, 'supply_truck');
-      nearbyTruck.resupplyCharges = Math.max(0, nearbyTruck.resupplyCharges - 1);
+      const curPool = nearbyTruck.supplyPool ?? nearbyTruck.resupplyCharges ?? 0;
+      const nextPool = Math.max(0, curPool - 1);
+      nearbyTruck.supplyPool = nextPool;
+      nearbyTruck.resupplyCharges = nextPool;
       if (state.stats) state.stats.resupplies = (state.stats.resupplies || 0) + 1;
     }
+  }
+
+  // Step 2: Check one-shot Enemy Mobile Reserve arrival at start of enemy turn
+  if (team === 'enemy') {
+    checkAndTriggerMobileReserve(state);
   }
 
   detectNearbyMines(state, team);
@@ -2895,6 +3165,151 @@ export function advanceBridgeheadStage(state) {
 }
 
 /**
+ * Step 2: One-shot Enemy Mobile Reserve arrival (APC/Tank + Assault Group) entering strictly
+ * via passable flank road tiles (zero hardcoded coordinates) when:
+ *   - >= 45% of initial enemy combat forces are destroyed, OR
+ *   - any player combat squad reaches the far third of the map (`y <= Math.floor(height / 3)`).
+ * @param {object} state
+ * @returns {{ triggered: boolean, units: Array<object>, x: number|null, y: number|null, flank: string|null }}
+ */
+export function checkAndTriggerMobileReserve(state) {
+  const empty = { triggered: false, units: [], x: null, y: null, flank: null };
+  if (!state || state.over || state.reserveTriggered) return empty;
+  if (state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground') {
+    return empty;
+  }
+  const initCount = state.initialEnemyCombatCount || 0;
+  if (initCount < 4) return empty;
+
+  const enemyCombatAlive = getAliveUnits(state, 'enemy').filter(
+    (u) => u.typeId !== 'hq_bunker' && u.typeId !== 'for'
+  ).length;
+  const lostRatio = (initCount - enemyCombatAlive) / Math.max(1, initCount);
+
+  const farThirdY = Math.max(2, Math.floor((state.height || 14) / 3));
+  const playerCombat = getAliveUnits(state, 'player').filter((u) => {
+    const def = getUnitType(u.typeId);
+    return (
+      def &&
+      !def.staticObj &&
+      def.chassis !== 'air_high' &&
+      u.typeId !== 'rec' &&
+      u.typeId !== 'supply_truck'
+    );
+  });
+  const enteredFarThird = playerCombat.some((u) => u.y <= farThirdY);
+
+  const lossThreshold = GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45;
+  if (lostRatio < lossThreshold && !enteredFarThird) {
+    return empty;
+  }
+
+  const w = state.width || 18;
+  const h = state.height || 14;
+  // Choose vehicle type deterministically via core PRNG: Tank in 30% (or ew_fortress/elastic_defense), APC otherwise
+  const preferTank =
+    (state.defensePreset === 'ew_fortress' || state.defensePreset === 'elastic_defense')
+      ? nextRand(state) < 0.40
+      : nextRand(state) < 0.25;
+  const vehTypeId = preferTank ? 'tnk' : 'apc';
+  const vehType = getUnitType(vehTypeId);
+  const assType = getUnitType('ass');
+  if (!vehType || !assType) return empty;
+
+  // Target the flank closer to the advancing player vanguard so the reserve genuinely counter-flanks!
+  const avgPlayerX = playerCombat.length
+    ? playerCombat.reduce((s, u) => s + u.x, 0) / playerCombat.length
+    : w * 0.5;
+  const preferRight = avgPlayerX >= w * 0.5;
+  const maxSpawnY = Math.min(h - 4, Math.max(3, Math.floor(h * 0.52)));
+
+  let bestVehPos = null;
+  let bestVehScore = -Infinity;
+  for (let y = 1; y <= maxSpawnY; y++) {
+    for (let x = 0; x < w; x++) {
+      const isLeftFlank = x <= 2;
+      const isRightFlank = x >= w - 3;
+      if (!isLeftFlank && !isRightFlank) continue;
+      if (!canPlaceOnTile(state, vehType, 'enemy', x, y)) continue;
+      const tile = getTile(state, x, y);
+      const isRoad = tile?.type === 'road' || tile?.type === 'bridge';
+      const onPreferredFlank = preferRight ? isRightFlank : isLeftFlank;
+      const edgeDist = Math.min(x, w - 1 - x);
+      const minPlayerDist = playerCombat.reduce((mn, p) => Math.min(mn, manhattanDist(x, y, p.x, p.y)), 99);
+      if (minPlayerDist <= 1) continue; // never spawn literally on top of a player squad
+      let sc = (isRoad ? 140 : 15) + (onPreferredFlank ? 45 : 0) - edgeDist * 18;
+      if (minPlayerDist >= 3 && minPlayerDist <= 7) sc += 40;
+      else if (minPlayerDist === 2) sc -= 15;
+      sc += countAdjacentRoads(state, x, y) * 14 + nextRand(state) * 0.5;
+      if (sc > bestVehScore) {
+        bestVehScore = sc;
+        bestVehPos = { x, y, flank: isRightFlank ? 'east' : 'west' };
+      }
+    }
+  }
+
+  if (!bestVehPos) return empty;
+
+  const veh = createUnit(state, vehTypeId, 'enemy', bestVehPos.x, bestVehPos.y);
+  veh.isReserve = true;
+  state.units.push(veh);
+
+  // Place accompanying Assault group (`ass`) on an adjacent passable tile (preferring cover/road)
+  let bestAssPos = null;
+  let bestAssScore = -Infinity;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const d = Math.abs(dx) + Math.abs(dy);
+      if (d < 1 || d > 2) continue;
+      const nx = bestVehPos.x + dx;
+      const ny = bestVehPos.y + dy;
+      if (!canPlaceOnTile(state, assType, 'enemy', nx, ny)) continue;
+      const tl = getTile(state, nx, ny);
+      const terr = tl ? TERRAIN[tl.type] : null;
+      const sc = (d === 1 ? 45 : 20) + ((terr?.cover || 0) * 60) + (tl?.type === 'road' ? 18 : 0) + nextRand(state) * 0.5;
+      if (sc > bestAssScore) {
+        bestAssScore = sc;
+        bestAssPos = { x: nx, y: ny };
+      }
+    }
+  }
+
+  const spawned = [veh];
+  if (bestAssPos) {
+    const ass = createUnit(state, 'ass', 'enemy', bestAssPos.x, bestAssPos.y);
+    ass.isReserve = true;
+    state.units.push(ass);
+    spawned.push(ass);
+  }
+
+  state.reserveTriggered = true;
+  state.reserveTriggerTurn = state.turn || 1;
+  state.reserveSpawnCoords = spawned.map((u) => ({ uid: u.uid, typeId: u.typeId, x: u.x, y: u.y }));
+  if (state.stats) {
+    state.stats.reserveTriggeredCount = (state.stats.reserveTriggeredCount || 0) + 1;
+  }
+
+  addSummaryEvent(
+    state,
+    'summary.enemy_reserve_arrived',
+    { x: veh.x, y: veh.y, vehKey: vehType.nameKey },
+    'enemy'
+  );
+
+  MapEngine.updateSupplyLines(state);
+  MapEngine.updateFog(state);
+  syncUnitTacticalStatuses(state);
+
+  return {
+    triggered: true,
+    units: spawned,
+    x: veh.x,
+    y: veh.y,
+    flank: bestVehPos.flank
+  };
+}
+
+/**
  * Single Source of Truth Battle Factory used identically by BOTH live browser (`src/main.js`)
  * and the 2000-battle headless bench (`scripts/sim_core_batch.mjs`).
  * Guarantees 100% parity of starting terrain, rosters, HQ placement, supply lines, and PRNG sequence.
@@ -2910,7 +3325,8 @@ export function createScenarioBattle(options = {}) {
     playerFaction: options.playerFaction,
     loadoutAttachments: options.attachments || options.loadoutAttachments || {},
     rngSeed: options.rngSeed ?? options.seed,
-    lang: options.lang
+    lang: options.lang,
+    defensePreset: options.defensePreset || (options.etalonSeedId ? 'etalon' : 'auto')
   });
 
   MapEngine.generateMap(state);
@@ -2941,7 +3357,9 @@ export function createScenarioBattle(options = {}) {
 
   spawnScenarioForces(state, explicitPlayer, {
     commander: options.commander || null,
-    attachments: options.attachments || options.loadoutAttachments || {}
+    attachments: options.attachments || options.loadoutAttachments || {},
+    defensePreset: state.defensePresetMode,
+    lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
 
   startTeamTurn(state, 'player');
@@ -2953,6 +3371,7 @@ export const UnitManager = Object.freeze({
   createUnit,
   buildCommanderBattlegroup,
   spawnScenarioForces,
+  checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
   moveUnit,
   deployParatrooper,

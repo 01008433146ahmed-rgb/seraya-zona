@@ -269,7 +269,82 @@ function enforceHpSync(record, hp, maxHp, preferredIdx = null) {
   }
 }
 
-function getVerdictAndBadgeKeys(archetype, sectorIdx, side, nextState, killed, remainingNodes) {
+const ARMOR_COMBAT_TYPES = new Set(['tnk', 'apc', 'ifv']);
+const INFANTRY_COMBAT_TYPES = new Set(['inf', 'ass', 'eng', 'mor', 'fpv', 'fpv_fiber', 'atg', 'rec', 'par', 'bmb', 'aid']);
+const HQ_BUNKER_TYPES = new Set(['hq_bunker', 'for']);
+
+function getVerdictAndBadgeKeys(archetype, sectorIdx, side, nextState, killed, remainingNodes, typeId = null) {
+  // Step 2: Tank hit-zone terminology (БАШНЯ, ПРАВ. БОРТ, ДЗ СОРВАНА, МАСКА ОРУДИЯ) applies STRICTLY to armor (tnk/apc/ifv)!
+  if (typeId && HQ_BUNKER_TYPES.has(typeId)) {
+    if (killed) {
+      return {
+        verdictKey: 'dmg.verdict.hq.destroyed',
+        verdictParams: {},
+        badgeKey: 'dmg.badge.hq.destroyed',
+        badgeParams: {}
+      };
+    }
+    const isFiringPt = sectorIdx === 1 || sectorIdx === 3;
+    return {
+      verdictKey: isFiringPt ? 'dmg.verdict.hq.firing_point' : 'dmg.verdict.hq.concrete',
+      verdictParams: {},
+      badgeKey: isFiringPt ? 'dmg.badge.hq.firing_point' : 'dmg.badge.hq.concrete',
+      badgeParams: {}
+    };
+  }
+
+  if (typeId && INFANTRY_COMBAT_TYPES.has(typeId)) {
+    if (killed) {
+      return {
+        verdictKey: 'dmg.verdict.inf.destroyed',
+        verdictParams: {},
+        badgeKey: 'dmg.badge.inf.destroyed',
+        badgeParams: {}
+      };
+    }
+    if (sectorIdx === 1) {
+      return {
+        verdictKey: 'dmg.verdict.inf.flank',
+        verdictParams: {},
+        badgeKey: 'dmg.badge.inf.flank',
+        badgeParams: {}
+      };
+    }
+    if (sectorIdx === 2) {
+      return {
+        verdictKey: 'dmg.verdict.inf.suppressed',
+        verdictParams: {},
+        badgeKey: 'dmg.badge.inf.suppressed',
+        badgeParams: {}
+      };
+    }
+    return {
+      verdictKey: 'dmg.verdict.inf.direct',
+      verdictParams: {},
+      badgeKey: 'dmg.badge.inf.direct',
+      badgeParams: {}
+    };
+  }
+
+  const isTrueArmor = typeId ? ARMOR_COMBAT_TYPES.has(typeId) : archetype === 'vehicle';
+  if (archetype === 'vehicle' && !isTrueArmor) {
+    // Soft/support vehicles (supply_truck, mrl, ew, tec, hel, usv, etc.) — no tank turret/ERA jargon!
+    if (killed) {
+      return {
+        verdictKey: 'dmg.verdict.veh.cookoff',
+        verdictParams: {},
+        badgeKey: 'dmg.badge.veh.cookoff',
+        badgeParams: {}
+      };
+    }
+    return {
+      verdictKey: sectorIdx === 3 ? 'dmg.verdict.veh.rear_dmg' : 'dmg.verdict.inf.direct',
+      verdictParams: {},
+      badgeKey: sectorIdx === 3 ? 'dmg.badge.soft.cargo' : 'dmg.badge.inf.direct',
+      badgeParams: {}
+    };
+  }
+
   if (killed) {
     return archetype === 'vehicle'
       ? {
@@ -491,7 +566,8 @@ class DamageTracker {
       rec.flankSide,
       nextState,
       killed,
-      remainingNodes
+      remainingNodes,
+      target.typeId
     );
 
     const catalog = getSectorCatalog(rec.archetype);

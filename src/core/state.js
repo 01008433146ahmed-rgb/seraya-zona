@@ -241,7 +241,16 @@ export function createInitialState(options = {}) {
     ewZones: [],
     smokeTiles: [],
     rerBearings: [],
+    cbSignatures: [],
     intelContacts: [],
+
+    // Step 2: Procedural Defense Presets & Mobile Enemy Reserve
+    defensePresetMode: options.defensePreset || 'auto',
+    defensePreset: options.defensePreset && options.defensePreset !== 'auto' ? options.defensePreset : 'etalon',
+    reserveTriggered: false,
+    reserveTriggerTurn: null,
+    reserveSpawnCoords: [],
+    initialEnemyCombatCount: 0,
 
     // Persistent Battlefield Memory & Operation Stage Progression
     wrecks: [],
@@ -290,6 +299,11 @@ export function createInitialState(options = {}) {
       shotsFired: 0,
       dronesLaunched: 0,
       dronesJammed: 0,
+      ewSuppressedCount: 0,
+      cbSignaturesCreated: 0,
+      reserveTriggeredCount: 0,
+      supplyDetonations: 0,
+      mlrsScoots: 0,
       trenchesBuilt: 0,
       bunkersBuilt: 0,
       minesLaid: 0,
@@ -339,7 +353,14 @@ export function deserializeState(json) {
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.smokeTiles = Array.isArray(parsed.smokeTiles) ? parsed.smokeTiles : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
+  parsed.cbSignatures = Array.isArray(parsed.cbSignatures) ? parsed.cbSignatures : [];
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
+  parsed.defensePresetMode = parsed.defensePresetMode || 'auto';
+  parsed.defensePreset = parsed.defensePreset || 'etalon';
+  parsed.reserveTriggered = Boolean(parsed.reserveTriggered);
+  parsed.reserveTriggerTurn = Number.isFinite(parsed.reserveTriggerTurn) ? parsed.reserveTriggerTurn : null;
+  parsed.reserveSpawnCoords = Array.isArray(parsed.reserveSpawnCoords) ? parsed.reserveSpawnCoords : [];
+  parsed.initialEnemyCombatCount = Number.isFinite(parsed.initialEnemyCombatCount) ? parsed.initialEnemyCombatCount : 0;
   parsed.wrecks = Array.isArray(parsed.wrecks) ? parsed.wrecks : [];
   parsed.cutSupplyConvoys = Array.isArray(parsed.cutSupplyConvoys) ? parsed.cutSupplyConvoys : [];
   parsed.operationStage = Number.isFinite(parsed.operationStage) ? parsed.operationStage : 1;
@@ -383,6 +404,11 @@ export function deserializeState(json) {
       shotsFired: 0,
       dronesLaunched: 0,
       dronesJammed: 0,
+      ewSuppressedCount: 0,
+      cbSignaturesCreated: 0,
+      reserveTriggeredCount: 0,
+      supplyDetonations: 0,
+      mlrsScoots: 0,
       trenchesBuilt: 0,
       bunkersBuilt: 0,
       minesLaid: 0,

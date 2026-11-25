@@ -22,6 +22,7 @@ import {
 } from './config.js';
 import {
   nextRand,
+  nextRandInt,
   isInBounds,
   getTile,
   getElevation,
@@ -100,10 +101,55 @@ function hasRerDetectionAt(state, team, x, y) {
   );
 }
 
+export function hasCbSignatureAt(state, team, x, y) {
+  if (!state || !Array.isArray(state.cbSignatures) || state.cbSignatures.length === 0) return false;
+  const curTurn = state.turn || 1;
+  return state.cbSignatures.some(
+    (sig) =>
+      sig &&
+      sig.team !== team &&
+      sig.x === x &&
+      sig.y === y &&
+      curTurn <= (sig.expiresTurn ?? curTurn)
+  );
+}
+
+export function isTileInEnemyEwDome(state, attackerTeam, tx, ty, { visibleOnly = false } = {}) {
+  const empty = { inDome: false, ewUnitId: null, ewX: null, ewY: null, ewRadius: 0 };
+  if (!state || !Array.isArray(state.ewZones) || state.ewZones.length === 0) return empty;
+  const fogGrid = visibleOnly ? getFogGrid(state, attackerTeam) : null;
+  for (let i = 0; i < state.ewZones.length; i++) {
+    const ew = state.ewZones[i];
+    if (!ew || ew.active === false) continue;
+    if (ew.turnsLeft !== undefined && ew.turnsLeft <= 0) continue;
+    if (ew.team === attackerTeam) continue;
+    const ownerUid = ew.unitUid ?? ew.unitId ?? null;
+    let owner = null;
+    if (ownerUid !== null) {
+      owner = getUnitById(state, ownerUid);
+      if (owner && !owner.alive) continue;
+    }
+    if (visibleOnly) {
+      const ewVisible = Boolean(
+        owner?.spotted ||
+        (fogGrid?.[ew.y]?.[ew.x] === 0 && owner?.concealedFor?.[attackerTeam] !== true)
+      );
+      if (!ewVisible) continue;
+    }
+    const radius = Math.max(1, ew.radius || GAME_CONSTANTS.EW_DOME_RADIUS || 4);
+    if (manhattanDist(tx, ty, ew.x, ew.y) <= radius) {
+      return { inDome: true, ewUnitId: ownerUid, ewX: ew.x, ewY: ew.y, ewRadius: radius };
+    }
+  }
+  return empty;
+}
+
 function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
   if (!enemy || !enemy.alive || enemy.embarkedInId != null) return false;
   if (enemy.spotted) return true;
-  if (allowRer && hasRerDetectionAt(state, team, enemy.x, enemy.y)) return true;
+  if (allowRer && (hasRerDetectionAt(state, team, enemy.x, enemy.y) || hasCbSignatureAt(state, team, enemy.x, enemy.y))) {
+    return true;
+  }
   const fogGrid = getFogGrid(state, team);
   if (fogGrid?.[enemy.y]?.[enemy.x] === 0) {
     if (enemy.concealedFor?.[team] === true) return false;
@@ -218,6 +264,54 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
     }
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
       UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true);
+    }
+
+    // Step 2 Scarcity Risk: destroying a supply_truck with remaining cargo (supplyPool > 0)
+    // detonates its ammo load — 25..35 HP shrapnel + suppression in radius 1!
+    if (target.typeId === 'supply_truck') {
+      const remPool = target.supplyPool ?? target.resupplyCharges ?? 0;
+      if (remPool > 0) {
+        target.supplyPool = 0;
+        target.resupplyCharges = 0;
+        if (state.stats) {
+          state.stats.supplyDetonations = (state.stats.supplyDetonations || 0) + 1;
+        }
+        events.push({
+          type: 'explosion',
+          x: target.x,
+          y: target.y,
+          scale: 1.55,
+          warhead: 'he_area',
+          ammoCookoff: true
+        });
+        addSummaryEvent(
+          state,
+          'summary.supply_detonated',
+          { x: target.x, y: target.y, pool: remPool },
+          target.team
+        );
+        const minC = GAME_CONSTANTS.SUPPLY_COOKOFF_MIN_DMG || 25;
+        const maxC = GAME_CONSTANTS.SUPPLY_COOKOFF_MAX_DMG || 35;
+        const nearby = getAliveUnits(state).filter(
+          (u) =>
+            u.uid !== targetUid &&
+            u.embarkedInId == null &&
+            manhattanDist(u.x, u.y, target.x, target.y) <= 1
+        );
+        for (const nu of nearby) {
+          const cookDmg = nextRandInt(state, minC, maxC);
+          applyDamageToUnit(state, attacker, nu, cookDmg, WARHEADS.he_area, 0, events, killedIds, suppressedIds);
+          if (nu.alive && !getTypeDef(nu)?.staticObj) {
+            nu.status = 'suppressed';
+            nu.suppressed = true;
+            nu.overwatchReady = false;
+            nu._recoverTurn = (state.turn || 1) + 1;
+            const nuUid = getUid(nu);
+            if (!suppressedIds.includes(nuUid)) suppressedIds.push(nuUid);
+            events.push({ type: 'suppress', unitId: nuUid, x: nu.x, y: nu.y });
+          }
+        }
+      }
     }
   } else {
     // EU4-style Drill Dilution on casualties: losing squad members erodes cohesion & drill!
@@ -339,18 +433,18 @@ export function isTargetJammedByEw(state, attacker, tx, ty) {
       if (owner && !owner.alive) continue;
     }
 
-    const radius = Math.max(1, ew.radius || 0);
+    const radius = Math.max(1, ew.radius || GAME_CONSTANTS.EW_DOME_RADIUS || 4);
     const dTarget = manhattanDist(tx, ty, ew.x, ew.y);
     const dAttacker = manhattanDist(attacker.x, attacker.y, ew.x, ew.y);
 
     if (unitType.controlLink === 'radio') {
       if (dTarget <= radius || dAttacker <= radius) {
-        return { jammed: true, ewUnitId: ownerUid, reasonKey: 'combat.jammed_warning' };
+        return { jammed: true, ewUnitId: ownerUid, ewX: ew.x, ewY: ew.y, ewRadius: radius, reasonKey: 'combat.jammed_warning' };
       }
     } else if (unitType.controlLink === 'autonomous') {
       const coreRadius = Math.max(1, Math.floor(radius * 0.45));
       if (dTarget <= coreRadius) {
-        return { jammed: true, ewUnitId: ownerUid, reasonKey: 'combat.jammed_warning' };
+        return { jammed: true, ewUnitId: ownerUid, ewX: ew.x, ewY: ew.y, ewRadius: radius, reasonKey: 'combat.jammed_warning' };
       }
     }
   }
@@ -605,10 +699,12 @@ export function previewAttack(state, attacker, tx, ty) {
 
   if (!target) {
     const canBridgeStrike = tile?.type === 'bridge' && unitType.abilities?.includes('destroy_bridge');
+    const isCbTarget = hasCbSignatureAt(state, attacker.team, tx, ty);
     const canAoeGround =
-      unitType.aoe > 0 &&
+      (unitType.aoe > 0 || (isCbTarget && (unitType.category === 'drone' || unitType.abilities?.includes('indirect')))) &&
       (TERRAIN[tile?.type]?.destructible ||
         hasRerDetectionAt(state, attacker.team, tx, ty) ||
+        isCbTarget ||
         aoeCoords.some((c) => {
           const u = getUnitAt(state, c.x, c.y);
           return u && u.alive && u.team !== attacker.team;
@@ -628,18 +724,13 @@ export function previewAttack(state, attacker, tx, ty) {
   );
 
   const ewCheck = isTargetJammedByEw(state, attacker, tx, ty);
-  if (ewCheck.jammed) {
-    return {
-      ...invalidBase,
-      valid: true,
-      reasonKey: 'hud.jammed',
-      jammed: true,
-      jamReasonKey: ewCheck.reasonKey || 'combat.jammed_warning',
-      targetId: getUid(target),
-      aoeCoords,
-      destroysCover
-    };
-  }
+  const ewDomeInfo = isTileInEnemyEwDome(state, attacker.team, tx, ty);
+  const ewDomeActive = Boolean(ewCheck.jammed || ewDomeInfo.inDome);
+  const ewJamChance = ewCheck.jammed ? (GAME_CONSTANTS.EW_RADIO_JAM_CHANCE ?? 0.85) : 0;
+  const ewPierce = Boolean(
+    ewDomeInfo.inDome &&
+    (unitType.controlLink === 'fiber_optic' || unitType.abilities?.includes('ew_immune'))
+  );
 
   const counterMult = computeCounterMultiplier(unitType, warhead, targetType, tile, attacker);
 
@@ -921,9 +1012,13 @@ export function previewAttack(state, attacker, tx, ty) {
 
   return {
     valid: true,
-    reasonKey: null,
-    jammed: false,
-    jamReasonKey: null,
+    reasonKey: ewCheck.jammed ? 'hud.jammed' : null,
+    jammed: Boolean(ewCheck.jammed),
+    jamReasonKey: ewCheck.jammed ? (ewCheck.reasonKey || 'combat.jammed_warning') : null,
+    ewDomeActive,
+    ewJamChance,
+    ewPierce,
+    ewUnitId: ewCheck.ewUnitId ?? ewDomeInfo.ewUnitId ?? null,
     attackerId: attackerUid,
     targetId: getUid(target),
     tx,
@@ -972,7 +1067,8 @@ export function getValidAttackTargets(state, attacker) {
   const opposingTeam = getOpposingTeam(attacker.team);
   const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
   const canDestroyBridge = Boolean(unitType.abilities?.includes('destroy_bridge'));
-  const seenKeys = canDestroyBridge ? new Set() : null;
+  const hasCbSigs = allowRerTargeting && Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0;
+  const seenKeys = (canDestroyBridge || hasCbSigs) ? new Set() : null;
   const results = [];
   const units = state.units;
   const ax = attacker.x;
@@ -998,6 +1094,24 @@ export function getValidAttackTargets(state, attacker) {
         targetId: getUid(enemy),
         preview
       });
+    }
+  }
+
+  // Allow indirect artillery and drones to fire at active counter-battery bearings (`cbSignatures`) through fog
+  if (hasCbSigs) {
+    const curTurn = state.turn || 1;
+    for (let i = 0; i < state.cbSignatures.length; i++) {
+      const sig = state.cbSignatures[i];
+      if (!sig || sig.team === attacker.team || curTurn > (sig.expiresTurn ?? curTurn)) continue;
+      const k = `${sig.x},${sig.y}`;
+      if (seenKeys.has(k)) continue;
+      const dist = Math.abs(ax - sig.x) + Math.abs(ay - sig.y);
+      if (dist < minRange || dist > maxRange) continue;
+      const preview = previewAttack(state, attacker, sig.x, sig.y);
+      if (preview.valid) {
+        seenKeys.add(k);
+        results.push({ x: sig.x, y: sig.y, targetId: preview.targetId || null, isCbSignature: true, preview });
+      }
     }
   }
 
@@ -1127,8 +1241,14 @@ export function resolveAttack(state, attacker, tx, ty) {
   const suppressedIds = [];
   const terrainChanges = [];
 
+  // Step 2 Honest 85% EW Dome Probability Check (deterministic core PRNG):
+  // Radio-controlled FPV/drones inside an active enemy EW dome (R=4) crash 85% of the time (0 dmg, -1 ammo).
+  // Fiber-optic FPV (`fpv_fiber`) has ewJamChance === 0 -> 100% pierce!
+  const ewDomeCrash =
+    (preview.ewJamChance || 0) > 0 &&
+    nextRand(state) < preview.ewJamChance;
   const trenchEwJammed =
-    !preview.jammed &&
+    !ewDomeCrash &&
     (preview.trenchEwJamChance || 0) > 0 &&
     nextRand(state) < preview.trenchEwJamChance;
 
@@ -1136,7 +1256,7 @@ export function resolveAttack(state, attacker, tx, ty) {
   // incoming FPV drone with small-arms fire before impact!
   const isIncomingFpv = unitType.id === 'fpv' || unitType.id === 'fpv_fiber';
   let airWatchGuard = null;
-  if (isIncomingFpv && !preview.jammed && !trenchEwJammed) {
+  if (isIncomingFpv && !ewDomeCrash && !trenchEwJammed) {
     const defTeam = getOpposingTeam(attacker.team);
     const defenders = getAliveUnits(state, defTeam);
     airWatchGuard = defenders.find(
@@ -1174,6 +1294,7 @@ export function resolveAttack(state, attacker, tx, ty) {
       ok: true,
       reasonKey: 'summary.air_watch_shotdown',
       jammed: false,
+      jammedCrash: false,
       shotDownByAirWatch: true,
       damageDealt: 0,
       killedIds: [],
@@ -1183,9 +1304,10 @@ export function resolveAttack(state, attacker, tx, ty) {
     };
   }
 
-  if (preview.jammed || trenchEwJammed) {
+  if (ewDomeCrash || trenchEwJammed) {
     if (state.stats) {
       state.stats.dronesJammed = (state.stats.dronesJammed || 0) + 1;
+      state.stats.ewSuppressedCount = (state.stats.ewSuppressedCount || 0) + 1;
       if (trenchEwJammed) {
         state.stats.trenchEwJams = (state.stats.trenchEwJams || 0) + 1;
       }
@@ -1198,6 +1320,7 @@ export function resolveAttack(state, attacker, tx, ty) {
       fromX: attacker.x,
       fromY: attacker.y,
       unitId: attackerUid,
+      jammedCrash: true,
       trenchEw: trenchEwJammed,
       reasonKey: preview.jamReasonKey || 'combat.jammed_warning'
     });
@@ -1212,6 +1335,7 @@ export function resolveAttack(state, attacker, tx, ty) {
       ok: true,
       reasonKey: preview.jamReasonKey || 'combat.jammed_warning',
       jammed: true,
+      jammedCrash: true,
       damageDealt: 0,
       killedIds,
       suppressedIds,
@@ -1248,8 +1372,13 @@ export function resolveAttack(state, attacker, tx, ty) {
       );
     }
   }
-  // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot!
+  // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot,
+  // EXCEPT precision `fpv_fiber` strikes and counter-battery strikes onto `cbSignatures` bearings!
+  const isPrecisionOrCbStrike =
+    unitType.id === 'fpv_fiber' ||
+    hasCbSignatureAt(state, attacker.team, tx, ty);
   if (
+    !isPrecisionOrCbStrike &&
     primaryTargetPre &&
     primaryTargetPre.alive &&
     primaryTargetPre.team !== attacker.team &&
@@ -1420,8 +1549,40 @@ export function resolveAttack(state, attacker, tx, ty) {
 
   // Honest Fog of War: dynamic approximate markers (1-2 tile offset, 2 turns TTL) instead of magic reveal.
   // Fiber-optic drones (fpv_fiber) leave ZERO trace; radio drones emit '? RADIO TX' only if observer has EW/RER.
+  // Step 2 Counter-Battery (`cbSignatures`): every `mor` or `mrl` salvo from Fog of War leaves an exact bearing
+  // `{ x, y, team, unitType, expiresTurn: turn + 1 }` visible through fog on the next turn!
   const enemyTeam = getOpposingTeam(attacker.team);
   if (!unitType.oneShot && attacker.alive) {
+    if (
+      (unitType.id === 'mor' || unitType.id === 'mrl' || unitType.id === 'mlrs') &&
+      !isEnemyKnownToTeam(state, enemyTeam, attacker, false)
+    ) {
+      if (!Array.isArray(state.cbSignatures)) state.cbSignatures = [];
+      const curTurn = state.turn || 1;
+      state.cbSignatures = state.cbSignatures.filter(
+        (sig) => !(sig && sig.team === attacker.team && sig.unitId === attackerUid)
+      );
+      state.cbSignatures.push({
+        x: attacker.x,
+        y: attacker.y,
+        team: attacker.team,
+        observerTeam: enemyTeam,
+        unitType: unitType.id,
+        unitId: attackerUid,
+        createdTurn: curTurn,
+        expiresTurn: curTurn + 1
+      });
+      if (state.stats) {
+        state.stats.cbSignaturesCreated = (state.stats.cbSignaturesCreated || 0) + 1;
+      }
+      events.push({
+        type: 'cb_signature',
+        x: attacker.x,
+        y: attacker.y,
+        team: attacker.team,
+        unitType: unitType.id
+      });
+    }
     if (unitType.controlLink === 'radio') {
       UnitManager.recordDynamicIntelContact?.(state, enemyTeam, 'intel_radio_tx', attacker);
     } else if (unitType.controlLink !== 'fiber_optic') {
@@ -1675,9 +1836,7 @@ export function activateEw(state, unit) {
     unit.battery = Math.max(0, unit.battery - 1);
   }
 
-  const mods = getTeamModifiers(state, unit.team);
-  const cmdTrait = getTeamCommanderTrait(state, unit.team);
-  const radius = (unitType.ewRadius || 4) + (mods.ewRadiusBonus || 0) + (cmdTrait?.ewRadiusBonus || 0);
+  const radius = unitType.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
 
   removeOwnedEwZones(state, unitUid);
   const ewZone = {
@@ -1889,20 +2048,24 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   if (slot.charges <= 0) return fail;
   if ((slot.cooldownLeft || 0) > 0) return { ...fail, reasonKey: 'hq.cooldown' };
 
-  // Off-map HQ Artillery requires a LIVE spotter (Recon UAV or friendly ground/air unit — Satellite alone is NOT enough!)
+  const isCbZoneTarget = hasCbSignatureAt(state, team, tx, ty);
+
+  // Off-map HQ Artillery requires a LIVE spotter OR a counter-battery signature (`cbSignatures`)
   if (supportId === 'hq_artillery') {
-    if (!hasLiveSpotterForZone(state, team, tx, ty, def.radius ?? 1)) {
+    if (!isCbZoneTarget && !hasLiveSpotterForZone(state, team, tx, ty, def.radius ?? 1)) {
       return { ...fail, reasonKey: 'hq.need_spotter' };
     }
   }
 
-  // Off-map HQ Cruise Missile requires direct target spotting (tile revealed or spotted unit)
+  // Off-map HQ Cruise Missile requires direct target spotting OR a counter-battery signature (`cbSignatures`)
   if (supportId === 'hq_missile') {
     const teamFog = getFogGrid(state, team);
     const tileRevealed = Array.isArray(teamFog) ? teamFog[ty]?.[tx] === 0 : true;
     const directSpottedUnit = getUnitAt(state, tx, ty);
     const isDirectlySpotted = Boolean(
-      tileRevealed || (directSpottedUnit && directSpottedUnit.alive && directSpottedUnit.spotted)
+      tileRevealed ||
+      isCbZoneTarget ||
+      (directSpottedUnit && directSpottedUnit.alive && directSpottedUnit.spotted)
     );
     if (!isDirectlySpotted) {
       return { ...fail, reasonKey: 'hq.need_spot' };
@@ -2017,8 +2180,8 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
             Math.round((def.damage || 16) * armorCut * trenchCut * hqResistMult * (mods.artilleryBonus || 1.0))
           );
           let dmg = resolveRollDamage(state, baseExp);
-          // Guarantee HQ artillery NEVER one-shots a healthy unit (maxHp >= 25)
-          if (unit.hp === unit.maxHp && unit.maxHp >= 25) {
+          // Guarantee HQ artillery NEVER one-shots a healthy unit (maxHp >= 25), except direct CB strikes on cbSignatures
+          if (!isCbZoneTarget && unit.hp === unit.maxHp && unit.maxHp >= 25) {
             dmg = Math.min(dmg, Math.max(1, unit.maxHp - 1));
           }
           const res = applyDamageToUnit(
@@ -2471,6 +2634,7 @@ export function canUseSmoke(state, unit) {
   if (!state || !unit || !unit.alive || unit.embarkedInId != null) return false;
   if (!getSmokeRange(state, unit)) return false;
   if (unit.acted) return false;
+  if (unit.smokeCharges !== null && unit.smokeCharges !== undefined && unit.smokeCharges <= 0) return false;
   if ((unit.smokeCooldown || 0) > 0) return false;
   if ((unit.ap || 0) < (GAME_CONSTANTS.SMOKE_AP_COST || 1)) return false;
   return true;
@@ -2485,6 +2649,9 @@ export function executeSmoke(state, unit, tx, ty) {
   const range = getSmokeRange(state, unit);
   if (!range) return { ...empty, reasonKey: 'fail.no_weapon' };
   if (unit.acted) return { ...empty, reasonKey: 'fail.already_acted' };
+  if (unit.smokeCharges !== null && unit.smokeCharges !== undefined && unit.smokeCharges <= 0) {
+    return { ...empty, reasonKey: 'fail.no_ammo' };
+  }
   if ((unit.smokeCooldown || 0) > 0) {
     return { ...empty, reasonKey: 'hq.cooldown', cooldownLeft: unit.smokeCooldown };
   }
@@ -2500,6 +2667,9 @@ export function executeSmoke(state, unit, tx, ty) {
   unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
   unit.acted = true;
   unit.smokeCooldown = GAME_CONSTANTS.SMOKE_COOLDOWN || 2;
+  if (typeof unit.smokeCharges === 'number') {
+    unit.smokeCharges = Math.max(0, unit.smokeCharges - 1);
+  }
 
   const radius = GAME_CONSTANTS.SMOKE_RADIUS || 1;
   if (!Array.isArray(state.smokeTiles)) state.smokeTiles = [];
@@ -2562,6 +2732,8 @@ export function executeSmoke(state, unit, tx, ty) {
 
 export const CombatSystem = Object.freeze({
   isTargetJammedByEw,
+  isTileInEnemyEwDome,
+  hasCbSignatureAt,
   getEffectiveAttackRange,
   previewAttack,
   getValidAttackTargets,
