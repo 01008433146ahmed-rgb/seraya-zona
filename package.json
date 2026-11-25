@@ -14,11 +14,11 @@
     "audit:offline": "node scripts/audit_offline_bundle.mjs"
   },
   "dependencies": {
-    "@deck.gl/core": "^9.4.1",
-    "@deck.gl/extensions": "^9.4.1",
-    "@deck.gl/geo-layers": "^9.4.1",
-    "@deck.gl/layers": "^9.4.1",
-    "@deck.gl/maplibre": "^9.4.1",
+    "@deck.gl/core": "^9.4.2",
+    "@deck.gl/extensions": "^9.4.2",
+    "@deck.gl/geo-layers": "^9.4.2",
+    "@deck.gl/layers": "^9.4.2",
+    "@deck.gl/maplibre": "^9.4.2",
     "maplibre-contour": "^0.1.0",
     "maplibre-gl": "^5.11.0",
     "mediabunny": "^1.25.0",

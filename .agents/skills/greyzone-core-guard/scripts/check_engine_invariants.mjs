@@ -56,8 +56,12 @@ function lineOf(txt, idx) {
 }
 
 const violations = [];
+const warnings = [];
 const shaderBudgets = [];
 let coreFilesChecked = 0;
+
+const SAMPLER_DECL_RE = /\buniform\s+(?:lowp\s+|mediump\s+|highp\s+)?sampler(?:2D|3D|Cube|2DArray|2DShadow)\s+\w+/g;
+const FRAG_BLOCK_RE = /\b([A-Z0-9_]*FRAG)\s*=\s*(?:[A-Za-z0-9_$]+\s*\+\s*)*`([\s\S]*?)`/g;
 
 for (const full of walk(ROOT)) {
   const rel = normalizeRel(relative(ROOT, full));
@@ -82,19 +86,49 @@ for (const full of walk(ROOT)) {
   }
 
   if (rel.startsWith('src/') && isJs) {
-    // Check per-shader fragment blocks (split by const *_FRAG or fallback full file)
-    const fragBlocks = clean.match(/FRAG\s*=\s*`[\s\S]*?`/g) || [];
-    const targets = fragBlocks.length ? fragBlocks : [clean];
+    // Check per-shader fragment blocks (handles `const X_FRAG = PRECISION_HEADER + \`...\`` and plain template literals)
+    FRAG_BLOCK_RE.lastIndex = 0;
+    const programs = [];
+    let fm;
+    while ((fm = FRAG_BLOCK_RE.exec(clean)) !== null) {
+      const count = (fm[2].match(SAMPLER_DECL_RE) || []).length;
+      programs.push({ program: fm[1], samplers: count });
+    }
+    const totalInFile = (clean.match(SAMPLER_DECL_RE) || []).length;
+    const targets = programs.length ? programs : [{ program: 'file', samplers: totalInFile }];
     let maxInFile = 0;
-    for (const blk of targets) {
-      const count = (blk.match(/\buniform\s+(?:lowp\s+|mediump\s+|highp\s+)?sampler(?:2D|3D|Cube|2DArray|2DShadow)\s+\w+/g) || []).length;
-      if (count > maxInFile) maxInFile = count;
+    let peakProgram = 'file';
+    for (const p of targets) {
+      if (p.samplers > maxInFile) {
+        maxInFile = p.samplers;
+        peakProgram = p.program;
+      }
+      if (p.samplers >= 15) {
+        violations.push({
+          file: rel,
+          line: 1,
+          rule: 'shader-sampler-limit',
+          match: `${p.program}: ${p.samplers} >= 15 (pack scalar R8 masks into RGBA channels, e.g. uTex*.a / uNorm*.a)`
+        });
+      } else if (p.samplers >= 14) {
+        warnings.push({
+          file: rel,
+          line: 1,
+          rule: 'shader-sampler-near-limit',
+          match: `${p.program}: ${p.samplers}/14 warning threshold — pack scalar masks into RGBA channels before adding samplers`
+        });
+      }
     }
     if (maxInFile > 0) {
-      shaderBudgets.push({ file: rel, maxSamplersPerProgram: maxInFile, limit: 15 });
-      if (maxInFile >= 16) {
-        violations.push({ file: rel, line: 1, rule: 'shader-sampler-limit', match: `${maxInFile} >= 16` });
-      }
+      shaderBudgets.push({
+        file: rel,
+        peakProgram,
+        maxSamplersPerProgram: maxInFile,
+        totalSamplersInFile: totalInFile,
+        warnAt: 14,
+        hardBlockAt: 15,
+        programs: programs.filter((p) => p.samplers > 0)
+      });
     }
   }
 
@@ -111,6 +145,8 @@ console.log(JSON.stringify({
   ok: violations.length === 0,
   coreFilesChecked,
   shaderBudgets,
+  warningsCount: warnings.length,
+  warnings,
   violationsCount: violations.length,
   violations
 }, null, 2));
