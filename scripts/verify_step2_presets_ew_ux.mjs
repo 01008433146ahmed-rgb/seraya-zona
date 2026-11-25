@@ -1922,6 +1922,132 @@ async function main() {
       ruMaxRight: step3Check.ruMaxRight
     }));
 
+    // 4.10. Verify Step 3.1 Overlay Cleanup:
+    //   - Single hover fire arc (0 arcs without target hover, strictly 1 arc on hovered enemy, 0 rooftop fan on green move tile)
+    //   - Threat/overwatch lines only on hovered move tile or hovered enemy (0 map-wide spiderweb)
+    //   - Deterministic 2D AABB plate de-overlap (overlapCount === 0), Z-top hoverFireCard auto-placement,
+    //     deduplicated ОБНАРУЖЕН (contactRevealCount === 1), victory pill clear of #cmd-bar
+    //   - Honest 3D depthTest + gentle polygonOffset for ground step grid & route
+    const step31Check = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r = loop.renderer;
+      if (loop._tactState) loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      s.lang = 'ru';
+      loop.ui.setLanguage?.('ru');
+      loop.cancelActionMode?.();
+
+      const wait3 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))));
+
+      // Ensure mortar & 2 visible enemies in range for clean arc/fan tests
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const enemies = s.units.filter((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker').slice(0, 2);
+      const savedPos = [];
+      if (mor && enemies.length >= 1) {
+        savedPos.push({ u: mor, ap: mor.ap, acted: mor.acted, ammo: mor.ammo });
+        mor.ap = 4;
+        mor.acted = false;
+        mor.attacked = false;
+        mor.ammo = 6;
+        for (let i = 0; i < enemies.length; i++) {
+          const en = enemies[i];
+          savedPos.push({ u: en, x: en.x, y: en.y, spotted: en.spotted });
+          const tx = Math.max(1, Math.min(s.width - 2, mor.x + i));
+          const ty = Math.max(1, mor.y - 4);
+          const blocker = s.units.find((u) => u.alive && u.uid !== mor.uid && u.uid !== en.uid && u.x === tx && u.y === ty);
+          if (!blocker) {
+            en.x = tx;
+            en.y = ty;
+          }
+          en.spotted = true;
+          s.fog.player[en.y][en.x] = 0;
+        }
+        loop.selectUnitById(mor.uid, { noCamera: false });
+        r.renderer3d?.camera?.snapToGoal?.(r.renderer3d.viewW || 866, r.renderer3d.viewH || 676);
+      }
+
+      // A. No hover tile -> 0 fire arcs, 0 threat lines, depthTest active, 0 AABB overlaps
+      s.hoverTile = null;
+      loop._updateHoverContext();
+      await wait3();
+      const noHoverDbg = { ...(window.__gzDebugOverlay || {}) };
+
+      // B. Hover a visible enemy in mortar range -> strictly 1 fire arc, hoverFireCard visible, 0 AABB overlaps
+      const avail0 = (loop.uiState.targetCallouts?.available || [])[0] || enemies[0];
+      let enemyHoverDbg = null;
+      if (avail0) {
+        s.hoverTile = { x: avail0.x, y: avail0.y };
+        loop._updateHoverContext();
+        await wait3();
+        enemyHoverDbg = { ...(window.__gzDebugOverlay || {}) };
+      }
+
+      // C. Hover a reachable green move tile -> 0 fire arcs (zero rooftop fan!)
+      const mvTile = (s.highlights?.move || []).find((m) => m && !m.isSprintNoFire && m.smartTier !== 'forbidden') || (s.highlights?.move || [])[0];
+      let moveHoverDbg = null;
+      if (mvTile) {
+        s.hoverTile = { x: mvTile.x, y: mvTile.y };
+        loop._updateHoverContext();
+        await wait3();
+        moveHoverDbg = { ...(window.__gzDebugOverlay || {}) };
+      }
+
+      // D. Deduplicate ОБНАРУЖЕН when triggered twice for same unit/tile -> contactRevealCount === 1 & overlapCount === 0
+      r.contactReveals = [];
+      let dedupDbg = null;
+      if (avail0) {
+        const fakeDiscover = [{ uid: avail0.uid ?? 901, x: avail0.x, y: avail0.y }];
+        r.spawnEnemyContactReveal(fakeDiscover, { x: mor?.x ?? 5, y: mor?.y ?? 10 }, 'ru', { duringPlayerTurn: true });
+        r.spawnEnemyContactReveal(fakeDiscover, { x: mor?.x ?? 5, y: mor?.y ?? 10 }, 'ru', { duringPlayerTurn: true });
+        r.spawnEnemyContactReveal([{ uid: null, x: avail0.x, y: avail0.y }], { x: mor?.x ?? 5, y: mor?.y ?? 10 }, 'ru', { duringPlayerTurn: true });
+        s.hoverTile = { x: avail0.x, y: avail0.y };
+        loop._updateHoverContext();
+        await wait3();
+        dedupDbg = { ...(window.__gzDebugOverlay || {}), rawRevealArrayLen: r.contactReveals.length };
+        r.contactReveals = [];
+      }
+
+      // Restore positions & clear hover
+      for (const sv of savedPos) {
+        if (sv.x != null) sv.u.x = sv.x;
+        if (sv.y != null) sv.u.y = sv.y;
+        if (sv.ap != null) sv.u.ap = sv.ap;
+        if (sv.acted != null) sv.u.acted = sv.acted;
+        if (sv.ammo != null) sv.u.ammo = sv.ammo;
+        if (sv.spotted != null) sv.u.spotted = sv.spotted;
+      }
+      s.hoverTile = null;
+      loop._updateHoverContext();
+
+      return { noHoverDbg, enemyHoverDbg, moveHoverDbg, dedupDbg };
+    });
+
+    assert.equal(step31Check.noHoverDbg.fireArcsDrawn, 0, `Expected 0 fire arcs with no target hover, got ${step31Check.noHoverDbg.fireArcsDrawn}`);
+    assert.equal(step31Check.noHoverDbg.threatLinesDrawn, 0, `Expected 0 threat lines with no hover, got ${step31Check.noHoverDbg.threatLinesDrawn}`);
+    assert.equal(step31Check.noHoverDbg.overlapCount, 0, `Expected 0 2D plate AABB overlaps (no hover), got ${step31Check.noHoverDbg.overlapCount}`);
+    assert.equal(step31Check.noHoverDbg.stepGridDepthTest, true, 'Expected honest 3D depthTest enabled for ground step grid & route');
+    assert.equal(step31Check.noHoverDbg.victoryPillClearOfCmdBar, true, '#victory-progress-pill must sit cleanly below #cmd-bar');
+
+    assert.equal(step31Check.enemyHoverDbg?.fireArcsDrawn, 1, `Expected strictly 1 fire arc on hovered enemy, got ${step31Check.enemyHoverDbg?.fireArcsDrawn}`);
+    assert.equal(step31Check.enemyHoverDbg?.hoverCardVisible, true, 'Black hover fire card must be visible on hovered enemy');
+    assert.ok(['right', 'left', 'top', 'bottom'].includes(step31Check.enemyHoverDbg?.hoverCardSide), `Invalid hoverCardSide: ${step31Check.enemyHoverDbg?.hoverCardSide}`);
+    assert.equal(step31Check.enemyHoverDbg?.overlapCount, 0, `Expected 0 overlaps when hoverFireCard is active, got ${step31Check.enemyHoverDbg?.overlapCount}`);
+
+    assert.equal(step31Check.moveHoverDbg?.fireArcsDrawn, 0, `Expected 0 rooftop fire-arc fan on green move tile hover, got ${step31Check.moveHoverDbg?.fireArcsDrawn}`);
+    assert.equal(step31Check.moveHoverDbg?.overlapCount, 0, `Expected 0 overlaps on move tile hover, got ${step31Check.moveHoverDbg?.overlapCount}`);
+
+    assert.equal(step31Check.dedupDbg?.rawRevealArrayLen, 1, `Expected deduplicated contactReveals array length 1, got ${step31Check.dedupDbg?.rawRevealArrayLen}`);
+    assert.equal(step31Check.dedupDbg?.contactRevealCount, 1, `Expected 1 rendered ОБНАРУЖЕН badge, got ${step31Check.dedupDbg?.contactRevealCount}`);
+    assert.equal(step31Check.dedupDbg?.overlapCount, 0, `Expected 0 overlaps with ОБНАРУЖЕН + hoverFireCard active, got ${step31Check.dedupDbg?.overlapCount}`);
+
+    console.log('[step2-smoke] 4.10. All Step 3.1 Overlay Cleanup checks PASS:', JSON.stringify({
+      noHover: { arcs: step31Check.noHoverDbg.fireArcsDrawn, threats: step31Check.noHoverDbg.threatLinesDrawn, overlaps: step31Check.noHoverDbg.overlapCount, depthTest: step31Check.noHoverDbg.stepGridDepthTest, polyOffset: step31Check.noHoverDbg.stepGridPolygonOffset },
+      enemyHover: { arcs: step31Check.enemyHoverDbg.fireArcsDrawn, cardSide: step31Check.enemyHoverDbg.hoverCardSide, plates: step31Check.enemyHoverDbg.platesDrawn, overlaps: step31Check.enemyHoverDbg.overlapCount },
+      moveHover: { arcs: step31Check.moveHoverDbg.fireArcsDrawn, overlaps: step31Check.moveHoverDbg.overlapCount },
+      dedup: { contactReveals: step31Check.dedupDbg.contactRevealCount, overlaps: step31Check.dedupDbg.overlapCount }
+    }));
+
     // 5. Run live Auto-Battle in browser on Bakhmut (`elastic_defense`) -> verify reserveTriggered & clean player victory with 0 pageerror!
     await page.selectOption('#select-defense-preset', 'elastic_defense');
     await waitFrames(page, 4);
