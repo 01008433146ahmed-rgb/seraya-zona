@@ -23,6 +23,7 @@ import {
   getUnitAt,
   getUnitById,
   getTile,
+  isInBounds,
   setSelectedUnit,
   setHoverTile,
   setActionMode,
@@ -130,7 +131,9 @@ import {
   resolveScene5OpenAvenueCorridor,
   selectDemoActors,
   evaluateDemoFrame,
-  resolveScene3ApcPosition
+  resolveScene3ApcPosition,
+  hasFriendlyOnFireLine,
+  clearFriendlyFireCorridor
 } from './view/demoDirector.js';
 import {
   loadProfile,
@@ -6516,6 +6519,12 @@ export class GameLoop {
       ...actors,
       timers: []
     };
+    this._syncShowcaseDebug({
+      demoFriendlyFireLineClips: 0,
+      demoTankShotsVerified: 0,
+      demoShotsTotal: 0,
+      menuPanoramaActive: false
+    });
 
     // Snap camera onto open street at t=0.0s (ZERO dead intro!)
     const f0 = evaluateDemoFrame(this.state, this._cinemaDemo, 0);
@@ -6528,6 +6537,93 @@ export class GameLoop {
     }
   }
 
+  _syncShowcaseDebug(patch = {}) {
+    if (typeof window === 'undefined') return null;
+    const prev = window.__gzDebugShowcase && typeof window.__gzDebugShowcase === 'object'
+      ? window.__gzDebugShowcase
+      : {
+          demoFriendlyFireLineClips: 0,
+          demoTankShotsVerified: 0,
+          demoShotsTotal: 0,
+          menuUnitCarpetCount: 0,
+          menuFrontBlastCount: 0,
+          menuDistantHorizonFlashCount: 0,
+          menuPanoramaActive: false
+        };
+    window.__gzDebugShowcase = { ...prev, ...patch };
+    return window.__gzDebugShowcase;
+  }
+
+  /**
+   * Step 5: Guarantee direct-fire demo shots (tank cannon, APC, ATGM) NEVER cross a friendly unit.
+   * Clears any non-pinned friendly off the firing corridor, or shifts the shooter to an adjacent clean lane,
+   * and records verification metrics into `window.__gzDebugShowcase`.
+   */
+  _prepareAndVerifyDemoShot(shooter, tx, ty, pinnedIds = [], isTank = false) {
+    if (!this.state || !shooter) return { canFire: false, postCheck: { blocked: false, blockingUnits: [] } };
+    const r3d = this.renderer?.renderer3d;
+    const getLive = (uid) => r3d?.getUnitLiveTilePos?.(uid) || null;
+    const opts = {
+      halfWidthTiles: 0.78,
+      getLiveTilePos: getLive,
+      onRelocate: (u) => {
+        r3d?._unitMarches?.delete?.(u.uid);
+      }
+    };
+    clearFriendlyFireCorridor(this.state, shooter, tx, ty, pinnedIds, opts);
+    let check = hasFriendlyOnFireLine(this.state, shooter, tx, ty, opts);
+
+    // If a pinned friendly still sits on the fire line, move shooter onto a clean flanking tile or clear corridor
+    if (check.blocked) {
+      const W = this.state.width || 18;
+      const H = this.state.height || 14;
+      const dx = tx - shooter.x;
+      const dy = ty - shooter.y;
+      const len = Math.max(1e-4, Math.hypot(dx, dy));
+      const px = -dy / len;
+      const py = dx / len;
+      const candOffsets = [
+        [Math.round(px), Math.round(py)],
+        [Math.round(-px), Math.round(-py)],
+        [Math.round(px * 2), Math.round(py * 2)],
+        [Math.round(-px * 2), Math.round(-py * 2)],
+        [1, 0], [-1, 0], [0, 1], [0, -1]
+      ];
+      let shifted = false;
+      for (const [ox, oy] of candOffsets) {
+        const nx = shooter.x + ox;
+        const ny = shooter.y + oy;
+        if (nx < 1 || nx > W - 2 || ny < 1 || ny > H - 2) continue;
+        const tl = getTile(this.state, nx, ny);
+        if (!tl || tl.type === 'water' || tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker') continue;
+        if (getUnitAt(this.state, nx, ny)) continue;
+        const probe = hasFriendlyOnFireLine(this.state, { ...shooter, x: nx, y: ny }, tx, ty, { halfWidthTiles: 0.78, getLiveTilePos: getLive });
+        if (!probe.blocked) {
+          r3d?._unitMarches?.delete?.(shooter.uid);
+          shooter.x = nx;
+          shooter.y = ny;
+          shifted = true;
+          break;
+        }
+      }
+      if (!shifted) {
+        // Last resort: clear even pinned non-shooter friendlies off the firing corridor so no friendly-fire clip occurs
+        clearFriendlyFireCorridor(this.state, shooter, tx, ty, [shooter.uid], opts);
+      }
+      check = hasFriendlyOnFireLine(this.state, shooter, tx, ty, opts);
+    }
+
+    const cur = this._syncShowcaseDebug();
+    if (cur) {
+      this._syncShowcaseDebug({
+        demoShotsTotal: (cur.demoShotsTotal || 0) + 1,
+        demoTankShotsVerified: (cur.demoTankShotsVerified || 0) + (isTank && !check.blocked ? 1 : 0),
+        demoFriendlyFireLineClips: (cur.demoFriendlyFireLineClips || 0) + (check.blocked ? 1 : 0)
+      });
+    }
+    return { canFire: !check.blocked, postCheck: check };
+  }
+
   /**
    * Ensure zero alive units ever share the same (x, y) tile in Cinema Demo, and keep
    * `supply_truck` cleanly separated (>= 2 tiles) from every `tnk` at the lower crossroads!
@@ -6538,6 +6634,20 @@ export class GameLoop {
     const H = state.height || 14;
     const taken = new Set();
     const tanks = state.units.filter((u) => u && u.alive && u.typeId === 'tnk');
+    const duel3 = actors?.scene3Duel || null;
+    const isOnScene3Corridor = (gx, gy, uid) => {
+      if (!duel3?.tankStart || !duel3?.apcPos) return false;
+      if (uid === actors?.heroTankId || uid === actors?.scene1ApcId) return false;
+      const sx = duel3.tankStart.x;
+      const sy = duel3.tankStart.y;
+      const dx = duel3.apcPos.x - sx;
+      const dy = duel3.apcPos.y - sy;
+      const lenSq = Math.max(1e-6, dx * dx + dy * dy);
+      const t = Math.max(0, Math.min(1, ((gx - sx) * dx + (gy - sy) * dy) / lenSq));
+      const px = sx + dx * t;
+      const py = sy + dy * t;
+      return Math.hypot(gx - px, gy - py) < 1.35;
+    };
     const isVehiclePassable = (gx, gy) => {
       if (!isInBounds(state, gx, gy)) return false;
       const tl = getTile(state, gx, gy);
@@ -6555,7 +6665,8 @@ export class GameLoop {
       const key = `${u.x},${u.y}`;
       const isSupply = u.typeId === 'supply_truck';
       const tooCloseToTank = isSupply && tanks.some((tk) => tk.uid !== u.uid && Math.hypot(tk.x - u.x, tk.y - u.y) < 2.0);
-      if (!taken.has(key) && !tooCloseToTank) {
+      const blocksScene3 = isOnScene3Corridor(u.x, u.y, u.uid);
+      if (!taken.has(key) && !tooCloseToTank && !blocksScene3) {
         taken.add(key);
         continue;
       }
@@ -6568,6 +6679,7 @@ export class GameLoop {
           if (taken.has(candKey)) continue;
           if (!isVehiclePassable(gx, gy)) continue;
           if (actors?.assaultBldg && gx === actors.assaultBldg.x && gy === actors.assaultBldg.y) continue;
+          if (isOnScene3Corridor(gx, gy, u.uid)) continue;
           if (isSupply && tanks.some((tk) => Math.hypot(tk.x - gx, tk.y - gy) < 2.1)) continue;
           const d = Math.hypot(gx - u.x, gy - u.y) + (getTile(state, gx, gy)?.type === 'road' ? -0.4 : 0);
           if (d < bestD) {
@@ -6757,8 +6869,20 @@ export class GameLoop {
           cinemaDemoActive: true
         });
         if (heroApc) {
-          r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, assBldg.x, Math.max(1, assBldg.y - 3), { warhead: 'kinetic', spriteType: 'apc' });
-          soundEngine.playShot('kinetic', 'apc', { pan: this._tilePan(heroApc.x, heroApc.y) });
+          let apcTx = assBldg.x;
+          let apcTy = Math.max(1, assBldg.y - 3);
+          // Ensure APC suppression fire NEVER passes through the assaulting squad or any friendly!
+          const apcCheck = this._prepareAndVerifyDemoShot(
+            heroApc,
+            apcTx,
+            apcTy,
+            [heroApc.uid, heroAssault.uid, heroTank?.uid].filter((v) => v != null),
+            false
+          );
+          if (apcCheck.canFire) {
+            r3d?.recordUnitFire(heroApc.uid, heroApc.x, heroApc.y, apcTx, apcTy, { warhead: 'kinetic', spriteType: 'apc' });
+            soundEngine.playShot('kinetic', 'apc', { pan: this._tilePan(heroApc.x, heroApc.y) });
+          }
         }
       }
     }
@@ -6847,6 +6971,16 @@ export class GameLoop {
         }
         const startPos = { x: duel3.tankStart.x, y: duel3.tankStart.y };
         const firePos = { x: duel3.tankFire.x, y: duel3.tankFire.y };
+        // Step 5: Guarantee ZERO friendly infantry/vehicles anywhere along Scene 3 tank avenue before roll-out!
+        const s3Pinned = [heroTank.uid, scene1Apc?.uid].filter((v) => v != null);
+        clearFriendlyFireCorridor(this.state, { ...heroTank, x: startPos.x, y: startPos.y }, duel3.apcPos.x, duel3.apcPos.y, s3Pinned, {
+          halfWidthTiles: 0.95,
+          onRelocate: (u) => r3d?._unitMarches?.delete?.(u.uid)
+        });
+        clearFriendlyFireCorridor(this.state, { ...heroTank, x: firePos.x, y: firePos.y }, duel3.apcPos.x, duel3.apcPos.y, s3Pinned, {
+          halfWidthTiles: 0.95,
+          onRelocate: (u) => r3d?._unitMarches?.delete?.(u.uid)
+        });
         const avenueYaw = Math.atan2(-(duel3.apcPos.y - startPos.y), duel3.apcPos.x - startPos.x);
         demo.scene3AvenueYaw = avenueYaw;
         r3d?.setUnitOrientation?.(heroTank.uid, avenueYaw, avenueYaw + (2.5 * Math.PI / 180), { lockAim: true });
@@ -6868,6 +7002,13 @@ export class GameLoop {
       if (heroTank) {
         const tx = scene1Apc ? scene1Apc.x : demo.scene1TargetPos.x;
         const ty = scene1Apc ? scene1Apc.y : demo.scene1TargetPos.y;
+        const s3Shot = this._prepareAndVerifyDemoShot(
+          heroTank,
+          tx,
+          ty,
+          [heroTank.uid, scene1Apc?.uid].filter((v) => v != null),
+          true
+        );
         const fireYaw = Math.atan2(-(ty - heroTank.y), tx - heroTank.x);
         r3d?.setUnitOrientation?.(heroTank.uid, fireYaw, fireYaw, { lockAim: true });
         if (scene1Apc) {
@@ -6875,20 +7016,22 @@ export class GameLoop {
           scene1Apc.facingYaw = fireYaw + Math.PI;
           r3d?.setUnitOrientation?.(scene1Apc.uid, fireYaw + Math.PI, fireYaw + Math.PI, { lockAim: true });
         }
-        const apcSnap = this._capturePreStrikeTarget(scene1Apc, tx, ty);
-        if (scene1Apc) {
-          scene1Apc.alive = false;
-          scene1Apc.hp = 0;
+        if (s3Shot.canFire) {
+          const apcSnap = this._capturePreStrikeTarget(scene1Apc, tx, ty);
+          if (scene1Apc) {
+            scene1Apc.alive = false;
+            scene1Apc.hp = 0;
+          }
+          if (apcSnap) {
+            this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
+          }
+          r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk', isTankCannon: true });
+          soundEngine.playShot('kinetic', 'tnk', { pan: this._tilePan(heroTank.x, heroTank.y) });
+          this._scheduleDemoTimer(() => {
+            r3d?.spawnExplosion3D(tx, ty, 1.55, true);
+            soundEngine.playExplosion(1.40, { pan: this._tilePan(tx, ty) });
+          }, 620);
         }
-        if (apcSnap) {
-          this.renderer.registerPreStrikeTarget({ ...apcSnap, killed: true }, 620);
-        }
-        r3d?.recordUnitFire(heroTank.uid, heroTank.x, heroTank.y, tx, ty, { warhead: 'kinetic', spriteType: 'tnk', isTankCannon: true });
-        soundEngine.playShot('kinetic', 'tnk', { pan: this._tilePan(heroTank.x, heroTank.y) });
-        this._scheduleDemoTimer(() => {
-          r3d?.spawnExplosion3D(tx, ty, 1.55, true);
-          soundEngine.playExplosion(1.40, { pan: this._tilePan(tx, ty) });
-        }, 620);
       }
     }
 
@@ -6974,28 +7117,37 @@ export class GameLoop {
       if (heroCacheSquad) {
         const tgt4X = st4.enemyPos?.x ?? (scene4Enemy ? scene4Enemy.x : clampVal(atgPos.x, 2, this.state.width - 3));
         const tgt4Y = st4.enemyPos?.y ?? (scene4Enemy ? scene4Enemy.y : clampVal(atgPos.y - 3, 2, this.state.height - 3));
-        const atgmYaw = Math.atan2(-(tgt4Y - atgPos.y), tgt4X - atgPos.x);
+        const s4Shot = this._prepareAndVerifyDemoShot(
+          heroCacheSquad,
+          tgt4X,
+          tgt4Y,
+          [heroCacheSquad.uid, heroSupply?.uid, scene4Enemy?.uid].filter((v) => v != null),
+          false
+        );
+        const atgmYaw = Math.atan2(-(tgt4Y - heroCacheSquad.y), tgt4X - heroCacheSquad.x);
         r3d?.setUnitOrientation?.(heroCacheSquad.uid, atgmYaw, atgmYaw, { lockAim: true });
-        if (scene4Enemy) {
-          scene4Enemy.alive = true;
-          scene4Enemy.hp = Math.max(scene4Enemy.hp || 100, 100);
-          scene4Enemy.facingYaw = atgmYaw + Math.PI;
-          r3d?.setUnitOrientation?.(scene4Enemy.uid, atgmYaw + Math.PI, atgmYaw + Math.PI, { lockAim: true });
-          const s4Snap = this._capturePreStrikeTarget(scene4Enemy, tgt4X, tgt4Y);
-          if (s4Snap) this.renderer.registerPreStrikeTarget({ ...s4Snap, killed: true }, 560);
-          scene4Enemy.alive = false;
-          scene4Enemy.hp = 0;
+        if (s4Shot.canFire) {
+          if (scene4Enemy) {
+            scene4Enemy.alive = true;
+            scene4Enemy.hp = Math.max(scene4Enemy.hp || 100, 100);
+            scene4Enemy.facingYaw = atgmYaw + Math.PI;
+            r3d?.setUnitOrientation?.(scene4Enemy.uid, atgmYaw + Math.PI, atgmYaw + Math.PI, { lockAim: true });
+            const s4Snap = this._capturePreStrikeTarget(scene4Enemy, tgt4X, tgt4Y);
+            if (s4Snap) this.renderer.registerPreStrikeTarget({ ...s4Snap, killed: true }, 560);
+            scene4Enemy.alive = false;
+            scene4Enemy.hp = 0;
+          }
+          r3d?.recordUnitFire(heroCacheSquad.uid, heroCacheSquad.x, heroCacheSquad.y, tgt4X, tgt4Y, {
+            warhead: 'kinetic',
+            spriteType: 'atg',
+            flightDurationMs: 560
+          });
+          soundEngine.playShot('kinetic', 'atg', { pan: this._tilePan(heroCacheSquad.x, heroCacheSquad.y) });
+          this._scheduleDemoTimer(() => {
+            r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.55, true);
+            soundEngine.playExplosion(1.45, { pan: this._tilePan(tgt4X, tgt4Y) });
+          }, 560);
         }
-        r3d?.recordUnitFire(heroCacheSquad.uid, atgPos.x, atgPos.y, tgt4X, tgt4Y, {
-          warhead: 'kinetic',
-          spriteType: 'atg',
-          flightDurationMs: 560
-        });
-        soundEngine.playShot('kinetic', 'atg', { pan: this._tilePan(atgPos.x, atgPos.y) });
-        this._scheduleDemoTimer(() => {
-          r3d?.spawnExplosion3D(tgt4X, tgt4Y, 1.55, true);
-          soundEngine.playExplosion(1.45, { pan: this._tilePan(tgt4X, tgt4Y) });
-        }, 560);
       }
     }
 

@@ -101,6 +101,119 @@ export function countBlockingBuildingsOnLine(state, x0, y0, x1, y1) {
 }
 
 /**
+ * Step 5: Strict friendly-fire corridor check along the segment `(shooter) -> (targetX, targetY)`.
+ * Returns `{ blocked, blockingUnits }` whenever ANY alive friendly infantry or vehicle stands
+ * within `halfWidthTiles` (default `0.72` tiles) of the firing ray between shooter and target.
+ */
+export function hasFriendlyOnFireLine(state, shooter, targetX, targetY, opts = {}) {
+  if (!state || !shooter || targetX == null || targetY == null) {
+    return { blocked: false, blockingUnits: [] };
+  }
+  const getLive = typeof opts.getLiveTilePos === 'function' ? opts.getLiveTilePos : null;
+  const sLive = getLive ? getLive(shooter.uid) : null;
+  const sx = sLive ? sLive.x : shooter.x;
+  const sy = sLive ? sLive.y : shooter.y;
+  const dx = targetX - sx;
+  const dy = targetY - sy;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return { blocked: false, blockingUnits: [] };
+  const len = Math.sqrt(lenSq);
+  const halfWidth = Number.isFinite(opts.halfWidthTiles) ? opts.halfWidthTiles : 0.72;
+  const team = shooter.team || 'player';
+  const blockingUnits = [];
+
+  const units = state.units || [];
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (!u || !u.alive || u.embarkedInId != null) continue;
+    if (u.uid === shooter.uid || u.team !== team) continue;
+    const uLive = getLive ? getLive(u.uid) : null;
+    const ux = uLive ? uLive.x : u.x;
+    const uy = uLive ? uLive.y : u.y;
+    const px = ux - sx;
+    const py = uy - sy;
+    const t = (px * dx + py * dy) / lenSq;
+    if (t <= 0.02 || t >= 0.98) continue;
+    const projX = sx + dx * t;
+    const projY = sy + dy * t;
+    const perpDist = Math.hypot(ux - projX, uy - projY);
+    if (perpDist <= halfWidth) {
+      blockingUnits.push({ uid: u.uid, typeId: u.typeId, x: ux, y: uy, t, perpDist, segLen: len });
+    }
+  }
+  return { blocked: blockingUnits.length > 0, blockingUnits };
+}
+
+/**
+ * Step 5: Relocate any friendly units obstructing the direct-fire segment `(shooter) -> (targetX, targetY)`
+ * onto nearby open tiles strictly outside the fire corridor (`perpDist >= 1.65` tiles).
+ */
+export function clearFriendlyFireCorridor(state, shooter, targetX, targetY, pinnedIds = [], opts = {}) {
+  const initial = hasFriendlyOnFireLine(state, shooter, targetX, targetY, opts);
+  if (!initial.blocked) {
+    return { relocatedCount: 0, stillBlocked: false };
+  }
+  const W = state.width || 18;
+  const H = state.height || 14;
+  const pinnedSet = new Set(pinnedIds || []);
+  pinnedSet.add(shooter.uid);
+  const sx = shooter.x;
+  const sy = shooter.y;
+  const dx = targetX - sx;
+  const dy = targetY - sy;
+  const lenSq = Math.max(1e-6, dx * dx + dy * dy);
+  const taken = new Set(
+    (state.units || [])
+      .filter((u) => u && u.alive && u.embarkedInId == null)
+      .map((u) => `${u.x},${u.y}`)
+  );
+
+  const distToFireSegment = (gx, gy) => {
+    const t = clamp(((gx - sx) * dx + (gy - sy) * dy) / lenSq, 0, 1);
+    const px = sx + dx * t;
+    const py = sy + dy * t;
+    return Math.hypot(gx - px, gy - py);
+  };
+
+  let relocatedCount = 0;
+  for (let i = 0; i < initial.blockingUnits.length; i++) {
+    const blk = initial.blockingUnits[i];
+    if (pinnedSet.has(blk.uid)) continue;
+    const unit = getUnitById(state, blk.uid);
+    if (!unit || !unit.alive) continue;
+    let best = null;
+    let bestScore = Infinity;
+    for (let gy = 1; gy <= H - 2; gy++) {
+      for (let gx = 1; gx <= W - 2; gx++) {
+        const key = `${gx},${gy}`;
+        if (taken.has(key)) continue;
+        const tl = getTile(state, gx, gy);
+        if (!tl || tl.type === 'water' || tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker') continue;
+        const segD = distToFireSegment(gx, gy);
+        if (segD < 1.65) continue;
+        const moveD = Math.hypot(gx - unit.x, gy - unit.y);
+        if (moveD < bestScore) {
+          bestScore = moveD;
+          best = { x: gx, y: gy };
+        }
+      }
+    }
+    if (best) {
+      taken.delete(`${unit.x},${unit.y}`);
+      unit.x = best.x;
+      unit.y = best.y;
+      taken.add(`${best.x},${best.y}`);
+      if (typeof opts.onRelocate === 'function') {
+        opts.onRelocate(unit);
+      }
+      relocatedCount++;
+    }
+  }
+  const after = hasFriendlyOnFireLine(state, shooter, targetX, targetY, opts);
+  return { relocatedCount, stillBlocked: after.blocked };
+}
+
+/**
  * Find a 100% unobstructed straight open avenue in central Bakhmut for Scene 3 Tank vs APC duel:
  *   - `tankStart` -> `tankFire` (1 tile advance along the same avenue) -> `apcPos` (4..5 tiles ahead)
  *   - ZERO `building` / `urban_block` / `water` tiles anywhere on the line AND `MapEngine.hasLos === true`!
