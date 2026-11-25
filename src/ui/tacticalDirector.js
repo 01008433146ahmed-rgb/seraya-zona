@@ -17,7 +17,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js';
-import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS } from '../core/config.js';
+import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { UnitManager } from '../core/units.js';
@@ -2257,16 +2257,7 @@ export const AUTO_BATTLE_DOCTRINES = Object.freeze([
     nameKey: 'autobattle.doc_urban',
     shortKey: 'autobattle.doc_urban_short',
     descKey: 'autobattle.doc_urban_desc',
-    customSelection: Object.freeze([
-      { id: 'rec', n: 1 },
-      { id: 'inf', n: 2 },
-      { id: 'ass', n: 2 },
-      { id: 'mor', n: 2 },
-      { id: 'fpv_fiber', n: 1 },
-      { id: 'fpv', n: 1 },
-      { id: 'eng', n: 1 },
-      { id: 'supply_truck', n: 1 }
-    ])
+    customSelection: BAKHMUT_PLAYER_ROSTER
   }),
   Object.freeze({
     id: 'drone_ambush',
@@ -2274,17 +2265,7 @@ export const AUTO_BATTLE_DOCTRINES = Object.freeze([
     nameKey: 'autobattle.doc_drone',
     shortKey: 'autobattle.doc_drone_short',
     descKey: 'autobattle.doc_drone_desc',
-    customSelection: Object.freeze([
-      { id: 'rec', n: 1 },
-      { id: 'inf', n: 2 },
-      { id: 'ass', n: 1 },
-      { id: 'eng', n: 1 },
-      { id: 'atg', n: 2 },
-      { id: 'fpv_fiber', n: 2 },
-      { id: 'fpv', n: 1 },
-      { id: 'mor', n: 1 },
-      { id: 'supply_truck', n: 1 }
-    ])
+    customSelection: BAKHMUT_PLAYER_ROSTER
   }),
   Object.freeze({
     id: 'armor_spearhead',
@@ -2292,15 +2273,7 @@ export const AUTO_BATTLE_DOCTRINES = Object.freeze([
     nameKey: 'autobattle.doc_armor',
     shortKey: 'autobattle.doc_armor_short',
     descKey: 'autobattle.doc_armor_desc',
-    customSelection: Object.freeze([
-      { id: 'rec', n: 1 },
-      { id: 'tnk', n: 2 },
-      { id: 'apc', n: 2 },
-      { id: 'ass', n: 2 },
-      { id: 'mor', n: 1 },
-      { id: 'fpv_fiber', n: 1 },
-      { id: 'supply_truck', n: 1 }
-    ])
+    customSelection: BAKHMUT_PLAYER_ROSTER
   })
 ]);
 
@@ -2341,9 +2314,9 @@ function _countAdjRoadNeighbors(state, x, y) {
 }
 
 export const OPERATOR_LEASH_UNIT_SET = new Set(['fpv', 'fpv_fiber', 'atg', 'atgm', 'mor', 'supply_truck']);
-export const BACKLINE_ANCHOR_UNIT_SET = new Set(['mor', 'fpv', 'fpv_fiber', 'supply_truck']);
+export const BACKLINE_ANCHOR_UNIT_SET = new Set(['mor', 'supply_truck']);
 export const FPV_OPERATOR_LEASH_UNIT_SET = new Set(['fpv', 'fpv_fiber']);
-export const FPV_OPERATOR_LEASH_MIN_TILES = 4;
+export const FPV_OPERATOR_LEASH_MIN_TILES = 3;
 export const HEAVY_OPERATOR_LEASH_MIN_TILES = 4;
 export const OPERATOR_LEASH_MIN_TILES = 4;
 export const MAX_FRIENDLY_ACTIVE_MINES = 3;
@@ -2351,6 +2324,7 @@ export const MAX_FRIENDLY_ACTIVE_MINES = 3;
 export function getOperatorLeashMinTiles(unitOrType) {
   const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
   if (BACKLINE_ANCHOR_UNIT_SET.has(typeId)) return 4;
+  if (FPV_OPERATOR_LEASH_UNIT_SET.has(typeId)) return FPV_OPERATOR_LEASH_MIN_TILES;
   if (OPERATOR_LEASH_UNIT_SET.has(typeId)) return HEAVY_OPERATOR_LEASH_MIN_TILES;
   return 0;
 }
@@ -2406,6 +2380,7 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null, precomp 
   const team = unit.team || 'player';
   const enemyTeam = team === 'player' ? 'enemy' : 'player';
   const isStrictBackline = BACKLINE_ANCHOR_UNIT_SET.has(unit.typeId);
+  const isFpvOp = FPV_OPERATOR_LEASH_UNIT_SET.has(unit.typeId);
   const minEnemyLeash = getOperatorLeashMinTiles(unit);
 
   const allAliveEnemies = precomp?.allAliveEnemies || getAliveUnits(state, enemyTeam).filter((e) => e && e.alive && e.embarkedInId == null);
@@ -2414,7 +2389,12 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null, precomp 
   let curMinDist = Infinity;
   let nextMinDist = Infinity;
   const enemyDistPool = isStrictBackline ? allAliveEnemies : (liveMobileEnemies.length > 0 ? liveMobileEnemies : allAliveEnemies);
-  const effectiveMinLeash = isStrictBackline ? 4 : minEnemyLeash;
+  let effectiveMinLeash = isStrictBackline ? 4 : minEnemyLeash;
+  if (isFpvOp) {
+    const fpvEffR = precomp?.unitEffRange ?? (CombatSystem.getEffectiveAttackRange(state, unit)?.maxRange || 4);
+    // Allow FPV/Fiber-FPV crews to close within effective firing range (3 vs mobile, 2 in endgame/static-only)
+    effectiveMinLeash = Math.min(liveMobileEnemies.length === 0 ? 2 : 3, Math.max(2, fpvEffR));
+  }
   const ux = unit.x;
   const uy = unit.y;
   for (let i = 0; i < enemyDistPool.length; i++) {
@@ -2449,9 +2429,9 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null, precomp 
   }
   if (frontCount > 0) {
     const nextProj = ax.project(tx, ty);
-    const margin = isStrictBackline ? 0.05 : 0.35;
+    const margin = isFpvOp ? -0.25 : (isStrictBackline ? 0.05 : 0.35);
     if (nextProj > frontMaxProj - margin) behindFront = false;
-    if (team === 'player' && ax.dirY < -0.35 && ty < frontLeadY) behindFront = false;
+    if (!isFpvOp && team === 'player' && ax.dirY < -0.35 && ty < frontLeadY) behindFront = false;
   }
 
   const isRetreat = curMinDist < effectiveMinLeash && nextMinDist > curMinDist && behindFront;
@@ -2466,23 +2446,17 @@ export function evaluateOperatorLeash(state, unit, tx, ty, axis = null, precomp 
 }
 
 export function hasCombatCapableMobileSquads(state, team = 'player') {
-  if (!state) return false;
-  const alive = getAliveUnits(state, team);
-  return alive.some((u) => {
-    if (!u || !u.alive || u.embarkedInId != null) return false;
-    if (u.typeId === 'hq_bunker' || u.typeId === 'for' || u.typeId === 'supply_truck' || u.typeId === 'rec' || u.typeId === 'uav') return false;
-    const def = getUnitType(u.typeId);
-    if (!def || def.staticObj || def.category === 'recon') return false;
-    return (def.damage || 0) > 0;
-  });
+  return CombatSystem.hasCombatCapableForces(state, team);
 }
 
 /**
- * Sector Collapse Rule (Endgame anti-stall & anti-16-empty-turns guard):
- *   1) If player has 0 combat-capable mobile squads left while enemy still has live armed squads,
- *      end immediately as Defeat instead of clicking through 15+ empty turns!
+ * Sector Collapse Rule (Endgame anti-stall & fair defeat check):
+ *   1) Player loses ONLY when ZERO combat-capable squads remain able to inflict damage
+ *      (`CombatSystem.hasCombatCapableForces(state, 'player') === false`) while enemy still holds forces.
+ *      Living mortar (`mor`) or FPV drones (`fpv`/`fpv_fiber`) with ammo > 0 (or with a living supply_truck)
+ *      ALWAYS continue the battle!
  *   2) If the enemy has 0 mobile squads left, >= 3 of 4 nodes of the final Stronghold/HQ are knocked out
- *      (or HP <= 34% maxHp), AND a friendly ground squad has closed within <= 3 tiles of the HQ,
+ *      (or HP <= 45% maxHp after Turn 8 / <= 15% earlier), AND a friendly ground squad has closed within <= 3 tiles of the HQ,
  *      secure immediate Victory without dragging past Turn 14!
  */
 export function evaluateSectorCollapseVictory(state, damageTrackerRef = null) {
@@ -2493,13 +2467,8 @@ export function evaluateSectorCollapseVictory(state, damageTrackerRef = null) {
   const enemyAlive = getAliveUnits(state, 'enemy');
   const enemyMobile = enemyAlive.filter((e) => isEnemyMobileUnit(e));
 
-  // Anti-16-empty-turns guard: if player has ZERO armed frontline units left (unarmed recon drones alone cannot hold sector) while enemy still fights
-  const playerAliveNow = getAliveUnits(state, 'player');
-  const hasCombatFrontline = playerAliveNow.some((u) =>
-    u && u.alive && u.embarkedInId == null && ['inf', 'ass', 'eng', 'par', 'tnk', 'apc', 'ifv', 'atg'].includes(u.typeId)
-  );
-  const anyVisibleEnemyNow = enemyAlive.some((e) => _isVisibleEnemyForAuto(state, e));
-  if ((!hasCombatCapableMobileSquads(state, 'player') || (!hasCombatFrontline && !anyVisibleEnemyNow)) && enemyMobile.length > 0) {
+  // Fair defeat rule: only lose when player truly has zero damage-capable squads left (including mor / fpv / fpv_fiber with ammo > 0 or supply_truck).
+  if (!CombatSystem.hasCombatCapableForces(state, 'player') && enemyAlive.length > 0 && !state.scenario?.isPuzzle && state.scenarioId !== 'training_ground') {
     state.over = true;
     state.winner = 'enemy';
     state.winReasonKey = 'summary.defeat_elim';
@@ -3499,9 +3468,17 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       if ((pv.jammed || pv.ewJammed) && def.controlLink === 'radio') continue;
       validTargetEntries.push({ tg, enemy: en, pv });
     }
+    const isFpvUnit = u.typeId === 'fpv_fiber' || u.typeId === 'fpv';
+    const hasLiveInValid = validTargetEntries.some(({ enemy: en }) => isLiveMobileTarget(en));
     const curUnitTargets = validTargetEntries.filter(({ enemy: en }) => {
       const isSh = en.typeId === 'hq_bunker' || en.typeId === 'for';
-      if (isSh && (en.typeId === 'for' ? enemyMobileUnits.length > 0 : enemyMobileUnits.length > 2) && (isScarceSupport || hasVisibleLiveMobile)) {
+      if (!isSh) return true;
+      if (hasLiveInValid) return false;
+      if (isFpvUnit) {
+        // FPV / FPV-Fiber crews with ammo > 0 ALWAYS engage a visible HQ/stronghold in range when no live mobile enemy is in range!
+        return en.typeId === 'hq_bunker' || enemyMobileUnits.length === 0;
+      }
+      if ((en.typeId === 'for' ? enemyMobileUnits.length > 0 : enemyMobileUnits.length > 2) && (isScarceSupport || hasVisibleLiveMobile)) {
         return false;
       }
       return true;
@@ -3520,9 +3497,11 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       const curMdAnchor = Math.abs(u.x - enemyAnchor.x) + Math.abs(u.y - enemyAnchor.y);
       const distBehindLead = Math.max(0, u.y - vanguardLeadY);
       const effR = CombatSystem.getEffectiveAttackRange(state, u)?.maxRange || def.range || 4;
-      const hvtWithinApproach = visibleMobileEnemies.some(
-        (ve) => ['mrl', 'ew', 'tnk', 'apc', 'ifv'].includes(ve.typeId) && Math.abs(ve.x - u.x) + Math.abs(ve.y - u.y) <= effR + 2
-      );
+      const hvtWithinApproach = isFpvUnit
+        ? visibleEnemies.some((ve) => Math.abs(ve.x - u.x) + Math.abs(ve.y - u.y) <= effR + 2)
+        : visibleMobileEnemies.some(
+            (ve) => ['mrl', 'ew', 'tnk', 'apc', 'ifv'].includes(ve.typeId) && Math.abs(ve.x - u.x) + Math.abs(ve.y - u.y) <= effR + 2
+          );
       const endgameHqClose = enemyMobileUnits.length <= 2 && visibleMobileEnemies.length === 0;
       const onForwardOverwatch =
         !hvtWithinApproach &&
@@ -3604,15 +3583,17 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         if (isStrongholdTarget) {
           if (hasLiveTargetInRange) continue;
           if (enemy.typeId === 'for' && enemyMobileUnits.length > 0) continue;
-          if (isScarceFireSupport && enemyMobileUnits.length > 2) continue;
+          if (!isFpvUnit && isScarceFireSupport && enemyMobileUnits.length > 2) continue;
           if (hqThreatEnemy) continue;
           const distToHqTarget = Math.abs(u.x - enemy.x) + Math.abs(u.y - enemy.y);
-          if (!endgameNoMobileEnemies && enemyMobileUnits.length > 2 && distToHqTarget > 3) continue;
+          if (!isFpvUnit && !endgameNoMobileEnemies && enemyMobileUnits.length > 2 && distToHqTarget > 3) continue;
           // Hold final bunker demolition salvo until Turn >= 8 so combined-arms assault finishes naturally inside the 8-13 corridor
-          if ((state.turn || 1) < 8 && (enemy.hp || 0) <= Math.max(160, dmg + 80)) continue;
-          const shScore = (endgameNoMobileEnemies || enemyMobileUnits.length <= 2)
-            ? 1650 + dmg * 5 + (dmg >= (enemy.hp || 1) ? 2500 : 0)
-            : 950 + dmg * 4 + (dmg >= (enemy.hp || 1) ? 2500 : 0);
+          if ((state.turn || 1) < 8 && (enemy.hp || 0) <= Math.max(175, dmg + 85)) continue;
+          const shScore = isFpvUnit
+            ? 2400 + dmg * 5 + (dmg >= (enemy.hp || 1) ? 2500 : 0)
+            : (endgameNoMobileEnemies || enemyMobileUnits.length <= 2)
+              ? 1650 + dmg * 5 + (dmg >= (enemy.hp || 1) ? 2500 : 0)
+              : 950 + dmg * 4 + (dmg >= (enemy.hp || 1) ? 2500 : 0);
           candidates.push({
             kind: 'attack',
             unitId: u.uid,
@@ -3641,13 +3622,23 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         let roleBase = 65 + dmg * 0.65 + killBonus + focusFireBonus + spotBonus + tact4FinisherBonus + roleHvtBonus;
 
         // Role specialization:
-        // - FPV & ATGM strictly hunt MRL/EW/TNK/APC & dangerous fire crews!
+        // - FPV & FPV-Fiber strictly enforce priority: ew -> mrl/mlrs -> tnk/apc -> hq_bunker/mor -> infantry,
+        //   and ALWAYS fire at any visible target in range before idle maneuvers!
         // - Mortar & MRL smash HVT & clusters of live enemy infantry / assault / mortars in buildings!
-        if (u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'atg' || u.typeId === 'atgm') {
+        if (u.typeId === 'fpv_fiber' || u.typeId === 'fpv') {
+          let fpvTier = 115; // inf, ass, eng, rec, other
+          if (enemy.typeId === 'ew') fpvTier = 460;
+          else if (enemy.typeId === 'mrl' || enemy.typeId === 'mlrs') fpvTier = 395;
+          else if (enemy.typeId === 'tnk') fpvTier = 335;
+          else if (enemy.typeId === 'apc' || enemy.typeId === 'ifv') fpvTier = 300;
+          else if (enemy.typeId === 'mor' || enemy.typeId === 'atg' || enemy.typeId === 'atgm') fpvTier = 230;
+          else if (enemy.typeId === 'fpv_fiber' || enemy.typeId === 'fpv') fpvTier = 200;
+          roleBase += fpvTier;
+          if (enemy.typeId === 'ew' && u.typeId === 'fpv_fiber') roleBase += 95;
+        } else if (u.typeId === 'atg' || u.typeId === 'atgm') {
           if (isArmorOrHvt) roleBase += 145;
           else if (isDangerousCrew) roleBase += 75;
           else roleBase += 18;
-          if (enemy.typeId === 'ew' && u.typeId === 'fpv_fiber') roleBase += 95;
         } else if (u.typeId === 'mor' || u.typeId === 'mrl') {
           if (isInfClusterTarget) {
             roleBase += 125 + (eInBldg ? 72 : 0) + (!enemy.suppressed ? 55 : 0);
@@ -3953,8 +3944,12 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       continue;
     }
     // Backline Anchor Hold Rule: if `mor`, `fpv`, `fpv_fiber` already has a target in range (or already fired)
-    // from a safe tile (>=4 tiles from enemies), STAND STILL (0 shuttle steps back & forth)!
-    if (BACKLINE_ANCHOR_UNIT_SET.has(u.typeId)) {
+    // from a safe tile, STAND STILL (never burn AP on idle maneuvers instead of shooting)!
+    if (BACKLINE_ANCHOR_UNIT_SET.has(u.typeId) || FPV_OPERATOR_LEASH_UNIT_SET.has(u.typeId)) {
+      if (curUnitTargets.length > 0 && !u.acted && !isDryAmmo) {
+        continue;
+      }
+      leashPrecomp.unitEffRange = undefined;
       const curLeash = evaluateOperatorLeash(state, u, u.x, u.y, axis, leashPrecomp);
       if (curLeash.allowed && (curUnitTargets.length > 0 || u.acted)) {
         continue;
@@ -4055,9 +4050,13 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       : null;
     const curPathDist = objDistMap ? objDistMap[u.y * mapW + u.x] : -1;
     const effRange = CombatSystem.getEffectiveAttackRange(state, u)?.maxRange || def.range || 3;
+    leashPrecomp.unitEffRange = effRange;
     const minRUnit = def.minRange || 0;
     const needsLosUnit = !ab.includes('indirect') && def.category !== 'drone' && !['mor', 'mrl', 'fpv', 'fpv_fiber', 'bmb', 'aid'].includes(u.typeId);
-    const firePoolUnit = visibleMobileEnemies.length > 0 ? visibleMobileEnemies : (endgameNoMobileEnemies ? enemyStrongholdNodes : []);
+    const isFpvMoveUnit = u.typeId === 'fpv_fiber' || u.typeId === 'fpv';
+    const firePoolUnit = isFpvMoveUnit
+      ? visibleEnemies
+      : (visibleMobileEnemies.length > 0 ? visibleMobileEnemies : (endgameNoMobileEnemies ? enemyStrongholdNodes : []));
     const canEverFireAfterMove = !u.acted && !isDryAmmo && curUnitTargets.length === 0 && (def.damage || 0) > 0 && firePoolUnit.length > 0;
     const atkApReq = GAME_CONSTANTS.ATTACK_AP_COST || 2;
     const otherAlliedVehs = (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv')
@@ -4117,7 +4116,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const md = Math.abs(mx - fe.x) + Math.abs(my - fe.y);
         if (md >= minRUnit && md <= effRange && (!needsLosUnit || MapEngine.hasLos(state, mx, my, fe.x, fe.y))) {
           if (def.controlLink === 'radio' && def.category === 'drone') {
-            const ewCheck = CombatSystem.checkEwJamming?.(state, { ...u, x: mx, y: my }, fe.x, fe.y);
+            const ewCheck = CombatSystem.isTargetJammedByEw?.(state, { ...u, x: mx, y: my }, fe.x, fe.y);
             if (ewCheck?.jammed) continue;
           }
           return true;
@@ -4388,6 +4387,8 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const entersRange = nextMd <= effRange && nextMd < curMd;
         const fiberNearClose = u.typeId === 'fpv_fiber' && curMd > effRange && curMd <= effRange + 2 && nextMd <= effRange;
         const cfOp = (_cfamCache === -1 ? (_cfamCache = canFireFromCandidateTile(m.x, m.y, apAfterMove) ? 1 : 0) : _cfamCache) === 1;
+        // For FPV/Fiber-FPV crews: strongly prioritize 1-2 AP repositioning tiles that leave >= 2 AP to fire THIS TURN
+        // over burning all 4 AP on an idle maneuver that prevents launching a drone!
         if (cfOp || (nextGapErr < curGapErr && m.y <= u.y) || northGain > 0 || entersRange || fiberNearClose) {
           mSc =
             (isFpvOp ? 158 : 136) +
@@ -4395,7 +4396,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
             northGain * 16 +
             (entersRange ? 64 : 0) +
             (fiberNearClose ? 140 : 0) +
-            (cfOp ? 260 : 0) +
+            (cfOp ? (isFpvOp ? 1150 : 260) : 0) +
             cover * 32 -
             threat * 14;
         }

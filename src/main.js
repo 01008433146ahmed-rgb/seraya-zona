@@ -461,37 +461,27 @@ export class GameLoop {
     // Reset staff rotation attempts (5/5) for the next battle preparation session!
     this.ui.resetCommanderRerolls?.();
 
-    this.state = createInitialState({
+    // Single Source of Truth battle creation — 100% identical to scripts/sim_core_batch.mjs!
+    this.state = UnitManager.createScenarioBattle({
       scenarioId: launchConfig.scenarioId,
       aiDifficulty: launchConfig.difficulty,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
-      loadoutAttachments: launchConfig.attachments || {},
+      customSelection: launchConfig.customSelection || null,
+      enemySelection: launchConfig.enemySelection || null,
+      useFieldBenchDefaults: Boolean(launchConfig.useFieldBenchDefaults),
+      commander: launchConfig.commander || null,
+      attachments: launchConfig.attachments || {},
       rngSeed: launchConfig.rngSeed,
       lang: this.ui.lang
     });
-
-    MapEngine.generateMap(this.state);
-    if (Array.isArray(launchConfig.enemySelection) && launchConfig.enemySelection.length > 0 && this.state.scenario) {
-      this.state.scenario = {
-        ...this.state.scenario,
-        presetForces: {
-          ...(this.state.scenario.presetForces || {}),
-          enemy: launchConfig.enemySelection.map((it) => ({ ...it }))
-        }
-      };
-    }
-    UnitManager.spawnScenarioForces(
-      this.state,
-      launchConfig.customSelection || null,
-      {
-        commander: launchConfig.commander || null,
-        attachments: launchConfig.attachments || {}
-      }
-    );
+    this._autoBattle.prevPosByUnit = new Map();
+    this._autoBattle.prevPrevPosByUnit = new Map();
+    this._autoBattle.recentPosByUnit = new Map();
+    this._autoBattle.turnStartPos = new Map();
+    this._autoBattle.trackedTurn = 0;
     this.uiState.activeEtalonSeed = launchConfig.etalonSeedId || '';
     this.uiState.manualTestPaused = false;
-    UnitManager.startTeamTurn(this.state, 'player');
     resetHommHqTurnSlot(this.state);
     this._resetTurnStepTracker();
     this._tabVisitedThisTurn = new Set();
@@ -2881,10 +2871,11 @@ export class GameLoop {
               console.warn('[AI Turn] Step visual/HUD error:', fxErr);
               this._forceCloseAiStepAnims();
             }
+            const fastTest = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
             const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
             const rawWait = act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 280;
             const aiWatchdog = abSpd < 1 ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / abSpd) : AI_UNIT_STEP_WATCHDOG_MS;
-            const waitMs = Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
+            const waitMs = fastTest ? 5 : Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
             await sleep(waitMs);
           })();
           const aiStepLimit = this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
@@ -2944,8 +2935,9 @@ export class GameLoop {
             console.warn('[AI Turn] Cache step error:', cFxErr);
             this._forceCloseAiStepAnims();
           }
+          const fastTestCache = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
           const abSpdCache = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-          await sleep(Math.round(520 / abSpdCache));
+          await sleep(fastTestCache ? 5 : Math.round(520 / abSpdCache));
         })();
         await runWithStepWatchdog(cacheWork, AI_UNIT_STEP_WATCHDOG_MS * 2, () => {
           this._forceCloseAiStepAnims();
@@ -3124,7 +3116,7 @@ export class GameLoop {
             targetKey: tgtDef?.nameKey || target.typeId,
             x: ev.x ?? target.x,
             y: ev.y ?? target.y,
-            badgeKey: report.badgeKey
+            detailKey: report.badgeKey
           },
           isTurningPoint: Boolean(report.killed || target.typeId === 'tnk' || target.typeId === 'hq_bunker' || target.typeId === 'ew')
         });
@@ -6861,13 +6853,16 @@ export class GameLoop {
     }
 
     const lang = s.lang || 'ru';
-    const spd = Math.max(1, Number(speed) || 1);
+    const fastTest = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+    const spd = fastTest ? 100 : Math.max(1, Number(speed) || 1);
     let totalResupplied = 0;
 
     for (const truck of trucks) {
       if (!this.inGame || this.state !== s || s.over) break;
       const plan = planSafeAutoSupplyTurn(s, truck, {
-        rearSupplyAuto: this.uiState.rearSupplyAuto !== false
+        rearSupplyAuto: this.uiState.rearSupplyAuto !== false,
+        prevPosByUnit: this._autoBattle?.prevPosByUnit || null,
+        recentPosByUnit: this._autoBattle?.recentPosByUnit || null
       });
       // When all allies have >= 95% ammo/battery, Tact 5 skips in 0 sec!
       if (plan.skipZeroSec) continue;
@@ -7048,10 +7043,14 @@ export class GameLoop {
       this.takeoverFromAutoBattle();
       return;
     }
+    const prevMode = this._tactState.mode;
     this._autoBattle.active = true;
     this._autoBattle.paused = false;
     this._tactState.enabled = true;
     this._tactState.mode = 'strict';
+    if (prevMode === 'free' || !this._tactState.currentTact || this._tactState.currentTact >= 5) {
+      this._tactState.currentTact = 1;
+    }
     this.uiState.conveyorMode = 'strict';
     this.ui.hideAllTransientOverlays?.();
     this._syncAutoBattleUiState();
@@ -7285,6 +7284,20 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', decision.supportId, decision.toX, decision.toY);
       if (!res?.ok) return false;
       consumeHommHqOrder(s, decision.supportId);
+      const hqLogKey =
+        decision.supportId === 'hq_satellite'
+          ? 'log.ev.hq_satellite'
+          : decision.supportId === 'hq_artillery'
+            ? 'log.ev.hq_artillery'
+            : 'log.ev.hq_missile';
+      this._pushCombatLog({
+        x: decision.toX,
+        y: decision.toY,
+        kind: decision.supportId === 'hq_satellite' ? 'recon' : 'kill',
+        key: hqLogKey,
+        params: { x: decision.toX, y: decision.toY },
+        isTurningPoint: decision.supportId !== 'hq_satellite'
+      });
       const hqTargetUnit = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
       if (decision.supportId === 'hq_satellite') {
         this._markTurnStep('recon');
@@ -7485,6 +7498,33 @@ export class GameLoop {
     let movedInTact = new Set();
     let blockedSupportInTact = new Set();
     let tactActionCount = 0;
+    let turnTracked = -1;
+    let actionsThisTurn = 0;
+    let cachedThreatMap = null;
+    let turnCache = { objDistCache: new Map(), fogDistMap: null };
+    if (!this._autoBattle.prevPosByUnit) this._autoBattle.prevPosByUnit = new Map();
+    if (!this._autoBattle.prevPrevPosByUnit) this._autoBattle.prevPrevPosByUnit = new Map();
+    if (!this._autoBattle.recentPosByUnit) this._autoBattle.recentPosByUnit = new Map();
+    if (!this._autoBattle.turnStartPos) this._autoBattle.turnStartPos = new Map();
+
+    const recordTurnHistory = (st) => {
+      const startPos = this._autoBattle.turnStartPos;
+      const prev1Map = this._autoBattle.prevPosByUnit;
+      const prev2Map = this._autoBattle.prevPrevPosByUnit;
+      const recentMap = this._autoBattle.recentPosByUnit;
+      for (const u of getAliveUnits(st, 'player')) {
+        const stP = startPos.get(u.uid);
+        if (!stP || (stP.x === u.x && stP.y === u.y)) continue;
+        const prev2 = prev2Map.get(u.uid);
+        const prev1 = prev1Map.get(u.uid);
+        prev2Map.set(u.uid, prev1 || stP);
+        prev1Map.set(u.uid, stP);
+        const rList = [stP];
+        if (prev1) rList.push(prev1);
+        if (prev2) rList.push(prev2);
+        recentMap.set(u.uid, rList);
+      }
+    };
 
     try {
       while (
@@ -7495,17 +7535,18 @@ export class GameLoop {
         this.state &&
         !this.state.over
       ) {
+        const fastTest = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
         if (this._autoBattle.paused || this.renderer?.isPreBattleFlyoverActive?.()) {
           this._syncAutoBattleUiState();
           this.ui.updateHud(this.state, this.uiState);
-          await sleep(110);
+          await sleep(fastTest ? 15 : 110);
           continue;
         }
         if (this.aiRunning || this.state.activeTeam !== 'player') {
           this._autoBattle.statusText = t(this.state.lang || 'ru', 'autobattle.status_enemy_turn');
           this._syncAutoBattleUiState();
           this.ui.updateHud(this.state, this.uiState);
-          await sleep(110);
+          await sleep(fastTest ? 15 : 110);
           continue;
         }
 
@@ -7515,6 +7556,18 @@ export class GameLoop {
           this._finishMatch();
           return;
         }
+
+        if (s.turn !== turnTracked) {
+          turnTracked = s.turn;
+          actionsThisTurn = 0;
+          this._autoBattle.turnStartPos = new Map();
+          for (const u of getAliveUnits(s, 'player')) {
+            this._autoBattle.turnStartPos.set(u.uid, { x: u.x, y: u.y });
+          }
+          cachedThreatMap = MapEngine.computeThreatMap(s, 'player');
+          turnCache = { objDistCache: new Map(), fogDistMap: null };
+        }
+
         const curTact = Math.max(1, Math.min(5, Number(this._tactState.currentTact) || 1));
         const keyNow = `${s.turn}:${curTact}`;
         if (keyNow !== activeTactKey) {
@@ -7524,8 +7577,24 @@ export class GameLoop {
           tactActionCount = 0;
         }
 
-        // Tact 5: Autonomous Safe Supply Truck -> Automatic Enemy Turn Handoff
+        // Tact 5: Fallback anti-stall check (matching sim_core_batch.mjs) -> Autonomous Safe Supply Truck -> Enemy Turn
         if (curTact >= 5) {
+          if (actionsThisTurn === 0 && !s.over) {
+            const fb = evaluateBestAutoMove(s, this._autoBattle.doctrineId, {
+              currentTact: null,
+              prevPosByUnit: this._autoBattle.prevPosByUnit,
+              recentPosByUnit: this._autoBattle.recentPosByUnit,
+              threatMap: cachedThreatMap,
+              turnCache,
+              allowFallbackMove: true
+            });
+            if (fb && fb.kind === 'move' && fb.unitId != null) {
+              if (this._executeSingleAutoDecision(fb, movedInTact)) {
+                actionsThisTurn++;
+              }
+            }
+          }
+          recordTurnHistory(s);
           this._autoBattle.statusText = t(s.lang || 'ru', 'autobattle.act_auto_rear');
           this._syncAutoBattleUiState();
           this.ui.updateHud(s, this.uiState);
@@ -7533,14 +7602,17 @@ export class GameLoop {
           continue;
         }
 
-        const decision = tactActionCount < 32
+        const decision = tactActionCount < 28
           ? evaluateBestAutoMove(s, this._autoBattle.doctrineId, {
               currentTact: curTact,
               ambushWaitIds: this._tactState.ambushWaitIds,
               heldUnitIds: this._heldUnitIdsThisTurn,
               movedUnitIds: movedInTact,
               blockedSupportIds: blockedSupportInTact,
-              threatMap: this.uiState.threatMap,
+              prevPosByUnit: this._autoBattle.prevPosByUnit,
+              recentPosByUnit: this._autoBattle.recentPosByUnit,
+              threatMap: cachedThreatMap,
+              turnCache,
               canUseHq: (id) => this._canUseHq(id)
             })
           : null;
@@ -7571,7 +7643,10 @@ export class GameLoop {
               heldUnitIds: this._heldUnitIdsThisTurn,
               movedUnitIds: new Set(),
               blockedSupportIds: blockedSupportInTact,
-              threatMap: this.uiState.threatMap,
+              prevPosByUnit: this._autoBattle.prevPosByUnit,
+              recentPosByUnit: this._autoBattle.recentPosByUnit,
+              threatMap: cachedThreatMap,
+              turnCache,
               canUseHq: () => false
             });
             if (!tact4Check) {
@@ -7590,9 +7665,11 @@ export class GameLoop {
         this._syncAutoBattleUiState();
         this.ui.updateHud(s, this.uiState);
 
-        const stepTimings = getAutoBattleStepTimings(this._autoBattle.speed || 1);
+        const stepTimings = fastTest
+          ? { speed: 16, panMs: 0, intentMs: 0, postMs: 5, watchdogMs: 4000 }
+          : getAutoBattleStepTimings(this._autoBattle.speed || 1);
         const stepWork = (async () => {
-          // 1) Smooth camera pan (`0.55s` at 1x, `0.85s` at 0.85s) ONLY if active squad is outside the 60% central viewport deadzone!
+          // 1) Smooth camera pan (`0.55s` at 1x, `0.85s` at 0.5x) ONLY if active squad is outside the 60% central viewport deadzone!
           const decUnit = decision.unitId != null ? getUnitById(s, decision.unitId) : null;
           if (decision.unitId != null) {
             setSelectedUnit(s, decision.unitId);
@@ -7603,6 +7680,7 @@ export class GameLoop {
           this._recomputeHighlights();
           const skipReconCam = Boolean(decUnit && this._isSkippingReconDrone(s, decUnit));
           if (
+            !fastTest &&
             !skipReconCam &&
             decision.fromX != null &&
             decision.fromY != null &&
@@ -7612,7 +7690,7 @@ export class GameLoop {
           }
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(s, this.uiState);
-          await sleep(stepTimings.panMs);
+          if (stepTimings.panMs > 0) await sleep(stepTimings.panMs);
           if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
 
           // 2) Clear visual intent pause (`0.85s` at 1x, `1.45s` at 0.5x) with ground route / aiming line
@@ -7633,6 +7711,7 @@ export class GameLoop {
             : null;
           this.uiState.hoverPath = decision.kind === 'move' && Array.isArray(decision.path) ? decision.path : null;
           if (
+            !fastTest &&
             hasLine &&
             !skipReconCam &&
             decision.toX != null &&
@@ -7646,7 +7725,7 @@ export class GameLoop {
           }
           setHoverTile(s, { x: decision.toX, y: decision.toY });
           // Launch shot radio command ~0.7s BEFORE projectile fires (start of aiming phase) with strict ttlMs=1100!
-          if (!decision._preVoiced) {
+          if (!fastTest && !decision._preVoiced) {
             if (decision.kind === 'hq_support' && (decision.supportId === 'hq_artillery' || decision.supportId === 'hq_missile')) {
               const hqPreTgt = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
               const hqClip = decision.supportId === 'hq_artillery' ? 'tact2_hq_arty' : 'tact2_hq_missile';
@@ -7659,15 +7738,30 @@ export class GameLoop {
             }
           }
           this.ui.updateHud(s, this.uiState);
-          await sleep(stepTimings.intentMs);
+          if (stepTimings.intentMs > 0) await sleep(stepTimings.intentMs);
           if (!this._autoBattle.active || this._autoBattle.token !== myToken || !this.inGame || this.state !== s) return;
 
-          // 3) Execute action cleanly & hold comfortable post-action pause (`0.55s` at 1x, `0.95s` at 0.5x)
+          // 3) Execute action cleanly & refresh turnCache identically to sim_core_batch.mjs!
           const execOk = this._executeSingleAutoDecision(decision, movedInTact);
           this.uiState.guideArc3D = null;
           this.uiState.hoverPath = null;
           setHoverTile(s, null);
-          if (!execOk) {
+          if (execOk) {
+            actionsThisTurn++;
+            if (decision.kind === 'move' && decUnit && (decUnit.acted || (decUnit.ap || 0) < 2)) {
+              this._heldUnitIdsThisTurn.add(decUnit.uid);
+            }
+            // Invalidate turnCache & recompute threatMap after combat/HQ/recon/move so next decision has 100% fresh truth
+            if (decision.kind === 'hq_support' || decision.kind === 'attack' || decision.kind === 'recon_scan' || decision.kind === 'smoke') {
+              cachedThreatMap = MapEngine.computeThreatMap(s, 'player');
+              turnCache = { objDistCache: new Map(), fogDistMap: null };
+            } else if (decision.kind === 'move') {
+              turnCache.occBits = null;
+              turnCache.armorShieldGrid = null;
+              turnCache.targetsByUid?.delete(decision.unitId);
+              turnCache.cachedMoveByUid?.clear();
+            }
+          } else {
             if (decision.unitId != null) {
               movedInTact.add(decision.unitId);
               this._heldUnitIdsThisTurn.add(decision.unitId);
@@ -7685,18 +7779,20 @@ export class GameLoop {
             this._finishMatch();
             return;
           }
-          const hqSettleMs = decision.kind === 'hq_support'
+          const hqSettleMs = !fastTest && decision.kind === 'hq_support'
             ? decision.supportId === 'hq_artillery'
               ? Math.round(1250 / Math.max(0.75, stepTimings.speed))
               : decision.supportId === 'hq_missile'
                 ? Math.round(920 / Math.max(0.75, stepTimings.speed))
                 : 0
             : 0;
-          const moveSettleMs = execOk && decision.kind === 'move'
+          const moveSettleMs = !fastTest && execOk && decision.kind === 'move'
             ? Math.round(Math.min(550, 420 / Math.max(0.75, stepTimings.speed)))
             : 0;
           const animSettleMs = Math.max(hqSettleMs, moveSettleMs);
-          await sleep(animSettleMs + stepTimings.postMs);
+          if (animSettleMs + stepTimings.postMs > 0) {
+            await sleep(animSettleMs + stepTimings.postMs);
+          }
         })();
 
         // Dynamic anti-freeze watchdog scaled cleanly for 0.5x..4x!

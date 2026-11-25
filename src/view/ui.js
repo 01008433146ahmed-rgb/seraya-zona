@@ -2626,6 +2626,11 @@ export class UIManager {
         cbarHide.innerHTML = '';
       }
     }
+    const ctrlModeEl = this._el('hud-ctrl-mode');
+    if (ctrlModeEl) {
+      ctrlModeEl.textContent = t(lang, abActive ? 'hud.mode_auto' : 'hud.mode_manual');
+      ctrlModeEl.className = abActive ? 'tag tag-amber' : 'tag tag-green';
+    }
     const abToggleBtn = this._el('btn-autobattle-toggle');
     const abDocSel = this._el('select-autobattle-doc');
     const abCurDoc = getAutoBattleDoctrine(uiState.autoBattleDoctrine || 'urban_assault');
@@ -3429,9 +3434,16 @@ export class UIManager {
       li.className = `cl-item ${ev.kind || 'breach'}`;
       const resolvedParams = { ...(ev.params || {}) };
       if (resolvedParams.targetKey) resolvedParams.target = t(lang, resolvedParams.targetKey);
+      if (resolvedParams.unitKey) resolvedParams.unit = t(lang, resolvedParams.unitKey);
+      if (resolvedParams.detailKey) resolvedParams.detail = t(lang, resolvedParams.detailKey);
+      else if (resolvedParams.badgeKey) resolvedParams.detail = t(lang, resolvedParams.badgeKey);
       if (resolvedParams.badgeKey) resolvedParams.badge = t(lang, resolvedParams.badgeKey);
       if (resolvedParams.dirKey) resolvedParams.dir = t(lang, resolvedParams.dirKey);
-      const msg = ev.key ? t(lang, ev.key, resolvedParams) : (ev.text || '');
+      const rawMsg = ev.key ? t(lang, ev.key, resolvedParams) : (ev.text || '');
+      const msg = String(rawMsg)
+        .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
+        .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
+        .trim();
       li.innerHTML = `
         <span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span>
         <span>${msg}</span>
@@ -4577,9 +4589,16 @@ export class UIManager {
       for (const ev of displayEvs) {
         const rp = { ...(ev.params || {}) };
         if (rp.targetKey) rp.target = t(lang, rp.targetKey);
+        if (rp.unitKey) rp.unit = t(lang, rp.unitKey);
+        if (rp.detailKey) rp.detail = t(lang, rp.detailKey);
+        else if (rp.badgeKey) rp.detail = t(lang, rp.badgeKey);
         if (rp.badgeKey) rp.badge = t(lang, rp.badgeKey);
         if (rp.dirKey) rp.dir = t(lang, rp.dirKey);
-        const msg = ev.key ? t(lang, ev.key, rp) : (ev.text || '');
+        const rawMsg = ev.key ? t(lang, ev.key, rp) : (ev.text || '');
+        const msg = String(rawMsg)
+          .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
+          .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
+          .trim();
         const li = document.createElement('li');
         li.innerHTML = `<span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span><span>${msg}</span>`;
         turnUl.appendChild(li);
