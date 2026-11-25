@@ -1215,8 +1215,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Eliminates any exposed grey board edge in all camera angles & flyovers (0 extra draw calls / samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const nearPad = 14;
-  const pad = 92;
+  const nearPad = 16;
+  const pad = 168;
   const hCol = shadeCol(pal.grass, 0.80);
   const farCol = shadeCol(pal.grass, 0.62);
   const nearY = -0.10;
@@ -1261,7 +1261,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   // Extend border roads smoothly out into the horizon apron so highways never terminate abruptly
   const roadStripCol = shadeCol(pal.road, 0.84);
-  const roadExtLen = 38;
+  const roadExtLen = 56;
   for (let gx = 0; gx < W; gx++) {
     const topT = state.grid[0]?.[gx]?.type;
     if (topT === 'road' || topT === 'bridge') {

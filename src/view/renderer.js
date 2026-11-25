@@ -3447,7 +3447,7 @@ export class Renderer {
       return;
     }
     const oldZoom = this.zoom;
-    const newZoom = clamp(oldZoom * factor, 0.72, 2.4);
+    const newZoom = clamp(oldZoom * factor, 0.56, 2.4);
     if (Math.abs(newZoom - oldZoom) < 0.0001) return;
 
     if (Number.isFinite(anchorX) && Number.isFinite(anchorY)) {

@@ -340,14 +340,15 @@ export function world3DToTileFloat(wx, wz) {
 // ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
 
 export const TACTICAL_ZOOM_MIN_PITCH_RAD = 0.663225; // 38.0° minimum wheel-zoom pitch (keeps alleys open for precise clicks!)
-export const TACTICAL_ZOOM_MAX_PITCH_RAD = 0.802851; // 46.0° maximum wheel-zoom pitch
+export const TACTICAL_ZOOM_MAX_PITCH_RAD = 0.802851; // 46.0° maximum working wheel-zoom pitch
+export const TACTICAL_ZOOM_OVERVIEW_PITCH_RAD = 0.890118; // 51.0° high-altitude strategic flank overview pitch at max zoom-out
 export const TACTICAL_HOME_PITCH_RAD = 0.698132; // 40.0° high readable top-down tactical angle (38°..46° band!)
 export const ADVICE_PITCH_RAD = 0.733038; // 42.0° elevated advisor framing angle for crisp zero-miss tile clicks
 export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle (ONLY via Squad Eye [F]!)
 export const HIGH_OVERVIEW_PITCH_RAD = 0.802851; // 46.0° high tactical altitude angle
 export const DEFAULT_TACTICAL_DIST = 23.6; // Comfortable closer (-24%) working tactical distance so squads & houses read crisply!
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
-export const MAX_TACTICAL_DIST = 74.0; // Generous wheel zoom-out ceiling for full-theater view!
+export const MAX_TACTICAL_DIST = 90.0; // Expanded (+21.6%) wheel zoom-out ceiling for full dual-flank tactical overview!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
@@ -455,8 +456,12 @@ function projectPointWithVp(vp, wx, wy, wz, viewportW, viewportH) {
  * Low ground-level pitch is ONLY activated via explicit "Squad Eye [F]" toggle.
  */
 export function computeZoomLinkedPitch(distance) {
-  const u = clamp((distance - 7.0) / (58.0 - 7.0), 0, 1);
-  return lerp(TACTICAL_ZOOM_MIN_PITCH_RAD, TACTICAL_ZOOM_MAX_PITCH_RAD, u);
+  if (distance <= 58.0) {
+    const u = clamp((distance - 7.0) / (58.0 - 7.0), 0, 1);
+    return lerp(TACTICAL_ZOOM_MIN_PITCH_RAD, TACTICAL_ZOOM_MAX_PITCH_RAD, u);
+  }
+  const hi = clamp((distance - 58.0) / Math.max(1.0, MAX_TACTICAL_DIST - 58.0), 0, 1);
+  return lerp(TACTICAL_ZOOM_MAX_PITCH_RAD, TACTICAL_ZOOM_OVERVIEW_PITCH_RAD, hi);
 }
 
 /**
@@ -629,7 +634,7 @@ export class TacticalCamera3D {
     this.distance = DEFAULT_TACTICAL_DIST;
     this.fovDeg = 42;
     this.near = 1.5; // High Z-buffer precision across distant Bakhmut blocks (strictly >= 1.5, far <= 450)
-    this.far = 360;
+    this.far = 420;
 
     // Saved per-map "home" command pose for C key camera reset
     this.homeTargetGx = 7;
@@ -696,8 +701,9 @@ export class TacticalCamera3D {
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
     // Pin viewport edges cleanly against battlefield skirt (rightBorderPct >= 83% -> zero grey void)
-    // while letting extreme SE flank squads (FPV Fiber, right-flank APC) sit well inside visible frame!
-    const marginX = clamp(Math.max(S * 1.8, worldHalfX * 0.68), S * 1.8, worldW * 0.45);
+    // while letting extreme SE flank squads (FPV Fiber, right-flank APC) sit well inside visible frame,
+    // and smoothly locking pan center at high strategic zoom-out so corners never expose empty grey backdrop!
+    const marginX = clamp(Math.max(S * 1.8, worldHalfX * 0.68), S * 1.8, worldW * 0.50);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
@@ -705,8 +711,8 @@ export class TacticalCamera3D {
       maxX = worldW * 0.5;
     }
 
-    const northMargin = clamp(Math.max(S * 2.0, dist * 0.26 * Math.max(0.35, absCosY)), S * 2.0, worldH * 0.44);
-    const southMargin = clamp(Math.max(S * 1.15, worldHalfSouth * 0.48 - S * 0.35), S * 1.15, worldH * 0.36);
+    const northMargin = clamp(Math.max(S * 2.0, dist * 0.26 * Math.max(0.35, absCosY)), S * 2.0, worldH * 0.50);
+    const southMargin = clamp(Math.max(S * 1.15, worldHalfSouth * 0.48 - S * 0.35), S * 1.15, worldH * 0.50);
     let minZ = northMargin;
     let maxZ = worldH - southMargin;
     if (minZ > maxZ) {
@@ -1062,7 +1068,7 @@ export class TacticalCamera3D {
    */
   getZoomFactor(useGoal = false) {
     const d = useGoal ? (this.goalDistance || this.distance || 24.0) : (this.distance || 24.0);
-    return clamp(24.0 / Math.max(5.5, d), 0.55, 3.6);
+    return clamp(24.0 / Math.max(5.5, d), 0.26, 3.6);
   }
 
   /**
@@ -1105,8 +1111,8 @@ export class TacticalCamera3D {
       this.goalPitch = SQUAD_EYE_PITCH_RAD; // ~13° shoulder horizon
       this.goalDistance = clamp(this.goalDistance, 6.8, 12.5);
     } else if (mode === 'high') {
-      this.goalPitch = HIGH_OVERVIEW_PITCH_RAD; // ~45° high overview
-      this.goalDistance = clamp(this.goalDistance, 34.0, 52.0);
+      this.goalPitch = HIGH_OVERVIEW_PITCH_RAD; // ~46° high overview
+      this.goalDistance = clamp(this.goalDistance, 38.0, 64.0);
     } else {
       this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical angle
       this.goalDistance = clamp(this.homeDistance || DEFAULT_TACTICAL_DIST, 26.0, 44.0);
@@ -1114,10 +1120,11 @@ export class TacticalCamera3D {
   }
 
   zoomByFactor(factor) {
-    // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full theater (74.0)!
+    // Manual player wheel / +/- zoom: allowed from squad-shoulder (6.2) all the way out to full dual-flank theater (90.0)!
     this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
     this.userCameraDistance = this.goalDistance;
+    this.clampGoalToBattlefield(this.mapW, this.mapH);
   }
 
   setUserCameraDistance(dist) {
@@ -1126,6 +1133,7 @@ export class TacticalCamera3D {
     this.userCameraDistance = clamped;
     this.goalDistance = clamped;
     this.goalPitch = computeZoomLinkedPitch(clamped);
+    this.clampGoalToBattlefield(this.mapW, this.mapH);
   }
 
   restoreUserCameraDistance() {

@@ -4214,8 +4214,14 @@ export class Renderer3D {
     gl.uniform3fv(P.u.uSkyCol, light.skyCol);
     gl.uniform3fv(P.u.uGroundCol, light.groundCol);
     gl.uniform3fv(P.u.uFogCol, light.fogCol);
-    gl.uniform1f(P.u.uFogStart, flyStep.staged ? light.fogStart * 0.58 : light.fogStart);
-    gl.uniform1f(P.u.uFogEnd, flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd);
+    // Compensate atmospheric fog range smoothly at high strategic zoom-out (distance > 38) so Bakhmut stays crisp
+    const zoomFogPad = (!flyStep.staged && !fpvStep.active)
+      ? Math.max(0, ((this.camera?.distance || 24) - 38.0) * 1.15)
+      : 0;
+    const effFogStart = (flyStep.staged ? light.fogStart * 0.58 : light.fogStart) + zoomFogPad;
+    const effFogEnd = (flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd) + zoomFogPad * 1.35;
+    gl.uniform1f(P.u.uFogStart, effFogStart);
+    gl.uniform1f(P.u.uFogEnd, effFogEnd);
     gl.uniform1f(P.u.uFlir, flirModeVal);
     gl.uniform1f(P.u.uUseShadow, useShadow ? 1.0 : 0.0);
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
@@ -4444,8 +4450,8 @@ export class Renderer3D {
       gl.uniform3fv(Fp.u.uSkyCol, light.skyCol);
       gl.uniform3fv(Fp.u.uGroundCol, light.groundCol);
       gl.uniform3fv(Fp.u.uFogCol, light.fogCol);
-      gl.uniform1f(Fp.u.uFogStart, light.fogStart);
-      gl.uniform1f(Fp.u.uFogEnd, light.fogEnd);
+      gl.uniform1f(Fp.u.uFogStart, effFogStart);
+      gl.uniform1f(Fp.u.uFogEnd, effFogEnd);
       gl.uniform1f(Fp.u.uFlir, flirModeVal);
       gl.uniform4fv(Fp.u.uOcclStart, occlStart);
       gl.uniform4fv(Fp.u.uOcclEnd, occlEnd);
@@ -4469,8 +4475,8 @@ export class Renderer3D {
       gl.uniform3fv(Wp.u.uLightCol, light.lightCol);
       gl.uniform3fv(Wp.u.uSkyCol, light.skyCol);
       gl.uniform3fv(Wp.u.uFogCol, light.fogCol);
-      gl.uniform1f(Wp.u.uFogStart, light.fogStart);
-      gl.uniform1f(Wp.u.uFogEnd, light.fogEnd);
+      gl.uniform1f(Wp.u.uFogStart, effFogStart);
+      gl.uniform1f(Wp.u.uFogEnd, effFogEnd);
       gl.uniform1f(Wp.u.uTime, timeSec);
       gl.uniform1f(Wp.u.uFlir, flirModeVal);
       gl.uniform1f(Wp.u.uFrozen, state.weather === 'winter_frost' ? 1.0 : 0.0);
