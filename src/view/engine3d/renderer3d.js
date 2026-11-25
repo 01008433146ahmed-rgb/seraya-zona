@@ -27,7 +27,10 @@ import {
   TacticalCamera3D,
   raycastBattlefield,
   BUILDING_CUTAWAY_HEIGHT,
-  computeBuildingCutawayTarget
+  computeBuildingCutawayTarget,
+  computeFpvRoofEnvelopeY,
+  computeFpvFlightPose,
+  FPV_EW_JAM_MIN_GROUND_CLEARANCE
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
@@ -1670,12 +1673,21 @@ export class Renderer3D {
     const dirZ = dz / horizDist;
     const rightX = -dirZ;
     const rightZ = dirX;
-    // Launch strictly from 17m (`startAltM / 4.5` world units) and dive steeply into the street canyon
-    // straight into the tank's REAR under the turret cope-cage (ZERO high wide-shot hang & ZERO yellow beam!)
-    const startLiftWorld = cam.isFlirDrop ? 4.25 : ((cam.startAltM || 17.0) / 4.5);
+    // Launch strictly above the building roof-height envelope along the flight corridor!
+    const startLiftWorld = cam.isFlirDrop ? 4.45 : Math.max(3.85, (cam.startAltM || 17.0) / 4.5);
     const startX = sx0 + dirX * 0.85;
     const startZ = sz0 + dirZ * 0.85;
-    const startY = Math.max(sy0, ty0) + startLiftWorld;
+    const targetTileRef = { x: cam.toX, y: cam.toY };
+    let maxCorridorRoofY = -Infinity;
+    for (let si = 0; si <= 12; si++) {
+      const frac = (si / 12) * 0.86;
+      const rx = startX + (tx0 - startX) * frac;
+      const rz = startZ + (tz0 - startZ) * frac;
+      const rY = computeFpvRoofEnvelopeY(this._buildings, rx, rz, frac > 0.78 ? targetTileRef : null, 1.52);
+      if (rY > maxCorridorRoofY) maxCorridorRoofY = rY;
+    }
+    const roofLaunchFloor = Number.isFinite(maxCorridorRoofY) ? maxCorridorRoofY + 1.85 : -Infinity;
+    const startY = Math.max(sy0 + startLiftWorld, ty0 + startLiftWorld, roofLaunchFloor);
 
     // Orient target tank facing AWAY down the street (`dirX, dirZ`) so our FPV approaches cleanly from the REAR (`с кормы`)!
     const tankForwardYaw = Math.atan2(-dirZ, dirX);
@@ -1708,7 +1720,7 @@ export class Renderer3D {
     const rearOffset = cam.isVehicleTarget ? ((cam.strictAvenue || cam.isDemo) ? -1.20 : -0.36) : 0.0;
     const aimOffX = dirX * rearOffset + rightX * stX * 0.36;
     const aimOffZ = dirZ * rearOffset + rightZ * stX * 0.36;
-    const aimOffY = clamp(0.48 - stY * 0.24, 0.28, 0.88);
+    const aimOffY = clamp(0.62 - stY * 0.22, 0.42, 0.96);
     const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
 
     const t = cam.elapsed;
@@ -1733,40 +1745,33 @@ export class Renderer3D {
       flightP = preP + (1 - preP) * (0.42 * remP + 0.58 * remP * remP);
     }
 
-    // Steep predator dive from 17m rooftop altitude down to 1.2m street level right behind the tank's rear engine deck!
+    // Step 4: Roof-envelope + ground-clearance + safe-standoff FPV trajectory (0 roof clips, 0 dirt dives, 0 mesh clips!)
     const computeDronePose = (fp) => {
-      if (cam.isFlirDrop) {
-        const dropH = 8.8 * (1 - fp * 0.76) + 1.25;
-        return {
-          pos: [tx0 - dirX * (1 - fp) * 2.0 + Math.sin(timeSec * 2.1) * 0.14, ty0 + dropH, tz0 - dirZ * (1 - fp) * 2.0],
-          target: [tx0 + aimOffX * 0.5, ty0 + 0.4, tz0 + aimOffZ * 0.5],
-          bank: 0
-        };
-      }
-      const sBankAmp = cam.strictAvenue ? 0.08 : (cam.isDemo ? 0.24 : 0.85);
-      const sBank = Math.sin(fp * Math.PI * 1.65) * sBankAmp * Math.pow(1 - fp, 1.15);
-      const jamVeer = cam.jammed && fp > 0.68 ? Math.pow((fp - 0.68) / 0.32, 2) * 3.4 : 0;
-      const px = startX + (impactPt[0] - startX) * fp + rightX * (sBank + jamVeer);
-      const pz = startZ + (impactPt[2] - startZ) * fp + rightZ * (sBank + jamVeer);
-      // Fast descent curve `(1 - fp)^1.65` so drone drops out of 17m overview into low street-level rear run!
-      const altCurve = Math.pow(1 - fp, 1.65);
-      const py = impactPt[1] + (startY - impactPt[1]) * altCurve - jamVeer * 0.35;
-      const pos = [
-        px,
-        Math.max(ty0 + 0.38, py),
-        pz
-      ];
-      const lookAhead = [
-        impactPt[0] + rightX * (sBank * 0.16 + jamVeer * 1.4),
-        impactPt[1] + 0.04 - jamVeer * 0.45,
-        impactPt[2] + rightZ * (sBank * 0.16 + jamVeer * 1.4)
-      ];
-      const bankAmp = cam.strictAvenue ? 0.08 : 0.34;
-      const bank =
-        Math.cos(fp * Math.PI * 1.65) * bankAmp * Math.pow(1 - fp, 0.85) +
-        (cam.jammed && fp > 0.68 ? 0.65 : 0) -
-        stX * 0.22;
-      return { pos, target: lookAhead, bank };
+      const approxPx = startX + (impactPt[0] - startX) * clamp(fp, 0, 1);
+      const approxPz = startZ + (impactPt[2] - startZ) * clamp(fp, 0, 1);
+      const groundY = sampleTerrainHeightWorld(state, approxPx, approxPz, getElevation);
+      return computeFpvFlightPose({
+        fp,
+        startX,
+        startY,
+        startZ,
+        impactPt,
+        dirX,
+        dirZ,
+        rightX,
+        rightZ,
+        ty0,
+        groundY,
+        buildings: this._buildings,
+        targetTile: targetTileRef,
+        isVehicleTarget: cam.isVehicleTarget,
+        isFlirDrop: cam.isFlirDrop,
+        jammed: cam.jammed,
+        strictAvenue: cam.strictAvenue,
+        isDemo: cam.isDemo,
+        stX,
+        timeSec
+      });
     };
 
     if (t < launchEnd) {
@@ -1911,13 +1916,15 @@ export class Renderer3D {
       phase = 'no_signal';
       timeScale = 1.0;
       this._analogGlitch = 1.0;
-      flashAlpha = 0.0;
+      flashAlpha = cam.jammed ? 0.0 : 0.45;
+      const safeEndPose = computeDronePose(1.0);
+      const endGroundY = sampleTerrainHeightWorld(state, safeEndPose.pos[0], safeEndPose.pos[2], getElevation);
       eye = [
-        impactPt[0] - dirX * 0.55,
-        impactPt[1] + 0.22,
-        impactPt[2] - dirZ * 0.55
+        safeEndPose.pos[0],
+        Math.max(safeEndPose.pos[1], endGroundY + FPV_EW_JAM_MIN_GROUND_CLEARANCE, ty0 + FPV_EW_JAM_MIN_GROUND_CLEARANCE),
+        safeEndPose.pos[2]
       ];
-      look = [...impactPt];
+      look = [...safeEndPose.target];
       fov = 72;
     } else {
       // Phase B2: Clean Cut to Overhead "Recon Drone" Objective-Control BDA Camera Over Cooking-Off Tank!
@@ -2005,10 +2012,33 @@ export class Renderer3D {
       lang: cam.lang
     };
 
+    const eyeGroundY = sampleTerrainHeightWorld(state, eye[0], eye[2], getElevation);
+    const eyeGroundClearance = Number((eye[1] - eyeGroundY).toFixed(3));
+    const eyeRoofY = computeFpvRoofEnvelopeY(this._buildings, eye[0], eye[2], flightP > 0.80 ? targetTileRef : null, 1.52);
+    const eyeRoofMargin = Number.isFinite(eyeRoofY) ? Number((eye[1] - eyeRoofY).toFixed(3)) : 99;
+    const eyeTargetDist = Number(Math.hypot(impactPt[0] - eye[0], impactPt[1] - eye[1], impactPt[2] - eye[2]).toFixed(3));
+    if (!cam.clearanceStats) {
+      cam.clearanceStats = {
+        minGroundClearance: eyeGroundClearance,
+        minRoofMargin: eyeRoofMargin,
+        minTargetDist: eyeTargetDist,
+        roofClipCount: 0,
+        jammed: Boolean(cam.jammed)
+      };
+    } else if (phase !== 'bda_recon') {
+      cam.clearanceStats.minGroundClearance = Math.min(cam.clearanceStats.minGroundClearance, eyeGroundClearance);
+      if (Number.isFinite(eyeRoofY)) {
+        cam.clearanceStats.minRoofMargin = Math.min(cam.clearanceStats.minRoofMargin, eyeRoofMargin);
+        if (eyeRoofMargin <= 0) cam.clearanceStats.roofClipCount++;
+      }
+      cam.clearanceStats.minTargetDist = Math.min(cam.clearanceStats.minTargetDist, eyeTargetDist);
+    }
+    this._lastFpvClearanceTelemetry = { ...cam.clearanceStats, phase };
+
     const existingAlive = cam.targetUid != null
       ? (state.units || []).some((u) => u && u.uid === cam.targetUid && u.alive)
       : false;
-    const xrayImpact = t >= cam.impactMs - 1400;
+    const xrayImpact = !cam.jammed && t >= cam.impactMs - 320 && t < staticEndMs;
     return {
       active: true,
       phase,
@@ -2279,7 +2309,9 @@ export class Renderer3D {
     const smHlSig = `${smHl.length}:${smHov.length}`;
     const cbSigs = Array.isArray(state.cbSignatures) ? state.cbSignatures : [];
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const hBlk = uiState.hoverBlockedTile || null;
+    const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -2294,92 +2326,154 @@ export class Renderer3D {
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
     let routeSegCount = 0;
+    let reconSolidGridTilesDrawn = 0;
+    let reconPerimeterEdgesDrawn = 0;
+    let blockedHoverOutlineDrawn = false;
 
-    // 0. Special Ability Ground Range Envelope (Recon UAV / Designator +20% / RER / Supply Truck 3-tile Blue Dashed Ring / Sappers)
+    const isReconDroneSelected = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
+
+    // Clean ground-level perimeter contour builder (0 solid interior grid clutter, depthTest: true!)
+    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.018, dashed = true) => {
+      if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
+      const tileSet = new Set();
+      for (let i = 0; i < tilesList.length; i++) {
+        const pt = tilesList[i];
+        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+          tileSet.add(`${pt.x},${pt.y}`);
+        }
+      }
+      const half = S * 0.485;
+      const thick = 0.052;
+      let edgeCount = 0;
+      const addEdge = (cx, y0, cz, sx, sz) => {
+        edgeCount++;
+        if (dashed) {
+          const isHoriz = sx > sz;
+          const span = isHoriz ? sx : sz;
+          const dLen = span * 0.28;
+          for (const offFrac of [-0.28, 0.28]) {
+            const off = span * offFrac;
+            if (isHoriz) {
+              targetBatch.addBox(cx + off, y0, cz, dLen, 0.014, sz, col, { heat: 0.72 });
+            } else {
+              targetBatch.addBox(cx, y0, cz + off, sx, 0.014, dLen, col, { heat: 0.72 });
+            }
+          }
+        } else {
+          targetBatch.addBox(cx, y0, cz, sx, 0.014, sz, col, { heat: 0.76 });
+        }
+      };
+      for (let i = 0; i < tilesList.length; i++) {
+        const pt = tilesList[i];
+        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
+        const y0 = wy + yOff;
+        if (!tileSet.has(`${pt.x},${pt.y - 1}`)) addEdge(wx, y0, wz - half, S * 0.96, thick);
+        if (!tileSet.has(`${pt.x},${pt.y + 1}`)) addEdge(wx, y0, wz + half, S * 0.96, thick);
+        if (!tileSet.has(`${pt.x - 1},${pt.y}`)) addEdge(wx - half, y0, wz, thick, S * 0.96);
+        if (!tileSet.has(`${pt.x + 1},${pt.y}`)) addEdge(wx + half, y0, wz, thick, S * 0.96);
+      }
+      return edgeCount;
+    };
+
+    // 0. Special Ability Ground Range Envelope (Recon UAV / Designator / RER / Supply Truck / Sappers)
+    //    Step 4: For Recon UAV / Designator, draw ONLY a clean outer perimeter contour on groundBatch
+    //    (depthTest: true, ZERO half-city cyan grid fill & ZERO wall-joint shimmer!).
     if (az && !isHqMode) {
       const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
       const isDesig = az.kind === 'recon_designator';
+      const isReconZone = az.kind === 'recon' || isDesig;
       const cyanFillCol = az.kind === 'resupply'
         ? [0.20, 0.76, 1.0]
         : isDesig
           ? [0.14, 0.90, 0.90]
           : [0.16, 0.82, 0.96];
-      if (Array.isArray(az.tiles)) {
-        for (let i = 0; i < az.tiles.length; i++) {
-          const tl = az.tiles[i];
-          if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
-          const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : isDesig ? 0.032 : 0.065, 0.0));
+      if (isReconZone) {
+        const zonePts = Array.isArray(az.tiles) && az.tiles.length > 0 ? az.tiles : (az.borderTiles || []);
+        const withOrigin = sel && sel.alive ? [...zonePts, { x: sel.x, y: sel.y }] : zonePts;
+        reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, withOrigin, cyanFillCol, 0.020, true);
+      } else {
+        if (Array.isArray(az.tiles)) {
+          for (let i = 0; i < az.tiles.length; i++) {
+            const tl = az.tiles[i];
+            if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
+            const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S * 0.94, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : 0.060, 0.0));
+          }
         }
-      }
-      if (Array.isArray(az.borderTiles)) {
-        for (let i = 0; i < az.borderTiles.length; i++) {
-          const bt = az.borderTiles[i];
-          const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S, cyanFillCol, 1, isDesig ? 0.025 : 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
+        if (Array.isArray(az.borderTiles)) {
+          for (let i = 0; i < az.borderTiles.length; i++) {
+            const bt = az.borderTiles[i];
+            const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S * 0.94, cyanFillCol, 1, 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
+          }
         }
       }
       if (Array.isArray(az.targetTiles)) {
         for (let i = 0; i < az.targetTiles.length; i++) {
           const tt = az.targetTiles[i];
           const [wx, wy, wz] = tileToWorld3D(tt.x, tt.y, getElevation(state, tt.x, tt.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S, [0.22, 0.86, 1.0], 0, 0.28, 0.98));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S * 0.94, [0.22, 0.86, 1.0], 0, 0.26, 0.96));
         }
       }
       if (az.kind === 'resupply' && Array.isArray(az.needyAllies)) {
         for (let i = 0; i < az.needyAllies.length; i++) {
           const na = az.needyAllies[i];
           const [wx, wy, wz] = tileToWorld3D(na.x, na.y, getElevation(state, na.x, na.y));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.96, [0.18, 0.72, 1.0], 1, 0.20, 0.98));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.18, 0.72, 1.0], 1, 0.20, 0.98));
         }
       }
     }
 
-    // 0b. Live Recon Scanner Hover Footprint Preview (shows exact reveal zone around cursor!)
+    // 0b. Live Recon Scanner Hover Footprint Preview: clean outer contour + subtle cursor tile accent (ZERO solid grid!)
     if (Array.isArray(uiState.reconHoverTiles) && uiState.reconHoverTiles.length > 0) {
-      for (let i = 0; i < uiState.reconHoverTiles.length; i++) {
-        const rt = uiState.reconHoverTiles[i];
-        const [wx, wy, wz] = tileToWorld3D(rt.x, rt.y, getElevation(state, rt.x, rt.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.018, wz, S, [0.24, 0.90, 1.0], 0, 0.14, 0.42));
-      }
+      reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, uiState.reconHoverTiles, [0.24, 0.90, 1.0], 0.022, false);
     }
 
     // 1. Depth-tested ground movement zone (never bleeds through adjacent 3D building facades!):
-    //    - emerald_cover: clean threshold/foundation contour for enterable buildings & ruins (infantry/FPV)
-    //    - isSprintNoFire: amber-yellow sprint tiles (remainingAp < fireApCost)
-    //    - forbidden / dim_spawn / normal: clean ground quads on surface level
+    //    Step 4: For Recon Drone (`rec`/`uav`), replace half-city solid grid with clean outer flight perimeter + cursor tile highlight!
     const selHasAp = Boolean(!isHqMode && sel && sel.alive && (sel.ap || 0) > 0);
     if ((selHasAp || actMode === 'paratroop') && !isHqMode) {
-      for (let i = 0; i < mv.length; i++) {
-        const m = mv[i];
-        const elev = getElevation(state, m.x, m.y);
-        const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
-        const mTile = getTile(state, m.x, m.y);
-        const isEnterableCover = Boolean(mTile && (mTile.type === 'building' || mTile.type === 'ruins'));
-        const tileSpan = isEnterableCover ? S * 0.90 : S * 0.94;
-        stepGridTileCount++;
-        if (m.smartTier === 'forbidden') {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82));
-          groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
-          groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
-        } else if (m.isSprintNoFire) {
-          // Two-zone movement highlight (0 new sampler2D!): amber-yellow sprint tiles (remainingAp < fireApCost)
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.96, 0.72, 0.14], 0, 0.18, 0.82));
-        } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-          // Crisp emerald threshold & foundation contour for enterable buildings/ruins without overlapping neighboring urban_blocks
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.10, 0.92, 0.58], 0, isEnterableCover ? 0.24 : 0.20, 0.92));
-          if (isEnterableCover) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 0.84, [0.22, 0.98, 0.68], 1, 0.0, 0.96));
-          }
-        } else if (m.smartTier === 'post_salvo_calm') {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.34, 0.62, 0.48], 1, 0.03, 0.26));
-        } else if (m.smartTier === 'dim_spawn') {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.22, 0.44, 0.34], 0, 0.05, 0.22));
-        } else {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.14, 0.84, 0.52], 0, 0.14, 0.72));
+      if (isReconDroneSelected && actMode !== 'paratroop') {
+        const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
+        reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, flightPts, [0.18, 0.90, 0.72], 0.018, false);
+        if (hov && mv.some((m) => m.x === hov.x && m.y === hov.y)) {
+          const [hwx, hwy, hwz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
+          groundBatch.appendBuilder(buildTileOverlayQuad(hwx, hwy + 0.016, hwz, S * 0.88, [0.22, 0.94, 0.82], 0, 0.18, 0.94));
         }
-        if (m.canMineAfterMove) {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));
+      } else {
+        for (let i = 0; i < mv.length; i++) {
+          const m = mv[i];
+          const elev = getElevation(state, m.x, m.y);
+          const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
+          const mTile = getTile(state, m.x, m.y);
+          const isEnterableCover = Boolean(mTile && (mTile.type === 'building' || mTile.type === 'ruins'));
+          const isHovThis = Boolean(hov && hov.x === m.x && hov.y === m.y);
+          const tileSpan = isEnterableCover ? S * 0.88 : S * 0.94;
+          stepGridTileCount++;
+          if (m.smartTier === 'forbidden') {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82));
+            groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
+            groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+          } else if (m.isSprintNoFire) {
+            // Two-zone movement highlight (0 new sampler2D!): amber-yellow sprint tiles (remainingAp < fireApCost)
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.96, 0.72, 0.14], 0, 0.18, 0.82));
+          } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
+            // Crisp local emerald foundation contour for enterable buildings/ruins (extra pop ONLY on exact cursor tile!)
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.10, 0.92, 0.58], 0, isHovThis ? 0.30 : (isEnterableCover ? 0.18 : 0.18), isHovThis ? 0.98 : 0.86));
+            if (isEnterableCover && isHovThis) {
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.82, [0.26, 1.0, 0.72], 1, 0.08, 0.98));
+            }
+          } else if (m.smartTier === 'post_salvo_calm') {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.34, 0.62, 0.48], 1, 0.03, 0.26));
+          } else if (m.smartTier === 'dim_spawn') {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.22, 0.44, 0.34], 0, 0.05, 0.22));
+          } else {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.14, 0.84, 0.52], 0, 0.14, 0.72));
+          }
+          if (m.canMineAfterMove) {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));
+          }
         }
       }
     }
@@ -2702,15 +2796,22 @@ export class Renderer3D {
       return wy + hBoost + extra;
     };
 
-    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode; ground depth-tested otherwise!)
+    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode;
+    //    Step 4: explicit RED ground-level cut-off outline + X-cross on impassable/blocked tiles before click!)
     if (hov && isInBounds(state, hov.x, hov.y)) {
       const [wx, , wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
       if (isHqMode) {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      } else if (hBlk && hBlk.x === hov.x && hBlk.y === hov.y) {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.98, 0.16, 0.20], 1, 0.24, 0.98));
+        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.76, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });
+        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.76, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: -Math.PI * 0.25, heat: 0.82 });
+        blockedHoverOutlineDrawn = true;
       } else {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.014;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
       }
     }
 
@@ -2920,7 +3021,10 @@ export class Renderer3D {
       fireArcs3dCount,
       threatLines3dCount,
       stepGridTileCount,
-      routeSegCount
+      routeSegCount,
+      reconSolidGridTilesDrawn,
+      reconPerimeterEdgesDrawn,
+      blockedHoverOutlineDrawn
     };
   }
 
@@ -3126,6 +3230,14 @@ export class Renderer3D {
       }
       if (Math.abs(b.currentCut - prevCut) > 0.05) anyCutChanged = true;
     }
+    let buildingXrayCount = 0;
+    for (let bi = 0; bi < this._buildings.length; bi++) {
+      if ((this._buildings[bi]?.currentCut || 0) > 0.01) buildingXrayCount++;
+    }
+    if (!uiState.cinemaDemoActive && !fpvStep.active && !flyStep.active && (occlStart?.[3] || 0) > 0.01) {
+      buildingXrayCount++;
+    }
+    this._lastBuildingXrayCount = buildingXrayCount;
     if (anyCutChanged) this._overlaySig = '';
 
     // Synchronize building fire & smoke anchors with cutaway height so NO fire/smoke ever floats in midair!

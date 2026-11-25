@@ -357,40 +357,165 @@ export const BUILDING_CUTAWAY_HYSTERESIS_TILES = 0.0; // Instant grow-back when 
 
 /**
  * Pure XCOM-style Building Cutaway evaluator (Node-testable & used at 60 FPS by renderer3d):
- * Strictly cuts ONLY the single 3D multi-story building at exact cursor tile (hoverX, hoverY)
- * plus the exact tile of the player's currently selected squad down to 0.45 m floorplan.
- * Neighboring buildings >= 1 tile away ALWAYS stay intact (`cutFactor === 0`).
+ * Step 4 Monolithic Architecture Rule:
+ *   - In default `'auto'` mode, city blocks & 3D buildings stay strictly monolithic (`cutFactor === 0`)
+ *     at turn start, around active squads, and on recon drone selection (zero x-ray shimmer!).
+ *   - Only explicit user toggle `mode === 'always_low'` (hotkey X) lowers buildings to 0.45 m floorplan.
  */
 export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   const fullH = Math.max(BUILDING_CUTAWAY_HEIGHT, bldg?.fullHeight ?? 2.4);
   const mode = ctx.mode || 'auto';
-  if (mode === 'full') {
-    return { cutFactor: 0, targetHeight: fullH, reason: 'full' };
-  }
   if (mode === 'always_low') {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'always_low' };
   }
+  return { cutFactor: 0, targetHeight: fullH, reason: mode === 'full' ? 'full' : 'monolithic' };
+}
 
-  const gx = Math.round(bldg.gx);
-  const gy = Math.round(bldg.gy);
+// ── Step 4: FPV Killcam Roof-Envelope & Ground Clearance Trajectory Math ───
 
-  // 1. Strictly exact single building under mouse cursor (hoverX, hoverY)
-  const hov = ctx.hoverTile;
-  if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
-    if (Math.round(hov.x) === gx && Math.round(hov.y) === gy) {
-      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'cursor' };
+export const FPV_MIN_GROUND_CLEARANCE = 1.22;
+export const FPV_EW_JAM_MIN_GROUND_CLEARANCE = 1.38;
+export const FPV_ROOF_CLEARANCE_MARGIN = 0.95;
+export const FPV_VEHICLE_STANDOFF_DIST = 1.78;
+export const FPV_INFANTRY_STANDOFF_DIST = 2.15;
+
+/**
+ * Sample maximum 3D building roof world-Y within `clearanceRadius` of world `(px, pz)`.
+ * Optionally excludes `excludeTile` ({ x, y }) during final terminal descent onto a garrisoned target.
+ */
+export function computeFpvRoofEnvelopeY(buildings, px, pz, excludeTile = null, clearanceRadius = 1.52) {
+  if (!Array.isArray(buildings) || buildings.length === 0) return -Infinity;
+  let maxRoofY = -Infinity;
+  const rSq = clearanceRadius * clearanceRadius;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    if (!b) continue;
+    if (excludeTile && b.gx === excludeTile.x && b.gy === excludeTile.y) continue;
+    const dx = px - b.wx;
+    const dz = pz - b.wz;
+    if (dx * dx + dz * dz <= rSq) {
+      const roofY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
+      if (roofY > maxRoofY) maxRoofY = roofY;
+    }
+  }
+  return maxRoofY;
+}
+
+/**
+ * Deterministic FPV killcam flight pose with:
+ *   1) Vertical roof-envelope clearance above every 3D building along the flight corridor;
+ *   2) Minimum ground clearance (`>= 1.22` normal, `>= 1.38` under EW jam so camera NEVER slams into ground);
+ *   3) Safe terminal standoff distance before vehicle hulls (`1.78`) and infantry meshes (`2.15`).
+ */
+export function computeFpvFlightPose(params) {
+  const {
+    fp: rawFp = 0,
+    startX = 0,
+    startY = 6.0,
+    startZ = 0,
+    impactPt = [0, 0.5, 0],
+    dirX = 1,
+    dirZ = 0,
+    rightX = 0,
+    rightZ = 1,
+    ty0 = 0,
+    groundY = 0,
+    buildings = null,
+    targetTile = null,
+    isVehicleTarget = true,
+    isFlirDrop = false,
+    jammed = false,
+    strictAvenue = false,
+    isDemo = false,
+    stX = 0,
+    timeSec = 0
+  } = params || {};
+
+  const fp = clamp(rawFp, 0, 1);
+
+  if (isFlirDrop) {
+    const dropH = 8.8 * (1 - fp * 0.72) + 1.65;
+    const fx = impactPt[0] - dirX * (1 - fp) * 2.0 + Math.sin(timeSec * 2.1) * 0.14;
+    const fz = impactPt[2] - dirZ * (1 - fp) * 2.0;
+    const localRoofY = computeFpvRoofEnvelopeY(buildings, fx, fz, targetTile, 1.48);
+    const minY = Math.max(groundY, ty0) + FPV_EW_JAM_MIN_GROUND_CLEARANCE;
+    const roofFloor = Number.isFinite(localRoofY) ? localRoofY + 0.85 : -Infinity;
+    const fy = Math.max(ty0 + dropH, minY, roofFloor);
+    return {
+      pos: [fx, fy, fz],
+      target: [impactPt[0], Math.max(ty0 + 0.4, impactPt[1]), impactPt[2]],
+      bank: 0,
+      localRoofY,
+      minGroundY: minY,
+      distToTarget: Math.hypot(impactPt[0] - fx, impactPt[1] - fy, impactPt[2] - fz),
+      clearedRoof: !Number.isFinite(localRoofY) || fy > localRoofY
+    };
+  }
+
+  const standoffDist = isVehicleTarget ? FPV_VEHICLE_STANDOFF_DIST : FPV_INFANTRY_STANDOFF_DIST;
+  const endX = impactPt[0] - dirX * standoffDist;
+  const endZ = impactPt[2] - dirZ * standoffDist;
+  const endY = Math.max(
+    impactPt[1] + (isVehicleTarget ? 0.65 : 0.78),
+    ty0 + (jammed ? FPV_EW_JAM_MIN_GROUND_CLEARANCE : FPV_MIN_GROUND_CLEARANCE)
+  );
+
+  const sBankAmp = strictAvenue ? 0.08 : (isDemo ? 0.22 : 0.62);
+  const sBank = Math.sin(fp * Math.PI * 1.55) * sBankAmp * Math.pow(1 - fp, 1.20);
+  // EW jam veers laterally + slightly upward (lost attitude control), NEVER nose-diving into the dirt!
+  const jamVeer = jammed && fp > 0.64 ? Math.pow((fp - 0.64) / 0.36, 1.8) * 2.8 : 0;
+  const jamLift = jammed && fp > 0.64 ? Math.pow((fp - 0.64) / 0.36, 1.4) * 0.65 : 0;
+
+  const px = startX + (endX - startX) * fp + rightX * (sBank + jamVeer);
+  const pz = startZ + (endZ - startZ) * fp + rightZ * (sBank + jamVeer);
+
+  // Stay high above building roofs until final terminal dive phase (fp > 0.72)
+  let altFrac;
+  if (fp <= 0.72) {
+    const u = fp / 0.72;
+    altFrac = 0.42 + 0.58 * Math.pow(1 - u, 1.12);
+  } else {
+    const u = (fp - 0.72) / 0.28;
+    altFrac = 0.42 * Math.pow(1 - u, 1.35);
+  }
+
+  let py = endY + (startY - endY) * altFrac + jamLift;
+
+  // Enforce strict vertical clearance above nearby 3D building roofs along corridor
+  const excludeTgt = fp > 0.80 ? targetTile : null;
+  const localRoofY = computeFpvRoofEnvelopeY(buildings, px, pz, excludeTgt, 1.52);
+  if (Number.isFinite(localRoofY)) {
+    const roofMargin = fp <= 0.80 ? FPV_ROOF_CLEARANCE_MARGIN : lerp(FPV_ROOF_CLEARANCE_MARGIN, 0.52, (fp - 0.80) / 0.20);
+    if (py < localRoofY + roofMargin) {
+      py = localRoofY + roofMargin;
     }
   }
 
-  // 2. Exact building occupied by the player's active selected squad
-  const sel = ctx.selectedUnit;
-  if (sel && sel.alive && Number.isFinite(sel.x) && Number.isFinite(sel.y)) {
-    if (Math.round(sel.x) === gx && Math.round(sel.y) === gy) {
-      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'selected_unit' };
-    }
-  }
+  // Enforce strict minimum ground clearance (even higher under EW jam)
+  const minGroundY = Math.max(groundY, ty0) + (jammed ? FPV_EW_JAM_MIN_GROUND_CLEARANCE : FPV_MIN_GROUND_CLEARANCE);
+  if (py < minGroundY) py = minGroundY;
 
-  return { cutFactor: 0, targetHeight: fullH, reason: 'none' };
+  const pos = [px, py, pz];
+  const lookAhead = [
+    impactPt[0] + rightX * (sBank * 0.14 + jamVeer * 1.15),
+    Math.max(ty0 + 0.35, impactPt[1] + 0.08 + jamLift * 0.45),
+    impactPt[2] + rightZ * (sBank * 0.14 + jamVeer * 1.15)
+  ];
+  const bankAmp = strictAvenue ? 0.08 : 0.30;
+  const bank =
+    Math.cos(fp * Math.PI * 1.55) * bankAmp * Math.pow(1 - fp, 0.88) +
+    (jammed && fp > 0.64 ? 0.52 : 0) -
+    stX * 0.20;
+
+  return {
+    pos,
+    target: lookAhead,
+    bank,
+    localRoofY,
+    minGroundY,
+    distToTarget: Math.hypot(impactPt[0] - px, impactPt[1] - py, impactPt[2] - pz),
+    clearedRoof: !Number.isFinite(localRoofY) || py > localRoofY
+  };
 }
 
 /**
@@ -819,6 +944,10 @@ export class TacticalCamera3D {
     this.goalX = wx;
     this.goalY = wy * 0.4;
     this.goalZ = wz;
+    if (this.userCameraDistance != null && Number.isFinite(this.userCameraDistance)) {
+      this.goalDistance = clamp(this.userCameraDistance, 6.2, MAX_TACTICAL_DIST);
+      this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
+    }
     this.clampGoalToBattlefield();
     if (immediate) this.snapToGoal();
   }
@@ -945,14 +1074,15 @@ export class TacticalCamera3D {
       this.clampGoalToBattlefield(this.mapW, this.mapH, vw, vh);
     }
 
-    // Strictly preserve player's wheel/button zoom (`userCameraDistance`) when switching units or returning from HQ/action cams!
-    if (!isAdvice && this.userCameraDistance != null && Number.isFinite(this.userCameraDistance)) {
+    // Strictly preserve player's wheel/button zoom (`userCameraDistance`) across Tab, squad switches,
+    // turn handoffs, and enemy turn return! NEVER silently overwrite player zoom unless `opts.forceZoom === true`!
+    if (!opts.forceZoom && this.userCameraDistance != null && Number.isFinite(this.userCameraDistance)) {
       this.goalDistance = clamp(this.userCameraDistance, 6.2, MAX_TACTICAL_DIST);
       this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
       if (immediate) this.snapToGoal();
       return;
     }
-    if (opts.preserveUserZoom && !isAdvice) {
+    if (!opts.forceZoom && opts.preserveUserZoom !== false && !isAdvice) {
       if (immediate) this.snapToGoal();
       return;
     }
@@ -1086,6 +1216,7 @@ export class TacticalCamera3D {
   }
 
   resetView(centerGx, centerGy, immediate = false, state = null) {
+    this.userCameraDistance = null;
     if (state) {
       this.alignToFront(state, immediate);
       return;
@@ -1117,6 +1248,7 @@ export class TacticalCamera3D {
       this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical angle
       this.goalDistance = clamp(this.homeDistance || DEFAULT_TACTICAL_DIST, 26.0, 44.0);
     }
+    this.userCameraDistance = this.goalDistance;
   }
 
   zoomByFactor(factor) {
