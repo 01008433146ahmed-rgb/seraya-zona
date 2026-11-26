@@ -521,6 +521,122 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
 }
 
 /**
+ * Step 6.1: Low 1-2 story rural farmsteads, cottages & fortified village outposts
+ * used strictly for `scenarioId === 'free_battle'` (Open Sector steppe, ZERO extra samplers!).
+ * Bakhmut urban multi-story apartment blocks remain untouched.
+ */
+function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors) {
+  const snow = weather === 'winter_frost';
+  const deepDarkRoom = [0.03, 0.035, 0.04];
+  const coldGlass = [0.09, 0.12, 0.14];
+  const slateRoof = snow ? [0.66, 0.69, 0.72] : [0.27, 0.25, 0.23];
+  const tileRoof = snow ? [0.66, 0.69, 0.72] : [0.38, 0.24, 0.18];
+  const plaster = [0.56, 0.54, 0.47];
+  const brick = [0.42, 0.26, 0.20];
+  const wood = [0.28, 0.21, 0.14];
+  const plinth = [0.25, 0.24, 0.22];
+  const sandbagCol = [0.40, 0.36, 0.27];
+  let floors = 1;
+
+  const addRuralWindows = (x, yStart, z, w, h, d, flCount, cols) => {
+    const stepY = h / Math.max(1, flCount);
+    const stepX = (w * 0.74) / Math.max(1, cols);
+    for (let fl = 0; fl < flCount; fl++) {
+      const wy = yStart + stepY * (fl + 0.50);
+      for (let c = 0; c < cols; c++) {
+        const ox = -w * 0.37 + stepX * (c + 0.5);
+        const ww = Math.min(0.22, stepX * 0.52);
+        const wh = Math.min(0.22, stepY * 0.48);
+        const broken = isDamaged && (fl + c) % 2 === 0;
+        for (const side of [1, -1]) {
+          const fz = z + side * (d * 0.5 + 0.036);
+          mb.addBox(x + ox, wy, fz, ww, wh, 0.016, broken ? deepDarkRoom : coldGlass, { spec: broken ? 0.04 : 0.44 });
+          // Wooden shutters & sill
+          mb.addBox(x + ox, wy - wh * 0.56, fz + side * 0.024, ww + 0.05, 0.028, 0.045, wood, { spec: 0.10 });
+          mb.addBox(x + ox - ww * 0.58, wy, fz + side * 0.020, 0.036, wh, 0.028, shadeCol(wood, 0.90), { spec: 0.10 });
+          mb.addBox(x + ox + ww * 0.58, wy, fz + side * 0.020, 0.036, wh, 0.028, shadeCol(wood, 0.90), { spec: 0.10 });
+        }
+      }
+    }
+  };
+
+  if (variant === 0) {
+    // 1-story whitewashed Ukrainian steppe cottage (хата-опорник)
+    floors = 1;
+    const w = 1.28, d = 0.98, h = isDamaged ? 0.58 : 0.68;
+    mb.addBox(cx, baseY - 0.08, cz, w + 0.08, 0.24, d + 0.08, plinth, { spec: 0.12 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, plaster, { topCol: slateRoof, spec: 0.10, heat: 0.08 });
+    // Pitched slate/tile roof with flat center ridge & brick chimney
+    mb.addBox(cx, baseY + h + 0.16, cz, w + 0.14, 0.30, d + 0.14, tileRoof, {
+      taperTopX: 0.88, taperTopZ: 0.24, topCol: slateRoof, spec: 0.12
+    });
+    mb.addBox(cx + 0.28, baseY + h + 0.30, cz - 0.12, 0.14, 0.22, 0.14, brick, { spec: 0.12 });
+    addRuralWindows(cx, baseY + 0.16, cz, w, h - 0.20, d, 1, 2);
+    mb.addSandbagRow(cx - 0.56, baseY, cz + d * 0.5 + 0.12, cx - 0.18, cz + d * 0.5 + 0.12, 3, 2, sandbagCol, 0.032);
+    mb.addSandbagRow(cx + 0.20, baseY, cz + d * 0.5 + 0.12, cx + 0.58, cz + d * 0.5 + 0.12, 3, 2, sandbagCol, 0.032);
+  } else if (variant === 1) {
+    // 2-story rural brick homestead / village council strongpoint (хуторской 2-этажный дом)
+    floors = 2;
+    const w = 1.38, d = 1.08, h = isDamaged ? 0.96 : 1.12;
+    mb.addBox(cx, baseY - 0.08, cz, w + 0.08, 0.26, d + 0.08, plinth, { spec: 0.12 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, brick, { topCol: slateRoof, spec: 0.12, heat: 0.09 });
+    mb.addBox(cx, baseY + h + 0.16, cz, w + 0.12, 0.28, d + 0.12, slateRoof, {
+      taperTopX: 0.72, taperTopZ: 0.38, topCol: slateRoof, spec: 0.12
+    });
+    mb.addBox(cx - 0.32, baseY + h + 0.32, cz - 0.10, 0.15, 0.22, 0.15, shadeCol(brick, 0.84), { spec: 0.12 });
+    addRuralWindows(cx, baseY + 0.16, cz, w, h - 0.24, d, 2, 3);
+    mb.addSandbagRow(cx - 0.62, baseY, cz + d * 0.5 + 0.12, cx + 0.62, cz + d * 0.5 + 0.12, 5, 2, sandbagCol, 0.032);
+  } else if (variant === 2) {
+    // 1-story rural collective barn / brick depot strongpoint (колхозный амбар / МТС)
+    floors = 1;
+    const w = 1.48, d = 1.06, h = isDamaged ? 0.66 : 0.78;
+    const barnWall = [0.36, 0.31, 0.26];
+    mb.addBox(cx, baseY - 0.08, cz, w + 0.08, 0.24, d + 0.08, plinth, { spec: 0.12 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, barnWall, { topCol: slateRoof, spec: 0.12 });
+    mb.addBox(cx, baseY + h + 0.15, cz, w + 0.14, 0.26, d + 0.14, snow ? [0.65, 0.68, 0.71] : [0.31, 0.24, 0.20], {
+      taperTopX: 0.90, taperTopZ: 0.34, topCol: slateRoof, spec: 0.13
+    });
+    // Timber barn gate & side storage logs
+    mb.addBox(cx + 0.32, baseY + 0.28, cz + d * 0.5 + 0.038, 0.42, 0.50, 0.025, wood, { spec: 0.10 });
+    mb.addSandbagRow(cx - 0.66, baseY, cz + d * 0.5 + 0.12, cx - 0.16, cz + d * 0.5 + 0.12, 4, 2, sandbagCol, 0.034);
+  } else {
+    // 1-story L-shaped fortified farmstead with shed & wooden yard fence
+    floors = 1;
+    const h = isDamaged ? 0.60 : 0.72;
+    mb.addBox(cx - 0.14, baseY - 0.08, cz - 0.16, 1.24, 0.24, 0.78, plinth, { spec: 0.12 });
+    mb.addBox(cx - 0.14, baseY + h * 0.5, cz - 0.16, 1.18, h, 0.72, plaster, { topCol: slateRoof, spec: 0.10 });
+    mb.addBox(cx - 0.14, baseY + h + 0.14, cz - 0.16, 1.28, 0.24, 0.82, tileRoof, {
+      taperTopX: 0.86, taperTopZ: 0.28, topCol: slateRoof, spec: 0.12
+    });
+    // Low brick/wood shed wing
+    mb.addBox(cx - 0.38, baseY + 0.28, cz + 0.34, 0.68, 0.56, 0.52, brick, { topCol: slateRoof, spec: 0.11 });
+    mb.addBox(cx - 0.38, baseY + 0.62, cz + 0.34, 0.74, 0.12, 0.58, slateRoof, { taperTopZ: 0.55, spec: 0.12 });
+    addRuralWindows(cx - 0.14, baseY + 0.14, cz - 0.16, 1.18, h - 0.18, 0.72, 1, 2);
+    // Low timber yard fence & sandbag emplacement
+    mb.addBox(cx + 0.42, baseY + 0.16, cz + 0.36, 0.05, 0.32, 0.52, wood, { spec: 0.08 });
+    mb.addSandbagRow(cx + 0.06, baseY, cz + 0.36, cx + 0.56, cz + 0.56, 4, 2, sandbagCol, 0.032);
+  }
+
+  // Enterable doorway with crisp turquoise tactical cover threshold (identical tactical readability to urban!)
+  const doorZ = variant === 1 ? cz + 0.54 : variant === 2 ? cz + 0.53 : variant === 3 ? cz + 0.60 : cz + 0.49;
+  const doorX = variant === 3 ? cx - 0.38 : variant === 2 ? cx - 0.22 : cx;
+  const doorAccentCol = [0.12, 0.80, 0.62];
+  mb.addBox(doorX, baseY + 0.21, doorZ + 0.038, 0.34, 0.40, 0.028, deepDarkRoom, { spec: 0.04 });
+  mb.addBox(doorX, baseY + 0.43, doorZ + 0.054, 0.44, 0.055, 0.072, wood, { spec: 0.12 });
+  mb.addBox(doorX, baseY + 0.03, doorZ + 0.080, 0.42, 0.05, 0.12, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.14 });
+  mb.addBox(doorX, baseY + 0.465, doorZ + 0.072, 0.38, 0.024, 0.044, doorAccentCol, { topCol: doorAccentCol, spec: 0.20 });
+
+  if (isDamaged) {
+    for (let i = 0; i < 4; i++) {
+      const rx = cx + (rng() - 0.5) * 1.30;
+      const rz = cz + (rng() - 0.5) * 1.10;
+      mb.addBox(rx, baseY + 0.05, rz, 0.22, 0.11, 0.18, i % 2 === 0 ? brick : plinth, { rotY: rng() * 3, spec: 0.12 });
+    }
+  }
+  return { floors };
+}
+
+/**
  * Impassable blind industrial warehouse / rubble-choked concrete compound (`urban_block`).
  * Visually unmistakable from enterable `building` WITHOUT clicking:
  *   - Darker corrugated/monolith concrete walls with buttress columns, NO open windows, NO doorway
@@ -936,9 +1052,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const W = state.width;
   const H = state.height;
   const weather = state.weather || 'clear';
+  const isOpenSector = state.scenarioId === 'free_battle';
   const pal = getBiomePalette(weather);
   const S = TILE_WORLD_SIZE;
   const rngBase = ((state.rngSeed || 1337) & 0xffff) + W * 31 + H * 97;
+  let maxBuildingFloorsObserved = 0;
 
   const getTileSafe = (gx, gy) => {
     const cx = Math.max(0, Math.min(W - 1, gx));
@@ -973,17 +1091,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const tileBaseColor = (tType, gx, gy) => {
     const vHash = 0.90 + (((gx * 73 + gy * 151 + rngBase) & 255) / 255) * 0.20;
     if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return pal.mudBank;
-    if (tType === 'road') return pal.road;
+    if (tType === 'road') return isOpenSector ? shadeCol(pal.dirt, 1.08) : pal.road;
     if (tType === 'crater') return shadeCol(pal.dirt, 0.56);
     if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol(pal.dirt, vHash * 0.92);
-    if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return [0.22, 0.23, 0.24];
+    if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') {
+      return isOpenSector ? shadeCol(pal.dirt, 0.98) : [0.22, 0.23, 0.24];
+    }
     if (tType === 'forest') return shadeCol(pal.grass, vHash * 0.84);
     return shadeCol(pal.grass, vHash);
   };
 
   const tileMatSpec = (tType) => {
-    if (tType === 'road') return 0.30;
-    if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return 0.15;
+    if (tType === 'road') return isOpenSector ? 0.08 : 0.30;
+    if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return isOpenSector ? 0.09 : 0.15;
     return 0.06; // Raw Donbas soil / mud / autumn steppe grass
   };
 
@@ -1216,13 +1336,42 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Covers full MAX_TACTICAL_DIST=90.0 zoom & 4-corner pan with ZERO grey void (0 extra draw calls / samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const nearPad = 24;
-  const pad = 260;
-  const hCol = shadeCol(pal.grass, 0.80);
-  const farCol = shadeCol(pal.grass, 0.62);
-  const nearY = -0.10;
-  const skirtY = -0.35;
+  const nearPad = isOpenSector ? 28 : 24;
+  const midPad = isOpenSector ? 115 : 90;
+  const pad = isOpenSector ? 380 : 260;
+  const hCol = isOpenSector ? shadeCol(pal.grass, 0.95) : shadeCol(pal.grass, 0.80);
+  const midCol = isOpenSector ? shadeCol(pal.grass, 0.88) : shadeCol(pal.grass, 0.70);
+  const farCol = isOpenSector
+    ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
+    : shadeCol(pal.grass, 0.62);
+  const nearY = isOpenSector ? 0.02 : -0.10;
+  const skirtY = isOpenSector ? -0.12 : -0.35;
+  // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & steppe fields seamlessly!
+  const addUpwardQuad = (p0, p1, p2, p3, col, spec, heat) => {
+    const ux = p1[0] - p0[0], uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0], vz = p2[2] - p0[2];
+    const ny = uz * vx - ux * vz;
+    if (ny >= 0) {
+      solid.addQuad(p0, p1, p2, p3, col, spec, heat);
+    } else {
+      solid.addQuad(p0, p3, p2, p1, col, spec, heat);
+    }
+  };
   const emitTwoStepSkirt = (x0, y0, z0, x1, y1, z1, nx0, nz0, nx1, nz1, ox0, oz0, ox1, oz1) => {
+    if (isOpenSector) {
+      const ny0 = y0 * 0.58 + nearY * 0.42;
+      const ny1 = y1 * 0.58 + nearY * 0.42;
+      const mx0 = nx0 + (ox0 - nx0) * 0.28;
+      const mz0 = nz0 + (oz0 - nz0) * 0.28;
+      const mx1 = nx1 + (ox1 - nx1) * 0.28;
+      const mz1 = nz1 + (oz1 - nz1) * 0.28;
+      const my0 = ny0 * 0.35 + skirtY * 0.65;
+      const my1 = ny1 * 0.35 + skirtY * 0.65;
+      addUpwardQuad([x0, y0, z0], [x1, y1, z1], [nx1, ny1, nz1], [nx0, ny0, nz0], hCol, 0.06, 0.08);
+      addUpwardQuad([nx0, ny0, nz0], [nx1, ny1, nz1], [mx1, my1, mz1], [mx0, my0, mz0], midCol, 0.06, 0.08);
+      addUpwardQuad([mx0, my0, mz0], [mx1, my1, mz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.08);
+      return;
+    }
     solid.addQuad([x0, y0, z0], [x1, y1, z1], [nx1, nearY, nz1], [nx0, nearY, nz0], hCol, 0.06, 0.06);
     solid.addQuad([nx0, nearY, nz0], [nx1, nearY, nz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.05);
   };
@@ -1239,12 +1388,34 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const r1 = (iz + 1) * NX + (NX - 1);
     emitTwoStepSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + nearPad, z1, mapW + nearPad, z0, mapW + pad, z1, mapW + pad, z0);
   }
-  // 4 outer corner apron quads (full 92-unit radius)
+  // 4 outer corner apron quads (smooth near+far transition for Open Sector so corners have ZERO seam!)
   const c00 = gridY[0], c10 = gridY[NX - 1], c01 = gridY[(NZ - 1) * NX], c11 = gridY[NZ * NX - 1];
-  solid.addQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, c00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.05);
-  solid.addQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, 0], [mapW, c10, 0], farCol, 0.05, 0.05);
-  solid.addQuad([-pad, skirtY, mapH], [0, c01, mapH], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.05);
-  solid.addQuad([mapW, c11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.05);
+  if (isOpenSector) {
+    const nc00 = c00 * 0.58 + nearY * 0.42;
+    const nc10 = c10 * 0.58 + nearY * 0.42;
+    const nc01 = c01 * 0.58 + nearY * 0.42;
+    const nc11 = c11 * 0.58 + nearY * 0.42;
+    // Near smooth corner aprons matching exact edge heights (upward +Y normal!)
+    addUpwardQuad([-nearPad, nc00, -nearPad], [0, nc00, -nearPad], [0, c00, 0], [-nearPad, nc00, 0], hCol, 0.06, 0.08);
+    addUpwardQuad([mapW, nc10, -nearPad], [mapW + nearPad, nc10, -nearPad], [mapW + nearPad, nc10, 0], [mapW, c10, 0], hCol, 0.06, 0.08);
+    addUpwardQuad([-nearPad, nc01, mapH], [0, c01, mapH], [0, nc01, mapH + nearPad], [-nearPad, nc01, mapH + nearPad], hCol, 0.06, 0.08);
+    addUpwardQuad([mapW, c11, mapH], [mapW + nearPad, nc11, mapH], [mapW + nearPad, nc11, mapH + nearPad], [mapW, nc11, mapH + nearPad], hCol, 0.06, 0.08);
+    // Outer wide steppe corners extending to pad=380
+    addUpwardQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, nc00, -nearPad], [-pad, skirtY, -nearPad], farCol, 0.05, 0.08);
+    addUpwardQuad([-pad, skirtY, -nearPad], [-nearPad, nc00, -nearPad], [-nearPad, nc00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.08);
+    addUpwardQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, -nearPad], [mapW, nc10, -nearPad], farCol, 0.05, 0.08);
+    addUpwardQuad([mapW + nearPad, nc10, -nearPad], [mapW + pad, skirtY, -nearPad], [mapW + pad, skirtY, 0], [mapW + nearPad, nc10, 0], farCol, 0.05, 0.08);
+    addUpwardQuad([-pad, skirtY, mapH], [-nearPad, nc01, mapH], [-nearPad, nc01, mapH + nearPad], [-pad, skirtY, mapH + nearPad], farCol, 0.05, 0.08);
+    addUpwardQuad([-pad, skirtY, mapH + nearPad], [0, nc01, mapH + nearPad], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.08);
+    addUpwardQuad([mapW + nearPad, nc11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + nearPad], [mapW + nearPad, nc11, mapH + nearPad], farCol, 0.05, 0.08);
+    addUpwardQuad([mapW, nc11, mapH + nearPad], [mapW + pad, skirtY, mapH + nearPad], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.08);
+  } else {
+    solid.addQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, c00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.05);
+    solid.addQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, 0], [mapW, c10, 0], farCol, 0.05, 0.05);
+    solid.addQuad([-pad, skirtY, mapH], [0, c01, mapH], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.05);
+    solid.addQuad([mapW, c11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.05);
+  }
+  void midPad;
 
   // Count urban tiles to style the outer horizon ring (dense distant quarters vs rural hills/hangars)
   let urbanTileCount = 0;
@@ -1260,9 +1431,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     state.scenarioId === 'avdiivka' ||
     state.scenarioId === 'mariupol';
 
-  // Extend border roads smoothly out into the horizon apron so highways never terminate abruptly
-  const roadStripCol = shadeCol(pal.road, 0.84);
-  const roadExtLen = 56;
+  // Extend border roads smoothly out into the horizon apron so highways/dirt tracks never terminate abruptly
+  const roadStripCol = isOpenSector ? shadeCol(pal.dirt, 1.04) : shadeCol(pal.road, 0.84);
+  const roadExtLen = isOpenSector ? 88 : 56;
   for (let gx = 0; gx < W; gx++) {
     const topT = state.grid[0]?.[gx]?.type;
     if (topT === 'road' || topT === 'bridge') {
@@ -1331,17 +1502,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   // Open-steppe agricultural patchwork & distant shelterbelt strips for MAX_TACTICAL_DIST=90.0 full-horizon richness (0 extra samplers!)
   if (!isUrbanHorizon) {
-    const fieldCols = [
-      shadeCol(pal.grass, 0.72),
-      shadeCol(pal.dirt, 0.76),
-      shadeCol(pal.grass, 0.58),
-      shadeCol(pal.mudBank, 0.82)
-    ];
-    const beltCol = [0.11, 0.145, 0.095];
+    const fieldCols = isOpenSector
+      ? [
+          shadeCol(pal.grass, 0.94),
+          shadeCol(pal.dirt, 0.96),
+          shadeCol(pal.grass, 0.86),
+          [pal.grass[0] * 0.96, pal.grass[1] * 0.94, pal.grass[2] * 0.82]
+        ]
+      : [
+          shadeCol(pal.grass, 0.72),
+          shadeCol(pal.dirt, 0.76),
+          shadeCol(pal.grass, 0.58),
+          shadeCol(pal.mudBank, 0.82)
+        ];
+    const beltCol = isOpenSector ? [0.15, 0.19, 0.12] : [0.11, 0.145, 0.095];
     const patchSize = 36;
-    const minP = -144;
-    const maxPX = mapW + 144;
-    const maxPZ = mapH + 144;
+    const minP = isOpenSector ? -216 : -144;
+    const maxPX = mapW + (isOpenSector ? 216 : 144);
+    const maxPZ = mapH + (isOpenSector ? 216 : 144);
     for (let pz = minP; pz < maxPZ; pz += patchSize) {
       for (let px = minP; px < maxPX; px += patchSize) {
         const cxP = px + patchSize * 0.5;
@@ -1349,18 +1527,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         // Skip inner playable map & immediate near border
         if (cxP > -10 && cxP < mapW + 10 && czP > -10 && czP < mapH + 10) continue;
         const pCol = fieldCols[Math.floor(horizonRng() * fieldCols.length)];
-        const yPatch = skirtY + 0.05;
-        solid.addQuad(
+        const yPatch = skirtY + 0.06;
+        (isOpenSector ? addUpwardQuad : (a, b, c, d, col, sp, ht) => solid.addQuad(a, b, c, d, col, sp, ht))(
           [px + 0.8, yPatch, pz + 0.8],
           [px + patchSize - 0.8, yPatch, pz + 0.8],
           [px + patchSize - 0.8, yPatch, pz + patchSize - 0.8],
           [px + 0.8, yPatch, pz + patchSize - 0.8],
           pCol,
-          0.04,
-          0.04
+          0.05,
+          0.08
         );
         // Low distant steppe windbreak strip along patch edge
-        if (horizonRng() < 0.42 && Math.hypot(cxP - mapW * 0.5, czP - mapH * 0.5) < 125) {
+        if (horizonRng() < 0.42 && Math.hypot(cxP - mapW * 0.5, czP - mapH * 0.5) < 165) {
           const horiz = horizonRng() < 0.5;
           solid.addBox(
             cxP,
@@ -1526,6 +1704,50 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const horiz = isType(gx - 1, gy, ['road', 'bridge']) || isType(gx + 1, gy, ['road', 'bridge']);
         const vert = isType(gx, gy - 1, ['road', 'bridge']) || isType(gx, gy + 1, ['road', 'bridge']);
         const isIntersection = horiz && vert;
+        const hs = S * 0.5;
+
+        if (isOpenSector) {
+          // Step 6.1: Pure steppe dirt tracks / country trails for `free_battle` (ZERO urban road markings, curbs, guardrails or zebra crossings!)
+          const vergeCol = weather === 'winter_frost' ? [0.42, 0.44, 0.46] : [0.24, 0.21, 0.14];
+          const dirtRoadCol = weather === 'winter_frost' ? [0.34, 0.33, 0.31] : [0.28, 0.23, 0.16];
+          const rutCol = weather === 'winter_frost' ? [0.22, 0.21, 0.20] : [0.16, 0.13, 0.095];
+          const centerGrassCol = shadeCol(pal.grass, 0.88);
+
+          if (horiz || !vert) {
+            addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.88, sampleGroundY, 0.012, vergeCol, 0.06);
+            addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.62, sampleGroundY, 0.036, dirtRoadCol, 0.08);
+            addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.62, sampleGroundY, 0.036, dirtRoadCol, 0.08);
+            // Twin worn armor/truck wheel ruts + subtle grass crown down the middle
+            addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.28, cx + hs * 0.96, cz - 0.28, 0.115, sampleGroundY, 0.056, rutCol, 0.12);
+            addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.28, cx + hs * 0.96, cz + 0.28, 0.115, sampleGroundY, 0.056, rutCol, 0.12);
+            if (!isIntersection) {
+              addConformingRoadQuad(solid, cx - hs * 0.88, cz, cx + hs * 0.88, cz, 0.095, sampleGroundY, 0.054, centerGrassCol, 0.05);
+            }
+          }
+          if (vert) {
+            const vY = isIntersection ? 0.042 : 0.036;
+            addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.88, sampleGroundY, 0.015, vergeCol, 0.06);
+            addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.62, sampleGroundY, vY, dirtRoadCol, 0.08);
+            addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.62, sampleGroundY, vY, dirtRoadCol, 0.08);
+            addConformingRoadQuad(solid, cx - 0.28, cz - hs * 0.96, cx - 0.28, cz + hs * 0.96, 0.115, sampleGroundY, vY + 0.020, rutCol, 0.12);
+            addConformingRoadQuad(solid, cx + 0.28, cz - hs * 0.96, cx + 0.28, cz + hs * 0.96, 0.115, sampleGroundY, vY + 0.020, rutCol, 0.12);
+            if (!isIntersection) {
+              addConformingRoadQuad(solid, cx, cz - hs * 0.88, cx, cz + hs * 0.88, 0.095, sampleGroundY, vY + 0.018, centerGrassCol, 0.05);
+            }
+          }
+          // Subtle field dirt-road puddle or wooden trail marker post (zero urban asphalt props)
+          if ((gx * 5 + gy * 7) % 6 === 0) {
+            const px = cx + (rng() - 0.5) * 0.36;
+            const pz = cz + (rng() - 0.5) * 0.36;
+            solid.addCylinder(px, sampleGroundY(px, pz) + 0.062, pz, 0.20 + rng() * 0.10, 0.22 + rng() * 0.10, 0.010, 'y', 8, [0.14, 0.15, 0.14], { spec: 0.45, heat: 0.04 });
+          } else if ((gx * 11 + gy * 3) % 7 === 0) {
+            const wx = cx + 0.78;
+            const wz = cz - 0.74;
+            solid.addCylinder(wx, sampleGroundY(wx, wz) + 0.18, wz, 0.026, 0.032, 0.40, 'y', 5, [0.27, 0.20, 0.14], { rotZ: (rng() - 0.5) * 0.14, spec: 0.08 });
+          }
+          continue;
+        }
+
         const nearBridge =
           isType(gx - 1, gy, ['bridge']) || isType(gx + 1, gy, ['bridge']) ||
           isType(gx, gy - 1, ['bridge']) || isType(gx, gy + 1, ['bridge']);
@@ -1534,7 +1756,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isType(gx + 1, gy, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy - 1, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
-        const hs = S * 0.5;
         const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.23, 0.21, 0.17];
         const edgeMarkCol = [0.56, 0.58, 0.56];
 
@@ -1669,7 +1890,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const bMb = new MeshBuilder3D();
         const bFires = [];
         if (isEnterable) {
-          addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+          if (isOpenSector) {
+            const stInfo = addSteppeBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+            if ((stInfo?.floors || 1) > maxBuildingFloorsObserved) {
+              maxBuildingFloorsObserved = stInfo.floors || 1;
+            }
+          } else {
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+            const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
+            if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
+          }
         } else {
           addUrbanBlockVariant(bMb, 0, 0, 0, variant, weather, rng);
         }
@@ -1688,8 +1918,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             isBuildingFire: true
           });
         }
-        const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy);
-        const fullHeight = isEnterable ? Math.max(1.4, (anchor?.y || 2.1) + 0.35) : 1.48;
+        const anchor = getBuildingGarrisonAnchor3D(tile, gx, gy, state.scenarioId);
+        const fullHeight = isEnterable
+          ? (isOpenSector ? Math.max(0.85, (anchor?.y || 0.96) + 0.18) : Math.max(1.4, (anchor?.y || 2.1) + 0.35))
+          : 1.48;
         const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
         buildings.push({
           key: `bldg:${gx},${gy}`,
@@ -1772,7 +2004,15 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     foliage: foliage.build(),
     buildings,
     canopyObstacles,
-    fireAnchors: [...ambientWisps, ...ambientGlows]
+    fireAnchors: [...ambientWisps, ...ambientGlows],
+    terrainVisualMeta: {
+      scenarioId: state.scenarioId || '',
+      isOpenSector,
+      urbanRoadMarkings: !isOpenSector,
+      roadStyle: isOpenSector ? 'steppe_dirt' : 'urban_asphalt',
+      buildingStyle: isOpenSector ? 'steppe_rural' : 'urban_city',
+      maxBuildingFloors: maxBuildingFloorsObserved
+    }
   };
 }
 
@@ -1781,12 +2021,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
  * flat roof decks & footprints across all 4 variants (intact & damaged) + ruins.
  * Guaranteed 100% seated flush on the solid roof slab — ZERO floating blocks!
  */
-export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0) {
+export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0, scenarioId = '') {
   if (!tile || tile.type === 'ruins') {
     return { y: 0.12, ox: -0.14, oz: -0.06, scale: 0.72 };
   }
   const variant = ((gx * 7 + gy * 13 + (tile.variant || 0)) % 4 + 4) % 4;
   const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
+  if (scenarioId === 'free_battle') {
+    if (variant === 0) return { y: (isDamaged ? 0.58 : 0.68) + 0.28, ox: -0.12, oz: 0.0, scale: 0.62 };
+    if (variant === 1) return { y: (isDamaged ? 0.96 : 1.12) + 0.26, ox: 0.10, oz: 0.0, scale: 0.64 };
+    if (variant === 2) return { y: (isDamaged ? 0.66 : 0.78) + 0.24, ox: 0.0, oz: 0.0, scale: 0.64 };
+    return { y: (isDamaged ? 0.60 : 0.72) + 0.22, ox: -0.14, oz: -0.16, scale: 0.62 };
+  }
   if (variant === 0) {
     // 9-story panel block: roof parapet slab top = h + 0.105, clear flat deck on right-rear (+0.22, -0.22)
     const h = isDamaged ? 1.95 : 2.48;

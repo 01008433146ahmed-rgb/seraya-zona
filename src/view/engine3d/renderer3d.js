@@ -59,18 +59,19 @@ import {
   StoryMoveCameraController
 } from '../squadStoryMove.js';
 
-function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
+function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '') {
+  const isOpenSector = scenarioId === 'free_battle';
   if (timeOfDay === 'dawn') {
     // Frostpunk-inspired golden-amber oblique sunrise cutting across river mist & cold slate horizon!
     return {
-      skyClear: [0.16, 0.14, 0.18],
+      skyClear: isOpenSector ? [0.22, 0.21, 0.17] : [0.16, 0.14, 0.18],
       lightDir: [0.86, 0.28, -0.42],
       lightCol: [1.24, 0.86, 0.52],
       skyCol: [0.34, 0.42, 0.58],
-      groundCol: [0.15, 0.12, 0.11],
-      fogCol: [0.22, 0.20, 0.22],
-      fogStart: 20,
-      fogEnd: 74
+      groundCol: isOpenSector ? [0.18, 0.17, 0.13] : [0.15, 0.12, 0.11],
+      fogCol: isOpenSector ? [0.24, 0.23, 0.18] : [0.22, 0.20, 0.22],
+      fogStart: isOpenSector ? 32 : 20,
+      fogEnd: isOpenSector ? 120 : 74
     };
   }
   if (timeOfDay === 'night') {
@@ -132,6 +133,20 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear') {
       fogCol: [0.17, 0.19, 0.21],
       fogStart: 48,
       fogEnd: 138
+    };
+  }
+  if (isOpenSector && timeOfDay === 'day' && weather !== 'winter_frost') {
+    // Step 6.1: Warm continuous Eastern-Front steppe horizon haze so map edges fade smoothly into steppe distance
+    // (ZERO abrupt dark-grey void border at tactical altitude or MAX_TACTICAL_DIST = 90.0!)
+    return {
+      skyClear: weather === 'mud_thaw' ? [0.22, 0.23, 0.16] : [0.25, 0.27, 0.185],
+      lightDir: [0.72, 0.48, 0.42],
+      lightCol: weather === 'mud_thaw' ? [1.00, 0.96, 0.88] : [1.10, 1.05, 0.95],
+      skyCol: [0.35, 0.40, 0.42],
+      groundCol: [0.19, 0.20, 0.14],
+      fogCol: weather === 'mud_thaw' ? [0.23, 0.24, 0.165] : [0.255, 0.275, 0.190],
+      fogStart: weather === 'fog_wind' ? 42 : 76,
+      fogEnd: weather === 'fog_wind' ? 140 : 230
     };
   }
   // High-contrast Eastern-Front Daylight: crisp roofs, roads & vehicle silhouettes (zero whitish milky haze!)
@@ -1588,7 +1603,7 @@ export class Renderer3D {
   triggerGarrisonWindowFire(state, gx, gy, targetGx, targetGy, durationMs = 4400) {
     const elev = getElevation(state, gx, gy);
     const tile = getTile(state, gx, gy);
-    const anchor = tile ? getBuildingGarrisonAnchor3D(tile, gx, gy) : { y: 1.85 };
+    const anchor = tile ? getBuildingGarrisonAnchor3D(tile, gx, gy, state?.scenarioId) : { y: 1.85 };
     const [bx, by, bz] = tileToWorld3D(gx, gy, elev);
     const [tx, ty, tz] = tileToWorld3D(targetGx, targetGy, getElevation(state, targetGx, targetGy));
     this._activeGarrisonFire.push({
@@ -2201,8 +2216,9 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, buildings, canopyObstacles, fireAnchors } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, buildings, canopyObstacles, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._fireAnchors = fireAnchors || [];
+    this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
     if (water.length > 0) this.cache.upload('terrain:water', water);
     else this.cache.deleteKey('terrain:water');
@@ -3108,7 +3124,7 @@ export class Renderer3D {
 
     const gl = this.gl;
     const sh = this.shaders;
-    const targetLight = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear');
+    const targetLight = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear', state.scenarioId || '');
     // Smooth continuous Time-of-Day lighting blend across turns (dawn -> day -> dusk -> night)
     const light = this._blendLighting(targetLight, dtMs);
 
@@ -3557,7 +3573,7 @@ export class Renderer3D {
         const bCutFactor = bCutRec ? bCutRec.currentCut : 0;
         const showInteriorSquad = isGarrison && tile.type !== 'ruins' && bCutFactor >= 0.35;
         if (gBuf && !showInteriorSquad) {
-          const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
+          const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
           const garY = tile.type === 'ruins'
             ? anchor.y
             : lerp(anchor.y, BUILDING_CUTAWAY_HEIGHT + 0.04, bCutFactor);
@@ -3582,7 +3598,7 @@ export class Renderer3D {
           const uDefGar = UNIT_TYPES[u.typeId];
           if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
             // Place 5 full 3D squad figures visibly in the 2nd/3rd floor window bays & roof embrasure (NEVER vanish!)
-            const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y);
+            const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
             const roofTopY = tile.type === 'ruins' ? (anchor.y || 0.35) : Math.max(1.65, anchor.y || 1.85);
             const winStations = tile.type === 'ruins'
               ? [
@@ -4514,7 +4530,7 @@ export class Renderer3D {
         const bTile = getTile(state, b.gx, b.gy);
         if (!bTile || bTile.type !== 'building') continue;
         const side = resolveOccSide(b.gx, b.gy);
-        const anchor = getBuildingGarrisonAnchor3D(bTile, b.gx, b.gy);
+        const anchor = getBuildingGarrisonAnchor3D(bTile, b.gx, b.gy, state?.scenarioId);
         const bCut = b.currentCut || 0;
         const roofY = b.wy + lerp(anchor.y || b.fullHeight, BUILDING_CUTAWAY_HEIGHT + 0.02, bCut);
         drawnStrongholdKeys.add(`${b.gx},${b.gy}`);
