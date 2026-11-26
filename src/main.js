@@ -147,7 +147,7 @@ import {
   loadActiveMatch,
   clearActiveMatch
 } from './view/storage.js';
-import { vkPlayBridge } from './platform/vkplayBridge.js';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -188,6 +188,27 @@ export class GameLoop {
 
     this.profile = loadProfile();
     vkPlayBridge.init().catch(() => {});
+    updateDebugPlatformTelemetry({
+      runtime: vkPlayBridge.runtime,
+      storageBackend: vkPlayBridge.storageBackendName,
+      loopPaused: false,
+      audioSuspended: false,
+      saveCloudSlot: (slot, payload) => vkPlayBridge.saveSlot(slot, payload),
+      loadCloudSlot: (slot) => vkPlayBridge.loadSlot(slot),
+      syncBridge: () => vkPlayBridge.syncRuntime(),
+      getSnapshot: () => ({
+        runtime: vkPlayBridge.runtime,
+        storageBackend: vkPlayBridge.storageBackendName,
+        lastSaveChunkSizes: window.__gzDebugPlatform?.lastSaveChunkSizes || [],
+        lastSaveMaxChunkBytes: window.__gzDebugPlatform?.lastSaveMaxChunkBytes || 0,
+        lastSaveCrc32: window.__gzDebugPlatform?.lastSaveCrc32 || '',
+        lastLoadCrcValid: window.__gzDebugPlatform?.lastLoadCrcValid ?? null,
+        lastLoadError: window.__gzDebugPlatform?.lastLoadError ?? null,
+        lastLoadRecoveredFrom: window.__gzDebugPlatform?.lastLoadRecoveredFrom ?? null,
+        loopPaused: Boolean(this._bgPaused),
+        audioSuspended: Boolean(soundEngine._bgSuspended || (soundEngine.ctx && soundEngine.ctx.state === 'suspended'))
+      })
+    });
     const saved = this.profile.settings;
     this._savedGfxMode = saved.graphicsMode || '3d';
     this._savedBeginnerMode = saved.beginnerMode !== false;
@@ -8752,36 +8773,50 @@ export class GameLoop {
       else onShow();
     });
     window.addEventListener('blur', onHide);
+    window.addEventListener('pagehide', onHide);
     window.addEventListener('focus', onShow);
+    window.addEventListener('pageshow', onShow);
   }
 
   pauseForBackground() {
     if (this._bgPaused) return;
     this._bgPaused = true;
+    vkPlayBridge.paused = true;
     this._bgPausedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    titleDiorama3d.pauseForBackground?.();
     if (this._cinemaDemo?.active && this._cinemaDemo.pausedAtMs == null) {
       this._cinemaDemo.pausedAtMs = this._bgPausedAtMs;
     }
     soundEngine.suspendForBackground?.();
+    updateDebugPlatformTelemetry({
+      loopPaused: true,
+      audioSuspended: true
+    });
   }
 
   resumeFromBackground() {
     if (!this._bgPaused) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this._bgPaused = false;
+    vkPlayBridge.paused = false;
     if (this._cinemaDemo?.active && this._cinemaDemo.pausedAtMs != null) {
       const pausedDur = Math.max(0, now - this._cinemaDemo.pausedAtMs);
       this._cinemaDemo.startMs += pausedDur;
       this._cinemaDemo.pausedAtMs = null;
     }
-    // Reset render clock so next frame has zero delta-time spike!
+    // Reset render clocks so next frame has zero delta-time spike or camera jump!
     this._lastFrameTs = now;
     if (this.renderer) this.renderer._lastFrameMs = now;
     soundEngine.resumeFromBackground?.();
+    titleDiorama3d.resumeFromBackground?.();
+    updateDebugPlatformTelemetry({
+      loopPaused: false,
+      audioSuspended: Boolean(soundEngine._bgSuspended)
+    });
     if (!this.rafId) {
       this._startRenderLoop();
     }

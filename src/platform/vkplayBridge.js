@@ -223,29 +223,117 @@ class IndexedDbStorageBackend {
     db.close();
   }
 }
+class LocalStorageChunkBackend {
+  name = "localStorage";
+  fallback = /* @__PURE__ */ new Map();
+  async get(keys) {
+    const out = {};
+    for (const k of keys) {
+      let val = null;
+      try {
+        if (typeof localStorage !== "undefined") val = localStorage.getItem(k);
+        else val = this.fallback.has(k) ? this.fallback.get(k) : null;
+      } catch {
+        val = this.fallback.has(k) ? this.fallback.get(k) : null;
+      }
+      if (typeof val === "string") out[k] = val;
+    }
+    return out;
+  }
+  async set(key, value) {
+    if (new TextEncoder().encode(value).byteLength > VK_STORAGE_CHUNK_MAX_BYTES) {
+      throw new Error(`Storage chunk exceeds ${VK_STORAGE_CHUNK_MAX_BYTES} bytes for key=${key}`);
+    }
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
+      else this.fallback.set(key, value);
+    } catch {
+      this.fallback.set(key, value);
+    }
+  }
+}
+
+const _debugPlatformState = {
+  runtime: "web-standalone",
+  storageBackend: "localStorage",
+  lastSaveChunkSizes: [],
+  lastSaveMaxChunkBytes: 0,
+  lastSaveCrc32: "",
+  lastLoadCrcValid: null,
+  lastLoadError: null,
+  lastLoadRecoveredFrom: null,
+  loopPaused: false,
+  audioSuspended: false
+};
+
+function updateDebugPlatformTelemetry(patch = {}) {
+  Object.assign(_debugPlatformState, patch);
+  if (typeof window !== "undefined") {
+    const prev = window.__gzDebugPlatform && typeof window.__gzDebugPlatform === "object"
+      ? window.__gzDebugPlatform
+      : {};
+    window.__gzDebugPlatform = {
+      ...prev,
+      ..._debugPlatformState
+    };
+  }
+  return _debugPlatformState;
+}
+
 class VkPlayPlatformBridge {
   runtime;
   storage;
+  storageBackendName = "localStorage";
+  localMirrorStorage;
   paused = false;
   saveSeq = 0;
   initialized = false;
   guardTeardown = null;
+  _customStorage = false;
+  _env;
   constructor(options = {}) {
     const env = options.env || (typeof window !== "undefined" ? window : {});
-    this.runtime = detectPlatformRuntime(env);
+    this._env = env;
+    this.localMirrorStorage = new LocalStorageChunkBackend();
     if (options.storage) {
+      this._customStorage = true;
       this.storage = options.storage;
-    } else if (this.runtime === "vkplay-web" && env.vkBridge) {
-      this.storage = new VkStorageBackend(env.vkBridge);
+      this.runtime = detectPlatformRuntime(env);
+      this.storageBackendName = options.storage?.name || "custom";
     } else {
-      this.storage = new IndexedDbStorageBackend();
+      this.syncRuntime(env);
     }
+    updateDebugPlatformTelemetry({
+      runtime: this.runtime,
+      storageBackend: this.storageBackendName
+    });
+  }
+  syncRuntime(env = null) {
+    const targetEnv = env || (typeof window !== "undefined" ? window : this._env || {});
+    this._env = targetEnv;
+    this.runtime = detectPlatformRuntime(targetEnv);
+    if (!this._customStorage) {
+      if (targetEnv.vkBridge && typeof targetEnv.vkBridge.send === "function") {
+        this.runtime = "vkplay-web";
+        this.storage = new VkStorageBackend(targetEnv.vkBridge);
+        this.storageBackendName = "vkBridge";
+      } else {
+        this.storage = this.localMirrorStorage;
+        this.storageBackendName = "localStorage";
+      }
+    }
+    updateDebugPlatformTelemetry({
+      runtime: this.runtime,
+      storageBackend: this.storageBackendName
+    });
+    return { runtime: this.runtime, storageBackend: this.storageBackendName };
   }
   async init() {
-    if (this.initialized) return { runtime: this.runtime, ok: true };
+    this.syncRuntime();
+    if (this.initialized) return { runtime: this.runtime, storageBackend: this.storageBackendName, ok: true };
     if (this.runtime === "vkplay-web" && typeof window !== "undefined") {
       const bridge = window.vkBridge;
-      if (bridge) {
+      if (bridge && typeof bridge.send === "function") {
         try {
           await bridge.send("VKWebAppInit");
         } catch {
@@ -253,7 +341,7 @@ class VkPlayPlatformBridge {
       }
     }
     this.initialized = true;
-    return { runtime: this.runtime, ok: true };
+    return { runtime: this.runtime, storageBackend: this.storageBackendName, ok: true };
   }
   _encodeAndChunk(payload) {
     const json = JSON.stringify(payload);
@@ -277,33 +365,47 @@ class VkPlayPlatformBridge {
       rawLen: rawBytes.byteLength,
       seq: ++this.saveSeq
     };
-    return { meta, chunks };
+    const enc = new TextEncoder();
+    const chunkSizes = chunks.map((c) => enc.encode(c).byteLength);
+    const metaBytes = enc.encode(JSON.stringify(meta)).byteLength;
+    if (metaBytes > VK_STORAGE_CHUNK_MAX_BYTES) {
+      throw new Error(`Manifest exceeds ${VK_STORAGE_CHUNK_MAX_BYTES} bytes (${metaBytes})`);
+    }
+    for (let i = 0; i < chunkSizes.length; i++) {
+      if (chunkSizes[i] > VK_STORAGE_CHUNK_MAX_BYTES) {
+        throw new Error(`Chunk ${i} exceeds ${VK_STORAGE_CHUNK_MAX_BYTES} bytes (${chunkSizes[i]})`);
+      }
+    }
+    return { meta, chunks, chunkSizes, metaBytes };
+  }
+  async _writeSlotTo(backend, prefix, meta, chunks) {
+    for (let i = 0; i < chunks.length; i++) {
+      await backend.set(`${prefix}_c${i}`, chunks[i]);
+    }
+    await backend.set(`${prefix}_meta`, JSON.stringify(meta));
   }
   async _writeSlot(prefix, meta, chunks) {
-    for (let i = 0; i < chunks.length; i++) {
-      await this.storage.set(`${prefix}_c${i}`, chunks[i]);
-    }
-    await this.storage.set(`${prefix}_meta`, JSON.stringify(meta));
+    await this._writeSlotTo(this.storage, prefix, meta, chunks);
   }
-  async _readSlot(prefix) {
-    const metaResp = await this.storage.get([`${prefix}_meta`]);
+  async _readSlotFrom(backend, prefix) {
+    const metaResp = await backend.get([`${prefix}_meta`]);
     const metaRaw = metaResp[`${prefix}_meta`];
-    if (!metaRaw) return { ok: false, data: null, error: "missing_meta" };
+    if (!metaRaw) return { ok: false, data: null, error: "missing_meta", crcValid: false };
     let meta;
     try {
       meta = JSON.parse(metaRaw);
     } catch {
-      return { ok: false, data: null, error: "corrupted_meta_json" };
+      return { ok: false, data: null, error: "corrupted_meta_json", crcValid: false };
     }
-    if (!meta || typeof meta.chunks !== "number" || meta.chunks < 1 || meta.chunks > 256) {
-      return { ok: false, data: null, error: "invalid_meta_chunks" };
+    if (!meta || typeof meta.chunks !== "number" || meta.chunks < 1 || meta.chunks > 256 || typeof meta.crc32 !== "string") {
+      return { ok: false, data: null, error: "invalid_meta_chunks", crcValid: false };
     }
     const keys = Array.from({ length: meta.chunks }, (_, i) => `${prefix}_c${i}`);
-    const chunkMap = await this.storage.get(keys);
+    const chunkMap = await backend.get(keys);
     let joined = "";
     for (const k of keys) {
       if (typeof chunkMap[k] !== "string") {
-        return { ok: false, data: null, error: `missing_chunk_${k}` };
+        return { ok: false, data: null, error: `missing_chunk_${k}`, crcValid: false };
       }
       joined += chunkMap[k];
     }
@@ -312,51 +414,129 @@ class VkPlayPlatformBridge {
       const rawBytes = meta.codec === "rle-b64u" ? decompressBytes(bytes) : bytes;
       const actualCrc = crc32Bytes(rawBytes);
       if (actualCrc !== meta.crc32) {
-        return { ok: false, data: null, error: `crc32_mismatch:${actualCrc}!=${meta.crc32}` };
+        return { ok: false, data: null, error: `crc32_mismatch:${actualCrc}!=${meta.crc32}`, crcValid: false };
       }
       const text = new TextDecoder().decode(rawBytes);
-      return { ok: true, data: JSON.parse(text) };
+      return { ok: true, data: JSON.parse(text), crc32: actualCrc, chunks: meta.chunks, crcValid: true };
     } catch (err) {
-      return { ok: false, data: null, error: err instanceof Error ? err.message : "decode_error" };
+      return { ok: false, data: null, error: err instanceof Error ? err.message : "decode_error", crcValid: false };
     }
   }
+  async _readSlot(prefix) {
+    return this._readSlotFrom(this.storage, prefix);
+  }
   /**
-   * Atomically save payload with chunking <= 4000 bytes, CRC32 check, and backup mirror slot.
+   * Atomically save payload with chunking <= 4000 bytes, CRC32 check, and backup mirror slot
+   * (plus localStorage safety mirror when writing to VK Cloud Storage).
    */
   async saveSlot(slotName, payload) {
-    const { meta, chunks } = this._encodeAndChunk(payload);
+    this.syncRuntime();
+    const { meta, chunks, chunkSizes, metaBytes } = this._encodeAndChunk(payload);
     const primaryPrefix = `sz_${slotName}`;
     const backupPrefix = `sz_${slotName}_bak`;
     await this._writeSlot(primaryPrefix, meta, chunks);
     await this._writeSlot(backupPrefix, meta, chunks);
-    const maxChunkBytes = Math.max(...chunks.map((c) => new TextEncoder().encode(c).byteLength));
-    return { chunks: chunks.length, crc32: meta.crc32, maxChunkBytes };
-  }
-  /**
-   * Load payload with CRC32 verification and automatic failover to mirrored backup slot.
-   */
-  async loadSlot(slotName) {
-    const primary = await this._readSlot(`sz_${slotName}`);
-    if (primary.ok) {
-      return { ok: true, data: primary.data, recoveredFromBackup: false };
-    }
-    const backup = await this._readSlot(`sz_${slotName}_bak`);
-    if (backup.ok) {
+    if (this.storageBackendName === "vkBridge" && this.localMirrorStorage) {
       try {
-        await this.saveSlot(slotName, backup.data);
+        await this._writeSlotTo(this.localMirrorStorage, primaryPrefix, meta, chunks);
+        await this._writeSlotTo(this.localMirrorStorage, backupPrefix, meta, chunks);
       } catch {
       }
+    }
+    const allSizes = [...chunkSizes, metaBytes];
+    const maxChunkBytes = Math.max(...allSizes);
+    updateDebugPlatformTelemetry({
+      runtime: this.runtime,
+      storageBackend: this.storageBackendName,
+      lastSaveChunkSizes: chunkSizes,
+      lastSaveMaxChunkBytes: maxChunkBytes,
+      lastSaveCrc32: meta.crc32
+    });
+    return {
+      chunks: chunks.length,
+      chunkSizes,
+      metaBytes,
+      crc32: meta.crc32,
+      maxChunkBytes,
+      storageBackend: this.storageBackendName
+    };
+  }
+  /**
+   * Load payload with CRC32 verification and automatic failover to mirrored backup slot
+   * and localStorage fallback if cloud save is corrupted or incomplete.
+   */
+  async loadSlot(slotName) {
+    this.syncRuntime();
+    const primaryPrefix = `sz_${slotName}`;
+    const backupPrefix = `sz_${slotName}_bak`;
+    const primary = await this._readSlot(primaryPrefix);
+    if (primary.ok) {
+      updateDebugPlatformTelemetry({
+        runtime: this.runtime,
+        storageBackend: this.storageBackendName,
+        lastLoadCrcValid: true,
+        lastLoadError: null,
+        lastLoadRecoveredFrom: "primary"
+      });
+      return { ok: true, data: primary.data, crcValid: true, recoveredFromBackup: false, recoveredFrom: "primary" };
+    }
+    const backup = await this._readSlot(backupPrefix);
+    if (backup.ok) {
+      try {
+        const { meta, chunks } = this._encodeAndChunk(backup.data);
+        await this._writeSlot(primaryPrefix, meta, chunks);
+      } catch {
+      }
+      updateDebugPlatformTelemetry({
+        runtime: this.runtime,
+        storageBackend: this.storageBackendName,
+        lastLoadCrcValid: false,
+        lastLoadError: primary.error,
+        lastLoadRecoveredFrom: "backup"
+      });
       return {
         ok: true,
         data: backup.data,
+        crcValid: false,
         recoveredFromBackup: true,
+        recoveredFrom: "backup",
         error: primary.error
       };
     }
+    if (this.storageBackendName === "vkBridge" && this.localMirrorStorage) {
+      const localPrimary = await this._readSlotFrom(this.localMirrorStorage, primaryPrefix);
+      const localFound = localPrimary.ok ? localPrimary : await this._readSlotFrom(this.localMirrorStorage, backupPrefix);
+      if (localFound.ok) {
+        updateDebugPlatformTelemetry({
+          runtime: this.runtime,
+          storageBackend: this.storageBackendName,
+          lastLoadCrcValid: false,
+          lastLoadError: `primary=${primary.error}; backup=${backup.error}`,
+          lastLoadRecoveredFrom: "local_fallback"
+        });
+        return {
+          ok: true,
+          data: localFound.data,
+          crcValid: false,
+          recoveredFromBackup: true,
+          recoveredFrom: "local_fallback",
+          error: `primary=${primary.error}; backup=${backup.error}`
+        };
+      }
+    }
+    updateDebugPlatformTelemetry({
+      runtime: this.runtime,
+      storageBackend: this.storageBackendName,
+      lastLoadCrcValid: false,
+      lastLoadError: `primary=${primary.error}; backup=${backup.error}`,
+      lastLoadRecoveredFrom: "clean_reset"
+    });
     return {
       ok: false,
       data: null,
+      crcValid: false,
       recoveredFromBackup: false,
+      recoveredFrom: "clean_reset",
       error: `primary=${primary.error}; backup=${backup.error}`
     };
   }
@@ -441,6 +621,7 @@ class VkPlayPlatformBridge {
 }
 const vkPlayBridge = new VkPlayPlatformBridge();
 export {
+  LocalStorageChunkBackend,
   MemoryStorageBackend,
   VK_STORAGE_CHUNK_MAX_BYTES,
   VkPlayPlatformBridge,
@@ -451,5 +632,6 @@ export {
   crc32String,
   decompressBytes,
   detectPlatformRuntime,
+  updateDebugPlatformTelemetry,
   vkPlayBridge
 };

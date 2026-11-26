@@ -8,6 +8,7 @@
 import {
   VK_STORAGE_CHUNK_MAX_BYTES,
   crc32String,
+  updateDebugPlatformTelemetry,
   vkPlayBridge
 } from '../platform/vkplayBridge.js';
 
@@ -136,11 +137,18 @@ function _clearOneChunkedSlot(kv, prefix) {
  * Atomically write a payload to primary + backup mirror chunked slots (strictly <= 4000 bytes per key + CRC32).
  */
 export function writeChunkedLocalSlot(kv, prefix, payload) {
-  if (!kv) return { ok: false, chunks: 0, crc32: '', maxChunkBytes: 0 };
+  if (!kv) return { ok: false, chunks: 0, chunkSizes: [], crc32: '', maxChunkBytes: 0 };
   const { meta, chunks, maxChunkBytes } = encodeChunkedSlot(payload, CHUNK_MAX_BYTES);
+  const chunkSizes = chunks.map((c) => utf8ByteLength(c));
   _writeOneChunkedSlot(kv, prefix, meta, chunks);
   _writeOneChunkedSlot(kv, `${prefix}_bak`, meta, chunks);
-  return { ok: true, chunks: chunks.length, crc32: meta.crc32, maxChunkBytes };
+  updateDebugPlatformTelemetry({
+    storageBackend: vkPlayBridge.storageBackendName || 'localStorage',
+    lastSaveChunkSizes: chunkSizes,
+    lastSaveMaxChunkBytes: maxChunkBytes,
+    lastSaveCrc32: meta.crc32
+  });
+  return { ok: true, chunks: chunks.length, chunkSizes, crc32: meta.crc32, maxChunkBytes };
 }
 
 /**
@@ -150,6 +158,11 @@ export function readChunkedLocalSlot(kv, prefix) {
   if (!kv) return { ok: false, data: null, recoveredFromBackup: false, error: 'no_storage' };
   const primary = _readOneChunkedSlot(kv, prefix);
   if (primary.ok) {
+    updateDebugPlatformTelemetry({
+      lastLoadCrcValid: true,
+      lastLoadError: null,
+      lastLoadRecoveredFrom: 'primary'
+    });
     return { ok: true, data: primary.data, recoveredFromBackup: false, crc32: primary.crc32, chunks: primary.chunks };
   }
   const backup = _readOneChunkedSlot(kv, `${prefix}_bak`);
@@ -160,6 +173,11 @@ export function readChunkedLocalSlot(kv, prefix) {
     } catch {
       // ignore self-heal failure on read-only storage
     }
+    updateDebugPlatformTelemetry({
+      lastLoadCrcValid: false,
+      lastLoadError: primary.error,
+      lastLoadRecoveredFrom: 'backup'
+    });
     return {
       ok: true,
       data: backup.data,
@@ -168,6 +186,13 @@ export function readChunkedLocalSlot(kv, prefix) {
       crc32: backup.crc32,
       chunks: backup.chunks
     };
+  }
+  if (primary.error !== 'missing_meta' || backup.error !== 'missing_meta') {
+    updateDebugPlatformTelemetry({
+      lastLoadCrcValid: false,
+      lastLoadError: `primary=${primary.error}; backup=${backup.error}`,
+      lastLoadRecoveredFrom: 'clean_reset'
+    });
   }
   return {
     ok: false,
@@ -312,6 +337,7 @@ export function saveProfile(profile) {
     writeChunkedLocalSlot(window.localStorage, PROFILE_SLOT_PREFIX, clean);
     // Keep legacy mirror for backward compatibility if compact
     try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
+    vkPlayBridge.syncRuntime();
     if (vkPlayBridge.runtime === 'vkplay-web') {
       vkPlayBridge.saveSlot('profile', clean).catch(() => {});
     }
@@ -484,6 +510,7 @@ export function saveActiveMatch(serializedState, meta = {}) {
     // Write VK-compliant <= 4000B chunks + CRC32 + automatic backup mirror slot
     writeChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX, payload);
     try { window.localStorage.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
+    vkPlayBridge.syncRuntime();
     if (vkPlayBridge.runtime === 'vkplay-web') {
       vkPlayBridge.saveSlot('active_match', payload).catch(() => {});
     }

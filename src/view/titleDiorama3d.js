@@ -320,6 +320,7 @@ export class TitleDiorama3D {
     if (this.running) return true;
     if (!this._ensureInit(canvas)) return false;
     this.running = true;
+    this._bgPaused = false;
     this._lastMs = performance.now();
     this._horizonTimerMs = 5500;
     this._smokeTimerMs = 0;
@@ -328,7 +329,10 @@ export class TitleDiorama3D {
     this._horizonFlashState = null;
 
     const tick = (nowMs) => {
-      if (!this.running) return;
+      if (!this.running || this._bgPaused) {
+        this.rafId = null;
+        return;
+      }
       const titleEl = document.getElementById('title-screen');
       if (!titleEl || titleEl.classList.contains('hidden')) {
         this.stop();
@@ -408,13 +412,33 @@ export class TitleDiorama3D {
       }
       this.rafId = requestAnimationFrame(tick);
     };
-
+    this._tickFn = tick;
     this.rafId = requestAnimationFrame(tick);
     return true;
   }
 
+  pauseForBackground() {
+    if (!this.running || this._bgPaused) return;
+    this._bgPaused = true;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  resumeFromBackground() {
+    if (!this.running || !this._bgPaused) return;
+    this._bgPaused = false;
+    this._lastMs = performance.now();
+    if (!this.rafId && typeof this._tickFn === 'function') {
+      this.rafId = requestAnimationFrame(this._tickFn);
+    }
+  }
+
   stop() {
     this.running = false;
+    this._bgPaused = false;
+    this._tickFn = null;
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
