@@ -22,6 +22,12 @@ export const HQ_ORDER_COSTS = {
   hq_missile: 65
 };
 
+export const HQ_SUPPLY_PER_TURN = 0;
+
+export function getHqSupplyPerTurn(state) {
+  return Number.isFinite(state?.hqSupplyPerTurn) ? state.hqSupplyPerTurn : HQ_SUPPLY_PER_TURN;
+}
+
 const hommRegistry = new WeakMap();
 
 function computeInitialSupplyBudget(state) {

@@ -6,7 +6,7 @@ import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
-import { getHommHqState, getHqOrderCost, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -2569,13 +2569,24 @@ export class UIManager {
     const endNudge = this._el('end-turn-nudge');
     const conveyor5Active = Boolean(uiState.tactState?.enabled && uiState.tactState.mode !== 'free' && !uiState.cinemaDemoActive);
     if (gsEl) gsEl.classList.toggle('conveyor-5step-active', conveyor5Active);
+    const selForEnd = getSelectedUnit(state);
+    const selDefForEnd = selForEnd ? getUnitType(selForEnd.typeId) : null;
+    const selectedUnitZeroAp = Boolean(
+      isPlayerTurn &&
+      selForEnd &&
+      selForEnd.alive &&
+      selForEnd.team === 'player' &&
+      !selDefForEnd?.staticObj &&
+      (selForEnd.ap || 0) <= 0
+    );
     const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
+    const pulseEndTurn = isPlayerTurn && !conveyor5Active && (allDoneReady || selectedUnitZeroAp);
     if (endBtn) {
       endBtn.textContent = t(lang, begOn ? 'simple.end_turn' : 'hud.end_turn');
       endBtn.disabled = !isPlayerTurn;
       endBtn.classList.toggle('hidden', conveyor5Active);
-      endBtn.classList.toggle('end-turn-ready', allDoneReady && !conveyor5Active);
-      endBtn.classList.toggle('end-turn-ready-pulse', allDoneReady && !conveyor5Active);
+      endBtn.classList.toggle('end-turn-ready', pulseEndTurn);
+      endBtn.classList.toggle('end-turn-ready-pulse', pulseEndTurn);
     }
     if (endNudge) {
       endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
@@ -3333,11 +3344,31 @@ export class UIManager {
     }
 
     if (isPlayerTurn && !uiState.autoBattleActive && model.currentTact <= 4) {
+      const selUnit = getSelectedUnit(state);
+      const selDef = selUnit ? getUnitType(selUnit.typeId) : null;
+      const selZeroAp = Boolean(
+        selUnit &&
+        selUnit.alive &&
+        selUnit.team === 'player' &&
+        !selDef?.staticObj &&
+        (selUnit.ap || 0) <= 0
+      );
+      const curStep = model.steps.find((st) => st.num === model.currentTact);
+      const totalCombatReady = model.steps
+        .filter((st) => st.num >= 1 && st.num <= 4)
+        .reduce((acc, st) => acc + (st.readyCount || 0), 0);
+      const shouldPulseNext = Boolean(
+        selZeroAp ||
+        (curStep && curStep.readyCount === 0) ||
+        totalCombatReady === 0 ||
+        (typeof uiState.readySquadCount === 'number' && uiState.readySquadCount === 0)
+      );
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.id = 'initiative-next-tact-btn';
-      nextBtn.className = 'btn btn-xs init-next-tact-btn';
-      nextBtn.textContent = t(lang, 'tact.next_btn');
+      nextBtn.className = `btn btn-xs init-next-tact-btn${shouldPulseNext ? ' end-turn-ready-pulse' : ''}`;
+      nextBtn.textContent = totalCombatReady === 0 ? t(lang, 'hud.end_turn') : t(lang, 'tact.next_btn');
+      nextBtn.dataset.pulse = shouldPulseNext ? '1' : '0';
       nextBtn.addEventListener('click', () => {
         this.handlers.onUiClick?.();
         this.handlers.onAdvanceTact?.();
@@ -3377,8 +3408,12 @@ export class UIManager {
     }
     const bLbl = this._el('hq-budget-label');
     if (bLbl) bLbl.textContent = t(lang, 'homm.hq_budget_label');
+    const perTurn = getHqSupplyPerTurn(state);
     const bVal = this._el('hq-budget-val');
-    if (bVal) bVal.textContent = t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints });
+    if (bVal) {
+      bVal.textContent = t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints, perTurn });
+      bVal.title = t(lang, 'homm.hq_budget_tip', { perTurn });
+    }
     const bFill = this._el('hq-budget-fill');
     if (bFill) {
       const bPct = Math.max(0, Math.min(100, Math.round((hommHq.supplyPoints / Math.max(1, hommHq.maxSupplyPoints)) * 100)));
@@ -3397,25 +3432,29 @@ export class UIManager {
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
       const cost = getHqOrderCost(def.id);
       const armed = state.activeActionMode === def.actionMode;
+      const lowBudget = hommHq.supplyPoints < cost;
       const canUse =
         commsOnline &&
         hommHq.ordersLeft >= 1 &&
-        hommHq.supplyPoints >= cost &&
+        !lowBudget &&
         (typeof uiState.canUseHq === 'function'
           ? uiState.canUseHq(def.id)
           : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0);
 
       let statusText = t(lang, 'hq.no_charges');
+      let subColor = '';
       if (!commsOnline) {
         statusText = t(lang, 'hq.comms_disrupted');
+        subColor = '#ff7676';
       } else if (slot.charges <= 0) {
         statusText = t(lang, 'hq.no_charges');
       } else if (slot.cooldownLeft > 0) {
         statusText = t(lang, 'hq.cooldown', { turns: slot.cooldownLeft });
       } else if (hommHq.ordersLeft < 1) {
         statusText = t(lang, 'homm.hq_wait_next_turn');
-      } else if (hommHq.supplyPoints < cost) {
-        statusText = t(lang, 'homm.hq_low_budget', { cost });
+      } else if (lowBudget) {
+        statusText = t(lang, 'homm.hq_low_budget', { cost, cur: hommHq.supplyPoints });
+        subColor = '#fca5a5';
       } else {
         statusText = t(lang, 'hq.ready', { charges: slot.charges });
       }
@@ -3430,9 +3469,9 @@ export class UIManager {
       btn.innerHTML = `
         <div class="hq-btn-top">
           <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
-          <span class="hq-cost-tag ${hommHq.supplyPoints < cost ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
+          <span class="hq-cost-tag ${lowBudget ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
         </div>
-        <div class="hq-btn-sub" style="${!commsOnline ? 'color:#ff7676' : ''}">${statusText}</div>
+        <div class="hq-btn-sub" style="${subColor ? `color:${subColor}` : ''}">${statusText}</div>
         <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
       `;
     }

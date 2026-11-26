@@ -5176,11 +5176,19 @@ button, select {
   font-weight: 800 !important;
 }
 
+#btn-end-turn.end-turn-ready-pulse,
 #game-screen.simple-ui #btn-end-turn.end-turn-ready-pulse {
   background: linear-gradient(135deg, #22c55e 0%, #eab308 100%) !important;
   color: #07130d !important;
   border-color: #fef08a !important;
   animation: simplePulse 1.3s ease-in-out infinite;
+}
+
+.init-next-tact-btn.end-turn-ready-pulse {
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.94) 0%, rgba(234, 179, 8, 0.94) 100%) !important;
+  color: #07130d !important;
+  border-color: #fef08a !important;
+  animation: simplePulse 1.35s ease-in-out infinite;
 }
 
 @keyframes simplePulse {
