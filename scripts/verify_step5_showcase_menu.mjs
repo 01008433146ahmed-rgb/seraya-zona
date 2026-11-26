@@ -106,12 +106,33 @@ async function auditMenuLayout(page, label) {
       nonBlackPct = total > 0 ? Math.round((nonBlack / total) * 1000) / 10 : 0;
     }
 
+    // Step 6.2 visual & CTA hierarchy audit
+    const railStyle = rail ? window.getComputedStyle(rail) : null;
+    const scrimEl = titleEl.querySelector('.fp-left-scrim');
+    const scrimStyle = scrimEl ? window.getComputedStyle(scrimEl) : null;
+    const devAbBtn = document.getElementById('menu-dev-autobattle');
+    const devAbVisible = Boolean(
+      devAbBtn && !devAbBtn.classList.contains('hidden') && window.getComputedStyle(devAbBtn).display !== 'none'
+    );
+    const solidCtaBtns = btns.filter((b) => b.classList.contains('aaa-cta-solid'));
+    const outlineCtaBtns = btns.filter((b) => b.classList.contains('aaa-cta-outline'));
+    const solidBgColors = solidCtaBtns.map((b) => window.getComputedStyle(b).backgroundColor);
+
     return {
       label: lbl,
       vw,
       vh,
       railWidth: railRect ? Math.round(railRect.width) : 0,
       widthPct: Math.round(widthPct * 10) / 10,
+      railBg: railStyle ? railStyle.backgroundColor : '',
+      railBorderRightWidth: railStyle ? railStyle.borderRightWidth : '',
+      hasGradientScrim: Boolean(scrimStyle && scrimStyle.pointerEvents === 'none' && /linear-gradient/i.test(scrimStyle.backgroundImage || '')),
+      devAbVisible,
+      solidCtaIds: solidCtaBtns.map((b) => b.id),
+      solidBgColors,
+      outlineCtaIds: outlineCtaBtns.map((b) => b.id),
+      titleText: document.getElementById('title-heading')?.textContent?.trim() || '',
+      subtitleText: document.getElementById('title-subtitle')?.textContent?.trim() || '',
       visibleBtnCount: btns.length,
       overlaps,
       overflowItems,
@@ -130,7 +151,7 @@ async function run() {
       '--ignore-gpu-blocklist',
       '--no-proxy-server'
     ],
-    // Ensure zero console popup windows on Windows
+    windowsHide: true,
     ...(process.platform === 'win32' ? { chromiumSandbox: false } : {})
   });
 
@@ -151,10 +172,19 @@ async function run() {
     // Let live 3D diorama run for ~4.2s to verify zero carpets & zero foreground blast spam
     await page.waitForTimeout(4200);
 
-    // 1. Check 5.1 & 5.2 in RU at 1280x720 + screenshot
+    // 1. Check 5.1 / 6.2 & 5.2 in RU at 1280x720 (no saved match) + screenshot
     const ru1280 = await auditMenuLayout(page, 'RU_1280x720');
     console.log('[5.1 RU 1280x720]', JSON.stringify(ru1280));
     assert(ru1280.widthPct <= 35.0, `Left rail too wide at 1280x720: ${ru1280.widthPct}%`);
+    assert(ru1280.railBg === 'rgba(0, 0, 0, 0)', `#menu-left-rail must be transparent (no slab), got ${ru1280.railBg}`);
+    assert(ru1280.railBorderRightWidth === '0px', `#menu-left-rail must have no border-right, got ${ru1280.railBorderRightWidth}`);
+    assert(ru1280.hasGradientScrim === true, 'Fullscreen gradient scrim .fp-left-scrim missing');
+    assert(ru1280.devAbVisible === false, '#menu-dev-autobattle must be hidden without ?dev=1');
+    assert(ru1280.titleText === 'СЕРАЯ ЗОНА', `Expected RU title "СЕРАЯ ЗОНА", got "${ru1280.titleText}"`);
+    assert(ru1280.subtitleText === '2026 · ТАКТИЧЕСКИЙ СИМУЛЯТОР', `Unexpected RU subtitle "${ru1280.subtitleText}"`);
+    assert(ru1280.solidCtaIds.length === 1 && ru1280.solidCtaIds[0] === 'menu-route-bakhmut', `Expected sole solid CTA #menu-route-bakhmut, got ${JSON.stringify(ru1280.solidCtaIds)}`);
+    assert(ru1280.solidBgColors[0] === 'rgb(226, 160, 40)', `Expected solid amber #E2A028 (rgb(226, 160, 40)), got ${ru1280.solidBgColors[0]}`);
+    assert(ru1280.outlineCtaIds.length === 0, `Expected 0 outline CTAs without save, got ${JSON.stringify(ru1280.outlineCtaIds)}`);
     assert(ru1280.overlaps.length === 0, `Menu button overlaps in RU 1280x720: ${JSON.stringify(ru1280.overlaps)}`);
     assert(ru1280.overflowItems.length === 0, `Menu text overflow in RU 1280x720: ${JSON.stringify(ru1280.overflowItems)}`);
     assert(ru1280.outOfRail.length === 0, `Buttons outside left rail in RU 1280x720: ${JSON.stringify(ru1280.outOfRail)}`);
@@ -166,7 +196,37 @@ async function run() {
     assert(showcaseTitle.menuUnitCarpetCount === 0, `Expected menuUnitCarpetCount === 0, got ${showcaseTitle.menuUnitCarpetCount}`);
     assert(showcaseTitle.menuFrontBlastCount === 0, `Expected menuFrontBlastCount === 0, got ${showcaseTitle.menuFrontBlastCount}`);
 
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step5_menu_ru.png') });
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_2_menu_ru.png') });
+
+    // 1b. Check WITH saved match (CONTINUE becomes sole solid amber CTA, DEPLOY becomes outline) + screenshot
+    await page.evaluate(() => {
+      const dummySave = {
+        v: 2,
+        savedAt: Date.now(),
+        scenarioId: 'bakhmut',
+        turn: 2,
+        stage: 1,
+        stateJson: JSON.stringify({ grid: [[{ type: 'road' }]], turn: 2, scenarioId: 'bakhmut' })
+      };
+      window.localStorage.setItem('gz2026_active_match_v1', JSON.stringify(dummySave));
+      window.__gzLoop?.ui?.renderTitleScreen?.();
+    });
+    await page.waitForTimeout(300);
+    const ruContinue1280 = await auditMenuLayout(page, 'RU_CONTINUE_1280x720');
+    console.log('[6.2 RU CONTINUE 1280x720]', JSON.stringify(ruContinue1280));
+    assert(ruContinue1280.solidCtaIds.length === 1 && ruContinue1280.solidCtaIds[0] === 'menu-continue-btn', `Expected sole solid CTA #menu-continue-btn with save, got ${JSON.stringify(ruContinue1280.solidCtaIds)}`);
+    assert(ruContinue1280.solidBgColors[0] === 'rgb(226, 160, 40)', `Expected solid amber on CONTINUE, got ${ruContinue1280.solidBgColors[0]}`);
+    assert(ruContinue1280.outlineCtaIds.length === 1 && ruContinue1280.outlineCtaIds[0] === 'menu-route-bakhmut', `Expected outline CTA #menu-route-bakhmut with save, got ${JSON.stringify(ruContinue1280.outlineCtaIds)}`);
+    assert(ruContinue1280.overlaps.length === 0, `Overlaps with CONTINUE visible: ${JSON.stringify(ruContinue1280.overlaps)}`);
+    assert(ruContinue1280.overflowItems.length === 0, `Overflow with CONTINUE visible: ${JSON.stringify(ruContinue1280.overflowItems)}`);
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_2_menu_continue_ru.png') });
+
+    // Clear synthetic save before EN & multi-resolution checks
+    await page.evaluate(() => {
+      window.localStorage.removeItem('gz2026_active_match_v1');
+      window.__gzLoop?.ui?.renderTitleScreen?.();
+    });
+    await page.waitForTimeout(200);
 
     // 2. Toggle to EN at 1280x720 + screenshot
     await page.click('#title-lang-btn');
@@ -174,12 +234,16 @@ async function run() {
     const en1280 = await auditMenuLayout(page, 'EN_1280x720');
     console.log('[5.1 EN 1280x720]', JSON.stringify(en1280));
     assert(en1280.widthPct <= 35.0, `Left rail too wide in EN 1280x720: ${en1280.widthPct}%`);
+    assert(en1280.titleText === 'GREY ZONE', `Expected EN title "GREY ZONE", got "${en1280.titleText}"`);
+    assert(en1280.subtitleText === '2026 · TACTICAL SIMULATOR', `Unexpected EN subtitle "${en1280.subtitleText}"`);
+    assert(en1280.devAbVisible === false, '#menu-dev-autobattle must be hidden in EN without ?dev=1');
+    assert(en1280.solidCtaIds.length === 1 && en1280.solidCtaIds[0] === 'menu-route-bakhmut', `Expected sole solid CTA #menu-route-bakhmut in EN, got ${JSON.stringify(en1280.solidCtaIds)}`);
     assert(en1280.overlaps.length === 0, `Menu button overlaps in EN 1280x720: ${JSON.stringify(en1280.overlaps)}`);
     assert(en1280.overflowItems.length === 0, `Menu text overflow in EN 1280x720: ${JSON.stringify(en1280.overflowItems)}`);
     assert(en1280.outOfRail.length === 0, `Buttons outside left rail in EN 1280x720: ${JSON.stringify(en1280.outOfRail)}`);
     assert(en1280.nonBlackPct >= 90.0, `Right 3D scene nonBlackPct too low in EN: ${en1280.nonBlackPct}%`);
 
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step5_menu_en.png') });
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_2_menu_en.png') });
 
     // 3. Check 1366x768 & 1920x1080 in both EN and RU
     for (const vp of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {

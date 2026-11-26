@@ -90,10 +90,19 @@ async function auditBattleHud(page, label) {
     const vanVisible = Boolean(vanBtn && !vanBtn.classList.contains('hidden') && getComputedStyle(vanBtn).display !== 'none');
     const vanClipped = vanVisible ? vanBtn.scrollWidth > vanBtn.clientWidth + 2 : false;
 
-    // 2. #victory-progress-pill vs UAV telemetry rect
+    // 2. #victory-progress-pill vs UAV telemetry rect + ZERO clipping / ZERO ellipsis
     const vpEl = document.getElementById('victory-progress-pill');
     const vpVisible = Boolean(vpEl && !vpEl.classList.contains('hidden') && getComputedStyle(vpEl).display !== 'none');
     const vpRect = vpVisible ? vpEl.getBoundingClientRect() : null;
+    const vpDetailEl = document.getElementById('vp-detail');
+    const vpClipped = Boolean(
+      vpVisible && (
+        vpEl.scrollWidth > vpEl.clientWidth + 1 ||
+        (vpDetailEl && vpDetailEl.scrollWidth > vpDetailEl.clientWidth + 1)
+      )
+    );
+    const vpText = vpEl ? (vpEl.textContent || '').trim() : '';
+    const vpHasEllipsis = vpText.includes('...') || vpText.includes('…');
     const uavRect = snap.uavTelemetryRect || loop.renderer?._lastUavTelemetryRect || null;
     const vpObj = vpRect ? { left: Math.round(vpRect.left), top: Math.round(vpRect.top), right: Math.round(vpRect.right), bottom: Math.round(vpRect.bottom) } : null;
     const vpOverlapUav = Boolean(
@@ -101,6 +110,37 @@ async function auditBattleHud(page, label) {
       !(vpObj.right <= uavRect.left || uavRect.right <= vpObj.left || vpObj.bottom <= uavRect.top || uavRect.bottom <= vpObj.top)
     );
     const vpOverlapCmd = Boolean(vpObj && vpObj.top < cmdBarRect.bottom - 1);
+
+    // 2b. Step 6.2: #cam3d-bar vs #phase-announce ("Ход 1 • ДЕНЬ") bounding-box clearance (>= 6px, 0 overlap)
+    const camElTop = document.getElementById('cam3d-bar');
+    const paEl = document.getElementById('phase-announce');
+    const camVisibleTop = Boolean(camElTop && !camElTop.classList.contains('hidden') && getComputedStyle(camElTop).display !== 'none');
+    const paVisible = Boolean(paEl && paEl.classList.contains('vis'));
+    const camRTop = camVisibleTop ? camElTop.getBoundingClientRect() : null;
+    const paR = paVisible ? paEl.getBoundingClientRect() : null;
+    const camOverlapPhase = Boolean(
+      camRTop && paR &&
+      !(camRTop.right <= paR.left - 6 || paR.right <= camRTop.left - 6 || camRTop.bottom <= paR.top - 6 || paR.bottom <= camRTop.top - 6)
+    );
+    const camPhaseGapY = camRTop && paR ? Math.round(paR.top - camRTop.bottom) : null;
+
+    // 2c. Step 6.2: #radio-comms-banner ("ШТАБ") vs .cbar-role-head & #center-ability-bar (0 overlap)
+    const radioEl = document.getElementById('radio-comms-banner');
+    const radioVisible = Boolean(radioEl && !radioEl.classList.contains('hidden') && getComputedStyle(radioEl).display !== 'none');
+    const radioText = document.getElementById('radio-comms-text')?.textContent?.trim() || '';
+    const cbarElTop = document.getElementById('center-ability-bar');
+    const roleHeadEl = cbarElTop?.querySelector('.cbar-role-head') || null;
+    const radioR = radioVisible ? radioEl.getBoundingClientRect() : null;
+    const roleHeadR = roleHeadEl && !cbarElTop.classList.contains('hidden') ? roleHeadEl.getBoundingClientRect() : null;
+    const cbarR = cbarElTop && !cbarElTop.classList.contains('hidden') ? cbarElTop.getBoundingClientRect() : null;
+    const radioOverlapRole = Boolean(
+      radioR && roleHeadR &&
+      !(radioR.right <= roleHeadR.left || roleHeadR.right <= radioR.left || radioR.bottom <= roleHeadR.top || roleHeadR.bottom <= radioR.top)
+    );
+    const radioOverlapCbar = Boolean(
+      radioR && cbarR &&
+      !(radioR.right <= cbarR.left || cbarR.right <= radioR.left || radioR.bottom <= cbarR.top || cbarR.bottom <= radioR.top)
+    );
 
     // 3. Left HQ panel: title vs 25 ОЧ cost badge overlap
     const satBtn = document.getElementById('hq-btn-hq_satellite');
@@ -167,9 +207,19 @@ async function auditBattleHud(page, label) {
       vanVisible,
       vanClipped,
       vpObj,
+      vpClipped,
+      vpHasEllipsis,
+      vpText,
       uavRect,
       vpOverlapUav,
       vpOverlapCmd,
+      paVisible,
+      camOverlapPhase,
+      camPhaseGapY,
+      radioVisible,
+      radioText,
+      radioOverlapRole,
+      radioOverlapCbar,
       hqTitleCostOverlap,
       initVisible,
       initClipped,
@@ -219,36 +269,44 @@ async function main() {
     const menuRu = await page.evaluate(() => {
       const h = document.getElementById('title-heading');
       const devBtn = document.getElementById('title-dev-unlock-btn');
+      const devAbBtn = document.getElementById('menu-dev-autobattle');
       const devVisible = Boolean(devBtn && !devBtn.classList.contains('hidden') && getComputedStyle(devBtn).display !== 'none');
+      const devAbVisible = Boolean(devAbBtn && !devAbBtn.classList.contains('hidden') && getComputedStyle(devAbBtn).display !== 'none');
       return {
         title: h?.textContent?.trim() || '',
         titleClipped: Boolean(h && h.scrollWidth > h.clientWidth + 2),
-        devVisible
+        devVisible,
+        devAbVisible
       };
     });
-    assert.equal(menuRu.title, 'СЕРАЯ ЗОНА 2026', `Expected Russian title "СЕРАЯ ЗОНА 2026", got "${menuRu.title}"`);
-    assert.equal(menuRu.titleClipped, false, 'Russian title "СЕРАЯ ЗОНА 2026" clipped in menu rail');
+    assert.equal(menuRu.title, 'СЕРАЯ ЗОНА', `Expected Russian title "СЕРАЯ ЗОНА", got "${menuRu.title}"`);
+    assert.equal(menuRu.titleClipped, false, 'Russian title "СЕРАЯ ЗОНА" clipped in menu rail');
     assert.equal(menuRu.devVisible, false, 'DEV unlock button must be hidden by default without ?dev=1');
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_1_menu_ru.png') });
+    assert.equal(menuRu.devAbVisible, false, 'DEV auto-battle button must be hidden by default without ?dev=1');
 
     // Switch to EN and verify title parity
     await page.click('#title-lang-btn');
     await waitFrames(page, 3);
     const menuEnTitle = await page.evaluate(() => document.getElementById('title-heading')?.textContent?.trim() || '');
-    assert.equal(menuEnTitle, 'GREY ZONE 2026', `Expected EN title "GREY ZONE 2026", got "${menuEnTitle}"`);
+    assert.equal(menuEnTitle, 'GREY ZONE', `Expected EN title "GREY ZONE", got "${menuEnTitle}"`);
     // Switch back to RU
     await page.click('#title-lang-btn');
     await waitFrames(page, 3);
 
-    // Verify ?dev=1 reveals DEV button cleanly
+    // Verify ?dev=1 reveals DEV buttons cleanly
     await page.goto(`${URL}?dev=1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await page.waitForSelector('#menu-left-rail', { state: 'visible', timeout: 15000 });
     await waitFrames(page, 4);
     const devVisibleWithFlag = await page.evaluate(() => {
       const devBtn = document.getElementById('title-dev-unlock-btn');
-      return Boolean(devBtn && !devBtn.classList.contains('hidden') && getComputedStyle(devBtn).display !== 'none');
+      const devAbBtn = document.getElementById('menu-dev-autobattle');
+      return {
+        devUnlock: Boolean(devBtn && !devBtn.classList.contains('hidden') && getComputedStyle(devBtn).display !== 'none'),
+        devAb: Boolean(devAbBtn && !devAbBtn.classList.contains('hidden') && getComputedStyle(devAbBtn).display !== 'none')
+      };
     });
-    assert.equal(devVisibleWithFlag, true, 'DEV unlock button should be visible with ?dev=1');
+    assert.equal(devVisibleWithFlag.devUnlock, true, 'DEV unlock button should be visible with ?dev=1');
+    assert.equal(devVisibleWithFlag.devAb, true, 'DEV auto-battle button should be visible with ?dev=1');
 
     // Return to clean URL without ?dev=1 for main battle tests
     await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -357,33 +415,47 @@ async function main() {
     assert.equal(turn1HqAndFocus.modeAfterHotkey3, 'hq_missile', 'Hotkey 3 must arm Missile in Tact 3 when cd=0');
     console.log('[step6.1] 2a. Flyover + Turn 1 HQ Ready/Click/Hotkey PASS:', JSON.stringify({ flyoverStarted, ...turn1HqAndFocus }));
 
-    // Save Bakhmut RU tactical screenshot BEFORE exhausting squads
+    // Save Bakhmut RU tactical screenshot BEFORE exhausting squads (with phase-announce & radio active to verify separation!)
     await page.evaluate(() => {
       const loop = window.__gzLoop;
       const s = loop.state;
       const ass = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
       if (ass) loop.selectUnitById(ass.uid, { noCamera: true, fromTactSync: true });
       loop.ui.updateHud(s, loop.uiState);
+      loop.ui.announcePhase(s);
+      loop._playMatchStartRadio?.();
     });
     await waitFrames(page, 6);
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_1_bakhmut_ru.png') });
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_2_bakhmut_ru.png') });
 
     // Audit Bakhmut HUD in RU and EN
     const hudBakhmutRu = await auditBattleHud(page, 'bakhmut_RU');
-    await page.evaluate(() => window.__gzLoop.toggleLanguage());
+    await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      loop.toggleLanguage();
+      loop.ui.announcePhase(loop.state);
+      loop._playMatchStartRadio?.();
+    });
     await waitFrames(page, 5);
     const hudBakhmutEn = await auditBattleHud(page, 'bakhmut_EN');
     await page.evaluate(() => window.__gzLoop.toggleLanguage());
     await waitFrames(page, 4);
 
     for (const h of [hudBakhmutRu, hudBakhmutEn]) {
-      console.log(`[step6.1] HUD Audit (${h.label}):`, JSON.stringify(h));
+      console.log(`[step6.2] HUD Audit (${h.label}):`, JSON.stringify(h));
       if (h.lang === 'ru') {
         assert.ok(h.maxRight <= 1235, `${h.label}: #cmd-bar maxRight=${h.maxRight} > 1235`);
       }
       assert.equal(h.vanClipped, false, `${h.label}: green vanguard button clipped in #cmd-bar`);
+      assert.equal(h.vpClipped, false, `${h.label}: #victory-progress-pill clipped (scrollWidth > clientWidth)`);
+      assert.equal(h.vpHasEllipsis, false, `${h.label}: #victory-progress-pill contains ellipsis: "${h.vpText}"`);
       assert.equal(h.vpOverlapUav, false, `${h.label}: #victory-progress-pill overlaps UAV telemetry`);
       assert.equal(h.vpOverlapCmd, false, `${h.label}: #victory-progress-pill overlaps #cmd-bar`);
+      assert.equal(h.paVisible, true, `${h.label}: #phase-announce must be visible for clearance audit`);
+      assert.equal(h.camOverlapPhase, false, `${h.label}: #cam3d-bar overlaps/too close (<6px) to #phase-announce (gapY=${h.camPhaseGapY})`);
+      assert.equal(h.radioVisible, true, `${h.label}: #radio-comms-banner must be visible for clearance audit`);
+      assert.equal(h.radioOverlapRole, false, `${h.label}: #radio-comms-banner overlaps .cbar-role-head`);
+      assert.equal(h.radioOverlapCbar, false, `${h.label}: #radio-comms-banner overlaps #center-ability-bar`);
       assert.equal(h.hqTitleCostOverlap, false, `${h.label}: Satellite title overlaps 25 ОЧ cost badge`);
       assert.equal(h.initVisible, true, `${h.label}: #initiative-strip must be visible in Bakhmut`);
       assert.equal(h.initClipped, false, `${h.label}: #initiative-strip clipped`);
@@ -540,25 +612,43 @@ async function main() {
       const ass = loop.state.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
       if (ass) loop.selectUnitById(ass.uid, { noCamera: true });
       loop.ui.updateHud(loop.state, loop.uiState);
+      loop.ui.announcePhase(loop.state);
+      loop._playMatchStartRadio?.();
     });
     await waitFrames(page, 6);
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_1_open_sector_ru.png') });
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_2_open_sector_ru.png') });
 
     const hudOpenRu = await auditBattleHud(page, 'free_battle_RU');
-    await page.evaluate(() => window.__gzLoop.toggleLanguage());
+    await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      loop.toggleLanguage();
+      loop.ui.announcePhase(loop.state);
+      loop._playMatchStartRadio?.();
+    });
     await waitFrames(page, 5);
     const hudOpenEn = await auditBattleHud(page, 'free_battle_EN');
     await page.evaluate(() => window.__gzLoop.toggleLanguage());
     await waitFrames(page, 4);
 
     for (const h of [hudOpenRu, hudOpenEn]) {
-      console.log(`[step6.1] HUD Audit (${h.label}):`, JSON.stringify(h));
+      console.log(`[step6.2] HUD Audit (${h.label}):`, JSON.stringify(h));
       if (h.lang === 'ru') {
         assert.ok(h.maxRight <= 1235, `${h.label}: #cmd-bar maxRight=${h.maxRight} > 1235`);
+        assert.ok(/открытый сектор/i.test(h.radioText), `${h.label}: expected RU Open Sector radio line, got "${h.radioText}"`);
+      } else {
+        assert.ok(/open sector/i.test(h.radioText), `${h.label}: expected EN Open Sector radio line, got "${h.radioText}"`);
       }
+      assert.equal(/бахмут|bakhmut/i.test(h.radioText), false, `${h.label}: Bakhmut leaked into free_battle start radio: "${h.radioText}"`);
       assert.equal(h.vanClipped, false, `${h.label}: green vanguard button clipped in #cmd-bar`);
+      assert.equal(h.vpClipped, false, `${h.label}: #victory-progress-pill clipped (scrollWidth > clientWidth)`);
+      assert.equal(h.vpHasEllipsis, false, `${h.label}: #victory-progress-pill contains ellipsis: "${h.vpText}"`);
       assert.equal(h.vpOverlapUav, false, `${h.label}: #victory-progress-pill overlaps UAV telemetry`);
       assert.equal(h.vpOverlapCmd, false, `${h.label}: #victory-progress-pill overlaps #cmd-bar`);
+      assert.equal(h.paVisible, true, `${h.label}: #phase-announce must be visible for clearance audit`);
+      assert.equal(h.camOverlapPhase, false, `${h.label}: #cam3d-bar overlaps/too close (<6px) to #phase-announce (gapY=${h.camPhaseGapY})`);
+      assert.equal(h.radioVisible, true, `${h.label}: #radio-comms-banner must be visible for clearance audit`);
+      assert.equal(h.radioOverlapRole, false, `${h.label}: #radio-comms-banner overlaps .cbar-role-head`);
+      assert.equal(h.radioOverlapCbar, false, `${h.label}: #radio-comms-banner overlaps #center-ability-bar`);
       assert.equal(h.hqTitleCostOverlap, false, `${h.label}: Satellite title overlaps 25 ОЧ cost badge`);
       assert.ok(h.smokeBtnCount <= 1, `${h.label}: duplicate Smoke buttons (${h.smokeBtnCount})`);
       assert.ok(h.tabBtnCount <= 1, `${h.label}: duplicate Tab buttons (${h.tabBtnCount})`);
