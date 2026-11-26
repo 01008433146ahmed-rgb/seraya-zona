@@ -1311,9 +1311,19 @@ button, select {
 
 .hq-btn-title-wrap {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
+  flex: 1 1 auto;
   min-width: 0;
+  text-align: left;
+}
+
+.hq-btn-name {
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  line-height: 1.15;
 }
 
 .hq-hotkey-badge {
@@ -7316,9 +7326,10 @@ button, select {
 
 .hq-btn-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
+  width: 100%;
 }
 
 .hq-cost-tag {
@@ -7331,6 +7342,8 @@ button, select {
   border: 1px solid rgba(251, 191, 36, 0.55);
   color: #fde68a;
   flex-shrink: 0;
+  white-space: nowrap;
+  align-self: flex-start;
 }
 
 .hq-cost-tag.insufficient {
@@ -9093,7 +9106,9 @@ button, select {
     max-width: 76px;
   }
   #cmd-bar #btn-deploy-vanguard {
-    max-width: 108px;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
   }
 }
 
@@ -9118,9 +9133,20 @@ button, select {
 
 @media (max-width: 1420px) {
   #hq-strip {
-    width: 148px;
+    width: 164px;
     padding: 6px;
     gap: 6px;
+  }
+  #hq-strip .hq-btn {
+    padding: 5px 6px;
+  }
+  #hq-strip .hq-btn-top {
+    font-size: 10px;
+    gap: 4px;
+  }
+  #hq-strip .hq-cost-tag {
+    font-size: 9px;
+    padding: 1px 4px;
   }
   #sidebar {
     width: 266px;
@@ -9134,18 +9160,29 @@ button, select {
     width: 218px !important;
   }
   #center-ability-bar {
-    right: 238px !important;
-    bottom: 72px !important;
-    max-width: calc(100% - 248px) !important;
+    left: 8px !important;
+    right: 184px !important;
+    bottom: 68px !important;
+    max-width: calc(100% - 192px) !important;
     gap: 4px !important;
     padding: 4px 6px !important;
   }
+  #center-ability-bar .cbar-btn-row {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
   #center-ability-bar .cbar-btn {
-    min-width: 92px;
+    min-width: 76px;
     padding: 4px 7px;
   }
   #center-ability-bar .cbar-main {
-    font-size: 10.5px;
+    font-size: 10px;
+  }
+  #victory-progress-pill {
+    max-width: min(420px, calc(100% - 260px));
+    padding: 3px 8px 3px 5px;
+    gap: 6px;
+    font-size: 10px;
   }
   .tseq-pill {
     font-size: 10.5px;
@@ -9331,9 +9368,9 @@ button, select {
 
 #title-screen.fp-panorama-screen .fp-steel-logo {
   margin: 0;
-  font-size: clamp(22px, 1.9vw, 27px) !important;
+  font-size: clamp(20px, 1.72vw, 26px) !important;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.05em;
   line-height: 1.08;
   text-transform: uppercase;
   background: none !important;
@@ -9751,21 +9788,33 @@ button, select {
    ═══════════════════════════════════════════════════════════════════════════ */
 #initiative-strip {
   position: absolute;
-  left: 50%;
-  bottom: 34px;
-  transform: translateX(-50%);
+  left: 8px;
+  right: 184px;
+  bottom: 32px;
+  margin: 0 auto;
+  width: fit-content;
   z-index: 25;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px 6px;
   border-radius: 8px;
   background: rgba(8, 13, 21, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.42);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
   backdrop-filter: blur(8px);
-  max-width: calc(100% - 220px);
+  max-width: calc(100% - 196px);
+  overflow: hidden;
   pointer-events: auto;
+}
+
+#game-screen.conveyor-5step-active #cam3d-bar {
+  top: 40px !important;
+  bottom: auto !important;
+  left: 10px !important;
+  max-width: calc(100% - 20px);
 }
 
 #initiative-strip.hidden {
@@ -9773,7 +9822,31 @@ button, select {
 }
 
 #game-screen.conveyor-5step-active .center-ability-bar {
-  bottom: 78px;
+  bottom: 68px !important;
+}
+
+@media (max-width: 1420px) {
+  #initiative-strip {
+    left: 6px;
+    right: 178px;
+    max-width: calc(100% - 184px);
+    padding: 3px 5px;
+    gap: 3px;
+  }
+  .init-tact-step {
+    padding: 3px 5px !important;
+    gap: 3px !important;
+    font-size: 9.5px !important;
+  }
+  .init-tact-badge {
+    padding: 0px 3.5px !important;
+    font-size: 8.5px !important;
+  }
+  .init-next-tact-btn {
+    padding: 3px 6px !important;
+    font-size: 9.5px !important;
+    white-space: nowrap !important;
+  }
 }
 
 #game-screen.enemy-turn-active #initiative-strip {

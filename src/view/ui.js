@@ -974,6 +974,10 @@ export class UIManager {
       }
       const devUnlockBtn = this._el('title-dev-unlock-btn');
       if (devUnlockBtn) {
+        const showDevBtn =
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search || '').get('dev') === '1';
+        devUnlockBtn.classList.toggle('hidden', !showDevBtn);
         devUnlockBtn.textContent = t(lang, devFreeUnlocked ? 'menu.dev_unlock_on' : 'menu.dev_unlock_off');
         devUnlockBtn.classList.toggle('active-toggle', devFreeUnlocked);
         devUnlockBtn.setAttribute('aria-pressed', String(devFreeUnlocked));
@@ -3332,10 +3336,8 @@ export class UIManager {
     const hqAside = this._el('hq-strip');
     this._el('hq-title').textContent = t(lang, 'hq.title');
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
-    const tactState = uiState?.tactState || null;
-    const hqDimmedByTact = Boolean(tactState?.enabled && tactState.mode !== 'free' && (Number(tactState.currentTact) || 1) >= 3);
     if (hqAside) {
-      hqAside.classList.toggle('hq-strip-dimmed', hqDimmedByTact);
+      hqAside.classList.remove('hq-strip-dimmed');
     }
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     const commsOnline =
@@ -3343,15 +3345,13 @@ export class UIManager {
       (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
 
     // Block 2: HoMM3-style Field HQ "Castle" Turn Slot (1/1 -> 0/1) & Finite Supply Budget ("Золото штаба")
+    // Step 6.1: Decoupled from Tact number — active from Turn 1 in ANY tact!
     const hommHq = getHommHqState(state);
     const slotPill = this._el('hq-slot-pill');
     if (slotPill) {
       if (!commsOnline) {
         slotPill.className = 'hq-slot-pill offline';
         slotPill.textContent = t(lang, 'homm.hq_slot_offline');
-      } else if (hqDimmedByTact) {
-        slotPill.className = 'hq-slot-pill spent';
-        slotPill.textContent = t(lang, 'tact.hq_dimmed_breach', { n: tactState.currentTact });
       } else if (hommHq.ordersLeft >= 1) {
         slotPill.className = 'hq-slot-pill ready';
         slotPill.textContent = t(lang, 'homm.hq_slot_ready', { cur: hommHq.ordersLeft, max: hommHq.maxOrdersPerTurn });
@@ -3382,9 +3382,7 @@ export class UIManager {
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
       const cost = getHqOrderCost(def.id);
       const armed = state.activeActionMode === def.actionMode;
-      const allowedInTact = isHommHqAllowedInTact(def.id, tactState);
       const canUse =
-        allowedInTact &&
         commsOnline &&
         hommHq.ordersLeft >= 1 &&
         hommHq.supplyPoints >= cost &&
@@ -3395,12 +3393,6 @@ export class UIManager {
       let statusText = t(lang, 'hq.no_charges');
       if (!commsOnline) {
         statusText = t(lang, 'hq.comms_disrupted');
-      } else if (!allowedInTact) {
-        statusText = def.id === 'hq_satellite'
-          ? t(lang, 'tact.hq_only_tact1')
-          : hqDimmedByTact
-            ? t(lang, 'tact.hq_dimmed_breach', { n: tactState?.currentTact || 3 })
-            : t(lang, 'tact.hq_only_tact2');
       } else if (slot.charges <= 0) {
         statusText = t(lang, 'hq.no_charges');
       } else if (slot.cooldownLeft > 0) {
@@ -3418,11 +3410,11 @@ export class UIManager {
       btn.disabled = !canUse && !armed;
       btn.classList.toggle('armed', armed);
       btn.classList.toggle('hq-ready', isReady);
-      btn.classList.toggle('hq-tact-locked', !allowedInTact);
+      btn.classList.remove('hq-tact-locked');
       btn.dataset.hotkey = hk;
       btn.innerHTML = `
         <div class="hq-btn-top">
-          <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span>${t(lang, def.nameKey)}</span></span>
+          <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
           <span class="hq-cost-tag ${hommHq.supplyPoints < cost ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
         </div>
         <div class="hq-btn-sub" style="${!commsOnline ? 'color:#ff7676' : ''}">${statusText}</div>
@@ -4250,22 +4242,7 @@ export class UIManager {
     if (centerBar) {
       const isHiddenMode = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive);
       const specs = isHiddenMode ? [] : [...buildCenterAbilityBarSpecs(state, u, uiState)];
-      if (!isHiddenMode && (u.typeId === 'mor' || u.typeId === 'inf' || u.typeId === 'ass')) {
-        const smRange = getSmokeRange(state, u);
-        const smReady = canUseSmoke(state, u);
-        const smCd = Math.max(0, Number(u.smokeCooldown) || 0);
-        specs.push({
-          id: 'smoke',
-          labelText: smCd > 0
-            ? t(lang, 'action.smoke_cd', { cd: smCd })
-            : t(lang, 'action.smoke', { min: smRange?.minRange ?? 1, max: smRange?.maxRange ?? 2 }),
-          labelKey: 'action.smoke',
-          apCost: GAME_CONSTANTS.SMOKE_AP_COST || 1,
-          cls: 'cbar-btn-smoke',
-          active: state.activeActionMode === 'smoke',
-          disabled: !smReady && state.activeActionMode !== 'smoke'
-        });
-      }
+      const conveyor5Active = Boolean(uiState?.tactState?.enabled && uiState.tactState.mode !== 'free');
       const readySquadCount = typeof uiState?.readySquadCount === 'number'
         ? uiState.readySquadCount
         : getAliveUnits(state, 'player').filter((pu) => {
@@ -4277,7 +4254,7 @@ export class UIManager {
         : 0;
       const totalQueueCount = readySquadCount > 0 ? readySquadCount : cleanupSquadCount;
       const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
-      if ((!specs.length && totalQueueCount <= 0) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && totalQueueCount <= 0) || isHiddenMode) {
+      if ((!specs.length && (conveyor5Active || totalQueueCount <= 0)) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && (conveyor5Active || totalQueueCount <= 0)) || isHiddenMode) {
         centerBar.classList.add('hidden');
         if (isHiddenMode) centerBar.innerHTML = '';
       } else {
@@ -4354,26 +4331,27 @@ export class UIManager {
           btnRow.appendChild(btn);
         }
 
-        // Bottom order-bar Next Squad / Cleanup button:
-        //   Round 1 (`readySquadCount > 0`): `След. отряд (N) [Tab]`
-        //   Round 2 (`readySquadCount === 0 && cleanupSquadCount > 0`): muted `Доводка (M) [Tab]`
-        const nextBtn = document.createElement('button');
-        nextBtn.type = 'button';
-        nextBtn.id = 'cbar-next-squad';
-        const isCleanupMode = readySquadCount <= 0 && cleanupSquadCount > 0;
-        const canCycle = readySquadCount > 0 || cleanupSquadCount > 0;
-        nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled' : ''}`;
-        nextBtn.disabled = !canCycle;
-        const nextLbl = isCleanupMode
-          ? t(lang, 'cbar.cleanup_squad', { n: cleanupSquadCount })
-          : t(lang, 'cbar.next_squad', { n: readySquadCount });
-        nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${nextLbl}</span></span>`;
-        nextBtn.addEventListener('click', () => {
-          if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
-          this.handlers.onUiClick?.();
-          this.handlers.onCycleActiveUnit?.();
-        });
-        btnRow.appendChild(nextBtn);
+        // Step 6.1: Omit duplicate Next Squad [Tab] row over #initiative-strip in 5-tact conveyor mode;
+        // keep a single compact non-duplicate Next Squad / Cleanup button in Free mode (no conveyor strip).
+        if (!conveyor5Active) {
+          const nextBtn = document.createElement('button');
+          nextBtn.type = 'button';
+          nextBtn.id = 'cbar-next-squad';
+          const isCleanupMode = readySquadCount <= 0 && cleanupSquadCount > 0;
+          const canCycle = readySquadCount > 0 || cleanupSquadCount > 0;
+          nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled' : ''}`;
+          nextBtn.disabled = !canCycle;
+          const nextLbl = isCleanupMode
+            ? t(lang, 'cbar.cleanup_squad', { n: cleanupSquadCount })
+            : t(lang, 'cbar.next_squad', { n: readySquadCount });
+          nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${nextLbl}</span></span>`;
+          nextBtn.addEventListener('click', () => {
+            if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
+            this.handlers.onUiClick?.();
+            this.handlers.onCycleActiveUnit?.();
+          });
+          btnRow.appendChild(nextBtn);
+        }
 
         centerBar.appendChild(btnRow);
       }
