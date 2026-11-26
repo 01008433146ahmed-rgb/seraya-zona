@@ -355,12 +355,19 @@ export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall con
 export const BUILDING_CUTAWAY_RADIUS_TILES = 0.0; // Strictly 1 exact tile under cursor (+ active player squad tile)
 export const BUILDING_CUTAWAY_HYSTERESIS_TILES = 0.0; // Instant grow-back when cursor leaves the tile
 
+const AIR_OR_STATIC_NO_CUT_TYPES = new Set(['rec', 'uav', 'sat', 'hel', 'bmb', 'aid', 'hq_bunker', 'for']);
+
 /**
  * Pure XCOM-style Building Cutaway evaluator (Node-testable & used at 60 FPS by renderer3d):
- * Step 4 Monolithic Architecture Rule:
- *   - In default `'auto'` mode, city blocks & 3D buildings stay strictly monolithic (`cutFactor === 0`)
- *     at turn start, around active squads, and on recon drone selection (zero x-ray shimmer!).
- *   - Only explicit user toggle `mode === 'always_low'` (hotkey X) lowers buildings to 0.45 m floorplan.
+ * Step 7.1 Local Front-Wall Cut Rule (`0` new sampler2D, preserves full Bakhmut skyline!):
+ *   - `'always_low'` (hotkey X): lowers all buildings to 0.45 m architectural floorplan.
+ *   - `'full'`: keeps every building strictly monolithic (`cutFactor === 0`).
+ *   - `'auto'` (default):
+ *       * When NO ground squad is selected (e.g. Turn 1 Recon Drone `rec`/`uav`), keeps all buildings
+ *         strictly monolithic (`cutFactor === 0`, `buildingXrayCount === 0`).
+ *       * When an active player GROUND squad is selected, locally lowers ONLY buildings directly
+ *         between the camera eye and the active squad / hovered cell (1–2 tile camera-ray cone),
+ *         so reachable movement tiles & alleys behind houses are visible without rotating the camera!
  */
 export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   const fullH = Math.max(BUILDING_CUTAWAY_HEIGHT, bldg?.fullHeight ?? 2.4);
@@ -368,7 +375,58 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   if (mode === 'always_low') {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'always_low' };
   }
-  return { cutFactor: 0, targetHeight: fullH, reason: mode === 'full' ? 'full' : 'monolithic' };
+  if (mode === 'full') {
+    return { cutFactor: 0, targetHeight: fullH, reason: 'full' };
+  }
+
+  const sel = ctx.selectedUnit || null;
+  const eye = ctx.cameraEye || null;
+  const isGroundSelected = ctx.isGroundSelected != null
+    ? Boolean(ctx.isGroundSelected)
+    : Boolean(sel && sel.alive && sel.team === 'player' && !AIR_OR_STATIC_NO_CUT_TYPES.has(sel.typeId));
+
+  if (!isGroundSelected || !sel || !bldg || !eye) {
+    return { cutFactor: 0, targetHeight: fullH, reason: 'monolithic' };
+  }
+
+  const S = TILE_WORLD_SIZE;
+  const bx = Number.isFinite(bldg.wx) ? bldg.wx : (bldg.gx + 0.5) * S;
+  const bz = Number.isFinite(bldg.wz) ? bldg.wz : (bldg.gy + 0.5) * S;
+
+  const isInFrontCone = (targetGx, targetGy, maxAheadTiles, maxSideTiles) => {
+    if (targetGx == null || targetGy == null) return false;
+    if (bldg.gx === targetGx && bldg.gy === targetGy) return true;
+    const distTiles = Math.hypot(bldg.gx - targetGx, bldg.gy - targetGy);
+    if (distTiles > maxAheadTiles + 0.4) return false;
+    const tx = (targetGx + 0.5) * S;
+    const tz = (targetGy + 0.5) * S;
+    const vx = eye[0] - tx;
+    const vz = eye[2] - tz;
+    const vLen = Math.hypot(vx, vz);
+    if (vLen < 1e-4) return false;
+    const dirX = vx / vLen;
+    const dirZ = vz / vLen;
+    const dx = (bx - tx) / S;
+    const dz = (bz - tz) / S;
+    const along = dx * dirX + dz * dirZ;
+    const perp = Math.abs(dx * (-dirZ) + dz * dirX);
+    return along > 0.15 && along <= maxAheadTiles && perp <= maxSideTiles;
+  };
+
+  // 1. Local camera-side cone (1–2 tiles) in front of the selected ground squad
+  if (isInFrontCone(sel.x, sel.y, 2.25, 1.25)) {
+    return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_unit' };
+  }
+
+  // 2. Local camera-side cone (1–2 tiles) in front of hovered cell when hovering near the tactical sector
+  const hov = ctx.hoverTile || null;
+  if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
+    if (isInFrontCone(hov.x, hov.y, 2.05, 1.05)) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_hover' };
+    }
+  }
+
+  return { cutFactor: 0, targetHeight: fullH, reason: 'monolithic' };
 }
 
 // ── Step 4: FPV Killcam Roof-Envelope & Ground Clearance Trajectory Math ───
@@ -1276,11 +1334,11 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Step 6.3 Overview Floor (e.g. 82mm Mortar):
-   * Gently zooms out ONLY if current/user distance is closer than `minDist` (default 62.0).
+   * Step 7.1 Overview Floor (e.g. 82mm Mortar):
+   * Gently zooms out ONLY if current/user distance is closer than `minDist` (default 46.0).
    * If the commander manually zoomed further out (e.g. 68.0, 88.0, 90.0), their exact distance is preserved!
    */
-  ensureOverviewDistance(minDist = 62.0) {
+  ensureOverviewDistance(minDist = 46.0) {
     const baseDist = Number.isFinite(this.userCameraDistance)
       ? this.userCameraDistance
       : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);

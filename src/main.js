@@ -117,7 +117,8 @@ import {
   canDeferToAmbushTact4,
   planSafeAutoSupplyTurn,
   applySafeTruckResupply,
-  evaluateSectorCollapseVictory
+  evaluateSectorCollapseVictory,
+  findRecommendedReconTile
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
@@ -230,6 +231,8 @@ export class GameLoop {
       moveCamMode: saved.moveCamMode || 'hq',
       smartHqAuto: saved.smartHqAuto !== false,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
+      roofCutMode: saved.buildingCutawayMode || 'auto',
+      recommendedReconTile: null,
       coverMagnetTile: null,
       vanguardDeployAvailable: false,
       supplyFollowAvailable: false,
@@ -790,6 +793,7 @@ export class GameLoop {
     const cur = this.uiState.buildingCutawayMode || 'auto';
     const next = order[(order.indexOf(cur) + 1) % order.length];
     this.uiState.buildingCutawayMode = next;
+    this.uiState.roofCutMode = next;
     this.profile = updateSavedSettings({ buildingCutawayMode: next });
     soundEngine.playUiClick();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
@@ -2555,15 +2559,15 @@ export class GameLoop {
   }
 
   /**
-   * Step 6.3 Overview Zoom for 82mm Mortar (`mor`):
-   * Smoothly pulls camera back to >= 62.0 ONLY when current/user distance is closer,
+   * Step 7.1 Overview Zoom for 82mm Mortar (`mor`):
+   * Smoothly pulls camera back to >= 46.0 ONLY when current/user distance is closer,
    * strictly preserving manual player zoom when already further out (e.g. 68.0, 88.0, 90.0)!
    */
   _applyUnitCameraDistance(unit) {
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d) return;
     if (unit && unit.typeId === 'mor') {
-      cam3d.ensureOverviewDistance?.(62.0);
+      cam3d.ensureOverviewDistance?.(46.0);
     } else {
       cam3d.restoreUserCameraDistance?.();
     }
@@ -5122,6 +5126,7 @@ export class GameLoop {
     this.uiState.moveCostMap = null;
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
+    this.uiState.recommendedReconTile = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
     initTacticalPickups(s);
     this.uiState.tacticalPickups = getActivePickups(s);
@@ -5330,6 +5335,8 @@ export class GameLoop {
     this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+    // Step 7.1: Turn-1 recommended recon point on nearest fog frontier for Recon Drone
+    this.uiState.recommendedReconTile = findRecommendedReconTile(s, su, reachable);
     const pri = CombatSystem.getPriorityTarget(s, su);
     if (pri) {
       const pv = CombatSystem.previewAttack(s, su, pri.x, pri.y);

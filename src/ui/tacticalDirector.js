@@ -741,6 +741,126 @@ export function getUnitCombatRoleBadge(typeId) {
   }
 }
 
+/**
+ * Step 7.1 Single-Line Action Prompt for the bottom-center Command Bar (`#cbar-action-prompt`),
+ * giving new players an unmistakable immediate instruction directly in their eye-line.
+ */
+export function getUnitActionPromptKey(state, unit) {
+  const mode = state?.activeActionMode || 'normal';
+  if (mode === 'hq_satellite') return 'cbar.prompt.hq_satellite';
+  if (mode === 'hq_artillery') return 'cbar.prompt.hq_artillery';
+  if (mode === 'hq_missile') return 'cbar.prompt.hq_missile';
+  if (!unit || !unit.alive) return null;
+  switch (unit.typeId) {
+    case 'rec':
+    case 'uav':
+    case 'sat':
+      return (state?.turn || 1) === 1 ? 'cbar.prompt.recon_t1' : 'cbar.prompt.recon';
+    case 'ass':
+    case 'inf':
+    case 'par':
+      return 'cbar.prompt.assault';
+    case 'mor':
+    case 'mrl':
+    case 'art':
+      return 'cbar.prompt.mortar';
+    case 'fpv':
+    case 'fpv_fiber':
+    case 'bmb':
+    case 'aid':
+      return 'cbar.prompt.fpv';
+    case 'eng':
+      return 'cbar.prompt.sappers';
+    case 'tnk':
+    case 'apc':
+    case 'ifv':
+    case 'atg':
+    case 'tec':
+      return 'cbar.prompt.armor';
+    default:
+      return 'cbar.prompt.support';
+  }
+}
+
+/**
+ * Step 7.1 Turn-1 Recon Waypoint Finder:
+ * For an active Recon Drone (`rec` / `uav`) on Turn 1, returns the best reachable tile on or right
+ * beside the nearest Fog of War edge ahead so a new player immediately sees where to fly first.
+ */
+export function findRecommendedReconTile(state, unit, moveTiles = null) {
+  if (!state || state.over || state.activeTeam !== 'player' || (state.turn || 1) !== 1) return null;
+  if (!unit || !unit.alive || unit.team !== 'player') return null;
+  if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return null;
+  if ((unit.ap || 0) < 1 || unit.moved || unit.acted) return null;
+
+  const fog = state.fog?.player;
+  if (!Array.isArray(fog) || !state.grid) return null;
+
+  const candidates = Array.isArray(moveTiles) && moveTiles.length > 0
+    ? moveTiles
+    : (MapEngine.getReachableTiles(state, unit) || []);
+  if (!candidates.length) return null;
+
+  // Estimate enemy center of mass (or opposite side of map) so recon advances forward
+  const W = state.width || 18;
+  const H = state.height || 14;
+  const enemies = getAliveUnits(state, 'enemy');
+  let aimX = W * 0.5;
+  let aimY = Math.max(1, Math.floor(H * 0.22));
+  if (enemies.length > 0) {
+    let sx = 0, sy = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      sx += enemies[i].x;
+      sy += enemies[i].y;
+    }
+    aimX = sx / enemies.length;
+    aimY = sy / enemies.length;
+  }
+
+  const def = getUnitType(unit.typeId);
+  const visR = Math.max(3, Math.min(5, def?.vision || 5));
+  let best = null;
+  let bestScore = -1e9;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (!c || !isInBounds(state, c.x, c.y)) continue;
+    if (c.x === unit.x && c.y === unit.y) continue;
+    const isFogTile = fog[c.y]?.[c.x] === 1;
+    let adjFog = false;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = c.x + dx, ny = c.y + dy;
+      if (isInBounds(state, nx, ny) && fog[ny]?.[nx] === 1) {
+        adjFog = true;
+        break;
+      }
+    }
+    // Count fog tiles revealed within visR around candidate
+    let revealsFog = 0;
+    for (let gy = Math.max(0, c.y - visR); gy <= Math.min(H - 1, c.y + visR); gy++) {
+      for (let gx = Math.max(0, c.x - visR); gx <= Math.min(W - 1, c.x + visR); gx++) {
+        if (Math.abs(gx - c.x) + Math.abs(gy - c.y) <= visR && fog[gy]?.[gx] === 1) {
+          revealsFog++;
+        }
+      }
+    }
+    if (revealsFog <= 0) continue;
+
+    // Prefer a tile right on the nearest fog frontier (in fog or adjacent to fog) along forward axis
+    const dFromUnit = Math.hypot(c.x - unit.x, c.y - unit.y);
+    const dToAim = Math.hypot(c.x - aimX, c.y - aimY);
+    const frontierBonus = isFogTile ? 28 : (adjFog ? 22 : 0);
+    // Slight preference for mid-flight edge (3..5 tiles forward) rather than deep suicide corner
+    const idealDistPenalty = Math.abs(dFromUnit - 3.6) * 3.5;
+    const score = revealsFog * 2.2 + frontierBonus - dToAim * 2.4 - idealDistPenalty;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x: c.x, y: c.y, revealsFogCount: revealsFog, isFogTile };
+    }
+  }
+  return best;
+}
+
 export const COVER_TERRAIN_SET = new Set([
   'building', 'ruins', 'trench', 'bunker', 'forest'
 ]);
@@ -2038,6 +2158,20 @@ export function isVehicle1ApTrappedUnderFire(state, unit) {
   return true;
 }
 
+export function isReconDrone1ApDoneInRound2(unit) {
+  if (!unit || !unit.alive) return false;
+  if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return false;
+  const rawAp = unit.ap || 0;
+  if (rawAp > 1 + 1e-6) return false;
+  const spentAny = Boolean(
+    unit.moved ||
+    unit.acted ||
+    unit.attacked ||
+    (unit.maxAp != null && rawAp < unit.maxAp - 1e-6)
+  );
+  return spentAny;
+}
+
 export function isCleanupReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
   if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
@@ -2056,6 +2190,8 @@ export function isCleanupReady(unit, state, uiState = {}) {
   const rawAp = unit.ap || 0;
   if (rawAp <= 0) return false;
   if (isPrimaryReady(unit, state, uiState)) return false;
+  // Step 7.1: Skip Recon Drone with 1 AP left in Round 2 after it already flew/scanned this turn
+  if (isReconDrone1ApDoneInRound2(unit)) return false;
   if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
   return hasMeaningfulActions(state, unit, uiState);
 }

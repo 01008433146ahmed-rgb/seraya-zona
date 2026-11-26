@@ -6846,7 +6846,7 @@ button, select {
 
 #radio-comms-banner {
   position: absolute;
-  bottom: 154px;
+  bottom: 184px;
   left: 16px;
   z-index: 42;
   display: inline-flex;
@@ -7069,7 +7069,7 @@ button, select {
 }
 
 #radio-comms-banner {
-    bottom: 162px;
+    bottom: 186px;
     left: 14px !important;
   }
   #turn-rhythm-bar {
@@ -8479,6 +8479,22 @@ button, select {
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.015em;
+}
+.cbar-action-prompt {
+  width: 100%;
+  text-align: center;
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: rgba(15, 22, 33, 0.94);
+  border: 1px solid rgba(226, 160, 40, 0.72);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cbar-btn-hold {
   border-color: rgba(56, 189, 248, 0.72);

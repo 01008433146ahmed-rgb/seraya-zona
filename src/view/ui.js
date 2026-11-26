@@ -13,6 +13,7 @@ import {
   shouldSkipSupplyTruckInQueue,
   shouldShowTileInfoCard,
   getUnitCombatRoleBadge,
+  getUnitActionPromptKey,
   getAutoBattleDoctrine,
   getEffectiveUnitTact,
   canUnitActInTact,
@@ -4322,6 +4323,16 @@ export class UIManager {
           roleEl.className = `role-combat-badge cbar-role-head role-tone-${cbarRole.tone}`;
           roleEl.textContent = t(lang, cbarRole.labelKey);
           centerBar.appendChild(roleEl);
+        }
+
+        // Step 7.1: Short high-contrast single-line action prompt directly in the player's eye-line
+        const promptKey = getUnitActionPromptKey(state, u);
+        if (promptKey) {
+          const promptEl = document.createElement('div');
+          promptEl.id = 'cbar-action-prompt';
+          promptEl.className = 'cbar-action-prompt';
+          promptEl.textContent = t(lang, promptKey);
+          centerBar.appendChild(promptEl);
         }
 
         // Post-salvo calm reminder for fire-support crews (`mor`, `fpv`, `fpv_fiber`, `atg`, `mrl`)

@@ -4860,7 +4860,7 @@ export class Renderer {
       occludedUnitIds: []
     };
 
-    // Step 2 Unmistakable Selection UX: pulsing golden ground ring under active unit + thin dashed anchor line to hoverTile!
+    // Step 7.1 Unmistakable Selection UX: pulsing tactical amber (#E2A028) ground ring under active unit!
     if (hasSelectedAlly) {
       const selLive = this.renderer3d.getUnitLiveTilePos?.(sel.uid);
       const sxTile = selLive ? selLive.x : sel.x;
@@ -4869,16 +4869,16 @@ export class Renderer {
       const selPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
       if (feetSp && feetSp.visible) {
         ctx.save();
-        const rX = 25 + selPulse * 6;
-        const rY = 12.5 + selPulse * 3;
-        ctx.strokeStyle = `rgba(250, 204, 21, ${(0.82 + 0.18 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 2.8;
+        const rX = 25 + selPulse * 6.5;
+        const rY = 12.5 + selPulse * 3.2;
+        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.86 + 0.14 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 3.0;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(254, 240, 138, ${(0.55 + 0.35 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.62 + 0.34 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -5061,9 +5061,7 @@ export class Renderer {
         }
       }
 
-      const bw = isSel ? 54 : (isEnemy ? 46 : 44);
-      const bx = Math.round(sp.x - bw * 0.5);
-      const by = Math.round(sp.y - 6);
+      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
       const unitPrimary = Boolean(
         !isEnemy &&
         !def?.staticObj &&
@@ -5081,22 +5079,34 @@ export class Renderer {
         !unitPrimary &&
         !unitCleanup
       );
-      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel;
-      if (dimOtherAlly) markerStats.dimmedAllyBadges++;
+      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit;
+      const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
+      const bw = isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 36 : 44));
+      const bx = Math.round(sp.x - bw * 0.5);
+      const by = Math.round(sp.y - 6);
+      if (dimOtherAlly) {
+        markerStats.dimmedAllyBadges++;
+        markerStats.dimmedAllyAlpha = unitExhausted ? 0.36 : 0.48;
+      }
+      if (hasSelectedAlly && !isEnemy && !isSel && isHoveredUnit) {
+        markerStats.hoveredAllyRestored = true;
+      }
       if (unitCleanup && !isSel) {
         markerStats.cleanupDimmedBadges = (markerStats.cleanupDimmedBadges || 0) + 1;
       }
       if (unitExhausted && !isSel) {
         markerStats.exhaustedDimmedBadges = (markerStats.exhaustedDimmedBadges || 0) + 1;
       }
-      const allyBadgeAlpha = isSel
+      const allyBadgeAlpha = (isSel || isHoveredUnit)
         ? 1.0
-        : (unitExhausted ? 0.38 : (unitCleanup ? 0.48 : (dimOtherAlly ? 0.62 : 1.0)));
+        : (dimOtherAlly ? (unitExhausted ? 0.36 : 0.48) : (unitExhausted ? 0.38 : (unitCleanup ? 0.48 : 1.0)));
 
       // Measure & collect full unit marker block into unified AABB plate solver (tag + HP bar + status chip + flasks + icons move cleanly as one unit!)
-      ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 14 : 18));
-      const tagH = 16;
+      ctx.font = compactDimAlly
+        ? '700 9.5px system-ui, -apple-system, sans-serif'
+        : '800 10.5px system-ui, -apple-system, sans-serif';
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 14 : (compactDimAlly ? 10 : 18)));
+      const tagH = compactDimAlly ? 14 : 16;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
       if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
@@ -5114,7 +5124,7 @@ export class Renderer {
           (isEnemy && Array.isArray(uiState?.suppressedTiles) && uiState.suppressedTiles.some((st) => st && st.x === u.x && st.y === u.y))
         )
       );
-      const showAllyAmbush = !isEnemy && (
+      const showAllyAmbush = !isEnemy && !compactDimAlly && (
         Boolean(u.ambushMode) ||
         Boolean(uiState.heldUnitIds?.has?.(u.uid)) ||
         Boolean(uiState.tactState?.ambushWaitIds?.has?.(u.uid)) ||
@@ -5136,7 +5146,7 @@ export class Renderer {
         statusPillBg = 'rgba(54, 24, 4, 0.95)';
         statusPillBorder = '#fbbf24';
         statusPillFg = '#fde047';
-      } else if (u.alive && (u.hp || 0) > 0 && u.armorShielded) {
+      } else if (!compactDimAlly && u.alive && (u.hp || 0) > 0 && u.armorShielded) {
         statusParts.push(t(lang, 'pill.armor_shielded'));
         statusPillBg = 'rgba(6, 46, 28, 0.95)';
         statusPillBorder = '#4ade80';
@@ -5162,12 +5172,11 @@ export class Renderer {
         this.renderer3d._fortressFlashes.delete(`${u.x},${u.y}`);
       }
 
-      const icoSz = lodIconFactor > 0.04 ? Math.round(16 * (0.62 + lodIconFactor * 0.42)) : 0;
+      const icoSz = lodIconFactor > 0.04 ? Math.round((compactDimAlly ? 13 : 16) * (0.62 + lodIconFactor * 0.42)) : 0;
       const drillPips = getUnitDrillPips(u);
-      const fl = (u.team === 'player' && !def?.staticObj) ? computeUnitFlaskMetrics(u) : null;
+      const fl = (u.team === 'player' && !def?.staticObj && !compactDimAlly) ? computeUnitFlaskMetrics(u) : null;
       const uArts = getUnitArtifacts(state, u.uid);
       const showLowAmmoIco = Boolean(!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && u.maxAmmo > 0 && (u.ammo || 0) <= 1);
-      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
 
       const leftCandidates = [bx - 1];
       const rightCandidates = [bx + bw + 1];
@@ -5178,7 +5187,7 @@ export class Renderer {
         rightCandidates.push(tagX + tagW);
         topCandidates.push(tagY);
         if (isSel && !isEnemy) topCandidates.push(tagY - 19);
-        if (!isEnemy && !def?.staticObj) bottomCandidates.push(by + 17);
+        if (!isEnemy && !def?.staticObj && !compactDimAlly) bottomCandidates.push(by + 17);
       }
       if (statusPillText && !uiState.cinemaDemoActive) {
         leftCandidates.push(statusPx);
@@ -5215,7 +5224,8 @@ export class Renderer {
           const oy = ry - plateTop;
           if (shiftDist > 6 && !uiState.cinemaDemoActive) {
             c.save();
-            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.65)' : (isSel ? 'rgba(250, 204, 21, 0.72)' : 'rgba(94, 234, 212, 0.45)');
+            if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
+            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.65)' : (isSel ? 'rgba(226, 160, 40, 0.85)' : 'rgba(94, 234, 212, 0.45)');
             c.lineWidth = 1.2;
             c.beginPath();
             c.moveTo(rx + plateW * 0.5, ry + plateH);
@@ -5226,11 +5236,13 @@ export class Renderer {
 
           c.save();
           c.translate(ox, oy);
+          if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
-            c.font = '800 10.5px system-ui, -apple-system, sans-serif';
+            c.font = compactDimAlly
+              ? '700 9.5px system-ui, -apple-system, sans-serif'
+              : '800 10.5px system-ui, -apple-system, sans-serif';
             if (isEnemy) {
               // Step 4: High-contrast obsidian outer halo so living enemies POP crisply over cover & late-turn cold haze!
               roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 5);
@@ -5241,15 +5253,22 @@ export class Renderer {
               c.strokeStyle = isSel ? '#fef08a' : '#ffe4e6';
               c.lineWidth = 1.8;
             } else {
+              if (isSel) {
+                roundRectPath(c, tagX - 2, tagY - 2, tagW + 4, tagH + 4, 5.5);
+                c.fillStyle = 'rgba(226, 160, 40, 0.28)';
+                c.fill();
+              }
               roundRectPath(c, tagX, tagY, tagW, tagH, 4);
-              c.fillStyle = unitExhausted ? 'rgba(30, 41, 59, 0.85)' : (isSel ? 'rgba(20, 94, 88, 0.98)' : 'rgba(15, 118, 110, 0.92)');
-              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#64748b' : '#5eead4');
-              c.lineWidth = isSel ? 2.5 : 1.25;
+              c.fillStyle = isSel
+                ? 'rgba(14, 22, 34, 0.98)'
+                : (unitExhausted ? 'rgba(30, 41, 59, 0.82)' : 'rgba(15, 76, 82, 0.88)');
+              c.strokeStyle = isSel ? '#E2A028' : (unitExhausted ? '#64748b' : '#5eead4');
+              c.lineWidth = isSel ? 2.6 : 1.15;
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ecfdf5'));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#ffffff' : (unitExhausted ? '#cbd5e1' : '#e2f8f5'));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
             c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
@@ -5265,14 +5284,14 @@ export class Renderer {
               c.lineTo(sp.x, cyCh - 1);
               c.lineTo(sp.x - 4, cyCh - 7);
               c.closePath();
-              c.fillStyle = '#facc15';
+              c.fillStyle = '#E2A028';
               c.strokeStyle = '#18181b';
               c.lineWidth = 1.2;
               c.fill();
               c.stroke();
             }
 
-            if (!isEnemy && !def?.staticObj) {
+            if (!isEnemy && !def?.staticObj && !compactDimAlly) {
               const maxApDots = Math.min(5, Math.max(1, Math.round(u.maxAp || def?.ap || 4)));
               const curApDots = Math.min(maxApDots, Math.max(0, Math.floor(u.ap || 0)));
               const dotGap = 6;
@@ -5291,7 +5310,7 @@ export class Renderer {
               if (!u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0) && (def?.damage || 0) > 0) {
                 c.beginPath();
                 c.arc(dotStartX + dotsW + 7, dotY, 2.5, 0, Math.PI * 2);
-                c.fillStyle = '#facc15';
+                c.fillStyle = '#E2A028';
                 c.fill();
               }
             }
@@ -5299,7 +5318,6 @@ export class Renderer {
           }
 
           c.save();
-          if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
           c.fillStyle = isEnemy ? 'rgba(6, 8, 14, 0.98)' : 'rgba(7, 12, 18, 0.92)';
           c.fillRect(bx - 1, by - 1, bw + 2, 8);
           const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
@@ -5453,15 +5471,75 @@ export class Renderer {
           h: th,
           alpha: 0.96,
           text: label,
-          bg: 'rgba(11, 16, 22, 0.94)',
-          border: u.team === 'player' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)',
-          fg: u.team === 'player' ? '#e8eef4' : '#fecaca',
+          bg: 'rgba(11, 16, 22, 0.95)',
+          border: u.team === 'player' ? (isSel ? '#E2A028' : 'rgba(56, 189, 248, 0.85)') : 'rgba(239, 68, 68, 0.88)',
+          fg: u.team === 'player' ? '#ffffff' : '#fecaca',
           font: 'bold 13px system-ui, -apple-system, sans-serif'
         });
       }
     }
 
     this._lastUnitMarkerStats = markerStats;
+
+    // 1a-rec. Step 7.1 Turn-1 Recommended Recon Waypoint Marker on nearest Fog edge (soft pulsing reticle, zero solid cyan fill!)
+    let reconTargetMarkerSnap = null;
+    const recRecT = uiState.recommendedReconTile;
+    if (
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      (state.activeActionMode || 'normal') === 'normal' &&
+      sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav') &&
+      recRecT && isInBounds(state, recRecT.x, recRecT.y)
+    ) {
+      const rSp = this.renderer3d.projectTileToScreen(state, recRecT.x, recRecT.y, 0.95);
+      if (rSp && rSp.visible) {
+        const rPulse = 0.5 + 0.5 * Math.sin(timeSec * 4.6);
+        const radX = 24 + rPulse * 6;
+        const radY = 12 + rPulse * 3;
+        ctx.save();
+        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.76 + 0.24 * rPulse).toFixed(2)})`;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.ellipse(rSp.x, rSp.y, radX, radY, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(0.55 + 0.35 * rPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(rSp.x - 9, rSp.y); ctx.lineTo(rSp.x - 3, rSp.y);
+        ctx.moveTo(rSp.x + 3, rSp.y); ctx.lineTo(rSp.x + 9, rSp.y);
+        ctx.moveTo(rSp.x, rSp.y - 6); ctx.lineTo(rSp.x, rSp.y - 2);
+        ctx.moveTo(rSp.x, rSp.y + 2); ctx.lineTo(rSp.x, rSp.y + 6);
+        ctx.stroke();
+        ctx.restore();
+
+        const recLbl = t(lang, 'hud.recon_target_marker');
+        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+        const rw = Math.ceil(ctx.measureText(recLbl).width + 14);
+        const rh = 18;
+        pushTextPlate({
+          id: `recon_target_${recRecT.x}_${recRecT.y}`,
+          kind: 'recon_waypoint',
+          priority: 81,
+          zOrder: 20,
+          canHide: false,
+          x: rSp.x - rw * 0.5,
+          y: rSp.y - radY - rh - 5,
+          w: rw,
+          h: rh,
+          alpha: 0.94,
+          text: recLbl,
+          bg: 'rgba(13, 20, 30, 0.94)',
+          border: '#E2A028',
+          fg: '#ffffff',
+          font: '800 10.5px system-ui, -apple-system, sans-serif',
+          lineWidth: 1.5
+        });
+        reconTargetMarkerSnap = { x: recRecT.x, y: recRecT.y, visible: true, label: recLbl };
+      }
+    }
 
     // 1a-mine. Pulsing yellow-red "МИНЫ" beacons routed through AABB plate solver!
     if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.grid)) {
@@ -7067,6 +7145,13 @@ export class Renderer {
       stepGridTileCount: ovCounts3d.stepGridTileCount || 0,
       victoryPillClearOfCmdBar,
       buildingXrayCount: this.renderer3d?._lastBuildingXrayCount ?? 0,
+      localWallCutCount: this.renderer3d?._lastLocalWallCutCount ?? 0,
+      roofCutMode: this.renderer3d?._lastRoofCutMode || uiState.roofCutMode || uiState.buildingCutawayMode || 'auto',
+      dimmedAllyBadges: markerStats.dimmedAllyBadges || 0,
+      dimmedAllyAlpha: markerStats.dimmedAllyAlpha ?? 1.0,
+      hoveredAllyRestored: Boolean(markerStats.hoveredAllyRestored),
+      reconTargetMarker: reconTargetMarkerSnap,
+      hqSatSolidFillTiles: ovCounts3d.hqSatSolidFillTiles || 0,
       occludedTileOutlinesDrawn: markerStats.occludedTileOutlinesDrawn || 0,
       occludedUnitIds: markerStats.occludedUnitIds || [],
       reconSolidGridTilesDrawn: ovCounts3d.reconSolidGridTilesDrawn || 0,
@@ -9167,23 +9252,45 @@ export class Renderer {
       const hh = TILE_H * 0.5;
       if (actMode === 'hq_satellite') {
         const r = 4;
+        const isInSat = (gx, gy) => isInBounds(state, gx, gy) && (Math.abs(gx - hov.x) + Math.abs(gy - hov.y)) <= r;
+        const fogP = state.fog?.player;
         for (let gy = Math.max(0, hov.y - r); gy <= Math.min(state.height - 1, hov.y + r); gy++) {
           for (let gx = Math.max(0, hov.x - r); gx <= Math.min(state.width - 1, hov.x + r); gx++) {
             const d = Math.abs(gx - hov.x) + Math.abs(gy - hov.y);
             if (d > r) continue;
             const p = this._tileToWorld(state, gx, gy);
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y - hh);
-            ctx.lineTo(p.x + hw, p.y);
-            ctx.lineTo(p.x, p.y + hh);
-            ctx.lineTo(p.x - hw, p.y);
-            ctx.closePath();
-            ctx.fillStyle = d === 0 ? 'rgba(34, 211, 238, 0.34)' : 'rgba(34, 211, 238, 0.14)';
-            ctx.fill();
-            if (d === r || d === 0) {
-              ctx.strokeStyle = d === 0 ? '#67e8f9' : 'rgba(34, 211, 238, 0.90)';
-              ctx.lineWidth = d === 0 ? 2.4 : 1.6;
-              ctx.setLineDash(d === 0 ? [] : [5, 4]);
+            // Step 7.1: Clean crisp outer perimeter edges only (ZERO solid cyan interior fill!)
+            ctx.strokeStyle = 'rgba(103, 232, 249, 0.94)';
+            ctx.lineWidth = 2.0;
+            ctx.setLineDash([6, 4]);
+            if (!isInSat(gx, gy - 1)) {
+              ctx.beginPath(); ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.stroke();
+            }
+            if (!isInSat(gx + 1, gy)) {
+              ctx.beginPath(); ctx.moveTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.stroke();
+            }
+            if (!isInSat(gx, gy + 1)) {
+              ctx.beginPath(); ctx.moveTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y); ctx.stroke();
+            }
+            if (!isInSat(gx - 1, gy)) {
+              ctx.beginPath(); ctx.moveTo(p.x - hw, p.y); ctx.lineTo(p.x, p.y - hh); ctx.stroke();
+            }
+            ctx.setLineDash([]);
+            if (d === 0) {
+              ctx.beginPath();
+              ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
+              ctx.closePath();
+              ctx.strokeStyle = '#67e8f9';
+              ctx.lineWidth = 2.2;
+              ctx.stroke();
+            }
+            const uHere = getUnitAt(state, gx, gy);
+            if (uHere && uHere.alive && uHere.team !== 'player' && (uHere.spotted || fogP?.[gy]?.[gx] === 0)) {
+              ctx.beginPath();
+              ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
+              ctx.closePath();
+              ctx.strokeStyle = '#E2A028';
+              ctx.lineWidth = 2.2;
               ctx.stroke();
             }
           }

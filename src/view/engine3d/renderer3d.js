@@ -2416,7 +2416,9 @@ export class Renderer3D {
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
     const hBlk = uiState.hoverBlockedTile || null;
     const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const recRecTile = !isHqMode && uiState.recommendedReconTile ? uiState.recommendedReconTile : null;
+    const recRecSig = recRecTile ? `${recRecTile.x},${recRecTile.y}` : '';
+    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -2434,6 +2436,7 @@ export class Renderer3D {
     let reconSolidGridTilesDrawn = 0;
     let reconPerimeterEdgesDrawn = 0;
     let blockedHoverOutlineDrawn = false;
+    let hqSatSolidFillTiles = 0;
 
     const isReconDroneSelected = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
 
@@ -2814,18 +2817,18 @@ export class Renderer3D {
       }
     }
 
-    // Step 2 Selected Allied Unit Golden Ring + Vertical Golden Chevron Marker (100% procedural geometry, 0 new sampler2D!)
+    // Step 7.1 Selected Allied Unit Tactical Amber (#E2A028) Pulsing Ground Ring + Beacon (0 new sampler2D!)
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-      const goldCol = [1.0, 0.85, 0.18];
-      const goldWarm = [1.0, 0.72, 0.12];
-      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.94, goldCol, 1, 0.24, 0.98));
-      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, goldWarm, 0, 0.18, 0.92));
-      // Vertical golden chevron beacon floating directly above selected unit
+      const amberCol = [0.886, 0.627, 0.157];
+      const amberBright = [1.0, 0.84, 0.42];
+      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.96, amberCol, 4.0, 0.14, 1.0));
+      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.06, 0.96));
+      // Vertical amber chevron beacon floating directly above selected unit
       const chevY = sy + 2.35;
-      batch.addBox(sx - 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, goldCol, { rotZ: -0.68, heat: 0.92 });
-      batch.addBox(sx + 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, goldCol, { rotZ: 0.68, heat: 0.92 });
-      batch.addBox(sx, chevY - 0.14, sz, 0.10, 0.28, 0.10, goldWarm, { heat: 0.85 });
+      batch.addBox(sx - 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, amberCol, { rotZ: -0.68, heat: 0.92 });
+      batch.addBox(sx + 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, amberCol, { rotZ: 0.68, heat: 0.92 });
+      batch.addBox(sx, chevY - 0.14, sz, 0.10, 0.28, 0.10, amberBright, { heat: 0.85 });
     }
 
     // Step 2 Counter-Battery Signatures (`cbSignatures`): Procedural Orange Diamond visible through Fog of War!
@@ -2921,23 +2924,48 @@ export class Renderer3D {
     }
 
     // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
-    //     Satellite = 4-tile cyan scan envelope | Artillery = 3x3 amber-orange box | Missile = crimson precision target
+    //     Step 7.1: Satellite = CLEAN crisp radius-4 outer perimeter contour + revealable target highlights (ZERO solid cyan fill!)
+    //     Artillery = 3x3 amber-orange box | Missile = crimson precision target
     if (isHqMode && hov && isInBounds(state, hov.x, hov.y)) {
       if (actMode === 'hq_satellite') {
         const r = 4;
-        const satCol = [0.22, 0.90, 1.0];
+        const satEdgeCol = [0.42, 0.94, 1.0];
+        const satTargetCol = [0.98, 0.68, 0.16];
+        const half = S * 0.49;
+        const thick = 0.062;
+        const isInSat = (gx, gy) => isInBounds(state, gx, gy) && (Math.abs(gx - hov.x) + Math.abs(gy - hov.y)) <= r;
+        const addSatEdge = (cx, y0, cz, sx, sz) => {
+          batch.addBox(cx, y0, cz, sx, 0.020, sz, satEdgeCol, { heat: 0.90 });
+        };
+
+        // Crisp center reticle (outline ONLY, zero solid cyan fill)
+        {
+          const [cwx, , cwz] = tileToWorld3D(hov.x, hov.y, 0);
+          const cy0 = getAboveFogY(hov.x, hov.y, 0.22);
+          batch.appendBuilder(buildTileOverlayQuad(cwx, cy0, cwz, S * 0.92, satEdgeCol, 1, 0.0, 1.0));
+        }
+
+        // Clean outer perimeter edges of Manhattan radius-4 diamond + revealable target markers inside
+        const cbSet = new Set(cbSigs.filter((c) => c && c.team !== 'player').map((c) => `${c.x},${c.y}`));
         for (let gy = Math.max(0, hov.y - r); gy <= Math.min(state.height - 1, hov.y + r); gy++) {
           for (let gx = Math.max(0, hov.x - r); gx <= Math.min(state.width - 1, hov.x + r); gx++) {
             const d = Math.abs(gx - hov.x) + Math.abs(gy - hov.y);
             if (d > r) continue;
             const [wx, , wz] = tileToWorld3D(gx, gy, 0);
-            const ay = getAboveFogY(gx, gy, 0.15);
-            if (d === 0) {
-              batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.05, wz, S * 0.98, [0.42, 0.96, 1.0], 0, 0.36, 1.0));
-            } else if (d === r) {
-              batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.03, wz, S, satCol, 1, 0.12, 0.95));
-            } else {
-              batch.appendBuilder(buildTileOverlayQuad(wx, ay, wz, S, satCol, 0, 0.14, 0.24));
+            const ay = getAboveFogY(gx, gy, 0.18);
+            if (!isInSat(gx, gy - 1)) addSatEdge(wx, ay, wz - half, S * 0.98, thick);
+            if (!isInSat(gx, gy + 1)) addSatEdge(wx, ay, wz + half, S * 0.98, thick);
+            if (!isInSat(gx - 1, gy)) addSatEdge(wx - half, ay, wz, thick, S * 0.98);
+            if (!isInSat(gx + 1, gy)) addSatEdge(wx + half, ay, wz, thick, S * 0.98);
+
+            // Highlight revealable targets / contacts (spotted enemies, CB/RER signatures, contested caches)
+            const unitHere = getUnitAt(state, gx, gy);
+            const isEnemyTarget = Boolean(unitHere && unitHere.alive && unitHere.team !== 'player' && (unitHere.spotted || fog?.[gy]?.[gx] === 0));
+            const isContactHere = cbSet.has(`${gx},${gy}`) || pickupSet.has(`${gx},${gy}`);
+            if (isEnemyTarget || isContactHere) {
+              batch.appendBuilder(
+                buildTileOverlayQuad(wx, ay + 0.04, wz, S * 0.90, isEnemyTarget ? [1.0, 0.32, 0.28] : satTargetCol, 4.0, 0.08, 1.0)
+              );
             }
           }
         }
@@ -2957,6 +2985,15 @@ export class Renderer3D {
         const ay = getAboveFogY(hov.x, hov.y, 0.18);
         batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.04, wz, S * 0.98, misCol, 0, 0.40, 1.0));
       }
+    }
+
+    // 6c. Step 7.1 Turn-1 Recommended Recon Waypoint Contour on nearest Fog edge (ZERO solid cyan fill!)
+    if (recRecTile && isReconDroneSelected && !isHqMode && !uiState.cinemaDemoActive && isInBounds(state, recRecTile.x, recRecTile.y)) {
+      const [rwx, , rwz] = tileToWorld3D(recRecTile.x, recRecTile.y, 0);
+      const ray = getAboveFogY(recRecTile.x, recRecTile.y, 0.20);
+      const recAccent = [0.92, 0.68, 0.20];
+      batch.appendBuilder(buildTileOverlayQuad(rwx, ray, rwz, S * 0.96, recAccent, 4.0, 0.0, 0.96));
+      batch.appendBuilder(buildTileOverlayQuad(rwx, ray + 0.02, rwz, S * 0.66, [0.46, 0.92, 1.0], 1, 0.0, 0.92));
     }
 
     // 7a. Depth-Tested Ground Move Path Ribbon (hugs terrain surface so 3D buildings naturally occlude hidden segments!)
@@ -3129,7 +3166,8 @@ export class Renderer3D {
       routeSegCount,
       reconSolidGridTilesDrawn,
       reconPerimeterEdgesDrawn,
-      blockedHoverOutlineDrawn
+      blockedHoverOutlineDrawn,
+      hqSatSolidFillTiles
     };
   }
 
@@ -3301,11 +3339,23 @@ export class Renderer3D {
       fpvStep.active ||
       duelStep.active
     );
-    const cutawayMode = forceFullBuildings ? 'full' : (uiState.buildingCutawayMode || 'auto');
+    const cutawayMode = forceFullBuildings ? 'full' : (uiState.roofCutMode || uiState.buildingCutawayMode || 'auto');
     const storyUnitForCut = storyStep.active && this._storyCam?.session?.unitId != null
       ? (state.units || []).find((u) => u && u.alive && u.uid === this._storyCam.session.unitId) || null
       : null;
     const selForCut = forceFullBuildings ? null : (storyUnitForCut || getSelectedUnit(state));
+    const selCutDef = selForCut ? UNIT_TYPES[selForCut.typeId] : null;
+    const isGroundSelectedForCut = Boolean(
+      selForCut &&
+      selForCut.alive &&
+      selForCut.team === 'player' &&
+      !selCutDef?.staticObj &&
+      selCutDef?.chassis !== 'air_low' &&
+      selCutDef?.chassis !== 'air_high' &&
+      selForCut.typeId !== 'rec' &&
+      selForCut.typeId !== 'uav' &&
+      selForCut.typeId !== 'sat'
+    );
     const hoverForCut = forceFullBuildings ? null : state.hoverTile;
     const fogForCut = state.fog?.player;
     const visibleUnitsForCut = forceFullBuildings
@@ -3315,6 +3365,7 @@ export class Renderer3D {
         );
     const cutDtSec = clamp((effDtMs || 16) * 0.001, 0.001, 0.08);
     let anyCutChanged = false;
+    let localWallCutCount = 0;
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
       const prevCut = b.currentCut;
@@ -3328,10 +3379,12 @@ export class Renderer3D {
           wasCut: b.wantCut,
           hoverTile: hoverForCut,
           selectedUnit: selForCut,
+          isGroundSelected: isGroundSelectedForCut,
           cameraEye: this.camera?.eyePos || null,
           visibleUnits: visibleUnitsForCut
         });
         b.wantCut = tgt.cutFactor > 0.5;
+        if (cutawayMode === 'auto' && b.wantCut) localWallCutCount++;
         const cutLambda = tgt.cutFactor > b.currentCut ? 14.0 : 12.5;
         b.currentCut = damp(b.currentCut, tgt.cutFactor, cutLambda, cutDtSec);
         if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
@@ -3348,6 +3401,8 @@ export class Renderer3D {
       buildingXrayCount++;
     }
     this._lastBuildingXrayCount = buildingXrayCount;
+    this._lastLocalWallCutCount = localWallCutCount;
+    this._lastRoofCutMode = cutawayMode;
     if (anyCutChanged) this._overlaySig = '';
 
     // Synchronize building fire & smoke anchors with cutaway height so NO fire/smoke ever floats in midair!
