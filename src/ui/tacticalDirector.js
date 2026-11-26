@@ -879,7 +879,11 @@ export function findRecommendedReconTile(state, unit, moveTiles = null) {
   }
 
   const def = getUnitType(unit.typeId);
-  const visR = Math.max(3, Math.min(5, def?.vision || 5));
+  // RC3 Fix: evaluate fog reveal strictly inside the real recon scanner radius (matching getReconRevealRadius),
+  // never placing "ТОЧКА РАЗВЕДКИ" onto an already-revealed tile with revealCount === 0 (e.g. Turn 2 after Satellite)!
+  let revealR = def?.reconRadius || GAME_CONSTANTS.RECON_REVEAL_RADIUS_FALLBACK || 4;
+  if ((unit.traits || []).includes('uav_master')) revealR += 1;
+  if (state?.weather === 'fog_wind' && def?.id !== 'sat') revealR = Math.max(2, revealR - 1);
   let best = null;
   let bestScore = -1e9;
 
@@ -896,16 +900,16 @@ export function findRecommendedReconTile(state, unit, moveTiles = null) {
         break;
       }
     }
-    // Count fog tiles revealed within visR around candidate
-    let revealsFog = 0;
-    for (let gy = Math.max(0, c.y - visR); gy <= Math.min(H - 1, c.y + visR); gy++) {
-      for (let gx = Math.max(0, c.x - visR); gx <= Math.min(W - 1, c.x + visR); gx++) {
-        if (Math.abs(gx - c.x) + Math.abs(gy - c.y) <= visR && fog[gy]?.[gx] === 1) {
-          revealsFog++;
+    // Count fog tiles revealed within actual recon radius around candidate
+    let revealCount = 0;
+    for (let gy = Math.max(0, c.y - revealR); gy <= Math.min(H - 1, c.y + revealR); gy++) {
+      for (let gx = Math.max(0, c.x - revealR); gx <= Math.min(W - 1, c.x + revealR); gx++) {
+        if (Math.abs(gx - c.x) + Math.abs(gy - c.y) <= revealR && fog[gy]?.[gx] === 1) {
+          revealCount++;
         }
       }
     }
-    if (revealsFog <= 0) continue;
+    if (revealCount <= 0) continue;
 
     // Prefer a tile right on the nearest fog frontier (in fog or adjacent to fog) along forward axis
     const dFromUnit = Math.hypot(c.x - unit.x, c.y - unit.y);
@@ -913,10 +917,10 @@ export function findRecommendedReconTile(state, unit, moveTiles = null) {
     const frontierBonus = isFogTile ? 28 : (adjFog ? 22 : 0);
     // Slight preference for mid-flight edge (3..5 tiles forward) rather than deep suicide corner
     const idealDistPenalty = Math.abs(dFromUnit - 3.6) * 3.5;
-    const score = revealsFog * 2.2 + frontierBonus - dToAim * 2.4 - idealDistPenalty;
+    const score = revealCount * 2.2 + frontierBonus - dToAim * 2.4 - idealDistPenalty;
     if (score > bestScore) {
       bestScore = score;
-      best = { x: c.x, y: c.y, revealsFogCount: revealsFog, isFogTile };
+      best = { x: c.x, y: c.y, revealCount, revealsFogCount: revealCount, revealRadius: revealR, isFogTile };
     }
   }
   return best;

@@ -170,13 +170,63 @@ interface GlobalEnv {
   localStorage?: Storage;
 }
 
-export function detectPlatformRuntime(env: GlobalEnv = (typeof window !== 'undefined' ? (window as unknown as GlobalEnv) : {})): PlatformRuntime {
-  if (env.__TAURI_INTERNALS__ || env.__TAURI__) {
-    return 'tauri-desktop';
+function createMemoryKvStore(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  const map = new Map<string, string>();
+  return {
+    getItem(k: string): string | null {
+      return map.has(k) ? map.get(k)! : null;
+    },
+    setItem(k: string, v: string): void {
+      map.set(String(k), String(v));
+    },
+    removeItem(k: string): void {
+      map.delete(String(k));
+    }
+  };
+}
+
+const _sharedMemLocal = createMemoryKvStore();
+const _sharedMemSession = createMemoryKvStore();
+
+export function getSafeLocalStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  if (typeof window === 'undefined') return _sharedMemLocal;
+  try {
+    const store = window.localStorage;
+    if (!store || typeof store.getItem !== 'function' || typeof store.setItem !== 'function') return _sharedMemLocal;
+    const probe = '__gz2026_storage_probe__';
+    store.setItem(probe, '1');
+    store.removeItem(probe);
+    return store;
+  } catch {
+    return _sharedMemLocal;
   }
-  const search = env.location?.search || '';
-  if (env.vkBridge || /(?:^|[?&])vk_(?:app_id|user_id|platform)=/i.test(search)) {
-    return 'vkplay-web';
+}
+
+export function getSafeSessionStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  if (typeof window === 'undefined') return _sharedMemSession;
+  try {
+    const store = window.sessionStorage;
+    if (!store || typeof store.getItem !== 'function' || typeof store.setItem !== 'function') return _sharedMemSession;
+    const probe = '__gz2026_storage_probe__';
+    store.setItem(probe, '1');
+    store.removeItem(probe);
+    return store;
+  } catch {
+    return _sharedMemSession;
+  }
+}
+
+export function detectPlatformRuntime(env: GlobalEnv = (typeof window !== 'undefined' ? (window as unknown as GlobalEnv) : {})): PlatformRuntime {
+  try {
+    if (env.__TAURI_INTERNALS__ || env.__TAURI__) {
+      return 'tauri-desktop';
+    }
+    const search = env.location?.search || '';
+    if (env.vkBridge || /(?:^|[?&])vk_(?:app_id|user_id|platform)=/i.test(search)) {
+      return 'vkplay-web';
+    }
+  } catch {
+    // Restricted sandbox frame fallback
   }
   return 'web-standalone';
 }
@@ -254,8 +304,14 @@ class IndexedDbStorageBackend implements StorageBackend {
     const out: Record<string, string> = {};
     const db = await this.openDb();
     if (!db) {
+      const safeStore = getSafeLocalStorage();
       for (const k of keys) {
-        const ls = typeof localStorage !== 'undefined' ? localStorage.getItem(k) : this.fallback.get(k) ?? null;
+        let ls: string | null = null;
+        try {
+          ls = safeStore.getItem(k);
+        } catch {
+          ls = this.fallback.get(k) ?? null;
+        }
         if (ls !== null) out[k] = ls;
       }
       return out;
@@ -281,8 +337,11 @@ class IndexedDbStorageBackend implements StorageBackend {
   async set(key: string, value: string): Promise<void> {
     const db = await this.openDb();
     if (!db) {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
-      else this.fallback.set(key, value);
+      try {
+        getSafeLocalStorage().setItem(key, value);
+      } catch {
+        this.fallback.set(key, value);
+      }
       return;
     }
     await new Promise<void>((resolve, reject) => {
@@ -317,16 +376,48 @@ export class VkPlayPlatformBridge {
     }
   }
 
+  sendIframeHandshake(): boolean {
+    if (typeof window === 'undefined') return false;
+    let inIframe = false;
+    try {
+      inIframe = Boolean(window.parent && window.parent !== window);
+    } catch {
+      inIframe = true;
+    }
+    if (!inIframe) return false;
+    const bridge = (window as unknown as GlobalEnv).vkBridge;
+    if (bridge && typeof bridge.send === 'function') return false;
+    try {
+      window.parent.postMessage({ handler: 'VKWebAppInit', params: {}, type: 'vk-connect' }, '*');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  notifySceneReady(): boolean {
+    if (typeof window !== 'undefined') {
+      const bridge = (window as unknown as GlobalEnv).vkBridge;
+      if (bridge && typeof bridge.send === 'function') {
+        bridge.send('VKWebAppInit').catch(() => {});
+        return true;
+      }
+    }
+    return this.sendIframeHandshake();
+  }
+
   async init(): Promise<{ runtime: PlatformRuntime; ok: boolean }> {
     if (this.initialized) return { runtime: this.runtime, ok: true };
-    if (this.runtime === 'vkplay-web' && typeof window !== 'undefined') {
+    if (typeof window !== 'undefined') {
       const bridge = (window as unknown as GlobalEnv).vkBridge;
-      if (bridge) {
+      if (bridge && typeof bridge.send === 'function') {
         try {
           await bridge.send('VKWebAppInit');
         } catch {
           // Graceful degradation if outside VK iframe shell
         }
+      } else {
+        this.sendIframeHandshake();
       }
     }
     this.initialized = true;

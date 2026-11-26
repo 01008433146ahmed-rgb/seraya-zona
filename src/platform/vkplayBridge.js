@@ -97,13 +97,55 @@ function decompressBytes(input) {
   }
   return new Uint8Array(out);
 }
-function detectPlatformRuntime(env = typeof window !== "undefined" ? window : {}) {
-  if (env.__TAURI_INTERNALS__ || env.__TAURI__) {
-    return "tauri-desktop";
+function createMemoryKvStore() {
+  const map = /* @__PURE__ */ new Map();
+  return {
+    isMemoryFallback: true,
+    getItem(k) {
+      return map.has(k) ? map.get(k) : null;
+    },
+    setItem(k, v) {
+      map.set(String(k), String(v));
+    },
+    removeItem(k) {
+      map.delete(String(k));
+    }
+  };
+}
+const _sharedMemoryLocalStorage = createMemoryKvStore();
+const _sharedMemorySessionStorage = createMemoryKvStore();
+function getSafeWebStorage(kind = "local") {
+  const fallback = kind === "session" ? _sharedMemorySessionStorage : _sharedMemoryLocalStorage;
+  if (typeof window === "undefined") return fallback;
+  try {
+    const store = kind === "session" ? window.sessionStorage : window.localStorage;
+    if (!store || typeof store.getItem !== "function" || typeof store.setItem !== "function") {
+      return fallback;
+    }
+    const probeKey = "__gz2026_storage_probe__";
+    store.setItem(probeKey, "1");
+    store.removeItem(probeKey);
+    return store;
+  } catch {
+    return fallback;
   }
-  const search = env.location?.search || "";
-  if (env.vkBridge || /(?:^|[?&])vk_(?:app_id|user_id|platform)=/i.test(search)) {
-    return "vkplay-web";
+}
+function getSafeLocalStorage() {
+  return getSafeWebStorage("local");
+}
+function getSafeSessionStorage() {
+  return getSafeWebStorage("session");
+}
+function detectPlatformRuntime(env = typeof window !== "undefined" ? window : {}) {
+  try {
+    if (env.__TAURI_INTERNALS__ || env.__TAURI__) {
+      return "tauri-desktop";
+    }
+    const search = env.location?.search || "";
+    if (env.vkBridge || /(?:^|[?&])vk_(?:app_id|user_id|platform)=/i.test(search)) {
+      return "vkplay-web";
+    }
+  } catch {
   }
   return "web-standalone";
 }
@@ -179,8 +221,14 @@ class IndexedDbStorageBackend {
     const out = {};
     const db = await this.openDb();
     if (!db) {
+      const safeStore = getSafeLocalStorage();
       for (const k of keys) {
-        const ls = typeof localStorage !== "undefined" ? localStorage.getItem(k) : this.fallback.get(k) ?? null;
+        let ls = null;
+        try {
+          ls = safeStore.getItem(k);
+        } catch {
+          ls = this.fallback.has(k) ? this.fallback.get(k) : null;
+        }
         if (ls !== null) out[k] = ls;
       }
       return out;
@@ -210,8 +258,11 @@ class IndexedDbStorageBackend {
   async set(key, value) {
     const db = await this.openDb();
     if (!db) {
-      if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
-      else this.fallback.set(key, value);
+      try {
+        getSafeLocalStorage().setItem(key, value);
+      } catch {
+        this.fallback.set(key, value);
+      }
       return;
     }
     await new Promise((resolve, reject) => {
@@ -228,11 +279,11 @@ class LocalStorageChunkBackend {
   fallback = /* @__PURE__ */ new Map();
   async get(keys) {
     const out = {};
+    const safeStore = getSafeLocalStorage();
     for (const k of keys) {
       let val = null;
       try {
-        if (typeof localStorage !== "undefined") val = localStorage.getItem(k);
-        else val = this.fallback.has(k) ? this.fallback.get(k) : null;
+        val = safeStore.getItem(k);
       } catch {
         val = this.fallback.has(k) ? this.fallback.get(k) : null;
       }
@@ -245,8 +296,7 @@ class LocalStorageChunkBackend {
       throw new Error(`Storage chunk exceeds ${VK_STORAGE_CHUNK_MAX_BYTES} bytes for key=${key}`);
     }
     try {
-      if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
-      else this.fallback.set(key, value);
+      getSafeLocalStorage().setItem(key, value);
     } catch {
       this.fallback.set(key, value);
     }
@@ -328,16 +378,61 @@ class VkPlayPlatformBridge {
     });
     return { runtime: this.runtime, storageBackend: this.storageBackendName };
   }
+  sendIframeHandshake(stage = "init") {
+    if (typeof window === "undefined") return false;
+    let inIframe = false;
+    try {
+      inIframe = Boolean(window.parent && window.parent !== window);
+    } catch {
+      inIframe = true;
+    }
+    if (!inIframe) {
+      updateDebugPlatformTelemetry({ inIframe: false });
+      return false;
+    }
+    const hasNativeBridge = Boolean(window.vkBridge && typeof window.vkBridge.send === "function");
+    let posted = false;
+    if (!hasNativeBridge) {
+      try {
+        window.parent.postMessage({ handler: "VKWebAppInit", params: {}, type: "vk-connect" }, "*");
+        posted = true;
+      } catch {
+      }
+    }
+    this._iframeInitCount = (this._iframeInitCount || 0) + (posted ? 1 : 0);
+    updateDebugPlatformTelemetry({
+      inIframe: true,
+      iframeInitSentCount: this._iframeInitCount,
+      lastIframeInitStage: stage
+    });
+    return posted;
+  }
+  notifySceneReady() {
+    this.syncRuntime();
+    if (typeof window !== "undefined") {
+      const bridge = window.vkBridge;
+      if (bridge && typeof bridge.send === "function") {
+        try {
+          bridge.send("VKWebAppInit").catch(() => {});
+        } catch {
+        }
+        return true;
+      }
+    }
+    return this.sendIframeHandshake("scene_ready");
+  }
   async init() {
     this.syncRuntime();
     if (this.initialized) return { runtime: this.runtime, storageBackend: this.storageBackendName, ok: true };
-    if (this.runtime === "vkplay-web" && typeof window !== "undefined") {
+    if (typeof window !== "undefined") {
       const bridge = window.vkBridge;
       if (bridge && typeof bridge.send === "function") {
         try {
           await bridge.send("VKWebAppInit");
         } catch {
         }
+      } else {
+        this.sendIframeHandshake("init");
       }
     }
     this.initialized = true;
@@ -630,8 +725,11 @@ export {
   compressBytes,
   crc32Bytes,
   crc32String,
+  createMemoryKvStore,
   decompressBytes,
   detectPlatformRuntime,
+  getSafeLocalStorage,
+  getSafeSessionStorage,
   updateDebugPlatformTelemetry,
   vkPlayBridge
 };

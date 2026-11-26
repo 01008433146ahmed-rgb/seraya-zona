@@ -5639,16 +5639,28 @@ export class Renderer {
       }
     }
 
-    // 1a-rec. Step 7.1 Turn-1 Recommended Recon Waypoint Marker on nearest Fog edge (soft pulsing reticle, zero solid cyan fill!)
+    // 1a-rec. Step 7.1 & RC3 Recommended Recon Waypoint Marker on nearest Fog edge (strictly requires live revealCount > 0!)
     let reconTargetMarkerSnap = null;
     const recRecT = uiState.recommendedReconTile;
+    let recLiveRevealCount = 0;
+    if (recRecT && isInBounds(state, recRecT.x, recRecT.y) && Array.isArray(state.fog?.player)) {
+      const rRad = Math.max(2, recRecT.revealRadius || 4);
+      for (let gy = Math.max(0, recRecT.y - rRad); gy <= Math.min(state.height - 1, recRecT.y + rRad); gy++) {
+        for (let gx = Math.max(0, recRecT.x - rRad); gx <= Math.min(state.width - 1, recRecT.x + rRad); gx++) {
+          if (Math.abs(gx - recRecT.x) + Math.abs(gy - recRecT.y) <= rRad && state.fog.player[gy]?.[gx] === 1) {
+            recLiveRevealCount++;
+          }
+        }
+      }
+    }
     if (
       !uiState.cinemaDemoActive &&
       !state.over &&
       state.activeTeam === 'player' &&
       (state.activeActionMode || 'normal') === 'normal' &&
       sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav') &&
-      recRecT && isInBounds(state, recRecT.x, recRecT.y)
+      recRecT && isInBounds(state, recRecT.x, recRecT.y) &&
+      recLiveRevealCount > 0
     ) {
       const rSp = this.renderer3d.projectTileToScreen(state, recRecT.x, recRecT.y, 0.95);
       if (rSp && rSp.visible) {
@@ -6461,10 +6473,12 @@ export class Renderer {
       this._reservePings = nextPings;
     }
 
-    // 1c-flank. Step 9: Persistent 1-turn `РЕЗЕРВ ВРАГА` sector-edge marker on flank entry!
+    // 1c-flank. Step 9 & RC3: Persistent 1-turn `РЕЗЕРВ ВРАГА` sector-edge marker on flank entry!
+    // Strictly suppressed while the initial arrival ping (`reservePingActive`) is on screen so two red plaques NEVER duplicate!
     let reserveFlankMarkerVisible = false;
     let reserveFlankMarkerLabel = '';
     if (
+      !reservePingActive &&
       !uiState.cinemaDemoActive &&
       !state.over &&
       state.reserveTriggered &&

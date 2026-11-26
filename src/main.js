@@ -483,6 +483,8 @@ export class GameLoop {
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
     this._startRenderLoop();
+    // RC3 VK Play: resend VKWebAppInit postMessage once scene/menu is mounted inside iframe
+    vkPlayBridge.notifySceneReady();
   }
 
   _tilePan(gx, gy) {

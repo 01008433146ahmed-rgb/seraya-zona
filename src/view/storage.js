@@ -8,6 +8,7 @@
 import {
   VK_STORAGE_CHUNK_MAX_BYTES,
   crc32String,
+  getSafeLocalStorage,
   updateDebugPlatformTelemetry,
   vkPlayBridge
 } from '../platform/vkplayBridge.js';
@@ -304,21 +305,22 @@ function sanitizeProfile(raw) {
 
 export function loadProfile() {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    const kv = getSafeLocalStorage();
+    if (!kv) {
       return sanitizeProfile(null);
     }
     // 1. Primary VK-chunked slot with CRC32 + automatic `_bak` failover
-    const chunked = readChunkedLocalSlot(window.localStorage, PROFILE_SLOT_PREFIX);
+    const chunked = readChunkedLocalSlot(kv, PROFILE_SLOT_PREFIX);
     if (chunked.ok && chunked.data) {
       return sanitizeProfile(chunked.data);
     }
     // 2. Seamless migration from legacy single-key storage
-    const rawStr = window.localStorage.getItem(STORAGE_KEY);
+    const rawStr = kv.getItem(STORAGE_KEY);
     if (!rawStr) {
       const legacy = sanitizeProfile(null);
-      const gfx = window.localStorage.getItem('gz2026_gfx_mode');
+      const gfx = kv.getItem('gz2026_gfx_mode');
       if (gfx === 'hd25d' || gfx === 'schematic') legacy.settings.graphicsMode = gfx;
-      const beg = window.localStorage.getItem('gz2026_beginner_mode');
+      const beg = kv.getItem('gz2026_beginner_mode');
       if (beg === '0' || beg === 'false') legacy.settings.beginnerMode = false;
       return legacy;
     }
@@ -332,11 +334,12 @@ export function loadProfile() {
 
 export function saveProfile(profile) {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
+    const kv = getSafeLocalStorage();
+    if (!kv) return false;
     const clean = sanitizeProfile(profile);
-    writeChunkedLocalSlot(window.localStorage, PROFILE_SLOT_PREFIX, clean);
+    writeChunkedLocalSlot(kv, PROFILE_SLOT_PREFIX, clean);
     // Keep legacy mirror for backward compatibility if compact
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
+    try { kv.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
     vkPlayBridge.syncRuntime();
     if (vkPlayBridge.runtime === 'vkplay-web') {
       vkPlayBridge.saveSlot('profile', clean).catch(() => {});
@@ -493,8 +496,9 @@ export function resetTutorialProgress() {
 const MAX_ACTIVE_MATCH_BYTES = 512 * 1024; // 512 KB quota safety ceiling for VK Play WebViews
 
 export function saveActiveMatch(serializedState, meta = {}) {
+  const kv = getSafeLocalStorage();
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
+    if (!kv) return false;
     if (!serializedState || typeof serializedState !== 'string') return false;
     if (serializedState.length > MAX_ACTIVE_MATCH_BYTES) return false;
     const payload = {
@@ -508,8 +512,8 @@ export function saveActiveMatch(serializedState, meta = {}) {
     const encoded = JSON.stringify(payload);
     if (encoded.length > MAX_ACTIVE_MATCH_BYTES) return false;
     // Write VK-compliant <= 4000B chunks + CRC32 + automatic backup mirror slot
-    writeChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX, payload);
-    try { window.localStorage.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
+    writeChunkedLocalSlot(kv, MATCH_SLOT_PREFIX, payload);
+    try { kv.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     vkPlayBridge.syncRuntime();
     if (vkPlayBridge.runtime === 'vkplay-web') {
       vkPlayBridge.saveSlot('active_match', payload).catch(() => {});
@@ -517,21 +521,22 @@ export function saveActiveMatch(serializedState, meta = {}) {
     return true;
   } catch {
     // Recover safely from QuotaExceededError without crashing gameplay
-    try { clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX); } catch (_) {}
-    try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
+    try { clearChunkedLocalSlot(kv, MATCH_SLOT_PREFIX); } catch (_) {}
+    try { kv?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return false;
   }
 }
 
 export function loadActiveMatch() {
+  const kv = getSafeLocalStorage();
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
+    if (!kv) return null;
     // 1. Primary VK-chunked slot with CRC32 + automatic failover to `_bak` slot on corrupted JSON
-    const chunked = readChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
+    const chunked = readChunkedLocalSlot(kv, MATCH_SLOT_PREFIX);
     let parsed = chunked.ok ? chunked.data : null;
     // 2. Legacy single-key fallback if present
     if (!parsed) {
-      const raw = window.localStorage.getItem(ACTIVE_MATCH_KEY);
+      const raw = kv.getItem(ACTIVE_MATCH_KEY);
       if (raw && raw.length <= MAX_ACTIVE_MATCH_BYTES) {
         parsed = JSON.parse(raw);
       }
@@ -540,14 +545,14 @@ export function loadActiveMatch() {
     // Validate inner serialized state JSON is non-corrupted before exposing to UI
     const inner = JSON.parse(parsed.stateJson);
     if (!inner || typeof inner !== 'object' || !Array.isArray(inner.grid)) {
-      clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
-      window.localStorage.removeItem(ACTIVE_MATCH_KEY);
+      clearChunkedLocalSlot(kv, MATCH_SLOT_PREFIX);
+      kv.removeItem(ACTIVE_MATCH_KEY);
       return null;
     }
     return parsed;
   } catch {
-    try { clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX); } catch (_) {}
-    try { window.localStorage?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
+    try { clearChunkedLocalSlot(kv, MATCH_SLOT_PREFIX); } catch (_) {}
+    try { kv?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return null;
   }
 }
@@ -558,9 +563,10 @@ export function hasActiveMatch() {
 
 export function clearActiveMatch() {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    clearChunkedLocalSlot(window.localStorage, MATCH_SLOT_PREFIX);
-    window.localStorage.removeItem(ACTIVE_MATCH_KEY);
+    const kv = getSafeLocalStorage();
+    if (!kv) return;
+    clearChunkedLocalSlot(kv, MATCH_SLOT_PREFIX);
+    kv.removeItem(ACTIVE_MATCH_KEY);
   } catch {
     // ignore storage errors
   }

@@ -11,6 +11,8 @@
 //   - Autoplay-policy safe in headless browsers & VK Play pause guards
 // ═══════════════════════════════════════════════════════════════════════
 
+import { getSafeLocalStorage } from '../platform/vkplayBridge.js';
+
 const STORAGE_KEY = 'gz2026_audio_buses_v2';
 
 const DEFAULT_VOLUMES = Object.freeze({
@@ -54,7 +56,8 @@ export class TacticalAudioEngine {
 
   _loadVolumes() {
     try {
-      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      const kv = getSafeLocalStorage();
+      const raw = kv ? kv.getItem(STORAGE_KEY) : null;
       if (raw) {
         const parsed = JSON.parse(raw);
         return {
@@ -72,8 +75,9 @@ export class TacticalAudioEngine {
 
   _saveVolumes() {
     try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.volumes));
+      const kv = getSafeLocalStorage();
+      if (kv) {
+        kv.setItem(STORAGE_KEY, JSON.stringify(this.volumes));
       }
     } catch {
       // Ignore storage quota / sandbox restrictions
