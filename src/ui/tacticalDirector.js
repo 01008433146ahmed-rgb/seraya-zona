@@ -48,6 +48,62 @@ const DRONE_EXEMPT_SET = new Set(DRONE_EXEMPT_TYPES);
 const SECOND_ECHELON_SET = new Set(SECOND_ECHELON_TYPES);
 const FIRE_SUPPORT_CREW_SET = new Set(FIRE_SUPPORT_CREW_TYPES);
 
+export function hasUnspottedEnemies(state) {
+  if (!state) return false;
+  const fog = state.fog?.player;
+  const enemies = getAliveUnits(state, 'enemy').filter((e) => e && e.alive && e.embarkedInId == null);
+  if (!enemies.length) return false;
+  return enemies.some(
+    (en) => !(en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true))
+  );
+}
+
+/**
+ * Step 7.2: Classify unit recovery verb for combat log & turn summary (outside src/core/):
+ *   - 'maintenance': UAVs / drones (`rec`, `uav`, `fpv`, `fpv_fiber`, `opt`, `bmb`, `aid`, `sat`, `usv`)
+ *   - 'repair': armor, vehicles, artillery, EW/support rigs (`tnk`, `apc`, `ifv`, `tec`, `mrl`, `mor`, `supply_truck`, `ew`, `rer_station`, `hel`)
+ *   - 'dressing': infantry, assault, sappers, ATGM, paratroops
+ */
+export function getFieldRecoveryVerbKind(unitOrType) {
+  const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
+  if (!typeId) return 'dressing';
+  if (
+    typeId === 'rec' ||
+    typeId === 'uav' ||
+    typeId === 'fpv' ||
+    typeId === 'fpv_fiber' ||
+    typeId === 'opt' ||
+    typeId === 'bmb' ||
+    typeId === 'aid' ||
+    typeId === 'sat' ||
+    typeId === 'usv'
+  ) {
+    return 'maintenance';
+  }
+  const def = getUnitType(typeId);
+  if (def && (def.category === 'drone' || def.category === 'recon' || def.chassis === 'uav_crew' || def.chassis === 'air_high')) {
+    return 'maintenance';
+  }
+  if (
+    typeId === 'tnk' ||
+    typeId === 'apc' ||
+    typeId === 'ifv' ||
+    typeId === 'tec' ||
+    typeId === 'mrl' ||
+    typeId === 'mor' ||
+    typeId === 'supply_truck' ||
+    typeId === 'ew' ||
+    typeId === 'rer_station' ||
+    typeId === 'hel'
+  ) {
+    return 'repair';
+  }
+  if (def && (CHASSIS[def.chassis]?.isVehicle || def.category === 'armor' || def.category === 'artillery' || def.category === 'air' || def.category === 'naval')) {
+    return 'repair';
+  }
+  return 'dressing';
+}
+
 export function isFireSupportCrew(unitOrType) {
   const typeId = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
   return FIRE_SUPPORT_CREW_SET.has(typeId);
@@ -222,6 +278,11 @@ export function computeInitiativeStripModel(state, tactState = null, uiState = {
     const readyUnits = unitsInStep.filter((u) => {
       if (st.num === 5) {
         return uiState?.rearSupplyAuto !== false && !isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
+      }
+      if (st.num === 1) {
+        if (!hasUnspottedEnemies(state)) return false;
+        if (tactState.tact1Exited && curTact !== 1) return false;
+        if ((u.typeId === 'rec' || u.typeId === 'uav') && isReconDroneDoneForPrimary(state, u)) return false;
       }
       if (_hasUidInCollection(heldSet, u.uid)) return false;
       if ((u.ap || 0) <= 0) return false;
@@ -969,7 +1030,9 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
   if (!pool.length) return null;
 
   const isReconType = (tId) => tId === 'rec' || tId === 'uav' || tId === 'sat';
-  const reconReady = pool.filter((u) => isReconType(u.typeId) && !u.acted && (u.battery == null || u.battery > 0));
+  const reconReady = hasUnspottedEnemies(state)
+    ? pool.filter((u) => isReconType(u.typeId) && !u.acted && (u.battery == null || u.battery > 0))
+    : [];
   if (reconReady.length > 0) {
     return sortSquadsByTacticalPriority(reconReady)[0] || reconReady[0];
   }
@@ -1980,6 +2043,7 @@ export function isReconDroneDoneForPrimary(state, unit) {
   if (!state || !unit || !unit.alive) return false;
   if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return false;
   if (unit.moved || unit.acted || unit.attacked) return true;
+  if (!hasUnspottedEnemies(state)) return true;
   const def = getUnitType(unit.typeId);
   const visR = Math.max(4, def?.vision || 5);
   const fog = state.fog?.player;
@@ -2187,11 +2251,13 @@ export function isCleanupReady(unit, state, uiState = {}) {
   const conveyorEnabled = uiState?.tactState?.enabled !== false;
   if (shouldSkipSupplyTruckInQueue(state, unit, { conveyorEnabled })) return false;
 
+  // Step 7.2: Recon Drone (`rec` / `uav`) NEVER enters Round 2 Cleanup at ANY remaining AP (1..4 AP).
+  // The commander can still click it manually at any time, but auto-queue/Tab never loops back to it.
+  if (unit.typeId === 'rec' || unit.typeId === 'uav') return false;
+
   const rawAp = unit.ap || 0;
   if (rawAp <= 0) return false;
   if (isPrimaryReady(unit, state, uiState)) return false;
-  // Step 7.1: Skip Recon Drone with 1 AP left in Round 2 after it already flew/scanned this turn
-  if (isReconDrone1ApDoneInRound2(unit)) return false;
   if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
   return hasMeaningfulActions(state, unit, uiState);
 }

@@ -118,7 +118,10 @@ import {
   planSafeAutoSupplyTurn,
   applySafeTruckResupply,
   evaluateSectorCollapseVictory,
-  findRecommendedReconTile
+  findRecommendedReconTile,
+  hasUnspottedEnemies,
+  isReconDroneDoneForPrimary,
+  getFieldRecoveryVerbKind
 } from './ui/tacticalDirector.js';
 import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
@@ -184,7 +187,8 @@ export class GameLoop {
       currentTact: 1,
       ambushWaitIds: new Set(),
       suppressedMap: new Map(),
-      runningTact5: false
+      runningTact5: false,
+      tact1Exited: false
     };
 
     this.profile = loadProfile();
@@ -648,6 +652,13 @@ export class GameLoop {
         onComplete: (skipped) => this._onFlyoverComplete(skipped)
       });
       if (started) {
+        if (typeof document !== 'undefined') {
+          const skipFlyBtn = document.getElementById('btn-skip-flyover');
+          if (skipFlyBtn) {
+            skipFlyBtn.textContent = t(this.state.lang || 'ru', 'flyover.skip_btn');
+            skipFlyBtn.classList.remove('hidden');
+          }
+        }
         if (wantAutoBattle) {
           this._autoBattle.pendingAfterFlyover = true;
           this._autoBattle.active = true;
@@ -979,6 +990,11 @@ export class GameLoop {
       if (!def || def.staticObj || u.typeId === 'supply_truck') return false;
       if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
       if (getEffectiveUnitTact(u, this._tactState?.ambushWaitIds) !== tactNum) return false;
+      if (tactNum === 1 && (u.typeId === 'rec' || u.typeId === 'uav')) {
+        if (this._isSkippingReconDrone(s, u)) return false;
+        if (isReconDroneDoneForPrimary(s, u)) return false;
+        if (this._tactState?.tact1Exited && Number(this._tactState?.currentTact) !== 1) return false;
+      }
       if (tactNum === 2 && u.acted && (u.ap || 0) <= 1) return false;
       return hasMeaningfulActions(s, u, ctx);
     });
@@ -992,16 +1008,12 @@ export class GameLoop {
       for (let n = cur + 1; n <= 4; n++) seq.push(n);
       return seq;
     }
-    // Step 6.3 Human player ring: [1 -> 3 -> 2 -> 4]
-    // Recon UAV sweeps fog first (clean perimeter contour, 0 building x-ray) -> Assault/Armor -> Fire Support (Mortar/FPV) -> Finisher!
-    const ring = [1, 3, 2, 4];
-    const idx = ring.indexOf(cur);
-    const startIdx = idx >= 0 ? idx : 0;
-    const ordered = [];
-    for (let step = 1; step < ring.length; step++) {
-      ordered.push(ring[(startIdx + step) % ring.length]);
-    }
-    return ordered;
+    // Step 7.2 Human player progression:
+    // From Tact 1 (Recon) -> [3, 2, 4]. Once Tact 1 is left, auto-queue NEVER loops back to Tact 1!
+    if (cur === 1) return [3, 2, 4];
+    if (cur === 3) return [2, 4];
+    if (cur === 2) return [4, 3];
+    return [3, 2];
   }
 
   _getAllConveyorActionableSquads(s) {
@@ -1180,20 +1192,15 @@ export class GameLoop {
     if (!s || !unit || !unit.alive) return false;
     if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return false;
     if ((unit.ap || 0) <= 0 || unit.acted || this._heldUnitIdsThisTurn?.has(unit.uid)) return true;
-    const fog = s.fog?.player;
-    const enemies = (s.units || []).filter((u) => u && u.alive && u.team !== 'player' && u.embarkedInId == null);
-    if (!enemies.length) return true;
-    const allAlreadyVisible = enemies.every(
-      (en) => en.spotted || (fog?.[en.y]?.[en.x] === 0 && en.concealedFor?.player !== true)
-    );
-    return allAlreadyVisible;
+    return !hasUnspottedEnemies(s);
   }
 
   /**
-   * Auto-select the opening squad at the start of Turn 1 and every new Player Turn (Step 6.3):
-   * Opens on Tact 1 (`Разведдрон`) whenever a live, active Recon UAV exists so reconnaissance sweeps the sector first
-   * (with clean perimeter contour, 0 solid grid, 0 building x-ray), then seamlessly flows [1 -> 3 -> 2 -> 4].
-   * If Recon UAV is dead or skipping, opens directly on Tact 3 (`Штурмовая группа` / vanguard).
+   * Auto-select the opening squad at the start of Turn 1 and every new Player Turn (Step 7.2):
+   * Opens on Tact 1 (`Разведдрон`) whenever a live, active Recon UAV exists AND unspotted enemies remain in fog,
+   * then seamlessly flows [1 -> 3 -> 2 -> 4] without ever returning to Tact 1 in Round 2.
+   * If all live enemies are already discovered (no hidden enemies in fog) or Recon UAV is dead,
+   * opens immediately on Tact 3 (`Штурмовая группа` / active ground squad).
    */
   _selectTurnStartSquad(s) {
     if (!s || s.over || s.activeTeam !== 'player') return null;
@@ -1213,20 +1220,26 @@ export class GameLoop {
         }
         this._tactState.currentTact = 1;
       } else {
-        // Step 6.3 Human player turn start: [1 -> 3 -> 2 -> 4]
+        // Step 7.2 Human player turn start: Tact 1 only while hidden enemies remain in fog; otherwise jump straight to Tact 3
+        this._tactState.tact1Exited = false;
         for (const tact of [1, 3, 2, 4]) {
           const pool = this._getActionableSquadsForTact(s, tact);
           if (pool.length > 0) {
             if (tact === 1) {
               const activeRecon = pool.filter((u) => !this._isSkippingReconDrone(s, u));
-              if (activeRecon.length === 0) continue;
+              if (activeRecon.length === 0) {
+                this._tactState.tact1Exited = true;
+                continue;
+              }
               this._tactState.currentTact = 1;
+              this._tactState.tact1Exited = false;
               const lead = pickFirstTurnSquad(s, activeRecon) || activeRecon[0];
               setSelectedUnit(s, lead.uid);
               setActionMode(s, 'normal');
               return lead;
             }
             this._tactState.currentTact = tact;
+            this._tactState.tact1Exited = true;
             const lead = pickFirstTurnSquad(s, pool) || pool[0];
             setSelectedUnit(s, lead.uid);
             setActionMode(s, 'normal');
@@ -1234,6 +1247,7 @@ export class GameLoop {
           }
         }
         this._tactState.currentTact = 3;
+        this._tactState.tact1Exited = true;
       }
     }
     const ready = this._getActionablePlayerSquads(s);
@@ -2559,18 +2573,14 @@ export class GameLoop {
   }
 
   /**
-   * Step 7.1 Overview Zoom for 82mm Mortar (`mor`):
-   * Smoothly pulls camera back to >= 46.0 ONLY when current/user distance is closer,
-   * strictly preserving manual player zoom when already further out (e.g. 68.0, 88.0, 90.0)!
+   * Step 7.2 Strict User Zoom Preservation:
+   * Camera ALWAYS preserves the commander's exact current zoom distance across ALL squads
+   * (including 82mm Mortar `mor`: 30 -> 30, 42 -> 42, 88 -> 88) — zero forced zoom-out jumps!
    */
-  _applyUnitCameraDistance(unit) {
+  _applyUnitCameraDistance(_unit) {
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d) return;
-    if (unit && unit.typeId === 'mor') {
-      cam3d.ensureOverviewDistance?.(46.0);
-    } else {
-      cam3d.restoreUserCameraDistance?.();
-    }
+    cam3d.restoreUserCameraDistance?.();
   }
 
   _cancelHqReturnTimer() {
@@ -2616,6 +2626,9 @@ export class GameLoop {
       this._tactState.mode === 'flexible'
     ) {
       const targetTact = getEffectiveUnitTact(cand, this._tactState.ambushWaitIds);
+      if (this._tactState.currentTact === 1 && targetTact !== 1) {
+        this._tactState.tact1Exited = true;
+      }
       if (targetTact >= 1 && targetTact <= 4) {
         this._tactState.currentTact = targetTact;
       }
@@ -2684,6 +2697,9 @@ export class GameLoop {
       }
       if (!next) return;
       const nextTact = getEffectiveUnitTact(next, this._tactState?.ambushWaitIds);
+      if (curTact === 1 && nextTact !== 1) {
+        this._tactState.tact1Exited = true;
+      }
       if (nextTact >= 1 && nextTact <= 4) {
         this._tactState.currentTact = nextTact;
       }
@@ -3190,13 +3206,21 @@ export class GameLoop {
       if (!isVisible) continue;
       const uDef = getUnitType(ev.typeId);
       if (ev.type === 'field_dressing' && (ev.healed || 0) > 0) {
-        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, '#4ade80', 0, 1700);
+        const verbKind = getFieldRecoveryVerbKind(ev.typeId);
+        const floatCol = verbKind === 'dressing' ? '#4ade80' : '#38bdf8';
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, floatCol, 0, 1700);
         const hasCharges = ev.dressingsAfter != null && ev.maxDressings != null;
+        const logKey =
+          verbKind === 'maintenance'
+            ? (hasCharges ? 'log.ev.field_maintenance_charges' : 'log.ev.field_maintenance')
+            : verbKind === 'repair'
+              ? (hasCharges ? 'log.ev.field_repair_self_charges' : 'log.ev.field_repair_self')
+              : (hasCharges ? 'log.ev.field_dressing_charges' : 'log.ev.field_dressing');
         this._pushCombatLog({
           x: ev.x,
           y: ev.y,
-          kind: 'heal',
-          key: hasCharges ? 'log.ev.field_dressing_charges' : 'log.ev.field_dressing',
+          kind: verbKind === 'dressing' ? 'heal' : 'repair',
+          key: logKey,
           params: {
             unitKey: uDef?.nameKey || ev.typeId,
             x: ev.x,
@@ -6428,7 +6452,7 @@ export class GameLoop {
     }
     if (!this.inGame || !this.state) return;
     if (this.renderer?.isPreBattleFlyoverActive?.()) {
-      if (e.code === 'Space' || e.code === 'Enter' || e.key === 'Escape') {
+      if (e.code === 'Space' || e.key === ' ' || e.code === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
         this.skipPreBattleFlyover();
       }
@@ -7514,6 +7538,7 @@ export class GameLoop {
     this._tactState.ambushWaitIds = new Set();
     this._tactState.suppressedMap = new Map();
     this._tactState.runningTact5 = false;
+    this._tactState.tact1Exited = false;
 
     this.uiState.tactState = this._tactState;
     this.uiState.conveyorMode = this._tactState.mode;
@@ -7539,6 +7564,7 @@ export class GameLoop {
     this._tactState.ambushWaitIds.clear();
     this._tactState.suppressedMap.clear();
     this._tactState.runningTact5 = false;
+    this._tactState.tact1Exited = false;
     this.uiState.suppressedTiles = [];
   }
 
@@ -7671,6 +7697,9 @@ export class GameLoop {
     setActionMode(s, 'normal');
 
     const curTact = Math.max(1, Math.min(4, Number(this._tactState.currentTact) || 1));
+    if (curTact === 1) {
+      this._tactState.tact1Exited = true;
+    }
     const scanOrder = this._getConveyorTactScanOrder(curTact);
     for (let i = 0; i < scanOrder.length; i++) {
       const nextTact = scanOrder[i];
