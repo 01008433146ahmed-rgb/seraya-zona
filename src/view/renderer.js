@@ -200,7 +200,7 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
   }
 
   const placed = [];
-  const gap = 3;
+  const defaultGap = 3;
   const isFree = (rx, ry, w, h, pad) => {
     const test = { x: rx, y: ry, w, h };
     for (let i = 0; i < hardObstacles.length; i++) {
@@ -219,6 +219,7 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
 
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i];
+    const gap = p.kind === 'target_avail' ? 4 : defaultGap;
     const base = clampPos(p.x, p.y, p.w, p.h);
 
     // If a secondary plate's natural anchor sits directly underneath the black hover aim card,
@@ -5624,6 +5625,8 @@ export class Renderer {
       const pulse = 0.78 + 0.22 * Math.sin(timeSec * 6.5);
       instantReachableCount = avail.length;
 
+      // Step 7.2: Deterministic vertical anti-overlap pass for red "В ПРИЦЕЛЕ" plaques (sort by Y, min gap 4px)
+      const targetAvailItems = [];
       for (let i = 0; i < avail.length; i++) {
         const tg = avail[i];
         const tTile = getTile(state, tg.x, tg.y);
@@ -5657,14 +5660,14 @@ export class Renderer {
             : tg.isLethal
               ? '#fde047'
               : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
-        pushTextPlate({
+        targetAvailItems.push({
           id: `target_avail_${tg.uid ?? `${tg.x}_${tg.y}`}`,
           kind: 'target_avail',
           priority: (isHovTg ? 108 : 97) + (tg.isLethal ? 3 : 0),
           zOrder: 26,
           canHide: !isHovTg,
-          x: topSp.x - tw * 0.5,
-          y: topSp.y - th * 0.5,
+          x: clamp(Math.round(topSp.x - tw * 0.5), 8, Math.max(8, this.viewW - tw - 8)),
+          y: clamp(Math.round(topSp.y - th * 0.5), 52, Math.max(52, this.viewH - th - 44)),
           w: tw,
           h: th,
           alpha: 0.98,
@@ -5675,6 +5678,38 @@ export class Renderer {
           font: 'bold 12px system-ui, -apple-system, sans-serif',
           stemTo: baseSp && baseSp.visible ? { x: baseSp.x, y: baseSp.y, col: tg.ewStatus === 'pierce' ? 'rgba(74, 222, 128, 0.85)' : `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`, dashed: false } : null
         });
+      }
+      if (targetAvailItems.length > 1) {
+        targetAvailItems.sort((a, b) => (a.y - b.y) || (a.x - b.x) || a.id.localeCompare(b.id));
+        const minGap = 4;
+        const minY = 52;
+        const maxBottomY = Math.max(100, this.viewH - 44);
+        for (let i = 1; i < targetAvailItems.length; i++) {
+          const cur = targetAvailItems[i];
+          let guard = 0;
+          let shifted = true;
+          while (shifted && guard++ < 12) {
+            shifted = false;
+            for (let j = 0; j < i; j++) {
+              const prev = targetAvailItems[j];
+              const xOverlap = cur.x < prev.x + prev.w + minGap && cur.x + cur.w + minGap > prev.x;
+              if (!xOverlap) continue;
+              const yOverlap = cur.y < prev.y + prev.h + minGap && cur.y + cur.h + minGap > prev.y;
+              if (yOverlap) {
+                const downY = prev.y + prev.h + minGap;
+                if (downY + cur.h <= maxBottomY) {
+                  cur.y = downY;
+                } else {
+                  cur.y = Math.max(minY, prev.y - cur.h - minGap);
+                }
+                shifted = true;
+              }
+            }
+          }
+        }
+      }
+      for (let i = 0; i < targetAvailItems.length; i++) {
+        pushTextPlate(targetAvailItems[i]);
       }
 
       // Show strict-priority fire denial reason ONLY on the single enemy currently hovered by cursor
@@ -7049,15 +7084,23 @@ export class Renderer {
     const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, hoverCardRect);
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
+    const targetAvailRects = [];
     let maxUnitPlateOffsetPx = 0;
     let maxPlateOffsetPx = 0;
     for (let i = 0; i < drawSortedPlates.length; i++) {
       const item = drawSortedPlates[i];
       item.plate.draw(ctx, item.rect.x, item.rect.y, item.shiftDist);
       drawnPlateRects.push(item.rect);
+      if (item.plate.kind === 'target_avail') targetAvailRects.push(item.rect);
       const sd = Number(item.shiftDist || 0);
       if (sd > maxPlateOffsetPx) maxPlateOffsetPx = sd;
       if (item.plate.kind === 'unit_plate' && sd > maxUnitPlateOffsetPx) maxUnitPlateOffsetPx = sd;
+    }
+    let targetAvailOverlaps = 0;
+    for (let i = 0; i < targetAvailRects.length; i++) {
+      for (let j = i + 1; j < targetAvailRects.length; j++) {
+        if (aabbIntersects(targetAvailRects[i], targetAvailRects[j], 3)) targetAvailOverlaps++;
+      }
     }
 
     // Draw Isolated Fixed Top EW Status Banner strictly below #victory-progress-pill (NEVER in AABB obstacles!)
@@ -7165,7 +7208,9 @@ export class Renderer {
       fpvClearance: this.renderer3d?._lastFpvClearanceTelemetry || null,
       terrainVisualMeta: this.renderer3d?._lastTerrainVisualMeta || null,
       uavTelemetryRect: this._lastUavTelemetryRect ? { ...this._lastUavTelemetryRect } : null,
-      lastAmbushIntercept: this._lastAmbushIntercept ? { ...this._lastAmbushIntercept } : null
+      lastAmbushIntercept: this._lastAmbushIntercept ? { ...this._lastAmbushIntercept } : null,
+      targetAvailCount: targetAvailRects.length,
+      targetAvailOverlaps
     };
     this._lastDebugOverlay = debugOverlay;
     if (typeof window !== 'undefined') window.__gzDebugOverlay = debugOverlay;

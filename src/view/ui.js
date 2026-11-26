@@ -19,7 +19,8 @@ import {
   canUnitActInTact,
   canDeferToAmbushTact4,
   computeInitiativeStripModel,
-  previewIdleRecovery
+  previewIdleRecovery,
+  getFieldRecoveryVerbKind
 } from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
@@ -4322,13 +4323,39 @@ export class UIManager {
           centerBar.appendChild(roleEl);
         }
 
-        // Step 7.1: Short high-contrast single-line action prompt directly in the player's eye-line
+        // Step 7.2: High-contrast active unit label (Name · AP · Ammo/Charge) + action hint directly above [Q]
         const promptKey = getUnitActionPromptKey(state, u);
         if (promptKey) {
           const promptEl = document.createElement('div');
           promptEl.id = 'cbar-action-prompt';
           promptEl.className = 'cbar-action-prompt';
-          promptEl.textContent = t(lang, promptKey);
+          const isHqPrompt = promptKey.startsWith('cbar.prompt.hq_');
+          const hintText = t(lang, promptKey);
+          if (isHqPrompt) {
+            promptEl.textContent = hintText;
+          } else {
+            const unitName = t(lang, def.nameKey);
+            const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
+            const apMax = u.maxAp ?? def.ap ?? 0;
+            const apLbl = t(lang, 'homm.flask_walk');
+            const parts = [unitName, `${apCur}/${apMax} ${apLbl}`];
+            if (u.maxAmmo != null && u.maxAmmo > 0) {
+              parts.push(`${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`);
+            } else if (u.maxBattery != null && u.maxBattery > 0) {
+              const batShort = lang === 'en' ? 'BAT' : 'Заряд';
+              parts.push(`${batShort} ${u.battery ?? 0}/${u.maxBattery}`);
+            }
+            const unitSpan = document.createElement('span');
+            unitSpan.className = 'cbar-prompt-unit';
+            unitSpan.textContent = parts.join(' · ');
+            const sepSpan = document.createElement('span');
+            sepSpan.className = 'cbar-prompt-sep';
+            sepSpan.textContent = ' — ';
+            const hintSpan = document.createElement('span');
+            hintSpan.className = 'cbar-prompt-hint';
+            hintSpan.textContent = hintText;
+            promptEl.append(unitSpan, sepSpan, hintSpan);
+          }
           centerBar.appendChild(promptEl);
         }
 
@@ -4720,7 +4747,16 @@ export class UIManager {
           if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
           if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
           if (rawParams.timeKey) resolved.time = t(lang, rawParams.timeKey);
-          return `<li>- ${t(lang, ev.key, resolved)}</li>`;
+          let summaryKey = ev.key;
+          if (summaryKey === 'summary.field_dressing' && typeof rawParams.unitKey === 'string') {
+            const mType = rawParams.unitKey.match(/^unit\.([a-z0-9_]+)\.name$/i);
+            if (mType) {
+              const verbKind = getFieldRecoveryVerbKind(mType[1]);
+              if (verbKind === 'maintenance') summaryKey = 'summary.field_maintenance';
+              else if (verbKind === 'repair') summaryKey = 'summary.field_repair_self';
+            }
+          }
+          return `<li>- ${t(lang, summaryKey, resolved)}</li>`;
         })
         .join('');
     }

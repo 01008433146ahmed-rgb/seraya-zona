@@ -5973,19 +5973,21 @@ button, select {
 /* ═══ PRE-BATTLE DRONE FLYOVER CINEMA MODE & SKIP PILL ═══ */
 .btn-skip-flyover {
   position: absolute;
-  right: 26px;
-  top: 26px;
+  right: 22px;
+  bottom: 22px;
+  top: auto;
   z-index: 52;
-  padding: 8px 16px;
-  background: rgba(12, 18, 26, 0.86);
-  color: #e8eef4;
-  border: 1px solid rgba(216, 178, 96, 0.58);
-  border-radius: 6px;
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  padding: 6px 13px;
+  background: rgba(10, 15, 22, 0.72);
+  color: rgba(232, 238, 244, 0.90);
+  border: 1px solid rgba(216, 178, 96, 0.44);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.025em;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(4px);
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 .btn-skip-flyover:hover {
@@ -8474,12 +8476,24 @@ button, select {
   border: 1px solid rgba(226, 160, 40, 0.72);
   color: #f8fafc;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.015em;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.cbar-prompt-unit {
+  color: #fde047;
+  font-weight: 800;
+}
+.cbar-prompt-sep {
+  color: #94a3b8;
+  font-weight: 700;
+}
+.cbar-prompt-hint {
+  color: #f1f5f9;
+  font-weight: 600;
 }
 .cbar-btn-hold {
   border-color: rgba(56, 189, 248, 0.72);
