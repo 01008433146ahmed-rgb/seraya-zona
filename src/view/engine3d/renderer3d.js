@@ -2190,6 +2190,74 @@ export class Renderer3D {
     return this.camera.projectToScreen(wx, wy + yOffset, wz, this.viewW, this.viewH);
   }
 
+  /**
+   * Step 6.3 Building Occlusion Test (0 shader samplers, buildings stay 100% monolithic):
+   * Returns true iff the 3D ray from unit center at (gx, gy) to the live camera eye
+   * intersects another solid building tile's AABB in front of the unit.
+   */
+  isUnitOccludedByBuilding(state, gx, gy) {
+    const eye = this.camera?.eyePos;
+    if (!state || !eye || !Array.isArray(this._buildings) || this._buildings.length === 0) return false;
+    const uGx = Math.round(gx);
+    const uGy = Math.round(gy);
+    const ux = (gx + 0.5) * TILE_WORLD_SIZE;
+    const uz = (gy + 0.5) * TILE_WORLD_SIZE;
+    const uy = sampleTerrainHeightWorld(state, ux, uz, (s, x, y) => getElevation(s, x, y)) + 0.55;
+    const dx = eye[0] - ux;
+    const dy = eye[1] - uy;
+    const dz = eye[2] - uz;
+    const invDx = Math.abs(dx) > 1e-6 ? 1 / dx : Infinity;
+    const invDy = Math.abs(dy) > 1e-6 ? 1 / dy : Infinity;
+    const invDz = Math.abs(dz) > 1e-6 ? 1 / dz : Infinity;
+    const halfSpan = TILE_WORLD_SIZE * 0.48;
+
+    for (let i = 0; i < this._buildings.length; i++) {
+      const b = this._buildings[i];
+      if (!b || (b.gx === uGx && b.gy === uGy)) continue;
+      if ((b.currentCut || 0) > 0.45) continue;
+      const h = Math.max(1.45, b.fullHeight || 1.9);
+      const minX = b.wx - halfSpan;
+      const maxX = b.wx + halfSpan;
+      const minY = b.wy;
+      const maxY = b.wy + h;
+      const minZ = b.wz - halfSpan;
+      const maxZ = b.wz + halfSpan;
+
+      let tMin = 0.02;
+      let tMax = 0.98;
+
+      if (Number.isFinite(invDx)) {
+        const tx1 = (minX - ux) * invDx;
+        const tx2 = (maxX - ux) * invDx;
+        tMin = Math.max(tMin, Math.min(tx1, tx2));
+        tMax = Math.min(tMax, Math.max(tx1, tx2));
+      } else if (ux < minX || ux > maxX) {
+        continue;
+      }
+
+      if (Number.isFinite(invDy)) {
+        const ty1 = (minY - uy) * invDy;
+        const ty2 = (maxY - uy) * invDy;
+        tMin = Math.max(tMin, Math.min(ty1, ty2));
+        tMax = Math.min(tMax, Math.max(ty1, ty2));
+      } else if (uy < minY || uy > maxY) {
+        continue;
+      }
+
+      if (Number.isFinite(invDz)) {
+        const tz1 = (minZ - uz) * invDz;
+        const tz2 = (maxZ - uz) * invDz;
+        tMin = Math.max(tMin, Math.min(tz1, tz2));
+        tMax = Math.min(tMax, Math.max(tz1, tz2));
+      } else if (uz < minZ || uz > maxZ) {
+        continue;
+      }
+
+      if (tMax >= tMin) return true;
+    }
+    return false;
+  }
+
   // ── Terrain & Tactical Overlay Static Batch Sync ────────────────────────
 
   _computeTerrainSig(state) {
@@ -2840,7 +2908,7 @@ export class Renderer3D {
       if (isHqMode) {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
-      } else if (hBlk && hBlk.x === hov.x && hBlk.y === hov.y) {
+      } else if (hBlk && hBlk.kind !== 'ally_occupied' && hBlk.x === hov.x && hBlk.y === hov.y) {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.98, 0.16, 0.20], 1, 0.24, 0.98));
         groundBatch.addBox(wx, hy + 0.012, wz, S * 0.76, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });

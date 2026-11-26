@@ -761,6 +761,10 @@ export const FOG_SAFETY_MARGIN_TILES = 3;
  */
 export function getSquadTurnPriorityRank(typeId) {
   switch (typeId) {
+    case 'rec':
+    case 'uav':
+    case 'sat':
+      return 0; // Step 6.3: Recon UAVs open the turn first (clean perimeter contour, 0 building x-ray!)
     case 'ass':
     case 'inf':
     case 'par':
@@ -788,10 +792,6 @@ export function getSquadTurnPriorityRank(typeId) {
     case 'rer_station':
     case 'for':
       return 4;
-    case 'rec':
-    case 'uav':
-    case 'sat':
-      return 5; // Recon UAVs stay controllable by click & at the END of the Tab cycle
     default:
       return 4;
   }
@@ -834,10 +834,10 @@ export function sortSquadsByTacticalPriority(units) {
 }
 
 /**
- * Pick the initial squad to auto-select at Turn 1 / start of every Player Turn (Step 4):
- * NEVER forces Recon UAV (`rec` / `uav` / `sat`) into the opening autofocus slot!
- * Prioritizes the first combat-ready ground/strike squad (favoring squads in active contact
- * or assault/armor vanguard); Recon UAV remains controllable by click & at the end of Tab.
+ * Pick the initial squad to auto-select at Turn 1 / start of every Player Turn (Step 6.3):
+ * Opens with live active Recon UAV (`rec` / `uav` / `sat`) so recon sweeps the sector first
+ * (clean perimeter contour, 0 solid grid, 0 building x-ray), then falls straight into the
+ * first combat-ready assault/ground vanguard if Recon UAV is dead or already idle.
  */
 export function pickFirstTurnSquad(state, readyUnits = null) {
   const pool = Array.isArray(readyUnits)
@@ -849,6 +849,11 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
   if (!pool.length) return null;
 
   const isReconType = (tId) => tId === 'rec' || tId === 'uav' || tId === 'sat';
+  const reconReady = pool.filter((u) => isReconType(u.typeId) && !u.acted && (u.battery == null || u.battery > 0));
+  if (reconReady.length > 0) {
+    return sortSquadsByTacticalPriority(reconReady)[0] || reconReady[0];
+  }
+
   const groundStrike = pool.filter((u) => !isReconType(u.typeId));
   const candidates = groundStrike.length > 0 ? groundStrike : pool;
   const sorted = sortSquadsByTacticalPriority(candidates);
@@ -1976,6 +1981,63 @@ export function isPrimaryReady(unit, state, uiState = {}) {
  * (e.g., a real 1-AP step, shot, smoke, medkit/field-dressing, truck repair/resupply, or ambush).
  * Dead-end units with `1 AP` and `hasMeaningfulActions === false` are automatically excluded!
  */
+/**
+ * Step 6.3 Round-2 Vehicle Guard:
+ * Returns `true` when a ground vehicle (`tnk`, `apc`, `ifv`, `tec`, etc.) has only `1 AP` left,
+ * has NO valid shot, NO smoke screen, NO repair/unload action, AND every reachable 1-AP step tile
+ * lies under visible enemy direct fire — so Tab / Round 2 auto-skips it without forcing the player
+ * to manually press Hold (`Q`) on an APC sitting under enemy guns!
+ */
+export function isVehicle1ApTrappedUnderFire(state, unit) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+  if (unit.typeId === 'supply_truck') return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  const chassis = CHASSIS[def.chassis];
+  if (!chassis?.isVehicle) return false;
+
+  const rawAp = unit.ap || 0;
+  if (rawAp < 1 - 1e-6 || rawAp >= 2 - 1e-6) return false;
+
+  const hasFired = Boolean(unit.acted || unit.attacked);
+  const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
+  const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
+  if (!hasFired && rawAp >= fireApCost - 1e-6 && hasAmmo && hasBattery && (def.damage || 0) > 0 && (def.range || 0) > 0) {
+    const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
+    if (targets.length > 0) return false;
+  }
+
+  // Smoke available?
+  const ab = def.abilities || [];
+  if (
+    !hasFired &&
+    (ab.includes('smoke') || unit.typeId === 'apc' || unit.typeId === 'tnk' || unit.typeId === 'ifv') &&
+    (unit.smokeCharges || 0) > 0 &&
+    (unit.smokeCooldown || 0) <= 0 &&
+    rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6
+  ) {
+    return false;
+  }
+
+  // Idle/field repair or cargo unload available?
+  const idlePrev = previewIdleRecovery(unit, state);
+  if (idlePrev?.eligible) return false;
+  if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0) return false;
+  if (ab.includes('jam_drones') && !unit.ewActive && hasBattery) return false;
+
+  const moves = MapEngine.getReachableTiles(state, unit) || [];
+  if (moves.length === 0) return false; // 0-move dead-end is already handled by hasMeaningfulActions
+
+  const team = unit.team || 'player';
+  for (let i = 0; i < moves.length; i++) {
+    if (!isTileUnderVisibleEnemyDirectFire(state, moves[i].x, moves[i].y, team)) {
+      return false; // At least one safe 1-AP step exists!
+    }
+  }
+  return true;
+}
+
 export function isCleanupReady(unit, state, uiState = {}) {
   if (!state || state.over || state.activeTeam !== 'player') return false;
   if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
@@ -1994,6 +2056,7 @@ export function isCleanupReady(unit, state, uiState = {}) {
   const rawAp = unit.ap || 0;
   if (rawAp <= 0) return false;
   if (isPrimaryReady(unit, state, uiState)) return false;
+  if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
   return hasMeaningfulActions(state, unit, uiState);
 }
 
@@ -2001,7 +2064,7 @@ export function isCleanupReady(unit, state, uiState = {}) {
  * Pure UI check for Step 4 dead-end `1 AP` auto-closing:
  * Supports both `(state, unit, uiState)` and `(unit, state, uiState)` signatures.
  * Returns `true` iff `unit` has at least one real tactical action remaining this turn:
- *   1) >= 1 reachable move tile, OR
+ *   1) >= 1 reachable move tile (excluding 1-AP vehicles whose every step is under visible enemy direct fire), OR
  *   2) >= 1 valid attack target with sufficient AP/ammo/battery, OR
  *   3) >= 1 usable active skill / consumable (infantry field dressing with `fieldDressingsLeft > 0` & `hp < maxHp`,
  *      smoke screen, truck resupply/repair, EW dome, recon/SIGINT scan, cargo unload, ambush deferral, or engineer skill).
@@ -2018,6 +2081,7 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
 
   const rawAp = unit.ap || 0;
   if (rawAp <= 0) return false;
+  if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
 
   // 1. At least one reachable move tile
   const moves = MapEngine.getReachableTiles(state, unit) || [];
@@ -2237,20 +2301,37 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
 
   const meaningful = isPrimaryReady(unit, state, uiState);
   const rawAp = unit.ap || 0;
-  const hasRemainingStep = rawAp >= 2;
-  const moves = hasRemainingStep ? (MapEngine.getReachableTiles(state, unit) || []) : [];
-  const canMove = moves.length > 0;
+  const movesAll = rawAp >= 1 - 1e-6 ? (MapEngine.getReachableTiles(state, unit) || []) : [];
+  const hasRemainingStep = rawAp >= 1 - 1e-6 && movesAll.length > 0;
+  const canMove = movesAll.length > 0;
   let canAttack = false;
   if (!unit.acted && rawAp >= (GAME_CONSTANTS.ATTACK_AP_COST || 2)) {
     const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
     canAttack = targets.length > 0;
   }
 
-  // Once a unit exits Round 1 (`!meaningful`, e.g. mortar fired with 1/3 AP left or tank stepped to 1/5 AP
-  // without fire capability), hovering the just-clicked enemy tile or ability bar must NEVER stall Round 1 auto-switch!
+  // Step 6.3 Honest 1-AP Hold:
+  // After a step by infantry, assault, or ground armor/vehicle, if 1 AP remains AND the unit
+  // still has reachable step tiles or can entrench/hold (and is NOT a trapped 1-AP vehicle under fire),
+  // NEVER yank focus off the unit in the middle of the street — let the commander decide to step into cover,
+  // hold (`Q`), or Tab to the next squad!
+  const isGroundCombatSquad = !isDroneUnit(unit) && unit.typeId !== 'supply_truck';
+  const hasFired = Boolean(unit.acted || unit.attacked);
+  const keepHonest1ApFocus = Boolean(
+    isGroundCombatSquad &&
+    rawAp >= 1 - 1e-6 &&
+    !isVehicle1ApTrappedUnderFire(state, unit) &&
+    (uiState?.afterMove === true || !hasFired) &&
+    (movesAll.length > 0 || (!unit.entrenched && !hasFired))
+  );
+
+  // Once a unit exits Round 1 (`!meaningful`, e.g. mortar fired with 1/3 AP left or unit hit 0 AP),
+  // hovering the just-clicked enemy tile or ability bar must NEVER stall Round 1 auto-switch,
+  // EXCEPT when Honest 1-AP Hold intentionally preserves focus after a ground step!
   const canAutoSwitch =
     !base.actionCamBusy &&
-    !meaningful;
+    !meaningful &&
+    !keepHonest1ApFocus;
 
   return {
     canAutoSwitch,
@@ -2258,6 +2339,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
     canAttack,
     canUseAnyAbility: meaningful && !canMove && !canAttack,
     hasRemainingStep,
+    keepHonest1ApFocus,
     pointerBusy: base.pointerBusy,
     actionCamBusy: base.actionCamBusy
   };

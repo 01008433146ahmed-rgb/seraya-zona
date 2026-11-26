@@ -4841,6 +4841,9 @@ export class Renderer {
     let hoverFireCardSpec = null;
     let coverTooltipTextRendered = '';
     let inaccessibleBuildingTooltipRendered = '';
+    let blockedTileTooltipRendered = '';
+    let allyOccupiedTooltipRendered = '';
+    let cbHoverTooltipRendered = '';
     let uniqueContactRevealsRendered = 0;
     const hasSelectedAlly = Boolean(sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive);
     const markerStats = {
@@ -4852,7 +4855,9 @@ export class Renderer {
       dimmedAllyBadges: 0,
       selectedGoldenRingDrawn: false,
       selectedChevronDrawn: false,
-      anchorLineDrawn: false
+      anchorLineDrawn: false,
+      occludedTileOutlinesDrawn: 0,
+      occludedUnitIds: []
     };
 
     // Step 2 Unmistakable Selection UX: pulsing golden ground ring under active unit + thin dashed anchor line to hoverTile!
@@ -4974,6 +4979,85 @@ export class Renderer {
           ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 3.5 : 2.8, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
+        }
+      }
+
+      // Step 6.3 Clean Rooftop Projection Outline for any ground unit occluded behind a monolithic building
+      // (ZERO building x-ray, ZERO shader samplers — crisp team-colored dashed tile diamond + callout stem!)
+      const isAirUnit = def?.chassis === 'air_low' || def?.chassis === 'air_high';
+      const isInsideSolidBldg = Boolean(!isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block'));
+      const isHoveredNow = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+      if (!uiState.cinemaDemoActive && !isAirUnit && !isInsideSolidBldg && this.renderer3d.isUnitOccludedByBuilding?.(state, projX, projY)) {
+        const halfTile = 0.44;
+        const c0 = this.renderer3d.projectTileToScreen(state, projX - halfTile, projY - halfTile, 0.08);
+        const c1 = this.renderer3d.projectTileToScreen(state, projX + halfTile, projY - halfTile, 0.08);
+        const c2 = this.renderer3d.projectTileToScreen(state, projX + halfTile, projY + halfTile, 0.08);
+        const c3 = this.renderer3d.projectTileToScreen(state, projX - halfTile, projY + halfTile, 0.08);
+        const cc = this.renderer3d.projectTileToScreen(state, projX, projY, 0.14);
+        if (c0?.visible && c1?.visible && c2?.visible && c3?.visible && cc?.visible) {
+          const emph = Boolean(isSel || isHoveredNow);
+          const occPulse = 0.65 + 0.35 * Math.sin(timeSec * 5.0);
+          const strokeCol = isEnemy
+            ? (emph ? '#fda4af' : 'rgba(248, 113, 113, 0.92)')
+            : (isSel ? '#facc15' : (isHoveredNow ? '#7dd3fc' : 'rgba(56, 189, 248, 0.88)'));
+          const fillCol = isEnemy
+            ? (emph ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.14)')
+            : (isSel ? 'rgba(250, 204, 21, 0.20)' : 'rgba(56, 189, 248, 0.14)');
+          ctx.save();
+          // Outer projected real-tile dashed diamond
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.lineTo(c1.x, c1.y);
+          ctx.lineTo(c2.x, c2.y);
+          ctx.lineTo(c3.x, c3.y);
+          ctx.closePath();
+          ctx.fillStyle = fillCol;
+          ctx.fill();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = emph ? 2.4 : 1.7;
+          ctx.stroke();
+
+          // Enhanced inner silhouette contour for selected or hovered occluded squad
+          if (emph) {
+            const inner = 0.26;
+            const i0 = this.renderer3d.projectTileToScreen(state, projX - inner, projY - inner, 0.12);
+            const i1 = this.renderer3d.projectTileToScreen(state, projX + inner, projY - inner, 0.12);
+            const i2 = this.renderer3d.projectTileToScreen(state, projX + inner, projY + inner, 0.12);
+            const i3 = this.renderer3d.projectTileToScreen(state, projX - inner, projY + inner, 0.12);
+            if (i0?.visible && i1?.visible && i2?.visible && i3?.visible) {
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.moveTo(i0.x, i0.y);
+              ctx.lineTo(i1.x, i1.y);
+              ctx.lineTo(i2.x, i2.y);
+              ctx.lineTo(i3.x, i3.y);
+              ctx.closePath();
+              ctx.strokeStyle = isEnemy
+                ? `rgba(254, 202, 202, ${(0.72 + 0.28 * occPulse).toFixed(2)})`
+                : `rgba(254, 240, 138, ${(0.75 + 0.25 * occPulse).toFixed(2)})`;
+              ctx.lineWidth = 1.6;
+              ctx.stroke();
+            }
+          }
+
+          // Thin short callout stem connecting projected tile center to the unit badge
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = emph ? 1.5 : 1.15;
+          ctx.beginPath();
+          ctx.moveTo(cc.x, cc.y);
+          ctx.lineTo(sp.x, sp.y + 8);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = strokeCol;
+          ctx.beginPath();
+          ctx.arc(cc.x, cc.y, emph ? 3.6 : 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          markerStats.occludedTileOutlinesDrawn++;
+          markerStats.occludedUnitIds.push(u.uid);
         }
       }
 
@@ -5540,9 +5624,11 @@ export class Renderer {
         blockedTargetTooltipRendered = bTxt;
         const isEw = bg.reason === 'ew_blocked';
         const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
-        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 18));
-        const bh2 = 22;
+        const isRangeOrLos = bg.reason === 'out_of_range' || bg.reason === 'too_close' || bg.reason === 'no_los';
+        const blkFont = isRangeOrLos ? '800 12px system-ui, -apple-system, sans-serif' : 'bold 11.5px system-ui, -apple-system, sans-serif';
+        ctx.font = blkFont;
+        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 22));
+        const bh2 = isRangeOrLos ? 24 : 22;
         pushTextPlate({
           id: `target_blocked_${bg.x}_${bg.y}`,
           kind: 'target_blocked',
@@ -5553,12 +5639,17 @@ export class Renderer {
           y: sp.y - bh2 * 0.5,
           w: bw2,
           h: bh2,
-          alpha: 0.96,
+          alpha: 0.98,
+          lineWidth: isRangeOrLos ? 2.0 : 1.5,
           text: bTxt,
-          bg: isEw ? 'rgba(59, 25, 74, 0.95)' : (isApOrActed ? 'rgba(69, 26, 3, 0.95)' : 'rgba(15, 23, 34, 0.94)'),
-          border: isEw ? '#e879f9' : (isApOrActed ? '#f59e0b' : '#94a3b8'),
-          fg: isEw ? '#fae8ff' : (isApOrActed ? '#fef3c7' : '#e2e8f0'),
-          font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+          bg: isEw
+            ? 'rgba(59, 25, 74, 0.96)'
+            : (isRangeOrLos
+              ? 'rgba(67, 20, 7, 0.97)'
+              : (isApOrActed ? 'rgba(69, 26, 3, 0.96)' : 'rgba(15, 23, 34, 0.94)')),
+          border: isEw ? '#e879f9' : (isRangeOrLos ? '#fb923c' : (isApOrActed ? '#f59e0b' : '#94a3b8')),
+          fg: isEw ? '#fae8ff' : (isRangeOrLos ? '#fff7ed' : (isApOrActed ? '#fef3c7' : '#e2e8f0')),
+          font: blkFont
         });
       }
 
@@ -5890,11 +5981,13 @@ export class Renderer {
         }
       }
     }
-    // Step 2 Counter-Battery Signatures (`cbSignatures`): Orange Pulsing Diamond + `ЗАСЕЧКА ЗАЛПА` through Fog of War!
+    // Step 2 & 6.3 Counter-Battery Signatures (`cbSignatures`): Orange Pulsing Diamond + `ЗАСЕЧКА ЗАЛПА`
+    // with instant-read hover subtitle `Отсюда стрелял враг из тумана` (EN: `MUZZLE FLASH` / `Enemy fired from fog`)!
     let cbDiamondsDrawn = 0;
     if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0) {
       const curTurnCb = state.turn || 1;
       const cbLbl = t(lang, 'telemetry.cb_signature');
+      const cbSub = t(lang, 'telemetry.cb_signature_sub');
       const cbPulse = 0.65 + 0.35 * Math.sin(timeSec * 6.5);
       ctx.save();
       for (let ci = 0; ci < state.cbSignatures.length; ci++) {
@@ -5904,7 +5997,8 @@ export class Renderer {
         const sp = this.renderer3d.projectTileToScreen(state, cs.x, cs.y, 1.35);
         if (!sp || !sp.visible) continue;
         cbDiamondsDrawn++;
-        const r = 11 + cbPulse * 3.5;
+        const isCbHovered = Boolean(state.hoverTile && state.hoverTile.x === cs.x && state.hoverTile.y === cs.y);
+        const r = (isCbHovered ? 13 : 11) + cbPulse * 3.5;
         ctx.beginPath();
         ctx.moveTo(sp.x, sp.y - r);
         ctx.lineTo(sp.x + r, sp.y);
@@ -5913,30 +6007,68 @@ export class Renderer {
         ctx.closePath();
         ctx.fillStyle = `rgba(234, 88, 12, ${(0.34 + 0.28 * cbPulse).toFixed(2)})`;
         ctx.strokeStyle = `rgba(251, 146, 60, ${(0.80 + 0.20 * cbPulse).toFixed(2)})`;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = isCbHovered ? 2.6 : 2.2;
         ctx.fill();
         ctx.stroke();
 
         ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(cbLbl).width + 14);
-        const th = 18;
-        pushTextPlate({
-          id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
-          kind: 'cb_label',
-          priority: 83,
-          zOrder: 22,
-          x: Math.round(sp.x - tw * 0.5),
-          y: Math.round(sp.y - r - th - 4),
-          w: tw,
-          h: th,
-          radius: 4,
-          lineWidth: 1.3,
-          text: cbLbl,
-          bg: 'rgba(67, 20, 7, 0.94)',
-          border: '#fb923c',
-          fg: '#ffedd5',
-          font: '800 10.5px system-ui, -apple-system, sans-serif'
-        });
+        const titleW = Math.ceil(ctx.measureText(cbLbl).width);
+        if (isCbHovered) {
+          cbHoverTooltipRendered = `${cbLbl}: ${cbSub}`;
+          ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+          const subW = Math.ceil(ctx.measureText(cbSub).width);
+          const tw = Math.min(this.viewW - 24, Math.max(titleW, subW) + 18);
+          const th = 34;
+          overlayPlates.push({
+            id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
+            kind: 'cb_label',
+            priority: 95,
+            zOrder: 28,
+            canHide: false,
+            x: clamp(Math.round(sp.x - tw * 0.5), 10, this.viewW - tw - 10),
+            y: clamp(Math.round(sp.y - r - th - 6), 54, this.viewH - th - 44),
+            w: tw,
+            h: th,
+            draw(c, rx, ry) {
+              c.save();
+              c.fillStyle = 'rgba(67, 20, 7, 0.97)';
+              roundRectPath(c, rx, ry, tw, th, 5);
+              c.fill();
+              c.strokeStyle = '#fb923c';
+              c.lineWidth = 1.6;
+              c.stroke();
+              c.textAlign = 'center';
+              c.textBaseline = 'top';
+              c.font = '800 10.5px system-ui, -apple-system, sans-serif';
+              c.fillStyle = '#ffedd5';
+              c.fillText(cbLbl, rx + tw * 0.5, ry + 4, tw - 10);
+              c.font = '600 10px system-ui, -apple-system, sans-serif';
+              c.fillStyle = '#fed7aa';
+              c.fillText(cbSub, rx + tw * 0.5, ry + 18, tw - 10);
+              c.restore();
+            }
+          });
+        } else {
+          const tw = titleW + 14;
+          const th = 18;
+          pushTextPlate({
+            id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
+            kind: 'cb_label',
+            priority: 83,
+            zOrder: 22,
+            x: Math.round(sp.x - tw * 0.5),
+            y: Math.round(sp.y - r - th - 4),
+            w: tw,
+            h: th,
+            radius: 4,
+            lineWidth: 1.3,
+            text: cbLbl,
+            bg: 'rgba(67, 20, 7, 0.94)',
+            border: '#fb923c',
+            fg: '#ffedd5',
+            font: '800 10.5px system-ui, -apple-system, sans-serif'
+          });
+        }
       }
       ctx.restore();
     }
@@ -6334,11 +6466,24 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (strictly manual player turn only; hidden in Auto-Battle & Demo!)
+    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (strictly manual player turn only; hidden in Auto-Battle, Demo & on Blocked/Ally tiles!)
     const isAutoOrDemo = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive || uiState.isSpectatorAutoBattle);
-    const trailTip = !isAutoOrDemo && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+    const inaccBldgCheck = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+      ? uiState.hoverInaccessibleBuilding
+      : null;
+    const blkTileCheck = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over
+      ? uiState.hoverBlockedTile
+      : null;
+    const rawTrailTip = !isAutoOrDemo && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hommStepTrail?.tip || null
       : null;
+    const trailTipBlockedHere = Boolean(
+      rawTrailTip && (
+        (blkTileCheck && blkTileCheck.x === rawTrailTip.x && blkTileCheck.y === rawTrailTip.y) ||
+        (inaccBldgCheck && inaccBldgCheck.x === rawTrailTip.x && inaccBldgCheck.y === rawTrailTip.y)
+      )
+    );
+    const trailTip = trailTipBlockedHere ? null : rawTrailTip;
     if (trailTip && trailTip.kind && trailTip.kind !== 'move' && trailTip.kind !== 'next_turn' && trailTip.kind !== 'attack') {
       const tipTile = getTile(state, trailTip.x, trailTip.y);
       const isSealedUrbanBlock = tipTile?.type === 'urban_block';
@@ -6567,7 +6712,11 @@ export class Renderer {
         state.highlights.move.some((m) => m && m.x === hovX && m.y === hovY)
       );
       const alreadyHasTrailTip = Boolean(trailTip && trailTip.x === hovX && trailTip.y === hovY && (trailTip.kind === 'occupy_bldg' || trailTip.kind === 'assault_bldg'));
-      if (footManualMove && !alreadyHasTrailTip) {
+      const isBlockedOrAllyHere = Boolean(
+        (blkTileCheck && blkTileCheck.x === hovX && blkTileCheck.y === hovY) ||
+        (inaccBldgCheck && inaccBldgCheck.x === hovX && inaccBldgCheck.y === hovY)
+      );
+      if (footManualMove && !alreadyHasTrailTip && !isBlockedOrAllyHere) {
         const b = this.renderer3d._buildings.find((it) => it && it.isEnterable && it.gx === hovX && it.gy === hovY);
         const bTile = b ? getTile(state, b.gx, b.gy) : null;
         if (b && bTile && bTile.type === 'building' && state.fog?.player?.[b.gy]?.[b.gx] !== 1) {
@@ -6603,24 +6752,24 @@ export class Renderer {
       }
     }
 
-    // 2e-bis. Explicit Hover Reason Tooltip on Inaccessible Buildings / Sealed Urban Blocks
-    const inaccBldg = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
-      ? uiState.hoverInaccessibleBuilding
-      : null;
+    // 2e-bis. Explicit Hover Reason Tooltip on Inaccessible Buildings / Sealed Urban Blocks / Ally-Occupied Buildings
+    const inaccBldg = inaccBldgCheck;
     if (inaccBldg && state.hoverTile && inaccBldg.x === state.hoverTile.x && inaccBldg.y === state.hoverTile.y) {
       const bObj = this.renderer3d?._buildings?.find((it) => it && it.gx === inaccBldg.x && it.gy === inaccBldg.y);
       const liftY = bObj ? Math.min((bObj.fullHeight || 1.9) + 0.25, 2.45) : 1.75;
       const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
       if (bPt && bPt.visible) {
         const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
-        inaccessibleBuildingTooltipRendered = reasonTxt;
+        const isAllyBldg = inaccBldg.kind === 'building_ally';
+        if (isAllyBldg) allyOccupiedTooltipRendered = reasonTxt;
+        else inaccessibleBuildingTooltipRendered = reasonTxt;
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reasonTxt).width + 20));
         const bh = 22;
         pushTextPlate({
           id: `inacc_bldg_${inaccBldg.x}_${inaccBldg.y}`,
-          kind: 'inaccessible_bldg',
-          priority: 90,
+          kind: isAllyBldg ? 'ally_occupied' : 'inaccessible_bldg',
+          priority: 91,
           zOrder: 27,
           x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
           y: clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44),
@@ -6629,18 +6778,16 @@ export class Renderer {
           radius: 5,
           lineWidth: 1.4,
           text: reasonTxt,
-          bg: 'rgba(42, 18, 12, 0.94)',
-          border: inaccBldg.kind === 'urban_block_sealed' ? '#f87171' : '#f59e0b',
-          fg: inaccBldg.kind === 'urban_block_sealed' ? '#fee2e2' : '#fef3c7',
+          bg: isAllyBldg ? 'rgba(12, 32, 54, 0.95)' : 'rgba(42, 18, 12, 0.94)',
+          border: isAllyBldg ? '#38bdf8' : (inaccBldg.kind === 'urban_block_sealed' ? '#f87171' : '#f59e0b'),
+          fg: isAllyBldg ? '#e0f2fe' : (inaccBldg.kind === 'urban_block_sealed' ? '#fee2e2' : '#fef3c7'),
           font: '800 11px system-ui, -apple-system, sans-serif'
         });
       }
     }
 
-    // Step 4: Compact Red Pre-Click Blocked / Impassable Tile Label (when not already covered by inaccessible building plate)
-    const blkTile = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over
-      ? uiState.hoverBlockedTile
-      : null;
+    // Step 4 & 6.3: Compact Pre-Click Blocked / Impassable OR Friendly-Occupied Tile Label
+    const blkTile = blkTileCheck;
     if (
       blkTile &&
       (!inaccBldg || inaccBldg.x !== blkTile.x || inaccBldg.y !== blkTile.y) &&
@@ -6648,13 +6795,16 @@ export class Renderer {
     ) {
       const bPt = this.renderer3d.projectTileToScreen(state, blkTile.x, blkTile.y, 0.72);
       if (bPt && bPt.visible) {
-        const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked');
+        const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked', blkTile.params || {});
+        const isAllyOcc = blkTile.kind === 'ally_occupied';
+        if (isAllyOcc) allyOccupiedTooltipRendered = blkTxt;
+        else blockedTileTooltipRendered = blkTxt;
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(blkTxt).width + 18));
         const bh = 21;
         pushTextPlate({
           id: `blocked_tile_${blkTile.x}_${blkTile.y}`,
-          kind: 'blocked_tile',
+          kind: isAllyOcc ? 'ally_occupied' : 'blocked_tile',
           priority: 91,
           zOrder: 27,
           maxShift: 44,
@@ -6665,9 +6815,9 @@ export class Renderer {
           radius: 5,
           lineWidth: 1.5,
           text: blkTxt,
-          bg: 'rgba(92, 12, 18, 0.95)',
-          border: '#f87171',
-          fg: '#fee2e2',
+          bg: isAllyOcc ? 'rgba(12, 32, 54, 0.95)' : 'rgba(92, 12, 18, 0.95)',
+          border: isAllyOcc ? '#38bdf8' : '#f87171',
+          fg: isAllyOcc ? '#e0f2fe' : '#fee2e2',
           font: '800 11px system-ui, -apple-system, sans-serif'
         });
       }
@@ -6917,6 +7067,8 @@ export class Renderer {
       stepGridTileCount: ovCounts3d.stepGridTileCount || 0,
       victoryPillClearOfCmdBar,
       buildingXrayCount: this.renderer3d?._lastBuildingXrayCount ?? 0,
+      occludedTileOutlinesDrawn: markerStats.occludedTileOutlinesDrawn || 0,
+      occludedUnitIds: markerStats.occludedUnitIds || [],
       reconSolidGridTilesDrawn: ovCounts3d.reconSolidGridTilesDrawn || 0,
       reconPerimeterEdgesDrawn: ovCounts3d.reconPerimeterEdgesDrawn || 0,
       blockedHoverOutlineDrawn: Boolean(ovCounts3d.blockedHoverOutlineDrawn),
@@ -6945,8 +7097,11 @@ export class Renderer {
       ewHoverTooltip: ewHoverTooltipRendered,
       ewHoverKind,
       cbDiamondsDrawn,
+      cbHoverTooltip: cbHoverTooltipRendered,
       coverTooltipText: coverTooltipTextRendered,
       inaccessibleBuildingTooltip: inaccessibleBuildingTooltipRendered,
+      blockedTileTooltip: blockedTileTooltipRendered,
+      allyOccupiedTooltip: allyOccupiedTooltipRendered,
       sprintTooltip: this._lastSprintTooltip || '',
       apPreviewText: this._lastApPreviewText || '',
       instantReachableCount,
@@ -7771,7 +7926,7 @@ export class Renderer {
       ctx.save();
       ctx.translate(p.x, p.y);
       drawIsoDiamondPath(ctx, hw, hh);
-      if (hBlk2d && hBlk2d.x === hov.x && hBlk2d.y === hov.y) {
+      if (hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y) {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(248, 113, 113, 0.96)';

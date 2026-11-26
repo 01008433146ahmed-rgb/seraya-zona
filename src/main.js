@@ -961,15 +961,15 @@ export class GameLoop {
   }
 
   _getConveyorTactScanOrder(curTact) {
-    const cur = Math.max(1, Math.min(4, Number(curTact) || 3));
+    const cur = Math.max(1, Math.min(4, Number(curTact) || 1));
     if (this._autoBattle?.active) {
       const seq = [];
       for (let n = cur + 1; n <= 4; n++) seq.push(n);
       return seq;
     }
-    // Human player: seamless wrap-around starting from ground assault (Tact 3) -> fire support (Tact 2: MИН/FPV/ОПТ)
-    // -> ambush finisher (Tact 4) -> recon (Tact 1: РАЗВ), NEVER skipping any tact with living actionable squads!
-    const ring = [3, 2, 4, 1];
+    // Step 6.3 Human player ring: [1 -> 3 -> 2 -> 4]
+    // Recon UAV sweeps fog first (clean perimeter contour, 0 building x-ray) -> Assault/Armor -> Fire Support (Mortar/FPV) -> Finisher!
+    const ring = [1, 3, 2, 4];
     const idx = ring.indexOf(cur);
     const startIdx = idx >= 0 ? idx : 0;
     const ordered = [];
@@ -981,7 +981,7 @@ export class GameLoop {
 
   _getAllConveyorActionableSquads(s) {
     if (!s) return [];
-    const order = this._autoBattle?.active ? [1, 2, 3, 4] : [3, 2, 4, 1];
+    const order = this._autoBattle?.active ? [1, 2, 3, 4] : [1, 3, 2, 4];
     const combined = [];
     const seen = new Set();
     for (let i = 0; i < order.length; i++) {
@@ -1165,9 +1165,10 @@ export class GameLoop {
   }
 
   /**
-   * Auto-select the lead combat-ready ground/strike squad at the start of Turn 1 and every new Player Turn (Step 4).
-   * NEVER forces Recon UAV (`rec` / `uav` / `sat`) into the opening autofocus slot when ground/strike units exist;
-   * Recon UAV stays controllable by direct click and at the end of the Tab cycle.
+   * Auto-select the opening squad at the start of Turn 1 and every new Player Turn (Step 6.3):
+   * Opens on Tact 1 (`Разведдрон`) whenever a live, active Recon UAV exists so reconnaissance sweeps the sector first
+   * (with clean perimeter contour, 0 solid grid, 0 building x-ray), then seamlessly flows [1 -> 3 -> 2 -> 4].
+   * If Recon UAV is dead or skipping, opens directly on Tact 3 (`Штурмовая группа` / vanguard).
    */
   _selectTurnStartSquad(s) {
     if (!s || s.over || s.activeTeam !== 'player') return null;
@@ -1187,18 +1188,21 @@ export class GameLoop {
         }
         this._tactState.currentTact = 1;
       } else {
-        // Human player turn start (Step 4): NEVER autofocus Recon Drone (`rec`/`uav`/`sat`);
-        // start on first combat-ready ground/strike squad (assault/in-contact priority)!
-        for (const tact of [3, 2, 4, 1]) {
+        // Step 6.3 Human player turn start: [1 -> 3 -> 2 -> 4]
+        for (const tact of [1, 3, 2, 4]) {
           const pool = this._getActionableSquadsForTact(s, tact);
           if (pool.length > 0) {
-            const nonRecon = pool.filter((u) => !isReconType(u.typeId));
-            if (tact === 1 && nonRecon.length === 0) {
-              const nonSkipping = pool.find((u) => !this._isSkippingReconDrone(s, u));
-              if (!nonSkipping) continue;
+            if (tact === 1) {
+              const activeRecon = pool.filter((u) => !this._isSkippingReconDrone(s, u));
+              if (activeRecon.length === 0) continue;
+              this._tactState.currentTact = 1;
+              const lead = pickFirstTurnSquad(s, activeRecon) || activeRecon[0];
+              setSelectedUnit(s, lead.uid);
+              setActionMode(s, 'normal');
+              return lead;
             }
             this._tactState.currentTact = tact;
-            const lead = pickFirstTurnSquad(s, nonRecon.length > 0 ? nonRecon : pool) || pool[0];
+            const lead = pickFirstTurnSquad(s, pool) || pool[0];
             setSelectedUnit(s, lead.uid);
             setActionMode(s, 'normal');
             return lead;
@@ -1208,8 +1212,8 @@ export class GameLoop {
       }
     }
     const ready = this._getActionablePlayerSquads(s);
-    const nonReconReady = ready.filter((u) => !isReconType(u.typeId));
-    const lead = pickFirstTurnSquad(s, nonReconReady.length > 0 ? nonReconReady : ready);
+    const activeReady = ready.filter((u) => !isReconType(u.typeId) || !this._isSkippingReconDrone(s, u));
+    const lead = pickFirstTurnSquad(s, activeReady.length > 0 ? activeReady : ready);
     if (lead) {
       setSelectedUnit(s, lead.uid);
       setActionMode(s, 'normal');
@@ -1277,7 +1281,7 @@ export class GameLoop {
    * Advances within the active Tact / Round 1 first, and when Round 1 empties, highlights End Turn
    * and switches the bottom button to `Доводка (M) [Tab]` without jumping into Round 2.
    */
-  _scheduleAutoNextSquad(originUnitId, delayMs = 350) {
+  _scheduleAutoNextSquad(originUnitId, delayMs = 350, opts = {}) {
     this._cancelAutoCycleTimer();
     if (this._autoBattle?.active) return;
     if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
@@ -1285,6 +1289,7 @@ export class GameLoop {
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
     const settleMs = Math.max(280, Math.min(360, delayMs || 350));
+    const afterMove = Boolean(opts?.afterMove);
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -1313,7 +1318,8 @@ export class GameLoop {
         tactState: this._tactState,
         pointerOverAbilityBar: this._pointerOverAbilityBar,
         pointerOverEnemyTile: this._isPointerOverEnemyTile(),
-        actionCamBusy: false
+        actionCamBusy: false,
+        afterMove
       });
       if (!elig.canAutoSwitch) return;
 
@@ -2509,6 +2515,7 @@ export class GameLoop {
     ) {
       if (cam3d && Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
       if (cam3d && Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
+      this._applyUnitCameraDistance(unit);
       return;
     }
     const moves = MapEngine.getReachableTiles(this.state, unit) || [];
@@ -2522,6 +2529,22 @@ export class GameLoop {
       if (Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
     } else {
       cam3d?.restoreUserCameraDistance?.();
+    }
+    this._applyUnitCameraDistance(unit);
+  }
+
+  /**
+   * Step 6.3 Overview Zoom for 82mm Mortar (`mor`):
+   * Smoothly pulls camera back to >= 62.0 ONLY when current/user distance is closer,
+   * strictly preserving manual player zoom when already further out (e.g. 68.0, 88.0, 90.0)!
+   */
+  _applyUnitCameraDistance(unit) {
+    const cam3d = this.renderer?.renderer3d?.camera;
+    if (!cam3d) return;
+    if (unit && unit.typeId === 'mor') {
+      cam3d.ensureOverviewDistance?.(62.0);
+    } else {
+      cam3d.restoreUserCameraDistance?.();
     }
   }
 
@@ -2595,7 +2618,7 @@ export class GameLoop {
     this._recomputeHighlights();
     if (u && !opts?.noCamera) {
       this.panToUnitWithRadius(u, [], false);
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      this._applyUnitCameraDistance(u);
     }
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
@@ -2610,7 +2633,7 @@ export class GameLoop {
     }
 
     if (this._isConveyor5Active(this.state)) {
-      const curTact = Number(this._tactState.currentTact) || 3;
+      const curTact = Number(this._tactState.currentTact) || 1;
       const tactOrder = [curTact, ...this._getConveyorTactScanOrder(curTact)];
       const orderedAll = [];
       const seen = new Set();
@@ -2625,7 +2648,7 @@ export class GameLoop {
       }
       if (!orderedAll.length) return;
 
-      // Prefer unvisited squads in the current tact first, then seamlessly cross into Tact 2 (МИН/FPV/ОПТ), Tact 4, Tact 1 (РАЗВ)
+      // Prefer unvisited squads in the current tact first, then seamlessly cross along [1 -> 3 -> 2 -> 4]
       let next = orderedAll.find((u) => u.uid !== this.state.selectedUnitId && !this._tabVisitedThisTurn.has(u.uid));
       if (!next) {
         this._tabVisitedThisTurn.clear();
@@ -2642,7 +2665,7 @@ export class GameLoop {
       this._tabVisitedThisTurn.add(next.uid);
       this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
       this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      this._applyUnitCameraDistance(next);
       this.ui.updateHud(this.state, this.uiState);
       return;
     }
@@ -2658,7 +2681,7 @@ export class GameLoop {
     this._tabVisitedThisTurn.add(next.uid);
     this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
     this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-    this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    this._applyUnitCameraDistance(next);
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -4858,7 +4881,7 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, 350);
+        else this._scheduleAutoNextSquad(su.uid, 350, { afterMove: true });
         return;
       }
     }
@@ -5993,57 +6016,115 @@ export class GameLoop {
         this.uiState.hoverPath = null;
         this.uiState.hoverSafety = null;
         this.uiState.hoverAttackRangeGrid = null;
-        // Explicit hover reason tooltip on any inaccessible building or sealed urban_block!
+        // Step 6.3 Strict Hover Tooltip Priority:
+        //   1. Occupied by friendly squad -> "Занято союзником (<имя>)" / "Здание занято союзником (<имя>)" (NEVER ✕ НЕПРОХОДИМО / ✕ ПРЕГРАДА!)
+        //   2. Blocked / impassable tile -> explicit reason in parentheses + suppress any conflicting cover bonus plate (e.g. ЗАНЯТЬ РУИНЫ)!
         const hovTileObj = getTile(s, x, y);
         const notFogged = s.fog?.player?.[y]?.[x] !== 1;
-        if (
-          notFogged &&
-          !this.uiState.hoveredEnemy &&
-          hovTileObj &&
-          (hovTileObj.type === 'building' || hovTileObj.type === 'urban_block') &&
-          !(su.x === x && su.y === y)
-        ) {
-          const diag = diagnoseBuildingClick(s, su, x, y);
-          if (diag) {
-            const keyMap = {
-              vehicle_building: 'hover.bldg_vehicle',
-              building_need_ap: 'hover.bldg_need_ap',
-              building_ally: 'hover.bldg_occupied',
-              building_enemy: 'hover.bldg_occupied',
-              urban_block_sealed: 'hover.bldg_impassable',
-              sapper_street: 'hover.bldg_impassable',
-              building_blocked: 'hover.bldg_blocked'
-            };
+        const occAlly = notFogged ? getUnitAt(s, x, y) : null;
+        const isFriendlyOccupied = Boolean(
+          occAlly && occAlly.alive && occAlly.team === 'player' && occAlly.uid !== su.uid
+        );
+        if (isFriendlyOccupied && hovTileObj) {
+          const allyDef = getUnitType(occAlly.typeId);
+          const allyName = allyDef ? t(s.lang, allyDef.nameKey) : '';
+          this.uiState.hommStepTrail = null;
+          if (hovTileObj.type === 'building') {
             this.uiState.hoverInaccessibleBuilding = {
               x,
               y,
-              kind: diag.kind,
-              textKey: keyMap[diag.kind] || 'hover.bldg_blocked',
-              params: diag.params || {}
+              kind: 'building_ally',
+              textKey: 'hover.bldg_occupied_ally',
+              params: { unit: allyName }
             };
-          }
-        }
-        // Step 4: Explicit RED ground-level blocked cut-off before click on impassable or adjacent/diagonal obstacle tiles!
-        if (notFogged && !this.uiState.hoveredEnemy && hovTileObj && !(su.x === x && su.y === y)) {
-          const stepCostHere = MapEngine.getMoveCost(s, su, x, y);
-          const dxS = Math.abs(x - su.x);
-          const dyS = Math.abs(y - su.y);
-          const chebS = Math.max(dxS, dyS);
-          const isImpassable = !Number.isFinite(stepCostHere);
-          const isAdjOrDiagBlocked = chebS === 1;
-          if (isImpassable || isAdjOrDiagBlocked) {
-            const reasonKey = this.uiState.hoverInaccessibleBuilding?.textKey
-              || (hovTileObj.type === 'water'
-                ? 'hover.tile_impassable_water'
-                : (dxS === 1 && dyS === 1 ? 'hover.tile_blocked_diag' : 'hover.tile_blocked'));
+          } else {
             this.uiState.hoverBlockedTile = {
               x,
               y,
-              reasonKey,
-              isImpassable,
-              isAdjacentOrDiag: isAdjOrDiagBlocked,
+              kind: 'ally_occupied',
+              reasonKey: 'hover.tile_occupied_ally',
+              params: { unit: allyName },
+              isImpassable: false,
+              isAdjacentOrDiag: false,
               tileType: hovTileObj.type
             };
+          }
+        } else {
+          if (
+            notFogged &&
+            !this.uiState.hoveredEnemy &&
+            hovTileObj &&
+            (hovTileObj.type === 'building' || hovTileObj.type === 'urban_block') &&
+            !(su.x === x && su.y === y)
+          ) {
+            const diag = diagnoseBuildingClick(s, su, x, y);
+            if (diag) {
+              const keyMap = {
+                vehicle_building: 'hover.bldg_vehicle',
+                building_need_ap: 'hover.bldg_need_ap',
+                building_ally: 'hover.bldg_occupied',
+                building_enemy: 'hover.bldg_occupied',
+                urban_block_sealed: 'hover.bldg_impassable',
+                sapper_street: 'hover.bldg_impassable',
+                building_blocked: 'hover.bldg_blocked'
+              };
+              this.uiState.hoverInaccessibleBuilding = {
+                x,
+                y,
+                kind: diag.kind,
+                textKey: keyMap[diag.kind] || 'hover.bldg_blocked',
+                params: diag.params || {}
+              };
+            }
+          }
+          // Explicit RED ground-level blocked cut-off before click on impassable or adjacent/diagonal obstacle tiles
+          if (notFogged && !this.uiState.hoveredEnemy && hovTileObj && !(su.x === x && su.y === y)) {
+            const stepCostHere = MapEngine.getMoveCost(s, su, x, y);
+            const dxS = Math.abs(x - su.x);
+            const dyS = Math.abs(y - su.y);
+            const chebS = Math.max(dxS, dyS);
+            const isImpassable = !Number.isFinite(stepCostHere);
+            const isAdjOrDiagBlocked = chebS === 1;
+            if (isImpassable || isAdjOrDiagBlocked) {
+              let reasonKey = this.uiState.hoverInaccessibleBuilding?.textKey || null;
+              if (!reasonKey) {
+                if (hovTileObj.type === 'water') {
+                  reasonKey = 'hover.tile_impassable_water';
+                } else if (dxS === 1 && dyS === 1) {
+                  const tA = getTile(s, su.x, y);
+                  const tB = getTile(s, x, su.y);
+                  const hasCornerBldg = Boolean(
+                    (tA && (tA.type === 'building' || tA.type === 'urban_block')) ||
+                    (tB && (tB.type === 'building' || tB.type === 'urban_block'))
+                  );
+                  const hasCornerWater = Boolean(tA?.type === 'water' || tB?.type === 'water');
+                  reasonKey = hasCornerBldg
+                    ? 'hover.tile_blocked_corner'
+                    : (hasCornerWater ? 'hover.tile_blocked_water_corner' : 'hover.tile_blocked_diag');
+                } else if (isImpassable) {
+                  reasonKey = 'hover.tile_blocked';
+                } else {
+                  reasonKey = 'hover.tile_blocked_wall';
+                }
+              }
+              this.uiState.hoverBlockedTile = {
+                x,
+                y,
+                kind: 'blocked',
+                reasonKey,
+                params: this.uiState.hoverInaccessibleBuilding?.params || {},
+                isImpassable,
+                isAdjacentOrDiag: isAdjOrDiagBlocked,
+                tileType: hovTileObj.type
+              };
+            }
+          }
+          // Step 6.3 Strict Exclusivity: NEVER show a cover bonus tip ("ЗАНЯТЬ РУИНЫ") on a blocked tile!
+          if (this.uiState.hoverBlockedTile || this.uiState.hoverInaccessibleBuilding) {
+            const tip = this.uiState.hommStepTrail?.tip;
+            if (tip && tip.x === x && tip.y === y) {
+              this.uiState.hommStepTrail = null;
+            }
           }
         }
       }
@@ -7561,7 +7642,7 @@ export class GameLoop {
     this._cancelHqReturnTimer();
     setActionMode(s, 'normal');
 
-    const curTact = Math.max(1, Math.min(4, Number(this._tactState.currentTact) || 3));
+    const curTact = Math.max(1, Math.min(4, Number(this._tactState.currentTact) || 1));
     const scanOrder = this._getConveyorTactScanOrder(curTact);
     for (let i = 0; i < scanOrder.length; i++) {
       const nextTact = scanOrder[i];
@@ -7571,7 +7652,7 @@ export class GameLoop {
         const lead = pool[0];
         this.selectUnitById(lead.uid, { noCamera: true, fromTactSync: true });
         this.panToUnitWithRadius(lead, [], false);
-        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this._applyUnitCameraDistance(lead);
         this.ui.updateHud(s, this.uiState);
         return true;
       }
@@ -7587,7 +7668,7 @@ export class GameLoop {
         if (fbTact >= 1 && fbTact <= 4) this._tactState.currentTact = fbTact;
         this.selectUnitById(fallback.uid, { noCamera: true, fromTactSync: true });
         this.panToUnitWithRadius(fallback, [], false);
-        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this._applyUnitCameraDistance(fallback);
         this.ui.updateHud(s, this.uiState);
         return true;
       }

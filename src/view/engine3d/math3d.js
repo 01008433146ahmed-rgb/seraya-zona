@@ -1276,6 +1276,22 @@ export class TacticalCamera3D {
   }
 
   /**
+   * Step 6.3 Overview Floor (e.g. 82mm Mortar):
+   * Gently zooms out ONLY if current/user distance is closer than `minDist` (default 62.0).
+   * If the commander manually zoomed further out (e.g. 68.0, 88.0, 90.0), their exact distance is preserved!
+   */
+  ensureOverviewDistance(minDist = 62.0) {
+    const baseDist = Number.isFinite(this.userCameraDistance)
+      ? this.userCameraDistance
+      : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
+    const targetDist = clamp(Math.max(baseDist, minDist), 6.2, MAX_TACTICAL_DIST);
+    this.goalDistance = targetDist;
+    this.goalPitch = computeZoomLinkedPitch(targetDist);
+    this.clampGoalToBattlefield(this.mapW, this.mapH);
+    return targetDist;
+  }
+
+  /**
    * 60% Central Viewport Deadzone Check:
    * Returns true iff tile (gx, gy, elev) already projects inside the central 60% of the viewport
    * ([20%..80%] W x [20%..80%] H) under the current camera goal center & preserved `userCameraDistance`!
