@@ -1446,15 +1446,36 @@ export class SoundEngine {
   // 4. UI, RADIO PTT, WEAPONS, ENGINEER & LOGISTICS FOLEY
   // ═══════════════════════════════════════════════════════════════════════
 
-  playUiClick() {
+  playUiClick(opts = null) {
     this.resumeAudio();
     if (!this._allowSfx('ui_click', 45)) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
 
+    const softUav = Boolean(opts && opts.softUav);
     const now = ctx.currentTime;
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const gain = ctx.createGain();
+    if (softUav) {
+      // Step 9: Soft damped relay click for FPV (Оптоволокно) / UAV selection (zero sharp high-freq chirp)
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.setValueAtTime(720, now);
+      lpf.Q.value = 0.7;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(255, now + 0.032);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.036, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+      osc.connect(lpf);
+      lpf.connect(gain);
+      gain.connect(this.uiBus || this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.04);
+      return true;
+    }
+
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(980, now);
     osc.frequency.exponentialRampToValueAtTime(520, now + 0.038);
@@ -1665,23 +1686,23 @@ export class SoundEngine {
     const gain = ctx.createGain();
 
     osc.type = isFiber ? 'triangle' : 'sawtooth';
-    const baseFreq = isFiber ? 490 : 370;
+    const baseFreq = isFiber ? 390 : 350;
     osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.58, now + dur * 0.68);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.22, now + dur);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.42, now + dur * 0.68);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.15, now + dur);
 
     mod.type = 'sine';
-    mod.frequency.value = isFiber ? 38 : 28;
-    modGain.gain.value = isFiber ? 22 : 34;
+    mod.frequency.value = isFiber ? 32 : 28;
+    modGain.gain.value = isFiber ? 16 : 30;
     mod.connect(modGain);
     modGain.connect(osc.frequency);
 
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isFiber ? 1250 : 940, now);
-    bp.Q.value = isFiber ? 3.2 : 1.8;
+    bp.frequency.setValueAtTime(isFiber ? 780 : 880, now);
+    bp.Q.value = isFiber ? 1.6 : 1.7;
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(isFiber ? 0.08 : 0.095, now + 0.04);
+    gain.gain.linearRampToValueAtTime(isFiber ? 0.058 : 0.088, now + 0.055);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     osc.connect(bp);

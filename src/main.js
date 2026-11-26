@@ -50,6 +50,7 @@ import {
   resolveDirectAbilityClick,
   sanitizeGuideStepOneClick,
   getReconHoverPreviewTiles,
+  computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
 } from './ui/interactionRules.js';
@@ -292,7 +293,7 @@ export class GameLoop {
 
     this.ui.bindHandlers({
       onAudioUnlock: () => soundEngine.resumeAudio(),
-      onUiClick: () => soundEngine.playUiClick(),
+      onUiClick: (opts) => soundEngine.playUiClick(opts),
       onStartScenario: (cfg) => this.startMatch(cfg),
       onContinueSavedMatch: () => this.continueSavedMatch(),
       onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
@@ -601,7 +602,7 @@ export class GameLoop {
 
     this.ui.showGameScreen({ seamless: Boolean(fromTitle && !launchConfig?.skipSeamless) });
     this.renderer.resize();
-    this.renderer.zoom = 1.32;
+    this.renderer.zoom = 1.12;
     this.centerOnPlayerArmy(true);
     this.uiState.tilt3dPreset = 'std';
     if (handoffPose && this.uiState.graphicsMode === '3d') {
@@ -2615,6 +2616,21 @@ export class GameLoop {
     this._cancelHqReturnTimer();
     this._clearAntiGrailConfirm();
     const cand = getUnitById(this.state, uid);
+    // Step 9: Manually clicking a ready Recon Drone (`rec`/`uav`, AP>=1, !acted) ALWAYS unlocks Tact 1
+    // even on Turn 4+ in strict mode so the player never loses recon aiming while fog remains!
+    if (
+      cand &&
+      cand.alive &&
+      cand.team === 'player' &&
+      !opts?.fromTactSync &&
+      this._tactState?.enabled &&
+      (cand.typeId === 'rec' || cand.typeId === 'uav') &&
+      !cand.acted &&
+      (cand.ap || 0) >= 1
+    ) {
+      this._tactState.currentTact = 1;
+      this._tactState.tact1Exited = false;
+    }
     // In Flexible conveyor mode, manually selecting a ready non-truck squad jumps the conveyor to its Tact!
     if (
       cand &&
@@ -4594,6 +4610,14 @@ export class GameLoop {
       this.ui.hideClickFeedback?.();
       if (
         this._tactState?.enabled &&
+        (clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav') &&
+        !clickedUnit.acted &&
+        (clickedUnit.ap || 0) >= 1
+      ) {
+        this._tactState.currentTact = 1;
+        this._tactState.tact1Exited = false;
+      } else if (
+        this._tactState?.enabled &&
         this._tactState.mode === 'flexible' &&
         clickedUnit.typeId !== 'supply_truck' &&
         !getUnitType(clickedUnit.typeId)?.staticObj
@@ -4619,7 +4643,8 @@ export class GameLoop {
       }
       setSelectedUnit(s, clickedUnit.uid);
       this._cancelHqReturnTimer();
-      soundEngine.playUiClick();
+      const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
+      soundEngine.playUiClick({ softUav: isUavSelect });
       this._recomputeHighlights();
       if (!isStrictOutOfTact) {
         this.panToUnitWithRadius(clickedUnit, [], false);
@@ -5150,6 +5175,7 @@ export class GameLoop {
     this.uiState.moveCostMap = null;
     this.uiState.abilityZone = null;
     this.uiState.reconHoverTiles = null;
+    this.uiState.reconHoverInfo = null;
     this.uiState.recommendedReconTile = null;
     this.uiState.threatMap = MapEngine.computeThreatMap(s, 'player');
     initTacticalPickups(s);
@@ -5842,6 +5868,7 @@ export class GameLoop {
       (hu.spotted || (!s.fog?.player?.[hu.y]?.[hu.x] && !hu.concealedFor?.player));
     this.uiState.hoveredEnemy = isVisibleEnemy ? hu : null;
     this.uiState.reconHoverTiles = null;
+    this.uiState.reconHoverInfo = null;
     this.uiState.hoverOverwatchThreats = null;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverArmorShieldProvider = null;
@@ -5905,16 +5932,24 @@ export class GameLoop {
     if (isHqTargetMode && this.renderer?.canvas) {
       this.renderer.canvas.style.cursor = 'crosshair';
     } else if (s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
+      const reconInfo = isUnarmedReconScout(su) ? computeReconHoverInfo(s, su, x, y) : null;
+      if (reconInfo) {
+        this.uiState.reconHoverInfo = reconInfo;
+        this.uiState.reconHoverTiles = reconInfo.inRange && reconInfo.previewTiles.length > 0
+          ? reconInfo.previewTiles
+          : null;
+      }
       const directPreview = s.activeActionMode === 'recon_scan'
         ? { action: 'recon' }
         : resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
-      if (directPreview && directPreview.action === 'recon') {
+      if (!this.uiState.reconHoverTiles && directPreview && directPreview.action === 'recon') {
         this.uiState.reconHoverTiles = getReconHoverPreviewTiles(s, su, x, y);
       }
       const cv = this.renderer?.canvas;
       if (cv) {
         cv.style.cursor =
-          directPreview && (directPreview.action === 'recon' || directPreview.action === 'resupply' || directPreview.action === 'engineer_disarm' || directPreview.action === 'repair')
+          (reconInfo && reconInfo.inRange) ||
+          (directPreview && (directPreview.action === 'recon' || directPreview.action === 'resupply' || directPreview.action === 'engineer_disarm' || directPreview.action === 'repair'))
             ? 'crosshair'
             : '';
       }

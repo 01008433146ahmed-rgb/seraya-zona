@@ -2847,7 +2847,7 @@ export class Renderer {
     this.camY = 0;
     this.camTargetX = 0;
     this.camTargetY = 0;
-    this.zoom = 1.38;
+    this.zoom = 1.16;
 
     // Active VFX pools
     this.animations = [];
@@ -5482,6 +5482,163 @@ export class Renderer {
 
     this._lastUnitMarkerStats = markerStats;
 
+    // 1a-move. Step 9: Crisp 2px dashed contours (`setLineDash([6, 4])`) on reachable ground move tiles:
+    //   - Amber `#F0B43C` for cover/ruins/buildings/trenches/bunkers/forest
+    //   - Cyan  `#4CC9F0` for normal open movement
+    //   - Strictly omits any tile occupied by another alive unit, and skips Recon UAV (`rec`/`uav`)!
+    let dashedCoverContoursDrawn = 0;
+    let dashedMoveContoursDrawn = 0;
+    const isSelReconUav = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
+    if (
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      sel &&
+      sel.alive &&
+      (sel.ap || 0) > 0 &&
+      !isSelReconUav &&
+      (state.activeActionMode || 'normal') === 'normal' &&
+      Array.isArray(state.highlights?.move) &&
+      state.highlights.move.length > 0
+    ) {
+      const mvTiles3d = state.highlights.move;
+      const halfSpan = 0.44;
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      for (let i = 0; i < mvTiles3d.length; i++) {
+        const m = mvTiles3d[i];
+        if (!m || m.smartTier === 'forbidden' || m.smartTier === 'post_salvo_calm' || m.smartTier === 'dim_spawn') continue;
+        const occ = getUnitAt(state, m.x, m.y);
+        if (occ && occ.alive && occ.uid !== sel.uid) continue;
+        const mTile = getTile(state, m.x, m.y);
+        const isCover = Boolean(
+          m.smartTier === 'emerald_cover' ||
+          (mTile && (mTile.type === 'building' || mTile.type === 'ruins' || mTile.type === 'trench' || mTile.type === 'bunker' || mTile.type === 'forest'))
+        );
+        const c0 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y - halfSpan, 0.06);
+        const c1 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y - halfSpan, 0.06);
+        const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
+        const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
+        if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
+        ctx.strokeStyle = isCover ? '#F0B43C' : '#4CC9F0';
+        ctx.beginPath();
+        ctx.moveTo(c0.x, c0.y);
+        ctx.lineTo(c1.x, c1.y);
+        ctx.lineTo(c2.x, c2.y);
+        ctx.lineTo(c3.x, c3.y);
+        ctx.closePath();
+        ctx.stroke();
+        if (isCover) dashedCoverContoursDrawn++;
+        else dashedMoveContoursDrawn++;
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 1a-rec-aim. Step 9: Live Recon Drone (`rec`/`uav`) Hover Aiming Line + Green Sector Reticle + Status Plaque
+    //   Works cleanly on ALL turns (including Turn 4+ when fog remains & drone has 4/4 AP)!
+    let reconHoverStatus = null;
+    let reconHoverLabel = '';
+    let reconHoverFogCount = 0;
+    let reconHoverLineDrawn = false;
+    let reconHoverReticleDrawn = false;
+    const rhi = uiState.reconHoverInfo;
+    if (
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      isSelReconUav &&
+      rhi &&
+      isInBounds(state, rhi.tx, rhi.ty)
+    ) {
+      const fromSp = this.renderer3d.projectTileToScreen(state, sel.x, sel.y, 1.45);
+      const toSp = this.renderer3d.projectTileToScreen(state, rhi.tx, rhi.ty, 0.72);
+      if (toSp && toSp.visible) {
+        reconHoverStatus = rhi.status;
+        reconHoverFogCount = rhi.fogRevealCount || 0;
+        const isReveal = rhi.status === 'reveal_fog';
+        const isOutOfRange = rhi.status === 'out_of_range';
+        const lineColor = isReveal
+          ? '#34d399'
+          : isOutOfRange
+            ? '#f59e0b'
+            : '#94a3b8';
+        const ringBg = isReveal
+          ? 'rgba(6, 56, 36, 0.96)'
+          : isOutOfRange
+            ? 'rgba(72, 34, 8, 0.96)'
+            : 'rgba(15, 23, 36, 0.94)';
+        const ringFg = isReveal
+          ? '#a7f3d0'
+          : isOutOfRange
+            ? '#fef08a'
+            : '#cbd5e1';
+
+        ctx.save();
+        if (fromSp && fromSp.visible) {
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([6, 4]);
+          ctx.lineDashOffset = -timeSec * 22;
+          ctx.beginPath();
+          ctx.moveTo(fromSp.x, fromSp.y);
+          ctx.lineTo(toSp.x, toSp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          reconHoverLineDrawn = true;
+        }
+        // Green/status tactical recon aiming reticle around cursor tile
+        const rPulse = 0.5 + 0.5 * Math.sin(timeSec * 6.0);
+        const rx = 22 + rPulse * 4;
+        const ry = 11 + rPulse * 2;
+        ctx.strokeStyle = lineColor;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.ellipse(toSp.x, toSp.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(toSp.x - 10, toSp.y); ctx.lineTo(toSp.x - 3, toSp.y);
+        ctx.moveTo(toSp.x + 3, toSp.y); ctx.lineTo(toSp.x + 10, toSp.y);
+        ctx.moveTo(toSp.x, toSp.y - 7); ctx.lineTo(toSp.x, toSp.y - 2);
+        ctx.moveTo(toSp.x, toSp.y + 2); ctx.lineTo(toSp.x, toSp.y + 7);
+        ctx.stroke();
+        ctx.restore();
+        reconHoverReticleDrawn = true;
+
+        reconHoverLabel = isReveal
+          ? t(lang, 'recon.hover_reveals', { n: reconHoverFogCount })
+          : isOutOfRange
+            ? t(lang, 'recon.hover_out_of_range')
+            : t(lang, 'recon.hover_already_revealed');
+        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+        const rlw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reconHoverLabel).width + 18));
+        const rlh = 22;
+        pushTextPlate({
+          id: `recon_hover_aim_${rhi.tx}_${rhi.ty}`,
+          kind: 'recon_hover_aim',
+          priority: 106,
+          zOrder: 30,
+          canHide: false,
+          x: clamp(Math.round(toSp.x - rlw * 0.5), 10, Math.max(10, this.viewW - rlw - 10)),
+          y: clamp(Math.round(toSp.y - ry - rlh - 6), 54, Math.max(54, this.viewH - rlh - 46)),
+          w: rlw,
+          h: rlh,
+          alpha: 0.98,
+          radius: 5,
+          lineWidth: 1.8,
+          text: reconHoverLabel,
+          bg: ringBg,
+          border: lineColor,
+          fg: ringFg,
+          font: '800 11.5px system-ui, -apple-system, sans-serif'
+        });
+      }
+    }
+
     // 1a-rec. Step 7.1 Turn-1 Recommended Recon Waypoint Marker on nearest Fog edge (soft pulsing reticle, zero solid cyan fill!)
     let reconTargetMarkerSnap = null;
     const recRecT = uiState.recommendedReconTile;
@@ -6302,6 +6459,72 @@ export class Renderer {
         ctx.restore();
       }
       this._reservePings = nextPings;
+    }
+
+    // 1c-flank. Step 9: Persistent 1-turn `РЕЗЕРВ ВРАГА` sector-edge marker on flank entry!
+    let reserveFlankMarkerVisible = false;
+    let reserveFlankMarkerLabel = '';
+    if (
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.reserveTriggered &&
+      Array.isArray(state.reserveSpawnCoords) &&
+      state.reserveSpawnCoords.length > 0 &&
+      (state.turn || 1) <= (state.reserveTriggerTurn || 0) + 1
+    ) {
+      const sp0 = state.reserveSpawnCoords[0];
+      if (sp0 && isInBounds(state, sp0.x, sp0.y)) {
+        const edgeSp = this.renderer3d.projectTileToScreen(state, sp0.x, sp0.y, 0.9);
+        const fPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
+        const edgeTxt = t(lang, 'banner.enemy_reserve_edge');
+        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+        const ew = Math.ceil(ctx.measureText(edgeTxt).width + 22);
+        const eh = 24;
+        const padL = 16;
+        const padR = Math.max(padL, this.viewW - ew - 16);
+        const padT = 56;
+        const padB = Math.max(padT, this.viewH - eh - 56);
+        let ex = padL;
+        let ey = padT;
+        if (edgeSp && edgeSp.visible) {
+          ex = clamp(Math.round(edgeSp.x - ew * 0.5), padL, padR);
+          ey = clamp(Math.round(edgeSp.y - eh - 18), padT, padB);
+        } else {
+          // Pin to corresponding flank edge of the viewport (left / right / top)
+          const mapW = state.width || 18;
+          if (sp0.x <= 2) {
+            ex = padL;
+            ey = clamp(Math.round(this.viewH * 0.34), padT, padB);
+          } else if (sp0.x >= mapW - 3) {
+            ex = padR;
+            ey = clamp(Math.round(this.viewH * 0.34), padT, padB);
+          } else {
+            ex = clamp(Math.round(this.viewW * 0.5 - ew * 0.5), padL, padR);
+            ey = padT;
+          }
+        }
+        reserveFlankMarkerVisible = true;
+        reserveFlankMarkerLabel = edgeTxt;
+        pushTextPlate({
+          id: `reserve_flank_edge_${sp0.x}_${sp0.y}`,
+          kind: 'reserve_flank_edge',
+          priority: 96,
+          zOrder: 27,
+          canHide: false,
+          x: ex,
+          y: ey,
+          w: ew,
+          h: eh,
+          alpha: 0.97,
+          radius: 5,
+          lineWidth: 2.0,
+          text: edgeTxt,
+          bg: 'rgba(110, 14, 18, 0.96)',
+          border: `rgba(251, 146, 60, ${(0.82 + 0.18 * fPulse).toFixed(2)})`,
+          fg: '#fef08a',
+          font: '800 11.5px system-ui, -apple-system, sans-serif'
+        });
+      }
     }
 
     // Off-screen visible enemy / reachable target edge markers (clickable to pan without zoom change!)
@@ -7194,6 +7417,15 @@ export class Renderer {
       dimmedAllyAlpha: markerStats.dimmedAllyAlpha ?? 1.0,
       hoveredAllyRestored: Boolean(markerStats.hoveredAllyRestored),
       reconTargetMarker: reconTargetMarkerSnap,
+      reconHoverStatus,
+      reconHoverLabel,
+      reconHoverFogCount,
+      reconHoverLineDrawn,
+      reconHoverReticleDrawn,
+      dashedCoverContoursDrawn,
+      dashedMoveContoursDrawn,
+      reserveFlankMarkerVisible,
+      reserveFlankMarkerLabel,
       hqSatSolidFillTiles: ovCounts3d.hqSatSolidFillTiles || 0,
       occludedTileOutlinesDrawn: markerStats.occludedTileOutlinesDrawn || 0,
       occludedUnitIds: markerStats.occludedUnitIds || [],
@@ -7988,15 +8220,58 @@ export class Renderer {
         dashPattern: [5, 4]
       });
     }
-    const calmMoves = sel2dHasAp ? (hi.move || []).filter((m) => m && m.smartTier === 'post_salvo_calm') : [];
-    const activeMoves = (sel2dHasAp || state.activeActionMode === 'paratroop') ? (hi.move || []).filter((m) => m && m.smartTier !== 'post_salvo_calm') : [];
+    const calmMoves = sel2dHasAp ? (hi.move || []).filter((m) => {
+      if (!m || m.smartTier !== 'post_salvo_calm') return false;
+      const occ = getUnitAt(state, m.x, m.y);
+      return !(occ && occ.alive && occ.uid !== sel2d?.uid);
+    }) : [];
+    const activeMoves = (sel2dHasAp || state.activeActionMode === 'paratroop') ? (hi.move || []).filter((m) => {
+      if (!m || m.smartTier === 'post_salvo_calm' || m.smartTier === 'forbidden') return false;
+      const occ = getUnitAt(state, m.x, m.y);
+      return !(occ && occ.alive && occ.uid !== sel2d?.uid);
+    }) : [];
     const isRecon2d = Boolean(sel2d && (sel2d.typeId === 'rec' || sel2d.typeId === 'uav'));
     if (activeMoves.length > 0) {
-      this._drawTileSetZone(ctx, state, activeMoves, {
-        fill: isRecon2d ? 'rgba(0, 0, 0, 0)' : 'rgba(34, 197, 94, 0.08)',
-        stroke: isRecon2d ? 'rgba(45, 212, 191, 0.78)' : 'rgba(74, 222, 128, 0.66)',
-        lineWidth: 1.5
-      });
+      if (isRecon2d) {
+        this._drawTileSetZone(ctx, state, activeMoves, {
+          fill: 'rgba(0, 0, 0, 0)',
+          stroke: '#4CC9F0',
+          lineWidth: 2,
+          dashed: true,
+          dashPattern: [6, 4]
+        });
+      } else {
+        const coverMoves2d = [];
+        const openMoves2d = [];
+        for (let i = 0; i < activeMoves.length; i++) {
+          const m = activeMoves[i];
+          const mt = getTile(state, m.x, m.y);
+          const isCov = Boolean(
+            m.smartTier === 'emerald_cover' ||
+            (mt && (mt.type === 'building' || mt.type === 'ruins' || mt.type === 'trench' || mt.type === 'bunker' || mt.type === 'forest'))
+          );
+          if (isCov) coverMoves2d.push(m);
+          else openMoves2d.push(m);
+        }
+        if (openMoves2d.length > 0) {
+          this._drawTileSetZone(ctx, state, openMoves2d, {
+            fill: 'rgba(76, 201, 240, 0.05)',
+            stroke: '#4CC9F0',
+            lineWidth: 2,
+            dashed: true,
+            dashPattern: [6, 4]
+          });
+        }
+        if (coverMoves2d.length > 0) {
+          this._drawTileSetZone(ctx, state, coverMoves2d, {
+            fill: 'rgba(240, 180, 60, 0.07)',
+            stroke: '#F0B43C',
+            lineWidth: 2,
+            dashed: true,
+            dashPattern: [6, 4]
+          });
+        }
+      }
     }
     if (calmMoves.length > 0) {
       this._drawTileSetZone(ctx, state, calmMoves, {

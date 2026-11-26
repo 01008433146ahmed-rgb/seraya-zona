@@ -849,7 +849,7 @@ export function getUnitActionPromptKey(state, unit) {
  * beside the nearest Fog of War edge ahead so a new player immediately sees where to fly first.
  */
 export function findRecommendedReconTile(state, unit, moveTiles = null) {
-  if (!state || state.over || state.activeTeam !== 'player' || (state.turn || 1) !== 1) return null;
+  if (!state || state.over || state.activeTeam !== 'player' || (state.turn || 1) < 1) return null;
   if (!unit || !unit.alive || unit.team !== 'player') return null;
   if (unit.typeId !== 'rec' && unit.typeId !== 'uav') return null;
   if ((unit.ap || 0) < 1 || unit.moved || unit.acted) return null;
@@ -1727,6 +1727,75 @@ export function buildHqArtilleryPreviewSpec(state, hoverTile, mode = 'hq_artille
  * Includes `[Q] Закрепиться на позиции -> След. отряд` FIRST for every mobile squad,
  * exact core engineer/infantry AP abilities, and Supply Truck 3-tile aura status!
  */
+/**
+ * Step 9: Deterministic, read-only Hold Position `[Q]` recovery forecast for ANY selected squad.
+ * Guarantees the button and tooltip ALWAYS tell the player whether pressing `[Q]` heals HP
+ * (e.g. `(+12 HP)`) or grants `0 HP` and the exact reason (`нет снабжения`, `потрачены ОД`, `нет грузовика тыла`, etc.).
+ */
+export function describeHoldRecoveryForecast(unit, state, preview = null) {
+  const rec = preview || previewIdleRecovery(unit, state);
+  if (rec?.eligible && (rec.healAmount || 0) > 0) {
+    if (rec.kind === 'field_dressing') {
+      return {
+        isPositive: true,
+        healAmount: rec.healAmount,
+        shortKey: 'recovery.preview_plus_hp',
+        shortParams: { hp: rec.healAmount },
+        tooltipKey: 'recovery.preview_dressing_charges',
+        tooltipParams: {
+          hp: rec.healAmount,
+          left: rec.fieldDressingsLeft ?? 0,
+          max: rec.maxFieldDressings ?? 2
+        }
+      };
+    }
+    return {
+      isPositive: true,
+      healAmount: rec.healAmount,
+      shortKey: 'recovery.preview_plus_hp',
+      shortParams: { hp: rec.healAmount },
+      tooltipKey: 'recovery.preview_repair',
+      tooltipParams: { hp: rec.healAmount }
+    };
+  }
+  if (rec?.eligible && rec.kind === 'clear_suppression') {
+    return {
+      isPositive: true,
+      healAmount: 0,
+      shortKey: 'recovery.preview_unsuppress',
+      shortParams: {},
+      tooltipKey: 'recovery.preview_unsuppress',
+      tooltipParams: {}
+    };
+  }
+
+  const reason = rec?.reason || null;
+  const fullHp = unit && (unit.hp || 0) >= (unit.maxHp || 1);
+  let key = fullHp ? 'recovery.preview_none_full_hp' : 'recovery.preview_none_unsupported';
+  if (reason === 'acted') key = 'recovery.preview_none_acted';
+  else if (reason === 'out_of_supply') key = 'recovery.preview_none_no_supply';
+  else if (reason === 'no_truck') key = 'recovery.preview_none_no_truck';
+  else if (reason === 'no_cover') key = 'recovery.preview_none_no_cover';
+  else if (reason === 'enemy_adjacent') key = 'recovery.preview_none_enemy_adjacent';
+  else if (reason === 'at_cap') key = fullHp ? 'recovery.preview_none_full_hp' : 'recovery.preview_none_at_cap';
+  else if (reason === 'no_medkits') key = 'recovery.preview_none_no_medkits';
+  else if (reason === 'suppressed') key = 'recovery.preview_none_suppressed';
+  else if (unit && (unit.moved || unit.acted || unit.attacked || unit.didActionThisTurn)) {
+    key = 'recovery.preview_none_acted';
+  } else if (unit && unit.inSupply === false) {
+    key = 'recovery.preview_none_no_supply';
+  }
+
+  return {
+    isPositive: false,
+    healAmount: 0,
+    shortKey: key,
+    shortParams: {},
+    tooltipKey: key,
+    tooltipParams: {}
+  };
+}
+
 export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.activeTeam !== 'player' || state.over) {
     return [];
@@ -1782,28 +1851,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   // At `ap === 0`, NEVER show Hold Position [Q] so exhausted squads auto-switch cleanly without dead-ending!
   if (rawAp > 0) {
     const idlePreview = previewIdleRecovery(unit, state);
-    let holdReasonKey = null;
-    let holdReasonParams = null;
-    let isRecoveryHint = false;
-    if (idlePreview?.eligible) {
-      if (idlePreview.kind === 'field_dressing') {
-        holdReasonKey = 'recovery.preview_dressing_charges';
-        holdReasonParams = {
-          hp: idlePreview.healAmount,
-          left: idlePreview.fieldDressingsLeft ?? 0,
-          max: idlePreview.maxFieldDressings ?? 2
-        };
-        isRecoveryHint = true;
-      } else if (idlePreview.kind === 'field_repair') {
-        holdReasonKey = 'recovery.preview_repair';
-        holdReasonParams = { hp: idlePreview.healAmount };
-        isRecoveryHint = true;
-      } else if (idlePreview.kind === 'clear_suppression') {
-        holdReasonKey = 'recovery.preview_unsuppress';
-        holdReasonParams = {};
-        isRecoveryHint = true;
-      }
-    }
+    const forecast = describeHoldRecoveryForecast(unit, state, idlePreview);
     specs.push({
       id: 'hold_position',
       labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
@@ -1813,9 +1861,12 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
       hotkeyBadge: 'Q',
       disabled: false,
       shortfall: null,
-      reasonKey: holdReasonKey,
-      reasonParams: holdReasonParams,
-      isRecoveryHint,
+      reasonKey: forecast.shortKey,
+      reasonParams: forecast.shortParams,
+      tooltipKey: forecast.tooltipKey,
+      tooltipParams: forecast.tooltipParams,
+      isRecoveryHint: forecast.isPositive,
+      recoveryForecast: forecast,
       cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
       active: isHeld
     });

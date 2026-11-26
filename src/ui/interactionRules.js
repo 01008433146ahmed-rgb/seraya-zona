@@ -596,3 +596,60 @@ export function getReconHoverPreviewTiles(state, unit, hx, hy) {
   }
   return out;
 }
+
+/**
+ * Step 9: Deterministic Recon Drone (`rec` / `uav`) hover targeting evaluation for ALL turns (1..N).
+ * Always returns reachability, dashed-line status, green reticle footprint & exact fog-tile reveal count:
+ *   - 'reveal_fog':       inside recon castRange & will uncover N fog tiles (`РАЗВЕДКА: ВСКРОЕТ N КЛ.`)
+ *   - 'already_revealed': inside recon castRange & 0 fogged tiles in footprint (`УЖЕ РАЗВЕДАНО`)
+ *   - 'out_of_range':     outside castRange or insufficient AP (`ВНЕ РАДИУСА ОД`)
+ */
+export function computeReconHoverInfo(state, unit, hx, hy) {
+  if (!state || !unit || !unit.alive || unit.team !== 'player' || !isInBounds(state, hx, hy)) return null;
+  if (!isUnarmedReconScout(unit)) return null;
+  if (unit.x === hx && unit.y === hy) return null;
+
+  const def = getUnitType(unit.typeId);
+  const scanRange = getReconCastRange(state, unit);
+  const scanRevealRadius = getReconRevealRadius(state, unit);
+  const dist = Math.abs(unit.x - hx) + Math.abs(unit.y - hy);
+  const hasAp = (unit.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST;
+  const canScan = !unit.acted && hasAp && (unit.battery == null || unit.battery > 0);
+  const moveReachable = (unit.ap || 0) >= 1 && (state.highlights?.move || []).some((m) => m.x === hx && m.y === hy);
+
+  const inRange = canScan ? dist <= scanRange : moveReachable;
+  const revealRadius = canScan ? scanRevealRadius : Math.max(3, def?.vision || 5);
+  const castRange = canScan ? scanRange : Math.max(1, Math.floor(unit.ap || 0));
+
+  const fog = state.fog?.player;
+  let fogRevealCount = 0;
+  const previewTiles = [];
+  for (let y = Math.max(0, hy - revealRadius); y <= Math.min(state.height - 1, hy + revealRadius); y++) {
+    for (let x = Math.max(0, hx - revealRadius); x <= Math.min(state.width - 1, hx + revealRadius); x++) {
+      if (Math.abs(x - hx) + Math.abs(y - hy) <= revealRadius) {
+        if (inRange) previewTiles.push({ x, y });
+        if (fog?.[y]?.[x] === 1) fogRevealCount++;
+      }
+    }
+  }
+
+  let status = 'out_of_range';
+  if (inRange) {
+    status = fogRevealCount > 0 ? 'reveal_fog' : 'already_revealed';
+  }
+
+  return {
+    tx: hx,
+    ty: hy,
+    fromX: unit.x,
+    fromY: unit.y,
+    dist,
+    castRange,
+    revealRadius,
+    inRange,
+    canAct: canScan || moveReachable,
+    fogRevealCount,
+    status,
+    previewTiles
+  };
+}

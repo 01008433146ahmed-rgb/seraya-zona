@@ -2552,10 +2552,14 @@ export class Renderer3D {
       } else {
         for (let i = 0; i < mv.length; i++) {
           const m = mv[i];
+          const occUnit = getUnitAt(state, m.x, m.y);
+          if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
           const elev = getElevation(state, m.x, m.y);
           const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
           const mTile = getTile(state, m.x, m.y);
-          const isEnterableCover = Boolean(mTile && (mTile.type === 'building' || mTile.type === 'ruins'));
+          const isEnterableCover = Boolean(
+            mTile && (mTile.type === 'building' || mTile.type === 'ruins' || mTile.type === 'trench' || mTile.type === 'bunker' || mTile.type === 'forest')
+          );
           const isHovThis = Boolean(hov && hov.x === m.x && hov.y === m.y);
           const tileSpan = isEnterableCover ? S * 0.88 : S * 0.94;
           stepGridTileCount++;
@@ -2564,20 +2568,18 @@ export class Renderer3D {
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
           } else if (m.isSprintNoFire) {
-            // Two-zone movement highlight (0 new sampler2D!): amber-yellow sprint tiles (remainingAp < fireApCost)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.96, 0.72, 0.14], 0, 0.18, 0.82));
+            // Two-zone movement highlight (0 new sampler2D!): subtle amber tint under crisp dashed contour
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.94, 0.71, 0.24], 0, isHovThis ? 0.14 : 0.05, 0.26));
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Crisp local emerald foundation contour for enterable buildings/ruins (extra pop ONLY on exact cursor tile!)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.10, 0.92, 0.58], 0, isHovThis ? 0.30 : (isEnterableCover ? 0.18 : 0.18), isHovThis ? 0.98 : 0.86));
-            if (isEnterableCover && isHovThis) {
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.82, [0.26, 1.0, 0.72], 1, 0.08, 0.98));
-            }
+            // Step 9: Ultra-subtle amber interior tint; crisp #F0B43C dashed contour is stroked on 2D overlay!
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.94, 0.71, 0.24], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.24));
           } else if (m.smartTier === 'post_salvo_calm') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.34, 0.62, 0.48], 1, 0.03, 0.26));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 1, 0.02, 0.18));
           } else if (m.smartTier === 'dim_spawn') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.22, 0.44, 0.34], 0, 0.05, 0.22));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 0, 0.03, 0.16));
           } else {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.14, 0.84, 0.52], 0, 0.14, 0.72));
+            // Step 9: Ultra-subtle cyan interior tint; crisp #4CC9F0 dashed contour is stroked on 2D overlay!
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.30, 0.79, 0.94], 0, isHovThis ? 0.14 : 0.04, isHovThis ? 0.55 : 0.22));
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));

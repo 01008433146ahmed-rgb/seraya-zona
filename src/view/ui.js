@@ -20,6 +20,7 @@ import {
   canDeferToAmbushTact4,
   computeInitiativeStripModel,
   previewIdleRecovery,
+  describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
 } from '../ui/tacticalDirector.js';
 import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
@@ -4089,24 +4090,15 @@ export class UIManager {
         heldSet instanceof Set ? heldSet.has(u.uid) : (Array.isArray(heldSet) && heldSet.includes(u.uid))
       );
       const idleRecAct = previewIdleRecovery(u, state);
-      const holdRecSuffix = idleRecAct?.eligible
-        ? idleRecAct.kind === 'field_dressing'
-          ? ` (${t(lang, 'recovery.preview_dressing_charges', {
-              hp: idleRecAct.healAmount,
-              left: idleRecAct.fieldDressingsLeft ?? 0,
-              max: idleRecAct.maxFieldDressings ?? 2
-            })})`
-          : idleRecAct.kind === 'field_repair'
-            ? ` (${t(lang, 'recovery.preview_repair', { hp: idleRecAct.healAmount })})`
-            : idleRecAct.kind === 'clear_suppression'
-              ? ` (${t(lang, 'recovery.preview_unsuppress')})`
-              : ''
-        : '';
+      const holdForecast = describeHoldRecoveryForecast(u, state, idleRecAct);
+      const holdShortTxt = t(lang, holdForecast.shortKey, holdForecast.shortParams || {});
+      const holdTooltipTxt = t(lang, holdForecast.tooltipKey, holdForecast.tooltipParams || {});
       const baseHoldLabel = t(lang, isHeld ? 'action.hold_done' : 'action.hold_position');
       actions.push({
         id: 'hold_position',
         labelKey: isHeld ? 'action.hold_done' : 'action.hold_position',
-        labelText: holdRecSuffix ? `${baseHoldLabel}${holdRecSuffix}` : baseHoldLabel,
+        labelText: `${baseHoldLabel} (${holdShortTxt})`,
+        tooltipText: `${baseHoldLabel} (${holdTooltipTxt})`,
         cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
       });
     }
@@ -4259,6 +4251,7 @@ export class UIManager {
         if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
         if (act.disabled) btn.disabled = true;
         btn.textContent = act.labelText || t(lang, act.labelKey);
+        if (act.tooltipText) btn.title = act.tooltipText;
         btn.addEventListener('click', () => {
           if (act.disabled) return;
           this.handlers.onUiClick?.();
@@ -4403,7 +4396,14 @@ export class UIManager {
             subHtml = `<span class="cbar-sub">${t(lang, subKey, sp.shortfall)}</span>`;
           } else if (sp.reasonKey) {
             const recCls = sp.isRecoveryHint ? ' cbar-sub-recovery' : '';
-            subHtml = `<span class="cbar-sub${recCls}">${t(lang, sp.reasonKey, sp.reasonParams || {})}</span>`;
+            const rawSub = t(lang, sp.reasonKey, sp.reasonParams || {});
+            subHtml = `<span class="cbar-sub${recCls}">${sp.isHoldBtn ? `(${rawSub})` : rawSub}</span>`;
+          }
+
+          if (sp.tooltipKey) {
+            const mainLbl = sp.labelText || t(lang, sp.labelKey);
+            const tipSub = t(lang, sp.tooltipKey, sp.tooltipParams || {});
+            btn.title = `${mainLbl} [${costBadge}] (${tipSub})`;
           }
 
           btn.innerHTML = `
@@ -4511,7 +4511,8 @@ export class UIManager {
       }
       if (u.alive) {
         row.addEventListener('click', () => {
-          this.handlers.onUiClick?.();
+          const isUavRow = u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'rec' || u.typeId === 'uav';
+          this.handlers.onUiClick?.({ softUav: isUavRow });
           this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid);
         });
       }

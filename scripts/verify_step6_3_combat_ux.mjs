@@ -705,6 +705,153 @@ async function main() {
     assert.ok(/Not enough SP \(need 45, have 25\)/.test(node3.hqLowArtEn), `Expected clear EN low-SP text, got "${node3.hqLowArtEn}"`);
     assert.equal(node3.badI18nHits.length, 0, `Found leftover Блок штаба / Alt-click strings: ${JSON.stringify(node3.badI18nHits)}`);
 
+    // 4. Step 9 Regression Checks: Turn-4 Recon Drone Aiming in Fog, Repair Forecast [Q],
+    //    Dashed Cover/Move Contours, +18% Base Camera Distance, Top-Visible Roster & 1-Turn Reserve Edge Marker
+    const node4Step9 = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const { DEFAULT_TACTICAL_DIST } = await import('/src/view/engine3d/math3d.js');
+
+      // 4a. Check sidebar top-visible "Ваши силы" roster above unit-inspector & secondary cards
+      const rosterEl = document.getElementById('sb-player-sec');
+      const inspEl = document.getElementById('unit-inspector');
+      const rosterRect = rosterEl?.getBoundingClientRect();
+      const inspRect = inspEl?.getBoundingClientRect();
+      const rosterAboveInspector = Boolean(rosterRect && inspRect && rosterRect.top < inspRect.top && rosterRect.height > 40);
+
+      // 4b. Simulate Turn 4 on Bakhmut with strict conveyor currently on Tact 3 AND northern fog remaining!
+      s.turn = 4;
+      loop._tactState.mode = 'strict';
+      loop._tactState.currentTact = 3;
+      loop._tactState.tact1Exited = true;
+      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      if (!rec) throw new Error('Missing rec unit for Turn-4 check');
+      rec.ap = 4;
+      rec.maxAp = 4;
+      rec.acted = false;
+      rec.moved = false;
+      rec.battery = 3;
+      // Ensure northern sector (y=1..3) has fog tiles inside castRange and an already-revealed tile nearby
+      const fogTile = { x: Math.min(s.width - 2, Math.max(1, rec.x)), y: Math.max(1, rec.y - 5) };
+      for (let fy = Math.max(0, fogTile.y - 1); fy <= Math.min(s.height - 1, fogTile.y + 1); fy++) {
+        for (let fx = Math.max(0, fogTile.x - 1); fx <= Math.min(s.width - 1, fogTile.x + 1); fx++) {
+          if (s.fog?.player?.[fy]) s.fog.player[fy][fx] = 1;
+        }
+      }
+      // Manually select Recon Drone on Turn 4 (as player clicking rec on map/roster)
+      loop.selectUnitById(rec.uid, { noCamera: true });
+      await wait4();
+      const t4MoveCount = (s.highlights?.move || []).length;
+      const t4HasAbilityZone = Boolean(loop.uiState.abilityZone?.tiles?.length > 0);
+      const t4Tact = loop._tactState.currentTact;
+
+      // Hover northern fog tile inside castRange -> MUST show dashed line, green reticle & "РАЗВЕДКА: ВСКРОЕТ N КЛ."
+      s.hoverTile = fogTile;
+      loop._updateHoverContext();
+      await wait4();
+      const dbgFog = { ...(window.__gzDebugOverlay || {}) };
+
+      // Hover out-of-range distant tile -> MUST show "ВНЕ РАДИУСА ОД"
+      const farTile = { x: rec.x > 8 ? 0 : s.width - 1, y: 0 };
+      const farDist = Math.abs(rec.x - farTile.x) + Math.abs(rec.y - farTile.y);
+      let dbgFar = null;
+      if (farDist > 9) {
+        s.hoverTile = farTile;
+        loop._updateHoverContext();
+        await wait4();
+        dbgFar = { ...(window.__gzDebugOverlay || {}) };
+      }
+
+      // 4c. Check Hold Position [Q] exact repair forecast on damaged infantry/tank + dashed contours
+      const ass = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      let holdBtnPositive = '';
+      let holdBtnZero = '';
+      let holdBtnTooltip = '';
+      let dashedContours = { cover: 0, move: 0 };
+      if (ass) {
+        loop._tactState.mode = 'flexible';
+        ass.hp = Math.floor(ass.maxHp * 0.5);
+        ass.ap = ass.maxAp;
+        ass.moved = false;
+        ass.acted = false;
+        ass.attacked = false;
+        ass.didActionThisTurn = false;
+        ass.inSupply = true;
+        // Put assault in cover tile so field dressing triggers
+        const savedType = s.grid[ass.y][ass.x].type;
+        s.grid[ass.y][ass.x].type = 'ruins';
+        loop.selectUnitById(ass.uid, { noCamera: true });
+        await wait4();
+        holdBtnPositive = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        holdBtnTooltip = document.getElementById('cbar-action-hold_position')?.getAttribute('title') || '';
+        dashedContours = {
+          cover: window.__gzDebugOverlay?.dashedCoverContoursDrawn || 0,
+          move: window.__gzDebugOverlay?.dashedMoveContoursDrawn || 0
+        };
+        // Now mark as moved/acted -> must honestly show 0 HP reason!
+        ass.moved = true;
+        loop.ui.updateHud(s, loop.uiState);
+        holdBtnZero = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        s.grid[ass.y][ass.x].type = savedType;
+      }
+
+      // 4d. Check 1-turn Enemy Mobile Reserve flank edge marker
+      s.reserveTriggered = true;
+      s.reserveTriggerTurn = s.turn;
+      s.reserveSpawnCoords = [{ uid: 999, typeId: 'tnk', x: 0, y: 3 }];
+      await wait4();
+      const dbgReserve1 = {
+        visible: Boolean(window.__gzDebugOverlay?.reserveFlankMarkerVisible),
+        label: window.__gzDebugOverlay?.reserveFlankMarkerLabel || ''
+      };
+      // Advance 2 turns -> marker must disappear
+      s.turn += 2;
+      await wait4();
+      const dbgReserveExpired = Boolean(window.__gzDebugOverlay?.reserveFlankMarkerVisible);
+
+      return {
+        defaultTacticalDist: DEFAULT_TACTICAL_DIST,
+        rosterAboveInspector,
+        t4Tact,
+        t4MoveCount,
+        t4HasAbilityZone,
+        dbgFog: {
+          status: dbgFog.reconHoverStatus,
+          label: dbgFog.reconHoverLabel,
+          fogCount: dbgFog.reconHoverFogCount,
+          lineDrawn: dbgFog.reconHoverLineDrawn,
+          reticleDrawn: dbgFog.reconHoverReticleDrawn
+        },
+        dbgFar: dbgFar ? { status: dbgFar.reconHoverStatus, label: dbgFar.reconHoverLabel } : null,
+        holdBtnPositive,
+        holdBtnTooltip,
+        holdBtnZero,
+        dashedContours,
+        dbgReserve1,
+        dbgReserveExpired
+      };
+    });
+    console.log('[step6.3] 4. Step 9 Turn-4 Recon, [Q] Forecast, Contours & Reserve Edge:', JSON.stringify(node4Step9));
+    assert.ok(node4Step9.defaultTacticalDist >= 27.0, `Expected +18% wider DEFAULT_TACTICAL_DIST >= 27.0, got ${node4Step9.defaultTacticalDist}`);
+    assert.equal(node4Step9.rosterAboveInspector, true, 'Player roster "Ваши силы" must be above unit inspector in top visible sidebar area');
+    assert.equal(node4Step9.t4Tact, 1, `Selecting ready Recon Drone on Turn 4 must unlock Tact 1, got Tact ${node4Step9.t4Tact}`);
+    assert.ok(node4Step9.t4MoveCount >= 4 && node4Step9.t4HasAbilityZone, `Turn-4 Recon Drone must highlight reachability & ability zone (moves=${node4Step9.t4MoveCount}, az=${node4Step9.t4HasAbilityZone})`);
+    assert.equal(node4Step9.dbgFog.status, 'reveal_fog', `Expected reveal_fog on Turn-4 fog hover, got ${JSON.stringify(node4Step9.dbgFog)}`);
+    assert.ok(node4Step9.dbgFog.lineDrawn && node4Step9.dbgFog.reticleDrawn, 'Turn-4 Recon hover must draw dashed aiming line & reticle');
+    assert.ok(/РАЗВЕДКА:\s*ВСКРОЕТ\s+\d+\s+КЛ\./.test(node4Step9.dbgFog.label), `Unexpected Turn-4 recon hover plaque: "${node4Step9.dbgFog.label}"`);
+    if (node4Step9.dbgFar) {
+      assert.equal(node4Step9.dbgFar.status, 'out_of_range', `Expected out_of_range on far tile, got ${JSON.stringify(node4Step9.dbgFar)}`);
+      assert.ok(/ВНЕ РАДИУСА ОД/.test(node4Step9.dbgFar.label), `Expected "ВНЕ РАДИУСА ОД", got "${node4Step9.dbgFar.label}"`);
+    }
+    assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [Q] button, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [Q] button tooltip, got "${node4Step9.holdBtnTooltip}"`);
+    assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [Q] button after moving, got "${node4Step9.holdBtnZero}"`);
+    assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
+    assert.equal(node4Step9.dbgReserve1.visible, true, 'Expected 1-turn enemy reserve flank edge marker visible');
+    assert.ok(/РЕЗЕРВ ВРАГА/.test(node4Step9.dbgReserve1.label), `Expected "РЕЗЕРВ ВРАГА" label, got "${node4Step9.dbgReserve1.label}"`);
+    assert.equal(node4Step9.dbgReserveExpired, false, 'Enemy reserve flank edge marker must expire after 1 turn');
+
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
     console.log(`ALL STEP 6.3 CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 pageerror)`);

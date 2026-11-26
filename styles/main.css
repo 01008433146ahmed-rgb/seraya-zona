@@ -1663,6 +1663,23 @@ button, select {
   border-top: 1px solid var(--border);
 }
 
+.sb-sec-forces {
+  padding: 6px 10px 7px;
+  background: rgba(11, 17, 24, 0.92);
+  border-bottom: 1px solid var(--border-bright);
+  flex-shrink: 0;
+}
+
+.sb-sec-forces .roster-list {
+  max-height: 185px;
+  gap: 2px;
+}
+
+.sb-sec-forces .roster-row {
+  padding: 3px 6px;
+  font-size: 10.5px;
+}
+
 .roster-list {
   display: flex;
   flex-direction: column;
