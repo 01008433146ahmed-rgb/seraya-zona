@@ -389,6 +389,8 @@ async function main() {
       return {
         startUnitType: sel?.typeId || null,
         startTact,
+        reconBuildingXray: window.__gzDebugOverlay?.buildingXrayCount ?? 0,
+        reconSolidGridTilesDrawn: window.__gzDebugOverlay?.reconSolidGridTilesDrawn ?? 0,
         hqDimmedClass: Boolean(hqAside?.classList.contains('hq-strip-dimmed')),
         hasDimmedText: /приглуш|активно в такте/i.test(hqText),
         satReady: Boolean(satBtn?.classList.contains('hq-ready') && !satBtn.disabled),
@@ -401,18 +403,20 @@ async function main() {
         modeAfterHotkey3
       };
     });
-    assert.ok(turn1HqAndFocus.startUnitType && turn1HqAndFocus.startUnitType !== 'rec', `Expected non-recon ground start focus, got ${turn1HqAndFocus.startUnitType}`);
-    assert.equal(turn1HqAndFocus.startTact, 3, `Expected starting tact 3 (assault/breach), got ${turn1HqAndFocus.startTact}`);
+    assert.equal(turn1HqAndFocus.startUnitType, 'rec', `Step 6.3: Expected Turn 1 start on Recon Drone (rec), got ${turn1HqAndFocus.startUnitType}`);
+    assert.equal(turn1HqAndFocus.startTact, 1, `Step 6.3: Expected starting tact 1 (Recon), got ${turn1HqAndFocus.startTact}`);
+    assert.equal(turn1HqAndFocus.reconBuildingXray, 0, `Expected reconBuildingXray===0, got ${turn1HqAndFocus.reconBuildingXray}`);
+    assert.equal(turn1HqAndFocus.reconSolidGridTilesDrawn, 0, `Expected reconSolidGridTilesDrawn===0, got ${turn1HqAndFocus.reconSolidGridTilesDrawn}`);
     assert.equal(turn1HqAndFocus.hqDimmedClass, false, '#hq-strip must NOT have .hq-strip-dimmed');
     assert.equal(turn1HqAndFocus.hasDimmedText, false, '#hq-strip must NOT show tact-lock / dimmed text');
     assert.equal(turn1HqAndFocus.satReady, true, 'Satellite button must have .hq-ready on Turn 1');
-    assert.equal(turn1HqAndFocus.artReadyWhenCd0, true, 'Artillery button must have .hq-ready in Tact 3 when cooldown === 0');
-    assert.equal(turn1HqAndFocus.misReadyWhenCd0, true, 'Missile button must have .hq-ready in Tact 3 when cooldown === 0');
+    assert.equal(turn1HqAndFocus.artReadyWhenCd0, true, 'Artillery button must have .hq-ready in Tact 1 when cooldown === 0');
+    assert.equal(turn1HqAndFocus.misReadyWhenCd0, true, 'Missile button must have .hq-ready in Tact 1 when cooldown === 0');
     assert.equal(turn1HqAndFocus.modeAfterClick, 'hq_satellite', 'Satellite must arm cleanly without changing tact');
-    assert.equal(turn1HqAndFocus.tactAfterClick, 3, 'Arming Satellite must not require changing tact');
+    assert.equal(turn1HqAndFocus.tactAfterClick, 1, 'Arming Satellite must not require changing tact');
     assert.equal(turn1HqAndFocus.modeAfterHotkey1, 'hq_satellite', 'Hotkey 1 must arm Satellite on Turn 1');
-    assert.equal(turn1HqAndFocus.modeAfterHotkey2, 'hq_artillery', 'Hotkey 2 must arm Artillery in Tact 3 when cd=0');
-    assert.equal(turn1HqAndFocus.modeAfterHotkey3, 'hq_missile', 'Hotkey 3 must arm Missile in Tact 3 when cd=0');
+    assert.equal(turn1HqAndFocus.modeAfterHotkey2, 'hq_artillery', 'Hotkey 2 must arm Artillery in Tact 1 when cd=0');
+    assert.equal(turn1HqAndFocus.modeAfterHotkey3, 'hq_missile', 'Hotkey 3 must arm Missile in Tact 1 when cd=0');
     console.log('[step6.1] 2a. Flyover + Turn 1 HQ Ready/Click/Hotkey PASS:', JSON.stringify({ flyoverStarted, ...turn1HqAndFocus }));
 
     // Save Bakhmut RU tactical screenshot BEFORE exhausting squads (with phase-announce & radio active to verify separation!)
@@ -469,7 +473,7 @@ async function main() {
       assert.equal(h.hasMana, false, `${h.label}: found "МАНА"/"MANA" in unit card`);
     }
 
-    // 2b. Seamless Tab queue & completing Tact 3 -> Tact 2 (mor/fpv/fpv_fiber) -> Tact 1 (rec) without premature Turn End!
+    // 2b. Seamless Tab queue & completing Tact 1 (rec) -> Tact 3 (assault/armor) -> Tact 2 (mor/fpv/fpv_fiber) without premature Turn End!
     const queueCheck = await page.evaluate(() => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -482,8 +486,18 @@ async function main() {
         loop.cycleActiveUnit();
       }
 
-      // Now finish ALL Tact 3 squads via holdCurrentUnitPosition and verify we advance to Tact 2 -> Tact 1, NOT end turn!
-      loop._tactState.currentTact = 3;
+      // Start from Tact 1 (Recon): holding Recon advances cleanly into Tact 3 (Assault/Armor), STILL Turn 1 player!
+      loop._tactState.currentTact = 1;
+      const t1Units = loop._getActionableSquadsForTact(s, 1);
+      for (const u of t1Units) {
+        loop.selectUnitById(u.uid, { noCamera: true, fromTactSync: true });
+        loop.holdCurrentUnitPosition(u.uid);
+      }
+      const turnAfterT1 = s.turn;
+      const teamAfterT1 = s.activeTeam;
+      const tactAfterT1 = loop._tactState.currentTact;
+
+      // Finish ALL Tact 3 squads -> advances cleanly into Tact 2 (Fire Support), STILL Turn 1 player!
       const t3Units = loop._getActionableSquadsForTact(s, 3);
       for (const u of t3Units) {
         loop.selectUnitById(u.uid, { noCamera: true, fromTactSync: true });
@@ -494,43 +508,30 @@ async function main() {
       const tactAfterT3 = loop._tactState.currentTact;
       const selAfterT3 = s.units.find((u) => u.uid === s.selectedUnitId)?.typeId || null;
 
-      // Finish Tact 2 squads -> should land on Tact 1 (rec), STILL Turn 1 player!
-      const t2Units = loop._getActionableSquadsForTact(s, 2);
-      for (const u of t2Units) {
-        loop.selectUnitById(u.uid, { noCamera: true, fromTactSync: true });
-        loop.holdCurrentUnitPosition(u.uid);
-      }
-      const turnAfterT2 = s.turn;
-      const teamAfterT2 = s.activeTeam;
-      const tactAfterT2 = loop._tactState.currentTact;
-      const selAfterT2 = s.units.find((u) => u.uid === s.selectedUnitId)?.typeId || null;
-
       return {
         visitedTypes: Array.from(visitedTypes),
         visitedTacts: Array.from(visitedTacts),
+        t1Count: t1Units.length,
+        turnAfterT1,
+        teamAfterT1,
+        tactAfterT1,
         t3Count: t3Units.length,
         turnAfterT3,
         teamAfterT3,
         tactAfterT3,
-        selAfterT3,
-        t2Count: t2Units.length,
-        turnAfterT2,
-        teamAfterT2,
-        tactAfterT2,
-        selAfterT2
+        selAfterT3
       };
     });
-    console.log('[step6.1] 2b. Seamless Queue & Tact Auto-Advance PASS:', JSON.stringify(queueCheck));
-    for (const mustType of ['mor', 'fpv', 'fpv_fiber', 'rec']) {
+    console.log('[step6.1] 2b. Seamless Queue & Tact Auto-Advance [1->3->2->4] PASS:', JSON.stringify(queueCheck));
+    for (const mustType of ['rec', 'mor', 'fpv', 'fpv_fiber']) {
       assert.ok(queueCheck.visitedTypes.includes(mustType), `Tab queue missed unit type "${mustType}": ${JSON.stringify(queueCheck.visitedTypes)}`);
     }
+    assert.equal(queueCheck.turnAfterT1, 1, 'Completing Tact 1 must NOT end Turn 1 prematurely');
+    assert.equal(queueCheck.teamAfterT1, 'player', 'Player turn must remain active after Tact 1');
+    assert.equal(queueCheck.tactAfterT1, 3, `Expected auto-advance from Tact 1 to Tact 3, got Tact ${queueCheck.tactAfterT1}`);
     assert.equal(queueCheck.turnAfterT3, 1, 'Completing Tact 3 must NOT end Turn 1 prematurely');
     assert.equal(queueCheck.teamAfterT3, 'player', 'Player turn must remain active after Tact 3');
     assert.equal(queueCheck.tactAfterT3, 2, `Expected auto-advance from Tact 3 to Tact 2, got Tact ${queueCheck.tactAfterT3}`);
-    assert.equal(queueCheck.turnAfterT2, 1, 'Completing Tact 2 must NOT end Turn 1 while Tact 1 Recon is ready');
-    assert.equal(queueCheck.teamAfterT2, 'player', 'Player turn must remain active after Tact 2');
-    assert.equal(queueCheck.tactAfterT2, 1, `Expected auto-advance from Tact 2 to Tact 1 (Recon), got Tact ${queueCheck.tactAfterT2}`);
-    assert.equal(queueCheck.selAfterT2, 'rec', `Expected Recon drone selected in Tact 1, got ${queueCheck.selAfterT2}`);
 
     // 2c. Overwatch Ambush Intercept tag verification (RU + EN)
     const ambushCheck = await page.evaluate(async () => {

@@ -213,8 +213,9 @@ async function main() {
       loop.ui.updateHud(s, loop.uiState);
       const truckCardText = document.getElementById('unit-inspector')?.textContent || '';
 
-      // Select infantry, hover a reachable building tile, and verify -70% tooltip + golden ring + chevron + anchor line + dimmed allies
+      // Select infantry (in Tact 3), hover a reachable building tile, and verify -70% tooltip + golden ring + chevron + anchor line + dimmed allies
       const inf = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      if (loop._tactState) loop._tactState.currentTact = 3;
       loop.selectUnitById(inf.uid, { noCamera: true });
       const bldgMove = (s.highlights?.move || []).find((m) => s.grid[m.y]?.[m.x]?.type === 'building');
       const fallbackHover = bldgMove || (s.highlights?.move || [])[0] || { x: Math.max(0, inf.x - 1), y: Math.max(0, inf.y - 1) };
@@ -1096,7 +1097,8 @@ async function main() {
         u.ap = 0;
         if (u.smokeCharges != null) u.smokeCharges = 0;
       }
-      const cleanupPair = mobileAllies.slice(0, 2);
+      const infCandidates = mobileAllies.filter((u) => u.typeId === 'inf' || u.typeId === 'ass');
+      const cleanupPair = infCandidates.length >= 2 ? infCandidates.slice(0, 2) : mobileAllies.slice(0, 2);
       for (const cu of cleanupPair) {
         cu.acted = true;
         cu.ap = 1;
@@ -2400,6 +2402,7 @@ async function main() {
         const turn2Sel = loop.state.units.find((u) => u.uid === loop.state.selectedUnitId) || null;
         turn2StartTypeId = turn2Sel?.typeId || null;
       }
+      const turn2ReconAlive = Boolean(loop.state.units.some((u) => u.alive && u.team === 'player' && (u.typeId === 'rec' || u.typeId === 'uav') && (u.ap || 0) >= 1 && !loop._isSkippingReconDrone(loop.state, u)));
 
       // E. FPV killcam clearance over 3D building roofs, EW jam ground floor >= 1.2, and safe standoff!
       const bldgs = r3d?._buildings || [];
@@ -2597,6 +2600,7 @@ async function main() {
         turnStartTypeId,
         pickedFirstTypeId: pickedFirst?.typeId || null,
         turn2StartTypeId,
+        turn2ReconAlive,
         startBuildingXray: startOverlayDbg.buildingXrayCount,
         reconBuildingXray: reconOverlayDbg?.buildingXrayCount,
         reconSolidGridTilesDrawn: reconOverlayDbg?.reconSolidGridTilesDrawn,
@@ -2666,9 +2670,13 @@ async function main() {
     assert.equal(step412Check.actionable1ApInRound2, true, 'Actionable 1-AP unit must remain in Round 2 Cleanup');
     assert.equal(step412Check.tabReachedActionable1Ap, true, 'Tab cycle must reach actionable 1-AP unit in Round 2');
 
-    assert.ok(step412Check.turnStartTypeId && step412Check.turnStartTypeId !== 'rec' && step412Check.turnStartTypeId !== 'uav', `Turn 1 autofocus must NOT be Recon Drone, got ${step412Check.turnStartTypeId}`);
-    assert.ok(step412Check.pickedFirstTypeId && step412Check.pickedFirstTypeId !== 'rec' && step412Check.pickedFirstTypeId !== 'uav', `pickFirstTurnSquad must NOT pick Recon Drone, got ${step412Check.pickedFirstTypeId}`);
-    assert.ok(step412Check.turn2StartTypeId && step412Check.turn2StartTypeId !== 'rec' && step412Check.turn2StartTypeId !== 'uav', `Turn 2 autofocus must NOT be Recon Drone, got ${step412Check.turn2StartTypeId}`);
+    assert.equal(step412Check.turnStartTypeId, 'rec', `Step 6.3: Turn 1 autofocus must open on Recon Drone (rec), got ${step412Check.turnStartTypeId}`);
+    assert.equal(step412Check.pickedFirstTypeId, 'rec', `Step 6.3: pickFirstTurnSquad must open on Recon Drone (rec) when alive, got ${step412Check.pickedFirstTypeId}`);
+    if (step412Check.turn2ReconAlive) {
+      assert.equal(step412Check.turn2StartTypeId, 'rec', `Step 6.3: Turn 2 autofocus must open on Recon Drone when alive & active, got ${step412Check.turn2StartTypeId}`);
+    } else {
+      assert.ok(step412Check.turn2StartTypeId, `Expected valid Turn 2 autofocus squad, got ${step412Check.turn2StartTypeId}`);
+    }
 
     assert.equal(step412Check.hqReadyClass, true, 'Ready HQ button must receive .hq-ready class');
     assert.equal(step412Check.hqHotkeyBadge, '1', `Expected HQ Satellite hotkey badge "1", got "${step412Check.hqHotkeyBadge}"`);
