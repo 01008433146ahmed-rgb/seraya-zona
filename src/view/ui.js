@@ -2606,22 +2606,15 @@ export class UIManager {
       undoBtn.setAttribute('title', undoTip);
     }
 
-    // Live 5-Tact Initiative Conveyor (`#initiative-strip` at bottom) or legacy 4-step bar when Free mode
+    // Step 7.1: Strictly hide legacy top #turn-sequence-bar ("Огневой удар / 4 Снабжение") in all modes so UAV telemetry stays clean!
     const rhythmBar = this._el('turn-rhythm-bar');
     if (rhythmBar) {
       rhythmBar.classList.add('hidden');
     }
     const seqBar = this._el('turn-sequence-bar');
     if (seqBar) {
-      if (uiState.cinemaDemoActive || state.over || conveyor5Active) {
-        seqBar.classList.add('hidden');
-      } else {
-        const seqState = uiState.turnSequenceState || computeTurnSequenceState(state, uiState.turnStepTracker || {});
-        renderTurnSequenceBar(seqBar, state, seqState, lang, (step) => {
-          this.handlers.onUiClick?.();
-          this.handlers.onTurnSequenceStepClick?.(step);
-        });
-      }
+      seqBar.classList.add('hidden');
+      seqBar.innerHTML = '';
     }
     this._renderInitiativeStrip(state, uiState);
     const bgBtn = this._el('btn-battle-guide');
@@ -3412,8 +3405,12 @@ export class UIManager {
     const perTurn = getHqSupplyPerTurn(state);
     const bVal = this._el('hq-budget-val');
     if (bVal) {
-      bVal.textContent = t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints, perTurn });
-      bVal.title = t(lang, 'homm.hq_budget_tip', { perTurn });
+      bVal.textContent = perTurn > 0
+        ? t(lang, 'homm.hq_budget_val_rate', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints, perTurn })
+        : t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints });
+      bVal.title = perTurn > 0
+        ? t(lang, 'homm.hq_budget_tip_rate', { perTurn })
+        : t(lang, 'homm.hq_budget_tip');
     }
     const bFill = this._el('hq-budget-fill');
     if (bFill) {

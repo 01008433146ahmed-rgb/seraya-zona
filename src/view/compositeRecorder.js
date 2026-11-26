@@ -406,14 +406,23 @@ export class CompositeHudRecorder {
 
     const lang = state?.lang || 'ru';
 
-    // 2. Top Tactical Command Bar (Turn, Force Count, Active Side, Mode, REC Timer)
-    ctx.fillStyle = 'rgba(8, 14, 22, 0.90)';
+    // 2. Top Tactical Command Bar (Step 7.1 Brand: СЕРАЯ ЗОНА 2026 / GREY ZONE 2026 — Cold Slate + Tactical Amber #E2A028)
+    ctx.fillStyle = 'rgba(11, 16, 24, 0.92)';
     ctx.fillRect(0, 0, W, 44);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
-    ctx.fillRect(0, 43, W, 1.5);
+    ctx.fillStyle = '#E2A028';
+    ctx.fillRect(0, 42.5, W, 1.5);
 
     const sc = state?.scenario || (state?.scenarioId ? getScenarioById(state.scenarioId) : null);
-    const scName = sc?.nameKey ? t(lang, sc.nameKey) : (state?.scenarioId || 'GREY ZONE 2026');
+    const brandName = lang === 'en' ? 'GREY ZONE 2026' : 'СЕРАЯ ЗОНА 2026';
+    const scName = sc?.nameKey ? t(lang, sc.nameKey) : (state?.scenarioId || brandName);
+    const brandHeader = `${brandName}  •  ${scName}`;
+    this._lastOverlayMeta = {
+      brandName,
+      brandHeader,
+      hasLegacyUnitCard: false,
+      palette: 'slate_amber'
+    };
+
     const pAlive = state ? getAliveUnits(state, 'player').filter((u) => u.typeId !== 'hq_bunker' && u.typeId !== 'for').length : 0;
     const eAlive = state ? getAliveUnits(state, 'enemy').filter((u) => u.typeId !== 'hq_bunker' && u.typeId !== 'for').length : 0;
     const turnNum = state?.turn || 1;
@@ -422,33 +431,36 @@ export class CompositeHudRecorder {
       ? (lang === 'en' ? 'AUTO-BATTLE' : 'АВТОБОЙ')
       : (lang === 'en' ? 'MANUAL 3D' : 'РУЧНОЙ 3D');
 
+    // Tactical amber brand pip + crisp white/amber brand title
+    ctx.fillStyle = '#E2A028';
+    ctx.fillRect(14, 14, 4, 16);
     ctx.font = '800 14px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`GREY ZONE 2026  •  ${scName}`, 16, 22);
+    ctx.fillText(brandHeader, 24, 22);
 
-    // Turn pill
+    // Turn pill (Cold Slate + #E2A028 Amber)
     const turnLbl = lang === 'en' ? `TURN ${turnNum}` : `ХОД ${turnNum}`;
     roundRect(ctx, 415, 9, 96, 26, 5);
-    ctx.fillStyle = 'rgba(15, 34, 52, 0.95)';
+    ctx.fillStyle = 'rgba(18, 25, 36, 0.96)';
     ctx.fill();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = '#E2A028';
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.font = '800 13px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = '#fde68a';
     ctx.textAlign = 'center';
     ctx.fillText(turnLbl, 463, 22.5);
 
     // Force Balance pill
     roundRect(ctx, 524, 9, 246, 26, 5);
-    ctx.fillStyle = 'rgba(12, 19, 30, 0.94)';
+    ctx.fillStyle = 'rgba(15, 21, 32, 0.95)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
     ctx.stroke();
     ctx.font = '700 12.5px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#34d399';
+    ctx.fillStyle = '#4ade80';
     ctx.textAlign = 'right';
     ctx.fillText(lang === 'en' ? `BLUE: ${pAlive}` : `СИЛЫ: ${pAlive}`, 636, 22.5);
     ctx.fillStyle = '#94a3b8';
@@ -463,9 +475,9 @@ export class CompositeHudRecorder {
       ? (lang === 'en' ? 'ENEMY TURN' : 'ХОД ПРОТИВНИКА')
       : (lang === 'en' ? 'YOUR TURN' : 'ВАШ ХОД');
     roundRect(ctx, 786, 9, 276, 26, 5);
-    ctx.fillStyle = isEnemyTurn ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 78, 59, 0.90)';
+    ctx.fillStyle = isEnemyTurn ? 'rgba(92, 22, 24, 0.94)' : 'rgba(18, 28, 40, 0.95)';
     ctx.fill();
-    ctx.strokeStyle = isEnemyTurn ? '#f87171' : '#34d399';
+    ctx.strokeStyle = isEnemyTurn ? '#f87171' : '#E2A028';
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
@@ -486,94 +498,22 @@ export class CompositeHudRecorder {
     ctx.textAlign = 'center';
     ctx.fillText(`● REC ${mm}:${ss}`, W - 68, 22.5);
 
-    // 3. Selected Unit Card & Action Buttons (bottom-left)
-    const sel = state ? getSelectedUnit(state) : null;
-    if (sel && sel.alive) {
-      const def = getUnitType(sel.typeId);
-      const uName = def ? t(lang, def.nameKey) : sel.typeId;
-      const cx = 14;
-      const cy = H - 152;
-      const cw = 336;
-      const ch = 138;
-      roundRect(ctx, cx, cy, cw, ch, 8);
-      ctx.fillStyle = 'rgba(9, 15, 24, 0.92)';
-      ctx.fill();
-      ctx.strokeStyle = sel.team === 'player' ? 'rgba(45, 212, 191, 0.80)' : 'rgba(248, 113, 113, 0.85)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+    // 3. Step 7.1: Outdated bottom-left cyan unit card removed so recorded video never obscures live UI!
 
-      ctx.font = '800 14px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(uName, cx + 12, cy + 10);
-
-      // HP Bar
-      const hpFrac = Math.max(0, Math.min(1, (sel.hp || 0) / Math.max(1, sel.maxHp || 100)));
-      ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
-      roundRect(ctx, cx + 12, cy + 34, 192, 12, 3);
-      ctx.fill();
-      ctx.fillStyle = hpFrac > 0.45 ? '#34d399' : '#f59e0b';
-      roundRect(ctx, cx + 12, cy + 34, Math.max(4, Math.round(192 * hpFrac)), 12, 3);
-      ctx.fill();
-
-      ctx.font = '700 12px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`HP ${Math.round(sel.hp || 0)}/${Math.round(sel.maxHp || 0)}`, cx + 212, cy + 33);
-
-      const apStr = `${lang === 'en' ? 'AP' : 'ОД'}: ${sel.ap || 0}/${sel.maxAp || def?.ap || 0}`;
-      const ammoStr = sel.maxAmmo ? `  •  ${lang === 'en' ? 'AMMO' : 'БК'}: ${sel.ammo ?? 0}/${sel.maxAmmo}` : '';
-      const statusBits = [];
-      if (sel.suppressed) statusBits.push(lang === 'en' ? '⚡SUPP' : '⚡ПОДАВЛ');
-      if (sel.overwatchReady) statusBits.push(lang === 'en' ? '◎ AMBUSH' : '◎ ЗАСАДА');
-      if (sel.armorShielded) statusBits.push(lang === 'en' ? '🛡SHIELD' : '🛡БРОНЯ');
-      ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(`${apStr}${ammoStr}${statusBits.length ? '  ' + statusBits.join(' ') : ''}`, cx + 12, cy + 56);
-
-      // Action Buttons Row
-      const actBtns = [];
-      actBtns.push({ label: lang === 'en' ? 'Move' : 'Движение', active: (sel.ap || 0) >= 1 });
-      if ((def?.damage || 0) > 0) {
-        actBtns.push({ label: lang === 'en' ? 'Fire' : 'Огонь', active: !sel.acted && (sel.ap || 0) >= 2 && (sel.ammo == null || sel.ammo > 0) });
-      }
-      if (sel.typeId === 'mor' || sel.typeId === 'inf' || sel.typeId === 'ass') {
-        actBtns.push({ label: lang === 'en' ? 'Smoke' : 'Дым', active: !sel.acted && !(sel.smokeCooldown > 0) && (sel.ap || 0) >= 1 });
-      }
-      actBtns.push({ label: lang === 'en' ? 'End Turn' : 'Конец хода', active: !isEnemyTurn });
-      let bx = cx + 12;
-      const by = cy + 92;
-      ctx.font = '700 11.5px system-ui, -apple-system, sans-serif';
-      for (let bi = 0; bi < actBtns.length && bx < cx + cw - 54; bi++) {
-        const ab = actBtns[bi];
-        const bw = Math.min(92, Math.ceil(ctx.measureText(ab.label).width) + 18);
-        roundRect(ctx, bx, by, bw, 30, 5);
-        ctx.fillStyle = ab.active ? 'rgba(15, 118, 110, 0.85)' : 'rgba(30, 41, 59, 0.72)';
-        ctx.fill();
-        ctx.strokeStyle = ab.active ? '#2dd4bf' : '#475569';
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-        ctx.fillStyle = ab.active ? '#f0fdfa' : '#94a3b8';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(ab.label, bx + bw * 0.5, by + 15.5);
-        bx += bw + 6;
-      }
-    }
-
-    // 4. Last 4 Combat Log Entries (bottom-right)
+    // 4. Last 4 Combat Log Entries (bottom-right, Cold Slate + #E2A028 Amber accent)
     const rawLog = Array.isArray(uiState?.combatLog) ? uiState.combatLog.slice(-4) : [];
     const lx = W - 446;
     const ly = H - 134;
     const lw = 432;
     const lh = 120;
     roundRect(ctx, lx, ly, lw, lh, 8);
-    ctx.fillStyle = 'rgba(9, 15, 24, 0.88)';
+    ctx.fillStyle = 'rgba(11, 16, 24, 0.88)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+    ctx.strokeStyle = 'rgba(226, 160, 40, 0.48)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#E2A028';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(lang === 'en' ? 'COMBAT LOG' : 'БОЕВОЙ ЛОГ', lx + 12, ly + 8);

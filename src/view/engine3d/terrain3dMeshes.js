@@ -1333,20 +1333,30 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   };
 
   // Seamless wide horizon skirt extending to the far skyline + distant procedural city/steppe backdrop
-  // Covers full MAX_TACTICAL_DIST=90.0 zoom & 4-corner pan with ZERO grey void (0 extra draw calls / samplers).
+  // Step 7.1: Upward-normal (+Y) 3-step haze-matched skirt for BOTH Open Sector AND Bakhmut/Urban maps!
+  // Covers full zoom 46..90 & 4-corner pan with ZERO black void drop-off (0 extra draw calls / 0 new samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const nearPad = isOpenSector ? 28 : 24;
-  const midPad = isOpenSector ? 115 : 90;
-  const pad = isOpenSector ? 380 : 260;
-  const hCol = isOpenSector ? shadeCol(pal.grass, 0.95) : shadeCol(pal.grass, 0.80);
-  const midCol = isOpenSector ? shadeCol(pal.grass, 0.88) : shadeCol(pal.grass, 0.70);
+  const isBakhmutLike = state.scenarioId === 'bakhmut' || state.scenarioId === 'avdiivka' || state.scenarioId === 'mariupol';
+  const nearPad = isOpenSector ? 28 : 26;
+  const midPad = isOpenSector ? 115 : 105;
+  const pad = isOpenSector ? 380 : 360;
+  const hCol = isOpenSector
+    ? shadeCol(pal.grass, 0.95)
+    : isBakhmutLike
+      ? [pal.grass[0] * 0.62 + 0.068, pal.grass[1] * 0.64 + 0.076, pal.grass[2] * 0.68 + 0.086]
+      : shadeCol(pal.grass, 0.84);
+  const midCol = isOpenSector
+    ? shadeCol(pal.grass, 0.88)
+    : isBakhmutLike
+      ? [0.168, 0.188, 0.212]
+      : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
     ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
-    : shadeCol(pal.grass, 0.62);
-  const nearY = isOpenSector ? 0.02 : -0.10;
-  const skirtY = isOpenSector ? -0.12 : -0.35;
-  // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & steppe fields seamlessly!
+    : [0.178, 0.202, 0.228]; // Matches Bakhmut urban atmospheric haze fogCol seamlessly!
+  const nearY = isOpenSector ? 0.02 : -0.04;
+  const skirtY = isOpenSector ? -0.12 : -0.18;
+  // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
   const addUpwardQuad = (p0, p1, p2, p3, col, spec, heat) => {
     const ux = p1[0] - p0[0], uz = p1[2] - p0[2];
     const vx = p2[0] - p0[0], vz = p2[2] - p0[2];
@@ -1358,22 +1368,17 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   };
   const emitTwoStepSkirt = (x0, y0, z0, x1, y1, z1, nx0, nz0, nx1, nz1, ox0, oz0, ox1, oz1) => {
-    if (isOpenSector) {
-      const ny0 = y0 * 0.58 + nearY * 0.42;
-      const ny1 = y1 * 0.58 + nearY * 0.42;
-      const mx0 = nx0 + (ox0 - nx0) * 0.28;
-      const mz0 = nz0 + (oz0 - nz0) * 0.28;
-      const mx1 = nx1 + (ox1 - nx1) * 0.28;
-      const mz1 = nz1 + (oz1 - nz1) * 0.28;
-      const my0 = ny0 * 0.35 + skirtY * 0.65;
-      const my1 = ny1 * 0.35 + skirtY * 0.65;
-      addUpwardQuad([x0, y0, z0], [x1, y1, z1], [nx1, ny1, nz1], [nx0, ny0, nz0], hCol, 0.06, 0.08);
-      addUpwardQuad([nx0, ny0, nz0], [nx1, ny1, nz1], [mx1, my1, mz1], [mx0, my0, mz0], midCol, 0.06, 0.08);
-      addUpwardQuad([mx0, my0, mz0], [mx1, my1, mz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.08);
-      return;
-    }
-    solid.addQuad([x0, y0, z0], [x1, y1, z1], [nx1, nearY, nz1], [nx0, nearY, nz0], hCol, 0.06, 0.06);
-    solid.addQuad([nx0, nearY, nz0], [nx1, nearY, nz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.05);
+    const ny0 = y0 * 0.58 + nearY * 0.42;
+    const ny1 = y1 * 0.58 + nearY * 0.42;
+    const mx0 = nx0 + (ox0 - nx0) * 0.28;
+    const mz0 = nz0 + (oz0 - nz0) * 0.28;
+    const mx1 = nx1 + (ox1 - nx1) * 0.28;
+    const mz1 = nz1 + (oz1 - nz1) * 0.28;
+    const my0 = ny0 * 0.35 + skirtY * 0.65;
+    const my1 = ny1 * 0.35 + skirtY * 0.65;
+    addUpwardQuad([x0, y0, z0], [x1, y1, z1], [nx1, ny1, nz1], [nx0, ny0, nz0], hCol, 0.06, 0.08);
+    addUpwardQuad([nx0, ny0, nz0], [nx1, ny1, nz1], [mx1, my1, mz1], [mx0, my0, mz0], midCol, 0.06, 0.08);
+    addUpwardQuad([mx0, my0, mz0], [mx1, my1, mz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.08);
   };
   for (let ix = 0; ix < NX - 1; ix++) {
     const x0 = ix * step, x1 = (ix + 1) * step;
@@ -1388,9 +1393,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const r1 = (iz + 1) * NX + (NX - 1);
     emitTwoStepSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + nearPad, z1, mapW + nearPad, z0, mapW + pad, z1, mapW + pad, z0);
   }
-  // 4 outer corner apron quads (smooth near+far transition for Open Sector so corners have ZERO seam!)
+  // 4 outer corner apron quads (smooth upward-normal near+far transition on ALL maps so corners have ZERO black seam!)
   const c00 = gridY[0], c10 = gridY[NX - 1], c01 = gridY[(NZ - 1) * NX], c11 = gridY[NZ * NX - 1];
-  if (isOpenSector) {
+  {
     const nc00 = c00 * 0.58 + nearY * 0.42;
     const nc10 = c10 * 0.58 + nearY * 0.42;
     const nc01 = c01 * 0.58 + nearY * 0.42;
@@ -1400,7 +1405,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     addUpwardQuad([mapW, nc10, -nearPad], [mapW + nearPad, nc10, -nearPad], [mapW + nearPad, nc10, 0], [mapW, c10, 0], hCol, 0.06, 0.08);
     addUpwardQuad([-nearPad, nc01, mapH], [0, c01, mapH], [0, nc01, mapH + nearPad], [-nearPad, nc01, mapH + nearPad], hCol, 0.06, 0.08);
     addUpwardQuad([mapW, c11, mapH], [mapW + nearPad, nc11, mapH], [mapW + nearPad, nc11, mapH + nearPad], [mapW, nc11, mapH + nearPad], hCol, 0.06, 0.08);
-    // Outer wide steppe corners extending to pad=380
+    // Outer wide horizon corners extending cleanly into atmospheric haze
     addUpwardQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, nc00, -nearPad], [-pad, skirtY, -nearPad], farCol, 0.05, 0.08);
     addUpwardQuad([-pad, skirtY, -nearPad], [-nearPad, nc00, -nearPad], [-nearPad, nc00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.08);
     addUpwardQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, -nearPad], [mapW, nc10, -nearPad], farCol, 0.05, 0.08);
@@ -1409,11 +1414,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     addUpwardQuad([-pad, skirtY, mapH + nearPad], [0, nc01, mapH + nearPad], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.08);
     addUpwardQuad([mapW + nearPad, nc11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + nearPad], [mapW + nearPad, nc11, mapH + nearPad], farCol, 0.05, 0.08);
     addUpwardQuad([mapW, nc11, mapH + nearPad], [mapW + pad, skirtY, mapH + nearPad], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.08);
-  } else {
-    solid.addQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, c00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.05);
-    solid.addQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, 0], [mapW, c10, 0], farCol, 0.05, 0.05);
-    solid.addQuad([-pad, skirtY, mapH], [0, c01, mapH], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.05);
-    solid.addQuad([mapW, c11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.05);
   }
   void midPad;
 
@@ -1438,24 +1438,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const topT = state.grid[0]?.[gx]?.type;
     if (topT === 'road' || topT === 'bridge') {
       const rx = (gx + 0.5) * S;
-      solid.addQuad([rx - 0.68, nearY + 0.04, 0], [rx + 0.68, nearY + 0.04, 0], [rx + 0.68, skirtY + 0.08, -roadExtLen], [rx - 0.68, skirtY + 0.08, -roadExtLen], roadStripCol, 0.08, 0.08);
+      addUpwardQuad([rx - 0.68, nearY + 0.04, 0], [rx + 0.68, nearY + 0.04, 0], [rx + 0.68, skirtY + 0.08, -roadExtLen], [rx - 0.68, skirtY + 0.08, -roadExtLen], roadStripCol, 0.08, 0.08);
     }
     const botT = state.grid[H - 1]?.[gx]?.type;
     if (botT === 'road' || botT === 'bridge') {
       const rx = (gx + 0.5) * S;
-      solid.addQuad([rx - 0.68, nearY + 0.04, mapH], [rx - 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, nearY + 0.04, mapH], roadStripCol, 0.08, 0.08);
+      addUpwardQuad([rx - 0.68, nearY + 0.04, mapH], [rx - 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, nearY + 0.04, mapH], roadStripCol, 0.08, 0.08);
     }
   }
   for (let gy = 0; gy < H; gy++) {
     const leftT = state.grid[gy]?.[0]?.type;
     if (leftT === 'road' || leftT === 'bridge') {
       const rz = (gy + 0.5) * S;
-      solid.addQuad([0, nearY + 0.04, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz + 0.68], [0, nearY + 0.04, rz + 0.68], roadStripCol, 0.08, 0.08);
+      addUpwardQuad([0, nearY + 0.04, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz + 0.68], [0, nearY + 0.04, rz + 0.68], roadStripCol, 0.08, 0.08);
     }
     const rightT = state.grid[gy]?.[W - 1]?.type;
     if (rightT === 'road' || rightT === 'bridge') {
       const rz = (gy + 0.5) * S;
-      solid.addQuad([mapW, nearY + 0.04, rz - 0.68], [mapW, nearY + 0.04, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz - 0.68], roadStripCol, 0.08, 0.08);
+      addUpwardQuad([mapW, nearY + 0.04, rz - 0.68], [mapW, nearY + 0.04, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz - 0.68], roadStripCol, 0.08, 0.08);
     }
   }
 
