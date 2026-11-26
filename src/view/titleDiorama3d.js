@@ -34,93 +34,42 @@ const SPLINE_WAYPOINTS = [
   { gx: 8.0,  gy: 8.8,  elev: 0.6, yaw: 0.48,  pitch: 0.56, dist: 12.0 }
 ];
 
-function isDrivableRoadTile(st, gx, gy) {
-  if (!st || !st.grid || gx < 2 || gy < 2 || gx > (st.width || 18) - 3 || gy > (st.height || 14) - 3) {
+function isExactRoadTile(st, gx, gy) {
+  if (!st || !st.grid || gx < 1 || gy < 1 || gx > (st.width || 18) - 2 || gy > (st.height || 14) - 2) {
     return false;
   }
   const tl = st.grid[gy]?.[gx];
   return Boolean(tl && tl.type === 'road');
 }
 
-function findShortestRoadPath(st, sx, sy, ex, ey) {
-  const W = st.width || 18;
-  const H = st.height || 14;
-  const start = sy * W + sx;
-  const goal = ey * W + ex;
-  const prev = new Int32Array(W * H).fill(-1);
-  const visited = new Uint8Array(W * H);
-  visited[start] = 1;
-  const queue = [start];
-  let head = 0;
-  while (head < queue.length && head < W * H) {
-    const cur = queue[head++];
-    if (cur === goal) break;
-    const cx = cur % W;
-    const cy = (cur - cx) / W;
-    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      if (!isDrivableRoadTile(st, nx, ny)) continue;
-      const nIdx = ny * W + nx;
-      if (visited[nIdx]) continue;
-      visited[nIdx] = 1;
-      prev[nIdx] = cur;
-      queue.push(nIdx);
+/**
+ * Step 6.2: Build strictly straight, axis-aligned road centerline lanes so diorama trucks
+ * travel dead-center down paved Bakhmut avenues with ZERO 90-degree corner clipping against
+ * building facades and ZERO intersection collisions between trucks.
+ */
+function buildValidatedRoadLanes(st) {
+  const candidates = [
+    { axis: 'x', fixed: 7,  from: 2,  to: 15, phase: 0.00 }, // Eastbound main avenue y=7
+    { axis: 'y', fixed: 10, from: 2,  to: 12, phase: 0.34 }, // Southbound central avenue x=10
+    { axis: 'x', fixed: 10, from: 15, to: 2,  phase: 0.68 }  // Westbound southern avenue y=10
+  ];
+  const valid = [];
+  for (const lane of candidates) {
+    const lo = Math.min(lane.from, lane.to);
+    const hi = Math.max(lane.from, lane.to);
+    let ok = true;
+    for (let c = lo; c <= hi; c++) {
+      const gx = lane.axis === 'x' ? c : lane.fixed;
+      const gy = lane.axis === 'x' ? lane.fixed : c;
+      if (!isExactRoadTile(st, gx, gy)) {
+        ok = false;
+        break;
+      }
     }
+    if (ok) valid.push(lane);
   }
-  if (!visited[goal]) return [];
-  const pts = [];
-  let cur = goal;
-  let g = 0;
-  while (cur !== -1 && g++ < W * H) {
-    pts.push({ x: cur % W, y: Math.floor(cur / W) });
-    cur = prev[cur];
-  }
-  return pts.reverse();
-}
-
-function buildValidatedRoadLoop(st) {
-  const anchors = [];
-  for (const cand of [
-    { x: 6, y: 7 },
-    { x: 10, y: 7 },
-    { x: 10, y: 10 },
-    { x: 6, y: 10 }
-  ]) {
-    if (isDrivableRoadTile(st, cand.x, cand.y)) anchors.push(cand);
-  }
-  if (anchors.length >= 3) {
-    const loop = [];
-    for (let i = 0; i < anchors.length; i++) {
-      const a = anchors[i];
-      const b = anchors[(i + 1) % anchors.length];
-      const seg = findShortestRoadPath(st, a.x, a.y, b.x, b.y);
-      if (!seg.length) break;
-      for (let k = 0; k < seg.length - 1; k++) loop.push(seg[k]);
-    }
-    if (loop.length >= 8 && loop.every((p) => isDrivableRoadTile(st, p.x, p.y))) {
-      return loop;
-    }
-  }
-  // Fallback: largest orthogonal contiguous road loop strictly inside city bounds
-  const roadTiles = [];
-  const W = st.width || 18;
-  const H = st.height || 14;
-  for (let y = 2; y <= H - 3; y++) {
-    for (let x = 2; x <= W - 3; x++) {
-      if (isDrivableRoadTile(st, x, y)) roadTiles.push({ x, y });
-    }
-  }
-  if (roadTiles.length >= 2) {
-    const pA = roadTiles[0];
-    const pB = roadTiles[Math.min(roadTiles.length - 1, Math.floor(roadTiles.length * 0.65))];
-    const fwd = findShortestRoadPath(st, pA.x, pA.y, pB.x, pB.y);
-    if (fwd.length >= 2) {
-      const back = fwd.slice(1, -1).reverse();
-      return [...fwd, ...back];
-    }
-  }
-  return [{ x: 6, y: 7 }, { x: 7, y: 7 }, { x: 8, y: 7 }, { x: 9, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 7 }];
+  if (valid.length > 0) return valid;
+  return [{ axis: 'x', fixed: 7, from: 2, to: 15, phase: 0.0 }];
 }
 
 export class TitleDiorama3D {
@@ -139,7 +88,7 @@ export class TitleDiorama3D {
     this._horizonFlashState = null;
     this._distantSmokeAnchors = [];
     this._horizonAnchors = [];
-    this._roadLoop = [];
+    this._roadLanes = [];
     this._convoyUids = [];
     this._reconOrbits = [];
     this._uiState = {
@@ -213,18 +162,31 @@ export class TitleDiorama3D {
 
     const W = st.width || 18;
     const H = st.height || 14;
-    this._roadLoop = buildValidatedRoadLoop(st);
+    this._roadLanes = buildValidatedRoadLanes(st);
+
+    // Keep convoy avenues 100% clear of static parked units & remove duplicate supply_truck meshes
+    // (moving convoy supply trucks are rendered cleanly via `panoramaConvoys` with warm headlights).
+    const onConvoyLane = (u) => {
+      if (!u) return true;
+      if (u.typeId === 'supply_truck') return true;
+      for (const lane of this._roadLanes) {
+        if (lane.axis === 'x' && u.y === lane.fixed && u.x >= Math.min(lane.from, lane.to) && u.x <= Math.max(lane.from, lane.to)) {
+          return true;
+        }
+        if (lane.axis === 'y' && u.x === lane.fixed && u.y >= Math.min(lane.from, lane.to) && u.y <= Math.max(lane.from, lane.to)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    st.units = (st.units || []).filter((u) => u && (u.typeId === 'rec' || !onConvoyLane(u)));
 
     // Keep only 2 clean high-altitude orbiting fixed-wing recon UAVs (zero ground crew carpets!)
     const recUnits = (st.units || []).filter((u) => u && u.alive && u.typeId === 'rec');
     const keepRecIds = new Set(recUnits.slice(0, 2).map((u) => u.uid));
     st.units = (st.units || []).filter((u) => u && (u.typeId !== 'rec' || keepRecIds.has(u.uid)));
 
-    // Collect road convoy vehicle UIDs & orbiting recon drone configs
-    this._convoyUids = (st.units || [])
-      .filter((u) => u && u.alive && u.team === 'player' && (u.typeId === 'supply_truck' || u.typeId === 'apc'))
-      .slice(0, 3)
-      .map((u) => u.uid);
+    this._convoyUids = [];
 
     const orbitCenters = [
       { cx: Math.max(4, Math.floor(W * 0.42)), cy: Math.max(4, Math.floor(H * 0.44)), r: 2.5, speed: 0.28, alt: 3.7, phase: 0.2 },
@@ -268,32 +230,28 @@ export class TitleDiorama3D {
   }
 
   _sampleConvoyTrucks(timeSec) {
-    if (!this.state || !this._roadLoop.length) return [];
-    const pts = this._roadLoop;
-    const n = pts.length;
+    if (!this.state || !this._roadLanes.length) return [];
     const out = [];
     const overrides = {};
-    const count = Math.max(2, this._convoyUids.length);
-    for (let k = 0; k < count; k++) {
-      const prog = ((timeSec * 0.14 + k / count) % 1.0) * n;
-      const i0 = Math.floor(prog) % n;
-      const i1 = (i0 + 1) % n;
-      const f = prog - Math.floor(prog);
-      const a = pts[i0];
-      const b = pts[i1];
-      const gx = a.x + (b.x - a.x) * f;
-      const gy = a.y + (b.y - a.y) * f;
-      const e0 = getElevation(this.state, a.x, a.y);
-      const e1 = getElevation(this.state, b.x, b.y);
-      const [wx, wy, wz] = tileToWorld3D(gx, gy, e0 + (e1 - e0) * f);
-      const [bx, , bz] = tileToWorld3D(b.x, b.y, e1);
-      const [ax, , az] = tileToWorld3D(a.x, a.y, e0);
-      const yaw = Math.atan2(-(bz - az), bx - ax);
-      out.push({ x: wx, y: wy, z: wz, yaw, gx: a.x, gy: a.y });
-      const uid = this._convoyUids[k];
-      if (uid != null) {
-        overrides[uid] = { wx, wy, wz, yaw };
-      }
+    const speed = 0.055; // Steady realistic convoy cruise (~0.6-0.7 tiles/sec) strictly on road centerline
+    for (let k = 0; k < this._roadLanes.length; k++) {
+      const lane = this._roadLanes[k];
+      const u = (timeSec * speed + lane.phase) % 1.0;
+      const pos = lane.from + (lane.to - lane.from) * u;
+      const gx = lane.axis === 'x' ? pos : lane.fixed;
+      const gy = lane.axis === 'x' ? lane.fixed : pos;
+      const gxi = Math.round(gx);
+      const gyi = Math.round(gy);
+      const elev = getElevation(this.state, gxi, gyi);
+      const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
+      const step = lane.to >= lane.from ? 0.5 : -0.5;
+      const [bx, , bz] = tileToWorld3D(
+        lane.axis === 'x' ? gx + step : gx,
+        lane.axis === 'x' ? gy : gy + step,
+        elev
+      );
+      const yaw = Math.atan2(-(bz - wz), bx - wx);
+      out.push({ x: wx, y: wy, z: wz, yaw, gx: gxi, gy: gyi });
     }
     // Smooth circular fixed-wing UAV orbits in clean open sky (ZERO ground beams, ZERO carpet pads!)
     for (let i = 0; i < this._reconOrbits.length; i++) {

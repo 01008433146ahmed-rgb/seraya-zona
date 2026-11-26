@@ -59,8 +59,22 @@ import {
   StoryMoveCameraController
 } from '../squadStoryMove.js';
 
-function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '') {
+function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '', isPanorama = false) {
   const isOpenSector = scenarioId === 'free_battle';
+  if (isPanorama) {
+    // Step 6.2: Expressive late-afternoon golden-amber low directional sun vs cold slate-blue sky fill
+    // & deeper facade shadows — eliminates flat overcast grey and pairs with the Slate + Amber menu!
+    return {
+      skyClear: [0.11, 0.145, 0.205],
+      lightDir: [0.89, 0.24, -0.39],
+      lightCol: [1.52, 0.98, 0.48],
+      skyCol: [0.21, 0.30, 0.48],
+      groundCol: [0.085, 0.10, 0.135],
+      fogCol: [0.145, 0.175, 0.23],
+      fogStart: 24,
+      fogEnd: 86
+    };
+  }
   if (timeOfDay === 'dawn') {
     // Frostpunk-inspired golden-amber oblique sunrise cutting across river mist & cold slate horizon!
     return {
@@ -3124,7 +3138,12 @@ export class Renderer3D {
 
     const gl = this.gl;
     const sh = this.shaders;
-    const targetLight = getLightingPreset(state.timeOfDay || 'day', state.weather || 'clear', state.scenarioId || '');
+    const targetLight = getLightingPreset(
+      state.timeOfDay || 'day',
+      state.weather || 'clear',
+      state.scenarioId || '',
+      Boolean(uiState?.isPanorama)
+    );
     // Smooth continuous Time-of-Day lighting blend across turns (dawn -> day -> dusk -> night)
     const light = this._blendLighting(targetLight, dtMs);
 
@@ -4021,7 +4040,7 @@ export class Renderer3D {
       for (let ci = 0; ci < panoConvoys.length; ci++) {
         const cv = panoConvoys[ci];
         const rig = getUnitRig3D('supply_truck', 'blue');
-        const root = mat4TRS(cv.x, cv.y + 0.02, cv.z, 0, cv.yaw, Math.sin(timeSec * 8 + ci) * 0.015, 1, 1, 1);
+        const root = mat4TRS(cv.x, cv.y + 0.02, cv.z, 0, cv.yaw, Math.sin(timeSec * 8 + ci) * 0.012, 0.86, 0.86, 0.86);
         const nm = rig.computeNodeMatrices(root, { turretYaw: 0, recoil: 0, timeSec, seed: 300 + ci });
         for (let ni = 0; ni < rig.nodes.length; ni++) {
           const node = rig.nodes[ni];
@@ -4868,10 +4887,10 @@ export class Renderer3D {
     // 2. Low Valley River Mist (gentle river haze — softened so urban streets stay crisp!)
     if (tod === 'dawn' || tod === 'night' || state.weather === 'fog_wind') {
       const mistStep = 2;
-      const mistAlphaBase = isPanorama ? 0.08 : tod === 'dawn' ? 0.11 : state.weather === 'fog_wind' ? 0.18 : 0.10;
-      const mr = tod === 'dawn' || isPanorama ? 0.78 : tod === 'night' ? 0.34 : 0.74;
-      const mg = tod === 'dawn' || isPanorama ? 0.76 : tod === 'night' ? 0.44 : 0.77;
-      const mb = tod === 'dawn' || isPanorama ? 0.80 : tod === 'night' ? 0.60 : 0.80;
+      const mistAlphaBase = isPanorama ? 0.028 : tod === 'dawn' ? 0.11 : state.weather === 'fog_wind' ? 0.18 : 0.10;
+      const mr = isPanorama ? 0.42 : tod === 'dawn' ? 0.78 : tod === 'night' ? 0.34 : 0.74;
+      const mg = isPanorama ? 0.50 : tod === 'dawn' ? 0.76 : tod === 'night' ? 0.44 : 0.77;
+      const mb = isPanorama ? 0.64 : tod === 'dawn' ? 0.80 : tod === 'night' ? 0.60 : 0.80;
       for (let gy = 0; gy < h; gy += mistStep) {
         for (let gx = 0; gx < w; gx += mistStep) {
           const tile = state.grid[gy]?.[gx];
