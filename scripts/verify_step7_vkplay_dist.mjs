@@ -205,7 +205,7 @@ async function main() {
     await waitFrames(page, 4);
     console.log('[step7-dist] 1. Menu Showcase RU/EN PASS:', JSON.stringify({ menuRu, menuEnTitle, menuLuma }));
 
-    // 2. Bakhmut (Parity) from dist/: HUD ruMaxRight <= 1235, .hq-ready on Turn 1, Tact 1 (rec)
+    // 2. Bakhmut (Parity) from dist/: Pre-battle flyover skip via Space + HUD ruMaxRight <= 1235, .hq-ready on Turn 1, Tact 1 (rec)
     await page.evaluate(() => {
       window.__gzLoop.startMatch({
         scenarioId: 'bakhmut',
@@ -213,11 +213,34 @@ async function main() {
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
-        skipFlyover: true,
+        skipFlyover: false,
         skipOpsBrief: true
       });
     });
-    await waitFrames(page, 10);
+    await waitFrames(page, 6);
+    const flyoverPre = await page.evaluate(() => {
+      const btn = document.getElementById('btn-skip-flyover');
+      return {
+        active: Boolean(window.__gzLoop.renderer?.isPreBattleFlyoverActive?.()),
+        hintVisible: Boolean(btn && !btn.classList.contains('hidden') && getComputedStyle(btn).display !== 'none'),
+        hintText: btn?.textContent?.trim() || ''
+      };
+    });
+    await page.keyboard.press('Space');
+    await waitFrames(page, 8);
+    const flyoverPost = await page.evaluate(() => {
+      const btn = document.getElementById('btn-skip-flyover');
+      return {
+        active: Boolean(window.__gzLoop.renderer?.isPreBattleFlyoverActive?.()),
+        hintHidden: Boolean(!btn || btn.classList.contains('hidden') || getComputedStyle(btn).display === 'none')
+      };
+    });
+    assert.equal(flyoverPre.active, true, 'Expected pre-battle flyover active on Bakhmut start');
+    assert.equal(flyoverPre.hintVisible, true, 'Expected compact Space skip hint visible during flyover');
+    assert.equal(flyoverPre.hintText, 'Пробел — пропустить', `Expected RU flyover skip hint, got "${flyoverPre.hintText}"`);
+    assert.equal(flyoverPost.active, false, 'Pressing Space must immediately skip pre-battle flyover');
+    assert.equal(flyoverPost.hintHidden, true, 'Flyover skip hint must hide immediately after skipping to battle control');
+    console.log('[step7-dist] 1b. Pre-battle Flyover Space Skip PASS:', JSON.stringify({ flyoverPre, flyoverPost }));
 
     // Capture fresh Turn-1 Bakhmut screenshot BEFORE sub-mutations so it showcases Turn-1 Recon UX & clean HUD!
     const battleLuma = await sampleCanvasLuma(page, '#game-canvas-3d');
@@ -281,7 +304,26 @@ async function main() {
         loop._tactState.mode = savedMode;
       }
 
-      // Verify Mortar zoom 46.0 + strict preservation of 88 -> 88 -> 88
+      // Step 7.2: Verify Recon Drone NEVER enters Round 2 Cleanup at full AP & all-spotted turn start skips Tact 1 -> Tact 3!
+      const { isCleanupReady } = await import('./src/ui/tacticalDirector.js');
+      const recU = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      let reconCleanupReadyFullAp = null;
+      if (recU) {
+        const origRec = { ap: recU.ap, moved: recU.moved, acted: recU.acted };
+        recU.moved = true;
+        recU.acted = false;
+        recU.ap = recU.maxAp || 4;
+        reconCleanupReadyFullAp = isCleanupReady(recU, s, { ...loop.uiState, tactState: loop._tactState });
+        Object.assign(recU, origRec);
+      }
+      const enemiesAll = s.units.filter((u) => u && u.alive && u.team === 'enemy');
+      const savedSpot = enemiesAll.map((e) => e.spotted);
+      enemiesAll.forEach((e) => { e.spotted = true; });
+      loop._selectTurnStartSquad(s);
+      const allSpottedStartTact = loop._tactState?.currentTact ?? null;
+      enemiesAll.forEach((e, idx) => { e.spotted = savedSpot[idx]; });
+
+      // Step 7.2: Verify Mortar strictly preserves player zoom (`30 -> 30`, `88 -> 88`)!
       const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
       let mortarDist30 = 0;
       let mortarDist88 = 0;
@@ -323,6 +365,8 @@ async function main() {
         seqBarHidden,
         recMeta,
         localWallCutCount,
+        reconCleanupReadyFullAp,
+        allSpottedStartTact,
         mortarDist30,
         mortarDist88
       };
@@ -336,14 +380,16 @@ async function main() {
     assert.equal(bakhmutCheck.buildingXrayCount, 0, `Expected buildingXrayCount===0 on Turn-1 rec, got ${bakhmutCheck.buildingXrayCount}`);
     assert.ok(bakhmutCheck.dimmedAllyBadges >= 1 && bakhmutCheck.dimmedAllyAlpha <= 0.50, `Expected dimmed inactive ally badges in dist/, got ${JSON.stringify(bakhmutCheck)}`);
     assert.equal(bakhmutCheck.reconTargetMarker?.visible, true, 'Expected Turn-1 recon waypoint marker in dist/');
-    assert.ok(bakhmutCheck.actionPromptRu.includes('РАЗВЕДКА:'), `Expected Turn-1 recon prompt in dist/, got "${bakhmutCheck.actionPromptRu}"`);
+    assert.ok(bakhmutCheck.actionPromptRu.includes('Разведдрон') && /ОД/.test(bakhmutCheck.actionPromptRu), `Expected Turn-1 recon prompt with name & AP in dist/, got "${bakhmutCheck.actionPromptRu}"`);
     assert.ok(!bakhmutCheck.hqBudgetRu.includes('+0'), `HQ budget must NOT show (+0/ход), got "${bakhmutCheck.hqBudgetRu}"`);
     assert.equal(bakhmutCheck.seqBarHidden, true, 'Legacy #turn-sequence-bar must be hidden in dist/');
     assert.equal(bakhmutCheck.recMeta?.brandName, 'СЕРАЯ ЗОНА 2026', `Expected СЕРАЯ ЗОНА 2026 in dist/ recorder, got ${JSON.stringify(bakhmutCheck.recMeta)}`);
     assert.equal(bakhmutCheck.recMeta?.hasLegacyUnitCard, false, 'Legacy cyan recorder unit card must be absent in dist/');
     assert.ok(bakhmutCheck.localWallCutCount >= 1, `Expected localWallCutCount >= 1 in roofCutMode==='auto', got ${bakhmutCheck.localWallCutCount}`);
-    assert.ok(bakhmutCheck.mortarDist30 >= 45.9 && bakhmutCheck.mortarDist30 <= 46.5, `Expected mortar zoom ~46.0 from 30.0, got ${bakhmutCheck.mortarDist30}`);
-    assert.ok(Math.abs(bakhmutCheck.mortarDist88 - 88.0) <= 0.1, `Expected mortar zoom preserve 88.0, got ${bakhmutCheck.mortarDist88}`);
+    assert.equal(bakhmutCheck.reconCleanupReadyFullAp, false, 'Recon Drone must NEVER enter Round 2 even at full AP');
+    assert.equal(bakhmutCheck.allSpottedStartTact, 3, `All-spotted turn start must skip Tact 1 -> Tact 3, got ${bakhmutCheck.allSpottedStartTact}`);
+    assert.ok(Math.abs(bakhmutCheck.mortarDist30 - 30.0) <= 0.1, `Expected mortar zoom strictly preserve 30.0, got ${bakhmutCheck.mortarDist30}`);
+    assert.ok(Math.abs(bakhmutCheck.mortarDist88 - 88.0) <= 0.1, `Expected mortar zoom strictly preserve 88.0, got ${bakhmutCheck.mortarDist88}`);
     assert.ok(battleLuma.nonBlackPct >= 90.0, `Battle 3D canvas nonBlackPct too low: ${battleLuma.nonBlackPct}%`);
     console.log('[step7-dist] 2. Bakhmut (Parity) Battle PASS:', JSON.stringify({ bakhmutCheck, battleLuma }));
 

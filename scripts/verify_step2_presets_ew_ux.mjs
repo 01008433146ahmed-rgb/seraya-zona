@@ -1299,7 +1299,8 @@ async function main() {
       if (rec) {
         const sv = { ap: rec.ap, moved: rec.moved, acted: rec.acted };
         rec.moved = true; rec.acted = false; rec.ap = 3;
-        recExitsAfter1Move = !isPrimaryReady(rec, s, ctxQ) && isCleanupReady(rec, s, ctxQ);
+        // Step 7.2: Recon drone exits Round 1 after its 1st move AND never enters Round 2 Cleanup at any AP!
+        recExitsAfter1Move = !isPrimaryReady(rec, s, ctxQ) && !isCleanupReady(rec, s, ctxQ);
         rec.ap = sv.ap; rec.moved = sv.moved; rec.acted = sv.acted;
       }
       if (fpv) {

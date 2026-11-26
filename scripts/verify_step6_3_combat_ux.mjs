@@ -178,6 +178,27 @@ async function main() {
       const fallbackLead = loop._selectTurnStartSquad(s);
       const fallbackTact = loop._tactState?.currentTact;
       if (rec) rec.alive = savedAlive;
+
+      // Step 7.2: When ALL live enemies are already discovered (0 hidden in fog), turn start skips Tact 1 -> Tact 3!
+      const liveEnemies = s.units.filter((u) => u && u.alive && u.team === 'enemy');
+      const savedSpotted = liveEnemies.map((e) => e.spotted);
+      liveEnemies.forEach((e) => { e.spotted = true; });
+      const allSpottedLead = loop._selectTurnStartSquad(s);
+      const allSpottedTact = loop._tactState?.currentTact;
+      liveEnemies.forEach((e, idx) => { e.spotted = savedSpotted[idx]; });
+
+      // Step 7.2: Verify Assault prompt contains exact squad name, AP, ammo, 'жёлтые' and zero square brackets!
+      const assForPrompt = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
+      let assaultPromptRu = '';
+      if (assForPrompt) {
+        const savedModeP = loop._tactState.mode;
+        loop._tactState.mode = 'flexible';
+        loop.selectUnitById(assForPrompt.uid, { noCamera: true, fromTactSync: true });
+        loop.ui.updateHud(s, loop.uiState);
+        assaultPromptRu = document.getElementById('cbar-action-prompt')?.textContent?.trim() || '';
+        loop._tactState.mode = savedModeP;
+      }
+
       // Restore Turn 1 start on rec
       loop._selectTurnStartSquad(s);
 
@@ -192,6 +213,7 @@ async function main() {
         reconTargetMarker: dbg.reconTargetMarker || null,
         promptRu,
         promptEn: recMetaEn?.promptEn || '',
+        assaultPromptRu,
         seqBarHidden,
         hqSatSolidFillTiles,
         recMetaRu,
@@ -200,6 +222,8 @@ async function main() {
         scanFrom1,
         fallbackTact,
         fallbackTypeId: fallbackLead?.typeId || null,
+        allSpottedTact,
+        allSpottedTypeId: allSpottedLead?.typeId || null,
         ruMaxRight
       };
     });
@@ -212,8 +236,16 @@ async function main() {
     assert.ok(node1A.dimmedAllyAlpha <= 0.50, `Expected dimmedAllyAlpha <= 0.50, got ${node1A.dimmedAllyAlpha}`);
     assert.equal(node1A.hoveredAllyRestored, true, 'Hovering dimmed allied badge must restore full opacity');
     assert.equal(node1A.reconTargetMarker?.visible, true, `Expected Turn-1 recon waypoint marker on fog edge, got ${JSON.stringify(node1A.reconTargetMarker)}`);
-    assert.ok(node1A.promptRu.includes('РАЗВЕДКА:'), `Expected RU Turn-1 recon action prompt, got "${node1A.promptRu}"`);
-    assert.ok(node1A.promptEn.includes('RECON:'), `Expected EN Turn-1 recon action prompt, got "${node1A.promptEn}"`);
+    assert.ok(node1A.promptRu.includes('Разведдрон') && /ОД/.test(node1A.promptRu), `Expected RU Turn-1 recon prompt with unit name & AP, got "${node1A.promptRu}"`);
+    assert.ok(node1A.promptEn.includes('Recon Drone') && /\bAP\b/.test(node1A.promptEn), `Expected EN Turn-1 recon prompt with unit name & AP, got "${node1A.promptEn}"`);
+    assert.ok(
+      node1A.assaultPromptRu.includes('Штурмовая группа') &&
+      /ОД/.test(node1A.assaultPromptRu) &&
+      /БК/.test(node1A.assaultPromptRu) &&
+      node1A.assaultPromptRu.includes('жёлтые') &&
+      !/[\[\]]/.test(node1A.assaultPromptRu),
+      `Expected clean RU assault prompt with name, AP, ammo, 'жёлтые' & no brackets, got "${node1A.assaultPromptRu}"`
+    );
     assert.equal(node1A.seqBarHidden, true, 'Legacy #turn-sequence-bar must be strictly hidden');
     assert.equal(node1A.hqSatSolidFillTiles, 0, `HQ Satellite must have 0 solid cyan fill tiles, got ${node1A.hqSatSolidFillTiles}`);
     assert.equal(node1A.recMetaRu?.brandName, 'СЕРАЯ ЗОНА 2026', `Expected RU recorder brand СЕРАЯ ЗОНА 2026, got ${JSON.stringify(node1A.recMetaRu)}`);
@@ -221,6 +253,8 @@ async function main() {
     assert.equal(node1A.recMetaRu?.hasLegacyUnitCard, false, 'Recorder must NOT draw legacy cyan bottom-left unit card');
     assert.deepEqual(node1A.scanFrom1, [3, 2, 4], `Expected scan order [3,2,4] from Tact 1, got ${JSON.stringify(node1A.scanFrom1)}`);
     assert.equal(node1A.fallbackTact, 3, `Expected fallback to Tact 3 when recon dead, got Tact ${node1A.fallbackTact}`);
+    assert.equal(node1A.allSpottedTact, 3, `Expected turn start to skip Tact 1 -> Tact 3 when all enemies spotted, got Tact ${node1A.allSpottedTact}`);
+    assert.notEqual(node1A.allSpottedTypeId, 'rec', 'Turn start must NOT select Recon Drone when all enemies are spotted');
     assert.equal(node1A.hqReadyOnTurn1, true, 'Expected .hq-ready active on Turn 1');
     assert.ok(node1A.ruMaxRight <= 1235, `Expected RU #cmd-bar maxRight <= 1235, got ${node1A.ruMaxRight}`);
 
@@ -298,15 +332,21 @@ async function main() {
         Object.assign(enemyTank, origE);
       }
 
-      // Step 7.1: Round 2 skips Recon Drone (`rec`) with 1 AP remaining after recon/flight this turn!
+      // Step 7.2: Round 2 NEVER includes Recon Drone (`rec`) at ANY remaining AP (1, 2, 3, or 4 AP)!
       const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
       let recon1ApCleanupReady = null;
+      let reconCleanupReady2Ap = null;
+      let reconCleanupReadyFullAp = null;
       if (rec) {
         const origR = { ap: rec.ap, moved: rec.moved, acted: rec.acted };
-        rec.ap = 1;
         rec.moved = true;
         rec.acted = false;
+        rec.ap = 1;
         recon1ApCleanupReady = isCleanupReady(rec, s, { ...loop.uiState, tactState: loop._tactState });
+        rec.ap = 2;
+        reconCleanupReady2Ap = isCleanupReady(rec, s, { ...loop.uiState, tactState: loop._tactState });
+        rec.ap = rec.maxAp || 4;
+        reconCleanupReadyFullAp = isCleanupReady(rec, s, { ...loop.uiState, tactState: loop._tactState });
         Object.assign(rec, origR);
       }
 
@@ -320,10 +360,12 @@ async function main() {
         pulseInConveyor,
         pulseInFree,
         vehTrappedCheck,
-        recon1ApCleanupReady
+        recon1ApCleanupReady,
+        reconCleanupReady2Ap,
+        reconCleanupReadyFullAp
       };
     });
-    console.log('[step6.3] 1B. Honest 1-AP Focus, Trapped Vehicle, 1-AP Recon Skip & 0-AP Pulse:', JSON.stringify(node1B));
+    console.log('[step6.3] 1B. Honest 1-AP Focus, Trapped Vehicle, Recon No-Return Round 2 & 0-AP Pulse:', JSON.stringify(node1B));
     assert.ok(node1B.movesAt1Ap >= 1, `Expected >= 1 reachable move at 1 AP, got ${node1B.movesAt1Ap}`);
     assert.equal(node1B.canAutoSwitchAt1Ap, false, 'Must NOT auto-switch away from ground squad with 1 AP left');
     assert.equal(node1B.keepHonest1ApFocus, true, 'Expected keepHonest1ApFocus === true');
@@ -333,7 +375,9 @@ async function main() {
     assert.ok(node1B.vehTrappedCheck, 'Expected trapped vehicle check');
     assert.equal(node1B.vehTrappedCheck.trapped, true, 'Expected 1-AP vehicle under direct fire to be detected as trapped');
     assert.equal(node1B.vehTrappedCheck.cleanupReady, false, 'Trapped 1-AP vehicle must be skipped in Round 2 Cleanup');
-    assert.equal(node1B.recon1ApCleanupReady, false, 'Recon Drone with 1 AP left after flying must be auto-skipped in Round 2');
+    assert.equal(node1B.recon1ApCleanupReady, false, 'Recon Drone at 1 AP must NEVER enter Round 2');
+    assert.equal(node1B.reconCleanupReady2Ap, false, 'Recon Drone at 2 AP must NEVER enter Round 2');
+    assert.equal(node1B.reconCleanupReadyFullAp, false, 'Recon Drone at full AP (4 AP) must NEVER enter Round 2');
 
     // 3. Node 2A: Step 7.1 Local Front-Wall Cut in `roofCutMode === 'auto'` for active ground squad behind building,
     //    plus clean projected tile outline in `roofCutMode === 'full'` when building stays monolithic!
@@ -387,13 +431,15 @@ async function main() {
       loop.selectUnitById(inf.uid, { noCamera: true });
       await wait6();
       const dbgAuto = { ...(window.__gzDebugOverlay || {}) };
-      const totalBuildings = bldgs.length;
-      const frontBldgCutInAuto = Boolean(bestB.b.wantCut && bestB.b.currentCut > 0.05);
+      const curBldgs = r3d._buildings || [];
+      const totalBuildings = curBldgs.length;
+      const liveBestB = curBldgs.find((b) => b && b.gx === bestB.b.gx && b.gy === bestB.b.gy) || bestB.b;
+      const frontBldgCutInAuto = Boolean(liveBestB.wantCut && liveBestB.currentCut > 0.05);
 
       // Part 2: roofCutMode === 'full' -> building stays monolithic (buildingXrayCount===0) & projected roof outline draws!
       loop.uiState.buildingCutawayMode = 'full';
       loop.uiState.roofCutMode = 'full';
-      for (const b of bldgs) { b.wantCut = false; b.currentCut = 0; b.currentHeight = b.fullHeight; }
+      for (const b of curBldgs) { b.wantCut = false; b.currentCut = 0; b.currentHeight = b.fullHeight; }
       await wait6();
       const dbgFull = { ...(window.__gzDebugOverlay || {}) };
       const occludedByHelper = r3d.isUnitOccludedByBuilding(s, inf.x, inf.y);
@@ -422,7 +468,7 @@ async function main() {
     assert.ok(node2A.occludedTileOutlinesDrawn >= 1, `Expected occludedTileOutlinesDrawn >= 1 in full mode, got ${node2A.occludedTileOutlinesDrawn}`);
     assert.equal(node2A.occludedHasSelected, true, 'Selected occluded unit must draw projected roof outline in full mode');
 
-    // 4. Node 2B: Step 7.1 Mortar overview zoom 46.0 when closer, and strict preservation of 88.0 user zoom!
+    // 4. Node 2B: Step 7.2 Strict User Zoom Preservation on 82mm Mortar (`30 -> 30`, `42 -> 42`, `88 -> 88`) + Anti-Overlap Red Plaques!
     const node2B = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -432,15 +478,22 @@ async function main() {
       const vh = r3d.viewH || 676;
       const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
       const ass = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
 
-      // Case 1: User closer (30.0) -> selecting Mortar pulls goalDistance out to 46.0 (never flying into void!)
+      // Case 1: User at 30.0 -> selecting Mortar strictly preserves 30.0 (NO auto-zoom out!)
       cam.setUserCameraDistance(30.0);
       cam.snapToGoal(vw, vh);
       loop._tactState.mode = 'flexible';
       loop.selectUnitById(mor.uid);
       const distOnMortarFrom30 = Number(cam.goalDistance.toFixed(2));
 
-      // Case 2: User manually zoomed out to 88.0 -> selecting Mortar & cycling keeps 88.0 -> 88.0 -> 88.0!
+      // Case 2: User at 42.0 -> selecting Mortar strictly preserves 42.0!
+      cam.setUserCameraDistance(42.0);
+      cam.snapToGoal(vw, vh);
+      loop.selectUnitById(mor.uid);
+      const distOnMortarFrom42 = Number(cam.goalDistance.toFixed(2));
+
+      // Case 3: User manually zoomed out to 88.0 -> selecting Mortar & cycling keeps 88.0 -> 88.0 -> 88.0!
       cam.setUserCameraDistance(88.0);
       cam.snapToGoal(vw, vh);
       loop.selectUnitById(ass.uid);
@@ -450,18 +503,70 @@ async function main() {
       loop.cycleActiveUnit();
       const distAfterTabFrom88 = Number(cam.goalDistance.toFixed(2));
 
+      // Case 4: Verify clustered enemies in Mortar sights produce 0 overlapping red "В ПРИЦЕЛЕ" plaques
+      cam.setUserCameraDistance(34.0);
+      cam.snapToGoal(vw, vh);
+      loop.selectUnitById(mor.uid);
+      const enemies = s.units.filter((u) => u.alive && u.team === 'enemy').slice(0, 3);
+      const savedE = enemies.map((e) => ({ x: e.x, y: e.y, spotted: e.spotted }));
+      const baseTx = Math.max(1, Math.min(s.width - 3, mor.x));
+      const baseTy = Math.max(2, mor.y - 3);
+      enemies.forEach((e, idx) => {
+        e.x = Math.min(s.width - 2, baseTx + (idx === 2 ? 1 : 0));
+        e.y = Math.max(1, baseTy - (idx === 1 ? 1 : 0));
+        e.spotted = true;
+        s.fog.player[e.y][e.x] = 0;
+      });
+      loop._recomputeHighlights();
+      cam.centerOnTile(baseTx, baseTy, 0, true);
+      cam.snapToGoal(vw, vh);
+      await wait4();
+      const targetAvailCount = window.__gzDebugOverlay?.targetAvailCount ?? 0;
+      const targetAvailOverlaps = window.__gzDebugOverlay?.targetAvailOverlaps ?? -1;
+      enemies.forEach((e, idx) => Object.assign(e, savedE[idx]));
+      loop._recomputeHighlights();
+
+      // Case 5: Verify recovery log verbs (ПЕРЕВЯЗКА infantry vs ОБСЛУЖИВАНИЕ UAV vs РЕМОНТ armor)
+      const { getFieldRecoveryVerbKind } = await import('/src/ui/tacticalDirector.js');
+      const { I18N } = await import('/src/i18n.js');
+      const verbCheck = {
+        ass: getFieldRecoveryVerbKind('ass'),
+        rec: getFieldRecoveryVerbKind('rec'),
+        fpv_fiber: getFieldRecoveryVerbKind('fpv_fiber'),
+        tnk: getFieldRecoveryVerbKind('tnk'),
+        ruMaint: I18N.ru['log.ev.field_maintenance'] || '',
+        enMaint: I18N.en['log.ev.field_maintenance'] || '',
+        ruRep: I18N.ru['log.ev.field_repair_self'] || '',
+        enRep: I18N.en['log.ev.field_repair_self'] || ''
+      };
+
       return {
         distOnMortarFrom30,
+        distOnMortarFrom42,
         distOnAssFrom88,
         distOnMortarFrom88,
-        distAfterTabFrom88
+        distAfterTabFrom88,
+        targetAvailCount,
+        targetAvailOverlaps,
+        verbCheck
       };
     });
-    console.log('[step6.3] 2B. Mortar Overview Zoom (46.0) & User Zoom Preservation:', JSON.stringify(node2B));
-    assert.ok(node2B.distOnMortarFrom30 >= 45.9 && node2B.distOnMortarFrom30 <= 46.5, `Expected mortar zoom ~46.0 when starting at 30.0, got ${node2B.distOnMortarFrom30}`);
+    console.log('[step6.3] 2B. Mortar Strict Zoom Preservation, Anti-Overlap Plaques & Recovery Verbs:', JSON.stringify(node2B));
+    assert.ok(Math.abs(node2B.distOnMortarFrom30 - 30.0) <= 0.1, `Expected 30.0 preserved on mortar, got ${node2B.distOnMortarFrom30}`);
+    assert.ok(Math.abs(node2B.distOnMortarFrom42 - 42.0) <= 0.1, `Expected 42.0 preserved on mortar, got ${node2B.distOnMortarFrom42}`);
     assert.ok(Math.abs(node2B.distOnAssFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on ass, got ${node2B.distOnAssFrom88}`);
     assert.ok(Math.abs(node2B.distOnMortarFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on mortar, got ${node2B.distOnMortarFrom88}`);
     assert.ok(Math.abs(node2B.distAfterTabFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved after Tab, got ${node2B.distAfterTabFrom88}`);
+    assert.ok(node2B.targetAvailCount >= 2, `Expected >= 2 red target plaques for mortar anti-overlap check, got ${node2B.targetAvailCount}`);
+    assert.equal(node2B.targetAvailOverlaps, 0, `Expected 0 overlapping red В ПРИЦЕЛЕ plaques, got ${node2B.targetAvailOverlaps}`);
+    assert.equal(node2B.verbCheck.ass, 'dressing');
+    assert.equal(node2B.verbCheck.rec, 'maintenance');
+    assert.equal(node2B.verbCheck.fpv_fiber, 'maintenance');
+    assert.equal(node2B.verbCheck.tnk, 'repair');
+    assert.ok(node2B.verbCheck.ruMaint.startsWith('ОБСЛУЖИВАНИЕ:'), `Unexpected RU UAV log verb: ${node2B.verbCheck.ruMaint}`);
+    assert.ok(node2B.verbCheck.enMaint.startsWith('MAINTENANCE:'), `Unexpected EN UAV log verb: ${node2B.verbCheck.enMaint}`);
+    assert.ok(node2B.verbCheck.ruRep.startsWith('РЕМОНТ:'), `Unexpected RU armor log verb: ${node2B.verbCheck.ruRep}`);
+    assert.ok(node2B.verbCheck.enRep.startsWith('REPAIR:'), `Unexpected EN armor log verb: ${node2B.verbCheck.enRep}`);
 
     // 5. Node 3: Tooltip priority (blocked ruins vs cover, ally occupied, out-of-range), CB signature hover, HQ SP without (+0/ход) & positive rate, zero Блок штаба/Alt-клик
     const node3 = await page.evaluate(async () => {
