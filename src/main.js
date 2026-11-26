@@ -522,6 +522,15 @@ export class GameLoop {
       clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = null;
     }
+    if (typeof document !== 'undefined') {
+      const rBox = document.getElementById('radio-comms-banner');
+      if (rBox) {
+        rBox.classList.add('hidden');
+        rBox.style.bottom = '';
+      }
+      const rTx = document.getElementById('radio-comms-text');
+      if (rTx) rTx.textContent = '';
+    }
     if (this.state.scenario?.isTutorial) {
       // Fix 1: Always force-enable Advisor & Simple UI when starting any Tutorial Lesson!
       this.uiState.beginnerMode = true;
@@ -633,11 +642,7 @@ export class GameLoop {
       this.ui.announcePhase(this.state);
     }
     if (!wantAutoBattle) soundEngine.playAdvisorPtt();
-    if (this.state.scenarioId === 'bridgehead_2026') {
-      this.speakRadio('start');
-    } else if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
-      this.playTacticalRadio('bakhmut_start');
-    }
+    this._playMatchStartRadio();
     // Focus camera squarely on the starting Turn 1 squad (e.g. Recon UAV)
     const startLead = getSelectedUnit(this.state);
     if (startLead) {
@@ -730,9 +735,7 @@ export class GameLoop {
       soundEngine.playAdvisorPtt();
       this.ui.announcePhase(this.state);
     }
-    if (!this._demoMode && this.state.scenarioId === 'bakhmut') {
-      this.playTacticalRadio('bakhmut_start');
-    }
+    this._playMatchStartRadio();
     const lead = getSelectedUnit(this.state);
     if (lead) {
       this.panToUnitWithRadius(lead, [], false);
@@ -1369,6 +1372,15 @@ export class GameLoop {
       clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = null;
     }
+    if (typeof document !== 'undefined') {
+      const rBox = document.getElementById('radio-comms-banner');
+      if (rBox) {
+        rBox.classList.add('hidden');
+        rBox.style.bottom = '';
+      }
+      const rTx = document.getElementById('radio-comms-text');
+      if (rTx) rTx.textContent = '';
+    }
     this.uiState.squadEyeActive = false;
     this.ui.hideBattleGuide?.();
     this.renderer?.cancelPreBattleFlyover?.();
@@ -1964,6 +1976,18 @@ export class GameLoop {
     this.speakRadioCustom(spec.cs, spec.line);
   }
 
+  _playMatchStartRadio() {
+    if (!this.state || this._demoMode) return;
+    const scId = this.state.scenarioId;
+    if (scId === 'bridgehead_2026') {
+      this.speakRadio('start');
+    } else if (scId === 'bakhmut') {
+      this.playTacticalRadio('bakhmut_start');
+    } else if (scId === 'free_battle') {
+      this.speakRadioCustom('radio.callsign_hq', 'radio.open_sector_start');
+    }
+  }
+
   _showRadioSubtitleBanner(csText, lineText) {
     if (typeof document === 'undefined' || this._demoMode) return;
     const box = document.getElementById('radio-comms-banner');
@@ -1973,9 +1997,22 @@ export class GameLoop {
       csEl.textContent = csText;
       txEl.textContent = stripDuplicateRadioPrefix(csText, lineText);
       box.classList.remove('hidden');
+      // Guarantee 0 bounding-box overlap with #center-ability-bar and its .cbar-role-head badge
+      const cvEl = document.getElementById('cv-wrap');
+      const cbarEl = document.getElementById('center-ability-bar');
+      let minBottomPx = 154;
+      if (cvEl && cbarEl && !cbarEl.classList.contains('hidden')) {
+        const cvR = cvEl.getBoundingClientRect();
+        const barR = cbarEl.getBoundingClientRect();
+        if (barR.height > 0 && cvR.height > 0) {
+          minBottomPx = Math.max(minBottomPx, Math.ceil(cvR.bottom - barR.top) + 10);
+        }
+      }
+      box.style.bottom = `${minBottomPx}px`;
       if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = setTimeout(() => {
         box.classList.add('hidden');
+        box.style.bottom = '';
         this._radioBannerTimer = null;
       }, 2200);
     }
