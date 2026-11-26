@@ -219,9 +219,16 @@ async function main() {
     });
     await waitFrames(page, 10);
 
-    const bakhmutCheck = await page.evaluate(() => {
+    // Capture fresh Turn-1 Bakhmut screenshot BEFORE sub-mutations so it showcases Turn-1 Recon UX & clean HUD!
+    const battleLuma = await sampleCanvasLuma(page, '#game-canvas-3d');
+    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step7_dist_battle_ru.png') });
+
+    const bakhmutCheck = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
+      const r3d = loop.renderer?.renderer3d;
+      const cam = r3d?.camera;
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
       const sel = s.units.find((u) => u.uid === s.selectedUnitId);
       const satBtn = document.getElementById('hq-btn-hq_satellite');
       const cmdBar = document.getElementById('cmd-bar');
@@ -231,24 +238,112 @@ async function main() {
         return st.display !== 'none' && st.visibility !== 'hidden' && !el.classList.contains('hidden') && rc.width > 0 && rc.height > 0;
       });
       const ruMaxRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
+      const dbgStart = { ...(window.__gzDebugOverlay || {}) };
+      const actionPromptRu = document.getElementById('cbar-action-prompt')?.textContent?.trim() || '';
+      const hqBudgetRu = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
+      const seqBar = document.getElementById('turn-sequence-bar');
+      const seqBarHidden = !seqBar || getComputedStyle(seqBar).display === 'none';
+
+      // Verify recorder overlay brand in dist/
+      let recMeta = null;
+      if (loop._compositeRecorder) {
+        loop._compositeRecorder.renderCompositeFrame(loop._getRecorderContext?.() || {
+          state: s,
+          uiState: loop.uiState,
+          renderer: loop.renderer,
+          canvas3d: document.getElementById('game-canvas-3d'),
+          canvas2d: document.getElementById('game-canvas')
+        }, true);
+        recMeta = { ...(loop._compositeRecorder._lastOverlayMeta || {}) };
+      }
+
+      // Verify local wall-cut in roofCutMode==='auto' for selected ground squad behind a building
+      let localWallCutCount = 0;
+      const bldgs = r3d?._buildings || [];
+      const inf = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      const tallB = bldgs.find((b) => b && (b.fullHeight || 0) >= 2.0 && b.gy >= 2);
+      if (inf && tallB && cam) {
+        const savedInf = { x: inf.x, y: inf.y };
+        const savedMode = loop._tactState.mode;
+        loop._tactState.mode = 'flexible';
+        inf.x = tallB.gx;
+        inf.y = tallB.gy - 1;
+        cam.setUserCameraDistance(28.0);
+        cam.goalYaw = 0;
+        cam.goalPitch = 0.52;
+        cam.centerOnTile(tallB.gx, tallB.gy, 0, true);
+        cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+        loop.selectUnitById(inf.uid, { noCamera: true });
+        await wait6();
+        localWallCutCount = window.__gzDebugOverlay?.localWallCutCount ?? 0;
+        inf.x = savedInf.x;
+        inf.y = savedInf.y;
+        loop._tactState.mode = savedMode;
+      }
+
+      // Verify Mortar zoom 46.0 + strict preservation of 88 -> 88 -> 88
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      let mortarDist30 = 0;
+      let mortarDist88 = 0;
+      if (mor && cam) {
+        const savedMode = loop._tactState.mode;
+        loop._tactState.mode = 'flexible';
+        cam.setUserCameraDistance(30.0);
+        cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+        loop.selectUnitById(mor.uid);
+        mortarDist30 = Number(cam.goalDistance.toFixed(2));
+        cam.setUserCameraDistance(88.0);
+        cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+        loop.selectUnitById(mor.uid);
+        mortarDist88 = Number(cam.goalDistance.toFixed(2));
+        loop._tactState.mode = savedMode;
+        cam.setUserCameraDistance(30.0);
+        cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+      }
+
+      // Restore clean Turn-1 Recon Drone selection
+      if (sel) {
+        loop._tactState.currentTact = 1;
+        loop.selectUnitById(sel.uid, { noCamera: true });
+        await wait6();
+      }
+
       return {
         scenarioId: s.scenarioId,
         startTypeId: sel?.typeId || null,
         startTact: loop._tactState?.currentTact ?? null,
         hqReadyTurn1: Boolean(satBtn?.classList.contains('hq-ready') && !satBtn.disabled),
         ruMaxRight,
-        buildingXrayCount: window.__gzDebugOverlay?.buildingXrayCount ?? -1
+        buildingXrayCount: dbgStart.buildingXrayCount ?? -1,
+        dimmedAllyBadges: dbgStart.dimmedAllyBadges ?? 0,
+        dimmedAllyAlpha: dbgStart.dimmedAllyAlpha ?? 1.0,
+        reconTargetMarker: dbgStart.reconTargetMarker || null,
+        actionPromptRu,
+        hqBudgetRu,
+        seqBarHidden,
+        recMeta,
+        localWallCutCount,
+        mortarDist30,
+        mortarDist88
       };
     });
-    const battleLuma = await sampleCanvasLuma(page, '#game-canvas-3d');
-    await page.screenshot({ path: path.join(RESEARCH_DIR, 'step7_dist_battle_ru.png') });
 
     assert.equal(bakhmutCheck.scenarioId, 'bakhmut');
     assert.equal(bakhmutCheck.startTypeId, 'rec', `Expected Turn 1 start on rec, got ${bakhmutCheck.startTypeId}`);
     assert.equal(bakhmutCheck.startTact, 1, `Expected startTact===1, got ${bakhmutCheck.startTact}`);
     assert.equal(bakhmutCheck.hqReadyTurn1, true, 'Expected .hq-ready on Turn 1');
     assert.ok(bakhmutCheck.ruMaxRight <= 1235, `Expected ruMaxRight <= 1235, got ${bakhmutCheck.ruMaxRight}`);
-    assert.equal(bakhmutCheck.buildingXrayCount, 0, `Expected buildingXrayCount===0, got ${bakhmutCheck.buildingXrayCount}`);
+    assert.equal(bakhmutCheck.buildingXrayCount, 0, `Expected buildingXrayCount===0 on Turn-1 rec, got ${bakhmutCheck.buildingXrayCount}`);
+    assert.ok(bakhmutCheck.dimmedAllyBadges >= 1 && bakhmutCheck.dimmedAllyAlpha <= 0.50, `Expected dimmed inactive ally badges in dist/, got ${JSON.stringify(bakhmutCheck)}`);
+    assert.equal(bakhmutCheck.reconTargetMarker?.visible, true, 'Expected Turn-1 recon waypoint marker in dist/');
+    assert.ok(bakhmutCheck.actionPromptRu.includes('РАЗВЕДКА:'), `Expected Turn-1 recon prompt in dist/, got "${bakhmutCheck.actionPromptRu}"`);
+    assert.ok(!bakhmutCheck.hqBudgetRu.includes('+0'), `HQ budget must NOT show (+0/ход), got "${bakhmutCheck.hqBudgetRu}"`);
+    assert.equal(bakhmutCheck.seqBarHidden, true, 'Legacy #turn-sequence-bar must be hidden in dist/');
+    assert.equal(bakhmutCheck.recMeta?.brandName, 'СЕРАЯ ЗОНА 2026', `Expected СЕРАЯ ЗОНА 2026 in dist/ recorder, got ${JSON.stringify(bakhmutCheck.recMeta)}`);
+    assert.equal(bakhmutCheck.recMeta?.hasLegacyUnitCard, false, 'Legacy cyan recorder unit card must be absent in dist/');
+    assert.ok(bakhmutCheck.localWallCutCount >= 1, `Expected localWallCutCount >= 1 in roofCutMode==='auto', got ${bakhmutCheck.localWallCutCount}`);
+    assert.ok(bakhmutCheck.mortarDist30 >= 45.9 && bakhmutCheck.mortarDist30 <= 46.5, `Expected mortar zoom ~46.0 from 30.0, got ${bakhmutCheck.mortarDist30}`);
+    assert.ok(Math.abs(bakhmutCheck.mortarDist88 - 88.0) <= 0.1, `Expected mortar zoom preserve 88.0, got ${bakhmutCheck.mortarDist88}`);
     assert.ok(battleLuma.nonBlackPct >= 90.0, `Battle 3D canvas nonBlackPct too low: ${battleLuma.nonBlackPct}%`);
     console.log('[step7-dist] 2. Bakhmut (Parity) Battle PASS:', JSON.stringify({ bakhmutCheck, battleLuma }));
 

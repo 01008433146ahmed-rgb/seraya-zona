@@ -97,10 +97,13 @@ async function main() {
     });
     await waitFrames(page, 8);
 
-    // 1. Node 1A: Turn 1 opens on Recon Drone (Tact 1), 0 xray, 0 solid grid, [1->3->2->4] ring, .hq-ready active, fallback to Tact 3 if rec dead
+    // 1. Node 1A: Turn 1 opens on Recon Drone (Tact 1), 0 xray, 0 solid grid, [1->3->2->4] ring, .hq-ready active,
+    //    Step 7.1: dimmed inactive allied badges (~0.48), hover restores 1.0, bottom-center action prompt, Turn-1 recon waypoint,
+    //    legacy #turn-sequence-bar hidden, HQ Satellite zero solid cyan fill, recorder brand СЕРАЯ ЗОНА 2026!
     const node1A = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
       const sel = s.units.find((u) => u.uid === s.selectedUnitId);
       const dbg = { ...(window.__gzDebugOverlay || {}) };
       const satBtn = document.getElementById('hq-btn-hq_satellite');
@@ -112,6 +115,61 @@ async function main() {
       });
       const ruMaxRight = Math.max(0, ...cmdChildren.map((el) => Math.ceil(el.getBoundingClientRect().right)));
       const scanFrom1 = loop._getConveyorTactScanOrder(1);
+
+      const promptRu = document.getElementById('cbar-action-prompt')?.textContent?.trim() || '';
+      const seqBar = document.getElementById('turn-sequence-bar');
+      const seqBarHidden = !seqBar || getComputedStyle(seqBar).display === 'none';
+
+      // Hover an inactive allied unit -> restores badge alpha to 1.0
+      const otherAlly = s.units.find((u) => u.alive && u.team === 'player' && u.uid !== sel?.uid && u.typeId !== 'hq_bunker');
+      let hoveredAllyRestored = false;
+      if (otherAlly) {
+        s.hoverTile = { x: otherAlly.x, y: otherAlly.y };
+        loop._updateHoverContext();
+        await wait4();
+        hoveredAllyRestored = Boolean(window.__gzDebugOverlay?.hoveredAllyRestored);
+        s.hoverTile = null;
+        loop._updateHoverContext();
+        await wait4();
+      }
+
+      // Check HQ Satellite hover: zero solid cyan fill tiles!
+      loop.toggleHqMode('hq_satellite');
+      s.hoverTile = { x: Math.min(s.width - 2, (sel?.x ?? 4) + 3), y: Math.max(1, (sel?.y ?? 6) - 2) };
+      loop._updateHoverContext();
+      await wait4();
+      const hqSatSolidFillTiles = window.__gzDebugOverlay?.hqSatSolidFillTiles ?? -1;
+      loop.toggleHqMode('hq_satellite'); // disarm
+      s.hoverTile = null;
+      loop._updateHoverContext();
+      await wait4();
+
+      // Check Recorder overlay brand (RU & EN) & removal of legacy cyan unit card
+      let recMetaRu = null;
+      let recMetaEn = null;
+      if (loop._compositeRecorder) {
+        loop._compositeRecorder.renderCompositeFrame(loop._getRecorderContext?.() || {
+          state: s,
+          uiState: loop.uiState,
+          renderer: loop.renderer,
+          canvas3d: document.getElementById('game-canvas-3d'),
+          canvas2d: document.getElementById('game-canvas')
+        }, true);
+        recMetaRu = { ...(loop._compositeRecorder._lastOverlayMeta || {}) };
+        loop.toggleLanguage();
+        await wait4();
+        const promptEn = document.getElementById('cbar-action-prompt')?.textContent?.trim() || '';
+        loop._compositeRecorder.renderCompositeFrame(loop._getRecorderContext?.() || {
+          state: s,
+          uiState: loop.uiState,
+          renderer: loop.renderer,
+          canvas3d: document.getElementById('game-canvas-3d'),
+          canvas2d: document.getElementById('game-canvas')
+        }, true);
+        recMetaEn = { ...(loop._compositeRecorder._lastOverlayMeta || {}), promptEn };
+        loop.toggleLanguage();
+        await wait4();
+      }
 
       // Test fallback when Recon Drone is dead -> starts immediately on Tact 3
       const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
@@ -128,6 +186,16 @@ async function main() {
         startTact: loop._tactState?.currentTact,
         reconBuildingXray: dbg.buildingXrayCount ?? 0,
         reconSolidGridTilesDrawn: dbg.reconSolidGridTilesDrawn ?? 0,
+        dimmedAllyBadges: dbg.dimmedAllyBadges ?? 0,
+        dimmedAllyAlpha: dbg.dimmedAllyAlpha ?? 1.0,
+        hoveredAllyRestored,
+        reconTargetMarker: dbg.reconTargetMarker || null,
+        promptRu,
+        promptEn: recMetaEn?.promptEn || '',
+        seqBarHidden,
+        hqSatSolidFillTiles,
+        recMetaRu,
+        recMetaEn,
         hqReadyOnTurn1: Boolean(satBtn?.classList.contains('hq-ready') && !satBtn.disabled),
         scanFrom1,
         fallbackTact,
@@ -135,11 +203,22 @@ async function main() {
         ruMaxRight
       };
     });
-    console.log('[step6.3] 1A. Recon Turn-Start & [1->3->2->4] Ring:', JSON.stringify(node1A));
+    console.log('[step6.3] 1A. Recon Turn-Start, UX Clarity & Recorder:', JSON.stringify(node1A));
     assert.equal(node1A.turnStartTypeId, 'rec', `Expected turnStartTypeId==="rec", got ${node1A.turnStartTypeId}`);
     assert.equal(node1A.startTact, 1, `Expected startTact===1, got ${node1A.startTact}`);
     assert.equal(node1A.reconBuildingXray, 0, `Expected reconBuildingXray===0, got ${node1A.reconBuildingXray}`);
     assert.equal(node1A.reconSolidGridTilesDrawn, 0, `Expected reconSolidGridTilesDrawn===0, got ${node1A.reconSolidGridTilesDrawn}`);
+    assert.ok(node1A.dimmedAllyBadges >= 1, `Expected inactive allied badges dimmed (>=1), got ${node1A.dimmedAllyBadges}`);
+    assert.ok(node1A.dimmedAllyAlpha <= 0.50, `Expected dimmedAllyAlpha <= 0.50, got ${node1A.dimmedAllyAlpha}`);
+    assert.equal(node1A.hoveredAllyRestored, true, 'Hovering dimmed allied badge must restore full opacity');
+    assert.equal(node1A.reconTargetMarker?.visible, true, `Expected Turn-1 recon waypoint marker on fog edge, got ${JSON.stringify(node1A.reconTargetMarker)}`);
+    assert.ok(node1A.promptRu.includes('РАЗВЕДКА:'), `Expected RU Turn-1 recon action prompt, got "${node1A.promptRu}"`);
+    assert.ok(node1A.promptEn.includes('RECON:'), `Expected EN Turn-1 recon action prompt, got "${node1A.promptEn}"`);
+    assert.equal(node1A.seqBarHidden, true, 'Legacy #turn-sequence-bar must be strictly hidden');
+    assert.equal(node1A.hqSatSolidFillTiles, 0, `HQ Satellite must have 0 solid cyan fill tiles, got ${node1A.hqSatSolidFillTiles}`);
+    assert.equal(node1A.recMetaRu?.brandName, 'СЕРАЯ ЗОНА 2026', `Expected RU recorder brand СЕРАЯ ЗОНА 2026, got ${JSON.stringify(node1A.recMetaRu)}`);
+    assert.equal(node1A.recMetaEn?.brandName, 'GREY ZONE 2026', `Expected EN recorder brand GREY ZONE 2026, got ${JSON.stringify(node1A.recMetaEn)}`);
+    assert.equal(node1A.recMetaRu?.hasLegacyUnitCard, false, 'Recorder must NOT draw legacy cyan bottom-left unit card');
     assert.deepEqual(node1A.scanFrom1, [3, 2, 4], `Expected scan order [3,2,4] from Tact 1, got ${JSON.stringify(node1A.scanFrom1)}`);
     assert.equal(node1A.fallbackTact, 3, `Expected fallback to Tact 3 when recon dead, got Tact ${node1A.fallbackTact}`);
     assert.equal(node1A.hqReadyOnTurn1, true, 'Expected .hq-ready active on Turn 1');
@@ -219,6 +298,18 @@ async function main() {
         Object.assign(enemyTank, origE);
       }
 
+      // Step 7.1: Round 2 skips Recon Drone (`rec`) with 1 AP remaining after recon/flight this turn!
+      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      let recon1ApCleanupReady = null;
+      if (rec) {
+        const origR = { ap: rec.ap, moved: rec.moved, acted: rec.acted };
+        rec.ap = 1;
+        rec.moved = true;
+        rec.acted = false;
+        recon1ApCleanupReady = isCleanupReady(rec, s, { ...loop.uiState, tactState: loop._tactState });
+        Object.assign(rec, origR);
+      }
+
       loop._tactState.mode = 'strict';
       loop.uiState.conveyorMode = 'strict';
       return {
@@ -228,10 +319,11 @@ async function main() {
         stillSelectedAfterTimer,
         pulseInConveyor,
         pulseInFree,
-        vehTrappedCheck
+        vehTrappedCheck,
+        recon1ApCleanupReady
       };
     });
-    console.log('[step6.3] 1B. Honest 1-AP Focus, Trapped Vehicle & 0-AP Pulse:', JSON.stringify(node1B));
+    console.log('[step6.3] 1B. Honest 1-AP Focus, Trapped Vehicle, 1-AP Recon Skip & 0-AP Pulse:', JSON.stringify(node1B));
     assert.ok(node1B.movesAt1Ap >= 1, `Expected >= 1 reachable move at 1 AP, got ${node1B.movesAt1Ap}`);
     assert.equal(node1B.canAutoSwitchAt1Ap, false, 'Must NOT auto-switch away from ground squad with 1 AP left');
     assert.equal(node1B.keepHonest1ApFocus, true, 'Expected keepHonest1ApFocus === true');
@@ -241,14 +333,16 @@ async function main() {
     assert.ok(node1B.vehTrappedCheck, 'Expected trapped vehicle check');
     assert.equal(node1B.vehTrappedCheck.trapped, true, 'Expected 1-AP vehicle under direct fire to be detected as trapped');
     assert.equal(node1B.vehTrappedCheck.cleanupReady, false, 'Trapped 1-AP vehicle must be skipped in Round 2 Cleanup');
+    assert.equal(node1B.recon1ApCleanupReady, false, 'Recon Drone with 1 AP left after flying must be auto-skipped in Round 2');
 
-    // 3. Node 2A: Occluded unit behind monolithic building draws projected tile outline while buildingXrayCount === 0
+    // 3. Node 2A: Step 7.1 Local Front-Wall Cut in `roofCutMode === 'auto'` for active ground squad behind building,
+    //    plus clean projected tile outline in `roofCutMode === 'full'` when building stays monolithic!
     const node2A = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
       const r3d = loop.renderer.renderer3d;
       const cam = r3d.camera;
-      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
 
       // Find a tall monolithic building and place an alive infantry unit directly behind it (away from camera eye)
       const bldgs = r3d._buildings || [];
@@ -275,6 +369,8 @@ async function main() {
 
       const inf = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
       const savedPos = { x: inf.x, y: inf.y };
+      const savedCutMode = loop.uiState.buildingCutawayMode || 'auto';
+
       // Position camera on the south side (+Z) looking north (-Z) through the building toward (ux, uy)
       inf.x = bestB.ux;
       inf.y = bestB.uy;
@@ -283,29 +379,50 @@ async function main() {
       cam.goalPitch = 0.52;
       cam.centerOnTile(bestB.b.gx, bestB.b.gy, 0, true);
       cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+
+      // Part 1: roofCutMode === 'auto' -> local building in front of selected ground squad cuts down cleanly!
+      loop.uiState.buildingCutawayMode = 'auto';
+      loop.uiState.roofCutMode = 'auto';
+      loop._tactState.mode = 'flexible';
       loop.selectUnitById(inf.uid, { noCamera: true });
-      await wait4();
-      const dbg = { ...(window.__gzDebugOverlay || {}) };
+      await wait6();
+      const dbgAuto = { ...(window.__gzDebugOverlay || {}) };
+      const totalBuildings = bldgs.length;
+      const frontBldgCutInAuto = Boolean(bestB.b.wantCut && bestB.b.currentCut > 0.05);
+
+      // Part 2: roofCutMode === 'full' -> building stays monolithic (buildingXrayCount===0) & projected roof outline draws!
+      loop.uiState.buildingCutawayMode = 'full';
+      loop.uiState.roofCutMode = 'full';
+      for (const b of bldgs) { b.wantCut = false; b.currentCut = 0; b.currentHeight = b.fullHeight; }
+      await wait6();
+      const dbgFull = { ...(window.__gzDebugOverlay || {}) };
       const occludedByHelper = r3d.isUnitOccludedByBuilding(s, inf.x, inf.y);
 
+      loop.uiState.buildingCutawayMode = savedCutMode;
+      loop.uiState.roofCutMode = savedCutMode;
       inf.x = savedPos.x;
       inf.y = savedPos.y;
       return {
         bldg: { gx: bestB.b.gx, gy: bestB.b.gy, fullHeight: bestB.b.fullHeight },
         unitPos: { x: bestB.ux, y: bestB.uy },
+        totalBuildings,
+        localWallCutCountAuto: dbgAuto.localWallCutCount ?? 0,
+        frontBldgCutInAuto,
         occludedByHelper,
-        buildingXrayCount: dbg.buildingXrayCount ?? -1,
-        occludedTileOutlinesDrawn: dbg.occludedTileOutlinesDrawn ?? 0,
-        occludedHasSelected: Array.isArray(dbg.occludedUnitIds) && dbg.occludedUnitIds.includes(inf.uid)
+        buildingXrayCountFull: dbgFull.buildingXrayCount ?? -1,
+        occludedTileOutlinesDrawn: dbgFull.occludedTileOutlinesDrawn ?? 0,
+        occludedHasSelected: Array.isArray(dbgFull.occludedUnitIds) && dbgFull.occludedUnitIds.includes(inf.uid)
       };
     });
-    console.log('[step6.3] 2A. Occluded Squad Behind Monolithic Building:', JSON.stringify(node2A));
-    assert.equal(node2A.buildingXrayCount, 0, `Expected buildingXrayCount===0, got ${node2A.buildingXrayCount}`);
-    assert.equal(node2A.occludedByHelper, true, 'Expected ray-AABB occlusion to detect building in front of unit');
-    assert.ok(node2A.occludedTileOutlinesDrawn >= 1, `Expected occludedTileOutlinesDrawn >= 1, got ${node2A.occludedTileOutlinesDrawn}`);
-    assert.equal(node2A.occludedHasSelected, true, 'Selected occluded unit must draw projected roof outline');
+    console.log('[step6.3] 2A. Local Front-Wall Cut (Auto) & Occluded Outline (Full):', JSON.stringify(node2A));
+    assert.ok(node2A.localWallCutCountAuto >= 1 && node2A.localWallCutCountAuto < node2A.totalBuildings, `Expected local wall cut (1..${node2A.totalBuildings - 1}) in auto mode, got ${node2A.localWallCutCountAuto}`);
+    assert.equal(node2A.frontBldgCutInAuto, true, 'Foreground building directly in front of selected ground squad must locally cut down in auto mode');
+    assert.equal(node2A.buildingXrayCountFull, 0, `Expected buildingXrayCount===0 in full mode, got ${node2A.buildingXrayCountFull}`);
+    assert.equal(node2A.occludedByHelper, true, 'Expected ray-AABB occlusion to detect building in front of unit in full mode');
+    assert.ok(node2A.occludedTileOutlinesDrawn >= 1, `Expected occludedTileOutlinesDrawn >= 1 in full mode, got ${node2A.occludedTileOutlinesDrawn}`);
+    assert.equal(node2A.occludedHasSelected, true, 'Selected occluded unit must draw projected roof outline in full mode');
 
-    // 4. Node 2B: Mortar overview zoom >= 62 when closer, and strict preservation of 88.0 user zoom!
+    // 4. Node 2B: Step 7.1 Mortar overview zoom 46.0 when closer, and strict preservation of 88.0 user zoom!
     const node2B = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -316,7 +433,7 @@ async function main() {
       const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
       const ass = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
 
-      // Case 1: User closer (30.0) -> selecting Mortar pulls goalDistance out to >= 62.0
+      // Case 1: User closer (30.0) -> selecting Mortar pulls goalDistance out to 46.0 (never flying into void!)
       cam.setUserCameraDistance(30.0);
       cam.snapToGoal(vw, vh);
       loop._tactState.mode = 'flexible';
@@ -340,13 +457,13 @@ async function main() {
         distAfterTabFrom88
       };
     });
-    console.log('[step6.3] 2B. Mortar Overview Zoom & User Zoom Preservation:', JSON.stringify(node2B));
-    assert.ok(node2B.distOnMortarFrom30 >= 62.0, `Expected mortar zoom >= 62.0 when starting at 30.0, got ${node2B.distOnMortarFrom30}`);
+    console.log('[step6.3] 2B. Mortar Overview Zoom (46.0) & User Zoom Preservation:', JSON.stringify(node2B));
+    assert.ok(node2B.distOnMortarFrom30 >= 45.9 && node2B.distOnMortarFrom30 <= 46.5, `Expected mortar zoom ~46.0 when starting at 30.0, got ${node2B.distOnMortarFrom30}`);
     assert.ok(Math.abs(node2B.distOnAssFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on ass, got ${node2B.distOnAssFrom88}`);
     assert.ok(Math.abs(node2B.distOnMortarFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on mortar, got ${node2B.distOnMortarFrom88}`);
     assert.ok(Math.abs(node2B.distAfterTabFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved after Tab, got ${node2B.distAfterTabFrom88}`);
 
-    // 5. Node 3: Tooltip priority (blocked ruins vs cover, ally occupied, out-of-range), CB signature hover, HQ SP rate & low-budget text, zero Блок штаба/Alt-клик
+    // 5. Node 3: Tooltip priority (blocked ruins vs cover, ally occupied, out-of-range), CB signature hover, HQ SP without (+0/ход) & positive rate, zero Блок штаба/Alt-клик
     const node3 = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -411,20 +528,33 @@ async function main() {
       loop.toggleLanguage();
       await wait4();
 
-      // 3d. HQ Supply Points per-turn rate & low-budget text (RU & EN)
+      // 3d. Step 7.1 HQ Supply Points: NO (+0/ход) when perTurn===0, shows (+10/ход) when perTurn > 0, + low-budget text
       const hommHq = getHommHqState(s);
       const savedSp = hommHq.supplyPoints;
+      const savedPerTurn = s.hqSupplyPerTurn;
       const savedArtCd = s.hqSupport.player.hq_artillery.cooldownLeft;
       hommHq.supplyPoints = 25;
+      s.hqSupplyPerTurn = 0;
       s.hqSupport.player.hq_artillery.cooldownLeft = 0;
       loop.ui.updateHud(s, loop.uiState);
-      const hqBudgetRu = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
+      const hqBudgetRuZero = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
       const hqLowArtRu = document.getElementById('hq-btn-hq_artillery')?.querySelector('.hq-btn-sub')?.textContent?.trim() || '';
+      s.hqSupplyPerTurn = 10;
+      loop.ui.updateHud(s, loop.uiState);
+      const hqBudgetRuPos = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
+
       loop.toggleLanguage();
-      const hqBudgetEn = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
+      s.hqSupplyPerTurn = 0;
+      loop.ui.updateHud(s, loop.uiState);
+      const hqBudgetEnZero = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
       const hqLowArtEn = document.getElementById('hq-btn-hq_artillery')?.querySelector('.hq-btn-sub')?.textContent?.trim() || '';
+      s.hqSupplyPerTurn = 10;
+      loop.ui.updateHud(s, loop.uiState);
+      const hqBudgetEnPos = document.getElementById('hq-budget-val')?.textContent?.trim() || '';
+
       loop.toggleLanguage();
       hommHq.supplyPoints = savedSp;
+      s.hqSupplyPerTurn = savedPerTurn;
       s.hqSupport.player.hq_artillery.cooldownLeft = savedArtCd;
       loop.ui.updateHud(s, loop.uiState);
 
@@ -445,9 +575,11 @@ async function main() {
         allyBlockedTip: allyHoverSnap?.blockedTileTooltip || '',
         cbRu,
         cbEn,
-        hqBudgetRu,
+        hqBudgetRuZero,
+        hqBudgetRuPos,
         hqLowArtRu,
-        hqBudgetEn,
+        hqBudgetEnZero,
+        hqBudgetEnPos,
         hqLowArtEn,
         badI18nHits
       };
@@ -460,9 +592,11 @@ async function main() {
     assert.equal(node3.allyBlockedTip, '', `Friendly unit must NEVER show red blocked tooltip, got "${node3.allyBlockedTip}"`);
     assert.ok(node3.cbRu.includes('ЗАСЕЧКА ЗАЛПА') && node3.cbRu.includes('Отсюда стрелял враг из тумана'), `Unexpected RU CB hover: "${node3.cbRu}"`);
     assert.ok(node3.cbEn.includes('MUZZLE FLASH') && node3.cbEn.includes('Enemy fired from fog'), `Unexpected EN CB hover: "${node3.cbEn}"`);
-    assert.ok(/\(\+\d+\/ход\)/.test(node3.hqBudgetRu), `Expected per-turn rate (+N/ход) in RU HQ budget, got "${node3.hqBudgetRu}"`);
+    assert.ok(!node3.hqBudgetRuZero.includes('+0') && /^\d+\/\d+\s+ОЧ$/.test(node3.hqBudgetRuZero), `Expected clean RU HQ budget without (+0/ход), got "${node3.hqBudgetRuZero}"`);
+    assert.ok(/\(\+10\/ход\)/.test(node3.hqBudgetRuPos), `Expected (+10/ход) when perTurn===10, got "${node3.hqBudgetRuPos}"`);
     assert.ok(/Не хватает ОЧ \(нужно 45, есть 25\)/.test(node3.hqLowArtRu), `Expected clear RU low-SP text, got "${node3.hqLowArtRu}"`);
-    assert.ok(/\(\+\d+\/turn\)/.test(node3.hqBudgetEn), `Expected per-turn rate (+N/turn) in EN HQ budget, got "${node3.hqBudgetEn}"`);
+    assert.ok(!node3.hqBudgetEnZero.includes('+0') && /^\d+\/\d+\s+SP$/.test(node3.hqBudgetEnZero), `Expected clean EN HQ budget without (+0/turn), got "${node3.hqBudgetEnZero}"`);
+    assert.ok(/\(\+10\/turn\)/.test(node3.hqBudgetEnPos), `Expected (+10/turn) when perTurn===10, got "${node3.hqBudgetEnPos}"`);
     assert.ok(/Not enough SP \(need 45, have 25\)/.test(node3.hqLowArtEn), `Expected clear EN low-SP text, got "${node3.hqLowArtEn}"`);
     assert.equal(node3.badI18nHits.length, 0, `Found leftover Блок штаба / Alt-click strings: ${JSON.stringify(node3.badI18nHits)}`);
 
