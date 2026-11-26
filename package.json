@@ -11,7 +11,8 @@
     "vendor:sync": "node scripts/sync_vendor.mjs",
     "test:docmap": "node scripts/render_docmap_test.mjs",
     "test:25d": "node scripts/verify_25d_determinism.mjs",
-    "audit:offline": "node scripts/audit_offline_bundle.mjs"
+    "audit:offline": "node scripts/audit_offline_bundle.mjs",
+    "build:vkplay": "node scripts/build_vkplay.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.2",
