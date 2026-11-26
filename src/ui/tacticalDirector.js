@@ -119,10 +119,10 @@ export function shouldSkipSupplyTruckInQueue(state, unit, opts = {}) {
 export const CONVEYOR_MODES = Object.freeze(['strict', 'flexible', 'free']);
 
 export const TACT_STEPS = Object.freeze([
-  Object.freeze({ num: 1, id: 'recon', shortKey: 'tact.1.short', titleKey: 'tact.1.title', hqAllowed: Object.freeze(['hq_satellite']) }),
-  Object.freeze({ num: 2, id: 'suppress', shortKey: 'tact.2.short', titleKey: 'tact.2.title', hqAllowed: Object.freeze(['hq_artillery', 'hq_missile']) }),
-  Object.freeze({ num: 3, id: 'breach', shortKey: 'tact.3.short', titleKey: 'tact.3.title', hqAllowed: Object.freeze([]) }),
-  Object.freeze({ num: 4, id: 'finisher', shortKey: 'tact.4.short', titleKey: 'tact.4.title', hqAllowed: Object.freeze([]) }),
+  Object.freeze({ num: 1, id: 'recon', shortKey: 'tact.1.short', titleKey: 'tact.1.title', hqAllowed: Object.freeze(['hq_satellite', 'hq_artillery', 'hq_missile']) }),
+  Object.freeze({ num: 2, id: 'suppress', shortKey: 'tact.2.short', titleKey: 'tact.2.title', hqAllowed: Object.freeze(['hq_satellite', 'hq_artillery', 'hq_missile']) }),
+  Object.freeze({ num: 3, id: 'breach', shortKey: 'tact.3.short', titleKey: 'tact.3.title', hqAllowed: Object.freeze(['hq_satellite', 'hq_artillery', 'hq_missile']) }),
+  Object.freeze({ num: 4, id: 'finisher', shortKey: 'tact.4.short', titleKey: 'tact.4.title', hqAllowed: Object.freeze(['hq_satellite', 'hq_artillery', 'hq_missile']) }),
   Object.freeze({ num: 5, id: 'auto_rear', shortKey: 'tact.5.short', titleKey: 'tact.5.title', hqAllowed: Object.freeze([]) })
 ]);
 
@@ -224,19 +224,22 @@ export function computeInitiativeStripModel(state, tactState = null, uiState = {
         return uiState?.rearSupplyAuto !== false && !isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
       }
       if (_hasUidInCollection(heldSet, u.uid)) return false;
-      return (u.ap || 0) >= 1;
+      if ((u.ap || 0) <= 0) return false;
+      return hasMeaningfulActions(state, u, { ...uiState, heldUnitIds: heldSet, tactState });
     });
     let status = 'pending';
     if (state.activeTeam !== 'player' || uiState?.aiRunning) {
       status = 'done';
-    } else if (st.num < curTact) {
-      status = (st.num === 4 && unitsInStep.length === 0) ? 'skipped' : 'done';
     } else if (st.num === curTact) {
       status = 'active';
-    } else if (st.num === 4 && unitsInStep.length === 0 && curTact > 2) {
+    } else if (st.num === 4 && unitsInStep.length === 0) {
       status = 'skipped';
-    } else if (st.num === 5 && (unitsInStep.length === 0 || uiState?.rearSupplyAuto === false || isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD))) {
+    } else if (st.num === 5) {
       status = curTact === 5 ? 'active' : 'pending';
+    } else if (readyUnits.length === 0) {
+      status = 'done';
+    } else {
+      status = 'pending';
     }
     return {
       ...st,
@@ -1791,8 +1794,9 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') {
     const smCost = GAME_CONSTANTS.SMOKE_AP_COST || 1;
     const smCd = Math.max(0, unit.smokeCooldown || 0);
+    const hasCharges = unit.smokeCharges == null || unit.smokeCharges > 0;
     const hasAp = rawAp >= smCost - 1e-6;
-    const disabled = !hasAp || unit.acted || smCd > 0;
+    const disabled = !hasAp || unit.acted || smCd > 0 || !hasCharges;
     specs.push({
       id: 'smoke',
       labelKey: 'cbar.smoke',
@@ -1801,7 +1805,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
       hotkeyBadge: 'S',
       disabled,
       shortfall: !hasAp ? { need: smCost, left: curAp } : null,
-      reasonKey: smCd > 0 ? 'cbar.smoke_cd' : (unit.acted ? 'cbar.already_acted' : null),
+      reasonKey: smCd > 0 ? 'cbar.smoke_cd' : (unit.acted ? 'cbar.already_acted' : (!hasCharges ? 'target.blocked_ammo' : null)),
       reasonParams: smCd > 0 ? { n: smCd } : null,
       cls: 'cbar-btn-smoke',
       active: state.activeActionMode === 'smoke'

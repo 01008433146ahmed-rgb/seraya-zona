@@ -2854,6 +2854,7 @@ export class Renderer {
     this.floatingTexts = [];
     this.supplyArcs = [];
     this.contactReveals = [];
+    this._ambushCues = [];
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
@@ -2904,6 +2905,7 @@ export class Renderer {
     this.floatingTexts = [];
     this.supplyArcs = [];
     this.contactReveals = [];
+    this._ambushCues = [];
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingCutaways = [];
@@ -3735,9 +3737,11 @@ export class Renderer {
     if (!cleanText) return;
     entry.text = cleanText;
     const prio =
-      entry.kind === 'breach_tag'
-        ? (entry.severity === 'kill' ? 3 : 2)
-        : (entry.large ? 2 : 1);
+      entry.kind === 'ambush_intercept'
+        ? 4
+        : entry.kind === 'breach_tag'
+          ? (entry.severity === 'kill' ? 3 : 2)
+          : (entry.large ? 2 : 1);
     entry.priority = prio;
 
     // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)` — STRICT <= 1 tag per explosion tile!
@@ -3747,6 +3751,13 @@ export class Renderer {
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
       if (sameTile) {
+        if (entry.kind === 'ambush_intercept' && ex.kind !== 'ambush_intercept') {
+          // Ambush intercept tag sits clearly above damage/breach tag without being suppressed
+          continue;
+        }
+        if (ex.kind === 'ambush_intercept' && entry.kind !== 'ambush_intercept') {
+          continue;
+        }
         if (ex.kind === 'breach_tag' && entry.kind !== 'breach_tag') {
           return; // Never stack secondary status texts on top of primary blast/breach outcome
         }
@@ -3807,6 +3818,54 @@ export class Renderer {
       duration: Math.max(800, durationMs || 1400),
       large: (durationMs || 0) >= 2000
     });
+  }
+
+  /**
+   * Step 6.1: High-contrast floating "ПЕРЕХВАТ ЗАСАДЫ" / "AMBUSH INTERCEPT" marker
+   * + brief directional fire-vector accent from ambush shooter to halted squad.
+   */
+  spawnAmbushInterceptCue({ fromX, fromY, toX, toY, label = 'ПЕРЕХВАТ ЗАСАДЫ', unitId = null } = {}) {
+    if (toX == null || toY == null) return;
+    const text = String(label || 'ПЕРЕХВАТ ЗАСАДЫ').trim();
+    const cue = {
+      fromX: fromX ?? toX,
+      fromY: fromY ?? toY,
+      toX,
+      toY,
+      label: text,
+      unitId,
+      elapsed: 0,
+      duration: 1650
+    };
+    if (!Array.isArray(this._ambushCues)) this._ambushCues = [];
+    this._ambushCues.push(cue);
+    this._pushDedupedFloatingText({
+      kind: 'ambush_intercept',
+      x: toX,
+      y: toY,
+      gx: toX,
+      gy: toY,
+      text,
+      color: '#fef08a',
+      bgColor: 'rgba(127, 29, 29, 0.96)',
+      borderColor: '#fbbf24',
+      delay: 0,
+      elapsed: 0,
+      duration: 2400,
+      large: true
+    });
+    this._lastAmbushIntercept = {
+      label: text,
+      fromX: cue.fromX,
+      fromY: cue.fromY,
+      toX: cue.toX,
+      toY: cue.toY,
+      unitId,
+      atMs: Date.now()
+    };
+    if (this._lastTelemetrySnapshot) {
+      this._lastTelemetrySnapshot.lastAmbushIntercept = { ...this._lastAmbushIntercept };
+    }
   }
 
   /**
@@ -6866,7 +6925,10 @@ export class Renderer {
       ewBannerInAabbObstacles: false,
       ewBannerRect: ewBannerRect ? { ...ewBannerRect } : null,
       ewBannerBelowVictoryPill,
-      fpvClearance: this.renderer3d?._lastFpvClearanceTelemetry || null
+      fpvClearance: this.renderer3d?._lastFpvClearanceTelemetry || null,
+      terrainVisualMeta: this.renderer3d?._lastTerrainVisualMeta || null,
+      uavTelemetryRect: this._lastUavTelemetryRect ? { ...this._lastUavTelemetryRect } : null,
+      lastAmbushIntercept: this._lastAmbushIntercept ? { ...this._lastAmbushIntercept } : null
     };
     this._lastDebugOverlay = debugOverlay;
     if (typeof window !== 'undefined') window.__gzDebugOverlay = debugOverlay;
@@ -6898,6 +6960,9 @@ export class Renderer {
       reservePingLabel,
       ewDomeStyle: this.renderer3d?._lastEwStyleTelemetry || { dashedPerimeter: true, domeAlpha: 0.22, maxRingAlpha: 0.24, waveCount: 1 },
       lastContactRevealLabel: this._lastContactRevealLabel || '',
+      lastAmbushIntercept: this._lastAmbushIntercept ? { ...this._lastAmbushIntercept } : null,
+      uavTelemetryRect: this._lastUavTelemetryRect ? { ...this._lastUavTelemetryRect } : null,
+      terrainVisualMeta: this.renderer3d?._lastTerrainVisualMeta || null,
       debugOverlay
     };
 
@@ -6933,6 +6998,62 @@ export class Renderer {
       this.supplyArcs = aliveArcs;
     }
 
+    // 3b. Step 6.1: Brief directional ambush-fire vector & intercept ring accent over 3D
+    if (Array.isArray(this._ambushCues) && this._ambushCues.length > 0) {
+      const aliveCues = [];
+      for (let i = 0; i < this._ambushCues.length; i++) {
+        const cue = this._ambushCues[i];
+        cue.elapsed += dtMs;
+        if (cue.elapsed >= cue.duration) continue;
+        aliveCues.push(cue);
+        const p = clamp(cue.elapsed / Math.max(1, cue.duration), 0, 1);
+        const alpha = p < 0.72 ? 1.0 : clamp((1 - p) / 0.28, 0, 1);
+        const spFrom = this.renderer3d.projectTileToScreen(state, cue.fromX, cue.fromY, 0.72);
+        const spTo = this.renderer3d.projectTileToScreen(state, cue.toX, cue.toY, 0.65);
+        if (!spTo || !spTo.visible) continue;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Pulsing crimson-amber intercept ring around halted squad
+        const ringR = 16 + p * 26;
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(spTo.x, spTo.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(spTo.x, spTo.y, Math.max(6, ringR * 0.62), 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Directional fire accent line + arrowhead from ambush shooter -> halted target
+        if (spFrom && spFrom.visible && Math.hypot(spTo.x - spFrom.x, spTo.y - spFrom.y) > 8) {
+          const dx = spTo.x - spFrom.x;
+          const dy = spTo.y - spFrom.y;
+          const ang = Math.atan2(dy, dx);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+          ctx.lineWidth = 3.0;
+          ctx.setLineDash([9, 5]);
+          ctx.lineDashOffset = -(cue.elapsed * 0.05);
+          ctx.beginPath();
+          ctx.moveTo(spFrom.x, spFrom.y);
+          ctx.lineTo(spTo.x, spTo.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const headLen = 11;
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.moveTo(spTo.x, spTo.y);
+          ctx.lineTo(spTo.x - Math.cos(ang - 0.42) * headLen, spTo.y - Math.sin(ang - 0.42) * headLen);
+          ctx.lineTo(spTo.x - Math.cos(ang + 0.42) * headLen, spTo.y - Math.sin(ang + 0.42) * headLen);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      this._ambushCues = aliveCues;
+    }
+
     // 4. Projected Floating Damage & Breach Texts
     const nextTexts = [];
     for (let i = 0; i < this.floatingTexts.length; i++) {
@@ -6944,22 +7065,26 @@ export class Renderer {
       const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
       const fx = ft.x ?? ft.gx;
       const fy = ft.y ?? ft.gy;
-      const sp = this.renderer3d.projectTileToScreen(state, fx, fy, 1.75 + p * 1.15);
+      const liftWorld = ft.kind === 'ambush_intercept' ? (2.15 + p * 0.75) : (1.75 + p * 1.15);
+      const sp = this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
       if (!sp || !sp.visible) continue;
-      const drawY = sp.y - (ft.slotOffsetPx || 0);
+      const extraAmbushLift = ft.kind === 'ambush_intercept' ? 24 : 0;
+      const drawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift;
       ctx.save();
       ctx.globalAlpha = clamp(1 - p * p * 0.85, 0, 1);
       if (ft.large) {
-        ctx.font = '800 16px system-ui, -apple-system, sans-serif';
+        ctx.font = ft.kind === 'ambush_intercept'
+          ? '900 14.5px system-ui, -apple-system, sans-serif'
+          : '800 16px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(ft.text).width + 24;
-        const th = 30;
-        ctx.fillStyle = 'rgba(10, 12, 18, 0.94)';
+        const th = ft.kind === 'ambush_intercept' ? 28 : 30;
+        ctx.fillStyle = ft.bgColor || 'rgba(10, 12, 18, 0.94)';
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 6);
         else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
-        ctx.strokeStyle = ft.color || '#fbbf24';
-        ctx.lineWidth = 2.0;
+        ctx.strokeStyle = ft.borderColor || ft.color || '#fbbf24';
+        ctx.lineWidth = ft.kind === 'ambush_intercept' ? 2.4 : 2.0;
         ctx.stroke();
         ctx.fillStyle = ft.color || '#fef08a';
         ctx.textAlign = 'center';
@@ -9758,7 +9883,23 @@ export class Renderer {
 
       ctx.save();
       ctx.globalAlpha = clamp(alpha, 0, 1);
-      if (ft.kind === 'breach_tag') {
+      if (ft.kind === 'ambush_intercept') {
+        ctx.font = '900 11.5px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(ft.text).width + 18;
+        const bh = 21;
+        const bx = p.x - tw * 0.5;
+        const by = p.y - 54 - lift;
+        roundRectPath(ctx, bx, by, tw, bh, 4);
+        ctx.fillStyle = ft.bgColor || 'rgba(127, 29, 29, 0.96)';
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || '#fbbf24';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = ft.color || '#fef08a';
+        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+      } else if (ft.kind === 'breach_tag') {
         const isKill = ft.severity === 'kill';
         ctx.font = 'bold 9.5px monospace';
         const tw = ctx.measureText(ft.text).width + 14;
@@ -10361,26 +10502,66 @@ export class Renderer {
       ? `${window.__gzPerf.avgMs.toFixed(1)}ms`
       : '0.0ms';
 
-    ctx.font = 'bold 10.5px "JetBrains Mono", Consolas, monospace';
+    const isNarrowViewport = W < 1060;
+    ctx.font = isNarrowViewport
+      ? 'bold 9.5px "JetBrains Mono", Consolas, monospace'
+      : 'bold 10.5px "JetBrains Mono", Consolas, monospace';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'right';
 
-    const rx = W - 26;
-    const ry = 14;
-    const line1 = `${camTag}  |  ${perfAvg}  |  ${gridRef}  |  ${t(lang, 'osd.bat')} ${batPct}%  |  ${t(lang, 'osd.sig')} [${sigStr}]  |  00:${mm}:${ss}`;
+    const rx = W - 18;
+    let ry = 10;
+    const line1 = isNarrowViewport
+      ? `${liveCamZoom.toFixed(2)}X | ${t(lang, 'osd.bat')} ${batPct}% | ${t(lang, 'osd.sig')} [${sigStr}] | 00:${mm}:${ss}`
+      : `${camTag}  |  ${perfAvg}  |  ${gridRef}  |  ${t(lang, 'osd.bat')} ${batPct}%  |  ${t(lang, 'osd.sig')} [${sigStr}]  |  00:${mm}:${ss}`;
 
     // Subtle dark pill behind OSD text for crystal legibility
-    const textW = ctx.measureText(line1).width + 52;
-    ctx.fillStyle = 'rgba(6, 10, 14, 0.56)';
-    roundRectPath(ctx, rx - textW, ry - 4, textW + 8, 19, 3);
+    const textW = ctx.measureText(line1).width + (isNarrowViewport ? 42 : 52);
+    const pillH = isNarrowViewport ? 18 : 19;
+    const pillX = rx - textW;
+
+    // Guarantee ZERO bounding-box overlap with #victory-progress-pill on 1280x720 and wider!
+    if (typeof document !== 'undefined' && this.canvas) {
+      const vpEl = document.getElementById('victory-progress-pill');
+      if (vpEl && !vpEl.classList.contains('hidden')) {
+        const cvRect = this.canvas.getBoundingClientRect();
+        const vpRect = vpEl.getBoundingClientRect();
+        if (vpRect.width > 0 && vpRect.height > 0 && cvRect.width > 0) {
+          const vpRelRight = vpRect.right - cvRect.left;
+          const vpRelBottom = vpRect.bottom - cvRect.top;
+          if (pillX < vpRelRight + 10) {
+            ry = Math.max(ry, Math.ceil(vpRelBottom) + 8);
+          }
+        }
+      }
+    }
+
+    const pillY = ry - 3;
+    const pillW = textW + 8;
+    ctx.fillStyle = 'rgba(6, 10, 14, 0.62)';
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 3);
     ctx.fill();
 
+    // Publish exact viewport rect for Playwright HUD overlap telemetry
+    if (this.canvas) {
+      const cvR = this.canvas.getBoundingClientRect();
+      this._lastUavTelemetryRect = {
+        left: Math.round(cvR.left + pillX),
+        top: Math.round(cvR.top + pillY),
+        right: Math.round(cvR.left + pillX + pillW),
+        bottom: Math.round(cvR.top + pillY + pillH)
+      };
+      if (this._lastTelemetrySnapshot) {
+        this._lastTelemetrySnapshot.uavTelemetryRect = { ...this._lastUavTelemetryRect };
+      }
+    }
+
     // Blinking REC dot
-    const recDotX = rx - textW + 10;
+    const recDotX = pillX + 9;
     if (Math.sin(timeSec * 4) > -0.2) {
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(recDotX, ry + 5.5, 3.2, 0, Math.PI * 2);
+      ctx.arc(recDotX, ry + 5.5, 3.0, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.fillStyle = '#fca5a5';

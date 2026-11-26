@@ -75,18 +75,12 @@ export function getHqOrderCost(supportId) {
 }
 
 /**
- * Check whether `supportId` is allowed in the active 5-Tact conveyor phase:
- *   - Tact 1 (Recon): ONLY `hq_satellite`
- *   - Tact 2 (Suppression): ONLY `hq_artillery` and `hq_missile`
- *   - Tact 3, 4, 5: HQ Strip is dimmed / inactive (`false`)
- *   - Free mode (`conveyorMode === 'free'` or conveyor disabled): all HQ supports allowed
+ * Check whether `supportId` is allowed in the active 5-Tact conveyor phase.
+ * Step 6.1: HQ Support (Satellite, Artillery, Missile) is decoupled from Tact number
+ * and available from Turn 1 in ANY tact as long as supply budget, turn slot & cooldown allow.
  */
 export function isHommHqAllowedInTact(supportId, tactOpts = null) {
-  if (!tactOpts || !tactOpts.enabled || tactOpts.mode === 'free') return true;
-  const tact = Number(tactOpts.currentTact) || 1;
-  if (tact === 1) return supportId === 'hq_satellite';
-  if (tact === 2) return supportId === 'hq_artillery' || supportId === 'hq_missile';
-  return false;
+  return Boolean(supportId);
 }
 
 /**
