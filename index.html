@@ -28,17 +28,17 @@
 
       <aside class="fp-menu-rail aaa-menu-rail" id="menu-left-rail">
         <header class="fp-brand-block aaa-brand-block">
-          <h1 id="title-heading" class="fp-steel-logo">СЕРАЯ ЗОНА 2026</h1>
+          <h1 id="title-heading" class="fp-steel-logo">СЕРАЯ ЗОНА</h1>
           <div class="fp-logo-rule" aria-hidden="true"></div>
-          <div class="fp-subtitle aaa-subtitle" id="title-subtitle">ТАКТИЧЕСКИЙ СИМУЛЯТОР</div>
+          <div class="fp-subtitle aaa-subtitle" id="title-subtitle">2026 · ТАКТИЧЕСКИЙ СИМУЛЯТОР</div>
         </header>
 
         <nav class="aaa-menu-nav" id="newbie-hero" aria-label="Главное меню">
           <button class="aaa-menu-item aaa-menu-continue hidden" id="menu-continue-btn" type="button">
-            <span id="menu-continue-label">ПРОДОЛЖИТЬ</span>
+            <span class="aaa-primary-title" id="menu-continue-label">ПРОДОЛЖИТЬ</span>
           </button>
 
-          <button class="aaa-menu-item aaa-menu-primary" id="menu-route-bakhmut" type="button">
+          <button class="aaa-menu-item aaa-menu-primary aaa-cta-solid" id="menu-route-bakhmut" type="button">
             <span class="aaa-primary-title" id="menu-campaign-label">В БОЙ</span>
             <span class="aaa-primary-sub" id="menu-campaign-sub">ОПЕРАЦИЯ: БАХМУТ</span>
           </button>
@@ -61,7 +61,7 @@
           <button class="aaa-menu-item" id="menu-mode-hangar" type="button">
             <span id="menu-hangar-label">АНГАР ТЕХНИКИ</span>
           </button>
-          <button class="aaa-menu-item aaa-menu-dev-ab" id="menu-dev-autobattle" type="button">
+          <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button">
             <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
           </button>
           <button class="aaa-menu-item" id="menu-settings-btn" type="button">
@@ -70,7 +70,9 @@
         </nav>
 
         <footer class="aaa-rail-footer" id="menu-rail-footer">
-          <button class="aaa-util-btn aaa-lang-btn" id="title-lang-btn" type="button">RU / EN</button>
+          <button class="aaa-util-btn aaa-lang-btn" id="title-lang-btn" type="button" aria-label="Switch language">
+            <span class="lang-opt is-active">RU</span><span class="lang-sep">/</span><span class="lang-opt">EN</span>
+          </button>
           <button class="aaa-util-btn aaa-dev-btn hidden" id="title-dev-unlock-btn" type="button">ДЕВ: Своб. бой</button>
         </footer>
       </aside>

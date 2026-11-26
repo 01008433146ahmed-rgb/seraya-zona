@@ -889,13 +889,17 @@ export class UIManager {
     if (tagEl) tagEl.textContent = t(lang, 'app.tag');
 
     const headEl = this._el('title-heading');
-    if (headEl) headEl.textContent = t(lang, 'app.title');
+    if (headEl) headEl.textContent = t(lang, 'menu.aaa_title');
 
     const subEl = this._el('title-subtitle');
-    if (subEl) subEl.textContent = t(lang, 'app.subtitle');
+    if (subEl) subEl.textContent = t(lang, 'menu.aaa_subtitle');
 
     const langBtn = this._el('title-lang-btn');
-    if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    if (langBtn) {
+      const isRu = lang.toLowerCase() === 'ru';
+      langBtn.innerHTML = `<span class="lang-opt${isRu ? ' is-active' : ''}">RU</span><span class="lang-sep">/</span><span class="lang-opt${!isRu ? ' is-active' : ''}">EN</span>`;
+      langBtn.setAttribute('aria-label', isRu ? 'Переключить язык на английский' : 'Switch language to Russian');
+    }
 
     const begBtn = this._el('title-beginner-btn');
     if (begBtn) {
@@ -940,14 +944,21 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.aaa_subtitle'));
 
-      // Clean AAA single-column vertical text menu (Company of Heroes / Broken Arrow aesthetic)
+      // Clean AAA single-column vertical text menu (Slate + Tactical Amber CTA hierarchy)
       const savedMatch = loadActiveMatch();
+      const hasSaved = Boolean(savedMatch);
       const contBtn = this._el('menu-continue-btn');
+      const deployBtn = this._el('menu-route-bakhmut');
       if (contBtn) {
-        contBtn.classList.toggle('hidden', !savedMatch);
-        if (savedMatch) {
+        contBtn.classList.toggle('hidden', !hasSaved);
+        contBtn.classList.toggle('aaa-cta-solid', hasSaved);
+        if (hasSaved) {
           setTxt('menu-continue-label', t(lang, 'menu.aaa_continue'));
         }
+      }
+      if (deployBtn) {
+        deployBtn.classList.toggle('aaa-cta-solid', !hasSaved);
+        deployBtn.classList.toggle('aaa-cta-outline', hasSaved);
       }
       setTxt('menu-campaign-label', t(lang, 'menu.aaa_deploy'));
       setTxt('menu-campaign-sub', t(lang, 'menu.aaa_bakhmut'));
@@ -972,11 +983,15 @@ export class UIManager {
         freeBtn.classList.toggle('is-locked', !isFreeUnlocked);
         freeBtn.setAttribute('aria-disabled', String(!isFreeUnlocked));
       }
+      const showDevBtn =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search || '').get('dev') === '1';
+      const devAbBtn = this._el('menu-dev-autobattle');
+      if (devAbBtn) {
+        devAbBtn.classList.toggle('hidden', !showDevBtn);
+      }
       const devUnlockBtn = this._el('title-dev-unlock-btn');
       if (devUnlockBtn) {
-        const showDevBtn =
-          typeof window !== 'undefined' &&
-          new URLSearchParams(window.location.search || '').get('dev') === '1';
         devUnlockBtn.classList.toggle('hidden', !showDevBtn);
         devUnlockBtn.textContent = t(lang, devFreeUnlocked ? 'menu.dev_unlock_on' : 'menu.dev_unlock_off');
         devUnlockBtn.classList.toggle('active-toggle', devFreeUnlocked);
