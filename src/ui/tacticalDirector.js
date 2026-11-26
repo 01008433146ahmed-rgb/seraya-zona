@@ -1736,23 +1736,24 @@ export function describeHoldRecoveryForecast(unit, state, preview = null) {
   const rec = preview || previewIdleRecovery(unit, state);
   if (rec?.eligible && (rec.healAmount || 0) > 0) {
     if (rec.kind === 'field_dressing') {
+      const p = {
+        hp: rec.healAmount,
+        left: rec.fieldDressingsLeft ?? 0,
+        max: rec.maxFieldDressings ?? 2
+      };
       return {
         isPositive: true,
         healAmount: rec.healAmount,
-        shortKey: 'recovery.preview_plus_hp',
-        shortParams: { hp: rec.healAmount },
+        shortKey: 'recovery.preview_dressing_charges',
+        shortParams: p,
         tooltipKey: 'recovery.preview_dressing_charges',
-        tooltipParams: {
-          hp: rec.healAmount,
-          left: rec.fieldDressingsLeft ?? 0,
-          max: rec.maxFieldDressings ?? 2
-        }
+        tooltipParams: p
       };
     }
     return {
       isPositive: true,
       healAmount: rec.healAmount,
-      shortKey: 'recovery.preview_plus_hp',
+      shortKey: 'recovery.preview_repair',
       shortParams: { hp: rec.healAmount },
       tooltipKey: 'recovery.preview_repair',
       tooltipParams: { hp: rec.healAmount }
