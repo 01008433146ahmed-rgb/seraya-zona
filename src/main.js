@@ -1051,19 +1051,29 @@ export class GameLoop {
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
 
     this._cancelAutoCycleTimer();
+    const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
+    // RC4.0: Unified Defend [G] — grants defense bonus, readies reactive overwatch, and immediately burns AP to 0!
     u.entrenched = true;
+    u.ap = 0;
+    UnitManager.syncUnitTacticalStatuses?.(s);
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     setActionMode(s, 'normal');
     soundEngine.playUiClick();
-    this.renderer?.spawnFloatingText?.(
-      u.x,
-      u.y,
-      t(s.lang || 'ru', 'hud.hold_position_float'),
-      '#38bdf8',
-      0
-    );
+    if (recPreviewBeforeHold?.reason === 'no_truck') {
+      const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
+      this.renderer?.spawnFloatingText?.(u.x, u.y, noTruckTxt, '#fbbf24', 0, 1900);
+      this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
+    } else {
+      this.renderer?.spawnFloatingText?.(
+        u.x,
+        u.y,
+        t(s.lang || 'ru', 'hud.hold_position_float'),
+        '#38bdf8',
+        0
+      );
+    }
 
     if (this._isConveyor5Active(s)) {
       const tactPool = this._getActionableSquadsForTact(s, this._tactState.currentTact).filter((cand) => cand.uid !== u.uid);
@@ -1079,7 +1089,15 @@ export class GameLoop {
       return true;
     }
 
-    const ready = this._getActionablePlayerSquads(s).filter((cand) => cand.uid !== u.uid);
+    let ready = this._getActionablePlayerSquads(s).filter((cand) => cand.uid !== u.uid);
+    if (!ready.length) {
+      ready = getAliveUnits(s, 'player').filter((cand) => {
+        if (!cand || !cand.alive || cand.uid === u.uid || cand.embarkedInId != null) return false;
+        if (cand.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
+        const d = getUnitType(cand.typeId);
+        return Boolean(d && !d.staticObj && (cand.ap || 0) > 0);
+      });
+    }
     if (ready.length > 0) {
       const next = pickNextPrioritySquad(s, ready, u.uid, this._tabVisitedThisTurn);
       if (next) {
@@ -1385,10 +1403,10 @@ export class GameLoop {
         return;
       }
 
-      const isFpvOrigin = Boolean(orig && (orig.typeId === 'fpv' || orig.typeId === 'fpv_fiber'));
+      const isApExhausted = Boolean(!orig || (orig.ap || 0) <= 0);
       let ready = this._getPrimaryPlayerSquads(cur).filter((u) => u.uid !== originUnitId);
-      if (!ready.length && isFpvOrigin) {
-        // RC3.9: After FPV strike burns AP to 0, immediately hand focus to the next combat-capable squad with AP > 0!
+      if (!ready.length && isApExhausted) {
+        // RC4.0: Once a unit's AP burns to 0 after attack/defend, immediately hand focus to the next combat-capable squad with AP > 0!
         ready = getAliveUnits(cur, 'player').filter((u) => {
           if (!u || !u.alive || u.uid === originUnitId || u.embarkedInId != null) return false;
           if (u.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
@@ -5415,6 +5433,10 @@ export class GameLoop {
       return;
     }
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, su, this._tactState)) {
+      // RC4.0: Always display Supply Truck supply/repair radius on selection even outside Tact 5!
+      if (su.typeId === 'supply_truck') {
+        this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+      }
       return;
     }
     const def = getUnitType(su.typeId);

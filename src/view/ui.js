@@ -1435,7 +1435,8 @@ export class UIManager {
     if (!sc) return;
 
     this._el('br-title').textContent = t(lang, sc.nameKey);
-    this._el('br-lang-btn').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    const brLangEl = this._el('br-lang-btn');
+    if (brLangEl) brLangEl.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
     this._el('br-desc').textContent = t(lang, sc.descKey);
     this._el('br-obj-label').textContent = t(lang, 'briefing.objective');
     this._el('br-obj').textContent = t(lang, sc.objKey);
@@ -3867,13 +3868,6 @@ export class UIManager {
         cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
       });
     }
-    if (canDeferToAmbushTact4(state, u, uiState?.tactState)) {
-      actions.push({
-        id: 'ambush_wait',
-        labelKey: 'action.ambush_wait',
-        cls: 'btn-amber'
-      });
-    }
 
     // Free Turn: explicit FPV launch button + all valid unit actions without phase locks!
     if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
@@ -4144,15 +4138,15 @@ export class UIManager {
             subHtml = `<span class="cbar-sub${recCls}">${sp.isHoldBtn ? `(${rawSub})` : rawSub}</span>`;
           }
 
+          const resolvedLbl = sp.labelText || t(lang, sp.labelKey, sp.labelParams || {});
           if (sp.tooltipKey) {
-            const mainLbl = sp.labelText || t(lang, sp.labelKey);
             const tipSub = t(lang, sp.tooltipKey, sp.tooltipParams || {});
-            btn.title = costBadge ? `${mainLbl} [${costBadge}] (${tipSub})` : `${mainLbl} (${tipSub})`;
+            btn.title = costBadge ? `${resolvedLbl} [${costBadge}] — ${tipSub}` : `${resolvedLbl} — ${tipSub}`;
           }
 
           btn.innerHTML = `
             <span class="cbar-main">
-              <span class="cbar-lbl">${sp.labelText || t(lang, sp.labelKey)}</span>
+              <span class="cbar-lbl">${resolvedLbl}</span>
               ${costBadge ? `<span class="cbar-cost">[${costBadge}]</span>` : ''}
             </span>${subHtml}`;
 
@@ -4209,9 +4203,10 @@ export class UIManager {
 
     const pList = this._el('player-roster');
     pList.innerHTML = '';
-    // Sort alive units first (active AP > 0 before 0 AP), dead at the bottom
+    // RC4.0: Sort combat units first, move Supply Truck to the very bottom of alive player forces, dead at the bottom
     const orderedPlayer = [
-      ...playerUnits.filter((u) => u.alive),
+      ...playerUnits.filter((u) => u.alive && u.typeId !== 'supply_truck'),
+      ...playerUnits.filter((u) => u.alive && u.typeId === 'supply_truck'),
       ...playerUnits.filter((u) => !u.alive)
     ];
     for (const u of orderedPlayer) {
@@ -4867,7 +4862,8 @@ export class UIManager {
         playerFaction: scLaunch?.playerFaction || 'blue',
         customSelection: null,
         commander: this.commanderPool[0] || this.getSelectedCommander(),
-        attachments: {}
+        attachments: {},
+        skipOpsBrief: true
       });
     });
 

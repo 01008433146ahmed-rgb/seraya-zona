@@ -5694,8 +5694,8 @@ export class Renderer {
         const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
         const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
         if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
-        // RC3.4: Color move tiles by firing availability — Orange (#f97316) = move only (no shot), Green (#34d399) = can fire after move!
-        ctx.strokeStyle = m.isSprintNoFire ? '#f97316' : (isCover ? '#4ade80' : '#34d399');
+        // RC4.0: Uniform emerald green contours for all reachable move tiles (no orange/yellow split)
+        ctx.strokeStyle = isCover ? '#4ade80' : '#34d399';
         ctx.beginPath();
         ctx.moveTo(c0.x, c0.y);
         ctx.lineTo(c1.x, c1.y);
@@ -6399,32 +6399,38 @@ export class Renderer {
           });
         }
 
-        // RC3.4: Route/tile color conveys shootability (green = can fire, orange = move-only).
-        // On sprint/no-shot tiles show ONLY one compact orange badge "Без выстрела" / "No shot" (no verbose AP stacks!).
+        // RC4.0: Removed confusing orange "Без выстрела" / "No shot" badge.
+        // Instead, show crisp numeric AP move-cost hint on hover when stepping onto elevated-cost terrain (ruins/obstacles) or multi-AP route!
         const apPrev = uiState.hoverApPreview;
-        const isSprintOnly = Boolean((apPrev && apPrev.isSprint) || uiState.hoverSprintNoFire);
-        if (isSprintOnly && !isHqTargetModeHud) {
-          const noShotTxt = t(lang, 'telemetry.no_shot_short');
-          this._lastSprintTooltip = noShotTxt;
-          this._lastApPreviewText = noShotTxt;
+        const hovTileObj = getTile(state, hovTelemetry.x, hovTelemetry.y);
+        const hovTerrDef = hovTileObj ? TERRAIN[hovTileObj.type] : null;
+        const terrStepCost = Number(hovTerrDef?.moveCost) || 1;
+        const routeApCost = Number(apPrev?.cost) || 0;
+        if (uiState.hoverReachableMove && !isHqTargetModeHud && (terrStepCost > 1 || routeApCost >= 2)) {
+          const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
+          const costTxt = terrStepCost > 1 && hovTerrDef?.nameKey
+            ? t(lang, 'telemetry.move_cost_terrain_hint', { terrain: t(lang, hovTerrDef.nameKey), cost: displayCost })
+            : t(lang, 'telemetry.move_cost_hint', { cost: displayCost });
+          this._lastSprintTooltip = '';
+          this._lastApPreviewText = costTxt;
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(noShotTxt).width + 18));
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(costTxt).width + 18));
           const th = 21;
           pushTextPlate({
-            id: 'ap_preview_sprint',
+            id: 'ap_preview_cost',
             kind: 'ap_preview',
-            priority: 91,
-            zOrder: 27,
+            priority: 88,
+            zOrder: 26,
             x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
             y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
             w: tw,
             h: th,
             radius: 5,
-            lineWidth: 1.5,
-            text: noShotTxt,
-            bg: 'rgba(82, 34, 8, 0.96)',
-            border: '#f97316',
-            fg: '#ffedd5',
+            lineWidth: 1.4,
+            text: costTxt,
+            bg: 'rgba(10, 32, 24, 0.94)',
+            border: '#34d399',
+            fg: '#d1fae5',
             font: 'bold 11.5px system-ui, -apple-system, sans-serif'
           });
         } else {

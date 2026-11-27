@@ -910,10 +910,10 @@ async function main() {
       assert.equal(node4Step9.dbgFar.status, 'out_of_range', `Expected out_of_range on far tile, got ${JSON.stringify(node4Step9.dbgFar)}`);
       assert.ok(/ВНЕ РАДИУСА ОД/.test(node4Step9.dbgFar.label), `Expected "ВНЕ РАДИУСА ОД", got "${node4Step9.dbgFar.label}"`);
     }
-    assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [G] Entrench button, got "${node4Step9.holdBtnPositive}"`);
-    assert.ok(/Окопаться/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Окопаться [G]" label, got "${node4Step9.holdBtnPositive}"`);
-    assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Entrench button tooltip, got "${node4Step9.holdBtnTooltip}"`);
-    assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Entrench button after moving, got "${node4Step9.holdBtnZero}"`);
+    assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [G] Defend button, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/Оборона/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Оборона [G]" label, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Defend button tooltip, got "${node4Step9.holdBtnTooltip}"`);
+    assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Defend button after moving, got "${node4Step9.holdBtnZero}"`);
     assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
     assert.equal(node4Step9.dbgReserve1.visible, true, 'Expected 1-turn enemy reserve flank edge marker visible');
     assert.ok(/РЕЗЕРВ ВРАГА/.test(node4Step9.dbgReserve1.label), `Expected "РЕЗЕРВ ВРАГА" label, got "${node4Step9.dbgReserve1.label}"`);
@@ -1246,6 +1246,320 @@ async function main() {
     assert.equal(node6Rc39.fpvDryI18n.enMine, 'Mine Hit');
     assert.equal(node6Rc39.fpvDryI18n.ruSupp, 'Подавлен огнём');
     assert.equal(node6Rc39.fpvDryI18n.enSupp, 'Suppressed');
+
+    // 7. RC4.0 Mandatory Regression:
+    //    - Attacking with ANY unit (tank/infantry/mortar/FPV) burns AP to 0; Defend [G] burns AP to 0 & enables overwatch
+    //    - "В засаду" (`ambush_wait`) button removed; no "Без выстрела" in combat action bar
+    //    - Strict smoke limit = 1/battle (`1/1` -> `0/1`, disabled after use, tooltip RU/EN)
+    //    - Auto-cover: infantry/assault entering building/ruins automatically gain `entrenched === true`
+    //    - Fix false `halt.ambush`: indirect mortar & non-LOS enemies behind buildings never trigger `halt.ambush`
+    //    - Supply Truck at very bottom of alive player roster + radius highlighted on selection + damaged armor no-truck hint RU/EN
+    //    - Left HQ panel clean texts (RU/EN)
+    //    - Scenarios modal has NO `EN / RU` button, NO `ОБТ`/`БК -1`/`ОЧ штаба`, Bakhmut objective === `Уничтожить вражеский штаб`,
+    //      and clicking Start (`#br-start-btn`) on Steppe Breakthrough enters live battle directly without `#ops-brief-modal`!
+    const node7Rc40 = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { cloneState } = await import('/src/core/state.js');
+      const { buildCenterAbilityBarSpecs } = await import('/src/ui/tacticalDirector.js');
+
+      // 7A. Pure core checks: AP=0 after attack for ALL unit classes (tnk, inf, mor), smoke limit = 1, auto-cover, false ambush fix
+      const sim = cloneState(s);
+      sim.over = false;
+      sim.activeTeam = 'player';
+      sim.ewZones = [];
+      const simTank = sim.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const simInf = sim.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const simAss = sim.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
+      const simMor = sim.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const simEnemy = sim.units.find((u) => u.alive && u.team === 'enemy');
+
+      let tankApAfterShot = -1;
+      let infApAfterShot = -1;
+      let morApAfterShot = -1;
+      if (simTank && simEnemy) {
+        for (let gx = 3; gx <= 7; gx++) {
+          sim.grid[6][gx].type = 'road';
+          if (sim.fog?.player?.[6]) sim.fog.player[6][gx] = 0;
+        }
+        for (const u of sim.units) {
+          if (u.uid !== simTank.uid && u.uid !== simEnemy.uid && u.y === 6 && u.x >= 3 && u.x <= 7) {
+            u.x = 0; u.y = 0;
+          }
+        }
+        simTank.x = 4; simTank.y = 6; simTank.ap = 4; simTank.acted = false; simTank.ammo = 4;
+        simEnemy.x = 6; simEnemy.y = 6; simEnemy.spotted = true; simEnemy.hp = 200; simEnemy.maxHp = 200;
+        const rT = CombatSystem.resolveAttack(sim, simTank, 6, 6);
+        tankApAfterShot = rT.ok ? simTank.ap : -1;
+      }
+      if (simInf && simEnemy) {
+        simInf.x = 5; simInf.y = 6; simInf.ap = 4; simInf.acted = false;
+        simEnemy.alive = true; simEnemy.hp = 200; simEnemy.x = 6; simEnemy.y = 6; simEnemy.spotted = true;
+        const rI = CombatSystem.resolveAttack(sim, simInf, 6, 6);
+        infApAfterShot = rI.ok ? simInf.ap : -1;
+      }
+      if (simMor && simEnemy) {
+        simMor.x = 3; simMor.y = 6; simMor.ap = 3; simMor.acted = false; simMor.ammo = 4;
+        simEnemy.alive = true; simEnemy.hp = 200; simEnemy.x = 6; simEnemy.y = 6; simEnemy.spotted = true;
+        const rM = CombatSystem.resolveAttack(sim, simMor, 6, 6);
+        morApAfterShot = rM.ok ? simMor.ap : -1;
+      }
+
+      // Smoke limit = 1/battle check
+      const simSmoke = cloneState(s);
+      const smInf = simSmoke.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const smAss = simSmoke.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
+      const smMor = simSmoke.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const smokeInitCounts = {
+        inf: smInf?.smokeCharges ?? null,
+        ass: smAss?.smokeCharges ?? null,
+        mor: smMor?.smokeCharges ?? null
+      };
+      let smokeAfterUse = null;
+      let canUseSmokeSecondTime = null;
+      if (smInf) {
+        smInf.ap = 4; smInf.acted = false; smInf.smokeCooldown = 0;
+        CombatSystem.executeSmoke(simSmoke, smInf, smInf.x, smInf.y);
+        smokeAfterUse = smInf.smokeCharges;
+        smInf.ap = 4; smInf.acted = false; smInf.smokeCooldown = 0;
+        canUseSmokeSecondTime = CombatSystem.canUseSmoke(simSmoke, smInf);
+      }
+
+      // Auto-cover when infantry enters building/ruins
+      const simCov = cloneState(s);
+      const covInf = simCov.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      let autoCoverEntrenched = false;
+      if (covInf) {
+        for (const u of simCov.units) {
+          if (u.uid !== covInf.uid && u.x === 5 && (u.y === 7 || u.y === 6)) { u.x = 0; u.y = 0; }
+        }
+        covInf.x = 5; covInf.y = 7; covInf.ap = 4; covInf.entrenched = false;
+        simCov.grid[7][5].type = 'road';
+        simCov.grid[6][5].type = 'building';
+        const mvCov = UnitManager.moveUnit(simCov, covInf, 5, 6);
+        autoCoverEntrenched = Boolean(mvCov.ok && covInf.x === 5 && covInf.y === 6 && covInf.entrenched === true);
+      }
+
+      // False ambush fix: hidden enemy mortar adjacent to path MUST NOT trigger haltReason === 'ambush'
+      const simAmb = cloneState(s);
+      const ambRunner = simAmb.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      const ambEnemy = simAmb.units.find((u) => u.alive && u.team === 'enemy');
+      let mortarTriggeredAmbush = true;
+      if (ambRunner && ambEnemy) {
+        for (const u of simAmb.units) {
+          if (u.uid !== ambRunner.uid && u.uid !== ambEnemy.uid && u.x >= 4 && u.x <= 7 && u.y >= 4 && u.y <= 8) {
+            u.x = 0; u.y = 0;
+          }
+        }
+        for (let gy = 5; gy <= 7; gy++) {
+          for (let gx = 4; gx <= 7; gx++) {
+            simAmb.grid[gy][gx].type = 'road';
+          }
+        }
+        ambRunner.x = 5; ambRunner.y = 7; ambRunner.ap = 4; ambRunner.hp = 80;
+        ambEnemy.typeId = 'mor';
+        ambEnemy.x = 6; ambEnemy.y = 6;
+        ambEnemy.spotted = false;
+        if (simAmb.fog?.player?.[6]) simAmb.fog.player[6][6] = 1;
+        const mvAmb = UnitManager.moveUnit(simAmb, ambRunner, 5, 5);
+        mortarTriggeredAmbush = mvAmb.haltReason === 'ambush';
+      }
+
+      // 7B. Live UI checks: no ambush_wait button, Defend [G] burns AP to 0, smoke button shows 1/1 -> 0/1 & tooltip,
+      //     Supply Truck at bottom of alive roster & highlights radius, damaged tank shows no-truck hint, clean HQ left panel
+      loop._tactState.mode = 'flexible';
+      loop.uiState.conveyorMode = 'flexible';
+      const liveInf = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const liveMor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const liveTank = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'tnk');
+      const liveTruck = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+
+      // Check Tact 2 mortar specs: zero ambush_wait!
+      const morSpecs = liveMor ? buildCenterAbilityBarSpecs(s, liveMor, { ...loop.uiState, tactState: { ...loop._tactState, currentTact: 2 } }) : [];
+      const hasAmbushSpec = morSpecs.some((sp) => sp.id === 'ambush_wait');
+
+      // Check smoke button on liveInf (1/1 -> 0/1) & no "Без выстрела" in center bar
+      let smokeBtnBefore = '';
+      let smokeTooltipRu = '';
+      let smokeTooltipEn = '';
+      let smokeBtnAfter = '';
+      let smokeDisabledAfter = false;
+      let hasAmbushDomBtn = false;
+      let centerBarHasNoShot = false;
+      let defendApAfter = -1;
+      if (liveInf) {
+        const svI = { ap: liveInf.ap, acted: liveInf.acted, sm: liveInf.smokeCharges, cd: liveInf.smokeCooldown, ent: liveInf.entrenched };
+        liveInf.ap = 4; liveInf.acted = false; liveInf.smokeCharges = 1; liveInf.maxSmokeCharges = 1; liveInf.smokeCooldown = 0;
+        loop.selectUnitById(liveInf.uid, { noCamera: true });
+        await wait4();
+        const smBtn = document.getElementById('cbar-action-smoke');
+        smokeBtnBefore = smBtn?.textContent?.trim() || '';
+        smokeTooltipRu = smBtn?.getAttribute('title') || '';
+        hasAmbushDomBtn = Boolean(document.getElementById('cbar-action-ambush_wait'));
+        centerBarHasNoShot = /Без выстрела|No shot/i.test(document.getElementById('center-ability-bar')?.textContent || '');
+        loop.toggleLanguage();
+        await wait4();
+        smokeTooltipEn = document.getElementById('cbar-action-smoke')?.getAttribute('title') || '';
+        loop.toggleLanguage();
+        await wait4();
+
+        // Spend smoke -> 0/1 disabled
+        liveInf.smokeCharges = 0;
+        loop.ui.updateHud(s, loop.uiState);
+        const smBtnAfter = document.getElementById('cbar-action-smoke');
+        smokeBtnAfter = smBtnAfter?.textContent?.trim() || '';
+        smokeDisabledAfter = Boolean(smBtnAfter?.disabled);
+
+        // Press Defend [G] (`holdCurrentUnitPosition`) -> AP === 0!
+        liveInf.ap = 3;
+        loop.holdCurrentUnitPosition(liveInf.uid);
+        defendApAfter = liveInf.ap;
+        Object.assign(liveInf, svI);
+        loop._heldUnitIdsThisTurn?.delete(liveInf.uid);
+      }
+
+      // Check Supply Truck position in "Ваши силы" roster (must be last alive unit!) & abilityZone radius on selection
+      let truckIsLastAlive = false;
+      let truckAbilityZoneKind = null;
+      if (liveTruck) {
+        loop.selectUnitById(liveTruck.uid, { noCamera: true });
+        await wait4();
+        truckAbilityZoneKind = loop.uiState.abilityZone?.kind || null;
+        const aliveRows = Array.from(document.querySelectorAll('#player-roster .roster-row:not(.dead) .roster-name')).map((el) => el.textContent?.trim() || '');
+        truckIsLastAlive = aliveRows.length > 0 && /Грузовик снабжения|Supply Truck/i.test(aliveRows[aliveRows.length - 1]);
+      }
+
+      // Check damaged tank without nearby truck shows clear repair hint RU & EN
+      let tankNoTruckHintRu = '';
+      let tankNoTruckHintEn = '';
+      if (liveTank && liveTruck) {
+        const svT = { hp: liveTank.hp, ap: liveTank.ap, moved: liveTank.moved, acted: liveTank.acted, didActionThisTurn: liveTank.didActionThisTurn, x: liveTank.x, y: liveTank.y };
+        const svTr = { x: liveTruck.x, y: liveTruck.y };
+        liveTank.hp = Math.floor(liveTank.maxHp * 0.5);
+        liveTank.ap = liveTank.maxAp;
+        liveTank.moved = false; liveTank.acted = false; liveTank.attacked = false; liveTank.didActionThisTurn = false;
+        liveTruck.x = Math.max(0, liveTank.x >= 8 ? 0 : s.width - 1);
+        liveTruck.y = Math.max(0, liveTank.y >= 8 ? 0 : s.height - 1);
+        loop.selectUnitById(liveTank.uid, { noCamera: true });
+        await wait4();
+        tankNoTruckHintRu = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+        tankNoTruckHintEn = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+        Object.assign(liveTank, svT);
+        Object.assign(liveTruck, svTr);
+      }
+
+      // Check left HQ Support panel descriptions RU & EN
+      const hqSatDescRu = document.querySelector('#hq-btn-hq_satellite .hq-btn-desc')?.textContent?.trim() || '';
+      const hqMisDescRu = document.querySelector('#hq-btn-hq_missile .hq-btn-desc')?.textContent?.trim() || '';
+      loop.toggleLanguage();
+      await wait4();
+      const hqSatDescEn = document.querySelector('#hq-btn-hq_satellite .hq-btn-desc')?.textContent?.trim() || '';
+      const hqMisDescEn = document.querySelector('#hq-btn-hq_missile .hq-btn-desc')?.textContent?.trim() || '';
+      loop.toggleLanguage();
+      await wait4();
+
+      // 7C. Open Scenarios modal, verify NO br-lang-btn, NO ОБТ / БК -1 / ОЧ штаба, Bakhmut obj === "Уничтожить вражеский штаб",
+      //     select Steppe Breakthrough + Normal difficulty, click Start (`#br-start-btn`) -> enters battle directly with #ops-brief-modal HIDDEN!
+      loop.ui.showTitle();
+      await wait4();
+      document.getElementById('menu-mode-briefing')?.click();
+      await wait4();
+      const brPanelTextRu = document.querySelector('#briefing-screen .terminal-panel')?.textContent || '';
+      const brLangBtnExists = Boolean(document.getElementById('br-lang-btn'));
+      const bakhmutObjRu = document.getElementById('br-obj')?.textContent?.trim() || '';
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+      const bakhmutObjEn = document.getElementById('br-obj')?.textContent?.trim() || '';
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+
+      // Switch to Steppe Breakthrough + Normal difficulty and click Start!
+      document.getElementById('br-map-free_battle')?.click();
+      await wait4();
+      document.getElementById('br-opdiff-parity')?.click();
+      await wait4();
+      document.getElementById('br-start-btn')?.click();
+      await wait4();
+      await wait4();
+      const opsModalEl = document.getElementById('ops-brief-modal');
+      const opsModalHiddenAfterScenariosStart = Boolean(!opsModalEl || opsModalEl.classList.contains('hidden') || getComputedStyle(opsModalEl).display === 'none');
+      const launchedScenarioId = loop.state?.scenarioId || '';
+      const launchedOpDiff = loop.state?.operationDifficulty || '';
+
+      return {
+        tankApAfterShot,
+        infApAfterShot,
+        morApAfterShot,
+        defendApAfter,
+        hasAmbushSpec,
+        hasAmbushDomBtn,
+        centerBarHasNoShot,
+        smokeInitCounts,
+        smokeAfterUse,
+        canUseSmokeSecondTime,
+        smokeBtnBefore,
+        smokeBtnAfter,
+        smokeDisabledAfter,
+        smokeTooltipRu,
+        smokeTooltipEn,
+        autoCoverEntrenched,
+        mortarTriggeredAmbush,
+        truckIsLastAlive,
+        truckAbilityZoneKind,
+        tankNoTruckHintRu,
+        tankNoTruckHintEn,
+        hqSatDescRu,
+        hqMisDescRu,
+        hqSatDescEn,
+        hqMisDescEn,
+        brLangBtnExists,
+        brHasObsoleteAbbr: /ОБТ|БК\s*-1|ОЧ штаба|\(-БТР\)|\(-ОБТ\)/.test(brPanelTextRu),
+        bakhmutObjRu,
+        bakhmutObjEn,
+        opsModalHiddenAfterScenariosStart,
+        launchedScenarioId,
+        launchedOpDiff
+      };
+    });
+    console.log('[step6.3] 7. RC4.0 Unified AP, Defend [G], Smoke 1/1, Ambush Fix, Supply Truck & Direct Scenarios:', JSON.stringify(node7Rc40));
+    assert.equal(node7Rc40.tankApAfterShot, 0, `Tank AP after attack must be 0, got ${node7Rc40.tankApAfterShot}`);
+    assert.equal(node7Rc40.infApAfterShot, 0, `Infantry AP after attack must be 0, got ${node7Rc40.infApAfterShot}`);
+    assert.equal(node7Rc40.morApAfterShot, 0, `Mortar AP after attack must be 0, got ${node7Rc40.morApAfterShot}`);
+    assert.equal(node7Rc40.defendApAfter, 0, `AP after Defend [G] must be 0, got ${node7Rc40.defendApAfter}`);
+    assert.equal(node7Rc40.hasAmbushSpec, false, 'ambush_wait must be removed from center ability bar specs');
+    assert.equal(node7Rc40.hasAmbushDomBtn, false, '#cbar-action-ambush_wait must NOT exist in DOM');
+    assert.equal(node7Rc40.centerBarHasNoShot, false, 'Bottom action bar must NOT contain "Без выстрела" / "No shot"');
+    assert.deepEqual(node7Rc40.smokeInitCounts, { inf: 1, ass: 1, mor: 1 }, `Smoke limit must be 1/battle, got ${JSON.stringify(node7Rc40.smokeInitCounts)}`);
+    assert.equal(node7Rc40.smokeAfterUse, 0, `Smoke charges after use must be 0, got ${node7Rc40.smokeAfterUse}`);
+    assert.equal(node7Rc40.canUseSmokeSecondTime, false, 'Unit must NOT be able to deploy smoke a second time in the same battle');
+    assert.ok(/1\/1/.test(node7Rc40.smokeBtnBefore), `Smoke button must show 1/1 before use, got "${node7Rc40.smokeBtnBefore}"`);
+    assert.ok(/0\/1/.test(node7Rc40.smokeBtnAfter) && node7Rc40.smokeDisabledAfter, `Smoke button must show 0/1 & be disabled after use, got "${node7Rc40.smokeBtnAfter}" (disabled=${node7Rc40.smokeDisabledAfter})`);
+    assert.ok(node7Rc40.smokeTooltipRu.includes('Блокирует линию огня на 1 ход'), `Expected RU smoke tooltip, got "${node7Rc40.smokeTooltipRu}"`);
+    assert.ok(node7Rc40.smokeTooltipEn.includes('Blocks line of sight for 1 turn'), `Expected EN smoke tooltip, got "${node7Rc40.smokeTooltipEn}"`);
+    assert.equal(node7Rc40.autoCoverEntrenched, true, 'Infantry/assault entering building/ruins must automatically gain entrenched cover');
+    assert.equal(node7Rc40.mortarTriggeredAmbush, false, 'Hidden indirect mortar must NEVER trigger halt.ambush');
+    assert.equal(node7Rc40.truckIsLastAlive, true, 'Supply Truck must be at the very bottom of alive player units in roster');
+    assert.equal(node7Rc40.truckAbilityZoneKind, 'resupply', `Selecting Supply Truck must highlight resupply/repair zone, got ${node7Rc40.truckAbilityZoneKind}`);
+    assert.ok(node7Rc40.tankNoTruckHintRu.includes('Подведите грузовик тыла для ремонта'), `Expected RU no-truck repair hint, got "${node7Rc40.tankNoTruckHintRu}"`);
+    assert.ok(node7Rc40.tankNoTruckHintEn.includes('Move supply truck closer to repair'), `Expected EN no-truck repair hint, got "${node7Rc40.tankNoTruckHintEn}"`);
+    assert.equal(node7Rc40.hqSatDescRu, 'Раскрывает туман (радиус 4)');
+    assert.equal(node7Rc40.hqMisDescRu, 'Один удар по цели за бой');
+    assert.equal(node7Rc40.hqSatDescEn, 'Reveals fog (radius 4)');
+    assert.equal(node7Rc40.hqMisDescEn, 'One strike per battle');
+    assert.equal(node7Rc40.brLangBtnExists, false, 'Scenarios modal must NOT have duplicate EN / RU button (#br-lang-btn)');
+    assert.equal(node7Rc40.brHasObsoleteAbbr, false, 'Scenarios modal must NOT contain ОБТ, БК -1, ОЧ штаба, (-БТР), or (-ОБТ)');
+    assert.equal(node7Rc40.bakhmutObjRu, 'Уничтожить вражеский штаб');
+    assert.equal(node7Rc40.bakhmutObjEn, 'Destroy the enemy HQ');
+    assert.equal(node7Rc40.opsModalHiddenAfterScenariosStart, true, 'Starting battle from Scenarios must skip repeat #ops-brief-modal');
+    assert.equal(node7Rc40.launchedScenarioId, 'free_battle', `Expected free_battle launched, got ${node7Rc40.launchedScenarioId}`);
+    assert.equal(node7Rc40.launchedOpDiff, 'parity', `Expected parity difficulty launched, got ${node7Rc40.launchedOpDiff}`);
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

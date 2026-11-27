@@ -1657,6 +1657,9 @@ export function canWatcherOverwatchTarget(watcherTypeId, targetTypeId, targetArm
   if (watcherTypeId === 'atg' || watcherTypeId === 'tnk') {
     return isArmored;
   }
+  if (watcherTypeId === 'apc' || watcherTypeId === 'ifv') {
+    return true;
+  }
   return false;
 }
 
@@ -1713,13 +1716,17 @@ export function isArmorShieldedAt(state, unit, gx = unit?.x, gy = unit?.y) {
 export function isOverwatchUnitReady(state, watcher) {
   if (!state || !watcher || !watcher.alive || watcher.embarkedInId != null) return false;
   const wtid = watcher.typeId;
-  if (wtid !== 'inf' && wtid !== 'ass' && wtid !== 'atg' && wtid !== 'tnk') return false;
+  const wType = getUnitType(wtid);
+  if (!wType || wType.category === 'artillery' || wType.abilities?.includes('indirect')) return false;
+  const isBaseOwType = wtid === 'inf' || wtid === 'ass' || wtid === 'atg' || wtid === 'tnk';
+  const isDefendArmorOw = Boolean(watcher.entrenched && (wtid === 'apc' || wtid === 'ifv'));
+  if (!isBaseOwType && !isDefendArmorOw) return false;
   if (watcher.suppressed || watcher.status === 'suppressed' || watcher.status === 'concussed') return false;
   if (watcher.overwatchUsedThisTurn) return false;
   if (watcher.ammo !== null && watcher.ammo !== undefined && watcher.ammo <= 0) return false;
   const tile = state.grid[watcher.y]?.[watcher.x];
   if (!tile) return false;
-  if (wtid === 'tnk') {
+  if (watcher.entrenched || wtid === 'tnk') {
     return tile.type !== 'water';
   }
   const tt = tile.type;

@@ -1673,14 +1673,21 @@ export function syncUnitTacticalStatuses(state) {
     }
     u.armorShielded = shielded;
     let owReady = false;
+    const uDefOw = getUnitType(tid);
+    const isDirectOwType = Boolean(
+      uDefOw &&
+      uDefOw.category !== 'artillery' &&
+      !uDefOw.abilities?.includes('indirect') &&
+      (tid === 'inf' || tid === 'ass' || tid === 'atg' || tid === 'tnk' || (u.entrenched && (tid === 'apc' || tid === 'ifv')))
+    );
     if (
       !isSupp &&
       !u.overwatchUsedThisTurn &&
-      (tid === 'inf' || tid === 'ass' || tid === 'atg' || tid === 'tnk') &&
+      isDirectOwType &&
       (u.ammo === null || u.ammo === undefined || u.ammo > 0)
     ) {
       const tt = grid[u.y]?.[u.x]?.type;
-      owReady = tid === 'tnk'
+      owReady = (u.entrenched || tid === 'tnk')
         ? tt !== 'water'
         : (tt === 'building' || tt === 'ruins' || tt === 'bunker' || tt === 'trench');
     }
@@ -1860,13 +1867,23 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       continue;
     }
 
-    // RC3.9: Fog-of-war ambush check — if an opposing unit occupies the next step along the route,
-    // reveal it and halt immediately BEFORE colliding with it!
+    // RC3.9/RC4.0: Fog-of-war ambush check — if an opposing unit occupies the next step along the route,
+    // reveal it and halt immediately BEFORE colliding with it. Only label as 'ambush' for direct-fire threats with LOS!
     const blockingEnemy = findHiddenEnemyAt(step.x, step.y);
     if (blockingEnemy) {
       blockingEnemy.spotted = true;
       if (blockingEnemy.concealedFor) blockingEnemy.concealedFor[unit.team] = false;
-      haltReason = 'ambush';
+      const bType = getUnitType(blockingEnemy.typeId);
+      const isDirectThreat = Boolean(
+        bType &&
+        (bType.damage || 0) > 0 &&
+        bType.category !== 'artillery' &&
+        !bType.abilities?.includes('indirect') &&
+        MapEngine.hasLos(state, unit.x, unit.y, blockingEnemy.x, blockingEnemy.y)
+      );
+      if (isDirectThreat) {
+        haltReason = 'ambush';
+      }
       break;
     }
 
@@ -1946,12 +1963,15 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           const thr = owThreats[oi];
           const watcher = getUnitById(state, thr.watcherId);
           if (!watcher || !watcher.alive || watcher.overwatchUsedThisTurn) continue;
+          const wType = getUnitType(watcher.typeId);
+          // RC4.0: Never trigger ambush/overwatch from indirect artillery/mortars or watchers lacking direct LOS!
+          if (!wType || wType.category === 'artillery' || wType.abilities?.includes('indirect')) continue;
+          if (!MapEngine.hasLos(state, watcher.x, watcher.y, step.x, step.y)) continue;
           const watcherWasHidden = Boolean(
             !watcher.spotted &&
             (teamFogGrid?.[watcher.y]?.[watcher.x] === 1 || watcher.concealedFor?.[unit.team] === true)
           );
           if (watcherWasHidden) overwatchFromHidden = true;
-          const wType = getUnitType(watcher.typeId);
           watcher.overwatchUsedThisTurn = true;
           watcher.didActionThisTurn = true;
           watcher.overwatchReady = false;
@@ -2033,14 +2053,28 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       }
     }
 
-    // RC3.9: Ambush encounter in Fog of War — stepping adjacent (dist <= 1) to a previously unseen
-    // enemy unit while more steps remain on the path halts the advance immediately so the commander can react!
+    // RC3.9/RC4.0: Ambush encounter in Fog of War — stepping adjacent (dist <= 1) to a previously unseen
+    // DIRECT-FIRE enemy with clear LOS while more steps remain halts the advance immediately so the commander can react.
+    // Strictly excludes indirect artillery/mortars and enemies behind LOS-blocking buildings!
     if (unit.alive && !killed && !chassis?.isAir && stepIdx < pathResult.path.length - 1) {
       let spottedAmbush = false;
+      const stepTileCur = getTile(state, step.x, step.y);
       for (let ui = 0; ui < unitsArr.length; ui++) {
         const ou = unitsArr[ui];
         if (!ou || !ou.alive || ou.team !== oppTeamForMove || ou.embarkedInId !== null) continue;
         if (Math.abs(ou.x - step.x) + Math.abs(ou.y - step.y) <= 1) {
+          const ouType = getUnitType(ou.typeId);
+          const isDirectAmbushUnit = Boolean(
+            ouType &&
+            (ouType.damage || 0) > 0 &&
+            ouType.category !== 'artillery' &&
+            !ouType.abilities?.includes('indirect')
+          );
+          if (!isDirectAmbushUnit) continue;
+          const ouTile = getTile(state, ou.x, ou.y);
+          // Exclude enemies lacking direct LOS (or separated by impassable urban blocks)
+          if (ouTile?.type === 'urban_block' || stepTileCur?.type === 'urban_block') continue;
+          if (!MapEngine.hasLos(state, ou.x, ou.y, step.x, step.y)) continue;
           const wasUnseen = !ou.spotted && (teamFogGrid?.[ou.y]?.[ou.x] === 1 || ou.concealedFor?.[unit.team] === true);
           if (wasUnseen) {
             ou.spotted = true;
@@ -2061,6 +2095,15 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     if (isTileOccupiedByOther(unit.x, unit.y)) {
       unit.x = lastSafeUnoccupied.x;
       unit.y = lastSafeUnoccupied.y;
+    }
+    // RC4.0: Auto-cover in buildings/ruins — infantry & assault squads automatically gain cover/entrenched defense on entry!
+    const finalTile = getTile(state, unit.x, unit.y);
+    if (
+      finalTile &&
+      (finalTile.type === 'building' || finalTile.type === 'ruins') &&
+      (unit.typeId === 'inf' || unit.typeId === 'ass' || uType?.category === 'infantry')
+    ) {
+      unit.entrenched = true;
     }
   }
   unit.ap = apLeft;
@@ -2557,10 +2600,7 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
     batteryRestored = targetUnit.maxBattery - targetUnit.battery;
     targetUnit.battery = targetUnit.maxBattery;
   }
-  if (targetUnit.maxSmokeCharges !== null && targetUnit.maxSmokeCharges !== undefined && (targetUnit.smokeCharges ?? 0) < targetUnit.maxSmokeCharges) {
-    smokeRestored = targetUnit.maxSmokeCharges - (targetUnit.smokeCharges ?? 0);
-    targetUnit.smokeCharges = targetUnit.maxSmokeCharges;
-  }
+  // RC4.0: Smoke grenades are strictly limited to 1 per battle (never refilled by supply trucks/HQ).
   if (targetUnit.status === 'immobilized') {
     targetUnit.status = targetUnit.inSupply ? 'combat_ready' : 'out_of_supply';
     delete targetUnit._recoverTurn;
@@ -3561,7 +3601,8 @@ export function startTeamTurn(state, team) {
     }
     const needsAmmo = unit.maxAmmo !== null && unit.ammo < unit.maxAmmo;
     const needsBat = unit.maxBattery !== null && unit.battery < unit.maxBattery;
-    const needsSmoke = unit.maxSmokeCharges !== null && unit.maxSmokeCharges !== undefined && (unit.smokeCharges ?? 0) < unit.maxSmokeCharges;
+    // RC4.0: Strict 1 smoke grenade per battle (not refilled by HQ/supply truck).
+    const needsSmoke = false;
     const needsMed = Boolean(unit.hasWounded);
     if (!needsAmmo && !needsBat && !needsSmoke && !needsMed) continue;
 

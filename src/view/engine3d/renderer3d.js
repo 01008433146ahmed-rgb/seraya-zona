@@ -2567,18 +2567,11 @@ export class Renderer3D {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82));
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
-          } else if (m.isSprintNoFire) {
-            // RC3.4: Vivid orange tint for move-only tiles (no shot after move)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.98, 0.48, 0.12], 0, isHovThis ? 0.22 : 0.09, isHovThis ? 0.78 : 0.36));
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // RC3.4: Bright emerald green for shootable cover tiles
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.92, 0.50], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.32));
-          } else if (m.smartTier === 'post_salvo_calm') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 1, 0.02, 0.18));
-          } else if (m.smartTier === 'dim_spawn') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 0, 0.03, 0.16));
+            // RC4.0: Uniform emerald green for all reachable tiles (cover tiles keep crisp emerald tint)
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.20, 0.90, 0.48], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.32));
           } else {
-            // RC3.4: Crisp emerald green tint for shootable move tiles
+            // RC4.0: Uniform emerald green tint for every reachable movement tile (no orange/yellow split)
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.18, 0.88, 0.48], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.28));
           }
           if (m.canMineAfterMove) {
@@ -2801,11 +2794,10 @@ export class Renderer3D {
     }
 
     if (!isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
-      const sprintMuted = Boolean(uiState.hoverSprintNoFire);
-      appendRangeBorder(harg.borderTiles, sprintMuted ? [0.52, 0.56, 0.62] : [0.98, 0.56, 0.16], 0.022);
+      appendRangeBorder(harg.borderTiles, [0.98, 0.56, 0.16], 0.022);
 
       // Step 3.1: ZERO fan of multi-target arcs across rooftops! Keep only subtle ground availability rings on reachable enemies!
-      if (!sprintMuted && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+      if (Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];
           const [ex, ey, ez] = tileToWorld3D(en.x, en.y, getElevation(state, en.x, en.y));
@@ -2998,11 +2990,10 @@ export class Renderer3D {
       batch.appendBuilder(buildTileOverlayQuad(rwx, ray + 0.02, rwz, S * 0.66, [0.46, 0.92, 1.0], 1, 0.0, 0.92));
     }
 
-    // 7a. Depth-Tested Ground Move Path Ribbon colored by shootability (green = can fire, orange = move-only)
+    // 7a. Depth-Tested Ground Move Path Ribbon in uniform emerald green (RC4.0)
     const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
-    const isRouteSprintOnly = Boolean(uiState.hoverSprintNoFire || uiState.hoverApPreview?.isSprint);
     if (hPath && hPath.length >= 2 && !isHqMode) {
-      const routeCol = isRouteSprintOnly ? [0.98, 0.50, 0.12] : [0.18, 0.90, 0.48];
+      const routeCol = [0.18, 0.90, 0.48];
       for (let pi = 0; pi < hPath.length - 1; pi++) {
         const a = hPath[pi];
         const b = hPath[pi + 1];
@@ -3020,7 +3011,7 @@ export class Renderer3D {
       }
     }
 
-    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (green = shootable, orange = sprint/no-shot)
+    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (uniform emerald green for this-turn steps)
     const hommSteps = !isHqMode && Array.isArray(uiState.hommStepTrail?.steps) ? uiState.hommStepTrail.steps : null;
     if (hommSteps && hommSteps.length > 0) {
       for (let si = 0; si < hommSteps.length; si++) {
@@ -3029,7 +3020,7 @@ export class Renderer3D {
         const [cx, cy, cz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
         const y0 = cy + 0.085;
         const col = st.thisTurn
-          ? (isRouteSprintOnly ? [0.98, 0.52, 0.14] : [0.18, 0.95, 0.50])
+          ? [0.18, 0.95, 0.50]
           : [0.66, 0.72, 0.80];
         const alpha = st.thisTurn ? 0.94 : 0.44;
         const fx = Math.cos(st.yaw || 0);
@@ -4333,15 +4324,18 @@ export class Renderer3D {
       }
     }
 
-    // RC3.6: Soft semi-transparent layered smoke screen clouds on state.smokeTiles (terrain stays readable through veil!)
+    // RC4.0: Dense, unmistakably visible multi-layered volumetric 3D smoke screen clouds (zero new shader texture samplers!)
     if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
       const curTurnSmoke = state.turn || 1;
       const puffLayout = [
-        { ox: -0.34, oy: 0.46, oz: -0.26, sz: 1.48, a: 0.26, spd: 0.34, ph: 0.2 },
-        { ox:  0.32, oy: 0.52, oz:  0.24, sz: 1.54, a: 0.25, spd: -0.29, ph: 1.7 },
-        { ox: -0.18, oy: 0.86, oz:  0.28, sz: 1.66, a: 0.22, spd: 0.22, ph: 3.1 },
-        { ox:  0.22, oy: 0.92, oz: -0.22, sz: 1.62, a: 0.21, spd: -0.26, ph: 4.5 },
-        { ox:  0.00, oy: 1.18, oz:  0.02, sz: 1.78, a: 0.18, spd: 0.18, ph: 5.4 }
+        { ox: -0.40, oy: 0.38, oz: -0.32, sz: 1.92, a: 0.54, spd: 0.30, ph: 0.2 },
+        { ox:  0.38, oy: 0.44, oz:  0.30, sz: 2.02, a: 0.52, spd: -0.26, ph: 1.1 },
+        { ox: -0.34, oy: 0.56, oz:  0.34, sz: 2.10, a: 0.50, spd: 0.24, ph: 2.0 },
+        { ox:  0.34, oy: 0.62, oz: -0.32, sz: 2.08, a: 0.48, spd: -0.24, ph: 2.9 },
+        { ox:  0.00, oy: 0.72, oz:  0.00, sz: 2.42, a: 0.58, spd: 0.16, ph: 3.7 },
+        { ox: -0.22, oy: 1.06, oz:  0.22, sz: 2.26, a: 0.46, spd: -0.20, ph: 4.4 },
+        { ox:  0.22, oy: 1.14, oz: -0.20, sz: 2.22, a: 0.44, spd: 0.21, ph: 5.1 },
+        { ox:  0.02, oy: 1.48, oz:  0.04, sz: 2.38, a: 0.42, spd: -0.15, ph: 5.9 }
       ];
       for (let si = 0; si < state.smokeTiles.length; si++) {
         const st = state.smokeTiles[si];
@@ -4350,11 +4344,11 @@ export class Renderer3D {
         const tileSeed = st.x * 1.37 + st.y * 2.13;
         for (let k = 0; k < puffLayout.length; k++) {
           const pl = puffLayout[k];
-          const driftX = Math.sin(timeSec * 0.55 + tileSeed + pl.ph) * 0.14;
-          const driftZ = Math.cos(timeSec * 0.48 + tileSeed + pl.ph * 1.2) * 0.14;
-          const bobY = Math.sin(timeSec * 0.72 + tileSeed + pl.ph) * 0.06;
+          const driftX = Math.sin(timeSec * 0.55 + tileSeed + pl.ph) * 0.16;
+          const driftZ = Math.cos(timeSec * 0.48 + tileSeed + pl.ph * 1.2) * 0.16;
+          const bobY = Math.sin(timeSec * 0.72 + tileSeed + pl.ph) * 0.08;
           const rot = timeSec * pl.spd + tileSeed + pl.ph;
-          const shade = 0.84 + (k % 2) * 0.05;
+          const shade = 0.88 + (k % 3) * 0.03;
           this.vfx.emitFrameBillboard(
             swx + pl.ox + driftX,
             swy + pl.oy + bobY,
@@ -4362,8 +4356,8 @@ export class Renderer3D {
             pl.sz,
             0, // QUAD_UV[0]: soft billowing smoke puff
             shade,
-            shade + 0.03,
-            shade + 0.06,
+            shade + 0.02,
+            shade + 0.04,
             pl.a,
             rot,
             false // alpha-blended translucent pass

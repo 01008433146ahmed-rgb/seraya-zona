@@ -210,7 +210,12 @@ export function getUnitSpecialAbilityZone(state, unit) {
           tiles.push({ x, y });
           if (d === auraRadius) borderTiles.push({ x, y });
           const ally = getUnitAt(state, x, y);
-          if (ally && ally.alive && ally.team === 'player' && ally.uid !== unit.uid && allyNeedsResupply(ally)) {
+          const allyDamagedVeh = Boolean(
+            ally &&
+            ['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(ally.typeId) &&
+            (ally.hp || 0) < Math.floor((ally.maxHp || 1) * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80))
+          );
+          if (ally && ally.alive && ally.team === 'player' && ally.uid !== unit.uid && (allyNeedsResupply(ally) || allyDamagedVeh)) {
             if (d <= activeRadius) {
               targetTiles.push({ x, y, uid: ally.uid });
             }
@@ -226,7 +231,8 @@ export function getUnitSpecialAbilityZone(state, unit) {
       if (!dDef || dDef.staticObj) continue;
       const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) < 0.95;
       const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) < 0.95;
-      if (lowAmmo || lowBat || a.inSupply === false) {
+      const damagedVeh = ['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(a.typeId) && (a.hp || 0) < Math.floor((a.maxHp || 1) * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80));
+      if (lowAmmo || lowBat || a.inSupply === false || damagedVeh) {
         needyAllies.push({ x: a.x, y: a.y, uid: a.uid });
       }
     }

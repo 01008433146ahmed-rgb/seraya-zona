@@ -996,7 +996,7 @@ export function previewAttack(state, attacker, tx, ty) {
   const defPips = target ? getUnitDrillPips(target) : { coverPip: false, airWatchPip: false };
   const drillAttMult = attPips.firePip ? (DRILL_CONFIG.FIRE_DAMAGE_MULT || 1.12) : 1.0;
   const drillDefMult = defPips.coverPip ? (DRILL_CONFIG.COVER_DAMAGE_MULT || 0.82) : 1.0;
-  const entrenchMult = target?.entrenched ? 0.90 : 1.0;
+  const entrenchMult = target?.entrenched ? 0.75 : 1.0;
 
   const rawDamage =
     unitType.damage *
@@ -1291,12 +1291,8 @@ export function resolveAttack(state, attacker, tx, ty) {
   const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
   const attackerUid = getUid(attacker);
 
-  // RC3.9: After launching an FPV strike (`fpv` / `fpv_fiber`), burn remaining AP to 0 so the crew finishes its turn cleanly.
-  if (unitType.id === 'fpv' || unitType.id === 'fpv_fiber') {
-    attacker.ap = 0;
-  } else {
-    attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
-  }
+  // RC4.0: Unified AP economy — attacking burns remaining AP to 0 for all units so squads finish cleanly without dangling 1–2 AP.
+  attacker.ap = 0;
   attacker.acted = true;
   attacker.didActionThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);

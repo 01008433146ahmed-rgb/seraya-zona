@@ -709,10 +709,7 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
     targetUnit.battery = targetUnit.maxBattery;
     changed = true;
   }
-  if (targetUnit.maxSmokeCharges != null && (targetUnit.smokeCharges ?? 0) < targetUnit.maxSmokeCharges) {
-    targetUnit.smokeCharges = targetUnit.maxSmokeCharges;
-    changed = true;
-  }
+  // RC4.0: Smoke grenades are strictly 1 per battle (never refilled by supply trucks).
   if (targetUnit.status === 'immobilized') {
     targetUnit.status = targetUnit.inSupply ? 'combat_ready' : 'out_of_supply';
     delete targetUnit._recoverTurn;
@@ -1895,23 +1892,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
-  // 0a. Ambush defer in Tact 2 (button-only so WASD camera scrolling stays 100% intact)
-  if (canDeferToAmbushTact4(state, unit, uiState?.tactState)) {
-    specs.push({
-      id: 'ambush_wait',
-      labelKey: 'cbar.ambush_wait',
-      apCost: 0,
-      allAp: false,
-      isHoldBtn: true,
-      isAmbushBtn: true,
-      hotkeyBadge: null,
-      disabled: false,
-      shortfall: null,
-      reasonKey: null,
-      cls: 'cbar-btn-ambush',
-      active: false
-    });
-  }
+  // 0a. RC4.0: Separate "В засаду" (ambush_wait) button removed — unified into single "Оборона [G]" (`hold_position`) button!
 
   // 0b. Supply Truck Aura Status Pill (fallback when 5-tact conveyor is disabled)
   if (unit.typeId === 'supply_truck') {
@@ -2036,23 +2017,28 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
-  // 4b. Smoke Screen (`smoke`) for Mortar (`mor`), Infantry (`inf`), and Assault (`ass`) — 1 AP, 2-turn cooldown
+  // 4b. Smoke Screen (`smoke`) for Mortar (`mor`), Infantry (`inf`), and Assault (`ass`) — strict 1/battle limit (`1/1` -> `0/1`)
   if (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') {
     const smCost = GAME_CONSTANTS.SMOKE_AP_COST || 1;
     const smCd = Math.max(0, unit.smokeCooldown || 0);
-    const hasCharges = unit.smokeCharges == null || unit.smokeCharges > 0;
+    const maxSm = Math.max(1, Number(unit.maxSmokeCharges ?? def.smokeCharges ?? 1));
+    const curSm = Math.max(0, Math.min(maxSm, Number(unit.smokeCharges ?? maxSm)));
+    const hasCharges = curSm > 0;
     const hasAp = rawAp >= smCost - 1e-6;
     const disabled = !hasAp || unit.acted || smCd > 0 || !hasCharges;
     specs.push({
       id: 'smoke',
-      labelKey: 'cbar.smoke',
+      labelKey: 'cbar.smoke_charges',
+      labelParams: { left: curSm, max: maxSm },
       apCost: smCost,
       allAp: false,
       hotkeyBadge: 'S',
       disabled,
-      shortfall: !hasAp ? { need: smCost, left: curAp } : null,
-      reasonKey: smCd > 0 ? 'cbar.smoke_cd' : (unit.acted ? 'cbar.already_acted' : (!hasCharges ? 'target.blocked_ammo' : null)),
+      shortfall: (!hasAp && hasCharges) ? { need: smCost, left: curAp } : null,
+      reasonKey: !hasCharges ? 'cbar.smoke_spent' : (smCd > 0 ? 'cbar.smoke_cd' : (unit.acted ? 'cbar.already_acted' : null)),
       reasonParams: smCd > 0 ? { n: smCd } : null,
+      tooltipKey: 'cbar.smoke_tooltip',
+      tooltipParams: {},
       cls: 'cbar-btn-smoke',
       active: state.activeActionMode === 'smoke'
     });
