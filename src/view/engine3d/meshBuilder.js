@@ -1038,43 +1038,31 @@ export class UnitRig3D {
           tz += n.colShift[1];
         }
         if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
-          const ph = (anim.marchPhase || 0) * 4.6 + (sIdx % 2 === 1 ? Math.PI : 0) + sIdx * 0.45;
-          const s = Math.sin(ph);
-          if (s > 0) {
-            tx += s * 0.18;
-            ty += Math.abs(Math.sin(ph * 2.8)) * 0.065;
-            rz -= 0.15 * s; // crouched forward sprint!
-          } else {
-            tx += s * 0.06;
-            ty -= 0.08 * Math.abs(s); // kneeling overwatch cover!
-          }
+          // RC3.6: Synchronized smooth infantry/assault march stride (ZERO alternating pair leapfrog lurches!)
+          const ph = (anim.marchPhase || 0) * 6.2 + sIdx * 0.55;
+          ty += Math.abs(Math.sin(ph)) * 0.032;
+          rz -= 0.07;
+          rx += Math.sin(ph * 0.5) * 0.018;
         } else if (anim.inCover) {
           // Crouching behind trenches, sandbags, or armored wrecks!
           ty -= 0.075;
           rz -= 0.06;
         }
       } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
-        // Infantry tactical bounding overwatch in pairs during march:
-        // one pair crouches & sprints forward while the other holds kneeling cover!
+        // RC3.6: Cohesive synchronized squad advance (no alternating pair stops/sprints)
         if (anim.marchMode === 'bound_pairs') {
-          const ph = (anim.marchPhase || 0) * 4.2 + (n.animRole === 'squad_pair_b' ? Math.PI : 0);
-          const s = Math.sin(ph);
-          if (s > 0) {
-            tx += s * 0.22;
-            ty += Math.abs(Math.sin(ph * 3.0)) * 0.08 - 0.03;
-            rz -= 0.16 * s; // crouched forward sprint lean
-          } else {
-            tx += s * 0.08;
-            ty -= 0.09 * Math.abs(s); // kneeling cover posture
-          }
+          const ph = (anim.marchPhase || 0) * 6.2 + (n.animRole === 'squad_pair_b' ? 0.65 : 0);
+          ty += Math.abs(Math.sin(ph)) * 0.030;
+          rz -= 0.065;
+          rx += Math.sin(ph * 0.5) * 0.016;
         }
       } else if (n.animRole === 'shield_wedge') {
         // Stormtroopers tight cohesive advance locked right behind ballistic shield
         if (anim.marchMode === 'shield_advance') {
-          const ph = (anim.marchPhase || 0) * 7.5;
-          ty += Math.abs(Math.sin(ph)) * 0.045;
-          rz -= 0.07;
-          rx += Math.sin(ph) * 0.025;
+          const ph = (anim.marchPhase || 0) * 6.2;
+          ty += Math.abs(Math.sin(ph)) * 0.030;
+          rz -= 0.065;
+          rx += Math.sin(ph * 0.5) * 0.016;
         }
       }
 

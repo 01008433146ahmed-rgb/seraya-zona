@@ -1852,22 +1852,41 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     return [];
   }
 
-  // 0. Unified Entrench [G] ("Окопаться"): defensive status + recovery forecast + auto-advance to next squad (AP > 0)
+  // 0. Unified Entrench [G] ("Окопаться") for ground units, or Hold [G] ("Ожидание") for air drones (AP > 0)
   if (rawAp > 0) {
+    const isAirDrone = Boolean(
+      def.chassis === 'air_low' ||
+      def.chassis === 'air_high' ||
+      unit.typeId === 'rec' ||
+      unit.typeId === 'uav' ||
+      unit.typeId === 'fpv' ||
+      unit.typeId === 'fpv_fiber' ||
+      unit.typeId === 'bmb' ||
+      unit.typeId === 'aid'
+    );
     const idlePreview = previewIdleRecovery(unit, state);
     const forecast = describeHoldRecoveryForecast(unit, state, idlePreview);
+    const isFullHpSub = forecast.shortKey === 'recovery.preview_none_full_hp';
+    const droneHoldReason = isAirDrone
+      ? (forecast.shortKey === 'recovery.preview_none_acted' ? forecast.shortKey : null)
+      : (isFullHpSub ? 'recovery.preview_none_full_hp' : forecast.shortKey);
+    const droneHoldTooltip = isAirDrone
+      ? (forecast.shortKey === 'recovery.preview_none_acted' ? forecast.tooltipKey : 'recovery.drone_hold_sub')
+      : forecast.tooltipKey;
     specs.push({
       id: 'hold_position',
-      labelKey: (isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position',
+      labelKey: isAirDrone
+        ? ((isHeld || unit.entrenched) ? 'cbar.drone_hold_done' : 'cbar.drone_hold')
+        : ((isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position'),
       apCost: 0,
       allAp: false,
       isHoldBtn: true,
       hotkeyBadge: 'G',
       disabled: false,
       shortfall: null,
-      reasonKey: forecast.shortKey,
-      reasonParams: forecast.shortParams,
-      tooltipKey: forecast.tooltipKey,
+      reasonKey: droneHoldReason,
+      reasonParams: droneHoldReason ? forecast.shortParams : null,
+      tooltipKey: droneHoldTooltip,
       tooltipParams: forecast.tooltipParams,
       isRecoveryHint: forecast.isPositive,
       recoveryForecast: forecast,

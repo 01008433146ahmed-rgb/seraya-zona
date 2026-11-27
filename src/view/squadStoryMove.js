@@ -617,32 +617,11 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   }
 
   for (let idx = 0; idx < soldierCount; idx++) {
-    const isPairA = idx < 2; // First pair (0, 1) vs Main trio with commander (2, 3, 4)
+    const isPairA = idx < 2;
 
-    // Bounding Overwatch progress along spline:
-    // Pair A sprints fast in [0..0.52] then kneels holding street in [0.52..1.0];
-    // Trio B holds overwatch in [0..0.42] then explodes past Pair A in [0.42..1.0]!
-    let soldierMarchU = marchU;
-    let isSprinting = true;
-    if (isAss) {
-      // Stormtroopers advance as a cohesive shield-led wedge with staggered rear pair bounds
-      if (idx <= 2) {
-        soldierMarchU = marchU;
-        isSprinting = marchU < 0.99;
-      } else {
-        const subP = smoothstep01(clamp((bPhase - 0.18) / 0.82, 0, 1));
-        soldierMarchU = clamp((boundIdx + subP) * bSpan, 0, 1);
-        isSprinting = bPhase >= 0.16 && bPhase <= 0.96;
-      }
-    } else if (isPairA) {
-      const sprintP = smoothstep01(clamp(bPhase / 0.52, 0, 1));
-      soldierMarchU = clamp((boundIdx + sprintP) * bSpan, 0, 1);
-      isSprinting = bPhase < 0.52;
-    } else {
-      const sprintP = smoothstep01(clamp((bPhase - 0.40) / 0.60, 0, 1));
-      soldierMarchU = clamp((boundIdx + sprintP) * bSpan, 0, 1);
-      isSprinting = bPhase >= 0.40;
-    }
+    // RC3.6: Smooth, cohesive synchronized squad advance along spline (ZERO alternating pair leapfrogging!)
+    const soldierMarchU = marchU;
+    const isSprinting = marchU < 0.995;
 
     const sp = sampleSplinePoint(plan, soldierMarchU);
     const fwdX = Math.cos(sp.yaw);
@@ -660,26 +639,21 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
     let roll = 0;
     let scale = 1.0;
-    let stateTag = isSprinting ? 'sprint' : 'overwatch_kneel';
+    let stateTag = isSprinting ? 'advance' : 'ready';
 
-    const strideFreq = 16.5;
-    const stridePhase = timeSec * strideFreq + idx * 1.35;
+    const strideFreq = 10.5;
+    const stridePhase = timeSec * strideFreq + idx * 0.75;
 
     if (isSprinting) {
-      // Low crouched combat dash: helmet tucked into shoulders, rifle across chest!
-      const dangerDuck = sp.inDanger ? 0.055 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.068 - 0.035 - dangerDuck;
-      pitch = -(isAss && idx === 0 ? 0.12 : 0.25) - (sp.inDanger ? 0.07 : 0);
-      roll = Math.sin(stridePhase * 0.5) * 0.045;
-      if (sp.inDanger && !(isAss && idx === 0)) {
-        // Anxious head/sector check left & right when crossing exposed danger streets!
-        yaw += Math.sin(timeSec * 7.4 + idx * 2.1) * 0.28;
-      }
+      // Smooth, natural synchronized tactical walk/jog without abrupt lurches or formation scatter
+      const dangerDuck = sp.inDanger ? 0.028 : 0.0;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.032 - 0.014 - dangerDuck;
+      pitch = -(isAss && idx === 0 ? 0.07 : 0.11) - (sp.inDanger ? 0.03 : 0);
+      roll = Math.sin(stridePhase * 0.5) * 0.024;
     } else {
-      // Kneeling overwatch at wall corner / crater rim, aiming rifle down street!
-      wy -= 0.115;
-      pitch = -0.05;
-      yaw = sp.yaw + watchYawOffset * (idx % 2 === 0 ? 1.0 : 0.65) + Math.sin(timeSec * 2.2 + idx) * 0.06;
+      wy -= 0.03;
+      pitch = -0.04;
+      yaw = sp.yaw + watchYawOffset * 0.5;
     }
 
     // ── Final 0.55s: Assault Stack-Up & Sequential Dive Into Building Doorway ──

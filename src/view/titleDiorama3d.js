@@ -27,13 +27,13 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-// 5 elevated tactical-level keyframes showing full Bakhmut city blocks & avenues with gentle, slow parallax
+// 5 centered elevated keyframes framing the Bakhmut urban quarters edge-to-edge (ZERO outer map borders top/bottom!)
 const SPLINE_WAYPOINTS = [
-  { gx: 9.0,  gy: 7.4,  elev: 0.5, yaw: 0.22,  pitch: 0.66, dist: 24.8 },
-  { gx: 9.8,  gy: 7.2,  elev: 0.5, yaw: 0.06,  pitch: 0.65, dist: 25.8 },
-  { gx: 9.4,  gy: 6.8,  elev: 0.5, yaw: -0.18, pitch: 0.67, dist: 26.2 },
-  { gx: 8.4,  gy: 7.0,  elev: 0.5, yaw: -0.24, pitch: 0.66, dist: 25.4 },
-  { gx: 8.6,  gy: 7.6,  elev: 0.5, yaw: 0.14,  pitch: 0.64, dist: 24.6 }
+  { gx: 9.0,  gy: 7.8,  elev: 0.5, yaw: 0.16,  pitch: 0.76, dist: 18.2 },
+  { gx: 9.5,  gy: 7.6,  elev: 0.5, yaw: 0.04,  pitch: 0.74, dist: 18.8 },
+  { gx: 9.2,  gy: 7.4,  elev: 0.5, yaw: -0.14, pitch: 0.77, dist: 18.6 },
+  { gx: 8.6,  gy: 7.6,  elev: 0.5, yaw: -0.16, pitch: 0.75, dist: 18.4 },
+  { gx: 8.8,  gy: 8.0,  elev: 0.5, yaw: 0.10,  pitch: 0.73, dist: 17.9 }
 ];
 
 function isExactRoadTile(st, gx, gy) {
@@ -65,46 +65,44 @@ function validateClosedRoadLoop(st, corners) {
 }
 
 /**
- * Build closed, strictly interior rectangular paved-avenue patrol loops on the Bakhmut road grid
- * (avenues x=6,10,14 & y=7,10,12). Vehicles smoothly turn corners at crossroads and NEVER exit the map!
+ * Build strictly one-way clockwise armored patrol ring around the central Bakhmut avenues
+ * (x=6..14, y=7..12) with equal speed and 120° phase spacing — completely eliminates head-on collisions!
  */
 function buildArmoredPatrolLoops(st) {
+  const outerRing = [
+    { x: 6, y: 7 },
+    { x: 14, y: 7 },
+    { x: 14, y: 12 },
+    { x: 6, y: 12 }
+  ];
+  const innerRing = [
+    { x: 6, y: 7 },
+    { x: 14, y: 7 },
+    { x: 14, y: 10 },
+    { x: 6, y: 10 }
+  ];
+  const activeRing = validateClosedRoadLoop(st, outerRing) ? outerRing : innerRing;
   const candidates = [
     {
       typeId: 'tnk',
       faction: 'blue',
-      speedTilesPerSec: 0.72,
-      phase: 0.08,
-      corners: [
-        { x: 6, y: 7 },
-        { x: 10, y: 7 },
-        { x: 10, y: 10 },
-        { x: 6, y: 10 }
-      ]
+      speedTilesPerSec: 0.74,
+      phase: 0.06,
+      corners: activeRing
     },
     {
       typeId: 'apc',
       faction: 'blue',
-      speedTilesPerSec: 0.88,
-      phase: 0.42,
-      corners: [
-        { x: 10, y: 7 },
-        { x: 14, y: 7 },
-        { x: 14, y: 10 },
-        { x: 10, y: 10 }
-      ]
+      speedTilesPerSec: 0.74,
+      phase: 0.39,
+      corners: activeRing
     },
     {
       typeId: 'apc',
       faction: 'blue',
-      speedTilesPerSec: 0.82,
-      phase: 0.74,
-      corners: [
-        { x: 6, y: 10 },
-        { x: 14, y: 10 },
-        { x: 14, y: 12 },
-        { x: 6, y: 12 }
-      ]
+      speedTilesPerSec: 0.74,
+      phase: 0.72,
+      corners: activeRing
     }
   ];
 
@@ -402,8 +400,8 @@ export class TitleDiorama3D {
     const gy = catmullRom(p0.gy, p1.gy, p2.gy, p3.gy, localT);
     const elev = catmullRom(p0.elev, p1.elev, p2.elev, p3.elev, localT);
     const yaw = catmullRom(p0.yaw, p1.yaw, p2.yaw, p3.yaw, localT);
-    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.74);
-    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 22.0, 29.0);
+    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.82);
+    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 15.5, 26.0);
 
     this._uiState.panoramaCloudWisp = 0;
 

@@ -288,8 +288,7 @@ export class GameLoop {
 
   init() {
     const canvas = document.getElementById('game-canvas');
-    const minimap = document.getElementById('minimap-canvas');
-    this.renderer = new Renderer(canvas, minimap);
+    this.renderer = new Renderer(canvas, null);
 
     this.ui.bindHandlers({
       onAudioUnlock: () => soundEngine.resumeAudio(),
@@ -436,7 +435,6 @@ export class GameLoop {
     });
 
     this._bindCanvasInput(canvas);
-    this._bindMinimapInput(minimap);
     const trackAbilityHover = (el) => {
       if (!el) return;
       el.addEventListener('mouseenter', () => { this._pointerOverAbilityBar = true; });
@@ -4142,6 +4140,7 @@ export class GameLoop {
       }
       if (res.jammed) {
         soundEngine.playEwHum(hitPan);
+        this.renderer?.spawnEwJamBanner?.(pending.tx, pending.ty, this.state.lang);
       }
     }
 

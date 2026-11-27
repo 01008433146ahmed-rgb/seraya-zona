@@ -1431,76 +1431,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     state.scenarioId === 'avdiivka' ||
     state.scenarioId === 'mariupol';
 
-  // Extend border roads smoothly out into the horizon apron so highways/dirt tracks never terminate abruptly
-  const roadStripCol = isOpenSector ? shadeCol(pal.dirt, 1.04) : shadeCol(pal.road, 0.84);
-  const roadExtLen = isOpenSector ? 88 : 56;
-  for (let gx = 0; gx < W; gx++) {
-    const topT = state.grid[0]?.[gx]?.type;
-    if (topT === 'road' || topT === 'bridge') {
-      const rx = (gx + 0.5) * S;
-      addUpwardQuad([rx - 0.68, nearY + 0.04, 0], [rx + 0.68, nearY + 0.04, 0], [rx + 0.68, skirtY + 0.08, -roadExtLen], [rx - 0.68, skirtY + 0.08, -roadExtLen], roadStripCol, 0.08, 0.08);
-    }
-    const botT = state.grid[H - 1]?.[gx]?.type;
-    if (botT === 'road' || botT === 'bridge') {
-      const rx = (gx + 0.5) * S;
-      addUpwardQuad([rx - 0.68, nearY + 0.04, mapH], [rx - 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, skirtY + 0.08, mapH + roadExtLen], [rx + 0.68, nearY + 0.04, mapH], roadStripCol, 0.08, 0.08);
-    }
-  }
-  for (let gy = 0; gy < H; gy++) {
-    const leftT = state.grid[gy]?.[0]?.type;
-    if (leftT === 'road' || leftT === 'bridge') {
-      const rz = (gy + 0.5) * S;
-      addUpwardQuad([0, nearY + 0.04, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz - 0.68], [-roadExtLen, skirtY + 0.08, rz + 0.68], [0, nearY + 0.04, rz + 0.68], roadStripCol, 0.08, 0.08);
-    }
-    const rightT = state.grid[gy]?.[W - 1]?.type;
-    if (rightT === 'road' || rightT === 'bridge') {
-      const rz = (gy + 0.5) * S;
-      addUpwardQuad([mapW, nearY + 0.04, rz - 0.68], [mapW, nearY + 0.04, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz + 0.68], [mapW + roadExtLen, skirtY + 0.08, rz - 0.68], roadStripCol, 0.08, 0.08);
-    }
-  }
-
-  // Smooth dark natural horizon ridge relief around the map perimeter:
-  // ZERO standalone giant grey cubes, ZERO smokestacks, ZERO floating smoke plumes outside map bounds!
+  // RC3.6: Clean continuous horizon apron — ZERO protruding road-strip rectangles and ZERO jagged dark horizon boxes!
+  // Atmospheric distance fog in renderer3d.js smoothly blends the extended outer apron without adding any shader samplers.
   const horizonRng = makeRng3D(rngBase + 9187);
-  const darkEarth = shadeCol(pal.dirt || pal.grass, 0.46);
-  const darkSlate = [0.13, 0.145, 0.165];
-  const rimMix = [
-    darkEarth[0] * 0.55 + darkSlate[0] * 0.45,
-    darkEarth[1] * 0.55 + darkSlate[1] * 0.45,
-    darkEarth[2] * 0.55 + darkSlate[2] * 0.45
-  ];
 
-  // Low, broad, smoothly tapered dark terrain embankments fading naturally into atmospheric horizon fog
-  const ringSides = 4;
-  for (let side = 0; side < ringSides; side++) {
-    const spanLen = (side < 2 ? mapW : mapH) + 52;
-    const ridgeCount = isUrbanHorizon ? 6 : 8;
-    for (let i = 0; i < ridgeCount; i++) {
-      const u = (i + 0.5) / ridgeCount;
-      const along = -26 + u * spanLen + (horizonRng() - 0.5) * 3.0;
-      const outDist = isUrbanHorizon ? (14.0 + horizonRng() * 18.0) : (16.0 + horizonRng() * 34.0);
-      let bx = 0, bz = 0, rotY = 0;
-      if (side === 0) { bx = along; bz = -outDist; rotY = (horizonRng() - 0.5) * 0.18; }
-      else if (side === 1) { bx = along; bz = mapH + outDist; rotY = (horizonRng() - 0.5) * 0.18; }
-      else if (side === 2) { bx = -outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
-      else { bx = mapW + outDist; bz = along; rotY = Math.PI * 0.5 + (horizonRng() - 0.5) * 0.18; }
-
-      const rw = (isUrbanHorizon ? 10.5 : 14.5) + horizonRng() * 8.5;
-      const rd = (isUrbanHorizon ? 7.5 : 10.0) + horizonRng() * 7.0;
-      const rh = (isUrbanHorizon ? 0.55 : 0.48) + horizonRng() * 0.62;
-      const ridgeCol = shadeCol(rimMix, 0.78 + horizonRng() * 0.24);
-      solid.addBox(bx, -0.42 + rh * 0.45, bz, rw, rh, rd, ridgeCol, {
-        rotY,
-        taperTopX: 0.36,
-        taperTopZ: 0.32,
-        topCol: shadeCol(ridgeCol, 0.88),
-        spec: 0.03,
-        heat: 0.02
-      });
-    }
-  }
-
-  // Open-steppe agricultural patchwork & distant shelterbelt strips for MAX_TACTICAL_DIST=90.0 full-horizon richness (0 extra samplers!)
+  // Open-steppe agricultural patchwork for MAX_TACTICAL_DIST=90.0 full-horizon richness (flat quads only, 0 dark boxes!)
   if (!isUrbanHorizon) {
     const fieldCols = isOpenSector
       ? [
@@ -1515,7 +1450,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           shadeCol(pal.grass, 0.58),
           shadeCol(pal.mudBank, 0.82)
         ];
-    const beltCol = isOpenSector ? [0.15, 0.19, 0.12] : [0.11, 0.145, 0.095];
     const patchSize = 36;
     const minP = isOpenSector ? -216 : -144;
     const maxPX = mapW + (isOpenSector ? 216 : 144);
@@ -1527,8 +1461,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         // Skip inner playable map & immediate near border
         if (cxP > -10 && cxP < mapW + 10 && czP > -10 && czP < mapH + 10) continue;
         const pCol = fieldCols[Math.floor(horizonRng() * fieldCols.length)];
-        const yPatch = skirtY + 0.06;
-        (isOpenSector ? addUpwardQuad : (a, b, c, d, col, sp, ht) => solid.addQuad(a, b, c, d, col, sp, ht))(
+        const yPatch = skirtY + 0.04;
+        addUpwardQuad(
           [px + 0.8, yPatch, pz + 0.8],
           [px + patchSize - 0.8, yPatch, pz + 0.8],
           [px + patchSize - 0.8, yPatch, pz + patchSize - 0.8],
@@ -1537,20 +1471,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           0.05,
           0.08
         );
-        // Low distant steppe windbreak strip along patch edge
-        if (horizonRng() < 0.42 && Math.hypot(cxP - mapW * 0.5, czP - mapH * 0.5) < 165) {
-          const horiz = horizonRng() < 0.5;
-          solid.addBox(
-            cxP,
-            yPatch + 0.34,
-            horiz ? pz + 1.2 : czP,
-            horiz ? patchSize * 0.78 : 1.15,
-            0.72,
-            horiz ? 1.15 : patchSize * 0.78,
-            shadeCol(beltCol, 0.82 + horizonRng() * 0.28),
-            { taperTopX: 0.62, taperTopZ: 0.62, spec: 0.04, heat: 0.02 }
-          );
-        }
       }
     }
   }

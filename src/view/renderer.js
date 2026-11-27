@@ -3660,17 +3660,17 @@ export class Renderer {
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.ad_intercept_float'), '#38bdf8', 30);
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.airdef_intercept'), '#bae6fd', 260);
       } else if (ev.type === 'jam') {
-        this._ewGlitchMs = 1100;
+        this._ewGlitchMs = 1350;
         this.animations.push({
           kind: 'emp_ring',
           x: ev.x,
           y: ev.y,
           elapsed: 0,
-          duration: 550,
-          color: '#a855f7',
+          duration: 620,
+          color: '#ef4444',
           blocking: true
         });
-        this.spawnFloatingText(ev.x, ev.y, t(lang, 'hud.jammed'), '#c084fc', 120);
+        this.spawnEwJamBanner(ev.x, ev.y, lang);
       } else if (ev.type === 'recon') {
         this.animations.push({
           kind: 'recon_wave',
@@ -3818,6 +3818,28 @@ export class Renderer {
       elapsed: 0,
       duration: Math.max(800, durationMs || 1400),
       large: (durationMs || 0) >= 2000
+    });
+  }
+
+  /**
+   * RC3.6: Prominent red 2.4s world-anchored banner over target tile when FPV/drone link is jammed by EW.
+   */
+  spawnEwJamBanner(gx, gy, lang = 'ru') {
+    if (gx == null || gy == null) return;
+    this._pushDedupedFloatingText({
+      kind: 'ew_jam_banner',
+      x: gx,
+      y: gy,
+      gx,
+      gy,
+      text: t(lang, 'hud.ew_link_jammed'),
+      color: '#ffffff',
+      bgColor: 'rgba(153, 27, 27, 0.96)',
+      borderColor: '#f87171',
+      delay: 40,
+      elapsed: 0,
+      duration: 2400,
+      large: true
     });
   }
 
@@ -4257,8 +4279,7 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 10. Minimap
-    this._renderMinimap(state, timeSec);
+    // 10. (RC3.6: Minimap removed from release HUD)
 
     // 11. Procedural PiP Action / FPV Cam & 2.5D Armor Destruction Cutaway (3-state strikeCamMode: full | pip | off)
     const strikeCamMode = uiState.strikeCamMode || (uiState.pipEnabled === false ? 'off' : 'full');
@@ -5490,13 +5511,48 @@ export class Renderer {
       });
 
       // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor,
-      // and suppress duplicate title when it matches the unit's tag pill (case-insensitive, e.g. "Танк" over "ТАНК")!
+      // and suppress duplicate title when it matches OR abbreviates the unit's tag pill (RU & EN equivalents)!
       if (isSel || isHoveredUnit) {
         const label = u.typeId === 'hq_bunker' ? t(lang, 'unit_tag.hq_bunker') : def ? t(lang, def.nameKey) : u.typeId;
         const normLabel = String(label || '').trim().toLowerCase();
         const normBaseTag = String(baseClassTag || '').trim().toLowerCase();
         const normFullTag = String(classTag || '').trim().toLowerCase();
-        const isDuplicateName = normLabel === normBaseTag || normLabel === normFullTag;
+        const TAG_NAME_EQUIV = {
+          'мин': ['миномёт', 'миномет', '82мм'],
+          'mort': ['mortar', '82mm'],
+          'разв': ['разведдрон', 'бпла'],
+          'uav': ['recon drone', 'uav', 'drone'],
+          'fpv': ['fpv', 'фпв'],
+          'опт': ['оптоволок', 'fpv'],
+          'fbr': ['fiber', 'fpv'],
+          'бтр': ['бтр', 'бмп'],
+          'apc': ['btr', 'ifv', 'apc'],
+          'штурм': ['штурмов'],
+          'assault': ['assault'],
+          'пех': ['пехот'],
+          'inf': ['infantry'],
+          'танк': ['танк', 'обт'],
+          'tank': ['tank', 'mbt'],
+          'пт': ['птрк'],
+          'atgm': ['atgm'],
+          'рэб': ['рэб'],
+          'ew': ['ew', 'jammer'],
+          'пво': ['пво'],
+          'aa': ['air def', 'sam'],
+          'сап': ['сапёр', 'сапер'],
+          'eng': ['sapper', 'engineer'],
+          'тыл': ['снабж', 'тыл'],
+          'sup': ['supply'],
+          'штаб': ['штаб', 'кп'],
+          'hq': ['hq', 'command']
+        };
+        const equivHits = TAG_NAME_EQUIV[normBaseTag] || TAG_NAME_EQUIV[normFullTag] || [];
+        const isEquivDuplicate = equivHits.some((kw) => normLabel.includes(kw));
+        const isDuplicateName =
+          normLabel === normBaseTag ||
+          normLabel === normFullTag ||
+          (normBaseTag.length >= 2 && normLabel.startsWith(normBaseTag)) ||
+          isEquivDuplicate;
         if (!isDuplicateName) {
           ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
           const tw = Math.ceil(ctx.measureText(label).width + 16);
@@ -5575,6 +5631,53 @@ export class Renderer {
         if (isCover) dashedCoverContoursDrawn++;
         else dashedMoveContoursDrawn++;
       }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 1a-fpv-range. RC3.6: Crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
+    const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
+    if (
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      isSelFpv
+    ) {
+      const fpvDef = getUnitType(sel.typeId);
+      const maxR = Math.max(1, fpvDef?.range || 6);
+      const inRange = (gx, gy) =>
+        isInBounds(state, gx, gy) && (Math.abs(gx - sel.x) + Math.abs(gy - sel.y)) <= maxR;
+      const hs = 0.49;
+      ctx.save();
+      ctx.strokeStyle = sel.typeId === 'fpv_fiber' ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 146, 60, 0.88)';
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([7, 4]);
+      const minX = Math.max(0, sel.x - maxR);
+      const maxX = Math.min((state.width || 18) - 1, sel.x + maxR);
+      const minY = Math.max(0, sel.y - maxR);
+      const maxY = Math.min((state.height || 14) - 1, sel.y + maxR);
+      ctx.beginPath();
+      for (let gy = minY; gy <= maxY; gy++) {
+        for (let gx = minX; gx <= maxX; gx++) {
+          if (!inRange(gx, gy)) continue;
+          const edges = [
+            [!inRange(gx, gy - 1), [gx - hs, gy - hs], [gx + hs, gy - hs]],
+            [!inRange(gx, gy + 1), [gx - hs, gy + hs], [gx + hs, gy + hs]],
+            [!inRange(gx - 1, gy), [gx - hs, gy - hs], [gx - hs, gy + hs]],
+            [!inRange(gx + 1, gy), [gx + hs, gy - hs], [gx + hs, gy + hs]]
+          ];
+          for (let ei = 0; ei < edges.length; ei++) {
+            const [drawEdge, pA, pB] = edges[ei];
+            if (!drawEdge) continue;
+            const sA = this.renderer3d.projectTileToScreen(state, pA[0], pA[1], 0.08);
+            const sB = this.renderer3d.projectTileToScreen(state, pB[0], pB[1], 0.08);
+            if (!sA?.visible || !sB?.visible) continue;
+            ctx.moveTo(sA.x, sA.y);
+            ctx.lineTo(sB.x, sB.y);
+          }
+        }
+      }
+      ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
@@ -7577,28 +7680,67 @@ export class Renderer {
         ctx.arc(spTo.x, spTo.y, Math.max(6, ringR * 0.62), 0, Math.PI * 2);
         ctx.stroke();
 
-        // Directional fire accent line + arrowhead from ambush shooter -> halted target
+        // Directional fire accent line + glowing dual-layer tracer + bright "ЗАСАДА!" shooter badge (RC3.6)
         if (spFrom && spFrom.visible && Math.hypot(spTo.x - spFrom.x, spTo.y - spFrom.y) > 8) {
           const dx = spTo.x - spFrom.x;
           const dy = spTo.y - spFrom.y;
           const ang = Math.atan2(dy, dx);
-          ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
-          ctx.lineWidth = 3.0;
-          ctx.setLineDash([9, 5]);
-          ctx.lineDashOffset = -(cue.elapsed * 0.05);
+          // Outer crimson glow beam
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.44)';
+          ctx.lineWidth = 6.5;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(spFrom.x, spFrom.y);
+          ctx.lineTo(spTo.x, spTo.y);
+          ctx.stroke();
+          // Crisp hot dashed intercept tracer core
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([10, 4]);
+          ctx.lineDashOffset = -(cue.elapsed * 0.085);
           ctx.beginPath();
           ctx.moveTo(spFrom.x, spFrom.y);
           ctx.lineTo(spTo.x, spTo.y);
           ctx.stroke();
           ctx.setLineDash([]);
-          const headLen = 11;
-          ctx.fillStyle = '#fbbf24';
+          // Incandescent high-speed tracer streak pulsing from shooter to halted target
+          const boltU = (cue.elapsed * 0.0024) % 1;
+          const boltTail = Math.max(0, boltU - 0.18);
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(spFrom.x + dx * boltTail, spFrom.y + dy * boltTail);
+          ctx.lineTo(spFrom.x + dx * boltU, spFrom.y + dy * boltU);
+          ctx.stroke();
+          // Sharp amber arrowhead at target
+          const headLen = 12;
+          ctx.fillStyle = '#fef08a';
           ctx.beginPath();
           ctx.moveTo(spTo.x, spTo.y);
-          ctx.lineTo(spTo.x - Math.cos(ang - 0.42) * headLen, spTo.y - Math.sin(ang - 0.42) * headLen);
-          ctx.lineTo(spTo.x - Math.cos(ang + 0.42) * headLen, spTo.y - Math.sin(ang + 0.42) * headLen);
+          ctx.lineTo(spTo.x - Math.cos(ang - 0.40) * headLen, spTo.y - Math.sin(ang - 0.40) * headLen);
+          ctx.lineTo(spTo.x - Math.cos(ang + 0.40) * headLen, spTo.y - Math.sin(ang + 0.40) * headLen);
           ctx.closePath();
           ctx.fill();
+
+          // Bright "ЗАСАДА!" / "AMBUSH!" badge directly over the firing enemy unit
+          const shooterBadge = t(state.lang || 'ru', 'hud.ambush_shooter_badge');
+          ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
+          const btw = Math.ceil(ctx.measureText(shooterBadge).width + 18);
+          const bth = 24;
+          const bx = spFrom.x - btw * 0.5;
+          const by = spFrom.y - 36 - bth * 0.5;
+          ctx.fillStyle = 'rgba(153, 27, 27, 0.96)';
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(bx, by, btw, bth, 5);
+          else ctx.rect(bx, by, btw, bth);
+          ctx.fill();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+          ctx.fillStyle = '#fef08a';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(shooterBadge, spFrom.x, by + bth * 0.5 + 0.5);
         }
         ctx.restore();
       }
@@ -11188,12 +11330,12 @@ export class Renderer {
     ctx.textAlign = 'right';
     ctx.fillText(line1, rx, ry + 0.5);
 
-    // 3. Bottom-left atmospheric & commander stamp (above #hint-bar, clear of minimap on bottom-right)
+    // 3. Bottom-left atmospheric & commander stamp (RC3.6: pure localized RU/EN without mixed DAY/CLR codes)
     const cmd = state.commanders?.player || state.leader;
     const cmdPart = cmd
-      ? `  |  ${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} (${t(lang, cmd.traitNameKey)})`
+      ? `  ·  ${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} (${t(lang, cmd.traitNameKey)})`
       : '';
-    const line2 = `${timeDef.code} ${t(lang, timeDef.nameKey).toUpperCase()}  |  ${weatherDef.code} ${t(lang, weatherDef.nameKey).toUpperCase()}${cmdPart}`;
+    const line2 = `${t(lang, timeDef.nameKey)} · ${t(lang, weatherDef.nameKey)}${cmdPart}`;
     ctx.textAlign = 'left';
     const w2 = ctx.measureText(line2).width + 14;
     const bx = 24;

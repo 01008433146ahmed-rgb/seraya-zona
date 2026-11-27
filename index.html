@@ -407,7 +407,6 @@
         </div>
         <div class="cmd-spacer"></div>
         <div class="cmd-group cmd-right-group">
-          <button class="btn btn-sm btn-record-run" id="btn-record-run" type="button">⏺ Запись</button>
           <button class="btn btn-sm btn-audio-header" id="btn-audio-mode" type="button">🔊 Звук</button>
           <div class="cmd-more-wrap">
             <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button">⚙ Опции</button>
@@ -633,9 +632,6 @@
             </div>
             <ul id="combat-log-list" class="cl-list"></ul>
           </div>
-          <div id="mm-wrap">
-            <canvas id="minimap-canvas" width="192" height="116"></canvas>
-          </div>
           <div id="center-ability-bar" class="center-ability-bar hidden" role="toolbar" aria-label="Squad Abilities"></div>
           <div id="initiative-strip" class="initiative-strip hidden" role="navigation" aria-label="5-Tact Conveyor"></div>
           <div id="hint-bar">
@@ -724,7 +720,7 @@
       </div>
     </section>
 
-    <!-- ═══ PRE-BATTLE OPS STAFF BRIEFING CARD ═══ -->
+    <!-- ═══ PRE-BATTLE OPS STAFF BRIEFING CARD (RC3.6) ═══ -->
     <section id="ops-brief-modal" class="modal-backdrop hidden">
       <div class="terminal-panel ops-box">
         <div class="panel-header ops-head">
@@ -735,18 +731,13 @@
           <span class="tag tag-amber" id="ops-badge"></span>
         </div>
         <div class="ops-grid">
-          <div class="ops-card">
-            <div class="ops-lbl" id="ops-weather-lbl"></div>
-            <div class="ops-val" id="ops-weather-val"></div>
-          </div>
-          <div class="ops-card">
-            <div class="ops-lbl" id="ops-threats-lbl"></div>
-            <div class="ops-threats" id="ops-threats-list"></div>
+          <div class="ops-card ops-full ops-obj-hero">
+            <div class="ops-lbl" id="ops-obj-lbl"></div>
+            <div class="ops-val ops-obj-text" id="ops-obj-val"></div>
           </div>
           <div class="ops-card ops-full ops-diff-card" id="ops-diff-card">
             <div class="ops-diff-head">
               <div class="ops-lbl" id="ops-diff-lbl">СЛОЖНОСТЬ ОПЕРАЦИИ</div>
-              <span class="opdiff-note" id="ops-diff-note"></span>
             </div>
             <div class="opdiff-grid" id="ops-diff-bar" role="radiogroup" aria-label="Operation Difficulty">
               <button type="button" class="opdiff-card active" id="ops-diff-advantage" data-opdiff="advantage"></button>
@@ -754,16 +745,8 @@
               <button type="button" class="opdiff-card" id="ops-diff-minority" data-opdiff="minority"></button>
             </div>
           </div>
-          <div class="ops-card ops-full">
-            <div class="ops-lbl" id="ops-obj-lbl"></div>
-            <div class="ops-val" id="ops-obj-val"></div>
-          </div>
-          <div class="ops-card ops-full ops-guide">
-            <div class="ops-lbl" id="ops-first-lbl"></div>
-            <div class="ops-val" id="ops-first-val"></div>
-          </div>
         </div>
-        <div class="modal-actions" style="justify-content: center;">
+        <div class="modal-actions ops-actions">
           <button class="btn btn-primary ops-start-btn" id="ops-start-btn" type="button"></button>
         </div>
       </div>

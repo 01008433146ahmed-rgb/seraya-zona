@@ -2759,8 +2759,8 @@ export class Renderer3D {
         const st = smTiles[i];
         if (!st || (st.expiresTurn ?? curTurnSm) < curTurnSm) continue;
         const [wx, wy, wz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.025, wz, S * 1.02, [0.80, 0.85, 0.90], 0, 0.44, 0.85));
-        batch.addBox(wx, wy + 0.72, wz, S * 0.68, 1.35, S * 0.68, [0.82, 0.86, 0.90], { rotY: (st.x * 0.7 + st.y * 1.1) % 3.14, heat: 0.18 });
+        // RC3.6: Subtle translucent ground mist footprint ONLY (opaque white cubes replaced by layered VFX clouds in frame pass!)
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.020, wz, S * 0.96, [0.80, 0.86, 0.92], 0, 0.14, 0.34));
       }
     }
 
@@ -4329,6 +4329,45 @@ export class Renderer3D {
           const gc = glowMap[p.typeId] || [1, 0.8, 0.2];
           const flk = 0.52 + 0.24 * Math.sin(timeSec * 4.5 + pi * 1.7);
           this.vfx.emitFrameBillboard(pwx, pwy + 0.48, pwz, 0.88, 1, gc[0], gc[1], gc[2], flk, 0, true);
+        }
+      }
+    }
+
+    // RC3.6: Soft semi-transparent layered smoke screen clouds on state.smokeTiles (terrain stays readable through veil!)
+    if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
+      const curTurnSmoke = state.turn || 1;
+      const puffLayout = [
+        { ox: -0.34, oy: 0.46, oz: -0.26, sz: 1.48, a: 0.26, spd: 0.34, ph: 0.2 },
+        { ox:  0.32, oy: 0.52, oz:  0.24, sz: 1.54, a: 0.25, spd: -0.29, ph: 1.7 },
+        { ox: -0.18, oy: 0.86, oz:  0.28, sz: 1.66, a: 0.22, spd: 0.22, ph: 3.1 },
+        { ox:  0.22, oy: 0.92, oz: -0.22, sz: 1.62, a: 0.21, spd: -0.26, ph: 4.5 },
+        { ox:  0.00, oy: 1.18, oz:  0.02, sz: 1.78, a: 0.18, spd: 0.18, ph: 5.4 }
+      ];
+      for (let si = 0; si < state.smokeTiles.length; si++) {
+        const st = state.smokeTiles[si];
+        if (!st || (st.expiresTurn ?? curTurnSmoke) < curTurnSmoke) continue;
+        const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+        const tileSeed = st.x * 1.37 + st.y * 2.13;
+        for (let k = 0; k < puffLayout.length; k++) {
+          const pl = puffLayout[k];
+          const driftX = Math.sin(timeSec * 0.55 + tileSeed + pl.ph) * 0.14;
+          const driftZ = Math.cos(timeSec * 0.48 + tileSeed + pl.ph * 1.2) * 0.14;
+          const bobY = Math.sin(timeSec * 0.72 + tileSeed + pl.ph) * 0.06;
+          const rot = timeSec * pl.spd + tileSeed + pl.ph;
+          const shade = 0.84 + (k % 2) * 0.05;
+          this.vfx.emitFrameBillboard(
+            swx + pl.ox + driftX,
+            swy + pl.oy + bobY,
+            swz + pl.oz + driftZ,
+            pl.sz,
+            0, // QUAD_UV[0]: soft billowing smoke puff
+            shade,
+            shade + 0.03,
+            shade + 0.06,
+            pl.a,
+            rot,
+            false // alpha-blended translucent pass
+          );
         }
       }
     }

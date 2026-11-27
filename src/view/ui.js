@@ -605,12 +605,13 @@ export class UIManager {
       btn.innerHTML = `
         <span class="opd-top"><span class="opd-name">${t(lang, def.nameKey)}</span></span>
         <span class="opd-summary">${t(lang, def.summaryKey)}</span>
+        <span class="opd-desc">${t(lang, def.descKey)}</span>
       `;
     }
   }
 
   /**
-   * Concise Pre-Battle Ops Staff Tactical Card (1-click or Space/Enter launch).
+   * Concise Pre-Battle Ops Staff Tactical Card (RC3.6: Objective + 3 simplified difficulty cards + Start).
    */
   showOpsBriefing(state) {
     const modal = this._el('ops-brief-modal');
@@ -623,12 +624,17 @@ export class UIManager {
     const wDef = WEATHER[state.weather] || WEATHER.clear;
     const tdDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
 
-    this._el('ops-kicker').textContent = t(lang, 'ops.header');
-    this._el('ops-title').textContent = t(lang, sc.nameKey);
-    this._el('ops-badge').textContent = `${t(lang, tdDef.nameKey)} • ${t(lang, wDef.nameKey)}`;
+    const kickerEl = this._el('ops-kicker');
+    if (kickerEl) kickerEl.textContent = t(lang, 'ops.header');
+    const titleEl = this._el('ops-title');
+    if (titleEl) titleEl.textContent = t(lang, sc.nameKey);
+    const badgeEl = this._el('ops-badge');
+    if (badgeEl) badgeEl.textContent = `${t(lang, tdDef.nameKey)} · ${t(lang, wDef.nameKey)}`;
 
-    this._el('ops-weather-lbl').textContent = t(lang, 'ops.weather_vis');
-    this._el('ops-weather-val').textContent = `${t(lang, tdDef.nameKey)} — ${t(lang, wDef.descKey)}`;
+    const objLbl = this._el('ops-obj-lbl');
+    if (objLbl) objLbl.textContent = t(lang, 'ops.objective');
+    const objVal = this._el('ops-obj-val');
+    if (objVal) objVal.textContent = t(lang, sc.objKey);
 
     const diffCard = this._el('ops-diff-card');
     const isTut = Boolean(sc.isTutorial || sc.isPuzzle || sc.id === 'training_ground');
@@ -638,37 +644,13 @@ export class UIManager {
         const activeOpDiff = state.operationDifficulty || this.briefOperationDifficulty || 'advantage';
         this.briefOperationDifficulty = activeOpDiff;
         const lbl = this._el('ops-diff-lbl');
-        const note = this._el('ops-diff-note');
         if (lbl) lbl.textContent = t(lang, 'opdiff.title');
-        if (note) note.textContent = t(lang, 'opdiff.note');
         this._renderOpDiffCards('ops-diff', activeOpDiff, lang);
       }
     }
 
-    // Auto-scan live sector threats from map + enemy force composition (read-only!)
-    const threats = [];
-    const enemies = (state.units || []).filter((u) => u.team === 'enemy' && u.alive);
-    if (enemies.some((u) => u.typeId === 'tnk' || u.typeId === 'apc')) threats.push('ops.threat.armor');
-    if (enemies.some((u) => u.typeId === 'ew')) threats.push('ops.threat.ew');
-    if (sc.mapGen === 'river') threats.push('ops.threat.river');
-    if (sc.mapGen === 'urban' || sc.mapGen === 'siege' || sc.mapGen === 'industrial') threats.push('ops.threat.urban');
-    if (state.timeOfDay === 'night' || state.timeOfDay === 'dusk') threats.push('ops.threat.night');
-    const hasMines = (state.grid || []).some((row) => row.some((tile) => tile?.type === 'minefield'));
-    if (hasMines) threats.push('ops.threat.mines');
-    if (!threats.length) threats.push('ops.threat.armor');
-
-    this._el('ops-threats-lbl').textContent = t(lang, 'ops.threats');
-    this._el('ops-threats-list').innerHTML = threats
-      .map((k) => `<span class="tag tag-red">${t(lang, k)}</span>`)
-      .join('');
-
-    this._el('ops-obj-lbl').textContent = t(lang, 'ops.objective');
-    this._el('ops-obj-val').textContent = t(lang, sc.objKey);
-
-    this._el('ops-first-lbl').textContent = t(lang, 'ops.first_turns');
-    this._el('ops-first-val').textContent = t(lang, sc.tipsKey);
-
-    this._el('ops-start-btn').textContent = t(lang, 'ops.start_btn');
+    const startBtn = this._el('ops-start-btn');
+    if (startBtn) startBtn.textContent = t(lang, 'ops.start_btn');
     modal.classList.remove('hidden');
   }
 
@@ -2815,16 +2797,6 @@ export class UIManager {
       testStepBtn.textContent = t(lang, 'testbar.step');
       testStepBtn.disabled = Boolean(state.over || uiState.aiRunning);
     }
-    const recBtn = this._el('btn-record-run');
-    if (recBtn) {
-      const recOn = Boolean(uiState.recordingActive);
-      const sec = Math.max(0, Math.floor(Number(uiState.recordingSeconds) || 0));
-      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-      const ss = String(sec % 60).padStart(2, '0');
-      recBtn.textContent = recOn ? t(lang, 'record.stop', { time: `${mm}:${ss}` }) : t(lang, 'record.start');
-      recBtn.classList.toggle('is-recording', recOn);
-      recBtn.setAttribute('aria-pressed', String(recOn));
-    }
     if (abDocSel) {
       const optU = this._el('opt-ab-urban');
       const optD = this._el('opt-ab-drone');
@@ -3479,6 +3451,7 @@ export class UIManager {
       btn.classList.toggle('hq-ready', isReady);
       btn.classList.remove('hq-tact-locked');
       btn.dataset.hotkey = hk;
+      btn.title = t(lang, `hq.${def.id}.tooltip`);
       btn.innerHTML = `
         <div class="hq-btn-top">
           <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
@@ -3866,15 +3839,30 @@ export class UIManager {
       const isHeld = Boolean(
         heldSet instanceof Set ? heldSet.has(u.uid) : (Array.isArray(heldSet) && heldSet.includes(u.uid))
       );
+      const isAirDrone = Boolean(
+        def.chassis === 'air_low' ||
+        def.chassis === 'air_high' ||
+        u.typeId === 'rec' ||
+        u.typeId === 'uav' ||
+        u.typeId === 'fpv' ||
+        u.typeId === 'fpv_fiber' ||
+        u.typeId === 'bmb' ||
+        u.typeId === 'aid'
+      );
       const idleRecAct = previewIdleRecovery(u, state);
       const holdForecast = describeHoldRecoveryForecast(u, state, idleRecAct);
       const holdShortTxt = t(lang, holdForecast.shortKey, holdForecast.shortParams || {});
-      const holdTooltipTxt = t(lang, holdForecast.tooltipKey, holdForecast.tooltipParams || {});
-      const baseHoldLabel = t(lang, isHeld ? 'action.hold_done' : 'action.hold_position');
+      const holdTooltipTxt = isAirDrone
+        ? t(lang, 'recovery.drone_hold_sub')
+        : t(lang, holdForecast.tooltipKey, holdForecast.tooltipParams || {});
+      const holdKey = isAirDrone
+        ? (isHeld ? 'action.drone_hold_done' : 'action.drone_hold')
+        : (isHeld ? 'action.hold_done' : 'action.hold_position');
+      const baseHoldLabel = t(lang, holdKey);
       actions.push({
         id: 'hold_position',
-        labelKey: isHeld ? 'action.hold_done' : 'action.hold_position',
-        labelText: `${baseHoldLabel} (${holdShortTxt})`,
+        labelKey: holdKey,
+        labelText: isAirDrone ? baseHoldLabel : `${baseHoldLabel} (${holdShortTxt})`,
         tooltipText: `${baseHoldLabel} (${holdTooltipTxt})`,
         cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
       });
@@ -5276,10 +5264,6 @@ export class UIManager {
     this._el('btn-test-step')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onTestStepOnce?.();
-    });
-    this._el('btn-record-run')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onToggleRunRecording?.();
     });
     this._el('select-autobattle-doc')?.addEventListener('change', (e) => {
       this.handlers.onUiClick?.();
