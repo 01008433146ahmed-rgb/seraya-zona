@@ -1742,39 +1742,43 @@ export class SoundEngine {
 
     const softUav = Boolean(opts && opts.softUav);
     const now = ctx.currentTime;
-    const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-    const gain = ctx.createGain();
-    if (softUav) {
-      // Step 9: Soft damped relay click for FPV (Оптоволокно) / UAV selection (zero sharp high-freq chirp)
-      const lpf = ctx.createBiquadFilter();
-      lpf.type = 'lowpass';
-      lpf.frequency.setValueAtTime(720, now);
-      lpf.Q.value = 0.7;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(420, now);
-      osc.frequency.exponentialRampToValueAtTime(255, now + 0.032);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.036, now + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
-      osc.connect(lpf);
-      lpf.connect(gain);
-      gain.connect(this.uiBus || this.sfxBus);
-      osc.start(now);
-      osc.stop(now + 0.04);
-      return true;
+    const bus = this.uiBus || this.sfxBus;
+
+    // RC4.1 Dry tactical radio-switch / damped metallic detent click (zero cartoonish pitch-bend bloop!)
+    if (this.noiseBuffer) {
+      const clickNoise = this._track(ctx.createBufferSource(), this._sfxNodes);
+      clickNoise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(softUav ? 1680 : 2350, now);
+      bp.Q.value = softUav ? 3.2 : 4.4;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0008, now);
+      ng.gain.linearRampToValueAtTime(softUav ? 0.042 : 0.068, now + 0.0018);
+      ng.gain.exponentialRampToValueAtTime(0.0006, now + (softUav ? 0.016 : 0.020));
+      clickNoise.connect(bp);
+      bp.connect(ng);
+      ng.connect(bus);
+      clickNoise.start(now, softUav ? 0.14 : 0.04, 0.028);
     }
 
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(980, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.038);
-
-    gain.gain.setValueAtTime(0.072, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
-
-    osc.connect(gain);
-    gain.connect(this.uiBus || this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.045);
+    // Damped mechanical switch body detent (muted low metallic thock, 14 ms)
+    const body = this._track(ctx.createOscillator(), this._sfxNodes);
+    const lpf = ctx.createBiquadFilter();
+    const bg = ctx.createGain();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(softUav ? 210 : 275, now);
+    body.frequency.exponentialRampToValueAtTime(softUav ? 140 : 175, now + 0.013);
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(760, now);
+    bg.gain.setValueAtTime(0.0008, now);
+    bg.gain.linearRampToValueAtTime(softUav ? 0.026 : 0.036, now + 0.002);
+    bg.gain.exponentialRampToValueAtTime(0.0006, now + 0.018);
+    body.connect(lpf);
+    lpf.connect(bg);
+    bg.connect(bus);
+    body.start(now);
+    body.stop(now + 0.022);
     return true;
   }
 
@@ -1813,33 +1817,36 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const bus = this.radioBus || this.sfxBus;
 
-    const clk = this._track(ctx.createOscillator(), this._sfxNodes);
-    const cg = ctx.createGain();
-    clk.type = 'square';
-    clk.frequency.setValueAtTime(1920, now);
-    clk.frequency.exponentialRampToValueAtTime(640, now + 0.016);
-    cg.gain.setValueAtTime(0.055, now);
-    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
-    clk.connect(cg);
-    cg.connect(bus);
-    clk.start(now);
-    clk.stop(now + 0.02);
-
+    // RC4.1 Dry dual-tap military VHF PTT switch click (zero arcade square-wave chirp!)
     if (this.noiseBuffer) {
+      const tap = this._track(ctx.createBufferSource(), this._sfxNodes);
+      tap.buffer = this.noiseBuffer;
+      const tbp = ctx.createBiquadFilter();
+      tbp.type = 'bandpass';
+      tbp.frequency.value = 2850;
+      tbp.Q.value = 4.6;
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0008, now);
+      tg.gain.linearRampToValueAtTime(0.056, now + 0.0015);
+      tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.015);
+      tap.connect(tbp);
+      tbp.connect(tg);
+      tg.connect(bus);
+      tap.start(now, 0.08, 0.02);
+
       const n = this._track(ctx.createBufferSource(), this._sfxNodes);
       n.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 2250;
-      bp.Q.value = 3.8;
+      bp.frequency.value = 2150;
+      bp.Q.value = 3.6;
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.042, now + 0.012);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      ng.gain.setValueAtTime(0.038, now + 0.014);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
       n.connect(bp);
       bp.connect(ng);
       ng.connect(bus);
-      n.start(now + 0.012);
-      n.stop(now + 0.06);
+      n.start(now + 0.014, 0.22, 0.044);
     }
   }
 
@@ -2171,24 +2178,29 @@ export class SoundEngine {
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
-    // Pin pull scrape + sharp dual mechanical sear click
-    const clicks = [
-      [0.00, 2650, 1480, 0.085],
-      [0.075, 3200, 1920, 0.110],
-      [0.145, 1180, 620, 0.075]
+    // RC4.1 Dry metallic pin-pull scrape + damped steel fuze click (zero square-wave arcade bloop!)
+    const taps = [
+      [0.00, 2900, 0.085, 0.024],
+      [0.08, 3450, 0.095, 0.020],
+      [0.15, 1650, 0.075, 0.032]
     ];
-    for (const [dt, f0, f1, gVal] of clicks) {
-      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-      const g = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(f0, now + dt);
-      osc.frequency.exponentialRampToValueAtTime(f1, now + dt + 0.022);
-      g.gain.setValueAtTime(gVal, now + dt);
-      g.gain.exponentialRampToValueAtTime(0.0008, now + dt + 0.028);
-      osc.connect(g);
-      g.connect(out);
-      osc.start(now + dt);
-      osc.stop(now + dt + 0.032);
+    for (const [dt, freq, gVal, dur] of taps) {
+      if (this.noiseBuffer) {
+        const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(freq, now + dt);
+        bp.Q.value = 5.2;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0008, now + dt);
+        g.gain.linearRampToValueAtTime(gVal, now + dt + 0.002);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + dt + dur);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        src.start(now + dt, dt * 1.3, dur + 0.01);
+      }
     }
     return true;
   }
@@ -2829,21 +2841,40 @@ export class SoundEngine {
     sub.stop(startTime + dur + 0.02);
   }
 
-  /** @private */
+  /** @private RC4.1 Dry RF static jammer interference burst (zero arcade laser zap!) */
   _playEmpZap(startTime, pan = 0) {
     const ctx = this.ctx;
     const out = this._panned(this.sfxBus, pan, startTime);
-    const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(1400, startTime);
-    osc.frequency.exponentialRampToValueAtTime(160, startTime + 0.22);
-    gain.gain.setValueAtTime(0.11, startTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.24);
-    osc.connect(gain);
-    gain.connect(out);
-    osc.start(startTime);
-    osc.stop(startTime + 0.25);
+    if (this.noiseBuffer) {
+      const n = this._track(ctx.createBufferSource(), this._sfxNodes);
+      n.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650, startTime);
+      bp.Q.value = 3.2;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, startTime);
+      ng.gain.linearRampToValueAtTime(0.095, startTime + 0.008);
+      ng.gain.exponentialRampToValueAtTime(0.001, startTime + 0.14);
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      n.start(startTime, 0.31, 0.16);
+    }
+    const hum = this._track(ctx.createOscillator(), this._sfxNodes);
+    const lpf = ctx.createBiquadFilter();
+    const hg = ctx.createGain();
+    hum.type = 'triangle';
+    hum.frequency.setValueAtTime(102, startTime);
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 260;
+    hg.gain.setValueAtTime(0.055, startTime);
+    hg.gain.exponentialRampToValueAtTime(0.001, startTime + 0.15);
+    hum.connect(lpf);
+    lpf.connect(hg);
+    hg.connect(out);
+    hum.start(startTime);
+    hum.stop(startTime + 0.16);
   }
 
   // ═══════════════════════════════════════════════════════════════════════

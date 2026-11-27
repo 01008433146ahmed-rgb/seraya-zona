@@ -226,6 +226,7 @@ export const DEFAULT_SETTINGS = {
   impactCutawayEnabled: false,
   moveCamMode: 'mini_film',
   smartHqAuto: true,
+  animSpeed: 1,
   buildingCutawayMode: 'auto',
   conveyorMode: 'strict',
   devUnlockFreeBattle: false
@@ -285,6 +286,9 @@ function sanitizeProfile(raw) {
       out.settings.moveCamMode = s.moveCamMode;
     }
     if (typeof s.smartHqAuto === 'boolean') out.settings.smartHqAuto = s.smartHqAuto;
+    if (s.animSpeed === 1 || s.animSpeed === 1.5 || s.animSpeed === 2) {
+      out.settings.animSpeed = s.animSpeed;
+    }
     if (s.buildingCutawayMode === 'auto' || s.buildingCutawayMode === 'always_low' || s.buildingCutawayMode === 'full') {
       out.settings.buildingCutawayMode = s.buildingCutawayMode;
     }

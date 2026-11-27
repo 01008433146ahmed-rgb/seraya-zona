@@ -236,6 +236,7 @@ export class GameLoop {
       impactCutawayEnabled: saved.impactCutawayEnabled === true,
       moveCamMode: saved.moveCamMode || 'hq',
       smartHqAuto: saved.smartHqAuto !== false,
+      animSpeed: saved.animSpeed === 1.5 || saved.animSpeed === 2 ? saved.animSpeed : 1,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
       recommendedReconTile: null,
@@ -318,8 +319,16 @@ export class GameLoop {
       }),
       onOpenSettings: () => {
         this.ui._lastGfxMode = this.uiState.graphicsMode || this._savedGfxMode || '3d';
-        this.ui.showSettingsModal(this.ui._lastGfxMode, this.uiState.moveCamMode || 'mini_film');
+        this.ui.showSettingsModal(this.ui._lastGfxMode, this.uiState.moveCamMode || 'mini_film', {
+          animSpeed: this.uiState.animSpeed || 1,
+          autoCycleUnit: this.uiState.autoCycleUnit !== false,
+          smartHqAuto: this.uiState.smartHqAuto !== false,
+          guideEnabled: this.uiState.guideEnabled !== false,
+          masterVol: soundEngine.masterVolume ?? 0.85,
+          radioVol: soundEngine.radioVolume ?? 0.90
+        });
       },
+      onSetAnimSpeed: (spd) => this.setAnimSpeed(spd),
       onSetGraphicsMode: (mode) => this.setGraphicsMode(mode),
       onSetMoveCamMode: (mode) => this.setMoveCamMode(mode),
       onCycleMoveCamMode: () => this.cycleMoveCamMode(),
@@ -686,6 +695,11 @@ export class GameLoop {
     if (startLead) {
       this.panToUnitWithRadius(startLead, [], true);
     }
+    // RC4.1 Instant Frame-1 Render: snap 3D camera & render immediately so all visible 2D unit badges appear with ZERO delay!
+    if (this.uiState.graphicsMode === '3d' && this.renderer?.renderer3d?.camera) {
+      this.renderer.renderer3d.camera.snapToGoal(this.renderer.viewW || 866, this.renderer.viewH || 676);
+    }
+    this.renderer?.render?.(this.state, this.uiState);
     if (wantOpsBrief) {
       this.ui.showOpsBriefing?.(this.state);
     } else {
@@ -818,12 +832,33 @@ export class GameLoop {
     return next;
   }
 
+  _syncSettingsModalState() {
+    this.ui.syncSettingsModal?.(this.ui._lastGfxMode || this.uiState.graphicsMode || '3d', this.uiState.moveCamMode || 'mini_film', {
+      animSpeed: this.uiState.animSpeed || 1,
+      autoCycleUnit: this.uiState.autoCycleUnit !== false,
+      smartHqAuto: this.uiState.smartHqAuto !== false,
+      guideEnabled: this.uiState.guideEnabled !== false,
+      masterVol: soundEngine.masterVolume ?? 0.85,
+      radioVol: soundEngine.radioVolume ?? 0.90
+    });
+  }
+
+  setAnimSpeed(spd) {
+    const val = spd === 1.5 || spd === 2 ? spd : 1;
+    this.uiState.animSpeed = val;
+    this.profile = updateSavedSettings({ animSpeed: val });
+    soundEngine.playRadioClick();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    this._syncSettingsModalState();
+  }
+
   toggleAutoCycle() {
     this.uiState.autoCycleUnit = this.uiState.autoCycleUnit === false;
     this.profile = updateSavedSettings({ autoCycleUnit: this.uiState.autoCycleUnit });
     soundEngine.playRadioClick();
     if (!this.uiState.autoCycleUnit) this._cancelAutoCycleTimer();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+    this._syncSettingsModalState();
   }
 
   toggleDuelCam() {
@@ -1509,6 +1544,7 @@ export class GameLoop {
       this._computeGuideStep();
       this.ui.updateHud(this.state, this.uiState);
     }
+    this._syncSettingsModalState();
   }
 
   toggleGuide() {
@@ -1522,6 +1558,7 @@ export class GameLoop {
       this._computeGuideStep();
     }
     if (this.state) this.ui.updateHud(this.state, this.uiState);
+    this._syncSettingsModalState();
   }
 
   _getReadyMobilePlayerUnits(s) {
@@ -3188,6 +3225,7 @@ export class GameLoop {
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
     }
+    this._syncSettingsModalState();
   }
 
   deployVanguardToCover() {

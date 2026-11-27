@@ -1042,11 +1042,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const solid = new MeshBuilder3D();
   const water = new MeshBuilder3D();
   const foliage = new MeshBuilder3D();
+  const steppeGrid = new MeshBuilder3D();
   const buildings = [];
   const canopyObstacles = [];
   const fireAnchors = [];
   if (!state || !state.grid) {
-    return { solid: solid.build(), water: water.build(), foliage: foliage.build(), buildings, canopyObstacles, fireAnchors };
+    return {
+      solid: solid.build(),
+      water: water.build(),
+      foliage: foliage.build(),
+      steppeGrid: steppeGrid.build(),
+      sampleGroundY: null,
+      buildings,
+      canopyObstacles,
+      fireAnchors
+    };
   }
 
   const W = state.width;
@@ -1862,18 +1872,52 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
+        if (isOpenSector) {
+          // RC4.1 Steppe Obstacle Clarity: concrete slab rubble barricade & anti-tank rebar wall
+          solid.addBox(cx + 0.36, groundY + 0.24, cz - 0.32, 0.72, 0.44, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
+          addFbsBlock3D(solid, cx - 0.42, groundY, cz + 0.44, 0.22);
+        }
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
         addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
+        if (isOpenSector && !tile.felledTrees) {
+          // RC4.1 Steppe Windbreak Embankment: unmistakable shelterbelt earth berm + fallen timber barrier for armor!
+          const bermCol = shadeCol(pal.dirt, 0.78);
+          const logCol = [0.22, 0.16, 0.11];
+          const rockCol = [0.31, 0.31, 0.29];
+          solid.addBox(cx, groundY + 0.12, cz, 1.62, 0.24, 0.56, bermCol, { taperTopX: 0.78, taperTopZ: 0.48, rotY: (gx + gy) % 2 === 0 ? 0.12 : -0.14, spec: 0.06 });
+          solid.addCylinder(cx - 0.18, groundY + 0.22, cz + 0.28, 0.055, 0.072, 1.38, 'x', 6, logCol, { rotY: 0.22, rotZ: 0.05, spec: 0.08 });
+          solid.addCylinder(cx + 0.14, groundY + 0.20, cz - 0.26, 0.048, 0.064, 1.24, 'x', 6, shadeCol(logCol, 0.88), { rotY: -0.28, spec: 0.08 });
+          solid.addSmoothEllipsoid(cx + 0.54, groundY + 0.12, cz + 0.38, 0.22, 0.14, 0.18, rockCol, { rings: 4, segs: 6, spec: 0.12 });
+          solid.addSmoothEllipsoid(cx - 0.56, groundY + 0.11, cz - 0.34, 0.20, 0.13, 0.16, shadeCol(rockCol, 0.88), { rings: 4, segs: 6, spec: 0.12 });
+        }
         if (!tile.felledTrees) {
           canopyObstacles.push({ gx, gy, wx: cx, wy: groundY, wz: cz, fullHeight: 1.85, tileType: 'forest' });
         }
       } else if (tType === 'trench') {
         addTrench3D(solid, cx, groundY, cz, pal);
+        if (isOpenSector) {
+          // RC4.1 Steppe Anti-Tank Trench & Berm: raised earthwork parapet + steel Czech hedgehogs blocking vehicles
+          solid.addBox(cx, groundY + 0.18, cz + 0.58, 1.68, 0.32, 0.34, shadeCol(pal.dirt, 0.76), { taperTopZ: 0.42, rotY: 0.18, spec: 0.06 });
+          addCzechHedgehog(solid, cx - 0.62, sampleGroundY(cx - 0.62, cz + 0.54), cz + 0.54);
+          addCzechHedgehog(solid, cx + 0.62, sampleGroundY(cx + 0.62, cz - 0.54), cz - 0.54);
+        }
       } else if (tType === 'crater') {
         addCrater3D(solid, cx, groundY, cz, pal, null);
       } else if (tType === 'bunker') {
         addFieldBunker3D(solid, cx, groundY, cz);
+        if (isOpenSector) {
+          // RC4.1 Steppe Fortified Strongpoint: concrete dragon's teeth + frontal anti-tank hedgehogs
+          const toothCol = [0.46, 0.46, 0.44];
+          for (const txOff of [-0.66, -0.22, 0.22, 0.66]) {
+            const tx = cx + txOff;
+            const tz = cz + 0.78;
+            const ty = sampleGroundY(tx, tz);
+            solid.addBox(tx, ty + 0.18, tz, 0.26, 0.36, 0.26, toothCol, { taperTopX: 0.16, taperTopZ: 0.16, spec: 0.18 });
+          }
+          addCzechHedgehog(solid, cx - 0.76, sampleGroundY(cx - 0.76, cz - 0.64), cz - 0.64);
+          addCzechHedgehog(solid, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.64), cz - 0.64);
+        }
         canopyObstacles.push({ gx, gy, wx: cx, wy: groundY, wz: cz, fullHeight: 0.95, tileType: 'bunker' });
       } else if (tType === 'minefield') {
         // High-visibility 3D anti-tank mine cluster (5 TM-62 discs + bright crimson/amber fuse caps + twin hazard stakes!)
@@ -1897,6 +1941,13 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           solid.addBox(cx + sx + 0.14, sy + 0.58, cz + sz, 0.28, 0.18, 0.03, [0.95, 0.18, 0.14], { spec: 0.24, heat: 0.95 });
         }
       } else if (tType === 'grass') {
+        if (isOpenSector && elev >= 2 && (gx + gy) % 2 === 0) {
+          // Subtle limestone ridge outcrop on elevated steppe crests so elevation folds read cleanly
+          const rx = cx + (rng() - 0.5) * 0.70;
+          const rz = cz + (rng() - 0.5) * 0.70;
+          const ry = sampleGroundY(rx, rz);
+          solid.addSmoothEllipsoid(rx, ry + 0.09, rz, 0.28, 0.14, 0.22, [0.36, 0.36, 0.33], { rings: 4, segs: 6, spec: 0.14 });
+        }
         if (weather === 'mud_thaw' && rng() < 0.22) {
           const px = cx + (rng() - 0.5) * 0.85;
           const pz = cz + (rng() - 0.5) * 0.85;
@@ -1915,6 +1966,59 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
+  // RC4.1 Continuous Terrain-Conforming Tactical Cell Grid for Steppe Breakthrough (`free_battle`):
+  // Subdivided at every SUB=3 heightmap step so lines ride cleanly over rolling hills & dirt tracks with ZERO breaks!
+  if (isOpenSector) {
+    const gridColLine = [0.76, 0.86, 0.78];
+    const gridAlpha = 0.28;
+    const hw = 0.022;
+    const gridYAt = (wx, wz) => {
+      const gx0 = Math.max(0, Math.min(W - 1, Math.floor(wx / S)));
+      const gy0 = Math.max(0, Math.min(H - 1, Math.floor(wz / S)));
+      const t = state.grid[gy0]?.[gx0]?.type;
+      const roadBoost = t === 'road' ? 0.068 : 0.022;
+      return sampleGroundY(wx, wz) + roadBoost + 0.045;
+    };
+    // Vertical grid lines (along Z) at each tile boundary gx = 0..W
+    for (let gx = 0; gx <= W; gx++) {
+      const x = gx * S;
+      for (let iz = 0; iz < NZ - 1; iz++) {
+        const z0 = iz * step;
+        const z1 = (iz + 1) * step;
+        const y0 = gridYAt(x, z0);
+        const y1 = gridYAt(x, z1);
+        steppeGrid.addQuad(
+          [x - hw, y0, z0],
+          [x + hw, y0, z0],
+          [x + hw, y1, z1],
+          [x - hw, y1, z1],
+          gridColLine,
+          0,
+          gridAlpha
+        );
+      }
+    }
+    // Horizontal grid lines (along X) at each tile boundary gy = 0..H
+    for (let gy = 0; gy <= H; gy++) {
+      const z = gy * S;
+      for (let ix = 0; ix < NX - 1; ix++) {
+        const x0 = ix * step;
+        const x1 = (ix + 1) * step;
+        const y0 = gridYAt(x0, z);
+        const y1 = gridYAt(x1, z);
+        steppeGrid.addQuad(
+          [x0, y0, z + hw],
+          [x1, y1, z + hw],
+          [x1, y1, z - hw],
+          [x0, y0, z - hw],
+          gridColLine,
+          0,
+          gridAlpha
+        );
+      }
+    }
+  }
+
   // Suppress ambient black smoke plumes near northern buildings/ruins (reserve smoke strictly for live battle wrecks & hits)
   const ambientWisps = [];
   const ambientGlows = fireAnchors.filter((f) => f && !f.smoke).slice(0, 6);
@@ -1922,6 +2026,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     solid: solid.build(),
     water: water.build(),
     foliage: foliage.build(),
+    steppeGrid: steppeGrid.build(),
+    sampleGroundY,
     buildings,
     canopyObstacles,
     fireAnchors: [...ambientWisps, ...ambientGlows],
@@ -1931,7 +2037,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       urbanRoadMarkings: !isOpenSector,
       roadStyle: isOpenSector ? 'steppe_dirt' : 'urban_asphalt',
       buildingStyle: isOpenSector ? 'steppe_rural' : 'urban_city',
-      maxBuildingFloors: maxBuildingFloorsObserved
+      maxBuildingFloors: maxBuildingFloorsObserved,
+      hasContinuousSteppeGrid: isOpenSector
     }
   };
 }
@@ -2003,24 +2110,77 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   return mb.build();
 }
 
-export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85) {
+export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85, sampleYFn = null) {
   const mb = new MeshBuilder3D();
   const h = size * 0.47;
-  const y = topY + 0.052;
+  const yAt = sampleYFn
+    ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
+    : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
   if (fillAlpha > 0.01) {
-    mb.addQuad(
-      [cx - h, y, cz + h], [cx + h, y, cz + h], [cx + h, y, cz - h], [cx - h, y, cz - h],
-      col,
-      patternMode,
-      fillAlpha
-    );
+    if (sampleYFn) {
+      // 2x2 terrain-conforming sub-quads so sloped steppe hills NEVER poke through tile overlays!
+      const xs = [cx - h, cx, cx + h];
+      const zs = [cz - h, cz, cz + h];
+      for (let iz = 0; iz < 2; iz++) {
+        for (let ix = 0; ix < 2; ix++) {
+          const x0 = xs[ix], x1 = xs[ix + 1];
+          const z0 = zs[iz], z1 = zs[iz + 1];
+          mb.addQuad(
+            [x0, yAt(x0, z1, 0.0), z1],
+            [x1, yAt(x1, z1, 0.0), z1],
+            [x1, yAt(x1, z0, 0.0), z0],
+            [x0, yAt(x0, z0, 0.0), z0],
+            col,
+            patternMode,
+            fillAlpha
+          );
+        }
+      }
+    } else {
+      const y = topY + 0.052;
+      mb.addQuad(
+        [cx - h, y, cz + h], [cx + h, y, cz + h], [cx + h, y, cz - h], [cx - h, y, cz - h],
+        col,
+        patternMode,
+        fillAlpha
+      );
+    }
   }
   if (borderAlpha > 0.01) {
     const bw = 0.085;
-    const yb = y + 0.012;
     const h2 = h + 0.02;
     const addEdge = (x0, z0, x1, z1) => {
-      mb.addQuad([x0, yb, z1], [x1, yb, z1], [x1, yb, z0], [x0, yb, z0], col, patternMode === 1 ? 1 : 0, borderAlpha);
+      if (sampleYFn) {
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const horiz = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+        if (horiz) {
+          mb.addQuad(
+            [x0, yAt(x0, z1, 0.014), z1], [mx, yAt(mx, z1, 0.014), z1],
+            [mx, yAt(mx, z0, 0.014), z0], [x0, yAt(x0, z0, 0.014), z0],
+            col, patternMode === 1 ? 1 : 0, borderAlpha
+          );
+          mb.addQuad(
+            [mx, yAt(mx, z1, 0.014), z1], [x1, yAt(x1, z1, 0.014), z1],
+            [x1, yAt(x1, z0, 0.014), z0], [mx, yAt(mx, z0, 0.014), z0],
+            col, patternMode === 1 ? 1 : 0, borderAlpha
+          );
+        } else {
+          mb.addQuad(
+            [x0, yAt(x0, mz, 0.014), mz], [x1, yAt(x1, mz, 0.014), mz],
+            [x1, yAt(x1, z0, 0.014), z0], [x0, yAt(x0, z0, 0.014), z0],
+            col, patternMode === 1 ? 1 : 0, borderAlpha
+          );
+          mb.addQuad(
+            [x0, yAt(x0, z1, 0.014), z1], [x1, yAt(x1, z1, 0.014), z1],
+            [x1, yAt(x1, mz, 0.014), mz], [x0, yAt(x0, mz, 0.014), mz],
+            col, patternMode === 1 ? 1 : 0, borderAlpha
+          );
+        }
+      } else {
+        const yb = topY + 0.064;
+        mb.addQuad([x0, yb, z1], [x1, yb, z1], [x1, yb, z0], [x0, yb, z0], col, patternMode === 1 ? 1 : 0, borderAlpha);
+      }
     };
     addEdge(cx - h2, cz - h2, cx + h2, cz - h2 + bw);
     addEdge(cx - h2, cz + h2 - bw, cx + h2, cz + h2);

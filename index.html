@@ -55,7 +55,7 @@
             <span id="menu-free-label">СВОБОДНЫЙ БОЙ</span>
             <span class="menu-free-lock-note hidden" id="menu-free-lock-note">Откроется после операции Бахмут</span>
           </button>
-          <button class="aaa-menu-item" id="menu-mode-hangar" type="button">
+          <button class="aaa-menu-item hidden" id="menu-mode-hangar" type="button" aria-hidden="true">
             <span id="menu-hangar-label">АНГАР ТЕХНИКИ</span>
           </button>
           <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button">
@@ -124,65 +124,53 @@
       </div>
     </section>
 
-    <!-- ═══ GRAPHICS & AUDIO SETTINGS MODAL (EU4-STYLE 3-LEVEL GRAPHICS + SOUND) ═══ -->
+    <!-- ═══ RC4.1 CLEAN OPTIONS MODAL (AUDIO, ANIMATION SPEED, AUTO-CYCLE, SMART HQ / ADVISOR) ═══ -->
     <section id="settings-modal" class="modal-backdrop hidden">
       <div class="terminal-panel settings-box">
         <div class="panel-header">
-          <h2 id="set-title">ГРАФИКА И ЗВУК</h2>
+          <h2 id="set-title">ОПЦИИ</h2>
           <button class="btn btn-sm btn-primary" id="set-close-top" type="button">×</button>
         </div>
 
         <div class="set-section">
-          <div class="set-sec-label" id="set-gfx-label"></div>
-          <div class="eu4-gfx-grid">
-            <button class="eu4-gfx-card" id="set-gfx-min" data-gfx="schematic" type="button">
-              <strong id="set-gfx-min-t">МИНИМУМ</strong>
-              <span id="set-gfx-min-d">Штабная схема 2D</span>
-            </button>
-            <button class="eu4-gfx-card" id="set-gfx-med" data-gfx="hd25d" type="button">
-              <strong id="set-gfx-med-t">СРЕДНИЙ</strong>
-              <span id="set-gfx-med-d">2.5D детализация</span>
-            </button>
-            <button class="eu4-gfx-card active" id="set-gfx-ultra" data-gfx="3d" type="button">
-              <strong id="set-gfx-ultra-t">УЛЬТРА 3D</strong>
-              <span id="set-gfx-ultra-d">Макс. детализация</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="set-section">
-          <div class="set-sec-label" id="set-movecam-label"></div>
-          <div class="eu4-gfx-grid">
-            <button class="eu4-gfx-card active" id="set-movecam-film" data-movecam="mini_film" type="button">
-              <strong id="set-movecam-film-t">МИНИ-ФИЛЬМ</strong>
-              <span id="set-movecam-film-d">Штурмы, улицы, прорывы</span>
-            </button>
-            <button class="eu4-gfx-card" id="set-movecam-assault" data-movecam="assault_only" type="button">
-              <strong id="set-movecam-assault-t">ТОЛЬКО ШТУРМ</strong>
-              <span id="set-movecam-assault-d">Здания и схроны</span>
-            </button>
-            <button class="eu4-gfx-card" id="set-movecam-hq" data-movecam="hq" type="button">
-              <strong id="set-movecam-hq-t">ШТАБ</strong>
-              <span id="set-movecam-hq-d">Вид сверху без приближения</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="set-section">
-          <div class="set-sec-label" id="set-audio-label"></div>
+          <div class="set-sec-label" id="set-audio-label">Звук и живая рация</div>
           <div class="set-audio-row">
-            <label for="set-master-vol" id="set-vol-master-lbl"></label>
+            <label for="set-master-vol" id="set-vol-master-lbl">Общая громкость</label>
             <input type="range" id="set-master-vol" min="0" max="100" value="85">
             <button class="btn btn-sm" id="set-mute-btn" type="button"></button>
           </div>
           <div class="set-audio-row">
-            <label for="set-radio-vol" id="set-vol-radio-lbl"></label>
+            <label for="set-radio-vol" id="set-vol-radio-lbl">Голос рации и эфир</label>
             <input type="range" id="set-radio-vol" min="0" max="100" value="90">
           </div>
         </div>
 
+        <div class="set-section">
+          <div class="set-sec-label" id="set-animspeed-label">Скорость анимации</div>
+          <div class="eu4-gfx-grid">
+            <button class="eu4-gfx-card active" id="set-spd-1" data-animspeed="1" type="button">
+              <strong id="set-spd-1-t">1x Обычная</strong>
+            </button>
+            <button class="eu4-gfx-card" id="set-spd-15" data-animspeed="1.5" type="button">
+              <strong id="set-spd-15-t">1.5x Быстрая</strong>
+            </button>
+            <button class="eu4-gfx-card" id="set-spd-2" data-animspeed="2" type="button">
+              <strong id="set-spd-2-t">2x Ускоренная</strong>
+            </button>
+          </div>
+        </div>
+
+        <div class="set-section">
+          <div class="set-sec-label" id="set-tactical-label">Тактика и помощь штаба</div>
+          <div class="set-toggles-grid">
+            <button class="btn btn-sm active-toggle" id="set-autocycle-btn" type="button"></button>
+            <button class="btn btn-sm btn-smart-hq active-toggle" id="set-smart-hq-btn" type="button"></button>
+            <button class="btn btn-sm active-toggle" id="set-guide-btn" type="button"></button>
+          </div>
+        </div>
+
         <div class="set-section set-lang-row">
-          <span class="set-sec-label" id="set-lang-label"></span>
+          <span class="set-sec-label" id="set-lang-label">Язык интерфейса</span>
           <button class="btn btn-cyan" id="set-lang-btn" type="button">RU / EN</button>
         </div>
 
@@ -407,51 +395,29 @@
           <div class="cmd-more-wrap">
             <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button">⚙ Опции</button>
             <div class="cmd-more-panel" id="cmd-more-panel">
-              <div class="gfx-popover-wrap" id="gfx-eu4-bar">
-                <button class="btn btn-sm btn-gfx-popover" id="btn-gfx-popover" type="button" aria-expanded="false">
-                  <svg class="btn-svg-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                  <span id="btn-gfx-popover-lbl">Графика: УЛЬТРА 3D</span>
-                  <svg class="btn-svg-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                </button>
-                <div class="gfx-popover-menu hidden" id="gfx-popover-menu" role="menu">
-                  <div class="gfx-pop-sec-label" id="gfx-pop-preset-lbl">КАЧЕСТВО ГРАФИКИ</div>
-                  <div class="gfx-pop-presets" role="group">
-                    <button class="gfx-seg" id="btn-gfx-min" data-gfx="schematic" type="button">2D</button>
-                    <button class="gfx-seg" id="btn-gfx-med" data-gfx="hd25d" type="button">2.5D</button>
-                    <button class="gfx-seg active" id="btn-gfx-ultra" data-gfx="3d" type="button">3D</button>
-                  </div>
-                  <div class="gfx-pop-sec-label" id="gfx-pop-cams-lbl">ЭКШЕН-КАМЕРЫ</div>
-                  <div class="gfx-pop-toggles">
-                    <button class="btn btn-sm active-toggle" id="gfx-pop-movecam" type="button"></button>
-                    <button class="btn btn-sm active-toggle" id="gfx-pop-duelcam" type="button"></button>
-                    <button class="btn btn-sm active-toggle" id="gfx-pop-fpv" type="button"></button>
-                  </div>
-                  <div class="gfx-pop-perf" id="gfx-live-fps">60 FPS • 16 ms</div>
+              <div class="hud-opt-sec">
+                <div class="hud-opt-row">
+                  <label for="hud-master-vol" id="hud-vol-master-lbl">Звук</label>
+                  <input type="range" id="hud-master-vol" min="0" max="100" value="85">
+                </div>
+                <div class="hud-opt-row">
+                  <label for="hud-radio-vol" id="hud-vol-radio-lbl">Рация</label>
+                  <input type="range" id="hud-radio-vol" min="0" max="100" value="90">
+                </div>
+                <button class="btn btn-sm" id="btn-mute" type="button"></button>
+              </div>
+              <div class="hud-opt-sec">
+                <div class="hud-opt-lbl" id="hud-animspeed-lbl">Скорость анимации</div>
+                <div class="hud-spd-group" role="group">
+                  <button class="btn btn-xs hud-spd-btn active" id="hud-spd-1" data-animspeed="1" type="button">1x</button>
+                  <button class="btn btn-xs hud-spd-btn" id="hud-spd-15" data-animspeed="1.5" type="button">1.5x</button>
+                  <button class="btn btn-xs hud-spd-btn" id="hud-spd-2" data-animspeed="2" type="button">2x</button>
                 </div>
               </div>
-              <button class="btn btn-sm btn-optics-top" id="btn-cam-mode-top" type="button" title="V"></button>
-              <button class="btn btn-sm btn-battle-guide" id="btn-battle-guide" type="button" title="Механика боя">
-                <svg class="btn-svg-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.4a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.7"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
-                <span id="btn-battle-guide-lbl">Механика боя</span>
-              </button>
-              <button class="btn btn-sm" id="btn-open-ops-brief" type="button">📋 Сводка / Сложность</button>
-              <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
-              <button class="btn btn-sm btn-conveyor-mode active-toggle" id="btn-conveyor-mode" type="button">Конвейер: Строгий</button>
-              <button class="btn btn-sm btn-rear-supply active-toggle" id="btn-rear-supply-toggle" type="button">🚚 Тыл: Авто</button>
-              <button class="btn btn-sm active-toggle" id="btn-beginner-mode" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="btn-flyover-toggle" type="button"></button>
               <button class="btn btn-sm active-toggle" id="btn-autocycle-toggle" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="btn-duelcam-toggle" type="button"></button>
-              <button class="btn btn-sm active-toggle" id="btn-movecam-toggle" type="button"></button>
-              <button class="btn btn-sm btn-cyan" id="btn-cam-mode" type="button"></button>
-              <button class="btn btn-sm" id="btn-pip-toggle" type="button"></button>
-              <button class="btn btn-sm" id="btn-threat" type="button"></button>
-              <button class="btn btn-sm" id="btn-supply" type="button"></button>
-              <button class="btn btn-sm" id="btn-sigint" type="button"></button>
+              <button class="btn btn-sm btn-smart-hq active-toggle" id="btn-smart-hq" type="button"></button>
+              <button class="btn btn-sm active-toggle" id="btn-guide-toggle" type="button"></button>
               <button class="btn btn-sm btn-cyan" id="btn-lang" type="button"></button>
-              <button class="btn btn-sm" id="btn-mute" type="button"></button>
-              <button class="btn btn-sm" id="btn-help" type="button"></button>
             </div>
           </div>
           <button class="btn btn-sm" id="btn-menu" type="button"></button>
@@ -489,10 +455,6 @@
           <div id="map-corner-cam" class="map-corner-cam" role="toolbar" aria-label="Map Camera">
             <button class="map-cam-ico-btn" id="btn-zoom-in" type="button" title="+">+</button>
             <button class="map-cam-ico-btn" id="btn-zoom-out" type="button" title="-">−</button>
-            <button class="map-cam-ico-btn active-toggle" id="btn-cam3d-cutaway" type="button" title="Срез крыш [X]">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 4l9 6.5"/><path d="M5 12v7h14v-7"/><line x1="2" y1="12" x2="22" y2="12" stroke-dasharray="3 2"/></svg>
-              <span class="map-cam-hk">X</span>
-            </button>
             <button class="map-cam-ico-btn" id="btn-cam3d-reset" type="button" title="Сброс камеры [C]">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
               <span class="map-cam-hk">C</span>
@@ -616,17 +578,6 @@
               <span class="ic-skip" id="impact-cutaway-skip">SPACE / CLICK</span>
             </div>
             <canvas id="impact-cutaway-canvas" width="490" height="204"></canvas>
-          </div>
-          <div id="combat-log-wrap" class="collapsed">
-            <div class="cl-header">
-              <button class="cl-toggle-btn" id="btn-combat-log-toggle" type="button">
-                <span class="cl-caret">▸</span>
-                <span id="combat-log-title">ЖУРНАЛ БОЯ / ЭФИР</span>
-                <span class="cl-count" id="combat-log-count">0</span>
-              </button>
-              <button class="btn btn-sm cl-replay-btn" id="btn-replay-strike" type="button" disabled></button>
-            </div>
-            <ul id="combat-log-list" class="cl-list"></ul>
           </div>
           <div id="center-ability-bar" class="center-ability-bar hidden" role="toolbar" aria-label="Squad Abilities"></div>
           <div id="initiative-strip" class="initiative-strip hidden" role="navigation" aria-label="5-Tact Conveyor"></div>

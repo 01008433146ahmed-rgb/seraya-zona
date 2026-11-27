@@ -803,27 +803,25 @@ export class UIManager {
 
     const titleEl = this._el('title-screen');
     const gameEl = this._el('game-screen');
-    if (options.seamless && titleEl && !titleEl.classList.contains('hidden') && gameEl) {
-      if (this._dissolveTimer) clearTimeout(this._dissolveTimer);
-      this._el('army-screen')?.classList.add('hidden');
-      gameEl.classList.remove('hidden');
-      titleEl.classList.add('fp-dissolving');
-      this._dissolveTimer = setTimeout(() => {
-        this._dissolveTimer = null;
-        titleEl.classList.add('hidden');
-        titleEl.classList.remove('fp-dissolving');
-        this._stopTitleBgAnim();
-      }, 720);
-      return;
+    if (this._dissolveTimer) {
+      clearTimeout(this._dissolveTimer);
+      this._dissolveTimer = null;
     }
+    if (titleEl) {
+      titleEl.classList.add('hidden');
+      titleEl.classList.remove('fp-dissolving');
+      this._stopTitleBgAnim();
+    }
+    this._el('army-screen')?.classList.add('hidden');
+    if (gameEl) gameEl.classList.remove('hidden');
     this._showScreen('game-screen');
   }
 
-  showSettingsModal(graphicsMode = '3d', moveCamMode = null) {
+  showSettingsModal(graphicsMode = '3d', moveCamMode = null, opts = null) {
     const modal = this._el('settings-modal');
     if (!modal) return;
     if (moveCamMode) this._lastMoveCamMode = moveCamMode;
-    this.syncSettingsModal(graphicsMode, this._lastMoveCamMode || 'mini_film');
+    this.syncSettingsModal(graphicsMode, this._lastMoveCamMode || 'mini_film', opts);
     modal.classList.remove('hidden');
   }
 
@@ -831,40 +829,66 @@ export class UIManager {
     this._el('settings-modal')?.classList.add('hidden');
   }
 
-  syncSettingsModal(graphicsMode = '3d', moveCamMode = this._lastMoveCamMode || 'mini_film') {
+  syncSettingsModal(graphicsMode = '3d', moveCamMode = this._lastMoveCamMode || 'mini_film', opts = null) {
     this._lastGfxMode = graphicsMode;
     this._lastMoveCamMode = moveCamMode;
+    if (opts && typeof opts === 'object') {
+      this._lastSettingsOpts = { ...(this._lastSettingsOpts || {}), ...opts };
+    }
+    const sOpts = this._lastSettingsOpts || {};
+    const animSpeed = Number(sOpts.animSpeed) || 1;
+    const autoCycleOn = sOpts.autoCycleUnit !== false;
+    const smartHqOn = sOpts.smartHqAuto !== false;
+    const guideOn = sOpts.guideEnabled !== false;
     const lang = this.lang;
     const setTxt = (id, text) => {
       const el = this._el(id);
       if (el) el.textContent = text;
     };
     setTxt('set-title', t(lang, 'settings.title'));
-    setTxt('set-gfx-label', t(lang, 'settings.gfx_label'));
-    setTxt('set-gfx-min-t', t(lang, 'settings.gfx_min_t'));
-    setTxt('set-gfx-min-d', t(lang, 'settings.gfx_min_d'));
-    setTxt('set-gfx-med-t', t(lang, 'settings.gfx_med_t'));
-    setTxt('set-gfx-med-d', t(lang, 'settings.gfx_med_d'));
-    setTxt('set-gfx-ultra-t', t(lang, 'settings.gfx_ultra_t'));
-    setTxt('set-gfx-ultra-d', t(lang, 'settings.gfx_ultra_d'));
-    setTxt('set-movecam-label', t(lang, 'settings.movecam_label'));
-    setTxt('set-movecam-film-t', t(lang, 'settings.movecam_film_t'));
-    setTxt('set-movecam-film-d', t(lang, 'settings.movecam_film_d'));
-    setTxt('set-movecam-assault-t', t(lang, 'settings.movecam_assault_t'));
-    setTxt('set-movecam-assault-d', t(lang, 'settings.movecam_assault_d'));
-    setTxt('set-movecam-hq-t', t(lang, 'settings.movecam_hq_t'));
-    setTxt('set-movecam-hq-d', t(lang, 'settings.movecam_hq_d'));
     setTxt('set-audio-label', t(lang, 'settings.audio_label'));
     setTxt('set-vol-master-lbl', t(lang, 'settings.vol_master'));
     setTxt('set-vol-radio-lbl', t(lang, 'settings.vol_radio'));
+    setTxt('set-animspeed-label', t(lang, 'settings.anim_speed_label'));
+    setTxt('set-spd-1-t', t(lang, 'settings.speed_1x'));
+    setTxt('set-spd-15-t', t(lang, 'settings.speed_15x'));
+    setTxt('set-spd-2-t', t(lang, 'settings.speed_2x'));
+    setTxt('set-tactical-label', t(lang, 'settings.tactical_label'));
     setTxt('set-lang-label', t(lang, 'settings.lang_label'));
     setTxt('set-close-btn', t(lang, 'settings.close'));
-    setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute_on' : 'hud.mute_off'));
-    for (const [id, mode] of [['set-gfx-min', 'schematic'], ['set-gfx-med', 'hd25d'], ['set-gfx-ultra', '3d']]) {
-      this._el(id)?.classList.toggle('active', graphicsMode === mode);
+    setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute' : 'hud.unmute'));
+    for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2]]) {
+      this._el(id)?.classList.toggle('active', Math.abs(animSpeed - spd) < 0.05);
     }
-    for (const [id, mc] of [['set-movecam-film', 'mini_film'], ['set-movecam-assault', 'assault_only'], ['set-movecam-hq', 'hq']]) {
-      this._el(id)?.classList.toggle('active', moveCamMode === mc);
+    const acBtn = this._el('set-autocycle-btn');
+    if (acBtn) {
+      acBtn.textContent = t(lang, autoCycleOn ? 'hud.autocycle_on' : 'hud.autocycle_off');
+      acBtn.classList.toggle('active-toggle', autoCycleOn);
+    }
+    const shBtn = this._el('set-smart-hq-btn');
+    if (shBtn) {
+      shBtn.textContent = t(lang, smartHqOn ? 'smart_hq.pill_on' : 'smart_hq.pill_off');
+      shBtn.classList.toggle('active-toggle', smartHqOn);
+      shBtn.classList.toggle('smart-hq-off', !smartHqOn);
+    }
+    const gdBtn = this._el('set-guide-btn');
+    if (gdBtn) {
+      gdBtn.textContent = t(lang, guideOn ? 'guide.on' : 'guide.off');
+      gdBtn.classList.toggle('active-toggle', guideOn);
+    }
+    if (Number.isFinite(sOpts.masterVol)) {
+      const mv = Math.round(sOpts.masterVol * 100);
+      const mEl = this._el('set-master-vol');
+      if (mEl) mEl.value = String(mv);
+      const hmEl = this._el('hud-master-vol');
+      if (hmEl) hmEl.value = String(mv);
+    }
+    if (Number.isFinite(sOpts.radioVol)) {
+      const rv = Math.round(sOpts.radioVol * 100);
+      const rEl = this._el('set-radio-vol');
+      if (rEl) rEl.value = String(rv);
+      const hrEl = this._el('hud-radio-vol');
+      if (hrEl) hrEl.value = String(rv);
     }
   }
 
@@ -2914,6 +2938,18 @@ export class UIManager {
       autoCycleBtn.classList.toggle('active-toggle', acOn);
     }
 
+    // RC4.1 Clean In-Battle Options sync (Audio sliders & Animation Speed 1x / 1.5x / 2x)
+    const hVolMLbl = this._el('hud-vol-master-lbl');
+    if (hVolMLbl) hVolMLbl.textContent = t(lang, 'hud.vol_master_short');
+    const hVolRLbl = this._el('hud-vol-radio-lbl');
+    if (hVolRLbl) hVolRLbl.textContent = t(lang, 'hud.vol_radio_short');
+    const hSpdLbl = this._el('hud-animspeed-lbl');
+    if (hSpdLbl) hSpdLbl.textContent = t(lang, 'hud.anim_speed_lbl');
+    const curAnimSpd = Number(uiState.animSpeed) || 1;
+    for (const [btnId, spd] of [['hud-spd-1', 1], ['hud-spd-15', 1.5], ['hud-spd-2', 2]]) {
+      this._el(btnId)?.classList.toggle('active', Math.abs(curAnimSpd - spd) < 0.05);
+    }
+
     const duelBtn = this._el('btn-duelcam-toggle');
     if (duelBtn) {
       const dcOn = uiState.duelCamEnabled === true;
@@ -2940,17 +2976,26 @@ export class UIManager {
     const threatBtn = this._el('btn-threat');
     const supplyBtn = this._el('btn-supply');
     const sigintBtn = this._el('btn-sigint');
-    threatBtn.textContent = t(lang, 'hud.threat_btn');
-    supplyBtn.textContent = t(lang, 'hud.supply_btn');
-    sigintBtn.textContent = t(lang, begOn ? 'hud.sigint_plain' : 'hud.sigint_btn');
-    sigintBtn.dataset.gloss = 'ew';
-    threatBtn.classList.toggle('active-danger', !!uiState.showThreatMap);
-    supplyBtn.classList.toggle('active-toggle', !!uiState.showSupplyLines);
-    sigintBtn.classList.toggle('active-cyan', !!uiState.showEwOverlay);
+    if (threatBtn) {
+      threatBtn.textContent = t(lang, 'hud.threat_btn');
+      threatBtn.classList.toggle('active-danger', !!uiState.showThreatMap);
+    }
+    if (supplyBtn) {
+      supplyBtn.textContent = t(lang, 'hud.supply_btn');
+      supplyBtn.classList.toggle('active-toggle', !!uiState.showSupplyLines);
+    }
+    if (sigintBtn) {
+      sigintBtn.textContent = t(lang, begOn ? 'hud.sigint_plain' : 'hud.sigint_btn');
+      sigintBtn.dataset.gloss = 'ew';
+      sigintBtn.classList.toggle('active-cyan', !!uiState.showEwOverlay);
+    }
 
-    this._el('btn-lang').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
-    this._el('btn-help').textContent = t(lang, 'hud.cheatsheet_btn');
-    this._el('btn-menu').textContent = t(lang, 'hud.menu');
+    const langBtn = this._el('btn-lang');
+    if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    const helpBtn = this._el('btn-help');
+    if (helpBtn) helpBtn.textContent = t(lang, 'hud.cheatsheet_btn');
+    const menuBtn = this._el('btn-menu');
+    if (menuBtn) menuBtn.textContent = t(lang, 'hud.menu');
     this._el('btn-zoom-in')?.setAttribute('title', t(lang, 'hud.zoom_in'));
     this._el('btn-zoom-out')?.setAttribute('title', t(lang, 'hud.zoom_out'));
     this._el('btn-cam-center')?.setAttribute('title', t(lang, 'hud.center_cam'));
@@ -4232,9 +4277,9 @@ export class UIManager {
         : `<span class="roster-ap-pill${apCur <= 0 ? ' zero' : ''}" title="${t(lang, 'homm.flask_walk')}: ${apCur}/${apMax}">${apCur}/${apMax}</span>`;
       if (!u.alive) {
         row.innerHTML = `
-          <span class="roster-dot" style="background:#444"></span>
-          <span class="roster-name roster-lost-name" style="text-decoration:line-through;opacity:0.65">${t(lang, def.nameKey)}</span>
-          <span class="roster-lost-tag" style="color:#f87171;font-size:10px;font-weight:700;letter-spacing:0.03em">${t(lang, 'hud.contact_lost')}</span>
+          <span class="roster-dot-lost" aria-hidden="true">✕</span>
+          <span class="roster-name roster-lost-name">${t(lang, def.nameKey)}</span>
+          <span class="roster-lost-badge" title="${t(lang, 'hud.unit_lost_badge')}">✕ ${t(lang, 'hud.unit_lost_badge')}</span>
         `;
       } else {
         row.innerHTML = `
@@ -5291,25 +5336,48 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onOpenSettings?.();
     });
-    for (const [id, mode] of [['set-gfx-min', 'schematic'], ['set-gfx-med', 'hd25d'], ['set-gfx-ultra', '3d']]) {
+    for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2], ['hud-spd-1', 1], ['hud-spd-15', 1.5], ['hud-spd-2', 2]]) {
       this._el(id)?.addEventListener('click', () => {
         this.handlers.onUiClick?.();
-        this.handlers.onSetGraphicsMode?.(mode);
-        this.syncSettingsModal(mode);
+        this.handlers.onSetAnimSpeed?.(spd);
+        this.syncSettingsModal(this._lastGfxMode || '3d', this._lastMoveCamMode || 'mini_film', { animSpeed: spd });
       });
     }
-    for (const [id, mc] of [['set-movecam-film', 'mini_film'], ['set-movecam-assault', 'assault_only'], ['set-movecam-hq', 'hq']]) {
-      this._el(id)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.handlers.onSetMoveCamMode?.(mc);
-        this.syncSettingsModal(this._lastGfxMode || '3d', mc);
-      });
-    }
+    this._el('set-autocycle-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoCycle?.();
+    });
+    this._el('set-smart-hq-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleSmartHq?.();
+    });
+    this._el('set-guide-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGuide?.();
+    });
     this._el('set-master-vol')?.addEventListener('input', (e) => {
-      this.handlers.onSetMasterVolume?.(Number(e.target.value) / 100);
+      const val = Number(e.target.value);
+      const hm = this._el('hud-master-vol');
+      if (hm) hm.value = String(val);
+      this.handlers.onSetMasterVolume?.(val / 100);
     });
     this._el('set-radio-vol')?.addEventListener('input', (e) => {
-      this.handlers.onSetRadioVolume?.(Number(e.target.value) / 100);
+      const val = Number(e.target.value);
+      const hr = this._el('hud-radio-vol');
+      if (hr) hr.value = String(val);
+      this.handlers.onSetRadioVolume?.(val / 100);
+    });
+    this._el('hud-master-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const sm = this._el('set-master-vol');
+      if (sm) sm.value = String(val);
+      this.handlers.onSetMasterVolume?.(val / 100);
+    });
+    this._el('hud-radio-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const sr = this._el('set-radio-vol');
+      if (sr) sr.value = String(val);
+      this.handlers.onSetRadioVolume?.(val / 100);
     });
     this._el('set-mute-btn')?.addEventListener('click', () => {
       this.handlers.onToggleMute?.();

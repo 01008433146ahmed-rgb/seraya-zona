@@ -529,40 +529,53 @@ export class TacticalAudioEngine {
   }
 
   /**
-   * 3. Critical MTO / Optics damage cockpit warning buzzer.
+   * 3. Restrained tactical hardware warning double-pip (zero arcade square buzzer).
    */
-  playCriticalAlarm({ pulses = 3 } = {}) {
+  playCriticalAlarm({ pulses = 2 } = {}) {
     const ctx = this.ensureContext();
     this.stats.alarmsPlayed++;
     if (!ctx || !this.buses) return;
 
     const now = ctx.currentTime;
-    for (let p = 0; p < pulses; p++) {
-      const t0 = now + p * 0.17;
+    const count = Math.min(3, Math.max(1, pulses));
+    for (let p = 0; p < count; p++) {
+      const t0 = now + p * 0.145;
+      if (this._noiseBuffer) {
+        const n = ctx.createBufferSource();
+        n.buffer = this._noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1850;
+        bp.Q.value = 5.5;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.001, t0);
+        ng.gain.linearRampToValueAtTime(0.085, t0 + 0.004);
+        ng.gain.exponentialRampToValueAtTime(0.001, t0 + 0.045);
+        n.connect(bp);
+        bp.connect(ng);
+        ng.connect(this.buses.sfx);
+        n.start(t0, p * 0.11, 0.055);
+      }
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(p % 2 === 0 ? 880 : 1175, t0);
-
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, t0);
       const lpf = ctx.createBiquadFilter();
       lpf.type = 'lowpass';
-      lpf.frequency.value = 2400;
-
+      lpf.frequency.value = 1600;
       g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.16, t0 + 0.012);
-      g.gain.setValueAtTime(0.16, t0 + 0.095);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
-
+      g.gain.linearRampToValueAtTime(0.065, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.065);
       osc.connect(lpf);
       lpf.connect(g);
       g.connect(this.buses.sfx);
       osc.start(t0);
-      osc.stop(t0 + 0.14);
+      osc.stop(t0 + 0.075);
     }
   }
 
   /**
-   * 4. Crisp military hardware UI relay click.
+   * 4. Dry military hardware / radio-switch UI relay click (zero cartoonish pitch bloop).
    */
   playUiClick({ variant = 'tap' } = {}) {
     const ctx = this.ensureContext();
@@ -570,18 +583,40 @@ export class TacticalAudioEngine {
     if (!ctx || !this.buses) return;
 
     const now = ctx.currentTime;
+    const centerHz = variant === 'confirm' ? 2650 : variant === 'error' ? 1150 : 2250;
+    if (this._noiseBuffer) {
+      const n = ctx.createBufferSource();
+      n.buffer = this._noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(centerHz, now);
+      bp.Q.value = variant === 'error' ? 2.6 : 4.4;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.14, now + 0.0018);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.buses.ui);
+      n.start(now, variant === 'error' ? 0.32 : 0.05, 0.03);
+    }
     const osc = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
     const g = ctx.createGain();
-    osc.type = 'triangle';
-    const baseF = variant === 'confirm' ? 1240 : variant === 'error' ? 320 : 880;
+    osc.type = 'sine';
+    const baseF = variant === 'confirm' ? 310 : variant === 'error' ? 180 : 255;
     osc.frequency.setValueAtTime(baseF, now);
-    osc.frequency.exponentialRampToValueAtTime(baseF * 0.45, now + 0.035);
-    g.gain.setValueAtTime(0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
-    osc.connect(g);
+    osc.frequency.exponentialRampToValueAtTime(baseF * 0.68, now + 0.015);
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 780;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.020);
+    osc.connect(lpf);
+    lpf.connect(g);
     g.connect(this.buses.ui);
     osc.start(now);
-    osc.stop(now + 0.048);
+    osc.stop(now + 0.024);
   }
 
   /**

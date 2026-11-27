@@ -1561,6 +1561,143 @@ async function main() {
     assert.equal(node7Rc40.launchedScenarioId, 'free_battle', `Expected free_battle launched, got ${node7Rc40.launchedScenarioId}`);
     assert.equal(node7Rc40.launchedOpDiff, 'parity', `Expected parity difficulty launched, got ${node7Rc40.launchedOpDiff}`);
 
+    // 8. RC4.1 Regression Checks: Hidden Hangar, Cleaned Options, Cleaned Bottom HUD, Dead Squad Badge, Steppe Obstacles & Grid
+    const node8Rc41 = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+
+      // 8A. Check Steppe Breakthrough (currently loaded from Node 7) continuous grid & instant frame-1 badges
+      await wait4();
+      const r3d = loop.renderer?.renderer3d;
+      const steppeHasContinuousGrid = Boolean(r3d?._lastTerrainVisualMeta?.hasContinuousSteppeGrid);
+      const steppeGridVerts = Number(r3d?._lastOverlayDepthState?.steppeGridVerts || 0);
+      const steppeOverlayVerts = Number(r3d?._lastOverlayDepthState?.groundVerts || 0);
+      const steppeFrame1Badges = Number(window.__gzDebugOverlay?.unitPlatesDrawn || window.__gzDebugOverlay?.visibleUnitBadgesCount || 0);
+
+      // 8B. Check cleaned bottom HUD (no combat log / ether, no house cutaway icon next to zoom)
+      const combatLogEl = document.getElementById('combat-log-wrap');
+      const cutawayBtnEl = document.getElementById('btn-cam3d-cutaway');
+      const bottomHudText = (document.getElementById('bottom-tactical-dock')?.textContent || '') + ' ' + (document.getElementById('initiative-strip')?.textContent || '');
+      const hasCombatLogText = /журнал боя|эфир/i.test(bottomHudText);
+
+      // 8C. Check in-battle Options (#cmd-more-panel) has no removed clutter
+      const morePanelText = document.getElementById('cmd-more-panel')?.textContent || '';
+      const forbiddenOptsRe = /тыл[ы]?:\s*авто|обл[её]т войск|камера входа|минимум|ультра\s*3d|интерфейс:\s*(полный|простой)/i;
+      const inBattleOptsHasClutter = forbiddenOptsRe.test(morePanelText);
+      const inBattleOptsHasSpeed = Boolean(document.getElementById('hud-spd-15'));
+
+      // 8D. Check dead player squad badge in "Ваши силы" (#player-roster)
+      const sampleUnit = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId !== 'hq' && u.typeId !== 'hq_bunker');
+      let deadRowBadgeText = '';
+      let deadRowHasLostLink = true;
+      let deadRowHasLineThrough = true;
+      if (sampleUnit) {
+        const prevAlive = sampleUnit.alive;
+        const prevHp = sampleUnit.hp;
+        sampleUnit.alive = false;
+        sampleUnit.hp = 0;
+        loop.ui.updateHud(loop.state, loop.uiState);
+        await wait4();
+        const deadRow = document.querySelector('#player-roster .roster-row.dead');
+        const badgeEl = deadRow?.querySelector('.roster-lost-badge');
+        deadRowBadgeText = badgeEl?.textContent?.trim() || '';
+        deadRowHasLostLink = /связь потеряна|signal lost/i.test(deadRow?.textContent || '');
+        const deadStyle = deadRow ? getComputedStyle(deadRow).textDecorationLine : '';
+        deadRowHasLineThrough = deadStyle.includes('line-through');
+        sampleUnit.alive = prevAlive;
+        sampleUnit.hp = prevHp;
+        loop.ui.updateHud(loop.state, loop.uiState);
+        await wait4();
+      }
+
+      // 8E. Return to main menu: check hidden АНГАР ТЕХНИКИ & cleaned #settings-modal
+      loop.returnToMenu();
+      await wait4();
+      const hangarBtn = document.getElementById('menu-mode-hangar');
+      const hangarHidden = Boolean(!hangarBtn || hangarBtn.classList.contains('hidden') || getComputedStyle(hangarBtn).display === 'none');
+      const visibleMenuItems = Array.from(document.querySelectorAll('#newbie-hero .aaa-menu-item'))
+        .filter((el) => !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none')
+        .map((el) => el.textContent?.trim() || '');
+      const menuHasHangarVisible = visibleMenuItems.some((txt) => /ангар|hangar/i.test(txt));
+
+      // Open main menu Options modal
+      document.getElementById('menu-settings-btn')?.click();
+      await wait4();
+      const settingsModalEl = document.getElementById('settings-modal');
+      const settingsModalVisible = Boolean(settingsModalEl && !settingsModalEl.classList.contains('hidden') && getComputedStyle(settingsModalEl).display !== 'none');
+      const settingsModalText = settingsModalEl?.textContent || '';
+      const menuOptsHasClutter = forbiddenOptsRe.test(settingsModalText);
+      const menuOptsHasRawI18nKey = /\b(?:hud|settings|set)\.[a-z0-9_]+/i.test(settingsModalText);
+      const menuOptsHasSliders = Boolean(document.getElementById('set-master-vol') && document.getElementById('set-radio-vol'));
+      const menuOptsHasToggles = Boolean(document.getElementById('set-autocycle-btn') && document.getElementById('set-smart-hq-btn') && document.getElementById('set-guide-btn'));
+      document.getElementById('set-spd-15')?.click();
+      await wait4();
+      const speedAfter15 = loop.uiState.animSpeed;
+      document.getElementById('set-spd-1')?.click();
+      await wait4();
+      const speedAfter1 = loop.uiState.animSpeed;
+      document.getElementById('set-close-btn')?.click();
+      await wait4();
+
+      // Re-launch bakhmut so final screenshot shows live battle
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+
+      return {
+        steppeHasContinuousGrid,
+        steppeGridVerts,
+        steppeOverlayVerts,
+        steppeFrame1Badges,
+        hasCombatLogEl: Boolean(combatLogEl),
+        hasCutawayBtnEl: Boolean(cutawayBtnEl),
+        hasCombatLogText,
+        inBattleOptsHasClutter,
+        inBattleOptsHasSpeed,
+        deadRowBadgeText,
+        deadRowHasLostLink,
+        deadRowHasLineThrough,
+        hangarHidden,
+        menuHasHangarVisible,
+        settingsModalVisible,
+        menuOptsHasClutter,
+        menuOptsHasRawI18nKey,
+        menuOptsHasSliders,
+        menuOptsHasToggles,
+        speedAfter15,
+        speedAfter1
+      };
+    });
+    console.log('[step6.3] 8. RC4.1 Menu/Options/HUD Cleanup & Steppe Grid:', JSON.stringify(node8Rc41));
+    assert.equal(node8Rc41.hangarHidden, true, 'Main menu АНГАР ТЕХНИКИ (#menu-mode-hangar) must be hidden');
+    assert.equal(node8Rc41.menuHasHangarVisible, false, 'Main menu visible items must NOT include АНГАР ТЕХНИКИ');
+    assert.equal(node8Rc41.settingsModalVisible, true, 'Clicking #menu-settings-btn must open #settings-modal');
+    assert.equal(node8Rc41.menuOptsHasClutter, false, 'Main menu Options modal must NOT contain Тылы: авто, Облёт войск, Камера входа, Минимум/Ультра, or Интерфейс');
+    assert.equal(node8Rc41.menuOptsHasRawI18nKey, false, 'Main menu Options modal must NOT leak raw i18n keys like hud.mute_off');
+    assert.equal(node8Rc41.inBattleOptsHasClutter, false, 'In-battle Options (#cmd-more-panel) must NOT contain removed clutter toggles');
+    assert.equal(node8Rc41.menuOptsHasSliders, true, 'Options modal must expose audio & radio volume sliders');
+    assert.equal(node8Rc41.menuOptsHasToggles, true, 'Options modal must expose auto-cycle, Smart HQ, and advisor toggles');
+    assert.equal(node8Rc41.inBattleOptsHasSpeed, true, 'In-battle Options must expose animation speed controls');
+    assert.equal(node8Rc41.speedAfter15, 1.5, `Animation speed after clicking 1.5x must be 1.5, got ${node8Rc41.speedAfter15}`);
+    assert.equal(node8Rc41.speedAfter1, 1, `Animation speed after clicking 1x must be 1, got ${node8Rc41.speedAfter1}`);
+    assert.equal(node8Rc41.hasCombatLogEl, false, 'Bottom HUD must NOT contain #combat-log-wrap (ЖУРНАЛ БОЯ / ЭФИР)');
+    assert.equal(node8Rc41.hasCombatLogText, false, 'Bottom HUD must NOT render ЖУРНАЛ БОЯ / ЭФИР text');
+    assert.equal(node8Rc41.hasCutawayBtnEl, false, 'Map corner camera controls must NOT contain house cutaway icon (#btn-cam3d-cutaway)');
+    assert.equal(node8Rc41.deadRowHasLostLink, false, 'Dead player squad row must NOT render "Связь потеряна"');
+    assert.equal(node8Rc41.deadRowHasLineThrough, false, 'Dead player squad row must NOT use strikethrough line-through');
+    assert.ok(/потерян|lost/i.test(node8Rc41.deadRowBadgeText), `Dead player squad must render compact lost badge, got "${node8Rc41.deadRowBadgeText}"`);
+    assert.equal(node8Rc41.steppeHasContinuousGrid, true, 'Steppe Breakthrough must build continuous terrain-conforming grid');
+    assert.ok(node8Rc41.steppeGridVerts > 0, `Steppe grid vertex buffer must be non-empty, got ${node8Rc41.steppeGridVerts}`);
+    assert.ok(node8Rc41.steppeOverlayVerts > 0, `Steppe obstacle hatching overlay must be non-empty, got ${node8Rc41.steppeOverlayVerts}`);
+    assert.ok(node8Rc41.steppeFrame1Badges > 0, `Steppe Breakthrough must render 2D unit badges immediately on frame 1, got ${node8Rc41.steppeFrame1Badges}`);
+
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
     console.log(`ALL STEP 6.3 CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 pageerror)`);

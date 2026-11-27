@@ -7,7 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getSelectedUnit, getUnitAt, getTile, getElevation, isInBounds } from '../../core/state.js';
-import { UNIT_TYPES } from '../../core/config.js';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
 import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam } from '../../ui/tacticalDirector.js';
 import {
@@ -2183,10 +2183,23 @@ export class Renderer3D {
     return { x: hit.x, y: hit.y };
   }
 
+  _surfaceY(state, wx, wz, extra = 0.068) {
+    const gx = clamp(Math.floor(wx / TILE_WORLD_SIZE), 0, Math.max(0, (state?.width || 1) - 1));
+    const gy = clamp(Math.floor(wz / TILE_WORLD_SIZE), 0, Math.max(0, (state?.height || 1) - 1));
+    const tile = state?.grid?.[gy]?.[gx];
+    const base = typeof this._sampleGroundY === 'function'
+      ? this._sampleGroundY(wx, wz)
+      : sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
+    const roadLift = tile?.type === 'road' ? 0.064 : 0.014;
+    return base + roadLift + extra;
+  }
+
   projectTileToScreen(state, gx, gy, yOffset = 0) {
     const wx = (gx + 0.5) * TILE_WORLD_SIZE;
     const wz = (gy + 0.5) * TILE_WORLD_SIZE;
-    const wy = sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
+    const wy = typeof this._sampleGroundY === 'function'
+      ? this._sampleGroundY(wx, wz)
+      : sampleTerrainHeightWorld(state, wx, wz, (s, x, y) => getElevation(s, x, y));
     return this.camera.projectToScreen(wx, wy + yOffset, wz, this.viewW, this.viewH);
   }
 
@@ -2298,7 +2311,8 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, buildings, canopyObstacles, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._fireAnchors = fireAnchors || [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
@@ -2306,6 +2320,8 @@ export class Renderer3D {
     else this.cache.deleteKey('terrain:water');
     if (foliage && foliage.length > 0) this.cache.upload('terrain:foliage', foliage);
     else this.cache.deleteKey('terrain:foliage');
+    if (steppeGrid && steppeGrid.length > 0) this.cache.upload('terrain:steppeGrid', steppeGrid);
+    else this.cache.deleteKey('terrain:steppeGrid');
     if (Array.isArray(buildings)) {
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
@@ -2418,7 +2434,17 @@ export class Renderer3D {
     const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
     const recRecTile = !isHqMode && uiState.recommendedReconTile ? uiState.recommendedReconTile : null;
     const recRecSig = recRecTile ? `${recRecTile.x},${recRecTile.y}` : '';
-    const sig = `${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    let fogOpenCnt = 0;
+    if (fog && state.scenarioId === 'free_battle') {
+      for (let fy = 0; fy < state.height; fy++) {
+        const frow = fog[fy];
+        if (!frow) continue;
+        for (let fx = 0; fx < state.width; fx++) {
+          if (frow[fx] === 0) fogOpenCnt++;
+        }
+      }
+    }
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -2439,9 +2465,41 @@ export class Renderer3D {
     let hqSatSolidFillTiles = 0;
 
     const isReconDroneSelected = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
+    const isSteppeMap = state.scenarioId === 'free_battle';
+    const sampleOverlayY = (wx, wz) => this._surfaceY(state, wx, wz, 0.016);
+    const sampleOverlayYHigh = (wx, wz) => this._surfaceY(state, wx, wz, 0.032);
 
-    // Clean ground-level perimeter contour builder (0 solid interior grid clutter, depthTest: true!)
-    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.018, dashed = true) => {
+    // RC4.1 Steppe Obstacle Clarity: crisp terrain-conforming diagonal hatching on impassable/anti-vehicle obstacles
+    // in «Степной прорыв» so NO impassable cell ever reads as an "invisible wall"!
+    if (isSteppeMap && !isDemoClean && !uiState.isPanorama && Array.isArray(state.grid)) {
+      const selDefObs = sel ? UNIT_TYPES[sel.typeId] : null;
+      const selChassisObs = selDefObs ? CHASSIS[selDefObs.chassis] : null;
+      const selIsVehicle = Boolean(sel && sel.alive && selChassisObs?.isVehicle);
+      for (let gy = 0; gy < state.height; gy++) {
+        for (let gx = 0; gx < state.width; gx++) {
+          const tl = state.grid[gy]?.[gx];
+          if (!tl) continue;
+          const tDef = TERRAIN[tl.type];
+          if (!tDef) continue;
+          const inFog = fog?.[gy]?.[gx] === 0;
+          if (inFog) continue;
+          const hardBlocked = tl.type === 'water' || tl.type === 'urban_block';
+          const vehicleBlocked = !tDef.vehiclePassable && (tl.type === 'bunker' || tl.type === 'trench' || tl.type === 'forest' || tl.type === 'ruins' || tl.type === 'building');
+          if (!hardBlocked && !vehicleBlocked) continue;
+          const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+          if (hardBlocked) {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.94, [0.96, 0.24, 0.24], 2, 0.48, 0.92, sampleOverlayY));
+          } else if (selIsVehicle) {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.95, 0.34, 0.22], 2, 0.38, 0.84, sampleOverlayY));
+          } else {
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.92, 0.48, 0.18], 2, 0.28, 0.72, sampleOverlayY));
+          }
+        }
+      }
+    }
+
+    // Clean ground-level perimeter contour builder (terrain-conforming, 0 gaps on steppe hills/roads, depthTest: true!)
+    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true) => {
       if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
       const tileSet = new Set();
       for (let i = 0; i < tilesList.length; i++) {
@@ -2451,24 +2509,54 @@ export class Renderer3D {
         }
       }
       const half = S * 0.485;
-      const thick = 0.052;
+      const thick = 0.062;
       let edgeCount = 0;
-      const addEdge = (cx, y0, cz, sx, sz) => {
+      const addConformingRibbon = (x0, z0, x1, z1, width) => {
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const len = Math.hypot(dx, dz) || 1;
+        const px = (-dz / len) * (width * 0.5);
+        const pz = (dx / len) * (width * 0.5);
+        const segs = isSteppeMap ? 3 : 2;
+        for (let s = 0; s < segs; s++) {
+          const t0 = s / segs;
+          const t1 = (s + 1) / segs;
+          const ax = x0 + dx * t0, az = z0 + dz * t0;
+          const bx = x0 + dx * t1, bz = z0 + dz * t1;
+          const yA0 = this._surfaceY(state, ax - px, az - pz, yOff + 0.025);
+          const yA1 = this._surfaceY(state, ax + px, az + pz, yOff + 0.025);
+          const yB1 = this._surfaceY(state, bx + px, bz + pz, yOff + 0.025);
+          const yB0 = this._surfaceY(state, bx - px, bz - pz, yOff + 0.025);
+          targetBatch.addQuad(
+            [ax - px, yA0, az - pz],
+            [ax + px, yA1, az + pz],
+            [bx + px, yB1, bz + pz],
+            [bx - px, yB0, bz - pz],
+            col,
+            0,
+            0.88
+          );
+        }
+      };
+      const addEdge = (cx, _y0, cz, sx, sz) => {
         edgeCount++;
+        const isHoriz = sx > sz;
+        const span = isHoriz ? sx : sz;
+        const w = isHoriz ? sz : sx;
         if (dashed) {
-          const isHoriz = sx > sz;
-          const span = isHoriz ? sx : sz;
-          const dLen = span * 0.28;
-          for (const offFrac of [-0.28, 0.28]) {
+          const dLen = span * 0.30;
+          for (const offFrac of [-0.26, 0.26]) {
             const off = span * offFrac;
             if (isHoriz) {
-              targetBatch.addBox(cx + off, y0, cz, dLen, 0.014, sz, col, { heat: 0.72 });
+              addConformingRibbon(cx + off - dLen * 0.5, cz, cx + off + dLen * 0.5, cz, w);
             } else {
-              targetBatch.addBox(cx, y0, cz + off, sx, 0.014, dLen, col, { heat: 0.72 });
+              addConformingRibbon(cx, cz + off - dLen * 0.5, cx, cz + off + dLen * 0.5, w);
             }
           }
+        } else if (isHoriz) {
+          addConformingRibbon(cx - span * 0.5, cz, cx + span * 0.5, cz, w);
         } else {
-          targetBatch.addBox(cx, y0, cz, sx, 0.014, sz, col, { heat: 0.76 });
+          addConformingRibbon(cx, cz - span * 0.5, cx, cz + span * 0.5, w);
         }
       };
       for (let i = 0; i < tilesList.length; i++) {
@@ -2476,10 +2564,10 @@ export class Renderer3D {
         if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
         const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
         const y0 = wy + yOff;
-        if (!tileSet.has(`${pt.x},${pt.y - 1}`)) addEdge(wx, y0, wz - half, S * 0.96, thick);
-        if (!tileSet.has(`${pt.x},${pt.y + 1}`)) addEdge(wx, y0, wz + half, S * 0.96, thick);
-        if (!tileSet.has(`${pt.x - 1},${pt.y}`)) addEdge(wx - half, y0, wz, thick, S * 0.96);
-        if (!tileSet.has(`${pt.x + 1},${pt.y}`)) addEdge(wx + half, y0, wz, thick, S * 0.96);
+        if (!tileSet.has(`${pt.x},${pt.y - 1}`)) addEdge(wx, y0, wz - half, S * 0.98, thick);
+        if (!tileSet.has(`${pt.x},${pt.y + 1}`)) addEdge(wx, y0, wz + half, S * 0.98, thick);
+        if (!tileSet.has(`${pt.x - 1},${pt.y}`)) addEdge(wx - half, y0, wz, thick, S * 0.98);
+        if (!tileSet.has(`${pt.x + 1},${pt.y}`)) addEdge(wx + half, y0, wz, thick, S * 0.98);
       }
       return edgeCount;
     };
@@ -2564,18 +2652,19 @@ export class Renderer3D {
           const tileSpan = isEnterableCover ? S * 0.88 : S * 0.94;
           stepGridTileCount++;
           if (m.smartTier === 'forbidden') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82));
-            groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
-            groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82, sampleOverlayY));
+            const syMid = this._surfaceY(state, wx, wz, 0.036);
+            groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
+            groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // RC4.0: Uniform emerald green for all reachable tiles (cover tiles keep crisp emerald tint)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.20, 0.90, 0.48], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.32));
+            // RC4.0/4.1: Uniform emerald green conforming smoothly to hills & roads
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.20, 0.90, 0.48], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.36, sampleOverlayY));
           } else {
-            // RC4.0: Uniform emerald green tint for every reachable movement tile (no orange/yellow split)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.18, 0.88, 0.48], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.28));
+            // RC4.0/4.1: Uniform emerald green tint conforming smoothly to steppe slopes & dirt roads
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.18, 0.88, 0.48], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.32, sampleOverlayY));
           }
           if (m.canMineAfterMove) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
           }
         }
       }
@@ -2757,25 +2846,39 @@ export class Renderer3D {
       }
     }
 
-    // 3. Thin Dashed Weapon Range Contour ONLY (ZERO solid yellow/orange fill on empty tiles!) when ap > 0!
+    // 3. Thin Dashed Weapon Range Contour ONLY (terrain-conforming, ZERO gaps on hills/roads!) when ap > 0!
     const appendRangeBorder = (borderList, col, yOff) => {
       const half = S * 0.49;
-      const thick = 0.048;
+      const thick = 0.056;
       for (let i = 0; i < borderList.length; i++) {
         const b = borderList[i];
-        const [wx, wy, wz] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
-        const y0 = wy + yOff;
+        const [wx, , wz] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
         const addEdge = (cx, cz, sx, sz) => {
-          // Crisp thin 3-dash segments per outer perimeter edge
           const isHoriz = sx > sz;
           const span = isHoriz ? sx : sz;
           const dLen = span * 0.22;
           for (const offFrac of [-0.33, 0.0, 0.33]) {
             const off = span * offFrac;
             if (isHoriz) {
-              groundBatch.addBox(cx + off, y0, cz, dLen, 0.014, sz, col, { heat: 0.72 });
+              const x0 = cx + off - dLen * 0.5;
+              const x1 = cx + off + dLen * 0.5;
+              const yA = this._surfaceY(state, x0, cz, yOff + 0.025);
+              const yB = this._surfaceY(state, x1, cz, yOff + 0.025);
+              groundBatch.addQuad(
+                [x0, yA, cz + sz * 0.5], [x1, yB, cz + sz * 0.5],
+                [x1, yB, cz - sz * 0.5], [x0, yA, cz - sz * 0.5],
+                col, 0, 0.82
+              );
             } else {
-              groundBatch.addBox(cx, y0, cz + off, sx, 0.014, dLen, col, { heat: 0.72 });
+              const z0 = cz + off - dLen * 0.5;
+              const z1 = cz + off + dLen * 0.5;
+              const yA = this._surfaceY(state, cx, z0, yOff + 0.025);
+              const yB = this._surfaceY(state, cx, z1, yOff + 0.025);
+              groundBatch.addQuad(
+                [cx - sx * 0.5, yA, z0], [cx + sx * 0.5, yA, z0],
+                [cx + sx * 0.5, yB, z1], [cx - sx * 0.5, yB, z1],
+                col, 0, 0.82
+              );
             }
           }
         };
@@ -3261,7 +3364,10 @@ export class Renderer3D {
     const camMode = uiState.cameraMode || 'optic';
     const isFlir = !flyStep.staged && (camMode === 'flir' || camMode === 'flir_green' || fpvStep.forceFlir);
     const flirModeVal = !isFlir ? 0.0 : (camMode === 'flir_green' && !fpvStep.forceFlir ? 2.0 : 1.0);
-    const effDtMs = hitStopFreeze ? 0 : stepDtMs * (fpvStep.timeScale || 1.0);
+    const animSpdMul = (!uiState?.cinemaDemoActive && !flyStep.active && !fpvStep.active)
+      ? clamp(Number(uiState?.animSpeed) || 1.0, 0.5, 3.0)
+      : 1.0;
+    const effDtMs = hitStopFreeze ? 0 : stepDtMs * (fpvStep.timeScale || 1.0) * animSpdMul;
 
     // Compute camera-ray occlusion fade corridor:
     //   - FPV Impact X-Ray (alpha=0.14 for 1.05s pre-impact & 1.3s post-blast)
@@ -4854,10 +4960,21 @@ export class Renderer3D {
       duelStep.hideTacticalOverlay ||
       storyStep.hideTacticalOverlay
     );
+    const steppeGridBuf = this.cache._map.get('terrain:steppeGrid');
+    if (steppeGridBuf && steppeGridBuf.count > 0 && !hideOverlay) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.2, -1.6);
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(Ov, steppeGridBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, steppeGridBuf.count);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
     const ovGround = this.cache._map.get('ov:ground');
     if (ovGround && ovGround.count > 0 && !hideOverlay) {
       gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(-0.5, -1.0);
+      gl.polygonOffset(-1.4, -1.8);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovGround);
@@ -4867,8 +4984,9 @@ export class Renderer3D {
     this._lastOverlayDepthState = {
       stepGridDepthTest: true,
       depthFunc: 'LEQUAL',
-      polygonOffset: [-0.5, -1.0],
-      groundVerts: ovGround?.count || 0
+      polygonOffset: [-1.4, -1.8],
+      groundVerts: ovGround?.count || 0,
+      steppeGridVerts: steppeGridBuf?.count || 0
     };
 
     const ovBatch = this.cache._map.get('ov:batch');
