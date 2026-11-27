@@ -373,7 +373,10 @@ button, select {
 }
 
 #briefing-screen .terminal-panel {
-  max-width: 760px;
+  max-width: 720px;
+  max-height: calc(100vh - 36px);
+  overflow-y: visible;
+  padding: 18px 22px;
 }
 
 .panel-header {
@@ -10582,12 +10585,7 @@ button, select {
 }
 
 #game-screen #hud-hq-status,
-#game-screen.simple-ui #hud-hq-status {
-  display: inline-flex !important;
-  align-items: center;
-  font-weight: 800;
-}
-
+#game-screen.simple-ui #hud-hq-status,
 #game-screen #hud-hq-status.hidden {
   display: none !important;
 }

@@ -48,9 +48,6 @@
           <button class="aaa-menu-item" id="menu-mode-briefing" type="button">
             <span id="menu-briefing-label">СЦЕНАРИИ</span>
           </button>
-          <button class="aaa-menu-item" id="menu-mode-demo" type="button">
-            <span id="menu-demo-label">ДЕМО-БОЙ</span>
-          </button>
           <button class="aaa-menu-item" id="hero-start-tut1-btn" type="button">
             <span id="menu-training-label">ОБУЧЕНИЕ</span>
           </button>
@@ -211,17 +208,17 @@
             <button type="button" class="brief-map-btn" id="br-map-free_battle" data-scenario="free_battle"></button>
           </div>
         </div>
-        <div class="brief-meta" id="br-meta"></div>
+        <div class="brief-meta hidden" id="br-meta" aria-hidden="true"></div>
         <p class="brief-desc" id="br-desc"></p>
         <div class="brief-block">
           <strong id="br-obj-label"></strong>
           <div id="br-obj"></div>
         </div>
-        <div class="brief-block tips">
+        <div class="brief-block tips hidden" aria-hidden="true">
           <strong id="br-tips-label"></strong>
           <div id="br-tips"></div>
         </div>
-        <div class="brief-settings">
+        <div class="brief-settings hidden" aria-hidden="true">
           <div class="field-group" id="br-preset-group">
             <label for="br-defense-preset" id="br-preset-label"></label>
             <select id="br-defense-preset"></select>
@@ -239,27 +236,27 @@
             <select id="br-faction"></select>
           </div>
         </div>
-        <div class="field-note" id="br-weather-note"></div>
-        <div class="field-note" id="br-faction-note"></div>
+        <div class="field-note hidden" id="br-weather-note" aria-hidden="true"></div>
+        <div class="field-note hidden" id="br-faction-note" aria-hidden="true"></div>
         <div class="brief-opdiff-sec" id="br-opdiff-sec">
           <div class="brief-sec-head">
-            <strong id="br-opdiff-title">СЛОЖНОСТЬ ОПЕРАЦИИ</strong>
+            <strong id="br-opdiff-title">СЛОЖНОСТЬ</strong>
             <span class="opdiff-note" id="br-opdiff-note"></span>
           </div>
-          <div class="opdiff-grid" id="br-opdiff-bar" role="radiogroup" aria-label="Operation Difficulty">
+          <div class="opdiff-grid" id="br-opdiff-bar" role="radiogroup" aria-label="Difficulty">
             <button type="button" class="opdiff-card active" id="br-opdiff-advantage" data-opdiff="advantage"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-parity" data-opdiff="parity"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-minority" data-opdiff="minority"></button>
           </div>
         </div>
-        <div class="brief-commander-sec">
+        <div class="brief-commander-sec hidden" aria-hidden="true">
           <div class="brief-sec-head">
             <strong id="br-cmd-title"></strong>
             <button class="btn btn-sm btn-cyan" id="br-cmd-reroll" type="button"></button>
           </div>
           <div class="cmd-pool-grid" id="br-cmd-pool"></div>
         </div>
-        <div class="brief-attach-sec">
+        <div class="brief-attach-sec hidden" aria-hidden="true">
           <div class="brief-sec-head">
             <strong id="br-att-title"></strong>
           </div>
@@ -267,7 +264,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="br-back-btn" type="button"></button>
-          <button class="btn btn-cyan" id="br-custom-btn" type="button"></button>
+          <button class="btn btn-cyan hidden" id="br-custom-btn" type="button" aria-hidden="true"></button>
           <button class="btn btn-primary" id="br-start-btn" type="button"></button>
         </div>
       </div>
@@ -371,7 +368,7 @@
         <span class="tag tag-purple hud-pro-only hidden" id="hud-time" aria-hidden="true"></span>
         <span class="tag tag-cyan hud-pro-only hidden" id="hud-weather" aria-hidden="true"></span>
         <button class="btn btn-sm btn-next-squad hidden" id="hud-active-units" type="button" aria-hidden="true"></button>
-        <span class="tag tag-green" id="hud-hq-status"></span>
+        <span class="tag tag-green hidden" id="hud-hq-status" aria-hidden="true"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
         <div class="autobattle-cmd-wrap hidden" id="autobattle-cmd-wrap" aria-hidden="true">
           <select class="autobattle-doc-select etalon-seed-select" id="select-etalon-seed" aria-label="Etalon Seed">

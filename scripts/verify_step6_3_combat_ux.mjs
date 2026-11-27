@@ -83,6 +83,73 @@ async function main() {
     await page.waitForFunction(() => Boolean(window.__gzLoop && window.__gzLoop.ui), { timeout: 12000 });
     await waitFrames(page, 6);
 
+    // 0. RC3.8 Pre-Battle Checks: Menu without ДЕМО-БОЙ + Compact single-screen Scenarios (no vertical scroll)
+    const rc38MenuScenarios = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const demoBtn = document.getElementById('menu-mode-demo');
+      const menuItemsText = Array.from(document.querySelectorAll('#newbie-hero .aaa-menu-item')).map((el) => el.textContent?.trim() || '');
+      const hasDemoItem = Boolean(demoBtn) || menuItemsText.some((txt) => /демо|demo/i.test(txt));
+
+      // Open Scenarios screen via UI button
+      document.getElementById('menu-mode-briefing')?.click();
+      await wait4();
+      const panel = document.querySelector('#briefing-screen .terminal-panel');
+      const panelRect = panel?.getBoundingClientRect();
+      const noVerticalScroll = Boolean(panel && panel.scrollHeight <= panel.clientHeight + 2 && panelRect && panelRect.bottom <= 720);
+      const bakhmutText = document.getElementById('br-map-bakhmut')?.textContent?.trim() || '';
+      const steppeText = document.getElementById('br-map-free_battle')?.textContent?.trim() || '';
+      const diffNamesRu = ['advantage', 'parity', 'minority'].map((id) => document.querySelector(`#br-opdiff-${id} .opd-name`)?.textContent?.trim() || '');
+      const isHiddenEl = (sel) => {
+        const el = document.querySelector(sel);
+        return !el || el.classList.contains('hidden') || getComputedStyle(el).display === 'none';
+      };
+      const hiddenBlocks = {
+        customArmy: isHiddenEl('#br-custom-btn'),
+        settings: isHiddenEl('.brief-settings'),
+        commander: isHiddenEl('.brief-commander-sec'),
+        attachments: isHiddenEl('.brief-attach-sec'),
+        weatherNote: isHiddenEl('#br-weather-note'),
+        factionNote: isHiddenEl('#br-faction-note')
+      };
+
+      // Verify EN labels on Scenarios
+      window.__gzLoop.ui.handlers.onToggleLang?.();
+      await wait4();
+      const bakhmutEn = document.getElementById('br-map-bakhmut')?.textContent?.trim() || '';
+      const steppeEn = document.getElementById('br-map-free_battle')?.textContent?.trim() || '';
+      const diffNamesEn = ['advantage', 'parity', 'minority'].map((id) => document.querySelector(`#br-opdiff-${id} .opd-name`)?.textContent?.trim() || '');
+      window.__gzLoop.ui.handlers.onToggleLang?.();
+      await wait4();
+
+      document.getElementById('br-back-btn')?.click();
+      await wait4();
+
+      return {
+        hasDemoItem,
+        noVerticalScroll,
+        panelScrollH: panel?.scrollHeight || 0,
+        panelClientH: panel?.clientHeight || 0,
+        panelBottom: Math.round(panelRect?.bottom || 0),
+        bakhmutText,
+        steppeText,
+        diffNamesRu,
+        bakhmutEn,
+        steppeEn,
+        diffNamesEn,
+        hiddenBlocks
+      };
+    });
+    console.log('[step6.3] 0. RC3.8 Menu & Compact Scenarios:', JSON.stringify(rc38MenuScenarios));
+    assert.equal(rc38MenuScenarios.hasDemoItem, false, 'Main menu must NOT contain ДЕМО-БОЙ / CINEMA DEMO');
+    assert.equal(rc38MenuScenarios.noVerticalScroll, true, `Scenarios modal must fit 1280x720 with zero vertical scroll (${JSON.stringify(rc38MenuScenarios)})`);
+    assert.ok(rc38MenuScenarios.bakhmutText.includes('Операция: Бахмут'), `Expected Операция: Бахмут, got "${rc38MenuScenarios.bakhmutText}"`);
+    assert.ok(rc38MenuScenarios.steppeText.includes('Степной прорыв'), `Expected Степной прорыв, got "${rc38MenuScenarios.steppeText}"`);
+    assert.deepEqual(rc38MenuScenarios.diffNamesRu, ['Лёгкий', 'Средний', 'Сложный'], `Unexpected RU difficulties: ${JSON.stringify(rc38MenuScenarios.diffNamesRu)}`);
+    assert.ok(rc38MenuScenarios.bakhmutEn.includes('Operation: Bakhmut'), `Expected Operation: Bakhmut, got "${rc38MenuScenarios.bakhmutEn}"`);
+    assert.ok(rc38MenuScenarios.steppeEn.includes('Steppe Breakthrough'), `Expected Steppe Breakthrough, got "${rc38MenuScenarios.steppeEn}"`);
+    assert.deepEqual(rc38MenuScenarios.diffNamesEn, ['Easy', 'Normal', 'Hard'], `Unexpected EN difficulties: ${JSON.stringify(rc38MenuScenarios.diffNamesEn)}`);
+    assert.equal(Object.values(rc38MenuScenarios.hiddenBlocks).every(Boolean), true, `Some legacy Scenarios blocks are still visible: ${JSON.stringify(rc38MenuScenarios.hiddenBlocks)}`);
+
     // Launch Bakhmut (Parity) directly
     await page.evaluate(() => {
       window.__gzLoop.startMatch({
@@ -851,6 +918,116 @@ async function main() {
     assert.equal(node4Step9.dbgReserve1.visible, true, 'Expected 1-turn enemy reserve flank edge marker visible');
     assert.ok(/РЕЗЕРВ ВРАГА/.test(node4Step9.dbgReserve1.label), `Expected "РЕЗЕРВ ВРАГА" label, got "${node4Step9.dbgReserve1.label}"`);
     assert.equal(node4Step9.dbgReserveExpired, false, 'Enemy reserve flank edge marker must expire after 1 turn');
+
+    // 5. RC3.8 Mandatory Regression: FPV (Radio & Fiber) unit badges stay visible (>0),
+    //    reachable move tile stays clickable & moves FPV even with enemy in range + fire mode armed,
+    //    HQ HP 450/450 is on map marker (hidden in top bar), left HQ strip expanded, bottom-left strictly День/Day!
+    const node5Rc38 = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+
+      loop._tactState.mode = 'flexible';
+      loop.uiState.conveyorMode = 'flexible';
+
+      // Check top-bar #hud-hq-status hidden & left #hq-strip expanded
+      const topHqEl = document.getElementById('hud-hq-status');
+      const topHqHidden = !topHqEl || topHqEl.classList.contains('hidden') || getComputedStyle(topHqEl).display === 'none';
+      const hqStrip = document.getElementById('hq-strip');
+      const hqStripRect = hqStrip?.getBoundingClientRect();
+      const hqStripExpanded = Boolean(hqStrip && !hqStrip.classList.contains('hidden') && !hqStrip.classList.contains('collapsed') && hqStripRect && hqStripRect.width >= 120 && hqStripRect.height >= 200);
+
+      // Select FPV-дроны (Радио)
+      const fpv = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv');
+      if (!fpv) throw new Error('Missing player fpv unit for RC3.8 regression test');
+      const savedFpv = { x: fpv.x, y: fpv.y, ap: fpv.ap, acted: fpv.acted, moved: fpv.moved, ammo: fpv.ammo };
+      fpv.ap = fpv.maxAp || 4;
+      fpv.acted = false;
+      fpv.moved = false;
+      fpv.ammo = Math.max(2, fpv.ammo || 2);
+
+      // Put a spotted enemy well inside FPV range so fire button is active & enemy is in strike range
+      const enemy = s.units.find((u) => u.alive && u.team === 'enemy');
+      const savedEnemy = enemy ? { x: enemy.x, y: enemy.y, spotted: enemy.spotted } : null;
+      if (enemy) {
+        const ex = Math.min(s.width - 2, Math.max(1, fpv.x));
+        const ey = Math.max(1, fpv.y - 3);
+        enemy.x = ex;
+        enemy.y = ey;
+        enemy.spotted = true;
+        if (s.fog?.player?.[ey]) s.fog.player[ey][ex] = 0;
+      }
+
+      loop.selectUnitById(fpv.uid, { noCamera: true });
+      await wait4();
+      const dbgFpvNormal = { ...(window.__gzDebugOverlay || {}) };
+      const moveTilesNormal = (s.highlights?.move || []).slice();
+      const attackTilesNormal = (s.highlights?.attack || []).slice();
+
+      // Arm FPV fire mode button (`fpv_launch`) while enemy is in range!
+      loop.handleUnitActionButton('fpv_launch');
+      await wait4();
+      const modeAfterArm = s.activeActionMode;
+      const moveTilesWhileArmed = (s.highlights?.move || []).slice();
+      const dbgFpvArmed = { ...(window.__gzDebugOverlay || {}) };
+
+      // Click a reachable green/orange movement tile while fire mode is armed -> MUST relocate FPV!
+      const moveTarget = moveTilesWhileArmed.find((m) => !(enemy && m.x === enemy.x && m.y === enemy.y));
+      const beforePos = { x: fpv.x, y: fpv.y };
+      if (moveTarget) {
+        loop._handleMapClick(moveTarget.x, moveTarget.y, 640, 360);
+        await wait4();
+      }
+      const afterPos = { x: fpv.x, y: fpv.y };
+      const fpvMovedWhileArmed = Boolean(moveTarget && (afterPos.x !== beforePos.x || afterPos.y !== beforePos.y));
+
+      // Verify bottom-left stamp & HQ marker in RU and EN
+      const stampRu = window.__gzDebugOverlay?.bottomLeftStamp || '';
+      const hqBadgesRu = window.__gzDebugOverlay?.hqBadges || [];
+      loop.toggleLanguage();
+      await wait4();
+      const stampEn = window.__gzDebugOverlay?.bottomLeftStamp || '';
+      const hqBadgesEn = window.__gzDebugOverlay?.hqBadges || [];
+      loop.toggleLanguage();
+      await wait4();
+
+      // Restore
+      Object.assign(fpv, savedFpv);
+      if (enemy && savedEnemy) Object.assign(enemy, savedEnemy);
+      loop._recomputeHighlights();
+
+      return {
+        topHqHidden,
+        hqStripExpanded,
+        unitPlatesDrawnNormal: dbgFpvNormal.unitPlatesDrawn ?? 0,
+        visibleUnitBadgesNormal: dbgFpvNormal.visibleUnitBadgesCount ?? 0,
+        fpvRangeEdgesDrawn: dbgFpvNormal.fpvRangeEdgesDrawn ?? 0,
+        moveTilesNormalCount: moveTilesNormal.length,
+        attackTilesNormalCount: attackTilesNormal.length,
+        modeAfterArm,
+        moveTilesWhileArmedCount: moveTilesWhileArmed.length,
+        unitPlatesDrawnArmed: dbgFpvArmed.unitPlatesDrawn ?? 0,
+        fpvMovedWhileArmed,
+        stampRu,
+        stampEn,
+        hqBadgesRu,
+        hqBadgesEn
+      };
+    });
+    console.log('[step6.3] 5. RC3.8 FPV Overlay, Movement While Armed, HQ Map Marker & HUD:', JSON.stringify(node5Rc38));
+    assert.equal(node5Rc38.topHqHidden, true, 'Top-bar #hud-hq-status must be hidden in RC3.8');
+    assert.equal(node5Rc38.hqStripExpanded, true, 'Left #hq-strip panel must be expanded by default');
+    assert.ok(node5Rc38.unitPlatesDrawnNormal > 0 && node5Rc38.visibleUnitBadgesNormal > 0, `FPV selection must keep all unit badges visible (>0), got ${JSON.stringify(node5Rc38)}`);
+    assert.ok(node5Rc38.fpvRangeEdgesDrawn > 0, `Expected FPV strike range perimeter edges drawn, got ${node5Rc38.fpvRangeEdgesDrawn}`);
+    assert.ok(node5Rc38.moveTilesNormalCount > 0, `Expected reachable move tiles on FPV, got ${node5Rc38.moveTilesNormalCount}`);
+    assert.equal(node5Rc38.modeAfterArm, 'fpv_launch', `Expected fpv_launch mode armed, got ${node5Rc38.modeAfterArm}`);
+    assert.ok(node5Rc38.moveTilesWhileArmedCount > 0, `Expected reachable move tiles preserved while fpv_launch armed, got ${node5Rc38.moveTilesWhileArmedCount}`);
+    assert.ok(node5Rc38.unitPlatesDrawnArmed > 0, `Unit plates must stay visible while fpv_launch armed, got ${node5Rc38.unitPlatesDrawnArmed}`);
+    assert.equal(node5Rc38.fpvMovedWhileArmed, true, 'Clicking a reachable move tile while FPV fire mode is armed & enemy in range MUST move the FPV squad');
+    assert.equal(node5Rc38.stampRu, 'День', `Bottom-left RU stamp must be strictly "День" (no weather), got "${node5Rc38.stampRu}"`);
+    assert.equal(node5Rc38.stampEn, 'Day', `Bottom-left EN stamp must be strictly "Day" (no weather), got "${node5Rc38.stampEn}"`);
+    assert.ok(node5Rc38.hqBadgesRu.some((b) => /ШТАБ\s+\d+\/\d+/.test(b.text)), `Expected RU HQ marker with HP (e.g. ШТАБ 450/450), got ${JSON.stringify(node5Rc38.hqBadgesRu)}`);
+    assert.ok(node5Rc38.hqBadgesEn.some((b) => /HQ\s+\d+\/\d+/.test(b.text)), `Expected EN HQ marker with HP (e.g. HQ 450/450), got ${JSON.stringify(node5Rc38.hqBadgesEn)}`);
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

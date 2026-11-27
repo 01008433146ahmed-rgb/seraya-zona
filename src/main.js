@@ -4343,6 +4343,7 @@ export class GameLoop {
     // 2. Unit Special Target Modes
     if (su && su.alive && mode !== 'normal') {
       if (mode === 'fpv_launch' || mode === 'fire_mode') {
+        const isFpvSquad = su.typeId === 'fpv' || su.typeId === 'fpv_fiber';
         const fogged = s.fog?.player?.[y]?.[x] === 1;
         const targetEnemy =
           clickedUnit && clickedUnit.team === 'enemy' && clickedUnit.alive ? clickedUnit : null;
@@ -4350,9 +4351,43 @@ export class GameLoop {
           targetEnemy && (targetEnemy.spotted || (!fogged && targetEnemy.concealedFor?.player !== true))
         );
         const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
-        if (validHit || targetVisible) {
+
+        // RC3.8: FPV squads (radio / fiber) with AP > 0 can ALWAYS click a reachable green/orange tile
+        // to relocate even while fire mode is armed and an enemy is in range!
+        if (isFpvSquad && !targetEnemy && !clickedUnit && (su.ap || 0) > 0) {
+          let moveCandidate = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
+          if (!moveCandidate) {
+            const rawReach = MapEngine.getReachableTiles(s, su) || [];
+            const { annotated } = annotateReachableMoves(s, su, rawReach, {
+              smartHqAuto: this.uiState.smartHqAuto !== false
+            });
+            moveCandidate = annotated.find((m) => m.x === x && m.y === y);
+            if (moveCandidate) {
+              s.highlights.move = annotated;
+            }
+          }
+          if (moveCandidate) {
+            setActionMode(s, 'normal');
+            // Fall through cleanly to Step 5 (Movement) below!
+          } else {
+            const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
+            if ((s.highlights?.attack?.length || 0) === 0) {
+              soundEngine.playAlert('warn');
+              this.renderer?.spawnFloatingText(
+                x,
+                y,
+                t(lang, 'fpv.no_targets_in_range', { max: rangeInfo.maxRange }),
+                '#fbbf24',
+                0
+              );
+            } else {
+              this.cancelActionMode();
+            }
+            return;
+          }
+        } else if (targetEnemy && (validHit || targetVisible)) {
           const preview = CombatSystem.previewAttack(s, su, x, y);
-          if (preview && preview.valid && targetEnemy) {
+          if (preview && preview.valid) {
             // Instant 1-click FPV launch — NO blocking "Combat Preview" modal!
             s.pendingCombat = {
               attackerId: su.uid,
@@ -4370,21 +4405,44 @@ export class GameLoop {
             this.renderer?.spawnFloatingText(x, y, t(lang, preview.reasonKey, preview.reasonParams || {}), '#ff6b6b', 0);
             return;
           }
-        }
-        const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
-        if ((s.highlights?.attack?.length || 0) === 0) {
-          soundEngine.playAlert('warn');
-          this.renderer?.spawnFloatingText(
-            x,
-            y,
-            t(lang, 'fpv.no_targets_in_range', { max: rangeInfo.maxRange }),
-            '#fbbf24',
-            0
-          );
+        } else if (!isFpvSquad && (validHit || targetVisible)) {
+          const preview = CombatSystem.previewAttack(s, su, x, y);
+          if (preview && preview.valid && targetEnemy) {
+            s.pendingCombat = {
+              attackerId: su.uid,
+              defenderId: targetEnemy.uid,
+              tx: x,
+              ty: y,
+              preview
+            };
+            setActionMode(s, 'normal');
+            soundEngine.playUiClick();
+            this.confirmCombat();
+            return;
+          } else if (preview?.reasonKey) {
+            soundEngine.playAlert('warn');
+            this.renderer?.spawnFloatingText(x, y, t(lang, preview.reasonKey, preview.reasonParams || {}), '#ff6b6b', 0);
+            return;
+          }
+        } else if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && clickedUnit.uid !== su.uid) {
+          setActionMode(s, 'normal');
+          // Fall through cleanly to Step 3 (Select Friendly Unit)
         } else {
-          this.cancelActionMode();
+          const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
+          if ((s.highlights?.attack?.length || 0) === 0) {
+            soundEngine.playAlert('warn');
+            this.renderer?.spawnFloatingText(
+              x,
+              y,
+              t(lang, 'fpv.no_targets_in_range', { max: rangeInfo.maxRange }),
+              '#fbbf24',
+              0
+            );
+          } else {
+            this.cancelActionMode();
+          }
+          return;
         }
-        return;
       }
       if (mode === 'smoke') {
         const res = CombatSystem.executeSmoke(s, su, x, y);
@@ -4765,7 +4823,16 @@ export class GameLoop {
     }
 
     // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)
-    const validHit = (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
+    const isFpvNormal = su.typeId === 'fpv' || su.typeId === 'fpv_fiber';
+    const isEmptyReachableForFpv = Boolean(
+      isFpvNormal &&
+      !targetEnemy &&
+      (su.ap || 0) > 0 &&
+      (s.highlights?.move || []).some((m) => m.x === x && m.y === y)
+    );
+    const validHit = isEmptyReachableForFpv
+      ? null
+      : (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
     if (validHit || targetVisible) {
       const preview = CombatSystem.previewAttack(s, su, x, y);
       if (preview && preview.valid) {
@@ -5321,6 +5388,19 @@ export class GameLoop {
             s.highlights.fpvRange.push({ x, y });
           }
         }
+      }
+      // RC3.8: Keep reachable green/orange movement tiles highlighted for FPV squads even while fire mode is armed!
+      if ((su.typeId === 'fpv' || su.typeId === 'fpv_fiber') && (su.ap || 0) > 0) {
+        const rawReachFpv = MapEngine.getReachableTiles(s, su) || [];
+        const { annotated: reachFpv } = annotateReachableMoves(s, su, rawReachFpv, {
+          smartHqAuto: this.uiState.smartHqAuto !== false
+        });
+        s.highlights.move = reachFpv;
+        const costMapFpv = {};
+        for (const item of reachFpv) {
+          costMapFpv[`${item.x},${item.y}`] = item.cost;
+        }
+        this.uiState.moveCostMap = costMapFpv;
       }
       const targets = CombatSystem.getValidAttackTargets(s, su) || [];
       s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));

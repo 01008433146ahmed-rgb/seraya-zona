@@ -11,6 +11,7 @@ import {
   FACTIONS,
   WEATHER,
   TIME_OF_DAY,
+  getUnitType,
   getUnitDrillPips,
   unitHasThermal
 } from '../core/config.js';
@@ -2740,19 +2741,22 @@ export const UnitGfx = {
       ctx.fillText(`300:${unit.woundedTimer || 0}`, 0, -29);
     }
 
-    // Prominent Command Post (КП / HQ) tag over hq_bunker
+    // Prominent Command Post (ШТАБ / HQ) tag + live HP over hq_bunker (both teams)
     if (unit.typeId === 'hq_bunker') {
-      const intact = unit.hp >= Math.ceil((unit.maxHp || 450) * 0.5);
-      const label = (lang === 'en' ? 'HQ' : 'КП') + (intact ? '' : ' !');
+      const maxHq = Math.max(1, Math.round(unit.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
+      const curHq = Math.max(0, Math.round(unit.hp || 0));
+      const intact = curHq >= Math.ceil(maxHq * 0.5);
+      const label = `${lang === 'en' ? 'HQ' : 'ШТАБ'} ${curHq}/${maxHq}`;
       ctx.font = 'bold 8.5px monospace';
+      const boxW = Math.max(46, Math.ceil(ctx.measureText(label).width + 8));
       ctx.textAlign = 'center';
-      ctx.fillStyle = intact ? 'rgba(12, 24, 36, 0.92)' : 'rgba(127, 29, 29, 0.95)';
-      ctx.fillRect(-14, -36, 28, 10);
+      ctx.fillStyle = intact ? 'rgba(12, 24, 36, 0.94)' : 'rgba(127, 29, 29, 0.96)';
+      ctx.fillRect(-boxW * 0.5, -38, boxW, 11);
       ctx.strokeStyle = intact ? '#fbbf24' : '#ef4444';
       ctx.lineWidth = 0.9;
-      ctx.strokeRect(-14, -36, 28, 10);
+      ctx.strokeRect(-boxW * 0.5, -38, boxW, 11);
       ctx.fillStyle = intact ? '#fde047' : '#fecaca';
-      ctx.fillText(label, 0, -28.5);
+      ctx.fillText(label, 0, -29.5);
     }
 
     // Spotted indicator on enemy
@@ -4973,6 +4977,18 @@ export class Renderer {
         const maxPool = u.maxSupplyPool ?? u.maxResupplyCharges ?? 6;
         classTag = `${baseClassTag} ${curPool}/${maxPool}`;
         markerStats.supplyTruckBadgeText = classTag;
+      } else if (u.typeId === 'hq_bunker') {
+        const hqCur = Math.max(0, Math.round(u.hp || 0));
+        const hqMax = Math.max(1, Math.round(u.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
+        classTag = `${baseClassTag} ${hqCur}/${hqMax}`;
+        if (!markerStats.hqBadges) markerStats.hqBadges = [];
+        markerStats.hqBadges.push({
+          uid: u.uid,
+          team: u.team,
+          text: classTag,
+          hp: hqCur,
+          maxHp: hqMax
+        });
       }
 
       if (isEnemy) {
@@ -5107,14 +5123,15 @@ export class Renderer {
         !unitPrimary &&
         !unitCleanup
       );
-      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit;
+      const isHqUnit = u.typeId === 'hq_bunker';
+      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit && !isHqUnit;
       const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
       const isEntrenchedAlly = Boolean(
         !isEnemy &&
         !def?.staticObj &&
         (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
       );
-      const bw = isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 40 : 44));
+      const bw = isHqUnit ? 68 : (isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 40 : 44)));
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 6);
       if (dimOtherAlly) {
@@ -5130,7 +5147,7 @@ export class Renderer {
       if (unitExhausted && !isSel) {
         markerStats.exhaustedDimmedBadges = (markerStats.exhaustedDimmedBadges || 0) + 1;
       }
-      const allyBadgeAlpha = (isSel || isHoveredUnit)
+      const allyBadgeAlpha = (isSel || isHoveredUnit || isHqUnit)
         ? 1.0
         : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
 
@@ -5245,9 +5262,9 @@ export class Renderer {
       overlayPlates.push({
         id: `unit_${u.uid}`,
         kind: 'unit_plate',
-        priority: isHoveredUnit ? 96 : (isSel ? 95 : (isEnemy ? 88 : (unitExhausted ? 76 : 84))),
-        zOrder: isSel || isHoveredUnit ? 14 : 10,
-        canHide: !isSel && !isHoveredUnit && !isEnemy,
+        priority: isHoveredUnit ? 96 : (isSel ? 95 : (isHqUnit ? 92 : (isEnemy ? 88 : (unitExhausted ? 76 : 84)))),
+        zOrder: isSel || isHoveredUnit ? 14 : (isHqUnit ? 12 : 10),
+        canHide: !isSel && !isHoveredUnit && !isEnemy && !isHqUnit,
         maxShift: 50,
         x: plateLeft,
         y: plateTop,
@@ -5587,6 +5604,9 @@ export class Renderer {
     let dashedCoverContoursDrawn = 0;
     let dashedMoveContoursDrawn = 0;
     const isSelReconUav = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
+    const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
+    const curActMode3d = state.activeActionMode || 'normal';
+    const showMoveContours3d = curActMode3d === 'normal' || (isSelFpv && (curActMode3d === 'fpv_launch' || curActMode3d === 'fire_mode'));
     if (
       !uiState.cinemaDemoActive &&
       !state.over &&
@@ -5595,7 +5615,7 @@ export class Renderer {
       sel.alive &&
       (sel.ap || 0) > 0 &&
       !isSelReconUav &&
-      (state.activeActionMode || 'normal') === 'normal' &&
+      showMoveContours3d &&
       Array.isArray(state.highlights?.move) &&
       state.highlights.move.length > 0
     ) {
@@ -5635,51 +5655,64 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 1a-fpv-range. RC3.6: Crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
-    const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
+    // 1a-fpv-range. RC3.8: Isolated crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
+    let fpvRangeEdgesDrawn = 0;
     if (
       !uiState.cinemaDemoActive &&
       !state.over &&
       state.activeTeam === 'player' &&
-      isSelFpv
+      isSelFpv &&
+      Number.isFinite(sel.x) &&
+      Number.isFinite(sel.y) &&
+      typeof this.renderer3d?.projectTileToScreen === 'function'
     ) {
-      const fpvDef = getUnitType(sel.typeId);
-      const maxR = Math.max(1, fpvDef?.range || 6);
-      const inRange = (gx, gy) =>
-        isInBounds(state, gx, gy) && (Math.abs(gx - sel.x) + Math.abs(gy - sel.y)) <= maxR;
-      const hs = 0.49;
       ctx.save();
-      ctx.strokeStyle = sel.typeId === 'fpv_fiber' ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 146, 60, 0.88)';
-      ctx.lineWidth = 2.0;
-      ctx.setLineDash([7, 4]);
-      const minX = Math.max(0, sel.x - maxR);
-      const maxX = Math.min((state.width || 18) - 1, sel.x + maxR);
-      const minY = Math.max(0, sel.y - maxR);
-      const maxY = Math.min((state.height || 14) - 1, sel.y + maxR);
-      ctx.beginPath();
-      for (let gy = minY; gy <= maxY; gy++) {
-        for (let gx = minX; gx <= maxX; gx++) {
-          if (!inRange(gx, gy)) continue;
-          const edges = [
-            [!inRange(gx, gy - 1), [gx - hs, gy - hs], [gx + hs, gy - hs]],
-            [!inRange(gx, gy + 1), [gx - hs, gy + hs], [gx + hs, gy + hs]],
-            [!inRange(gx - 1, gy), [gx - hs, gy - hs], [gx - hs, gy + hs]],
-            [!inRange(gx + 1, gy), [gx + hs, gy - hs], [gx + hs, gy + hs]]
-          ];
-          for (let ei = 0; ei < edges.length; ei++) {
-            const [drawEdge, pA, pB] = edges[ei];
-            if (!drawEdge) continue;
-            const sA = this.renderer3d.projectTileToScreen(state, pA[0], pA[1], 0.08);
-            const sB = this.renderer3d.projectTileToScreen(state, pB[0], pB[1], 0.08);
-            if (!sA?.visible || !sB?.visible) continue;
-            ctx.moveTo(sA.x, sA.y);
-            ctx.lineTo(sB.x, sB.y);
+      try {
+        const fpvDef = UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId);
+        const maxR = Math.max(1, Number(fpvDef?.range) || 6);
+        const mapW = Math.max(1, Number(state.width) || 18);
+        const mapH = Math.max(1, Number(state.height) || 14);
+        const sx0 = Math.round(sel.x);
+        const sy0 = Math.round(sel.y);
+        const inRange = (gx, gy) =>
+          isInBounds(state, gx, gy) && (Math.abs(gx - sx0) + Math.abs(gy - sy0)) <= maxR;
+        const hs = 0.49;
+        ctx.strokeStyle = sel.typeId === 'fpv_fiber' ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 146, 60, 0.88)';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([7, 4]);
+        const minX = Math.max(0, sx0 - maxR);
+        const maxX = Math.min(mapW - 1, sx0 + maxR);
+        const minY = Math.max(0, sy0 - maxR);
+        const maxY = Math.min(mapH - 1, sy0 + maxR);
+        ctx.beginPath();
+        for (let gy = minY; gy <= maxY; gy++) {
+          for (let gx = minX; gx <= maxX; gx++) {
+            if (!inRange(gx, gy)) continue;
+            const edges = [
+              [!inRange(gx, gy - 1), [gx - hs, gy - hs], [gx + hs, gy - hs]],
+              [!inRange(gx, gy + 1), [gx - hs, gy + hs], [gx + hs, gy + hs]],
+              [!inRange(gx - 1, gy), [gx - hs, gy - hs], [gx - hs, gy + hs]],
+              [!inRange(gx + 1, gy), [gx + hs, gy - hs], [gx + hs, gy + hs]]
+            ];
+            for (let ei = 0; ei < edges.length; ei++) {
+              const [drawEdge, pA, pB] = edges[ei];
+              if (!drawEdge) continue;
+              const sA = this.renderer3d.projectTileToScreen(state, pA[0], pA[1], 0.08);
+              const sB = this.renderer3d.projectTileToScreen(state, pB[0], pB[1], 0.08);
+              if (!sA?.visible || !sB?.visible || !Number.isFinite(sA.x) || !Number.isFinite(sA.y) || !Number.isFinite(sB.x) || !Number.isFinite(sB.y)) continue;
+              ctx.moveTo(sA.x, sA.y);
+              ctx.lineTo(sB.x, sB.y);
+              fpvRangeEdgesDrawn++;
+            }
           }
         }
+        ctx.stroke();
+      } catch (_fpvOverlayErr) {
+        // Isolated guard: never abort rendering unit labels or tactical overlays
+      } finally {
+        ctx.setLineDash([]);
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
     }
 
     // 1a-rec-aim. Step 9: Live Recon Drone (`rec`/`uav`) Hover Aiming Line + Green Sector Reticle + Status Plaque
@@ -7561,6 +7594,11 @@ export class Renderer {
       reconHoverReticleDrawn,
       dashedCoverContoursDrawn,
       dashedMoveContoursDrawn,
+      fpvRangeEdgesDrawn,
+      visibleUnitBadgesCount: (markerStats.visibleAllies || 0) + (markerStats.visibleEnemies || 0),
+      unitPlatesDrawn: placedPlates.filter((p) => p.plate?.kind === 'unit_plate').length,
+      hqBadges: markerStats.hqBadges || [],
+      bottomLeftStamp: this._lastBottomLeftStamp || '',
       reserveFlankMarkerVisible,
       reserveFlankMarkerLabel,
       hqSatSolidFillTiles: ovCounts3d.hqSatSolidFillTiles || 0,
@@ -11330,16 +11368,27 @@ export class Renderer {
     ctx.textAlign = 'right';
     ctx.fillText(line1, rx, ry + 0.5);
 
-    // 3. Bottom-left atmospheric & commander stamp (RC3.6: pure localized RU/EN without mixed DAY/CLR codes)
-    const cmd = state.commanders?.player || state.leader;
-    const cmdPart = cmd
-      ? `  ·  ${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} (${t(lang, cmd.traitNameKey)})`
-      : '';
-    const line2 = `${t(lang, timeDef.nameKey)} · ${t(lang, weatherDef.nameKey)}${cmdPart}`;
+    // 3. Bottom-left time-of-day stamp (RC3.8: strictly time of day only — e.g. День / Day, zero weather/commander clutter)
+    const line2 = t(lang, timeDef.nameKey);
+    this._lastBottomLeftStamp = line2;
     ctx.textAlign = 'left';
     const w2 = ctx.measureText(line2).width + 14;
-    const bx = 24;
-    const by = H - 62;
+    const bx = 18;
+    let by = H - 62;
+    if (typeof document !== 'undefined' && this.canvas) {
+      const cbarEl = document.getElementById('center-ability-bar');
+      if (cbarEl && !cbarEl.classList.contains('hidden')) {
+        const cvRect = this.canvas.getBoundingClientRect();
+        const cbRect = cbarEl.getBoundingClientRect();
+        if (cbRect.width > 0 && cbRect.height > 0 && cvRect.width > 0) {
+          const cbRelLeft = cbRect.left - cvRect.left;
+          const cbRelTop = cbRect.top - cvRect.top;
+          if (bx - 6 + w2 > cbRelLeft - 6) {
+            by = Math.min(by, Math.floor(cbRelTop) - 22);
+          }
+        }
+      }
+    }
     ctx.fillStyle = 'rgba(6, 10, 14, 0.58)';
     roundRectPath(ctx, bx - 6, by - 4, w2, 18, 3);
     ctx.fill();

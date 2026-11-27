@@ -663,11 +663,15 @@ export class UIManager {
     }
     this._lastBriefSessionScenario = sc.id;
     this.selectedScenarioId = sc.id;
-    this.briefWeather = sc.defaultWeather || 'clear';
+    // RC3.8: Fixed balanced defaults under the hood for hidden scenario options
+    this.briefWeather = 'clear';
     this.briefFaction = sc.playerFaction || 'blue';
+    this.briefDefensePreset = 'auto';
+    this.briefAttachments = {};
     if (!this.commanderPool.length) {
       this._initBriefCommanderPool();
     }
+    this.selectedCommanderId = this.commanderPool[0]?.id || this.selectedCommanderId;
     this._el('briefing-screen')?.classList.remove('hidden');
     this.renderBriefing();
   }
@@ -790,6 +794,12 @@ export class UIManager {
     this._hideArmyBudgetToast();
     this._hideArmyRoleTooltip();
     this.hideIntelPopover();
+
+    // RC3.8: Keep left HQ Support panel expanded by default on every battle start
+    const hqAside = this._el('hq-strip');
+    if (hqAside) {
+      hqAside.classList.remove('hidden', 'collapsed', 'hq-strip-dimmed');
+    }
 
     const titleEl = this._el('title-screen');
     const gameEl = this._el('game-screen');
@@ -1511,10 +1521,20 @@ export class UIManager {
 
     this._el('br-back-btn').textContent = t(lang, 'app.back');
     const customBtn = this._el('br-custom-btn');
-    customBtn.textContent = t(lang, 'briefing.custom_army');
-    customBtn.classList.toggle('hidden', isTut);
+    if (customBtn) {
+      customBtn.textContent = t(lang, 'briefing.custom_army');
+      customBtn.classList.add('hidden');
+    }
 
-    document.querySelector('.brief-settings')?.classList.toggle('hidden', isTut);
+    // RC3.8: Compact single-screen Scenarios modal (no vertical scroll, hidden legacy options use defaults)
+    document.querySelector('.brief-settings')?.classList.add('hidden');
+    document.querySelector('.brief-commander-sec')?.classList.add('hidden');
+    document.querySelector('.brief-attach-sec')?.classList.add('hidden');
+    document.querySelector('.brief-block.tips')?.classList.add('hidden');
+    this._el('br-meta')?.classList.add('hidden');
+    this._el('br-weather-note')?.classList.add('hidden');
+    this._el('br-faction-note')?.classList.add('hidden');
+
     const brOpSec = this._el('br-opdiff-sec');
     if (brOpSec) {
       brOpSec.classList.toggle('hidden', isTut);
@@ -1522,21 +1542,15 @@ export class UIManager {
         const brOpTitle = this._el('br-opdiff-title');
         const brOpNote = this._el('br-opdiff-note');
         if (brOpTitle) brOpTitle.textContent = t(lang, 'opdiff.title');
-        if (brOpNote) brOpNote.textContent = t(lang, 'opdiff.note');
+        if (brOpNote) brOpNote.textContent = '';
         this._renderOpDiffCards('br-opdiff', this.briefOperationDifficulty || 'advantage', lang);
       }
     }
-    document.querySelector('.brief-commander-sec')?.classList.toggle('hidden', isTut);
-    document.querySelector('.brief-attach-sec')?.classList.toggle('hidden', isTut);
 
     const startBtn = this._el('br-start-btn');
     startBtn.textContent = isTut
       ? t(lang, 'tutorial.start_btn')
       : t(lang, 'briefing.start');
-
-    if (!isTut) {
-      this._renderBriefCommanderAndAttachments();
-    }
   }
 
   _renderBriefCommanderAndAttachments() {
@@ -2532,25 +2546,11 @@ export class UIManager {
       moreBtn.textContent = t(lang, 'simple.more_settings');
     }
 
+    // RC3.8: HQ HP moved directly onto the 2D ШТАБ / HQ map markers; top HUD bar stays clean
     const hqEl = this._el('hud-hq-status');
-    const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     if (hqEl) {
-      if (playerHq) {
-        const maxHqHp = playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450;
-        const commsOk = playerHq.alive && playerHq.hp >= Math.ceil(maxHqHp * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5));
-        const hqKey = begOn
-          ? (commsOk ? 'hud.hq_plain' : 'hud.hq_plain_damaged')
-          : (commsOk ? 'hud.hq_integrity' : 'hud.hq_damaged');
-        hqEl.textContent = t(lang, hqKey, {
-          hp: Math.max(0, playerHq.hp),
-          max: maxHqHp
-        });
-        hqEl.dataset.gloss = 'hq';
-        hqEl.className = `tag ${commsOk ? 'tag-green' : 'tag-red'}`;
-        hqEl.classList.remove('hidden');
-      } else {
-        hqEl.classList.add('hidden');
-      }
+      hqEl.classList.add('hidden');
+      hqEl.textContent = '';
     }
 
     const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
@@ -3364,7 +3364,7 @@ export class UIManager {
     this._el('hq-title').textContent = t(lang, 'hq.title');
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
     if (hqAside) {
-      hqAside.classList.remove('hq-strip-dimmed');
+      hqAside.classList.remove('hidden', 'collapsed', 'hq-strip-dimmed');
     }
     const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
     const commsOnline =
@@ -4853,17 +4853,21 @@ export class UIManager {
     });
     this._el('br-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      const scLaunch = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+      const opDiff = this.briefOperationDifficulty || 'advantage';
+      const mappedAiDiff = opDiff === 'minority' ? 'hard' : (opDiff === 'parity' ? 'medium' : 'easy');
+      this.briefDifficulty = mappedAiDiff;
       this.handlers.onStartScenario?.({
         scenarioId: this.selectedScenarioId,
-        difficulty: this.briefDifficulty,
-        operationDifficulty: this.briefOperationDifficulty || 'advantage',
-        defensePreset: this.briefDefensePreset || 'auto',
+        difficulty: mappedAiDiff,
+        operationDifficulty: opDiff,
+        defensePreset: 'auto',
         useFieldBenchDefaults: this.selectedScenarioId === 'free_battle',
-        weather: this.briefWeather,
-        playerFaction: this.briefFaction,
+        weather: 'clear',
+        playerFaction: scLaunch?.playerFaction || 'blue',
         customSelection: null,
-        commander: this.getSelectedCommander(),
-        attachments: { ...this.briefAttachments }
+        commander: this.commanderPool[0] || this.getSelectedCommander(),
+        attachments: {}
       });
     });
 
@@ -5497,6 +5501,7 @@ export class UIManager {
       this._el(`br-opdiff-${opId}`)?.addEventListener('click', () => {
         this.handlers.onUiClick?.();
         this.briefOperationDifficulty = opId;
+        this.briefDifficulty = opId === 'minority' ? 'hard' : (opId === 'parity' ? 'medium' : 'easy');
         this._renderOpDiffCards('br-opdiff', opId, this.lang);
       });
     }
