@@ -1884,7 +1884,7 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', contact.x, contact.y);
       if (res?.ok) {
         consumeHommHqOrder(s, 'hq_satellite');
-        soundEngine.playRadioClick();
+        soundEngine.playSatelliteRadarScan({ pan: this._tilePan(contact.x, contact.y) });
         if (res.events?.length) this.renderer?.spawnCombatEvents(res.events, lang);
         this.renderer?.centerOn(s, contact.x, contact.y, false);
         setActionMode(s, 'normal');
@@ -2132,6 +2132,10 @@ export class GameLoop {
     if (!clipId) return false;
     if (!opts.isDemo && this.state?.scenario?.isPuzzle) return false;
     const isDemo = Boolean(opts.isDemo || this._demoMode || this.uiState?.isDemoMode);
+    // RC3.5 HARD GUARD: NEVER play friendly radio commands during Enemy Turn ("ХОД ПРОТИВНИКА")!
+    if (!isDemo && clipId !== 'bakhmut_victory' && (this.aiRunning || this.state?.activeTeam !== 'player')) {
+      return false;
+    }
     // Strict friendly-team enforcement on ALL unit voice triggers (enemy units NEVER trigger player voices!)
     if (!isDemo && opts.unit && opts.unit.team !== 'player') return false;
     if (!isDemo && opts.team && opts.team !== 'player') return false;
@@ -2233,6 +2237,7 @@ export class GameLoop {
 
   speakRadioCustom(callsignKey, lineKey, params = {}) {
     if (!this.state || this._demoMode) return;
+    if (this.aiRunning || this.state.activeTeam !== 'player') return;
     const lang = this.state.lang || this.ui.lang || 'ru';
     const csText = t(lang, callsignKey || 'radio.callsign_platoon');
     const lineText = stripDuplicateRadioPrefix(csText, t(lang, lineKey, params));
@@ -3345,10 +3350,8 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     this.state.activeTeam = 'enemy';
-    radioQueue.clearPendingUnitClips?.();
-    if (!this._demoMode && this.state.scenarioId === 'bakhmut' && (Number(this.state.turn) || 1) === 1) {
-      this.playTacticalRadio('enemy_turn');
-    }
+    // RC3.5: Strictly silence friendly radio commands during Enemy Turn (weapons & explosions only!)
+    radioQueue.clearAllForEnemyTurn?.();
     setSelectedUnit(this.state, null);
     setActionMode(this.state, 'normal');
     clearHighlights(this.state);
@@ -3999,10 +4002,8 @@ export class GameLoop {
       const hqPan = this._tilePan(act.toX, act.toY);
       const sector = this._describeSector(act.toX, act.toY, lang);
       if (act.supportId === 'hq_artillery') {
+        // RC3.5: Enemy HQ artillery plays weapon/impact SFX ONLY (zero friendly radio voice!)
         soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
-        if (!this._demoMode && this.state?.scenarioId === 'bakhmut') {
-          this.playTacticalRadio('enemy_turn', { enemyHqStrike: true });
-        }
         this.renderer?.showTacticalAlert(
           t(lang, 'alert.enemy_hq_arty', { sector }),
           'danger',
@@ -4012,10 +4013,8 @@ export class GameLoop {
         if (act.intercepted) {
           soundEngine.playExplosion(1.25, { pan: hqPan });
         } else {
+          // RC3.5: Enemy HQ missile plays weapon/impact SFX ONLY (zero friendly radio voice!)
           soundEngine.playHqCruiseStrike({ pan: hqPan });
-          if (!this._demoMode && this.state?.scenarioId === 'bakhmut') {
-            this.playTacticalRadio('enemy_turn', { enemyHqStrike: true });
-          }
         }
         this.renderer?.showTacticalAlert(
           t(lang, act.intercepted ? 'alert.missile_intercepted' : 'alert.enemy_hq_missile', {
@@ -4286,7 +4285,7 @@ export class GameLoop {
         }
         if (mode === 'hq_satellite') {
           this._markTurnStep('recon');
-          soundEngine.playRadioClick();
+          soundEngine.playSatelliteRadarScan({ pan: this._tilePan(x, y) });
           this.playTacticalRadio('tact1_satellite');
           this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
         }
@@ -8333,7 +8332,7 @@ export class GameLoop {
       const hqTargetUnit = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
       if (decision.supportId === 'hq_satellite') {
         this._markTurnStep('recon');
-        soundEngine.playRadioClick();
+        soundEngine.playSatelliteRadarScan({ pan: this._tilePan(decision.toX, decision.toY) });
         if (!decision._preVoiced) this.playTacticalRadio('tact1_satellite', { team: 'player' });
         this._handleNewlyRevealedEnemies(beforeVis, null);
       } else {

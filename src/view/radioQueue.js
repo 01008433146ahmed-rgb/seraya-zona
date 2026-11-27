@@ -108,11 +108,23 @@ export class RadioQueue {
 
   clearPendingUnitClips() {
     this.pendingQueue = this.pendingQueue.filter(
-      (q) => q && (q.isDemo || q.clipId === 'bakhmut_victory' || q.clipId === 'enemy_turn')
+      (q) => q && (q.isDemo || q.clipId === 'bakhmut_victory')
     );
     if (this.pendingQueue.length === 0 && !this.activeClipId) {
       this._clearGapTimer();
     }
+  }
+
+  /**
+   * RC3.5: Strictly silence queued & active friendly radio commands when transitioning into Enemy Turn
+   * so player voice lines (e.g. "Батарея, залп!") NEVER bleed over hostile attacks or artillery barrages!
+   */
+  clearAllForEnemyTurn() {
+    this._token++;
+    this._clearGapTimer();
+    this.activeClipId = null;
+    this.pendingQueue = [];
+    soundEngine.stopRadioVoice?.();
   }
 
   /**

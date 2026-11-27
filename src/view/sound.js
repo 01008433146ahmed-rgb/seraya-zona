@@ -1849,36 +1849,126 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const now = ctx.currentTime;
+    const bus = this.uiBus || this.sfxBus;
     if (this.noiseBuffer) {
       const noise = this._track(ctx.createBufferSource(), this._sfxNodes);
       noise.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(2100, now);
-      bp.Q.value = 3.2;
+      bp.frequency.setValueAtTime(2400, now);
+      bp.Q.value = 4.2;
 
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.075, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      nGain.gain.setValueAtTime(0.068, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
 
       noise.connect(bp);
       bp.connect(nGain);
-      nGain.connect(this.uiBus || this.sfxBus);
+      nGain.connect(bus);
       noise.start(now);
-      noise.stop(now + 0.075);
+      noise.stop(now + 0.042);
     }
 
+    // Dry constant-pitch PTT relay click (zero cartoonish pitch-bend bloop!)
     const osc = this._track(ctx.createOscillator(), this._sfxNodes);
     const oGain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1680, now);
-    osc.frequency.exponentialRampToValueAtTime(1120, now + 0.048);
-    oGain.gain.setValueAtTime(0.045, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1620, now);
+    oGain.gain.setValueAtTime(0.001, now);
+    oGain.gain.linearRampToValueAtTime(0.032, now + 0.002);
+    oGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.018);
     osc.connect(oGain);
-    oGain.connect(this.uiBus || this.sfxBus);
+    oGain.connect(bus);
     osc.start(now);
-    osc.stop(now + 0.058);
+    osc.stop(now + 0.022);
+    return true;
+  }
+
+  /**
+   * RC3.5: Dry tactical SAR radar / orbital telemetry lock signal for HQ Spy Satellite activation.
+   * Pure WebAudio synthesis (zero external assets, zero cartoonish bloop-whistle), gain-matched to sfxBus.
+   */
+  playSatelliteRadarScan({ pan = 0 } = {}) {
+    if (!this._allowSfx('sat_radar', 120)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+
+    const now = ctx.currentTime;
+    const out = this._panned(this.sfxBus, pan, now);
+
+    // 1. Hardware uplink relay transient (0..18 ms)
+    if (this.noiseBuffer) {
+      const relay = this._track(ctx.createBufferSource(), this._sfxNodes);
+      relay.buffer = this.noiseBuffer;
+      const rBp = ctx.createBiquadFilter();
+      rBp.type = 'bandpass';
+      rBp.frequency.setValueAtTime(2750, now);
+      rBp.Q.value = 4.5;
+      const rGain = ctx.createGain();
+      rGain.gain.setValueAtTime(0.001, now);
+      rGain.gain.linearRampToValueAtTime(0.11, now + 0.002);
+      rGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.022);
+      relay.connect(rBp);
+      rBp.connect(rGain);
+      rGain.connect(out);
+      relay.start(now, 0.05, 0.03);
+    }
+
+    // 2. Primary dry tactical radar ping (1320 Hz fundamental + restrained 2640 Hz harmonic, crisp 55 ms decay)
+    const scheduleTone = (t0, freq, durSec, amp) => {
+      const o1 = this._track(ctx.createOscillator(), this._sfxNodes);
+      const o2 = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bp = ctx.createBiquadFilter();
+      const g1 = ctx.createGain();
+      const g2 = ctx.createGain();
+      o1.type = 'sine';
+      o2.type = 'triangle';
+      o1.frequency.setValueAtTime(freq, t0);
+      o2.frequency.setValueAtTime(freq * 2, t0);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freq * 1.15, t0);
+      bp.Q.value = 2.2;
+      g1.gain.setValueAtTime(0.0008, t0);
+      g1.gain.linearRampToValueAtTime(amp, t0 + 0.003);
+      g1.gain.exponentialRampToValueAtTime(0.0008, t0 + durSec);
+      g2.gain.setValueAtTime(0.0004, t0);
+      g2.gain.linearRampToValueAtTime(amp * 0.16, t0 + 0.002);
+      g2.gain.exponentialRampToValueAtTime(0.0004, t0 + durSec * 0.65);
+      o1.connect(g1);
+      o2.connect(g2);
+      g1.connect(bp);
+      g2.connect(bp);
+      bp.connect(out);
+      o1.start(t0);
+      o2.start(t0);
+      o1.stop(t0 + durSec + 0.01);
+      o2.stop(t0 + durSec + 0.01);
+    };
+
+    scheduleTone(now + 0.024, 1320, 0.072, 0.15);
+
+    // 3. Dry narrowband SAR telemetry sweep bed (145..450 ms, subtle high-Q filtered noise, no tonal whistle)
+    if (this.noiseBuffer) {
+      const scan = this._track(ctx.createBufferSource(), this._sfxNodes);
+      scan.buffer = this.noiseBuffer;
+      const sBp = ctx.createBiquadFilter();
+      sBp.type = 'bandpass';
+      sBp.frequency.setValueAtTime(1950, now + 0.09);
+      sBp.frequency.linearRampToValueAtTime(3050, now + 0.42);
+      sBp.Q.value = 6.5;
+      const sGain = ctx.createGain();
+      sGain.gain.setValueAtTime(0.0008, now + 0.09);
+      sGain.gain.linearRampToValueAtTime(0.048, now + 0.16);
+      sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.44);
+      scan.connect(sBp);
+      sBp.connect(sGain);
+      sGain.connect(out);
+      scan.start(now + 0.09, 0.19, 0.37);
+    }
+
+    // 4. Crisp twin telemetry data-lock ticks (385 ms & 455 ms at 1760 Hz)
+    scheduleTone(now + 0.385, 1760, 0.032, 0.115);
+    scheduleTone(now + 0.455, 1760, 0.036, 0.125);
     return true;
   }
 
