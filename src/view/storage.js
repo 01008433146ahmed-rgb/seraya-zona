@@ -495,7 +495,7 @@ export function resetTutorialProgress() {
  */
 const MAX_ACTIVE_MATCH_BYTES = 512 * 1024; // 512 KB quota safety ceiling for VK Play WebViews
 
-export function saveActiveMatch(serializedState, meta = {}) {
+export function saveActiveMatch(serializedState, meta = {}, opts = {}) {
   const kv = getSafeLocalStorage();
   try {
     if (!kv) return false;
@@ -511,12 +511,15 @@ export function saveActiveMatch(serializedState, meta = {}) {
     };
     const encoded = JSON.stringify(payload);
     if (encoded.length > MAX_ACTIVE_MATCH_BYTES) return false;
-    // Write VK-compliant <= 4000B chunks + CRC32 + automatic backup mirror slot
+    // Step-by-step in-battle autosave writes locally first (<= 4000B chunks + CRC32 + _bak)
+    // to prevent VKWebAppStorageSet rate-limit bursts on every click or turn.
     writeChunkedLocalSlot(kv, MATCH_SLOT_PREFIX, payload);
     try { kv.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
-    vkPlayBridge.syncRuntime();
-    if (vkPlayBridge.runtime === 'vkplay-web') {
-      vkPlayBridge.saveSlot('active_match', payload).catch(() => {});
+    if (opts && opts.syncCloud === true) {
+      vkPlayBridge.syncRuntime();
+      if (vkPlayBridge.runtime === 'vkplay-web') {
+        vkPlayBridge.saveSlot('active_match', payload).catch(() => {});
+      }
     }
     return true;
   } catch {
@@ -525,6 +528,17 @@ export function saveActiveMatch(serializedState, meta = {}) {
     try { kv?.removeItem(ACTIVE_MATCH_KEY); } catch (_) {}
     return false;
   }
+}
+
+export async function syncActiveMatchToCloud() {
+  const payload = loadActiveMatch();
+  if (!payload) return { ok: false, reason: 'no_active_match' };
+  vkPlayBridge.syncRuntime();
+  if (vkPlayBridge.runtime !== 'vkplay-web') {
+    return { ok: false, reason: 'not_vkplay_runtime' };
+  }
+  const res = await vkPlayBridge.saveSlot('active_match', payload);
+  return { ok: true, ...res };
 }
 
 export function loadActiveMatch() {

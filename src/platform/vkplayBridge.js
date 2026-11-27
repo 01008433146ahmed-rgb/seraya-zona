@@ -1,5 +1,9 @@
 const VK_STORAGE_CHUNK_MAX_BYTES = 4e3;
+const VK_STORAGE_RATE_LIMIT_MS = 350;
 const SCHEMA_VERSION = 2;
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
   let c = i;
@@ -173,10 +177,17 @@ class MemoryStorageBackend {
   }
 }
 class VkStorageBackend {
-  constructor(bridge) {
+  constructor(bridge, options = {}) {
     this.bridge = bridge;
+    const rl = Number(options.rateLimitMs);
+    this.rateLimitMs = Number.isFinite(rl) && rl >= 0 ? rl : VK_STORAGE_RATE_LIMIT_MS;
+    this._writeQueue = Promise.resolve();
+    this._lastSetFinishedMs = 0;
   }
   bridge;
+  rateLimitMs;
+  _writeQueue;
+  _lastSetFinishedMs;
   async get(keys) {
     const resp = await this.bridge.send("VKWebAppStorageGet", { keys });
     const out = {};
@@ -192,7 +203,24 @@ class VkStorageBackend {
     if (new TextEncoder().encode(value).byteLength > VK_STORAGE_CHUNK_MAX_BYTES) {
       throw new Error(`VK Storage limit exceeded (> ${VK_STORAGE_CHUNK_MAX_BYTES} bytes) on key=${key}`);
     }
-    await this.bridge.send("VKWebAppStorageSet", { key, value });
+    const run = async () => {
+      if (this.rateLimitMs > 0 && this._lastSetFinishedMs > 0) {
+        while (true) {
+          const elapsed = Date.now() - this._lastSetFinishedMs;
+          const remaining = this.rateLimitMs - elapsed;
+          if (remaining <= 0) break;
+          await sleepMs(remaining + 4);
+        }
+      }
+      try {
+        await this.bridge.send("VKWebAppStorageSet", { key, value });
+      } finally {
+        this._lastSetFinishedMs = Date.now();
+      }
+    };
+    const next = this._writeQueue.then(run, run);
+    this._writeQueue = next.catch(() => {});
+    return next;
   }
 }
 class IndexedDbStorageBackend {
@@ -306,9 +334,11 @@ class LocalStorageChunkBackend {
 const _debugPlatformState = {
   runtime: "web-standalone",
   storageBackend: "localStorage",
+  rateLimitMs: VK_STORAGE_RATE_LIMIT_MS,
   lastSaveChunkSizes: [],
   lastSaveMaxChunkBytes: 0,
   lastSaveCrc32: "",
+  lastSaveWriteKeys: [],
   lastLoadCrcValid: null,
   lastLoadError: null,
   lastLoadRecoveredFrom: null,
@@ -341,6 +371,7 @@ class VkPlayPlatformBridge {
   guardTeardown = null;
   _customStorage = false;
   _env;
+  _saveChain = Promise.resolve();
   constructor(options = {}) {
     const env = options.env || (typeof window !== "undefined" ? window : {});
     this._env = env;
@@ -355,7 +386,8 @@ class VkPlayPlatformBridge {
     }
     updateDebugPlatformTelemetry({
       runtime: this.runtime,
-      storageBackend: this.storageBackendName
+      storageBackend: this.storageBackendName,
+      rateLimitMs: VK_STORAGE_RATE_LIMIT_MS
     });
   }
   syncRuntime(env = null) {
@@ -365,7 +397,9 @@ class VkPlayPlatformBridge {
     if (!this._customStorage) {
       if (targetEnv.vkBridge && typeof targetEnv.vkBridge.send === "function") {
         this.runtime = "vkplay-web";
-        this.storage = new VkStorageBackend(targetEnv.vkBridge);
+        if (!(this.storage instanceof VkStorageBackend) || this.storage.bridge !== targetEnv.vkBridge) {
+          this.storage = new VkStorageBackend(targetEnv.vkBridge, { rateLimitMs: VK_STORAGE_RATE_LIMIT_MS });
+        }
         this.storageBackendName = "vkBridge";
       } else {
         this.storage = this.localMirrorStorage;
@@ -374,7 +408,8 @@ class VkPlayPlatformBridge {
     }
     updateDebugPlatformTelemetry({
       runtime: this.runtime,
-      storageBackend: this.storageBackendName
+      storageBackend: this.storageBackendName,
+      rateLimitMs: VK_STORAGE_RATE_LIMIT_MS
     });
     return { runtime: this.runtime, storageBackend: this.storageBackendName };
   }
@@ -473,14 +508,18 @@ class VkPlayPlatformBridge {
     }
     return { meta, chunks, chunkSizes, metaBytes };
   }
-  async _writeSlotTo(backend, prefix, meta, chunks) {
+  async _writeSlotTo(backend, prefix, meta, chunks, writeLog = null) {
     for (let i = 0; i < chunks.length; i++) {
-      await backend.set(`${prefix}_c${i}`, chunks[i]);
+      const k = `${prefix}_c${i}`;
+      await backend.set(k, chunks[i]);
+      if (writeLog) writeLog.push(k);
     }
-    await backend.set(`${prefix}_meta`, JSON.stringify(meta));
+    const metaKey = `${prefix}_meta`;
+    await backend.set(metaKey, JSON.stringify(meta));
+    if (writeLog) writeLog.push(metaKey);
   }
-  async _writeSlot(prefix, meta, chunks) {
-    await this._writeSlotTo(this.storage, prefix, meta, chunks);
+  async _writeSlot(prefix, meta, chunks, writeLog = null) {
+    await this._writeSlotTo(this.storage, prefix, meta, chunks, writeLog);
   }
   async _readSlotFrom(backend, prefix) {
     const metaResp = await backend.get([`${prefix}_meta`]);
@@ -521,40 +560,52 @@ class VkPlayPlatformBridge {
     return this._readSlotFrom(this.storage, prefix);
   }
   /**
-   * Atomically save payload with chunking <= 4000 bytes, CRC32 check, and backup mirror slot
-   * (plus localStorage safety mirror when writing to VK Cloud Storage).
+   * Atomically save payload with chunking <= 4000 bytes, sequential rate-limited writes
+   * (>= 350ms pause on VK Storage), backup mirror written first, and primary CRC32 manifest
+   * written STRICTLY LAST to guarantee atomic commit integrity.
    */
-  async saveSlot(slotName, payload) {
-    this.syncRuntime();
-    const { meta, chunks, chunkSizes, metaBytes } = this._encodeAndChunk(payload);
-    const primaryPrefix = `sz_${slotName}`;
-    const backupPrefix = `sz_${slotName}_bak`;
-    await this._writeSlot(primaryPrefix, meta, chunks);
-    await this._writeSlot(backupPrefix, meta, chunks);
-    if (this.storageBackendName === "vkBridge" && this.localMirrorStorage) {
-      try {
-        await this._writeSlotTo(this.localMirrorStorage, primaryPrefix, meta, chunks);
-        await this._writeSlotTo(this.localMirrorStorage, backupPrefix, meta, chunks);
-      } catch {
+  saveSlot(slotName, payload) {
+    const task = async () => {
+      this.syncRuntime();
+      const { meta, chunks, chunkSizes, metaBytes } = this._encodeAndChunk(payload);
+      const primaryPrefix = `sz_${slotName}`;
+      const backupPrefix = `sz_${slotName}_bak`;
+      const writeKeys = [];
+      // 1. Write local safety mirror first so in-session state is durable even if network is slow
+      if (this.storageBackendName === "vkBridge" && this.localMirrorStorage) {
+        try {
+          await this._writeSlotTo(this.localMirrorStorage, backupPrefix, meta, chunks);
+          await this._writeSlotTo(this.localMirrorStorage, primaryPrefix, meta, chunks);
+        } catch {
+        }
       }
-    }
-    const allSizes = [...chunkSizes, metaBytes];
-    const maxChunkBytes = Math.max(...allSizes);
-    updateDebugPlatformTelemetry({
-      runtime: this.runtime,
-      storageBackend: this.storageBackendName,
-      lastSaveChunkSizes: chunkSizes,
-      lastSaveMaxChunkBytes: maxChunkBytes,
-      lastSaveCrc32: meta.crc32
-    });
-    return {
-      chunks: chunks.length,
-      chunkSizes,
-      metaBytes,
-      crc32: meta.crc32,
-      maxChunkBytes,
-      storageBackend: this.storageBackendName
+      // 2. Write backup mirror slot first, then primary chunks, then primary CRC32 manifest STRICTLY LAST
+      await this._writeSlot(backupPrefix, meta, chunks, writeKeys);
+      await this._writeSlot(primaryPrefix, meta, chunks, writeKeys);
+      const allSizes = [...chunkSizes, metaBytes];
+      const maxChunkBytes = Math.max(...allSizes);
+      updateDebugPlatformTelemetry({
+        runtime: this.runtime,
+        storageBackend: this.storageBackendName,
+        rateLimitMs: VK_STORAGE_RATE_LIMIT_MS,
+        lastSaveChunkSizes: chunkSizes,
+        lastSaveMaxChunkBytes: maxChunkBytes,
+        lastSaveCrc32: meta.crc32,
+        lastSaveWriteKeys: writeKeys
+      });
+      return {
+        chunks: chunks.length,
+        chunkSizes,
+        metaBytes,
+        crc32: meta.crc32,
+        maxChunkBytes,
+        storageBackend: this.storageBackendName,
+        writeKeys
+      };
     };
+    const next = this._saveChain.then(task, task);
+    this._saveChain = next.catch(() => {});
+    return next;
   }
   /**
    * Load payload with CRC32 verification and automatic failover to mirrored backup slot
@@ -719,6 +770,7 @@ export {
   LocalStorageChunkBackend,
   MemoryStorageBackend,
   VK_STORAGE_CHUNK_MAX_BYTES,
+  VK_STORAGE_RATE_LIMIT_MS,
   VkPlayPlatformBridge,
   base64UrlToBytes,
   bytesToBase64Url,

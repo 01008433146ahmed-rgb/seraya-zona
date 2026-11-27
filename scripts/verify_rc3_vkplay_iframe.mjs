@@ -307,7 +307,132 @@ async function main() {
     assert.equal(uiFixes.afterPingSnap.reservePingActive, false, 'Arrival ping should be inactive after expiry');
     assert.equal(uiFixes.afterPingSnap.reserveFlankMarkerVisible, true, 'Single 1-turn flank-edge marker must show after arrival ping fades');
 
-    console.log('[rc3-iframe] 3. Network & Console Audit:', JSON.stringify({
+    // 3. RC3.1 Rate-Limit & Local-First Autosave Audit (mocked VKWebAppStorageSet):
+    //    - In-battle _autosaveActiveMatch() writes locally ONLY (0 VKWebAppStorageSet bursts)
+    //    - Concurrent cloud saves serialize strictly (maxInFlight === 1)
+    //    - Consecutive VKWebAppStorageSet calls have >= 350 ms pause
+    //    - Every chunk <= 4000 bytes, and primary CRC32 manifest (_meta) is written STRICTLY LAST
+    const rateLimitAudit = await gameFrame.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const enc = new TextEncoder();
+      const cloudMap = new Map();
+      const events = [];
+      let inFlight = 0;
+      let maxInFlight = 0;
+
+      window.vkBridge = {
+        async send(method, params = {}) {
+          if (method === 'VKWebAppInit') return { result: true };
+          if (method === 'VKWebAppStorageSet') {
+            const startMs = Date.now();
+            inFlight++;
+            if (inFlight > maxInFlight) maxInFlight = inFlight;
+            const key = String(params.key || '');
+            const value = String(params.value || '');
+            const bytes = enc.encode(value).byteLength;
+            // Small async latency to expose any concurrent burst immediately
+            await new Promise((r) => setTimeout(r, 15));
+            cloudMap.set(key, value);
+            const endMs = Date.now();
+            inFlight--;
+            events.push({ key, bytes, startMs, endMs, value });
+            return { result: true };
+          }
+          if (method === 'VKWebAppStorageGet') {
+            const keys = (params.keys || []).map((k) => ({ key: k, value: cloudMap.has(k) ? cloudMap.get(k) : '' }));
+            return { keys };
+          }
+          return { result: true };
+        }
+      };
+
+      const syncVk = window.__gzDebugPlatform.syncBridge();
+
+      // 3a. Trigger 3 rapid in-battle autosaves -> MUST NOT emit any VKWebAppStorageSet calls!
+      loop._autosaveActiveMatch();
+      loop._autosaveActiveMatch();
+      loop._autosaveActiveMatch();
+      await new Promise((r) => setTimeout(r, 80));
+      const autosaveVkSetCalls = events.length;
+
+      // 3b. Fire TWO concurrent cloud saves (multi-chunk active_match + profile) to verify
+      //     strict serialization, >= 350ms spacing, <= 4000B chunks, and CRC32 _meta strictly LAST.
+      const multiChunkPayload = {
+        v: 2,
+        scenarioId: loop.state?.scenarioId || 'bakhmut',
+        turn: loop.state?.turn || 4,
+        entropy: Array.from({ length: 320 }, (_, i) => `k${i}_${((i * 2654435761) >>> 0).toString(36)}_${((i * 2246822519) >>> 0).toString(36)}`).join('|')
+      };
+      const profilePayload = {
+        v: 1,
+        lang: 'ru',
+        completed: { bakhmut: { stars: 3, bestTurns: 6 } }
+      };
+
+      const [matchSaveRes, profileSaveRes] = await Promise.all([
+        window.__gzDebugPlatform.saveCloudSlot('active_match', multiChunkPayload),
+        window.__gzDebugPlatform.saveCloudSlot('profile', profilePayload)
+      ]);
+
+      // Compute consecutive gaps between calls
+      const gapStartToStartMs = [];
+      const gapEndToStartMs = [];
+      for (let i = 1; i < events.length; i++) {
+        gapStartToStartMs.push(events[i].startMs - events[i - 1].startMs);
+        gapEndToStartMs.push(events[i].startMs - events[i - 1].endMs);
+      }
+
+      const matchEvents = events.filter((e) => e.key.startsWith('sz_active_match'));
+      const profileEvents = events.filter((e) => e.key.startsWith('sz_profile'));
+      const matchLast = matchEvents[matchEvents.length - 1] || null;
+      const profileLast = profileEvents[profileEvents.length - 1] || null;
+      const matchLastMeta = matchLast ? JSON.parse(matchLast.value) : null;
+      const profileLastMeta = profileLast ? JSON.parse(profileLast.value) : null;
+
+      // Verify clean readback via cloud load
+      const loadBack = await window.__gzDebugPlatform.loadCloudSlot('active_match');
+
+      // Teardown mock vkBridge
+      delete window.vkBridge;
+      const syncLocal = window.__gzDebugPlatform.syncBridge();
+
+      return {
+        syncVk,
+        syncLocal,
+        autosaveVkSetCalls,
+        totalVkSetCalls: events.length,
+        maxInFlight,
+        maxBytes: events.reduce((m, e) => Math.max(m, e.bytes), 0),
+        minGapStartToStartMs: gapStartToStartMs.length ? Math.min(...gapStartToStartMs) : null,
+        minGapEndToStartMs: gapEndToStartMs.length ? Math.min(...gapEndToStartMs) : null,
+        matchChunks: matchSaveRes.chunks,
+        matchCrc32: matchSaveRes.crc32,
+        matchKeys: matchEvents.map((e) => e.key),
+        matchLastKey: matchLast?.key || null,
+        matchLastCrc32: matchLastMeta?.crc32 || null,
+        profileKeys: profileEvents.map((e) => e.key),
+        profileLastKey: profileLast?.key || null,
+        profileLastCrc32: profileLastMeta?.crc32 || null,
+        profileCrc32: profileSaveRes.crc32,
+        loadBackOk: Boolean(loadBack?.ok && loadBack?.data?.entropy === multiChunkPayload.entropy)
+      };
+    });
+
+    console.log('[rc3-iframe] 3. RC3.1 Rate-Limit & CRC32-Last Audit:', JSON.stringify(rateLimitAudit));
+    assert.equal(rateLimitAudit.syncVk.storageBackend, 'vkBridge', 'Expected vkBridge backend when mock vkBridge attached');
+    assert.equal(rateLimitAudit.autosaveVkSetCalls, 0, `In-battle _autosaveActiveMatch must NOT burst VKWebAppStorageSet (got ${rateLimitAudit.autosaveVkSetCalls})`);
+    assert.equal(rateLimitAudit.maxInFlight, 1, `Expected strictly sequential VKWebAppStorageSet (maxInFlight === 1), got ${rateLimitAudit.maxInFlight}`);
+    assert.ok(rateLimitAudit.matchChunks >= 2, `Expected multi-chunk cloud save (>= 2 chunks), got ${rateLimitAudit.matchChunks}`);
+    assert.ok(rateLimitAudit.maxBytes <= 4000, `VKWebAppStorageSet exceeded 4000 bytes: ${rateLimitAudit.maxBytes}`);
+    assert.ok(rateLimitAudit.minGapEndToStartMs >= 350, `Expected >= 350ms pause between VKWebAppStorageSet calls, got ${rateLimitAudit.minGapEndToStartMs}ms`);
+    assert.ok(rateLimitAudit.minGapStartToStartMs >= 350, `Expected >= 350ms interval between VKWebAppStorageSet starts, got ${rateLimitAudit.minGapStartToStartMs}ms`);
+    assert.equal(rateLimitAudit.matchLastKey, 'sz_active_match_meta', `Expected CRC32 manifest sz_active_match_meta STRICTLY LAST, got ${rateLimitAudit.matchLastKey}`);
+    assert.equal(rateLimitAudit.matchLastCrc32, rateLimitAudit.matchCrc32, 'Final sz_active_match_meta CRC32 mismatch');
+    assert.equal(rateLimitAudit.profileLastKey, 'sz_profile_meta', `Expected CRC32 manifest sz_profile_meta STRICTLY LAST, got ${rateLimitAudit.profileLastKey}`);
+    assert.equal(rateLimitAudit.profileLastCrc32, rateLimitAudit.profileCrc32, 'Final sz_profile_meta CRC32 mismatch');
+    assert.equal(rateLimitAudit.loadBackOk, true, 'Cloud loadBack verification failed');
+
+    console.log('[rc3-iframe] 4. Network & Console Audit:', JSON.stringify({
       localRequests,
       externalRequests,
       failedLocal,
@@ -319,7 +444,7 @@ async function main() {
     assert.equal(consoleErrors.length, 0, `Console errors under blocked storage: ${JSON.stringify(consoleErrors)}`);
     assert.equal(pageErrors.length, 0, `Page errors under blocked storage: ${JSON.stringify(pageErrors)}`);
 
-    console.log(`ALL RC3 VK PLAY IFRAME & UI CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 errors, 0 external requests)`);
+    console.log(`ALL RC3/RC3.1 VK PLAY IFRAME, UI & RATE-LIMIT CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 errors, 0 external requests)`);
   } finally {
     if (browser) await browser.close();
     if (server) await new Promise((resolveClose) => server.close(resolveClose));
