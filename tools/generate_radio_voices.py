@@ -84,8 +84,8 @@ RADIO_CLIPS = [
         "allowAt4x": True,
         "callsign_ru": "ШТАБ-АРТА",
         "callsign_en": "HQ-ARTY",
-        "ru": "Штаб: батарея, беглым по укрепрайону! Огонь!",
-        "en": "Command: artillery battery, rapid salvo on the strongpoint! Fire!",
+        "ru": "Батарея, залп! Огонь беглым!",
+        "en": "Battery, salvo! Rapid fire!",
     },
     {
         "id": "tact2_hq_arty_veh",
@@ -120,8 +120,8 @@ RADIO_CLIPS = [
         "allowAt4x": False,
         "callsign_ru": "МИНОМЁТ",
         "callsign_en": "MORTAR",
-        "ru": "Миномёт к бою! Навесной по укрепрайону, выстрел!",
-        "en": "Mortar crew set! High-angle shell on strongpoint, shot out!",
+        "ru": "К бою! Навесной по цели, выстрел!",
+        "en": "Ready! High-angle shell on target, shot out!",
     },
     {
         "id": "tact2_fpv",
@@ -156,8 +156,8 @@ RADIO_CLIPS = [
         "allowAt4x": False,
         "callsign_ru": "БРОНЯ",
         "callsign_en": "ARMOR",
-        "ru": "Танк на прямой наводке! Бронебойным — выстрел!",
-        "en": "Main battle tank on line of sight! Sabot — firing!",
+        "ru": "Бронебойным, огонь!",
+        "en": "Armor-piercing, fire!",
     },
     {
         "id": "tact3_sapper_mine",

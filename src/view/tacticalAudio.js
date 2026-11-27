@@ -36,6 +36,29 @@ function makeRadioOverdriveCurve(amount = 18) {
   return curve;
 }
 
+function makeAsymmetricBlastCurve(posDrive = 3.1, negDrive = 1.85) {
+  const n = 512;
+  const curve = new Float32Array(n);
+  const normPos = Math.tanh(posDrive) || 1;
+  const normNeg = Math.tanh(negDrive) || 1;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    curve[i] = x >= 0 ? Math.tanh(x * posDrive) / normPos : (Math.tanh(x * negDrive) / normNeg) * 0.90;
+  }
+  return curve;
+}
+
+function makeSoftSatCurve(drive = 1.35) {
+  const n = 512;
+  const curve = new Float32Array(n);
+  const norm = Math.tanh(drive) || 1;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    curve[i] = Math.tanh(x * drive) / norm;
+  }
+  return curve;
+}
+
 export class TacticalAudioEngine {
   constructor() {
     this.ctx = null;
@@ -44,6 +67,11 @@ export class TacticalAudioEngine {
     this.volumes = this._loadVolumes();
     this._noiseBuffer = null;
     this._radioCurve = makeRadioOverdriveCurve(16);
+    this._asymCurve = makeAsymmetricBlastCurve(3.1, 1.85);
+    this._softCurve = makeSoftSatCurve(1.35);
+    this._urbanReverbSend = null;
+    this._tankSlapSend = null;
+    this._salvoSeed = 0;
     this.stats = {
       shotsPlayed: 0,
       impactsPlayed: 0,
@@ -107,6 +135,14 @@ export class TacticalAudioEngine {
       const radio = ctx.createGain();
       const ui = ctx.createGain();
 
+      // Soft SFX bus compressor so multi-barrel artillery salvos never clip
+      const sfxComp = ctx.createDynamicsCompressor();
+      sfxComp.threshold.value = -11.5;
+      sfxComp.knee.value = 14;
+      sfxComp.ratio.value = 3.5;
+      sfxComp.attack.value = 0.004;
+      sfxComp.release.value = 0.13;
+
       // Master safety soft limiter/compressor
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -10;
@@ -115,16 +151,18 @@ export class TacticalAudioEngine {
       comp.attack.value = 0.005;
       comp.release.value = 0.12;
 
-      sfx.connect(master);
+      sfx.connect(sfxComp);
+      sfxComp.connect(master);
       radio.connect(master);
       ui.connect(master);
       master.connect(comp);
       comp.connect(ctx.destination);
 
       this.ctx = ctx;
-      this.buses = { master, sfx, radio, ui, comp };
+      this.buses = { master, sfx, sfxComp, radio, ui, comp };
       this._applyVolumes();
       this._buildDeterministicNoiseBuffer();
+      this._buildConvolverSends();
 
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {
@@ -153,6 +191,54 @@ export class TacticalAudioEngine {
       data[i] = (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
     }
     this._noiseBuffer = buf;
+  }
+
+  _buildDeterministicIR(durationSec, seedInit, decayExp, hfAlphaMax) {
+    const sr = this.ctx.sampleRate || 44100;
+    const len = Math.max(1, Math.floor(sr * durationSec));
+    const buf = this.ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let a = (seedInit + ch * 0x9e3779b9) >>> 0;
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        const w = (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+        const frac = i / len;
+        const alpha = 0.045 + hfAlphaMax * Math.pow(1 - frac, 2.0);
+        lp += alpha * (w - lp);
+        const env = Math.pow(1 - frac, decayExp) * (1 - Math.exp(-i / (sr * 0.008)));
+        data[i] = lp * env * 0.48;
+      }
+    }
+    return buf;
+  }
+
+  _buildConvolverSends() {
+    if (!this.ctx || !this.buses || typeof this.ctx.createConvolver !== 'function') return;
+    const uSend = this.ctx.createGain();
+    const uConv = this.ctx.createConvolver();
+    uConv.normalize = false;
+    uConv.buffer = this._buildDeterministicIR(1.15, 0x4a77152, 2.35, 0.42);
+    const uRet = this.ctx.createGain();
+    uRet.gain.value = 0.60;
+    uSend.connect(uConv);
+    uConv.connect(uRet);
+    uRet.connect(this.buses.sfx);
+    this._urbanReverbSend = uSend;
+
+    const tSend = this.ctx.createGain();
+    const tConv = this.ctx.createConvolver();
+    tConv.normalize = false;
+    tConv.buffer = this._buildDeterministicIR(0.42, 0x125ab91, 3.1, 0.58);
+    const tRet = this.ctx.createGain();
+    tRet.gain.value = 0.46;
+    tSend.connect(tConv);
+    tConv.connect(tRet);
+    tRet.connect(this.buses.sfx);
+    this._tankSlapSend = tSend;
   }
 
   _applyVolumes() {
@@ -222,7 +308,9 @@ export class TacticalAudioEngine {
   }
 
   /**
-   * 1. Heavy weapon cannon impulse (sub thump + propellant blast + mechanical breech snap).
+   * 1. High-velocity 125mm direct-fire tank cannon shot:
+   *    Razor-sharp supersonic whip-crack + tight chest-punch low kick (148->38 Hz) +
+   *    dry pressurized propellant bark + short hard concrete street slapback (0.42s).
    */
   playHeavyShot(spatial = {}) {
     const ctx = this.ensureContext();
@@ -231,37 +319,170 @@ export class TacticalAudioEngine {
 
     const now = ctx.currentTime;
     const sp = this._createSpatialBus(spatial);
+    const stem = ctx.createGain();
+    stem.gain.value = 1.0;
+    stem.connect(sp.input);
+    if (this._tankSlapSend) {
+      const slapG = ctx.createGain();
+      slapG.gain.value = 0.55;
+      stem.connect(slapG);
+      slapG.connect(this._tankSlapSend);
+    }
 
-    // Sub-bass cannon thump
+    // Tight high-pressure low kick (148 -> 38 Hz over 54 ms)
     const osc = ctx.createOscillator();
+    const kShaper = ctx.createWaveShaper();
+    kShaper.curve = this._asymCurve;
+    kShaper.oversample = '2x';
     const oscGain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
-    oscGain.gain.setValueAtTime(0.85, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    osc.connect(oscGain);
-    oscGain.connect(sp.input);
+    osc.frequency.setValueAtTime(148, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.054);
+    osc.frequency.exponentialRampToValueAtTime(30, now + 0.19);
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(0.82, now + 0.0025);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    osc.connect(kShaper);
+    kShaper.connect(oscGain);
+    oscGain.connect(stem);
     osc.start(now);
-    osc.stop(now + 0.38);
+    osc.stop(now + 0.23);
 
-    // Filtered propellant crack
     if (this._noiseBuffer) {
+      // Supersonic whip-crack transient (12 ms, highpass + asymmetric WaveShaperNode)
+      const whip = ctx.createBufferSource();
+      whip.buffer = this._noiseBuffer;
+      const whp = ctx.createBiquadFilter();
+      whp.type = 'highpass';
+      whp.frequency.setValueAtTime(2150, now);
+      const wShaper = ctx.createWaveShaper();
+      wShaper.curve = this._asymCurve;
+      wShaper.oversample = '2x';
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.001, now);
+      wg.gain.linearRampToValueAtTime(0.90, now + 0.0008);
+      wg.gain.exponentialRampToValueAtTime(0.001, now + 0.014);
+      whip.connect(whp);
+      whp.connect(wShaper);
+      wShaper.connect(wg);
+      wg.connect(stem);
+      whip.start(now);
+      whip.stop(now + 0.024);
+
+      // Dry propellant body (920 -> 290 Hz)
       const noise = ctx.createBufferSource();
       noise.buffer = this._noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(950, now);
-      bp.frequency.exponentialRampToValueAtTime(220, now + 0.28);
+      bp.frequency.setValueAtTime(920, now);
+      bp.frequency.exponentialRampToValueAtTime(290, now + 0.16);
       bp.Q.value = 0.9;
+      const nShaper = ctx.createWaveShaper();
+      nShaper.curve = this._asymCurve;
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.65, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      nGain.gain.setValueAtTime(0.62, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
       noise.connect(bp);
-      bp.connect(nGain);
-      nGain.connect(sp.input);
+      bp.connect(nShaper);
+      nShaper.connect(nGain);
+      nGain.connect(stem);
       noise.start(now);
-      noise.stop(now + 0.35);
+      noise.stop(now + 0.22);
+    }
+    return sp;
+  }
+
+  /**
+   * 1b. Dense 4-layer 152mm HQ artillery battery salvo with ±4–7% pitch spread,
+   *     organic barrel intervals, and 1.15s in-memory ConvolverNode urban canyon roll.
+   */
+  playArtillerySalvo({ count = 4, ...spatial } = {}) {
+    const ctx = this.ensureContext();
+    this.stats.shotsPlayed++;
+    if (!ctx || !this.buses) return null;
+
+    const now = ctx.currentTime;
+    const sp = this._createSpatialBus(spatial);
+    const shells = Math.max(3, Math.min(6, Math.round(Number(count) || 4)));
+    const pitchTable = [0.942, 1.056, 0.964, 1.044, 0.935, 1.062];
+    const stepGaps = [0.0, 0.235, 0.295, 0.215, 0.275, 0.245];
+    const rot = (this._salvoSeed++) % pitchTable.length;
+
+    let cursor = now;
+    for (let i = 0; i < shells; i++) {
+      const idx = (i + rot) % pitchTable.length;
+      if (i > 0) cursor += stepGaps[idx];
+      const t0 = cursor;
+      const p = pitchTable[idx];
+
+      const stem = ctx.createGain();
+      stem.gain.value = 1.0;
+      stem.connect(sp.input);
+      if (this._urbanReverbSend) {
+        const sendG = ctx.createGain();
+        sendG.gain.value = 0.62;
+        stem.connect(sendG);
+        sendG.connect(this._urbanReverbSend);
+      }
+
+      // Layer 1: 12 ms muzzle wave transient (highpass + asymmetric WaveShaper)
+      if (this._noiseBuffer) {
+        const tr = ctx.createBufferSource();
+        tr.buffer = this._noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(1650 * p, t0);
+        const sh = ctx.createWaveShaper();
+        sh.curve = this._asymCurve;
+        sh.oversample = '2x';
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.001, t0);
+        tg.gain.linearRampToValueAtTime(0.74, t0 + 0.0012);
+        tg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.014);
+        tr.connect(hp);
+        hp.connect(sh);
+        sh.connect(tg);
+        tg.connect(stem);
+        tr.start(t0, (i * 0.23) % 0.8, 0.025);
+      }
+
+      // Layer 2: Sub-bass thump (105 -> 32 Hz over 62 ms)
+      const sub = ctx.createOscillator();
+      const sSh = ctx.createWaveShaper();
+      sSh.curve = this._softCurve;
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(106 * p, t0);
+      sub.frequency.exponentialRampToValueAtTime(32 * p, t0 + 0.062);
+      sg.gain.setValueAtTime(0.001, t0);
+      sg.gain.linearRampToValueAtTime(0.68, t0 + 0.004);
+      sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      sub.connect(sSh);
+      sSh.connect(sg);
+      sg.connect(stem);
+      sub.start(t0);
+      sub.stop(t0 + 0.30);
+
+      // Layer 3: Lower-mid propellant body (220-900 Hz bandpass + soft saturation)
+      if (this._noiseBuffer) {
+        const body = ctx.createBufferSource();
+        body.buffer = this._noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(640 * p, t0);
+        bp.frequency.exponentialRampToValueAtTime(235 * p, t0 + 0.26);
+        bp.Q.value = 0.88;
+        const bSh = ctx.createWaveShaper();
+        bSh.curve = this._softCurve;
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.60, t0);
+        bg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.30);
+        body.connect(bp);
+        bp.connect(bSh);
+        bSh.connect(bg);
+        bg.connect(stem);
+        body.start(t0, (0.35 + i * 0.27) % 0.9, 0.34);
+      }
     }
     return sp;
   }

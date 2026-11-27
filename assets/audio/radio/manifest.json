@@ -5,7 +5,7 @@
   "bitrateKbps": 48,
   "loudnessTargetLufs": -16.0,
   "totalFiles": 46,
-  "totalBytes": 1036182,
+  "totalBytes": 1005078,
   "clips": {
     "bakhmut_start": {
       "id": "bakhmut_start",
@@ -79,16 +79,16 @@
         "en": "HQ-ARTY"
       },
       "text": {
-        "ru": "Штаб: батарея, беглым по укрепрайону! Огонь!",
-        "en": "Command: artillery battery, rapid salvo on the strongpoint! Fire!"
+        "ru": "Батарея, залп! Огонь беглым!",
+        "en": "Battery, salvo! Rapid fire!"
       },
       "files": {
         "ru": "./assets/audio/radio/ru/tact2_hq_arty.mp3",
         "en": "./assets/audio/radio/en/tact2_hq_arty.mp3"
       },
       "durationSec": {
-        "ru": 3.04,
-        "en": 3.891
+        "ru": 2.478,
+        "en": 2.432
       }
     },
     "tact2_hq_missile": {
@@ -121,16 +121,16 @@
         "en": "MORTAR"
       },
       "text": {
-        "ru": "Миномёт к бою! Навесной по укрепрайону, выстрел!",
-        "en": "Mortar crew set! High-angle shell on strongpoint, shot out!"
+        "ru": "К бою! Навесной по цели, выстрел!",
+        "en": "Ready! High-angle shell on target, shot out!"
       },
       "files": {
         "ru": "./assets/audio/radio/ru/tact2_mortar.mp3",
         "en": "./assets/audio/radio/en/tact2_mortar.mp3"
       },
       "durationSec": {
-        "ru": 3.03,
-        "en": 3.287
+        "ru": 2.49,
+        "en": 2.838
       }
     },
     "tact2_fpv": {
@@ -184,16 +184,16 @@
         "en": "ARMOR"
       },
       "text": {
-        "ru": "Танк на прямой наводке! Бронебойным — выстрел!",
-        "en": "Main battle tank on line of sight! Sabot — firing!"
+        "ru": "Бронебойным, огонь!",
+        "en": "Armor-piercing, fire!"
       },
       "files": {
         "ru": "./assets/audio/radio/ru/tact3_tank_fire.mp3",
         "en": "./assets/audio/radio/en/tact3_tank_fire.mp3"
       },
       "durationSec": {
-        "ru": 2.763,
-        "en": 2.705
+        "ru": 1.568,
+        "en": 1.603
       }
     },
     "tact3_sapper_mine": {
