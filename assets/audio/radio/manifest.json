@@ -5,7 +5,7 @@
   "bitrateKbps": 48,
   "loudnessTargetLufs": -16.0,
   "totalFiles": 46,
-  "totalBytes": 1005078,
+  "totalBytes": 981894,
   "clips": {
     "bakhmut_start": {
       "id": "bakhmut_start",
@@ -79,16 +79,16 @@
         "en": "HQ-ARTY"
       },
       "text": {
-        "ru": "Батарея, залп! Огонь беглым!",
-        "en": "Battery, salvo! Rapid fire!"
+        "ru": "Батарея, залп!",
+        "en": "Battery, salvo!"
       },
       "files": {
         "ru": "./assets/audio/radio/ru/tact2_hq_arty.mp3",
         "en": "./assets/audio/radio/en/tact2_hq_arty.mp3"
       },
       "durationSec": {
-        "ru": 2.478,
-        "en": 2.432
+        "ru": 1.544,
+        "en": 1.527
       }
     },
     "tact2_hq_missile": {
@@ -121,16 +121,16 @@
         "en": "MORTAR"
       },
       "text": {
-        "ru": "К бою! Навесной по цели, выстрел!",
-        "en": "Ready! High-angle shell on target, shot out!"
+        "ru": "Миномёт, огонь!",
+        "en": "Mortar, fire!"
       },
       "files": {
         "ru": "./assets/audio/radio/ru/tact2_mortar.mp3",
         "en": "./assets/audio/radio/en/tact2_mortar.mp3"
       },
       "durationSec": {
-        "ru": 2.49,
-        "en": 2.838
+        "ru": 1.473,
+        "en": 1.316
       }
     },
     "tact2_fpv": {

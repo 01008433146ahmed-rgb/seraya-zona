@@ -125,6 +125,7 @@ export class UIManager {
     this._lastBriefSessionScenario = null;
     this.lastState = null;
     this.lastUiState = null;
+    this._ttxOpen = false;
 
     this._announceTimer = null;
     this._summaryTimer = null;
@@ -2468,12 +2469,17 @@ export class UIManager {
 
   // ── Active Battle HUD ──
 
+  _isTrainingScenario(state) {
+    return Boolean(state?.scenario?.isTutorial || state?.scenarioId === 'training_ground');
+  }
+
   updateHud(state, uiState = {}) {
     if (!state) return;
     this.lastState = state;
     this.lastUiState = uiState;
     const lang = state.lang || this.lang;
     this.lang = lang;
+    const isTraining = this._isTrainingScenario(state);
 
     // Top Command Bar
     this._el('hud-brand').textContent = t(lang, 'app.title');
@@ -2509,18 +2515,23 @@ export class UIManager {
     const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
     this.beginnerMode = begOn;
     const gameScreen = this._el('game-screen');
-    if (gameScreen) gameScreen.classList.toggle('simple-ui', begOn);
+    if (gameScreen) {
+      gameScreen.classList.toggle('simple-ui', begOn);
+      gameScreen.classList.toggle('combat-clean-hud', !isTraining);
+    }
 
     const easyNextBtn = this._el('btn-easy-next');
     if (easyNextBtn) {
+      easyNextBtn.classList.toggle('hidden', !isTraining);
       const adviceShowing = Boolean(
+        isTraining &&
         state.activeTeam === 'player' &&
         !state.over &&
         uiState.guideStep &&
         (uiState.guideOnDemand || uiState.guideEnabled !== false)
       );
       easyNextBtn.textContent = t(lang, adviceShowing ? 'simple.hide_advice' : 'simple.next_action');
-      easyNextBtn.disabled = state.activeTeam !== 'player' || state.over;
+      easyNextBtn.disabled = !isTraining || state.activeTeam !== 'player' || state.over;
       easyNextBtn.classList.toggle('guide-active-toggle', adviceShowing);
       easyNextBtn.classList.remove('idle-nudge');
       if (this._idleHintTimer) {
@@ -2593,7 +2604,7 @@ export class UIManager {
     }
     if (endNudge) {
       endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
-      endNudge.classList.toggle('hidden', !(allDoneReady && begOn) || conveyor5Active);
+      endNudge.classList.toggle('hidden', !isTraining || !(allDoneReady && begOn) || conveyor5Active);
     }
 
     const undoBtn = this._el('btn-undo-step');
@@ -3134,9 +3145,9 @@ export class UIManager {
 
     const mode = state.activeActionMode || 'normal';
     const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
-    // Keep noisy yellow coach banner hidden by default (replaced by 4-step Turn Sequence Bar);
-    // show only when explicitly requested on-demand by the player.
-    const enabled = Boolean(uiState.guideOnDemand);
+    // Keep floating text advice strictly in Training mode (never in Bakhmut / Free Battle).
+    const isTraining = this._isTrainingScenario(state);
+    const enabled = Boolean(isTraining && uiState.guideOnDemand);
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
     const hqMatchesAdvice = isHqTargeting && step && step.kind === mode;
@@ -3709,218 +3720,101 @@ export class UIManager {
 
   _renderInspector(state, uiState) {
     const lang = state.lang || this.lang;
-    this._el('sb-insp-title').textContent = t(lang, 'hud.unit_inspector');
+    const titleEl = this._el('sb-insp-title');
+    if (titleEl) {
+      titleEl.textContent = t(lang, 'hud.unit_inspector');
+      titleEl.classList.add('hidden');
+    }
     const box = this._el('unit-inspector');
+    const drawer = this._el('ttx-drawer');
+    if (!box) return;
     const u = getSelectedUnit(state);
-    const hoveredEnemy = uiState?.hoveredEnemy && uiState.hoveredEnemy.alive ? uiState.hoveredEnemy : null;
-    const incomingOnHovered =
-      hoveredEnemy && u && u.alive && u.team === 'player'
-        ? damageTracker.previewIncomingSector(u, hoveredEnemy)
-        : null;
-    const enemyScanHtml = hoveredEnemy
-      ? this._buildDamageBlockHtml(hoveredEnemy, lang, {
-          isEnemyScan: true,
-          incoming: incomingOnHovered,
-          canvasId: 'insp-enemy-dmg-canvas'
-        })
-      : '';
 
     if (!u || !u.alive) {
+      this._ttxOpen = false;
       this._el('center-ability-bar')?.classList.add('hidden');
-      box.innerHTML =
-        enemyScanHtml +
-        `<div class="insp-empty-hint">${t(lang, 'hud.select_unit')}</div>`;
-      if (hoveredEnemy) {
-        this._paintDamageCanvas(box.querySelector('#insp-enemy-dmg-canvas'), hoveredEnemy, {
-          highlightSectorIdx: incomingOnHovered?.sectorIdx ?? -1
-        });
-      }
+      drawer?.classList.add('hidden');
+      box.innerHTML = `<div class="insp-empty-hint">${t(lang, 'hud.select_unit')}</div>`;
       return;
     }
 
     const def = getUnitType(u.typeId);
     if (!def) return;
 
-    const hpPct = Math.max(0, Math.min(100, Math.round((u.hp / u.maxHp) * 100)));
-    const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
-    const apPct = u.maxAp > 0 ? Math.max(0, Math.min(100, Math.round((u.ap / u.maxAp) * 100))) : 0;
-
     const statusDef = UNIT_STATUSES[u.status] || UNIT_STATUSES.combat_ready;
-    const rankNum = u.veteranRank ?? u.rank ?? 0;
-    const stars = rankNum > 0 ? '★'.repeat(rankNum) + ' ' : '';
+    const curTile = getTile(state, u.x, u.y);
+    const terrainDef = curTile ? (TERRAIN[curTile.type] || TERRAIN.grass) : TERRAIN.grass;
+    const coverPct = Math.round((terrainDef?.cover || 0) * 100);
+    const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
+    const apMax = u.maxAp ?? def.ap ?? 0;
+    const apShort = t(lang, 'homm.flask_walk');
+    const miniParts = [`HP ${u.hp}/${u.maxHp}`, `${apCur}/${apMax} ${apShort}`];
+    if (u.maxAmmo != null && u.maxAmmo > 0) {
+      miniParts.push(`${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`);
+    } else if (u.maxBattery != null && u.maxBattery > 0) {
+      miniParts.push(`${lang === 'en' ? 'BAT' : 'Заряд'} ${u.battery ?? 0}/${u.maxBattery}`);
+    }
 
-    const begOn = uiState?.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
-    const hpLbl = begOn ? t(lang, 'hud.stat_hp_plain') : t(lang, 'army.stat_hp');
-    const apLbl = begOn ? t(lang, 'hud.stat_ap_plain') : t(lang, 'army.stat_ap');
-    const ammoLbl = begOn ? t(lang, 'hud.stat_ammo_plain') : t(lang, 'hud.ammo_label');
-    const batLbl = begOn ? t(lang, 'hud.stat_battery_plain') : t(lang, 'hud.battery_label');
-    const supLbl = begOn ? t(lang, 'hud.stat_supply_plain') : t(lang, 'hud.resupply_charges');
-    const rngLbl = begOn ? t(lang, 'hud.stat_range_plain') : t(lang, 'army.stat_range');
-    const dmgLbl = begOn ? t(lang, 'hud.stat_dmg_plain') : t(lang, 'army.stat_dmg');
-
-    const flasks = computeUnitFlaskMetrics(u);
-    const flasksHtml = flasks
-      ? `
-        <div class="homm-flasks-card">
-          <div class="homm-flask-col walk">
-            <div class="homm-flask-lbl">${t(lang, 'homm.flask_walk')} <b>${flasks.curWalk}/${flasks.maxWalk}</b></div>
-            <div class="homm-flask-segs">
-              ${Array.from({ length: flasks.maxWalk }, (_, i) => `<i class="${i < flasks.curWalk ? 'on' : ''}"></i>`).join('')}
-            </div>
-          </div>
-          ${flasks.hasMana ? `
-          <div class="homm-flask-col mana">
-            <div class="homm-flask-lbl">${t(lang, flasks.manaKind === 'battery' ? 'homm.flask_bat' : 'homm.flask_mana')} <b>${flasks.curMana}/${flasks.maxMana}</b></div>
-            <div class="homm-flask-segs">
-              ${Array.from({ length: flasks.maxMana }, (_, i) => `<i class="${i < flasks.curMana ? 'on' : ''}"></i>`).join('')}
-            </div>
-          </div>` : ''}
+    box.innerHTML = `
+      <div class="ttx-head-row">
+        <canvas class="ttx-thumb" width="34" height="26"></canvas>
+        <div class="ttx-unit-meta">
+          <div class="ttx-unit-name">${t(lang, def.nameKey)}</div>
+          <div class="ttx-unit-mini">${miniParts.join(' · ')}</div>
         </div>
-      `
-      : '';
-
-    const apPrev = uiState?.hoverApPreview && u.team === 'player' ? uiState.hoverApPreview : null;
-    const apNextPct = apPrev && u.maxAp > 0 ? Math.max(0, Math.min(100, Math.round((apPrev.next / u.maxAp) * 100))) : apPct;
-    const apSpendPct = apPrev ? Math.max(0, apPct - apNextPct) : 0;
-    const apLabelText = apPrev
-      ? `${apLbl} ${apPrev.cur} → ${apPrev.next}${apPrev.isSprint ? ' ⚠' : ''}`
-      : `${apLbl} ${u.ap}/${u.maxAp}`;
-    const apTrackInner = apPrev && apSpendPct > 0
-      ? `<div class="bar-fill" style="width:${apNextPct}%;background:${apPrev.isSprint ? '#f59e0b' : '#22c55e'}"></div><div class="bar-fill bar-fill-spend" style="left:${apNextPct}%;width:${apSpendPct}%;background:${apPrev.isSprint ? 'rgba(245,158,11,0.55)' : 'rgba(52,211,153,0.45)'}"></div>`
-      : `<div class="bar-fill" style="width:${apPct}%;background:#22c55e"></div>`;
-
-    let barsHtml = `
-      <div class="bar-row">
-        <span class="bar-lbl gloss-term" data-gloss="hp">${hpLbl} ${u.hp}/${u.maxHp}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+        <button type="button" class="btn-toggle-ttx${this._ttxOpen ? ' is-open' : ''}" id="btn-toggle-ttx" aria-expanded="${this._ttxOpen ? 'true' : 'false'}">${t(lang, 'hud.ttx_btn')}</button>
       </div>
-      ${flasksHtml}
-      <div class="bar-row">
-        <span class="bar-lbl gloss-term" id="insp-ap-label" data-gloss="ap">${apLabelText}</span>
-        <div class="bar-track" style="position:relative">${apTrackInner}</div>
-      </div>
+      <div class="unit-actions hidden" id="unit-actions"></div>
+      <div class="unit-actions-secondary hidden" id="unit-actions-secondary"></div>
     `;
-    if (u.maxAmmo !== null && u.maxAmmo !== undefined) {
-      const aPct = Math.round(((u.ammo ?? 0) / Math.max(1, u.maxAmmo)) * 100);
-      barsHtml += `
-        <div class="bar-row">
-          <span class="bar-lbl gloss-term" data-gloss="ammo">${ammoLbl} ${u.ammo}/${u.maxAmmo}</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${aPct}%;background:#e0a836"></div></div>
-        </div>`;
-    }
-    if (u.maxBattery !== null && u.maxBattery !== undefined) {
-      const bPct = Math.round(((u.battery ?? 0) / Math.max(1, u.maxBattery)) * 100);
-      barsHtml += `
-        <div class="bar-row">
-          <span class="bar-lbl gloss-term" data-gloss="uav">${batLbl} ${u.battery}/${u.maxBattery}</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${bPct}%;background:#a855f7"></div></div>
-        </div>`;
-    }
-    if (u.supplyPool !== null && u.supplyPool !== undefined || (u.resupplyCharges !== null && u.resupplyCharges !== undefined)) {
-      const curPool = u.supplyPool ?? u.resupplyCharges ?? 0;
-      const sMax = Math.max(1, u.maxSupplyPool ?? u.maxResupplyCharges ?? curPool ?? 6);
-      const sPct = Math.round((curPool / sMax) * 100);
-      const poolLabel = u.typeId === 'supply_truck'
-        ? t(lang, 'hud.supply_pool_val', { cur: curPool, max: sMax })
-        : `${supLbl} ${curPool}/${sMax}`;
-      barsHtml += `
-        <div class="bar-row">
-          <span class="bar-lbl gloss-term" data-gloss="ammo">${poolLabel}</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${sPct}%;background:#4caf50"></div></div>
-        </div>`;
+
+    const thumb = box.querySelector('.ttx-thumb');
+    if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
+
+    const ttxBtn = box.querySelector('#btn-toggle-ttx');
+    if (ttxBtn) {
+      ttxBtn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this._ttxOpen = !this._ttxOpen;
+        this._renderInspector(this.lastState || state, this.lastUiState || uiState);
+      });
     }
 
-    const traitsHtml = (u.traits || [])
-      .map((trId) => VETERAN_TRAITS[trId])
-      .filter(Boolean)
-      .map((tr) => `<span class="tag tag-amber" title="${t(lang, tr.descKey)}">${t(lang, tr.nameKey)}</span>`)
-      .join('');
-
-    const attachmentsHtml = (u.attachments || [])
-      .map((attId) => ATTACHMENTS[attId])
-      .filter(Boolean)
-      .map((att) => {
-        const extra =
-          att.id === 'k9_dog' && u.dogCallsignKey
-            ? `: ${t(lang, u.dogCallsignKey)}`
-            : '';
-        const cls = att.id === 'k9_dog' ? 'tag-amber' : 'tag-cyan';
-        return `<span class="tag ${cls}" title="${t(lang, att.descKey)}">[${att.tag}]${extra}</span>`;
-      })
-      .join('');
-
-    const woundedTag = u.hasWounded
-      ? `<span class="tag tag-red" title="${t(lang, 'status.wounded.desc', { turns: u.woundedTimer || 0 })}">${t(lang, 'status.wounded.badge', { turns: u.woundedTimer || 0 })}</span>`
-      : '';
-    const thermalTag = unitHasThermal(u)
-      ? `<span class="tag tag-cyan">${t(lang, 'hud.thermal_badge')}</span>`
-      : '';
-    const deployingTag =
-      (u.deployCooldownLeft || 0) > 0
-        ? `<span class="tag tag-amber">${t(lang, 'hud.deploying_badge', { turns: u.deployCooldownLeft })}</span>`
-        : '';
-
-    const truckLeashTag =
-      u.typeId === 'supply_truck'
-        ? `<span class="tag ${u.relayActive ? 'tag-green' : 'tag-red'}">${
-            u.relayActive
-              ? t(lang, 'supply.leash_ok', { dist: u.hqDistance ?? 0, max: u.hqLeashMax ?? 7 })
-              : (u.hqDistance ?? 99) >= 90
-                ? t(lang, 'supply.leash_severed')
-                : t(lang, 'supply.leash_cut', { dist: u.hqDistance ?? 0, max: u.hqLeashMax ?? 7 })
-          }</span>`
-        : '';
-
-    const idleRecPreview = u.team === 'player' ? previewIdleRecovery(u, state) : null;
-    const idleRecText = idleRecPreview?.eligible
-      ? idleRecPreview.kind === 'field_dressing'
-        ? t(lang, 'recovery.preview_dressing_charges', {
-            hp: idleRecPreview.healAmount,
-            left: idleRecPreview.fieldDressingsLeft ?? 0,
-            max: idleRecPreview.maxFieldDressings ?? 2
-          })
-        : idleRecPreview.kind === 'field_repair'
-          ? t(lang, 'recovery.preview_repair', { hp: idleRecPreview.healAmount })
-          : idleRecPreview.kind === 'clear_suppression'
-            ? t(lang, 'recovery.preview_unsuppress')
-            : ''
-      : '';
-    const idleRecTag = idleRecText
-      ? `<span class="tag ${idleRecPreview.kind === 'field_repair' ? 'tag-cyan' : 'tag-green'}" id="insp-idle-recovery">${idleRecText}</span>`
-      : '';
-    const medkitTag =
-      (u.maxFieldDressings || 0) > 0
-        ? `<span class="tag ${(u.fieldDressingsLeft || 0) > 0 ? 'tag-green' : 'tag-amber'}" id="insp-medkits-tag">${t(
-            lang,
-            (u.fieldDressingsLeft || 0) > 0 ? 'recovery.medkits_badge' : 'recovery.medkits_empty',
-            { left: u.fieldDressingsLeft ?? 0, max: u.maxFieldDressings }
-          )}</span>`
-        : '';
-
-    const selfDmgHtml = this._buildDamageBlockHtml(u, lang, {
-      isEnemyScan: false,
-      canvasId: 'insp-self-dmg-canvas'
-    });
-
-    const linkGloss =
-      def.controlLink === 'fiber_optic'
-        ? 'fpv_fiber'
-        : def.id === 'ew'
-          ? 'ew'
-          : def.id === 'rer_station'
-            ? 'rer'
-            : def.id === 'atg'
-              ? 'atgm'
-              : def.id === 'mrl'
-                ? 'mlrs'
-                : def.id === 'tnk'
-                  ? 'era'
-                  : '';
-    const matchupHtml = buildMatchupHtml(u.typeId, lang, false);
-    const roleBadge = getUnitCombatRoleBadge(u.typeId);
-    const roleBadgeHtml = roleBadge
-      ? `<div class="role-combat-badge role-tone-${roleBadge.tone}">${t(lang, roleBadge.labelKey)}</div>`
-      : '';
+    if (drawer) {
+      if (!this._ttxOpen) {
+        drawer.classList.add('hidden');
+      } else {
+        const rangeStr = def.range > 0 ? `${def.minRange || 0}–${def.range}` : '—';
+        const dmgStr = def.damage > 0 ? String(def.damage) : '—';
+        const extraCell = u.maxAmmo != null && u.maxAmmo > 0
+          ? `<div class="ttx-cell"><span>${t(lang, 'homm.flask_mana')}</span><strong>${u.ammo ?? 0}/${u.maxAmmo}</strong></div>`
+          : (u.maxBattery != null && u.maxBattery > 0
+              ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
+              : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
+        drawer.innerHTML = `
+          <div class="ttx-drawer-title">
+            <span>${t(lang, def.nameKey)}</span>
+            <button type="button" class="btn btn-sm" id="btn-close-ttx" style="padding:1px 6px;font-size:11px">×</button>
+          </div>
+          <div class="ttx-grid">
+            <div class="ttx-cell"><span>HP</span><strong>${u.hp}/${u.maxHp}</strong></div>
+            <div class="ttx-cell"><span>${apShort}</span><strong>${apCur}/${apMax}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.stat_range_plain')}</span><strong>${rangeStr}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.stat_dmg_plain')}</span><strong>${dmgStr}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
+            ${extraCell}
+          </div>
+        `;
+        drawer.classList.remove('hidden');
+        drawer.querySelector('#btn-close-ttx')?.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this._ttxOpen = false;
+          drawer.classList.add('hidden');
+          ttxBtn?.classList.remove('is-open');
+          ttxBtn?.setAttribute('aria-expanded', 'false');
+        });
+      }
+    }
 
     const tactState = uiState?.tactState || null;
     const isStrictOtherTact = Boolean(
@@ -3929,128 +3823,9 @@ export class UIManager {
       tactState?.enabled &&
       (u.typeId === 'supply_truck' || (tactState.mode === 'strict' && !canUnitActInTact(state, u, tactState)))
     );
-    const unitTactNum = getEffectiveUnitTact(u, tactState?.ambushWaitIds);
-    const tactLockHtml = isStrictOtherTact && unitTactNum >= 1
-      ? `<div class="insp-tact-lock-note" id="insp-tact-lock-note">${
-          u.typeId === 'supply_truck'
-            ? `${t(lang, 'tact.acts_in_tact', { n: 5 })} • ${t(lang, 'rear.auto_tact5_note')}`
-            : t(lang, 'tact.acts_in_tact_full', { n: unitTactNum, title: t(lang, `tact.${unitTactNum}.short`) })
-        }</div>`
-      : '';
-
-    // Strict Conveyor Rule: clicking an out-of-tact unit shows ONLY its stats + "Acts in Tact N" (clean, zero clutter!)
     if (isStrictOtherTact) {
       this._el('center-ability-bar')?.classList.add('hidden');
-      box.innerHTML = `
-        <div class="insp-head">
-          <canvas class="insp-thumb" width="52" height="42"></canvas>
-          <div>
-            <div class="insp-title">${t(lang, def.nameKey)}</div>
-            <div class="insp-sub">${stars}${t(lang, `rank.${rankNum}`)}</div>
-          </div>
-        </div>
-        ${tactLockHtml}
-        ${roleBadgeHtml}
-        <div class="stat-bars">${barsHtml}</div>
-        <div class="insp-grid">
-          <div>${rngLbl}: <b>${def.minRange || 0}-${def.range}</b></div>
-          <div>${dmgLbl}: <b>${def.damage}</b></div>
-          <div>${t(lang, 'hud.chassis_label')}: <b>${t(lang, `chassis.${def.chassis}.name`).split('/')[0].trim()}</b></div>
-          <div>${t(lang, 'hud.kills_label')}: <b>${u.kills || 0}</b></div>
-        </div>
-      `;
-      const lockThumb = box.querySelector('.insp-thumb');
-      if (lockThumb) drawUnitThumbnail(lockThumb, u.typeId, u.faction);
       return;
-    }
-
-    box.innerHTML = `
-      ${enemyScanHtml}
-      <div class="insp-head">
-        <canvas class="insp-thumb" width="52" height="42"></canvas>
-        <div>
-          <div class="insp-title ${linkGloss ? 'gloss-term' : ''}" ${linkGloss ? `data-gloss="${linkGloss}"` : ''}>${t(lang, def.nameKey)}</div>
-          <div class="insp-sub">${stars}${t(lang, `rank.${rankNum}`)}</div>
-        </div>
-      </div>
-      ${roleBadgeHtml}
-      <div class="stat-bars">${barsHtml}</div>
-      ${(() => {
-        if (uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive) return '';
-        if (def.staticObj || def.oneShot || def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return '';
-        const dp = getUnitDrillPips(u);
-        const arts = getUnitArtifacts(state, u.uid);
-        return `
-          <div class="drill-box">
-            <div class="drill-head">
-              <span>${t(lang, 'drill.label')}</span>
-              <strong>${dp.drill}%${u.entrenched ? ` • ${t(lang, 'drill.entrenched_badge')}` : ''}</strong>
-            </div>
-            <div class="drill-bar"><div class="drill-bar-fill" style="width:${dp.drill}%"></div></div>
-            <div class="drill-pips-row">
-              <span class="drill-pip ${dp.firePip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_fire_tip')}">★ ${t(lang, 'drill.pip_fire')}</span>
-              <span class="drill-pip ${dp.coverPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_cover_tip')}">★ ${t(lang, 'drill.pip_cover')}</span>
-              <span class="drill-pip ${dp.airWatchPip ? 'unlocked' : ''}" title="${t(lang, 'drill.pip_air_tip')}">★ ${t(lang, 'drill.pip_air')}</span>
-            </div>
-          </div>
-          <div class="artifact-slots-row">
-            <div class="artifact-slot ${arts.attackArtifact ? 'equipped ruby' : ''}" title="${t(lang, 'pickup.atgm_cache.desc')}">
-              <span class="art-lbl">${t(lang, 'pickup.slot_attack')}</span>
-              <strong>${t(lang, arts.attackArtifact ? 'pickup.atgm_cache.short' : 'pickup.slot_empty')}</strong>
-            </div>
-            <div class="artifact-slot ${arts.defenseArtifact ? 'equipped gold' : ''}" title="${t(lang, 'pickup.armor_trophy.desc')}">
-              <span class="art-lbl">${t(lang, 'pickup.slot_defense')}</span>
-              <strong>${t(lang, arts.defenseArtifact ? 'pickup.armor_trophy.short' : 'pickup.slot_empty')}</strong>
-            </div>
-          </div>
-        `;
-      })()}
-      ${matchupHtml}
-      ${selfDmgHtml}
-      <div class="insp-grid">
-        <div class="gloss-term" data-gloss="range">${rngLbl}: <b>${def.minRange || 0}-${def.range}</b></div>
-        <div class="gloss-term" data-gloss="dmg">${dmgLbl}: <b>${def.damage}</b></div>
-        <div>${t(lang, 'hud.chassis_label')}: <b>${t(lang, `chassis.${def.chassis}.name`).split('/')[0].trim()}</b></div>
-        <div ${def.controlLink === 'fiber_optic' ? 'class="gloss-term" data-gloss="fpv_fiber"' : ''}>${t(lang, 'hud.link_label')}: <b>${t(lang, `link.${def.controlLink}.name`).split('(')[0].trim()}</b></div>
-        <div ${def.aoe > 0 ? 'class="gloss-term" data-gloss="aoe"' : ''}>${t(lang, 'hud.warhead_label')}: <b>${t(lang, `warhead.${def.warhead}.name`).split('/')[0].trim()}</b></div>
-        <div>${t(lang, 'hud.kills_label')}: <b>${u.kills || 0}</b></div>
-      </div>
-      <div class="insp-tags">
-        <span class="tag" style="color:${statusDef.color};border-color:${statusDef.color}">${t(lang, statusDef.nameKey)}</span>
-        ${woundedTag}
-        ${thermalTag}
-        ${deployingTag}
-        ${truckLeashTag}
-        ${medkitTag}
-        ${idleRecTag}
-        ${u.status !== 'out_of_supply' && u.status !== 'exhausted' ? `<span class="tag ${u.inSupply !== false ? 'tag-green' : 'tag-red'}">${t(lang, u.inSupply !== false ? 'hud.supply_ok' : 'hud.supply_bad')}</span>` : ''}
-        ${u.ewActive ? `<span class="tag tag-cyan gloss-term" data-gloss="ew">${t(lang, 'hud.ew_active')}</span>` : ''}
-        ${attachmentsHtml}
-        ${traitsHtml}
-      </div>
-      <div class="unit-actions" id="unit-actions"></div>
-      <div class="unit-actions-secondary hidden" id="unit-actions-secondary"></div>
-      <button type="button" class="btn btn-sm btn-inspect-3d" id="btn-inspect-3d">${t(lang, 'hangar.inspect_btn')}</button>
-    `;
-
-    const thumb = box.querySelector('.insp-thumb');
-    if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
-    box.querySelector('#btn-inspect-3d')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      const rec = damageTracker.getRecord(u);
-      this.handlers.onOpenHangar?.({
-        typeId: u.typeId,
-        faction: u.faction || (u.team === 'player' ? 'blue' : 'red'),
-        sectors: rec?.sectors ? [...rec.sectors] : [0, 0, 0, 0]
-      });
-    });
-    const selfDmgCv = box.querySelector('#insp-self-dmg-canvas');
-    if (selfDmgCv) this._paintDamageCanvas(selfDmgCv, u);
-    const enemyDmgCv = box.querySelector('#insp-enemy-dmg-canvas');
-    if (enemyDmgCv && hoveredEnemy) {
-      this._paintDamageCanvas(enemyDmgCv, hoveredEnemy, {
-        highlightSectorIdx: incomingOnHovered?.sectorIdx ?? -1
-      });
     }
 
     this._renderUnitActions(state, u, def, uiState);
@@ -4238,54 +4013,13 @@ export class UIManager {
       }
     }
 
-    if (!actions.length) {
-      wrap.classList.add('hidden');
-    } else {
-      wrap.classList.remove('hidden');
-      wrap.innerHTML = '';
-      for (const act of actions) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = `btn-action-${act.id}`;
-        btn.className = `btn btn-sm ${act.cls || ''}`;
-        if (state.activeActionMode === act.id) btn.classList.add('active-toggle');
-        if (act.disabled) btn.disabled = true;
-        btn.textContent = act.labelText || t(lang, act.labelKey);
-        if (act.tooltipText) btn.title = act.tooltipText;
-        btn.addEventListener('click', () => {
-          if (act.disabled) return;
-          this.handlers.onUiClick?.();
-          this.handlers.onUnitAction?.(act.id);
-        });
-        wrap.appendChild(btn);
-      }
-    }
-
-    if (secWrap) {
-      if (!secondaryActions.length) {
-        secWrap.classList.add('hidden');
-      } else {
-        secWrap.classList.remove('hidden');
-        secWrap.innerHTML = '';
-        for (const act of secondaryActions) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.id = `btn-action-${act.id}`;
-          btn.className = `btn btn-sm ${act.cls || ''}`;
-          if (act.disabled) btn.disabled = true;
-          btn.textContent = act.labelText || t(lang, act.labelKey);
-          btn.addEventListener('click', () => {
-            if (act.disabled) return;
-            this.handlers.onUiClick?.();
-            this.handlers.onUnitAction?.(act.id);
-          });
-          secWrap.appendChild(btn);
-        }
-      }
-    }
+    // Keep sidebar action containers hidden in compact right-panel mode (all live combat actions live in #center-ability-bar)
+    if (wrap) wrap.classList.add('hidden');
+    if (secWrap) secWrap.classList.add('hidden');
 
     // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle OR isDemoMode === true!)
     if (centerBar) {
+      const isTraining = this._isTrainingScenario(state);
       const isHiddenMode = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive);
       const specs = isHiddenMode ? [] : [...buildCenterAbilityBarSpecs(state, u, uiState)];
       const conveyor5Active = Boolean(uiState?.tactState?.enabled && uiState.tactState.mode !== 'free');
@@ -4307,16 +4041,18 @@ export class UIManager {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
 
-        // High-contrast combat role badge in #center-ability-bar header ("WHO IT BEATS / HOW TO USE")
-        const cbarRole = getUnitCombatRoleBadge(u.typeId);
-        if (cbarRole) {
-          const roleEl = document.createElement('div');
-          roleEl.className = `role-combat-badge cbar-role-head role-tone-${cbarRole.tone}`;
-          roleEl.textContent = t(lang, cbarRole.labelKey);
-          centerBar.appendChild(roleEl);
+        // Combat role banner & long tutorial hints are strictly shown in Training mode only
+        if (isTraining) {
+          const cbarRole = getUnitCombatRoleBadge(u.typeId);
+          if (cbarRole) {
+            const roleEl = document.createElement('div');
+            roleEl.className = `role-combat-badge cbar-role-head role-tone-${cbarRole.tone}`;
+            roleEl.textContent = t(lang, cbarRole.labelKey);
+            centerBar.appendChild(roleEl);
+          }
         }
 
-        // Step 7.2: High-contrast active unit label (Name · AP · Ammo/Charge) + action hint directly above [Q]
+        // Narrow working unit strip: Name · AP · Ammo/Charge (+ tutorial hint strictly in Training mode or HQ targeting)
         const promptKey = getUnitActionPromptKey(state, u);
         if (promptKey) {
           const promptEl = document.createElement('div');
@@ -4341,19 +4077,22 @@ export class UIManager {
             const unitSpan = document.createElement('span');
             unitSpan.className = 'cbar-prompt-unit';
             unitSpan.textContent = parts.join(' · ');
-            const sepSpan = document.createElement('span');
-            sepSpan.className = 'cbar-prompt-sep';
-            sepSpan.textContent = ' — ';
-            const hintSpan = document.createElement('span');
-            hintSpan.className = 'cbar-prompt-hint';
-            hintSpan.textContent = hintText;
-            promptEl.append(unitSpan, sepSpan, hintSpan);
+            promptEl.append(unitSpan);
+            if (isTraining) {
+              const sepSpan = document.createElement('span');
+              sepSpan.className = 'cbar-prompt-sep';
+              sepSpan.textContent = ' — ';
+              const hintSpan = document.createElement('span');
+              hintSpan.className = 'cbar-prompt-hint';
+              hintSpan.textContent = hintText;
+              promptEl.append(sepSpan, hintSpan);
+            }
           }
           centerBar.appendChild(promptEl);
         }
 
-        // Post-salvo calm reminder for fire-support crews (`mor`, `fpv`, `fpv_fiber`, `atg`, `mrl`)
-        if (isFireSupportCrew(u) && u.acted && (u.ap || 0) >= 1) {
+        // Post-salvo calm reminder strictly in Training mode
+        if (isTraining && isFireSupportCrew(u) && u.acted && (u.ap || 0) >= 1) {
           const hint = document.createElement('div');
           hint.className = 'cbar-post-salvo-hint';
           hint.id = 'cbar-post-salvo-hint';
@@ -4449,52 +4188,48 @@ export class UIManager {
 
   _renderRosters(state, uiState = {}) {
     const lang = state.lang || this.lang;
+    const isTraining = this._isTrainingScenario(state);
     const playerUnits = state.units.filter((u) => u.team === 'player');
     const enemyUnits = state.units.filter((u) => u.team === 'enemy');
     const aliveP = playerUnits.filter((u) => u.alive);
     const aliveE = enemyUnits.filter((u) => u.alive);
     const guideUid =
-      uiState.guideEnabled !== false && state.activeTeam === 'player' && !state.over
+      isTraining && uiState.guideEnabled !== false && state.activeTeam === 'player' && !state.over
         ? uiState.guideStep?.unitId
         : null;
 
     this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
     this._el('sb-player-count').textContent = String(aliveP.length);
     this._el('sb-enemy-title').textContent = t(lang, 'hud.enemy_army');
-    this._el('sb-enemy-count').textContent = String(aliveE.length);
 
     const pList = this._el('player-roster');
     pList.innerHTML = '';
-    for (const u of playerUnits) {
+    // Sort alive units first (active AP > 0 before 0 AP), dead at the bottom
+    const orderedPlayer = [
+      ...playerUnits.filter((u) => u.alive),
+      ...playerUnits.filter((u) => !u.alive)
+    ];
+    for (const u of orderedPlayer) {
       const def = getUnitType(u.typeId);
       if (!def) continue;
       const isRec = guideUid != null && u.uid === guideUid && u.alive;
+      const apCur = Math.max(0, Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1)));
+      const apMax = u.maxAp ?? def.ap ?? 0;
+      const isZeroAp = u.alive && !def.staticObj && apCur <= 0;
       const row = document.createElement('div');
       row.className =
         'roster-row' +
         (u.uid === state.selectedUnitId ? ' sel' : '') +
         (isRec ? ' guide-rec' : '') +
+        (isZeroAp ? ' ap-zero' : '') +
         (u.alive ? '' : ' dead');
-      const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
+      const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
-      const rFlask = u.alive ? computeUnitFlaskMetrics(u) : null;
-      const miniFlaskHtml = rFlask
-        ? `<span class="roster-flasks" title="${t(lang, 'homm.flask_walk')}: ${rFlask.curWalk}/${rFlask.maxWalk}">
-            <i class="rf-walk" style="opacity:${rFlask.curWalk > 0 ? 1 : 0.28}">${rFlask.curWalk}</i>
-            ${rFlask.hasMana ? `<i class="rf-mana" style="opacity:${rFlask.curMana > 0 ? 1 : 0.28}">${rFlask.curMana}</i>` : ''}
-          </span>`
-        : `<span class="tag">${u.alive ? `${u.ap}` : 'X'}</span>`;
-      const isStandbyTruck = u.alive && u.typeId === 'supply_truck' && shouldSkipSupplyTruckInQueue(state, u);
-      const isHeldUnit = u.alive && Boolean(
-        uiState.heldUnitIds instanceof Set ? uiState.heldUnitIds.has(u.uid) : false
-      );
-      const standbyHtml = isStandbyTruck
-        ? `<span class="roster-standby-tag" title="${t(lang, 'roster.truck_standby_full')}">${t(lang, 'roster.truck_standby_short')}</span>`
-        : isHeldUnit
-          ? `<span class="roster-held-tag" title="${t(lang, 'hud.hold_position_float')}">✓</span>`
-          : '';
+      const apBadge = def.staticObj
+        ? ''
+        : `<span class="roster-ap-pill${apCur <= 0 ? ' zero' : ''}" title="${t(lang, 'homm.flask_walk')}: ${apCur}/${apMax}">${apCur}/${apMax}</span>`;
       if (!u.alive) {
         row.innerHTML = `
           <span class="roster-dot" style="background:#444"></span>
@@ -4504,15 +4239,16 @@ export class UIManager {
       } else {
         row.innerHTML = `
           <span class="roster-dot" style="background:${dotColor}"></span>
-          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}${standbyHtml}</span>
-          ${miniFlaskHtml}
-          <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+          ${apBadge}
         `;
       }
       if (u.alive) {
         row.addEventListener('click', () => {
           const isUavRow = u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'rec' || u.typeId === 'uav';
           this.handlers.onUiClick?.({ softUav: isUavRow });
+          this.handlers.onCenterTile?.(u.x, u.y);
           this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid);
         });
       }
@@ -4521,44 +4257,56 @@ export class UIManager {
 
     const eList = this._el('enemy-roster');
     eList.innerHTML = '';
-    let hiddenCount = 0;
+    let spottedCount = 0;
     for (const u of aliveE) {
       if (u.embarkedInId != null) continue;
       const fogged = !u.spotted && (state.fog?.player?.[u.y]?.[u.x] === 1 || u.concealedFor?.player === true);
-      if (fogged) {
-        hiddenCount++;
-        continue;
-      }
+      if (fogged) continue;
       const def = getUnitType(u.typeId);
       if (!def) continue;
+      spottedCount++;
       const row = document.createElement('div');
       row.className = 'roster-row';
-      const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
+      const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = state.aiFaction === 'blue' ? '#3b82f6' : '#ef4444';
+      const isSup = u.status === 'suppressed' || u.status === 'concussed' || u.suppressed;
+      const eTile = getTile(state, u.x, u.y);
+      const inCover = Boolean(eTile && (TERRAIN[eTile.type]?.cover || 0) >= 0.25);
+      const statusTxt = isSup
+        ? t(lang, 'pill.suppressed_no_ow')
+        : (inCover ? t(lang, 'pill.in_cover') : `${u.hp}/${u.maxHp}`);
       row.innerHTML = `
         <span class="roster-dot" style="background:${dotColor}"></span>
         <span class="roster-name">${t(lang, def.nameKey)}</span>
-        <div class="roster-hp"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+        <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+        <span class="roster-enemy-status${isSup ? ' status-suppressed' : ''}">${statusTxt}</span>
       `;
       row.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
         this.handlers.onCenterTile?.(u.x, u.y);
       });
       eList.appendChild(row);
     }
 
-    if (hiddenCount > 0) {
-      const hiddenRow = document.createElement('div');
-      hiddenRow.className = 'roster-row';
-      hiddenRow.style.cursor = 'default';
-      hiddenRow.style.color = '#6b7e91';
-      hiddenRow.textContent = `${t(lang, 'hud.enemy_hidden')}: ${hiddenCount}`;
-      eList.appendChild(hiddenRow);
+    this._el('sb-enemy-count').textContent = String(spottedCount);
+    if (spottedCount === 0) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'roster-empty-zero';
+      emptyRow.textContent = t(lang, 'hud.enemy_spotted_zero');
+      eList.appendChild(emptyRow);
     }
   }
 
   _renderAdvisorAndHint(state, uiState) {
     const lang = state.lang || this.lang;
+    const isTraining = this._isTrainingScenario(state);
+    const advSec = this._el('sb-advisor-sec');
+    const hintBar = this._el('hint-bar');
+    if (advSec) advSec.classList.toggle('hidden', !isTraining);
+    if (hintBar) hintBar.classList.toggle('hidden', !isTraining);
+    if (!isTraining) return;
+
     this._el('sb-advisor-title').textContent = t(lang, 'hud.tip_title');
     let msg = t(lang, 'hud.free_turn_hint');
 

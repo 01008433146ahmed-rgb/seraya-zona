@@ -84,8 +84,8 @@ RADIO_CLIPS = [
         "allowAt4x": True,
         "callsign_ru": "ШТАБ-АРТА",
         "callsign_en": "HQ-ARTY",
-        "ru": "Батарея, залп! Огонь беглым!",
-        "en": "Battery, salvo! Rapid fire!",
+        "ru": "Батарея, залп!",
+        "en": "Battery, salvo!",
     },
     {
         "id": "tact2_hq_arty_veh",
@@ -120,8 +120,8 @@ RADIO_CLIPS = [
         "allowAt4x": False,
         "callsign_ru": "МИНОМЁТ",
         "callsign_en": "MORTAR",
-        "ru": "К бою! Навесной по цели, выстрел!",
-        "en": "Ready! High-angle shell on target, shot out!",
+        "ru": "Миномёт, огонь!",
+        "en": "Mortar, fire!",
     },
     {
         "id": "tact2_fpv",

@@ -46,7 +46,7 @@
           <div class="aaa-nav-divider" aria-hidden="true"></div>
 
           <button class="aaa-menu-item" id="menu-mode-briefing" type="button">
-            <span id="menu-briefing-label">БРИФИНГ И ПРЕСЕТЫ</span>
+            <span id="menu-briefing-label">СЦЕНАРИИ</span>
           </button>
           <button class="aaa-menu-item" id="menu-mode-demo" type="button">
             <span id="menu-demo-label">ДЕМО-БОЙ</span>
@@ -382,7 +382,7 @@
           </select>
           <select class="autobattle-doc-select defense-preset-select" id="select-defense-preset" aria-label="Defense Preset">
             <option value="etalon" id="opt-preset-etalon">Оборона: Эталон</option>
-            <option value="auto" id="opt-preset-auto" selected>Оборона: Авто-пресет</option>
+            <option value="auto" id="opt-preset-auto" selected>Оборона: Автовыбор</option>
             <option value="crossfire_atgm" id="opt-preset-crossfire">1: Перекрёст ПТРК</option>
             <option value="ew_fortress" id="opt-preset-ew">2: Крепость РЭБ</option>
             <option value="roaming_arty" id="opt-preset-arty">3: Кочующая арта</option>
@@ -638,21 +638,22 @@
           </div>
         </main>
 
-        <!-- Right Tactical Inspector Sidebar -->
+        <!-- Right Tactical Forces Sidebar (Dual Roster on top + Compact ⓘ ТТХ footer) -->
         <aside id="sidebar">
           <div class="sb-sec sb-sec-forces" id="sb-player-sec">
             <h3><span id="sb-player-title"></span><span class="tag tag-green" id="sb-player-count">0</span></h3>
             <div id="player-roster" class="roster-list"></div>
           </div>
-          <div class="sb-sec sb-sec-inspector">
-            <h3 id="sb-insp-title"></h3>
-            <div id="unit-inspector" class="inspector-card"></div>
-          </div>
-          <div class="sb-sec">
+          <div class="sb-sec sb-sec-enemies" id="sb-enemy-sec">
             <h3><span id="sb-enemy-title"></span><span class="tag tag-red" id="sb-enemy-count">0</span></h3>
             <div id="enemy-roster" class="roster-list"></div>
           </div>
-          <div class="sb-sec">
+          <div class="sb-sec sb-sec-inspector sb-sec-ttx" id="sb-insp-sec">
+            <h3 id="sb-insp-title" class="hidden"></h3>
+            <div id="unit-inspector" class="inspector-card compact-ttx-card"></div>
+            <div id="ttx-drawer" class="ttx-drawer hidden" role="region" aria-label="Unit Specs"></div>
+          </div>
+          <div class="sb-sec sb-sec-advisor hidden" id="sb-advisor-sec">
             <h3 id="sb-advisor-title"></h3>
             <div id="advisor-text" class="advisor-text"></div>
           </div>

@@ -10270,3 +10270,332 @@ button, select {
   font-size: 10.5px;
   font-weight: 800;
 }
+
+/* ═══ RC3.3: CLEAN COMBAT HUD — DUAL ROSTER SIDEBAR, COLLAPSIBLE ⓘ ТТХ & NARROW ACTION STRIP ═══ */
+#sidebar {
+  width: 288px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: visible !important;
+  padding: 0 !important;
+}
+
+#sidebar .sb-sec {
+  padding: 7px 9px !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+#sidebar .sb-sec h3 {
+  font-size: 12px !important;
+  letter-spacing: 0.7px !important;
+  margin: 0 0 5px 0 !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  line-height: 1.2 !important;
+}
+
+#sidebar .sb-sec h3.hidden,
+#sidebar #sb-insp-title.hidden {
+  display: none !important;
+}
+
+#sidebar .sb-sec-ttx {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 6px 9px !important;
+  background: rgba(15, 23, 34, 0.88);
+  border-top: 1px solid rgba(56, 189, 248, 0.28);
+  border-bottom: 0;
+}
+
+.compact-ttx-card {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.ttx-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.ttx-thumb {
+  width: 34px;
+  height: 26px;
+  flex: 0 0 34px;
+  border-radius: 3px;
+  background: rgba(10, 16, 26, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.ttx-unit-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ttx-unit-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.15;
+}
+
+.ttx-unit-mini {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.btn-toggle-ttx {
+  flex: 0 0 auto;
+  padding: 4px 8px !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.3px;
+  border: 1px solid rgba(56, 189, 248, 0.55) !important;
+  background: rgba(12, 42, 62, 0.88) !important;
+  color: #e0f2fe !important;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-toggle-ttx:hover,
+.btn-toggle-ttx.is-open {
+  border-color: #38bdf8 !important;
+  background: rgba(14, 116, 144, 0.92) !important;
+  color: #ffffff !important;
+}
+
+/* Collapsible ⓘ ТТХ popover opens to the LEFT of the right sidebar — NEVER covers the two rosters! */
+.ttx-drawer {
+  position: absolute;
+  bottom: 6px;
+  top: auto;
+  right: calc(100% + 8px);
+  width: 248px;
+  padding: 10px 11px;
+  border-radius: 6px;
+  background: rgba(11, 18, 28, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
+  z-index: 48;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.ttx-drawer-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  padding-bottom: 4px;
+}
+
+.ttx-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+}
+
+.ttx-cell {
+  background: rgba(30, 41, 59, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 4px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ttx-cell span {
+  font-size: 10px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.ttx-cell strong {
+  font-size: 12.5px;
+  color: #f8fafc;
+  font-weight: 800;
+}
+
+/* Both ВАШИ СИЛЫ and ПРОТИВНИК stay visible simultaneously in 1280x720 without scrolling */
+#sidebar .sb-sec-forces {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#sidebar .sb-sec-enemies {
+  flex: 0 1 36%;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-bottom: 0;
+}
+
+#sidebar .roster-list {
+  max-height: none !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px !important;
+  padding-right: 2px;
+}
+
+#sidebar .roster-row {
+  padding: 3.5px 6px !important;
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+  min-height: 22px;
+  gap: 6px;
+  align-items: center;
+}
+
+#sidebar .roster-row.ap-zero {
+  opacity: 0.48;
+}
+
+#sidebar .roster-row.ap-zero:hover,
+#sidebar .roster-row.sel.ap-zero {
+  opacity: 0.85;
+}
+
+#sidebar .roster-name {
+  font-size: 12px !important;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#sidebar .roster-hp {
+  width: 42px !important;
+  height: 5px !important;
+  flex: 0 0 42px;
+}
+
+.roster-ap-pill {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  min-width: 30px;
+  text-align: center;
+}
+
+.roster-ap-pill.zero {
+  background: rgba(71, 85, 105, 0.28);
+  border-color: rgba(100, 116, 139, 0.45);
+  color: #94a3b8;
+}
+
+.roster-enemy-status {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(127, 29, 29, 0.45);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  white-space: nowrap;
+}
+
+.roster-enemy-status.status-suppressed {
+  background: rgba(120, 53, 15, 0.65);
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+}
+
+.roster-empty-zero {
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding: 5px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 34, 0.55);
+  border: 1px dashed rgba(148, 163, 184, 0.24);
+}
+
+/* Clean Combat HUD (Bakhmut & Free Battle): single narrow bottom action strip, zero #hint-bar */
+#game-screen.combat-clean-hud #hint-bar {
+  display: none !important;
+}
+
+#game-screen.combat-clean-hud #btn-easy-next {
+  display: none !important;
+}
+
+#game-screen.combat-clean-hud:not(.conveyor-5step-active) #cam3d-bar {
+  top: auto !important;
+  bottom: 10px !important;
+}
+
+#game-screen.combat-clean-hud.conveyor-5step-active #cam3d-bar {
+  top: 42px !important;
+  bottom: auto !important;
+}
+
+#game-screen.combat-clean-hud #initiative-strip {
+  bottom: 10px !important;
+}
+
+#game-screen.combat-clean-hud #mm-wrap {
+  bottom: 10px !important;
+}
+
+#game-screen.combat-clean-hud #combat-log-wrap {
+  bottom: 136px !important;
+}
+
+#game-screen.combat-clean-hud #center-ability-bar {
+  bottom: 54px !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 4px 9px !important;
+  border-radius: 6px !important;
+}
+
+#game-screen.combat-clean-hud #center-ability-bar .cbar-action-prompt {
+  margin: 0 !important;
+  padding: 2px 6px !important;
+  font-size: 12px !important;
+  white-space: nowrap;
+}
+
+#game-screen.combat-clean-hud #center-ability-bar .cbar-btn-row {
+  gap: 5px !important;
+}
+
+#game-screen.combat-clean-hud #center-ability-bar .cbar-btn {
+  padding: 4px 8px !important;
+  min-width: 0 !important;
+}

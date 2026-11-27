@@ -242,9 +242,8 @@ async function main() {
       node1A.assaultPromptRu.includes('Штурмовая группа') &&
       /ОД/.test(node1A.assaultPromptRu) &&
       /БК/.test(node1A.assaultPromptRu) &&
-      node1A.assaultPromptRu.includes('жёлтые') &&
       !/[\[\]]/.test(node1A.assaultPromptRu),
-      `Expected clean RU assault prompt with name, AP, ammo, 'жёлтые' & no brackets, got "${node1A.assaultPromptRu}"`
+      `Expected clean RU assault strip with name, AP, ammo & no brackets, got "${node1A.assaultPromptRu}"`
     );
     assert.equal(node1A.seqBarHidden, true, 'Legacy #turn-sequence-bar must be strictly hidden');
     assert.equal(node1A.hqSatSolidFillTiles, 0, `HQ Satellite must have 0 solid cyan fill tiles, got ${node1A.hqSatSolidFillTiles}`);

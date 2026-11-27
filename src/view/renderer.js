@@ -5106,7 +5106,7 @@ export class Renderer {
       ctx.font = compactDimAlly
         ? '700 9.5px system-ui, -apple-system, sans-serif'
         : '800 10.5px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 14 : (compactDimAlly ? 10 : 18)));
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 16 : (compactDimAlly ? 12 : 18)));
       const tagH = compactDimAlly ? 14 : 16;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
