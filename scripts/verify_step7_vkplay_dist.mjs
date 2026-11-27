@@ -205,8 +205,21 @@ async function main() {
     await waitFrames(page, 4);
     console.log('[step7-dist] 1. Menu Showcase RU/EN PASS:', JSON.stringify({ menuRu, menuEnTitle, menuLuma }));
 
-    // 2. Bakhmut (Parity) from dist/: Pre-battle flyover skip via Space + HUD ruMaxRight <= 1235, .hq-ready on Turn 1, Tact 1 (rec)
+    // 2. Bakhmut (Parity) from dist/: Verify RC3.9 defaults (flyoverEnabled=false, rearSupplyAuto=false),
+    //    then explicitly test optional Pre-battle flyover skip via Space + HUD ruMaxRight <= 1235, .hq-ready on Turn 1, Tact 1 (rec)
+    const rc39DistDefaults = await page.evaluate(() => ({
+      flyoverEnabled: window.__gzLoop.uiState.flyoverEnabled,
+      introCamera: window.__gzLoop.uiState.introCamera,
+      rearSupplyAuto: window.__gzLoop.uiState.rearSupplyAuto,
+      autoSupply: window.__gzLoop.uiState.autoSupply
+    }));
+    assert.equal(rc39DistDefaults.flyoverEnabled, false, 'Expected default flyoverEnabled===false in RC3.9 dist');
+    assert.equal(rc39DistDefaults.introCamera, false, 'Expected default introCamera===false in RC3.9 dist');
+    assert.equal(rc39DistDefaults.rearSupplyAuto, false, 'Expected default rearSupplyAuto===false in RC3.9 dist');
+    assert.equal(rc39DistDefaults.autoSupply, false, 'Expected default autoSupply===false in RC3.9 dist');
     await page.evaluate(() => {
+      // Enable optional flyover explicitly to verify Space-skip still works cleanly when toggled ON
+      window.__gzLoop.uiState.flyoverEnabled = true;
       window.__gzLoop.startMatch({
         scenarioId: 'bakhmut',
         operationDifficulty: 'parity',
@@ -229,6 +242,7 @@ async function main() {
     await page.keyboard.press('Space');
     await waitFrames(page, 8);
     const flyoverPost = await page.evaluate(() => {
+      window.__gzLoop.uiState.flyoverEnabled = false;
       const btn = document.getElementById('btn-skip-flyover');
       return {
         active: Boolean(window.__gzLoop.renderer?.isPreBattleFlyoverActive?.()),

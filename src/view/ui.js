@@ -2720,7 +2720,7 @@ export class UIManager {
 
     const rearBtn = this._el('btn-rear-supply-toggle');
     if (rearBtn) {
-      const rearOn = uiState.rearSupplyAuto !== false;
+      const rearOn = uiState.rearSupplyAuto === true;
       rearBtn.textContent = t(lang, rearOn ? 'rear.toggle_auto' : 'rear.toggle_stop');
       rearBtn.dataset.rear = rearOn ? 'auto' : 'stop';
       rearBtn.classList.toggle('active-toggle', rearOn);
@@ -2901,7 +2901,7 @@ export class UIManager {
 
     const flyBtn = this._el('btn-flyover-toggle');
     if (flyBtn) {
-      const flyOn = uiState.flyoverEnabled !== false;
+      const flyOn = uiState.flyoverEnabled === true;
       flyBtn.textContent = t(lang, flyOn ? 'flyover.toggle_on' : 'flyover.toggle_off');
       flyBtn.classList.toggle('active-toggle', flyOn);
     }
@@ -3316,7 +3316,7 @@ export class UIManager {
       curLabel.className = 'init-compact-current';
       curLabel.id = 'init-compact-phase';
       const countBadge = activeStep.num === 5
-        ? `<span class="init-tact-badge rear">${uiState.rearSupplyAuto === false ? 'STOP' : 'AUTO'}</span>`
+        ? `<span class="init-tact-badge rear">${uiState.rearSupplyAuto === true ? 'AUTO' : 'STOP'}</span>`
         : activeStep.totalCount > 0
           ? `<span class="init-tact-badge">${activeStep.readyCount}/${activeStep.totalCount}</span>`
           : '';

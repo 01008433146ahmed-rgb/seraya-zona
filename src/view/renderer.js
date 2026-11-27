@@ -3608,12 +3608,26 @@ export class Renderer {
         }
       } else if (ev.type === 'damage') {
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
+        const rep = ev.impactReport || null;
+        const isFpvDamage = Boolean(
+          ev.attackerTypeId === 'fpv' ||
+          ev.attackerTypeId === 'fpv_fiber' ||
+          rep?.attackerSprite === 'fpv' ||
+          rep?.attackerSprite === 'fpv_fiber'
+        );
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, ev.impactReport?.archetype === 'vehicle');
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle');
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
-        const rep = ev.impactReport || null;
-        if (rep) {
+        if (isFpvDamage) {
+          // RC3.9: Dry tactical FPV hit feedback only (3D flash/smoke + strict damage figure / Destroyed, zero comic badge or cutaway!)
+          if (!fpv3dActive) {
+            const dryTxt = ev.killed
+              ? t(lang, 'fpv3d.result_killed_float')
+              : t(lang, 'fpv3d.result_dmg_float', { dmg: Math.max(1, Math.round(ev.amount || 1)) });
+            this.spawnFloatingText(ev.x, ev.y, dryTxt, ev.killed ? '#f87171' : '#fbbf24', delay, 2200);
+          }
+        } else if (rep) {
           const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
           this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
           // Bottom-left 3D Duel/Impact Cutaway card is strictly OFF by default in all battle & auto-battle modes!
@@ -3742,11 +3756,13 @@ export class Renderer {
     if (!cleanText) return;
     entry.text = cleanText;
     const prio =
-      entry.kind === 'ambush_intercept'
-        ? 4
-        : entry.kind === 'breach_tag'
-          ? (entry.severity === 'kill' ? 3 : 2)
-          : (entry.large ? 2 : 1);
+      entry.kind === 'move_halt'
+        ? 5
+        : entry.kind === 'ambush_intercept'
+          ? 4
+          : entry.kind === 'breach_tag'
+            ? (entry.severity === 'kill' ? 3 : 2)
+            : (entry.large ? 2 : 1);
     entry.priority = prio;
 
     // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)` — STRICT <= 1 tag per explosion tile!
@@ -3756,6 +3772,13 @@ export class Renderer {
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
       if (sameTile) {
+        if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
+          // Move-halt reason sits prominently above the halted squad without being suppressed
+          continue;
+        }
+        if (ex.kind === 'move_halt' && entry.kind !== 'move_halt') {
+          continue;
+        }
         if (entry.kind === 'ambush_intercept' && ex.kind !== 'ambush_intercept') {
           // Ambush intercept tag sits clearly above damage/breach tag without being suppressed
           continue;
@@ -3822,6 +3845,38 @@ export class Renderer {
       elapsed: 0,
       duration: Math.max(800, durationMs || 1400),
       large: (durationMs || 0) >= 2000
+    });
+  }
+
+  /**
+   * RC3.9: High-contrast movement interruption banner directly above the halted squad (~2.5s readable hold).
+   * @param {number} gx
+   * @param {number} gy
+   * @param {string} text
+   * @param {'ambush'|'mine_hit'|'suppressed'} [reason='ambush']
+   * @param {number} [durationMs=2500]
+   */
+  spawnMoveHaltBanner(gx, gy, text, reason = 'ambush', durationMs = 2500) {
+    const palette = reason === 'mine_hit'
+      ? { bg: 'rgba(69, 10, 10, 0.96)', border: '#ef4444', fg: '#fecaca' }
+      : reason === 'suppressed'
+        ? { bg: 'rgba(67, 20, 7, 0.96)', border: '#fb923c', fg: '#fed7aa' }
+        : { bg: 'rgba(54, 24, 6, 0.96)', border: '#f59e0b', fg: '#fef08a' };
+    this._pushDedupedFloatingText({
+      kind: 'move_halt',
+      reason,
+      large: true,
+      x: gx,
+      y: gy,
+      gx,
+      gy,
+      text: String(text),
+      bgColor: palette.bg,
+      borderColor: palette.border,
+      color: palette.fg,
+      delay: 0,
+      elapsed: 0,
+      duration: Math.max(2200, Math.min(2800, Number(durationMs) || 2500))
     });
   }
 
@@ -7796,19 +7851,26 @@ export class Renderer {
       const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
       const fx = ft.x ?? ft.gx;
       const fy = ft.y ?? ft.gy;
-      const liftWorld = ft.kind === 'ambush_intercept' ? (2.15 + p * 0.75) : (1.75 + p * 1.15);
+      const liftWorld =
+        ft.kind === 'move_halt'
+          ? (2.25 + p * 0.45)
+          : ft.kind === 'ambush_intercept'
+            ? (2.15 + p * 0.75)
+            : (1.75 + p * 1.15);
       const sp = this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
       if (!sp || !sp.visible) continue;
-      const extraAmbushLift = ft.kind === 'ambush_intercept' ? 24 : 0;
+      const extraAmbushLift = ft.kind === 'move_halt' ? 30 : ft.kind === 'ambush_intercept' ? 24 : 0;
       const drawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift;
       ctx.save();
-      ctx.globalAlpha = clamp(1 - p * p * 0.85, 0, 1);
+      ctx.globalAlpha = ft.kind === 'move_halt'
+        ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
+        : clamp(1 - p * p * 0.85, 0, 1);
       if (ft.large) {
-        ctx.font = ft.kind === 'ambush_intercept'
+        ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
           ? '900 14.5px system-ui, -apple-system, sans-serif'
           : '800 16px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(ft.text).width + 24;
-        const th = ft.kind === 'ambush_intercept' ? 28 : 30;
+        const th = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept' ? 28 : 30;
         ctx.fillStyle = ft.bgColor || 'rgba(10, 12, 18, 0.94)';
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 6);
@@ -10679,12 +10741,12 @@ export class Renderer {
 
       ctx.save();
       ctx.globalAlpha = clamp(alpha, 0, 1);
-      if (ft.kind === 'ambush_intercept') {
+      if (ft.kind === 'ambush_intercept' || ft.kind === 'move_halt') {
         ctx.font = '900 11.5px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(ft.text).width + 18;
-        const bh = 21;
+        const bh = 22;
         const bx = p.x - tw * 0.5;
-        const by = p.y - 54 - lift;
+        const by = p.y - (ft.kind === 'move_halt' ? 58 : 54) - lift;
         roundRectPath(ctx, bx, by, tw, bh, 4);
         ctx.fillStyle = ft.bgColor || 'rgba(127, 29, 29, 0.96)';
         ctx.fill();

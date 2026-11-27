@@ -209,14 +209,17 @@ export function clearChunkedLocalSlot(kv, prefix) {
   _clearOneChunkedSlot(kv, `${prefix}_bak`);
 }
 
-const DEFAULT_SETTINGS = {
+export const DEFAULT_SETTINGS = {
   lang: 'ru',
   muted: false,
   graphicsMode: '3d',
   strikeCamMode: 'full',
   beginnerMode: true,
   guideEnabled: true,
-  flyoverEnabled: true,
+  flyoverEnabled: false,
+  introCamera: false,
+  rearSupplyAuto: false,
+  autoSupply: false,
   autoCycleUnit: true,
   duelCamEnabled: false,
   duelCamV2Enabled: false,
@@ -227,6 +230,10 @@ const DEFAULT_SETTINGS = {
   conveyorMode: 'strict',
   devUnlockFreeBattle: false
 };
+
+export function getDefaultSettings() {
+  return { ...DEFAULT_SETTINGS };
+}
 
 function sanitizeProfile(raw) {
   const out = {
@@ -254,7 +261,20 @@ function sanitizeProfile(raw) {
     }
     if (typeof s.beginnerMode === 'boolean') out.settings.beginnerMode = s.beginnerMode;
     if (typeof s.guideEnabled === 'boolean') out.settings.guideEnabled = s.guideEnabled;
-    if (typeof s.flyoverEnabled === 'boolean') out.settings.flyoverEnabled = s.flyoverEnabled;
+    if (typeof s.introCamera === 'boolean') {
+      out.settings.introCamera = s.introCamera;
+      out.settings.flyoverEnabled = s.introCamera;
+    } else if (typeof s.flyoverEnabled === 'boolean') {
+      out.settings.flyoverEnabled = s.flyoverEnabled;
+      out.settings.introCamera = s.flyoverEnabled;
+    }
+    if (typeof s.autoSupply === 'boolean') {
+      out.settings.autoSupply = s.autoSupply;
+      out.settings.rearSupplyAuto = s.autoSupply;
+    } else if (typeof s.rearSupplyAuto === 'boolean') {
+      out.settings.rearSupplyAuto = s.rearSupplyAuto;
+      out.settings.autoSupply = s.rearSupplyAuto;
+    }
     if (typeof s.autoCycleUnit === 'boolean') out.settings.autoCycleUnit = s.autoCycleUnit;
     if (typeof s.duelCamV2Enabled === 'boolean') {
       out.settings.duelCamV2Enabled = s.duelCamV2Enabled;

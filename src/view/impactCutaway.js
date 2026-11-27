@@ -629,17 +629,13 @@ export class ImpactCutawayController {
           const fp = 1 - postP / 0.24;
           ctx.save();
           ctx.translate(st.anchor.x, st.anchor.y);
-          ctx.fillStyle = `rgba(255, 245, 200, ${(fp * 0.92).toFixed(2)})`;
+          const flashGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 28 * (0.7 + fp * 0.45));
+          flashGrad.addColorStop(0, `rgba(255, 245, 210, ${(fp * 0.72).toFixed(2)})`);
+          flashGrad.addColorStop(0.55, `rgba(249, 115, 22, ${(fp * 0.32).toFixed(2)})`);
+          flashGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+          ctx.fillStyle = flashGrad;
           ctx.beginPath();
-          for (let i = 0; i < 12; i++) {
-            const a = (i / 12) * Math.PI * 2;
-            const rad = (i % 2 === 0 ? 34 : 13) * (0.65 + fp * 0.6);
-            const px = Math.cos(a) * rad;
-            const py = Math.sin(a) * rad * 0.85;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
+          ctx.arc(0, 0, 28 * (0.7 + fp * 0.45), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }

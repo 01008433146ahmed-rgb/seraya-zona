@@ -468,6 +468,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
   events.push({
     type: 'damage',
     unitId: targetUid,
+    attackerTypeId: attacker?.typeId || null,
     x: target.x,
     y: target.y,
     amount,
@@ -1059,6 +1060,25 @@ export function previewAttack(state, attacker, tx, ty) {
     if (k9Warning) {
       suppressChance *= 0.5;
     }
+    // RC3.9: Ordinary small-arms infantry without ATGM/anti-armor cannot suppress heavy armor (tanks, APC/IFV) at range > 1.
+    // Preserves full suppression for ATGMs, artillery, mortars, tanks, drones, and point-blank combat (dist <= 1).
+    const targetIsHeavyArmor = Boolean(
+      targetType.id === 'tnk' ||
+      targetType.id === 'apc' ||
+      targetType.id === 'ifv' ||
+      (targetType.armor || 0) >= 1
+    );
+    const attackerIsRifleSmallArms = Boolean(
+      warhead.id === 'small_arms' &&
+      unitType.id !== 'atg' &&
+      unitType.id !== 'tnk' &&
+      unitType.category !== 'artillery' &&
+      unitType.category !== 'armor' &&
+      !unitType.abilities?.includes('anti_armor')
+    );
+    if (targetIsHeavyArmor && attackerIsRifleSmallArms && dist > 1) {
+      suppressChance = 0;
+    }
   }
 
   const armorBypass = Boolean(
@@ -1271,7 +1291,12 @@ export function resolveAttack(state, attacker, tx, ty) {
   const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
   const attackerUid = getUid(attacker);
 
-  attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
+  // RC3.9: After launching an FPV strike (`fpv` / `fpv_fiber`), burn remaining AP to 0 so the crew finishes its turn cleanly.
+  if (unitType.id === 'fpv' || unitType.id === 'fpv_fiber') {
+    attacker.ap = 0;
+  } else {
+    attacker.ap = Math.max(0, attacker.ap - GAME_CONSTANTS.ATTACK_AP_COST);
+  }
   attacker.acted = true;
   attacker.didActionThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);

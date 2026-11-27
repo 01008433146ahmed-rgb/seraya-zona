@@ -282,6 +282,9 @@ function buildSafeFrontlineFallback(state, threatMap) {
     let bestMove = null;
     let bestSc = -1e9;
     for (const m of moves) {
+      if (getUnitAt(state, m.x, m.y)) continue;
+      const pCheck = MapEngine.findPath(state, u, m.x, m.y);
+      if (!pCheck || !pCheck.reachable || pCheck.cost > (u.ap || 0) + 1e-6) continue;
       const proj = (m.x - axis.px) * axis.fx + (m.y - axis.py) * axis.fy;
       const tile = getTile(state, m.x, m.y);
       const cover = (TERRAIN[tile?.type]?.cover || 0) * 40;
@@ -517,6 +520,9 @@ export function enforceTacticalPriorityAdvice(state, advice, opts = {}) {
     let bestMove = null;
     let bestSc = -1e9;
     for (const m of moves) {
+      if (getUnitAt(state, m.x, m.y)) continue;
+      const pCheck = MapEngine.findPath(state, cand, m.x, m.y);
+      if (!pCheck || !pCheck.reachable || pCheck.cost > (cand.ap || 0) + 1e-6) continue;
       const proj = (m.x - axis.px) * axis.fx + (m.y - axis.py) * axis.fy;
       const tile = getTile(state, m.x, m.y);
       const cover = (TERRAIN[tile?.type]?.cover || 0) * 44;

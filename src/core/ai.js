@@ -16,6 +16,7 @@ import {
   getTile,
   getElevation,
   getUnitAt,
+  getUnitById,
   getAliveUnits,
   addSummaryEvent
 } from './state.js';
@@ -1811,7 +1812,7 @@ function coachInEnemyRushDanger(state, x, y, visibleEnemies) {
  * @param {object} state
  * @returns {object|null}
  */
-export function computeBestPlayerMove(state) {
+function _computeBestPlayerMoveRaw(state) {
   if (!state || state.over || state.activeTeam !== 'player') return null;
 
   const mode = state.activeActionMode || 'normal';
@@ -3353,9 +3354,212 @@ export function computeBestPlayerMove(state) {
   };
 }
 
+/**
+ * Pure deterministic RC3.9 Staff Advisor Validator:
+ * Verifies every recommendation directly against real core engine checks:
+ *  - Move orders: passable, unoccupied, inside MapEngine.getReachableTiles AND MapEngine.findPath <= unit.ap.
+ *  - Attack orders: AP/ammo/battery, effective range, clean LOS (for direct-fire), CombatSystem.previewAttack.valid
+ *    AND present in CombatSystem.getValidAttackTargets.
+ *  - HQ / Recon / EW / Resupply / Engineer: real availability & bounds.
+ * @param {object} state
+ * @param {object|null} advice
+ * @returns {boolean}
+ */
+export function validateStaffAdvice(state, advice) {
+  if (!state || !advice || typeof advice !== 'object') return false;
+  const kind = advice.kind;
+  if (kind === 'end_turn' || kind === 'next_unit' || kind === 'toggle_flir') return true;
+
+  if (kind === 'hq_satellite' || kind === 'hq_artillery' || kind === 'hq_missile') {
+    if (!CombatSystem.canUseHqSupport(state, 'player', kind)) return false;
+    return advice.toX != null && advice.toY != null && isInBounds(state, advice.toX, advice.toY);
+  }
+
+  const unit = advice.unitId != null ? getUnitById(state, advice.unitId) : null;
+  if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+  const uDef = getTypeDef(unit);
+  if (!uDef) return false;
+
+  const hasDest = advice.toX != null && advice.toY != null && isInBounds(state, advice.toX, advice.toY);
+
+  // 1. Move-like orders: strict passability, occupancy, reachability & A* path cost <= AP check
+  if (kind === 'move' || kind === 'hq_capture' || kind === 'truck' || kind === 'advance' || kind === 'push_range') {
+    if (!hasDest) return false;
+    if (uDef.staticObj || unit.status === 'immobilized' || (unit.ap || 0) <= 0) return false;
+    if (advice.toX === unit.x && advice.toY === unit.y) return false;
+    const occ = getUnitAt(state, advice.toX, advice.toY);
+    if (occ && occ.uid !== unit.uid) return false;
+    const reach = MapEngine.getReachableTiles(state, unit) || [];
+    if (!reach.some((m) => m.x === advice.toX && m.y === advice.toY)) return false;
+    const pathRes = MapEngine.findPath(state, unit, advice.toX, advice.toY);
+    if (!pathRes || !pathRes.reachable || pathRes.cost > (unit.ap || 0) + 1e-6) return false;
+    return true;
+  }
+
+  // 2. Attack / FPV orders: strict range, AP/ammo/battery, real LOS, previewAttack.valid & valid target list
+  if (kind === 'attack' || kind === 'fpv') {
+    if (!hasDest) return false;
+    if (unit.acted || (unit.ap || 0) < (GAME_CONSTANTS.ATTACK_AP_COST || 2)) return false;
+    if (unit.ammo != null && unit.ammo <= 0) return false;
+    if (unit.battery != null && unit.battery <= 0) return false;
+    const bypassLos = Boolean(
+      uDef.abilities?.includes('indirect') ||
+      uDef.category === 'drone' ||
+      uDef.category === 'artillery' ||
+      ['fpv', 'fpv_fiber', 'bmb', 'aid', 'crm', 'bal', 'mor', 'mrl'].includes(uDef.id)
+    );
+    if (!bypassLos && !MapEngine.hasLos(state, unit.x, unit.y, advice.toX, advice.toY)) {
+      return false;
+    }
+    const pv = CombatSystem.previewAttack(state, unit, advice.toX, advice.toY);
+    if (!pv || !pv.valid) return false;
+    const validTargets = CombatSystem.getValidAttackTargets(state, unit) || [];
+    if (!validTargets.some((tg) => tg.x === advice.toX && tg.y === advice.toY)) return false;
+    return true;
+  }
+
+  // 3. Recon orders
+  if (kind === 'recon') {
+    if (!hasDest) return false;
+    if (unit.acted || (unit.ap || 0) < (GAME_CONSTANTS.RECON_AP_COST || 1)) return false;
+    if (unit.battery != null && unit.battery <= 0) return false;
+    if (unit.ammo != null && unit.ammo <= 0) return false;
+    return true;
+  }
+
+  // 4. Resupply orders
+  if (kind === 'resupply') {
+    if ((unit.ap || 0) < 1 || (unit.resupplyCharges ?? 0) <= 0) return false;
+    const ally = advice.targetId != null
+      ? getUnitById(state, advice.targetId)
+      : (hasDest ? getUnitAt(state, advice.toX, advice.toY) : null);
+    if (!ally || !ally.alive || ally.team !== 'player') return false;
+    const r = uDef.supplyRadius || 2;
+    return manhattanDist(unit.x, unit.y, ally.x, ally.y) <= r;
+  }
+
+  // 5. EW / SIGINT / Engineer / Paradrop
+  if (kind === 'ew' || kind === 'sigint') {
+    return !unit.acted && (unit.ap || 0) >= 1;
+  }
+  if (kind === 'engineer_mine' || kind === 'engineer_trench' || kind === 'engineer_disarm' || kind === 'engineer_repair' || kind === 'repair') {
+    return !unit.acted && (unit.ap || 0) >= 1 && hasDest;
+  }
+  if (kind === 'paradrop') {
+    return !unit.moved && (unit.ap || 0) >= (GAME_CONSTANTS.PARADROP_AP_COST || 2) && hasDest && !getUnitAt(state, advice.toX, advice.toY);
+  }
+
+  return true;
+}
+
+function buildValidatedCoreFallbackAdvice(state) {
+  const playerUnits = getAliveUnits(state, 'player').filter((u) => {
+    const d = getTypeDef(u);
+    return d && !d.staticObj && u.embarkedInId == null && u.typeId !== 'supply_truck' && (u.ap || 0) > 0;
+  });
+  const visibleEnemies = getAliveUnits(state, 'enemy').filter((e) => {
+    if (e.embarkedInId != null) return false;
+    return e.spotted || (state.fog?.player?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true);
+  });
+  const enemyHqVisible = visibleEnemies.find((e) => e.typeId === 'hq_bunker') || null;
+  const anchor = coachGetObjectiveAnchor(state, visibleEnemies, enemyHqVisible);
+
+  // 1. Validated direct/indirect combat strike
+  for (const u of playerUnits) {
+    if (u.acted || (u.ap || 0) < (GAME_CONSTANTS.ATTACK_AP_COST || 2)) continue;
+    const uDef = getTypeDef(u);
+    const targets = CombatSystem.getValidAttackTargets(state, u) || [];
+    for (const tg of targets) {
+      if (!tg.preview?.valid || tg.preview?.jammed || (tg.preview?.expectedDamage || 0) <= 0) continue;
+      const eUnit = getUnitAt(state, tg.x, tg.y);
+      const eDef = eUnit ? getTypeDef(eUnit) : null;
+      const cand = {
+        kind: uDef?.category === 'drone' ? 'fpv' : 'attack',
+        unitId: u.uid,
+        unitNameKey: uDef?.nameKey || u.typeId,
+        fromX: u.x,
+        fromY: u.y,
+        toX: tg.x,
+        toY: tg.y,
+        moveKey: 'coach.move_attack',
+        whyKey: 'coach.why_strike_general',
+        params: {
+          unit: uDef?.nameKey || u.typeId,
+          target: eDef?.nameKey || 'unit.inf.name',
+          x: tg.x,
+          y: tg.y,
+          dmg: Math.round(tg.preview.expectedDamage || uDef?.damage || 20)
+        },
+        accent: '#f59e0b',
+        highlightBtnId: null
+      };
+      if (validateStaffAdvice(state, cand)) return cand;
+    }
+  }
+
+  // 2. Validated reachable movement toward objective
+  for (const u of playerUnits) {
+    if (u.status === 'immobilized') continue;
+    const uDef = getTypeDef(u);
+    const reach = MapEngine.getReachableTiles(state, u) || [];
+    if (!reach.length) continue;
+    let bestTile = null;
+    let bestDist = Infinity;
+    for (const m of reach) {
+      if (getUnitAt(state, m.x, m.y)) continue;
+      const d = manhattanDist(m.x, m.y, anchor.x, anchor.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestTile = m;
+      }
+    }
+    if (bestTile) {
+      const cand = {
+        kind: 'move',
+        unitId: u.uid,
+        unitNameKey: uDef?.nameKey || u.typeId,
+        fromX: u.x,
+        fromY: u.y,
+        toX: bestTile.x,
+        toY: bestTile.y,
+        moveKey: 'coach.move_pos',
+        whyKey: 'coach.why_advance',
+        params: { unit: uDef?.nameKey || u.typeId, x: bestTile.x, y: bestTile.y },
+        accent: '#4ade80',
+        highlightBtnId: null
+      };
+      if (validateStaffAdvice(state, cand)) return cand;
+    }
+  }
+
+  return {
+    kind: 'end_turn',
+    unitId: null,
+    fromX: null,
+    fromY: null,
+    toX: null,
+    toY: null,
+    moveKey: 'coach.move_end_turn',
+    whyKey: 'coach.why_end_turn',
+    params: {},
+    accent: '#fbbf24',
+    highlightBtnId: 'btn-end-turn'
+  };
+}
+
+export function computeBestPlayerMove(state) {
+  if (!state || state.over || state.activeTeam !== 'player') return null;
+  const raw = _computeBestPlayerMoveRaw(state);
+  if (raw && validateStaffAdvice(state, raw)) {
+    return raw;
+  }
+  return buildValidatedCoreFallbackAdvice(state);
+}
+
 export const AIController = Object.freeze({
   resetAiQueue,
   executeNextAiAction,
   runAiTurnSync,
-  computeBestPlayerMove
+  computeBestPlayerMove,
+  validateStaffAdvice
 });

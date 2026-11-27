@@ -408,39 +408,50 @@ export function sanitizeGuideStepOneClick(state, step) {
   // 1. Validate ATTACK / FPV strike
   if (step.kind === 'attack' || step.kind === 'fpv') {
     if (!hasDest) return null;
-    const pv = CombatSystem.previewAttack(state, unit, step.toX, step.toY);
-    if (pv && pv.valid) {
+    const bypassLos = Boolean(
+      uDef.abilities?.includes('indirect') ||
+      uDef.category === 'drone' ||
+      uDef.category === 'artillery' ||
+      ['fpv', 'fpv_fiber', 'bmb', 'aid', 'crm', 'bal', 'mor', 'mrl'].includes(uDef.id)
+    );
+    const hasLosOk = bypassLos || MapEngine.hasLos(state, unit.x, unit.y, step.toX, step.toY);
+    const pv = hasLosOk ? CombatSystem.previewAttack(state, unit, step.toX, step.toY) : null;
+    const validTargets = pv && pv.valid ? (CombatSystem.getValidAttackTargets(state, unit) || []) : [];
+    if (pv && pv.valid && validTargets.some((tg) => tg.x === step.toX && tg.y === step.toY)) {
       return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
     }
-    // Out of range / no LOS right now -> convert into 1-click reachable GREEN approach step!
+    // Out of range / no LOS right now -> convert ONLY into a strictly verified reachable GREEN approach step!
     const hasAmmo = unit.maxAmmo == null || (unit.ammo ?? 0) > 0;
     const hasBat = unit.maxBattery == null || (unit.battery ?? 0) > 0;
     if (!unit.acted && (unit.ap || 0) >= 1 && hasAmmo && hasBat) {
       const appr = pickBestApproachTile(state, unit, step.toX, step.toY, true);
-      if (appr) {
-        return {
-          ...step,
-          kind: 'move',
-          isApproachStep: true,
-          approachFor: 'attack',
-          finalGoal: { x: step.toX, y: step.toY },
-          fromX: unit.x,
-          fromY: unit.y,
-          toX: appr.x,
-          toY: appr.y,
-          accent: '#4ade80',
-          moveKey: 'coach.move_approach',
-          whyKey: 'coach.why_approach',
-          params: {
-            ...(step.params || {}),
-            unit: uDef.nameKey,
-            x: appr.x,
-            y: appr.y,
-            gx: step.toX,
-            gy: step.toY
-          },
-          validatedOneClick: true
-        };
+      if (appr && !getUnitAt(state, appr.x, appr.y)) {
+        const apprPath = MapEngine.findPath(state, unit, appr.x, appr.y);
+        if (apprPath && apprPath.reachable && apprPath.cost <= (unit.ap || 0) + 1e-6) {
+          return {
+            ...step,
+            kind: 'move',
+            isApproachStep: true,
+            approachFor: 'attack',
+            finalGoal: { x: step.toX, y: step.toY },
+            fromX: unit.x,
+            fromY: unit.y,
+            toX: appr.x,
+            toY: appr.y,
+            accent: '#4ade80',
+            moveKey: 'coach.move_approach',
+            whyKey: 'coach.why_approach',
+            params: {
+              ...(step.params || {}),
+              unit: uDef.nameKey,
+              x: appr.x,
+              y: appr.y,
+              gx: step.toX,
+              gy: step.toY
+            },
+            validatedOneClick: true
+          };
+        }
       }
     }
     return null;
@@ -547,28 +558,20 @@ export function sanitizeGuideStepOneClick(state, step) {
     return { ...step, fromX: unit.x, fromY: unit.y, toX: unit.x, toY: unit.y, validatedOneClick: true };
   }
 
-  // 5. Validate MOVE
-  if (step.kind === 'move') {
+  // 5. Validate MOVE (strict passability, occupancy & A* path cost <= AP check!)
+  if (step.kind === 'move' || step.kind === 'hq_capture' || step.kind === 'truck' || step.kind === 'advance' || step.kind === 'push_range') {
     if (!hasDest) return null;
+    if (uDef.staticObj || unit.status === 'immobilized' || (unit.ap || 0) <= 0) return null;
     const reach = MapEngine.getReachableTiles(state, unit) || [];
     if (!reach.length) return null;
     const exact = reach.find((m) => m.x === step.toX && m.y === step.toY);
-    if (exact) {
-      return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
+    if (exact && !getUnitAt(state, exact.x, exact.y)) {
+      const pathExact = MapEngine.findPath(state, unit, exact.x, exact.y);
+      if (pathExact && pathExact.reachable && pathExact.cost <= (unit.ap || 0) + 1e-6) {
+        return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
+      }
     }
-    // Snap strictly to closest valid reachable tile so STEP 2 NEVER points to an unreachable tile!
-    const closest = pickBestApproachTile(state, unit, step.toX, step.toY, false);
-    if (closest) {
-      return {
-        ...step,
-        fromX: unit.x,
-        fromY: unit.y,
-        toX: closest.x,
-        toY: closest.y,
-        params: { ...(step.params || {}), x: closest.x, y: closest.y },
-        validatedOneClick: true
-      };
-    }
+    // Impassable / unreachable target tile MUST be rejected so Advisor switches to a valid unit or end_turn!
     return null;
   }
 

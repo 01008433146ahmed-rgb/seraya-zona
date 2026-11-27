@@ -277,7 +277,7 @@ export function computeInitiativeStripModel(state, tactState = null, uiState = {
     const unitsInStep = mobile.filter((u) => getEffectiveUnitTact(u, ambushIds) === st.num);
     const readyUnits = unitsInStep.filter((u) => {
       if (st.num === 5) {
-        return uiState?.rearSupplyAuto !== false && !isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
+        return uiState?.rearSupplyAuto === true && !isArmyAmmoFull(state, 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
       }
       if (st.num === 1) {
         if (!hasUnspottedEnemies(state)) return false;
@@ -548,7 +548,7 @@ export function isWithinTruckResupplyRadius(tx, ty, ax, ay, maxRadius = AUTO_RES
  *      does NOT drive into fire — waits behind nearest cover with `waitBehindCover: true`!
  */
 export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
-  const rearSupplyAuto = opts.rearSupplyAuto !== false;
+  const rearSupplyAuto = opts.rearSupplyAuto === true;
   if (!state || !truck || !truck.alive) {
     return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
   }

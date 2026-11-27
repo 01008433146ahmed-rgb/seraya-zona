@@ -229,7 +229,8 @@ export class GameLoop {
       pipEnabled: (saved.strikeCamMode || 'full') !== 'off',
       beginnerMode: this._savedBeginnerMode,
       guideEnabled: saved.guideEnabled === true,
-      flyoverEnabled: saved.flyoverEnabled !== false,
+      flyoverEnabled: saved.flyoverEnabled === true,
+      introCamera: saved.flyoverEnabled === true,
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamV2Enabled === true,
       impactCutawayEnabled: saved.impactCutawayEnabled === true,
@@ -262,7 +263,8 @@ export class GameLoop {
       altHeld: false,
       tactState: this._tactState,
       conveyorMode: 'strict',
-      rearSupplyAuto: true,
+      rearSupplyAuto: saved.rearSupplyAuto === true,
+      autoSupply: saved.rearSupplyAuto === true,
       suppressedTiles: [],
       isDemoMode: false,
       autoBattleActive: false,
@@ -641,7 +643,7 @@ export class GameLoop {
       !this.state.scenario?.isPuzzle &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
-      (wantAutoBattle || this.uiState.flyoverEnabled !== false);
+      (wantAutoBattle || this.uiState.flyoverEnabled === true);
 
     if (shouldFlyover) {
       document.getElementById('game-screen')?.classList.add('flyover-active');
@@ -794,8 +796,12 @@ export class GameLoop {
   }
 
   toggleFlyover() {
-    this.uiState.flyoverEnabled = this.uiState.flyoverEnabled === false;
-    this.profile = updateSavedSettings({ flyoverEnabled: this.uiState.flyoverEnabled });
+    this.uiState.flyoverEnabled = this.uiState.flyoverEnabled !== true;
+    this.uiState.introCamera = this.uiState.flyoverEnabled;
+    this.profile = updateSavedSettings({
+      flyoverEnabled: this.uiState.flyoverEnabled,
+      introCamera: this.uiState.introCamera
+    });
     soundEngine.playRadioClick();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
   }
@@ -1379,7 +1385,17 @@ export class GameLoop {
         return;
       }
 
-      const ready = this._getPrimaryPlayerSquads(cur).filter((u) => u.uid !== originUnitId);
+      const isFpvOrigin = Boolean(orig && (orig.typeId === 'fpv' || orig.typeId === 'fpv_fiber'));
+      let ready = this._getPrimaryPlayerSquads(cur).filter((u) => u.uid !== originUnitId);
+      if (!ready.length && isFpvOrigin) {
+        // RC3.9: After FPV strike burns AP to 0, immediately hand focus to the next combat-capable squad with AP > 0!
+        ready = getAliveUnits(cur, 'player').filter((u) => {
+          if (!u || !u.alive || u.uid === originUnitId || u.embarkedInId != null) return false;
+          if (u.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
+          const d = getUnitType(u.typeId);
+          return Boolean(d && !d.staticObj && (u.ap || 0) > 0);
+        });
+      }
       if (!ready.length) {
         // Round 1 queue is empty: NEVER auto-jump to Round 2 (Cleanup); gently highlight End Turn & switch button to Доводка (M) [Tab]!
         this.uiState.readySquadCount = 0;
@@ -2485,29 +2501,33 @@ export class GameLoop {
       inEwZone: Boolean(res?.jammed || ewCheck?.jammed),
       lang: this.state.lang || 'ru',
       durationMs: mode === 'assault' ? 2100 : 2300,
-      onFinish: showPostFpvDamageFloater,
+      onFinish: () => {
+        showPostFpvDamageFloater();
+        if (
+          this.uiState.autoCycleUnit !== false &&
+          (aDef.id === 'fpv' || aDef.id === 'fpv_fiber') &&
+          this.state?.selectedUnitId === attacker.uid
+        ) {
+          this._scheduleAutoNextSquad(attacker.uid, 200);
+        }
+      },
       onHitZone: (zone) => {
         if (!this.state) return;
-        const lang = this.state.lang || 'ru';
         if (zone === 'tracks') {
           if (fpvProfile.targetClass === 'armor' && tgtUnit && tgtUnit.alive) {
             tgtUnit.status = 'immobilized';
             tgtUnit._recoverTurn = (this.state.turn || 1) + 2;
           }
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.side), '#facc15', 0);
-        } else if (zone === 'cage') {
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.top), '#fb923c', 0);
         } else if (zone === 'rear_turret') {
           if (fpvProfile.targetClass === 'armor') {
             const wr = (this.state.wrecks || []).find((w) => w && w.x === tx && w.y === ty);
             if (wr) wr.turretOff = true;
           }
-          this.renderer?.spawnFloatingText(tx, ty, t(lang, fpvProfile.hitFloats.center), '#f87171', 0);
         }
         this.ui.updateHud(this.state, this.uiState);
       }
     };
-    if (!this._demoMode && attacker.team === 'player' && (mode === 'fpv' || mode === 'fpv_fiber') && !radioQueue.isBusy()) {
+    if (!this._demoMode && attacker.team === 'player' && (mode === 'fpv_radio' || mode === 'fpv_fiber') && !radioQueue.isBusy()) {
       this.speakRadioCustom('radio.callsign_fpv', fpvProfile.radioKey);
     }
     this._lastStrikeReplay = {
@@ -4165,9 +4185,10 @@ export class GameLoop {
     this._updateHoverContext();
     this.ui.updateHud(this.state, this.uiState);
 
-    if (!res?.jammed) {
+    const isFpvStrike = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
+    if (!res?.jammed && !isFpvStrike) {
       const anyKill = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
-      this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '🏆' : '🎯');
+      this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
     }
 
     const vic = this._checkVictoryWithSectorCollapse(this.state);
@@ -4323,7 +4344,7 @@ export class GameLoop {
         this._recomputeHighlights();
         this.ui.updateHud(s, this.uiState);
         if (mode === 'hq_satellite') this._showPraise('praise.sat_good', '🛰');
-        else this._showPraise('praise.hit_good', '💥');
+        else this._showPraise('praise.hit_good', '◎');
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) {
           this._finishMatch();
@@ -5035,6 +5056,26 @@ export class GameLoop {
           this._enrichDamageEvents(mineEvs, null, su, { warhead: 'he_area', attackerSprite: 'mor' });
           this.renderer?.spawnCombatEvents(mineEvs, lang);
         }
+        if (moveRes.halted && moveRes.haltReasonKey) {
+          const haltTxt = t(lang, moveRes.haltReasonKey);
+          this.renderer?.spawnMoveHaltBanner?.(su.x, su.y, haltTxt, moveRes.haltReason, 2500);
+          this._pushCombatLog({
+            x: su.x,
+            y: su.y,
+            kind: moveRes.haltReason === 'mine_hit' ? 'kill' : 'breach',
+            key: 'log.ev.move_halted',
+            params: {
+              unit: t(lang, suDef?.nameKey || su.typeId),
+              reason: haltTxt,
+              x: su.x,
+              y: su.y
+            },
+            isTurningPoint: true
+          });
+          if (!this._demoMode) {
+            this.speakRadioCustom('radio.callsign_platoon', `radio.halt.${moveRes.haltReason}`);
+          }
+        }
         if (moveRes.evacuated) {
           soundEngine.playSupply();
           this.renderer?.spawnFloatingText(su.x, su.y, t(lang, 'hud.evac_float'), '#4ade80', 0);
@@ -5134,7 +5175,7 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        this._showPraise('praise.hit_good', '💥');
+        this._showPraise('praise.hit_good', '◎');
         if ((su.ap || 0) < 1) {
           this._autoFrameSimpleCamera(false);
         }
@@ -5889,14 +5930,36 @@ export class GameLoop {
       }
     }
 
-    // Strict 1-click validation: NEVER point STEP 2 to an unreachable/invalid tile!
-    // If recon/attack/resupply target is outside current range, auto-converts STEP 2 to green approach tile.
+    // Strict 1-click validation: NEVER point STEP 2 to an unreachable/invalid tile or blocked-LOS target!
     best = sanitizeGuideStepOneClick(s, best);
+    if (best && !AIController.validateStaffAdvice(s, best)) {
+      best = null;
+    }
 
     // Fix 1: Never yield empty/end_turn recommendation while ready mobile squads still have AP > 0!
     if ((!best || best.kind === 'end_turn') && readyMobile.length > 0) {
       const fallback = this._buildFallbackReadyStep(s, readyMobile);
-      if (fallback) best = sanitizeGuideStepOneClick(s, fallback) || fallback;
+      const sanitizedFb = fallback ? sanitizeGuideStepOneClick(s, fallback) : null;
+      if (sanitizedFb && AIController.validateStaffAdvice(s, sanitizedFb)) {
+        best = sanitizedFb;
+      }
+    }
+
+    // RC3.9 Final Core Gate: if no valid order exists after filtering, offer clean end_turn rather than an impossible command!
+    if (best && !AIController.validateStaffAdvice(s, best)) {
+      best = {
+        kind: 'end_turn',
+        unitId: null,
+        fromX: null,
+        fromY: null,
+        toX: null,
+        toY: null,
+        moveKey: 'coach.move_end_turn',
+        whyKey: 'coach.why_end_turn',
+        params: {},
+        accent: '#fbbf24',
+        highlightBtnId: 'btn-end-turn'
+      };
     }
 
     if (!best) {
@@ -7701,8 +7764,10 @@ export class GameLoop {
     this.uiState.suppressedTiles = [];
     if (launchConfig?.rearSupplyAuto !== undefined) {
       this.uiState.rearSupplyAuto = Boolean(launchConfig.rearSupplyAuto);
+      this.uiState.autoSupply = this.uiState.rearSupplyAuto;
     } else if (this.uiState.rearSupplyAuto === undefined) {
-      this.uiState.rearSupplyAuto = true;
+      this.uiState.rearSupplyAuto = false;
+      this.uiState.autoSupply = false;
     }
 
     // Keep noisy unsolicited advice banners off on the 5-tact Bakhmut conveyor
@@ -7777,6 +7842,11 @@ export class GameLoop {
 
   setRearSupplyAuto(enabled) {
     this.uiState.rearSupplyAuto = Boolean(enabled);
+    this.uiState.autoSupply = this.uiState.rearSupplyAuto;
+    this.profile = updateSavedSettings({
+      rearSupplyAuto: this.uiState.rearSupplyAuto,
+      autoSupply: this.uiState.autoSupply
+    });
     if (this.state) {
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
@@ -7785,7 +7855,7 @@ export class GameLoop {
   }
 
   toggleRearSupplyAuto() {
-    return this.setRearSupplyAuto(this.uiState.rearSupplyAuto === false);
+    return this.setRearSupplyAuto(this.uiState.rearSupplyAuto !== true);
   }
 
   toggleDevFreeUnlock() {
@@ -7899,10 +7969,10 @@ export class GameLoop {
     const trucks = getAliveUnits(s, 'player').filter(
       (u) => u && u.alive && u.typeId === 'supply_truck' && u.embarkedInId == null
     );
-    if (!trucks.length || this.uiState.rearSupplyAuto === false) {
+    if (!trucks.length || this.uiState.rearSupplyAuto !== true) {
       return {
         skipped: true,
-        stoppedByToggle: this.uiState.rearSupplyAuto === false,
+        stoppedByToggle: this.uiState.rearSupplyAuto !== true,
         resuppliedCount: 0
       };
     }
@@ -7915,7 +7985,7 @@ export class GameLoop {
     for (const truck of trucks) {
       if (!this.inGame || this.state !== s || s.over) break;
       const plan = planSafeAutoSupplyTurn(s, truck, {
-        rearSupplyAuto: this.uiState.rearSupplyAuto !== false,
+        rearSupplyAuto: this.uiState.rearSupplyAuto === true,
         prevPosByUnit: this._autoBattle?.prevPosByUnit || null,
         recentPosByUnit: this._autoBattle?.recentPosByUnit || null
       });

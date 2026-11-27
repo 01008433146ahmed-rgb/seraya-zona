@@ -1029,6 +1029,224 @@ async function main() {
     assert.ok(node5Rc38.hqBadgesRu.some((b) => /ШТАБ\s+\d+\/\d+/.test(b.text)), `Expected RU HQ marker with HP (e.g. ШТАБ 450/450), got ${JSON.stringify(node5Rc38.hqBadgesRu)}`);
     assert.ok(node5Rc38.hqBadgesEn.some((b) => /HQ\s+\d+\/\d+/.test(b.text)), `Expected EN HQ marker with HP (e.g. HQ 450/450), got ${JSON.stringify(node5Rc38.hqBadgesEn)}`);
 
+    // 6. RC3.9 Mandatory Regression:
+    //    - FPV (`fpv` / `fpv_fiber`) burns AP to 0 after strike + auto-switches to next squad with AP > 0 (no comic 💥 / praise-toast)
+    //    - Staff Advisor (`validateStaffAdvice` / `computeBestPlayerMove`) rejects impassable moves & blocked-LOS attacks
+    //    - Move interruption returns explicit `haltReason` (`mine_hit`, `ambush`, `suppressed`) & rifle small-arms cannot suppress armor at dist > 1
+    //    - Default settings have `autoSupply === false`, `rearSupplyAuto === false`, `introCamera === false`, `flyoverEnabled === false`
+    const node6Rc39 = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { AIController } = await import('/src/core/ai.js');
+      const { cloneState } = await import('/src/core/state.js');
+      const { getDefaultSettings } = await import('/src/view/storage.js');
+      const { I18N } = await import('/src/i18n.js');
+
+      // 6A. Default settings check (Node 4)
+      const defaults = getDefaultSettings();
+      const uiDefaults = {
+        autoSupply: loop.uiState.autoSupply,
+        rearSupplyAuto: loop.uiState.rearSupplyAuto,
+        introCamera: loop.uiState.introCamera,
+        flyoverEnabled: loop.uiState.flyoverEnabled
+      };
+
+      // 6B. Pure clone tests for FPV post-strike AP=0, Advisor validation, Move halt reasons, Armor suppression (Nodes 1-3)
+      const sim = cloneState(s);
+      sim.over = false;
+      sim.activeTeam = 'player';
+
+      // FPV AP burn check (before strike: reachable moves > 0; after strike: ap === 0)
+      const simFpv = sim.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv');
+      const simEnemy = sim.units.find((u) => u.alive && u.team === 'enemy');
+      let fpvApBefore = null;
+      let fpvApAfter = null;
+      if (simFpv && simEnemy) {
+        simFpv.ap = simFpv.maxAp || 3;
+        simFpv.acted = false;
+        simFpv.ammo = 2;
+        simEnemy.x = Math.min(sim.width - 2, Math.max(1, simFpv.x));
+        simEnemy.y = Math.max(1, simFpv.y - 3);
+        simEnemy.spotted = true;
+        simEnemy.hp = 100;
+        sim.ewZones = [];
+        fpvApBefore = simFpv.ap;
+        const atkRes = CombatSystem.resolveAttack(sim, simFpv, simEnemy.x, simEnemy.y);
+        fpvApAfter = atkRes.ok ? simFpv.ap : -1;
+      }
+
+      // Advisor validation checks (impassable tile + blocked-LOS tank attack must be REJECTED!)
+      const sim2 = cloneState(s);
+      sim2.over = false;
+      sim2.activeTeam = 'player';
+      const simTank = sim2.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'tnk' || u.typeId === 'apc'));
+      const simTgt = sim2.units.find((u) => u.alive && u.team === 'enemy');
+      let impassableMoveValid = true;
+      let blockedLosAttackValid = true;
+      let liveAdviceValid = false;
+      if (simTank && simTgt) {
+        simTank.ap = 4;
+        simTank.acted = false;
+        simTank.ammo = 4;
+        const bx = Math.max(2, Math.min(sim2.width - 4, simTank.x));
+        const by = Math.max(3, Math.min(sim2.height - 2, simTank.y));
+        simTank.x = bx;
+        simTank.y = by;
+        // Put impassable water tile adjacent
+        sim2.grid[by][bx + 1].type = 'water';
+        impassableMoveValid = AIController.validateStaffAdvice(sim2, {
+          kind: 'move',
+          unitId: simTank.uid,
+          fromX: bx,
+          fromY: by,
+          toX: bx + 1,
+          toY: by
+        });
+        // Put LOS-blocking building directly between tank and enemy 2 tiles north
+        sim2.grid[by - 1][bx].type = 'building';
+        sim2.grid[by - 2][bx].type = 'road';
+        simTgt.x = bx;
+        simTgt.y = by - 2;
+        simTgt.spotted = true;
+        if (sim2.fog?.player?.[by - 2]) sim2.fog.player[by - 2][bx] = 0;
+        blockedLosAttackValid = AIController.validateStaffAdvice(sim2, {
+          kind: 'attack',
+          unitId: simTank.uid,
+          fromX: bx,
+          fromY: by,
+          toX: bx,
+          toY: by - 2
+        });
+      }
+      const liveAdvice = AIController.computeBestPlayerMove(s);
+      liveAdviceValid = Boolean(liveAdvice && AIController.validateStaffAdvice(s, liveAdvice));
+
+      // Armor suppression balance check: rifle infantry at dist > 1 vs tank/APC => suppressChance === 0; mortar/ATGM/point-blank => > 0
+      const sim3 = cloneState(s);
+      const simInf = sim3.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      const simMor = sim3.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const simEnemyArmor = sim3.units.find((u) => u.alive && u.team === 'enemy' && (u.typeId === 'tnk' || u.typeId === 'apc')) || sim3.units.find((u) => u.alive && u.team === 'enemy');
+      let rifleVsArmorRangeSupp = -1;
+      let rifleVsArmorCloseSupp = -1;
+      let mortarVsArmorSupp = -1;
+      if (simInf && simEnemyArmor) {
+        const origType = simEnemyArmor.typeId;
+        simEnemyArmor.typeId = 'tnk';
+        simEnemyArmor.hp = 120;
+        simEnemyArmor.maxHp = 120;
+        simEnemyArmor.traits = [];
+        simEnemyArmor.spotted = true;
+        const ax = 4, ay = 6;
+        for (let gy = 3; gy <= 7; gy++) {
+          for (let gx = 3; gx <= 7; gx++) {
+            sim3.grid[gy][gx].type = 'road';
+            if (sim3.fog?.player?.[gy]) sim3.fog.player[gy][gx] = 0;
+          }
+        }
+        // Clear any other unit on (4,6), (4,4), (4,5)
+        for (const u of sim3.units) {
+          if (u.uid !== simInf.uid && u.uid !== simEnemyArmor.uid && u.uid !== simMor?.uid && u.x === 4 && (u.y === 4 || u.y === 5 || u.y === 6)) {
+            u.x = 0; u.y = 0;
+          }
+        }
+        simInf.x = ax; simInf.y = ay; simInf.ap = 4; simInf.acted = false; simInf.ammo = 5;
+        simEnemyArmor.x = ax; simEnemyArmor.y = ay - 2; // dist === 2
+        rifleVsArmorRangeSupp = CombatSystem.previewAttack(sim3, simInf, simEnemyArmor.x, simEnemyArmor.y).suppressChance;
+        simEnemyArmor.x = ax; simEnemyArmor.y = ay - 1; // dist === 1 (point-blank)
+        rifleVsArmorCloseSupp = CombatSystem.previewAttack(sim3, simInf, simEnemyArmor.x, simEnemyArmor.y).suppressChance;
+        if (simMor) {
+          simMor.x = ax; simMor.y = ay + 2; simMor.ap = 4; simMor.acted = false; simMor.ammo = 4;
+          mortarVsArmorSupp = CombatSystem.previewAttack(sim3, simMor, simEnemyArmor.x, simEnemyArmor.y).suppressChance;
+        }
+        simEnemyArmor.typeId = origType;
+      }
+
+      // Move halt reason check (mine_hit)
+      const sim4 = cloneState(s);
+      const simRunner = sim4.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      let mineHalt = null;
+      if (simRunner) {
+        const rx = 5, ry = 7;
+        for (const u of sim4.units) {
+          if (u.uid !== simRunner.uid && u.x === rx && (u.y === ry || u.y === ry - 1 || u.y === ry - 2)) {
+            u.x = 0; u.y = 0;
+          }
+        }
+        simRunner.x = rx; simRunner.y = ry; simRunner.ap = 4; simRunner.hp = 100; simRunner.status = 'combat_ready';
+        sim4.grid[ry][rx].type = 'road';
+        sim4.grid[ry - 1][rx].type = 'minefield';
+        sim4.grid[ry - 1][rx].mineOwner = 'enemy';
+        sim4.grid[ry - 2][rx].type = 'road';
+        const mvRes = UnitManager.moveUnit(sim4, simRunner, rx, ry - 2);
+        mineHalt = {
+          ok: mvRes.ok,
+          halted: mvRes.halted,
+          haltReason: mvRes.haltReason,
+          haltReasonKey: mvRes.haltReasonKey
+        };
+      }
+
+      // Verify clean dry FPV result i18n (zero comic 💥 emoji) & halt labels RU/EN
+      const fpvDryI18n = {
+        ruDmg: I18N.ru['fpv3d.result_dmg_float'],
+        ruKill: I18N.ru['fpv3d.result_killed_float'],
+        enDmg: I18N.en['fpv3d.result_dmg_float'],
+        enKill: I18N.en['fpv3d.result_killed_float'],
+        ruAmbush: I18N.ru['halt.ambush'],
+        enAmbush: I18N.en['halt.ambush'],
+        ruMine: I18N.ru['halt.mine_hit'],
+        enMine: I18N.en['halt.mine_hit'],
+        ruSupp: I18N.ru['halt.suppressed'],
+        enSupp: I18N.en['halt.suppressed']
+      };
+
+      return {
+        defaults: {
+          autoSupply: defaults.autoSupply,
+          rearSupplyAuto: defaults.rearSupplyAuto,
+          introCamera: defaults.introCamera,
+          flyoverEnabled: defaults.flyoverEnabled
+        },
+        uiDefaults,
+        fpvApBefore,
+        fpvApAfter,
+        impassableMoveValid,
+        blockedLosAttackValid,
+        liveAdviceValid,
+        rifleVsArmorRangeSupp,
+        rifleVsArmorCloseSupp,
+        mortarVsArmorSupp,
+        mineHalt,
+        fpvDryI18n
+      };
+    });
+    console.log('[step6.3] 6. RC3.9 FPV AP=0, Advisor Validation, Move Halt, Armor Suppression & Defaults:', JSON.stringify(node6Rc39));
+    assert.equal(node6Rc39.defaults.autoSupply, false, 'Default autoSupply must be false');
+    assert.equal(node6Rc39.defaults.rearSupplyAuto, false, 'Default rearSupplyAuto must be false');
+    assert.equal(node6Rc39.defaults.introCamera, false, 'Default introCamera must be false');
+    assert.equal(node6Rc39.defaults.flyoverEnabled, false, 'Default flyoverEnabled must be false');
+    assert.equal(node6Rc39.uiDefaults.autoSupply, false, 'UI default autoSupply must be false');
+    assert.equal(node6Rc39.uiDefaults.introCamera, false, 'UI default introCamera must be false');
+    assert.ok(node6Rc39.fpvApBefore > 0, `Expected FPV AP > 0 before launch, got ${node6Rc39.fpvApBefore}`);
+    assert.equal(node6Rc39.fpvApAfter, 0, `Expected FPV AP === 0 immediately after launch, got ${node6Rc39.fpvApAfter}`);
+    assert.equal(node6Rc39.impassableMoveValid, false, 'Staff Advisor validator MUST reject impassable tiles');
+    assert.equal(node6Rc39.blockedLosAttackValid, false, 'Staff Advisor validator MUST reject attacks blocked by building LOS');
+    assert.equal(node6Rc39.liveAdviceValid, true, 'Live Staff Advisor recommendation must pass strict core validation');
+    assert.equal(node6Rc39.rifleVsArmorRangeSupp, 0, `Rifle infantry at dist > 1 must have 0 suppression vs heavy armor, got ${node6Rc39.rifleVsArmorRangeSupp}`);
+    assert.ok(node6Rc39.rifleVsArmorCloseSupp > 0, `Point-blank infantry combat (dist === 1) must preserve suppression, got ${node6Rc39.rifleVsArmorCloseSupp}`);
+    assert.ok(node6Rc39.mortarVsArmorSupp > 0, `Mortar fire vs armor must preserve suppression, got ${node6Rc39.mortarVsArmorSupp}`);
+    assert.equal(node6Rc39.mineHalt?.halted, true, `Mine hit must set halted===true, got ${JSON.stringify(node6Rc39.mineHalt)}`);
+    assert.equal(node6Rc39.mineHalt?.haltReason, 'mine_hit', `Expected haltReason==='mine_hit', got ${JSON.stringify(node6Rc39.mineHalt)}`);
+    assert.ok(!/💥/.test(node6Rc39.fpvDryI18n.ruDmg) && !/💥/.test(node6Rc39.fpvDryI18n.ruKill), `FPV result i18n must have zero comic 💥 emoji: ${JSON.stringify(node6Rc39.fpvDryI18n)}`);
+    assert.equal(node6Rc39.fpvDryI18n.ruAmbush, 'Остановлен: засада');
+    assert.equal(node6Rc39.fpvDryI18n.enAmbush, 'Halted: Ambush');
+    assert.equal(node6Rc39.fpvDryI18n.ruMine, 'Подрыв на мине');
+    assert.equal(node6Rc39.fpvDryI18n.enMine, 'Mine Hit');
+    assert.equal(node6Rc39.fpvDryI18n.ruSupp, 'Подавлен огнём');
+    assert.equal(node6Rc39.fpvDryI18n.enSupp, 'Suppressed');
+
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
     console.log(`ALL STEP 6.3 CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 pageerror)`);

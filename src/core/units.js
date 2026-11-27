@@ -1707,6 +1707,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     bogged: false,
     mineTriggered: false,
     mineDamage: 0,
+    halted: false,
+    haltReason: null,
+    haltReasonKey: null,
     killed: false
   });
 
@@ -1726,6 +1729,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       bogged: false,
       mineTriggered: false,
       mineDamage: 0,
+      halted: false,
+      haltReason: null,
+      haltReasonKey: null,
       killed: false
     };
   }
@@ -1796,6 +1802,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       bogged: false,
       mineTriggered: drop.mineTriggered,
       mineDamage: drop.mineDamage,
+      halted: Boolean(drop.mineTriggered),
+      haltReason: drop.mineTriggered ? 'mine_hit' : null,
+      haltReasonKey: drop.mineTriggered ? 'halt.mine_hit' : null,
       killed: drop.killed
     };
   }
@@ -1812,12 +1821,16 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   let mineDamage = 0;
   let overwatchTriggered = false;
   let overwatchDamage = 0;
+  let overwatchFromHidden = false;
   const overwatchEvents = [];
+  let haltReason = null; // 'mine_hit' | 'ambush' | 'suppressed' | null
   let killed = false;
   let bogged = false;
   let prevX = unit.x;
   let prevY = unit.y;
   let lastSafeUnoccupied = { x: unit.x, y: unit.y };
+  const teamFogGrid = state.fog?.[unit.team === 'enemy' ? 'ai' : 'player'] || null;
+  const oppTeamForMove = unit.team === 'player' ? 'enemy' : 'player';
 
   const unitsArr = state.units;
   const selfUid = unit.uid;
@@ -1830,6 +1843,15 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
     return false;
   };
+  const findHiddenEnemyAt = (qx, qy) => {
+    for (let ui = 0; ui < unitsArr.length; ui++) {
+      const o = unitsArr[ui];
+      if (o && o.alive && o.team === oppTeamForMove && o.embarkedInId === null && o.x === qx && o.y === qy) {
+        return o;
+      }
+    }
+    return null;
+  };
 
   for (let stepIdx = 0; stepIdx < pathResult.path.length; stepIdx++) {
     const step = pathResult.path[stepIdx];
@@ -1838,9 +1860,22 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       continue;
     }
 
+    // RC3.9: Fog-of-war ambush check — if an opposing unit occupies the next step along the route,
+    // reveal it and halt immediately BEFORE colliding with it!
+    const blockingEnemy = findHiddenEnemyAt(step.x, step.y);
+    if (blockingEnemy) {
+      blockingEnemy.spotted = true;
+      if (blockingEnemy.concealedFor) blockingEnemy.concealedFor[unit.team] = false;
+      haltReason = 'ambush';
+      break;
+    }
+
     const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y);
     const curSharedWithAlly = isTileOccupiedByOther(unit.x, unit.y);
     if (!curSharedWithAlly && apLeft + 1e-6 < stepCost) {
+      if (overwatchTriggered && !haltReason) {
+        haltReason = overwatchFromHidden ? 'ambush' : 'suppressed';
+      }
       break;
     }
     apLeft = Math.max(0, Math.round((apLeft - stepCost) * 100) / 100);
@@ -1885,6 +1920,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       state.stats.minesTriggered = (state.stats.minesTriggered || 0) + 1;
       mineTriggered = true;
       mineDamage += dmg;
+      haltReason = 'mine_hit';
 
       addSummaryEvent(
         state,
@@ -1910,6 +1946,11 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           const thr = owThreats[oi];
           const watcher = getUnitById(state, thr.watcherId);
           if (!watcher || !watcher.alive || watcher.overwatchUsedThisTurn) continue;
+          const watcherWasHidden = Boolean(
+            !watcher.spotted &&
+            (teamFogGrid?.[watcher.y]?.[watcher.x] === 1 || watcher.concealedFor?.[unit.team] === true)
+          );
+          if (watcherWasHidden) overwatchFromHidden = true;
           const wType = getUnitType(watcher.typeId);
           watcher.overwatchUsedThisTurn = true;
           watcher.didActionThisTurn = true;
@@ -1968,6 +2009,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             hpBefore,
             hpAfter: unit.hp,
             apLost: apPen,
+            wasHidden: watcherWasHidden,
             killed: owKilled
           });
 
@@ -1982,9 +2024,34 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             watcher.team
           );
 
-          if (owKilled) break;
+          if (owKilled) {
+            haltReason = watcherWasHidden ? 'ambush' : 'suppressed';
+            break;
+          }
         }
         if (killed) break;
+      }
+    }
+
+    // RC3.9: Ambush encounter in Fog of War — stepping adjacent (dist <= 1) to a previously unseen
+    // enemy unit while more steps remain on the path halts the advance immediately so the commander can react!
+    if (unit.alive && !killed && !chassis?.isAir && stepIdx < pathResult.path.length - 1) {
+      let spottedAmbush = false;
+      for (let ui = 0; ui < unitsArr.length; ui++) {
+        const ou = unitsArr[ui];
+        if (!ou || !ou.alive || ou.team !== oppTeamForMove || ou.embarkedInId !== null) continue;
+        if (Math.abs(ou.x - step.x) + Math.abs(ou.y - step.y) <= 1) {
+          const wasUnseen = !ou.spotted && (teamFogGrid?.[ou.y]?.[ou.x] === 1 || ou.concealedFor?.[unit.team] === true);
+          if (wasUnseen) {
+            ou.spotted = true;
+            if (ou.concealedFor) ou.concealedFor[unit.team] = false;
+            spottedAmbush = true;
+          }
+        }
+      }
+      if (spottedAmbush) {
+        haltReason = 'ambush';
+        break;
       }
     }
   }
@@ -2099,6 +2166,13 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   updateIntelContacts(state);
   syncUnitTacticalStatuses(state);
 
+  const reachedTarget = unit.x === tx && unit.y === ty;
+  if (!haltReason && !reachedTarget) {
+    if (mineTriggered) haltReason = 'mine_hit';
+    else if (overwatchTriggered) haltReason = overwatchFromHidden ? 'ambush' : 'suppressed';
+  }
+  const halted = Boolean(haltReason);
+
   return {
     ok: true,
     reasonKey: null,
@@ -2110,6 +2184,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     overwatchTriggered,
     overwatchDamage,
     overwatchEvents,
+    halted,
+    haltReason,
+    haltReasonKey: haltReason ? `halt.${haltReason}` : null,
     killed,
     evacuated,
     hqCaptured
