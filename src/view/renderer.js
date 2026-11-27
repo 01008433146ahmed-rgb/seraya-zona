@@ -4090,7 +4090,11 @@ export class Renderer {
     const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
     this._is3dActive = is3d;
     if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
-    if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', !is3d);
+    if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
+    if (typeof document !== 'undefined') {
+      const cutCornerBtn = document.getElementById('btn-cam3d-cutaway');
+      if (cutCornerBtn) cutCornerBtn.classList.toggle('hidden', !is3d);
+    }
     if (isHd) {
       hdAtlas.ensureReady(isFlir ? 'flir' : (state.weather || 'clear'));
     }
@@ -4125,7 +4129,9 @@ export class Renderer {
         if (skipBtn) skipBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
         const skipFlyBtn = document.getElementById('btn-skip-flyover');
         if (skipFlyBtn) skipFlyBtn.classList.toggle('hidden', !flyStaged);
-        if (this.cam3dBar) this.cam3dBar.classList.toggle('hidden', Boolean(fpv3d || flyActive));
+        if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
+        const mapCorner = document.getElementById('map-corner-cam');
+        if (mapCorner) mapCorner.classList.toggle('hidden', Boolean(fpv3d || flyActive || isDemoNow));
         document.getElementById('game-screen')?.classList.toggle('fpv3d-active', Boolean(fpv3d));
       }
       ctx.save();
@@ -5082,12 +5088,17 @@ export class Renderer {
       );
       const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit;
       const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
-      const bw = isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 36 : 44));
+      const isEntrenchedAlly = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
+      );
+      const bw = isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 40 : 44));
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 6);
       if (dimOtherAlly) {
         markerStats.dimmedAllyBadges++;
-        markerStats.dimmedAllyAlpha = unitExhausted ? 0.36 : 0.48;
+        markerStats.dimmedAllyAlpha = unitExhausted ? 0.44 : 0.84;
       }
       if (hasSelectedAlly && !isEnemy && !isSel && isHoveredUnit) {
         markerStats.hoveredAllyRestored = true;
@@ -5100,14 +5111,14 @@ export class Renderer {
       }
       const allyBadgeAlpha = (isSel || isHoveredUnit)
         ? 1.0
-        : (dimOtherAlly ? (unitExhausted ? 0.36 : 0.48) : (unitExhausted ? 0.38 : (unitCleanup ? 0.48 : 1.0)));
+        : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
 
       // Measure & collect full unit marker block into unified AABB plate solver (tag + HP bar + status chip + flasks + icons move cleanly as one unit!)
       ctx.font = compactDimAlly
-        ? '700 9.5px system-ui, -apple-system, sans-serif'
+        ? '800 10px system-ui, -apple-system, sans-serif'
         : '800 10.5px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 16 : (compactDimAlly ? 12 : 18)));
-      const tagH = compactDimAlly ? 14 : 16;
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 16 : (compactDimAlly ? 14 : 18)));
+      const tagH = compactDimAlly ? 15 : 16;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
       if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
@@ -5201,6 +5212,7 @@ export class Renderer {
         rightCandidates.push(bx + bw + 5 + (uArts.attackArtifact ? 10 : 0) + (uArts.defenseArtifact ? 9 : 0));
       }
       if (showLowAmmoIco) rightCandidates.push(bx + bw + 11);
+      if (isEntrenchedAlly && !uiState.cinemaDemoActive) rightCandidates.push(tagX + tagW + 16);
 
       const plateLeft = Math.floor(Math.min(...leftCandidates));
       const plateRight = Math.ceil(Math.max(...rightCandidates));
@@ -5242,7 +5254,7 @@ export class Renderer {
           if (!uiState.cinemaDemoActive) {
             c.save();
             c.font = compactDimAlly
-              ? '700 9.5px system-ui, -apple-system, sans-serif'
+              ? '800 10px system-ui, -apple-system, sans-serif'
               : '800 10.5px system-ui, -apple-system, sans-serif';
             if (isEnemy) {
               // Step 4: High-contrast obsidian outer halo so living enemies POP crisply over cover & late-turn cold haze!
@@ -5254,25 +5266,48 @@ export class Renderer {
               c.strokeStyle = isSel ? '#fef08a' : '#ffe4e6';
               c.lineWidth = 1.8;
             } else {
-              if (isSel) {
-                roundRectPath(c, tagX - 2, tagY - 2, tagW + 4, tagH + 4, 5.5);
-                c.fillStyle = 'rgba(226, 160, 40, 0.28)';
-                c.fill();
-              }
+              // RC3.4: High-contrast dark outer halo on friendly tags so they read sharply on grey asphalt!
+              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 5);
+              c.fillStyle = isSel ? 'rgba(226, 160, 40, 0.34)' : 'rgba(5, 10, 16, 0.88)';
+              c.fill();
               roundRectPath(c, tagX, tagY, tagW, tagH, 4);
               c.fillStyle = isSel
-                ? 'rgba(14, 22, 34, 0.98)'
-                : (unitExhausted ? 'rgba(30, 41, 59, 0.82)' : 'rgba(15, 76, 82, 0.88)');
-              c.strokeStyle = isSel ? '#E2A028' : (unitExhausted ? '#64748b' : '#5eead4');
-              c.lineWidth = isSel ? 2.6 : 1.15;
+                ? 'rgba(14, 22, 34, 0.99)'
+                : (unitExhausted ? 'rgba(26, 36, 52, 0.90)' : 'rgba(10, 48, 58, 0.96)');
+              c.strokeStyle = isSel ? '#E2A028' : (unitExhausted ? '#64748b' : '#67e8f9');
+              c.lineWidth = isSel ? 2.6 : 1.5;
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#ffffff' : (unitExhausted ? '#cbd5e1' : '#e2f8f5'));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#ffffff' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
             c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
+
+            // RC3.4 Civilization-style Entrench shield emblem on entrenched/holding friendly squad markers
+            if (isEntrenchedAlly) {
+              const sx = tagX + tagW + 8;
+              const sy = tagY + tagH * 0.5;
+              c.save();
+              c.beginPath();
+              c.moveTo(sx, sy - 6.2);
+              c.lineTo(sx + 5.4, sy - 4.0);
+              c.lineTo(sx + 4.8, sy + 1.8);
+              c.lineTo(sx, sy + 6.4);
+              c.lineTo(sx - 4.8, sy + 1.8);
+              c.lineTo(sx - 5.4, sy - 4.0);
+              c.closePath();
+              c.fillStyle = 'rgba(14, 58, 86, 0.96)';
+              c.strokeStyle = '#7dd3fc';
+              c.lineWidth = 1.4;
+              c.fill();
+              c.stroke();
+              // Inner entrench parapet bar
+              c.fillStyle = '#fde047';
+              c.fillRect(sx - 2.6, sy - 1.2, 5.2, 2.0);
+              c.restore();
+            }
 
             if (isSel && !isEnemy) {
               const bob = Math.sin(timeSec * 5.8) * 3.0;
@@ -5454,29 +5489,36 @@ export class Renderer {
         }
       });
 
-      // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor!
+      // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor,
+      // and suppress duplicate title when it matches the unit's tag pill (case-insensitive, e.g. "Танк" over "ТАНК")!
       if (isSel || isHoveredUnit) {
-        const label = u.typeId === 'hq_bunker' ? 'КП' : def ? t(lang, def.nameKey) : u.typeId;
-        ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(label).width + 16);
-        const th = 22;
-        pushTextPlate({
-          id: `nameplate_${u.uid}`,
-          kind: 'nameplate',
-          priority: isHoveredUnit ? 83 : 79,
-          zOrder: 24,
-          canHide: true,
-          x: sp.x - tw * 0.5,
-          y: plateTop - th - 4,
-          w: tw,
-          h: th,
-          alpha: 0.96,
-          text: label,
-          bg: 'rgba(11, 16, 22, 0.95)',
-          border: u.team === 'player' ? (isSel ? '#E2A028' : 'rgba(56, 189, 248, 0.85)') : 'rgba(239, 68, 68, 0.88)',
-          fg: u.team === 'player' ? '#ffffff' : '#fecaca',
-          font: 'bold 13px system-ui, -apple-system, sans-serif'
-        });
+        const label = u.typeId === 'hq_bunker' ? t(lang, 'unit_tag.hq_bunker') : def ? t(lang, def.nameKey) : u.typeId;
+        const normLabel = String(label || '').trim().toLowerCase();
+        const normBaseTag = String(baseClassTag || '').trim().toLowerCase();
+        const normFullTag = String(classTag || '').trim().toLowerCase();
+        const isDuplicateName = normLabel === normBaseTag || normLabel === normFullTag;
+        if (!isDuplicateName) {
+          ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+          const tw = Math.ceil(ctx.measureText(label).width + 16);
+          const th = 22;
+          pushTextPlate({
+            id: `nameplate_${u.uid}`,
+            kind: 'nameplate',
+            priority: isHoveredUnit ? 83 : 79,
+            zOrder: 24,
+            canHide: true,
+            x: sp.x - tw * 0.5,
+            y: plateTop - th - 4,
+            w: tw,
+            h: th,
+            alpha: 0.96,
+            text: label,
+            bg: 'rgba(11, 16, 22, 0.95)',
+            border: u.team === 'player' ? (isSel ? '#E2A028' : 'rgba(56, 189, 248, 0.85)') : 'rgba(239, 68, 68, 0.88)',
+            fg: u.team === 'player' ? '#ffffff' : '#fecaca',
+            font: 'bold 13px system-ui, -apple-system, sans-serif'
+          });
+        }
       }
     }
 
@@ -5521,7 +5563,8 @@ export class Renderer {
         const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
         const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
         if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
-        ctx.strokeStyle = isCover ? '#F0B43C' : '#4CC9F0';
+        // RC3.4: Color move tiles by firing availability — Orange (#f97316) = move only (no shot), Green (#34d399) = can fire after move!
+        ctx.strokeStyle = m.isSprintNoFire ? '#f97316' : (isCover ? '#4ade80' : '#34d399');
         ctx.beginPath();
         ctx.moveTo(c0.x, c0.y);
         ctx.lineTo(c1.x, c1.y);
@@ -6165,42 +6208,17 @@ export class Renderer {
           });
         }
 
-        // AP deduction preview & Two-zone movement sprint warning tooltip
+        // RC3.4: Route/tile color conveys shootability (green = can fire, orange = move-only).
+        // On sprint/no-shot tiles show ONLY one compact orange badge "Без выстрела" / "No shot" (no verbose AP stacks!).
         const apPrev = uiState.hoverApPreview;
-        let apPreviewRendered = '';
-        if (apPrev && !isHqTargetModeHud) {
-          apPreviewRendered = apPrev.isSprint
-            ? t(lang, 'telemetry.ap_preview_sprint', { cur: apPrev.cur, next: apPrev.next })
-            : t(lang, 'telemetry.ap_preview', { cur: apPrev.cur, next: apPrev.next });
-          this._lastSprintTooltip = apPrev.isSprint ? t(lang, 'telemetry.sprint_no_fire') : '';
-          this._lastApPreviewText = apPreviewRendered;
+        const isSprintOnly = Boolean((apPrev && apPrev.isSprint) || uiState.hoverSprintNoFire);
+        if (isSprintOnly && !isHqTargetModeHud) {
+          const noShotTxt = t(lang, 'telemetry.no_shot_short');
+          this._lastSprintTooltip = noShotTxt;
+          this._lastApPreviewText = noShotTxt;
           ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(apPreviewRendered).width + 20));
-          const th = 22;
-          pushTextPlate({
-            id: 'ap_preview',
-            kind: 'ap_preview',
-            priority: 91,
-            zOrder: 27,
-            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
-            y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
-            w: tw,
-            h: th,
-            radius: 5,
-            lineWidth: 1.5,
-            text: apPreviewRendered,
-            bg: apPrev.isSprint ? 'rgba(72, 42, 6, 0.96)' : 'rgba(6, 44, 34, 0.95)',
-            border: apPrev.isSprint ? '#f59e0b' : '#34d399',
-            fg: apPrev.isSprint ? '#fef08a' : '#a7f3d0',
-            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
-          });
-        } else if (uiState.hoverSprintNoFire && !isHqTargetModeHud) {
-          const sprintTxt = t(lang, 'telemetry.sprint_no_fire');
-          this._lastSprintTooltip = sprintTxt;
-          this._lastApPreviewText = sprintTxt;
-          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(sprintTxt).width + 20));
-          const th = 22;
+          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(noShotTxt).width + 18));
+          const th = 21;
           pushTextPlate({
             id: 'ap_preview_sprint',
             kind: 'ap_preview',
@@ -6212,10 +6230,10 @@ export class Renderer {
             h: th,
             radius: 5,
             lineWidth: 1.5,
-            text: sprintTxt,
-            bg: 'rgba(72, 42, 6, 0.96)',
-            border: '#f59e0b',
-            fg: '#fef08a',
+            text: noShotTxt,
+            bg: 'rgba(82, 34, 8, 0.96)',
+            border: '#f97316',
+            fg: '#ffedd5',
             font: 'bold 11.5px system-ui, -apple-system, sans-serif'
           });
         } else {
@@ -6632,6 +6650,8 @@ export class Renderer {
     // (Step 3.1: unified AABB layout, Z-top hoverFireCard & telemetry snapshot run right after contactReveals below!)
 
     // 2. Stage 4: Numbered Onboarding Beacons with Live LMB Mouse Icon (ШАГ 1 / ШАГ 2) projected into 3D!
+    //    RC3.4: Strictly limited to Training scenarios (hidden in Bakhmut & Free Battle)!
+    const isTrainingBeacons = Boolean(state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground');
     const actMode = state.activeActionMode || 'normal';
     const isHqTargetMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
     const rawStep = uiState.guideStep || null;
@@ -6640,7 +6660,7 @@ export class Renderer {
       (rawStep.kind === 'hq_satellite' || rawStep.kind === 'hq_artillery' || rawStep.kind === 'hq_missile')
     );
     const hqMatchesMode = isHqTargetMode && isHqStep && rawStep.kind === actMode;
-    const guideVisible = (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && (!isHqTargetMode || hqMatchesMode);
+    const guideVisible = isTrainingBeacons && (uiState.guideEnabled !== false || Boolean(uiState.guideOnDemand)) && (!isHqTargetMode || hqMatchesMode);
     const step = guideVisible ? rawStep : null;
     if (step && state.activeTeam === 'player' && !state.over) {
       const simpleUi = uiState.beginnerMode !== false;

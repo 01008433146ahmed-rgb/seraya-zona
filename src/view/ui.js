@@ -2522,16 +2522,17 @@ export class UIManager {
 
     const easyNextBtn = this._el('btn-easy-next');
     if (easyNextBtn) {
-      easyNextBtn.classList.toggle('hidden', !isTraining);
+      const hideAdviceBtn = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive);
+      easyNextBtn.classList.toggle('hidden', hideAdviceBtn);
       const adviceShowing = Boolean(
-        isTraining &&
+        !hideAdviceBtn &&
         state.activeTeam === 'player' &&
         !state.over &&
         uiState.guideStep &&
-        (uiState.guideOnDemand || uiState.guideEnabled !== false)
+        uiState.guideOnDemand
       );
       easyNextBtn.textContent = t(lang, adviceShowing ? 'simple.hide_advice' : 'simple.next_action');
-      easyNextBtn.disabled = !isTraining || state.activeTeam !== 'player' || state.over;
+      easyNextBtn.disabled = hideAdviceBtn || state.activeTeam !== 'player' || state.over;
       easyNextBtn.classList.toggle('guide-active-toggle', adviceShowing);
       easyNextBtn.classList.remove('idle-nudge');
       if (this._idleHintTimer) {
@@ -2869,38 +2870,27 @@ export class UIManager {
     }
     const vanBtn = this._el('btn-deploy-vanguard');
     if (vanBtn) {
-      const showVan = Boolean(uiState.vanguardDeployAvailable && !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over);
-      vanBtn.classList.toggle('hidden', !showVan);
-      vanBtn.textContent = t(lang, 'smart_hq.btn_deploy_vanguard');
+      vanBtn.classList.add('hidden');
     }
     const supBtn = this._el('btn-supply-follow');
     if (supBtn) {
-      const showSup = Boolean(uiState.supplyFollowAvailable && !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over);
-      supBtn.classList.toggle('hidden', !showSup);
-      supBtn.textContent = t(lang, 'smart_hq.btn_supply_follow');
+      supBtn.classList.add('hidden');
     }
 
-    const tiltBtn = this._el('btn-cam3d-tilt');
-    if (tiltBtn) {
-      const tp = uiState.tilt3dPreset || 'std';
-      tiltBtn.textContent = t(lang, tp === 'low' ? 'cam3d.tilt_low' : tp === 'high' ? 'cam3d.tilt_high' : 'cam3d.tilt_std');
-    }
     const cutBtn = this._el('btn-cam3d-cutaway');
     if (cutBtn) {
       const cm3 = uiState.buildingCutawayMode || 'auto';
-      cutBtn.textContent = t(lang, cm3 === 'always_low' ? 'cam3d.cutaway_low' : cm3 === 'full' ? 'cam3d.cutaway_full' : 'cam3d.cutaway_auto');
+      const cutTitle = t(lang, cm3 === 'always_low' ? 'cam3d.cutaway_low' : cm3 === 'full' ? 'cam3d.cutaway_full' : 'cam3d.cutaway_auto');
+      cutBtn.setAttribute('title', cutTitle);
+      cutBtn.setAttribute('aria-label', cutTitle);
       cutBtn.classList.toggle('active-toggle', cm3 !== 'full');
     }
-    const squadEyeBtn = this._el('btn-cam3d-squad');
-    if (squadEyeBtn) {
-      const eyeOn = Boolean(uiState.squadEyeActive);
-      squadEyeBtn.textContent = t(lang, eyeOn ? 'cam3d.squad_eye_exit' : 'cam3d.squad_eye');
-      squadEyeBtn.classList.toggle('active-toggle', eyeOn);
-    }
     const rstBtn = this._el('btn-cam3d-reset');
-    if (rstBtn) rstBtn.textContent = t(lang, 'cam3d.reset');
-    const c3Hint = this._el('cam3d-hint');
-    if (c3Hint) c3Hint.textContent = t(lang, 'cam3d.hint');
+    if (rstBtn) {
+      const rstTitle = t(lang, 'cam3d.reset');
+      rstBtn.setAttribute('title', rstTitle);
+      rstBtn.setAttribute('aria-label', rstTitle);
+    }
 
     const camBtn = this._el('btn-cam-mode');
     const camTop = this._el('btn-cam-mode-top');
@@ -3145,9 +3135,8 @@ export class UIManager {
 
     const mode = state.activeActionMode || 'normal';
     const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
-    // Keep floating text advice strictly in Training mode (never in Bakhmut / Free Battle).
-    const isTraining = this._isTrainingScenario(state);
-    const enabled = Boolean(isTraining && uiState.guideOnDemand);
+    // Show floating staff advice banner strictly on demand (when player clicks "Совет штаба")!
+    const enabled = Boolean(uiState.guideOnDemand);
     const step = uiState.guideStep;
     const isPlayerTurn = state.activeTeam === 'player' && !state.over;
     const hqMatchesAdvice = isHqTargeting && step && step.kind === mode;
@@ -3327,27 +3316,40 @@ export class UIManager {
     strip.dataset.mode = model.mode;
 
     strip.innerHTML = '';
+    const pipsWrap = document.createElement('div');
+    pipsWrap.className = 'init-phase-pips';
     for (const st of model.steps) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `init-tact-step status-${st.status}`;
-      btn.id = `init-tact-${st.num}`;
-      btn.dataset.tact = String(st.num);
-      const countTag = st.num === 4 && st.totalCount > 0
-        ? `<span class="init-tact-badge ambush">⏳${st.readyCount}/${st.totalCount}</span>`
-        : st.num === 5
-          ? `<span class="init-tact-badge rear">${uiState.rearSupplyAuto === false ? 'STOP' : 'AUTO'}</span>`
-          : st.totalCount > 0
-            ? `<span class="init-tact-badge">${st.readyCount}/${st.totalCount}</span>`
-            : `<span class="init-tact-badge muted">—</span>`;
-      btn.innerHTML = `<span class="init-tact-lbl">${t(lang, st.shortKey)}</span>${countTag}`;
-      btn.disabled = !isPlayerTurn;
-      btn.addEventListener('click', () => {
+      const pip = document.createElement('button');
+      pip.type = 'button';
+      pip.className = `init-tact-pip status-${st.status}`;
+      pip.id = `init-tact-${st.num}`;
+      pip.dataset.tact = String(st.num);
+      const stepLabel = t(lang, st.shortKey);
+      pip.textContent = String(st.num);
+      pip.title = st.totalCount > 0 ? `${stepLabel} (${st.readyCount}/${st.totalCount})` : stepLabel;
+      pip.disabled = !isPlayerTurn;
+      pip.addEventListener('click', () => {
         if (!isPlayerTurn) return;
         this.handlers.onUiClick?.();
         this.handlers.onInitiativeTactClick?.(st.num);
       });
-      strip.appendChild(btn);
+      pipsWrap.appendChild(pip);
+    }
+    strip.appendChild(pipsWrap);
+
+    const activeStep = model.steps.find((st) => st.num === model.currentTact) || model.steps[0];
+    if (activeStep) {
+      const rawStepTitle = t(lang, activeStep.shortKey).replace(/^\d+\.\s*/, '');
+      const curLabel = document.createElement('div');
+      curLabel.className = 'init-compact-current';
+      curLabel.id = 'init-compact-phase';
+      const countBadge = activeStep.num === 5
+        ? `<span class="init-tact-badge rear">${uiState.rearSupplyAuto === false ? 'STOP' : 'AUTO'}</span>`
+        : activeStep.totalCount > 0
+          ? `<span class="init-tact-badge">${activeStep.readyCount}/${activeStep.totalCount}</span>`
+          : '';
+      curLabel.innerHTML = `<span class="init-compact-title">${t(lang, 'tact.compact_phase', { cur: activeStep.num, total: model.steps.length, name: rawStepTitle })}</span>${countBadge}`;
+      strip.appendChild(curLabel);
     }
 
     if (isPlayerTurn && !uiState.autoBattleActive && model.currentTact <= 4) {
@@ -4041,18 +4043,8 @@ export class UIManager {
         centerBar.classList.remove('hidden');
         centerBar.innerHTML = '';
 
-        // Combat role banner & long tutorial hints are strictly shown in Training mode only
-        if (isTraining) {
-          const cbarRole = getUnitCombatRoleBadge(u.typeId);
-          if (cbarRole) {
-            const roleEl = document.createElement('div');
-            roleEl.className = `role-combat-badge cbar-role-head role-tone-${cbarRole.tone}`;
-            roleEl.textContent = t(lang, cbarRole.labelKey);
-            centerBar.appendChild(roleEl);
-          }
-        }
-
-        // Narrow working unit strip: Name · AP · Ammo/Charge (+ tutorial hint strictly in Training mode or HQ targeting)
+        // RC3.4: Remove non-clickable green role plaque ("Занятие домов и ближний бой") completely.
+        // Render clean status strip with visual AP segments, ammo/battery counter, and unit name!
         const promptKey = getUnitActionPromptKey(state, u);
         if (promptKey) {
           const promptEl = document.createElement('div');
@@ -4065,19 +4057,44 @@ export class UIManager {
           } else {
             const unitName = t(lang, def.nameKey);
             const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
-            const apMax = u.maxAp ?? def.ap ?? 0;
+            const apMax = Math.max(1, u.maxAp ?? def.ap ?? 4);
+            const apFilled = Math.min(apMax, Math.max(0, Math.floor(u.ap || 0)));
             const apLbl = t(lang, 'homm.flask_walk');
-            const parts = [unitName, `${apCur}/${apMax} ${apLbl}`];
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'cbar-prompt-unit';
+            nameSpan.textContent = unitName;
+            promptEl.append(nameSpan, document.createTextNode(' '));
+
+            const apGroup = document.createElement('span');
+            apGroup.className = 'cbar-stat-pill cbar-stat-ap';
+            const segsWrap = document.createElement('span');
+            segsWrap.className = 'cbar-ap-segs';
+            segsWrap.setAttribute('aria-hidden', 'true');
+            const segCount = Math.min(6, apMax);
+            for (let si = 0; si < segCount; si++) {
+              const seg = document.createElement('i');
+              seg.className = si < apFilled ? 'ap-seg filled' : 'ap-seg';
+              segsWrap.appendChild(seg);
+            }
+            const apTxt = document.createElement('span');
+            apTxt.className = 'cbar-stat-txt';
+            apTxt.textContent = `${apCur}/${apMax} ${apLbl}`;
+            apGroup.append(segsWrap, apTxt);
+            promptEl.append(apGroup, document.createTextNode(' '));
+
             if (u.maxAmmo != null && u.maxAmmo > 0) {
-              parts.push(`${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`);
+              const ammoSpan = document.createElement('span');
+              ammoSpan.className = `cbar-stat-pill cbar-stat-ammo${(u.ammo || 0) <= 1 ? ' is-low' : ''}`;
+              ammoSpan.textContent = `${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`;
+              promptEl.appendChild(ammoSpan);
             } else if (u.maxBattery != null && u.maxBattery > 0) {
               const batShort = lang === 'en' ? 'BAT' : 'Заряд';
-              parts.push(`${batShort} ${u.battery ?? 0}/${u.maxBattery}`);
+              const batSpan = document.createElement('span');
+              batSpan.className = `cbar-stat-pill cbar-stat-bat${(u.battery || 0) <= 1 ? ' is-low' : ''}`;
+              batSpan.textContent = `${batShort} ${u.battery ?? 0}/${u.maxBattery}`;
+              promptEl.appendChild(batSpan);
             }
-            const unitSpan = document.createElement('span');
-            unitSpan.className = 'cbar-prompt-unit';
-            unitSpan.textContent = parts.join(' · ');
-            promptEl.append(unitSpan);
             if (isTraining) {
               const sepSpan = document.createElement('span');
               sepSpan.className = 'cbar-prompt-sep';
@@ -4127,7 +4144,7 @@ export class UIManager {
             ? sp.hotkeyBadge
             : sp.allAp
               ? t(lang, 'cbar.ap_all')
-              : (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost }));
+              : (sp.apCost > 0 ? (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost })) : '');
 
           let subHtml = '';
           if (sp.shortfall) {
@@ -4142,13 +4159,13 @@ export class UIManager {
           if (sp.tooltipKey) {
             const mainLbl = sp.labelText || t(lang, sp.labelKey);
             const tipSub = t(lang, sp.tooltipKey, sp.tooltipParams || {});
-            btn.title = `${mainLbl} [${costBadge}] (${tipSub})`;
+            btn.title = costBadge ? `${mainLbl} [${costBadge}] (${tipSub})` : `${mainLbl} (${tipSub})`;
           }
 
           btn.innerHTML = `
             <span class="cbar-main">
               <span class="cbar-lbl">${sp.labelText || t(lang, sp.labelKey)}</span>
-              <span class="cbar-cost">[${costBadge}]</span>
+              ${costBadge ? `<span class="cbar-cost">[${costBadge}]</span>` : ''}
             </span>${subHtml}`;
 
           btn.addEventListener('click', () => {

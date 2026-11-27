@@ -232,8 +232,8 @@ async function main() {
     assert.equal(node1A.startTact, 1, `Expected startTact===1, got ${node1A.startTact}`);
     assert.equal(node1A.reconBuildingXray, 0, `Expected reconBuildingXray===0, got ${node1A.reconBuildingXray}`);
     assert.equal(node1A.reconSolidGridTilesDrawn, 0, `Expected reconSolidGridTilesDrawn===0, got ${node1A.reconSolidGridTilesDrawn}`);
-    assert.ok(node1A.dimmedAllyBadges >= 1, `Expected inactive allied badges dimmed (>=1), got ${node1A.dimmedAllyBadges}`);
-    assert.ok(node1A.dimmedAllyAlpha <= 0.50, `Expected dimmedAllyAlpha <= 0.50, got ${node1A.dimmedAllyAlpha}`);
+    assert.ok(node1A.dimmedAllyBadges >= 1, `Expected inactive allied badges tracked (>=1), got ${node1A.dimmedAllyBadges}`);
+    assert.ok(node1A.dimmedAllyAlpha >= 0.70 && node1A.dimmedAllyAlpha <= 0.92, `Expected bright readable unselected ally alpha in [0.70, 0.92], got ${node1A.dimmedAllyAlpha}`);
     assert.equal(node1A.hoveredAllyRestored, true, 'Hovering dimmed allied badge must restore full opacity');
     assert.equal(node1A.reconTargetMarker?.visible, true, `Expected Turn-1 recon waypoint marker on fog edge, got ${JSON.stringify(node1A.reconTargetMarker)}`);
     assert.ok(node1A.promptRu.includes('Разведдрон') && /ОД/.test(node1A.promptRu), `Expected RU Turn-1 recon prompt with unit name & AP, got "${node1A.promptRu}"`);
@@ -843,9 +843,10 @@ async function main() {
       assert.equal(node4Step9.dbgFar.status, 'out_of_range', `Expected out_of_range on far tile, got ${JSON.stringify(node4Step9.dbgFar)}`);
       assert.ok(/ВНЕ РАДИУСА ОД/.test(node4Step9.dbgFar.label), `Expected "ВНЕ РАДИУСА ОД", got "${node4Step9.dbgFar.label}"`);
     }
-    assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [Q] button, got "${node4Step9.holdBtnPositive}"`);
-    assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [Q] button tooltip, got "${node4Step9.holdBtnTooltip}"`);
-    assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [Q] button after moving, got "${node4Step9.holdBtnZero}"`);
+    assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [G] Entrench button, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/Окопаться/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Окопаться [G]" label, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Entrench button tooltip, got "${node4Step9.holdBtnTooltip}"`);
+    assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Entrench button after moving, got "${node4Step9.holdBtnZero}"`);
     assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
     assert.equal(node4Step9.dbgReserve1.visible, true, 'Expected 1-turn enemy reserve flank edge marker visible');
     assert.ok(/РЕЗЕРВ ВРАГА/.test(node4Step9.dbgReserve1.label), `Expected "РЕЗЕРВ ВРАГА" label, got "${node4Step9.dbgReserve1.label}"`);

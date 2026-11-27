@@ -367,13 +367,13 @@
       <header id="cmd-bar">
         <span class="cmd-brand" id="hud-brand"></span>
         <span class="tag tag-amber" id="hud-turn"></span>
-        <span class="tag tag-green" id="hud-ctrl-mode">РУЧНОЙ 3D</span>
-        <span class="tag tag-purple hud-pro-only" id="hud-time"></span>
-        <span class="tag tag-cyan hud-pro-only" id="hud-weather"></span>
+        <span class="tag tag-green hidden" id="hud-ctrl-mode" aria-hidden="true">РУЧНОЙ 3D</span>
+        <span class="tag tag-purple hud-pro-only hidden" id="hud-time" aria-hidden="true"></span>
+        <span class="tag tag-cyan hud-pro-only hidden" id="hud-weather" aria-hidden="true"></span>
         <button class="btn btn-sm btn-next-squad hidden" id="hud-active-units" type="button" aria-hidden="true"></button>
-        <span class="tag tag-green hud-pro-only" id="hud-hq-status"></span>
+        <span class="tag tag-green" id="hud-hq-status"></span>
         <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
-        <div class="autobattle-cmd-wrap" id="autobattle-cmd-wrap">
+        <div class="autobattle-cmd-wrap hidden" id="autobattle-cmd-wrap" aria-hidden="true">
           <select class="autobattle-doc-select etalon-seed-select" id="select-etalon-seed" aria-label="Etalon Seed">
             <option value="" id="opt-etalon-default">Эталон...</option>
             <option value="A" id="opt-etalon-a">Эталон А (Город)</option>
@@ -397,11 +397,11 @@
             <option value="armor_spearhead" id="opt-ab-armor">3: Броневой клин</option>
           </select>
         </div>
-        <button class="btn btn-sm btn-vanguard-auto hidden" id="btn-deploy-vanguard" type="button"></button>
-        <button class="btn btn-sm btn-supply-follow hidden" id="btn-supply-follow" type="button"></button>
+        <button class="btn btn-sm btn-vanguard-auto hidden" id="btn-deploy-vanguard" type="button" aria-hidden="true"></button>
+        <button class="btn btn-sm btn-supply-follow hidden" id="btn-supply-follow" type="button" aria-hidden="true"></button>
         <button class="btn btn-sm hidden" id="btn-gfx-mode" type="button"></button>
         <div class="cmd-group end-turn-wrap">
-          <button class="btn btn-sm hud-pro-only" id="btn-undo-step" type="button" disabled></button>
+          <button class="btn btn-sm hud-pro-only hidden" id="btn-undo-step" type="button" disabled aria-hidden="true"></button>
           <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>
           <span class="end-turn-nudge hidden" id="end-turn-nudge"></span>
         </div>
@@ -478,25 +478,31 @@
           <button class="hq-btn" id="hq-btn-hq_satellite" type="button"></button>
           <button class="hq-btn" id="hq-btn-hq_artillery" type="button"></button>
           <button class="hq-btn" id="hq-btn-hq_missile" type="button"></button>
-          <div class="cam-controls">
-            <button class="btn btn-sm" id="btn-zoom-in" type="button">+</button>
-            <button class="btn btn-sm" id="btn-zoom-out" type="button">-</button>
-            <button class="btn btn-sm" id="btn-cam-center" type="button">C</button>
-          </div>
         </aside>
 
         <!-- Center Isometric / 3D Canvas Viewport -->
         <main id="cv-wrap">
           <canvas id="game-canvas-3d" class="hidden"></canvas>
           <canvas id="game-canvas"></canvas>
-          <div id="cam3d-bar" class="hidden">
-            <button class="btn btn-sm" id="btn-cam3d-left" type="button" title="Q">⟲ Q</button>
-            <button class="btn btn-sm" id="btn-cam3d-right" type="button" title="E">⟳ E</button>
-            <button class="btn btn-sm btn-cyan" id="btn-cam3d-tilt" type="button"></button>
-            <button class="btn btn-sm btn-cyan" id="btn-cam3d-cutaway" type="button" title="X"></button>
-            <button class="btn btn-sm btn-amber" id="btn-cam3d-squad" type="button" title="F"></button>
-            <button class="btn btn-sm" id="btn-cam3d-reset" type="button" title="C"></button>
-            <span class="cam3d-hint" id="cam3d-hint"></span>
+          <div id="cam3d-bar" class="hidden" aria-hidden="true">
+            <button class="btn btn-sm hidden" id="btn-cam3d-left" type="button" title="Q">⟲ Q</button>
+            <button class="btn btn-sm hidden" id="btn-cam3d-right" type="button" title="E">⟳ E</button>
+            <button class="btn btn-sm btn-cyan hidden" id="btn-cam3d-tilt" type="button"></button>
+            <button class="btn btn-sm btn-amber hidden" id="btn-cam3d-squad" type="button" title="F"></button>
+            <span class="cam3d-hint hidden" id="cam3d-hint"></span>
+          </div>
+          <div id="map-corner-cam" class="map-corner-cam" role="toolbar" aria-label="Map Camera">
+            <button class="map-cam-ico-btn" id="btn-zoom-in" type="button" title="+">+</button>
+            <button class="map-cam-ico-btn" id="btn-zoom-out" type="button" title="-">−</button>
+            <button class="map-cam-ico-btn active-toggle" id="btn-cam3d-cutaway" type="button" title="Срез крыш [X]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 4l9 6.5"/><path d="M5 12v7h14v-7"/><line x1="2" y1="12" x2="22" y2="12" stroke-dasharray="3 2"/></svg>
+              <span class="map-cam-hk">X</span>
+            </button>
+            <button class="map-cam-ico-btn" id="btn-cam3d-reset" type="button" title="Сброс камеры [C]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
+              <span class="map-cam-hk">C</span>
+            </button>
+            <button class="hidden" id="btn-cam-center" type="button" aria-hidden="true">C</button>
           </div>
           <div id="op-stage-pill" class="hidden" role="status">
             <span class="osp-tag" id="op-stage-tag"></span>

@@ -378,7 +378,7 @@ async function main() {
     assert.equal(bakhmutCheck.hqReadyTurn1, true, 'Expected .hq-ready on Turn 1');
     assert.ok(bakhmutCheck.ruMaxRight <= 1235, `Expected ruMaxRight <= 1235, got ${bakhmutCheck.ruMaxRight}`);
     assert.equal(bakhmutCheck.buildingXrayCount, 0, `Expected buildingXrayCount===0 on Turn-1 rec, got ${bakhmutCheck.buildingXrayCount}`);
-    assert.ok(bakhmutCheck.dimmedAllyBadges >= 1 && bakhmutCheck.dimmedAllyAlpha <= 0.50, `Expected dimmed inactive ally badges in dist/, got ${JSON.stringify(bakhmutCheck)}`);
+    assert.ok(bakhmutCheck.dimmedAllyBadges >= 1 && bakhmutCheck.dimmedAllyAlpha >= 0.70 && bakhmutCheck.dimmedAllyAlpha <= 0.92, `Expected bright readable unselected ally badges in dist/, got ${JSON.stringify(bakhmutCheck)}`);
     assert.equal(bakhmutCheck.reconTargetMarker?.visible, true, 'Expected Turn-1 recon waypoint marker in dist/');
     assert.ok(bakhmutCheck.actionPromptRu.includes('Разведдрон') && /ОД/.test(bakhmutCheck.actionPromptRu), `Expected Turn-1 recon prompt with name & AP in dist/, got "${bakhmutCheck.actionPromptRu}"`);
     assert.ok(!bakhmutCheck.hqBudgetRu.includes('+0'), `HQ budget must NOT show (+0/ход), got "${bakhmutCheck.hqBudgetRu}"`);

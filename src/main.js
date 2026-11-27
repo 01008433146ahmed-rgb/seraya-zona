@@ -1049,6 +1049,7 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
+    u.entrenched = true;
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     setActionMode(s, 'normal');
     soundEngine.playUiClick();
@@ -1525,8 +1526,54 @@ export class GameLoop {
     }
   }
 
+  _captureGuideCameraSnapshot() {
+    const r = this.renderer;
+    const cam3d = r?.renderer3d?.camera;
+    return {
+      cam3d: cam3d
+        ? {
+            goalX: cam3d.goalX,
+            goalY: cam3d.goalY,
+            goalZ: cam3d.goalZ,
+            goalYaw: cam3d.goalYaw,
+            goalPitch: cam3d.goalPitch,
+            goalDistance: cam3d.goalDistance
+          }
+        : null,
+      cam2d: r ? { camX: r.camX, camY: r.camY, zoom: r.zoom } : null
+    };
+  }
+
+  _restoreGuidePreSnapshot(s) {
+    const snap = this._guidePreSnapshot;
+    this._guidePreSnapshot = null;
+    if (!snap || !s) return;
+    const prevU = snap.selectedUnitId != null ? getUnitById(s, snap.selectedUnitId) : null;
+    if (prevU && prevU.alive && prevU.team === 'player') {
+      setSelectedUnit(s, prevU.uid);
+    } else if (snap.selectedUnitId == null) {
+      setSelectedUnit(s, null);
+    }
+    const cam3d = this.renderer?.renderer3d?.camera;
+    if (cam3d && snap.cam?.cam3d) {
+      cam3d.goalX = snap.cam.cam3d.goalX;
+      cam3d.goalY = snap.cam.cam3d.goalY;
+      cam3d.goalZ = snap.cam.cam3d.goalZ;
+      cam3d.goalYaw = snap.cam.cam3d.goalYaw;
+      cam3d.goalPitch = snap.cam.cam3d.goalPitch;
+      cam3d.goalDistance = snap.cam.cam3d.goalDistance;
+    } else if (this.renderer && snap.cam?.cam2d) {
+      this.renderer.camX = snap.cam.cam2d.camX;
+      this.renderer.camY = snap.cam.cam2d.camY;
+      this.renderer.zoom = snap.cam.cam2d.zoom;
+    } else if (prevU && prevU.alive) {
+      this.panToUnitWithRadius(prevU, [], false);
+    }
+  }
+
   dismissGuide() {
     const s = this.state;
+    const wasOnDemand = Boolean(this.uiState.guideOnDemand || this._guidePreSnapshot);
     this.uiState.guideOnDemand = false;
     this.uiState.guideEnabled = false;
     this.uiState.guideStep = null;
@@ -1535,6 +1582,9 @@ export class GameLoop {
     if (s) {
       if (s.activeActionMode && s.activeActionMode !== 'normal') {
         setActionMode(s, 'normal');
+      }
+      if (wasOnDemand) {
+        this._restoreGuidePreSnapshot(s);
       }
       this.uiState.hoverAttackRangeGrid = null;
       this._recomputeHighlights();
@@ -1549,11 +1599,19 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
 
     // Instant toggle-OFF on repeated click of "СОВЕТ ШТАБА" while advice strip is already visible!
-    const alreadyShowing = Boolean(this.uiState.guideStep && (this.uiState.guideOnDemand || this.uiState.guideEnabled !== false));
+    const alreadyShowing = Boolean(this.uiState.guideStep && this.uiState.guideOnDemand);
     if (allowToggleOff && alreadyShowing) {
       soundEngine.playRadioClick();
       this.dismissGuide();
       return;
+    }
+
+    // Snapshot pre-advice selection and camera pose so closing "Совет штаба" returns cleanly!
+    if (!alreadyShowing) {
+      this._guidePreSnapshot = {
+        selectedUnitId: s.selectedUnitId ?? null,
+        cam: this._captureGuideCameraSnapshot()
+      };
     }
 
     // Compute fresh Advisor move without dropping matching HQ targeting mode!
@@ -6545,8 +6603,14 @@ export class GameLoop {
       this.undoLastStep();
       return;
     }
-    if (e.code === 'KeyG') {
-      this.toggleGraphicsMode();
+    if (e.code === 'KeyG' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const selG = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
+        ? getSelectedUnit(this.state)
+        : null;
+      if (selG && selG.alive && selG.team === 'player' && !getUnitType(selG.typeId)?.staticObj && (selG.ap || 0) > 0) {
+        e.preventDefault();
+        this.holdCurrentUnitPosition(selG.uid);
+      }
       return;
     }
     if (e.code === 'KeyV') {
@@ -6556,15 +6620,6 @@ export class GameLoop {
     if (e.code === 'KeyX' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
       e.preventDefault();
       this.cycleBuildingCutawayMode();
-      return;
-    }
-    if (e.code === 'KeyF' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
-      e.preventDefault();
-      const active = this.renderer?.toggleSquadEyeCamera3D(this.state, getSelectedUnit(this.state)) || false;
-      this.uiState.squadEyeActive = active;
-      this.uiState.tilt3dPreset = active ? 'low' : 'std';
-      soundEngine.playUiClick();
-      this.ui.updateHud(this.state, this.uiState);
       return;
     }
     if (e.code === 'Tab') {
@@ -6613,16 +6668,12 @@ export class GameLoop {
         this._clearSelectionAndPreviews();
       }
     } else if (e.code === 'KeyQ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const selQ = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
-        ? getSelectedUnit(this.state)
-        : null;
-      if (!e.shiftKey && selQ && selQ.alive && selQ.team === 'player' && !getUnitType(selQ.typeId)?.staticObj) {
+      if (this.uiState.graphicsMode === '3d') {
         e.preventDefault();
-        this.holdCurrentUnitPosition(selQ.uid);
-      } else if (this.uiState.graphicsMode === '3d') {
         this.renderer?.orbit3D(-0.22, 0);
       }
     } else if (e.code === 'KeyE' && this.uiState.graphicsMode === '3d') {
+      e.preventDefault();
       this.renderer?.orbit3D(0.22, 0);
     } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
       if (this.uiState.graphicsMode === '3d') {
@@ -6632,23 +6683,13 @@ export class GameLoop {
       } else {
         this.centerOnPlayerArmy(false);
       }
-    } else if (e.code === 'KeyW' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const selW = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
-        ? getSelectedUnit(this.state)
-        : null;
-      if (selW && canDeferToAmbushTact4(this.state, selW, this._tactState)) {
-        e.preventDefault();
-        this.deferUnitToTact4Ambush(selW.uid);
-        return;
-      }
+    } else if (e.code === 'KeyW' || e.key === 'w' || e.key === 'ArrowUp') {
       this.renderer?.panBy(0, -28, this.state);
-    } else if (e.key === 'w' || e.key === 'ArrowUp') {
-      this.renderer?.panBy(0, -28, this.state);
-    } else if (e.key === 's' || e.key === 'ArrowDown') {
+    } else if (e.code === 'KeyS' || e.key === 's' || e.key === 'ArrowDown') {
       this.renderer?.panBy(0, 28, this.state);
-    } else if (e.key === 'a' || e.key === 'ArrowLeft') {
+    } else if (e.code === 'KeyA' || e.key === 'a' || e.key === 'ArrowLeft') {
       this.renderer?.panBy(-28, 0, this.state);
-    } else if (e.key === 'd' || e.key === 'ArrowRight') {
+    } else if (e.code === 'KeyD' || e.key === 'd' || e.key === 'ArrowRight') {
       this.renderer?.panBy(28, 0, this.state);
     }
   }

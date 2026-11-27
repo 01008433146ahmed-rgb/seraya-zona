@@ -2568,18 +2568,18 @@ export class Renderer3D {
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
             groundBatch.addBox(wx, wy + 0.022, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
           } else if (m.isSprintNoFire) {
-            // Two-zone movement highlight (0 new sampler2D!): subtle amber tint under crisp dashed contour
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.003, wz, tileSpan, [0.94, 0.71, 0.24], 0, isHovThis ? 0.14 : 0.05, 0.26));
+            // RC3.4: Vivid orange tint for move-only tiles (no shot after move)
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.98, 0.48, 0.12], 0, isHovThis ? 0.22 : 0.09, isHovThis ? 0.78 : 0.36));
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Step 9: Ultra-subtle amber interior tint; crisp #F0B43C dashed contour is stroked on 2D overlay!
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.94, 0.71, 0.24], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.24));
+            // RC3.4: Bright emerald green for shootable cover tiles
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.92, 0.50], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.32));
           } else if (m.smartTier === 'post_salvo_calm') {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 1, 0.02, 0.18));
           } else if (m.smartTier === 'dim_spawn') {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.001, wz, tileSpan, [0.30, 0.79, 0.94], 0, 0.03, 0.16));
           } else {
-            // Step 9: Ultra-subtle cyan interior tint; crisp #4CC9F0 dashed contour is stroked on 2D overlay!
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.30, 0.79, 0.94], 0, isHovThis ? 0.14 : 0.04, isHovThis ? 0.55 : 0.22));
+            // RC3.4: Crisp emerald green tint for shootable move tiles
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.18, 0.88, 0.48], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.28));
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88));
@@ -2998,45 +2998,29 @@ export class Renderer3D {
       batch.appendBuilder(buildTileOverlayQuad(rwx, ray + 0.02, rwz, S * 0.66, [0.46, 0.92, 1.0], 1, 0.0, 0.92));
     }
 
-    // 7a. Depth-Tested Ground Move Path Ribbon (hugs terrain surface so 3D buildings naturally occlude hidden segments!)
+    // 7a. Depth-Tested Ground Move Path Ribbon colored by shootability (green = can fire, orange = move-only)
     const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
+    const isRouteSprintOnly = Boolean(uiState.hoverSprintNoFire || uiState.hoverApPreview?.isSprint);
     if (hPath && hPath.length >= 2 && !isHqMode) {
-      const isMudWeather = state.weather === 'mud_thaw';
+      const routeCol = isRouteSprintOnly ? [0.98, 0.50, 0.12] : [0.18, 0.90, 0.48];
       for (let pi = 0; pi < hPath.length - 1; pi++) {
         const a = hPath[pi];
         const b = hPath[pi + 1];
         if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
         const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
         const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
-        const bTile = getTile(state, b.x, b.y);
-        const bt = bTile?.type || 'grass';
-        let segCol = [0.20, 0.88, 0.48]; // Emerald green (asphalt road / bridge / firm ground)
-        if (bt === 'pontoon' || bt === 'water') {
-          segCol = [0.22, 0.72, 0.98]; // Cobalt blue (river crossing / pontoon / ford)
-        } else if (
-          bt === 'forest' || bt === 'crater' || bt === 'ruins' || bt === 'trench' ||
-          (isMudWeather && bt !== 'road' && bt !== 'bridge')
-        ) {
-          segCol = [0.96, 0.78, 0.22]; // Amber yellow (mud / rough / churned ground)
-        }
         const isLast = pi === hPath.length - 2;
-        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.065, z0, x1, y1 + 0.065, z1, 0.02, segCol, 0.12, 0.88, isLast);
+        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.065, z0, x1, y1 + 0.065, z1, 0.02, routeCol, 0.12, 0.90, isLast);
         routeSegCount++;
       }
       const dst = hPath[hPath.length - 1];
       if (isInBounds(state, dst.x, dst.y)) {
         const [dx, dy, dz] = tileToWorld3D(dst.x, dst.y, getElevation(state, dst.x, dst.y));
-        const dType = getTile(state, dst.x, dst.y)?.type || 'grass';
-        const dCol = dType === 'pontoon' || dType === 'water'
-          ? [0.24, 0.76, 1.0]
-          : (dType === 'forest' || dType === 'crater' || state.weather === 'mud_thaw') && dType !== 'road' && dType !== 'bridge'
-            ? [0.98, 0.80, 0.24]
-            : [0.20, 0.90, 0.50];
-        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.90, dCol, 0, 0.26, 0.94));
+        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.90, routeCol, 0, 0.28, 0.96));
       }
     }
 
-    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (depth-tested against 3D facades, never floating on roofs!)
+    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (green = shootable, orange = sprint/no-shot)
     const hommSteps = !isHqMode && Array.isArray(uiState.hommStepTrail?.steps) ? uiState.hommStepTrail.steps : null;
     if (hommSteps && hommSteps.length > 0) {
       for (let si = 0; si < hommSteps.length; si++) {
@@ -3044,7 +3028,9 @@ export class Renderer3D {
         if (!isInBounds(state, st.x, st.y)) continue;
         const [cx, cy, cz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
         const y0 = cy + 0.085;
-        const col = st.thisTurn ? [0.18, 0.95, 0.50] : [0.66, 0.72, 0.80];
+        const col = st.thisTurn
+          ? (isRouteSprintOnly ? [0.98, 0.52, 0.14] : [0.18, 0.95, 0.50])
+          : [0.66, 0.72, 0.80];
         const alpha = st.thisTurn ? 0.94 : 0.44;
         const fx = Math.cos(st.yaw || 0);
         const fz = -Math.sin(st.yaw || 0);
@@ -4158,19 +4144,22 @@ export class Renderer3D {
       }
     }
 
-    // Panorama live convoy trucks physically driving along the dirt/highway road with headlights!
+    // RC3.4: Panorama armored patrols (tanks & APCs — zero cartoonish white supply vans!) driving inside road grid
     const panoConvoys = uiState?.panoramaConvoys;
     if (Array.isArray(panoConvoys) && panoConvoys.length > 0) {
       const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
       for (let ci = 0; ci < panoConvoys.length; ci++) {
         const cv = panoConvoys[ci];
-        const rig = getUnitRig3D('supply_truck', 'blue');
-        const root = mat4TRS(cv.x, cv.y + 0.02, cv.z, 0, cv.yaw, Math.sin(timeSec * 8 + ci) * 0.012, 0.86, 0.86, 0.86);
-        const nm = rig.computeNodeMatrices(root, { turretYaw: 0, recoil: 0, timeSec, seed: 300 + ci });
+        const vType = cv.typeId || 'apc';
+        const vFac = cv.faction || 'blue';
+        const vScale = cv.scale || (vType === 'tnk' ? 0.92 : 0.88);
+        const rig = getUnitRig3D(vType, vFac);
+        const root = mat4TRS(cv.x, cv.y + 0.02, cv.z, 0, cv.yaw, Math.sin(timeSec * 6.5 + ci) * 0.008, vScale, vScale, vScale);
+        const nm = rig.computeNodeMatrices(root, { turretYaw: cv.turretYaw || 0, recoil: 0, timeSec, seed: 300 + ci });
         for (let ni = 0; ni < rig.nodes.length; ni++) {
           const node = rig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
-          const buf = this.cache.getOrUpload(`rig:supply_truck:blue:${node.name}`, node.vertices);
+          const buf = this.cache.getOrUpload(`rig:${vType}:${vFac}:${node.name}`, node.vertices);
           const model = nm.get(node.name) || root;
           unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
           shadowDrawList.push({ buf, model });

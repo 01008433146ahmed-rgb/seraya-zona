@@ -10549,22 +10549,229 @@ button, select {
   display: none !important;
 }
 
-#game-screen.combat-clean-hud #btn-easy-next {
+/* RC3.4: Clean Top Bar, Map-Corner Camera Controls, Compact Phase Indicator & Visual Unit Status Strip */
+#cam3d-bar,
+#autobattle-cmd-wrap,
+#hud-ctrl-mode,
+#btn-deploy-vanguard,
+#btn-supply-follow,
+#btn-undo-step {
   display: none !important;
 }
 
-#game-screen.combat-clean-hud:not(.conveyor-5step-active) #cam3d-bar {
-  top: auto !important;
-  bottom: 10px !important;
+#game-screen #hud-hq-status,
+#game-screen.simple-ui #hud-hq-status {
+  display: inline-flex !important;
+  align-items: center;
+  font-weight: 800;
 }
 
-#game-screen.combat-clean-hud.conveyor-5step-active #cam3d-bar {
-  top: 42px !important;
-  bottom: auto !important;
+#game-screen #hud-hq-status.hidden {
+  display: none !important;
 }
 
-#game-screen.combat-clean-hud #initiative-strip {
+#game-screen.combat-clean-hud #btn-easy-next {
+  display: inline-flex !important;
+  align-items: center;
+}
+
+#hq-strip .hq-btn-desc {
+  white-space: pre-line;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.map-corner-cam {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border-radius: 7px;
+  background: rgba(8, 13, 21, 0.90);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.map-corner-cam.hidden,
+#game-screen.flyover-active #map-corner-cam,
+#game-screen.cinema-demo-mode #map-corner-cam,
+#game-screen.fpv3d-active #map-corner-cam {
+  display: none !important;
+}
+
+.map-cam-ico-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.88);
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.map-cam-ico-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 52, 82, 0.95);
+  color: #ffffff;
+}
+
+.map-cam-ico-btn.active-toggle {
+  border-color: rgba(245, 158, 11, 0.78);
+  background: rgba(68, 42, 10, 0.90);
+  color: #fef08a;
+}
+
+.map-cam-hk {
+  font-size: 9.5px;
+  font-weight: 800;
+  opacity: 0.88;
+}
+
+/* Compact Phase Indicator inside #initiative-strip */
+.init-phase-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.init-tact-pip {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  background: rgba(15, 23, 42, 0.86);
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.init-tact-pip:hover:not(:disabled) {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.init-tact-pip.status-active {
+  border-color: #38bdf8;
+  background: linear-gradient(180deg, rgba(14, 64, 96, 0.96) 0%, rgba(9, 34, 56, 0.98) 100%);
+  color: #f0f9ff;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.38);
+}
+
+.init-tact-pip.status-done {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(12, 36, 24, 0.80);
+  color: #86efac;
+}
+
+.init-tact-pip.status-skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.init-compact-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Enhanced Bottom Unit Status Strip with AP segments & Ammo/Battery pill */
+#center-ability-bar .cbar-action-prompt {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto !important;
+  padding: 3px 9px !important;
+}
+
+.cbar-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1.5px 6px;
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.cbar-stat-ap {
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+.cbar-ap-segs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cbar-ap-segs .ap-seg {
+  display: inline-block;
+  width: 6px;
+  height: 9px;
+  border-radius: 1.5px;
+  background: rgba(71, 85, 105, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.30);
+}
+
+.cbar-ap-segs .ap-seg.filled {
+  background: #34d399;
+  border-color: #6ee7b7;
+  box-shadow: 0 0 4px rgba(52, 211, 153, 0.55);
+}
+
+.cbar-stat-ammo,
+.cbar-stat-bat {
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+}
+
+.cbar-stat-ammo.is-low,
+.cbar-stat-bat.is-low {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(127, 29, 29, 0.65);
+  color: #fecaca;
+}
+
+#game-screen.combat-clean-hud #initiative-strip,
+#initiative-strip {
   bottom: 10px !important;
+  left: 146px !important;
+  right: 182px !important;
+  max-width: calc(100% - 332px) !important;
 }
 
 #game-screen.combat-clean-hud #mm-wrap {
@@ -10586,7 +10793,7 @@ button, select {
 
 #game-screen.combat-clean-hud #center-ability-bar .cbar-action-prompt {
   margin: 0 !important;
-  padding: 2px 6px !important;
+  padding: 3px 8px !important;
   font-size: 12px !important;
   white-space: nowrap;
 }

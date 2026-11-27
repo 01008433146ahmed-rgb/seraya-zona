@@ -1852,18 +1852,17 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     return [];
   }
 
-  // 0. HARD RULE: Render Hold Position [Q] ONLY while the squad genuinely has AP left (`ap > 0`)!
-  // At `ap === 0`, NEVER show Hold Position [Q] so exhausted squads auto-switch cleanly without dead-ending!
+  // 0. Unified Entrench [G] ("Окопаться"): defensive status + recovery forecast + auto-advance to next squad (AP > 0)
   if (rawAp > 0) {
     const idlePreview = previewIdleRecovery(unit, state);
     const forecast = describeHoldRecoveryForecast(unit, state, idlePreview);
     specs.push({
       id: 'hold_position',
-      labelKey: isHeld ? 'cbar.hold_done' : 'cbar.hold_position',
+      labelKey: (isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position',
       apCost: 0,
       allAp: false,
       isHoldBtn: true,
-      hotkeyBadge: 'Q',
+      hotkeyBadge: 'G',
       disabled: false,
       shortfall: null,
       reasonKey: forecast.shortKey,
@@ -1872,12 +1871,12 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
       tooltipParams: forecast.tooltipParams,
       isRecoveryHint: forecast.isPositive,
       recoveryForecast: forecast,
-      cls: isHeld ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
-      active: isHeld
+      cls: (isHeld || unit.entrenched) ? 'cbar-btn-hold cbar-btn-hold-done' : 'cbar-btn-hold',
+      active: isHeld || Boolean(unit.entrenched)
     });
   }
 
-  // 0a. KEY AMBUSH MECHANIC [W] in Tact 2: defer fire-support crew (`mor`, `fpv_fiber`, `fpv`, `atg`) into Tact 4!
+  // 0a. Ambush defer in Tact 2 (button-only so WASD camera scrolling stays 100% intact)
   if (canDeferToAmbushTact4(state, unit, uiState?.tactState)) {
     specs.push({
       id: 'ambush_wait',
@@ -1886,7 +1885,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
       allAp: false,
       isHoldBtn: true,
       isAmbushBtn: true,
-      hotkeyBadge: 'W',
+      hotkeyBadge: null,
       disabled: false,
       shortfall: null,
       reasonKey: null,
@@ -1969,23 +1968,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
-  // 2. Build Trench (eng, inf) — exact core AP cost: GAME_CONSTANTS.BUILD_TRENCH_AP_COST (3 AP, 2 with sapper_expert)
-  if (ab.includes('build_trench')) {
-    const cost = engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST || 3);
-    const terrainOk = tType === 'grass' || tType === 'crater';
-    const hasAp = rawAp >= cost - 1e-6;
-    specs.push({
-      id: 'engineer_trench',
-      labelKey: 'cbar.build_trench',
-      apCost: cost,
-      allAp: false,
-      disabled: !hasAp || !terrainOk,
-      shortfall: !hasAp ? { need: cost, left: curAp } : null,
-      reasonKey: hasAp && !terrainOk ? 'cbar.need_open_ground' : null,
-      cls: 'cbar-btn-trench',
-      active: state.activeActionMode === 'engineer_trench'
-    });
-  }
+  // 2. Separate engineer_trench removed in RC3.4 (unified into single Entrench [G] button)
 
   // 3. Disarm Mine (eng) — exact core AP cost: GAME_CONSTANTS.DISARM_MINE_AP_COST (1 AP)
   if (ab.includes('clear_mine')) {
@@ -2056,22 +2039,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
 
-  // 5. Drill / Entrench in place (for infantry/sappers/ATGM — consumes ALL remaining AP, requires >= 1 AP & !acted)
-  if (isInfantryOrSapper && !def.oneShot) {
-    const hasAp = rawAp >= 1 && !unit.acted;
-    const armedConfirm = uiState?.antiGrailArmedUid === unit.uid;
-    specs.push({
-      id: 'drill_entrench',
-      labelKey: armedConfirm ? 'homm.antigrail_btn_confirm' : 'cbar.drill',
-      apCost: null,
-      allAp: true,
-      disabled: !hasAp,
-      shortfall: rawAp < 1 ? { need: 1, left: curAp } : null,
-      reasonKey: rawAp >= 1 && unit.acted ? 'cbar.already_acted' : null,
-      cls: armedConfirm ? 'cbar-btn-armed' : 'cbar-btn-drill',
-      active: false
-    });
-  }
+  // 5. Legacy "Муштра" (drill_entrench) button removed in RC3.4 — unified into single Entrench [G] action!
 
   return specs;
 }

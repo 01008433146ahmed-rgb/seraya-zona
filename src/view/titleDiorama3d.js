@@ -1,11 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Frostpunk-Style Live 3D Dawn Panorama
-// Renders the entire unified open campaign theater ("bridgehead_2026") on
-// #title-bg-canvas from second 0: oblique dawn sun shafts, valley river mist,
-// charred smoking wrecks, live supply trucks with headlights on the dirt road,
-// distant horizon flashes, and smooth Catmull-Rom spline camera flight gliding
-// softly through low-altitude cloud wisps between viewpoints.
-// Exposes getCameraPose() for a seamless 0.7s zero-cut handoff into battle!
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Tactical 3D Dawn Panorama (RC3.4)
+// Elevated tactical map vantage over Bakhmut blocks & crossroads:
+//   - Slow, stately cinematic camera drift (zero dizziness, zero map void)
+//   - Existing 3D armored vehicles (tanks & APCs) patrolling closed interior
+//     paved road loops with clean intersection turns (ZERO white vans, ZERO
+//     map-edge exits!)
+//   - Staggered orbiting fixed-wing recon radio drones above rooftops
+//   - Rare silent distant tank / MLRS salvos into far ruins (muzzle flash,
+//     tracer/arc, impact smoke — zero audio spam in menu)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createInitialState, getElevation } from '../core/state.js';
@@ -25,51 +27,156 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-// 5 slow cinematic architectural spline keyframes kept strictly inside dense Bakhmut city blocks (ZERO outer map edge!)
+// 5 elevated tactical-level keyframes showing full Bakhmut city blocks & avenues with gentle, slow parallax
 const SPLINE_WAYPOINTS = [
-  { gx: 9.0,  gy: 8.6,  elev: 0.6, yaw: 0.34,  pitch: 0.56, dist: 11.8 },
-  { gx: 10.4, gy: 9.0,  elev: 0.7, yaw: 0.12,  pitch: 0.57, dist: 12.2 },
-  { gx: 10.6, gy: 7.8,  elev: 0.6, yaw: -0.30, pitch: 0.56, dist: 12.2 },
-  { gx: 8.6,  gy: 7.6,  elev: 0.7, yaw: -0.48, pitch: 0.58, dist: 12.4 },
-  { gx: 8.0,  gy: 8.8,  elev: 0.6, yaw: 0.48,  pitch: 0.56, dist: 12.0 }
+  { gx: 9.0,  gy: 7.4,  elev: 0.5, yaw: 0.22,  pitch: 0.66, dist: 24.8 },
+  { gx: 9.8,  gy: 7.2,  elev: 0.5, yaw: 0.06,  pitch: 0.65, dist: 25.8 },
+  { gx: 9.4,  gy: 6.8,  elev: 0.5, yaw: -0.18, pitch: 0.67, dist: 26.2 },
+  { gx: 8.4,  gy: 7.0,  elev: 0.5, yaw: -0.24, pitch: 0.66, dist: 25.4 },
+  { gx: 8.6,  gy: 7.6,  elev: 0.5, yaw: 0.14,  pitch: 0.64, dist: 24.6 }
 ];
 
 function isExactRoadTile(st, gx, gy) {
-  if (!st || !st.grid || gx < 1 || gy < 1 || gx > (st.width || 18) - 2 || gy > (st.height || 14) - 2) {
+  if (!st || !st.grid || gx < 2 || gy < 2 || gx > (st.width || 18) - 3 || gy > (st.height || 14) - 2) {
     return false;
   }
   const tl = st.grid[gy]?.[gx];
   return Boolean(tl && tl.type === 'road');
 }
 
-/**
- * Step 6.2: Build strictly straight, axis-aligned road centerline lanes so diorama trucks
- * travel dead-center down paved Bakhmut avenues with ZERO 90-degree corner clipping against
- * building facades and ZERO intersection collisions between trucks.
- */
-function buildValidatedRoadLanes(st) {
-  const candidates = [
-    { axis: 'x', fixed: 7,  from: 2,  to: 15, phase: 0.00 }, // Eastbound main avenue y=7
-    { axis: 'y', fixed: 10, from: 2,  to: 12, phase: 0.34 }, // Southbound central avenue x=10
-    { axis: 'x', fixed: 10, from: 15, to: 2,  phase: 0.68 }  // Westbound southern avenue y=10
-  ];
-  const valid = [];
-  for (const lane of candidates) {
-    const lo = Math.min(lane.from, lane.to);
-    const hi = Math.max(lane.from, lane.to);
-    let ok = true;
-    for (let c = lo; c <= hi; c++) {
-      const gx = lane.axis === 'x' ? c : lane.fixed;
-      const gy = lane.axis === 'x' ? lane.fixed : c;
-      if (!isExactRoadTile(st, gx, gy)) {
-        ok = false;
-        break;
-      }
+function validateClosedRoadLoop(st, corners) {
+  if (!Array.isArray(corners) || corners.length < 3) return false;
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i];
+    const b = corners[(i + 1) % corners.length];
+    if (a.x !== b.x && a.y !== b.y) return false;
+    const dx = Math.sign(b.x - a.x);
+    const dy = Math.sign(b.y - a.y);
+    let x = a.x;
+    let y = a.y;
+    for (let guard = 0; guard < 32; guard++) {
+      if (!isExactRoadTile(st, x, y)) return false;
+      if (x === b.x && y === b.y) break;
+      x += dx;
+      y += dy;
     }
-    if (ok) valid.push(lane);
   }
-  if (valid.length > 0) return valid;
-  return [{ axis: 'x', fixed: 7, from: 2, to: 15, phase: 0.0 }];
+  return true;
+}
+
+/**
+ * Build closed, strictly interior rectangular paved-avenue patrol loops on the Bakhmut road grid
+ * (avenues x=6,10,14 & y=7,10,12). Vehicles smoothly turn corners at crossroads and NEVER exit the map!
+ */
+function buildArmoredPatrolLoops(st) {
+  const candidates = [
+    {
+      typeId: 'tnk',
+      faction: 'blue',
+      speedTilesPerSec: 0.72,
+      phase: 0.08,
+      corners: [
+        { x: 6, y: 7 },
+        { x: 10, y: 7 },
+        { x: 10, y: 10 },
+        { x: 6, y: 10 }
+      ]
+    },
+    {
+      typeId: 'apc',
+      faction: 'blue',
+      speedTilesPerSec: 0.88,
+      phase: 0.42,
+      corners: [
+        { x: 10, y: 7 },
+        { x: 14, y: 7 },
+        { x: 14, y: 10 },
+        { x: 10, y: 10 }
+      ]
+    },
+    {
+      typeId: 'apc',
+      faction: 'blue',
+      speedTilesPerSec: 0.82,
+      phase: 0.74,
+      corners: [
+        { x: 6, y: 10 },
+        { x: 14, y: 10 },
+        { x: 14, y: 12 },
+        { x: 6, y: 12 }
+      ]
+    }
+  ];
+
+  const valid = [];
+  for (const cand of candidates) {
+    if (!validateClosedRoadLoop(st, cand.corners)) continue;
+    const segs = [];
+    let totalLen = 0;
+    for (let i = 0; i < cand.corners.length; i++) {
+      const a = cand.corners[i];
+      const b = cand.corners[(i + 1) % cand.corners.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      segs.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, len, start: totalLen });
+      totalLen += len;
+    }
+    valid.push({ ...cand, segs, totalLen });
+  }
+  return valid;
+}
+
+function shortestAngleDiff(a, b) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function sampleLoopPose(st, loop, timeSec) {
+  const distAlong = ((timeSec * loop.speedTilesPerSec + loop.phase * loop.totalLen) % loop.totalLen + loop.totalLen) % loop.totalLen;
+  let segIdx = 0;
+  for (let i = 0; i < loop.segs.length; i++) {
+    const s = loop.segs[i];
+    if (distAlong >= s.start && distAlong <= s.start + s.len) {
+      segIdx = i;
+      break;
+    }
+  }
+  const seg = loop.segs[segIdx];
+  const nextSeg = loop.segs[(segIdx + 1) % loop.segs.length];
+  const prevSeg = loop.segs[(segIdx - 1 + loop.segs.length) % loop.segs.length];
+  const localDist = clamp(distAlong - seg.start, 0, seg.len);
+  const t = seg.len > 1e-4 ? localDist / seg.len : 0;
+
+  const gx = seg.ax + (seg.bx - seg.ax) * t;
+  const gy = seg.ay + (seg.by - seg.ay) * t;
+  const gxi = Math.round(gx);
+  const gyi = Math.round(gy);
+  const elev = getElevation(st, gxi, gyi);
+  const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
+
+  const yawOf = (s) => Math.atan2(-(s.by - s.ay), s.bx - s.ax);
+  let yaw = yawOf(seg);
+  const cornerBlend = 0.55;
+  if (localDist > seg.len - cornerBlend && seg.len > cornerBlend * 2) {
+    const u = clamp((localDist - (seg.len - cornerBlend)) / cornerBlend, 0, 1) * 0.5;
+    yaw = yaw + shortestAngleDiff(yaw, yawOf(nextSeg)) * u;
+  } else if (localDist < cornerBlend && seg.len > cornerBlend * 2) {
+    const u = (1 - clamp(localDist / cornerBlend, 0, 1)) * 0.5;
+    yaw = yaw + shortestAngleDiff(yaw, yawOf(prevSeg)) * u;
+  }
+
+  return {
+    typeId: loop.typeId,
+    faction: loop.faction,
+    x: wx,
+    y: wy,
+    z: wz,
+    yaw,
+    turretYaw: Math.sin(timeSec * 0.35 + loop.phase * 6.0) * 0.22,
+    gx: gxi,
+    gy: gyi
+  };
 }
 
 export class TitleDiorama3D {
@@ -82,15 +189,18 @@ export class TitleDiorama3D {
     this._lastMs = 0;
     this._elapsedSec = 0;
     this._horizonTimerMs = 4500;
+    this._salvoTimerMs = 3600;
+    this._salvoCount = 0;
+    this._pendingImpacts = [];
     this._smokeTimerMs = 0;
     this._frontBlastCount = 0;
     this._horizonFlashCount = 0;
     this._horizonFlashState = null;
     this._distantSmokeAnchors = [];
     this._horizonAnchors = [];
-    this._roadLanes = [];
-    this._convoyUids = [];
+    this._patrolLoops = [];
     this._reconOrbits = [];
+    this._bgSalvoPairs = [];
     this._uiState = {
       graphicsMode: '3d',
       cameraMode: 'optic',
@@ -127,7 +237,7 @@ export class TitleDiorama3D {
   }
 
   _buildShowcaseState() {
-    // Pure dry urban frontline city panorama ("bakhmut" — ZERO river/water, ZERO naval boats!)
+    // Pure dry urban frontline city panorama ("bakhmut" — ZERO river/water, ZERO white supply vans!)
     const st = createInitialState({
       scenarioId: 'bakhmut',
       aiDifficulty: 'medium',
@@ -138,7 +248,6 @@ export class TitleDiorama3D {
       rngSeed: 202607
     });
     MapEngine.generateMap(st);
-    // Guarantee zero water/river tiles on the title urban backdrop
     for (let y = 0; y < st.height; y++) {
       for (let x = 0; x < st.width; x++) {
         const tl = st.grid?.[y]?.[x];
@@ -147,67 +256,91 @@ export class TitleDiorama3D {
         }
       }
     }
+    // Existing combat models only (tanks, APCs, recon drones, distant artillery — ZERO supply_truck!)
     const panoramaSelection = [
       { id: 'rec', n: 2 },
       { id: 'tnk', n: 2 },
       { id: 'apc', n: 2 },
-      { id: 'ass', n: 2 },
-      { id: 'inf', n: 2 },
-      { id: 'supply_truck', n: 2 }
+      { id: 'mrl', n: 1 }
     ];
     UnitManager.spawnScenarioForces(st, panoramaSelection, {});
-    st.units = (st.units || []).filter((u) => u && u.typeId !== 'usv' && u.typeId !== 'fpv' && u.typeId !== 'fpv_fiber');
+    st.units = (st.units || []).filter(
+      (u) =>
+        u &&
+        u.typeId !== 'supply_truck' &&
+        u.typeId !== 'usv' &&
+        u.typeId !== 'fpv' &&
+        u.typeId !== 'fpv_fiber' &&
+        u.typeId !== 'inf' &&
+        u.typeId !== 'ass'
+    );
     UnitManager.startTeamTurn(st, 'player');
     st.ewZones = [];
 
     const W = st.width || 18;
     const H = st.height || 14;
-    this._roadLanes = buildValidatedRoadLanes(st);
+    this._patrolLoops = buildArmoredPatrolLoops(st);
 
-    // Keep convoy avenues 100% clear of static parked units & remove duplicate supply_truck meshes
-    // (moving convoy supply trucks are rendered cleanly via `panoramaConvoys` with warm headlights).
-    const onConvoyLane = (u) => {
-      if (!u) return true;
-      if (u.typeId === 'supply_truck') return true;
-      for (const lane of this._roadLanes) {
-        if (lane.axis === 'x' && u.y === lane.fixed && u.x >= Math.min(lane.from, lane.to) && u.x <= Math.max(lane.from, lane.to)) {
-          return true;
-        }
-        if (lane.axis === 'y' && u.x === lane.fixed && u.y >= Math.min(lane.from, lane.to) && u.y <= Math.max(lane.from, lane.to)) {
-          return true;
+    // Keep patrol roads 100% clear of static parked units
+    const patrolTiles = new Set();
+    for (const loop of this._patrolLoops) {
+      for (const s of loop.segs) {
+        const dx = Math.sign(s.bx - s.ax);
+        const dy = Math.sign(s.by - s.ay);
+        let x = s.ax;
+        let y = s.ay;
+        for (let g = 0; g < 32; g++) {
+          patrolTiles.add(`${x},${y}`);
+          if (x === s.bx && y === s.by) break;
+          x += dx;
+          y += dy;
         }
       }
-      return false;
-    };
-    st.units = (st.units || []).filter((u) => u && (u.typeId === 'rec' || !onConvoyLane(u)));
+    }
+    st.units = (st.units || []).filter((u) => u && (u.typeId === 'rec' || !patrolTiles.has(`${u.x},${u.y}`)));
 
-    // Keep only 2 clean high-altitude orbiting fixed-wing recon UAVs (zero ground crew carpets!)
+    // Keep 2 clean orbiting fixed-wing recon radio drones with antennas over the rooftops
     const recUnits = (st.units || []).filter((u) => u && u.alive && u.typeId === 'rec');
     const keepRecIds = new Set(recUnits.slice(0, 2).map((u) => u.uid));
     st.units = (st.units || []).filter((u) => u && (u.typeId !== 'rec' || keepRecIds.has(u.uid)));
 
-    this._convoyUids = [];
-
     const orbitCenters = [
-      { cx: Math.max(4, Math.floor(W * 0.42)), cy: Math.max(4, Math.floor(H * 0.44)), r: 2.5, speed: 0.28, alt: 3.7, phase: 0.2 },
-      { cx: Math.min(W - 5, Math.floor(W * 0.62)), cy: Math.max(4, Math.floor(H * 0.50)), r: 2.8, speed: -0.24, alt: 4.2, phase: 2.4 }
+      { cx: Math.max(4, Math.floor(W * 0.44)), cy: Math.max(4, Math.floor(H * 0.46)), r: 3.1, speed: 0.20, alt: 3.8, phase: 0.3 },
+      { cx: Math.min(W - 5, Math.floor(W * 0.62)), cy: Math.max(4, Math.floor(H * 0.52)), r: 3.4, speed: -0.16, alt: 4.5, phase: 2.7 }
     ];
     this._reconOrbits = recUnits.slice(0, 2).map((u, idx) => ({
       uid: u.uid,
       ...orbitCenters[idx % orbitCenters.length]
     }));
 
-    // Distant far-perimeter horizon anchors for rare muted artillery glows & slow horizon smoke columns
+    // Distant ruins targets for rare silent background tank cannon & MLRS salvos
+    const distantRuins = [];
+    for (let y = 2; y <= 5; y++) {
+      for (let x = 2; x <= W - 3; x++) {
+        const tt = st.grid?.[y]?.[x]?.type;
+        if (tt === 'ruins' || tt === 'trench' || tt === 'crater') {
+          distantRuins.push({ x, y });
+        }
+      }
+    }
+    const targetA = distantRuins[0] || { x: 4, y: 3 };
+    const targetB = distantRuins[Math.floor(distantRuins.length * 0.6)] || { x: 13, y: 3 };
+    this._bgSalvoPairs = [
+      { kind: 'tnk', from: { x: 6, y: 10 }, to: targetA, flightMs: 360, scale: 0.95 },
+      { kind: 'mrl', from: { x: 13, y: 12 }, to: targetB, flightMs: 840, scale: 1.15 }
+    ];
+
+    // Distant far-perimeter horizon anchors for slow smoke columns & subtle artillery glows
     this._distantSmokeAnchors = [
-      { x: 1.5, y: 1.5, hOff: 1.6 },
-      { x: W - 2.2, y: 1.8, hOff: 1.8 },
-      { x: W - 2.0, y: H - 2.4, hOff: 1.4 }
+      { x: targetA.x, y: targetA.y, hOff: 1.2 },
+      { x: targetB.x, y: targetB.y, hOff: 1.4 },
+      { x: W - 2.4, y: 2.2, hOff: 1.6 }
     ];
     this._horizonAnchors = [
-      { x: 1.0, y: 1.0, hOff: 3.2 },
-      { x: W - 1.5, y: 1.2, hOff: 3.4 },
-      { x: W - 1.5, y: H - 1.8, hOff: 3.0 },
-      { x: 1.2, y: H - 1.6, hOff: 3.1 }
+      { x: 1.4, y: 1.4, hOff: 3.0 },
+      { x: W - 1.8, y: 1.4, hOff: 3.2 },
+      { x: W - 1.8, y: H - 2.0, hOff: 2.8 },
+      { x: 1.4, y: H - 1.8, hOff: 2.9 }
     ];
 
     // Clear Fog of War for the sweeping fullscreen vista
@@ -229,36 +362,19 @@ export class TitleDiorama3D {
     this._applySplineAt(0, true);
   }
 
-  _sampleConvoyTrucks(timeSec) {
-    if (!this.state || !this._roadLanes.length) return [];
+  _samplePatrolsAndDrones(timeSec) {
+    if (!this.state) return [];
     const out = [];
     const overrides = {};
-    const speed = 0.055; // Steady realistic convoy cruise (~0.6-0.7 tiles/sec) strictly on road centerline
-    for (let k = 0; k < this._roadLanes.length; k++) {
-      const lane = this._roadLanes[k];
-      const u = (timeSec * speed + lane.phase) % 1.0;
-      const pos = lane.from + (lane.to - lane.from) * u;
-      const gx = lane.axis === 'x' ? pos : lane.fixed;
-      const gy = lane.axis === 'x' ? lane.fixed : pos;
-      const gxi = Math.round(gx);
-      const gyi = Math.round(gy);
-      const elev = getElevation(this.state, gxi, gyi);
-      const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
-      const step = lane.to >= lane.from ? 0.5 : -0.5;
-      const [bx, , bz] = tileToWorld3D(
-        lane.axis === 'x' ? gx + step : gx,
-        lane.axis === 'x' ? gy : gy + step,
-        elev
-      );
-      const yaw = Math.atan2(-(bz - wz), bx - wx);
-      out.push({ x: wx, y: wy, z: wz, yaw, gx: gxi, gy: gyi });
+    for (let k = 0; k < this._patrolLoops.length; k++) {
+      out.push(sampleLoopPose(this.state, this._patrolLoops[k], timeSec));
     }
-    // Smooth circular fixed-wing UAV orbits in clean open sky (ZERO ground beams, ZERO carpet pads!)
+    // Smooth circular fixed-wing UAV orbits over rooftops
     for (let i = 0; i < this._reconOrbits.length; i++) {
       const o = this._reconOrbits[i];
       const ang = timeSec * o.speed + o.phase;
-      const gx = clamp(o.cx + Math.cos(ang) * o.r, 2.2, (this.state.width || 18) - 3.2);
-      const gy = clamp(o.cy + Math.sin(ang) * o.r, 2.2, (this.state.height || 14) - 3.2);
+      const gx = clamp(o.cx + Math.cos(ang) * o.r, 2.4, (this.state.width || 18) - 3.4);
+      const gy = clamp(o.cy + Math.sin(ang) * o.r, 2.4, (this.state.height || 14) - 3.4);
       const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(this.state, Math.round(gx), Math.round(gy)));
       const yaw = -ang + (o.speed >= 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
       overrides[o.uid] = { wx, wy: wy + o.alt - 1.18, wz, yaw };
@@ -272,7 +388,7 @@ export class TitleDiorama3D {
     if (!this.renderer3d?.camera) return;
     const cam = this.renderer3d.camera;
     const n = SPLINE_WAYPOINTS.length;
-    const segDur = 18.5; // Slow, stately cinematic 18.5s per spline leg (zero jarring motion)
+    const segDur = 42.0; // Very slow, calm cinematic drift (42s per leg — zero dizziness!)
     const total = (elapsedSec / segDur) % n;
     const idx = Math.floor(total);
     const localT = total - idx;
@@ -286,10 +402,9 @@ export class TitleDiorama3D {
     const gy = catmullRom(p0.gy, p1.gy, p2.gy, p3.gy, localT);
     const elev = catmullRom(p0.elev, p1.elev, p2.elev, p3.elev, localT);
     const yaw = catmullRom(p0.yaw, p1.yaw, p2.yaw, p3.yaw, localT);
-    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.34, 0.62);
-    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 11.4, 18.0);
+    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.74);
+    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 22.0, 29.0);
 
-    // Crisp high-contrast live 3D Bakhmut quarters backdrop with ZERO whitish cloud haze!
     this._uiState.panoramaCloudWisp = 0;
 
     cam.centerOnTile(gx, gy, elev, false);
@@ -299,10 +414,6 @@ export class TitleDiorama3D {
     if (snap) cam.snapToGoal();
   }
 
-  /**
-   * Snapshot exact live panorama camera pose so battle Renderer3D can seamlessly
-   * glide upward from the EXACT menu frame without any hard cut or black flash!
-   */
   getCameraPose() {
     const cam = this.renderer3d?.camera;
     if (!cam) return null;
@@ -322,7 +433,10 @@ export class TitleDiorama3D {
     this.running = true;
     this._bgPaused = false;
     this._lastMs = performance.now();
-    this._horizonTimerMs = 5500;
+    this._horizonTimerMs = 6500;
+    this._salvoTimerMs = 4500;
+    this._salvoCount = 0;
+    this._pendingImpacts = [];
     this._smokeTimerMs = 0;
     this._frontBlastCount = 0;
     this._horizonFlashCount = 0;
@@ -349,13 +463,13 @@ export class TitleDiorama3D {
       this.renderer3d.resize(w, h);
 
       this._applySplineAt(this._elapsedSec, false);
-      this._uiState.panoramaConvoys = this._sampleConvoyTrucks(this._elapsedSec);
+      this._uiState.panoramaConvoys = this._samplePatrolsAndDrones(this._elapsedSec);
 
-      // Step 5: Slow distant horizon smoke columns (zero foreground blast spam, zero camera shake!)
+      // Slow distant smoke plumes over far ruins
       this._smokeTimerMs += dtMs;
-      if (this._smokeTimerMs >= 520 && this.renderer3d?.vfx && this._distantSmokeAnchors.length) {
+      if (this._smokeTimerMs >= 580 && this.renderer3d?.vfx && this._distantSmokeAnchors.length) {
         this._smokeTimerMs = 0;
-        const anc = this._distantSmokeAnchors[Math.floor(this._elapsedSec * 2) % this._distantSmokeAnchors.length];
+        const anc = this._distantSmokeAnchors[Math.floor(this._elapsedSec * 1.5) % this._distantSmokeAnchors.length];
         const [sx, sy, sz] = tileToWorld3D(anc.x, anc.y, getElevation(this.state, Math.round(anc.x), Math.round(anc.y)));
         if (typeof this.renderer3d.vfx.spawnBlackDieselPlume === 'function') {
           this.renderer3d.vfx.spawnBlackDieselPlume(sx, sy + anc.hOff, sz, 0.14, 0.08);
@@ -364,9 +478,51 @@ export class TitleDiorama3D {
         }
       }
 
-      // Rare, muted distant horizon artillery glow every ~12.5s strictly on far perimeter (ZERO foreground explosions!)
+      // Rare silent background combat dynamics every ~9.5s: distant tank shot or MLRS salvo into far ruins!
+      this._salvoTimerMs += dtMs;
+      if (this._salvoTimerMs >= 9500 && this._bgSalvoPairs.length && this.renderer3d?.recordUnitFire) {
+        this._salvoTimerMs = 0;
+        const pair = this._bgSalvoPairs[this._salvoCount % this._bgSalvoPairs.length];
+        this._salvoCount++;
+        const isMrl = pair.kind === 'mrl';
+        this.renderer3d.recordUnitFire(null, pair.from.x, pair.from.y, pair.to.x, pair.to.y, {
+          spriteType: isMrl ? 'mrl' : 'tnk',
+          warhead: isMrl ? 'he_area' : 'kinetic',
+          isTankCannon: !isMrl,
+          flightDurationMs: pair.flightMs
+        });
+        this._pendingImpacts.push({
+          remMs: pair.flightMs,
+          gx: pair.to.x,
+          gy: pair.to.y,
+          scale: pair.scale
+        });
+        if (isMrl) {
+          this._pendingImpacts.push({
+            remMs: pair.flightMs + 220,
+            gx: clamp(pair.to.x + 1, 1, (this.state.width || 18) - 2),
+            gy: pair.to.y,
+            scale: 0.85
+          });
+        }
+      }
+      if (this._pendingImpacts.length > 0) {
+        const keep = [];
+        for (let i = 0; i < this._pendingImpacts.length; i++) {
+          const imp = this._pendingImpacts[i];
+          imp.remMs -= dtMs;
+          if (imp.remMs <= 0) {
+            this.renderer3d?.spawnExplosion3D?.(imp.gx, imp.gy, imp.scale, false);
+          } else {
+            keep.push(imp);
+          }
+        }
+        this._pendingImpacts = keep;
+      }
+
+      // Rare subtle horizon artillery glow on far perimeter
       this._horizonTimerMs += dtMs;
-      if (this._horizonTimerMs >= 12500 && this._horizonAnchors.length) {
+      if (this._horizonTimerMs >= 13500 && this._horizonAnchors.length) {
         this._horizonTimerMs = 0;
         const hAnc = this._horizonAnchors[this._horizonFlashCount % this._horizonAnchors.length];
         const [hx, hy, hz] = tileToWorld3D(hAnc.x, hAnc.y, getElevation(this.state, Math.round(hAnc.x), Math.round(hAnc.y)));
@@ -439,6 +595,7 @@ export class TitleDiorama3D {
     this.running = false;
     this._bgPaused = false;
     this._tickFn = null;
+    this._pendingImpacts = [];
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
