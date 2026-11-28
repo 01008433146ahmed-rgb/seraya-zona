@@ -10581,6 +10581,14 @@ button, select {
   color: #94a3b8;
 }
 
+.roster-ap-pill.roster-auto-pill {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #7dd3fc;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+}
+
 .roster-enemy-status {
   flex: 0 0 auto;
   font-size: 10px;

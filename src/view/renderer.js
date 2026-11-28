@@ -5737,7 +5737,8 @@ export class Renderer {
       ctx.save();
       try {
         const fpvDef = UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId);
-        const maxR = Math.max(1, Number(fpvDef?.range) || 6);
+        const effRange = CombatSystem.getEffectiveAttackRange(state, sel);
+        const maxR = Math.max(1, Number(effRange?.maxRange || fpvDef?.range) || 6);
         const mapW = Math.max(1, Number(state.width) || 18);
         const mapH = Math.max(1, Number(state.height) || 14);
         const sx0 = Math.round(sel.x);

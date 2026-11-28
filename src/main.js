@@ -264,8 +264,8 @@ export class GameLoop {
       altHeld: false,
       tactState: this._tactState,
       conveyorMode: 'strict',
-      rearSupplyAuto: saved.rearSupplyAuto === true,
-      autoSupply: saved.rearSupplyAuto === true,
+      rearSupplyAuto: true,
+      autoSupply: true,
       suppressedTiles: [],
       isDemoMode: false,
       autoBattleActive: false,
@@ -342,7 +342,7 @@ export class GameLoop {
       onToggleLang: () => this.toggleLanguage(),
       onToggleMute: () => this.toggleMute(),
       onCycleAudioMode: () => this.cycleAudioMode(),
-      onSelectUnit: (uid) => this.selectUnitById(uid),
+      onSelectUnit: (uid, opts) => this.selectUnitById(uid, opts),
       onCycleActiveUnit: () => this.cycleActiveUnit(),
       onSkipPhase: () => this.skipPhase(),
       onEndTurn: () => this.requestEndPlayerTurn(),
@@ -2762,7 +2762,25 @@ export class GameLoop {
     }
   }
 
-  _scheduleHqReturnToPrevUnit(prevUid, delayMs = 1100) {
+  _scheduleCameraReturnToUnit(unitId, delayMs = 900) {
+    this._cancelHqReturnTimer();
+    if (unitId == null || !this.inGame || !this.state) return;
+    const session = this._matchSession;
+    this._hqReturnTimer = setTimeout(() => {
+      this._hqReturnTimer = null;
+      if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
+      const s = this.state;
+      if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
+      if (s.selectedUnitId != null && s.selectedUnitId !== unitId) return;
+      const u = getUnitById(s, unitId);
+      if (!u || !u.alive || u.team !== 'player' || u.embarkedInId != null) return;
+      this.renderer?.centerOn?.(s, u.x, u.y, false);
+      this.panToUnitWithRadius(u, [], false, { forceCenter: true });
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+    }, Math.max(200, delayMs));
+  }
+
+  _scheduleHqReturnToPrevUnit(prevUid, delayMs = 900) {
     this._cancelHqReturnTimer();
     if (prevUid == null || !this.inGame || !this.state) return;
     const session = this._matchSession;
@@ -2775,7 +2793,9 @@ export class GameLoop {
       if (!prevU || !prevU.alive || prevU.team !== 'player' || prevU.embarkedInId != null) return;
       setSelectedUnit(s, prevU.uid);
       this._recomputeHighlights();
-      this.panToUnitWithRadius(prevU, [], false);
+      this.renderer?.centerOn?.(s, prevU.x, prevU.y, false);
+      this.panToUnitWithRadius(prevU, [], false, { forceCenter: true });
+      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
     }, Math.max(200, delayMs));
@@ -2842,7 +2862,12 @@ export class GameLoop {
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     if (u && !opts?.noCamera) {
-      this.panToUnitWithRadius(u, [], false);
+      if (opts?.forceCenter) {
+        this.renderer?.centerOn?.(this.state, u.x, u.y, false);
+        this.panToUnitWithRadius(u, [], false, { forceCenter: true });
+      } else {
+        this.panToUnitWithRadius(u, [], false);
+      }
       this._applyUnitCameraDistance(u);
     }
     this._updateHoverContext();
@@ -3453,6 +3478,16 @@ export class GameLoop {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer?.();
+    if (!this._autoSupplyRanThisTurn) {
+      this._autoSupplyRanThisTurn = true;
+      try {
+        const spd = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
+        await this._executeAutonomousSupplyTact5({ speed: spd });
+      } catch (_) {
+        // ignore auto-supply hiccups during turn transition
+      }
+      if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    }
     this._clearUndo('undo.blocked_empty');
     this.ui.hideEndTurnGuard?.();
     this.ui.hideClickFeedback?.();
@@ -4444,10 +4479,12 @@ export class GameLoop {
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) {
           this._finishMatch();
-        } else if (this._prevSelectedUnitIdBeforeHq != null) {
-          const returnUid = this._prevSelectedUnitIdBeforeHq;
+        } else {
+          const returnUid = this._prevSelectedUnitIdBeforeHq ?? s.selectedUnitId ?? null;
           this._prevSelectedUnitIdBeforeHq = null;
-          this._scheduleHqReturnToPrevUnit(returnUid, 1100);
+          if (returnUid != null) {
+            this._scheduleHqReturnToPrevUnit(returnUid, 900);
+          }
         }
       } else if (res?.reasonKey) {
         soundEngine.playAlert('warn');
@@ -4516,6 +4553,12 @@ export class GameLoop {
             };
             setActionMode(s, 'normal');
             soundEngine.playUiClick();
+            const suDefFpv = getUnitType(su.typeId);
+            if (suDefFpv?.controlLink === 'radio' && preview.jammed) {
+              this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.ew_warn_t'), t(lang, 'click.ew_warn_a'), 'danger');
+            } else {
+              this.ui.hideClickFeedback?.();
+            }
             this.confirmCombat();
             return;
           } else if (gate.reasonKey) {
@@ -4536,6 +4579,12 @@ export class GameLoop {
             };
             setActionMode(s, 'normal');
             soundEngine.playUiClick();
+            const suDefFpv = getUnitType(su.typeId);
+            if (suDefFpv?.controlLink === 'radio' && preview.jammed) {
+              this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.ew_warn_t'), t(lang, 'click.ew_warn_a'), 'danger');
+            } else {
+              this.ui.hideClickFeedback?.();
+            }
             this.confirmCombat();
             return;
           } else if (gate.reasonKey) {
@@ -4629,10 +4678,13 @@ export class GameLoop {
               this._showPraise('praise.recon_found', '🔭');
             } else {
               this._showPraise('praise.recon_clear', '🛰');
-              this._autoFrameSimpleCamera(false);
             }
           }
-          this._scheduleAutoNextSquad(su.uid, 350);
+          if ((su.ap || 0) > 1e-6) {
+            this._scheduleCameraReturnToUnit(su.uid, revealedN > 0 ? 900 : 750);
+          } else {
+            this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1050 : 350);
+          }
         } else {
           soundEngine.playAlert('warn');
           this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
@@ -4763,10 +4815,13 @@ export class GameLoop {
                 this._showPraise('praise.recon_found', '🔭');
               } else {
                 this._showPraise('praise.recon_clear', '🛰');
-                this._autoFrameSimpleCamera(false);
               }
             }
-            this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
+            if ((su.ap || 0) > 1e-6) {
+              this._scheduleCameraReturnToUnit(su.uid, revealedN > 0 ? 900 : 750);
+            } else {
+              this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1050 : 450);
+            }
             return;
           }
         } else if (direct.action === 'recon_out_of_range') {
@@ -5056,7 +5111,19 @@ export class GameLoop {
     }
 
     // 5. FREE TURN — Movement on any reachable tile (with Smart HQ 2nd-echelon click guard + safe Undo snapshot!)
-    const reachable = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
+    // RC4.4: Supply Truck is permanently autonomous — never accept manual movement clicks!
+    let reachable = su.typeId === 'supply_truck' ? null : (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
+    if (!reachable && su.typeId !== 'supply_truck' && !clickedUnit && (su.ap || 0) > 0) {
+      const fpCheck = MapEngine.findPath(s, su, x, y);
+      if (fpCheck && fpCheck.reachable && fpCheck.cost <= (su.ap || 0) + 1e-6) {
+        const rawReachFix = MapEngine.getReachableTiles(s, su) || [];
+        const { annotated: annFix } = annotateReachableMoves(s, su, rawReachFix, {
+          smartHqAuto: this.uiState.smartHqAuto !== false
+        });
+        s.highlights.move = annFix;
+        reachable = annFix.find((m) => m.x === x && m.y === y) || { x, y, cost: fpCheck.cost, path: fpCheck.path };
+      }
+    }
     if (reachable) {
       // Smart HQ [Auto] physical block for fragile 2nd-echelon units (Alt+Click intentionally overrides!)
       const echelonGuard = evaluateSecondEchelonMove(s, su, x, y, {
@@ -5158,8 +5225,13 @@ export class GameLoop {
           this.renderer?.spawnCombatEvents(mineEvs, lang);
         }
         if (moveRes.halted && moveRes.haltReasonKey) {
-          const haltTxt = t(lang, moveRes.haltReasonKey);
+          const haltTxt = moveRes.ambushApZeroed
+            ? t(lang, 'halt.ambush_no_ap')
+            : t(lang, moveRes.haltReasonKey);
           this.renderer?.spawnMoveHaltBanner?.(su.x, su.y, haltTxt, moveRes.haltReason, 2500);
+          if (moveRes.ambushApZeroed) {
+            this.renderer?.spawnFloatingText?.(su.x, su.y, t(lang, 'halt.ambush_no_ap'), '#fbbf24', 80);
+          }
           this._pushCombatLog({
             x: su.x,
             y: su.y,
@@ -5222,7 +5294,7 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, 350, { afterMove: true });
+        else this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
         return;
       }
     }
@@ -5249,10 +5321,13 @@ export class GameLoop {
             this._showPraise('praise.recon_found', '🔭');
           } else {
             this._showPraise('praise.recon_clear', '🛰');
-            this._autoFrameSimpleCamera(false);
           }
         }
-        this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1150 : 450);
+        if ((su.ap || 0) > 1e-6) {
+          this._scheduleCameraReturnToUnit(su.uid, revealedN > 0 ? 900 : 750);
+        } else {
+          this._scheduleAutoNextSquad(su.uid, revealedN > 0 ? 1050 : 450);
+        }
         return;
       }
     }
@@ -5515,11 +5590,13 @@ export class GameLoop {
       this._computeGuideStep();
       return;
     }
+    // RC4.4 Permanent Autonomous Rear Supply: Supply Truck is auto-managed (show supply aura only, no manual move/action tiles)
+    if (su.typeId === 'supply_truck') {
+      this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+      this._computeGuideStep();
+      return;
+    }
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, su, this._tactState)) {
-      // RC4.0: Always display Supply Truck supply/repair radius on selection even outside Tact 5!
-      if (su.typeId === 'supply_truck') {
-        this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
-      }
       return;
     }
     const def = getUnitType(su.typeId);
@@ -6300,7 +6377,14 @@ export class GameLoop {
       const pv = CombatSystem.previewAttack(s, su, x, y);
       const eTile = getTile(s, x, y);
       const eCover = eTile ? (TERRAIN[eTile.type]?.cover || 0) : 0;
-      const isIndirect = Boolean(suDef?.abilities?.includes('indirect') || suDef?.category === 'drone');
+      const isIndirect = Boolean(
+        CombatSystem.unitBypassesLos?.(suDef) ||
+        su.typeId === 'fpv' ||
+        su.typeId === 'fpv_fiber' ||
+        suDef?.abilities?.includes('indirect') ||
+        suDef?.abilities?.includes('drone') ||
+        suDef?.category === 'drone'
+      );
       const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
       let lineStatus = 'blocked';
       if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
@@ -6546,19 +6630,22 @@ export class GameLoop {
             }
           }
           // Explicit RED ground-level blocked cut-off before click on impassable or adjacent/diagonal obstacle tiles
-          if (notFogged && !this.uiState.hoveredEnemy && hovTileObj && !(su.x === x && su.y === y)) {
+          // RC4.4: FPV / Fiber-FPV strike over buildings — NEVER emit `✕ ПРЕГРАДА (Угол здания)` on diagonal corners or attackable tiles!
+          const isSelectedFpvUnit = su.typeId === 'fpv' || su.typeId === 'fpv_fiber';
+          const isValidAttackHere = (s.highlights?.attack || []).some((a) => a.x === x && a.y === y);
+          if (notFogged && !this.uiState.hoveredEnemy && !isValidAttackHere && hovTileObj && !(su.x === x && su.y === y)) {
             const stepCostHere = MapEngine.getMoveCost(s, su, x, y);
             const dxS = Math.abs(x - su.x);
             const dyS = Math.abs(y - su.y);
             const chebS = Math.max(dxS, dyS);
             const isImpassable = !Number.isFinite(stepCostHere);
-            const isAdjOrDiagBlocked = chebS === 1;
+            const isAdjOrDiagBlocked = !isSelectedFpvUnit && chebS === 1;
             if (isImpassable || isAdjOrDiagBlocked) {
               let reasonKey = this.uiState.hoverInaccessibleBuilding?.textKey || null;
               if (!reasonKey) {
                 if (hovTileObj.type === 'water') {
                   reasonKey = 'hover.tile_impassable_water';
-                } else if (dxS === 1 && dyS === 1) {
+                } else if (!isSelectedFpvUnit && dxS === 1 && dyS === 1) {
                   const tA = getTile(s, su.x, y);
                   const tB = getTile(s, x, su.y);
                   const hasCornerBldg = Boolean(
@@ -6604,23 +6691,25 @@ export class GameLoop {
     }
 
     // Update live cursor Danger / EW hover warning pill
-    if (this.uiState.beginnerMode && su && su.alive && s.activeTeam === 'player') {
+    // RC4.4: Always warn before launching a radio-FPV into an enemy EW jam dome (even when beginnerMode is off!)
+    if (su && su.alive && s.activeTeam === 'player') {
       const suDef = getUnitType(su.typeId);
       const sx = this._lastHoverScreen?.x ?? 200;
       const sy = this._lastHoverScreen?.y ?? 180;
       const hs = this.uiState.hoverSafety;
-      if (hs?.ewDanger) {
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
-      } else if (hs && !hs.safe) {
-        const enemyLbl = hs.threatEnemyName || t(s.lang, 'unit.tnk.name');
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.under_fire', { enemy: enemyLbl }), 'danger');
-      } else if (
+      const radioAttackJammed = Boolean(
         this.uiState.hoveredEnemy &&
         suDef?.controlLink === 'radio' &&
         (s.highlights?.attack || []).some((a) => a.x === x && a.y === y) &&
         CombatSystem.isTargetJammedByEw(s, su, x, y)?.jammed
-      ) {
+      );
+      if (radioAttackJammed) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew');
+      } else if (this.uiState.beginnerMode && hs?.ewDanger) {
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
+      } else if (this.uiState.beginnerMode && hs && !hs.safe) {
+        const enemyLbl = hs.threatEnemyName || t(s.lang, 'unit.tnk.name');
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.under_fire', { enemy: enemyLbl }), 'danger');
       } else {
         this.ui.updateHoverWarning(0, 0, '');
       }
@@ -7942,13 +8031,10 @@ export class GameLoop {
     this.uiState.tactState = this._tactState;
     this.uiState.conveyorMode = this._tactState.mode;
     this.uiState.suppressedTiles = [];
-    if (launchConfig?.rearSupplyAuto !== undefined) {
-      this.uiState.rearSupplyAuto = Boolean(launchConfig.rearSupplyAuto);
-      this.uiState.autoSupply = this.uiState.rearSupplyAuto;
-    } else if (this.uiState.rearSupplyAuto === undefined) {
-      this.uiState.rearSupplyAuto = false;
-      this.uiState.autoSupply = false;
-    }
+    this._autoSupplyRanThisTurn = false;
+    // RC4.4: Permanent autonomous rear supply (Supply Truck is always auto-managed)
+    this.uiState.rearSupplyAuto = true;
+    this.uiState.autoSupply = true;
 
     // Keep noisy unsolicited advice banners off on the 5-tact Bakhmut conveyor
     if (this._tactState.enabled && this._tactState.mode !== 'free' && !isTutOrPuz) {
@@ -7960,6 +8046,7 @@ export class GameLoop {
   }
 
   _resetRoundTactConveyor() {
+    this._autoSupplyRanThisTurn = false;
     if (!this._tactState) return;
     this._tactState.currentTact = 1;
     this._tactState.ambushWaitIds.clear();
@@ -8268,6 +8355,7 @@ export class GameLoop {
     this.ui.updateHud(this.state, this.uiState);
 
     try {
+      this._autoSupplyRanThisTurn = true;
       const spd = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
       await runWithStepWatchdog(
         this._executeAutonomousSupplyTact5({ speed: spd }),

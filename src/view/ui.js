@@ -4267,13 +4267,15 @@ export class UIManager {
       const isRec = guideUid != null && u.uid === guideUid && u.alive;
       const apCur = Math.max(0, Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1)));
       const apMax = u.maxAp ?? def.ap ?? 0;
-      const isZeroAp = u.alive && !def.staticObj && apCur <= 0;
+      const isSupplyAuto = u.alive && u.typeId === 'supply_truck';
+      const isZeroAp = u.alive && !def.staticObj && !isSupplyAuto && apCur <= 0;
       const row = document.createElement('div');
       row.className =
         'roster-row' +
         (u.uid === state.selectedUnitId ? ' sel' : '') +
         (isRec ? ' guide-rec' : '') +
         (isZeroAp ? ' ap-zero' : '') +
+        (isSupplyAuto ? ' roster-auto-row' : '') +
         (u.alive ? '' : ' dead');
       const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
@@ -4281,7 +4283,9 @@ export class UIManager {
       const isEmbarked = u.embarkedInId != null;
       const apBadge = def.staticObj
         ? ''
-        : `<span class="roster-ap-pill${apCur <= 0 ? ' zero' : ''}" title="${t(lang, 'homm.flask_walk')}: ${apCur}/${apMax}">${apCur}/${apMax}</span>`;
+        : isSupplyAuto
+          ? `<span class="roster-ap-pill roster-auto-pill" title="${t(lang, 'roster.auto_supply_badge')}">${t(lang, 'roster.auto_supply_badge')}</span>`
+          : `<span class="roster-ap-pill${apCur <= 0 ? ' zero' : ''}" title="${t(lang, 'homm.flask_walk')}: ${apCur}/${apMax}">${apCur}/${apMax}</span>`;
       if (!u.alive) {
         row.innerHTML = `
           <span class="roster-dot-lost" aria-hidden="true">✕</span>
@@ -4301,7 +4305,7 @@ export class UIManager {
           const isUavRow = u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'rec' || u.typeId === 'uav';
           this.handlers.onUiClick?.({ softUav: isUavRow });
           this.handlers.onCenterTile?.(u.x, u.y);
-          this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid);
+          this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid, { forceCenter: true });
         });
       }
       pList.appendChild(row);

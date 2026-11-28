@@ -218,8 +218,8 @@ export const DEFAULT_SETTINGS = {
   guideEnabled: true,
   flyoverEnabled: false,
   introCamera: false,
-  rearSupplyAuto: false,
-  autoSupply: false,
+  rearSupplyAuto: true,
+  autoSupply: true,
   autoCycleUnit: true,
   duelCamEnabled: false,
   duelCamV2Enabled: false,
@@ -277,13 +277,9 @@ function sanitizeProfile(raw) {
       out.settings.flyoverEnabled = s.flyoverEnabled;
       out.settings.introCamera = s.flyoverEnabled;
     }
-    if (typeof s.autoSupply === 'boolean') {
-      out.settings.autoSupply = s.autoSupply;
-      out.settings.rearSupplyAuto = s.autoSupply;
-    } else if (typeof s.rearSupplyAuto === 'boolean') {
-      out.settings.rearSupplyAuto = s.rearSupplyAuto;
-      out.settings.autoSupply = s.rearSupplyAuto;
-    }
+    // RC4.4: Permanent autonomous rear supply (Supply Truck is always auto-managed)
+    out.settings.autoSupply = true;
+    out.settings.rearSupplyAuto = true;
     if (typeof s.autoCycleUnit === 'boolean') out.settings.autoCycleUnit = s.autoCycleUnit;
     if (typeof s.duelCamV2Enabled === 'boolean') {
       out.settings.duelCamV2Enabled = s.duelCamV2Enabled;

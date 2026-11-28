@@ -125,7 +125,7 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = AUT
     if (!a || !a.alive || a.typeId === 'supply_truck') continue;
     const d = getUnitType(a.typeId);
     if (!d || d.staticObj) continue;
-    // Strict Tact 5 ammo trigger threshold: frugal with finite supplyPool=6 — resupply dry crews or low-ammo key units (<=50%)
+    // RC4.4 Permanent Auto-Rear: trigger for dry/low ammo, low battery, out-of-supply, or damaged vehicles (<80% HP)
     const curAmmo = a.ammo ?? a.maxAmmo;
     const isPriorityAmmoUnit = a.typeId === 'fpv_fiber' || a.typeId === 'fpv' || a.typeId === 'mor' || a.typeId === 'tnk';
     const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && (
@@ -133,9 +133,11 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = AUT
       (isPriorityAmmoUnit && curAmmo <= 1) ||
       (a.maxAmmo >= 4 && (curAmmo / a.maxAmmo) <= 0.35 + 1e-6)
     );
-    if (!lowAmmo) continue;
     const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) <= threshold + 1e-6;
     const outSup = a.inSupply === false;
+    const repairCap = Math.floor((a.maxHp || 1) * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80));
+    const damagedVeh = ['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(a.typeId) && (a.hp || 0) < repairCap;
+    if (!lowAmmo && !lowBat && !outSup && !damagedVeh) continue;
     needy.push({
       uid: a.uid,
       x: a.x,
@@ -143,7 +145,8 @@ export function getAlliesNeedingResupply(state, team = 'player', threshold = AUT
       typeId: a.typeId,
       lowAmmo,
       lowBat,
-      outSup
+      outSup,
+      damagedVeh
     });
   }
   return needy;
@@ -161,10 +164,10 @@ export function isArmyAmmoFull(state, team = 'player', threshold = AUTO_SUPPLY_T
  * Excludes `supply_truck` from manual click-through & Tab cycling whenever the 5-tact
  * autonomous rear conveyor is enabled (`conveyorEnabled !== false`), or when all allies have > 50% ammo!
  */
-export function shouldSkipSupplyTruckInQueue(state, unit, opts = {}) {
+export function shouldSkipSupplyTruckInQueue(state, unit, _opts = {}) {
   if (!state || !unit || unit.typeId !== 'supply_truck') return false;
-  if (opts?.conveyorEnabled === true) return true;
-  return isArmyAmmoFull(state, unit.team || 'player', AUTO_SUPPLY_TRIGGER_THRESHOLD);
+  // RC4.4: Supply Truck is permanently in autonomous background rear-echelon mode (NEVER in Tab / auto-switch cycle!)
+  return true;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -234,7 +237,7 @@ export function canUnitActInTact(state, unit, tactState = null) {
   if (!state || !unit || !unit.alive || unit.team !== 'player') return false;
   const def = getUnitType(unit.typeId);
   if (!def || def.staticObj) return false;
-  if (unit.typeId === 'supply_truck' && tactState?.enabled !== false) return false;
+  if (unit.typeId === 'supply_truck') return false;
   if (!tactState || !tactState.enabled || tactState.mode === 'free' || tactState.mode === 'flexible') {
     return true;
   }
@@ -548,7 +551,7 @@ export function isWithinTruckResupplyRadius(tx, ty, ax, ay, maxRadius = AUTO_RES
  *      does NOT drive into fire — waits behind nearest cover with `waitBehindCover: true`!
  */
 export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
-  const rearSupplyAuto = opts.rearSupplyAuto === true;
+  const rearSupplyAuto = opts.rearSupplyAuto !== false;
   if (!state || !truck || !truck.alive) {
     return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
   }
@@ -724,6 +727,15 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   if (targetUnit.hasWounded) {
     const evRes = UnitManager.evacuateWounded?.(state, targetUnit, 'supply_truck');
     if (evRes?.ok) changed = true;
+  }
+  // RC4.4: Autonomous Supply Truck also repairs damaged armored vehicles up to 80% max HP!
+  if (['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(targetUnit.typeId) && targetUnit.maxHp > 0) {
+    const repairCap = Math.floor(targetUnit.maxHp * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80));
+    if ((targetUnit.hp || 0) < repairCap) {
+      const repairAmt = Math.max(12, Math.round(targetUnit.maxHp * (GAME_CONSTANTS.IDLE_VEHICLE_REPAIR_RATIO || 0.15)));
+      targetUnit.hp = Math.min(repairCap, (targetUnit.hp || 0) + repairAmt);
+      changed = true;
+    }
   }
   if (!changed) return { ok: false };
 
@@ -1411,7 +1423,13 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     );
     const canFireAfterMove = canStillFireNow && apAfter >= fireApCost - 1e-6;
     const isSprintNoFire = canStillFireNow && tier !== 'forbidden' && apAfter < fireApCost - 1e-6;
-    const postSalvoCalm = Boolean(isFireSupportCrew(unit) && hasFired && tier !== 'forbidden');
+    const postSalvoCalm = Boolean(
+      isFireSupportCrew(unit) &&
+      hasFired &&
+      unit.typeId !== 'fpv' &&
+      unit.typeId !== 'fpv_fiber' &&
+      tier !== 'forbidden'
+    );
     if (postSalvoCalm) {
       tier = 'post_salvo_calm';
     }
@@ -2473,7 +2491,7 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
       adviceKey: 'click.no_ap_fire_a'
     };
   }
-  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || rk === 'fail.no_ammo') {
+  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || (attacker?.maxBattery > 0 && (attacker?.battery || 0) <= 0) || rk === 'fail.no_ammo' || rk === 'fail.no_battery') {
     return {
       reason: 'no_ammo',
       reasonParams: {},
@@ -2497,7 +2515,15 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
       adviceKey: 'click.out_of_range_a'
     };
   }
-  if (rk === 'fail.no_los' || rk.includes('los') || rk.includes('line_of_sight')) {
+  const bypassesLos = Boolean(
+    CombatSystem.unitBypassesLos?.(aDef) ||
+    attacker?.typeId === 'fpv' ||
+    attacker?.typeId === 'fpv_fiber' ||
+    aDef?.category === 'drone' ||
+    aDef?.abilities?.includes('drone') ||
+    aDef?.abilities?.includes('indirect')
+  );
+  if (!bypassesLos && (rk === 'fail.no_los' || rk.includes('los') || rk.includes('line_of_sight'))) {
     return {
       reason: 'no_los',
       reasonParams: {},
@@ -2511,6 +2537,14 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
       reasonParams: {},
       titleKey: 'click.ew_warn_t',
       adviceKey: 'click.ew_warn_a'
+    };
+  }
+  if (bypassesLos) {
+    return {
+      reason: 'out_of_range',
+      reasonParams: { max: maxR, need: Math.max(1, dist - maxR) },
+      titleKey: 'click.out_of_range_t',
+      adviceKey: 'click.out_of_range_a'
     };
   }
   return {
@@ -2579,13 +2613,18 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
     hasAvailableActions &&
     !trapped1ApVeh
   );
+  // RC4.4 Strict Recon Drone AP > 0 Focus Retention:
+  // After moving or scanning (1 AP), while Recon Drone still has ap > 0, NEVER auto-switch away!
+  // When ap === 0, focus releases cleanly to the next squad.
+  const keepReconApFocus = Boolean(isReconUnit && rawAp > 1e-6);
 
   // Auto-switch ONLY when AP is exhausted (`rawAp <= 0`) OR no available actions remain (or trapped 1-AP vehicle)!
   const canAutoSwitch =
     !base.actionCamBusy &&
     !meaningful &&
     !keepHonest1ApFocus &&
-    !keepApActionsFocus;
+    !keepApActionsFocus &&
+    !keepReconApFocus;
 
   return {
     canAutoSwitch,
@@ -2852,11 +2891,16 @@ export function computeAttackRangeGrid(state, unit, fromPos = null) {
 
   // Determine which currently discovered live enemies would be in sights from (ox, oy)
   const isIndirect = Boolean(
+    CombatSystem.unitBypassesLos?.(def) ||
+    unit.typeId === 'fpv' ||
+    unit.typeId === 'fpv_fiber' ||
     def.category === 'artillery' ||
     def.category === 'drone' ||
     def.category === 'strike' ||
     unit.typeId === 'mor' ||
     unit.typeId === 'mrl' ||
+    def.abilities?.includes('drone') ||
+    def.abilities?.includes('indirect') ||
     def.indirect
   );
   const fog = state.fog?.player;
@@ -3928,7 +3972,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       if (a.maxAmmo != null && (a.ammo ?? 0) <= 0) return false;
       const maxR = ad.range || 3;
       const minR = ad.minRange || 1;
-      const isInd = Boolean(ad.abilities?.includes('indirect') || ad.category === 'drone');
+      const isInd = Boolean(CombatSystem.unitBypassesLos?.(ad) || a.typeId === 'fpv' || a.typeId === 'fpv_fiber' || ad.abilities?.includes('indirect') || ad.abilities?.includes('drone') || ad.category === 'drone');
       for (let vi = 0; vi < visibleMobileEnemies.length; vi++) {
         const en = visibleMobileEnemies[vi];
         const d = Math.abs(a.x - en.x) + Math.abs(a.y - en.y);

@@ -2755,7 +2755,10 @@ export function computeThreatMap(state, forTeam) {
     }
     const minRange = uType.minRange || 1;
     const indirectOrDrone =
+      uType.id === 'fpv' ||
+      uType.id === 'fpv_fiber' ||
       uType.category === 'drone' ||
+      uType.abilities?.includes('drone') ||
       uType.abilities?.includes('indirect') ||
       CHASSIS[uType.chassis]?.isAir;
 

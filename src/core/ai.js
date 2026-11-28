@@ -1276,7 +1276,7 @@ function coachTileExposed(state, x, y, threatMap, visibleEnemies = null) {
     if (!eDef || eDef.damage <= 0) continue;
     const dist = manhattanDist(e.x, e.y, x, y);
     const dangerR = Math.max(4, (eDef.range || 3) + 2);
-    if (dist <= dangerR && (eDef.aoe > 0 || eDef.category === 'drone' || MapEngine.hasLos(state, e.x, e.y, x, y))) {
+    if (dist <= dangerR && (eDef.aoe > 0 || eDef.id === 'fpv' || eDef.id === 'fpv_fiber' || eDef.category === 'drone' || eDef.abilities?.includes('drone') || MapEngine.hasLos(state, e.x, e.y, x, y))) {
       return true;
     }
   }
@@ -1332,7 +1332,10 @@ function coachTileThreatInfo(state, x, y, unit, threatMap, visibleEnemies) {
     const { minRange, maxRange } = CombatSystem.getEffectiveAttackRange(state, e);
     if (dist < minRange || dist > maxRange) continue;
     const bypassLos =
+      eDef.id === 'fpv' ||
+      eDef.id === 'fpv_fiber' ||
       eDef.category === 'drone' ||
+      eDef.abilities?.includes('drone') ||
       eDef.category === 'artillery' ||
       eDef.warhead === 'he_area' ||
       eDef.warhead === 'top_attack';
@@ -3377,6 +3380,7 @@ export function validateStaffAdvice(state, advice) {
 
   const unit = advice.unitId != null ? getUnitById(state, advice.unitId) : null;
   if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+  if (unit.typeId === 'supply_truck') return false;
   const uDef = getTypeDef(unit);
   if (!uDef) return false;
 

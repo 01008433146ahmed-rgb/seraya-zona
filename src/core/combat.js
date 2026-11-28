@@ -158,9 +158,10 @@ function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
   return false;
 }
 
-function unitBypassesLos(unitType) {
+export function unitBypassesLos(unitType) {
   if (!unitType) return false;
-  if (unitType.abilities?.includes('indirect')) return true;
+  if (unitType.id === 'fpv' || unitType.id === 'fpv_fiber') return true;
+  if (unitType.abilities?.includes('indirect') || unitType.abilities?.includes('drone')) return true;
   if (unitType.chassis === 'air_low' || unitType.chassis === 'air_high') return true;
   if (unitType.category === 'drone' && unitType.chassis !== 'naval') return true;
   return false;
@@ -551,6 +552,7 @@ export function getEffectiveAttackRange(state, unit) {
     return { minRange, maxRange };
   }
 
+  const isFiberFpv = unitType.id === 'fpv_fiber' || unitType.controlLink === 'fiber_optic';
   const link = CONTROL_LINKS[unitType.controlLink];
   if (link && link.maxTetherRange !== null && link.maxTetherRange !== undefined) {
     maxRange = Math.min(maxRange, link.maxTetherRange);
@@ -561,7 +563,8 @@ export function getEffectiveAttackRange(state, unit) {
     unitType.category === 'recon' ||
     unitType.abilities?.includes('drone');
   const weather = WEATHER[state?.weather];
-  if (isUav && weather && weather.droneRangeDelta) {
+  // RC4.4: Fiber-optic FPV flies on a physical spool above ground obstacles — never truncated below nominal tether range by wind/fog or ground supply breaks!
+  if (isUav && !isFiberFpv && weather && weather.droneRangeDelta) {
     maxRange += weather.droneRangeDelta;
   }
 
@@ -600,10 +603,14 @@ export function getEffectiveAttackRange(state, unit) {
     maxRange += VETERAN_TRAITS.counter_battery.rangeBonus || 1;
   }
 
-  if (isUnitLowSupply(unit) && maxRange > 2) {
+  if (!isFiberFpv && isUnitLowSupply(unit) && maxRange > 2) {
     maxRange -= 1;
   }
 
+  if (isFiberFpv) {
+    const nominalFiber = Math.max(unitType.range || 4, link?.maxTetherRange || 4);
+    maxRange = Math.max(nominalFiber, maxRange);
+  }
   maxRange = Math.max(minRange, Math.max(1, maxRange));
   return { minRange, maxRange };
 }
@@ -3089,6 +3096,7 @@ export function canExecutePlayerAttack(state, attacker, tx, ty, opts = {}) {
 }
 
 export const CombatSystem = Object.freeze({
+  unitBypassesLos,
   isTargetJammedByEw,
   isTileInEnemyEwDome,
   hasCbSignatureAt,

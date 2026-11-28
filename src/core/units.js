@@ -2276,6 +2276,19 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   }
   const halted = Boolean(haltReason);
 
+  // RC4.4 Ambush AP Clean Exit: if a combat unit halts in an ambush (`halt.ambush`) with leftover AP
+  // strictly below its minimum attack cost (e.g. tank at 1 AP when attack costs 2 AP), zero out AP
+  // immediately so the squad never hangs as dead weight and auto-switch advances cleanly.
+  let ambushApZeroed = false;
+  if (unit.alive && !killed && haltReason === 'ambush' && (unit.ap || 0) > 0) {
+    const fireApCost = uType?.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+    const isCombatUnit = Boolean(uType && !uType.staticObj && (uType.damage || 0) > 0 && (uType.range || 0) > 0);
+    if (isCombatUnit && unit.ap < fireApCost - 1e-6) {
+      unit.ap = 0;
+      ambushApZeroed = true;
+    }
+  }
+
   return {
     ok: true,
     reasonKey: null,
@@ -2290,6 +2303,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     halted,
     haltReason,
     haltReasonKey: haltReason ? `halt.${haltReason}` : null,
+    ambushApZeroed,
     killed,
     evacuated,
     hqCaptured
