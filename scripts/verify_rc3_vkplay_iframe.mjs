@@ -256,16 +256,11 @@ async function main() {
       const waypointWhenAllRevealed = loop.uiState.recommendedReconTile;
       const markerWhenAllRevealed = window.__gzDebugOverlay?.reconTargetMarker || null;
 
-      // Now add a small northern fog patch within recon radius of a reachable tile -> waypoint MUST have revealCount > 0!
-      if (rec) {
-        const fx = Math.min(s.width - 2, Math.max(1, rec.x));
-        const fy = Math.max(1, rec.y - 6);
-        if (s.fog?.player?.[fy]) s.fog.player[fy][fx] = 1;
-        if (s.fog?.player?.[fy + 1]) s.fog.player[fy + 1][fx] = 1;
-      }
+      // RC4.7: Yellow recon waypoint marker is completely removed from combat maps
       loop._recomputeHighlights();
       await wait4();
       const waypointWithFog = loop.uiState.recommendedReconTile;
+      const markerWithFog = window.__gzDebugOverlay?.reconTargetMarker || null;
 
       // 2b. Turn 4 Mobile Reserve spawn: while arrival ping is active, flank-edge plaque MUST NOT duplicate!
       s.turn = 4;
@@ -293,6 +288,7 @@ async function main() {
         waypointWhenAllRevealed,
         markerWhenAllRevealed,
         waypointWithFog,
+        markerWithFog,
         duringPingSnap,
         afterPingSnap
       };
@@ -301,7 +297,8 @@ async function main() {
     console.log('[rc3-iframe] 2. RC3 UI Fixes:', JSON.stringify(uiFixes));
     assert.equal(uiFixes.waypointWhenAllRevealed, null, 'Recon waypoint must be null when all tiles have revealCount === 0');
     assert.equal(uiFixes.markerWhenAllRevealed, null, 'Recon waypoint marker must NOT draw when revealCount === 0');
-    assert.ok(uiFixes.waypointWithFog && uiFixes.waypointWithFog.revealCount > 0, `Expected recon waypoint with revealCount > 0, got ${JSON.stringify(uiFixes.waypointWithFog)}`);
+    assert.equal(uiFixes.waypointWithFog, null, 'RC4.7: Yellow recon waypoint must stay null on combat maps');
+    assert.equal(uiFixes.markerWithFog, null, 'RC4.7: Yellow recon waypoint marker must stay null on combat maps');
     assert.equal(uiFixes.duringPingSnap.reservePingActive, true, 'Reserve arrival ping must be active during spawn');
     assert.equal(uiFixes.duringPingSnap.reserveFlankMarkerVisible, false, 'Reserve flank-edge plaque must NOT duplicate while arrival ping is active');
     assert.equal(uiFixes.afterPingSnap.reservePingActive, false, 'Arrival ping should be inactive after expiry');

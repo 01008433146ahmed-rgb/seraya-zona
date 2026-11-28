@@ -238,15 +238,13 @@ async function main() {
         await wait4();
       }
 
-      // Test fallback when Recon Drone is dead -> starts immediately on Tact 3
-      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
-      const savedAlive = rec?.alive;
-      if (rec) rec.alive = false;
+      // RC4.7: Bakhmut starts without Recon Drone (2x fpv_fiber instead), starts on Tact 3, and has NO yellow recon waypoint marker
+      const recCountBakhmut = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      const fiberCountBakhmut = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber').length;
       const fallbackLead = loop._selectTurnStartSquad(s);
       const fallbackTact = loop._tactState?.currentTact;
-      if (rec) rec.alive = savedAlive;
 
-      // Step 7.2: When ALL live enemies are already discovered (0 hidden in fog), turn start skips Tact 1 -> Tact 3!
+      // Step 7.2: When ALL live enemies are already discovered (0 hidden in fog), turn start stays on Tact 3!
       const liveEnemies = s.units.filter((u) => u && u.alive && u.team === 'enemy');
       const savedSpotted = liveEnemies.map((e) => e.spotted);
       liveEnemies.forEach((e) => { e.spotted = true; });
@@ -254,7 +252,7 @@ async function main() {
       const allSpottedTact = loop._tactState?.currentTact;
       liveEnemies.forEach((e, idx) => { e.spotted = savedSpotted[idx]; });
 
-      // Step 7.2: Verify Assault prompt contains exact squad name, AP, ammo, 'жёлтые' and zero square brackets!
+      // Step 7.2: Verify Assault prompt contains exact squad name, AP, ammo & zero square brackets!
       const assForPrompt = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
       let assaultPromptRu = '';
       if (assForPrompt) {
@@ -266,12 +264,14 @@ async function main() {
         loop._tactState.mode = savedModeP;
       }
 
-      // Restore Turn 1 start on rec
+      // Restore Turn 1 start squad
       loop._selectTurnStartSquad(s);
 
       return {
         turnStartTypeId: sel?.typeId || null,
         startTact: loop._tactState?.currentTact,
+        recCountBakhmut,
+        fiberCountBakhmut,
         reconBuildingXray: dbg.buildingXrayCount ?? 0,
         reconSolidGridTilesDrawn: dbg.reconSolidGridTilesDrawn ?? 0,
         dimmedAllyBadges: dbg.dimmedAllyBadges ?? 0,
@@ -294,17 +294,17 @@ async function main() {
         ruMaxRight
       };
     });
-    console.log('[step6.3] 1A. Recon Turn-Start, UX Clarity & Recorder:', JSON.stringify(node1A));
-    assert.equal(node1A.turnStartTypeId, 'rec', `Expected turnStartTypeId==="rec", got ${node1A.turnStartTypeId}`);
-    assert.equal(node1A.startTact, 1, `Expected startTact===1, got ${node1A.startTact}`);
-    assert.equal(node1A.reconBuildingXray, 0, `Expected reconBuildingXray===0, got ${node1A.reconBuildingXray}`);
+    console.log('[step6.3] 1A. RC4.7 Turn-Start, UX Clarity & Recorder:', JSON.stringify(node1A));
+    assert.equal(node1A.recCountBakhmut, 0, `RC4.7: Bakhmut must start with 0 Recon Drones, got ${node1A.recCountBakhmut}`);
+    assert.equal(node1A.fiberCountBakhmut, 2, `RC4.7: Bakhmut must start with 2 Fiber-FPV crews, got ${node1A.fiberCountBakhmut}`);
+    assert.equal(node1A.startTact, 3, `Expected startTact===3 without Recon Drone, got ${node1A.startTact}`);
     assert.equal(node1A.reconSolidGridTilesDrawn, 0, `Expected reconSolidGridTilesDrawn===0, got ${node1A.reconSolidGridTilesDrawn}`);
     assert.ok(node1A.dimmedAllyBadges >= 1, `Expected inactive allied badges tracked (>=1), got ${node1A.dimmedAllyBadges}`);
     assert.ok(node1A.dimmedAllyAlpha >= 0.70 && node1A.dimmedAllyAlpha <= 0.92, `Expected bright readable unselected ally alpha in [0.70, 0.92], got ${node1A.dimmedAllyAlpha}`);
     assert.equal(node1A.hoveredAllyRestored, true, 'Hovering dimmed allied badge must restore full opacity');
-    assert.equal(node1A.reconTargetMarker?.visible, true, `Expected Turn-1 recon waypoint marker on fog edge, got ${JSON.stringify(node1A.reconTargetMarker)}`);
-    assert.ok(node1A.promptRu.includes('Разведдрон') && /ОД/.test(node1A.promptRu), `Expected RU Turn-1 recon prompt with unit name & AP, got "${node1A.promptRu}"`);
-    assert.ok(node1A.promptEn.includes('Recon Drone') && /\bAP\b/.test(node1A.promptEn), `Expected EN Turn-1 recon prompt with unit name & AP, got "${node1A.promptEn}"`);
+    assert.equal(node1A.reconTargetMarker, null, `RC4.7: Yellow recon waypoint marker must be absent, got ${JSON.stringify(node1A.reconTargetMarker)}`);
+    assert.ok(/ОД/.test(node1A.promptRu), `Expected RU Turn-1 prompt with AP, got "${node1A.promptRu}"`);
+    assert.ok(/\bAP\b/.test(node1A.promptEn), `Expected EN Turn-1 prompt with AP, got "${node1A.promptEn}"`);
     assert.ok(
       node1A.assaultPromptRu.includes('Штурмовая группа') &&
       /ОД/.test(node1A.assaultPromptRu) &&
@@ -318,8 +318,8 @@ async function main() {
     assert.equal(node1A.recMetaEn?.brandName, 'GREY ZONE 2026', `Expected EN recorder brand GREY ZONE 2026, got ${JSON.stringify(node1A.recMetaEn)}`);
     assert.equal(node1A.recMetaRu?.hasLegacyUnitCard, false, 'Recorder must NOT draw legacy cyan bottom-left unit card');
     assert.deepEqual(node1A.scanFrom1, [3, 2, 4], `Expected scan order [3,2,4] from Tact 1, got ${JSON.stringify(node1A.scanFrom1)}`);
-    assert.equal(node1A.fallbackTact, 3, `Expected fallback to Tact 3 when recon dead, got Tact ${node1A.fallbackTact}`);
-    assert.equal(node1A.allSpottedTact, 3, `Expected turn start to skip Tact 1 -> Tact 3 when all enemies spotted, got Tact ${node1A.allSpottedTact}`);
+    assert.equal(node1A.fallbackTact, 3, `Expected Tact 3 when recon absent, got Tact ${node1A.fallbackTact}`);
+    assert.equal(node1A.allSpottedTact, 3, `Expected turn start to stay Tact 3 when all enemies spotted, got Tact ${node1A.allSpottedTact}`);
     assert.notEqual(node1A.allSpottedTypeId, 'rec', 'Turn start must NOT select Recon Drone when all enemies are spotted');
     assert.equal(node1A.hqReadyOnTurn1, true, 'Expected .hq-ready active on Turn 1');
     assert.ok(node1A.ruMaxRight <= 1235, `Expected RU #cmd-bar maxRight <= 1235, got ${node1A.ruMaxRight}`);
@@ -406,8 +406,9 @@ async function main() {
         Object.assign(enemyTank, origE);
       }
 
-      // Step 7.2: Round 2 NEVER includes Recon Drone (`rec`) at ANY remaining AP (1, 2, 3, or 4 AP)!
-      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      // Step 7.2 / RC4.7: Engine class `rec` NEVER enters Round 2 Cleanup at ANY remaining AP (1, 2, 3, or 4 AP)!
+      const { UnitManager } = await import('/src/core/units.js');
+      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec') || UnitManager.createUnit(s, 'rec', 'player', 2, Math.max(1, s.height - 2));
       let recon1ApCleanupReady = null;
       let reconCleanupReady2Ap = null;
       let reconCleanupReadyFullAp = null;
@@ -794,13 +795,29 @@ async function main() {
       const inspRect = inspEl?.getBoundingClientRect();
       const rosterAboveInspector = Boolean(rosterRect && inspRect && rosterRect.top < inspRect.top && rosterRect.height > 40);
 
-      // 4b. Simulate Turn 4 on Bakhmut with strict conveyor currently on Tact 3 AND northern fog remaining!
+      // 4b. Simulate Turn 4 on Bakhmut with strict conveyor currently on Tact 3 AND northern fog remaining
+      //     using a temporary `rec` engine unit (since Bakhmut starts without `rec` in RC4.7, engine class stays intact)
+      const { UnitManager } = await import('/src/core/units.js');
       s.turn = 4;
       loop._tactState.mode = 'strict';
       loop._tactState.currentTact = 3;
       loop._tactState.tact1Exited = true;
-      const rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
-      if (!rec) throw new Error('Missing rec unit for Turn-4 check');
+      let rec = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
+      let tempRecAdded = false;
+      if (!rec) {
+        const rx = 5, ry = Math.max(2, s.height - 3);
+        const freeTile = (() => {
+          for (let y = s.height - 2; y >= s.height - 4; y--) {
+            for (let x = 2; x < s.width - 2; x++) {
+              if (!s.units.some((u) => u.alive && u.x === x && u.y === y) && s.grid[y]?.[x]?.type !== 'water') return { x, y };
+            }
+          }
+          return { x: rx, y: ry };
+        })();
+        rec = UnitManager.createUnit(s, 'rec', 'player', freeTile.x, freeTile.y);
+        s.units.push(rec);
+        tempRecAdded = true;
+      }
       rec.ap = 4;
       rec.maxAp = 4;
       rec.acted = false;
@@ -835,6 +852,9 @@ async function main() {
         loop._updateHoverContext();
         await wait4();
         dbgFar = { ...(window.__gzDebugOverlay || {}) };
+      }
+      if (tempRecAdded) {
+        s.units = s.units.filter((u) => u.uid !== rec.uid);
       }
 
       // 4c. Check Hold Position [Q] exact repair forecast on damaged infantry/tank + dashed contours
@@ -1775,7 +1795,7 @@ async function main() {
       const fiberThroughEwAdviceValid = validateStaffAdvice(simFpv, { kind: 'fpv', unitId: pFpvFiber.uid, toX: 6, toY: 4 });
       const outOfRangeFpvValid = validateStaffAdvice(simFpv, { kind: 'fpv', unitId: pFpvFiber.uid, toX: 6, toY: 0 });
 
-      // 9C. Recon Drone partial move (AP > 0): focus strictly stays on Recon Drone!
+      // 9C. Partial move (AP > 0): focus strictly stays on active squad (`fpv_fiber`)!
       loop.startMatch({
         scenarioId: 'bakhmut',
         operationDifficulty: 'advantage',
@@ -1786,7 +1806,8 @@ async function main() {
         skipOpsBrief: true
       });
       await wait4();
-      const recU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'rec');
+      loop._tactState.mode = 'flexible';
+      const recU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'fpv_fiber');
       let reconCanAutoSwitch = true;
       let reconStillSelected = false;
       let reconApAfterPartial = 0;
@@ -1794,7 +1815,7 @@ async function main() {
         loop.selectUnitById(recU.uid, { noCamera: true });
         await wait4();
         const reachRec = MapEngine.getReachableTiles(loop.state, recU) || [];
-        const stepTile = reachRec.find((m) => (m.cost || 1) >= 1 && (m.cost || 1) <= (recU.ap || 4) - 1);
+        const stepTile = reachRec.find((m) => (m.cost || 1) >= 1 && (m.cost || 1) <= (recU.ap || 3) - 1);
         if (stepTile) {
           UnitManager.moveUnit(loop.state, recU, stepTile.x, stepTile.y);
           reconApAfterPartial = recU.ap;
@@ -2233,36 +2254,34 @@ async function main() {
       const autoPillText = document.querySelector('#player-roster .roster-auto-pill')?.textContent?.trim() || '';
       const dmgPills = [...document.querySelectorAll('#player-roster .roster-dmg-pill')].map((el) => el.textContent.trim());
 
-      const recU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'rec');
-      let reconApBeforeScan = 0;
+      const { UnitManager } = await import('/src/core/units.js');
+      const { cloneState } = await import('/src/core/state.js');
+      const simRec = cloneState(loop.state);
+      const recU = UnitManager.createUnit(simRec, 'rec', 'player', 4, Math.max(2, simRec.height - 2));
+      simRec.units.push(recU);
+      let reconApBeforeScan = recU.ap;
       let reconApAfterScan = 0;
       let reconKeepsFocusAfterScan = false;
-      let rosterClickRecentered = false;
-      if (recU) {
-        recU.ap = 4;
-        recU.acted = false;
-        loop.selectUnitById(recU.uid, { forceCenter: true });
-        await wait4();
-        reconApBeforeScan = recU.ap;
-        const scanRes = CombatSystem.executeRecon(loop.state, recU, recU.x, Math.max(0, recU.y - 2));
-        if (scanRes?.ok) {
-          reconApAfterScan = recU.ap;
-          reconKeepsFocusAfterScan = !evaluateUnitAutoSwitchEligibility(loop.state, recU, { ...loop.uiState, afterMove: false }).canAutoSwitch;
-        }
-        // Pan camera far away, then click ALREADY-SELECTED Recon row in #player-roster -> must re-center camera!
-        const cam = loop.renderer?.renderer3d?.camera;
-        if (cam) {
-          cam.centerOnTile(1, 1, 0, true);
-          const beforeX = cam.goalX;
-          const beforeZ = cam.goalZ;
-          const selRow = document.querySelector('#player-roster .roster-row.sel');
-          selRow?.click();
-          await wait4();
-          rosterClickRecentered = Math.hypot(cam.goalX - beforeX, cam.goalZ - beforeZ) > 2.0;
-        }
+      const scanRes = CombatSystem.executeRecon(simRec, recU, recU.x, Math.max(0, recU.y - 2));
+      if (scanRes?.ok) {
+        reconApAfterScan = recU.ap;
+        reconKeepsFocusAfterScan = !evaluateUnitAutoSwitchEligibility(simRec, recU, { ...loop.uiState, afterMove: false }).canAutoSwitch;
       }
 
-      // 11E. Lesson 1 Turn 2 focus -> Recon Drone first
+      // Pan camera far away, then click ALREADY-SELECTED squad row in #player-roster -> must re-center camera!
+      let rosterClickRecentered = false;
+      const cam = loop.renderer?.renderer3d?.camera;
+      const selRowBefore = document.querySelector('#player-roster .roster-row.sel');
+      if (cam && selRowBefore) {
+        cam.centerOnTile(1, 1, 0, true);
+        const beforeX = cam.goalX;
+        const beforeZ = cam.goalZ;
+        selRowBefore.click();
+        await wait4();
+        rosterClickRecentered = Math.hypot(cam.goalX - beforeX, cam.goalZ - beforeZ) > 2.0;
+      }
+
+      // 11E. Lesson 1 (`tut_1_fpv`) RC4.7: 0 Recon Drones, HQ Spy Satellite is Turn-1 recon step!
       loop.startMatch({
         scenarioId: 'tut_1_fpv',
         difficulty: 'easy',
@@ -2272,6 +2291,9 @@ async function main() {
         skipOpsBrief: true
       });
       await wait4();
+      const l1RecCount = loop.state.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      loop._computeGuideStep(true);
+      const l1GuideKind = loop.uiState.guideStep?.kind || '';
       loop.state.turn = 2;
       for (const u of loop.state.units) {
         if (u && u.alive && u.team === 'player') {
@@ -2319,6 +2341,8 @@ async function main() {
         reconApAfterScan,
         reconKeepsFocusAfterScan,
         rosterClickRecentered,
+        l1RecCount,
+        l1GuideKind,
         l1Turn2LeadType: l1Turn2Lead?.typeId || '',
         hasTurningBlock,
         hasTacticalEssay,
@@ -2343,7 +2367,9 @@ async function main() {
     assert.equal(node11Rc46.reconApAfterScan, node11Rc46.reconApBeforeScan - 1, `Recon scan must cost exactly 1 AP (${node11Rc46.reconApBeforeScan} -> ${node11Rc46.reconApAfterScan})`);
     assert.equal(node11Rc46.reconKeepsFocusAfterScan, true, 'Recon Drone must retain focus while AP > 0 after scan');
     assert.equal(node11Rc46.rosterClickRecentered, true, 'Clicking already-selected unit in roster must re-center camera');
-    assert.equal(node11Rc46.l1Turn2LeadType, 'rec', `Lesson 1 Turn 2 must focus Recon Drone first, got ${node11Rc46.l1Turn2LeadType}`);
+    assert.equal(node11Rc46.l1RecCount, 0, `RC4.7: Lesson 1 must have 0 Recon Drones, got ${node11Rc46.l1RecCount}`);
+    assert.equal(node11Rc46.l1GuideKind, 'hq_satellite', `RC4.7: Lesson 1 Turn 1 recon step must be hq_satellite, got ${node11Rc46.l1GuideKind}`);
+    assert.ok(node11Rc46.l1Turn2LeadType === 'inf' || node11Rc46.l1Turn2LeadType === 'fpv', `RC4.7: Lesson 1 Turn 2 lead must be inf or fpv, got ${node11Rc46.l1Turn2LeadType}`);
     assert.equal(node11Rc46.hasTurningBlock, false, 'Victory screen must NOT display КЛЮЧЕВЫЕ ПЕРЕЛОМНЫЕ МОМЕНТЫ');
     assert.equal(node11Rc46.hasTacticalEssay, false, 'Victory screen must NOT display ТАКТИЧЕСКИЙ ВЫВОД');
     assert.equal(node11Rc46.hasStarFluff, false, 'Victory screen must NOT display ★★★ Блестящая победа');
@@ -2352,6 +2378,255 @@ async function main() {
       assert.ok(node11Rc46.dioramaPitch >= 0.48 && node11Rc46.dioramaPitch <= 0.58, `Expected diorama pitch 0.48..0.58, got ${node11Rc46.dioramaPitch}`);
       assert.ok(node11Rc46.dioramaDist >= 17.0 && node11Rc46.dioramaDist <= 19.6, `Expected diorama dist 17.0..19.6, got ${node11Rc46.dioramaDist}`);
     }
+
+    // 12. RC4.7 Final Verification Suite + 3 Control Screenshots:
+    //    - Clean minimal Training Menu (no Практика: 8 задач, no subtitle, no long descriptions)
+    //    - Bakhmut & Steppe: 0 rec, 2 fpv_fiber, 0 yellow ТОЧКА РАЗВЕДКИ, HQ Spy Satellite 4 charges & 15 SP
+    //    - Supply Truck NEVER triggers End-Turn "Остались неходившие отряды" guard
+    //    - Right Roster "Ваши силы" headers: УРОН / ОД (EN: DMG / AP)
+    //    - [G] button replaces Ожидание with Завершить ход / Оборона / В укрытии · завершить ход
+    //    - Assault squad in building after [G] retains full visible 3D model & faces nearest enemy / North
+    const rc47MenuCheck = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      loop.returnToMenu();
+      await wait4();
+      document.getElementById('hero-start-tut1-btn')?.click();
+      await wait4();
+      const drawer = document.getElementById('training-drawer');
+      const drawerText = drawer?.textContent || '';
+      const hasPuzzlesEl = Boolean(document.getElementById('menu-mode-puzzles'));
+      const hasPuzzlesText = /практика|8 задач|8 puzzles/i.test(drawerText);
+      const hasSubtitleEl = Boolean(document.getElementById('train-drawer-sub'));
+      const cardDescsCount = drawer?.querySelectorAll('.td-card-desc')?.length || 0;
+      const cardsRu = [1, 2, 3].map((n) => document.getElementById(`menu-tut-${n}`)?.textContent?.trim() || '');
+      return {
+        hasPuzzlesEl,
+        hasPuzzlesText,
+        hasSubtitleEl,
+        cardDescsCount,
+        cardsRu
+      };
+    });
+    console.log('[step6.3] 12A. RC4.7 Minimal Training Menu:', JSON.stringify(rc47MenuCheck));
+    assert.equal(rc47MenuCheck.hasPuzzlesEl, false, 'RC4.7: #menu-mode-puzzles must be removed from Training drawer');
+    assert.equal(rc47MenuCheck.hasPuzzlesText, false, 'RC4.7: Training drawer must NOT contain Практика: 8 задач');
+    assert.equal(rc47MenuCheck.hasSubtitleEl, false, 'RC4.7: #train-drawer-sub must be removed from Training drawer');
+    assert.equal(rc47MenuCheck.cardDescsCount, 0, `RC4.7: Training cards must have 0 long descriptions, got ${rc47MenuCheck.cardDescsCount}`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc47_tutorial_menu_minimal.png') });
+
+    const rc47BattleCheck = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { getHqOrderCost } = await import('/src/ui/hommLoopHud.js');
+      const { auditEndTurnSafety } = await import('/src/ui/tacticalDirector.js');
+
+      // 12B. Steppe Breakthrough check (0 rec, 2 fpv_fiber, 0 yellow recon marker)
+      loop.startMatch({
+        scenarioId: 'free_battle',
+        operationDifficulty: 'parity',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const steppeRecCount = loop.state.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      const steppeFiberCount = loop.state.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber').length;
+      const steppeReconMarker = window.__gzDebugOverlay?.reconTargetMarker || null;
+
+      // 12C. Bakhmut check: 0 rec, 2 fpv_fiber, 0 yellow recon marker, HQ sat 4 charges & 15 SP, roster headers RU/EN, [G] button text, Supply Truck end-turn exclusion
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const s = loop.state;
+      const bakhmutRecCount = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      const bakhmutFiberCount = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber').length;
+      const bakhmutReconMarker = window.__gzDebugOverlay?.reconTargetMarker || null;
+      const satCharges = s.hqSupport?.player?.hq_satellite?.charges ?? 0;
+      const satCost = getHqOrderCost('hq_satellite');
+      const satBtnTextRu = document.getElementById('hq-btn-hq_satellite')?.textContent?.trim() || '';
+
+      // Roster headers RU & EN
+      const colDmgRu = document.getElementById('roster-col-dmg')?.textContent?.trim() || '';
+      const colApRu = document.getElementById('roster-col-ap')?.textContent?.trim() || '';
+      loop.toggleLanguage();
+      await wait4();
+      const colDmgEn = document.getElementById('roster-col-dmg')?.textContent?.trim() || '';
+      const colApEn = document.getElementById('roster-col-ap')?.textContent?.trim() || '';
+      loop.toggleLanguage();
+      await wait4();
+
+      // Check FPV [G] button says "Завершить ход" (NOT "Ожидание"!)
+      loop._tactState.mode = 'flexible';
+      const fpvF = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      let droneHoldBtnRu = '';
+      if (fpvF) {
+        loop.selectUnitById(fpvF.uid, { noCamera: true });
+        await wait4();
+        droneHoldBtnRu = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+      }
+
+      // Check Supply Truck NEVER triggers "Остались неходившие отряды" or exposed rear end-turn guard!
+      const savedUnitsSnap = s.units.map((u) => ({ uid: u.uid, ap: u.ap, x: u.x, y: u.y }));
+      const truck = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+      for (const u of s.units) {
+        if (u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker') {
+          u.ap = u.typeId === 'supply_truck' ? (u.maxAp || 4) : 0;
+        }
+      }
+      if (truck) {
+        truck.y = Math.max(2, truck.y - 4); // Simulate truck even near front/fog!
+      }
+      const idleWithOnlyTruck = loop._getIdleCombatSquads().map((u) => u.typeId);
+      const safetyWithOnlyTruck = auditEndTurnSafety(s, 'player', true);
+      // Restore unit AP/pos
+      for (const snap of savedUnitsSnap) {
+        const u = s.units.find((cand) => cand.uid === snap.uid);
+        if (u) { u.ap = snap.ap; u.x = snap.x; u.y = snap.y; }
+      }
+      loop.ui.updateHud(s, loop.uiState);
+      await wait4();
+
+      return {
+        steppeRecCount,
+        steppeFiberCount,
+        steppeReconMarker,
+        bakhmutRecCount,
+        bakhmutFiberCount,
+        bakhmutReconMarker,
+        satCharges,
+        satCost,
+        satBtnTextRu,
+        colDmgRu,
+        colApRu,
+        colDmgEn,
+        colApEn,
+        droneHoldBtnRu,
+        idleWithOnlyTruck,
+        safetySafeWithOnlyTruck: safetyWithOnlyTruck.safe
+      };
+    });
+    console.log('[step6.3] 12B. RC4.7 Rosters, HQ Sat, Headers & Auto-Rear Guard:', JSON.stringify(rc47BattleCheck));
+    assert.equal(rc47BattleCheck.steppeRecCount, 0, 'Steppe Breakthrough must have 0 Recon Drones');
+    assert.equal(rc47BattleCheck.steppeFiberCount, 2, 'Steppe Breakthrough must have 2 Fiber-FPV crews');
+    assert.equal(rc47BattleCheck.steppeReconMarker, null, 'Steppe Breakthrough must have NO yellow recon marker');
+    assert.equal(rc47BattleCheck.bakhmutRecCount, 0, 'Bakhmut must have 0 Recon Drones');
+    assert.equal(rc47BattleCheck.bakhmutFiberCount, 2, 'Bakhmut must have 2 Fiber-FPV crews');
+    assert.equal(rc47BattleCheck.bakhmutReconMarker, null, 'Bakhmut must have NO yellow recon marker');
+    assert.equal(rc47BattleCheck.satCharges, 4, 'HQ Spy Satellite must have 4 charges');
+    assert.equal(rc47BattleCheck.satCost, 15, 'HQ Spy Satellite must cost 15 SP');
+    assert.equal(rc47BattleCheck.colDmgRu, 'УРОН', `Expected RU roster header УРОН, got "${rc47BattleCheck.colDmgRu}"`);
+    assert.equal(rc47BattleCheck.colApRu, 'ОД', `Expected RU roster header ОД, got "${rc47BattleCheck.colApRu}"`);
+    assert.equal(rc47BattleCheck.colDmgEn, 'DMG', `Expected EN roster header DMG, got "${rc47BattleCheck.colDmgEn}"`);
+    assert.equal(rc47BattleCheck.colApEn, 'AP', `Expected EN roster header AP, got "${rc47BattleCheck.colApEn}"`);
+    assert.ok(!/ожидание/i.test(rc47BattleCheck.droneHoldBtnRu) && /завершить ход/i.test(rc47BattleCheck.droneHoldBtnRu), `Drone [G] button must say Завершить ход (not Ожидание), got "${rc47BattleCheck.droneHoldBtnRu}"`);
+    assert.deepEqual(rc47BattleCheck.idleWithOnlyTruck, [], `Supply Truck must NEVER appear in idle squad check, got ${JSON.stringify(rc47BattleCheck.idleWithOnlyTruck)}`);
+    assert.equal(rc47BattleCheck.safetySafeWithOnlyTruck, true, 'Supply Truck must NEVER trigger exposed rear end-turn guard');
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc47_bakhmut_roster_headers.png') });
+
+    // 12D. Assault squad in building after pressing [G]: 3D model remains validly rendered & faces nearest enemy / North!
+    const rc47AssaultDefense = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const ass = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'ass');
+      const bldgTile = (() => {
+        for (let y = 5; y <= s.height - 3; y++) {
+          for (let x = 3; x <= s.width - 4; x++) {
+            if (s.grid[y]?.[x]?.type === 'building' && !s.units.some((u) => u.alive && u.x === x && u.y === y)) {
+              return { x, y };
+            }
+          }
+        }
+        return null;
+      })();
+      if (!ass || !bldgTile) throw new Error('Missing assault squad or free building tile');
+
+      // Place Assault squad inside building tile and place a visible enemy to the North-East
+      ass.x = bldgTile.x;
+      ass.y = bldgTile.y;
+      ass.ap = ass.maxAp || 5;
+      ass.acted = false;
+      ass.entrenched = false;
+      const enemy = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId !== 'hq_bunker');
+      if (enemy) {
+        enemy.x = Math.min(s.width - 2, bldgTile.x + 2);
+        enemy.y = Math.max(1, bldgTile.y - 3);
+        enemy.spotted = true;
+        if (s.fog?.player?.[enemy.y]) s.fog.player[enemy.y][enemy.x] = 0;
+      }
+      const expectedEnemyYaw = enemy ? Math.atan2(-(enemy.y - ass.y), enemy.x - ass.x) : Math.PI * 0.5;
+      loop._tactState.mode = 'flexible';
+      loop.selectUnitById(ass.uid, { noCamera: true });
+      await wait6();
+      const coverBtnBeforeG = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+
+      // Press [G] (`holdCurrentUnitPosition`) -> selection auto-switches away, building grows full height!
+      loop.holdCurrentUnitPosition(ass.uid);
+      // Center camera right on the building with Assault squad so screenshot clearly displays the intact 3D model!
+      r3d.camera.setUserCameraDistance(22.0);
+      r3d.camera.centerOnTile(ass.x, ass.y, 0, true);
+      r3d.camera.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+      await wait6();
+      await wait6();
+      const metaAfterG = r3d._lastRenderedUnitMeta?.get(ass.uid) || null;
+      const facingAfterG = r3d._unitFacingYaw?.get(ass.uid) ?? null;
+      const yawErrEnemy = facingAfterG != null
+        ? Math.abs(Math.atan2(Math.sin(facingAfterG - expectedEnemyYaw), Math.cos(facingAfterG - expectedEnemyYaw)))
+        : 99;
+
+      // Also verify fallback facing North (PI/2) when zero enemies are visible
+      const savedSpotAll = s.units.filter((u) => u.team === 'enemy').map((e) => ({ u: e, spotted: e.spotted, fog: s.fog?.player?.[e.y]?.[e.x] }));
+      for (const recE of savedSpotAll) {
+        recE.u.spotted = false;
+        if (s.fog?.player?.[recE.u.y]) s.fog.player[recE.u.y][recE.u.x] = 1;
+      }
+      ass.ap = 3;
+      loop._heldUnitIdsThisTurn?.delete?.(ass.uid);
+      loop.holdCurrentUnitPosition(ass.uid);
+      const facingNoEnemies = r3d._unitFacingYaw?.get(ass.uid) ?? null;
+      const yawErrNorth = facingNoEnemies != null
+        ? Math.abs(Math.atan2(Math.sin(facingNoEnemies - Math.PI * 0.5), Math.cos(facingNoEnemies - Math.PI * 0.5)))
+        : 99;
+
+      // Restore enemy visibility & re-center on building for clean screenshot!
+      for (const recE of savedSpotAll) {
+        recE.u.spotted = recE.spotted;
+        if (s.fog?.player?.[recE.u.y] && recE.fog != null) s.fog.player[recE.u.y][recE.u.x] = recE.fog;
+      }
+      r3d._unitFacingYaw?.set?.(ass.uid, expectedEnemyYaw);
+      r3d.camera.setUserCameraDistance(20.0);
+      r3d.camera.centerOnTile(ass.x, ass.y, 0, true);
+      r3d.camera.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+      await wait6();
+      await wait6();
+      const metaFinal = r3d._lastRenderedUnitMeta?.get(ass.uid) || null;
+
+      return {
+        coverBtnBeforeG,
+        metaAfterG,
+        metaFinal,
+        yawErrEnemy: Number(yawErrEnemy.toFixed(4)),
+        yawErrNorth: Number(yawErrNorth.toFixed(4))
+      };
+    });
+    console.log('[step6.3] 12C. RC4.7 Assault Building Defense 3D Model & Facing:', JSON.stringify(rc47AssaultDefense));
+    assert.ok(rc47AssaultDefense.coverBtnBeforeG.includes('В укрытии'), `Expected building [G] button text, got "${rc47AssaultDefense.coverBtnBeforeG}"`);
+    assert.ok(rc47AssaultDefense.metaAfterG && rc47AssaultDefense.metaAfterG.nodes >= 5, `Assault squad in building after [G] must render >=5 3D nodes, got ${JSON.stringify(rc47AssaultDefense.metaAfterG)}`);
+    assert.ok(rc47AssaultDefense.metaAfterG.wy >= 0.45, `Assault squad in building after [G] must render visibly above floor/roof (>=0.45m), got wy=${rc47AssaultDefense.metaAfterG.wy}`);
+    assert.ok(rc47AssaultDefense.yawErrEnemy < 0.05, `Defense [G] must face nearest visible enemy (err=${rc47AssaultDefense.yawErrEnemy})`);
+    assert.ok(rc47AssaultDefense.yawErrNorth < 0.05, `Defense [G] with no visible enemies must face North/front (err=${rc47AssaultDefense.yawErrNorth})`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc47_assault_cover_ok.png') });
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

@@ -17,7 +17,7 @@ import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 
 export const HQ_ORDER_COSTS = {
-  hq_satellite: 25,
+  hq_satellite: 15,
   hq_artillery: 45,
   hq_missile: 65
 };

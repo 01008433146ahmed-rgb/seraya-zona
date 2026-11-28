@@ -1598,6 +1598,7 @@ export function auditEndTurnSafety(state, team = 'player', smartHqAuto = true) {
   const axis = computeFrontlineAxis(state, team);
   const exposedRearUnits = [];
   for (const u of getAliveUnits(state, team)) {
+    if (!u || u.typeId === 'supply_truck' || u.autoMode || shouldSkipSupplyTruckInQueue(state, u)) continue;
     if (!isSecondEchelonUnit(u) || (u.ap || 0) <= 0) continue;
     const chk = evaluateSecondEchelonMove(state, u, u.x, u.y, { smartHqAuto: true, axis });
     if (chk.forbidden) {
@@ -1891,13 +1892,19 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     const unitTile = getTile(state, unit.x, unit.y);
     const inStaticCover = Boolean(
       !isAirDrone &&
-      (unit.entrenched ||
-        unitTile?.type === 'building' ||
+      (unitTile?.type === 'building' ||
         unitTile?.type === 'ruins' ||
         unitTile?.type === 'bunker' ||
         unitTile?.type === 'trench')
     );
-    const holdLabelKey = isAirDrone
+    const canEntrenchDefense = Boolean(
+      !isAirDrone &&
+      def &&
+      !def.staticObj &&
+      unit.typeId !== 'supply_truck' &&
+      def.chassis !== 'naval'
+    );
+    const holdLabelKey = !canEntrenchDefense
       ? ((isHeld || unit.entrenched) ? 'cbar.drone_hold_done' : 'cbar.drone_hold')
       : (inStaticCover ? 'cbar.in_cover_end_turn' : ((isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position'));
     specs.push({

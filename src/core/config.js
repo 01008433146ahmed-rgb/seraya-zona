@@ -1635,9 +1635,9 @@ export const HQ_SUPPORT = Object.freeze({
     nameKey: 'hq.hq_satellite.name',
     descKey: 'hq.hq_satellite.desc',
     phase: 0,
-    cooldown: 3,
+    cooldown: 2,
     initialCooldown: 0,
-    initialCharges: 2,
+    initialCharges: 4,
     radius: 4,
     damage: 0,
     warhead: 'recon',
@@ -1685,8 +1685,7 @@ export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
   Object.freeze({ id: 'inf', n: 2 }),
   Object.freeze({ id: 'mor', n: 2 }),
   Object.freeze({ id: 'fpv', n: 1 }),
-  Object.freeze({ id: 'fpv_fiber', n: 1 }),
-  Object.freeze({ id: 'rec', n: 1 }),
+  Object.freeze({ id: 'fpv_fiber', n: 2 }),
   Object.freeze({ id: 'supply_truck', n: 1 })
 ]);
 
@@ -2238,7 +2237,6 @@ export const TUTORIAL_SCENARIOS = Object.freeze([
     presetForces: Object.freeze({
       player: Object.freeze([
         { id: 'inf', n: 1 },
-        { id: 'rec', n: 1 },
         { id: 'fpv', n: 1 }
       ]),
       enemy: Object.freeze([

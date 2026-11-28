@@ -91,12 +91,11 @@
         </div>
       </div>
 
-      <!-- CLEAN SLIDE-OUT TRAINING & PUZZLES DRAWER (Opened by clicking Обучение) -->
+      <!-- CLEAN SLIDE-OUT TRAINING DRAWER (Opened by clicking Обучение) -->
       <div class="missions-drawer fp-training-drawer hidden" id="training-drawer">
         <div class="missions-drawer-head">
           <div>
             <div class="td-title" id="train-drawer-title">ОБУЧЕНИЕ · ШКОЛА КОМАНДИРА</div>
-            <div class="td-sub" id="train-drawer-sub"></div>
           </div>
           <button class="btn btn-sm btn-title-quiet" id="training-drawer-close" type="button">×</button>
         </div>
@@ -104,7 +103,6 @@
           <button class="td-lesson-card" id="menu-tut-1" data-tut="tut_1" type="button"></button>
           <button class="td-lesson-card" id="menu-tut-2" data-tut="tut_2" type="button"></button>
           <button class="td-lesson-card" id="menu-tut-3" data-tut="tut_3" type="button"></button>
-          <button class="td-lesson-card td-lesson-puzzle" id="menu-mode-puzzles" type="button"></button>
         </div>
         <div class="td-footer">
           <button class="btn btn-sm btn-danger-outline hidden" id="hero-reset-tut-btn" type="button"></button>
@@ -590,6 +588,12 @@
         <aside id="sidebar">
           <div class="sb-sec sb-sec-forces" id="sb-player-sec">
             <h3><span id="sb-player-title"></span><span class="tag tag-green" id="sb-player-count">0</span></h3>
+            <div class="roster-col-head" id="player-roster-head" aria-hidden="true">
+              <span class="roster-col-name"></span>
+              <span class="roster-col-hp"></span>
+              <span class="roster-col-dmg" id="roster-col-dmg">УРОН</span>
+              <span class="roster-col-ap" id="roster-col-ap">ОД</span>
+            </div>
             <div id="player-roster" class="roster-list"></div>
           </div>
           <div class="sb-sec sb-sec-enemies" id="sb-enemy-sec">

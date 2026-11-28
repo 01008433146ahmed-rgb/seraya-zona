@@ -410,28 +410,28 @@ export function buildCommanderBattlegroup(state, factionId, budget, commanderTra
   // AND symmetric combat power between BLUE & RED so equal-conditions skirmishes stay strictly balanced (45-55%)!
   const DOCTRINE_ROSTERS = {
     ew_specialist: isRed
-      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor']
-      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor'],
+      ? ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor']
+      : ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'ew', 'rer_station', 'fpv_fiber', 'fpv', 'mor', 'mor'],
     uav_ace: isRed
-      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor']
-      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor'],
+      ? ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor']
+      : ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'bmb', 'ew', 'ass', 'mor'],
     artillery_master: isRed
-      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew']
-      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew'],
+      ? ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'mor', 'mor', 'fpv_fiber', 'fpv', 'ew'],
     stormtrooper: isRed
-      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew']
-      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew'],
+      ? ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'bmb', 'ew'],
     logistics_chief: isRed
-      ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew']
-      : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew'],
+      ? ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew']
+      : ['inf', 'inf', 'ass', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew'],
     future_general: isRed
-      ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
-      : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
+      ? ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
+      : ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'mor', 'mor', 'ew', 'bmb']
   };
 
   const fallbackOrder = isRed
-    ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv', 'apc', 'mor', 'ew', 'fpv_fiber', 'ass', 'tnk']
-    : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ass', 'mor', 'ew', 'apc', 'eng'];
+    ? ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv', 'apc', 'mor', 'ew', 'fpv_fiber', 'ass', 'tnk']
+    : ['inf', 'inf', 'atg', 'fpv_fiber', 'supply_truck', 'fpv_fiber', 'fpv', 'ass', 'mor', 'ew', 'apc', 'eng'];
 
   const order = (commanderTraitId && DOCTRINE_ROSTERS[commanderTraitId]) || fallbackOrder;
   const counts = new Map();
@@ -1232,7 +1232,6 @@ function placeTutorialForces(state) {
   const scId = state.scenarioId;
   if (scId === 'tut_1_fpv') {
     state.units.push(createUnit(state, 'inf', 'player', 6, 7));
-    state.units.push(createUnit(state, 'rec', 'player', 4, 8));
     state.units.push(createUnit(state, 'fpv', 'player', 7, 7));
     state.units.push(createUnit(state, 'tnk', 'enemy', 6, 2));
     state.units.push(createUnit(state, 'inf', 'enemy', 8, 2));

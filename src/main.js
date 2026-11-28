@@ -1114,11 +1114,35 @@ export class GameLoop {
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
-    // RC4.0/RC4.2: Unified Defend [G] — grants defense bonus, readies reactive overwatch, burns AP to 0,
-    // and clears transient cursor aim yaw so 3D model never snaps/rotates arbitrarily toward bottom HUD button!
+    // RC4.0/RC4.2/RC4.7: Unified Defend [G] — grants defense bonus, readies reactive overwatch, burns AP to 0,
+    // and faces 3D squad model cleanly toward the nearest visible enemy (or North/front if none visible).
     u.entrenched = true;
     u.ap = 0;
-    this.renderer?.renderer3d?._unitAimYaw?.delete?.(u.uid);
+    const r3dDef = this.renderer?.renderer3d;
+    if (r3dDef) {
+      const fogP = s.fog?.player;
+      const visibleEnemies = getAliveUnits(s, 'enemy').filter(
+        (e) => e && e.alive && e.embarkedInId == null && (e.spotted || (fogP?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
+      );
+      let defendYaw = Math.PI * 0.5; // Front / North default
+      if (visibleEnemies.length > 0) {
+        let nearestEnemy = visibleEnemies[0];
+        let bestDist = Math.hypot(nearestEnemy.x - u.x, nearestEnemy.y - u.y);
+        for (let ei = 1; ei < visibleEnemies.length; ei++) {
+          const cand = visibleEnemies[ei];
+          const d = Math.hypot(cand.x - u.x, cand.y - u.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearestEnemy = cand;
+          }
+        }
+        if (bestDist > 0.001) {
+          defendYaw = Math.atan2(-(nearestEnemy.y - u.y), nearestEnemy.x - u.x);
+        }
+      }
+      r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
+      r3dDef._unitAimYaw?.delete?.(u.uid);
+    }
     UnitManager.syncUnitTacticalStatuses?.(s);
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     setActionMode(s, 'normal');
@@ -1339,23 +1363,22 @@ export class GameLoop {
       }
     }
     const ready = this._getActionablePlayerSquads(s);
-    // RC4.6 Lesson 1 (tut_1_fpv): On Turn 2+ (and whenever Recon Drone can act), focus Recon Drone FIRST, then FPV!
+    // RC4.7 Lesson 1 (tut_1_fpv): No Recon Drone — HQ Spy Satellite spots tank; focus FPV when enemy spotted, else Infantry!
     if (s.scenarioId === 'tut_1_fpv') {
-      const recReady = ready.find(
-        (u) => u && u.alive && u.typeId === 'rec' && !u.acted && (u.ap || 0) >= 1 && (u.battery == null || u.battery > 0)
+      const anyEnemySpotted = getAliveUnits(s, 'enemy').some(
+        (e) => e && (e.spotted || s.fog?.player?.[e.y]?.[e.x] === 0)
       );
-      if (recReady) {
-        setSelectedUnit(s, recReady.uid);
-        setActionMode(s, 'normal');
-        return recReady;
-      }
       const fpvReady = ready.find(
-        (u) => u && u.alive && u.typeId === 'fpv' && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)
+        (u) => u && u.alive && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)
       );
-      if (fpvReady) {
-        setSelectedUnit(s, fpvReady.uid);
+      const infReady = ready.find(
+        (u) => u && u.alive && u.typeId === 'inf' && !u.acted && (u.ap || 0) >= 1
+      );
+      const pick = anyEnemySpotted ? (fpvReady || infReady) : (infReady || fpvReady);
+      if (pick) {
+        setSelectedUnit(s, pick.uid);
         setActionMode(s, 'normal');
-        return fpvReady;
+        return pick;
       }
     }
     // RC4.6 Lesson 2: Multi-step focus order — Step 1 Fiber-FPV vs EW -> Step 2 Mortar vs building garrison -> Step 3 Assault
@@ -3329,7 +3352,7 @@ export class GameLoop {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return [];
     return getAliveUnits(this.state, 'player').filter((u) => {
       if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
-      if (shouldSkipSupplyTruckInQueue(this.state, u)) return false;
+      if (u.typeId === 'supply_truck' || u.autoMode || shouldSkipSupplyTruckInQueue(this.state, u)) return false;
       const def = getUnitType(u.typeId);
       if (!def || def.staticObj || u.embarkedInId != null) return false;
       if ((u.ap || 0) < 1 || u.acted) return false;
@@ -5806,8 +5829,8 @@ export class GameLoop {
     this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
-    // Step 7.1: Turn-1 recommended recon point on nearest fog frontier for Recon Drone
-    this.uiState.recommendedReconTile = findRecommendedReconTile(s, su, reachable);
+    // RC4.7: Yellow recon waypoint marker removed from combat maps
+    this.uiState.recommendedReconTile = null;
     const pri = CombatSystem.getPriorityTarget(s, su);
     if (pri) {
       const pv = CombatSystem.previewAttack(s, su, pri.x, pri.y);
@@ -6110,6 +6133,28 @@ export class GameLoop {
 
     const readyMobile = this._getReadyMobilePlayerUnits(s);
     let best = AIController.computeBestPlayerMove(s);
+
+    // RC4.7 Lesson 1 (tut_1_fpv): Step 1 HQ Spy Satellite reveals hidden tank -> Step 2 Infantry takes cover -> Step 3 FPV strikes tank
+    if (s.scenarioId === 'tut_1_fpv') {
+      const hiddenTank = getAliveUnits(s, 'enemy').find(
+        (e) => e && !e.spotted && s.fog?.player?.[e.y]?.[e.x] === 1
+      );
+      if (hiddenTank && this._canUseHq('hq_satellite')) {
+        best = {
+          kind: 'hq_satellite',
+          unitId: null,
+          fromX: null,
+          fromY: null,
+          toX: hiddenTank.x,
+          toY: hiddenTank.y,
+          moveKey: 'coach.move_hq_sat',
+          whyKey: 'coach.why_hq_sat',
+          params: { x: hiddenTank.x, y: hiddenTank.y },
+          accent: '#38bdf8',
+          highlightBtnId: 'hq-btn-hq_satellite'
+        };
+      }
+    }
 
     // RC4.6 Lesson 2 multi-step guide: strictly highlight ONLY the single active step's target
     // Step 1: Fiber-FPV destroys EW [4,4] -> Step 2: Mortar bombards fortified garrison [6,4] -> Step 3: Assault clears garrison

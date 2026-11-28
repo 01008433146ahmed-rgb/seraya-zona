@@ -3102,14 +3102,7 @@ export class Renderer3D {
       }
     }
 
-    // 6c. Step 7.1 Turn-1 Recommended Recon Waypoint Contour on nearest Fog edge (ZERO solid cyan fill!)
-    if (recRecTile && isReconDroneSelected && !isHqMode && !uiState.cinemaDemoActive && isInBounds(state, recRecTile.x, recRecTile.y)) {
-      const [rwx, , rwz] = tileToWorld3D(recRecTile.x, recRecTile.y, 0);
-      const ray = getAboveFogY(recRecTile.x, recRecTile.y, 0.20);
-      const recAccent = [0.92, 0.68, 0.20];
-      batch.appendBuilder(buildTileOverlayQuad(rwx, ray, rwz, S * 0.96, recAccent, 4.0, 0.0, 0.96));
-      batch.appendBuilder(buildTileOverlayQuad(rwx, ray + 0.02, rwz, S * 0.66, [0.46, 0.92, 1.0], 1, 0.0, 0.92));
-    }
+    // 6c. RC4.7: Yellow recon waypoint square removed from combat maps (recon handled via HQ Spy Satellite)
 
     // 7a. Depth-Tested Ground Move Path Ribbon in uniform emerald green (RC4.0)
     const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
@@ -3561,6 +3554,7 @@ export class Renderer3D {
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive || uiState.isPanorama);
     const sel = getSelectedUnit(state);
     this._lastVisibleGarrisonIds = new Set();
+    this._lastRenderedUnitMeta = new Map();
     this._lastRenderInfantryPositions = [];
     let menuUnitCarpetCount = 0;
     const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
@@ -3830,34 +3824,18 @@ export class Renderer3D {
         } else if (isGarrison) {
           const uDefGar = UNIT_TYPES[u.typeId];
           if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
-            // Place 5 full 3D squad figures visibly in the 2nd/3rd floor window bays & roof embrasure (NEVER vanish!)
+            // RC4.7: Keep full 3D squad model cleanly visible on the rooftop firing deck / ruins floor
+            // (never buried inside opaque walls where only a blue shield strip peeks out!).
             const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
-            const roofTopY = tile.type === 'ruins' ? (anchor.y || 0.35) : Math.max(1.65, anchor.y || 1.85);
-            const winStations = tile.type === 'ruins'
-              ? [
-                  [-0.28, 0.16, -0.24, -Math.PI * 0.25],
-                  [ 0.28, 0.16, -0.20,  0.0],
-                  [-0.24, 0.16,  0.26,  Math.PI * 0.5],
-                  [ 0.24, 0.16,  0.26, -Math.PI * 0.5],
-                  [ 0.00, 0.20,  0.00, -Math.PI * 0.25]
-                ]
-              : [
-                  [ 0.58, 0.66, -0.22,  0.0],
-                  [ 0.58, 0.66,  0.22,  0.0],
-                  [ 0.22, 0.66,  0.58, -Math.PI * 0.5],
-                  [-0.22, 1.14, -0.58,  Math.PI * 0.5],
-                  [ anchor.ox || 0.0, roofTopY + 0.02, anchor.oz || 0.0, -Math.PI * 0.25]
-                ];
-            worldSoldierPoses = winStations.map(([ox, oy, oz, syaw], sIdx) => ({
-              wx: bwx + ox,
-              wy: bwy + oy,
-              wz: bwz + oz,
-              yaw: syaw + Math.sin(timeSec * 1.4 + sIdx) * 0.08,
-              pitch: -0.06,
-              roll: 0,
-              scale: 0.92,
-              hidden: false
-            }));
+            if (tile.type === 'ruins') {
+              wx = bwx;
+              wy = bwy + Math.max(0.14, anchor.y || 0.16);
+              wz = bwz;
+            } else {
+              wx = bwx + (anchor.ox || 0) * 0.45;
+              wy = bwy + Math.max(0.85, anchor.y || 1.65) + 0.02;
+              wz = bwz + (anchor.oz || 0) * 0.45;
+            }
             hideSquadStaticGear = true;
             this._lastVisibleGarrisonIds.add(u.uid);
           } else {
@@ -3883,7 +3861,7 @@ export class Renderer3D {
             : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
       if (marchYaw !== null) {
         baseYaw = marchYaw;
-      } else if (!stagedPose && def?.chassis === 'foot' && !def?.staticObj) {
+      } else if (!stagedPose && !u.entrenched && def?.chassis === 'foot' && !def?.staticObj) {
         baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11;
       }
 
@@ -3913,7 +3891,9 @@ export class Renderer3D {
       // Turret tracking (during Flyover, turrets steadily sweep their fire sector; locked demo aims stay dead-on!)
       let turretYaw = stagedPose
         ? Math.sin(timeSec * 0.72 + (u.uid || 1) * 1.4) * 0.24
-        : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
+        : u.entrenched
+          ? 0
+          : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
       if (this._unitAimLock.has(u.uid)) {
         const lockedYaw = this._unitAimLock.get(u.uid);
         this._unitAimYaw.set(u.uid, lockedYaw);
@@ -4069,6 +4049,7 @@ export class Renderer3D {
         worldSoldierPoses[0] &&
         (worldSoldierPoses[0].hidden || (worldSoldierPoses[0].scale ?? 1.0) < 0.08)
       );
+      let renderedNodesForUnit = 0;
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
         if (!node.vertices || !node.vertices.length) continue;
@@ -4121,10 +4102,25 @@ export class Renderer3D {
           tint: charred ? [0.46, 0.40, 0.36] : [1, 1, 1]
         });
         shadowDrawList.push({ buf, model });
+        renderedNodesForUnit++;
       }
 
-      // Volumetric 3D semicircular sandbag parapet around any entrenched ground squad (`u.entrenched === true`)!
-      if (!uiState.isPanorama && !march && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
+      this._lastRenderedUnitMeta.set(u.uid, {
+        uid: u.uid,
+        typeId: u.typeId,
+        nodes: renderedNodesForUnit,
+        wx,
+        wy: wy + airLift,
+        wz,
+        baseYaw,
+        isGarrison,
+        isBldgTile,
+        entrenched: Boolean(u.entrenched)
+      });
+
+      // Volumetric 3D semicircular sandbag parapet around any entrenched open-ground squad (`u.entrenched === true`)!
+      // Buildings already render their own rooftop garrison sandbag parapet (`gar:blue:bldg`).
+      if (!uiState.isPanorama && !march && !isBldgTile && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
         if (!this._entrenchParapetVerts) {
           this._entrenchParapetVerts = buildEntrenchedParapet3D();
         }

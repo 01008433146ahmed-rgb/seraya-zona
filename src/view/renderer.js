@@ -5912,77 +5912,8 @@ export class Renderer {
       }
     }
 
-    // 1a-rec. Step 7.1 & RC3 Recommended Recon Waypoint Marker on nearest Fog edge (strictly requires live revealCount > 0!)
-    let reconTargetMarkerSnap = null;
-    const recRecT = uiState.recommendedReconTile;
-    let recLiveRevealCount = 0;
-    if (recRecT && isInBounds(state, recRecT.x, recRecT.y) && Array.isArray(state.fog?.player)) {
-      const rRad = Math.max(2, recRecT.revealRadius || 4);
-      for (let gy = Math.max(0, recRecT.y - rRad); gy <= Math.min(state.height - 1, recRecT.y + rRad); gy++) {
-        for (let gx = Math.max(0, recRecT.x - rRad); gx <= Math.min(state.width - 1, recRecT.x + rRad); gx++) {
-          if (Math.abs(gx - recRecT.x) + Math.abs(gy - recRecT.y) <= rRad && state.fog.player[gy]?.[gx] === 1) {
-            recLiveRevealCount++;
-          }
-        }
-      }
-    }
-    if (
-      !uiState.cinemaDemoActive &&
-      !state.over &&
-      state.activeTeam === 'player' &&
-      (state.activeActionMode || 'normal') === 'normal' &&
-      sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav') &&
-      recRecT && isInBounds(state, recRecT.x, recRecT.y) &&
-      recLiveRevealCount > 0
-    ) {
-      const rSp = this.renderer3d.projectTileToScreen(state, recRecT.x, recRecT.y, 0.95);
-      if (rSp && rSp.visible) {
-        const rPulse = 0.5 + 0.5 * Math.sin(timeSec * 4.6);
-        const radX = 24 + rPulse * 6;
-        const radY = 12 + rPulse * 3;
-        ctx.save();
-        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.76 + 0.24 * rPulse).toFixed(2)})`;
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.ellipse(rSp.x, rSp.y, radX, radY, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.strokeStyle = `rgba(125, 211, 252, ${(0.55 + 0.35 * rPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(rSp.x - 9, rSp.y); ctx.lineTo(rSp.x - 3, rSp.y);
-        ctx.moveTo(rSp.x + 3, rSp.y); ctx.lineTo(rSp.x + 9, rSp.y);
-        ctx.moveTo(rSp.x, rSp.y - 6); ctx.lineTo(rSp.x, rSp.y - 2);
-        ctx.moveTo(rSp.x, rSp.y + 2); ctx.lineTo(rSp.x, rSp.y + 6);
-        ctx.stroke();
-        ctx.restore();
-
-        const recLbl = t(lang, 'hud.recon_target_marker');
-        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const rw = Math.ceil(ctx.measureText(recLbl).width + 14);
-        const rh = 18;
-        pushTextPlate({
-          id: `recon_target_${recRecT.x}_${recRecT.y}`,
-          kind: 'recon_waypoint',
-          priority: 81,
-          zOrder: 20,
-          canHide: false,
-          x: rSp.x - rw * 0.5,
-          y: rSp.y - radY - rh - 5,
-          w: rw,
-          h: rh,
-          alpha: 0.94,
-          text: recLbl,
-          bg: 'rgba(13, 20, 30, 0.94)',
-          border: '#E2A028',
-          fg: '#ffffff',
-          font: '800 10.5px system-ui, -apple-system, sans-serif',
-          lineWidth: 1.5
-        });
-        reconTargetMarkerSnap = { x: recRecT.x, y: recRecT.y, visible: true, label: recLbl };
-      }
-    }
+    // 1a-rec. RC4.7: Yellow "ТОЧКА РАЗВЕДКИ" waypoint marker removed from combat maps (recon handled via HQ Spy Satellite)
+    const reconTargetMarkerSnap = null;
 
     // 1a-mine. Pulsing yellow-red "МИНЫ" beacons routed through AABB plate solver!
     if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.grid)) {

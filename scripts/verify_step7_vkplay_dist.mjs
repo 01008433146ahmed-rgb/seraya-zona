@@ -319,18 +319,12 @@ async function main() {
         loop._tactState.mode = savedMode;
       }
 
-      // Step 7.2: Verify Recon Drone NEVER enters Round 2 Cleanup at full AP & all-spotted turn start skips Tact 1 -> Tact 3!
-      const { isCleanupReady } = await import('./src/ui/tacticalDirector.js');
-      const recU = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'rec');
-      let reconCleanupReadyFullAp = null;
-      if (recU) {
-        const origRec = { ap: recU.ap, moved: recU.moved, acted: recU.acted };
-        recU.moved = true;
-        recU.acted = false;
-        recU.ap = recU.maxAp || 4;
-        reconCleanupReadyFullAp = isCleanupReady(recU, s, { ...loop.uiState, tactState: loop._tactState });
-        Object.assign(recU, origRec);
-      }
+      // RC4.7: Verify Bakhmut starts with 0 Recon Drones, 2 Fiber-FPV crews, 4 Spy Satellite charges (15 SP), and NO yellow recon marker!
+      const recCount = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      const fiberCount = s.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber').length;
+      const satCharges = s.hqSupport?.player?.hq_satellite?.charges ?? 0;
+      const { getHqOrderCost } = await import('./src/ui/hommLoopHud.js');
+      const satCost = getHqOrderCost('hq_satellite');
       const enemiesAll = s.units.filter((u) => u && u.alive && u.team === 'enemy');
       const savedSpot = enemiesAll.map((e) => e.spotted);
       enemiesAll.forEach((e) => { e.spotted = true; });
@@ -358,9 +352,9 @@ async function main() {
         cam.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
       }
 
-      // Restore clean Turn-1 Recon Drone selection
+      // Restore clean Turn-1 selection
       if (sel) {
-        loop._tactState.currentTact = 1;
+        loop._tactState.currentTact = 3;
         loop.selectUnitById(sel.uid, { noCamera: true });
         await wait6();
       }
@@ -369,6 +363,10 @@ async function main() {
         scenarioId: s.scenarioId,
         startTypeId: sel?.typeId || null,
         startTact: loop._tactState?.currentTact ?? null,
+        recCount,
+        fiberCount,
+        satCharges,
+        satCost,
         hqReadyTurn1: Boolean(satBtn?.classList.contains('hq-ready') && !satBtn.disabled),
         ruMaxRight,
         buildingXrayCount: dbgStart.buildingXrayCount ?? -1,
@@ -380,7 +378,6 @@ async function main() {
         seqBarHidden,
         recMeta,
         localWallCutCount,
-        reconCleanupReadyFullAp,
         allSpottedStartTact,
         mortarDist30,
         mortarDist88
@@ -388,21 +385,22 @@ async function main() {
     });
 
     assert.equal(bakhmutCheck.scenarioId, 'bakhmut');
-    assert.equal(bakhmutCheck.startTypeId, 'rec', `Expected Turn 1 start on rec, got ${bakhmutCheck.startTypeId}`);
-    assert.equal(bakhmutCheck.startTact, 1, `Expected startTact===1, got ${bakhmutCheck.startTact}`);
+    assert.equal(bakhmutCheck.recCount, 0, `RC4.7: Bakhmut must start with 0 Recon Drones, got ${bakhmutCheck.recCount}`);
+    assert.equal(bakhmutCheck.fiberCount, 2, `RC4.7: Bakhmut must start with 2 Fiber-FPV crews, got ${bakhmutCheck.fiberCount}`);
+    assert.equal(bakhmutCheck.satCharges, 4, `RC4.7: HQ Spy Satellite must start with 4 charges, got ${bakhmutCheck.satCharges}`);
+    assert.equal(bakhmutCheck.satCost, 15, `RC4.7: HQ Spy Satellite must cost 15 SP, got ${bakhmutCheck.satCost}`);
+    assert.equal(bakhmutCheck.startTact, 3, `Expected startTact===3 without Recon Drone, got ${bakhmutCheck.startTact}`);
     assert.equal(bakhmutCheck.hqReadyTurn1, true, 'Expected .hq-ready on Turn 1');
     assert.ok(bakhmutCheck.ruMaxRight <= 1235, `Expected ruMaxRight <= 1235, got ${bakhmutCheck.ruMaxRight}`);
-    assert.equal(bakhmutCheck.buildingXrayCount, 0, `Expected buildingXrayCount===0 on Turn-1 rec, got ${bakhmutCheck.buildingXrayCount}`);
     assert.ok(bakhmutCheck.dimmedAllyBadges >= 1 && bakhmutCheck.dimmedAllyAlpha >= 0.70 && bakhmutCheck.dimmedAllyAlpha <= 0.92, `Expected bright readable unselected ally badges in dist/, got ${JSON.stringify(bakhmutCheck)}`);
-    assert.equal(bakhmutCheck.reconTargetMarker?.visible, true, 'Expected Turn-1 recon waypoint marker in dist/');
-    assert.ok(bakhmutCheck.actionPromptRu.includes('Разведдрон') && /ОД/.test(bakhmutCheck.actionPromptRu), `Expected Turn-1 recon prompt with name & AP in dist/, got "${bakhmutCheck.actionPromptRu}"`);
+    assert.equal(bakhmutCheck.reconTargetMarker, null, 'RC4.7: Yellow recon waypoint marker must be absent in dist/');
+    assert.ok(/ОД/.test(bakhmutCheck.actionPromptRu), `Expected Turn-1 prompt with AP in dist/, got "${bakhmutCheck.actionPromptRu}"`);
     assert.ok(!bakhmutCheck.hqBudgetRu.includes('+0'), `HQ budget must NOT show (+0/ход), got "${bakhmutCheck.hqBudgetRu}"`);
     assert.equal(bakhmutCheck.seqBarHidden, true, 'Legacy #turn-sequence-bar must be hidden in dist/');
     assert.equal(bakhmutCheck.recMeta?.brandName, 'СЕРАЯ ЗОНА 2026', `Expected СЕРАЯ ЗОНА 2026 in dist/ recorder, got ${JSON.stringify(bakhmutCheck.recMeta)}`);
     assert.equal(bakhmutCheck.recMeta?.hasLegacyUnitCard, false, 'Legacy cyan recorder unit card must be absent in dist/');
     assert.ok(bakhmutCheck.localWallCutCount >= 1, `Expected localWallCutCount >= 1 in roofCutMode==='auto', got ${bakhmutCheck.localWallCutCount}`);
-    assert.equal(bakhmutCheck.reconCleanupReadyFullAp, false, 'Recon Drone must NEVER enter Round 2 even at full AP');
-    assert.equal(bakhmutCheck.allSpottedStartTact, 3, `All-spotted turn start must skip Tact 1 -> Tact 3, got ${bakhmutCheck.allSpottedStartTact}`);
+    assert.equal(bakhmutCheck.allSpottedStartTact, 3, `All-spotted turn start must stay on Tact 3, got ${bakhmutCheck.allSpottedStartTact}`);
     assert.ok(Math.abs(bakhmutCheck.mortarDist30 - 30.0) <= 0.1, `Expected mortar zoom strictly preserve 30.0, got ${bakhmutCheck.mortarDist30}`);
     assert.ok(Math.abs(bakhmutCheck.mortarDist88 - 88.0) <= 0.1, `Expected mortar zoom strictly preserve 88.0, got ${bakhmutCheck.mortarDist88}`);
     assert.ok(battleLuma.nonBlackPct >= 90.0, `Battle 3D canvas nonBlackPct too low: ${battleLuma.nonBlackPct}%`);

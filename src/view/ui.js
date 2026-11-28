@@ -1031,25 +1031,18 @@ export class UIManager {
       renderAbCard('menu-ab-cycle', 'autobattle.cycle_all', 'autobattle.cycle_all_desc', '1→3');
 
       setTxt('train-drawer-title', t(lang, 'menu.train_drawer_title'));
-      setTxt('train-drawer-sub', t(lang, 'menu.train_drawer_sub'));
       for (let li = 0; li < 3; li++) {
         const tutSc = TUTORIAL_SCENARIOS[li];
         const chip = this._el(`menu-tut-${li + 1}`);
         if (chip && tutSc) {
           const isDone = Boolean(this.progress?.completed?.[tutSc.id]);
           const scTitle = t(lang, tutSc.nameKey);
-          const scSub = t(lang, tutSc.descKey || tutSc.subtitleKey || '');
           const badge = isDone
             ? `<span class="td-done-tag"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-10.5"/></svg>${t(lang, 'menu.tut_done_badge')}</span>`
             : `<span class="td-step-tag">0${li + 1}</span>`;
-          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${scTitle}</span>${badge}</span><span class="td-card-desc">${scSub}</span>`;
+          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${scTitle}</span>${badge}</span>`;
           chip.classList.toggle('done', isDone);
         }
-      }
-      const pDoneCount = Object.keys(this.progress?.puzzlesSolved || {}).length;
-      const puzEl = this._el('menu-mode-puzzles');
-      if (puzEl) {
-        puzEl.innerHTML = `<span class="td-card-head"><span class="td-card-title">${t(lang, 'menu.mode_puzzles_t')}</span><span class="td-step-tag">${pDoneCount}/8</span></span><span class="td-card-desc">${t(lang, 'menu.mode_puzzles_d')}</span>`;
       }
 
       const rotDone = Math.min(5, Object.keys(this.progress?.completed || {}).length);
@@ -3908,9 +3901,23 @@ export class UIManager {
       const holdTooltipTxt = isAirDrone
         ? t(lang, 'recovery.drone_hold_sub')
         : t(lang, holdForecast.tooltipKey, holdForecast.tooltipParams || {});
-      const holdKey = isAirDrone
+      const unitTile = getTile(state, u.x, u.y);
+      const inStaticCover = Boolean(
+        !isAirDrone &&
+        (unitTile?.type === 'building' ||
+          unitTile?.type === 'ruins' ||
+          unitTile?.type === 'bunker' ||
+          unitTile?.type === 'trench')
+      );
+      const canEntrenchDefense = Boolean(
+        !isAirDrone &&
+        !def.staticObj &&
+        u.typeId !== 'supply_truck' &&
+        def.chassis !== 'naval'
+      );
+      const holdKey = !canEntrenchDefense
         ? (isHeld ? 'action.drone_hold_done' : 'action.drone_hold')
-        : (isHeld ? 'action.hold_done' : 'action.hold_position');
+        : (inStaticCover ? 'cbar.in_cover_end_turn' : (isHeld ? 'action.hold_done' : 'action.hold_position'));
       const baseHoldLabel = t(lang, holdKey);
       actions.push({
         id: 'hold_position',
@@ -4252,6 +4259,10 @@ export class UIManager {
     this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
     this._el('sb-player-count').textContent = String(aliveP.length);
     this._el('sb-enemy-title').textContent = t(lang, 'hud.enemy_army');
+    const colDmgEl = this._el('roster-col-dmg');
+    if (colDmgEl) colDmgEl.textContent = t(lang, 'roster.col_dmg');
+    const colApEl = this._el('roster-col-ap');
+    if (colApEl) colApEl.textContent = t(lang, 'roster.col_ap');
 
     const pList = this._el('player-roster');
     pList.innerHTML = '';
@@ -4284,7 +4295,7 @@ export class UIManager {
       const dmgBadge =
         !def.staticObj && !isSupplyAuto && (def.damage || 0) > 0
           ? `<span class="roster-dmg-pill" title="${t(lang, 'roster.dmg_tip', { dmg: def.damage })}">⚔ ${def.damage}</span>`
-          : '';
+          : `<span class="roster-dmg-spacer" aria-hidden="true"></span>`;
       const apBadge = def.staticObj
         ? ''
         : isSupplyAuto
@@ -5376,12 +5387,6 @@ export class UIManager {
         return;
       }
       this._openScenarioWithNewbieGuard('free_battle');
-    });
-    this._el('menu-mode-puzzles')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this._el('training-drawer')?.classList.add('hidden');
-      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
-      this.handlers.onOpenPuzzles?.();
     });
     this._el('menu-mode-hangar')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
