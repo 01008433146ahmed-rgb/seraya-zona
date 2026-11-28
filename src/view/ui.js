@@ -488,10 +488,11 @@ export class UIManager {
     pill.className = `tone-${tone}`;
     pill.classList.remove('hidden');
     const wRect = wrap.getBoundingClientRect();
-    const pw = pill.offsetWidth || 220;
-    const ph = pill.offsetHeight || 24;
-    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) - pw * 0.5));
-    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) - ph - 38));
+    const pw = pill.offsetWidth || 32;
+    const ph = pill.offsetHeight || 20;
+    // RC4.9: Offset compact warning icon away from tile center so it never visually obscures the clicked cell
+    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) + 16));
+    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) - ph - 18));
     pill.style.left = `${Math.round(left)}px`;
     pill.style.top = `${Math.round(top)}px`;
   }

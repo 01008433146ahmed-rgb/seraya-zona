@@ -348,7 +348,7 @@ export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angl
 export const HIGH_OVERVIEW_PITCH_RAD = 0.802851; // 46.0° high tactical altitude angle
 export const DEFAULT_TACTICAL_DIST = 27.8; // Step 9: +18% wider base combat distance so southern grid edge stays unclipped at turn start!
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
-export const MAX_TACTICAL_DIST = 90.0; // Expanded (+21.6%) wheel zoom-out ceiling for full dual-flank tactical overview!
+export const MAX_TACTICAL_DIST = 122.0; // RC4.9: Expanded (+35%) wheel zoom-out ceiling for full-sector Satellite/Mortar overview!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
 
 export const BUILDING_CUTAWAY_HEIGHT = 0.45; // XCOM-style ground-floor wall contour height (meters)
@@ -1256,7 +1256,7 @@ export class TacticalCamera3D {
    */
   getZoomFactor(useGoal = false) {
     const d = useGoal ? (this.goalDistance || this.distance || 24.0) : (this.distance || 24.0);
-    return clamp(24.0 / Math.max(5.5, d), 0.26, 3.6);
+    return clamp(24.0 / Math.max(5.5, d), 0.18, 3.6);
   }
 
   /**
@@ -1301,7 +1301,7 @@ export class TacticalCamera3D {
       this.goalDistance = clamp(this.goalDistance, 6.8, 12.5);
     } else if (mode === 'high') {
       this.goalPitch = HIGH_OVERVIEW_PITCH_RAD; // ~46° high overview
-      this.goalDistance = clamp(this.goalDistance, 38.0, 64.0);
+      this.goalDistance = clamp(this.goalDistance, 38.0, 84.0);
     } else {
       this.goalPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical angle
       this.goalDistance = clamp(this.homeDistance || DEFAULT_TACTICAL_DIST, 26.0, 44.0);

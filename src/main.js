@@ -3625,32 +3625,10 @@ export class GameLoop {
           params: { x: sp0.x, y: sp0.y },
           isTurningPoint: true
         });
-        this.renderer?.spawnFloatingText?.(sp0.x, sp0.y, t(langNow, 'banner.enemy_reserve'), '#f97316', 0, 2400);
-        this.renderer?.showTacticalAlert?.(
-          t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y }),
-          'danger',
-          3200,
-          { preserveCoords: true, maxDurationMs: 3400 }
-        );
-        this.renderer?.spawnReservePing?.(
-          sp0.x,
-          sp0.y,
-          3800,
-          t(langNow, 'banner.enemy_reserve_pin', { x: sp0.x, y: sp0.y })
-        );
-        this.renderer?.glideTo?.(this.state, sp0.x, sp0.y, 320);
-        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
-        const bannerEl = document.getElementById('enemy-turn-banner');
-        if (bannerEl) {
-          bannerEl.textContent = t(langNow, 'banner.enemy_reserve_coords', { x: sp0.x, y: sp0.y });
-          bannerEl.classList.remove('hidden');
-        }
+        // RC4.9: Keep reserve arrival in log cleanly without cluttering battlefield with `РЕЗЕРВ ВРАГА` pins/banners.
         try {
           this.ui.updateHud(this.state, this.uiState);
         } catch (_) {}
-        const fastReserve = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
-        await sleep(fastReserve ? 10 : 1200);
-        if (this._matchSession !== session || !this.inGame || !this.state) return;
       }
       AIController.resetAiQueue(this.state);
 
@@ -6869,8 +6847,8 @@ export class GameLoop {
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
       } else if (this.uiState.beginnerMode && hs && !hs.safe) {
-        const enemyLbl = hs.threatEnemyName || t(s.lang, 'unit.tnk.name');
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.under_fire', { enemy: enemyLbl }), 'danger');
+        // RC4.9: Compact non-blocking danger icon badge instead of bulky red text plaque covering the tile!
+        this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
       } else {
         this.ui.updateHoverWarning(0, 0, '');
       }

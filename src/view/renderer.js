@@ -3467,7 +3467,7 @@ export class Renderer {
       return;
     }
     const oldZoom = this.zoom;
-    const newZoom = clamp(oldZoom * factor, 0.56, 2.4);
+    const newZoom = clamp(oldZoom * factor, 0.38, 2.4);
     if (Math.abs(newZoom - oldZoom) < 0.0001) return;
 
     if (Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
@@ -5075,8 +5075,8 @@ export class Renderer {
         markerStats.visibleAllies++;
       }
 
-      // RC4.8: High-contrast garrison cell border (red for enemy, cyan-blue for ally) + rooftop silhouette backdrop + leader pin
-      if (isBldg && !uiState.cinemaDemoActive) {
+      // RC4.8/RC4.9: High-contrast garrison cell border (red for enemy, cyan-blue for ally) — omitted on Field HQ
+      if (isBldg && u.typeId !== 'hq_bunker' && !uiState.cinemaDemoActive) {
         const halfG = 0.47;
         const bRec = this.renderer3d._buildingCutMap?.get?.(`${u.x},${u.y}`);
         const garLift = tile.type === 'ruins'
@@ -6380,32 +6380,33 @@ export class Renderer {
           const hasOw = owRaysDrawn > 0 || owList.length > 0;
           const hasHeavy = drawList.some((w) => w.isHeavy);
           const count = drawList.length;
+          // RC4.9: Compact non-blocking micro-badge offset off-center instead of bulky red banner covering the tile!
           if (hasOw) {
-            owTooltipRendered = t(lang, 'telemetry.overwatch_warn');
-            fanBannerRendered = t(lang, hasHeavy ? 'telemetry.fan_ow_heavy_danger' : 'telemetry.fan_ow_danger', { count });
+            owTooltipRendered = `◎ ${count}`;
+            fanBannerRendered = `◎ ${count}`;
           } else {
-            fanBannerRendered = t(lang, hasHeavy ? 'telemetry.fan_heavy_danger' : 'telemetry.fan_danger', { count });
+            fanBannerRendered = `⚠ ${count}`;
           }
 
-          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(fanBannerRendered).width + 20));
-          const th = 24;
+          ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+          const tw = Math.ceil(ctx.measureText(fanBannerRendered).width + 12);
+          const th = 18;
           pushTextPlate({
             id: 'fan_banner',
             kind: 'fan_banner',
             priority: 93,
             zOrder: 28,
-            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
-            y: clamp(hSp.y - 40, 56, this.viewH - th - 12),
+            x: clamp(Math.round(hSp.x + 14), 8, this.viewW - tw - 8),
+            y: clamp(Math.round(hSp.y - 34), 56, this.viewH - th - 12),
             w: tw,
             h: th,
-            radius: 6,
-            lineWidth: 1.6,
+            radius: 4,
+            lineWidth: 1.3,
             text: fanBannerRendered,
-            bg: hasOw ? 'rgba(92, 10, 14, 0.96)' : (hasHeavy ? 'rgba(84, 22, 10, 0.96)' : 'rgba(67, 24, 8, 0.95)'),
+            bg: hasOw ? 'rgba(92, 10, 14, 0.90)' : (hasHeavy ? 'rgba(84, 22, 10, 0.90)' : 'rgba(67, 24, 8, 0.88)'),
             border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
             fg: hasOw ? '#fecaca' : '#ffedd5',
-            font: 'bold 12px system-ui, -apple-system, sans-serif'
+            font: '800 10.5px system-ui, -apple-system, sans-serif'
           });
         }
         // RC4.2: Removed redundant green "Сектор чист" (`telemetry.sector_clear`) plaque on safe tiles!
@@ -6452,97 +6453,8 @@ export class Renderer {
         // RC4.2: Removed redundant green "За бронёй (+35%, без засады)" (`telemetry.armor_shield`) hover plaque!
       }
     }
-    // Step 2 & 6.3 Counter-Battery Signatures (`cbSignatures`): Orange Pulsing Diamond + `ЗАСЕЧКА ЗАЛПА`
-    // with instant-read hover subtitle `Отсюда стрелял враг из тумана` (EN: `MUZZLE FLASH` / `Enemy fired from fog`)!
-    let cbDiamondsDrawn = 0;
-    if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0) {
-      const curTurnCb = state.turn || 1;
-      const cbLbl = t(lang, 'telemetry.cb_signature');
-      const cbSub = t(lang, 'telemetry.cb_signature_sub');
-      const cbPulse = 0.65 + 0.35 * Math.sin(timeSec * 6.5);
-      ctx.save();
-      for (let ci = 0; ci < state.cbSignatures.length; ci++) {
-        const cs = state.cbSignatures[ci];
-        if (!cs || cs.team === 'player' || curTurnCb > (cs.expiresTurn ?? curTurnCb)) continue;
-        if (!isInBounds(state, cs.x, cs.y)) continue;
-        const sp = this.renderer3d.projectTileToScreen(state, cs.x, cs.y, 1.35);
-        if (!sp || !sp.visible) continue;
-        cbDiamondsDrawn++;
-        const isCbHovered = Boolean(state.hoverTile && state.hoverTile.x === cs.x && state.hoverTile.y === cs.y);
-        const r = (isCbHovered ? 13 : 11) + cbPulse * 3.5;
-        ctx.beginPath();
-        ctx.moveTo(sp.x, sp.y - r);
-        ctx.lineTo(sp.x + r, sp.y);
-        ctx.lineTo(sp.x, sp.y + r);
-        ctx.lineTo(sp.x - r, sp.y);
-        ctx.closePath();
-        ctx.fillStyle = `rgba(234, 88, 12, ${(0.34 + 0.28 * cbPulse).toFixed(2)})`;
-        ctx.strokeStyle = `rgba(251, 146, 60, ${(0.80 + 0.20 * cbPulse).toFixed(2)})`;
-        ctx.lineWidth = isCbHovered ? 2.6 : 2.2;
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const titleW = Math.ceil(ctx.measureText(cbLbl).width);
-        if (isCbHovered) {
-          cbHoverTooltipRendered = `${cbLbl}: ${cbSub}`;
-          ctx.font = '600 10px system-ui, -apple-system, sans-serif';
-          const subW = Math.ceil(ctx.measureText(cbSub).width);
-          const tw = Math.min(this.viewW - 24, Math.max(titleW, subW) + 18);
-          const th = 34;
-          overlayPlates.push({
-            id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
-            kind: 'cb_label',
-            priority: 95,
-            zOrder: 28,
-            canHide: false,
-            x: clamp(Math.round(sp.x - tw * 0.5), 10, this.viewW - tw - 10),
-            y: clamp(Math.round(sp.y - r - th - 6), 54, this.viewH - th - 44),
-            w: tw,
-            h: th,
-            draw(c, rx, ry) {
-              c.save();
-              c.fillStyle = 'rgba(67, 20, 7, 0.97)';
-              roundRectPath(c, rx, ry, tw, th, 5);
-              c.fill();
-              c.strokeStyle = '#fb923c';
-              c.lineWidth = 1.6;
-              c.stroke();
-              c.textAlign = 'center';
-              c.textBaseline = 'top';
-              c.font = '800 10.5px system-ui, -apple-system, sans-serif';
-              c.fillStyle = '#ffedd5';
-              c.fillText(cbLbl, rx + tw * 0.5, ry + 4, tw - 10);
-              c.font = '600 10px system-ui, -apple-system, sans-serif';
-              c.fillStyle = '#fed7aa';
-              c.fillText(cbSub, rx + tw * 0.5, ry + 18, tw - 10);
-              c.restore();
-            }
-          });
-        } else {
-          const tw = titleW + 14;
-          const th = 18;
-          pushTextPlate({
-            id: `cb_sig_${cs.x}_${cs.y}_${ci}`,
-            kind: 'cb_label',
-            priority: 83,
-            zOrder: 22,
-            x: Math.round(sp.x - tw * 0.5),
-            y: Math.round(sp.y - r - th - 4),
-            w: tw,
-            h: th,
-            radius: 4,
-            lineWidth: 1.3,
-            text: cbLbl,
-            bg: 'rgba(67, 20, 7, 0.94)',
-            border: '#fb923c',
-            fg: '#ffedd5',
-            font: '800 10.5px system-ui, -apple-system, sans-serif'
-          });
-        }
-      }
-      ctx.restore();
-    }
+    // RC4.9: Counter-Battery `ЗАСЕЧКА ЗАЛПА` map diamond & plaque removed from battlefield overlay.
+    const cbDiamondsDrawn = 0;
 
     // Step 4: Isolated Fixed Top EW Status Banner (strictly decoupled from AABB plate obstacles so
     // enemy tank/APC badges NEVER get pushed upward on long stems when selecting radio/fiber FPV!)
@@ -6584,151 +6496,14 @@ export class Renderer {
       }
     }
 
-    // 1c-pre. Procedural Pulsing Mobile Reserve Arrival Ping + Contrasting Canvas Label + Off-Screen Enemy Edge Markers
-    let reservePingActive = false;
-    let reservePingLabel = '';
+    // RC4.9: `РЕЗЕРВ ВРАГА` arrival pings & persistent flank edge markers removed from map overlay.
+    const reservePingActive = false;
+    const reservePingLabel = '';
     if (this._reservePings && this._reservePings.length > 0) {
-      const nextPings = [];
-      for (let i = 0; i < this._reservePings.length; i++) {
-        const rp = this._reservePings[i];
-        rp.elapsed += dtMs;
-        if (rp.elapsed >= rp.duration) continue;
-        nextPings.push(rp);
-        reservePingActive = true;
-        const pSp = this.renderer3d.projectTileToScreen(state, rp.x, rp.y, 0.28);
-        if (!pSp || !pSp.visible) continue;
-        const pFrac = clamp(rp.elapsed / Math.max(1, rp.duration), 0, 1);
-        const fade = pFrac > 0.8 ? clamp((1 - pFrac) / 0.2, 0, 1) : 1.0;
-        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 12);
-        ctx.save();
-        ctx.globalAlpha = fade;
-        // Expanding high-contrast tactical alert rings on reserve entry point
-        for (let ring = 0; ring < 3; ring++) {
-          const phase = (timeSec * 1.45 + ring * 0.33) % 1.0;
-          const rx = 16 + phase * 52;
-          const ry = rx * 0.56;
-          ctx.strokeStyle = ring === 0
-            ? `rgba(239, 68, 68, ${(1 - phase) * 0.98})`
-            : `rgba(251, 146, 60, ${(1 - phase) * 0.96})`;
-          ctx.lineWidth = 3.2 - phase * 1.4;
-          ctx.beginPath();
-          ctx.ellipse(pSp.x, pSp.y, rx, ry, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        // Vertical flare beacon & center anchor dot
-        const grad = ctx.createLinearGradient(pSp.x, pSp.y - 54, pSp.x, pSp.y);
-        grad.addColorStop(0, 'rgba(249, 115, 22, 0)');
-        grad.addColorStop(1, `rgba(239, 68, 68, ${0.85 * pulse})`);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(pSp.x, pSp.y - 54);
-        ctx.lineTo(pSp.x, pSp.y);
-        ctx.stroke();
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.arc(pSp.x, pSp.y, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Contrasting canvas overlay callout label routed through AABB plate solver
-        const pinLabel = rp.label || t(state?.lang || 'ru', 'banner.enemy_reserve_pin', { x: rp.x, y: rp.y });
-        reservePingLabel = pinLabel;
-        ctx.font = '800 12px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(pinLabel).width;
-        const pw = Math.ceil(tw + 20);
-        const ph = 24;
-        const px = clamp(Math.round(pSp.x - pw * 0.5), 10, Math.max(10, this.viewW - pw - 10));
-        const py = clamp(Math.round(pSp.y - 68), 52, Math.max(52, this.viewH - ph - 48));
-        pushTextPlate({
-          id: `reserve_ping_${rp.x}_${rp.y}_${i}`,
-          kind: 'reserve_ping_label',
-          priority: 87,
-          zOrder: 25,
-          x: px,
-          y: py,
-          w: pw,
-          h: ph,
-          alpha: fade,
-          radius: 5,
-          lineWidth: 1.8,
-          text: pinLabel,
-          bg: 'rgba(69, 10, 10, 0.94)',
-          border: `rgba(251, 146, 60, ${(0.85 + 0.15 * pulse).toFixed(2)})`,
-          fg: '#fef08a',
-          font: '800 12px system-ui, -apple-system, sans-serif'
-        });
-        ctx.restore();
-      }
-      this._reservePings = nextPings;
+      this._reservePings = [];
     }
-
-    // 1c-flank. Step 9 & RC3: Persistent 1-turn `РЕЗЕРВ ВРАГА` sector-edge marker on flank entry!
-    // Strictly suppressed while the initial arrival ping (`reservePingActive`) is on screen so two red plaques NEVER duplicate!
-    let reserveFlankMarkerVisible = false;
-    let reserveFlankMarkerLabel = '';
-    if (
-      !reservePingActive &&
-      !uiState.cinemaDemoActive &&
-      !state.over &&
-      state.reserveTriggered &&
-      Array.isArray(state.reserveSpawnCoords) &&
-      state.reserveSpawnCoords.length > 0 &&
-      (state.turn || 1) <= (state.reserveTriggerTurn || 0) + 1
-    ) {
-      const sp0 = state.reserveSpawnCoords[0];
-      if (sp0 && isInBounds(state, sp0.x, sp0.y)) {
-        const edgeSp = this.renderer3d.projectTileToScreen(state, sp0.x, sp0.y, 0.9);
-        const fPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
-        const edgeTxt = t(lang, 'banner.enemy_reserve_edge');
-        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
-        const ew = Math.ceil(ctx.measureText(edgeTxt).width + 22);
-        const eh = 24;
-        const padL = 16;
-        const padR = Math.max(padL, this.viewW - ew - 16);
-        const padT = 56;
-        const padB = Math.max(padT, this.viewH - eh - 56);
-        let ex = padL;
-        let ey = padT;
-        if (edgeSp && edgeSp.visible) {
-          ex = clamp(Math.round(edgeSp.x - ew * 0.5), padL, padR);
-          ey = clamp(Math.round(edgeSp.y - eh - 18), padT, padB);
-        } else {
-          // Pin to corresponding flank edge of the viewport (left / right / top)
-          const mapW = state.width || 18;
-          if (sp0.x <= 2) {
-            ex = padL;
-            ey = clamp(Math.round(this.viewH * 0.34), padT, padB);
-          } else if (sp0.x >= mapW - 3) {
-            ex = padR;
-            ey = clamp(Math.round(this.viewH * 0.34), padT, padB);
-          } else {
-            ex = clamp(Math.round(this.viewW * 0.5 - ew * 0.5), padL, padR);
-            ey = padT;
-          }
-        }
-        reserveFlankMarkerVisible = true;
-        reserveFlankMarkerLabel = edgeTxt;
-        pushTextPlate({
-          id: `reserve_flank_edge_${sp0.x}_${sp0.y}`,
-          kind: 'reserve_flank_edge',
-          priority: 96,
-          zOrder: 27,
-          canHide: false,
-          x: ex,
-          y: ey,
-          w: ew,
-          h: eh,
-          alpha: 0.97,
-          radius: 5,
-          lineWidth: 2.0,
-          text: edgeTxt,
-          bg: 'rgba(110, 14, 18, 0.96)',
-          border: `rgba(251, 146, 60, ${(0.82 + 0.18 * fPulse).toFixed(2)})`,
-          fg: '#fef08a',
-          font: '800 11.5px system-ui, -apple-system, sans-serif'
-        });
-      }
-    }
+    const reserveFlankMarkerVisible = false;
+    const reserveFlankMarkerLabel = '';
 
     // Off-screen visible enemy / reachable target edge markers (clickable to pan without zoom change!)
     this._edgeEnemyMarkers = [];
@@ -8438,19 +8213,8 @@ export class Renderer {
     };
 
     const playerUnits = getAliveUnits(state, 'player');
-    const playerHq = playerUnits.find((u) => u.typeId === 'hq_bunker');
 
-    // 1. HQ supply perimeter zone (R=5) with transparent interior (alpha 0.08) + crisp outer contour
-    if ((showAll || selIsHq) && playerHq) {
-      drawSupplyZone(
-        playerHq.x,
-        playerHq.y,
-        5,
-        'rgba(56, 189, 248, 0.72)',
-        'rgba(56, 189, 248, 0.08)',
-        true
-      );
-    }
+    // RC4.9: Removed decorative blue R=5 perimeter zone ring around allied Field HQ.
 
     // 2. Supply Truck distribution zone (3-tile cyan/blue dashed ring) + blue "НУЖЕН БК" badges
     const trucksToShow = showAll

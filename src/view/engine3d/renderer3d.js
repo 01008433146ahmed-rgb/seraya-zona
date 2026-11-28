@@ -2946,21 +2946,7 @@ export class Renderer3D {
       batch.addBox(sx, chevY - 0.14, sz, 0.10, 0.28, 0.10, amberBright, { heat: 0.85 });
     }
 
-    // Step 2 Counter-Battery Signatures (`cbSignatures`): Procedural Orange Diamond visible through Fog of War!
-    if (cbSigs.length > 0 && !uiState.cinemaDemoActive) {
-      const curTurnCb = state.turn || 1;
-      const orangeCol = [1.0, 0.48, 0.08];
-      const amberCol = [1.0, 0.76, 0.22];
-      for (let i = 0; i < cbSigs.length; i++) {
-        const cs = cbSigs[i];
-        if (!cs || cs.team === 'player' || curTurnCb > (cs.expiresTurn ?? curTurnCb)) continue;
-        if (!isInBounds(state, cs.x, cs.y)) continue;
-        const [cx, cy, cz] = tileToWorld3D(cs.x, cs.y, getElevation(state, cs.x, cs.y));
-        batch.appendBuilder(buildTileOverlayQuad(cx, cy + 0.24, cz, S * 0.86, orangeCol, 1, 0.34, 0.98));
-        batch.addBox(cx, cy + 1.25, cz, 0.42, 0.42, 0.42, orangeCol, { rotY: 0.785, rotZ: 0.785, heat: 0.95 });
-        batch.addBox(cx, cy + 1.25, cz, 0.24, 0.24, 0.24, amberCol, { rotY: 0.785, rotZ: 0.785, heat: 1.0 });
-      }
-    }
+    // RC4.9: Counter-Battery Signatures (`cbSignatures`) 3D diamond suppressed to keep battlefield clean.
 
     // 4. Enemy threat overlay (Hatched Crimson) when Threat Map toggle is ON
     if (uiState.showThreatMap && uiState.threatMap) {
@@ -4803,13 +4789,15 @@ export class Renderer3D {
         drawStronghold3d(b.gx, b.gy, side, roofY, (anchor.ox || 0) * 0.65, (anchor.oz || 0) * 0.65);
       }
 
-      // 2) Fortified district / Strongpoint bunkers (`bunker` tiles & `hq_bunker` nodes)
+      // 2) Fortified district / Strongpoint bunkers (`bunker` tiles & enemy `hq_bunker` / `for` nodes)
+      // RC4.9: Omit decorative cyan perimeter/beacon rings around allied Field HQ (`player` `hq_bunker`).
       for (let gy = 0; gy < state.height; gy++) {
         for (let gx = 0; gx < state.width; gx++) {
           if (drawnStrongholdKeys.has(`${gx},${gy}`)) continue;
           if (!revealAll && fog?.[gy]?.[gx] === 1) continue;
           const tl = state.grid[gy]?.[gx];
           const occ = getUnitAt(state, gx, gy);
+          if (occ && occ.alive && occ.team === 'player' && occ.typeId === 'hq_bunker') continue;
           const isHqNode = Boolean(occ && occ.alive && (occ.typeId === 'hq_bunker' || occ.typeId === 'for'));
           if (tl?.type !== 'bunker' && !isHqNode) continue;
           const side = resolveOccSide(gx, gy);
@@ -5897,16 +5885,16 @@ export class Renderer3D {
 
     // (Cut-supply roadside clutter removed; supply status is cleanly shown inside right-side Unit Card!)
 
-    // 3. Subtle pulsing tactical radio LED beacon over friendly HQ Bunkers & Supply Trucks (GPU sprite, ZERO cubes!)
+    // 3. Subtle pulsing tactical radio LED beacon over friendly Supply Trucks (RC4.9: omitted on Field HQ)
     if (this.vfx && !isFlir) {
       const units = state.units || [];
       const pulse = 0.45 + 0.55 * Math.sin(timeSec * 4.5);
       for (let i = 0; i < units.length; i++) {
         const u = units[i];
         if (!u || !u.alive || u.team !== 'player') continue;
-        if (u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck') continue;
+        if (u.typeId !== 'supply_truck') continue;
         const [wx, wy, wz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
-        this.vfx.emitFrameBillboard(wx, wy + (u.typeId === 'hq_bunker' ? 1.52 : 1.05), wz, 0.24, 2, 0.18, 0.92, 0.52, 0.65 * pulse, 0, true);
+        this.vfx.emitFrameBillboard(wx, wy + 1.05, wz, 0.24, 2, 0.18, 0.92, 0.52, 0.65 * pulse, 0, true);
       }
     }
 

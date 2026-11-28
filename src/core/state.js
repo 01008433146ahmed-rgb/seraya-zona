@@ -486,6 +486,11 @@ export function deserializeState(json) {
 export function syncTimeOfDay(state) {
   if (!state) return { changed: false, prev: 'day', next: 'day' };
   const prev = state.timeOfDay || 'day';
+  const fixedTod = state.scenario?.fixedTimeOfDay || (state.scenarioId === 'bakhmut' ? 'day' : null);
+  if (fixedTod && TIME_OF_DAY[fixedTod]) {
+    state.timeOfDay = fixedTod;
+    return { changed: prev !== fixedTod, prev, next: fixedTod };
+  }
   const startPhase = state.scenario?.defaultTimeOfDay || 'day';
   const next = getTimeOfDayForTurn(state.turn || 1, startPhase);
   state.timeOfDay = next;

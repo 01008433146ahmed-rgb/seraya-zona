@@ -299,10 +299,10 @@ async function main() {
     assert.equal(uiFixes.markerWhenAllRevealed, null, 'Recon waypoint marker must NOT draw when revealCount === 0');
     assert.equal(uiFixes.waypointWithFog, null, 'RC4.7: Yellow recon waypoint must stay null on combat maps');
     assert.equal(uiFixes.markerWithFog, null, 'RC4.7: Yellow recon waypoint marker must stay null on combat maps');
-    assert.equal(uiFixes.duringPingSnap.reservePingActive, true, 'Reserve arrival ping must be active during spawn');
-    assert.equal(uiFixes.duringPingSnap.reserveFlankMarkerVisible, false, 'Reserve flank-edge plaque must NOT duplicate while arrival ping is active');
-    assert.equal(uiFixes.afterPingSnap.reservePingActive, false, 'Arrival ping should be inactive after expiry');
-    assert.equal(uiFixes.afterPingSnap.reserveFlankMarkerVisible, true, 'Single 1-turn flank-edge marker must show after arrival ping fades');
+    assert.equal(uiFixes.duringPingSnap.reservePingActive, false, 'RC4.9: Reserve arrival ping must be suppressed on map');
+    assert.equal(uiFixes.duringPingSnap.reserveFlankMarkerVisible, false, 'RC4.9: Reserve flank-edge plaque must be suppressed on map');
+    assert.equal(uiFixes.afterPingSnap.reservePingActive, false, 'RC4.9: Arrival ping must remain suppressed');
+    assert.equal(uiFixes.afterPingSnap.reserveFlankMarkerVisible, false, 'RC4.9: Flank-edge marker must remain suppressed');
 
     // 3. RC3.1 Rate-Limit & Local-First Autosave Audit (mocked VKWebAppStorageSet):
     //    - In-battle _autosaveActiveMatch() writes locally ONLY (0 VKWebAppStorageSet bursts)

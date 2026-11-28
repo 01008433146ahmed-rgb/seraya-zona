@@ -770,8 +770,9 @@ async function main() {
     assert.ok(/ПРЕГРАДА/i.test(node3.blockedRuinsBlk), `Expected blocked reason with ПРЕГРАДА on blocked ruins, got "${node3.blockedRuinsBlk}"`);
     assert.ok(/Занято союзником/i.test(node3.allyOccupiedTip), `Expected "Занято союзником" on ally unit, got "${node3.allyOccupiedTip}"`);
     assert.equal(node3.allyBlockedTip, '', `Friendly unit must NEVER show red blocked tooltip, got "${node3.allyBlockedTip}"`);
-    assert.ok(node3.cbRu.includes('ЗАСЕЧКА ЗАЛПА') && node3.cbRu.includes('Отсюда стрелял враг из тумана'), `Unexpected RU CB hover: "${node3.cbRu}"`);
-    assert.ok(node3.cbEn.includes('MUZZLE FLASH') && node3.cbEn.includes('Enemy fired from fog'), `Unexpected EN CB hover: "${node3.cbEn}"`);
+    // RC4.9: Counter-battery `ЗАСЕЧКА ЗАЛПА` markers are suppressed on the map
+    assert.equal(node3.cbRu, '', `RC4.9: Expected CB marker suppressed in RU, got "${node3.cbRu}"`);
+    assert.equal(node3.cbEn, '', `RC4.9: Expected CB marker suppressed in EN, got "${node3.cbEn}"`);
     assert.ok(!node3.hqBudgetRuZero.includes('+0') && /^\d+\/\d+\s+ОЧ$/.test(node3.hqBudgetRuZero), `Expected clean RU HQ budget without (+0/ход), got "${node3.hqBudgetRuZero}"`);
     assert.ok(/\(\+10\/ход\)/.test(node3.hqBudgetRuPos), `Expected (+10/ход) when perTurn===10, got "${node3.hqBudgetRuPos}"`);
     assert.ok(/Не хватает ОЧ \(нужно 45, есть 25\)/.test(node3.hqLowArtRu), `Expected clear RU low-SP text, got "${node3.hqLowArtRu}"`);
@@ -943,9 +944,9 @@ async function main() {
     assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Defend button tooltip, got "${node4Step9.holdBtnTooltip}"`);
     assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Defend button after moving, got "${node4Step9.holdBtnZero}"`);
     assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
-    assert.equal(node4Step9.dbgReserve1.visible, true, 'Expected 1-turn enemy reserve flank edge marker visible');
-    assert.ok(/РЕЗЕРВ ВРАГА/.test(node4Step9.dbgReserve1.label), `Expected "РЕЗЕРВ ВРАГА" label, got "${node4Step9.dbgReserve1.label}"`);
-    assert.equal(node4Step9.dbgReserveExpired, false, 'Enemy reserve flank edge marker must expire after 1 turn');
+    // RC4.9: Enemy reserve flank edge markers (`РЕЗЕРВ ВРАГА`) are suppressed on the map
+    assert.equal(node4Step9.dbgReserve1.visible, false, 'RC4.9: Enemy reserve flank edge marker must be suppressed');
+    assert.equal(node4Step9.dbgReserveExpired, false, 'RC4.9: Enemy reserve flank edge marker must stay suppressed');
 
     // 5. RC3.8 Mandatory Regression: FPV (Radio & Fiber) unit badges stay visible (>0),
     //    reachable move tile stays clickable & moves FPV even with enemy in range + fire mode armed,
@@ -1658,17 +1659,15 @@ async function main() {
       const menuOptsHasClutter = forbiddenOptsRe.test(settingsModalText);
       const menuOptsHasRawI18nKey = /\b(?:hud|settings|set)\.[a-z0-9_]+/i.test(settingsModalText);
       const menuOptsHasSliders = Boolean(document.getElementById('set-master-vol') && document.getElementById('set-radio-vol'));
-      // RC4.8: Smart HQ and Auto-Cycle toggles removed from Settings; Advisor toggle remains!
+      // RC4.9: Settings modal keeps strictly audio/radio sliders + language (omits Smart HQ, Auto-Cycle, Advisor, and Animation Speed!)
       const menuOptsHasToggles = Boolean(
         !document.getElementById('set-autocycle-btn') &&
         !document.getElementById('set-smart-hq-btn') &&
-        document.getElementById('set-guide-btn')
+        !document.getElementById('set-guide-btn') &&
+        !document.getElementById('set-spd-1') &&
+        !document.getElementById('set-spd-15')
       );
-      document.getElementById('set-spd-15')?.click();
-      await wait4();
       const speedAfter15 = loop.uiState.animSpeed;
-      document.getElementById('set-spd-1')?.click();
-      await wait4();
       const speedAfter1 = loop.uiState.animSpeed;
       document.getElementById('set-close-btn')?.click();
       await wait4();
@@ -1717,10 +1716,9 @@ async function main() {
     assert.equal(node8Rc41.menuOptsHasRawI18nKey, false, 'Main menu Options modal must NOT leak raw i18n keys like hud.mute_off');
     assert.equal(node8Rc41.inBattleOptsHasClutter, false, 'In-battle Options (#cmd-more-panel) must NOT contain removed clutter toggles');
     assert.equal(node8Rc41.menuOptsHasSliders, true, 'Options modal must expose audio & radio volume sliders');
-    assert.equal(node8Rc41.menuOptsHasToggles, true, 'RC4.8 Options modal must expose advisor toggle and omit removed Smart HQ / Auto-Cycle toggles');
-    assert.equal(node8Rc41.inBattleOptsHasSpeed, true, 'In-battle Options must expose animation speed controls');
-    assert.equal(node8Rc41.speedAfter15, 1.5, `Animation speed after clicking 1.5x must be 1.5, got ${node8Rc41.speedAfter15}`);
-    assert.equal(node8Rc41.speedAfter1, 1, `Animation speed after clicking 1x must be 1, got ${node8Rc41.speedAfter1}`);
+    assert.equal(node8Rc41.menuOptsHasToggles, true, 'RC4.9 Options modal must omit Smart HQ, Auto-Cycle, Advisor & Animation Speed');
+    assert.equal(node8Rc41.inBattleOptsHasSpeed, false, 'RC4.9 In-battle Options must omit animation speed controls');
+    assert.equal(node8Rc41.speedAfter1, 1, `Default animation speed must stay 1, got ${node8Rc41.speedAfter1}`);
     assert.equal(node8Rc41.hasCombatLogEl, false, 'Bottom HUD must NOT contain #combat-log-wrap (ЖУРНАЛ БОЯ / ЭФИР)');
     assert.equal(node8Rc41.hasCombatLogText, false, 'Bottom HUD must NOT render ЖУРНАЛ БОЯ / ЭФИР text');
     assert.equal(node8Rc41.hasCutawayBtnEl, false, 'Map corner camera controls must NOT contain house cutaway icon (#btn-cam3d-cutaway)');
@@ -2898,6 +2896,213 @@ async function main() {
     assert.equal(rc48VictoryCheck.hasCommentLine, false, `RC4.8: MVP card must NOT show bottom comment line, got "${rc48VictoryCheck.mvpCardText}"`);
     assert.equal(rc48VictoryCheck.hasKillsStat, true, `RC4.8: MVP card must keep Уничтожено целей · Вскрыто узлов, got "${rc48VictoryCheck.mvpCardText}"`);
     await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc48_victory_clean_card.png') });
+
+    // 14. RC4.9 Final Verification Suite + 3 Control Screenshots (1280x720):
+    //     - Main menu CTA button shows `В БОЙ / БЫСТРЫЙ СТАРТ` (EN: `QUICK START`, NO `ОПЕРАЦИЯ: БАХМУТ`)
+    //     - Clean Settings modal omits `Тактические советы штаба` and `Скорость анимации`
+    //     - Bakhmut locks daylight (`day`) on Turn 5+ (no dusk/night switch), while Lesson 3 keeps `night`
+    //     - Expanded max zoom-out ceiling (`MAX_TACTICAL_DIST >= 118`), clean map (no blue HQ rings, no CB/Reserve markers)
+    //     - Clicking a tile under enemy fire / ambush is NOT blocked and moves the unit cleanly
+    //     - AAR stats stay strictly on 1 single line (`white-space: nowrap`) and MVP card omits `Вскрыто узлов`
+    const rc49MenuAndSettings = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { clearActiveMatch } = await import('/src/view/storage.js');
+      loop.returnToMenu();
+      clearActiveMatch();
+      loop.ui.renderTitleScreen();
+      await wait4();
+      const ctaSubRu = document.getElementById('menu-campaign-sub')?.textContent?.trim() || '';
+      const ctaFullRu = document.getElementById('menu-route-bakhmut')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+      const ctaSubEn = document.getElementById('menu-campaign-sub')?.textContent?.trim() || '';
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+
+      document.getElementById('menu-settings-btn')?.click();
+      await wait4();
+      const setModalText = document.getElementById('settings-modal')?.textContent || '';
+      const hasTacticalAdvisor = Boolean(document.getElementById('set-guide-btn')) || /тактические советы|тактика и помощь|tactical advisor/i.test(setModalText);
+      const hasAnimSpeed = Boolean(document.getElementById('set-spd-1') || document.getElementById('set-animspeed-label')) || /скорость анимации|animation speed/i.test(setModalText);
+      const hudMoreText = document.getElementById('cmd-more-panel')?.textContent || '';
+      const hasRemovedInHud = Boolean(document.getElementById('btn-guide-toggle') || document.getElementById('hud-spd-1')) || /скорость анимации|тактические советы/i.test(hudMoreText);
+      return { ctaSubRu, ctaFullRu, ctaSubEn, hasTacticalAdvisor, hasAnimSpeed, hasRemovedInHud };
+    });
+    console.log('[step6.3] 14A. RC4.9 Quick Start Menu & Clean Settings:', JSON.stringify(rc49MenuAndSettings));
+    assert.equal(rc49MenuAndSettings.ctaSubRu, 'БЫСТРЫЙ СТАРТ', `RC4.9: Expected БЫСТРЫЙ СТАРТ on В БОЙ button, got "${rc49MenuAndSettings.ctaSubRu}"`);
+    assert.ok(!/операция:\s*бахмут/i.test(rc49MenuAndSettings.ctaFullRu), `RC4.9: В БОЙ button must NOT duplicate ОПЕРАЦИЯ: БАХМУТ, got "${rc49MenuAndSettings.ctaFullRu}"`);
+    assert.equal(rc49MenuAndSettings.ctaSubEn, 'QUICK START', `RC4.9: Expected QUICK START in EN, got "${rc49MenuAndSettings.ctaSubEn}"`);
+    assert.equal(rc49MenuAndSettings.hasTacticalAdvisor, false, 'RC4.9: Settings must NOT contain Тактические советы штаба');
+    assert.equal(rc49MenuAndSettings.hasAnimSpeed, false, 'RC4.9: Settings must NOT contain Скорость анимации');
+    assert.equal(rc49MenuAndSettings.hasRemovedInHud, false, 'RC4.9: In-battle Options must NOT contain advisor or animation speed');
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc49_menu_and_settings.png') });
+
+    const rc49BakhmutCheck = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      const { syncTimeOfDay } = await import('/src/core/state.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { MAX_TACTICAL_DIST } = await import('/src/view/engine3d/math3d.js');
+      document.getElementById('set-close-btn')?.click();
+      await wait6();
+
+      // Verify Lesson 3 still starts in night mode!
+      loop.startMatch({
+        scenarioId: 'tut_3_night_hq',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait6();
+      const l3TimeOfDay = loop.state.timeOfDay;
+
+      // Launch Bakhmut and advance to Turn 5 & Turn 9 -> MUST remain 'day' (no dusk/night)!
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait6();
+      const s = loop.state;
+      s.turn = 5;
+      syncTimeOfDay(s);
+      const bakhmutTurn5Tod = s.timeOfDay;
+      UnitManager.startTeamTurn(s, 'player');
+      const bakhmutTurn5AfterStart = s.timeOfDay;
+      s.turn = 9;
+      syncTimeOfDay(s);
+      const bakhmutTurn9Tod = s.timeOfDay;
+      s.turn = 5;
+
+      // Inject CB signature + reserve flank trigger -> verify 0 CB/reserve markers rendered!
+      s.cbSignatures = [{ x: 8, y: 5, team: 'enemy', expiresTurn: s.turn + 1 }];
+      s.reserveTriggered = true;
+      s.reserveTriggerTurn = s.turn;
+      s.reserveSpawnCoords = [{ uid: 998, typeId: 'tnk', x: 0, y: 3 }];
+
+      // Test non-blocking danger/ambush move click: place frontline squad adjacent to a reachable tile under visible enemy fire & overwatch!
+      loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      const mover = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      const watcher = s.units.find((u) => u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'tnk'));
+      let dangerPillText = '';
+      let dangerPillPointerEvents = '';
+      let movedUnderFire = false;
+      if (mover && watcher) {
+        // Clear a clean open corridor on row 8 for deterministic test
+        const mx = 6, my = 9;
+        const tx = 6, ty = 8;
+        const wx = 6, wy = 6;
+        for (const [cx, cy] of [[mx, my], [tx, ty], [6, 7], [wx, wy]]) {
+          s.grid[cy][cx].type = 'road';
+          s.elevation[cy][cx] = 0;
+          s.fog.player[cy][cx] = 0;
+          for (const other of s.units) {
+            if (other.alive && other.uid !== mover.uid && other.uid !== watcher.uid && other.x === cx && other.y === cy) {
+              other.x = Math.max(0, cx - 2);
+            }
+          }
+        }
+        mover.x = mx; mover.y = my; mover.ap = 4; mover.moved = false; mover.acted = false;
+        watcher.x = wx; watcher.y = wy; watcher.spotted = true; watcher.ammo = 5; watcher.overwatch = true; watcher.overwatchLeft = 1;
+        loop.selectUnitById(mover.uid, { noCamera: true });
+        s.hoverTile = { x: tx, y: ty };
+        loop._updateHoverContext();
+        await wait6();
+        const pillEl = document.getElementById('hover-warn-pill');
+        dangerPillText = pillEl?.textContent?.trim() || '';
+        dangerPillPointerEvents = pillEl ? getComputedStyle(pillEl).pointerEvents : 'none';
+        // Click directly on tile (tx, ty) under fire/ambush -> MUST move immediately without blocking!
+        loop._handleMapClick(tx, ty, 640, 360);
+        await wait6();
+        movedUnderFire = mover.x === tx && mover.y === ty;
+      }
+
+      // Zoom camera out to maximum tactical overview to verify expanded zoom ceiling + clean daytime Bakhmut screenshot!
+      const cam = loop.renderer.renderer3d.camera;
+      cam.setUserCameraDistance(130.0);
+      cam.centerOnTile(Math.floor(s.width * 0.5), Math.floor(s.height * 0.5), 0, true);
+      cam.snapToGoal(loop.renderer.renderer3d.viewW || 866, loop.renderer.renderer3d.viewH || 676);
+      await wait6();
+      await wait6();
+      const maxZoomDistReached = Number(cam.distance.toFixed(1));
+      const dbgOv = { ...(window.__gzDebugOverlay || {}) };
+
+      return {
+        MAX_TACTICAL_DIST,
+        maxZoomDistReached,
+        l3TimeOfDay,
+        bakhmutTurn5Tod,
+        bakhmutTurn5AfterStart,
+        bakhmutTurn9Tod,
+        cbDiamondsDrawn: dbgOv.cbDiamondsDrawn ?? 0,
+        reserveFlankVisible: Boolean(dbgOv.reserveFlankMarkerVisible),
+        dangerPillText,
+        dangerPillPointerEvents,
+        movedUnderFire
+      };
+    });
+    console.log('[step6.3] 14B. RC4.9 Bakhmut Zoom, Daylight, Clean Map & Non-Blocking Ambush:', JSON.stringify(rc49BakhmutCheck));
+    assert.ok(rc49BakhmutCheck.MAX_TACTICAL_DIST >= 118, `RC4.9: Expected expanded MAX_TACTICAL_DIST >= 118, got ${rc49BakhmutCheck.MAX_TACTICAL_DIST}`);
+    assert.ok(rc49BakhmutCheck.maxZoomDistReached >= 118, `RC4.9: Expected camera zoom-out >= 118, got ${rc49BakhmutCheck.maxZoomDistReached}`);
+    assert.equal(rc49BakhmutCheck.l3TimeOfDay, 'night', `RC4.9: Lesson 3 must remain night, got ${rc49BakhmutCheck.l3TimeOfDay}`);
+    assert.equal(rc49BakhmutCheck.bakhmutTurn5Tod, 'day', `RC4.9: Bakhmut Turn 5 must remain day, got ${rc49BakhmutCheck.bakhmutTurn5Tod}`);
+    assert.equal(rc49BakhmutCheck.bakhmutTurn5AfterStart, 'day', `RC4.9: Bakhmut Turn 5 startTeamTurn must remain day, got ${rc49BakhmutCheck.bakhmutTurn5AfterStart}`);
+    assert.equal(rc49BakhmutCheck.bakhmutTurn9Tod, 'day', `RC4.9: Bakhmut Turn 9 must remain day, got ${rc49BakhmutCheck.bakhmutTurn9Tod}`);
+    assert.equal(rc49BakhmutCheck.cbDiamondsDrawn, 0, 'RC4.9: CB diamonds must be 0 on map');
+    assert.equal(rc49BakhmutCheck.reserveFlankVisible, false, 'RC4.9: Reserve flank marker must be hidden on map');
+    assert.equal(rc49BakhmutCheck.dangerPillPointerEvents, 'none', 'RC4.9: Danger warning pill must have pointer-events: none');
+    assert.ok(!/опасно:\s*клетка под прицелом/i.test(rc49BakhmutCheck.dangerPillText), `RC4.9: Danger pill must be compact icon, got "${rc49BakhmutCheck.dangerPillText}"`);
+    assert.equal(rc49BakhmutCheck.movedUnderFire, true, 'RC4.9: Clicking tile under enemy fire/ambush must move squad cleanly without blocking');
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc49_bakhmut_zoom_clean.png') });
+
+    // 14C. Defeat / AAR screen layout check: single-line stats + NO `Вскрыто узлов`
+    const rc49AarCheck = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const mvpUnit = s.units.find((u) => u.team === 'player' && u.typeId === 'tnk') || s.units.find((u) => u.team === 'player');
+      if (mvpUnit) {
+        mvpUnit.kills = 4;
+        mvpUnit.veteranRank = 1;
+      }
+      s.over = true;
+      s.winner = 'enemy';
+      s.turn = 12;
+      s.stats.playerKills = 8;
+      s.stats.enemyKills = 6;
+      s.stats.playerDamage = 1485;
+      loop.ui.showGameOver(s, { unitBreachStats: new Map([[mvpUnit?.uid, ['unit.ew.name', 'unit.tnk.name']]]) });
+      await wait4();
+      const summaryEl = document.querySelector('#go-stats .aar-dry-summary');
+      const rect = summaryEl?.getBoundingClientRect();
+      const cs = summaryEl ? getComputedStyle(summaryEl) : null;
+      const summaryText = summaryEl?.textContent?.trim() || '';
+      const mvpStatText = document.getElementById('aar-mvp-stat')?.textContent?.trim() || '';
+      const hasNodesWord = /вскрыто узлов|nodes breached/i.test(mvpStatText);
+      const isSingleLine = Boolean(rect && rect.height > 0 && rect.height <= 26);
+      return {
+        summaryText,
+        summaryHeight: rect ? Math.round(rect.height) : 0,
+        whiteSpace: cs?.whiteSpace || '',
+        isSingleLine,
+        mvpStatText,
+        hasNodesWord
+      };
+    });
+    console.log('[step6.3] 14C. RC4.9 Single-Line AAR Stats & Clean MVP:', JSON.stringify(rc49AarCheck));
+    assert.equal(rc49AarCheck.whiteSpace, 'nowrap', `RC4.9: .aar-dry-summary must have white-space: nowrap, got "${rc49AarCheck.whiteSpace}"`);
+    assert.equal(rc49AarCheck.isSingleLine, true, `RC4.9: AAR stats row must stay strictly single-line (height=${rc49AarCheck.summaryHeight}px)`);
+    assert.equal(rc49AarCheck.hasNodesWord, false, `RC4.9: MVP card must NOT show Вскрыто узлов, got "${rc49AarCheck.mvpStatText}"`);
+    assert.ok(/^Уничтожено целей:\s*\d+$/.test(rc49AarCheck.mvpStatText), `RC4.9: Expected strictly "Уничтожено целей: N", got "${rc49AarCheck.mvpStatText}"`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc49_aar_single_line.png') });
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

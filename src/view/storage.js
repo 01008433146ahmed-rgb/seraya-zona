@@ -291,9 +291,8 @@ function sanitizeProfile(raw) {
       out.settings.moveCamMode = s.moveCamMode;
     }
     if (typeof s.smartHqAuto === 'boolean') out.settings.smartHqAuto = s.smartHqAuto;
-    if (s.animSpeed === 1 || s.animSpeed === 1.5 || s.animSpeed === 2) {
-      out.settings.animSpeed = s.animSpeed;
-    }
+    // RC4.9: Standard 1x animation speed default (speed toggle removed from Settings UI)
+    out.settings.animSpeed = 1;
     if (s.buildingCutawayMode === 'auto' || s.buildingCutawayMode === 'always_low' || s.buildingCutawayMode === 'full') {
       out.settings.buildingCutawayMode = s.buildingCutawayMode;
     }
