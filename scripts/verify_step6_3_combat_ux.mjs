@@ -37,7 +37,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const RESEARCH_DIR = path.join(ROOT_DIR, '.research');
 fs.mkdirSync(RESEARCH_DIR, { recursive: true });
 
-const URL = 'http://127.0.0.1:8765/';
+const URL = process.env.GZ_TEST_URL || 'http://127.0.0.1:8765/';
 
 async function waitFrames(page, n = 4) {
   await page.evaluate(
@@ -2370,7 +2370,7 @@ async function main() {
     assert.equal(node11Rc46.bakhmutPickups, 0, `Expected 0 map pickups in Bakhmut, got ${node11Rc46.bakhmutPickups}`);
     assert.equal(node11Rc46.truckSkippedInQueue, true, 'Supply Truck must be permanently skipped in manual Tab cycle');
     assert.ok(/авто|auto/i.test(node11Rc46.autoPillText), `Expected Auto badge on Supply Truck in roster, got "${node11Rc46.autoPillText}"`);
-    assert.ok(node11Rc46.dmgPillsCount >= 5, `Expected base damage pills in player roster, got ${node11Rc46.dmgPillsCount}`);
+    assert.equal(node11Rc46.dmgPillsCount, 0, `RC4.13: Player roster must NOT render damage pills, got ${node11Rc46.dmgPillsCount}`);
     assert.equal(node11Rc46.reconApAfterScan, node11Rc46.reconApBeforeScan - 1, `Recon scan must cost exactly 1 AP (${node11Rc46.reconApBeforeScan} -> ${node11Rc46.reconApAfterScan})`);
     assert.equal(node11Rc46.reconKeepsFocusAfterScan, true, 'Recon Drone must retain focus while AP > 0 after scan');
     assert.equal(node11Rc46.rosterClickRecentered, true, 'Clicking already-selected unit in roster must re-center camera');
@@ -2531,9 +2531,9 @@ async function main() {
     assert.equal(rc47BattleCheck.bakhmutReconMarker, null, 'Bakhmut must have NO yellow recon marker');
     assert.equal(rc47BattleCheck.satCharges, 4, 'HQ Spy Satellite must have 4 charges');
     assert.equal(rc47BattleCheck.satCost, 15, 'HQ Spy Satellite must cost 15 SP');
-    assert.equal(rc47BattleCheck.colDmgRu, 'УРОН', `Expected RU roster header УРОН, got "${rc47BattleCheck.colDmgRu}"`);
+    assert.equal(rc47BattleCheck.colDmgRu, '', `RC4.13: Roster УРОН column header must be removed, got "${rc47BattleCheck.colDmgRu}"`);
     assert.equal(rc47BattleCheck.colApRu, 'ОД', `Expected RU roster header ОД, got "${rc47BattleCheck.colApRu}"`);
-    assert.equal(rc47BattleCheck.colDmgEn, 'DMG', `Expected EN roster header DMG, got "${rc47BattleCheck.colDmgEn}"`);
+    assert.equal(rc47BattleCheck.colDmgEn, '', `RC4.13: Roster DMG column header must be removed, got "${rc47BattleCheck.colDmgEn}"`);
     assert.equal(rc47BattleCheck.colApEn, 'AP', `Expected EN roster header AP, got "${rc47BattleCheck.colApEn}"`);
     assert.ok(!/ожидание/i.test(rc47BattleCheck.droneHoldBtnRu) && /завершить ход/i.test(rc47BattleCheck.droneHoldBtnRu), `Drone [G] button must say Завершить ход (not Ожидание), got "${rc47BattleCheck.droneHoldBtnRu}"`);
     assert.deepEqual(rc47BattleCheck.idleWithOnlyTruck, [], `Supply Truck must NEVER appear in idle squad check, got ${JSON.stringify(rc47BattleCheck.idleWithOnlyTruck)}`);

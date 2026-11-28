@@ -4258,8 +4258,6 @@ export class UIManager {
     this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
     this._el('sb-player-count').textContent = String(aliveP.length);
     this._el('sb-enemy-title').textContent = t(lang, 'hud.enemy_army');
-    const colDmgEl = this._el('roster-col-dmg');
-    if (colDmgEl) colDmgEl.textContent = t(lang, 'roster.col_dmg');
     const colApEl = this._el('roster-col-ap');
     if (colApEl) colApEl.textContent = t(lang, 'roster.col_ap');
 
@@ -4291,10 +4289,6 @@ export class UIManager {
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
-      const dmgBadge =
-        !def.staticObj && !isSupplyAuto && (def.damage || 0) > 0
-          ? `<span class="roster-dmg-pill" title="${t(lang, 'roster.dmg_tip', { dmg: def.damage })}">⚔ ${def.damage}</span>`
-          : `<span class="roster-dmg-spacer" aria-hidden="true"></span>`;
       const apBadge = def.staticObj
         ? ''
         : isSupplyAuto
@@ -4311,7 +4305,6 @@ export class UIManager {
           <span class="roster-dot" style="background:${dotColor}"></span>
           <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
           <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
-          ${dmgBadge}
           ${apBadge}
         `;
       }

@@ -10568,9 +10568,9 @@ button, select {
 }
 
 #sidebar .roster-hp {
-  width: 34px !important;
+  width: 42px !important;
   height: 5px !important;
-  flex: 0 0 34px;
+  flex: 0 0 42px;
 }
 
 .roster-col-head {
@@ -10594,38 +10594,14 @@ button, select {
 }
 
 .roster-col-hp {
-  flex: 0 0 34px;
+  flex: 0 0 42px;
   text-align: center;
-}
-
-.roster-col-dmg {
-  flex: 0 0 40px;
-  text-align: center;
-  color: rgba(253, 230, 138, 0.88);
 }
 
 .roster-col-ap {
   flex: 0 0 34px;
   text-align: center;
   color: rgba(110, 231, 183, 0.88);
-}
-
-.roster-dmg-spacer {
-  flex: 0 0 40px;
-}
-
-.roster-dmg-pill {
-  flex: 0 0 40px;
-  font-size: 10px;
-  font-weight: 800;
-  padding: 1px 3px;
-  border-radius: 3px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  color: #fde68a;
-  white-space: nowrap;
-  letter-spacing: 0.01em;
-  text-align: center;
 }
 
 .roster-ap-pill {
