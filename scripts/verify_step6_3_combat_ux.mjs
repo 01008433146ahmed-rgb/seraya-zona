@@ -543,7 +543,7 @@ async function main() {
     assert.ok(node2A.occludedTileOutlinesDrawn >= 1, `Expected occludedTileOutlinesDrawn >= 1 in full mode, got ${node2A.occludedTileOutlinesDrawn}`);
     assert.equal(node2A.occludedHasSelected, true, 'Selected occluded unit must draw projected roof outline in full mode');
 
-    // 4. Node 2B: Step 7.2 Strict User Zoom Preservation on 82mm Mortar (`30 -> 30`, `42 -> 42`, `88 -> 88`) + Anti-Overlap Red Plaques!
+    // 4. Node 2B: RC4.12 Ranged Overview Zoom on 82mm Mortar (`30 -> >=50`, `42 -> >=50`, `88 -> 88 -> 88`, restore on non-ranged) + Anti-Overlap Red Plaques!
     const node2B = await page.evaluate(async () => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -555,20 +555,22 @@ async function main() {
       const ass = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
       const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
 
-      // Case 1: User at 30.0 -> selecting Mortar strictly preserves 30.0 (NO auto-zoom out!)
+      // Case 1: User at 30.0 -> selecting Mortar smoothly zooms OUT to overview distance (>= 50.0) without overwriting userCameraDistance!
       cam.setUserCameraDistance(30.0);
       cam.snapToGoal(vw, vh);
       loop._tactState.mode = 'flexible';
       loop.selectUnitById(mor.uid);
       const distOnMortarFrom30 = Number(cam.goalDistance.toFixed(2));
+      loop.selectUnitById(ass.uid);
+      const distRestoredOnAss = Number(cam.goalDistance.toFixed(2));
 
-      // Case 2: User at 42.0 -> selecting Mortar strictly preserves 42.0!
+      // Case 2: User at 42.0 -> selecting Mortar smoothly zooms OUT to overview distance (>= 50.0)!
       cam.setUserCameraDistance(42.0);
       cam.snapToGoal(vw, vh);
       loop.selectUnitById(mor.uid);
       const distOnMortarFrom42 = Number(cam.goalDistance.toFixed(2));
 
-      // Case 3: User manually zoomed out to 88.0 -> selecting Mortar & cycling keeps 88.0 -> 88.0 -> 88.0!
+      // Case 3: User manually zoomed out to 88.0 -> selecting Mortar & cycling keeps 88.0 -> 88.0 -> 88.0 (NEVER zooms in)!
       cam.setUserCameraDistance(88.0);
       cam.snapToGoal(vw, vh);
       loop.selectUnitById(ass.uid);
@@ -617,6 +619,7 @@ async function main() {
 
       return {
         distOnMortarFrom30,
+        distRestoredOnAss,
         distOnMortarFrom42,
         distOnAssFrom88,
         distOnMortarFrom88,
@@ -626,9 +629,10 @@ async function main() {
         verbCheck
       };
     });
-    console.log('[step6.3] 2B. Mortar Strict Zoom Preservation, Anti-Overlap Plaques & Recovery Verbs:', JSON.stringify(node2B));
-    assert.ok(Math.abs(node2B.distOnMortarFrom30 - 30.0) <= 0.1, `Expected 30.0 preserved on mortar, got ${node2B.distOnMortarFrom30}`);
-    assert.ok(Math.abs(node2B.distOnMortarFrom42 - 42.0) <= 0.1, `Expected 42.0 preserved on mortar, got ${node2B.distOnMortarFrom42}`);
+    console.log('[step6.3] 2B. Mortar Ranged Overview Zoom, Anti-Overlap Plaques & Recovery Verbs:', JSON.stringify(node2B));
+    assert.ok(node2B.distOnMortarFrom30 >= 50.0, `RC4.12: Expected mortar overview zoom >= 50.0 from 30.0, got ${node2B.distOnMortarFrom30}`);
+    assert.ok(Math.abs(node2B.distRestoredOnAss - 30.0) <= 0.1, `RC4.12: Expected user zoom 30.0 restored on assault, got ${node2B.distRestoredOnAss}`);
+    assert.ok(node2B.distOnMortarFrom42 >= 50.0, `RC4.12: Expected mortar overview zoom >= 50.0 from 42.0, got ${node2B.distOnMortarFrom42}`);
     assert.ok(Math.abs(node2B.distOnAssFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on ass, got ${node2B.distOnAssFrom88}`);
     assert.ok(Math.abs(node2B.distOnMortarFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on mortar, got ${node2B.distOnMortarFrom88}`);
     assert.ok(Math.abs(node2B.distAfterTabFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved after Tab, got ${node2B.distAfterTabFrom88}`);
@@ -768,7 +772,7 @@ async function main() {
 
     assert.equal(node3.blockedRuinsCover, '', `Blocked ruins must NOT show cover tooltip, got "${node3.blockedRuinsCover}"`);
     assert.ok(/ПРЕГРАДА/i.test(node3.blockedRuinsBlk), `Expected blocked reason with ПРЕГРАДА on blocked ruins, got "${node3.blockedRuinsBlk}"`);
-    assert.ok(/Занято союзником/i.test(node3.allyOccupiedTip), `Expected "Занято союзником" on ally unit, got "${node3.allyOccupiedTip}"`);
+    assert.ok(/Клетка занята:/i.test(node3.allyOccupiedTip), `RC4.12: Expected "Клетка занята:" on ally unit, got "${node3.allyOccupiedTip}"`);
     assert.equal(node3.allyBlockedTip, '', `Friendly unit must NEVER show red blocked tooltip, got "${node3.allyBlockedTip}"`);
     // RC4.9: Counter-battery `ЗАСЕЧКА ЗАЛПА` markers are suppressed on the map
     assert.equal(node3.cbRu, '', `RC4.9: Expected CB marker suppressed in RU, got "${node3.cbRu}"`);
@@ -3272,6 +3276,237 @@ async function main() {
     assert.ok(rc410SteppeHighlights.moveCount >= 4, `RC4.10: Expected >=4 reachable move tiles for selected Steppe squad, got ${rc410SteppeHighlights.moveCount}`);
     assert.ok(rc410SteppeHighlights.groundVerts > 0, `RC4.10: Expected non-empty ground highlight VBO on Steppe, got ${rc410SteppeHighlights.groundVerts}`);
     await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc410_steppe_highlights_contrast.png') });
+
+    // 16. RC4.12 Playtest Fixes End-to-End Verification:
+    //     1) supply_truck strict priority for ammo===0 (fpv_fiber & mor first, never idles at base)
+    //     2) Mortar free movement onto passable contact-zone tiles (<= 2 from enemy, smartHqAuto=true -> zero block!)
+    //     3) Mortar overview camera zoom frames both mortar and available targets
+    //     4) Occluded ally behind tall building renders 3D x-ray silhouette + "Клетка занята: <unit>" / "Tile occupied: <unit>"
+    //     5) FPV trajectory apex & clearance strictly above tall buildings along flight corridor
+    //     6) Infantry LOS blocked by building shows "Нет линии огня (здание)" / "No line of sight (building)" + blocker tile
+    const rc412Check = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      const { planSafeAutoSupplyTurn, applySafeTruckResupply, evaluateSecondEchelonMove } = await import('/src/ui/tacticalDirector.js');
+      const { computeFpvFlightPose } = await import('/src/view/engine3d/math3d.js');
+      const { MapEngine } = await import('/src/core/map.js');
+
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'parity',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait6();
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      loop.uiState.smartHqAuto = true;
+
+      // 16.1: Supply truck strict ammo===0 priority (fpv_fiber > closer dry inf) & multi-turn delivery
+      const truck = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+      const fiber = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber');
+      const infDry = s.units.find((u) => u.alive && u.team === 'player' && (u.typeId === 'inf' || u.typeId === 'ass'));
+      let truckMovedTowardFiber = false;
+      let fiberAmmoRestored = false;
+      if (truck && fiber && infDry) {
+        // Place all allies at full ammo/HP first
+        for (const u of s.units) {
+          if (u.alive && u.team === 'player') {
+            if (u.maxAmmo != null) u.ammo = u.maxAmmo;
+            if (u.maxBattery != null) u.battery = u.maxBattery;
+            u.hp = u.maxHp;
+            u.hasWounded = false;
+          }
+        }
+        // Make distant fpv_fiber dry (ammo=0) AND closer infantry dry (ammo=0) -> truck MUST head toward fpv_fiber first!
+        truck.x = 14; truck.y = 11; truck.ap = truck.maxAp || 5; truck.acted = false; truck.supplyPool = 6; truck.resupplyCharges = 6;
+        infDry.x = 14; infDry.y = 12; infDry.ammo = 0; // distance 1 from truck!
+        fiber.x = 5; fiber.y = 12; fiber.ammo = 0; // distance 10 from truck!
+        // Ensure open road along row 11..12 so route is deterministic
+        for (let gx = 4; gx <= 15; gx++) {
+          if (s.grid[11]?.[gx]) s.grid[11][gx].type = 'road';
+          if (s.grid[12]?.[gx]) s.grid[12][gx].type = 'road';
+        }
+        const dStart = Math.abs(truck.x - fiber.x) + Math.abs(truck.y - fiber.y);
+        for (let step = 0; step < 5; step++) {
+          truck.ap = truck.maxAp || 5;
+          truck.acted = false;
+          const p = planSafeAutoSupplyTurn(s, truck, { rearSupplyAuto: true });
+          if (p.move) {
+            truck.x = p.move.x;
+            truck.y = p.move.y;
+            const dNow = Math.abs(truck.x - fiber.x) + Math.abs(truck.y - fiber.y);
+            if (dNow < dStart) truckMovedTowardFiber = true;
+          }
+          if (Array.isArray(p.resupplyTargets)) {
+            for (const tg of p.resupplyTargets) {
+              applySafeTruckResupply(s, truck, tg);
+            }
+          }
+          if ((fiber.ammo || 0) >= fiber.maxAmmo) {
+            fiberAmmoRestored = true;
+            break;
+          }
+        }
+      }
+
+      // 16.2: Mortar free movement into contact zone (<= 2 tiles from visible enemy) with smartHqAuto=true
+      const mor = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'mor');
+      const en = s.units.find((u) => u.alive && u.team === 'enemy');
+      let mortarGuardForbidden = true;
+      let mortarMovedIntoContact = false;
+      if (mor && en) {
+        for (const [cx, cy] of [[7, 9], [7, 8], [7, 7], [7, 6]]) {
+          s.grid[cy][cx].type = 'road';
+          s.elevation[cy][cx] = 0;
+          s.fog.player[cy][cx] = 0;
+          for (const other of s.units) {
+            if (other.alive && other.uid !== mor.uid && other.uid !== en.uid && other.x === cx && other.y === cy) {
+              other.x = Math.max(1, cx - 3);
+            }
+          }
+        }
+        mor.x = 7; mor.y = 9; mor.ap = mor.maxAp || 3; mor.moved = false; mor.acted = false;
+        en.x = 7; en.y = 6; en.spotted = true;
+        loop.selectUnitById(mor.uid, { noCamera: true });
+        loop._recomputeHighlights();
+        const chk = evaluateSecondEchelonMove(s, mor, 7, 8, { smartHqAuto: true });
+        mortarGuardForbidden = Boolean(chk.forbidden);
+        loop._handleMapClick(7, 8, 640, 360);
+        await wait6();
+        mortarMovedIntoContact = mor.x === 7 && mor.y === 8;
+      }
+
+      // 16.4: Occluded ally behind tall building -> 3D X-Ray draws >= 1 + EN "Tile occupied:" tooltip
+      const bldgs = r3d._buildings || [];
+      let xrayDrawsBehindBldg = 0;
+      let allyOccEn = '';
+      if (bldgs.length > 0 && infDry) {
+        const tallB = bldgs.find((b) => b && (b.fullHeight || 0) >= 2.2) || bldgs[0];
+        const uy = Math.max(0, tallB.gy - 1);
+        s.grid[uy][tallB.gx].type = 'road';
+        s.fog.player[uy][tallB.gx] = 0;
+        infDry.x = tallB.gx; infDry.y = uy;
+        loop.uiState.buildingCutawayMode = 'full';
+        loop.uiState.roofCutMode = 'full';
+        for (const b of bldgs) { b.wantCut = false; b.currentCut = 0; b.currentHeight = b.fullHeight; }
+        r3d.camera.setUserCameraDistance(28.0);
+        r3d.camera.goalYaw = 0;
+        r3d.camera.goalPitch = 0.52;
+        r3d.camera.centerOnTile(tallB.gx, tallB.gy, 0, true);
+        r3d.camera.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+        await wait6();
+        xrayDrawsBehindBldg = r3d._lastOccludedAllyXrayDraws || 0;
+
+        // Hover occupied ally tile in EN
+        if (mor) {
+          loop.selectUnitById(mor.uid, { noCamera: true });
+          loop.toggleLanguage();
+          s.hoverTile = { x: infDry.x, y: infDry.y };
+          loop._updateHoverContext();
+          await wait6();
+          allyOccEn = loop.renderer?._lastTelemetrySnapshot?.allyOccupiedTooltip || '';
+          loop.toggleLanguage();
+        }
+        loop.uiState.buildingCutawayMode = 'auto';
+        loop.uiState.roofCutMode = 'auto';
+      }
+
+      // 16.5: FPV trajectory apex & clearance above tall 5.5m building along corridor
+      const mockBuildings = [{ gx: 5, gy: 5, wx: 11.0, wy: 0, wz: 11.0, fullHeight: 5.5 }];
+      let fpvClearedAllSamples = true;
+      let fpvMinClearanceOverRoof = Infinity;
+      for (let i = 1; i <= 16; i++) {
+        const fp = i * 0.05; // 0.05 .. 0.80
+        const pose = computeFpvFlightPose({
+          fp,
+          startX: 11.0,
+          startY: 8.5,
+          startZ: 17.0,
+          impactPt: [11.0, 0.62, 5.0],
+          dirX: 0,
+          dirZ: -1,
+          rightX: 1,
+          rightZ: 0,
+          ty0: 0,
+          groundY: 0,
+          buildings: mockBuildings,
+          targetTile: { x: 5, y: 2 },
+          corridorRoofY: 5.5,
+          isVehicleTarget: true
+        });
+        if (!pose.clearedRoof) fpvClearedAllSamples = false;
+        const margin = pose.pos[1] - 5.5;
+        if (margin < fpvMinClearanceOverRoof) fpvMinClearanceOverRoof = margin;
+      }
+
+      // 16.6: Infantry LOS blocked by building within max range (3 tiles) -> RU/EN tooltip + blocker tile
+      let losTipRu = '';
+      let losTipEn = '';
+      let losBlockerKind = null;
+      const shooter = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'inf');
+      if (shooter && en) {
+        const sx = 8, sy = 9, bx = 8, by = 8, ex = 8, ey = 6; // dist = 3 (inside infantry range)
+        for (const [cx, cy] of [[sx, sy], [bx, by], [8, 7], [ex, ey]]) {
+          s.fog.player[cy][cx] = 0;
+          s.elevation[cy][cx] = 0;
+          for (const other of s.units) {
+            if (other.alive && other.uid !== shooter.uid && other.uid !== en.uid && other.x === cx && other.y === cy) {
+              other.x = Math.max(1, cx - 3);
+            }
+          }
+        }
+        s.grid[sy][sx].type = 'road';
+        s.grid[by][bx].type = 'building';
+        s.grid[7][8].type = 'road';
+        s.grid[ey][ex].type = 'road';
+        shooter.x = sx; shooter.y = sy; shooter.ap = 4; shooter.acted = false; shooter.attacked = false; shooter.ammo = shooter.maxAmmo || 4;
+        en.x = ex; en.y = ey; en.spotted = true;
+        loop.selectUnitById(shooter.uid, { noCamera: true });
+        loop._recomputeHighlights();
+        s.hoverTile = { x: ex, y: ey };
+        loop._updateHoverContext();
+        await wait6();
+        losTipRu = loop.renderer?._lastBlockedTooltip || '';
+        losBlockerKind = MapEngine.findLosBlocker(s, sx, sy, ex, ey)?.kind || null;
+        loop.toggleLanguage();
+        await wait6();
+        losTipEn = loop.renderer?._lastBlockedTooltip || '';
+        loop.toggleLanguage();
+        await wait6();
+      }
+
+      return {
+        truckMovedTowardFiber,
+        fiberAmmoRestored,
+        mortarGuardForbidden,
+        mortarMovedIntoContact,
+        xrayDrawsBehindBldg,
+        allyOccEn,
+        fpvClearedAllSamples,
+        fpvMinClearanceOverRoof: Number(fpvMinClearanceOverRoof.toFixed(2)),
+        losBlockerKind,
+        losTipRu,
+        losTipEn
+      };
+    });
+    console.log('[step6.3] 16. RC4.12 Playtest Fixes (Supply Priority, Mortar Free Move, X-Ray, FPV Arc, LOS):', JSON.stringify(rc412Check));
+    assert.equal(rc412Check.truckMovedTowardFiber, true, 'RC4.12 #1: Supply truck must immediately route toward ammo===0 fpv_fiber');
+    assert.equal(rc412Check.fiberAmmoRestored, true, 'RC4.12 #1: Supply truck must replenish fpv_fiber ammo to max');
+    assert.equal(rc412Check.mortarGuardForbidden, false, 'RC4.12 #2: Mortar move into contact zone must NOT be forbidden');
+    assert.equal(rc412Check.mortarMovedIntoContact, true, 'RC4.12 #2: Clicking passable contact-zone tile must move mortar immediately');
+    assert.ok(rc412Check.xrayDrawsBehindBldg >= 1, `RC4.12 #4: Expected occluded ally X-ray silhouette draws >= 1, got ${rc412Check.xrayDrawsBehindBldg}`);
+    assert.ok(/Tile occupied:/i.test(rc412Check.allyOccEn), `RC4.12 #4: Expected EN "Tile occupied:" tooltip, got "${rc412Check.allyOccEn}"`);
+    assert.equal(rc412Check.fpvClearedAllSamples, true, 'RC4.12 #5: FPV flight pose must clear 5.5m building roof on all corridor samples');
+    assert.ok(rc412Check.fpvMinClearanceOverRoof >= 1.5, `RC4.12 #5: Expected FPV roof clearance >= 1.5m, got ${rc412Check.fpvMinClearanceOverRoof}m`);
+    assert.equal(rc412Check.losBlockerKind, 'building', `RC4.12 #6: Expected LOS blocker kind === 'building', got ${rc412Check.losBlockerKind}`);
+    assert.equal(rc412Check.losTipRu, 'Нет линии огня (здание)', `RC4.12 #6: Expected RU LOS tooltip "Нет линии огня (здание)", got "${rc412Check.losTipRu}"`);
+    assert.equal(rc412Check.losTipEn, 'No line of sight (building)', `RC4.12 #6: Expected EN LOS tooltip "No line of sight (building)", got "${rc412Check.losTipEn}"`);
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

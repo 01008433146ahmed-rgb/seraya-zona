@@ -429,65 +429,14 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
   const isStandOff = ['mor', 'mrl', 'atg', 'fpv', 'fpv_fiber', 'bmb', 'aid'].includes(unitType.id);
   const isMud = state.weather === 'mud_thaw';
 
-  // RC4.8: Strict Supply Truck need classification:
-  //   Tier 0: ammo === 0 (completely dry!)
-  //   Tier 1: partial ammo or battery (< max) or immobilized
-  //   Tier 2: damaged HP (< maxHp) or wounded
-  //   null  : full ammo, full battery, full HP -> DO NOT MOVE (0 idle twitching!)
-  const getSupplyNeedTier = (ally) => {
-    if (!ally || !ally.alive || getUid(ally) === getUid(unit) || ally.typeId === 'supply_truck') return null;
-    const aType = getTypeDef(ally);
-    if (!aType || aType.staticObj) return null;
-    const isDryAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) <= 0;
-    if (isDryAmmo) return 0;
-    const needsAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
-    const needsBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
-    if (needsAmmo || needsBat || ally.status === 'immobilized') return 1;
-    const needsHp = (ally.maxHp || 0) > 0 && (ally.hp ?? ally.maxHp) < ally.maxHp;
-    if (needsHp || ally.hasWounded) return 2;
-    return null;
-  };
-
   // Find needy or wounded ally for supply truck, or armor cluster for EW
   let allyTarget = null;
   if (unitType.id === 'supply_truck') {
-    const needyList = [];
-    for (let i = 0; i < ownUnits.length; i++) {
-      const a = ownUnits[i];
-      const tier = getSupplyNeedTier(a);
-      if (tier !== null) {
-        needyList.push({ unit: a, tier, dist: manhattanDist(unit.x, unit.y, a.x, a.y) });
-      }
-    }
-    // Zero needy allies -> stay calmly in place (0 idle 1-tile oscillation!)
-    if (needyList.length === 0) return null;
-    needyList.sort((a, b) => (a.tier - b.tier) || (a.dist - b.dist) || (getUid(a.unit) - getUid(b.unit)));
-    allyTarget = needyList[0].unit;
     const resupplyR = unitType.supplyRadius || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
-    if (manhattanDist(unit.x, unit.y, allyTarget.x, allyTarget.y) <= resupplyR) {
-      return null; // Already within resupply radius — stay put and resupply!
-    }
-    // Route along shortest passable path toward allyTarget (strictly reducing path distance!)
-    const curPath = MapEngine.findPath?.(state, unit, allyTarget.x, allyTarget.y, { ignoreTargetOccupant: true });
-    const curPathLen = Array.isArray(curPath) && curPath.length > 0 ? curPath.length : manhattanDist(unit.x, unit.y, allyTarget.x, allyTarget.y);
-    let bestTruckStep = null;
-    let bestTruckDist = curPathLen;
-    let bestTruckCost = Infinity;
-    for (let i = 0; i < reachable.length; i++) {
-      const cand = reachable[i];
-      const tile = getTile(state, cand.x, cand.y);
-      if (tile?.mineOwner === oppTeam && tile.mineDetectedBy?.includes(team)) continue;
-      const dToTarget = manhattanDist(cand.x, cand.y, allyTarget.x, allyTarget.y);
-      const pRem = dToTarget <= resupplyR
-        ? dToTarget * 0.5
-        : (MapEngine.findPath?.(state, { ...unit, x: cand.x, y: cand.y }, allyTarget.x, allyTarget.y, { ignoreTargetOccupant: true })?.length ?? (dToTarget + 1));
-      if (pRem < bestTruckDist - 1e-6 || (Math.abs(pRem - bestTruckDist) <= 1e-6 && (cand.cost || 0) < bestTruckCost)) {
-        bestTruckDist = pRem;
-        bestTruckCost = cand.cost || 0;
-        bestTruckStep = cand;
-      }
-    }
-    return bestTruckStep;
+    const plan = planCoreAutoSupplyTurn(state, unit, { resupplyRadius: resupplyR });
+    if (!plan || !plan.move) return null;
+    const matched = reachable.find((r) => r.x === plan.move.x && r.y === plan.move.y);
+    return matched || plan.move;
   } else if (unitType.id === 'ew') {
     const armor = ownUnits.filter((u) => {
       const ut = getTypeDef(u);
@@ -824,21 +773,20 @@ function runStage1(state, q, diff) {
       const r = tType.supplyRadius || 2;
       const inRangeNeedy = ownUnits
         .map((ally) => {
-          if (getUid(ally) === truckUid || ally.typeId === 'supply_truck') return null;
-          const aDef = getTypeDef(ally);
-          if (!aDef || aDef.staticObj) return null;
+          const prio = getAutoSupplyPriority(ally, truckUid);
+          if (!prio) return null;
           const dist = manhattanDist(truck.x, truck.y, ally.x, ally.y);
           if (dist > r) return null;
-          const dryAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) <= 0;
-          const needsAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
-          const needsBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
-          const needsHp = (ally.maxHp || 0) > 0 && (ally.hp ?? ally.maxHp) < ally.maxHp;
-          if (!dryAmmo && !needsAmmo && !needsBat && !needsHp && !ally.hasWounded && ally.status !== 'immobilized') return null;
-          const tier = dryAmmo ? 0 : (needsAmmo || needsBat || ally.status === 'immobilized') ? 1 : 2;
-          return { ally, tier, dist };
+          return { ally, prio, dist };
         })
         .filter(Boolean)
-        .sort((a, b) => (a.tier - b.tier) || (a.dist - b.dist) || (getUid(a.ally) - getUid(b.ally)));
+        .sort(
+          (a, b) =>
+            (a.prio.tier - b.prio.tier) ||
+            (a.prio.subRank - b.prio.subRank) ||
+            (a.dist - b.dist) ||
+            (getUid(a.ally) - getUid(b.ally))
+        );
       const needy = inRangeNeedy[0]?.ally || null;
 
       if (!needy) {
@@ -3596,10 +3544,430 @@ export function computeBestPlayerMove(state) {
   return buildValidatedCoreFallbackAdvice(state);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// RC4.12 CORE DETERMINISTIC AUTO-SUPPLY TRUCK PLANNER (100% pure src/core/)
+// Strict priority:
+//   Tier 0: ammo === 0 AND (fpv_fiber | mor) — highest priority!
+//   Tier 1: ammo === 0 (any other combat unit, by proximity)
+//   Tier 2: partial ammo/battery (< max) or immobilized
+//   Tier 3: damaged HP (< maxHp) or wounded
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function getAutoSupplyPriority(ally, truckUid = null) {
+  if (!ally || !ally.alive || ally.embarkedInId != null) return null;
+  if (truckUid != null && getUid(ally) === truckUid) return null;
+  if (ally.typeId === 'supply_truck') return null;
+  const aDef = getTypeDef(ally);
+  if (!aDef || aDef.staticObj) return null;
+
+  const curAmmo = ally.ammo ?? ally.maxAmmo;
+  const dryAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && curAmmo <= 0;
+  const lowAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && curAmmo < ally.maxAmmo;
+  const lowBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
+  const damagedHp = (ally.maxHp || 0) > 0 && (ally.hp ?? ally.maxHp) < ally.maxHp;
+  const needsMed = Boolean(ally.hasWounded);
+  const immobilized = ally.status === 'immobilized';
+
+  if (!dryAmmo && !lowAmmo && !lowBat && !damagedHp && !needsMed && !immobilized) {
+    return null;
+  }
+
+  const subRank =
+    ally.typeId === 'fpv_fiber' ? 0 :
+    ally.typeId === 'mor' ? 1 :
+    ally.typeId === 'fpv' ? 2 :
+    (ally.typeId === 'atg' || ally.typeId === 'mrl') ? 3 : 4;
+
+  let tier = 3;
+  if (dryAmmo) {
+    tier = (ally.typeId === 'fpv_fiber' || ally.typeId === 'mor') ? 0 : 1;
+  } else if (lowAmmo || lowBat || immobilized) {
+    tier = 2;
+  }
+
+  return {
+    tier,
+    subRank,
+    dryAmmo,
+    lowAmmo,
+    lowBat,
+    damagedHp,
+    needsMed,
+    immobilized
+  };
+}
+
+export function buildTruckDistanceFieldToTarget(state, truck, targetX, targetY, resupplyRadius = 3) {
+  const W = state?.width || 18;
+  const H = state?.height || 14;
+  const dist = new Float64Array(W * H);
+  dist.fill(Infinity);
+  if (!state || !truck) return dist;
+
+  const visited = new Uint8Array(W * H);
+  const team = truck.team || 'player';
+  const truckUid = getUid(truck);
+  const open = [];
+
+  for (let gy = Math.max(0, targetY - resupplyRadius); gy <= Math.min(H - 1, targetY + resupplyRadius); gy++) {
+    for (let gx = Math.max(0, targetX - resupplyRadius); gx <= Math.min(W - 1, targetX + resupplyRadius); gx++) {
+      if (manhattanDist(gx, gy, targetX, targetY) > resupplyRadius) continue;
+      const stepC = MapEngine.getMoveCost(state, truck, gx, gy);
+      if (!Number.isFinite(stepC)) continue;
+      const idx = gy * W + gx;
+      dist[idx] = 0;
+      open.push(idx);
+    }
+  }
+  if (open.length === 0 && isInBounds(state, targetX, targetY)) {
+    const tIdx = targetY * W + targetX;
+    dist[tIdx] = 0;
+    open.push(tIdx);
+  }
+
+  let steps = 0;
+  const maxSteps = W * H * 4;
+  while (open.length > 0 && steps++ < maxSteps) {
+    let bestPos = 0;
+    let bestD = dist[open[0]];
+    for (let i = 1; i < open.length; i++) {
+      if (dist[open[i]] < bestD) {
+        bestD = dist[open[i]];
+        bestPos = i;
+      }
+    }
+    const uIdx = open[bestPos];
+    open[bestPos] = open[open.length - 1];
+    open.pop();
+    if (visited[uIdx]) continue;
+    visited[uIdx] = 1;
+
+    const ux = uIdx % W;
+    const uy = (uIdx - ux) / W;
+    for (const [dx, dy] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+      const nx = ux + dx;
+      const ny = uy + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      const nIdx = ny * W + nx;
+      if (visited[nIdx]) continue;
+      const tl = getTile(state, nx, ny);
+      if (!tl) continue;
+      if (
+        tl.type === 'minefield' &&
+        tl.mineOwner !== team &&
+        Array.isArray(tl.mineDetectedBy) &&
+        tl.mineDetectedBy.includes(team)
+      ) {
+        continue;
+      }
+      const occ = getUnitAt(state, nx, ny);
+      if (occ && occ.alive && getUid(occ) !== truckUid && occ.team !== team) continue;
+      const stepCost = MapEngine.getMoveCost(state, truck, nx, ny);
+      if (!Number.isFinite(stepCost)) continue;
+      const allyJamPen = (occ && occ.alive && getUid(occ) !== truckUid && occ.team === team) ? 0.12 : 0;
+      const nd = bestD + stepCost + allyJamPen;
+      if (nd < dist[nIdx]) {
+        dist[nIdx] = nd;
+        open.push(nIdx);
+      }
+    }
+  }
+  return dist;
+}
+
+function _isTruckTileUnderVisibleDirectFireCore(state, gx, gy, team, visibleEnemies) {
+  for (let i = 0; i < visibleEnemies.length; i++) {
+    const enemy = visibleEnemies[i];
+    const uType = getTypeDef(enemy);
+    if (!uType || (uType.damage || 0) <= 0 || (uType.range || 0) >= 50) continue;
+    if (enemy.ammo != null && enemy.ammo <= 0) continue;
+    if (enemy.battery != null && enemy.battery <= 0) continue;
+    const d = manhattanDist(enemy.x, enemy.y, gx, gy);
+    if (d <= 1) return true;
+    const isIndirectOrDrone = Boolean(
+      uType.category === 'drone' ||
+      uType.abilities?.includes('indirect') ||
+      uType.chassis === 'air_low' ||
+      uType.chassis === 'air_high'
+    );
+    if (isIndirectOrDrone) continue;
+    let maxR = uType.range || 1;
+    if (!enemy.inSupply && maxR > 2) maxR = Math.max(2, maxR - 1);
+    const minR = uType.minRange || 0;
+    if (d >= minR && d <= maxR && MapEngine.hasLos(state, enemy.x, enemy.y, gx, gy)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function _normalizeTruckMovePath(state, truck, cand) {
+  if (!cand) return null;
+  if (Array.isArray(cand.path) && cand.path.length >= 2) {
+    return cand;
+  }
+  const fp = MapEngine.findPath?.(state, truck, cand.x, cand.y);
+  const path = Array.isArray(fp?.path) && fp.path.length >= 2
+    ? fp.path
+    : [{ x: truck.x, y: truck.y }, { x: cand.x, y: cand.y }];
+  return { ...cand, path };
+}
+
+export function planCoreAutoSupplyTurn(state, truck, opts = {}) {
+  const rearSupplyAuto = opts.rearSupplyAuto !== false;
+  const empty = {
+    skipZeroSec: true,
+    stoppedByToggle: false,
+    move: null,
+    resupplyTargets: [],
+    waitBehindCover: false
+  };
+  if (!state || !truck || !truck.alive) return empty;
+  if (!rearSupplyAuto) return { ...empty, stoppedByToggle: true };
+
+  const truckPool = truck.supplyPool ?? truck.resupplyCharges;
+  if (typeof truckPool === 'number' && truckPool <= 0) return empty;
+
+  const team = truck.team || 'player';
+  const oppTeam = getOppTeam(team);
+  const truckUid = getUid(truck);
+  const resupplyRadius = opts.resupplyRadius ?? 3;
+  const maxTargets = opts.maxTargets ?? 2;
+  const maxCharges = typeof truckPool === 'number'
+    ? Math.min(maxTargets, truckPool)
+    : maxTargets;
+
+  const ownUnits = getAliveUnits(state, team);
+  const needyEntries = [];
+  for (let i = 0; i < ownUnits.length; i++) {
+    const ally = ownUnits[i];
+    const prio = getAutoSupplyPriority(ally, truckUid);
+    if (!prio) continue;
+    needyEntries.push({
+      unit: ally,
+      prio,
+      dist: manhattanDist(truck.x, truck.y, ally.x, ally.y)
+    });
+  }
+  if (needyEntries.length === 0) return empty;
+
+  // Strict RC4.12 priority order:
+  //   Tier 0: ammo === 0 AND (fpv_fiber | mor)
+  //   Tier 1: ammo === 0 (other combat units by proximity)
+  //   Tier 2: partial ammo/battery or immobilized
+  //   Tier 3: damaged HP / wounded
+  needyEntries.sort(
+    (a, b) =>
+      (a.prio.tier - b.prio.tier) ||
+      (a.dist - b.dist) ||
+      (a.prio.subRank - b.prio.subRank) ||
+      (getUid(a.unit) - getUid(b.unit))
+  );
+
+  const needyUnits = needyEntries.map((e) => e.unit);
+  const prioByUid = new Map(needyEntries.map((e) => [getUid(e.unit), e.prio]));
+  const leadEntry = needyEntries[0];
+  const leadNeedy = leadEntry.unit;
+  const topTier = leadEntry.prio.tier;
+  const hasDryAmmo = topTier <= 1;
+
+  const filterTargetsForPool = (candidatesInRange) => {
+    if (!candidatesInRange.length) return [];
+    if (hasDryAmmo && typeof truckPool === 'number' && truckPool <= 2) {
+      const dryOnly = candidatesInRange.filter((u) => (prioByUid.get(getUid(u))?.tier ?? 99) <= 1);
+      if (dryOnly.length > 0) return dryOnly.slice(0, maxCharges);
+    }
+    return candidatesInRange.slice(0, maxCharges);
+  };
+
+  // 1) Already within resupply distance of a top-priority needy ally -> resupply right here (0 twitching!)
+  const alreadyInRange = needyUnits.filter((a) => manhattanDist(truck.x, truck.y, a.x, a.y) <= resupplyRadius);
+  if (alreadyInRange.some((a) => (prioByUid.get(getUid(a))?.tier ?? 99) <= topTier)) {
+    return {
+      skipZeroSec: false,
+      stoppedByToggle: false,
+      move: null,
+      resupplyTargets: filterTargetsForPool(alreadyInRange),
+      waitBehindCover: false
+    };
+  }
+
+  // 2) Build candidate reachable lists: safe > passable (no enemy adj) > urgent (ammo === 0 last-resort)
+  const fogGrid = state.fog?.[getFogKey(team)];
+  const visibleEnemies = getAliveUnits(state, oppTeam).filter(
+    (e) => e && e.alive && e.embarkedInId == null && Boolean(e.spotted || (fogGrid?.[e.y]?.[e.x] === 0 && e.concealedFor?.[team] !== true))
+  );
+
+  const rawReach = MapEngine.getReachableTiles(state, truck) || [];
+  const urgentCandidates = [{ x: truck.x, y: truck.y, cost: 0, path: [{ x: truck.x, y: truck.y }] }];
+  const defaultPassable = [{ x: truck.x, y: truck.y, cost: 0, path: [{ x: truck.x, y: truck.y }] }];
+  const defaultSafe = [{ x: truck.x, y: truck.y, cost: 0, path: [{ x: truck.x, y: truck.y }] }];
+
+  for (let i = 0; i < rawReach.length; i++) {
+    const m = rawReach[i];
+    if (!m || (m.x === truck.x && m.y === truck.y)) continue;
+    const tl = getTile(state, m.x, m.y);
+    if (tl?.type === 'minefield' && tl.mineOwner !== team && Array.isArray(tl.mineDetectedBy) && tl.mineDetectedBy.includes(team)) {
+      continue;
+    }
+    const occ = getUnitAt(state, m.x, m.y);
+    if (occ && occ.alive && getUid(occ) !== truckUid) continue;
+
+    const cand = _normalizeTruckMovePath(state, truck, { x: m.x, y: m.y, cost: m.cost || 1, path: m.path });
+    urgentCandidates.push(cand);
+
+    let minEnemyD = Infinity;
+    for (let ei = 0; ei < visibleEnemies.length; ei++) {
+      const d = manhattanDist(m.x, m.y, visibleEnemies[ei].x, visibleEnemies[ei].y);
+      if (d < minEnemyD) minEnemyD = d;
+    }
+    if (minEnemyD > 1) {
+      defaultPassable.push(cand);
+      const reqDist = (tl?.type === 'road' || tl?.type === 'bridge') ? 4 : 3;
+      if (minEnemyD >= reqDist && !_isTruckTileUnderVisibleDirectFireCore(state, m.x, m.y, team, visibleEnemies)) {
+        defaultSafe.push(cand);
+      }
+    }
+  }
+
+  const safeCandidates = Array.isArray(opts.safeCandidates) ? opts.safeCandidates : defaultSafe;
+  const passableCandidates = Array.isArray(opts.passableCandidates) ? opts.passableCandidates : defaultPassable;
+
+  const isCover = (gx, gy) => {
+    const tl = getTile(state, gx, gy);
+    if (!tl) return false;
+    if (typeof opts.isCoverTileFn === 'function') return Boolean(opts.isCoverTileFn(tl));
+    return tl.type === 'building' || tl.type === 'ruins' || tl.type === 'trench' || tl.type === 'bunker' || tl.type === 'forest';
+  };
+  const isAdjBldg = (gx, gy) => {
+    if (typeof opts.isAdjBuildingFn === 'function') return Boolean(opts.isAdjBuildingFn(state, gx, gy));
+    for (const [dx, dy] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+      const tl = getTile(state, gx + dx, gy + dy);
+      if (tl && (tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'bunker')) return true;
+    }
+    return false;
+  };
+
+  // 3) Direct 1-turn delivery to top-priority needy ally (safe -> passable -> urgent if ammo===0)
+  const pickDeliveryFrom = (candidates, reqTier) => {
+    let best = null;
+    let bestScore = -1e9;
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      const inRange = needyUnits.filter((a) => manhattanDist(cand.x, cand.y, a.x, a.y) <= resupplyRadius);
+      if (!inRange.length) continue;
+      const coversTier = inRange.some((a) => (prioByUid.get(getUid(a))?.tier ?? 99) <= reqTier);
+      if (!coversTier) continue;
+      const coversLead = inRange.some((a) => getUid(a) === getUid(leadNeedy));
+      const chosen = filterTargetsForPool(inRange);
+      const bldgShield = isAdjBldg(cand.x, cand.y) ? 20 : 0;
+      const coverBonus = isCover(cand.x, cand.y) ? 16 : 0;
+      const dLead = manhattanDist(cand.x, cand.y, leadNeedy.x, leadNeedy.y);
+      const score = (coversLead ? 500 : 0) + chosen.length * 120 + bldgShield + coverBonus - dLead * 6 - (cand.cost || 0) * 4;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { cand, targets: chosen };
+      }
+    }
+    return best;
+  };
+
+  const bestDelivery =
+    pickDeliveryFrom(safeCandidates, topTier) ||
+    pickDeliveryFrom(passableCandidates, topTier) ||
+    (hasDryAmmo ? pickDeliveryFrom(urgentCandidates, topTier) : null);
+
+  if (bestDelivery) {
+    const mv = (bestDelivery.cand.x !== truck.x || bestDelivery.cand.y !== truck.y)
+      ? _normalizeTruckMovePath(state, truck, bestDelivery.cand)
+      : null;
+    return {
+      skipZeroSec: false,
+      stoppedByToggle: false,
+      move: mv,
+      resupplyTargets: bestDelivery.targets,
+      waitBehindCover: false
+    };
+  }
+
+  // 4) Multi-turn shortest safe path approach: try needy units in strict priority order so truck NEVER freezes at base!
+  const W = state.width || 18;
+  for (let ni = 0; ni < needyEntries.length; ni++) {
+    const targetEntry = needyEntries[ni];
+    const targetUnit = targetEntry.unit;
+    const targetDry = targetEntry.prio.tier <= 1;
+    const distField = buildTruckDistanceFieldToTarget(state, truck, targetUnit.x, targetUnit.y, resupplyRadius);
+    const curPathDist = distField[truck.y * W + truck.x];
+    const curManhattan = manhattanDist(truck.x, truck.y, targetUnit.x, targetUnit.y);
+
+    const pickApproachFrom = (candidates) => {
+      let best = null;
+      let bestFieldD = curPathDist;
+      let bestManh = curManhattan;
+      let bestCover = -1;
+      let bestCost = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        const cand = candidates[i];
+        if (cand.x === truck.x && cand.y === truck.y) continue;
+        const fd = distField[cand.y * W + cand.x];
+        const md = manhattanDist(cand.x, cand.y, targetUnit.x, targetUnit.y);
+        const getsCloserByField = Number.isFinite(fd) && (fd < curPathDist - 1e-6);
+        const getsCloserByManh = !Number.isFinite(curPathDist) && md < curManhattan;
+        if (!getsCloserByField && !getsCloserByManh) continue;
+        const cov = (isAdjBldg(cand.x, cand.y) ? 2 : 0) + (isCover(cand.x, cand.y) ? 1 : 0);
+        const cost = cand.cost || 0;
+        const better =
+          (Number.isFinite(fd) && fd < bestFieldD - 1e-6) ||
+          (Math.abs(fd - bestFieldD) <= 1e-6 && (md < bestManh || (md === bestManh && (cov > bestCover || (cov === bestCover && cost < bestCost)))));
+        if (better) {
+          best = cand;
+          bestFieldD = fd;
+          bestManh = md;
+          bestCover = cov;
+          bestCost = cost;
+        }
+      }
+      return best;
+    };
+
+    const approachMove =
+      pickApproachFrom(safeCandidates) ||
+      pickApproachFrom(passableCandidates) ||
+      (targetDry ? pickApproachFrom(urgentCandidates) : null);
+
+    if (approachMove) {
+      const normMove = _normalizeTruckMovePath(state, truck, approachMove);
+      const arrivedInRange = needyUnits.filter((a) => manhattanDist(normMove.x, normMove.y, a.x, a.y) <= resupplyRadius);
+      // When driving urgently toward a dry-ammo unit (fpv_fiber / mor), don't waste limited charges on minor HP scratches en route
+      const targetsOnWay = targetDry
+        ? arrivedInRange.filter((a) => (prioByUid.get(getUid(a))?.tier ?? 99) <= 1)
+        : arrivedInRange;
+      return {
+        skipZeroSec: false,
+        stoppedByToggle: false,
+        move: normMove,
+        resupplyTargets: filterTargetsForPool(targetsOnWay),
+        waitBehindCover: false
+      };
+    }
+  }
+
+  return {
+    skipZeroSec: false,
+    stoppedByToggle: false,
+    move: null,
+    resupplyTargets: filterTargetsForPool(alreadyInRange),
+    waitBehindCover: alreadyInRange.length === 0
+  };
+}
+
 export const AIController = Object.freeze({
   resetAiQueue,
   executeNextAiAction,
   runAiTurnSync,
   computeBestPlayerMove,
-  validateStaffAdvice
+  validateStaffAdvice,
+  getAutoSupplyPriority,
+  buildTruckDistanceFieldToTarget,
+  planCoreAutoSupplyTurn
 });

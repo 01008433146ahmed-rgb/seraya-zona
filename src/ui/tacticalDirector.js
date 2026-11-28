@@ -21,6 +21,7 @@ import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VET
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { UnitManager, previewIdleRecovery } from '../core/units.js';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js';
 export { previewIdleRecovery };
 import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js';
 import { getPickupAt, getActivePickups } from './tacticalPickups.js';
@@ -122,31 +123,20 @@ export function getAlliesNeedingResupply(state, team = 'player', _threshold = AU
   const needy = [];
   for (let i = 0; i < allies.length; i++) {
     const a = allies[i];
-    if (!a || !a.alive || a.embarkedInId != null || a.typeId === 'supply_truck') continue;
-    const d = getUnitType(a.typeId);
-    if (!d || d.staticObj) continue;
-    // RC4.8 Auto-Rear Supply:
-    //   - Full ammo + full battery + full HP (and not wounded/immobilized) -> NOT needy (0 idle movement!)
-    //   - Priority tiers: 0 = ammo === 0 (dry), 1 = partial ammo/battery or immobilized, 2 = damaged HP or wounded
-    const curAmmo = a.ammo ?? a.maxAmmo;
-    const dryAmmo = a.maxAmmo != null && a.maxAmmo > 0 && curAmmo <= 0;
-    const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && curAmmo < a.maxAmmo;
-    const lowBat = a.maxBattery != null && a.maxBattery > 0 && (a.battery ?? a.maxBattery) < a.maxBattery;
-    const damagedHp = (a.maxHp || 0) > 0 && (a.hp ?? a.maxHp) < a.maxHp;
-    const needsMedOrUnbog = Boolean(a.hasWounded) || a.status === 'immobilized';
-    if (!dryAmmo && !lowAmmo && !lowBat && !damagedHp && !needsMedOrUnbog) continue;
-    const tier = dryAmmo ? 0 : (lowAmmo || lowBat || a.status === 'immobilized') ? 1 : 2;
+    const prio = getAutoSupplyPriority(a);
+    if (!prio) continue;
     needy.push({
       uid: a.uid,
       x: a.x,
       y: a.y,
       typeId: a.typeId,
-      tier,
-      dryAmmo,
-      lowAmmo,
-      lowBat,
-      damagedHp,
-      damagedVeh: damagedHp
+      tier: prio.tier,
+      subRank: prio.subRank,
+      dryAmmo: prio.dryAmmo,
+      lowAmmo: prio.lowAmmo,
+      lowBat: prio.lowBat,
+      damagedHp: prio.damagedHp,
+      damagedVeh: prio.damagedHp
     });
   }
   return needy;
@@ -651,21 +641,23 @@ function _computePassableTruckReachable(state, truck) {
       }
     }
     if (adjEnemy) continue;
+    const fpFallback = MapEngine.findPath?.(state, truck, m.x, m.y);
     const path = Array.isArray(m.path) && m.path.length >= 2
       ? m.path
-      : (MapEngine.findPath?.(state, truck, m.x, m.y) || [{ x: truck.x, y: truck.y }, { x: m.x, y: m.y }]);
+      : (Array.isArray(fpFallback?.path) && fpFallback.path.length >= 2 ? fpFallback.path : [{ x: truck.x, y: truck.y }, { x: m.x, y: m.y }]);
     out.push({ x: m.x, y: m.y, cost: m.cost || 1, path });
   }
   return out;
 }
 
 /**
- * Plan Tact 5 Autonomous Supply Truck execution (RC4.8):
- *   1) If `rearSupplyAuto === false` -> 0 movement (`stoppedByToggle: true`).
- *   2) If ALL alive allies have full ammo, full battery, and full HP -> skips in 0 sec with 0 movement (`skipZeroSec: true`).
- *   3) Otherwise selects the highest-priority nearest needy ally (`ammo === 0` > partial ammo/battery > HP repair):
- *      - If already within resupply radius (<= 3 tiles) of the top-priority needy ally -> stays put (0 idle twitching) and resupplies immediately!
- *      - Otherwise drives along the shortest passable route (preferring tiles safe from direct enemy fire) strictly decreasing path distance to the needy ally, and immediately resupplies/repairs upon entering radius!
+ * Plan Tact 5 Autonomous Supply Truck execution (RC4.12):
+ * Delegates directly to deterministic `planCoreAutoSupplyTurn` in `src/core/ai.js` with strict ammo===0 priority:
+ *   Tier 0: ammo === 0 AND (`fpv_fiber` | `mor`)
+ *   Tier 1: ammo === 0 (remaining combat units by proximity)
+ *   Tier 2: partial ammo/battery or immobilized
+ *   Tier 3: damaged HP / wounded
+ * Never idles at base while any dry-ammo ally is reachable; stays calm (0 twitching) when army is 100% full.
  */
 export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
   const rearSupplyAuto = opts.rearSupplyAuto !== false;
@@ -675,152 +667,17 @@ export function planSafeAutoSupplyTurn(state, truck, opts = {}) {
   if (!rearSupplyAuto) {
     return { skipZeroSec: true, stoppedByToggle: true, move: null, resupplyTargets: [], waitBehindCover: false };
   }
-  const truckPool = truck.supplyPool ?? truck.resupplyCharges;
-  if (typeof truckPool === 'number' && truckPool <= 0) {
-    return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
-  }
-
-  const team = truck.team || 'player';
-  const rawNeedy = getAlliesNeedingResupply(state, team, AUTO_SUPPLY_TRIGGER_THRESHOLD);
-  if (rawNeedy.length === 0) {
-    return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
-  }
-
-  const needyUnits = rawNeedy
-    .map((n) => (state.units || []).find((u) => u && u.alive && u.uid === n.uid))
-    .filter(Boolean)
-    .sort((a, b) => {
-      const ta = _getAutoSupplyTier(a);
-      const tb = _getAutoSupplyTier(b);
-      if (ta !== tb) return ta - tb;
-      const da = Math.abs(truck.x - a.x) + Math.abs(truck.y - a.y);
-      const db = Math.abs(truck.x - b.x) + Math.abs(truck.y - b.y);
-      if (da !== db) return da - db;
-      return _computeAllyNeedUrgency(b) - _computeAllyNeedUrgency(a);
-    });
-
-  if (!needyUnits.length) {
-    return { skipZeroSec: true, stoppedByToggle: false, move: null, resupplyTargets: [], waitBehindCover: false };
-  }
-
-  const maxCharges = typeof truckPool === 'number'
-    ? Math.min(MAX_AUTO_RESUPPLY_TARGETS, truckPool)
-    : MAX_AUTO_RESUPPLY_TARGETS;
-  const leadNeedy = needyUnits[0];
-  const topTier = _getAutoSupplyTier(leadNeedy);
-
-  // 1) Already within resupply distance of a top-priority needy ally -> DO NOT TWITCH! Resupply from current tile!
-  const alreadyInRange = needyUnits.filter((a) => isWithinTruckResupplyRadius(truck.x, truck.y, a.x, a.y, AUTO_RESUPPLY_RADIUS));
-  if (alreadyInRange.some((a) => _getAutoSupplyTier(a) <= topTier)) {
-    return {
-      skipZeroSec: false,
-      stoppedByToggle: false,
-      move: null,
-      resupplyTargets: alreadyInRange.slice(0, maxCharges),
-      waitBehindCover: false
-    };
-  }
-
-  // 2) Compute reachable tiles: prefer direct-fire-safe tiles first, fallback to passable tiles (avoiding enemy adjacency)
   const safeCandidates = computeSafeSupplyTruckReachable(state, truck, opts.directFireGrid || null);
   const passableCandidates = _computePassableTruckReachable(state, truck);
-
-  const pickDeliveryFrom = (candidates) => {
-    let best = null;
-    let bestScore = -1e9;
-    for (let i = 0; i < candidates.length; i++) {
-      const cand = candidates[i];
-      const inRange = needyUnits.filter((a) => isWithinTruckResupplyRadius(cand.x, cand.y, a.x, a.y, AUTO_RESUPPLY_RADIUS));
-      if (!inRange.length) continue;
-      // Must cover the top-priority tier (or leadNeedy)
-      const coversLead = inRange.some((a) => a.uid === leadNeedy.uid);
-      const coversTopTier = inRange.some((a) => _getAutoSupplyTier(a) <= topTier);
-      if (!coversTopTier) continue;
-      const chosen = inRange.slice(0, maxCharges);
-      const tl = getTile(state, cand.x, cand.y);
-      const bldgShield = _isAdjacentToCapitalBuilding(state, cand.x, cand.y) ? 20 : 0;
-      const coverBonus = isCoverTerrain(tl) ? 16 : 0;
-      const dLead = Math.abs(cand.x - leadNeedy.x) + Math.abs(cand.y - leadNeedy.y);
-      const score = (coversLead ? 500 : 0) + chosen.length * 120 + bldgShield + coverBonus - dLead * 6 - (cand.cost || 0) * 4;
-      if (score > bestScore) {
-        bestScore = score;
-        best = { cand, targets: chosen };
-      }
-    }
-    return best;
-  };
-
-  const bestDelivery = pickDeliveryFrom(safeCandidates) || pickDeliveryFrom(passableCandidates);
-  if (bestDelivery) {
-    const mv = (bestDelivery.cand.x !== truck.x || bestDelivery.cand.y !== truck.y)
-      ? bestDelivery.cand
-      : null;
-    return {
-      skipZeroSec: false,
-      stoppedByToggle: false,
-      move: mv,
-      resupplyTargets: bestDelivery.targets,
-      waitBehindCover: false
-    };
-  }
-
-  // 3) Needy ally is > 1 turn away -> drive strictly closer along shortest passable path (Dijkstra distance field)!
-  const W = state.width || 18;
-  const distField = _buildTruckDistanceFieldToTarget(state, truck, leadNeedy.x, leadNeedy.y);
-  const curPathDist = distField[truck.y * W + truck.x];
-  const curManhattan = Math.abs(truck.x - leadNeedy.x) + Math.abs(truck.y - leadNeedy.y);
-
-  const pickApproachFrom = (candidates) => {
-    let best = null;
-    let bestFieldD = curPathDist;
-    let bestManh = curManhattan;
-    let bestCover = -1;
-    let bestCost = Infinity;
-    for (let i = 0; i < candidates.length; i++) {
-      const cand = candidates[i];
-      if (cand.x === truck.x && cand.y === truck.y) continue;
-      const fd = distField[cand.y * W + cand.x];
-      const md = Math.abs(cand.x - leadNeedy.x) + Math.abs(cand.y - leadNeedy.y);
-      const getsCloserByField = Number.isFinite(fd) && (fd < curPathDist - 1e-6);
-      const getsCloserByManh = !Number.isFinite(curPathDist) && md < curManhattan;
-      if (!getsCloserByField && !getsCloserByManh) continue;
-      const tl = getTile(state, cand.x, cand.y);
-      const cov = (_isAdjacentToCapitalBuilding(state, cand.x, cand.y) ? 2 : 0) + (isCoverTerrain(tl) ? 1 : 0);
-      const cost = cand.cost || 0;
-      const better =
-        (Number.isFinite(fd) && fd < bestFieldD - 1e-6) ||
-        (Math.abs(fd - bestFieldD) <= 1e-6 && (md < bestManh || (md === bestManh && (cov > bestCover || (cov === bestCover && cost < bestCost)))));
-      if (better) {
-        best = cand;
-        bestFieldD = fd;
-        bestManh = md;
-        bestCover = cov;
-        bestCost = cost;
-      }
-    }
-    return best;
-  };
-
-  const approachMove = pickApproachFrom(safeCandidates) || pickApproachFrom(passableCandidates);
-  if (approachMove) {
-    const arrivedInRange = needyUnits.filter((a) => isWithinTruckResupplyRadius(approachMove.x, approachMove.y, a.x, a.y, AUTO_RESUPPLY_RADIUS));
-    return {
-      skipZeroSec: false,
-      stoppedByToggle: false,
-      move: approachMove,
-      resupplyTargets: arrivedInRange.slice(0, maxCharges),
-      waitBehindCover: false
-    };
-  }
-
-  // No tile strictly reduces distance to leadNeedy -> stand calmly in place (0 oscillation!)
-  return {
-    skipZeroSec: false,
-    stoppedByToggle: false,
-    move: null,
-    resupplyTargets: alreadyInRange.slice(0, maxCharges),
-    waitBehindCover: alreadyInRange.length === 0
-  };
+  return planCoreAutoSupplyTurn(state, truck, {
+    rearSupplyAuto,
+    resupplyRadius: AUTO_RESUPPLY_RADIUS,
+    maxTargets: MAX_AUTO_RESUPPLY_TARGETS,
+    safeCandidates,
+    passableCandidates,
+    isCoverTileFn: isCoverTerrain,
+    isAdjBuildingFn: _isAdjacentToCapitalBuilding
+  });
 }
 
 /**
@@ -1429,8 +1286,29 @@ export function evaluateSecondEchelonMove(state, unit, tx, ty, opts = {}) {
   const smartHqAuto = opts.smartHqAuto !== false;
   const altOverride = Boolean(opts.altOverride);
 
+  // RC4.12: Mortars (`mor`/`mortar`) are NEVER artificially blocked from moving onto any passable tile!
+  // Only return a non-blocking `warning` when stepping into enemy close-contact range (<= 2 tiles).
+  if (unit && (unit.typeId === 'mor' || unit.typeId === 'mortar')) {
+    let contactWarn = false;
+    if (state && unit.team === 'player') {
+      const fog = state.fog?.player;
+      const enemies = getAliveUnits(state, 'enemy');
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (!e || !e.alive || e.embarkedInId != null) continue;
+        const vis = Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+        if (!vis) continue;
+        if (Math.abs(tx - e.x) + Math.abs(ty - e.y) <= 2) {
+          contactWarn = true;
+          break;
+        }
+      }
+    }
+    return { forbidden: false, reason: null, warning: contactWarn ? 'contact_zone' : null, fogDist: Infinity, aheadBy: 0 };
+  }
+
   if (!smartHqAuto || altOverride || !state || !unit || !isSecondEchelonUnit(unit)) {
-    return { forbidden: false, reason: null, fogDist: Infinity, aheadBy: 0 };
+    return { forbidden: false, reason: null, warning: null, fogDist: Infinity, aheadBy: 0 };
   }
 
   const axis = opts.axis || computeFrontlineAxis(state, unit.team || 'player');
@@ -2670,9 +2548,12 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
     aDef?.abilities?.includes('indirect')
   );
   if (!bypassesLos && (rk === 'fail.no_los' || rk.includes('los') || rk.includes('line_of_sight'))) {
+    const blocker = state && attacker ? (MapEngine.findLosBlocker?.(state, attacker.x, attacker.y, tx, ty) || null) : null;
     return {
       reason: 'no_los',
       reasonParams: {},
+      blocker,
+      blockerKind: blocker?.kind || 'building',
       titleKey: 'click.no_los_t',
       adviceKey: 'click.no_los_a'
     };
@@ -2693,9 +2574,12 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
       adviceKey: 'click.out_of_range_a'
     };
   }
+  const fallbackBlocker = state && attacker ? (MapEngine.findLosBlocker?.(state, attacker.x, attacker.y, tx, ty) || null) : null;
   return {
     reason: 'no_los',
     reasonParams: {},
+    blocker: fallbackBlocker,
+    blockerKind: fallbackBlocker?.kind || 'building',
     titleKey: 'click.no_los_t',
     adviceKey: 'click.no_los_a'
   };
@@ -2935,7 +2819,9 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         jammed: denial.reason === 'ew_blocked',
         ewStatus,
         reason: denial.reason,
-        reasonParams: denial.reasonParams
+        reasonParams: denial.reasonParams,
+        blocker: denial.blocker || null,
+        blockerKind: denial.blockerKind || null
       });
     }
   }

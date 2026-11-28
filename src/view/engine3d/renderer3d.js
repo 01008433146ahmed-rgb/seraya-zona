@@ -1703,21 +1703,24 @@ export class Renderer3D {
     const dirZ = dz / horizDist;
     const rightX = -dirZ;
     const rightZ = dirX;
-    // Launch strictly above the building roof-height envelope along the flight corridor!
-    const startLiftWorld = cam.isFlirDrop ? 4.45 : Math.max(3.85, (cam.startAltM || 17.0) / 4.5);
+    // RC4.12: Launch strictly above the building roof-height envelope along the ENTIRE flight corridor (including S-curve lateral sway)!
+    const startLiftWorld = cam.isFlirDrop ? 5.25 : Math.max(5.2, (cam.startAltM || 17.0) / 3.4);
     const startX = sx0 + dirX * 0.85;
     const startZ = sz0 + dirZ * 0.85;
     const fpvObs = this._fpvObstacles && this._fpvObstacles.length > 0 ? this._fpvObstacles : this._buildings;
     const targetTileRef = { x: cam.toX, y: cam.toY };
     let maxCorridorRoofY = -Infinity;
-    for (let si = 0; si <= 12; si++) {
-      const frac = (si / 12) * 0.86;
+    for (let si = 0; si <= 20; si++) {
+      const frac = (si / 20) * 0.94;
       const rx = startX + (tx0 - startX) * frac;
       const rz = startZ + (tz0 - startZ) * frac;
-      const rY = computeFpvRoofEnvelopeY(fpvObs, rx, rz, frac > 0.78 ? targetTileRef : null, 1.52);
-      if (rY > maxCorridorRoofY) maxCorridorRoofY = rY;
+      const excl = frac > 0.86 ? targetTileRef : null;
+      for (const latOff of [0, -0.85, 0.85]) {
+        const rY = computeFpvRoofEnvelopeY(fpvObs, rx + rightX * latOff, rz + rightZ * latOff, excl, 2.15);
+        if (rY > maxCorridorRoofY) maxCorridorRoofY = rY;
+      }
     }
-    const roofLaunchFloor = Number.isFinite(maxCorridorRoofY) ? maxCorridorRoofY + 1.85 : -Infinity;
+    const roofLaunchFloor = Number.isFinite(maxCorridorRoofY) ? maxCorridorRoofY + 2.65 : -Infinity;
     const startY = Math.max(sy0 + startLiftWorld, ty0 + startLiftWorld, roofLaunchFloor);
 
     // Orient target tank facing AWAY down the street (`dirX, dirZ`) so our FPV approaches cleanly from the REAR (`с кормы`)!
@@ -1751,7 +1754,11 @@ export class Renderer3D {
     const rearOffset = cam.isVehicleTarget ? ((cam.strictAvenue || cam.isDemo) ? -1.20 : -0.36) : 0.0;
     const aimOffX = dirX * rearOffset + rightX * stX * 0.36;
     const aimOffZ = dirZ * rearOffset + rightZ * stX * 0.36;
-    const aimOffY = clamp(0.62 - stY * 0.22, 0.42, 0.96);
+    const tgtBldgForFpv = this._buildingCutMap?.get?.(`${cam.toX},${cam.toY}`) || null;
+    const tgtBldgRoofOff = tgtBldgForFpv && (tgtBldgForFpv.currentCut || 0) < 0.5
+      ? Math.max(0.62, (tgtBldgForFpv.fullHeight || 2.4) + 0.22)
+      : 0.62;
+    const aimOffY = clamp(tgtBldgRoofOff - stY * 0.22, Math.min(0.42, tgtBldgRoofOff), Math.max(0.96, tgtBldgRoofOff + 0.25));
     const impactPt = [tx0 + aimOffX, ty0 + aimOffY, tz0 + aimOffZ];
 
     const t = cam.elapsed;
@@ -1795,6 +1802,7 @@ export class Renderer3D {
         groundY,
         buildings: fpvObs,
         targetTile: targetTileRef,
+        corridorRoofY: maxCorridorRoofY,
         isVehicleTarget: cam.isVehicleTarget,
         isFlirDrop: cam.isFlirDrop,
         jammed: cam.jammed,
@@ -2422,7 +2430,8 @@ export class Renderer3D {
       : '';
     const armShSig = uiState.hoverArmorShielded ? '1' : '0';
     const fireLine = isHqMode ? null : (uiState.hoverFireLine || null);
-    const flSig = fireLine ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}` : '';
+    const flBlk = fireLine?.blockerTile || null;
+    const flSig = fireLine ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}:${flBlk ? `${flBlk.x},${flBlk.y}` : ''}` : '';
     const smTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
     const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
     const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
@@ -2847,6 +2856,19 @@ export class Renderer3D {
         const len = Math.hypot(dx, dz);
         const rotY = Math.atan2(dx, dz);
         batch.addBox((px + hx) * 0.5, (py + hy) * 0.5 + 0.42, (pz + hz) * 0.5, 0.095, 0.045, Math.max(0.2, len), [0.16, 0.98, 0.54], { rotY, heat: 0.90 });
+      }
+    }
+
+    // 2c-bis. RC4.12 LOS Blocker Highlight: when hovering an enemy in range whose direct-fire LOS is blocked by a building/obstacle,
+    // softly outline the blocking tile (rooftop-aligned for buildings) without cluttering the scene!
+    if (fireLine && fireLine.status === 'blocked' && fireLine.blockerTile && isInBounds(state, fireLine.blockerTile.x, fireLine.blockerTile.y)) {
+      const bt = fireLine.blockerTile;
+      const [bwx, bwy, bwz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
+      const bRec = this._buildingCutMap?.get?.(`${bt.x},${bt.y}`) || null;
+      const ringY = bRec ? (bRec.wy + (bRec.currentHeight ?? bRec.fullHeight ?? 2.4) + 0.08) : (bwy + 0.16);
+      fireLinesBatch.appendBuilder(buildTileOverlayQuad(bwx, ringY, bwz, S * 0.98, [1.0, 0.44, 0.16], 1, 0.14, 0.94));
+      if (bRec) {
+        groundBatch.appendBuilder(buildTileOverlayQuad(bwx, bwy + 0.020, bwz, S * 1.02, [1.0, 0.36, 0.14], 1, 0.18, 0.90));
       }
     }
 
@@ -4128,12 +4150,24 @@ export class Renderer3D {
           : isRoofGarrisonFoot
             ? (u.team === 'enemy' ? [1.38, 1.04, 1.02] : [1.06, 1.28, 1.40])
             : [1, 1, 1];
+        const isOccludedFriendly = Boolean(
+          !uiState.cinemaDemoActive &&
+          !uiState.isPanorama &&
+          u.team === 'player' &&
+          !def?.staticObj &&
+          def?.chassis !== 'air_low' &&
+          def?.chassis !== 'air_high' &&
+          !isBldgTile &&
+          this.isUnitOccludedByBuilding(state, march ? (wx / TILE_WORLD_SIZE - 0.5) : u.x, march ? (wz / TILE_WORLD_SIZE - 0.5) : u.y)
+        );
         unitDrawCalls.push({
           buf,
           model,
           scars,
           tint: unitTint,
-          emissive: (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0
+          emissive: (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0,
+          occludedAlly: isOccludedFriendly,
+          occludedSelected: Boolean(isOccludedFriendly && state.selectedUnitId === u.uid)
         });
         shadowDrawList.push({ buf, model });
         renderedNodesForUnit++;
@@ -4876,6 +4910,55 @@ export class Renderer3D {
       this._bindPbrAttribs(P, dc.buf);
       gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
     }
+
+    // 5c-bis. RC4.12 X-Ray Silhouette Pass for Friendly Ground Units Occluded Behind 3D Buildings
+    // (0 new shader samplers, 0 building cutaway changes: uses depthFunc(GREATER) on existing PBR shader!)
+    let occludedAllyXrayDraws = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
+      let anyOccludedAlly = false;
+      for (let i = 0; i < unitDrawCalls.length; i++) {
+        if (unitDrawCalls[i].occludedAlly) {
+          anyOccludedAlly = true;
+          break;
+        }
+      }
+      if (anyOccludedAlly) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.GREATER);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+        for (let i = 0; i < unitDrawCalls.length; i++) {
+          const dc = unitDrawCalls[i];
+          if (!dc.occludedAlly) continue;
+          mat4Mul(this.camera.vpMat, dc.model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          if (dc.occludedSelected) {
+            gl.uniform3f(P.u.uTint, 1.0, 0.86, 0.26);
+            gl.uniform1f(P.u.uAlpha, 0.62);
+          } else {
+            gl.uniform3f(P.u.uTint, 0.30, 0.88, 1.0);
+            gl.uniform1f(P.u.uAlpha, 0.52);
+          }
+          gl.uniform1f(P.u.uEmissive, 0.92);
+          this._bindPbrAttribs(P, dc.buf);
+          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+          occludedAllyXrayDraws++;
+        }
+        gl.uniform1f(P.u.uAlpha, 1.0);
+        gl.uniform1f(P.u.uEmissive, 0.0);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
+    }
+    this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
+
     gl.uniform1f(P.u.uEmissive, 0.0);
     if (hasTex) {
       gl.activeTexture(gl.TEXTURE1);
@@ -5520,15 +5603,45 @@ export class Renderer3D {
         const [x1, y1, z1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
         const spreadIdx = (fx.salvoIdx || 0) - 1;
         const salvoSpread = fx.kind === 'arc_shell' ? spreadIdx * 0.24 : fx.kind === 'atgm_missile' ? 0 : spreadIdx * 0.07;
-        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? 2.65 : fx.kind === 'atgm_missile' ? 0.18 : 0.24;
+
+        // RC4.12: Compute building roof clearance along the entire FPV drone flight corridor so the 3D drone
+        // and trailing optical-fiber line cleanly clear every roof without clipping walls!
+        const fpvObsForFx = fx.kind === 'fpv_dive'
+          ? (this._fpvObstacles && this._fpvObstacles.length > 0 ? this._fpvObstacles : this._buildings)
+          : null;
+        const fxTargetTile = fx.kind === 'fpv_dive' ? { x: fx.toX, y: fx.toY } : null;
+        let fpvArcH = 2.65;
+        if (fx.kind === 'fpv_dive') {
+          let maxRouteRoofY = -Infinity;
+          if (fpvObsForFx && fpvObsForFx.length > 0) {
+            for (let si = 0; si <= 16; si++) {
+              const frac = si / 16;
+              const sx = x0 + (x1 - x0) * frac;
+              const sz = z0 + (z1 - z0) * frac;
+              const rY = computeFpvRoofEnvelopeY(fpvObsForFx, sx, sz, frac > 0.88 ? fxTargetTile : null, 2.05);
+              if (rY > maxRouteRoofY) maxRouteRoofY = rY;
+            }
+          }
+          const baseMinY = Math.min(y0, y1) + 0.56;
+          const roofClearArc = Number.isFinite(maxRouteRoofY) ? (maxRouteRoofY + 2.25 - baseMinY) : 0;
+          fpvArcH = Math.max(4.4, roofClearArc);
+        }
+        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? fpvArcH : fx.kind === 'atgm_missile' ? 0.18 : 0.24;
 
         const ptAt = (t) => {
-          const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.42 * (1 - t) : 0;
-          return [
-            x0 + (x1 - x0) * t + salvoSpread,
-            y0 + (y1 - y0) * t + 0.56 + Math.sin(t * Math.PI) * arcH,
-            z0 + (z1 - z0) * t + sCurve
-          ];
+          const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.36 * (1 - t) : 0;
+          const wx = x0 + (x1 - x0) * t + salvoSpread;
+          const wz = z0 + (z1 - z0) * t + sCurve;
+          let wy = y0 + (y1 - y0) * t + 0.56 + Math.sin(t * Math.PI) * arcH;
+          if (fx.kind === 'fpv_dive' && fpvObsForFx && fpvObsForFx.length > 0 && t > 0.03 && t < 0.94) {
+            const excl = t > 0.86 ? fxTargetTile : null;
+            const localRoofY = computeFpvRoofEnvelopeY(fpvObsForFx, wx, wz, excl, 1.95);
+            if (Number.isFinite(localRoofY)) {
+              const margin = t <= 0.84 ? 1.65 : lerp(1.65, 0.75, (t - 0.84) / 0.10);
+              if (wy < localRoofY + margin) wy = localRoofY + margin;
+            }
+          }
+          return [wx, wy, wz];
         };
         const [px, py, pz] = ptAt(p);
         const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : fx.kind === 'atgm_missile' ? 0.16 : 0.08)));

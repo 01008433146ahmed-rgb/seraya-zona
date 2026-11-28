@@ -23,6 +23,7 @@ import {
   getUnitAt,
   getUnitById,
   getTile,
+  getElevation,
   isInBounds,
   setSelectedUnit,
   setHoverTile,
@@ -2832,14 +2833,98 @@ export class GameLoop {
   }
 
   /**
-   * Step 7.2 Strict User Zoom Preservation:
-   * Camera ALWAYS preserves the commander's exact current zoom distance across ALL squads
-   * (including 82mm Mortar `mor`: 30 -> 30, 42 -> 42, 88 -> 88) — zero forced zoom-out jumps!
+   * RC4.12: True for long-range / indirect-fire units (Mortar `mor`, MLRS `mrl`, Artillery `art`, range >= 7)
+   * whose firing envelope extends beyond tight close-up zoom.
    */
-  _applyUnitCameraDistance(_unit) {
+  _isRangedOverviewUnit(unit) {
+    if (!unit || !unit.alive) return false;
+    const def = getUnitType(unit.typeId);
+    if (!def || def.staticObj) return false;
+    if (unit.typeId === 'mor' || unit.typeId === 'mortar' || unit.typeId === 'mrl' || unit.typeId === 'art') {
+      return true;
+    }
+    if (def.abilities?.includes('indirect')) return true;
+    const effR = this.state
+      ? (CombatSystem.getEffectiveAttackRange(this.state, unit)?.maxRange ?? def.range ?? 0)
+      : (def.range ?? 0);
+    return effR >= 7 && def.category !== 'recon' && unit.typeId !== 'sat';
+  }
+
+  /**
+   * RC4.12 Ranged Overview Camera Framing:
+   * - When selecting a mortar / indirect / long-range unit, smoothly zooms OUT to an overview distance
+   *   (within map bounds & MAX_TACTICAL_DIST) so both the unit and its available targets read simultaneously.
+   * - NEVER zooms IN if the commander manually zoomed further out (e.g. 88.0 -> 88.0).
+   * - Does NOT overwrite `userCameraDistance`, so switching back to infantry/armor restores preferred zoom!
+   */
+  _applyUnitCameraDistance(unit) {
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d) return;
-    cam3d.restoreUserCameraDistance?.();
+    if (!this._isRangedOverviewUnit(unit) || !this.state) {
+      cam3d.restoreUserCameraDistance?.();
+      return;
+    }
+
+    const s = this.state;
+    const vw = this.renderer?.viewW || 1280;
+    const vh = this.renderer?.viewH || 720;
+    const baseDist = Number.isFinite(cam3d.userCameraDistance)
+      ? cam3d.userCameraDistance
+      : (cam3d.goalDistance || cam3d.distance || 30.0);
+
+    // Start evaluation from baseDist so repeated clicks on mortars never monotonically creep outward
+    cam3d.goalDistance = baseDist;
+
+    const unitElev = isInBounds(s, unit.x, unit.y) ? getElevation(s, unit.x, unit.y) : 0;
+    const framePts = [{ x: unit.x, y: unit.y, elev: unitElev }];
+    const seen = new Set([`${unit.x},${unit.y}`]);
+
+    const addPt = (gx, gy) => {
+      if (!isInBounds(s, gx, gy)) return;
+      const k = `${gx},${gy}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      framePts.push({ x: gx, y: gy, elev: getElevation(s, gx, gy) });
+    };
+
+    const atkList = s.highlights?.attack || [];
+    for (let i = 0; i < atkList.length; i++) {
+      addPt(atkList[i].x, atkList[i].y);
+    }
+
+    // Also include visible enemies inside effective weapon range even if unit already acted or is reloading
+    const effRange = CombatSystem.getEffectiveAttackRange(s, unit);
+    const maxR = effRange?.maxRange ?? getUnitType(unit.typeId)?.range ?? 7;
+    const minR = effRange?.minRange ?? getUnitType(unit.typeId)?.minRange ?? 0;
+    const fog = s.fog?.player;
+    const enemies = getAliveUnits(s, 'enemy');
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e || !e.alive || e.embarkedInId != null) continue;
+      const vis = Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+      if (!vis) continue;
+      const d = Math.abs(e.x - unit.x) + Math.abs(e.y - unit.y);
+      if (d >= minR && d <= maxR) addPt(e.x, e.y);
+    }
+
+    // If no targets are currently spotted in range, include representative forward arc bounds inside map limits
+    if (framePts.length === 1) {
+      const span = Math.min(5, Math.max(3, maxR - 1));
+      const fy = Math.max(0, Math.min(s.height - 1, unit.y - span));
+      addPt(unit.x, fy);
+      addPt(Math.max(0, unit.x - Math.min(3, span)), Math.max(0, unit.y - Math.min(3, span)));
+      addPt(Math.min(s.width - 1, unit.x + Math.min(3, span)), Math.max(0, unit.y - Math.min(3, span)));
+    }
+
+    const overviewFloor = Math.max(baseDist, 50.0);
+    cam3d.frameTileBounds(framePts, false, vw, vh, 1.8, {
+      forceZoom: true,
+      anchorTile: framePts[0]
+    });
+    if ((cam3d.goalDistance || 0) < overviewFloor) {
+      cam3d.ensureOverviewDistance?.(overviewFloor);
+    }
+    cam3d.clampGoalToBattlefield?.(s.width, s.height, vw, vh);
   }
 
   _cancelHqReturnTimer() {
@@ -3832,6 +3917,7 @@ export class GameLoop {
             resetHommHqTurnSlot(this.state);
           }
           this.state.activeTeam = 'player';
+          this._autoSupplyRanThisTurn = false;
           setPhase(this.state, 0);
           this._selectTurnStartSquad(this.state);
           try {
@@ -5003,7 +5089,7 @@ export class GameLoop {
       this._recomputeHighlights();
       if (!isStrictOutOfTact) {
         this.panToUnitWithRadius(clickedUnit, [], false);
-        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+        this._applyUnitCameraDistance(clickedUnit);
       }
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
@@ -5224,6 +5310,10 @@ export class GameLoop {
         (Math.abs(rp[1].x - rp[0].x) + Math.abs(rp[1].y - rp[0].y)) > 1;
       const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
+        // RC4.12: Non-blocking contact-zone heads-up for Mortar (NEVER prevents move!)
+        if (echelonGuard.warning === 'contact_zone') {
+          this.renderer?.spawnFloatingText?.(su.x, su.y, t(lang, 'mortar.contact_warn_float'), '#fbbf24', 80, 1900);
+        }
         this._recordMoveOverwatchEvents(moveRes.overwatchEvents, su);
         this.ui.hideClickFeedback?.();
         if (su.typeId === 'rec' || su.typeId === 'uav') {
@@ -6448,6 +6538,7 @@ export class GameLoop {
       this.uiState.hoverApPreview = null;
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
+      this.uiState.hoverLosBlocker = null;
       this.uiState.hoverSmokeTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
@@ -6475,6 +6566,7 @@ export class GameLoop {
     this.uiState.hoverApPreview = null;
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
+    this.uiState.hoverLosBlocker = null;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverInaccessibleBuilding = null;
     this.uiState.hoverBlockedTile = null;
@@ -6514,6 +6606,11 @@ export class GameLoop {
         suDef?.category === 'drone'
       );
       const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
+      const effRange = CombatSystem.getEffectiveAttackRange(s, su);
+      const hoverDist = Math.abs(su.x - x) + Math.abs(su.y - y);
+      const inMaxRange = hoverDist >= (effRange?.minRange ?? suDef?.minRange ?? 0) && hoverDist <= (effRange?.maxRange ?? suDef?.range ?? 0);
+      const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
+      this.uiState.hoverLosBlocker = losBlocker;
       let lineStatus = 'blocked';
       if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
         lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
@@ -6525,7 +6622,8 @@ export class GameLoop {
         toY: y,
         status: lineStatus,
         expectedDamage: pv?.expectedDamage || 0,
-        isUrbanBreach: Boolean(pv?.isUrbanBreach)
+        isUrbanBreach: Boolean(pv?.isUrbanBreach),
+        blockerTile: losBlocker
       };
     }
 
@@ -6701,7 +6799,7 @@ export class GameLoop {
         //   2. Blocked / impassable tile -> explicit reason in parentheses + suppress any conflicting cover bonus plate (e.g. ЗАНЯТЬ РУИНЫ)!
         const hovTileObj = getTile(s, x, y);
         const notFogged = s.fog?.player?.[y]?.[x] !== 1;
-        const occAlly = notFogged ? getUnitAt(s, x, y) : null;
+        const occAlly = getUnitAt(s, x, y);
         const isFriendlyOccupied = Boolean(
           occAlly && occAlly.alive && occAlly.team === 'player' && occAlly.uid !== su.uid
         );

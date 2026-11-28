@@ -5202,6 +5202,23 @@ export class Renderer {
             }
           }
 
+          // RC4.12: Crisp high-contrast silhouette marker for friendly units behind tall buildings
+          if (!isEnemy) {
+            ctx.setLineDash([]);
+            const silR = emph ? 7.5 : 6.0;
+            ctx.fillStyle = isSel ? 'rgba(250, 204, 21, 0.92)' : 'rgba(56, 189, 248, 0.92)';
+            ctx.strokeStyle = 'rgba(8, 15, 28, 0.95)';
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(cc.x, cc.y - silR);
+            ctx.lineTo(cc.x + silR, cc.y);
+            ctx.lineTo(cc.x, cc.y + silR);
+            ctx.lineTo(cc.x - silR, cc.y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+
           // Thin short callout stem connecting projected tile center to the unit badge
           ctx.setLineDash([3, 3]);
           ctx.strokeStyle = strokeCol;
@@ -6149,13 +6166,19 @@ export class Renderer {
         const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(bg.x, bg.y) || 0) : 0;
         const sp = this.renderer3d.projectTileToScreen(state, bg.x, bg.y, isBldg ? (3.1 - 1.50 * bCut) : 1.95);
         if (!sp || !sp.visible) continue;
+        const noLosKey =
+          bg.blockerKind === 'building' ? 'target.blocked_los_building' :
+          bg.blockerKind === 'smoke' ? 'target.blocked_los_smoke' :
+          bg.blockerKind === 'forest' ? 'target.blocked_los_forest' :
+          bg.blockerKind === 'terrain' ? 'target.blocked_los_terrain' :
+          'target.blocked_los';
         const rKey =
           bg.reason === 'already_acted' ? 'target.blocked_acted' :
           bg.reason === 'no_ap' ? 'target.blocked_ap' :
           bg.reason === 'no_ammo' ? 'target.blocked_ammo' :
           bg.reason === 'too_close' ? 'target.blocked_close' :
           bg.reason === 'out_of_range' ? 'target.blocked_range' :
-          bg.reason === 'no_los' ? 'target.blocked_los' :
+          bg.reason === 'no_los' ? noLosKey :
           bg.reason === 'ew_blocked' ? 'target.blocked_ew' :
           'target.blocked_range';
         const bTxt = t(lang, rKey, bg.reasonParams || {});
@@ -6834,8 +6857,9 @@ export class Renderer {
         pushTextPlate({
           id: `inacc_bldg_${inaccBldg.x}_${inaccBldg.y}`,
           kind: isAllyBldg ? 'ally_occupied' : 'inaccessible_bldg',
-          priority: 91,
-          zOrder: 27,
+          priority: isAllyBldg ? 98 : 91,
+          zOrder: isAllyBldg ? 30 : 27,
+          canHide: !isAllyBldg,
           x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
           y: clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44),
           w: bw,
@@ -6870,8 +6894,9 @@ export class Renderer {
         pushTextPlate({
           id: `blocked_tile_${blkTile.x}_${blkTile.y}`,
           kind: isAllyOcc ? 'ally_occupied' : 'blocked_tile',
-          priority: 91,
-          zOrder: 27,
+          priority: isAllyOcc ? 98 : 91,
+          zOrder: isAllyOcc ? 30 : 27,
+          canHide: !isAllyOcc,
           maxShift: 44,
           x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
           y: clamp(Math.round(bPt.y - bh - 10), 54, this.viewH - bh - 44),

@@ -433,25 +433,27 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
 
 export const FPV_MIN_GROUND_CLEARANCE = 1.22;
 export const FPV_EW_JAM_MIN_GROUND_CLEARANCE = 1.38;
-export const FPV_ROOF_CLEARANCE_MARGIN = 0.95;
+export const FPV_ROOF_CLEARANCE_MARGIN = 1.85;
 export const FPV_VEHICLE_STANDOFF_DIST = 1.78;
 export const FPV_INFANTRY_STANDOFF_DIST = 2.15;
 
 /**
  * Sample maximum 3D building roof world-Y within `clearanceRadius` of world `(px, pz)`.
+ * Uses an expanded AABB+radius check so building corners and parapets are never clipped.
  * Optionally excludes `excludeTile` ({ x, y }) during final terminal descent onto a garrisoned target.
  */
-export function computeFpvRoofEnvelopeY(buildings, px, pz, excludeTile = null, clearanceRadius = 1.52) {
+export function computeFpvRoofEnvelopeY(buildings, px, pz, excludeTile = null, clearanceRadius = 2.15) {
   if (!Array.isArray(buildings) || buildings.length === 0) return -Infinity;
   let maxRoofY = -Infinity;
   const rSq = clearanceRadius * clearanceRadius;
+  const boxPad = Math.max(TILE_WORLD_SIZE * 0.5 + 0.72, clearanceRadius * 0.86);
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (!b) continue;
     if (excludeTile && b.gx === excludeTile.x && b.gy === excludeTile.y) continue;
-    const dx = px - b.wx;
-    const dz = pz - b.wz;
-    if (dx * dx + dz * dz <= rSq) {
+    const dx = Math.abs(px - b.wx);
+    const dz = Math.abs(pz - b.wz);
+    if ((dx <= boxPad && dz <= boxPad) || (dx * dx + dz * dz <= rSq)) {
       const roofY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
       if (roofY > maxRoofY) maxRoofY = roofY;
     }
@@ -461,7 +463,7 @@ export function computeFpvRoofEnvelopeY(buildings, px, pz, excludeTile = null, c
 
 /**
  * Deterministic FPV killcam flight pose with:
- *   1) Vertical roof-envelope clearance above every 3D building along the flight corridor;
+ *   1) High parabolic apex + strict vertical roof-envelope clearance above every 3D building along the flight corridor;
  *   2) Minimum ground clearance (`>= 1.22` normal, `>= 1.38` under EW jam so camera NEVER slams into ground);
  *   3) Safe terminal standoff distance before vehicle hulls (`1.78`) and infantry meshes (`2.15`).
  */
@@ -480,6 +482,7 @@ export function computeFpvFlightPose(params) {
     groundY = 0,
     buildings = null,
     targetTile = null,
+    corridorRoofY = -Infinity,
     isVehicleTarget = true,
     isFlirDrop = false,
     jammed = false,
@@ -495,9 +498,9 @@ export function computeFpvFlightPose(params) {
     const dropH = 8.8 * (1 - fp * 0.72) + 1.65;
     const fx = impactPt[0] - dirX * (1 - fp) * 2.0 + Math.sin(timeSec * 2.1) * 0.14;
     const fz = impactPt[2] - dirZ * (1 - fp) * 2.0;
-    const localRoofY = computeFpvRoofEnvelopeY(buildings, fx, fz, targetTile, 1.48);
+    const localRoofY = computeFpvRoofEnvelopeY(buildings, fx, fz, targetTile, 2.05);
     const minY = Math.max(groundY, ty0) + FPV_EW_JAM_MIN_GROUND_CLEARANCE;
-    const roofFloor = Number.isFinite(localRoofY) ? localRoofY + 0.85 : -Infinity;
+    const roofFloor = Number.isFinite(localRoofY) ? localRoofY + 1.45 : -Infinity;
     const fy = Math.max(ty0 + dropH, minY, roofFloor);
     return {
       pos: [fx, fy, fz],
@@ -518,7 +521,7 @@ export function computeFpvFlightPose(params) {
     ty0 + (jammed ? FPV_EW_JAM_MIN_GROUND_CLEARANCE : FPV_MIN_GROUND_CLEARANCE)
   );
 
-  const sBankAmp = strictAvenue ? 0.08 : (isDemo ? 0.22 : 0.62);
+  const sBankAmp = strictAvenue ? 0.08 : (isDemo ? 0.22 : 0.52);
   const sBank = Math.sin(fp * Math.PI * 1.55) * sBankAmp * Math.pow(1 - fp, 1.20);
   // EW jam veers laterally + slightly upward (lost attitude control), NEVER nose-diving into the dirt!
   const jamVeer = jammed && fp > 0.64 ? Math.pow((fp - 0.64) / 0.36, 1.8) * 2.8 : 0;
@@ -527,25 +530,35 @@ export function computeFpvFlightPose(params) {
   const px = startX + (endX - startX) * fp + rightX * (sBank + jamVeer);
   const pz = startZ + (endZ - startZ) * fp + rightZ * (sBank + jamVeer);
 
-  // Stay high above building roofs until final terminal dive phase (fp > 0.72)
+  // RC4.12: High parabolic cruise arc strictly above urban skyline until steep top-attack dive (fp > 0.80)
   let altFrac;
-  if (fp <= 0.72) {
-    const u = fp / 0.72;
-    altFrac = 0.42 + 0.58 * Math.pow(1 - u, 1.12);
+  if (fp <= 0.80) {
+    const u = fp / 0.80;
+    altFrac = 0.66 + 0.34 * Math.pow(1 - u, 1.05);
   } else {
-    const u = (fp - 0.72) / 0.28;
-    altFrac = 0.42 * Math.pow(1 - u, 1.35);
+    const u = (fp - 0.80) / 0.20;
+    altFrac = 0.66 * Math.pow(1 - u, 1.45);
   }
 
-  let py = endY + (startY - endY) * altFrac + jamLift;
+  const apexBoost = Math.sin(fp * Math.PI) * 1.65;
+  let py = endY + (startY - endY) * altFrac + apexBoost + jamLift;
 
-  // Enforce strict vertical clearance above nearby 3D building roofs along corridor
-  const excludeTgt = fp > 0.80 ? targetTile : null;
-  const localRoofY = computeFpvRoofEnvelopeY(buildings, px, pz, excludeTgt, 1.52);
-  if (Number.isFinite(localRoofY)) {
-    const roofMargin = fp <= 0.80 ? FPV_ROOF_CLEARANCE_MARGIN : lerp(FPV_ROOF_CLEARANCE_MARGIN, 0.52, (fp - 0.80) / 0.20);
-    if (py < localRoofY + roofMargin) {
-      py = localRoofY + roofMargin;
+  // Enforce strict corridor & local vertical clearance above every 3D building roof along the route
+  const excludeTgt = fp > 0.86 ? targetTile : null;
+  const localRoofY = computeFpvRoofEnvelopeY(buildings, px, pz, excludeTgt, 2.15);
+  // Also sample slightly ahead along flight vector so camera frustum never clips a roof parapet before crossing it
+  const aheadRoofY = computeFpvRoofEnvelopeY(buildings, px + dirX * 1.15, pz + dirZ * 1.15, excludeTgt, 1.95);
+  const effLocalRoofY = Math.max(localRoofY, aheadRoofY);
+  if (Number.isFinite(corridorRoofY) && fp <= 0.82) {
+    const corridorFloor = corridorRoofY + FPV_ROOF_CLEARANCE_MARGIN;
+    if (py < corridorFloor) py = corridorFloor;
+  }
+  if (Number.isFinite(effLocalRoofY)) {
+    const roofMargin = fp <= 0.84
+      ? FPV_ROOF_CLEARANCE_MARGIN
+      : lerp(FPV_ROOF_CLEARANCE_MARGIN, 1.05, (fp - 0.84) / 0.16);
+    if (py < effLocalRoofY + roofMargin) {
+      py = effLocalRoofY + roofMargin;
     }
   }
 
@@ -559,7 +572,7 @@ export function computeFpvFlightPose(params) {
     Math.max(ty0 + 0.35, impactPt[1] + 0.08 + jamLift * 0.45),
     impactPt[2] + rightZ * (sBank * 0.14 + jamVeer * 1.15)
   ];
-  const bankAmp = strictAvenue ? 0.08 : 0.30;
+  const bankAmp = strictAvenue ? 0.08 : 0.28;
   const bank =
     Math.cos(fp * Math.PI * 1.55) * bankAmp * Math.pow(1 - fp, 0.88) +
     (jammed && fp > 0.64 ? 0.52 : 0) -
@@ -569,10 +582,10 @@ export function computeFpvFlightPose(params) {
     pos,
     target: lookAhead,
     bank,
-    localRoofY,
+    localRoofY: effLocalRoofY,
     minGroundY,
     distToTarget: Math.hypot(impactPt[0] - px, impactPt[1] - py, impactPt[2] - pz),
-    clearedRoof: !Number.isFinite(localRoofY) || py > localRoofY
+    clearedRoof: !Number.isFinite(effLocalRoofY) || py > effLocalRoofY
   };
 }
 

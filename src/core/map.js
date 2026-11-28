@@ -1917,6 +1917,113 @@ export function hasLos(state, x1, y1, x2, y2) {
 }
 
 /**
+ * Pure deterministic LOS blocker finder (mirrors `hasLos` 1:1).
+ * Returns `null` when line of sight is clear, or `{ x, y, kind: 'building' | 'smoke' | 'forest' | 'terrain' }`
+ * for the first obstacle blocking the direct-fire ray from (x1, y1) to (x2, y2).
+ * @param {object} state
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ * @returns {{ x: number, y: number, kind: 'building' | 'smoke' | 'forest' | 'terrain' } | null}
+ */
+export function findLosBlocker(state, x1, y1, x2, y2) {
+  if (!isInBounds(state, x1, y1) || !isInBounds(state, x2, y2)) return null;
+  const dx = Math.abs(x2 - x1);
+  const dy = Math.abs(y2 - y1);
+  const hasSmoke = Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0;
+  if (dx + dy > 1 && hasSmoke) {
+    if (isTileSmoked(state, x1, y1)) return { x: x1, y: y1, kind: 'smoke' };
+    if (isTileSmoked(state, x2, y2)) return { x: x2, y: y2, kind: 'smoke' };
+  }
+  const grid = state.grid;
+  const elevGrid = state.elevation;
+  const isHardWallTile = (gx, gy) => {
+    const t = grid[gy]?.[gx];
+    return !t || t.type === 'urban_block' || t.type === 'building';
+  };
+  if (dx <= 1 && dy <= 1) {
+    if (dx === 1 && dy === 1 && isHardWallTile(x1, y2) && isHardWallTile(x2, y1)) {
+      return { x: x1, y: y2, kind: 'building' };
+    }
+    return null;
+  }
+
+  const sx = x2 > x1 ? 1 : (x2 < x1 ? -1 : 0);
+  const sy = y2 > y1 ? 1 : (y2 < y1 ? -1 : 0);
+  const hStart = (elevGrid[y1]?.[x1] ?? 0) + 0.5;
+  const hEnd = (elevGrid[y2]?.[x2] ?? 0) + 0.5;
+  const hDelta = hEnd - hStart;
+
+  const classifyBlockerAt = (gx, gy, tFrac) => {
+    if (gx === x1 && gy === y1) return null;
+    if (gx === x2 && gy === y2) return null;
+    if (hasSmoke && isTileSmoked(state, gx, gy)) return { x: gx, y: gy, kind: 'smoke' };
+    const tile = grid[gy]?.[gx];
+    if (!tile) return { x: gx, y: gy, kind: 'terrain' };
+    const tt = tile.type;
+    if (tt === 'urban_block' || tt === 'building') {
+      return { x: gx, y: gy, kind: 'building' };
+    }
+    const baseElev = elevGrid[gy]?.[gx] ?? 0;
+    const obstacleH = tt === 'forest' ? baseElev + 1 : baseElev;
+    const rayH = hStart + hDelta * tFrac;
+    if (obstacleH > rayH) {
+      return { x: gx, y: gy, kind: tt === 'forest' ? 'forest' : 'terrain' };
+    }
+    return null;
+  };
+
+  let cx = x1;
+  let cy = y1;
+  const tDeltaX = dx > 0 ? 1 / dx : Infinity;
+  const tDeltaY = dy > 0 ? 1 / dy : Infinity;
+  let tMaxX = dx > 0 ? 0.5 / dx : Infinity;
+  let tMaxY = dy > 0 ? 0.5 / dy : Infinity;
+  const EPS = 1e-6;
+  const maxIter = (dx + dy) * 2 + 4;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    if (cx === x2 && cy === y2) break;
+    if (Math.abs(tMaxX - tMaxY) < EPS) {
+      const tCorner = Math.min(1, Math.max(0, tMaxX));
+      const nx = cx + sx;
+      const ny = cy + sy;
+      const sideAIsWall = (nx !== x2 || cy !== y2) && isHardWallTile(nx, cy);
+      const sideBIsWall = (cx !== x2 || ny !== y2) && isHardWallTile(cx, ny);
+      if (sideAIsWall) return { x: nx, y: cy, kind: 'building' };
+      if (sideBIsWall) return { x: cx, y: ny, kind: 'building' };
+      const blkA = classifyBlockerAt(nx, cy, tCorner);
+      const blkB = classifyBlockerAt(cx, ny, tCorner);
+      if (blkA && blkB) return blkA;
+      cx = nx;
+      cy = ny;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const blkC = classifyBlockerAt(cx, cy, tCorner);
+      if (blkC) return blkC;
+    } else if (tMaxX < tMaxY) {
+      const tHit = Math.min(1, Math.max(0, tMaxX));
+      cx += sx;
+      tMaxX += tDeltaX;
+      if (cx === x2 && cy === y2) break;
+      const blk = classifyBlockerAt(cx, cy, tHit);
+      if (blk) return blk;
+    } else {
+      const tHit = Math.min(1, Math.max(0, tMaxY));
+      cy += sy;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const blk = classifyBlockerAt(cx, cy, tHit);
+      if (blk) return blk;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Apply structural/cover damage to terrain tile (tx, ty) and degrade per TERRAIN[t].degradesTo.
  * @param {object} state
  * @param {number} tx
@@ -2911,6 +3018,7 @@ export const MapEngine = Object.freeze({
   getOverwatchThreatsForTile,
   getOverwatchThreatsForPath,
   hasLos,
+  findLosBlocker,
   applyTerrainDamage,
   getSupplyParams,
   getTruckHqDistance,
