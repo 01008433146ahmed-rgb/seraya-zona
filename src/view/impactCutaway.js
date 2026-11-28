@@ -443,6 +443,9 @@ export class ImpactCutawayController {
    * Launch a dramatic 2.5D Armor/Strongpoint Destruction Cutaway (~1.15s, ~1.4s on kill).
    */
   trigger(report, lang = 'ru') {
+    // RC4.2: Globally disabled top-right impactCutaway PiP inset for ALL units (keep clean 3D map VFX + damage numbers)
+    this.dismiss();
+    return;
     if (!report) return;
     if (!this._bindDom()) return;
 

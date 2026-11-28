@@ -411,19 +411,11 @@ export function sanitizeGuideStepOneClick(state, step) {
 
   const hasDest = step.toX != null && step.toY != null && isInBounds(state, step.toX, step.toY);
 
-  // 1. Validate ATTACK / FPV strike
+  // 1. Validate ATTACK / FPV strike through the EXACT same final admissibility gate as player clicks!
   if (step.kind === 'attack' || step.kind === 'fpv') {
     if (!hasDest) return null;
-    const bypassLos = Boolean(
-      uDef.abilities?.includes('indirect') ||
-      uDef.category === 'drone' ||
-      uDef.category === 'artillery' ||
-      ['fpv', 'fpv_fiber', 'bmb', 'aid', 'crm', 'bal', 'mor', 'mrl'].includes(uDef.id)
-    );
-    const hasLosOk = bypassLos || MapEngine.hasLos(state, unit.x, unit.y, step.toX, step.toY);
-    const pv = hasLosOk ? CombatSystem.previewAttack(state, unit, step.toX, step.toY) : null;
-    const validTargets = pv && pv.valid ? (CombatSystem.getValidAttackTargets(state, unit) || []) : [];
-    if (pv && pv.valid && validTargets.some((tg) => tg.x === step.toX && tg.y === step.toY)) {
+    const gate = CombatSystem.canExecutePlayerAttack(state, unit, step.toX, step.toY, { rejectJammed: true });
+    if (gate && gate.valid) {
       return { ...step, fromX: unit.x, fromY: unit.y, validatedOneClick: true };
     }
     // Out of range / no LOS right now -> convert ONLY into a strictly verified reachable GREEN approach step!

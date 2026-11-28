@@ -3396,25 +3396,12 @@ export function validateStaffAdvice(state, advice) {
     return true;
   }
 
-  // 2. Attack / FPV orders: strict range, AP/ammo/battery, real LOS, previewAttack.valid & valid target list
+  // 2. Attack / FPV orders: validate through the EXACT same final attack admissibility gate
+  //    as the player click handler (range, position, LOS, EW jam, ammo, battery, AP, visibility)!
   if (kind === 'attack' || kind === 'fpv') {
     if (!hasDest) return false;
-    if (unit.acted || (unit.ap || 0) < (GAME_CONSTANTS.ATTACK_AP_COST || 2)) return false;
-    if (unit.ammo != null && unit.ammo <= 0) return false;
-    if (unit.battery != null && unit.battery <= 0) return false;
-    const bypassLos = Boolean(
-      uDef.abilities?.includes('indirect') ||
-      uDef.category === 'drone' ||
-      uDef.category === 'artillery' ||
-      ['fpv', 'fpv_fiber', 'bmb', 'aid', 'crm', 'bal', 'mor', 'mrl'].includes(uDef.id)
-    );
-    if (!bypassLos && !MapEngine.hasLos(state, unit.x, unit.y, advice.toX, advice.toY)) {
-      return false;
-    }
-    const pv = CombatSystem.previewAttack(state, unit, advice.toX, advice.toY);
-    if (!pv || !pv.valid) return false;
-    const validTargets = CombatSystem.getValidAttackTargets(state, unit) || [];
-    if (!validTargets.some((tg) => tg.x === advice.toX && tg.y === advice.toY)) return false;
+    const gate = CombatSystem.canExecutePlayerAttack(state, unit, advice.toX, advice.toY, { rejectJammed: true });
+    if (!gate || !gate.valid) return false;
     return true;
   }
 

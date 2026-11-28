@@ -3042,6 +3042,52 @@ export function executeSmoke(state, unit, tx, ty) {
   return { ok: true, reasonKey: null, tx, ty, radius, tiles: deployed, events };
 }
 
+/**
+ * RC4.2 Single Source of Truth for final player/advisor attack admissibility (range, position,
+ * LOS, EW jamming, ammo, battery, AP, and live target visibility).
+ * Shared identically by player click handlers, AI advisor (`validateStaffAdvice`), `adviceGuard`,
+ * and `sanitizeGuideStepOneClick` so the Advisor NEVER draws an arc that fails on click!
+ * @param {object} state
+ * @param {object} attacker
+ * @param {number} tx
+ * @param {number} ty
+ * @param {{ rejectJammed?: boolean }} [opts]
+ * @returns {{ valid: boolean, preview: object|null, reasonKey: string|null, reasonParams: object }}
+ */
+export function canExecutePlayerAttack(state, attacker, tx, ty, opts = {}) {
+  if (!state || !attacker || !attacker.alive || !isInBounds(state, tx, ty)) {
+    return { valid: false, preview: null, reasonKey: 'hud.ready', reasonParams: {} };
+  }
+  const preview = previewAttack(state, attacker, tx, ty);
+  if (!preview || !preview.valid) {
+    return {
+      valid: false,
+      preview: preview || null,
+      reasonKey: preview?.reasonKey || 'fail.no_los',
+      reasonParams: preview?.reasonParams || {}
+    };
+  }
+  if (opts.rejectJammed && preview.jammed) {
+    return {
+      valid: false,
+      preview,
+      reasonKey: 'fail.ew_jammed',
+      reasonParams: {}
+    };
+  }
+  const validTargets = getValidAttackTargets(state, attacker) || [];
+  const inValidList = validTargets.some((tg) => tg.x === tx && tg.y === ty);
+  if (!inValidList) {
+    return {
+      valid: false,
+      preview,
+      reasonKey: 'fail.too_far',
+      reasonParams: {}
+    };
+  }
+  return { valid: true, preview, reasonKey: null, reasonParams: {} };
+}
+
 export const CombatSystem = Object.freeze({
   isTargetJammedByEw,
   isTileInEnemyEwDome,
@@ -3049,6 +3095,7 @@ export const CombatSystem = Object.freeze({
   getEffectiveAttackRange,
   computeIndirectArmorDamageRange,
   previewAttack,
+  canExecutePlayerAttack,
   getValidAttackTargets,
   getPriorityTarget,
   resolveAttack,

@@ -2454,6 +2454,7 @@ export class Renderer3D {
 
     const groundBatch = new MeshBuilder3D();
     const batch = new MeshBuilder3D();
+    const fireLinesBatch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
     let fireArcs3dCount = 0;
     let threatLines3dCount = 0;
@@ -2487,12 +2488,13 @@ export class Renderer3D {
           const vehicleBlocked = !tDef.vehiclePassable && (tl.type === 'bunker' || tl.type === 'trench' || tl.type === 'forest' || tl.type === 'ruins' || tl.type === 'building');
           if (!hardBlocked && !vehicleBlocked) continue;
           const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+          // RC4.2: Softer, breathable Steppe obstacle hatching — still unmistakably readable without visual noise!
           if (hardBlocked) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.94, [0.96, 0.24, 0.24], 2, 0.48, 0.92, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.95, 0.28, 0.26], 2, 0.30, 0.68, sampleOverlayY));
           } else if (selIsVehicle) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.95, 0.34, 0.22], 2, 0.38, 0.84, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.94, 0.38, 0.24], 2, 0.22, 0.56, sampleOverlayY));
           } else {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.92, 0.48, 0.18], 2, 0.28, 0.72, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.90, 0.52, 0.22], 2, 0.14, 0.40, sampleOverlayY));
           }
         }
       }
@@ -2724,7 +2726,7 @@ export class Renderer3D {
       }
     }
 
-    // 2b. Single crisp color-coded Line of Fire on enemy hover (green=clear, orange=cover, red=wall/smoke; ZERO duplicate arcs!)
+    // 2b. Single crisp color-coded Line of Fire on enemy hover (rendered ABOVE building roofs in `ov:fireLines`!)
     if (fireLine && sel && sel.alive && (sel.hp || 0) > 0 && isInBounds(state, fireLine.toX, fireLine.toY)) {
       const targetAtFl = getUnitAt(state, fireLine.toX, fireLine.toY);
       if (targetAtFl && targetAtFl.alive && (targetAtFl.hp || 0) > 0) {
@@ -2733,23 +2735,23 @@ export class Renderer3D {
         const flTile = getTile(state, fireLine.toX, fireLine.toY);
         const flCut = this.getBuildingCutawayFactor(fireLine.toX, fireLine.toY);
         const flRoofY = (flTile?.type === 'building' || flTile?.type === 'urban_block')
-          ? ey + lerp((getBuildingGarrisonAnchor3D(flTile, fireLine.toX, fireLine.toY)?.y || 1.9) + 0.10, BUILDING_CUTAWAY_HEIGHT + 0.10, flCut)
-          : ey + 0.42;
+          ? ey + lerp((getBuildingGarrisonAnchor3D(flTile, fireLine.toX, fireLine.toY)?.y || 1.9) + 0.14, BUILDING_CUTAWAY_HEIGHT + 0.14, flCut)
+          : ey + 0.48;
         const sDef = UNIT_TYPES[sel.typeId];
         const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
         const distT = Math.hypot(fireLine.toX - fireLine.fromX, fireLine.toY - fireLine.fromY);
-        const archH = isIndirect ? clamp(2.1 + distT * 0.34, 2.4, 5.0) : clamp(0.45 + distT * 0.08, 0.55, 1.45);
+        const archH = isIndirect ? clamp(2.2 + distT * 0.34, 2.5, 5.2) : clamp(0.65 + distT * 0.10, 0.72, 1.65);
         const flCol = fireLine.status === 'clear'
-          ? [0.18, 0.94, 0.46]
+          ? [0.22, 1.0, 0.52]
           : fireLine.status === 'cover'
-            ? [0.98, 0.58, 0.14]
-            : [0.96, 0.20, 0.22];
-        this._appendRibbonArc3D(batch, sx, sy + 0.62, sz, ex, flRoofY, ez, archH, flCol, 0.072, 0.95, true);
+            ? [1.0, 0.64, 0.16]
+            : [1.0, 0.24, 0.24];
+        this._appendRibbonArc3D(fireLinesBatch, sx, sy + 0.72, sz, ex, flRoofY, ez, archH, flCol, 0.095, 1.0, true);
         fireArcs3dCount++;
       }
     }
 
-    // 2c. Pre-Click Blueprint Telemetry: Incoming Fire / Overwatch Lines ONLY when hovering a reachable move tile OR a single hovered enemy!
+    // 2c. Pre-Click Blueprint Telemetry: Bright Incoming Fire / Overwatch Lines (`ПРОСТРЕЛЫ`) rendered ABOVE building roofs!
     const incomingFan = isHqMode ? [] : (Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : []);
     const owListPre = isHqMode ? [] : (Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : []);
     const allowThreatLinesHere = Boolean(uiState.hoverReachableMove || uiState.hoveredEnemy);
@@ -2763,10 +2765,11 @@ export class Renderer3D {
           hy + 0.016,
           hz,
           S * 0.94,
-          hasOw ? [0.98, 0.16, 0.16] : hasHeavy ? [1.0, 0.34, 0.10] : [0.98, 0.50, 0.14],
+          hasOw ? [1.0, 0.18, 0.18] : hasHeavy ? [1.0, 0.38, 0.12] : [1.0, 0.56, 0.16],
           1,
-          0.22,
-          0.92
+          0.26,
+          0.96,
+          sampleOverlayY
         )
       );
       const fanDraw = incomingFan.length > 0 ? incomingFan : owListPre.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
@@ -2775,34 +2778,34 @@ export class Renderer3D {
         threatLines3dCount++;
         const [wx0, wy0, wz0] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wTile = getTile(state, w.x, w.y);
-        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.15 : 0.45;
+        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.55 : 0.62;
         if (w.isOverwatch) {
-          // Crisp crimson-red dashed segments for immediate reactive Overwatch (depth-tested!)
+          // High-contrast crimson-red dashed segments rendered cleanly above building roofs
           const segs = 9;
           for (let si = 0; si < segs; si += 2) {
             const t0 = si / segs;
-            const t1 = Math.min(1, (si + 1.05) / segs);
+            const t1 = Math.min(1, (si + 1.15) / segs);
             const ax = wx0 + (hx - wx0) * t0;
-            const ay = (wy0 + wLift) + (hy + 0.22 - (wy0 + wLift)) * t0;
+            const ay = (wy0 + wLift) + (hy + 0.36 - (wy0 + wLift)) * t0;
             const az = wz0 + (hz - wz0) * t0;
             const bx = wx0 + (hx - wx0) * t1;
-            const by = (wy0 + wLift) + (hy + 0.22 - (wy0 + wLift)) * t1;
+            const by = (wy0 + wLift) + (hy + 0.36 - (wy0 + wLift)) * t1;
             const bz = wz0 + (hz - wz0) * t1;
             const dx = bx - ax;
             const dz = bz - az;
             const len = Math.hypot(dx, dz);
             const rotY = Math.atan2(dx, dz);
-            batch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, w.isHeavy ? 0.088 : 0.068, 0.032, Math.max(0.12, len), [1.0, 0.14, 0.16], { rotY, heat: 0.92 });
+            fireLinesBatch.addBox((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, w.isHeavy ? 0.115 : 0.090, 0.042, Math.max(0.14, len), [1.0, 0.22, 0.22], { rotY, heat: 1.0 });
           }
         } else {
-          // Subtle orange-red incoming fire line for next enemy turn
+          // Bright orange-red incoming fire line rendered cleanly above building roofs
           const dx = hx - wx0;
           const dz = hz - wz0;
           const len = Math.hypot(dx, dz);
           const rotY = Math.atan2(dx, dz);
-          const col = w.isHeavy ? [1.0, 0.26, 0.10] : [0.98, 0.52, 0.14];
-          const thick = w.isHeavy ? 0.072 : 0.044;
-          batch.addBox((wx0 + hx) * 0.5, ((wy0 + wLift) + (hy + 0.20)) * 0.5, (wz0 + hz) * 0.5, thick, 0.026, Math.max(0.18, len), col, { rotY, heat: w.isHeavy ? 0.88 : 0.72 });
+          const col = w.isHeavy ? [1.0, 0.32, 0.12] : [1.0, 0.62, 0.18];
+          const thick = w.isHeavy ? 0.098 : 0.068;
+          fireLinesBatch.addBox((wx0 + hx) * 0.5, ((wy0 + wLift) + (hy + 0.34)) * 0.5, (wz0 + hz) * 0.5, thick, 0.036, Math.max(0.18, len), col, { rotY, heat: 1.0 });
         }
       }
     }
@@ -3240,6 +3243,10 @@ export class Renderer3D {
     this._overlayBatchEmpty = batch.vertexCount <= 0;
     if (batch.vertexCount > 0) this.cache.upload('ov:batch', batch.build());
     else this.cache.deleteKey('ov:batch');
+
+    this._overlayFireLinesEmpty = fireLinesBatch.vertexCount <= 0;
+    if (fireLinesBatch.vertexCount > 0) this.cache.upload('ov:fireLines', fireLinesBatch.build());
+    else this.cache.deleteKey('ov:fireLines');
 
     this._lastOverlayCounts = {
       fireArcs3dCount,
@@ -3914,7 +3921,15 @@ export class Renderer3D {
         turretYaw = lockedYaw - baseYaw;
         marchTurretSweep = 0;
       } else {
-        if (!stagedPose && sel && sel.uid === u.uid && state.hoverTile) {
+        if (
+          !stagedPose &&
+          !u.entrenched &&
+          !uiState.pointerOverAbilityBar &&
+          sel &&
+          sel.uid === u.uid &&
+          state.hoverTile &&
+          (uiState.hoveredEnemy || state.activeActionMode === 'fire_mode' || state.activeActionMode === 'fpv_launch')
+        ) {
           const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
           this._unitAimYaw.set(u.uid, aimWorld);
         }
@@ -4998,6 +5013,18 @@ export class Renderer3D {
       this._bindPbrAttribs(Ov, ovBatch);
       gl.drawArrays(gl.TRIANGLES, 0, ovBatch.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    // RC4.2: Render bright Fire / Threat Lines (`ПРОСТРЕЛЫ`) strictly ABOVE building roofs without z-clipping!
+    const ovFireLines = this.cache._map.get('ov:fireLines');
+    if (ovFireLines && ovFireLines.count > 0 && !hideOverlay) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      gl.uniform1f(Ov.u.uAlpha, 1.0);
+      this._bindPbrAttribs(Ov, ovFireLines);
+      gl.drawArrays(gl.TRIANGLES, 0, ovFireLines.count);
+      gl.enable(gl.DEPTH_TEST);
     }
 
     // Volumetric EW Jammer Domes + Cyan-Blue EM Pulse Rings (0 extra texture samplers!)

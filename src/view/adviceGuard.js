@@ -243,13 +243,14 @@ function buildSafeFrontlineFallback(state, threatMap) {
   for (const u of combatReady) {
     if (u.acted) continue;
     const targets = CombatSystem.getValidAttackTargets(state, u) || [];
-    if (targets.length > 0) {
-      const tg = targets[0];
+    const validTg = targets.find((tg) => CombatSystem.canExecutePlayerAttack(state, u, tg.x, tg.y, { rejectJammed: true })?.valid);
+    if (validTg) {
+      const tg = validTg;
       const uDef = getUnitType(u.typeId);
       const eUnit = getUnitAt(state, tg.x, tg.y);
       const eDef = eUnit ? getUnitType(eUnit.typeId) : null;
       return {
-        kind: 'attack',
+        kind: uDef?.category === 'drone' ? 'fpv' : 'attack',
         unitId: u.uid,
         unitNameKey: uDef?.nameKey || u.typeId,
         fromX: u.x,
@@ -396,13 +397,25 @@ export function filterRearEchelonAdvice(state, advice, opts = {}) {
  */
 export function enforceTacticalPriorityAdvice(state, advice, opts = {}) {
   if (!state || !advice || advice.unitId == null) return advice;
-  // Immediate lethal/combat strikes & HQ support orders are always allowed
-  if (advice.kind === 'attack' || advice.kind === 'hq_satellite' || advice.kind === 'hq_artillery' || advice.kind === 'hq_missile') {
+  // HQ support orders are always allowed
+  if (advice.kind === 'hq_satellite' || advice.kind === 'hq_artillery' || advice.kind === 'hq_missile') {
     return advice;
   }
-
   const advisedUnit = getUnitById(state, advice.unitId);
   if (!advisedUnit || !advisedUnit.alive) return advice;
+
+  // RC4.2: Immediate combat/FPV strikes are allowed ONLY when they pass the exact same final attack gate as player clicks!
+  if (advice.kind === 'attack' || advice.kind === 'fpv') {
+    if (advice.toX != null && advice.toY != null) {
+      const gate = CombatSystem.canExecutePlayerAttack(state, advisedUnit, advice.toX, advice.toY, { rejectJammed: true });
+      if (gate && gate.valid) {
+        return advice;
+      }
+    }
+    const threatMapInvalid = opts.threatMap || MapEngine.computeThreatMap(state, 'player');
+    const safeRep = buildSafeFrontlineFallback(state, threatMapInvalid);
+    return safeRep || null;
+  }
 
   const isHalfMoved = Boolean(advisedUnit.moved) && !isSquadFreshFullAp(advisedUnit);
   const advisedRank = getSquadTurnPriorityRank(advisedUnit.typeId);
@@ -489,12 +502,13 @@ export function enforceTacticalPriorityAdvice(state, advice, opts = {}) {
   for (const cand of freshCandidates) {
     const cDef = getUnitType(cand.typeId);
     const tgs = CombatSystem.getValidAttackTargets(state, cand) || [];
-    if (tgs.length > 0) {
-      const tg = tgs[0];
+    const validTg = tgs.find((tg) => CombatSystem.canExecutePlayerAttack(state, cand, tg.x, tg.y, { rejectJammed: true })?.valid);
+    if (validTg) {
+      const tg = validTg;
       const eUnit = getUnitAt(state, tg.x, tg.y);
       const eDef = eUnit ? getUnitType(eUnit.typeId) : null;
       return {
-        kind: 'attack',
+        kind: cDef?.category === 'drone' ? 'fpv' : 'attack',
         unitId: cand.uid,
         unitNameKey: cDef?.nameKey || cand.typeId,
         fromX: cand.x,

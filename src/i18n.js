@@ -886,6 +886,7 @@ export const I18N = {
     'coach.why_kill_enemy_recon': 'Сбейте вражеский разведдрон/РЭР, чтобы лишить противника живого корректировщика штабной артиллерии!',
     'action.fpv_launch': 'Пуск FPV-дрона (Дал. {min}-{max}, Заряды {cur}/{maxAmmo})',
     'hud.mode_fpv_launch': 'ПУСК FPV: выберите разведанную цель в подсвеченном радиусе',
+    'hud.mode_fire_mode': 'Режим огня: выберите цель',
     'fpv.no_targets_in_range': 'Нет разведанных целей в радиусе {max} кл.',
     'action.disarm_no_mines': 'Разминировать (рядом нет мин)',
 
@@ -1210,6 +1211,7 @@ export const I18N = {
     'cbar.lay_mine': 'Заминировать',
     'cbar.hold_position': 'Оборона',
     'cbar.hold_done': 'Оборона ✓',
+    'cbar.in_cover_end_turn': 'В укрытии · завершить ход',
     'cbar.drone_hold': 'Ожидание',
     'cbar.drone_hold_done': 'Ожидает ✓',
     'cbar.post_salvo_hint': 'Залп выполнен — отряд завершил ход',
@@ -3154,6 +3156,7 @@ export const I18N = {
     'coach.why_kill_enemy_recon': 'Shoot down the enemy Recon UAV / SIGINT to blind hostile HQ artillery spotting!',
     'action.fpv_launch': 'Launch FPV Drone (Rng {min}-{max}, Ammo {cur}/{maxAmmo})',
     'hud.mode_fpv_launch': 'FPV LAUNCH: click a spotted enemy inside the highlighted range',
+    'hud.mode_fire_mode': 'Fire Mode: Select Target',
     'fpv.no_targets_in_range': 'No spotted targets within {max} tiles',
     'action.disarm_no_mines': 'Disarm Mines (no mines nearby)',
 
@@ -3478,6 +3481,7 @@ export const I18N = {
     'cbar.lay_mine': 'Lay Mine',
     'cbar.hold_position': 'Defend',
     'cbar.hold_done': 'Defending ✓',
+    'cbar.in_cover_end_turn': 'In Cover · End Turn',
     'cbar.drone_hold': 'Hold',
     'cbar.drone_hold_done': 'Holding ✓',
     'cbar.post_salvo_hint': 'Salvo fired — squad turn complete',

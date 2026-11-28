@@ -1870,11 +1870,21 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     const droneHoldTooltip = isAirDrone
       ? (forecast.shortKey === 'recovery.preview_none_acted' ? forecast.tooltipKey : 'recovery.drone_hold_sub')
       : forecast.tooltipKey;
+    const unitTile = getTile(state, unit.x, unit.y);
+    const inStaticCover = Boolean(
+      !isAirDrone &&
+      (unit.entrenched ||
+        unitTile?.type === 'building' ||
+        unitTile?.type === 'ruins' ||
+        unitTile?.type === 'bunker' ||
+        unitTile?.type === 'trench')
+    );
+    const holdLabelKey = isAirDrone
+      ? ((isHeld || unit.entrenched) ? 'cbar.drone_hold_done' : 'cbar.drone_hold')
+      : (inStaticCover ? 'cbar.in_cover_end_turn' : ((isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position'));
     specs.push({
       id: 'hold_position',
-      labelKey: isAirDrone
-        ? ((isHeld || unit.entrenched) ? 'cbar.drone_hold_done' : 'cbar.drone_hold')
-        : ((isHeld || unit.entrenched) ? 'cbar.hold_done' : 'cbar.hold_position'),
+      labelKey: holdLabelKey,
       apCost: 0,
       allAp: false,
       isHoldBtn: true,
@@ -2541,36 +2551,50 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
     canAttack = targets.length > 0;
   }
 
-  // Step 6.3 Honest 1-AP Hold:
-  // After a step by infantry, assault, or ground armor/vehicle, if 1 AP remains AND the unit
-  // still has reachable step tiles or can entrench/hold (and is NOT a trapped 1-AP vehicle under fire),
-  // NEVER yank focus off the unit in the middle of the street — let the commander decide to step into cover,
-  // hold (`Q`), or Tab to the next squad!
+  const isReconUnit = unit.typeId === 'rec' || unit.typeId === 'uav';
+  const canReconAct = Boolean(
+    isReconUnit &&
+    !unit.acted &&
+    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6 &&
+    (unit.battery == null || unit.battery > 0) &&
+    (unit.ammo == null || unit.ammo > 0)
+  );
+  const hasAvailableActions = Boolean(canMove || canAttack || canReconAct);
+
+  // RC4.2 Strict AP > 0 Focus Retention:
+  // Auto-switch to the next squad triggers ONLY when `ap === 0` OR no actionable move/attack/recon remains!
+  // If Recon Drone still has AP > 0 after flying or scanning (e.g. 2/4 AP), focus strictly stays on it.
   const isGroundCombatSquad = !isDroneUnit(unit) && unit.typeId !== 'supply_truck';
   const hasFired = Boolean(unit.acted || unit.attacked);
+  const trapped1ApVeh = isVehicle1ApTrappedUnderFire(state, unit);
   const keepHonest1ApFocus = Boolean(
     isGroundCombatSquad &&
     rawAp >= 1 - 1e-6 &&
-    !isVehicle1ApTrappedUnderFire(state, unit) &&
+    !trapped1ApVeh &&
     (uiState?.afterMove === true || !hasFired) &&
     (movesAll.length > 0 || (!unit.entrenched && !hasFired))
   );
+  const keepApActionsFocus = Boolean(
+    rawAp > 1e-6 &&
+    hasAvailableActions &&
+    !trapped1ApVeh
+  );
 
-  // Once a unit exits Round 1 (`!meaningful`, e.g. mortar fired with 1/3 AP left or unit hit 0 AP),
-  // hovering the just-clicked enemy tile or ability bar must NEVER stall Round 1 auto-switch,
-  // EXCEPT when Honest 1-AP Hold intentionally preserves focus after a ground step!
+  // Auto-switch ONLY when AP is exhausted (`rawAp <= 0`) OR no available actions remain (or trapped 1-AP vehicle)!
   const canAutoSwitch =
     !base.actionCamBusy &&
     !meaningful &&
-    !keepHonest1ApFocus;
+    !keepHonest1ApFocus &&
+    !keepApActionsFocus;
 
   return {
     canAutoSwitch,
     canMove,
     canAttack,
-    canUseAnyAbility: meaningful && !canMove && !canAttack,
+    canUseAnyAbility: Boolean(canReconAct || (meaningful && !canMove && !canAttack)),
     hasRemainingStep,
     keepHonest1ApFocus,
+    keepApActionsFocus,
     pointerBusy: base.pointerBusy,
     actionCamBusy: base.actionCamBusy
   };

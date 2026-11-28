@@ -236,9 +236,11 @@ export function getDefaultSettings() {
   return { ...DEFAULT_SETTINGS };
 }
 
+const PROFILE_SCHEMA_VERSION = 2;
+
 function sanitizeProfile(raw) {
   const out = {
-    version: 1,
+    version: PROFILE_SCHEMA_VERSION,
     settings: { ...DEFAULT_SETTINGS },
     completed: {},
     puzzlesSolved: {},
@@ -249,6 +251,8 @@ function sanitizeProfile(raw) {
     }
   };
   if (!raw || typeof raw !== 'object') return out;
+  const rawVersion = Number(raw.version) || 1;
+  const isLegacyPreRc42 = rawVersion < PROFILE_SCHEMA_VERSION;
 
   if (raw.settings && typeof raw.settings === 'object') {
     const s = raw.settings;
@@ -262,7 +266,11 @@ function sanitizeProfile(raw) {
     }
     if (typeof s.beginnerMode === 'boolean') out.settings.beginnerMode = s.beginnerMode;
     if (typeof s.guideEnabled === 'boolean') out.settings.guideEnabled = s.guideEnabled;
-    if (typeof s.introCamera === 'boolean') {
+    // RC4.2 Migration: forcibly reset flyoverEnabled & introCamera to false for legacy pre-RC4.2 profiles!
+    if (isLegacyPreRc42) {
+      out.settings.flyoverEnabled = false;
+      out.settings.introCamera = false;
+    } else if (typeof s.introCamera === 'boolean') {
       out.settings.introCamera = s.introCamera;
       out.settings.flyoverEnabled = s.introCamera;
     } else if (typeof s.flyoverEnabled === 'boolean') {
@@ -281,7 +289,8 @@ function sanitizeProfile(raw) {
       out.settings.duelCamV2Enabled = s.duelCamV2Enabled;
       out.settings.duelCamEnabled = s.duelCamV2Enabled;
     }
-    if (typeof s.impactCutawayEnabled === 'boolean') out.settings.impactCutawayEnabled = s.impactCutawayEnabled;
+    // RC4.2: impactCutaway PiP globally disabled
+    out.settings.impactCutawayEnabled = false;
     if (s.moveCamMode === 'mini_film' || s.moveCamMode === 'assault_only' || s.moveCamMode === 'hq') {
       out.settings.moveCamMode = s.moveCamMode;
     }
@@ -336,7 +345,13 @@ export function loadProfile() {
     // 1. Primary VK-chunked slot with CRC32 + automatic `_bak` failover
     const chunked = readChunkedLocalSlot(kv, PROFILE_SLOT_PREFIX);
     if (chunked.ok && chunked.data) {
-      return sanitizeProfile(chunked.data);
+      const needsMigration = (Number(chunked.data.version) || 1) < PROFILE_SCHEMA_VERSION;
+      const clean = sanitizeProfile(chunked.data);
+      if (needsMigration) {
+        try { writeChunkedLocalSlot(kv, PROFILE_SLOT_PREFIX, clean); } catch (_) {}
+        try { kv.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
+      }
+      return clean;
     }
     // 2. Seamless migration from legacy single-key storage
     const rawStr = kv.getItem(STORAGE_KEY);
@@ -349,7 +364,13 @@ export function loadProfile() {
       return legacy;
     }
     const parsed = JSON.parse(rawStr);
-    return sanitizeProfile(parsed);
+    const needsLegacyMigration = !parsed || (Number(parsed.version) || 1) < PROFILE_SCHEMA_VERSION;
+    const migrated = sanitizeProfile(parsed);
+    if (needsLegacyMigration) {
+      try { writeChunkedLocalSlot(kv, PROFILE_SLOT_PREFIX, migrated); } catch (_) {}
+      try { kv.setItem(STORAGE_KEY, JSON.stringify(migrated)); } catch (_) {}
+    }
+    return migrated;
   } catch {
     // Corrupted JSON or sandboxed storage -> recover safely without crashing
     return sanitizeProfile(null);

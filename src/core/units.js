@@ -576,6 +576,19 @@ function scoreSpawnTile(state, uType, team, x, y, hub, placedAllies = null, team
     else if (d === 2) score -= 24;
   }
 
+  // RC4.2 Steppe / Mobile Spawn Freedom: ensure fpv_fiber & mobile crews never spawn boxed in map corners or obstacle pockets!
+  if (isPlayer && (state.scenarioId === 'free_battle' || uType.id === 'fpv_fiber')) {
+    let freeAdj = 0;
+    for (let di = 0; di < CARDINAL_DIRS.length; di++) {
+      const nx = x + CARDINAL_DIRS[di][0];
+      const ny = y + CARDINAL_DIRS[di][1];
+      if (canPlaceOnTile(state, uType, team, nx, ny)) freeAdj++;
+    }
+    if (freeAdj >= 2) score += Math.min(4, freeAdj) * 32;
+    else score -= 240;
+    if ((x === 0 || x === w - 1) && y >= h - 2) score -= 90;
+  }
+
   // Slight deterministic tiebreaker
   score += nextRand(state) * 0.5;
   return score;
@@ -1539,6 +1552,53 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
             u.deployCooldownLeft = 1; // Roaming MLRS ready from Turn 2!
           }
           state.units.push(u);
+        }
+      }
+    }
+  }
+
+  // RC4.2 Steppe Breakthrough Guarantee: player `fpv_fiber` MUST have >= 2 reachable green movement tiles on Turn 1!
+  if (state.scenarioId === 'free_battle') {
+    const fiberUnits = getAliveUnits(state, 'player').filter((u) => u.typeId === 'fpv_fiber');
+    const fiberDef = getUnitType('fpv_fiber');
+    for (let fi = 0; fi < fiberUnits.length; fi++) {
+      const fu = fiberUnits[fi];
+      const curReach = MapEngine.getReachableTiles(state, fu) || [];
+      if (curReach.length >= 2) continue;
+      // Search player deployment band (h-4..h-1) deterministically for a free tile with >= 2 reachable moves
+      const h = state.height;
+      const w = state.width;
+      const yMin = Math.max(0, h - 4);
+      let relocated = false;
+      for (let ry = h - 2; ry >= yMin && !relocated; ry--) {
+        for (let rx = 1; rx < w - 1 && !relocated; rx++) {
+          if (!canPlaceOnTile(state, fiberDef, 'player', rx, ry)) continue;
+          const prevX = fu.x;
+          const prevY = fu.y;
+          fu.x = rx;
+          fu.y = ry;
+          const testReach = MapEngine.getReachableTiles(state, fu) || [];
+          if (testReach.length >= 2) {
+            relocated = true;
+          } else {
+            fu.x = prevX;
+            fu.y = prevY;
+          }
+        }
+      }
+      // Last-resort guarantee: clear up to 2 adjacent impassable tiles to open grass next to fpv_fiber
+      if (!relocated) {
+        let opened = 0;
+        for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
+          if (opened >= 2) break;
+          const nx = fu.x + dx;
+          const ny = fu.y + dy;
+          if (!isInBounds(state, nx, ny) || getUnitAt(state, nx, ny)) continue;
+          const nt = getTile(state, nx, ny);
+          if (nt && nt.type !== 'grass' && nt.type !== 'road') {
+            nt.type = 'grass';
+            opened++;
+          }
         }
       }
     }

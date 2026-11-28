@@ -4031,13 +4031,20 @@ export class Renderer {
     const lang = spec.lang || 'ru';
     const mode = spec.mode || 'fpv_radio';
 
-    // Stage 3: In ULTRA 3D mode, NEVER open a disconnected PiP box for FPV/drone/missile strikes!
-    // Instead, fly the LIVE MAIN 3D CAMERA directly from the real operator dugout over the 3D battlefield!
-    if (this._is3dActive && this.renderer3d?.available && mode !== 'assault') {
-      this._pipState = null;
-      this._pendingCutaways = [];
-      impactCutaway.dismiss();
-      if (this.pipWrap) this.pipWrap.classList.add('hidden');
+    // RC4.2: Globally disable the top-right 2D PiP & impactCutaway inset for ALL squads
+    // (assault, infantry, tanks, APC, ATGM, mortar, FPV). Only in-world 3D FPV camera remains for FPV/drone strikes;
+    // all other strikes show pure 3D battlefield VFX + floating damage numbers with zero PiP popups!
+    this._pipState = null;
+    this._pendingCutaways = [];
+    impactCutaway.dismiss();
+    if (this.pipWrap) this.pipWrap.classList.add('hidden');
+    if (mode === 'assault' || !this._is3dActive || !this.renderer3d?.available) {
+      if (typeof spec.onFinish === 'function') {
+        try { spec.onFinish(); } catch (_) {}
+      }
+      return;
+    }
+    if (this._is3dActive && this.renderer3d?.available) {
       spec._usedInWorldFpv = true;
       this.renderer3d.startInWorldFpvStrike(spec);
       const isDemoFpv = Boolean(spec.cinemaDemoActive || this._lastUiState?.cinemaDemoActive);
@@ -6311,12 +6318,30 @@ export class Renderer {
             fanRaysDrawn++;
             if (w.isOverwatch) {
               owRaysDrawn++;
-              ctx.strokeStyle = 'rgba(255, 58, 58, 0.96)';
-              ctx.lineWidth = w.isHeavy ? 3.4 : 2.6;
-              ctx.setLineDash([8, 5]);
+              // Dark contrast halo + bright crimson dashed ray rendered crisp above buildings
+              ctx.strokeStyle = 'rgba(10, 4, 8, 0.80)';
+              ctx.lineWidth = w.isHeavy ? 6.2 : 5.2;
+              ctx.setLineDash([10, 6]);
+              ctx.beginPath();
+              ctx.moveTo(wSp.x, wSp.y);
+              ctx.lineTo(hSp.x, hSp.y);
+              ctx.stroke();
+
+              ctx.strokeStyle = 'rgba(255, 64, 64, 1.0)';
+              ctx.lineWidth = w.isHeavy ? 3.8 : 3.0;
+              ctx.setLineDash([10, 6]);
             } else {
-              ctx.strokeStyle = w.isHeavy ? 'rgba(255, 78, 32, 0.94)' : 'rgba(251, 146, 60, 0.85)';
-              ctx.lineWidth = w.isHeavy ? 3.2 : 1.9;
+              // Dark contrast halo + vibrant orange-red fire line
+              ctx.strokeStyle = 'rgba(10, 6, 4, 0.72)';
+              ctx.lineWidth = w.isHeavy ? 5.8 : 4.4;
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.moveTo(wSp.x, wSp.y);
+              ctx.lineTo(hSp.x, hSp.y);
+              ctx.stroke();
+
+              ctx.strokeStyle = w.isHeavy ? 'rgba(255, 86, 36, 1.0)' : 'rgba(255, 162, 54, 0.96)';
+              ctx.lineWidth = w.isHeavy ? 3.6 : 2.5;
               ctx.setLineDash([]);
             }
             ctx.beginPath();
@@ -6375,29 +6400,8 @@ export class Renderer {
             fg: hasOw ? '#fecaca' : '#ffedd5',
             font: 'bold 12px system-ui, -apple-system, sans-serif'
           });
-        } else if (uiState.hoverReachableMove) {
-          fanBannerRendered = t(lang, 'telemetry.sector_clear');
-          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(fanBannerRendered).width + 18));
-          const th = 22;
-          pushTextPlate({
-            id: 'fan_banner_clear',
-            kind: 'fan_banner',
-            priority: 90,
-            zOrder: 26,
-            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
-            y: clamp(hSp.y - 38, 56, this.viewH - th - 12),
-            w: tw,
-            h: th,
-            radius: 5,
-            lineWidth: 1.4,
-            text: fanBannerRendered,
-            bg: 'rgba(6, 46, 28, 0.94)',
-            border: '#34d399',
-            fg: '#a7f3d0',
-            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
-          });
         }
+        // RC4.2: Removed redundant green "Сектор чист" (`telemetry.sector_clear`) plaque on safe tiles!
 
         // RC4.0: Removed confusing orange "Без выстрела" / "No shot" badge.
         // Instead, show crisp numeric AP move-cost hint on hover when stepping onto elevated-cost terrain (ruins/obstacles) or multi-AP route!
@@ -6438,44 +6442,7 @@ export class Renderer {
           this._lastApPreviewText = '';
         }
 
-        if (uiState.hoverArmorShielded) {
-          const prov = uiState.hoverArmorShieldProvider;
-          if (prov && isInBounds(state, prov.x, prov.y)) {
-            const pSp = this.renderer3d.projectTileToScreen(state, prov.x, prov.y, 0.72);
-            if (pSp && pSp.visible) {
-              shieldLinkDrawn = true;
-              ctx.save();
-              ctx.strokeStyle = 'rgba(52, 211, 153, 0.96)';
-              ctx.lineWidth = 3.0;
-              ctx.beginPath();
-              ctx.moveTo(pSp.x, pSp.y);
-              ctx.lineTo(hSp.x, hSp.y);
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
-          shieldTooltipRendered = t(lang, 'telemetry.armor_shield');
-          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.ceil(ctx.measureText(shieldTooltipRendered).width + 18);
-          const th = 22;
-          pushTextPlate({
-            id: 'armor_shield',
-            kind: 'armor_shield',
-            priority: 85,
-            zOrder: 25,
-            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
-            y: clamp(hSp.y - (fanBannerRendered ? 66 : 38), 56, this.viewH - th - 12),
-            w: tw,
-            h: th,
-            radius: 5,
-            lineWidth: 1.5,
-            text: shieldTooltipRendered,
-            bg: 'rgba(6, 46, 24, 0.95)',
-            border: '#4ade80',
-            fg: '#bbf7d0',
-            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
-          });
-        }
+        // RC4.2: Removed redundant green "За бронёй (+35%, без засады)" (`telemetry.armor_shield`) hover plaque!
       }
     }
     // Step 2 & 6.3 Counter-Battery Signatures (`cbSignatures`): Orange Pulsing Diamond + `ЗАСЕЧКА ЗАЛПА`

@@ -650,9 +650,10 @@ export class GameLoop {
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
       !this.state.scenario?.isPuzzle &&
+      !this.state.scenario?.isTutorial &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
-      (wantAutoBattle || this.uiState.flyoverEnabled === true);
+      this.uiState.flyoverEnabled === true;
 
     if (shouldFlyover) {
       document.getElementById('game-screen')?.classList.add('flyover-active');
@@ -1089,9 +1090,11 @@ export class GameLoop {
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
-    // RC4.0: Unified Defend [G] — grants defense bonus, readies reactive overwatch, and immediately burns AP to 0!
+    // RC4.0/RC4.2: Unified Defend [G] — grants defense bonus, readies reactive overwatch, burns AP to 0,
+    // and clears transient cursor aim yaw so 3D model never snaps/rotates arbitrarily toward bottom HUD button!
     u.entrenched = true;
     u.ap = 0;
+    this.renderer?.renderer3d?._unitAimYaw?.delete?.(u.uid);
     UnitManager.syncUnitTacticalStatuses?.(s);
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     setActionMode(s, 'normal');
@@ -2491,9 +2494,8 @@ export class GameLoop {
       mode = 'bomber_flir';
     } else if (aDef.id === 'fpv' || aDef.id === 'aid' || aDef.id === 'usv' || aDef.id === 'crm' || aDef.id === 'bal') {
       mode = 'fpv_radio';
-    } else if (aDef.category === 'infantry' && dist <= 3 && aDef.warhead === 'small_arms') {
-      mode = 'assault';
     }
+    // RC4.2: Globally disabled top-right PiP / impactCutaway inset for assault/infantry/tanks/APC/ATGM/mortar!
 
     if (!mode) return null;
 
@@ -4463,8 +4465,9 @@ export class GameLoop {
             return;
           }
         } else if (targetEnemy && (validHit || targetVisible)) {
-          const preview = CombatSystem.previewAttack(s, su, x, y);
-          if (preview && preview.valid) {
+          const gate = CombatSystem.canExecutePlayerAttack(s, su, x, y, { rejectJammed: false });
+          const preview = gate.preview;
+          if (gate.valid && preview) {
             // Instant 1-click FPV launch — NO blocking "Combat Preview" modal!
             s.pendingCombat = {
               attackerId: su.uid,
@@ -4477,14 +4480,15 @@ export class GameLoop {
             soundEngine.playUiClick();
             this.confirmCombat();
             return;
-          } else if (preview?.reasonKey) {
+          } else if (gate.reasonKey) {
             soundEngine.playAlert('warn');
-            this.renderer?.spawnFloatingText(x, y, t(lang, preview.reasonKey, preview.reasonParams || {}), '#ff6b6b', 0);
+            this.renderer?.spawnFloatingText(x, y, t(lang, gate.reasonKey, gate.reasonParams || {}), '#ff6b6b', 0);
             return;
           }
         } else if (!isFpvSquad && (validHit || targetVisible)) {
-          const preview = CombatSystem.previewAttack(s, su, x, y);
-          if (preview && preview.valid && targetEnemy) {
+          const gate = CombatSystem.canExecutePlayerAttack(s, su, x, y, { rejectJammed: false });
+          const preview = gate.preview;
+          if (gate.valid && preview && targetEnemy) {
             s.pendingCombat = {
               attackerId: su.uid,
               defenderId: targetEnemy.uid,
@@ -4496,9 +4500,9 @@ export class GameLoop {
             soundEngine.playUiClick();
             this.confirmCombat();
             return;
-          } else if (preview?.reasonKey) {
+          } else if (gate.reasonKey) {
             soundEngine.playAlert('warn');
-            this.renderer?.spawnFloatingText(x, y, t(lang, preview.reasonKey, preview.reasonParams || {}), '#ff6b6b', 0);
+            this.renderer?.spawnFloatingText(x, y, t(lang, gate.reasonKey, gate.reasonParams || {}), '#ff6b6b', 0);
             return;
           }
         } else if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && clickedUnit.uid !== su.uid) {
@@ -6307,28 +6311,16 @@ export class GameLoop {
         }
         fan.sort((a, b) => Number(b.isOverwatch) - Number(a.isOverwatch) || Number(b.isHeavy) - Number(a.isHeavy) || a.dist - b.dist);
         this.uiState.hoverIncomingFireFan = fan.length > 0 ? fan : null;
-        const threats = this.uiState.threatMap || MapEngine.computeThreatMap(s, 'player');
-        const safe = !(threats?.[y]?.[x] > 0);
+        // RC4.2: Base hover danger warning STRICTLY on actual visible enemies with real range & LOS (`fan`),
+        // never triggering false "Опасно: клетка под прицелом" on empty/safe tiles!
+        const safe = fan.length === 0;
         const def = getUnitType(su.typeId);
         const tile = getTile(s, x, y);
 
-        // Identify exact visible enemy threatening this tile & check visible enemy EW dome for radio drones
         let threatEnemyName = '';
-        if (!safe) {
-          const visEnemies = getAliveUnits(s, 'enemy').filter((e) => {
-            const eFog = s.fog?.player?.[e.y]?.[e.x] === 1;
-            return e.spotted || (!eFog && e.concealedFor?.player !== true);
-          });
-          let bestDist = 999;
-          for (const e of visEnemies) {
-            const ed = getUnitType(e.typeId);
-            if (!ed || ed.damage <= 0) continue;
-            const d = Math.abs(e.x - x) + Math.abs(e.y - y);
-            if (d <= (ed.range || 1) && d >= (ed.minRange || 0) && d < bestDist) {
-              bestDist = d;
-              threatEnemyName = t(s.lang, ed.nameKey);
-            }
-          }
+        if (!safe && fan[0]) {
+          const leadDef = getUnitType(fan[0].typeId);
+          threatEnemyName = leadDef ? t(s.lang, leadDef.nameKey) : '';
         }
         const ewDanger =
           def?.controlLink === 'radio' &&

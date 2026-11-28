@@ -1829,8 +1829,10 @@ export function getOverwatchThreatsForPath(state, movingUnit, path, opts = {}) {
 }
 
 /**
- * Grid Bresenham raycheck from (x1, y1) to (x2, y2) respecting blocksLos terrain, smokeTiles, and elevation.
- * Intermediate obstacles and smoke block sight; smoke on endpoints also blocks sight for dist > 1.
+ * Deterministic Amanatides-Woo DDA grid raycheck from (x1, y1) to (x2, y2) respecting
+ * impermeable buildings (`building`, `urban_block`), smokeTiles, forest canopy, and elevation.
+ * Intermediate buildings strictly block direct-fire LOS (including diagonals and 3+ tile lines);
+ * smoke on intermediate or endpoint tiles blocks LOS for dist > 1.
  * @param {object} state
  * @param {number} x1
  * @param {number} y1
@@ -1846,51 +1848,81 @@ export function hasLos(state, x1, y1, x2, y2) {
   if (dx + dy > 1 && hasSmoke && (isTileSmoked(state, x1, y1) || isTileSmoked(state, x2, y2))) {
     return false;
   }
-  if (dx <= 1 && dy <= 1) return true;
+  const grid = state.grid;
+  const elevGrid = state.elevation;
+  const isHardWallTile = (gx, gy) => {
+    const t = grid[gy]?.[gx];
+    return !t || t.type === 'urban_block' || t.type === 'building';
+  };
+  if (dx <= 1 && dy <= 1) {
+    // Even on an adjacent 1x1 diagonal, two flanking solid buildings seal the corner completely.
+    if (dx === 1 && dy === 1 && isHardWallTile(x1, y2) && isHardWallTile(x2, y1)) {
+      return false;
+    }
+    return true;
+  }
+
+  const sx = x2 > x1 ? 1 : (x2 < x1 ? -1 : 0);
+  const sy = y2 > y1 ? 1 : (y2 < y1 ? -1 : 0);
+  const hStart = (elevGrid[y1]?.[x1] ?? 0) + 0.5;
+  const hEnd = (elevGrid[y2]?.[x2] ?? 0) + 0.5;
+  const hDelta = hEnd - hStart;
+
+  const isTileBlockedAt = (gx, gy, tFrac) => {
+    if (gx === x1 && gy === y1) return false;
+    if (gx === x2 && gy === y2) return false;
+    if (hasSmoke && isTileSmoked(state, gx, gy)) return true;
+    const tile = grid[gy]?.[gx];
+    if (!tile) return true;
+    const tt = tile.type;
+    // RC4.2: Multi-story & solid buildings ALWAYS hard-block intermediate direct-fire LOS regardless of height difference.
+    if (tt === 'urban_block' || tt === 'building') {
+      return true;
+    }
+    const baseElev = elevGrid[gy]?.[gx] ?? 0;
+    const obstacleH = tt === 'forest' ? baseElev + 1 : baseElev;
+    const rayH = hStart + hDelta * tFrac;
+    return obstacleH > rayH;
+  };
 
   let cx = x1;
   let cy = y1;
-  const sx = x1 < x2 ? 1 : -1;
-  const sy = y1 < y2 ? 1 : -1;
-  let err = dx - dy;
+  const tDeltaX = dx > 0 ? 1 / dx : Infinity;
+  const tDeltaY = dy > 0 ? 1 / dy : Infinity;
+  let tMaxX = dx > 0 ? 0.5 / dx : Infinity;
+  let tMaxY = dy > 0 ? 0.5 / dy : Infinity;
+  const EPS = 1e-6;
+  const maxIter = (dx + dy) * 2 + 4;
 
-  const totalSteps = Math.max(dx, dy);
-  const hStart = (state.elevation[y1]?.[x1] ?? 0) + 0.5;
-  const hEnd = (state.elevation[y2]?.[x2] ?? 0) + 0.5;
-  const hDelta = hEnd - hStart;
-  const grid = state.grid;
-  const elevGrid = state.elevation;
-
-  let step = 0;
-  while (true) {
-    const e2 = 2 * err;
-    if (e2 > -dy) {
-      err -= dy;
-      cx += sx;
-    }
-    if (e2 < dx) {
-      err += dx;
-      cy += sy;
-    }
-    step++;
+  for (let iter = 0; iter < maxIter; iter++) {
     if (cx === x2 && cy === y2) break;
-
-    if (hasSmoke && isTileSmoked(state, cx, cy)) return false;
-    const tile = grid[cy][cx];
-    if (!tile) return false;
-    const tt = tile.type;
-    const baseElev = elevGrid[cy][cx] ?? 0;
-    let obstacleH = baseElev;
-    if (tt === 'urban_block') {
-      obstacleH = baseElev + 3;
-    } else if (tt === 'building') {
-      obstacleH = baseElev + 2;
-    } else if (tt === 'forest') {
-      obstacleH = baseElev + 1;
-    }
-    const rayH = hStart + (hDelta * step) / totalSteps;
-    if (obstacleH > rayH) {
-      return false;
+    if (Math.abs(tMaxX - tMaxY) < EPS) {
+      // Exact corner crossing: check both orthogonal corner neighbors to prevent diagonal corner-clipping through buildings!
+      const tCorner = Math.min(1, Math.max(0, tMaxX));
+      const nx = cx + sx;
+      const ny = cy + sy;
+      const sideAIsWall = (nx !== x2 || cy !== y2) && isHardWallTile(nx, cy);
+      const sideBIsWall = (cx !== x2 || ny !== y2) && isHardWallTile(cx, ny);
+      if (sideAIsWall || sideBIsWall) return false;
+      if (isTileBlockedAt(nx, cy, tCorner) && isTileBlockedAt(cx, ny, tCorner)) return false;
+      cx = nx;
+      cy = ny;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      if (isTileBlockedAt(cx, cy, tCorner)) return false;
+    } else if (tMaxX < tMaxY) {
+      const tHit = Math.min(1, Math.max(0, tMaxX));
+      cx += sx;
+      tMaxX += tDeltaX;
+      if (cx === x2 && cy === y2) break;
+      if (isTileBlockedAt(cx, cy, tHit)) return false;
+    } else {
+      const tHit = Math.min(1, Math.max(0, tMaxY));
+      cy += sy;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      if (isTileBlockedAt(cx, cy, tHit)) return false;
     }
   }
 

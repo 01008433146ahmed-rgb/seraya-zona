@@ -377,12 +377,15 @@ async function main() {
         // Place vehicle in open road with visible enemy 2 tiles away having clear LOS to every adjacent tile
         const vx = Math.max(2, Math.min(s.width - 4, veh.x));
         const vy = Math.max(2, Math.min(s.height - 4, veh.y));
+        const savedTiles = [];
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
             const gx = vx + dx, gy = vy + dy;
             if (gx >= 0 && gy >= 0 && gx < s.width && gy < s.height) {
               if (!s.units.some((u) => u.alive && u.uid !== veh.uid && u.uid !== enemyTank.uid && u.x === gx && u.y === gy)) {
+                savedTiles.push({ gx, gy, type: s.grid[gy][gx].type, elev: s.elevation[gy][gx], fog: s.fog.player[gy][gx] });
                 s.grid[gy][gx].type = 'road';
+                s.elevation[gy][gx] = 0;
                 s.fog.player[gy][gx] = 0;
               }
             }
@@ -394,6 +397,11 @@ async function main() {
           trapped: isVehicle1ApTrappedUnderFire(s, veh),
           cleanupReady: isCleanupReady(veh, s, { ...loop.uiState, tactState: loop._tactState })
         };
+        for (const st of savedTiles) {
+          s.grid[st.gy][st.gx].type = st.type;
+          s.elevation[st.gy][st.gx] = st.elev;
+          s.fog.player[st.gy][st.gx] = st.fog;
+        }
         Object.assign(veh, origV);
         Object.assign(enemyTank, origE);
       }
@@ -911,7 +919,7 @@ async function main() {
       assert.ok(/ВНЕ РАДИУСА ОД/.test(node4Step9.dbgFar.label), `Expected "ВНЕ РАДИУСА ОД", got "${node4Step9.dbgFar.label}"`);
     }
     assert.ok(/\+\d+\s*HP/.test(node4Step9.holdBtnPositive), `Expected positive +N HP forecast on [G] Defend button, got "${node4Step9.holdBtnPositive}"`);
-    assert.ok(/Оборона/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Оборона [G]" label, got "${node4Step9.holdBtnPositive}"`);
+    assert.ok(/(?:Оборона|В укрытии · завершить ход)/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Оборона [G]" or "В укрытии · завершить ход [G]" label, got "${node4Step9.holdBtnPositive}"`);
     assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Defend button tooltip, got "${node4Step9.holdBtnTooltip}"`);
     assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Defend button after moving, got "${node4Step9.holdBtnZero}"`);
     assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
@@ -1697,6 +1705,271 @@ async function main() {
     assert.ok(node8Rc41.steppeGridVerts > 0, `Steppe grid vertex buffer must be non-empty, got ${node8Rc41.steppeGridVerts}`);
     assert.ok(node8Rc41.steppeOverlayVerts > 0, `Steppe obstacle hatching overlay must be non-empty, got ${node8Rc41.steppeOverlayVerts}`);
     assert.ok(node8Rc41.steppeFrame1Badges > 0, `Steppe Breakthrough must render 2D unit badges immediately on frame 1, got ${node8Rc41.steppeFrame1Badges}`);
+
+    // 9. RC4.2 Regression Suite:
+    //    - Direct-fire LOS strictly blocked by intermediate buildings (straight, diagonal, 3+ tiles, Tutorial 2); indirect mortar preserved
+    //    - Recon Drone keeps focus when AP > 0 after partial move (`canAutoSwitch === false`, selected unchanged)
+    //    - Steppe Breakthrough (`free_battle`) Turn-1 `fpv_fiber` has >= 2 reachable green movement tiles
+    //    - Activating `fire_mode` renders clean localized banner without raw `hud.mode_fire_mode` (or any `hud.*`)
+    //    - Legacy profile (`version: 1`, `flyoverEnabled: true`, `introCamera: true`) migrates to `false` & flyover never triggers
+    //    - Firing Assault squad does NOT open `impactCutaway` or `#pip-cam-wrap`
+    //    - Squad in building shows `В укрытии · завершить ход` (`In Cover · End Turn`) on `[G]` button
+    const node9Rc42 = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { MapEngine } = await import('/src/core/map.js');
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { cloneState, createInitialState } = await import('/src/core/state.js');
+      const { UnitManager } = await import('/src/core/units.js');
+      const { evaluateUnitAutoSwitchEligibility } = await import('/src/ui/tacticalDirector.js');
+      const { loadProfile } = await import('/src/view/storage.js');
+      const { impactCutaway } = await import('/src/view/impactCutaway.js');
+      const { validateStaffAdvice } = await import('/src/core/ai.js');
+
+      // 9A. Direct-fire LOS strictly blocked through intermediate building (straight + diagonal + 3+ tiles) while Mortar indirect still passes!
+      const simLos = cloneState(loop.state);
+      for (let y = 0; y < simLos.height; y++) {
+        for (let x = 0; x < simLos.width; x++) {
+          simLos.grid[y][x].type = 'grass';
+          simLos.elevation[y][x] = 0;
+          if (simLos.fog?.player?.[y]) simLos.fog.player[y][x] = 0;
+        }
+      }
+      simLos.units = [];
+      // Place intermediate multi-story building at (6, 5) + high ground on shooter to verify height cannot bypass solid building!
+      simLos.grid[5][6].type = 'building';
+      simLos.elevation[7][6] = 2;
+      const pTnk = UnitManager.createUnit(simLos, 'tnk', 'player', 6, 7);
+      const pMor = UnitManager.createUnit(simLos, 'mor', 'player', 6, 7);
+      const eInf = UnitManager.createUnit(simLos, 'inf', 'enemy', 6, 4);
+      eInf.spotted = true;
+      simLos.units.push(pTnk, eInf);
+      const directStraightPv = CombatSystem.previewAttack(simLos, pTnk, 6, 4);
+
+      // Diagonal 4-tile line (Manhattan 4, dx=2, dy=2) from (4, 7) to (6, 5) with building at (5, 6)
+      simLos.grid[5][6].type = 'grass';
+      simLos.grid[6][5].type = 'building';
+      pTnk.x = 4; pTnk.y = 7;
+      eInf.x = 6; eInf.y = 5;
+      const directDiagLos = MapEngine.hasLos(simLos, 4, 7, 6, 5);
+      const directDiagPv = CombatSystem.previewAttack(simLos, pTnk, 6, 5);
+
+      // Mortar indirect fire over intermediate building still works
+      simLos.units = [pMor, eInf];
+      simLos.grid[5][6].type = 'building';
+      pMor.x = 6; pMor.y = 8;
+      eInf.x = 6; eInf.y = 4;
+      const mortarOverBldgPv = CombatSystem.previewAttack(simLos, pMor, 6, 4);
+
+      // 9B. FPV Advisor validator matches player attack gate (EW-jammed radio FPV rejected by validateStaffAdvice)
+      const simFpv = cloneState(simLos);
+      simFpv.units = [];
+      simFpv.ewZones = [{ unitUid: 99, team: 'enemy', x: 6, y: 4, radius: 3, turn: 1, turnsLeft: 2, active: true }];
+      const pFpvRadio = UnitManager.createUnit(simFpv, 'fpv', 'player', 6, 7);
+      const pFpvFiber = UnitManager.createUnit(simFpv, 'fpv_fiber', 'player', 5, 7);
+      const eTnk = UnitManager.createUnit(simFpv, 'tnk', 'enemy', 6, 4);
+      eTnk.spotted = true;
+      simFpv.units.push(pFpvRadio, pFpvFiber, eTnk);
+      const radioJammedAdviceValid = validateStaffAdvice(simFpv, { kind: 'fpv', unitId: pFpvRadio.uid, toX: 6, toY: 4 });
+      const fiberThroughEwAdviceValid = validateStaffAdvice(simFpv, { kind: 'fpv', unitId: pFpvFiber.uid, toX: 6, toY: 4 });
+      const outOfRangeFpvValid = validateStaffAdvice(simFpv, { kind: 'fpv', unitId: pFpvFiber.uid, toX: 6, toY: 0 });
+
+      // 9C. Recon Drone partial move (AP > 0): focus strictly stays on Recon Drone!
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const recU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'rec');
+      let reconCanAutoSwitch = true;
+      let reconStillSelected = false;
+      let reconApAfterPartial = 0;
+      if (recU) {
+        loop.selectUnitById(recU.uid, { noCamera: true });
+        await wait4();
+        const reachRec = MapEngine.getReachableTiles(loop.state, recU) || [];
+        const stepTile = reachRec.find((m) => (m.cost || 1) >= 1 && (m.cost || 1) <= (recU.ap || 4) - 1);
+        if (stepTile) {
+          UnitManager.moveUnit(loop.state, recU, stepTile.x, stepTile.y);
+          reconApAfterPartial = recU.ap;
+          const eligRec = evaluateUnitAutoSwitchEligibility(loop.state, recU, { ...loop.uiState, afterMove: true });
+          reconCanAutoSwitch = eligRec.canAutoSwitch;
+          loop._scheduleAutoNextSquad(recU.uid, 300, { afterMove: true });
+          await new Promise((r) => setTimeout(r, 480));
+          reconStillSelected = loop.state.selectedUnitId === recU.uid;
+        }
+      }
+
+      // 9D. Active fire_mode banner has clean localized text (NO `hud.mode_fire_mode` or any `hud.*` leak)
+      const assUnit = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'ass');
+      let fireModeBannerRu = '';
+      let fireModeBannerEn = '';
+      let fireModeHasRawKey = true;
+      let coverBtnLabelRu = '';
+      let coverBtnLabelEn = '';
+      let assaultCutawayOpened = true;
+      let assaultPipOpened = true;
+      if (assUnit) {
+        // Place assault unit in a building tile to verify "В укрытии · завершить ход" label on [G]
+        loop._tactState.mode = 'flexible';
+        loop.state.grid[assUnit.y][assUnit.x].type = 'building';
+        assUnit.ap = assUnit.maxAp || 5;
+        assUnit.acted = false;
+        loop.selectUnitById(assUnit.uid, { noCamera: true, fromTactSync: true });
+        await wait4();
+        coverBtnLabelRu = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+        coverBtnLabelEn = document.getElementById('cbar-action-hold_position')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+
+        // Activate fire_mode and inspect #mode-banner-text in RU and EN
+        loop.handleUnitActionButton('fire_mode');
+        await wait4();
+        fireModeBannerRu = document.getElementById('mode-banner-text')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+        fireModeBannerEn = document.getElementById('mode-banner-text')?.textContent?.trim() || '';
+        loop.toggleLanguage();
+        await wait4();
+        const hudAllText = document.getElementById('game-screen')?.textContent || '';
+        fireModeHasRawKey = /\bhud\.[a-z0-9_]+/i.test(fireModeBannerRu) || /\bhud\.[a-z0-9_]+/i.test(fireModeBannerEn) || /\bhud\.mode_[a-z0-9_]+/i.test(hudAllText);
+        loop.cancelActionMode();
+        await wait4();
+
+        // Fire assault squad at an adjacent enemy and confirm impactCutaway & #pip-cam-wrap NEVER open!
+        const enemyTarget = loop.state.units.find((u) => u.team === 'enemy' && u.alive && u.typeId !== 'hq_bunker');
+        if (enemyTarget) {
+          const adjX = Math.max(1, assUnit.x);
+          const adjY = Math.max(1, assUnit.y - 1);
+          loop.state.grid[adjY][adjX].type = 'road';
+          if (loop.state.fog?.player?.[adjY]) loop.state.fog.player[adjY][adjX] = 0;
+          enemyTarget.x = adjX;
+          enemyTarget.y = adjY;
+          enemyTarget.spotted = true;
+          enemyTarget.hp = 100;
+          enemyTarget.maxHp = 100;
+          assUnit.ap = 5;
+          assUnit.acted = false;
+          const pvAss = CombatSystem.previewAttack(loop.state, assUnit, adjX, adjY);
+          if (pvAss && pvAss.valid) {
+            loop.state.pendingCombat = {
+              attackerId: assUnit.uid,
+              defenderId: enemyTarget.uid,
+              tx: adjX,
+              ty: adjY,
+              preview: pvAss
+            };
+            loop.confirmCombat();
+            await wait4();
+          }
+          assaultCutawayOpened = Boolean(impactCutaway.isActive() || loop.renderer?.isCutawayActive?.());
+          const pipWrapEl = document.getElementById('pip-cam-wrap');
+          const pipVisible = Boolean(pipWrapEl && !pipWrapEl.classList.contains('hidden') && getComputedStyle(pipWrapEl).display !== 'none');
+          assaultPipOpened = Boolean(loop.renderer?.isPipCamActive?.() || pipVisible);
+        }
+      }
+
+      // 9E. Steppe Breakthrough (`free_battle`): Turn-1 `fpv_fiber` MUST have >= 2 reachable green movement tiles!
+      loop.startMatch({
+        scenarioId: 'free_battle',
+        operationDifficulty: 'parity',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const steppeFiber = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'fpv_fiber');
+      const steppeFiberReach = steppeFiber ? (MapEngine.getReachableTiles(loop.state, steppeFiber) || []) : [];
+
+      // 9F. Legacy profile migration: old profile with `flyoverEnabled: true, introCamera: true` resets to `false` & flyover does NOT launch!
+      const prevLegacyBackup = localStorage.getItem('gz2026_vkplay_profile_v1');
+      const prevMetaBackup = localStorage.getItem('sz_profile_v2_meta');
+      // Wipe chunked slot so loadProfile reads legacy key (or write version 1 to legacy key)
+      localStorage.removeItem('sz_profile_v2_meta');
+      localStorage.removeItem('sz_profile_v2_bak_meta');
+      localStorage.setItem('gz2026_vkplay_profile_v1', JSON.stringify({
+        version: 1,
+        settings: { lang: 'ru', flyoverEnabled: true, introCamera: true, impactCutawayEnabled: true }
+      }));
+      const migratedProf = loadProfile();
+      loop.uiState.flyoverEnabled = migratedProf.settings.flyoverEnabled;
+      loop.uiState.introCamera = migratedProf.settings.introCamera;
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: false,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const flyoverActiveAfterMigration = Boolean(loop.renderer?.renderer3d?.isPreBattleFlyoverActive?.());
+      // Restore previous storage keys cleanly
+      if (prevLegacyBackup != null) localStorage.setItem('gz2026_vkplay_profile_v1', prevLegacyBackup);
+      if (prevMetaBackup != null) localStorage.setItem('sz_profile_v2_meta', prevMetaBackup);
+
+      return {
+        directStraightValid: Boolean(directStraightPv?.valid),
+        directStraightReason: directStraightPv?.reasonKey || '',
+        directDiagLos,
+        directDiagValid: Boolean(directDiagPv?.valid),
+        directDiagReason: directDiagPv?.reasonKey || '',
+        mortarOverBldgValid: Boolean(mortarOverBldgPv?.valid),
+        radioJammedAdviceValid,
+        fiberThroughEwAdviceValid,
+        outOfRangeFpvValid,
+        reconApAfterPartial,
+        reconCanAutoSwitch,
+        reconStillSelected,
+        fireModeBannerRu,
+        fireModeBannerEn,
+        fireModeHasRawKey,
+        coverBtnLabelRu,
+        coverBtnLabelEn,
+        assaultCutawayOpened,
+        assaultPipOpened,
+        steppeFiberFound: Boolean(steppeFiber),
+        steppeFiberReachLen: steppeFiberReach.length,
+        migratedFlyover: migratedProf.settings.flyoverEnabled,
+        migratedIntroCam: migratedProf.settings.introCamera,
+        migratedVersion: migratedProf.version,
+        flyoverActiveAfterMigration
+      };
+    });
+    console.log('[step6.3] 9. RC4.2 LOS, Recon AP Hold, FPV Sync, Steppe Spawn, i18n & No-PiP:', JSON.stringify(node9Rc42));
+    assert.equal(node9Rc42.directStraightValid, false, 'Direct attack through intermediate building must be invalid');
+    assert.equal(node9Rc42.directStraightReason, 'fail.no_los', `Expected fail.no_los through building, got ${node9Rc42.directStraightReason}`);
+    assert.equal(node9Rc42.directDiagLos, false, 'Diagonal LOS through intermediate building must be blocked');
+    assert.equal(node9Rc42.directDiagValid, false, 'Diagonal direct attack through building must be invalid');
+    assert.equal(node9Rc42.mortarOverBldgValid, true, 'Indirect mortar fire over intermediate building must remain valid');
+    assert.equal(node9Rc42.radioJammedAdviceValid, false, 'Advisor must reject EW-jammed radio FPV strike');
+    assert.equal(node9Rc42.fiberThroughEwAdviceValid, true, 'Advisor must allow fiber-optic FPV through EW dome');
+    assert.equal(node9Rc42.outOfRangeFpvValid, false, 'Advisor must reject out-of-range FPV strike');
+    assert.ok(node9Rc42.reconApAfterPartial > 0, `Expected Recon Drone AP > 0 after partial move, got ${node9Rc42.reconApAfterPartial}`);
+    assert.equal(node9Rc42.reconCanAutoSwitch, false, 'Recon Drone with AP > 0 must NOT trigger auto-switch');
+    assert.equal(node9Rc42.reconStillSelected, true, 'Recon Drone with AP > 0 must remain selected after partial move');
+    assert.equal(node9Rc42.steppeFiberFound, true, 'Expected fpv_fiber in Steppe Breakthrough');
+    assert.ok(node9Rc42.steppeFiberReachLen >= 2, `Expected Steppe fpv_fiber reachableTiles >= 2 on Turn 1, got ${node9Rc42.steppeFiberReachLen}`);
+    assert.equal(node9Rc42.fireModeHasRawKey, false, `Fire mode HUD must NOT leak hud.mode_fire_mode (RU="${node9Rc42.fireModeBannerRu}", EN="${node9Rc42.fireModeBannerEn}")`);
+    assert.ok(node9Rc42.fireModeBannerRu.includes('Режим огня'), `Expected RU fire mode banner, got "${node9Rc42.fireModeBannerRu}"`);
+    assert.ok(node9Rc42.fireModeBannerEn.includes('Fire Mode'), `Expected EN fire mode banner, got "${node9Rc42.fireModeBannerEn}"`);
+    assert.ok(node9Rc42.coverBtnLabelRu.includes('В укрытии'), `Expected RU in-cover [G] label, got "${node9Rc42.coverBtnLabelRu}"`);
+    assert.ok(node9Rc42.coverBtnLabelEn.includes('In Cover'), `Expected EN in-cover [G] label, got "${node9Rc42.coverBtnLabelEn}"`);
+    assert.equal(node9Rc42.migratedFlyover, false, 'Legacy profile flyoverEnabled:true must migrate to false');
+    assert.equal(node9Rc42.migratedIntroCam, false, 'Legacy profile introCamera:true must migrate to false');
+    assert.equal(node9Rc42.flyoverActiveAfterMigration, false, 'Pre-battle flyover must NOT auto-launch after migration');
+    assert.equal(node9Rc42.assaultCutawayOpened, false, 'Assault squad shot must NOT open impactCutaway');
+    assert.equal(node9Rc42.assaultPipOpened, false, 'Assault squad shot must NOT open #pip-cam-wrap');
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

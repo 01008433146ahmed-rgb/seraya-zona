@@ -11000,23 +11000,39 @@ button, select {
   bottom: 54px !important;
   flex-direction: row !important;
   align-items: center !important;
-  gap: 8px !important;
-  padding: 4px 9px !important;
+  gap: 6px !important;
+  padding: 4px 8px !important;
   border-radius: 6px !important;
+  max-width: calc(100% - 16px) !important;
 }
 
 #game-screen.combat-clean-hud #center-ability-bar .cbar-action-prompt {
   margin: 0 !important;
-  padding: 3px 8px !important;
-  font-size: 12px !important;
+  padding: 3px 7px !important;
+  font-size: 11.5px !important;
   white-space: nowrap;
+  flex-shrink: 0 !important;
+  max-width: none !important;
+  overflow: visible !important;
 }
 
 #game-screen.combat-clean-hud #center-ability-bar .cbar-btn-row {
   gap: 5px !important;
+  flex-shrink: 0 !important;
 }
 
 #game-screen.combat-clean-hud #center-ability-bar .cbar-btn {
   padding: 4px 8px !important;
   min-width: 0 !important;
+  font-size: 11px !important;
+  white-space: nowrap !important;
+}
+
+/* RC4.2: Keep top mode banner cleanly below #victory-progress-pill without overlap */
+#mode-banner {
+  top: 44px !important;
+  z-index: 46 !important;
+  padding: 6px 14px !important;
+  font-size: 13px !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72) !important;
 }
