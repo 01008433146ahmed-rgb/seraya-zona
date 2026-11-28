@@ -2668,21 +2668,23 @@ export class Renderer3D {
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
             if (isSteppeMap) {
-              // RC4.10: High-contrast dark-backed lime-emerald cover move tile on green steppe grass
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan * 1.01, [0.025, 0.095, 0.05], 0, isHovThis ? 0.16 : 0.09, isHovThis ? 0.94 : 0.84, sampleOverlayY, 0.165));
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, tileSpan, [0.30, 1.0, 0.54], 0, isHovThis ? 0.30 : 0.16, isHovThis ? 1.0 : 0.94, sampleOverlayYHigh, 0.105));
+              // RC4.11: Vivid dark-backed emerald-green cover move tile on steppe grass
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan * 1.01, [0.02, 0.10, 0.04], 0, isHovThis ? 0.18 : 0.10, isHovThis ? 0.96 : 0.86, sampleOverlayY, 0.168));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, tileSpan, [0.22, 1.0, 0.48], 0, isHovThis ? 0.32 : 0.19, isHovThis ? 1.0 : 0.96, sampleOverlayYHigh, 0.110));
             } else {
-              // RC4.5: Muted tactical sage-emerald move grid (soft, low-glare readability)
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.58, 0.42], 0, isHovThis ? 0.15 : 0.05, isHovThis ? 0.48 : 0.22, sampleOverlayY));
+              // RC4.11: Rich saturated tactical emerald-green cover move grid (pops clearly on urban asphalt & ruins)
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan * 1.01, [0.02, 0.10, 0.04], 0, isHovThis ? 0.14 : 0.08, isHovThis ? 0.82 : 0.70, sampleOverlayY, 0.148));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, tileSpan, [0.18, 0.96, 0.44], 0, isHovThis ? 0.30 : 0.17, isHovThis ? 1.0 : 0.88, sampleOverlayYHigh, 0.105));
             }
           } else {
             if (isSteppeMap) {
-              // RC4.10: High-contrast dark-backed turquoise-emerald open move tile on green steppe grass
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, tileSpan * 1.01, [0.02, 0.085, 0.085], 0, isHovThis ? 0.15 : 0.08, isHovThis ? 0.92 : 0.80, sampleOverlayY, 0.158));
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.08, 0.96, 0.82], 0, isHovThis ? 0.28 : 0.14, isHovThis ? 1.0 : 0.90, sampleOverlayYHigh, 0.098));
+              // RC4.11: Vivid dark-backed emerald-turquoise open move tile on steppe grass
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, tileSpan * 1.01, [0.02, 0.09, 0.075], 0, isHovThis ? 0.16 : 0.09, isHovThis ? 0.94 : 0.82, sampleOverlayY, 0.162));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.08, 0.98, 0.72], 0, isHovThis ? 0.30 : 0.17, isHovThis ? 1.0 : 0.92, sampleOverlayYHigh, 0.102));
             } else {
-              // RC4.5: Muted tactical sage-emerald open move grid
-              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.20, 0.54, 0.40], 0, isHovThis ? 0.12 : 0.038, isHovThis ? 0.42 : 0.18, sampleOverlayY));
+              // RC4.11: Rich saturated tactical emerald-green open move grid (high contrast on Bakhmut asphalt & rubble)
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, tileSpan * 1.01, [0.02, 0.09, 0.04], 0, isHovThis ? 0.12 : 0.07, isHovThis ? 0.78 : 0.64, sampleOverlayY, 0.142));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.12, 0.90, 0.42], 0, isHovThis ? 0.26 : 0.14, isHovThis ? 0.98 : 0.82, sampleOverlayYHigh, 0.098));
             }
           }
           if (m.canMineAfterMove) {
@@ -2692,10 +2694,10 @@ export class Renderer3D {
       }
     }
 
-    // 1b. Gentle sage cover-magnet highlight when cursor hovers open asphalt beside cover
+    // 1b. Saturated emerald cover-magnet highlight when cursor hovers open asphalt beside cover
     if (magT && selHasAp) {
       const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
-      groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.24, 0.64, 0.46], 0, 0.12, 0.48));
+      groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.18, 0.96, 0.46], 0, 0.22, 0.88, sampleOverlayYHigh, 0.105));
     }
 
     // 2. Direct attack targets in range: bright amber-red marker ONLY on tiles with live enemies / HQ nodes!

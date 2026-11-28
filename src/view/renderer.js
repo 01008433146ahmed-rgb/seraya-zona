@@ -5763,8 +5763,9 @@ export class Renderer {
     ) {
       const mvTiles3d = state.highlights.move;
       const halfSpan = 0.44;
+      const isSteppe3d = state.scenarioId === 'free_battle';
       ctx.save();
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2.0;
       ctx.setLineDash([6, 4]);
       for (let i = 0; i < mvTiles3d.length; i++) {
         const m = mvTiles3d[i];
@@ -5781,8 +5782,10 @@ export class Renderer {
         const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
         const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
         if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
-        // RC4.5: Soft muted sage-emerald dashed contours for reachable move tiles (low-glare readability)
-        ctx.strokeStyle = isCover ? 'rgba(94, 198, 146, 0.54)' : 'rgba(78, 178, 134, 0.40)';
+        // RC4.11: Saturated tactical emerald-green dashed contours for instant move-range readability on urban & steppe maps
+        ctx.strokeStyle = isCover
+          ? 'rgba(56, 245, 132, 0.86)'
+          : (isSteppe3d ? 'rgba(28, 242, 186, 0.80)' : 'rgba(34, 232, 118, 0.76)');
         ctx.beginPath();
         ctx.moveTo(c0.x, c0.y);
         ctx.lineTo(c1.x, c1.y);
@@ -8033,18 +8036,18 @@ export class Renderer {
         const isSteppe2d = state.scenarioId === 'free_battle';
         if (openMoves2d.length > 0) {
           this._drawTileSetZone(ctx, state, openMoves2d, {
-            fill: isSteppe2d ? 'rgba(20, 241, 200, 0.18)' : 'rgba(76, 201, 240, 0.05)',
-            stroke: isSteppe2d ? '#14F1C8' : '#4CC9F0',
-            lineWidth: isSteppe2d ? 2.6 : 2,
+            fill: isSteppe2d ? 'rgba(20, 242, 186, 0.20)' : 'rgba(34, 232, 118, 0.18)',
+            stroke: isSteppe2d ? '#1CF2BA' : '#22E876',
+            lineWidth: isSteppe2d ? 2.6 : 2.4,
             dashed: true,
             dashPattern: [6, 4]
           });
         }
         if (coverMoves2d.length > 0) {
           this._drawTileSetZone(ctx, state, coverMoves2d, {
-            fill: isSteppe2d ? 'rgba(255, 184, 28, 0.22)' : 'rgba(240, 180, 60, 0.07)',
-            stroke: isSteppe2d ? '#FFB81C' : '#F0B43C',
-            lineWidth: 2,
+            fill: isSteppe2d ? 'rgba(56, 245, 132, 0.24)' : 'rgba(56, 245, 132, 0.22)',
+            stroke: '#38F584',
+            lineWidth: 2.5,
             dashed: true,
             dashPattern: [6, 4]
           });
