@@ -429,16 +429,65 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
   const isStandOff = ['mor', 'mrl', 'atg', 'fpv', 'fpv_fiber', 'bmb', 'aid'].includes(unitType.id);
   const isMud = state.weather === 'mud_thaw';
 
+  // RC4.8: Strict Supply Truck need classification:
+  //   Tier 0: ammo === 0 (completely dry!)
+  //   Tier 1: partial ammo or battery (< max) or immobilized
+  //   Tier 2: damaged HP (< maxHp) or wounded
+  //   null  : full ammo, full battery, full HP -> DO NOT MOVE (0 idle twitching!)
+  const getSupplyNeedTier = (ally) => {
+    if (!ally || !ally.alive || getUid(ally) === getUid(unit) || ally.typeId === 'supply_truck') return null;
+    const aType = getTypeDef(ally);
+    if (!aType || aType.staticObj) return null;
+    const isDryAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) <= 0;
+    if (isDryAmmo) return 0;
+    const needsAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
+    const needsBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
+    if (needsAmmo || needsBat || ally.status === 'immobilized') return 1;
+    const needsHp = (ally.maxHp || 0) > 0 && (ally.hp ?? ally.maxHp) < ally.maxHp;
+    if (needsHp || ally.hasWounded) return 2;
+    return null;
+  };
+
   // Find needy or wounded ally for supply truck, or armor cluster for EW
   let allyTarget = null;
   if (unitType.id === 'supply_truck') {
-    const woundedAllies = ownUnits
-      .filter((u) => getUid(u) !== getUid(unit) && u.hasWounded)
-      .sort((a, b) => (a.woundedTimer || 4) - (b.woundedTimer || 4));
-    const needy = ownUnits
-      .filter((u) => getUid(u) !== getUid(unit) && (u.status === 'immobilized' || u.inSupply === false || (u.ammo !== null && u.ammo <= 1) || (u.battery !== null && u.battery <= 1)))
-      .sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y));
-    allyTarget = woundedAllies[0] || needy[0] || ownUnits.find((u) => getUid(u) !== getUid(unit)) || null;
+    const needyList = [];
+    for (let i = 0; i < ownUnits.length; i++) {
+      const a = ownUnits[i];
+      const tier = getSupplyNeedTier(a);
+      if (tier !== null) {
+        needyList.push({ unit: a, tier, dist: manhattanDist(unit.x, unit.y, a.x, a.y) });
+      }
+    }
+    // Zero needy allies -> stay calmly in place (0 idle 1-tile oscillation!)
+    if (needyList.length === 0) return null;
+    needyList.sort((a, b) => (a.tier - b.tier) || (a.dist - b.dist) || (getUid(a.unit) - getUid(b.unit)));
+    allyTarget = needyList[0].unit;
+    const resupplyR = unitType.supplyRadius || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
+    if (manhattanDist(unit.x, unit.y, allyTarget.x, allyTarget.y) <= resupplyR) {
+      return null; // Already within resupply radius — stay put and resupply!
+    }
+    // Route along shortest passable path toward allyTarget (strictly reducing path distance!)
+    const curPath = MapEngine.findPath?.(state, unit, allyTarget.x, allyTarget.y, { ignoreTargetOccupant: true });
+    const curPathLen = Array.isArray(curPath) && curPath.length > 0 ? curPath.length : manhattanDist(unit.x, unit.y, allyTarget.x, allyTarget.y);
+    let bestTruckStep = null;
+    let bestTruckDist = curPathLen;
+    let bestTruckCost = Infinity;
+    for (let i = 0; i < reachable.length; i++) {
+      const cand = reachable[i];
+      const tile = getTile(state, cand.x, cand.y);
+      if (tile?.mineOwner === oppTeam && tile.mineDetectedBy?.includes(team)) continue;
+      const dToTarget = manhattanDist(cand.x, cand.y, allyTarget.x, allyTarget.y);
+      const pRem = dToTarget <= resupplyR
+        ? dToTarget * 0.5
+        : (MapEngine.findPath?.(state, { ...unit, x: cand.x, y: cand.y }, allyTarget.x, allyTarget.y, { ignoreTargetOccupant: true })?.length ?? (dToTarget + 1));
+      if (pRem < bestTruckDist - 1e-6 || (Math.abs(pRem - bestTruckDist) <= 1e-6 && (cand.cost || 0) < bestTruckCost)) {
+        bestTruckDist = pRem;
+        bestTruckCost = cand.cost || 0;
+        bestTruckStep = cand;
+      }
+    }
+    return bestTruckStep;
   } else if (unitType.id === 'ew') {
     const armor = ownUnits.filter((u) => {
       const ut = getTypeDef(u);
@@ -773,13 +822,24 @@ function runStage1(state, q, diff) {
       }
 
       const r = tType.supplyRadius || 2;
-      const needy = ownUnits.find((ally) => {
-        if (getUid(ally) === truckUid) return false;
-        if (manhattanDist(truck.x, truck.y, ally.x, ally.y) > r) return false;
-        const needsAmmo = ally.maxAmmo != null && ally.ammo != null && ally.ammo < ally.maxAmmo;
-        const needsBat = ally.maxBattery != null && ally.battery != null && ally.battery < ally.maxBattery;
-        return ally.hasWounded || ally.status === 'immobilized' || needsAmmo || needsBat;
-      });
+      const inRangeNeedy = ownUnits
+        .map((ally) => {
+          if (getUid(ally) === truckUid || ally.typeId === 'supply_truck') return null;
+          const aDef = getTypeDef(ally);
+          if (!aDef || aDef.staticObj) return null;
+          const dist = manhattanDist(truck.x, truck.y, ally.x, ally.y);
+          if (dist > r) return null;
+          const dryAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) <= 0;
+          const needsAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
+          const needsBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
+          const needsHp = (ally.maxHp || 0) > 0 && (ally.hp ?? ally.maxHp) < ally.maxHp;
+          if (!dryAmmo && !needsAmmo && !needsBat && !needsHp && !ally.hasWounded && ally.status !== 'immobilized') return null;
+          const tier = dryAmmo ? 0 : (needsAmmo || needsBat || ally.status === 'immobilized') ? 1 : 2;
+          return { ally, tier, dist };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (a.tier - b.tier) || (a.dist - b.dist) || (getUid(a.ally) - getUid(b.ally)));
+      const needy = inRangeNeedy[0]?.ally || null;
 
       if (!needy) {
         q.processedResupply.push(truckUid);
@@ -1915,41 +1975,30 @@ function _computeBestPlayerMoveRaw(state) {
     }
   }
 
-  // 1A. TUTORIAL 3 ("Night Raid on HQ") Guided Tactical Chain:
-  // Turn 1: Recon UAV scouts the APC roadblock & EW jammer in the dark (avoiding the EW dome).
+  // 1A. TUTORIAL 3 ("Night Raid on HQ") Guided Tactical Chain (RC4.8: NO Recon UAV — recon via HQ Spy Satellite!):
+  // Turn 1: HQ Spy Satellite reveals the APC roadblock & EW jammer in the dark.
   // Turn 2: Fiber-Optic FPV destroys EW (stripping HQ air defense), ATGM destroys APC roadblock.
   // Turn 3+: Cruise Missile + direct fire / assault finish the uncovered Enemy HQ to 0 HP!
   if (state.scenarioId === 'tut_3_night_hq') {
-    const tutRec = playerUnits.find(
-      (u) =>
-        u.typeId === 'rec' &&
-        !u.acted &&
-        (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
-        (u.battery == null || u.battery > 0)
-    );
     const tutEw = visibleEnemies.find((e) => e.typeId === 'ew') || null;
     const tutApc = visibleEnemies.find((e) => e.typeId === 'apc') || null;
-    if (tutRec && (!tutApc || !tutEw || !enemyHqVisible)) {
-      const rDef = getTypeDef(tutRec);
-      // Scout safe corridor [8,5] on Turn 1 (outside EW R=3 dome at [5,3], reveals APC [6,5] + EW [5,3]) or north near HQ later
-      const scoutTarget = !tutApc || !tutEw
-        ? { x: 8, y: 5 }
-        : !enemyHqVisible
-          ? { x: 8, y: 2 }
-          : { x: 7, y: 4 };
+    if ((!tutApc || !tutEw || !enemyHqVisible) && CombatSystem.canUseHqSupport(state, 'player', 'hq_satellite')) {
+      const scoutTarget = (!tutApc || !tutEw)
+        ? { x: 6, y: 4 }
+        : { x: 6, y: 2 };
       return {
-        kind: 'recon',
-        unitId: tutRec.uid,
-        unitNameKey: rDef?.nameKey || 'unit.rec.name',
-        fromX: tutRec.x,
-        fromY: tutRec.y,
+        kind: 'hq_satellite',
+        unitId: null,
+        unitNameKey: 'hq.hq_satellite.name',
+        fromX: null,
+        fromY: null,
         toX: scoutTarget.x,
         toY: scoutTarget.y,
-        moveKey: 'coach.move_recon',
-        whyKey: 'coach.why_recon',
-        params: { unit: rDef?.nameKey || 'unit.rec.name', x: scoutTarget.x, y: scoutTarget.y },
+        moveKey: 'coach.move_hq_sat',
+        whyKey: 'coach.why_hq_sat',
+        params: { x: scoutTarget.x, y: scoutTarget.y },
         accent: '#38bdf8',
-        highlightBtnId: null
+        highlightBtnId: 'hq-btn-hq_satellite'
       };
     }
   }

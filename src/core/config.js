@@ -2313,7 +2313,6 @@ export const TUTORIAL_SCENARIOS = Object.freeze([
         { id: 'fpv_fiber', n: 1 },
         { id: 'ass', n: 1 },
         { id: 'atg', n: 1 },
-        { id: 'rec', n: 1 },
         { id: 'supply_truck', n: 1 }
       ]),
       enemy: Object.freeze([

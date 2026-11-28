@@ -1121,7 +1121,6 @@ export class UIManager {
               ${lessonBadge}
               <span class="tag ${factionTagClass}">${t(lang, `faction.${sc.playerFaction}.short`)}</span>
               <span class="tag tag-cyan">${sc.defaultTimeOfDay === 'night' ? 'NGT' : weatherDef.code}</span>
-              <span class="tag">${sc.width}x${sc.height}</span>
             </div>
           </div>
         </div>
@@ -1464,7 +1463,6 @@ export class UIManager {
       sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
     this._el('br-meta').innerHTML = `
       <span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>
-      <span class="tag tag-cyan">${t(lang, 'briefing.map_size', { w: sc.width, h: sc.height })}</span>
       <span class="tag tag-amber">${sc.presetForces ? t(lang, 'briefing.preset_mode') : `${t(lang, 'army.budget')}: ${sc.budget}`}</span>
     `;
 
@@ -4708,16 +4706,12 @@ export class UIManager {
       const mDef = getUnitType(mvp.typeId);
       const rankNum = mvp.veteranRank ?? mvp.rank ?? 0;
       const mBreaches = breachMap.get(mvp.uid) || [];
-      const uniqueNodes = [...new Set(mBreaches)].map((k) => t(lang, k));
       this._el('aar-mvp-name').textContent = mDef ? t(lang, mDef.nameKey) : mvp.typeId;
       this._el('aar-mvp-rank').textContent = `${rankNum > 0 ? '★'.repeat(rankNum) + ' ' : ''}${t(lang, `rank.${rankNum}`)}`;
       this._el('aar-mvp-stat').textContent = t(lang, 'aar.mvp_kills', {
         kills: mvp.kills || 0,
         nodes: mBreaches.length
       });
-      this._el('aar-mvp-breaches').textContent = uniqueNodes.length
-        ? t(lang, 'aar.mvp_breaches', { list: uniqueNodes.join(', ') })
-        : t(lang, 'aar.mvp_no_breaches');
       drawUnitThumbnail(this._el('aar-mvp-canvas'), mvp.typeId, mvp.faction || state.playerFaction || 'blue');
     }
 

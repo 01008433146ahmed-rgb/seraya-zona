@@ -1281,9 +1281,9 @@ function placeTutorialForces(state) {
       enemyHq.hp = 240;
     }
 
-    // RC4.6: Stage Fiber-FPV at frontline ruins [5,7] so APC [6,5] (d=3) & EW [5,3] (d=4) are cleanly inside normal strike range,
+    // RC4.8: Lesson 3 starts without Recon UAV — night recon runs via HQ Spy Satellite!
+    // Stage Fiber-FPV at frontline ruins [5,7] so APC [6,5] (d=3) & EW [5,3] (d=4) are cleanly inside normal strike range,
     // and spread south squads neatly so markers never collide.
-    state.units.push(createUnit(state, 'rec', 'player', 4, 9));
     state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 7));
     state.units.push(createUnit(state, 'ass', 'player', 6, 9, { attachments: ['thermal_optics'] }));
     state.units.push(createUnit(state, 'atg', 'player', 8, 9, { attachments: ['thermal_optics'] }));
@@ -2700,8 +2700,15 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (targetUnit.hasWounded) {
     woundedEvacuated = evacuateWounded(state, targetUnit, 'supply_truck').ok;
   }
+  let hpRestored = 0;
+  if (targetUnit.maxHp > 0 && (targetUnit.hp || 0) < targetUnit.maxHp) {
+    const repairAmt = Math.max(15, Math.round(targetUnit.maxHp * 0.25));
+    const nextHp = Math.min(targetUnit.maxHp, (targetUnit.hp || 0) + repairAmt);
+    hpRestored = Math.max(0, nextHp - (targetUnit.hp || 0));
+    targetUnit.hp = nextHp;
+  }
 
-  if (ammoRestored === 0 && batteryRestored === 0 && smokeRestored === 0 && !unbogged && !woundedEvacuated && !supplyRestored) {
+  if (ammoRestored === 0 && batteryRestored === 0 && smokeRestored === 0 && hpRestored === 0 && !unbogged && !woundedEvacuated && !supplyRestored) {
     return fail('hud.supply_ok');
   }
 

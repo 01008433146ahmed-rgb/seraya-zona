@@ -3994,7 +3994,9 @@ export class Renderer3D {
       }
 
       const mrlRockPitch = this._mrlRockAnims.get(u.uid) || 0;
-      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll + mrlRockPitch * 0.35, baseYaw, marchPitch + recoilKickPitch + mrlRockPitch, 1, 1, 1);
+      const isRoofGarrisonFoot = Boolean(isGarrison && (def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
+      const gScale = isRoofGarrisonFoot ? 1.18 : 1.0;
+      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll + mrlRockPitch * 0.35, baseYaw, marchPitch + recoilKickPitch + mrlRockPitch, gScale, gScale, gScale);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -4095,11 +4097,17 @@ export class Renderer3D {
           ? nodeMats.get('assault_wedge')
           : (nodeMats.get(node.name) || rootMat);
         const charred = node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
+        const unitTint = charred
+          ? [0.46, 0.40, 0.36]
+          : isRoofGarrisonFoot
+            ? (u.team === 'enemy' ? [1.38, 1.04, 1.02] : [1.06, 1.28, 1.40])
+            : [1, 1, 1];
         unitDrawCalls.push({
           buf,
           model,
           scars,
-          tint: charred ? [0.46, 0.40, 0.36] : [1, 1, 1]
+          tint: unitTint,
+          emissive: (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0
         });
         shadowDrawList.push({ buf, model });
         renderedNodesForUnit++;
@@ -4749,17 +4757,25 @@ export class Renderer3D {
         if (!frustumIntersectsSphere(this.camera.frustum, swx, swy + 1.0, swz, 2.8)) return;
         const perimBuf = this.cache._map.get(`gar:perim:${side}`);
         const beaconBuf = this.cache._map.get(`gar:beacon:${side}`);
-        const pulse = side === 'neutral' ? 0.14 : (0.52 + 0.18 * Math.sin(timeSec * 4.2 + gx * 0.7 + gy * 1.1));
+        const pulse = side === 'neutral' ? 0.14 : (0.78 + 0.22 * Math.sin(timeSec * 4.2 + gx * 0.7 + gy * 1.1));
         gl.uniform1f(P.u.uEmissive, pulse);
         if (perimBuf && perimBuf.count > 0) {
           gl.enable(gl.POLYGON_OFFSET_FILL);
           gl.polygonOffset(-2.0, -2.0);
-          const pMat = mat4TRS(swx, swy + 0.042, swz, 0, 0, 0, 1, 1, 1);
+          const pMat = mat4TRS(swx, swy + 0.045, swz, 0, 0, 0, 1, 1, 1);
           mat4Mul(this.camera.vpMat, pMat, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, pMat);
           gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
           this._bindPbrAttribs(P, perimBuf);
           gl.drawArrays(gl.TRIANGLES, 0, perimBuf.count);
+          // RC4.8: Also draw crisp elevated perimeter border along occupied rooftop edge so garrisoned buildings stand out cleanly!
+          if ((side === 'enemy' || side === 'ally') && roofWorldY > swy + 0.30) {
+            const roofMat = mat4TRS(swx, roofWorldY + 0.014, swz, 0, 0, 0, 0.88, 0.85, 0.88);
+            mat4Mul(this.camera.vpMat, roofMat, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, roofMat);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.drawArrays(gl.TRIANGLES, 0, perimBuf.count);
+          }
           gl.disable(gl.POLYGON_OFFSET_FILL);
         }
         if (beaconBuf && beaconBuf.count > 0) {
@@ -4820,6 +4836,7 @@ export class Renderer3D {
       gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
       gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
       gl.uniform3fv(P.u.uTint, dc.tint);
+      gl.uniform1f(P.u.uEmissive, dc.emissive || 0.0);
       gl.uniform4fv(P.u.uScar0, dc.scars[0]);
       gl.uniform4fv(P.u.uScar1, dc.scars[1]);
       gl.uniform4fv(P.u.uScar2, dc.scars[2]);
@@ -4827,6 +4844,7 @@ export class Renderer3D {
       this._bindPbrAttribs(P, dc.buf);
       gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
     }
+    gl.uniform1f(P.u.uEmissive, 0.0);
     if (hasTex) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.textures.concreteTex);

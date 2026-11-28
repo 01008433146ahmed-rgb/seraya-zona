@@ -5075,20 +5075,64 @@ export class Renderer {
         markerStats.visibleAllies++;
       }
 
-      // Vertical tactical leader pin into buildings/ruins so garrisoned enemies POP against grey concrete!
+      // RC4.8: High-contrast garrison cell border (red for enemy, cyan-blue for ally) + rooftop silhouette backdrop + leader pin
       if (isBldg && !uiState.cinemaDemoActive) {
-        const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : 1.10);
+        const halfG = 0.47;
+        const bRec = this.renderer3d._buildingCutMap?.get?.(`${u.x},${u.y}`);
+        const garLift = tile.type === 'ruins'
+          ? 0.14
+          : bRec
+            ? Math.max(0.46, bRec.currentHeight + 0.03)
+            : 1.52;
+        const g0 = this.renderer3d.projectTileToScreen(state, projX - halfG, projY - halfG, garLift);
+        const g1 = this.renderer3d.projectTileToScreen(state, projX + halfG, projY - halfG, garLift);
+        const g2 = this.renderer3d.projectTileToScreen(state, projX + halfG, projY + halfG, garLift);
+        const g3 = this.renderer3d.projectTileToScreen(state, projX - halfG, projY + halfG, garLift);
+        const gc = this.renderer3d.projectTileToScreen(state, projX, projY, garLift);
+        if (g0?.visible && g1?.visible && g2?.visible && g3?.visible) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(g0.x, g0.y);
+          ctx.lineTo(g1.x, g1.y);
+          ctx.lineTo(g2.x, g2.y);
+          ctx.lineTo(g3.x, g3.y);
+          ctx.closePath();
+          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.16)' : 'rgba(34, 211, 238, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.78)' : 'rgba(15, 18, 22, 0.72)';
+          ctx.lineWidth = 4.6;
+          ctx.stroke();
+          ctx.strokeStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.strokeStyle = isEnemy ? 'rgba(254, 202, 202, 0.85)' : 'rgba(207, 250, 254, 0.85)';
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+          if (gc?.visible) {
+            // Subtle dark radial contrast halo behind rooftop squad silhouette
+            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 18);
+            grad.addColorStop(0, isEnemy ? 'rgba(220, 38, 38, 0.28)' : 'rgba(14, 165, 233, 0.24)');
+            grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(gc.x, gc.y, 18, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : Math.max(1.10, garLift));
         if (baseAnchor && baseAnchor.visible) {
           ctx.save();
-          ctx.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.82)' : 'rgba(45, 212, 191, 0.72)';
-          ctx.lineWidth = isEnemy ? 1.8 : 1.4;
+          ctx.strokeStyle = isEnemy ? 'rgba(255, 75, 75, 0.92)' : 'rgba(34, 211, 238, 0.86)';
+          ctx.lineWidth = isEnemy ? 2.1 : 1.7;
           ctx.beginPath();
           ctx.moveTo(sp.x, sp.y + 8);
           ctx.lineTo(baseAnchor.x, baseAnchor.y);
           ctx.stroke();
-          ctx.fillStyle = isEnemy ? '#ef4444' : '#14b8a6';
+          ctx.fillStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
           ctx.beginPath();
-          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 3.5 : 2.8, 0, Math.PI * 2);
+          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 4.0 : 3.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -8981,6 +9025,21 @@ export class Renderer {
               const gSp = hdAtlas.getGarrisonOverlay(gKind, gFac, isFlir);
               if (gSp) hdAtlas.blit(ctx, gSp, 0, 0, 0.96);
             }
+            // RC4.8: Crisp high-contrast garrison tile outline in 2D/HD2.5D mode
+            const isEnemyGar = item.garrisonUnit.team === 'enemy';
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(0, -15);
+            ctx.lineTo(31, 0);
+            ctx.lineTo(0, 15);
+            ctx.lineTo(-31, 0);
+            ctx.closePath();
+            ctx.fillStyle = isEnemyGar ? 'rgba(239, 68, 68, 0.18)' : 'rgba(34, 211, 238, 0.16)';
+            ctx.fill();
+            ctx.strokeStyle = isEnemyGar ? '#ff3b3b' : '#22d3ee';
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+            ctx.restore();
           }
         } else {
           TerrGfx.drawElevatedFeature(ctx, state, item.tile, item.occupied);

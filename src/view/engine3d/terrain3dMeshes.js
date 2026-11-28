@@ -2083,9 +2083,18 @@ export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0, scenarioId = '
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
-  const iff = isPlayer ? [0.14, 0.88, 0.72] : [0.95, 0.22, 0.24];
+  const iff = isPlayer ? [0.10, 0.90, 1.0] : [1.0, 0.16, 0.18];
   const netCol = [0.17, 0.22, 0.14];
   const bagCol = [0.31, 0.30, 0.24];
+  // RC4.8: High-contrast dark slate rooftop firing deck + crisp faction accent rim so infantry silhouettes pop sharply off light/grey roofs!
+  if (!isRuins) {
+    const padCol = [0.08, 0.09, 0.11];
+    mb.addBox(0.0, 0.012, 0.0, 0.88, 0.024, 0.78, padCol, { topCol: padCol, spec: 0.05 });
+    mb.addBox(0.0, 0.022, -0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
+    mb.addBox(0.0, 0.022,  0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
+    mb.addBox(-0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
+    mb.addBox( 0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
+  }
   // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
   mb.addSandbagRow(-0.19, 0.0, 0.13, 0.19, 0.13, 4, 2, bagCol, 0.022);
   mb.addSandbagRow(-0.19, 0.0, -0.12, -0.19, 0.12, 3, 2, bagCol, 0.021);
@@ -2100,9 +2109,9 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   mb.addCylinder(-0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
   mb.addCylinder( 0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
   // Compact mast, faction pennant & glowing tactical roof beacon tucked inside footprint
-  mb.addCylinder(0.14, 0.24, -0.10, 0.009, 0.011, 0.48, 'y', 5, [0.46, 0.48, 0.50]);
-  mb.addBox(0.04, 0.41, -0.10, 0.20, 0.11, 0.018, iff, { spec: 0.28, heat: 0.85 });
-  mb.addCylinder(0.14, 0.50, -0.10, 0.032, 0.026, 0.075, 'y', 6, iff, { spec: 0.65, heat: 0.95 });
+  mb.addCylinder(0.14, 0.26, -0.10, 0.010, 0.012, 0.52, 'y', 5, [0.46, 0.48, 0.50]);
+  mb.addBox(0.03, 0.45, -0.10, 0.24, 0.13, 0.020, iff, { spec: 0.35, heat: 0.92 });
+  mb.addCylinder(0.14, 0.55, -0.10, 0.038, 0.030, 0.088, 'y', 6, iff, { spec: 0.75, heat: 0.98 });
   return mb.build();
 }
 
@@ -2373,29 +2382,29 @@ export function buildEntrenchedParapet3D() {
 export function buildStrongholdFoundationPerimeter3D(side = 'neutral') {
   const mb = new MeshBuilder3D();
   const col = side === 'ally'
-    ? [0.12, 0.90, 0.72]
+    ? [0.08, 0.90, 1.0]
     : side === 'enemy'
-      ? [0.96, 0.20, 0.24]
+      ? [1.0, 0.16, 0.18]
       : [0.68, 0.46, 0.16];
   const isOccupied = side === 'ally' || side === 'enemy';
-  const span = 1.66;
+  const span = isOccupied ? 1.74 : 1.66;
   const half = span * 0.5;
-  const thick = isOccupied ? 0.068 : 0.038;
-  const h = isOccupied ? 0.045 : 0.024;
+  const thick = isOccupied ? 0.112 : 0.038;
+  const h = isOccupied ? 0.068 : 0.024;
   const y = h * 0.5 + 0.012;
-  const heat = isOccupied ? 0.94 : 0.42;
+  const heat = isOccupied ? 0.98 : 0.42;
 
-  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.55, heat });
-  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.55, heat });
-  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.55, heat });
-  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.55, heat });
+  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.65, heat });
+  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.65, heat });
+  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
+  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
 
   if (isOccupied) {
-    // Crisp raised tactical corner pylons around occupied foundation
-    const ch = 0.095;
-    const cw = 0.095;
+    // RC4.8: Bold raised tactical corner pylons around occupied garrison foundation & rooftop
+    const ch = 0.135;
+    const cw = 0.145;
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      mb.addBox(sx * half, ch * 0.5 + 0.012, sz * half, cw, ch, cw, col, { spec: 0.65, heat: 0.98 });
+      mb.addBox(sx * half, ch * 0.5 + 0.012, sz * half, cw, ch, cw, col, { spec: 0.72, heat: 1.0 });
     }
   }
   return mb.build();

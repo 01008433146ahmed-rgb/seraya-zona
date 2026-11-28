@@ -288,9 +288,9 @@ export const I18N = {
     'briefing.defense_preset': 'Схема обороны',
     'briefing.map_label': 'Театр боевых действий',
     'briefing.map_bakhmut': 'Операция: Бахмут',
-    'briefing.map_bakhmut_sub': 'Городской штурм • 18×14',
+    'briefing.map_bakhmut_sub': 'Городской штурм',
     'briefing.map_free_battle': 'Степной прорыв',
-    'briefing.map_free_battle_sub': 'Степной манёвр • 16×14',
+    'briefing.map_free_battle_sub': 'Степной манёвр',
     'briefing.start': 'Начать миссию',
     'briefing.custom_army': 'Настроить армию',
     'army.title': 'Формирование тактической группы',
@@ -910,7 +910,7 @@ export const I18N = {
     'tutorial.l3.name': 'Урок 3 · «Ночной рейд на КП»',
     'tutorial.l3.desc': '1. Включите тепловизор FLIR [V] и вскройте ночную засаду. 2. Снимите РЭБ оптоволокном и подбейте БТР из ПТРК. 3. Уничтожьте вражеский КП.',
     'tutorial.l3.obj': 'Вскройте ночную засаду, уничтожьте РЭБ и БТР-82, затем разрушьте вражеский КП до 0 HP.',
-    'tutorial.l3.tips': 'Ход 1: нажмите V (FLIR) и отправьте Разведдрон. Ход 2: снимите РЭБ оптоволокном (пока РЭБ жива, КР режется на 90%!) и выбейте БТР-82 из ПТРК. Ход 3–4: удар КР штаба и штурм КП!',
+    'tutorial.l3.tips': 'Ход 1: нажмите V (FLIR) и вызовите штабной Спутник-шпион. Ход 2: снимите РЭБ оптоволокном (пока РЭБ жива, КР режется на 90%!) и выбейте БТР-82 из ПТРК. Ход 3–4: удар КР штаба и штурм КП!',
     'tutorial.l3.lesson': 'Ночью побеждает FLIR, а укреплённый КП нельзя взять наскоком — сперва снимите РЭБ/ПВО и заслон, затем добейте штаб огнём.',
 
     // ── FPV PiP Impact Telemetry ──
@@ -2565,9 +2565,9 @@ export const I18N = {
     'briefing.defense_preset': 'Defense Plan',
     'briefing.map_label': 'Theater of Operations',
     'briefing.map_bakhmut': 'Operation: Bakhmut',
-    'briefing.map_bakhmut_sub': 'Urban Assault • 18×14',
+    'briefing.map_bakhmut_sub': 'Urban Assault',
     'briefing.map_free_battle': 'Steppe Breakthrough',
-    'briefing.map_free_battle_sub': 'Steppe Maneuver • 16×14',
+    'briefing.map_free_battle_sub': 'Steppe Maneuver',
     'briefing.start': 'Launch Mission',
     'briefing.custom_army': 'Customize Force',
     'army.title': 'Assemble Tactical Group',
@@ -3187,7 +3187,7 @@ export const I18N = {
     'tutorial.l3.name': 'Lesson 3 · "Night Raid on Enemy HQ"',
     'tutorial.l3.desc': '1. Toggle FLIR thermal optics [V] to reveal the night ambush. 2. Knock out EW with Fiber FPV and APC with ATGM. 3. Destroy the enemy HQ.',
     'tutorial.l3.obj': 'Reveal the night ambush, eliminate EW & APC roadblock, then destroy the enemy HQ to 0 HP.',
-    'tutorial.l3.tips': 'Turn 1: press V (FLIR) & send Recon UAV. Turn 2: kill EW with Fiber FPV (while EW lives, missiles lose 90% dmg!) and knock out APC with ATGM. Turn 3–4: Cruise Missile + assault HQ!',
+    'tutorial.l3.tips': 'Turn 1: press V (FLIR) & call HQ Spy Satellite. Turn 2: kill EW with Fiber FPV (while EW lives, missiles lose 90% dmg!) and knock out APC with ATGM. Turn 3–4: Cruise Missile + assault HQ!',
     'tutorial.l3.lesson': 'FLIR dominates night combat, and fortified HQs cannot be walked over — strip EW/AD cover and roadblocks, then crush the HQ with firepower.',
 
     // ── FPV PiP Impact Telemetry ──

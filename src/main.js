@@ -6156,6 +6156,31 @@ export class GameLoop {
       }
     }
 
+    // RC4.8 Lesson 3 (tut_3_night_hq): No Recon UAV — night recon runs via HQ Spy Satellite!
+    if (s.scenarioId === 'tut_3_night_hq' && this._canUseHq('hq_satellite')) {
+      const hiddenEnemyL3 = getAliveUnits(s, 'enemy').find(
+        (e) => e && !e.spotted && s.fog?.player?.[e.y]?.[e.x] === 1
+      );
+      if (hiddenEnemyL3) {
+        const satTarget = hiddenEnemyL3.typeId === 'hq_bunker'
+          ? { x: hiddenEnemyL3.x, y: Math.min(s.height - 1, hiddenEnemyL3.y + 1) }
+          : { x: 6, y: 4 };
+        best = {
+          kind: 'hq_satellite',
+          unitId: null,
+          fromX: null,
+          fromY: null,
+          toX: satTarget.x,
+          toY: satTarget.y,
+          moveKey: 'coach.move_hq_sat',
+          whyKey: 'coach.why_hq_sat',
+          params: { x: satTarget.x, y: satTarget.y },
+          accent: '#38bdf8',
+          highlightBtnId: 'hq-btn-hq_satellite'
+        };
+      }
+    }
+
     // RC4.6 Lesson 2 multi-step guide: strictly highlight ONLY the single active step's target
     // Step 1: Fiber-FPV destroys EW [4,4] -> Step 2: Mortar bombards fortified garrison [6,4] -> Step 3: Assault clears garrison
     if (s.scenarioId === 'tut_2_ew_supply') {
@@ -8421,7 +8446,7 @@ export class GameLoop {
         }
       }
 
-      if (plan.waitBehindCover) {
+      if (plan.waitBehindCover && !plan.move) {
         this.renderer?.spawnFloatingText?.(
           truck.x,
           truck.y,

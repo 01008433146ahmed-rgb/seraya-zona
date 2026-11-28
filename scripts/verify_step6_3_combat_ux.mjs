@@ -1658,7 +1658,12 @@ async function main() {
       const menuOptsHasClutter = forbiddenOptsRe.test(settingsModalText);
       const menuOptsHasRawI18nKey = /\b(?:hud|settings|set)\.[a-z0-9_]+/i.test(settingsModalText);
       const menuOptsHasSliders = Boolean(document.getElementById('set-master-vol') && document.getElementById('set-radio-vol'));
-      const menuOptsHasToggles = Boolean(document.getElementById('set-autocycle-btn') && document.getElementById('set-smart-hq-btn') && document.getElementById('set-guide-btn'));
+      // RC4.8: Smart HQ and Auto-Cycle toggles removed from Settings; Advisor toggle remains!
+      const menuOptsHasToggles = Boolean(
+        !document.getElementById('set-autocycle-btn') &&
+        !document.getElementById('set-smart-hq-btn') &&
+        document.getElementById('set-guide-btn')
+      );
       document.getElementById('set-spd-15')?.click();
       await wait4();
       const speedAfter15 = loop.uiState.animSpeed;
@@ -1712,7 +1717,7 @@ async function main() {
     assert.equal(node8Rc41.menuOptsHasRawI18nKey, false, 'Main menu Options modal must NOT leak raw i18n keys like hud.mute_off');
     assert.equal(node8Rc41.inBattleOptsHasClutter, false, 'In-battle Options (#cmd-more-panel) must NOT contain removed clutter toggles');
     assert.equal(node8Rc41.menuOptsHasSliders, true, 'Options modal must expose audio & radio volume sliders');
-    assert.equal(node8Rc41.menuOptsHasToggles, true, 'Options modal must expose auto-cycle, Smart HQ, and advisor toggles');
+    assert.equal(node8Rc41.menuOptsHasToggles, true, 'RC4.8 Options modal must expose advisor toggle and omit removed Smart HQ / Auto-Cycle toggles');
     assert.equal(node8Rc41.inBattleOptsHasSpeed, true, 'In-battle Options must expose animation speed controls');
     assert.equal(node8Rc41.speedAfter15, 1.5, `Animation speed after clicking 1.5x must be 1.5, got ${node8Rc41.speedAfter15}`);
     assert.equal(node8Rc41.speedAfter1, 1, `Animation speed after clicking 1x must be 1, got ${node8Rc41.speedAfter1}`);
@@ -2627,6 +2632,272 @@ async function main() {
     assert.ok(rc47AssaultDefense.yawErrEnemy < 0.05, `Defense [G] must face nearest visible enemy (err=${rc47AssaultDefense.yawErrEnemy})`);
     assert.ok(rc47AssaultDefense.yawErrNorth < 0.05, `Defense [G] with no visible enemies must face North/front (err=${rc47AssaultDefense.yawErrNorth})`);
     await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc47_assault_cover_ok.png') });
+
+    // 13. RC4.8 Final Verification Suite + 3 Control Screenshots (1280x720):
+    //     - Main menu has 0 visible "Свободный бой" button and 4 clean buttons (В БОЙ, СЦЕНАРИИ, ОБУЧЕНИЕ, НАСТРОЙКИ)
+    //     - Scenarios panel has 0 grid-size labels ("18×14", "16×14", "18x14", "16x14")
+    //     - Settings modal & in-battle options have 0 "Умный штаб-помощник" / "Автопереход к отряду" controls
+    //     - Lesson 3 starts with recCount === 0 and HQ Spy Satellite ready on Turn 1 without waiting for rec
+    //     - Victory screen MVP card has NO bottom comment line (#aar-mvp-breaches)
+    //     - Supply Truck: 0 idle moves when all allies have full ammo/HP; actively closes distance & resupplies dry/damaged ally
+    const rc48MenuAndSettings = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { clearActiveMatch } = await import('/src/view/storage.js');
+      // Return to menu, then clear active match and re-render so main menu displays exact 4 clean buttons
+      loop.returnToMenu();
+      clearActiveMatch();
+      loop.ui.renderTitleScreen();
+      await wait4();
+      const visibleMenuBtns = Array.from(document.querySelectorAll('#newbie-hero .aaa-menu-item'))
+        .filter((el) => !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none');
+      const visibleMenuIds = visibleMenuBtns.map((el) => el.id);
+      const visibleMenuTexts = visibleMenuBtns.map((el) => el.textContent?.replace(/\s+/g, ' ').trim() || '');
+      const hasFreeBattleBtn = Boolean(document.getElementById('menu-mode-free')) || visibleMenuTexts.some((txt) => /свободный бой|free battle/i.test(txt));
+
+      // Check Settings modal has NO Smart HQ or Auto-Cycle
+      document.getElementById('menu-settings-btn')?.click();
+      await wait4();
+      const setText = document.getElementById('settings-modal')?.textContent || '';
+      const hasSmartHqInSettings = Boolean(document.getElementById('set-smart-hq-btn')) || /умный штаб|smart hq/i.test(setText);
+      const hasAutoCycleInSettings = Boolean(document.getElementById('set-autocycle-btn')) || /автопереход|auto-cycle|auto cycle/i.test(setText);
+      const hudMoreText = document.getElementById('cmd-more-panel')?.textContent || '';
+      const hasRemovedInHudMore = Boolean(
+        document.getElementById('btn-smart-hq') ||
+        document.getElementById('btn-autocycle-toggle') ||
+        /умный штаб|smart hq|автопереход/i.test(hudMoreText)
+      );
+      document.getElementById('set-close-btn')?.click();
+      await wait4();
+
+      // Open Scenarios modal (kept open for tmp_rc48_menu_clean.png!)
+      document.getElementById('menu-mode-briefing')?.click();
+      await wait4();
+      const briefingTextRu = document.getElementById('briefing-screen')?.textContent || '';
+      const hasGridSizesRu = /18\s*[×x]\s*14|16\s*[×x]\s*14|12\s*[×x]\s*13/i.test(briefingTextRu);
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+      const briefingTextEn = document.getElementById('briefing-screen')?.textContent || '';
+      const hasGridSizesEn = /18\s*[×x]\s*14|16\s*[×x]\s*14|12\s*[×x]\s*13/i.test(briefingTextEn);
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+
+      return {
+        visibleMenuIds,
+        visibleMenuTexts,
+        hasFreeBattleBtn,
+        hasSmartHqInSettings,
+        hasAutoCycleInSettings,
+        hasRemovedInHudMore,
+        hasGridSizesRu,
+        hasGridSizesEn
+      };
+    });
+    console.log('[step6.3] 13A. RC4.8 Clean Menu, Scenarios & Settings:', JSON.stringify(rc48MenuAndSettings));
+    assert.equal(rc48MenuAndSettings.hasFreeBattleBtn, false, 'RC4.8: Main menu must NOT contain Свободный бой');
+    assert.equal(rc48MenuAndSettings.visibleMenuIds.length, 4, `RC4.8: Expected 4 visible buttons in main menu, got ${JSON.stringify(rc48MenuAndSettings.visibleMenuIds)}`);
+    assert.equal(rc48MenuAndSettings.hasSmartHqInSettings, false, 'RC4.8: Settings must NOT contain Умный штаб-помощник');
+    assert.equal(rc48MenuAndSettings.hasAutoCycleInSettings, false, 'RC4.8: Settings must NOT contain Автопереход к отряду');
+    assert.equal(rc48MenuAndSettings.hasRemovedInHudMore, false, 'RC4.8: In-battle Options must NOT contain Smart HQ / Auto-Cycle');
+    assert.equal(rc48MenuAndSettings.hasGridSizesRu, false, 'RC4.8: Scenarios modal (RU) must NOT show 18×14 / 16×14');
+    assert.equal(rc48MenuAndSettings.hasGridSizesEn, false, 'RC4.8: Scenarios modal (EN) must NOT show 18×14 / 16×14');
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc48_menu_clean.png') });
+
+    // 13B. Lesson 3 without Recon Drone (recCount === 0, HQ Spy Satellite ready on Turn 1) + Auto-Supply Truck verification
+    const rc48L3AndSupply = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { planSafeAutoSupplyTurn, applySafeTruckResupply } = await import('/src/ui/tacticalDirector.js');
+      const { getHommHqState, getHqOrderCost } = await import('/src/ui/hommLoopHud.js');
+
+      document.getElementById('br-back-btn')?.click();
+      await wait4();
+      loop.startMatch({
+        scenarioId: 'tut_3_night_hq',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const sL3 = loop.state;
+      const l3RecCount = sL3.units.filter((u) => u.alive && u.team === 'player' && u.typeId === 'rec').length;
+      const l3SatCharges = sL3.hqSupport?.player?.hq_satellite?.charges ?? 0;
+      const l3CanUseSatTurn1 = Boolean(loop._canUseHq('hq_satellite'));
+      const l3HqSp = getHommHqState(sL3).supplyPoints;
+      const l3SatCost = getHqOrderCost('hq_satellite');
+      // After enabling FLIR on Turn 1, Lesson 3 guide must point to hq_satellite (never hang waiting for rec!)
+      loop.uiState.cameraMode = 'flir';
+      loop._computeGuideStep(true);
+      const l3GuideAfterFlir = loop.uiState.guideStep?.kind || '';
+
+      // Auto-Supply Truck check in Bakhmut
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const s = loop.state;
+      const truck = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'supply_truck');
+      if (!truck) throw new Error('Missing supply_truck in Bakhmut');
+      // Case 1: All allies at 100% ammo & 100% HP -> truck MUST stay put (0 idle shifts)!
+      for (const u of s.units) {
+        if (u && u.alive && u.team === 'player') {
+          u.hp = u.maxHp;
+          if (u.maxAmmo != null) u.ammo = u.maxAmmo;
+          if (u.maxBattery != null) u.battery = u.maxBattery;
+          u.hasWounded = false;
+        }
+      }
+      const startPos = { x: truck.x, y: truck.y };
+      const fullPlan = planSafeAutoSupplyTurn(s, truck, { rearSupplyAuto: true });
+      window.__gzFastAutoBattle = true;
+      await loop._executeAutonomousSupplyTact5({ speed: 100 });
+      const idleMoved = truck.x !== startPos.x || truck.y !== startPos.y;
+
+      // Case 2: Dry ally (ammo === 0) several tiles away -> truck closes distance along passable path and refills ammo!
+      const needyAlly = s.units.find((u) => u.alive && u.team === 'player' && u.typeId === 'fpv_fiber') ||
+        s.units.find((u) => u.alive && u.team === 'player' && u.typeId !== 'supply_truck' && u.typeId !== 'hq_bunker' && u.maxAmmo > 0);
+      if (!needyAlly) throw new Error('Missing ally with ammo for auto-supply test');
+      needyAlly.ammo = 0;
+      const distBefore = Math.abs(truck.x - needyAlly.x) + Math.abs(truck.y - needyAlly.y);
+      let movedCloser = false;
+      let resuppliedAmmo = false;
+      for (let step = 0; step < 4; step++) {
+        truck.ap = truck.maxAp || 4;
+        truck.acted = false;
+        const p = planSafeAutoSupplyTurn(s, truck, { rearSupplyAuto: true });
+        if (p.move) {
+          const dPrev = Math.abs(truck.x - needyAlly.x) + Math.abs(truck.y - needyAlly.y);
+          truck.x = p.move.x;
+          truck.y = p.move.y;
+          const dNow = Math.abs(truck.x - needyAlly.x) + Math.abs(truck.y - needyAlly.y);
+          if (dNow < dPrev) movedCloser = true;
+        }
+        if (Array.isArray(p.resupplyTargets) && p.resupplyTargets.length > 0) {
+          for (const tgt of p.resupplyTargets) {
+            applySafeTruckResupply(s, truck, tgt);
+          }
+        }
+        if (needyAlly.ammo === needyAlly.maxAmmo) {
+          resuppliedAmmo = true;
+          break;
+        }
+      }
+      const distAfter = Math.abs(truck.x - needyAlly.x) + Math.abs(truck.y - needyAlly.y);
+
+      // Case 3: Damaged ally HP (< maxHp, full ammo) -> truck repairs HP!
+      needyAlly.hp = Math.max(10, Math.floor(needyAlly.maxHp * 0.5));
+      const hpBefore = needyAlly.hp;
+      truck.ap = truck.maxAp || 4;
+      truck.acted = false;
+      const hpPlan = planSafeAutoSupplyTurn(s, truck, { rearSupplyAuto: true });
+      if (hpPlan.resupplyTargets?.length) {
+        applySafeTruckResupply(s, truck, hpPlan.resupplyTargets[0]);
+      }
+      const hpAfter = needyAlly.hp;
+      window.__gzFastAutoBattle = false;
+
+      return {
+        l3RecCount,
+        l3SatCharges,
+        l3CanUseSatTurn1,
+        l3HqSp,
+        l3SatCost,
+        l3GuideAfterFlir,
+        fullSkipZeroSec: Boolean(fullPlan.skipZeroSec),
+        fullPlanMove: fullPlan.move,
+        idleMoved,
+        distBefore,
+        distAfter,
+        movedCloser: movedCloser || distBefore <= 3,
+        resuppliedAmmo,
+        hpBefore,
+        hpAfter
+      };
+    });
+    console.log('[step6.3] 13B. RC4.8 Lesson 3 (No Rec) & Auto-Supply Truck:', JSON.stringify(rc48L3AndSupply));
+    assert.equal(rc48L3AndSupply.l3RecCount, 0, `RC4.8: Lesson 3 must start with recCount === 0, got ${rc48L3AndSupply.l3RecCount}`);
+    assert.equal(rc48L3AndSupply.l3CanUseSatTurn1, true, 'RC4.8: Lesson 3 HQ Spy Satellite must be usable on Turn 1');
+    assert.ok(rc48L3AndSupply.l3SatCharges >= 1 && rc48L3AndSupply.l3HqSp >= rc48L3AndSupply.l3SatCost, 'RC4.8: Lesson 3 HQ must have charges & SP for Satellite on Turn 1');
+    assert.equal(rc48L3AndSupply.l3GuideAfterFlir, 'hq_satellite', `RC4.8: Lesson 3 guide after FLIR must point to hq_satellite, got "${rc48L3AndSupply.l3GuideAfterFlir}"`);
+    assert.equal(rc48L3AndSupply.fullSkipZeroSec, true, 'RC4.8: Auto-supply must skip when all allies have full ammo & HP');
+    assert.equal(rc48L3AndSupply.fullPlanMove, null, 'RC4.8: Auto-supply plan must have move === null when all allies are full');
+    assert.equal(rc48L3AndSupply.idleMoved, false, 'RC4.8: Supply Truck must have 0 idle shifts when all allies have full ammo & HP');
+    assert.equal(rc48L3AndSupply.movedCloser, true, 'RC4.8: Supply Truck must close distance toward dry ally');
+    assert.equal(rc48L3AndSupply.resuppliedAmmo, true, 'RC4.8: Supply Truck must genuinely replenish dry ally ammo to max');
+    assert.ok(rc48L3AndSupply.hpAfter > rc48L3AndSupply.hpBefore, `RC4.8: Supply Truck must repair damaged ally HP (${rc48L3AndSupply.hpBefore} -> ${rc48L3AndSupply.hpAfter})`);
+
+    // 13C. Lesson 2 Garrison Contrast Screenshot (`tmp_rc48_lesson2_garrison_contrast.png`) + Clean Victory Card (`tmp_rc48_victory_clean_card.png`)
+    const rc48GarrisonAndVictory = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      loop.startMatch({
+        scenarioId: 'tut_2_ew_supply',
+        difficulty: 'easy',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait6();
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const garEnemy = s.units.find((u) => u.alive && u.team === 'enemy' && u.typeId === 'inf');
+      if (garEnemy && r3d?.camera) {
+        r3d.camera.setUserCameraDistance(22.0);
+        r3d.camera.centerOnTile(garEnemy.x, garEnemy.y, 0, true);
+        r3d.camera.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+      }
+      await wait6();
+      await wait6();
+      const garMeta = garEnemy ? r3d?._lastRenderedUnitMeta?.get(garEnemy.uid) || null : null;
+      return {
+        garPos: garEnemy ? { x: garEnemy.x, y: garEnemy.y } : null,
+        garNodes: garMeta?.nodes || 0,
+        garWy: garMeta?.wy || 0
+      };
+    });
+    console.log('[step6.3] 13C. RC4.8 Lesson 2 Garrison Contrast:', JSON.stringify(rc48GarrisonAndVictory));
+    assert.ok(rc48GarrisonAndVictory.garNodes >= 5, `Expected enemy garrison in Lesson 2 to render >= 5 3D nodes, got ${rc48GarrisonAndVictory.garNodes}`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc48_lesson2_garrison_contrast.png') });
+
+    const rc48VictoryCheck = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const mvpUnit = s.units.find((u) => u.team === 'player' && u.typeId === 'fpv_fiber') || s.units.find((u) => u.team === 'player');
+      if (mvpUnit) {
+        mvpUnit.kills = 2;
+        mvpUnit.veteranRank = 1;
+      }
+      s.over = true;
+      s.winner = 'player';
+      s.winReasonKey = 'summary.victory_elim';
+      s.stats.playerKills = 2;
+      s.stats.enemyKills = 0;
+      s.stats.playerDamage = 195;
+      const breachMap = new Map();
+      if (mvpUnit) breachMap.set(mvpUnit.uid, ['unit.ew.name']);
+      loop.ui.showGameOver(s, { unitBreachStats: breachMap });
+      await wait4();
+      const mvpCardText = document.querySelector('.aar-mvp-card')?.textContent?.trim() || '';
+      const hasBreachesEl = Boolean(document.getElementById('aar-mvp-breaches'));
+      const hasCommentLine = /выбита|огневая поддержка|разведка сектора|выбито:|knocked out:|fire support/i.test(mvpCardText);
+      const hasKillsStat = /уничтожено целей|targets destroyed/i.test(mvpCardText);
+      return { mvpCardText, hasBreachesEl, hasCommentLine, hasKillsStat };
+    });
+    console.log('[step6.3] 13D. RC4.8 Clean Victory MVP Card:', JSON.stringify(rc48VictoryCheck));
+    assert.equal(rc48VictoryCheck.hasBreachesEl, false, 'RC4.8: #aar-mvp-breaches must be removed from Victory screen DOM');
+    assert.equal(rc48VictoryCheck.hasCommentLine, false, `RC4.8: MVP card must NOT show bottom comment line, got "${rc48VictoryCheck.mvpCardText}"`);
+    assert.equal(rc48VictoryCheck.hasKillsStat, true, `RC4.8: MVP card must keep Уничтожено целей · Вскрыто узлов, got "${rc48VictoryCheck.mvpCardText}"`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc48_victory_clean_card.png') });
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
