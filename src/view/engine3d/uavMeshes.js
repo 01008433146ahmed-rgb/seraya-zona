@@ -412,7 +412,7 @@ function buildHeliRig(pal) {
   // Armored Tricycle Landing Gear Skids/Wheels
   for (const [gx, gz] of [[0.46, 0.0], [-0.14, 0.24], [-0.14, -0.24]]) {
     hull.addCylinder(gx, -0.06, gz, 0.018, 0.022, 0.18, 'y', 5, DARK_METAL);
-    hull.addWheel(gx, -0.15, gz, 0.068, 0.055, GUN_STEEL, { segs: 8 });
+    hull.addWheel(gx, -0.15, gz, 0.068, 0.055, GUN_STEEL, { segs: 12 });
   }
   // Tail boom + swept vertical stabilizer + horizontal tailplane + IFF stripes
   hull.addCylinder(-0.80, 0.20, 0, 0.058, 0.115, 0.96, 'x', 8, pal.hull, { heat: 0.42 });

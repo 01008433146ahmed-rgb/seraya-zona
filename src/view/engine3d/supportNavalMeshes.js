@@ -23,8 +23,8 @@ function buildEwStationRig(pal) {
   // 6 heavy off-road wheels (3 axles)
   const wheelXs = [0.52, -0.18, -0.56];
   for (const wx of wheelXs) {
-    hull.addWheel(wx, 0.21,  0.37, 0.21, 0.13, pal.hull, { heat: 0.42 });
-    hull.addWheel(wx, 0.21, -0.37, 0.21, 0.13, pal.hull, { heat: 0.42 });
+    hull.addWheel(wx, 0.21,  0.37, 0.21, 0.13, pal.hull, { segs: 14, heat: 0.42 });
+    hull.addWheel(wx, 0.21, -0.37, 0.21, 0.13, pal.hull, { segs: 14, heat: 0.42 });
   }
   // Armored forward truck cab (Ural / KamAZ armored silhouette)
   hull.addBeveledBox(0.56, 0.50, 0, 0.38, 0.34, 0.72, pal.hull, 0.03, { spec: 0.28, heat: 0.90 }); // Hot engine hood!
@@ -105,8 +105,8 @@ function buildRerStationRig(pal) {
   // Agile 4x4 Armored Recon SUV/Van (Tigr / Kozak silhouette)
   hull.addBox(0, 0.26, 0, 1.26, 0.12, 0.56, DARK_METAL, { spec: 0.4, heat: 0.36 });
   for (const wx of [0.42, -0.40]) {
-    hull.addWheel(wx, 0.21,  0.36, 0.21, 0.13, pal.hull, { heat: 0.38 });
-    hull.addWheel(wx, 0.21, -0.36, 0.21, 0.13, pal.hull, { heat: 0.38 });
+    hull.addWheel(wx, 0.21,  0.36, 0.21, 0.13, pal.hull, { segs: 14, heat: 0.38 });
+    hull.addWheel(wx, 0.21, -0.36, 0.21, 0.13, pal.hull, { segs: 14, heat: 0.38 });
   }
   // Sloped armored hood + beveled recon van cabin
   hull.addBeveledBox(0.42, 0.46, 0, 0.42, 0.28, 0.68, pal.hull, 0.03, { taperTopX: 0.88, spec: 0.30, heat: 0.86 });
@@ -155,8 +155,8 @@ function buildRerStationRig(pal) {
 
   // Sector 3: Rear-mounted Spare Tire + compact silent field battery pack
   const rearSpare = new MeshBuilder3D();
-  rearSpare.addCylinder(-0.66, 0.52, 0.12, 0.20, 0.20, 0.12, 'x', 10, [0.10, 0.105, 0.115], { spec: 0.15 });
-  rearSpare.addCylinder(-0.67, 0.52, 0.12, 0.10, 0.10, 0.13, 'x', 8, pal.hull, { spec: 0.4 });
+  rearSpare.addCylinder(-0.66, 0.52, 0.12, 0.20, 0.20, 0.12, 'x', 14, [0.10, 0.105, 0.115], { spec: 0.15 });
+  rearSpare.addCylinder(-0.67, 0.52, 0.12, 0.10, 0.10, 0.13, 'x', 12, pal.hull, { spec: 0.4 });
   rearSpare.addBeveledBox(-0.66, 0.46, -0.20, 0.16, 0.24, 0.22, DARK_METAL, 0.015, { heat: 0.74 });
 
   return new UnitRig3D('rer_station', [

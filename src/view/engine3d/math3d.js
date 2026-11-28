@@ -1350,6 +1350,31 @@ export class TacticalCamera3D {
   }
 
   /**
+   * RC4.3 Mortar 82mm Target / Fire Camera Pullback:
+   * Gently widens tactical camera by ~13% (1–2 tiles) when aiming or firing an 82mm mortar
+   * so both the mortar crew position and impact zone read comfortably in frame.
+   */
+  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.13, viewportW = 1280, viewportH = 720) {
+    const baseDist = Number.isFinite(this.userCameraDistance)
+      ? this.userCameraDistance
+      : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
+    const pulled = clamp(Math.max(baseDist * pullFactor, baseDist + 3.2), baseDist, MAX_TACTICAL_DIST);
+    this.goalDistance = pulled;
+    this.goalPitch = computeZoomLinkedPitch(pulled);
+    if (fromTile && toTile && fromTile.x != null && toTile.x != null) {
+      const mx = fromTile.x * 0.45 + toTile.x * 0.55;
+      const my = fromTile.y * 0.45 + toTile.y * 0.55;
+      const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
+      const [wx, wy, wz] = tileToWorld3D(mx, my, me);
+      this.goalX = wx;
+      this.goalY = wy * 0.4;
+      this.goalZ = wz;
+    }
+    this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW, viewportH);
+    return pulled;
+  }
+
+  /**
    * 60% Central Viewport Deadzone Check:
    * Returns true iff tile (gx, gy, elev) already projects inside the central 60% of the viewport
    * ([20%..80%] W x [20%..80%] H) under the current camera goal center & preserved `userCameraDistance`!

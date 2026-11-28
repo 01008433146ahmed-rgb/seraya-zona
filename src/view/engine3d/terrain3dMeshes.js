@@ -99,7 +99,7 @@ function addBurntCar3D(mb, cx, baseY, cz, yaw = 0.25) {
   mb.addBox(wX, wY, wZ, 0.33, 0.09, 0.27, [0.03, 0.035, 0.04], { rotY: yaw, spec: 0.05 });
   for (const [wx, wz] of [[0.19, 0.15], [0.19, -0.15], [-0.19, 0.15], [-0.19, -0.15]]) {
     const [px, py, pz] = pt(wx, 0.07, wz);
-    mb.addCylinder(px, py, pz, 0.068, 0.068, 0.05, 'z', 7, [0.07, 0.07, 0.08], { rotY: yaw, spec: 0.08 });
+    mb.addCylinder(px, py, pz, 0.068, 0.068, 0.05, 'z', 12, [0.07, 0.07, 0.08], { rotY: yaw, spec: 0.08 });
   }
 }
 
@@ -123,7 +123,7 @@ function addBurntMilitaryWreck3D(mb, cx, baseY, cz, yaw = 0.4, fireAnchors = nul
   for (const wx of [-0.28, 0.0, 0.28]) {
     for (const wz of [-0.20, 0.20]) {
       const [px, py, pz] = pt(wx, 0.08, wz);
-      mb.addCylinder(px, py, pz, 0.08, 0.08, 0.06, 'z', 7, [0.07, 0.065, 0.065], { rotY: yaw, spec: 0.08 });
+      mb.addCylinder(px, py, pz, 0.08, 0.08, 0.06, 'z', 12, [0.07, 0.065, 0.065], { rotY: yaw, spec: 0.08 });
     }
   }
   if (fireAnchors) {

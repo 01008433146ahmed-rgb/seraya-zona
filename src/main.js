@@ -608,10 +608,14 @@ export class GameLoop {
     }
 
     // Capture live Frostpunk panorama camera pose BEFORE dissolving title screen for zero-cut handoff!
+    // RC4.3: Tutorials open immediately on crisp normal tactical zoom with ZERO diorama sweep/drift.
     const fromTitle = !document.getElementById('title-screen')?.classList.contains('hidden');
-    const handoffPose = (fromTitle && !launchConfig?.skipSeamless) ? titleDiorama3d.getCameraPose?.() : null;
+    const isTutorialMatch = Boolean(this.state.scenario?.isTutorial);
+    const handoffPose = (fromTitle && !launchConfig?.skipSeamless && !isTutorialMatch)
+      ? titleDiorama3d.getCameraPose?.()
+      : null;
 
-    this.ui.showGameScreen({ seamless: Boolean(fromTitle && !launchConfig?.skipSeamless) });
+    this.ui.showGameScreen({ seamless: Boolean(fromTitle && !launchConfig?.skipSeamless && !isTutorialMatch) });
     this.renderer.resize();
     this.renderer.zoom = 1.12;
     this.centerOnPlayerArmy(true);
@@ -622,6 +626,15 @@ export class GameLoop {
       this.renderer.alignCamera3DToFullOverview(this.state, false);
     } else {
       this.renderer.alignCamera3DToFullOverview(this.state, true);
+    }
+    if (isTutorialMatch && this.uiState.graphicsMode === '3d' && this.renderer?.renderer3d?.camera) {
+      const cam = this.renderer.renderer3d.camera;
+      const tutDist = 29.0;
+      cam.setUserCameraDistance?.(tutDist);
+      const cx = ((this.state.width || 12) - 1) * 0.5;
+      const cy = ((this.state.height || 10) - 1) * 0.5 + 0.5;
+      cam.centerOnTile(cx, cy, 0.3, true);
+      cam.snapToGoal(this.renderer.viewW || 866, this.renderer.viewH || 676);
     }
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
@@ -691,9 +704,9 @@ export class GameLoop {
     }
     if (!wantAutoBattle) soundEngine.playAdvisorPtt();
     this._playMatchStartRadio();
-    // Focus camera squarely on the starting Turn 1 squad (e.g. Recon UAV)
+    // Focus camera squarely on the starting Turn 1 squad (except tutorials, which stay cleanly centered at normal tactical zoom)
     const startLead = getSelectedUnit(this.state);
-    if (startLead) {
+    if (startLead && !this.state.scenario?.isTutorial) {
       this.panToUnitWithRadius(startLead, [], true);
     }
     // RC4.1 Instant Frame-1 Render: snap 3D camera & render immediately so all visible 2D unit badges appear with ZERO delay!
@@ -1315,6 +1328,21 @@ export class GameLoop {
       }
     }
     const ready = this._getActionablePlayerSquads(s);
+    // RC4.3 Lesson 2: Start turn focused on Fiber-Optic FPV while enemy EW jammer is alive
+    // so selected unit matches the first tactical step (zero Assault vs FPV conflict!).
+    if (s.scenarioId === 'tut_2_ew_supply') {
+      const enemyEwAlive = (s.units || []).some((u) => u && u.alive && u.team === 'enemy' && u.typeId === 'ew');
+      if (enemyEwAlive) {
+        const fiberReady = ready.find(
+          (u) => u && u.alive && u.typeId === 'fpv_fiber' && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)
+        );
+        if (fiberReady) {
+          setSelectedUnit(s, fiberReady.uid);
+          setActionMode(s, 'normal');
+          return fiberReady;
+        }
+      }
+    }
     const activeReady = ready.filter((u) => !isReconType(u.typeId) || !this._isSkippingReconDrone(s, u));
     const lead = pickFirstTurnSquad(s, activeReady.length > 0 ? activeReady : ready);
     if (lead) {
@@ -2299,8 +2327,9 @@ export class GameLoop {
     } else if (attacker.typeId === 'mor') {
       return this.playTacticalRadio('tact2_mortar', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') {
-      // Allow "захожу с кормы!" strictly vs armored vehicles; use infantry position strike otherwise
-      return this.playTacticalRadio(isArmorTarget ? 'tact2_fpv' : 'tact2_fpv_pos', { unit: attacker, team: 'player', ttlMs });
+      // RC4.3: In tutorials, never play "захожу с кормы!" (`tact2_fpv`); use neutral position strike callout.
+      const useRearDeckLine = isArmorTarget && !this.state?.scenario?.isTutorial;
+      return this.playTacticalRadio(useRearDeckLine ? 'tact2_fpv' : 'tact2_fpv_pos', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'tnk') {
       return this.playTacticalRadio('tact3_tank_fire', { unit: attacker, team: 'player', ttlMs });
     }
@@ -2483,6 +2512,8 @@ export class GameLoop {
 
   _maybeTriggerPipCam(attacker, targetTypeId, tx, ty, res, defenderBefore = null) {
     if (!this.renderer || !attacker || attacker.team !== 'player' || !this.state) return null;
+    // RC4.3: Never pop up 3D FPV cutaway / AUTO-STRIKE inset inside Training lessons.
+    if (this.state.scenario?.isTutorial) return null;
     const aDef = getUnitType(attacker.typeId);
     if (!aDef) return null;
     const dist = Math.abs(attacker.x - tx) + Math.abs(attacker.y - ty);
@@ -3093,6 +3124,10 @@ export class GameLoop {
         );
       } else {
         soundEngine.playRadioClick();
+        if (su.typeId === 'mor') {
+          const firstAtk = this.state.highlights.attack[0] || null;
+          this.renderer?.pullBackForMortarTarget?.(this.state, su, firstAtk);
+        }
       }
       this.ui.updateHud(this.state, this.uiState);
       return;
@@ -4179,6 +4214,9 @@ export class GameLoop {
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
     if (res?.ok) {
+      if (attacker.typeId === 'mor') {
+        this.renderer?.pullBackForMortarTarget?.(this.state, attacker, { x: pending.tx, y: pending.ty });
+      }
       this._markTurnStep('strike');
       if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(attacker) === 2)) {
         this._recordTact2Suppression(pending.tx, pending.ty, def?.aoe || 0);
@@ -4964,6 +5002,9 @@ export class GameLoop {
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (res?.ok) {
+            if (su.typeId === 'mor') {
+              this.renderer?.pullBackForMortarTarget?.(s, su, { x, y });
+            }
             this._markTurnStep('strike');
             if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(su) === 2)) {
               this._recordTact2Suppression(x, y, suDef?.aoe || 0);
@@ -5932,6 +5973,93 @@ export class GameLoop {
 
     const readyMobile = this._getReadyMobilePlayerUnits(s);
     let best = AIController.computeBestPlayerMove(s);
+
+    // RC4.3 Lesson 2 sync: keep current guide step aligned with the actually selected active squad
+    // so e.g. selecting Assault/Mortar/Truck never conflicts with an FPV-only prompt!
+    if (s.scenarioId === 'tut_2_ew_supply') {
+      const sel = getSelectedUnit(s);
+      if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) >= 1 && (!best || best.unitId !== sel.uid)) {
+        const selDef = getUnitType(sel.typeId);
+        const selUnitKey = selDef?.nameKey || `unit.${sel.typeId}.name`;
+        if (sel.typeId === 'supply_truck' && (sel.supplyPool ?? sel.resupplyCharges ?? 0) > 0) {
+          const needyAlly = getAliveUnits(s, 'player').find(
+            (u) =>
+              u &&
+              u.uid !== sel.uid &&
+              u.maxAmmo != null &&
+              (u.ammo || 0) < u.maxAmmo &&
+              Math.abs(u.x - sel.x) + Math.abs(u.y - sel.y) <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2)
+          );
+          if (needyAlly) {
+            const allyDef = getUnitType(needyAlly.typeId);
+            best = {
+              kind: 'resupply',
+              unitId: sel.uid,
+              fromX: sel.x,
+              fromY: sel.y,
+              toX: needyAlly.x,
+              toY: needyAlly.y,
+              moveKey: 'coach.move_resupply',
+              whyKey: 'coach.why_resupply',
+              params: { unit: selUnitKey, target: allyDef?.nameKey || needyAlly.typeId, x: needyAlly.x, y: needyAlly.y },
+              accent: '#38bdf8'
+            };
+          }
+        } else {
+          const selTargets = (!sel.acted && (sel.ap || 0) >= (GAME_CONSTANTS.ATTACK_AP_COST || 2))
+            ? (CombatSystem.getValidAttackTargets(s, sel) || [])
+            : [];
+          const bestTgt = selTargets.find((tg) => tg && tg.targetId != null) || selTargets[0] || null;
+          if (bestTgt) {
+            const enemyAt = bestTgt.targetId != null ? getUnitById(s, bestTgt.targetId) : getUnitAt(s, bestTgt.x, bestTgt.y);
+            const eDef = enemyAt ? getUnitType(enemyAt.typeId) : null;
+            best = {
+              kind: (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber') ? 'fpv' : 'attack',
+              unitId: sel.uid,
+              fromX: sel.x,
+              fromY: sel.y,
+              toX: bestTgt.x,
+              toY: bestTgt.y,
+              moveKey: 'coach.move_attack',
+              whyKey: 'coach.why_attack_revealed',
+              params: {
+                unit: selUnitKey,
+                target: eDef?.nameKey || 'terrain.building.name',
+                x: bestTgt.x,
+                y: bestTgt.y,
+                dmg: Math.round(bestTgt.expectedDamage || selDef?.damage || 25)
+              },
+              accent: '#ef4444'
+            };
+          } else {
+            const reach = MapEngine.getReachableTiles(s, sel) || [];
+            const enemies = getAliveUnits(s, 'enemy');
+            if (reach.length > 0 && enemies.length > 0) {
+              const targetE = enemies[0];
+              const closestTile = [...reach].sort(
+                (a, b) =>
+                  (Math.abs(a.x - targetE.x) + Math.abs(a.y - targetE.y)) -
+                  (Math.abs(b.x - targetE.x) + Math.abs(b.y - targetE.y))
+              )[0];
+              if (closestTile) {
+                best = {
+                  kind: 'move',
+                  unitId: sel.uid,
+                  fromX: sel.x,
+                  fromY: sel.y,
+                  toX: closestTile.x,
+                  toY: closestTile.y,
+                  moveKey: 'coach.move_pos',
+                  whyKey: 'coach.why_approach',
+                  params: { unit: selUnitKey, x: closestTile.x, y: closestTile.y },
+                  accent: '#38bdf8'
+                };
+              }
+            }
+          }
+        }
+      }
+    }
 
     // Strictly guard rear-echelon units (supply_truck, ew, rer_station, hq_bunker):
     // NEVER advise advancing logistics ahead of frontline, within <3 tiles of fog, or on Turns 1-2!

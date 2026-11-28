@@ -204,20 +204,93 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Detailed armored tire / road wheel with rubber tread, steel hub rim & central axle bolt.
+   * Detailed cylindrical armored tire / road wheel with smooth radial normals (>=12 segments),
+   * beveled rubber sidewalls, recessed metallic wheel rim & central axle hub (zero extra samplers).
    */
   addWheel(cx, cy, cz, radius, width, hubCol, opts = {}) {
     const tireCol = opts.tireCol || [0.10, 0.105, 0.115];
+    const sidewallCol = shadeCol(tireCol, 1.16);
     const heat = opts.heat ?? 0.34; // Friction-warm wheels in FLIR!
-    this.addCylinder(cx, cy, cz, radius, radius, width, 'z', opts.segs || 10, tireCol, {
-      spec: 0.14,
-      heat
-    });
-    this.addCylinder(cx, cy, cz, radius * 0.56, radius * 0.56, width * 1.07, 'z', 8, hubCol, {
+    const segs = Math.max(12, opts.segs || 14);
+    const halfW = width * 0.5;
+    const bevelW = Math.min(width * 0.18, radius * 0.16);
+    const innerHalfW = Math.max(0.005, halfW - bevelW);
+    const shoulderR = radius * 0.90;
+    const rimR = radius * 0.56;
+    const hubR = radius * 0.24;
+    const rimHalfW = width * 0.535;
+    const hubHalfW = width * 0.58;
+
+    // 1. Smooth-shaded outer rubber tread + chamfered tire shoulders around Z axle
+    const ring = (r, zOff) => {
+      const pts = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        pts.push({ p: [cx + ca * r, cy + sa * r, cz + zOff], n: [ca, sa, 0] });
+      }
+      return pts;
+    };
+
+    const rBackEdge = ring(shoulderR, -halfW);
+    const rBackTread = ring(radius, -innerHalfW);
+    const rFrontTread = ring(radius, innerHalfW);
+    const rFrontEdge = ring(shoulderR, halfW);
+    const rBackRim = ring(rimR, -halfW);
+    const rFrontRim = ring(rimR, halfW);
+
+    const emitSmoothBand = (rA, rB, col, spec, nzBias = 0) => {
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        const a0 = rA[i], a1 = rA[j], b0 = rB[i], b1 = rB[j];
+        const normOf = (v) => {
+          const nx = v.n[0], ny = v.n[1], nz = nzBias;
+          const l = Math.hypot(nx, ny, nz) || 1;
+          return [nx / l, ny / l, nz / l];
+        };
+        const na0 = normOf(a0), na1 = normOf(a1), nb0 = normOf(b0), nb1 = normOf(b1);
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], na0[0], na0[1], na0[2], col, spec, heat);
+        this.pushVertex(b0.p[0], b0.p[1], b0.p[2], nb0[0], nb0[1], nb0[2], col, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], nb1[0], nb1[1], nb1[2], col, spec, heat);
+
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], na0[0], na0[1], na0[2], col, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], nb1[0], nb1[1], nb1[2], col, spec, heat);
+        this.pushVertex(a1.p[0], a1.p[1], a1.p[2], na1[0], na1[1], na1[2], col, spec, heat);
+      }
+    };
+
+    // Main smooth cylindrical tire tread + chamfered shoulders
+    emitSmoothBand(rBackTread, rFrontTread, tireCol, 0.14, 0);
+    emitSmoothBand(rBackEdge, rBackTread, sidewallCol, 0.16, -0.55);
+    emitSmoothBand(rFrontTread, rFrontEdge, sidewallCol, 0.16, 0.55);
+
+    // Sidewall rubber rings connecting tire shoulder to metallic wheel rim
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      // Front (+Z) sidewall
+      this.pushVertex(rFrontRim[i].p[0], rFrontRim[i].p[1], rFrontRim[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[i].p[0], rFrontEdge[i].p[1], rFrontEdge[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[j].p[0], rFrontEdge[j].p[1], rFrontEdge[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontRim[i].p[0], rFrontRim[i].p[1], rFrontRim[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[j].p[0], rFrontEdge[j].p[1], rFrontEdge[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontRim[j].p[0], rFrontRim[j].p[1], rFrontRim[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      // Back (-Z) sidewall
+      this.pushVertex(rBackEdge[i].p[0], rBackEdge[i].p[1], rBackEdge[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[i].p[0], rBackRim[i].p[1], rBackRim[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[j].p[0], rBackRim[j].p[1], rBackRim[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackEdge[i].p[0], rBackEdge[i].p[1], rBackEdge[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[j].p[0], rBackRim[j].p[1], rBackRim[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackEdge[j].p[0], rBackEdge[j].p[1], rBackEdge[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+    }
+
+    // 2. Multi-segment steel wheel rim & central axle hub (12+ segments!)
+    const rimSegs = Math.max(12, segs);
+    this.addCylinder(cx, cy, cz, rimR, rimR, rimHalfW * 2, 'z', rimSegs, hubCol, {
       spec: 0.42,
       heat: heat * 0.8
     });
-    this.addCylinder(cx, cy, cz, radius * 0.22, radius * 0.22, width * 1.15, 'z', 6, shadeCol(hubCol, 0.65), {
+    this.addCylinder(cx, cy, cz, hubR, hubR, hubHalfW * 2, 'z', 12, shadeCol(hubCol, 0.65), {
       spec: 0.55,
       heat: heat * 0.7
     });

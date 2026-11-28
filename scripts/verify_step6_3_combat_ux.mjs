@@ -1971,6 +1971,199 @@ async function main() {
     assert.equal(node9Rc42.assaultCutawayOpened, false, 'Assault squad shot must NOT open impactCutaway');
     assert.equal(node9Rc42.assaultPipOpened, false, 'Assault squad shot must NOT open #pip-cam-wrap');
 
+    // 10. RC4.3 Regression Suite:
+    //    - Training menu (#training-drawer) has NO duplicate prefixes (`Урок 1: Урок 1:` / `Lesson 1: Lesson 1:`) and compact title
+    //    - Lesson 1 has NO right-sidebar `ТАКТИЧЕСКАЯ ПОДСКАЗКА` / `ЧТО ДЕЛАТЬ СЕЙЧАС`, NO 3D inset `АВТО-УДАР`,
+    //      starts immediately at normal tactical zoom, and highlights End Turn when all player squads have AP === 0
+    //    - Lesson 2 starts on `fpv_fiber`, syncs guideStep when Assault is selected, and has no outdated auto-resupply copy
+    //    - Victory / Game Over screen has NO `Разбор поля` button and NO `ПОТЕРИ СИЛ ПО ХОДАМ` / `#aar-chart-canvas` chart,
+    //      with working `Следующий урок` / `Повторить` / `В меню` buttons
+    //    - Mortar 82mm `fire_mode` gently pulls tactical camera out (~10–15%)
+    const node10Rc43 = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { CombatSystem } = await import('/src/core/combat.js');
+
+      // 10A. Mortar 82mm fire_mode gentle pullback (~10-15%)
+      const mor = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'mor');
+      let mortarDistBeforeFireMode = 0;
+      let mortarDistAfterFireMode = 0;
+      if (mor) {
+        const cam = loop.renderer?.renderer3d?.camera;
+        const enemy = loop.state.units.find((u) => u.team === 'enemy' && u.alive && u.typeId !== 'hq_bunker');
+        if (cam && enemy) {
+          const origE = { x: enemy.x, y: enemy.y, spotted: enemy.spotted };
+          enemy.x = Math.min(loop.state.width - 2, Math.max(1, mor.x));
+          enemy.y = Math.max(1, mor.y - 4);
+          enemy.spotted = true;
+          if (loop.state.fog?.player?.[enemy.y]) loop.state.fog.player[enemy.y][enemy.x] = 0;
+          mor.ap = mor.maxAp || 4;
+          mor.acted = false;
+          loop._tactState.mode = 'flexible';
+          cam.setUserCameraDistance(30.0);
+          cam.snapToGoal(loop.renderer.viewW || 866, loop.renderer.viewH || 676);
+          loop.selectUnitById(mor.uid, { noCamera: true });
+          mortarDistBeforeFireMode = Number(cam.goalDistance.toFixed(2));
+          loop.handleUnitActionButton('fire_mode');
+          mortarDistAfterFireMode = Number(cam.goalDistance.toFixed(2));
+          loop.cancelActionMode();
+          Object.assign(enemy, origE);
+        }
+      }
+
+      // 10B. Return to main menu -> open Training drawer (RU & EN)
+      loop.returnToMenu();
+      await wait4();
+      document.getElementById('hero-start-tut1-btn')?.click();
+      await wait4();
+      const trainTitleRu = document.getElementById('train-drawer-title')?.textContent?.trim() || '';
+      const trainCardsRu = [1, 2, 3].map((n) => document.getElementById(`menu-tut-${n}`)?.textContent?.trim() || '');
+      const hasDupRu = trainCardsRu.some((txt) => /урок\s*\d+\s*[:·]\s*урок\s*\d+/i.test(txt));
+
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+      const trainTitleEn = document.getElementById('train-drawer-title')?.textContent?.trim() || '';
+      const trainCardsEn = [1, 2, 3].map((n) => document.getElementById(`menu-tut-${n}`)?.textContent?.trim() || '');
+      const hasDupEn = trainCardsEn.some((txt) => /lesson\s*\d+\s*[:·]\s*lesson\s*\d+/i.test(txt));
+      loop.ui.handlers.onToggleLang?.();
+      await wait4();
+
+      // 10C. Launch Lesson 1 (`tut_1_fpv`) via Training card click
+      document.getElementById('menu-tut-1')?.click();
+      await wait4();
+      await wait4();
+      const tut1ScenarioId = loop.state?.scenarioId || '';
+      const tut1CamDist = Number((loop.renderer?.renderer3d?.camera?.goalDistance || 0).toFixed(2));
+      const tut1FlyoverActive = Boolean(loop.renderer?.renderer3d?.isPreBattleFlyoverActive?.());
+      const advSecEl = document.getElementById('sb-advisor-sec');
+      const autoStrikeBtnEl = document.getElementById('btn-fpv-autostrike');
+      const tut1HudText = document.getElementById('game-screen')?.textContent || '';
+      const tut1HasTacticalTip = /тактическая подсказка|что делать сейчас/i.test(tut1HudText) || Boolean(advSecEl && !advSecEl.classList.contains('hidden'));
+      const tut1HasAutoStrikeDom = Boolean(autoStrikeBtnEl) || /авто-удар/i.test(tut1HudText);
+
+      // Fire FPV in Lesson 1 -> confirm NO 3D FPV cutaway / AUTO-STRIKE opens
+      const fpvU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'fpv');
+      const enTnk = loop.state.units.find((u) => u.team === 'enemy' && u.alive);
+      let tut1FpvOpened3dInset = true;
+      if (fpvU && enTnk) {
+        enTnk.spotted = true;
+        if (loop.state.fog?.player?.[enTnk.y]) loop.state.fog.player[enTnk.y][enTnk.x] = 0;
+        const pv = CombatSystem.previewAttack(loop.state, fpvU, enTnk.x, enTnk.y);
+        if (pv?.valid) {
+          loop.state.pendingCombat = { attackerId: fpvU.uid, defenderId: enTnk.uid, tx: enTnk.x, ty: enTnk.y, preview: pv };
+          loop.confirmCombat();
+          await wait4();
+        }
+        tut1FpvOpened3dInset = Boolean(loop.renderer?.renderer3d?.isFpvCamActive?.());
+      }
+
+      // Set all mobile player squads to AP === 0 -> verify End Turn button pulses visibly
+      for (const u of loop.state.units) {
+        if (u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker') {
+          u.ap = 0;
+        }
+      }
+      loop.ui.updateHud(loop.state, loop.uiState);
+      await wait4();
+      const endBtnEl = document.getElementById('btn-end-turn');
+      const tut1EndTurnHighlighted = Boolean(
+        endBtnEl &&
+        !endBtnEl.classList.contains('hidden') &&
+        endBtnEl.classList.contains('end-turn-ready-pulse') &&
+        endBtnEl.classList.contains('guide-pulse')
+      );
+
+      // 10D. Trigger Victory screen on Lesson 1 -> verify NO Разбор поля, NO chart, working Next Lesson / Replay / Menu
+      loop.state.over = true;
+      loop.state.winner = 'player';
+      loop.state.winReasonKey = 'summary.victory_elim';
+      loop.state.stats.playerKills = 2;
+      loop.state.stats.playerDamage = 185;
+      loop.ui.showGameOver(loop.state, { turnHistory: loop._turnHistory, combatLog: loop.uiState.combatLog, earnedStars: 3 });
+      await wait4();
+      const goModal = document.getElementById('gameover-modal');
+      const goText = goModal?.textContent || '';
+      const hasInspectFieldBtn = Boolean(document.getElementById('go-inspect-btn')) || /разбор поля|inspect field/i.test(goText);
+      const hasLossChart = Boolean(document.getElementById('aar-chart-canvas') || goModal?.querySelector('.aar-chart-card')) || /потери сил по ходам|динамика боя по ходам/i.test(goText);
+      const nextLessonVisible = Boolean(
+        document.getElementById('go-next-lesson-btn') &&
+        !document.getElementById('go-next-lesson-btn').classList.contains('hidden')
+      );
+      const replayVisible = Boolean(document.getElementById('go-replay-btn') && !document.getElementById('go-replay-btn').classList.contains('hidden'));
+      const menuBtnVisible = Boolean(document.getElementById('go-menu-btn') && !document.getElementById('go-menu-btn').classList.contains('hidden'));
+
+      // 10E. Click Next Lesson -> enters Lesson 2 (`tut_2_ew_supply`) cleanly with `fpv_fiber` selected & synced Assault guide
+      document.getElementById('go-next-lesson-btn')?.click();
+      await wait4();
+      await wait4();
+      const tut2ScenarioId = loop.state?.scenarioId || '';
+      const tut2StartSelType = loop.state.units.find((u) => u.uid === loop.state.selectedUnitId)?.typeId || '';
+      const assL2 = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'ass');
+      let tut2AssGuideSynced = false;
+      if (assL2) {
+        loop.selectUnitById(assL2.uid, { noCamera: true });
+        loop._computeGuideStep(true);
+        tut2AssGuideSynced = loop.uiState.guideStep?.unitId === assL2.uid;
+      }
+      const truckL2 = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'supply_truck');
+      let tut2TruckHasOldAutoText = true;
+      if (truckL2) {
+        loop.selectUnitById(truckL2.uid, { noCamera: true });
+        await wait4();
+        const truckHudText = document.getElementById('game-screen')?.textContent || '';
+        tut2TruckHasOldAutoText = /автопополнение|auto-resupply/i.test(truckHudText);
+      }
+
+      return {
+        mortarDistBeforeFireMode,
+        mortarDistAfterFireMode,
+        trainTitleRu,
+        trainTitleEn,
+        trainCardsRu,
+        trainCardsEn,
+        hasDupRu,
+        hasDupEn,
+        tut1ScenarioId,
+        tut1CamDist,
+        tut1FlyoverActive,
+        tut1HasTacticalTip,
+        tut1HasAutoStrikeDom,
+        tut1FpvOpened3dInset,
+        tut1EndTurnHighlighted,
+        hasInspectFieldBtn,
+        hasLossChart,
+        nextLessonVisible,
+        replayVisible,
+        menuBtnVisible,
+        tut2ScenarioId,
+        tut2StartSelType,
+        tut2AssGuideSynced,
+        tut2TruckHasOldAutoText
+      };
+    });
+    console.log('[step6.3] 10. RC4.3 Training, Victory, Mortar Zoom & Lesson 2 Sync:', JSON.stringify(node10Rc43));
+    assert.equal(node10Rc43.trainTitleRu, 'ОБУЧЕНИЕ · ШКОЛА КОМАНДИРА', `Unexpected RU training title: "${node10Rc43.trainTitleRu}"`);
+    assert.equal(node10Rc43.trainTitleEn, 'TRAINING · COMMAND SCHOOL', `Unexpected EN training title: "${node10Rc43.trainTitleEn}"`);
+    assert.equal(node10Rc43.hasDupRu, false, `Duplicate RU lesson prefix found: ${JSON.stringify(node10Rc43.trainCardsRu)}`);
+    assert.equal(node10Rc43.hasDupEn, false, `Duplicate EN lesson prefix found: ${JSON.stringify(node10Rc43.trainCardsEn)}`);
+    assert.equal(node10Rc43.tut1ScenarioId, 'tut_1_fpv');
+    assert.ok(node10Rc43.tut1CamDist >= 24 && node10Rc43.tut1CamDist <= 36, `Expected normal Lesson 1 tactical zoom (24..36), got ${node10Rc43.tut1CamDist}`);
+    assert.equal(node10Rc43.tut1FlyoverActive, false, 'Lesson 1 must NOT trigger flyover');
+    assert.equal(node10Rc43.tut1HasTacticalTip, false, 'Lesson 1 must NOT show ТАКТИЧЕСКАЯ ПОДСКАЗКА / ЧТО ДЕЛАТЬ СЕЙЧАС');
+    assert.equal(node10Rc43.tut1HasAutoStrikeDom, false, 'Lesson 1 must NOT render АВТО-УДАР control');
+    assert.equal(node10Rc43.tut1FpvOpened3dInset, false, 'Lesson 1 FPV strike must NOT open 3D FPV cutaway inset');
+    assert.equal(node10Rc43.tut1EndTurnHighlighted, true, 'Lesson 1 must visibly highlight End Turn when all player squads have 0 AP');
+    assert.equal(node10Rc43.hasInspectFieldBtn, false, 'Victory screen must NOT have Разбор поля button');
+    assert.equal(node10Rc43.hasLossChart, false, 'Victory screen must NOT have ПОТЕРИ СИЛ ПО ХОДАМ / #aar-chart-canvas chart');
+    assert.equal(node10Rc43.nextLessonVisible, true, 'Lesson 1 victory screen must show Следующий урок button');
+    assert.equal(node10Rc43.replayVisible, true, 'Victory screen must show Replay button');
+    assert.equal(node10Rc43.menuBtnVisible, true, 'Victory screen must show Menu button');
+    assert.equal(node10Rc43.tut2ScenarioId, 'tut_2_ew_supply', `Expected Next Lesson to open tut_2_ew_supply, got ${node10Rc43.tut2ScenarioId}`);
+    assert.equal(node10Rc43.tut2StartSelType, 'fpv_fiber', `Expected Lesson 2 to start with fpv_fiber selected, got ${node10Rc43.tut2StartSelType}`);
+    assert.equal(node10Rc43.tut2AssGuideSynced, true, 'Lesson 2 guideStep must synchronize with selected Assault squad');
+    assert.equal(node10Rc43.tut2TruckHasOldAutoText, false, 'Lesson 2 Supply Truck must NOT show outdated auto-resupply text');
+    assert.ok(node10Rc43.mortarDistAfterFireMode >= node10Rc43.mortarDistBeforeFireMode * 1.10, `Expected Mortar fire_mode to pull camera back >= 10% (${node10Rc43.mortarDistBeforeFireMode} -> ${node10Rc43.mortarDistAfterFireMode})`);
+
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
     console.log(`ALL STEP 6.3 CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 pageerror)`);

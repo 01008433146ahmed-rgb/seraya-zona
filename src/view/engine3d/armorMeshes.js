@@ -61,11 +61,11 @@ function buildTankRig(pal) {
     // 6 muddy road wheels (iconic T-72/T-90 6-wheel spacing)
     for (let i = 0; i < 6; i++) {
       const wx = -0.60 + i * 0.24;
-      hull.addWheel(wx, 0.115, z, 0.108, 0.20, mudRim, { segs: 10, heat: 0.46 });
+      hull.addWheel(wx, 0.115, z, 0.108, 0.20, mudRim, { segs: 12, heat: 0.46 });
     }
     // Raised front idler & rear toothed drive sprocket
-    hull.addWheel( 0.78, 0.185, z, 0.088, 0.19, DARK_METAL, { segs: 8, heat: 0.52 });
-    hull.addWheel(-0.78, 0.185, z, 0.094, 0.19, DARK_METAL, { segs: 8, heat: 0.64 });
+    hull.addWheel( 0.78, 0.185, z, 0.088, 0.19, DARK_METAL, { segs: 12, heat: 0.52 });
+    hull.addWheel(-0.78, 0.185, z, 0.094, 0.19, DARK_METAL, { segs: 12, heat: 0.64 });
   }
 
   // Predator-low, wide, elongated anthracite MBT hull (+X = front glacis, -X = rear engine deck)
@@ -204,9 +204,9 @@ function buildApcRig(pal) {
   addGroundShadowAo(hull, 0.84, 0.44);
   // 8 large deep-tread off-road armored wheels (4 widely spaced axles x 2 sides)
   for (const wx of [-0.62, -0.21, 0.21, 0.62]) {
-    hull.addCylinder(wx, 0.14, 0, 0.032, 0.032, 0.78, 'z', 6, DARK_METAL);
+    hull.addCylinder(wx, 0.14, 0, 0.032, 0.032, 0.78, 'z', 8, DARK_METAL);
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.16, side * 0.40, 0.158, 0.135, mudHub, { segs: 12, heat: 0.44 });
+      hull.addWheel(wx, 0.16, side * 0.40, 0.158, 0.135, mudHub, { segs: 16, heat: 0.44 });
     }
   }
   // Long, slim, narrow faceted boat-shaped amphibious BTR-82A hull!
@@ -288,9 +288,9 @@ function buildApcRig(pal) {
 function buildMlrsRig(pal) {
   const hull = new MeshBuilder3D();
   for (const wx of [-0.56, -0.20, 0.50]) {
-    hull.addCylinder(wx, 0.17, 0, 0.036, 0.036, 0.82, 'z', 6, DARK_METAL);
+    hull.addCylinder(wx, 0.17, 0, 0.036, 0.036, 0.82, 'z', 8, DARK_METAL);
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.18, side * 0.40, 0.175, 0.14, pal.hull, { segs: 10, heat: 0.42 });
+      hull.addWheel(wx, 0.18, side * 0.40, 0.175, 0.14, pal.hull, { segs: 14, heat: 0.42 });
     }
   }
   // Heavy chassis rails & articulated rear hydraulic stabilizer jacks (`animRole: 'stabilizer_jacks'`)
@@ -350,16 +350,16 @@ function buildSupplyTruckRig(pal) {
   const hull = new MeshBuilder3D();
   addGroundShadowAo(hull, 0.80, 0.44);
   for (const wx of [-0.54, -0.18, 0.52]) {
-    hull.addCylinder(wx, 0.17, 0, 0.035, 0.035, 0.82, 'z', 6, DARK_METAL);
+    hull.addCylinder(wx, 0.17, 0, 0.035, 0.035, 0.82, 'z', 8, DARK_METAL);
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.18, side * 0.40, 0.17, 0.14, pal.hull, { segs: 10, heat: 0.40 });
+      hull.addWheel(wx, 0.18, side * 0.40, 0.17, 0.14, pal.hull, { segs: 16, heat: 0.40 });
     }
   }
   hull.addBox(0, 0.28, 0, 1.54, 0.11, 0.64, DARK_METAL);
   // Fuel tanks under frame + spare tire behind cab
   hull.addBox(0.14, 0.22,  0.34, 0.26, 0.12, 0.14, shadeCol(pal.hull, 0.72));
   hull.addBox(0.14, 0.22, -0.34, 0.26, 0.12, 0.14, shadeCol(pal.hull, 0.72));
-  hull.addWheel(0.02, 0.44, -0.30, 0.13, 0.09, pal.hull, { segs: 8, heat: 0.14 });
+  hull.addWheel(0.02, 0.44, -0.30, 0.13, 0.09, pal.hull, { segs: 14, heat: 0.14 });
 
   // Streamlined Ural/KamAZ sloped engine hood + rounded cab + windshield + headlights
   hull.addBeveledBox(0.60, 0.44, 0, 0.42, 0.25, 0.54, pal.hull, 0.032, { taperTopX: 0.84, heat: 0.88 });
@@ -430,9 +430,9 @@ function buildBuggyRig(pal) {
   const buggyTop = [0.31, 0.40, 0.34];
   addGroundShadowAo(hull, 0.62, 0.38);
   for (const wx of [-0.42, 0.44]) {
-    hull.addCylinder(wx, 0.16, 0, 0.028, 0.028, 0.74, 'z', 6, DARK_METAL);
+    hull.addCylinder(wx, 0.16, 0, 0.028, 0.028, 0.74, 'z', 8, DARK_METAL);
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.17, side * 0.36, 0.162, 0.135, buggyCol, { segs: 10, heat: 0.44 });
+      hull.addWheel(wx, 0.17, side * 0.36, 0.162, 0.135, buggyCol, { segs: 14, heat: 0.44 });
     }
   }
   // Narrow agile grey-green off-road tub + sloped nose hood + front bull-bar
@@ -488,7 +488,7 @@ function buildBallisticRig(pal) {
   const hull = new MeshBuilder3D();
   for (const wx of [-0.62, -0.22, 0.20, 0.62]) {
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.18, side * 0.44, 0.175, 0.15, pal.hull, { segs: 10, heat: 0.42 });
+      hull.addWheel(wx, 0.18, side * 0.44, 0.175, 0.15, pal.hull, { segs: 14, heat: 0.42 });
     }
   }
   hull.addBeveledBox(0, 0.38, 0, 1.66, 0.28, 0.82, pal.hull, 0.03, { topCol: pal.hullLight, heat: 0.56 });

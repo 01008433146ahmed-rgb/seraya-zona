@@ -27,13 +27,14 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-// 5 centered elevated keyframes framing the Bakhmut urban quarters edge-to-edge (ZERO outer map borders top/bottom!)
+// RC4.3: Gently pulled-back, rock-steady elevated keyframes centered on the Bakhmut urban core
+// with tightly bounded drift so outer map-border buildings are NEVER clipped at 1280x720 or 1920x1080.
 const SPLINE_WAYPOINTS = [
-  { gx: 9.0,  gy: 7.8,  elev: 0.5, yaw: 0.16,  pitch: 0.76, dist: 18.2 },
-  { gx: 9.5,  gy: 7.6,  elev: 0.5, yaw: 0.04,  pitch: 0.74, dist: 18.8 },
-  { gx: 9.2,  gy: 7.4,  elev: 0.5, yaw: -0.14, pitch: 0.77, dist: 18.6 },
-  { gx: 8.6,  gy: 7.6,  elev: 0.5, yaw: -0.16, pitch: 0.75, dist: 18.4 },
-  { gx: 8.8,  gy: 8.0,  elev: 0.5, yaw: 0.10,  pitch: 0.73, dist: 17.9 }
+  { gx: 8.55, gy: 6.95, elev: 0.5, yaw: 0.02,  pitch: 0.84, dist: 23.2 },
+  { gx: 8.65, gy: 6.90, elev: 0.5, yaw: 0.01,  pitch: 0.83, dist: 23.4 },
+  { gx: 8.55, gy: 6.85, elev: 0.5, yaw: -0.01, pitch: 0.85, dist: 23.3 },
+  { gx: 8.45, gy: 6.90, elev: 0.5, yaw: -0.02, pitch: 0.84, dist: 23.2 },
+  { gx: 8.50, gy: 6.98, elev: 0.5, yaw: 0.00,  pitch: 0.83, dist: 23.1 }
 ];
 
 function isExactRoadTile(st, gx, gy) {
@@ -249,8 +250,14 @@ export class TitleDiorama3D {
     for (let y = 0; y < st.height; y++) {
       for (let x = 0; x < st.width; x++) {
         const tl = st.grid?.[y]?.[x];
-        if (tl && (tl.type === 'water' || tl.type === 'bridge' || tl.type === 'pontoon')) {
+        if (!tl) continue;
+        if (tl.type === 'water' || tl.type === 'bridge' || tl.type === 'pontoon') {
           tl.type = 'road';
+        }
+        // RC4.3: Never place tall buildings on the extreme outer 1-tile map border where edges could slice them
+        const isOuterRim = x === 0 || x === st.width - 1 || y === 0 || y === st.height - 1;
+        if (isOuterRim && (tl.type === 'building' || tl.type === 'urban_block')) {
+          tl.type = 'grass';
         }
       }
     }
@@ -400,7 +407,7 @@ export class TitleDiorama3D {
     const gy = catmullRom(p0.gy, p1.gy, p2.gy, p3.gy, localT);
     const elev = catmullRom(p0.elev, p1.elev, p2.elev, p3.elev, localT);
     const yaw = catmullRom(p0.yaw, p1.yaw, p2.yaw, p3.yaw, localT);
-    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.82);
+    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.88);
     const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 15.5, 26.0);
 
     this._uiState.panoramaCloudWisp = 0;

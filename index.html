@@ -95,7 +95,7 @@
       <div class="missions-drawer fp-training-drawer hidden" id="training-drawer">
         <div class="missions-drawer-head">
           <div>
-            <div class="td-title" id="train-drawer-title">ШКОЛА КОМАНДИРА И ТРЕНАЖЁР</div>
+            <div class="td-title" id="train-drawer-title">ОБУЧЕНИЕ · ШКОЛА КОМАНДИРА</div>
             <div class="td-sub" id="train-drawer-sub"></div>
           </div>
           <button class="btn btn-sm btn-title-quiet" id="training-drawer-close" type="button">×</button>
@@ -542,7 +542,6 @@
             <div class="pip-sub" id="pip-sub"></div>
           </div>
           <div class="fpv3d-controls hidden" id="fpv3d-controls">
-            <button class="btn-fpv-autostrike" id="btn-fpv-autostrike" type="button">АВТО-УДАР</button>
             <button class="btn-skip-fpv3d" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
           </div>
           <div id="radio-comms-banner" class="hidden" role="status" aria-live="polite">
@@ -601,10 +600,6 @@
             <h3 id="sb-insp-title" class="hidden"></h3>
             <div id="unit-inspector" class="inspector-card compact-ttx-card"></div>
             <div id="ttx-drawer" class="ttx-drawer hidden" role="region" aria-label="Unit Specs"></div>
-          </div>
-          <div class="sb-sec sb-sec-advisor hidden" id="sb-advisor-sec">
-            <h3 id="sb-advisor-title"></h3>
-            <div id="advisor-text" class="advisor-text"></div>
           </div>
         </aside>
       </div>
@@ -724,10 +719,6 @@
             <div class="aar-mvp-breaches" id="aar-mvp-breaches"></div>
           </div>
           <div class="aar-right-col">
-            <div class="aar-chart-card">
-              <div class="aar-sec-lbl" id="aar-chart-lbl"></div>
-              <canvas id="aar-chart-canvas" width="320" height="114"></canvas>
-            </div>
             <div class="aar-turning-card">
               <div class="aar-sec-lbl" id="aar-turning-lbl"></div>
               <ul class="aar-turning-list" id="aar-turning-list"></ul>
@@ -736,13 +727,12 @@
         </div>
         <div class="brief-block tips aar-lesson" id="go-lesson"></div>
         <div class="modal-actions" style="justify-content: center; gap: 10px; flex-wrap: wrap;">
+          <button class="btn btn-primary hidden" id="go-next-lesson-btn" type="button"></button>
           <button class="btn btn-primary" id="go-replay-btn" type="button"></button>
-          <button class="btn btn-cyan" id="go-inspect-btn" type="button">Разбор поля</button>
           <button class="btn" id="go-menu-btn" type="button"></button>
         </div>
       </div>
     </section>
-    <button class="btn btn-sm btn-primary hidden" id="btn-return-aar" type="button" style="position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:1150;box-shadow:0 4px 18px rgba(0,0,0,0.65);">📊 Вернуться к итогам</button>
 
     <!-- ═══ 30-SECOND VISUAL CHEAT SHEET MODAL (NO RESET) ═══ -->
     <section id="cheatsheet-modal" class="modal-backdrop hidden">

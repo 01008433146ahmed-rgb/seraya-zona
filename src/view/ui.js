@@ -1042,7 +1042,7 @@ export class UIManager {
           const badge = isDone
             ? `<span class="td-done-tag"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-10.5"/></svg>${t(lang, 'menu.tut_done_badge')}</span>`
             : `<span class="td-step-tag">0${li + 1}</span>`;
-          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${t(lang, 'menu.tut_chip', { n: li + 1 })}: ${scTitle}</span>${badge}</span><span class="td-card-desc">${scSub}</span>`;
+          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${scTitle}</span>${badge}</span><span class="td-card-desc">${scSub}</span>`;
           chip.classList.toggle('done', isDone);
         }
       }
@@ -2601,7 +2601,8 @@ export class UIManager {
       !selDefForEnd?.staticObj &&
       (selForEnd.ap || 0) <= 0
     );
-    const allDoneReady = isPlayerTurn && readySquads === 0 && playerMobile.length > 0;
+    const allZeroAp = isPlayerTurn && playerMobile.length > 0 && playerMobile.every((u) => Math.floor(u.ap || 0) <= 0);
+    const allDoneReady = isPlayerTurn && (readySquads === 0 || allZeroAp) && playerMobile.length > 0;
     const pulseEndTurn = isPlayerTurn && !conveyor5Active && (allDoneReady || selectedUnitZeroAp);
     if (endBtn) {
       endBtn.textContent = t(lang, begOn ? 'simple.end_turn' : 'hud.end_turn');
@@ -2609,10 +2610,13 @@ export class UIManager {
       endBtn.classList.toggle('hidden', conveyor5Active);
       endBtn.classList.toggle('end-turn-ready', pulseEndTurn);
       endBtn.classList.toggle('end-turn-ready-pulse', pulseEndTurn);
+      const allDonePulse = isPlayerTurn && !conveyor5Active && allDoneReady;
+      endBtn.dataset.allDonePulse = allDonePulse ? '1' : '';
+      endBtn.classList.toggle('guide-pulse', allDonePulse);
     }
     if (endNudge) {
       endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
-      endNudge.classList.toggle('hidden', !isTraining || !(allDoneReady && begOn) || conveyor5Active);
+      endNudge.classList.toggle('hidden', !isTraining || !allDoneReady || conveyor5Active);
     }
 
     const undoBtn = this._el('btn-undo-step');
@@ -3146,9 +3150,12 @@ export class UIManager {
     const banner = this._el('guide-banner');
     const lang = state.lang || this.lang;
 
-    // Clear previous pulse highlights
+    // Clear previous pulse highlights (preserve all-zero-AP End Turn highlight!)
     if (typeof document !== 'undefined') {
-      document.querySelectorAll('.guide-pulse').forEach((el) => el.classList.remove('guide-pulse'));
+      document.querySelectorAll('.guide-pulse').forEach((el) => {
+        if (el.id === 'btn-end-turn' && el.dataset?.allDonePulse === '1') return;
+        el.classList.remove('guide-pulse');
+      });
     }
 
     const mode = state.activeActionMode || 'normal';
@@ -4344,56 +4351,11 @@ export class UIManager {
   }
 
   _renderAdvisorAndHint(state, uiState) {
-    const lang = state.lang || this.lang;
-    const isTraining = this._isTrainingScenario(state);
+    // RC4.3: Remove right-sidebar text wall "ТАКТИЧЕСКАЯ ПОДСКАЗКА / ЧТО ДЕЛАТЬ СЕЙЧАС" in tutorials & battles.
     const advSec = this._el('sb-advisor-sec');
     const hintBar = this._el('hint-bar');
-    if (advSec) advSec.classList.toggle('hidden', !isTraining);
-    if (hintBar) hintBar.classList.toggle('hidden', !isTraining);
-    if (!isTraining) return;
-
-    this._el('sb-advisor-title').textContent = t(lang, 'hud.tip_title');
-    let msg = t(lang, 'hud.free_turn_hint');
-
-    if (state.activeTeam !== 'player') {
-      msg = t(lang, 'hud.enemy_turn_wait');
-    } else if (state.activeActionMode && state.activeActionMode !== 'normal') {
-      msg = t(lang, `hud.mode_${state.activeActionMode}`);
-    } else {
-      const sel = getSelectedUnit(state);
-      if (sel && sel.alive) {
-        const def = getUnitType(sel.typeId);
-        if (sel.hasWounded) msg = t(lang, 'status.wounded.desc', { turns: sel.woundedTimer || 0 });
-        else if (sel.status === 'immobilized') msg = t(lang, 'status.immobilized.desc');
-        else if (sel.status === 'exhausted') msg = t(lang, 'status.exhausted.desc');
-        else if (sel.inSupply === false) msg = t(lang, 'status.out_of_supply.desc');
-        else if (sel.ammo !== null && sel.ammo <= 0) msg = t(lang, 'combat.no_ammo_warn');
-        else if (sel.battery !== null && sel.battery <= 0) msg = t(lang, 'combat.no_battery_warn');
-        else if (state.weather === 'mud_thaw' && def?.chassis === 'wheeled') {
-          msg = `${t(lang, def.nameKey)}: ${t(lang, 'weather.mud_thaw.desc')}`;
-        } else {
-          msg = `${t(lang, def.nameKey)} — ${t(lang, def.descKey)}`;
-        }
-      } else if (state.weather === 'mud_thaw') {
-        msg = `${t(lang, 'hud.free_turn_hint')} ${t(lang, 'weather.mud_thaw.desc')}`;
-      }
-    }
-
-    const advEl = this._el('advisor-text');
-    const step = uiState?.guideStep;
-    const begOn = uiState?.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
-    if (advEl && begOn && step && step.moveText && state.activeTeam === 'player' && !state.over) {
-      advEl.innerHTML = `
-        <div class="adv-2line-do"><b>${t(lang, 'coach.action_now_label')}</b> ${step.moveText}</div>
-        ${step.whyText ? `<div class="adv-2line-why"><em>${t(lang, 'coach.why_plain_label')}</em> ${step.whyText}</div>` : ''}
-      `;
-    } else if (advEl) {
-      advEl.textContent = msg;
-    }
-    const hintTextEl = this._el('hint-text');
-    if (hintTextEl) {
-      hintTextEl.textContent = this._hoverTileHintText || msg;
-    }
+    if (advSec) advSec.classList.add('hidden');
+    if (hintBar) hintBar.classList.add('hidden');
   }
 
   // ── Overlays: Turn Announcement, Combat Preview, Turn Summary, Tutorial, Game Over ──
@@ -4701,14 +4663,15 @@ export class UIManager {
       isWin && earnedStars > 0
         ? `<div class="aar-stars-pill">${t(lang, `prog.stars_${Math.max(1, Math.min(3, earnedStars))}`)}</div>`
         : '';
+    const totalDmg = Math.round(s.playerDamage || ((s.playerUnitDamage || 0) + (s.playerHqDamage || 0)) || 0);
     this._el('go-stats').innerHTML = `
       ${starHtml}
       <div>${state.winReasonKey ? t(lang, state.winReasonKey) : ''}</div>
-      <div style="margin-top:4px;color:var(--text-muted)">${t(lang, 'gameover.stats_line', {
+      <div style="margin-top:4px;color:var(--text-muted)">${t(lang, 'gameover.dry_summary', {
+        turns: state.turn || 1,
         kills: s.playerKills || 0,
         losses: s.enemyKills || 0,
-        shots: s.shotsFired || 0,
-        jammed: s.dronesJammed || 0
+        dmg: totalDmg
       })}</div>
     `;
 
@@ -4744,11 +4707,7 @@ export class UIManager {
       drawUnitThumbnail(this._el('aar-mvp-canvas'), mvp.typeId, mvp.faction || state.playerFaction || 'blue');
     }
 
-    // 2. Turn-by-Turn Force Dynamics Chart
-    this._el('aar-chart-lbl').textContent = t(lang, 'aar.chart_title');
-    this._renderAarDynamicsChart(this._el('aar-chart-canvas'), this.lastAarData.turnHistory, lang);
-
-    // 3. Key Turning Points from Combat Log
+    // 2. Key Turning Points from Combat Log (RC4.3: broken force-dynamics line chart removed)
     this._el('aar-turning-lbl').textContent = t(lang, 'aar.turning_title');
     const logEntries = Array.isArray(this.lastAarData.combatLog) ? this.lastAarData.combatLog : [];
     const turning = logEntries.filter((e) => e.isTurningPoint).slice(-5);
@@ -4788,20 +4747,20 @@ export class UIManager {
     }
 
     this._el('go-menu-btn').textContent = t(lang, 'gameover.to_menu');
-    const inspectBtn = this._el('go-inspect-btn');
-    if (inspectBtn) {
-      inspectBtn.textContent = t(lang, 'gameover.inspect_field');
-    }
-    const retAarBtn = this._el('btn-return-aar');
-    if (retAarBtn) {
-      retAarBtn.textContent = t(lang, 'gameover.back_to_summary');
-      retAarBtn.classList.add('hidden');
+    const tutIdx = TUTORIAL_SCENARIOS.findIndex((ts) => ts.id === state.scenarioId);
+    const hasNextLesson = isWin && tutIdx >= 0 && tutIdx + 1 < TUTORIAL_SCENARIOS.length;
+    const nextLessonBtn = this._el('go-next-lesson-btn');
+    if (nextLessonBtn) {
+      nextLessonBtn.classList.toggle('hidden', !hasNextLesson);
+      nextLessonBtn.textContent = t(lang, 'gameover.next_lesson');
+      nextLessonBtn.dataset.nextTutIdx = hasNextLesson ? String(tutIdx + 1) : '';
     }
     const replayBtn = this._el('go-replay-btn');
     if (replayBtn) {
       const isTrainingWin = isWin && state.scenarioId === 'training_ground';
       replayBtn.dataset.launchCampaign = isTrainingWin ? '1' : '';
       replayBtn.textContent = t(lang, isTrainingWin ? 'training.ground.done_cta' : 'gameover.play_again');
+      replayBtn.classList.toggle('btn-primary', !hasNextLesson);
     }
     modal.classList.remove('hidden');
   }
@@ -5595,26 +5554,24 @@ export class UIManager {
 
     this._el('go-menu-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      this._el('btn-return-aar')?.classList.add('hidden');
+      this._el('gameover-modal')?.classList.add('hidden');
       this.handlers.onReturnMenu?.();
     });
-    this._el('go-inspect-btn')?.addEventListener('click', () => {
+    this._el('go-next-lesson-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
+      const idx = Number(this._el('go-next-lesson-btn')?.dataset.nextTutIdx);
       this._el('gameover-modal')?.classList.add('hidden');
-    this._el('btn-return-aar')?.classList.add('hidden');
-      this._el('btn-return-aar')?.classList.remove('hidden');
-    });
-    this._el('btn-return-aar')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this._el('btn-return-aar')?.classList.add('hidden');
-      this._el('gameover-modal')?.classList.remove('hidden');
+      const nextTut = Number.isInteger(idx) ? TUTORIAL_SCENARIOS[idx] : null;
+      if (nextTut) {
+        this._startTutorialLesson(nextTut);
+      } else {
+        this.handlers.onReturnMenu?.();
+      }
     });
     this._el('go-replay-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       const launchCamp = this._el('go-replay-btn')?.dataset.launchCampaign === '1';
       this._el('gameover-modal')?.classList.add('hidden');
-    this._el('btn-return-aar')?.classList.add('hidden');
-      this._el('btn-return-aar')?.classList.add('hidden');
       if (launchCamp && this.handlers.onQuickStartCampaign) {
         this.handlers.onQuickStartCampaign('bridgehead_2026');
       } else {

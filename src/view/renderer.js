@@ -3371,6 +3371,19 @@ export class Renderer {
     return clamp(((sx / vw) * 2.0 - 1.0) * 0.85, -0.85, 0.85);
   }
 
+  pullBackForMortarTarget(state, mortarUnit, targetTile = null) {
+    if (!state || !mortarUnit || !this._is3dActive || !this.renderer3d?.camera) return;
+    const e1 = isInBounds(state, mortarUnit.x, mortarUnit.y) ? getElevation(state, mortarUnit.x, mortarUnit.y) : 0;
+    const fromTile = { x: mortarUnit.x, y: mortarUnit.y, elev: e1 };
+    let toTile = null;
+    if (targetTile && targetTile.x != null && targetTile.y != null) {
+      const ix = clamp(Math.round(targetTile.x), 0, (state.width || 1) - 1);
+      const iy = clamp(Math.round(targetTile.y), 0, (state.height || 1) - 1);
+      toTile = { x: ix, y: iy, elev: isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0 };
+    }
+    this.renderer3d.camera.pullBackForMortar?.(fromTile, toTile, 1.13, this.viewW || 1280, this.viewH || 720);
+  }
+
   frameTwoTiles3D(state, tileA, tileB, immediate = false, opts = null) {
     if (!state || !tileA || !tileB) return;
     this._squadEyeActive = false;
@@ -4054,9 +4067,6 @@ export class Renderer {
           if (ctrl) ctrl.classList.add('hidden');
         } else {
           if (ctrl) ctrl.classList.remove('hidden');
-          const autoBtn = document.getElementById('btn-fpv-autostrike');
-          const fpvNow = this.renderer3d.getFpvCamState?.();
-          if (autoBtn) autoBtn.textContent = `◎ ${t(lang, fpvNow?.autoBtnKey || 'fpv3d.auto_strike_btn')}`;
           const skipBtn = document.getElementById('btn-skip-fpv3d');
           if (skipBtn) {
             skipBtn.textContent = t(lang, 'fpv3d.skip');
@@ -4209,10 +4219,6 @@ export class Renderer {
       if (typeof document !== 'undefined') {
         const fpvCtrl = document.getElementById('fpv3d-controls');
         if (fpvCtrl) fpvCtrl.classList.toggle('hidden', !showFpvInteractiveCtrl);
-        const autoBtn = document.getElementById('btn-fpv-autostrike');
-        if (autoBtn && fpv3d) {
-          autoBtn.classList.toggle('hidden', !showFpvInteractiveCtrl || fpv3d.phase === 'payoff' || fpv3d.phase === 'return' || fpv3d.jammed);
-        }
         const skipBtn = document.getElementById('btn-skip-fpv3d');
         if (skipBtn) skipBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
         const skipFlyBtn = document.getElementById('btn-skip-flyover');

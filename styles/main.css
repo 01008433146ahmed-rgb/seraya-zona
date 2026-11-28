@@ -3372,8 +3372,8 @@ button, select {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 112px;
+  gap: 5px;
+  max-height: 176px;
   overflow-y: auto;
 }
 
