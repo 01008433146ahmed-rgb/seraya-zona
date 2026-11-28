@@ -623,6 +623,9 @@ export class GameLoop {
     this.renderer.zoom = 1.12;
     this.centerOnPlayerArmy(true);
     this.uiState.tilt3dPreset = 'std';
+    if (this.state.scenarioId === 'free_battle' && this.renderer?.renderer3d?.camera) {
+      this.renderer.renderer3d.camera.userCameraDistance = null;
+    }
     if (handoffPose && this.uiState.graphicsMode === '3d') {
       // Seamless Frostpunk 0.7s camera lift: start from exact diorama pose & smoothly rise into full open front overview!
       this.renderer.adoptCamera3DPose(handoffPose);
@@ -711,9 +714,10 @@ export class GameLoop {
     } else {
       this._playMatchStartRadio();
     }
-    // Focus camera squarely on the starting Turn 1 squad (except tutorials, which stay cleanly centered at normal tactical zoom)
+    // Focus camera squarely on the starting Turn 1 squad (except tutorials & Steppe Breakthrough,
+    // which keep the full-formation overview showing both flanks, rear, APC, FPV & mortar!)
     const startLead = getSelectedUnit(this.state);
-    if (startLead && !this.state.scenario?.isTutorial) {
+    if (startLead && !this.state.scenario?.isTutorial && this.state.scenarioId !== 'free_battle') {
       this.panToUnitWithRadius(startLead, [], true);
     }
     // RC4.1 Instant Frame-1 Render: snap 3D camera & render immediately so all visible 2D unit badges appear with ZERO delay!
@@ -791,7 +795,7 @@ export class GameLoop {
     this._selectTurnStartSquad(this.state);
     this.renderer.alignCamera3DToFullOverview(this.state, true);
     const lead = getSelectedUnit(this.state);
-    if (lead) {
+    if (lead && this.state.scenarioId !== 'free_battle') {
       this.panToUnitWithRadius(lead, [], false);
     }
     this._recomputeHighlights();

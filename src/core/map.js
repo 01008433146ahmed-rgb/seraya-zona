@@ -734,20 +734,7 @@ function genRandomBattle(state) {
       setTileTerrain(state, tx, 2, 'trench');
     }
   }
-  // Tactical anti-armor mine patches guarding northern approaches (y=4..5, strictly leaving wide outer flank roads clear)
-  const mineCandidates = [
-    [westX + 1, 5],
-    [eastX - 1, 5],
-    [centralRoadX + (centralRoadX >= centerX ? 1 : -1), 5],
-    [Math.max(1, westX - 1), 4],
-    [Math.min(w - 2, eastX + 1), 4]
-  ];
-  for (const [mx, my] of mineCandidates) {
-    const mt = getTile(state, mx, my);
-    if (mt && mt.type === 'grass') {
-      setTileTerrain(state, mx, my, 'minefield', 'enemy');
-    }
-  }
+  // RC4.10: Keep Steppe Breakthrough (`free_battle`) clear of decorative minefield flag clutter.
 
   for (let y = 2; y <= h - 3; y++) {
     for (let x = 1; x <= w - 2; x++) {

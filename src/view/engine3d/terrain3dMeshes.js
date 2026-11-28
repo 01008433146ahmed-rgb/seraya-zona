@@ -1067,6 +1067,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const S = TILE_WORLD_SIZE;
   const rngBase = ((state.rngSeed || 1337) & 0xffff) + W * 31 + H * 97;
   let maxBuildingFloorsObserved = 0;
+  let decorativeFlagsCount = 0;
 
   const getTileSafe = (gx, gy) => {
     const cx = Math.max(0, Math.min(W - 1, gx));
@@ -1916,25 +1917,32 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
         canopyObstacles.push({ gx, gy, wx: cx, wy: groundY, wz: cz, fullHeight: 0.95, tileType: 'bunker' });
       } else if (tType === 'minefield') {
-        // High-visibility 3D anti-tank mine cluster (5 TM-62 discs + bright crimson/amber fuse caps + twin hazard stakes!)
-        const mineOffsets = [
-          [-0.46, -0.34], [0.44, -0.28], [0.0, 0.04], [-0.38, 0.42], [0.48, 0.38]
-        ];
-        for (let m = 0; m < mineOffsets.length; m++) {
-          const mx = cx + mineOffsets[m][0];
-          const mz = cz + mineOffsets[m][1];
-          const my = sampleGroundY(mx, mz);
-          // Outer heavy steel/olive mine body
-          solid.addCylinder(mx, my + 0.06, mz, 0.22, 0.24, 0.11, 'y', 8, [0.24, 0.28, 0.18], { spec: 0.20, heat: 0.35 });
-          // Bright crimson-yellow fuse pressure plate so mines pop unmistakably on roads & grass!
-          solid.addCylinder(mx, my + 0.13, mz, 0.11, 0.12, 0.05, 'y', 8, [0.96, 0.26, 0.16], { spec: 0.30, heat: 0.92 });
-          solid.addCylinder(mx, my + 0.16, mz, 0.05, 0.05, 0.03, 'y', 6, [0.98, 0.84, 0.18], { spec: 0.40, heat: 0.96 });
-        }
-        // Twin diagonal yellow-red hazard stakes with triangular warning flags
-        for (const [sx, sz] of [[-0.78, -0.72], [0.78, 0.72]]) {
-          const sy = sampleGroundY(cx + sx, cz + sz);
-          solid.addCylinder(cx + sx, sy + 0.34, cz + sz, 0.032, 0.036, 0.68, 'y', 6, [0.94, 0.78, 0.14], { spec: 0.22, heat: 0.82 });
-          solid.addBox(cx + sx + 0.14, sy + 0.58, cz + sz, 0.28, 0.18, 0.03, [0.95, 0.18, 0.14], { spec: 0.24, heat: 0.95 });
+        // RC4.10: On Steppe Breakthrough (`free_battle`), never emit cluttering yellow/red decorative hazard flags!
+        const mineVisible = !isOpenSector || tile.mineOwner === 'player' || (Array.isArray(tile.mineDetectedBy) && tile.mineDetectedBy.includes('player'));
+        if (mineVisible) {
+          // High-visibility 3D anti-tank mine cluster (5 TM-62 discs + crimson/amber fuse caps)
+          const mineOffsets = [
+            [-0.46, -0.34], [0.44, -0.28], [0.0, 0.04], [-0.38, 0.42], [0.48, 0.38]
+          ];
+          for (let m = 0; m < mineOffsets.length; m++) {
+            const mx = cx + mineOffsets[m][0];
+            const mz = cz + mineOffsets[m][1];
+            const my = sampleGroundY(mx, mz);
+            // Outer heavy steel/olive mine body
+            solid.addCylinder(mx, my + 0.06, mz, 0.22, 0.24, 0.11, 'y', 8, [0.24, 0.28, 0.18], { spec: 0.20, heat: 0.35 });
+            // Bright crimson-yellow fuse pressure plate so mines pop unmistakably on roads & grass!
+            solid.addCylinder(mx, my + 0.13, mz, 0.11, 0.12, 0.05, 'y', 8, [0.96, 0.26, 0.16], { spec: 0.30, heat: 0.92 });
+            solid.addCylinder(mx, my + 0.16, mz, 0.05, 0.05, 0.03, 'y', 6, [0.98, 0.84, 0.18], { spec: 0.40, heat: 0.96 });
+          }
+          if (!isOpenSector) {
+            // Twin diagonal yellow-red hazard stakes with triangular warning flags (non-steppe maps only)
+            for (const [sx, sz] of [[-0.78, -0.72], [0.78, 0.72]]) {
+              const sy = sampleGroundY(cx + sx, cz + sz);
+              solid.addCylinder(cx + sx, sy + 0.34, cz + sz, 0.032, 0.036, 0.68, 'y', 6, [0.94, 0.78, 0.14], { spec: 0.22, heat: 0.82 });
+              solid.addBox(cx + sx + 0.14, sy + 0.58, cz + sz, 0.28, 0.18, 0.03, [0.95, 0.18, 0.14], { spec: 0.24, heat: 0.95 });
+              decorativeFlagsCount++;
+            }
+          }
         }
       } else if (tType === 'grass') {
         if (isOpenSector && elev >= 2 && (gx + gy) % 2 === 0) {
@@ -2034,7 +2042,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       roadStyle: isOpenSector ? 'steppe_dirt' : 'urban_asphalt',
       buildingStyle: isOpenSector ? 'steppe_rural' : 'urban_city',
       maxBuildingFloors: maxBuildingFloorsObserved,
-      hasContinuousSteppeGrid: isOpenSector
+      hasContinuousSteppeGrid: isOpenSector,
+      decorativeFlagsCount
     }
   };
 }
@@ -2115,7 +2124,7 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   return mb.build();
 }
 
-export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85, sampleYFn = null) {
+export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85, sampleYFn = null, borderWidth = 0.085) {
   const mb = new MeshBuilder3D();
   const h = size * 0.47;
   const yAt = sampleYFn
@@ -2152,7 +2161,7 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
     }
   }
   if (borderAlpha > 0.01) {
-    const bw = 0.085;
+    const bw = borderWidth || 0.085;
     const h2 = h + 0.02;
     const addEdge = (x0, z0, x1, z1) => {
       if (sampleYFn) {

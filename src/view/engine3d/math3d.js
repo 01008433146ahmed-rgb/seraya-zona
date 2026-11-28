@@ -951,9 +951,128 @@ export class TacticalCamera3D {
    */
   alignToFullFrontOverview(state, immediate = false, viewportW = 1280, viewportH = 720) {
     this.setMapBounds(state?.width, state?.height);
-    const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const w = state?.width || 20;
     const h = state?.height || 14;
+    if (state?.scenarioId === 'free_battle') {
+      // RC4.10: Center & pull back Steppe Breakthrough starting camera so 100% of friendly forces
+      // (left to right flank incl. APC, infantry, rear supply truck, FPV & mortar) fit cleanly
+      // inside both 1280x720 and 1920x1080 viewports from frame 1 without edge clipping.
+      this.userCameraDistance = null;
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const S = TILE_WORLD_SIZE;
+      const units = Array.isArray(state.units) ? state.units : [];
+      const friendly = units.filter(
+        (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.x >= 0 && u.y >= 0 && u.x < w && u.y < h
+      );
+      let minX = 1;
+      let maxX = w - 2;
+      let minY = Math.max(0, h - 5);
+      let maxY = h - 1;
+      const armyPts = [];
+      if (friendly.length > 0) {
+        minX = Infinity;
+        maxX = -Infinity;
+        minY = Infinity;
+        maxY = -Infinity;
+        for (let i = 0; i < friendly.length; i++) {
+          const u = friendly[i];
+          if (u.x < minX) minX = u.x;
+          if (u.x > maxX) maxX = u.x;
+          if (u.y < minY) minY = u.y;
+          if (u.y > maxY) maxY = u.y;
+          const elev = state.elevation?.[u.y]?.[u.x] ?? state.grid?.[u.y]?.[u.x]?.elevation ?? 0;
+          const [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
+          // Include generous lateral & vertical badge padding around every squad
+          armyPts.push(
+            [wx, wy + 0.45, wz],
+            [wx - S * 0.72, wy + 0.35, wz],
+            [wx + S * 0.72, wy + 0.35, wz],
+            [wx, wy + 1.35, wz - S * 0.45],
+            [wx, wy + 0.15, wz + S * 0.55]
+          );
+        }
+      }
+      const targetGx = clamp((minX + maxX) * 0.5, 2.0, Math.max(2.0, w - 3.0));
+      const targetGy = clamp((minY + maxY) * 0.5 - 1.45, 2.0, Math.max(2.0, h - 3.0));
+      const yaw = 0;
+      const gxI = clamp(Math.round(targetGx), 0, w - 1);
+      const gyI = clamp(Math.round(targetGy), 0, h - 1);
+      const elev = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+      const [rawCx, rawCy, rawCz] = tileToWorld3D(targetGx, targetGy, elev);
+
+      const safeBox = {
+        minX: Math.max(60, vw * 0.08),
+        maxX: vw - Math.max(60, vw * 0.08),
+        minY: Math.max(76, vh * 0.12),
+        maxY: vh - Math.max(126, vh * 0.19)
+      };
+
+      const fitsAtDist = (candDist) => {
+        const candPitch = computeZoomLinkedPitch(candDist);
+        const saved = {
+          gx: this.goalX,
+          gy: this.goalY,
+          gz: this.goalZ,
+          gw: this.goalYaw,
+          gp: this.goalPitch,
+          gd: this.goalDistance
+        };
+        this.goalX = rawCx;
+        this.goalY = rawCy * 0.4;
+        this.goalZ = rawCz;
+        this.goalYaw = yaw;
+        this.goalPitch = candPitch;
+        this.goalDistance = candDist;
+        this.clampGoalToBattlefield(w, h, vw, vh);
+        const cx = this.goalX;
+        const cy = this.goalY;
+        const cz = this.goalZ;
+        this.goalX = saved.gx;
+        this.goalY = saved.gy;
+        this.goalZ = saved.gz;
+        this.goalYaw = saved.gw;
+        this.goalPitch = saved.gp;
+        this.goalDistance = saved.gd;
+        if (armyPts.length === 0) return true;
+        return this._allWorldPointsFitInHud(armyPts, cx, cy, cz, yaw, candPitch, candDist, vw, vh, safeBox);
+      };
+
+      let lo = 44.0;
+      let hi = 76.0;
+      if (!fitsAtDist(lo)) {
+        for (let iter = 0; iter < 14; iter++) {
+          const mid = (lo + hi) * 0.5;
+          if (fitsAtDist(mid)) hi = mid;
+          else lo = mid;
+        }
+        lo = hi;
+      }
+      const steppeDist = clamp(lo * 1.04, 44.0, 78.0);
+      const steppePitch = computeZoomLinkedPitch(steppeDist);
+
+      this.homeTargetGx = targetGx;
+      this.homeTargetGy = targetGy;
+      this.homeElev = elev || 0.3;
+      this.homeYaw = yaw;
+      this.homePitch = steppePitch;
+      this.homeDistance = steppeDist;
+
+      this.goalYaw = yaw;
+      this.goalPitch = steppePitch;
+      this.goalDistance = steppeDist;
+      this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+      if (immediate) this.snapToGoal(vw, vh);
+      return {
+        targetGx: this.homeTargetGx,
+        targetGy: this.homeTargetGy,
+        yaw: this.homeYaw,
+        pitch: this.homePitch,
+        distance: this.homeDistance
+      };
+    }
+
+    const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
     const overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
     this.homeTargetGx = pose.targetGx;

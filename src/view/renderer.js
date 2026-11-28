@@ -3191,6 +3191,11 @@ export class Renderer {
   resetCamera3D(state, immediate = false) {
     this._tiltPreset = 'std';
     if (state && this.renderer3d?.camera) {
+      if (state.scenarioId === 'free_battle') {
+        this.renderer3d.camera.userCameraDistance = null;
+        this.renderer3d.camera.alignToFullFrontOverview(state, immediate, this.viewW || 1280, this.viewH || 720);
+        return;
+      }
       this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
       return;
     }
@@ -8025,19 +8030,20 @@ export class Renderer {
           if (isCov) coverMoves2d.push(m);
           else openMoves2d.push(m);
         }
+        const isSteppe2d = state.scenarioId === 'free_battle';
         if (openMoves2d.length > 0) {
           this._drawTileSetZone(ctx, state, openMoves2d, {
-            fill: 'rgba(76, 201, 240, 0.05)',
-            stroke: '#4CC9F0',
-            lineWidth: 2,
+            fill: isSteppe2d ? 'rgba(20, 241, 200, 0.18)' : 'rgba(76, 201, 240, 0.05)',
+            stroke: isSteppe2d ? '#14F1C8' : '#4CC9F0',
+            lineWidth: isSteppe2d ? 2.6 : 2,
             dashed: true,
             dashPattern: [6, 4]
           });
         }
         if (coverMoves2d.length > 0) {
           this._drawTileSetZone(ctx, state, coverMoves2d, {
-            fill: 'rgba(240, 180, 60, 0.07)',
-            stroke: '#F0B43C',
+            fill: isSteppe2d ? 'rgba(255, 184, 28, 0.22)' : 'rgba(240, 180, 60, 0.07)',
+            stroke: isSteppe2d ? '#FFB81C' : '#F0B43C',
             lineWidth: 2,
             dashed: true,
             dashPattern: [6, 4]
@@ -9046,8 +9052,17 @@ export class Renderer {
 
     const hw = TILE_W * 0.5;
     const hh = TILE_H * 0.5;
-    const fillCol = isFlir ? 'rgba(12, 16, 22, 0.64)' : 'rgba(18, 30, 46, 0.66)';
-    const strokeCol = isFlir ? 'rgba(220, 230, 240, 0.03)' : 'rgba(56, 189, 248, 0.04)';
+    const isSteppeFog = state.scenarioId === 'free_battle';
+    const fillCol = isFlir
+      ? 'rgba(12, 16, 22, 0.64)'
+      : isSteppeFog
+        ? 'rgba(24, 27, 23, 0.62)'
+        : 'rgba(18, 30, 46, 0.66)';
+    const strokeCol = isFlir
+      ? 'rgba(220, 230, 240, 0.03)'
+      : isSteppeFog
+        ? 'rgba(140, 148, 134, 0.04)'
+        : 'rgba(56, 189, 248, 0.04)';
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         if (!fog[y]?.[x]) continue;

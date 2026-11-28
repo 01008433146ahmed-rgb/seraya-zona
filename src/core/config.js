@@ -2194,6 +2194,8 @@ export const SCENARIOS = Object.freeze([
     height: 14,
     mapGen: 'random',
     defaultWeather: 'clear',
+    defaultTimeOfDay: 'day',
+    fixedTimeOfDay: 'day',
     playerFaction: 'blue',
     aiFaction: 'red',
     budget: 30,

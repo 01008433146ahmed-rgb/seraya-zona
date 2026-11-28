@@ -2667,11 +2667,23 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // RC4.5: Muted tactical sage-emerald move grid (soft, low-glare readability)
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.58, 0.42], 0, isHovThis ? 0.15 : 0.05, isHovThis ? 0.48 : 0.22, sampleOverlayY));
+            if (isSteppeMap) {
+              // RC4.10: High-contrast dark-backed lime-emerald cover move tile on green steppe grass
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan * 1.01, [0.025, 0.095, 0.05], 0, isHovThis ? 0.16 : 0.09, isHovThis ? 0.94 : 0.84, sampleOverlayY, 0.165));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, tileSpan, [0.30, 1.0, 0.54], 0, isHovThis ? 0.30 : 0.16, isHovThis ? 1.0 : 0.94, sampleOverlayYHigh, 0.105));
+            } else {
+              // RC4.5: Muted tactical sage-emerald move grid (soft, low-glare readability)
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.58, 0.42], 0, isHovThis ? 0.15 : 0.05, isHovThis ? 0.48 : 0.22, sampleOverlayY));
+            }
           } else {
-            // RC4.5: Muted tactical sage-emerald open move grid
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.20, 0.54, 0.40], 0, isHovThis ? 0.12 : 0.038, isHovThis ? 0.42 : 0.18, sampleOverlayY));
+            if (isSteppeMap) {
+              // RC4.10: High-contrast dark-backed turquoise-emerald open move tile on green steppe grass
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.002, wz, tileSpan * 1.01, [0.02, 0.085, 0.085], 0, isHovThis ? 0.15 : 0.08, isHovThis ? 0.92 : 0.80, sampleOverlayY, 0.158));
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.08, 0.96, 0.82], 0, isHovThis ? 0.28 : 0.14, isHovThis ? 1.0 : 0.90, sampleOverlayYHigh, 0.098));
+            } else {
+              // RC4.5: Muted tactical sage-emerald open move grid
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.20, 0.54, 0.40], 0, isHovThis ? 0.12 : 0.038, isHovThis ? 0.42 : 0.18, sampleOverlayY));
+            }
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
@@ -2729,7 +2741,12 @@ export class Renderer3D {
           : wy + 0.02;
         // Bright amber-red target marker strictly on live enemy / HQ node tile (zero stale rings on dead hp<=0!)
         if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0) continue;
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.24, 0.12], 0, 0.34, 1.0));
+        if (isSteppeMap) {
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.012, wz, S * 1.03, [0.16, 0.025, 0.02], 0, 0.24, 0.94, sampleOverlayY, 0.17));
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.018, wz, S * 1.01, [1.0, 0.26, 0.10], 0, 0.38, 1.0, sampleOverlayYHigh, 0.115));
+        } else {
+          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.24, 0.12], 0, 0.34, 1.0));
+        }
         batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.36, 0.16], 1, 0.12, 1.0));
       }
     }
@@ -2935,10 +2952,17 @@ export class Renderer3D {
     // Step 7.1 Selected Allied Unit Tactical Amber (#E2A028) Pulsing Ground Ring + Beacon (0 new sampler2D!)
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-      const amberCol = [0.886, 0.627, 0.157];
-      const amberBright = [1.0, 0.84, 0.42];
-      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.96, amberCol, 4.0, 0.14, 1.0));
-      groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.06, 0.96));
+      const amberCol = isSteppeMap ? [1.0, 0.76, 0.10] : [0.886, 0.627, 0.157];
+      const amberBright = isSteppeMap ? [1.0, 0.92, 0.48] : [1.0, 0.84, 0.42];
+      if (isSteppeMap) {
+        // RC4.10: Dark bronze underlay + rich saturated amber-gold border for crisp contrast on green steppe grass
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 1.00, [0.10, 0.06, 0.015], 0, 0.24, 0.94, sampleOverlayY, 0.175));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.96, amberCol, 0, 0.26, 1.0, sampleOverlayYHigh, 0.118));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.72, amberBright, 1, 0.08, 0.98, sampleOverlayYHigh, 0.085));
+      } else {
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.96, amberCol, 4.0, 0.14, 1.0));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.06, 0.96));
+      }
       // Vertical amber chevron beacon floating directly above selected unit
       const chevY = sy + 2.35;
       batch.addBox(sx - 0.16, chevY + 0.14, sz, 0.36, 0.09, 0.09, amberCol, { rotZ: -0.68, heat: 0.92 });
@@ -2977,8 +3001,17 @@ export class Renderer3D {
                   ? -0.14
                   : 0.18;
             const hasCache = pickupSet.has(`${gx},${gy}`);
-            const fogCol3d = isNvg ? [0.014, 0.042, 0.022] : isFlir ? [0.09, 0.11, 0.14] : [0.08, 0.13, 0.20];
-            const fogAlpha3d = hasCache ? 0.16 : (isNvg ? 0.40 : isFlir ? 0.40 : 0.48);
+            // RC4.10: On Steppe Breakthrough (`free_battle`), render Fog of War as neutral dark smoky-olive/slate
+            // shadow (ZERO blue cast so unexplored steppe never looks like blue water squares!), while preserving Bakhmut.
+            const fogCol3d = isNvg
+              ? [0.014, 0.042, 0.022]
+              : isFlir
+                ? [0.09, 0.11, 0.14]
+                : isSteppeMap
+                  ? [0.105, 0.112, 0.098]
+                  : [0.08, 0.13, 0.20];
+            const fogAlpha3d = hasCache ? 0.16 : (isNvg ? 0.40 : isFlir ? 0.40 : (isSteppeMap ? 0.54 : 0.48));
+            this._lastFogCol3d = fogCol3d;
             batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
           }
         }
@@ -3020,7 +3053,12 @@ export class Renderer3D {
         blockedHoverOutlineDrawn = true;
       } else {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.014;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+        if (isSteppeMap) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.06, 0.06, 0.05], 0, 0.12, 0.88, sampleOverlayY, 0.15));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.006, wz, S * 0.92, [1.0, 0.94, 0.72], 0, 0.18, 0.98, sampleOverlayYHigh, 0.10));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+        }
       }
     }
 
@@ -4729,6 +4767,7 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, g.buf.count);
     }
 
+    this._lastNeutralBeaconsDrawn = 0;
     if (!flyStep.staged && !uiState.isPanorama && Array.isArray(state.grid)) {
       const drawnStrongholdKeys = new Set();
       const resolveOccSide = (gx, gy) => {
@@ -4764,7 +4803,10 @@ export class Renderer3D {
           }
           gl.disable(gl.POLYGON_OFFSET_FILL);
         }
-        if (beaconBuf && beaconBuf.count > 0) {
+        // RC4.10: On Steppe Breakthrough (`free_battle`), omit stray neutral roof masts/beacons on unoccupied farmsteads/bunkers.
+        const suppressNeutralBeacon = state.scenarioId === 'free_battle' && side === 'neutral';
+        if (beaconBuf && beaconBuf.count > 0 && !suppressNeutralBeacon) {
+          if (side === 'neutral') this._lastNeutralBeaconsDrawn++;
           const bMat = mat4TRS(swx + beaconOx, roofWorldY, swz + beaconOz, 0, 0, 0, 1, 1, 1);
           mat4Mul(this.camera.vpMat, bMat, mvp);
           gl.uniformMatrix4fv(P.u.uModel, false, bMat);

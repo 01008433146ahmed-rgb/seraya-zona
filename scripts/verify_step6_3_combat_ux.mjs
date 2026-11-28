@@ -3104,6 +3104,175 @@ async function main() {
     assert.ok(/^Уничтожено целей:\s*\d+$/.test(rc49AarCheck.mvpStatText), `RC4.9: Expected strictly "Уничтожено целей: N", got "${rc49AarCheck.mvpStatText}"`);
     await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc49_aar_single_line.png') });
 
+    // 15. RC4.10 Steppe Breakthrough Final Polish Verification + 2 Control Screenshots (1280x720):
+    //     - On Steppe Breakthrough (`free_battle`) match start, 100% of allied squads sit inside viewport bounds
+    //       (verified in 1280x720 AND 1920x1080!)
+    //     - Neutral non-blue Fog of War on Steppe (`B <= R && B <= G`)
+    //     - Zero decorative flags (`decorativeFlagsCount === 0`, 0 minefields, 0 neutral beacons)
+    //     - Daylight locked (`timeOfDay === 'day'`) on Turn 5 & Turn 9
+    //     - High-contrast movement & selection tile highlights on green steppe grass
+    const rc410SteppeStart = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      const { syncTimeOfDay } = await import('/src/core/state.js');
+      const { UnitManager } = await import('/src/core/units.js');
+
+      // Hide Game Over overlay cleanly before starting fresh Steppe Breakthrough match
+      document.getElementById('game-over-modal')?.classList.add('hidden');
+      loop.startMatch({
+        scenarioId: 'free_battle',
+        operationDifficulty: 'parity',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait6();
+      await wait6();
+
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const vw = r3d.viewW || 866;
+      const vh = r3d.viewH || 676;
+      const allies = s.units.filter((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null);
+      const projectedAllies = allies.map((u) => {
+        const sp = r3d.projectTileToScreen(s, u.x, u.y, 0.4);
+        const inside = Boolean(sp && sp.visible && sp.x >= 12 && sp.x <= vw - 12 && sp.y >= 12 && sp.y <= vh - 12);
+        return {
+          uid: u.uid,
+          typeId: u.typeId,
+          gx: u.x,
+          gy: u.y,
+          sx: sp ? Math.round(sp.x) : null,
+          sy: sp ? Math.round(sp.y) : null,
+          inside
+        };
+      });
+      const outOfView1280 = projectedAllies.filter((p) => !p.inside);
+
+      // Verify 1920x1080 framing bounds (simulated canvas size 1400x1030) without altering live 1280x720 screenshot
+      const savedPose = {
+        gx: r3d.camera.goalX,
+        gy: r3d.camera.goalY,
+        gz: r3d.camera.goalZ,
+        yaw: r3d.camera.goalYaw,
+        pitch: r3d.camera.goalPitch,
+        dist: r3d.camera.goalDistance
+      };
+      const pose1080 = r3d.camera.alignToFullFrontOverview(s, true, 1400, 1030);
+      const outOfView1080 = allies.filter((u) => {
+        const sp = r3d.camera.projectToScreen(
+          (u.x + 0.5) * 2.0,
+          (s.elevation?.[u.y]?.[u.x] || 0) * 0.55 + 0.4,
+          (u.y + 0.5) * 2.0,
+          1400,
+          1030
+        );
+        return !sp || !sp.visible || sp.x < 12 || sp.x > 1388 || sp.y < 12 || sp.y > 1018;
+      }).map((u) => ({ uid: u.uid, typeId: u.typeId, gx: u.x, gy: u.y }));
+
+      // Restore exact 1280x720 start camera for clean screenshot
+      r3d.camera.alignToFullFrontOverview(s, true, vw, vh);
+      await wait6();
+      await wait6();
+
+      // Count minefield tiles on Steppe map
+      let minefieldTiles = 0;
+      for (let gy = 0; gy < s.height; gy++) {
+        for (let gx = 0; gx < s.width; gx++) {
+          if (s.grid[gy]?.[gx]?.type === 'minefield') minefieldTiles++;
+        }
+      }
+
+      // Check daylight lock on Turn 5 & Turn 9, then restore Turn 1 for screenshot
+      const savedTurn = s.turn;
+      s.turn = 5;
+      syncTimeOfDay(s);
+      const steppeTurn5Tod = s.timeOfDay;
+      UnitManager.startTeamTurn(s, 'player');
+      const steppeTurn5AfterStart = s.timeOfDay;
+      s.turn = 9;
+      syncTimeOfDay(s);
+      const steppeTurn9Tod = s.timeOfDay;
+      s.turn = savedTurn;
+      syncTimeOfDay(s);
+      await wait6();
+
+      return {
+        vw,
+        vh,
+        camDist1280: Number(r3d.camera.distance.toFixed(1)),
+        camDist1080: Number((pose1080?.distance || 0).toFixed(1)),
+        allyCount: allies.length,
+        outOfView1280,
+        outOfView1080,
+        fogCol3d: r3d._lastFogCol3d || null,
+        decorativeFlagsCount: r3d._lastTerrainVisualMeta?.decorativeFlagsCount ?? -1,
+        neutralBeaconsDrawn: r3d._lastNeutralBeaconsDrawn ?? -1,
+        minefieldTiles,
+        steppeTurn5Tod,
+        steppeTurn5AfterStart,
+        steppeTurn9Tod,
+        savedPoseDist: Number(savedPose.dist.toFixed(1))
+      };
+    });
+    console.log('[step6.3] 15A. RC4.10 Steppe Start Camera, Neutral Fog, Zero Flags & Daylight:', JSON.stringify(rc410SteppeStart));
+    assert.ok(rc410SteppeStart.allyCount >= 8, `RC4.10: Expected >=8 player squads on Steppe Breakthrough, got ${rc410SteppeStart.allyCount}`);
+    assert.deepEqual(rc410SteppeStart.outOfView1280, [], `RC4.10: Every allied squad must fit inside 1280x720 viewport at start, clipped: ${JSON.stringify(rc410SteppeStart.outOfView1280)}`);
+    assert.deepEqual(rc410SteppeStart.outOfView1080, [], `RC4.10: Every allied squad must fit inside 1920x1080 viewport at start, clipped: ${JSON.stringify(rc410SteppeStart.outOfView1080)}`);
+    assert.ok(
+      Array.isArray(rc410SteppeStart.fogCol3d) &&
+      rc410SteppeStart.fogCol3d[2] <= rc410SteppeStart.fogCol3d[0] &&
+      rc410SteppeStart.fogCol3d[2] <= rc410SteppeStart.fogCol3d[1],
+      `RC4.10: Steppe Fog of War must be neutral non-blue (B <= R && B <= G), got ${JSON.stringify(rc410SteppeStart.fogCol3d)}`
+    );
+    assert.equal(rc410SteppeStart.decorativeFlagsCount, 0, `RC4.10: Steppe Breakthrough must have 0 decorative flags, got ${rc410SteppeStart.decorativeFlagsCount}`);
+    assert.equal(rc410SteppeStart.neutralBeaconsDrawn, 0, `RC4.10: Steppe Breakthrough must have 0 neutral stronghold roof beacons, got ${rc410SteppeStart.neutralBeaconsDrawn}`);
+    assert.equal(rc410SteppeStart.minefieldTiles, 0, `RC4.10: Steppe Breakthrough must have 0 clutter minefield tiles, got ${rc410SteppeStart.minefieldTiles}`);
+    assert.equal(rc410SteppeStart.steppeTurn5Tod, 'day', `RC4.10: Steppe Turn 5 must stay day, got ${rc410SteppeStart.steppeTurn5Tod}`);
+    assert.equal(rc410SteppeStart.steppeTurn5AfterStart, 'day', `RC4.10: Steppe Turn 5 startTeamTurn must stay day, got ${rc410SteppeStart.steppeTurn5AfterStart}`);
+    assert.equal(rc410SteppeStart.steppeTurn9Tod, 'day', `RC4.10: Steppe Turn 9 must stay day, got ${rc410SteppeStart.steppeTurn9Tod}`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc410_steppe_start_camera.png') });
+
+    // 15B. RC4.10 Steppe Highlights Contrast Screenshot (`tmp_rc410_steppe_highlights_contrast.png`):
+    //      Select a mobile ground squad (APC / Assault / Infantry) on green steppe grass so crisp turquoise-emerald
+    //      move tiles & amber-gold selected tile border stand out unmistakably!
+    const rc410SteppeHighlights = await page.evaluate(async () => {
+      const wait6 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))))));
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      loop._tactState.mode = 'free';
+      loop.uiState.conveyorMode = 'free';
+      const groundSquad =
+        s.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'apc' || u.typeId === 'ass' || u.typeId === 'inf') && (u.ap || 0) >= 3) ||
+        s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0);
+      if (groundSquad) {
+        loop.selectUnitById(groundSquad.uid, { noCamera: true });
+        loop._recomputeHighlights();
+        const mv = s.highlights?.move || [];
+        if (mv.length > 0) {
+          s.hoverTile = { x: mv[0].x, y: mv[0].y };
+          loop._updateHoverContext();
+        }
+        r3d.camera.setUserCameraDistance(36.0);
+        r3d.camera.centerOnTile(groundSquad.x, Math.max(2, groundSquad.y - 1), 0, true);
+        r3d.camera.snapToGoal(r3d.viewW || 866, r3d.viewH || 676);
+      }
+      await wait6();
+      await wait6();
+      return {
+        selectedTypeId: groundSquad?.typeId || null,
+        moveCount: (s.highlights?.move || []).length,
+        groundVerts: r3d._lastOverlayDepthState?.groundVerts || 0
+      };
+    });
+    console.log('[step6.3] 15B. RC4.10 Steppe Highlight Contrast:', JSON.stringify(rc410SteppeHighlights));
+    assert.ok(rc410SteppeHighlights.moveCount >= 4, `RC4.10: Expected >=4 reachable move tiles for selected Steppe squad, got ${rc410SteppeHighlights.moveCount}`);
+    assert.ok(rc410SteppeHighlights.groundVerts > 0, `RC4.10: Expected non-empty ground highlight VBO on Steppe, got ${rc410SteppeHighlights.groundVerts}`);
+    await page.screenshot({ path: path.join(ROOT_DIR, 'tmp_rc410_steppe_highlights_contrast.png') });
+
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);
     console.log(`ALL STEP 6.3 CHECKS PASSED in ${((Date.now() - t0) / 1000).toFixed(2)}s (0 pageerror)`);
