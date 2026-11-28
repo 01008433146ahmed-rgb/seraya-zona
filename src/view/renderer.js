@@ -3381,7 +3381,7 @@ export class Renderer {
       const iy = clamp(Math.round(targetTile.y), 0, (state.height || 1) - 1);
       toTile = { x: ix, y: iy, elev: isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0 };
     }
-    this.renderer3d.camera.pullBackForMortar?.(fromTile, toTile, 1.13, this.viewW || 1280, this.viewH || 720);
+    this.renderer3d.camera.pullBackForMortar?.(fromTile, toTile, 1.35, this.viewW || 1280, this.viewH || 720);
   }
 
   frameTwoTiles3D(state, tileA, tileB, immediate = false, opts = null) {
@@ -5249,42 +5249,60 @@ export class Renderer {
         (Boolean(u.moved || u.entrenched) && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)) ||
         state.activeTeam !== 'player'
       );
-      const statusParts = [];
-      let statusPillBg = 'rgba(15, 23, 34, 0.92)';
-      let statusPillBorder = '#94a3b8';
-      let statusPillFg = '#f8fafc';
+      const statusChips = [];
       if (isCoverTile && !def?.staticObj && isEnemy) {
-        statusParts.push(t(lang, 'pill.in_cover'));
-        statusPillBg = 'rgba(64, 24, 6, 0.97)';
-        statusPillBorder = '#fbbf24';
-        statusPillFg = '#fef08a';
+        statusChips.push({
+          text: t(lang, 'pill.in_cover'),
+          bg: 'rgba(64, 24, 6, 0.97)',
+          border: '#fbbf24',
+          fg: '#fef08a'
+        });
       }
       if (isSuppressedLive) {
-        statusParts.push(t(lang, 'pill.suppressed_no_ow'));
-        statusPillBg = 'rgba(54, 24, 4, 0.95)';
-        statusPillBorder = '#fbbf24';
-        statusPillFg = '#fde047';
+        statusChips.push({
+          text: t(lang, 'pill.suppressed_no_ow'),
+          bg: 'rgba(54, 24, 4, 0.95)',
+          border: '#fbbf24',
+          fg: '#fde047'
+        });
       } else if (!compactDimAlly && u.alive && (u.hp || 0) > 0 && u.armorShielded) {
-        statusParts.push(t(lang, 'pill.armor_shielded'));
-        statusPillBg = 'rgba(6, 46, 28, 0.95)';
-        statusPillBorder = '#4ade80';
-        statusPillFg = '#bbf7d0';
+        statusChips.push({
+          text: t(lang, 'pill.armor_shielded'),
+          bg: 'rgba(6, 46, 28, 0.95)',
+          border: '#4ade80',
+          fg: '#bbf7d0'
+        });
       } else if (u.alive && (u.hp || 0) > 0 && u.overwatchReady && !u.overwatchUsedThisTurn && u.overwatch !== false && (isEnemy || showAllyAmbush)) {
-        statusParts.push(t(lang, 'pill.overwatch_ready'));
-        statusPillBg = isEnemy ? 'rgba(92, 12, 18, 0.96)' : 'rgba(10, 38, 56, 0.94)';
-        statusPillBorder = isEnemy ? '#f87171' : '#38bdf8';
-        statusPillFg = isEnemy ? '#fecaca' : '#bae6fd';
+        statusChips.push({
+          text: t(lang, 'pill.overwatch_ready'),
+          bg: isEnemy ? 'rgba(92, 12, 18, 0.96)' : 'rgba(10, 38, 56, 0.94)',
+          border: isEnemy ? '#f87171' : '#38bdf8',
+          fg: isEnemy ? '#fecaca' : '#bae6fd'
+        });
         if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
       }
-      const statusPillText = statusParts.join(' • ');
-      let statusPw = 0;
+      // RC4.5: Stack status badges cleanly above tagY with crisp vertical separation (zero overlap with tag, HP bar, or chevron!)
       const statusPh = 14;
-      let statusPx = 0;
-      const statusPy = Math.round(by - statusPh - 21);
-      if (statusPillText && !uiState.cinemaDemoActive) {
+      const statusGap = 3;
+      const laidOutChips = [];
+      let statusStackTopY = tagY;
+      if (statusChips.length > 0 && !uiState.cinemaDemoActive) {
         ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
-        statusPw = Math.ceil(ctx.measureText(statusPillText).width + 10);
-        statusPx = Math.round(sp.x - statusPw * 0.5);
+        let curBottom = tagY - 4;
+        for (let ci = 0; ci < statusChips.length; ci++) {
+          const ch = statusChips[ci];
+          const cw = Math.ceil(ctx.measureText(ch.text).width + 10);
+          const cy = Math.round(curBottom - statusPh);
+          laidOutChips.push({
+            ...ch,
+            w: cw,
+            h: statusPh,
+            x: Math.round(sp.x - cw * 0.5),
+            y: cy
+          });
+          curBottom = cy - statusGap;
+          statusStackTopY = cy;
+        }
       }
       if (isBldg && this.renderer3d?._fortressFlashes?.has(`${u.x},${u.y}`)) {
         this.renderer3d._fortressFlashes.delete(`${u.x},${u.y}`);
@@ -5304,13 +5322,17 @@ export class Renderer {
         leftCandidates.push(tagX);
         rightCandidates.push(tagX + tagW);
         topCandidates.push(tagY);
-        if (isSel && !isEnemy) topCandidates.push(tagY - 19);
+        if (isSel && !isEnemy) topCandidates.push(statusStackTopY - 18);
         if (!isEnemy && !def?.staticObj && !compactDimAlly) bottomCandidates.push(by + 17);
       }
-      if (statusPillText && !uiState.cinemaDemoActive) {
-        leftCandidates.push(statusPx);
-        rightCandidates.push(statusPx + statusPw);
-        topCandidates.push(statusPy);
+      for (let ci = 0; ci < laidOutChips.length; ci++) {
+        const lc = laidOutChips[ci];
+        leftCandidates.push(lc.x);
+        rightCandidates.push(lc.x + lc.w);
+        topCandidates.push(lc.y);
+      }
+      if (drillPips.totalPips > 0 && !uiState.cinemaDemoActive) {
+        topCandidates.push(statusStackTopY - (isSel && !isEnemy ? 26 : 10));
       }
       if (icoSz > 0) leftCandidates.push(Math.round(bx - icoSz - 4));
       if (fl) bottomCandidates.push(by + 12);
@@ -5417,7 +5439,7 @@ export class Renderer {
 
             if (isSel && !isEnemy) {
               const bob = Math.sin(timeSec * 5.8) * 3.0;
-              const cyCh = tagY - 12 + bob;
+              const cyCh = statusStackTopY - 11 + bob;
               c.beginPath();
               c.moveTo(sp.x - 7, cyCh - 4);
               c.lineTo(sp.x, cyCh + 4);
@@ -5477,19 +5499,22 @@ export class Renderer {
           }
           c.restore();
 
-          if (statusPillText && !uiState.cinemaDemoActive) {
+          if (laidOutChips.length > 0 && !uiState.cinemaDemoActive) {
             c.save();
             c.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
-            c.fillStyle = statusPillBg;
-            c.strokeStyle = statusPillBorder;
-            c.lineWidth = 1.1;
-            roundRectPath(c, statusPx, statusPy, statusPw, statusPh, 3);
-            c.fill();
-            c.stroke();
-            c.fillStyle = statusPillFg;
             c.textAlign = 'center';
             c.textBaseline = 'middle';
-            c.fillText(statusPillText, sp.x, statusPy + statusPh * 0.5 + 0.5);
+            for (let ci = 0; ci < laidOutChips.length; ci++) {
+              const lc = laidOutChips[ci];
+              c.fillStyle = lc.bg;
+              c.strokeStyle = lc.border;
+              c.lineWidth = 1.1;
+              roundRectPath(c, lc.x, lc.y, lc.w, lc.h, 3);
+              c.fill();
+              c.stroke();
+              c.fillStyle = lc.fg;
+              c.fillText(lc.text, sp.x, lc.y + lc.h * 0.5 + 0.5);
+            }
             c.restore();
           }
 
@@ -5503,7 +5528,7 @@ export class Renderer {
             const pCount = drillPips.totalPips;
             const gap = 9;
             const startX = sp.x - ((pCount - 1) * gap) * 0.5;
-            const py = by - 7;
+            const py = statusStackTopY - (isSel && !isEnemy ? 24 : 7);
             c.save();
             for (let pi = 0; pi < pCount; pi++) {
               const px = startX + pi * gap;
@@ -5690,7 +5715,7 @@ export class Renderer {
       const mvTiles3d = state.highlights.move;
       const halfSpan = 0.44;
       ctx.save();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 4]);
       for (let i = 0; i < mvTiles3d.length; i++) {
         const m = mvTiles3d[i];
@@ -5707,8 +5732,8 @@ export class Renderer {
         const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
         const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
         if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
-        // RC4.0: Uniform emerald green contours for all reachable move tiles (no orange/yellow split)
-        ctx.strokeStyle = isCover ? '#4ade80' : '#34d399';
+        // RC4.5: Soft muted sage-emerald dashed contours for reachable move tiles (low-glare readability)
+        ctx.strokeStyle = isCover ? 'rgba(94, 198, 146, 0.54)' : 'rgba(78, 178, 134, 0.40)';
         ctx.beginPath();
         ctx.moveTo(c0.x, c0.y);
         ctx.lineTo(c1.x, c1.y);
@@ -7007,7 +7032,8 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 2d. Block 2: HoMM Step-Trail Contextual Tip Emblem (strictly manual player turn only; hidden in Auto-Battle, Demo & on Blocked/Ally tiles!)
+    // 2d/2e. RC4.5: Ground hover cover/ruins plates ("ЗАНЯТЬ РУИНЫ: -45% ДАЛЬНИЙ ОГОНЬ", "ЗАНЯТЬ ЗДАНИЕ")
+    //        and all pickup hover/scene labels are removed for clean map readability.
     const isAutoOrDemo = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive || uiState.isSpectatorAutoBattle);
     const inaccBldgCheck = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverInaccessibleBuilding
@@ -7015,283 +7041,7 @@ export class Renderer {
     const blkTileCheck = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over
       ? uiState.hoverBlockedTile
       : null;
-    const rawTrailTip = !isAutoOrDemo && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
-      ? uiState.hommStepTrail?.tip || null
-      : null;
-    const trailTipBlockedHere = Boolean(
-      rawTrailTip && (
-        (blkTileCheck && blkTileCheck.x === rawTrailTip.x && blkTileCheck.y === rawTrailTip.y) ||
-        (inaccBldgCheck && inaccBldgCheck.x === rawTrailTip.x && inaccBldgCheck.y === rawTrailTip.y)
-      )
-    );
-    const trailTip = trailTipBlockedHere ? null : rawTrailTip;
-    if (trailTip && trailTip.kind && trailTip.kind !== 'move' && trailTip.kind !== 'next_turn' && trailTip.kind !== 'attack') {
-      const tipTile = getTile(state, trailTip.x, trailTip.y);
-      const isSealedUrbanBlock = tipTile?.type === 'urban_block';
-      const tipLift = tipTile?.type === 'building' ? 2.95 : 1.55;
-      const tp = (!isSealedUrbanBlock || (trailTip.kind !== 'occupy_bldg' && trailTip.kind !== 'assault_bldg'))
-        ? this.renderer3d.projectTileToScreen(state, trailTip.x, trailTip.y, tipLift)
-        : null;
-      if (tp && tp.visible) {
-        let tipLabel = '';
-        let tipAccent = '#4ade80';
-        let tipBg = 'rgba(9, 20, 18, 0.94)';
-        if (trailTip.kind === 'occupy_bldg') {
-          const isRuinsTip = trailTip.terrainType === 'ruins' || tipTile?.type === 'ruins';
-          const covPct = isRuinsTip
-            ? Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65) * 100)
-            : Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100);
-          tipLabel = t(lang, isRuinsTip ? 'homm.tip_occupy_ruins' : 'homm.tip_occupy_bldg', { pct: covPct });
-          coverTooltipTextRendered = tipLabel;
-          tipAccent = '#34d399';
-        } else if (trailTip.kind === 'assault_bldg') {
-          const occNow = getUnitAt(state, trailTip.x, trailTip.y);
-          const hasEnemyNow = Boolean(occNow && occNow.alive && occNow.team !== 'player');
-          const isRuinsTip = trailTip.terrainType === 'ruins' || tipTile?.type === 'ruins';
-          const covPct = isRuinsTip
-            ? Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65) * 100)
-            : Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100);
-          tipLabel = hasEnemyNow
-            ? t(lang, 'homm.tip_assault_bldg')
-            : t(lang, isRuinsTip ? 'homm.tip_occupy_ruins' : 'homm.tip_occupy_bldg', { pct: covPct });
-          if (!hasEnemyNow) coverTooltipTextRendered = tipLabel;
-          tipAccent = hasEnemyNow ? '#f97316' : '#34d399';
-        } else if (trailTip.kind === 'trench') {
-          tipLabel = t(lang, 'homm.tip_trench', { pct: trailTip.coverBonusPct || 25 });
-          tipAccent = '#4ade80';
-        } else if (trailTip.kind === 'attack') {
-          tipLabel = t(lang, 'homm.tip_attack_dmg', { dmg: trailTip.expectedDamage || 35 });
-          tipAccent = '#fb923c';
-          tipBg = 'rgba(28, 12, 10, 0.95)';
-        } else if (trailTip.kind === 'pickup') {
-          tipLabel = t(lang, 'homm.tip_pickup');
-          tipAccent = '#38bdf8';
-          tipBg = 'rgba(10, 18, 30, 0.95)';
-        } else if (trailTip.kind === 'next_turn') {
-          tipLabel = t(lang, 'homm.tip_next_turn');
-          tipAccent = '#94a3b8';
-          tipBg = 'rgba(15, 23, 34, 0.90)';
-        }
-        if (tipLabel) {
-          ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.ceil(ctx.measureText(tipLabel).width + 32);
-          const th = 26;
-          const cx = clamp(tp.x, tw * 0.5 + 10, this.viewW - tw * 0.5 - 10);
-          const cy = clamp(tp.y - 18, 62, this.viewH - 44);
-          overlayPlates.push({
-            id: 'trail_tip',
-            kind: 'trail_tip',
-            priority: 89,
-            zOrder: 26,
-            canHide: true,
-            x: cx - tw * 0.5,
-            y: cy - th * 0.5,
-            w: tw,
-            h: th,
-            draw(c, rx, ry) {
-              const rcy = ry + th * 0.5;
-              c.save();
-              c.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
-              c.fillStyle = tipBg;
-              roundRectPath(c, rx, ry, tw, th, 6);
-              c.fill();
-              c.strokeStyle = tipAccent;
-              c.lineWidth = 1.7;
-              c.stroke();
-              const ix = rx + 13;
-              const iy = rcy;
-              c.strokeStyle = tipAccent;
-              c.fillStyle = tipAccent;
-              c.lineWidth = 1.5;
-              if (trailTip.kind === 'attack') {
-                c.beginPath();
-                c.arc(ix, iy, 5.2, 0, Math.PI * 2);
-                c.moveTo(ix - 7.5, iy); c.lineTo(ix + 7.5, iy);
-                c.moveTo(ix, iy - 7.5); c.lineTo(ix, iy + 7.5);
-                c.stroke();
-              } else if (trailTip.kind === 'pickup') {
-                c.strokeRect(ix - 5, iy - 4.5, 10, 9);
-                c.fillRect(ix - 5, iy - 1, 10, 2);
-              } else if (trailTip.kind === 'assault_bldg' || trailTip.kind === 'trench') {
-                c.fillRect(ix - 5, iy - 4.5, 2.5, 2.5);
-                c.fillRect(ix - 1.2, iy - 4.5, 2.5, 2.5);
-                c.fillRect(ix + 2.5, iy - 4.5, 2.5, 2.5);
-                c.fillRect(ix - 5, iy - 2, 10, 6.5);
-              } else {
-                c.beginPath();
-                c.moveTo(ix - 3, iy - 4.5); c.lineTo(ix + 3, iy); c.lineTo(ix - 3, iy + 4.5);
-                c.stroke();
-              }
-              c.fillStyle = '#f8fafc';
-              c.textAlign = 'left';
-              c.textBaseline = 'middle';
-              c.fillText(tipLabel, ix + 10, rcy + 0.5);
-              c.restore();
-            }
-          });
-        }
-      }
-    }
-
-    // 2d. Block 3: Show Weapon Cache description ONLY when hovering directly over that crate (ZERO permanent floating signboards!)
-    const livePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups : [];
-    const hovPk = state.hoverTile;
-    if (livePickups.length > 0 && hovPk && !uiState.cinemaDemoActive) {
-      for (let pi = 0; pi < livePickups.length; pi++) {
-        const pk = livePickups[pi];
-        if (!pk || pk.collected) continue;
-        if (pk.x !== hovPk.x || pk.y !== hovPk.y) continue;
-        const pDef = PICKUP_TYPES[pk.typeId] || PICKUP_TYPES.ammo_pallet;
-        const psp = this.renderer3d.projectTileToScreen(state, pk.x, pk.y, 2.05);
-        if (!psp || !psp.visible) continue;
-        if (psp.x < 30 || psp.x > this.viewW - 30 || psp.y < 52 || psp.y > this.viewH - 36) continue;
-        const lbl = t(lang, pDef.shortKey);
-        const bobY = Math.sin(timeSec * 3.2 + pi * 1.4) * 2.5;
-        ctx.save();
-        ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-        const pw = ctx.measureText(lbl).width + 24;
-        const ph = 20;
-        const px0 = psp.x - pw * 0.5;
-        const py0 = psp.y - ph * 0.5 + bobY;
-        ctx.fillStyle = 'rgba(10, 16, 26, 0.90)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(px0, py0, pw, ph, 4);
-        else ctx.rect(px0, py0, pw, ph);
-        ctx.fill();
-        ctx.strokeStyle = pDef.colorHex;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        // Vector mini-emblem (crate / rocket / shield / dish — zero OS emoji!)
-        const vx = px0 + 10;
-        const vy = py0 + ph * 0.5;
-        ctx.fillStyle = pDef.colorHex;
-        ctx.strokeStyle = pDef.colorHex;
-        ctx.lineWidth = 1.4;
-        if (pk.typeId === 'atgm_cache') {
-          ctx.beginPath();
-          ctx.moveTo(vx - 4, vy + 3); ctx.lineTo(vx + 4, vy - 3);
-          ctx.moveTo(vx + 1, vy - 3.5); ctx.lineTo(vx + 4.5, vy - 3.5); ctx.lineTo(vx + 4.5, vy);
-          ctx.stroke();
-        } else if (pk.typeId === 'armor_trophy') {
-          ctx.beginPath();
-          ctx.moveTo(vx - 4, vy - 4); ctx.lineTo(vx + 4, vy - 4);
-          ctx.lineTo(vx + 3.5, vy + 1.5); ctx.lineTo(vx, vy + 4.5); ctx.lineTo(vx - 3.5, vy + 1.5);
-          ctx.closePath();
-          ctx.stroke();
-        } else if (pk.typeId === 'recon_terminal') {
-          ctx.beginPath();
-          ctx.arc(vx, vy + 1, 4, Math.PI * 1.1, Math.PI * 1.9);
-          ctx.moveTo(vx, vy + 1); ctx.lineTo(vx + 2.5, vy - 3.5);
-          ctx.stroke();
-        } else {
-          ctx.strokeRect(vx - 4, vy - 3.5, 8, 7);
-          ctx.fillRect(vx - 4, vy - 0.8, 8, 1.6);
-        }
-
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, px0 + 18, vy + 0.5);
-        ctx.restore();
-      }
-    }
-
-    const pScenes = this.renderer3d?._pickupScenes;
-    if (Array.isArray(pScenes) && pScenes.length > 0) {
-      for (let si = 0; si < pScenes.length; si++) {
-        const ps = pScenes[si];
-        if (ps.delayMs > 0 || ps.elapsed < 220) continue;
-        const u = clamp((ps.elapsed - 220) / Math.max(1, ps.duration - 220), 0, 1);
-        const pDef = PICKUP_TYPES[ps.typeId] || PICKUP_TYPES.atgm_cache;
-        const psp = this.renderer3d.projectTileToScreen(state, ps.x, ps.y, 1.35 + u * 1.45);
-        if (!psp || !psp.visible) continue;
-        const badgeTxt = t(lang, pDef.nameKey);
-        ctx.save();
-        ctx.globalAlpha = clamp(1 - u * u * 0.85, 0, 1);
-        ctx.font = 'bold 13.5px system-ui, -apple-system, sans-serif';
-        const bw2 = ctx.measureText(badgeTxt).width + 26;
-        const bh2 = 25;
-        ctx.fillStyle = 'rgba(11, 17, 28, 0.94)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(psp.x - bw2 * 0.5, psp.y - bh2 * 0.5, bw2, bh2, 6);
-        else ctx.rect(psp.x - bw2 * 0.5, psp.y - bh2 * 0.5, bw2, bh2);
-        ctx.fill();
-        ctx.strokeStyle = pDef.colorHex;
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-        ctx.fillStyle = pDef.colorHex;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeTxt, psp.x, psp.y + 0.5);
-        ctx.restore();
-      }
-    }
-
-    // 2e. Building Cover Bonus Tooltip: shown ONLY on the SINGLE building tile under mouse cursor
-    //     during manual infantry move selection (100% hidden in Auto-Battle, Demo, Panorama & non-hovered houses!)
-    if (
-      !isAutoOrDemo &&
-      !uiState.isPanorama &&
-      state.activeTeam === 'player' &&
-      !state.over &&
-      (state.activeActionMode || 'normal') === 'normal' &&
-      state.hoverTile &&
-      this.renderer3d?._buildings?.length
-    ) {
-      const selUnitForBldg = getSelectedUnit(state);
-      const selDefForBldg = selUnitForBldg ? UNIT_TYPES[selUnitForBldg.typeId] : null;
-      const hovX = state.hoverTile.x;
-      const hovY = state.hoverTile.y;
-      const footManualMove = Boolean(
-        selUnitForBldg &&
-        selUnitForBldg.alive &&
-        selUnitForBldg.team === 'player' &&
-        (selUnitForBldg.ap || 0) > 0 &&
-        (selDefForBldg?.chassis === 'foot' || selUnitForBldg.typeId === 'fpv' || selUnitForBldg.typeId === 'fpv_fiber') &&
-        Array.isArray(state.highlights?.move) &&
-        state.highlights.move.some((m) => m && m.x === hovX && m.y === hovY)
-      );
-      const alreadyHasTrailTip = Boolean(trailTip && trailTip.x === hovX && trailTip.y === hovY && (trailTip.kind === 'occupy_bldg' || trailTip.kind === 'assault_bldg'));
-      const isBlockedOrAllyHere = Boolean(
-        (blkTileCheck && blkTileCheck.x === hovX && blkTileCheck.y === hovY) ||
-        (inaccBldgCheck && inaccBldgCheck.x === hovX && inaccBldgCheck.y === hovY)
-      );
-      if (footManualMove && !alreadyHasTrailTip && !isBlockedOrAllyHere) {
-        const b = this.renderer3d._buildings.find((it) => it && it.isEnterable && it.gx === hovX && it.gy === hovY);
-        const bTile = b ? getTile(state, b.gx, b.gy) : null;
-        if (b && bTile && bTile.type === 'building' && state.fog?.player?.[b.gy]?.[b.gx] !== 1) {
-          const isCut = (b.currentCut || 0) >= 0.45;
-          const badgeY = isCut ? 0.58 : Math.min((b.fullHeight || 1.9) + 0.14, 2.30);
-          const cornerPt = this.renderer3d.projectTileToScreen(state, b.gx, b.gy, badgeY);
-          if (cornerPt && cornerPt.visible && cornerPt.x >= 32 && cornerPt.x <= this.viewW - 32 && cornerPt.y >= 54 && cornerPt.y <= this.viewH - 44) {
-            const bldgCovPct = Math.round((GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70) * 100);
-            const covTxt = t(lang, 'homm.tip_occupy_bldg', { pct: bldgCovPct });
-            coverTooltipTextRendered = covTxt;
-            ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-            const bw = Math.ceil(ctx.measureText(covTxt).width + 18);
-            const bh = 20;
-            pushTextPlate({
-              id: `cover_tip_${b.gx}_${b.gy}`,
-              kind: 'cover_tooltip',
-              priority: 89,
-              zOrder: 26,
-              x: Math.round(cornerPt.x - bw * 0.5),
-              y: Math.round(cornerPt.y - bh * 0.5),
-              w: bw,
-              h: bh,
-              radius: 4,
-              lineWidth: 1.3,
-              text: covTxt,
-              bg: 'rgba(8, 22, 24, 0.92)',
-              border: 'rgba(45, 212, 191, 0.90)',
-              fg: '#ccfbf1',
-              font: '800 11px system-ui, -apple-system, sans-serif'
-            });
-          }
-        }
-      }
-    }
+    void blkTileCheck;
 
     // 2e-bis. Explicit Hover Reason Tooltip on Inaccessible Buildings / Sealed Urban Blocks / Ally-Occupied Buildings
     const inaccBldg = inaccBldgCheck;
@@ -7382,7 +7132,7 @@ export class Renderer {
         const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
         const fade = p < 0.10 ? (p / 0.10) : (p > 0.80 ? clamp((1 - p) / 0.20, 0, 1) : 1.0);
         const groundPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 0.08);
-        const topPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 2.85);
+        const topPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 3.45);
         if (!groundPt || !groundPt.visible) continue;
 
         ctx.save();
@@ -7426,7 +7176,7 @@ export class Renderer {
         ctx.restore();
 
         const mx = topPt && topPt.visible ? topPt.x : groundPt.x;
-        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 54) : groundPt.y - 68;
+        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 84) : groundPt.y - 88;
         const pulse = 0.72 + 0.28 * Math.sin(cr.elapsed * 0.014);
         ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
         const pillW = Math.ceil(ctx.measureText(cr.label).width + 24);

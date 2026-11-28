@@ -183,58 +183,37 @@ function _ensureStore(state) {
 }
 
 /**
- * Deterministically spawn 4–6 tactical weapon caches on contested neutral crossroads.
+ * RC4.5: All yellow map pickups/caches (`Оружейный схрон`, `Паллета снабжения`, `Точка разведки`)
+ * have been removed from all tactical maps for clean battlefield readability.
  */
 export function initTacticalPickups(state) {
   if (!state || !Array.isArray(state.grid) || !state.grid.length) return [];
   let store = _pickupStore.get(state);
   if (!store) {
-    store = { initialized: false, pickups: [], unitArtifacts: {} };
+    store = { initialized: true, pickups: [], unitArtifacts: {} };
     _pickupStore.set(state, store);
   }
-  if (store.initialized && store.pickups.length > 0) return store.pickups;
-
-  const scenId = state.scenarioId || state.scenario?.id || '';
-  const seeds = SCENARIO_PICKUP_PRESETS[scenId] || _buildDynamicNeutralSeeds(state);
-  const usedKeys = new Set();
-  const pickups = [];
-
-  seeds.forEach((seed, idx) => {
-    const pos = _findNearestValidCacheTile(state, seed.x, seed.y, usedKeys);
-    if (!pos) return;
-    usedKeys.add(`${pos.x},${pos.y}`);
-    const typeId = PICKUP_TYPES[seed.typeId] ? seed.typeId : PICKUP_ORDER[idx % PICKUP_ORDER.length];
-    pickups.push({
-      id: `cache_${idx}_${typeId}`,
-      typeId,
-      x: pos.x,
-      y: pos.y,
-      collected: false,
-      collectedByTeam: null,
-      collectedTurn: null
-    });
-  });
-
   store.initialized = true;
-  store.pickups = pickups;
-  return pickups;
+  store.pickups = [];
+  if (Array.isArray(state.tacticalPickups)) state.tacticalPickups = [];
+  return [];
 }
 
 export function getAllPickups(state) {
-  const store = _ensureStore(state);
-  return store ? store.pickups : [];
+  void state;
+  return [];
 }
 
 export function getActivePickups(state) {
-  const store = _ensureStore(state);
-  if (!store) return [];
-  return store.pickups.filter((p) => !p.collected);
+  void state;
+  return [];
 }
 
 export function getPickupAt(state, x, y) {
-  const store = _ensureStore(state);
-  if (!store) return null;
-  return store.pickups.find((p) => !p.collected && p.x === x && p.y === y) || null;
+  void state;
+  void x;
+  void y;
+  return null;
 }
 
 export function getUnitArtifacts(state, unitId) {
@@ -320,30 +299,10 @@ function _applyPickupReward(state, unit, pickup) {
  * Checks all tiles along `path` (or unit's current tile) and collects any active pickups.
  */
 export function collectPickupsAlongPath(state, unit, path = null) {
-  if (!state || !unit || !unit.alive) return [];
-  const def = getUnitType(unit.typeId);
-  if (def?.chassis === 'air_high' || def?.oneShot) return [];
-
-  const steps = Array.isArray(path) && path.length > 0 ? path : [{ x: unit.x, y: unit.y }];
-  const collectedEvents = [];
-
-  for (const pt of steps) {
-    const p = getPickupAt(state, pt.x, pt.y);
-    if (!p) continue;
-    p.collected = true;
-    p.collectedByTeam = unit.team || 'player';
-    p.collectedTurn = state.turn || 1;
-    _applyPickupReward(state, unit, p);
-    collectedEvents.push({
-      pickup: p,
-      def: PICKUP_TYPES[p.typeId],
-      team: unit.team || 'player',
-      unitId: unit.uid,
-      x: p.x,
-      y: p.y
-    });
-  }
-  return collectedEvents;
+  void state;
+  void unit;
+  void path;
+  return [];
 }
 
 /**

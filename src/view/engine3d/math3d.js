@@ -1350,15 +1350,15 @@ export class TacticalCamera3D {
   }
 
   /**
-   * RC4.3 Mortar 82mm Target / Fire Camera Pullback:
-   * Gently widens tactical camera by ~13% (1–2 tiles) when aiming or firing an 82mm mortar
-   * so both the mortar crew position and impact zone read comfortably in frame.
+   * RC4.5 Mortar 82mm Target / Fire Camera Pullback:
+   * Widens tactical camera by ~35% (to dist ~40–42) when aiming or firing an 82mm mortar
+   * so both the mortar crew position and impact zone stay comfortably in frame without manual zoom.
    */
-  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.13, viewportW = 1280, viewportH = 720) {
+  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.35, viewportW = 1280, viewportH = 720) {
     const baseDist = Number.isFinite(this.userCameraDistance)
       ? this.userCameraDistance
       : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
-    const pulled = clamp(Math.max(baseDist * pullFactor, baseDist + 3.2), baseDist, MAX_TACTICAL_DIST);
+    const pulled = clamp(Math.max(baseDist * pullFactor, baseDist + 9.5, 40.5), baseDist, MAX_TACTICAL_DIST);
     this.goalDistance = pulled;
     this.goalPitch = computeZoomLinkedPitch(pulled);
     if (fromTile && toTile && fromTile.x != null && toTile.x != null) {

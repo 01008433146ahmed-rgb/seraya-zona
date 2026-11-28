@@ -1872,11 +1872,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
-        if (isOpenSector) {
-          // RC4.1 Steppe Obstacle Clarity: concrete slab rubble barricade & anti-tank rebar wall
-          solid.addBox(cx + 0.36, groundY + 0.24, cz - 0.32, 0.72, 0.44, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
-          addFbsBlock3D(solid, cx - 0.42, groundY, cz + 0.44, 0.22);
-        }
+        // RC4.5 Obstacle Clarity (all maps incl. Bakhmut): concrete slab rubble barricade & anti-tank FBS block
+        solid.addBox(cx + 0.36, groundY + 0.24, cz - 0.32, 0.72, 0.44, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
+        addFbsBlock3D(solid, cx - 0.42, groundY, cz + 0.44, 0.22);
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
         addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
@@ -1896,12 +1894,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
       } else if (tType === 'trench') {
         addTrench3D(solid, cx, groundY, cz, pal);
-        if (isOpenSector) {
-          // RC4.1 Steppe Anti-Tank Trench & Berm: raised earthwork parapet + steel Czech hedgehogs blocking vehicles
-          solid.addBox(cx, groundY + 0.18, cz + 0.58, 1.68, 0.32, 0.34, shadeCol(pal.dirt, 0.76), { taperTopZ: 0.42, rotY: 0.18, spec: 0.06 });
-          addCzechHedgehog(solid, cx - 0.62, sampleGroundY(cx - 0.62, cz + 0.54), cz + 0.54);
-          addCzechHedgehog(solid, cx + 0.62, sampleGroundY(cx + 0.62, cz - 0.54), cz - 0.54);
-        }
+        // RC4.5 Anti-Tank Trench & Berm (all maps incl. Bakhmut): raised earthwork parapet + steel Czech hedgehogs blocking vehicles
+        solid.addBox(cx, groundY + 0.18, cz + 0.58, 1.68, 0.32, 0.34, shadeCol(pal.dirt, 0.76), { taperTopZ: 0.42, rotY: 0.18, spec: 0.06 });
+        addCzechHedgehog(solid, cx - 0.62, sampleGroundY(cx - 0.62, cz + 0.54), cz + 0.54);
+        addCzechHedgehog(solid, cx + 0.62, sampleGroundY(cx + 0.62, cz - 0.54), cz - 0.54);
       } else if (tType === 'crater') {
         addCrater3D(solid, cx, groundY, cz, pal, null);
       } else if (tType === 'bunker') {

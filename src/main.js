@@ -376,6 +376,7 @@ export class GameLoop {
       onSelectEtalonSeed: (etalonId) => this.startEtalonSeed(etalonId),
       onSelectDefensePreset: (presetId) => this.selectDefensePreset(presetId),
       onSelectOperationDifficulty: (opDiffId) => this.selectOperationDifficulty(opDiffId),
+      onOpsBriefingStart: () => this.onOpsBriefingStart(),
       onTestPauseToggle: () => this.toggleTestPause(),
       onTestStepOnce: () => this.stepTestOnce(),
       onToggleRunRecording: () => this.toggleRunRecording(),
@@ -588,6 +589,8 @@ export class GameLoop {
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
     this._battleGuideShownThisMatch = false;
+    this._matchStartRadioPlayed = false;
+    this._pendingMatchStartRadio = false;
     this._resetTurnStepTracker();
     this.ui.hideBattleGuide?.();
     this._clearUndo('undo.blocked_empty');
@@ -702,8 +705,12 @@ export class GameLoop {
     if (this.state.scenarioId !== 'training_ground' && !wantAutoBattle) {
       this.ui.announcePhase(this.state);
     }
-    if (!wantAutoBattle) soundEngine.playAdvisorPtt();
-    this._playMatchStartRadio();
+    if (!wantAutoBattle && !wantOpsBrief) soundEngine.playAdvisorPtt();
+    if (wantOpsBrief) {
+      this._pendingMatchStartRadio = true;
+    } else {
+      this._playMatchStartRadio();
+    }
     // Focus camera squarely on the starting Turn 1 squad (except tutorials, which stay cleanly centered at normal tactical zoom)
     const startLead = getSelectedUnit(this.state);
     if (startLead && !this.state.scenario?.isTutorial) {
@@ -801,7 +808,11 @@ export class GameLoop {
       soundEngine.playAdvisorPtt();
       this.ui.announcePhase(this.state);
     }
-    this._playMatchStartRadio();
+    if (showOpsAfter) {
+      this._pendingMatchStartRadio = true;
+    } else {
+      this._playMatchStartRadio();
+    }
     const lead = getSelectedUnit(this.state);
     if (lead) {
       this.panToUnitWithRadius(lead, [], false);
@@ -1544,6 +1555,8 @@ export class GameLoop {
     this.uiState.combatLog = [];
     this.uiState.hasLastStrike = false;
     this._battleGuideShownThisMatch = false;
+    this._matchStartRadioPlayed = false;
+    this._pendingMatchStartRadio = false;
     this._resetTurnStepTracker();
     this.ui.hideBattleGuide?.();
     this._clearUndo('undo.blocked_empty');
@@ -2182,8 +2195,20 @@ export class GameLoop {
     this.speakRadioCustom(spec.cs, spec.line);
   }
 
+  onOpsBriefingStart() {
+    if (!this.inGame || !this.state || this._demoMode) return;
+    if (this._pendingMatchStartRadio && !this._matchStartRadioPlayed) {
+      this._pendingMatchStartRadio = false;
+      soundEngine.playAdvisorPtt();
+      this._playMatchStartRadio();
+    }
+  }
+
   _playMatchStartRadio() {
     if (!this.state || this._demoMode) return;
+    if (this._matchStartRadioPlayed) return;
+    this._matchStartRadioPlayed = true;
+    this._pendingMatchStartRadio = false;
     const scId = this.state.scenarioId;
     if (scId === 'bridgehead_2026') {
       this.speakRadio('start');
@@ -6639,7 +6664,22 @@ export class GameLoop {
             const dyS = Math.abs(y - su.y);
             const chebS = Math.max(dxS, dyS);
             const isImpassable = !Number.isFinite(stepCostHere);
-            const isAdjOrDiagBlocked = !isSelectedFpvUnit && chebS === 1;
+            // RC4.5: Never falsely flag bare passable asphalt/road as blocked just because remaining AP < 2-step diagonal cost.
+            let isAdjOrDiagBlocked = false;
+            if (!isSelectedFpvUnit && dxS === 1 && dyS === 1) {
+              const cA = MapEngine.getMoveCost(s, su, su.x, y);
+              const cB = MapEngine.getMoveCost(s, su, x, su.y);
+              const tA = getTile(s, su.x, y);
+              const tB = getTile(s, x, su.y);
+              const cornerObstructed =
+                !Number.isFinite(cA) ||
+                !Number.isFinite(cB) ||
+                tA?.type === 'building' || tA?.type === 'urban_block' || tA?.type === 'water' ||
+                tB?.type === 'building' || tB?.type === 'urban_block' || tB?.type === 'water';
+              if (cornerObstructed) isAdjOrDiagBlocked = true;
+            } else if (!isSelectedFpvUnit && chebS === 1 && isImpassable) {
+              isAdjOrDiagBlocked = true;
+            }
             if (isImpassable || isAdjOrDiagBlocked) {
               let reasonKey = this.uiState.hoverInaccessibleBuilding?.textKey || null;
               if (!reasonKey) {

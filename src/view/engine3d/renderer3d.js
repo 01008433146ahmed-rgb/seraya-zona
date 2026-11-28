@@ -2659,11 +2659,11 @@ export class Renderer3D {
             groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
             groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // RC4.0/4.1: Uniform emerald green conforming smoothly to hills & roads
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.20, 0.90, 0.48], 0, isHovThis ? 0.22 : 0.08, isHovThis ? 0.72 : 0.36, sampleOverlayY));
+            // RC4.5: Muted tactical sage-emerald move grid (soft, low-glare readability)
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.58, 0.42], 0, isHovThis ? 0.15 : 0.05, isHovThis ? 0.48 : 0.22, sampleOverlayY));
           } else {
-            // RC4.0/4.1: Uniform emerald green tint conforming smoothly to steppe slopes & dirt roads
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.18, 0.88, 0.48], 0, isHovThis ? 0.18 : 0.06, isHovThis ? 0.65 : 0.32, sampleOverlayY));
+            // RC4.5: Muted tactical sage-emerald open move grid
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, tileSpan, [0.20, 0.54, 0.40], 0, isHovThis ? 0.12 : 0.038, isHovThis ? 0.42 : 0.18, sampleOverlayY));
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
@@ -2672,10 +2672,10 @@ export class Renderer3D {
       }
     }
 
-    // 1b. Gentle emerald cover-magnet highlight when cursor hovers open asphalt beside cover
+    // 1b. Gentle sage cover-magnet highlight when cursor hovers open asphalt beside cover
     if (magT && selHasAp) {
       const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
-      groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.18, 0.96, 0.60], 0, 0.22, 0.92));
+      groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.24, 0.64, 0.46], 0, 0.12, 0.48));
     }
 
     // 2. Direct attack targets in range: bright amber-red marker ONLY on tiles with live enemies / HQ nodes!
@@ -3218,23 +3218,7 @@ export class Renderer3D {
       // Clean ground target ring only (ZERO giant vertical sky beacon pillars!)
     }
 
-    // 8c. Block 3: Contested Crossroads Tactical Caches — Subtle Ground Pad ONLY (ZERO vertical sky pillars!)
-    if (activePickups.length > 0) {
-      const beaconColors = {
-        ammo_pallet: [0.18, 0.72, 1.0],
-        atgm_cache: [1.0, 0.22, 0.34],
-        armor_trophy: [1.0, 0.78, 0.16],
-        recon_terminal: [0.16, 0.94, 0.56]
-      };
-      for (let pi = 0; pi < activePickups.length; pi++) {
-        const p = activePickups[pi];
-        if (!isInBounds(state, p.x, p.y)) continue;
-        const pCol = beaconColors[p.typeId] || [1.0, 0.78, 0.16];
-        const [px, , pz] = tileToWorld3D(p.x, p.y, 0);
-        const py0 = getAboveFogY(p.x, p.y, 0.14);
-        batch.appendBuilder(buildTileOverlayQuad(px, py0, pz, S * 0.72, pCol, 4.0, 0.22, 0.88));
-      }
-    }
+    // 8c. RC4.5: All map pickups/caches & yellow ground pads removed.
 
     this._overlayGroundEmpty = groundBatch.vertexCount <= 0;
     if (groundBatch.vertexCount > 0) this.cache.upload('ov:ground', groundBatch.build());
@@ -4411,39 +4395,7 @@ export class Renderer3D {
       }
     }
 
-    // Block 3: Render Contested Crossroads 3D Weapon Caches (visible through Fog of War!) + 0.8s Crowbar Pry-Open Micro-Scenes!
-    const livePickups = Array.isArray(uiState?.tacticalPickups) ? uiState.tacticalPickups : [];
-    if (livePickups.length > 0) {
-      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-      const meshMap = {
-        ammo_pallet: 'prim:pickup_ammo',
-        atgm_cache: 'prim:pickup_atgm',
-        armor_trophy: 'prim:pickup_shield',
-        recon_terminal: 'prim:pickup_recon'
-      };
-      const glowMap = {
-        ammo_pallet: [0.22, 0.78, 1.0],
-        atgm_cache: [1.0, 0.28, 0.38],
-        armor_trophy: [1.0, 0.82, 0.20],
-        recon_terminal: [0.20, 0.96, 0.58]
-      };
-      for (let pi = 0; pi < livePickups.length; pi++) {
-        const p = livePickups[pi];
-        if (!p || p.collected || !isInBounds(state, p.x, p.y)) continue;
-        const pBuf = this.cache._map.get(meshMap[p.typeId] || 'prim:pickup_ammo');
-        if (!pBuf) continue;
-        const [pwx, pwy, pwz] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
-        const pulseScale = 1.0 + Math.sin(timeSec * 3.4 + pi * 1.3) * 0.035;
-        const pMod = mat4TRS(pwx, pwy + 0.03, pwz, 0, 0.42 + (pi % 3) * 0.55, 0, pulseScale, pulseScale, pulseScale);
-        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: [1.12, 1.12, 1.12] });
-        shadowDrawList.push({ buf: pBuf, model: pMod });
-        if (this.vfx) {
-          const gc = glowMap[p.typeId] || [1, 0.8, 0.2];
-          const flk = 0.52 + 0.24 * Math.sin(timeSec * 4.5 + pi * 1.7);
-          this.vfx.emitFrameBillboard(pwx, pwy + 0.48, pwz, 0.88, 1, gc[0], gc[1], gc[2], flk, 0, true);
-        }
-      }
-    }
+    // RC4.5: 3D Weapon Caches & pickup crates removed from all maps.
 
     // RC4.0: Dense, unmistakably visible multi-layered volumetric 3D smoke screen clouds (zero new shader texture samplers!)
     if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
