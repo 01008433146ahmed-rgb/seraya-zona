@@ -6861,51 +6861,67 @@ export class Renderer {
     if (step && state.activeTeam === 'player' && !state.over) {
       const simpleUi = uiState.beginnerMode !== false;
       const bounce = Math.abs(Math.sin(timeSec * 4.4)) * 7;
-      const drawPill = (sx, sy, txt, border, withMouseIco = false) => {
-        ctx.save();
+      const drawPill = (sx, sy, txt, border, withMouseIco = false, idTag = 'guide_pill') => {
         ctx.font = 'bold 14.5px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(txt).width;
         const icoW = withMouseIco ? 24 : 0;
-        const pw = tw + 24 + icoW;
+        const pw = Math.ceil(tw + 24 + icoW);
         const ph = 32;
         const cx = clamp(sx, pw * 0.5 + 12, this.viewW - pw * 0.5 - 12);
         const cy = clamp(sy, 94, this.viewH - 68);
-        ctx.fillStyle = 'rgba(12, 18, 26, 0.96)';
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, 7);
-        else ctx.rect(cx - pw * 0.5, cy - ph * 0.5, pw, ph);
-        ctx.fill();
-        ctx.stroke();
+        overlayPlates.push({
+          id: idTag,
+          kind: 'guide_beacon',
+          priority: 94,
+          zOrder: 28,
+          canHide: false,
+          maxShift: 96,
+          x: Math.round(cx - pw * 0.5),
+          y: Math.round(cy - ph * 0.5),
+          w: pw,
+          h: ph,
+          draw(c, rx, ry) {
+            const rcx = rx + pw * 0.5;
+            const rcy = ry + ph * 0.5;
+            c.save();
+            c.font = 'bold 14.5px system-ui, -apple-system, sans-serif';
+            c.fillStyle = 'rgba(12, 18, 26, 0.96)';
+            c.strokeStyle = border;
+            c.lineWidth = 2.0;
+            c.beginPath();
+            if (c.roundRect) c.roundRect(rx, ry, pw, ph, 7);
+            else c.rect(rx, ry, pw, ph);
+            c.fill();
+            c.stroke();
 
-        // Crisp procedural Left-Click Mouse Icon (no emoji!) pulsing golden on the left mouse button
-        if (withMouseIco) {
-          const mx = cx - pw * 0.5 + 16;
-          const my = cy;
-          ctx.fillStyle = '#1e293b';
-          ctx.strokeStyle = '#cbd5e1';
-          ctx.lineWidth = 1.3;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(mx - 6.5, my - 9, 13, 18, 5);
-          else ctx.rect(mx - 6.5, my - 9, 13, 18);
-          ctx.fill();
-          ctx.stroke();
-          const lmbPulse = 0.55 + 0.45 * Math.sin(timeSec * 7.5);
-          ctx.fillStyle = `rgba(250, 204, 21, ${lmbPulse.toFixed(2)})`;
-          ctx.fillRect(mx - 5.5, my - 8, 5.5, 8);
-          ctx.strokeStyle = '#94a3b8';
-          ctx.beginPath();
-          ctx.moveTo(mx, my - 9); ctx.lineTo(mx, my);
-          ctx.moveTo(mx - 6.5, my); ctx.lineTo(mx + 6.5, my);
-          ctx.stroke();
-        }
+            if (withMouseIco) {
+              const mx = rx + 16;
+              const my = rcy;
+              c.fillStyle = '#1e293b';
+              c.strokeStyle = '#cbd5e1';
+              c.lineWidth = 1.3;
+              c.beginPath();
+              if (c.roundRect) c.roundRect(mx - 6.5, my - 9, 13, 18, 5);
+              else c.rect(mx - 6.5, my - 9, 13, 18);
+              c.fill();
+              c.stroke();
+              const lmbPulse = 0.55 + 0.45 * Math.sin(timeSec * 7.5);
+              c.fillStyle = `rgba(250, 204, 21, ${lmbPulse.toFixed(2)})`;
+              c.fillRect(mx - 5.5, my - 8, 5.5, 8);
+              c.strokeStyle = '#94a3b8';
+              c.beginPath();
+              c.moveTo(mx, my - 9); c.lineTo(mx, my);
+              c.moveTo(mx - 6.5, my); c.lineTo(mx + 6.5, my);
+              c.stroke();
+            }
 
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, cx + icoW * 0.5, cy);
-        ctx.restore();
+            c.fillStyle = '#f8fafc';
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.fillText(txt, rcx + icoW * 0.5, rcy);
+            c.restore();
+          }
+        });
       };
 
       const stepUnit = step.unitId != null

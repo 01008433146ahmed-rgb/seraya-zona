@@ -1339,8 +1339,26 @@ export class GameLoop {
       }
     }
     const ready = this._getActionablePlayerSquads(s);
-    // RC4.3 Lesson 2: Start turn focused on Fiber-Optic FPV while enemy EW jammer is alive
-    // so selected unit matches the first tactical step (zero Assault vs FPV conflict!).
+    // RC4.6 Lesson 1 (tut_1_fpv): On Turn 2+ (and whenever Recon Drone can act), focus Recon Drone FIRST, then FPV!
+    if (s.scenarioId === 'tut_1_fpv') {
+      const recReady = ready.find(
+        (u) => u && u.alive && u.typeId === 'rec' && !u.acted && (u.ap || 0) >= 1 && (u.battery == null || u.battery > 0)
+      );
+      if (recReady) {
+        setSelectedUnit(s, recReady.uid);
+        setActionMode(s, 'normal');
+        return recReady;
+      }
+      const fpvReady = ready.find(
+        (u) => u && u.alive && u.typeId === 'fpv' && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)
+      );
+      if (fpvReady) {
+        setSelectedUnit(s, fpvReady.uid);
+        setActionMode(s, 'normal');
+        return fpvReady;
+      }
+    }
+    // RC4.6 Lesson 2: Multi-step focus order — Step 1 Fiber-FPV vs EW -> Step 2 Mortar vs building garrison -> Step 3 Assault
     if (s.scenarioId === 'tut_2_ew_supply') {
       const enemyEwAlive = (s.units || []).some((u) => u && u.alive && u.team === 'enemy' && u.typeId === 'ew');
       if (enemyEwAlive) {
@@ -1351,6 +1369,23 @@ export class GameLoop {
           setSelectedUnit(s, fiberReady.uid);
           setActionMode(s, 'normal');
           return fiberReady;
+        }
+      } else {
+        const morReady = ready.find(
+          (u) => u && u.alive && u.typeId === 'mor' && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)
+        );
+        if (morReady) {
+          setSelectedUnit(s, morReady.uid);
+          setActionMode(s, 'normal');
+          return morReady;
+        }
+        const assReady = ready.find(
+          (u) => u && u.alive && u.typeId === 'ass' && !u.acted && (u.ap || 0) >= 1
+        );
+        if (assReady) {
+          setSelectedUnit(s, assReady.uid);
+          setActionMode(s, 'normal');
+          return assReady;
         }
       }
     }
@@ -6076,87 +6111,103 @@ export class GameLoop {
     const readyMobile = this._getReadyMobilePlayerUnits(s);
     let best = AIController.computeBestPlayerMove(s);
 
-    // RC4.3 Lesson 2 sync: keep current guide step aligned with the actually selected active squad
-    // so e.g. selecting Assault/Mortar/Truck never conflicts with an FPV-only prompt!
+    // RC4.6 Lesson 2 multi-step guide: strictly highlight ONLY the single active step's target
+    // Step 1: Fiber-FPV destroys EW [4,4] -> Step 2: Mortar bombards fortified garrison [6,4] -> Step 3: Assault clears garrison
     if (s.scenarioId === 'tut_2_ew_supply') {
       const sel = getSelectedUnit(s);
-      if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) >= 1 && (!best || best.unitId !== sel.uid)) {
-        const selDef = getUnitType(sel.typeId);
-        const selUnitKey = selDef?.nameKey || `unit.${sel.typeId}.name`;
-        if (sel.typeId === 'supply_truck' && (sel.supplyPool ?? sel.resupplyCharges ?? 0) > 0) {
-          const needyAlly = getAliveUnits(s, 'player').find(
-            (u) =>
-              u &&
-              u.uid !== sel.uid &&
-              u.maxAmmo != null &&
-              (u.ammo || 0) < u.maxAmmo &&
-              Math.abs(u.x - sel.x) + Math.abs(u.y - sel.y) <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2)
-          );
-          if (needyAlly) {
-            const allyDef = getUnitType(needyAlly.typeId);
+      const enemyEw = getAliveUnits(s, 'enemy').find((e) => e.typeId === 'ew') || null;
+      const garrison = getAliveUnits(s, 'enemy').find((e) => e.typeId !== 'ew') || null;
+      const fiber = getAliveUnits(s, 'player').find((u) => u.typeId === 'fpv_fiber') || null;
+      const mor = getAliveUnits(s, 'player').find((u) => u.typeId === 'mor') || null;
+      const ass = getAliveUnits(s, 'player').find((u) => u.typeId === 'ass') || null;
+      const selIsAss = Boolean(sel && ass && sel.uid === ass.uid && !ass.acted && (ass.ap || 0) >= 1 && garrison);
+      const selIsMor = Boolean(sel && mor && sel.uid === mor.uid && !mor.acted && (mor.ap || 0) >= 2 && (mor.ammo == null || mor.ammo > 0) && garrison);
+      if (!selIsAss && !selIsMor && enemyEw && fiber && !fiber.acted && (fiber.ap || 0) >= 2 && (fiber.ammo == null || fiber.ammo > 0)) {
+        const fDef = getUnitType(fiber.typeId);
+        const eDef = getUnitType(enemyEw.typeId);
+        best = {
+          kind: 'fpv',
+          unitId: fiber.uid,
+          fromX: fiber.x,
+          fromY: fiber.y,
+          toX: enemyEw.x,
+          toY: enemyEw.y,
+          moveKey: 'coach.move_attack',
+          whyKey: 'coach.why_attack_revealed',
+          params: {
+            unit: fDef?.nameKey || 'unit.fpv_fiber.name',
+            target: eDef?.nameKey || 'unit.ew.name',
+            x: enemyEw.x,
+            y: enemyEw.y,
+            dmg: Math.round(fDef?.damage || 75)
+          },
+          accent: '#ef4444'
+        };
+      } else if (garrison) {
+        const gDef = getUnitType(garrison.typeId);
+        if (!selIsAss && mor && !mor.acted && (mor.ap || 0) >= 2 && (mor.ammo == null || mor.ammo > 0)) {
+          const mDef = getUnitType(mor.typeId);
+          best = {
+            kind: 'attack',
+            unitId: mor.uid,
+            fromX: mor.x,
+            fromY: mor.y,
+            toX: garrison.x,
+            toY: garrison.y,
+            moveKey: 'coach.move_attack',
+            whyKey: 'coach.why_attack_revealed',
+            params: {
+              unit: mDef?.nameKey || 'unit.mor.name',
+              target: gDef?.nameKey || 'unit.inf.name',
+              x: garrison.x,
+              y: garrison.y,
+              dmg: Math.round(mDef?.damage || 55)
+            },
+            accent: '#f59e0b'
+          };
+        } else if (ass && !ass.acted && (ass.ap || 0) >= 1) {
+          const aDef = getUnitType(ass.typeId);
+          const assTargets = (ass.ap || 0) >= 2 ? (CombatSystem.getValidAttackTargets(s, ass) || []) : [];
+          const canHitGarrison = assTargets.find((tg) => tg && tg.x === garrison.x && tg.y === garrison.y);
+          if (canHitGarrison) {
             best = {
-              kind: 'resupply',
-              unitId: sel.uid,
-              fromX: sel.x,
-              fromY: sel.y,
-              toX: needyAlly.x,
-              toY: needyAlly.y,
-              moveKey: 'coach.move_resupply',
-              whyKey: 'coach.why_resupply',
-              params: { unit: selUnitKey, target: allyDef?.nameKey || needyAlly.typeId, x: needyAlly.x, y: needyAlly.y },
-              accent: '#38bdf8'
-            };
-          }
-        } else {
-          const selTargets = (!sel.acted && (sel.ap || 0) >= (GAME_CONSTANTS.ATTACK_AP_COST || 2))
-            ? (CombatSystem.getValidAttackTargets(s, sel) || [])
-            : [];
-          const bestTgt = selTargets.find((tg) => tg && tg.targetId != null) || selTargets[0] || null;
-          if (bestTgt) {
-            const enemyAt = bestTgt.targetId != null ? getUnitById(s, bestTgt.targetId) : getUnitAt(s, bestTgt.x, bestTgt.y);
-            const eDef = enemyAt ? getUnitType(enemyAt.typeId) : null;
-            best = {
-              kind: (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber') ? 'fpv' : 'attack',
-              unitId: sel.uid,
-              fromX: sel.x,
-              fromY: sel.y,
-              toX: bestTgt.x,
-              toY: bestTgt.y,
+              kind: 'attack',
+              unitId: ass.uid,
+              fromX: ass.x,
+              fromY: ass.y,
+              toX: garrison.x,
+              toY: garrison.y,
               moveKey: 'coach.move_attack',
               whyKey: 'coach.why_attack_revealed',
               params: {
-                unit: selUnitKey,
-                target: eDef?.nameKey || 'terrain.building.name',
-                x: bestTgt.x,
-                y: bestTgt.y,
-                dmg: Math.round(bestTgt.expectedDamage || selDef?.damage || 25)
+                unit: aDef?.nameKey || 'unit.ass.name',
+                target: gDef?.nameKey || 'unit.inf.name',
+                x: garrison.x,
+                y: garrison.y,
+                dmg: Math.round(canHitGarrison.expectedDamage || aDef?.damage || 55)
               },
               accent: '#ef4444'
             };
           } else {
-            const reach = MapEngine.getReachableTiles(s, sel) || [];
-            const enemies = getAliveUnits(s, 'enemy');
-            if (reach.length > 0 && enemies.length > 0) {
-              const targetE = enemies[0];
-              const closestTile = [...reach].sort(
-                (a, b) =>
-                  (Math.abs(a.x - targetE.x) + Math.abs(a.y - targetE.y)) -
-                  (Math.abs(b.x - targetE.x) + Math.abs(b.y - targetE.y))
-              )[0];
-              if (closestTile) {
-                best = {
-                  kind: 'move',
-                  unitId: sel.uid,
-                  fromX: sel.x,
-                  fromY: sel.y,
-                  toX: closestTile.x,
-                  toY: closestTile.y,
-                  moveKey: 'coach.move_pos',
-                  whyKey: 'coach.why_approach',
-                  params: { unit: selUnitKey, x: closestTile.x, y: closestTile.y },
-                  accent: '#38bdf8'
-                };
-              }
+            const reach = MapEngine.getReachableTiles(s, ass) || [];
+            const closestTile = [...reach].sort(
+              (a, b) =>
+                (Math.abs(a.x - garrison.x) + Math.abs(a.y - garrison.y)) -
+                (Math.abs(b.x - garrison.x) + Math.abs(b.y - garrison.y))
+            )[0];
+            if (closestTile) {
+              best = {
+                kind: 'move',
+                unitId: ass.uid,
+                fromX: ass.x,
+                fromY: ass.y,
+                toX: closestTile.x,
+                toY: closestTile.y,
+                moveKey: 'coach.move_pos',
+                whyKey: 'coach.why_approach',
+                params: { unit: aDef?.nameKey || 'unit.ass.name', x: closestTile.x, y: closestTile.y },
+                accent: '#38bdf8'
+              };
             }
           }
         }

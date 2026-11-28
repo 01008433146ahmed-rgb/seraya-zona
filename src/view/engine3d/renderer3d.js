@@ -71,8 +71,8 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = ''
       skyCol: [0.21, 0.30, 0.48],
       groundCol: [0.085, 0.10, 0.135],
       fogCol: [0.145, 0.175, 0.23],
-      fogStart: 24,
-      fogEnd: 86
+      fogStart: 15,
+      fogEnd: 40
     };
   }
   if (timeOfDay === 'dawn') {
@@ -2654,10 +2654,18 @@ export class Renderer3D {
           const tileSpan = isEnterableCover ? S * 0.88 : S * 0.94;
           stepGridTileCount++;
           if (m.smartTier === 'forbidden') {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82, sampleOverlayY));
-            const syMid = this._surfaceY(state, wx, wz, 0.036);
-            groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
-            groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+            // RC4.6: Keep Lesson 2 & 3 attack steps clean without red X clutter across streets
+            const tutAttackStep = Boolean(
+              (state.scenarioId === 'tut_2_ew_supply' || state.scenarioId === 'tut_3_night_hq') &&
+              uiState.guideStep &&
+              (uiState.guideStep.kind === 'attack' || uiState.guideStep.kind === 'fpv')
+            );
+            if (!tutAttackStep) {
+              groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, tileSpan, [0.96, 0.20, 0.24], 1, 0.16, 0.82, sampleOverlayY));
+              const syMid = this._surfaceY(state, wx, wz, 0.036);
+              groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: Math.PI * 0.25, heat: 0.72 });
+              groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
+            }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
             // RC4.5: Muted tactical sage-emerald move grid (soft, low-glare readability)
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, [0.22, 0.58, 0.42], 0, isHovThis ? 0.15 : 0.05, isHovThis ? 0.48 : 0.22, sampleOverlayY));
@@ -2894,12 +2902,19 @@ export class Renderer3D {
 
     const isAimFireMode = actMode === 'fire_mode' || actMode === 'fpv_launch';
     const selFired = Boolean(sel && (sel.acted || sel.attacked));
-    if (selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    // RC4.6: In Lesson 2 & 3 tutorials with an active step target, omit overlapping secondary range contours
+    // so only the active step target and clean movement contour stand out without visual clutter.
+    const suppressTutorialRangeClutter = Boolean(
+      (state.scenarioId === 'tut_2_ew_supply' || state.scenarioId === 'tut_3_night_hq') &&
+      uiState.guideStep &&
+      !isAimFireMode
+    );
+    if (!suppressTutorialRangeClutter && selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       const dimBase = Boolean(harg) && !isAimFireMode;
       appendRangeBorder(arg.borderTiles, isAimFireMode ? [1.0, 0.44, 0.16] : (dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22]), 0.024);
     }
 
-    if (!isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    if (!suppressTutorialRangeClutter && !isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       appendRangeBorder(harg.borderTiles, [0.98, 0.56, 0.16], 0.022);
 
       // Step 3.1: ZERO fan of multi-target arcs across rooftops! Keep only subtle ground availability rings on reachable enemies!

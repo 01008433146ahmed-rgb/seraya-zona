@@ -27,14 +27,14 @@ function catmullRom(p0, p1, p2, p3, t) {
   );
 }
 
-// RC4.3: Gently pulled-back, rock-steady elevated keyframes centered on the Bakhmut urban core
-// with tightly bounded drift so outer map-border buildings are NEVER clipped at 1280x720 or 1920x1080.
+// RC4.6: Low, dynamic cinematic street-level tactical camera anchored deep inside the Bakhmut urban core
+// (pitch ~0.51–0.55, dist ~17.8–18.8) with tight drift bounds so cut-off map-edge buildings NEVER appear at 1280x720.
 const SPLINE_WAYPOINTS = [
-  { gx: 8.55, gy: 6.95, elev: 0.5, yaw: 0.02,  pitch: 0.84, dist: 23.2 },
-  { gx: 8.65, gy: 6.90, elev: 0.5, yaw: 0.01,  pitch: 0.83, dist: 23.4 },
-  { gx: 8.55, gy: 6.85, elev: 0.5, yaw: -0.01, pitch: 0.85, dist: 23.3 },
-  { gx: 8.45, gy: 6.90, elev: 0.5, yaw: -0.02, pitch: 0.84, dist: 23.2 },
-  { gx: 8.50, gy: 6.98, elev: 0.5, yaw: 0.00,  pitch: 0.83, dist: 23.1 }
+  { gx: 8.85, gy: 6.95, elev: 0.65, yaw: 0.10,  pitch: 0.53, dist: 18.2 },
+  { gx: 9.05, gy: 6.75, elev: 0.65, yaw: 0.04,  pitch: 0.51, dist: 17.9 },
+  { gx: 8.90, gy: 6.65, elev: 0.65, yaw: -0.06, pitch: 0.54, dist: 18.5 },
+  { gx: 8.70, gy: 6.80, elev: 0.65, yaw: -0.11, pitch: 0.52, dist: 18.0 },
+  { gx: 8.80, gy: 7.00, elev: 0.65, yaw: 0.02,  pitch: 0.55, dist: 18.6 }
 ];
 
 function isExactRoadTile(st, gx, gy) {
@@ -254,8 +254,8 @@ export class TitleDiorama3D {
         if (tl.type === 'water' || tl.type === 'bridge' || tl.type === 'pontoon') {
           tl.type = 'road';
         }
-        // RC4.3: Never place tall buildings on the extreme outer 1-tile map border where edges could slice them
-        const isOuterRim = x === 0 || x === st.width - 1 || y === 0 || y === st.height - 1;
+        // RC4.6: Clear tall structures along the outer 2-tile border so NO cut-off edge buildings show at low pitch
+        const isOuterRim = x <= 1 || x >= st.width - 2 || y <= 1 || y >= st.height - 2;
         if (isOuterRim && (tl.type === 'building' || tl.type === 'urban_block')) {
           tl.type = 'grass';
         }
@@ -407,8 +407,8 @@ export class TitleDiorama3D {
     const gy = catmullRom(p0.gy, p1.gy, p2.gy, p3.gy, localT);
     const elev = catmullRom(p0.elev, p1.elev, p2.elev, p3.elev, localT);
     const yaw = catmullRom(p0.yaw, p1.yaw, p2.yaw, p3.yaw, localT);
-    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.56, 0.88);
-    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 15.5, 26.0);
+    const pitch = clamp(catmullRom(p0.pitch, p1.pitch, p2.pitch, p3.pitch, localT), 0.48, 0.58);
+    const dist = clamp(catmullRom(p0.dist, p1.dist, p2.dist, p3.dist, localT), 17.2, 19.4);
 
     this._uiState.panoramaCloudWisp = 0;
 

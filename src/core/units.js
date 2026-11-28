@@ -1240,14 +1240,17 @@ function placeTutorialForces(state) {
   }
   if (scId === 'tut_2_ew_supply') {
     const fiber = createUnit(state, 'fpv_fiber', 'player', 5, 7);
-    fiber.ammo = 1; // Starts low so player experiences truck resupply (1/3 -> 3/3)!
+    fiber.ammo = 2; // Ready for immediate EW strike through jamming dome
     state.units.push(fiber);
     state.units.push(createUnit(state, 'mor', 'player', 6, 7));
     state.units.push(createUnit(state, 'ass', 'player', 6, 6));
     state.units.push(createUnit(state, 'supply_truck', 'player', 4, 7));
 
+    // Step 1 target: Enemy EW station at [4,4] (visible on Turn 1; destroying it MUST NOT end the lesson!)
     const enemyEw = createUnit(state, 'ew', 'enemy', 4, 4);
     enemyEw.ewActive = true;
+    enemyEw.spotted = true;
+    if (enemyEw.concealedFor) enemyEw.concealedFor.player = false;
     state.units.push(enemyEw);
     state.ewZones.push({
       unitUid: enemyEw.uid,
@@ -1260,7 +1263,15 @@ function placeTutorialForces(state) {
       turnsLeft: 2,
       active: true
     });
-    state.units.push(createUnit(state, 'inf', 'enemy', 6, 4));
+
+    // Step 2/3 target: Fortified infantry garrison inside building [6,4] (requires Mortar + Assault after EW falls)
+    const garrison = createUnit(state, 'inf', 'enemy', 6, 4);
+    garrison.maxHp = 120;
+    garrison.hp = 120;
+    garrison.entrenched = true;
+    garrison.spotted = true;
+    if (garrison.concealedFor) garrison.concealedFor.player = false;
+    state.units.push(garrison);
     return true;
   }
   if (scId === 'tut_3_night_hq') {
@@ -1271,11 +1282,12 @@ function placeTutorialForces(state) {
       enemyHq.hp = 240;
     }
 
-    // Player task force staged 9-10 tiles south of Enemy HQ [6,1]
-    state.units.push(createUnit(state, 'rec', 'player', 4, 10));
-    state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 9));
-    state.units.push(createUnit(state, 'ass', 'player', 6, 10, { attachments: ['thermal_optics'] }));
-    state.units.push(createUnit(state, 'atg', 'player', 8, 10, { attachments: ['thermal_optics'] }));
+    // RC4.6: Stage Fiber-FPV at frontline ruins [5,7] so APC [6,5] (d=3) & EW [5,3] (d=4) are cleanly inside normal strike range,
+    // and spread south squads neatly so markers never collide.
+    state.units.push(createUnit(state, 'rec', 'player', 4, 9));
+    state.units.push(createUnit(state, 'fpv_fiber', 'player', 5, 7));
+    state.units.push(createUnit(state, 'ass', 'player', 6, 9, { attachments: ['thermal_optics'] }));
+    state.units.push(createUnit(state, 'atg', 'player', 8, 9, { attachments: ['thermal_optics'] }));
     state.units.push(createUnit(state, 'supply_truck', 'player', 9, 11));
 
     // Enemy EW / Air-Defense shield next to HQ [6,1] (within 4t -> blocks cruise missiles by 90% until destroyed!)

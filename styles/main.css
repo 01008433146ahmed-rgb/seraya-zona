@@ -3254,8 +3254,8 @@ button, select {
 
 /* ── Post-Battle Staff AAR (After-Action Report) Modal ── */
 .aar-box {
-  max-width: 740px;
-  width: 95vw;
+  max-width: 520px;
+  width: 94vw;
   max-height: 92vh;
   overflow-y: auto;
   text-align: left;
@@ -3269,15 +3269,22 @@ button, select {
 
 .aar-stats {
   margin: 6px 0 10px !important;
-  padding: 7px 10px !important;
-  font-size: 12px;
+  padding: 8px 12px !important;
+  font-size: 13px;
+  text-align: center;
+}
+
+.aar-dry-summary {
+  color: #e2e8f0;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .aar-grid {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 1fr;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 @media (max-width: 720px) {

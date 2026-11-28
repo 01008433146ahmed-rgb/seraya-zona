@@ -1231,11 +1231,12 @@ async function main() {
       };
     });
     console.log('[step6.3] 6. RC3.9 FPV AP=0, Advisor Validation, Move Halt, Armor Suppression & Defaults:', JSON.stringify(node6Rc39));
-    assert.equal(node6Rc39.defaults.autoSupply, false, 'Default autoSupply must be false');
-    assert.equal(node6Rc39.defaults.rearSupplyAuto, false, 'Default rearSupplyAuto must be false');
+    // RC4.4: Supply Truck operates permanently in background autonomous mode
+    assert.equal(node6Rc39.defaults.autoSupply, true, 'Default autoSupply must be true (RC4.4 auto-rear)');
+    assert.equal(node6Rc39.defaults.rearSupplyAuto, true, 'Default rearSupplyAuto must be true (RC4.4 auto-rear)');
     assert.equal(node6Rc39.defaults.introCamera, false, 'Default introCamera must be false');
     assert.equal(node6Rc39.defaults.flyoverEnabled, false, 'Default flyoverEnabled must be false');
-    assert.equal(node6Rc39.uiDefaults.autoSupply, false, 'UI default autoSupply must be false');
+    assert.equal(node6Rc39.uiDefaults.autoSupply, true, 'UI default autoSupply must be true (RC4.4 auto-rear)');
     assert.equal(node6Rc39.uiDefaults.introCamera, false, 'UI default introCamera must be false');
     assert.ok(node6Rc39.fpvApBefore > 0, `Expected FPV AP > 0 before launch, got ${node6Rc39.fpvApBefore}`);
     assert.equal(node6Rc39.fpvApAfter, 0, `Expected FPV AP === 0 immediately after launch, got ${node6Rc39.fpvApAfter}`);
@@ -2162,7 +2163,195 @@ async function main() {
     assert.equal(node10Rc43.tut2StartSelType, 'fpv_fiber', `Expected Lesson 2 to start with fpv_fiber selected, got ${node10Rc43.tut2StartSelType}`);
     assert.equal(node10Rc43.tut2AssGuideSynced, true, 'Lesson 2 guideStep must synchronize with selected Assault squad');
     assert.equal(node10Rc43.tut2TruckHasOldAutoText, false, 'Lesson 2 Supply Truck must NOT show outdated auto-resupply text');
-    assert.ok(node10Rc43.mortarDistAfterFireMode >= node10Rc43.mortarDistBeforeFireMode * 1.10, `Expected Mortar fire_mode to pull camera back >= 10% (${node10Rc43.mortarDistBeforeFireMode} -> ${node10Rc43.mortarDistAfterFireMode})`);
+    assert.ok(node10Rc43.mortarDistAfterFireMode >= node10Rc43.mortarDistBeforeFireMode * 1.30, `Expected Mortar fire_mode to pull camera back >= 30% (${node10Rc43.mortarDistBeforeFireMode} -> ${node10Rc43.mortarDistAfterFireMode})`);
+
+    // 11. RC4.4 - RC4.6 Regression Suite:
+    //    - FPV & Fiber-FPV bypass building/urban_block LOS (NEVER `fail.no_los` / `Угол здания`) & fiber keeps full range=4
+    //    - Recon Drone scan costs 1 AP, keeps focus while AP > 0, and roster click re-centers even when already selected
+    //    - Supply Truck is permanently autonomous (`Авто` badge, excluded from manual Tab cycle)
+    //    - Zero map pickups across scenarios; combat roster rows display base damage (`⚔`)
+    //    - Victory screen omits `КЛЮЧЕВЫЕ ПЕРЕЛОМНЫЕ МОМЕНТЫ`, `ТАКТИЧЕСКИЙ ВЫВОД`, and `Блестящая победа`
+    //    - Lesson 2: destroying EW with `fpv_fiber` does NOT end the mission (fortified garrison remains)
+    //    - Lesson 1 Turn 2 selects `rec` first; Lesson 3 `fpv_fiber` starts in strike range; Menu diorama pitch ~0.50-0.56 / dist ~17.5-19.0
+    const node11Rc46 = await page.evaluate(async () => {
+      const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
+      const loop = window.__gzLoop;
+      const { CombatSystem } = await import('/src/core/combat.js');
+      const { createScenarioBattle } = await import('/src/core/units.js');
+      const { shouldSkipSupplyTruckInQueue, evaluateUnitAutoSwitchEligibility } = await import('/src/ui/tacticalDirector.js');
+      const { getActivePickups } = await import('/src/ui/tacticalPickups.js');
+      const { titleDiorama3d } = await import('/src/view/titleDiorama3d.js');
+
+      // 11A. FPV & Fiber-FPV bypass building/urban_block LOS and keep full range across impassable tiles
+      const simFpv = createScenarioBattle({ scenarioId: 'bakhmut', rngSeed: 2026 });
+      const fpvR = simFpv.units.find((u) => u.team === 'player' && u.typeId === 'fpv');
+      const fpvF = simFpv.units.find((u) => u.team === 'player' && u.typeId === 'fpv_fiber');
+      const enemyT = simFpv.units.find((u) => u.team === 'enemy' && u.alive && u.typeId !== 'hq_bunker');
+      fpvR.x = 6; fpvR.y = 9; fpvR.ap = 4; fpvR.acted = false; fpvR.ammo = 3;
+      fpvF.x = 5; fpvF.y = 9; fpvF.ap = 4; fpvF.acted = false; fpvF.ammo = 2;
+      enemyT.x = 6; enemyT.y = 6; enemyT.spotted = true; enemyT.hp = 100; enemyT.maxHp = 100;
+      simFpv.ewZones = [];
+      simFpv.grid[7][6].type = 'urban_block';
+      simFpv.grid[8][6].type = 'building';
+      simFpv.grid[7][5].type = 'water';
+      simFpv.grid[8][5].type = 'urban_block';
+      if (simFpv.fog?.player?.[6]) simFpv.fog.player[6][6] = 0;
+      const pvFpvOverBldg = CombatSystem.previewAttack(simFpv, fpvR, 6, 6);
+      const pvFiberOverWater = CombatSystem.previewAttack(simFpv, fpvF, 6, 6);
+      const fiberEffRange = CombatSystem.getEffectiveAttackRange(simFpv, fpvF);
+
+      // 11B. Lesson 2: destroying EW with fpv_fiber MUST NOT end battle (fortified garrison stays alive)
+      const simL2 = createScenarioBattle({ scenarioId: 'tut_2_ew_supply', rngSeed: 2026 });
+      const l2Fiber = simL2.units.find((u) => u.team === 'player' && u.typeId === 'fpv_fiber');
+      const l2Ew = simL2.units.find((u) => u.team === 'enemy' && u.typeId === 'ew');
+      const l2AttackRes = CombatSystem.resolveAttack(simL2, l2Fiber, l2Ew.x, l2Ew.y);
+      const l2OverAfterEwKill = Boolean(simL2.over);
+      const l2RemainingEnemies = simL2.units.filter((u) => u.team === 'enemy' && u.alive).length;
+
+      // 11C. Lesson 3: fpv_fiber starts cleanly inside strike range of APC & EW
+      const simL3 = createScenarioBattle({ scenarioId: 'tut_3_night_hq', rngSeed: 2026 });
+      const l3Fiber = simL3.units.find((u) => u.team === 'player' && u.typeId === 'fpv_fiber');
+      const l3Apc = simL3.units.find((u) => u.team === 'enemy' && u.typeId === 'apc');
+      const l3Ew = simL3.units.find((u) => u.team === 'enemy' && u.typeId === 'ew');
+      const l3DistApc = Math.abs(l3Fiber.x - l3Apc.x) + Math.abs(l3Fiber.y - l3Apc.y);
+      const l3DistEw = Math.abs(l3Fiber.x - l3Ew.x) + Math.abs(l3Fiber.y - l3Ew.y);
+
+      // 11D. Live Bakhmut check: 0 pickups, Supply Truck auto-rear & skipped from Tab, roster damage badges, Recon 1-AP scan & roster re-center
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'advantage',
+        difficulty: 'medium',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      const bakhmutPickups = getActivePickups(loop.state).length;
+      const truckU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'supply_truck');
+      const truckSkippedInQueue = truckU ? shouldSkipSupplyTruckInQueue(loop.state, truckU, loop.uiState) : false;
+      const autoPillText = document.querySelector('#player-roster .roster-auto-pill')?.textContent?.trim() || '';
+      const dmgPills = [...document.querySelectorAll('#player-roster .roster-dmg-pill')].map((el) => el.textContent.trim());
+
+      const recU = loop.state.units.find((u) => u.team === 'player' && u.alive && u.typeId === 'rec');
+      let reconApBeforeScan = 0;
+      let reconApAfterScan = 0;
+      let reconKeepsFocusAfterScan = false;
+      let rosterClickRecentered = false;
+      if (recU) {
+        recU.ap = 4;
+        recU.acted = false;
+        loop.selectUnitById(recU.uid, { forceCenter: true });
+        await wait4();
+        reconApBeforeScan = recU.ap;
+        const scanRes = CombatSystem.executeRecon(loop.state, recU, recU.x, Math.max(0, recU.y - 2));
+        if (scanRes?.ok) {
+          reconApAfterScan = recU.ap;
+          reconKeepsFocusAfterScan = !evaluateUnitAutoSwitchEligibility(loop.state, recU, { ...loop.uiState, afterMove: false }).canAutoSwitch;
+        }
+        // Pan camera far away, then click ALREADY-SELECTED Recon row in #player-roster -> must re-center camera!
+        const cam = loop.renderer?.renderer3d?.camera;
+        if (cam) {
+          cam.centerOnTile(1, 1, 0, true);
+          const beforeX = cam.goalX;
+          const beforeZ = cam.goalZ;
+          const selRow = document.querySelector('#player-roster .roster-row.sel');
+          selRow?.click();
+          await wait4();
+          rosterClickRecentered = Math.hypot(cam.goalX - beforeX, cam.goalZ - beforeZ) > 2.0;
+        }
+      }
+
+      // 11E. Lesson 1 Turn 2 focus -> Recon Drone first
+      loop.startMatch({
+        scenarioId: 'tut_1_fpv',
+        difficulty: 'easy',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true
+      });
+      await wait4();
+      loop.state.turn = 2;
+      for (const u of loop.state.units) {
+        if (u && u.alive && u.team === 'player') {
+          u.ap = u.maxAp || 4;
+          u.acted = false;
+        }
+      }
+      const l1Turn2Lead = loop._selectTurnStartSquad(loop.state);
+
+      // 11F. Clean Victory Screen check: NO turning points, NO tactical conclusion, NO star rating fluff
+      loop.state.over = true;
+      loop.state.winner = 'player';
+      loop.state.winReasonKey = 'summary.victory_elim';
+      loop.state.stats.playerKills = 2;
+      loop.state.stats.playerDamage = 185;
+      loop.ui.showGameOver(loop.state, { turnHistory: loop._turnHistory, combatLog: loop.uiState.combatLog, earnedStars: 3 });
+      await wait4();
+      const goTextClean = document.getElementById('gameover-modal')?.textContent || '';
+      const hasTurningBlock = Boolean(document.getElementById('aar-turning-list')) || /ключевые переломные моменты|key turning points/i.test(goTextClean);
+      const hasTacticalEssay = Boolean(document.getElementById('go-lesson') && !document.getElementById('go-lesson').classList.contains('hidden')) || /тактический вывод|tactical takeaway/i.test(goTextClean);
+      const hasStarFluff = /блестящая победа|flawless victory|★★★/i.test(goTextClean);
+      const hasMvpTitle = /лучший расчёт операции|operation mvp/i.test(goTextClean);
+
+      // 11G. Menu Diorama low dynamic camera pose check
+      loop.returnToMenu();
+      await wait4();
+      await wait4();
+      const dioramaPose = titleDiorama3d.getCameraPose?.() || null;
+
+      return {
+        fpvOverBldgValid: Boolean(pvFpvOverBldg?.valid),
+        fiberOverWaterValid: Boolean(pvFiberOverWater?.valid),
+        fiberMaxRange: fiberEffRange?.maxRange || 0,
+        l2AttackOk: Boolean(l2AttackRes?.ok),
+        l2OverAfterEwKill,
+        l2RemainingEnemies,
+        l3DistApc,
+        l3DistEw,
+        bakhmutPickups,
+        truckSkippedInQueue,
+        autoPillText,
+        dmgPillsCount: dmgPills.length,
+        dmgPillsSample: dmgPills.slice(0, 4),
+        reconApBeforeScan,
+        reconApAfterScan,
+        reconKeepsFocusAfterScan,
+        rosterClickRecentered,
+        l1Turn2LeadType: l1Turn2Lead?.typeId || '',
+        hasTurningBlock,
+        hasTacticalEssay,
+        hasStarFluff,
+        hasMvpTitle,
+        dioramaPitch: dioramaPose ? Number(dioramaPose.pitch.toFixed(3)) : null,
+        dioramaDist: dioramaPose ? Number(dioramaPose.distance.toFixed(2)) : null
+      };
+    });
+    console.log('[step6.3] 11. RC4.4-RC4.6 Regressions:', JSON.stringify(node11Rc46));
+    assert.equal(node11Rc46.fpvOverBldgValid, true, 'Radio FPV must bypass building/urban_block LOS');
+    assert.equal(node11Rc46.fiberOverWaterValid, true, 'Fiber-FPV must bypass building/water LOS');
+    assert.equal(node11Rc46.fiberMaxRange, 4, `Fiber-FPV must keep full maxRange=4, got ${node11Rc46.fiberMaxRange}`);
+    assert.equal(node11Rc46.l2AttackOk, true, 'Lesson 2 Fiber-FPV must hit EW station cleanly on Turn 1');
+    assert.equal(node11Rc46.l2OverAfterEwKill, false, 'Lesson 2 must NOT end in victory immediately upon killing EW station');
+    assert.ok(node11Rc46.l2RemainingEnemies >= 1, `Lesson 2 must keep fortified garrison alive after EW kill, got ${node11Rc46.l2RemainingEnemies}`);
+    assert.ok(node11Rc46.l3DistApc <= 4 && node11Rc46.l3DistEw <= 4, `Lesson 3 fpv_fiber must start within range 4 of APC & EW (got ${node11Rc46.l3DistApc}, ${node11Rc46.l3DistEw})`);
+    assert.equal(node11Rc46.bakhmutPickups, 0, `Expected 0 map pickups in Bakhmut, got ${node11Rc46.bakhmutPickups}`);
+    assert.equal(node11Rc46.truckSkippedInQueue, true, 'Supply Truck must be permanently skipped in manual Tab cycle');
+    assert.ok(/авто|auto/i.test(node11Rc46.autoPillText), `Expected Auto badge on Supply Truck in roster, got "${node11Rc46.autoPillText}"`);
+    assert.ok(node11Rc46.dmgPillsCount >= 5, `Expected base damage pills in player roster, got ${node11Rc46.dmgPillsCount}`);
+    assert.equal(node11Rc46.reconApAfterScan, node11Rc46.reconApBeforeScan - 1, `Recon scan must cost exactly 1 AP (${node11Rc46.reconApBeforeScan} -> ${node11Rc46.reconApAfterScan})`);
+    assert.equal(node11Rc46.reconKeepsFocusAfterScan, true, 'Recon Drone must retain focus while AP > 0 after scan');
+    assert.equal(node11Rc46.rosterClickRecentered, true, 'Clicking already-selected unit in roster must re-center camera');
+    assert.equal(node11Rc46.l1Turn2LeadType, 'rec', `Lesson 1 Turn 2 must focus Recon Drone first, got ${node11Rc46.l1Turn2LeadType}`);
+    assert.equal(node11Rc46.hasTurningBlock, false, 'Victory screen must NOT display КЛЮЧЕВЫЕ ПЕРЕЛОМНЫЕ МОМЕНТЫ');
+    assert.equal(node11Rc46.hasTacticalEssay, false, 'Victory screen must NOT display ТАКТИЧЕСКИЙ ВЫВОД');
+    assert.equal(node11Rc46.hasStarFluff, false, 'Victory screen must NOT display ★★★ Блестящая победа');
+    assert.equal(node11Rc46.hasMvpTitle, true, 'Victory screen must keep ЛУЧШИЙ РАСЧЁТ ОПЕРАЦИИ');
+    if (node11Rc46.dioramaPitch != null) {
+      assert.ok(node11Rc46.dioramaPitch >= 0.48 && node11Rc46.dioramaPitch <= 0.58, `Expected diorama pitch 0.48..0.58, got ${node11Rc46.dioramaPitch}`);
+      assert.ok(node11Rc46.dioramaDist >= 17.0 && node11Rc46.dioramaDist <= 19.6, `Expected diorama dist 17.0..19.6, got ${node11Rc46.dioramaDist}`);
+    }
 
     await page.screenshot({ path: path.join(RESEARCH_DIR, 'step6_3_combat_ux_ru.png') });
     assert.equal(pageErrors.length, 0, `Page errors detected: ${JSON.stringify(pageErrors)}`);

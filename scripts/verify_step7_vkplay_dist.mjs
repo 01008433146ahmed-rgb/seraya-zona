@@ -213,10 +213,11 @@ async function main() {
       rearSupplyAuto: window.__gzLoop.uiState.rearSupplyAuto,
       autoSupply: window.__gzLoop.uiState.autoSupply
     }));
-    assert.equal(rc39DistDefaults.flyoverEnabled, false, 'Expected default flyoverEnabled===false in RC3.9 dist');
-    assert.equal(rc39DistDefaults.introCamera, false, 'Expected default introCamera===false in RC3.9 dist');
-    assert.equal(rc39DistDefaults.rearSupplyAuto, false, 'Expected default rearSupplyAuto===false in RC3.9 dist');
-    assert.equal(rc39DistDefaults.autoSupply, false, 'Expected default autoSupply===false in RC3.9 dist');
+    assert.equal(rc39DistDefaults.flyoverEnabled, false, 'Expected default flyoverEnabled===false in dist');
+    assert.equal(rc39DistDefaults.introCamera, false, 'Expected default introCamera===false in dist');
+    // RC4.4: Supply Truck operates permanently in background autonomous mode
+    assert.equal(rc39DistDefaults.rearSupplyAuto, true, 'Expected default rearSupplyAuto===true in RC4.4+ dist');
+    assert.equal(rc39DistDefaults.autoSupply, true, 'Expected default autoSupply===true in RC4.4+ dist');
     await page.evaluate(() => {
       // Enable optional flyover explicitly to verify Space-skip still works cleanly when toggled ON
       window.__gzLoop.uiState.flyoverEnabled = true;

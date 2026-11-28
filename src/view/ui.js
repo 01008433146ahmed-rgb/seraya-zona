@@ -4667,16 +4667,10 @@ export class UIManager {
     this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
 
     const s = state.stats || {};
-    const earnedStars = this.lastAarData?.earnedStars || 0;
-    const starHtml =
-      isWin && earnedStars > 0
-        ? `<div class="aar-stars-pill">${t(lang, `prog.stars_${Math.max(1, Math.min(3, earnedStars))}`)}</div>`
-        : '';
     const totalDmg = Math.round(s.playerDamage || ((s.playerUnitDamage || 0) + (s.playerHqDamage || 0)) || 0);
+    // RC4.6: Clean minimal victory summary — strictly dry numeric stats row (zero star fluff, turning points, or tactical essay!)
     this._el('go-stats').innerHTML = `
-      ${starHtml}
-      <div>${state.winReasonKey ? t(lang, state.winReasonKey) : ''}</div>
-      <div style="margin-top:4px;color:var(--text-muted)">${t(lang, 'gameover.dry_summary', {
+      <div class="aar-dry-summary">${t(lang, 'gameover.dry_summary', {
         turns: state.turn || 1,
         kills: s.playerKills || 0,
         losses: s.enemyKills || 0,
@@ -4716,43 +4710,13 @@ export class UIManager {
       drawUnitThumbnail(this._el('aar-mvp-canvas'), mvp.typeId, mvp.faction || state.playerFaction || 'blue');
     }
 
-    // 2. Key Turning Points from Combat Log (RC4.3: broken force-dynamics line chart removed)
-    this._el('aar-turning-lbl').textContent = t(lang, 'aar.turning_title');
-    const logEntries = Array.isArray(this.lastAarData.combatLog) ? this.lastAarData.combatLog : [];
-    const turning = logEntries.filter((e) => e.isTurningPoint).slice(-5);
-    const displayEvs = turning.length ? turning : logEntries.slice(-5);
-    const turnUl = this._el('aar-turning-list');
-    turnUl.innerHTML = '';
-    if (!displayEvs.length) {
-      turnUl.innerHTML = `<li style="color:var(--text-muted)">${t(lang, 'log.empty')}</li>`;
-    } else {
-      for (const ev of displayEvs) {
-        const rp = { ...(ev.params || {}) };
-        if (rp.targetKey) rp.target = t(lang, rp.targetKey);
-        if (rp.unitKey) rp.unit = t(lang, rp.unitKey);
-        if (rp.detailKey) rp.detail = t(lang, rp.detailKey);
-        else if (rp.badgeKey) rp.detail = t(lang, rp.badgeKey);
-        if (rp.badgeKey) rp.badge = t(lang, rp.badgeKey);
-        if (rp.dirKey) rp.dir = t(lang, rp.dirKey);
-        const rawMsg = ev.key ? t(lang, ev.key, rp) : (ev.text || '');
-        const msg = String(rawMsg)
-          .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
-          .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
-          .trim();
-        const li = document.createElement('li');
-        li.innerHTML = `<span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span><span>${msg}</span>`;
-        turnUl.appendChild(li);
-      }
-    }
-
-    const sc = state.scenario || getScenarioById(state.scenarioId);
+    // RC4.6: Ensure legacy turning-points & tactical-conclusion blocks remain removed/hidden if present
+    const turnCard = this._el('aar-turning-list')?.closest?.('.aar-right-col');
+    if (turnCard) turnCard.classList.add('hidden');
     const lessonEl = this._el('go-lesson');
-    if (sc) {
-      lessonEl.innerHTML = isWin
-        ? `<strong>${t(lang, 'gameover.lesson_prefix')}</strong>${t(lang, sc.lessonKey)}`
-        : `<strong>${t(lang, 'gameover.tip_prefix')}</strong>${t(lang, sc.tipsKey)}`;
-    } else {
-      lessonEl.textContent = '';
+    if (lessonEl) {
+      lessonEl.innerHTML = '';
+      lessonEl.classList.add('hidden');
     }
 
     this._el('go-menu-btn').textContent = t(lang, 'gameover.to_menu');
