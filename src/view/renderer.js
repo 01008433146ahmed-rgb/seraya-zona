@@ -220,7 +220,7 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
 
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i];
-    const gap = p.kind === 'target_avail' ? 4 : defaultGap;
+    const gap = p.kind === 'unit_plate' ? 6 : (p.kind === 'target_avail' ? 4 : defaultGap);
     const base = clampPos(p.x, p.y, p.w, p.h);
 
     // If a secondary plate's natural anchor sits directly underneath the black hover aim card,
@@ -232,10 +232,10 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
       continue;
     }
 
-    const maxShift = Math.min(52, p.maxShift ?? (p.kind === 'unit_plate' ? 50 : 52));
+    const maxShift = Math.min(52, p.maxShift ?? 52);
     const candidates = [];
 
-    // 1. Direct push-apart proposals around every colliding blocker (deterministic order: up, down, left, right)
+    // 1. Direct push-apart proposals around every colliding blocker (cardinal + diagonal separation for dense clusters)
     const testBase = { x: base.x, y: base.y, w: p.w, h: p.h };
     const blockers = [];
     for (let hi = 0; hi < hardObstacles.length; hi++) {
@@ -250,14 +250,18 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
         { x: base.x, y: b.y - p.h - gap },
         { x: base.x, y: b.y + b.h + gap },
         { x: b.x - p.w - gap, y: base.y },
-        { x: b.x + b.w + gap, y: base.y }
+        { x: b.x + b.w + gap, y: base.y },
+        { x: b.x - p.w - gap, y: b.y - p.h - gap },
+        { x: b.x + b.w + gap, y: b.y - p.h - gap },
+        { x: b.x - p.w - gap, y: b.y + b.h + gap },
+        { x: b.x + b.w + gap, y: b.y + b.h + gap }
       );
     }
 
     // 2. Deterministic concentric ring search tightly bounded within maxShift <= 52px
-    const stepY = Math.max(9, Math.min(14, Math.round(p.h * 0.42) + 2));
-    const stepX = Math.max(12, Math.min(20, Math.round(p.w * 0.34) + 2));
-    for (let ring = 1; ring <= 5; ring++) {
+    const stepY = Math.max(8, Math.min(13, Math.round(p.h * 0.40) + 2));
+    const stepX = Math.max(10, Math.min(18, Math.round(p.w * 0.30) + 2));
+    for (let ring = 1; ring <= 6; ring++) {
       const dy = ring * stepY;
       const dx = ring * stepX;
       candidates.push(
@@ -3507,6 +3511,39 @@ export class Renderer {
   }
 
   /**
+   * Hit-test rendered 2D screen unit plaques (`_unitPlateHitboxes`, sorted top-most Z first)
+   * so clicking on a separated plaque always selects/targets THAT exact unit without neighbor 3D mesh hijack.
+   */
+  pickUnitPlateAt(canvasX, canvasY, opts = {}) {
+    const boxes = this._unitPlateHitboxes;
+    if (!Array.isArray(boxes) || boxes.length === 0) return null;
+    const pad = opts.pad ?? 2;
+    const teamFilter = opts.team || null;
+    for (let i = 0; i < boxes.length; i++) {
+      const hb = boxes[i];
+      if (!hb || !hb.rect) continue;
+      if (teamFilter && hb.team !== teamFilter) continue;
+      const r = hb.rect;
+      if (
+        canvasX >= r.x - pad &&
+        canvasX <= r.x + r.w + pad &&
+        canvasY >= r.y - pad &&
+        canvasY <= r.y + r.h + pad
+      ) {
+        return {
+          uid: hb.uid,
+          x: hb.x,
+          y: hb.y,
+          team: hb.team,
+          typeId: hb.typeId,
+          rect: r
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Project map tile (gx, gy) + optional world vertical lift yOffset to viewport canvas pixel { x, y, visible }.
    * Works seamlessly in both 3D WebGL mode and 2D/2.5D isometric modes (used for magnetic advice target capture!).
    */
@@ -3650,9 +3687,9 @@ export class Renderer {
             gy: ev.y,
             text: hpTxt,
             severity: ev.killed ? 'kill' : 'hit',
-            color: ev.killed ? '#fecaca' : '#fde047',
-            borderColor: ev.killed ? '#ef4444' : '#f59e0b',
-            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.94)' : 'rgba(20, 16, 8, 0.92)',
+            color: ev.killed ? '#fecaca' : '#fff1f2',
+            borderColor: ev.killed ? '#ef4444' : '#f97316',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.96)' : 'rgba(54, 12, 10, 0.94)',
             delay,
             elapsed: 0,
             duration: ev.killed ? 2100 : 1850
@@ -3780,9 +3817,9 @@ export class Renderer {
             gy: ev.y,
             text: ev.killed ? `-${mineDmg} HP ✕` : `-${mineDmg} HP`,
             severity: ev.killed ? 'kill' : 'hit',
-            color: ev.killed ? '#fecaca' : '#fde047',
-            borderColor: ev.killed ? '#ef4444' : '#f59e0b',
-            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.94)' : 'rgba(20, 16, 8, 0.92)',
+            color: ev.killed ? '#fecaca' : '#fff1f2',
+            borderColor: ev.killed ? '#ef4444' : '#f97316',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.96)' : 'rgba(54, 12, 10, 0.94)',
             delay: 0,
             elapsed: 0,
             duration: 1950
@@ -5203,8 +5240,42 @@ export class Renderer {
         markerStats.visibleAllies++;
       }
 
-      // RC4.8/RC4.9: High-contrast garrison cell border (red for enemy, cyan-blue for ally) — omitted on Field HQ
-      if (isBldg && u.typeId !== 'hq_bunker' && !uiState.cinemaDemoActive) {
+      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+      const unitPrimary = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        isPrimaryReady(u, state, uiState)
+      );
+      const unitCleanup = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        !unitPrimary &&
+        isCleanupReady(u, state, uiState)
+      );
+      const unitExhausted = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        !unitPrimary &&
+        !unitCleanup
+      );
+      const isHqUnit = u.typeId === 'hq_bunker';
+      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit && !isHqUnit;
+      const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
+      const isEntrenchedAlly = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
+      );
+
+      // RC4.8/RC4.9: High-contrast garrison cell border (red for enemy; subtle clean border for active/selected allies —
+      // NEVER draw confusing blue glow under turn-ended/exhausted allies!)
+      const drawGarrisonOutline = Boolean(
+        isBldg &&
+        u.typeId !== 'hq_bunker' &&
+        !uiState.cinemaDemoActive &&
+        (isEnemy || isSel || isHoveredUnit || !unitExhausted)
+      );
+      if (drawGarrisonOutline) {
         const halfG = 0.47;
         const bRec = this.renderer3d._buildingCutMap?.get?.(`${u.x},${u.y}`);
         const garLift = tile.type === 'ruins'
@@ -5225,21 +5296,23 @@ export class Renderer {
           ctx.lineTo(g2.x, g2.y);
           ctx.lineTo(g3.x, g3.y);
           ctx.closePath();
-          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.16)' : 'rgba(34, 211, 238, 0.14)';
+          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.16)' : (isSel ? 'rgba(226, 160, 40, 0.12)' : 'rgba(148, 163, 184, 0.07)');
           ctx.fill();
-          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.78)' : 'rgba(15, 18, 22, 0.72)';
-          ctx.lineWidth = 4.6;
+          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.78)' : 'rgba(15, 18, 22, 0.62)';
+          ctx.lineWidth = isEnemy ? 4.6 : 3.2;
           ctx.stroke();
-          ctx.strokeStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
-          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = isEnemy ? '#ff3b3b' : (isSel ? '#facc15' : 'rgba(203, 213, 225, 0.62)');
+          ctx.lineWidth = isEnemy ? 2.6 : 1.7;
           ctx.stroke();
-          ctx.strokeStyle = isEnemy ? 'rgba(254, 202, 202, 0.85)' : 'rgba(207, 250, 254, 0.85)';
-          ctx.lineWidth = 1.0;
-          ctx.stroke();
-          if (gc?.visible) {
-            // Subtle dark radial contrast halo behind rooftop squad silhouette
+          if (isEnemy) {
+            ctx.strokeStyle = 'rgba(254, 202, 202, 0.85)';
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          }
+          if (isEnemy && gc?.visible) {
+            // Subtle dark radial contrast halo strictly behind enemy rooftop silhouette (never blue glow under allies)
             const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 18);
-            grad.addColorStop(0, isEnemy ? 'rgba(220, 38, 38, 0.28)' : 'rgba(14, 165, 233, 0.24)');
+            grad.addColorStop(0, 'rgba(220, 38, 38, 0.28)');
             grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
             ctx.fillStyle = grad;
             ctx.beginPath();
@@ -5252,16 +5325,33 @@ export class Renderer {
         const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : Math.max(1.10, garLift));
         if (baseAnchor && baseAnchor.visible) {
           ctx.save();
-          ctx.strokeStyle = isEnemy ? 'rgba(255, 75, 75, 0.92)' : 'rgba(34, 211, 238, 0.86)';
-          ctx.lineWidth = isEnemy ? 2.1 : 1.7;
+          ctx.strokeStyle = isEnemy ? 'rgba(255, 75, 75, 0.92)' : (isSel ? 'rgba(250, 204, 21, 0.85)' : 'rgba(203, 213, 225, 0.55)');
+          ctx.lineWidth = isEnemy ? 2.1 : 1.4;
           ctx.beginPath();
           ctx.moveTo(sp.x, sp.y + 8);
           ctx.lineTo(baseAnchor.x, baseAnchor.y);
           ctx.stroke();
-          ctx.fillStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
+          ctx.fillStyle = isEnemy ? '#ff3b3b' : (isSel ? '#facc15' : '#cbd5e1');
           ctx.beginPath();
-          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 4.0 : 3.2, 0, Math.PI * 2);
+          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 4.0 : 2.6, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Unified Defense-Shield ground arc for ANY actively defending unit (infantry, mortar, APC/BTR, tank)
+      // when hovered or selected — warm amber dashed ring, ZERO confusing blue glow!
+      if (isEntrenchedAlly && !isSel && isHoveredUnit && !uiState.cinemaDemoActive) {
+        const defFeetSp = this.renderer3d.projectTileToScreen(state, projX, projY, 0.06);
+        if (defFeetSp && defFeetSp.visible) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.82)';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.ellipse(defFeetSp.x, defFeetSp.y, 23, 11.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         }
       }
@@ -5362,32 +5452,6 @@ export class Renderer {
         }
       }
 
-      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
-      const unitPrimary = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        isPrimaryReady(u, state, uiState)
-      );
-      const unitCleanup = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        !unitPrimary &&
-        isCleanupReady(u, state, uiState)
-      );
-      const unitExhausted = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        !unitPrimary &&
-        !unitCleanup
-      );
-      const isHqUnit = u.typeId === 'hq_bunker';
-      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit && !isHqUnit;
-      const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
-      const isEntrenchedAlly = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
-      );
       const isFocusUnit = isSel || isHoveredUnit;
       const bw = isHqUnit ? 64 : (isSel ? 54 : 42);
       const bx = Math.round(sp.x - bw * 0.5);
@@ -5547,7 +5611,13 @@ export class Renderer {
         rightCandidates.push(bx + bw + 5 + (uArts.attackArtifact ? 10 : 0) + (uArts.defenseArtifact ? 9 : 0));
       }
       if (showLowAmmoIco) rightCandidates.push(bx + bw + 11);
-      if (isEntrenchedAlly && !uiState.cinemaDemoActive) rightCandidates.push(tagX + tagW + 16);
+      const defLabelText = isEntrenchedAlly ? t(lang, 'pill.defense_short') : '';
+      let defPillW = 0;
+      if (isEntrenchedAlly && !uiState.cinemaDemoActive) {
+        ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
+        defPillW = Math.ceil(ctx.measureText(defLabelText).width + 20);
+        rightCandidates.push(tagX + tagW + 4 + defPillW);
+      }
 
       const plateLeft = Math.floor(Math.min(...leftCandidates));
       const plateRight = Math.ceil(Math.max(...rightCandidates));
@@ -5559,10 +5629,17 @@ export class Renderer {
       overlayPlates.push({
         id: `unit_${u.uid}`,
         kind: 'unit_plate',
+        unitMeta: {
+          uid: u.uid,
+          x: u.x,
+          y: u.y,
+          team: u.team,
+          typeId: u.typeId
+        },
         priority: isHoveredUnit ? 96 : (isSel ? 95 : (isHqUnit ? 92 : (isEnemy ? 88 : (unitExhausted ? 76 : 84)))),
         zOrder: isSel || isHoveredUnit ? 14 : (isHqUnit ? 12 : 10),
         canHide: !isSel && !isHoveredUnit && !isEnemy && !isHqUnit,
-        maxShift: 50,
+        maxShift: 52,
         x: plateLeft,
         y: plateTop,
         w: plateW,
@@ -5570,11 +5647,11 @@ export class Renderer {
         draw: (c, rx, ry, shiftDist) => {
           const ox = rx - plateLeft;
           const oy = ry - plateTop;
-          if (shiftDist > 6 && !uiState.cinemaDemoActive) {
+          if (shiftDist > 4 && !uiState.cinemaDemoActive) {
             c.save();
             if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
-            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.65)' : (isSel ? 'rgba(226, 160, 40, 0.85)' : 'rgba(94, 234, 212, 0.45)');
-            c.lineWidth = 1.2;
+            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.72)' : (isSel ? 'rgba(250, 204, 21, 0.95)' : 'rgba(94, 234, 212, 0.56)');
+            c.lineWidth = isSel ? 1.8 : 1.25;
             c.beginPath();
             c.moveTo(rx + plateW * 0.5, ry + plateH);
             c.lineTo(sp.x, sp.y + 4);
@@ -5603,58 +5680,56 @@ export class Renderer {
               c.lineWidth = isFocusUnit ? 1.6 : 1.15;
             } else {
               if (isFocusUnit) {
-                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
-                c.fillStyle = isSel ? 'rgba(226, 160, 40, 0.36)' : 'rgba(2, 6, 12, 0.86)';
+                roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
+                c.fillStyle = isSel ? 'rgba(250, 204, 21, 0.42)' : 'rgba(2, 6, 12, 0.86)';
                 c.fill();
               }
               roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
               c.fillStyle = isSel
-                ? 'rgba(14, 22, 34, 0.99)'
+                ? 'rgba(24, 20, 8, 0.99)'
                 : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : 'rgba(6, 52, 64, 0.92)');
-              c.strokeStyle = isSel ? '#E2A028' : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)');
-              c.lineWidth = isSel ? 2.2 : (isHoveredUnit ? 1.6 : 1.15);
+              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)');
+              c.lineWidth = isSel ? 2.5 : (isHoveredUnit ? 1.7 : 1.15);
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#ffffff' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
             c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
 
-            // High-contrast warm tactical gold/amber Entrench defense shield emblem (separates cleanly from cool blue-grey terrain)
+            // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
+            // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
             if (isEntrenchedAlly) {
-              const sx = tagX + tagW + 9;
-              const sy = tagY + tagH * 0.5;
+              const pillX = tagX + tagW + 4;
+              const pillY = tagY + 1;
+              const pillH = Math.max(13, tagH - 2);
+              const sx = pillX + 7;
+              const sy = pillY + pillH * 0.5;
               c.save();
-              // Dark outer halo for crisp readability against light roofs & asphalt
-              c.beginPath();
-              c.moveTo(sx, sy - 7.8);
-              c.lineTo(sx + 6.8, sy - 5.2);
-              c.lineTo(sx + 6.1, sy + 2.4);
-              c.lineTo(sx, sy + 8.0);
-              c.lineTo(sx - 6.1, sy + 2.4);
-              c.lineTo(sx - 6.8, sy - 5.2);
-              c.closePath();
-              c.fillStyle = 'rgba(4, 8, 14, 0.94)';
-              c.fill();
-              // Warm amber-gold shield body
-              c.beginPath();
-              c.moveTo(sx, sy - 6.2);
-              c.lineTo(sx + 5.4, sy - 4.0);
-              c.lineTo(sx + 4.8, sy + 1.8);
-              c.lineTo(sx, sy + 6.4);
-              c.lineTo(sx - 4.8, sy + 1.8);
-              c.lineTo(sx - 5.4, sy - 4.0);
-              c.closePath();
-              c.fillStyle = 'rgba(120, 53, 15, 0.98)';
+              roundRectPath(c, pillX, pillY, defPillW, pillH, 3);
+              c.fillStyle = 'rgba(78, 34, 6, 0.96)';
               c.strokeStyle = '#fbbf24';
-              c.lineWidth = 1.6;
+              c.lineWidth = 1.25;
               c.fill();
               c.stroke();
-              // Bright gold parapet bar
-              c.fillStyle = '#fef08a';
-              c.fillRect(sx - 2.8, sy - 1.3, 5.6, 2.2);
+              // Crisp mini shield emblem inside defense pill
+              c.beginPath();
+              c.moveTo(sx, sy - 4.4);
+              c.lineTo(sx + 3.8, sy - 2.8);
+              c.lineTo(sx + 3.4, sy + 1.4);
+              c.lineTo(sx, sy + 4.6);
+              c.lineTo(sx - 3.4, sy + 1.4);
+              c.lineTo(sx - 3.8, sy - 2.8);
+              c.closePath();
+              c.fillStyle = '#fbbf24';
+              c.fill();
+              c.fillStyle = '#fef3c7';
+              c.font = '800 8.5px system-ui, -apple-system, sans-serif';
+              c.textAlign = 'left';
+              c.textBaseline = 'middle';
+              c.fillText(defLabelText, pillX + 14, sy + 0.5);
               c.restore();
             }
 
@@ -7226,6 +7301,7 @@ export class Renderer {
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
     const targetAvailRects = [];
+    const nextUnitPlateHitboxes = [];
     let maxUnitPlateOffsetPx = 0;
     let maxPlateOffsetPx = 0;
     for (let i = 0; i < drawSortedPlates.length; i++) {
@@ -7233,10 +7309,19 @@ export class Renderer {
       item.plate.draw(ctx, item.rect.x, item.rect.y, item.shiftDist);
       drawnPlateRects.push(item.rect);
       if (item.plate.kind === 'target_avail') targetAvailRects.push(item.rect);
+      if (item.plate.kind === 'unit_plate' && item.plate.unitMeta) {
+        nextUnitPlateHitboxes.push({
+          ...item.plate.unitMeta,
+          zOrder: item.plate.zOrder || 0,
+          rect: { ...item.rect }
+        });
+      }
       const sd = Number(item.shiftDist || 0);
       if (sd > maxPlateOffsetPx) maxPlateOffsetPx = sd;
       if (item.plate.kind === 'unit_plate' && sd > maxUnitPlateOffsetPx) maxUnitPlateOffsetPx = sd;
     }
+    // Store rendered unit plaque hitboxes sorted top-most Z first for exact plaque-click selection!
+    this._unitPlateHitboxes = nextUnitPlateHitboxes.sort((a, b) => (b.zOrder || 0) - (a.zOrder || 0));
     let targetAvailOverlaps = 0;
     for (let i = 0; i < targetAvailRects.length; i++) {
       for (let j = i + 1; j < targetAvailRects.length; j++) {
@@ -7636,10 +7721,10 @@ export class Renderer {
         if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 5);
         else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
-        ctx.strokeStyle = ft.borderColor || ft.color || '#f59e0b';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = ft.borderColor || ft.color || '#f97316';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
-        ctx.fillStyle = ft.color || '#fde047';
+        ctx.fillStyle = ft.color || '#fff1f2';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(ft.text, sp.x, drawY + 0.5);
@@ -10442,7 +10527,7 @@ export class Renderer {
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd * 0.65 - 1.6 * s,
         size: (2 + Math.random() * 3.2) * Math.sqrt(s),
-        rgb: Math.random() > 0.35 ? '255, 190, 45' : '249, 75, 22',
+        rgb: Math.random() > 0.40 ? '255, 96, 32' : '239, 44, 24',
         life: 360 + Math.random() * 280,
         elapsed: 0
       });

@@ -2006,7 +2006,31 @@ export class GameLoop {
   _resolveAdviceAwareTile(sx, sy, isHover = false) {
     const s = this.state;
     if (!s || !this.renderer) return null;
+    const actMode = s.activeActionMode || 'normal';
+    const isGroundAreaMode =
+      actMode === 'hq_satellite' ||
+      actMode === 'hq_artillery' ||
+      actMode === 'hq_missile' ||
+      actMode === 'smoke' ||
+      actMode === 'paratroop';
+
     const adv = this._getActiveAdviceTarget(s);
+
+    // Direct 2D unit plaque hit-test: clicking (or hovering) a rendered screen unit plaque
+    // ALWAYS selects/targets THAT exact unit — never hijacked by an adjacent 3D mesh underneath!
+    if (!isGroundAreaMode) {
+      const plateHit = this.renderer.pickUnitPlateAt?.(sx, sy, { pad: isHover ? 1 : 3 });
+      if (plateHit && isInBounds(s, plateHit.x, plateHit.y)) {
+        const allowPlate =
+          !adv?.armed ||
+          !adv?.target ||
+          (plateHit.x === adv.target.x && plateHit.y === adv.target.y);
+        if (allowPlate) {
+          return { x: plateHit.x, y: plateHit.y, uid: plateHit.uid, fromPlate: true };
+        }
+      }
+    }
+
     const rayOpts = adv?.armed ? { priorityTile: adv.target } : null;
     const rawTile = this.renderer.screenToMapTile(s, sx, sy, rayOpts);
 
@@ -2552,9 +2576,9 @@ export class GameLoop {
     } else if (attacker.typeId === 'mor') {
       return this.playTacticalRadio('tact2_mortar', { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') {
-      // RC4.3: In tutorials, never play "захожу с кормы!" (`tact2_fpv`); use neutral position strike callout.
-      const useRearDeckLine = isArmorTarget && !this.state?.scenario?.isTutorial;
-      return this.playTacticalRadio(useRearDeckLine ? 'tact2_fpv' : 'tact2_fpv_pos', { unit: attacker, team: 'player', ttlMs });
+      // Neutral combat callout without "с кормы" (fiber uses `tact2_fpv` -> "Оптоволокно в воздухе, веду на цель!", audio `tact2_fpv_pos.mp3`)
+      const fpvClip = attacker.typeId === 'fpv_fiber' ? 'tact2_fpv' : 'tact2_fpv_pos';
+      return this.playTacticalRadio(fpvClip, { unit: attacker, team: 'player', ttlMs });
     } else if (attacker.typeId === 'tnk') {
       return this.playTacticalRadio('tact3_tank_fire', { unit: attacker, team: 'player', ttlMs });
     }
@@ -9430,7 +9454,7 @@ export class GameLoop {
       const route = AIController.planCoreAutoSupplyRoute?.(s, truck, {
         rearSupplyAuto: this.uiState.rearSupplyAuto === true,
         resupplyRadius: 3,
-        maxStops: 4
+        maxStops: Math.max(4, truck.supplyPool ?? truck.resupplyCharges ?? 6)
       }) || planSafeAutoSupplyTurn(s, truck, {
         rearSupplyAuto: this.uiState.rearSupplyAuto === true,
         prevPosByUnit: this._autoBattle?.prevPosByUnit || null,
@@ -9461,6 +9485,7 @@ export class GameLoop {
         if (stop?.move && (stop.move.x !== truck.x || stop.move.y !== truck.y)) {
           // Ensure transit AP for each leg of the multi-stop Tact-5 convoy tour
           truck.ap = Math.max(truck.ap || 0, truck.maxAp || 4);
+          truck.moved = false;
           const startPos = { x: truck.x, y: truck.y };
           let mvRes = UnitManager.moveUnit(s, truck, stop.move.x, stop.move.y, stop.move.path || null);
           if (!mvRes?.ok) {
@@ -9495,7 +9520,12 @@ export class GameLoop {
           break;
         }
 
-        // AoE replenishment at every stop — refills ALL needy friendly squads (incl. FPV) within radius 3!
+        // Skip delivery on pure transit legs so cargo is never burned on road scratches before reaching dry FPVs!
+        if (stop?.isTransitOnly) {
+          continue;
+        }
+
+        // AoE replenishment at every delivery stop — refills ALL needy friendly squads (incl. fpv_fiber/fpv) within radius 3!
         const areaRes = UnitManager.resupplyArea(s, truck, { radius: 3, ignoreAp: true });
         if (areaRes?.ok && areaRes.targets?.length > 0) {
           const deliveredHere = areaRes.resuppliedCount || areaRes.targets.length;

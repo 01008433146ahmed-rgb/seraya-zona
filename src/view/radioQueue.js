@@ -23,8 +23,8 @@ export const RADIO_CLIP_META = Object.freeze({
   tact2_hq_missile:   Object.freeze({ role: 'hq',       allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-КР',              csEn: 'HQ-STRIKE',     ru: 'Пуск крылатой ракеты по узлу обороны. Ждите прилёт!', en: 'Cruise missile away on defensive node. Standby for impact!' }),
   tact2_hq_missile_veh: Object.freeze({ role: 'hq',     allowAt4x: true,  bypassCooldown: true,  critical: false, csRu: 'ШТАБ-КР',              csEn: 'HQ-STRIKE',     ru: 'Пуск крылатой ракеты по бронетехнике. Ждите прилёт!', en: 'Cruise missile away on enemy armor. Standby for impact!' }),
   tact2_mortar:       Object.freeze({ role: 'operator', allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'МИНОМЁТ',              csEn: 'MORTAR',        ru: 'Миномёт, огонь!', en: 'Mortar, fire!' }),
-  tact2_fpv:          Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Дрон пошёл на цель, захожу с кормы!', en: 'Drone inbound on target, diving on rear deck!' }),
-  tact2_fpv_pos:      Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Дрон пошёл на цель, бью по позиции!', en: 'Drone inbound on target, hitting infantry position!' }),
+  tact2_fpv:          Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, audioClipId: 'tact2_fpv_pos', csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Оптоволокно в воздухе, веду на цель!', en: 'Fiber FPV airborne, tracking target!' }),
+  tact2_fpv_pos:      Object.freeze({ role: 'fpv',      allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ОПЕРАТОР ФПВ',         csEn: 'FPV CREW',      ru: 'Дрон пошёл на цель, бью по позиции!', en: 'Drone inbound on target, hitting target position!' }),
   tact3_assault_bldg: Object.freeze({ role: 'assault',  allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'ШТУРМ-1',              csEn: 'STORM-1',       ru: 'В здании! Этажи зачищены, держим периметр.', en: 'Inside the building! Floors clear, holding perimeter.' }),
   tact3_tank_fire:    Object.freeze({ role: 'armor',    allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'БРОНЯ',                csEn: 'ARMOR',         ru: 'Бронебойным, огонь!', en: 'Armor-piercing, fire!' }),
   tact3_sapper_mine:  Object.freeze({ role: 'sapper',   allowAt4x: false, bypassCooldown: false, critical: false, csRu: 'САПЁРЫ',               csEn: 'SAPPERS',       ru: 'Минный заслон взведён, улица перекрыта.', en: 'Anti-armor mines armed, street approach sealed.' }),
@@ -38,7 +38,7 @@ export const RADIO_CLIP_META = Object.freeze({
   demo_s2_mortar:     Object.freeze({ role: 'operator', allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'МИНОМЁТ',              csEn: 'MORTAR',        ru: 'Цель — опорный пункт в высотке! Заряжай... Выстрел!', en: 'Target strongpoint in the high-rise! Load shell... Shot out!' }),
   demo_s3_tank:       Object.freeze({ role: 'armor',    allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'БРОНЯ',                csEn: 'ARMOR',         ru: 'На проспекте! Вижу технику противника по прямой — огонь!', en: 'On the avenue! Hostile vehicle dead ahead — main gun fire!' }),
   demo_s4_supply:     Object.freeze({ role: 'supply',   allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ТЫЛ / ПТРК',           csEn: 'SUPPLY / ATGM', ru: 'Закрепились на перекрёстке! Принимаем ящики БК с грузовика — ПТУР, пуск!', en: 'Crossroads secured! Offloading ammo crates from the truck — missile away!' }),
-  demo_s5_fpv_in:     Object.freeze({ role: 'fpv',      allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ФПВ-УДАР',             csEn: 'FPV-STRIKE',    ru: 'Цель танк! Заходи с кормы под решётку башни... Есть захват!', en: 'Target tank! Dive from the rear under the turret cage... Target locked!' }),
+  demo_s5_fpv_in:     Object.freeze({ role: 'fpv',      allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ФПВ-УДАР',             csEn: 'FPV-STRIKE',    ru: 'Цель танк! Борт на курсе, захожу на удар... Есть захват!', en: 'Target tank! Drone on course, closing for strike... Target locked!' }),
   demo_s5_bda:        Object.freeze({ role: 'recon',    allowAt4x: true,  bypassCooldown: true,  critical: true,  csRu: 'ОБЪЕКТИВНЫЙ КОНТРОЛЬ', csEn: 'RECON BDA',     ru: 'Детонация боекомплекта. Цель уничтожена!', en: 'Ammunition cook-off confirmed. Target destroyed!' })
 });
 
@@ -286,7 +286,8 @@ export class RadioQueue {
     if (!m) return false;
     const now = this._nowMs();
     const safeLang = lang === 'en' ? 'en' : 'ru';
-    const url = `./assets/audio/radio/${safeLang}/${clipId}.mp3`;
+    const audioClipId = m.audioClipId || clipId;
+    const url = `./assets/audio/radio/${safeLang}/${audioClipId}.mp3`;
     const callsign = safeLang === 'en' ? m.csEn : m.csRu;
     const text = stripDuplicateRadioPrefix(callsign, safeLang === 'en' ? m.en : m.ru);
 

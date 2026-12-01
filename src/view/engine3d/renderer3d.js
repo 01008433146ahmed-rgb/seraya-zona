@@ -4996,21 +4996,31 @@ export class Renderer3D {
     this._lastNeutralBeaconsDrawn = 0;
     if (!flyStep.staged && !uiState.isPanorama && Array.isArray(state.grid)) {
       const drawnStrongholdKeys = new Set();
-      const resolveOccSide = (gx, gy) => {
+      const resolveOccInfo = (gx, gy) => {
         const occ = getUnitAt(state, gx, gy);
-        if (!occ || !occ.alive || occ.embarkedInId != null || activeGhostUids.has(occ.uid)) return 'neutral';
-        if (occ.team === 'player') return 'ally';
+        if (!occ || !occ.alive || occ.embarkedInId != null || activeGhostUids.has(occ.uid)) {
+          return { side: 'neutral', exhaustedAlly: false };
+        }
+        if (occ.team === 'player') {
+          const isSelOcc = state.selectedUnitId === occ.uid;
+          const isTurnDone = !isSelOcc && Boolean(occ.acted || (occ.ap || 0) <= 0);
+          return { side: 'ally', exhaustedAlly: isTurnDone };
+        }
         const visEnemy = revealAll || occ.spotted || (fog?.[gy]?.[gx] === 0 && occ.concealedFor?.player !== true);
-        return visEnemy ? 'enemy' : 'neutral';
+        return { side: visEnemy ? 'enemy' : 'neutral', exhaustedAlly: false };
       };
-      const drawStronghold3d = (gx, gy, side, roofWorldY, beaconOx = 0, beaconOz = 0) => {
+      const drawStronghold3d = (gx, gy, occInfo, roofWorldY, beaconOx = 0, beaconOz = 0) => {
+        const side = typeof occInfo === 'string' ? occInfo : occInfo.side;
+        const exhaustedAlly = typeof occInfo === 'object' && Boolean(occInfo.exhaustedAlly);
         const [swx, swy, swz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
         if (!frustumIntersectsSphere(this.camera.frustum, swx, swy + 1.0, swz, 2.8)) return;
         const perimBuf = this.cache._map.get(`gar:perim:${side}`);
         const beaconBuf = this.cache._map.get(`gar:beacon:${side}`);
         const pulse = side === 'neutral' ? 0.14 : (0.78 + 0.22 * Math.sin(timeSec * 4.2 + gx * 0.7 + gy * 1.1));
         gl.uniform1f(P.u.uEmissive, pulse);
-        if (perimBuf && perimBuf.count > 0) {
+        // Suppress bright cyan ground/rooftop perimeter glow under turn-ended non-selected allies so exhausted
+        // units on Turn 2+ don't sit inside a confusing blue glow (real defense status uses unified amber shield).
+        if (perimBuf && perimBuf.count > 0 && !exhaustedAlly) {
           gl.enable(gl.POLYGON_OFFSET_FILL);
           gl.polygonOffset(-2.0, -2.0);
           const pMat = mat4TRS(swx, swy + 0.045, swz, 0, 0, 0, 1, 1, 1);
@@ -5049,12 +5059,12 @@ export class Renderer3D {
         if (!revealAll && fog?.[b.gy]?.[b.gx] === 1) continue;
         const bTile = getTile(state, b.gx, b.gy);
         if (!bTile || bTile.type !== 'building') continue;
-        const side = resolveOccSide(b.gx, b.gy);
+        const occInfo = resolveOccInfo(b.gx, b.gy);
         const anchor = getBuildingGarrisonAnchor3D(bTile, b.gx, b.gy, state?.scenarioId);
         const bCut = b.currentCut || 0;
         const roofY = b.wy + lerp(anchor.y || b.fullHeight, BUILDING_CUTAWAY_HEIGHT + 0.02, bCut);
         drawnStrongholdKeys.add(`${b.gx},${b.gy}`);
-        drawStronghold3d(b.gx, b.gy, side, roofY, (anchor.ox || 0) * 0.65, (anchor.oz || 0) * 0.65);
+        drawStronghold3d(b.gx, b.gy, occInfo, roofY, (anchor.ox || 0) * 0.65, (anchor.oz || 0) * 0.65);
       }
 
       // 2) Fortified district / Strongpoint bunkers (`bunker` tiles & enemy `hq_bunker` / `for` nodes)
@@ -5068,10 +5078,10 @@ export class Renderer3D {
           if (occ && occ.alive && occ.team === 'player' && occ.typeId === 'hq_bunker') continue;
           const isHqNode = Boolean(occ && occ.alive && (occ.typeId === 'hq_bunker' || occ.typeId === 'for'));
           if (tl?.type !== 'bunker' && !isHqNode) continue;
-          const side = resolveOccSide(gx, gy);
+          const occInfo = resolveOccInfo(gx, gy);
           const [, swy] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
           drawnStrongholdKeys.add(`${gx},${gy}`);
-          drawStronghold3d(gx, gy, side, swy + (isHqNode ? 0.72 : 0.44), 0.18, -0.18);
+          drawStronghold3d(gx, gy, occInfo, swy + (isHqNode ? 0.72 : 0.44), 0.18, -0.18);
         }
       }
       gl.uniform1f(P.u.uEmissive, 0.0);
@@ -5641,8 +5651,8 @@ export class Renderer3D {
       const p = clamp(fx.elapsed / Math.max(1, fx.duration), 0, 1);
       if (fx.kind === 'explosion' && p < 0.72) {
         const [wx, wy, wz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
-        const fade = (1 - p / 0.72) * 2.2;
-        out.push({ x: wx, y: wy + 1.15, z: wz, r: 9.5, cr: 1.45 * fade, cg: 0.68 * fade, cb: 0.18 * fade });
+        const fade = (1 - p / 0.72) * 2.1;
+        out.push({ x: wx, y: wy + 1.15, z: wz, r: 9.5, cr: 1.55 * fade, cg: 0.42 * fade, cb: 0.10 * fade });
       } else if (fx.kind === 'muzzle_flash') {
         const [wx, wy, wz] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
         const fade = (1 - p) * 1.9;
@@ -6006,8 +6016,8 @@ export class Renderer3D {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.depthMask(false);
           gl.uniform1f(P.u.uAlpha, clamp((1 - p) * 0.58, 0, 0.6));
-          gl.uniform1f(P.u.uEmissive, p < 0.16 ? 0.55 : 0.06);
-          gl.uniform3f(P.u.uTint, p < 0.16 ? 0.96 : 0.56, p < 0.16 ? 0.72 : 0.50, p < 0.16 ? 0.38 : 0.42);
+          gl.uniform1f(P.u.uEmissive, p < 0.16 ? 0.58 : 0.06);
+          gl.uniform3f(P.u.uTint, p < 0.16 ? 1.0 : 0.54, p < 0.16 ? 0.36 : 0.46, p < 0.16 ? 0.12 : 0.40);
           gl.drawArrays(gl.TRIANGLES, 0, ring.count);
           gl.depthMask(true);
           gl.disable(gl.BLEND);

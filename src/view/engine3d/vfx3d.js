@@ -175,21 +175,21 @@ export class VfxSystem3D {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
     this.addGroundScorch(x, y, z, 1.05 * s);
 
-    // 1. Blinding 0.09s core flash (HDR Bloom trigger!)
+    // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
     this._pushParticle({
       x, y: y + 0.42 * s, z,
       vx: 0, vy: 0.4, vz: 0,
       drag: 2.0, grav: 0,
-      age: 0, life: 0.12,
-      size0: 1.25 * s, size1: 2.45 * s,
+      age: 0, life: 0.11,
+      size0: 1.05 * s, size1: 2.05 * s,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.97, b0: 0.85,
-      r1: 1.0, g1: 0.60, b1: 0.16,
-      a0: 1.0, a1: 0.0
+      r0: 1.0, g0: 0.70, b0: 0.34,
+      r1: 0.96, g1: 0.22, b1: 0.06,
+      a0: 0.96, a1: 0.0
     });
 
-    // 2. Ragged incandescent flame tongues (quickly collapsing into soot)
+    // 2. Ragged fiery red-orange flame tongues (quickly collapsing into dark soot)
     const fireCount = turretCookoff ? 9 : 6;
     for (let i = 0; i < fireCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
@@ -202,14 +202,14 @@ export class VfxSystem3D {
         vy: (1.5 + this._rnd() * 2.6) * s,
         vz: Math.sin(ang) * spd,
         drag: 2.4, grav: -0.6,
-        age: 0, life: 0.32 + this._rnd() * 0.28,
-        size0: (0.55 + this._rnd() * 0.35) * s,
-        size1: (1.45 + this._rnd() * 0.65) * s,
+        age: 0, life: 0.30 + this._rnd() * 0.26,
+        size0: (0.50 + this._rnd() * 0.32) * s,
+        size1: (1.35 + this._rnd() * 0.60) * s,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.5,
         quad: 1, additive: true, ribbon: false,
-        r0: 1.0, g0: 0.82, b0: 0.32,
-        r1: 0.85, g1: 0.22, b1: 0.04,
-        a0: 0.96, a1: 0.0
+        r0: 1.0, g0: 0.42, b0: 0.10,
+        r1: 0.82, g1: 0.12, b1: 0.03,
+        a0: 0.94, a1: 0.0
       });
     }
 
@@ -279,8 +279,8 @@ export class VfxSystem3D {
         size0: 0.055 * s, size1: 0.024 * s,
         rot: 0, vrot: 0,
         quad: 3, additive: true, ribbon: true, ribbonLen: 0.068,
-        r0: 1.0, g0: 0.92, b0: 0.55,
-        r1: 1.0, g1: 0.34, b1: 0.06,
+        r0: 1.0, g0: 0.56, b0: 0.16,
+        r1: 0.94, g1: 0.18, b1: 0.04,
         a0: 1.0, a1: 0.0
       });
     }

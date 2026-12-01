@@ -4038,12 +4038,10 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
   const oppTeam = getOppTeam(team);
   const truckUid = getUid(truck);
   const resupplyRadius = opts.resupplyRadius ?? 3;
-  const maxStops = Math.max(
+  const poolLimit = typeof truckPool === 'number' ? truckPool : 6;
+  const baseMaxDeliveryStops = Math.max(
     1,
-    Math.min(
-      Number(opts.maxStops) || 4,
-      typeof truckPool === 'number' ? truckPool : 4
-    )
+    Math.min(Number(opts.maxStops) || poolLimit, poolLimit)
   );
 
   const ownUnits = getAliveUnits(state, team);
@@ -4073,6 +4071,8 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
     }
     return false;
   };
+  const isDryFpvEntry = (e) =>
+    Boolean(e && e.prio?.tier === 0 && (e.unit.typeId === 'fpv_fiber' || e.unit.typeId === 'fpv'));
 
   const origX = truck.x;
   const origY = truck.y;
@@ -4081,10 +4081,16 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
   let simX = origX;
   let simY = origY;
   let remainingSet = remaining.slice();
+  let deliveryStops = 0;
 
   try {
     let legGuard = 0;
-    while (remainingSet.length > 0 && stops.length < maxStops && legGuard++ < 6) {
+    const maxLegs = 12;
+    while (remainingSet.length > 0 && deliveryStops < poolLimit && legGuard++ < maxLegs) {
+      const hasDryFpvLeft = remainingSet.some(isDryFpvEntry);
+      // Do NOT stop at baseMaxDeliveryStops while any dry FPV (`fpv_fiber`/`fpv`) still needs ammo & cargo remains!
+      if (deliveryStops >= baseMaxDeliveryStops && !hasDryFpvLeft) break;
+
       remainingSet.sort(
         (a, b) =>
           (a.prio.tier - b.prio.tier) ||
@@ -4093,18 +4099,29 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
           (a.uid - b.uid)
       );
 
-      // If any needy squads are already in AoE radius right here, deliver first before moving to the next cluster!
+      // If needy squads are already in AoE radius right here, deliver first UNLESS a dry FPV waits elsewhere
+      // and current radius only holds low-priority HP scratches (prevent wasting last cargo charge before FPV!).
       const inRangeHere = remainingSet.filter((e) => manhattanDist(simX, simY, e.unit.x, e.unit.y) <= resupplyRadius);
       if (inRangeHere.length > 0) {
-        const coveredHereUids = new Set(inRangeHere.map((e) => e.uid));
-        stops.push({
-          move: null,
-          toX: simX,
-          toY: simY,
-          coverUids: [...coveredHereUids]
-        });
-        remainingSet = remainingSet.filter((e) => !coveredHereUids.has(e.uid));
-        if (remainingSet.length === 0 || stops.length >= maxStops) break;
+        const hereHasCritical = inRangeHere.some((e) => e.prio.tier <= 1);
+        const dryFpvOutsideHere = remainingSet.some(
+          (e) => isDryFpvEntry(e) && manhattanDist(simX, simY, e.unit.x, e.unit.y) > resupplyRadius
+        );
+        const canSpareStopHere = !dryFpvOutsideHere || hereHasCritical || (poolLimit - deliveryStops > 1);
+        if (canSpareStopHere) {
+          const coveredHereUids = new Set(inRangeHere.map((e) => e.uid));
+          stops.push({
+            move: null,
+            toX: simX,
+            toY: simY,
+            coverUids: [...coveredHereUids],
+            isTransitOnly: false
+          });
+          deliveryStops++;
+          remainingSet = remainingSet.filter((e) => !coveredHereUids.has(e.uid));
+          if (remainingSet.length === 0 || deliveryStops >= poolLimit) break;
+          if (deliveryStops >= baseMaxDeliveryStops && !remainingSet.some(isDryFpvEntry)) break;
+        }
       }
 
       // Compute reachable move candidates from simulated current stop `(simX, simY)`
@@ -4145,23 +4162,29 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
       const lead = remainingSet[0];
       const topTier = lead.prio.tier;
       const hasHighPrio = topTier <= 1;
+      const dryFpvWaiting = remainingSet.some(isDryFpvEntry);
 
-      const pickStop = (cands) => {
+      const pickStop = (cands, requireDryFpv = false) => {
         let best = null;
         let bestScore = -1e9;
         for (let i = 0; i < cands.length; i++) {
           const c = cands[i];
           const cov = remainingSet.filter((e) => manhattanDist(c.x, c.y, e.unit.x, e.unit.y) <= resupplyRadius);
           if (cov.length === 0) continue;
+          const coversDryFpv = cov.some(isDryFpvEntry);
+          if (requireDryFpv && !coversDryFpv) continue;
+          // When dry FPV is waiting and only 1 cargo charge remains, never burn that charge on non-FPV scratches!
+          if (dryFpvWaiting && !coversDryFpv && (poolLimit - deliveryStops <= 1)) continue;
           let prioSum = 0;
           let coversLead = false;
           for (let ci = 0; ci < cov.length; ci++) {
             const it = cov[ci];
             if (it.uid === lead.uid) coversLead = true;
             const isFpv = it.unit.typeId === 'fpv_fiber' || it.unit.typeId === 'fpv';
-            prioSum += (4 - it.prio.tier) * 180 + (isFpv ? 140 : 0);
+            prioSum += (4 - it.prio.tier) * 180 + (isFpv ? 220 : 0);
           }
           const score =
+            (coversDryFpv ? 900 : 0) +
             (coversLead ? 520 : 0) +
             prioSum +
             cov.length * 130 +
@@ -4176,10 +4199,17 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
         return best;
       };
 
+      // Strictly prioritize delivering to any reachable dry FPV (`fpv_fiber`/`fpv`) first!
+      const dryFpvDelivery = dryFpvWaiting
+        ? (pickStop(safeCandidates, true) || pickStop(passableCandidates, true) || pickStop(urgentCandidates, true))
+        : null;
+
+      // Only accept a non-FPV stop if no dry FPV is currently waiting OR we have spare cargo AND this stop covers critical units
       const delivery =
-        pickStop(safeCandidates) ||
-        pickStop(passableCandidates) ||
-        (hasHighPrio ? pickStop(urgentCandidates) : null);
+        dryFpvDelivery ||
+        (!dryFpvWaiting
+          ? (pickStop(safeCandidates, false) || pickStop(passableCandidates, false) || (hasHighPrio ? pickStop(urgentCandidates, false) : null))
+          : null);
 
       if (delivery) {
         const mv = _normalizeTruckMovePath(state, truck, delivery.cand);
@@ -4188,15 +4218,18 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
           move: mv,
           toX: mv.x,
           toY: mv.y,
-          coverUids: [...covUids]
+          coverUids: [...covUids],
+          isTransitOnly: false
         });
+        deliveryStops++;
         simX = mv.x;
         simY = mv.y;
         remainingSet = remainingSet.filter((e) => !covUids.has(e.uid));
         continue;
       }
 
-      // Otherwise drive an approach leg toward the highest-priority remaining needy squad (e.g. far-flank FPV!)
+      // Otherwise drive an approach/transit leg toward the highest-priority remaining needy squad (e.g. far-flank fpv_fiber!)
+      // Transit legs do NOT consume deliveryStops or truckPool!
       const W = state.width || 18;
       let approached = false;
       for (let ri = 0; ri < remainingSet.length; ri++) {
@@ -4228,16 +4261,24 @@ export function planCoreAutoSupplyRoute(state, truck, opts = {}) {
         if (app) {
           const mv = _normalizeTruckMovePath(state, truck, app);
           const covOnWay = remainingSet.filter((e) => manhattanDist(mv.x, mv.y, e.unit.x, e.unit.y) <= resupplyRadius);
-          const covUids = new Set(covOnWay.map((e) => e.uid));
+          const covHasDryFpv = covOnWay.some(isDryFpvEntry);
+          const deliverOnWay =
+            covOnWay.length > 0 &&
+            (!dryFpvWaiting || covHasDryFpv || (covOnWay.some((e) => e.prio.tier <= 1) && (poolLimit - deliveryStops > 1)));
+          const covUids = deliverOnWay ? new Set(covOnWay.map((e) => e.uid)) : new Set();
           stops.push({
             move: mv,
             toX: mv.x,
             toY: mv.y,
-            coverUids: [...covUids]
+            coverUids: [...covUids],
+            isTransitOnly: !deliverOnWay
           });
+          if (deliverOnWay) {
+            deliveryStops++;
+            remainingSet = remainingSet.filter((e) => !covUids.has(e.uid));
+          }
           simX = mv.x;
           simY = mv.y;
-          remainingSet = remainingSet.filter((e) => !covUids.has(e.uid));
           approached = true;
           break;
         }
