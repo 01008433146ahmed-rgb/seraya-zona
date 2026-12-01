@@ -105,6 +105,7 @@ function createEmptyQueue(turn, team = 'enemy') {
     stepCount: 0,
     hqSatelliteUsed: false,
     hqStrikeUsed: false,
+    hqSupportUsedThisTurn: false,
     processedRecon: [],
     processedEw: [],
     processedFire: [],
@@ -600,12 +601,20 @@ function runStage0(state, q, diff) {
   if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
   const team = q.team || 'enemy';
 
-  if (diff.usesHqSupport && !q.hqSatelliteUsed && CombatSystem.canUseHqSupport(state, team, 'hq_satellite')) {
+  if (
+    diff.usesHqSupport &&
+    !q.hqSupportUsedThisTurn &&
+    (q.summary?.hqCount || 0) < 1 &&
+    !q.hqSatelliteUsed &&
+    CombatSystem.canUseHqSupport(state, team, 'hq_satellite')
+  ) {
     q.hqSatelliteUsed = true;
     const coord = chooseReconCoordinates(state, team, null, 4);
     if (coord) {
       const res = CombatSystem.executeHqSupport(state, team, 'hq_satellite', coord.x, coord.y);
       if (res?.ok) {
+        q.hqSupportUsedThisTurn = true;
+        q.hqStrikeUsed = true;
         q.summary.hqCount += 1;
         return {
           type: 'hq',
@@ -712,13 +721,21 @@ function runStage1(state, q, diff) {
     if (u && u.alive && u.team === team && u.embarkedInId == null) ownUnits.push(u);
   }
 
-  if (diff.usesHqSupport && !q.hqStrikeUsed && knownOpps.length > 0) {
+  if (
+    diff.usesHqSupport &&
+    !q.hqSupportUsedThisTurn &&
+    (q.summary?.hqCount || 0) < 1 &&
+    !q.hqStrikeUsed &&
+    knownOpps.length > 0
+  ) {
     if (CombatSystem.canUseHqSupport(state, team, 'hq_missile')) {
       const missileTarget = chooseHqMissileTarget(state, knownOpps, team);
       if (missileTarget) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_missile', missileTarget.x, missileTarget.y);
         if (res?.ok) {
+          q.hqSupportUsedThisTurn = true;
+          q.hqSatelliteUsed = true;
           q.summary.hqCount += 1;
           return {
             type: 'hq',
@@ -735,12 +752,14 @@ function runStage1(state, q, diff) {
         }
       }
     }
-    if (CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
+    if (!q.hqSupportUsedThisTurn && (q.summary?.hqCount || 0) < 1 && CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
       const artyTarget = chooseHqArtilleryTarget(state, knownOpps, team);
       if (artyTarget) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_artillery', artyTarget.x, artyTarget.y);
         if (res?.ok) {
+          q.hqSupportUsedThisTurn = true;
+          q.hqSatelliteUsed = true;
           q.summary.hqCount += 1;
           return {
             type: 'hq',

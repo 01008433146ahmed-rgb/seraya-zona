@@ -95,7 +95,7 @@ function createSatReconUnit() {
 
   return {
     group,
-    duration: 2.45,
+    duration: 2.0,
     isRecon: true,
     positionPreset: 'vehicle',
     orbitTarget: new THREE.Vector3(0, 0.5, -34),

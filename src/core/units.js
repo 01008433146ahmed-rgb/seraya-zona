@@ -2783,6 +2783,132 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
 }
 
 /**
+ * Area-of-Effect (AoE) Resupply: replenishes ALL needy friendly squads within `radius` around `truckUnit`
+ * in a single action (spending 1 AP and 1 cargo charge total per AoE delivery).
+ */
+export function resupplyArea(state, truckUnit, opts = {}) {
+  const empty = (reasonKey) => ({
+    ok: false,
+    reasonKey,
+    targets: [],
+    resuppliedCount: 0,
+    totalAmmoRestored: 0,
+    totalBatteryRestored: 0,
+    totalHpRestored: 0
+  });
+
+  if (!state || !truckUnit?.alive) return empty('hud.select_unit');
+  const truckType = getUnitType(truckUnit.typeId);
+  if (!truckType || (truckType.id !== 'supply_truck' && !truckType.abilities?.includes('resupply'))) {
+    return empty('hud.mode_resupply');
+  }
+  const apCost = opts.ignoreAp ? 0 : (GAME_CONSTANTS.RESUPPLY_AP_COST || 1);
+  if ((truckUnit.ap || 0) < apCost) {
+    return empty('hud.mode_resupply');
+  }
+  const remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  if (typeof remPool === 'number' && remPool <= 0) {
+    return empty('hud.no_ammo');
+  }
+
+  const radius = Math.max(1, Number(opts.radius) || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2);
+  const allies = getAliveUnits(state, truckUnit.team).filter((u) => {
+    if (!u || !u.alive || u.uid === truckUnit.uid || u.embarkedInId != null) return false;
+    if (u.typeId === 'supply_truck') return false;
+    const def = getUnitType(u.typeId);
+    if (!def || def.staticObj) return false;
+    return manhattanDist(truckUnit.x, truckUnit.y, u.x, u.y) <= radius;
+  });
+
+  const targets = [];
+  let totalAmmoRestored = 0;
+  let totalBatteryRestored = 0;
+  let totalHpRestored = 0;
+
+  for (let i = 0; i < allies.length; i++) {
+    const targetUnit = allies[i];
+    let ammoRestored = 0;
+    let batteryRestored = 0;
+    let hpRestored = 0;
+    let unbogged = false;
+    let woundedEvacuated = false;
+    let supplyRestored = false;
+
+    if (targetUnit.maxAmmo !== null && targetUnit.maxAmmo !== undefined && targetUnit.ammo < targetUnit.maxAmmo) {
+      ammoRestored = targetUnit.maxAmmo - targetUnit.ammo;
+      targetUnit.ammo = targetUnit.maxAmmo;
+    }
+    if (targetUnit.maxBattery !== null && targetUnit.maxBattery !== undefined && targetUnit.battery < targetUnit.maxBattery) {
+      batteryRestored = targetUnit.maxBattery - targetUnit.battery;
+      targetUnit.battery = targetUnit.maxBattery;
+    }
+    if (targetUnit.status === 'immobilized') {
+      targetUnit.status = targetUnit.inSupply ? 'combat_ready' : 'out_of_supply';
+      delete targetUnit._recoverTurn;
+      unbogged = true;
+    }
+    if (targetUnit.status === 'out_of_supply' || targetUnit.status === 'exhausted') {
+      targetUnit.inSupply = true;
+      targetUnit.outOfSupplyTurns = 0;
+      targetUnit.status = 'combat_ready';
+      supplyRestored = true;
+    }
+    if (targetUnit.hasWounded) {
+      woundedEvacuated = evacuateWounded(state, targetUnit, 'supply_truck').ok;
+    }
+    if (targetUnit.maxHp > 0 && (targetUnit.hp || 0) < targetUnit.maxHp) {
+      const repairAmt = Math.max(15, Math.round(targetUnit.maxHp * 0.25));
+      const nextHp = Math.min(targetUnit.maxHp, (targetUnit.hp || 0) + repairAmt);
+      hpRestored = Math.max(0, nextHp - (targetUnit.hp || 0));
+      targetUnit.hp = nextHp;
+    }
+
+    if (ammoRestored > 0 || batteryRestored > 0 || hpRestored > 0 || unbogged || woundedEvacuated || supplyRestored) {
+      totalAmmoRestored += ammoRestored;
+      totalBatteryRestored += batteryRestored;
+      totalHpRestored += hpRestored;
+      targets.push({
+        uid: targetUnit.uid,
+        x: targetUnit.x,
+        y: targetUnit.y,
+        ammoRestored,
+        batteryRestored,
+        hpRestored,
+        unbogged,
+        woundedEvacuated,
+        supplyRestored
+      });
+    }
+  }
+
+  if (targets.length === 0) {
+    return empty('hud.supply_ok');
+  }
+
+  truckUnit.ap = Math.max(0, (truckUnit.ap || 0) - apCost);
+  truckUnit.acted = true;
+  truckUnit.didActionThisTurn = true;
+  if (typeof remPool === 'number') {
+    const nextPool = Math.max(0, remPool - 1);
+    truckUnit.supplyPool = nextPool;
+    truckUnit.resupplyCharges = nextPool;
+  }
+  if (state.stats) {
+    state.stats.resupplies = (state.stats.resupplies || 0) + targets.length;
+  }
+
+  return {
+    ok: true,
+    reasonKey: null,
+    targets,
+    resuppliedCount: targets.length,
+    totalAmmoRestored,
+    totalBatteryRestored,
+    totalHpRestored
+  };
+}
+
+/**
  * Award XP to unit, track kills, promote veteranRank, and unlock role-appropriate traits.
  * @param {object} state
  * @param {object} unit
@@ -3559,6 +3685,7 @@ export function startTeamTurn(state, team) {
 
   // Update supply connectivity first so AP and battery logic see current inSupply
   MapEngine.updateSupplyLines(state, team);
+  state.lastTurnDamageEvents = [];
 
   const teamUnits = getAliveUnits(state, team);
   for (const unit of teamUnits) {
@@ -3574,6 +3701,15 @@ export function startTeamTurn(state, team) {
           unit.hp = Math.max(0, unit.hp - bleed);
           unit.hasWounded = false;
           unit.woundedTimer = 0;
+          state.lastTurnDamageEvents.push({
+            type: 'damage',
+            x: unit.x,
+            y: unit.y,
+            amount: bleed,
+            killed: unit.hp <= 0,
+            targetId: unit.uid,
+            reason: 'wounded_bleed'
+          });
           if (state.stats) {
             state.stats.woundedLost = (state.stats.woundedLost || 0) + 1;
           }
@@ -4382,6 +4518,7 @@ export const UnitManager = Object.freeze({
   embarkUnit,
   disembarkUnit,
   resupplyUnit,
+  resupplyArea,
   awardXp,
   executeDrill,
   advanceBridgeheadStage,

@@ -1054,16 +1054,16 @@ export class TacticalCamera3D {
       };
 
       let lo = 36.5;
-      let hi = 72.0;
+      let hi = MAX_TACTICAL_DIST;
       if (!fitsAtDist(lo)) {
-        for (let iter = 0; iter < 14; iter++) {
+        for (let iter = 0; iter < 16; iter++) {
           const mid = (lo + hi) * 0.5;
           if (fitsAtDist(mid)) hi = mid;
           else lo = mid;
         }
         lo = hi;
       }
-      const steppeDist = clamp(lo * 1.03, 36.5, 74.0);
+      const steppeDist = clamp(lo * 1.03, 36.5, MAX_TACTICAL_DIST);
       const steppePitch = steppePitchForDist(steppeDist);
 
       this.homeTargetGx = targetGx;
@@ -1089,18 +1089,93 @@ export class TacticalCamera3D {
 
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
-    const overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
-    this.homeTargetGx = pose.targetGx;
-    this.homeTargetGy = pose.targetGy;
+    let overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
+    let targetGx = pose.targetGx;
+    let targetGy = pose.targetGy;
+    let targetPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical view behind friendly troops!
+
+    // Item 7: On maximum difficulty (`minority`), guarantee 100% of starting player troops fit cleanly
+    // inside the viewport via exact world-to-screen binary search!
+    if (state?.operationDifficulty === 'minority') {
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const S = TILE_WORLD_SIZE;
+      const friendly = (Array.isArray(state.units) ? state.units : []).filter(
+        (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.x >= 0 && u.y >= 0 && u.x < w && u.y < h
+      );
+      if (friendly.length > 0) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        const armyPts = [];
+        for (let i = 0; i < friendly.length; i++) {
+          const u = friendly[i];
+          if (u.x < minX) minX = u.x;
+          if (u.x > maxX) maxX = u.x;
+          if (u.y < minY) minY = u.y;
+          if (u.y > maxY) maxY = u.y;
+          const uElev = state.elevation?.[u.y]?.[u.x] ?? state.grid?.[u.y]?.[u.x]?.elevation ?? 0;
+          const [wx, wy, wz] = tileToWorld3D(u.x, u.y, uElev);
+          armyPts.push(
+            [wx, wy + 0.45, wz],
+            [wx - S * 0.42, wy + 0.35, wz],
+            [wx + S * 0.42, wy + 0.35, wz],
+            [wx, wy + 1.15, wz - S * 0.32],
+            [wx, wy + 0.15, wz + S * 0.38]
+          );
+        }
+        targetGx = clamp((minX + maxX) * 0.5, 2.0, Math.max(2.0, w - 3.0));
+        targetGy = clamp((minY + maxY) * 0.5 - 0.85, 2.0, Math.max(2.0, h - 3.0));
+        const gxI = clamp(Math.round(targetGx), 0, w - 1);
+        const gyI = clamp(Math.round(targetGy), 0, h - 1);
+        const cElev = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+        const [rawCx, rawCy, rawCz] = tileToWorld3D(targetGx, targetGy, cElev);
+        const safeBox = {
+          minX: Math.max(44, vw * 0.06),
+          maxX: vw - Math.max(44, vw * 0.06),
+          minY: Math.max(54, vh * 0.08),
+          maxY: vh - Math.max(88, vh * 0.13)
+        };
+        const fitsAll = (candDist) => {
+          const candPitch = computeZoomLinkedPitch(candDist);
+          const saved = { gx: this.goalX, gy: this.goalY, gz: this.goalZ, gw: this.goalYaw, gp: this.goalPitch, gd: this.goalDistance };
+          this.goalX = rawCx;
+          this.goalY = rawCy * 0.4;
+          this.goalZ = rawCz;
+          this.goalYaw = pose.yaw;
+          this.goalPitch = candPitch;
+          this.goalDistance = candDist;
+          this.clampGoalToBattlefield(w, h, vw, vh);
+          const cx = this.goalX, cy = this.goalY, cz = this.goalZ;
+          this.goalX = saved.gx; this.goalY = saved.gy; this.goalZ = saved.gz;
+          this.goalYaw = saved.gw; this.goalPitch = saved.gp; this.goalDistance = saved.gd;
+          return this._allWorldPointsFitInHud(armyPts, cx, cy, cz, pose.yaw, candPitch, candDist, vw, vh, safeBox);
+        };
+        let lo = Math.max(overviewDist, 36.0);
+        let hi = MAX_TACTICAL_DIST;
+        if (!fitsAll(lo)) {
+          for (let iter = 0; iter < 16; iter++) {
+            const mid = (lo + hi) * 0.5;
+            if (fitsAll(mid)) hi = mid;
+            else lo = mid;
+          }
+          lo = hi;
+        }
+        overviewDist = clamp(lo * 1.04, 36.0, MAX_TACTICAL_DIST);
+        targetPitch = computeZoomLinkedPitch(overviewDist);
+      }
+    }
+
+    this.homeTargetGx = targetGx;
+    this.homeTargetGy = targetGy;
     this.homeElev = pose.elev || 0.4;
     this.homeYaw = pose.yaw;
-    this.homePitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical view behind friendly troops!
+    this.homePitch = targetPitch;
     this.homeDistance = overviewDist;
 
     this.goalYaw = this.homeYaw;
     this.goalPitch = this.homePitch;
     this.goalDistance = this.homeDistance;
-    this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, immediate);
+    this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+    if (immediate) this.snapToGoal(viewportW, viewportH);
     return {
       targetGx: this.homeTargetGx,
       targetGy: this.homeTargetGy,
@@ -1582,13 +1657,16 @@ export class TacticalCamera3D {
     }
     this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
     const dt = clamp(dtSec || 0.016, 0.001, 0.08);
-    const lambda = 11.5;
-    this.targetX = damp(this.targetX, this.goalX, lambda, dt);
-    this.targetY = damp(this.targetY, this.goalY, lambda, dt);
-    this.targetZ = damp(this.targetZ, this.goalZ, lambda, dt);
-    this.yaw = dampAngle(this.yaw, this.goalYaw, lambda, dt);
-    this.pitch = damp(this.pitch, this.goalPitch, lambda, dt);
-    this.distance = damp(this.distance, this.goalDistance, lambda, dt);
+    // Smooth wargame camera damping (eliminates abrupt snap-jerks on FPV switch & combat tracking)
+    const posLambda = 6.8;
+    const angleLambda = 8.4;
+    const distLambda = 7.4;
+    this.targetX = damp(this.targetX, this.goalX, posLambda, dt);
+    this.targetY = damp(this.targetY, this.goalY, posLambda, dt);
+    this.targetZ = damp(this.targetZ, this.goalZ, posLambda, dt);
+    this.yaw = dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
+    this.pitch = damp(this.pitch, this.goalPitch, angleLambda, dt);
+    this.distance = damp(this.distance, this.goalDistance, distLambda, dt);
 
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);

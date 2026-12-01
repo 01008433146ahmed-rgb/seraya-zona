@@ -50,7 +50,7 @@ import './units/sat_recon.js';
 
 const MIN_RUN_SEC = 2.5;
 const MAX_RUN_SEC = 3.5;
-const MIN_RECON_SEC = 2.2;
+const MIN_RECON_SEC = 1.75;
 const MAX_RECON_SEC = 2.8;
 const TARGET_PREP_SEC = 0.35;
 const FADE_OUT_MS = 220;

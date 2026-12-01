@@ -749,10 +749,15 @@ export class GameLoop {
     } else {
       this._playMatchStartRadio();
     }
-    // Focus camera squarely on the starting Turn 1 squad (except tutorials & Steppe Breakthrough,
-    // which keep the full-formation overview showing both flanks, rear, APC, FPV & mortar!)
+    // Focus camera squarely on the starting Turn 1 squad (except tutorials, Steppe Breakthrough,
+    // and Maximum Difficulty `minority`, which keep full player-formation overview so 100% of player troops fit in viewport!)
     const startLead = getSelectedUnit(this.state);
-    if (startLead && !this.state.scenario?.isTutorial && this.state.scenarioId !== 'free_battle') {
+    const keepFullArmyOverview =
+      this.state.scenarioId === 'free_battle' ||
+      this.state.operationDifficulty === 'minority';
+    if (keepFullArmyOverview && this.uiState.graphicsMode === '3d') {
+      this.renderer?.alignCamera3DToFullOverview?.(this.state, true);
+    } else if (startLead && !this.state.scenario?.isTutorial) {
       this.panToUnitWithRadius(startLead, [], true);
     }
     // RC4.1 Instant Frame-1 Render: snap 3D camera & render immediately so all visible 2D unit badges appear with ZERO delay!
@@ -830,7 +835,7 @@ export class GameLoop {
     this._selectTurnStartSquad(this.state);
     this.renderer.alignCamera3DToFullOverview(this.state, true);
     const lead = getSelectedUnit(this.state);
-    if (lead && this.state.scenarioId !== 'free_battle') {
+    if (lead && this.state.scenarioId !== 'free_battle' && this.state.operationDifficulty !== 'minority') {
       this.panToUnitWithRadius(lead, [], false);
     }
     this._recomputeHighlights();
@@ -1588,7 +1593,7 @@ export class GameLoop {
         if (tactReady.length > 0) {
           const nextU = tactReady[0];
           this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
-          this.panToUnitWithRadius(nextU, [], false, { forceCenter: true });
+          this.panToUnitWithRadius(nextU, [], false, { softFocus: true });
           this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
           this.ui.updateHud(cur, this.uiState);
           return;
@@ -1625,7 +1630,7 @@ export class GameLoop {
       const next = pickNextPrioritySquad(cur, ready, originUnitId, null);
       if (!next) return;
       this.selectUnitById(next.uid, { noCamera: true });
-      this.panToUnitWithRadius(next, [], false, { forceCenter: true });
+      this.panToUnitWithRadius(next, [], false, { softFocus: true });
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       this.ui.updateHud(cur, this.uiState);
     };
@@ -3362,11 +3367,13 @@ export class GameLoop {
     if (!opts?.forceCenter && this._isSkippingReconDrone(this.state, unit)) {
       return;
     }
+    const isFpvFocus = unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber';
+    const deadzoneRatio = (opts?.softFocus || isFpvFocus) ? 0.72 : 0.60;
+    const allowDeadzoneHold = !immediate && (!opts?.forceCenter || Boolean(opts?.softFocus));
     if (
-      !immediate &&
-      !opts?.forceCenter &&
+      allowDeadzoneHold &&
       (!Array.isArray(extraTiles) || extraTiles.length === 0) &&
-      this.renderer?.isTileInCentralDeadzone?.(this.state, unit.x, unit.y, 0.60)
+      this.renderer?.isTileInCentralDeadzone?.(this.state, unit.x, unit.y, deadzoneRatio)
     ) {
       if (cam3d && Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
       if (cam3d && Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
@@ -4299,6 +4306,9 @@ export class GameLoop {
 
       const wasReserveTriggered = Boolean(this.state.reserveTriggered);
       UnitManager.startTeamTurn(this.state, 'enemy');
+      if (this.state.lastTurnDamageEvents?.length) {
+        this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
+      }
       if (!wasReserveTriggered && this.state.reserveTriggered) {
         const sp0 = this.state.reserveSpawnCoords?.[0] || { x: 0, y: 2 };
         const langNow = this.state.lang || this.ui.lang || 'ru';
@@ -4353,9 +4363,25 @@ export class GameLoop {
                 (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player')
               );
               if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
-                if (!this.renderer?.isTileInCentralDeadzone?.(this.state, fx, fy, 0.60)) {
-                  const glideDur = act.type === 'fire' || act.type === 'hq' ? 250 : 220;
-                  this.renderer?.glideTo(this.state, fx, fy, glideDur);
+                // Smooth combat framing: for fire exchanges hold a single calm midpoint frame covering
+                // both shooter and target instead of jerking back and forth between tiles!
+                let camX = fx;
+                let camY = fy;
+                let needsPan = !this.renderer?.isTileInCentralDeadzone?.(this.state, fx, fy, 0.64);
+                if (act.type === 'fire' && act.fromX != null && act.fromY != null && act.toX != null && act.toY != null) {
+                  const fromIn = this.renderer?.isTileInCentralDeadzone?.(this.state, act.fromX, act.fromY, 0.74);
+                  const toIn = this.renderer?.isTileInCentralDeadzone?.(this.state, act.toX, act.toY, 0.74);
+                  if (fromIn && toIn) {
+                    needsPan = false;
+                  } else {
+                    camX = act.fromX * 0.42 + act.toX * 0.58;
+                    camY = act.fromY * 0.42 + act.toY * 0.58;
+                    needsPan = true;
+                  }
+                }
+                if (needsPan) {
+                  const glideDur = act.type === 'fire' || act.type === 'hq' ? 380 : 320;
+                  this.renderer?.glideTo(this.state, camX, camY, glideDur);
                 }
                 this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
               }
@@ -4460,6 +4486,9 @@ export class GameLoop {
       this.state.activeTeam = 'player';
       setPhase(this.state, 0);
       UnitManager.startTeamTurn(this.state, 'player');
+      if (this.state.lastTurnDamageEvents?.length) {
+        this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
+      }
       resetHommHqTurnSlot(this.state);
       this._resetTurnStepTracker();
       this._tabVisitedThisTurn = new Set();
@@ -5635,21 +5664,35 @@ export class GameLoop {
       if (mode === 'resupply') {
         let resupplied = false;
         if (clickedUnit && clickedUnit.team === 'player') {
-          const res = UnitManager.resupplyUnit(s, su, clickedUnit);
-          if (res?.ok) {
+          const areaRes = UnitManager.resupplyArea(s, su, { radius: 3 });
+          if (areaRes?.ok && areaRes.targets?.length > 0) {
             resupplied = true;
-            const restoredAmmoOrBat = (res.ammoRestored || 0) > 0 || (res.batteryRestored || 0) > 0;
+            const restoredAmmoOrBat = (areaRes.totalAmmoRestored || 0) > 0 || (areaRes.totalBatteryRestored || 0) > 0;
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            soundEngine.playSupply(this._tilePan(clickedUnit.x, clickedUnit.y));
+            soundEngine.playSupply(this._tilePan(su.x, su.y));
             if (restoredAmmoOrBat) {
               this.playTacticalRadio('tact5_supply');
-              this.renderer?.spawnCombatEvents([{ type: 'supply', x: clickedUnit.x, y: clickedUnit.y }], lang);
-            } else if ((res.hpRestored || 0) > 0) {
-              this.renderer?.spawnFloatingText(clickedUnit.x, clickedUnit.y, `+${res.hpRestored} HP`, '#4ade80', 0);
             }
-            if (res.woundedEvacuated) {
-              this.renderer?.spawnFloatingText(clickedUnit.x, clickedUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+            for (let ti = 0; ti < areaRes.targets.length; ti++) {
+              const tg = areaRes.targets[ti];
+              const tgAmmoBat = (tg.ammoRestored || 0) > 0 || (tg.batteryRestored || 0) > 0;
+              if (tgAmmoBat) {
+                this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
+                this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
+              } else if ((tg.hpRestored || 0) > 0) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${tg.hpRestored} HP`, '#4ade80', 0);
+              }
+              if (tg.woundedEvacuated) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+              }
+            }
+            if (areaRes.resuppliedCount >= 1) {
+              this.renderer?.showTacticalAlert?.(
+                t(lang, 'rear.resupply_aoe_toast', { n: areaRes.resuppliedCount }),
+                'info',
+                2400
+              );
             }
             setActionMode(s, 'normal');
             this._recomputeHighlights();
@@ -5745,20 +5788,34 @@ export class GameLoop {
           );
           return;
         } else if (direct.action === 'resupply' && direct.targetUnit) {
-          const res = UnitManager.resupplyUnit(s, su, direct.targetUnit);
-          if (res?.ok) {
-            const restoredAmmoOrBat = (res.ammoRestored || 0) > 0 || (res.batteryRestored || 0) > 0;
+          const areaRes = UnitManager.resupplyArea(s, su, { radius: 3 });
+          if (areaRes?.ok && areaRes.targets?.length > 0) {
+            const restoredAmmoOrBat = (areaRes.totalAmmoRestored || 0) > 0 || (areaRes.totalBatteryRestored || 0) > 0;
             this._clearUndo('undo.blocked_intel');
             this.ui.hideClickFeedback?.();
-            soundEngine.playSupply(this._tilePan(direct.targetUnit.x, direct.targetUnit.y));
+            soundEngine.playSupply(this._tilePan(su.x, su.y));
             if (restoredAmmoOrBat) {
               this.playTacticalRadio('tact5_supply');
-              this.renderer?.spawnCombatEvents([{ type: 'supply', x: direct.targetUnit.x, y: direct.targetUnit.y }], lang);
-            } else if ((res.hpRestored || 0) > 0) {
-              this.renderer?.spawnFloatingText(direct.targetUnit.x, direct.targetUnit.y, `+${res.hpRestored} HP`, '#4ade80', 0);
             }
-            if (res.woundedEvacuated) {
-              this.renderer?.spawnFloatingText(direct.targetUnit.x, direct.targetUnit.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+            for (let ti = 0; ti < areaRes.targets.length; ti++) {
+              const tg = areaRes.targets[ti];
+              const tgAmmoBat = (tg.ammoRestored || 0) > 0 || (tg.batteryRestored || 0) > 0;
+              if (tgAmmoBat) {
+                this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
+                this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
+              } else if ((tg.hpRestored || 0) > 0) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${tg.hpRestored} HP`, '#4ade80', 0);
+              }
+              if (tg.woundedEvacuated) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
+              }
+            }
+            if (areaRes.resuppliedCount >= 1) {
+              this.renderer?.showTacticalAlert?.(
+                t(lang, 'rear.resupply_aoe_toast', { n: areaRes.resuppliedCount }),
+                'info',
+                2400
+              );
             }
             this.uiState.guideOnDemand = false;
             this._recomputeHighlights();
@@ -9393,61 +9450,51 @@ export class GameLoop {
         continue;
       }
 
-      // Guarantee post-move replenishment for any needy ally (especially ammo < maxAmmo) now within AUTO_RESUPPLY_RADIUS
-      const finalTargets = Array.isArray(plan.resupplyTargets) ? [...plan.resupplyTargets] : [];
-      const seenTargetUids = new Set(finalTargets.map((tU) => tU?.uid));
-      const postMoveAllies = getAliveUnits(s, 'player');
-      for (let ai = 0; ai < postMoveAllies.length && finalTargets.length < 2; ai++) {
-        const cand = postMoveAllies[ai];
-        if (!cand || !cand.alive || cand.uid === truck.uid || cand.typeId === 'supply_truck' || seenTargetUids.has(cand.uid)) continue;
-        if (Math.abs(cand.x - truck.x) + Math.abs(cand.y - truck.y) > 3) continue;
-        const lowAmmo = cand.maxAmmo != null && cand.maxAmmo > 0 && (cand.ammo ?? cand.maxAmmo) < cand.maxAmmo;
-        const lowBat = cand.maxBattery != null && cand.maxBattery > 0 && (cand.battery ?? cand.maxBattery) < cand.maxBattery;
-        if (lowAmmo || lowBat) {
-          seenTargetUids.add(cand.uid);
-          finalTargets.push(cand);
-        }
-      }
-
-      if (finalTargets.length > 0) {
-        const cappedTargets = finalTargets.slice(0, 2);
-        let deliveredCount = 0;
+      // Item 5: Area-of-Effect (AoE) replenishment — refill ALL needy friendly squads within radius 3
+      // around the Supply Truck in a single action (1 cargo charge total) with visual arcs & toast notification!
+      const areaRes = UnitManager.resupplyArea(s, truck, { radius: 3, ignoreAp: true });
+      if (areaRes?.ok && areaRes.targets?.length > 0) {
+        let deliveredCount = areaRes.resuppliedCount || areaRes.targets.length;
         let ammoOrBatDeliveredCount = 0;
-        for (let idx = 0; idx < cappedTargets.length; idx++) {
-          const ally = getUnitById(s, cappedTargets[idx].uid) || cappedTargets[idx];
-          if (!ally || !ally.alive) continue;
-          const rRes = applySafeTruckResupply(s, truck, ally);
-          if (rRes?.ok) {
-            deliveredCount++;
-            totalResupplied++;
-            const restoredAmmoOrBat = (rRes.ammoRestored || 0) > 0 || (rRes.batteryRestored || 0) > 0;
-            if (restoredAmmoOrBat) {
-              ammoOrBatDeliveredCount++;
-              const arcLbl = t(lang, 'rear.resupply_arc_float', { i: ammoOrBatDeliveredCount, max: 2 });
-              this.renderer?.spawnSupplyArc?.(
-                truck.x,
-                truck.y,
-                ally.x,
-                ally.y,
-                arcLbl,
-                Math.round(800 / spd)
-              );
-            } else if ((rRes.hpRestored || 0) > 0) {
-              this.renderer?.spawnFloatingText?.(
-                ally.x,
-                ally.y,
-                `+${rRes.hpRestored} HP`,
-                '#4ade80',
-                0,
-                Math.round(900 / spd)
-              );
-            }
+        totalResupplied += deliveredCount;
+        for (let idx = 0; idx < areaRes.targets.length; idx++) {
+          const tg = areaRes.targets[idx];
+          const restoredAmmoOrBat = (tg.ammoRestored || 0) > 0 || (tg.batteryRestored || 0) > 0;
+          if (restoredAmmoOrBat) {
+            ammoOrBatDeliveredCount++;
+            const arcLbl = areaRes.targets.length > 1
+              ? t(lang, 'rear.resupply_arc_float', { i: ammoOrBatDeliveredCount, max: areaRes.targets.length })
+              : t(lang, 'rear.resupply_aoe_unit_float');
+            this.renderer?.spawnSupplyArc?.(
+              truck.x,
+              truck.y,
+              tg.x,
+              tg.y,
+              arcLbl,
+              Math.round(800 / spd)
+            );
+          } else if ((tg.hpRestored || 0) > 0) {
+            this.renderer?.spawnFloatingText?.(
+              tg.x,
+              tg.y,
+              `+${tg.hpRestored} HP`,
+              '#4ade80',
+              0,
+              Math.round(900 / spd)
+            );
           }
         }
         if (deliveredCount > 0) {
           soundEngine.playSupply(this._tilePan(truck.x, truck.y));
           if (ammoOrBatDeliveredCount > 0) {
             this.playTacticalRadio('tact5_supply');
+          }
+          if (deliveredCount > 1 && !fastTest) {
+            this.renderer?.showTacticalAlert?.(
+              t(lang, 'rear.resupply_aoe_toast', { n: deliveredCount }),
+              'info',
+              2400
+            );
           }
           this._markTurnStep('supply');
           this._recomputeHighlights();

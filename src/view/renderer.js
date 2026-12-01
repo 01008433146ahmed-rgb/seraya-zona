@@ -3637,17 +3637,40 @@ export class Renderer {
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle');
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
+        const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
+          const hpTxt = ev.killed
+            ? `-${dmgVal} HP ✕`
+            : `-${dmgVal} HP`;
+          this._pushDedupedFloatingText({
+            kind: 'damage_hp',
+            x: ev.x,
+            y: ev.y,
+            gx: ev.x,
+            gy: ev.y,
+            text: hpTxt,
+            severity: ev.killed ? 'kill' : 'hit',
+            color: ev.killed ? '#fecaca' : '#fde047',
+            borderColor: ev.killed ? '#ef4444' : '#f59e0b',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.94)' : 'rgba(20, 16, 8, 0.92)',
+            delay,
+            elapsed: 0,
+            duration: ev.killed ? 2100 : 1850
+          });
+        }
         if (isFpvDamage) {
-          // RC3.9: Dry tactical FPV hit feedback only (3D flash/smoke + strict damage figure / Destroyed, zero comic badge or cutaway!)
-          if (!fpv3dActive) {
+          // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
+          if (!fpv3dActive && dmgVal <= 0) {
             const dryTxt = ev.killed
               ? t(lang, 'fpv3d.result_killed_float')
-              : t(lang, 'fpv3d.result_dmg_float', { dmg: Math.max(1, Math.round(ev.amount || 1)) });
+              : t(lang, 'fpv3d.result_dmg_float', { dmg: 1 });
             this.spawnFloatingText(ev.x, ev.y, dryTxt, ev.killed ? '#f87171' : '#fbbf24', delay, 2200);
           }
         } else if (rep) {
-          const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
-          this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
+          if (dmgVal <= 0) {
+            const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
+            this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
+          }
           // Bottom-left 3D Duel/Impact Cutaway card is strictly OFF by default in all battle & auto-battle modes!
           const allowCutaway = Boolean(
             this._lastUiState?.impactCutawayEnabled === true &&
@@ -3662,7 +3685,7 @@ export class Renderer {
               delay: projectileEndMs > 0 ? Math.min(projectileEndMs * 0.74, 960) : 40
             });
           }
-        } else {
+        } else if (dmgVal <= 0) {
           const fallbackBadge = ev.killed
             ? t(lang, 'dmg.badge.inf.destroyed')
             : t(lang, 'dmg.badge.inf.direct');
@@ -3716,7 +3739,7 @@ export class Renderer {
           radius: ev.radius || 4,
           isSatellite: isSat,
           elapsed: 0,
-          duration: isSat ? 1150 : 620,
+          duration: isSat ? 940 : 620,
           blocking: false
         });
       } else if (ev.type === 'ew') {
@@ -3746,10 +3769,30 @@ export class Renderer {
           triggered: false,
           blocking: false
         });
-        const mineBadge = ev.impactReport
-          ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
-          : t(lang, 'dmg.badge.inf.direct');
-        this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
+        const mineDmg = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        const hasPairedDmg = events.some((other) => other && other.type === 'damage' && other.x === ev.x && other.y === ev.y && (other.amount || other.damage || 0) > 0);
+        if (mineDmg > 0 && !hasPairedDmg) {
+          this._pushDedupedFloatingText({
+            kind: 'damage_hp',
+            x: ev.x,
+            y: ev.y,
+            gx: ev.x,
+            gy: ev.y,
+            text: ev.killed ? `-${mineDmg} HP ✕` : `-${mineDmg} HP`,
+            severity: ev.killed ? 'kill' : 'hit',
+            color: ev.killed ? '#fecaca' : '#fde047',
+            borderColor: ev.killed ? '#ef4444' : '#f59e0b',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.94)' : 'rgba(20, 16, 8, 0.92)',
+            delay: 0,
+            elapsed: 0,
+            duration: 1950
+          });
+        } else if (!hasPairedDmg) {
+          const mineBadge = ev.impactReport
+            ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
+            : t(lang, 'dmg.badge.inf.direct');
+          this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
+        }
         const allowMineCutaway = Boolean(
           this._lastUiState?.impactCutawayEnabled === true &&
           !this._lastUiState?.autoBattleActive &&
@@ -3776,22 +3819,36 @@ export class Renderer {
     if (!cleanText) return;
     entry.text = cleanText;
     const prio =
-      entry.kind === 'move_halt'
-        ? 5
-        : entry.kind === 'ambush_intercept'
-          ? 4
-          : entry.kind === 'breach_tag'
-            ? (entry.severity === 'kill' ? 3 : 2)
-            : (entry.large ? 2 : 1);
+      entry.kind === 'damage_hp'
+        ? 6
+        : entry.kind === 'move_halt'
+          ? 5
+          : entry.kind === 'ambush_intercept'
+            ? 4
+            : entry.kind === 'breach_tag'
+              ? (entry.severity === 'kill' ? 3 : 2)
+              : (entry.large ? 2 : 1);
     entry.priority = prio;
 
-    // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)` — STRICT <= 1 tag per explosion tile!
+    // 1. Suppress duplicate or stacked utility tags on the exact same tile `(gx, gy)`,
+    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) is preserved on every struck tile (including adjacent splash!)
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
+      if (entry.kind === 'damage_hp') {
+        // Never suppress numeric HP damage popups by adjacent splash or weaker tags; stack cleanly if multiple hits land on same tile
+        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept') {
+          this.floatingTexts.splice(i, 1);
+        }
+        continue;
+      }
       if (sameTile) {
+        if (ex.kind === 'damage_hp') {
+          if (entry.kind === 'move_halt' || entry.kind === 'ambush_intercept') continue;
+          return; // Keep guaranteed numeric HP damage popup uncluttered by secondary status text
+        }
         if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
           // Move-halt reason sits prominently above the halted squad without being suppressed
           continue;
@@ -3813,12 +3870,12 @@ export class Renderer {
           return; // Keep existing equal-or-higher-priority tag on this tile
         }
         this.floatingTexts.splice(i, 1); // Replace weaker tag with primary combat outcome
-      } else if (sameText && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
-        return; // Avoid duplicate AOE status text on adjacent tiles
+      } else if (sameText && ex.kind !== 'damage_hp' && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
+        return; // Avoid duplicate AOE utility text on adjacent tiles (never applied to damage_hp!)
       }
     }
 
-    // 2. Vertical stagger when an adjacent tile (`<= 1` tile away) already shows a floating label
+    // 2. Vertical stagger when same/adjacent tile (`<= 1` tile away) already shows a floating label
     let nearbyCount = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
@@ -3827,7 +3884,7 @@ export class Renderer {
         nearbyCount++;
       }
     }
-    entry.slotOffsetPx = nearbyCount * 28;
+    entry.slotOffsetPx = Math.min(84, nearbyCount * 24);
     this.floatingTexts.push(entry);
   }
 
@@ -5053,8 +5110,11 @@ export class Renderer {
         markerStats.selectedGoldenRingDrawn = true;
 
         // Thin dashed golden anchor line from selected unit's feet to hovered tile under mouse cursor
+        // Suppressed whenever an HQ Support targeting mode (`hq_satellite`, `hq_artillery`, `hq_missile`) is active!
+        const actModeAnchor = state.activeActionMode || 'normal';
+        const isHqAnchorMode = actModeAnchor === 'hq_satellite' || actModeAnchor === 'hq_artillery' || actModeAnchor === 'hq_missile';
         const hovAnchor = state.hoverTile;
-        if (hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
+        if (!isHqAnchorMode && hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
           const hovSp = this.renderer3d.projectTileToScreen(state, hovAnchor.x, hovAnchor.y, 0.08);
           if (hovSp && hovSp.visible) {
             ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
@@ -5428,17 +5488,17 @@ export class Renderer {
           if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
         }
       }
-      // RC4.5: Stack status badges cleanly above tagY with crisp vertical separation (zero overlap with tag, HP bar, or chevron!)
-      const statusPh = 14;
-      const statusGap = 3;
+      // Compact sleek status badges cleanly above tagY (zero clutter over unit models or neighbor tiles)
+      const statusPh = 13;
+      const statusGap = 2;
       const laidOutChips = [];
       let statusStackTopY = tagY;
       if (statusChips.length > 0 && !uiState.cinemaDemoActive) {
-        ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
-        let curBottom = tagY - 4;
+        ctx.font = '700 9px system-ui, -apple-system, sans-serif';
+        let curBottom = tagY - 3;
         for (let ci = 0; ci < statusChips.length; ci++) {
           const ch = statusChips[ci];
-          const cw = Math.ceil(ctx.measureText(ch.text).width + 10);
+          const cw = Math.ceil(ctx.measureText(ch.text).width + 8);
           const cy = Math.round(curBottom - statusPh);
           laidOutChips.push({
             ...ch,
@@ -6195,20 +6255,21 @@ export class Renderer {
               if (!xOverlap) continue;
               const yOverlap = cur.y < prev.y + prev.h + minGap && cur.y + cur.h + minGap > prev.y;
               if (yOverlap) {
-                const downY = prev.y + prev.h + minGap;
                 const upY = prev.y - cur.h - minGap;
+                const downY = prev.y + prev.h + minGap;
                 const rightX = prev.x + prev.w + minGap;
                 const leftX = prev.x - cur.w - minGap;
-                if (downY + cur.h <= maxBottomY) {
-                  cur.y = downY;
-                } else if (upY >= minY) {
+                // Prefer lifting dense target plaques UPWARD above models before dropping onto neighbor tiles
+                if (upY >= minY) {
                   cur.y = upY;
                 } else if (rightX + cur.w <= maxRightX) {
                   cur.x = rightX;
                 } else if (leftX >= minX) {
                   cur.x = leftX;
+                } else if (downY + cur.h <= maxBottomY) {
+                  cur.y = downY;
                 } else {
-                  cur.y = Math.max(minY, Math.min(maxBottomY - cur.h, downY));
+                  cur.y = Math.max(minY, Math.min(maxBottomY - cur.h, upY));
                 }
                 shifted = true;
               }
@@ -6252,22 +6313,23 @@ export class Renderer {
         const isEw = bg.reason === 'ew_blocked';
         const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
         const isRangeOrLos = bg.reason === 'out_of_range' || bg.reason === 'too_close' || bg.reason === 'no_los';
-        const blkFont = isRangeOrLos ? '800 12px system-ui, -apple-system, sans-serif' : 'bold 11.5px system-ui, -apple-system, sans-serif';
+        const blkFont = '700 10px system-ui, -apple-system, sans-serif';
         ctx.font = blkFont;
-        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 22));
-        const bh2 = isRangeOrLos ? 24 : 22;
+        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 12));
+        const bh2 = 17;
         pushTextPlate({
           id: `target_blocked_${bg.x}_${bg.y}`,
           kind: 'target_blocked',
           priority: 94,
           zOrder: 28,
           canHide: false,
-          x: clamp(sp.x - bw2 * 0.5, 10, this.viewW - bw2 - 10),
-          y: sp.y - bh2 * 0.5,
+          x: clamp(Math.round(sp.x - bw2 * 0.5), 10, this.viewW - bw2 - 10),
+          y: clamp(Math.round(sp.y - bh2 - 14), 52, this.viewH - bh2 - 44),
           w: bw2,
           h: bh2,
-          alpha: 0.98,
-          lineWidth: isRangeOrLos ? 2.0 : 1.5,
+          alpha: 0.96,
+          radius: 4,
+          lineWidth: isRangeOrLos ? 1.5 : 1.2,
           text: bTxt,
           bg: isEw
             ? 'rgba(59, 25, 74, 0.96)'
@@ -7077,11 +7139,11 @@ export class Renderer {
         ctx.restore();
 
         const mx = topPt && topPt.visible ? topPt.x : groundPt.x;
-        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 84) : groundPt.y - 88;
+        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 68) : groundPt.y - 72;
         const pulse = 0.72 + 0.28 * Math.sin(cr.elapsed * 0.014);
-        ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
-        const pillW = Math.ceil(ctx.measureText(cr.label).width + 24);
-        const pillH = 26;
+        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+        const pillW = Math.ceil(ctx.measureText(cr.label).width + 14);
+        const pillH = 19;
         uniqueContactRevealsRendered++;
         pushTextPlate({
           id: `contact_${cr.uid ?? tileKey}`,
@@ -7093,13 +7155,13 @@ export class Renderer {
           w: pillW,
           h: pillH,
           alpha: fade,
-          radius: 5,
-          lineWidth: 2.2,
+          radius: 4,
+          lineWidth: 1.5,
           text: cr.label,
-          bg: 'rgba(28, 7, 10, 0.95)',
+          bg: 'rgba(28, 7, 10, 0.94)',
           border: `rgba(255, 72, 72, ${pulse.toFixed(2)})`,
           fg: '#fecaca',
-          font: '900 13.5px system-ui, -apple-system, sans-serif',
+          font: '800 10.5px system-ui, -apple-system, sans-serif',
           stemTo: { x: groundPt.x, y: groundPt.y, col: '#ef4444', dashed: false }
         });
       }
@@ -7565,7 +7627,23 @@ export class Renderer {
       ctx.globalAlpha = ft.kind === 'move_halt'
         ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
         : clamp(1 - p * p * 0.85, 0, 1);
-      if (ft.large) {
+      if (ft.kind === 'damage_hp') {
+        ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        const th = 22;
+        ctx.fillStyle = ft.bgColor || 'rgba(18, 12, 10, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 5);
+        else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || ft.color || '#f59e0b';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = ft.color || '#fde047';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ft.text, sp.x, drawY + 0.5);
+      } else if (ft.large) {
         ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
           ? '900 14.5px system-ui, -apple-system, sans-serif'
           : '800 16px system-ui, -apple-system, sans-serif';
@@ -8571,6 +8649,8 @@ export class Renderer {
   }
 
   _renderHoverPath(ctx, state, uiState) {
+    const actMode = state?.activeActionMode || 'normal';
+    if (actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile') return;
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const rawPath = uiState.hoverPath;

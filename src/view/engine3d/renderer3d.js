@@ -2296,11 +2296,19 @@ export class Renderer3D {
         (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
     );
 
-    // Click-through skyscraper priority: clicking directly on any visible unit
-    // selects that unit, with lift dynamically adjusted to building cutaway height
-    // so cut-down roofs NEVER hijack clicks aimed at alleys between houses!
+    // Click-through skyscraper priority: clicking directly on any visible unit selects that unit,
+    // using a tight zoom-scaled pick radius so adjacent empty tiles (e.g. next to a Tank) are NEVER hijacked!
+    const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
+    const groundHit = raycastBattlefield(
+      ray,
+      state,
+      (s, x, y) => getElevation(s, x, y),
+      () => visibleUnits,
+      opts
+    );
+
     let bestUnit = null;
-    let bestPx = 22;
+    let bestPx = 16;
     for (let i = 0; i < visibleUnits.length; i++) {
       const u = visibleUnits[i];
       const uTile = getTile(state, u.x, u.y);
@@ -2309,26 +2317,32 @@ export class Renderer3D {
       const lift = isBldg ? lerp(2.05, BUILDING_CUTAWAY_HEIGHT + 0.25, bCut) : 0.65;
       const proj = this.projectTileToScreen(state, u.x, u.y, lift);
       if (!proj || !proj.visible) continue;
+      // Scale hit radius to projected tile width so dense armor/infantry never block neighboring free cells
+      const nextProj = this.projectTileToScreen(state, Math.min((state.width || 18) - 1, u.x + 1), u.y, 0.05);
+      const tilePx = nextProj && nextProj.visible ? Math.hypot(nextProj.x - proj.x, nextProj.y - proj.y) : 44;
+      const unitMaxPx = isBldg ? clamp(tilePx * 0.36, 12, 19) : clamp(tilePx * 0.28, 10, 15);
       const d = Math.hypot(proj.x - sx, proj.y - sy);
-      if (d < bestPx) {
+      if (d < Math.min(bestPx, unitMaxPx)) {
         bestPx = d;
         bestUnit = u;
       }
     }
     if (bestUnit) {
+      // If ground raycast landed squarely on a DIFFERENT empty tile and click isn't dead-center on a building garrison,
+      // prefer the empty ground tile so players can click free tiles right beside a tank effortlessly!
+      if (groundHit && isInBounds(state, groundHit.x, groundHit.y) && (groundHit.x !== bestUnit.x || groundHit.y !== bestUnit.y)) {
+        const occAtGround = getUnitAt(state, groundHit.x, groundHit.y);
+        const uTile = getTile(state, bestUnit.x, bestUnit.y);
+        const isGarrison = uTile && (uTile.type === 'building' || uTile.type === 'urban_block');
+        if (!occAtGround && !isGarrison && bestPx > 9.5) {
+          return { x: groundHit.x, y: groundHit.y };
+        }
+      }
       return { x: bestUnit.x, y: bestUnit.y };
     }
 
-    const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
-    const hit = raycastBattlefield(
-      ray,
-      state,
-      (s, x, y) => getElevation(s, x, y),
-      () => visibleUnits,
-      opts
-    );
-    if (!hit || !isInBounds(state, hit.x, hit.y)) return null;
-    return { x: hit.x, y: hit.y };
+    if (!groundHit || !isInBounds(state, groundHit.x, groundHit.y)) return null;
+    return { x: groundHit.x, y: groundHit.y };
   }
 
   _surfaceY(state, wx, wz, extra = 0.068) {
