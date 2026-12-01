@@ -3414,32 +3414,23 @@ export class GameLoop {
   }
 
   /**
-   * RC3.1 Gentle Mortar / Ranged Camera Framing:
-   * - Removes aggressive full-map auto-zoom-out (`50..85+`) when selecting a mortar or switching between squads.
-   * - Holds a comfortable medium distance (`38.0`, matching mortar's 6–7 tile range) if the user is zoomed in closer,
-   *   and preserves any distance `>= 38.0` (e.g. `42.0`, `88.0`) untouched without overwriting `userCameraDistance`.
+   * Steady Non-Bouncing Camera Distance:
+   * - Preserves the commander's current zoom across ALL squad switches (ZERO spring-back bounce!).
+   * - On Mortar / indirect-fire units, gently expands ONCE to 36.0 ONLY if zoomed too close (< 34.0),
+   *   and locks `userCameraDistance = 36.0` so switching back to infantry/armor stays completely steady.
    */
   _applyUnitCameraDistance(unit) {
     const cam3d = this.renderer?.renderer3d?.camera;
-    if (!cam3d) return;
-    if (!this._isRangedOverviewUnit(unit) || !this.state) {
-      cam3d.restoreUserCameraDistance?.();
+    if (!cam3d || !this.state) return;
+    if (!this._isRangedOverviewUnit(unit)) {
       return;
     }
 
     const s = this.state;
     const vw = this.renderer?.viewW || 1280;
     const vh = this.renderer?.viewH || 720;
-    const baseDist = Number.isFinite(cam3d.userCameraDistance)
-      ? cam3d.userCameraDistance
-      : (cam3d.goalDistance || cam3d.distance || 30.0);
-
-    const MORTAR_COMFORT_DIST = 38.0;
-    const targetDist = Math.max(baseDist, MORTAR_COMFORT_DIST);
-    if (targetDist > baseDist + 0.05) {
-      cam3d.ensureOverviewDistance?.(targetDist);
-    } else {
-      cam3d.goalDistance = baseDist;
+    if (typeof cam3d.ensureComfortZoomOnce === 'function') {
+      cam3d.ensureComfortZoomOnce(34.0, 36.0);
     }
     cam3d.clampGoalToBattlefield?.(s.width, s.height, vw, vh);
   }
@@ -4172,6 +4163,25 @@ export class GameLoop {
     this.renderer?.glideTo(this.state, idle[0].x, idle[0].y, 240);
   }
 
+  _yieldToBrowserFrame(fastTest = false) {
+    if (fastTest || (typeof document !== 'undefined' && document.hidden) || typeof requestAnimationFrame !== 'function') {
+      return new Promise((res) => setTimeout(res, 0));
+    }
+    return new Promise((res) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        res();
+      };
+      const fallback = setTimeout(done, 32);
+      requestAnimationFrame(() => {
+        clearTimeout(fallback);
+        done();
+      });
+    });
+  }
+
   _forceCloseAiStepAnims() {
     try {
       this.renderer?.skipPreBattleFlyover?.();
@@ -4327,23 +4337,32 @@ export class GameLoop {
       }
       AIController.resetAiQueue(this.state);
 
-      let safetyCounter = 0;
+      let actionSteps = 0;
+      let tickCounter = 0;
       let lastActKey = '';
       let repeatActCount = 0;
+      let lastHudUpdateMs = 0;
       const maxAiSteps = 96;
-      while (safetyCounter++ < maxAiSteps && this._matchSession === session && this.state && !this.state.over && this.inGame) {
+      const maxAiTicks = 320;
+      while (actionSteps < maxAiSteps && tickCounter++ < maxAiTicks && this._matchSession === session && this.state && !this.state.over && this.inGame) {
         if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
+        const fastTestNow = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+        // Yield cleanly to browser render loop between every AI unit chunk so 3D FPS & camera stay silky smooth!
+        await this._yieldToBrowserFrame(fastTestNow);
+        if (this._matchSession !== session || !this.inGame || !this.state || this.state.over) break;
         let step = null;
         try {
-          step = AIController.executeNextAiAction(this.state);
+          step = AIController.executeNextAiAction(this.state, null, { maxUnitsPerTick: fastTestNow ? 8 : 1 });
         } catch (aiErr) {
           console.warn('[AI Turn] executeNextAiAction error, advancing queue:', aiErr);
           this._forceCloseAiStepAnims();
           break;
         }
         if (!step || step.done) break;
+        if (step.yielded && !step.action) continue;
         const act = step.action;
         if (act) {
+          actionSteps++;
           const actKey = `${act.type || ''}:${act.unitId ?? 'hq'}:${act.fromX ?? ''},${act.fromY ?? ''}->${act.toX ?? ''},${act.toY ?? ''}`;
           repeatActCount = actKey === lastActKey ? repeatActCount + 1 : 0;
           lastActKey = actKey;
@@ -4353,14 +4372,16 @@ export class GameLoop {
             break;
           }
           const stepWork = (async () => {
+            let isVisibleToPlayer = false;
             try {
               const fx = act.toX ?? act.fromX;
               const fy = act.toY ?? act.fromY;
               const actUnit = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
-              const isVisibleToPlayer = Boolean(
+              isVisibleToPlayer = Boolean(
                 actUnit?.team === 'player' ||
                 (fx != null && fy != null && !this.state.fog?.player?.[fy]?.[fx] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true)) ||
-                (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player')
+                (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
+                act.type === 'hq'
               );
               if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
                 // Smooth combat framing: for fire exchanges hold a single calm midpoint frame covering
@@ -4383,19 +4404,26 @@ export class GameLoop {
                   const glideDur = act.type === 'fire' || act.type === 'hq' ? 380 : 320;
                   this.renderer?.glideTo(this.state, camX, camY, glideDur);
                 }
-                this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
               }
               this._playStepEffects(act);
-              this.ui.updateHud(this.state, this.uiState);
+              // Throttle full DOM HUD rebuilds during AI turn to eliminate micro-stutters!
+              const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const isMajorEvent = act.type === 'fire' || act.type === 'hq' || Boolean(act.overwatchTriggered);
+              if (isMajorEvent || nowMs - lastHudUpdateMs >= 260) {
+                lastHudUpdateMs = nowMs;
+                this.ui.updateHud(this.state, this.uiState);
+              }
             } catch (fxErr) {
               console.warn('[AI Turn] Step visual/HUD error:', fxErr);
               this._forceCloseAiStepAnims();
             }
-            const fastTest = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
             const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-            const rawWait = act.type === 'hq' ? 920 : act.type === 'fire' ? 680 : 280;
+            // Even smooth pacing: skip dead-air waits for invisible fogged enemy moves; keep readable rhythm for visible actions
+            const rawWait = !isVisibleToPlayer
+              ? 16
+              : (act.type === 'hq' ? 820 : act.type === 'fire' ? 580 : 250);
             const aiWatchdog = abSpd < 1 ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / abSpd) : AI_UNIT_STEP_WATCHDOG_MS;
-            const waitMs = fastTest ? 5 : Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
+            const waitMs = fastTestNow ? 2 : Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
             await sleep(waitMs);
           })();
           const aiStepLimit = this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
@@ -9399,108 +9427,128 @@ export class GameLoop {
 
     for (const truck of trucks) {
       if (!this.inGame || this.state !== s || s.over) break;
-      const plan = planSafeAutoSupplyTurn(s, truck, {
+      const route = AIController.planCoreAutoSupplyRoute?.(s, truck, {
+        rearSupplyAuto: this.uiState.rearSupplyAuto === true,
+        resupplyRadius: 3,
+        maxStops: 4
+      }) || planSafeAutoSupplyTurn(s, truck, {
         rearSupplyAuto: this.uiState.rearSupplyAuto === true,
         prevPosByUnit: this._autoBattle?.prevPosByUnit || null,
         recentPosByUnit: this._autoBattle?.recentPosByUnit || null
       });
-      // When all allies have >= 95% ammo/battery, Tact 5 skips in 0 sec!
-      if (plan.skipZeroSec) continue;
+      // When all allies are 100% full, Tact 5 skips in 0 sec!
+      if (route.skipZeroSec) continue;
 
-      const supX = plan.move?.x ?? truck.x;
-      const supY = plan.move?.y ?? truck.y;
-      if (!this.renderer?.isTileInCentralDeadzone?.(s, supX, supY, 0.60)) {
-        this.renderer?.centerOn?.(s, supX, supY, false);
-      }
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      const stops = Array.isArray(route.stops) && route.stops.length > 0
+        ? route.stops
+        : [{ move: route.move, toX: route.move?.x ?? truck.x, toY: route.move?.y ?? truck.y }];
 
-      if (plan.move) {
-        const startPos = { x: truck.x, y: truck.y };
-        let mvRes = UnitManager.moveUnit(s, truck, plan.move.x, plan.move.y, plan.move.path || null);
-        if (!mvRes?.ok) {
-          mvRes = UnitManager.moveUnit(s, truck, plan.move.x, plan.move.y, null);
+      let truckDeliveredTotal = 0;
+      let truckAmmoOrBatDelivered = 0;
+
+      for (let stopIdx = 0; stopIdx < stops.length; stopIdx++) {
+        if (!this.inGame || this.state !== s || s.over || !truck.alive) break;
+        const remPool = truck.supplyPool ?? truck.resupplyCharges;
+        if (typeof remPool === 'number' && remPool <= 0) break;
+
+        const stop = stops[stopIdx];
+        const supX = stop?.move?.x ?? truck.x;
+        const supY = stop?.move?.y ?? truck.y;
+        if (!this.renderer?.isTileInCentralDeadzone?.(s, supX, supY, 0.66)) {
+          this.renderer?.glideTo?.(s, supX, supY, 340);
         }
-        if (mvRes?.ok) {
-          this._recordMoveOverwatchEvents(mvRes.overwatchEvents, truck);
-          const usedPath = Array.isArray(mvRes.path) && mvRes.path.length >= 2
-            ? mvRes.path
-            : (plan.move.path || [startPos, { x: truck.x, y: truck.y }]);
-          this.renderer?.startUnitMarch?.(truck, usedPath, 'wheeled', s, {
-            moveCamMode: 'hq',
-            cinemaDemoActive: false
-          });
-          this.renderer?.recordTrackPath?.(usedPath, 'wheeled');
-          this._markTurnStep('supply');
+
+        if (stop?.move && (stop.move.x !== truck.x || stop.move.y !== truck.y)) {
+          // Ensure transit AP for each leg of the multi-stop Tact-5 convoy tour
+          truck.ap = Math.max(truck.ap || 0, truck.maxAp || 4);
+          const startPos = { x: truck.x, y: truck.y };
+          let mvRes = UnitManager.moveUnit(s, truck, stop.move.x, stop.move.y, stop.move.path || null);
+          if (!mvRes?.ok) {
+            mvRes = UnitManager.moveUnit(s, truck, stop.move.x, stop.move.y, null);
+          }
+          if (mvRes?.ok) {
+            this._recordMoveOverwatchEvents(mvRes.overwatchEvents, truck);
+            const usedPath = Array.isArray(mvRes.path) && mvRes.path.length >= 2
+              ? mvRes.path
+              : (stop.move.path || [startPos, { x: truck.x, y: truck.y }]);
+            this.renderer?.startUnitMarch?.(truck, usedPath, 'wheeled', s, {
+              moveCamMode: 'hq',
+              cinemaDemoActive: false
+            });
+            this.renderer?.recordTrackPath?.(usedPath, 'wheeled');
+            this._markTurnStep('supply');
+            await sleep(Math.round(360 / spd));
+          }
+        }
+
+        if (route.waitBehindCover && !stop?.move && stopIdx === 0) {
+          this.renderer?.spawnFloatingText?.(
+            truck.x,
+            truck.y,
+            t(lang, 'rear.waiting_behind_cover'),
+            '#fbbf24',
+            0,
+            2200
+          );
           this.ui.updateHud(s, this.uiState);
           await sleep(Math.round(360 / spd));
+          break;
         }
-      }
 
-      if (plan.waitBehindCover && !plan.move) {
-        this.renderer?.spawnFloatingText?.(
-          truck.x,
-          truck.y,
-          t(lang, 'rear.waiting_behind_cover'),
-          '#fbbf24',
-          0,
-          2200
-        );
-        this.ui.updateHud(s, this.uiState);
-        await sleep(Math.round(360 / spd));
-        continue;
-      }
-
-      // Item 5: Area-of-Effect (AoE) replenishment — refill ALL needy friendly squads within radius 3
-      // around the Supply Truck in a single action (1 cargo charge total) with visual arcs & toast notification!
-      const areaRes = UnitManager.resupplyArea(s, truck, { radius: 3, ignoreAp: true });
-      if (areaRes?.ok && areaRes.targets?.length > 0) {
-        let deliveredCount = areaRes.resuppliedCount || areaRes.targets.length;
-        let ammoOrBatDeliveredCount = 0;
-        totalResupplied += deliveredCount;
-        for (let idx = 0; idx < areaRes.targets.length; idx++) {
-          const tg = areaRes.targets[idx];
-          const restoredAmmoOrBat = (tg.ammoRestored || 0) > 0 || (tg.batteryRestored || 0) > 0;
-          if (restoredAmmoOrBat) {
-            ammoOrBatDeliveredCount++;
-            const arcLbl = areaRes.targets.length > 1
-              ? t(lang, 'rear.resupply_arc_float', { i: ammoOrBatDeliveredCount, max: areaRes.targets.length })
-              : t(lang, 'rear.resupply_aoe_unit_float');
-            this.renderer?.spawnSupplyArc?.(
-              truck.x,
-              truck.y,
-              tg.x,
-              tg.y,
-              arcLbl,
-              Math.round(800 / spd)
-            );
-          } else if ((tg.hpRestored || 0) > 0) {
-            this.renderer?.spawnFloatingText?.(
-              tg.x,
-              tg.y,
-              `+${tg.hpRestored} HP`,
-              '#4ade80',
-              0,
-              Math.round(900 / spd)
-            );
+        // AoE replenishment at every stop — refills ALL needy friendly squads (incl. FPV) within radius 3!
+        const areaRes = UnitManager.resupplyArea(s, truck, { radius: 3, ignoreAp: true });
+        if (areaRes?.ok && areaRes.targets?.length > 0) {
+          const deliveredHere = areaRes.resuppliedCount || areaRes.targets.length;
+          let ammoOrBatHere = 0;
+          totalResupplied += deliveredHere;
+          truckDeliveredTotal += deliveredHere;
+          for (let idx = 0; idx < areaRes.targets.length; idx++) {
+            const tg = areaRes.targets[idx];
+            const restoredAmmoOrBat = (tg.ammoRestored || 0) > 0 || (tg.batteryRestored || 0) > 0;
+            if (restoredAmmoOrBat) {
+              ammoOrBatHere++;
+              truckAmmoOrBatDelivered++;
+              const arcLbl = areaRes.targets.length > 1
+                ? t(lang, 'rear.resupply_arc_float', { i: ammoOrBatHere, max: areaRes.targets.length })
+                : t(lang, 'rear.resupply_aoe_unit_float');
+              this.renderer?.spawnSupplyArc?.(
+                truck.x,
+                truck.y,
+                tg.x,
+                tg.y,
+                arcLbl,
+                Math.round(760 / spd)
+              );
+            } else if ((tg.hpRestored || 0) > 0) {
+              this.renderer?.spawnFloatingText?.(
+                tg.x,
+                tg.y,
+                `+${tg.hpRestored} HP`,
+                '#4ade80',
+                0,
+                Math.round(850 / spd)
+              );
+            }
           }
-        }
-        if (deliveredCount > 0) {
           soundEngine.playSupply(this._tilePan(truck.x, truck.y));
-          if (ammoOrBatDeliveredCount > 0) {
-            this.playTacticalRadio('tact5_supply');
-          }
-          if (deliveredCount > 1 && !fastTest) {
-            this.renderer?.showTacticalAlert?.(
-              t(lang, 'rear.resupply_aoe_toast', { n: deliveredCount }),
-              'info',
-              2400
-            );
-          }
           this._markTurnStep('supply');
-          this._recomputeHighlights();
-          this.ui.updateHud(s, this.uiState);
-          await sleep(Math.round(800 / spd));
+          await sleep(Math.round((stopIdx < stops.length - 1 ? 460 : 620) / spd));
         }
+      }
+
+      if (truckDeliveredTotal > 0) {
+        if (truckAmmoOrBatDelivered > 0) {
+          this.playTacticalRadio('tact5_supply');
+        }
+        if (truckDeliveredTotal > 1 && !fastTest) {
+          this.renderer?.showTacticalAlert?.(
+            t(lang, 'rear.resupply_aoe_toast', { n: truckDeliveredTotal }),
+            'info',
+            2400
+          );
+        }
+        this._recomputeHighlights();
+        this.ui.updateHud(s, this.uiState);
       }
     }
 

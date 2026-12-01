@@ -1559,29 +1559,54 @@ export class TacticalCamera3D {
   }
 
   /**
-   * RC3.1 Gentle Mortar Target / Fire Camera Framing:
-   * Keeps a comfortable medium distance (~38.5) matching 82mm mortar firing range without jarring
-   * 1.35x zoom-out jumps across the whole map, while preserving any further manual zoom-out.
+   * One-way comfortable zoom floor (e.g. Mortar `mor`):
+   * Only expands ONCE if current/user zoom is closer than `triggerDist` (34.0), locking `userCameraDistance`
+   * to `comfortDist` (36.0) so switching to/from Mortar NEVER springs back or bounces!
    */
-  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.0, viewportW = 1280, viewportH = 720) {
-    void pullFactor;
+  ensureComfortZoomOnce(triggerDist = 34.0, comfortDist = 36.0) {
     const baseDist = Number.isFinite(this.userCameraDistance)
       ? this.userCameraDistance
       : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
-    const pulled = clamp(Math.max(baseDist, 38.5), baseDist, MAX_TACTICAL_DIST);
-    this.goalDistance = pulled;
-    this.goalPitch = computeZoomLinkedPitch(pulled);
+    if (baseDist >= triggerDist - 1e-4) {
+      return baseDist;
+    }
+    const targetDist = clamp(Math.max(baseDist, comfortDist), 6.2, MAX_TACTICAL_DIST);
+    this.userCameraDistance = targetDist;
+    this.goalDistance = targetDist;
+    this.goalPitch = computeZoomLinkedPitch(targetDist);
+    this.clampGoalToBattlefield(this.mapW, this.mapH);
+    return targetDist;
+  }
+
+  /**
+   * Mortar Target / Fire Camera Framing (No Zoom Bounce):
+   * Preserves the user's current zoom whenever dist >= 34.0; if zoomed closer (< 34.0),
+   * gently expands once to 36.0 and persists `userCameraDistance` so it never springs back.
+   */
+  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.0, viewportW = 1280, viewportH = 720) {
+    void pullFactor;
+    const settled = this.ensureComfortZoomOnce(34.0, 36.0);
     if (fromTile && toTile && fromTile.x != null && toTile.x != null) {
-      const mx = fromTile.x * 0.45 + toTile.x * 0.55;
-      const my = fromTile.y * 0.45 + toTile.y * 0.55;
-      const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
-      const [wx, wy, wz] = tileToWorld3D(mx, my, me);
-      this.goalX = wx;
-      this.goalY = wy * 0.4;
-      this.goalZ = wz;
+      const toInDeadzone = this.isTileInCentralDeadzone(
+        toTile.x,
+        toTile.y,
+        toTile.elev || 0,
+        viewportW,
+        viewportH,
+        0.72
+      );
+      if (!toInDeadzone) {
+        const mx = fromTile.x * 0.45 + toTile.x * 0.55;
+        const my = fromTile.y * 0.45 + toTile.y * 0.55;
+        const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
+        const [wx, wy, wz] = tileToWorld3D(mx, my, me);
+        this.goalX = wx;
+        this.goalY = wy * 0.4;
+        this.goalZ = wz;
+      }
     }
     this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW, viewportH);
-    return pulled;
+    return settled;
   }
 
   /**

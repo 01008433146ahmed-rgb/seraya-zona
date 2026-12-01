@@ -2523,6 +2523,36 @@ export class Renderer3D {
   }
 
   _ensureOverlayBuffer(state, uiState) {
+    // Fast-path during enemy AI turn: skip heavy player move/attack/hover overlay VBO rebuilds completely!
+    if (state?.activeTeam && state.activeTeam !== 'player' && !uiState?.cinemaDemoActive) {
+      const smTilesAi = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
+      const aiSig = `ai_turn:${state.turn || 1}:${smTilesAi.map((st) => `${st.x},${st.y}`).join('|')}`;
+      if (aiSig === this._overlaySig) return;
+      this._overlaySig = aiSig;
+      this._overlayGroundEmpty = true;
+      this._overlayFireLinesEmpty = true;
+      this.cache.deleteKey('ov:ground');
+      this.cache.deleteKey('ov:fireLines');
+      if (smTilesAi.length === 0) {
+        this._overlayBatchEmpty = true;
+        this.cache.deleteKey('ov:batch');
+        return;
+      }
+      const aiBatch = new MeshBuilder3D();
+      const S = TILE_WORLD_SIZE;
+      for (let si = 0; si < smTilesAi.length; si++) {
+        const sm = smTilesAi[si];
+        if (!sm || !isInBounds(state, sm.x, sm.y)) continue;
+        const [wx, , wz] = tileToWorld3D(sm.x, sm.y, getElevation(state, sm.x, sm.y));
+        const y0 = this._surfaceY(state, wx, wz, 0.032);
+        aiBatch.appendBuilder(buildTileOverlayQuad(wx, y0, wz, S * 0.94, [0.76, 0.82, 0.88], 1, 0.24, 0.72));
+      }
+      this._overlayBatchEmpty = aiBatch.vertexCount <= 0;
+      if (aiBatch.vertexCount > 0) this.cache.upload('ov:batch', aiBatch.build());
+      else this.cache.deleteKey('ov:batch');
+      return;
+    }
+
     const isDemoClean = Boolean(uiState?.cinemaDemoActive);
     const hl = isDemoClean ? {} : (state.highlights || {});
     const mv = isDemoClean ? [] : (hl.move || []);
