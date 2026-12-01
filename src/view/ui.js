@@ -1,0 +1,5553 @@
+// ═══════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
+// ═══════════════════════════════════════════════════════════════════════
+
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js';
+import { titleDiorama3d } from './titleDiorama3d.js';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
+import {
+  buildCenterAbilityBarSpecs,
+  isFireSupportCrew,
+  shouldSkipSupplyTruckInQueue,
+  shouldShowTileInfoCard,
+  getUnitCombatRoleBadge,
+  getUnitActionPromptKey,
+  getAutoBattleDoctrine,
+  getEffectiveUnitTact,
+  canUnitActInTact,
+  canDeferToAmbushTact4,
+  computeInitiativeStripModel,
+  previewIdleRecovery,
+  describeHoldRecoveryForecast,
+  getFieldRecoveryVerbKind
+} from '../ui/tacticalDirector.js';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+import {
+  BattleBriefingGuide,
+  computeTurnSequenceState,
+  renderTurnSequenceBar
+} from '../ui/battleBriefingGuide.js';
+import {
+  damageTracker,
+  getSectorCatalog,
+  drawDamageSilhouetteDiagram,
+  NODE_INTACT,
+  NODE_DAMAGED,
+  NODE_DESTROYED
+} from './damageModel.js';
+import {
+  GAME_CONSTANTS,
+  AI_DIFFICULTIES,
+  DEFENSE_PRESETS,
+  OPERATION_DIFFICULTY_IDS,
+  OPERATION_DIFFICULTIES,
+  getOperationDifficulty,
+  PHASES,
+  FACTIONS,
+  CHASSIS,
+  CONTROL_LINKS,
+  WARHEADS,
+  WEATHER,
+  TIME_OF_DAY,
+  getUnitDrillPips,
+  TERRAIN,
+  UNIT_STATUSES,
+  VETERAN_TRAITS,
+  COMMANDER_TRAITS,
+  ATTACHMENTS,
+  UNIT_TYPES,
+  UNIT_LIST,
+  HQ_SUPPORT,
+  SCENARIOS,
+  TUTORIAL_SCENARIOS,
+  getUnitType,
+  getScenarioById,
+  unitHasThermal
+} from '../core/config.js';
+import {
+  createInitialState,
+  getAliveUnits,
+  getSelectedUnit,
+  getUnitAt,
+  getTile,
+  getElevation
+} from '../core/state.js';
+import { UnitManager } from '../core/units.js';
+import { drawUnitThumbnail } from './renderer.js';
+import {
+  GLOSSARY_TERM_IDS,
+  getGlossaryEntry,
+  buildMatchupHtml,
+  drawCheatSheetCanvas
+} from './glossary.js';
+
+const UNIT_CATEGORIES = [
+  'all',
+  'infantry',
+  'recon',
+  'drone',
+  'armor',
+  'artillery',
+  'support',
+  'air',
+  'naval',
+  'strike',
+  'fortification'
+];
+
+export class UIManager {
+  constructor() {
+    this.lang = DEFAULT_LANG;
+    this.muted = false;
+    this.beginnerMode = true;
+    this.progress = { completed: {} };
+    this.handlers = {};
+    this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
+    this.briefDifficulty = 'medium';
+    this.briefOperationDifficulty = 'advantage';
+    this.briefDefensePreset = 'auto';
+    this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
+    this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
+    this.armyFilterCategory = 'all';
+    this.armyFilterRole = null;
+    this.armySelection = {};
+    this.activeArmyPreset = 'balanced';
+    this.titleTab = 'campaign';
+    this._activeIntelContact = null;
+    this.briefAttachments = { k9_dog: 1, thermal_optics: 0, trench_ew: 0 };
+    this._cmdScratchState = null;
+    this.commanderPool = [];
+    this.selectedCommanderId = null;
+    this.cmdRerollMax = 5;
+    this.cmdRerollsLeft = 5;
+    this._lastBriefSessionScenario = null;
+    this.lastState = null;
+    this.lastUiState = null;
+    this._ttxOpen = false;
+
+    this._announceTimer = null;
+    this._summaryTimer = null;
+    this._clickToastTimer = null;
+    this._armyToastTimer = null;
+    this._armyPulseTimer = null;
+    this._armyFlashTimer = null;
+    this._titleAnimId = null;
+    this._titleParticles = [];
+    this._domBound = false;
+    this.battleGuide = new BattleBriefingGuide({
+      onClickSound: () => this.handlers.onUiClick?.(),
+      onClose: () => this.handlers.onBattleGuideClosed?.()
+    });
+  }
+
+  showBattleGuide(state, opts = {}) {
+    return this.battleGuide.open(state || this.lastState, opts);
+  }
+
+  hideBattleGuide(silent = false) {
+    return silent ? this.battleGuide.closeSilent() : this.battleGuide.close();
+  }
+
+  /**
+   * Stage 3 Overlay Isolation: unconditionally dismisses every transient HUD popover,
+   * Commander Tablet, 4-step turn sequence bar, Vanguard/Supply quick buttons, and drawers
+   * on screen transitions (Main Menu, 3D Hangar, Cinema Demo, Victory/Defeat).
+   */
+  hideAllTransientOverlays() {
+    this.battleGuide?.closeSilent();
+    this._el('turn-sequence-bar')?.classList.add('hidden');
+    this._el('turn-rhythm-bar')?.classList.add('hidden');
+    const gfxPopMenu = this._el('gfx-popover-menu');
+    const gfxPopBtn = this._el('btn-gfx-popover');
+    if (gfxPopMenu) gfxPopMenu.classList.add('hidden');
+    if (gfxPopBtn) gfxPopBtn.setAttribute('aria-expanded', 'false');
+    this._el('cmd-more-panel')?.classList.remove('open');
+    this._el('btn-deploy-vanguard')?.classList.add('hidden');
+    this._el('btn-supply-follow')?.classList.add('hidden');
+    this._el('center-ability-bar')?.classList.add('hidden');
+    const cBar = this._el('center-ability-bar');
+    if (cBar) cBar.innerHTML = '';
+    const rBanner = this._el('radio-comms-banner');
+    if (rBanner) rBanner.classList.add('hidden');
+    if (this._praiseTimer) {
+      clearTimeout(this._praiseTimer);
+      this._praiseTimer = null;
+    }
+    const pToast = this._el('praise-toast');
+    if (pToast) {
+      pToast.classList.add('hidden');
+      pToast.style.display = '';
+    }
+    this._el('guide-banner')?.classList.add('hidden');
+    this._el('mode-banner')?.classList.add('hidden');
+    this._el('missions-drawer')?.classList.add('hidden');
+    this._el('training-drawer')?.classList.add('hidden');
+    this._el('menu-mode-missions')?.classList.remove('is-open');
+    this._el('hero-start-tut1-btn')?.classList.remove('is-open');
+    this.hideIntelPopover();
+    this.hideClickFeedback();
+    this.updateHoverWarning(0, 0, '');
+    this._hideGlossTooltip();
+  }
+
+  isBattleGuideOpen() {
+    return this.battleGuide.isOpen();
+  }
+
+  handleBattleGuideKeyDown(e) {
+    return this.battleGuide.handleKeyDown(e);
+  }
+
+  bindHandlers(handlers = {}) {
+    this.handlers = handlers;
+    if (!this._domBound) {
+      this._bindDomEvents();
+      this._domBound = true;
+    }
+    this.renderTitleScreen();
+  }
+
+  setLanguage(lang) {
+    if (!SUPPORTED_LANGS.includes(lang)) return;
+    this.lang = lang;
+    if (typeof document !== 'undefined') {
+      document.title = t(lang, 'app.title');
+    }
+    if (this.lastState) {
+      this.lastState.lang = lang;
+    }
+    this.refreshAllVisibleScreens();
+  }
+
+  setMuted(muted) {
+    this.muted = !!muted;
+    if (this.muted) this.audioMode = 'off';
+    else if (this.audioMode === 'off' || !this.audioMode) this.audioMode = 'all';
+    this._updateAudioButtons();
+  }
+
+  setAudioMode(mode) {
+    const valid = mode === 'combat_only' || mode === 'off' ? mode : 'all';
+    this.audioMode = valid;
+    this.muted = valid === 'off';
+    this._updateAudioButtons();
+  }
+
+  setBeginnerMode(enabled) {
+    this.beginnerMode = enabled !== false;
+    const gs = this._el('game-screen');
+    if (gs) gs.classList.toggle('simple-ui', this.beginnerMode);
+    this._el('cmd-more-panel')?.classList.remove('open');
+    this.refreshAllVisibleScreens();
+  }
+
+  /**
+   * Stage 4: Warm human encouragement toast after successful actions in Simple UI mode!
+   */
+  showPraiseToast(text, icon = '✨') {
+    const el = this._el('praise-toast');
+    const icoEl = this._el('praise-ico');
+    const txtEl = this._el('praise-txt');
+    if (!el || !txtEl || !text) return;
+    if (icoEl) icoEl.textContent = icon;
+    txtEl.textContent = text;
+    el.dataset.lastPraise = text;
+    el.style.display = '';
+    el.classList.remove('hidden');
+    el.style.opacity = '1';
+    if (this._praiseTimer) clearTimeout(this._praiseTimer);
+    this._praiseTimer = setTimeout(() => {
+      el.classList.add('hidden');
+      el.style.display = '';
+      this._praiseTimer = null;
+    }, 2200);
+  }
+
+  setProgress(profile) {
+    this.progress = profile && typeof profile === 'object' ? profile : { completed: {} };
+    if (!this._isHidden('title-screen')) {
+      this.renderTitleScreen();
+    }
+  }
+
+  isCheatSheetOpen() {
+    return !this._isHidden('cheatsheet-modal');
+  }
+
+  showCheatSheet() {
+    this.renderCheatSheet();
+    const modal = this._el('cheatsheet-modal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      const box = modal.querySelector('.cheat-box');
+      if (box) box.scrollTop = 0;
+    }
+  }
+
+  hideCheatSheet() {
+    this._el('cheatsheet-modal')?.classList.add('hidden');
+    this._hideGlossTooltip();
+  }
+
+  isCareerOpen() {
+    return !this._isHidden('career-modal');
+  }
+
+  showCareerProfile() {
+    this.renderCareerProfile();
+    this._el('career-modal')?.classList.remove('hidden');
+  }
+
+  hideCareerProfile() {
+    this._el('career-modal')?.classList.add('hidden');
+  }
+
+  renderCareerProfile() {
+    const lang = this.lang;
+    const career = computeCommanderCareer(this.progress);
+    const set = (id, txt) => {
+      const el = this._el(id);
+      if (el) el.textContent = txt;
+    };
+    set('cr-title', t(lang, 'career.title'));
+    set('cr-sub', t(lang, 'career.subtitle'));
+    set('cr-crest', career.rank.badge);
+    set('cr-rank-name', t(lang, career.rank.key));
+    set('cr-medals-title', t(lang, 'career.medals_title'));
+    set('cr-open-hangar-btn', t(lang, 'hangar.open_btn'));
+    set('cr-open-puzzles-btn', t(lang, 'pz.open_btn'));
+    set('cr-close-btn', t(lang, 'career.close'));
+
+    const nextEl = this._el('cr-rank-next');
+    const fillEl = this._el('cr-bar-fill');
+    if (career.nextRank) {
+      if (nextEl) {
+        nextEl.textContent = t(lang, 'career.next_rank', {
+          next: t(lang, career.nextRank.key),
+          cur: career.points,
+          need: career.nextRank.minPts
+        });
+      }
+      const span = Math.max(1, career.nextRank.minPts - career.rank.minPts);
+      const pct = Math.min(100, Math.max(6, Math.round(((career.points - career.rank.minPts) / span) * 100)));
+      if (fillEl) fillEl.style.width = `${pct}%`;
+    } else {
+      if (nextEl) nextEl.textContent = t(lang, 'career.max_rank', { pts: career.points });
+      if (fillEl) fillEl.style.width = '100%';
+    }
+
+    const kpiGrid = this._el('cr-kpi-grid');
+    if (kpiGrid) {
+      kpiGrid.innerHTML = `
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.totalStars} ★</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_stars')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.puzzleCount}/8</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_puzzles')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.hangarCount}/26</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_hangar')}</div></div>
+        <div class="cr-kpi"><div class="cr-kpi-val">${career.ewKills}</div><div class="cr-kpi-lbl">${t(lang, 'career.kpi_ew')}</div></div>
+      `;
+    }
+
+    const mGrid = this._el('cr-medals-grid');
+    if (mGrid) {
+      mGrid.innerHTML = career.medals.map((m) => `
+        <div class="cr-medal${m.unlocked ? ' unlocked' : ''}" data-medal-id="${m.id}">
+          <div class="cr-m-icon">${m.icon}</div>
+          <div class="cr-m-body">
+            <div class="cr-m-top">
+              <strong>${t(lang, m.titleKey)}</strong>
+              <span class="cr-m-badge">${t(lang, m.unlocked ? 'career.unlocked' : 'career.locked')}</span>
+            </div>
+            <div class="cr-m-desc">${t(lang, m.descKey)}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+  }
+
+  renderCheatSheet() {
+    const lang = this.lang;
+    const set = (id, key) => {
+      const el = this._el(id);
+      if (el) el.textContent = t(lang, key);
+    };
+    set('cheat-title', 'cheat.title');
+    set('cheat-sub', 'cheat.sub');
+    set('cheat-c1-title', 'cheat.c1_title');
+    set('cheat-c1-body', 'cheat.c1_body');
+    set('cheat-c2-title', 'cheat.c2_title');
+    set('cheat-c2-body', 'cheat.c2_body');
+    set('cheat-c3-title', 'cheat.c3_title');
+    set('cheat-c3-body', 'cheat.c3_body');
+    set('cheat-c4-title', 'cheat.c4_title');
+    set('cheat-c4-body', 'cheat.c4_body');
+    set('cheat-gloss-title', 'cheat.gloss_title');
+    set('cheat-gloss-sub', 'cheat.gloss_sub');
+    set('cheat-close-btn', 'cheat.close');
+
+    drawCheatSheetCanvas(this._el('cheat-cv-1'), 'turn_flow', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-2'), 'modern_triangle', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-3'), 'supply_truck', lang);
+    drawCheatSheetCanvas(this._el('cheat-cv-4'), 'buildings_cover', lang);
+
+    const grid = this._el('cheat-gloss-grid');
+    if (grid) {
+      grid.innerHTML = GLOSSARY_TERM_IDS.map((id) => {
+        const entry = getGlossaryEntry(id, lang);
+        if (!entry) return '';
+        return `
+          <div class="cg-item">
+            <span class="cg-badge">${entry.label}</span>
+            <div class="cg-txt">
+              <div class="cg-name">${entry.title}</div>
+              <div class="cg-desc">${entry.desc}</div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+
+  _showGlossTooltip(termId, clientX, clientY) {
+    const tip = this._el('gloss-tooltip');
+    if (!tip) return;
+    const entry = getGlossaryEntry(termId, this.lang);
+    if (!entry) {
+      tip.classList.add('hidden');
+      return;
+    }
+    this._el('gt-title').textContent = entry.title;
+    this._el('gt-desc').textContent = entry.desc;
+    tip.classList.remove('hidden');
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const w = tip.offsetWidth || 280;
+    const h = tip.offsetHeight || 78;
+    const x = Math.min(vw - w - 12, Math.max(12, clientX + 14));
+    const y = clientY + 18 + h > vh - 10 ? Math.max(10, clientY - h - 12) : clientY + 18;
+    tip.style.left = `${Math.round(x)}px`;
+    tip.style.top = `${Math.round(y)}px`;
+  }
+
+  _hideGlossTooltip() {
+    this._el('gloss-tooltip')?.classList.add('hidden');
+  }
+
+  /**
+   * Show friendly cursor-anchored "Talking Click" feedback (title + concrete next step).
+   */
+  showClickFeedback(screenX, screenY, title, advice = '', tone = 'warn') {
+    const toast = this._el('click-feedback-toast');
+    const wrap = this._el('cv-wrap');
+    if (!toast || !wrap) return;
+    const nextKey = `${tone}|${title || ''}|${advice || ''}`;
+    // Hide competing hover-warn-pill so top banners NEVER stack in duplicate rows!
+    this._el('hover-warn-pill')?.classList.add('hidden');
+    if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
+      if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
+      this._clickToastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 1900);
+      return;
+    }
+    this._lastClickFeedbackKey = nextKey;
+    this._el('cft-title').textContent = title || '';
+    this._el('cft-advice').textContent = advice || '';
+    toast.className = `tone-${tone}`;
+    toast.classList.remove('hidden');
+
+    // Compact single-line safe top zone strictly under #cmd-bar — NEVER overlaps enemy badges or #center-ability-bar!
+    toast.style.left = '50%';
+    toast.style.top = '46px';
+    toast.style.bottom = 'auto';
+    toast.style.transform = 'translateX(-50%)';
+    toast.style.maxWidth = 'min(520px, calc(100% - 28px))';
+
+    if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
+    this._clickToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 1900);
+  }
+
+  hideClickFeedback() {
+    if (this._clickToastTimer) {
+      clearTimeout(this._clickToastTimer);
+      this._clickToastTimer = null;
+    }
+    this._el('click-feedback-toast')?.classList.add('hidden');
+  }
+
+  updateHoverWarning(screenX, screenY, text = '', tone = 'danger') {
+    const pill = this._el('hover-warn-pill');
+    const wrap = this._el('cv-wrap');
+    if (!pill || !wrap) return;
+    if (!text) {
+      pill.classList.add('hidden');
+      return;
+    }
+    pill.textContent = text;
+    pill.className = `tone-${tone}`;
+    pill.classList.remove('hidden');
+    const wRect = wrap.getBoundingClientRect();
+    const pw = pill.offsetWidth || 32;
+    const ph = pill.offsetHeight || 20;
+    // RC4.9: Offset compact warning icon away from tile center so it never visually obscures the clicked cell
+    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) + 16));
+    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) - ph - 18));
+    pill.style.left = `${Math.round(left)}px`;
+    pill.style.top = `${Math.round(top)}px`;
+  }
+
+  showEndTurnGuard(count) {
+    const modal = this._el('endturn-guard-modal');
+    if (!modal) return;
+    const lang = this.lang;
+    this._el('guard-title').textContent = t(lang, 'guard.title');
+    this._el('guard-body').textContent = t(lang, 'guard.body', { count });
+    this._el('guard-show-btn').textContent = t(lang, 'guard.show_unit');
+    this._el('guard-end-btn').textContent = t(lang, 'guard.end_anyway');
+    modal.classList.remove('hidden');
+  }
+
+  hideEndTurnGuard() {
+    this._el('endturn-guard-modal')?.classList.add('hidden');
+  }
+
+  isEndTurnGuardOpen() {
+    return !this._isHidden('endturn-guard-modal');
+  }
+
+  refreshAllVisibleScreens() {
+    this.renderTitleScreen();
+    if (!this._isHidden('briefing-screen')) {
+      this.renderBriefing();
+    }
+    if (!this._isHidden('army-screen')) {
+      this.renderArmyBuilder();
+    }
+    if (!this._isHidden('game-screen') && this.lastState) {
+      this.updateHud(this.lastState, this.lastUiState || {});
+    }
+    if (!this._isHidden('tutorial-modal')) {
+      this.renderTutorialText();
+    }
+    if (!this._isHidden('cheatsheet-modal')) {
+      this.renderCheatSheet();
+    }
+    if (!this._isHidden('gameover-modal') && this.lastState) {
+      this.showGameOver(this.lastState, this.lastAarData);
+    }
+    if (!this._isHidden('ops-brief-modal') && this.lastState) {
+      this.showOpsBriefing(this.lastState);
+    }
+  }
+
+  _el(id) {
+    return document.getElementById(id);
+  }
+
+  _isHidden(id) {
+    const node = this._el(id);
+    return !node || node.classList.contains('hidden');
+  }
+
+  _showScreen(screenId) {
+    for (const id of ['title-screen', 'army-screen', 'game-screen']) {
+      const el = this._el(id);
+      if (el) el.classList.toggle('hidden', id !== screenId);
+    }
+    if (screenId === 'title-screen') {
+      this._startTitleBgAnim();
+    } else {
+      this._stopTitleBgAnim();
+    }
+  }
+
+  showTitle() {
+    if (this._dissolveTimer) {
+      clearTimeout(this._dissolveTimer);
+      this._dissolveTimer = null;
+    }
+    this._el('title-screen')?.classList.remove('fp-dissolving');
+    this._el('settings-modal')?.classList.add('hidden');
+    this._el('briefing-screen')?.classList.add('hidden');
+    this._el('ops-brief-modal')?.classList.add('hidden');
+    this._el('tutorial-modal')?.classList.add('hidden');
+    this._el('cheatsheet-modal')?.classList.add('hidden');
+    this._el('endturn-guard-modal')?.classList.add('hidden');
+    this._el('newbie-guard-modal')?.classList.add('hidden');
+    this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
+    this._el('combat-preview')?.classList.add('hidden');
+    this._el('budget-warn-modal')?.classList.add('hidden');
+    this._el('combat-log-wrap')?.classList.add('collapsed');
+    this.hideAllTransientOverlays();
+    this._pendingGuardScenarioId = null;
+    this._showScreen('title-screen');
+    this.renderTitleScreen();
+  }
+
+  isOpsBriefingOpen() {
+    return !this._isHidden('ops-brief-modal');
+  }
+
+  hideOpsBriefing() {
+    this._el('ops-brief-modal')?.classList.add('hidden');
+  }
+
+  _renderOpDiffCards(prefix, activeId, lang) {
+    const curId = OPERATION_DIFFICULTIES[activeId] ? activeId : 'advantage';
+    for (const id of OPERATION_DIFFICULTY_IDS) {
+      const btn = this._el(`${prefix}-${id}`);
+      const def = OPERATION_DIFFICULTIES[id];
+      if (!btn || !def) continue;
+      const isAct = id === curId;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      btn.innerHTML = `
+        <span class="opd-top"><span class="opd-name">${t(lang, def.nameKey)}</span></span>
+        <span class="opd-summary">${t(lang, def.summaryKey)}</span>
+        <span class="opd-desc">${t(lang, def.descKey)}</span>
+      `;
+    }
+  }
+
+  /**
+   * Concise Pre-Battle Ops Staff Tactical Card (RC3.6: Objective + 3 simplified difficulty cards + Start).
+   */
+  showOpsBriefing(state) {
+    const modal = this._el('ops-brief-modal');
+    if (!modal || !state) return;
+    this.lastState = state;
+    const lang = state.lang || this.lang;
+    const sc = state.scenario || getScenarioById(state.scenarioId);
+    if (!sc) return;
+
+    const wDef = WEATHER[state.weather] || WEATHER.clear;
+    const tdDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+
+    const kickerEl = this._el('ops-kicker');
+    if (kickerEl) kickerEl.textContent = t(lang, 'ops.header');
+    const titleEl = this._el('ops-title');
+    if (titleEl) titleEl.textContent = t(lang, sc.nameKey);
+    const badgeEl = this._el('ops-badge');
+    if (badgeEl) badgeEl.textContent = `${t(lang, tdDef.nameKey)} · ${t(lang, wDef.nameKey)}`;
+
+    const objLbl = this._el('ops-obj-lbl');
+    if (objLbl) objLbl.textContent = t(lang, 'ops.objective');
+    const objVal = this._el('ops-obj-val');
+    if (objVal) objVal.textContent = t(lang, sc.objKey);
+
+    const diffCard = this._el('ops-diff-card');
+    const isTut = Boolean(sc.isTutorial || sc.isPuzzle || sc.id === 'training_ground');
+    if (diffCard) {
+      diffCard.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const activeOpDiff = state.operationDifficulty || this.briefOperationDifficulty || 'advantage';
+        this.briefOperationDifficulty = activeOpDiff;
+        const lbl = this._el('ops-diff-lbl');
+        if (lbl) lbl.textContent = t(lang, 'opdiff.title');
+        this._renderOpDiffCards('ops-diff', activeOpDiff, lang);
+      }
+    }
+
+    const startBtn = this._el('ops-start-btn');
+    if (startBtn) startBtn.textContent = t(lang, 'ops.start_btn');
+    modal.classList.remove('hidden');
+  }
+
+  showBriefing(scenarioId) {
+    const sc = getScenarioById(scenarioId) || SCENARIOS[0];
+    if (!sc) return;
+    // Reset staff rotation counter (5/5) when starting a fresh Free Battle setup after another mode!
+    if (sc.id === 'free_battle' && this._lastBriefSessionScenario && this._lastBriefSessionScenario !== 'free_battle') {
+      this.resetCommanderRerolls();
+    }
+    this._lastBriefSessionScenario = sc.id;
+    this.selectedScenarioId = sc.id;
+    // RC3.8: Fixed balanced defaults under the hood for hidden scenario options
+    this.briefWeather = 'clear';
+    this.briefFaction = sc.playerFaction || 'blue';
+    this.briefDefensePreset = 'auto';
+    this.briefAttachments = {};
+    if (!this.commanderPool.length) {
+      this._initBriefCommanderPool();
+    }
+    this.selectedCommanderId = this.commanderPool[0]?.id || this.selectedCommanderId;
+    this._el('briefing-screen')?.classList.remove('hidden');
+    this.renderBriefing();
+  }
+
+  resetCommanderRerolls() {
+    this.cmdRerollsLeft = this.cmdRerollMax;
+    this.commanderPool = [];
+    this._cmdScratchState = null;
+    this.selectedCommanderId = null;
+  }
+
+  _initBriefCommanderPool() {
+    this._cmdScratchState = createInitialState({
+      scenarioId: this.selectedScenarioId,
+      rngSeed: (Date.now() & 0xffffffff) >>> 0
+    });
+    this.commanderPool = UnitManager.generateCommanderPool(this._cmdScratchState, 3);
+    this.selectedCommanderId = this.commanderPool[0]?.id || null;
+  }
+
+  rerollBriefCommanders() {
+    if (this.cmdRerollsLeft <= 0) {
+      this.renderBriefing();
+      return false;
+    }
+    this.cmdRerollsLeft = Math.max(0, this.cmdRerollsLeft - 1);
+    if (!this._cmdScratchState) {
+      this._initBriefCommanderPool();
+    } else {
+      this.commanderPool = UnitManager.rerollCommanderPool(this._cmdScratchState);
+      this.selectedCommanderId = this.commanderPool[0]?.id || null;
+    }
+    this.renderBriefing();
+    if (!this._isHidden('army-screen')) {
+      this.renderArmyBuilder();
+    }
+    return true;
+  }
+
+  getSelectedCommander() {
+    return (
+      this.commanderPool.find((c) => c.id === this.selectedCommanderId) ||
+      this.commanderPool[0] ||
+      null
+    );
+  }
+
+  getAttachmentsSpent() {
+    let spent = 0;
+    for (const [attId, cnt] of Object.entries(this.briefAttachments || {})) {
+      const def = ATTACHMENTS[attId];
+      if (def && cnt > 0) spent += def.cost * cnt;
+    }
+    return spent;
+  }
+
+  hideBriefing() {
+    this._el('briefing-screen')?.classList.add('hidden');
+  }
+
+  showArmyBuilder() {
+    this.hideBriefing();
+    this._el('budget-warn-modal')?.classList.add('hidden');
+    this._hideArmyBudgetToast();
+    this._hideArmyRoleTooltip();
+    this.armyFilterRole = null;
+    this._showScreen('army-screen');
+    this.applyArmyPreset('commander', false);
+  }
+
+  /**
+   * Direct Hangar CTA: launch Free Battle Army Builder with the inspected unit pre-selected in roster!
+   */
+  openFreeBattleWithUnit(typeId) {
+    const def = getUnitType(typeId);
+    this.selectedScenarioId = 'free_battle';
+    this.briefWeather = 'clear';
+    if (def && def.faction && def.faction !== 'both') {
+      this.briefFaction = def.faction;
+    } else if (!this.briefFaction) {
+      this.briefFaction = 'blue';
+    }
+    this.resetCommanderRerolls();
+    this._initBriefCommanderPool();
+    this.showArmyBuilder();
+    if (def && !def.isHq && (def.cost || 0) > 0) {
+      if ((this.armySelection[typeId] || 0) <= 0) {
+        // Ensure budget room for the showcased unit by trimming the lowest-priority duplicate if needed
+        const maxB = this.getArmyBudgetMax();
+        const getSpent = () => UNIT_LIST.reduce((s, u) => s + (this.armySelection[u.id] || 0) * (u.cost || 0), 0);
+        const trimOrder = ['inf', 'fpv', 'eng', 'rec', 'mor', 'ass', 'atg', 'apc', 'ew', 'mrl'];
+        let guard = 0;
+        while (maxB - getSpent() < def.cost && guard++ < 20) {
+          const victim = trimOrder.find((id) => id !== typeId && (this.armySelection[id] || 0) > 0)
+            || UNIT_LIST.find((u) => u.id !== typeId && (this.armySelection[u.id] || 0) > 0)?.id;
+          if (!victim) break;
+          this.armySelection[victim]--;
+        }
+        if (maxB - getSpent() >= def.cost) {
+          this.armySelection[typeId] = (this.armySelection[typeId] || 0) + 1;
+          this.activeArmyPreset = 'custom';
+          this.renderArmyBuilder();
+          this._flashArmyRosterPanel();
+        }
+      } else {
+        this._flashArmyRosterPanel();
+      }
+    }
+  }
+
+  showGameScreen(options = {}) {
+    this.hideBriefing();
+    this.hideOpsBriefing();
+    this.hideTutorial();
+    this.hideSettingsModal();
+    this._el('gameover-modal')?.classList.add('hidden');
+    this._el('btn-return-aar')?.classList.add('hidden');
+    this._el('combat-preview')?.classList.add('hidden');
+    this._el('budget-warn-modal')?.classList.add('hidden');
+    this._hideArmyBudgetToast();
+    this._hideArmyRoleTooltip();
+    this.hideIntelPopover();
+
+    // RC3.8: Keep left HQ Support panel expanded by default on every battle start
+    const hqAside = this._el('hq-strip');
+    if (hqAside) {
+      hqAside.classList.remove('hidden', 'collapsed', 'hq-strip-dimmed');
+    }
+
+    const titleEl = this._el('title-screen');
+    const gameEl = this._el('game-screen');
+    if (this._dissolveTimer) {
+      clearTimeout(this._dissolveTimer);
+      this._dissolveTimer = null;
+    }
+    if (titleEl) {
+      titleEl.classList.add('hidden');
+      titleEl.classList.remove('fp-dissolving');
+      this._stopTitleBgAnim();
+    }
+    this._el('army-screen')?.classList.add('hidden');
+    if (gameEl) gameEl.classList.remove('hidden');
+    this._showScreen('game-screen');
+  }
+
+  showSettingsModal(graphicsMode = '3d', moveCamMode = null, opts = null) {
+    const modal = this._el('settings-modal');
+    if (!modal) return;
+    if (moveCamMode) this._lastMoveCamMode = moveCamMode;
+    this.syncSettingsModal(graphicsMode, this._lastMoveCamMode || 'mini_film', opts);
+    modal.classList.remove('hidden');
+  }
+
+  hideSettingsModal() {
+    this._el('settings-modal')?.classList.add('hidden');
+  }
+
+  syncSettingsModal(graphicsMode = '3d', moveCamMode = this._lastMoveCamMode || 'mini_film', opts = null) {
+    this._lastGfxMode = graphicsMode;
+    this._lastMoveCamMode = moveCamMode;
+    if (opts && typeof opts === 'object') {
+      this._lastSettingsOpts = { ...(this._lastSettingsOpts || {}), ...opts };
+    }
+    const sOpts = this._lastSettingsOpts || {};
+    const animSpeed = Number(sOpts.animSpeed) || 1;
+    const autoCycleOn = sOpts.autoCycleUnit !== false;
+    const smartHqOn = sOpts.smartHqAuto !== false;
+    const guideOn = sOpts.guideEnabled !== false;
+    const lang = this.lang;
+    const setTxt = (id, text) => {
+      const el = this._el(id);
+      if (el) el.textContent = text;
+    };
+    setTxt('set-title', t(lang, 'settings.title'));
+    setTxt('set-audio-label', t(lang, 'settings.audio_label'));
+    setTxt('set-vol-master-lbl', t(lang, 'settings.vol_master'));
+    setTxt('set-vol-radio-lbl', t(lang, 'settings.vol_radio'));
+    setTxt('set-animspeed-label', t(lang, 'settings.anim_speed_label'));
+    setTxt('set-spd-1-t', t(lang, 'settings.speed_1x'));
+    setTxt('set-spd-15-t', t(lang, 'settings.speed_15x'));
+    setTxt('set-spd-2-t', t(lang, 'settings.speed_2x'));
+    setTxt('set-tactical-label', t(lang, 'settings.tactical_label'));
+    setTxt('set-lang-label', t(lang, 'settings.lang_label'));
+    setTxt('set-close-btn', t(lang, 'settings.close'));
+    setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute' : 'hud.unmute'));
+    for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2]]) {
+      this._el(id)?.classList.toggle('active', Math.abs(animSpeed - spd) < 0.05);
+    }
+    const acBtn = this._el('set-autocycle-btn');
+    if (acBtn) {
+      acBtn.textContent = t(lang, autoCycleOn ? 'hud.autocycle_on' : 'hud.autocycle_off');
+      acBtn.classList.toggle('active-toggle', autoCycleOn);
+    }
+    const shBtn = this._el('set-smart-hq-btn');
+    if (shBtn) {
+      shBtn.textContent = t(lang, smartHqOn ? 'smart_hq.pill_on' : 'smart_hq.pill_off');
+      shBtn.classList.toggle('active-toggle', smartHqOn);
+      shBtn.classList.toggle('smart-hq-off', !smartHqOn);
+    }
+    const gdBtn = this._el('set-guide-btn');
+    if (gdBtn) {
+      gdBtn.textContent = t(lang, guideOn ? 'guide.on' : 'guide.off');
+      gdBtn.classList.toggle('active-toggle', guideOn);
+    }
+    if (Number.isFinite(sOpts.masterVol)) {
+      const mv = Math.round(sOpts.masterVol * 100);
+      const mEl = this._el('set-master-vol');
+      if (mEl) mEl.value = String(mv);
+      const hmEl = this._el('hud-master-vol');
+      if (hmEl) hmEl.value = String(mv);
+    }
+    if (Number.isFinite(sOpts.radioVol)) {
+      const rv = Math.round(sOpts.radioVol * 100);
+      const rEl = this._el('set-radio-vol');
+      if (rEl) rEl.value = String(rv);
+      const hrEl = this._el('hud-radio-vol');
+      if (hrEl) hrEl.value = String(rv);
+    }
+  }
+
+  showTutorial() {
+    this.renderTutorialText();
+    this._el('tutorial-modal')?.classList.remove('hidden');
+  }
+
+  hideTutorial() {
+    this._el('tutorial-modal')?.classList.add('hidden');
+  }
+
+  // ── Title Screen & Procedural Diorama Thumbnails ──
+
+  renderTitleScreen() {
+    const lang = this.lang;
+    const tagEl = this._el('title-mode-tag');
+    if (tagEl) tagEl.textContent = t(lang, 'app.tag');
+
+    const headEl = this._el('title-heading');
+    if (headEl) headEl.textContent = t(lang, 'menu.aaa_title');
+
+    const subEl = this._el('title-subtitle');
+    if (subEl) subEl.textContent = t(lang, 'menu.aaa_subtitle');
+
+    const langBtn = this._el('title-lang-btn');
+    if (langBtn) {
+      const isRu = lang.toLowerCase() === 'ru';
+      langBtn.innerHTML = `<span class="lang-opt${isRu ? ' is-active' : ''}">RU</span><span class="lang-sep">/</span><span class="lang-opt${!isRu ? ' is-active' : ''}">EN</span>`;
+      langBtn.setAttribute('aria-label', isRu ? 'Переключить язык на английский' : 'Switch language to Russian');
+    }
+
+    const begBtn = this._el('title-beginner-btn');
+    if (begBtn) {
+      begBtn.textContent = t(lang, this.beginnerMode ? 'beginner.on' : 'beginner.off');
+      begBtn.classList.toggle('active-toggle', this.beginnerMode);
+      begBtn.setAttribute('title', t(lang, 'beginner.toggle_title'));
+    }
+    const csBtn = this._el('title-cheatsheet-btn');
+    if (csBtn) {
+      csBtn.textContent = t(lang, 'hud.cheatsheet_btn');
+    }
+    const hBtn = this._el('title-hangar-btn');
+    if (hBtn) {
+      hBtn.textContent = t(lang, 'hangar.open_btn');
+    }
+    const pBtn = this._el('title-puzzles-btn');
+    if (pBtn) {
+      const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
+      pBtn.textContent = pDone > 0 ? `${t(lang, 'pz.open_btn')} (${pDone}/8)` : t(lang, 'pz.open_btn');
+    }
+    const crBtn = this._el('title-career-btn');
+    if (crBtn) {
+      crBtn.textContent = '';
+      crBtn.classList.add('hidden');
+    }
+    if (!this._isHidden('career-modal')) {
+      this.renderCareerProfile();
+    }
+
+    // Two Noble Primary Command Routes (Gold Flagship Bakhmut Campaign + Emerald Quick Training)
+    const hero = this._el('newbie-hero');
+    const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
+    const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
+    const allDone = tutIds.length > 0 && doneCount >= tutIds.length;
+
+    const setTxt = (id, text) => {
+      const el = this._el(id);
+      if (el) el.textContent = text;
+    };
+
+    if (hero) {
+      hero.classList.toggle('hero-done', allDone);
+      setTxt('title-subtitle', t(lang, 'menu.aaa_subtitle'));
+
+      // Clean AAA single-column vertical text menu (Slate + Tactical Amber CTA hierarchy)
+      const savedMatch = loadActiveMatch();
+      const hasSaved = Boolean(savedMatch);
+      const contBtn = this._el('menu-continue-btn');
+      const deployBtn = this._el('menu-route-bakhmut');
+      if (contBtn) {
+        contBtn.classList.toggle('hidden', !hasSaved);
+        contBtn.classList.toggle('aaa-cta-solid', hasSaved);
+        if (hasSaved) {
+          setTxt('menu-continue-label', t(lang, 'menu.aaa_continue'));
+        }
+      }
+      if (deployBtn) {
+        deployBtn.classList.toggle('aaa-cta-solid', !hasSaved);
+        deployBtn.classList.toggle('aaa-cta-outline', hasSaved);
+      }
+      setTxt('menu-campaign-label', t(lang, 'menu.aaa_deploy'));
+      setTxt('menu-campaign-sub', t(lang, 'menu.aaa_bakhmut'));
+      setTxt('menu-briefing-label', t(lang, 'menu.aaa_briefing'));
+      setTxt('menu-dev-autobattle-label', t(lang, 'menu.aaa_dev_autobattle'));
+      setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
+      setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
+      setTxt('menu-training-label', t(lang, 'menu.aaa_training'));
+      setTxt('menu-hangar-label', t(lang, 'menu.aaa_hangar'));
+      setTxt('menu-settings-label', t(lang, 'menu.aaa_settings'));
+
+      const devFreeUnlocked = Boolean(this.progress?.settings?.devUnlockFreeBattle);
+      const bakhmutWon = Boolean(this.progress?.completed?.bakhmut);
+      const isFreeUnlocked = bakhmutWon || devFreeUnlocked;
+      const freeBtn = this._el('menu-mode-free');
+      const freeLockNote = this._el('menu-free-lock-note');
+      if (freeLockNote) {
+        freeLockNote.textContent = t(lang, 'menu.free_locked_sub');
+        freeLockNote.classList.toggle('hidden', isFreeUnlocked);
+      }
+      if (freeBtn) {
+        freeBtn.classList.toggle('is-locked', !isFreeUnlocked);
+        freeBtn.setAttribute('aria-disabled', String(!isFreeUnlocked));
+      }
+      const showDevBtn =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search || '').get('dev') === '1';
+      const devAbBtn = this._el('menu-dev-autobattle');
+      if (devAbBtn) {
+        devAbBtn.classList.toggle('hidden', !showDevBtn);
+      }
+      const devUnlockBtn = this._el('title-dev-unlock-btn');
+      if (devUnlockBtn) {
+        devUnlockBtn.classList.toggle('hidden', !showDevBtn);
+        devUnlockBtn.textContent = t(lang, devFreeUnlocked ? 'menu.dev_unlock_on' : 'menu.dev_unlock_off');
+        devUnlockBtn.classList.toggle('active-toggle', devFreeUnlocked);
+        devUnlockBtn.setAttribute('aria-pressed', String(devFreeUnlocked));
+      }
+
+      setTxt('ab-drawer-title', t(lang, 'autobattle.drawer_title'));
+      setTxt('ab-drawer-sub', t(lang, 'autobattle.drawer_sub'));
+      const renderAbCard = (id, titleKey, descKey, badgeTxt) => {
+        const el = this._el(id);
+        if (!el) return;
+        el.innerHTML = `<span class="td-card-head"><span class="td-card-title">${t(lang, titleKey)}</span><span class="td-step-tag">${badgeTxt}</span></span><span class="td-card-desc">${t(lang, descKey)}</span>`;
+      };
+      renderAbCard('menu-ab-urban', 'autobattle.doc_urban', 'autobattle.doc_urban_desc', '01');
+      renderAbCard('menu-ab-drone', 'autobattle.doc_drone', 'autobattle.doc_drone_desc', '02');
+      renderAbCard('menu-ab-armor', 'autobattle.doc_armor', 'autobattle.doc_armor_desc', '03');
+      renderAbCard('menu-ab-cycle', 'autobattle.cycle_all', 'autobattle.cycle_all_desc', '1→3');
+
+      setTxt('train-drawer-title', t(lang, 'menu.train_drawer_title'));
+      for (let li = 0; li < 3; li++) {
+        const tutSc = TUTORIAL_SCENARIOS[li];
+        const chip = this._el(`menu-tut-${li + 1}`);
+        if (chip && tutSc) {
+          const isDone = Boolean(this.progress?.completed?.[tutSc.id]);
+          const scTitle = t(lang, tutSc.nameKey);
+          const badge = isDone
+            ? `<span class="td-done-tag"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5 10-10.5"/></svg>${t(lang, 'menu.tut_done_badge')}</span>`
+            : `<span class="td-step-tag">0${li + 1}</span>`;
+          chip.innerHTML = `<span class="td-card-head"><span class="td-card-title">${scTitle}</span>${badge}</span>`;
+          chip.classList.toggle('done', isDone);
+        }
+      }
+
+      const rotDone = Math.min(5, Object.keys(this.progress?.completed || {}).length);
+      const rotStr = t(lang, 'menu.rotation_badge', { cur: Math.max(5 - rotDone, 0), max: 5 });
+      setTxt('menu-rotation-badge', rotStr);
+
+      const resetTutBtn = this._el('hero-reset-tut-btn');
+      if (resetTutBtn) {
+        resetTutBtn.textContent = t(lang, 'menu.tut_reset_short');
+        resetTutBtn.classList.toggle('hidden', doneCount === 0);
+      }
+    }
+
+    setTxt('missions-back-btn', t(lang, 'menu.missions_back'));
+
+    const campTabBtn = this._el('tab-campaign-btn');
+    const tutTabBtn = this._el('tab-tutorial-btn');
+    if (campTabBtn) {
+      campTabBtn.textContent = t(lang, 'title.tab_campaign');
+      campTabBtn.classList.toggle('active', this.titleTab !== 'tutorial');
+    }
+    if (tutTabBtn) {
+      tutTabBtn.textContent = t(lang, 'title.tab_tutorial');
+      tutTabBtn.classList.toggle('active', this.titleTab === 'tutorial');
+    }
+
+    this._updateAudioButtons();
+
+    const grid = this._el('scenario-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    const list = this.titleTab === 'tutorial' ? TUTORIAL_SCENARIOS : SCENARIOS;
+    const firstUndoneTutId =
+      this.titleTab === 'tutorial'
+        ? (TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id])?.id || null)
+        : null;
+
+    list.forEach((sc, idx) => {
+      const card = document.createElement('div');
+      card.className =
+        'scenario-card' +
+        (sc.isTutorial ? ' tutorial-card' : idx === 0 ? ' flagship' : '');
+      card.dataset.scenarioId = sc.id;
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+
+      const diffTagClass =
+        sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
+      const factionTagClass = sc.playerFaction === 'blue' ? 'tag-blue' : 'tag-red';
+      const weatherDef = WEATHER[sc.defaultWeather] || WEATHER.clear;
+      const lessonBadge = sc.isTutorial
+        ? `<span class="tag tag-amber">${t(lang, 'tutorial.badge', { n: sc.lessonIndex || idx + 1 })}</span>`
+        : `<span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>`;
+
+      const progRec = this.progress?.completed?.[sc.id] || null;
+      const progBadge = progRec
+        ? `<span class="sc-prog-badge" title="${t(lang, 'prog.best_turns', { turns: progRec.bestTurns })}">
+             <span class="sc-prog-ok">${t(lang, sc.isTutorial ? 'tutorial.status_done' : 'prog.completed')}</span>
+             <span class="sc-prog-stars">${'★'.repeat(progRec.stars)}${'☆'.repeat(3 - progRec.stars)}</span>
+           </span>`
+        : sc.isTutorial && sc.id === firstUndoneTutId
+          ? `<span class="sc-prog-next">${t(lang, 'tutorial.status_next')}</span>`
+          : '';
+
+      card.classList.toggle('sc-done', Boolean(progRec));
+      card.innerHTML = `
+        <div class="sc-head">
+          <canvas class="sc-thumb" width="84" height="50"></canvas>
+          <div class="sc-title-col">
+            <div class="sc-name-row">
+              <div class="sc-name">${t(lang, sc.nameKey)}</div>
+              ${progBadge}
+            </div>
+            <div class="sc-badges">
+              ${lessonBadge}
+              <span class="tag ${factionTagClass}">${t(lang, `faction.${sc.playerFaction}.short`)}</span>
+              <span class="tag tag-cyan">${sc.defaultTimeOfDay === 'night' ? 'NGT' : weatherDef.code}</span>
+            </div>
+          </div>
+        </div>
+        <div class="sc-desc">${t(lang, sc.descKey)}</div>
+      `;
+
+      const thumb = card.querySelector('.sc-thumb');
+      if (thumb) this._drawScenarioThumbnail(thumb, sc);
+
+      const openCard = () => {
+        this.handlers.onUiClick?.();
+        this._openScenarioWithNewbieGuard(sc.id);
+      };
+      card.addEventListener('click', openCard);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openCard();
+        }
+      });
+
+      grid.appendChild(card);
+    });
+
+    if (!this._isHidden('title-screen')) {
+      this._startTitleBgAnim();
+    }
+  }
+
+  _startTutorialLesson(tut) {
+    if (!tut) return;
+    this.handlers.onStartScenario?.({
+      scenarioId: tut.id,
+      difficulty: tut.diff || 'easy',
+      weather: tut.defaultWeather || 'clear',
+      playerFaction: tut.playerFaction || 'blue',
+      lang: this.lang,
+      customArmy: null,
+      commander: null,
+      attachments: {}
+    });
+  }
+
+  _openScenarioWithNewbieGuard(scenarioId) {
+    const sc = getScenarioById(scenarioId);
+    const tut1Done = Boolean(this.progress?.completed?.['tut_1_fpv']);
+    const isRiskyForNewbie =
+      !tut1Done &&
+      sc &&
+      !sc.isTutorial &&
+      (sc.id === 'free_battle' || sc.id === 'bakhmut' || sc.diff === 'hard');
+
+    if (isRiskyForNewbie) {
+      this.showNewbieGuard(scenarioId);
+      return;
+    }
+    this.showBriefing(scenarioId);
+  }
+
+  showNewbieGuard(scenarioId) {
+    const sc = getScenarioById(scenarioId);
+    if (!sc) return;
+    this._pendingGuardScenarioId = scenarioId;
+    const lang = this.lang;
+    const missionName = t(lang, sc.nameKey);
+    const isBakhmut = sc.id === 'bakhmut';
+    const titleEl = this._el('ng-title');
+    const bodyEl = this._el('ng-body');
+    const trainBtn = this._el('ng-train-btn');
+    const procBtn = this._el('ng-proceed-btn');
+    if (titleEl) titleEl.textContent = t(lang, 'guard_newbie.title');
+    if (bodyEl) {
+      bodyEl.textContent = isBakhmut
+        ? t(lang, 'guard_newbie.body_bakhmut')
+        : t(lang, 'guard_newbie.body', { mission: missionName });
+    }
+    if (trainBtn) trainBtn.textContent = t(lang, 'guard_newbie.btn_train');
+    if (procBtn) {
+      procBtn.textContent = isBakhmut
+        ? t(lang, 'guard_newbie.btn_proceed_bakhmut')
+        : t(lang, 'guard_newbie.btn_proceed', { mission: missionName });
+    }
+    this._el('newbie-guard-modal')?.classList.remove('hidden');
+  }
+
+  hideNewbieGuard() {
+    this._el('newbie-guard-modal')?.classList.add('hidden');
+    this._pendingGuardScenarioId = null;
+  }
+
+  _drawScenarioThumbnail(canvas, sc) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = sc.defaultWeather === 'winter_frost' ? '#202b36' : '#182918';
+    ctx.fillRect(0, 0, w, h);
+
+    if (sc.mapGen === 'highway_ambush') {
+      ctx.fillStyle = '#1f3d1d';
+      ctx.fillRect(0, 0, w, 14);
+      ctx.fillRect(0, 36, w, 14);
+      ctx.strokeStyle = '#6c757d';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(w, 38);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      for (let i = 0; i < 4; i++) ctx.fillRect(14 + i * 14, 15 + i * 5, 6, 4);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(46, 6, 5, 4);
+      ctx.fillRect(28, 39, 5, 4);
+    } else if (sc.mapGen === 'urban' || sc.mapGen === 'siege') {
+      ctx.fillStyle = '#2d3748';
+      for (let gy = 4; gy < h - 4; gy += 11) {
+        for (let gx = 4; gx < w - 4; gx += 12) {
+          if ((gx + gy) % 3 !== 0) ctx.fillRect(gx, gy, 8, 7);
+        }
+      }
+      ctx.strokeStyle = '#4a5568';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+    } else if (sc.mapGen === 'industrial') {
+      ctx.fillStyle = '#4a5568';
+      ctx.fillRect(28, 14, 28, 22);
+      ctx.strokeStyle = '#a07848';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(18, 9, 48, 32);
+    } else if (sc.mapGen === 'river') {
+      ctx.fillStyle = '#1b4f8a';
+      ctx.fillRect(0, 18, w, 14);
+      ctx.fillStyle = '#9ca3af';
+      ctx.fillRect(24, 17, 6, 16);
+      ctx.fillRect(54, 17, 6, 16);
+    } else if (sc.mapGen === 'defense') {
+      ctx.strokeStyle = '#a67c52';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(6, 28);
+      ctx.lineTo(w - 6, 28);
+      ctx.moveTo(10, 38);
+      ctx.lineTo(w - 10, 38);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#254a24';
+      ctx.beginPath();
+      ctx.arc(24, 18, 10, 0, Math.PI * 2);
+      ctx.arc(60, 32, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6c757d';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, 0);
+      ctx.lineTo(w / 2, h);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(224,168,54,0.35)';
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  }
+
+  _startTitleBgAnim() {
+    const canvas = this._el('title-bg-canvas');
+    if (!canvas) return;
+    // Stage 5: Real-Time Ultra 3D Burning Bridge & Urban Frontline Diorama on Main Menu!
+    if (titleDiorama3d.start(canvas)) {
+      this._titleDioramaActive = true;
+      return;
+    }
+    if (this._titleAnimId) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (!this._titleParticles.length) {
+      for (let i = 0; i < 26; i++) {
+        this._titleParticles.push({
+          x: (i * 97) % 1000 / 1000,
+          y: (i * 61) % 1000 / 1000,
+          vx: ((i % 5) - 2) * 0.00015,
+          vy: -0.00018 - (i % 3) * 0.00008,
+          r: 2 + (i % 4)
+        });
+      }
+    }
+
+    let angle = 0;
+    const frame = () => {
+      if (this._isHidden('title-screen')) {
+        this._titleAnimId = null;
+        return;
+      }
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle isometric grid lines
+      ctx.strokeStyle = 'rgba(72, 176, 209, 0.09)';
+      ctx.lineWidth = 1;
+      for (let i = -8; i <= 14; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 120, 0);
+        ctx.lineTo(i * 120 + h * 1.4, h);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(i * 120, h);
+        ctx.lineTo(i * 120 + h * 1.4, 0);
+        ctx.stroke();
+      }
+
+      // Tactical radar rings
+      const cx = w * 0.5;
+      const cy = h * 0.54;
+      const maxR = Math.min(w, h) * 0.42;
+      ctx.strokeStyle = 'rgba(224, 168, 54, 0.14)';
+      for (let r = 1; r <= 3; r++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, (maxR * r) / 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Rotating radar sweep
+      angle = (angle + 0.01) % (Math.PI * 2);
+      ctx.fillStyle = 'rgba(72, 176, 209, 0.07)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, maxR, angle, angle + 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Embers / dust
+      ctx.fillStyle = 'rgba(224, 168, 54, 0.4)';
+      for (const p of this._titleParticles) {
+        p.x = (p.x + p.vx + 1) % 1;
+        p.y = (p.y + p.vy + 1) % 1;
+        ctx.beginPath();
+        ctx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      this._titleAnimId = requestAnimationFrame(frame);
+    };
+    this._titleAnimId = requestAnimationFrame(frame);
+  }
+
+  _stopTitleBgAnim() {
+    titleDiorama3d.stop();
+    this._titleDioramaActive = false;
+    if (this._titleAnimId) {
+      cancelAnimationFrame(this._titleAnimId);
+      this._titleAnimId = null;
+    }
+  }
+
+  /**
+   * Stage 5: Toggle Live 3D Showcase Cinema Demo Bar & Caption.
+   */
+  setCinemaDemoMode(active, caption = '') {
+    const gs = this._el('game-screen');
+    const bar = this._el('cinema-demo-bar');
+    const pill = this._el('cinema-scene-pill');
+    const curtain = this._el('cinema-demo-curtain');
+    if (gs) {
+      gs.classList.toggle('cinema-demo-mode', Boolean(active));
+      gs.classList.toggle('demo-mode-active', Boolean(active));
+    }
+    if (bar) bar.classList.toggle('hidden', !active);
+    this._updateAudioButtons();
+    // Clean Demo frame: keep scene pill, tile telemetry & #center-ability-bar strictly hidden in demo mode!
+    if (pill) pill.classList.add('hidden');
+    if (active) {
+      const cbarDemo = this._el('center-ability-bar');
+      if (cbarDemo) {
+        cbarDemo.classList.add('hidden');
+        cbarDemo.innerHTML = '';
+      }
+      this._el('tile-info')?.classList.add('hidden');
+      this._el('tile-telemetry')?.classList.add('hidden');
+      this._el('enemy-turn-banner')?.classList.add('hidden');
+      this._el('praise-toast')?.classList.add('hidden');
+      this._el('click-feedback-toast')?.classList.add('hidden');
+    }
+    if (curtain && !active) curtain.style.opacity = '0';
+    if (active) {
+      this.hideAllTransientOverlays();
+      const lang = this.lang || 'ru';
+      const badge = this._el('demo-badge');
+      const takeBtn = this._el('btn-demo-takeover');
+      const exitBtn = this._el('btn-demo-exit');
+      const capEl = this._el('demo-caption');
+      if (badge) badge.textContent = t(lang, 'demo.badge');
+      if (takeBtn) takeBtn.textContent = t(lang, 'demo.takeover');
+      if (exitBtn) exitBtn.textContent = t(lang, 'demo.exit_esc');
+      if (capEl && caption) capEl.textContent = caption;
+      const pa = this._el('phase-announce');
+      if (pa) pa.classList.remove('vis');
+    }
+  }
+
+  updateCinemaDemoCaption(caption) {
+    const capEl = this._el('demo-caption');
+    if (capEl) capEl.textContent = caption || '';
+  }
+
+  updateCinemaDemoOverlay(transitionAlpha = 0, sceneNumber = 1, totalScenes = 5, shortLabel = '') {
+    const curtain = this._el('cinema-demo-curtain');
+    if (curtain) {
+      curtain.style.opacity = String(Math.max(0, Math.min(0.95, transitionAlpha)).toFixed(3));
+    }
+    const numEl = this._el('cinema-scene-num');
+    const lblEl = this._el('cinema-scene-label');
+    if (numEl) numEl.textContent = `${sceneNumber}/${totalScenes}`;
+    if (lblEl && shortLabel) lblEl.textContent = shortLabel;
+  }
+
+  // ── Briefing Modal ──
+
+  renderBriefing() {
+    const lang = this.lang;
+    const sc = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+    if (!sc) return;
+
+    this._el('br-title').textContent = t(lang, sc.nameKey);
+    const brLangEl = this._el('br-lang-btn');
+    if (brLangEl) brLangEl.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    this._el('br-desc').textContent = t(lang, sc.descKey);
+    this._el('br-obj-label').textContent = t(lang, 'briefing.objective');
+    this._el('br-obj').textContent = t(lang, sc.objKey);
+    this._el('br-tips-label').textContent = t(lang, 'briefing.tips');
+    this._el('br-tips').textContent = t(lang, sc.tipsKey);
+
+    const diffTagClass =
+      sc.diff === 'easy' ? 'tag-green' : sc.diff === 'medium' ? 'tag-amber' : 'tag-red';
+    this._el('br-meta').innerHTML = `
+      <span class="tag ${diffTagClass}">${t(lang, `diff.${sc.diff}.name`)}</span>
+      <span class="tag tag-amber">${sc.presetForces ? t(lang, 'briefing.preset_mode') : `${t(lang, 'army.budget')}: ${sc.budget}`}</span>
+    `;
+
+    this._el('br-diff-label').textContent = t(lang, 'briefing.difficulty');
+    this._el('br-preset-label').textContent = t(lang, 'briefing.defense_preset');
+    this._el('br-weather-label').textContent = t(lang, 'briefing.weather');
+    this._el('br-faction-label').textContent = t(lang, 'briefing.faction');
+
+    const mapSec = this._el('br-map-sec');
+    const isTut = Boolean(sc.isTutorial);
+    if (mapSec) {
+      mapSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const mapLbl = this._el('br-map-label');
+        if (mapLbl) mapLbl.textContent = t(lang, 'briefing.map_label');
+        const btnBakh = this._el('br-map-bakhmut');
+        if (btnBakh) {
+          btnBakh.classList.toggle('active', sc.id === 'bakhmut');
+          btnBakh.setAttribute('aria-checked', String(sc.id === 'bakhmut'));
+          btnBakh.innerHTML = `<strong>${t(lang, 'briefing.map_bakhmut')}</strong><span>${t(lang, 'briefing.map_bakhmut_sub')}</span>`;
+        }
+        const btnOpen = this._el('br-map-free_battle');
+        if (btnOpen) {
+          btnOpen.classList.toggle('active', sc.id === 'free_battle');
+          btnOpen.setAttribute('aria-checked', String(sc.id === 'free_battle'));
+          btnOpen.innerHTML = `<strong>${t(lang, 'briefing.map_free_battle')}</strong><span>${t(lang, 'briefing.map_free_battle_sub')}</span>`;
+        }
+      }
+    }
+
+    const presetSel = this._el('br-defense-preset');
+    if (presetSel) {
+      const presetOrder = ['auto', 'crossfire_atgm', 'ew_fortress', 'roaming_arty', 'elastic_defense', 'etalon'];
+      presetSel.innerHTML = presetOrder
+        .filter((pid) => Boolean(DEFENSE_PRESETS[pid]))
+        .map((pid) => {
+          const pDef = DEFENSE_PRESETS[pid];
+          return `<option value="${pid}" ${pid === (this.briefDefensePreset || 'auto') ? 'selected' : ''}>${t(lang, pDef.nameKey)}</option>`;
+        })
+        .join('');
+    }
+
+    const diffSel = this._el('br-diff');
+    diffSel.innerHTML = Object.values(AI_DIFFICULTIES)
+      .map(
+        (d) =>
+          `<option value="${d.id}" ${d.id === this.briefDifficulty ? 'selected' : ''}>${t(lang, d.nameKey)}</option>`
+      )
+      .join('');
+
+    const weatherSel = this._el('br-weather');
+    weatherSel.innerHTML = Object.values(WEATHER)
+      .map(
+        (w) =>
+          `<option value="${w.id}" ${w.id === this.briefWeather ? 'selected' : ''}>${t(lang, w.nameKey)}</option>`
+      )
+      .join('');
+
+    const factionSel = this._el('br-faction');
+    factionSel.innerHTML = Object.values(FACTIONS)
+      .map(
+        (f) =>
+          `<option value="${f.id}" ${f.id === this.briefFaction ? 'selected' : ''}>${t(lang, f.nameKey)}</option>`
+      )
+      .join('');
+    factionSel.disabled = sc.id !== 'free_battle' && !!sc.presetForces;
+
+    const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+    const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+    this._el('br-weather-note').textContent = `${t(lang, wDef.nameKey)}: ${t(lang, wDef.descKey)}`;
+    this._el('br-faction-note').textContent = t(lang, fDef.doctrineKey);
+
+    this._el('br-back-btn').textContent = t(lang, 'app.back');
+    const customBtn = this._el('br-custom-btn');
+    if (customBtn) {
+      customBtn.textContent = t(lang, 'briefing.custom_army');
+      customBtn.classList.add('hidden');
+    }
+
+    // RC3.8: Compact single-screen Scenarios modal (no vertical scroll, hidden legacy options use defaults)
+    document.querySelector('.brief-settings')?.classList.add('hidden');
+    document.querySelector('.brief-commander-sec')?.classList.add('hidden');
+    document.querySelector('.brief-attach-sec')?.classList.add('hidden');
+    document.querySelector('.brief-block.tips')?.classList.add('hidden');
+    this._el('br-meta')?.classList.add('hidden');
+    this._el('br-weather-note')?.classList.add('hidden');
+    this._el('br-faction-note')?.classList.add('hidden');
+
+    const brOpSec = this._el('br-opdiff-sec');
+    if (brOpSec) {
+      brOpSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const brOpTitle = this._el('br-opdiff-title');
+        const brOpNote = this._el('br-opdiff-note');
+        if (brOpTitle) brOpTitle.textContent = t(lang, 'opdiff.title');
+        if (brOpNote) brOpNote.textContent = '';
+        this._renderOpDiffCards('br-opdiff', this.briefOperationDifficulty || 'advantage', lang);
+      }
+    }
+
+    const startBtn = this._el('br-start-btn');
+    startBtn.textContent = isTut
+      ? t(lang, 'tutorial.start_btn')
+      : t(lang, 'briefing.start');
+  }
+
+  _renderBriefCommanderAndAttachments() {
+    const lang = this.lang;
+    const cmdTitle = this._el('br-cmd-title');
+    if (cmdTitle) cmdTitle.textContent = t(lang, 'commander.section_title');
+    const rerollBtn = this._el('br-cmd-reroll');
+    if (rerollBtn) {
+      const exhausted = this.cmdRerollsLeft <= 0;
+      rerollBtn.disabled = exhausted;
+      rerollBtn.classList.toggle('btn-limit-reached', exhausted);
+      rerollBtn.textContent = exhausted
+        ? t(lang, 'commander.reroll_exhausted', { max: this.cmdRerollMax })
+        : t(lang, 'commander.reroll_count', { left: this.cmdRerollsLeft, max: this.cmdRerollMax });
+      const tip = exhausted
+        ? t(lang, 'commander.reroll_limit_tip', { max: this.cmdRerollMax })
+        : t(lang, 'commander.reroll_hint', { left: this.cmdRerollsLeft, max: this.cmdRerollMax });
+      rerollBtn.title = tip;
+      if (rerollBtn.parentElement) rerollBtn.parentElement.title = exhausted ? tip : '';
+    }
+
+    const poolEl = this._el('br-cmd-pool');
+    if (poolEl) {
+      if (!this.commanderPool.length) this._initBriefCommanderPool();
+      poolEl.innerHTML = '';
+      for (const cmd of this.commanderPool) {
+        const isSel = cmd.id === this.selectedCommanderId;
+        const isRare = cmd.rarity === 'rare';
+        const card = document.createElement('div');
+        card.className = 'cmd-card' + (isSel ? ' selected' : '') + (isRare ? ' rare' : '');
+        const rarCls = isRare ? 'tag-amber' : cmd.rarity === 'uncommon' ? 'tag-cyan' : '';
+        card.innerHTML = `
+          <div class="cmd-card-top">
+            <span class="cmd-name">${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)}</span>
+            <span class="tag ${rarCls}">${t(lang, `commander.rarity.${cmd.rarity}`)}</span>
+          </div>
+          <div class="cmd-trait">${t(lang, cmd.traitNameKey)}</div>
+          <div class="cmd-desc">${t(lang, cmd.traitDescKey)}</div>
+        `;
+        card.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.selectedCommanderId = cmd.id;
+          this._renderBriefCommanderAndAttachments();
+        });
+        poolEl.appendChild(card);
+      }
+    }
+
+    const attTitle = this._el('br-att-title');
+    if (attTitle) attTitle.textContent = t(lang, 'attachment.section_title');
+    const attBar = this._el('br-attach-bar');
+    if (attBar) {
+      attBar.innerHTML = '';
+      for (const att of Object.values(ATTACHMENTS)) {
+        const cnt = this.briefAttachments[att.id] || 0;
+        const card = document.createElement('div');
+        card.className = 'attach-card' + (cnt > 0 ? ' active' : '');
+        card.innerHTML = `
+          <div class="attach-head">
+            <span class="attach-title">[${att.tag}] ${t(lang, att.nameKey)}</span>
+            <span class="tag tag-amber">${att.cost}</span>
+          </div>
+          <div class="attach-desc">${t(lang, att.descKey)}</div>
+          <div class="attach-ctrl">
+            <span class="tag">${cnt > 0 ? `×${cnt}` : '0'}</span>
+            <div class="uc-stepper">
+              <button type="button" class="att-dec" ${cnt <= 0 ? 'disabled' : ''}>-</button>
+              <span class="uc-count">${cnt}</span>
+              <button type="button" class="att-inc" ${cnt >= 3 ? 'disabled' : ''}>+</button>
+            </div>
+          </div>
+        `;
+        card.querySelector('.att-dec')?.addEventListener('click', () => {
+          if ((this.briefAttachments[att.id] || 0) > 0) {
+            this.briefAttachments[att.id]--;
+            this.handlers.onUiClick?.();
+            this._renderBriefCommanderAndAttachments();
+          }
+        });
+        card.querySelector('.att-inc')?.addEventListener('click', () => {
+          if ((this.briefAttachments[att.id] || 0) < 3) {
+            this.briefAttachments[att.id] = (this.briefAttachments[att.id] || 0) + 1;
+            this.handlers.onUiClick?.();
+            this._renderBriefCommanderAndAttachments();
+          }
+        });
+        attBar.appendChild(card);
+      }
+    }
+  }
+
+  // ── Army Builder ──
+
+  _resetArmySelection() {
+    this.armySelection = {};
+    this.armyFilterCategory = 'all';
+    for (const u of UNIT_LIST) {
+      this.armySelection[u.id] = 0;
+    }
+  }
+
+  getArmyBudgetMax() {
+    const sc = getScenarioById(this.selectedScenarioId);
+    return sc?.budget || GAME_CONSTANTS.DEFAULT_BUDGET;
+  }
+
+  getArmySpent() {
+    let spent = 0;
+    for (const u of UNIT_LIST) {
+      spent += (this.armySelection[u.id] || 0) * u.cost;
+    }
+    return spent;
+  }
+
+  getArmyTotalCount() {
+    return Object.values(this.armySelection).reduce((sum, n) => sum + (n || 0), 0);
+  }
+
+  getArmySelectionList() {
+    return UNIT_LIST.filter((u) => (this.armySelection[u.id] || 0) > 0).map((u) => ({
+      typeId: u.id,
+      count: this.armySelection[u.id]
+    }));
+  }
+
+  _computePresetLoadout(presetId = 'commander') {
+    const maxB = this.getArmyBudgetMax();
+    const isRed = this.briefFaction === 'red';
+    const sel = {};
+    for (const u of UNIT_LIST) sel[u.id] = 0;
+    let spent = 0;
+
+    if (presetId === 'commander') {
+      const cmd = this.getSelectedCommander();
+      const group = UnitManager.buildCommanderBattlegroup(null, this.briefFaction, maxB, cmd?.traitId || null);
+      for (const item of group) {
+        const def = getUnitType(item.id);
+        if (!def || def.isHq || def.cost <= 0) continue;
+        sel[item.id] = (sel[item.id] || 0) + item.n;
+        spent += def.cost * item.n;
+      }
+      return { selection: sel, spent, maxB };
+    }
+
+    // All BTG presets guarantee >= 2-3 frontline squads (Infantry / Assault / ATGM) to hold bridges & protect HQ!
+    const PRESETS = {
+      balanced: isRed
+        ? ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv', 'ew', 'apc', 'mor', 'fpv_fiber', 'tnk']
+        : ['inf', 'inf', 'ass', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'ew', 'fpv', 'mor', 'rer_station', 'eng'],
+      hq_hunters: isRed
+        ? ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ew', 'rer_station', 'bmb', 'ass', 'fpv']
+        : ['inf', 'inf', 'atg', 'rec', 'supply_truck', 'fpv_fiber', 'fpv', 'ew', 'rer_station', 'bmb', 'ass', 'fpv_fiber'],
+      urban: isRed
+        ? ['ass', 'ass', 'inf', 'inf', 'atg', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'fpv_fiber', 'apc']
+        : ['ass', 'ass', 'inf', 'inf', 'atg', 'mor', 'eng', 'supply_truck', 'rec', 'ew', 'fpv_fiber', 'bmb']
+    };
+
+    const picks = PRESETS[presetId] || PRESETS.balanced;
+    for (const id of picks) {
+      const def = getUnitType(id);
+      if (!def || def.isHq || def.cost <= 0) continue;
+      if (def.faction !== 'both' && def.faction !== this.briefFaction) continue;
+      if (maxB - spent >= def.cost) {
+        sel[id] = (sel[id] || 0) + 1;
+        spent += def.cost;
+      }
+    }
+    return { selection: sel, spent, maxB };
+  }
+
+  applyArmyPreset(presetId = 'commander', flashRoster = true) {
+    this._resetArmySelection();
+    this.activeArmyPreset = presetId;
+    const { selection } = this._computePresetLoadout(presetId);
+    this.armySelection = selection;
+    this._hideArmyBudgetToast();
+    this.renderArmyBuilder();
+    if (flashRoster) {
+      this._flashArmyRosterPanel();
+    }
+  }
+
+  startCustomScratchBuild() {
+    this._resetArmySelection();
+    this.activeArmyPreset = null;
+    this._hideArmyBudgetToast();
+    this.renderArmyBuilder();
+    this._flashArmyRosterPanel();
+  }
+
+  _flashArmyRosterPanel() {
+    const panel = this._el('army-roster-panel');
+    if (!panel) return;
+    panel.classList.remove('roster-flash');
+    void panel.offsetWidth;
+    panel.classList.add('roster-flash');
+    clearTimeout(this._armyFlashTimer);
+    this._armyFlashTimer = setTimeout(() => {
+      panel.classList.remove('roster-flash');
+    }, 950);
+  }
+
+  _hideArmyBudgetToast() {
+    clearTimeout(this._armyToastTimer);
+    clearTimeout(this._armyPulseTimer);
+    this._el('army-budget-toast')?.classList.add('hidden');
+    this._el('army-option-b')?.classList.remove('attention-pulse');
+    this._el('army-roster-panel')?.classList.remove('attention-pulse');
+  }
+
+  _showArmyBudgetToast(anchorEl, neededCost) {
+    const toast = this._el('army-budget-toast');
+    if (!toast) return;
+    const lang = this.lang;
+    const rem = Math.max(0, this.getArmyBudgetMax() - this.getArmySpent());
+    const msg =
+      this.activeArmyPreset !== null
+        ? t(lang, 'army.toast_preset_full')
+        : t(lang, 'army.toast_budget_short', { rem, need: neededCost });
+
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
+
+    // Position neatly near the clicked '+' button / cursor, clamped within viewport
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1366;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const tw = Math.min(360, vw - 24);
+    let left = vw * 0.5 - tw * 0.5;
+    let top = 120;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      left = Math.max(12, Math.min(vw - tw - 12, r.left - tw * 0.45));
+      top = r.top > 96 ? r.top - 64 : r.bottom + 10;
+      top = Math.max(12, Math.min(vh - 76, top));
+    }
+    toast.style.left = `${Math.round(left)}px`;
+    toast.style.top = `${Math.round(top)}px`;
+
+    // Highlight BOTH Option B ("Build from scratch") AND the right-hand Roster Panel
+    const optB = this._el('army-option-b');
+    const roster = this._el('army-roster-panel');
+    optB?.classList.remove('attention-pulse');
+    roster?.classList.remove('attention-pulse');
+    if (optB) void optB.offsetWidth;
+    optB?.classList.add('attention-pulse');
+    roster?.classList.add('attention-pulse');
+
+    clearTimeout(this._armyPulseTimer);
+    this._armyPulseTimer = setTimeout(() => {
+      optB?.classList.remove('attention-pulse');
+      roster?.classList.remove('attention-pulse');
+    }, 2000);
+
+    clearTimeout(this._armyToastTimer);
+    this._armyToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+    }, 4200);
+  }
+
+  autoPickArmy() {
+    this.applyArmyPreset(this.activeArmyPreset || 'commander', true);
+  }
+
+  _hideArmyRoleTooltip() {
+    this._el('army-role-tooltip')?.classList.add('hidden');
+  }
+
+  _getRoleAvailableUnits(roleDef) {
+    if (!roleDef || !Array.isArray(roleDef.unitIds)) return [];
+    return UNIT_LIST.filter(
+      (u) =>
+        roleDef.unitIds.includes(u.id) &&
+        !u.isHq &&
+        u.cost > 0 &&
+        (u.faction === 'both' || u.faction === this.briefFaction)
+    );
+  }
+
+  _showArmyRoleTooltip(anchorEl, roleDef) {
+    const tip = this._el('army-role-tooltip');
+    if (!tip || !roleDef) return;
+    const lang = this.lang;
+    const sel = this.armySelection || {};
+
+    // (a) Which units in current army currently cover this role
+    const currentParts = [];
+    for (const uid of roleDef.unitIds) {
+      const qty = sel[uid] || 0;
+      if (qty > 0) {
+        const uDef = getUnitType(uid);
+        if (uDef) currentParts.push(`${t(lang, uDef.nameKey)} ×${qty}`);
+      }
+    }
+    if (roleDef.id === 'ew' && (roleDef.trenchEwCount || 0) > 0) {
+      currentParts.push(t(lang, 'army.role_trench_ew_cover', { count: roleDef.trenchEwCount }));
+    }
+    const currentHtml = currentParts.length
+      ? `<span class="rt-ok">${currentParts.join(', ')}</span>`
+      : `<span class="rt-miss">${t(lang, 'army.role_tip_none')}</span>`;
+
+    // (b) Battlefield risk without this role
+    const riskText = t(lang, roleDef.riskKey);
+
+    // (c) Units available to buy for this role
+    const buyUnits = this._getRoleAvailableUnits(roleDef).map(
+      (u) => `${t(lang, u.nameKey)} (${u.cost})`
+    );
+    const buyText = buyUnits.join(', ');
+
+    tip.innerHTML = `
+      <div class="rt-head ${roleDef.ok ? 'ok' : 'miss'}">
+        <span>${roleDef.ok ? '✓' : '!'} ${t(lang, roleDef.labelKey)}</span>
+        <span class="rt-status">${roleDef.ok ? `(${roleDef.count})` : t(lang, 'army.diag_empty_tag')}</span>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_current')}</div>
+        <div class="rt-val">${currentHtml}</div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_risk')}</div>
+        <div class="rt-val rt-risk">${riskText}</div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-lbl">${t(lang, 'army.role_tip_buy')}</div>
+        <div class="rt-val rt-buy">${buyText}</div>
+      </div>
+    `;
+    tip.classList.remove('hidden');
+
+    // Position neatly to the LEFT of the right-hand roster sensor (clamped within viewport)
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1366;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const tipRect = tip.getBoundingClientRect();
+    const tw = tipRect.width || 310;
+    const th = tipRect.height || 170;
+    let left = vw - tw - 370;
+    let top = 160;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      // Prefer placing to the left of the right panel so it never covers the sensor list
+      left = r.left - tw - 14;
+      if (left < 12) left = Math.max(12, Math.min(vw - tw - 12, r.left));
+      top = Math.max(12, Math.min(vh - th - 12, r.top - 24));
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  getArmyRoleCoverage() {
+    const sel = this.armySelection || {};
+    const countOf = (ids) => ids.reduce((sum, id) => sum + (sel[id] || 0), 0);
+    const trenchEwCount = this.briefAttachments?.trench_ew || 0;
+
+    const reconIds = ['rec', 'rer_station', 'sat'];
+    const antiArmorIds = ['atg', 'fpv', 'fpv_fiber', 'tnk', 'hel', 'aid', 'crm'];
+    const infIds = ['inf', 'ass', 'par', 'eng'];
+    const ewIds = ['ew'];
+    const supIds = ['supply_truck'];
+
+    const reconCnt = countOf(reconIds);
+    const antiCnt = countOf(antiArmorIds);
+    const infCnt = countOf(infIds);
+    const ewCnt = countOf(ewIds) + trenchEwCount;
+    const supCnt = countOf(supIds);
+
+    return [
+      {
+        id: 'recon',
+        unitIds: reconIds,
+        count: reconCnt,
+        ok: reconCnt > 0,
+        labelKey: 'army.role_recon',
+        warnKey: 'army.warn_no_recon',
+        riskKey: 'army.role_risk_recon'
+      },
+      {
+        id: 'antiarmor',
+        unitIds: antiArmorIds,
+        count: antiCnt,
+        ok: antiCnt > 0,
+        labelKey: 'army.role_antiarmor',
+        warnKey: 'army.warn_no_antiarmor',
+        riskKey: 'army.role_risk_antiarmor'
+      },
+      {
+        id: 'infantry',
+        unitIds: infIds,
+        count: infCnt,
+        ok: infCnt > 0,
+        labelKey: 'army.role_infantry',
+        warnKey: 'army.warn_no_infantry',
+        riskKey: 'army.role_risk_infantry'
+      },
+      {
+        id: 'ew',
+        unitIds: ewIds,
+        count: ewCnt,
+        trenchEwCount,
+        ok: ewCnt > 0,
+        labelKey: 'army.role_ew',
+        warnKey: 'army.warn_no_ew',
+        riskKey: 'army.role_risk_ew'
+      },
+      {
+        id: 'supply',
+        unitIds: supIds,
+        count: supCnt,
+        ok: supCnt > 0,
+        labelKey: 'army.role_supply',
+        warnKey: 'army.warn_no_supply',
+        riskKey: 'army.role_risk_supply'
+      }
+    ];
+  }
+
+  autoFillRemainingBudget() {
+    const maxB = this.getArmyBudgetMax();
+    const tryAdd = (id) => {
+      const def = getUnitType(id);
+      if (!def || def.isHq || def.cost <= 0) return false;
+      if (def.faction !== 'both' && def.faction !== this.briefFaction) return false;
+      if (maxB - this.getArmySpent() >= def.cost) {
+        this.armySelection[id] = (this.armySelection[id] || 0) + 1;
+        return true;
+      }
+      return false;
+    };
+
+    // 1. Plug missing tactical roles first
+    const roles = this.getArmyRoleCoverage();
+    const roleFillers = {
+      supply: ['supply_truck'],
+      recon: ['rec', 'rer_station'],
+      antiarmor: ['fpv_fiber', 'atg', 'fpv'],
+      infantry: ['ass', 'inf'],
+      ew: ['ew']
+    };
+    for (const r of roles) {
+      if (!r.ok) {
+        for (const id of roleFillers[r.id] || []) {
+          if (tryAdd(id)) break;
+        }
+      }
+    }
+
+    // 2. Spend leftover points cleanly on high-impact units
+    const topUps =
+      this.briefFaction === 'red'
+        ? ['fpv_fiber', 'apc', 'mor', 'fpv', 'ass', 'inf', 'rec']
+        : ['fpv_fiber', 'atg', 'bmb', 'fpv', 'ass', 'inf', 'rec'];
+    let safety = 0;
+    while (maxB - this.getArmySpent() >= 2 && safety++ < 24) {
+      let added = false;
+      for (const id of topUps) {
+        if (tryAdd(id)) {
+          added = true;
+          break;
+        }
+      }
+      if (!added) break;
+    }
+    this.renderArmyBuilder();
+  }
+
+  ensureFrontlineInfantryAndFill() {
+    const maxB = this.getArmyBudgetMax();
+    const infIds = ['inf', 'ass', 'par', 'eng'];
+    const countInf = () => infIds.reduce((s, id) => s + (this.armySelection[id] || 0), 0);
+
+    // Free up budget from non-essential support/duplicates if needed so at least 2 infantry squads fit
+    const trimOrder = ['bmb', 'rer_station', 'ew', 'fpv', 'fpv_fiber', 'mor', 'tec', 'mrl', 'tnk', 'hel', 'apc'];
+    while (countInf() < 2) {
+      const rem = maxB - this.getArmySpent();
+      if (rem >= 2) {
+        this.armySelection.inf = (this.armySelection.inf || 0) + 1;
+        continue;
+      }
+      let trimmed = false;
+      for (const id of trimOrder) {
+        if ((this.armySelection[id] || 0) > 0) {
+          this.armySelection[id] -= 1;
+          trimmed = true;
+          break;
+        }
+      }
+      if (!trimmed) break;
+    }
+    this.autoFillRemainingBudget();
+  }
+
+  showBudgetWarnModal(remaining) {
+    const lang = this.lang;
+    this._warnModalKind = 'budget';
+    this._el('bw-title').textContent = t(lang, 'army.budget_warn_title');
+    this._el('bw-body').textContent = t(lang, 'army.budget_warn_body', { rem: remaining });
+    this._el('bw-back-btn').textContent = t(lang, 'app.back');
+    this._el('bw-asis-btn').textContent = t(lang, 'army.budget_launch_as_is');
+    this._el('bw-autofill-btn').textContent = t(lang, 'army.budget_autofill');
+    this._el('budget-warn-modal')?.classList.remove('hidden');
+  }
+
+  showNoInfantryWarnModal() {
+    const lang = this.lang;
+    this._warnModalKind = 'no_infantry';
+    this._el('bw-title').textContent = t(lang, 'army.no_inf_warn_title');
+    this._el('bw-body').textContent = t(lang, 'army.no_inf_warn_body');
+    this._el('bw-back-btn').textContent = t(lang, 'app.back');
+    this._el('bw-asis-btn').textContent = t(lang, 'army.budget_launch_as_is');
+    this._el('bw-autofill-btn').textContent = t(lang, 'army.no_inf_autofill');
+    this._el('budget-warn-modal')?.classList.remove('hidden');
+  }
+
+  hideBudgetWarnModal() {
+    this._el('budget-warn-modal')?.classList.add('hidden');
+  }
+
+  _launchCustomArmyNow() {
+    this.hideBudgetWarnModal();
+    this.handlers.onStartScenario?.({
+      scenarioId: this.selectedScenarioId,
+      difficulty: this.briefDifficulty,
+      operationDifficulty: this.briefOperationDifficulty || 'advantage',
+      defensePreset: this.briefDefensePreset || 'auto',
+      weather: this.briefWeather,
+      playerFaction: this.briefFaction,
+      customSelection: this.getArmySelectionList(),
+      commander: this.getSelectedCommander(),
+      attachments: { ...this.briefAttachments }
+    });
+  }
+
+  renderArmyBuilder() {
+    const lang = this.lang;
+    const maxB = this.getArmyBudgetMax();
+    const spent = this.getArmySpent();
+    const remaining = Math.max(0, maxB - spent);
+    const count = this.getArmyTotalCount();
+    const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+    const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+    const isPreset = this.activeArmyPreset !== null;
+
+    // Header
+    this._el('army-back-btn').textContent = t(lang, 'app.back');
+    this._el('army-title').textContent = t(lang, 'army.title');
+    this._el('army-budget-lbl').textContent = t(lang, 'army.budget');
+    this._el('army-budget').textContent = String(remaining);
+    this._el('army-budget-max').textContent = String(maxB);
+    this._el('army-meta-pill').textContent = `${t(lang, fDef.shortKey)} | ${t(lang, wDef.nameKey)}`;
+    this._el('army-auto-btn').textContent = t(lang, 'army.auto');
+    this._el('army-lang-btn').textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+
+    const modeBadge = this._el('army-mode-badge');
+    if (modeBadge) {
+      modeBadge.textContent = isPreset
+        ? `${t(lang, 'army.mode_preset')}: ${t(lang, `army.preset_${this.activeArmyPreset}`)}`
+        : t(lang, 'army.mode_custom');
+      modeBadge.className = `tag ${isPreset ? 'tag-amber' : 'tag-cyan'}`;
+    }
+
+    // Yellow Advisor Orientation Banner
+    const advLbl = this._el('army-advisor-lbl');
+    const advTxt = this._el('army-advisor-txt');
+    if (advLbl) advLbl.textContent = t(lang, 'army.advisor_label');
+    if (advTxt) advTxt.textContent = t(lang, 'army.advisor_text');
+
+    // Option A & Option B Headers
+    const optATitle = this._el('army-option-a-title');
+    const optBTitle = this._el('army-option-b-title');
+    const scratchBtn = this._el('army-custom-scratch-btn');
+    const scratchDesc = this._el('army-custom-scratch-desc');
+    if (optATitle) optATitle.textContent = t(lang, 'army.option_a_title');
+    if (optBTitle) optBTitle.textContent = t(lang, 'army.option_b_title');
+    if (scratchBtn) scratchBtn.textContent = t(lang, 'army.option_b_btn');
+    if (scratchDesc) scratchDesc.textContent = t(lang, 'army.option_b_desc', { max: maxB });
+
+    this._el('army-option-a')?.classList.toggle('active-mode', isPreset);
+    this._el('army-option-b')?.classList.toggle('active-mode', !isPreset);
+
+    // 4 Rich One-Click Ready-Made Army Preset Cards (Option A)
+    const presetsEl = this._el('army-presets-bar');
+    if (presetsEl) {
+      presetsEl.innerHTML = '';
+      const presetDefs = [
+        { id: 'commander', labelKey: 'army.preset_commander', descKey: 'army.preset_commander_desc', accent: 'amber' },
+        { id: 'balanced', labelKey: 'army.preset_balanced', descKey: 'army.preset_balanced_desc', accent: 'green' },
+        { id: 'hq_hunters', labelKey: 'army.preset_hq_hunters', descKey: 'army.preset_hq_hunters_desc', accent: 'cyan' },
+        { id: 'urban', labelKey: 'army.preset_urban', descKey: 'army.preset_urban_desc', accent: 'olive' }
+      ];
+      for (const pr of presetDefs) {
+        const preview = this._computePresetLoadout(pr.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.presetId = pr.id;
+        btn.className = `preset-card preset-${pr.accent}` + (this.activeArmyPreset === pr.id ? ' active' : '');
+        btn.innerHTML = `
+          <div class="pc-head">
+            <span class="pc-title">${t(lang, pr.labelKey)}</span>
+            <span class="pc-badge">${t(lang, 'army.preset_stack_badge', { spent: preview.spent, max: preview.maxB })}</span>
+          </div>
+          <div class="pc-desc">${t(lang, pr.descKey)}</div>
+        `;
+        btn.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.applyArmyPreset(pr.id, true);
+        });
+        presetsEl.appendChild(btn);
+      }
+    }
+
+    // Left Catalog Column Header + Compact Commander/Attachments Strip
+    const catTitle = this._el('army-catalog-title');
+    if (catTitle) catTitle.textContent = t(lang, 'army.catalog_title');
+
+    const loadBar = this._el('army-loadout-bar');
+    if (loadBar) {
+      if (!this.commanderPool.length) this._initBriefCommanderPool();
+      const cmd = this.getSelectedCommander();
+      const cmdLabel = cmd
+        ? `${t(lang, cmd.rankKey)} ${t(lang, cmd.callsignKey)} — ${t(lang, cmd.traitNameKey)}`
+        : '';
+      const attSummary = Object.values(ATTACHMENTS)
+        .map((a) => `${a.tag}:${this.briefAttachments[a.id] || 0}`)
+        .join(' | ');
+      loadBar.innerHTML = `
+        <span class="tag ${cmd?.rarity === 'rare' ? 'tag-amber' : 'tag-cyan'}">${t(lang, 'commander.section_title')}: ${cmdLabel}</span>
+        <button class="btn btn-sm btn-cyan" id="army-cmd-reroll" type="button">${t(lang, 'commander.reroll')}</button>
+        <span class="tag">${t(lang, 'attachment.section_title')}: ${attSummary}</span>
+      `;
+      loadBar.querySelector('#army-cmd-reroll')?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.rerollBriefCommanders();
+      });
+    }
+
+    // Category tabs (clicking any category tab clears an active Role Filter)
+    const catsEl = this._el('army-cats');
+    catsEl.innerHTML = '';
+    for (const cat of UNIT_CATEGORIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isCatActive = this.armyFilterRole === null && this.armyFilterCategory === cat;
+      btn.className = 'btn btn-sm' + (isCatActive ? ' active-toggle' : '');
+      btn.textContent = t(lang, `cat.${cat}`);
+      btn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.armyFilterRole = null;
+        this.armyFilterCategory = cat;
+        this._hideArmyRoleTooltip();
+        this.renderArmyBuilder();
+      });
+      catsEl.appendChild(btn);
+    }
+
+    // Active Role Filter Banner above Catalog (when user clicked any of the 5 HQ Diagnostic sensors)
+    const allRoles = this.getArmyRoleCoverage();
+    const activeRoleDef = this.armyFilterRole
+      ? allRoles.find((r) => r.id === this.armyFilterRole) || null
+      : null;
+    const roleBannerEl = this._el('army-role-filter-banner');
+    if (roleBannerEl) {
+      if (activeRoleDef) {
+        const matchUnits = this._getRoleAvailableUnits(activeRoleDef);
+        const unitNames = matchUnits.slice(0, 4).map((u) => t(lang, u.nameKey)).join(', ');
+        this._el('army-role-filter-text').textContent = t(lang, 'army.role_filter_banner', {
+          role: t(lang, activeRoleDef.labelKey),
+          units: unitNames
+        });
+        this._el('army-role-filter-clear').textContent = t(lang, 'army.role_filter_clear');
+        roleBannerEl.classList.remove('hidden');
+      } else {
+        roleBannerEl.classList.add('hidden');
+      }
+    }
+
+    // Left Column: Unit Catalog Cards (filtered by Role if active, else by Category)
+    const grid = this._el('army-grid');
+    grid.innerHTML = '';
+    const availableUnits = UNIT_LIST.filter((u) => {
+      if (u.isHq || u.cost <= 0) return false;
+      if (u.faction !== 'both' && u.faction !== this.briefFaction) return false;
+      if (activeRoleDef) return activeRoleDef.unitIds.includes(u.id);
+      return this.armyFilterCategory === 'all' || u.category === this.armyFilterCategory;
+    });
+
+    for (const u of availableUnits) {
+      const pickedCount = this.armySelection[u.id] || 0;
+      const canAfford = remaining >= u.cost;
+      const card = document.createElement('div');
+      card.className =
+        'unit-card' +
+        (pickedCount > 0 ? ' picked' : '') +
+        (activeRoleDef ? ' role-match' : '');
+
+      const linkTag =
+        u.controlLink === 'fiber_optic'
+          ? 'tag-cyan'
+          : u.controlLink === 'radio'
+            ? 'tag-amber'
+            : u.controlLink === 'autonomous'
+              ? 'tag-purple'
+              : '';
+      const ammoStr = u.ammo !== null ? `${t(lang, 'hud.ammo_label')}:${u.ammo}` : '';
+      const batStr = u.battery !== null ? `${t(lang, 'hud.battery_label')}:${u.battery}` : '';
+
+      card.innerHTML = `
+        ${pickedCount > 0 ? `<div class="uc-in-army-badge">${t(lang, 'army.in_army_badge', { count: pickedCount })}</div>` : ''}
+        <div class="uc-top">
+          <canvas class="uc-preview" width="56" height="44"></canvas>
+          <div class="uc-meta">
+            <div class="uc-name-row">
+              <span class="uc-name" title="${t(lang, u.nameKey)}">${t(lang, u.nameKey)}</span>
+              <span class="uc-cost">${u.cost}</span>
+            </div>
+            <div class="uc-stats">
+              <span class="gloss-term" data-gloss="hp">${this.beginnerMode ? t(lang, 'hud.stat_hp_plain') : t(lang, 'army.stat_hp')}:${u.hp}</span>
+              <span class="gloss-term" data-gloss="ap">${this.beginnerMode ? t(lang, 'hud.stat_ap_plain') : t(lang, 'army.stat_ap')}:${u.ap}</span>
+              <span class="gloss-term" data-gloss="range">${this.beginnerMode ? t(lang, 'hud.stat_range_plain') : t(lang, 'army.stat_range')}:${u.range}</span>
+              <span class="gloss-term" data-gloss="dmg">${this.beginnerMode ? t(lang, 'hud.stat_dmg_plain') : t(lang, 'army.stat_dmg')}:${u.damage}</span>
+            </div>
+            <div class="uc-tags">
+              <span class="tag">${t(lang, `chassis.${u.chassis}.name`).split('/')[0].trim()}</span>
+              ${u.controlLink !== 'crew' ? `<span class="tag ${linkTag}" ${u.controlLink === 'fiber_optic' ? 'data-gloss="fpv_fiber"' : ''}>${t(lang, `link.${u.controlLink}.name`).split('(')[0].trim()}</span>` : ''}
+              ${ammoStr ? `<span class="tag" data-gloss="ammo">${ammoStr}</span>` : ''}
+              ${batStr ? `<span class="tag">${batStr}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="uc-desc">${t(lang, u.descKey)}</div>
+        ${buildMatchupHtml(u.id, lang, true)}
+        <div class="uc-buy-row">
+          <span class="tag ${u.faction === 'blue' ? 'tag-blue' : u.faction === 'red' ? 'tag-red' : ''}">${u.faction === 'both' ? t(lang, 'cat.' + u.category) : t(lang, `faction.${u.faction}.short`)}</span>
+          <button type="button" class="btn btn-sm uc-3d-btn" data-inspect-3d="${u.id}" title="${t(lang, 'hangar.inspect_btn')}">${t(lang, 'hangar.card_btn')}</button>
+          <div class="uc-stepper">
+            <button type="button" class="btn-dec" ${pickedCount === 0 ? 'disabled' : ''}>-</button>
+            <span class="uc-count">${pickedCount}</span>
+            <button type="button" class="btn-inc${canAfford ? '' : ' budget-locked'}" data-budget-locked="${canAfford ? 'false' : 'true'}">+</button>
+          </div>
+        </div>
+      `;
+
+      const preview = card.querySelector('.uc-preview');
+      if (preview) drawUnitThumbnail(preview, u.id, this.briefFaction);
+
+      card.querySelector('.uc-3d-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.onUiClick?.();
+        this.handlers.onOpenHangar?.({ typeId: u.id, faction: this.briefFaction || 'blue' });
+      });
+
+      card.querySelector('.btn-dec')?.addEventListener('click', () => {
+        if ((this.armySelection[u.id] || 0) > 0) {
+          this.armySelection[u.id]--;
+          this.activeArmyPreset = null;
+          this._hideArmyBudgetToast();
+          this.handlers.onUiClick?.();
+          this.renderArmyBuilder();
+        }
+      });
+      card.querySelector('.btn-inc')?.addEventListener('click', (e) => {
+        if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
+          this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
+          this.activeArmyPreset = null;
+          this._hideArmyBudgetToast();
+          this.handlers.onUiClick?.();
+          this.renderArmyBuilder();
+        } else {
+          this.handlers.onUiClick?.();
+          this._showArmyBudgetToast(e.currentTarget, u.cost);
+        }
+      });
+
+      grid.appendChild(card);
+    }
+
+    // Right Column: Fixed "YOUR ASSEMBLED ARMY (DEPLOYING STACKS)" Panel
+    const rosterTitle = this._el('army-roster-title');
+    const rosterSub = this._el('army-roster-sub');
+    const clearBtn = this._el('army-clear-btn');
+    const budgetText = this._el('army-roster-budget-text');
+    const budgetFill = this._el('army-budget-fill');
+    const countLabel = this._el('army-count-label');
+    if (rosterTitle) rosterTitle.textContent = t(lang, 'army.roster_title');
+    if (rosterSub) rosterSub.textContent = t(lang, 'army.roster_sub');
+    if (clearBtn) {
+      clearBtn.textContent = t(lang, 'army.clear_all');
+      clearBtn.disabled = count === 0;
+    }
+    if (budgetText) {
+      budgetText.textContent = t(lang, 'army.budget_free', { rem: remaining, max: maxB });
+      budgetText.classList.toggle('is-full', remaining === 0);
+    }
+    if (budgetFill) {
+      const pct = Math.min(100, Math.round((spent / Math.max(1, maxB)) * 100));
+      budgetFill.style.width = `${pct}%`;
+      budgetFill.classList.toggle('full', remaining === 0);
+    }
+    if (countLabel) {
+      countLabel.textContent = t(lang, 'army.units_count', { count });
+    }
+
+    // Interactive HQ Auto-Diagnostics (5 Core Roles) inside right panel
+    const diagTitle = this._el('army-diag-title');
+    const diagSub = this._el('army-diag-sub');
+    if (diagTitle) diagTitle.textContent = t(lang, 'army.diag_title');
+    if (diagSub) diagSub.textContent = t(lang, 'army.diag_sub');
+
+    const rolesEl = this._el('army-roles-bar');
+    if (rolesEl) {
+      rolesEl.innerHTML = '';
+      for (const r of allRoles) {
+        const isFiltered = this.armyFilterRole === r.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.roleId = r.id;
+        btn.className =
+          `role-sensor ${r.ok ? 'ok' : 'miss'}` + (isFiltered ? ' active-filter' : '');
+        const statusText = r.ok
+          ? `(${r.count})`
+          : t(lang, 'army.diag_empty_tag');
+        btn.innerHTML = `
+          <span class="rs-led"></span>
+          <span class="rs-icon">${r.ok ? '✓' : '!'}</span>
+          <span class="rs-label">${t(lang, r.labelKey)}</span>
+          <span class="rs-count">${statusText}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.armyFilterRole = this.armyFilterRole === r.id ? null : r.id;
+          this._hideArmyRoleTooltip();
+          this.renderArmyBuilder();
+        });
+        btn.addEventListener('mouseenter', () => this._showArmyRoleTooltip(btn, r));
+        btn.addEventListener('focus', () => this._showArmyRoleTooltip(btn, r));
+        btn.addEventListener('mouseleave', () => this._hideArmyRoleTooltip());
+        btn.addEventListener('blur', () => this._hideArmyRoleTooltip());
+        rolesEl.appendChild(btn);
+      }
+    }
+
+    // Vertical List of ONLY Picked Stacks (with 2.5D HD icons & - / + / ✕)
+    const pickedListEl = this._el('army-picked-list');
+    if (pickedListEl) {
+      pickedListEl.innerHTML = '';
+      const pickedUnits = UNIT_LIST.filter((u) => (this.armySelection[u.id] || 0) > 0);
+      if (pickedUnits.length === 0) {
+        pickedListEl.innerHTML = `<div class="army-roster-empty">${t(lang, 'army.roster_empty')}</div>`;
+      } else {
+        for (const u of pickedUnits) {
+          const qty = this.armySelection[u.id];
+          const stackPts = qty * u.cost;
+          const canAddMore = remaining >= u.cost;
+          const row = document.createElement('div');
+          row.className = 'roster-stack-row';
+          row.innerHTML = `
+            <canvas class="rs-thumb" width="44" height="34"></canvas>
+            <div class="rs-info">
+              <div class="rs-name" title="${t(lang, u.nameKey)}">${t(lang, u.nameKey)}</div>
+              <div class="rs-pts">${t(lang, 'army.stack_pts', { count: qty, pts: stackPts })}</div>
+            </div>
+            <div class="rs-controls">
+              <button type="button" class="rs-btn rs-dec" title="-">-</button>
+              <button type="button" class="rs-btn rs-inc${canAddMore ? '' : ' budget-locked'}" data-budget-locked="${canAddMore ? 'false' : 'true'}" title="+">+</button>
+              <button type="button" class="rs-btn rs-del" title="✕">✕</button>
+            </div>
+          `;
+          const thumb = row.querySelector('.rs-thumb');
+          if (thumb) drawUnitThumbnail(thumb, u.id, this.briefFaction);
+
+          row.querySelector('.rs-dec')?.addEventListener('click', () => {
+            if ((this.armySelection[u.id] || 0) > 0) {
+              this.armySelection[u.id]--;
+              this.activeArmyPreset = null;
+              this._hideArmyBudgetToast();
+              this.handlers.onUiClick?.();
+              this.renderArmyBuilder();
+            }
+          });
+          row.querySelector('.rs-inc')?.addEventListener('click', (e) => {
+            if (this.getArmyBudgetMax() - this.getArmySpent() >= u.cost) {
+              this.armySelection[u.id] = (this.armySelection[u.id] || 0) + 1;
+              this.activeArmyPreset = null;
+              this._hideArmyBudgetToast();
+              this.handlers.onUiClick?.();
+              this.renderArmyBuilder();
+            } else {
+              this.handlers.onUiClick?.();
+              this._showArmyBudgetToast(e.currentTarget, u.cost);
+            }
+          });
+          row.querySelector('.rs-del')?.addEventListener('click', () => {
+            this.armySelection[u.id] = 0;
+            this.activeArmyPreset = null;
+            this._hideArmyBudgetToast();
+            this.handlers.onUiClick?.();
+            this.renderArmyBuilder();
+          });
+
+          pickedListEl.appendChild(row);
+        }
+      }
+    }
+
+    // Pinned Big Deploy CTA Button inside Right Panel
+    const startBtn = this._el('army-start-btn');
+    if (startBtn) {
+      startBtn.textContent = count > 0
+        ? t(lang, 'army.deploy_cta', { count })
+        : t(lang, 'army.deploy_empty');
+      startBtn.disabled = count === 0;
+    }
+  }
+
+  // ── Active Battle HUD ──
+
+  _isTrainingScenario(state) {
+    return Boolean(state?.scenario?.isTutorial || state?.scenarioId === 'training_ground');
+  }
+
+  updateHud(state, uiState = {}) {
+    if (!state) return;
+    this.lastState = state;
+    this.lastUiState = uiState;
+    const lang = state.lang || this.lang;
+    this.lang = lang;
+    const isTraining = this._isTrainingScenario(state);
+
+    // Top Command Bar
+    this._el('hud-brand').textContent = t(lang, 'app.title');
+    this._el('hud-turn').textContent = t(lang, 'hud.turn', { turn: state.turn });
+    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    const timeEl = this._el('hud-time');
+    if (timeEl) {
+      timeEl.textContent = `${tDef.code} ${t(lang, tDef.nameKey)}`;
+      timeEl.className = `tag tod-${tDef.id}`;
+      timeEl.setAttribute('title', t(lang, tDef.descKey));
+    }
+    const wDef = WEATHER[state.weather] || WEATHER.clear;
+    this._el('hud-weather').textContent = `${t(lang, 'hud.weather_label')}: ${t(lang, wDef.nameKey)}`;
+
+    // Free Turn Active Squads Counter & Field HQ (КП) Integrity Badge
+    const playerMobile = getAliveUnits(state, 'player').filter((u) => {
+      const def = getUnitType(u.typeId);
+      return def && !def.staticObj && u.embarkedInId == null;
+    });
+    const readySquads = typeof uiState.readySquadCount === 'number'
+      ? uiState.readySquadCount
+      : playerMobile.filter((u) => (u.ap || 0) >= 1 && (!u.acted || (u.ap || 0) >= 1)).length;
+    const activeBtn = this._el('hud-active-units');
+    if (activeBtn) {
+      activeBtn.textContent = readySquads > 0
+        ? t(lang, 'hud.active_squads', { ready: readySquads, total: playerMobile.length })
+        : t(lang, 'hud.active_squads_done', { total: playerMobile.length });
+      activeBtn.setAttribute('title', t(lang, 'hud.active_squads_title'));
+      activeBtn.classList.toggle('all-done', readySquads === 0);
+      activeBtn.disabled = state.activeTeam !== 'player' || state.over || readySquads === 0;
+    }
+
+    const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    this.beginnerMode = begOn;
+    const gameScreen = this._el('game-screen');
+    if (gameScreen) {
+      gameScreen.classList.toggle('simple-ui', begOn);
+      gameScreen.classList.toggle('combat-clean-hud', !isTraining);
+    }
+
+    const easyNextBtn = this._el('btn-easy-next');
+    if (easyNextBtn) {
+      const hideAdviceBtn = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive);
+      easyNextBtn.classList.toggle('hidden', hideAdviceBtn);
+      const adviceShowing = Boolean(
+        !hideAdviceBtn &&
+        state.activeTeam === 'player' &&
+        !state.over &&
+        uiState.guideStep &&
+        uiState.guideOnDemand
+      );
+      easyNextBtn.textContent = t(lang, adviceShowing ? 'simple.hide_advice' : 'simple.next_action');
+      easyNextBtn.disabled = hideAdviceBtn || state.activeTeam !== 'player' || state.over;
+      easyNextBtn.classList.toggle('guide-active-toggle', adviceShowing);
+      easyNextBtn.classList.remove('idle-nudge');
+      if (this._idleHintTimer) {
+        clearTimeout(this._idleHintTimer);
+        this._idleHintTimer = null;
+      }
+      if (state.scenarioId === 'tut_1_fpv' && state.activeTeam === 'player' && !state.over) {
+        this._idleHintTimer = setTimeout(() => {
+          easyNextBtn.classList.add('idle-nudge');
+        }, 10000);
+      }
+    }
+    const moreBtn = this._el('btn-more-settings');
+    if (moreBtn) {
+      moreBtn.textContent = t(lang, 'simple.more_settings');
+    }
+
+    // RC3.8: HQ HP moved directly onto the 2D ШТАБ / HQ map markers; top HUD bar stays clean
+    const hqEl = this._el('hud-hq-status');
+    if (hqEl) {
+      hqEl.classList.add('hidden');
+      hqEl.textContent = '';
+    }
+
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
+    const isEnemyTurnNow = Boolean(!isPlayerTurn && !state.over && !uiState?.cinemaDemoActive);
+    const gsEl = this._el('game-screen');
+    if (gsEl) gsEl.classList.toggle('enemy-turn-active', isEnemyTurnNow);
+    const etBanner = this._el('enemy-turn-banner');
+    if (etBanner) {
+      etBanner.textContent = t(lang, 'hud.enemy_turn_banner');
+      etBanner.classList.toggle('hidden', !isEnemyTurnNow);
+    }
+    const endBtn = this._el('btn-end-turn');
+    const endNudge = this._el('end-turn-nudge');
+    const conveyor5Active = Boolean(uiState.tactState?.enabled && uiState.tactState.mode !== 'free' && !uiState.cinemaDemoActive);
+    if (gsEl) gsEl.classList.toggle('conveyor-5step-active', conveyor5Active);
+    const selForEnd = getSelectedUnit(state);
+    const selDefForEnd = selForEnd ? getUnitType(selForEnd.typeId) : null;
+    const selectedUnitZeroAp = Boolean(
+      isPlayerTurn &&
+      selForEnd &&
+      selForEnd.alive &&
+      selForEnd.team === 'player' &&
+      !selDefForEnd?.staticObj &&
+      (selForEnd.ap || 0) <= 0
+    );
+    const allZeroAp = isPlayerTurn && playerMobile.length > 0 && playerMobile.every((u) => Math.floor(u.ap || 0) <= 0);
+    const allDoneReady = isPlayerTurn && (readySquads === 0 || allZeroAp) && playerMobile.length > 0;
+    const pulseEndTurn = isPlayerTurn && !conveyor5Active && (allDoneReady || selectedUnitZeroAp);
+    if (endBtn) {
+      endBtn.textContent = t(lang, begOn ? 'simple.end_turn' : 'hud.end_turn');
+      endBtn.disabled = !isPlayerTurn;
+      endBtn.classList.toggle('hidden', conveyor5Active);
+      endBtn.classList.toggle('end-turn-ready', pulseEndTurn);
+      endBtn.classList.toggle('end-turn-ready-pulse', pulseEndTurn);
+      const allDonePulse = isPlayerTurn && !conveyor5Active && allDoneReady;
+      endBtn.dataset.allDonePulse = allDonePulse ? '1' : '';
+      endBtn.classList.toggle('guide-pulse', allDonePulse);
+    }
+    if (endNudge) {
+      endNudge.textContent = t(lang, 'rhythm.end_turn_nudge');
+      endNudge.classList.toggle('hidden', !isTraining || !allDoneReady || conveyor5Active);
+    }
+
+    const undoBtn = this._el('btn-undo-step');
+    if (undoBtn) {
+      const canUndo = Boolean(uiState.canUndoStep && isPlayerTurn);
+      undoBtn.textContent = t(lang, 'undo.btn');
+      undoBtn.disabled = !canUndo;
+      undoBtn.classList.toggle('btn-amber', canUndo);
+      const undoTip = canUndo
+        ? t(lang, 'undo.btn')
+        : t(lang, uiState.undoBlockedReason || 'undo.blocked_empty');
+      undoBtn.setAttribute('title', undoTip);
+    }
+
+    // Step 7.1: Strictly hide legacy top #turn-sequence-bar ("Огневой удар / 4 Снабжение") in all modes so UAV telemetry stays clean!
+    const rhythmBar = this._el('turn-rhythm-bar');
+    if (rhythmBar) {
+      rhythmBar.classList.add('hidden');
+    }
+    const seqBar = this._el('turn-sequence-bar');
+    if (seqBar) {
+      seqBar.classList.add('hidden');
+      seqBar.innerHTML = '';
+    }
+    this._renderInitiativeStrip(state, uiState);
+    const bgBtn = this._el('btn-battle-guide');
+    const bgLbl = this._el('btn-battle-guide-lbl');
+    if (bgLbl) bgLbl.textContent = t(lang, 'hud.battle_guide_btn');
+    if (bgBtn) bgBtn.title = t(lang, 'hud.battle_guide_title');
+    if (this.battleGuide?.isOpen()) {
+      this.battleGuide._state = state;
+      this.battleGuide.render();
+    }
+
+    const begBtn = this._el('btn-beginner-mode');
+    if (begBtn) {
+      begBtn.textContent = t(lang, begOn ? 'simple.mode_simple' : 'simple.mode_pro');
+      begBtn.classList.toggle('active-toggle', begOn);
+      begBtn.setAttribute('title', t(lang, 'beginner.toggle_title'));
+    }
+
+    const gfxBtn = this._el('btn-gfx-mode');
+    const gfxMode = uiState.graphicsMode || '3d';
+    if (gfxBtn) {
+      const key = gfxMode === '3d' ? 'gfx.mode_3d' : gfxMode === 'hd25d' ? 'gfx.hd25d' : 'gfx.schematic';
+      gfxBtn.textContent = t(lang, key);
+      gfxBtn.setAttribute('title', t(lang, 'gfx.toggle_title'));
+      gfxBtn.classList.toggle('active-hd', gfxMode === 'hd25d');
+      gfxBtn.classList.toggle('active-3d', gfxMode === '3d');
+      gfxBtn.dataset.gfxMode = gfxMode;
+    }
+    const gMin = this._el('btn-gfx-min');
+    const gMed = this._el('btn-gfx-med');
+    const gUlt = this._el('btn-gfx-ultra');
+    if (gMin) {
+      gMin.textContent = t(lang, 'hud.gfx_min');
+      gMin.title = `${t(lang, 'settings.gfx_min_t')} — ${t(lang, 'settings.gfx_min_d')}`;
+      gMin.classList.toggle('active', gfxMode === 'schematic');
+    }
+    if (gMed) {
+      gMed.textContent = t(lang, 'hud.gfx_med');
+      gMed.title = `${t(lang, 'settings.gfx_med_t')} — ${t(lang, 'settings.gfx_med_d')}`;
+      gMed.classList.toggle('active', gfxMode === 'hd25d');
+    }
+    if (gUlt) {
+      gUlt.textContent = t(lang, 'hud.gfx_ultra');
+      gUlt.title = `${t(lang, 'settings.gfx_ultra_t')} — ${t(lang, 'settings.gfx_ultra_d')}`;
+      gUlt.classList.toggle('active', gfxMode === '3d');
+    }
+
+    // Compact Top-Bar Graphics Popover Button (monochrome SVG gear, zero emoji)
+    const gfxPopLbl = this._el('btn-gfx-popover-lbl');
+    if (gfxPopLbl) {
+      const modeName = gfxMode === '3d'
+        ? t(lang, 'settings.gfx_ultra_t')
+        : gfxMode === 'hd25d'
+          ? t(lang, 'settings.gfx_med_t')
+          : t(lang, 'settings.gfx_min_t');
+      gfxPopLbl.textContent = t(lang, 'hud.gfx_popover_lbl', { mode: modeName });
+    }
+    const popPresetLbl = this._el('gfx-pop-preset-lbl');
+    if (popPresetLbl) popPresetLbl.textContent = t(lang, 'settings.gfx_label');
+    const popCamsLbl = this._el('gfx-pop-cams-lbl');
+    if (popCamsLbl) popCamsLbl.textContent = t(lang, 'hud.gfx_pop_cams');
+    const popMoveBtn = this._el('gfx-pop-movecam');
+    if (popMoveBtn) {
+      const mc = uiState.moveCamMode || 'mini_film';
+      popMoveBtn.textContent = t(lang, mc === 'hq' ? 'hud.movecam_hq' : mc === 'assault_only' ? 'hud.movecam_assault' : 'hud.movecam_film');
+      popMoveBtn.classList.toggle('active-toggle', mc !== 'hq');
+    }
+    const popDuelBtn = this._el('gfx-pop-duelcam');
+    if (popDuelBtn) {
+      const dOn = uiState.duelCamEnabled === true;
+      popDuelBtn.textContent = t(lang, dOn ? 'hud.duelcam_on' : 'hud.duelcam_off');
+      popDuelBtn.classList.toggle('active-toggle', dOn);
+    }
+    const popFpvBtn = this._el('gfx-pop-fpv');
+    if (popFpvBtn) {
+      const pOn = uiState.pipEnabled !== false;
+      popFpvBtn.textContent = t(lang, pOn ? 'hud.pip_on' : 'hud.pip_off');
+      popFpvBtn.classList.toggle('active-toggle', pOn);
+    }
+
+    // Semi-Auto "Smart HQ [ON/OFF]" Pill + Conveyor Mode + Rear Supply Cut-Off + Auto-Battle Toggle
+    const smartBtn = this._el('btn-smart-hq');
+    if (smartBtn) {
+      const sOn = uiState.smartHqAuto !== false;
+      smartBtn.textContent = t(lang, sOn ? 'smart_hq.pill_on' : 'smart_hq.pill_off');
+      smartBtn.classList.toggle('active-toggle', sOn);
+      smartBtn.classList.toggle('smart-hq-off', !sOn);
+      smartBtn.setAttribute('aria-pressed', String(sOn));
+      smartBtn.disabled = false;
+      smartBtn.title = t(lang, 'smart_hq.pill_title');
+    }
+
+    const convBtn = this._el('btn-conveyor-mode');
+    if (convBtn) {
+      const cMode = uiState.tactState?.mode || uiState.conveyorMode || 'strict';
+      const cKey = cMode === 'flexible'
+        ? 'conveyor.mode_flexible'
+        : cMode === 'free'
+          ? 'conveyor.mode_free'
+          : 'conveyor.mode_strict';
+      convBtn.textContent = t(lang, cKey);
+      convBtn.dataset.mode = cMode;
+      convBtn.classList.toggle('active-toggle', cMode !== 'free');
+      convBtn.title = t(lang, 'conveyor.mode_tip');
+      convBtn.classList.toggle('hidden', Boolean(uiState.cinemaDemoActive || state.scenario?.isTutorial || state.scenario?.isPuzzle));
+    }
+
+    const rearBtn = this._el('btn-rear-supply-toggle');
+    if (rearBtn) {
+      const rearOn = uiState.rearSupplyAuto === true;
+      rearBtn.textContent = t(lang, rearOn ? 'rear.toggle_auto' : 'rear.toggle_stop');
+      rearBtn.dataset.rear = rearOn ? 'auto' : 'stop';
+      rearBtn.classList.toggle('active-toggle', rearOn);
+      rearBtn.classList.toggle('rear-stopped', !rearOn);
+      rearBtn.setAttribute('aria-pressed', String(rearOn));
+      rearBtn.title = t(lang, 'rear.toggle_tip');
+      rearBtn.classList.toggle('hidden', Boolean(uiState.cinemaDemoActive || state.scenario?.isTutorial || state.scenario?.isPuzzle));
+    }
+
+    const isDemoModeNow = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode);
+    const abActive = Boolean((uiState.autoBattleActive || uiState.isSpectatorAutoBattle) && !isDemoModeNow && !state.over);
+    if (gsEl) {
+      gsEl.classList.toggle('autobattle-active', abActive);
+      gsEl.classList.toggle('demo-mode-active', isDemoModeNow);
+    }
+    if (abActive || isDemoModeNow) {
+      const cbarHide = this._el('center-ability-bar');
+      if (cbarHide) {
+        cbarHide.classList.add('hidden');
+        cbarHide.innerHTML = '';
+      }
+    }
+    const ctrlModeEl = this._el('hud-ctrl-mode');
+    if (ctrlModeEl) {
+      ctrlModeEl.textContent = t(lang, abActive ? 'hud.mode_auto' : 'hud.mode_manual');
+      ctrlModeEl.className = abActive ? 'tag tag-amber' : 'tag tag-green';
+    }
+    const abToggleBtn = this._el('btn-autobattle-toggle');
+    const abDocSel = this._el('select-autobattle-doc');
+    const abCurDoc = getAutoBattleDoctrine(uiState.autoBattleDoctrine || 'urban_assault');
+    if (abToggleBtn) {
+      abToggleBtn.textContent = t(lang, abActive ? 'testbar.takeover' : 'testbar.auto');
+      abToggleBtn.classList.toggle('active-toggle', abActive);
+      abToggleBtn.setAttribute('aria-pressed', String(abActive));
+    }
+    const etSel = this._el('select-etalon-seed');
+    if (etSel) {
+      const oDef = this._el('opt-etalon-default');
+      const oA = this._el('opt-etalon-a');
+      const oB = this._el('opt-etalon-b');
+      const oC = this._el('opt-etalon-c');
+      if (oDef) oDef.textContent = t(lang, 'etalon.select_default');
+      if (oA) oA.textContent = t(lang, 'etalon.seed_a.label');
+      if (oB) oB.textContent = t(lang, 'etalon.seed_b.label');
+      if (oC) oC.textContent = t(lang, 'etalon.seed_c.label');
+      const curEt = uiState.activeEtalonSeed || '';
+      if (etSel.value !== curEt) etSel.value = curEt;
+    }
+    const presetSel = this._el('select-defense-preset');
+    if (presetSel) {
+      const oEt = this._el('opt-preset-etalon');
+      const oAu = this._el('opt-preset-auto');
+      const oCr = this._el('opt-preset-crossfire');
+      const oEw = this._el('opt-preset-ew');
+      const oAr = this._el('opt-preset-arty');
+      const oEl = this._el('opt-preset-elastic');
+      if (oEt) oEt.textContent = t(lang, 'preset.etalon.name');
+      if (oAu) oAu.textContent = t(lang, 'preset.auto.name');
+      if (oCr) oCr.textContent = t(lang, 'preset.crossfire_atgm.name');
+      if (oEw) oEw.textContent = t(lang, 'preset.ew_fortress.name');
+      if (oAr) oAr.textContent = t(lang, 'preset.roaming_arty.name');
+      if (oEl) oEl.textContent = t(lang, 'preset.elastic_defense.name');
+      const curPr = state?.defensePresetMode || state?.defensePreset || 'auto';
+      if (presetSel.value !== curPr) presetSel.value = curPr;
+    }
+    const testPauseBtn = this._el('btn-test-pause');
+    if (testPauseBtn) {
+      const isPausedNow = Boolean(uiState.autoBattlePaused || uiState.manualTestPaused);
+      testPauseBtn.textContent = t(lang, isPausedNow ? 'testbar.resume' : 'testbar.pause');
+      testPauseBtn.classList.toggle('is-paused', isPausedNow);
+    }
+    const testStepBtn = this._el('btn-test-step');
+    if (testStepBtn) {
+      testStepBtn.textContent = t(lang, 'testbar.step');
+      testStepBtn.disabled = Boolean(state.over || uiState.aiRunning);
+    }
+    if (abDocSel) {
+      const optU = this._el('opt-ab-urban');
+      const optD = this._el('opt-ab-drone');
+      const optA = this._el('opt-ab-armor');
+      if (optU) optU.textContent = t(lang, 'autobattle.doc_urban_short');
+      if (optD) optD.textContent = t(lang, 'autobattle.doc_drone_short');
+      if (optA) optA.textContent = t(lang, 'autobattle.doc_armor_short');
+      if (abDocSel.value !== abCurDoc.id) abDocSel.value = abCurDoc.id;
+    }
+
+    // Compact top-right Auto-Battle Viewer Pill
+    const abPill = this._el('autobattle-hud-pill');
+    if (abPill) {
+      abPill.classList.toggle('hidden', !abActive);
+      abPill.classList.toggle('is-paused', Boolean(uiState.autoBattlePaused));
+      if (abActive) {
+        const actionTxt = uiState.autoBattlePaused
+          ? t(lang, 'autobattle.status_paused')
+          : state.activeTeam !== 'player' || uiState.aiRunning
+            ? t(lang, 'autobattle.status_enemy_turn')
+            : (uiState.autoBattleStatus || t(lang, 'autobattle.status_thinking'));
+        const stEl = this._el('ab-hud-status');
+        if (stEl) {
+          stEl.textContent = t(lang, 'autobattle.hud_header', {
+            n: abCurDoc.num,
+            turn: state.turn || 1,
+            tact: uiState.tactState?.currentTact || 1,
+            action: actionTxt
+          });
+        }
+        const pBtn = this._el('ab-btn-pause');
+        if (pBtn) pBtn.textContent = t(lang, uiState.autoBattlePaused ? 'autobattle.btn_resume' : 'autobattle.btn_pause');
+        const cBtn = this._el('ab-btn-cycle-doc');
+        if (cBtn) cBtn.textContent = t(lang, 'autobattle.btn_cycle_doc');
+        const tkBtn = this._el('ab-btn-takeover');
+        if (tkBtn) tkBtn.textContent = t(lang, 'autobattle.btn_takeover');
+        const curSpd = Number(uiState.autoBattleSpeed) || 1;
+        this._el('ab-btn-spd-05')?.classList.toggle('active', Math.abs(curSpd - 0.5) < 0.01);
+        for (const sVal of [1, 2, 4]) {
+          this._el(`ab-btn-spd-${sVal}`)?.classList.toggle('active', Math.abs(curSpd - sVal) < 0.01);
+        }
+      }
+    }
+    const vanBtn = this._el('btn-deploy-vanguard');
+    if (vanBtn) {
+      vanBtn.classList.add('hidden');
+    }
+    const supBtn = this._el('btn-supply-follow');
+    if (supBtn) {
+      supBtn.classList.add('hidden');
+    }
+
+    const cutBtn = this._el('btn-cam3d-cutaway');
+    if (cutBtn) {
+      const cm3 = uiState.buildingCutawayMode || 'auto';
+      const cutTitle = t(lang, cm3 === 'always_low' ? 'cam3d.cutaway_low' : cm3 === 'full' ? 'cam3d.cutaway_full' : 'cam3d.cutaway_auto');
+      cutBtn.setAttribute('title', cutTitle);
+      cutBtn.setAttribute('aria-label', cutTitle);
+      cutBtn.classList.toggle('active-toggle', cm3 !== 'full');
+    }
+    const rstBtn = this._el('btn-cam3d-reset');
+    if (rstBtn) {
+      const rstTitle = t(lang, 'cam3d.reset');
+      rstBtn.setAttribute('title', rstTitle);
+      rstBtn.setAttribute('aria-label', rstTitle);
+    }
+
+    const camBtn = this._el('btn-cam-mode');
+    const camTop = this._el('btn-cam-mode-top');
+    const cm = uiState.cameraMode || 'optic';
+    const isFlirAny = cm === 'flir' || cm === 'flir_green';
+    const camLblKey = cm === 'flir_green' ? 'hud.cam_nvg_green' : cm === 'flir' ? 'hud.cam_flir_white' : 'hud.cam_optic';
+    if (camBtn) {
+      camBtn.textContent = t(lang, camLblKey);
+      camBtn.dataset.gloss = 'flir';
+      camBtn.setAttribute('title', t(lang, 'camera.toggle_title'));
+      camBtn.classList.toggle('active-flir', isFlirAny);
+      camBtn.classList.toggle('btn-cyan', !isFlirAny);
+    }
+    if (camTop) {
+      camTop.textContent = t(lang, camLblKey);
+      camTop.classList.toggle('mode-nvg-green', cm === 'flir_green');
+      camTop.classList.toggle('mode-flir-white', cm === 'flir');
+    }
+    const pipBtn = this._el('btn-pip-toggle');
+    if (pipBtn) {
+      const mode = uiState.strikeCamMode || (uiState.pipEnabled === false ? 'off' : 'full');
+      const key = mode === 'full' ? 'cam.strike_full' : mode === 'pip' ? 'cam.strike_pip' : 'cam.strike_off';
+      pipBtn.textContent = t(lang, key);
+      pipBtn.dataset.gloss = 'pip';
+      pipBtn.setAttribute('title', t(lang, 'camera.pip_title'));
+      pipBtn.classList.toggle('active-toggle', mode !== 'off');
+      pipBtn.dataset.strikeMode = mode;
+    }
+
+    const guideBtn = this._el('btn-guide-toggle');
+    if (guideBtn) {
+      const guideOn = uiState.guideEnabled !== false;
+      guideBtn.textContent = t(lang, guideOn ? 'guide.on' : 'guide.off');
+      guideBtn.classList.toggle('active-toggle', guideOn);
+    }
+
+    const flyBtn = this._el('btn-flyover-toggle');
+    if (flyBtn) {
+      const flyOn = uiState.flyoverEnabled === true;
+      flyBtn.textContent = t(lang, flyOn ? 'flyover.toggle_on' : 'flyover.toggle_off');
+      flyBtn.classList.toggle('active-toggle', flyOn);
+    }
+
+    const autoCycleBtn = this._el('btn-autocycle-toggle');
+    if (autoCycleBtn) {
+      const acOn = uiState.autoCycleUnit !== false;
+      autoCycleBtn.textContent = t(lang, acOn ? 'hud.autocycle_on' : 'hud.autocycle_off');
+      autoCycleBtn.classList.toggle('active-toggle', acOn);
+    }
+
+    // RC4.1 Clean In-Battle Options sync (Audio sliders & Animation Speed 1x / 1.5x / 2x)
+    const hVolMLbl = this._el('hud-vol-master-lbl');
+    if (hVolMLbl) hVolMLbl.textContent = t(lang, 'hud.vol_master_short');
+    const hVolRLbl = this._el('hud-vol-radio-lbl');
+    if (hVolRLbl) hVolRLbl.textContent = t(lang, 'hud.vol_radio_short');
+    const hSpdLbl = this._el('hud-animspeed-lbl');
+    if (hSpdLbl) hSpdLbl.textContent = t(lang, 'hud.anim_speed_lbl');
+    const curAnimSpd = Number(uiState.animSpeed) || 1;
+    for (const [btnId, spd] of [['hud-spd-1', 1], ['hud-spd-15', 1.5], ['hud-spd-2', 2]]) {
+      this._el(btnId)?.classList.toggle('active', Math.abs(curAnimSpd - spd) < 0.05);
+    }
+
+    const duelBtn = this._el('btn-duelcam-toggle');
+    if (duelBtn) {
+      const dcOn = uiState.duelCamEnabled === true;
+      duelBtn.textContent = t(lang, dcOn ? 'duelcam.toggle_on' : 'duelcam.toggle_off');
+      duelBtn.classList.toggle('active-toggle', dcOn);
+    }
+
+    const moveCamBtn = this._el('btn-movecam-toggle');
+    if (moveCamBtn) {
+      const mcMode = uiState.moveCamMode || 'mini_film';
+      const mcKey =
+        mcMode === 'hq' ? 'movecam.toggle_hq' :
+        mcMode === 'assault_only' ? 'movecam.toggle_assault' :
+        'movecam.toggle_film';
+      moveCamBtn.textContent = t(lang, mcKey);
+      moveCamBtn.classList.toggle('active-toggle', mcMode !== 'hq');
+    }
+
+    const skipFlyBtn = this._el('btn-skip-flyover');
+    if (skipFlyBtn) {
+      skipFlyBtn.textContent = t(lang, 'flyover.skip_btn');
+    }
+
+    const threatBtn = this._el('btn-threat');
+    const supplyBtn = this._el('btn-supply');
+    const sigintBtn = this._el('btn-sigint');
+    if (threatBtn) {
+      threatBtn.textContent = t(lang, 'hud.threat_btn');
+      threatBtn.classList.toggle('active-danger', !!uiState.showThreatMap);
+    }
+    if (supplyBtn) {
+      supplyBtn.textContent = t(lang, 'hud.supply_btn');
+      supplyBtn.classList.toggle('active-toggle', !!uiState.showSupplyLines);
+    }
+    if (sigintBtn) {
+      sigintBtn.textContent = t(lang, begOn ? 'hud.sigint_plain' : 'hud.sigint_btn');
+      sigintBtn.dataset.gloss = 'ew';
+      sigintBtn.classList.toggle('active-cyan', !!uiState.showEwOverlay);
+    }
+
+    const langBtn = this._el('btn-lang');
+    if (langBtn) langBtn.textContent = lang.toUpperCase() === 'RU' ? 'EN / RU' : 'RU / EN';
+    const helpBtn = this._el('btn-help');
+    if (helpBtn) helpBtn.textContent = t(lang, 'hud.cheatsheet_btn');
+    const menuBtn = this._el('btn-menu');
+    if (menuBtn) menuBtn.textContent = t(lang, 'hud.menu');
+    this._el('btn-zoom-in')?.setAttribute('title', t(lang, 'hud.zoom_in'));
+    this._el('btn-zoom-out')?.setAttribute('title', t(lang, 'hud.zoom_out'));
+    this._el('btn-cam-center')?.setAttribute('title', t(lang, 'hud.center_cam'));
+    this._updateAudioButtons();
+
+    // HQ Support Strip
+    this._renderHqStrip(state, uiState);
+
+    // Active Mode Banner
+    const modeBanner = this._el('mode-banner');
+    if (state.activeActionMode && state.activeActionMode !== 'normal') {
+      modeBanner.classList.remove('hidden');
+      this._el('mode-banner-text').textContent = t(lang, `hud.mode_${state.activeActionMode}`);
+      this._el('btn-cancel-mode').textContent = t(lang, 'action.cancel_mode');
+    } else {
+      modeBanner.classList.add('hidden');
+    }
+
+    // 3-Stage Operation Banner for Flagship Battle for the Bridgehead
+    const opsBriefBtn = this._el('btn-open-ops-brief');
+    if (opsBriefBtn) {
+      opsBriefBtn.textContent = t(lang, 'hud.op_brief_btn');
+      opsBriefBtn.classList.toggle('hidden', Boolean(state.scenario?.isTutorial || state.scenarioId === 'training_ground'));
+    }
+
+    this._renderOpStagePill(state);
+    this._renderVictoryProgressPill(state, uiState);
+
+    // Guided Tactical Assistant Banner & Recommended HUD Button Glow
+    this._renderGuideHud(state, uiState);
+
+    // Refresh open Intel Contact popover if contact still exists
+    if (this._activeIntelContact) {
+      const stillExists = (state.intelContacts || []).find((c) => c.id === this._activeIntelContact.id);
+      if (!stillExists || state.over) {
+        this.hideIntelPopover();
+      } else {
+        this.showIntelPopover(state, stillExists, null, null, uiState);
+      }
+    }
+
+    // Tile Telemetry
+    this._renderTileTelemetry(state, uiState);
+
+    // Sidebar Unit Inspector + Rosters + Advisor + Combat Log / Radio Intercepts
+    this._renderInspector(state, uiState);
+    this._renderCombatLog(state, uiState);
+    this._renderRosters(state, uiState);
+    this._renderAdvisorAndHint(state, uiState);
+  }
+
+  _renderOpStagePill(state) {
+    const pill = this._el('op-stage-pill');
+    if (!pill) return;
+    if (!state || state.scenarioId !== 'bridgehead_2026' || state.over) {
+      pill.classList.add('hidden');
+      return;
+    }
+    const lang = state.lang || this.lang;
+    const stage = Math.max(1, Math.min(3, state.opStage || 1));
+    pill.dataset.stage = String(stage);
+    const tagEl = this._el('op-stage-tag');
+    const subEl = this._el('op-stage-sub');
+    if (tagEl) {
+      tagEl.textContent = t(lang, 'op.stage_pill', {
+        n: stage,
+        title: t(lang, `op.stage${stage}_title`)
+      });
+    }
+    if (subEl) {
+      subEl.textContent = t(lang, `op.stage${stage}_sub`);
+    }
+    pill.classList.remove('hidden');
+  }
+
+  _renderVictoryProgressPill(state, uiState = {}) {
+    const pill = this._el('victory-progress-pill');
+    if (!pill) return;
+    if (
+      !state ||
+      state.scenario?.isTutorial ||
+      state.scenario?.isPuzzle ||
+      state.scenarioId === 'training_ground' ||
+      uiState?.cinemaDemoActive ||
+      uiState?.isDemoMode
+    ) {
+      pill.classList.add('hidden');
+      return;
+    }
+
+    const lang = state.lang || this.lang;
+    const prog = getVictoryProgress(state);
+    const opDiffId = state.operationDifficulty || 'advantage';
+    const opDiffDef = getOperationDifficulty(opDiffId);
+
+    const stagePill = this._el('op-stage-pill');
+    const stageVisible = Boolean(stagePill && !stagePill.classList.contains('hidden'));
+    pill.classList.toggle('below-stage-pill', stageVisible);
+    pill.classList.toggle('stage-endgame', prog.stage === 'endgame');
+    pill.classList.toggle('stage-victory', prog.stage === 'victory');
+    pill.dataset.collapsePct = String(prog.collapsePct);
+    pill.dataset.threatsLeft = String(prog.enemiesToCollapse);
+    pill.dataset.stage = prog.stage;
+
+    const diffBtn = this._el('vp-diff-tag');
+    if (diffBtn) {
+      diffBtn.dataset.opdiff = opDiffDef.id;
+      diffBtn.textContent = t(lang, opDiffDef.shortKey);
+      diffBtn.title = `${t(lang, 'opdiff.title')}: ${t(lang, opDiffDef.nameKey)} — ${t(lang, opDiffDef.summaryKey)}`;
+    }
+
+    const stageEl = this._el('vp-stage');
+    if (stageEl) {
+      stageEl.textContent = `${t(lang, 'victory_progress.label')}: ${t(lang, prog.stageKey)}`;
+    }
+
+    const fillEl = this._el('vp-bar-fill');
+    if (fillEl) {
+      fillEl.style.width = `${Math.max(0, Math.min(100, prog.collapsePct))}%`;
+    }
+
+    const pctEl = this._el('vp-pct');
+    if (pctEl) {
+      pctEl.textContent = `${prog.collapsePct}%`;
+    }
+
+    const detailEl = this._el('vp-detail');
+    if (detailEl) {
+      const parts = [];
+      parts.push(
+        prog.enemiesToCollapse > 0
+          ? t(lang, 'victory_progress.threats_left', { n: prog.enemiesToCollapse })
+          : t(lang, 'victory_progress.threats_zero')
+      );
+      if (prog.hqExists && prog.hqHpPct !== null) {
+        parts.push(t(lang, 'victory_progress.hq_hp', { pct: prog.hqHpPct }));
+      }
+      if (prog.reservePending) {
+        parts.push(t(lang, 'victory_progress.reserve_pending'));
+      }
+      detailEl.textContent = parts.join(' • ');
+    }
+
+    pill.classList.remove('hidden');
+  }
+
+  _renderGuideHud(state, uiState) {
+    const banner = this._el('guide-banner');
+    const lang = state.lang || this.lang;
+
+    // Clear previous pulse highlights (preserve all-zero-AP End Turn highlight!)
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('.guide-pulse').forEach((el) => {
+        if (el.id === 'btn-end-turn' && el.dataset?.allDonePulse === '1') return;
+        el.classList.remove('guide-pulse');
+      });
+    }
+
+    const mode = state.activeActionMode || 'normal';
+    const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
+    // Show floating staff advice banner strictly on demand (when player clicks "Совет штаба")!
+    const enabled = Boolean(uiState.guideOnDemand);
+    const step = uiState.guideStep;
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    const hqMatchesAdvice = isHqTargeting && step && step.kind === mode;
+
+    if (!enabled || (isHqTargeting && !hqMatchesAdvice) || !isPlayerTurn || !step || !step.moveText) {
+      banner?.classList.add('hidden');
+      return;
+    }
+
+    const moveLbl = this._el('guide-move-label');
+    const moveTxt = this._el('guide-move-text');
+    const whyLbl = this._el('guide-why-label');
+    const whyTxt = this._el('guide-why-text');
+    const execBtn = this._el('guide-exec-btn');
+    const focusBtn = this._el('guide-focus-btn');
+    const closeBtn = this._el('guide-close-btn');
+    if (closeBtn) {
+      closeBtn.title = t(lang, 'coach.dismiss_tip');
+    }
+
+    const begOn = uiState.beginnerMode !== undefined ? uiState.beginnerMode !== false : this.beginnerMode;
+    if (moveLbl) moveLbl.textContent = t(lang, begOn ? 'coach.action_now_label' : 'coach.best_move_label');
+    if (moveTxt) moveTxt.textContent = step.moveText;
+    if (whyLbl) whyLbl.textContent = t(lang, begOn ? 'coach.why_plain_label' : 'coach.why_label');
+    if (whyTxt) whyTxt.textContent = step.whyText || '';
+    if (execBtn) {
+      const isHqKind =
+        step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+      const hasTargetTile = Boolean(step.toTile || (step.toX != null && step.toY != null));
+      const canExec = Boolean(
+        step.kind === 'end_turn' ||
+        step.kind === 'toggle_flir' ||
+        step.kind === 'ew' ||
+        step.kind === 'sigint' ||
+        step.kind === 'drill' ||
+        (isHqKind && hasTargetTile) ||
+        (step.unitId && hasTargetTile)
+      );
+      execBtn.textContent = t(lang, 'coach.exec_short');
+      execBtn.title = t(lang, 'coach.exec_tip');
+      execBtn.classList.toggle('hidden', !canExec);
+    }
+    if (focusBtn) {
+      if (step.kind === 'toggle_flir') {
+        focusBtn.textContent = t(lang, 'coach.btn_enable_flir');
+        focusBtn.classList.remove('hidden', 'btn-primary');
+        focusBtn.classList.add('btn-amber', 'guide-pulse');
+      } else {
+        focusBtn.textContent = t(lang, 'coach.show_short');
+        focusBtn.title = t(lang, 'coach.show_on_map');
+        focusBtn.classList.remove('btn-amber', 'guide-pulse');
+        focusBtn.classList.add('btn-primary');
+        const isHqKind =
+          step.kind === 'hq_satellite' || step.kind === 'hq_artillery' || step.kind === 'hq_missile';
+        const hasFocusTarget = Boolean(step.unitId || step.toTile || (isHqKind && step.toX != null && step.toY != null));
+        focusBtn.classList.toggle('hidden', !hasFocusTarget || step.kind === 'end_turn');
+      }
+    }
+
+    banner?.classList.remove('hidden');
+
+    if (step.highlightBtnId) {
+      const targetBtn = this._el(step.highlightBtnId);
+      if (targetBtn && !targetBtn.disabled) {
+        targetBtn.classList.add('guide-pulse');
+      }
+    }
+  }
+
+  showIntelPopover(state, contact, screenX = null, screenY = null, uiState = {}) {
+    const pop = this._el('intel-popover');
+    if (!pop || !contact || !state) return;
+    this._activeIntelContact = contact;
+    const lang = state.lang || this.lang;
+
+    const kindMap = {
+      intel_salvo: { label: 'intel.salvo.label', source: 'intel.salvo.source' },
+      intel_radio_tx: { label: 'intel.radio_tx.label', source: 'intel.radio_tx.source' },
+      intel_hq: { label: 'intel.hq.label', source: 'intel.hq.source' },
+      intel_armor: { label: 'intel.armor.label', source: 'intel.armor.source' },
+      intel_radio: { label: 'intel.radio.label', source: 'intel.radio.source' }
+    };
+    const keys = kindMap[contact.kind] || kindMap.intel_salvo;
+    const titleKey = contact.labelKey || keys.label;
+    const srcKey = contact.sourceKey || keys.source;
+
+    this._el('intel-pop-title').textContent = t(lang, titleKey);
+    this._el('intel-pop-src').textContent = `${t(lang, srcKey)} • [${contact.x},${contact.y}]`;
+
+    const canSat =
+      typeof uiState.canUseHq === 'function'
+        ? uiState.canUseHq('hq_satellite')
+        : state.activeTeam === 'player' &&
+          !state.over &&
+          (state.hqSupport?.player?.hq_satellite?.charges || 0) > 0 &&
+          (state.hqSupport?.player?.hq_satellite?.cooldownLeft || 0) === 0;
+    const hasRecDrone = getAliveUnits(state, 'player').some((u) => {
+      const d = getUnitType(u.typeId);
+      const ab = d?.abilities || [];
+      return (
+        (ab.includes('recon_drone') || ab.includes('global_recon')) &&
+        !u.acted &&
+        (u.ap || 0) >= GAME_CONSTANTS.RECON_AP_COST &&
+        (u.battery == null || u.battery > 0)
+      );
+    });
+    const canRecon = state.activeTeam === 'player' && !state.over && (canSat || hasRecDrone);
+
+    const reconBtn = this._el('intel-pop-recon-btn');
+    if (reconBtn) {
+      reconBtn.textContent = t(lang, canRecon ? 'intel.recon_btn' : 'intel.no_recon_assets');
+      reconBtn.disabled = !canRecon;
+    }
+
+    if (typeof screenX === 'number' && typeof screenY === 'number') {
+      const wrap = this._el('cv-wrap');
+      const maxW = wrap ? wrap.clientWidth : 900;
+      const maxH = wrap ? wrap.clientHeight : 600;
+      const left = Math.max(12, Math.min(maxW - 260, screenX + 14));
+      const top = Math.max(48, Math.min(maxH - 130, screenY - 24));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    pop.classList.remove('hidden');
+  }
+
+  hideIntelPopover() {
+    this._activeIntelContact = null;
+    this._el('intel-popover')?.classList.add('hidden');
+  }
+
+  _updateAudioButtons() {
+    const mode = this.audioMode || (this.muted ? 'off' : 'all');
+    const label = t(this.lang, this.muted ? 'hud.mute' : 'hud.unmute');
+    for (const id of ['btn-mute', 'title-mute-btn']) {
+      const b = this._el(id);
+      if (b) {
+        b.textContent = label;
+        b.classList.toggle('active-danger', this.muted);
+      }
+    }
+    const modeKey =
+      mode === 'combat_only'
+        ? 'hud.audio_mode_combat'
+        : mode === 'off'
+          ? 'hud.audio_mode_off'
+          : 'hud.audio_mode_all';
+    const modeLabel = t(this.lang, modeKey);
+    for (const id of ['btn-audio-mode', 'btn-demo-audio-mode']) {
+      const hb = this._el(id);
+      if (hb) {
+        hb.textContent = modeLabel;
+        hb.dataset.audioMode = mode;
+        hb.classList.toggle('audio-combat-only', mode === 'combat_only');
+        hb.classList.toggle('audio-off', mode === 'off');
+      }
+    }
+  }
+
+  _renderInitiativeStrip(state, uiState = {}) {
+    const strip = this._el('initiative-strip');
+    if (!strip) return;
+    if (!state || state.over || uiState.cinemaDemoActive) {
+      strip.classList.add('hidden');
+      return;
+    }
+    const model = computeInitiativeStripModel(state, uiState.tactState, uiState);
+    if (!model.visible) {
+      strip.classList.add('hidden');
+      return;
+    }
+    const lang = state.lang || this.lang;
+    const isPlayerTurn = state.activeTeam === 'player' && !uiState.aiRunning;
+    strip.classList.remove('hidden');
+    strip.dataset.tact = String(model.currentTact);
+    strip.dataset.mode = model.mode;
+
+    strip.innerHTML = '';
+    const pipsWrap = document.createElement('div');
+    pipsWrap.className = 'init-phase-pips';
+    for (const st of model.steps) {
+      const pip = document.createElement('button');
+      pip.type = 'button';
+      pip.className = `init-tact-pip status-${st.status}`;
+      pip.id = `init-tact-${st.num}`;
+      pip.dataset.tact = String(st.num);
+      const stepLabel = t(lang, st.shortKey);
+      pip.textContent = String(st.num);
+      pip.title = st.totalCount > 0 ? `${stepLabel} (${st.readyCount}/${st.totalCount})` : stepLabel;
+      pip.disabled = !isPlayerTurn;
+      pip.addEventListener('click', () => {
+        if (!isPlayerTurn) return;
+        this.handlers.onUiClick?.();
+        this.handlers.onInitiativeTactClick?.(st.num);
+      });
+      pipsWrap.appendChild(pip);
+    }
+    strip.appendChild(pipsWrap);
+
+    if (isPlayerTurn && !uiState.autoBattleActive && model.currentTact <= 4) {
+      const selUnit = getSelectedUnit(state);
+      const selDef = selUnit ? getUnitType(selUnit.typeId) : null;
+      const selZeroAp = Boolean(
+        selUnit &&
+        selUnit.alive &&
+        selUnit.team === 'player' &&
+        !selDef?.staticObj &&
+        (selUnit.ap || 0) <= 0
+      );
+      const curStep = model.steps.find((st) => st.num === model.currentTact);
+      const totalCombatReady = model.steps
+        .filter((st) => st.num >= 1 && st.num <= 4)
+        .reduce((acc, st) => acc + (st.readyCount || 0), 0);
+      const shouldPulseNext = Boolean(
+        selZeroAp ||
+        (curStep && curStep.readyCount === 0) ||
+        totalCombatReady === 0 ||
+        (typeof uiState.readySquadCount === 'number' && uiState.readySquadCount === 0)
+      );
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.id = 'initiative-next-tact-btn';
+      nextBtn.className = `btn btn-xs init-next-tact-btn${shouldPulseNext ? ' end-turn-ready-pulse' : ''}`;
+      nextBtn.textContent = totalCombatReady === 0 ? t(lang, 'hud.end_turn') : t(lang, 'tact.next_btn');
+      nextBtn.dataset.pulse = shouldPulseNext ? '1' : '0';
+      nextBtn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onAdvanceTact?.();
+      });
+      strip.appendChild(nextBtn);
+    }
+  }
+
+  _renderHqStrip(state, uiState) {
+    const lang = state.lang || this.lang;
+    const hqAside = this._el('hq-strip');
+    this._el('hq-title').textContent = t(lang, 'hq.title');
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over;
+    if (hqAside) {
+      hqAside.classList.remove('hidden', 'collapsed', 'hq-strip-dimmed');
+    }
+    const playerHq = (state.units || []).find((u) => u.team === 'player' && u.typeId === 'hq_bunker');
+    const commsOnline =
+      !playerHq ||
+      (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
+
+    // Block 2: HoMM3-style Field HQ "Castle" Turn Slot (1/1 -> 0/1) & Finite Supply Budget ("Золото штаба")
+    // Step 6.1: Decoupled from Tact number — active from Turn 1 in ANY tact!
+    const hommHq = getHommHqState(state);
+    const slotPill = this._el('hq-slot-pill');
+    if (slotPill) {
+      if (!commsOnline) {
+        slotPill.className = 'hq-slot-pill offline';
+        slotPill.textContent = t(lang, 'homm.hq_slot_offline');
+      } else if (hommHq.ordersLeft >= 1) {
+        slotPill.className = 'hq-slot-pill ready';
+        slotPill.textContent = t(lang, 'homm.hq_slot_ready', { cur: hommHq.ordersLeft, max: hommHq.maxOrdersPerTurn });
+      } else {
+        slotPill.className = 'hq-slot-pill spent';
+        slotPill.textContent = t(lang, 'homm.hq_slot_spent', { cur: 0, max: hommHq.maxOrdersPerTurn });
+      }
+    }
+    const bLbl = this._el('hq-budget-label');
+    if (bLbl) bLbl.textContent = t(lang, 'homm.hq_budget_label');
+    const perTurn = getHqSupplyPerTurn(state);
+    const bVal = this._el('hq-budget-val');
+    if (bVal) {
+      bVal.textContent = perTurn > 0
+        ? t(lang, 'homm.hq_budget_val_rate', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints, perTurn })
+        : t(lang, 'homm.hq_budget_val', { cur: hommHq.supplyPoints, max: hommHq.maxSupplyPoints });
+      bVal.title = perTurn > 0
+        ? t(lang, 'homm.hq_budget_tip_rate', { perTurn })
+        : t(lang, 'homm.hq_budget_tip');
+    }
+    const bFill = this._el('hq-budget-fill');
+    if (bFill) {
+      const bPct = Math.max(0, Math.min(100, Math.round((hommHq.supplyPoints / Math.max(1, hommHq.maxSupplyPoints)) * 100)));
+      bFill.style.width = `${bPct}%`;
+    }
+
+    const HQ_HOTKEYS = {
+      hq_satellite: '1',
+      hq_artillery: '2',
+      hq_missile: '3'
+    };
+
+    for (const def of Object.values(HQ_SUPPORT)) {
+      const btn = this._el(`hq-btn-${def.id}`);
+      if (!btn) continue;
+      const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
+      const cost = getHqOrderCost(def.id);
+      const armed = state.activeActionMode === def.actionMode;
+      const lowBudget = hommHq.supplyPoints < cost;
+      const canUse =
+        commsOnline &&
+        hommHq.ordersLeft >= 1 &&
+        !lowBudget &&
+        (typeof uiState.canUseHq === 'function'
+          ? uiState.canUseHq(def.id)
+          : isPlayerTurn && slot.charges > 0 && slot.cooldownLeft === 0);
+
+      let statusText = t(lang, 'hq.no_charges');
+      let subColor = '';
+      if (!commsOnline) {
+        statusText = t(lang, 'hq.comms_disrupted');
+        subColor = '#ff7676';
+      } else if (slot.charges <= 0) {
+        statusText = t(lang, 'hq.no_charges');
+      } else if (slot.cooldownLeft > 0) {
+        statusText = t(lang, 'hq.cooldown', { turns: slot.cooldownLeft });
+      } else if (hommHq.ordersLeft < 1) {
+        statusText = t(lang, 'homm.hq_wait_next_turn');
+      } else if (lowBudget) {
+        statusText = t(lang, 'homm.hq_low_budget', { cost, cur: hommHq.supplyPoints });
+        subColor = '#fca5a5';
+      } else {
+        statusText = t(lang, 'hq.ready', { charges: slot.charges });
+      }
+
+      const isReady = Boolean(canUse && !armed && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const hk = HQ_HOTKEYS[def.id] || '';
+      btn.disabled = !canUse && !armed;
+      btn.classList.toggle('armed', armed);
+      btn.classList.toggle('hq-ready', isReady);
+      btn.classList.remove('hq-tact-locked');
+      btn.dataset.hotkey = hk;
+      btn.title = t(lang, `hq.${def.id}.tooltip`);
+      btn.innerHTML = `
+        <div class="hq-btn-top">
+          <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
+          <span class="hq-cost-tag ${lowBudget ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
+        </div>
+        <div class="hq-btn-sub" style="${subColor ? `color:${subColor}` : ''}">${statusText}</div>
+        <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
+      `;
+    }
+  }
+
+  _renderTileTelemetry(state, uiState) {
+    const el = this._el('tile-telemetry');
+    const legacyTileInfo = this._el('tile-info');
+    if (legacyTileInfo) legacyTileInfo.classList.add('hidden');
+    if (!el) return;
+    this._hoverTileHintText = '';
+    const hover = state.hoverTile;
+    if (!hover || uiState?.cinemaDemoActive) {
+      el.classList.add('hidden');
+      return;
+    }
+    const tile = getTile(state, hover.x, hover.y);
+    if (!tile) {
+      el.classList.add('hidden');
+      return;
+    }
+
+    const lang = state.lang || this.lang;
+    const tDef = TERRAIN[tile.type] || TERRAIN.grass;
+    const elev = getElevation(state, hover.x, hover.y);
+    const fogged = state.fog?.player?.[hover.y]?.[hover.x] === 1;
+    const rawUnit = getUnitAt(state, hover.x, hover.y);
+    const unit =
+      rawUnit &&
+      rawUnit.alive &&
+      (rawUnit.team === 'player' ||
+        rawUnit.spotted ||
+        (!fogged && rawUnit.concealedFor?.player !== true))
+        ? rawUnit
+        : null;
+
+    const bonusKeyMap = {
+      trench: 'terrain.trench.bonus',
+      crater: 'terrain.crater.bonus',
+      ruins: 'terrain.ruins.bonus',
+      building: 'terrain.building.bonus',
+      urban_block: 'terrain.urban_block.bonus'
+    };
+    const bonusKey = tDef.bonusKey || bonusKeyMap[tile.type] || null;
+
+    // Quietly update bottom #hint-text (preserving #hint-bar children!) with hovered terrain & cover
+    const covTxt = bonusKey ? t(lang, bonusKey) : t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) });
+    this._hoverTileHintText = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt} • ${t(lang, 'hud.hint_alt_tile')}`;
+    const hintTextEl = this._el('hint-text');
+    if (hintTextEl) {
+      hintTextEl.textContent = this._hoverTileHintText;
+    }
+
+    // Hide giant black tile card in battle by default; reveal ONLY while holding Alt!
+    if (!shouldShowTileInfoCard(uiState)) {
+      el.classList.add('hidden');
+      return;
+    }
+    let parts = [
+      `<b>[${hover.x},${hover.y}]</b>`,
+      `<span>${t(lang, tDef.nameKey)}</span>`,
+      `<span>${t(lang, 'hud.height', { h: elev })}</span>`,
+      bonusKey
+        ? `<span class="tag tag-cyan">${t(lang, bonusKey)}</span>`
+        : `<span>${t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) })}</span>`
+    ];
+    let extraHtml = '';
+    if (unit && unit.alive) {
+      const uDef = getUnitType(unit.typeId);
+      parts.push(`<b style="color:${unit.team === 'player' ? '#7ae280' : '#ff8c8c'}">${t(lang, uDef.nameKey)} (${unit.hp}/${unit.maxHp})</b>`);
+      extraHtml = buildMatchupHtml(unit.typeId, lang, true);
+    }
+    const cacheAtHover = getPickupAt(state, hover.x, hover.y);
+    if (cacheAtHover) {
+      const cDef = PICKUP_TYPES[cacheAtHover.typeId] || PICKUP_TYPES.ammo_pallet;
+      parts.push(`<span class="tag" style="border-color:${cDef.colorHex};color:${cDef.colorHex}">${t(lang, cDef.nameKey)} — ${t(lang, cDef.descKey)}</span>`);
+    }
+    if (uiState.hoverSafety) {
+      const s = uiState.hoverSafety;
+      if (s.truckLeashBroken) {
+        parts.push(`<span class="tag tag-red">${t(lang, 'supply.truck_cut_hover', { max: s.truckLeashMax || 7 })}</span>`);
+      } else if (s.outOfSupply) {
+        parts.push(`<span class="tag tag-amber">${t(lang, 'supply.out_hover')}</span>`);
+      }
+      if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
+      parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
+    }
+    el.innerHTML = `<div class="tt-main-line">${parts.join(' ')}</div>${extraHtml}`;
+    el.classList.remove('hidden');
+  }
+
+  _buildDamageBlockHtml(u, lang, opts = {}) {
+    const { isEnemyScan = false, incoming = null, canvasId = '' } = opts;
+    const rec = damageTracker.getRecord(u);
+    if (!rec) return '';
+    const def = getUnitType(u.typeId);
+    const catalog = getSectorCatalog(rec.archetype);
+    const anyDamaged = rec.sectors.some((s) => s > NODE_INTACT);
+    const breached = rec.sectors.filter((s) => s > NODE_INTACT).length;
+    const titleStr = isEnemyScan
+      ? `${t(lang, 'dmg.target_scan_title')} • ${def ? t(lang, def.nameKey) : u.typeId}`
+      : t(lang, rec.archetype === 'vehicle' ? 'dmg.title_vehicle' : 'dmg.title_strongpoint');
+
+    const rowsHtml = catalog
+      .map((sec, idx) => {
+        const st = rec.sectors[idx];
+        const isInc = incoming && incoming.sectorIdx === idx;
+        const secLabel =
+          idx === 1 && rec.archetype === 'vehicle' && st > NODE_INTACT
+            ? t(lang, rec.flankSide === 'left' ? 'dmg.sec.veh.flank_left' : 'dmg.sec.veh.flank_right')
+            : t(lang, sec.nameKey);
+        let cls = '';
+        let badge = t(lang, 'dmg.state_intact');
+        if (st === NODE_DESTROYED) {
+          cls = 'destroyed';
+          badge = `${t(lang, 'dmg.state_destroyed')} ✕`;
+        } else if (st === NODE_DAMAGED) {
+          cls = 'damaged';
+          badge = t(lang, 'dmg.state_damaged');
+        } else if (anyDamaged || isInc) {
+          cls = 'alive-target';
+          badge = isInc ? '◎' : t(lang, 'dmg.state_intact');
+        }
+        return `
+          <div class="dmg-node-row ${cls}">
+            <span>${idx + 1}. ${secLabel}</span>
+            <span class="dmg-node-badge">${badge}</span>
+          </div>`;
+      })
+      .join('');
+
+    const hintHtml =
+      isEnemyScan || anyDamaged
+        ? `<div class="insp-dmg-hint">${
+            incoming
+              ? `${t(lang, 'dmg.next_impact', { sector: t(lang, incoming.nameKey) })} • `
+              : ''
+          }${damageTracker.getFinishHint(u, lang)}</div>`
+        : '';
+
+    return `
+      <div class="insp-dmg-block ${isEnemyScan ? 'enemy-scan' : ''}">
+        <div class="insp-dmg-head">
+          <span>${titleStr}</span>
+          <span>${breached}/4</span>
+        </div>
+        <div class="insp-dmg-body">
+          <canvas class="insp-dmg-canvas" ${canvasId ? `id="${canvasId}"` : ''} width="74" height="64"></canvas>
+          <div class="insp-dmg-nodes">${rowsHtml}</div>
+        </div>
+        ${hintHtml}
+      </div>
+    `;
+  }
+
+  _paintDamageCanvas(canvasEl, u, opts = {}) {
+    if (!canvasEl || !u) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    drawDamageSilhouetteDiagram(ctx, u, {
+      x: 2,
+      y: 2,
+      w: canvasEl.width - 4,
+      h: canvasEl.height - 4,
+      highlightSectorIdx: opts.highlightSectorIdx ?? -1,
+      showNumbers: true
+    });
+  }
+
+  updateHoverInspector(state, uiState) {
+    if (!state) return;
+    this._renderInspector(state, uiState);
+  }
+
+  _renderCombatLog(state, uiState = {}) {
+    const wrap = this._el('combat-log-wrap');
+    if (!wrap) return;
+    const lang = state.lang || this.lang;
+    const entries = Array.isArray(uiState.combatLog) ? uiState.combatLog : [];
+
+    const titleEl = this._el('combat-log-title');
+    if (titleEl) titleEl.textContent = t(lang, 'log.title');
+    const countEl = this._el('combat-log-count');
+    if (countEl) countEl.textContent = String(entries.length);
+
+    const replayBtn = this._el('btn-replay-strike');
+    if (replayBtn) {
+      replayBtn.textContent = t(lang, 'log.replay_btn');
+      replayBtn.disabled = !uiState.hasLastStrike;
+      replayBtn.setAttribute(
+        'title',
+        t(lang, uiState.hasLastStrike ? 'log.replay_btn' : 'log.replay_none')
+      );
+    }
+
+    const listEl = this._el('combat-log-list');
+    if (!listEl) return;
+    const recent = entries.slice(-6).reverse();
+    if (!recent.length) {
+      listEl.innerHTML = `<li class="cl-empty">${t(lang, 'log.empty')}</li>`;
+      return;
+    }
+
+    listEl.innerHTML = '';
+    for (const ev of recent) {
+      const li = document.createElement('li');
+      li.className = `cl-item ${ev.kind || 'breach'}`;
+      const resolvedParams = { ...(ev.params || {}) };
+      if (resolvedParams.attackerKey) resolvedParams.attacker = t(lang, resolvedParams.attackerKey);
+      if (resolvedParams.targetKey) resolvedParams.target = t(lang, resolvedParams.targetKey);
+      if (resolvedParams.unitKey) resolvedParams.unit = t(lang, resolvedParams.unitKey);
+      if (resolvedParams.detailKey) resolvedParams.detail = t(lang, resolvedParams.detailKey);
+      else if (resolvedParams.badgeKey) resolvedParams.detail = t(lang, resolvedParams.badgeKey);
+      if (resolvedParams.badgeKey) resolvedParams.badge = t(lang, resolvedParams.badgeKey);
+      if (resolvedParams.dirKey) resolvedParams.dir = t(lang, resolvedParams.dirKey);
+      const rawMsg = ev.key ? t(lang, ev.key, resolvedParams) : (ev.text || '');
+      const msg = String(rawMsg)
+        .replace(/\s*\(\{?(?:badge|detail|tag)\}?\)?\s*$/i, '')
+        .replace(/\s*\{[a-zA-Z0-9_]+\}\s*/g, ' ')
+        .trim();
+      li.innerHTML = `
+        <span class="cl-turn">${t(lang, 'log.turn_tag', { turn: ev.turn || 1 })}</span>
+        <span>${msg}</span>
+      `;
+      li.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        if (ev.x != null && ev.y != null) {
+          this.handlers.onFocusTile?.(ev.x, ev.y);
+        }
+      });
+      listEl.appendChild(li);
+    }
+  }
+
+  _renderInspector(state, uiState) {
+    const lang = state.lang || this.lang;
+    const titleEl = this._el('sb-insp-title');
+    if (titleEl) {
+      titleEl.textContent = t(lang, 'hud.unit_inspector');
+      titleEl.classList.add('hidden');
+    }
+    const box = this._el('unit-inspector');
+    const drawer = this._el('ttx-drawer');
+    if (!box) return;
+    const u = getSelectedUnit(state);
+
+    if (!u || !u.alive) {
+      this._ttxOpen = false;
+      this._el('center-ability-bar')?.classList.add('hidden');
+      drawer?.classList.add('hidden');
+      box.innerHTML = `<div class="insp-empty-hint">${t(lang, 'hud.select_unit')}</div>`;
+      return;
+    }
+
+    const def = getUnitType(u.typeId);
+    if (!def) return;
+
+    const statusDef = UNIT_STATUSES[u.status] || UNIT_STATUSES.combat_ready;
+    const curTile = getTile(state, u.x, u.y);
+    const terrainDef = curTile ? (TERRAIN[curTile.type] || TERRAIN.grass) : TERRAIN.grass;
+    const coverPct = Math.round((terrainDef?.cover || 0) * 100);
+    const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
+    const apMax = u.maxAp ?? def.ap ?? 0;
+    const apShort = t(lang, 'homm.flask_walk');
+    const miniParts = [`HP ${u.hp}/${u.maxHp}`, `${apCur}/${apMax} ${apShort}`];
+    if (u.maxAmmo != null && u.maxAmmo > 0) {
+      miniParts.push(`${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`);
+    } else if (u.maxBattery != null && u.maxBattery > 0) {
+      miniParts.push(`${lang === 'en' ? 'BAT' : 'Заряд'} ${u.battery ?? 0}/${u.maxBattery}`);
+    }
+    const isForestStealthMini = Boolean(
+      u.inForestStealth ||
+      (curTile?.type === 'forest' && !curTile?.felledTrees && u.concealedFor?.[u.team === 'player' ? 'enemy' : 'player'] === true)
+    );
+    if (isForestStealthMini) {
+      miniParts.push(t(lang, 'pill.forest_stealth'));
+    }
+
+    box.innerHTML = `
+      <div class="ttx-head-row">
+        <canvas class="ttx-thumb" width="34" height="26"></canvas>
+        <div class="ttx-unit-meta">
+          <div class="ttx-unit-name">${t(lang, def.nameKey)}</div>
+          <div class="ttx-unit-mini">${miniParts.join(' · ')}</div>
+        </div>
+        <button type="button" class="btn-toggle-ttx${this._ttxOpen ? ' is-open' : ''}" id="btn-toggle-ttx" aria-expanded="${this._ttxOpen ? 'true' : 'false'}">${t(lang, 'hud.ttx_btn')}</button>
+      </div>
+      <div class="unit-actions hidden" id="unit-actions"></div>
+      <div class="unit-actions-secondary hidden" id="unit-actions-secondary"></div>
+    `;
+
+    const thumb = box.querySelector('.ttx-thumb');
+    if (thumb) drawUnitThumbnail(thumb, u.typeId, u.faction);
+
+    const ttxBtn = box.querySelector('#btn-toggle-ttx');
+    if (ttxBtn) {
+      ttxBtn.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this._ttxOpen = !this._ttxOpen;
+        this._renderInspector(this.lastState || state, this.lastUiState || uiState);
+      });
+    }
+
+    if (drawer) {
+      if (!this._ttxOpen) {
+        drawer.classList.add('hidden');
+      } else {
+        const rangeStr = def.range > 0 ? `${def.minRange || 0}–${def.range}` : '—';
+        const dmgStr = def.damage > 0 ? String(def.damage) : '—';
+        const extraCell = u.maxAmmo != null && u.maxAmmo > 0
+          ? `<div class="ttx-cell"><span>${t(lang, 'homm.flask_mana')}</span><strong>${u.ammo ?? 0}/${u.maxAmmo}</strong></div>`
+          : (u.maxBattery != null && u.maxBattery > 0
+              ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
+              : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
+        drawer.innerHTML = `
+          <div class="ttx-drawer-title">
+            <span>${t(lang, def.nameKey)}</span>
+            <button type="button" class="btn btn-sm" id="btn-close-ttx" style="padding:1px 6px;font-size:11px">×</button>
+          </div>
+          <div class="ttx-grid">
+            <div class="ttx-cell"><span>HP</span><strong>${u.hp}/${u.maxHp}</strong></div>
+            <div class="ttx-cell"><span>${apShort}</span><strong>${apCur}/${apMax}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.stat_range_plain')}</span><strong>${rangeStr}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.stat_dmg_plain')}</span><strong>${dmgStr}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
+            ${extraCell}
+          </div>
+        `;
+        drawer.classList.remove('hidden');
+        drawer.querySelector('#btn-close-ttx')?.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this._ttxOpen = false;
+          drawer.classList.add('hidden');
+          ttxBtn?.classList.remove('is-open');
+          ttxBtn?.setAttribute('aria-expanded', 'false');
+        });
+      }
+    }
+
+    const tactState = uiState?.tactState || null;
+    const isStrictOtherTact = Boolean(
+      u.team === 'player' &&
+      !def.staticObj &&
+      tactState?.enabled &&
+      (u.typeId === 'supply_truck' || (tactState.mode === 'strict' && !canUnitActInTact(state, u, tactState)))
+    );
+    if (isStrictOtherTact) {
+      this._el('center-ability-bar')?.classList.add('hidden');
+      return;
+    }
+
+    this._renderUnitActions(state, u, def, uiState);
+  }
+
+  _renderUnitActions(state, u, def, uiState) {
+    const wrap = this._el('unit-actions');
+    const secWrap = this._el('unit-actions-secondary');
+    const centerBar = this._el('center-ability-bar');
+    if (!wrap) return;
+    const lang = state.lang || this.lang;
+    const isPlayerTurn = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && u.team === 'player';
+    if (!isPlayerTurn) {
+      wrap.classList.add('hidden');
+      secWrap?.classList.add('hidden');
+      if (centerBar) {
+        centerBar.classList.add('hidden');
+        centerBar.innerHTML = '';
+      }
+      return;
+    }
+
+    const actions = [];
+    const secondaryActions = [];
+    const ab = def.abilities || [];
+    const curTile = getTile(state, u.x, u.y);
+    const tType = curTile?.type;
+    const discount = u.traits?.includes('sapper_expert')
+      ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
+      : 0;
+    const engCost = (base) => Math.max(1, base - discount);
+
+    // First action on every mobile unit card: Hold Position -> Next Squad [Q] ONLY when ap > 0!
+    if (!def.staticObj && (u.ap || 0) > 0) {
+      const heldSet = uiState?.heldUnitIds;
+      const isHeld = Boolean(
+        heldSet instanceof Set ? heldSet.has(u.uid) : (Array.isArray(heldSet) && heldSet.includes(u.uid))
+      );
+      const isAirDrone = Boolean(
+        def.chassis === 'air_low' ||
+        def.chassis === 'air_high' ||
+        u.typeId === 'rec' ||
+        u.typeId === 'uav' ||
+        u.typeId === 'fpv' ||
+        u.typeId === 'fpv_fiber' ||
+        u.typeId === 'bmb' ||
+        u.typeId === 'aid'
+      );
+      const idleRecAct = previewIdleRecovery(u, state);
+      const holdForecast = describeHoldRecoveryForecast(u, state, idleRecAct);
+      const holdShortTxt = t(lang, holdForecast.shortKey, holdForecast.shortParams || {});
+      const holdTooltipTxt = isAirDrone
+        ? t(lang, 'recovery.drone_hold_sub')
+        : t(lang, holdForecast.tooltipKey, holdForecast.tooltipParams || {});
+      const unitTile = getTile(state, u.x, u.y);
+      const inStaticCover = Boolean(
+        !isAirDrone &&
+        (unitTile?.type === 'building' ||
+          unitTile?.type === 'ruins' ||
+          unitTile?.type === 'bunker' ||
+          unitTile?.type === 'trench')
+      );
+      const canEntrenchDefense = Boolean(
+        !isAirDrone &&
+        !def.staticObj &&
+        u.typeId !== 'supply_truck' &&
+        def.chassis !== 'naval'
+      );
+      const holdKey = !canEntrenchDefense
+        ? (isHeld ? 'action.drone_hold_done' : 'action.drone_hold')
+        : (inStaticCover ? 'cbar.in_cover_end_turn' : (isHeld ? 'action.hold_done' : 'action.hold_position'));
+      const baseHoldLabel = t(lang, holdKey);
+      actions.push({
+        id: 'hold_position',
+        labelKey: holdKey,
+        labelText: isAirDrone ? baseHoldLabel : `${baseHoldLabel} (${holdShortTxt})`,
+        tooltipText: `${baseHoldLabel} (${holdTooltipTxt})`,
+        cls: isHeld ? 'btn-hold-done' : 'btn-hold-pos'
+      });
+    }
+
+    // Free Turn: explicit FPV launch button + all valid unit actions without phase locks!
+    if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
+      const canLaunch =
+        !u.acted &&
+        u.ap >= GAME_CONSTANTS.ATTACK_AP_COST &&
+        (u.ammo == null || u.ammo > 0) &&
+        (u.battery == null || u.battery > 0);
+      actions.push({
+        id: 'fpv_launch',
+        labelText: t(lang, 'action.fpv_launch', {
+          min: def.minRange || 1,
+          max: def.range || 6,
+          cur: u.ammo ?? 0,
+          maxAmmo: u.maxAmmo ?? def.ammo ?? 3
+        }),
+        cls: 'btn-danger',
+        disabled: !canLaunch
+      });
+    }
+    if (ab.includes('jam_drones') && !u.ewActive && !u.acted && u.ap >= GAME_CONSTANTS.EW_AP_COST && (u.battery == null || u.battery > 0)) {
+      actions.push({ id: 'activate_ew', labelKey: 'action.activate_ew', cls: 'btn-cyan' });
+    }
+    if (ab.includes('sigint_scan') && !u.acted && u.ap >= GAME_CONSTANTS.RECON_AP_COST) {
+      actions.push({ id: 'sigint_scan', labelKey: 'action.sigint_scan', cls: 'btn-cyan' });
+    }
+    if ((ab.includes('recon_drone') || ab.includes('global_recon')) && !u.acted && u.ap >= GAME_CONSTANTS.RECON_AP_COST && (u.battery == null || u.battery > 0)) {
+      actions.push({ id: 'recon_scan', labelKey: 'action.recon_scan', cls: 'btn-cyan' });
+    }
+    if (u.typeId === 'mor' || u.typeId === 'inf' || u.typeId === 'ass') {
+      const smRange = getSmokeRange(state, u);
+      const smReady = canUseSmoke(state, u);
+      const smCd = Math.max(0, Number(u.smokeCooldown) || 0);
+      actions.push({
+        id: 'smoke',
+        labelText: smCd > 0
+          ? t(lang, 'action.smoke_cd', { cd: smCd })
+          : t(lang, 'action.smoke', { min: smRange?.minRange ?? 1, max: smRange?.maxRange ?? 2 }),
+        cls: 'btn-cyan',
+        disabled: !smReady && state.activeActionMode !== 'smoke'
+      });
+    }
+    if (ab.includes('paradrop') && !u.moved && state.turn === 1 && u.ap >= GAME_CONSTANTS.PARADROP_AP_COST) {
+      actions.push({ id: 'paratroop', labelKey: 'action.paradrop', cls: 'btn-primary' });
+    }
+    if (ab.includes('resupply') && u.ap >= GAME_CONSTANTS.RESUPPLY_AP_COST && (u.resupplyCharges ?? 1) > 0) {
+      actions.push({ id: 'resupply', labelKey: 'action.resupply', cls: 'btn-olive' });
+    }
+    if ((def.chassis === 'foot' || def.chassis === 'uav_crew') && !def.staticObj && u.ap >= 1) {
+      const adjCarrier = state.units.some(
+        (c) =>
+          c.alive &&
+          c.team === 'player' &&
+          (c.typeId === 'apc' || c.typeId === 'hel') &&
+          (c.cargoIds?.length || 0) < 2 &&
+          Math.abs(c.x - u.x) + Math.abs(c.y - u.y) <= 1
+      );
+      if (adjCarrier) {
+        actions.push({ id: 'embark', labelKey: 'action.embark', cls: 'btn-cyan' });
+      }
+    }
+    if (Array.isArray(u.cargoIds) && u.cargoIds.length > 0) {
+      actions.push({ id: 'disembark', labelKey: 'action.disembark', cls: 'btn-olive' });
+    }
+    if (ab.includes('build_trench') && (tType === 'grass' || tType === 'crater') && u.ap >= engCost(GAME_CONSTANTS.BUILD_TRENCH_AP_COST)) {
+      actions.push({ id: 'engineer_trench', labelKey: 'action.build_trench', cls: 'btn-olive' });
+    }
+    if (ab.includes('build_bunker') && (tType === 'grass' || tType === 'crater' || tType === 'trench') && u.ap >= engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST)) {
+      actions.push({ id: 'engineer_bunker', labelKey: 'action.build_bunker', cls: 'btn-olive' });
+    }
+    if ((u.typeId === 'eng' || ab.includes('build_trench')) && u.ap >= engCost(2)) {
+      const hasAdjWater = [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dx, dy]) => getTile(state, u.x + dx, u.y + dy)?.type === 'water');
+      if (hasAdjWater) {
+        actions.push({ id: 'engineer_pontoon', labelKey: 'action.build_pontoon', cls: 'btn-cyan' });
+      }
+    }
+    // Block 2 Anti-Grail: Place turn-burning `Окопаться / Муштра` into quiet lower utility row!
+    if (
+      !def.staticObj &&
+      !def.oneShot &&
+      def.chassis !== 'air_low' &&
+      def.chassis !== 'air_high' &&
+      def.chassis !== 'naval' &&
+      !u.acted &&
+      u.ap >= 1
+    ) {
+      const armedConfirm = uiState?.antiGrailArmedUid === u.uid;
+      secondaryActions.push({
+        id: 'drill_entrench',
+        labelKey: armedConfirm ? 'homm.antigrail_btn_confirm' : 'action.drill_entrench',
+        cls: armedConfirm ? 'btn-antigrail-armed' : 'btn-drill-quiet'
+      });
+    }
+    if (ab.includes('deploy_bunker') && !u.acted && (tType === 'grass' || tType === 'crater' || tType === 'trench' || tType === 'ruins')) {
+      actions.push({ id: 'engineer_fort', labelKey: 'action.deploy_fort', cls: 'btn-olive' });
+    }
+    if (ab.includes('lay_mine') && u.ap >= engCost(GAME_CONSTANTS.LAY_MINE_AP_COST)) {
+      actions.push({ id: 'engineer_mine', labelKey: 'action.lay_mine', cls: 'btn-olive' });
+    }
+    if (ab.includes('clear_mine')) {
+      let hasNearbyMine = false;
+      for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const mt = getTile(state, u.x + dx, u.y + dy);
+        if (
+          mt &&
+          mt.type === 'minefield' &&
+          (mt.mineOwner === 'player' || (Array.isArray(mt.mineDetectedBy) && mt.mineDetectedBy.includes('player')))
+        ) {
+          hasNearbyMine = true;
+          break;
+        }
+      }
+      const canDisarm = hasNearbyMine && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST);
+      actions.push({
+        id: 'engineer_disarm',
+        labelKey: hasNearbyMine ? 'action.disarm_mine' : 'action.disarm_no_mines',
+        cls: 'btn-cyan',
+        disabled: !canDisarm
+      });
+    }
+    if ((u.typeId === 'eng' || ab.includes('clear_mine') || ab.includes('build_bunker')) && u.ap >= engCost(GAME_CONSTANTS.DISARM_MINE_AP_COST)) {
+      const adjImmobilized = state.units.some(
+        (a) => a.alive && a.team === 'player' && a.status === 'immobilized' && Math.abs(a.x - u.x) + Math.abs(a.y - u.y) <= 1
+      );
+      if (adjImmobilized) {
+        actions.push({ id: 'repair', labelKey: 'action.repair', cls: 'btn-cyan' });
+      }
+    }
+
+    // Keep sidebar action containers hidden in compact right-panel mode (all live combat actions live in #center-ability-bar)
+    if (wrap) wrap.classList.add('hidden');
+    if (secWrap) secWrap.classList.add('hidden');
+
+    // Bottom-center Command & Ability Bar (strictly hidden whenever isSpectatorAutoBattle OR isDemoMode === true!)
+    if (centerBar) {
+      const isTraining = this._isTrainingScenario(state);
+      const isHiddenMode = Boolean(uiState?.isSpectatorAutoBattle || uiState?.autoBattleActive || uiState?.isDemoMode || uiState?.cinemaDemoActive);
+      const specs = isHiddenMode ? [] : [...buildCenterAbilityBarSpecs(state, u, uiState)];
+      const conveyor5Active = Boolean(uiState?.tactState?.enabled && uiState.tactState.mode !== 'free');
+      const readySquadCount = typeof uiState?.readySquadCount === 'number'
+        ? uiState.readySquadCount
+        : getAliveUnits(state, 'player').filter((pu) => {
+            const pDef = getUnitType(pu.typeId);
+            return pDef && !pDef.staticObj && pu.embarkedInId == null && (pu.ap || 0) >= 1 && !uiState?.heldUnitIds?.has?.(pu.uid);
+          }).length;
+      const cleanupSquadCount = typeof uiState?.cleanupSquadCount === 'number'
+        ? uiState.cleanupSquadCount
+        : 0;
+      const totalQueueCount = readySquadCount > 0 ? readySquadCount : cleanupSquadCount;
+      const hasInteractiveBtn = specs.some((sp) => !sp.disabled && !sp.isStatusOnly);
+      if ((!specs.length && (conveyor5Active || totalQueueCount <= 0)) || ((u.ap || 0) <= 0 && !hasInteractiveBtn && (conveyor5Active || totalQueueCount <= 0)) || isHiddenMode) {
+        centerBar.classList.add('hidden');
+        if (isHiddenMode) centerBar.innerHTML = '';
+      } else {
+        centerBar.classList.remove('hidden');
+        centerBar.innerHTML = '';
+
+        // RC3.4: Remove non-clickable green role plaque ("Занятие домов и ближний бой") completely.
+        // Render clean status strip with visual AP segments, ammo/battery counter, and unit name!
+        const promptKey = getUnitActionPromptKey(state, u);
+        if (promptKey) {
+          const promptEl = document.createElement('div');
+          promptEl.id = 'cbar-action-prompt';
+          promptEl.className = 'cbar-action-prompt';
+          const isHqPrompt = promptKey.startsWith('cbar.prompt.hq_');
+          const hintText = t(lang, promptKey);
+          if (isHqPrompt) {
+            promptEl.textContent = hintText;
+          } else {
+            const unitName = t(lang, def.nameKey);
+            const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
+            const apMax = Math.max(1, u.maxAp ?? def.ap ?? 4);
+            const apFilled = Math.min(apMax, Math.max(0, Math.floor(u.ap || 0)));
+            const apLbl = t(lang, 'homm.flask_walk');
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'cbar-prompt-unit';
+            nameSpan.textContent = unitName;
+            promptEl.append(nameSpan, document.createTextNode(' '));
+
+            const apGroup = document.createElement('span');
+            apGroup.className = 'cbar-stat-pill cbar-stat-ap';
+            const segsWrap = document.createElement('span');
+            segsWrap.className = 'cbar-ap-segs';
+            segsWrap.setAttribute('aria-hidden', 'true');
+            const segCount = Math.min(6, apMax);
+            for (let si = 0; si < segCount; si++) {
+              const seg = document.createElement('i');
+              seg.className = si < apFilled ? 'ap-seg filled' : 'ap-seg';
+              segsWrap.appendChild(seg);
+            }
+            const apTxt = document.createElement('span');
+            apTxt.className = 'cbar-stat-txt';
+            apTxt.textContent = `${apCur}/${apMax} ${apLbl}`;
+            apGroup.append(segsWrap, apTxt);
+            promptEl.append(apGroup, document.createTextNode(' '));
+
+            if (u.maxAmmo != null && u.maxAmmo > 0) {
+              const ammoSpan = document.createElement('span');
+              ammoSpan.className = `cbar-stat-pill cbar-stat-ammo${(u.ammo || 0) <= 1 ? ' is-low' : ''}`;
+              ammoSpan.textContent = `${t(lang, 'homm.flask_mana')} ${u.ammo ?? 0}/${u.maxAmmo}`;
+              promptEl.appendChild(ammoSpan);
+            } else if (u.maxBattery != null && u.maxBattery > 0) {
+              const batShort = lang === 'en' ? 'BAT' : 'Заряд';
+              const batSpan = document.createElement('span');
+              batSpan.className = `cbar-stat-pill cbar-stat-bat${(u.battery || 0) <= 1 ? ' is-low' : ''}`;
+              batSpan.textContent = `${batShort} ${u.battery ?? 0}/${u.maxBattery}`;
+              promptEl.appendChild(batSpan);
+            }
+            const curUnitTile = getTile(state, u.x, u.y);
+            const isInForestStealth = Boolean(
+              u.inForestStealth ||
+              (curUnitTile?.type === 'forest' && !curUnitTile?.felledTrees && u.concealedFor?.enemy === true)
+            );
+            if (isInForestStealth) {
+              const stealthSpan = document.createElement('span');
+              stealthSpan.id = 'cbar-stealth-pill';
+              stealthSpan.className = 'cbar-stat-pill cbar-stat-stealth';
+              stealthSpan.textContent = t(lang, 'cbar.forest_stealth');
+              promptEl.append(document.createTextNode(' '), stealthSpan);
+            }
+            if (isTraining) {
+              const sepSpan = document.createElement('span');
+              sepSpan.className = 'cbar-prompt-sep';
+              sepSpan.textContent = ' — ';
+              const hintSpan = document.createElement('span');
+              hintSpan.className = 'cbar-prompt-hint';
+              hintSpan.textContent = hintText;
+              promptEl.append(sepSpan, hintSpan);
+            }
+          }
+          centerBar.appendChild(promptEl);
+        }
+
+        // Post-salvo calm reminder strictly in Training mode
+        if (isTraining && isFireSupportCrew(u) && u.acted && (u.ap || 0) >= 1) {
+          const hint = document.createElement('div');
+          hint.className = 'cbar-post-salvo-hint';
+          hint.id = 'cbar-post-salvo-hint';
+          hint.textContent = t(lang, 'cbar.post_salvo_hint');
+          centerBar.appendChild(hint);
+        }
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'cbar-btn-row';
+        for (const sp of specs) {
+          if (sp.isStatusOnly) {
+            const pill = document.createElement('div');
+            pill.id = `cbar-action-${sp.id}`;
+            pill.className = `cbar-status-pill ${sp.cls || ''}`;
+            const subTxt = sp.reasonKey ? t(lang, sp.reasonKey, sp.reasonParams || {}) : '';
+            pill.innerHTML = `
+              <span class="cbar-main">
+                <span class="cbar-lbl">${t(lang, sp.labelKey)}</span>
+              </span>
+              ${subTxt ? `<span class="cbar-sub">${subTxt}</span>` : ''}`;
+            btnRow.appendChild(pill);
+            continue;
+          }
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.id = `cbar-action-${sp.id}`;
+          btn.className = `cbar-btn ${sp.cls || ''}${sp.active ? ' active-toggle' : ''}${sp.disabled ? ' cbar-disabled' : ''}`;
+          btn.disabled = Boolean(sp.disabled);
+
+          const costBadge = sp.hotkeyBadge
+            ? sp.hotkeyBadge
+            : sp.allAp
+              ? t(lang, 'cbar.ap_all')
+              : (sp.apCost > 0 ? (sp.apCost === 1 ? t(lang, 'cbar.ap_step_one') : t(lang, 'cbar.ap_steps', { n: sp.apCost })) : '');
+
+          let subHtml = '';
+          if (sp.shortfall) {
+            const subKey = sp.shortfall.need === 1 ? 'cbar.need_step_one' : 'cbar.need_steps';
+            subHtml = `<span class="cbar-sub">${t(lang, subKey, sp.shortfall)}</span>`;
+          } else if (sp.reasonKey) {
+            const recCls = sp.isRecoveryHint ? ' cbar-sub-recovery' : '';
+            const rawSub = t(lang, sp.reasonKey, sp.reasonParams || {});
+            subHtml = `<span class="cbar-sub${recCls}">${sp.isHoldBtn ? `(${rawSub})` : rawSub}</span>`;
+          }
+
+          const resolvedLbl = sp.labelText || t(lang, sp.labelKey, sp.labelParams || {});
+          if (sp.tooltipKey) {
+            const tipSub = t(lang, sp.tooltipKey, sp.tooltipParams || {});
+            btn.title = costBadge ? `${resolvedLbl} [${costBadge}] — ${tipSub}` : `${resolvedLbl} — ${tipSub}`;
+          }
+
+          btn.innerHTML = `
+            <span class="cbar-main">
+              <span class="cbar-lbl">${resolvedLbl}</span>
+              ${costBadge ? `<span class="cbar-cost">[${costBadge}]</span>` : ''}
+            </span>${subHtml}`;
+
+          btn.addEventListener('click', () => {
+            if (sp.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
+            this.handlers.onUiClick?.();
+            this.handlers.onUnitAction?.(sp.id);
+          });
+          btnRow.appendChild(btn);
+        }
+
+        // Step 6.1: Omit duplicate Next Squad [Tab] row over #initiative-strip in 5-tact conveyor mode;
+        // keep a single compact non-duplicate Next Squad / Cleanup button in Free mode (no conveyor strip).
+        if (!conveyor5Active) {
+          const nextBtn = document.createElement('button');
+          nextBtn.type = 'button';
+          nextBtn.id = 'cbar-next-squad';
+          const isCleanupMode = readySquadCount <= 0 && cleanupSquadCount > 0;
+          const canCycle = readySquadCount > 0 || cleanupSquadCount > 0;
+          nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled' : ''}`;
+          nextBtn.disabled = !canCycle;
+          const nextLbl = isCleanupMode
+            ? t(lang, 'cbar.cleanup_squad', { n: cleanupSquadCount })
+            : t(lang, 'cbar.next_squad', { n: readySquadCount });
+          nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${nextLbl}</span></span>`;
+          nextBtn.addEventListener('click', () => {
+            if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
+            this.handlers.onUiClick?.();
+            this.handlers.onCycleActiveUnit?.();
+          });
+          btnRow.appendChild(nextBtn);
+        }
+
+        centerBar.appendChild(btnRow);
+      }
+    }
+  }
+
+  _renderRosters(state, uiState = {}) {
+    const lang = state.lang || this.lang;
+    const isTraining = this._isTrainingScenario(state);
+    const playerUnits = state.units.filter((u) => u.team === 'player');
+    const enemyUnits = state.units.filter((u) => u.team === 'enemy');
+    const aliveP = playerUnits.filter((u) => u.alive);
+    const aliveE = enemyUnits.filter((u) => u.alive);
+    const guideUid =
+      isTraining && uiState.guideEnabled !== false && state.activeTeam === 'player' && !state.over
+        ? uiState.guideStep?.unitId
+        : null;
+
+    this._el('sb-player-title').textContent = t(lang, 'hud.player_army');
+    this._el('sb-player-count').textContent = String(aliveP.length);
+    this._el('sb-enemy-title').textContent = t(lang, 'hud.enemy_army');
+    const colApEl = this._el('roster-col-ap');
+    if (colApEl) colApEl.textContent = t(lang, 'roster.col_ap');
+
+    const pList = this._el('player-roster');
+    pList.innerHTML = '';
+    // RC4.0: Sort combat units first, move Supply Truck to the very bottom of alive player forces, dead at the bottom
+    const orderedPlayer = [
+      ...playerUnits.filter((u) => u.alive && u.typeId !== 'supply_truck'),
+      ...playerUnits.filter((u) => u.alive && u.typeId === 'supply_truck'),
+      ...playerUnits.filter((u) => !u.alive)
+    ];
+    for (const u of orderedPlayer) {
+      const def = getUnitType(u.typeId);
+      if (!def) continue;
+      const isRec = guideUid != null && u.uid === guideUid && u.alive;
+      const apCur = Math.max(0, Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1)));
+      const apMax = u.maxAp ?? def.ap ?? 0;
+      const isSupplyAuto = u.alive && u.typeId === 'supply_truck';
+      const isZeroAp = u.alive && !def.staticObj && !isSupplyAuto && apCur <= 0;
+      const row = document.createElement('div');
+      row.className =
+        'roster-row' +
+        (u.uid === state.selectedUnitId ? ' sel' : '') +
+        (isRec ? ' guide-rec' : '') +
+        (isZeroAp ? ' ap-zero' : '') +
+        (isSupplyAuto ? ' roster-auto-row' : '') +
+        (u.alive ? '' : ' dead');
+      const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
+      const isEmbarked = u.embarkedInId != null;
+      const apBadge = def.staticObj
+        ? ''
+        : isSupplyAuto
+          ? `<span class="roster-ap-pill roster-auto-pill" title="${t(lang, 'roster.auto_supply_badge')}">${t(lang, 'roster.auto_supply_badge')}</span>`
+          : `<span class="roster-ap-pill${apCur <= 0 ? ' zero' : ''}" title="${t(lang, 'homm.flask_walk')}: ${apCur}/${apMax}">${apCur}/${apMax}</span>`;
+      if (!u.alive) {
+        row.innerHTML = `
+          <span class="roster-dot-lost" aria-hidden="true">✕</span>
+          <span class="roster-name roster-lost-name">${t(lang, def.nameKey)}</span>
+          <span class="roster-lost-badge" title="${t(lang, 'hud.unit_lost_badge')}">✕ ${t(lang, 'hud.unit_lost_badge')}</span>
+        `;
+      } else {
+        row.innerHTML = `
+          <span class="roster-dot" style="background:${dotColor}"></span>
+          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+          ${apBadge}
+        `;
+      }
+      if (u.alive) {
+        row.addEventListener('click', () => {
+          const isUavRow = u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'rec' || u.typeId === 'uav';
+          this.handlers.onUiClick?.({ softUav: isUavRow });
+          this.handlers.onCenterTile?.(u.x, u.y);
+          this.handlers.onSelectUnit?.(isEmbarked ? u.embarkedInId : u.uid, { forceCenter: true });
+        });
+      }
+      pList.appendChild(row);
+    }
+
+    const eList = this._el('enemy-roster');
+    eList.innerHTML = '';
+    let spottedCount = 0;
+    for (const u of aliveE) {
+      if (u.embarkedInId != null) continue;
+      const fogged = !u.spotted && (state.fog?.player?.[u.y]?.[u.x] === 1 || u.concealedFor?.player === true);
+      if (fogged) continue;
+      const def = getUnitType(u.typeId);
+      if (!def) continue;
+      spottedCount++;
+      const row = document.createElement('div');
+      row.className = 'roster-row';
+      const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const dotColor = state.aiFaction === 'blue' ? '#3b82f6' : '#ef4444';
+      const isSup = u.status === 'suppressed' || u.status === 'concussed' || u.suppressed;
+      const eTile = getTile(state, u.x, u.y);
+      const inCover = Boolean(eTile && (TERRAIN[eTile.type]?.cover || 0) >= 0.25);
+      const statusTxt = isSup
+        ? t(lang, 'pill.suppressed_no_ow')
+        : (inCover ? t(lang, 'pill.in_cover') : `${u.hp}/${u.maxHp}`);
+      row.innerHTML = `
+        <span class="roster-dot" style="background:${dotColor}"></span>
+        <span class="roster-name">${t(lang, def.nameKey)}</span>
+        <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
+        <span class="roster-enemy-status${isSup ? ' status-suppressed' : ''}">${statusTxt}</span>
+      `;
+      row.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onCenterTile?.(u.x, u.y);
+      });
+      eList.appendChild(row);
+    }
+
+    this._el('sb-enemy-count').textContent = String(spottedCount);
+    if (spottedCount === 0) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'roster-empty-zero';
+      emptyRow.textContent = t(lang, 'hud.enemy_spotted_zero');
+      eList.appendChild(emptyRow);
+    }
+  }
+
+  _renderAdvisorAndHint(state, uiState) {
+    // RC4.3: Remove right-sidebar text wall "ТАКТИЧЕСКАЯ ПОДСКАЗКА / ЧТО ДЕЛАТЬ СЕЙЧАС" in tutorials & battles.
+    const advSec = this._el('sb-advisor-sec');
+    const hintBar = this._el('hint-bar');
+    if (advSec) advSec.classList.add('hidden');
+    if (hintBar) hintBar.classList.add('hidden');
+  }
+
+  // ── Overlays: Turn Announcement, Combat Preview, Turn Summary, Tutorial, Game Over ──
+
+  announcePhase(state) {
+    const pa = this._el('phase-announce');
+    if (!pa || !state) return;
+    // Never show turn banner during Cinema Demo / Battle Chronicle
+    if (
+      document.body?.classList?.contains('cinema-demo-mode') ||
+      this._el('game-screen')?.classList?.contains('cinema-demo-mode')
+    ) {
+      pa.classList.remove('vis');
+      return;
+    }
+    const lang = state.lang || this.lang;
+    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    this._el('pa-title').textContent = `${t(lang, 'hud.turn', { turn: state.turn })} • ${t(lang, tDef.nameKey).toUpperCase()}`;
+    const subEl = this._el('pa-sub');
+    if (subEl) subEl.textContent = '';
+    pa.classList.add('vis');
+    clearTimeout(this._announceTimer);
+    this._announceTimer = setTimeout(() => pa.classList.remove('vis'), 1500);
+  }
+
+  showCombatPreview(state, attacker, defender, preview) {
+    const lang = state.lang || this.lang;
+    const aDef = getUnitType(attacker.typeId);
+    const dDef = getUnitType(defender.typeId);
+
+    this._el('cp-title').textContent = t(lang, 'combat.preview_title');
+    this._el('cp-att-name').textContent = t(lang, aDef.nameKey);
+    this._el('cp-def-name').textContent = t(lang, dDef.nameKey);
+
+    drawUnitThumbnail(this._el('cp-att-canvas'), attacker.typeId, attacker.faction);
+    drawUnitThumbnail(this._el('cp-def-canvas'), defender.typeId, defender.faction);
+
+    const dmgRange =
+      preview.minDamage !== undefined && preview.maxDamage !== undefined
+        ? `${preview.expectedDamage} (${preview.minDamage}-${preview.maxDamage})`
+        : `${preview.expectedDamage}`;
+
+    const rows = [
+      `<div>${t(lang, 'combat.damage', { dmg: dmgRange })}</div>`,
+      `<div>${t(lang, 'combat.hit_chance', { pct: Math.round((preview.hitChance ?? 0.9) * 100) })}</div>`,
+      `<div>${t(lang, 'combat.cover_info', { pct: preview.coverPct ?? 0 })}</div>`
+    ];
+    if ((preview.counterMult ?? 1) > 1.05) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.armor_bonus', { mult: preview.counterMult.toFixed(2) })}</div>`);
+    }
+    if ((preview.heightBonus ?? 0) > 0) {
+      rows.push(`<div style="color:var(--green)">${t(lang, 'combat.height_bonus', { pct: Math.round(preview.heightBonus * 100) })}</div>`);
+    }
+    if (defender.spotted) {
+      rows.push(`<div style="color:var(--cyan)">${t(lang, 'combat.spotted_bonus')}</div>`);
+    }
+    if (state.timeOfDay === 'night' && aDef?.isNightBomber) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.night_bomber')}</div>`);
+    } else if (state.timeOfDay === 'night' && unitHasThermal(attacker)) {
+      rows.push(`<div style="color:var(--cyan)">${t(lang, 'combat.night_thermal')}</div>`);
+    }
+    if (preview.k9Warning) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.k9_warning')}</div>`);
+    }
+    const incomingVec = damageTracker.previewIncomingSector(attacker, defender);
+    const finishHint = damageTracker.getFinishHint(defender, lang);
+    rows.push(`
+      <div class="cp-dmg-strip">
+        <canvas class="insp-dmg-canvas" id="cp-dmg-canvas" width="74" height="64"></canvas>
+        <div class="cp-dmg-info">
+          <div class="cp-dmg-vec">${incomingVec ? t(lang, 'dmg.next_impact', { sector: t(lang, incomingVec.nameKey) }) : ''}</div>
+          <div>${finishHint}</div>
+        </div>
+      </div>
+    `);
+    this._el('cp-details').innerHTML = rows.join('');
+    const cpDmgCv = this._el('cp-details').querySelector('#cp-dmg-canvas');
+    if (cpDmgCv) {
+      this._paintDamageCanvas(cpDmgCv, defender, {
+        highlightSectorIdx: incomingVec?.sectorIdx ?? -1
+      });
+    }
+
+    const warnEl = this._el('cp-warn');
+    if (preview.jammed) {
+      warnEl.textContent = preview.jamReasonKey ? t(lang, preview.jamReasonKey) : t(lang, 'combat.jammed_warning');
+      warnEl.classList.remove('hidden');
+    } else if (preview.hqIntercepted) {
+      warnEl.textContent = t(lang, 'combat.hq_intercept_warn');
+      warnEl.classList.remove('hidden');
+    } else if ((preview.trenchEwJamChance || 0) > 0) {
+      warnEl.textContent = t(lang, 'combat.trench_ew_risk', { pct: Math.round(preview.trenchEwJamChance * 100) });
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.classList.add('hidden');
+    }
+
+    const verdictEl = this._el('cp-verdict');
+    if (preview.jammed) {
+      verdictEl.textContent = t(lang, 'hud.jammed');
+      verdictEl.style.color = '#ff7676';
+    } else if (preview.isLethal || preview.expectedDamage >= defender.hp) {
+      verdictEl.textContent = t(lang, 'combat.result_kill');
+      verdictEl.style.color = '#ff5252';
+    } else if (preview.expectedDamage >= defender.hp * 0.5) {
+      verdictEl.textContent = t(lang, 'combat.result_heavy');
+      verdictEl.style.color = '#e0a836';
+    } else {
+      verdictEl.textContent = t(lang, 'combat.result_partial');
+      verdictEl.style.color = '#8496a8';
+    }
+
+    this._el('cp-cancel-btn').textContent = t(lang, 'app.cancel');
+    this._el('cp-attack-btn').textContent = t(lang, 'combat.attack_btn');
+    this._el('combat-preview').classList.remove('hidden');
+  }
+
+  hideCombatPreview() {
+    this._el('combat-preview')?.classList.add('hidden');
+  }
+
+  showTurnSummary(state) {
+    const box = this._el('turn-summary');
+    const list = this._el('ts-list');
+    if (!box || !list || !state) return;
+    const lang = state.lang || this.lang;
+    this._el('ts-title').textContent = t(lang, 'summary.enemy_turn');
+
+    const events = (state.turnSummary || []).filter((ev) => ev.team === 'enemy' || ev.turn === state.turn - 1 || ev.turn === state.turn);
+    if (!events.length) {
+      list.innerHTML = `<li>${t(lang, 'summary.no_actions')}</li>`;
+    } else {
+      list.innerHTML = events
+        .slice(-5)
+        .map((ev) => {
+          const rawParams = ev.params || {};
+          const resolved = {};
+          for (const [k, v] of Object.entries(rawParams)) {
+            if (typeof v === 'string' && (v.startsWith('unit.') || v.startsWith('trait.') || v.startsWith('terrain.') || v.startsWith('status.') || v.startsWith('time.'))) {
+              resolved[k] = t(lang, v);
+            } else {
+              resolved[k] = v;
+            }
+          }
+          if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
+          if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
+          if (rawParams.timeKey) resolved.time = t(lang, rawParams.timeKey);
+          let summaryKey = ev.key;
+          if (summaryKey === 'summary.field_dressing' && typeof rawParams.unitKey === 'string') {
+            const mType = rawParams.unitKey.match(/^unit\.([a-z0-9_]+)\.name$/i);
+            if (mType) {
+              const verbKind = getFieldRecoveryVerbKind(mType[1]);
+              if (verbKind === 'maintenance') summaryKey = 'summary.field_maintenance';
+              else if (verbKind === 'repair') summaryKey = 'summary.field_repair_self';
+            }
+          }
+          return `<li>- ${t(lang, summaryKey, resolved)}</li>`;
+        })
+        .join('');
+    }
+    box.classList.remove('hidden');
+    clearTimeout(this._summaryTimer);
+    this._summaryTimer = setTimeout(() => box.classList.add('hidden'), 4200);
+  }
+
+  renderTutorialText() {
+    const lang = this.lang;
+    this._el('tut-title').textContent = t(lang, 'tut.title');
+    this._el('tut-intro').textContent = t(lang, 'tut.intro');
+    this._el('tut-list').innerHTML = `
+      <div class="tut-item">${t(lang, 'tut.p1')}</div>
+      <div class="tut-item">${t(lang, 'tut.p2')}</div>
+      <div class="tut-item">${t(lang, 'tut.p3')}</div>
+      <div class="tut-item">${t(lang, 'tut.p4')}</div>
+    `;
+    this._el('tut-rule').innerHTML = `<strong>${t(lang, 'combat.counters_label')}</strong>${t(lang, 'tut.rule')}`;
+    this._el('tut-start-btn').textContent = t(lang, 'tut.start');
+  }
+
+  /**
+   * Draw clean BLUE vs RED Turn-by-Turn Force Dynamics Chart inside Staff AAR modal.
+   * Pure Canvas 2D (ZERO banned APIs).
+   */
+  _renderAarDynamicsChart(canvasEl, turnHistory, lang) {
+    if (!canvasEl) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    const W = canvasEl.width || 320;
+    const H = canvasEl.height || 114;
+    ctx.clearRect(0, 0, W, H);
+
+    const hist = Array.isArray(turnHistory) && turnHistory.length > 0
+      ? turnHistory
+      : [{ turn: 1, playerAlive: 1, enemyAlive: 1, playerHp: 100, enemyHp: 100 }];
+
+    const padL = 26;
+    const padR = 10;
+    const padT = 16;
+    const padB = 20;
+    const cw = W - padL - padR;
+    const ch = H - padT - padB;
+
+    // Subtle horizontal grid lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (ch * i) / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    }
+
+    const maxAlive = Math.max(
+      1,
+      ...hist.map((h) => Math.max(h.playerAlive || 0, h.enemyAlive || 0))
+    );
+
+    const xFor = (idx) =>
+      hist.length === 1 ? padL + cw * 0.5 : padL + (cw * idx) / (hist.length - 1);
+    const yFor = (val) => padT + ch - (Math.max(0, val) / maxAlive) * ch;
+
+    // Paired vertical strength bars per turn (subtle background columns)
+    const barW = Math.min(12, Math.max(4, cw / Math.max(2, hist.length * 3)));
+    hist.forEach((h, idx) => {
+      const cx = xFor(idx);
+      const py = yFor(h.playerAlive);
+      const ey = yFor(h.enemyAlive);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.fillRect(cx - barW - 1, py, barW, padT + ch - py);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
+      ctx.fillRect(cx + 1, ey, barW, padT + ch - ey);
+    });
+
+    // Crisp trend polylines (BLUE vs RED)
+    const drawSeries = (key, col) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      hist.forEach((h, idx) => {
+        const x = xFor(idx);
+        const y = yFor(h[key]);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = col;
+      hist.forEach((h, idx) => {
+        ctx.beginPath();
+        ctx.arc(xFor(idx), yFor(h[key]), 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    };
+    drawSeries('playerAlive', '#38bdf8');
+    drawSeries('enemyAlive', '#ef4444');
+
+    // Axis ticks & top legend
+    ctx.font = 'bold 8.5px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(maxAlive), padL - 4, padT + 4);
+    ctx.fillText('0', padL - 4, padT + ch + 3);
+
+    ctx.textAlign = 'center';
+    const step = Math.max(1, Math.ceil(hist.length / 6));
+    for (let i = 0; i < hist.length; i += step) {
+      ctx.fillText(`T${hist[i].turn}`, xFor(i), H - 6);
+    }
+    if ((hist.length - 1) % step !== 0) {
+      ctx.fillText(`T${hist[hist.length - 1].turn}`, xFor(hist.length - 1), H - 6);
+    }
+
+    // Legend pills
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(padL, 4, 8, 5);
+    ctx.fillText(t(lang, 'faction.blue.short'), padL + 11, 10);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(padL + 72, 4, 8, 5);
+    ctx.fillText(t(lang, 'faction.red.short'), padL + 83, 10);
+  }
+
+  showGameOver(state, aarData = null) {
+    const modal = this._el('gameover-modal');
+    if (!modal || !state) return;
+    this.lastState = state;
+    this.lastAarData = aarData || this.lastAarData || {};
+    this.hideOpsBriefing();
+    this.hideAllTransientOverlays();
+
+    const lang = state.lang || this.lang;
+    const isWin = state.winner === 'player';
+    const isDraw = state.winner === 'draw';
+
+    const kickerEl = this._el('aar-kicker');
+    if (kickerEl) {
+      kickerEl.textContent = t(lang, isWin ? 'aar.title_win' : 'aar.title_loss');
+    }
+    const titleEl = this._el('go-title');
+    titleEl.textContent = t(lang, isDraw ? 'gameover.draw' : isWin ? 'gameover.victory' : 'gameover.defeat');
+    titleEl.style.color = isWin ? '#e0a836' : isDraw ? '#48b0d1' : '#cf4a4a';
+
+    this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
+
+    const s = state.stats || {};
+    const totalDmg = Math.round(s.playerDamage || ((s.playerUnitDamage || 0) + (s.playerHqDamage || 0)) || 0);
+    // RC4.6: Clean minimal victory summary — strictly dry numeric stats row (zero star fluff, turning points, or tactical essay!)
+    this._el('go-stats').innerHTML = `
+      <div class="aar-dry-summary">${t(lang, 'gameover.dry_summary', {
+        turns: state.turn || 1,
+        kills: s.playerKills || 0,
+        losses: s.enemyKills || 0,
+        dmg: totalDmg
+      })}</div>
+    `;
+
+    // 1. MVP Unit Card ("Лучший расчёт операции") with large 2.5D render + knocked-out enemy nodes!
+    const playerUnits = (state.units || []).filter((u) => u.team === 'player' && u.typeId !== 'hq_bunker');
+    const breachMap = this.lastAarData.unitBreachStats || new Map();
+    let mvp = playerUnits[0] || (state.units || []).find((u) => u.team === 'player');
+    let bestScore = -1;
+    for (const u of playerUnits) {
+      const bCount = (breachMap.get(u.uid) || []).length;
+      const scVal = (u.kills || 0) * 10 + bCount * 3 + (u.xp || 0) * 0.05 + (u.alive ? 1 : 0);
+      if (scVal > bestScore) {
+        bestScore = scVal;
+        mvp = u;
+      }
+    }
+
+    this._el('aar-mvp-lbl').textContent = t(lang, 'aar.mvp_title');
+    if (mvp) {
+      const mDef = getUnitType(mvp.typeId);
+      const rankNum = mvp.veteranRank ?? mvp.rank ?? 0;
+      const mBreaches = breachMap.get(mvp.uid) || [];
+      this._el('aar-mvp-name').textContent = mDef ? t(lang, mDef.nameKey) : mvp.typeId;
+      this._el('aar-mvp-rank').textContent = `${rankNum > 0 ? '★'.repeat(rankNum) + ' ' : ''}${t(lang, `rank.${rankNum}`)}`;
+      this._el('aar-mvp-stat').textContent = t(lang, 'aar.mvp_kills', {
+        kills: mvp.kills || 0,
+        nodes: mBreaches.length
+      });
+      drawUnitThumbnail(this._el('aar-mvp-canvas'), mvp.typeId, mvp.faction || state.playerFaction || 'blue');
+    }
+
+    // RC4.6: Ensure legacy turning-points & tactical-conclusion blocks remain removed/hidden if present
+    const turnCard = this._el('aar-turning-list')?.closest?.('.aar-right-col');
+    if (turnCard) turnCard.classList.add('hidden');
+    const lessonEl = this._el('go-lesson');
+    if (lessonEl) {
+      lessonEl.innerHTML = '';
+      lessonEl.classList.add('hidden');
+    }
+
+    this._el('go-menu-btn').textContent = t(lang, 'gameover.to_menu');
+    const tutIdx = TUTORIAL_SCENARIOS.findIndex((ts) => ts.id === state.scenarioId);
+    const hasNextLesson = isWin && tutIdx >= 0 && tutIdx + 1 < TUTORIAL_SCENARIOS.length;
+    const nextLessonBtn = this._el('go-next-lesson-btn');
+    if (nextLessonBtn) {
+      nextLessonBtn.classList.toggle('hidden', !hasNextLesson);
+      nextLessonBtn.textContent = t(lang, 'gameover.next_lesson');
+      nextLessonBtn.dataset.nextTutIdx = hasNextLesson ? String(tutIdx + 1) : '';
+    }
+    const replayBtn = this._el('go-replay-btn');
+    if (replayBtn) {
+      const isTrainingWin = isWin && state.scenarioId === 'training_ground';
+      replayBtn.dataset.launchCampaign = isTrainingWin ? '1' : '';
+      replayBtn.textContent = t(lang, isTrainingWin ? 'training.ground.done_cta' : 'gameover.play_again');
+      replayBtn.classList.toggle('btn-primary', !hasNextLesson);
+    }
+    modal.classList.remove('hidden');
+  }
+
+  // ── DOM Event Wiring ──
+
+  _bindDomEvents() {
+    this._el('tab-campaign-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.titleTab = 'campaign';
+      this.renderTitleScreen();
+    });
+    this._el('tab-tutorial-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.titleTab = 'tutorial';
+      this.renderTitleScreen();
+    });
+    this._el('guide-exec-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onExecuteGuideStep?.();
+    });
+    this._el('guide-focus-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFocusGuideStep?.(false);
+    });
+    this._el('guide-close-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onDismissGuide?.();
+    });
+
+    for (const langBtnId of ['title-lang-btn', 'br-lang-btn', 'army-lang-btn', 'btn-lang']) {
+      this._el(langBtnId)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onToggleLang?.();
+      });
+    }
+
+    for (const muteBtnId of ['title-mute-btn', 'btn-mute']) {
+      this._el(muteBtnId)?.addEventListener('click', () => {
+        this.handlers.onToggleMute?.();
+      });
+    }
+    for (const audioBtnId of ['btn-audio-mode', 'btn-demo-audio-mode']) {
+      this._el(audioBtnId)?.addEventListener('click', () => {
+        this.handlers.onCycleAudioMode?.();
+      });
+    }
+
+    for (const [btnId, scId] of [
+      ['br-map-bakhmut', 'bakhmut'],
+      ['br-map-free_battle', 'free_battle']
+    ]) {
+      this._el(btnId)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.showBriefing(scId);
+      });
+    }
+    this._el('br-defense-preset')?.addEventListener('change', (e) => {
+      this.briefDefensePreset = e.target.value || 'auto';
+    });
+    this._el('br-diff')?.addEventListener('change', (e) => {
+      this.briefDifficulty = e.target.value;
+    });
+    this._el('br-weather')?.addEventListener('change', (e) => {
+      this.briefWeather = e.target.value;
+      const wDef = WEATHER[this.briefWeather] || WEATHER.clear;
+      this._el('br-weather-note').textContent = `${t(this.lang, wDef.nameKey)}: ${t(this.lang, wDef.descKey)}`;
+    });
+    this._el('br-faction')?.addEventListener('change', (e) => {
+      this.briefFaction = e.target.value;
+      const fDef = FACTIONS[this.briefFaction] || FACTIONS.blue;
+      this._el('br-faction-note').textContent = t(this.lang, fDef.doctrineKey);
+    });
+
+    this._el('br-cmd-reroll')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.rerollBriefCommanders();
+    });
+
+    this._el('br-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideBriefing();
+    });
+    this._el('br-custom-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showArmyBuilder();
+    });
+    this._el('br-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const scLaunch = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+      const opDiff = this.briefOperationDifficulty || 'advantage';
+      const mappedAiDiff = opDiff === 'minority' ? 'hard' : (opDiff === 'parity' ? 'medium' : 'easy');
+      this.briefDifficulty = mappedAiDiff;
+      this.handlers.onStartScenario?.({
+        scenarioId: this.selectedScenarioId,
+        difficulty: mappedAiDiff,
+        operationDifficulty: opDiff,
+        defensePreset: 'auto',
+        useFieldBenchDefaults: this.selectedScenarioId === 'free_battle',
+        weather: 'clear',
+        playerFaction: scLaunch?.playerFaction || 'blue',
+        customSelection: null,
+        commander: this.commanderPool[0] || this.getSelectedCommander(),
+        attachments: {},
+        skipOpsBrief: true
+      });
+    });
+
+    this._el('army-role-filter-clear')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.armyFilterRole = null;
+      this.armyFilterCategory = 'all';
+      this.renderArmyBuilder();
+    });
+    this._el('army-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._hideArmyBudgetToast();
+      this._hideArmyRoleTooltip();
+      this._showScreen('title-screen');
+      this.showBriefing(this.selectedScenarioId);
+    });
+    this._el('army-auto-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.autoPickArmy();
+    });
+    this._el('army-custom-scratch-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.startCustomScratchBuild();
+    });
+    this._el('army-clear-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.startCustomScratchBuild();
+    });
+    this._el('army-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const infCount = ['inf', 'ass', 'par', 'eng'].reduce(
+        (sum, id) => sum + (this.armySelection?.[id] || 0),
+        0
+      );
+      if (infCount === 0) {
+        this.showNoInfantryWarnModal();
+        return;
+      }
+      const remaining = this.getArmyBudgetMax() - this.getArmySpent();
+      if (remaining >= 2) {
+        this.showBudgetWarnModal(remaining);
+      } else {
+        this._launchCustomArmyNow();
+      }
+    });
+    this._el('bw-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideBudgetWarnModal();
+    });
+    this._el('bw-asis-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._launchCustomArmyNow();
+    });
+    this._el('bw-autofill-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      if (this._warnModalKind === 'no_infantry') {
+        this.ensureFrontlineInfantryAndFill();
+      } else {
+        this.autoFillRemainingBudget();
+      }
+      this._launchCustomArmyNow();
+    });
+
+    this._el('btn-guide-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGuide?.();
+    });
+    this._el('btn-flyover-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleFlyover?.();
+    });
+    this._el('btn-autocycle-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoCycle?.();
+    });
+    this._el('btn-duelcam-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleDuelCam?.();
+    });
+    this._el('btn-movecam-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleMoveCamMode?.();
+    });
+    this._el('btn-skip-flyover')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onSkipFlyover?.();
+    });
+    this._el('intel-pop-close')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideIntelPopover();
+      this.handlers.onCloseIntelPopover?.();
+    });
+    this._el('intel-pop-recon-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const contact = this._activeIntelContact;
+      if (contact) {
+        this.handlers.onReconIntelContact?.(contact);
+      }
+    });
+
+    this._el('btn-gfx-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGraphicsMode?.();
+    });
+    const gfxPopBtn = this._el('btn-gfx-popover');
+    const gfxPopMenu = this._el('gfx-popover-menu');
+    gfxPopBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      if (!gfxPopMenu) return;
+      const willOpen = gfxPopMenu.classList.contains('hidden');
+      gfxPopMenu.classList.toggle('hidden', !willOpen);
+      gfxPopBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('click', (e) => {
+      if (!gfxPopMenu || gfxPopMenu.classList.contains('hidden')) return;
+      if (!e.target?.closest?.('#gfx-eu4-bar')) {
+        gfxPopMenu.classList.add('hidden');
+        gfxPopBtn?.setAttribute('aria-expanded', 'false');
+      }
+    });
+    for (const [id, mode] of [['btn-gfx-min', 'schematic'], ['btn-gfx-med', 'hd25d'], ['btn-gfx-ultra', '3d']]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetGraphicsMode?.(mode);
+        gfxPopMenu?.classList.add('hidden');
+        gfxPopBtn?.setAttribute('aria-expanded', 'false');
+      });
+    }
+    this._el('gfx-pop-movecam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleMoveCamMode?.();
+    });
+    this._el('gfx-pop-duelcam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleDuelCam?.();
+    });
+    this._el('gfx-pop-fpv')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTogglePip?.();
+    });
+    this._el('btn-battle-guide')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenBattleGuide?.();
+    });
+    this._el('btn-smart-hq')?.addEventListener('click', () => {
+      this.handlers.onToggleSmartHq?.();
+    });
+    this._el('btn-conveyor-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleConveyorMode?.();
+    });
+    this._el('btn-rear-supply-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleRearSupplyAuto?.();
+    });
+    this._el('title-dev-unlock-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleDevFreeUnlock?.();
+    });
+    this._el('btn-deploy-vanguard')?.addEventListener('click', () => {
+      this.handlers.onDeployVanguard?.();
+    });
+    this._el('btn-supply-follow')?.addEventListener('click', () => {
+      this.handlers.onSupplyFollow?.();
+    });
+    // 1-Click Tutorial Lesson chips right inside Main Menu Training card
+    for (let li = 0; li < 3; li++) {
+      const chip = this._el(`menu-tut-${li + 1}`);
+      chip?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.onUiClick?.();
+        this._el('training-drawer')?.classList.add('hidden');
+        this._el('hero-start-tut1-btn')?.classList.remove('is-open');
+        const tutSc = TUTORIAL_SCENARIOS[li];
+        if (tutSc) this._startTutorialLesson(tutSc);
+      });
+    }
+    this._el('btn-cam-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleCameraMode?.();
+    });
+    this._el('btn-cam-mode-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleCameraMode?.();
+    });
+    this._el('btn-fpv-autostrike')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFpvAutoStrike?.();
+    });
+    this._el('btn-pip-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTogglePip?.();
+    });
+    this._el('pip-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onClosePip?.();
+    });
+    this._el('btn-skip-fpv3d')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onClosePip?.();
+    });
+    this._el('btn-combat-log-toggle')?.addEventListener('click', () => {
+      const wrap = this._el('combat-log-wrap');
+      if (!wrap) return;
+      const collapsed = wrap.classList.toggle('collapsed');
+      const caret = wrap.querySelector('.cl-caret');
+      if (caret) caret.textContent = collapsed ? '▸' : '▾';
+      this.handlers.onUiClick?.();
+    });
+    this._el('btn-replay-strike')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onReplayLastStrike?.();
+    });
+
+    this._el('hud-active-units')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleActiveUnit?.();
+    });
+    this._el('btn-end-turn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onEndTurn?.();
+    });
+    this._el('btn-threat')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('threat');
+    });
+    this._el('btn-supply')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('supply');
+    });
+    this._el('btn-sigint')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleOverlay?.('sigint');
+    });
+
+    for (const hqId of Object.keys(HQ_SUPPORT)) {
+      this._el(`hq-btn-${hqId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onActivateHq?.(hqId);
+      });
+    }
+
+    this._el('btn-cancel-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCancelMode?.();
+    });
+    this._el('btn-zoom-in')?.addEventListener('click', () => this.handlers.onZoom?.(1.15));
+    this._el('btn-zoom-out')?.addEventListener('click', () => this.handlers.onZoom?.(0.87));
+    this._el('btn-cam-center')?.addEventListener('click', () => this.handlers.onCenterCamera?.());
+    this._el('btn-cam3d-left')?.addEventListener('click', () => this.handlers.onOrbit3D?.(-0.30, 0));
+    this._el('btn-cam3d-right')?.addEventListener('click', () => this.handlers.onOrbit3D?.(0.30, 0));
+    this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
+    this._el('btn-cam3d-cutaway')?.addEventListener('click', () => this.handlers.onCycleCutaway3D?.());
+    this._el('btn-cam3d-squad')?.addEventListener('click', () => this.handlers.onToggleSquadEye3D?.());
+    this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
+
+    this._el('btn-help')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCheatSheet();
+    });
+    this._el('title-cheatsheet-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCheatSheet();
+    });
+    this._el('title-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('hero-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('title-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('hero-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('title-career-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCareerProfile();
+    });
+    this._el('cr-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+    });
+    this._el('cr-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+    });
+    this._el('career-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('career-modal')) this.hideCareerProfile();
+    });
+    this._el('cr-open-hangar-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('cr-open-puzzles-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCareerProfile();
+      this.handlers.onOpenPuzzles?.();
+    });
+    this._el('hero-cheat-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.showCheatSheet();
+    });
+    this._el('hero-demo-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onStartCinemaDemo?.();
+    });
+    this._el('hero-reset-tut-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onResetTutorialProgress?.();
+    });
+    this._el('btn-demo-takeover')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onDemoTakeover?.();
+    });
+    this._el('btn-demo-exit')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReturnMenu?.();
+    });
+    this._el('menu-continue-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onContinueSavedMatch?.();
+    });
+    this._el('menu-route-bakhmut')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._el('autobattle-drawer')?.classList.add('hidden');
+      this._el('training-drawer')?.classList.add('hidden');
+      this.handlers.onQuickStartCampaign?.('bakhmut');
+    });
+    this._el('menu-mode-briefing')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._el('autobattle-drawer')?.classList.add('hidden');
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
+      this.showBriefing('bakhmut');
+    });
+    this._el('menu-dev-autobattle')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
+      const abDrawer = this._el('autobattle-drawer');
+      if (abDrawer) {
+        const willOpen = abDrawer.classList.contains('hidden');
+        abDrawer.classList.toggle('hidden', !willOpen);
+        this._el('menu-dev-autobattle')?.classList.toggle('is-open', willOpen);
+      }
+    });
+    this._el('ab-drawer-close')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('autobattle-drawer')?.classList.add('hidden');
+      this._el('menu-dev-autobattle')?.classList.remove('is-open');
+    });
+    for (const [id, docId, cycleAll] of [
+      ['menu-ab-urban', 'urban_assault', false],
+      ['menu-ab-drone', 'drone_ambush', false],
+      ['menu-ab-armor', 'armor_spearhead', false],
+      ['menu-ab-cycle', 'urban_assault', true]
+    ]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this._el('autobattle-drawer')?.classList.add('hidden');
+        this._el('menu-dev-autobattle')?.classList.remove('is-open');
+        this.handlers.onStartDevAutoBattle?.(docId, { cycleAll });
+      });
+    }
+    this._el('btn-autobattle-toggle')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattle?.();
+    });
+    this._el('select-etalon-seed')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectEtalonSeed?.(val);
+    });
+    this._el('select-defense-preset')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectDefensePreset?.(val);
+    });
+    this._el('btn-test-pause')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTestPauseToggle?.();
+    });
+    this._el('btn-test-step')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTestStepOnce?.();
+    });
+    this._el('select-autobattle-doc')?.addEventListener('change', (e) => {
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectAutoBattleDoctrine?.(e.target.value);
+    });
+    this._el('ab-btn-pause')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattlePause?.();
+    });
+    for (const [btnId, spd] of [['ab-btn-spd-05', 0.5], ['ab-btn-spd-1', 1], ['ab-btn-spd-2', 2], ['ab-btn-spd-4', 4]]) {
+      this._el(btnId)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetAutoBattleSpeed?.(spd);
+      });
+    }
+    this._el('ab-btn-cycle-doc')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCycleAutoBattleDoctrine?.();
+    });
+    this._el('ab-btn-takeover')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onTakeoverAutoBattle?.();
+    });
+    this._el('menu-settings-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenSettings?.();
+    });
+    for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2], ['hud-spd-1', 1], ['hud-spd-15', 1.5], ['hud-spd-2', 2]]) {
+      this._el(id)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.handlers.onSetAnimSpeed?.(spd);
+        this.syncSettingsModal(this._lastGfxMode || '3d', this._lastMoveCamMode || 'mini_film', { animSpeed: spd });
+      });
+    }
+    this._el('set-autocycle-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoCycle?.();
+    });
+    this._el('set-smart-hq-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleSmartHq?.();
+    });
+    this._el('set-guide-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGuide?.();
+    });
+    this._el('set-master-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const hm = this._el('hud-master-vol');
+      if (hm) hm.value = String(val);
+      this.handlers.onSetMasterVolume?.(val / 100);
+    });
+    this._el('set-radio-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const hr = this._el('hud-radio-vol');
+      if (hr) hr.value = String(val);
+      this.handlers.onSetRadioVolume?.(val / 100);
+    });
+    this._el('hud-master-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const sm = this._el('set-master-vol');
+      if (sm) sm.value = String(val);
+      this.handlers.onSetMasterVolume?.(val / 100);
+    });
+    this._el('hud-radio-vol')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const sr = this._el('set-radio-vol');
+      if (sr) sr.value = String(val);
+      this.handlers.onSetRadioVolume?.(val / 100);
+    });
+    this._el('set-mute-btn')?.addEventListener('click', () => {
+      this.handlers.onToggleMute?.();
+      this.syncSettingsModal(this._lastGfxMode || '3d');
+    });
+    this._el('set-lang-btn')?.addEventListener('click', () => {
+      this.handlers.onToggleLang?.();
+      this.syncSettingsModal(this._lastGfxMode || '3d');
+    });
+    this._el('set-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+    });
+    this._el('set-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+    });
+    this._el('settings-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('settings-modal')) this.hideSettingsModal();
+    });
+    this._el('hero-start-tut1-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('missions-drawer')?.classList.add('hidden');
+      this._el('menu-mode-missions')?.classList.remove('is-open');
+      const tDrawer = this._el('training-drawer');
+      if (tDrawer) {
+        const willOpen = tDrawer.classList.contains('hidden');
+        tDrawer.classList.toggle('hidden', !willOpen);
+        this._el('hero-start-tut1-btn')?.classList.toggle('is-open', willOpen);
+      }
+    });
+    this._el('training-drawer-close')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
+    });
+    this._el('menu-mode-missions')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('hero-start-tut1-btn')?.classList.remove('is-open');
+      const drawer = this._el('missions-drawer');
+      if (!drawer) return;
+      const willOpen = drawer.classList.contains('hidden');
+      drawer.classList.toggle('hidden', !willOpen);
+      this._el('menu-mode-missions')?.classList.toggle('is-open', willOpen);
+      if (willOpen) {
+        drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    this._el('missions-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('missions-drawer')?.classList.add('hidden');
+      this._el('menu-mode-missions')?.classList.remove('is-open');
+    });
+    this._el('menu-mode-free')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const bakhmutWon = Boolean(this.progress?.completed?.bakhmut);
+      const devFreeUnlocked = Boolean(this.progress?.settings?.devUnlockFreeBattle);
+      if (!bakhmutWon && !devFreeUnlocked) {
+        const lockNote = this._el('menu-free-lock-note');
+        lockNote?.classList.remove('lock-shake');
+        void lockNote?.offsetWidth;
+        lockNote?.classList.add('lock-shake');
+        return;
+      }
+      this._openScenarioWithNewbieGuard('free_battle');
+    });
+    this._el('menu-mode-hangar')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
+      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
+    });
+    this._el('menu-mode-demo')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._el('training-drawer')?.classList.add('hidden');
+      this._el('missions-drawer')?.classList.add('hidden');
+      this.handlers.onStartCinemaDemo?.();
+    });
+    this._el('ng-train-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideNewbieGuard();
+      this._startTutorialLesson(TUTORIAL_SCENARIOS[0]);
+    });
+    this._el('ng-proceed-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const targetId = this._pendingGuardScenarioId;
+      this.hideNewbieGuard();
+      if (targetId) this.showBriefing(targetId);
+    });
+    this._el('newbie-guard-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('newbie-guard-modal')) this.hideNewbieGuard();
+    });
+    this._el('cheat-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCheatSheet();
+    });
+    this._el('cheat-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideCheatSheet();
+    });
+    this._el('btn-beginner-mode')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.remove('open');
+      this.handlers.onToggleBeginnerMode?.();
+    });
+    this._el('btn-easy-next')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onFocusGuideStep?.(true);
+    });
+    this._el('btn-more-settings')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.toggle('open');
+    });
+    document.addEventListener('click', (e) => {
+      const panel = this._el('cmd-more-panel');
+      if (panel && panel.classList.contains('open') && !e.target?.closest?.('.cmd-more-wrap')) {
+        panel.classList.remove('open');
+      }
+    });
+    this._el('btn-undo-step')?.addEventListener('click', () => {
+      this.handlers.onUndoStep?.();
+    });
+    this._el('guard-show-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideEndTurnGuard();
+      this.handlers.onFocusIdleSquad?.();
+    });
+    this._el('guard-end-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideEndTurnGuard();
+      this.handlers.onForceEndTurn?.();
+    });
+    this._el('title-beginner-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleBeginnerMode?.();
+    });
+
+    // Global delegated plain-language glossary tooltip on any [data-gloss] element
+    document.body.addEventListener('mouseover', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) return;
+      const termId = target.getAttribute('data-gloss');
+      if (termId) this._showGlossTooltip(termId, e.clientX, e.clientY);
+    });
+    document.body.addEventListener('mousemove', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) {
+        if (!this._isHidden('gloss-tooltip')) this._hideGlossTooltip();
+        return;
+      }
+      const termId = target.getAttribute('data-gloss');
+      if (termId) this._showGlossTooltip(termId, e.clientX, e.clientY);
+    });
+    document.body.addEventListener('mouseout', (e) => {
+      const target = e.target?.closest?.('[data-gloss]');
+      if (!target) return;
+      const related = e.relatedTarget?.closest?.('[data-gloss]');
+      if (related !== target) this._hideGlossTooltip();
+    });
+    this._el('tut-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideTutorial();
+    });
+    this._el('ops-start-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideOpsBriefing();
+      this.handlers.onOpsBriefingStart?.();
+    });
+    for (const opId of OPERATION_DIFFICULTY_IDS) {
+      this._el(`ops-diff-${opId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefOperationDifficulty = opId;
+        this._renderOpDiffCards('ops-diff', opId, this.lang);
+        this.handlers.onSelectOperationDifficulty?.(opId);
+      });
+      this._el(`br-opdiff-${opId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefOperationDifficulty = opId;
+        this.briefDifficulty = opId === 'minority' ? 'hard' : (opId === 'parity' ? 'medium' : 'easy');
+        this._renderOpDiffCards('br-opdiff', opId, this.lang);
+      });
+    }
+    this._el('vp-diff-tag')?.addEventListener('click', () => {
+      if (!this.lastState) return;
+      this.handlers.onUiClick?.();
+      this.showOpsBriefing(this.lastState);
+    });
+    this._el('btn-open-ops-brief')?.addEventListener('click', () => {
+      if (!this.lastState) return;
+      this.handlers.onUiClick?.();
+      this._el('cmd-more-panel')?.classList.remove('open');
+      this.showOpsBriefing(this.lastState);
+    });
+    this._el('btn-menu')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onReturnMenu?.();
+    });
+
+    this._el('cp-cancel-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onCancelCombat?.();
+    });
+    this._el('cp-attack-btn')?.addEventListener('click', () => {
+      this.handlers.onConfirmCombat?.();
+    });
+
+    this._el('go-menu-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this._el('gameover-modal')?.classList.add('hidden');
+      this.handlers.onReturnMenu?.();
+    });
+    this._el('go-next-lesson-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const idx = Number(this._el('go-next-lesson-btn')?.dataset.nextTutIdx);
+      this._el('gameover-modal')?.classList.add('hidden');
+      const nextTut = Number.isInteger(idx) ? TUTORIAL_SCENARIOS[idx] : null;
+      if (nextTut) {
+        this._startTutorialLesson(nextTut);
+      } else {
+        this.handlers.onReturnMenu?.();
+      }
+    });
+    this._el('go-replay-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      const launchCamp = this._el('go-replay-btn')?.dataset.launchCampaign === '1';
+      this._el('gameover-modal')?.classList.add('hidden');
+      if (launchCamp && this.handlers.onQuickStartCampaign) {
+        this.handlers.onQuickStartCampaign('bridgehead_2026');
+      } else {
+        this.handlers.onReplayScenario?.();
+      }
+    });
+  }
+}

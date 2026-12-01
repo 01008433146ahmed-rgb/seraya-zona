@@ -1,0 +1,1209 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Procedural Composite 3D Geometry Builder,
+// Hierarchical Bone/Node Rig System & Leak-Free GPU VBO Cache.
+// Vertex layout (11 floats / 44 bytes):
+//   [px, py, pz,  nx, ny, nz,  r, g, b,  specMetal, thermalHeat]
+// ═══════════════════════════════════════════════════════════════════════════
+
+import { mat4Identity, mat4Mul, mat4TRS } from './math3d.js';
+
+export const VERTEX_FLOATS = 11;
+export const VERTEX_STRIDE = VERTEX_FLOATS * 4;
+
+export function makeRng3D(seed = 1) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function shadeCol(c, k) {
+  return [
+    Math.min(1, Math.max(0, c[0] * k)),
+    Math.min(1, Math.max(0, c[1] * k)),
+    Math.min(1, Math.max(0, c[2] * k))
+  ];
+}
+
+export function mixCol(a, b, t) {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t
+  ];
+}
+
+export class MeshBuilder3D {
+  constructor() {
+    this.data = [];
+  }
+
+  get vertexCount() {
+    return this.data.length / VERTEX_FLOATS;
+  }
+
+  pushVertex(px, py, pz, nx, ny, nz, col, spec = 0.22, heat = 0.12) {
+    this.data.push(px, py, pz, nx, ny, nz, col[0], col[1], col[2], spec, heat);
+  }
+
+  addTri(p0, p1, p2, col, spec = 0.22, heat = 0.12, customNorm = null) {
+    let nx, ny, nz;
+    if (customNorm) {
+      [nx, ny, nz] = customNorm;
+    } else {
+      const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+      const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+      nx = uy * vz - uz * vy;
+      ny = uz * vx - ux * vz;
+      nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l; ny /= l; nz /= l;
+    }
+    this.pushVertex(p0[0], p0[1], p0[2], nx, ny, nz, col, spec, heat);
+    this.pushVertex(p1[0], p1[1], p1[2], nx, ny, nz, col, spec, heat);
+    this.pushVertex(p2[0], p2[1], p2[2], nx, ny, nz, col, spec, heat);
+  }
+
+  addQuad(p0, p1, p2, p3, col, spec = 0.22, heat = 0.12) {
+    this.addTri(p0, p1, p2, col, spec, heat);
+    this.addTri(p0, p2, p3, col, spec, heat);
+  }
+
+  /**
+   * Sloped / tapered box with full 3-axis Euler rotation (ideal for tank glacis, hulls, turrets, roofs).
+   */
+  addBox(cx, cy, cz, sx, sy, sz, col, opts = {}) {
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+    const tx = hx * (opts.taperTopX ?? 1);
+    const tz = hz * (opts.taperTopZ ?? 1);
+    const bx = hx * (opts.taperBotX ?? 1);
+    const bz = hz * (opts.taperBotZ ?? 1);
+    const shiftTopX = opts.shiftTopX ?? 0;
+    const shiftTopZ = opts.shiftTopZ ?? 0;
+    const rx = opts.rotX ?? 0;
+    const ry = opts.rotY ?? 0;
+    const rz = opts.rotZ ?? 0;
+    const spec = opts.spec ?? 0.24;
+    const heat = opts.heat ?? 0.12;
+
+    const cxr = Math.cos(rx), sxr = Math.sin(rx);
+    const cyr = Math.cos(ry), syr = Math.sin(ry);
+    const czr = Math.cos(rz), szr = Math.sin(rz);
+
+    const xform = (lx, ly, lz) => {
+      // Rz * Ry * Rx
+      const y1 = ly * cxr - lz * sxr;
+      const z1 = ly * sxr + lz * cxr;
+      const x1 = lx;
+      const x2 = x1 * cyr + z1 * syr;
+      const z2 = -x1 * syr + z1 * cyr;
+      const y2 = y1;
+      const x3 = x2 * czr - y2 * szr;
+      const y3 = x2 * szr + y2 * czr;
+      return [cx + x3, cy + y3, cz + z2];
+    };
+
+    const b0 = xform(-bx, -hy, -bz);
+    const b1 = xform( bx, -hy, -bz);
+    const b2 = xform( bx, -hy,  bz);
+    const b3 = xform(-bx, -hy,  bz);
+
+    const t0 = xform(-tx + shiftTopX, hy, -tz + shiftTopZ);
+    const t1 = xform( tx + shiftTopX, hy, -tz + shiftTopZ);
+    const t2 = xform( tx + shiftTopX, hy,  tz + shiftTopZ);
+    const t3 = xform(-tx + shiftTopX, hy,  tz + shiftTopZ);
+
+    const topCol = opts.topCol || shadeCol(col, 1.06);
+    const sideCol = opts.sideCol || shadeCol(col, 0.94);
+    const botCol = opts.botCol || shadeCol(col, 0.72);
+
+    this.addQuad(t3, t2, t1, t0, topCol, spec, heat);
+    if (!opts.noBottom) this.addQuad(b0, b1, b2, b3, botCol, spec * 0.5, heat);
+    this.addQuad(b3, b2, t2, t3, sideCol, spec, heat);
+    this.addQuad(b1, b0, t0, t1, sideCol, spec, heat);
+    this.addQuad(b2, b1, t1, t2, col, spec, heat);
+    this.addQuad(b0, b3, t3, t0, col, spec, heat);
+  }
+
+  /**
+   * Sculpted beveled box with 45° chamfered upper crown (catches directional highlights cleanly).
+   */
+  addBeveledBox(cx, cy, cz, sx, sy, sz, col, bevel = 0.04, opts = {}) {
+    const b = Math.min(bevel, sx * 0.22, sy * 0.28, sz * 0.22);
+    const mainH = sy - b;
+    this.addBox(cx, cy - b * 0.5, cz, sx, mainH, sz, col, opts);
+    this.addBox(cx, cy + mainH * 0.5, cz, sx, b, sz, shadeCol(col, 1.07), {
+      ...opts,
+      taperTopX: Math.max(0.5, (sx - b * 2) / sx),
+      taperTopZ: Math.max(0.5, (sz - b * 2) / sz),
+      noBottom: true
+    });
+  }
+
+  /**
+   * Faceted cylinder / barrel / exhaust / tire along 'x', 'y', or 'z' axis.
+   */
+  addCylinder(cx, cy, cz, rTop, rBot, len, axis = 'y', segs = 10, col = [0.4, 0.4, 0.4], opts = {}) {
+    const half = len * 0.5;
+    const spec = opts.spec ?? 0.35;
+    const heat = opts.heat ?? 0.14;
+    const rx = opts.rotX ?? 0;
+    const ry = opts.rotY ?? 0;
+    const rz = opts.rotZ ?? 0;
+    const hasRot = rx !== 0 || ry !== 0 || rz !== 0;
+
+    const cxr = Math.cos(rx), sxr = Math.sin(rx);
+    const cyr = Math.cos(ry), syr = Math.sin(ry);
+    const czr = Math.cos(rz), szr = Math.sin(rz);
+
+    const xform = (lx, ly, lz) => {
+      if (!hasRot) return [cx + lx, cy + ly, cz + lz];
+      const y1 = ly * cxr - lz * sxr;
+      const z1 = ly * sxr + lz * cxr;
+      const x2 = lx * cyr + z1 * syr;
+      const z2 = -lx * syr + z1 * cyr;
+      return [cx + (x2 * czr - y1 * szr), cy + (x2 * szr + y1 * czr), cz + z2];
+    };
+
+    const ptsA = [];
+    const ptsB = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      if (axis === 'x') {
+        ptsA.push(xform(-half, ca * rBot, sa * rBot));
+        ptsB.push(xform( half, ca * rTop, sa * rTop));
+      } else if (axis === 'z') {
+        ptsA.push(xform(ca * rBot, sa * rBot, -half));
+        ptsB.push(xform(ca * rTop, sa * rTop,  half));
+      } else {
+        ptsA.push(xform(ca * rBot, -half, sa * rBot));
+        ptsB.push(xform(ca * rTop,  half, sa * rTop));
+      }
+    }
+    const cA = axis === 'x' ? xform(-half, 0, 0) : axis === 'z' ? xform(0, 0, -half) : xform(0, -half, 0);
+    const cB = axis === 'x' ? xform( half, 0, 0) : axis === 'z' ? xform(0, 0,  half) : xform(0,  half, 0);
+    const capCol = shadeCol(col, 0.86);
+
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      if (rBot > 0.0005 && rTop > 0.0005) {
+        this.addQuad(ptsA[i], ptsB[i], ptsB[j], ptsA[j], col, spec, heat);
+      } else if (rTop <= 0.0005) {
+        this.addTri(ptsA[i], cB, ptsA[j], col, spec, heat);
+      } else {
+        this.addTri(cA, ptsB[i], ptsB[j], col, spec, heat);
+      }
+      if (!opts.noCaps && rBot > 0.0005) this.addTri(cA, ptsA[j], ptsA[i], capCol, spec * 0.7, heat);
+      if (!opts.noCaps && rTop > 0.0005) this.addTri(cB, ptsB[i], ptsB[j], capCol, spec * 0.7, heat);
+    }
+  }
+
+  /**
+   * Detailed cylindrical armored tire / road wheel with smooth radial normals (>=12 segments),
+   * beveled rubber sidewalls, recessed metallic wheel rim & central axle hub (zero extra samplers).
+   */
+  addWheel(cx, cy, cz, radius, width, hubCol, opts = {}) {
+    const tireCol = opts.tireCol || [0.10, 0.105, 0.115];
+    const sidewallCol = shadeCol(tireCol, 1.16);
+    const heat = opts.heat ?? 0.34; // Friction-warm wheels in FLIR!
+    const segs = Math.max(12, opts.segs || 14);
+    const halfW = width * 0.5;
+    const bevelW = Math.min(width * 0.18, radius * 0.16);
+    const innerHalfW = Math.max(0.005, halfW - bevelW);
+    const shoulderR = radius * 0.90;
+    const rimR = radius * 0.56;
+    const hubR = radius * 0.24;
+    const rimHalfW = width * 0.535;
+    const hubHalfW = width * 0.58;
+
+    // 1. Smooth-shaded outer rubber tread + chamfered tire shoulders around Z axle
+    const ring = (r, zOff) => {
+      const pts = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        pts.push({ p: [cx + ca * r, cy + sa * r, cz + zOff], n: [ca, sa, 0] });
+      }
+      return pts;
+    };
+
+    const rBackEdge = ring(shoulderR, -halfW);
+    const rBackTread = ring(radius, -innerHalfW);
+    const rFrontTread = ring(radius, innerHalfW);
+    const rFrontEdge = ring(shoulderR, halfW);
+    const rBackRim = ring(rimR, -halfW);
+    const rFrontRim = ring(rimR, halfW);
+
+    const emitSmoothBand = (rA, rB, col, spec, nzBias = 0) => {
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        const a0 = rA[i], a1 = rA[j], b0 = rB[i], b1 = rB[j];
+        const normOf = (v) => {
+          const nx = v.n[0], ny = v.n[1], nz = nzBias;
+          const l = Math.hypot(nx, ny, nz) || 1;
+          return [nx / l, ny / l, nz / l];
+        };
+        const na0 = normOf(a0), na1 = normOf(a1), nb0 = normOf(b0), nb1 = normOf(b1);
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], na0[0], na0[1], na0[2], col, spec, heat);
+        this.pushVertex(b0.p[0], b0.p[1], b0.p[2], nb0[0], nb0[1], nb0[2], col, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], nb1[0], nb1[1], nb1[2], col, spec, heat);
+
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], na0[0], na0[1], na0[2], col, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], nb1[0], nb1[1], nb1[2], col, spec, heat);
+        this.pushVertex(a1.p[0], a1.p[1], a1.p[2], na1[0], na1[1], na1[2], col, spec, heat);
+      }
+    };
+
+    // Main smooth cylindrical tire tread + chamfered shoulders
+    emitSmoothBand(rBackTread, rFrontTread, tireCol, 0.14, 0);
+    emitSmoothBand(rBackEdge, rBackTread, sidewallCol, 0.16, -0.55);
+    emitSmoothBand(rFrontTread, rFrontEdge, sidewallCol, 0.16, 0.55);
+
+    // Sidewall rubber rings connecting tire shoulder to metallic wheel rim
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      // Front (+Z) sidewall
+      this.pushVertex(rFrontRim[i].p[0], rFrontRim[i].p[1], rFrontRim[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[i].p[0], rFrontEdge[i].p[1], rFrontEdge[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[j].p[0], rFrontEdge[j].p[1], rFrontEdge[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontRim[i].p[0], rFrontRim[i].p[1], rFrontRim[i].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontEdge[j].p[0], rFrontEdge[j].p[1], rFrontEdge[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      this.pushVertex(rFrontRim[j].p[0], rFrontRim[j].p[1], rFrontRim[j].p[2], 0, 0, 1, sidewallCol, 0.15, heat);
+      // Back (-Z) sidewall
+      this.pushVertex(rBackEdge[i].p[0], rBackEdge[i].p[1], rBackEdge[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[i].p[0], rBackRim[i].p[1], rBackRim[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[j].p[0], rBackRim[j].p[1], rBackRim[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackEdge[i].p[0], rBackEdge[i].p[1], rBackEdge[i].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackRim[j].p[0], rBackRim[j].p[1], rBackRim[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+      this.pushVertex(rBackEdge[j].p[0], rBackEdge[j].p[1], rBackEdge[j].p[2], 0, 0, -1, sidewallCol, 0.15, heat);
+    }
+
+    // 2. Multi-segment steel wheel rim & central axle hub (12+ segments!)
+    const rimSegs = Math.max(12, segs);
+    this.addCylinder(cx, cy, cz, rimR, rimR, rimHalfW * 2, 'z', rimSegs, hubCol, {
+      spec: 0.42,
+      heat: heat * 0.8
+    });
+    this.addCylinder(cx, cy, cz, hubR, hubR, hubHalfW * 2, 'z', 12, shadeCol(hubCol, 0.65), {
+      spec: 0.55,
+      heat: heat * 0.7
+    });
+  }
+
+  /**
+   * Sculpted dome / hemisphere (for EW jammer domes, radar radomes, helmets, craters).
+   */
+  addHemisphere(cx, cy, cz, radius, rings = 6, segs = 14, col = [0.6, 0.3, 0.9], spec = 0.2, heat = 0.3, fullSphere = false) {
+    const maxPhi = fullSphere ? Math.PI : Math.PI * 0.5;
+    for (let r = 0; r < rings; r++) {
+      const phi0 = (r / rings) * maxPhi;
+      const phi1 = ((r + 1) / rings) * maxPhi;
+      const y0 = Math.cos(phi0) * radius;
+      const y1 = Math.cos(phi1) * radius;
+      const rad0 = Math.sin(phi0) * radius;
+      const rad1 = Math.sin(phi1) * radius;
+      for (let s = 0; s < segs; s++) {
+        const th0 = (s / segs) * Math.PI * 2;
+        const th1 = ((s + 1) / segs) * Math.PI * 2;
+        const p00 = [cx + Math.cos(th0) * rad0, cy + y0, cz + Math.sin(th0) * rad0];
+        const p10 = [cx + Math.cos(th1) * rad0, cy + y0, cz + Math.sin(th1) * rad0];
+        const p01 = [cx + Math.cos(th0) * rad1, cy + y1, cz + Math.sin(th0) * rad1];
+        const p11 = [cx + Math.cos(th1) * rad1, cy + y1, cz + Math.sin(th1) * rad1];
+        if (r === 0) {
+          this.addTri(p00, p01, p11, col, spec, heat);
+        } else if (fullSphere && r === rings - 1) {
+          this.addTri(p00, p01, p10, col, spec, heat);
+        } else {
+          this.addQuad(p00, p01, p11, p10, col, spec, heat);
+        }
+      }
+    }
+  }
+
+  /**
+   * Smoothly shaded ellipsoid (Gouraud/Phong smooth normals) with optional organic cloth folds.
+   * Ideal for helmets, heads, shoulders, plate carriers, optical gimbals, and rounded sandbags.
+   */
+  addSmoothEllipsoid(cx, cy, cz, rx, ry, rz, col, opts = {}) {
+    const rings = opts.rings ?? 7;
+    const segs = opts.segs ?? 12;
+    const spec = opts.spec ?? 0.16;
+    const heat = opts.heat ?? 0.14;
+    const foldAmp = opts.foldAmp ?? 0;
+    const oxr = opts.rotX ?? 0, oyr = opts.rotY ?? 0, ozr = opts.rotZ ?? 0;
+    const hasRot = oxr !== 0 || oyr !== 0 || ozr !== 0;
+    const cX = Math.cos(oxr), sX = Math.sin(oxr);
+    const cY = Math.cos(oyr), sY = Math.sin(oyr);
+    const cZ = Math.cos(ozr), sZ = Math.sin(ozr);
+
+    const rotVec = (vx, vy, vz) => {
+      if (!hasRot) return [vx, vy, vz];
+      const y1 = vy * cX - vz * sX;
+      const z1 = vy * sX + vz * cX;
+      const x2 = vx * cY + z1 * sY;
+      const z2 = -vx * sY + z1 * cY;
+      return [x2 * cZ - y1 * sZ, x2 * sZ + y1 * cZ, z2];
+    };
+
+    const invRx = 1 / Math.max(0.0001, rx);
+    const invRy = 1 / Math.max(0.0001, ry);
+    const invRz = 1 / Math.max(0.0001, rz);
+
+    const evalVert = (rIdx, sIdx) => {
+      const phi = (rIdx / rings) * Math.PI;
+      const th = (sIdx / segs) * Math.PI * 2;
+      const sp = Math.sin(phi), cp = Math.cos(phi);
+      const ct = Math.cos(th), st = Math.sin(th);
+      const fold = foldAmp > 0 ? 1 + foldAmp * Math.sin(th * 5 + phi * 4) * sp : 1;
+      const lx = sp * ct * rx * fold;
+      const ly = cp * ry;
+      const lz = sp * st * rz * fold;
+      const [px, py, pz] = rotVec(lx, ly, lz);
+      let [nx, ny, nz] = rotVec(sp * ct * invRx, cp * invRy, sp * st * invRz);
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.90 + 0.14 * cp;
+      return { p: [cx + px, cy + py, cz + pz], n: [nx, ny, nz], c: shadeCol(col, shade) };
+    };
+
+    for (let r = 0; r < rings; r++) {
+      for (let s = 0; s < segs; s++) {
+        const sNext = (s + 1) % segs;
+        const v00 = evalVert(r, s);
+        const v10 = evalVert(r, sNext);
+        const v01 = evalVert(r + 1, s);
+        const v11 = evalVert(r + 1, sNext);
+        if (r > 0) {
+          this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, spec, heat);
+          this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, spec, heat);
+          this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, spec, heat);
+        }
+        if (r < rings - 1) {
+          this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, spec, heat);
+          this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, spec, heat);
+          this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, spec, heat);
+        }
+      }
+    }
+  }
+
+  /**
+   * Smoothly shaded tapered capsule between two arbitrary 3D points p0 -> p1.
+   * Ideal for articulated human limbs (arms, thighs, shins), carbon UAV arms, and struts.
+   */
+  addSmoothCapsule(p0, p1, r0, r1, segs = 9, col = [0.3, 0.3, 0.3], opts = {}) {
+    const spec = opts.spec ?? 0.16;
+    const heat = opts.heat ?? 0.14;
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.0005) {
+      this.addSmoothEllipsoid(p0[0], p0[1], p0[2], r0, r0, r0, col, { rings: 5, segs, spec, heat });
+      return;
+    }
+    const ax = dx / len, ay = dy / len, az = dz / len;
+    // Build orthonormal basis (u, v, axis)
+    let rx = Math.abs(ay) < 0.9 ? 0 : 1, ry = Math.abs(ay) < 0.9 ? 1 : 0, rz = 0;
+    let ux = ay * rz - az * ry, uy = az * rx - ax * rz, uz = ax * ry - ay * rx;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+
+    const slope = (r0 - r1) / Math.max(0.001, len);
+    const ring = (base, rad, capDir = 0) => {
+      const arr = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rxv = ux * ca + vx * sa;
+        const ryv = uy * ca + vy * sa;
+        const rzv = uz * ca + vz * sa;
+        let nx = rxv + ax * (capDir !== 0 ? capDir : slope);
+        let ny = ryv + ay * (capDir !== 0 ? capDir : slope);
+        let nz = rzv + az * (capDir !== 0 ? capDir : slope);
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        arr.push({
+          p: [base[0] + rxv * rad, base[1] + ryv * rad, base[2] + rzv * rad],
+          n: [nx / nl, ny / nl, nz / nl]
+        });
+      }
+      return arr;
+    };
+
+    const ringA = ring(p0, r0, 0);
+    const ringB = ring(p1, r1, 0);
+    const colA = shadeCol(col, 0.95);
+    const colB = shadeCol(col, 1.03);
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      const a0 = ringA[i], a1 = ringA[j], b0 = ringB[i], b1 = ringB[j];
+      this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], colA, spec, heat);
+      this.pushVertex(b0.p[0], b0.p[1], b0.p[2], b0.n[0], b0.n[1], b0.n[2], colB, spec, heat);
+      this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], colB, spec, heat);
+
+      this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], colA, spec, heat);
+      this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], colB, spec, heat);
+      this.pushVertex(a1.p[0], a1.p[1], a1.p[2], a1.n[0], a1.n[1], a1.n[2], colA, spec, heat);
+    }
+
+    // Rounded end caps so joints never show sharp open seams!
+    if (!opts.noCaps) {
+      const tipA = [p0[0] - ax * r0 * 0.72, p0[1] - ay * r0 * 0.72, p0[2] - az * r0 * 0.72];
+      const tipB = [p1[0] + ax * r1 * 0.72, p1[1] + ay * r1 * 0.72, p1[2] + az * r1 * 0.72];
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        this.pushVertex(tipA[0], tipA[1], tipA[2], -ax, -ay, -az, colA, spec, heat);
+        this.pushVertex(ringA[j].p[0], ringA[j].p[1], ringA[j].p[2], ringA[j].n[0], ringA[j].n[1], ringA[j].n[2], colA, spec, heat);
+        this.pushVertex(ringA[i].p[0], ringA[i].p[1], ringA[i].p[2], ringA[i].n[0], ringA[i].n[1], ringA[i].n[2], colA, spec, heat);
+
+        this.pushVertex(tipB[0], tipB[1], tipB[2], ax, ay, az, colB, spec, heat);
+        this.pushVertex(ringB[i].p[0], ringB[i].p[1], ringB[i].p[2], ringB[i].n[0], ringB[i].n[1], ringB[i].n[2], colB, spec, heat);
+        this.pushVertex(ringB[j].p[0], ringB[j].p[1], ringB[j].p[2], ringB[j].n[0], ringB[j].n[1], ringB[j].n[2], colB, spec, heat);
+      }
+    }
+  }
+
+  /**
+   * Smooth surface of revolution (Lathe) along 'x' or 'y' axis with tangent-continuous smooth normals.
+   * profile: array of [axisOffset, radius, optionalColor]
+   * Ideal for aerodynamic Orlan-10 / Lancet fuselages, PG-7V warheads, 82mm mortar shells & helmets!
+   */
+  addLathe(cx, cy, cz, profile, axis = 'x', segs = 12, col = [0.5, 0.5, 0.5], opts = {}) {
+    if (!Array.isArray(profile) || profile.length < 2) return;
+    const spec = opts.spec ?? 0.32;
+    const heat = opts.heat ?? 0.22;
+    const oxr = opts.rotX ?? 0, oyr = opts.rotY ?? 0, ozr = opts.rotZ ?? 0;
+    const hasRot = oxr !== 0 || oyr !== 0 || ozr !== 0;
+    const cX = Math.cos(oxr), sX = Math.sin(oxr);
+    const cY = Math.cos(oyr), sY = Math.sin(oyr);
+    const cZ = Math.cos(ozr), sZ = Math.sin(ozr);
+
+    const rotVec = (vx, vy, vz) => {
+      if (!hasRot) return [vx, vy, vz];
+      const y1 = vy * cX - vz * sX;
+      const z1 = vy * sX + vz * cX;
+      const x2 = vx * cY + z1 * sY;
+      const z2 = -vx * sY + z1 * cY;
+      return [x2 * cZ - y1 * sZ, x2 * sZ + y1 * cZ, z2];
+    };
+
+    const rings = [];
+    for (let k = 0; k < profile.length; k++) {
+      const [tPos, rad, pCol] = profile[k];
+      const prev = profile[Math.max(0, k - 1)];
+      const next = profile[Math.min(profile.length - 1, k + 1)];
+      const dt = next[0] - prev[0];
+      const dr = next[1] - prev[1];
+      // Outward normal in 2D (axis, radial) plane is perpendicular to tangent (dt, dr) -> (-dr, dt)
+      let nAxis = -dr;
+      let nRad = dt;
+      const nl = Math.hypot(nAxis, nRad) || 1;
+      nAxis /= nl;
+      nRad /= nl;
+      if (nRad < 0) { nAxis = -nAxis; nRad = -nRad; }
+
+      const ringCol = pCol || col;
+      const ringVerts = [];
+      for (let s = 0; s < segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        let lx, ly, lz, lnx, lny, lnz;
+        if (axis === 'y') {
+          lx = ca * rad; ly = tPos; lz = sa * rad;
+          lnx = ca * nRad; lny = nAxis; lnz = sa * nRad;
+        } else {
+          lx = tPos; ly = ca * rad; lz = sa * rad;
+          lnx = nAxis; lny = ca * nRad; lnz = sa * nRad;
+        }
+        const [px, py, pz] = rotVec(lx, ly, lz);
+        const [nx, ny, nz] = rotVec(lnx, lny, lnz);
+        ringVerts.push({ p: [cx + px, cy + py, cz + pz], n: [nx, ny, nz], c: ringCol });
+      }
+      rings.push(ringVerts);
+    }
+
+    for (let k = 0; k < rings.length - 1; k++) {
+      const rA = rings[k];
+      const rB = rings[k + 1];
+      for (let s = 0; s < segs; s++) {
+        const j = (s + 1) % segs;
+        const a0 = rA[s], a1 = rA[j], b0 = rB[s], b1 = rB[j];
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], a0.c, spec, heat);
+        this.pushVertex(b0.p[0], b0.p[1], b0.p[2], b0.n[0], b0.n[1], b0.n[2], b0.c, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], b1.c, spec, heat);
+
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], a0.c, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], b1.c, spec, heat);
+        this.pushVertex(a1.p[0], a1.p[1], a1.p[2], a1.n[0], a1.n[1], a1.n[2], a1.c, spec, heat);
+      }
+    }
+  }
+
+  /**
+   * Cambered aerodynamic airfoil wing / tailplane with taper, sweep, dihedral & optional upturned winglets!
+   */
+  addAirfoilWing(cx, cy, cz, chordRoot, chordTip, halfSpan, thickness, sweepX = -0.06, dihedralY = 0.04, col = [0.65, 0.68, 0.72], opts = {}) {
+    const swX = typeof sweepX === 'number' ? sweepX : (opts.sweepX ?? -0.06);
+    const dihY = typeof dihedralY === 'number' ? dihedralY : (opts.dihedralY ?? 0.04);
+    const wingCol = Array.isArray(col) ? col : (Array.isArray(sweepX) ? sweepX : [0.65, 0.68, 0.72]);
+    const spec = opts.spec ?? 0.36;
+    const heat = opts.heat ?? 0.24;
+    const winglets = opts.winglets ?? false;
+    const sides = opts.singleSide ? [opts.singleSide] : [-1, 1];
+
+    const section = (zOff, chord, yOff, xShift) => {
+      const th = thickness * (chord / Math.max(0.01, chordRoot));
+      return [
+        [cx + xShift + chord * 0.50, cy + yOff, cz + zOff],
+        [cx + xShift + chord * 0.18, cy + yOff + th * 0.65, cz + zOff],
+        [cx + xShift - chord * 0.16, cy + yOff + th * 0.42, cz + zOff],
+        [cx + xShift - chord * 0.50, cy + yOff, cz + zOff],
+        [cx + xShift + chord * 0.05, cy + yOff - th * 0.32, cz + zOff]
+      ];
+    };
+
+    for (const side of sides) {
+      const s0 = section(0, chordRoot, 0, 0);
+      const s1 = section(side * halfSpan, chordTip, dihY, swX);
+      for (let i = 0; i < 5; i++) {
+        const j = (i + 1) % 5;
+        const cFace = i <= 2 ? shadeCol(wingCol, 1.04) : shadeCol(wingCol, 0.84);
+        if (side > 0) this.addQuad(s0[i], s1[i], s1[j], s0[j], cFace, spec, heat);
+        else this.addQuad(s0[j], s1[j], s1[i], s0[i], cFace, spec, heat);
+      }
+      if (winglets) {
+        const s2 = section(side * (halfSpan + 0.03), chordTip * 0.68, dihY + 0.085, swX - 0.04);
+        for (let i = 0; i < 5; i++) {
+          const j = (i + 1) % 5;
+          if (side > 0) this.addQuad(s1[i], s2[i], s2[j], s1[j], shadeCol(wingCol, 0.96), spec, heat);
+          else this.addQuad(s1[j], s2[j], s2[i], s1[i], shadeCol(wingCol, 0.96), spec, heat);
+        }
+      }
+    }
+  }
+
+  /**
+   * Naturally draped, sagging camouflage net / tarp mesh with ragged tattered edges & smooth normals!
+   */
+  addDrapedCloth(cx, cy, cz, width, depth, gridX = 5, gridZ = 5, sag = 0.08, raggedAmp = 0.06, col = [0.22, 0.26, 0.17], opts = {}) {
+    const spec = opts.spec ?? 0.07;
+    const heat = opts.heat ?? 0.12;
+    const tiltZ = opts.tiltZ ?? 0;
+    const ragged = typeof raggedAmp === 'number' ? raggedAmp : (opts.ragged ?? 0.06);
+    const clothCol = Array.isArray(col) ? col : (Array.isArray(raggedAmp) ? raggedAmp : [0.22, 0.26, 0.17]);
+    const pts = [];
+    for (let iz = 0; iz <= gridZ; iz++) {
+      const v = iz / gridZ;
+      for (let ix = 0; ix <= gridX; ix++) {
+        const u = ix / gridX;
+        const edgeMask = (ix === 0 || ix === gridX || iz === 0 || iz === gridZ) ? 1 : 0;
+        const ragX = edgeMask * Math.sin(iz * 4.7 + ix * 3.1) * ragged;
+        const ragZ = edgeMask * Math.cos(ix * 5.3 + iz * 2.7) * ragged;
+        const lx = (u - 0.5) * width + ragX;
+        const lz = (v - 0.5) * depth + ragZ;
+        // Natural hammock sag in center + organic draped skirt drop around outer rim
+        const centerDist = Math.hypot((u - 0.5) * 2, (v - 0.5) * 2);
+        const hammock = -Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * sag;
+        const rimDrop = edgeMask * (-0.045 - Math.abs(Math.sin(u * 9 + v * 7)) * 0.055);
+        const ripple = Math.sin(u * 11 + v * 8) * 0.014;
+        const ly = hammock + rimDrop + ripple + lx * tiltZ;
+        const shade = 0.86 + 0.20 * Math.sin(u * 7.3 + v * 5.1) - centerDist * 0.06;
+        pts.push({ p: [cx + lx, cy + ly, cz + lz], c: shadeCol(clothCol, shade) });
+      }
+    }
+    const W = gridX + 1;
+    for (let iz = 0; iz < gridZ; iz++) {
+      for (let ix = 0; ix < gridX; ix++) {
+        const a = pts[iz * W + ix];
+        const b = pts[iz * W + ix + 1];
+        const c = pts[(iz + 1) * W + ix + 1];
+        const d = pts[(iz + 1) * W + ix];
+        this.addQuad(a.p, d.p, c.p, b.p, a.c, spec, heat);
+        // Backface so sagging net is visible from low rooftop angles too
+        this.addQuad(a.p, b.p, c.p, d.p, shadeCol(a.c, 0.78), spec, heat);
+      }
+    }
+  }
+
+  /**
+   * Sloped natural earthen dugout berm / foxhole lip that feathers smoothly to y = 0.0
+   * to blend seamlessly into the battlefield soil (ZERO boxy unit plinths!).
+   */
+  addSlopedEarthBerm(cx, cy, cz, innerR, outerR, height, arcStart = 0, arcEnd = Math.PI * 2, segs = 14, col = [0.20, 0.17, 0.12], opts = {}) {
+    const spec = opts.spec ?? 0.06;
+    const heat = opts.heat ?? 0.08;
+    const crestR = innerR + (outerR - innerR) * 0.36;
+    const ring = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const a = arcStart + (arcEnd - arcStart) * u;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const endTaper = (arcEnd - arcStart) < Math.PI * 1.95 ? Math.sin(u * Math.PI) : 1.0;
+      const h = height * Math.max(0.15, endTaper) * (0.88 + 0.22 * Math.sin(a * 5.0 + 1.2));
+      const rJitter = 0.92 + 0.14 * Math.cos(a * 4.0);
+      ring.push({
+        inP: [cx + ca * innerR * rJitter, cy, cz + sa * innerR * rJitter],
+        crP: [cx + ca * crestR * rJitter, cy + h, cz + sa * crestR * rJitter],
+        outP: [cx + ca * outerR * rJitter, cy - 0.02, cz + sa * outerR * rJitter]
+      });
+    }
+    const innerCol = shadeCol(col, 0.76);
+    const outerCol = shadeCol(col, 0.94);
+    for (let i = 0; i < segs; i++) {
+      const a = ring[i], b = ring[i + 1];
+      // Inner slope facing foxhole
+      this.addQuad(a.inP, b.inP, b.crP, a.crP, innerCol, spec, heat);
+      // Outer gentle slope feathering smoothly into terrain soil
+      this.addQuad(a.crP, b.crP, b.outP, a.outP, outerCol, spec, heat);
+    }
+  }
+
+  /**
+   * Dense grid of individual beveled ERA reactive armor bricks (Kontakt-5 / Relikt).
+   */
+  addEraGrid(cx, cy, cz, cols, rows, brickW, brickH, brickD, gap, col, opts = {}) {
+    const spanX = (cols - 1) * (brickW + gap);
+    const spanZ = (rows - 1) * (brickD + gap);
+    for (let ic = 0; ic < cols; ic++) {
+      for (let ir = 0; ir < rows; ir++) {
+        const ox = -spanX * 0.5 + ic * (brickW + gap);
+        const oz = -spanZ * 0.5 + ir * (brickD + gap);
+        this.addBeveledBox(cx + ox, cy, cz + oz, brickW, brickH, brickD, col, 0.015, {
+          spec: 0.34,
+          heat: opts.heat ?? 0.18,
+          ...opts
+        });
+      }
+    }
+  }
+
+  /**
+   * Stacked interlocking row of naturally rounded sandbags (smooth ellipsoids, ZERO blocky bricks!).
+   */
+  addSandbagRow(x0, y0, z0, x1, z1, count, layers, col = [0.40, 0.36, 0.28], bagR = 0.068) {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const yaw = Math.atan2(-dz, dx);
+    const segLen = Math.hypot(dx, dz) / Math.max(1, count);
+    for (let l = 0; l < layers; l++) {
+      const stagger = (l % 2) * 0.48;
+      const n = l % 2 === 0 ? count : Math.max(1, count - 1);
+      for (let i = 0; i < n; i++) {
+        const u = (i + 0.5 + stagger) / Math.max(1, count);
+        const px = x0 + dx * u;
+        const pz = z0 + dz * u;
+        const py = y0 + bagR * 0.62 + l * (bagR * 1.16);
+        const tint = shadeCol(col, 0.88 + ((i * 7 + l * 13) % 5) * 0.05);
+        this.addSmoothEllipsoid(px, py, pz, segLen * 0.50, bagR * 0.68, bagR * 1.05, tint, {
+          rings: 5,
+          segs: 8,
+          rotY: yaw + ((i + l) % 2 === 0 ? 0.04 : -0.04),
+          foldAmp: 0.04,
+          spec: 0.07,
+          heat: 0.08
+        });
+      }
+    }
+  }
+
+  /**
+   * Line of metallic rivets/bolts along an armor plate edge.
+   */
+  addRivetLine(x0, y0, z0, x1, y1, z1, count, col = [0.22, 0.24, 0.25], r = 0.018) {
+    for (let i = 0; i < count; i++) {
+      const u = count <= 1 ? 0.5 : i / (count - 1);
+      this.addBox(
+        x0 + (x1 - x0) * u,
+        y0 + (y1 - y0) * u,
+        z0 + (z1 - z0) * u,
+        r * 2,
+        r * 1.6,
+        r * 2,
+        col,
+        { spec: 0.65, heat: 0.14 }
+      );
+    }
+  }
+
+  /**
+   * Anatomically proportioned, smoothly-shaded 2026 Modern Soldier / UAV Operator figurine!
+   * ZERO Lego boxes: sculpted with smooth capsules, contoured plate carrier + mag pouches,
+   * Ops-Core / 6B47 ballistic helmet with cover, articulated arms/knees, & authentic combat poses:
+   *   'stand' | 'kneel' | 'prone' | 'atgm' | 'fpv_op'
+   */
+  addSoldier3D(x, y, z, yaw, pal, opts = {}) {
+    const scale = opts.scale ?? 1.0;
+    const pose = opts.pose || 'stand';
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const L = (lx, ly, lz) => [x + (lx * c + lz * s) * scale, y + ly * scale, z + (-lx * s + lz * c) * scale];
+    const bodyHeat = 0.88;
+    // Matte tactical olive-camo shading (zero shiny grey plastic!)
+    const rawUni = pal.uniform || pal.hull || [0.22, 0.27, 0.19];
+    const uniform = [rawUni[0] * 0.96, Math.min(1, rawUni[1] * 1.05), rawUni[2] * 0.90];
+    const pants = shadeCol(uniform, 0.82);
+    const vest = shadeCol(uniform, 0.66);
+    const pouchCol = shadeCol(uniform, 0.56);
+    const helmet = pal.helmet || shadeCol(uniform, 0.74);
+    const bootCol = [0.10, 0.09, 0.08];
+    const skin = [0.68, 0.53, 0.43];
+    const balaclava = [0.15, 0.18, 0.14];
+    const gun = [0.13, 0.14, 0.16];
+
+    // ── PRONE POSE (low firing position behind earthen berm!) ──
+    if (pose === 'prone') {
+      // Stretched legs & boots lying on ground
+      this.addSmoothCapsule(L(-0.14, 0.06, -0.06), L(-0.46, 0.05, -0.10), 0.044 * scale, 0.032 * scale, 7, pants, { heat: bodyHeat * 0.72 });
+      this.addSmoothCapsule(L(-0.14, 0.06,  0.06), L(-0.46, 0.05,  0.11), 0.044 * scale, 0.032 * scale, 7, pants, { heat: bodyHeat * 0.72 });
+      this.addSmoothEllipsoid(...L(-0.49, 0.05, -0.10), 0.045 * scale, 0.032 * scale, 0.030 * scale, bootCol, { rings: 4, segs: 6 });
+      this.addSmoothEllipsoid(...L(-0.49, 0.05,  0.11), 0.045 * scale, 0.032 * scale, 0.030 * scale, bootCol, { rings: 4, segs: 6 });
+      // Contoured torso & plate carrier pitched up on elbows
+      this.addSmoothCapsule(L(-0.14, 0.08, 0), L(0.12, 0.16, 0), 0.078 * scale, 0.084 * scale, 8, vest, { heat: bodyHeat * 0.82 });
+      this.addSmoothEllipsoid(...L(0.02, 0.21, 0), 0.11 * scale, 0.048 * scale, 0.092 * scale, pouchCol, { rings: 5, segs: 8, rotZ: 0.25 });
+      // Propped elbows & forearms holding rifle/LMG forward
+      this.addSmoothCapsule(L(0.10, 0.16,  0.085), L(0.18, 0.07,  0.10), 0.032 * scale, 0.026 * scale, 6, uniform, { heat: bodyHeat * 0.75 });
+      this.addSmoothCapsule(L(0.18, 0.07,  0.10), L(0.28, 0.16,  0.03), 0.026 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.75 });
+      this.addSmoothCapsule(L(0.10, 0.16, -0.085), L(0.19, 0.07, -0.09), 0.032 * scale, 0.026 * scale, 6, uniform, { heat: bodyHeat * 0.75 });
+      this.addSmoothCapsule(L(0.19, 0.07, -0.09), L(0.32, 0.16,  0.00), 0.026 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.75 });
+      // Head + low contoured ballistic helmet
+      const hPos = L(0.20, 0.24, 0);
+      this.addSmoothEllipsoid(hPos[0], hPos[1], hPos[2], 0.056 * scale, 0.062 * scale, 0.052 * scale, balaclava, { rings: 5, segs: 8, heat: 0.94 });
+      this.addSmoothEllipsoid(hPos[0] - c * 0.008 * scale, hPos[1] + 0.024 * scale, hPos[2] + s * 0.008 * scale, 0.070 * scale, 0.058 * scale, 0.066 * scale, helmet, { rings: 5, segs: 10, foldAmp: 0.03, spec: 0.18, heat: 0.62 });
+      // Rifle / LMG on bipod
+      const rLen = opts.weapon === 'lmg' ? 0.50 : 0.38;
+      this.addSmoothCapsule(L(0.16, 0.17, 0.02), L(0.16 + rLen, 0.18, 0.02), 0.017 * scale, 0.012 * scale, 6, gun, { spec: 0.55, heat: 0.55 });
+      if (opts.weapon === 'lmg') {
+        this.addSmoothCapsule(L(0.46, 0.16, 0.02), L(0.48, 0.02, 0.10), 0.007 * scale, 0.007 * scale, 4, gun);
+        this.addSmoothCapsule(L(0.46, 0.16, 0.02), L(0.48, 0.02, -0.06), 0.007 * scale, 0.007 * scale, 4, gun);
+      }
+      return;
+    }
+
+    const isKneel = pose === 'kneel' || pose === 'fpv_op' || pose === 'atgm';
+    const hipY = isKneel ? 0.22 : 0.31;
+    const leanX = pose === 'fpv_op' ? 0.08 : pose === 'atgm' ? 0.04 : isKneel ? 0.05 : 0.03;
+    const shY = hipY + (pose === 'fpv_op' ? 0.22 : 0.25);
+
+    // 1. Articulated Smooth Legs + Kneepads + Combat Boots (skippable when separate running leg nodes are attached!)
+    if (!opts.skipLegs) {
+      if (isKneel) {
+        // Left leg forward foot planted, right knee resting on ground
+        this.addSmoothCapsule(L(-0.01, hipY, -0.058), L(0.08, 0.17, -0.072), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.72 });
+        this.addSmoothCapsule(L(0.08, 0.17, -0.072), L(0.10, 0.04, -0.072), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothCapsule(L(-0.02, hipY,  0.058), L(-0.01, 0.05,  0.068), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.72 });
+        this.addSmoothCapsule(L(-0.01, 0.05,  0.068), L(-0.16, 0.05,  0.068), 0.035 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothEllipsoid(...L(0.12, 0.032, -0.072), 0.052 * scale, 0.030 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        this.addSmoothEllipsoid(...L(-0.18, 0.042,  0.068), 0.042 * scale, 0.034 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+      } else {
+        // Natural tactical combat stance (front foot forward, slightly bent knees!)
+        this.addSmoothCapsule(L(0.0, hipY, -0.056), L(0.06, 0.17, -0.064), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.74 });
+        this.addSmoothCapsule(L(0.06, 0.17, -0.064), L(0.08, 0.035, -0.068), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothCapsule(L(-0.01, hipY, 0.056), L(-0.05, 0.17,  0.066), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.74 });
+        this.addSmoothCapsule(L(-0.05, 0.17, 0.066), L(-0.08, 0.035,  0.070), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.05, heat: bodyHeat * 0.70 });
+        this.addSmoothEllipsoid(...L(0.10, 0.030, -0.068), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        this.addSmoothEllipsoid(...L(-0.06, 0.030,  0.070), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+      }
+    }
+
+    // 2. Sculpted Pelvis, Contoured Torso, Plate-Carrier Armor Vest, Mag Pouches & Assault Pack
+    this.addSmoothEllipsoid(...L(0, hipY + 0.01, 0), 0.074 * scale, 0.062 * scale, 0.094 * scale, pants, { rings: 5, segs: 8, rotY: yaw, spec: 0.05 });
+    // Tapered organic torso capsule
+    this.addSmoothCapsule(L(0, hipY + 0.03, 0), L(leanX, shY, 0), 0.076 * scale, 0.092 * scale, 9, uniform, { spec: 0.05, heat: bodyHeat * 0.80 });
+    // Contoured Plate Carrier + 3 chest magazine pouches + rear tactical rucksack/hydration pack
+    this.addSmoothEllipsoid(...L(leanX * 0.65, hipY + 0.145, 0), 0.086 * scale, 0.118 * scale, 0.104 * scale, vest, {
+      rings: 6, segs: 10, rotY: yaw, rotZ: -leanX * 1.4, foldAmp: 0.03, spec: 0.06, heat: bodyHeat * 0.82
+    });
+    for (const pz of [-0.048, 0, 0.048]) {
+      this.addBeveledBox(...L(leanX * 0.7 + 0.078, hipY + 0.105, pz), 0.032 * scale, 0.068 * scale, 0.038 * scale, pouchCol, 0.008 * scale, { rotY: yaw, spec: 0.10 });
+    }
+    // Rear assault pack / draped poncho cloak fold
+    this.addSmoothEllipsoid(...L(leanX * 0.4 - 0.088, hipY + 0.15, 0), 0.058 * scale, 0.11 * scale, 0.086 * scale, shadeCol(vest, 0.86), {
+      rings: 5, segs: 8, rotY: yaw, foldAmp: 0.06, spec: 0.10
+    });
+    // Subtle IFF tactical tape band on shoulder sleeve
+    this.addSmoothEllipsoid(...L(leanX * 0.9, shY - 0.03, 0.112), 0.032 * scale, 0.022 * scale, 0.026 * scale, pal.iff, { rings: 4, segs: 6, rotY: yaw });
+
+    // 3. Sculpted Head, Neck/Balaclava & Modern Ballistic Helmet (Ops-Core FAST / 6B47 with Cover & Earpro!)
+    const hCenter = L(leanX + 0.015, shY + 0.085, 0);
+    this.addSmoothEllipsoid(hCenter[0], hCenter[1], hCenter[2], 0.054 * scale, 0.064 * scale, 0.050 * scale, skin, {
+      rings: 6, segs: 9, rotY: yaw, heat: 0.95
+    });
+    // Lower face tactical balaclava / neck gaiter
+    this.addSmoothEllipsoid(...L(leanX + 0.018, shY + 0.062, 0), 0.056 * scale, 0.038 * scale, 0.052 * scale, balaclava, {
+      rings: 5, segs: 8, rotY: yaw, heat: 0.85
+    });
+    // Smooth contoured ballistic helmet dome + camo cover folds + tactical headset cups
+    this.addSmoothEllipsoid(...L(leanX + 0.006, shY + 0.112, 0), 0.072 * scale, 0.062 * scale, 0.068 * scale, helmet, {
+      rings: 6, segs: 10, rotY: yaw, foldAmp: 0.035, spec: 0.18, heat: 0.62
+    });
+    for (const side of [-0.064, 0.064]) {
+      this.addSmoothEllipsoid(...L(leanX + 0.004, shY + 0.088, side), 0.022 * scale, 0.028 * scale, 0.016 * scale, [0.15, 0.16, 0.15], { rings: 4, segs: 6, rotY: yaw });
+    }
+
+    // 4. Articulated Smooth Shoulders, Elbows, Hands & Role-Specific Gear
+    const lSh = L(leanX, shY - 0.015, -0.105);
+    const rSh = L(leanX, shY - 0.015,  0.105);
+    if (pose === 'fpv_op') {
+      // FPV operator leaning forward over rugged RC transmitter / tablet with black FPV goggles & stub antennas!
+      this.addSmoothEllipsoid(...L(leanX + 0.062, shY + 0.086, 0), 0.034 * scale, 0.028 * scale, 0.058 * scale, [0.09, 0.10, 0.12], { rings: 4, segs: 8, rotY: yaw, spec: 0.52, heat: 0.58 });
+      // Two tiny clover/patch antennas sticking off goggles
+      this.addSmoothCapsule(L(leanX + 0.07, shY + 0.105, -0.03), L(leanX + 0.08, shY + 0.165, -0.04), 0.005 * scale, 0.005 * scale, 4, gun);
+      this.addSmoothCapsule(L(leanX + 0.07, shY + 0.105,  0.03), L(leanX + 0.08, shY + 0.155,  0.04), 0.005 * scale, 0.008 * scale, 4, gun);
+      // Bent arms holding RC controller / tactical tablet
+      const lElb = L(leanX + 0.05, shY - 0.11, -0.11);
+      const rElb = L(leanX + 0.05, shY - 0.11,  0.11);
+      const lHnd = L(leanX + 0.16, shY - 0.09, -0.055);
+      const rHnd = L(leanX + 0.16, shY - 0.09,  0.055);
+      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      // Handheld RC Controller + glowing telemetry screen
+      this.addBeveledBox(...L(leanX + 0.175, shY - 0.09, 0), 0.075 * scale, 0.038 * scale, 0.135 * scale, [0.14, 0.16, 0.19], 0.008 * scale, { rotY: yaw, rotZ: 0.35, spec: 0.45, heat: 0.55 });
+    } else if (pose === 'atgm') {
+      // Shoulder-fired ATGM / RPG aiming stance
+      const rElb = L(leanX + 0.06, shY - 0.05, 0.14);
+      const rHnd = L(leanX + 0.16, shY + 0.03, 0.085);
+      const lElb = L(leanX + 0.10, shY - 0.06, -0.08);
+      const lHnd = L(leanX + 0.24, shY + 0.04, 0.05);
+      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform);
+      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform);
+      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform);
+      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform);
+      if (opts.weapon !== 'none') {
+        // Shoulder launch tube
+        this.addSmoothCapsule(L(leanX - 0.24, shY + 0.065, 0.08), L(leanX + 0.42, shY + 0.095, 0.08), 0.036 * scale, 0.034 * scale, 8, [0.22, 0.28, 0.18], { spec: 0.32, heat: 0.45 });
+      }
+    } else if (opts.weapon !== 'none') {
+      // Natural two-handed rifle / LMG / mine-detector grip
+      const isDet = opts.weapon === 'detector';
+      const rElb = L(leanX + 0.02, shY - 0.10, 0.12);
+      const rHnd = L(leanX + 0.14, shY - 0.05, 0.05);
+      const lElb = L(leanX + 0.08, shY - 0.09, -0.08);
+      const lHnd = L(leanX + 0.25, shY - 0.04, 0.02);
+      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { heat: bodyHeat * 0.76 });
+      if (isDet) {
+        this.addSmoothCapsule(L(leanX + 0.12, shY - 0.06, 0.05), L(leanX + 0.48, 0.07, 0.05), 0.011 * scale, 0.009 * scale, 5, gun, { spec: 0.5 });
+        this.addCylinder(...L(leanX + 0.50, 0.05, 0.05), 0.085 * scale, 0.085 * scale, 0.018 * scale, 'y', 10, [0.68, 0.56, 0.18], { spec: 0.35 });
+      } else {
+        const len = opts.weapon === 'lmg' ? 0.48 : 0.36;
+        // Receiver, barrel & curved magazine
+        this.addSmoothCapsule(L(leanX + 0.06, shY - 0.04, 0.045), L(leanX + 0.06 + len, shY - 0.02, 0.035), 0.018 * scale, 0.011 * scale, 6, gun, { spec: 0.55, heat: 0.52 });
+        this.addSmoothCapsule(L(leanX + 0.22, shY - 0.045, 0.04), L(leanX + 0.24, shY - 0.125, 0.04), 0.012 * scale, 0.011 * scale, 5, [0.24, 0.18, 0.13]);
+      }
+    } else {
+      // Unarmed crewman (loader / gunner hands forward on weapon/console)
+      const rElb = L(leanX + 0.04, shY - 0.11, 0.12);
+      const rHnd = L(leanX + 0.17, shY - 0.07, 0.06);
+      const lElb = L(leanX + 0.04, shY - 0.11, -0.12);
+      const lHnd = L(leanX + 0.17, shY - 0.07, -0.06);
+      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform);
+      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform);
+      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform);
+      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform);
+    }
+  }
+
+  /**
+   * Append another MeshBuilder3D's raw vertices (optional offset) for static batching.
+   */
+  appendBuilder(other, ox = 0, oy = 0, oz = 0) {
+    const src = other.data;
+    if (ox === 0 && oy === 0 && oz === 0) {
+      for (let i = 0; i < src.length; i++) this.data.push(src[i]);
+      return;
+    }
+    for (let i = 0; i < src.length; i += VERTEX_FLOATS) {
+      this.data.push(
+        src[i] + ox, src[i + 1] + oy, src[i + 2] + oz,
+        src[i + 3], src[i + 4], src[i + 5],
+        src[i + 6], src[i + 7], src[i + 8],
+        src[i + 9], src[i + 10]
+      );
+    }
+  }
+
+  build() {
+    return new Float32Array(this.data);
+  }
+}
+
+// ── Hierarchical Node Rig (Hull -> Turret -> Barrel -> Rotors -> Sectors) ─
+
+export class RigNode3D {
+  constructor(name, builderOrFloats, opts = {}) {
+    this.name = name;
+    this.vertices = builderOrFloats instanceof MeshBuilder3D ? builderOrFloats.build() : builderOrFloats;
+    this.parent = opts.parent || null; // parent node name
+    this.pivot = opts.pivot || [0, 0, 0]; // local offset relative to parent
+    this.sectorIdx = opts.sectorIdx ?? -1; // 0..3 Battleships armor sector binding (-1 = core hull)
+    this.hideWhenDestroyed = Boolean(opts.hideWhenDestroyed);
+    this.animRole = opts.animRole || null; // 'turret' | 'barrel' | 'rotor' | 'radar' | 'flag' | 'hover' | 'squad_soldier'
+    this.baseRot = opts.baseRot || [0, 0, 0];
+    this.minHpRatio = opts.minHpRatio ?? -1; // Hide individual soldier when squad HP ratio <= minHpRatio (visual casualties!)
+    this.soldierIdx = opts.soldierIdx ?? -1;
+    this.colShift = opts.colShift || null;   // [dx, dz] shift to form single-file column on bridges & pontoons
+  }
+}
+
+export class UnitRig3D {
+  constructor(id, nodes = [], meta = {}) {
+    this.id = id;
+    this.nodes = nodes;
+    this.sectorCenters = meta.sectorCenters || [
+      [0.65, 0.35, 0],
+      [0.0, 0.28, 0.55],
+      [0.0, 0.72, 0],
+      [-0.65, 0.38, 0]
+    ];
+    this.boundsRadius = meta.boundsRadius || 1.15;
+    this.camDist = meta.camDist || 4.0;
+    this.camHeight = meta.camHeight || 1.5;
+  }
+
+  /**
+   * Compute hierarchical world matrices for every node given root transform + live animation state.
+   */
+  computeNodeMatrices(rootMat, anim = {}) {
+    const out = new Map();
+    const tmpLocal = new Float32Array(16);
+
+    for (let i = 0; i < this.nodes.length; i++) {
+      const n = this.nodes[i];
+      const pMat = n.parent && out.has(n.parent) ? out.get(n.parent) : rootMat;
+      let tx = n.pivot[0], ty = n.pivot[1], tz = n.pivot[2];
+      let rx = n.baseRot[0], ry = n.baseRot[1], rz = n.baseRot[2];
+      let sc = 1.0;
+
+      // Direct world-space soldier choreography override (Cover-Hugging Spline + Bounding Overwatch + Doorway Breach!)
+      if (
+        (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
+        Array.isArray(anim.worldSoldierPoses) &&
+        n.soldierIdx >= 0 &&
+        anim.worldSoldierPoses[n.soldierIdx]
+      ) {
+        const sp = anim.worldSoldierPoses[n.soldierIdx];
+        const sVal = sp.scale ?? 1.0;
+        const wMat = mat4TRS(sp.wx, sp.wy, sp.wz, sp.roll || 0, sp.yaw || 0, sp.pitch || 0, sVal, sVal, sVal);
+        out.set(n.name, wMat);
+        continue;
+      }
+
+      // Articulated running legs & counter-swinging arms (anti-phase sin/cos cycle per individual soldier!)
+      if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {
+        const sp = Array.isArray(anim.worldSoldierPoses) && n.soldierIdx >= 0 ? anim.worldSoldierPoses[n.soldierIdx] : null;
+        const running = Boolean(sp?.isSprinting || (anim.isMoving && !sp));
+        if (running) {
+          const phase = (anim.timeSec || 0) * 14.5 + (n.soldierIdx || 0) * 1.37 + (anim.seed || 1) * 0.5;
+          const sign = n.animRole === 'soldier_leg_l' ? 1 : -1;
+          const stride = Math.sin(phase) * sign;
+          rz += stride * 0.72;
+          tx += stride * 0.03;
+          ty += Math.max(0, stride) * 0.035;
+        }
+      } else if (n.animRole === 'turret') {
+        ry += anim.turretYaw || 0;
+        if (anim.turretPopped) {
+          ty += 0.28;
+          rx += 0.32;
+          rz += 0.26;
+        }
+      } else if (n.animRole === 'barrel') {
+        rz += anim.barrelPitch || 0;
+        tx -= anim.recoil || 0;
+      } else if (n.animRole === 'rotor') {
+        ry += (anim.timeSec || 0) * 24.0;
+      } else if (n.animRole === 'radar') {
+        if (anim.isMoving) {
+          const dp = anim.deployProgress || 0;
+          ty -= 0.24 * (1 - dp);
+          ry += dp * (anim.timeSec || 0) * 2.4;
+        } else {
+          ry += (anim.timeSec || 0) * 2.4;
+        }
+      } else if (n.animRole === 'stabilizer_jacks') {
+        const ext = anim.jacksDeployed ? 1.0 : (anim.deployProgress || 0);
+        ty -= 0.055 * ext;
+      } else if (n.animRole === 'supply_tailgate') {
+        const openP = anim.tailgateOpen ? 1.0 : (anim.deployProgress || 0);
+        rz += 1.32 * openP;
+      } else if (n.animRole === 'mortar_baseplate') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0.62) {
+          // Baseplate violently jumps & slams down into wet mud on shot ignition!
+          const kick = Math.sin(Math.min(1, (lp - 0.62) / 0.34) * Math.PI);
+          ty -= 0.062 * kick;
+          rz += 0.09 * kick;
+        }
+      } else if (n.animRole === 'mortar_arms') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.48) {
+            const u = lp / 0.48;
+            rz += 0.42 * u; // Lift bomb with both hands up to high-angle muzzle!
+          } else {
+            const u = Math.min(1, (lp - 0.48) / 0.24);
+            // Snap both hands back & up to clamp helmet ears as loader ducks!
+            tx -= 0.14 * u;
+            ty += 0.12 * u;
+            rz += 0.42 + 0.85 * u;
+          }
+        }
+      } else if (n.animRole === 'mortar_loader') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.48) {
+            // Lean forward lifting finned bomb over high-angle mortar muzzle!
+            const u = lp / 0.48;
+            tx += 0.16 * u;
+            tz -= 0.14 * u;
+            rz -= 0.14 * u;
+          } else {
+            // Sharply duck down & clamp ears as bomb slides down tube and baseplate slams mud!
+            const u = Math.min(1, (lp - 0.48) / 0.26);
+            tx -= 0.10 * u;
+            ty -= 0.21 * u;
+            rz -= 0.36 * u;
+          }
+        } else if (anim.deployProgress > 0) {
+          ty -= 0.12 * Math.sin(anim.deployProgress * Math.PI);
+        }
+      } else if (n.animRole === 'mortar_bomb_hand') {
+        const lp = anim.mortarLoadPhase;
+        if (typeof lp === 'number' && lp >= 0) {
+          if (lp < 0.44) {
+            const u = lp / 0.44;
+            tx += 0.18 * u;
+            ty += 0.22 * u;
+            rz -= 0.38 * u;
+            sc = 1.08;
+          } else if (lp < 0.62) {
+            // Bomb drops straight down inside the mortar tube!
+            const u = (lp - 0.44) / 0.18;
+            tx += 0.18 - 0.10 * u;
+            ty += 0.22 - 0.56 * u;
+            rz -= 0.38;
+            sc = Math.max(0.001, 1.08 * (1 - u));
+          } else {
+            sc = 0.001;
+          }
+        } else {
+          tx = 0.14;
+          ty = 0.36;
+          sc = 0.82;
+        }
+      } else if (n.animRole === 'hover') {
+        ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
+      } else if (n.animRole === 'flag') {
+        ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
+      } else if (n.animRole === 'squad_soldier') {
+        const sIdx = Math.max(0, n.soldierIdx || 0);
+        if (anim.onBridge && n.colShift) {
+          // Single-file tactical bridge/pontoon crossing column!
+          tx += n.colShift[0];
+          tz += n.colShift[1];
+        }
+        if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
+          // RC3.6: Synchronized smooth infantry/assault march stride (ZERO alternating pair leapfrog lurches!)
+          const ph = (anim.marchPhase || 0) * 6.2 + sIdx * 0.55;
+          ty += Math.abs(Math.sin(ph)) * 0.032;
+          rz -= 0.07;
+          rx += Math.sin(ph * 0.5) * 0.018;
+        } else if (anim.inCover) {
+          // Crouching behind trenches, sandbags, or armored wrecks!
+          ty -= 0.075;
+          rz -= 0.06;
+        }
+      } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
+        // RC3.6: Cohesive synchronized squad advance (no alternating pair stops/sprints)
+        if (anim.marchMode === 'bound_pairs') {
+          const ph = (anim.marchPhase || 0) * 6.2 + (n.animRole === 'squad_pair_b' ? 0.65 : 0);
+          ty += Math.abs(Math.sin(ph)) * 0.030;
+          rz -= 0.065;
+          rx += Math.sin(ph * 0.5) * 0.016;
+        }
+      } else if (n.animRole === 'shield_wedge') {
+        // Stormtroopers tight cohesive advance locked right behind ballistic shield
+        if (anim.marchMode === 'shield_advance') {
+          const ph = (anim.marchPhase || 0) * 6.2;
+          ty += Math.abs(Math.sin(ph)) * 0.030;
+          rz -= 0.065;
+          rx += Math.sin(ph * 0.5) * 0.016;
+        }
+      }
+
+      mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc, sc, tmpLocal);
+      const worldMat = mat4Mul(pMat, tmpLocal);
+      out.set(n.name, worldMat);
+    }
+    return out;
+  }
+}
+
+// ── Managed GPU VBO Cache (Zero Leaks) ────────────────────────────────────
+
+export class MeshGpuCache {
+  constructor(gl) {
+    this.gl = gl;
+    this._map = new Map();
+  }
+
+  get bufferCount() {
+    return this._map.size;
+  }
+
+  upload(key, floatData) {
+    const gl = this.gl;
+    if (!gl || !floatData || !floatData.length) return null;
+    const prev = this._map.get(key);
+    if (prev) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, prev.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, floatData, gl.STATIC_DRAW);
+      prev.count = floatData.length / VERTEX_FLOATS;
+      return prev;
+    }
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, floatData, gl.STATIC_DRAW);
+    const entry = { buf, count: floatData.length / VERTEX_FLOATS };
+    this._map.set(key, entry);
+    return entry;
+  }
+
+  getOrUpload(key, floatDataOrFn) {
+    const existing = this._map.get(key);
+    if (existing) return existing;
+    const data = typeof floatDataOrFn === 'function' ? floatDataOrFn() : floatDataOrFn;
+    return this.upload(key, data);
+  }
+
+  deleteKey(key) {
+    const entry = this._map.get(key);
+    if (entry && this.gl) {
+      this.gl.deleteBuffer(entry.buf);
+    }
+    this._map.delete(key);
+  }
+
+  deletePrefix(prefix) {
+    for (const key of Array.from(this._map.keys())) {
+      if (key.startsWith(prefix)) this.deleteKey(key);
+    }
+  }
+
+  disposeAll() {
+    if (this.gl) {
+      for (const entry of this._map.values()) {
+        this.gl.deleteBuffer(entry.buf);
+      }
+    }
+    this._map.clear();
+  }
+}

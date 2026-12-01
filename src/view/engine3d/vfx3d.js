@@ -1,0 +1,1023 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Stage 3: GPU Billboard & Ribbon Particle Engine
+// Renders ALL combat fireballs, ragged oily black smoke, star muzzle flashes,
+// velocity-stretched incandescent tracer ribbons, ricochet spark fans, rocket
+// contrails, scorch decals, ambient ruin smoke & rain/ash via 2 GPU batches:
+//   1) Alpha-Blended Dark Pass  (smoke, dirt clods, dust, ground scorch, contrails)
+//   2) Additive Hot Pass        (flashes, flames, tracers, sparks, embers, EW arcs)
+// ZERO 3D spheres, ZERO yellow projectile cones, ZERO blocky cube smoke!
+// ═══════════════════════════════════════════════════════════════════════════
+
+const FLOATS_PER_VERT = 9; // aPos(3), aUv(2), aCol(4)
+const STRIDE_BYTES = FLOATS_PER_VERT * 4;
+const MAX_QUADS_PER_PASS = 1600;
+const MAX_PARTICLES = 900;
+
+// 2x2 Quadrant UVs inside 512x512 vfxAtlas:
+//   Q0 (0,0): Billowing ragged oily smoke puff
+//   Q1 (1,0): Ragged incandescent explosion fireball
+//   Q2 (0,1): Sharp star-cross muzzle flash & shock glare
+//   Q3 (1,1): Stretched glowing tracer / spark ribbon
+const QUAD_UV = [
+  [0.01, 0.01, 0.49, 0.49], // 0: smoke
+  [0.51, 0.01, 0.99, 0.49], // 1: fireball
+  [0.01, 0.51, 0.49, 0.99], // 2: muzzle star
+  [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
+];
+
+export class VfxSystem3D {
+  constructor(gl) {
+    this.gl = gl;
+    this._vbo = gl ? gl.createBuffer() : null;
+    this._alphaData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
+    this._addData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
+    this._alphaCount = 0;
+    this._addCount = 0;
+
+    this._particles = [];
+    this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
+    this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
+    this._seed = 13371;
+  }
+
+  _rnd() {
+    this._seed = (Math.imul(this._seed, 1664525) + 1013904223) >>> 0;
+    return this._seed / 4294967296;
+  }
+
+  reset() {
+    this._particles.length = 0;
+    this._scorchMarks.length = 0;
+    this._frameRibbons.length = 0;
+  }
+
+  dispose() {
+    if (this.gl && this._vbo) {
+      this.gl.deleteBuffer(this._vbo);
+      this._vbo = null;
+    }
+    this.reset();
+  }
+
+  _pushParticle(p) {
+    if (this._particles.length >= MAX_PARTICLES) {
+      // Evict oldest particle cleanly (ring-style)
+      this._particles.shift();
+    }
+    this._particles.push(p);
+  }
+
+  addGroundScorch(x, y, z, radius = 1.1) {
+    this._scorchMarks.push({
+      x,
+      y: y + 0.042,
+      z,
+      radius: Math.min(0.68, radius * 0.50),
+      rot: this._rnd() * Math.PI * 2,
+      alpha: 0.26
+    });
+    if (this._scorchMarks.length > 32) {
+      this._scorchMarks.shift();
+    }
+  }
+
+  clearScorchMarks() {
+    this._scorchMarks.length = 0;
+  }
+
+  /**
+   * Queue an immediate world-space camera-facing ribbon (thin glowing tracer, optical fiber, or rocket flare)
+   * rendered during the next render() pass without persistent particle overhead.
+   */
+  emitFrameRibbon(x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive = true) {
+    this._frameRibbons.push({ x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive });
+  }
+
+  /**
+   * Queue a single immediate camera-facing sprite billboard for the current frame (e.g., rocket nozzle glare).
+   */
+  emitFrameBillboard(x, y, z, size, quadIdx, r, g, b, a, rot = 0, additive = true) {
+    this._frameRibbons.push({ billboard: true, x, y, z, size, quadIdx, r, g, b, a, rot, additive });
+  }
+
+  // ── High-Impact Frontline Combat Emitters ────────────────────────────────
+
+  spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true) {
+    const sc = heavy ? 1.0 : 0.62;
+    // 1. Sharp blinding cross-star flash (0.085s)
+    this._pushParticle({
+      x, y, z,
+      vx: dirX * 0.4, vy: dirY * 0.2, vz: dirZ * 0.4,
+      drag: 4.0, grav: 0,
+      age: 0, life: 0.095,
+      size0: 0.58 * sc, size1: 1.05 * sc,
+      rot: this._rnd() * Math.PI * 2, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.96, b0: 0.80,
+      r1: 1.0, g1: 0.55, b1: 0.14,
+      a0: 1.0, a1: 0.0
+    });
+    // 2. Short directional propellant flame tongue
+    this._pushParticle({
+      x: x + dirX * 0.22 * sc, y: y + dirY * 0.12, z: z + dirZ * 0.22 * sc,
+      vx: dirX * 2.4 * sc, vy: dirY * 0.6, vz: dirZ * 2.4 * sc,
+      drag: 5.5, grav: 0,
+      age: 0, life: 0.13,
+      size0: 0.42 * sc, size1: 0.72 * sc,
+      rot: this._rnd() * 6.28, vrot: 3.0,
+      quad: 1, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.74, b0: 0.28,
+      r1: 0.90, g1: 0.28, b1: 0.05,
+      a0: 0.92, a1: 0.0
+    });
+    // 3. Expanding thin grey powder-gas smoke puffs
+    const puffs = heavy ? 4 : 2;
+    for (let i = 0; i < puffs; i++) {
+      const spread = (this._rnd() - 0.5) * 0.9;
+      this._pushParticle({
+        x: x + dirX * (0.18 + i * 0.12),
+        y: y + (this._rnd() - 0.3) * 0.12,
+        z: z + dirZ * (0.18 + i * 0.12),
+        vx: dirX * (1.8 + this._rnd() * 1.4) * sc - dirZ * spread,
+        vy: 0.35 + this._rnd() * 0.45,
+        vz: dirZ * (1.8 + this._rnd() * 1.4) * sc + dirX * spread,
+        drag: 2.8, grav: -0.25,
+        age: 0, life: 0.55 + this._rnd() * 0.35,
+        size0: 0.26 * sc, size1: 0.95 * sc,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.48, g0: 0.46, b0: 0.42,
+        r1: 0.22, g1: 0.22, b1: 0.23,
+        a0: 0.56, a1: 0.0
+      });
+    }
+    // 4. Hot gunpowder sparks shooting forward
+    for (let i = 0; i < (heavy ? 6 : 3); i++) {
+      const sp = 4.0 + this._rnd() * 4.5;
+      this._pushParticle({
+        x, y, z,
+        vx: dirX * sp + (this._rnd() - 0.5) * 2.2,
+        vy: dirY * sp + (this._rnd() - 0.3) * 1.8,
+        vz: dirZ * sp + (this._rnd() - 0.5) * 2.2,
+        drag: 1.8, grav: 7.5, floorY: y - 0.55,
+        age: 0, life: 0.22 + this._rnd() * 0.18,
+        size0: 0.045, size1: 0.025,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.055,
+        r0: 1.0, g0: 0.90, b0: 0.52,
+        r1: 1.0, g1: 0.42, b1: 0.08,
+        a0: 0.95, a1: 0.0
+      });
+    }
+  }
+
+  spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false) {
+    const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
+    this.addGroundScorch(x, y, z, 1.05 * s);
+
+    // 1. Blinding 0.09s core flash (HDR Bloom trigger!)
+    this._pushParticle({
+      x, y: y + 0.42 * s, z,
+      vx: 0, vy: 0.4, vz: 0,
+      drag: 2.0, grav: 0,
+      age: 0, life: 0.12,
+      size0: 1.25 * s, size1: 2.45 * s,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.97, b0: 0.85,
+      r1: 1.0, g1: 0.60, b1: 0.16,
+      a0: 1.0, a1: 0.0
+    });
+
+    // 2. Ragged incandescent flame tongues (quickly collapsing into soot)
+    const fireCount = turretCookoff ? 9 : 6;
+    for (let i = 0; i < fireCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (0.6 + this._rnd() * 1.4) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22 * s,
+        y: y + 0.25 + this._rnd() * 0.35 * s,
+        z: z + Math.sin(ang) * 0.22 * s,
+        vx: Math.cos(ang) * spd,
+        vy: (1.5 + this._rnd() * 2.6) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 2.4, grav: -0.6,
+        age: 0, life: 0.32 + this._rnd() * 0.28,
+        size0: (0.55 + this._rnd() * 0.35) * s,
+        size1: (1.45 + this._rnd() * 0.65) * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.5,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.82, b0: 0.32,
+        r1: 0.85, g1: 0.22, b1: 0.04,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // 3. Heavy billowing oily BLACK/DARK-GREY ragged smoke clouds (ZERO spheres!)
+    const smokeCount = turretCookoff ? 18 : 13;
+    for (let i = 0; i < smokeCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (0.4 + this._rnd() * 1.7) * s;
+      const shade = 0.07 + this._rnd() * 0.10;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.30 * s,
+        y: y + 0.22 + this._rnd() * 0.30,
+        z: z + Math.sin(ang) * 0.30 * s,
+        vx: Math.cos(ang) * spd + 0.35,
+        vy: (1.1 + this._rnd() * 2.2) * s,
+        vz: Math.sin(ang) * spd + 0.15,
+        drag: 1.35, grav: -0.45,
+        age: 0, life: 1.35 + this._rnd() * 1.15,
+        size0: (0.45 + this._rnd() * 0.35) * s,
+        size1: (1.95 + this._rnd() * 1.15) * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0, additive: false, ribbon: false,
+        r0: shade * 1.35, g0: shade * 1.22, b0: shade * 1.12,
+        r1: shade * 0.85, g1: shade * 0.88, b1: shade * 0.92,
+        a0: 0.86, a1: 0.0
+      });
+    }
+
+    // 4. Ejected dark soil/mud dirt fountain clods arcing up & slamming down
+    const dirtCount = turretCookoff ? 14 : 10;
+    for (let i = 0; i < dirtCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (1.1 + this._rnd() * 2.4) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22,
+        y: y + 0.12,
+        z: z + Math.sin(ang) * 0.22,
+        vx: Math.cos(ang) * spd,
+        vy: (3.2 + this._rnd() * 3.4) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 0.75, grav: 9.8, floorY: y + 0.03,
+        age: 0, life: 0.72 + this._rnd() * 0.45,
+        size0: (0.22 + this._rnd() * 0.18) * s,
+        size1: (0.48 + this._rnd() * 0.26) * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 4.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.18, g0: 0.15, b0: 0.11,
+        r1: 0.13, g1: 0.11, b1: 0.08,
+        a0: 0.90, a1: 0.0
+      });
+    }
+
+    // 5. Incandescent ricochet shrapnel & sparks fan (velocity-stretched glowing ribbons with bounce!)
+    const sparkCount = turretCookoff ? 24 : 15;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (2.8 + this._rnd() * 5.6) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.18,
+        y: y + 0.32,
+        z: z + Math.sin(ang) * 0.18,
+        vx: Math.cos(ang) * spd,
+        vy: (2.6 + this._rnd() * 4.8) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 0.65, grav: 9.6, floorY: y + 0.04, bounce: 0.38,
+        age: 0, life: 0.50 + this._rnd() * 0.55,
+        size0: 0.055 * s, size1: 0.024 * s,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.068,
+        r0: 1.0, g0: 0.92, b0: 0.55,
+        r1: 1.0, g1: 0.34, b1: 0.06,
+        a0: 1.0, a1: 0.0
+      });
+    }
+  }
+
+  spawnCollapse(x, y, z, isBridge = false) {
+    this.addGroundScorch(x, y, z, 1.35);
+    const dustCol = isBridge ? [0.34, 0.36, 0.35] : [0.38, 0.36, 0.33];
+    for (let i = 0; i < 18; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 0.8 + this._rnd() * 2.2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.45,
+        y: y + 0.3 + this._rnd() * 0.6,
+        z: z + Math.sin(ang) * 0.45,
+        vx: Math.cos(ang) * spd + 0.25,
+        vy: 0.8 + this._rnd() * 1.8,
+        vz: Math.sin(ang) * spd,
+        drag: 1.6, grav: 0.35,
+        age: 0, life: 1.4 + this._rnd() * 1.0,
+        size0: 0.65 + this._rnd() * 0.35,
+        size1: 2.35 + this._rnd() * 0.85,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: dustCol[0], g0: dustCol[1], b0: dustCol[2],
+        r1: dustCol[0] * 0.65, g1: dustCol[1] * 0.65, b1: dustCol[2] * 0.65,
+        a0: 0.82, a1: 0.0
+      });
+    }
+  }
+
+  spawnRocketTrailPuff(x, y, z, hot = true) {
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.06,
+      y: y + (this._rnd() - 0.5) * 0.06,
+      z: z + (this._rnd() - 0.5) * 0.06,
+      vx: (this._rnd() - 0.5) * 0.25 + 0.22,
+      vy: 0.14 + this._rnd() * 0.16,
+      vz: (this._rnd() - 0.5) * 0.25,
+      drag: 1.8, grav: -0.08,
+      age: 0, life: 0.52 + this._rnd() * 0.28,
+      size0: 0.16, size1: 0.68,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.66, g0: 0.65, b0: 0.62,
+      r1: 0.34, g1: 0.35, b1: 0.36,
+      a0: 0.52, a1: 0.0
+    });
+    if (hot) {
+      this._pushParticle({
+        x, y, z,
+        vx: (this._rnd() - 0.5) * 0.3,
+        vy: (this._rnd() - 0.5) * 0.3,
+        vz: (this._rnd() - 0.5) * 0.3,
+        drag: 3.5, grav: 0,
+        age: 0, life: 0.10,
+        size0: 0.26, size1: 0.12,
+        rot: this._rnd() * 6.28, vrot: 0,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.78, b0: 0.32,
+        r1: 0.95, g1: 0.32, b1: 0.05,
+        a0: 0.95, a1: 0.0
+      });
+    }
+  }
+
+  spawnDieselExhaust(x, y, z, dirX, dirZ) {
+    // Blue-grey diesel haze
+    this._pushParticle({
+      x, y, z,
+      vx: -dirX * 0.65 + (this._rnd() - 0.5) * 0.25,
+      vy: 0.48 + this._rnd() * 0.28,
+      vz: -dirZ * 0.65 + (this._rnd() - 0.5) * 0.25,
+      drag: 1.9, grav: -0.22,
+      age: 0, life: 0.62 + this._rnd() * 0.24,
+      size0: 0.18, size1: 0.64,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.24, g0: 0.26, b0: 0.30,
+      r1: 0.18, g1: 0.20, b1: 0.22,
+      a0: 0.44, a1: 0.0
+    });
+    // Kicked-up dark mud droplets behind treads
+    for (let m = 0; m < 2; m++) {
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.42,
+        y: Math.max(0.05, y - 0.22),
+        z: z + (this._rnd() - 0.5) * 0.42,
+        vx: -dirX * (1.2 + this._rnd() * 1.1) + (this._rnd() - 0.5) * 0.6,
+        vy: 1.1 + this._rnd() * 0.9,
+        vz: -dirZ * (1.2 + this._rnd() * 1.1) + (this._rnd() - 0.5) * 0.6,
+        drag: 1.1, grav: 7.2, floorY: y - 0.34,
+        age: 0, life: 0.42 + this._rnd() * 0.18,
+        size0: 0.14, size1: 0.22,
+        rot: this._rnd() * 6.28, vrot: 3.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.18, g0: 0.14, b0: 0.10,
+        r1: 0.14, g1: 0.11, b1: 0.08,
+        a0: 0.72, a1: 0.0
+      });
+    }
+  }
+
+  spawnEwSparks(x, y, z) {
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + this._rnd() * 0.3;
+      const spd = 2.4 + this._rnd() * 3.0;
+      this._pushParticle({
+        x, y, z,
+        vx: Math.cos(a) * spd,
+        vy: (this._rnd() - 0.35) * 3.2,
+        vz: Math.sin(a) * spd,
+        drag: 2.2, grav: 1.5,
+        age: 0, life: 0.36 + this._rnd() * 0.24,
+        size0: 0.055, size1: 0.025,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.08,
+        r0: 0.92, g0: 0.62, b0: 1.0,
+        r1: 0.56, g1: 0.18, b1: 0.95,
+        a0: 1.0, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Subtle doorway breach dust & grey smoke puff (NO yellow-orange tank flash under infantry boots!)
+   */
+  spawnBreachFlashSmoke(x, y, z, nx = 1, nz = 0) {
+    for (let i = 0; i < 6; i++) {
+      const sp = 0.65 + this._rnd() * 0.95;
+      const spread = (this._rnd() - 0.5) * 0.7;
+      this._pushParticle({
+        x, y: y + 0.22 + this._rnd() * 0.2, z,
+        vx: nx * sp - nz * spread,
+        vy: 0.40 + this._rnd() * 0.55,
+        vz: nz * sp + nx * spread,
+        drag: 2.3, grav: -0.18,
+        age: 0, life: 0.68 + this._rnd() * 0.34,
+        size0: 0.24, size1: 0.88,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.58, g0: 0.57, b0: 0.54,
+        r1: 0.30, g1: 0.30, b1: 0.32,
+        a0: 0.58, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Dust & soil puff when infantry squad leaps down into a frontline trench!
+   */
+  spawnTrenchJumpDust(x, y, z) {
+    for (let i = 0; i < 7; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 0.65 + this._rnd() * 1.15;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.24,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.24,
+        vx: Math.cos(ang) * spd,
+        vy: 0.55 + this._rnd() * 0.65,
+        vz: Math.sin(ang) * spd,
+        drag: 2.1, grav: 0.8,
+        age: 0, life: 0.58 + this._rnd() * 0.25,
+        size0: 0.24, size1: 0.82,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.44, g0: 0.38, b0: 0.29,
+        r1: 0.28, g1: 0.24, b1: 0.19,
+        a0: 0.64, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Thick black diesel soot cloud belched by heavy tank/APC on sudden throttle start!
+   */
+  spawnBlackDieselPlume(x, y, z, dirX, dirZ) {
+    for (let i = 0; i < 4; i++) {
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.18,
+        y: y + this._rnd() * 0.12,
+        z: z + (this._rnd() - 0.5) * 0.18,
+        vx: -dirX * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
+        vy: 0.65 + this._rnd() * 0.55,
+        vz: -dirZ * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
+        drag: 1.7, grav: -0.28,
+        age: 0, life: 0.85 + this._rnd() * 0.35,
+        size0: 0.26, size1: 1.05,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.1,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.07, g0: 0.07, b0: 0.08,
+        r1: 0.14, g1: 0.15, b1: 0.16,
+        a0: 0.78, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Concrete, brick & fence splinters crushed beneath tank treads!
+   */
+  spawnTrackDebrisCrush(x, y, z) {
+    for (let i = 0; i < 5; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 1.1 + this._rnd() * 1.8;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.36,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.36,
+        vx: Math.cos(ang) * spd,
+        vy: 1.4 + this._rnd() * 1.4,
+        vz: Math.sin(ang) * spd,
+        drag: 0.9, grav: 8.8, floorY: y + 0.02, bounce: 0.25,
+        age: 0, life: 0.48 + this._rnd() * 0.22,
+        size0: 0.12, size1: 0.18,
+        rot: this._rnd() * 6.28, vrot: 4.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.36, g0: 0.31, b0: 0.25,
+        r1: 0.24, g1: 0.21, b1: 0.17,
+        a0: 0.82, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Brick dust & hot ricochet sparks when an atmospheric stray bullet hits behind a sprinting soldier's heel!
+   */
+  spawnStreetRicochetDust(x, y, z) {
+    for (let i = 0; i < 4; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      this._pushParticle({
+        x, y: y + 0.08, z,
+        vx: Math.cos(ang) * (0.7 + this._rnd() * 0.9),
+        vy: 0.85 + this._rnd() * 0.9,
+        vz: Math.sin(ang) * (0.7 + this._rnd() * 0.9),
+        drag: 2.0, grav: 1.8,
+        age: 0, life: 0.52 + this._rnd() * 0.25,
+        size0: 0.18, size1: 0.65,
+        rot: this._rnd() * 6.28, vrot: 2.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.56, g0: 0.42, b0: 0.34,
+        r1: 0.38, g1: 0.34, b1: 0.30,
+        a0: 0.72, a1: 0.0
+      });
+    }
+    for (let s = 0; s < 6; s++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 2.6 + this._rnd() * 3.8;
+      this._pushParticle({
+        x, y: y + 0.10, z,
+        vx: Math.cos(ang) * spd,
+        vy: 1.8 + this._rnd() * 2.8,
+        vz: Math.sin(ang) * spd,
+        drag: 1.2, grav: 9.2, floorY: y + 0.02, bounce: 0.42,
+        age: 0, life: 0.34 + this._rnd() * 0.20,
+        size0: 0.042, size1: 0.018,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.06,
+        r0: 1.0, g0: 0.92, b0: 0.54,
+        r1: 1.0, g1: 0.38, b1: 0.08,
+        a0: 1.0, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Block 4: Mortar baseplate mud slam ring + vertical fiery muzzle blast cone!
+   */
+  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7) {
+    // Mud & clods kicked outward around the jumping baseplate
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + this._rnd() * 0.3;
+      const spd = 1.6 + this._rnd() * 2.2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22,
+        y: y + 0.06,
+        z: z + Math.sin(ang) * 0.22,
+        vx: Math.cos(ang) * spd,
+        vy: 1.1 + this._rnd() * 1.6,
+        vz: Math.sin(ang) * spd,
+        drag: 1.4, grav: 8.6, floorY: y + 0.02, bounce: 0.2,
+        age: 0, life: 0.55 + this._rnd() * 0.25,
+        size0: 0.16, size1: 0.48,
+        rot: this._rnd() * 6.28, vrot: 3.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.28, g0: 0.22, b0: 0.16,
+        r1: 0.20, g1: 0.17, b1: 0.13,
+        a0: 0.88, a1: 0.0
+      });
+    }
+    // Fiery high-angle muzzle flash & smoke cone erupting from mortar tube!
+    const mx = x + dirX * 0.34;
+    const my = y + 0.78;
+    const mz = z + dirZ * 0.34;
+    for (let f = 0; f < 6; f++) {
+      this._pushParticle({
+        x: mx, y: my, z: mz,
+        vx: dirX * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
+        vy: 3.4 + f * 0.85,
+        vz: dirZ * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
+        drag: 3.2, grav: -0.5,
+        age: 0, life: 0.22 + this._rnd() * 0.12,
+        size0: 0.38, size1: 0.92,
+        rot: this._rnd() * 6.28, vrot: 4.5,
+        quad: 2, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.88, b0: 0.42,
+        r1: 1.0, g1: 0.34, b1: 0.06,
+        a0: 0.96, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Block 4: Billowing white-grey MLRS rocket backblast & orange exhaust behind stabilizer jacks!
+   */
+  spawnMlrsBackblast(x, y, z, dirX = 1, dirZ = 0) {
+    const bx = x - dirX * 0.75;
+    const bz = z - dirZ * 0.75;
+    for (let i = 0; i < 8; i++) {
+      this._pushParticle({
+        x: bx + (this._rnd() - 0.5) * 0.35,
+        y: y + 0.38 + this._rnd() * 0.18,
+        z: bz + (this._rnd() - 0.5) * 0.35,
+        vx: -dirX * (2.6 + this._rnd() * 2.4) + (this._rnd() - 0.5) * 1.1,
+        vy: 0.65 + this._rnd() * 0.95,
+        vz: -dirZ * (2.6 + this._rnd() * 2.4) + (this._rnd() - 0.5) * 1.1,
+        drag: 2.1, grav: -0.35,
+        age: 0, life: 0.78 + this._rnd() * 0.38,
+        size0: 0.36, size1: 1.55,
+        rot: this._rnd() * 6.28, vrot: 1.8,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.78, g0: 0.76, b0: 0.72,
+        r1: 0.42, g1: 0.42, b1: 0.44,
+        a0: 0.84, a1: 0.0
+      });
+    }
+    this._pushParticle({
+      x: bx, y: y + 0.45, z: bz,
+      vx: -dirX * 2.2, vy: 0.3, vz: -dirZ * 2.2,
+      drag: 3.5, grav: 0,
+      age: 0, life: 0.18,
+      size0: 0.55, size1: 1.05,
+      rot: this._rnd() * 6.28, vrot: 4.0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.78, b0: 0.32,
+      r1: 1.0, g1: 0.32, b1: 0.06,
+      a0: 0.94, a1: 0.0
+    });
+  }
+
+  /**
+   * Block 4: Hot curling cordite smoke trailing an ejected tank brass stub casing!
+   */
+  spawnBreechCasingSmoke(x, y, z) {
+    for (let i = 0; i < 3; i++) {
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.08,
+        y: y + (this._rnd() - 0.5) * 0.06,
+        z: z + (this._rnd() - 0.5) * 0.08,
+        vx: (this._rnd() - 0.5) * 0.35,
+        vy: 0.55 + this._rnd() * 0.45,
+        vz: (this._rnd() - 0.5) * 0.35,
+        drag: 1.8, grav: -0.25,
+        age: 0, life: 0.62 + this._rnd() * 0.25,
+        size0: 0.12, size1: 0.44,
+        rot: this._rnd() * 6.28, vrot: 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.76, g0: 0.74, b0: 0.68,
+        r1: 0.44, g1: 0.44, b1: 0.46,
+        a0: 0.62, a1: 0.0
+      });
+    }
+  }
+
+  // ── Quad Writing Helpers ──────────────────────────────────────────────────
+
+  _writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a) {
+    if (countRef.val >= MAX_QUADS_PER_PASS) return;
+    let o = countRef.val * 6 * FLOATS_PER_VERT;
+    const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    // Tri 1: p0, p1, p2
+    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p1[0]; buf[o++] = p1[1]; buf[o++] = p1[2]; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    // Tri 2: p0, p2, p3
+    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p3[0]; buf[o++] = p3[1]; buf[o++] = p3[2]; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    countRef.val++;
+  }
+
+  _writeBillboard(buf, countRef, x, y, z, size, rot, rx, ry, rz, ux, uy, uz, uv, r, g, b, a) {
+    const hs = size * 0.5;
+    const c = Math.cos(rot) * hs;
+    const s = Math.sin(rot) * hs;
+    const ax = rx * c + ux * s;
+    const ay = ry * c + uy * s;
+    const az = rz * c + uz * s;
+    const bx = -rx * s + ux * c;
+    const by = -ry * s + uy * c;
+    const bz = -rz * s + uz * c;
+
+    const p0 = [x - ax - bx, y - ay - by, z - az - bz];
+    const p1 = [x + ax - bx, y + ay - by, z + az - bz];
+    const p2 = [x + ax + bx, y + ay + by, z + az + bz];
+    const p3 = [x - ax + bx, y - ay + by, z - az + bz];
+    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
+  }
+
+  _writeRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, width, eye, uv, r, g, b, a) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.0005) return;
+    const mx = (x0 + x1) * 0.5;
+    const my = (y0 + y1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+    const vx = eye[0] - mx;
+    const vy = eye[1] - my;
+    const vz = eye[2] - mz;
+    // Cross(dir, toEye) gives screen-perpendicular ribbon width vector
+    let sx = dy * vz - dz * vy;
+    let sy = dz * vx - dx * vz;
+    let sz = dx * vy - dy * vx;
+    const sl = Math.hypot(sx, sy, sz) || 1;
+    const hw = (width * 0.5) / sl;
+    sx *= hw; sy *= hw; sz *= hw;
+
+    const p0 = [x0 - sx, y0 - sy, z0 - sz];
+    const p1 = [x1 - sx, y1 - sy, z1 - sz];
+    const p2 = [x1 + sx, y1 + sy, z1 + sz];
+    const p3 = [x0 + sx, y0 + sy, z0 + sz];
+    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
+  }
+
+  // ── Per-Frame Update, Ambient Smoke/Weather & Dual-Pass GPU Render ───────
+
+  updateAndRender(dtSec, timeSec, camera, shaders, textures, state, fireAnchors, isFlir) {
+    const gl = this.gl;
+    if (!gl || !this._vbo || !shaders?.vfx || !textures?.vfxAtlas) return;
+
+    const eye = camera.eyePos || [0, 12, 12];
+    const vm = camera.viewMat;
+    let rx = 1, ry = 0, rz = 0, ux = 0, uy = 1, uz = 0;
+    if (vm && vm.length >= 16) {
+      rx = vm[0]; ry = vm[4]; rz = vm[8];
+      ux = vm[1]; uy = vm[5]; uz = vm[9];
+    }
+
+    const alphaRef = { val: 0 };
+    const addRef = { val: 0 };
+
+    // 1. Ground Scorch Decals (flat horizontal ragged dark soot patches under explosion craters!)
+    for (let i = 0; i < this._scorchMarks.length; i++) {
+      const sc = this._scorchMarks[i];
+      const rad = sc.radius;
+      const c = Math.cos(sc.rot) * rad;
+      const s = Math.sin(sc.rot) * rad;
+      const p0 = [sc.x - c + s, sc.y, sc.z - s - c];
+      const p1 = [sc.x + c + s, sc.y, sc.z + s - c];
+      const p2 = [sc.x + c - s, sc.y, sc.z + s + c];
+      const p3 = [sc.x - c - s, sc.y, sc.z - s + c];
+      this._writeQuad(this._alphaData, alphaRef, p0, p1, p2, p3, QUAD_UV[0], 0.04, 0.035, 0.03, sc.alpha);
+    }
+
+    // 2. Step & Emit All Live Physics Particles
+    const alive = [];
+    for (let i = 0; i < this._particles.length; i++) {
+      const p = this._particles[i];
+      p.age += dtSec;
+      if (p.age >= p.life) continue;
+      alive.push(p);
+
+      const t = p.age / p.life;
+      const damp = Math.max(0, 1 - p.drag * dtSec);
+      p.vx *= damp;
+      p.vy = (p.vy - p.grav * dtSec) * (p.grav > 0 ? Math.max(0, 1 - p.drag * 0.35 * dtSec) : damp);
+      p.vz *= damp;
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      p.z += p.vz * dtSec;
+      p.rot += p.vrot * dtSec;
+
+      if (p.floorY != null && p.y < p.floorY) {
+        p.y = p.floorY;
+        if (p.bounce) {
+          p.vy = Math.abs(p.vy) * p.bounce;
+          p.vx *= 0.65;
+          p.vz *= 0.65;
+        } else {
+          p.vy = 0;
+          p.vx *= 0.5;
+          p.vz *= 0.5;
+        }
+      }
+
+      const sz = p.size0 + (p.size1 - p.size0) * t;
+      const fadeIn = t < 0.12 ? t / 0.12 : 1.0;
+      const fadeOut = 1.0 - t;
+      const a = (p.a0 * fadeOut + p.a1 * t) * fadeIn;
+      if (a <= 0.01) continue;
+      const r = p.r0 + (p.r1 - p.r0) * t;
+      const g = p.g0 + (p.g1 - p.g0) * t;
+      const b = p.b0 + (p.b1 - p.b0) * t;
+
+      const targetBuf = p.additive ? this._addData : this._alphaData;
+      const targetRef = p.additive ? addRef : alphaRef;
+
+      if (p.ribbon) {
+        const dtTail = p.ribbonLen || 0.06;
+        this._writeRibbon(
+          targetBuf, targetRef,
+          p.x - p.vx * dtTail, p.y - p.vy * dtTail, p.z - p.vz * dtTail,
+          p.x + p.vx * (dtTail * 0.25), p.y + p.vy * (dtTail * 0.25), p.z + p.vz * (dtTail * 0.25),
+          sz, eye, QUAD_UV[p.quad], r, g, b, a
+        );
+      } else {
+        this._writeBillboard(
+          targetBuf, targetRef,
+          p.x, p.y, p.z, sz, p.rot,
+          rx, ry, rz, ux, uy, uz,
+          QUAD_UV[p.quad], r, g, b, a
+        );
+      }
+    }
+    this._particles = alive;
+
+    // 3. Emit Immediate Per-Frame Ribbons & Billboards (Live Tracers, Shells, Optical Fiber Wire)
+    for (let i = 0; i < this._frameRibbons.length; i++) {
+      const fr = this._frameRibbons[i];
+      const targetBuf = fr.additive ? this._addData : this._alphaData;
+      const targetRef = fr.additive ? addRef : alphaRef;
+      if (fr.billboard) {
+        this._writeBillboard(
+          targetBuf, targetRef,
+          fr.x, fr.y, fr.z, fr.size, fr.rot || 0,
+          rx, ry, rz, ux, uy, uz,
+          QUAD_UV[fr.quadIdx ?? 2], fr.r, fr.g, fr.b, fr.a
+        );
+      } else {
+        this._writeRibbon(
+          targetBuf, targetRef,
+          fr.x0, fr.y0, fr.z0, fr.x1, fr.y1, fr.z1,
+          fr.width, eye, QUAD_UV[3], fr.r, fr.g, fr.b, fr.a
+        );
+      }
+    }
+    this._frameRibbons.length = 0;
+
+    // 4. Subtle Pale Grey Wisps on Ruins (<=2) + Dense Black Smoke ONLY on Real Combat Destruction Anchors!
+    if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
+      const maxCols = Math.min(fireAnchors.length, 8);
+      for (let i = 0; i < maxCols; i++) {
+        const fa = fireAnchors[i];
+        if (!fa || !fa.smoke) continue;
+        if (fa.isAmbientRuinWisp) {
+          // Subtle thin light-grey ruin haze (zero tall black smoke fence at match start!)
+          for (let k = 0; k < 3; k++) {
+            const ph = (timeSec * 0.16 + k * 0.33 + i * 0.27) % 1.0;
+            const sy = fa.y + ph * 1.95;
+            const windX = ph * 0.85 + Math.sin(timeSec * 0.9 + k * 1.5 + i) * 0.14;
+            const windZ = ph * 0.35 + Math.cos(timeSec * 0.7 + k * 1.2) * 0.12;
+            const sz = 0.26 + ph * 0.62;
+            const a = (ph < 0.18 ? ph / 0.18 : (1.0 - ph)) * 0.22;
+            const shade = 0.48 + ph * 0.14;
+            this._writeBillboard(
+              this._alphaData, alphaRef,
+              fa.x + windX, sy, fa.z + windZ,
+              sz, ph * 1.6 + k * 1.1 + i,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[0], shade, shade * 1.01, shade * 1.03, a
+            );
+          }
+          continue;
+        }
+        // Combat destruction smoke column (thick dark soot + embers)
+        for (let k = 0; k < 8; k++) {
+          const ph = (timeSec * 0.24 + k * 0.125 + i * 0.19) % 1.0;
+          const sy = fa.y + ph * 4.4;
+          const windX = ph * 1.85 + Math.sin(timeSec * 1.15 + k * 1.7 + i) * 0.24;
+          const windZ = ph * 0.72 + Math.cos(timeSec * 0.85 + k * 1.3) * 0.18;
+          const sz = 0.52 + ph * 1.62;
+          const a = (ph < 0.12 ? ph / 0.12 : (1.0 - ph)) * 0.78;
+          const shade = 0.05 + ph * 0.095;
+          this._writeBillboard(
+            this._alphaData, alphaRef,
+            fa.x + windX, sy, fa.z + windZ,
+            sz, ph * 2.6 + k * 1.1 + i,
+            rx, ry, rz, ux, uy, uz,
+            QUAD_UV[0], shade, shade * 0.97, shade * 0.95, a
+          );
+        }
+        // Flickering orange flame base + rising incandescent ember sparks swirling up inside the smoke pillar!
+        if (fa.intensity >= 0.40) {
+          for (let f = 0; f < 2; f++) {
+            const fp = (timeSec * 1.6 + f * 0.5 + i * 0.37) % 1.0;
+            const fy = fa.y + 0.08 + fp * 0.68;
+            const fsz = (0.50 + (1 - fp) * 0.30) * Math.min(1.25, fa.intensity);
+            this._writeBillboard(
+              this._addData, addRef,
+              fa.x + Math.sin(timeSec * 5 + f + i) * 0.10, fy, fa.z + Math.cos(timeSec * 4 + f) * 0.10,
+              fsz, timeSec * 1.8 + f * 3.1,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[1], 1.0, 0.56 - fp * 0.28, 0.12, (1 - fp) * 0.88
+            );
+          }
+          for (let sp = 0; sp < 4; sp++) {
+            const ep = (timeSec * 0.62 + sp * 0.25 + i * 0.17) % 1.0;
+            const ey = fa.y + 0.22 + ep * 3.8;
+            const swirl = ep * 5.2 + sp * 1.7 + i;
+            const ex = fa.x + ep * 1.45 + Math.cos(swirl) * (0.24 + ep * 0.42);
+            const ez = fa.z + ep * 0.55 + Math.sin(swirl) * (0.24 + ep * 0.42);
+            const ea = (ep < 0.15 ? ep / 0.15 : (1.0 - ep)) * 0.95;
+            this._writeRibbon(
+              this._addData, addRef,
+              ex - 0.04, ey - 0.11, ez - 0.02,
+              ex + 0.03, ey + 0.05, ez + 0.02,
+              0.034, eye, QUAD_UV[3],
+              1.0, 0.72 - ep * 0.38, 0.16, ea
+            );
+          }
+        }
+      }
+    }
+
+    // 5. Atmospheric Rain Streaks, Snowflakes & Drifting Frontline Ash/Embers (thin crisp GPU ribbons!)
+    if (!isFlir && state) {
+      const cx = camera.targetX ?? 14;
+      const cz = camera.targetZ ?? 14;
+      const w = state.weather || 'clear';
+      if (w === 'fog_wind' || w === 'mud_thaw' || w === 'winter_frost') {
+        const isSnow = w === 'winter_frost';
+        const count = isSnow ? 52 : 56;
+        for (let i = 0; i < count; i++) {
+          const hx = ((i * 73.13) % 24) - 12;
+          const hz = ((i * 41.77) % 24) - 12;
+          const speed = isSnow ? 1.45 : 11.5;
+          const hCycle = 11.5;
+          const py = hCycle - ((timeSec * speed + i * 1.37) % hCycle);
+          const driftX = isSnow ? Math.sin(timeSec * 1.4 + i) * 0.7 : -py * 0.15;
+          const px = cx + hx + driftX;
+          const pz = cz + hz + (isSnow ? Math.cos(timeSec * 1.1 + i) * 0.5 : 0);
+          if (Math.hypot(px - eye[0], py - eye[1], pz - eye[2]) < 4.5) continue;
+          if (isSnow) {
+            this._writeBillboard(
+              this._alphaData, alphaRef,
+              px, py, pz, 0.085, timeSec + i,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[0], 0.86, 0.90, 0.94, 0.55
+            );
+          } else {
+            this._writeRibbon(
+              this._alphaData, alphaRef,
+              px, py, pz, px - 0.07, py - 0.46, pz - 0.02,
+              0.022, eye, QUAD_UV[3], 0.62, 0.70, 0.78, 0.34
+            );
+          }
+        }
+      }
+      // Subtle floating glowing embers & ash flecks
+      for (let i = 0; i < 34; i++) {
+        const isEmber = i % 3 === 0;
+        const hx = ((i * 59.3) % 26) - 13;
+        const hz = ((i * 37.9) % 26) - 13;
+        const py = 0.25 + ((timeSec * (isEmber ? 0.72 : 0.35) + i * 0.83) % 5.4);
+        const px = cx + hx + Math.sin(timeSec * 0.85 + i * 1.7) * 0.9;
+        const pz = cz + hz + Math.cos(timeSec * 0.65 + i * 1.3) * 0.7;
+        if (isEmber) {
+          this._writeBillboard(
+            this._addData, addRef,
+            px, py, pz, 0.095, 0,
+            rx, ry, rz, ux, uy, uz,
+            QUAD_UV[2], 1.0, 0.55, 0.12, 0.82
+          );
+        } else {
+          this._writeBillboard(
+            this._alphaData, alphaRef,
+            px, py, pz, 0.09, timeSec + i,
+            rx, ry, rz, ux, uy, uz,
+            QUAD_UV[0], 0.22, 0.21, 0.20, 0.42
+          );
+        }
+      }
+    }
+
+    if (alphaRef.val === 0 && addRef.val === 0) return;
+
+    // ── Execute 2 Batched GPU Draw Calls (Alpha Smoke/Dirt -> Additive Fire/Tracers) ──
+    const Vp = shaders.vfx;
+    gl.useProgram(Vp.prog);
+    gl.uniformMatrix4fv(Vp.u.uVp, false, camera.vpMat);
+    gl.uniform1f(Vp.u.uFlir, typeof isFlir === 'number' ? isFlir : (isFlir ? 1.0 : 0.0));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, textures.vfxAtlas);
+    gl.uniform1i(Vp.u.uVfxTex, 0);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
+
+    const usedAttribs = new Set([Vp.a.aPos, Vp.a.aUv, Vp.a.aCol]);
+    for (let ai = 0; ai < 4; ai++) {
+      if (!usedAttribs.has(ai)) gl.disableVertexAttribArray(ai);
+    }
+    if (Vp.a.aPos >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aPos);
+      gl.vertexAttribPointer(Vp.a.aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+    }
+    if (Vp.a.aUv >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aUv);
+      gl.vertexAttribPointer(Vp.a.aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
+    }
+    if (Vp.a.aCol >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aCol);
+      gl.vertexAttribPointer(Vp.a.aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
+    }
+
+    // Pass 1: Alpha-Blended Dark Smoke, Dirt Clods, Dust & Ground Scorch Marks
+    if (alphaRef.val > 0) {
+      const verts = alphaRef.val * 6;
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, verts);
+    }
+
+    // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks
+    if (addRef.val > 0) {
+      const verts = addRef.val * 6;
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.bufferData(gl.ARRAY_BUFFER, this._addData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, verts);
+    }
+
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+}
