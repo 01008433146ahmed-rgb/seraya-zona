@@ -1284,6 +1284,10 @@ export class GameLoop {
   _autoCloseDeadEndUnits(s) {
     if (!s || s.over || s.activeTeam !== 'player') return 0;
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
+    if (!this._autoClosedDeadEndIds) this._autoClosedDeadEndIds = new Set();
+    if (this._heldUnitIdsThisTurn.size === 0 && this._autoClosedDeadEndIds.size > 0) {
+      this._autoClosedDeadEndIds.clear();
+    }
     const ctx = {
       ...this.uiState,
       heldUnitIds: this._heldUnitIdsThisTurn,
@@ -1296,10 +1300,23 @@ export class GameLoop {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const def = getUnitType(u.typeId);
       if (!def || def.staticObj || u.typeId === 'supply_truck') continue;
-      if ((u.ap || 0) <= 0) continue;
+      if ((u.ap || 0) <= 0) {
+        this._autoClosedDeadEndIds.delete(u.uid);
+        continue;
+      }
+      const actionableNow = hasMeaningfulActions(s, u, ctx);
+      // Re-open any unit that was only auto-closed temporarily (e.g. FPV Fiber before allies moved or enemies were revealed)
+      if (this._autoClosedDeadEndIds.has(u.uid)) {
+        if (actionableNow) {
+          this._autoClosedDeadEndIds.delete(u.uid);
+          this._heldUnitIdsThisTurn.delete(u.uid);
+        }
+        continue;
+      }
       if (this._heldUnitIdsThisTurn.has(u.uid)) continue;
-      if (!hasMeaningfulActions(s, u, ctx)) {
+      if (!actionableNow) {
         this._heldUnitIdsThisTurn.add(u.uid);
+        this._autoClosedDeadEndIds.add(u.uid);
         closed++;
       }
     }
@@ -1583,12 +1600,18 @@ export class GameLoop {
       const isApExhausted = Boolean(!orig || (orig.ap || 0) <= 0);
       let ready = this._getPrimaryPlayerSquads(cur).filter((u) => u.uid !== originUnitId);
       if (!ready.length && isApExhausted) {
-        // RC4.0: Once a unit's AP burns to 0 after attack/defend, immediately hand focus to the next combat-capable squad with AP > 0!
+        // RC4.0 / RC3.1: Once a unit's AP burns to 0 after attack/defend, immediately hand focus to the next
+        // genuinely actionable squad (explicitly including FPV / FPV Fiber drones with remaining moves or strikes)!
+        const ctxReady = {
+          ...this.uiState,
+          heldUnitIds: this._heldUnitIdsThisTurn,
+          tactState: this._tactState
+        };
         ready = getAliveUnits(cur, 'player').filter((u) => {
           if (!u || !u.alive || u.uid === originUnitId || u.embarkedInId != null) return false;
           if (u.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
           const d = getUnitType(u.typeId);
-          return Boolean(d && !d.staticObj && (u.ap || 0) > 0);
+          return Boolean(d && !d.staticObj && (u.ap || 0) > 0 && hasMeaningfulActions(cur, u, ctxReady));
         });
       }
       if (!ready.length) {
@@ -3113,7 +3136,24 @@ export class GameLoop {
     if (!this.renderer || !attacker || attacker.team !== 'player' || !this.state) return null;
     // Main battle selective 3D PiP strictly for FPV drones (`fpv`, `fpv_fiber`)
     if (this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(attacker)) {
-      const triggered = this._maybeTriggerDemo3dPip(attacker, targetTypeId, tx, ty, res, defenderBefore, hooks);
+      const pipSession = this._matchSession;
+      const origOnFinish = typeof hooks?.onFinish === 'function' ? hooks.onFinish : null;
+      const wrappedHooks = {
+        ...(hooks || {}),
+        onFinish: (meta) => {
+          origOnFinish?.(meta);
+          if (
+            this._matchSession === pipSession &&
+            this.uiState.autoCycleUnit !== false &&
+            this.state &&
+            !this.state.over &&
+            this.state.selectedUnitId === attacker.uid
+          ) {
+            this._scheduleAutoNextSquad(attacker.uid, 160);
+          }
+        }
+      };
+      const triggered = this._maybeTriggerDemo3dPip(attacker, targetTypeId, tx, ty, res, defenderBefore, wrappedHooks);
       return triggered ? { _usedDemo3dPip: true, _usedInWorldFpv: true } : null;
     }
     // RC4.3: Never pop up 3D FPV cutaway / AUTO-STRIKE inset inside Training lessons.
@@ -3367,11 +3407,10 @@ export class GameLoop {
   }
 
   /**
-   * RC4.12 Ranged Overview Camera Framing:
-   * - When selecting a mortar / indirect / long-range unit, smoothly zooms OUT to an overview distance
-   *   (within map bounds & MAX_TACTICAL_DIST) so both the unit and its available targets read simultaneously.
-   * - NEVER zooms IN if the commander manually zoomed further out (e.g. 88.0 -> 88.0).
-   * - Does NOT overwrite `userCameraDistance`, so switching back to infantry/armor restores preferred zoom!
+   * RC3.1 Gentle Mortar / Ranged Camera Framing:
+   * - Removes aggressive full-map auto-zoom-out (`50..85+`) when selecting a mortar or switching between squads.
+   * - Holds a comfortable medium distance (`38.0`, matching mortar's 6–7 tile range) if the user is zoomed in closer,
+   *   and preserves any distance `>= 38.0` (e.g. `42.0`, `88.0`) untouched without overwriting `userCameraDistance`.
    */
   _applyUnitCameraDistance(unit) {
     const cam3d = this.renderer?.renderer3d?.camera;
@@ -3388,57 +3427,12 @@ export class GameLoop {
       ? cam3d.userCameraDistance
       : (cam3d.goalDistance || cam3d.distance || 30.0);
 
-    // Start evaluation from baseDist so repeated clicks on mortars never monotonically creep outward
-    cam3d.goalDistance = baseDist;
-
-    const unitElev = isInBounds(s, unit.x, unit.y) ? getElevation(s, unit.x, unit.y) : 0;
-    const framePts = [{ x: unit.x, y: unit.y, elev: unitElev }];
-    const seen = new Set([`${unit.x},${unit.y}`]);
-
-    const addPt = (gx, gy) => {
-      if (!isInBounds(s, gx, gy)) return;
-      const k = `${gx},${gy}`;
-      if (seen.has(k)) return;
-      seen.add(k);
-      framePts.push({ x: gx, y: gy, elev: getElevation(s, gx, gy) });
-    };
-
-    const atkList = s.highlights?.attack || [];
-    for (let i = 0; i < atkList.length; i++) {
-      addPt(atkList[i].x, atkList[i].y);
-    }
-
-    // Also include visible enemies inside effective weapon range even if unit already acted or is reloading
-    const effRange = CombatSystem.getEffectiveAttackRange(s, unit);
-    const maxR = effRange?.maxRange ?? getUnitType(unit.typeId)?.range ?? 7;
-    const minR = effRange?.minRange ?? getUnitType(unit.typeId)?.minRange ?? 0;
-    const fog = s.fog?.player;
-    const enemies = getAliveUnits(s, 'enemy');
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i];
-      if (!e || !e.alive || e.embarkedInId != null) continue;
-      const vis = Boolean(e.spotted || (fog?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
-      if (!vis) continue;
-      const d = Math.abs(e.x - unit.x) + Math.abs(e.y - unit.y);
-      if (d >= minR && d <= maxR) addPt(e.x, e.y);
-    }
-
-    // If no targets are currently spotted in range, include representative forward arc bounds inside map limits
-    if (framePts.length === 1) {
-      const span = Math.min(5, Math.max(3, maxR - 1));
-      const fy = Math.max(0, Math.min(s.height - 1, unit.y - span));
-      addPt(unit.x, fy);
-      addPt(Math.max(0, unit.x - Math.min(3, span)), Math.max(0, unit.y - Math.min(3, span)));
-      addPt(Math.min(s.width - 1, unit.x + Math.min(3, span)), Math.max(0, unit.y - Math.min(3, span)));
-    }
-
-    const overviewFloor = Math.max(baseDist, 50.0);
-    cam3d.frameTileBounds(framePts, false, vw, vh, 1.8, {
-      forceZoom: true,
-      anchorTile: framePts[0]
-    });
-    if ((cam3d.goalDistance || 0) < overviewFloor) {
-      cam3d.ensureOverviewDistance?.(overviewFloor);
+    const MORTAR_COMFORT_DIST = 38.0;
+    const targetDist = Math.max(baseDist, MORTAR_COMFORT_DIST);
+    if (targetDist > baseDist + 0.05) {
+      cam3d.ensureOverviewDistance?.(targetDist);
+    } else {
+      cam3d.goalDistance = baseDist;
     }
     cam3d.clampGoalToBattlefield?.(s.width, s.height, vw, vh);
   }
@@ -3492,6 +3486,85 @@ export class GameLoop {
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
     }, Math.max(200, delayMs));
+  }
+
+  /**
+   * Immediately transfer command focus to the next actionable player squad after Spy Satellite completes
+   * (zero delay after PiP closes). Prefers `preferredUid` only if it can still act right now.
+   */
+  _focusNextActionableUnitAfterSatellite(preferredUid = null) {
+    this._cancelHqReturnTimer();
+    this._cancelAutoCycleTimer();
+    if (!this.inGame || !this.state || this.aiRunning) return false;
+    const s = this.state;
+    if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return false;
+
+    let nextU = null;
+    if (this._isConveyor5Active(s)) {
+      const curTact = Math.max(1, Math.min(4, Number(this._tactState?.currentTact) || 1));
+      const scanOrder = [curTact, ...this._getConveyorTactScanOrder(curTact)];
+      const curPool = this._getActionableSquadsForTact(s, curTact);
+      if (preferredUid != null) {
+        const prefHit = curPool.find((u) => u.uid === preferredUid);
+        if (prefHit) nextU = prefHit;
+      }
+      if (!nextU) {
+        for (let i = 0; i < scanOrder.length; i++) {
+          const tact = scanOrder[i];
+          const pool = tact === curTact ? curPool : this._getActionableSquadsForTact(s, tact);
+          if (pool.length > 0) {
+            if (curTact === 1 && tact !== 1) this._tactState.tact1Exited = true;
+            this._tactState.currentTact = tact;
+            nextU = pool[0];
+            break;
+          }
+        }
+      }
+      if (!nextU) {
+        const allReady = this._getAllConveyorActionableSquads(s);
+        if (allReady.length > 0) {
+          nextU = allReady[0];
+          const tNum = getEffectiveUnitTact(nextU, this._tactState?.ambushWaitIds);
+          if (tNum >= 1 && tNum <= 4) this._tactState.currentTact = tNum;
+        }
+      }
+    } else {
+      const primary = this._getPrimaryPlayerSquads(s);
+      const cleanup = primary.length > 0 ? primary : this._getCleanupPlayerSquads(s);
+      let pool = cleanup;
+      if (!pool.length) {
+        const ctx = {
+          ...this.uiState,
+          heldUnitIds: this._heldUnitIdsThisTurn,
+          tactState: this._tactState
+        };
+        pool = sortSquadsByTacticalPriority(
+          getAliveUnits(s, 'player').filter(
+            (u) =>
+              u &&
+              u.alive &&
+              u.embarkedInId == null &&
+              u.typeId !== 'supply_truck' &&
+              !this._heldUnitIdsThisTurn?.has(u.uid) &&
+              hasMeaningfulActions(s, u, ctx)
+          )
+        );
+      }
+      if (preferredUid != null) {
+        nextU = pool.find((u) => u.uid === preferredUid) || null;
+      }
+      if (!nextU && pool.length > 0) {
+        nextU = pickNextPrioritySquad(s, pool, null, null) || pool[0];
+      }
+    }
+
+    if (!nextU) return false;
+    this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
+    this.panToUnitWithRadius(nextU, [], false, { forceCenter: true });
+    this._applyUnitCameraDistance(nextU);
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return true;
   }
 
   selectUnitById(uid, opts = {}) {
@@ -5151,14 +5224,16 @@ export class GameLoop {
         if (mode === 'hq_satellite') {
           this._markTurnStep('recon');
           soundEngine.playSatelliteRadarScan({ pan: this._tilePan(x, y) });
-          this.playTacticalRadio('tact1_satellite');
           const afterFogSnap = beforeFogSnap ? this._snapshotFogState(s) : null;
           const satSession = this._matchSession;
+          const satReturnUid = this._prevSelectedUnitIdBeforeHq ?? s.selectedUnitId ?? null;
           let satRevealed = false;
           const finishSatReveal = () => {
             if (satRevealed || this._matchSession !== satSession || !this.state) return;
             satRevealed = true;
             if (afterFogSnap) this._restoreFogState(this.state, afterFogSnap);
+            // Synchronize radio status ("Спутниковый снимок принят") with the exact instant enemy positions reveal!
+            this.playTacticalRadio('tact1_satellite');
             if (res.events?.length) {
               this._enrichDamageEvents(res.events, null, clickedUnit, {
                 warhead: 'he_area',
@@ -5181,12 +5256,20 @@ export class GameLoop {
               ty: y,
               detectedTargets: satTargets,
               title: t(lang, 'hq.hq_satellite.name'),
-              onImpact: finishSatReveal
+              onImpact: finishSatReveal,
+              onFinish: () => {
+                if (this._matchSession !== satSession || !this.state) return;
+                finishSatReveal();
+                if (!this.state.over) {
+                  this._focusNextActionableUnitAfterSatellite(satReturnUid);
+                }
+              }
             });
             if (!deferredHqPip) {
               finishSatReveal();
             }
           } else {
+            this.playTacticalRadio('tact1_satellite');
             this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
           }
         }
@@ -5300,7 +5383,11 @@ export class GameLoop {
         } else {
           const returnUid = this._prevSelectedUnitIdBeforeHq ?? s.selectedUnitId ?? null;
           this._prevSelectedUnitIdBeforeHq = null;
-          if (returnUid != null) {
+          if (mode === 'hq_satellite') {
+            if (!deferredHqPip) {
+              this._focusNextActionableUnitAfterSatellite(returnUid);
+            }
+          } else if (returnUid != null) {
             this._scheduleHqReturnToPrevUnit(returnUid, 900);
           }
         }
@@ -5948,6 +6035,7 @@ export class GameLoop {
           }
           this.uiState.guideOnDemand = false;
           this.uiState.trainingBeamTile = null;
+          setActionMode(s, 'normal');
           this._recomputeHighlights();
           this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);

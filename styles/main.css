@@ -1312,6 +1312,109 @@ button, select {
   animation: hqReadyPulse 2.8s ease-in-out infinite;
 }
 
+@keyframes satGoldOrbit {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes satGoldSheen {
+  0% {
+    transform: translate3d(-145%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.95;
+  }
+  52% {
+    transform: translate3d(245%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(245%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled),
+#hq-btn-hq_satellite.armed:not(:disabled) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-color: rgba(255, 215, 0, 0.92);
+  background: linear-gradient(180deg, rgba(46, 36, 12, 0.95), rgba(20, 17, 10, 0.98));
+  box-shadow: 0 0 14px rgba(255, 215, 0, 0.36), inset 0 0 10px rgba(255, 215, 0, 0.14);
+  animation: none;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled) > *,
+#hq-btn-hq_satellite.armed:not(:disabled) > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Running golden contour beam around the Spy Satellite button (GPU-composited transform) */
+#hq-btn-hq_satellite.hq-ready:not(:disabled)::before,
+#hq-btn-hq_satellite.armed:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 268deg,
+    rgba(255, 215, 0, 0.32) 288deg,
+    #ffe866 322deg,
+    #fff7c2 338deg,
+    #ffd700 352deg,
+    transparent 360deg
+  );
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+  animation: satGoldOrbit 2.4s linear infinite;
+}
+
+/* Inner card surface + periodic sweeping golden glint bar */
+#hq-btn-hq_satellite.hq-ready:not(:disabled)::after,
+#hq-btn-hq_satellite.armed:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      108deg,
+      rgba(255, 215, 0, 0) 0%,
+      rgba(255, 215, 0, 0) 36%,
+      rgba(255, 238, 130, 0.42) 50%,
+      rgba(255, 215, 0, 0) 64%,
+      rgba(255, 215, 0, 0) 100%
+    ),
+    linear-gradient(180deg, rgba(34, 28, 12, 0.96), rgba(16, 14, 10, 0.98));
+  background-repeat: no-repeat;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled) .hq-btn-name,
+#hq-btn-hq_satellite.armed:not(:disabled) .hq-btn-name {
+  color: #ffe875;
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.38);
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled) .hq-hotkey-badge,
+#hq-btn-hq_satellite.armed:not(:disabled) .hq-hotkey-badge {
+  color: #ffe875;
+  border-color: rgba(255, 215, 0, 0.72);
+  background: rgba(38, 29, 8, 0.95);
+}
+
 .hq-btn-title-wrap {
   display: inline-flex;
   align-items: flex-start;

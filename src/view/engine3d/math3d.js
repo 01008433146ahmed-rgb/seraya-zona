@@ -896,10 +896,9 @@ export class TacticalCamera3D {
     const worldHalfX = absCosY * latHalf + absSinY * Math.min(latHalf, southHalf);
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
-    // Pin viewport edges cleanly against battlefield skirt (rightBorderPct >= 83% -> zero grey void)
-    // while letting extreme SE flank squads (FPV Fiber, right-flank APC) sit well inside visible frame,
-    // and smoothly locking pan center at high strategic zoom-out so corners never expose empty grey backdrop!
-    const marginX = clamp(Math.max(S * 1.8, worldHalfX * 0.68), S * 1.8, worldW * 0.50);
+    // Pin viewport edges cleanly inside the outer city blocks so the bare skirt never dominates frame,
+    // while keeping extreme flank squads (FPV Fiber, right-flank APC) comfortably accessible!
+    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.50);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
@@ -907,8 +906,8 @@ export class TacticalCamera3D {
       maxX = worldW * 0.5;
     }
 
-    const northMargin = clamp(Math.max(S * 2.0, dist * 0.26 * Math.max(0.35, absCosY)), S * 2.0, worldH * 0.50);
-    const southMargin = clamp(Math.max(S * 1.15, worldHalfSouth * 0.48 - S * 0.35), S * 1.15, worldH * 0.50);
+    const northMargin = clamp(Math.max(S * 2.45, dist * 0.30 * Math.max(0.35, absCosY)), S * 2.45, worldH * 0.50);
+    const southMargin = clamp(Math.max(S * 1.45, worldHalfSouth * 0.54 - S * 0.25), S * 1.45, worldH * 0.50);
     let minZ = northMargin;
     let maxZ = worldH - southMargin;
     if (minZ > maxZ) {
@@ -1485,15 +1484,16 @@ export class TacticalCamera3D {
   }
 
   /**
-   * RC4.5 Mortar 82mm Target / Fire Camera Pullback:
-   * Widens tactical camera by ~35% (to dist ~40–42) when aiming or firing an 82mm mortar
-   * so both the mortar crew position and impact zone stay comfortably in frame without manual zoom.
+   * RC3.1 Gentle Mortar Target / Fire Camera Framing:
+   * Keeps a comfortable medium distance (~38.5) matching 82mm mortar firing range without jarring
+   * 1.35x zoom-out jumps across the whole map, while preserving any further manual zoom-out.
    */
-  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.35, viewportW = 1280, viewportH = 720) {
+  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.0, viewportW = 1280, viewportH = 720) {
+    void pullFactor;
     const baseDist = Number.isFinite(this.userCameraDistance)
       ? this.userCameraDistance
       : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
-    const pulled = clamp(Math.max(baseDist * pullFactor, baseDist + 9.5, 40.5), baseDist, MAX_TACTICAL_DIST);
+    const pulled = clamp(Math.max(baseDist, 38.5), baseDist, MAX_TACTICAL_DIST);
     this.goalDistance = pulled;
     this.goalPitch = computeZoomLinkedPitch(pulled);
     if (fromTile && toTile && fromTile.x != null && toTile.x != null) {

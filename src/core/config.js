@@ -2013,7 +2013,7 @@ export const SCENARIOS = Object.freeze([
         { id: 'mor', n: 1 },
         { id: 'ew', n: 1 },
         { id: 'fpv_fiber', n: 1 },
-        { id: 'mrl', n: 1 }
+        { id: 'inf', n: 1 }
       ])
     })
   }),

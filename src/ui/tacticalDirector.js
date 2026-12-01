@@ -2242,8 +2242,11 @@ export function isPrimaryReady(unit, state, uiState = {}) {
     if (hasEngineerSpec) return true;
   }
 
-  // Meaningful movement in Round 1: only if squad still has >= 2 AP AND reachable tiles
-  if (rawAp < 2 - 1e-6) return false;
+  // Meaningful movement in Round 1:
+  // FPV strike drones (`fpv`, `fpv_fiber`) with remaining AP >= 1 & reachable reposition tiles stay in auto-switch cycle;
+  // other squads remain in Round 1 while AP >= 2 & reachable tiles exist.
+  const minMovePrimaryAp = (unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') ? 1 : 2;
+  if (rawAp < minMovePrimaryAp - 1e-6) return false;
   const moves = MapEngine.getReachableTiles(state, unit) || [];
   return moves.length > 0;
 }

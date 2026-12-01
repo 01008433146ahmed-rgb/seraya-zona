@@ -1349,24 +1349,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const mapW = W * S;
   const mapH = H * S;
   const isBakhmutLike = state.scenarioId === 'bakhmut' || state.scenarioId === 'avdiivka' || state.scenarioId === 'mariupol';
-  const nearPad = isOpenSector ? 28 : 26;
-  const midPad = isOpenSector ? 115 : 105;
-  const pad = isOpenSector ? 380 : 360;
+  const nearPad = isOpenSector ? 32 : 30;
+  const midPad = isOpenSector ? 140 : 130;
+  const pad = isOpenSector ? 540 : 520;
   const hCol = isOpenSector
     ? shadeCol(pal.grass, 0.95)
     : isBakhmutLike
-      ? [pal.grass[0] * 0.62 + 0.068, pal.grass[1] * 0.64 + 0.076, pal.grass[2] * 0.68 + 0.086]
+      ? [0.195, 0.210, 0.228]
       : shadeCol(pal.grass, 0.84);
   const midCol = isOpenSector
     ? shadeCol(pal.grass, 0.88)
     : isBakhmutLike
-      ? [0.168, 0.188, 0.212]
+      ? [0.180, 0.198, 0.220]
       : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
     ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
     : [0.178, 0.202, 0.228]; // Matches Bakhmut urban atmospheric haze fogCol seamlessly!
-  const nearY = isOpenSector ? 0.02 : -0.04;
-  const skirtY = isOpenSector ? -0.12 : -0.18;
+  const nearY = isOpenSector ? 0.02 : -0.02;
+  const skirtY = isOpenSector ? -0.10 : -0.14;
   // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
   const addUpwardQuad = (p0, p1, p2, p3, col, spec, heat) => {
     const ux = p1[0] - p0[0], uz = p1[2] - p0[2];

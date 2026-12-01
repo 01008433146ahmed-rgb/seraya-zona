@@ -76,6 +76,7 @@ uniform vec3 uGroundCol;
 uniform vec3 uFogCol;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec4 uMapBounds; // xy = min world XZ (0,0), zw = max world XZ (mapW, mapH)
 uniform vec3 uTint;
 uniform float uEmissive;
 uniform float uFlir;
@@ -410,6 +411,14 @@ void main() {
   float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.24);
   float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * 0.035;
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
+  // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
+  float outEdge = 0.0;
+  if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0 && uMatHint < 0.5) {
+    float outX = max(uMapBounds.x - vWorldPos.x, vWorldPos.x - uMapBounds.z);
+    float outZ = max(uMapBounds.y - vWorldPos.z, vWorldPos.z - uMapBounds.w);
+    outEdge = max(outX, outZ);
+  }
+  float edgeMist = smoothstep(-0.35, 22.0, outEdge);
 
   if (uFlir > 1.5) {
     // Gen-3 Military NVG (ПНВ ЗЕЛЁНЫЙ): preserve full 3D shadows, crisp dark-emerald architecture,
@@ -425,7 +434,7 @@ void main() {
     vec3 nvNightFog = vec3(0.014, 0.046, 0.020);
     // Keep neutral-encoded green-tinted luminance for crisp post-process EOP grading + SSAO!
     vec3 nvCol = vec3(nvSig * 0.32, nvSig * 1.00, nvSig * 0.46);
-    col = mix(nvCol, nvNightFog, fogF * 0.26);
+    col = mix(nvCol, nvNightFog, max(fogF * 0.26, edgeMist * 0.96));
   } else if (uFlir > 0.5) {
     // High-readability Military FLIR Thermal (WHOT):
     // Cold blue-grey / graphite thermal gradient for roads, asphalt, craters & all building walls
@@ -446,14 +455,14 @@ void main() {
     vec3 coldCol = mix(coldSlate, coldGraphite, smoothstep(0.22, 0.62, baseCold));
     vec3 hotCol = mix(warmYellow, whiteHot, smoothstep(0.55, 1.0, hotSig));
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
-    col = mix(flirCol, vec3(0.11, 0.15, 0.21), fogF * 0.22);
+    col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else {
     // Subtle street depth haze without milky grey washout over open city blocks
     vec3 streetMistCol = mix(uFogCol, vec3(0.42, 0.46, 0.50), 0.25);
     col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.10));
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
     vec3 hazeCol = mix(uFogCol, uLightCol * 0.44, sunAlign * 0.28);
-    col = mix(col, hazeCol, fogF);
+    col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
   }
 
   // XCOM-style crisp dark graphite concrete cutaway slab cap (#343942 — never a pale white square!)
@@ -532,6 +541,7 @@ uniform vec3 uSkyCol;
 uniform vec3 uFogCol;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec4 uMapBounds; // xy = min world XZ (0,0), zw = max world XZ (mapW, mapH)
 uniform float uTime;
 uniform float uFlir;
 uniform float uFrozen;
@@ -667,6 +677,7 @@ uniform vec3 uGroundCol;
 uniform vec3 uFogCol;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec4 uMapBounds; // xy = min world XZ (0,0), zw = max world XZ (mapW, mapH)
 uniform float uFlir;
 uniform vec4 uOcclStart;
 uniform vec4 uOcclEnd;
@@ -1055,7 +1066,7 @@ export class ShaderSuite3D {
       ['aPos', 'aNorm', 'aCol', 'aMat'],
       [
         'uMvp', 'uModel', 'uLightVp', 'uEyePos', 'uLightDir', 'uLightCol',
-        'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd',
+        'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uMapBounds',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uShadowTexel', 'uAlpha', 'uTime', 'uOcclStart', 'uOcclEnd', 'uCutaway',

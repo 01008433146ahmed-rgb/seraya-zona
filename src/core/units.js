@@ -1490,6 +1490,15 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     playerList = adjusted.playerList;
     enemyList = adjusted.enemyList;
   }
+  // Level 1 ("Sector Bakhmut") Easy difficulty balance: remove enemy MLRS (`mrl`) across all defense presets
+  // and substitute a lighter infantry squad so the player retains a fair tactical advantage on the starter mission.
+  if (state.scenarioId === 'bakhmut' && opDiff.id === 'advantage' && !loadoutOptions?.lockEnemyRoster) {
+    enemyList = enemyList.map((entry) => {
+      if (typeof entry === 'string') return entry === 'mrl' ? 'inf' : entry;
+      if (entry && entry.id === 'mrl') return { ...entry, id: 'inf' };
+      return entry;
+    });
+  }
 
   if (state.scenarioId === 'bridgehead_2026') {
     state.opStage = 1;

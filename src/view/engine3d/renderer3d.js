@@ -4838,6 +4838,11 @@ export class Renderer3D {
     const effFogEnd = (flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd) + zoomFogPad * 1.35;
     gl.uniform1f(P.u.uFogStart, effFogStart);
     gl.uniform1f(P.u.uFogEnd, effFogEnd);
+    if (P.u.uMapBounds) {
+      const worldMapW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
+      const worldMapH = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
+      gl.uniform4f(P.u.uMapBounds, 0.0, 0.0, worldMapW, worldMapH);
+    }
     gl.uniform1f(P.u.uFlir, flirModeVal);
     gl.uniform1f(P.u.uUseShadow, useShadow ? 1.0 : 0.0);
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
