@@ -3318,18 +3318,18 @@ export class Renderer3D {
       }
     }
 
-    // Step 7.1 Selected Allied Unit Muted Tactical Amber Ground Ring + Beacon (0 new sampler2D!)
+    // Step 7.1 Selected Allied Unit Crisp Tactical Amber Ground Ring (0 new sampler2D!)
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-      const amberCol = isSteppeMap ? [0.88, 0.68, 0.18] : [0.80, 0.58, 0.20];
-      const amberBright = isSteppeMap ? [0.94, 0.84, 0.48] : [0.90, 0.76, 0.42];
+      const amberCol = isSteppeMap ? [0.96, 0.74, 0.16] : [0.92, 0.68, 0.20];
+      const amberBright = isSteppeMap ? [0.98, 0.88, 0.48] : [0.96, 0.82, 0.44];
       if (isSteppeMap) {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.98, [0.10, 0.07, 0.02], 0, 0.12, 0.48, sampleOverlayY, 0.095));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.95, amberCol, 0, 0.12, 0.56, sampleOverlayYHigh, 0.068));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.72, amberBright, 1, 0.04, 0.50, sampleOverlayYHigh, 0.048));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.98, [0.10, 0.07, 0.02], 0, 0.14, 0.56, sampleOverlayY, 0.105));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.95, amberCol, 0, 0.15, 0.78, sampleOverlayYHigh, 0.076));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.72, amberBright, 1, 0.05, 0.72, sampleOverlayYHigh, 0.052));
       } else {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.94, amberCol, 4.0, 0.07, 0.54, null, 0.052));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.03, 0.48, null, 0.042));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.95, amberCol, 4.0, 0.10, 0.76, null, 0.062));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.04, 0.68, null, 0.048));
       }
     }
 

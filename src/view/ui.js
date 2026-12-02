@@ -3476,15 +3476,27 @@ export class UIManager {
       }
 
       const isReady = Boolean(canUse && !armed && !executing && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const turn1SatCta = Boolean(
+        (state.turn || 1) === 1 &&
+        def.id === 'hq_satellite' &&
+        isReady &&
+        hommHq.ordersLeft >= 1 &&
+        (slot.cooldownLeft || 0) === 0
+      );
       const hk = HQ_HOTKEYS[def.id] || '';
       btn.disabled = !canUse && !armed;
       btn.classList.toggle('armed', armed);
       btn.classList.toggle('hq-executing', executing);
       btn.classList.toggle('hq-ready', isReady);
+      btn.classList.toggle('hq-turn1-pulse', turn1SatCta);
       btn.classList.remove('hq-tact-locked');
       btn.dataset.hotkey = hk;
       btn.title = t(lang, `hq.${def.id}.tooltip`);
+      const turn1BadgeHtml = turn1SatCta
+        ? `<div class="hq-turn1-badge">${t(lang, 'hq.turn1_recon_badge')}</div>`
+        : '';
       btn.innerHTML = `
+        ${turn1BadgeHtml}
         <div class="hq-btn-top">
           <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
           <span class="hq-cost-tag ${lowBudget ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
@@ -4275,6 +4287,7 @@ export class UIManager {
       ...playerUnits.filter((u) => u.alive && u.typeId === 'supply_truck'),
       ...playerUnits.filter((u) => !u.alive)
     ];
+    let selectedRowEl = null;
     for (const u of orderedPlayer) {
       const def = getUnitType(u.typeId);
       if (!def) continue;
@@ -4283,14 +4296,17 @@ export class UIManager {
       const apMax = u.maxAp ?? def.ap ?? 0;
       const isSupplyAuto = u.alive && u.typeId === 'supply_truck';
       const isZeroAp = u.alive && !def.staticObj && !isSupplyAuto && apCur <= 0;
+      const isSelectedRow = u.uid === state.selectedUnitId;
       const row = document.createElement('div');
+      row.dataset.uid = String(u.uid);
       row.className =
         'roster-row' +
-        (u.uid === state.selectedUnitId ? ' sel' : '') +
+        (isSelectedRow ? ' sel' : '') +
         (isRec ? ' guide-rec' : '') +
         (isZeroAp ? ' ap-zero' : '') +
         (isSupplyAuto ? ' roster-auto-row' : '') +
         (u.alive ? '' : ' dead');
+      if (isSelectedRow) selectedRowEl = row;
       const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
@@ -4323,6 +4339,16 @@ export class UIManager {
         });
       }
       pList.appendChild(row);
+    }
+    if (selectedRowEl && state.selectedUnitId != null && state.selectedUnitId !== this._lastScrolledRosterUid) {
+      this._lastScrolledRosterUid = state.selectedUnitId;
+      try {
+        selectedRowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (_) {
+        try { selectedRowEl.scrollIntoView(false); } catch (__) {}
+      }
+    } else if (state.selectedUnitId == null) {
+      this._lastScrolledRosterUid = null;
     }
 
     const eList = this._el('enemy-roster');

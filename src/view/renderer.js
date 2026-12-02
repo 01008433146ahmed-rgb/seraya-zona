@@ -5140,20 +5140,65 @@ export class Renderer {
       const selPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
       if (feetSp && feetSp.visible) {
         ctx.save();
-        const rX = 24 + selPulse * 4.5;
-        const rY = 12 + selPulse * 2.2;
-        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.46 + 0.10 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.7;
+        const rX = 25 + selPulse * 4.5;
+        const rY = 12.5 + selPulse * 2.2;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 + 0.20 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.30 + 0.14 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.48 + 0.22 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
         markerStats.selectedGoldenRingDrawn = true;
+
+        // Sleek, thin glowing tactical diamond + chevron hovering cleanly above selected unit
+        // (readable even behind dense multi-story Bakhmut buildings, zero chunky 3D Y box!)
+        const selTileNow = getTile(state, Math.round(sxTile), Math.round(syTile));
+        const selInBldg = Boolean(selTileNow && (selTileNow.type === 'building' || selTileNow.type === 'urban_block'));
+        const selTopLift = selInBldg ? 3.55 : 2.15;
+        const topSp = this.renderer3d.projectTileToScreen(state, sxTile, syTile, selTopLift);
+        if (topSp && topSp.visible) {
+          const bob = Math.sin(timeSec * 4.4) * 3.0;
+          const mx = topSp.x;
+          const my = topSp.y - 26 + bob;
+          const dR = 6.5 + selPulse * 1.2;
+          ctx.save();
+          ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+          ctx.shadowBlur = 9;
+          // Crisp dark contrast outline under glowing gold diamond
+          ctx.beginPath();
+          ctx.moveTo(mx, my - dR);
+          ctx.lineTo(mx + dR, my);
+          ctx.lineTo(mx, my + dR);
+          ctx.lineTo(mx - dR, my);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
+          ctx.fill();
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          // Tiny bright gold center core
+          ctx.fillStyle = '#fef9c3';
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+          // Thin downward V-chevron pointer underneath diamond
+          ctx.beginPath();
+          ctx.moveTo(mx - 5.5, my + dR + 3.5);
+          ctx.lineTo(mx, my + dR + 8.5);
+          ctx.lineTo(mx + 5.5, my + dR + 3.5);
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.78 + 0.22 * selPulse).toFixed(2)})`;
+          ctx.lineWidth = 1.7;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+          markerStats.selectedChevronDrawn = true;
+        }
 
         // Thin dashed golden anchor line from selected unit's feet to hovered tile under mouse cursor
         // Suppressed whenever an HQ Support targeting mode (`hq_satellite`, `hq_artillery`, `hq_missile`) is active!
@@ -6045,6 +6090,137 @@ export class Renderer {
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
 
+    // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
+    //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
+    //   - Occupied building in move radius: compact "ЗАНЯТО" / "OCCUPIED" status badge
+    //   - Impassable blocks / ruins: ZERO entry highlight or icon
+    const selDefForBldg = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
+    const isSelInfantryForCover = Boolean(
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      (sel.ap || 0) > 0 &&
+      !uiState.cinemaDemoActive &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      !(['hq_satellite', 'hq_artillery', 'hq_missile'].includes(state.activeActionMode || '')) &&
+      (sel.typeId === 'inf' || sel.typeId === 'ass' || selDefForBldg?.category === 'infantry')
+    );
+    if (isSelInfantryForCover && typeof this.renderer3d?.projectTileToScreen === 'function') {
+      const moveTiles = Array.isArray(state.highlights?.move) ? state.highlights.move : [];
+      const seenEnterable = new Set();
+      const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+      for (let mi = 0; mi < moveTiles.length; mi++) {
+        const mt = moveTiles[mi];
+        if (!mt) continue;
+        const tile = getTile(state, mt.x, mt.y);
+        // Only genuinely enterable buildings (`building`) — strictly exclude `urban_block` & impassable ruins!
+        if (!tile || tile.type !== 'building') continue;
+        const occ = getUnitAt(state, mt.x, mt.y);
+        if (occ && occ.alive) continue;
+        const bKey = `${mt.x},${mt.y}`;
+        if (seenEnterable.has(bKey)) continue;
+        seenEnterable.add(bKey);
+        const bRec = this.renderer3d._buildingCutMap?.get?.(bKey);
+        const roofLift = bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72;
+        const hG = 0.44;
+        const c0 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y - hG, roofLift);
+        const c1 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y - hG, roofLift);
+        const c2 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y + hG, roofLift);
+        const c3 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y + hG, roofLift);
+        const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, roofLift + 0.25);
+        if (c0?.visible && c1?.visible && c2?.visible && c3?.visible) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.lineTo(c1.x, c1.y);
+          ctx.lineTo(c2.x, c2.y);
+          ctx.lineTo(c3.x, c3.y);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(52, 211, 153, ${(0.12 + 0.06 * bldgPulse).toFixed(3)})`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(52, 211, 153, ${(0.58 + 0.18 * bldgPulse).toFixed(3)})`;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (cc && cc.visible) {
+          // Crisp vector Shield cover icon centered above enterable building roof
+          const sx = cc.x;
+          const sy = cc.y;
+          ctx.save();
+          ctx.fillStyle = 'rgba(7, 22, 18, 0.86)';
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 9);
+          ctx.lineTo(sx + 7.5, sy - 5.8);
+          ctx.lineTo(sx + 6.5, sy + 2.2);
+          ctx.quadraticCurveTo(sx + 4.5, sy + 7.5, sx, sy + 10);
+          ctx.quadraticCurveTo(sx - 4.5, sy + 7.5, sx - 6.5, sy + 2.2);
+          ctx.lineTo(sx - 7.5, sy - 5.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Subtle inner shield highlight bar
+          ctx.fillStyle = '#6ee7b7';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 5.5);
+          ctx.lineTo(sx + 3.8, sy - 3.6);
+          ctx.lineTo(sx + 3.1, sy + 1.5);
+          ctx.lineTo(sx, sy + 5.6);
+          ctx.lineTo(sx - 3.1, sy + 1.5);
+          ctx.lineTo(sx - 3.8, sy - 3.6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      // Also mark friendly-occupied buildings within infantry move radius with a clean "ЗАНЯТО" / "OCCUPIED" status pill
+      const scanR = Math.min(6, Math.ceil(sel.ap || 3) + 1);
+      for (let dy = -scanR; dy <= scanR; dy++) {
+        for (let dx = -scanR; dx <= scanR; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) > scanR) continue;
+          const gx = sel.x + dx;
+          const gy = sel.y + dy;
+          if (!isInBounds(state, gx, gy)) continue;
+          const tl = getTile(state, gx, gy);
+          if (!tl || tl.type !== 'building') continue;
+          const occ = getUnitAt(state, gx, gy);
+          if (!occ || !occ.alive || occ.uid === sel.uid || occ.team !== 'player') continue;
+          const bRec = this.renderer3d._buildingCutMap?.get?.(`${gx},${gy}`);
+          const roofLift = bRec ? Math.max(0.65, bRec.currentHeight + 0.35) : 1.95;
+          const ocSp = this.renderer3d.projectTileToScreen(state, gx, gy, roofLift);
+          if (ocSp && ocSp.visible) {
+            const occTxt = t(lang, 'cover.building_occupied');
+            ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+            const pw = Math.ceil(ctx.measureText(occTxt).width + 12);
+            const ph = 16;
+            pushTextPlate({
+              id: `bldg_occ_${gx}_${gy}`,
+              kind: 'building_occupied',
+              priority: 52,
+              zOrder: 16,
+              canHide: true,
+              x: clamp(Math.round(ocSp.x - pw * 0.5), 10, this.viewW - pw - 10),
+              y: Math.round(ocSp.y - ph * 0.5),
+              w: pw,
+              h: ph,
+              alpha: 0.88,
+              radius: 3,
+              lineWidth: 1.1,
+              text: occTxt,
+              bg: 'rgba(24, 30, 40, 0.90)',
+              border: 'rgba(148, 163, 184, 0.72)',
+              fg: '#cbd5e1',
+              font: '700 10px system-ui, -apple-system, sans-serif',
+              stemTo: null
+            });
+          }
+        }
+      }
+    }
+
     // 1a-fpv-range. RC3.8: Isolated crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
     let fpvRangeEdgesDrawn = 0;
     if (
@@ -6563,13 +6739,30 @@ export class Renderer {
             text: line1
           };
           const line2 = t(lang, 'target.hover_lmb_fire');
+          // Infantry / Assault vs Heavy Armor tactical counter hint (zero change to damage formula!)
+          const hovDefUnit = getUnitAt(state, hovAvail.x, hovAvail.y);
+          const hovDefType = hovDefUnit ? (UNIT_TYPES[hovDefUnit.typeId] || getUnitType(hovDefUnit.typeId)) : null;
+          const selUnitDef = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
+          const isInfVsHeavyArmor = Boolean(
+            sel &&
+            hovDefUnit &&
+            hovDefType &&
+            (sel.typeId === 'inf' || sel.typeId === 'ass' || selUnitDef?.warhead === 'small_arms') &&
+            (
+              hovDefUnit.typeId === 'tnk' ||
+              (hovDefType.armor || 0) >= 35 ||
+              ((hovAvail.expectedDamage || 0) <= 12 && (hovDefType.chassis === 'tracked' || hovDefType.chassis === 'wheeled'))
+            )
+          );
+          const line3 = isInfVsHeavyArmor ? t(lang, 'target.armor_counter_hint') : '';
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
           const w1 = ctx.measureText(line1).width;
           ctx.font = '700 11px system-ui, -apple-system, sans-serif';
           const w2 = ctx.measureText(line2).width;
-          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
-          const ch = 40;
-          hoverFireCardSpec = { sp, line1, line2, cw, ch };
+          const w3 = line3 ? ctx.measureText(line3).width : 0;
+          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2, w3) + 22));
+          const ch = line3 ? 58 : 40;
+          hoverFireCardSpec = { sp, line1, line2, line3, cw, ch };
         }
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
@@ -7405,7 +7598,7 @@ export class Renderer {
 
     // Draw Black Hover Fire Card STRICTLY LAST (highest Z-order over all 2D plates & markers!)
     if (hoverFireCardSpec && hoverCardRect) {
-      const { sp, line1, line2 } = hoverFireCardSpec;
+      const { sp, line1, line2, line3 } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
       // Subtle connector stem from card edge to target marker
@@ -7421,7 +7614,7 @@ export class Renderer {
       ctx.fillStyle = 'rgba(14, 10, 17, 0.97)';
       roundRectPath(ctx, cx0, cy0, cw, ch, 6);
       ctx.fill();
-      ctx.strokeStyle = '#fb7185';
+      ctx.strokeStyle = line3 ? '#f59e0b' : '#fb7185';
       ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
@@ -7432,6 +7625,11 @@ export class Renderer {
       ctx.font = '700 11px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#fda4af';
       ctx.fillText(line2, cx0 + 11, cy0 + 23, cw - 20);
+      if (line3) {
+        ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(line3, cx0 + 11, cy0 + 40, cw - 20);
+      }
       ctx.restore();
       drawnPlateRects.push(hoverCardRect);
     }

@@ -230,6 +230,9 @@ export const I18N = {
     'hq.ready': 'Готово ({charges})',
     'hq.cooldown': 'Ждать: {turns} ход.',
     'hq.no_charges': 'Исчерпано',
+    'hq.turn1_recon_badge': '1-Й ХОД • РАЗВЕДКА',
+    'summary.supply_truck_refilled': 'Грузовик снабжения пополнил запас БК ({cur}/{max})',
+    'cover.building_occupied': 'ЗАНЯТО',
 
     // ── Scenarios (7) ──
     'scenario.kyiv_highway_2022.name': 'Северный рубеж: Трасса на Киев (Весна 2022)',
@@ -1984,6 +1987,7 @@ export const I18N = {
     'target.blocked_ammo': 'НЕТ БК',
     'target.hover_fire_stats': 'Урон ~{dmg} • Точн. {hit}% • Укр. {cov}%',
     'target.hover_lmb_fire': 'ЛКМ — МГНОВЕННЫЙ ОГОНЬ!',
+    'target.armor_counter_hint': 'Броня: нужен ПТРК / FPV / танк',
     'fpv3d.bda_veh_killed': 'ДЕТОНАЦИЯ БК — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_inf_killed': 'ПРЯМОЕ ПОПАДАНИЕ — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_hit_suppressed': 'ПОПАДАНИЕ (-{dmg} HP) • ЦЕЛЬ ПОДАВЛЕНА',
@@ -2522,6 +2526,9 @@ export const I18N = {
     'hq.ready': 'Ready ({charges})',
     'hq.cooldown': 'Wait: {turns}t',
     'hq.no_charges': 'Depleted',
+    'hq.turn1_recon_badge': 'TURN 1 • RECON',
+    'summary.supply_truck_refilled': 'Supply truck replenished ammo reserves ({cur}/{max})',
+    'cover.building_occupied': 'OCCUPIED',
 
     // ── Scenarios (7) ──
     'scenario.kyiv_highway_2022.name': 'Northern Frontier: Highway to Kyiv (Spring 2022)',
@@ -4276,6 +4283,7 @@ export const I18N = {
     'target.blocked_ammo': 'NO AMMO',
     'target.hover_fire_stats': 'Dmg ~{dmg} • Hit {hit}% • Cover {cov}%',
     'target.hover_lmb_fire': 'LMB — INSTANT FIRE!',
+    'target.armor_counter_hint': 'Armor: use ATGM / FPV / tank',
     'fpv3d.bda_veh_killed': 'AMMO COOK-OFF — TARGET DESTROYED',
     'fpv3d.bda_inf_killed': 'DIRECT HIT — TARGET DESTROYED',
     'fpv3d.bda_hit_suppressed': 'HIT (-{dmg} HP) • TARGET SUPPRESSED',

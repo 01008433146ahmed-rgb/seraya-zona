@@ -2708,7 +2708,14 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (truckUnit.ap < GAME_CONSTANTS.RESUPPLY_AP_COST) {
     return fail('hud.mode_resupply');
   }
-  const remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  const isEasySupply = state?.operationDifficulty === 'advantage' || state?.aiDifficulty === 'easy';
+  const maxPool = Math.max(1, truckUnit.maxSupplyPool ?? truckUnit.maxResupplyCharges ?? GAME_CONSTANTS.SUPPLY_TRUCK_POOL ?? 6);
+  let remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  if (isEasySupply && typeof remPool === 'number' && remPool <= 0) {
+    remPool = maxPool;
+    truckUnit.supplyPool = maxPool;
+    truckUnit.resupplyCharges = maxPool;
+  }
   if (typeof remPool === 'number' && remPool <= 0) {
     return fail('hud.no_ammo');
   }
@@ -2806,7 +2813,14 @@ export function resupplyArea(state, truckUnit, opts = {}) {
   if ((truckUnit.ap || 0) < apCost) {
     return empty('hud.mode_resupply');
   }
-  const remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  const isEasySupply = state?.operationDifficulty === 'advantage' || state?.aiDifficulty === 'easy';
+  const maxPool = Math.max(1, truckUnit.maxSupplyPool ?? truckUnit.maxResupplyCharges ?? GAME_CONSTANTS.SUPPLY_TRUCK_POOL ?? 6);
+  let remPool = truckUnit.supplyPool ?? truckUnit.resupplyCharges;
+  if (isEasySupply && typeof remPool === 'number' && remPool <= 0) {
+    remPool = maxPool;
+    truckUnit.supplyPool = maxPool;
+    truckUnit.resupplyCharges = maxPool;
+  }
   if (typeof remPool === 'number' && remPool <= 0) {
     return empty('hud.no_ammo');
   }
@@ -3688,8 +3702,50 @@ export function startTeamTurn(state, team) {
   state.lastTurnDamageEvents = [];
 
   const teamUnits = getAliveUnits(state, team);
+  const teamHqForSupply = teamUnits.find((u) => u.typeId === 'hq_bunker' && u.alive);
+  const teamSupplyNodes = (state.supplyNodes || []).filter((n) => n && n.team === team);
+  const isEasySupplyTurn = state.operationDifficulty === 'advantage' || state.aiDifficulty === 'easy';
+  const isHardSupplyTurn = state.operationDifficulty === 'minority' || state.aiDifficulty === 'hard';
   for (const unit of teamUnits) {
     const uType = getUnitType(unit.typeId);
+
+    // Prevent long-battle ammo softlocks (Turn 18+):
+    // - Easy ('advantage' / 'easy'): supply truck automatically restores full pool every turn.
+    // - Medium / Hard: full instant reload near friendly HQ or supply node; steady logistics cycle otherwise.
+    if (unit.typeId === 'supply_truck' && (state.turn || 1) > 1) {
+      const maxPool = Math.max(1, unit.maxSupplyPool ?? unit.maxResupplyCharges ?? GAME_CONSTANTS.SUPPLY_TRUCK_POOL ?? 6);
+      const curPool = Math.max(0, unit.supplyPool ?? unit.resupplyCharges ?? 0);
+      if (curPool < maxPool) {
+        let nextPool = curPool;
+        if (isEasySupplyTurn) {
+          nextPool = maxPool;
+        } else {
+          const hqRad = GAME_CONSTANTS.HQ_SUPPLY_RADIUS || 5;
+          const nearHq = Boolean(teamHqForSupply && manhattanDist(unit.x, unit.y, teamHqForSupply.x, teamHqForSupply.y) <= hqRad);
+          const nearNode = teamSupplyNodes.some((n) => manhattanDist(unit.x, unit.y, n.x, n.y) <= 3);
+          if (nearHq || nearNode) {
+            nextPool = maxPool;
+          } else if (unit.inSupply) {
+            nextPool = Math.min(maxPool, curPool + (isHardSupplyTurn ? 1 : 2));
+          } else if ((state.turn || 1) % 2 === 0) {
+            // Guaranteed logistics trickle even deep in contested sector so player never softlocks without ammo
+            nextPool = Math.min(maxPool, curPool + 1);
+          }
+        }
+        if (nextPool > curPool) {
+          unit.supplyPool = nextPool;
+          unit.resupplyCharges = nextPool;
+          if (curPool === 0 && unit.team === 'player') {
+            addSummaryEvent(
+              state,
+              'summary.supply_truck_refilled',
+              { cur: nextPool, max: maxPool },
+              'player'
+            );
+          }
+        }
+      }
+    }
 
     // Golden Hour ("300-e") evacuation check & timer countdown
     if (unit.hasWounded) {

@@ -1289,17 +1289,57 @@ button, select {
   background: var(--bg-elevated);
 }
 
-/* Calm muted idle-ready styling for ALL HQ buttons when simply ready & NOT active */
-.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing) {
+/* Calm muted idle-ready styling for ALL HQ buttons when simply ready & NOT active / NOT Turn-1 CTA */
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
   border-color: rgba(148, 163, 184, 0.34);
   background: linear-gradient(180deg, rgba(22, 30, 40, 0.92), rgba(13, 18, 25, 0.96));
   box-shadow: none;
   animation: none;
 }
 
-.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):hover {
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
   border-color: rgba(218, 178, 72, 0.52);
   background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
+}
+
+/* Turn-1 Spy Satellite prominence: clear golden frame + soft breathing pulse + "1-Й ХОД • РАЗВЕДКА" badge */
+@keyframes hqTurn1GoldPulse {
+  0%, 100% {
+    border-color: rgba(250, 204, 21, 0.88);
+    box-shadow: 0 0 10px rgba(250, 204, 21, 0.28), inset 0 0 8px rgba(250, 204, 21, 0.12);
+  }
+  50% {
+    border-color: #fde047;
+    box-shadow: 0 0 20px rgba(250, 204, 21, 0.56), inset 0 0 14px rgba(250, 204, 21, 0.22);
+  }
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled),
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled) {
+  border: 1.5px solid rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(48, 37, 12, 0.96), rgba(22, 17, 9, 0.98)) !important;
+  animation: hqTurn1GoldPulse 2.1s ease-in-out infinite !important;
+}
+
+.hq-btn.hq-turn1-pulse .hq-btn-name {
+  color: #fef08a !important;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.34);
+}
+
+.hq-turn1-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  margin-bottom: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #facc15, #f59e0b);
+  color: #0b1118;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.42);
 }
 
 /* Crisp golden frame & warm glow strictly while ANY HQ ability is armed or actively executing! */
@@ -1368,8 +1408,8 @@ button, select {
   }
 }
 
-/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked; bright gold highlight ONLY when armed or executing! */
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) {
+/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked / NOT Turn-1 CTA */
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
   position: relative;
   overflow: hidden;
   border-color: rgba(148, 163, 184, 0.34);
@@ -1378,17 +1418,17 @@ button, select {
   animation: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):hover {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
   border-color: rgba(218, 178, 72, 0.55);
   background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) .hq-btn-name {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
   color: #e6edf5;
   text-shadow: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) .hq-hotkey-badge {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-hotkey-badge {
   color: #d4dbe4;
   border-color: rgba(148, 163, 184, 0.42);
   background: rgba(18, 24, 32, 0.92);
@@ -1861,8 +1901,14 @@ button, select {
 }
 
 .roster-row.sel {
-  border-color: var(--amber);
-  background: rgba(224, 168, 54, 0.14);
+  border: 1.5px solid #facc15 !important;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.24), rgba(224, 168, 54, 0.10)) !important;
+  box-shadow: inset 3px 0 0 #facc15, 0 0 10px rgba(250, 204, 21, 0.22);
+}
+
+.roster-row.sel .roster-name {
+  color: #fef08a !important;
+  font-weight: 800 !important;
 }
 
 .roster-row.dead {
