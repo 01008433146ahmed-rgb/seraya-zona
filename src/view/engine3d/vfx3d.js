@@ -68,11 +68,22 @@ export class VfxSystem3D {
   }
 
   addGroundScorch(x, y, z, radius = 1.1) {
+    const targetRad = Math.min(0.86, Math.max(0.42, radius * 0.58));
+    // Deduplicate overlapping scorch marks on the same blast tile so repeated hits never stack into a hard black blotch
+    for (let i = 0; i < this._scorchMarks.length; i++) {
+      const sc = this._scorchMarks[i];
+      if (Math.hypot(sc.x - x, sc.z - z) < 0.58) {
+        sc.radius = Math.min(0.95, Math.max(sc.radius, targetRad * 1.06));
+        sc.alpha = Math.min(0.32, sc.alpha + 0.04);
+        sc.y = Math.max(sc.y, y + 0.074);
+        return;
+      }
+    }
     this._scorchMarks.push({
       x,
-      y: y + 0.042,
+      y: y + 0.074,
       z,
-      radius: Math.min(0.68, radius * 0.50),
+      radius: targetRad,
       rot: this._rnd() * Math.PI * 2,
       alpha: 0.26
     });
@@ -734,17 +745,26 @@ export class VfxSystem3D {
     const alphaRef = { val: 0 };
     const addRef = { val: 0 };
 
-    // 1. Ground Scorch Decals (flat horizontal ragged dark soot patches under explosion craters!)
+    // 1. Ground Scorch Decals (3-layer concentric soft radial soot gradient — smooth alpha falloff to edges, ZERO black squares!)
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      const rad = sc.radius;
-      const c = Math.cos(sc.rot) * rad;
-      const s = Math.sin(sc.rot) * rad;
-      const p0 = [sc.x - c + s, sc.y, sc.z - s - c];
-      const p1 = [sc.x + c + s, sc.y, sc.z + s - c];
-      const p2 = [sc.x + c - s, sc.y, sc.z + s + c];
-      const p3 = [sc.x - c - s, sc.y, sc.z - s + c];
-      this._writeQuad(this._alphaData, alphaRef, p0, p1, p2, p3, QUAD_UV[0], 0.04, 0.035, 0.03, sc.alpha);
+      const layers = [
+        { scale: 1.52, rotOff: 0.0,  yOff: 0.000, col: [0.11, 0.10, 0.09], aMul: 0.34 },
+        { scale: 0.98, rotOff: 0.85, yOff: 0.004, col: [0.08, 0.075, 0.07], aMul: 0.54 },
+        { scale: 0.52, rotOff: 1.72, yOff: 0.008, col: [0.06, 0.055, 0.05], aMul: 0.68 }
+      ];
+      for (let li = 0; li < layers.length; li++) {
+        const L = layers[li];
+        const rad = sc.radius * L.scale;
+        const c = Math.cos(sc.rot + L.rotOff) * rad;
+        const s = Math.sin(sc.rot + L.rotOff) * rad;
+        const ly = sc.y + L.yOff;
+        const p0 = [sc.x - c + s, ly, sc.z - s - c];
+        const p1 = [sc.x + c + s, ly, sc.z + s - c];
+        const p2 = [sc.x + c - s, ly, sc.z + s + c];
+        const p3 = [sc.x - c - s, ly, sc.z - s + c];
+        this._writeQuad(this._alphaData, alphaRef, p0, p1, p2, p3, QUAD_UV[0], L.col[0], L.col[1], L.col[2], sc.alpha * L.aMul);
+      }
     }
 
     // 2. Step & Emit All Live Physics Particles

@@ -3589,10 +3589,6 @@ export class Renderer {
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
-        this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
-          warhead: ev.warhead,
-          spriteType: ev.spriteType
-        });
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -3601,8 +3597,16 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
-        const dur = isBomberDrop ? 1480 : isDrone ? 1550 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
-        projectileEndMs = Math.max(projectileEndMs, dur);
+        const preFireDelayMs = Number(
+          this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
+            warhead: ev.warhead,
+            spriteType: ev.spriteType,
+            team: ev.team,
+            flightDurationMs: isDrone ? 2450 : undefined
+          })
+        ) || 0;
+        const dur = isBomberDrop ? 1480 : isDrone ? 2450 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
+        projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
         this.animations.push({
           kind: isBomberDrop ? 'bomber_drop' : isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
           spriteType: ev.spriteType || 'inf',
@@ -3611,7 +3615,7 @@ export class Renderer {
           fromY: ev.fromY ?? ev.toY,
           toX: ev.toX,
           toY: ev.toY,
-          elapsed: 0,
+          elapsed: -preFireDelayMs,
           duration: dur,
           blocking: !isDrone && !isBomberDrop
         });
@@ -3625,7 +3629,7 @@ export class Renderer {
             toX: ev.toX,
             toY: ev.toY,
             heavy: isHeavy,
-            elapsed: 0,
+            elapsed: -preFireDelayMs,
             duration: isArc || isMissile ? 220 : 155,
             blocking: false
           });
@@ -3641,21 +3645,22 @@ export class Renderer {
             gy: ev.fromY,
             rx: -(sx / len) * mag,
             ry: -(sy / len) * mag,
-            elapsed: 0,
+            elapsed: -preFireDelayMs,
             duration: isHeavy ? 210 : 140
           });
         }
       } else if (ev.type === 'explosion') {
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
+          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
           this.animations.push({
             kind: 'delayed_explosion',
             x: ev.x,
             y: ev.y,
             scale: ev.scale || 1,
             elapsed: 0,
-            delay: projectileEndMs > 0 ? projectileEndMs * 0.85 : 0,
+            delay: expDelayMs,
             duration: 100,
             triggered: false,
             blocking: true
@@ -3671,7 +3676,8 @@ export class Renderer {
           rep?.attackerSprite === 'fpv_fiber'
         );
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle');
+          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', killDelayMs);
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
         const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
@@ -7043,6 +7049,103 @@ export class Renderer {
       }
     }
 
+    // 2b. Live Moving 3D FPV Drone Tactical Trajectory & Projected Marker (synced with 3D PiP!)
+    const activeFpvs = this.renderer3d?.getActiveFpvFlights?.();
+    if (Array.isArray(activeFpvs) && activeFpvs.length > 0 && this.renderer3d?.camera?.projectToScreen) {
+      const cam = this.renderer3d.camera;
+      const vw = this.renderer3d.viewW || this.viewW;
+      const vh = this.renderer3d.viewH || this.viewH;
+      for (const fl of activeFpvs) {
+        const col = fl.isFiber ? '#38bdf8' : '#fb923c';
+        const glowCol = fl.isFiber ? 'rgba(56, 189, 248, 0.36)' : 'rgba(251, 146, 60, 0.36)';
+        const projPts = [];
+        if (Array.isArray(fl.pathPts)) {
+          for (const pt of fl.pathPts) {
+            const sp = cam.projectToScreen(pt[0], pt[1], pt[2], vw, vh);
+            if (sp && sp.visible) projPts.push(sp);
+          }
+        }
+        const droneSp = cam.projectToScreen(fl.wx, fl.wy, fl.wz, vw, vh);
+        ctx.save();
+        if (projPts.length >= 2) {
+          // Full dashed curved flight trajectory from operator to target
+          ctx.setLineDash([7, 5]);
+          ctx.lineDashOffset = -(timeSec * 36);
+          ctx.strokeStyle = glowCol;
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(projPts[0].x, projPts[0].y);
+          for (let pi = 1; pi < projPts.length; pi++) ctx.lineTo(projPts[pi].x, projPts[pi].y);
+          ctx.stroke();
+
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          ctx.moveTo(projPts[0].x, projPts[0].y);
+          for (let pi = 1; pi < projPts.length; pi++) ctx.lineTo(projPts[pi].x, projPts[pi].y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Target impact lock ring at destination
+          const endSp = projPts[projPts.length - 1];
+          const tgtR = 9 + Math.sin(timeSec * 12) * 2.0;
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(endSp.x, endSp.y, tgtR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (droneSp && droneSp.visible) {
+          const dx = droneSp.x;
+          const dy = droneSp.y;
+          const pulse = 1 + 0.14 * Math.sin(timeSec * 16);
+          // Outer tactical diamond reticle tracking the moving 3D quadcopter
+          ctx.fillStyle = glowCol;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 15 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(dx, dy - 12);
+          ctx.lineTo(dx + 12, dy);
+          ctx.lineTo(dx, dy + 12);
+          ctx.lineTo(dx - 12, dy);
+          ctx.closePath();
+          ctx.stroke();
+
+          // Quadcopter X-arms icon inside reticle
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(dx - 5.5, dy - 5.5);
+          ctx.lineTo(dx + 5.5, dy + 5.5);
+          ctx.moveTo(dx + 5.5, dy - 5.5);
+          ctx.lineTo(dx - 5.5, dy + 5.5);
+          ctx.stroke();
+
+          // Crisp compact tag above the flying drone
+          const tag = fl.isFiber ? (lang === 'ru' ? 'FPV ОПТ' : 'FPV FIBER') : 'FPV';
+          ctx.font = 'bold 11px Consolas, monospace';
+          const tw = ctx.measureText(tag).width + 12;
+          const tx = dx - tw * 0.5;
+          const ty = dy - 31;
+          ctx.fillStyle = 'rgba(7, 12, 20, 0.88)';
+          roundRectPath(ctx, tx, ty, tw, 17, 4);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, dx, ty + 8.8);
+        }
+        ctx.restore();
+      }
+    }
+
     // 2c. War-Correspondent Reportage Camera Indicator (`StoryMoveCam`)
     if (this.isStoryMoveCamActive()) {
       const recTxt = t(lang, 'story.cam_badge');
@@ -8101,10 +8204,23 @@ export class Renderer {
           ctx.fill();
         }
         if (tile.scorched && type !== 'water' && type !== 'crater') {
-          ctx.fillStyle = isFlir ? 'rgba(10, 12, 16, 0.36)' : 'rgba(14, 11, 9, 0.44)';
+          ctx.save();
+          ctx.scale(1, 0.48);
+          const scGrad = ctx.createRadialGradient(0, 2, 1.5, 0, 2, 14);
+          if (isFlir) {
+            scGrad.addColorStop(0, 'rgba(12, 16, 20, 0.34)');
+            scGrad.addColorStop(0.55, 'rgba(12, 16, 20, 0.16)');
+            scGrad.addColorStop(1, 'rgba(12, 16, 20, 0)');
+          } else {
+            scGrad.addColorStop(0, 'rgba(18, 15, 13, 0.36)');
+            scGrad.addColorStop(0.55, 'rgba(20, 17, 14, 0.16)');
+            scGrad.addColorStop(1, 'rgba(20, 17, 14, 0)');
+          }
+          ctx.fillStyle = scGrad;
           ctx.beginPath();
-          ctx.ellipse(0, 1, 12, 5.8, 0, 0, Math.PI * 2);
+          ctx.arc(0, 2, 14, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
         }
 
         // Ultra-subtle muted tactical grid (preserves seamless diorama canvas + cover legibility)

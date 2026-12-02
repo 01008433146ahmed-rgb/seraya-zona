@@ -1437,6 +1437,7 @@ export function resolveAttack(state, attacker, tx, ty) {
 
   events.push({
     type: 'projectile',
+    attackerId: attacker.uid,
     warhead: unitType.warhead,
     animType: warhead.animType,
     spriteType: unitType.spriteType,

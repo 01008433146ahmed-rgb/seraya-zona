@@ -5100,11 +5100,15 @@ export class GameLoop {
     const matchSessionAtShot = this._matchSession;
     const isFpvStrike = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
     let impactDelivered = false;
+    let syncedFpvLaunched1 = false;
     const deliverCombatImpact = (meta = null) => {
       if (impactDelivered || this._matchSession !== matchSessionAtShot || !this.state) return;
       impactDelivered = true;
       if (use3dPip1) {
         this._flushDemo3dPreStrikeGhosts();
+      }
+      if (syncedFpvLaunched1) {
+        this.renderer?.renderer3d?.finishSyncedFpvFlights?.(pending.tx, pending.ty);
       }
       if (artBoost) {
         this.renderer?.spawnFloatingText(
@@ -5118,7 +5122,10 @@ export class GameLoop {
       this._triggerTerrainCollapses(res?.terrainChanges);
       if (res?.events?.length) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
-        this.renderer?.spawnCombatEvents(res.events, this.state.lang);
+        const evsToSpawn = syncedFpvLaunched1
+          ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
+          : res.events;
+        this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang);
       }
       if (use3dPip1) {
         this._playDemo3dImpactAudio(def, res, hitPan, meta);
@@ -5152,6 +5159,17 @@ export class GameLoop {
       onImpact: deliverCombatImpact
     });
     const usedDemo3dPip = Boolean(pipSpec1?._usedDemo3dPip);
+    if (usedDemo3dPip && (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber')) {
+      const pipImpactMs = Math.max(1400, Math.round(((this._demo3dCtrl?.lastImpactSec || 2.85) * 1000)));
+      syncedFpvLaunched1 = true;
+      this.renderer?.renderer3d?.recordUnitFire(attacker.uid, attacker.x, attacker.y, pending.tx, pending.ty, {
+        spriteType: attacker.typeId,
+        warhead: def?.warhead,
+        team: attacker.team,
+        flightDurationMs: pipImpactMs,
+        syncedWithPip: true
+      });
+    }
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv),
       preStrikeDelayMs: usedDemo3dPip ? 3200 : undefined
@@ -6113,13 +6131,20 @@ export class GameLoop {
             } else {
               soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
             }
+            if (syncedFpvLaunched2) {
+              this.renderer?.renderer3d?.finishSyncedFpvFlights?.(x, y);
+            }
             this._triggerTerrainCollapses(res?.terrainChanges);
             if (res?.events?.length) {
               this._enrichDamageEvents(res.events, su, targetEnemy);
-              this.renderer?.spawnCombatEvents(res.events, lang);
+              const evsToSpawn2 = syncedFpvLaunched2
+                ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
+                : res.events;
+              this.renderer?.spawnCombatEvents(evsToSpawn2, lang);
             }
             this.ui.updateHud(this.state, this.uiState);
           };
+          let syncedFpvLaunched2 = false;
           const pipSpec2 = this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy, {
             onFire: use3dPip2
               ? () => {
@@ -6131,6 +6156,17 @@ export class GameLoop {
             onImpact: deliverMapImpact2
           });
           const usedDemo3d2 = Boolean(pipSpec2?._usedDemo3dPip);
+          if (usedDemo3d2 && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
+            const pipImpactMs2 = Math.max(1400, Math.round(((this._demo3dCtrl?.lastImpactSec || 2.85) * 1000)));
+            syncedFpvLaunched2 = true;
+            this.renderer?.renderer3d?.recordUnitFire(su.uid, su.x, su.y, x, y, {
+              spriteType: su.typeId,
+              warhead: suDef?.warhead,
+              team: su.team,
+              flightDurationMs: pipImpactMs2,
+              syncedWithPip: true
+            });
+          }
           this._triggerDuelOrSnapshot(su, preSnap, res, x, y, {
             handledByInWorldFpv: Boolean(pipSpec2?._usedInWorldFpv),
             preStrikeDelayMs: usedDemo3d2 ? 3200 : undefined

@@ -823,39 +823,26 @@ function addTrench3D(mb, cx, baseY, cz, pal) {
 }
 
 function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
-  // Irregular jagged blast crater seated inside the depressed heightmap:
-  // NO flat smooth circles — layered uneven scorch crust, jagged berm clods & glowing embers.
-  const pit = [0.058, 0.052, 0.048];
-  const ash = [0.13, 0.12, 0.11];
-  const clodCol = shadeCol(pal?.grass || [0.22, 0.25, 0.17], 0.42);
+  // Organic blast crater seated inside the smoothly depressed heightmap:
+  // ZERO hard dark rectangular pit slabs — soft radial soot decal is handled by VFX alpha gradient,
+  // while 3D geometry adds only natural jagged earthen rim clods & scattered rubble.
+  const clodCol = shadeCol(pal?.dirt || pal?.grass || [0.24, 0.23, 0.19], 0.72);
+  const rubbleCol = [0.28, 0.27, 0.25];
   const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233)) * 43758.5453;
   const seed = h - Math.floor(h);
-  // 3 asymmetrical overlapping charred pit slabs instead of a round disc
-  for (let i = 0; i < 3; i++) {
-    const a = seed * 6.28 + i * 2.09;
-    const ox = Math.cos(a) * 0.14;
-    const oz = Math.sin(a) * 0.14;
-    const w = 0.54 + ((i * 37 + seed * 19) % 10) * 0.028;
-    const d = 0.42 + ((i * 53 + seed * 23) % 10) * 0.026;
-    mb.addBox(cx + ox, baseY + 0.015 + i * 0.004, cz + oz, w, 0.036, d, i === 1 ? ash : pit, {
-      rotY: a * 0.75 + 0.3,
-      spec: 0.05,
-      heat: 0.28
-    });
-  }
   // Ragged earth/rubble rim clods around uneven blast radius
-  const rimCount = 8;
+  const rimCount = 9;
   for (let i = 0; i < rimCount; i++) {
     const frac = (i + 0.35 * Math.sin(i * 3.1 + seed * 9.0)) / rimCount;
     const ang = frac * Math.PI * 2.0 + seed * 1.9;
-    const r = 0.40 + 0.15 * Math.abs(Math.sin(i * 4.7 + seed * 11.3));
-    const rw = 0.18 + 0.12 * Math.abs(Math.cos(i * 2.9 + seed * 7.1));
-    const rh = 0.075 + 0.065 * Math.abs(Math.sin(i * 5.3 + seed * 5.7));
-    const rd = 0.14 + 0.09 * Math.abs(Math.sin(i * 6.1 + seed * 3.3));
-    const col = i % 3 === 0 ? [0.22, 0.21, 0.20] : shadeCol(clodCol, 0.78 + (i % 3) * 0.14);
+    const r = 0.42 + 0.15 * Math.abs(Math.sin(i * 4.7 + seed * 11.3));
+    const rw = 0.17 + 0.11 * Math.abs(Math.cos(i * 2.9 + seed * 7.1));
+    const rh = 0.065 + 0.055 * Math.abs(Math.sin(i * 5.3 + seed * 5.7));
+    const rd = 0.13 + 0.08 * Math.abs(Math.sin(i * 6.1 + seed * 3.3));
+    const col = i % 3 === 0 ? rubbleCol : shadeCol(clodCol, 0.82 + (i % 3) * 0.12);
     mb.addBox(
       cx + Math.cos(ang) * r,
-      baseY + rh * 0.42,
+      baseY + rh * 0.38,
       cz + Math.sin(ang) * r,
       rw,
       rh,
@@ -866,21 +853,10 @@ function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
         rotX: 0.16 * Math.sin(i * 2.3),
         rotZ: 0.18 * Math.cos(i * 1.7),
         spec: 0.06,
-        heat: 0.12
+        heat: 0.10
       }
     );
   }
-  // Two asymmetric charred ash/slag pockets inside the crater (ZERO permanent orange glow patches!)
-  mb.addBox(cx + 0.06, baseY + 0.032, cz - 0.04, 0.18, 0.024, 0.14, [0.13, 0.12, 0.11], {
-    rotY: seed * 3.1,
-    spec: 0.06,
-    heat: 0.18
-  });
-  mb.addBox(cx - 0.11, baseY + 0.028, cz + 0.08, 0.12, 0.020, 0.10, [0.10, 0.095, 0.09], {
-    rotY: seed * 5.4,
-    spec: 0.05,
-    heat: 0.14
-  });
   if (fireAnchors) {
     fireAnchors.push({ x: cx, y: baseY + 0.20, z: cz, intensity: 0.42, smoke: true });
   }
@@ -1103,7 +1079,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const vHash = 0.90 + (((gx * 73 + gy * 151 + rngBase) & 255) / 255) * 0.20;
     if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return pal.mudBank;
     if (tType === 'road') return isOpenSector ? shadeCol(pal.dirt, 1.08) : pal.road;
-    if (tType === 'crater') return shadeCol(pal.dirt, 0.56);
+    if (tType === 'crater') return shadeCol(pal.dirt, 0.84);
     if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol(pal.dirt, vHash * 0.92);
     if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') {
       return isOpenSector ? shadeCol(pal.dirt, 0.98) : [0.22, 0.23, 0.24];
@@ -1192,14 +1168,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const localU = fx - Math.floor(fx);
           const localV = fz - Math.floor(fz);
           const dc = Math.hypot(localU - 0.5, localV - 0.5);
-          if (dc < 0.36) {
-            h -= 0.22 * (1 - dc / 0.36);
-            cr *= 0.64; cg *= 0.62; cb *= 0.60;
+          const fall = Math.max(0, Math.min(1, 1 - dc / 0.48));
+          const sm = fall * fall * (3 - 2 * fall);
+          if (sm > 0.01) {
+            h -= 0.18 * sm;
+            const darken = 1.0 - 0.28 * sm;
+            cr *= darken; cg *= darken; cb *= darken;
           } else {
-            h += 0.08;
-            cr = cr * 0.55 + pal.dirt[0] * 0.45;
-            cg = cg * 0.55 + pal.dirt[1] * 0.45;
-            cb = cb * 0.55 + pal.dirt[2] * 0.45;
+            const rimFall = Math.max(0, Math.min(1, 1 - Math.abs(dc - 0.52) / 0.18));
+            h += 0.045 * rimFall;
+            const blend = 0.22 * rimFall;
+            cr = cr * (1 - blend) + pal.dirt[0] * blend;
+            cg = cg * (1 - blend) + pal.dirt[1] * blend;
+            cb = cb * (1 - blend) + pal.dirt[2] * blend;
           }
         }
         if (hasTrench && !isEdgeX && !isEdgeZ) {

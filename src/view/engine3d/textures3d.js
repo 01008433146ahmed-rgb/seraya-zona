@@ -522,16 +522,19 @@ function buildVfxAtlas512() {
       const u = x / Q, v = y / Q;
       const n1 = tileFbm(u, v, 5, 4, 911);
       const n2 = tileFbm(u, v, 12, 3, 947);
-      const edge = dist + (n1 - 0.5) * 0.55 + (n2 - 0.5) * 0.22;
-      const a = clamp01(1.0 - Math.max(0, (edge - 0.24) / 0.64));
+      const edge = dist + (n1 - 0.5) * 0.44 + (n2 - 0.5) * 0.18;
+      const a = clamp01(1.0 - Math.max(0, (edge - 0.20) / 0.62));
       const softA = a * a * (3 - 2 * a);
+      // Strict circular radial alpha fadeout well before quad border so decals & puffs NEVER show square edges
+      const radFade = clamp01(1.0 - Math.max(0, (dist - 0.34) / 0.56));
+      const cleanA = softA * radFade * radFade;
       // Subtle top-lit volumetric shading baked into the smoke sprite so puffs look 3D!
       const shade = clamp01(0.62 - ny * 0.22 + (n1 - 0.45) * 0.42);
       const idx = (y * S + x) * 4;
       data[idx]     = clampByte(shade * 255);
       data[idx + 1] = clampByte(shade * 252);
       data[idx + 2] = clampByte(shade * 248);
-      data[idx + 3] = clampByte(softA * 245);
+      data[idx + 3] = clampByte(cleanA * 245);
     }
   }
 

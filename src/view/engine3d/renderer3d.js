@@ -192,11 +192,13 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
+    this._unitTurretSlew = new Map(); // uid -> { fromYaw, toYaw, elapsed, duration } pre-fire turret rotation
     this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
     this._unitFacingYaw = new Map(); // uid -> current hull/squad heading yaw
     this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
+    this._activeFpvFlights = []; // Live world-space FPV drone flights projected to 2D tactical HUD
     this._trackRuts3D = []; // Persistent 3D mud track ruts behind vehicles
     this._supplyBursts = []; // Animated 3D resupply ammo crate drops
     this._supplyArcs3D = []; // Tact 5 sky-blue parabolic resupply arcs (+БК 1/2, 2/2)
@@ -565,11 +567,13 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
+    this._unitTurretSlew.clear();
     this._unitAimLock.clear();
     this._unitFacingYaw.clear();
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
+    this._activeFpvFlights = [];
     this._trackRuts3D = [];
     this._supplyBursts = [];
     this._supplyArcs3D = [];
@@ -1111,14 +1115,73 @@ export class Renderer3D {
     return { hullYaw, aimYaw, turretYaw, locked };
   }
 
+  getActiveFpvFlights() {
+    return this._activeFpvFlights || [];
+  }
+
+  finishSyncedFpvFlights(toX = null, toY = null) {
+    if (!Array.isArray(this._fx3d) || !this._fx3d.length) return;
+    this._fx3d = this._fx3d.filter((fx) => {
+      if (!fx || fx.kind !== 'fpv_dive' || !fx.syncedWithPip) return true;
+      if (toX != null && toY != null && (fx.toX !== toX || fx.toY !== toY)) return true;
+      return false;
+    });
+    this._activeFpvFlights = (this._activeFpvFlights || []).filter((f) => {
+      if (toX != null && toY != null && (f.toX !== toX || f.toY !== toY)) return true;
+      return false;
+    });
+  }
+
   recordUnitFire(attackerUid, fromX, fromY, toX, toY, meta = {}) {
-    if (attackerUid != null && fromX != null && toX != null) {
-      const yaw = Math.atan2(-(toY - fromY), toX - fromX);
-      this._unitAimYaw.set(attackerUid, yaw);
-      if (this._unitAimLock.has(attackerUid)) {
-        this._unitAimLock.set(attackerUid, yaw);
+    let uid = attackerUid;
+    if (uid == null && fromX != null && fromY != null && Array.isArray(this._lastState?.units)) {
+      const rx = Math.round(fromX);
+      const ry = Math.round(fromY);
+      const cand = this._lastState.units.find(
+        (u) => u && u.alive && u.x === rx && u.y === ry && (!meta.team || u.team === meta.team)
+      );
+      if (cand) uid = cand.uid;
+    }
+
+    let slewMs = 0;
+    if (uid != null && fromX != null && toX != null) {
+      const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
+      const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(meta.spriteType);
+      if (isTurreted) {
+        const activeSlew = this._unitTurretSlew.get(uid);
+        let curYaw = activeSlew
+          ? activeSlew.curYaw ?? activeSlew.fromYaw
+          : this._unitAimLock.has(uid)
+            ? this._unitAimLock.get(uid)
+            : this._unitAimYaw.has(uid)
+              ? this._unitAimYaw.get(uid)
+              : this._unitFacingYaw.has(uid)
+                ? this._unitFacingYaw.get(uid)
+                : (meta.team === 'enemy' ? Math.PI : 0);
+        let diff = targetYaw - curYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) > 0.06) {
+          slewMs = Math.round(clamp(165 + Math.abs(diff) * 145, 180, 340));
+          this._unitTurretSlew.set(uid, {
+            fromYaw: curYaw,
+            toYaw: targetYaw,
+            curYaw,
+            elapsed: 0,
+            duration: slewMs
+          });
+        } else {
+          this._unitTurretSlew.delete(uid);
+        }
       }
-      this._unitRecoil.set(attackerUid, { amt: meta.spriteType === 'tnk' ? 0.34 : 0.24, age: 0 });
+      this._unitAimYaw.set(uid, targetYaw);
+      if (this._unitAimLock.has(uid)) {
+        this._unitAimLock.set(uid, targetYaw);
+      }
+      this._unitRecoil.set(uid, {
+        amt: meta.spriteType === 'tnk' ? 0.34 : 0.24,
+        age: -slewMs
+      });
     }
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
@@ -1144,7 +1207,7 @@ export class Renderer3D {
             heavy: isHeavy,
             isTankCannon: meta.spriteType === 'tnk' || Boolean(meta.isTankCannon),
             spawnedVfx: false,
-            elapsed: -f * 68,
+            elapsed: -slewMs - f * 68,
             duration: 185
           });
         }
@@ -1159,29 +1222,32 @@ export class Renderer3D {
           toX,
           toY,
           isFiber: meta.spriteType === 'fpv_fiber',
+          syncedWithPip: Boolean(meta.syncedWithPip),
           heavy: isHeavy,
           salvoIdx: s,
           trailAccum: 0,
-          elapsed: -s * salvoDelay,
-          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 760 : kind === 'atgm_missile' ? 560 : 280)
+          elapsed: -slewMs - s * salvoDelay,
+          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 2450 : kind === 'atgm_missile' ? 560 : 280)
         });
       }
     }
+    return slewMs;
   }
 
-  spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false) {
+  spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false, delayMs = 0) {
     this._explosionCount = (this._explosionCount || 0) + 1;
+    const dMs = Math.max(0, Number(delayMs) || 0);
     this._fx3d.push({
       kind: 'explosion',
       gx,
       gy,
       scale,
       turretCookoff,
-      elapsed: 0,
+      elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
     });
     const [wx, , wz] = tileToWorld3D(gx, gy, 0);
-    this._waterSplash = { x: wx, z: wz, elapsed: 0, duration: 1450 };
+    this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -1655,7 +1721,9 @@ export class Renderer3D {
     this._explosionCount = 0;
     this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
+    this._unitTurretSlew.clear();
     this._unitRecoil.clear();
+    this._activeFpvFlights = [];
     this._hitStopRemainingMs = 0;
     this._fpvCam = null;
     this._duelCam = null;
@@ -4121,13 +4189,29 @@ export class Renderer3D {
         }
       }
 
-      // Turret tracking (during Flyover, turrets steadily sweep their fire sector; locked demo aims stay dead-on!)
+      // Turret tracking (during Flyover, turrets steadily sweep their fire sector; locked/slewing fire aims stay dead-on!)
       let turretYaw = stagedPose
         ? Math.sin(timeSec * 0.72 + (u.uid || 1) * 1.4) * 0.24
         : u.entrenched
           ? 0
           : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
-      if (this._unitAimLock.has(u.uid)) {
+      const activeSlew = !stagedPose ? this._unitTurretSlew.get(u.uid) : null;
+      if (activeSlew) {
+        activeSlew.elapsed += dtMs;
+        const sp = clamp(activeSlew.elapsed / Math.max(1, activeSlew.duration), 0, 1);
+        const ease = 1 - Math.pow(1 - sp, 3);
+        let diff = activeSlew.toYaw - activeSlew.fromYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const curWorldYaw = activeSlew.fromYaw + diff * ease;
+        activeSlew.curYaw = curWorldYaw;
+        turretYaw = curWorldYaw - baseYaw;
+        marchTurretSweep = 0;
+        if (sp >= 1) {
+          this._unitTurretSlew.delete(u.uid);
+          this._unitAimYaw.set(u.uid, activeSlew.toYaw);
+        }
+      } else if (this._unitAimLock.has(u.uid)) {
         const lockedYaw = this._unitAimLock.get(u.uid);
         this._unitAimYaw.set(u.uid, lockedYaw);
         turretYaw = lockedYaw - baseYaw;
@@ -4158,7 +4242,7 @@ export class Renderer3D {
       if (recState) {
         recState.age += dtMs;
         if (recState.age > 340) this._unitRecoil.delete(u.uid);
-        else recoil = recState.amt * (1 - recState.age / 340);
+        else if (recState.age >= 0) recoil = recState.amt * (1 - recState.age / 340);
       }
 
       const airLift =
@@ -4175,8 +4259,8 @@ export class Renderer3D {
         !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.hasWreck)
       );
       const recoilRec = this._unitRecoil.get(u.uid);
-      const recoilKickPitch = recoilRec && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'art')
-        ? recoilRec.amt * 0.34
+      const recoilKickPitch = recoilRec && recoilRec.age >= 0 && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'art')
+        ? recoilRec.amt * (1 - recoilRec.age / 340) * 0.34
         : 0;
 
       // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!
@@ -4465,7 +4549,7 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: wreckScars, tint: [0.16, 0.15, 0.15] });
+          unitDrawCalls.push({ buf, model, scars: wreckScars, tint: [0.38, 0.35, 0.32] });
           shadowDrawList.push({ buf, model });
         }
         // Light grey smoke drift + brief 1.2s detonation fadeout (0 eternal orange circles or glowing scars!)
@@ -5764,6 +5848,7 @@ export class Renderer3D {
   }
 
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
+    this._activeFpvFlights = [];
     if (!this._fx3d.length) return;
     const gl = this.gl;
     const fpvMesh = this.cache._map.get('prim:fpv_mini');
@@ -5847,28 +5932,57 @@ export class Renderer3D {
         const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : fx.kind === 'atgm_missile' ? 0.16 : 0.08)));
 
         if (fx.kind === 'fpv_dive') {
-          // Real slim matte-carbon FPV quadcopter diving toward target (ZERO yellow tint!)
+          // Clearly visible 3D FPV quadcopter diving toward target + luminous flight trail synced with 3D PiP!
           if (fpvMesh) {
             const yaw = Math.atan2(-(pz - tz), px - tx);
             const pitch = Math.atan2(py - ty, Math.max(0.05, Math.hypot(px - tx, pz - tz)));
             this._bindPbrAttribs(P, fpvMesh);
-            const mod = mat4TRS(px, py, pz, 0, yaw, pitch, 0.92, 0.92, 0.92);
+            const mod = mat4TRS(px, py, pz, 0, yaw, pitch, 1.68, 1.68, 1.68);
             mat4Mul(this.camera.vpMat, mod, mvp);
             gl.uniformMatrix4fv(P.u.uModel, false, mod);
             gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-            gl.uniform1f(P.u.uEmissive, 0.04);
-            gl.uniform3f(P.u.uTint, 0.92, 0.94, 0.96);
+            gl.uniform1f(P.u.uEmissive, 0.34);
+            gl.uniform3f(P.u.uTint, 0.96, 0.98, 1.0);
             gl.drawArrays(gl.TRIANGLES, 0, fpvMesh.count);
           }
-          // Thin translucent optical-fiber thread trailing back to operator dugout for fpv_fiber!
-          if (fx.isFiber && this.vfx) {
-            const segs = 6;
+          // Glowing flight trail along the full flown path + bright slipstream core + beacon
+          if (this.vfx) {
+            const segs = 12;
+            const trR = fx.isFiber ? 0.24 : 1.0;
+            const trG = fx.isFiber ? 0.88 : 0.60;
+            const trB = fx.isFiber ? 1.0  : 0.18;
             for (let k = 0; k < segs; k++) {
               const a = ptAt((p * k) / segs);
               const b = ptAt((p * (k + 1)) / segs);
-              this.vfx.emitFrameRibbon(a[0], a[1], a[2], b[0], b[1], b[2], 0.022, 0.55, 0.92, 1.0, 0.55, true);
+              const tailFade = 0.35 + 0.65 * ((k + 1) / segs);
+              this.vfx.emitFrameRibbon(a[0], a[1], a[2], b[0], b[1], b[2], 0.088, trR, trG, trB, 0.82 * tailFade, true);
+            }
+            const [sx0, sy0, sz0] = ptAt(Math.max(0, p - 0.18));
+            this.vfx.emitFrameRibbon(sx0, sy0, sz0, px, py, pz, 0.135, 0.92, 0.97, 1.0, 0.94, true);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.56, 2, trR, trG, trB, 0.92, timeSec * 10, true);
+            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+            if (fx.trailAccum >= 45) {
+              fx.trailAccum = 0;
+              this.vfx.spawnRocketTrailPuff(px, py, pz, false);
             }
           }
+          // Export live 3D drone position & full curved path for crisp 2D projected HUD dotted trajectory + moving reticle
+          const pathPts = [];
+          for (let k = 0; k <= 14; k++) {
+            pathPts.push(ptAt(k / 14));
+          }
+          this._activeFpvFlights.push({
+            wx: px,
+            wy: py,
+            wz: pz,
+            fromX: fx.fromX,
+            fromY: fx.fromY,
+            toX: fx.toX,
+            toY: fx.toY,
+            isFiber: Boolean(fx.isFiber),
+            progress: p,
+            pathPts
+          });
         } else if (fx.kind === 'atgm_missile') {
           // Low flat Kornet ATGM missile body + bright rocket flare + dense white-grey smoke cord straight down the street!
           if (rocketMesh) {
