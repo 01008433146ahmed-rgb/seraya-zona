@@ -3780,12 +3780,25 @@ export class UIManager {
     if (isForestStealthMini) {
       miniParts.push(t(lang, 'pill.forest_stealth'));
     }
+    const killsCount = u.kills || 0;
+    const isVeteran = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+    if (u.team === 'player' && !def.staticObj) {
+      miniParts.push(t(lang, 'squad.kills_short', { count: killsCount }));
+    }
+    const csRaw = u.callsignKey
+      ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
+      : '';
+    const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
+    const csHtml = csQuoted ? `<span class="insp-callsign">${csQuoted}</span> ` : '';
+    const vetBadgeHtml = isVeteran
+      ? ` <span class="insp-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★ ${t(lang, 'squad.veteran_badge')}</span>`
+      : '';
 
     box.innerHTML = `
       <div class="ttx-head-row">
         <canvas class="ttx-thumb" width="34" height="26"></canvas>
         <div class="ttx-unit-meta">
-          <div class="ttx-unit-name">${t(lang, def.nameKey)}</div>
+          <div class="ttx-unit-name">${csHtml}${t(lang, def.nameKey)}${vetBadgeHtml}</div>
           <div class="ttx-unit-mini">${miniParts.join(' · ')}</div>
         </div>
         <button type="button" class="btn-toggle-ttx${this._ttxOpen ? ' is-open' : ''}" id="btn-toggle-ttx" aria-expanded="${this._ttxOpen ? 'true' : 'false'}">${t(lang, 'hud.ttx_btn')}</button>
@@ -3817,11 +3830,15 @@ export class UIManager {
           : (u.maxBattery != null && u.maxBattery > 0
               ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
               : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
+        const vetDrawerBanner = isVeteran
+          ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
+          : '';
         drawer.innerHTML = `
           <div class="ttx-drawer-title">
-            <span>${t(lang, def.nameKey)}</span>
+            <span>${csHtml}${t(lang, def.nameKey)}</span>
             <button type="button" class="btn btn-sm" id="btn-close-ttx" style="padding:1px 6px;font-size:11px">×</button>
           </div>
+          ${vetDrawerBanner}
           <div class="ttx-grid">
             <div class="ttx-cell"><span>HP</span><strong>${u.hp}/${u.maxHp}</strong></div>
             <div class="ttx-cell"><span>${apShort}</span><strong>${apCur}/${apMax}</strong></div>
@@ -3829,6 +3846,7 @@ export class UIManager {
             <div class="ttx-cell"><span>${t(lang, 'hud.stat_dmg_plain')}</span><strong>${dmgStr}</strong></div>
             <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
             ${extraCell}
+            <div class="ttx-cell"><span>${t(lang, 'squad.kills_label')}</span><strong>${killsCount}</strong></div>
           </div>
         `;
         drawer.classList.remove('hidden');
@@ -4311,6 +4329,19 @@ export class UIManager {
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
+      const csRaw = u.callsignKey
+        ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
+        : '';
+      const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
+      const csSpan = csQuoted ? `<span class="roster-callsign">${csQuoted}</span> ` : '';
+      const killsCount = u.kills || 0;
+      const isVet = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+      const vetPill = isVet
+        ? `<span class="roster-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★${t(lang, 'squad.veteran_short')}</span>`
+        : '';
+      const killsPill = killsCount > 0
+        ? `<span class="roster-kills-badge" title="${t(lang, 'squad.kills_short', { count: killsCount })}">×${killsCount}</span>`
+        : '';
       const apBadge = def.staticObj
         ? ''
         : isSupplyAuto
@@ -4319,13 +4350,14 @@ export class UIManager {
       if (!u.alive) {
         row.innerHTML = `
           <span class="roster-dot-lost" aria-hidden="true">✕</span>
-          <span class="roster-name roster-lost-name">${t(lang, def.nameKey)}</span>
+          <span class="roster-name roster-lost-name">${csSpan}${t(lang, def.nameKey)}</span>
           <span class="roster-lost-badge" title="${t(lang, 'hud.unit_lost_badge')}">✕ ${t(lang, 'hud.unit_lost_badge')}</span>
         `;
       } else {
         row.innerHTML = `
           <span class="roster-dot" style="background:${dotColor}"></span>
-          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          <span class="roster-name">${isRec ? '★ ' : ''}${csSpan}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          ${vetPill}${killsPill}
           <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
           ${apBadge}
         `;
@@ -4545,6 +4577,12 @@ export class UIManager {
             }
           }
           if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
+          if (rawParams.callsignKey) {
+            const csBase = t(lang, rawParams.callsignKey);
+            const csFull = rawParams.callsignNum >= 2 ? `${csBase}-${rawParams.callsignNum}` : csBase;
+            const csQ = lang === 'en' ? `"${csFull}"` : `«${csFull}»`;
+            resolved.unit = resolved.unit ? `${csQ} (${resolved.unit})` : csQ;
+          }
           if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
           if (rawParams.timeKey) resolved.time = t(lang, rawParams.timeKey);
           let summaryKey = ev.key;

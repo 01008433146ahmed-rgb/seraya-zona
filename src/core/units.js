@@ -17,6 +17,7 @@ import {
   COMMANDER_RANKS,
   ATTACHMENTS,
   K9_CALLSIGNS,
+  UNIT_CALLSIGN_POOLS,
   UNIT_LIST,
   AI_DIFFICULTIES,
   OPERATION_DIFFICULTIES,
@@ -240,6 +241,102 @@ export function equipAttachment(state, unit, attachmentId) {
   return { ok: true, attachmentId, dogCallsignKey, isBonya };
 }
 
+function getSquadCallsignPoolKey(uType) {
+  if (!uType) return 'support';
+  const id = uType.id;
+  if (
+    id === 'fpv' || id === 'fpv_fiber' || id === 'rec' || id === 'uav' ||
+    id === 'bmb' || id === 'aid' || id === 'sbm' ||
+    uType.category === 'drone' || uType.category === 'recon'
+  ) {
+    return 'drone';
+  }
+  if (
+    id === 'tnk' || id === 'apc' || id === 'ifv' || id === 'tec' || id === 'aaa' || id === 'sam' ||
+    uType.category === 'armor'
+  ) {
+    return 'armor';
+  }
+  if (
+    id === 'inf' || id === 'ass' || id === 'eng' || id === 'med' || id === 'snp' || id === 'par' || id === 'mg' ||
+    uType.category === 'infantry'
+  ) {
+    return 'infantry';
+  }
+  return 'support';
+}
+
+/**
+ * Assign a unique deterministic squad callsign from UNIT_CALLSIGN_POOLS by branch.
+ * Pure & JSON-serializable (stores callsignKey + optional numeric suffix callsignNum).
+ * @param {object} state
+ * @param {object} unit
+ * @returns {{ callsignKey: string|null, callsignNum: number }}
+ */
+export function assignUnitCallsign(state, unit) {
+  if (!state || !unit || unit.team !== 'player') {
+    return { callsignKey: unit?.callsignKey || null, callsignNum: unit?.callsignNum || 0 };
+  }
+  if (unit.callsignKey) {
+    return { callsignKey: unit.callsignKey, callsignNum: unit.callsignNum || 0 };
+  }
+  const uType = getUnitType(unit.typeId);
+  const poolKey = getSquadCallsignPoolKey(uType);
+  const pool = UNIT_CALLSIGN_POOLS[poolKey] || UNIT_CALLSIGN_POOLS.support;
+
+  if (!Array.isArray(state._usedSquadCallsigns)) {
+    state._usedSquadCallsigns = [];
+  }
+  for (const existing of state.units || []) {
+    if (existing && existing.team === 'player' && existing.callsignKey) {
+      const tag = existing.callsignNum >= 2
+        ? `${existing.callsignKey}#${existing.callsignNum}`
+        : existing.callsignKey;
+      if (!state._usedSquadCallsigns.includes(tag)) {
+        state._usedSquadCallsigns.push(tag);
+      }
+    }
+  }
+
+  let preferred = null;
+  if (unit.typeId === 'supply_truck') preferred = 'callsign.squad.caravan';
+  else if (unit.typeId === 'hq_bunker') preferred = 'callsign.squad.base';
+  else if (unit.typeId === 'art' || unit.typeId === 'mrl') preferred = 'callsign.squad.peony';
+
+  let chosenKey = null;
+  let chosenNum = 0;
+
+  if (preferred && pool.includes(preferred) && !state._usedSquadCallsigns.includes(preferred)) {
+    chosenKey = preferred;
+  } else {
+    const unusedInPool = pool.filter((k) => !state._usedSquadCallsigns.includes(k));
+    if (unusedInPool.length > 0) {
+      chosenKey = unusedInPool[0];
+    } else {
+      outer: for (let num = 2; num <= 12; num++) {
+        for (const k of pool) {
+          const tag = `${k}#${num}`;
+          if (!state._usedSquadCallsigns.includes(tag)) {
+            chosenKey = k;
+            chosenNum = num;
+            break outer;
+          }
+        }
+      }
+      if (!chosenKey) {
+        chosenKey = pool[0];
+        chosenNum = (state._usedSquadCallsigns.length || 1) + 1;
+      }
+    }
+  }
+
+  const finalTag = chosenNum >= 2 ? `${chosenKey}#${chosenNum}` : chosenKey;
+  state._usedSquadCallsigns.push(finalTag);
+  unit.callsignKey = chosenKey;
+  unit.callsignNum = chosenNum;
+  return { callsignKey: chosenKey, callsignNum: chosenNum };
+}
+
 /**
  * Instantiate a clean, JSON-serializable unit object from UNIT_TYPES + faction & commander modifiers.
  * @param {object} state
@@ -320,12 +417,16 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     woundedTimer: 0,
     woundedEvacuatedCount: 0,
     attachments: [],
+    callsignKey: options.callsignKey || null,
+    callsignNum: Number.isFinite(options.callsignNum) ? options.callsignNum : 0,
     dogCallsignKey: null,
     inSupply: true,
     xp: 0,
     veteranRank: 0,
+    isVeteran: Boolean(options.isVeteran),
+    critRadioSent: false,
     traits: [],
-    kills: 0,
+    kills: Number.isFinite(options.kills) ? options.kills : 0,
     acted: false,
     moved: false,
     didActionThisTurn: false,
@@ -350,6 +451,10 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     for (const attId of options.attachments) {
       equipAttachment(state, unit, attId);
     }
+  }
+
+  if (team === 'player' && !unit.callsignKey) {
+    assignUnitCallsign(state, unit);
   }
 
   return unit;
@@ -2946,12 +3051,35 @@ export function awardXp(state, unit, xpAmount, isKill = false) {
     unit.kills = (unit.kills || 0) + 1;
   }
 
+  const vetKillThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+  let becameVeteran = false;
+  if (!unit.isVeteran && (unit.kills || 0) >= vetKillThreshold) {
+    unit.isVeteran = true;
+    becameVeteran = true;
+    const uTypeVet = getUnitType(unit.typeId);
+    addSummaryEvent(
+      state,
+      'summary.unit_veteran',
+      {
+        unit: uTypeVet?.nameKey || unit.typeId,
+        unitKey: uTypeVet?.nameKey || unit.typeId,
+        callsignKey: unit.callsignKey || null,
+        callsignNum: unit.callsignNum || 0,
+        kills: unit.kills
+      },
+      unit.team
+    );
+  }
+
   let newRank = 0;
   for (const threshold of GAME_CONSTANTS.VETERAN_XP_THRESHOLDS) {
     if (unit.xp >= threshold) newRank++;
   }
+  if (unit.isVeteran && newRank < 1) {
+    newRank = 1;
+  }
 
-  const promoted = newRank > (unit.veteranRank || 0);
+  const promoted = newRank > (unit.veteranRank || 0) || becameVeteran;
   unit.veteranRank = newRank;
   let newTrait = null;
 
@@ -3004,9 +3132,11 @@ export function awardXp(state, unit, xpAmount, isKill = false) {
 
   return {
     promoted,
+    becameVeteran,
     newRank: unit.veteranRank,
     newTrait,
-    xp: unit.xp
+    xp: unit.xp,
+    kills: unit.kills || 0
   };
 }
 
@@ -3708,6 +3838,11 @@ export function startTeamTurn(state, team) {
   const isHardSupplyTurn = state.operationDifficulty === 'minority' || state.aiDifficulty === 'hard';
   for (const unit of teamUnits) {
     const uType = getUnitType(unit.typeId);
+
+    // Reset critical-HP radio alert flag once squad recovers above 45% HP
+    if (unit.critRadioSent && unit.maxHp > 0 && unit.hp >= unit.maxHp * 0.45) {
+      unit.critRadioSent = false;
+    }
 
     // Prevent long-battle ammo softlocks (Turn 18+):
     // - Easy ('advantage' / 'easy'): supply truck automatically restores full pool every turn.
@@ -4564,6 +4699,7 @@ export const UnitManager = Object.freeze({
   createScenarioBattle,
   applyOperationDifficultyToRosters,
   createUnit,
+  assignUnitCallsign,
   buildCommanderBattlegroup,
   spawnScenarioForces,
   checkAndTriggerMobileReserve,

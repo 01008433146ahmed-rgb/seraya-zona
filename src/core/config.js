@@ -80,6 +80,9 @@ export const GAME_CONSTANTS = Object.freeze({
 
   // Progression
   VETERAN_XP_THRESHOLDS: [40, 100, 180],
+  VETERAN_KILL_THRESHOLD: 2,
+  VETERAN_DAMAGE_MULT: 1.10,
+  VETERAN_COVER_DAMAGE_MULT: 0.85,
   KILL_XP_REWARD: 35,
   MAX_TRAITS_PER_UNIT: 2,
 
@@ -2497,6 +2500,33 @@ export const K9_CALLSIGNS = Object.freeze([
   'attachment.k9_dog.callsign_balkan',
   'attachment.k9_dog.callsign_dik'
 ]);
+
+export const UNIT_CALLSIGN_POOLS = Object.freeze({
+  infantry: Object.freeze([
+    'callsign.squad.cedar',
+    'callsign.squad.birch',
+    'callsign.squad.granite',
+    'callsign.squad.diamond',
+    'callsign.squad.taiga'
+  ]),
+  armor: Object.freeze([
+    'callsign.squad.hammer',
+    'callsign.squad.buran',
+    'callsign.squad.thunder',
+    'callsign.squad.vulcan'
+  ]),
+  drone: Object.freeze([
+    'callsign.squad.falcon',
+    'callsign.squad.swift',
+    'callsign.squad.kite'
+  ]),
+  support: Object.freeze([
+    'callsign.squad.peony',
+    'callsign.squad.aspen',
+    'callsign.squad.base',
+    'callsign.squad.caravan'
+  ])
+});
 
 export function unitHasThermal(unit) {
   if (!unit) return false;

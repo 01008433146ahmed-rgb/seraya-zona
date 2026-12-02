@@ -3159,6 +3159,7 @@ button, select {
 .cl-item.jam { border-left-color: #a855f7; color: #e9d5ff; }
 .cl-item.intercept { border-left-color: #38bdf8; color: #bae6fd; }
 .cl-item.collapse { border-left-color: #94a3b8; color: #e2e8f0; }
+.cl-item.vet { border-left-color: #fbbf24; color: #fef08a; background: rgba(251, 191, 36, 0.08); }
 
 .cl-turn {
   font-family: var(--font-mono);
@@ -7186,6 +7187,109 @@ button, select {
   font-weight: 600;
   color: #f1f5f9;
   line-height: 1.3;
+}
+#radio-comms-banner.radio-lost {
+  background: rgba(34, 8, 10, 0.96);
+  border-color: rgba(239, 68, 68, 0.92);
+  box-shadow: 0 10px 28px rgba(127, 29, 29, 0.55);
+}
+#radio-comms-banner.radio-lost .rc-wave i {
+  background: #ef4444;
+  animation: none;
+  height: 4px !important;
+  opacity: 0.72;
+}
+#radio-comms-banner.radio-lost .rc-callsign {
+  color: #f87171;
+}
+#radio-comms-banner.radio-lost .rc-text {
+  color: #fecaca;
+}
+#radio-comms-banner.radio-crit {
+  background: rgba(28, 13, 8, 0.96);
+  border-color: rgba(249, 115, 22, 0.88);
+}
+#radio-comms-banner.radio-crit .rc-wave i {
+  background: #fb923c;
+}
+#radio-comms-banner.radio-crit .rc-callsign {
+  color: #fb923c;
+}
+#radio-comms-banner.radio-vet {
+  background: rgba(20, 18, 8, 0.96);
+  border-color: rgba(250, 204, 21, 0.92);
+  box-shadow: 0 10px 28px rgba(161, 98, 7, 0.42);
+}
+#radio-comms-banner.radio-vet .rc-wave i {
+  background: #facc15;
+}
+#radio-comms-banner.radio-vet .rc-callsign {
+  color: #fde047;
+}
+.roster-callsign {
+  color: #fbbf24;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.roster-row.dead .roster-callsign {
+  color: #fca5a5;
+}
+.roster-vet-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #1c1404;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.45);
+}
+.roster-kills-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fecaca;
+  background: rgba(153, 27, 27, 0.48);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+}
+.insp-callsign {
+  color: #fbbf24;
+  font-weight: 800;
+}
+.insp-vet-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  color: #1c1404;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.4);
+}
+.ttx-vet-banner {
+  margin-bottom: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fef08a;
+  background: rgba(234, 179, 8, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.42);
 }
 
 /* ═══ PHASE 6: 3-STAGE OPERATION PILL & SISTER-TEST (>= 18px) CLARITY ═══ */

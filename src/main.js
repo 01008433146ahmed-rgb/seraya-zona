@@ -2436,6 +2436,9 @@ export class GameLoop {
     if (box && csEl && txEl) {
       csEl.textContent = csText;
       txEl.textContent = stripDuplicateRadioPrefix(csText, lineText);
+      box.classList.toggle('radio-lost', opts?.tone === 'lost');
+      box.classList.toggle('radio-crit', opts?.tone === 'crit');
+      box.classList.toggle('radio-vet', opts?.tone === 'vet');
       box.classList.remove('hidden');
       // Guarantee 0 bounding-box overlap with #center-ability-bar, its .cbar-role-head badge, and #cam3d-bar
       const cvEl = document.getElementById('cv-wrap');
@@ -2467,9 +2470,134 @@ export class GameLoop {
       if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = setTimeout(() => {
         box.classList.add('hidden');
+        box.classList.remove('radio-lost', 'radio-crit', 'radio-vet');
         box.style.bottom = '';
         this._radioBannerTimer = null;
       }, showDurationMs);
+    }
+  }
+
+  _formatUnitCallsign(unitOrEv, lang = 'ru') {
+    if (!unitOrEv) return t(lang, 'radio.callsign_platoon');
+    if (unitOrEv.callsignKey) {
+      const base = t(lang, unitOrEv.callsignKey);
+      return unitOrEv.callsignNum >= 2 ? `${base}-${unitOrEv.callsignNum}` : base;
+    }
+    const unit = unitOrEv.unitId != null ? getUnitById(this.state, unitOrEv.unitId) : null;
+    if (unit?.callsignKey) {
+      const base = t(lang, unit.callsignKey);
+      return unit.callsignNum >= 2 ? `${base}-${unit.callsignNum}` : base;
+    }
+    if (unitOrEv.unitTypeKey) return t(lang, unitOrEv.unitTypeKey);
+    const uDef = unit ? getUnitType(unit.typeId) : null;
+    return uDef ? t(lang, uDef.nameKey) : t(lang, 'radio.callsign_platoon');
+  }
+
+  _handleSquadRadioEvents(events) {
+    if (!Array.isArray(events) || !events.length || !this.state || this._demoMode) return;
+    const radioEvents = events.filter((e) => e && e.type === 'squad_radio');
+    if (!radioEvents.length) return;
+    const lang = this.state.lang || this.ui?.lang || 'ru';
+    const priority = {
+      unit_lost: 5,
+      veteran_promoted: 4,
+      critical_hp: 3,
+      ammo_empty: 2,
+      kill: 1
+    };
+
+    let playedLostStatic = false;
+    let topEv = null;
+    let topPrio = -1;
+
+    for (const ev of radioEvents) {
+      const cs = this._formatUnitCallsign(ev, lang);
+      const prio = priority[ev.trigger] || 0;
+      if (prio > topPrio) {
+        topPrio = prio;
+        topEv = ev;
+      }
+
+      if (ev.trigger === 'unit_lost') {
+        if (!playedLostStatic) {
+          playedLostStatic = true;
+          soundEngine.playLostContactStatic();
+        }
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'kill',
+          key: 'radio.trig.unit_lost',
+          params: { callsign: cs },
+          isTurningPoint: true
+        });
+      } else if (ev.trigger === 'veteran_promoted') {
+        const line = t(lang, ev.lineKey);
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: 'vet',
+          key: 'log.ev.squad_radio',
+          params: { callsign: `★ ${cs}`, line },
+          isTurningPoint: true
+        });
+        if (ev.x != null && ev.y != null) {
+          this.renderer?.spawnFloatingText?.(
+            ev.x,
+            ev.y,
+            `★ ${t(lang, 'squad.veteran_badge')}`,
+            '#fbbf24',
+            120
+          );
+        }
+      } else if (ev.trigger === 'critical_hp' || ev.trigger === 'ammo_empty' || ev.trigger === 'kill') {
+        const line = t(lang, ev.lineKey);
+        this._pushCombatLog({
+          x: ev.x,
+          y: ev.y,
+          kind: ev.trigger === 'kill' ? 'kill' : 'breach',
+          key: 'log.ev.squad_radio',
+          params: { callsign: cs, line },
+          isTurningPoint: ev.trigger !== 'kill'
+        });
+      }
+    }
+
+    if (!topEv) return;
+    const topCs = this._formatUnitCallsign(topEv, lang);
+    if (topEv.trigger === 'unit_lost') {
+      const lostLine = t(lang, 'radio.trig.unit_lost', { callsign: topCs });
+      this._showRadioSubtitleBanner(t(lang, 'radio.trig.lost_channel'), lostLine, {
+        durationMs: 3800,
+        tone: 'lost'
+      });
+    } else if (topEv.trigger === 'veteran_promoted') {
+      const line = t(lang, topEv.lineKey);
+      soundEngine.playRadioClick?.();
+      this._showRadioSubtitleBanner(`★ ${topCs} • ${t(lang, 'squad.veteran_badge')}`, line, {
+        durationMs: 3600,
+        tone: 'vet'
+      });
+    } else if (topEv.trigger === 'critical_hp') {
+      const line = t(lang, topEv.lineKey);
+      soundEngine.playRadioClick?.();
+      this._showRadioSubtitleBanner(topCs, line, {
+        durationMs: 3400,
+        tone: 'crit'
+      });
+    } else if (topEv.trigger === 'ammo_empty') {
+      const line = t(lang, topEv.lineKey);
+      soundEngine.playRadioClick?.();
+      this._showRadioSubtitleBanner(topCs, line, {
+        durationMs: 3000,
+        tone: 'crit'
+      });
+    } else if (topEv.trigger === 'kill') {
+      const line = t(lang, topEv.lineKey);
+      soundEngine.playRadioClick?.();
+      this._showRadioSubtitleBanner(topCs, line, {
+        durationMs: 2800
+      });
     }
   }
 
@@ -2688,6 +2816,32 @@ export class GameLoop {
         : null;
       if (killed && target?.team === 'player') {
         radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
+        this._handleSquadRadioEvents([{
+          type: 'squad_radio',
+          trigger: 'unit_lost',
+          unitId: target.uid,
+          callsignKey: target.callsignKey || null,
+          callsignNum: target.callsignNum || 0,
+          unitTypeKey: tDef?.nameKey || target.typeId,
+          lineKey: 'radio.trig.unit_lost',
+          x: ow.toX ?? target.x,
+          y: ow.toY ?? target.y,
+          urgent: true
+        }]);
+      } else if (!killed && target?.team === 'player' && target.alive && target.maxHp > 0 && (hpAfterEv / target.maxHp) < 0.35 && !target.critRadioSent) {
+        target.critRadioSent = true;
+        const isArm = Boolean((tDef?.armor || 0) > 0 || tDef?.category === 'armor' || tDef?.chassis === 'tracked' || tDef?.chassis === 'wheeled');
+        this._handleSquadRadioEvents([{
+          type: 'squad_radio',
+          trigger: 'critical_hp',
+          unitId: target.uid,
+          callsignKey: target.callsignKey || null,
+          callsignNum: target.callsignNum || 0,
+          unitTypeKey: tDef?.nameKey || target.typeId,
+          lineKey: isArm ? 'radio.trig.crit_armor_1' : 'radio.trig.crit_inf_1',
+          x: ow.toX ?? target.x,
+          y: ow.toY ?? target.y
+        }]);
       }
       this._pushCombatLog({
         x: ow.toX ?? target?.x ?? 0,
@@ -4696,19 +4850,26 @@ export class GameLoop {
           // Step 2 16+ Dry Casualty Cut: dry PTT click + 180 ms narrowband white noise & СВЯЗЬ ПОТЕРЯНА log!
           radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
         }
-        this._pushCombatLog({
-          x: ev.x ?? target.x,
-          y: ev.y ?? target.y,
-          kind: report.killed ? 'kill' : 'breach',
-          key: report.killed ? (target.team === 'player' ? 'log.ev.contact_lost' : 'log.ev.kill') : 'log.ev.breach',
-          params: {
-            targetKey: tgtDef?.nameKey || target.typeId,
+        const hasSquadLostRadio = Boolean(
+          report.killed &&
+          target.team === 'player' &&
+          events.some((re) => re && re.type === 'squad_radio' && re.trigger === 'unit_lost' && re.unitId === target.uid)
+        );
+        if (!hasSquadLostRadio) {
+          this._pushCombatLog({
             x: ev.x ?? target.x,
             y: ev.y ?? target.y,
-            detailKey: report.badgeKey
-          },
-          isTurningPoint: Boolean(report.killed || target.typeId === 'tnk' || target.typeId === 'hq_bunker' || target.typeId === 'ew')
-        });
+            kind: report.killed ? 'kill' : 'breach',
+            key: report.killed ? (target.team === 'player' ? 'log.ev.contact_lost' : 'log.ev.kill') : 'log.ev.breach',
+            params: {
+              targetKey: tgtDef?.nameKey || target.typeId,
+              x: ev.x ?? target.x,
+              y: ev.y ?? target.y,
+              detailKey: report.badgeKey
+            },
+            isTurningPoint: Boolean(report.killed || target.typeId === 'tnk' || target.typeId === 'hq_bunker' || target.typeId === 'ew')
+          });
+        }
         // Only open 1 primary 2.5D cutaway per salvo (largest/primary target), while ALL damaged targets get scars & breach tags!
         if (!triggeredCutaway) {
           ev.impactReport = report;
@@ -4760,6 +4921,7 @@ export class GameLoop {
         });
       }
     }
+    this._handleSquadRadioEvents(events);
     return events;
   }
 

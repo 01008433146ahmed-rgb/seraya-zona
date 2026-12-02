@@ -328,9 +328,38 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
           passenger.alive = false;
           passenger.embarkedInId = null;
           killedIds.push(getUid(passenger));
+          if (passenger.team === 'player') {
+            events.push({
+              type: 'squad_radio',
+              trigger: 'unit_lost',
+              unitId: getUid(passenger),
+              callsignKey: passenger.callsignKey || null,
+              callsignNum: passenger.callsignNum || 0,
+              unitTypeKey: getTypeDef(passenger)?.nameKey || passenger.typeId,
+              lineKey: 'radio.trig.unit_lost',
+              x: target.x,
+              y: target.y,
+              urgent: true
+            });
+          }
         }
       }
       target.cargoIds = [];
+    }
+
+    if (target.team === 'player') {
+      events.push({
+        type: 'squad_radio',
+        trigger: 'unit_lost',
+        unitId: targetUid,
+        callsignKey: target.callsignKey || null,
+        callsignNum: target.callsignNum || 0,
+        unitTypeKey: targetType?.nameKey || target.typeId,
+        lineKey: 'radio.trig.unit_lost',
+        x: target.x,
+        y: target.y,
+        urgent: true
+      });
     }
 
     if (state.stats) {
@@ -340,8 +369,51 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
         state.stats.enemyKills = (state.stats.enemyKills || 0) + 1;
       }
     }
+    let xpRes = null;
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
-      UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true);
+      xpRes = UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true) || null;
+      if (attacker.team === 'player' && target.team === 'enemy') {
+        const attType = getTypeDef(attacker);
+        const attUid = getUid(attacker);
+        if (xpRes?.becameVeteran) {
+          const vetLines = ['radio.trig.vet_1', 'radio.trig.vet_2'];
+          const vetKey = vetLines[nextRandInt(state, 0, vetLines.length - 1)];
+          events.push({
+            type: 'squad_radio',
+            trigger: 'veteran_promoted',
+            unitId: attUid,
+            callsignKey: attacker.callsignKey || null,
+            callsignNum: attacker.callsignNum || 0,
+            unitTypeKey: attType?.nameKey || attacker.typeId,
+            kills: attacker.kills || GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2,
+            lineKey: vetKey,
+            x: attacker.x,
+            y: attacker.y
+          });
+        } else {
+          const isVehicleTarget = Boolean(
+            targetType?.armor > 0 ||
+            targetType?.category === 'armor' ||
+            targetType?.chassis === 'tracked' ||
+            targetType?.chassis === 'wheeled'
+          );
+          const killLines = isVehicleTarget
+            ? ['radio.trig.kill_armor_1', 'radio.trig.kill_armor_2', 'radio.trig.kill_1']
+            : ['radio.trig.kill_1', 'radio.trig.kill_2', 'radio.trig.kill_3'];
+          const killKey = killLines[nextRandInt(state, 0, killLines.length - 1)];
+          events.push({
+            type: 'squad_radio',
+            trigger: 'kill',
+            unitId: attUid,
+            callsignKey: attacker.callsignKey || null,
+            callsignNum: attacker.callsignNum || 0,
+            unitTypeKey: attType?.nameKey || attacker.typeId,
+            lineKey: killKey,
+            x: target.x,
+            y: target.y
+          });
+        }
+      }
     }
 
     // Step 2 Scarcity Risk: destroying a supply_truck with remaining cargo (supplyPool > 0)
@@ -465,6 +537,39 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
           target.team
         );
       }
+    }
+
+    // Critical damage radio callout (HP < 35%, fires strictly once per HP drop)
+    if (
+      target.team === 'player' &&
+      target.alive &&
+      !targetType?.staticObj &&
+      target.maxHp > 0 &&
+      (target.hp / target.maxHp) < 0.35 &&
+      !target.critRadioSent
+    ) {
+      target.critRadioSent = true;
+      const isArmorCrit = Boolean(
+        (targetType?.armor || 0) > 0 ||
+        targetType?.category === 'armor' ||
+        targetType?.chassis === 'tracked' ||
+        targetType?.chassis === 'wheeled'
+      );
+      const critLines = isArmorCrit
+        ? ['radio.trig.crit_armor_1', 'radio.trig.crit_armor_2']
+        : ['radio.trig.crit_inf_1', 'radio.trig.crit_inf_2', 'radio.trig.crit_inf_3'];
+      const critKey = critLines[nextRandInt(state, 0, critLines.length - 1)];
+      events.push({
+        type: 'squad_radio',
+        trigger: 'critical_hp',
+        unitId: targetUid,
+        callsignKey: target.callsignKey || null,
+        callsignNum: target.callsignNum || 0,
+        unitTypeKey: targetType?.nameKey || target.typeId,
+        lineKey: critKey,
+        x: target.x,
+        y: target.y
+      });
     }
   }
 
@@ -1007,6 +1112,14 @@ export function previewAttack(state, attacker, tx, ty) {
   const drillDefMult = defPips.coverPip ? (DRILL_CONFIG.COVER_DAMAGE_MULT || 0.82) : 1.0;
   const entrenchMult = target?.entrenched ? 0.75 : 1.0;
 
+  // Veteran Combat Status (2+ kills): +10% outgoing damage, -15% incoming damage while in cover
+  const vetKillThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+  const isAttackerVeteran = Boolean(attacker?.isVeteran || (attacker?.kills || 0) >= vetKillThreshold);
+  const isTargetVeteran = Boolean(target?.isVeteran || (target?.kills || 0) >= vetKillThreshold);
+  const targetHasCover = Boolean(rawCover > 0 || effectiveCover > 0 || armorShielded || target?.entrenched);
+  const veteranAttMult = isAttackerVeteran ? (GAME_CONSTANTS.VETERAN_DAMAGE_MULT || 1.10) : 1.0;
+  const veteranDefMult = (isTargetVeteran && targetHasCover) ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
+
   const rawDamage =
     unitType.damage *
     counterMult *
@@ -1023,7 +1136,9 @@ export function previewAttack(state, attacker, tx, ty) {
     hqAdMult *
     drillAttMult *
     drillDefMult *
-    entrenchMult;
+    entrenchMult *
+    veteranAttMult *
+    veteranDefMult;
 
   const dmgRange = computeIndirectArmorDamageRange(unitType, targetType, rawDamage, { isSplash: false });
   const expectedDamage = dmgRange.expectedDamage;
@@ -1319,6 +1434,7 @@ export function resolveAttack(state, attacker, tx, ty) {
     }
   }
 
+  const prevAmmo = attacker.ammo ?? null;
   if (attacker.ammo !== null && attacker.ammo !== undefined) {
     attacker.ammo = Math.max(0, attacker.ammo - 1);
   }
@@ -1330,6 +1446,28 @@ export function resolveAttack(state, attacker, tx, ty) {
   }
 
   const events = [];
+  if (
+    attacker.team === 'player' &&
+    attacker.alive &&
+    !unitType.oneShot &&
+    (attacker.maxAmmo || 0) > 0 &&
+    prevAmmo > 0 &&
+    attacker.ammo === 0
+  ) {
+    const ammoLines = ['radio.trig.ammo_1', 'radio.trig.ammo_2', 'radio.trig.ammo_3'];
+    const ammoKey = ammoLines[nextRandInt(state, 0, ammoLines.length - 1)];
+    events.push({
+      type: 'squad_radio',
+      trigger: 'ammo_empty',
+      unitId: attackerUid,
+      callsignKey: attacker.callsignKey || null,
+      callsignNum: attacker.callsignNum || 0,
+      unitTypeKey: unitType.nameKey || attacker.typeId,
+      lineKey: ammoKey,
+      x: attacker.x,
+      y: attacker.y
+    });
+  }
   const killedIds = [];
   const suppressedIds = [];
   const terrainChanges = [];
@@ -1590,9 +1728,15 @@ export function resolveAttack(state, attacker, tx, ty) {
         warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
           ? 1 - splashTerr.artySplashReduction
           : 1;
+      const splashVetThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+      const splashIsVetCover = Boolean(
+        (splashUnit.isVeteran || (splashUnit.kills || 0) >= splashVetThreshold) &&
+        (splashRawCover > 0 || effSplashCover > 0 || splashUnit.entrenched)
+      );
+      const splashVetMult = splashIsVetCover ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
       const rawSplashDmg = Math.max(
         1,
-        Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult)
+        Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult * splashVetMult)
       );
       const splashDmg = computeIndirectArmorDamageRange(unitType, splashType, rawSplashDmg, { isSplash: true }).expectedDamage;
       events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: splashDist >= 2 ? 0.5 : 0.65, warhead: unitType.warhead });
