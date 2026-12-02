@@ -300,14 +300,16 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
       const wreckTile = getTile(state, target.x, target.y);
       const alreadyHas = state.wrecks.some((w) => w && w.x === target.x && w.y === target.y);
       if (!alreadyHas && wreckTile && wreckTile.type !== 'water') {
-        const yawSeed = ((target.x * 73 + target.y * 131 + state.turn * 17) % 628) * 0.01;
+        const defaultYaw = target.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+        const inheritedYaw = Number.isFinite(target.facingYaw) ? target.facingYaw : defaultYaw;
         state.wrecks.push({
           id: `wreck_${targetUid}_t${state.turn}`,
+          unitId: targetUid,
           typeId: target.typeId,
           faction: target.faction || (target.team === 'player' ? state.playerFaction : state.aiFaction),
           x: target.x,
           y: target.y,
-          yaw: yawSeed,
+          yaw: inheritedYaw,
           turretOff: Boolean(
             (target.typeId === 'tnk' || target.typeId === 'apc') &&
             (warheadDef?.id === 'top_attack' || amount >= 45)

@@ -195,6 +195,10 @@ export class Renderer3D {
     this._unitTurretSlew = new Map(); // uid -> { fromYaw, toYaw, elapsed, duration } pre-fire turret rotation
     this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
     this._unitFacingYaw = new Map(); // uid -> current hull/squad heading yaw
+    this._unitLastHullYaw = new Map(); // uid -> exact last rendered hull yaw (inherited by wreck on death)
+    this._unitLastTurretYaw = new Map(); // uid -> exact last rendered turret yaw
+    this._tileLastHullYaw = new Map(); // "x,y" -> fallback last rendered vehicle hull yaw on tile
+    this._wreckInheritedYaw = new Map(); // wreckKey -> locked inherited hull yaw (0 angular jump on death!)
     this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
@@ -570,8 +574,16 @@ export class Renderer3D {
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
     this._unitTurretSlew.clear();
+    this._unitLastHullYaw.clear();
+    this._unitLastTurretYaw.clear();
+    this._tileLastHullYaw.clear();
+    this._wreckInheritedYaw.clear();
     this._unitAimLock.clear();
     this._unitFacingYaw.clear();
+    this._unitLastHullYaw.clear();
+    this._unitLastTurretYaw.clear();
+    this._tileLastHullYaw.clear();
+    this._wreckInheritedYaw.clear();
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
@@ -1766,6 +1778,10 @@ export class Renderer3D {
     this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
     this._unitTurretSlew.clear();
+    this._unitLastHullYaw.clear();
+    this._unitLastTurretYaw.clear();
+    this._tileLastHullYaw.clear();
+    this._wreckInheritedYaw.clear();
     this._unitRecoil.clear();
     this._activeFpvFlights = [];
     this._satRevealWave = null;
@@ -3278,11 +3294,6 @@ export class Renderer3D {
         groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.94, amberCol, 4.0, 0.07, 0.54, null, 0.052));
         groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.72, amberBright, 1, 0.03, 0.48, null, 0.042));
       }
-      // Subtle amber chevron beacon floating above selected unit
-      const chevY = sy + 2.35;
-      batch.addBox(sx - 0.14, chevY + 0.12, sz, 0.30, 0.065, 0.065, amberCol, { rotZ: -0.68, heat: 0.48 });
-      batch.addBox(sx + 0.14, chevY + 0.12, sz, 0.30, 0.065, 0.065, amberCol, { rotZ: 0.68, heat: 0.48 });
-      batch.addBox(sx, chevY - 0.12, sz, 0.075, 0.22, 0.075, amberBright, { heat: 0.46 });
     }
 
     // Distinct Crimson-Red Tactical Base Marker under visible Enemy Vehicles (amplified on active/hovered attack target!)
@@ -3977,7 +3988,7 @@ export class Renderer3D {
               faction: g.faction,
               x: g.x,
               y: g.y,
-              yaw: g.yaw + 0.14,
+              yaw: g.yaw,
               turretOff: g.typeId === 'tnk' || g.typeId === 'apc',
               elapsed: 0,
               duration: Infinity,
@@ -4506,6 +4517,14 @@ export class Renderer3D {
       // Smooth simultaneous fade-in for enemies emerging under the Spy Satellite scanner wave
       const unitSatAlpha = u.team === 'enemy' ? this.getSatelliteRevealFactor(u.x, u.y) : 1.0;
       if (unitSatAlpha < 0.06) continue;
+      // Record exact live rendered hull & turret yaw so destroyed wrecks inherit the exact rotation.y with zero jump!
+      if (!stagedPose && Number.isFinite(baseYaw)) {
+        this._unitLastHullYaw.set(u.uid, baseYaw);
+        this._unitLastTurretYaw.set(u.uid, turretYaw);
+        if (def && (def.chassis === 'tracked' || def.chassis === 'wheeled')) {
+          this._tileLastHullYaw.set(`${u.x},${u.y}`, baseYaw);
+        }
+      }
       const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll + mrlRockPitch * 0.35, baseYaw, marchPitch + recoilKickPitch + mrlRockPitch, gScale, gScale, gScale);
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
@@ -4731,15 +4750,33 @@ export class Renderer3D {
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
-        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.07, w.yaw || 0.4, -0.05, 0.94, 0.88, 0.94);
-        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? 1.85 : 0.42, recoil: 0, timeSec: 0, seed: 19 + wi });
+        // Inherit exact hull heading (rotation.y) of the live vehicle at the moment of destruction (ZERO jump!)
+        let wreckYaw = this._wreckInheritedYaw.get(wKey);
+        if (wreckYaw === undefined) {
+          const fromUid = w.unitId != null ? this._unitLastHullYaw.get(w.unitId) : undefined;
+          const fromFacing = w.unitId != null ? this._unitFacingYaw.get(w.unitId) : undefined;
+          const fromTile = this._tileLastHullYaw.get(`${w.x},${w.y}`);
+          wreckYaw = Number.isFinite(fromUid)
+            ? fromUid
+            : Number.isFinite(fromFacing)
+              ? fromFacing
+              : Number.isFinite(fromTile)
+                ? fromTile
+                : Number.isFinite(w.yaw) ? w.yaw : 0.4;
+          this._wreckInheritedYaw.set(wKey, wreckYaw);
+        }
+        const inheritedTurretYaw = w.unitId != null && this._unitLastTurretYaw.has(w.unitId)
+          ? this._unitLastTurretYaw.get(w.unitId)
+          : 0;
+        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.04, wreckYaw, -0.03, 0.96, 0.92, 0.96);
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? inheritedTurretYaw : inheritedTurretYaw, recoil: 0, timeSec: 0, seed: 19 + wi });
         for (let ni = 0; ni < wRig.nodes.length; ni++) {
           const node = wRig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
           // If turret cooked off, offset turret beside the hull as blown-off wreckage!
           let model = wNodeMats.get(node.name) || wRoot;
           if (w.turretOff && node.name === 'turret') {
-            model = mat4TRS(wwx + 0.55, wwy + 0.16, wwz + 0.35, 0.48, (w.yaw || 0) + 1.4, 2.85, 0.88, 0.88, 0.88);
+            model = mat4TRS(wwx + 0.55, wwy + 0.16, wwz + 0.35, 0.48, wreckYaw + 1.4, 2.85, 0.88, 0.88, 0.88);
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
@@ -4822,8 +4859,8 @@ export class Renderer3D {
           : coldZeroScars;
         const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wRig = getUnitRig3D(w.typeId, w.faction);
-        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.08, w.yaw, -0.06, 0.94, 0.88, 0.94);
-        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? 1.85 : 0.45, recoil: 0, timeSec: 0, seed: 9 + wi });
+        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.04, w.yaw, -0.03, 0.96, 0.92, 0.96);
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: 0, recoil: 0, timeSec: 0, seed: 9 + wi });
         for (let ni = 0; ni < wRig.nodes.length; ni++) {
           const node = wRig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
@@ -4833,7 +4870,7 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: burntScars, tint: [0.16, 0.15, 0.15] });
+          unitDrawCalls.push({ buf, model, scars: burntScars, tint: [0.38, 0.35, 0.32] });
           shadowDrawList.push({ buf, model });
         }
         if (this.vfx) {
