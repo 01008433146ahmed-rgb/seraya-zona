@@ -4125,7 +4125,7 @@ export class Renderer {
         fromY: sourceTile?.y ?? null,
         label,
         elapsed: 0,
-        duration: 3500
+        duration: 1400
       });
     }
   }
@@ -7410,77 +7410,28 @@ export class Renderer {
         nextContacts.push(cr);
 
         const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
-        const fade = p < 0.10 ? (p / 0.10) : (p > 0.80 ? clamp((1 - p) / 0.20, 0, 1) : 1.0);
+        const fade = p < 0.14 ? (p / 0.14) : (p > 0.65 ? clamp((1 - p) / 0.35, 0, 1) : 1.0);
         const groundPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 0.08);
-        const topPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 3.45);
         if (!groundPt || !groundPt.visible) continue;
 
-        ctx.save();
-        ctx.globalAlpha = fade;
-
-        let srcPt = null;
-        if (cr.fromX != null && cr.fromY != null) {
-          srcPt = this.renderer3d.projectTileToScreen(state, cr.fromX, cr.fromY, 1.15);
-        }
-        ctx.save();
-        ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([7, 5]);
-        ctx.lineDashOffset = -cr.elapsed * 0.045;
-        ctx.beginPath();
-        if (srcPt && srcPt.visible) {
-          ctx.moveTo(srcPt.x, srcPt.y);
-        } else {
-          ctx.moveTo(groundPt.x, Math.max(18, groundPt.y - 160));
-        }
-        ctx.lineTo(groundPt.x, groundPt.y);
-        ctx.stroke();
-        ctx.restore();
-
+        // Clean, lightweight tactical radar ping ring on the tile (ZERO huge overlapping "ОБНАРУЖЕНО!" text plates!)
         const refX = this.renderer3d.projectTileToScreen(state, cr.x + 1, cr.y, 0.08);
-        const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 24, 140) : 52;
-        for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
-          const cycle = ((cr.elapsed * 0.00105) + ringIdx / 3) % 1.0;
-          const rx = tilePx * (0.42 + cycle * 1.65);
-          const ry = rx * 0.56;
-          const ringAlpha = fade * (1 - cycle) * 0.92;
-          ctx.save();
+        const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 22, 96) : 44;
+        ctx.save();
+        for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
+          const cycle = ((cr.elapsed * 0.0011) + ringIdx * 0.5) % 1.0;
+          const rx = tilePx * (0.28 + cycle * 0.62);
+          const ry = rx * 0.54;
+          const ringAlpha = fade * (1 - cycle) * 0.72;
           ctx.globalAlpha = ringAlpha;
-          ctx.strokeStyle = ringIdx === 0 ? '#ff3b30' : '#fb7185';
-          ctx.lineWidth = 2.6 - cycle * 1.2;
+          ctx.strokeStyle = ringIdx === 0 ? '#f87171' : '#fca5a5';
+          ctx.lineWidth = 1.8 - cycle * 0.8;
           ctx.beginPath();
           ctx.ellipse(groundPt.x, groundPt.y, rx, ry, 0, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.restore();
         }
         ctx.restore();
-
-        const mx = topPt && topPt.visible ? topPt.x : groundPt.x;
-        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 68) : groundPt.y - 72;
-        const pulse = 0.72 + 0.28 * Math.sin(cr.elapsed * 0.014);
-        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-        const pillW = Math.ceil(ctx.measureText(cr.label).width + 14);
-        const pillH = 19;
         uniqueContactRevealsRendered++;
-        pushTextPlate({
-          id: `contact_${cr.uid ?? tileKey}`,
-          kind: 'contact_reveal',
-          priority: 93,
-          zOrder: 27,
-          x: mx - pillW * 0.5,
-          y: my - pillH * 0.5,
-          w: pillW,
-          h: pillH,
-          alpha: fade,
-          radius: 4,
-          lineWidth: 1.5,
-          text: cr.label,
-          bg: 'rgba(28, 7, 10, 0.94)',
-          border: `rgba(255, 72, 72, ${pulse.toFixed(2)})`,
-          fg: '#fecaca',
-          font: '800 10.5px system-ui, -apple-system, sans-serif',
-          stemTo: { x: groundPt.x, y: groundPt.y, col: '#ef4444', dashed: false }
-        });
       }
       this.contactReveals = nextContacts;
     }
@@ -10848,50 +10799,19 @@ export class Renderer {
       if (cr.elapsed >= cr.duration) continue;
       next.push(cr);
       const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
-      const fade = p < 0.1 ? p / 0.1 : p > 0.8 ? clamp((1 - p) / 0.2, 0, 1) : 1;
+      const fade = p < 0.14 ? p / 0.14 : p > 0.65 ? clamp((1 - p) / 0.35, 0, 1) : 1;
       const gp = this._tileToWorld(state, cr.x, cr.y);
       ctx.save();
-      ctx.globalAlpha = fade;
-      if (cr.fromX != null && cr.fromY != null) {
-        const sp = this._tileToWorld(state, cr.fromX, cr.fromY);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(sp.x, sp.y - 10);
-        ctx.lineTo(gp.x, gp.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-      for (let r = 0; r < 3; r++) {
-        const cyc = ((cr.elapsed * 0.00105) + r / 3) % 1.0;
-        const rx = 18 + cyc * 44;
+      for (let r = 0; r < 2; r++) {
+        const cyc = ((cr.elapsed * 0.0011) + r * 0.5) % 1.0;
+        const rx = 14 + cyc * 24;
         const ry = rx * 0.5;
-        ctx.strokeStyle = `rgba(255, 64, 64, ${((1 - cyc) * fade * 0.9).toFixed(2)})`;
-        ctx.lineWidth = 2.2 - cyc;
+        ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - cyc) * fade * 0.75).toFixed(2)})`;
+        ctx.lineWidth = 1.8 - cyc * 0.8;
         ctx.beginPath();
         ctx.ellipse(gp.x, gp.y, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      const my = gp.y - 44;
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(gp.x, gp.y);
-      ctx.lineTo(gp.x, my + 12);
-      ctx.stroke();
-      ctx.font = '900 12px system-ui, sans-serif';
-      const w = ctx.measureText(cr.label).width + 16;
-      ctx.fillStyle = 'rgba(28, 7, 10, 0.94)';
-      ctx.fillRect(gp.x - w * 0.5, my - 11, w, 22);
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(gp.x - w * 0.5, my - 11, w, 22);
-      ctx.fillStyle = '#fecaca';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(cr.label, gp.x, my);
       ctx.restore();
     }
     this.contactReveals = next;

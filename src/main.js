@@ -185,7 +185,7 @@ export class GameLoop {
     };
     this._tactState = {
       enabled: true,
-      mode: 'strict',
+      mode: 'flexible',
       currentTact: 1,
       ambushWaitIds: new Set(),
       suppressedMap: new Map(),
@@ -265,7 +265,7 @@ export class GameLoop {
       heldUnitIds: this._heldUnitIdsThisTurn,
       altHeld: false,
       tactState: this._tactState,
-      conveyorMode: 'strict',
+      conveyorMode: 'flexible',
       rearSupplyAuto: true,
       autoSupply: true,
       suppressedTiles: [],
@@ -490,7 +490,11 @@ export class GameLoop {
       soundEngine.setAudioMode('off');
       this.ui.setAudioMode('off');
     } else {
+      soundEngine.setAudioMode('all');
       this.ui.setAudioMode('all');
+    }
+    if (typeof window !== 'undefined') {
+      window.__gzSound = soundEngine;
     }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
@@ -1506,6 +1510,19 @@ export class GameLoop {
     soundEngine.playAlert('warn');
     this.renderer?.spawnEnemyContactReveal?.(newlyFound, sourceTile, lang, {
       duringPlayerTurn: s.activeTeam === 'player'
+    });
+    // Single clean top-bar / radio feed summary instead of stacked huge "ОБНАРУЖЕНО!" plates on every enemy
+    const detectedMsg = t(lang, 'hud.targets_detected_count', { count: newlyFound.length });
+    this._showRadioSubtitleBanner(t(lang, 'hud.recon_channel'), detectedMsg, {
+      durationMs: 2600
+    });
+    this._pushCombatLog({
+      x: newlyFound[0].x,
+      y: newlyFound[0].y,
+      kind: 'intercept',
+      key: 'hud.targets_detected_count',
+      params: { count: newlyFound.length },
+      isTurningPoint: false
     });
 
     // During Auto-Battle, keep steady tactical rhythm & preserve userCameraDistance!
@@ -3796,15 +3813,16 @@ export class GameLoop {
       this._tactState.currentTact = 1;
       this._tactState.tact1Exited = false;
     }
-    // In Flexible conveyor mode, manually selecting a ready non-truck squad jumps the conveyor to its Tact!
+    // Manually selecting ANY ready friendly combat squad (including FPV drones & Mortar!)
+    // ALWAYS aligns the conveyor tact to that squad so it is NEVER locked out of move/attack!
     if (
       cand &&
       cand.alive &&
       cand.team === 'player' &&
       cand.typeId !== 'supply_truck' &&
+      !getUnitType(cand.typeId)?.staticObj &&
       !opts?.fromTactSync &&
-      this._tactState?.enabled &&
-      this._tactState.mode === 'flexible'
+      this._tactState?.enabled
     ) {
       const targetTact = getEffectiveUnitTact(cand, this._tactState.ambushWaitIds);
       if (this._tactState.currentTact === 1 && targetTact !== 1) {
@@ -6159,11 +6177,13 @@ export class GameLoop {
         this._tactState.tact1Exited = false;
       } else if (
         this._tactState?.enabled &&
-        this._tactState.mode === 'flexible' &&
         clickedUnit.typeId !== 'supply_truck' &&
         !getUnitType(clickedUnit.typeId)?.staticObj
       ) {
         const jumpTact = getEffectiveUnitTact(clickedUnit, this._tactState.ambushWaitIds);
+        if (this._tactState.currentTact === 1 && jumpTact !== 1) {
+          this._tactState.tact1Exited = true;
+        }
         if (jumpTact >= 1 && jumpTact <= 4) {
           this._tactState.currentTact = jumpTact;
         }
@@ -9464,7 +9484,9 @@ export class GameLoop {
     const isBakhmut = this.state?.scenarioId === 'bakhmut';
     const reqMode = launchConfig?.conveyorMode;
     const savedMode = this.profile?.settings?.conveyorMode;
-    const defaultMode = isBakhmut ? 'strict' : (CONVEYOR_MODES.includes(savedMode) ? savedMode : 'free');
+    const defaultMode = isBakhmut
+      ? (CONVEYOR_MODES.includes(savedMode) && savedMode !== 'strict' ? savedMode : 'flexible')
+      : (CONVEYOR_MODES.includes(savedMode) ? savedMode : 'free');
     const mode = CONVEYOR_MODES.includes(reqMode) ? reqMode : defaultMode;
 
     this._tactState.enabled = !isTutOrPuz;

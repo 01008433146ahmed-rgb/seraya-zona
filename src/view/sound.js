@@ -136,11 +136,20 @@ export class SoundEngine {
     if (!this.ctx) {
       this.init();
     }
-    if (this.ctx && this.ctx.state === 'suspended' && !this.muted && this.audioMode !== 'off') {
-      try {
-        this.ctx.resume().catch(() => {});
-      } catch {
-        // ignore gesture race
+    if (this.ctx && !this.muted && this.audioMode !== 'off') {
+      if (this.masterGain) {
+        const targetGain = Math.max(0.05, this.masterVolume) * 0.96;
+        if (this.masterGain.gain.value <= 0.001) {
+          this.masterGain.gain.setValueAtTime(targetGain, this.ctx.currentTime);
+        }
+      }
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        try {
+          const p = this.ctx.resume();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch {
+          // ignore gesture race
+        }
       }
     }
     return Boolean(this.ctx);
@@ -150,15 +159,30 @@ export class SoundEngine {
   _bindFirstGestureUnlock() {
     if (typeof window === 'undefined' || this._unlockBound) return;
     this._unlockBound = true;
-    const unlock = () => {
-      this.resumeAudio();
-      if (this.ctx && this.ctx.state === 'running') {
-        window.removeEventListener('pointerdown', unlock, true);
-        window.removeEventListener('keydown', unlock, true);
+    const events = ['pointerdown', 'click', 'keydown', 'touchstart'];
+    const detach = () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, unlock, true);
       }
     };
-    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
-    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    const unlock = () => {
+      this.resumeAudio();
+      if (!this.ctx) return;
+      if (this.ctx.state === 'running') {
+        detach();
+      } else if (typeof this.ctx.resume === 'function') {
+        try {
+          this.ctx.resume().then(() => {
+            if (this.ctx && this.ctx.state === 'running') detach();
+          }).catch(() => {});
+        } catch {
+          // ignore gesture race
+        }
+      }
+    };
+    for (const ev of events) {
+      window.addEventListener(ev, unlock, { capture: true, passive: true });
+    }
   }
 
   /**

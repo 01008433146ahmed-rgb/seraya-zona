@@ -1319,30 +1319,69 @@ button, select {
   box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.15) !important;
 }
 
-/* Turn-1 Spy Satellite prominence: clear golden frame + soft breathing pulse + "1-Й ХОД • РАЗВЕДКА" badge */
-@keyframes hqTurn1GoldPulse {
-  0%, 100% {
-    border-color: rgba(250, 204, 21, 0.88);
-    box-shadow: 0 0 10px rgba(250, 204, 21, 0.28), inset 0 0 8px rgba(250, 204, 21, 0.12);
-  }
-  50% {
-    border-color: #fde047;
-    box-shadow: 0 0 20px rgba(250, 204, 21, 0.56), inset 0 0 14px rgba(250, 204, 21, 0.22);
-  }
-}
-
+/* Turn-1 Spy Satellite prominence: crisp running golden perimeter beam (no blinking pulse!) + "1-Й ХОД • РАЗВЕДКА" badge */
 .hq-btn.hq-turn1-pulse:not(:disabled),
 #hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled) {
-  border: 1.5px solid rgba(250, 204, 21, 0.92) !important;
-  background: linear-gradient(180deg, rgba(48, 37, 12, 0.96), rgba(22, 17, 9, 0.98)) !important;
-  animation: hqTurn1GoldPulse 2.1s ease-in-out infinite !important;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1.5px solid rgba(250, 204, 21, 0.72) !important;
+  background: linear-gradient(180deg, rgba(44, 34, 12, 0.96), rgba(20, 16, 9, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
+  animation: none !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled) > *,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled) > * {
+  position: relative;
+  z-index: 2;
+  pointer-events: none !important;
+}
+
+/* Bright golden runner beam orbiting the perimeter of the Turn-1 Spy Satellite card */
+.hq-btn.hq-turn1-pulse:not(:disabled)::before,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 250deg,
+    rgba(250, 204, 21, 0.35) 275deg,
+    #facc15 305deg,
+    #fef9c3 330deg,
+    #fde047 348deg,
+    transparent 360deg
+  );
+  z-index: 0;
+  pointer-events: none !important;
+  will-change: transform;
+  animation: satGoldOrbit 2.1s linear infinite;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled)::after,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(36, 28, 11, 0.96), rgba(16, 13, 8, 0.98));
+  z-index: 1;
+  pointer-events: none !important;
 }
 
 .hq-btn.hq-turn1-pulse:not(:disabled):hover,
 #hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled):hover {
   border-color: #fef08a !important;
-  background: linear-gradient(180deg, rgba(64, 48, 14, 0.98), rgba(28, 22, 10, 0.99)) !important;
-  box-shadow: 0 0 22px rgba(250, 204, 21, 0.62), inset 0 0 14px rgba(250, 204, 21, 0.24) !important;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.58), inset 0 0 12px rgba(250, 204, 21, 0.22) !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled):hover::after,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled):hover::after {
+  background: linear-gradient(180deg, rgba(50, 38, 13, 0.97), rgba(22, 17, 9, 0.99));
 }
 
 .hq-btn.hq-turn1-pulse .hq-btn-name {
