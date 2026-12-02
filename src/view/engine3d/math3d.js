@@ -1914,8 +1914,8 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
     return groundHit;
   }
 
-  // 2. Compact unit AABBs (only override terrain hit when clicking directly on unit silhouette,
-  //    using tighter bounds on friendly figures so they don't occlude tiles directly behind them!)
+  // 2. Compact unit AABBs (only override terrain hit when clicking directly on elevated/enemy silhouette;
+  //    never let ground friendly supply trucks or bulky hulls steal adjacent grid cells!)
   let unitHit = null;
   let bestUnitT = groundHit ? groundHit.hitDist : Infinity;
   if (!opts?.terrainOnly && typeof getUnitsFn === 'function') {
@@ -1923,13 +1923,14 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.team === 'player' && u.typeId === 'supply_truck') continue;
       const wx = (u.x + 0.5) * TILE_WORLD_SIZE;
       const wz = (u.y + 0.5) * TILE_WORLD_SIZE;
       const wy = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
       const isEnemy = u.team !== 'player';
-      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
-      const halfXZ = isEnemy ? 0.56 : 0.42;
-      const topH = isAir ? 1.48 : (isEnemy ? 1.02 : 0.72);
+      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
+      const halfXZ = isEnemy ? 0.46 : 0.28;
+      const topH = isAir ? 1.25 : (isEnemy ? 0.88 : 0.54);
       const tHit = rayIntersectsAABB(ray, wx - halfXZ, wy, wz - halfXZ, wx + halfXZ, wy + topH, wz + halfXZ);
       if (tHit >= 0 && tHit < bestUnitT) {
         bestUnitT = tHit;

@@ -3495,7 +3495,7 @@ export class UIManager {
       const turn1BadgeHtml = turn1SatCta
         ? `<div class="hq-turn1-badge">${t(lang, 'hq.turn1_recon_badge')}</div>`
         : '';
-      btn.innerHTML = `
+      const nextBtnHtml = `
         ${turn1BadgeHtml}
         <div class="hq-btn-top">
           <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
@@ -3504,6 +3504,10 @@ export class UIManager {
         <div class="hq-btn-sub" style="${subColor ? `color:${subColor}` : ''}">${statusText}</div>
         <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
       `;
+      if (btn._lastHqHtml !== nextBtnHtml) {
+        btn.innerHTML = nextBtnHtml;
+        btn._lastHqHtml = nextBtnHtml;
+      }
     }
   }
 

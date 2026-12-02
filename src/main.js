@@ -2015,24 +2015,56 @@ export class GameLoop {
       actMode === 'paratroop';
 
     const adv = this._getActiveAdviceTarget(s);
+    const rayOpts = adv?.armed ? { priorityTile: adv.target } : null;
+    const rawTile = this.renderer.screenToMapTile(s, sx, sy, rayOpts);
 
-    // Direct 2D unit plaque hit-test: clicking (or hovering) a rendered screen unit plaque
-    // ALWAYS selects/targets THAT exact unit — never hijacked by an adjacent 3D mesh underneath!
+    // Grid-first priority: if exact ground raycast hit a highlighted move/attack/ability tile
+    // OR a tile occupied by a live visible unit, NEVER let an overhanging neighbor 2D unit plate hijack it!
+    const hl = s.highlights || {};
+    const isRawHighlighted = Boolean(
+      rawTile &&
+      s.selectedUnitId != null &&
+      (
+        (Array.isArray(hl.move) && hl.move.some((c) => c && c.x === rawTile.x && c.y === rawTile.y)) ||
+        (Array.isArray(hl.attack) && hl.attack.some((c) => c && c.x === rawTile.x && c.y === rawTile.y)) ||
+        (Array.isArray(hl.ability) && hl.ability.some((c) => c && c.x === rawTile.x && c.y === rawTile.y))
+      )
+    );
+    const rawOcc = rawTile ? getUnitAt(s, rawTile.x, rawTile.y) : null;
+    const rawFog = rawTile ? s.fog?.player?.[rawTile.y]?.[rawTile.x] : 1;
+    const isRawVisibleUnit = Boolean(
+      rawOcc &&
+      rawOcc.alive &&
+      rawOcc.embarkedInId == null &&
+      (rawOcc.team === 'player' || rawOcc.spotted || (rawFog === 0 && rawOcc.concealedFor?.player !== true))
+    );
+
+    if (rawTile && (isRawHighlighted || isRawVisibleUnit)) {
+      return rawTile;
+    }
+
+    // Fallback 2D unit plaque hit-test ONLY on empty non-highlighted cells
+    // (never hijack when a selected combat unit has active move tiles nearby via supply_truck plaque!)
     if (!isGroundAreaMode) {
-      const plateHit = this.renderer.pickUnitPlateAt?.(sx, sy, { pad: isHover ? 1 : 3 });
+      const plateHit = this.renderer.pickUnitPlateAt?.(sx, sy, { pad: isHover ? 0 : 1 });
       if (plateHit && isInBounds(s, plateHit.x, plateHit.y)) {
+        const isSupplyDistraction = Boolean(
+          plateHit.typeId === 'supply_truck' &&
+          s.selectedUnitId != null &&
+          s.selectedUnitId !== plateHit.uid
+        );
         const allowPlate =
-          !adv?.armed ||
-          !adv?.target ||
-          (plateHit.x === adv.target.x && plateHit.y === adv.target.y);
+          !isSupplyDistraction &&
+          (
+            !adv?.armed ||
+            !adv?.target ||
+            (plateHit.x === adv.target.x && plateHit.y === adv.target.y)
+          );
         if (allowPlate) {
           return { x: plateHit.x, y: plateHit.y, uid: plateHit.uid, fromPlate: true };
         }
       }
     }
-
-    const rayOpts = adv?.armed ? { priorityTile: adv.target } : null;
-    const rawTile = this.renderer.screenToMapTile(s, sx, sy, rayOpts);
 
     if (adv && adv.armed && adv.target) {
       const tx = adv.target.x;

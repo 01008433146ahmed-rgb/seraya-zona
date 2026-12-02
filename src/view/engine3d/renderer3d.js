@@ -2455,61 +2455,73 @@ export class Renderer3D {
   screenToMapTile(state, sx, sy, opts = null) {
     if (!this.available || !state || !state.grid) return null;
     const fog = state.fog?.player;
-    const visibleUnits = (state.units || []).filter(
-      (u) =>
-        u &&
-        u.alive &&
-        u.embarkedInId == null &&
-        (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
+    const isUnitVisibleToPlayer = (u) => Boolean(
+      u &&
+      u.alive &&
+      u.embarkedInId == null &&
+      (u.team === 'player' || u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
     );
+    const visibleUnits = (state.units || []).filter(isUnitVisibleToPlayer);
 
-    // Click-through skyscraper priority: clicking directly on any visible unit selects that unit,
-    // using a tight zoom-scaled pick radius so adjacent empty tiles (e.g. next to a Tank) are NEVER hijacked!
+    // 1. Primary exact grid-surface raycast (zero decorative 3D markers/chevrons/rings/shields in pick path!)
     const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
-    const groundHit = raycastBattlefield(
+    const exactGroundHit = raycastBattlefield(
       ray,
       state,
       (s, x, y) => getElevation(s, x, y),
-      () => visibleUnits,
-      opts
+      null,
+      { ...(opts || {}), terrainOnly: true }
     );
 
-    let bestUnit = null;
-    let bestPx = 16;
-    for (let i = 0; i < visibleUnits.length; i++) {
-      const u = visibleUnits[i];
-      const uTile = getTile(state, u.x, u.y);
-      const isBldg = uTile && (uTile.type === 'building' || uTile.type === 'urban_block');
-      const bCut = isBldg ? (this._buildingCutMap.get(`${u.x},${u.y}`)?.currentCut || 0) : 0;
-      const lift = isBldg ? lerp(2.05, BUILDING_CUTAWAY_HEIGHT + 0.25, bCut) : 0.65;
-      const proj = this.projectTileToScreen(state, u.x, u.y, lift);
-      if (!proj || !proj.visible) continue;
-      // Scale hit radius to projected tile width so dense armor/infantry never block neighboring free cells
-      const nextProj = this.projectTileToScreen(state, Math.min((state.width || 18) - 1, u.x + 1), u.y, 0.05);
-      const tilePx = nextProj && nextProj.visible ? Math.hypot(nextProj.x - proj.x, nextProj.y - proj.y) : 44;
-      const unitMaxPx = isBldg ? clamp(tilePx * 0.36, 12, 19) : clamp(tilePx * 0.28, 10, 15);
-      const d = Math.hypot(proj.x - sx, proj.y - sy);
-      if (d < Math.min(bestPx, unitMaxPx)) {
-        bestPx = d;
-        bestUnit = u;
-      }
-    }
-    if (bestUnit) {
-      // If ground raycast landed squarely on a DIFFERENT empty tile and click isn't dead-center on a building garrison,
-      // prefer the empty ground tile so players can click free tiles right beside a tank effortlessly!
-      if (groundHit && isInBounds(state, groundHit.x, groundHit.y) && (groundHit.x !== bestUnit.x || groundHit.y !== bestUnit.y)) {
-        const occAtGround = getUnitAt(state, groundHit.x, groundHit.y);
-        const uTile = getTile(state, bestUnit.x, bestUnit.y);
-        const isGarrison = uTile && (uTile.type === 'building' || uTile.type === 'urban_block');
-        if (!occAtGround && !isGarrison && bestPx > 9.5) {
-          return { x: groundHit.x, y: groundHit.y };
+    const hasGround = Boolean(exactGroundHit && isInBounds(state, exactGroundHit.x, exactGroundHit.y));
+    if (hasGround) {
+      const gx = exactGroundHit.x;
+      const gy = exactGroundHit.y;
+
+      // Priority A: Highlighted actionable tile (move / attack / ability / cover) for selected unit
+      // MUST NEVER be hijacked by an adjacent unit's 3D hitbox (e.g. Supply Truck next to move cell)!
+      if (state.selectedUnitId != null && state.highlights) {
+        const hl = state.highlights;
+        const inHl = (arr) => Array.isArray(arr) && arr.some((c) => c && c.x === gx && c.y === gy);
+        if (inHl(hl.move) || inHl(hl.attack) || inHl(hl.ability)) {
+          return { x: gx, y: gy };
         }
       }
-      return { x: bestUnit.x, y: bestUnit.y };
+
+      // Priority B: Direct grid-cell pick on ANY live visible unit (e.g. Mortar in a dense group)
+      // MUST accurately select/target that exact tile without neighbor 3D hitbox interference!
+      const occAtExact = getUnitAt(state, gx, gy);
+      if (occAtExact && isUnitVisibleToPlayer(occAtExact)) {
+        return { x: gx, y: gy };
+      }
     }
 
-    if (!groundHit || !isInBounds(state, groundHit.x, groundHit.y)) return null;
-    return { x: groundHit.x, y: groundHit.y };
+    // Priority C: Only when clicking an empty, non-highlighted cell, allow compact silhouette pick
+    // on elevated enemies, airborne drones, or building garrisons (never ground friendly supply_truck).
+    const elevatedCandidates = visibleUnits.filter((u) => {
+      if (u.team !== 'player') return true;
+      if (u.typeId === 'supply_truck') return false;
+      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb';
+      const uTile = getTile(state, u.x, u.y);
+      const isBldg = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
+      return isAir || isBldg;
+    });
+
+    if (elevatedCandidates.length > 0 && !opts?.terrainOnly) {
+      const aabbHit = raycastBattlefield(
+        ray,
+        state,
+        (s, x, y) => getElevation(s, x, y),
+        () => elevatedCandidates,
+        opts
+      );
+      if (aabbHit && aabbHit.unitId != null && isInBounds(state, aabbHit.x, aabbHit.y)) {
+        return { x: aabbHit.x, y: aabbHit.y };
+      }
+    }
+
+    if (!hasGround) return null;
+    return { x: exactGroundHit.x, y: exactGroundHit.y };
   }
 
   _surfaceY(state, wx, wz, extra = 0.068) {

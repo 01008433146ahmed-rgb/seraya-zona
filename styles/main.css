@@ -1270,6 +1270,7 @@ button, select {
 }
 
 .hq-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1280,13 +1281,28 @@ button, select {
   background: var(--bg-card);
   color: var(--text);
   cursor: pointer;
+  pointer-events: auto;
   text-align: left;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+.hq-btn *,
+.hq-btn::before,
+.hq-btn::after,
+.hq-turn1-badge,
+.hq-turn1-badge::before,
+.hq-turn1-badge::after {
+  pointer-events: none !important;
 }
 
 .hq-btn:hover:not(:disabled) {
-  border-color: var(--cyan);
-  background: var(--bg-elevated);
+  border-color: rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.36), inset 0 0 10px rgba(250, 204, 21, 0.14) !important;
+}
+
+.hq-btn:hover:not(:disabled) .hq-btn-name {
+  color: #fef08a !important;
 }
 
 /* Calm muted idle-ready styling for ALL HQ buttons when simply ready & NOT active / NOT Turn-1 CTA */
@@ -1298,8 +1314,9 @@ button, select {
 }
 
 .hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
-  border-color: rgba(218, 178, 72, 0.52);
-  background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
+  border-color: rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.15) !important;
 }
 
 /* Turn-1 Spy Satellite prominence: clear golden frame + soft breathing pulse + "1-Й ХОД • РАЗВЕДКА" badge */
@@ -1319,6 +1336,13 @@ button, select {
   border: 1.5px solid rgba(250, 204, 21, 0.92) !important;
   background: linear-gradient(180deg, rgba(48, 37, 12, 0.96), rgba(22, 17, 9, 0.98)) !important;
   animation: hqTurn1GoldPulse 2.1s ease-in-out infinite !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled):hover,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled):hover {
+  border-color: #fef08a !important;
+  background: linear-gradient(180deg, rgba(64, 48, 14, 0.98), rgba(28, 22, 10, 0.99)) !important;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.62), inset 0 0 14px rgba(250, 204, 21, 0.24) !important;
 }
 
 .hq-btn.hq-turn1-pulse .hq-btn-name {
@@ -1419,8 +1443,9 @@ button, select {
 }
 
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
-  border-color: rgba(218, 178, 72, 0.55);
-  background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
+  border-color: rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.15) !important;
 }
 
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
@@ -7151,7 +7176,19 @@ button, select {
   background: rgba(9, 14, 21, 0.95);
   border: 1.5px solid rgba(226, 160, 40, 0.78);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
-  pointer-events: none;
+  pointer-events: none !important;
+}
+#radio-comms-banner *,
+#tile-telemetry,
+#tile-telemetry *,
+#hover-warning,
+#praise-toast,
+#turn-banner,
+#turn-summary,
+#turn-summary *,
+.unit-badge-overlay,
+.map-label-overlay {
+  pointer-events: none !important;
 }
 .rc-wave {
   display: inline-flex;
