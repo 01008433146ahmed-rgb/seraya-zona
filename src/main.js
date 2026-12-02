@@ -980,7 +980,7 @@ export class GameLoop {
     }
     const prevRec = damageTracker.getRecord(u);
     const liveOri = this.renderer?.renderer3d?.getUnitOrientation?.(u.uid);
-    const fallbackYaw = u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+    const fallbackYaw = u.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5;
     return {
       uid: u.uid,
       typeId: u.typeId,

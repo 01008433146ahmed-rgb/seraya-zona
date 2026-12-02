@@ -1118,7 +1118,9 @@ export class Renderer3D {
 
   getUnitOrientation(uid) {
     if (uid == null) return null;
-    const hullYaw = this._unitFacingYaw.has(uid) ? this._unitFacingYaw.get(uid) : null;
+    const hullYaw = this._unitLastHullYaw.has(uid)
+      ? this._unitLastHullYaw.get(uid)
+      : (this._unitFacingYaw.has(uid) ? this._unitFacingYaw.get(uid) : null);
     const locked = this._unitAimLock.has(uid);
     const aimYaw = locked
       ? this._unitAimLock.get(uid)
