@@ -1339,25 +1339,48 @@ button, select {
   }
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled),
+/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked; bright gold highlight ONLY when armed! */
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(148, 163, 184, 0.34);
+  background: linear-gradient(180deg, rgba(22, 30, 40, 0.92), rgba(13, 18, 25, 0.96));
+  box-shadow: none;
+  animation: none;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):hover {
+  border-color: rgba(218, 178, 72, 0.55);
+  background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) .hq-btn-name {
+  color: #e6edf5;
+  text-shadow: none;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) .hq-hotkey-badge {
+  color: #d4dbe4;
+  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(18, 24, 32, 0.92);
+}
+
 #hq-btn-hq_satellite.armed:not(:disabled) {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  border-color: rgba(255, 215, 0, 0.92);
+  border-color: rgba(255, 215, 0, 0.85);
   background: linear-gradient(180deg, rgba(46, 36, 12, 0.95), rgba(20, 17, 10, 0.98));
-  box-shadow: 0 0 14px rgba(255, 215, 0, 0.36), inset 0 0 10px rgba(255, 215, 0, 0.14);
+  box-shadow: 0 0 12px rgba(255, 215, 0, 0.30), inset 0 0 8px rgba(255, 215, 0, 0.12);
   animation: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled) > *,
 #hq-btn-hq_satellite.armed:not(:disabled) > * {
   position: relative;
   z-index: 2;
 }
 
-/* Running golden contour beam around the Spy Satellite button (GPU-composited transform) */
-#hq-btn-hq_satellite.hq-ready:not(:disabled)::before,
+/* Running golden contour beam ONLY while Spy Satellite targeting is actively armed by player */
 #hq-btn-hq_satellite.armed:not(:disabled)::before {
   content: '';
   position: absolute;
@@ -1380,8 +1403,6 @@ button, select {
   animation: satGoldOrbit 2.4s linear infinite;
 }
 
-/* Inner card surface + periodic sweeping golden glint bar */
-#hq-btn-hq_satellite.hq-ready:not(:disabled)::after,
 #hq-btn-hq_satellite.armed:not(:disabled)::after {
   content: '';
   position: absolute;
@@ -1392,7 +1413,7 @@ button, select {
       108deg,
       rgba(255, 215, 0, 0) 0%,
       rgba(255, 215, 0, 0) 36%,
-      rgba(255, 238, 130, 0.42) 50%,
+      rgba(255, 238, 130, 0.36) 50%,
       rgba(255, 215, 0, 0) 64%,
       rgba(255, 215, 0, 0) 100%
     ),
@@ -1402,16 +1423,14 @@ button, select {
   pointer-events: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled) .hq-btn-name,
 #hq-btn-hq_satellite.armed:not(:disabled) .hq-btn-name {
   color: #ffe875;
-  text-shadow: 0 0 8px rgba(255, 215, 0, 0.38);
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.34);
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled) .hq-hotkey-badge,
 #hq-btn-hq_satellite.armed:not(:disabled) .hq-hotkey-badge {
   color: #ffe875;
-  border-color: rgba(255, 215, 0, 0.72);
+  border-color: rgba(255, 215, 0, 0.68);
   background: rgba(38, 29, 8, 0.95);
 }
 

@@ -1205,7 +1205,7 @@ export class Renderer3D {
         while (diff < -Math.PI) diff += Math.PI * 2;
         const holdMs = 120;
         if (Math.abs(diff) > 0.05) {
-          const slewDurMs = Math.round(clamp(495 + Math.abs(diff) * 40, 500, 600));
+          const slewDurMs = Math.round(clamp(650 + Math.abs(diff) * 45, 650, 750));
           slewMs = slewDurMs + holdMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
@@ -4345,10 +4345,8 @@ export class Renderer3D {
       if (activeSlew) {
         activeSlew.elapsed += dtMs;
         const sp = clamp(activeSlew.elapsed / Math.max(1, activeSlew.duration), 0, 1);
-        // Heavy, smooth hydraulic turret rotation (easeInOutCubic) + crisp pre-fire lock stabilization pause
-        const ease = sp < 0.5
-          ? 4 * sp * sp * sp
-          : 1 - Math.pow(-2 * sp + 2, 3) / 2;
+        // Ultra-smooth hydraulic turret rotation (easeInOutSine) + crisp 120ms pre-fire lock pause
+        const ease = -(Math.cos(Math.PI * sp) - 1) * 0.5;
         let diff = activeSlew.toYaw - activeSlew.fromYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
