@@ -6791,113 +6791,39 @@ export class Renderer {
           : owList.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
 
         if (drawList.length > 0) {
+          // Clean Threat Telemetry: crisp red ground rings under each threatening enemy + compact "⚠ ×N" badge on hovered tile.
+          // ZERO converging arrows or Bezier lines crossing the map!
           ctx.save();
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          const rayCount = drawList.length;
-          const placedZapPts = [];
-          const pendingZaps = [];
-          for (let wi = 0; wi < rayCount; wi++) {
+          const seenRing = new Set();
+          for (let wi = 0; wi < drawList.length; wi++) {
             const w = drawList[wi];
-            const wTile = getTile(state, w.x, w.y);
-            const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.8 : 1.1;
-            const wSp = this.renderer3d.projectTileToScreen(state, w.x, w.y, wLift);
-            if (!wSp || !wSp.visible) continue;
-            fanRaysDrawn++;
-
-            // Smooth quadratic Bezier threat arc with distinct vertical height tiers + lateral fan spread
-            const dx = hSp.x - wSp.x;
-            const dy = hSp.y - wSp.y;
-            const segLen = Math.hypot(dx, dy) || 1;
-            const nx = -dy / segLen;
-            const ny = dx / segLen;
-            const slot = rayCount > 1 ? (wi - (rayCount - 1) * 0.5) : 0;
-            const archUp = clamp(segLen * 0.18, 20, 62) + wi * 18;
-            const sideFan = slot * clamp(segLen * 0.16, 22, 52);
-            const cpx = (wSp.x + hSp.x) * 0.5 + nx * sideFan;
-            const cpy = (wSp.y + hSp.y) * 0.5 + ny * sideFan - archUp;
-
-            if (w.isOverwatch) {
-              owRaysDrawn++;
-              // Dark contrast halo + bright crimson dashed Bezier arc rendered crisp above buildings
-              ctx.strokeStyle = 'rgba(10, 4, 8, 0.78)';
-              ctx.lineWidth = w.isHeavy ? 5.6 : 4.6;
-              ctx.setLineDash([10, 6]);
-              ctx.beginPath();
-              ctx.moveTo(wSp.x, wSp.y);
-              ctx.quadraticCurveTo(cpx, cpy, hSp.x, hSp.y);
-              ctx.stroke();
-
-              ctx.strokeStyle = 'rgba(255, 52, 64, 0.98)';
-              ctx.lineWidth = w.isHeavy ? 3.2 : 2.5;
-              ctx.setLineDash([10, 6]);
-            } else {
-              // Dark contrast halo + vivid crimson/orange-red smooth Bezier fire arc (distinct from allied cyan/gold!)
-              ctx.strokeStyle = 'rgba(10, 6, 4, 0.70)';
-              ctx.lineWidth = w.isHeavy ? 5.2 : 4.0;
-              ctx.setLineDash([]);
-              ctx.beginPath();
-              ctx.moveTo(wSp.x, wSp.y);
-              ctx.quadraticCurveTo(cpx, cpy, hSp.x, hSp.y);
-              ctx.stroke();
-
-              ctx.strokeStyle = w.isHeavy ? 'rgba(255, 72, 32, 0.98)' : 'rgba(255, 118, 36, 0.96)';
-              ctx.lineWidth = w.isHeavy ? 3.0 : 2.2;
-              ctx.setLineDash([]);
-            }
+            const rk = `${w.x},${w.y}`;
+            if (seenRing.has(rk)) continue;
+            seenRing.add(rk);
+            if (w.isOverwatch) owRaysDrawn++;
+            const wFoot = this.renderer3d.projectTileToScreen(state, w.x, w.y, 0.06);
+            if (!wFoot || !wFoot.visible) continue;
+            const ringPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + wi * 0.7);
+            const rX = 21 + ringPulse * 3.0;
+            const rY = 10.5 + ringPulse * 1.5;
+            ctx.strokeStyle = w.isOverwatch
+              ? `rgba(255, 56, 68, ${(0.78 + 0.18 * ringPulse).toFixed(2)})`
+              : `rgba(248, 113, 113, ${(0.72 + 0.20 * ringPulse).toFixed(2)})`;
+            ctx.lineWidth = 2.1;
             ctx.beginPath();
-            ctx.moveTo(wSp.x, wSp.y);
-            ctx.quadraticCurveTo(cpx, cpy, hSp.x, hSp.y);
+            ctx.ellipse(wFoot.x, wFoot.y, rX, rY, 0, 0, Math.PI * 2);
             ctx.stroke();
-
-            if (w.isOverwatch) {
-              // True quadratic Bezier midpoint B(0.5)
-              let mx = 0.25 * wSp.x + 0.5 * cpx + 0.25 * hSp.x;
-              let my = 0.25 * wSp.y + 0.5 * cpy + 0.25 * hSp.y;
-              // Anti-collision push for converging overwatch zap medallions
-              for (let pi = 0; pi < placedZapPts.length; pi++) {
-                const prev = placedZapPts[pi];
-                const ddx = mx - prev.x;
-                const ddy = my - prev.y;
-                const dd = Math.hypot(ddx, ddy);
-                if (dd < 22) {
-                  const push = (22 - dd) * 0.65 + 4;
-                  const ang = dd > 0.5 ? Math.atan2(ddy, ddx) : (-Math.PI * 0.5 + pi * 1.1);
-                  mx += Math.cos(ang) * push;
-                  my += Math.sin(ang) * push;
-                }
-              }
-              placedZapPts.push({ x: mx, y: my });
-              pendingZaps.push({ x: mx, y: my });
-            }
-          }
-          ctx.setLineDash([]);
-          for (let zi = 0; zi < pendingZaps.length; zi++) {
-            const zp = pendingZaps[zi];
-            ctx.fillStyle = 'rgba(127, 29, 29, 0.96)';
-            ctx.beginPath();
-            ctx.arc(zp.x, zp.y, 9, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#fca5a5';
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
-            ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-            ctx.fillStyle = '#fde047';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('⚡', zp.x, zp.y + 0.5);
           }
           ctx.restore();
 
           const hasOw = owRaysDrawn > 0 || owList.length > 0;
           const hasHeavy = drawList.some((w) => w.isHeavy);
           const count = drawList.length;
-          // RC4.9: Compact non-blocking micro-badge offset off-center instead of bulky red banner covering the tile!
           if (hasOw) {
-            owTooltipRendered = `◎ ${count}`;
-            fanBannerRendered = `◎ ${count}`;
+            owTooltipRendered = `⚠ ×${count}`;
+            fanBannerRendered = `⚠ ×${count}`;
           } else {
-            fanBannerRendered = `⚠ ${count}`;
+            fanBannerRendered = `⚠ ×${count}`;
           }
 
           ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
@@ -6915,7 +6841,7 @@ export class Renderer {
             radius: 4,
             lineWidth: 1.3,
             text: fanBannerRendered,
-            bg: hasOw ? 'rgba(92, 10, 14, 0.90)' : (hasHeavy ? 'rgba(84, 22, 10, 0.90)' : 'rgba(67, 24, 8, 0.88)'),
+            bg: hasOw ? 'rgba(92, 10, 14, 0.92)' : (hasHeavy ? 'rgba(84, 22, 10, 0.92)' : 'rgba(67, 24, 8, 0.90)'),
             border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
             fg: hasOw ? '#fecaca' : '#ffedd5',
             font: '800 10.5px system-ui, -apple-system, sans-serif'
@@ -9852,12 +9778,18 @@ export class Renderer {
     }
 
     if (Array.isArray(rel.threatenedBy)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.88)';
+      ctx.lineWidth = 2.0;
       for (const item of rel.threatenedBy) {
         const threat = item.unit || resolveUnit(state, item.attackerId || item.unitId || item.uid);
         if (!threat || !threat.alive || (!threat.spotted && state.fog?.player?.[threat.y]?.[threat.x])) continue;
         const tp = this._tileToWorld(state, threat.x, threat.y);
-        drawArrow(tp, sp, 'rgba(248, 113, 113, 0.85)');
+        ctx.beginPath();
+        ctx.ellipse(tp.x, tp.y, 20, 10, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
+      ctx.restore();
     }
 
     if (Array.isArray(rel.synergies)) {

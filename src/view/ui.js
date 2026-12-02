@@ -3551,9 +3551,15 @@ export class UIManager {
     };
     const bonusKey = tDef.bonusKey || bonusKeyMap[tile.type] || null;
 
-    // Quietly update bottom #hint-text (preserving #hint-bar children!) with hovered terrain & cover
+    // Quietly update bottom #hint-text (preserving #hint-bar children!) with hovered terrain, cover & fire-zone count
     const covTxt = bonusKey ? t(lang, bonusKey) : t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) });
-    this._hoverTileHintText = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt} • ${t(lang, 'hud.hint_alt_tile')}`;
+    const fanCount = Array.isArray(uiState?.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan.length : 0;
+    const owCount = Array.isArray(uiState?.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats.length : 0;
+    const threatZoneCount = fanCount > 0 ? fanCount : owCount;
+    const fireZonesHint = threatZoneCount > 0 && (uiState?.hoverReachableMove || uiState?.hoveredEnemy)
+      ? ` • ${t(lang, 'hud.fire_zones_count', { count: threatZoneCount })}`
+      : '';
+    this._hoverTileHintText = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt}${fireZonesHint} • ${t(lang, 'hud.hint_alt_tile')}`;
     const hintTextEl = this._el('hint-text');
     if (hintTextEl) {
       hintTextEl.textContent = this._hoverTileHintText;
@@ -3591,6 +3597,9 @@ export class UIManager {
         parts.push(`<span class="tag tag-amber">${t(lang, 'supply.out_hover')}</span>`);
       }
       if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
+      if (threatZoneCount > 0) {
+        parts.push(`<span class="tag tag-red">${t(lang, 'hud.fire_zones_count', { count: threatZoneCount })}</span>`);
+      }
       parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
     }
     el.innerHTML = `<div class="tt-main-line">${parts.join(' ')}</div>${extraHtml}`;

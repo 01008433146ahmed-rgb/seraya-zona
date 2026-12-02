@@ -3144,7 +3144,8 @@ export class Renderer3D {
       }
     }
 
-    // 2c. Pre-Click Blueprint Telemetry: Enemy Incoming Fire / Overwatch Threat Arcs (strict crimson/orange-red, vertically tiered!)
+    // 2c. Clean Threat Telemetry: highlight hovered tile + crisp red ground rings under each threatening enemy
+    // (ZERO converging arrows or cluttering lines crossing the map!)
     const incomingFan = isHqMode ? [] : (Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : []);
     const owListPre = isHqMode ? [] : (Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : []);
     const allowThreatLinesHere = Boolean(uiState.hoverReachableMove || uiState.hoveredEnemy);
@@ -3160,50 +3161,23 @@ export class Renderer3D {
           S * 0.94,
           hasOw ? [1.0, 0.18, 0.20] : hasHeavy ? [1.0, 0.34, 0.12] : [1.0, 0.48, 0.14],
           1,
-          0.22,
+          0.20,
           0.92,
           sampleOverlayY
         )
       );
       const fanDraw = incomingFan.length > 0 ? incomingFan : owListPre.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
-      const fanN = fanDraw.length;
-      for (let wi = 0; wi < fanN; wi++) {
+      const seenEnemyRing = new Set();
+      for (let wi = 0; wi < fanDraw.length; wi++) {
         const w = fanDraw[wi];
-        threatLines3dCount++;
+        const rk = `${w.x},${w.y}`;
+        if (seenEnemyRing.has(rk) || !isInBounds(state, w.x, w.y)) continue;
+        seenEnemyRing.add(rk);
         const [wx0, wy0, wz0] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
-        const wTile = getTile(state, w.x, w.y);
-        const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.55 : 0.72;
-        const distT = Math.hypot(hov.x - w.x, hov.y - w.y);
-        // Distinct vertical height tier + symmetric lateral fan spread so converging threat arcs never fuse together
-        const spreadSlot = fanN > 1 ? (wi - (fanN - 1) * 0.5) : 0;
-        const archH = clamp(0.85 + distT * 0.14, 0.95, 2.45) + wi * 0.48;
-        const lateralCurve = spreadSlot * clamp(0.52 + distT * 0.07, 0.52, 1.05);
-        if (w.isOverwatch) {
-          this._appendThreatArc3D(
-            fireLinesBatch,
-            wx0, wy0 + wLift, wz0,
-            hx, hy + 0.36, hz,
-            archH,
-            lateralCurve,
-            [1.0, 0.20, 0.22],
-            w.isHeavy ? 0.078 : 0.062,
-            0.96,
-            true
-          );
-        } else {
-          const col = w.isHeavy ? [1.0, 0.30, 0.12] : [1.0, 0.48, 0.14];
-          this._appendThreatArc3D(
-            fireLinesBatch,
-            wx0, wy0 + wLift, wz0,
-            hx, hy + 0.34, hz,
-            archH,
-            lateralCurve,
-            col,
-            w.isHeavy ? 0.072 : 0.054,
-            0.94,
-            false
-          );
-        }
+        const ringCol = w.isOverwatch ? [1.0, 0.16, 0.22] : [0.98, 0.26, 0.22];
+        groundBatch.appendBuilder(
+          buildTileOverlayQuad(wx0, wy0 + 0.022, wz0, S * 0.92, ringCol, 1, 0.16, 0.94, sampleOverlayY)
+        );
       }
     }
     if (hov && isInBounds(state, hov.x, hov.y) && uiState.hoverArmorShielded) {

@@ -1305,18 +1305,29 @@ button, select {
   color: #fef08a !important;
 }
 
-/* Calm muted idle-ready styling for ALL HQ buttons when simply ready & NOT active / NOT Turn-1 CTA */
+/* Clear permanent golden frame & soft warm glow for ALL ready HQ abilities (Artillery, Cruise Missile, Spy Satellite) */
 .hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
-  border-color: rgba(148, 163, 184, 0.34);
-  background: linear-gradient(180deg, rgba(22, 30, 40, 0.92), rgba(13, 18, 25, 0.96));
-  box-shadow: none;
+  border: 2px solid rgba(250, 204, 21, 0.84) !important;
+  background: linear-gradient(180deg, rgba(42, 34, 14, 0.94), rgba(18, 15, 9, 0.97)) !important;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
   animation: none;
 }
 
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
+  color: #fde68a !important;
+  text-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
+}
+
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-hotkey-badge {
+  color: #fde68a !important;
+  border-color: rgba(250, 204, 21, 0.62) !important;
+  background: rgba(38, 29, 8, 0.94) !important;
+}
+
 .hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
-  border-color: rgba(250, 204, 21, 0.92) !important;
-  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
-  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.15) !important;
+  border-color: #fde047 !important;
+  background: linear-gradient(180deg, rgba(56, 44, 15, 0.96), rgba(24, 19, 10, 0.98)) !important;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.46), inset 0 0 10px rgba(250, 204, 21, 0.18) !important;
 }
 
 /* Turn-1 Spy Satellite prominence: crisp running golden perimeter beam (no blinking pulse!) + "1-Й ХОД • РАЗВЕДКА" badge */
@@ -1471,31 +1482,31 @@ button, select {
   }
 }
 
-/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked / NOT Turn-1 CTA */
+/* Unified golden ready styling applies cleanly to Spy Satellite on Turn 2+ as well */
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
   position: relative;
   overflow: hidden;
-  border-color: rgba(148, 163, 184, 0.34);
-  background: linear-gradient(180deg, rgba(22, 30, 40, 0.92), rgba(13, 18, 25, 0.96));
-  box-shadow: none;
+  border: 2px solid rgba(250, 204, 21, 0.84) !important;
+  background: linear-gradient(180deg, rgba(42, 34, 14, 0.94), rgba(18, 15, 9, 0.97)) !important;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
   animation: none;
 }
 
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
-  border-color: rgba(250, 204, 21, 0.92) !important;
-  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
-  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.15) !important;
+  border-color: #fde047 !important;
+  background: linear-gradient(180deg, rgba(56, 44, 15, 0.96), rgba(24, 19, 10, 0.98)) !important;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.46), inset 0 0 10px rgba(250, 204, 21, 0.18) !important;
 }
 
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
-  color: #e6edf5;
-  text-shadow: none;
+  color: #fde68a !important;
+  text-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
 }
 
 #hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-hotkey-badge {
-  color: #d4dbe4;
-  border-color: rgba(148, 163, 184, 0.42);
-  background: rgba(18, 24, 32, 0.92);
+  color: #fde68a !important;
+  border-color: rgba(250, 204, 21, 0.62) !important;
+  background: rgba(38, 29, 8, 0.94) !important;
 }
 
 #hq-btn-hq_satellite.armed:not(:disabled),
