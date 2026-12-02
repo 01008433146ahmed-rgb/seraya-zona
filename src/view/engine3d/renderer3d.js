@@ -700,7 +700,7 @@ export class Renderer3D {
       team: snapshot.team || 'enemy',
       x: snapshot.x,
       y: snapshot.y,
-      yaw: snapshot.yaw ?? Math.PI * 0.75,
+      yaw: snapshot.yaw ?? -Math.PI * 0.5,
       sectors: Array.isArray(snapshot.sectors) ? [...snapshot.sectors] : [0, 0, 0, 0],
       killed: Boolean(snapshot.killed),
       isGarrisonTile: Boolean(snapshot.isGarrisonTile),
@@ -1186,6 +1186,39 @@ export class Renderer3D {
     });
   }
 
+  /**
+   * Computes the exact world hull yaw (rotY, +X forward -> (cos(yaw), 0, -sin(yaw)))
+   * so a vehicle or squad faces strictly toward the opposing frontline (nearest enemy / HQ),
+   * never sideways into buildings or rear-first toward the opponent.
+   */
+  _computeFrontlineYaw(state, u) {
+    const units = Array.isArray(state?.units) ? state.units : [];
+    const oppTeam = u?.team === 'player' ? 'enemy' : 'player';
+    let bestTarget = null;
+    let bestDistSq = Infinity;
+    let fallbackHq = null;
+    for (let i = 0; i < units.length; i++) {
+      const ou = units[i];
+      if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId != null) continue;
+      if (ou.typeId === 'hq_bunker') {
+        fallbackHq = ou;
+      }
+      const dx = ou.x - u.x;
+      const dy = ou.y - u.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq > 0.01 && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestTarget = ou;
+      }
+    }
+    const aimTarget = bestTarget || fallbackHq;
+    if (aimTarget) {
+      return Math.atan2(-(aimTarget.y - u.y), aimTarget.x - u.x);
+    }
+    // Clean default: player looks North (-Z => +PI/2), enemy looks South (+Z => -PI/2)
+    return u?.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5;
+  }
+
   recordUnitFire(attackerUid, fromX, fromY, toX, toY, meta = {}) {
     let uid = attackerUid;
     if (uid == null && fromX != null && fromY != null && Array.isArray(this._lastState?.units)) {
@@ -1207,16 +1240,18 @@ export class Renderer3D {
           ? activeSlew.curYaw ?? activeSlew.fromYaw
           : this._unitAimLock.has(uid)
             ? this._unitAimLock.get(uid)
-            : this._unitAimYaw.has(uid)
-              ? this._unitAimYaw.get(uid)
-              : this._unitFacingYaw.has(uid)
-                ? this._unitFacingYaw.get(uid)
-                : (meta.team === 'enemy' ? Math.PI : 0);
+            : this._unitLastHullYaw.has(uid)
+              ? this._unitLastHullYaw.get(uid) + (this._unitLastTurretYaw.get(uid) || 0)
+              : this._unitAimYaw.has(uid)
+                ? this._unitAimYaw.get(uid)
+                : this._unitFacingYaw.has(uid)
+                  ? this._unitFacingYaw.get(uid)
+                  : (meta.team === 'enemy' ? -Math.PI * 0.5 : Math.PI * 0.5);
         let diff = targetYaw - curYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (Math.abs(diff) > 0.05) {
-          const slewDurMs = Math.round(clamp(350 + Math.abs(diff) * 20, 350, 400));
+          const slewDurMs = Math.round(clamp(650 + Math.abs(diff) * 20, 650, 700));
           slewMs = slewDurMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
@@ -1439,7 +1474,7 @@ export class Renderer3D {
       tid === 'ass' ? 4.10 : 4.35;
     const initYaw = this._unitFacingYaw.has(unit.uid)
       ? this._unitFacingYaw.get(unit.uid)
-      : unit.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+      : this._computeFrontlineYaw(state, unit);
 
     const storyPlan = !isAir && state
       ? buildCoverHuggingSpline(state, pts, unit, {
@@ -4300,14 +4335,19 @@ export class Renderer3D {
       const rig = getUnitRig3D(u.typeId, u.faction || (u.team === 'player' ? 'blue' : 'red'));
 
       const def = UNIT_TYPES[u.typeId];
-      // Hull heading + subtle trench idle scan life (or crisp parade alignment during Pre-Battle Flyover!)
+      // Hull heading: idle enemy units & newly spawned forces always orient strictly front-on toward the frontline
+      // (nearest opposing unit / HQ) instead of turning sideways into walls or rear-first toward the player!
       let baseYaw = stagedPose
         ? stagedPose.yaw
         : panPose && Number.isFinite(panPose.yaw)
           ? panPose.yaw
-          : this._unitFacingYaw.has(u.uid)
-            ? this._unitFacingYaw.get(u.uid)
-            : u.team === 'player' ? -Math.PI * 0.25 : Math.PI * 0.75;
+          : marchYaw !== null
+            ? marchYaw
+            : u.team !== 'player' && !this._unitAimLock.has(u.uid)
+              ? this._computeFrontlineYaw(state, u)
+              : this._unitFacingYaw.has(u.uid)
+                ? this._unitFacingYaw.get(u.uid)
+                : this._computeFrontlineYaw(state, u);
       if (marchYaw !== null) {
         baseYaw = marchYaw;
       } else if (!stagedPose && !u.entrenched && def?.chassis === 'foot' && !def?.staticObj) {
@@ -4347,8 +4387,8 @@ export class Renderer3D {
       if (activeSlew) {
         activeSlew.elapsed += dtMs;
         const sp = clamp(activeSlew.elapsed / Math.max(1, activeSlew.duration), 0, 1);
-        // Snappy smooth turret rotation (easeOutCubic), 0ms pre-fire pause so muzzle flash fires immediately on lock
-        const ease = 1 - Math.pow(1 - sp, 3);
+        // Heavy, ultra-smooth hydraulic turret rotation (easeInOutSine), 0ms pause so flash fires immediately on lock
+        const ease = -(Math.cos(Math.PI * sp) - 1) * 0.5;
         let diff = activeSlew.toYaw - activeSlew.fromYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
