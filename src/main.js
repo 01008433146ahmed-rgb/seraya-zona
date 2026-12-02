@@ -5330,6 +5330,7 @@ export class GameLoop {
           const finishSatReveal = () => {
             if (satRevealed || this._matchSession !== satSession || !this.state) return;
             satRevealed = true;
+            this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(x, y, HQ_SUPPORT.hq_satellite?.radius || 4, 1100);
             if (afterFogSnap) this._restoreFogState(this.state, afterFogSnap);
             // Synchronize radio status ("Спутниковый снимок принят") with the exact instant enemy positions reveal!
             this.playTacticalRadio('tact1_satellite');

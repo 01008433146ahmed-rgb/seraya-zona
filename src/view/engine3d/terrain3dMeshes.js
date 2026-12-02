@@ -2073,35 +2073,31 @@ export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0, scenarioId = '
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
-  const iff = isPlayer ? [0.10, 0.90, 1.0] : [1.0, 0.16, 0.18];
+  const iff = isPlayer ? [0.16, 0.64, 0.72] : [0.76, 0.22, 0.24];
   const netCol = [0.17, 0.22, 0.14];
   const bagCol = [0.31, 0.30, 0.24];
-  // RC4.8: High-contrast dark slate rooftop firing deck + crisp faction accent rim so infantry silhouettes pop sharply off light/grey roofs!
+  // Subtle low-profile rooftop parapet pad with muted faction rim (zero neon glare!)
   if (!isRuins) {
-    const padCol = [0.08, 0.09, 0.11];
-    mb.addBox(0.0, 0.012, 0.0, 0.88, 0.024, 0.78, padCol, { topCol: padCol, spec: 0.05 });
-    mb.addBox(0.0, 0.022, -0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox(0.0, 0.022,  0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox(-0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox( 0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
+    const padCol = [0.11, 0.12, 0.13];
+    mb.addBox(0.0, 0.010, 0.0, 0.84, 0.018, 0.74, padCol, { topCol: padCol, spec: 0.05 });
+    mb.addBox(0.0, 0.016, -0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox(0.0, 0.016,  0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox(-0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox( 0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
   }
   // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
-  mb.addSandbagRow(-0.19, 0.0, 0.13, 0.19, 0.13, 4, 2, bagCol, 0.022);
-  mb.addSandbagRow(-0.19, 0.0, -0.12, -0.19, 0.12, 3, 2, bagCol, 0.021);
-  const canopyH = isRuins ? 0.14 : 0.16;
+  mb.addSandbagRow(-0.24, 0.0, 0.26, 0.24, 0.26, 5, 2, bagCol, 0.024);
+  mb.addSandbagRow(-0.22, 0.0, -0.14, -0.22, 0.18, 3, 2, bagCol, 0.021);
+  const canopyH = isRuins ? 0.14 : 0.15;
   for (const [px, pz] of [[-0.17, -0.11], [0.17, -0.11], [-0.17, 0.11], [0.17, 0.11]]) {
-    mb.addCylinder(px, canopyH * 0.5, pz, 0.009, 0.009, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
+    mb.addCylinder(px, canopyH * 0.5, pz, 0.008, 0.008, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
   }
   // Naturally sagging two-plane dark-olive camouflage net over firing slit
-  mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.12 });
-  mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.12 });
-  // Twin LMG barrels poking slightly across front sandbags
-  mb.addCylinder(-0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
-  mb.addCylinder( 0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
-  // Compact mast, faction pennant & glowing tactical roof beacon tucked inside footprint
-  mb.addCylinder(0.14, 0.26, -0.10, 0.010, 0.012, 0.52, 'y', 5, [0.46, 0.48, 0.50]);
-  mb.addBox(0.03, 0.45, -0.10, 0.24, 0.13, 0.020, iff, { spec: 0.35, heat: 0.92 });
-  mb.addCylinder(0.14, 0.55, -0.10, 0.038, 0.030, 0.088, 'y', 6, iff, { spec: 0.75, heat: 0.98 });
+  mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.10 });
+  mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.10 });
+  // Compact mast & muted faction pennant tucked inside footprint
+  mb.addCylinder(0.14, 0.22, -0.10, 0.009, 0.011, 0.44, 'y', 5, [0.42, 0.44, 0.46]);
+  mb.addBox(0.05, 0.38, -0.10, 0.18, 0.10, 0.016, iff, { spec: 0.28, heat: 0.42 });
   return mb.build();
 }
 
@@ -2371,43 +2367,43 @@ export function buildEntrenchedParapet3D() {
  */
 export function buildStrongholdFoundationPerimeter3D(side = 'neutral') {
   const mb = new MeshBuilder3D();
+  // Muted tactical foundation perimeter (reduced thickness & saturation so building architecture stays clean)
   const col = side === 'ally'
-    ? [0.06, 0.98, 0.94]
+    ? [0.16, 0.68, 0.68]
     : side === 'enemy'
-      ? [1.0, 0.16, 0.18]
-      : [0.68, 0.46, 0.16];
+      ? [0.78, 0.24, 0.24]
+      : [0.48, 0.38, 0.20];
   const isOccupied = side === 'ally' || side === 'enemy';
-  const span = isOccupied ? 1.76 : 1.66;
+  const span = isOccupied ? 1.72 : 1.64;
   const half = span * 0.5;
-  const thick = isOccupied ? 0.125 : 0.038;
-  const h = isOccupied ? 0.074 : 0.024;
-  const y = h * 0.5 + 0.012;
-  const heat = isOccupied ? 1.0 : 0.42;
+  const thick = isOccupied ? 0.056 : 0.022;
+  const h = isOccupied ? 0.030 : 0.014;
+  const y = h * 0.5 + 0.010;
+  const heat = isOccupied ? 0.42 : 0.16;
 
   if (side === 'ally') {
-    // High-contrast dark obsidian collar underneath cyan-turquoise perimeter so it pops over cool blue-grey roofs/asphalt
-    const dark = [0.03, 0.05, 0.08];
-    const dSpan = span + 0.08;
+    const dark = [0.04, 0.06, 0.09];
+    const dSpan = span + 0.04;
     const dHalf = dSpan * 0.5;
-    const dThick = thick + 0.06;
-    const dY = 0.022;
-    mb.addBox(0, dY, -dHalf, dSpan + dThick, 0.036, dThick, dark, { spec: 0.15, heat: 0.0 });
-    mb.addBox(0, dY,  dHalf, dSpan + dThick, 0.036, dThick, dark, { spec: 0.15, heat: 0.0 });
-    mb.addBox(-dHalf, dY, 0, dThick, 0.036, dSpan - dThick, dark, { spec: 0.15, heat: 0.0 });
-    mb.addBox( dHalf, dY, 0, dThick, 0.036, dSpan - dThick, dark, { spec: 0.15, heat: 0.0 });
+    const dThick = thick + 0.028;
+    const dY = 0.014;
+    mb.addBox(0, dY, -dHalf, dSpan + dThick, 0.020, dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox(0, dY,  dHalf, dSpan + dThick, 0.020, dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox(-dHalf, dY, 0, dThick, 0.020, dSpan - dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox( dHalf, dY, 0, dThick, 0.020, dSpan - dThick, dark, { spec: 0.12, heat: 0.0 });
   }
 
-  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.65, heat });
-  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.65, heat });
-  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
-  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
+  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.35, heat });
+  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.35, heat });
+  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.35, heat });
+  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.35, heat });
 
   if (isOccupied) {
-    // RC4.8: Bold raised tactical corner pylons around occupied garrison foundation & rooftop
-    const ch = 0.135;
-    const cw = 0.145;
+    // Slim low-profile corner markers
+    const ch = 0.052;
+    const cw = 0.066;
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      mb.addBox(sx * half, ch * 0.5 + 0.012, sz * half, cw, ch, cw, col, { spec: 0.72, heat: 1.0 });
+      mb.addBox(sx * half, ch * 0.5 + 0.010, sz * half, cw, ch, cw, col, { spec: 0.40, heat: 0.46 });
     }
   }
   return mb.build();

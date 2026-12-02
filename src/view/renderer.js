@@ -3775,6 +3775,9 @@ export class Renderer {
         this.spawnEwJamBanner(ev.x, ev.y, lang);
       } else if (ev.type === 'recon') {
         const isSat = ev.spriteType === 'sat';
+        if (isSat) {
+          this.renderer3d?.triggerSatelliteRevealWave?.(ev.x, ev.y, ev.radius || 4, 1100);
+        }
         this.animations.push({
           kind: 'recon_wave',
           x: ev.x,
@@ -3782,7 +3785,7 @@ export class Renderer {
           radius: ev.radius || 4,
           isSatellite: isSat,
           elapsed: 0,
-          duration: isSat ? 940 : 620,
+          duration: isSat ? 1100 : 620,
           blocking: false
         });
       } else if (ev.type === 'ew') {
@@ -5137,16 +5140,16 @@ export class Renderer {
       const selPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
       if (feetSp && feetSp.visible) {
         ctx.save();
-        const rX = 25 + selPulse * 6.5;
-        const rY = 12.5 + selPulse * 3.2;
-        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.86 + 0.14 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 3.0;
+        const rX = 24 + selPulse * 4.5;
+        const rY = 12 + selPulse * 2.2;
+        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.46 + 0.10 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.7;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.62 + 0.34 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.30 + 0.14 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.0;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -5188,6 +5191,10 @@ export class Renderer {
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!vis) continue;
+      const satRevealAlpha = u.team !== 'player'
+        ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
+        : 1.0;
+      if (satRevealAlpha < 0.20) continue;
       const tile = getTile(state, u.x, u.y);
       const livePos = this.renderer3d.getUnitLiveTilePos?.(u.uid);
       const isMarchingNow = Boolean(livePos);
@@ -5273,8 +5280,48 @@ export class Renderer {
         (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
       );
 
-      // RC4.8/RC4.9: High-contrast garrison cell border (red for enemy; subtle clean border for active/selected allies —
-      // NEVER draw confusing blue glow under turn-ended/exhausted allies!)
+      // Distinct crimson tactical base ring under hostile vehicles (amplified on attack target so ally vs enemy is 100% instant!)
+      if (isEnemy && !isBldg && def?.chassis !== 'foot' && !uiState.cinemaDemoActive) {
+        const enFeet = this.renderer3d.projectTileToScreen(state, projX, projY, 0.05);
+        if (enFeet && enFeet.visible) {
+          const isAtkTarget = Boolean(
+            isHoveredUnit ||
+            (state.pendingCombat && state.pendingCombat.defenderId === u.uid) ||
+            (this.renderer3d?._fx3d || []).some((fx) => fx && fx.toX === u.x && fx.toY === u.y && fx.elapsed < fx.duration)
+          );
+          const ePulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + (u.uid || 1));
+          const erX = isAtkTarget ? (27 + ePulse * 4.0) : 23;
+          const erY = isAtkTarget ? (13.5 + ePulse * 2.0) : 11.5;
+          ctx.save();
+          ctx.globalAlpha = satRevealAlpha;
+          ctx.fillStyle = isAtkTarget ? 'rgba(220, 38, 38, 0.16)' : 'rgba(220, 38, 38, 0.09)';
+          ctx.beginPath();
+          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isAtkTarget
+            ? `rgba(255, 68, 68, ${(0.82 + 0.16 * ePulse).toFixed(2)})`
+            : 'rgba(239, 68, 68, 0.64)';
+          ctx.lineWidth = isAtkTarget ? 2.4 : 1.7;
+          ctx.beginPath();
+          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (isAtkTarget) {
+            // Crisp 4-point red target lock ticks around active attack target base
+            ctx.strokeStyle = 'rgba(254, 202, 202, 0.88)';
+            ctx.lineWidth = 1.6;
+            const tLen = 6.5;
+            ctx.beginPath();
+            ctx.moveTo(enFeet.x - erX - tLen, enFeet.y); ctx.lineTo(enFeet.x - erX + 2, enFeet.y);
+            ctx.moveTo(enFeet.x + erX - 2, enFeet.y);    ctx.lineTo(enFeet.x + erX + tLen, enFeet.y);
+            ctx.moveTo(enFeet.x, enFeet.y - erY - 4);    ctx.lineTo(enFeet.x, enFeet.y - erY + 2);
+            ctx.moveTo(enFeet.x, enFeet.y + erY - 2);    ctx.lineTo(enFeet.x, enFeet.y + erY + 4);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // Subtle muted garrison cell border (reduced line width & opacity by ~45% so building geometry stays crisp!)
       const drawGarrisonOutline = Boolean(
         isBldg &&
         u.typeId !== 'hq_bunker' &&
@@ -5296,33 +5343,28 @@ export class Renderer {
         const gc = this.renderer3d.projectTileToScreen(state, projX, projY, garLift);
         if (g0?.visible && g1?.visible && g2?.visible && g3?.visible) {
           ctx.save();
+          ctx.globalAlpha = satRevealAlpha;
           ctx.beginPath();
           ctx.moveTo(g0.x, g0.y);
           ctx.lineTo(g1.x, g1.y);
           ctx.lineTo(g2.x, g2.y);
           ctx.lineTo(g3.x, g3.y);
           ctx.closePath();
-          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.16)' : (isSel ? 'rgba(226, 160, 40, 0.12)' : 'rgba(148, 163, 184, 0.07)');
+          ctx.fillStyle = isEnemy ? 'rgba(220, 38, 38, 0.07)' : (isSel ? 'rgba(226, 160, 40, 0.06)' : 'rgba(148, 163, 184, 0.04)');
           ctx.fill();
-          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.78)' : 'rgba(15, 18, 22, 0.62)';
-          ctx.lineWidth = isEnemy ? 4.6 : 3.2;
+          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.42)' : 'rgba(15, 18, 22, 0.34)';
+          ctx.lineWidth = isEnemy ? 2.4 : 1.8;
           ctx.stroke();
-          ctx.strokeStyle = isEnemy ? '#ff3b3b' : (isSel ? '#facc15' : 'rgba(203, 213, 225, 0.62)');
-          ctx.lineWidth = isEnemy ? 2.6 : 1.7;
+          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.56)' : (isSel ? 'rgba(234, 179, 8, 0.52)' : 'rgba(203, 213, 225, 0.36)');
+          ctx.lineWidth = isEnemy ? 1.4 : 1.1;
           ctx.stroke();
-          if (isEnemy) {
-            ctx.strokeStyle = 'rgba(254, 202, 202, 0.85)';
-            ctx.lineWidth = 1.0;
-            ctx.stroke();
-          }
           if (isEnemy && gc?.visible) {
-            // Subtle dark radial contrast halo strictly behind enemy rooftop silhouette (never blue glow under allies)
-            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 18);
-            grad.addColorStop(0, 'rgba(220, 38, 38, 0.28)');
+            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 15);
+            grad.addColorStop(0, 'rgba(220, 38, 38, 0.14)');
             grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(gc.x, gc.y, 18, 0, Math.PI * 2);
+            ctx.arc(gc.x, gc.y, 15, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
@@ -5331,15 +5373,16 @@ export class Renderer {
         const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : Math.max(1.10, garLift));
         if (baseAnchor && baseAnchor.visible) {
           ctx.save();
-          ctx.strokeStyle = isEnemy ? 'rgba(255, 75, 75, 0.92)' : (isSel ? 'rgba(250, 204, 21, 0.85)' : 'rgba(203, 213, 225, 0.55)');
-          ctx.lineWidth = isEnemy ? 2.1 : 1.4;
+          ctx.globalAlpha = satRevealAlpha;
+          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.52)' : (isSel ? 'rgba(234, 179, 8, 0.48)' : 'rgba(203, 213, 225, 0.32)');
+          ctx.lineWidth = isEnemy ? 1.2 : 1.0;
           ctx.beginPath();
           ctx.moveTo(sp.x, sp.y + 8);
           ctx.lineTo(baseAnchor.x, baseAnchor.y);
           ctx.stroke();
-          ctx.fillStyle = isEnemy ? '#ff3b3b' : (isSel ? '#facc15' : '#cbd5e1');
+          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.65)' : (isSel ? 'rgba(234, 179, 8, 0.60)' : 'rgba(203, 213, 225, 0.45)');
           ctx.beginPath();
-          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 4.0 : 2.6, 0, Math.PI * 2);
+          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 2.6 : 2.0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -7046,103 +7089,6 @@ export class Renderer {
                 : '#4ade80';
           drawPill(sp2.x, sp2.y - 24 - bounce, t(lang, k), col2, simpleUi && unitSelected);
         }
-      }
-    }
-
-    // 2b. Live Moving 3D FPV Drone Tactical Trajectory & Projected Marker (synced with 3D PiP!)
-    const activeFpvs = this.renderer3d?.getActiveFpvFlights?.();
-    if (Array.isArray(activeFpvs) && activeFpvs.length > 0 && this.renderer3d?.camera?.projectToScreen) {
-      const cam = this.renderer3d.camera;
-      const vw = this.renderer3d.viewW || this.viewW;
-      const vh = this.renderer3d.viewH || this.viewH;
-      for (const fl of activeFpvs) {
-        const col = fl.isFiber ? '#38bdf8' : '#fb923c';
-        const glowCol = fl.isFiber ? 'rgba(56, 189, 248, 0.36)' : 'rgba(251, 146, 60, 0.36)';
-        const projPts = [];
-        if (Array.isArray(fl.pathPts)) {
-          for (const pt of fl.pathPts) {
-            const sp = cam.projectToScreen(pt[0], pt[1], pt[2], vw, vh);
-            if (sp && sp.visible) projPts.push(sp);
-          }
-        }
-        const droneSp = cam.projectToScreen(fl.wx, fl.wy, fl.wz, vw, vh);
-        ctx.save();
-        if (projPts.length >= 2) {
-          // Full dashed curved flight trajectory from operator to target
-          ctx.setLineDash([7, 5]);
-          ctx.lineDashOffset = -(timeSec * 36);
-          ctx.strokeStyle = glowCol;
-          ctx.lineWidth = 4.2;
-          ctx.beginPath();
-          ctx.moveTo(projPts[0].x, projPts[0].y);
-          for (let pi = 1; pi < projPts.length; pi++) ctx.lineTo(projPts[pi].x, projPts[pi].y);
-          ctx.stroke();
-
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.9;
-          ctx.beginPath();
-          ctx.moveTo(projPts[0].x, projPts[0].y);
-          for (let pi = 1; pi < projPts.length; pi++) ctx.lineTo(projPts[pi].x, projPts[pi].y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // Target impact lock ring at destination
-          const endSp = projPts[projPts.length - 1];
-          const tgtR = 9 + Math.sin(timeSec * 12) * 2.0;
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.arc(endSp.x, endSp.y, tgtR, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        if (droneSp && droneSp.visible) {
-          const dx = droneSp.x;
-          const dy = droneSp.y;
-          const pulse = 1 + 0.14 * Math.sin(timeSec * 16);
-          // Outer tactical diamond reticle tracking the moving 3D quadcopter
-          ctx.fillStyle = glowCol;
-          ctx.beginPath();
-          ctx.arc(dx, dy, 15 * pulse, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.moveTo(dx, dy - 12);
-          ctx.lineTo(dx + 12, dy);
-          ctx.lineTo(dx, dy + 12);
-          ctx.lineTo(dx - 12, dy);
-          ctx.closePath();
-          ctx.stroke();
-
-          // Quadcopter X-arms icon inside reticle
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.moveTo(dx - 5.5, dy - 5.5);
-          ctx.lineTo(dx + 5.5, dy + 5.5);
-          ctx.moveTo(dx + 5.5, dy - 5.5);
-          ctx.lineTo(dx - 5.5, dy + 5.5);
-          ctx.stroke();
-
-          // Crisp compact tag above the flying drone
-          const tag = fl.isFiber ? (lang === 'ru' ? 'FPV ОПТ' : 'FPV FIBER') : 'FPV';
-          ctx.font = 'bold 11px Consolas, monospace';
-          const tw = ctx.measureText(tag).width + 12;
-          const tx = dx - tw * 0.5;
-          const ty = dy - 31;
-          ctx.fillStyle = 'rgba(7, 12, 20, 0.88)';
-          roundRectPath(ctx, tx, ty, tw, 17, 4);
-          ctx.fill();
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.3;
-          ctx.stroke();
-          ctx.fillStyle = '#f8fafc';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(tag, dx, ty + 8.8);
-        }
-        ctx.restore();
       }
     }
 
