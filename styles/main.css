@@ -1289,27 +1289,56 @@ button, select {
   background: var(--bg-elevated);
 }
 
-.hq-btn.armed {
-  border-color: var(--amber);
-  background: rgba(224, 168, 54, 0.18);
-  box-shadow: 0 0 12px var(--amber-glow);
+/* Calm muted idle-ready styling for ALL HQ buttons when simply ready & NOT active */
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing) {
+  border-color: rgba(148, 163, 184, 0.34);
+  background: linear-gradient(180deg, rgba(22, 30, 40, 0.92), rgba(13, 18, 25, 0.96));
+  box-shadow: none;
+  animation: none;
 }
 
-@keyframes hqReadyPulse {
-  0%, 100% {
-    border-color: rgba(56, 189, 248, 0.72);
-    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22), inset 0 0 8px rgba(56, 189, 248, 0.08);
-  }
-  50% {
-    border-color: rgba(250, 204, 21, 0.82);
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.30), inset 0 0 12px rgba(250, 204, 21, 0.10);
-  }
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):hover {
+  border-color: rgba(218, 178, 72, 0.52);
+  background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
 }
 
-.hq-btn.hq-ready:not(:disabled):not(.armed) {
-  border-color: rgba(56, 189, 248, 0.78);
-  background: linear-gradient(180deg, rgba(16, 36, 52, 0.94), rgba(11, 22, 34, 0.96));
-  animation: hqReadyPulse 2.8s ease-in-out infinite;
+/* Crisp golden frame & warm glow strictly while ANY HQ ability is armed or actively executing! */
+.hq-btn.armed,
+.hq-btn.hq-executing,
+.hq-btn.hq-executing:disabled {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  opacity: 1 !important;
+  filter: none !important;
+  border: 1.5px solid rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(48, 37, 12, 0.96), rgba(22, 17, 9, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.16) !important;
+  animation: none;
+}
+
+.hq-btn.armed > *,
+.hq-btn.hq-executing > * {
+  position: relative;
+  z-index: 2;
+}
+
+.hq-btn.armed .hq-btn-name,
+.hq-btn.hq-executing .hq-btn-name {
+  color: #ffe875 !important;
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.36);
+}
+
+.hq-btn.armed .hq-hotkey-badge,
+.hq-btn.hq-executing .hq-hotkey-badge {
+  color: #ffe875 !important;
+  border-color: rgba(255, 215, 0, 0.72) !important;
+  background: rgba(40, 30, 8, 0.96) !important;
+}
+
+.hq-btn.armed .hq-btn-sub,
+.hq-btn.hq-executing .hq-btn-sub {
+  color: #fde68a !important;
 }
 
 @keyframes satGoldOrbit {
@@ -1339,8 +1368,8 @@ button, select {
   }
 }
 
-/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked; bright gold highlight ONLY when armed! */
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) {
+/* Calm tactical idle-ready look for Spy Satellite when ready & NOT clicked; bright gold highlight ONLY when armed or executing! */
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) {
   position: relative;
   overflow: hidden;
   border-color: rgba(148, 163, 184, 0.34);
@@ -1349,23 +1378,24 @@ button, select {
   animation: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):hover {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):hover {
   border-color: rgba(218, 178, 72, 0.55);
   background: linear-gradient(180deg, rgba(30, 36, 44, 0.95), rgba(16, 21, 28, 0.98));
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) .hq-btn-name {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) .hq-btn-name {
   color: #e6edf5;
   text-shadow: none;
 }
 
-#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed) .hq-hotkey-badge {
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing) .hq-hotkey-badge {
   color: #d4dbe4;
   border-color: rgba(148, 163, 184, 0.42);
   background: rgba(18, 24, 32, 0.92);
 }
 
-#hq-btn-hq_satellite.armed:not(:disabled) {
+#hq-btn-hq_satellite.armed:not(:disabled),
+#hq-btn-hq_satellite.hq-executing {
   position: relative;
   overflow: hidden;
   isolation: isolate;

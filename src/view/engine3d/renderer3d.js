@@ -1203,28 +1203,19 @@ export class Renderer3D {
         let diff = targetYaw - curYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const holdMs = 120;
         if (Math.abs(diff) > 0.05) {
-          const slewDurMs = Math.round(clamp(650 + Math.abs(diff) * 45, 650, 750));
-          slewMs = slewDurMs + holdMs;
+          const slewDurMs = Math.round(clamp(350 + Math.abs(diff) * 20, 350, 400));
+          slewMs = slewDurMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
             toYaw: targetYaw,
             curYaw,
             elapsed: 0,
             duration: slewDurMs,
-            holdMs
+            holdMs: 0
           });
         } else {
-          slewMs = holdMs;
-          this._unitTurretSlew.set(uid, {
-            fromYaw: targetYaw,
-            toYaw: targetYaw,
-            curYaw: targetYaw,
-            elapsed: 0,
-            duration: 1,
-            holdMs
-          });
+          this._unitTurretSlew.delete(uid);
         }
       }
       this._unitAimYaw.set(uid, targetYaw);
@@ -4345,8 +4336,8 @@ export class Renderer3D {
       if (activeSlew) {
         activeSlew.elapsed += dtMs;
         const sp = clamp(activeSlew.elapsed / Math.max(1, activeSlew.duration), 0, 1);
-        // Ultra-smooth hydraulic turret rotation (easeInOutSine) + crisp 120ms pre-fire lock pause
-        const ease = -(Math.cos(Math.PI * sp) - 1) * 0.5;
+        // Snappy smooth turret rotation (easeOutCubic), 0ms pre-fire pause so muzzle flash fires immediately on lock
+        const ease = 1 - Math.pow(1 - sp, 3);
         let diff = activeSlew.toYaw - activeSlew.fromYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;

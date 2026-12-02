@@ -3447,6 +3447,7 @@ export class UIManager {
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
       const cost = getHqOrderCost(def.id);
       const armed = state.activeActionMode === def.actionMode;
+      const executing = uiState?.executingHqId === def.id;
       const lowBudget = hommHq.supplyPoints < cost;
       const canUse =
         commsOnline &&
@@ -3474,10 +3475,11 @@ export class UIManager {
         statusText = t(lang, 'hq.ready', { charges: slot.charges });
       }
 
-      const isReady = Boolean(canUse && !armed && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const isReady = Boolean(canUse && !armed && !executing && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
       const hk = HQ_HOTKEYS[def.id] || '';
       btn.disabled = !canUse && !armed;
       btn.classList.toggle('armed', armed);
+      btn.classList.toggle('hq-executing', executing);
       btn.classList.toggle('hq-ready', isReady);
       btn.classList.remove('hq-tact-locked');
       btn.dataset.hotkey = hk;

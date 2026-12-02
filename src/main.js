@@ -5317,6 +5317,14 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         consumeHommHqOrder(s, mode);
+        this.uiState.executingHqId = mode;
+        const clearExecutingHq = (sessAtLaunch) => {
+          if (this._matchSession !== sessAtLaunch || !this.state) return;
+          if (this.uiState.executingHqId === mode) {
+            this.uiState.executingHqId = null;
+            this.ui.updateHud(this.state, this.uiState);
+          }
+        };
         this._clearUndo('undo.blocked_intel');
         this.ui.hideClickFeedback?.();
         let deferredHqPip = false;
@@ -5360,6 +5368,7 @@ export class GameLoop {
               onFinish: () => {
                 if (this._matchSession !== satSession || !this.state) return;
                 finishSatReveal();
+                clearExecutingHq(satSession);
                 if (!this.state.over) {
                   this._focusNextActionableUnitAfterSatellite(satReturnUid);
                 }
@@ -5367,13 +5376,16 @@ export class GameLoop {
             });
             if (!deferredHqPip) {
               finishSatReveal();
+              setTimeout(() => clearExecutingHq(satSession), 1600);
             }
           } else {
             this.playTacticalRadio('tact1_satellite');
             this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
+            setTimeout(() => clearExecutingHq(satSession), 1600);
           }
         }
         else if (res.intercepted) {
+          this.uiState.executingHqId = null;
           soundEngine.playAlert('warn');
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
         } else {
@@ -5426,7 +5438,10 @@ export class GameLoop {
                 st.lastLaunchAudioKind = 'ordnance';
                 this._publishDemo3dAudioStats();
               },
-              onImpact: deliverHqStrikeImpact
+              onImpact: deliverHqStrikeImpact,
+              onFinish: () => {
+                clearExecutingHq(hqSession);
+              }
             });
           }
           if (!deferredHqPip) {
@@ -5439,6 +5454,7 @@ export class GameLoop {
               soundEngine.playHqCruiseStrike({ pan: hqPan });
             }
             deliverHqStrikeImpact();
+            setTimeout(() => clearExecutingHq(hqSession), 1800);
           }
         }
         if (!deferredHqPip && mode === 'hq_satellite') {
