@@ -3041,6 +3041,74 @@ export class UIManager {
     this._renderCombatLog(state, uiState);
     this._renderRosters(state, uiState);
     this._renderAdvisorAndHint(state, uiState);
+
+    // Turn-1 Non-Blocking Interactive Onboarding Card (4 steps — after rosters/HQ render so highlights stick)
+    this._renderOnboarding(state, uiState);
+  }
+
+  _renderOnboarding(state, uiState = {}) {
+    const card = this._el('turn1-onboarding');
+    const endBtn = this._el('btn-end-turn');
+    const nextTactBtn = this._el('initiative-next-tact-btn');
+    endBtn?.classList.remove('onb-pulse-target');
+    nextTactBtn?.classList.remove('onb-pulse-target');
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('.hq-btn.onb-pulse-target, .roster-row.onb-pulse-target').forEach((el) => {
+        el.classList.remove('onb-pulse-target');
+      });
+    }
+    if (!card) return;
+
+    const onb = uiState?.onboarding;
+    const opsModal = this._el('ops-brief-modal');
+    const briefOpen = Boolean(opsModal && !opsModal.classList.contains('hidden'));
+    const shouldShow = Boolean(
+      onb &&
+      onb.active &&
+      state &&
+      !state.over &&
+      (state.turn || 1) === 1 &&
+      state.activeTeam === 'player' &&
+      !uiState?.aiRunning &&
+      !uiState?.cinemaDemoActive &&
+      !briefOpen
+    );
+
+    if (!shouldShow) {
+      card.classList.add('hidden');
+      return;
+    }
+
+    const lang = state.lang || this.lang;
+    const step = Math.max(1, Math.min(4, Number(onb.step) || 1));
+    card.dataset.step = String(step);
+    const pillEl = this._el('onb-step-pill');
+    const titleEl = this._el('onb-title');
+    const actionEl = this._el('onb-action');
+    const skipEl = this._el('btn-onboarding-skip');
+
+    if (pillEl) pillEl.textContent = t(lang, 'onb.progress', { step, total: 4 });
+    if (titleEl) titleEl.textContent = t(lang, `onb.step${step}.title`);
+    if (actionEl) actionEl.textContent = t(lang, `onb.step${step}.action`);
+    if (skipEl) skipEl.textContent = t(lang, 'onb.skip_btn');
+    card.classList.remove('hidden');
+
+    if (step === 1) {
+      const firstRow = typeof document !== 'undefined'
+        ? document.querySelector('#player-roster .roster-row:not(.dead):not(.roster-auto-row)')
+        : null;
+      if (firstRow) firstRow.classList.add('onb-pulse-target');
+    } else if (step === 3 && typeof document !== 'undefined') {
+      document.querySelectorAll('.hq-btn.hq-ready:not(:disabled):not(.hq-turn1-pulse)').forEach((el) => {
+        el.classList.add('onb-pulse-target');
+      });
+    } else if (step === 4) {
+      if (endBtn && !endBtn.classList.contains('hidden') && !endBtn.disabled) {
+        endBtn.classList.add('onb-pulse-target');
+      } else if (nextTactBtn && !nextTactBtn.classList.contains('hidden') && !nextTactBtn.disabled) {
+        nextTactBtn.classList.add('onb-pulse-target');
+      }
+    }
   }
 
   _renderOpStagePill(state) {
@@ -5147,6 +5215,11 @@ export class UIManager {
     this._el('btn-end-turn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onEndTurn?.();
+    });
+    this._el('btn-onboarding-skip')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handlers.onUiClick?.();
+      this.handlers.onSkipOnboarding?.();
     });
     this._el('btn-threat')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();

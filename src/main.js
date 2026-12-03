@@ -277,6 +277,7 @@ export class GameLoop {
       autoBattleSpeed: 1,
       autoBattleStatus: '',
       autoBattleCycleAll: false,
+      onboarding: { active: false, step: 0, coverTile: null },
       canUseHq: (id) => this._canUseHq(id)
     };
 
@@ -348,6 +349,7 @@ export class GameLoop {
       onCycleActiveUnit: () => this.cycleActiveUnit(),
       onSkipPhase: () => this.skipPhase(),
       onEndTurn: () => this.requestEndPlayerTurn(),
+      onSkipOnboarding: () => this.skipOnboarding(),
       onForceEndTurn: () => this.endPlayerTurn(),
       onFocusIdleSquad: () => this.focusIdleSquad(),
       onUndoStep: () => this.undoLastStep(),
@@ -681,6 +683,7 @@ export class GameLoop {
       cam.centerOnTile(cx, cy, 0.3, true);
       cam.snapToGoal(this.renderer.viewW || 866, this.renderer.viewH || 676);
     }
+    this._initTurn1Onboarding(launchConfig);
     this._recomputeHighlights();
     this.ui.updateHud(this.state, this.uiState);
     this._autosaveActiveMatch();
@@ -2450,6 +2453,139 @@ export class GameLoop {
       soundEngine.playAdvisorPtt();
       this._playMatchStartRadio();
     }
+    this._advanceOnboarding('sync');
+    this.ui.updateHud(this.state, this.uiState);
+  }
+
+  // ── Turn-1 Non-Blocking Interactive Onboarding (4 short steps, localStorage-persisted) ──
+
+  _isOnboardingDone() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('gz_onboarding_v1_done') === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  _markOnboardingDone() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('gz_onboarding_v1_done', '1');
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+
+  _initTurn1Onboarding(launchConfig = {}) {
+    const s = this.state;
+    const eligible = Boolean(
+      s &&
+      (s.turn || 1) === 1 &&
+      !this._demoMode &&
+      !launchConfig?.autoBattleDoctrine &&
+      !this._autoBattle?.active &&
+      !s.scenario?.isTutorial &&
+      !s.scenario?.isPuzzle &&
+      s.scenarioId !== 'training_ground' &&
+      !this._isOnboardingDone()
+    );
+    this.uiState.onboarding = eligible
+      ? { active: true, step: 1, coverTile: null }
+      : { active: false, step: 0, coverTile: null };
+  }
+
+  _finishOnboarding() {
+    this._markOnboardingDone();
+    this.uiState.onboarding = { active: false, step: 0, coverTile: null };
+  }
+
+  skipOnboarding() {
+    this._finishOnboarding();
+    if (this.state) {
+      this.ui.updateHud(this.state, this.uiState);
+    }
+  }
+
+  _computeOnboardingCoverTile(s) {
+    if (!s) return null;
+    const moves = Array.isArray(s.highlights?.move) ? s.highlights.move : [];
+    if (!moves.length) return null;
+    const coverRank = { bunker: 6, building: 5, trench: 4, ruins: 3, forest: 2, crater: 1 };
+    let best = null;
+    let bestScore = -1;
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
+      const tile = getTile(s, m.x, m.y);
+      const score = tile ? (coverRank[tile.type] || 0) : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x: m.x, y: m.y, hasCover: score > 0 };
+      }
+    }
+    return best || { x: moves[0].x, y: moves[0].y, hasCover: false };
+  }
+
+  _hasAnyStep3StrikeOrHq(s) {
+    if (!s || s.over) return false;
+    const hqReady = ['hq_satellite', 'hq_artillery', 'hq_missile'].some((id) => this._canUseHq(id));
+    if (hqReady) return true;
+    const allies = getAliveUnits(s, 'player');
+    for (let i = 0; i < allies.length; i++) {
+      const u = allies[i];
+      if (!u || u.typeId === 'supply_truck' || (u.ap || 0) <= 0 || u.acted) continue;
+      const targets = CombatSystem.getValidAttackTargets(s, u);
+      if (Array.isArray(targets) && targets.length > 0) return true;
+    }
+    return false;
+  }
+
+  _advanceOnboarding(trigger) {
+    const onb = this.uiState?.onboarding;
+    if (!onb || !onb.active) return;
+    const s = this.state;
+    if (!s || s.over || (s.turn || 1) > 1) {
+      this._finishOnboarding();
+      return;
+    }
+
+    if (trigger === 'end_turn') {
+      this._finishOnboarding();
+      return;
+    }
+
+    if (trigger === 'select_or_recon') {
+      if (onb.step === 1) {
+        onb.step = 2;
+      }
+      onb.coverTile = onb.step === 2 ? this._computeOnboardingCoverTile(s) : null;
+      return;
+    }
+
+    if (trigger === 'moved') {
+      if (onb.step === 1 || onb.step === 2) {
+        onb.coverTile = null;
+        onb.step = this._hasAnyStep3StrikeOrHq(s) ? 3 : 4;
+      }
+      return;
+    }
+
+    if (trigger === 'attack_or_hq') {
+      if (onb.step === 3) {
+        onb.step = 4;
+        onb.coverTile = null;
+      }
+      return;
+    }
+
+    if (trigger === 'sync') {
+      if (onb.step === 2) {
+        onb.coverTile = this._computeOnboardingCoverTile(s);
+      } else if (onb.step === 3 && !this._hasAnyStep3StrikeOrHq(s)) {
+        onb.step = 4;
+        onb.coverTile = null;
+      }
+    }
   }
 
   _playMatchStartRadio() {
@@ -3856,6 +3992,9 @@ export class GameLoop {
       }
     }
     this._checkBridgeheadOperationStage();
+    if (u && u.team === 'player' && !opts?.fromTactSync && !opts?.fromGuide) {
+      this._advanceOnboarding('select_or_recon');
+    }
     this._recomputeHighlights();
     if (u && !opts?.noCamera) {
       if (opts?.forceCenter) {
@@ -4356,6 +4495,7 @@ export class GameLoop {
 
   requestEndPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    this._advanceOnboarding('end_turn');
     // Smart HQ End-Turn Safety Guard: warn if fragile 2nd-echelon units are exposed ahead of frontline or < 3 tiles from fog!
     const safety = auditEndTurnSafety(this.state, 'player', this.uiState.smartHqAuto !== false);
     if (!safety.safe && safety.exposedRearUnits.length > 0 && !this._confirmedExposedEndTurn) {
@@ -4493,6 +4633,7 @@ export class GameLoop {
 
   async endPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    this._advanceOnboarding('end_turn');
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer?.();
     if (!this._autoSupplyRanThisTurn) {
@@ -5293,6 +5434,7 @@ export class GameLoop {
 
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
     if (res?.ok) {
+      this._advanceOnboarding('attack_or_hq');
       if (attacker.typeId === 'mor') {
         this.renderer?.pullBackForMortarTarget?.(this.state, attacker, { x: pending.tx, y: pending.ty });
       }
@@ -5534,6 +5676,11 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         consumeHommHqOrder(s, mode);
+        if (mode === 'hq_satellite' && this.uiState?.onboarding?.active && this.uiState.onboarding.step === 1) {
+          this._advanceOnboarding('select_or_recon');
+        } else {
+          this._advanceOnboarding('attack_or_hq');
+        }
         this.uiState.executingHqId = mode;
         const clearExecutingHq = (sessAtLaunch) => {
           if (this._matchSession !== sessAtLaunch || !this.state) return;
@@ -6214,6 +6361,7 @@ export class GameLoop {
         this.uiState.trainingBeamTile = null;
       }
       setSelectedUnit(s, clickedUnit.uid);
+      this._advanceOnboarding('select_or_recon');
       this._cancelHqReturnTimer();
       const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
       soundEngine.playUiClick({ softUav: isUavSelect });
@@ -6339,6 +6487,7 @@ export class GameLoop {
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (res?.ok) {
+            this._advanceOnboarding('attack_or_hq');
             if (su.typeId === 'mor') {
               this.renderer?.pullBackForMortarTarget?.(s, su, { x, y });
             }
@@ -6498,6 +6647,7 @@ export class GameLoop {
         (Math.abs(rp[1].x - rp[0].x) + Math.abs(rp[1].y - rp[0].y)) > 1;
       const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
+        this._advanceOnboarding('moved');
         // RC4.12: Non-blocking contact-zone heads-up for Mortar (NEVER prevents move!)
         if (echelonGuard.warning === 'contact_zone') {
           this.renderer?.spawnFloatingText?.(su.x, su.y, t(lang, 'mortar.contact_warn_float'), '#fbbf24', 80, 1900);
@@ -6980,6 +7130,7 @@ export class GameLoop {
     // RC4.4 Permanent Autonomous Rear Supply: Supply Truck is auto-managed (show supply aura only, no manual move/action tiles)
     if (su.typeId === 'supply_truck') {
       this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+    this._advanceOnboarding('sync');
       this._computeGuideStep();
       return;
     }
@@ -7051,6 +7202,7 @@ export class GameLoop {
         }
       }
       this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+    this._advanceOnboarding('sync');
       this._computeGuideStep();
       return;
     }
@@ -7138,6 +7290,7 @@ export class GameLoop {
     this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
+    this._advanceOnboarding('sync');
     // RC4.7: Yellow recon waypoint marker removed from combat maps
     this.uiState.recommendedReconTile = null;
     const pri = CombatSystem.getPriorityTarget(s, su);
@@ -9666,6 +9819,9 @@ export class GameLoop {
   advanceToNextTact() {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || this._tactState.runningTact5) return false;
+    if (this.uiState?.onboarding?.active && this.uiState.onboarding.step === 4) {
+      this._advanceOnboarding('end_turn');
+    }
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer();
     setActionMode(s, 'normal');
