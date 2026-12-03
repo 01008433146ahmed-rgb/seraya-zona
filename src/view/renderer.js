@@ -6414,8 +6414,9 @@ export class Renderer {
 
         ctx.save();
         if (fromSp && fromSp.visible) {
+          ctx.globalAlpha = 0.72;
           ctx.strokeStyle = lineColor;
-          ctx.lineWidth = 2.0;
+          ctx.lineWidth = 1.6;
           ctx.setLineDash([6, 4]);
           ctx.lineDashOffset = -timeSec * 22;
           ctx.beginPath();
@@ -6423,6 +6424,7 @@ export class Renderer {
           ctx.lineTo(toSp.x, toSp.y);
           ctx.stroke();
           ctx.setLineDash([]);
+          ctx.globalAlpha = 1.0;
           reconHoverLineDrawn = true;
         }
         // Green/status tactical recon aiming reticle around cursor tile
@@ -7643,6 +7645,8 @@ export class Renderer {
       reconHoverFogCount,
       reconHoverLineDrawn,
       reconHoverReticleDrawn,
+      guideArrows3dCount: ovCounts3d.guideArrows3dCount || 0,
+      totalMapArrows: (ovCounts3d.totalMapArrows3d || 0) + (reconHoverLineDrawn ? 1 : 0),
       dashedCoverContoursDrawn,
       dashedMoveContoursDrawn,
       fpvRangeEdgesDrawn,
@@ -8970,7 +8974,7 @@ export class Renderer {
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const rawPath = uiState.hoverPath;
-    if (!sel || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
+    if (!sel || !sel.alive || sel.team !== 'player' || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
 
     const pts = rawPath
       .map((node) => Array.isArray(node) ? { x: node[0], y: node[1] } : node)
@@ -8978,26 +8982,16 @@ export class Renderer {
     if (pts.length < 2) return;
 
     ctx.save();
-    // Glowing dotted shortest path
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.25)';
-    ctx.lineWidth = 5;
+    // Clean slim contextual dashed route line strictly for selected unit -> hovered destination
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.76)';
+    ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    pts.forEach((pt, idx) => {
-      const p = this._tileToWorld(state, pt.x, pt.y);
-      if (idx === 0) ctx.moveTo(p.x, p.y - 3);
-      else ctx.lineTo(p.x, p.y - 3);
-    });
-    ctx.stroke();
-
-    ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 2.2;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
     pts.forEach((pt, idx) => {
       const p = this._tileToWorld(state, pt.x, pt.y);
-      if (idx === 0) ctx.moveTo(p.x, p.y - 3);
-      else ctx.lineTo(p.x, p.y - 3);
+      if (idx === 0) ctx.moveTo(p.x, p.y - 2);
+      else ctx.lineTo(p.x, p.y - 2);
     });
     ctx.stroke();
     ctx.setLineDash([]);
@@ -9762,6 +9756,8 @@ export class Renderer {
 
     const lang = state.lang || 'ru';
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.5);
+    const sel = getSelectedUnit(state);
+    const hov = state.hoverTile;
 
     for (const b of bearings) {
       if (!b || b.team !== 'player') continue;
@@ -9771,22 +9767,14 @@ export class Renderer {
       if (!isInBounds(state, tx, ty)) continue;
 
       const tp = this._tileToWorld(state, tx, ty);
+      const showBearingRay = Boolean(
+        obs && obs.alive && ((sel && sel.uid === obs.uid) || (hov && hov.x === tx && hov.y === ty))
+      );
 
       ctx.save();
-      if (obs && obs.alive) {
+      if (showBearingRay) {
         const op = this._tileToWorld(state, obs.x, obs.y);
-        // Amber triangulation beam & cone
-        const ang = Math.atan2(tp.y - op.y, tp.x - op.x);
-        const dist = Math.hypot(tp.x - op.x, tp.y - op.y);
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.07)';
-        ctx.beginPath();
-        ctx.moveTo(op.x, op.y - 14);
-        ctx.lineTo(op.x + Math.cos(ang - 0.1) * dist, op.y - 6 + Math.sin(ang - 0.1) * dist);
-        ctx.lineTo(op.x + Math.cos(ang + 0.1) * dist, op.y - 6 + Math.sin(ang + 0.1) * dist);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.62)';
         ctx.lineWidth = 1.4;
         ctx.setLineDash([6, 4]);
         ctx.lineDashOffset = -timeSec * 18;
@@ -9825,35 +9813,35 @@ export class Renderer {
   _renderRelationships(ctx, state, uiState) {
     const rel = uiState.relationships;
     const sel = getSelectedUnit(state);
-    if (!rel || !sel) return;
+    if (!rel || !sel || !sel.alive || sel.team !== 'player') return;
+    const hov = state.hoverTile;
 
     const sp = this._tileToWorld(state, sel.x, sel.y);
-    const drawArrow = (fromP, toP, color, label = '') => {
+    const drawContextualAimArrow = (fromP, toP, color, label = '') => {
       const ang = Math.atan2(toP.y - fromP.y, toP.x - fromP.x);
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineWidth = 1.7;
-      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(fromP.x, fromP.y - 12);
-      ctx.lineTo(toP.x, toP.y - 12);
+      ctx.moveTo(fromP.x, fromP.y - 10);
+      ctx.lineTo(toP.x, toP.y - 10);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Arrowhead
-      const ax = toP.x - Math.cos(ang) * 10;
-      const ay = toP.y - 12 - Math.sin(ang) * 10;
+      const ax = toP.x - Math.cos(ang) * 9;
+      const ay = toP.y - 10 - Math.sin(ang) * 9;
       ctx.beginPath();
-      ctx.moveTo(toP.x - Math.cos(ang) * 4, toP.y - 12 - Math.sin(ang) * 4);
-      ctx.lineTo(ax + Math.cos(ang + 2.4) * 6, ay + Math.sin(ang + 2.4) * 6);
-      ctx.lineTo(ax + Math.cos(ang - 2.4) * 6, ay + Math.sin(ang - 2.4) * 6);
+      ctx.moveTo(toP.x - Math.cos(ang) * 3, toP.y - 10 - Math.sin(ang) * 3);
+      ctx.lineTo(ax + Math.cos(ang + 2.4) * 5, ay + Math.sin(ang + 2.4) * 5);
+      ctx.lineTo(ax + Math.cos(ang - 2.4) * 5, ay + Math.sin(ang - 2.4) * 5);
       ctx.closePath();
       ctx.fill();
 
       if (label) {
         const mx = (fromP.x + toP.x) * 0.5;
-        const my = (fromP.y + toP.y) * 0.5 - 18;
+        const my = (fromP.y + toP.y) * 0.5 - 16;
         ctx.font = 'bold 9px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(label, mx, my);
@@ -9861,38 +9849,33 @@ export class Renderer {
       ctx.restore();
     };
 
-    if (Array.isArray(rel.canKill)) {
+    // Strict contextual aiming: draw single arrow ONLY to the currently hovered target (ZERO multi-target arrow webs!)
+    if (hov && Array.isArray(rel.canKill)) {
       for (const item of rel.canKill) {
         const target = item.unit || resolveUnit(state, item.targetId || item.unitId || item.uid);
-        if (!target || !target.alive || (!target.spotted && state.fog?.player?.[target.y]?.[target.x])) continue;
+        if (!target || !target.alive || target.x !== hov.x || target.y !== hov.y) continue;
+        if (!target.spotted && state.fog?.player?.[target.y]?.[target.x]) continue;
         const tp = this._tileToWorld(state, target.x, target.y);
         const dmg = item.damage ?? item.expectedDamage;
-        drawArrow(sp, tp, 'rgba(74, 222, 128, 0.85)', dmg ? `-${dmg}` : '');
+        drawContextualAimArrow(sp, tp, 'rgba(74, 222, 128, 0.78)', dmg ? `-${dmg}` : '');
+        break;
       }
     }
 
+    // Threatening enemies: compact ground rings only (ZERO converging arrows or webs across the map!)
     if (Array.isArray(rel.threatenedBy)) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.88)';
-      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
+      ctx.lineWidth = 1.8;
       for (const item of rel.threatenedBy) {
         const threat = item.unit || resolveUnit(state, item.attackerId || item.unitId || item.uid);
         if (!threat || !threat.alive || (!threat.spotted && state.fog?.player?.[threat.y]?.[threat.x])) continue;
         const tp = this._tileToWorld(state, threat.x, threat.y);
         ctx.beginPath();
-        ctx.ellipse(tp.x, tp.y, 20, 10, 0, 0, Math.PI * 2);
+        ctx.ellipse(tp.x, tp.y, 19, 9.5, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
-    }
-
-    if (Array.isArray(rel.synergies)) {
-      for (const item of rel.synergies) {
-        const ally = item.unit || resolveUnit(state, item.unitId || item.uid);
-        if (!ally || !ally.alive) continue;
-        const ap = this._tileToWorld(state, ally.x, ally.y);
-        drawArrow(ap, sp, 'rgba(56, 189, 248, 0.72)');
-      }
     }
   }
 
