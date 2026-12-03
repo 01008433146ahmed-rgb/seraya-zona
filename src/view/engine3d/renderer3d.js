@@ -228,6 +228,9 @@ export class Renderer3D {
     this._activeWreckOrangeGlowCount = 0;
     this._smoothedLight = null; // Continuous smooth Time-of-Day lighting blend across turns
     this._wreckSmokeAccum = 0;
+    this._smolderingWrecks = []; // Block 5: Persistent smoldering vehicle smoke anchors cleared on scenario reset
+    this._blastFlashes = []; // Block 5: Short (~220ms) dynamic blast illumination flashes via PBR uDynPos0..3
+    this._blastFlashCount = 0;
     this.flyover = new PreBattleFlyover(); // Pre-Battle Drone Flyover Staging Intro
     this.storyMoveCam = new StoryMoveCameraController(); // Handheld War-Correspondent Move Camera
     this._fortressFlashes = new Map(); // "x,y" -> { elapsed, duration, isPlayer }
@@ -608,6 +611,9 @@ export class Renderer3D {
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    this._smolderingWrecks = [];
+    this._blastFlashes = [];
+    this._blastFlashCount = 0;
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._supplyConvoys = [];
@@ -1286,7 +1292,9 @@ export class Renderer3D {
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
       const isAtgm = meta.spriteType === 'atg' || meta.spriteType === 'atgm';
-      const isBurst = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'inf' || meta.spriteType === 'aa';
+      const isAutocannon = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'aa' || meta.spriteType === 'hel';
+      const isSmallArms = meta.spriteType === 'inf' || meta.spriteType === 'ass' || meta.spriteType === 'par' || meta.spriteType === 'eng';
+      const isBurst = isAutocannon || isSmallArms;
       const isHeavy = meta.spriteType === 'tnk' || meta.spriteType === 'art' || isMrl || meta.warhead === 'he_area';
       const kind = isAtgm
         ? 'atgm_missile'
@@ -1296,7 +1304,7 @@ export class Renderer3D {
             ? 'fpv_dive'
             : 'tracer';
       if (kind !== 'fpv_dive') {
-        const flashCount = (meta.spriteType === 'inf' || meta.spriteType === 'ass') ? 3 : 1;
+        const flashCount = isSmallArms ? 3 : isAutocannon ? 2 : 1;
         for (let f = 0; f < flashCount; f++) {
           this._fx3d.push({
             kind: 'muzzle_flash',
@@ -1307,13 +1315,13 @@ export class Renderer3D {
             heavy: isHeavy,
             isTankCannon: meta.spriteType === 'tnk' || Boolean(meta.isTankCannon),
             spawnedVfx: false,
-            elapsed: -slewMs - f * 68,
+            elapsed: -slewMs - f * 64,
             duration: 185
           });
         }
       }
-      const salvoCount = isMrl ? 4 : isBurst ? 3 : 1;
-      const salvoDelay = isMrl ? 115 : 75;
+      const salvoCount = isMrl ? 4 : isAutocannon ? 5 : isSmallArms ? 4 : 1;
+      const salvoDelay = isMrl ? 115 : isAutocannon ? 55 : isSmallArms ? 62 : 75;
       for (let s = 0; s < salvoCount; s++) {
         this._fx3d.push({
           kind,
@@ -1337,17 +1345,55 @@ export class Renderer3D {
   spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false, delayMs = 0) {
     this._explosionCount = (this._explosionCount || 0) + 1;
     const dMs = Math.max(0, Number(delayMs) || 0);
+    const sc = Math.max(0.6, Number(scale) || 1.0);
     this._fx3d.push({
       kind: 'explosion',
       gx,
       gy,
-      scale,
+      scale: sc,
       turretCookoff,
       elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
     });
-    const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+    const elev = this._lastState ? getElevation(this._lastState, gx, gy) : 0;
+    const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
+
+    // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
+    if (sc >= 0.85 || turretCookoff) {
+      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+      this._blastFlashes.push({
+        wx,
+        wy: wy + 1.15,
+        wz,
+        elapsed: -dMs,
+        durationMs: 220,
+        radius: 10.8 * Math.min(1.65, sc),
+        strength: 2.75 * Math.min(1.65, sc)
+      });
+      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+    }
+
+    // Block 5: Register persistent smoldering smoke column & crater scorch for destroyed vehicles
+    if (turretCookoff) {
+      const exists = this._smolderingWrecks.some((w) => w.gx === gx && w.gy === gy);
+      if (!exists) {
+        this._smolderingWrecks.push({ gx, gy, wx, wy, wz, phase: this._smolderingWrecks.length * 1.37 });
+        if (this._smolderingWrecks.length > 24) this._smolderingWrecks.shift();
+      }
+    }
+  }
+
+  getBattleAtmosphereStats() {
+    const vfxStats = this.vfx?.getStats ? this.vfx.getStats() : { scorchCount: 0, particleCount: 0, frameRibbonCount: 0 };
+    const activeBlastFlashes = (this._blastFlashes || []).filter((f) => f.elapsed >= 0 && f.elapsed < f.durationMs).length;
+    return {
+      scorchCount: vfxStats.scorchCount,
+      particleCount: vfxStats.particleCount,
+      smolderingWrecks: (this._smolderingWrecks || []).length,
+      activeBlastFlashes,
+      totalBlastFlashes: this._blastFlashCount || 0
+    };
   }
 
   /**
@@ -1893,6 +1939,9 @@ export class Renderer3D {
     this._activeGarrisonFire = [];
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    this._smolderingWrecks = [];
+    this._blastFlashes = [];
+    this._blastFlashCount = 0;
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._trackRuts3D = [];
@@ -1972,6 +2021,9 @@ export class Renderer3D {
     this._duelCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
+    this._smolderingWrecks = [];
+    this._blastFlashes = [];
+    this._blastFlashCount = 0;
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._analogGlitch = 0;
@@ -4975,31 +5027,13 @@ export class Renderer3D {
           unitDrawCalls.push({ buf, model, scars: wreckScars, tint: [0.38, 0.35, 0.32] });
           shadowDrawList.push({ buf, model });
         }
-        // Light grey smoke drift + brief 1.2s detonation fadeout (0 eternal orange circles or glowing scars!)
+        // Persistent slow smoldering smoke column + crater scorch mark under destroyed vehicle husk
         if (this.vfx) {
+          if (ageMs < 200) {
+            this.vfx.addGroundScorch(wwx, wwy, wwz, 1.25, { crater: true });
+          }
           if (emitWreckSmoke) {
-            this.vfx._pushParticle({
-              x: wwx + (Math.sin(timeSec * 2.4 + wi) * 0.12),
-              y: wwy + 0.48,
-              z: wwz + (Math.cos(timeSec * 2.1 + wi) * 0.12),
-              vx: 0.24 + Math.sin(timeSec * 0.6 + wi) * 0.10,
-              vy: 0.85 + (wi % 3) * 0.10,
-              vz: -0.14,
-              drag: 0.30,
-              grav: -0.14,
-              age: 0,
-              life: 2.4,
-              size0: 0.32,
-              size1: 1.25,
-              rot: (timeSec + wi) % 6.28,
-              vrot: (wi % 2 === 0 ? 0.38 : -0.38),
-              quad: 0,
-              additive: false,
-              ribbon: false,
-              r0: 0.24, g0: 0.25, b0: 0.27,
-              r1: 0.34, g1: 0.35, b1: 0.37,
-              a0: 0.44, a1: 0.0
-            });
+            this.vfx.spawnWreckSmolderPuff(wwx, wwy, wwz, timeSec * 1.35 + wi);
           }
           if (flashFade > 0.01) {
             this._activeWreckOrangeGlowCount++;
@@ -5009,6 +5043,27 @@ export class Renderer3D {
           this._activeWreckOrangeGlowCount++;
         }
       }
+    }
+
+    // Block 5: Emit slow smoldering smoke on any additional destroyed vehicle anchors not in state.wrecks
+    if (emitWreckSmoke && this.vfx && this._smolderingWrecks.length > 0) {
+      for (let si = 0; si < this._smolderingWrecks.length; si++) {
+        const sw = this._smolderingWrecks[si];
+        if (!sw || persistentWreckTiles.has(`${sw.gx},${sw.gy}`)) continue;
+        if (!revealAll && fog?.[sw.gy]?.[sw.gx] === 1) continue;
+        this.vfx.spawnWreckSmolderPuff(sw.wx, sw.wy, sw.wz, timeSec * 1.2 + sw.phase);
+      }
+    }
+
+    // Block 5: Step short (~220ms) dynamic blast light flashes
+    if (this._blastFlashes.length > 0) {
+      const nextFlashes = [];
+      for (let fi = 0; fi < this._blastFlashes.length; fi++) {
+        const bf = this._blastFlashes[fi];
+        bf.elapsed += effDtMs;
+        if (bf.elapsed < bf.durationMs) nextFlashes.push(bf);
+      }
+      this._blastFlashes = nextFlashes;
     }
 
     // RC3.4: Panorama armored patrols (tanks & APCs — zero cartoonish white supply vans!) driving inside road grid
@@ -6153,6 +6208,15 @@ export class Renderer3D {
 
   _collectDynamicLights(state, timeSec) {
     const out = [];
+    // Priority 0 (Block 5): Crisp ~220ms dynamic explosion light flashes illuminating ground & nearby units
+    for (let i = 0; i < (this._blastFlashes?.length || 0) && out.length < 4; i++) {
+      const bf = this._blastFlashes[i];
+      if (!bf || bf.elapsed < 0 || bf.elapsed >= bf.durationMs) continue;
+      const u = 1.0 - bf.elapsed / Math.max(1, bf.durationMs);
+      const decay = u * u;
+      const s = bf.strength * decay;
+      out.push({ x: bf.wx, y: bf.wy, z: bf.wz, r: bf.radius * (0.65 + 0.35 * u), cr: 1.75 * s, cg: 0.72 * s, cb: 0.22 * s });
+    }
     // Priority 1: Live battlefield explosions & cannon muzzle flashes (blazing dynamic light!)
     for (let i = 0; i < this._fx3d.length && out.length < 4; i++) {
       const fx = this._fx3d[i];
@@ -6383,9 +6447,9 @@ export class Renderer3D {
               }
             }
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= 52) {
+            if (fx.trailAccum >= 28) {
               fx.trailAccum = 0;
-              this.vfx.spawnRocketTrailPuff(px, py, pz, false);
+              this.vfx.spawnContrailPuff(px, py, pz, false);
             }
           }
           this._activeFpvFlights.push({
@@ -6429,17 +6493,19 @@ export class Renderer3D {
             this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, 0.13, 1.0, 0.78, 0.26, 0.96, true);
             this.vfx.emitFrameBillboard(px, py, pz, 0.42, 2, 1.0, 0.90, 0.58, 0.95, timeSec * 8, true);
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= 28) {
+            if (fx.trailAccum >= 22) {
               fx.trailAccum = 0;
               this.vfx.spawnRocketTrailPuff(px, py, pz, true);
+              this.vfx.spawnContrailPuff(px, py, pz, true);
             }
           }
         } else {
-          // Direct kinetic / autocannon tracer: razor-thin glowing velocity ribbon (ZERO yellow cubes!)
+          // Direct kinetic / autocannon / small-arms tracer: crisp incandescent core + warm amber envelope
           if (this.vfx) {
-            const w = fx.heavy ? 0.11 : 0.068;
-            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.84, 0.34, 0.98, true);
-            this.vfx.emitFrameBillboard(px, py, pz, fx.heavy ? 0.30 : 0.18, 2, 1.0, 0.95, 0.72, 0.95, 0, true);
+            const w = fx.heavy ? 0.115 : 0.072;
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.78, 0.26, 0.96, true);
+            this.vfx.emitFrameRibbon(tx * 0.45 + px * 0.55, ty * 0.45 + py * 0.55, tz * 0.45 + pz * 0.55, px, py, pz, w * 0.46, 1.0, 0.97, 0.84, 0.98, true);
+            this.vfx.emitFrameBillboard(px, py, pz, fx.heavy ? 0.32 : 0.20, 2, 1.0, 0.95, 0.72, 0.95, 0, true);
           }
         }
       } else if (fx.kind === 'diesel_mud') {
