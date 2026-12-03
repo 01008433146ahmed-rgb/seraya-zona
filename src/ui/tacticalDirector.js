@@ -702,38 +702,46 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
     if (coreRes?.ok) return coreRes;
   }
 
-  let changed = false;
-  if (targetUnit.maxAmmo != null && (targetUnit.ammo ?? targetUnit.maxAmmo) < targetUnit.maxAmmo) {
+  let ammoRestored = 0;
+  let batteryRestored = 0;
+  let hpRestored = 0;
+  let unbogged = false;
+  let woundedEvacuated = false;
+  let supplyRestored = false;
+
+  if (targetUnit.maxAmmo != null && targetUnit.maxAmmo > 0 && (targetUnit.ammo ?? targetUnit.maxAmmo) < targetUnit.maxAmmo) {
+    ammoRestored = targetUnit.maxAmmo - (targetUnit.ammo ?? 0);
     targetUnit.ammo = targetUnit.maxAmmo;
-    changed = true;
   }
-  if (targetUnit.maxBattery != null && (targetUnit.battery ?? targetUnit.maxBattery) < targetUnit.maxBattery) {
+  if (targetUnit.maxBattery != null && targetUnit.maxBattery > 0 && (targetUnit.battery ?? targetUnit.maxBattery) < targetUnit.maxBattery) {
+    batteryRestored = targetUnit.maxBattery - (targetUnit.battery ?? 0);
     targetUnit.battery = targetUnit.maxBattery;
-    changed = true;
   }
   // RC4.0: Smoke grenades are strictly 1 per battle (never refilled by supply trucks).
   if (targetUnit.status === 'immobilized') {
     targetUnit.status = targetUnit.inSupply ? 'combat_ready' : 'out_of_supply';
     delete targetUnit._recoverTurn;
-    changed = true;
+    unbogged = true;
   }
-  if (targetUnit.inSupply === false || targetUnit.status === 'out_of_supply' || targetUnit.status === 'exhausted') {
+  if (targetUnit.status === 'out_of_supply' || targetUnit.status === 'exhausted') {
     targetUnit.inSupply = true;
     targetUnit.outOfSupplyTurns = 0;
     targetUnit.status = 'combat_ready';
-    changed = true;
+    supplyRestored = true;
   }
   if (targetUnit.hasWounded) {
     const evRes = UnitManager.evacuateWounded?.(state, targetUnit, 'supply_truck');
-    if (evRes?.ok) changed = true;
+    if (evRes?.ok) woundedEvacuated = true;
   }
   // RC4.8: Autonomous Supply Truck repairs/heals ANY damaged friendly unit (up to 100% max HP)!
   if (targetUnit.maxHp > 0 && (targetUnit.hp || 0) < targetUnit.maxHp) {
     const repairAmt = Math.max(15, Math.round(targetUnit.maxHp * 0.25));
-    targetUnit.hp = Math.min(targetUnit.maxHp, (targetUnit.hp || 0) + repairAmt);
-    changed = true;
+    const nextHp = Math.min(targetUnit.maxHp, (targetUnit.hp || 0) + repairAmt);
+    hpRestored = Math.max(0, nextHp - (targetUnit.hp || 0));
+    targetUnit.hp = nextHp;
   }
-  if (!changed) return { ok: false };
+  const changed = Boolean(ammoRestored > 0 || batteryRestored > 0 || hpRestored > 0 || unbogged || woundedEvacuated || supplyRestored);
+  if (!changed) return { ok: false, ammoRestored: 0, batteryRestored: 0, hpRestored: 0, unbogged: false, woundedEvacuated: false };
 
   truck.ap = Math.max(0, (truck.ap || 0) - 1);
   truck.acted = true;
@@ -745,7 +753,7 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   if (state.stats) {
     state.stats.resupplies = (state.stats.resupplies || 0) + 1;
   }
-  return { ok: true };
+  return { ok: true, ammoRestored, batteryRestored, hpRestored, unbogged, woundedEvacuated };
 }
 
 /**
@@ -2234,8 +2242,11 @@ export function isPrimaryReady(unit, state, uiState = {}) {
     if (hasEngineerSpec) return true;
   }
 
-  // Meaningful movement in Round 1: only if squad still has >= 2 AP AND reachable tiles
-  if (rawAp < 2 - 1e-6) return false;
+  // Meaningful movement in Round 1:
+  // FPV strike drones (`fpv`, `fpv_fiber`) with remaining AP >= 1 & reachable reposition tiles stay in auto-switch cycle;
+  // other squads remain in Round 1 while AP >= 2 & reachable tiles exist.
+  const minMovePrimaryAp = (unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') ? 1 : 2;
+  if (rawAp < minMovePrimaryAp - 1e-6) return false;
   const moves = MapEngine.getReachableTiles(state, unit) || [];
   return moves.length > 0;
 }

@@ -220,7 +220,7 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
 
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i];
-    const gap = p.kind === 'target_avail' ? 4 : defaultGap;
+    const gap = p.kind === 'unit_plate' ? 6 : (p.kind === 'target_avail' ? 4 : defaultGap);
     const base = clampPos(p.x, p.y, p.w, p.h);
 
     // If a secondary plate's natural anchor sits directly underneath the black hover aim card,
@@ -232,10 +232,10 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
       continue;
     }
 
-    const maxShift = Math.min(52, p.maxShift ?? (p.kind === 'unit_plate' ? 50 : 52));
+    const maxShift = Math.min(52, p.maxShift ?? 52);
     const candidates = [];
 
-    // 1. Direct push-apart proposals around every colliding blocker (deterministic order: up, down, left, right)
+    // 1. Direct push-apart proposals around every colliding blocker (cardinal + diagonal separation for dense clusters)
     const testBase = { x: base.x, y: base.y, w: p.w, h: p.h };
     const blockers = [];
     for (let hi = 0; hi < hardObstacles.length; hi++) {
@@ -250,14 +250,18 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
         { x: base.x, y: b.y - p.h - gap },
         { x: base.x, y: b.y + b.h + gap },
         { x: b.x - p.w - gap, y: base.y },
-        { x: b.x + b.w + gap, y: base.y }
+        { x: b.x + b.w + gap, y: base.y },
+        { x: b.x - p.w - gap, y: b.y - p.h - gap },
+        { x: b.x + b.w + gap, y: b.y - p.h - gap },
+        { x: b.x - p.w - gap, y: b.y + b.h + gap },
+        { x: b.x + b.w + gap, y: b.y + b.h + gap }
       );
     }
 
     // 2. Deterministic concentric ring search tightly bounded within maxShift <= 52px
-    const stepY = Math.max(9, Math.min(14, Math.round(p.h * 0.42) + 2));
-    const stepX = Math.max(12, Math.min(20, Math.round(p.w * 0.34) + 2));
-    for (let ring = 1; ring <= 5; ring++) {
+    const stepY = Math.max(8, Math.min(13, Math.round(p.h * 0.40) + 2));
+    const stepX = Math.max(10, Math.min(18, Math.round(p.w * 0.30) + 2));
+    for (let ring = 1; ring <= 6; ring++) {
       const dy = ring * stepY;
       const dx = ring * stepX;
       candidates.push(
@@ -3507,6 +3511,39 @@ export class Renderer {
   }
 
   /**
+   * Hit-test rendered 2D screen unit plaques (`_unitPlateHitboxes`, sorted top-most Z first)
+   * so clicking on a separated plaque always selects/targets THAT exact unit without neighbor 3D mesh hijack.
+   */
+  pickUnitPlateAt(canvasX, canvasY, opts = {}) {
+    const boxes = this._unitPlateHitboxes;
+    if (!Array.isArray(boxes) || boxes.length === 0) return null;
+    const pad = opts.pad ?? 2;
+    const teamFilter = opts.team || null;
+    for (let i = 0; i < boxes.length; i++) {
+      const hb = boxes[i];
+      if (!hb || !hb.rect) continue;
+      if (teamFilter && hb.team !== teamFilter) continue;
+      const r = hb.rect;
+      if (
+        canvasX >= r.x - pad &&
+        canvasX <= r.x + r.w + pad &&
+        canvasY >= r.y - pad &&
+        canvasY <= r.y + r.h + pad
+      ) {
+        return {
+          uid: hb.uid,
+          x: hb.x,
+          y: hb.y,
+          team: hb.team,
+          typeId: hb.typeId,
+          rect: r
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Project map tile (gx, gy) + optional world vertical lift yOffset to viewport canvas pixel { x, y, visible }.
    * Works seamlessly in both 3D WebGL mode and 2D/2.5D isometric modes (used for magnetic advice target capture!).
    */
@@ -3552,10 +3589,6 @@ export class Renderer {
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
-        this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
-          warhead: ev.warhead,
-          spriteType: ev.spriteType
-        });
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -3564,8 +3597,16 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
-        const dur = isBomberDrop ? 1480 : isDrone ? 1550 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
-        projectileEndMs = Math.max(projectileEndMs, dur);
+        const preFireDelayMs = Number(
+          this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
+            warhead: ev.warhead,
+            spriteType: ev.spriteType,
+            team: ev.team,
+            flightDurationMs: isDrone ? 2450 : undefined
+          })
+        ) || 0;
+        const dur = isBomberDrop ? 1480 : isDrone ? 2450 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
+        projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
         this.animations.push({
           kind: isBomberDrop ? 'bomber_drop' : isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
           spriteType: ev.spriteType || 'inf',
@@ -3574,7 +3615,7 @@ export class Renderer {
           fromY: ev.fromY ?? ev.toY,
           toX: ev.toX,
           toY: ev.toY,
-          elapsed: 0,
+          elapsed: -preFireDelayMs,
           duration: dur,
           blocking: !isDrone && !isBomberDrop
         });
@@ -3588,7 +3629,7 @@ export class Renderer {
             toX: ev.toX,
             toY: ev.toY,
             heavy: isHeavy,
-            elapsed: 0,
+            elapsed: -preFireDelayMs,
             duration: isArc || isMissile ? 220 : 155,
             blocking: false
           });
@@ -3604,21 +3645,22 @@ export class Renderer {
             gy: ev.fromY,
             rx: -(sx / len) * mag,
             ry: -(sy / len) * mag,
-            elapsed: 0,
+            elapsed: -preFireDelayMs,
             duration: isHeavy ? 210 : 140
           });
         }
       } else if (ev.type === 'explosion') {
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false);
+          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
           this.animations.push({
             kind: 'delayed_explosion',
             x: ev.x,
             y: ev.y,
             scale: ev.scale || 1,
             elapsed: 0,
-            delay: projectileEndMs > 0 ? projectileEndMs * 0.85 : 0,
+            delay: expDelayMs,
             duration: 100,
             triggered: false,
             blocking: true
@@ -3634,20 +3676,44 @@ export class Renderer {
           rep?.attackerSprite === 'fpv_fiber'
         );
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle');
+          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', killDelayMs);
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
+        const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
+          const hpTxt = ev.killed
+            ? `-${dmgVal} HP ✕`
+            : `-${dmgVal} HP`;
+          this._pushDedupedFloatingText({
+            kind: 'damage_hp',
+            x: ev.x,
+            y: ev.y,
+            gx: ev.x,
+            gy: ev.y,
+            text: hpTxt,
+            severity: ev.killed ? 'kill' : 'hit',
+            color: ev.killed ? '#fecaca' : '#fff1f2',
+            borderColor: ev.killed ? '#ef4444' : '#f97316',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.96)' : 'rgba(54, 12, 10, 0.94)',
+            delay,
+            elapsed: 0,
+            duration: ev.killed ? 2100 : 1850
+          });
+        }
         if (isFpvDamage) {
-          // RC3.9: Dry tactical FPV hit feedback only (3D flash/smoke + strict damage figure / Destroyed, zero comic badge or cutaway!)
-          if (!fpv3dActive) {
+          // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
+          if (!fpv3dActive && dmgVal <= 0) {
             const dryTxt = ev.killed
               ? t(lang, 'fpv3d.result_killed_float')
-              : t(lang, 'fpv3d.result_dmg_float', { dmg: Math.max(1, Math.round(ev.amount || 1)) });
+              : t(lang, 'fpv3d.result_dmg_float', { dmg: 1 });
             this.spawnFloatingText(ev.x, ev.y, dryTxt, ev.killed ? '#f87171' : '#fbbf24', delay, 2200);
           }
         } else if (rep) {
-          const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
-          this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
+          if (dmgVal <= 0) {
+            const badgeText = t(lang, rep.badgeKey, rep.badgeParams || {});
+            this.spawnBreachTag(ev.x, ev.y, badgeText, rep.killed ? 'kill' : 'breach', delay);
+          }
           // Bottom-left 3D Duel/Impact Cutaway card is strictly OFF by default in all battle & auto-battle modes!
           const allowCutaway = Boolean(
             this._lastUiState?.impactCutawayEnabled === true &&
@@ -3662,7 +3728,7 @@ export class Renderer {
               delay: projectileEndMs > 0 ? Math.min(projectileEndMs * 0.74, 960) : 40
             });
           }
-        } else {
+        } else if (dmgVal <= 0) {
           const fallbackBadge = ev.killed
             ? t(lang, 'dmg.badge.inf.destroyed')
             : t(lang, 'dmg.badge.inf.direct');
@@ -3708,13 +3774,18 @@ export class Renderer {
         });
         this.spawnEwJamBanner(ev.x, ev.y, lang);
       } else if (ev.type === 'recon') {
+        const isSat = ev.spriteType === 'sat';
+        if (isSat) {
+          this.renderer3d?.triggerSatelliteRevealWave?.(ev.x, ev.y, ev.radius || 4, 1100);
+        }
         this.animations.push({
           kind: 'recon_wave',
           x: ev.x,
           y: ev.y,
           radius: ev.radius || 4,
+          isSatellite: isSat,
           elapsed: 0,
-          duration: 620,
+          duration: isSat ? 1100 : 620,
           blocking: false
         });
       } else if (ev.type === 'ew') {
@@ -3744,10 +3815,30 @@ export class Renderer {
           triggered: false,
           blocking: false
         });
-        const mineBadge = ev.impactReport
-          ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
-          : t(lang, 'dmg.badge.inf.direct');
-        this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
+        const mineDmg = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        const hasPairedDmg = events.some((other) => other && other.type === 'damage' && other.x === ev.x && other.y === ev.y && (other.amount || other.damage || 0) > 0);
+        if (mineDmg > 0 && !hasPairedDmg) {
+          this._pushDedupedFloatingText({
+            kind: 'damage_hp',
+            x: ev.x,
+            y: ev.y,
+            gx: ev.x,
+            gy: ev.y,
+            text: ev.killed ? `-${mineDmg} HP ✕` : `-${mineDmg} HP`,
+            severity: ev.killed ? 'kill' : 'hit',
+            color: ev.killed ? '#fecaca' : '#fff1f2',
+            borderColor: ev.killed ? '#ef4444' : '#f97316',
+            bgColor: ev.killed ? 'rgba(69, 10, 10, 0.96)' : 'rgba(54, 12, 10, 0.94)',
+            delay: 0,
+            elapsed: 0,
+            duration: 1950
+          });
+        } else if (!hasPairedDmg) {
+          const mineBadge = ev.impactReport
+            ? t(lang, ev.impactReport.badgeKey, ev.impactReport.badgeParams || {})
+            : t(lang, 'dmg.badge.inf.direct');
+          this.spawnBreachTag(ev.x, ev.y, mineBadge, 'kill', 0);
+        }
         const allowMineCutaway = Boolean(
           this._lastUiState?.impactCutawayEnabled === true &&
           !this._lastUiState?.autoBattleActive &&
@@ -3774,22 +3865,36 @@ export class Renderer {
     if (!cleanText) return;
     entry.text = cleanText;
     const prio =
-      entry.kind === 'move_halt'
-        ? 5
-        : entry.kind === 'ambush_intercept'
-          ? 4
-          : entry.kind === 'breach_tag'
-            ? (entry.severity === 'kill' ? 3 : 2)
-            : (entry.large ? 2 : 1);
+      entry.kind === 'damage_hp'
+        ? 6
+        : entry.kind === 'move_halt'
+          ? 5
+          : entry.kind === 'ambush_intercept'
+            ? 4
+            : entry.kind === 'breach_tag'
+              ? (entry.severity === 'kill' ? 3 : 2)
+              : (entry.large ? 2 : 1);
     entry.priority = prio;
 
-    // 1. Suppress duplicate or stacked tags on the exact same tile `(gx, gy)` — STRICT <= 1 tag per explosion tile!
+    // 1. Suppress duplicate or stacked utility tags on the exact same tile `(gx, gy)`,
+    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) is preserved on every struck tile (including adjacent splash!)
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
+      if (entry.kind === 'damage_hp') {
+        // Never suppress numeric HP damage popups by adjacent splash or weaker tags; stack cleanly if multiple hits land on same tile
+        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept') {
+          this.floatingTexts.splice(i, 1);
+        }
+        continue;
+      }
       if (sameTile) {
+        if (ex.kind === 'damage_hp') {
+          if (entry.kind === 'move_halt' || entry.kind === 'ambush_intercept') continue;
+          return; // Keep guaranteed numeric HP damage popup uncluttered by secondary status text
+        }
         if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
           // Move-halt reason sits prominently above the halted squad without being suppressed
           continue;
@@ -3811,12 +3916,12 @@ export class Renderer {
           return; // Keep existing equal-or-higher-priority tag on this tile
         }
         this.floatingTexts.splice(i, 1); // Replace weaker tag with primary combat outcome
-      } else if (sameText && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
-        return; // Avoid duplicate AOE status text on adjacent tiles
+      } else if (sameText && ex.kind !== 'damage_hp' && Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
+        return; // Avoid duplicate AOE utility text on adjacent tiles (never applied to damage_hp!)
       }
     }
 
-    // 2. Vertical stagger when an adjacent tile (`<= 1` tile away) already shows a floating label
+    // 2. Vertical stagger when same/adjacent tile (`<= 1` tile away) already shows a floating label
     let nearbyCount = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
@@ -3825,7 +3930,7 @@ export class Renderer {
         nearbyCount++;
       }
     }
-    entry.slotOffsetPx = nearbyCount * 28;
+    entry.slotOffsetPx = Math.min(84, nearbyCount * 24);
     this.floatingTexts.push(entry);
   }
 
@@ -4020,7 +4125,7 @@ export class Renderer {
         fromY: sourceTile?.y ?? null,
         label,
         elapsed: 0,
-        duration: 3500
+        duration: 1400
       });
     }
   }
@@ -4446,32 +4551,93 @@ export class Renderer {
   _renderInWorldFpvHud(ctx, W, H, fpv, timeSec) {
     const lang = fpv.lang || 'ru';
 
-    // Phase B1 (0.3s): Crisp Analog "NO VIDEO SIGNAL" White Noise Screen on FPV Contact!
+    // Phase B1 (0.3s): Authentic Analog "NO VIDEO SIGNAL" Fine High-Frequency Snow + Thin Scanline Jitter (ZERO coarse bricks!)
     if (fpv.phase === 'no_signal') {
-      ctx.fillStyle = 'rgba(12, 14, 18, 0.94)';
+      ctx.fillStyle = 'rgba(12, 14, 18, 0.90)';
       ctx.fillRect(0, 0, W, H);
-      const bands = 46;
-      const bandH = Math.ceil(H / bands);
-      for (let b = 0; b < bands; b++) {
-        const hash = Math.abs(Math.sin((b + 1) * 91.7 + timeSec * 430.0));
-        const lum = Math.floor(85 + hash * 165);
-        ctx.fillStyle = `rgba(${lum}, ${lum}, ${Math.min(255, lum + 8)}, ${(0.38 + (hash % 0.45)).toFixed(2)})`;
-        ctx.fillRect(0, b * bandH, W, Math.max(2, bandH - 1));
-        // Dense horizontal snow grain blocks
-        for (let g = 0; g < 18; g++) {
-          const gx = ((Math.sin(b * 17.3 + g * 31.1 + timeSec * 610) * 0.5 + 0.5) * W) | 0;
-          const gw = 18 + ((g * 13) % 64);
-          const gl = g % 2 === 0 ? 245 : 30;
-          ctx.fillStyle = `rgba(${gl}, ${gl}, ${gl}, 0.72)`;
-          ctx.fillRect(gx, b * bandH, gw, Math.max(2, bandH - 2));
+      // Lazily build 3 tiny 192x108 fine per-pixel analog snow tiles (0 WebGL VRAM, <0.15ms blit)
+      if (!this._fpvGrainTiles && typeof document !== 'undefined') {
+        this._fpvGrainTiles = [];
+        const GW = 192;
+        const GH = 108;
+        for (let tIdx = 0; tIdx < 3; tIdx++) {
+          const gc = document.createElement('canvas');
+          gc.width = GW;
+          gc.height = GH;
+          const gctx = gc.getContext('2d');
+          if (!gctx) continue;
+          const img = gctx.createImageData(GW, GH);
+          const data = img.data;
+          let s = ((tIdx + 1) * 2654435761) >>> 0;
+          const next = () => {
+            s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+            return s / 4294967296;
+          };
+          for (let i = 0; i < data.length; i += 4) {
+            const r = next();
+            const r2 = next();
+            const lum = Math.floor((r * 0.65 + r2 * 0.35) * 230 + 12);
+            data[i] = lum;
+            data[i + 1] = lum;
+            data[i + 2] = Math.min(255, lum + 5);
+            data[i + 3] = Math.floor(90 + Math.abs(r - 0.5) * 320);
+          }
+          gctx.putImageData(img, 0, 0);
+          this._fpvGrainTiles.push(gc);
         }
+      }
+      let sRnd = (Math.floor(timeSec * 9973) + 1337) >>> 0;
+      const rnd = () => {
+        sRnd = (Math.imul(sRnd, 1664525) + 1013904223) >>> 0;
+        return sRnd / 4294967296;
+      };
+      if (this._fpvGrainTiles && this._fpvGrainTiles.length > 0) {
+        const tile = this._fpvGrainTiles[Math.floor(rnd() * this._fpvGrainTiles.length)];
+        const flipX = rnd() > 0.5 ? -1 : 1;
+        const flipY = rnd() > 0.5 ? -1 : 1;
+        const jx = (rnd() - 0.5) * 22;
+        const jy = (rnd() - 0.5) * 12;
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.imageSmoothingEnabled = true;
+        ctx.translate(W * 0.5 + jx, H * 0.5 + jy);
+        ctx.scale(flipX, flipY);
+        ctx.drawImage(tile, -W * 0.54, -H * 0.54, W * 1.08, H * 1.08);
+        ctx.restore();
+      }
+      // Subtle 1px horizontal CRT scanlines
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      for (let sy = 0; sy < H; sy += 3) {
+        ctx.fillRect(0, sy, W, 1);
+      }
+      // Thin horizontal scanline jitter tears (0.8..1.4px fine analog sync streaks)
+      for (let ti = 0; ti < 48; ti++) {
+        const ty = Math.floor(rnd() * H) + 0.5;
+        const tw = W * (0.08 + rnd() * 0.42);
+        const tx = rnd() * (W - tw);
+        const bright = rnd() > 0.44;
+        const lum = bright ? Math.floor(205 + rnd() * 48) : Math.floor(12 + rnd() * 28);
+        const alpha = (0.18 + rnd() * 0.34).toFixed(3);
+        ctx.fillStyle = `rgba(${lum}, ${lum}, ${lum}, ${alpha})`;
+        ctx.fillRect(tx, ty, tw, 0.8 + rnd() * 0.7);
+      }
+      // Soft rolling V-sync hum gradient
+      for (let bi = 0; bi < 2; bi++) {
+        const by = rnd() * H;
+        const bh = Math.max(14, H * (0.05 + rnd() * 0.08));
+        const grad = ctx.createLinearGradient(0, by, 0, by + bh);
+        grad.addColorStop(0, 'rgba(210, 218, 226, 0)');
+        grad.addColorStop(0.5, 'rgba(210, 218, 226, 0.14)');
+        grad.addColorStop(1, 'rgba(210, 218, 226, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, by, W, bh);
       }
       const boxW = 360;
       const boxH = 54;
-      ctx.fillStyle = 'rgba(6, 9, 14, 0.92)';
+      ctx.fillStyle = 'rgba(6, 9, 14, 0.86)';
       ctx.fillRect(W * 0.5 - boxW * 0.5, H * 0.5 - boxH * 0.5, boxW, boxH);
       ctx.strokeStyle = '#f87171';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.strokeRect(W * 0.5 - boxW * 0.5, H * 0.5 - boxH * 0.5, boxW, boxH);
       ctx.font = 'bold 20px Consolas, monospace';
       ctx.fillStyle = '#f8fafc';
@@ -4974,24 +5140,72 @@ export class Renderer {
       const selPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
       if (feetSp && feetSp.visible) {
         ctx.save();
-        const rX = 25 + selPulse * 6.5;
-        const rY = 12.5 + selPulse * 3.2;
-        ctx.strokeStyle = `rgba(226, 160, 40, ${(0.86 + 0.14 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 3.0;
+        const rX = 25 + selPulse * 4.5;
+        const rY = 12.5 + selPulse * 2.2;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 + 0.20 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.62 + 0.34 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.48 + 0.22 * selPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
         markerStats.selectedGoldenRingDrawn = true;
 
+        // Sleek, thin glowing tactical diamond + chevron hovering cleanly above selected unit
+        // (readable even behind dense multi-story Bakhmut buildings, zero chunky 3D Y box!)
+        const selTileNow = getTile(state, Math.round(sxTile), Math.round(syTile));
+        const selInBldg = Boolean(selTileNow && (selTileNow.type === 'building' || selTileNow.type === 'urban_block'));
+        const selTopLift = selInBldg ? 3.55 : 2.15;
+        const topSp = this.renderer3d.projectTileToScreen(state, sxTile, syTile, selTopLift);
+        if (topSp && topSp.visible) {
+          const bob = Math.sin(timeSec * 4.4) * 3.0;
+          const mx = topSp.x;
+          const my = topSp.y - 26 + bob;
+          const dR = 6.5 + selPulse * 1.2;
+          ctx.save();
+          ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+          ctx.shadowBlur = 9;
+          // Crisp dark contrast outline under glowing gold diamond
+          ctx.beginPath();
+          ctx.moveTo(mx, my - dR);
+          ctx.lineTo(mx + dR, my);
+          ctx.lineTo(mx, my + dR);
+          ctx.lineTo(mx - dR, my);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
+          ctx.fill();
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          // Tiny bright gold center core
+          ctx.fillStyle = '#fef9c3';
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+          // Thin downward V-chevron pointer underneath diamond
+          ctx.beginPath();
+          ctx.moveTo(mx - 5.5, my + dR + 3.5);
+          ctx.lineTo(mx, my + dR + 8.5);
+          ctx.lineTo(mx + 5.5, my + dR + 3.5);
+          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.78 + 0.22 * selPulse).toFixed(2)})`;
+          ctx.lineWidth = 1.7;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+          markerStats.selectedChevronDrawn = true;
+        }
+
         // Thin dashed golden anchor line from selected unit's feet to hovered tile under mouse cursor
+        // Suppressed whenever an HQ Support targeting mode (`hq_satellite`, `hq_artillery`, `hq_missile`) is active!
+        const actModeAnchor = state.activeActionMode || 'normal';
+        const isHqAnchorMode = actModeAnchor === 'hq_satellite' || actModeAnchor === 'hq_artillery' || actModeAnchor === 'hq_missile';
         const hovAnchor = state.hoverTile;
-        if (hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
+        if (!isHqAnchorMode && hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
           const hovSp = this.renderer3d.projectTileToScreen(state, hovAnchor.x, hovAnchor.y, 0.08);
           if (hovSp && hovSp.visible) {
             ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
@@ -5022,6 +5236,10 @@ export class Renderer {
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!vis) continue;
+      const satRevealAlpha = u.team !== 'player'
+        ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
+        : 1.0;
+      if (satRevealAlpha < 0.20) continue;
       const tile = getTile(state, u.x, u.y);
       const livePos = this.renderer3d.getUnitLiveTilePos?.(u.uid);
       const isMarchingNow = Boolean(livePos);
@@ -5080,8 +5298,82 @@ export class Renderer {
         markerStats.visibleAllies++;
       }
 
-      // RC4.8/RC4.9: High-contrast garrison cell border (red for enemy, cyan-blue for ally) — omitted on Field HQ
-      if (isBldg && u.typeId !== 'hq_bunker' && !uiState.cinemaDemoActive) {
+      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+      const unitPrimary = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        isPrimaryReady(u, state, uiState)
+      );
+      const unitCleanup = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        !unitPrimary &&
+        isCleanupReady(u, state, uiState)
+      );
+      const unitExhausted = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        !unitPrimary &&
+        !unitCleanup
+      );
+      const isHqUnit = u.typeId === 'hq_bunker';
+      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit && !isHqUnit;
+      const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
+      const isEntrenchedAlly = Boolean(
+        !isEnemy &&
+        !def?.staticObj &&
+        (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
+      );
+
+      // Distinct crimson tactical base ring under hostile vehicles (amplified on attack target so ally vs enemy is 100% instant!)
+      if (isEnemy && !isBldg && def?.chassis !== 'foot' && !uiState.cinemaDemoActive) {
+        const enFeet = this.renderer3d.projectTileToScreen(state, projX, projY, 0.05);
+        if (enFeet && enFeet.visible) {
+          const isAtkTarget = Boolean(
+            isHoveredUnit ||
+            (state.pendingCombat && state.pendingCombat.defenderId === u.uid) ||
+            (this.renderer3d?._fx3d || []).some((fx) => fx && fx.toX === u.x && fx.toY === u.y && fx.elapsed < fx.duration)
+          );
+          const ePulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + (u.uid || 1));
+          const erX = isAtkTarget ? (27 + ePulse * 4.0) : 23;
+          const erY = isAtkTarget ? (13.5 + ePulse * 2.0) : 11.5;
+          ctx.save();
+          ctx.globalAlpha = satRevealAlpha;
+          ctx.fillStyle = isAtkTarget ? 'rgba(220, 38, 38, 0.16)' : 'rgba(220, 38, 38, 0.09)';
+          ctx.beginPath();
+          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isAtkTarget
+            ? `rgba(255, 68, 68, ${(0.82 + 0.16 * ePulse).toFixed(2)})`
+            : 'rgba(239, 68, 68, 0.64)';
+          ctx.lineWidth = isAtkTarget ? 2.4 : 1.7;
+          ctx.beginPath();
+          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (isAtkTarget) {
+            // Crisp 4-point red target lock ticks around active attack target base
+            ctx.strokeStyle = 'rgba(254, 202, 202, 0.88)';
+            ctx.lineWidth = 1.6;
+            const tLen = 6.5;
+            ctx.beginPath();
+            ctx.moveTo(enFeet.x - erX - tLen, enFeet.y); ctx.lineTo(enFeet.x - erX + 2, enFeet.y);
+            ctx.moveTo(enFeet.x + erX - 2, enFeet.y);    ctx.lineTo(enFeet.x + erX + tLen, enFeet.y);
+            ctx.moveTo(enFeet.x, enFeet.y - erY - 4);    ctx.lineTo(enFeet.x, enFeet.y - erY + 2);
+            ctx.moveTo(enFeet.x, enFeet.y + erY - 2);    ctx.lineTo(enFeet.x, enFeet.y + erY + 4);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // Subtle muted garrison cell border (reduced line width & opacity by ~45% so building geometry stays crisp!)
+      const drawGarrisonOutline = Boolean(
+        isBldg &&
+        u.typeId !== 'hq_bunker' &&
+        !uiState.cinemaDemoActive &&
+        (isEnemy || isSel || isHoveredUnit || !unitExhausted)
+      );
+      if (drawGarrisonOutline) {
         const halfG = 0.47;
         const bRec = this.renderer3d._buildingCutMap?.get?.(`${u.x},${u.y}`);
         const garLift = tile.type === 'ruins'
@@ -5096,31 +5388,28 @@ export class Renderer {
         const gc = this.renderer3d.projectTileToScreen(state, projX, projY, garLift);
         if (g0?.visible && g1?.visible && g2?.visible && g3?.visible) {
           ctx.save();
+          ctx.globalAlpha = satRevealAlpha;
           ctx.beginPath();
           ctx.moveTo(g0.x, g0.y);
           ctx.lineTo(g1.x, g1.y);
           ctx.lineTo(g2.x, g2.y);
           ctx.lineTo(g3.x, g3.y);
           ctx.closePath();
-          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.16)' : 'rgba(34, 211, 238, 0.14)';
+          ctx.fillStyle = isEnemy ? 'rgba(220, 38, 38, 0.07)' : (isSel ? 'rgba(226, 160, 40, 0.06)' : 'rgba(148, 163, 184, 0.04)');
           ctx.fill();
-          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.78)' : 'rgba(15, 18, 22, 0.72)';
-          ctx.lineWidth = 4.6;
+          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.42)' : 'rgba(15, 18, 22, 0.34)';
+          ctx.lineWidth = isEnemy ? 2.4 : 1.8;
           ctx.stroke();
-          ctx.strokeStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
-          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.56)' : (isSel ? 'rgba(234, 179, 8, 0.52)' : 'rgba(203, 213, 225, 0.36)');
+          ctx.lineWidth = isEnemy ? 1.4 : 1.1;
           ctx.stroke();
-          ctx.strokeStyle = isEnemy ? 'rgba(254, 202, 202, 0.85)' : 'rgba(207, 250, 254, 0.85)';
-          ctx.lineWidth = 1.0;
-          ctx.stroke();
-          if (gc?.visible) {
-            // Subtle dark radial contrast halo behind rooftop squad silhouette
-            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 18);
-            grad.addColorStop(0, isEnemy ? 'rgba(220, 38, 38, 0.28)' : 'rgba(14, 165, 233, 0.24)');
+          if (isEnemy && gc?.visible) {
+            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 15);
+            grad.addColorStop(0, 'rgba(220, 38, 38, 0.14)');
             grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(gc.x, gc.y, 18, 0, Math.PI * 2);
+            ctx.arc(gc.x, gc.y, 15, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
@@ -5129,16 +5418,34 @@ export class Renderer {
         const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : Math.max(1.10, garLift));
         if (baseAnchor && baseAnchor.visible) {
           ctx.save();
-          ctx.strokeStyle = isEnemy ? 'rgba(255, 75, 75, 0.92)' : 'rgba(34, 211, 238, 0.86)';
-          ctx.lineWidth = isEnemy ? 2.1 : 1.7;
+          ctx.globalAlpha = satRevealAlpha;
+          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.52)' : (isSel ? 'rgba(234, 179, 8, 0.48)' : 'rgba(203, 213, 225, 0.32)');
+          ctx.lineWidth = isEnemy ? 1.2 : 1.0;
           ctx.beginPath();
           ctx.moveTo(sp.x, sp.y + 8);
           ctx.lineTo(baseAnchor.x, baseAnchor.y);
           ctx.stroke();
-          ctx.fillStyle = isEnemy ? '#ff3b3b' : '#22d3ee';
+          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.65)' : (isSel ? 'rgba(234, 179, 8, 0.60)' : 'rgba(203, 213, 225, 0.45)');
           ctx.beginPath();
-          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 4.0 : 3.2, 0, Math.PI * 2);
+          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 2.6 : 2.0, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Unified Defense-Shield ground arc for ANY actively defending unit (infantry, mortar, APC/BTR, tank)
+      // when hovered or selected — warm amber dashed ring, ZERO confusing blue glow!
+      if (isEntrenchedAlly && !isSel && isHoveredUnit && !uiState.cinemaDemoActive) {
+        const defFeetSp = this.renderer3d.projectTileToScreen(state, projX, projY, 0.06);
+        if (defFeetSp && defFeetSp.visible) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.82)';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.ellipse(defFeetSp.x, defFeetSp.y, 23, 11.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         }
       }
@@ -5239,33 +5546,8 @@ export class Renderer {
         }
       }
 
-      const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
-      const unitPrimary = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        isPrimaryReady(u, state, uiState)
-      );
-      const unitCleanup = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        !unitPrimary &&
-        isCleanupReady(u, state, uiState)
-      );
-      const unitExhausted = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        !unitPrimary &&
-        !unitCleanup
-      );
-      const isHqUnit = u.typeId === 'hq_bunker';
-      const dimOtherAlly = hasSelectedAlly && !isEnemy && !isSel && !isHoveredUnit && !isHqUnit;
-      const compactDimAlly = Boolean(dimOtherAlly && !uiState.cinemaDemoActive);
-      const isEntrenchedAlly = Boolean(
-        !isEnemy &&
-        !def?.staticObj &&
-        (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
-      );
-      const bw = isHqUnit ? 68 : (isSel ? 56 : (isEnemy ? 46 : (compactDimAlly ? 40 : 44)));
+      const isFocusUnit = isSel || isHoveredUnit;
+      const bw = isHqUnit ? 64 : (isSel ? 54 : 42);
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 6);
       if (dimOtherAlly) {
@@ -5285,19 +5567,20 @@ export class Renderer {
         ? 1.0
         : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
 
-      // Measure & collect full unit marker block into unified AABB plate solver (tag + HP bar + status chip + flasks + icons move cleanly as one unit!)
-      ctx.font = compactDimAlly
-        ? '800 10px system-ui, -apple-system, sans-serif'
-        : '800 10.5px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isEnemy ? 16 : (compactDimAlly ? 14 : 18)));
-      const tagH = compactDimAlly ? 15 : 16;
+      // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
+      ctx.font = isFocusUnit
+        ? '800 10.5px system-ui, -apple-system, sans-serif'
+        : '800 10px system-ui, -apple-system, sans-serif';
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isFocusUnit ? 14 : 11));
+      const tagH = isFocusUnit ? 16 : 15;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
       if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
         markerStats.selectedChevronDrawn = true;
       }
 
-      // Compact Status Chips above Class Tag (УКРЫТИЕ, ЗАСАДА, ПОДАВЛЕН, ЗА БРОНЁЙ)
+      // Status Chips above Class Tag (УКРЫТИЕ, МАСКИРОВКА, ЗАСАДА, ПОДАВЛЕН, ЗА БРОНЁЙ):
+      // Revealed STRICTLY on hover or selection (`isFocusUnit`) so idle units keep a clean minimalist badge!
       const isSuppressedLive = Boolean(
         u.alive &&
         (u.hp || 0) > 0 &&
@@ -5308,6 +5591,13 @@ export class Renderer {
           (isEnemy && Array.isArray(uiState?.suppressedTiles) && uiState.suppressedTiles.some((st) => st && st.x === u.x && st.y === u.y))
         )
       );
+      const oppTeamKey = isEnemy ? 'player' : 'enemy';
+      const isForestStealth = Boolean(
+        !def?.staticObj &&
+        tile?.type === 'forest' &&
+        !tile?.felledTrees &&
+        (u.inForestStealth || u.concealedFor?.[oppTeamKey] === true)
+      );
       const showAllyAmbush = !isEnemy && !compactDimAlly && (
         Boolean(u.ambushMode) ||
         Boolean(uiState.heldUnitIds?.has?.(u.uid)) ||
@@ -5316,48 +5606,57 @@ export class Renderer {
         state.activeTeam !== 'player'
       );
       const statusChips = [];
-      if (isCoverTile && !def?.staticObj && isEnemy) {
-        statusChips.push({
-          text: t(lang, 'pill.in_cover'),
-          bg: 'rgba(64, 24, 6, 0.97)',
-          border: '#fbbf24',
-          fg: '#fef08a'
-        });
+      if (isFocusUnit) {
+        if (isForestStealth) {
+          statusChips.push({
+            text: t(lang, 'pill.forest_stealth'),
+            bg: 'rgba(6, 52, 30, 0.96)',
+            border: '#4ade80',
+            fg: '#bbf7d0'
+          });
+        } else if (isCoverTile && !def?.staticObj) {
+          statusChips.push({
+            text: t(lang, 'pill.in_cover'),
+            bg: 'rgba(64, 24, 6, 0.96)',
+            border: '#fbbf24',
+            fg: '#fef08a'
+          });
+        }
+        if (isSuppressedLive) {
+          statusChips.push({
+            text: t(lang, 'pill.suppressed_no_ow'),
+            bg: 'rgba(54, 24, 4, 0.95)',
+            border: '#fbbf24',
+            fg: '#fde047'
+          });
+        } else if (!compactDimAlly && u.alive && (u.hp || 0) > 0 && u.armorShielded) {
+          statusChips.push({
+            text: t(lang, 'pill.armor_shielded'),
+            bg: 'rgba(6, 46, 28, 0.95)',
+            border: '#4ade80',
+            fg: '#bbf7d0'
+          });
+        } else if (u.alive && (u.hp || 0) > 0 && u.overwatchReady && !u.overwatchUsedThisTurn && u.overwatch !== false && !(isEnemy && (u.spotted || u.ambushRevealed)) && (isEnemy || showAllyAmbush)) {
+          statusChips.push({
+            text: t(lang, 'pill.overwatch_ready'),
+            bg: isEnemy ? 'rgba(92, 12, 18, 0.96)' : 'rgba(6, 52, 58, 0.96)',
+            border: isEnemy ? '#f87171' : '#2dd4bf',
+            fg: isEnemy ? '#fecaca' : '#ccfbf1'
+          });
+          if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
+        }
       }
-      if (isSuppressedLive) {
-        statusChips.push({
-          text: t(lang, 'pill.suppressed_no_ow'),
-          bg: 'rgba(54, 24, 4, 0.95)',
-          border: '#fbbf24',
-          fg: '#fde047'
-        });
-      } else if (!compactDimAlly && u.alive && (u.hp || 0) > 0 && u.armorShielded) {
-        statusChips.push({
-          text: t(lang, 'pill.armor_shielded'),
-          bg: 'rgba(6, 46, 28, 0.95)',
-          border: '#4ade80',
-          fg: '#bbf7d0'
-        });
-      } else if (u.alive && (u.hp || 0) > 0 && u.overwatchReady && !u.overwatchUsedThisTurn && u.overwatch !== false && (isEnemy || showAllyAmbush)) {
-        statusChips.push({
-          text: t(lang, 'pill.overwatch_ready'),
-          bg: isEnemy ? 'rgba(92, 12, 18, 0.96)' : 'rgba(10, 38, 56, 0.94)',
-          border: isEnemy ? '#f87171' : '#38bdf8',
-          fg: isEnemy ? '#fecaca' : '#bae6fd'
-        });
-        if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
-      }
-      // RC4.5: Stack status badges cleanly above tagY with crisp vertical separation (zero overlap with tag, HP bar, or chevron!)
-      const statusPh = 14;
-      const statusGap = 3;
+      // Compact sleek status badges cleanly above tagY (zero clutter over unit models or neighbor tiles)
+      const statusPh = 13;
+      const statusGap = 2;
       const laidOutChips = [];
       let statusStackTopY = tagY;
       if (statusChips.length > 0 && !uiState.cinemaDemoActive) {
-        ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
-        let curBottom = tagY - 4;
+        ctx.font = '700 9px system-ui, -apple-system, sans-serif';
+        let curBottom = tagY - 3;
         for (let ci = 0; ci < statusChips.length; ci++) {
           const ch = statusChips[ci];
-          const cw = Math.ceil(ctx.measureText(ch.text).width + 10);
+          const cw = Math.ceil(ctx.measureText(ch.text).width + 8);
           const cy = Math.round(curBottom - statusPh);
           laidOutChips.push({
             ...ch,
@@ -5406,7 +5705,13 @@ export class Renderer {
         rightCandidates.push(bx + bw + 5 + (uArts.attackArtifact ? 10 : 0) + (uArts.defenseArtifact ? 9 : 0));
       }
       if (showLowAmmoIco) rightCandidates.push(bx + bw + 11);
-      if (isEntrenchedAlly && !uiState.cinemaDemoActive) rightCandidates.push(tagX + tagW + 16);
+      const defLabelText = isEntrenchedAlly ? t(lang, 'pill.defense_short') : '';
+      let defPillW = 0;
+      if (isEntrenchedAlly && !uiState.cinemaDemoActive) {
+        ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
+        defPillW = Math.ceil(ctx.measureText(defLabelText).width + 20);
+        rightCandidates.push(tagX + tagW + 4 + defPillW);
+      }
 
       const plateLeft = Math.floor(Math.min(...leftCandidates));
       const plateRight = Math.ceil(Math.max(...rightCandidates));
@@ -5418,10 +5723,17 @@ export class Renderer {
       overlayPlates.push({
         id: `unit_${u.uid}`,
         kind: 'unit_plate',
+        unitMeta: {
+          uid: u.uid,
+          x: u.x,
+          y: u.y,
+          team: u.team,
+          typeId: u.typeId
+        },
         priority: isHoveredUnit ? 96 : (isSel ? 95 : (isHqUnit ? 92 : (isEnemy ? 88 : (unitExhausted ? 76 : 84)))),
         zOrder: isSel || isHoveredUnit ? 14 : (isHqUnit ? 12 : 10),
         canHide: !isSel && !isHoveredUnit && !isEnemy && !isHqUnit,
-        maxShift: 50,
+        maxShift: 52,
         x: plateLeft,
         y: plateTop,
         w: plateW,
@@ -5429,11 +5741,11 @@ export class Renderer {
         draw: (c, rx, ry, shiftDist) => {
           const ox = rx - plateLeft;
           const oy = ry - plateTop;
-          if (shiftDist > 6 && !uiState.cinemaDemoActive) {
+          if (shiftDist > 4 && !uiState.cinemaDemoActive) {
             c.save();
             if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
-            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.65)' : (isSel ? 'rgba(226, 160, 40, 0.85)' : 'rgba(94, 234, 212, 0.45)');
-            c.lineWidth = 1.2;
+            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.72)' : (isSel ? 'rgba(250, 204, 21, 0.95)' : 'rgba(94, 234, 212, 0.56)');
+            c.lineWidth = isSel ? 1.8 : 1.25;
             c.beginPath();
             c.moveTo(rx + plateW * 0.5, ry + plateH);
             c.lineTo(sp.x, sp.y + 4);
@@ -5447,59 +5759,71 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            c.font = compactDimAlly
-              ? '800 10px system-ui, -apple-system, sans-serif'
-              : '800 10.5px system-ui, -apple-system, sans-serif';
+            c.font = isFocusUnit
+              ? '800 10.5px system-ui, -apple-system, sans-serif'
+              : '800 10px system-ui, -apple-system, sans-serif';
             if (isEnemy) {
-              // Step 4: High-contrast obsidian outer halo so living enemies POP crisply over cover & late-turn cold haze!
-              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 5);
-              c.fillStyle = 'rgba(8, 4, 8, 0.92)';
-              c.fill();
-              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
-              c.fillStyle = isSel ? 'rgba(220, 32, 32, 0.99)' : 'rgba(176, 18, 28, 0.98)';
-              c.strokeStyle = isSel ? '#fef08a' : '#ffe4e6';
-              c.lineWidth = 1.8;
+              if (isFocusUnit) {
+                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
+                c.fillStyle = 'rgba(8, 4, 8, 0.86)';
+                c.fill();
+              }
+              roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
+              c.fillStyle = isFocusUnit ? 'rgba(185, 22, 32, 0.98)' : 'rgba(136, 18, 28, 0.92)';
+              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(251, 113, 133, 0.85)');
+              c.lineWidth = isFocusUnit ? 1.6 : 1.15;
             } else {
-              // RC3.4: High-contrast dark outer halo on friendly tags so they read sharply on grey asphalt!
-              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 5);
-              c.fillStyle = isSel ? 'rgba(226, 160, 40, 0.34)' : 'rgba(5, 10, 16, 0.88)';
-              c.fill();
-              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
+              if (isFocusUnit) {
+                roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
+                c.fillStyle = isSel ? 'rgba(250, 204, 21, 0.42)' : 'rgba(2, 6, 12, 0.86)';
+                c.fill();
+              }
+              roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
               c.fillStyle = isSel
-                ? 'rgba(14, 22, 34, 0.99)'
-                : (unitExhausted ? 'rgba(26, 36, 52, 0.90)' : 'rgba(10, 48, 58, 0.96)');
-              c.strokeStyle = isSel ? '#E2A028' : (unitExhausted ? '#64748b' : '#67e8f9');
-              c.lineWidth = isSel ? 2.6 : 1.5;
+                ? 'rgba(24, 20, 8, 0.99)'
+                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : 'rgba(6, 52, 64, 0.92)');
+              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)');
+              c.lineWidth = isSel ? 2.5 : (isHoveredUnit ? 1.7 : 1.15);
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#ffffff' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
             c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
 
-            // RC3.4 Civilization-style Entrench shield emblem on entrenched/holding friendly squad markers
+            // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
+            // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
             if (isEntrenchedAlly) {
-              const sx = tagX + tagW + 8;
-              const sy = tagY + tagH * 0.5;
+              const pillX = tagX + tagW + 4;
+              const pillY = tagY + 1;
+              const pillH = Math.max(13, tagH - 2);
+              const sx = pillX + 7;
+              const sy = pillY + pillH * 0.5;
               c.save();
-              c.beginPath();
-              c.moveTo(sx, sy - 6.2);
-              c.lineTo(sx + 5.4, sy - 4.0);
-              c.lineTo(sx + 4.8, sy + 1.8);
-              c.lineTo(sx, sy + 6.4);
-              c.lineTo(sx - 4.8, sy + 1.8);
-              c.lineTo(sx - 5.4, sy - 4.0);
-              c.closePath();
-              c.fillStyle = 'rgba(14, 58, 86, 0.96)';
-              c.strokeStyle = '#7dd3fc';
-              c.lineWidth = 1.4;
+              roundRectPath(c, pillX, pillY, defPillW, pillH, 3);
+              c.fillStyle = 'rgba(78, 34, 6, 0.96)';
+              c.strokeStyle = '#fbbf24';
+              c.lineWidth = 1.25;
               c.fill();
               c.stroke();
-              // Inner entrench parapet bar
-              c.fillStyle = '#fde047';
-              c.fillRect(sx - 2.6, sy - 1.2, 5.2, 2.0);
+              // Crisp mini shield emblem inside defense pill
+              c.beginPath();
+              c.moveTo(sx, sy - 4.4);
+              c.lineTo(sx + 3.8, sy - 2.8);
+              c.lineTo(sx + 3.4, sy + 1.4);
+              c.lineTo(sx, sy + 4.6);
+              c.lineTo(sx - 3.4, sy + 1.4);
+              c.lineTo(sx - 3.8, sy - 2.8);
+              c.closePath();
+              c.fillStyle = '#fbbf24';
+              c.fill();
+              c.fillStyle = '#fef3c7';
+              c.font = '800 8.5px system-ui, -apple-system, sans-serif';
+              c.textAlign = 'left';
+              c.textBaseline = 'middle';
+              c.fillText(defLabelText, pillX + 14, sy + 0.5);
               c.restore();
             }
 
@@ -5764,57 +6088,137 @@ export class Renderer {
     let dashedMoveContoursDrawn = 0;
     const isSelReconUav = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
-    const curActMode3d = state.activeActionMode || 'normal';
-    const showMoveContours3d = curActMode3d === 'normal' || (isSelFpv && (curActMode3d === 'fpv_launch' || curActMode3d === 'fire_mode'));
-    if (
+    // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
+
+    // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
+    //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
+    //   - Occupied building in move radius: compact "ЗАНЯТО" / "OCCUPIED" status badge
+    //   - Impassable blocks / ruins: ZERO entry highlight or icon
+    const selDefForBldg = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
+    const isSelInfantryForCover = Boolean(
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      (sel.ap || 0) > 0 &&
       !uiState.cinemaDemoActive &&
       !state.over &&
       state.activeTeam === 'player' &&
-      sel &&
-      sel.alive &&
-      (sel.ap || 0) > 0 &&
-      !isSelReconUav &&
-      showMoveContours3d &&
-      Array.isArray(state.highlights?.move) &&
-      state.highlights.move.length > 0
-    ) {
-      const mvTiles3d = state.highlights.move;
-      const halfSpan = 0.44;
-      const isSteppe3d = state.scenarioId === 'free_battle';
-      ctx.save();
-      ctx.lineWidth = 2.0;
-      ctx.setLineDash([6, 4]);
-      for (let i = 0; i < mvTiles3d.length; i++) {
-        const m = mvTiles3d[i];
-        if (!m || m.smartTier === 'forbidden' || m.smartTier === 'post_salvo_calm' || m.smartTier === 'dim_spawn') continue;
-        const occ = getUnitAt(state, m.x, m.y);
-        if (occ && occ.alive && occ.uid !== sel.uid) continue;
-        const mTile = getTile(state, m.x, m.y);
-        const isCover = Boolean(
-          m.smartTier === 'emerald_cover' ||
-          (mTile && (mTile.type === 'building' || mTile.type === 'ruins' || mTile.type === 'trench' || mTile.type === 'bunker' || mTile.type === 'forest'))
-        );
-        const c0 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y - halfSpan, 0.06);
-        const c1 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y - halfSpan, 0.06);
-        const c2 = this.renderer3d.projectTileToScreen(state, m.x + halfSpan, m.y + halfSpan, 0.06);
-        const c3 = this.renderer3d.projectTileToScreen(state, m.x - halfSpan, m.y + halfSpan, 0.06);
-        if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
-        // RC4.11: Saturated tactical emerald-green dashed contours for instant move-range readability on urban & steppe maps
-        ctx.strokeStyle = isCover
-          ? 'rgba(56, 245, 132, 0.86)'
-          : (isSteppe3d ? 'rgba(28, 242, 186, 0.80)' : 'rgba(34, 232, 118, 0.76)');
-        ctx.beginPath();
-        ctx.moveTo(c0.x, c0.y);
-        ctx.lineTo(c1.x, c1.y);
-        ctx.lineTo(c2.x, c2.y);
-        ctx.lineTo(c3.x, c3.y);
-        ctx.closePath();
-        ctx.stroke();
-        if (isCover) dashedCoverContoursDrawn++;
-        else dashedMoveContoursDrawn++;
+      !(['hq_satellite', 'hq_artillery', 'hq_missile'].includes(state.activeActionMode || '')) &&
+      (sel.typeId === 'inf' || sel.typeId === 'ass' || selDefForBldg?.category === 'infantry')
+    );
+    if (isSelInfantryForCover && typeof this.renderer3d?.projectTileToScreen === 'function') {
+      const moveTiles = Array.isArray(state.highlights?.move) ? state.highlights.move : [];
+      const seenEnterable = new Set();
+      const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+      for (let mi = 0; mi < moveTiles.length; mi++) {
+        const mt = moveTiles[mi];
+        if (!mt) continue;
+        const tile = getTile(state, mt.x, mt.y);
+        // Only genuinely enterable buildings (`building`) — strictly exclude `urban_block` & impassable ruins!
+        if (!tile || tile.type !== 'building') continue;
+        const occ = getUnitAt(state, mt.x, mt.y);
+        if (occ && occ.alive) continue;
+        const bKey = `${mt.x},${mt.y}`;
+        if (seenEnterable.has(bKey)) continue;
+        seenEnterable.add(bKey);
+        const bRec = this.renderer3d._buildingCutMap?.get?.(bKey);
+        const roofLift = bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72;
+        const hG = 0.44;
+        const c0 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y - hG, roofLift);
+        const c1 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y - hG, roofLift);
+        const c2 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y + hG, roofLift);
+        const c3 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y + hG, roofLift);
+        const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, roofLift + 0.25);
+        if (c0?.visible && c1?.visible && c2?.visible && c3?.visible) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.lineTo(c1.x, c1.y);
+          ctx.lineTo(c2.x, c2.y);
+          ctx.lineTo(c3.x, c3.y);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(52, 211, 153, ${(0.12 + 0.06 * bldgPulse).toFixed(3)})`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(52, 211, 153, ${(0.58 + 0.18 * bldgPulse).toFixed(3)})`;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (cc && cc.visible) {
+          // Crisp vector Shield cover icon centered above enterable building roof
+          const sx = cc.x;
+          const sy = cc.y;
+          ctx.save();
+          ctx.fillStyle = 'rgba(7, 22, 18, 0.86)';
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 9);
+          ctx.lineTo(sx + 7.5, sy - 5.8);
+          ctx.lineTo(sx + 6.5, sy + 2.2);
+          ctx.quadraticCurveTo(sx + 4.5, sy + 7.5, sx, sy + 10);
+          ctx.quadraticCurveTo(sx - 4.5, sy + 7.5, sx - 6.5, sy + 2.2);
+          ctx.lineTo(sx - 7.5, sy - 5.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Subtle inner shield highlight bar
+          ctx.fillStyle = '#6ee7b7';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 5.5);
+          ctx.lineTo(sx + 3.8, sy - 3.6);
+          ctx.lineTo(sx + 3.1, sy + 1.5);
+          ctx.lineTo(sx, sy + 5.6);
+          ctx.lineTo(sx - 3.1, sy + 1.5);
+          ctx.lineTo(sx - 3.8, sy - 3.6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
       }
-      ctx.setLineDash([]);
-      ctx.restore();
+      // Also mark friendly-occupied buildings within infantry move radius with a clean "ЗАНЯТО" / "OCCUPIED" status pill
+      const scanR = Math.min(6, Math.ceil(sel.ap || 3) + 1);
+      for (let dy = -scanR; dy <= scanR; dy++) {
+        for (let dx = -scanR; dx <= scanR; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) > scanR) continue;
+          const gx = sel.x + dx;
+          const gy = sel.y + dy;
+          if (!isInBounds(state, gx, gy)) continue;
+          const tl = getTile(state, gx, gy);
+          if (!tl || tl.type !== 'building') continue;
+          const occ = getUnitAt(state, gx, gy);
+          if (!occ || !occ.alive || occ.uid === sel.uid || occ.team !== 'player') continue;
+          const bRec = this.renderer3d._buildingCutMap?.get?.(`${gx},${gy}`);
+          const roofLift = bRec ? Math.max(0.65, bRec.currentHeight + 0.35) : 1.95;
+          const ocSp = this.renderer3d.projectTileToScreen(state, gx, gy, roofLift);
+          if (ocSp && ocSp.visible) {
+            const occTxt = t(lang, 'cover.building_occupied');
+            ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+            const pw = Math.ceil(ctx.measureText(occTxt).width + 12);
+            const ph = 16;
+            pushTextPlate({
+              id: `bldg_occ_${gx}_${gy}`,
+              kind: 'building_occupied',
+              priority: 52,
+              zOrder: 16,
+              canHide: true,
+              x: clamp(Math.round(ocSp.x - pw * 0.5), 10, this.viewW - pw - 10),
+              y: Math.round(ocSp.y - ph * 0.5),
+              w: pw,
+              h: ph,
+              alpha: 0.88,
+              radius: 3,
+              lineWidth: 1.1,
+              text: occTxt,
+              bg: 'rgba(24, 30, 40, 0.90)',
+              border: 'rgba(148, 163, 184, 0.72)',
+              fg: '#cbd5e1',
+              font: '700 10px system-ui, -apple-system, sans-serif',
+              stemTo: null
+            });
+          }
+        }
+      }
     }
 
     // 1a-fpv-range. RC3.8: Isolated crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
@@ -6077,24 +6481,35 @@ export class Renderer {
         const baseSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (2.2 - 1.45 * bCut) : 0.9);
         const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (3.55 - 1.60 * bCut) : 2.35);
         if (!topSp || !topSp.visible) continue;
-        const lbl = tg.ewStatus === 'jam_risk'
+        const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
+        const fullLbl = tg.ewStatus === 'jam_risk'
           ? t(lang, 'target.ew_jam_short', { dmg: tg.expectedDamage })
           : tg.ewStatus === 'pierce'
             ? t(lang, 'target.ew_pierce_short', { dmg: tg.expectedDamage })
             : tg.isLethal
               ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
               : t(lang, 'target.in_sight_dmg', { dmg: tg.expectedDamage });
-        ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(lbl).width + 18);
-        const th = 22;
-        const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
-        const bgCol = tg.ewStatus === 'jam_risk'
-          ? 'rgba(110, 12, 20, 0.96)'
+        const compactLbl = tg.ewStatus === 'jam_risk'
+          ? `⚡-${tg.expectedDamage}`
           : tg.ewStatus === 'pierce'
-            ? 'rgba(6, 56, 30, 0.95)'
+            ? `◈-${tg.expectedDamage}`
             : tg.isLethal
-              ? 'rgba(127, 29, 29, 0.96)'
-              : 'rgba(64, 12, 22, 0.94)';
+              ? `✕-${tg.expectedDamage}`
+              : `◎-${tg.expectedDamage}`;
+        const lbl = isHovTg ? fullLbl : compactLbl;
+        const badgeFont = isHovTg
+          ? '800 10.5px system-ui, -apple-system, sans-serif'
+          : '800 10px system-ui, -apple-system, sans-serif';
+        ctx.font = badgeFont;
+        const tw = Math.ceil(ctx.measureText(lbl).width + (isHovTg ? 14 : 10));
+        const th = isHovTg ? 18 : 16;
+        const bgCol = tg.ewStatus === 'jam_risk'
+          ? 'rgba(110, 12, 20, 0.94)'
+          : tg.ewStatus === 'pierce'
+            ? 'rgba(6, 56, 30, 0.94)'
+            : tg.isLethal
+              ? 'rgba(127, 29, 29, 0.94)'
+              : 'rgba(64, 12, 22, 0.90)';
         const bdCol = tg.ewStatus === 'jam_risk'
           ? '#f87171'
           : tg.ewStatus === 'pierce'
@@ -6112,25 +6527,27 @@ export class Renderer {
           y: clamp(Math.round(topSp.y - th * 0.5), 52, Math.max(52, this.viewH - th - 44)),
           w: tw,
           h: th,
-          alpha: 0.98,
+          alpha: isHovTg ? 0.98 : 0.92,
           text: lbl,
           bg: bgCol,
           border: bdCol,
           fg: tg.ewStatus === 'pierce' ? '#bbf7d0' : '#fff1f2',
-          font: 'bold 12px system-ui, -apple-system, sans-serif',
-          stemTo: baseSp && baseSp.visible ? { x: baseSp.x, y: baseSp.y, col: tg.ewStatus === 'pierce' ? 'rgba(74, 222, 128, 0.85)' : `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`, dashed: false } : null
+          font: badgeFont,
+          stemTo: isHovTg && baseSp && baseSp.visible ? { x: baseSp.x, y: baseSp.y, col: tg.ewStatus === 'pierce' ? 'rgba(74, 222, 128, 0.85)' : `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`, dashed: false } : null
         });
       }
       if (targetAvailItems.length > 1) {
         targetAvailItems.sort((a, b) => (a.y - b.y) || (a.x - b.x) || a.id.localeCompare(b.id));
-        const minGap = 4;
-        const minY = 52;
+        const minGap = 6;
+        const minY = 54;
         const maxBottomY = Math.max(100, this.viewH - 44);
+        const minX = 8;
+        const maxRightX = Math.max(120, this.viewW - 8);
         for (let i = 1; i < targetAvailItems.length; i++) {
           const cur = targetAvailItems[i];
           let guard = 0;
           let shifted = true;
-          while (shifted && guard++ < 12) {
+          while (shifted && guard++ < 16) {
             shifted = false;
             for (let j = 0; j < i; j++) {
               const prev = targetAvailItems[j];
@@ -6138,11 +6555,21 @@ export class Renderer {
               if (!xOverlap) continue;
               const yOverlap = cur.y < prev.y + prev.h + minGap && cur.y + cur.h + minGap > prev.y;
               if (yOverlap) {
+                const upY = prev.y - cur.h - minGap;
                 const downY = prev.y + prev.h + minGap;
-                if (downY + cur.h <= maxBottomY) {
+                const rightX = prev.x + prev.w + minGap;
+                const leftX = prev.x - cur.w - minGap;
+                // Prefer lifting dense target plaques UPWARD above models before dropping onto neighbor tiles
+                if (upY >= minY) {
+                  cur.y = upY;
+                } else if (rightX + cur.w <= maxRightX) {
+                  cur.x = rightX;
+                } else if (leftX >= minX) {
+                  cur.x = leftX;
+                } else if (downY + cur.h <= maxBottomY) {
                   cur.y = downY;
                 } else {
-                  cur.y = Math.max(minY, prev.y - cur.h - minGap);
+                  cur.y = Math.max(minY, Math.min(maxBottomY - cur.h, upY));
                 }
                 shifted = true;
               }
@@ -6186,22 +6613,23 @@ export class Renderer {
         const isEw = bg.reason === 'ew_blocked';
         const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
         const isRangeOrLos = bg.reason === 'out_of_range' || bg.reason === 'too_close' || bg.reason === 'no_los';
-        const blkFont = isRangeOrLos ? '800 12px system-ui, -apple-system, sans-serif' : 'bold 11.5px system-ui, -apple-system, sans-serif';
+        const blkFont = '700 10px system-ui, -apple-system, sans-serif';
         ctx.font = blkFont;
-        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 22));
-        const bh2 = isRangeOrLos ? 24 : 22;
+        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 12));
+        const bh2 = 17;
         pushTextPlate({
           id: `target_blocked_${bg.x}_${bg.y}`,
           kind: 'target_blocked',
           priority: 94,
           zOrder: 28,
           canHide: false,
-          x: clamp(sp.x - bw2 * 0.5, 10, this.viewW - bw2 - 10),
-          y: sp.y - bh2 * 0.5,
+          x: clamp(Math.round(sp.x - bw2 * 0.5), 10, this.viewW - bw2 - 10),
+          y: clamp(Math.round(sp.y - bh2 - 14), 52, this.viewH - bh2 - 44),
           w: bw2,
           h: bh2,
-          alpha: 0.98,
-          lineWidth: isRangeOrLos ? 2.0 : 1.5,
+          alpha: 0.96,
+          radius: 4,
+          lineWidth: isRangeOrLos ? 1.5 : 1.2,
           text: bTxt,
           bg: isEw
             ? 'rgba(59, 25, 74, 0.96)'
@@ -6311,13 +6739,30 @@ export class Renderer {
             text: line1
           };
           const line2 = t(lang, 'target.hover_lmb_fire');
+          // Infantry / Assault vs Heavy Armor tactical counter hint (zero change to damage formula!)
+          const hovDefUnit = getUnitAt(state, hovAvail.x, hovAvail.y);
+          const hovDefType = hovDefUnit ? (UNIT_TYPES[hovDefUnit.typeId] || getUnitType(hovDefUnit.typeId)) : null;
+          const selUnitDef = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
+          const isInfVsHeavyArmor = Boolean(
+            sel &&
+            hovDefUnit &&
+            hovDefType &&
+            (sel.typeId === 'inf' || sel.typeId === 'ass' || selUnitDef?.warhead === 'small_arms') &&
+            (
+              hovDefUnit.typeId === 'tnk' ||
+              (hovDefType.armor || 0) >= 35 ||
+              ((hovAvail.expectedDamage || 0) <= 12 && (hovDefType.chassis === 'tracked' || hovDefType.chassis === 'wheeled'))
+            )
+          );
+          const line3 = isInfVsHeavyArmor ? t(lang, 'target.armor_counter_hint') : '';
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
           const w1 = ctx.measureText(line1).width;
           ctx.font = '700 11px system-ui, -apple-system, sans-serif';
           const w2 = ctx.measureText(line2).width;
-          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
-          const ch = 40;
-          hoverFireCardSpec = { sp, line1, line2, cw, ch };
+          const w3 = line3 ? ctx.measureText(line3).width : 0;
+          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2, w3) + 22));
+          const ch = line3 ? 58 : 40;
+          hoverFireCardSpec = { sp, line1, line2, line3, cw, ch };
         }
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
@@ -6346,77 +6791,39 @@ export class Renderer {
           : owList.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
 
         if (drawList.length > 0) {
+          // Clean Threat Telemetry: crisp red ground rings under each threatening enemy + compact "⚠ ×N" badge on hovered tile.
+          // ZERO converging arrows or Bezier lines crossing the map!
           ctx.save();
+          const seenRing = new Set();
           for (let wi = 0; wi < drawList.length; wi++) {
             const w = drawList[wi];
-            const wTile = getTile(state, w.x, w.y);
-            const wLift = (wTile?.type === 'building' || wTile?.type === 'urban_block') ? 1.8 : 1.1;
-            const wSp = this.renderer3d.projectTileToScreen(state, w.x, w.y, wLift);
-            if (!wSp || !wSp.visible) continue;
-            fanRaysDrawn++;
-            if (w.isOverwatch) {
-              owRaysDrawn++;
-              // Dark contrast halo + bright crimson dashed ray rendered crisp above buildings
-              ctx.strokeStyle = 'rgba(10, 4, 8, 0.80)';
-              ctx.lineWidth = w.isHeavy ? 6.2 : 5.2;
-              ctx.setLineDash([10, 6]);
-              ctx.beginPath();
-              ctx.moveTo(wSp.x, wSp.y);
-              ctx.lineTo(hSp.x, hSp.y);
-              ctx.stroke();
-
-              ctx.strokeStyle = 'rgba(255, 64, 64, 1.0)';
-              ctx.lineWidth = w.isHeavy ? 3.8 : 3.0;
-              ctx.setLineDash([10, 6]);
-            } else {
-              // Dark contrast halo + vibrant orange-red fire line
-              ctx.strokeStyle = 'rgba(10, 6, 4, 0.72)';
-              ctx.lineWidth = w.isHeavy ? 5.8 : 4.4;
-              ctx.setLineDash([]);
-              ctx.beginPath();
-              ctx.moveTo(wSp.x, wSp.y);
-              ctx.lineTo(hSp.x, hSp.y);
-              ctx.stroke();
-
-              ctx.strokeStyle = w.isHeavy ? 'rgba(255, 86, 36, 1.0)' : 'rgba(255, 162, 54, 0.96)';
-              ctx.lineWidth = w.isHeavy ? 3.6 : 2.5;
-              ctx.setLineDash([]);
-            }
+            const rk = `${w.x},${w.y}`;
+            if (seenRing.has(rk)) continue;
+            seenRing.add(rk);
+            if (w.isOverwatch) owRaysDrawn++;
+            const wFoot = this.renderer3d.projectTileToScreen(state, w.x, w.y, 0.06);
+            if (!wFoot || !wFoot.visible) continue;
+            const ringPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + wi * 0.7);
+            const rX = 21 + ringPulse * 3.0;
+            const rY = 10.5 + ringPulse * 1.5;
+            ctx.strokeStyle = w.isOverwatch
+              ? `rgba(255, 56, 68, ${(0.78 + 0.18 * ringPulse).toFixed(2)})`
+              : `rgba(248, 113, 113, ${(0.72 + 0.20 * ringPulse).toFixed(2)})`;
+            ctx.lineWidth = 2.1;
             ctx.beginPath();
-            ctx.moveTo(wSp.x, wSp.y);
-            ctx.lineTo(hSp.x, hSp.y);
+            ctx.ellipse(wFoot.x, wFoot.y, rX, rY, 0, 0, Math.PI * 2);
             ctx.stroke();
-
-            const mx = (wSp.x + hSp.x) * 0.5;
-            const my = (wSp.y + hSp.y) * 0.5;
-            if (w.isOverwatch) {
-              ctx.setLineDash([]);
-              ctx.fillStyle = 'rgba(127, 29, 29, 0.96)';
-              ctx.beginPath();
-              ctx.arc(mx, my, 9, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.strokeStyle = '#fca5a5';
-              ctx.lineWidth = 1.2;
-              ctx.stroke();
-              ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-              ctx.fillStyle = '#fde047';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText('⚡', mx, my + 0.5);
-            }
           }
-          ctx.setLineDash([]);
           ctx.restore();
 
           const hasOw = owRaysDrawn > 0 || owList.length > 0;
           const hasHeavy = drawList.some((w) => w.isHeavy);
           const count = drawList.length;
-          // RC4.9: Compact non-blocking micro-badge offset off-center instead of bulky red banner covering the tile!
           if (hasOw) {
-            owTooltipRendered = `◎ ${count}`;
-            fanBannerRendered = `◎ ${count}`;
+            owTooltipRendered = `⚠ ×${count}`;
+            fanBannerRendered = `⚠ ×${count}`;
           } else {
-            fanBannerRendered = `⚠ ${count}`;
+            fanBannerRendered = `⚠ ×${count}`;
           }
 
           ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
@@ -6434,7 +6841,7 @@ export class Renderer {
             radius: 4,
             lineWidth: 1.3,
             text: fanBannerRendered,
-            bg: hasOw ? 'rgba(92, 10, 14, 0.90)' : (hasHeavy ? 'rgba(84, 22, 10, 0.90)' : 'rgba(67, 24, 8, 0.88)'),
+            bg: hasOw ? 'rgba(92, 10, 14, 0.92)' : (hasHeavy ? 'rgba(84, 22, 10, 0.92)' : 'rgba(67, 24, 8, 0.90)'),
             border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
             fg: hasOw ? '#fecaca' : '#ffedd5',
             font: '800 10.5px system-ui, -apple-system, sans-serif'
@@ -6757,7 +7164,7 @@ export class Renderer {
                 ? 'beacon.step2_hq_arty'
                 : 'beacon.step2_hq_missile';
           const hqCol =
-            step.kind === 'hq_satellite' ? '#22d3ee' :
+            step.kind === 'hq_satellite' ? '#FFD700' :
             step.kind === 'hq_artillery' ? '#f59e0b' :
             '#ef4444';
           drawPill(
@@ -6929,77 +7336,28 @@ export class Renderer {
         nextContacts.push(cr);
 
         const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
-        const fade = p < 0.10 ? (p / 0.10) : (p > 0.80 ? clamp((1 - p) / 0.20, 0, 1) : 1.0);
+        const fade = p < 0.14 ? (p / 0.14) : (p > 0.65 ? clamp((1 - p) / 0.35, 0, 1) : 1.0);
         const groundPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 0.08);
-        const topPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 3.45);
         if (!groundPt || !groundPt.visible) continue;
 
-        ctx.save();
-        ctx.globalAlpha = fade;
-
-        let srcPt = null;
-        if (cr.fromX != null && cr.fromY != null) {
-          srcPt = this.renderer3d.projectTileToScreen(state, cr.fromX, cr.fromY, 1.15);
-        }
-        ctx.save();
-        ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([7, 5]);
-        ctx.lineDashOffset = -cr.elapsed * 0.045;
-        ctx.beginPath();
-        if (srcPt && srcPt.visible) {
-          ctx.moveTo(srcPt.x, srcPt.y);
-        } else {
-          ctx.moveTo(groundPt.x, Math.max(18, groundPt.y - 160));
-        }
-        ctx.lineTo(groundPt.x, groundPt.y);
-        ctx.stroke();
-        ctx.restore();
-
+        // Clean, lightweight tactical radar ping ring on the tile (ZERO huge overlapping "ОБНАРУЖЕНО!" text plates!)
         const refX = this.renderer3d.projectTileToScreen(state, cr.x + 1, cr.y, 0.08);
-        const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 24, 140) : 52;
-        for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
-          const cycle = ((cr.elapsed * 0.00105) + ringIdx / 3) % 1.0;
-          const rx = tilePx * (0.42 + cycle * 1.65);
-          const ry = rx * 0.56;
-          const ringAlpha = fade * (1 - cycle) * 0.92;
-          ctx.save();
+        const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 22, 96) : 44;
+        ctx.save();
+        for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
+          const cycle = ((cr.elapsed * 0.0011) + ringIdx * 0.5) % 1.0;
+          const rx = tilePx * (0.28 + cycle * 0.62);
+          const ry = rx * 0.54;
+          const ringAlpha = fade * (1 - cycle) * 0.72;
           ctx.globalAlpha = ringAlpha;
-          ctx.strokeStyle = ringIdx === 0 ? '#ff3b30' : '#fb7185';
-          ctx.lineWidth = 2.6 - cycle * 1.2;
+          ctx.strokeStyle = ringIdx === 0 ? '#f87171' : '#fca5a5';
+          ctx.lineWidth = 1.8 - cycle * 0.8;
           ctx.beginPath();
           ctx.ellipse(groundPt.x, groundPt.y, rx, ry, 0, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.restore();
         }
         ctx.restore();
-
-        const mx = topPt && topPt.visible ? topPt.x : groundPt.x;
-        const my = topPt && topPt.visible ? Math.min(topPt.y, groundPt.y - 84) : groundPt.y - 88;
-        const pulse = 0.72 + 0.28 * Math.sin(cr.elapsed * 0.014);
-        ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
-        const pillW = Math.ceil(ctx.measureText(cr.label).width + 24);
-        const pillH = 26;
         uniqueContactRevealsRendered++;
-        pushTextPlate({
-          id: `contact_${cr.uid ?? tileKey}`,
-          kind: 'contact_reveal',
-          priority: 93,
-          zOrder: 27,
-          x: mx - pillW * 0.5,
-          y: my - pillH * 0.5,
-          w: pillW,
-          h: pillH,
-          alpha: fade,
-          radius: 5,
-          lineWidth: 2.2,
-          text: cr.label,
-          bg: 'rgba(28, 7, 10, 0.95)',
-          border: `rgba(255, 72, 72, ${pulse.toFixed(2)})`,
-          fg: '#fecaca',
-          font: '900 13.5px system-ui, -apple-system, sans-serif',
-          stemTo: { x: groundPt.x, y: groundPt.y, col: '#ef4444', dashed: false }
-        });
       }
       this.contactReveals = nextContacts;
     }
@@ -7013,7 +7371,7 @@ export class Renderer {
       const cvRect = this.canvas.getBoundingClientRect();
       const cmdEl = document.getElementById('cmd-bar');
       const cmdRect = cmdEl ? cmdEl.getBoundingClientRect() : null;
-      const domPillIds = ['victory-progress-pill', 'op-stage-pill'];
+      const domPillIds = ['victory-progress-pill', 'op-stage-pill', 'hover-warn-pill'];
       for (let di = 0; di < domPillIds.length; di++) {
         const el = document.getElementById(domPillIds[di]);
         if (!el || el.classList.contains('hidden')) continue;
@@ -7062,6 +7420,7 @@ export class Renderer {
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
     const targetAvailRects = [];
+    const nextUnitPlateHitboxes = [];
     let maxUnitPlateOffsetPx = 0;
     let maxPlateOffsetPx = 0;
     for (let i = 0; i < drawSortedPlates.length; i++) {
@@ -7069,10 +7428,19 @@ export class Renderer {
       item.plate.draw(ctx, item.rect.x, item.rect.y, item.shiftDist);
       drawnPlateRects.push(item.rect);
       if (item.plate.kind === 'target_avail') targetAvailRects.push(item.rect);
+      if (item.plate.kind === 'unit_plate' && item.plate.unitMeta) {
+        nextUnitPlateHitboxes.push({
+          ...item.plate.unitMeta,
+          zOrder: item.plate.zOrder || 0,
+          rect: { ...item.rect }
+        });
+      }
       const sd = Number(item.shiftDist || 0);
       if (sd > maxPlateOffsetPx) maxPlateOffsetPx = sd;
       if (item.plate.kind === 'unit_plate' && sd > maxUnitPlateOffsetPx) maxUnitPlateOffsetPx = sd;
     }
+    // Store rendered unit plaque hitboxes sorted top-most Z first for exact plaque-click selection!
+    this._unitPlateHitboxes = nextUnitPlateHitboxes.sort((a, b) => (b.zOrder || 0) - (a.zOrder || 0));
     let targetAvailOverlaps = 0;
     for (let i = 0; i < targetAvailRects.length; i++) {
       for (let j = i + 1; j < targetAvailRects.length; j++) {
@@ -7107,7 +7475,7 @@ export class Renderer {
 
     // Draw Black Hover Fire Card STRICTLY LAST (highest Z-order over all 2D plates & markers!)
     if (hoverFireCardSpec && hoverCardRect) {
-      const { sp, line1, line2 } = hoverFireCardSpec;
+      const { sp, line1, line2, line3 } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
       // Subtle connector stem from card edge to target marker
@@ -7123,7 +7491,7 @@ export class Renderer {
       ctx.fillStyle = 'rgba(14, 10, 17, 0.97)';
       roundRectPath(ctx, cx0, cy0, cw, ch, 6);
       ctx.fill();
-      ctx.strokeStyle = '#fb7185';
+      ctx.strokeStyle = line3 ? '#f59e0b' : '#fb7185';
       ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
@@ -7134,6 +7502,11 @@ export class Renderer {
       ctx.font = '700 11px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#fda4af';
       ctx.fillText(line2, cx0 + 11, cy0 + 23, cw - 20);
+      if (line3) {
+        ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(line3, cx0 + 11, cy0 + 40, cw - 20);
+      }
       ctx.restore();
       drawnPlateRects.push(hoverCardRect);
     }
@@ -7274,6 +7647,75 @@ export class Renderer {
       this.supplyArcs = aliveArcs;
     }
 
+    // 3a. Bright Golden (#FFD700) Spy Satellite Orbital Scan Wave & Flyby Trail over 3D map
+    if (Array.isArray(this.animations) && this.animations.length > 0) {
+      for (let i = 0; i < this.animations.length; i++) {
+        const a = this.animations[i];
+        if (!a || a.kind !== 'recon_wave' || !a.isSatellite) continue;
+        const p = clamp((a.elapsed || 0) / Math.max(1, a.duration || 1150), 0, 1);
+        const alpha = Math.max(0, 1 - p * p);
+        const cSp = this.renderer3d.projectTileToScreen(state, a.x, a.y, 0.25);
+        const edgeSp = this.renderer3d.projectTileToScreen(state, a.x + (a.radius || 4), a.y, 0.25);
+        if (!cSp || !cSp.visible) continue;
+        const maxR = edgeSp && edgeSp.visible
+          ? Math.max(48, Math.hypot(edgeSp.x - cSp.x, edgeSp.y - cSp.y))
+          : 150;
+        ctx.save();
+        ctx.shadowColor = 'rgba(255, 215, 0, 0.92)';
+        ctx.shadowBlur = 16;
+        // Primary expanding #FFD700 orbital radar sweep ring
+        ctx.strokeStyle = `rgba(255, 215, 0, ${(0.98 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.ellipse(cSp.x, cSp.y, maxR * p, maxR * 0.54 * p, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Warm golden inner echo ring
+        const p2 = Math.max(0, p - 0.16);
+        if (p2 > 0) {
+          ctx.strokeStyle = `rgba(255, 240, 138, ${(0.82 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.ellipse(cSp.x, cSp.y, maxR * p2, maxR * 0.54 * p2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // Contrasting golden orbital pass streak + glowing satellite marker flying across sector
+        const satX = cSp.x + (p - 0.5) * maxR * 1.45;
+        const satY = cSp.y - 110 + (p - 0.5) * 28;
+        const trailX = satX - 78;
+        const trailY = satY - 14;
+        const tGrad = ctx.createLinearGradient(trailX, trailY, satX, satY);
+        tGrad.addColorStop(0, 'rgba(255, 215, 0, 0)');
+        tGrad.addColorStop(1, `rgba(255, 215, 0, ${(0.96 * alpha).toFixed(3)})`);
+        ctx.strokeStyle = tGrad;
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(trailX, trailY);
+        ctx.lineTo(satX, satY);
+        ctx.stroke();
+        // Vertical golden orbital scan beam from satellite down to sector center
+        const bGrad = ctx.createLinearGradient(satX, satY, cSp.x, cSp.y);
+        bGrad.addColorStop(0, `rgba(255, 232, 92, ${(0.72 * alpha).toFixed(3)})`);
+        bGrad.addColorStop(1, `rgba(255, 215, 0, ${(0.22 * alpha).toFixed(3)})`);
+        ctx.strokeStyle = bGrad;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(satX, satY);
+        ctx.lineTo(cSp.x, cSp.y);
+        ctx.stroke();
+        // Bright gold satellite diamond core + solar wings
+        ctx.fillStyle = `rgba(255, 215, 0, ${alpha.toFixed(3)})`;
+        ctx.strokeStyle = `rgba(255, 250, 205, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(satX - 13, satY - 2.5, 8, 5);
+        ctx.fillRect(satX + 5, satY - 2.5, 8, 5);
+        ctx.beginPath();
+        ctx.arc(satX, satY, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // 3b. Step 6.1: Brief directional ambush-fire vector & intercept ring accent over 3D
     if (Array.isArray(this._ambushCues) && this._ambushCues.length > 0) {
       const aliveCues = [];
@@ -7394,7 +7836,23 @@ export class Renderer {
       ctx.globalAlpha = ft.kind === 'move_halt'
         ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
         : clamp(1 - p * p * 0.85, 0, 1);
-      if (ft.large) {
+      if (ft.kind === 'damage_hp') {
+        ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        const th = 22;
+        ctx.fillStyle = ft.bgColor || 'rgba(18, 12, 10, 0.94)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 5);
+        else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || ft.color || '#f97316';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = ft.color || '#fff1f2';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ft.text, sp.x, drawY + 0.5);
+      } else if (ft.large) {
         ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
           ? '900 14.5px system-ui, -apple-system, sans-serif'
           : '800 16px system-ui, -apple-system, sans-serif';
@@ -7767,10 +8225,23 @@ export class Renderer {
           ctx.fill();
         }
         if (tile.scorched && type !== 'water' && type !== 'crater') {
-          ctx.fillStyle = isFlir ? 'rgba(10, 12, 16, 0.36)' : 'rgba(14, 11, 9, 0.44)';
+          ctx.save();
+          ctx.scale(1, 0.48);
+          const scGrad = ctx.createRadialGradient(0, 2, 1.5, 0, 2, 14);
+          if (isFlir) {
+            scGrad.addColorStop(0, 'rgba(12, 16, 20, 0.34)');
+            scGrad.addColorStop(0.55, 'rgba(12, 16, 20, 0.16)');
+            scGrad.addColorStop(1, 'rgba(12, 16, 20, 0)');
+          } else {
+            scGrad.addColorStop(0, 'rgba(18, 15, 13, 0.36)');
+            scGrad.addColorStop(0.55, 'rgba(20, 17, 14, 0.16)');
+            scGrad.addColorStop(1, 'rgba(20, 17, 14, 0)');
+          }
+          ctx.fillStyle = scGrad;
           ctx.beginPath();
-          ctx.ellipse(0, 1, 12, 5.8, 0, 0, Math.PI * 2);
+          ctx.arc(0, 2, 14, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
         }
 
         // Ultra-subtle muted tactical grid (preserves seamless diorama canvas + cover legibility)
@@ -8400,6 +8871,8 @@ export class Renderer {
   }
 
   _renderHoverPath(ctx, state, uiState) {
+    const actMode = state?.activeActionMode || 'normal';
+    if (actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile') return;
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const rawPath = uiState.hoverPath;
@@ -9305,12 +9778,18 @@ export class Renderer {
     }
 
     if (Array.isArray(rel.threatenedBy)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.88)';
+      ctx.lineWidth = 2.0;
       for (const item of rel.threatenedBy) {
         const threat = item.unit || resolveUnit(state, item.attackerId || item.unitId || item.uid);
         if (!threat || !threat.alive || (!threat.spotted && state.fog?.player?.[threat.y]?.[threat.x])) continue;
         const tp = this._tileToWorld(state, threat.x, threat.y);
-        drawArrow(tp, sp, 'rgba(248, 113, 113, 0.85)');
+        ctx.beginPath();
+        ctx.ellipse(tp.x, tp.y, 20, 10, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
+      ctx.restore();
     }
 
     if (Array.isArray(rel.synergies)) {
@@ -9398,10 +9877,10 @@ export class Renderer {
             const d = Math.abs(gx - hov.x) + Math.abs(gy - hov.y);
             if (d > r) continue;
             const p = this._tileToWorld(state, gx, gy);
-            // Step 7.1: Clean crisp outer perimeter edges only (ZERO solid cyan interior fill!)
-            ctx.strokeStyle = 'rgba(103, 232, 249, 0.94)';
-            ctx.lineWidth = 2.0;
-            ctx.setLineDash([6, 4]);
+            // Bright gold (#FFD700) crisp outer perimeter edges only (ZERO solid interior fill!)
+            ctx.strokeStyle = 'rgba(255, 215, 0, 0.96)';
+            ctx.lineWidth = 2.4;
+            ctx.setLineDash([7, 4]);
             if (!isInSat(gx, gy - 1)) {
               ctx.beginPath(); ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.stroke();
             }
@@ -9419,8 +9898,8 @@ export class Renderer {
               ctx.beginPath();
               ctx.moveTo(p.x, p.y - hh); ctx.lineTo(p.x + hw, p.y); ctx.lineTo(p.x, p.y + hh); ctx.lineTo(p.x - hw, p.y);
               ctx.closePath();
-              ctx.strokeStyle = '#67e8f9';
-              ctx.lineWidth = 2.2;
+              ctx.strokeStyle = '#FFD700';
+              ctx.lineWidth = 2.6;
               ctx.stroke();
             }
             const uHere = getUnitAt(state, gx, gy);
@@ -9661,7 +10140,7 @@ export class Renderer {
           tp.y - 62 - bounce * 0.7,
           t(lang, step2Key, { x: step.toTile.x, y: step.toTile.y }),
           'rgba(11, 17, 24, 0.96)',
-          isHqS && step.kind === 'hq_satellite' ? '#22d3ee' : accent,
+          isHqS && step.kind === 'hq_satellite' ? '#FFD700' : accent,
           '#f8fafc',
           { x: tp.x, y: tp.y - 14 }
         );
@@ -9933,11 +10412,46 @@ export class Renderer {
         const c = this._tileToWorld(state, a.x, a.y);
         const maxR = (a.radius || 4) * TILE_W * 0.5;
         ctx.save();
-        ctx.strokeStyle = `rgba(250, 204, 21, ${0.8 * (1 - p)})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(c.x, c.y, maxR * p, maxR * 0.5 * p, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        if (a.isSatellite) {
+          // Bright golden (#FFD700) Spy Satellite orbital sweep with warm glow & contrasting gold trail
+          const alpha = Math.max(0, 1 - p);
+          ctx.shadowColor = 'rgba(255, 215, 0, 0.85)';
+          ctx.shadowBlur = 14;
+          // Outer golden ring
+          ctx.strokeStyle = `rgba(255, 215, 0, ${(0.96 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, maxR * p, maxR * 0.5 * p, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          // Secondary inner warm gold echo ring
+          const p2 = Math.max(0, p - 0.16);
+          if (p2 > 0) {
+            ctx.strokeStyle = `rgba(255, 236, 130, ${(0.78 * alpha).toFixed(3)})`;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, maxR * p2, maxR * 0.5 * p2, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          // Vertical golden orbital beam + contrasting crosshair lock at scan center
+          const grad = ctx.createLinearGradient(c.x, c.y - 160, c.x, c.y);
+          grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
+          grad.addColorStop(0.65, `rgba(255, 215, 0, ${(0.34 * alpha).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(255, 240, 150, ${(0.88 * alpha).toFixed(3)})`);
+          ctx.fillStyle = grad;
+          ctx.fillRect(c.x - 4, c.y - 160, 8, 160);
+          ctx.strokeStyle = `rgba(255, 215, 0, ${(0.95 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(c.x - 14, c.y); ctx.lineTo(c.x + 14, c.y);
+          ctx.moveTo(c.x, c.y - 8); ctx.lineTo(c.x, c.y + 8);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = `rgba(250, 204, 21, ${0.8 * (1 - p)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, maxR * p, maxR * 0.5 * p, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       } else {
         // Projectile flight (elevate origin directly out of upper windows/roof when firing from occupied buildings!)
@@ -10156,7 +10670,7 @@ export class Renderer {
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd * 0.65 - 1.6 * s,
         size: (2 + Math.random() * 3.2) * Math.sqrt(s),
-        rgb: Math.random() > 0.35 ? '255, 190, 45' : '249, 75, 22',
+        rgb: Math.random() > 0.40 ? '255, 96, 32' : '239, 44, 24',
         life: 360 + Math.random() * 280,
         elapsed: 0
       });
@@ -10217,50 +10731,19 @@ export class Renderer {
       if (cr.elapsed >= cr.duration) continue;
       next.push(cr);
       const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
-      const fade = p < 0.1 ? p / 0.1 : p > 0.8 ? clamp((1 - p) / 0.2, 0, 1) : 1;
+      const fade = p < 0.14 ? p / 0.14 : p > 0.65 ? clamp((1 - p) / 0.35, 0, 1) : 1;
       const gp = this._tileToWorld(state, cr.x, cr.y);
       ctx.save();
-      ctx.globalAlpha = fade;
-      if (cr.fromX != null && cr.fromY != null) {
-        const sp = this._tileToWorld(state, cr.fromX, cr.fromY);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(sp.x, sp.y - 10);
-        ctx.lineTo(gp.x, gp.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-      for (let r = 0; r < 3; r++) {
-        const cyc = ((cr.elapsed * 0.00105) + r / 3) % 1.0;
-        const rx = 18 + cyc * 44;
+      for (let r = 0; r < 2; r++) {
+        const cyc = ((cr.elapsed * 0.0011) + r * 0.5) % 1.0;
+        const rx = 14 + cyc * 24;
         const ry = rx * 0.5;
-        ctx.strokeStyle = `rgba(255, 64, 64, ${((1 - cyc) * fade * 0.9).toFixed(2)})`;
-        ctx.lineWidth = 2.2 - cyc;
+        ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - cyc) * fade * 0.75).toFixed(2)})`;
+        ctx.lineWidth = 1.8 - cyc * 0.8;
         ctx.beginPath();
         ctx.ellipse(gp.x, gp.y, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      const my = gp.y - 44;
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(gp.x, gp.y);
-      ctx.lineTo(gp.x, my + 12);
-      ctx.stroke();
-      ctx.font = '900 12px system-ui, sans-serif';
-      const w = ctx.measureText(cr.label).width + 16;
-      ctx.fillStyle = 'rgba(28, 7, 10, 0.94)';
-      ctx.fillRect(gp.x - w * 0.5, my - 11, w, 22);
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(gp.x - w * 0.5, my - 11, w, 22);
-      ctx.fillStyle = '#fecaca';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(cr.label, gp.x, my);
       ctx.restore();
     }
     this.contactReveals = next;

@@ -300,14 +300,16 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
       const wreckTile = getTile(state, target.x, target.y);
       const alreadyHas = state.wrecks.some((w) => w && w.x === target.x && w.y === target.y);
       if (!alreadyHas && wreckTile && wreckTile.type !== 'water') {
-        const yawSeed = ((target.x * 73 + target.y * 131 + state.turn * 17) % 628) * 0.01;
+        const defaultYaw = target.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5;
+        const inheritedYaw = Number.isFinite(target.facingYaw) ? target.facingYaw : defaultYaw;
         state.wrecks.push({
           id: `wreck_${targetUid}_t${state.turn}`,
+          unitId: targetUid,
           typeId: target.typeId,
           faction: target.faction || (target.team === 'player' ? state.playerFaction : state.aiFaction),
           x: target.x,
           y: target.y,
-          yaw: yawSeed,
+          yaw: inheritedYaw,
           turretOff: Boolean(
             (target.typeId === 'tnk' || target.typeId === 'apc') &&
             (warheadDef?.id === 'top_attack' || amount >= 45)
@@ -326,9 +328,38 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
           passenger.alive = false;
           passenger.embarkedInId = null;
           killedIds.push(getUid(passenger));
+          if (passenger.team === 'player') {
+            events.push({
+              type: 'squad_radio',
+              trigger: 'unit_lost',
+              unitId: getUid(passenger),
+              callsignKey: passenger.callsignKey || null,
+              callsignNum: passenger.callsignNum || 0,
+              unitTypeKey: getTypeDef(passenger)?.nameKey || passenger.typeId,
+              lineKey: 'radio.trig.unit_lost',
+              x: target.x,
+              y: target.y,
+              urgent: true
+            });
+          }
         }
       }
       target.cargoIds = [];
+    }
+
+    if (target.team === 'player') {
+      events.push({
+        type: 'squad_radio',
+        trigger: 'unit_lost',
+        unitId: targetUid,
+        callsignKey: target.callsignKey || null,
+        callsignNum: target.callsignNum || 0,
+        unitTypeKey: targetType?.nameKey || target.typeId,
+        lineKey: 'radio.trig.unit_lost',
+        x: target.x,
+        y: target.y,
+        urgent: true
+      });
     }
 
     if (state.stats) {
@@ -338,8 +369,51 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
         state.stats.enemyKills = (state.stats.enemyKills || 0) + 1;
       }
     }
+    let xpRes = null;
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
-      UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true);
+      xpRes = UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.4) + GAME_CONSTANTS.KILL_XP_REWARD, true) || null;
+      if (attacker.team === 'player' && target.team === 'enemy') {
+        const attType = getTypeDef(attacker);
+        const attUid = getUid(attacker);
+        if (xpRes?.becameVeteran) {
+          const vetLines = ['radio.trig.vet_1', 'radio.trig.vet_2'];
+          const vetKey = vetLines[nextRandInt(state, 0, vetLines.length - 1)];
+          events.push({
+            type: 'squad_radio',
+            trigger: 'veteran_promoted',
+            unitId: attUid,
+            callsignKey: attacker.callsignKey || null,
+            callsignNum: attacker.callsignNum || 0,
+            unitTypeKey: attType?.nameKey || attacker.typeId,
+            kills: attacker.kills || GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2,
+            lineKey: vetKey,
+            x: attacker.x,
+            y: attacker.y
+          });
+        } else {
+          const isVehicleTarget = Boolean(
+            targetType?.armor > 0 ||
+            targetType?.category === 'armor' ||
+            targetType?.chassis === 'tracked' ||
+            targetType?.chassis === 'wheeled'
+          );
+          const killLines = isVehicleTarget
+            ? ['radio.trig.kill_armor_1', 'radio.trig.kill_armor_2', 'radio.trig.kill_1']
+            : ['radio.trig.kill_1', 'radio.trig.kill_2', 'radio.trig.kill_3'];
+          const killKey = killLines[nextRandInt(state, 0, killLines.length - 1)];
+          events.push({
+            type: 'squad_radio',
+            trigger: 'kill',
+            unitId: attUid,
+            callsignKey: attacker.callsignKey || null,
+            callsignNum: attacker.callsignNum || 0,
+            unitTypeKey: attType?.nameKey || attacker.typeId,
+            lineKey: killKey,
+            x: target.x,
+            y: target.y
+          });
+        }
+      }
     }
 
     // Step 2 Scarcity Risk: destroying a supply_truck with remaining cargo (supplyPool > 0)
@@ -463,6 +537,39 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
           target.team
         );
       }
+    }
+
+    // Critical damage radio callout (HP < 35%, fires strictly once per HP drop)
+    if (
+      target.team === 'player' &&
+      target.alive &&
+      !targetType?.staticObj &&
+      target.maxHp > 0 &&
+      (target.hp / target.maxHp) < 0.35 &&
+      !target.critRadioSent
+    ) {
+      target.critRadioSent = true;
+      const isArmorCrit = Boolean(
+        (targetType?.armor || 0) > 0 ||
+        targetType?.category === 'armor' ||
+        targetType?.chassis === 'tracked' ||
+        targetType?.chassis === 'wheeled'
+      );
+      const critLines = isArmorCrit
+        ? ['radio.trig.crit_armor_1', 'radio.trig.crit_armor_2']
+        : ['radio.trig.crit_inf_1', 'radio.trig.crit_inf_2', 'radio.trig.crit_inf_3'];
+      const critKey = critLines[nextRandInt(state, 0, critLines.length - 1)];
+      events.push({
+        type: 'squad_radio',
+        trigger: 'critical_hp',
+        unitId: targetUid,
+        callsignKey: target.callsignKey || null,
+        callsignNum: target.callsignNum || 0,
+        unitTypeKey: targetType?.nameKey || target.typeId,
+        lineKey: critKey,
+        x: target.x,
+        y: target.y
+      });
     }
   }
 
@@ -1005,6 +1112,14 @@ export function previewAttack(state, attacker, tx, ty) {
   const drillDefMult = defPips.coverPip ? (DRILL_CONFIG.COVER_DAMAGE_MULT || 0.82) : 1.0;
   const entrenchMult = target?.entrenched ? 0.75 : 1.0;
 
+  // Veteran Combat Status (2+ kills): +10% outgoing damage, -15% incoming damage while in cover
+  const vetKillThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+  const isAttackerVeteran = Boolean(attacker?.isVeteran || (attacker?.kills || 0) >= vetKillThreshold);
+  const isTargetVeteran = Boolean(target?.isVeteran || (target?.kills || 0) >= vetKillThreshold);
+  const targetHasCover = Boolean(rawCover > 0 || effectiveCover > 0 || armorShielded || target?.entrenched);
+  const veteranAttMult = isAttackerVeteran ? (GAME_CONSTANTS.VETERAN_DAMAGE_MULT || 1.10) : 1.0;
+  const veteranDefMult = (isTargetVeteran && targetHasCover) ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
+
   const rawDamage =
     unitType.damage *
     counterMult *
@@ -1021,7 +1136,9 @@ export function previewAttack(state, attacker, tx, ty) {
     hqAdMult *
     drillAttMult *
     drillDefMult *
-    entrenchMult;
+    entrenchMult *
+    veteranAttMult *
+    veteranDefMult;
 
   const dmgRange = computeIndirectArmorDamageRange(unitType, targetType, rawDamage, { isSplash: false });
   const expectedDamage = dmgRange.expectedDamage;
@@ -1317,6 +1434,7 @@ export function resolveAttack(state, attacker, tx, ty) {
     }
   }
 
+  const prevAmmo = attacker.ammo ?? null;
   if (attacker.ammo !== null && attacker.ammo !== undefined) {
     attacker.ammo = Math.max(0, attacker.ammo - 1);
   }
@@ -1328,6 +1446,28 @@ export function resolveAttack(state, attacker, tx, ty) {
   }
 
   const events = [];
+  if (
+    attacker.team === 'player' &&
+    attacker.alive &&
+    !unitType.oneShot &&
+    (attacker.maxAmmo || 0) > 0 &&
+    prevAmmo > 0 &&
+    attacker.ammo === 0
+  ) {
+    const ammoLines = ['radio.trig.ammo_1', 'radio.trig.ammo_2', 'radio.trig.ammo_3'];
+    const ammoKey = ammoLines[nextRandInt(state, 0, ammoLines.length - 1)];
+    events.push({
+      type: 'squad_radio',
+      trigger: 'ammo_empty',
+      unitId: attackerUid,
+      callsignKey: attacker.callsignKey || null,
+      callsignNum: attacker.callsignNum || 0,
+      unitTypeKey: unitType.nameKey || attacker.typeId,
+      lineKey: ammoKey,
+      x: attacker.x,
+      y: attacker.y
+    });
+  }
   const killedIds = [];
   const suppressedIds = [];
   const terrainChanges = [];
@@ -1437,6 +1577,7 @@ export function resolveAttack(state, attacker, tx, ty) {
 
   events.push({
     type: 'projectile',
+    attackerId: attacker.uid,
     warhead: unitType.warhead,
     animType: warhead.animType,
     spriteType: unitType.spriteType,
@@ -1587,9 +1728,15 @@ export function resolveAttack(state, attacker, tx, ty) {
         warhead.id === 'he_area' && splashTerr?.artySplashReduction > 0 && (!splashType || !splashType.armor)
           ? 1 - splashTerr.artySplashReduction
           : 1;
+      const splashVetThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+      const splashIsVetCover = Boolean(
+        (splashUnit.isVeteran || (splashUnit.kills || 0) >= splashVetThreshold) &&
+        (splashRawCover > 0 || effSplashCover > 0 || splashUnit.entrenched)
+      );
+      const splashVetMult = splashIsVetCover ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
       const rawSplashDmg = Math.max(
         1,
-        Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult)
+        Math.round(primaryDamage * distMult * splashCoverMult * trenchShrapnelMult * splashVetMult)
       );
       const splashDmg = computeIndirectArmorDamageRange(unitType, splashType, rawSplashDmg, { isSplash: true }).expectedDamage;
       events.push({ type: 'explosion', x: coord.x, y: coord.y, scale: splashDist >= 2 ? 0.5 : 0.65, warhead: unitType.warhead });
@@ -1686,6 +1833,7 @@ export function resolveAttack(state, attacker, tx, ty) {
   }
   if (killedIds.length > 0 || terrainDegraded || Boolean(unitType.oneShot)) {
     UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
     MapEngine.updateFog?.(state, terrainDegraded ? null : attacker.team);
   } else if (urbanBreached) {
     MapEngine.updateFogForMovedUnit?.(state, attacker);
@@ -1788,6 +1936,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
 
   if (unitType.id === 'rer_station') {
     UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
     const scanR = unitType.rerRadius || 9;
     const teamFog = getFogGrid(state, unit.team);
     const enemies = getAliveUnits(state, getOpposingTeam(unit.team));
@@ -1848,6 +1997,9 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
       if (enemy.embarkedInId != null) continue;
       if (manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
         enemy.spotted = true;
+        enemy.ambushRevealed = true;
+        enemy.overwatchReady = false;
+        enemy.overwatch = false;
         if (enemy.concealedFor) enemy.concealedFor[unit.team] = false;
         spottedUnitIds.push(getUid(enemy));
       }
@@ -1874,6 +2026,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
   }
 
   UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
 
   return {
     ok: true,
@@ -1934,6 +2087,7 @@ export function activateEw(state, unit) {
 
   UnitManager.recordDynamicIntelContact?.(state, getOpposingTeam(unit.team), 'intel_radio_tx', unit);
   UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
 
   return { ok: true, reasonKey: null, ewZone };
 }
@@ -2199,10 +2353,14 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
       if (enemy.embarkedInId != null) continue;
       if (manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
         enemy.spotted = true;
+        enemy.ambushRevealed = true;
+        enemy.overwatchReady = false;
+        enemy.overwatch = false;
         if (enemy.concealedFor) enemy.concealedFor[team] = false;
         spottedUnitIds.push(getUid(enemy));
       }
     }
+    UnitManager.syncUnitTacticalStatuses?.(state);
 
     events.push({
       type: 'recon',
@@ -2417,6 +2575,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
 
   MapEngine.updateSupplyLines?.(state);
   UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
   if (supportId !== 'hq_satellite') {
     MapEngine.updateFog?.(state);
   }
@@ -2959,7 +3118,42 @@ export function canUseSmoke(state, unit) {
 }
 
 /**
+ * Returns true if a tile is an impassable solid building block where a smoke cloud cannot settle.
+ */
+export function isSmokeTileBlocked(tile) {
+  if (!tile) return true;
+  if (tile.type === 'urban_block') return true;
+  const tDef = TERRAIN[tile.type];
+  if (tDef && tDef.blocksLos && tDef.footPassable === false && tDef.vehiclePassable === false) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Compute all valid (non-impassable-building) tiles of an R=1 smoke cross centered at (tx, ty).
+ * Side arms hitting impassable buildings are clipped/skipped rather than blocking the entire smoke drop.
+ */
+export function getSmokeAffectedTiles(state, tx, ty, radius = GAME_CONSTANTS.SMOKE_RADIUS || 1) {
+  if (!state || !isInBounds(state, tx, ty)) return [];
+  const out = [];
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > radius) continue;
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      const tile = getTile(state, nx, ny);
+      if (isSmokeTileBlocked(tile)) continue;
+      out.push({ x: nx, y: ny });
+    }
+  }
+  return out;
+}
+
+/**
  * Deploy a 1-tile-radius smoke screen lasting 1 full round, blocking LOS and disabling Overwatch through smoke.
+ * Impassable building tiles in the cross are clipped/skipped as long as at least 1 valid tile remains.
  */
 export function executeSmoke(state, unit, tx, ty) {
   const empty = { ok: false, reasonKey: 'hud.ready', tiles: [], events: [] };
@@ -2982,6 +3176,12 @@ export function executeSmoke(state, unit, tx, ty) {
     return { ...empty, reasonKey: dist > range.maxRange ? 'fail.too_far' : 'fail.too_close' };
   }
 
+  const radius = GAME_CONSTANTS.SMOKE_RADIUS || 1;
+  const validTargets = getSmokeAffectedTiles(state, tx, ty, radius);
+  if (validTargets.length === 0) {
+    return { ...empty, reasonKey: 'hover.bldg_impassable' };
+  }
+
   unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
   unit.acted = true;
   unit.didActionThisTurn = true;
@@ -2990,32 +3190,26 @@ export function executeSmoke(state, unit, tx, ty) {
     unit.smokeCharges = Math.max(0, unit.smokeCharges - 1);
   }
 
-  const radius = GAME_CONSTANTS.SMOKE_RADIUS || 1;
   if (!Array.isArray(state.smokeTiles)) state.smokeTiles = [];
   const curTurn = state.turn || 1;
   const expiresTurn = curTurn + 1;
   const deployed = [];
 
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
-      if (Math.abs(dx) + Math.abs(dy) > radius) continue;
-      const nx = tx + dx;
-      const ny = ty + dy;
-      if (!isInBounds(state, nx, ny)) continue;
-      const existing = state.smokeTiles.find((s) => s && s.x === nx && s.y === ny && s.team === unit.team);
-      if (existing) {
-        existing.expiresTurn = Math.max(existing.expiresTurn || curTurn, expiresTurn);
-      } else {
-        state.smokeTiles.push({
-          x: nx,
-          y: ny,
-          team: unit.team,
-          createdTurn: curTurn,
-          expiresTurn
-        });
-      }
-      deployed.push({ x: nx, y: ny });
+  for (let i = 0; i < validTargets.length; i++) {
+    const { x: nx, y: ny } = validTargets[i];
+    const existing = state.smokeTiles.find((s) => s && s.x === nx && s.y === ny && s.team === unit.team);
+    if (existing) {
+      existing.expiresTurn = Math.max(existing.expiresTurn || curTurn, expiresTurn);
+    } else {
+      state.smokeTiles.push({
+        x: nx,
+        y: ny,
+        team: unit.team,
+        createdTurn: curTurn,
+        expiresTurn
+      });
     }
+    deployed.push({ x: nx, y: ny });
   }
 
   if (state.stats) {
@@ -3108,6 +3302,8 @@ export const CombatSystem = Object.freeze({
   getPriorityTarget,
   resolveAttack,
   getSmokeRange,
+  isSmokeTileBlocked,
+  getSmokeAffectedTiles,
   canUseSmoke,
   executeSmoke,
   executeRecon,

@@ -349,20 +349,20 @@ function buildCruiseMissileRig(pal) {
 
 function buildSatelliteRig(pal) {
   const bus = new MeshBuilder3D();
-  // Gold Kapton MLI thermal-foil octagonal spacecraft bus + star-trackers
-  bus.addCylinder(0, 0, 0, 0.30, 0.30, 0.62, 'x', 8, [0.88, 0.68, 0.20], { spec: 0.84, heat: 0.58 });
-  bus.addCylinder(0.32, 0, 0, 0.22, 0.28, 0.10, 'x', 8, DARK_METAL, { spec: 0.65 });
-  bus.addBox(-0.14, 0.29, 0, 0.20, 0.06, 0.28, pal.iff, { heat: 0.32 });
+  // Vivid bright-gold (#FFD700) Kapton MLI thermal-foil octagonal spacecraft bus + star-trackers
+  bus.addCylinder(0, 0, 0, 0.32, 0.32, 0.66, 'x', 8, [1.0, 0.843, 0.04], { spec: 0.96, heat: 0.92 });
+  bus.addCylinder(0.34, 0, 0, 0.24, 0.30, 0.10, 'x', 8, [0.98, 0.78, 0.14], { spec: 0.90, heat: 0.82 });
+  bus.addBox(-0.14, 0.31, 0, 0.22, 0.06, 0.30, [1.0, 0.92, 0.36], { heat: 0.96 });
   // Attitude reaction thrusters on bus corners
   for (const [tx, tz] of [[-0.28, 0.24], [-0.28, -0.24]]) {
-    bus.addCylinder(tx, 0, tz, 0.035, 0.045, 0.12, 'x', 6, GUN_STEEL, { heat: 0.82 });
+    bus.addCylinder(tx, 0, tz, 0.035, 0.045, 0.12, 'x', 6, GUN_STEEL, { heat: 0.88 });
   }
 
-  // Sector 0: Nadir Optical Spy Telescope Barrel & Giant Blue Aperture Lens
+  // Sector 0: Nadir Optical Spy Telescope Barrel & Bright Golden Aperture Ring
   const optics = new MeshBuilder3D();
-  optics.addCylinder(0.18, -0.28, 0, 0.15, 0.17, 0.38, 'y', 10, DARK_METAL, { spec: 0.72, heat: 0.48 });
-  optics.addCylinder(0.18, -0.48, 0, 0.13, 0.13, 0.04, 'y', 10, [0.16, 0.74, 0.98], { spec: 0.96, heat: 0.64 });
-  optics.addCylinder(0.18, -0.14, 0, 0.18, 0.18, 0.08, 'y', 10, [0.84, 0.66, 0.22]);
+  optics.addCylinder(0.18, -0.28, 0, 0.15, 0.17, 0.38, 'y', 10, DARK_METAL, { spec: 0.72, heat: 0.56 });
+  optics.addCylinder(0.18, -0.48, 0, 0.14, 0.14, 0.05, 'y', 10, [1.0, 0.88, 0.18], { spec: 0.98, heat: 0.98 });
+  optics.addCylinder(0.18, -0.14, 0, 0.19, 0.19, 0.09, 'y', 10, [1.0, 0.843, 0.0], { spec: 0.94, heat: 0.88 });
 
   // Sector 1: Sprawling Twin Deep-Blue Photovoltaic Solar Array Wings with Silver Truss!
   const solar = new MeshBuilder3D();

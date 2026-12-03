@@ -339,14 +339,14 @@ export function world3DToTileFloat(wx, wz) {
 
 // ── Tactical Front Camera Auto-Orientation ("Behind Friendly Forces") ──────
 
-export const TACTICAL_ZOOM_MIN_PITCH_RAD = 0.663225; // 38.0° minimum wheel-zoom pitch (keeps alleys open for precise clicks!)
-export const TACTICAL_ZOOM_MAX_PITCH_RAD = 0.802851; // 46.0° maximum working wheel-zoom pitch
-export const TACTICAL_ZOOM_OVERVIEW_PITCH_RAD = 0.890118; // 51.0° high-altitude strategic flank overview pitch at max zoom-out
-export const TACTICAL_HOME_PITCH_RAD = 0.698132; // 40.0° high readable top-down tactical angle (38°..46° band!)
-export const ADVICE_PITCH_RAD = 0.733038; // 42.0° elevated advisor framing angle for crisp zero-miss tile clicks
+export const TACTICAL_ZOOM_MIN_PITCH_RAD = 0.575959; // 33.0° minimum wheel-zoom pitch (strong 3D relief & vehicle silhouettes!)
+export const TACTICAL_ZOOM_MAX_PITCH_RAD = 0.733038; // 42.0° maximum working wheel-zoom pitch
+export const TACTICAL_ZOOM_OVERVIEW_PITCH_RAD = 0.855211; // 49.0° high-altitude strategic flank overview pitch at max zoom-out
+export const TACTICAL_HOME_PITCH_RAD = 0.619592; // 35.5° tilted 3D tactical angle showing terrain volume & armor depth
+export const ADVICE_PITCH_RAD = 0.680678; // 39.0° elevated advisor framing angle for crisp zero-miss tile clicks
 export const SQUAD_EYE_PITCH_RAD = 0.227; // ~13° shoulder-level squad eye angle (ONLY via Squad Eye [F]!)
-export const HIGH_OVERVIEW_PITCH_RAD = 0.802851; // 46.0° high tactical altitude angle
-export const DEFAULT_TACTICAL_DIST = 27.8; // Step 9: +18% wider base combat distance so southern grid edge stays unclipped at turn start!
+export const HIGH_OVERVIEW_PITCH_RAD = 0.767945; // 44.0° high tactical altitude angle
+export const DEFAULT_TACTICAL_DIST = 27.0; // Closer tactile combat framing (>= 27.0) with tilted 3D pitch so terrain volume & armor pop on Turn 1!
 export const AUTO_ZOOM_MIN_DIST = DEFAULT_TACTICAL_DIST; // Zoom-Out Only floor when auto-expanding
 export const MAX_TACTICAL_DIST = 122.0; // RC4.9: Expanded (+35%) wheel zoom-out ceiling for full-sector Satellite/Mortar overview!
 export const AUTO_ZOOM_MAX_CAM = 1.05;
@@ -896,10 +896,9 @@ export class TacticalCamera3D {
     const worldHalfX = absCosY * latHalf + absSinY * Math.min(latHalf, southHalf);
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
-    // Pin viewport edges cleanly against battlefield skirt (rightBorderPct >= 83% -> zero grey void)
-    // while letting extreme SE flank squads (FPV Fiber, right-flank APC) sit well inside visible frame,
-    // and smoothly locking pan center at high strategic zoom-out so corners never expose empty grey backdrop!
-    const marginX = clamp(Math.max(S * 1.8, worldHalfX * 0.68), S * 1.8, worldW * 0.50);
+    // Pin viewport edges cleanly inside the outer city blocks so the bare skirt never dominates frame,
+    // while keeping extreme flank squads (FPV Fiber, right-flank APC) comfortably accessible!
+    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.50);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
@@ -907,8 +906,8 @@ export class TacticalCamera3D {
       maxX = worldW * 0.5;
     }
 
-    const northMargin = clamp(Math.max(S * 2.0, dist * 0.26 * Math.max(0.35, absCosY)), S * 2.0, worldH * 0.50);
-    const southMargin = clamp(Math.max(S * 1.15, worldHalfSouth * 0.48 - S * 0.35), S * 1.15, worldH * 0.50);
+    const northMargin = clamp(Math.max(S * 2.45, dist * 0.30 * Math.max(0.35, absCosY)), S * 2.45, worldH * 0.50);
+    const southMargin = clamp(Math.max(S * 1.45, worldHalfSouth * 0.54 - S * 0.25), S * 1.45, worldH * 0.50);
     let minZ = northMargin;
     let maxZ = worldH - southMargin;
     if (minZ > maxZ) {
@@ -996,18 +995,18 @@ export class TacticalCamera3D {
           if (u.y > maxY) maxY = u.y;
           const elev = state.elevation?.[u.y]?.[u.x] ?? state.grid?.[u.y]?.[u.x]?.elevation ?? 0;
           const [wx, wy, wz] = tileToWorld3D(u.x, u.y, elev);
-          // Include generous lateral & vertical badge padding around every squad
+          // Include balanced lateral & vertical badge padding around every squad
           armyPts.push(
             [wx, wy + 0.45, wz],
-            [wx - S * 0.72, wy + 0.35, wz],
-            [wx + S * 0.72, wy + 0.35, wz],
-            [wx, wy + 1.35, wz - S * 0.45],
-            [wx, wy + 0.15, wz + S * 0.55]
+            [wx - S * 0.42, wy + 0.35, wz],
+            [wx + S * 0.42, wy + 0.35, wz],
+            [wx, wy + 1.15, wz - S * 0.32],
+            [wx, wy + 0.15, wz + S * 0.38]
           );
         }
       }
       const targetGx = clamp((minX + maxX) * 0.5, 2.0, Math.max(2.0, w - 3.0));
-      const targetGy = clamp((minY + maxY) * 0.5 - 1.45, 2.0, Math.max(2.0, h - 3.0));
+      const targetGy = clamp((minY + maxY) * 0.5 - 1.25, 2.0, Math.max(2.0, h - 3.0));
       const yaw = 0;
       const gxI = clamp(Math.round(targetGx), 0, w - 1);
       const gyI = clamp(Math.round(targetGy), 0, h - 1);
@@ -1015,14 +1014,17 @@ export class TacticalCamera3D {
       const [rawCx, rawCy, rawCz] = tileToWorld3D(targetGx, targetGy, elev);
 
       const safeBox = {
-        minX: Math.max(60, vw * 0.08),
-        maxX: vw - Math.max(60, vw * 0.08),
-        minY: Math.max(76, vh * 0.12),
-        maxY: vh - Math.max(126, vh * 0.19)
+        minX: Math.max(52, vw * 0.07),
+        maxX: vw - Math.max(52, vw * 0.07),
+        minY: Math.max(58, vh * 0.09),
+        maxY: vh - Math.max(96, vh * 0.14)
       };
 
+      // Tilted 3D steppe angle (~31°..37°) so hills, tree-lines & armor silhouettes read with depth instead of flat chessboard!
+      const steppePitchForDist = (d) => clamp(computeZoomLinkedPitch(d) - 0.075, 0.54, 0.66);
+
       const fitsAtDist = (candDist) => {
-        const candPitch = computeZoomLinkedPitch(candDist);
+        const candPitch = steppePitchForDist(candDist);
         const saved = {
           gx: this.goalX,
           gy: this.goalY,
@@ -1051,18 +1053,18 @@ export class TacticalCamera3D {
         return this._allWorldPointsFitInHud(armyPts, cx, cy, cz, yaw, candPitch, candDist, vw, vh, safeBox);
       };
 
-      let lo = 44.0;
-      let hi = 76.0;
+      let lo = 36.5;
+      let hi = MAX_TACTICAL_DIST;
       if (!fitsAtDist(lo)) {
-        for (let iter = 0; iter < 14; iter++) {
+        for (let iter = 0; iter < 16; iter++) {
           const mid = (lo + hi) * 0.5;
           if (fitsAtDist(mid)) hi = mid;
           else lo = mid;
         }
         lo = hi;
       }
-      const steppeDist = clamp(lo * 1.04, 44.0, 78.0);
-      const steppePitch = computeZoomLinkedPitch(steppeDist);
+      const steppeDist = clamp(lo * 1.03, 36.5, MAX_TACTICAL_DIST);
+      const steppePitch = steppePitchForDist(steppeDist);
 
       this.homeTargetGx = targetGx;
       this.homeTargetGy = targetGy;
@@ -1087,18 +1089,93 @@ export class TacticalCamera3D {
 
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
-    const overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
-    this.homeTargetGx = pose.targetGx;
-    this.homeTargetGy = pose.targetGy;
+    let overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
+    let targetGx = pose.targetGx;
+    let targetGy = pose.targetGy;
+    let targetPitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical view behind friendly troops!
+
+    // Item 7: On maximum difficulty (`minority`), guarantee 100% of starting player troops fit cleanly
+    // inside the viewport via exact world-to-screen binary search!
+    if (state?.operationDifficulty === 'minority') {
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const S = TILE_WORLD_SIZE;
+      const friendly = (Array.isArray(state.units) ? state.units : []).filter(
+        (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.x >= 0 && u.y >= 0 && u.x < w && u.y < h
+      );
+      if (friendly.length > 0) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        const armyPts = [];
+        for (let i = 0; i < friendly.length; i++) {
+          const u = friendly[i];
+          if (u.x < minX) minX = u.x;
+          if (u.x > maxX) maxX = u.x;
+          if (u.y < minY) minY = u.y;
+          if (u.y > maxY) maxY = u.y;
+          const uElev = state.elevation?.[u.y]?.[u.x] ?? state.grid?.[u.y]?.[u.x]?.elevation ?? 0;
+          const [wx, wy, wz] = tileToWorld3D(u.x, u.y, uElev);
+          armyPts.push(
+            [wx, wy + 0.45, wz],
+            [wx - S * 0.42, wy + 0.35, wz],
+            [wx + S * 0.42, wy + 0.35, wz],
+            [wx, wy + 1.15, wz - S * 0.32],
+            [wx, wy + 0.15, wz + S * 0.38]
+          );
+        }
+        targetGx = clamp((minX + maxX) * 0.5, 2.0, Math.max(2.0, w - 3.0));
+        targetGy = clamp((minY + maxY) * 0.5 - 0.85, 2.0, Math.max(2.0, h - 3.0));
+        const gxI = clamp(Math.round(targetGx), 0, w - 1);
+        const gyI = clamp(Math.round(targetGy), 0, h - 1);
+        const cElev = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+        const [rawCx, rawCy, rawCz] = tileToWorld3D(targetGx, targetGy, cElev);
+        const safeBox = {
+          minX: Math.max(44, vw * 0.06),
+          maxX: vw - Math.max(44, vw * 0.06),
+          minY: Math.max(54, vh * 0.08),
+          maxY: vh - Math.max(88, vh * 0.13)
+        };
+        const fitsAll = (candDist) => {
+          const candPitch = computeZoomLinkedPitch(candDist);
+          const saved = { gx: this.goalX, gy: this.goalY, gz: this.goalZ, gw: this.goalYaw, gp: this.goalPitch, gd: this.goalDistance };
+          this.goalX = rawCx;
+          this.goalY = rawCy * 0.4;
+          this.goalZ = rawCz;
+          this.goalYaw = pose.yaw;
+          this.goalPitch = candPitch;
+          this.goalDistance = candDist;
+          this.clampGoalToBattlefield(w, h, vw, vh);
+          const cx = this.goalX, cy = this.goalY, cz = this.goalZ;
+          this.goalX = saved.gx; this.goalY = saved.gy; this.goalZ = saved.gz;
+          this.goalYaw = saved.gw; this.goalPitch = saved.gp; this.goalDistance = saved.gd;
+          return this._allWorldPointsFitInHud(armyPts, cx, cy, cz, pose.yaw, candPitch, candDist, vw, vh, safeBox);
+        };
+        let lo = Math.max(overviewDist, 36.0);
+        let hi = MAX_TACTICAL_DIST;
+        if (!fitsAll(lo)) {
+          for (let iter = 0; iter < 16; iter++) {
+            const mid = (lo + hi) * 0.5;
+            if (fitsAll(mid)) hi = mid;
+            else lo = mid;
+          }
+          lo = hi;
+        }
+        overviewDist = clamp(lo * 1.04, 36.0, MAX_TACTICAL_DIST);
+        targetPitch = computeZoomLinkedPitch(overviewDist);
+      }
+    }
+
+    this.homeTargetGx = targetGx;
+    this.homeTargetGy = targetGy;
     this.homeElev = pose.elev || 0.4;
     this.homeYaw = pose.yaw;
-    this.homePitch = TACTICAL_HOME_PITCH_RAD; // ~34° open tactical view behind friendly troops!
+    this.homePitch = targetPitch;
     this.homeDistance = overviewDist;
 
     this.goalYaw = this.homeYaw;
     this.goalPitch = this.homePitch;
     this.goalDistance = this.homeDistance;
-    this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, immediate);
+    this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+    if (immediate) this.snapToGoal(viewportW, viewportH);
     return {
       targetGx: this.homeTargetGx,
       targetGy: this.homeTargetGy,
@@ -1482,28 +1559,54 @@ export class TacticalCamera3D {
   }
 
   /**
-   * RC4.5 Mortar 82mm Target / Fire Camera Pullback:
-   * Widens tactical camera by ~35% (to dist ~40–42) when aiming or firing an 82mm mortar
-   * so both the mortar crew position and impact zone stay comfortably in frame without manual zoom.
+   * One-way comfortable zoom floor (e.g. Mortar `mor`):
+   * Only expands ONCE if current/user zoom is closer than `triggerDist` (34.0), locking `userCameraDistance`
+   * to `comfortDist` (36.0) so switching to/from Mortar NEVER springs back or bounces!
    */
-  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.35, viewportW = 1280, viewportH = 720) {
+  ensureComfortZoomOnce(triggerDist = 34.0, comfortDist = 36.0) {
     const baseDist = Number.isFinite(this.userCameraDistance)
       ? this.userCameraDistance
       : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
-    const pulled = clamp(Math.max(baseDist * pullFactor, baseDist + 9.5, 40.5), baseDist, MAX_TACTICAL_DIST);
-    this.goalDistance = pulled;
-    this.goalPitch = computeZoomLinkedPitch(pulled);
+    if (baseDist >= triggerDist - 1e-4) {
+      return baseDist;
+    }
+    const targetDist = clamp(Math.max(baseDist, comfortDist), 6.2, MAX_TACTICAL_DIST);
+    this.userCameraDistance = targetDist;
+    this.goalDistance = targetDist;
+    this.goalPitch = computeZoomLinkedPitch(targetDist);
+    this.clampGoalToBattlefield(this.mapW, this.mapH);
+    return targetDist;
+  }
+
+  /**
+   * Mortar Target / Fire Camera Framing (No Zoom Bounce):
+   * Preserves the user's current zoom whenever dist >= 34.0; if zoomed closer (< 34.0),
+   * gently expands once to 36.0 and persists `userCameraDistance` so it never springs back.
+   */
+  pullBackForMortar(fromTile, toTile = null, pullFactor = 1.0, viewportW = 1280, viewportH = 720) {
+    void pullFactor;
+    const settled = this.ensureComfortZoomOnce(34.0, 36.0);
     if (fromTile && toTile && fromTile.x != null && toTile.x != null) {
-      const mx = fromTile.x * 0.45 + toTile.x * 0.55;
-      const my = fromTile.y * 0.45 + toTile.y * 0.55;
-      const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
-      const [wx, wy, wz] = tileToWorld3D(mx, my, me);
-      this.goalX = wx;
-      this.goalY = wy * 0.4;
-      this.goalZ = wz;
+      const toInDeadzone = this.isTileInCentralDeadzone(
+        toTile.x,
+        toTile.y,
+        toTile.elev || 0,
+        viewportW,
+        viewportH,
+        0.72
+      );
+      if (!toInDeadzone) {
+        const mx = fromTile.x * 0.45 + toTile.x * 0.55;
+        const my = fromTile.y * 0.45 + toTile.y * 0.55;
+        const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
+        const [wx, wy, wz] = tileToWorld3D(mx, my, me);
+        this.goalX = wx;
+        this.goalY = wy * 0.4;
+        this.goalZ = wz;
+      }
     }
     this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW, viewportH);
-    return pulled;
+    return settled;
   }
 
   /**
@@ -1579,13 +1682,16 @@ export class TacticalCamera3D {
     }
     this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
     const dt = clamp(dtSec || 0.016, 0.001, 0.08);
-    const lambda = 11.5;
-    this.targetX = damp(this.targetX, this.goalX, lambda, dt);
-    this.targetY = damp(this.targetY, this.goalY, lambda, dt);
-    this.targetZ = damp(this.targetZ, this.goalZ, lambda, dt);
-    this.yaw = dampAngle(this.yaw, this.goalYaw, lambda, dt);
-    this.pitch = damp(this.pitch, this.goalPitch, lambda, dt);
-    this.distance = damp(this.distance, this.goalDistance, lambda, dt);
+    // Smooth wargame camera damping (eliminates abrupt snap-jerks on FPV switch & combat tracking)
+    const posLambda = 6.8;
+    const angleLambda = 8.4;
+    const distLambda = 7.4;
+    this.targetX = damp(this.targetX, this.goalX, posLambda, dt);
+    this.targetY = damp(this.targetY, this.goalY, posLambda, dt);
+    this.targetZ = damp(this.targetZ, this.goalZ, posLambda, dt);
+    this.yaw = dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
+    this.pitch = damp(this.pitch, this.goalPitch, angleLambda, dt);
+    this.distance = damp(this.distance, this.goalDistance, distLambda, dt);
 
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
@@ -1808,8 +1914,8 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
     return groundHit;
   }
 
-  // 2. Compact unit AABBs (only override terrain hit when clicking directly on unit silhouette,
-  //    using tighter bounds on friendly figures so they don't occlude tiles directly behind them!)
+  // 2. Compact unit AABBs (only override terrain hit when clicking directly on elevated/enemy silhouette;
+  //    never let ground friendly supply trucks or bulky hulls steal adjacent grid cells!)
   let unitHit = null;
   let bestUnitT = groundHit ? groundHit.hitDist : Infinity;
   if (!opts?.terrainOnly && typeof getUnitsFn === 'function') {
@@ -1817,13 +1923,14 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.team === 'player' && u.typeId === 'supply_truck') continue;
       const wx = (u.x + 0.5) * TILE_WORLD_SIZE;
       const wz = (u.y + 0.5) * TILE_WORLD_SIZE;
       const wy = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
       const isEnemy = u.team !== 'player';
-      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
-      const halfXZ = isEnemy ? 0.56 : 0.42;
-      const topH = isAir ? 1.48 : (isEnemy ? 1.02 : 0.72);
+      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
+      const halfXZ = isEnemy ? 0.46 : 0.28;
+      const topH = isAir ? 1.25 : (isEnemy ? 0.88 : 0.54);
       const tHit = rayIntersectsAABB(ray, wx - halfXZ, wy, wz - halfXZ, wx + halfXZ, wy + topH, wz + halfXZ);
       if (tHit >= 0 && tHit < bestUnitT) {
         bestUnitT = tHit;

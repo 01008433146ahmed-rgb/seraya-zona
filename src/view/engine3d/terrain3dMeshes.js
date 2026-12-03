@@ -823,39 +823,26 @@ function addTrench3D(mb, cx, baseY, cz, pal) {
 }
 
 function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
-  // Irregular jagged blast crater seated inside the depressed heightmap:
-  // NO flat smooth circles — layered uneven scorch crust, jagged berm clods & glowing embers.
-  const pit = [0.058, 0.052, 0.048];
-  const ash = [0.13, 0.12, 0.11];
-  const clodCol = shadeCol(pal?.grass || [0.22, 0.25, 0.17], 0.42);
+  // Organic blast crater seated inside the smoothly depressed heightmap:
+  // ZERO hard dark rectangular pit slabs — soft radial soot decal is handled by VFX alpha gradient,
+  // while 3D geometry adds only natural jagged earthen rim clods & scattered rubble.
+  const clodCol = shadeCol(pal?.dirt || pal?.grass || [0.24, 0.23, 0.19], 0.72);
+  const rubbleCol = [0.28, 0.27, 0.25];
   const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233)) * 43758.5453;
   const seed = h - Math.floor(h);
-  // 3 asymmetrical overlapping charred pit slabs instead of a round disc
-  for (let i = 0; i < 3; i++) {
-    const a = seed * 6.28 + i * 2.09;
-    const ox = Math.cos(a) * 0.14;
-    const oz = Math.sin(a) * 0.14;
-    const w = 0.54 + ((i * 37 + seed * 19) % 10) * 0.028;
-    const d = 0.42 + ((i * 53 + seed * 23) % 10) * 0.026;
-    mb.addBox(cx + ox, baseY + 0.015 + i * 0.004, cz + oz, w, 0.036, d, i === 1 ? ash : pit, {
-      rotY: a * 0.75 + 0.3,
-      spec: 0.05,
-      heat: 0.28
-    });
-  }
   // Ragged earth/rubble rim clods around uneven blast radius
-  const rimCount = 8;
+  const rimCount = 9;
   for (let i = 0; i < rimCount; i++) {
     const frac = (i + 0.35 * Math.sin(i * 3.1 + seed * 9.0)) / rimCount;
     const ang = frac * Math.PI * 2.0 + seed * 1.9;
-    const r = 0.40 + 0.15 * Math.abs(Math.sin(i * 4.7 + seed * 11.3));
-    const rw = 0.18 + 0.12 * Math.abs(Math.cos(i * 2.9 + seed * 7.1));
-    const rh = 0.075 + 0.065 * Math.abs(Math.sin(i * 5.3 + seed * 5.7));
-    const rd = 0.14 + 0.09 * Math.abs(Math.sin(i * 6.1 + seed * 3.3));
-    const col = i % 3 === 0 ? [0.22, 0.21, 0.20] : shadeCol(clodCol, 0.78 + (i % 3) * 0.14);
+    const r = 0.42 + 0.15 * Math.abs(Math.sin(i * 4.7 + seed * 11.3));
+    const rw = 0.17 + 0.11 * Math.abs(Math.cos(i * 2.9 + seed * 7.1));
+    const rh = 0.065 + 0.055 * Math.abs(Math.sin(i * 5.3 + seed * 5.7));
+    const rd = 0.13 + 0.08 * Math.abs(Math.sin(i * 6.1 + seed * 3.3));
+    const col = i % 3 === 0 ? rubbleCol : shadeCol(clodCol, 0.82 + (i % 3) * 0.12);
     mb.addBox(
       cx + Math.cos(ang) * r,
-      baseY + rh * 0.42,
+      baseY + rh * 0.38,
       cz + Math.sin(ang) * r,
       rw,
       rh,
@@ -866,21 +853,10 @@ function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
         rotX: 0.16 * Math.sin(i * 2.3),
         rotZ: 0.18 * Math.cos(i * 1.7),
         spec: 0.06,
-        heat: 0.12
+        heat: 0.10
       }
     );
   }
-  // Two asymmetric charred ash/slag pockets inside the crater (ZERO permanent orange glow patches!)
-  mb.addBox(cx + 0.06, baseY + 0.032, cz - 0.04, 0.18, 0.024, 0.14, [0.13, 0.12, 0.11], {
-    rotY: seed * 3.1,
-    spec: 0.06,
-    heat: 0.18
-  });
-  mb.addBox(cx - 0.11, baseY + 0.028, cz + 0.08, 0.12, 0.020, 0.10, [0.10, 0.095, 0.09], {
-    rotY: seed * 5.4,
-    spec: 0.05,
-    heat: 0.14
-  });
   if (fireAnchors) {
     fireAnchors.push({ x: cx, y: baseY + 0.20, z: cz, intensity: 0.42, smoke: true });
   }
@@ -1103,7 +1079,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     const vHash = 0.90 + (((gx * 73 + gy * 151 + rngBase) & 255) / 255) * 0.20;
     if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return pal.mudBank;
     if (tType === 'road') return isOpenSector ? shadeCol(pal.dirt, 1.08) : pal.road;
-    if (tType === 'crater') return shadeCol(pal.dirt, 0.56);
+    if (tType === 'crater') return shadeCol(pal.dirt, 0.84);
     if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol(pal.dirt, vHash * 0.92);
     if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') {
       return isOpenSector ? shadeCol(pal.dirt, 0.98) : [0.22, 0.23, 0.24];
@@ -1192,14 +1168,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const localU = fx - Math.floor(fx);
           const localV = fz - Math.floor(fz);
           const dc = Math.hypot(localU - 0.5, localV - 0.5);
-          if (dc < 0.36) {
-            h -= 0.22 * (1 - dc / 0.36);
-            cr *= 0.64; cg *= 0.62; cb *= 0.60;
+          const fall = Math.max(0, Math.min(1, 1 - dc / 0.48));
+          const sm = fall * fall * (3 - 2 * fall);
+          if (sm > 0.01) {
+            h -= 0.18 * sm;
+            const darken = 1.0 - 0.28 * sm;
+            cr *= darken; cg *= darken; cb *= darken;
           } else {
-            h += 0.08;
-            cr = cr * 0.55 + pal.dirt[0] * 0.45;
-            cg = cg * 0.55 + pal.dirt[1] * 0.45;
-            cb = cb * 0.55 + pal.dirt[2] * 0.45;
+            const rimFall = Math.max(0, Math.min(1, 1 - Math.abs(dc - 0.52) / 0.18));
+            h += 0.045 * rimFall;
+            const blend = 0.22 * rimFall;
+            cr = cr * (1 - blend) + pal.dirt[0] * blend;
+            cg = cg * (1 - blend) + pal.dirt[1] * blend;
+            cb = cb * (1 - blend) + pal.dirt[2] * blend;
           }
         }
         if (hasTrench && !isEdgeX && !isEdgeZ) {
@@ -1349,24 +1330,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const mapW = W * S;
   const mapH = H * S;
   const isBakhmutLike = state.scenarioId === 'bakhmut' || state.scenarioId === 'avdiivka' || state.scenarioId === 'mariupol';
-  const nearPad = isOpenSector ? 28 : 26;
-  const midPad = isOpenSector ? 115 : 105;
-  const pad = isOpenSector ? 380 : 360;
+  const nearPad = isOpenSector ? 32 : 30;
+  const midPad = isOpenSector ? 140 : 130;
+  const pad = isOpenSector ? 540 : 520;
   const hCol = isOpenSector
     ? shadeCol(pal.grass, 0.95)
     : isBakhmutLike
-      ? [pal.grass[0] * 0.62 + 0.068, pal.grass[1] * 0.64 + 0.076, pal.grass[2] * 0.68 + 0.086]
+      ? [0.195, 0.210, 0.228]
       : shadeCol(pal.grass, 0.84);
   const midCol = isOpenSector
     ? shadeCol(pal.grass, 0.88)
     : isBakhmutLike
-      ? [0.168, 0.188, 0.212]
+      ? [0.180, 0.198, 0.220]
       : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
     ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
     : [0.178, 0.202, 0.228]; // Matches Bakhmut urban atmospheric haze fogCol seamlessly!
-  const nearY = isOpenSector ? 0.02 : -0.04;
-  const skirtY = isOpenSector ? -0.12 : -0.18;
+  const nearY = isOpenSector ? 0.02 : -0.02;
+  const skirtY = isOpenSector ? -0.10 : -0.14;
   // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
   const addUpwardQuad = (p0, p1, p2, p3, col, spec, heat) => {
     const ux = p1[0] - p0[0], uz = p1[2] - p0[2];
@@ -2092,35 +2073,31 @@ export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0, scenarioId = '
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
-  const iff = isPlayer ? [0.10, 0.90, 1.0] : [1.0, 0.16, 0.18];
+  const iff = isPlayer ? [0.16, 0.64, 0.72] : [0.76, 0.22, 0.24];
   const netCol = [0.17, 0.22, 0.14];
   const bagCol = [0.31, 0.30, 0.24];
-  // RC4.8: High-contrast dark slate rooftop firing deck + crisp faction accent rim so infantry silhouettes pop sharply off light/grey roofs!
+  // Subtle low-profile rooftop parapet pad with muted faction rim (zero neon glare!)
   if (!isRuins) {
-    const padCol = [0.08, 0.09, 0.11];
-    mb.addBox(0.0, 0.012, 0.0, 0.88, 0.024, 0.78, padCol, { topCol: padCol, spec: 0.05 });
-    mb.addBox(0.0, 0.022, -0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox(0.0, 0.022,  0.40, 0.92, 0.026, 0.048, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox(-0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
-    mb.addBox( 0.44, 0.022, 0.0, 0.048, 0.026, 0.76, iff, { spec: 0.55, heat: 0.96 });
+    const padCol = [0.11, 0.12, 0.13];
+    mb.addBox(0.0, 0.010, 0.0, 0.84, 0.018, 0.74, padCol, { topCol: padCol, spec: 0.05 });
+    mb.addBox(0.0, 0.016, -0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox(0.0, 0.016,  0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox(-0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
+    mb.addBox( 0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
   }
   // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
-  mb.addSandbagRow(-0.19, 0.0, 0.13, 0.19, 0.13, 4, 2, bagCol, 0.022);
-  mb.addSandbagRow(-0.19, 0.0, -0.12, -0.19, 0.12, 3, 2, bagCol, 0.021);
-  const canopyH = isRuins ? 0.14 : 0.16;
+  mb.addSandbagRow(-0.24, 0.0, 0.26, 0.24, 0.26, 5, 2, bagCol, 0.024);
+  mb.addSandbagRow(-0.22, 0.0, -0.14, -0.22, 0.18, 3, 2, bagCol, 0.021);
+  const canopyH = isRuins ? 0.14 : 0.15;
   for (const [px, pz] of [[-0.17, -0.11], [0.17, -0.11], [-0.17, 0.11], [0.17, 0.11]]) {
-    mb.addCylinder(px, canopyH * 0.5, pz, 0.009, 0.009, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
+    mb.addCylinder(px, canopyH * 0.5, pz, 0.008, 0.008, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
   }
   // Naturally sagging two-plane dark-olive camouflage net over firing slit
-  mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.12 });
-  mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.12 });
-  // Twin LMG barrels poking slightly across front sandbags
-  mb.addCylinder(-0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
-  mb.addCylinder( 0.09, 0.075, 0.17, 0.009, 0.011, 0.16, 'z', 5, [0.14, 0.16, 0.18], { spec: 0.45, heat: 0.72 });
-  // Compact mast, faction pennant & glowing tactical roof beacon tucked inside footprint
-  mb.addCylinder(0.14, 0.26, -0.10, 0.010, 0.012, 0.52, 'y', 5, [0.46, 0.48, 0.50]);
-  mb.addBox(0.03, 0.45, -0.10, 0.24, 0.13, 0.020, iff, { spec: 0.35, heat: 0.92 });
-  mb.addCylinder(0.14, 0.55, -0.10, 0.038, 0.030, 0.088, 'y', 6, iff, { spec: 0.75, heat: 0.98 });
+  mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.10 });
+  mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.10 });
+  // Compact mast & muted faction pennant tucked inside footprint
+  mb.addCylinder(0.14, 0.22, -0.10, 0.009, 0.011, 0.44, 'y', 5, [0.42, 0.44, 0.46]);
+  mb.addBox(0.05, 0.38, -0.10, 0.18, 0.10, 0.016, iff, { spec: 0.28, heat: 0.42 });
   return mb.build();
 }
 
@@ -2390,30 +2367,43 @@ export function buildEntrenchedParapet3D() {
  */
 export function buildStrongholdFoundationPerimeter3D(side = 'neutral') {
   const mb = new MeshBuilder3D();
+  // Muted tactical foundation perimeter (reduced thickness & saturation so building architecture stays clean)
   const col = side === 'ally'
-    ? [0.08, 0.90, 1.0]
+    ? [0.16, 0.68, 0.68]
     : side === 'enemy'
-      ? [1.0, 0.16, 0.18]
-      : [0.68, 0.46, 0.16];
+      ? [0.78, 0.24, 0.24]
+      : [0.48, 0.38, 0.20];
   const isOccupied = side === 'ally' || side === 'enemy';
-  const span = isOccupied ? 1.74 : 1.66;
+  const span = isOccupied ? 1.72 : 1.64;
   const half = span * 0.5;
-  const thick = isOccupied ? 0.112 : 0.038;
-  const h = isOccupied ? 0.068 : 0.024;
-  const y = h * 0.5 + 0.012;
-  const heat = isOccupied ? 0.98 : 0.42;
+  const thick = isOccupied ? 0.056 : 0.022;
+  const h = isOccupied ? 0.030 : 0.014;
+  const y = h * 0.5 + 0.010;
+  const heat = isOccupied ? 0.42 : 0.16;
 
-  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.65, heat });
-  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.65, heat });
-  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
-  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.65, heat });
+  if (side === 'ally') {
+    const dark = [0.04, 0.06, 0.09];
+    const dSpan = span + 0.04;
+    const dHalf = dSpan * 0.5;
+    const dThick = thick + 0.028;
+    const dY = 0.014;
+    mb.addBox(0, dY, -dHalf, dSpan + dThick, 0.020, dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox(0, dY,  dHalf, dSpan + dThick, 0.020, dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox(-dHalf, dY, 0, dThick, 0.020, dSpan - dThick, dark, { spec: 0.12, heat: 0.0 });
+    mb.addBox( dHalf, dY, 0, dThick, 0.020, dSpan - dThick, dark, { spec: 0.12, heat: 0.0 });
+  }
+
+  mb.addBox(0, y, -half, span + thick, h, thick, col, { spec: 0.35, heat });
+  mb.addBox(0, y,  half, span + thick, h, thick, col, { spec: 0.35, heat });
+  mb.addBox(-half, y, 0, thick, h, span - thick, col, { spec: 0.35, heat });
+  mb.addBox( half, y, 0, thick, h, span - thick, col, { spec: 0.35, heat });
 
   if (isOccupied) {
-    // RC4.8: Bold raised tactical corner pylons around occupied garrison foundation & rooftop
-    const ch = 0.135;
-    const cw = 0.145;
+    // Slim low-profile corner markers
+    const ch = 0.052;
+    const cw = 0.066;
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      mb.addBox(sx * half, ch * 0.5 + 0.012, sz * half, cw, ch, cw, col, { spec: 0.72, heat: 1.0 });
+      mb.addBox(sx * half, ch * 0.5 + 0.010, sz * half, cw, ch, cw, col, { spec: 0.40, heat: 0.46 });
     }
   }
   return mb.build();
@@ -2428,7 +2418,7 @@ export function buildStrongholdFoundationPerimeter3D(side = 'neutral') {
 export function buildStrongholdRoofBeacon3D(side = 'neutral') {
   const mb = new MeshBuilder3D();
   const col = side === 'ally'
-    ? [0.14, 0.92, 0.74]
+    ? [0.10, 0.98, 0.92]
     : side === 'enemy'
       ? [0.98, 0.22, 0.24]
       : [0.68, 0.46, 0.16];

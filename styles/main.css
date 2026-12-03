@@ -1270,6 +1270,7 @@ button, select {
 }
 
 .hq-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1280,36 +1281,302 @@ button, select {
   background: var(--bg-card);
   color: var(--text);
   cursor: pointer;
+  pointer-events: auto;
   text-align: left;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+.hq-btn *,
+.hq-btn::before,
+.hq-btn::after,
+.hq-turn1-badge,
+.hq-turn1-badge::before,
+.hq-turn1-badge::after {
+  pointer-events: none !important;
 }
 
 .hq-btn:hover:not(:disabled) {
-  border-color: var(--cyan);
-  background: var(--bg-elevated);
+  border-color: rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(46, 36, 14, 0.95), rgba(22, 18, 10, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.36), inset 0 0 10px rgba(250, 204, 21, 0.14) !important;
 }
 
-.hq-btn.armed {
-  border-color: var(--amber);
-  background: rgba(224, 168, 54, 0.18);
-  box-shadow: 0 0 12px var(--amber-glow);
+.hq-btn:hover:not(:disabled) .hq-btn-name {
+  color: #fef08a !important;
 }
 
-@keyframes hqReadyPulse {
-  0%, 100% {
-    border-color: rgba(56, 189, 248, 0.72);
-    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22), inset 0 0 8px rgba(56, 189, 248, 0.08);
+/* Clear permanent golden frame & soft warm glow for ALL ready HQ abilities (Artillery, Cruise Missile, Spy Satellite) */
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
+  border: 2px solid rgba(250, 204, 21, 0.84) !important;
+  background: linear-gradient(180deg, rgba(42, 34, 14, 0.94), rgba(18, 15, 9, 0.97)) !important;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
+  animation: none;
+}
+
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
+  color: #fde68a !important;
+  text-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
+}
+
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-hotkey-badge {
+  color: #fde68a !important;
+  border-color: rgba(250, 204, 21, 0.62) !important;
+  background: rgba(38, 29, 8, 0.94) !important;
+}
+
+.hq-btn.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
+  border-color: #fde047 !important;
+  background: linear-gradient(180deg, rgba(56, 44, 15, 0.96), rgba(24, 19, 10, 0.98)) !important;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.46), inset 0 0 10px rgba(250, 204, 21, 0.18) !important;
+}
+
+/* Turn-1 Spy Satellite prominence: crisp running golden perimeter beam (no blinking pulse!) + "1-Й ХОД • РАЗВЕДКА" badge */
+.hq-btn.hq-turn1-pulse:not(:disabled),
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1.5px solid rgba(250, 204, 21, 0.72) !important;
+  background: linear-gradient(180deg, rgba(44, 34, 12, 0.96), rgba(20, 16, 9, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
+  animation: none !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled) > *,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled) > * {
+  position: relative;
+  z-index: 2;
+  pointer-events: none !important;
+}
+
+/* Bright golden runner beam orbiting the perimeter of the Turn-1 Spy Satellite card */
+.hq-btn.hq-turn1-pulse:not(:disabled)::before,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 250deg,
+    rgba(250, 204, 21, 0.35) 275deg,
+    #facc15 305deg,
+    #fef9c3 330deg,
+    #fde047 348deg,
+    transparent 360deg
+  );
+  z-index: 0;
+  pointer-events: none !important;
+  will-change: transform;
+  animation: satGoldOrbit 2.1s linear infinite;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled)::after,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(36, 28, 11, 0.96), rgba(16, 13, 8, 0.98));
+  z-index: 1;
+  pointer-events: none !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled):hover,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled):hover {
+  border-color: #fef08a !important;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.58), inset 0 0 12px rgba(250, 204, 21, 0.22) !important;
+}
+
+.hq-btn.hq-turn1-pulse:not(:disabled):hover::after,
+#hq-btn-hq_satellite.hq-turn1-pulse:not(:disabled):hover::after {
+  background: linear-gradient(180deg, rgba(50, 38, 13, 0.97), rgba(22, 17, 9, 0.99));
+}
+
+.hq-btn.hq-turn1-pulse .hq-btn-name {
+  color: #fef08a !important;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.34);
+}
+
+.hq-turn1-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  margin-bottom: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #facc15, #f59e0b);
+  color: #0b1118;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.42);
+}
+
+/* Crisp golden frame & warm glow strictly while ANY HQ ability is armed or actively executing! */
+.hq-btn.armed,
+.hq-btn.hq-executing,
+.hq-btn.hq-executing:disabled {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  opacity: 1 !important;
+  filter: none !important;
+  border: 1.5px solid rgba(250, 204, 21, 0.92) !important;
+  background: linear-gradient(180deg, rgba(48, 37, 12, 0.96), rgba(22, 17, 9, 0.98)) !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.16) !important;
+  animation: none;
+}
+
+.hq-btn.armed > *,
+.hq-btn.hq-executing > * {
+  position: relative;
+  z-index: 2;
+}
+
+.hq-btn.armed .hq-btn-name,
+.hq-btn.hq-executing .hq-btn-name {
+  color: #ffe875 !important;
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.36);
+}
+
+.hq-btn.armed .hq-hotkey-badge,
+.hq-btn.hq-executing .hq-hotkey-badge {
+  color: #ffe875 !important;
+  border-color: rgba(255, 215, 0, 0.72) !important;
+  background: rgba(40, 30, 8, 0.96) !important;
+}
+
+.hq-btn.armed .hq-btn-sub,
+.hq-btn.hq-executing .hq-btn-sub {
+  color: #fde68a !important;
+}
+
+@keyframes satGoldOrbit {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
   }
-  50% {
-    border-color: rgba(250, 204, 21, 0.82);
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.30), inset 0 0 12px rgba(250, 204, 21, 0.10);
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 
-.hq-btn.hq-ready:not(:disabled):not(.armed) {
-  border-color: rgba(56, 189, 248, 0.78);
-  background: linear-gradient(180deg, rgba(16, 36, 52, 0.94), rgba(11, 22, 34, 0.96));
-  animation: hqReadyPulse 2.8s ease-in-out infinite;
+@keyframes satGoldSheen {
+  0% {
+    transform: translate3d(-145%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.95;
+  }
+  52% {
+    transform: translate3d(245%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(245%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+/* Unified golden ready styling applies cleanly to Spy Satellite on Turn 2+ as well */
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid rgba(250, 204, 21, 0.84) !important;
+  background: linear-gradient(180deg, rgba(42, 34, 14, 0.94), rgba(18, 15, 9, 0.97)) !important;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.34), inset 0 0 8px rgba(250, 204, 21, 0.14) !important;
+  animation: none;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse):hover {
+  border-color: #fde047 !important;
+  background: linear-gradient(180deg, rgba(56, 44, 15, 0.96), rgba(24, 19, 10, 0.98)) !important;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.46), inset 0 0 10px rgba(250, 204, 21, 0.18) !important;
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-btn-name {
+  color: #fde68a !important;
+  text-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
+}
+
+#hq-btn-hq_satellite.hq-ready:not(:disabled):not(.armed):not(.hq-executing):not(.hq-turn1-pulse) .hq-hotkey-badge {
+  color: #fde68a !important;
+  border-color: rgba(250, 204, 21, 0.62) !important;
+  background: rgba(38, 29, 8, 0.94) !important;
+}
+
+#hq-btn-hq_satellite.armed:not(:disabled),
+#hq-btn-hq_satellite.hq-executing {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-color: rgba(255, 215, 0, 0.85);
+  background: linear-gradient(180deg, rgba(46, 36, 12, 0.95), rgba(20, 17, 10, 0.98));
+  box-shadow: 0 0 12px rgba(255, 215, 0, 0.30), inset 0 0 8px rgba(255, 215, 0, 0.12);
+  animation: none;
+}
+
+#hq-btn-hq_satellite.armed:not(:disabled) > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Running golden contour beam ONLY while Spy Satellite targeting is actively armed by player */
+#hq-btn-hq_satellite.armed:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 268deg,
+    rgba(255, 215, 0, 0.32) 288deg,
+    #ffe866 322deg,
+    #fff7c2 338deg,
+    #ffd700 352deg,
+    transparent 360deg
+  );
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+  animation: satGoldOrbit 2.4s linear infinite;
+}
+
+#hq-btn-hq_satellite.armed:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      108deg,
+      rgba(255, 215, 0, 0) 0%,
+      rgba(255, 215, 0, 0) 36%,
+      rgba(255, 238, 130, 0.36) 50%,
+      rgba(255, 215, 0, 0) 64%,
+      rgba(255, 215, 0, 0) 100%
+    ),
+    linear-gradient(180deg, rgba(34, 28, 12, 0.96), rgba(16, 14, 10, 0.98));
+  background-repeat: no-repeat;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#hq-btn-hq_satellite.armed:not(:disabled) .hq-btn-name {
+  color: #ffe875;
+  text-shadow: 0 0 8px rgba(255, 215, 0, 0.34);
+}
+
+#hq-btn-hq_satellite.armed:not(:disabled) .hq-hotkey-badge {
+  color: #ffe875;
+  border-color: rgba(255, 215, 0, 0.68);
+  background: rgba(38, 29, 8, 0.95);
 }
 
 .hq-btn-title-wrap {
@@ -1709,8 +1976,14 @@ button, select {
 }
 
 .roster-row.sel {
-  border-color: var(--amber);
-  background: rgba(224, 168, 54, 0.14);
+  border: 1.5px solid #facc15 !important;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.24), rgba(224, 168, 54, 0.10)) !important;
+  box-shadow: inset 3px 0 0 #facc15, 0 0 10px rgba(250, 204, 21, 0.22);
+}
+
+.roster-row.sel .roster-name {
+  color: #fef08a !important;
+  font-weight: 800 !important;
 }
 
 .roster-row.dead {
@@ -2961,6 +3234,7 @@ button, select {
 .cl-item.jam { border-left-color: #a855f7; color: #e9d5ff; }
 .cl-item.intercept { border-left-color: #38bdf8; color: #bae6fd; }
 .cl-item.collapse { border-left-color: #94a3b8; color: #e2e8f0; }
+.cl-item.vet { border-left-color: #fbbf24; color: #fef08a; background: rgba(251, 191, 36, 0.08); }
 
 .cl-turn {
   font-family: var(--font-mono);
@@ -6942,17 +7216,29 @@ button, select {
   position: absolute;
   bottom: 184px;
   left: 16px;
-  z-index: 42;
+  z-index: 52;
   display: inline-flex;
   align-items: center;
   gap: 10px;
   max-width: min(640px, calc(100% - 260px));
   padding: 9px 14px;
   border-radius: 7px;
-  background: rgba(9, 14, 21, 0.92);
-  border: 1.5px solid rgba(226, 160, 40, 0.65);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
-  pointer-events: none;
+  background: rgba(9, 14, 21, 0.95);
+  border: 1.5px solid rgba(226, 160, 40, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
+  pointer-events: none !important;
+}
+#radio-comms-banner *,
+#tile-telemetry,
+#tile-telemetry *,
+#hover-warning,
+#praise-toast,
+#turn-banner,
+#turn-summary,
+#turn-summary *,
+.unit-badge-overlay,
+.map-label-overlay {
+  pointer-events: none !important;
 }
 .rc-wave {
   display: inline-flex;
@@ -6988,6 +7274,109 @@ button, select {
   font-weight: 600;
   color: #f1f5f9;
   line-height: 1.3;
+}
+#radio-comms-banner.radio-lost {
+  background: rgba(34, 8, 10, 0.96);
+  border-color: rgba(239, 68, 68, 0.92);
+  box-shadow: 0 10px 28px rgba(127, 29, 29, 0.55);
+}
+#radio-comms-banner.radio-lost .rc-wave i {
+  background: #ef4444;
+  animation: none;
+  height: 4px !important;
+  opacity: 0.72;
+}
+#radio-comms-banner.radio-lost .rc-callsign {
+  color: #f87171;
+}
+#radio-comms-banner.radio-lost .rc-text {
+  color: #fecaca;
+}
+#radio-comms-banner.radio-crit {
+  background: rgba(28, 13, 8, 0.96);
+  border-color: rgba(249, 115, 22, 0.88);
+}
+#radio-comms-banner.radio-crit .rc-wave i {
+  background: #fb923c;
+}
+#radio-comms-banner.radio-crit .rc-callsign {
+  color: #fb923c;
+}
+#radio-comms-banner.radio-vet {
+  background: rgba(20, 18, 8, 0.96);
+  border-color: rgba(250, 204, 21, 0.92);
+  box-shadow: 0 10px 28px rgba(161, 98, 7, 0.42);
+}
+#radio-comms-banner.radio-vet .rc-wave i {
+  background: #facc15;
+}
+#radio-comms-banner.radio-vet .rc-callsign {
+  color: #fde047;
+}
+.roster-callsign {
+  color: #fbbf24;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.roster-row.dead .roster-callsign {
+  color: #fca5a5;
+}
+.roster-vet-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #1c1404;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.45);
+}
+.roster-kills-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fecaca;
+  background: rgba(153, 27, 27, 0.48);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+}
+.insp-callsign {
+  color: #fbbf24;
+  font-weight: 800;
+}
+.insp-vet-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  color: #1c1404;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.4);
+}
+.ttx-vet-banner {
+  margin-bottom: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fef08a;
+  background: rgba(234, 179, 8, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.42);
 }
 
 /* ═══ PHASE 6: 3-STAGE OPERATION PILL & SISTER-TEST (>= 18px) CLARITY ═══ */
@@ -10798,20 +11187,6 @@ button, select {
   text-decoration: line-through;
 }
 
-.init-compact-current {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(56, 189, 248, 0.32);
-  color: #f1f5f9;
-  font-size: 11.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
 /* Enhanced Bottom Unit Status Strip with AP segments & Ammo/Battery pill */
 #center-ability-bar .cbar-action-prompt {
   display: inline-flex !important;
@@ -10839,6 +11214,12 @@ button, select {
 .cbar-stat-ap {
   border-color: rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
+}
+
+.cbar-stat-pill.cbar-stat-stealth {
+  background: rgba(6, 56, 32, 0.92);
+  border-color: rgba(74, 222, 128, 0.72);
+  color: #bbf7d0;
 }
 
 .cbar-ap-segs {
@@ -11030,14 +11411,6 @@ button, select {
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.48);
 }
 
-#initiative-strip .init-compact-current {
-  padding: 2px 8px;
-  font-size: 11.5px;
-  color: #f8fafc;
-  background: rgba(15, 25, 42, 0.94);
-  border-color: rgba(56, 189, 248, 0.44);
-}
-
 #initiative-strip .init-next-tact-btn {
   padding: 3px 9px !important;
   font-size: 11px !important;
@@ -11085,4 +11458,155 @@ button, select {
   padding: 6px 14px !important;
   font-size: 13px !important;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72) !important;
+}
+
+/* ── Non-Blocking 3D Shot & Recon PiP Window ── */
+#demo3d-pip-wrap.demo3d-pip-wrap {
+  position: absolute;
+  right: 16px;
+  bottom: 96px;
+  width: clamp(320px, 32vw, 520px);
+  z-index: 54;
+  display: flex;
+  flex-direction: column;
+  background: #070a0e;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  border-radius: 3px;
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.84),
+    0 0 0 1px rgba(6, 9, 13, 0.96),
+    inset 0 1px 0 rgba(226, 232, 240, 0.09);
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  opacity: 1;
+  transition: opacity 220ms ease;
+}
+
+#demo3d-pip-wrap.demo3d-pip-wrap.hidden {
+  display: none;
+}
+
+#demo3d-pip-wrap.demo3d-pip-wrap.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#demo3d-pip-wrap.demo3d-pip-wrap.is-jammed {
+  border-color: rgba(224, 96, 85, 0.82);
+}
+
+.demo3d-pip-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  background: linear-gradient(180deg, rgba(16, 21, 28, 0.98), rgba(9, 12, 17, 0.98));
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+@keyframes demo3dRecPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.demo3d-pip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #dc2626;
+  box-shadow: 0 0 6px rgba(220, 38, 38, 0.78);
+  flex-shrink: 0;
+  animation: demo3dRecPulse 1.15s ease-in-out infinite;
+}
+
+.demo3d-pip-title {
+  font-weight: 700;
+  color: #e2e8f0;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo3d-pip-badge {
+  padding: 1px 5px;
+  border-radius: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(217, 159, 63, 0.16);
+  color: #e6c67c;
+  border: 1px solid rgba(217, 159, 63, 0.42);
+  flex-shrink: 0;
+}
+
+.demo3d-pip-badge.is-kill {
+  background: rgba(205, 72, 62, 0.24);
+  color: #f4b2aa;
+  border-color: rgba(220, 92, 82, 0.62);
+}
+
+.demo3d-pip-badge.is-jam {
+  background: rgba(205, 72, 62, 0.28);
+  color: #f4a49c;
+  border-color: rgba(220, 92, 82, 0.72);
+}
+
+.demo3d-pip-skip {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #94a3b8;
+  letter-spacing: 0.03em;
+  opacity: 0.88;
+  white-space: nowrap;
+}
+
+.demo3d-pip-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #06080b;
+  overflow: hidden;
+}
+
+.demo3d-pip-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.62), inset 0 0 0 1px rgba(203, 213, 225, 0.08);
+}
+
+#demo3d-pip-canvas,
+#demo3d-pip-optic {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#demo3d-pip-optic {
+  pointer-events: none;
+  z-index: 2;
+}
+
+.demo3d-pip-progress {
+  width: 100%;
+  height: 2px;
+  background: rgba(12, 16, 22, 0.96);
+}
+
+.demo3d-pip-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #b88332, #d9aa52);
+  transition: width 60ms linear;
 }

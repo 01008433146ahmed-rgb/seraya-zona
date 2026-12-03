@@ -3354,21 +3354,6 @@ export class UIManager {
     }
     strip.appendChild(pipsWrap);
 
-    const activeStep = model.steps.find((st) => st.num === model.currentTact) || model.steps[0];
-    if (activeStep) {
-      const rawStepTitle = t(lang, activeStep.shortKey).replace(/^\d+\.\s*/, '');
-      const curLabel = document.createElement('div');
-      curLabel.className = 'init-compact-current';
-      curLabel.id = 'init-compact-phase';
-      const countBadge = activeStep.num === 5
-        ? `<span class="init-tact-badge rear">${uiState.rearSupplyAuto === true ? 'AUTO' : 'STOP'}</span>`
-        : activeStep.totalCount > 0
-          ? `<span class="init-tact-badge">${activeStep.readyCount}/${activeStep.totalCount}</span>`
-          : '';
-      curLabel.innerHTML = `<span class="init-compact-title">${t(lang, 'tact.compact_phase', { cur: activeStep.num, total: model.steps.length, name: rawStepTitle })}</span>${countBadge}`;
-      strip.appendChild(curLabel);
-    }
-
     if (isPlayerTurn && !uiState.autoBattleActive && model.currentTact <= 4) {
       const selUnit = getSelectedUnit(state);
       const selDef = selUnit ? getUnitType(selUnit.typeId) : null;
@@ -3462,6 +3447,7 @@ export class UIManager {
       const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
       const cost = getHqOrderCost(def.id);
       const armed = state.activeActionMode === def.actionMode;
+      const executing = uiState?.executingHqId === def.id;
       const lowBudget = hommHq.supplyPoints < cost;
       const canUse =
         commsOnline &&
@@ -3489,15 +3475,28 @@ export class UIManager {
         statusText = t(lang, 'hq.ready', { charges: slot.charges });
       }
 
-      const isReady = Boolean(canUse && !armed && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const isReady = Boolean(canUse && !armed && !executing && slot.charges > 0 && (slot.cooldownLeft || 0) === 0);
+      const turn1SatCta = Boolean(
+        (state.turn || 1) === 1 &&
+        def.id === 'hq_satellite' &&
+        isReady &&
+        hommHq.ordersLeft >= 1 &&
+        (slot.cooldownLeft || 0) === 0
+      );
       const hk = HQ_HOTKEYS[def.id] || '';
       btn.disabled = !canUse && !armed;
       btn.classList.toggle('armed', armed);
+      btn.classList.toggle('hq-executing', executing);
       btn.classList.toggle('hq-ready', isReady);
+      btn.classList.toggle('hq-turn1-pulse', turn1SatCta);
       btn.classList.remove('hq-tact-locked');
       btn.dataset.hotkey = hk;
       btn.title = t(lang, `hq.${def.id}.tooltip`);
-      btn.innerHTML = `
+      const turn1BadgeHtml = turn1SatCta
+        ? `<div class="hq-turn1-badge">${t(lang, 'hq.turn1_recon_badge')}</div>`
+        : '';
+      const nextBtnHtml = `
+        ${turn1BadgeHtml}
         <div class="hq-btn-top">
           <span class="hq-btn-title-wrap">${hk ? `<kbd class="hq-hotkey-badge ${isReady ? 'ready' : ''}">${hk}</kbd>` : ''}<span class="hq-btn-name">${t(lang, def.nameKey)}</span></span>
           <span class="hq-cost-tag ${lowBudget ? 'insufficient' : ''}">${t(lang, 'homm.hq_cost_tag', { cost })}</span>
@@ -3505,6 +3504,10 @@ export class UIManager {
         <div class="hq-btn-sub" style="${subColor ? `color:${subColor}` : ''}">${statusText}</div>
         <div class="hq-btn-desc">${t(lang, def.descKey)}</div>
       `;
+      if (btn._lastHqHtml !== nextBtnHtml) {
+        btn.innerHTML = nextBtnHtml;
+        btn._lastHqHtml = nextBtnHtml;
+      }
     }
   }
 
@@ -3548,9 +3551,15 @@ export class UIManager {
     };
     const bonusKey = tDef.bonusKey || bonusKeyMap[tile.type] || null;
 
-    // Quietly update bottom #hint-text (preserving #hint-bar children!) with hovered terrain & cover
+    // Quietly update bottom #hint-text (preserving #hint-bar children!) with hovered terrain, cover & fire-zone count
     const covTxt = bonusKey ? t(lang, bonusKey) : t(lang, 'hud.cover', { pct: Math.round(tDef.cover * 100) });
-    this._hoverTileHintText = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt} • ${t(lang, 'hud.hint_alt_tile')}`;
+    const fanCount = Array.isArray(uiState?.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan.length : 0;
+    const owCount = Array.isArray(uiState?.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats.length : 0;
+    const threatZoneCount = fanCount > 0 ? fanCount : owCount;
+    const fireZonesHint = threatZoneCount > 0 && (uiState?.hoverReachableMove || uiState?.hoveredEnemy)
+      ? ` • ${t(lang, 'hud.fire_zones_count', { count: threatZoneCount })}`
+      : '';
+    this._hoverTileHintText = `[${hover.x},${hover.y}] ${t(lang, tDef.nameKey)} • ${covTxt}${fireZonesHint} • ${t(lang, 'hud.hint_alt_tile')}`;
     const hintTextEl = this._el('hint-text');
     if (hintTextEl) {
       hintTextEl.textContent = this._hoverTileHintText;
@@ -3588,6 +3597,9 @@ export class UIManager {
         parts.push(`<span class="tag tag-amber">${t(lang, 'supply.out_hover')}</span>`);
       }
       if (s.bogRisk || s.mudRisk) parts.push(`<span class="tag tag-amber">${t(lang, 'combat.mud_bog_risk')}</span>`);
+      if (threatZoneCount > 0) {
+        parts.push(`<span class="tag tag-red">${t(lang, 'hud.fire_zones_count', { count: threatZoneCount })}</span>`);
+      }
       parts.push(`<span class="tag ${s.safe ? 'tag-green' : 'tag-red'}">${t(lang, s.safe ? 'combat.safe' : 'combat.danger')}</span>`);
     }
     el.innerHTML = `<div class="tt-main-line">${parts.join(' ')}</div>${extraHtml}`;
@@ -3774,12 +3786,32 @@ export class UIManager {
     } else if (u.maxBattery != null && u.maxBattery > 0) {
       miniParts.push(`${lang === 'en' ? 'BAT' : 'Заряд'} ${u.battery ?? 0}/${u.maxBattery}`);
     }
+    const isForestStealthMini = Boolean(
+      u.inForestStealth ||
+      (curTile?.type === 'forest' && !curTile?.felledTrees && u.concealedFor?.[u.team === 'player' ? 'enemy' : 'player'] === true)
+    );
+    if (isForestStealthMini) {
+      miniParts.push(t(lang, 'pill.forest_stealth'));
+    }
+    const killsCount = u.kills || 0;
+    const isVeteran = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+    if (u.team === 'player' && !def.staticObj) {
+      miniParts.push(t(lang, 'squad.kills_short', { count: killsCount }));
+    }
+    const csRaw = u.callsignKey
+      ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
+      : '';
+    const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
+    const csHtml = csQuoted ? `<span class="insp-callsign">${csQuoted}</span> ` : '';
+    const vetBadgeHtml = isVeteran
+      ? ` <span class="insp-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★ ${t(lang, 'squad.veteran_badge')}</span>`
+      : '';
 
     box.innerHTML = `
       <div class="ttx-head-row">
         <canvas class="ttx-thumb" width="34" height="26"></canvas>
         <div class="ttx-unit-meta">
-          <div class="ttx-unit-name">${t(lang, def.nameKey)}</div>
+          <div class="ttx-unit-name">${csHtml}${t(lang, def.nameKey)}${vetBadgeHtml}</div>
           <div class="ttx-unit-mini">${miniParts.join(' · ')}</div>
         </div>
         <button type="button" class="btn-toggle-ttx${this._ttxOpen ? ' is-open' : ''}" id="btn-toggle-ttx" aria-expanded="${this._ttxOpen ? 'true' : 'false'}">${t(lang, 'hud.ttx_btn')}</button>
@@ -3811,11 +3843,15 @@ export class UIManager {
           : (u.maxBattery != null && u.maxBattery > 0
               ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
               : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
+        const vetDrawerBanner = isVeteran
+          ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
+          : '';
         drawer.innerHTML = `
           <div class="ttx-drawer-title">
-            <span>${t(lang, def.nameKey)}</span>
+            <span>${csHtml}${t(lang, def.nameKey)}</span>
             <button type="button" class="btn btn-sm" id="btn-close-ttx" style="padding:1px 6px;font-size:11px">×</button>
           </div>
+          ${vetDrawerBanner}
           <div class="ttx-grid">
             <div class="ttx-cell"><span>HP</span><strong>${u.hp}/${u.maxHp}</strong></div>
             <div class="ttx-cell"><span>${apShort}</span><strong>${apCur}/${apMax}</strong></div>
@@ -3823,6 +3859,7 @@ export class UIManager {
             <div class="ttx-cell"><span>${t(lang, 'hud.stat_dmg_plain')}</span><strong>${dmgStr}</strong></div>
             <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
             ${extraCell}
+            <div class="ttx-cell"><span>${t(lang, 'squad.kills_label')}</span><strong>${killsCount}</strong></div>
           </div>
         `;
         drawer.classList.remove('hidden');
@@ -4135,6 +4172,18 @@ export class UIManager {
               batSpan.textContent = `${batShort} ${u.battery ?? 0}/${u.maxBattery}`;
               promptEl.appendChild(batSpan);
             }
+            const curUnitTile = getTile(state, u.x, u.y);
+            const isInForestStealth = Boolean(
+              u.inForestStealth ||
+              (curUnitTile?.type === 'forest' && !curUnitTile?.felledTrees && u.concealedFor?.enemy === true)
+            );
+            if (isInForestStealth) {
+              const stealthSpan = document.createElement('span');
+              stealthSpan.id = 'cbar-stealth-pill';
+              stealthSpan.className = 'cbar-stat-pill cbar-stat-stealth';
+              stealthSpan.textContent = t(lang, 'cbar.forest_stealth');
+              promptEl.append(document.createTextNode(' '), stealthSpan);
+            }
             if (isTraining) {
               const sepSpan = document.createElement('span');
               sepSpan.className = 'cbar-prompt-sep';
@@ -4269,6 +4318,7 @@ export class UIManager {
       ...playerUnits.filter((u) => u.alive && u.typeId === 'supply_truck'),
       ...playerUnits.filter((u) => !u.alive)
     ];
+    let selectedRowEl = null;
     for (const u of orderedPlayer) {
       const def = getUnitType(u.typeId);
       if (!def) continue;
@@ -4277,18 +4327,34 @@ export class UIManager {
       const apMax = u.maxAp ?? def.ap ?? 0;
       const isSupplyAuto = u.alive && u.typeId === 'supply_truck';
       const isZeroAp = u.alive && !def.staticObj && !isSupplyAuto && apCur <= 0;
+      const isSelectedRow = u.uid === state.selectedUnitId;
       const row = document.createElement('div');
+      row.dataset.uid = String(u.uid);
       row.className =
         'roster-row' +
-        (u.uid === state.selectedUnitId ? ' sel' : '') +
+        (isSelectedRow ? ' sel' : '') +
         (isRec ? ' guide-rec' : '') +
         (isZeroAp ? ' ap-zero' : '') +
         (isSupplyAuto ? ' roster-auto-row' : '') +
         (u.alive ? '' : ' dead');
+      if (isSelectedRow) selectedRowEl = row;
       const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
       const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
+      const csRaw = u.callsignKey
+        ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
+        : '';
+      const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
+      const csSpan = csQuoted ? `<span class="roster-callsign">${csQuoted}</span> ` : '';
+      const killsCount = u.kills || 0;
+      const isVet = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+      const vetPill = isVet
+        ? `<span class="roster-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★${t(lang, 'squad.veteran_short')}</span>`
+        : '';
+      const killsPill = killsCount > 0
+        ? `<span class="roster-kills-badge" title="${t(lang, 'squad.kills_short', { count: killsCount })}">×${killsCount}</span>`
+        : '';
       const apBadge = def.staticObj
         ? ''
         : isSupplyAuto
@@ -4297,13 +4363,14 @@ export class UIManager {
       if (!u.alive) {
         row.innerHTML = `
           <span class="roster-dot-lost" aria-hidden="true">✕</span>
-          <span class="roster-name roster-lost-name">${t(lang, def.nameKey)}</span>
+          <span class="roster-name roster-lost-name">${csSpan}${t(lang, def.nameKey)}</span>
           <span class="roster-lost-badge" title="${t(lang, 'hud.unit_lost_badge')}">✕ ${t(lang, 'hud.unit_lost_badge')}</span>
         `;
       } else {
         row.innerHTML = `
           <span class="roster-dot" style="background:${dotColor}"></span>
-          <span class="roster-name">${isRec ? '★ ' : ''}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          <span class="roster-name">${isRec ? '★ ' : ''}${csSpan}${t(lang, def.nameKey)}${isEmbarked ? ' [APC]' : ''}</span>
+          ${vetPill}${killsPill}
           <div class="roster-hp" title="HP ${u.hp}/${u.maxHp}"><div class="roster-hp-fill" style="width:${hpPct}%;background:${hpColor}"></div></div>
           ${apBadge}
         `;
@@ -4317,6 +4384,16 @@ export class UIManager {
         });
       }
       pList.appendChild(row);
+    }
+    if (selectedRowEl && state.selectedUnitId != null && state.selectedUnitId !== this._lastScrolledRosterUid) {
+      this._lastScrolledRosterUid = state.selectedUnitId;
+      try {
+        selectedRowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (_) {
+        try { selectedRowEl.scrollIntoView(false); } catch (__) {}
+      }
+    } else if (state.selectedUnitId == null) {
+      this._lastScrolledRosterUid = null;
     }
 
     const eList = this._el('enemy-roster');
@@ -4513,6 +4590,12 @@ export class UIManager {
             }
           }
           if (rawParams.unitKey) resolved.unit = t(lang, rawParams.unitKey);
+          if (rawParams.callsignKey) {
+            const csBase = t(lang, rawParams.callsignKey);
+            const csFull = rawParams.callsignNum >= 2 ? `${csBase}-${rawParams.callsignNum}` : csBase;
+            const csQ = lang === 'en' ? `"${csFull}"` : `«${csFull}»`;
+            resolved.unit = resolved.unit ? `${csQ} (${resolved.unit})` : csQ;
+          }
           if (rawParams.traitKey) resolved.trait = t(lang, rawParams.traitKey);
           if (rawParams.timeKey) resolved.time = t(lang, rawParams.timeKey);
           let summaryKey = ev.key;

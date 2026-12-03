@@ -1709,6 +1709,7 @@ export function isOverwatchUnitReady(state, watcher) {
   const isDefendArmorOw = Boolean(watcher.entrenched && (wtid === 'apc' || wtid === 'ifv'));
   if (!isBaseOwType && !isDefendArmorOw) return false;
   if (watcher.suppressed || watcher.status === 'suppressed' || watcher.status === 'concussed') return false;
+  if (watcher.spotted || watcher.ambushRevealed) return false;
   if (watcher.overwatchUsedThisTurn) return false;
   if (watcher.ammo !== null && watcher.ammo !== undefined && watcher.ammo <= 0) return false;
   const tile = state.grid[watcher.y]?.[watcher.x];
@@ -2756,6 +2757,9 @@ export function updateFog(state, onlyTeam = null) {
       }
       if (enemy.spotted) {
         enemy.concealedFor[team] = false;
+        enemy.ambushRevealed = true;
+        enemy.overwatchReady = false;
+        enemy.overwatch = false;
         fogGrid[enemy.y][enemy.x] = 0;
         continue;
       }
@@ -2773,6 +2777,9 @@ export function updateFog(state, onlyTeam = null) {
       );
       if (inSpottedZone) {
         enemy.concealedFor[team] = false;
+        enemy.ambushRevealed = true;
+        enemy.overwatchReady = false;
+        enemy.overwatch = false;
         continue;
       }
 
@@ -2793,16 +2800,21 @@ export function updateFog(state, onlyTeam = null) {
       }
 
       const nightHideDist = isNight ? 1 : 2;
+      const isFootInForest = Boolean(tile?.type === 'forest' && !tile.felledTrees && eType?.chassis === 'foot');
       if (
         !hasCloseRecon &&
         !spottedByThermal &&
-        coverConceal >= (isNight ? 1 : 2) &&
-        stealth >= (isNight ? 4 : 5) &&
-        closestObs > nightHideDist
+        closestObs > nightHideDist &&
+        (isFootInForest || (coverConceal >= (isNight ? 1 : 2) && stealth >= (isNight ? 4 : 5)))
       ) {
         enemy.concealedFor[team] = true;
       } else {
         enemy.concealedFor[team] = false;
+        if (hasCloseRecon) {
+          enemy.ambushRevealed = true;
+          enemy.overwatchReady = false;
+          enemy.overwatch = false;
+        }
       }
     }
   }
@@ -2938,6 +2950,11 @@ export function updateFogForMovedUnit(state, unit) {
       (hasThermal && d <= obsRange + (isNight ? 2 : 0) && thermalSig >= (isNight ? 3 : 5))
     ) {
       enemy.concealedFor[team] = false;
+      if (obsIsRecon && d <= obsRange) {
+        enemy.ambushRevealed = true;
+        enemy.overwatchReady = false;
+        enemy.overwatch = false;
+      }
     }
   }
 }

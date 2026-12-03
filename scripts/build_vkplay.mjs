@@ -56,7 +56,28 @@ function isAllowedProdFile(absPath) {
 }
 
 function stageDist() {
-  if (existsSync(DIST)) rmSync(DIST, { recursive: true, force: true });
+  if (existsSync(DIST)) {
+    const hasDistGit = existsSync(join(DIST, '.git'));
+    if (hasDistGit) {
+      for (const name of readdirSync(DIST)) {
+        if (name === '.git') continue;
+        rmSync(join(DIST, name), { recursive: true, force: true });
+      }
+    } else {
+      try {
+        rmSync(DIST, { recursive: true, force: true });
+      } catch (err) {
+        if (err && (err.code === 'EBUSY' || err.code === 'EPERM')) {
+          for (const name of readdirSync(DIST)) {
+            if (name === '.git') continue;
+            rmSync(join(DIST, name), { recursive: true, force: true });
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+  }
   mkdirSync(DIST, { recursive: true });
 
   for (const entry of COPY_ENTRIES) {
@@ -79,6 +100,7 @@ function stageDist() {
 
 function walkFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
+    if (name === '.git') continue;
     const full = join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) {

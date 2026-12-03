@@ -87,7 +87,8 @@ async function main() {
     const rc38MenuScenarios = await page.evaluate(async () => {
       const wait4 = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res)))));
       const demoBtn = document.getElementById('menu-mode-demo');
-      const menuItemsText = Array.from(document.querySelectorAll('#newbie-hero .aaa-menu-item')).map((el) => el.textContent?.trim() || '');
+      const menuItemsText = Array.from(document.querySelectorAll('#newbie-hero .aaa-menu-item'))
+        .map((el) => el.textContent?.trim() || '');
       const hasDemoItem = Boolean(demoBtn) || menuItemsText.some((txt) => /демо|demo/i.test(txt));
 
       // Open Scenarios screen via UI button
@@ -630,9 +631,9 @@ async function main() {
       };
     });
     console.log('[step6.3] 2B. Mortar Ranged Overview Zoom, Anti-Overlap Plaques & Recovery Verbs:', JSON.stringify(node2B));
-    assert.ok(node2B.distOnMortarFrom30 >= 50.0, `RC4.12: Expected mortar overview zoom >= 50.0 from 30.0, got ${node2B.distOnMortarFrom30}`);
-    assert.ok(Math.abs(node2B.distRestoredOnAss - 30.0) <= 0.1, `RC4.12: Expected user zoom 30.0 restored on assault, got ${node2B.distRestoredOnAss}`);
-    assert.ok(node2B.distOnMortarFrom42 >= 50.0, `RC4.12: Expected mortar overview zoom >= 50.0 from 42.0, got ${node2B.distOnMortarFrom42}`);
+    assert.ok(node2B.distOnMortarFrom30 >= 34.0 && node2B.distOnMortarFrom30 <= 38.0, `Expected one-way gentle mortar zoom [34..38] from 30.0, got ${node2B.distOnMortarFrom30}`);
+    assert.ok(Math.abs(node2B.distRestoredOnAss - node2B.distOnMortarFrom30) <= 0.1, `Expected zero spring-back bounce when switching from mortar to assault (${node2B.distOnMortarFrom30} -> ${node2B.distRestoredOnAss})`);
+    assert.ok(Math.abs(node2B.distOnMortarFrom42 - 42.0) <= 0.1, `Expected mortar to preserve comfortable 42.0 zoom without jumping out, got ${node2B.distOnMortarFrom42}`);
     assert.ok(Math.abs(node2B.distOnAssFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on ass, got ${node2B.distOnAssFrom88}`);
     assert.ok(Math.abs(node2B.distOnMortarFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved on mortar, got ${node2B.distOnMortarFrom88}`);
     assert.ok(Math.abs(node2B.distAfterTabFrom88 - 88.0) <= 0.1, `Expected 88.0 preserved after Tab, got ${node2B.distAfterTabFrom88}`);
@@ -886,7 +887,8 @@ async function main() {
         holdBtnTooltip = document.getElementById('cbar-action-hold_position')?.getAttribute('title') || '';
         dashedContours = {
           cover: window.__gzDebugOverlay?.dashedCoverContoursDrawn || 0,
-          move: window.__gzDebugOverlay?.dashedMoveContoursDrawn || 0
+          move: window.__gzDebugOverlay?.dashedMoveContoursDrawn || 0,
+          stepGridTiles: window.__gzDebugOverlay?.stepGridTileCount || 0
         };
         // Now mark as moved/acted -> must honestly show 0 HP reason!
         ass.moved = true;
@@ -947,7 +949,8 @@ async function main() {
     assert.ok(/(?:Оборона|В укрытии · завершить ход)/.test(node4Step9.holdBtnPositive) && /\[G\]/.test(node4Step9.holdBtnPositive), `Expected unified "Оборона [G]" or "В укрытии · завершить ход [G]" label, got "${node4Step9.holdBtnPositive}"`);
     assert.ok(/HP/.test(node4Step9.holdBtnTooltip), `Expected HP forecast in [G] Defend button tooltip, got "${node4Step9.holdBtnTooltip}"`);
     assert.ok(/0\s*HP/.test(node4Step9.holdBtnZero), `Expected honest 0 HP reason on [G] Defend button after moving, got "${node4Step9.holdBtnZero}"`);
-    assert.ok((node4Step9.dashedContours.cover + node4Step9.dashedContours.move) >= 4, `Expected dashed tile contours drawn, got ${JSON.stringify(node4Step9.dashedContours)}`);
+    assert.equal(node4Step9.dashedContours.cover + node4Step9.dashedContours.move, 0, `Noisy per-cell dashed contours must be removed (0), got ${JSON.stringify(node4Step9.dashedContours)}`);
+    assert.ok(node4Step9.dashedContours.stepGridTiles >= 4, `Expected translucent 3D move tiles drawn (>=4), got ${JSON.stringify(node4Step9.dashedContours)}`);
     // RC4.9: Enemy reserve flank edge markers (`РЕЗЕРВ ВРАГА`) are suppressed on the map
     assert.equal(node4Step9.dbgReserve1.visible, false, 'RC4.9: Enemy reserve flank edge marker must be suppressed');
     assert.equal(node4Step9.dbgReserveExpired, false, 'RC4.9: Enemy reserve flank edge marker must stay suppressed');
@@ -2191,7 +2194,7 @@ async function main() {
     assert.equal(node10Rc43.tut2StartSelType, 'fpv_fiber', `Expected Lesson 2 to start with fpv_fiber selected, got ${node10Rc43.tut2StartSelType}`);
     assert.equal(node10Rc43.tut2AssGuideSynced, true, 'Lesson 2 guideStep must synchronize with selected Assault squad');
     assert.equal(node10Rc43.tut2TruckHasOldAutoText, false, 'Lesson 2 Supply Truck must NOT show outdated auto-resupply text');
-    assert.ok(node10Rc43.mortarDistAfterFireMode >= node10Rc43.mortarDistBeforeFireMode * 1.30, `Expected Mortar fire_mode to pull camera back >= 30% (${node10Rc43.mortarDistBeforeFireMode} -> ${node10Rc43.mortarDistAfterFireMode})`);
+    assert.ok(node10Rc43.mortarDistAfterFireMode >= 34.0 && node10Rc43.mortarDistAfterFireMode <= 38.0, `Expected Mortar fire_mode to settle at steady medium zoom [34..38] (${node10Rc43.mortarDistBeforeFireMode} -> ${node10Rc43.mortarDistAfterFireMode})`);
 
     // 11. RC4.4 - RC4.6 Regression Suite:
     //    - FPV & Fiber-FPV bypass building/urban_block LOS (NEVER `fail.no_los` / `Угол здания`) & fiber keeps full range=4

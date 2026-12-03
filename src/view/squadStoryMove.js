@@ -308,6 +308,9 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     chassis === 'wheeled' ||
     ['supply_truck', 'apc', 'tnk', 'mrl', 'mlrs', 'ew', 'rer_station', 'tec', 'ifv'].includes(typeId)
   );
+  // ALL ground units (vehicles AND infantry/stormtroopers) follow strict tile-center waypoints along passable streets/courtyards
+  // so Catmull-Rom corner-cutting or wall-hug offsets NEVER drag squads through building geometry!
+  const isStrictCenterWaypoints = isStrictCenterVehicle || isFoot;
   const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block' || destType === 'ruins');
   const isTrenchEntry = isFoot && (destType === 'trench' || destType === 'bunker');
   const startInBuilding = isFoot && firstTile && (firstTile.type === 'building' || firstTile.type === 'urban_block');
@@ -360,11 +363,11 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       oz = (adz / aL) * standOff;
       coverKind = 'breach_facade';
       coverScore = 1.0;
-    } else if (isStrictCenterVehicle) {
-      // Ground vehicles follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
+    } else if (isStrictCenterWaypoints) {
+      // Ground vehicles & infantry follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
       ox = 0;
       oz = 0;
-      coverKind = 'road_center';
+      coverKind = isStrictCenterVehicle ? 'road_center' : 'tile_center';
       coverScore = 0;
     } else if (!isStart || isFoot) {
       const shift = computeTileCoverShift(state, cur.x, cur.y, tanX, tanZ, chassis, isEnd, typeId);
@@ -474,7 +477,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     typeId,
     chassis,
     team,
-    strictCenterWaypoints: isStrictCenterVehicle,
+    strictCenterWaypoints: isStrictCenterWaypoints,
     tilePath: pts,
     controlPoints,
     totalWorldLen: Math.max(0.01, totalWorldLen),
@@ -598,10 +601,10 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   }
   if (hasTrench && trenchU >= 0.45) trenchDustDue = true;
 
-  // Base lateral formation slots (hug cover side tighter!)
+  // Tighter lateral formation slots so flanking soldiers stay cleanly inside street/courtyard tiles (zero building wall clipping!)
   const lateralSlots = isAss
-    ? [0.00, -0.15, 0.15, -0.24, 0.22] // Tight shield stack: #2 & #3 right behind #1's shoulders!
-    : [-0.22, 0.18, -0.06, -0.32, 0.28];
+    ? [0.00, -0.13, 0.13, -0.20, 0.19] // Tight shield stack: #2 & #3 right behind #1's shoulders!
+    : [-0.18, 0.16, -0.05, -0.24, 0.22];
 
   const backOffsets = isAss
     ? [0.22, -0.04, -0.06, -0.32, -0.36] // #0 shield lead, #1/#2 hand-at-shoulder behind him!

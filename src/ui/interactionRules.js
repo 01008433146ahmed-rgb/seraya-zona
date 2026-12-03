@@ -45,10 +45,11 @@ export function getReconRevealRadius(state, unit) {
 
 export function allyNeedsResupply(ally) {
   if (!ally || !ally.alive) return false;
-  const lowAmmo = ally.maxAmmo != null && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
-  const lowBat = ally.maxBattery != null && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
-  const outSup = ally.inSupply === false;
-  return Boolean(lowAmmo || lowBat || outSup);
+  const lowAmmo = ally.maxAmmo != null && ally.maxAmmo > 0 && (ally.ammo ?? ally.maxAmmo) < ally.maxAmmo;
+  const lowBat = ally.maxBattery != null && ally.maxBattery > 0 && (ally.battery ?? ally.maxBattery) < ally.maxBattery;
+  const statusNeed = ally.status === 'out_of_supply' || ally.status === 'exhausted' || ally.status === 'immobilized';
+  const needsMed = Boolean(ally.hasWounded);
+  return Boolean(lowAmmo || lowBat || statusNeed || needsMed);
 }
 
 /**
@@ -229,10 +230,11 @@ export function getUnitSpecialAbilityZone(state, unit) {
       if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
       const dDef = getUnitType(a.typeId);
       if (!dDef || dDef.staticObj) continue;
-      const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && ((a.ammo ?? a.maxAmmo) / a.maxAmmo) < 0.95;
-      const lowBat = a.maxBattery != null && a.maxBattery > 0 && ((a.battery ?? a.maxBattery) / a.maxBattery) < 0.95;
+      const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && (a.ammo ?? a.maxAmmo) < a.maxAmmo;
+      const lowBat = a.maxBattery != null && a.maxBattery > 0 && (a.battery ?? a.maxBattery) < a.maxBattery;
+      const statusNeed = a.status === 'out_of_supply' || a.status === 'exhausted' || a.status === 'immobilized';
       const damagedVeh = ['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(a.typeId) && (a.hp || 0) < Math.floor((a.maxHp || 1) * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80));
-      if (lowAmmo || lowBat || a.inSupply === false || damagedVeh) {
+      if (lowAmmo || lowBat || statusNeed || a.hasWounded || damagedVeh) {
         needyAllies.push({ x: a.x, y: a.y, uid: a.uid });
       }
     }
