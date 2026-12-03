@@ -4635,6 +4635,114 @@ export function checkAndTriggerMobileReserve(state) {
  * @param {object} [options]
  * @returns {object}
  */
+/**
+ * Pure deterministic veteran carryover: applies saved meta-roster veterans onto newly spawned player squads.
+ * Matches by exact `typeId` first, then by `category` (excluding supply_truck/hq_bunker cross-class).
+ */
+export function applyVeteranRosterCarryover(state, veteranRoster = []) {
+  if (!state || !Array.isArray(veteranRoster) || veteranRoster.length === 0) return 0;
+  if (state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground') {
+    return 0;
+  }
+
+  const playerUnits = (state.units || []).filter(
+    (u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker'
+  );
+  if (!playerUnits.length) return 0;
+
+  const usedRosterIdx = [];
+  const usedCallsigns = [];
+  let appliedCount = 0;
+
+  const assignEntry = (unit, entry, idx) => {
+    usedRosterIdx.push(idx);
+    if (entry.callsignKey) {
+      const baseTag = entry.callsignNum >= 2 ? `${entry.callsignKey}#${entry.callsignNum}` : entry.callsignKey;
+      if (!usedCallsigns.includes(baseTag)) {
+        unit.callsignKey = entry.callsignKey;
+        unit.callsignNum = entry.callsignNum || 0;
+        usedCallsigns.push(baseTag);
+      }
+    }
+    unit.xp = Math.max(unit.xp || 0, Math.floor(Number(entry.xp) || 0));
+    unit.kills = Math.max(unit.kills || 0, Math.floor(Number(entry.kills) || 0));
+    let calcRank = Math.max(unit.veteranRank || 0, Math.floor(Number(entry.veteranRank) || 0));
+    let xpRank = 0;
+    for (const threshold of GAME_CONSTANTS.VETERAN_XP_THRESHOLDS) {
+      if (unit.xp >= threshold) xpRank++;
+    }
+    calcRank = Math.max(calcRank, xpRank);
+    const vetThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+    unit.isVeteran = Boolean(unit.isVeteran || entry.isVeteran || unit.kills >= vetThreshold || calcRank >= 1);
+    if (unit.isVeteran && calcRank < 1) calcRank = 1;
+    unit.veteranRank = calcRank;
+
+    if (!Array.isArray(unit.traits)) unit.traits = [];
+    if (Array.isArray(entry.traits)) {
+      for (const trId of entry.traits) {
+        const tDef = VETERAN_TRAITS[trId];
+        if (!tDef || unit.traits.includes(trId)) continue;
+        if (unit.traits.length >= (GAME_CONSTANTS.MAX_TRAITS_PER_UNIT || 3)) break;
+        unit.traits.push(trId);
+        if (trId === 'iron_commander' && tDef.maxHpMult) {
+          const bonusHp = Math.round(unit.maxHp * (tDef.maxHpMult - 1));
+          unit.maxHp += bonusHp;
+          unit.hp = Math.min(unit.maxHp, unit.hp + bonusHp);
+        }
+      }
+    }
+    unit.carriedOverVeteran = true;
+    appliedCount += 1;
+  };
+
+  // Pass 1: exact typeId match
+  for (let ui = 0; ui < playerUnits.length; ui++) {
+    const unit = playerUnits[ui];
+    for (let ri = 0; ri < veteranRoster.length; ri++) {
+      if (usedRosterIdx.includes(ri)) continue;
+      const entry = veteranRoster[ri];
+      if (entry && entry.typeId === unit.typeId) {
+        assignEntry(unit, entry, ri);
+        break;
+      }
+    }
+  }
+
+  // Pass 2: same category fallback (except supply_truck)
+  for (let ui = 0; ui < playerUnits.length; ui++) {
+    const unit = playerUnits[ui];
+    if (unit.carriedOverVeteran || unit.typeId === 'supply_truck') continue;
+    const uType = getUnitType(unit.typeId);
+    const cat = uType?.category || null;
+    if (!cat) continue;
+    for (let ri = 0; ri < veteranRoster.length; ri++) {
+      if (usedRosterIdx.includes(ri)) continue;
+      const entry = veteranRoster[ri];
+      if (!entry || entry.typeId === 'supply_truck') continue;
+      const eType = getUnitType(entry.typeId);
+      const eCat = entry.category || eType?.category || null;
+      if (eCat === cat) {
+        assignEntry(unit, entry, ri);
+        break;
+      }
+    }
+  }
+
+  // Re-sync used callsign registry on state so no subsequent unit duplicates a carried-over callsign
+  state._usedSquadCallsigns = [];
+  for (let i = 0; i < playerUnits.length; i++) {
+    const u = playerUnits[i];
+    if (u.callsignKey) {
+      const tag = u.callsignNum >= 2 ? `${u.callsignKey}#${u.callsignNum}` : u.callsignKey;
+      if (!state._usedSquadCallsigns.includes(tag)) {
+        state._usedSquadCallsigns.push(tag);
+      }
+    }
+  }
+
+  return appliedCount;
+}
+
 export function createScenarioBattle(options = {}) {
   const scenarioId = options.scenarioId || 'bakhmut';
   const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
@@ -4694,6 +4802,10 @@ export function createScenarioBattle(options = {}) {
     lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
 
+  if (Array.isArray(options.veteranRoster) && options.veteranRoster.length > 0) {
+    applyVeteranRosterCarryover(state, options.veteranRoster);
+  }
+
   initSecondaryObjective(state, options.secondaryObjectiveId || null);
 
   startTeamTurn(state, 'player');
@@ -4702,6 +4814,7 @@ export function createScenarioBattle(options = {}) {
 
 export const UnitManager = Object.freeze({
   createScenarioBattle,
+  applyVeteranRosterCarryover,
   applyOperationDifficultyToRosters,
   createUnit,
   assignUnitCallsign,
