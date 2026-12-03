@@ -3279,8 +3279,18 @@ export class Renderer3D {
       }
     }
 
-    // 2b. Single crisp color-coded Allied Line of Fire on enemy hover (cyan/gold palette, elevated cleanly above enemy threat arcs!)
-    if (fireLine && sel && sel.alive && (sel.hp || 0) > 0 && isInBounds(state, fireLine.toX, fireLine.toY)) {
+    // 2b. Single crisp contextual Allied Line of Fire STRICTLY for selected unit -> hovered enemy target
+    if (
+      fireLine &&
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      (sel.hp || 0) > 0 &&
+      hov &&
+      hov.x === fireLine.toX &&
+      hov.y === fireLine.toY &&
+      isInBounds(state, fireLine.toX, fireLine.toY)
+    ) {
       const targetAtFl = getUnitAt(state, fireLine.toX, fireLine.toY);
       if (targetAtFl && targetAtFl.alive && (targetAtFl.hp || 0) > 0) {
         const [sx, sy, sz] = tileToWorld3D(fireLine.fromX, fireLine.fromY, getElevation(state, fireLine.fromX, fireLine.fromY));
@@ -3289,19 +3299,18 @@ export class Renderer3D {
         const flCut = this.getBuildingCutawayFactor(fireLine.toX, fireLine.toY);
         const flRoofY = (flTile?.type === 'building' || flTile?.type === 'urban_block')
           ? ey + lerp((getBuildingGarrisonAnchor3D(flTile, fireLine.toX, fireLine.toY)?.y || 1.9) + 0.14, BUILDING_CUTAWAY_HEIGHT + 0.14, flCut)
-          : ey + 0.48;
+          : ey + 0.44;
         const sDef = UNIT_TYPES[sel.typeId];
         const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
         const distT = Math.hypot(fireLine.toX - fireLine.fromX, fireLine.toY - fireLine.fromY);
-        const hasThreatOnHov = Boolean((uiState.hoverIncomingFireFan?.length || 0) > 0 || (uiState.hoverOverwatchThreats?.length || 0) > 0);
-        const tierLift = hasThreatOnHov ? 0.90 : 0.0;
-        const archH = (isIndirect ? clamp(2.4 + distT * 0.36, 2.7, 5.5) : clamp(0.85 + distT * 0.12, 0.95, 1.95)) + tierLift;
+        const archH = isIndirect ? clamp(2.1 + distT * 0.30, 2.3, 4.8) : clamp(0.68 + distT * 0.10, 0.75, 1.65);
         const flCol = fireLine.status === 'clear'
           ? [0.16, 0.92, 1.0]
           : fireLine.status === 'cover'
             ? [1.0, 0.843, 0.14]
             : [1.0, 0.24, 0.24];
-        this._appendRibbonArc3D(fireLinesBatch, sx, sy + 0.78, sz, ex, flRoofY, ez, archH, flCol, 0.095, 1.0, true);
+        // Refined slim semi-transparent trajectory ribbon (never obscures unit meshes, cover, or HUD labels)
+        this._appendRibbonArc3D(fireLinesBatch, sx, sy + 0.62, sz, ex, flRoofY, ez, archH, flCol, 0.062, 0.78, true);
         fireArcs3dCount++;
       }
     }
@@ -3342,14 +3351,10 @@ export class Renderer3D {
         );
       }
     }
-    if (hov && isInBounds(state, hov.x, hov.y) && uiState.hoverArmorShielded) {
+    if (sel && sel.alive && sel.team === 'player' && hov && isInBounds(state, hov.x, hov.y) && uiState.hoverArmorShielded) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      batch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.036, hz, S * 0.98, [0.18, 0.92, 1.0], 0, 0.22, 0.96));
-      const prov = uiState.hoverArmorShieldProvider;
-      if (prov && isInBounds(state, prov.x, prov.y)) {
-        const [px, py, pz] = tileToWorld3D(prov.x, prov.y, getElevation(state, prov.x, prov.y));
-        this._appendRibbonArc3D(batch, px, py + 0.52, pz, hx, hy + 0.48, hz, 0.65, [0.18, 0.92, 1.0], 0.072, 0.94, false);
-      }
+      // Clean ground ring only — ZERO floating armor-link ribbon arc cluttering the map!
+      groundBatch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.022, hz, S * 0.96, [0.18, 0.92, 1.0], 1, 0.18, 0.84, sampleOverlayY));
     }
 
     // 2c-bis. RC4.12 LOS Blocker Highlight: when hovering an enemy in range whose direct-fire LOS is blocked by a building/obstacle,
@@ -3697,10 +3702,12 @@ export class Renderer3D {
 
     // 6c. RC4.7: Yellow recon waypoint square removed from combat maps (recon handled via HQ Spy Satellite)
 
-    // 7a. Depth-Tested Ground Move Path Ribbon in uniform emerald green (RC4.0)
-    const hPath = Array.isArray(uiState.hoverPath) ? uiState.hoverPath : null;
+    // 7a. Depth-Tested Ground Move Path Ribbon STRICTLY for selected player unit -> hovered destination tile
+    const hPath = (sel && sel.alive && sel.team === 'player' && hov && Array.isArray(uiState.hoverPath))
+      ? uiState.hoverPath
+      : null;
     if (hPath && hPath.length >= 2 && !isHqMode) {
-      const routeCol = [0.18, 0.90, 0.48];
+      const routeCol = [0.20, 0.88, 0.52];
       for (let pi = 0; pi < hPath.length - 1; pi++) {
         const a = hPath[pi];
         const b = hPath[pi + 1];
@@ -3708,50 +3715,27 @@ export class Renderer3D {
         const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
         const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
         const isLast = pi === hPath.length - 2;
-        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.065, z0, x1, y1 + 0.065, z1, 0.02, routeCol, 0.12, 0.90, isLast);
+        // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
+        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.045, z0, x1, y1 + 0.045, z1, 0.015, routeCol, 0.068, 0.74, isLast);
         routeSegCount++;
       }
       const dst = hPath[hPath.length - 1];
       if (isInBounds(state, dst.x, dst.y)) {
         const [dx, dy, dz] = tileToWorld3D(dst.x, dst.y, getElevation(state, dst.x, dst.y));
-        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.90, routeCol, 0, 0.28, 0.96));
+        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.88, routeCol, 1, 0.22, 0.82));
       }
     }
 
-    // 7a-bis. Block 2 HoMM3-Style Step "Boots" strictly on ground level (uniform emerald green for this-turn steps)
-    const hommSteps = !isHqMode && Array.isArray(uiState.hommStepTrail?.steps) ? uiState.hommStepTrail.steps : null;
+    // 7a-bis. Next-turn continuation outline ONLY for steps beyond current AP (duplicate green chevron arrows removed!)
+    const hommSteps = (sel && sel.alive && sel.team === 'player' && hov && !isHqMode && Array.isArray(uiState.hommStepTrail?.steps))
+      ? uiState.hommStepTrail.steps
+      : null;
     if (hommSteps && hommSteps.length > 0) {
       for (let si = 0; si < hommSteps.length; si++) {
         const st = hommSteps[si];
-        if (!isInBounds(state, st.x, st.y)) continue;
+        if (st.thisTurn || !isInBounds(state, st.x, st.y)) continue;
         const [cx, cy, cz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-        const y0 = cy + 0.085;
-        const col = st.thisTurn
-          ? [0.18, 0.95, 0.50]
-          : [0.66, 0.72, 0.80];
-        const alpha = st.thisTurn ? 0.94 : 0.44;
-        const fx = Math.cos(st.yaw || 0);
-        const fz = -Math.sin(st.yaw || 0);
-        const rx = -fz;
-        const rz = fx;
-        // Twin crisp V-shaped tactical boot chevrons per step tile!
-        for (const shift of [-0.14, 0.16]) {
-          const ox = cx + fx * shift;
-          const oz = cz + fz * shift;
-          const tip = [ox + fx * 0.22, y0, oz + fz * 0.22];
-          const midBack = [ox - fx * 0.04, y0, oz - fz * 0.04];
-          const lWingOut = [ox - fx * 0.18 - rx * 0.26, y0, oz - fz * 0.18 - rz * 0.26];
-          const lWingIn  = [ox - fx * 0.28 - rx * 0.18, y0, oz - fz * 0.28 - rz * 0.18];
-          const rWingOut = [ox - fx * 0.18 + rx * 0.26, y0, oz - fz * 0.18 + rz * 0.26];
-          const rWingIn  = [ox - fx * 0.28 + rx * 0.18, y0, oz - fz * 0.28 + rz * 0.18];
-          const mode = st.thisTurn ? 4.0 : 0.0;
-          groundBatch.addQuad(lWingOut, tip, midBack, lWingIn, col, mode, alpha);
-          groundBatch.addQuad(tip, rWingOut, rWingIn, midBack, col, mode, alpha);
-        }
-        // Subtle grey next-turn tile outline when beyond current turn's AP
-        if (!st.thisTurn) {
-          groundBatch.appendBuilder(buildTileOverlayQuad(cx, cy + 0.008, cz, S * 0.86, [0.62, 0.68, 0.76], 1, 0.04, 0.40));
-        }
+        groundBatch.appendBuilder(buildTileOverlayQuad(cx, cy + 0.008, cz, S * 0.86, [0.62, 0.68, 0.76], 1, 0.04, 0.36));
       }
     }
 
@@ -3763,21 +3747,23 @@ export class Renderer3D {
       batch.appendBuilder(buildTileOverlayQuad(s1x, s1y + 0.025, s1z, S * 1.02, [0.98, 0.78, 0.18], 4.0, 0.28, 1.0));
     }
 
-    // 8. Stage 4: Glowing 3D Airborne Step-2 Guide Arrow — color-coded (gold attack, cyan recon/move) & elevated cleanly!
-    if (guide && !fireLine && !(hPath && hPath.length >= 2) && isInBounds(state, guide.fromX, guide.fromY) && isInBounds(state, guide.toX, guide.toY)) {
-      const [gx0, gy0, gz0] = tileToWorld3D(guide.fromX, guide.fromY, getElevation(state, guide.fromX, guide.fromY));
-      const [gx1, gy1, gz1] = tileToWorld3D(guide.toX, guide.toY, getElevation(state, guide.toX, guide.toY));
-      const gDist = Math.hypot(gx1 - gx0, gz1 - gz0);
+    // 8. Clean Target Ground Ring ONLY for active selected-unit guide target (giant airborne guide arrow removed!)
+    let guideArrows3dCount = 0;
+    if (
+      guide &&
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      !fireLine &&
+      !(hPath && hPath.length >= 2) &&
+      isInBounds(state, guide.toX, guide.toY)
+    ) {
+      const [gx1, , gz1] = tileToWorld3D(guide.toX, guide.toY, getElevation(state, guide.toX, guide.toY));
       const isAtk = guide.kind === 'attack';
       const isRec = guide.kind === 'recon';
       const gCol = isAtk ? [1.0, 0.843, 0.10] : isRec ? [0.18, 0.90, 1.0] : [0.20, 0.92, 0.78];
-      const gArchH = isAtk
-        ? Math.min(3.8, 1.55 + gDist * 0.28)
-        : Math.min(2.9, 1.05 + gDist * 0.20);
-      this._appendRibbonArc3D(batch, gx0, gy0 + 0.85, gz0, gx1, gy1 + 0.62, gz1, gArchH, gCol, 0.135, 0.92, true);
-      // Pulsing target ground ring under the arrow tip (raised above fog if target is fogged!)
-      const tipY = getAboveFogY(guide.toX, guide.toY, 0.08);
-      batch.appendBuilder(buildTileOverlayQuad(gx1, tipY, gz1, S * 0.98, gCol, 0, 0.30, 0.96));
+      const tipY = getAboveFogY(guide.toX, guide.toY, 0.06);
+      batch.appendBuilder(buildTileOverlayQuad(gx1, tipY, gz1, S * 0.94, gCol, 1, 0.24, 0.82));
     }
 
     // 8b. Pulsing 3D HQ Support Target Ring & Volumetric Sky Beacon Pillar STRICTLY ABOVE FOG OF WAR!
@@ -3839,6 +3825,8 @@ export class Renderer3D {
     this._lastOverlayCounts = {
       fireArcs3dCount,
       threatLines3dCount,
+      guideArrows3dCount,
+      totalMapArrows3d: fireArcs3dCount + routeSegCount + threatLines3dCount + guideArrows3dCount,
       stepGridTileCount,
       routeSegCount,
       reconSolidGridTilesDrawn,
