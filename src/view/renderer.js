@@ -2893,6 +2893,26 @@ export class Renderer {
     this.pipTitleEl = typeof document !== 'undefined' ? document.getElementById('pip-title') : null;
     this.pipSubEl = typeof document !== 'undefined' ? document.getElementById('pip-sub') : null;
     this.canvas3d = typeof document !== 'undefined' ? document.getElementById('game-canvas-3d') : null;
+    // Cached DOM refs & dirty-flag state so render() never touches DOM or runs getElementById when state is unchanged
+    this._domCutCornerBtn = typeof document !== 'undefined' ? document.getElementById('btn-cam3d-cutaway') : null;
+    this._domFpvCtrl = typeof document !== 'undefined' ? document.getElementById('fpv3d-controls') : null;
+    this._domSkipFpvBtn = typeof document !== 'undefined' ? document.getElementById('btn-skip-fpv3d') : null;
+    this._domSkipFlyBtn = typeof document !== 'undefined' ? document.getElementById('btn-skip-flyover') : null;
+    this._domMapCorner = typeof document !== 'undefined' ? document.getElementById('map-corner-cam') : null;
+    this._domGameScreen = typeof document !== 'undefined' ? document.getElementById('game-screen') : null;
+    this._lastRenderDomFlags = {
+      is3d: null,
+      showFpvCtrl: null,
+      flyStaged: null,
+      hideMapCorner: null,
+      fpvActive: null
+    };
+    // Reusable scratch collections for 2D projected HUD (ZERO per-frame Set/Array churn)
+    this._overlayPlates = [];
+    this._scratchEnterable = new Set();
+    this._scratchThreatRing = new Set();
+    this._scratchContactUid = new Set();
+    this._scratchContactTile = new Set();
     this.cam3dBar = typeof document !== 'undefined' ? document.getElementById('cam3d-bar') : null;
     this.renderer3d = this.canvas3d ? new Renderer3D(this.canvas3d) : null;
     this._is3dActive = false;
@@ -4319,10 +4339,13 @@ export class Renderer {
     const timeSec = nowMs * 0.001;
     if (this._ewGlitchMs > 0) this._ewGlitchMs = Math.max(0, this._ewGlitchMs - dtMs);
     if (this._unitRecoils.length > 0) {
-      this._unitRecoils = this._unitRecoils.filter((r) => {
+      let rw = 0;
+      for (let i = 0; i < this._unitRecoils.length; i++) {
+        const r = this._unitRecoils[i];
         r.elapsed += dtMs;
-        return r.elapsed < r.duration;
-      });
+        if (r.elapsed < r.duration) this._unitRecoils[rw++] = r;
+      }
+      this._unitRecoils.length = rw;
     }
 
     const cameraMode = uiState.cameraMode || 'optic';
@@ -4332,11 +4355,12 @@ export class Renderer {
     const is3d = uiState.graphicsMode === '3d' && Boolean(this.renderer3d?.available);
     const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
     this._is3dActive = is3d;
-    if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
-    if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
-    if (typeof document !== 'undefined') {
-      const cutCornerBtn = document.getElementById('btn-cam3d-cutaway');
-      if (cutCornerBtn) cutCornerBtn.classList.toggle('hidden', !is3d);
+    const domFlags = this._lastRenderDomFlags;
+    if (domFlags.is3d !== is3d) {
+      domFlags.is3d = is3d;
+      if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
+      if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
+      if (this._domCutCornerBtn) this._domCutCornerBtn.classList.toggle('hidden', !is3d);
     }
     if (isHd) {
       hdAtlas.ensureReady(isFlir ? 'flir' : (state.weather || 'clear'));
@@ -4361,17 +4385,24 @@ export class Renderer {
       const showFpvInteractiveCtrl = Boolean(fpv3d && !isDemoNow && fpv3d.phase !== 'no_signal' && fpv3d.phase !== 'bda_recon');
       const flyActive = Boolean(this.renderer3d.isPreBattleFlyoverActive?.());
       const flyStaged = Boolean(flyActive && this.renderer3d.flyover?.isStaged?.());
-      if (typeof document !== 'undefined') {
-        const fpvCtrl = document.getElementById('fpv3d-controls');
-        if (fpvCtrl) fpvCtrl.classList.toggle('hidden', !showFpvInteractiveCtrl);
-        const skipBtn = document.getElementById('btn-skip-fpv3d');
-        if (skipBtn) skipBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
-        const skipFlyBtn = document.getElementById('btn-skip-flyover');
-        if (skipFlyBtn) skipFlyBtn.classList.toggle('hidden', !flyStaged);
-        if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
-        const mapCorner = document.getElementById('map-corner-cam');
-        if (mapCorner) mapCorner.classList.toggle('hidden', Boolean(fpv3d || flyActive || isDemoNow));
-        document.getElementById('game-screen')?.classList.toggle('fpv3d-active', Boolean(fpv3d));
+      const hideMapCorner = Boolean(fpv3d || flyActive || isDemoNow);
+      const fpvActive = Boolean(fpv3d);
+      if (domFlags.showFpvCtrl !== showFpvInteractiveCtrl) {
+        domFlags.showFpvCtrl = showFpvInteractiveCtrl;
+        if (this._domFpvCtrl) this._domFpvCtrl.classList.toggle('hidden', !showFpvInteractiveCtrl);
+        if (this._domSkipFpvBtn) this._domSkipFpvBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
+      }
+      if (domFlags.flyStaged !== flyStaged) {
+        domFlags.flyStaged = flyStaged;
+        if (this._domSkipFlyBtn) this._domSkipFlyBtn.classList.toggle('hidden', !flyStaged);
+      }
+      if (domFlags.hideMapCorner !== hideMapCorner) {
+        domFlags.hideMapCorner = hideMapCorner;
+        if (this._domMapCorner) this._domMapCorner.classList.toggle('hidden', hideMapCorner);
+      }
+      if (domFlags.fpvActive !== fpvActive) {
+        domFlags.fpvActive = fpvActive;
+        if (this._domGameScreen) this._domGameScreen.classList.toggle('fpv3d-active', fpvActive);
       }
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -5103,7 +5134,8 @@ export class Renderer {
 
     // 1. High-Contrast Tactical Markers, HP Bars, Class Tags & Status Chips above every visible 3D unit
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive);
-    const overlayPlates = [];
+    const overlayPlates = this._overlayPlates;
+    overlayPlates.length = 0;
     const pushTextPlate = (spec) => {
       overlayPlates.push({
         id: spec.id || `${spec.kind}_${overlayPlates.length}`,
@@ -6166,7 +6198,8 @@ export class Renderer {
     );
     if (isSelInfantryForCover && typeof this.renderer3d?.projectTileToScreen === 'function') {
       const moveTiles = Array.isArray(state.highlights?.move) ? state.highlights.move : [];
-      const seenEnterable = new Set();
+      const seenEnterable = this._scratchEnterable;
+      seenEnterable.clear();
       const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
       for (let mi = 0; mi < moveTiles.length; mi++) {
         const mt = moveTiles[mi];
@@ -6852,7 +6885,8 @@ export class Renderer {
           // Clean Threat Telemetry: crisp red ground rings under each threatening enemy + compact "⚠ ×N" badge on hovered tile.
           // ZERO converging arrows or Bezier lines crossing the map!
           ctx.save();
-          const seenRing = new Set();
+          const seenRing = this._scratchThreatRing;
+          seenRing.clear();
           for (let wi = 0; wi < drawList.length; wi++) {
             const w = drawList[wi];
             const rk = `${w.x},${w.y}`;
@@ -7381,8 +7415,10 @@ export class Renderer {
     // 3. Projected Enemy Contact Reveal FX (deduplicated per unit/tile + pill routed through AABB plate solver!)
     if (this.contactReveals && this.contactReveals.length > 0) {
       const nextContacts = [];
-      const seenContactUid = new Set();
-      const seenContactTile = new Set();
+      const seenContactUid = this._scratchContactUid;
+      const seenContactTile = this._scratchContactTile;
+      seenContactUid.clear();
+      seenContactTile.clear();
       for (let i = 0; i < this.contactReveals.length; i++) {
         const cr = this.contactReveals[i];
         cr.elapsed += dtMs;
