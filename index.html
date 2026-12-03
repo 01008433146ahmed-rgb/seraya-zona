@@ -112,6 +112,14 @@
             <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
             <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
           </div>
+          <div class="cdiff-inline-wrap" id="missions-cdiff-wrap">
+            <span class="cdiff-inline-lbl" id="missions-cdiff-lbl"></span>
+            <div class="cdiff-seg" id="missions-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
+              <button type="button" class="cdiff-btn active" id="missions-cdiff-standard" data-combat-diff="standard"></button>
+              <button type="button" class="cdiff-btn" id="missions-cdiff-veteran" data-combat-diff="veteran"></button>
+              <button type="button" class="cdiff-btn" id="missions-cdiff-hardcore" data-combat-diff="hardcore"></button>
+            </div>
+          </div>
           <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
         </div>
         <div id="scenario-grid"></div>
@@ -204,6 +212,28 @@
             <button type="button" class="opdiff-card active" id="br-opdiff-advantage" data-opdiff="advantage"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-parity" data-opdiff="parity"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-minority" data-opdiff="minority"></button>
+          </div>
+        </div>
+        <div class="brief-cdiff-sec" id="br-cdiff-sec">
+          <div class="brief-sec-head">
+            <strong id="br-cdiff-title"></strong>
+            <span class="opdiff-note" id="br-cdiff-desc"></span>
+          </div>
+          <div class="cdiff-seg cdiff-seg-wide" id="br-cdiff-bar" role="radiogroup" aria-label="Combat Difficulty">
+            <button type="button" class="cdiff-btn active" id="br-cdiff-standard" data-combat-diff="standard"></button>
+            <button type="button" class="cdiff-btn" id="br-cdiff-veteran" data-combat-diff="veteran"></button>
+            <button type="button" class="cdiff-btn" id="br-cdiff-hardcore" data-combat-diff="hardcore"></button>
+          </div>
+        </div>
+        <div class="brief-secobj-sec" id="br-secobj-sec">
+          <div class="brief-sec-head">
+            <strong id="br-secobj-title"></strong>
+            <span class="opdiff-note" id="br-secobj-desc"></span>
+          </div>
+          <div class="secobj-seg" id="br-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
+            <button type="button" class="secobj-btn active" id="br-secobj-no_losses" data-secobj="no_losses"></button>
+            <button type="button" class="secobj-btn" id="br-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
+            <button type="button" class="secobj-btn" id="br-secobj-clean_sweep" data-secobj="clean_sweep"></button>
           </div>
         </div>
         <div class="brief-commander-sec hidden" aria-hidden="true">
@@ -436,10 +466,16 @@
           </div>
           <div id="victory-progress-pill" class="hidden" role="status" aria-live="polite">
             <button type="button" class="vp-diff-tag" id="vp-diff-tag"></button>
+            <span class="hud-combat-diff-badge" id="hud-combat-diff-badge" data-combat-diff="standard"></span>
             <span class="vp-stage" id="vp-stage"></span>
             <div class="vp-bar"><div class="vp-bar-fill" id="vp-bar-fill"></div></div>
             <span class="vp-pct" id="vp-pct">0%</span>
             <span class="vp-detail" id="vp-detail"></span>
+          </div>
+          <div id="hud-secobj-strip" class="hud-secobj-strip hidden" role="status" aria-live="polite">
+            <span class="hud-secobj-kicker" id="hud-secobj-lbl"></span>
+            <span class="hud-secobj-name" id="hud-secobj-name"></span>
+            <span class="hud-secobj-status" id="hud-secobj-status"></span>
           </div>
           <div id="turn-sequence-bar" class="hidden" role="navigation"></div>
           <div id="enemy-turn-banner" class="hidden" role="alert"></div>
@@ -676,6 +712,28 @@
               <button type="button" class="opdiff-card" id="ops-diff-minority" data-opdiff="minority"></button>
             </div>
           </div>
+          <div class="ops-card ops-full ops-cdiff-card" id="ops-cdiff-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-cdiff-lbl"></div>
+              <span class="ops-cdiff-desc" id="ops-cdiff-desc"></span>
+            </div>
+            <div class="cdiff-seg cdiff-seg-wide" id="ops-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
+              <button type="button" class="cdiff-btn active" id="ops-cdiff-standard" data-combat-diff="standard"></button>
+              <button type="button" class="cdiff-btn" id="ops-cdiff-veteran" data-combat-diff="veteran"></button>
+              <button type="button" class="cdiff-btn" id="ops-cdiff-hardcore" data-combat-diff="hardcore"></button>
+            </div>
+          </div>
+          <div class="ops-card ops-full ops-secobj-card" id="ops-secobj-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-secobj-lbl"></div>
+              <span class="ops-cdiff-desc" id="ops-secobj-desc"></span>
+            </div>
+            <div class="secobj-seg" id="ops-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
+              <button type="button" class="secobj-btn active" id="ops-secobj-no_losses" data-secobj="no_losses"></button>
+              <button type="button" class="secobj-btn" id="ops-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
+              <button type="button" class="secobj-btn" id="ops-secobj-clean_sweep" data-secobj="clean_sweep"></button>
+            </div>
+          </div>
         </div>
         <div class="modal-actions ops-actions">
           <button class="btn btn-primary ops-start-btn" id="ops-start-btn" type="button"></button>
@@ -691,9 +749,17 @@
             <div class="aar-kicker" id="aar-kicker"></div>
             <h2 id="go-title" style="font-size: 22px;"></h2>
           </div>
-          <span class="tag tag-amber" id="go-turns"></span>
+          <div class="aar-head-badges">
+            <span class="hud-combat-diff-badge aar-diff-badge" id="aar-diff-badge" data-combat-diff="standard"></span>
+            <span class="tag tag-amber" id="go-turns"></span>
+          </div>
         </div>
         <div class="brief-block aar-stats" id="go-stats"></div>
+        <div class="aar-secobj-row hidden" id="aar-secobj-row">
+          <span class="aar-secobj-kicker" id="aar-secobj-lbl"></span>
+          <span class="aar-secobj-name" id="aar-secobj-name"></span>
+          <span class="aar-secobj-status" id="aar-secobj-status"></span>
+        </div>
         <div class="aar-grid aar-grid-minimal">
           <div class="aar-mvp-card">
             <div class="aar-sec-lbl" id="aar-mvp-lbl"></div>

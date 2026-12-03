@@ -40,7 +40,8 @@ import {
   getUnitAt,
   getAliveUnits,
   addSummaryEvent,
-  syncTimeOfDay
+  syncTimeOfDay,
+  initSecondaryObjective
 } from './state.js';
 import { MapEngine, manhattanDist } from './map.js';
 
@@ -4647,6 +4648,8 @@ export function createScenarioBattle(options = {}) {
   const state = createInitialState({
     scenarioId,
     operationDifficulty,
+    combatDifficulty: options.combatDifficulty || 'standard',
+    secondaryObjectiveId: options.secondaryObjectiveId || null,
     aiDifficulty: resolvedAiDifficulty,
     hqSupplyBudget: options.hqSupplyBudget,
     weather: options.weather,
@@ -4690,6 +4693,8 @@ export function createScenarioBattle(options = {}) {
     lockPlayerRoster: Boolean(options.customSelection || options.playerSelection),
     lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
+
+  initSecondaryObjective(state, options.secondaryObjectiveId || null);
 
   startTeamTurn(state, 'player');
   return state;
