@@ -1658,6 +1658,43 @@ export function resolveAttack(state, attacker, tx, ty) {
       killedIds,
       suppressedIds
     );
+    const dmgEv = events.length > 0 ? events[events.length - 1] : null;
+    if (dmgEv && dmgEv.type === 'damage' && dmgEv.unitId === getUid(target)) {
+      const targetDef = primaryTargetPreType;
+      const isHeavyArmor = Boolean(
+        (targetDef?.armor || 0) >= 2 ||
+        target.typeId === 'tnk' ||
+        target.typeId === 'apc' ||
+        target.typeId === 'ifv'
+      );
+      const isCritHit = Boolean(
+        res.amount > 0 && (
+          preview.isUrbanBreach ||
+          (warhead.id === 'top_attack' && isHeavyArmor) ||
+          (preview.expectedDamage > 0 && res.amount >= Math.ceil(preview.expectedDamage * 1.07) && res.amount >= 20) ||
+          res.amount >= Math.round(preTargetMaxHp * 0.48)
+        )
+      );
+      const isRicochetHit = Boolean(
+        !res.killed &&
+        isHeavyArmor &&
+        res.amount > 0 &&
+        res.amount <= Math.max(10, Math.round(preTargetMaxHp * 0.12)) &&
+        !preview.armorBypass
+      );
+      const isCoverSaved = Boolean(
+        !res.killed &&
+        res.amount > 0 &&
+        !isCritHit &&
+        !isRicochetHit &&
+        ((preview.coverPct || 0) >= 25 || preview.armorShielded)
+      );
+      dmgEv.coverPct = preview.coverPct || 0;
+      dmgEv.armorShielded = Boolean(preview.armorShielded);
+      dmgEv.isCrit = isCritHit;
+      dmgEv.isRicochet = isRicochetHit;
+      dmgEv.coverSaved = isCoverSaved;
+    }
     totalDamage += res.amount;
     if (unitType.id === 'mor' && target.typeId === 'tnk' && state.stats) {
       state.stats.mortarMaxTankDmg = Math.max(state.stats.mortarMaxTankDmg || 0, res.amount);

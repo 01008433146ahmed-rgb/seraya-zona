@@ -2095,6 +2095,13 @@ export const I18N = {
     'ach.guard_unit.desc': 'Доведите любой отряд до ветеранского ранга и сохраните его в бою',
     'ach.precision_strike.name': 'Точечный удар',
     'ach.precision_strike.desc': 'Уничтожьте вражеский отряд крылатой ракетой или артиллерией штаба',
+
+    // ── Live Combat Unit Micro-Reactions ──
+    'react.crit': 'КРИТ!',
+    'react.suppressed': 'ПОДАВЛЕН!',
+    'react.cover_save': 'УКРЫТИЕ!',
+    'react.ricochet': 'РИКОШЕТ!',
+    'react.miss': 'ПРОМАХ!',
     'fpv3d.bda_veh_killed': 'ДЕТОНАЦИЯ БК — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_inf_killed': 'ПРЯМОЕ ПОПАДАНИЕ — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_hit_suppressed': 'ПОПАДАНИЕ (-{dmg} HP) • ЦЕЛЬ ПОДАВЛЕНА',
@@ -4498,6 +4505,13 @@ export const I18N = {
     'ach.guard_unit.desc': 'Promote a squad to veteran rank and keep it alive through victory',
     'ach.precision_strike.name': 'Precision Strike',
     'ach.precision_strike.desc': 'Destroy an enemy unit with HQ Cruise Missile or HQ Artillery',
+
+    // ── Live Combat Unit Micro-Reactions ──
+    'react.crit': 'CRIT!',
+    'react.suppressed': 'SUPPRESSED!',
+    'react.cover_save': 'COVER SAVE!',
+    'react.ricochet': 'RICOCHET!',
+    'react.miss': 'MISS!',
     'fpv3d.bda_veh_killed': 'AMMO COOK-OFF — TARGET DESTROYED',
     'fpv3d.bda_inf_killed': 'DIRECT HIT — TARGET DESTROYED',
     'fpv3d.bda_hit_suppressed': 'HIT (-{dmg} HP) • TARGET SUPPRESSED',
