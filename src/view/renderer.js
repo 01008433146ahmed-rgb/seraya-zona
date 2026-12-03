@@ -3578,6 +3578,13 @@ export class Renderer {
   }
 
   /**
+   * Trigger damped camera shake in 3D (and 2D fallback) with zero camera drift after decay.
+   */
+  triggerCameraShake(intensity = 0.55, durationMs = 320, delayMs = 0) {
+    this.renderer3d?.triggerCameraShake?.(intensity, durationMs, delayMs);
+  }
+
+  /**
    * Queue visual projectiles, explosions, rings, and floating texts from combat/turn events.
    * @param {Array<object>} events
    * @param {string} [lang='ru']
@@ -3586,6 +3593,8 @@ export class Renderer {
     if (!Array.isArray(events)) return;
 
     let projectileEndMs = 0;
+    let lastProjFrom = null;
+    let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
@@ -3597,6 +3606,9 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
+        if (ev.fromX !== undefined && ev.fromY !== undefined) {
+          lastProjFrom = { x: ev.fromX, y: ev.fromY };
+        }
         const preFireDelayMs = Number(
           this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
             warhead: ev.warhead,
@@ -3607,6 +3619,14 @@ export class Renderer {
         ) || 0;
         const dur = isBomberDrop ? 1480 : isDrone ? 2450 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
         projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
+        // Heavy ordnance damped camera shake: Cruise Missile (~500ms strong) & Artillery (~300ms medium)
+        if (isMissile) {
+          pendingHeavyShake = { intensity: 0.95, durationMs: 520, delayMs: Math.round((preFireDelayMs + dur) * 0.85) };
+        } else if (isArc || ['art', 'mrl', 'mor'].includes(ev.spriteType)) {
+          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.56) {
+            pendingHeavyShake = { intensity: 0.56, durationMs: 320, delayMs: Math.round((preFireDelayMs + dur) * 0.85) };
+          }
+        }
         this.animations.push({
           kind: isBomberDrop ? 'bomber_drop' : isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
           spriteType: ev.spriteType || 'inf',
@@ -3681,6 +3701,18 @@ export class Renderer {
         }
         const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
         const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        const hitUid = ev.unitId ?? ev.targetId ?? ev.uid ?? null;
+        if (dmgVal > 0 && hitUid != null && !fpv3dActive) {
+          this.renderer3d?.triggerUnitHitFeedback?.(hitUid, {
+            fromX: lastProjFrom?.x ?? null,
+            fromY: lastProjFrom?.y ?? null,
+            toX: ev.x,
+            toY: ev.y,
+            damage: dmgVal,
+            killed: Boolean(ev.killed),
+            delayMs: Math.round(delay)
+          });
+        }
         if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
           const hpTxt = ev.killed
             ? `-${dmgVal} HP ✕`
@@ -3849,6 +3881,9 @@ export class Renderer {
           this._pendingCutaways.push({ report: ev.impactReport, lang, delay: 80 });
         }
       }
+    }
+    if (pendingHeavyShake && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
+      this.triggerCameraShake(pendingHeavyShake.intensity, pendingHeavyShake.durationMs, pendingHeavyShake.delayMs);
     }
   }
 

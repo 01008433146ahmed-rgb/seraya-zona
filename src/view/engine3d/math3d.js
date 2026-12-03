@@ -1675,6 +1675,32 @@ export class TacticalCamera3D {
     this.clampGoalToBattlefield(mapW, mapH);
   }
 
+  /**
+   * Trigger damped trauma-based camera shake without mutating goal/target/yaw/pitch/distance.
+   * Guarantees zero drift after decay and zero conflict with manual player orbit/zoom/pan.
+   * @param {number} [intensity=0.55] - Normalized trauma intensity (0.0..1.25)
+   * @param {number} [durationMs=320] - Decay duration in milliseconds
+   */
+  triggerShake(intensity = 0.55, durationMs = 320) {
+    const clamped = clamp(Number(intensity) || 0, 0, 1.25);
+    if (clamped <= 0.001) return;
+    const durSec = clamp((Number(durationMs) || 320) / 1000, 0.08, 1.2);
+    const curRemaining = Math.max(0, (this._shakeDuration || 0) - (this._shakeElapsed || 0));
+    const curEff = (this._shakeTrauma || 0) * (this._shakeDuration > 0 ? clamp(curRemaining / this._shakeDuration, 0, 1) : 0);
+    this._shakeTrauma = Math.max(curEff, clamped);
+    this._shakeDuration = Math.max(curRemaining, durSec);
+    this._shakeElapsed = 0;
+    if (!Number.isFinite(this._shakePhase)) this._shakePhase = 0;
+    this._shakeCount = (this._shakeCount || 0) + 1;
+  }
+
+  clearShake() {
+    this._shakeTrauma = 0;
+    this._shakeElapsed = 0;
+    this._shakeDuration = 0;
+    this._shakeOffset = [0, 0, 0];
+  }
+
   update(dtSec, viewportW, viewportH) {
     if (viewportW && viewportH) {
       this._lastViewportW = viewportW;
@@ -1693,16 +1719,47 @@ export class TacticalCamera3D {
     this.pitch = damp(this.pitch, this.goalPitch, angleLambda, dt);
     this.distance = damp(this.distance, this.goalDistance, distLambda, dt);
 
+    // Damped trauma camera shake offset (strictly transient view offset -> ZERO drift on completion!)
+    let shX = 0;
+    let shY = 0;
+    let shZ = 0;
+    if ((this._shakeTrauma || 0) > 0.0005 && (this._shakeDuration || 0) > 0) {
+      if ((dtSec || 0) > 0) {
+        this._shakeElapsed = (this._shakeElapsed || 0) + dt;
+        this._shakePhase = (this._shakePhase || 0) + dt * 44.0;
+      }
+      if (this._shakeElapsed >= this._shakeDuration) {
+        this._shakeTrauma = 0;
+        this._shakeElapsed = 0;
+        this._shakeDuration = 0;
+      } else {
+        const remain = clamp(1 - this._shakeElapsed / this._shakeDuration, 0, 1);
+        const decay = remain * remain; // quadratic damped trauma envelope
+        const distScale = clamp(this.distance * 0.022, 0.22, 0.92);
+        const amp = this._shakeTrauma * decay * distScale;
+        const ph = this._shakePhase || 0;
+        const localRight = (Math.sin(ph * 1.13) + 0.45 * Math.sin(ph * 2.41 + 1.1)) * amp * 0.85;
+        const localUp = (Math.cos(ph * 1.37 + 0.7) + 0.40 * Math.sin(ph * 2.89 + 2.3)) * amp * 0.65;
+        const localFwd = Math.sin(ph * 0.91 + 1.9) * amp * 0.35;
+        const cosY = Math.cos(this.yaw);
+        const sinY = Math.sin(this.yaw);
+        shX = cosY * localRight - sinY * localFwd;
+        shY = localUp;
+        shZ = -sinY * localRight - cosY * localFwd;
+      }
+    }
+    this._shakeOffset = [shX, shY, shZ];
+
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
-    const ex = this.targetX + Math.sin(this.yaw) * cosP * this.distance;
-    const ey = this.targetY + sinP * this.distance;
-    const ez = this.targetZ + Math.cos(this.yaw) * cosP * this.distance;
+    const ex = this.targetX + Math.sin(this.yaw) * cosP * this.distance + shX;
+    const ey = this.targetY + sinP * this.distance + shY;
+    const ez = this.targetZ + Math.cos(this.yaw) * cosP * this.distance + shZ;
     this.eyePos = [ex, ey, ez];
 
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
     mat4Perspective(this.fovDeg * DEG2RAD, aspect, this.near || 1.5, this.far || 450, this.projMat);
-    mat4LookAt(this.eyePos, [this.targetX, this.targetY, this.targetZ], [0, 1, 0], this.viewMat);
+    mat4LookAt(this.eyePos, [this.targetX + shX * 0.82, this.targetY + shY * 0.75, this.targetZ + shZ * 0.82], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
     this.frustum = extractFrustumPlanes(this.vpMat);

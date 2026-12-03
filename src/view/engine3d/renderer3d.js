@@ -202,6 +202,9 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
+    this._unitHitFeedback = new Map(); // uid -> { age, durationMs, flashMs, dirX, dirZ, strength }
+    this._pendingHitFeedbacks = []; // Delayed impact hit-flash/jolt triggers synced to projectile arrival
+    this._pendingShakes = []; // Delayed damped camera shake impulses synced to heavy ordnance detonation
     this._activeFpvFlights = []; // Live world-space FPV drone flights
     this._satRevealWave = null; // Smooth simultaneous Spy Satellite fog/unit reveal wave
     this._prevFogGrid = null; // Cached previous-frame fog grid to detect newly cleared satellite tiles
@@ -587,6 +590,10 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
+    this._unitHitFeedback.clear();
+    this._pendingHitFeedbacks = [];
+    this._pendingShakes = [];
+    this.camera?.clearShake?.();
     this._activeFpvFlights = [];
     this._satRevealWave = null;
     this._prevFogGrid = null;
@@ -1343,6 +1350,85 @@ export class Renderer3D {
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
   }
 
+  /**
+   * Queue or immediately fire damped camera shake on heavy ordnance impact (cruise missile / artillery).
+   */
+  triggerCameraShake(intensity = 0.55, durationMs = 320, delayMs = 0) {
+    const d = Math.max(0, Number(delayMs) || 0);
+    if (d <= 0) {
+      this.camera?.triggerShake?.(intensity, durationMs);
+      return;
+    }
+    this._pendingShakes.push({
+      intensity: Number(intensity) || 0.55,
+      durationMs: Number(durationMs) || 320,
+      delayMs: d
+    });
+  }
+
+  /**
+   * Queue or immediately apply visual hit feedback to a damaged 3D unit:
+   *  - ~120ms emissive flash (reuses existing PBR uEmissive/uTint uniforms -> 0 new shaders/samplers)
+   *  - Damped recoil/jolt micro-impulse returning strictly to origin (0 drift)
+   *  - Crisp sparks + flash + shockwave particle burst (reuses existing VFX pool -> 0 GPU leaks)
+   */
+  triggerUnitHitFeedback(uid, opts = {}) {
+    if (uid == null) return;
+    const delayMs = Math.max(0, Number(opts.delayMs) || 0);
+    const rec = {
+      uid,
+      fromX: opts.fromX ?? null,
+      fromY: opts.fromY ?? null,
+      toX: opts.toX ?? null,
+      toY: opts.toY ?? null,
+      damage: Number(opts.damage) || 15,
+      killed: Boolean(opts.killed),
+      delayMs
+    };
+    if (delayMs > 0) {
+      this._pendingHitFeedbacks.push(rec);
+    } else {
+      this._activateUnitHitFeedback(rec);
+    }
+  }
+
+  _activateUnitHitFeedback(rec) {
+    if (!rec) return;
+    const meta = this._lastRenderedUnitMeta.get(rec.uid);
+    let dirX = 0.65;
+    let dirZ = 0.76;
+    if (rec.fromX != null && rec.fromY != null && rec.toX != null && rec.toY != null) {
+      const dx = rec.toX - rec.fromX;
+      const dz = rec.toY - rec.fromY;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.01) {
+        dirX = dx / len;
+        dirZ = dz / len;
+      }
+    }
+    const heavy = rec.damage >= 35 || rec.killed;
+    const strength = clamp(0.7 + rec.damage / 55, 0.75, 1.45);
+    this._unitHitFeedback.set(rec.uid, {
+      age: 0,
+      durationMs: 240,
+      flashMs: 125,
+      dirX,
+      dirZ,
+      strength
+    });
+    this._hitFeedbackCount = (this._hitFeedbackCount || 0) + 1;
+    if (this.vfx) {
+      if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
+        this.vfx.spawnHitImpact(meta.wx, meta.wy, meta.wz, heavy ? 1.15 : 0.85, heavy);
+      } else if (rec.toX != null && rec.toY != null) {
+        const wx = (rec.toX + 0.5) * TILE_WORLD_SIZE;
+        const wz = (rec.toY + 0.5) * TILE_WORLD_SIZE;
+        const wy = this._sampleGroundY ? this._sampleGroundY(wx, wz) : 0.2;
+        this.vfx.spawnHitImpact(wx, wy, wz, heavy ? 1.15 : 0.85, heavy);
+      }
+    }
+  }
+
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
     if (isBridge) this._destroyedBridges.add(`${gx},${gy}`);
     this._terrainSig = ''; // Force terrain mesh rebuild on next frame!
@@ -1820,6 +1906,10 @@ export class Renderer3D {
     this._tileLastHullYaw.clear();
     this._wreckInheritedYaw.clear();
     this._unitRecoil.clear();
+    this._unitHitFeedback.clear();
+    this._pendingHitFeedbacks = [];
+    this._pendingShakes = [];
+    this.camera?.clearShake?.();
     this._activeFpvFlights = [];
     this._satRevealWave = null;
     this._prevFogGrid = null;
@@ -3787,6 +3877,34 @@ export class Renderer3D {
     const storyStep = !fpvStep.active && !flyStep.active && !duelStep.active
       ? this._updateStoryMoveCam(stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
+    // Process delayed camera shakes & hit-feedback triggers synchronized with projectile impacts
+    if (this._pendingShakes.length > 0) {
+      const nextShakes = [];
+      for (let i = 0; i < this._pendingShakes.length; i++) {
+        const ps = this._pendingShakes[i];
+        ps.delayMs -= stepDtMs;
+        if (ps.delayMs <= 0) {
+          this.camera?.triggerShake?.(ps.intensity, ps.durationMs);
+        } else {
+          nextShakes.push(ps);
+        }
+      }
+      this._pendingShakes = nextShakes;
+    }
+    if (this._pendingHitFeedbacks.length > 0) {
+      const nextHits = [];
+      for (let i = 0; i < this._pendingHitFeedbacks.length; i++) {
+        const ph = this._pendingHitFeedbacks[i];
+        ph.delayMs -= stepDtMs;
+        if (ph.delayMs <= 0) {
+          this._activateUnitHitFeedback(ph);
+        } else {
+          nextHits.push(ph);
+        }
+      }
+      this._pendingHitFeedbacks = nextHits;
+    }
+
     if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active) {
       this.camera.setMapBounds?.(state.width || 18, state.height || 14);
       this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive);
@@ -4553,7 +4671,44 @@ export class Renderer3D {
           this._tileLastHullYaw.set(`${u.x},${u.y}`, baseYaw);
         }
       }
-      const rootMat = mat4TRS(wx, wy + airLift, wz, marchRoll + mrlRockPitch * 0.35, baseYaw, marchPitch + recoilKickPitch + mrlRockPitch, gScale, gScale, gScale);
+      // Per-unit damage hit feedback: ~125ms emissive flash + damped recoil/shake jolt returning strictly to origin
+      let hitFlashK = 0;
+      let hitDx = 0;
+      let hitDz = 0;
+      let hitPitch = 0;
+      let hitRoll = 0;
+      const hitFb = this._unitHitFeedback.get(u.uid);
+      if (hitFb) {
+        hitFb.age += dtMs;
+        if (hitFb.age >= hitFb.durationMs) {
+          this._unitHitFeedback.delete(u.uid);
+        } else {
+          if (hitFb.age < hitFb.flashMs) {
+            hitFlashK = 1 - hitFb.age / hitFb.flashMs;
+          }
+          const p = hitFb.age / hitFb.durationMs;
+          const env = (1 - p) * (1 - p);
+          const jolt = Math.sin(p * Math.PI) * env * 0.24 * hitFb.strength;
+          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.075 * hitFb.strength;
+          const perpX = -hitFb.dirZ;
+          const perpZ = hitFb.dirX;
+          hitDx = hitFb.dirX * jolt + perpX * jitter;
+          hitDz = hitFb.dirZ * jolt + perpZ * jitter;
+          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.11 * hitFb.strength;
+          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.09 * hitFb.strength;
+        }
+      }
+      const rootMat = mat4TRS(
+        wx + hitDx,
+        wy + airLift,
+        wz + hitDz,
+        marchRoll + mrlRockPitch * 0.35 + hitRoll,
+        baseYaw,
+        marchPitch + recoilKickPitch + mrlRockPitch + hitPitch,
+        gScale,
+        gScale,
+        gScale
+      );
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -4654,11 +4809,20 @@ export class Renderer3D {
           ? nodeMats.get('assault_wedge')
           : (nodeMats.get(node.name) || rootMat);
         const charred = node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
-        const unitTint = charred
+        const baseTint = charred
           ? [0.46, 0.40, 0.36]
           : isRoofGarrisonFoot
             ? (u.team === 'enemy' ? [1.14, 0.98, 0.98] : [0.98, 1.08, 1.16])
             : [1, 1, 1];
+        const unitTint = hitFlashK > 0.01
+          ? [
+              baseTint[0] + hitFlashK * 0.68,
+              baseTint[1] + hitFlashK * 0.48,
+              baseTint[2] + hitFlashK * 0.28
+            ]
+          : baseTint;
+        const baseEmissive = (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0;
+        const unitEmissive = hitFlashK > 0.01 ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : baseEmissive;
         const isOccludedFriendly = Boolean(
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
@@ -4675,7 +4839,7 @@ export class Renderer3D {
           scars,
           tint: unitTint,
           alpha: unitSatAlpha,
-          emissive: (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0,
+          emissive: unitEmissive,
           occludedAlly: isOccludedFriendly,
           occludedSelected: Boolean(isOccludedFriendly && state.selectedUnitId === u.uid)
         });
