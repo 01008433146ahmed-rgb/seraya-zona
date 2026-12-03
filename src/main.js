@@ -44,6 +44,14 @@ import { soundEngine } from './view/sound.js';
 import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js';
 import { UIManager } from './view/ui.js';
 import { damageTracker } from './view/damageModel.js';
+import {
+  loadVeteranRoster,
+  saveVeteranRosterFromVictory,
+  clearVeteranRoster,
+  recordFpvKills,
+  recordHqStrikeKill,
+  evaluateVictoryAchievements
+} from './view/metaProgression.js';
 import { hangar3d } from './view/hangar3d.js';
 import { titleDiorama3d } from './view/titleDiorama3d.js';
 import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
@@ -386,6 +394,7 @@ export class GameLoop {
       onSelectOperationDifficulty: (opDiffId) => this.selectOperationDifficulty(opDiffId),
       onSelectCombatDifficulty: (cDiffId) => this.selectCombatDifficulty(cDiffId),
       onSelectSecondaryObjective: (secId) => this.selectSecondaryObjective(secId),
+      onResetVeteranRoster: () => this.resetVeteranRoster(),
       onOpsBriefingStart: () => this.onOpsBriefingStart(),
       onTestPauseToggle: () => this.toggleTestPause(),
       onTestStepOnce: () => this.stepTestOnce(),
@@ -541,11 +550,15 @@ export class GameLoop {
     // Single Source of Truth battle creation — 100% identical to scripts/sim_core_batch.mjs!
     const resolvedCombatDiff = launchConfig.combatDifficulty || this.ui?.briefCombatDifficulty || 'standard';
     const resolvedSecObj = launchConfig.secondaryObjectiveId ?? this.ui?.briefSecondaryObjective ?? null;
+    const savedVeterans = isMainPlayableLaunch && !launchConfig?.autoBattleDoctrine
+      ? loadVeteranRoster().veterans
+      : [];
     this.state = UnitManager.createScenarioBattle({
       scenarioId: launchConfig.scenarioId,
       operationDifficulty: launchConfig.operationDifficulty || 'advantage',
       combatDifficulty: resolvedCombatDiff,
       secondaryObjectiveId: resolvedSecObj,
+      veteranRoster: savedVeterans,
       aiDifficulty: launchConfig.difficulty,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
@@ -5445,6 +5458,7 @@ export class GameLoop {
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
     if (res?.ok) {
       this._advanceOnboarding('attack_or_hq');
+      this._processCombatAchievements(attacker, res);
       if (attacker.typeId === 'mor') {
         this.renderer?.pullBackForMortarTarget?.(this.state, attacker, { x: pending.tx, y: pending.ty });
       }
@@ -5601,12 +5615,54 @@ export class GameLoop {
     return CombatSystem.checkVictory(s);
   }
 
+  _processCombatAchievements(attacker, res) {
+    if (!attacker || !res || !res.ok || attacker.team !== 'player' || this._demoMode) return;
+    if (this.state?.scenario?.isTutorial || this.state?.scenario?.isPuzzle || this.state?.scenarioId === 'training_ground') return;
+    const isFpv = ['fpv', 'fpv_fiber', 'bmb', 'aid'].includes(attacker.typeId);
+    if (!isFpv) return;
+    const evKills = (res.events || []).filter((e) => e && e.type === 'damage' && e.killed).length;
+    const kills = Math.max(res.killed ? 1 : 0, evKills);
+    if (kills > 0) {
+      const out = recordFpvKills(kills);
+      if (Array.isArray(out.newlyUnlocked)) {
+        for (const def of out.newlyUnlocked) {
+          this.ui?.showAchievementToast?.(def, this.state?.lang);
+        }
+      }
+      this.ui?.refreshMetaWidgets?.();
+    }
+  }
+
+  _processHqStrikeAchievements(mode, res) {
+    if (!res || !res.ok || this._demoMode) return;
+    if (mode !== 'hq_missile' && mode !== 'hq_artillery') return;
+    if (this.state?.scenario?.isTutorial || this.state?.scenario?.isPuzzle || this.state?.scenarioId === 'training_ground') return;
+    const evKills = (res.events || []).filter((e) => e && e.type === 'damage' && e.killed).length;
+    const kills = Math.max(res.killed ? 1 : 0, evKills);
+    if (kills > 0) {
+      const out = recordHqStrikeKill(kills);
+      if (Array.isArray(out.newlyUnlocked)) {
+        for (const def of out.newlyUnlocked) {
+          this.ui?.showAchievementToast?.(def, this.state?.lang);
+        }
+      }
+      this.ui?.refreshMetaWidgets?.();
+    }
+  }
+
+  resetVeteranRoster() {
+    clearVeteranRoster();
+    this.ui?.refreshMetaWidgets?.();
+    return true;
+  }
+
   _finishMatch() {
     this._pendingVictoryAfterFpv = false;
     if (!this.state) return;
     this.ui.hideAllTransientOverlays?.();
     this._recordTurnSnapshot();
     soundEngine.stopCamAudio();
+    evaluateSecondaryObjective(this.state);
     let earnedStars = 0;
     if (this.state.winner === 'player') {
       soundEngine.playVictory();
@@ -5615,6 +5671,14 @@ export class GameLoop {
       this.profile = rec.profile;
       earnedStars = rec.stars;
       this.ui.setProgress?.(this.profile);
+      if (!this._demoMode) {
+        saveVeteranRosterFromVictory(this.state);
+        const newlyUnlocked = evaluateVictoryAchievements(this.state);
+        for (const def of newlyUnlocked) {
+          this.ui?.showAchievementToast?.(def, this.state.lang);
+        }
+        this.ui?.refreshMetaWidgets?.();
+      }
     } else {
       soundEngine.playDefeat();
     }
@@ -5686,6 +5750,7 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', mode, x, y);
       if (res?.ok) {
         consumeHommHqOrder(s, mode);
+        this._processHqStrikeAchievements(mode, res);
         if (mode === 'hq_satellite' && this.uiState?.onboarding?.active && this.uiState.onboarding.step === 1) {
           this._advanceOnboarding('select_or_recon');
         } else {
@@ -6498,6 +6563,7 @@ export class GameLoop {
           const res = CombatSystem.resolveAttack(s, su, x, y);
           if (res?.ok) {
             this._advanceOnboarding('attack_or_hq');
+            this._processCombatAchievements(su, res);
             if (su.typeId === 'mor') {
               this.renderer?.pullBackForMortarTarget?.(s, su, { x, y });
             }

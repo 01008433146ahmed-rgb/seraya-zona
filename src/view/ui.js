@@ -90,6 +90,10 @@ import {
   buildMatchupHtml,
   drawCheatSheetCanvas
 } from './glossary.js';
+import {
+  getVeteranRosterSummary,
+  getAchievementsOverview
+} from './metaProgression.js';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -117,6 +121,8 @@ export class UIManager {
     this.briefOperationDifficulty = 'advantage';
     this.briefCombatDifficulty = this._loadSavedCombatDifficulty();
     this.briefSecondaryObjective = null;
+    this._achToastQueue = [];
+    this._achToastTimer = null;
     this.briefDefensePreset = 'auto';
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
@@ -688,6 +694,131 @@ export class UIManager {
     }
   }
 
+  refreshMetaWidgets(langOverride = null) {
+    const lang = langOverride || this.lang || DEFAULT_LANG;
+    const ach = getAchievementsOverview();
+    const vet = getVeteranRosterSummary();
+    const progTxt = t(lang, 'ach.progress_badge', { done: ach.unlockedCount, total: ach.totalCount });
+    const achLabel = t(lang, 'ach.menu_btn');
+    const vetTxt = vet.total > 0
+      ? t(lang, 'meta.veterans_count', { n: vet.total })
+      : t(lang, 'meta.veterans_empty');
+    const resetTxt = t(lang, 'meta.reset_roster');
+
+    const mAchLbl = this._el('menu-achievements-label');
+    const mAchCnt = this._el('menu-achievements-count');
+    if (mAchLbl) mAchLbl.textContent = achLabel;
+    if (mAchCnt) mAchCnt.textContent = progTxt;
+
+    const mVetCnt = this._el('menu-veteran-count');
+    const mVetReset = this._el('btn-reset-veteran-roster');
+    if (mVetCnt) {
+      mVetCnt.textContent = vetTxt;
+      mVetCnt.dataset.count = String(vet.total);
+    }
+    if (mVetReset) {
+      mVetReset.textContent = resetTxt;
+      mVetReset.disabled = vet.total === 0;
+    }
+
+    const dVetCnt = this._el('missions-veteran-count');
+    const dVetReset = this._el('missions-reset-roster-btn');
+    const dAchBtn = this._el('missions-achievements-btn');
+    if (dVetCnt) {
+      dVetCnt.textContent = vetTxt;
+      dVetCnt.dataset.count = String(vet.total);
+    }
+    if (dVetReset) {
+      dVetReset.textContent = resetTxt;
+      dVetReset.disabled = vet.total === 0;
+    }
+    if (dAchBtn) {
+      dAchBtn.textContent = `${achLabel} ${progTxt}`;
+    }
+
+    const achModal = this._el('achievements-modal');
+    if (achModal && !achModal.classList.contains('hidden')) {
+      this.renderAchievementsModal(lang);
+    }
+  }
+
+  renderAchievementsModal(langOverride = null) {
+    const lang = langOverride || this.lang || DEFAULT_LANG;
+    const ach = getAchievementsOverview();
+    const titleEl = this._el('ach-modal-title');
+    const progEl = this._el('ach-modal-progress');
+    const listEl = this._el('ach-list');
+    if (titleEl) titleEl.textContent = t(lang, 'ach.modal_title');
+    if (progEl) {
+      progEl.textContent = t(lang, 'ach.progress_badge', { done: ach.unlockedCount, total: ach.totalCount });
+    }
+    if (!listEl) return;
+    listEl.innerHTML = ach.items.map((item) => {
+      const statusTxt = t(lang, item.unlocked ? 'ach.status_unlocked' : 'ach.status_locked');
+      const progBadge = item.target > 1 ? `<span class="ach-item-prog">${item.progress}/${item.target}</span>` : '';
+      return `
+        <div class="ach-card ${item.unlocked ? 'is-unlocked' : 'is-locked'}" data-ach-id="${item.id}" data-unlocked="${item.unlocked ? '1' : '0'}">
+          <div class="ach-card-ico" aria-hidden="true">${item.icon}</div>
+          <div class="ach-card-body">
+            <div class="ach-card-head">
+              <span class="ach-card-name">${t(lang, item.nameKey)}</span>
+              ${progBadge}
+              <span class="ach-card-status">${statusTxt}</span>
+            </div>
+            <div class="ach-card-desc">${t(lang, item.descKey)}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  openAchievementsModal() {
+    this.renderAchievementsModal(this.lang);
+    this._el('achievements-modal')?.classList.remove('hidden');
+  }
+
+  closeAchievementsModal() {
+    this._el('achievements-modal')?.classList.add('hidden');
+  }
+
+  showAchievementToast(def, langOverride = null) {
+    if (!def) return;
+    if (!Array.isArray(this._achToastQueue)) this._achToastQueue = [];
+    this._achToastQueue.push({ def, lang: langOverride || this.lang || DEFAULT_LANG });
+    if (!this._achToastTimer) {
+      this._drainAchievementToastQueue();
+    }
+  }
+
+  _drainAchievementToastQueue() {
+    const toast = this._el('achievement-toast');
+    if (!toast || !this._achToastQueue?.length) {
+      this._achToastTimer = null;
+      toast?.classList.add('hidden');
+      return;
+    }
+    const { def, lang } = this._achToastQueue.shift();
+    const ico = this._el('ach-toast-icon');
+    const kicker = this._el('ach-toast-kicker');
+    const title = this._el('ach-toast-title');
+    const desc = this._el('ach-toast-desc');
+    if (ico) ico.textContent = def.icon || '★';
+    if (kicker) kicker.textContent = t(lang, 'ach.toast_kicker');
+    if (title) title.textContent = t(lang, def.nameKey);
+    if (desc) desc.textContent = t(lang, def.descKey);
+    toast.dataset.achId = def.id;
+    toast.classList.remove('hidden');
+
+    this._achToastTimer = setTimeout(() => {
+      this._achToastTimer = null;
+      if (this._achToastQueue.length > 0) {
+        this._drainAchievementToastQueue();
+      } else {
+        toast.classList.add('hidden');
+      }
+    }, 3500);
+  }
+
   _renderOpDiffCards(prefix, activeId, lang) {
     const curId = OPERATION_DIFFICULTIES[activeId] ? activeId : 'advantage';
     for (const id of OPERATION_DIFFICULTY_IDS) {
@@ -1059,6 +1190,7 @@ export class UIManager {
       mCdiffLbl.textContent = `${t(lang, 'cdiff.title')}:`;
     }
     this._renderCombatDiffBar('missions-cdiff', this.briefCombatDifficulty || 'standard', lang);
+    this.refreshMetaWidgets(lang);
     const pBtn = this._el('title-puzzles-btn');
     if (pBtn) {
       const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
@@ -5910,6 +6042,31 @@ export class UIManager {
         this.handlers.onSelectSecondaryObjective?.(secId);
       });
     }
+    this._el('menu-achievements-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.openAchievementsModal();
+    });
+    this._el('missions-achievements-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.openAchievementsModal();
+    });
+    this._el('ach-close-top')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.closeAchievementsModal();
+    });
+    this._el('achievements-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('achievements-modal')) {
+        this.closeAchievementsModal();
+      }
+    });
+    this._el('btn-reset-veteran-roster')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onResetVeteranRoster?.();
+    });
+    this._el('missions-reset-roster-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onResetVeteranRoster?.();
+    });
     this._el('vp-diff-tag')?.addEventListener('click', () => {
       if (!this.lastState) return;
       this.handlers.onUiClick?.();

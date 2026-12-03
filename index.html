@@ -60,6 +60,14 @@
           <button class="aaa-menu-item" id="menu-settings-btn" type="button">
             <span id="menu-settings-label">НАСТРОЙКИ</span>
           </button>
+          <button class="aaa-menu-item aaa-menu-ach-btn" id="menu-achievements-btn" type="button">
+            <span id="menu-achievements-label">ДОСТИЖЕНИЯ</span>
+            <span class="aaa-ach-pill" id="menu-achievements-count">0/7</span>
+          </button>
+          <div class="aaa-roster-meta" id="menu-veteran-roster-bar">
+            <span class="aaa-roster-count" id="menu-veteran-count"></span>
+            <button class="btn btn-xs aaa-roster-reset-btn" id="btn-reset-veteran-roster" type="button"></button>
+          </div>
         </nav>
 
         <footer class="aaa-rail-footer" id="menu-rail-footer">
@@ -121,6 +129,11 @@
             </div>
           </div>
           <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
+        </div>
+        <div class="missions-meta-bar" id="missions-meta-bar">
+          <span class="missions-vet-badge" id="missions-veteran-count"></span>
+          <button class="btn btn-xs missions-meta-btn" id="missions-reset-roster-btn" type="button"></button>
+          <button class="btn btn-xs missions-meta-btn missions-ach-btn" id="missions-achievements-btn" type="button"></button>
         </div>
         <div id="scenario-grid"></div>
       </div>
@@ -780,6 +793,30 @@
         </div>
       </div>
     </section>
+
+    <!-- ═══ ACHIEVEMENTS MODAL (VK PLAY / LOCAL) ═══ -->
+    <section id="achievements-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
+      <div class="terminal-panel ach-box">
+        <div class="panel-header ach-head">
+          <div class="ach-head-left">
+            <h2 id="ach-modal-title"></h2>
+            <span class="tag tag-amber" id="ach-modal-progress">0/7</span>
+          </div>
+          <button class="btn btn-sm btn-primary" id="ach-close-top" type="button">×</button>
+        </div>
+        <div class="ach-list" id="ach-list"></div>
+      </div>
+    </section>
+
+    <!-- ═══ NON-BLOCKING ACHIEVEMENT UNLOCK TOAST ═══ -->
+    <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
+      <div class="ach-toast-ico" id="ach-toast-icon" aria-hidden="true">★</div>
+      <div class="ach-toast-body">
+        <div class="ach-toast-kicker" id="ach-toast-kicker"></div>
+        <div class="ach-toast-title" id="ach-toast-title"></div>
+        <div class="ach-toast-desc" id="ach-toast-desc"></div>
+      </div>
+    </div>
 
     <!-- ═══ 30-SECOND VISUAL CHEAT SHEET MODAL (NO RESET) ═══ -->
     <section id="cheatsheet-modal" class="modal-backdrop hidden">
