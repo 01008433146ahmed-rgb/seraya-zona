@@ -67,14 +67,18 @@ export class VfxSystem3D {
     this._particles.push(p);
   }
 
-  addGroundScorch(x, y, z, radius = 1.1) {
-    const targetRad = Math.min(0.86, Math.max(0.42, radius * 0.58));
-    // Deduplicate overlapping scorch marks on the same blast tile so repeated hits never stack into a hard black blotch
+  addGroundScorch(x, y, z, radius = 1.1, opts = null) {
+    const isCrater = Boolean(opts?.crater || radius >= 1.15);
+    const targetRad = isCrater
+      ? Math.min(1.18, Math.max(0.56, radius * 0.68))
+      : Math.min(0.88, Math.max(0.42, radius * 0.58));
+    // Deduplicate overlapping scorch/crater marks on the same blast tile so repeated hits never stack into a hard black blotch
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      if (Math.hypot(sc.x - x, sc.z - z) < 0.58) {
-        sc.radius = Math.min(0.95, Math.max(sc.radius, targetRad * 1.06));
-        sc.alpha = Math.min(0.32, sc.alpha + 0.04);
+      if (Math.hypot(sc.x - x, sc.z - z) < 0.55) {
+        sc.radius = Math.min(1.24, Math.max(sc.radius, targetRad * 1.06));
+        sc.alpha = Math.min(isCrater ? 0.52 : 0.36, sc.alpha + 0.06);
+        sc.crater = Boolean(sc.crater || isCrater);
         sc.y = Math.max(sc.y, y + 0.074);
         return;
       }
@@ -85,11 +89,66 @@ export class VfxSystem3D {
       z,
       radius: targetRad,
       rot: this._rnd() * Math.PI * 2,
-      alpha: 0.26
+      alpha: isCrater ? 0.44 : 0.28,
+      crater: isCrater
     });
-    if (this._scorchMarks.length > 32) {
+    if (this._scorchMarks.length > 64) {
       this._scorchMarks.shift();
     }
+  }
+
+  getStats() {
+    return {
+      scorchCount: this._scorchMarks.length,
+      particleCount: this._particles.length,
+      frameRibbonCount: this._frameRibbons.length
+    };
+  }
+
+  /**
+   * Slow persistent smoldering smoke puff rising from a destroyed vehicle husk (zero new shaders/buffers).
+   */
+  spawnWreckSmolderPuff(x, y, z, phaseOffset = 0) {
+    const drift = 0.22 + (this._rnd() - 0.5) * 0.14;
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.22,
+      y: y + 0.44 + (this._rnd() * 0.14),
+      z: z + (this._rnd() - 0.5) * 0.22,
+      vx: drift + Math.sin(phaseOffset) * 0.08,
+      vy: 0.72 + this._rnd() * 0.34,
+      vz: 0.09 + (this._rnd() - 0.5) * 0.12,
+      drag: 0.42, grav: -0.09,
+      age: 0, life: 2.35 + this._rnd() * 0.85,
+      size0: 0.34, size1: 1.48,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.9,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.11, g0: 0.11, b0: 0.12,
+      r1: 0.28, g1: 0.29, b1: 0.31,
+      a0: 0.54, a1: 0.0
+    });
+  }
+
+  /**
+   * Fine contrail / vapor puff for FPV drones, ATGMs, and cruise missiles on flight trajectories.
+   */
+  spawnContrailPuff(x, y, z, dense = false) {
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.04,
+      y: y + (this._rnd() - 0.5) * 0.04,
+      z: z + (this._rnd() - 0.5) * 0.04,
+      vx: (this._rnd() - 0.5) * 0.12 + 0.10,
+      vy: 0.06 + this._rnd() * 0.08,
+      vz: (this._rnd() - 0.5) * 0.12,
+      drag: 1.4, grav: -0.04,
+      age: 0, life: dense ? (0.68 + this._rnd() * 0.28) : (0.42 + this._rnd() * 0.18),
+      size0: dense ? 0.15 : 0.09,
+      size1: dense ? 0.62 : 0.34,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+      quad: 0, additive: false, ribbon: false,
+      r0: dense ? 0.78 : 0.84, g0: dense ? 0.78 : 0.86, b0: dense ? 0.76 : 0.88,
+      r1: 0.44, g1: 0.46, b1: 0.49,
+      a0: dense ? 0.48 : 0.28, a1: 0.0
+    });
   }
 
   clearScorchMarks() {
@@ -254,7 +313,7 @@ export class VfxSystem3D {
 
   spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false) {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
-    this.addGroundScorch(x, y, z, 1.05 * s);
+    this.addGroundScorch(x, y, z, 1.15 * s, { crater: turretCookoff || s >= 1.05 });
 
     // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
     this._pushParticle({
@@ -815,14 +874,21 @@ export class VfxSystem3D {
     const alphaRef = { val: 0 };
     const addRef = { val: 0 };
 
-    // 1. Ground Scorch Decals (3-layer concentric soft radial soot gradient — smooth alpha falloff to edges, ZERO black squares!)
+    // 1. Ground Scorch & Crater Decals (soft concentric soot + upturned earth rim for heavy craters — ZERO black squares!)
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      const layers = [
-        { scale: 1.52, rotOff: 0.0,  yOff: 0.000, col: [0.11, 0.10, 0.09], aMul: 0.34 },
-        { scale: 0.98, rotOff: 0.85, yOff: 0.004, col: [0.08, 0.075, 0.07], aMul: 0.54 },
-        { scale: 0.52, rotOff: 1.72, yOff: 0.008, col: [0.06, 0.055, 0.05], aMul: 0.68 }
-      ];
+      const layers = sc.crater
+        ? [
+            { scale: 1.68, rotOff: 0.0,  yOff: 0.000, col: [0.22, 0.18, 0.13], aMul: 0.36 },
+            { scale: 1.24, rotOff: 0.62, yOff: 0.003, col: [0.12, 0.10, 0.08], aMul: 0.52 },
+            { scale: 0.84, rotOff: 1.35, yOff: 0.006, col: [0.06, 0.055, 0.05], aMul: 0.72 },
+            { scale: 0.46, rotOff: 2.10, yOff: 0.009, col: [0.03, 0.028, 0.028], aMul: 0.86 }
+          ]
+        : [
+            { scale: 1.52, rotOff: 0.0,  yOff: 0.000, col: [0.11, 0.10, 0.09], aMul: 0.34 },
+            { scale: 0.98, rotOff: 0.85, yOff: 0.004, col: [0.08, 0.075, 0.07], aMul: 0.54 },
+            { scale: 0.52, rotOff: 1.72, yOff: 0.008, col: [0.06, 0.055, 0.05], aMul: 0.68 }
+          ];
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;
@@ -1054,6 +1120,26 @@ export class VfxSystem3D {
             QUAD_UV[0], 0.22, 0.21, 0.20, 0.42
           );
         }
+      }
+      // Subtle unobtrusive atmospheric battlefield dust & low drifting haze (never obscures grid/units)
+      const isNight = state.timeOfDay === 'night';
+      const dustShade = isNight ? 0.28 : 0.68;
+      for (let i = 0; i < 18; i++) {
+        const span = 28;
+        const baseDx = ((i * 83.7 + timeSec * (0.42 + (i % 4) * 0.12)) % span) - span * 0.5;
+        const baseDz = ((i * 47.3 + timeSec * 0.16) % span) - span * 0.5;
+        const px = cx + baseDx;
+        const pz = cz + baseDz;
+        const py = 1.05 + (i % 5) * 0.52 + Math.sin(timeSec * 0.45 + i * 1.9) * 0.22;
+        if (Math.hypot(px - eye[0], py - eye[1], pz - eye[2]) < 5.5) continue;
+        const sz = 1.55 + (i % 3) * 0.58;
+        const a = isNight ? 0.045 : 0.068;
+        this._writeBillboard(
+          this._alphaData, alphaRef,
+          px, py, pz, sz, timeSec * 0.08 + i * 1.1,
+          rx, ry, rz, ux, uy, uz,
+          QUAD_UV[0], dustShade, dustShade * 0.96, dustShade * 0.90, a
+        );
       }
     }
 

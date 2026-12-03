@@ -540,6 +540,7 @@ export class GameLoop {
     }
     this.stopRunRecordingIfActive();
     this.stopCinemaDemo();
+    this._endTurnInFlight = false;
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
     soundEngine.resumeAudio();
@@ -4655,7 +4656,9 @@ export class GameLoop {
   }
 
   async endPlayerTurn() {
-    if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over || this._endTurnInFlight) return;
+    const sessionAtEntry = this._matchSession;
+    this._endTurnInFlight = true;
     this._advanceOnboarding('end_turn');
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer?.();
@@ -4667,7 +4670,10 @@ export class GameLoop {
       } catch (_) {
         // ignore auto-supply hiccups during turn transition
       }
-      if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+      if (this._matchSession !== sessionAtEntry || !this.inGame || !this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) {
+        if (this._matchSession === sessionAtEntry) this._endTurnInFlight = false;
+        return;
+      }
     }
     this._clearUndo('undo.blocked_empty');
     this.ui.hideEndTurnGuard?.();
@@ -4955,6 +4961,9 @@ export class GameLoop {
       console.error('[AI Turn] Fatal error, recovering to player turn:', fatalErr);
       this._forceCloseAiStepAnims();
     } finally {
+      if (this._matchSession === session) {
+        this._endTurnInFlight = false;
+      }
       // Guarantee End-Turn button and turn queue NEVER hang stuck even on abrupt session reset/error
       if (!handedBackToPlayer && this._matchSession === session) {
         this.aiRunning = false;
