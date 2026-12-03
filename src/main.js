@@ -3065,7 +3065,11 @@ export class GameLoop {
     st.lastLaunchUnitId = id;
 
     if (def?.category === 'drone') {
-      soundEngine.playDrone(def.controlLink === 'fiber_optic', pan);
+      if (id === 'fpv' || id === 'fpv_fiber' || id === 'bmb') {
+        soundEngine.playFpvApproach({ isFiber: def.controlLink === 'fiber_optic', durationSec: 1.75, pan });
+      } else {
+        soundEngine.playDrone(def.controlLink === 'fiber_optic', pan);
+      }
       st.lastLaunchAudioKind = 'drone';
     } else if (id === 'inf') {
       // PKP Pecheneg: crisp sustained 8-round machine-gun burst (4+4 rounds) synced to inf.js 7-round burst
@@ -5302,10 +5306,11 @@ export class GameLoop {
     const hitPan = this._tilePan(pending.tx, pending.ty);
     const use3dPip1 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(attacker);
     if (!use3dPip1) {
-      if (def?.category === 'drone') {
+      const sprite1 = def?.spriteType || attacker.typeId;
+      if (def?.category === 'drone' && sprite1 !== 'fpv' && sprite1 !== 'fpv_fiber' && sprite1 !== 'bmb') {
         soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
       }
-      soundEngine.playShot(def?.warhead || 'small_arms', def?.spriteType || attacker.typeId, { pan: atkPan });
+      soundEngine.playShot(def?.warhead || 'small_arms', sprite1, { pan: atkPan });
     }
     this._playUnitAttackRadio(attacker, defenderBefore, { ttlMs: 1100 });
 
@@ -5619,6 +5624,12 @@ export class GameLoop {
                 attackerSprite: mode === 'hq_missile' ? 'crm' : 'mrl'
               });
               this.renderer?.spawnCombatEvents(res.events, lang);
+            }
+            // Guaranteed heavy damped camera shake on HQ Cruise Missile (~520ms) & HQ Artillery (~320ms)
+            if (mode === 'hq_missile') {
+              this.renderer?.triggerCameraShake?.(0.95, 520, deferredHqPip ? 0 : 420);
+            } else if (mode === 'hq_artillery') {
+              this.renderer?.triggerCameraShake?.(0.56, 320, deferredHqPip ? 0 : 480);
             }
             if (useHq3dPip) {
               this._playDemo3dImpactAudio(hqDefStub, res, hqPan, meta);
@@ -6339,10 +6350,11 @@ export class GameLoop {
           const artBoost2 = applyArtifactAttackPostResolve(s, su, x, y, res);
           const use3dPip2 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(su);
           if (!use3dPip2) {
-            if (suDef?.category === 'drone') {
+            const sprite2 = suDef?.spriteType || su.typeId;
+            if (suDef?.category === 'drone' && sprite2 !== 'fpv' && sprite2 !== 'fpv_fiber' && sprite2 !== 'bmb') {
               soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
             }
-            soundEngine.playShot(suDef.warhead, suDef.spriteType);
+            soundEngine.playShot(suDef.warhead, sprite2);
           }
           const sessionAtShot2 = this._matchSession;
           let impactDelivered2 = false;

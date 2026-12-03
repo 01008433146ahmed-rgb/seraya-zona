@@ -2054,6 +2054,78 @@ export class SoundEngine {
     osc2.stop(now + 0.46);
   }
 
+  /**
+   * Procedural FPV drone terminal approach sound (Web Audio API, zero external assets):
+   *  - Multi-motor detuned brushless whine rising during approach ramp
+   *  - Characteristic Doppler pitch drop right before detonation + clean cut on contact
+   *  - Strictly obeys muted / audioMode / masterVolume / first-gesture AudioContext unlock
+   */
+  playFpvApproach({ isFiber = false, durationSec = 1.55, pan = 0 } = {}) {
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+
+    const now = ctx.currentTime;
+    const dur = Math.max(0.55, Math.min(3.4, Number(durationSec) || 1.55));
+    const peakAt = now + dur * 0.78;
+    const endAt = now + dur;
+    const out = this._panned(this.sfxBus, pan * 0.65, now);
+
+    // 4-motor brushless harmonics: 3 detuned saws + high whine harmonic
+    const baseStart = isFiber ? 470 : 410;
+    const basePeak = isFiber ? 1680 : 1480;
+    const baseDoppler = isFiber ? 1240 : 1090; // subtle Doppler drop right before impact
+
+    const detunes = [-22, 0, 24];
+    for (let i = 0; i < detunes.length; i++) {
+      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = i === 1 ? 'triangle' : 'sawtooth';
+      osc.detune.value = detunes[i];
+      osc.frequency.setValueAtTime(baseStart, now);
+      osc.frequency.exponentialRampToValueAtTime(basePeak, peakAt);
+      osc.frequency.exponentialRampToValueAtTime(baseDoppler, endAt);
+
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(baseStart * 2.0, now);
+      bp.frequency.exponentialRampToValueAtTime(basePeak * 1.45, peakAt);
+      bp.frequency.exponentialRampToValueAtTime(baseDoppler * 1.28, endAt);
+      bp.Q.value = isFiber ? 2.9 : 2.2;
+
+      const peakVol = (isFiber ? 0.056 : 0.068) * (i === 1 ? 0.85 : 1.0);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(peakVol * 0.45, now + Math.min(0.18, dur * 0.2));
+      gain.gain.exponentialRampToValueAtTime(peakVol, peakAt);
+      gain.gain.linearRampToValueAtTime(peakVol * 0.92, Math.max(peakAt + 0.02, endAt - 0.025));
+      gain.gain.exponentialRampToValueAtTime(0.0005, endAt);
+
+      osc.connect(bp);
+      bp.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(endAt + 0.02);
+    }
+
+    // Quadrotor prop-blade chop modulation accelerating through the dive
+    const chopOsc = this._track(ctx.createOscillator(), this._sfxNodes);
+    const chopGain = ctx.createGain();
+    chopOsc.type = 'square';
+    chopOsc.frequency.setValueAtTime(38, now);
+    chopOsc.frequency.linearRampToValueAtTime(84, peakAt);
+    chopOsc.frequency.linearRampToValueAtTime(66, endAt);
+    chopGain.gain.setValueAtTime(0.001, now);
+    chopGain.gain.linearRampToValueAtTime(0.015, peakAt);
+    chopGain.gain.exponentialRampToValueAtTime(0.0005, endAt);
+    chopOsc.connect(chopGain);
+    chopGain.connect(out);
+    chopOsc.start(now);
+    chopOsc.stop(endAt + 0.02);
+
+    this._fpvApproachCount = (this._fpvApproachCount || 0) + 1;
+    return true;
+  }
+
   playDrone(isFiber = false, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
@@ -2115,12 +2187,10 @@ export class SoundEngine {
     const now = ctx.currentTime;
 
     if (spriteType === 'fpv_fiber') {
-      this.playDrone(true, pan);
-      return true;
+      return this.playFpvApproach({ isFiber: true, durationSec: 1.55, pan });
     }
     if (spriteType === 'fpv' || spriteType === 'bmb' || spriteType === 'aid') {
-      this.playDrone(false, pan);
-      return true;
+      return this.playFpvApproach({ isFiber: false, durationSec: 1.55, pan });
     }
 
     if (spriteType === 'bal' || spriteType === 'crm' || spriteType === 'sbm') {

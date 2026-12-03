@@ -182,6 +182,76 @@ export class VfxSystem3D {
     }
   }
 
+  /**
+   * Crisp zero-allocation hit impact feedback (reuses existing particle pool -> ZERO GPU leaks):
+   *  - Brief incandescent impact flash (0.11s)
+   *  - Velocity-stretched spark spray fan
+   *  - Expanding compact ground/hull shockwave dust & glare ring
+   */
+  spawnHitImpact(x, y, z, scale = 1.0, heavy = false) {
+    const s = Math.max(0.55, Math.min(1.65, Number(scale) || 1.0));
+    // 1. Sharp incandescent impact flash core
+    this._pushParticle({
+      x, y: y + 0.36 * s, z,
+      vx: 0, vy: 0.25, vz: 0,
+      drag: 2.5, grav: 0,
+      age: 0, life: 0.11,
+      size0: 0.58 * s, size1: 1.38 * s,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.92, b0: 0.65,
+      r1: 1.0, g1: 0.42, b1: 0.10,
+      a0: 0.96, a1: 0.0
+    });
+
+    // 2. Incandescent spark spray (velocity-stretched glowing streaks)
+    const sparkCount = heavy ? 14 : 9;
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (2.8 + this._rnd() * 4.4) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.14 * s,
+        y: y + 0.28 + this._rnd() * 0.30 * s,
+        z: z + Math.sin(ang) * 0.14 * s,
+        vx: Math.cos(ang) * spd,
+        vy: (1.4 + this._rnd() * 3.1) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 1.5, grav: 9.2,
+        age: 0, life: 0.22 + this._rnd() * 0.22,
+        size0: (0.14 + this._rnd() * 0.08) * s,
+        size1: 0.05 * s,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true,
+        r0: 1.0, g0: 0.88, b0: 0.48,
+        r1: 1.0, g1: 0.34, b1: 0.06,
+        a0: 0.95, a1: 0.0
+      });
+    }
+
+    // 3. Expanding radial shockwave dust & hot-air burst around the impact point
+    const ringCount = heavy ? 8 : 6;
+    for (let i = 0; i < ringCount; i++) {
+      const ang = (i / ringCount) * Math.PI * 2 + this._rnd() * 0.28;
+      const spd = (2.1 + this._rnd() * 0.9) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22 * s,
+        y: y + 0.14,
+        z: z + Math.sin(ang) * 0.22 * s,
+        vx: Math.cos(ang) * spd,
+        vy: 0.35 + this._rnd() * 0.35,
+        vz: Math.sin(ang) * spd,
+        drag: 3.4, grav: 0.2,
+        age: 0, life: 0.28 + this._rnd() * 0.12,
+        size0: 0.32 * s, size1: 0.88 * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.72, g0: 0.66, b0: 0.58,
+        r1: 0.36, g1: 0.33, b1: 0.30,
+        a0: 0.46, a1: 0.0
+      });
+    }
+  }
+
   spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false) {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
     this.addGroundScorch(x, y, z, 1.05 * s);
