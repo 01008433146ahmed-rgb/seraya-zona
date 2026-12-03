@@ -1775,6 +1775,129 @@ export function getOperationDifficulty(id) {
   return OPERATION_DIFFICULTIES[id] || OPERATION_DIFFICULTIES.advantage;
 }
 
+export const COMBAT_DIFFICULTY_IDS = Object.freeze(['standard', 'veteran', 'hardcore']);
+
+export const COMBAT_DIFFICULTIES = Object.freeze({
+  standard: Object.freeze({
+    id: 'standard',
+    nameKey: 'cdiff.standard.name',
+    shortKey: 'cdiff.standard.short',
+    descKey: 'cdiff.standard.desc',
+    aiAggression: 1.0,
+    finisherBonusMult: 1.0,
+    focusFireOverride: false,
+    hqCooldownDelta: 0,
+    hqExtraCharges: 0,
+    enemyEwRadiusBonus: 0,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 1.0,
+    antiClumpArtilleryBonus: 180,
+    antiClumpFpvBonus: 90,
+    antiClumpHqBonus: 130,
+    smokeCounterThreshold: 0.35,
+    ewClusterPriority: 1.0,
+    hqMissileThreshold: 100,
+    hqMaxActionsPerTurn: 1
+  }),
+  veteran: Object.freeze({
+    id: 'veteran',
+    nameKey: 'cdiff.veteran.name',
+    shortKey: 'cdiff.veteran.short',
+    descKey: 'cdiff.veteran.desc',
+    aiAggression: 1.28,
+    finisherBonusMult: 1.65,
+    focusFireOverride: true,
+    hqCooldownDelta: -1,
+    hqExtraCharges: 1,
+    enemyEwRadiusBonus: 0,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 1.75,
+    antiClumpArtilleryBonus: 340,
+    antiClumpFpvBonus: 175,
+    antiClumpHqBonus: 260,
+    smokeCounterThreshold: 0.58,
+    ewClusterPriority: 1.6,
+    hqMissileThreshold: 78,
+    hqMaxActionsPerTurn: 1
+  }),
+  hardcore: Object.freeze({
+    id: 'hardcore',
+    nameKey: 'cdiff.hardcore.name',
+    shortKey: 'cdiff.hardcore.short',
+    descKey: 'cdiff.hardcore.desc',
+    aiAggression: 1.55,
+    finisherBonusMult: 2.35,
+    focusFireOverride: true,
+    hqCooldownDelta: -2,
+    hqExtraCharges: 2,
+    enemyEwRadiusBonus: 1,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 2.5,
+    antiClumpArtilleryBonus: 540,
+    antiClumpFpvBonus: 270,
+    antiClumpHqBonus: 400,
+    smokeCounterThreshold: 0.80,
+    ewClusterPriority: 2.3,
+    hqMissileThreshold: 55,
+    hqMaxActionsPerTurn: 2
+  })
+});
+
+export function getCombatDifficulty(id) {
+  return COMBAT_DIFFICULTIES[id] || COMBAT_DIFFICULTIES.standard;
+}
+
+export const SECONDARY_OBJECTIVE_IDS = Object.freeze(['no_losses', 'blitzkrieg', 'clean_sweep']);
+
+export const SECONDARY_OBJECTIVES = Object.freeze({
+  no_losses: Object.freeze({
+    id: 'no_losses',
+    nameKey: 'secobj.no_losses.name',
+    shortKey: 'secobj.no_losses.short',
+    descKey: 'secobj.no_losses.desc'
+  }),
+  blitzkrieg: Object.freeze({
+    id: 'blitzkrieg',
+    nameKey: 'secobj.blitzkrieg.name',
+    shortKey: 'secobj.blitzkrieg.short',
+    descKey: 'secobj.blitzkrieg.desc',
+    defaultTurnLimit: 10,
+    turnLimitsByScenario: Object.freeze({
+      bakhmut: 10,
+      free_battle: 10,
+      avdiivka: 12,
+      dnipro: 12,
+      mariupol: 12,
+      trench_defense: 10,
+      bridgehead_2026: 12
+    })
+  }),
+  clean_sweep: Object.freeze({
+    id: 'clean_sweep',
+    nameKey: 'secobj.clean_sweep.name',
+    shortKey: 'secobj.clean_sweep.short',
+    descKey: 'secobj.clean_sweep.desc',
+    priorityTypes: Object.freeze(['mor', 'mrl', 'ew', 'rer_station', 'hq_bunker'])
+  })
+});
+
+export function getSecondaryObjectiveDef(id) {
+  return SECONDARY_OBJECTIVES[id] || SECONDARY_OBJECTIVES.no_losses;
+}
+
+export function getDefaultSecondaryObjectiveForScenario(scenarioId) {
+  const map = {
+    bakhmut: 'no_losses',
+    free_battle: 'blitzkrieg',
+    avdiivka: 'clean_sweep',
+    dnipro: 'blitzkrieg',
+    mariupol: 'no_losses',
+    trench_defense: 'clean_sweep',
+    bridgehead_2026: 'blitzkrieg'
+  };
+  return map[scenarioId] || 'no_losses';
+}
+
 export const PROCEDURAL_DEFENSE_PRESETS = Object.freeze([
   'crossfire_atgm',
   'ew_fortress',

@@ -44,6 +44,13 @@ import {
   OPERATION_DIFFICULTY_IDS,
   OPERATION_DIFFICULTIES,
   getOperationDifficulty,
+  COMBAT_DIFFICULTY_IDS,
+  COMBAT_DIFFICULTIES,
+  getCombatDifficulty,
+  SECONDARY_OBJECTIVE_IDS,
+  SECONDARY_OBJECTIVES,
+  getSecondaryObjectiveDef,
+  getDefaultSecondaryObjectiveForScenario,
   PHASES,
   FACTIONS,
   CHASSIS,
@@ -72,7 +79,8 @@ import {
   getSelectedUnit,
   getUnitAt,
   getTile,
-  getElevation
+  getElevation,
+  evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
 import { drawUnitThumbnail } from './renderer.js';
@@ -107,6 +115,8 @@ export class UIManager {
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
     this.briefOperationDifficulty = 'advantage';
+    this.briefCombatDifficulty = this._loadSavedCombatDifficulty();
+    this.briefSecondaryObjective = null;
     this.briefDefensePreset = 'auto';
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
@@ -594,6 +604,90 @@ export class UIManager {
     this._el('ops-brief-modal')?.classList.add('hidden');
   }
 
+  _loadSavedCombatDifficulty() {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('gz_difficulty') : null;
+      return COMBAT_DIFFICULTIES[saved] ? saved : 'standard';
+    } catch {
+      return 'standard';
+    }
+  }
+
+  setCombatDifficulty(id) {
+    const valid = COMBAT_DIFFICULTIES[id] ? id : 'standard';
+    this.briefCombatDifficulty = valid;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('gz_difficulty', valid);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    this._renderCombatDiffBar('missions-cdiff', valid, this.lang);
+    this._renderCombatDiffBar('br-cdiff', valid, this.lang, 'br-cdiff-desc');
+    this._renderCombatDiffBar('ops-cdiff', valid, this.lang, 'ops-cdiff-desc');
+    return valid;
+  }
+
+  _renderCombatDiffBar(prefix, activeId, lang, descElId = null) {
+    const curId = COMBAT_DIFFICULTIES[activeId] ? activeId : 'standard';
+    const curDef = getCombatDifficulty(curId);
+    for (const id of COMBAT_DIFFICULTY_IDS) {
+      const btn = this._el(`${prefix}-${id}`);
+      const def = COMBAT_DIFFICULTIES[id];
+      if (!btn || !def) continue;
+      const isAct = id === curId;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      btn.textContent = t(lang, def.nameKey);
+      btn.title = t(lang, def.descKey);
+    }
+    if (descElId) {
+      const descEl = this._el(descElId);
+      if (descEl) descEl.textContent = t(lang, curDef.descKey);
+    }
+  }
+
+  _formatSecondaryObjDesc(secId, stateOrScenarioId, lang) {
+    const scId = typeof stateOrScenarioId === 'string'
+      ? stateOrScenarioId
+      : (stateOrScenarioId?.scenarioId || stateOrScenarioId?.scenario?.id || 'bakhmut');
+    const secState = typeof stateOrScenarioId === 'object' ? stateOrScenarioId?.secondaryObjective : null;
+    if (secId === 'blitzkrieg') {
+      const turns = secState?.id === 'blitzkrieg'
+        ? (secState.targetTurns || 10)
+        : (SECONDARY_OBJECTIVES.blitzkrieg.turnLimitsByScenario?.[scId] || 10);
+      return t(lang, 'secobj.blitzkrieg.desc', { turns });
+    }
+    if (secId === 'clean_sweep') {
+      const done = secState?.id === 'clean_sweep' ? (secState.progressCount || 0) : 0;
+      const total = secState?.id === 'clean_sweep' && secState.targetCount > 0 ? secState.targetCount : 3;
+      return t(lang, 'secobj.clean_sweep.desc', { done, total });
+    }
+    return t(lang, 'secobj.no_losses.desc');
+  }
+
+  _renderSecondaryObjBar(prefix, activeId, stateOrScenarioId, lang, descElId = null) {
+    const scId = typeof stateOrScenarioId === 'string'
+      ? stateOrScenarioId
+      : (stateOrScenarioId?.scenarioId || stateOrScenarioId?.scenario?.id || 'bakhmut');
+    const curId = SECONDARY_OBJECTIVES[activeId] ? activeId : getDefaultSecondaryObjectiveForScenario(scId);
+    for (const id of SECONDARY_OBJECTIVE_IDS) {
+      const btn = this._el(`${prefix}-${id}`);
+      const def = SECONDARY_OBJECTIVES[id];
+      if (!btn || !def) continue;
+      const isAct = id === curId;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      btn.textContent = t(lang, def.nameKey);
+      btn.title = this._formatSecondaryObjDesc(id, stateOrScenarioId, lang);
+    }
+    if (descElId) {
+      const descEl = this._el(descElId);
+      if (descEl) descEl.textContent = this._formatSecondaryObjDesc(curId, stateOrScenarioId, lang);
+    }
+  }
+
   _renderOpDiffCards(prefix, activeId, lang) {
     const curId = OPERATION_DIFFICULTIES[activeId] ? activeId : 'advantage';
     for (const id of OPERATION_DIFFICULTY_IDS) {
@@ -647,6 +741,30 @@ export class UIManager {
         const lbl = this._el('ops-diff-lbl');
         if (lbl) lbl.textContent = t(lang, 'opdiff.title');
         this._renderOpDiffCards('ops-diff', activeOpDiff, lang);
+      }
+    }
+
+    const cdiffCard = this._el('ops-cdiff-card');
+    if (cdiffCard) {
+      cdiffCard.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const activeCombatDiff = state.combatDifficulty || this.briefCombatDifficulty || 'standard';
+        this.briefCombatDifficulty = activeCombatDiff;
+        const lbl = this._el('ops-cdiff-lbl');
+        if (lbl) lbl.textContent = t(lang, 'cdiff.title');
+        this._renderCombatDiffBar('ops-cdiff', activeCombatDiff, lang, 'ops-cdiff-desc');
+      }
+    }
+
+    const secCard = this._el('ops-secobj-card');
+    if (secCard) {
+      secCard.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const activeSecId = state.secondaryObjective?.id || this.briefSecondaryObjective || getDefaultSecondaryObjectiveForScenario(sc.id);
+        this.briefSecondaryObjective = activeSecId;
+        const lbl = this._el('ops-secobj-lbl');
+        if (lbl) lbl.textContent = t(lang, 'secobj.title');
+        this._renderSecondaryObjBar('ops-secobj', activeSecId, state, lang, 'ops-secobj-desc');
       }
     }
 
@@ -936,6 +1054,11 @@ export class UIManager {
     if (hBtn) {
       hBtn.textContent = t(lang, 'hangar.open_btn');
     }
+    const mCdiffLbl = this._el('missions-cdiff-lbl');
+    if (mCdiffLbl) {
+      mCdiffLbl.textContent = `${t(lang, 'cdiff.title')}:`;
+    }
+    this._renderCombatDiffBar('missions-cdiff', this.briefCombatDifficulty || 'standard', lang);
     const pBtn = this._el('title-puzzles-btn');
     if (pBtn) {
       const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
@@ -1564,6 +1687,27 @@ export class UIManager {
       }
     }
 
+    const brCdiffSec = this._el('br-cdiff-sec');
+    if (brCdiffSec) {
+      brCdiffSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const lbl = this._el('br-cdiff-title');
+        if (lbl) lbl.textContent = t(lang, 'cdiff.title');
+        this._renderCombatDiffBar('br-cdiff', this.briefCombatDifficulty || 'standard', lang, 'br-cdiff-desc');
+      }
+    }
+
+    const brSecObjSec = this._el('br-secobj-sec');
+    if (brSecObjSec) {
+      brSecObjSec.classList.toggle('hidden', isTut);
+      if (!isTut) {
+        const lbl = this._el('br-secobj-title');
+        if (lbl) lbl.textContent = t(lang, 'secobj.title');
+        const activeSecId = this.briefSecondaryObjective || getDefaultSecondaryObjectiveForScenario(sc.id);
+        this._renderSecondaryObjBar('br-secobj', activeSecId, sc.id, lang, 'br-secobj-desc');
+      }
+    }
+
     const startBtn = this._el('br-start-btn');
     startBtn.textContent = isTut
       ? t(lang, 'tutorial.start_btn')
@@ -2090,6 +2234,8 @@ export class UIManager {
       scenarioId: this.selectedScenarioId,
       difficulty: this.briefDifficulty,
       operationDifficulty: this.briefOperationDifficulty || 'advantage',
+      combatDifficulty: this.briefCombatDifficulty || 'standard',
+      secondaryObjectiveId: this.briefSecondaryObjective || null,
       defensePreset: this.briefDefensePreset || 'auto',
       weather: this.briefWeather,
       playerFaction: this.briefFaction,
@@ -3147,6 +3293,7 @@ export class UIManager {
       uiState?.isDemoMode
     ) {
       pill.classList.add('hidden');
+      this._el('hud-secobj-strip')?.classList.add('hidden');
       return;
     }
 
@@ -3169,6 +3316,14 @@ export class UIManager {
       diffBtn.dataset.opdiff = opDiffDef.id;
       diffBtn.textContent = t(lang, opDiffDef.shortKey);
       diffBtn.title = `${t(lang, 'opdiff.title')}: ${t(lang, opDiffDef.nameKey)} — ${t(lang, opDiffDef.summaryKey)}`;
+    }
+
+    const cdiffBadge = this._el('hud-combat-diff-badge');
+    if (cdiffBadge) {
+      const cDiffDef = getCombatDifficulty(state.combatDifficulty || 'standard');
+      cdiffBadge.dataset.combatDiff = cDiffDef.id;
+      cdiffBadge.textContent = `${t(lang, 'cdiff.hud_prefix')}: ${t(lang, cDiffDef.shortKey)}`;
+      cdiffBadge.title = `${t(lang, 'cdiff.title')}: ${t(lang, cDiffDef.nameKey)} — ${t(lang, cDiffDef.descKey)}`;
     }
 
     const stageEl = this._el('vp-stage');
@@ -3203,7 +3358,52 @@ export class UIManager {
       detailEl.textContent = parts.join(' • ');
     }
 
+    this._renderSecondaryObjectiveHud(state, uiState, stageVisible);
     pill.classList.remove('hidden');
+  }
+
+  _renderSecondaryObjectiveHud(state, uiState = {}, stageVisible = false) {
+    const strip = this._el('hud-secobj-strip');
+    if (!strip) return;
+    if (
+      !state ||
+      !state.secondaryObjective ||
+      state.scenario?.isTutorial ||
+      state.scenario?.isPuzzle ||
+      state.scenarioId === 'training_ground' ||
+      uiState?.cinemaDemoActive ||
+      uiState?.isDemoMode
+    ) {
+      strip.classList.add('hidden');
+      return;
+    }
+
+    const sec = evaluateSecondaryObjective(state) || state.secondaryObjective;
+    const lang = state.lang || this.lang;
+    const def = getSecondaryObjectiveDef(sec.id);
+    const status = sec.status || 'in_progress';
+
+    let progText = '';
+    if (sec.id === 'no_losses') {
+      progText = t(lang, 'secobj.progress.no_losses', { losses: sec.progressCount || 0 });
+    } else if (sec.id === 'blitzkrieg') {
+      progText = t(lang, 'secobj.progress.blitzkrieg', { turn: state.turn || 1, limit: sec.targetTurns || 10 });
+    } else {
+      progText = t(lang, 'secobj.progress.clean_sweep', { done: sec.progressCount || 0, total: sec.targetCount || 0 });
+    }
+
+    strip.classList.toggle('below-stage-pill', Boolean(stageVisible));
+    strip.dataset.secobj = def.id;
+    strip.dataset.status = status;
+
+    const lblEl = this._el('hud-secobj-lbl');
+    const nameEl = this._el('hud-secobj-name');
+    const statusEl = this._el('hud-secobj-status');
+    if (lblEl) lblEl.textContent = t(lang, 'secobj.hud_label');
+    if (nameEl) nameEl.textContent = `${t(lang, def.shortKey)} (${progText})`;
+    if (statusEl) statusEl.textContent = t(lang, `secobj.status.${status}`);
+    strip.title = this._formatSecondaryObjDesc(def.id, state, lang);
+    strip.classList.remove('hidden');
   }
 
   _renderGuideHud(state, uiState) {
@@ -4820,6 +5020,35 @@ export class UIManager {
 
     this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
 
+    const aarDiffBadge = this._el('aar-diff-badge');
+    if (aarDiffBadge) {
+      const cDiffDef = getCombatDifficulty(state.combatDifficulty || 'standard');
+      aarDiffBadge.dataset.combatDiff = cDiffDef.id;
+      aarDiffBadge.textContent = `${t(lang, 'cdiff.hud_prefix')}: ${t(lang, cDiffDef.nameKey)}`;
+    }
+
+    const aarSecRow = this._el('aar-secobj-row');
+    if (aarSecRow) {
+      const isTutAar = Boolean(state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground');
+      const sec = !isTutAar && state.secondaryObjective ? evaluateSecondaryObjective(state) : null;
+      if (!sec) {
+        aarSecRow.classList.add('hidden');
+      } else {
+        const def = getSecondaryObjectiveDef(sec.id);
+        const done = sec.status === 'completed';
+        aarSecRow.classList.remove('hidden');
+        aarSecRow.dataset.status = done ? 'completed' : 'failed';
+        aarSecRow.classList.toggle('secobj-done', done);
+        aarSecRow.classList.toggle('secobj-failed', !done);
+        const lblEl = this._el('aar-secobj-lbl');
+        const nameEl = this._el('aar-secobj-name');
+        const stEl = this._el('aar-secobj-status');
+        if (lblEl) lblEl.textContent = t(lang, 'secobj.hud_label');
+        if (nameEl) nameEl.textContent = t(lang, def.nameKey);
+        if (stEl) stEl.textContent = t(lang, done ? 'aar.secobj_done' : 'aar.secobj_missed');
+      }
+    }
+
     const s = state.stats || {};
     const totalDmg = Math.round(s.playerDamage || ((s.playerUnitDamage || 0) + (s.playerHqDamage || 0)) || 0);
     // RC4.6: Clean minimal victory summary — strictly dry numeric stats row (zero star fluff, turning points, or tactical essay!)
@@ -4983,6 +5212,8 @@ export class UIManager {
         scenarioId: this.selectedScenarioId,
         difficulty: mappedAiDiff,
         operationDifficulty: opDiff,
+        combatDifficulty: this.briefCombatDifficulty || 'standard',
+        secondaryObjectiveId: this.briefSecondaryObjective || null,
         defensePreset: 'auto',
         useFieldBenchDefaults: this.selectedScenarioId === 'free_battle',
         weather: 'clear',
@@ -5649,6 +5880,34 @@ export class UIManager {
         this.briefOperationDifficulty = opId;
         this.briefDifficulty = opId === 'minority' ? 'hard' : (opId === 'parity' ? 'medium' : 'easy');
         this._renderOpDiffCards('br-opdiff', opId, this.lang);
+      });
+    }
+    for (const cDiffId of COMBAT_DIFFICULTY_IDS) {
+      this._el(`missions-cdiff-${cDiffId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.setCombatDifficulty(cDiffId);
+      });
+      this._el(`br-cdiff-${cDiffId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.setCombatDifficulty(cDiffId);
+      });
+      this._el(`ops-cdiff-${cDiffId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.setCombatDifficulty(cDiffId);
+        this.handlers.onSelectCombatDifficulty?.(cDiffId);
+      });
+    }
+    for (const secId of SECONDARY_OBJECTIVE_IDS) {
+      this._el(`br-secobj-${secId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefSecondaryObjective = secId;
+        this._renderSecondaryObjBar('br-secobj', secId, this.selectedScenarioId, this.lang, 'br-secobj-desc');
+      });
+      this._el(`ops-secobj-${secId}`)?.addEventListener('click', () => {
+        this.handlers.onUiClick?.();
+        this.briefSecondaryObjective = secId;
+        this._renderSecondaryObjBar('ops-secobj', secId, this.lastState || this.selectedScenarioId, this.lang, 'ops-secobj-desc');
+        this.handlers.onSelectSecondaryObjective?.(secId);
       });
     }
     this._el('vp-diff-tag')?.addEventListener('click', () => {

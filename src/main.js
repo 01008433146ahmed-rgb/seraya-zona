@@ -30,7 +30,9 @@ import {
   setActionMode,
   setPhase,
   clearHighlights,
-  clearTurnSummary
+  clearTurnSummary,
+  initSecondaryObjective,
+  evaluateSecondaryObjective
 } from './core/state.js';
 import { MapEngine } from './core/map.js';
 import { UnitManager } from './core/units.js';
@@ -304,6 +306,8 @@ export class GameLoop {
       onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
         scenarioId: scId,
         operationDifficulty: this.ui.briefOperationDifficulty || 'advantage',
+        combatDifficulty: this.ui.briefCombatDifficulty || 'standard',
+        secondaryObjectiveId: this.ui.briefSecondaryObjective || null,
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
@@ -380,6 +384,8 @@ export class GameLoop {
       onSelectEtalonSeed: (etalonId) => this.startEtalonSeed(etalonId),
       onSelectDefensePreset: (presetId) => this.selectDefensePreset(presetId),
       onSelectOperationDifficulty: (opDiffId) => this.selectOperationDifficulty(opDiffId),
+      onSelectCombatDifficulty: (cDiffId) => this.selectCombatDifficulty(cDiffId),
+      onSelectSecondaryObjective: (secId) => this.selectSecondaryObjective(secId),
       onOpsBriefingStart: () => this.onOpsBriefingStart(),
       onTestPauseToggle: () => this.toggleTestPause(),
       onTestStepOnce: () => this.stepTestOnce(),
@@ -533,9 +539,13 @@ export class GameLoop {
     this.ui.resetCommanderRerolls?.();
 
     // Single Source of Truth battle creation — 100% identical to scripts/sim_core_batch.mjs!
+    const resolvedCombatDiff = launchConfig.combatDifficulty || this.ui?.briefCombatDifficulty || 'standard';
+    const resolvedSecObj = launchConfig.secondaryObjectiveId ?? this.ui?.briefSecondaryObjective ?? null;
     this.state = UnitManager.createScenarioBattle({
       scenarioId: launchConfig.scenarioId,
       operationDifficulty: launchConfig.operationDifficulty || 'advantage',
+      combatDifficulty: resolvedCombatDiff,
+      secondaryObjectiveId: resolvedSecObj,
       aiDifficulty: launchConfig.difficulty,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
@@ -10239,11 +10249,54 @@ export class GameLoop {
     this.startMatch({
       ...baseCfg,
       operationDifficulty: opDiffId,
+      combatDifficulty: this.state?.combatDifficulty || this.ui?.briefCombatDifficulty || 'standard',
+      secondaryObjectiveId: this.state?.secondaryObjective?.id || this.ui?.briefSecondaryObjective || null,
       defensePreset: this.state?.defensePresetMode || baseCfg.defensePreset || 'auto',
       skipFlyover: true,
       skipOpsBrief: !keepOpsOpen,
       skipSeamless: true
     });
+    return true;
+  }
+
+  selectCombatDifficulty(cDiffId = 'standard') {
+    const valid = this.ui?.setCombatDifficulty ? this.ui.setCombatDifficulty(cDiffId) : (cDiffId || 'standard');
+    if (!this.inGame && !this.lastLaunchConfig) return true;
+    const keepOpsOpen = Boolean(this.ui.isOpsBriefingOpen?.());
+    const baseCfg = this.lastLaunchConfig || {
+      scenarioId: this.state?.scenarioId || 'bakhmut',
+      difficulty: this.state?.aiDifficulty || 'medium',
+      operationDifficulty: this.state?.operationDifficulty || 'advantage',
+      weather: this.state?.weather || 'clear',
+      playerFaction: this.state?.playerFaction || 'blue',
+      defensePreset: this.state?.defensePresetMode || 'auto'
+    };
+    soundEngine.resumeAudio();
+    this.startMatch({
+      ...baseCfg,
+      operationDifficulty: this.state?.operationDifficulty || baseCfg.operationDifficulty || 'advantage',
+      combatDifficulty: valid,
+      secondaryObjectiveId: this.state?.secondaryObjective?.id || this.ui?.briefSecondaryObjective || null,
+      defensePreset: this.state?.defensePresetMode || baseCfg.defensePreset || 'auto',
+      skipFlyover: true,
+      skipOpsBrief: !keepOpsOpen,
+      skipSeamless: true
+    });
+    return true;
+  }
+
+  selectSecondaryObjective(secId = 'no_losses') {
+    if (this.ui) this.ui.briefSecondaryObjective = secId;
+    if (this.lastLaunchConfig) {
+      this.lastLaunchConfig = { ...this.lastLaunchConfig, secondaryObjectiveId: secId };
+    }
+    if (!this.state) return true;
+    initSecondaryObjective(this.state, secId);
+    evaluateSecondaryObjective(this.state);
+    this.ui.updateHud(this.state, this.uiState);
+    if (this.ui.isOpsBriefingOpen?.()) {
+      this.ui.showOpsBriefing(this.state);
+    }
     return true;
   }
 

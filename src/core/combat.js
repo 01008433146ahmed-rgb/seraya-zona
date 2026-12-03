@@ -18,6 +18,7 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
+  getCombatDifficulty,
   unitHasThermal
 } from './config.js';
 import {
@@ -29,7 +30,8 @@ import {
   getUnitById,
   getUnitAt,
   getAliveUnits,
-  addSummaryEvent
+  addSummaryEvent,
+  evaluateSecondaryObjective
 } from './state.js';
 import { MapEngine } from './map.js';
 import { UnitManager } from './units.js';
@@ -2068,7 +2070,9 @@ export function activateEw(state, unit) {
     unit.battery = Math.max(0, unit.battery - 1);
   }
 
-  const radius = unitType.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+  const baseEwRadius = unitType.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+  const cDiffEwBonus = unit.team === 'enemy' ? (getCombatDifficulty(state?.combatDifficulty).enemyEwRadiusBonus || 0) : 0;
+  const radius = baseEwRadius + cDiffEwBonus;
 
   removeOwnedEwZones(state, unitUid);
   const ewZone = {
@@ -3087,6 +3091,8 @@ export function checkVictory(state) {
     state.winner = winner;
     state.winReasonKey = winReasonKey;
   }
+
+  evaluateSecondaryObjective(state);
 
   return { over, winner, winReasonKey };
 }
