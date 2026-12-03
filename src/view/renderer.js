@@ -5190,6 +5190,29 @@ export class Renderer {
         ctx.stroke();
         markerStats.selectedGoldenRingDrawn = true;
 
+        // Turn-1 Onboarding Step 2: crisp non-blocking cover destination ring on recommended cover tile
+        const onbCover = (uiState?.onboarding?.active && uiState.onboarding.step === 2)
+          ? uiState.onboarding.coverTile
+          : null;
+        if (onbCover && isInBounds(state, onbCover.x, onbCover.y)) {
+          const covSp = this.renderer3d.projectTileToScreen(state, onbCover.x, onbCover.y, 0.08);
+          if (covSp && covSp.visible) {
+            const cPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.8);
+            ctx.save();
+            ctx.strokeStyle = `rgba(74, 222, 128, ${(0.75 + 0.22 * cPulse).toFixed(2)})`;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.ellipse(covSp.x, covSp.y, 22 + cPulse * 5, 11 + cPulse * 2.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(250, 204, 21, ${(0.65 + 0.25 * cPulse).toFixed(2)})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.ellipse(covSp.x, covSp.y, 15 + cPulse * 3, 7.5 + cPulse * 1.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
         // Sleek, thin glowing tactical diamond + chevron hovering cleanly above selected unit
         // (readable even behind dense multi-story Bakhmut buildings, zero chunky 3D Y box!)
         const selTileNow = getTile(state, Math.round(sxTile), Math.round(syTile));
