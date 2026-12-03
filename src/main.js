@@ -4003,6 +4003,9 @@ export class GameLoop {
     );
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
+    if (u && u.team === 'player' && !opts?.fromTactSync && !opts?.silent) {
+      this.renderer?.triggerUnitFeedback?.(u.uid, 'select', { x: u.x, y: u.y });
+    }
     if (!opts?.fromGuide) {
       const matchesGuide = Boolean(this.uiState.guideStep && this.uiState.guideStep.unitId === uid);
       if (!matchesGuide) {
@@ -5540,6 +5543,9 @@ export class GameLoop {
       this.ui.updateHud(this.state, this.uiState);
     };
 
+    if (attacker && attacker.team === 'player') {
+      this.renderer?.triggerUnitFeedback?.(attacker.uid, 'attack', { x: pending.tx, y: pending.ty });
+    }
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore, {
       onFire: use3dPip1
         ? () => {
@@ -6621,6 +6627,9 @@ export class GameLoop {
             }
             this.ui.updateHud(this.state, this.uiState);
           };
+          if (su && su.team === 'player') {
+            this.renderer?.triggerUnitFeedback?.(su.uid, 'attack', { x, y });
+          }
           let syncedFpvLaunched2 = false;
           const pipSpec2 = this._maybeTriggerPipCam(su, targetTypeId, x, y, res, targetEnemy, {
             onFire: use3dPip2
@@ -6759,6 +6768,9 @@ export class GameLoop {
             ? reachable.path
             : [startPos, { x: su.x, y: su.y }];
         const hasPickupOnPath = usedPath.some((pt) => Boolean(getPickupAt(s, pt.x, pt.y)));
+        if (su && su.team === 'player') {
+          this.renderer?.triggerUnitFeedback?.(su.uid, 'move', { x: su.x, y: su.y });
+        }
         const marchRes = this.renderer?.startUnitMarch(su, usedPath, suDef?.chassis || 'foot', s, {
           moveCamMode: this._cinemaDemo?.active ? (this.uiState.moveCamMode || 'mini_film') : 'hq',
           threatMap: this.uiState.threatMap,

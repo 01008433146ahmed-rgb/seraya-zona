@@ -193,6 +193,7 @@ export class Renderer3D {
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
     this._unitTurretSlew = new Map(); // uid -> { fromYaw, toYaw, elapsed, duration } pre-fire turret rotation
+    this._unitHullSlew = new Map(); // uid -> { fromYaw, toYaw, curYaw, elapsed, duration } pre-fire hull/squad rotation
     this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
     this._unitFacingYaw = new Map(); // uid -> current hull/squad heading yaw
     this._unitLastHullYaw = new Map(); // uid -> exact last rendered hull yaw (inherited by wreck on death)
@@ -203,6 +204,11 @@ export class Renderer3D {
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
     this._unitHitFeedback = new Map(); // uid -> { age, durationMs, flashMs, dirX, dirZ, strength }
+    this._unitSelectPulse = new Map(); // uid -> { age, durationMs, kind } elastic select/order pulse
+    this._orderRings = []; // Expanding/contracting tactical rings on select / move / attack (zero VBO rebuild)
+    this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
+    this._unitTurnCount = 0;
+    this._selectPulseCount = 0;
     this._pendingHitFeedbacks = []; // Delayed impact hit-flash/jolt triggers synced to projectile arrival
     this._pendingShakes = []; // Delayed damped camera shake impulses synced to heavy ordnance detonation
     this._activeFpvFlights = []; // Live world-space FPV drone flights
@@ -246,6 +252,8 @@ export class Renderer3D {
     // Reusable scratch matrices, collections & dynamic light pool (ZERO per-frame GC spikes!)
     this._scratchShadowMvp = new Float32Array(16);
     this._scratchMainMvp = new Float32Array(16);
+    this._scratchRingMat = new Float32Array(16);
+    this._scratchRingMvp = new Float32Array(16);
     this._scratchIdentMat = mat4Identity();
     this._scratchGhostUids = new Set();
     this._scratchGhostTiles = new Set();
@@ -600,20 +608,22 @@ export class Renderer3D {
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
     this._unitTurretSlew.clear();
+    this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
     this._unitLastTurretYaw.clear();
     this._tileLastHullYaw.clear();
     this._wreckInheritedYaw.clear();
     this._unitAimLock.clear();
     this._unitFacingYaw.clear();
-    this._unitLastHullYaw.clear();
-    this._unitLastTurretYaw.clear();
-    this._tileLastHullYaw.clear();
-    this._wreckInheritedYaw.clear();
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
     this._unitHitFeedback.clear();
+    this._unitSelectPulse.clear();
+    this._orderRings.length = 0;
+    this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
+    this._unitTurnCount = 0;
+    this._selectPulseCount = 0;
     this._pendingHitFeedbacks = [];
     this._pendingShakes = [];
     this.camera?.clearShake?.();
@@ -1285,8 +1295,8 @@ export class Renderer3D {
         let diff = targetYaw - curYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > 0.05) {
-          const slewDurMs = Math.round(clamp(650 + Math.abs(diff) * 20, 650, 700));
+        if (Math.abs(diff) > 0.04) {
+          const slewDurMs = Math.round(clamp(120 + (Math.abs(diff) / Math.PI) * 60, 120, 180));
           slewMs = slewDurMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
@@ -1296,8 +1306,37 @@ export class Renderer3D {
             duration: slewDurMs,
             holdMs: 0
           });
+          this._unitTurnCount++;
         } else {
           this._unitTurretSlew.delete(uid);
+        }
+      } else {
+        // Non-turreted units (infantry, assault, ATGM, mortar, sniper, etc.): smooth hull/squad turn over 120-180ms
+        const activeHull = this._unitHullSlew.get(uid);
+        const curHullYaw = activeHull
+          ? (activeHull.curYaw ?? activeHull.fromYaw)
+          : this._unitLastHullYaw.has(uid)
+            ? this._unitLastHullYaw.get(uid)
+            : this._unitFacingYaw.has(uid)
+              ? this._unitFacingYaw.get(uid)
+              : (meta.team === 'enemy' ? -Math.PI * 0.5 : Math.PI * 0.5);
+        let hDiff = targetYaw - curHullYaw;
+        while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+        while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+        if (Math.abs(hDiff) > 0.04) {
+          const hullSlewMs = Math.round(clamp(120 + (Math.abs(hDiff) / Math.PI) * 60, 120, 180));
+          slewMs = hullSlewMs;
+          this._unitHullSlew.set(uid, {
+            fromYaw: curHullYaw,
+            toYaw: targetYaw,
+            curYaw: curHullYaw,
+            elapsed: 0,
+            duration: hullSlewMs
+          });
+          this._unitTurnCount++;
+        } else {
+          this._unitHullSlew.delete(uid);
+          this._unitFacingYaw.set(uid, targetYaw);
         }
       }
       this._unitAimYaw.set(uid, targetYaw);
@@ -1493,6 +1532,50 @@ export class Renderer3D {
         this.vfx.spawnHitImpact(wx, wy, wz, heavy ? 1.15 : 0.85, heavy);
       }
     }
+  }
+
+  /**
+   * Tactile visual pulse on selecting a friendly unit or issuing a move/attack order:
+   *  - Brief elastic model impulse (lift + micro-scale pop, returning strictly to 0/1)
+   *  - Expanding/contracting tactical ground ring using cached static ring VBO (0 VBO rebuilds, 0 extra samplers)
+   */
+  triggerUnitSelectPulse(uid, kind = 'select', tile = null) {
+    const mode = kind === 'move' || kind === 'attack' ? kind : 'select';
+    if (uid != null) {
+      this._unitSelectPulse.set(uid, {
+        age: 0,
+        durationMs: mode === 'select' ? 280 : 220,
+        kind: mode
+      });
+      this._selectPulseCount++;
+    }
+    if (tile && Number.isFinite(tile.x) && Number.isFinite(tile.y)) {
+      if (this._orderRings.length >= 6) {
+        this._orderRings.shift();
+      }
+      this._orderRings.push({
+        x: tile.x,
+        y: tile.y,
+        kind: mode,
+        age: 0,
+        durationMs: mode === 'select' ? 320 : 360
+      });
+    }
+  }
+
+  /**
+   * Read-only telemetry for unit facing slews, click pulses, order rings, and hover state.
+   */
+  getUnitFeedbackTelemetry() {
+    return {
+      activeTurretSlews: this._unitTurretSlew.size,
+      activeHullSlews: this._unitHullSlew.size,
+      unitTurnCount: this._unitTurnCount || 0,
+      activeSelectPulses: this._unitSelectPulse.size,
+      selectPulseCount: this._selectPulseCount || 0,
+      activeOrderRings: this._orderRings.length,
+      lastHoverFeedback: { ...(this._lastHoverFeedback || { x: -1, y: -1, kind: 'none' }) }
+    };
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -1970,12 +2053,16 @@ export class Renderer3D {
     this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
     this._unitTurretSlew.clear();
+    this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
     this._unitLastTurretYaw.clear();
     this._tileLastHullYaw.clear();
     this._wreckInheritedYaw.clear();
     this._unitRecoil.clear();
     this._unitHitFeedback.clear();
+    this._unitSelectPulse.clear();
+    this._orderRings.length = 0;
+    this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._pendingHitFeedbacks = [];
     this._pendingShakes = [];
     this.camera?.clearShake?.();
@@ -3608,19 +3695,80 @@ export class Renderer3D {
       return wy + hBoost + extra;
     };
 
-    // 6. Hovered tile crisp reticle (strictly above fog when in HQ targeting mode;
-    //    Step 4: explicit RED ground-level cut-off outline + X-cross on impassable/blocked tiles before click!)
+    // 6. Instant 4-state hovered tile reticle (reachable move / cover / attack zone / blocked-unreachable)
     if (hov && isInBounds(state, hov.x, hov.y)) {
       const [wx, , wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-      if (isHqMode) {
+      const hovTileObj = state.grid?.[hov.y]?.[hov.x];
+      const hasSelPlayer = Boolean(sel && sel.alive && sel.team === 'player');
+      const isSelfTile = Boolean(hasSelPlayer && sel.x === hov.x && sel.y === hov.y);
+      const isHovBlocked = Boolean(hBlk && hBlk.kind !== 'ally_occupied' && hBlk.x === hov.x && hBlk.y === hov.y);
+      const isHovAttack = Boolean(
+        hasSelPlayer && !isHqMode && (
+          (uiState.hoveredEnemy && uiState.hoveredEnemy.x === hov.x && uiState.hoveredEnemy.y === hov.y) ||
+          at.some((a) => a.x === hov.x && a.y === hov.y)
+        )
+      );
+      const isHovMove = Boolean(
+        hasSelPlayer && !isHqMode && !isHovBlocked && !isHovAttack && (
+          uiState.hoverReachableMove || mv.some((m) => m.x === hov.x && m.y === hov.y)
+        )
+      );
+      const isCoverTerrain = Boolean(
+        hovTileObj && (
+          hovTileObj.type === 'forest' ||
+          hovTileObj.type === 'trench' ||
+          hovTileObj.type === 'bunker' ||
+          hovTileObj.type === 'ruins' ||
+          hovTileObj.type === 'building' ||
+          hovTileObj.type === 'urban_block' ||
+          hovTileObj.hasWreck
+        )
+      );
+      const isHovCover = Boolean(
+        isHovMove && (
+          isCoverTerrain ||
+          uiState.hoverArmorShielded ||
+          (uiState.hoverCoverMagnet && uiState.hoverCoverMagnet.x === hov.x && uiState.hoverCoverMagnet.y === hov.y)
+        )
+      );
+      const hoverKind = isHqMode
+        ? 'hq'
+        : isHovBlocked
+          ? 'blocked'
+          : isHovAttack
+            ? 'attack'
+            : isHovCover
+              ? 'cover'
+              : isHovMove
+                ? 'move'
+                : (hasSelPlayer && !isSelfTile)
+                  ? 'unreachable'
+                  : 'neutral';
+      this._lastHoverFeedback = { x: hov.x, y: hov.y, kind: hoverKind };
+
+      if (hoverKind === 'hq') {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
-      } else if (hBlk && hBlk.kind !== 'ally_occupied' && hBlk.x === hov.x && hBlk.y === hov.y) {
+      } else if (hoverKind === 'blocked') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.98, 0.16, 0.20], 1, 0.24, 0.98));
-        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.76, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });
-        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.76, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: -Math.PI * 0.25, heat: 0.82 });
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.98, 0.16, 0.20], 1, 0.24, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
+        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });
+        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: -Math.PI * 0.25, heat: 0.82 });
         blockedHoverOutlineDrawn = true;
+      } else if (hoverKind === 'attack') {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.020;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [1.0, 0.20, 0.22], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.006, wz, S * 0.66, [1.0, 0.56, 0.40], 1, 0.05, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.056));
+      } else if (hoverKind === 'cover') {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.019;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.90, 0.96], 0, 0.20, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.005, wz, S * 0.70, [0.52, 0.98, 0.88], 1, 0.06, 0.88, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
+      } else if (hoverKind === 'move') {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.017;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.22, 0.94, 0.52], 0, 0.17, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
+      } else if (hoverKind === 'unreachable') {
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.016;
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.88, 0.30, 0.34], 1, 0.11, 0.78, isSteppeMap ? sampleOverlayYHigh : null, 0.066));
       } else {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.014;
         if (isSteppeMap) {
@@ -3630,6 +3778,8 @@ export class Renderer3D {
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
         }
       }
+    } else {
+      this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     }
 
     // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
@@ -4514,12 +4664,27 @@ export class Renderer3D {
           ? panPose.yaw
           : marchYaw !== null
             ? marchYaw
-            : u.team !== 'player' && !this._unitAimLock.has(u.uid)
+            : u.team !== 'player' && !this._unitAimLock.has(u.uid) && !this._unitHullSlew.has(u.uid) && !this._unitFacingYaw.has(u.uid)
               ? this._computeFrontlineYaw(state, u)
               : this._unitFacingYaw.has(u.uid)
                 ? this._unitFacingYaw.get(u.uid)
                 : this._computeFrontlineYaw(state, u);
-      if (marchYaw !== null) {
+      const activeHullSlew = !stagedPose && marchYaw === null ? this._unitHullSlew.get(u.uid) : null;
+      if (activeHullSlew) {
+        activeHullSlew.elapsed += dtMs;
+        const hp = clamp(activeHullSlew.elapsed / Math.max(1, activeHullSlew.duration), 0, 1);
+        const hEase = 1 - Math.pow(1 - hp, 3);
+        let hDiff = activeHullSlew.toYaw - activeHullSlew.fromYaw;
+        while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+        while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+        baseYaw = activeHullSlew.fromYaw + hDiff * hEase;
+        activeHullSlew.curYaw = baseYaw;
+        if (activeHullSlew.elapsed >= activeHullSlew.duration) {
+          this._unitHullSlew.delete(u.uid);
+          this._unitFacingYaw.set(u.uid, activeHullSlew.toYaw);
+          baseYaw = activeHullSlew.toYaw;
+        }
+      } else if (marchYaw !== null) {
         baseYaw = marchYaw;
       } else if (!stagedPose && !u.entrenched && def?.chassis === 'foot' && !def?.staticObj) {
         baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11;
@@ -4588,7 +4753,13 @@ export class Renderer3D {
           (uiState.hoveredEnemy || state.activeActionMode === 'fire_mode' || state.activeActionMode === 'fpv_launch')
         ) {
           const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
-          this._unitAimYaw.set(u.uid, aimWorld);
+          const prevAim = this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : baseYaw;
+          let aimDiff = aimWorld - prevAim;
+          while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
+          while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
+          const maxStep = Math.max(0.08, (dtMs / 1000) * 14.5);
+          const nextAim = Math.abs(aimDiff) <= maxStep ? aimWorld : (prevAim + Math.sign(aimDiff) * maxStep);
+          this._unitAimYaw.set(u.uid, nextAim);
         }
         if (!stagedPose && this._unitAimYaw.has(u.uid)) {
           turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
@@ -4763,16 +4934,34 @@ export class Renderer3D {
           hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.09 * hitFb.strength;
         }
       }
+      // Tactile elastic selection / order acknowledgment pulse (returns strictly to 0 lift / 1.0 scale)
+      let selPulseLift = 0;
+      let selPulseScale = 1.0;
+      const selPulse = this._unitSelectPulse.get(u.uid);
+      if (selPulse) {
+        selPulse.age += dtMs;
+        if (selPulse.age >= selPulse.durationMs) {
+          this._unitSelectPulse.delete(u.uid);
+        } else {
+          const sp = clamp(selPulse.age / Math.max(1, selPulse.durationMs), 0, 1);
+          const damp = Math.exp(-sp * 3.1);
+          const env = Math.sin(sp * Math.PI);
+          const amp = selPulse.kind === 'select' ? 0.062 : 0.048;
+          selPulseLift = env * (1 - sp * 0.45) * amp;
+          selPulseScale = 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (selPulse.kind === 'select' ? 0.068 : 0.052);
+        }
+      }
+      const effScale = gScale * selPulseScale;
       const rootMat = mat4TRS(
         wx + hitDx,
-        wy + airLift,
+        wy + airLift + selPulseLift,
         wz + hitDz,
         marchRoll + mrlRockPitch * 0.35 + hitRoll,
         baseYaw,
         marchPitch + recoilKickPitch + mrlRockPitch + hitPitch,
-        gScale,
-        gScale,
-        gScale
+        effScale,
+        effScale,
+        effScale
       );
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
@@ -5870,6 +6059,84 @@ export class Renderer3D {
       this._bindPbrAttribs(Ov, ovGround);
       gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    // Zero-VBO-rebuild soft breathing selection ring + expanding/contracting click/order rings (0 new samplers!)
+    if (!hideOverlay && !uiState.cinemaDemoActive) {
+      const getPulseRingBuf = (kind) => {
+        const key = `ov:pulseRing:${kind}`;
+        let buf = this.cache._map.get(key);
+        if (!buf) {
+          const mb = new MeshBuilder3D();
+          const col = kind === 'move'
+            ? [0.24, 0.96, 0.56]
+            : kind === 'attack'
+              ? [1.0, 0.24, 0.24]
+              : [1.0, 0.84, 0.26];
+          mb.appendBuilder(buildTileOverlayQuad(0, 0, 0, TILE_WORLD_SIZE * 0.98, col, 0, 0.04, 0.98, null, 0.082));
+          buf = this.cache.upload(key, mb.build());
+        }
+        return buf;
+      };
+      const drawRingAt = (tx, ty, scaleVal, alphaVal, kind) => {
+        if (!isInBounds(state, tx, ty) || alphaVal <= 0.01) return;
+        const rBuf = getPulseRingBuf(kind);
+        if (!rBuf || !rBuf.count) return;
+        const [rx, ry, rz] = tileToWorld3D(tx, ty, getElevation(state, tx, ty));
+        const m = this._scratchRingMat;
+        m[0] = scaleVal; m[1] = 0; m[2] = 0; m[3] = 0;
+        m[4] = 0; m[5] = 1; m[6] = 0; m[7] = 0;
+        m[8] = 0; m[9] = 0; m[10] = scaleVal; m[11] = 0;
+        m[12] = rx; m[13] = ry + 0.028; m[14] = rz; m[15] = 1;
+        mat4Mul(this.camera.vpMat, m, this._scratchRingMvp);
+        gl.uniformMatrix4fv(Ov.u.uModel, false, m);
+        gl.uniformMatrix4fv(Ov.u.uMvp, false, this._scratchRingMvp);
+        gl.uniform1f(Ov.u.uAlpha, alphaVal);
+        this._bindPbrAttribs(Ov, rBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, rBuf.count);
+      };
+      const isHqSelMode = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
+      const selPulseUnit = !isHqSelMode ? getSelectedUnit(state) : null;
+      if (selPulseUnit && selPulseUnit.alive && selPulseUnit.team === 'player') {
+        const wave = 0.5 + 0.5 * Math.sin(timeSec * 4.4);
+        const sRing = 0.94 + 0.065 * wave;
+        const aRing = 0.34 + 0.34 * wave;
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(-1.6, -2.0);
+        drawRingAt(selPulseUnit.x, selPulseUnit.y, sRing, aRing, 'select');
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+      if (this._orderRings.length > 0) {
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(-1.7, -2.1);
+        let writeIdx = 0;
+        for (let ri = 0; ri < this._orderRings.length; ri++) {
+          const ring = this._orderRings[ri];
+          ring.age += dtMs;
+          if (ring.age >= ring.durationMs) continue;
+          const rp = clamp(ring.age / Math.max(1, ring.durationMs), 0, 1);
+          const easeOut = 1 - (1 - rp) * (1 - rp);
+          const rScale = ring.kind === 'attack'
+            ? (1.20 - 0.38 * easeOut)
+            : ring.kind === 'move'
+              ? (0.56 + 0.52 * easeOut)
+              : (0.76 + 0.42 * easeOut);
+          const rAlpha = (1 - rp) * (1 - rp * 0.35) * 0.92;
+          drawRingAt(ring.x, ring.y, rScale, rAlpha, ring.kind);
+          this._orderRings[writeIdx++] = ring;
+        }
+        this._orderRings.length = writeIdx;
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+      gl.uniform1f(Ov.u.uAlpha, 1.0);
+    } else if (this._orderRings.length > 0) {
+      let writeIdx = 0;
+      for (let ri = 0; ri < this._orderRings.length; ri++) {
+        const ring = this._orderRings[ri];
+        ring.age += dtMs;
+        if (ring.age < ring.durationMs) this._orderRings[writeIdx++] = ring;
+      }
+      this._orderRings.length = writeIdx;
     }
     this._lastOverlayDepthState = {
       stepGridDepthTest: true,

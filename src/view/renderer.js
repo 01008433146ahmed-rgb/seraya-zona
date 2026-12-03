@@ -2867,6 +2867,9 @@ export class Renderer {
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._unitSelectPulse2d = new Map();
+    this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
+    this._reactionSpawnCount = 0;
     this._pendingCutaways = [];
     this._trackMarks = new Map();
     this._camGlide = null;
@@ -2937,6 +2940,9 @@ export class Renderer {
     this._ambushCues = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._unitSelectPulse2d = new Map();
+    this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
+    this._reactionSpawnCount = 0;
     this._pendingCutaways = [];
     this._trackMarks = new Map();
     this._camGlide = null;
@@ -3752,6 +3758,16 @@ export class Renderer {
             elapsed: 0,
             duration: ev.killed ? 2100 : 1850
           });
+          // Live compact combat micro-reaction pill (strictly i18n RU/EN, non-overlapping slot)
+          if (ev.isCrit) {
+            this.spawnUnitReaction(ev.x, ev.y, 'crit', lang, delay + 55);
+          } else if (ev.isRicochet) {
+            this.spawnUnitReaction(ev.x, ev.y, 'ricochet', lang, delay + 55);
+          } else if (ev.coverSaved) {
+            this.spawnUnitReaction(ev.x, ev.y, 'cover_save', lang, delay + 55);
+          }
+        } else if (dmgVal <= 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
+          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay + 40);
         }
         if (isFpvDamage) {
           // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
@@ -3793,7 +3809,13 @@ export class Renderer {
           }
         }
       } else if (ev.type === 'suppress') {
-        // Suppressed state is rendered strictly as a compact stun bolt next to live enemy HP bars (ZERO map text clutter!)
+        if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
+          this.spawnUnitReaction(ev.x, ev.y, 'suppressed', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.88) : 30);
+        }
+      } else if (ev.type === 'miss') {
+        if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
+          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.84) : 20);
+        }
       } else if (ev.type === 'concuss') {
         this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', projectileEndMs * 0.9);
       } else if (ev.type === 'wounded') {
@@ -3926,21 +3948,32 @@ export class Renderer {
           ? 5
           : entry.kind === 'ambush_intercept'
             ? 4
-            : entry.kind === 'breach_tag'
-              ? (entry.severity === 'kill' ? 3 : 2)
-              : (entry.large ? 2 : 1);
+            : entry.kind === 'unit_reaction'
+              ? (entry.reactionPriority || 3)
+              : entry.kind === 'breach_tag'
+                ? (entry.severity === 'kill' ? 3 : 2)
+                : (entry.large ? 2 : 1);
     entry.priority = prio;
 
     // 1. Suppress duplicate or stacked utility tags on the exact same tile `(gx, gy)`,
-    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) is preserved on every struck tile (including adjacent splash!)
+    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) and compact `unit_reaction` badge
+    //    stack cleanly without overlapping each other!
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
       if (entry.kind === 'damage_hp') {
-        // Never suppress numeric HP damage popups by adjacent splash or weaker tags; stack cleanly if multiple hits land on same tile
-        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept') {
+        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept' && ex.kind !== 'unit_reaction') {
+          this.floatingTexts.splice(i, 1);
+        }
+        continue;
+      }
+      if (entry.kind === 'unit_reaction') {
+        if (sameTile && ex.kind === 'unit_reaction') {
+          if (sameText || (ex.priority || 1) >= prio) {
+            return;
+          }
           this.floatingTexts.splice(i, 1);
         }
         continue;
@@ -3950,15 +3983,16 @@ export class Renderer {
           if (entry.kind === 'move_halt' || entry.kind === 'ambush_intercept') continue;
           return; // Keep guaranteed numeric HP damage popup uncluttered by secondary status text
         }
+        if (ex.kind === 'unit_reaction') {
+          continue;
+        }
         if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
-          // Move-halt reason sits prominently above the halted squad without being suppressed
           continue;
         }
         if (ex.kind === 'move_halt' && entry.kind !== 'move_halt') {
           continue;
         }
         if (entry.kind === 'ambush_intercept' && ex.kind !== 'ambush_intercept') {
-          // Ambush intercept tag sits clearly above damage/breach tag without being suppressed
           continue;
         }
         if (ex.kind === 'ambush_intercept' && entry.kind !== 'ambush_intercept') {
@@ -3976,17 +4010,132 @@ export class Renderer {
       }
     }
 
-    // 2. Vertical stagger when same/adjacent tile (`<= 1` tile away) already shows a floating label
-    let nearbyCount = 0;
+    // 2. Deterministic vertical slot allocation so labels on the same or adjacent tiles (`<= 1`) NEVER overlap
+    let usedSlotsMask = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       if (Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
-        nearbyCount++;
+        const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / 26);
+        if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
       }
     }
-    entry.slotOffsetPx = Math.min(84, nearbyCount * 24);
+    let freeSlot = 0;
+    while (freeSlot < 5 && (usedSlotsMask & (1 << freeSlot)) !== 0) {
+      freeSlot++;
+    }
+    entry.slotIdx = freeSlot;
+    entry.slotOffsetPx = freeSlot * 26;
     this.floatingTexts.push(entry);
+  }
+
+  /**
+   * Forward tactile selection / order pulse to 3D renderer and lightweight 2D fallback map.
+   */
+  triggerUnitFeedback(uid, kind = 'select', tile = null) {
+    const mode = kind === 'move' || kind === 'attack' ? kind : 'select';
+    this.renderer3d?.triggerUnitSelectPulse?.(uid, mode, tile);
+    if (uid != null) {
+      this._unitSelectPulse2d.set(uid, { age: 0, durationMs: mode === 'select' ? 280 : 220, kind: mode });
+    }
+  }
+
+  /**
+   * Spawn a compact, unobtrusive i18n-localized unit combat micro-reaction pill above (gx, gy).
+   * @param {number} gx
+   * @param {number} gy
+   * @param {'crit'|'suppressed'|'cover_save'|'ricochet'|'miss'} reactionType
+   * @param {string} [lang='ru']
+   * @param {number} [delayMs=0]
+   */
+  spawnUnitReaction(gx, gy, reactionType, lang = 'ru', delayMs = 0) {
+    const specs = {
+      crit: {
+        key: 'react.crit',
+        color: '#fef08a',
+        borderColor: '#facc15',
+        bgColor: 'rgba(58, 30, 6, 0.94)',
+        reactionPriority: 4,
+        duration: 1550
+      },
+      ricochet: {
+        key: 'react.ricochet',
+        color: '#e2e8f0',
+        borderColor: '#94a3b8',
+        bgColor: 'rgba(15, 23, 36, 0.93)',
+        reactionPriority: 4,
+        duration: 1450
+      },
+      miss: {
+        key: 'react.miss',
+        color: '#e2e8f0',
+        borderColor: '#94a3b8',
+        bgColor: 'rgba(15, 23, 36, 0.93)',
+        reactionPriority: 4,
+        duration: 1400
+      },
+      suppressed: {
+        key: 'react.suppressed',
+        color: '#fed7aa',
+        borderColor: '#fb923c',
+        bgColor: 'rgba(52, 22, 8, 0.94)',
+        reactionPriority: 3,
+        duration: 1500
+      },
+      cover_save: {
+        key: 'react.cover_save',
+        color: '#bae6fd',
+        borderColor: '#38bdf8',
+        bgColor: 'rgba(8, 30, 46, 0.93)',
+        reactionPriority: 2,
+        duration: 1450
+      }
+    };
+    const spec = specs[reactionType] || specs.crit;
+    const label = t(lang || 'ru', spec.key);
+    this._reactionSpawnCount = (this._reactionSpawnCount || 0) + 1;
+    this._pushDedupedFloatingText({
+      kind: 'unit_reaction',
+      reactionType,
+      reactionKey: spec.key,
+      reactionPriority: spec.reactionPriority,
+      x: gx,
+      y: gy,
+      gx,
+      gy,
+      text: label,
+      color: spec.color,
+      borderColor: spec.borderColor,
+      bgColor: spec.bgColor,
+      delay: Math.max(0, Number(delayMs) || 0),
+      elapsed: 0,
+      duration: spec.duration
+    });
+  }
+
+  /**
+   * Read-only telemetry for Playwright verification of unit facing, click pulse, hover feedback, and combat reactions.
+   */
+  getAliveFeedbackTelemetry() {
+    const r3d = this.renderer3d?.getUnitFeedbackTelemetry?.() || null;
+    const activeReactions = this.floatingTexts
+      .filter((ft) => ft && ft.kind === 'unit_reaction' && ft.elapsed < ft.duration)
+      .map((ft) => ({
+        gx: ft.gx ?? ft.x,
+        gy: ft.gy ?? ft.y,
+        reactionType: ft.reactionType,
+        reactionKey: ft.reactionKey,
+        text: ft.text,
+        slotIdx: ft.slotIdx ?? 0,
+        slotOffsetPx: ft.slotOffsetPx ?? 0
+      }));
+    return {
+      r3d,
+      hover2d: { ...(this._lastHoverState2d || { x: -1, y: -1, kind: 'none' }) },
+      activeFloatingCount: this.floatingTexts.length,
+      activeReactions,
+      reactionSpawnCount: this._reactionSpawnCount || 0
+    };
   }
 
   /**
@@ -7950,6 +8099,25 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(ft.text, sp.x, drawY + 0.5);
+      } else if (ft.kind === 'unit_reaction') {
+        const popScale = p < 0.14 ? (0.82 + 0.24 * (p / 0.14)) : p < 0.24 ? (1.06 - 0.06 * ((p - 0.14) / 0.10)) : 1.0;
+        ctx.translate(sp.x, drawY);
+        ctx.scale(popScale, popScale);
+        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        const th = 19;
+        ctx.fillStyle = ft.bgColor || 'rgba(15, 23, 36, 0.93)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(-tw * 0.5, -th * 0.5, tw, th, 4);
+        else ctx.rect(-tw * 0.5, -th * 0.5, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || ft.color || '#facc15';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = ft.color || '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ft.text, 0, 0.5);
       } else if (ft.large) {
         ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
           ? '900 14.5px system-ui, -apple-system, sans-serif'
@@ -8698,15 +8866,51 @@ export class Renderer {
       lineWidth: 1.8
     });
 
-    // Hovered tile crisp outline (red cut-off + X when hovering impassable/blocked tile!)
+    // Instant 4-state hovered tile reticle (reachable move / cover / attack zone / blocked-unreachable)
     const hov = state.hoverTile;
     const hBlk2d = uiState.hoverBlockedTile;
     if (hov && isInBounds(state, hov.x, hov.y)) {
+      const sel2d = getSelectedUnit(state);
+      const hasSelPlayer2d = Boolean(sel2d && sel2d.alive && sel2d.team === 'player');
+      const isSelf2d = Boolean(hasSelPlayer2d && sel2d.x === hov.x && sel2d.y === hov.y);
+      const isBlk2d = Boolean(hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y);
+      const isAtk2d = Boolean(
+        hasSelPlayer2d && (
+          (uiState.hoveredEnemy && uiState.hoveredEnemy.x === hov.x && uiState.hoveredEnemy.y === hov.y) ||
+          (hi.attack || []).some((a) => a.x === hov.x && a.y === hov.y)
+        )
+      );
+      const isMv2d = Boolean(
+        hasSelPlayer2d && !isBlk2d && !isAtk2d && (
+          uiState.hoverReachableMove || (hi.move || []).some((m) => m.x === hov.x && m.y === hov.y)
+        )
+      );
+      const hovTile2d = state.grid?.[hov.y]?.[hov.x];
+      const isCover2d = Boolean(
+        isMv2d && (
+          (hovTile2d && ['forest', 'trench', 'bunker', 'ruins', 'building', 'urban_block'].includes(hovTile2d.type)) ||
+          hovTile2d?.hasWreck ||
+          uiState.hoverArmorShielded
+        )
+      );
+      const hKind2d = isBlk2d
+        ? 'blocked'
+        : isAtk2d
+          ? 'attack'
+          : isCover2d
+            ? 'cover'
+            : isMv2d
+              ? 'move'
+              : (hasSelPlayer2d && !isSelf2d)
+                ? 'unreachable'
+                : 'neutral';
+      this._lastHoverState2d = { x: hov.x, y: hov.y, kind: hKind2d };
+
       const p = this._tileToWorld(state, hov.x, hov.y);
       ctx.save();
       ctx.translate(p.x, p.y);
       drawIsoDiamondPath(ctx, hw, hh);
-      if (hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y) {
+      if (hKind2d === 'blocked') {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(248, 113, 113, 0.96)';
@@ -8718,12 +8922,40 @@ export class Renderer {
         ctx.moveTo(hw * 0.42, -hh * 0.42);
         ctx.lineTo(-hw * 0.42, hh * 0.42);
         ctx.stroke();
+      } else if (hKind2d === 'attack') {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.20)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 68, 68, 0.96)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      } else if (hKind2d === 'cover') {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 232, 248, 0.96)';
+        ctx.lineWidth = 2.1;
+        ctx.stroke();
+      } else if (hKind2d === 'move') {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.94)';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      } else if (hKind2d === 'unreachable') {
+        ctx.fillStyle = 'rgba(220, 68, 74, 0.10)';
+        ctx.fill();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = 'rgba(226, 98, 104, 0.78)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
       } else {
         ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
       ctx.restore();
+    } else {
+      this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     }
   }
 
@@ -10855,6 +11087,23 @@ export class Renderer {
         ctx.fill();
         ctx.strokeStyle = ft.borderColor || '#fbbf24';
         ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = ft.color || '#fef08a';
+        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+      } else if (ft.kind === 'unit_reaction') {
+        const slotY = ft.slotOffsetPx || 0;
+        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(ft.text).width + 12);
+        const bh = 17;
+        const bx = p.x - tw * 0.5;
+        const by = p.y - 36 - lift - slotY;
+        roundRectPath(ctx, bx, by, tw, bh, 4);
+        ctx.fillStyle = ft.bgColor || 'rgba(15, 23, 36, 0.93)';
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || ft.color || '#facc15';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
