@@ -243,6 +243,26 @@ export class Renderer3D {
     this._lightVp = mat4Identity();
     this._weatherBuf = null;
     this._weatherSeed = 1;
+    // Reusable scratch matrices, collections & dynamic light pool (ZERO per-frame GC spikes!)
+    this._scratchShadowMvp = new Float32Array(16);
+    this._scratchMainMvp = new Float32Array(16);
+    this._scratchIdentMat = mat4Identity();
+    this._scratchGhostUids = new Set();
+    this._scratchGhostTiles = new Set();
+    this._scratchWreckTiles = new Set();
+    this._scratchStrongholdKeys = new Set();
+    this._scratchShadowDrawList = [];
+    this._scratchUnitDrawCalls = [];
+    this._scratchGarrisonDrawCalls = [];
+    this._lastVisibleGarrisonIds = new Set();
+    this._lastRenderedUnitMeta = new Map();
+    this._lastRenderInfantryPositions = [];
+    this._dynLightPool = [
+      { x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 },
+      { x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 },
+      { x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 },
+      { x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 }
+    ];
     this.contextLost = false;
     this._contextLossCount = 0;
     this._contextRestoreCount = 0;
@@ -3874,7 +3894,7 @@ export class Renderer3D {
     gl.disable(gl.BLEND);
     gl.useProgram(sh.shadow.prog);
 
-    const mvp = new Float32Array(16);
+    const mvp = this._scratchShadowMvp;
     for (let ai = 0; ai < 4; ai++) {
       if (ai !== sh.shadow.a.aPos) gl.disableVertexAttribArray(ai);
     }
@@ -4145,24 +4165,29 @@ export class Renderer3D {
     const solidTerrain = this.cache._map.get('terrain:solid');
     const waterTerrain = this.cache._map.get('terrain:water');
     const foliageTerrain = this.cache._map.get('terrain:foliage');
-    const ident = mat4Identity();
-    const shadowDrawList = [];
-    const unitDrawCalls = [];
-    const garrisonDrawCalls = [];
+    const ident = this._scratchIdentMat;
+    const shadowDrawList = this._scratchShadowDrawList;
+    const unitDrawCalls = this._scratchUnitDrawCalls;
+    const garrisonDrawCalls = this._scratchGarrisonDrawCalls;
+    shadowDrawList.length = 0;
+    unitDrawCalls.length = 0;
+    garrisonDrawCalls.length = 0;
 
     if (solidTerrain) shadowDrawList.push({ buf: solidTerrain, model: ident });
 
     // Active pre-strike ghost UIDs & tile keys suppress premature deletion/wreck swap until exact detonation millisecond!
-    const activeGhostUids = new Set();
-    const activeGhostTiles = new Set();
-    const nextGhosts = [];
+    const activeGhostUids = this._scratchGhostUids;
+    const activeGhostTiles = this._scratchGhostTiles;
+    activeGhostUids.clear();
+    activeGhostTiles.clear();
+    let ghostWrite = 0;
     for (let i = 0; i < this._preStrikeGhosts.length; i++) {
       const g = this._preStrikeGhosts[i];
       g.elapsed += effDtMs;
       if (g.elapsed < g.impactMs) {
         if (g.uid != null) activeGhostUids.add(g.uid);
         activeGhostTiles.add(`${g.x},${g.y}`);
-        nextGhosts.push(g);
+        this._preStrikeGhosts[ghostWrite++] = g;
       } else {
         // EXACT MILLISECOND OF CONTACT -> Detonation fireball, flying debris & PERMANENT smoldering charred wreck!
         const [gx, gy, gz] = tileToWorld3D(g.x, g.y, getElevation(state, g.x, g.y));
@@ -4191,13 +4216,13 @@ export class Renderer3D {
         }
       }
     }
-    this._preStrikeGhosts = nextGhosts;
+    this._preStrikeGhosts.length = ghostWrite;
 
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive || uiState.isPanorama);
     const sel = getSelectedUnit(state);
-    this._lastVisibleGarrisonIds = new Set();
-    this._lastRenderedUnitMeta = new Map();
-    this._lastRenderInfantryPositions = [];
+    this._lastVisibleGarrisonIds.clear();
+    this._lastRenderedUnitMeta.clear();
+    this._lastRenderInfantryPositions.length = 0;
     let menuUnitCarpetCount = 0;
     const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
     const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
@@ -4966,7 +4991,8 @@ export class Renderer3D {
     // Step 1.6: BOTH orange shader scars (`uScar0..3`) AND explosion flash billboards strictly fade out within 1.2s
     // -> after 1.2s leaves ONLY dark charred soot hull + subtle grey smoke (ZERO permanent orange patches!).
     const persistentWrecks = Array.isArray(state.wrecks) ? state.wrecks : [];
-    const persistentWreckTiles = new Set();
+    const persistentWreckTiles = this._scratchWreckTiles;
+    persistentWreckTiles.clear();
     const coldZeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
     this._wreckClockMs = (this._wreckClockMs || 0) + effDtMs;
     this._wreckSmokeAccum += effDtMs;
@@ -5055,15 +5081,15 @@ export class Renderer3D {
       }
     }
 
-    // Block 5: Step short (~220ms) dynamic blast light flashes
+    // Block 5: Step short (~220ms) dynamic blast light flashes (in-place — zero per-frame array alloc)
     if (this._blastFlashes.length > 0) {
-      const nextFlashes = [];
+      let flashWrite = 0;
       for (let fi = 0; fi < this._blastFlashes.length; fi++) {
         const bf = this._blastFlashes[fi];
         bf.elapsed += effDtMs;
-        if (bf.elapsed < bf.durationMs) nextFlashes.push(bf);
+        if (bf.elapsed < bf.durationMs) this._blastFlashes[flashWrite++] = bf;
       }
-      this._blastFlashes = nextFlashes;
+      this._blastFlashes.length = flashWrite;
     }
 
     // RC3.4: Panorama armored patrols (tanks & APCs — zero cartoonish white supply vans!) driving inside road grid
@@ -5508,7 +5534,7 @@ export class Renderer3D {
       gl.uniform1f(P.u.uHasTextures, 0.0);
     }
 
-    const mvp = new Float32Array(16);
+    const mvp = this._scratchMainMvp;
 
     // 5a. Draw Batched Solid Terrain, Bridges & Roads (uMatHint = 0.0 -> Concrete/Asphalt/Soil triplanar)
     gl.uniform1f(P.u.uMatHint, 0.0);
@@ -5557,7 +5583,8 @@ export class Renderer3D {
 
     this._lastNeutralBeaconsDrawn = 0;
     if (!flyStep.staged && !uiState.isPanorama && Array.isArray(state.grid)) {
-      const drawnStrongholdKeys = new Set();
+      const drawnStrongholdKeys = this._scratchStrongholdKeys;
+      drawnStrongholdKeys.clear();
       const resolveOccInfo = (gx, gy) => {
         const occ = getUnitAt(state, gx, gy);
         if (!occ || !occ.alive || occ.embarkedInId != null || activeGhostUids.has(occ.uid)) {
@@ -6207,44 +6234,50 @@ export class Renderer3D {
   }
 
   _collectDynamicLights(state, timeSec) {
-    const out = [];
+    const pool = this._dynLightPool;
+    let count = 0;
+    const pushLight = (x, y, z, r, cr, cg, cb) => {
+      const slot = pool[count++];
+      slot.x = x; slot.y = y; slot.z = z; slot.r = r;
+      slot.cr = cr; slot.cg = cg; slot.cb = cb;
+    };
     // Priority 0 (Block 5): Crisp ~220ms dynamic explosion light flashes illuminating ground & nearby units
-    for (let i = 0; i < (this._blastFlashes?.length || 0) && out.length < 4; i++) {
+    for (let i = 0; i < (this._blastFlashes?.length || 0) && count < 4; i++) {
       const bf = this._blastFlashes[i];
       if (!bf || bf.elapsed < 0 || bf.elapsed >= bf.durationMs) continue;
       const u = 1.0 - bf.elapsed / Math.max(1, bf.durationMs);
       const decay = u * u;
       const s = bf.strength * decay;
-      out.push({ x: bf.wx, y: bf.wy, z: bf.wz, r: bf.radius * (0.65 + 0.35 * u), cr: 1.75 * s, cg: 0.72 * s, cb: 0.22 * s });
+      pushLight(bf.wx, bf.wy, bf.wz, bf.radius * (0.65 + 0.35 * u), 1.75 * s, 0.72 * s, 0.22 * s);
     }
     // Priority 1: Live battlefield explosions & cannon muzzle flashes (blazing dynamic light!)
-    for (let i = 0; i < this._fx3d.length && out.length < 4; i++) {
+    for (let i = 0; i < this._fx3d.length && count < 4; i++) {
       const fx = this._fx3d[i];
       if (fx.elapsed < 0) continue;
       const p = clamp(fx.elapsed / Math.max(1, fx.duration), 0, 1);
       if (fx.kind === 'explosion' && p < 0.72) {
         const [wx, wy, wz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
         const fade = (1 - p / 0.72) * 2.1;
-        out.push({ x: wx, y: wy + 1.15, z: wz, r: 9.5, cr: 1.55 * fade, cg: 0.42 * fade, cb: 0.10 * fade });
+        pushLight(wx, wy + 1.15, wz, 9.5, 1.55 * fade, 0.42 * fade, 0.10 * fade);
       } else if (fx.kind === 'muzzle_flash') {
         const [wx, wy, wz] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
         const fade = (1 - p) * 1.9;
-        out.push({ x: wx, y: wy + 0.9, z: wz, r: 6.8, cr: 1.4 * fade, cg: 0.85 * fade, cb: 0.25 * fade });
+        pushLight(wx, wy + 0.9, wz, 6.8, 1.4 * fade, 0.85 * fade, 0.25 * fade);
       }
     }
     // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
-    for (let i = 0; i < this._fireAnchors.length && out.length < 4; i++) {
+    for (let i = 0; i < this._fireAnchors.length && count < 4; i++) {
       const fa = this._fireAnchors[i];
       if (fa.intensity < 0.4) continue;
       if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y, fa.z, 6.0)) continue;
       const flick = 0.78 + 0.22 * Math.sin(timeSec * 9.5 + i * 2.7) * Math.cos(timeSec * 6.1 + i);
       const inten = fa.intensity * flick;
-      out.push({ x: fa.x, y: fa.y, z: fa.z, r: 6.2, cr: 1.15 * inten, cg: 0.48 * inten, cb: 0.12 * inten });
+      pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
     }
-    while (out.length < 4) {
-      out.push({ x: 0, y: 0, z: 0, r: 0, cr: 0, cg: 0, cb: 0 });
+    while (count < 4) {
+      pushLight(0, 0, 0, 0, 0, 0, 0);
     }
-    return out;
+    return pool;
   }
 
   _runPostProcess(flirMode, timeSec) {

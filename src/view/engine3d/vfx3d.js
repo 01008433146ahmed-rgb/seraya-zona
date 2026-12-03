@@ -25,14 +25,40 @@ const QUAD_UV = [
   [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
 ];
 
+// Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
+const SCORCH_LAYERS_CRATER = Object.freeze([
+  Object.freeze({ scale: 1.68, rotOff: 0.0,  yOff: 0.000, r: 0.22, g: 0.18, b: 0.13, aMul: 0.36 }),
+  Object.freeze({ scale: 1.24, rotOff: 0.62, yOff: 0.003, r: 0.12, g: 0.10, b: 0.08, aMul: 0.52 }),
+  Object.freeze({ scale: 0.84, rotOff: 1.35, yOff: 0.006, r: 0.06, g: 0.055, b: 0.05, aMul: 0.72 }),
+  Object.freeze({ scale: 0.46, rotOff: 2.10, yOff: 0.009, r: 0.03, g: 0.028, b: 0.028, aMul: 0.86 })
+]);
+const SCORCH_LAYERS_SOFT = Object.freeze([
+  Object.freeze({ scale: 1.52, rotOff: 0.0,  yOff: 0.000, r: 0.11, g: 0.10, b: 0.09, aMul: 0.34 }),
+  Object.freeze({ scale: 0.98, rotOff: 0.85, yOff: 0.004, r: 0.08, g: 0.075, b: 0.07, aMul: 0.54 }),
+  Object.freeze({ scale: 0.52, rotOff: 1.72, yOff: 0.008, r: 0.06, g: 0.055, b: 0.05, aMul: 0.68 })
+]);
+const DEFAULT_EYE_POS = Object.freeze([0, 12, 12]);
+
 export class VfxSystem3D {
   constructor(gl) {
     this.gl = gl;
-    this._vbo = gl ? gl.createBuffer() : null;
     this._alphaData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
     this._addData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
+    // Dedicated pre-allocated GPU VBOs so per-frame updates use bufferSubData (ZERO VRAM reallocation!)
+    this._vboAlpha = gl ? gl.createBuffer() : null;
+    this._vboAdd = gl ? gl.createBuffer() : null;
+    this._vbo = this._vboAlpha;
+    if (gl && this._vboAlpha && this._vboAdd) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAlpha);
+      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.byteLength, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAdd);
+      gl.bufferData(gl.ARRAY_BUFFER, this._addData.byteLength, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    }
     this._alphaCount = 0;
     this._addCount = 0;
+    this._alphaRef = { val: 0 };
+    this._addRef = { val: 0 };
 
     this._particles = [];
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
@@ -52,8 +78,15 @@ export class VfxSystem3D {
   }
 
   dispose() {
-    if (this.gl && this._vbo) {
-      this.gl.deleteBuffer(this._vbo);
+    if (this.gl) {
+      if (this._vboAlpha) {
+        this.gl.deleteBuffer(this._vboAlpha);
+        this._vboAlpha = null;
+      }
+      if (this._vboAdd) {
+        this.gl.deleteBuffer(this._vboAdd);
+        this._vboAdd = null;
+      }
       this._vbo = null;
     }
     this.reset();
@@ -797,18 +830,18 @@ export class VfxSystem3D {
 
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
 
-  _writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a) {
+  _writeQuadFlat(buf, countRef, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, uv, r, g, b, a) {
     if (countRef.val >= MAX_QUADS_PER_PASS) return;
     let o = countRef.val * 6 * FLOATS_PER_VERT;
     const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
     // Tri 1: p0, p1, p2
-    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = p1[0]; buf[o++] = p1[1]; buf[o++] = p1[2]; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x1; buf[o++] = y1; buf[o++] = z1; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
     // Tri 2: p0, p2, p3
-    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = p3[0]; buf[o++] = p3[1]; buf[o++] = p3[2]; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x3; buf[o++] = y3; buf[o++] = z3; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
     countRef.val++;
   }
 
@@ -823,11 +856,14 @@ export class VfxSystem3D {
     const by = -ry * s + uy * c;
     const bz = -rz * s + uz * c;
 
-    const p0 = [x - ax - bx, y - ay - by, z - az - bz];
-    const p1 = [x + ax - bx, y + ay - by, z + az - bz];
-    const p2 = [x + ax + bx, y + ay + by, z + az + bz];
-    const p3 = [x - ax + bx, y - ay + by, z - az + bz];
-    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
+    this._writeQuadFlat(
+      buf, countRef,
+      x - ax - bx, y - ay - by, z - az - bz,
+      x + ax - bx, y + ay - by, z + az - bz,
+      x + ax + bx, y + ay + by, z + az + bz,
+      x - ax + bx, y - ay + by, z - az + bz,
+      uv, r, g, b, a
+    );
   }
 
   _writeRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, width, eye, uv, r, g, b, a) {
@@ -850,20 +886,23 @@ export class VfxSystem3D {
     const hw = (width * 0.5) / sl;
     sx *= hw; sy *= hw; sz *= hw;
 
-    const p0 = [x0 - sx, y0 - sy, z0 - sz];
-    const p1 = [x1 - sx, y1 - sy, z1 - sz];
-    const p2 = [x1 + sx, y1 + sy, z1 + sz];
-    const p3 = [x0 + sx, y0 + sy, z0 + sz];
-    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
+    this._writeQuadFlat(
+      buf, countRef,
+      x0 - sx, y0 - sy, z0 - sz,
+      x1 - sx, y1 - sy, z1 - sz,
+      x1 + sx, y1 + sy, z1 + sz,
+      x0 + sx, y0 + sy, z0 + sz,
+      uv, r, g, b, a
+    );
   }
 
   // ── Per-Frame Update, Ambient Smoke/Weather & Dual-Pass GPU Render ───────
 
   updateAndRender(dtSec, timeSec, camera, shaders, textures, state, fireAnchors, isFlir) {
     const gl = this.gl;
-    if (!gl || !this._vbo || !shaders?.vfx || !textures?.vfxAtlas) return;
+    if (!gl || !this._vboAlpha || !this._vboAdd || !shaders?.vfx || !textures?.vfxAtlas) return;
 
-    const eye = camera.eyePos || [0, 12, 12];
+    const eye = camera.eyePos || DEFAULT_EYE_POS;
     const vm = camera.viewMat;
     let rx = 1, ry = 0, rz = 0, ux = 0, uy = 1, uz = 0;
     if (vm && vm.length >= 16) {
@@ -871,45 +910,40 @@ export class VfxSystem3D {
       ux = vm[1]; uy = vm[5]; uz = vm[9];
     }
 
-    const alphaRef = { val: 0 };
-    const addRef = { val: 0 };
+    const alphaRef = this._alphaRef;
+    const addRef = this._addRef;
+    alphaRef.val = 0;
+    addRef.val = 0;
 
-    // 1. Ground Scorch & Crater Decals (soft concentric soot + upturned earth rim for heavy craters — ZERO black squares!)
+    // 1. Ground Scorch & Crater Decals (zero-alloc frozen layer descriptors)
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      const layers = sc.crater
-        ? [
-            { scale: 1.68, rotOff: 0.0,  yOff: 0.000, col: [0.22, 0.18, 0.13], aMul: 0.36 },
-            { scale: 1.24, rotOff: 0.62, yOff: 0.003, col: [0.12, 0.10, 0.08], aMul: 0.52 },
-            { scale: 0.84, rotOff: 1.35, yOff: 0.006, col: [0.06, 0.055, 0.05], aMul: 0.72 },
-            { scale: 0.46, rotOff: 2.10, yOff: 0.009, col: [0.03, 0.028, 0.028], aMul: 0.86 }
-          ]
-        : [
-            { scale: 1.52, rotOff: 0.0,  yOff: 0.000, col: [0.11, 0.10, 0.09], aMul: 0.34 },
-            { scale: 0.98, rotOff: 0.85, yOff: 0.004, col: [0.08, 0.075, 0.07], aMul: 0.54 },
-            { scale: 0.52, rotOff: 1.72, yOff: 0.008, col: [0.06, 0.055, 0.05], aMul: 0.68 }
-          ];
+      const layers = sc.crater ? SCORCH_LAYERS_CRATER : SCORCH_LAYERS_SOFT;
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;
         const c = Math.cos(sc.rot + L.rotOff) * rad;
         const s = Math.sin(sc.rot + L.rotOff) * rad;
         const ly = sc.y + L.yOff;
-        const p0 = [sc.x - c + s, ly, sc.z - s - c];
-        const p1 = [sc.x + c + s, ly, sc.z + s - c];
-        const p2 = [sc.x + c - s, ly, sc.z + s + c];
-        const p3 = [sc.x - c - s, ly, sc.z - s + c];
-        this._writeQuad(this._alphaData, alphaRef, p0, p1, p2, p3, QUAD_UV[0], L.col[0], L.col[1], L.col[2], sc.alpha * L.aMul);
+        this._writeQuadFlat(
+          this._alphaData, alphaRef,
+          sc.x - c + s, ly, sc.z - s - c,
+          sc.x + c + s, ly, sc.z + s - c,
+          sc.x + c - s, ly, sc.z + s + c,
+          sc.x - c - s, ly, sc.z - s + c,
+          QUAD_UV[0], L.r, L.g, L.b, sc.alpha * L.aMul
+        );
       }
     }
 
-    // 2. Step & Emit All Live Physics Particles
-    const alive = [];
-    for (let i = 0; i < this._particles.length; i++) {
-      const p = this._particles[i];
+    // 2. Step & Emit All Live Physics Particles (in-place compaction — ZERO per-frame array alloc!)
+    let writeIdx = 0;
+    const pArr = this._particles;
+    for (let i = 0; i < pArr.length; i++) {
+      const p = pArr[i];
       p.age += dtSec;
       if (p.age >= p.life) continue;
-      alive.push(p);
+      pArr[writeIdx++] = p;
 
       const t = p.age / p.life;
       const damp = Math.max(0, 1 - p.drag * dtSec);
@@ -963,7 +997,7 @@ export class VfxSystem3D {
         );
       }
     }
-    this._particles = alive;
+    pArr.length = writeIdx;
 
     // 3. Emit Immediate Per-Frame Ribbons & Billboards (Live Tracers, Shells, Optical Fiber Wire)
     for (let i = 0; i < this._frameRibbons.length; i++) {
@@ -1158,38 +1192,53 @@ export class VfxSystem3D {
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
 
-    const usedAttribs = new Set([Vp.a.aPos, Vp.a.aUv, Vp.a.aCol]);
+    const aPos = Vp.a.aPos;
+    const aUv = Vp.a.aUv;
+    const aCol = Vp.a.aCol;
     for (let ai = 0; ai < 4; ai++) {
-      if (!usedAttribs.has(ai)) gl.disableVertexAttribArray(ai);
-    }
-    if (Vp.a.aPos >= 0) {
-      gl.enableVertexAttribArray(Vp.a.aPos);
-      gl.vertexAttribPointer(Vp.a.aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
-    }
-    if (Vp.a.aUv >= 0) {
-      gl.enableVertexAttribArray(Vp.a.aUv);
-      gl.vertexAttribPointer(Vp.a.aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
-    }
-    if (Vp.a.aCol >= 0) {
-      gl.enableVertexAttribArray(Vp.a.aCol);
-      gl.vertexAttribPointer(Vp.a.aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
+      if (ai !== aPos && ai !== aUv && ai !== aCol) gl.disableVertexAttribArray(ai);
     }
 
-    // Pass 1: Alpha-Blended Dark Smoke, Dirt Clods, Dust & Ground Scorch Marks
+    // Pass 1: Alpha-Blended Dark Smoke, Dirt Clods, Dust & Ground Scorch/Crater Marks (zero-realloc bufferSubData)
     if (alphaRef.val > 0) {
       const verts = alphaRef.val * 6;
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAlpha);
+      if (aPos >= 0) {
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+      }
+      if (aUv >= 0) {
+        gl.enableVertexAttribArray(aUv);
+        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
+      }
+      if (aCol >= 0) {
+        gl.enableVertexAttribArray(aCol);
+        gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._alphaData.subarray(0, verts * FLOATS_PER_VERT));
       gl.drawArrays(gl.TRIANGLES, 0, verts);
     }
 
-    // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks
+    // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks (zero-realloc bufferSubData)
     if (addRef.val > 0) {
       const verts = addRef.val * 6;
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.bufferData(gl.ARRAY_BUFFER, this._addData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAdd);
+      if (aPos >= 0) {
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+      }
+      if (aUv >= 0) {
+        gl.enableVertexAttribArray(aUv);
+        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
+      }
+      if (aCol >= 0) {
+        gl.enableVertexAttribArray(aCol);
+        gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._addData.subarray(0, verts * FLOATS_PER_VERT));
       gl.drawArrays(gl.TRIANGLES, 0, verts);
     }
 
