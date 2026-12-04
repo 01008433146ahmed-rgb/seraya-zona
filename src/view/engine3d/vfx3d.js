@@ -142,22 +142,22 @@ export class VfxSystem3D {
    * Slow persistent smoldering smoke puff rising from a destroyed vehicle husk (zero new shaders/buffers).
    */
   spawnWreckSmolderPuff(x, y, z, phaseOffset = 0) {
-    const drift = 0.22 + (this._rnd() - 0.5) * 0.14;
+    const drift = 0.14 + (this._rnd() - 0.5) * 0.10;
     this._pushParticle({
-      x: x + (this._rnd() - 0.5) * 0.22,
-      y: y + 0.44 + (this._rnd() * 0.14),
-      z: z + (this._rnd() - 0.5) * 0.22,
-      vx: drift + Math.sin(phaseOffset) * 0.08,
-      vy: 0.72 + this._rnd() * 0.34,
-      vz: 0.09 + (this._rnd() - 0.5) * 0.12,
-      drag: 0.42, grav: -0.09,
-      age: 0, life: 2.35 + this._rnd() * 0.85,
-      size0: 0.34, size1: 1.48,
-      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.9,
+      x: x + (this._rnd() - 0.5) * 0.18,
+      y: y + 0.42 + (this._rnd() * 0.14),
+      z: z + (this._rnd() - 0.5) * 0.18,
+      vx: drift + Math.sin(phaseOffset) * 0.06,
+      vy: 0.86 + this._rnd() * 0.36,
+      vz: 0.06 + (this._rnd() - 0.5) * 0.10,
+      drag: 0.46, grav: -0.10,
+      age: 0, life: 2.55 + this._rnd() * 0.75,
+      size0: 0.38, size1: 1.32,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.85,
       quad: 0, additive: false, ribbon: false,
-      r0: 0.11, g0: 0.11, b0: 0.12,
-      r1: 0.28, g1: 0.29, b1: 0.31,
-      a0: 0.54, a1: 0.0
+      r0: 0.06, g0: 0.06, b0: 0.07,
+      r1: 0.19, g1: 0.20, b1: 0.22,
+      a0: 0.74, a1: 0.0
     });
   }
 
@@ -205,141 +205,166 @@ export class VfxSystem3D {
 
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
 
-  spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true) {
-    const sc = heavy ? 1.0 : 0.62;
-    // 1. Sharp blinding cross-star flash (0.085s)
+  spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
+    const sc = heavy ? 1.24 : 0.72;
+    // 1. Sharp blinding cross-star flash readable from overview camera height (0.115s)
     this._pushParticle({
       x, y, z,
-      vx: dirX * 0.4, vy: dirY * 0.2, vz: dirZ * 0.4,
-      drag: 4.0, grav: 0,
-      age: 0, life: 0.095,
-      size0: 0.58 * sc, size1: 1.05 * sc,
+      vx: dirX * 0.45, vy: dirY * 0.2, vz: dirZ * 0.45,
+      drag: 3.8, grav: 0,
+      age: 0, life: heavy ? 0.125 : 0.095,
+      size0: 0.76 * sc, size1: 1.48 * sc,
       rot: this._rnd() * Math.PI * 2, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.96, b0: 0.80,
-      r1: 1.0, g1: 0.55, b1: 0.14,
+      r0: 1.0, g0: 0.97, b0: 0.82,
+      r1: 1.0, g1: 0.52, b1: 0.12,
       a0: 1.0, a1: 0.0
     });
-    // 2. Short directional propellant flame tongue
+    // 2. Directional propellant flame tongue + muzzle-brake blast lobe
     this._pushParticle({
-      x: x + dirX * 0.22 * sc, y: y + dirY * 0.12, z: z + dirZ * 0.22 * sc,
-      vx: dirX * 2.4 * sc, vy: dirY * 0.6, vz: dirZ * 2.4 * sc,
-      drag: 5.5, grav: 0,
-      age: 0, life: 0.13,
-      size0: 0.42 * sc, size1: 0.72 * sc,
-      rot: this._rnd() * 6.28, vrot: 3.0,
+      x: x + dirX * 0.28 * sc, y: y + dirY * 0.12, z: z + dirZ * 0.28 * sc,
+      vx: dirX * 2.8 * sc, vy: dirY * 0.55, vz: dirZ * 2.8 * sc,
+      drag: 5.2, grav: 0,
+      age: 0, life: heavy ? 0.16 : 0.12,
+      size0: 0.54 * sc, size1: 1.02 * sc,
+      rot: this._rnd() * 6.28, vrot: 3.2,
       quad: 1, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.74, b0: 0.28,
-      r1: 0.90, g1: 0.28, b1: 0.05,
-      a0: 0.92, a1: 0.0
+      r0: 1.0, g0: 0.78, b0: 0.30,
+      r1: 0.92, g1: 0.28, b1: 0.04,
+      a0: 0.96, a1: 0.0
     });
-    // 3. Expanding thin grey powder-gas smoke puffs
-    const puffs = heavy ? 4 : 2;
+    // 3. Expanding powder-gas smoke plume fanning forward & sideways from muzzle brake
+    const puffs = heavy ? 6 : 3;
     for (let i = 0; i < puffs; i++) {
-      const spread = (this._rnd() - 0.5) * 0.9;
+      const sideSign = i % 2 === 0 ? 1 : -1;
+      const spread = (heavy && i >= 2) ? sideSign * (1.1 + this._rnd() * 0.9) : (this._rnd() - 0.5) * 0.9;
       this._pushParticle({
-        x: x + dirX * (0.18 + i * 0.12),
-        y: y + (this._rnd() - 0.3) * 0.12,
-        z: z + dirZ * (0.18 + i * 0.12),
-        vx: dirX * (1.8 + this._rnd() * 1.4) * sc - dirZ * spread,
-        vy: 0.35 + this._rnd() * 0.45,
-        vz: dirZ * (1.8 + this._rnd() * 1.4) * sc + dirX * spread,
-        drag: 2.8, grav: -0.25,
-        age: 0, life: 0.55 + this._rnd() * 0.35,
-        size0: 0.26 * sc, size1: 0.95 * sc,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        x: x + dirX * (0.16 + i * 0.10),
+        y: y + (this._rnd() - 0.35) * 0.12,
+        z: z + dirZ * (0.16 + i * 0.10),
+        vx: dirX * (1.7 + this._rnd() * 1.4) * sc - dirZ * spread,
+        vy: 0.28 + this._rnd() * 0.42,
+        vz: dirZ * (1.7 + this._rnd() * 1.4) * sc + dirX * spread,
+        drag: 2.9, grav: -0.22,
+        age: 0, life: (heavy ? 0.65 : 0.48) + this._rnd() * 0.32,
+        size0: 0.30 * sc, size1: 1.12 * sc,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.4,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.48, g0: 0.46, b0: 0.42,
-        r1: 0.22, g1: 0.22, b1: 0.23,
-        a0: 0.56, a1: 0.0
+        r0: 0.54, g0: 0.51, b0: 0.46,
+        r1: 0.25, g1: 0.25, b1: 0.26,
+        a0: heavy ? 0.64 : 0.50, a1: 0.0
       });
     }
     // 4. Hot gunpowder sparks shooting forward
-    for (let i = 0; i < (heavy ? 6 : 3); i++) {
-      const sp = 4.0 + this._rnd() * 4.5;
+    for (let i = 0; i < (heavy ? 8 : 3); i++) {
+      const sp = 4.2 + this._rnd() * 4.8;
       this._pushParticle({
         x, y, z,
-        vx: dirX * sp + (this._rnd() - 0.5) * 2.2,
+        vx: dirX * sp + (this._rnd() - 0.5) * 2.4,
         vy: dirY * sp + (this._rnd() - 0.3) * 1.8,
-        vz: dirZ * sp + (this._rnd() - 0.5) * 2.2,
+        vz: dirZ * sp + (this._rnd() - 0.5) * 2.4,
         drag: 1.8, grav: 7.5, floorY: y - 0.55,
-        age: 0, life: 0.22 + this._rnd() * 0.18,
-        size0: 0.045, size1: 0.025,
+        age: 0, life: 0.24 + this._rnd() * 0.18,
+        size0: 0.052, size1: 0.025,
         rot: 0, vrot: 0,
-        quad: 3, additive: true, ribbon: true, ribbonLen: 0.055,
-        r0: 1.0, g0: 0.90, b0: 0.52,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.065,
+        r0: 1.0, g0: 0.92, b0: 0.56,
         r1: 1.0, g1: 0.42, b1: 0.08,
-        a0: 0.95, a1: 0.0
+        a0: 0.96, a1: 0.0
       });
+    }
+    // 5. Heavy cannon ground & track dust shockwave cloud kicked up under barrel & chassis
+    if (heavy && Number.isFinite(hullX) && Number.isFinite(hullY) && Number.isFinite(hullZ)) {
+      const dustCount = 6;
+      for (let i = 0; i < dustCount; i++) {
+        const ang = (i / dustCount) * Math.PI * 2 + (this._rnd() - 0.5) * 0.35;
+        const radial = 1.65 + this._rnd() * 0.95;
+        this._pushParticle({
+          x: hullX + Math.cos(ang) * 0.42 + dirX * 0.35,
+          y: hullY + 0.12,
+          z: hullZ + Math.sin(ang) * 0.42 + dirZ * 0.35,
+          vx: Math.cos(ang) * radial + dirX * 0.85,
+          vy: 0.28 + this._rnd() * 0.34,
+          vz: Math.sin(ang) * radial + dirZ * 0.85,
+          drag: 3.1, grav: 0.12,
+          age: 0, life: 0.48 + this._rnd() * 0.22,
+          size0: 0.36, size1: 1.08,
+          rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.9,
+          quad: 0, additive: false, ribbon: false,
+          r0: 0.64, g0: 0.58, b0: 0.48,
+          r1: 0.36, g1: 0.33, b1: 0.29,
+          a0: 0.52, a1: 0.0
+        });
+      }
     }
   }
 
   /**
    * Crisp zero-allocation hit impact feedback (reuses existing particle pool -> ZERO GPU leaks):
-   *  - Brief incandescent impact flash (0.11s)
+   *  - High-contrast incandescent impact flash readable from overview camera height (0.14s)
    *  - Velocity-stretched spark spray fan
    *  - Expanding compact ground/hull shockwave dust & glare ring
    */
   spawnHitImpact(x, y, z, scale = 1.0, heavy = false) {
-    const s = Math.max(0.55, Math.min(1.65, Number(scale) || 1.0));
+    const s = Math.max(0.65, Math.min(1.85, Number(scale) || 1.0));
     // 1. Sharp incandescent impact flash core
     this._pushParticle({
-      x, y: y + 0.36 * s, z,
-      vx: 0, vy: 0.25, vz: 0,
-      drag: 2.5, grav: 0,
-      age: 0, life: 0.11,
-      size0: 0.58 * s, size1: 1.38 * s,
+      x, y: y + 0.42 * s, z,
+      vx: 0, vy: 0.28, vz: 0,
+      drag: 2.3, grav: 0,
+      age: 0, life: heavy ? 0.155 : 0.125,
+      size0: 0.78 * s, size1: 1.88 * s,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.92, b0: 0.65,
-      r1: 1.0, g1: 0.42, b1: 0.10,
-      a0: 0.96, a1: 0.0
+      r0: 1.0, g0: 0.95, b0: 0.72,
+      r1: 1.0, g1: 0.44, b1: 0.08,
+      a0: 1.0, a1: 0.0
     });
 
     // 2. Incandescent spark spray (velocity-stretched glowing streaks)
-    const sparkCount = heavy ? 14 : 9;
+    const sparkCount = heavy ? 18 : 11;
     for (let i = 0; i < sparkCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = (2.8 + this._rnd() * 4.4) * s;
+      const spd = (3.2 + this._rnd() * 4.8) * s;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.14 * s,
-        y: y + 0.28 + this._rnd() * 0.30 * s,
-        z: z + Math.sin(ang) * 0.14 * s,
+        x: x + Math.cos(ang) * 0.16 * s,
+        y: y + 0.32 + this._rnd() * 0.34 * s,
+        z: z + Math.sin(ang) * 0.16 * s,
         vx: Math.cos(ang) * spd,
-        vy: (1.4 + this._rnd() * 3.1) * s,
+        vy: (1.6 + this._rnd() * 3.4) * s,
         vz: Math.sin(ang) * spd,
-        drag: 1.5, grav: 9.2,
-        age: 0, life: 0.22 + this._rnd() * 0.22,
-        size0: (0.14 + this._rnd() * 0.08) * s,
-        size1: 0.05 * s,
+        drag: 1.45, grav: 9.0,
+        age: 0, life: 0.25 + this._rnd() * 0.24,
+        size0: (0.17 + this._rnd() * 0.09) * s,
+        size1: 0.06 * s,
         rot: 0, vrot: 0,
         quad: 3, additive: true, ribbon: true,
-        r0: 1.0, g0: 0.88, b0: 0.48,
-        r1: 1.0, g1: 0.34, b1: 0.06,
-        a0: 0.95, a1: 0.0
+        r0: 1.0, g0: 0.92, b0: 0.54,
+        r1: 1.0, g1: 0.36, b1: 0.06,
+        a0: 0.98, a1: 0.0
       });
     }
 
     // 3. Expanding radial shockwave dust & hot-air burst around the impact point
-    const ringCount = heavy ? 8 : 6;
+    const ringCount = heavy ? 10 : 7;
     for (let i = 0; i < ringCount; i++) {
       const ang = (i / ringCount) * Math.PI * 2 + this._rnd() * 0.28;
-      const spd = (2.1 + this._rnd() * 0.9) * s;
+      const spd = (2.4 + this._rnd() * 1.1) * s;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.22 * s,
-        y: y + 0.14,
-        z: z + Math.sin(ang) * 0.22 * s,
+        x: x + Math.cos(ang) * 0.24 * s,
+        y: y + 0.16,
+        z: z + Math.sin(ang) * 0.24 * s,
         vx: Math.cos(ang) * spd,
-        vy: 0.35 + this._rnd() * 0.35,
+        vy: 0.40 + this._rnd() * 0.40,
         vz: Math.sin(ang) * spd,
-        drag: 3.4, grav: 0.2,
-        age: 0, life: 0.28 + this._rnd() * 0.12,
-        size0: 0.32 * s, size1: 0.88 * s,
+        drag: 3.2, grav: 0.18,
+        age: 0, life: 0.32 + this._rnd() * 0.15,
+        size0: 0.38 * s, size1: 1.08 * s,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.72, g0: 0.66, b0: 0.58,
-        r1: 0.36, g1: 0.33, b1: 0.30,
-        a0: 0.46, a1: 0.0
+        r0: 0.74, g0: 0.67, b0: 0.58,
+        r1: 0.34, g1: 0.31, b1: 0.28,
+        a0: 0.56, a1: 0.0
       });
     }
   }

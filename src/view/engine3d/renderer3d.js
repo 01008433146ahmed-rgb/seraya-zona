@@ -209,6 +209,8 @@ export class Renderer3D {
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
     this._selectPulseCount = 0;
+    this._lastFireTiming = null;
+    this._lastRecoilPeakWorld = 0;
     this._pendingHitFeedbacks = []; // Delayed impact hit-flash/jolt triggers synced to projectile arrival
     this._pendingShakes = []; // Delayed damped camera shake impulses synced to heavy ordnance detonation
     this._activeFpvFlights = []; // Live world-space FPV drone flights
@@ -624,6 +626,8 @@ export class Renderer3D {
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
     this._selectPulseCount = 0;
+    this._lastFireTiming = null;
+    this._lastRecoilPeakWorld = 0;
     this._pendingHitFeedbacks = [];
     this._pendingShakes = [];
     this.camera?.clearShake?.();
@@ -1276,6 +1280,8 @@ export class Renderer3D {
     }
 
     let slewMs = 0;
+    let recoilDurationMs = 0;
+    let recoilKickTiles = 0;
     if (uid != null && fromX != null && toX != null) {
       const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
       const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(meta.spriteType);
@@ -1295,8 +1301,8 @@ export class Renderer3D {
         let diff = targetYaw - curYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > 0.04) {
-          const slewDurMs = Math.round(clamp(120 + (Math.abs(diff) / Math.PI) * 60, 120, 180));
+        if (Math.abs(diff) > 0.08) {
+          const slewDurMs = Math.round(clamp(250 + (Math.abs(diff) / Math.PI) * 35, 250, 285));
           slewMs = slewDurMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
@@ -1311,7 +1317,7 @@ export class Renderer3D {
           this._unitTurretSlew.delete(uid);
         }
       } else {
-        // Non-turreted units (infantry, assault, ATGM, mortar, sniper, etc.): smooth hull/squad turn over 120-180ms
+        // Non-turreted units (infantry, assault, ATGM, mortar, sniper, etc.): visible hull/squad turn over 250-285ms
         const activeHull = this._unitHullSlew.get(uid);
         const curHullYaw = activeHull
           ? (activeHull.curYaw ?? activeHull.fromYaw)
@@ -1323,8 +1329,8 @@ export class Renderer3D {
         let hDiff = targetYaw - curHullYaw;
         while (hDiff > Math.PI) hDiff -= Math.PI * 2;
         while (hDiff < -Math.PI) hDiff += Math.PI * 2;
-        if (Math.abs(hDiff) > 0.04) {
-          const hullSlewMs = Math.round(clamp(120 + (Math.abs(hDiff) / Math.PI) * 60, 120, 180));
+        if (Math.abs(hDiff) > 0.08) {
+          const hullSlewMs = Math.round(clamp(250 + (Math.abs(hDiff) / Math.PI) * 35, 250, 285));
           slewMs = hullSlewMs;
           this._unitHullSlew.set(uid, {
             fromYaw: curHullYaw,
@@ -1343,18 +1349,30 @@ export class Renderer3D {
       if (this._unitAimLock.has(uid)) {
         this._unitAimLock.set(uid, targetYaw);
       }
+      const dxFire = toX - fromX;
+      const dzFire = toY - fromY;
+      const fireLen = Math.hypot(dxFire, dzFire) || 1;
+      const isHeavyArmorGun = meta.spriteType === 'tnk' || meta.spriteType === 'art' || meta.spriteType === 'mrl';
+      const isMediumVehicleGun = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'aa';
+      recoilKickTiles = isHeavyArmorGun ? 0.17 : isMediumVehicleGun ? 0.145 : 0.045;
+      recoilDurationMs = isHeavyArmorGun ? 310 : isMediumVehicleGun ? 275 : 220;
       this._unitRecoil.set(uid, {
-        amt: meta.spriteType === 'tnk' ? 0.34 : 0.24,
-        age: -slewMs
+        amt: isHeavyArmorGun ? 0.44 : isMediumVehicleGun ? 0.30 : 0.22,
+        age: -slewMs,
+        duration: recoilDurationMs,
+        dirX: dxFire / fireLen,
+        dirZ: dzFire / fireLen,
+        kickTiles: recoilKickTiles
       });
     }
+    let primaryFlightMs = 0;
     if (fromX != null && toX != null) {
       const isMrl = meta.spriteType === 'mrl';
       const isAtgm = meta.spriteType === 'atg' || meta.spriteType === 'atgm';
       const isAutocannon = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'aa' || meta.spriteType === 'hel';
       const isSmallArms = meta.spriteType === 'inf' || meta.spriteType === 'ass' || meta.spriteType === 'par' || meta.spriteType === 'eng';
-      const isBurst = isAutocannon || isSmallArms;
       const isHeavy = meta.spriteType === 'tnk' || meta.spriteType === 'art' || isMrl || meta.warhead === 'he_area';
+      const isTankCannon = meta.spriteType === 'tnk' || Boolean(meta.isTankCannon);
       const kind = isAtgm
         ? 'atgm_missile'
         : meta.warhead === 'he_area' || meta.spriteType === 'mor' || isMrl
@@ -1362,6 +1380,15 @@ export class Renderer3D {
           : meta.spriteType === 'fpv' || meta.spriteType === 'fpv_fiber' || meta.spriteType === 'bmb'
             ? 'fpv_dive'
             : 'tracer';
+      const tileDist = Math.hypot(toX - fromX, toY - fromY);
+      const defaultFlightMs = kind === 'arc_shell'
+        ? Math.round(clamp(560 + tileDist * 30, 560, 820))
+        : kind === 'fpv_dive'
+          ? 2450
+          : kind === 'atgm_missile'
+            ? Math.round(clamp(360 + tileDist * 26, 360, 540))
+            : Math.round(clamp(140 + tileDist * 14, 140, 220));
+      primaryFlightMs = meta.flightDurationMs || defaultFlightMs;
       if (kind !== 'fpv_dive') {
         const flashCount = isSmallArms ? 3 : isAutocannon ? 2 : 1;
         for (let f = 0; f < flashCount; f++) {
@@ -1371,11 +1398,11 @@ export class Renderer3D {
             fromY: fromY + (f % 2 === 0 ? -0.10 : 0.10),
             toX,
             toY,
-            heavy: isHeavy,
-            isTankCannon: meta.spriteType === 'tnk' || Boolean(meta.isTankCannon),
+            heavy: isHeavy || isAutocannon,
+            isTankCannon,
             spawnedVfx: false,
             elapsed: -slewMs - f * 64,
-            duration: 185
+            duration: isHeavy ? 220 : 185
           });
         }
       }
@@ -1391,13 +1418,23 @@ export class Renderer3D {
           isFiber: meta.spriteType === 'fpv_fiber',
           syncedWithPip: Boolean(meta.syncedWithPip),
           heavy: isHeavy,
+          isTankCannon,
+          isCannon: isHeavy || isAutocannon,
           salvoIdx: s,
           trailAccum: 0,
           elapsed: -slewMs - s * salvoDelay,
-          duration: meta.flightDurationMs || (kind === 'arc_shell' ? 840 : kind === 'fpv_dive' ? 2450 : kind === 'atgm_missile' ? 560 : 280)
+          duration: primaryFlightMs
         });
       }
     }
+    this._lastFireTiming = {
+      uid,
+      slewMs,
+      flightMs: primaryFlightMs,
+      recoilDurationMs,
+      kickTiles: recoilKickTiles,
+      spriteType: meta.spriteType || null
+    };
     return slewMs;
   }
 
@@ -1511,26 +1548,45 @@ export class Renderer3D {
         dirZ = dz / len;
       }
     }
-    const heavy = rec.damage >= 35 || rec.killed;
-    const strength = clamp(0.7 + rec.damage / 55, 0.75, 1.45);
+    const heavy = rec.damage >= 30 || rec.killed;
+    const strength = clamp(0.85 + rec.damage / 48, 0.92, 1.65);
     this._unitHitFeedback.set(rec.uid, {
       age: 0,
-      durationMs: 240,
-      flashMs: 125,
+      durationMs: heavy ? 290 : 250,
+      flashMs: heavy ? 175 : 145,
       dirX,
       dirZ,
       strength
     });
     this._hitFeedbackCount = (this._hitFeedbackCount || 0) + 1;
-    if (this.vfx) {
-      if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
-        this.vfx.spawnHitImpact(meta.wx, meta.wy, meta.wz, heavy ? 1.15 : 0.85, heavy);
-      } else if (rec.toX != null && rec.toY != null) {
-        const wx = (rec.toX + 0.5) * TILE_WORLD_SIZE;
-        const wz = (rec.toY + 0.5) * TILE_WORLD_SIZE;
-        const wy = this._sampleGroundY ? this._sampleGroundY(wx, wz) : 0.2;
-        this.vfx.spawnHitImpact(wx, wy, wz, heavy ? 1.15 : 0.85, heavy);
-      }
+    let hitWx = NaN;
+    let hitWy = NaN;
+    let hitWz = NaN;
+    if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
+      hitWx = meta.wx;
+      hitWy = meta.wy;
+      hitWz = meta.wz;
+    } else if (rec.toX != null && rec.toY != null) {
+      hitWx = (rec.toX + 0.5) * TILE_WORLD_SIZE;
+      hitWz = (rec.toY + 0.5) * TILE_WORLD_SIZE;
+      hitWy = this._sampleGroundY ? this._sampleGroundY(hitWx, hitWz) : 0.2;
+    }
+    if (this.vfx && Number.isFinite(hitWx) && Number.isFinite(hitWz)) {
+      this.vfx.spawnHitImpact(hitWx, hitWy, hitWz, heavy ? 1.35 : 0.98, heavy);
+    }
+    // Overview-readable dynamic impact flash light on target hull/ground (0 new shaders)
+    if (Number.isFinite(hitWx) && Number.isFinite(hitWz) && (heavy || rec.damage >= 20)) {
+      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+      this._blastFlashes.push({
+        wx: hitWx,
+        wy: hitWy + 0.95,
+        wz: hitWz,
+        elapsed: 0,
+        durationMs: heavy ? 175 : 140,
+        radius: heavy ? 7.8 : 5.6,
+        strength: heavy ? 2.2 : 1.4
+      });
+      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
     }
   }
 
@@ -1567,6 +1623,13 @@ export class Renderer3D {
    * Read-only telemetry for unit facing slews, click pulses, order rings, and hover state.
    */
   getUnitFeedbackTelemetry() {
+    let activeRecoils = 0;
+    let pendingRecoils = 0;
+    this._unitRecoil.forEach((rec) => {
+      if (!rec) return;
+      if (rec.age < 0) pendingRecoils++;
+      else activeRecoils++;
+    });
     return {
       activeTurretSlews: this._unitTurretSlew.size,
       activeHullSlews: this._unitHullSlew.size,
@@ -1574,6 +1637,10 @@ export class Renderer3D {
       activeSelectPulses: this._unitSelectPulse.size,
       selectPulseCount: this._selectPulseCount || 0,
       activeOrderRings: this._orderRings.length,
+      activeRecoils,
+      pendingRecoils,
+      lastRecoilPeakWorld: this._lastRecoilPeakWorld || 0,
+      lastFireTiming: this._lastFireTiming ? { ...this._lastFireTiming } : null,
       lastHoverFeedback: { ...(this._lastHoverFeedback || { x: -1, y: -1, kind: 'none' }) }
     };
   }
@@ -4770,11 +4837,35 @@ export class Renderer3D {
       while (Number.isFinite(turretYaw) && turretYaw < -Math.PI && tWrapGuard++ < 16) turretYaw += Math.PI * 2;
       if (!Number.isFinite(turretYaw)) turretYaw = 0;
       let recoil = 0;
+      let recoilDx = 0;
+      let recoilDz = 0;
+      let recoilKickPitch = 0;
       const recState = this._unitRecoil.get(u.uid);
       if (recState) {
+        const recDur = recState.duration || 310;
         recState.age += dtMs;
-        if (recState.age > 340) this._unitRecoil.delete(u.uid);
-        else if (recState.age >= 0) recoil = recState.amt * (1 - recState.age / 340);
+        if (recState.age >= recDur) {
+          this._unitRecoil.delete(u.uid);
+        } else if (recState.age >= 0) {
+          const rp = clamp(recState.age / recDur, 0, 1);
+          // Sharp rearward kickback peaking at rp=0.14, then elastic spring return strictly to 0
+          const snap = rp < 0.14
+            ? (rp / 0.14)
+            : Math.exp(-(rp - 0.14) * 4.4) * Math.cos((rp - 0.14) * Math.PI * 1.45);
+          const kickTiles = recState.kickTiles || 0;
+          const kickWorld = Math.max(-0.025, snap) * kickTiles * TILE_WORLD_SIZE;
+          if (Math.abs(kickWorld) > (this._lastRecoilPeakWorld || 0)) {
+            this._lastRecoilPeakWorld = Math.abs(kickWorld);
+          }
+          if (recState.dirX != null && recState.dirZ != null && kickTiles > 0) {
+            recoilDx = -recState.dirX * kickWorld;
+            recoilDz = -recState.dirZ * kickWorld;
+          }
+          recoil = recState.amt * Math.max(0, 1 - rp);
+          if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || u.typeId === 'art' || u.typeId === 'mrl') {
+            recoilKickPitch = Math.max(0, snap) * recState.amt * 0.42;
+          }
+        }
       }
 
       const airLift =
@@ -4790,10 +4881,6 @@ export class Renderer3D {
       const isInCover = Boolean(
         !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.hasWreck)
       );
-      const recoilRec = this._unitRecoil.get(u.uid);
-      const recoilKickPitch = recoilRec && recoilRec.age >= 0 && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'art')
-        ? recoilRec.amt * (1 - recoilRec.age / 340) * 0.34
-        : 0;
 
       // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!
       if (!march && !worldSoldierPoses && (u.typeId === 'inf' || u.typeId === 'ass') && this._pickupScenes.length > 0) {
@@ -4924,14 +5011,14 @@ export class Renderer3D {
           }
           const p = hitFb.age / hitFb.durationMs;
           const env = (1 - p) * (1 - p);
-          const jolt = Math.sin(p * Math.PI) * env * 0.24 * hitFb.strength;
-          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.075 * hitFb.strength;
+          const jolt = Math.sin(p * Math.PI) * env * 0.30 * hitFb.strength;
+          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.085 * hitFb.strength;
           const perpX = -hitFb.dirZ;
           const perpZ = hitFb.dirX;
           hitDx = hitFb.dirX * jolt + perpX * jitter;
           hitDz = hitFb.dirZ * jolt + perpZ * jitter;
-          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.11 * hitFb.strength;
-          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.09 * hitFb.strength;
+          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.15 * hitFb.strength;
+          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.12 * hitFb.strength;
         }
       }
       // Tactile elastic selection / order acknowledgment pulse (returns strictly to 0 lift / 1.0 scale)
@@ -4953,9 +5040,9 @@ export class Renderer3D {
       }
       const effScale = gScale * selPulseScale;
       const rootMat = mat4TRS(
-        wx + hitDx,
+        wx + hitDx + recoilDx,
         wy + airLift + selPulseLift,
-        wz + hitDz,
+        wz + hitDz + recoilDz,
         marchRoll + mrlRockPitch * 0.35 + hitRoll,
         baseYaw,
         marchPitch + recoilKickPitch + mrlRockPitch + hitPitch,
@@ -5325,28 +5412,7 @@ export class Renderer3D {
         }
         if (this.vfx) {
           if (emitWreckSmoke) {
-            this.vfx._pushParticle({
-              x: wwx + Math.sin(timeSec * 2.4 + wi) * 0.12,
-              y: wwy + 0.48,
-              z: wwz + Math.cos(timeSec * 2.1 + wi) * 0.12,
-              vx: 0.22 + Math.sin(timeSec * 0.6 + wi) * 0.10,
-              vy: 0.88,
-              vz: -0.14,
-              drag: 0.28,
-              grav: -0.14,
-              age: 0,
-              life: 2.3,
-              size0: 0.32,
-              size1: 1.25,
-              rot: (timeSec + wi) % 6.28,
-              vrot: wi % 2 === 0 ? 0.36 : -0.36,
-              quad: 0,
-              additive: false,
-              ribbon: false,
-              r0: 0.24, g0: 0.25, b0: 0.27,
-              r1: 0.34, g1: 0.35, b1: 0.37,
-              a0: 0.44, a1: 0.0
-            });
+            this.vfx.spawnWreckSmolderPuff(wwx, wwy, wwz, timeSec * 1.3 + wi);
           }
           // Step 1.6: Explosion glow & scar emission strictly fade out over 1.2s — ZERO permanent bright orange patches!
           if (flashFade > 0.01) {
@@ -6658,7 +6724,18 @@ export class Renderer3D {
           const dirZ = dz / len;
           const muzzleDist = fx.isTankCannon ? 1.82 : 0.92;
           const muzzleY = fx.isTankCannon ? 0.48 : 0.56;
-          this.vfx.spawnMuzzleFlash(x0 + dirX * muzzleDist, y0 + muzzleY, z0 + dirZ * muzzleDist, dirX, 0.04, dirZ, fx.heavy !== false);
+          this.vfx.spawnMuzzleFlash(
+            x0 + dirX * muzzleDist,
+            y0 + muzzleY,
+            z0 + dirZ * muzzleDist,
+            dirX,
+            0.04,
+            dirZ,
+            fx.heavy !== false,
+            x0,
+            y0,
+            z0
+          );
         }
       } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'atgm_missile' || fx.kind === 'tracer') {
         const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
@@ -6706,7 +6783,12 @@ export class Renderer3D {
           return [wx, wy, wz];
         };
         const [px, py, pz] = ptAt(p);
-        const [tx, ty, tz] = ptAt(Math.max(0, p - (fx.kind === 'tracer' ? 0.22 : fx.kind === 'atgm_missile' ? 0.16 : 0.08)));
+        const tailSpan = fx.kind === 'tracer'
+          ? (fx.isTankCannon ? 0.34 : fx.heavy ? 0.30 : 0.25)
+          : fx.kind === 'atgm_missile'
+            ? 0.18
+            : 0.08;
+        const [tx, ty, tz] = ptAt(Math.max(0, p - tailSpan));
 
         if (fx.kind === 'fpv_dive') {
           // Clean realistic 3D FPV quadcopter flying toward target synchronously with 3D PiP (zero neon HUD arc!)
@@ -6788,12 +6870,23 @@ export class Renderer3D {
             }
           }
         } else {
-          // Direct kinetic / autocannon / small-arms tracer: crisp incandescent core + warm amber envelope
+          // Direct kinetic / tank cannon / autocannon / small-arms tracer:
+          // Bold incandescent shell core + warm amber glow + thin trailing smoke ribbon for tank/cannon shells
           if (this.vfx) {
-            const w = fx.heavy ? 0.115 : 0.072;
-            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.78, 0.26, 0.96, true);
-            this.vfx.emitFrameRibbon(tx * 0.45 + px * 0.55, ty * 0.45 + py * 0.55, tz * 0.45 + pz * 0.55, px, py, pz, w * 0.46, 1.0, 0.97, 0.84, 0.98, true);
-            this.vfx.emitFrameBillboard(px, py, pz, fx.heavy ? 0.32 : 0.20, 2, 1.0, 0.95, 0.72, 0.95, 0, true);
+            const isCannonShell = Boolean(fx.isTankCannon || fx.heavy || fx.isCannon);
+            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : 0.085;
+            if (isCannonShell) {
+              const [smX, smY, smZ] = ptAt(Math.max(0, p - 0.46));
+              this.vfx.emitFrameRibbon(smX, smY, smZ, tx, ty, tz, w * 0.58, 0.80, 0.82, 0.84, 0.44, false);
+              fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+              if (fx.trailAccum >= 22) {
+                fx.trailAccum = 0;
+                this.vfx.spawnContrailPuff(px, py, pz, false);
+              }
+            }
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.76, 0.22, 0.98, true);
+            this.vfx.emitFrameRibbon(tx * 0.40 + px * 0.60, ty * 0.40 + py * 0.60, tz * 0.40 + pz * 0.60, px, py, pz, w * 0.48, 1.0, 0.98, 0.88, 1.0, true);
+            this.vfx.emitFrameBillboard(px, py, pz, fx.isTankCannon ? 0.48 : fx.heavy ? 0.38 : 0.24, 2, 1.0, 0.96, 0.76, 0.98, 0, true);
           }
         }
       } else if (fx.kind === 'diesel_mud') {
