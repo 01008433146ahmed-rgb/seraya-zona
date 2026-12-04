@@ -3504,6 +3504,10 @@ export class Renderer {
    */
   zoomBy(factor, anchorX = null, anchorY = null) {
     if (this._is3dActive && this.renderer3d) {
+      if (this.renderer3d.isSquadCamActive?.()) {
+        this.renderer3d.adjustSquadCamZoom?.(factor);
+        return;
+      }
       this.renderer3d.camera.zoomByFactor(factor);
       return;
     }

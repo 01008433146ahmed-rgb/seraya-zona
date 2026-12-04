@@ -1958,9 +1958,14 @@ export class Renderer3D {
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const backDist = isArmor ? 4.85 : 4.45;
+    const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
+    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
+    const roofCeilingY = Math.min(uy + 7.2, Math.max(uy + 5.2, maxAdjRoofY + 0.85));
+    const baseBackDist = isArmor ? 4.85 : 4.45;
+    const baseCamHeight = isArmor ? 2.55 : 2.25;
+    const backDist = baseBackDist + zoomOff * 3.4;
     const shoulderRight = isArmor ? 1.25 : 1.08;
-    const camHeight = isArmor ? 2.55 : 2.25;
+    const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * 3.4);
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
     const wantEyeY = uy + camHeight;
@@ -2050,13 +2055,20 @@ export class Renderer3D {
       }
     }
 
+    const finalEyeY = (zoomOff > 0 || uiState?.immersionCamMode)
+      ? Math.min(chosen.y, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.45 : 0))
+      : chosen.y;
     outEye[0] = chosen.x;
-    outEye[1] = chosen.y;
+    outEye[1] = finalEyeY;
     outEye[2] = chosen.z;
+    chosen.roofCeilingY = roofCeilingY;
 
-    let lookX = ux + fwdX * (chosen.mode === 'roof_overlook' ? 5.6 : 7.2) + rightX * 0.28;
-    let lookY = uy + (chosen.mode === 'roof_overlook' ? 0.80 : (isArmor ? 1.12 : 0.95));
-    let lookZ = uz + fwdZ * (chosen.mode === 'roof_overlook' ? 5.6 : 7.2) + rightZ * 0.28;
+    const lookFwd = chosen.mode === 'roof_overlook'
+      ? 5.2
+      : lerp(7.2, 3.4, zoomOff);
+    let lookX = ux + fwdX * lookFwd + rightX * (0.28 * (1 - zoomOff * 0.5));
+    let lookY = uy + (chosen.mode === 'roof_overlook' ? 0.65 : lerp(isArmor ? 1.12 : 0.95, 0.35, zoomOff));
+    let lookZ = uz + fwdZ * lookFwd + rightZ * (0.28 * (1 - zoomOff * 0.5));
 
     const hov = state?.hoverTile;
     if (hov && isInBounds(state, hov.x, hov.y) && (hov.x !== u.x || hov.y !== u.y)) {
@@ -2153,11 +2165,29 @@ export class Renderer3D {
       curLookY: this._scratchSquadLook[1],
       curLookZ: this._scratchSquadLook[2],
       curForwardYaw: initYaw,
+      zoomOffset: 0,
+      roofCeilingY: col.roofCeilingY || (this._scratchSquadEye[1] + 3.5),
       wallPullFrac: col.frac,
       wallBlocked: col.hit,
       wallMode: col.mode || 'clear',
       wallAzimuthDeg: col.azDeg || 0
     };
+    return true;
+  }
+
+  /**
+   * Adjust wheel/button zoom while inside Squad Cam (capped strictly at building roof ceiling — never satellite altitude).
+   * Preserves saved tactical camera untouched so exit still restores with maxDrift = 0!
+   */
+  adjustSquadCamZoom(factor) {
+    const sc = this._squadCam;
+    if (!sc || sc.phase === 'exiting') return false;
+    const f = Number(factor) || 1;
+    if (f < 1) {
+      sc.zoomOffset = clamp((sc.zoomOffset || 0) + 0.18, 0, 1);
+    } else if (f > 1) {
+      sc.zoomOffset = clamp((sc.zoomOffset || 0) - 0.18, 0, 1);
+    }
     return true;
   }
 
@@ -2284,6 +2314,7 @@ export class Renderer3D {
     sc.wallBlocked = col.hit;
     sc.wallMode = col.mode || 'clear';
     sc.wallAzimuthDeg = col.azDeg || 0;
+    if (Number.isFinite(col.roofCeilingY)) sc.roofCeilingY = col.roofCeilingY;
 
     const targetEyeX = this._scratchSquadEye[0];
     const targetEyeY = this._scratchSquadEye[1];
@@ -2388,6 +2419,8 @@ export class Renderer3D {
       wallBlocked: Boolean(sc.wallBlocked),
       wallPullFrac: sc.wallPullFrac,
       wallMode: sc.wallMode || 'clear',
+      zoomOffset: sc.zoomOffset || 0,
+      roofCeilingY: sc.roofCeilingY || 7.2,
       wallAzimuthDeg: sc.wallAzimuthDeg || 0,
       eyeToUnitDist
     };
