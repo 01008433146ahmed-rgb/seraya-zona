@@ -3862,17 +3862,49 @@ export class GameLoop {
     return effR >= 7 && def.category !== 'recon' && unit.typeId !== 'sat';
   }
 
+  _hasValidVisibleAttackTarget(state, unit) {
+    if (!state || !unit || !unit.alive || (unit.ap || 0) <= 0 || unit.acted) return false;
+    const def = getUnitType(unit.typeId);
+    if (!def || def.damage <= 0 || def.range <= 0) return false;
+    const fogPlayer = state.fog?.player;
+    const hiAtk = state.selectedUnitId === unit.uid && Array.isArray(state.highlights?.attack)
+      ? state.highlights.attack
+      : null;
+    if (hiAtk) {
+      for (let i = 0; i < hiAtk.length; i++) {
+        const a = hiAtk[i];
+        const e = a?.targetId != null ? getUnitById(state, a.targetId) : getUnitAt(state, a.x, a.y);
+        if (!e || !e.alive || e.team === unit.team) continue;
+        const vis = Boolean(e.spotted || (fogPlayer?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+        if (vis) return true;
+      }
+      return false;
+    }
+    const validTargets = CombatSystem.getValidAttackTargets(state, unit) || [];
+    for (let i = 0; i < validTargets.length; i++) {
+      const vt = validTargets[i];
+      const e = vt?.targetId != null ? getUnitById(state, vt.targetId) : getUnitAt(state, vt.x, vt.y);
+      if (!e || !e.alive || e.team === unit.team) continue;
+      const vis = Boolean(e.spotted || (fogPlayer?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+      if (vis) return true;
+    }
+    return false;
+  }
+
   /**
-   * Steady Non-Bouncing Camera Distance:
+   * Smart Non-Bouncing Camera Distance:
    * - Preserves the commander's current zoom across ALL squad switches (ZERO spring-back bounce!).
-   * - On Mortar / indirect-fire units, gently expands ONCE to 36.0 ONLY if zoomed too close (< 34.0),
-   *   and locks `userCameraDistance = 36.0` so switching back to infantry/armor stays completely steady.
+   * - On Mortar / indirect / long-range units, gently expands ONCE to 36.0 ONLY if zoomed too close (< 34.0)
+   *   AND there is at least one valid visible enemy target currently inside the unit's real attack range.
    */
   _applyUnitCameraDistance(unit) {
     if (this.isSquadCamActive()) return;
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d || !this.state) return;
     if (!this._isRangedOverviewUnit(unit)) {
+      return;
+    }
+    if (!this._hasValidVisibleAttackTarget(this.state, unit)) {
       return;
     }
 
@@ -5516,6 +5548,19 @@ export class GameLoop {
     }
   }
 
+  /**
+   * Immediately clear and suppress all aiming/targeting lines (fireLine, ballistic arc, recon line, 2D aim arrow)
+   * when an attack order is issued so no targeting line ever hangs on the battlefield during slew or shell flight.
+   */
+  _clearAimLinesForShot(suppressMs = 600) {
+    this.uiState.hoverFireLine = null;
+    this.uiState.hoverLosBlocker = null;
+    this.uiState.reconHoverInfo = null;
+    this.uiState.reconHoverTiles = null;
+    this.uiState.hoveredEnemy = null;
+    this.renderer?.suppressAimLines?.(suppressMs);
+  }
+
   confirmCombat() {
     if (!this.state || !this.state.pendingCombat) return;
     this._clearUndo('undo.blocked_intel');
@@ -5527,6 +5572,8 @@ export class GameLoop {
     const attacker = getUnitById(this.state, pending.attackerId);
     if (!attacker || !attacker.alive) return;
     const def = getUnitType(attacker.typeId);
+    const isLongFlight = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber' || attacker.typeId === 'bmb';
+    this._clearAimLinesForShot(isLongFlight ? 2600 : 720);
     const defenderBefore = pending.defenderId ? getUnitById(this.state, pending.defenderId) : getUnitAt(this.state, pending.tx, pending.ty);
     const preSnap = this._capturePreStrikeTarget(defenderBefore, pending.tx, pending.ty);
     const areaSnaps = (def?.aoe || 0) > 0 ? this._capturePreStrikeArea(pending.tx, pending.ty, def.aoe) : [];
@@ -5584,6 +5631,7 @@ export class GameLoop {
           ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
           : res.events;
         combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang) || combatTiming1;
+        this.renderer?.suppressAimLines?.(Math.max(420, (combatTiming1.impactDelayMs || 0) + 140));
       }
       if (use3dPip1) {
         this._playDemo3dImpactAudio(def, res, hitPan, meta);
@@ -6642,6 +6690,8 @@ export class GameLoop {
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
+          const isLongFlight2 = su.typeId === 'fpv' || su.typeId === 'fpv_fiber' || su.typeId === 'bmb';
+          this._clearAimLinesForShot(isLongFlight2 ? 2600 : 720);
           const targetTypeId = targetEnemy?.typeId || 'for';
           const preSnap = this._capturePreStrikeTarget(targetEnemy, x, y);
           const areaSnaps = (suDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(x, y, suDef.aoe) : [];
@@ -6685,6 +6735,7 @@ export class GameLoop {
                 ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
                 : res.events;
               combatTiming2 = this.renderer?.spawnCombatEvents(evsToSpawn2, lang) || combatTiming2;
+              this.renderer?.suppressAimLines?.(Math.max(420, (combatTiming2.impactDelayMs || 0) + 140));
             }
             if (use3dPip2) {
               this._playDemo3dImpactAudio(suDef, res, this._tilePan(x, y), meta);
@@ -8144,39 +8195,67 @@ export class GameLoop {
     }
 
     // Single crisp color-coded line of fire when hovering any alive visible enemy
-    if (s.activeTeam === 'player' && su && su.alive && isVisibleEnemy && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch' || s.activeActionMode === 'fire_mode')) {
+    // (or any valid indirect-fire target tile for mortars / indirect artillery!)
+    // Strictly suppressed while an outgoing shot is slewing or in flight!
+    const aimLinesSuppressedNow = Boolean(
+      (this.renderer?._aimLineSuppressMs || 0) > 0 ||
+      this.renderer?.renderer3d?.hasActiveOutgoingAttackFx?.()
+    );
+    if (!aimLinesSuppressedNow && s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch' || s.activeActionMode === 'fire_mode')) {
       const suDef = getUnitType(su.typeId);
-      const pv = CombatSystem.previewAttack(s, su, x, y);
-      const eTile = getTile(s, x, y);
-      const eCover = eTile ? (TERRAIN[eTile.type]?.cover || 0) : 0;
-      const isIndirect = Boolean(
-        CombatSystem.unitBypassesLos?.(suDef) ||
-        su.typeId === 'fpv' ||
-        su.typeId === 'fpv_fiber' ||
-        suDef?.abilities?.includes('indirect') ||
-        suDef?.abilities?.includes('drone') ||
-        suDef?.category === 'drone'
+      const isIndirectArty = Boolean(
+        su.typeId === 'mor' ||
+        su.typeId === 'mortar' ||
+        su.typeId === 'art' ||
+        su.typeId === 'mrl' ||
+        suDef?.category === 'artillery' ||
+        suDef?.abilities?.includes('indirect')
       );
-      const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
-      const effRange = CombatSystem.getEffectiveAttackRange(s, su);
-      const hoverDist = Math.abs(su.x - x) + Math.abs(su.y - y);
-      const inMaxRange = hoverDist >= (effRange?.minRange ?? suDef?.minRange ?? 0) && hoverDist <= (effRange?.maxRange ?? suDef?.range ?? 0);
-      const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
-      this.uiState.hoverLosBlocker = losBlocker;
-      let lineStatus = 'blocked';
-      if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
-        lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
+      const isValidIndirectTile = Boolean(
+        isIndirectArty &&
+        !isVisibleEnemy &&
+        (s.activeActionMode === 'fire_mode' || (s.highlights?.attack || []).some((a) => a.x === x && a.y === y))
+      );
+      if (isVisibleEnemy || isValidIndirectTile) {
+        const pv = CombatSystem.previewAttack(s, su, x, y);
+        const eTile = getTile(s, x, y);
+        const eCover = eTile ? (TERRAIN[eTile.type]?.cover || 0) : 0;
+        const isIndirect = Boolean(
+          isIndirectArty ||
+          CombatSystem.unitBypassesLos?.(suDef) ||
+          su.typeId === 'fpv' ||
+          su.typeId === 'fpv_fiber' ||
+          suDef?.abilities?.includes('drone') ||
+          suDef?.category === 'drone'
+        );
+        const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
+        const effRange = CombatSystem.getEffectiveAttackRange(s, su);
+        const hoverDist = Math.abs(su.x - x) + Math.abs(su.y - y);
+        const inMaxRange = hoverDist >= (effRange?.minRange ?? suDef?.minRange ?? 0) && hoverDist <= (effRange?.maxRange ?? suDef?.range ?? 0);
+        if (isVisibleEnemy || inMaxRange) {
+          const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
+          this.uiState.hoverLosBlocker = losBlocker;
+          let lineStatus = 'blocked';
+          if (isValidIndirectTile && inMaxRange) {
+            lineStatus = 'clear';
+          } else if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
+            lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
+          }
+          this.uiState.hoverFireLine = {
+            fromX: su.x,
+            fromY: su.y,
+            toX: x,
+            toY: y,
+            status: lineStatus,
+            expectedDamage: pv?.expectedDamage || 0,
+            isUrbanBreach: Boolean(pv?.isUrbanBreach),
+            isIndirect: isIndirectArty,
+            aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),
+            allowGroundTile: isValidIndirectTile,
+            blockerTile: losBlocker
+          };
+        }
       }
-      this.uiState.hoverFireLine = {
-        fromX: su.x,
-        fromY: su.y,
-        toX: x,
-        toY: y,
-        status: lineStatus,
-        expectedDamage: pv?.expectedDamage || 0,
-        isUrbanBreach: Boolean(pv?.isUrbanBreach),
-        blockerTile: losBlocker
-      };
     }
 
     // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile)
@@ -8186,7 +8265,7 @@ export class GameLoop {
       s.activeActionMode === 'hq_missile';
     if (isHqTargetMode && this.renderer?.canvas) {
       this.renderer.canvas.style.cursor = 'crosshair';
-    } else if (s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
+    } else if (!aimLinesSuppressedNow && s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'recon_scan')) {
       const reconInfo = isUnarmedReconScout(su) ? computeReconHoverInfo(s, su, x, y) : null;
       if (reconInfo) {
         this.uiState.reconHoverInfo = reconInfo;
