@@ -2868,6 +2868,7 @@ export class Renderer {
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingAudioCues = [];
+    this._aimLineSuppressMs = 0;
     this._unitSelectPulse2d = new Map();
     this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     this._reactionSpawnCount = 0;
@@ -2942,6 +2943,7 @@ export class Renderer {
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingAudioCues = [];
+    this._aimLineSuppressMs = 0;
     this._unitSelectPulse2d = new Map();
     this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     this._reactionSpawnCount = 0;
@@ -3644,6 +3646,21 @@ export class Renderer {
       return;
     }
     this._pendingAudioCues.push({ remainingMs: d, fn });
+  }
+
+  /**
+   * Immediately suppress all aiming/targeting lines (3D fireLine, ballistic arc, reconHoverLine, 2D aim arrow)
+   * while an attack order is slewing or a projectile/drone is in flight.
+   */
+  suppressAimLines(durationMs = 600) {
+    const dur = Math.max(0, Number(durationMs) || 0);
+    if (dur > this._aimLineSuppressMs) {
+      this._aimLineSuppressMs = dur;
+    }
+    if (this.renderer3d) {
+      this.renderer3d._aimLineSuppressMs = this._aimLineSuppressMs;
+      this.renderer3d._overlaySig = '';
+    }
   }
 
   /**
@@ -4558,6 +4575,10 @@ export class Renderer {
     this._lastFrameMs = nowMs;
     const timeSec = nowMs * 0.001;
     if (this._ewGlitchMs > 0) this._ewGlitchMs = Math.max(0, this._ewGlitchMs - dtMs);
+    if (this._aimLineSuppressMs > 0) {
+      this._aimLineSuppressMs = Math.max(0, this._aimLineSuppressMs - dtMs);
+      if (this.renderer3d) this.renderer3d._aimLineSuppressMs = this._aimLineSuppressMs;
+    }
     if (this._unitRecoils.length > 0) {
       let rw = 0;
       for (let i = 0; i < this._unitRecoils.length; i++) {
@@ -6613,7 +6634,8 @@ export class Renderer {
     let reconHoverFogCount = 0;
     let reconHoverLineDrawn = false;
     let reconHoverReticleDrawn = false;
-    const rhi = uiState.reconHoverInfo;
+    const aimSuppressed2d = Boolean(this._aimLineSuppressMs > 0 || this.renderer3d?.hasActiveOutgoingAttackFx?.());
+    const rhi = aimSuppressed2d ? null : uiState.reconHoverInfo;
     if (
       !uiState.cinemaDemoActive &&
       !state.over &&
@@ -10130,6 +10152,7 @@ export class Renderer {
     const rel = uiState.relationships;
     const sel = getSelectedUnit(state);
     if (!rel || !sel || !sel.alive || sel.team !== 'player') return;
+    if (this._aimLineSuppressMs > 0 || this.renderer3d?.hasActiveOutgoingAttackFx?.()) return;
     const hov = state.hoverTile;
 
     const sp = this._tileToWorld(state, sel.x, sel.y);
