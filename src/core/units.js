@@ -431,6 +431,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     acted: false,
     moved: false,
     didActionThisTurn: false,
+    swappedThisTurn: false,
     suppressed: false,
     overwatch: false,
     overwatchUsedThisTurn: false,
@@ -2509,6 +2510,9 @@ export function canSwapUnits(state, unitA, unitB) {
   if (unitA.status === 'immobilized' || unitB.status === 'immobilized') {
     return { ok: false, reason: 'immobilized', reasonKey: 'swap.err_immobilized', costA: Infinity, costB: Infinity };
   }
+  if (unitA.swappedThisTurn || unitB.swappedThisTurn) {
+    return { ok: false, reason: 'already_swapped', reasonKey: 'swap.err_already_swapped', costA: Infinity, costB: Infinity };
+  }
   if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
@@ -2579,10 +2583,12 @@ export function swapUnits(state, unitA, unitB) {
 
   unitA.moved = true;
   unitA.didActionThisTurn = true;
+  unitA.swappedThisTurn = true;
   unitA.entrenched = false;
 
   unitB.moved = true;
   unitB.didActionThisTurn = true;
+  unitB.swappedThisTurn = true;
   unitB.entrenched = false;
 
   const pair = [
@@ -3992,6 +3998,7 @@ export function startTeamTurn(state, team) {
     u.overwatchUsedThisTurn = false;
     if (u.team === team) {
       u.ewActive = false;
+      u.swappedThisTurn = false;
       if ((state.turn || 1) > 1 && (u.smokeCooldown || 0) > 0) {
         u.smokeCooldown = Math.max(0, u.smokeCooldown - 1);
       }

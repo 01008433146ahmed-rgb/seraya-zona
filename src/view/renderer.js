@@ -6844,6 +6844,7 @@ export class Renderer {
     const callouts = isHqTargetModeHud ? null : uiState.targetCallouts;
     let instantReachableCount = 0;
     let sprintHoverArcCount = 0;
+    let hoveredTargetDamagePlatesCount = 0;
     if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && callouts) {
       const avail = Array.isArray(callouts.available) ? callouts.available : [];
       const blocked = Array.isArray(callouts.blocked) ? callouts.blocked : [];
@@ -6861,6 +6862,13 @@ export class Renderer {
         const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (3.55 - 1.60 * bCut) : 2.35);
         if (!topSp || !topSp.visible) continue;
         const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
+        // Clean Reticle: suppress duplicate floating damage pill on the actively hovered target
+        // whenever the unified inline hoverFireCardSpec will render its full forecast card.
+        if (isHovTg) {
+          const hovCardSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, 1.5);
+          if (hovCardSp && hovCardSp.visible) continue;
+          hoveredTargetDamagePlatesCount += 1;
+        }
         const fullLbl = tg.ewStatus === 'jam_risk'
           ? t(lang, 'target.ew_jam_short', { dmg: tg.expectedDamage })
           : tg.ewStatus === 'pierce'
@@ -7142,6 +7150,7 @@ export class Renderer {
           const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2, w3) + 22));
           const ch = line3 ? 58 : 40;
           hoverFireCardSpec = { sp, line1, line2, line3, cw, ch };
+          hoveredTargetDamagePlatesCount += 1;
         }
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
@@ -8075,6 +8084,8 @@ export class Renderer {
       sprintHoverArcCount,
       blockedTargetTooltip: this._lastBlockedTooltip || '',
       hoverFireCard: this._lastHoverFireCard || null,
+      hoveredTargetDamagePlatesCount,
+      mortarArcDashed: Boolean(this.renderer3d?._lastOverlayCounts?.mortarArcDashed),
       unitMarkerStats: this._lastUnitMarkerStats || null,
       offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
       tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
