@@ -229,6 +229,12 @@ export class Renderer3D {
     this._fpvCam = null; // Stage 3: Active In-World 3D FPV Strike Camera state
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 }; // Optional gentle mouse weak-spot steering
     this._duelCam = null; // Stage 2: Dramatic Over-the-Turret/Shoulder Action Duel 3D Camera
+    this._squadCam = null; // Manual Over-the-Shoulder "Squad Drone Cam" [V] state
+    this._onSquadCamAutoExit = null;
+    this._scratchSquadEye = [0, 0, 0];
+    this._scratchSquadLook = [0, 0, 0];
+    this._scratchSquadUp = [0, 1, 0];
+    this._scratchWallOut = { x: 0, y: 0, z: 0, frac: 1, hit: false };
     this._preStrikeGhosts = []; // Live target snapshots kept alive until exact millisecond of detonation
     this._burntWrecks = []; // Smoldering charred vehicle/position husks left right after detonation
     this._wreckSeenAtMs = new Map(); // Tracks first-seen elapsed ms per persistent wreck for 1.2s flash fadeout
@@ -643,6 +649,7 @@ export class Renderer3D {
     this._fpvCam = null;
     this._fpvSteer = { x: 0, y: 0, tx: 0, ty: 0 };
     this._duelCam = null;
+    this._squadCam = null;
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
     this._smolderingWrecks = [];
@@ -1645,6 +1652,519 @@ export class Renderer3D {
     };
   }
 
+  // ── Manual Over-the-Shoulder "Squad Drone Cam" [V] ──────────────────────
+
+  setSquadCamAutoExitHandler(fn) {
+    this._onSquadCamAutoExit = typeof fn === 'function' ? fn : null;
+  }
+
+  isSquadCamActive() {
+    return Boolean(this._squadCam && this._squadCam.phase !== 'exiting');
+  }
+
+  isSquadCamEngaged() {
+    return Boolean(this._squadCam);
+  }
+
+  _getSquadCamUnitWorldPos(state, u, out) {
+    const elev = getElevation(state, u.x, u.y);
+    const [tx, ty, tz] = tileToWorld3D(u.x, u.y, elev);
+    let ux = tx;
+    let uy = ty;
+    let uz = tz;
+    const march = this._unitMarches.get(u.uid);
+    if (march && Array.isArray(march.path) && march.path.length >= 2) {
+      const meta = this._lastRenderedUnitMeta.get(u.uid);
+      if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
+        ux = meta.wx;
+        uy = Number.isFinite(meta.wy) ? meta.wy : ty;
+        uz = meta.wz;
+      }
+    } else {
+      const tile = getTile(state, u.x, u.y);
+      if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
+        const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
+        uy = ty + Math.max(1.25, anchor?.y || 1.65);
+      }
+    }
+    out[0] = ux;
+    out[1] = uy;
+    out[2] = uz;
+    return out;
+  }
+
+  _getSquadCamUnitYaw(state, u, uiState) {
+    const activeTurret = this._unitTurretSlew.get(u.uid);
+    const activeHull = this._unitHullSlew.get(u.uid);
+    let baseYaw = activeHull && Number.isFinite(activeHull.curYaw)
+      ? activeHull.curYaw
+      : this._unitLastHullYaw.has(u.uid)
+        ? this._unitLastHullYaw.get(u.uid)
+        : this._unitFacingYaw.has(u.uid)
+          ? this._unitFacingYaw.get(u.uid)
+          : this._computeFrontlineYaw(state, u);
+    const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(u.typeId);
+    let unitYaw = baseYaw;
+    if (isTurreted) {
+      if (activeTurret && Number.isFinite(activeTurret.curYaw)) {
+        unitYaw = activeTurret.curYaw;
+      } else if (this._unitLastTurretYaw.has(u.uid)) {
+        unitYaw = baseYaw + (this._unitLastTurretYaw.get(u.uid) || 0);
+      } else if (this._unitAimYaw.has(u.uid)) {
+        unitYaw = this._unitAimYaw.get(u.uid);
+      }
+    }
+    // Gentle look bias toward hovered enemy/target tile so aiming down the street feels intuitive
+    const hov = state?.hoverTile;
+    if (hov && (uiState?.hoveredEnemy || state.activeActionMode === 'fire_mode') && (hov.x !== u.x || hov.y !== u.y)) {
+      const hovYaw = Math.atan2(-(hov.y - u.y), hov.x - u.x);
+      let d = hovYaw - unitYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      unitYaw += d * 0.35;
+    }
+    return Number.isFinite(unitYaw) ? unitYaw : Math.PI * 0.5;
+  }
+
+  _isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy) {
+    const S = TILE_WORLD_SIZE;
+    const gx = Math.floor(wx / S);
+    const gy = Math.floor(wz / S);
+    if (gx < 0 || gx >= state.width || gy < 0 || gy >= state.height) return true;
+    if (gx === unitGx && gy === unitGy) return false;
+    const tile = state.grid?.[gy]?.[gx];
+    if (!tile) return false;
+    const groundY = getElevation(state, gx, gy) * ELEV_WORLD_STEP;
+    if (tile.type === 'building' || tile.type === 'urban_block') {
+      return true;
+    }
+    if (tile.type === 'bunker' || tile.type === 'ruins') {
+      return wy < groundY + 1.65;
+    }
+    return false;
+  }
+
+  _resolveSquadCamWallCollision(state, anchorX, anchorY, anchorZ, wantX, wantY, wantZ, unitGx, unitGy, out) {
+    const steps = 24;
+    const margin = 0.48;
+    const startY = anchorY + 0.92;
+    let hitFrac = 1.0;
+    let hit = false;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = anchorX + (wantX - anchorX) * t;
+      const sy = startY + (wantY - startY) * t;
+      const sz = anchorZ + (wantZ - anchorZ) * t;
+      if (
+        this._isSquadCamBlockedAt(state, sx, sy, sz, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx + margin, sy, sz, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx - margin, sy, sz, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx, sy, sz + margin, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx, sy, sz - margin, unitGx, unitGy)
+      ) {
+        hitFrac = t;
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      out.x = wantX;
+      out.y = wantY;
+      out.z = wantZ;
+      out.frac = 1.0;
+      out.hit = false;
+      return out;
+    }
+    let safeFrac = clamp(hitFrac - 0.14, 0.08, 0.95);
+    let rx = anchorX + (wantX - anchorX) * safeFrac;
+    let rz = anchorZ + (wantZ - anchorZ) * safeFrac;
+    let ry = wantY + (1.0 - safeFrac) * 1.42;
+    // Guarantee final eye point NEVER lies inside any foreign building/obstacle tile footprint
+    for (let guard = 0; guard < 16; guard++) {
+      if (
+        !this._isSquadCamBlockedAt(state, rx, ry, rz, unitGx, unitGy) &&
+        !this._isSquadCamBlockedAt(state, rx + 0.35, ry, rz, unitGx, unitGy) &&
+        !this._isSquadCamBlockedAt(state, rx - 0.35, ry, rz, unitGx, unitGy) &&
+        !this._isSquadCamBlockedAt(state, rx, ry, rz + 0.35, unitGx, unitGy) &&
+        !this._isSquadCamBlockedAt(state, rx, ry, rz - 0.35, unitGx, unitGy)
+      ) {
+        break;
+      }
+      safeFrac = Math.max(0.0, safeFrac - 0.06);
+      rx = anchorX + (wantX - anchorX) * safeFrac;
+      rz = anchorZ + (wantZ - anchorZ) * safeFrac;
+      ry = Math.max(ry, anchorY + 2.45 + (1.0 - safeFrac) * 1.15);
+    }
+    if (this._isSquadCamBlockedAt(state, rx, ry, rz, unitGx, unitGy)) {
+      safeFrac = 0.0;
+      rx = anchorX;
+      rz = anchorZ;
+      ry = anchorY + 3.15;
+    }
+    out.x = rx;
+    out.y = ry;
+    out.z = rz;
+    out.frac = safeFrac;
+    out.hit = true;
+    return out;
+  }
+
+  _computeSquadCamTargetPose(state, u, yaw, uiState, outEye, outLook) {
+    const def = UNIT_TYPES[u.typeId];
+    const isArmor = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
+    const anchor = this._scratchSquadUp; // temporary reuse only inside this helper
+    this._getSquadCamUnitWorldPos(state, u, anchor);
+    const ux = anchor[0];
+    const uy = anchor[1];
+    const uz = anchor[2];
+    anchor[0] = 0; anchor[1] = 1; anchor[2] = 0; // restore up vector
+
+    const fwdX = Math.cos(yaw);
+    const fwdZ = -Math.sin(yaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const backDist = isArmor ? 4.85 : 4.45;
+    const shoulderRight = isArmor ? 1.25 : 1.08;
+    const camHeight = isArmor ? 2.55 : 2.25;
+
+    const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
+    const wantEyeY = uy + camHeight;
+    const wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
+
+    const col = this._resolveSquadCamWallCollision(
+      state, ux, uy, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
+    );
+    outEye[0] = col.x;
+    outEye[1] = col.y;
+    outEye[2] = col.z;
+
+    let lookX = ux + fwdX * 7.2 + rightX * 0.28;
+    let lookY = uy + (isArmor ? 1.12 : 0.95);
+    let lookZ = uz + fwdZ * 7.2 + rightZ * 0.28;
+
+    const hov = state?.hoverTile;
+    if (hov && isInBounds(state, hov.x, hov.y) && (hov.x !== u.x || hov.y !== u.y)) {
+      const dTiles = Math.hypot(hov.x - u.x, hov.y - u.y);
+      if (dTiles <= 7.5) {
+        const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
+        const w = uiState?.hoveredEnemy ? 0.34 : 0.16;
+        lookX = lerp(lookX, hx, w);
+        lookY = lerp(lookY, hy + 0.72, w);
+        lookZ = lerp(lookZ, hz, w);
+      }
+    }
+    outLook[0] = lookX;
+    outLook[1] = lookY;
+    outLook[2] = lookZ;
+    return col;
+  }
+
+  enterSquadCam(state, unitId = null, uiState = null) {
+    if (!state || !this.camera) return false;
+    const pickUnit = (uid) => {
+      if (uid != null) {
+        const found = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid);
+        if (found) return found;
+      }
+      const sel = getSelectedUnit(state);
+      if (sel && sel.alive && sel.team === 'player') return sel;
+      return (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
+        || (state.units || []).find((u) => u && u.alive && u.team === 'player')
+        || null;
+    };
+    const u = pickUnit(unitId);
+    if (!u) return false;
+
+    const cam = this.camera;
+    const initYaw = this._getSquadCamUnitYaw(state, u, uiState);
+
+    if (this._squadCam) {
+      // Already in Squad Cam (or mid-exit): switch unit / re-enter preserving original saved tactical camera!
+      this._squadCam.unitId = u.uid;
+      if (this._squadCam.phase === 'exiting') {
+        this._squadCam.phase = 'entering';
+        this._squadCam.elapsedMs = 0;
+        this._squadCam.transitionMs = 300;
+        this._squadCam.fromEyeX = this._squadCam.curEyeX;
+        this._squadCam.fromEyeY = this._squadCam.curEyeY;
+        this._squadCam.fromEyeZ = this._squadCam.curEyeZ;
+        this._squadCam.fromLookX = this._squadCam.curLookX;
+        this._squadCam.fromLookY = this._squadCam.curLookY;
+        this._squadCam.fromLookZ = this._squadCam.curLookZ;
+      }
+      return true;
+    }
+
+    // Ensure tactical camera matrices/eyePos reflect exact pre-entry state before snapshotting
+    cam.update(0, this.viewW || 1280, this.viewH || 720);
+    const savedCam = {
+      targetX: cam.targetX,
+      targetY: cam.targetY,
+      targetZ: cam.targetZ,
+      goalX: cam.goalX,
+      goalY: cam.goalY,
+      goalZ: cam.goalZ,
+      yaw: cam.yaw,
+      pitch: cam.pitch,
+      distance: cam.distance,
+      goalYaw: cam.goalYaw,
+      goalPitch: cam.goalPitch,
+      goalDistance: cam.goalDistance,
+      userCameraDistance: cam.userCameraDistance,
+      fovDeg: cam.fovDeg || 42,
+      eyeX: cam.eyePos[0],
+      eyeY: cam.eyePos[1],
+      eyeZ: cam.eyePos[2]
+    };
+
+    const col = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
+    this._squadCam = {
+      phase: 'entering',
+      unitId: u.uid,
+      transitionMs: 310,
+      elapsedMs: 0,
+      savedCam,
+      fromEyeX: savedCam.eyeX,
+      fromEyeY: savedCam.eyeY,
+      fromEyeZ: savedCam.eyeZ,
+      fromLookX: savedCam.targetX,
+      fromLookY: savedCam.targetY,
+      fromLookZ: savedCam.targetZ,
+      curEyeX: this._scratchSquadEye[0],
+      curEyeY: this._scratchSquadEye[1],
+      curEyeZ: this._scratchSquadEye[2],
+      curLookX: this._scratchSquadLook[0],
+      curLookY: this._scratchSquadLook[1],
+      curLookZ: this._scratchSquadLook[2],
+      curForwardYaw: initYaw,
+      wallPullFrac: col.frac,
+      wallBlocked: col.hit
+    };
+    return true;
+  }
+
+  _restoreSavedTacticalCamera(saved) {
+    if (!saved || !this.camera) return;
+    const cam = this.camera;
+    cam.targetX = saved.targetX;
+    cam.targetY = saved.targetY;
+    cam.targetZ = saved.targetZ;
+    cam.goalX = saved.goalX;
+    cam.goalY = saved.goalY;
+    cam.goalZ = saved.goalZ;
+    cam.yaw = saved.yaw;
+    cam.pitch = saved.pitch;
+    cam.distance = saved.distance;
+    cam.goalYaw = saved.goalYaw;
+    cam.goalPitch = saved.goalPitch;
+    cam.goalDistance = saved.goalDistance;
+    cam.userCameraDistance = saved.userCameraDistance;
+    cam.fovDeg = saved.fovDeg;
+    cam.velX = 0;
+    cam.velY = 0;
+    cam.velZ = 0;
+    cam.velYaw = 0;
+    cam.velPitch = 0;
+    cam.velDist = 0;
+    cam.update(0, this.viewW || 1280, this.viewH || 720);
+  }
+
+  exitSquadCam(immediate = false) {
+    const sc = this._squadCam;
+    if (!sc) return false;
+    if (immediate) {
+      const saved = sc.savedCam;
+      this._squadCam = null;
+      this._restoreSavedTacticalCamera(saved);
+      return true;
+    }
+    if (sc.phase === 'exiting') return true;
+    sc.phase = 'exiting';
+    sc.elapsedMs = 0;
+    sc.transitionMs = 300;
+    sc.fromEyeX = sc.curEyeX;
+    sc.fromEyeY = sc.curEyeY;
+    sc.fromEyeZ = sc.curEyeZ;
+    sc.fromLookX = sc.curLookX;
+    sc.fromLookY = sc.curLookY;
+    sc.fromLookZ = sc.curLookZ;
+    return true;
+  }
+
+  _updateSquadCam(state, uiState, dtMs) {
+    const sc = this._squadCam;
+    if (!sc || !state || !this.camera) return { active: false, exiting: false, hideTacticalOverlay: false };
+    const dtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
+    const easeInOut = (t) => {
+      const c = clamp(t, 0, 1);
+      return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) * 0.5;
+    };
+
+    if (sc.phase === 'exiting') {
+      sc.elapsedMs += dtMs;
+      const p = clamp(sc.elapsedMs / Math.max(1, sc.transitionMs), 0, 1);
+      if (p >= 1) {
+        const saved = sc.savedCam;
+        this._squadCam = null;
+        this._restoreSavedTacticalCamera(saved);
+        return { active: false, exiting: false, hideTacticalOverlay: false };
+      }
+      const u = easeInOut(p);
+      const saved = sc.savedCam;
+      const sh = this.camera.stepShakeOnly(dtSec);
+      this._scratchSquadEye[0] = lerp(sc.fromEyeX, saved.eyeX, u) + sh[0];
+      this._scratchSquadEye[1] = lerp(sc.fromEyeY, saved.eyeY, u) + sh[1];
+      this._scratchSquadEye[2] = lerp(sc.fromEyeZ, saved.eyeZ, u) + sh[2];
+      this._scratchSquadLook[0] = lerp(sc.fromLookX, saved.targetX, u) + sh[0] * 0.5;
+      this._scratchSquadLook[1] = lerp(sc.fromLookY, saved.targetY, u) + sh[1] * 0.5;
+      this._scratchSquadLook[2] = lerp(sc.fromLookZ, saved.targetZ, u) + sh[2] * 0.5;
+      sc.curEyeX = this._scratchSquadEye[0];
+      sc.curEyeY = this._scratchSquadEye[1];
+      sc.curEyeZ = this._scratchSquadEye[2];
+      sc.curLookX = this._scratchSquadLook[0];
+      sc.curLookY = this._scratchSquadLook[1];
+      sc.curLookZ = this._scratchSquadLook[2];
+      const fov = lerp(54, saved.fovDeg || 42, u);
+      this.camera.applyCinematicPose(
+        this._scratchSquadEye,
+        this._scratchSquadLook,
+        this._scratchSquadUp,
+        fov,
+        this.viewW || 1280,
+        this.viewH || 720,
+        lerp(0.28, this.camera.near || 1.5, u),
+        lerp(280, this.camera.far || 450, u)
+      );
+      return { active: true, exiting: true, hideTacticalOverlay: false };
+    }
+
+    // Automatically follow when player selects a different alive friendly squad
+    const sel = getSelectedUnit(state);
+    if (sel && sel.alive && sel.team === 'player' && sel.uid !== sc.unitId) {
+      sc.unitId = sel.uid;
+    }
+    const u = (state.units || []).find((x) => x && x.alive && x.team === 'player' && x.uid === sc.unitId) || null;
+    if (!u) {
+      // Tracked squad was destroyed -> smoothly return to tactical overview & sync HUD!
+      this.exitSquadCam(false);
+      if (this._onSquadCamAutoExit) {
+        try { this._onSquadCamAutoExit(); } catch {}
+      }
+      return this._updateSquadCam(state, uiState, 0);
+    }
+
+    const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState);
+    let dyaw = desiredYaw - sc.curForwardYaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    sc.curForwardYaw += dyaw * (1 - Math.exp(-9.5 * dtSec));
+
+    const col = this._computeSquadCamTargetPose(
+      state, u, sc.curForwardYaw, uiState, this._scratchSquadEye, this._scratchSquadLook
+    );
+    sc.wallPullFrac = col.frac;
+    sc.wallBlocked = col.hit;
+
+    const targetEyeX = this._scratchSquadEye[0];
+    const targetEyeY = this._scratchSquadEye[1];
+    const targetEyeZ = this._scratchSquadEye[2];
+    const targetLookX = this._scratchSquadLook[0];
+    const targetLookY = this._scratchSquadLook[1];
+    const targetLookZ = this._scratchSquadLook[2];
+
+    // Smoothly track moving/switching squads
+    sc.curEyeX = damp(sc.curEyeX, targetEyeX, 8.8, dtSec);
+    sc.curEyeY = damp(sc.curEyeY, targetEyeY, 8.8, dtSec);
+    sc.curEyeZ = damp(sc.curEyeZ, targetEyeZ, 8.8, dtSec);
+    sc.curLookX = damp(sc.curLookX, targetLookX, 10.5, dtSec);
+    sc.curLookY = damp(sc.curLookY, targetLookY, 10.5, dtSec);
+    sc.curLookZ = damp(sc.curLookZ, targetLookZ, 10.5, dtSec);
+
+    // Re-clamp damped eye against building walls if flying between squads across a city block
+    if (this._isSquadCamBlockedAt(state, sc.curEyeX, sc.curEyeY, sc.curEyeZ, u.x, u.y)) {
+      sc.curEyeX = targetEyeX;
+      sc.curEyeY = targetEyeY;
+      sc.curEyeZ = targetEyeZ;
+    }
+
+    let fov = 54;
+    let nearPlane = 0.28;
+    let farPlane = 280;
+    const sh = this.camera.stepShakeOnly(dtSec);
+
+    if (sc.phase === 'entering') {
+      sc.elapsedMs += dtMs;
+      const p = clamp(sc.elapsedMs / Math.max(1, sc.transitionMs), 0, 1);
+      const tEase = easeInOut(p);
+      this._scratchSquadEye[0] = lerp(sc.fromEyeX, sc.curEyeX, tEase) + sh[0];
+      this._scratchSquadEye[1] = lerp(sc.fromEyeY, sc.curEyeY, tEase) + sh[1];
+      this._scratchSquadEye[2] = lerp(sc.fromEyeZ, sc.curEyeZ, tEase) + sh[2];
+      this._scratchSquadLook[0] = lerp(sc.fromLookX, sc.curLookX, tEase) + sh[0] * 0.5;
+      this._scratchSquadLook[1] = lerp(sc.fromLookY, sc.curLookY, tEase) + sh[1] * 0.5;
+      this._scratchSquadLook[2] = lerp(sc.fromLookZ, sc.curLookZ, tEase) + sh[2] * 0.5;
+      fov = lerp(sc.savedCam.fovDeg || 42, 54, tEase);
+      nearPlane = lerp(this.camera.near || 1.5, 0.28, tEase);
+      farPlane = lerp(this.camera.far || 450, 280, tEase);
+      if (p >= 1) {
+        sc.phase = 'active';
+      }
+    } else {
+      this._scratchSquadEye[0] = sc.curEyeX + sh[0];
+      this._scratchSquadEye[1] = sc.curEyeY + sh[1];
+      this._scratchSquadEye[2] = sc.curEyeZ + sh[2];
+      this._scratchSquadLook[0] = sc.curLookX + sh[0] * 0.5;
+      this._scratchSquadLook[1] = sc.curLookY + sh[1] * 0.5;
+      this._scratchSquadLook[2] = sc.curLookZ + sh[2] * 0.5;
+    }
+
+    this.camera.applyCinematicPose(
+      this._scratchSquadEye,
+      this._scratchSquadLook,
+      this._scratchSquadUp,
+      fov,
+      this.viewW || 1280,
+      this.viewH || 720,
+      nearPlane,
+      farPlane
+    );
+    return { active: true, exiting: false, hideTacticalOverlay: false };
+  }
+
+  getSquadCamTelemetry() {
+    const sc = this._squadCam;
+    if (!sc) {
+      return {
+        active: false,
+        engaged: false,
+        phase: 'off',
+        unitId: null,
+        eye: this.camera?.eyePos ? [this.camera.eyePos[0], this.camera.eyePos[1], this.camera.eyePos[2]] : [0, 0, 0],
+        eyeTile: this.camera?.eyePos
+          ? { x: Math.floor(this.camera.eyePos[0] / TILE_WORLD_SIZE), y: Math.floor(this.camera.eyePos[2] / TILE_WORLD_SIZE) }
+          : null,
+        wallBlocked: false,
+        wallPullFrac: 1
+      };
+    }
+    const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
+    const ey = this.camera?.eyePos?.[1] ?? sc.curEyeY;
+    const ez = this.camera?.eyePos?.[2] ?? sc.curEyeZ;
+    return {
+      active: sc.phase !== 'exiting',
+      engaged: true,
+      phase: sc.phase,
+      unitId: sc.unitId,
+      transitionMs: sc.transitionMs,
+      elapsedMs: sc.elapsedMs,
+      eye: [ex, ey, ez],
+      look: [sc.curLookX, sc.curLookY, sc.curLookZ],
+      eyeTile: { x: Math.floor(ex / TILE_WORLD_SIZE), y: Math.floor(ez / TILE_WORLD_SIZE) },
+      wallBlocked: Boolean(sc.wallBlocked),
+      wallPullFrac: sc.wallPullFrac
+    };
+  }
+
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
     if (isBridge) this._destroyedBridges.add(`${gx},${gy}`);
     this._terrainSig = ''; // Force terrain mesh rebuild on next frame!
@@ -2139,6 +2659,7 @@ export class Renderer3D {
     this._hitStopRemainingMs = 0;
     this._fpvCam = null;
     this._duelCam = null;
+    this._squadCam = null;
     this._storyMoveCam = null;
     this._analogGlitch = 0;
     this.vfx?.clear?.();
@@ -4154,6 +4675,9 @@ export class Renderer3D {
     const storyStep = !fpvStep.active && !flyStep.active && !duelStep.active
       ? this._updateStoryMoveCam(stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
+    const squadStep = !fpvStep.active && !flyStep.active && !duelStep.active && !storyStep.active
+      ? this._updateSquadCam(state, uiState, stepDtMs)
+      : { active: false, exiting: false, hideTacticalOverlay: false };
     // Process delayed camera shakes & hit-feedback triggers synchronized with projectile impacts
     if (this._pendingShakes.length > 0) {
       const nextShakes = [];
@@ -4182,7 +4706,7 @@ export class Renderer3D {
       this._pendingHitFeedbacks = nextHits;
     }
 
-    if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active) {
+    if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active && !squadStep.active) {
       this.camera.setMapBounds?.(state.width || 18, state.height || 14);
       this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive);
       this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
@@ -4288,7 +4812,8 @@ export class Renderer3D {
       uiState.isPanorama ||
       flyStep.active ||
       fpvStep.active ||
-      duelStep.active
+      duelStep.active ||
+      (squadStep.active && !squadStep.exiting)
     );
     const cutawayMode = forceFullBuildings ? 'full' : (uiState.roofCutMode || uiState.buildingCutawayMode || 'auto');
     const storyUnitForCut = storyStep.active && this._storyCam?.session?.unitId != null

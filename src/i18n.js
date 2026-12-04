@@ -2102,6 +2102,11 @@ export const I18N = {
     'react.cover_save': 'УКРЫТИЕ!',
     'react.ricochet': 'РИКОШЕТ!',
     'react.miss': 'ПРОМАХ!',
+
+    // ── Squad Over-the-Shoulder Drone Camera [V] ──
+    'cam3d.squad_cam_btn': 'Вид от отряда',
+    'cam3d.squad_cam_title': 'Вид от отряда — камера дрона за плечом (V · Esc выход)',
+    'cam3d.squad_cam_badge': 'ДРОН ЗА ПЛЕЧОМ • [V / ESC] ОБЗОР',
     'fpv3d.bda_veh_killed': 'ДЕТОНАЦИЯ БК — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_inf_killed': 'ПРЯМОЕ ПОПАДАНИЕ — ЦЕЛЬ УНИЧТОЖЕНА',
     'fpv3d.bda_hit_suppressed': 'ПОПАДАНИЕ (-{dmg} HP) • ЦЕЛЬ ПОДАВЛЕНА',
@@ -4512,6 +4517,11 @@ export const I18N = {
     'react.cover_save': 'COVER SAVE!',
     'react.ricochet': 'RICOCHET!',
     'react.miss': 'MISS!',
+
+    // ── Squad Over-the-Shoulder Drone Camera [V] ──
+    'cam3d.squad_cam_btn': 'Squad Cam',
+    'cam3d.squad_cam_title': 'Squad Cam — over-the-shoulder drone view (V · Esc to exit)',
+    'cam3d.squad_cam_badge': 'SQUAD DRONE CAM • [V / ESC] OVERVIEW',
     'fpv3d.bda_veh_killed': 'AMMO COOK-OFF — TARGET DESTROYED',
     'fpv3d.bda_inf_killed': 'DIRECT HIT — TARGET DESTROYED',
     'fpv3d.bda_hit_suppressed': 'HIT (-{dmg} HP) • TARGET SUPPRESSED',

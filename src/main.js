@@ -251,6 +251,7 @@ export class GameLoop {
       animSpeed: saved.animSpeed === 1.5 || saved.animSpeed === 2 ? saved.animSpeed : 1,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
+      squadCamActive: false,
       recommendedReconTile: null,
       coverMagnetTile: null,
       vanguardDeployAvailable: false,
@@ -446,7 +447,9 @@ export class GameLoop {
         soundEngine.playUiClick();
         this.ui.updateHud(this.state, this.uiState);
       },
+      onToggleSquadCam: () => this.toggleSquadCam(),
       onResetCam3D: () => {
+        this.exitSquadCam(true);
         this.uiState.tilt3dPreset = 'std';
         this.uiState.squadEyeActive = false;
         this.renderer?.resetCamera3D(this.state);
@@ -624,6 +627,11 @@ export class GameLoop {
     this.uiState.cinemaDemoActive = isDemoLaunch;
     this.uiState.isDemoMode = isDemoLaunch;
     this.uiState.squadEyeActive = false;
+    this.uiState.squadCamActive = false;
+    this.renderer?.setSquadCamAutoExitHandler?.(() => {
+      this.uiState.squadCamActive = false;
+      if (this.state) this.ui.updateHud(this.state, this.uiState);
+    });
     if (this._radioBannerTimer) {
       clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = null;
@@ -2447,6 +2455,55 @@ export class GameLoop {
     }
   }
 
+  isSquadCamActive() {
+    return Boolean(this.uiState.squadCamActive || this.renderer?.isSquadCamActive?.());
+  }
+
+  enterSquadCam(uid = null) {
+    if (!this.state || !this.renderer || this.uiState.graphicsMode !== '3d' || this.uiState.cinemaDemoActive) return false;
+    let targetUnit = uid != null
+      ? (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid) || null
+      : getSelectedUnit(this.state);
+    if (!targetUnit || !targetUnit.alive || targetUnit.team !== 'player') {
+      targetUnit = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
+        || (this.state.units || []).find((u) => u && u.alive && u.team === 'player')
+        || null;
+      if (targetUnit) {
+        setSelectedUnit(this.state, targetUnit.uid);
+        this._recomputeHighlights();
+      }
+    }
+    if (!targetUnit) return false;
+    const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
+    if (!ok) return false;
+    this.uiState.squadCamActive = true;
+    soundEngine.playRadioClick();
+    this.ui.updateHud(this.state, this.uiState);
+    return true;
+  }
+
+  exitSquadCam(immediate = false) {
+    const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
+    this.uiState.squadCamActive = false;
+    if (this.renderer) {
+      this.renderer.exitSquadCam(immediate);
+    }
+    if (wasActive && !immediate) {
+      soundEngine.playRadioClick();
+    }
+    if (this.state) {
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return wasActive;
+  }
+
+  toggleSquadCam() {
+    if (this.isSquadCamActive()) {
+      return this.exitSquadCam(false);
+    }
+    return this.enterSquadCam();
+  }
+
   /**
    * Phase 5: Live Commander Radio Comms (spoken PTT callout + live HUD radio subtitle ticker!).
    */
@@ -3749,6 +3806,7 @@ export class GameLoop {
    */
   panToUnitWithRadius(unit, extraTiles = [], immediate = false, opts = {}) {
     if (!this.state || !unit || !unit.alive) return;
+    if (this.isSquadCamActive()) return;
     const cam3d = this.renderer?.renderer3d?.camera || null;
     const lockedDist = cam3d
       ? (Number.isFinite(cam3d.userCameraDistance) ? cam3d.userCameraDistance : cam3d.goalDistance)
@@ -3811,6 +3869,7 @@ export class GameLoop {
    *   and locks `userCameraDistance = 36.0` so switching back to infantry/armor stays completely steady.
    */
   _applyUnitCameraDistance(unit) {
+    if (this.isSquadCamActive()) return;
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d || !this.state) return;
     if (!this._isRangedOverviewUnit(unit)) {
@@ -8768,8 +8827,13 @@ export class GameLoop {
       }
       return;
     }
-    if (e.code === 'KeyV') {
-      this.toggleCameraMode();
+    if (e.code === 'KeyV' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        this.toggleCameraMode();
+      } else {
+        this.toggleSquadCam();
+      }
       return;
     }
     if (e.code === 'KeyX' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
@@ -8815,6 +8879,11 @@ export class GameLoop {
         this.renderer.hidePipCam();
         return;
       }
+      if (this.isSquadCamActive()) {
+        e.preventDefault();
+        this.exitSquadCam(false);
+        return;
+      }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       if (this.state.pendingCombat) this.cancelCombat();
@@ -8832,6 +8901,7 @@ export class GameLoop {
       this.renderer?.orbit3D(0.22, 0);
     } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
       if (this.uiState.graphicsMode === '3d') {
+        this.exitSquadCam(true);
         this.uiState.tilt3dPreset = 'std';
         this.renderer?.resetCamera3D(this.state);
         this.ui.updateHud(this.state, this.uiState);

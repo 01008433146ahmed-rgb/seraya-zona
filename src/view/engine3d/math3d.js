@@ -1469,17 +1469,56 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & External Slow-Mo Payoff
-   * without touching the tactical camera's saved goal state!
+   * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & Squad Over-the-Shoulder Cam
+   * without touching the tactical camera's saved goal state! (Zero per-frame array allocations.)
    */
-  applyCinematicPose(eye, lookTarget, up, fovDeg, viewportW, viewportH) {
-    this.eyePos = [eye[0], eye[1], eye[2]];
+  applyCinematicPose(eye, lookTarget, up, fovDeg, viewportW, viewportH, near = 0.14, far = 150) {
+    if (!this.eyePos || this.eyePos.length < 3) this.eyePos = [0, 0, 0];
+    this.eyePos[0] = eye[0];
+    this.eyePos[1] = eye[1];
+    this.eyePos[2] = eye[2];
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective((fovDeg || 64) * DEG2RAD, aspect, 0.14, 150, this.projMat);
+    mat4Perspective((fovDeg || 64) * DEG2RAD, aspect, near, far, this.projMat);
     mat4LookAt(this.eyePos, lookTarget, up || [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
     this.frustum = extractFrustumPlanes(this.vpMat);
+  }
+
+  /**
+   * Advance transient damped shake offset without modifying tactical goal/target/yaw/pitch/distance.
+   * Returns reusable internal 3-element shake offset array (zero allocations).
+   */
+  stepShakeOnly(dtSec) {
+    if (!this._shakeOffset || this._shakeOffset.length < 3) this._shakeOffset = [0, 0, 0];
+    const dt = clamp(dtSec || 0.016, 0.001, 0.08);
+    if ((this._shakeTrauma || 0) > 0.0005 && (this._shakeDuration || 0) > 0) {
+      if ((dtSec || 0) > 0) {
+        this._shakeElapsed = (this._shakeElapsed || 0) + dt;
+        this._shakePhase = (this._shakePhase || 0) + dt * 44.0;
+      }
+      if (this._shakeElapsed >= this._shakeDuration) {
+        this._shakeTrauma = 0;
+        this._shakeElapsed = 0;
+        this._shakeDuration = 0;
+        this._shakeOffset[0] = 0;
+        this._shakeOffset[1] = 0;
+        this._shakeOffset[2] = 0;
+      } else {
+        const remain = clamp(1 - this._shakeElapsed / this._shakeDuration, 0, 1);
+        const decay = remain * remain;
+        const amp = this._shakeTrauma * decay * 0.24;
+        const ph = this._shakePhase || 0;
+        this._shakeOffset[0] = (Math.sin(ph * 1.13) + 0.45 * Math.sin(ph * 2.41 + 1.1)) * amp * 0.85;
+        this._shakeOffset[1] = (Math.cos(ph * 1.37 + 0.7) + 0.40 * Math.sin(ph * 2.89 + 2.3)) * amp * 0.65;
+        this._shakeOffset[2] = Math.sin(ph * 0.91 + 1.9) * amp * 0.45;
+      }
+    } else {
+      this._shakeOffset[0] = 0;
+      this._shakeOffset[1] = 0;
+      this._shakeOffset[2] = 0;
+    }
+    return this._shakeOffset;
   }
 
   resetView(centerGx, centerGy, immediate = false, state = null) {
