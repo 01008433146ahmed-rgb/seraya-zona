@@ -264,6 +264,7 @@ export class GameLoop {
       hoverPath: null,
       hoverSafety: null,
       hoveredEnemy: null,
+      hoverSwapTarget: null,
       combatLog: [],
       hasLastStrike: false,
       canUndoStep: false,
@@ -5836,6 +5837,63 @@ export class GameLoop {
     );
   }
 
+  /**
+   * Perform adjacent friendly squad rotation (atomic swap) with smooth dual animations and SquadCam preservation.
+   */
+  swapAdjacentUnits(unitOrIdA, unitOrIdB) {
+    const s = this.state;
+    if (!s || s.over) return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid' };
+    const uA = typeof unitOrIdA === 'object' ? unitOrIdA : getUnitById(s, unitOrIdA);
+    const uB = typeof unitOrIdB === 'object' ? unitOrIdB : getUnitById(s, unitOrIdB);
+    const res = UnitManager.swapUnits(s, uA, uB);
+    if (!res?.ok) return res;
+
+    const lang = s.lang || 'ru';
+    const defA = getUnitType(uA.typeId);
+    const defB = getUnitType(uB.typeId);
+
+    this._clearUndo('undo.blocked_intel');
+    this.uiState.activeIntelContact = null;
+    this.ui.hideIntelPopover();
+    this.ui.hideClickFeedback?.();
+    this._advanceOnboarding('moved');
+
+    this.renderer?.triggerUnitFeedback?.(uA.uid, 'move', res.toA);
+    this.renderer?.triggerUnitFeedback?.(uB.uid, 'move', res.toB);
+
+    this.renderer?.startUnitMarch?.(uA, res.pathA, defA?.chassis || 'foot', s, {
+      isSwap: true,
+      swapLaneSign: 1,
+      moveCamMode: 'hq',
+      cinemaDemoActive: false
+    });
+    this.renderer?.startUnitMarch?.(uB, res.pathB, defB?.chassis || 'foot', s, {
+      isSwap: true,
+      swapLaneSign: -1,
+      moveCamMode: 'hq',
+      cinemaDemoActive: false
+    });
+
+    if (defA && (defA.chassis === 'tracked' || defA.chassis === 'wheeled')) {
+      this.renderer?.recordTrackPath?.(res.pathA, defA.chassis);
+    }
+    if (defB && (defB.chassis === 'tracked' || defB.chassis === 'wheeled')) {
+      this.renderer?.recordTrackPath?.(res.pathB, defB.chassis);
+    }
+
+    soundEngine.playUiClick();
+    this.renderer?.spawnFloatingText?.(uA.x, uA.y, t(lang, 'swap.done_float'), '#2dd4bf', 60, 1250);
+
+    // Keep unitA selected so squadCam (if active) glides smoothly with it without exiting or breaking
+    if (s.selectedUnitId !== uA.uid) {
+      setSelectedUnit(s, uA.uid);
+    }
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return res;
+  }
+
   _handleMapClick(x, y, screenX = null, screenY = null, opts = {}) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || s.pendingCombat) return;
@@ -6528,8 +6586,23 @@ export class GameLoop {
       }
     }
 
-    // 3. Selecting a Friendly Unit
+    // 3. Adjacent Friendly Squad Rotation (Swap) OR Selecting a Friendly Unit
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
+      if (
+        mode === 'normal' &&
+        su &&
+        su.alive &&
+        su.team === 'player' &&
+        clickedUnit.uid !== su.uid &&
+        Math.abs(su.x - clickedUnit.x) + Math.abs(su.y - clickedUnit.y) === 1 &&
+        (!this._isConveyor5Active(s) || canUnitActInTact(s, su, this._tactState))
+      ) {
+        const swapCheck = UnitManager.canSwapUnits(s, su, clickedUnit);
+        if (swapCheck.ok) {
+          const swapRes = this.swapAdjacentUnits(su, clickedUnit);
+          if (swapRes?.ok) return;
+        }
+      }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       this.ui.hideClickFeedback?.();
@@ -8155,6 +8228,7 @@ export class GameLoop {
       this.uiState.hoverSmokeTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
+      this.uiState.hoverSwapTarget = null;
       this.uiState.relationships = null;
       return;
     }
@@ -8183,6 +8257,7 @@ export class GameLoop {
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverInaccessibleBuilding = null;
     this.uiState.hoverBlockedTile = null;
+    this.uiState.hoverSwapTarget = null;
 
     // Smoke target radius-1 preview when in 'smoke' action mode (impassable buildings clipped/skipped!)
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {
@@ -8442,7 +8517,22 @@ export class GameLoop {
           const allyDef = getUnitType(occAlly.typeId);
           const allyName = allyDef ? t(s.lang, allyDef.nameKey) : '';
           this.uiState.hommStepTrail = null;
-          if (hovTileObj.type === 'building') {
+          const canSwapNow = Boolean(
+            (!this._isConveyor5Active(s) || canUnitActInTact(s, su, this._tactState)) &&
+            Math.abs(su.x - occAlly.x) + Math.abs(su.y - occAlly.y) === 1
+          );
+          const swapCheck = canSwapNow ? UnitManager.canSwapUnits(s, su, occAlly) : null;
+          if (swapCheck?.ok) {
+            this.uiState.hoverSwapTarget = {
+              x,
+              y,
+              unitId: occAlly.uid,
+              allyName,
+              costA: swapCheck.costA,
+              costB: swapCheck.costB
+            };
+            if (this.renderer?.canvas) this.renderer.canvas.style.cursor = 'pointer';
+          } else if (hovTileObj.type === 'building') {
             this.uiState.hoverInaccessibleBuilding = {
               x,
               y,
