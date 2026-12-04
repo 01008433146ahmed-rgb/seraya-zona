@@ -59,6 +59,15 @@ import {
   StoryMoveCameraController
 } from '../squadStoryMove.js';
 
+// Frozen pre-allocated HQ Artillery 5-shell burst cascade pattern (ZERO GC allocations, 140-160ms stagger)
+const HQ_ARTY_BURST_OFFSETS = Object.freeze([
+  Object.freeze({ dx:  0, dy:  0, jx:  0.00, jz:  0.00, delay:   0, scale: 1.48, shake: 0.56, shakeDur: 260, ring: true }),
+  Object.freeze({ dx:  1, dy:  0, jx: -0.28, jz:  0.22, delay: 140, scale: 1.32, shake: 0.44, shakeDur: 220, ring: false }),
+  Object.freeze({ dx: -1, dy:  1, jx:  0.24, jz: -0.26, delay: 295, scale: 1.38, shake: 0.48, shakeDur: 240, ring: true }),
+  Object.freeze({ dx:  0, dy: -1, jx:  0.30, jz:  0.25, delay: 440, scale: 1.26, shake: 0.38, shakeDur: 210, ring: false }),
+  Object.freeze({ dx: -1, dy:  0, jx: -0.22, jz: -0.30, delay: 600, scale: 1.36, shake: 0.46, shakeDur: 250, ring: false })
+]);
+
 function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '', isPanorama = false) {
   const isOpenSector = scenarioId === 'free_battle';
   if (isPanorama) {
@@ -660,6 +669,8 @@ export class Renderer3D {
     this._smolderingWrecks = [];
     this._blastFlashes = [];
     this._blastFlashCount = 0;
+    this._lastHqSalvoMeta = null;
+    soundEngine.stopTransientSfx?.();
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._supplyConvoys = [];
@@ -1450,21 +1461,28 @@ export class Renderer3D {
     return slewMs;
   }
 
-  spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false, delayMs = 0) {
+  spawnExplosion3D(gx, gy, scale = 1.0, turretCookoff = false, delayMs = 0, opts = null) {
     this._explosionCount = (this._explosionCount || 0) + 1;
     const dMs = Math.max(0, Number(delayMs) || 0);
     const sc = Math.max(0.6, Number(scale) || 1.0);
+    const jx = Number.isFinite(opts?.jitterX) ? opts.jitterX : 0;
+    const jz = Number.isFinite(opts?.jitterZ) ? opts.jitterZ : 0;
     this._fx3d.push({
       kind: 'explosion',
       gx,
       gy,
+      jx,
+      jz,
       scale: sc,
       turretCookoff,
       elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
     });
     const elev = this._lastState ? getElevation(this._lastState, gx, gy) : 0;
-    const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
+    const [wx0, wy0, wz0] = tileToWorld3D(gx, gy, elev);
+    const wx = wx0 + jx;
+    const wz = wz0 + jz;
+    const wy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0;
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
 
     // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
@@ -1479,7 +1497,7 @@ export class Renderer3D {
         radius: 10.8 * Math.min(1.65, sc),
         strength: 2.75 * Math.min(1.65, sc)
       });
-      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+      if (this._blastFlashes.length > 10) this._blastFlashes.shift();
     }
 
     // Block 5: Register persistent smoldering smoke column & crater scorch for destroyed vehicles
@@ -1490,6 +1508,51 @@ export class Renderer3D {
         if (this._smolderingWrecks.length > 24) this._smolderingWrecks.shift();
       }
     }
+  }
+
+  /**
+   * Synchronized HQ Artillery 4–5 shell staggered burst cascade inside the target radius:
+   *  - Organic 140–160ms shell spacing with sub-tile spread (zero stacked single blotch)
+   *  - Dynamic blast lights, billowing smoke, heavy visible road/ground craters (existing vfx3d pool)
+   *  - Cascading damped camera shake returning strictly to maxDrift = 0
+   *  - 100% cancelled by resetMatch() (_fx3d, _pendingShakes, _blastFlashes, vfx.reset)
+   */
+  triggerHqArtillerySalvo3D(tx, ty, opts = null) {
+    const state = this._lastState;
+    const w = state?.width || 24;
+    const h = state?.height || 18;
+    const burstCount = clamp(Math.round(Number(opts?.count) || 5), 4, HQ_ARTY_BURST_OFFSETS.length);
+    const firstDelayMs = Math.max(0, Number(opts?.firstDelayMs ?? 60));
+    const offsetsMs = [];
+    for (let i = 0; i < burstCount; i++) {
+      const spec = HQ_ARTY_BURST_OFFSETS[i];
+      const bgx = clamp(Math.round(tx + spec.dx), 0, w - 1);
+      const bgy = clamp(Math.round(ty + spec.dy), 0, h - 1);
+      const bDelay = firstDelayMs + spec.delay;
+      offsetsMs.push(bDelay);
+      this.spawnExplosion3D(bgx, bgy, spec.scale, false, bDelay, {
+        jitterX: spec.jx,
+        jitterZ: spec.jz
+      });
+      if (spec.ring) {
+        this._fx3d.push({
+          kind: 'shock_ring',
+          gx: bgx,
+          gy: bgy,
+          elapsed: -bDelay,
+          duration: 1150
+        });
+      }
+      this.triggerCameraShake(spec.shake, spec.shakeDur, bDelay);
+    }
+    this._lastHqSalvoMeta = {
+      tx,
+      ty,
+      burstCount,
+      firstDelayMs,
+      offsetsMs
+    };
+    return this._lastHqSalvoMeta;
   }
 
   getBattleAtmosphereStats() {
@@ -1505,6 +1568,11 @@ export class Renderer3D {
       frameRibbonCount: 0
     };
     const activeBlastFlashes = (this._blastFlashes || []).filter((f) => f.elapsed >= 0 && f.elapsed < f.durationMs).length;
+    let pendingSalvoBursts = 0;
+    const fxArr = this._fx3d || [];
+    for (let i = 0; i < fxArr.length; i++) {
+      if (fxArr[i]?.kind === 'explosion' && fxArr[i].elapsed < 0) pendingSalvoBursts++;
+    }
     return {
       scorchCount: vfxStats.scorchCount,
       craterCount: vfxStats.craterCount || 0,
@@ -1516,7 +1584,10 @@ export class Renderer3D {
       particleCount: vfxStats.particleCount,
       smolderingWrecks: (this._smolderingWrecks || []).length,
       activeBlastFlashes,
-      totalBlastFlashes: this._blastFlashCount || 0
+      totalBlastFlashes: this._blastFlashCount || 0,
+      pendingSalvoBursts,
+      pendingShakesCount: (this._pendingShakes || []).length,
+      lastHqSalvoMeta: this._lastHqSalvoMeta || null
     };
   }
 
@@ -2857,6 +2928,8 @@ export class Renderer3D {
     this._smolderingWrecks = [];
     this._blastFlashes = [];
     this._blastFlashCount = 0;
+    this._lastHqSalvoMeta = null;
+    soundEngine.stopTransientSfx?.();
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._trackRuts3D = [];
@@ -2945,6 +3018,8 @@ export class Renderer3D {
     this._smolderingWrecks = [];
     this._blastFlashes = [];
     this._blastFlashCount = 0;
+    this._lastHqSalvoMeta = null;
+    soundEngine.stopTransientSfx?.();
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
     this._wreckClockMs = 0;
     this._analogGlitch = 0;
@@ -3876,6 +3951,8 @@ export class Renderer3D {
     const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
     const hSwap = uiState.hoverSwapTarget || null;
     const hSwapSig = hSwap ? `${hSwap.x},${hSwap.y}:${hSwap.unitId}` : '';
+    const hSwapRef = uiState.hoverSwapRefusal || null;
+    const hSwapRefSig = hSwapRef ? `${hSwapRef.x},${hSwapRef.y}:${hSwapRef.reason || ''}` : '';
     const recRecTile = !isHqMode && uiState.recommendedReconTile ? uiState.recommendedReconTile : null;
     const recRecSig = recRecTile ? `${recRecTile.x},${recRecTile.y}` : '';
     let fogOpenCnt = 0;
@@ -3888,7 +3965,7 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -3902,7 +3979,10 @@ export class Renderer3D {
     const S = TILE_WORLD_SIZE;
     let fireArcs3dCount = 0;
     let indirectTargetRingsCount = 0;
+    let directTargetRingsCount = 0;
     let indirectSplashTilesCount = 0;
+    let mortarArcWidth = 0;
+    let indirectSplashContourWidth = 0;
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
     let routeSegCount = 0;
@@ -3947,7 +4027,7 @@ export class Renderer3D {
     }
 
     // Clean ground-level perimeter contour builder (terrain-conforming, 0 gaps on steppe hills/roads, depthTest: true!)
-    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true) => {
+    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true, thick = 0.062) => {
       if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
       const tileSet = new Set();
       for (let i = 0; i < tilesList.length; i++) {
@@ -3957,7 +4037,6 @@ export class Renderer3D {
         }
       }
       const half = S * 0.485;
-      const thick = 0.062;
       let edgeCount = 0;
       const addConformingRibbon = (x0, z0, x1, z1, width) => {
         const dx = x1 - x0;
@@ -4149,7 +4228,9 @@ export class Renderer3D {
         if (!enemyHere || !enemyHere.alive || enemyHere.team === 'player') continue;
         validLiveTargetCount++;
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.012, wz, S * 0.98, [1.0, 0.28, 0.14], 0, 0.28, 0.96));
+        const hqRingY = this._surfaceY(state, wx, wz, 0.048);
+        batch.appendBuilder(buildTileOverlayQuad(wx, hqRingY - 0.004, wz, S * 1.07, [0.16, 0.02, 0.01], 0, 0.20, 0.94, isSteppeMap ? sampleOverlayY : null, 0.17));
+        batch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 1.03, [1.0, 0.28, 0.12], 0, 0.34, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
@@ -4193,20 +4274,22 @@ export class Renderer3D {
         const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
           ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
           : wy + 0.02;
-        // Bright amber-red target marker strictly on live enemy / HQ node tile (zero stale rings on dead hp<=0!)
+        // Bright high-contrast target rings strictly on live enemy / HQ tiles (strictly above urban roads, 0 idle arrows!)
         if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0) continue;
+        const ringY = this._surfaceY(state, wx, wz, 0.050);
+        const innerRingY = Math.max(roofY + 0.02, ringY + 0.012);
         if (isIndirectSelected) {
-          // Crisp high-visibility dual targeting ring on every valid mortar/artillery target in range (ZERO arrow web!)
+          // Bold high-visibility triple-contrast targeting ring on every valid mortar/artillery target in range
           indirectTargetRingsCount++;
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.018, wz, S * 1.04, [1.0, 0.30, 0.12], 0, 0.28, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
-          batch.appendBuilder(buildTileOverlayQuad(wx, roofY + 0.01, wz, S * 0.72, [1.0, 0.82, 0.18], 1, 0.08, 1.0));
-        } else if (isSteppeMap) {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.012, wz, S * 1.03, [0.16, 0.025, 0.02], 0, 0.24, 0.94, sampleOverlayY, 0.17));
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.018, wz, S * 1.01, [1.0, 0.26, 0.10], 0, 0.38, 1.0, sampleOverlayYHigh, 0.115));
-          batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.36, 0.16], 1, 0.12, 1.0));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.09, [0.18, 0.025, 0.01], 0, 0.20, 0.95, isSteppeMap ? sampleOverlayY : null, 0.185));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.06, [1.0, 0.34, 0.08], 0, 0.34, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.145));
+          batch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.74, [1.0, 0.90, 0.22], 1, 0.15, 1.0, null, 0.105));
         } else {
-          batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.014, wz, S * 1.02, [1.0, 0.24, 0.12], 0, 0.34, 1.0));
-          batch.appendBuilder(buildTileOverlayQuad(wx, roofY, wz, S * 0.72, [1.0, 0.36, 0.16], 1, 0.12, 1.0));
+          // Vivid overview-readable crimson/amber targeting ring for direct-fire units (rifle, tank, ATGM, IFV) on Bakhmut & Steppe
+          directTargetRingsCount++;
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.08, [0.16, 0.02, 0.02], 0, 0.22, 0.95, isSteppeMap ? sampleOverlayY : null, 0.18));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.05, [1.0, 0.24, 0.10], 0, 0.38, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.14));
+          batch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.73, [1.0, 0.72, 0.20], 1, 0.14, 1.0, null, 0.098));
         }
       }
     }
@@ -4249,29 +4332,62 @@ export class Renderer3D {
             ? clamp(2.1 + distT * 0.30, 2.3, 4.8)
             : clamp(0.68 + distT * 0.10, 0.75, 1.65);
         const flCol = isIndirectArty
-          ? (fireLine.status === 'blocked' ? [1.0, 0.28, 0.24] : [1.0, 0.80, 0.18])
+          ? (fireLine.status === 'blocked' ? [1.0, 0.28, 0.22] : [1.0, 0.88, 0.18])
           : fireLine.status === 'clear'
             ? [0.16, 0.92, 1.0]
             : fireLine.status === 'cover'
               ? [1.0, 0.843, 0.14]
               : [1.0, 0.24, 0.24];
-        // Refined slim semi-transparent trajectory ribbon (never obscures unit meshes, cover, or HUD labels)
-        this._appendRibbonArc3D(
-          fireLinesBatch,
-          sx,
-          sy + (isIndirectArty ? 0.78 : 0.62),
-          sz,
-          ex,
-          flRoofY,
-          ez,
-          archH,
-          flCol,
-          isIndirectArty ? 0.068 : 0.062,
-          isIndirectArty ? 0.86 : 0.78,
-          true
-        );
+        if (isIndirectArty) {
+          // Bold overview-readable two-tone ballistic arc (dark contrast backing + incandescent gold-orange core)
+          const arcCoreWidth = 0.128;
+          mortarArcWidth = arcCoreWidth;
+          this._appendRibbonArc3D(
+            fireLinesBatch,
+            sx,
+            sy + 0.74,
+            sz,
+            ex,
+            flRoofY - 0.03,
+            ez,
+            archH,
+            [0.24, 0.07, 0.02],
+            0.205,
+            0.80,
+            true
+          );
+          this._appendRibbonArc3D(
+            fireLinesBatch,
+            sx,
+            sy + 0.78,
+            sz,
+            ex,
+            flRoofY,
+            ez,
+            archH,
+            flCol,
+            arcCoreWidth,
+            0.98,
+            true
+          );
+        } else {
+          this._appendRibbonArc3D(
+            fireLinesBatch,
+            sx,
+            sy + 0.62,
+            sz,
+            ex,
+            flRoofY,
+            ez,
+            archH,
+            flCol,
+            0.068,
+            0.82,
+            true
+          );
+        }
         fireArcs3dCount++;
-        // Clean ground splash-radius perimeter contour for hovered mortar / indirect artillery target
+        // High-contrast elevated ground splash-radius perimeter contour + hot impact ring for mortar / indirect artillery
         const splashR = isIndirectArty ? Math.max(1, Number(fireLine.aoeRadius || sDef?.aoe || 1)) : 0;
         if (splashR > 0) {
           const splashTiles = this._scratchSplashTiles;
@@ -4287,8 +4403,23 @@ export class Renderer3D {
             }
           }
           if (splashTiles.length > 0) {
-            appendTileSetPerimeter(groundBatch, splashTiles, [1.0, 0.56, 0.14], 0.024, false);
-            groundBatch.appendBuilder(buildTileOverlayQuad(ex, ey + 0.020, ez, S * 0.92, [1.0, 0.36, 0.14], 0, 0.20, 0.94, isSteppeMap ? sampleOverlayYHigh : null, 0.085));
+            indirectSplashContourWidth = 0.102;
+            for (let si = 0; si < splashTiles.length; si++) {
+              const st = splashTiles[si];
+              const isEpicenter = st.x === fireLine.toX && st.y === fireLine.toY;
+              const [swx, , swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+              const swy = this._surfaceY(state, swx, swz, isEpicenter ? 0.052 : 0.044);
+              if (isEpicenter) {
+                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy - 0.004, swz, S * 1.02, [0.22, 0.04, 0.01], 0, 0.24, 0.95, isSteppeMap ? sampleOverlayY : null, 0.165));
+                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy, swz, S * 0.98, [1.0, 0.30, 0.08], 0, 0.36, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
+                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy + 0.008, swz, S * 0.64, [1.0, 0.90, 0.22], 1, 0.12, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
+              } else {
+                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy, swz, S * 0.94, [1.0, 0.56, 0.12], 1, 0.16, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
+              }
+            }
+            // Double-contrast bold outer blast perimeter strictly above urban roads
+            appendTileSetPerimeter(groundBatch, splashTiles, [0.22, 0.04, 0.01], 0.042, false, 0.155);
+            appendTileSetPerimeter(groundBatch, splashTiles, [1.0, 0.68, 0.12], 0.050, false, 0.102);
             indirectSplashTilesCount = splashTiles.length;
           }
         }
@@ -4597,6 +4728,9 @@ export class Renderer3D {
       const isHovSwap = Boolean(
         hasSelPlayer && !isHqMode && uiState.hoverSwapTarget && uiState.hoverSwapTarget.x === hov.x && uiState.hoverSwapTarget.y === hov.y
       );
+      const isHovSwapBlocked = Boolean(
+        hasSelPlayer && !isHqMode && !isHovSwap && uiState.hoverSwapRefusal && uiState.hoverSwapRefusal.x === hov.x && uiState.hoverSwapRefusal.y === hov.y
+      );
       const isHovBlocked = Boolean(hBlk && hBlk.kind !== 'ally_occupied' && hBlk.x === hov.x && hBlk.y === hov.y);
       const isHovAttack = Boolean(
         hasSelPlayer && !isHqMode && (
@@ -4631,17 +4765,19 @@ export class Renderer3D {
         ? 'hq'
         : isHovSwap
           ? 'swap'
-          : isHovBlocked
-            ? 'blocked'
-            : isHovAttack
-              ? 'attack'
-              : isHovCover
-                ? 'cover'
-                : isHovMove
-                  ? 'move'
-                  : (hasSelPlayer && !isSelfTile)
-                    ? 'unreachable'
-                    : 'neutral';
+          : isHovSwapBlocked
+            ? 'swap_blocked'
+            : isHovBlocked
+              ? 'blocked'
+              : isHovAttack
+                ? 'attack'
+                : isHovCover
+                  ? 'cover'
+                  : isHovMove
+                    ? 'move'
+                    : (hasSelPlayer && !isSelfTile)
+                      ? 'unreachable'
+                      : 'neutral';
       this._lastHoverFeedback = { x: hov.x, y: hov.y, kind: hoverKind };
 
       if (hoverKind === 'hq') {
@@ -4652,6 +4788,10 @@ export class Renderer3D {
         const hy = this._surfaceY(state, wx, wz, 0.044);
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.92, 0.86], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.008, wz, S * 0.68, [1.0, 0.82, 0.22], 1, 0.08, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
+      } else if (hoverKind === 'swap_blocked') {
+        // Subtle amber dashed ring for adjacent ally where swap is currently unavailable (click still selects ally safely)
+        const hy = this._surfaceY(state, wx, wz, 0.044);
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.96, 0.62, 0.14], 1, 0.14, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
       } else if (hoverKind === 'blocked') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.98, 0.16, 0.20], 1, 0.24, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
@@ -4878,7 +5018,11 @@ export class Renderer3D {
     this._lastOverlayCounts = {
       fireArcs3dCount,
       indirectTargetRingsCount,
+      directTargetRingsCount,
+      totalTargetRingsCount: indirectTargetRingsCount + directTargetRingsCount,
       indirectSplashTilesCount,
+      mortarArcWidth,
+      indirectSplashContourWidth,
       threatLines3dCount,
       guideArrows3dCount,
       totalMapArrows3d: fireArcs3dCount + routeSegCount + threatLines3dCount + guideArrows3dCount,
@@ -7888,7 +8032,9 @@ export class Renderer3D {
           gl.uniform1f(P.u.uAlpha, 1.0);
         }
       } else if (fx.kind === 'explosion' || fx.kind === 'collapse') {
-        const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+        const [cx0, cy, cz0] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+        const cx = cx0 + (fx.jx || 0);
+        const cz = cz0 + (fx.jz || 0);
         const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : cy;
         const tileAtFx = state?.grid?.[fx.gy]?.[fx.gx];
         const onRoad = Boolean(tileAtFx && (tileAtFx.type === 'road' || tileAtFx.type === 'bridge' || tileAtFx.type === 'pontoon'));

@@ -2946,6 +2946,7 @@ export class Renderer {
     this._aimLineSuppressMs = 0;
     this._unitSelectPulse2d = new Map();
     this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
+    this._lastSwapTooltipRendered = null;
     this._reactionSpawnCount = 0;
     this._pendingCutaways = [];
     this._trackMarks = new Map();
@@ -2954,6 +2955,7 @@ export class Renderer {
     damageTracker.reset();
     impactCutaway.dismiss();
     webglStrikeEngine.sleep();
+    soundEngine.stopTransientSfx?.();
     this.renderer3d?.resetMatch();
   }
 
@@ -3663,22 +3665,46 @@ export class Renderer {
     }
   }
 
+  triggerHqArtillerySalvo(tx, ty, opts = null) {
+    const meta = this.renderer3d?.triggerHqArtillerySalvo3D?.(tx, ty, opts) || null;
+    const offsets = meta?.offsetsMs || [60, 200, 355, 500, 660];
+    const dxList = [0, 1, -1, 0, -1];
+    const dyList = [0, 0, 1, -1, 0];
+    for (let i = 0; i < offsets.length; i++) {
+      this.animations.push({
+        kind: 'delayed_explosion',
+        x: tx + (dxList[i] || 0),
+        y: ty + (dyList[i] || 0),
+        scale: i === 0 ? 1.48 : 1.32,
+        elapsed: 0,
+        delay: offsets[i],
+        duration: 110,
+        triggered: false,
+        blocking: i === 0
+      });
+    }
+    return meta;
+  }
+
   /**
    * Queue visual projectiles, explosions, rings, and floating texts from combat/turn events.
    * @param {Array<object>} events
    * @param {string} [lang='ru']
+   * @param {object|null} [opts=null]
    * @returns {{ preFireDelayMs: number, impactDelayMs: number }}
    */
-  spawnCombatEvents(events, lang = 'ru') {
+  spawnCombatEvents(events, lang = 'ru', opts = null) {
     if (!Array.isArray(events)) return { preFireDelayMs: 0, impactDelayMs: 0 };
 
+    const isHqArtySalvo = Boolean(opts?.hqArtillerySalvo);
     let maxPreFireDelayMs = 0;
-    let projectileEndMs = 0;
+    let projectileEndMs = isHqArtySalvo ? Math.max(0, Number(opts?.firstDelayMs ?? 60)) : 0;
     let lastProjFrom = null;
     let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
+        if (isHqArtySalvo) continue;
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -3780,6 +3806,7 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'explosion') {
+        if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
           const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
@@ -7669,9 +7696,13 @@ export class Renderer {
       }
     }
 
-    // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge with RU/EN parity)
+    // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge OR concise refusal reason with RU/EN parity)
+    this._lastSwapTooltipRendered = null;
     const swapTarget = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverSwapTarget
+      : null;
+    const swapRefusal = !swapTarget && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+      ? uiState.hoverSwapRefusal
       : null;
     if (
       swapTarget &&
@@ -7687,6 +7718,7 @@ export class Renderer {
           costA: swapTarget.costA ?? 1,
           costB: swapTarget.costB ?? 1
         });
+        this._lastSwapTooltipRendered = { kind: 'swap', text: swapTxt, reason: null, x: swapTarget.x, y: swapTarget.y };
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const sw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(swapTxt).width + 20));
         const sh = 22;
@@ -7707,6 +7739,47 @@ export class Renderer {
           bg: 'rgba(10, 38, 46, 0.96)',
           border: '#2dd4bf',
           fg: '#fef08a',
+          font: '800 11px system-ui, -apple-system, sans-serif'
+        });
+      }
+    } else if (
+      swapRefusal &&
+      state.hoverTile &&
+      swapRefusal.x === state.hoverTile.x &&
+      swapRefusal.y === state.hoverTile.y &&
+      isInBounds(state, swapRefusal.x, swapRefusal.y)
+    ) {
+      const rPt = this.renderer3d.projectTileToScreen(state, swapRefusal.x, swapRefusal.y, 0.92);
+      if (rPt && rPt.visible) {
+        const refTxt = `✕ ${t(lang, swapRefusal.reasonKey || 'swap.err_invalid')}`;
+        this._lastSwapTooltipRendered = {
+          kind: 'swap_refusal',
+          text: refTxt,
+          reason: swapRefusal.reason || 'invalid',
+          reasonKey: swapRefusal.reasonKey || 'swap.err_invalid',
+          x: swapRefusal.x,
+          y: swapRefusal.y
+        };
+        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        const rw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(refTxt).width + 20));
+        const rh = 22;
+        pushTextPlate({
+          id: `swap_refusal_${swapRefusal.x}_${swapRefusal.y}`,
+          kind: 'swap_refusal',
+          priority: 99,
+          zOrder: 31,
+          canHide: false,
+          maxShift: 44,
+          x: clamp(Math.round(rPt.x - rw * 0.5), 10, this.viewW - rw - 10),
+          y: clamp(Math.round(rPt.y - rh - 12), 54, this.viewH - rh - 44),
+          w: rw,
+          h: rh,
+          radius: 5,
+          lineWidth: 1.5,
+          text: refTxt,
+          bg: 'rgba(46, 22, 12, 0.96)',
+          border: '#f59e0b',
+          fg: '#fef3c7',
           font: '800 11px system-ui, -apple-system, sans-serif'
         });
       }
@@ -8990,9 +9063,9 @@ export class Renderer {
     });
     if (liveAttackTiles2d.length > 0) {
       this._drawTileSetZone(ctx, state, liveAttackTiles2d, {
-        fill: `rgba(249, 68, 22, ${(0.20 + pulse * 0.06).toFixed(3)})`,
-        stroke: 'rgba(251, 113, 48, 0.95)',
-        lineWidth: 2.1
+        fill: `rgba(249, 68, 22, ${(0.28 + pulse * 0.08).toFixed(3)})`,
+        stroke: 'rgba(255, 88, 36, 0.99)',
+        lineWidth: 2.8
       });
     }
     if (sel2dHasAp && hi.recon?.length) {
