@@ -1795,7 +1795,8 @@ export class Renderer3D {
       const tile = getTile(state, u.x, u.y);
       if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
         const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
-        uy = ty + Math.max(1.25, anchor?.y || 1.65);
+        const bCut = this.getBuildingCutawayFactor(u.x, u.y);
+        uy = ty + lerp(Math.max(1.25, anchor?.y || 1.65), BUILDING_CUTAWAY_HEIGHT * 0.55, bCut);
       }
     }
     out[0] = ux;
@@ -2406,6 +2407,10 @@ export class Renderer3D {
       const [ux, uy, uz] = tileToWorld3D(uRef.x, uRef.y, getElevation(this._lastState, uRef.x, uRef.y));
       eyeToUnitDist = Math.hypot(ex - ux, ey - uy, ez - uz);
     }
+    let squadCamCutawayCount = 0;
+    for (let bi = 0; bi < (this._buildings?.length || 0); bi++) {
+      if ((this._buildings[bi]?.currentCut || 0) > 0.05) squadCamCutawayCount++;
+    }
     return {
       active: sc.phase !== 'exiting',
       engaged: true,
@@ -2421,6 +2426,7 @@ export class Renderer3D {
       wallMode: sc.wallMode || 'clear',
       zoomOffset: sc.zoomOffset || 0,
       roofCeilingY: sc.roofCeilingY || 7.2,
+      cutawayCount: squadCamCutawayCount,
       wallAzimuthDeg: sc.wallAzimuthDeg || 0,
       eyeToUnitDist
     };
@@ -3504,8 +3510,10 @@ export class Renderer3D {
   /**
    * Helper: Build a smooth 3D airborne glowing ribbon arc (and optional arrowhead) into an overlay MeshBuilder3D.
    */
-  _appendRibbonArc3D(batch, x0, y0, z0, x1, y1, z1, archH, col, halfW = 0.08, alpha = 0.85, withArrow = false) {
-    const segs = 18;
+  _appendRibbonArc3D(batch, x0, y0, z0, x1, y1, z1, archH, col, halfW = 0.08, alpha = 0.85, withArrow = false, opts = null) {
+    const dashed = Boolean(opts?.dashed);
+    const segs = opts?.segs || (dashed ? 24 : 18);
+    const dashDuty = opts?.dashDuty ?? 0.72;
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.hypot(dx, dz) || 1;
@@ -3518,10 +3526,11 @@ export class Renderer3D {
       z0 + dz * t
     ];
 
-    const endT = withArrow ? 0.86 : 1.0;
+    const endT = withArrow ? (dashed ? 0.90 : 0.86) : 1.0;
     for (let i = 0; i < segs; i++) {
+      if (dashed && i % 2 === 1) continue;
       const t0 = (i / segs) * endT;
-      const t1 = ((i + 1) / segs) * endT;
+      const t1 = ((i + (dashed ? dashDuty : 1.0)) / segs) * endT;
       const a = ptAt(t0);
       const b = ptAt(t1);
       const w0 = halfW * (0.75 + 0.35 * Math.sin(t0 * Math.PI));
@@ -3545,7 +3554,7 @@ export class Renderer3D {
     if (withArrow) {
       const base = ptAt(endT);
       const tip = ptAt(1.0);
-      const aw = halfW * 3.1;
+      const aw = halfW * (dashed ? 2.55 : 3.1);
       const left = [base[0] - px * aw, base[1], base[2] - pz * aw];
       const right = [base[0] + px * aw, base[1], base[2] + pz * aw];
       batch.addTri(left, right, tip, col, 4.0, Math.min(1.0, alpha * 1.15), [0, 1, 0]);
@@ -3667,10 +3676,16 @@ export class Renderer3D {
       }
     }
 
-    // Priority C: Only when clicking an empty, non-highlighted cell, allow compact silhouette pick
-    // on elevated enemies, airborne drones, or building garrisons (never ground friendly supply_truck).
+    // Priority C: Allow compact silhouette pick on elevated enemies, airborne drones, building garrisons,
+    // AND when inside low-angle Squad Cam / Immersion mode, also include adjacent ground allies for reliable 360° click/swap!
+    const inSquadCam = this.isSquadCamActive();
+    const selUnitPick = getSelectedUnit(state);
     const elevatedCandidates = visibleUnits.filter((u) => {
       if (u.team !== 'player') return true;
+      if (inSquadCam && selUnitPick && u.uid !== selUnitPick.uid) {
+        const cheb = Math.max(Math.abs(u.x - selUnitPick.x), Math.abs(u.y - selUnitPick.y));
+        if (cheb <= 2) return true;
+      }
       if (u.typeId === 'supply_truck') return false;
       const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb';
       const uTile = getTile(state, u.x, u.y);
@@ -4015,6 +4030,7 @@ export class Renderer3D {
     let directTargetRingsCount = 0;
     let indirectSplashTilesCount = 0;
     let mortarArcWidth = 0;
+    let mortarArcDashed = false;
     let indirectSplashContourWidth = 0;
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
@@ -4372,22 +4388,26 @@ export class Renderer3D {
               ? [1.0, 0.843, 0.14]
               : [1.0, 0.24, 0.24];
         if (isIndirectArty) {
-          // Bold overview-readable two-tone ballistic arc (dark contrast backing + incandescent gold-orange core)
-          const arcCoreWidth = 0.128;
+          // Crisp, high-readability gold dashed ballistic trajectory (soft dark backing + luminous gold dashes, instant clear on fire)
+          const arcCoreWidth = 0.068;
           mortarArcWidth = arcCoreWidth;
+          mortarArcDashed = true;
+          const dashOpts = this._mortarDashOpts || (this._mortarDashOpts = { dashed: true, segs: 26, dashDuty: 0.72 });
+          const backCol = this._mortarBackCol || (this._mortarBackCol = [0.20, 0.12, 0.03]);
           this._appendRibbonArc3D(
             fireLinesBatch,
             sx,
-            sy + 0.74,
+            sy + 0.75,
             sz,
             ex,
-            flRoofY - 0.03,
+            flRoofY - 0.025,
             ez,
             archH,
-            [0.24, 0.07, 0.02],
-            0.205,
-            0.80,
-            true
+            backCol,
+            0.098,
+            0.54,
+            false,
+            dashOpts
           );
           this._appendRibbonArc3D(
             fireLinesBatch,
@@ -4400,8 +4420,9 @@ export class Renderer3D {
             archH,
             flCol,
             arcCoreWidth,
-            0.98,
-            true
+            0.96,
+            true,
+            dashOpts
           );
         } else {
           this._appendRibbonArc3D(
@@ -5055,6 +5076,7 @@ export class Renderer3D {
       totalTargetRingsCount: indirectTargetRingsCount + directTargetRingsCount,
       indirectSplashTilesCount,
       mortarArcWidth,
+      mortarArcDashed,
       indirectSplashContourWidth,
       threatLines3dCount,
       guideArrows3dCount,
@@ -5301,30 +5323,35 @@ export class Renderer3D {
     // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
     // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & FPV/Duel cams,
     // while KEEPING building cutaway ACTIVE during StoryMoveCam so running squads NEVER disappear behind grey walls!
+    const isSquadCamCutActive = Boolean(squadStep.active && !squadStep.exiting);
     const forceFullBuildings = Boolean(
       uiState.cinemaDemoActive ||
       uiState.isPanorama ||
       flyStep.active ||
       fpvStep.active ||
-      duelStep.active ||
-      (squadStep.active && !squadStep.exiting)
+      duelStep.active
     );
     const cutawayMode = forceFullBuildings ? 'full' : (uiState.roofCutMode || uiState.buildingCutawayMode || 'auto');
     const storyUnitForCut = storyStep.active && this._storyCam?.session?.unitId != null
       ? (state.units || []).find((u) => u && u.alive && u.uid === this._storyCam.session.unitId) || null
       : null;
-    const selForCut = forceFullBuildings ? null : (storyUnitForCut || getSelectedUnit(state));
+    const squadUnitForCut = isSquadCamCutActive && this._squadCam?.unitId != null
+      ? (state.units || []).find((u) => u && u.alive && u.uid === this._squadCam.unitId) || null
+      : null;
+    const selForCut = forceFullBuildings ? null : (squadUnitForCut || storyUnitForCut || getSelectedUnit(state));
     const selCutDef = selForCut ? UNIT_TYPES[selForCut.typeId] : null;
     const isGroundSelectedForCut = Boolean(
-      selForCut &&
-      selForCut.alive &&
-      selForCut.team === 'player' &&
-      !selCutDef?.staticObj &&
-      selCutDef?.chassis !== 'air_low' &&
-      selCutDef?.chassis !== 'air_high' &&
-      selForCut.typeId !== 'rec' &&
-      selForCut.typeId !== 'uav' &&
-      selForCut.typeId !== 'sat'
+      isSquadCamCutActive || (
+        selForCut &&
+        selForCut.alive &&
+        selForCut.team === 'player' &&
+        !selCutDef?.staticObj &&
+        selCutDef?.chassis !== 'air_low' &&
+        selCutDef?.chassis !== 'air_high' &&
+        selForCut.typeId !== 'rec' &&
+        selForCut.typeId !== 'uav' &&
+        selForCut.typeId !== 'sat'
+      )
     );
     const hoverForCut = forceFullBuildings ? null : state.hoverTile;
     const fogForCut = state.fog?.player;
@@ -5345,7 +5372,8 @@ export class Renderer3D {
         b.currentHeight = b.fullHeight;
       } else {
         const tgt = computeBuildingCutawayTarget(b, {
-          mode: cutawayMode,
+          mode: isSquadCamCutActive ? 'auto' : cutawayMode,
+          squadCamActive: isSquadCamCutActive,
           wasCut: b.wantCut,
           hoverTile: hoverForCut,
           selectedUnit: selForCut,

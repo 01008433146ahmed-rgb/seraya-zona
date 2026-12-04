@@ -2800,6 +2800,29 @@ export class GameLoop {
   }
 
   /**
+   * Smoothly pan the tactical camera onto an HQ artillery / cruise-missile target tile
+   * if it currently lies off-center, keeping all 5 salvo bursts & craters framed cleanly
+   * without introducing camera-shake drift.
+   */
+  _ensureTileFramedForHqImpact(state, x, y) {
+    if (!state || !this.renderer || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const r3d = this.renderer.renderer3d;
+    if (r3d && typeof r3d.projectTileToScreen === 'function') {
+      const w = r3d.viewW || this.renderer.viewW || 1280;
+      const h = r3d.viewH || this.renderer.viewH || 720;
+      const p = r3d.projectTileToScreen(state, x, y, 0.5);
+      const wellFramed = Boolean(
+        p && p.visible &&
+        p.x >= w * 0.24 && p.x <= w * 0.76 &&
+        p.y >= h * 0.22 && p.y <= h * 0.76
+      );
+      if (wellFramed) return false;
+    }
+    this.renderer.centerOn?.(state, x, y, false);
+    return true;
+  }
+
+  /**
    * Phase 5: Live Commander Radio Comms (spoken PTT callout + live HUD radio subtitle ticker!).
    */
   speakRadio(kind) {
@@ -6336,6 +6359,8 @@ export class GameLoop {
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
         } else {
           this._recordTact2Suppression(x, y, mode === 'hq_artillery' ? 1 : 0);
+          // Smoothly pan tactical camera onto HQ strike target if off-center so salvo bursts & craters stay in frame
+          this._ensureTileFramedForHqImpact(s, x, y);
           const hqPan = this._tilePan(x, y);
           const hqSession = this._matchSession;
           const hqDefStub = mode === 'hq_artillery'
@@ -6345,6 +6370,7 @@ export class GameLoop {
           const deliverHqStrikeImpact = (meta = null) => {
             if (hqImpactDone || this._matchSession !== hqSession || !this.state) return;
             hqImpactDone = true;
+            this._ensureTileFramedForHqImpact(this.state, x, y);
             this._flushDemo3dPreStrikeGhosts();
             this._triggerTerrainCollapses(res?.terrainChanges);
             if (mode === 'hq_artillery') {

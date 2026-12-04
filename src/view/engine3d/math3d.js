@@ -381,11 +381,12 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
 
   const sel = ctx.selectedUnit || null;
   const eye = ctx.cameraEye || null;
+  const squadCamActive = Boolean(ctx.squadCamActive);
   const isGroundSelected = ctx.isGroundSelected != null
     ? Boolean(ctx.isGroundSelected)
     : Boolean(sel && sel.alive && sel.team === 'player' && !AIR_OR_STATIC_NO_CUT_TYPES.has(sel.typeId));
 
-  if (!isGroundSelected || !sel || !bldg || !eye) {
+  if ((!isGroundSelected && !squadCamActive) || !sel || !bldg || !eye) {
     return { cutFactor: 0, targetHeight: fullH, reason: 'monolithic' };
   }
 
@@ -413,6 +414,35 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     return along > 0.15 && along <= maxAheadTiles && perp <= maxSideTiles;
   };
 
+  if (squadCamActive) {
+    // Squad Cam / Immersion Mode universal facade cutaway (0 new shaders):
+    // 1) Own garrison building always cuts cleanly so squad inside building/ruins is 100% visible
+    if (bldg.gx === sel.x && bldg.gy === sel.y) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_garrison' };
+    }
+    const tx = (sel.x + 0.5) * S;
+    const tz = (sel.y + 0.5) * S;
+    const vx = eye[0] - tx;
+    const vz = eye[2] - tz;
+    const eyeDistTiles = Math.hypot(vx, vz) / S;
+    // 2) Any building directly between camera eye and selected unit
+    if (isInFrontCone(sel.x, sel.y, Math.max(2.6, eyeDistTiles + 0.55), 1.35)) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_occluder' };
+    }
+    // 3) Adjacent buildings flanking the selected squad on the camera-facing hemisphere (keeps 8 neighbor tiles clear)
+    const cheb = Math.max(Math.abs(bldg.gx - sel.x), Math.abs(bldg.gy - sel.y));
+    if (cheb <= 1 && eyeDistTiles > 0.2) {
+      const dirX = vx / (eyeDistTiles * S);
+      const dirZ = vz / (eyeDistTiles * S);
+      const dx = (bx - tx) / S;
+      const dz = (bz - tz) / S;
+      const along = dx * dirX + dz * dirZ;
+      if (along >= -0.25) {
+        return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_neighbor' };
+      }
+    }
+  }
+
   // 1. Local camera-side cone (1–2 tiles) in front of the selected ground squad
   if (isInFrontCone(sel.x, sel.y, 2.25, 1.25)) {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_unit' };
@@ -421,7 +451,7 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   // 2. Local camera-side cone (1–2 tiles) in front of hovered cell when hovering near the tactical sector
   const hov = ctx.hoverTile || null;
   if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
-    if (isInFrontCone(hov.x, hov.y, 2.05, 1.05)) {
+    if (isInFrontCone(hov.x, hov.y, squadCamActive ? 2.25 : 2.05, squadCamActive ? 1.15 : 1.05)) {
       return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_hover' };
     }
   }
