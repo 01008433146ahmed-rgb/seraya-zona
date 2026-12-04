@@ -2609,6 +2609,9 @@ export class GameLoop {
     const suDef = getUnitType(su.typeId);
     const suVision = suDef?.vision || 4;
     const nowMs = Date.now();
+    if (!opts.force && this._activeRadioDispatch && (nowMs - (this._activeRadioDispatch.shownAt || 0)) < 4500) {
+      return null;
+    }
     if (!this._radioDispatchCooldowns) this._radioDispatchCooldowns = new Map();
 
     const dirKeyFromDelta = (dx, dy) => {
