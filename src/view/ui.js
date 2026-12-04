@@ -3173,6 +3173,17 @@ export class UIManager {
       squadCamBtn.setAttribute('aria-pressed', sqActive ? 'true' : 'false');
       squadCamBtn.classList.toggle('active-toggle', sqActive);
     }
+    const immBtn = this._el('btn-immersion-cam');
+    if (immBtn) {
+      const immLbl = this._el('btn-immersion-cam-lbl');
+      const immTitle = t(lang, 'cam3d.immersion_title');
+      const immActive = Boolean(uiState.immersionCamMode);
+      if (immLbl) immLbl.textContent = t(lang, 'cam3d.immersion_btn');
+      immBtn.setAttribute('title', immTitle);
+      immBtn.setAttribute('aria-label', immTitle);
+      immBtn.setAttribute('aria-pressed', immActive ? 'true' : 'false');
+      immBtn.classList.toggle('active-toggle', immActive);
+    }
 
     const camBtn = this._el('btn-cam-mode');
     const camTop = this._el('btn-cam-mode-top');
@@ -4973,6 +4984,23 @@ export class UIManager {
     this._el('combat-preview').classList.remove('hidden');
   }
 
+  showHqRadioDispatch(text, source = 'hq') {
+    const box = this._el('hq-radio-dispatch');
+    const txt = this._el('hq-radio-dispatch-text');
+    if (!box || !txt) return false;
+    txt.textContent = String(text || '');
+    box.classList.remove('hidden', 'src-hq', 'src-recon', 'src-rer');
+    box.classList.add(source === 'rer' ? 'src-rer' : source === 'recon' ? 'src-recon' : 'src-hq');
+    return true;
+  }
+
+  hideHqRadioDispatch() {
+    const box = this._el('hq-radio-dispatch');
+    const txt = this._el('hq-radio-dispatch-text');
+    if (box) box.classList.add('hidden');
+    if (txt) txt.textContent = '';
+  }
+
   hideCombatPreview() {
     this._el('combat-preview')?.classList.add('hidden');
   }
@@ -5630,6 +5658,10 @@ export class UIManager {
     this._el('btn-squad-cam')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleSquadCam?.();
+    });
+    this._el('btn-immersion-cam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleImmersionCam?.();
     });
     this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 

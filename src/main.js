@@ -252,6 +252,9 @@ export class GameLoop {
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
       squadCamActive: false,
+      immersionCamMode: (() => {
+        try { return typeof localStorage !== 'undefined' && localStorage.getItem('gz_immersion_cam_v1') === '1'; } catch { return false; }
+      })(),
       recommendedReconTile: null,
       coverMagnetTile: null,
       vanguardDeployAvailable: false,
@@ -450,8 +453,9 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
       },
       onToggleSquadCam: () => this.toggleSquadCam(),
+      onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onResetCam3D: () => {
-        this.exitSquadCam(true);
+        this.exitSquadCam(true, { manual: true });
         this.uiState.tilt3dPreset = 'std';
         this.uiState.squadEyeActive = false;
         this.renderer?.resetCamera3D(this.state);
@@ -630,8 +634,12 @@ export class GameLoop {
     this.uiState.isDemoMode = isDemoLaunch;
     this.uiState.squadEyeActive = false;
     this.uiState.squadCamActive = false;
+    this._immersionManualOverrideUid = null;
+    this._radioDispatchCooldowns = new Map();
+    this.clearHqRadioDispatch();
     this.renderer?.setSquadCamAutoExitHandler?.(() => {
       this.uiState.squadCamActive = false;
+      this.clearHqRadioDispatch();
       if (this.state) this.ui.updateHud(this.state, this.uiState);
     });
     if (this._radioBannerTimer) {
@@ -2461,7 +2469,284 @@ export class GameLoop {
     return Boolean(this.uiState.squadCamActive || this.renderer?.isSquadCamActive?.());
   }
 
-  enterSquadCam(uid = null) {
+  /**
+   * Immersion Mode rule: frontline infantry & ground armor are eligible for street-level Squad Cam.
+   * UAVs/drones/recon aircraft, mortars/artillery/MLRS, static HQ/fortifications, and rear logistics
+   * always keep full tactical overview.
+   */
+  isImmersionEligibleUnit(unit) {
+    if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
+    const def = getUnitType(unit.typeId);
+    if (!def || def.staticObj) return false;
+    const tid = unit.typeId;
+    if (
+      tid === 'rec' || tid === 'uav' || tid === 'fpv' || tid === 'fpv_fiber' ||
+      tid === 'bmb' || tid === 'aid' || tid === 'sbm' || tid === 'hel' ||
+      tid === 'mor' || tid === 'mortar' || tid === 'art' || tid === 'mrl' || tid === 'mlrs' ||
+      tid === 'hq_bunker' || tid === 'supply_truck' || tid === 'rer_station' || tid === 'ew' ||
+      tid === 'for' || tid === 'sam'
+    ) {
+      return false;
+    }
+    if (
+      def.category === 'drone' || def.category === 'recon' ||
+      def.category === 'artillery' || def.category === 'support' ||
+      def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval' ||
+      def.abilities?.includes('indirect')
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Immersion Mode terrain rule: returns true when unit is inside dense urban terrain:
+   *  - Directly on `building`, `urban_block`, or `ruins` tile; OR
+   *  - On a street/courtyard tile surrounded by urban blocks/ruins within radius 1–2:
+   *    (adj1 >= 2) OR (road && adj1 >= 1 && adj2 >= 3) OR (adj2 >= 5).
+   */
+  isUnitInUrbanZone(state, unit) {
+    if (!state || !unit || !Array.isArray(state.grid)) return false;
+    const gx = unit.x;
+    const gy = unit.y;
+    const tile = getTile(state, gx, gy);
+    if (!tile) return false;
+    const isUrbanTile = (tt) => tt === 'building' || tt === 'urban_block' || tt === 'ruins';
+    if (isUrbanTile(tile.type)) return true;
+
+    let adj1 = 0;
+    let adj2 = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = gx + dx;
+        const ny = gy + dy;
+        if (!isInBounds(state, nx, ny)) continue;
+        const nt = state.grid[ny]?.[nx];
+        if (!nt || !isUrbanTile(nt.type)) continue;
+        const cheb = Math.max(Math.abs(dx), Math.abs(dy));
+        if (cheb <= 1) adj1++;
+        if (cheb <= 2) adj2++;
+      }
+    }
+    if (adj1 >= 2) return true;
+    if (tile.type === 'road' && adj1 >= 1 && adj2 >= 3) return true;
+    if (adj2 >= 5) return true;
+    return false;
+  }
+
+  setImmersionCamMode(enabled, opts = {}) {
+    const next = Boolean(enabled);
+    this.uiState.immersionCamMode = next;
+    this._immersionManualOverrideUid = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('gz_immersion_cam_v1', next ? '1' : '0');
+      }
+    } catch {}
+    if (next) {
+      this._syncImmersionCameraForContext({ silent: Boolean(opts.silent) });
+    } else if (this.isSquadCamActive() && !opts.keepSquadCam) {
+      this.exitSquadCam(Boolean(opts.immediate));
+    }
+    if (this.state) {
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return next;
+  }
+
+  toggleImmersionCamMode() {
+    return this.setImmersionCamMode(!this.uiState.immersionCamMode);
+  }
+
+  _syncImmersionCameraForContext(opts = {}) {
+    if (!this.uiState.immersionCamMode || !this.state || !this.renderer || this.uiState.graphicsMode !== '3d' || this.uiState.cinemaDemoActive) {
+      return;
+    }
+    const s = this.state;
+    const actMode = s.activeActionMode || 'normal';
+    const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
+    if (isHqMode) {
+      if (this.isSquadCamActive()) {
+        this.exitSquadCam(false);
+      }
+      return;
+    }
+    const su = getSelectedUnit(s);
+    if (su && this._immersionManualOverrideUid === su.uid) {
+      return;
+    }
+    if (su && this.isImmersionEligibleUnit(su) && this.isUnitInUrbanZone(s, su)) {
+      if (!this.isSquadCamActive() || this.renderer?.getSquadCamTelemetry?.()?.unitId !== su.uid) {
+        this.enterSquadCam(su.uid, { silent: Boolean(opts.silent), fromImmersion: true });
+      } else {
+        this._evaluateSquadCamRadioDispatch();
+      }
+    } else if (this.isSquadCamActive()) {
+      this.exitSquadCam(false);
+    }
+  }
+
+  clearHqRadioDispatch() {
+    if (this._radioDispatchTimer) {
+      clearTimeout(this._radioDispatchTimer);
+      this._radioDispatchTimer = null;
+    }
+    this._activeRadioDispatch = null;
+    this.ui?.hideHqRadioDispatch?.();
+  }
+
+  _evaluateSquadCamRadioDispatch(opts = {}) {
+    const s = this.state;
+    if (!s || s.over || !this.isSquadCamActive()) {
+      this.clearHqRadioDispatch();
+      return null;
+    }
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player') return null;
+
+    const lang = s.lang || this.ui?.lang || 'ru';
+    const suDef = getUnitType(su.typeId);
+    const suVision = suDef?.vision || 4;
+    const nowMs = Date.now();
+    if (!this._radioDispatchCooldowns) this._radioDispatchCooldowns = new Map();
+
+    const dirKeyFromDelta = (dx, dy) => {
+      const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (ang >= -22.5 && ang < 22.5) return 'radio_disp.dir_e';
+      if (ang >= 22.5 && ang < 67.5) return 'radio_disp.dir_se';
+      if (ang >= 67.5 && ang < 112.5) return 'radio_disp.dir_s';
+      if (ang >= 112.5 && ang < 157.5) return 'radio_disp.dir_sw';
+      if (ang >= 157.5 || ang < -157.5) return 'radio_disp.dir_w';
+      if (ang >= -157.5 && ang < -112.5) return 'radio_disp.dir_nw';
+      if (ang >= -112.5 && ang < -67.5) return 'radio_disp.dir_n';
+      return 'radio_disp.dir_ne';
+    };
+
+    const alliedRecons = (s.units || []).filter((u) => {
+      if (!u || !u.alive || u.team !== 'player' || u.uid === su.uid || u.embarkedInId != null) return false;
+      const d = getUnitType(u.typeId);
+      return Boolean(
+        u.typeId === 'rec' || u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' ||
+        d?.category === 'recon' || d?.category === 'drone'
+      );
+    });
+
+    let bestCandidate = null;
+    const enemies = (s.units || []).filter((e) => e && e.alive && e.team === 'enemy' && e.embarkedInId == null);
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      const revealed = Boolean(e.spotted || s.fog?.player?.[e.y]?.[e.x] === 0) && e.concealedFor?.player !== true;
+      if (!revealed) continue;
+      const hasDirectLos = MapEngine.hasLos(s, su.x, su.y, e.x, e.y);
+      const distTiles = Math.hypot(e.x - su.x, e.y - su.y);
+      const beyondDirectVision = Math.abs(e.x - su.x) + Math.abs(e.y - su.y) > suVision;
+      // Only report enemies occluded around corners / outside squad's direct line of sight
+      if (hasDirectLos && !beyondDirectVision) continue;
+
+      const byReconDrone = alliedRecons.some((rc) => {
+        const rcDef = getUnitType(rc.typeId);
+        return Math.abs(rc.x - e.x) + Math.abs(rc.y - e.y) <= (rcDef?.vision || 5) + 2;
+      }) || (s.spottedTiles || []).some((st) => st && st.team === 'player' && Math.abs(st.x - e.x) + Math.abs(st.y - e.y) <= (st.radius || 2));
+
+      const eDef = getUnitType(e.typeId);
+      const clsKey =
+        (eDef?.category === 'armor' || eDef?.category === 'artillery' || eDef?.chassis === 'tracked' || eDef?.chassis === 'wheeled')
+          ? 'radio_disp.cls_armor'
+          : (eDef?.category === 'drone' || eDef?.chassis === 'air_low' || eDef?.chassis === 'air_high')
+            ? 'radio_disp.cls_drone'
+            : (eDef?.category === 'infantry' || eDef?.chassis === 'foot')
+              ? 'radio_disp.cls_infantry'
+              : 'radio_disp.cls_enemy';
+
+      const source = byReconDrone ? 'recon' : 'hq';
+      const dirKey = dirKeyFromDelta(e.x - su.x, e.y - su.y);
+      const distMeters = Math.max(100, Math.round((distTiles * 75) / 50) * 50);
+      const cooldownKey = `${source}:${e.uid}:${dirKey}`;
+      const lastAt = this._radioDispatchCooldowns.get(cooldownKey) || 0;
+      if (!opts.force && nowMs - lastAt < 18000) continue;
+
+      if (!bestCandidate || distTiles < bestCandidate.distTiles) {
+        bestCandidate = {
+          source,
+          clsKey,
+          dirKey,
+          distMeters,
+          distTiles,
+          hasDirectLos,
+          cooldownKey,
+          targetUid: e.uid
+        };
+      }
+    }
+
+    // Fallback to SIGINT / RER bearing if no spotted occluded enemy matched
+    if (!bestCandidate && Array.isArray(s.rerBearings) && s.rerBearings.length > 0) {
+      for (let i = 0; i < s.rerBearings.length; i++) {
+        const b = s.rerBearings[i];
+        if (!b || (b.team && b.team !== 'player')) continue;
+        const bx = b.targetX ?? b.x;
+        const by = b.targetY ?? b.y;
+        if (!Number.isFinite(bx) || !Number.isFinite(by)) continue;
+        if (MapEngine.hasLos(s, su.x, su.y, bx, by)) continue;
+        const dirKey = dirKeyFromDelta(bx - su.x, by - su.y);
+        const cooldownKey = `rer:${Math.round(bx)},${Math.round(by)}:${dirKey}`;
+        const lastAt = this._radioDispatchCooldowns.get(cooldownKey) || 0;
+        if (!opts.force && nowMs - lastAt < 18000) continue;
+        bestCandidate = {
+          source: 'rer',
+          clsKey: 'radio_disp.cls_enemy',
+          dirKey,
+          distMeters: Math.max(150, Math.round((Math.hypot(bx - su.x, by - su.y) * 75) / 50) * 50),
+          distTiles: Math.hypot(bx - su.x, by - su.y),
+          hasDirectLos: false,
+          cooldownKey,
+          targetUid: null
+        };
+        break;
+      }
+    }
+
+    if (!bestCandidate) return null;
+
+    const srcKey = bestCandidate.source === 'rer'
+      ? 'radio_disp.src_rer'
+      : bestCandidate.source === 'recon'
+        ? 'radio_disp.src_recon'
+        : 'radio_disp.src_hq';
+    const tplKey = bestCandidate.source === 'rer'
+      ? 'radio_disp.tpl_rer'
+      : (bestCandidate.source === 'recon' && !bestCandidate.hasDirectLos)
+        ? 'radio_disp.tpl_corner'
+        : 'radio_disp.tpl_dist';
+    const text = t(lang, tplKey, {
+      src: t(lang, srcKey),
+      cls: t(lang, bestCandidate.clsKey),
+      dist: bestCandidate.distMeters,
+      dir: t(lang, bestCandidate.dirKey)
+    });
+
+    this._radioDispatchCooldowns.set(bestCandidate.cooldownKey, nowMs);
+    this._activeRadioDispatch = {
+      source: bestCandidate.source,
+      text,
+      dirKey: bestCandidate.dirKey,
+      targetUid: bestCandidate.targetUid,
+      shownAt: nowMs
+    };
+    this.ui?.showHqRadioDispatch?.(text, bestCandidate.source);
+
+    if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
+    const sessionSnap = this._matchSession;
+    this._radioDispatchTimer = setTimeout(() => {
+      if (this._matchSession !== sessionSnap) return;
+      this.clearHqRadioDispatch();
+    }, 4500);
+
+    return this._activeRadioDispatch;
+  }
+
+  enterSquadCam(uid = null, opts = {}) {
     if (!this.state || !this.renderer || this.uiState.graphicsMode !== '3d' || this.uiState.cinemaDemoActive) return false;
     let targetUnit = uid != null
       ? (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid) || null
@@ -2479,14 +2764,21 @@ export class GameLoop {
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
-    soundEngine.playRadioClick();
+    if (!opts?.silent) {
+      soundEngine.playRadioClick();
+    }
     this.ui.updateHud(this.state, this.uiState);
+    this._evaluateSquadCamRadioDispatch();
     return true;
   }
 
-  exitSquadCam(immediate = false) {
+  exitSquadCam(immediate = false, opts = {}) {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
+    this.clearHqRadioDispatch();
+    if (opts?.manual && this.state?.selectedUnitId != null) {
+      this._immersionManualOverrideUid = this.state.selectedUnitId;
+    }
     if (this.renderer) {
       this.renderer.exitSquadCam(immediate);
     }
@@ -2501,8 +2793,9 @@ export class GameLoop {
 
   toggleSquadCam() {
     if (this.isSquadCamActive()) {
-      return this.exitSquadCam(false);
+      return this.exitSquadCam(false, { manual: true });
     }
+    this._immersionManualOverrideUid = null;
     return this.enterSquadCam();
   }
 
@@ -4096,6 +4389,9 @@ export class GameLoop {
     );
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
+    if (u && this._immersionManualOverrideUid !== u.uid) {
+      this._immersionManualOverrideUid = null;
+    }
     if (u && u.team === 'player' && !opts?.fromTactSync && !opts?.silent) {
       this.renderer?.triggerUnitFeedback?.(u.uid, 'select', { x: u.x, y: u.y });
     }
@@ -4128,6 +4424,11 @@ export class GameLoop {
     if (!opts?.skipHud) {
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
+    }
+    if (this.uiState.immersionCamMode) {
+      this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
+    } else if (this.isSquadCamActive()) {
+      this._evaluateSquadCamRadioDispatch();
     }
   }
 
@@ -4263,6 +4564,9 @@ export class GameLoop {
     this.uiState.hoverPath = null;
     this.uiState.hommStepTrail = null;
     setActionMode(this.state, def.actionMode);
+    if (this.isSquadCamActive()) {
+      this.exitSquadCam(false);
+    }
     soundEngine.playRadioClick();
     // Preserve Advisor guide ONLY if it is recommending THIS exact HQ support action!
     if (!hadGuide || (prevGuideStep && prevGuideStep.kind !== supportId)) {
@@ -5893,6 +6197,11 @@ export class GameLoop {
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(s, this.uiState);
+    if (this.uiState.immersionCamMode) {
+      this._syncImmersionCameraForContext({ silent: true });
+    } else if (this.isSquadCamActive()) {
+      this._evaluateSquadCamRadioDispatch();
+    }
     return res;
   }
 
@@ -5930,6 +6239,11 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        if (this.uiState.immersionCamMode) {
+          this._syncImmersionCameraForContext({ silent: true });
+        } else if (this.isSquadCamActive()) {
+          this._evaluateSquadCamRadioDispatch();
+        }
         return;
       }
       const hqAreaSnaps = mode === 'hq_artillery'
@@ -6662,6 +6976,9 @@ export class GameLoop {
         this.uiState.trainingBeamTile = null;
       }
       setSelectedUnit(s, clickedUnit.uid);
+      if (this._immersionManualOverrideUid !== clickedUnit.uid) {
+        this._immersionManualOverrideUid = null;
+      }
       this._advanceOnboarding('select_or_recon');
       this._cancelHqReturnTimer();
       const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
@@ -6673,6 +6990,11 @@ export class GameLoop {
       }
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
+      if (this.uiState.immersionCamMode) {
+        this._syncImmersionCameraForContext();
+      } else if (this.isSquadCamActive()) {
+        this._evaluateSquadCamRadioDispatch();
+      }
       if (!isStrictOutOfTact) {
         const cDef = getUnitType(clickedUnit.typeId);
         if (this.uiState.beginnerMode && cDef?.staticObj) {
@@ -7093,6 +7415,11 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        if (this.uiState.immersionCamMode) {
+          this._syncImmersionCameraForContext({ silent: true });
+        } else if (this.isSquadCamActive()) {
+          this._evaluateSquadCamRadioDispatch();
+        }
         const beforeVisibleList = beforeVisibleIds ? beforeVisibleIds.split(',').filter(Boolean).map(Number) : [];
         const revealedN = this._handleNewlyRevealedEnemies(beforeVisibleList, { x: su.x, y: su.y });
         if (revealedN > 0) {
@@ -7194,6 +7521,11 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        if (this.uiState.immersionCamMode) {
+          this._syncImmersionCameraForContext({ silent: true });
+        } else if (this.isSquadCamActive()) {
+          this._evaluateSquadCamRadioDispatch();
+        }
         if ((su.ap || 0) < 1) {
           this._autoFrameSimpleCamera(false);
         }
@@ -7260,6 +7592,11 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+        if (this.uiState.immersionCamMode) {
+          this._syncImmersionCameraForContext({ silent: true });
+        } else if (this.isSquadCamActive()) {
+          this._evaluateSquadCamRadioDispatch();
+        }
         const revealedN = this._handleNewlyRevealedEnemies(beforeVis, { x: su.x, y: su.y });
         if (revealedN > 0) {
           this._showPraise('praise.recon_found', '🔭');
@@ -9078,7 +9415,7 @@ export class GameLoop {
       }
       if (this.isSquadCamActive()) {
         e.preventDefault();
-        this.exitSquadCam(false);
+        this.exitSquadCam(false, { manual: true });
         return;
       }
       this.uiState.activeIntelContact = null;
