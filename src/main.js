@@ -265,6 +265,7 @@ export class GameLoop {
       hoverSafety: null,
       hoveredEnemy: null,
       hoverSwapTarget: null,
+      hoverSwapRefusal: null,
       combatLog: [],
       hasLastStrike: false,
       canUndoStep: false,
@@ -5466,8 +5467,9 @@ export class GameLoop {
       const hqPan = this._tilePan(act.toX, act.toY);
       const sector = this._describeSector(act.toX, act.toY, lang);
       if (act.supportId === 'hq_artillery') {
-        // RC3.5: Enemy HQ artillery plays weapon/impact SFX ONLY (zero friendly radio voice!)
-        soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+        // RC3.5: Enemy HQ artillery plays synchronized 5-burst cascade & SFX ONLY (zero friendly radio voice!)
+        this.renderer?.triggerHqArtillerySalvo?.(act.toX, act.toY, { count: 5, firstDelayMs: 60 });
+        soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 5, firstImpactDelaySec: 0.06 });
         this.renderer?.showTacticalAlert(
           t(lang, 'alert.enemy_hq_arty', { sector }),
           'danger',
@@ -6031,20 +6033,33 @@ export class GameLoop {
             hqImpactDone = true;
             this._flushDemo3dPreStrikeGhosts();
             this._triggerTerrainCollapses(res?.terrainChanges);
-            if (res.events?.length) {
-              this._enrichDamageEvents(res.events, null, clickedUnit, {
-                warhead: 'he_area',
-                attackerSprite: mode === 'hq_missile' ? 'crm' : 'mrl'
+            if (mode === 'hq_artillery') {
+              const firstDelayMs = deferredHqPip ? 0 : 60;
+              this.renderer?.triggerHqArtillerySalvo?.(x, y, { count: 5, firstDelayMs });
+              soundEngine.playHqArtillerySalvo({
+                pan: hqPan,
+                count: 5,
+                firstImpactDelaySec: firstDelayMs * 0.001
               });
-              this.renderer?.spawnCombatEvents(res.events, lang);
-            }
-            // Guaranteed heavy damped camera shake on HQ Cruise Missile (~520ms) & HQ Artillery (~320ms)
-            if (mode === 'hq_missile') {
+              if (res.events?.length) {
+                this._enrichDamageEvents(res.events, null, clickedUnit, {
+                  warhead: 'he_area',
+                  attackerSprite: 'mrl'
+                });
+                this.renderer?.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, firstDelayMs });
+              }
+            } else {
+              if (res.events?.length) {
+                this._enrichDamageEvents(res.events, null, clickedUnit, {
+                  warhead: 'he_area',
+                  attackerSprite: 'crm'
+                });
+                this.renderer?.spawnCombatEvents(res.events, lang);
+              }
+              // Guaranteed heavy damped camera shake on HQ Cruise Missile (~520ms)
               this.renderer?.triggerCameraShake?.(0.95, 520, deferredHqPip ? 0 : 420);
-            } else if (mode === 'hq_artillery') {
-              this.renderer?.triggerCameraShake?.(0.56, 320, deferredHqPip ? 0 : 480);
             }
-            if (useHq3dPip) {
+            if (useHq3dPip && mode !== 'hq_artillery') {
               this._playDemo3dImpactAudio(hqDefStub, res, hqPan, meta);
             }
             this._recomputeHighlights();
@@ -6063,10 +6078,10 @@ export class GameLoop {
             deferredHqPip = this._triggerDemo3dHqStrikePip(mode, x, y, res, clickedUnit, {
               onFire: () => {
                 if (this._matchSession !== hqSession || !this.state) return;
-                if (mode === 'hq_artillery') {
-                  soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
-                } else {
+                if (mode === 'hq_missile') {
                   soundEngine.playHqCruiseStrike({ pan: hqPan });
+                } else {
+                  soundEngine.playShot('he_area', 'mrl', { pan: hqPan });
                 }
                 const st = this._ensureDemo3dAudioStats();
                 st.shotCount += 1;
@@ -6082,15 +6097,13 @@ export class GameLoop {
           }
           if (!deferredHqPip) {
             if (hqAreaSnaps.length) {
-              this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, mode === 'hq_artillery' ? 680 : 580);
+              this._registerAreaPreStrikeGhosts(hqAreaSnaps, res, mode === 'hq_artillery' ? 120 : 580);
             }
-            if (mode === 'hq_artillery') {
-              soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
-            } else {
+            if (mode === 'hq_missile') {
               soundEngine.playHqCruiseStrike({ pan: hqPan });
             }
             deliverHqStrikeImpact();
-            setTimeout(() => clearExecutingHq(hqSession), 1800);
+            setTimeout(() => clearExecutingHq(hqSession), 1100);
           }
         }
         if (!deferredHqPip && mode === 'hq_satellite') {
@@ -6463,7 +6476,15 @@ export class GameLoop {
     // Supply Truck clicking needy ally inside supply range, Sapper clicking adjacent mine/broken tank!)
     if (mode === 'normal' && su && su.alive && su.team === 'player') {
       const direct = resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
-      if (direct) {
+      const isAdjSwappableAlly = Boolean(
+        clickedUnit &&
+        clickedUnit.alive &&
+        clickedUnit.team === 'player' &&
+        clickedUnit.uid !== su.uid &&
+        Math.max(Math.abs(su.x - clickedUnit.x), Math.abs(su.y - clickedUnit.y)) === 1 &&
+        UnitManager.canSwapUnits(s, su, clickedUnit).ok
+      );
+      if (direct && (!isAdjSwappableAlly || direct.action === 'resupply' || direct.action === 'repair')) {
         if (direct.action === 'recon') {
           const beforeVis = this._getVisibleEnemyIds(s);
           const res = CombatSystem.executeRecon(s, su, x, y);
@@ -6586,7 +6607,7 @@ export class GameLoop {
       }
     }
 
-    // 3. Adjacent Friendly Squad Rotation (Swap) OR Selecting a Friendly Unit
+    // 3. Adjacent Friendly Squad Rotation (Swap: orthogonal & diagonal Chebyshev dist === 1) OR Selecting a Friendly Unit
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
       if (
         mode === 'normal' &&
@@ -6594,8 +6615,7 @@ export class GameLoop {
         su.alive &&
         su.team === 'player' &&
         clickedUnit.uid !== su.uid &&
-        Math.abs(su.x - clickedUnit.x) + Math.abs(su.y - clickedUnit.y) === 1 &&
-        (!this._isConveyor5Active(s) || canUnitActInTact(s, su, this._tactState))
+        Math.max(Math.abs(su.x - clickedUnit.x), Math.abs(su.y - clickedUnit.y)) === 1
       ) {
         const swapCheck = UnitManager.canSwapUnits(s, su, clickedUnit);
         if (swapCheck.ok) {
@@ -8229,6 +8249,7 @@ export class GameLoop {
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverSwapTarget = null;
+      this.uiState.hoverSwapRefusal = null;
       this.uiState.relationships = null;
       return;
     }
@@ -8258,6 +8279,7 @@ export class GameLoop {
     this.uiState.hoverInaccessibleBuilding = null;
     this.uiState.hoverBlockedTile = null;
     this.uiState.hoverSwapTarget = null;
+    this.uiState.hoverSwapRefusal = null;
 
     // Smoke target radius-1 preview when in 'smoke' action mode (impassable buildings clipped/skipped!)
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {
@@ -8517,11 +8539,8 @@ export class GameLoop {
           const allyDef = getUnitType(occAlly.typeId);
           const allyName = allyDef ? t(s.lang, allyDef.nameKey) : '';
           this.uiState.hommStepTrail = null;
-          const canSwapNow = Boolean(
-            (!this._isConveyor5Active(s) || canUnitActInTact(s, su, this._tactState)) &&
-            Math.abs(su.x - occAlly.x) + Math.abs(su.y - occAlly.y) === 1
-          );
-          const swapCheck = canSwapNow ? UnitManager.canSwapUnits(s, su, occAlly) : null;
+          const isAdjAlly = Math.max(Math.abs(su.x - occAlly.x), Math.abs(su.y - occAlly.y)) === 1;
+          const swapCheck = isAdjAlly ? UnitManager.canSwapUnits(s, su, occAlly) : null;
           if (swapCheck?.ok) {
             this.uiState.hoverSwapTarget = {
               x,
@@ -8532,6 +8551,15 @@ export class GameLoop {
               costB: swapCheck.costB
             };
             if (this.renderer?.canvas) this.renderer.canvas.style.cursor = 'pointer';
+          } else if (isAdjAlly && swapCheck && !swapCheck.ok) {
+            this.uiState.hoverSwapRefusal = {
+              x,
+              y,
+              unitId: occAlly.uid,
+              allyName,
+              reason: swapCheck.reason || 'invalid',
+              reasonKey: swapCheck.reasonKey || 'swap.err_invalid'
+            };
           } else if (hovTileObj.type === 'building') {
             this.uiState.hoverInaccessibleBuilding = {
               x,
@@ -10840,7 +10868,8 @@ export class GameLoop {
           this._recordTact2Suppression(decision.toX, decision.toY, decision.supportId === 'hq_artillery' ? 1 : 0);
           const hqPan = this._tilePan(decision.toX, decision.toY);
           if (decision.supportId === 'hq_artillery') {
-            soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 4 });
+            this.renderer?.triggerHqArtillerySalvo?.(decision.toX, decision.toY, { count: 5, firstDelayMs: 60 });
+            soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 5, firstImpactDelaySec: 0.06 });
             if (!decision._preVoiced) {
               this.playTacticalRadio('tact2_hq_arty', { team: 'player', targetUnit: hqTargetUnit, ttlMs: 1100 });
             }
@@ -10858,7 +10887,13 @@ export class GameLoop {
           warhead: 'he_area',
           attackerSprite: decision.supportId === 'hq_missile' ? 'crm' : 'mrl'
         });
-        this.renderer?.spawnCombatEvents(res.events, lang);
+        this.renderer?.spawnCombatEvents(
+          res.events,
+          lang,
+          decision.supportId === 'hq_artillery' && !res.intercepted
+            ? { hqArtillerySalvo: true, firstDelayMs: 60 }
+            : null
+        );
       }
       return true;
     }

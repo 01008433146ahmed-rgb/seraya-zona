@@ -960,6 +960,16 @@ export class SoundEngine {
   }
 
   /**
+   * Immediately cut scheduled transient combat/salvo SFX without stopping ambient or UI readiness.
+   * Called on resetMatch() / scenario switch so in-flight artillery cascades never bleed into the next match.
+   */
+  stopTransientSfx() {
+    for (const id of this._timers) clearTimeout(id);
+    this._timers.clear();
+    this._stopBucket(this._sfxNodes);
+  }
+
+  /**
    * Hard cleanup of ALL transient SFX, camera audio, radio voice, timers, and ambient layers.
    */
   stopAll() {
@@ -1439,33 +1449,33 @@ export class SoundEngine {
    * Dense 4-layer 152mm howitzer battery salvo with organic pitch (±4–7%) & interval jitter,
    * in-memory ConvolverNode urban canyon roll, and delayed heavy concrete target impacts.
    */
-  playHqArtillerySalvo({ pan = 0, count = 4 } = {}) {
+  playHqArtillerySalvo({ pan = 0, count = 5, firstImpactDelaySec = 0.06, stepScheduleSec = null } = {}) {
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
-    const shells = Math.max(3, Math.min(6, Math.round(Number(count) || 4)));
-    const offsets = [-0.46, 0.28, -0.20, 0.48, -0.34, 0.36];
-    // Deterministic organic pitch spread (±4–7%) and non-metronomic battery barrel intervals
+    const shells = Math.max(4, Math.min(6, Math.round(Number(count) || 5)));
+    const offsets = [-0.42, 0.28, -0.22, 0.44, -0.32, 0.36];
+    // Deterministic organic pitch spread (±4–7%) and synchronized 140–160ms burst cascade cadence
     const pitchTable = [0.942, 1.056, 0.964, 1.044, 0.935, 1.062];
-    const stepGaps = [0.0, 0.235, 0.295, 0.215, 0.275, 0.245];
-    const gainTable = [1.0, 0.95, 1.04, 0.97, 0.93, 1.01];
+    const defaultSchedule = [0.0, 0.140, 0.295, 0.440, 0.600, 0.755];
+    const schedule = Array.isArray(stepScheduleSec) && stepScheduleSec.length >= shells
+      ? stepScheduleSec
+      : defaultSchedule;
+    const gainTable = [1.0, 0.94, 1.04, 0.92, 0.98, 1.01];
     const rot = (this._artillerySalvoSeed++) % pitchTable.length;
+    const baseDelay = Math.max(0.01, Number(firstImpactDelaySec) || 0.06);
 
-    let cursor = now;
     for (let i = 0; i < shells; i++) {
       const idx = (i + rot) % pitchTable.length;
-      if (i > 0) {
-        cursor += stepGaps[idx];
-      }
-      const fireAt = cursor;
+      const relImpact = Number(schedule[i] ?? (i * 0.15));
+      const impactAt = now + baseDelay + relImpact;
+      const fireAt = Math.max(now, impactAt - 0.055);
       const pitchMul = pitchTable[idx];
       const gainScale = gainTable[idx];
       const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
       const noiseOff = 0.13 + i * 0.29;
-      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale, noiseOff);
-      // Delayed concrete detonation cascade on target sector (organic staggered flight time)
-      const flightSec = 0.44 + (idx % 3) * 0.045;
-      this._playHeavyConcreteImpact(fireAt + flightSec, 1.48, shellPan);
+      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale * 0.78, noiseOff);
+      this._playHeavyConcreteImpact(impactAt, 1.48 * gainScale, shellPan);
     }
     return true;
   }

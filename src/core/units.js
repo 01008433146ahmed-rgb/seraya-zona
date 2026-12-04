@@ -2479,8 +2479,9 @@ function _refreshUnitConcealmentAfterMove(state, unit, uType) {
 
 /**
  * Pure validator for adjacent friendly unit rotation (position swap).
- * Checks team parity, alive/non-embarked/non-static/non-immobilized status, orthogonal adjacency (dist === 1),
- * mutual tile passability for each unit's chassis, and sufficient AP for both units' step costs.
+ * Checks team parity, alive/non-embarked/non-static/non-immobilized status, 8-way adjacency
+ * (orthogonal or diagonal: Chebyshev distance === 1), mutual tile passability via MapEngine.getStepCost,
+ * and sufficient AP for both units' step costs.
  * @param {object} state
  * @param {object} unitA
  * @param {object} unitB
@@ -2511,8 +2512,8 @@ export function canSwapUnits(state, unitA, unitB) {
   if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
-  const dist = Math.abs(unitA.x - unitB.x) + Math.abs(unitA.y - unitB.y);
-  if (dist !== 1) {
+  const chebDist = Math.max(Math.abs(unitA.x - unitB.x), Math.abs(unitA.y - unitB.y));
+  if (chebDist !== 1) {
     return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA: Infinity, costB: Infinity };
   }
 
