@@ -3123,6 +3123,10 @@ export class Renderer {
   }
 
   orbit3D(deltaYaw, deltaPitch = 0) {
+    if (this.renderer3d?.isSquadCamActive?.()) {
+      this.renderer3d.adjustSquadCamOrbit?.(deltaYaw, deltaPitch);
+      return;
+    }
     this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch);
   }
 

@@ -1963,9 +1963,9 @@ export class Renderer3D {
     const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
     const roofCeilingY = Math.min(uy + 7.2, Math.max(uy + 5.2, maxAdjRoofY + 0.85));
     const baseBackDist = isArmor ? 4.85 : 4.45;
-    const baseCamHeight = isArmor ? 2.55 : 2.25;
+    const baseCamHeight = isArmor ? 2.75 : 2.50;
     const backDist = baseBackDist + zoomOff * 3.4;
-    const shoulderRight = isArmor ? 1.25 : 1.08;
+    const shoulderRight = isArmor ? 1.22 : 1.05;
     const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * 3.4);
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
@@ -2056,20 +2056,31 @@ export class Renderer3D {
       }
     }
 
+    // Terrain ridge clearance: lift camera smoothly over foreground hills/embankments between eye and squad
+    let terrainClearY = chosen.y;
+    if (typeof this._sampleGroundY === 'function') {
+      const gMid = this._sampleGroundY(ux + (chosen.x - ux) * 0.5, uz + (chosen.z - uz) * 0.5);
+      const gEye = this._sampleGroundY(chosen.x, chosen.z);
+      const peakRidge = Math.max(gMid, gEye);
+      if (peakRidge > uy + 0.18) {
+        terrainClearY = Math.max(terrainClearY, peakRidge + 2.55);
+      }
+    }
+
     const finalEyeY = (zoomOff > 0 || uiState?.immersionCamMode)
-      ? Math.min(chosen.y, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.45 : 0))
-      : chosen.y;
+      ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.45 : 0))
+      : Math.min(terrainClearY, roofCeilingY + 0.85);
     outEye[0] = chosen.x;
     outEye[1] = finalEyeY;
     outEye[2] = chosen.z;
     chosen.roofCeilingY = roofCeilingY;
 
     const lookFwd = chosen.mode === 'roof_overlook'
-      ? 5.2
-      : lerp(7.2, 3.4, zoomOff);
-    let lookX = ux + fwdX * lookFwd + rightX * (0.28 * (1 - zoomOff * 0.5));
-    let lookY = uy + (chosen.mode === 'roof_overlook' ? 0.65 : lerp(isArmor ? 1.12 : 0.95, 0.35, zoomOff));
-    let lookZ = uz + fwdZ * lookFwd + rightZ * (0.28 * (1 - zoomOff * 0.5));
+      ? 3.5
+      : lerp(4.2, 2.6, zoomOff);
+    let lookX = ux + fwdX * lookFwd + rightX * (0.24 * (1 - zoomOff * 0.5));
+    let lookY = uy + (chosen.mode === 'roof_overlook' ? 0.50 : lerp(isArmor ? 0.92 : 0.78, 0.30, zoomOff));
+    let lookZ = uz + fwdZ * lookFwd + rightZ * (0.24 * (1 - zoomOff * 0.5));
 
     const hov = state?.hoverTile;
     if (hov && isInBounds(state, hov.x, hov.y) && (hov.x !== u.x || hov.y !== u.y)) {
@@ -2166,6 +2177,7 @@ export class Renderer3D {
       curLookY: this._scratchSquadLook[1],
       curLookZ: this._scratchSquadLook[2],
       curForwardYaw: initYaw,
+      yawOffset: 0,
       zoomOffset: 0,
       roofCeilingY: col.roofCeilingY || (this._scratchSquadEye[1] + 3.5),
       wallPullFrac: col.frac,
@@ -2188,6 +2200,24 @@ export class Renderer3D {
       sc.zoomOffset = clamp((sc.zoomOffset || 0) + 0.18, 0, 1);
     } else if (f > 1) {
       sc.zoomOffset = clamp((sc.zoomOffset || 0) - 0.18, 0, 1);
+    }
+    return true;
+  }
+
+  /**
+   * 360-degree manual orbit around the selected squad while in Squad Cam / Immersion Mode.
+   * Leaves saved tactical camera untouched so exiting always restores with maxDrift === 0.
+   */
+  adjustSquadCamOrbit(deltaYaw, deltaPitch = 0) {
+    const sc = this._squadCam;
+    if (!sc || sc.phase === 'exiting') return false;
+    const dy = Number(deltaYaw) || 0;
+    const dp = Number(deltaPitch) || 0;
+    if (dy !== 0) {
+      sc.yawOffset = (sc.yawOffset || 0) + dy;
+    }
+    if (dp !== 0) {
+      sc.zoomOffset = clamp((sc.zoomOffset || 0) + dp * 0.65, 0, 1);
     }
     return true;
   }
@@ -2291,6 +2321,7 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     if (sel && sel.alive && sel.team === 'player' && sel.uid !== sc.unitId) {
       sc.unitId = sel.uid;
+      sc.yawOffset = 0;
     }
     const u = (state.units || []).find((x) => x && x.alive && x.team === 'player' && x.uid === sc.unitId) || null;
     if (!u) {
@@ -2302,11 +2333,12 @@ export class Renderer3D {
       return this._updateSquadCam(state, uiState, 0);
     }
 
-    const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState);
+    const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState) + (sc.yawOffset || 0);
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    sc.curForwardYaw += dyaw * (1 - Math.exp(-9.5 * dtSec));
+    const yawRate = (sc.yawOffset || 0) !== 0 ? 12.5 : 9.5;
+    sc.curForwardYaw += dyaw * (1 - Math.exp(-yawRate * dtSec));
 
     const col = this._computeSquadCamTargetPose(
       state, u, sc.curForwardYaw, uiState, this._scratchSquadEye, this._scratchSquadLook
@@ -3643,14 +3675,17 @@ export class Renderer3D {
     );
     const visibleUnits = (state.units || []).filter(isUnitVisibleToPlayer);
 
-    // 1. Primary exact grid-surface raycast (zero decorative 3D markers/chevrons/rings/shields in pick path!)
+    // 1. Primary exact grid-surface raycast aligned with rendered terrain mesh (`_sampleGroundY`)
     const ray = this.camera.screenToRay(sx, sy, this.viewW, this.viewH);
+    const groundOpts = opts
+      ? { ...opts, terrainOnly: true, sampleGroundY: this._sampleGroundY }
+      : { terrainOnly: true, sampleGroundY: this._sampleGroundY };
     const exactGroundHit = raycastBattlefield(
       ray,
       state,
       (s, x, y) => getElevation(s, x, y),
       null,
-      { ...(opts || {}), terrainOnly: true }
+      groundOpts
     );
 
     const hasGround = Boolean(exactGroundHit && isInBounds(state, exactGroundHit.x, exactGroundHit.y));
@@ -3682,6 +3717,7 @@ export class Renderer3D {
     const selUnitPick = getSelectedUnit(state);
     const elevatedCandidates = visibleUnits.filter((u) => {
       if (u.team !== 'player') return true;
+      if (inSquadCam && selUnitPick && u.uid === selUnitPick.uid) return false;
       if (inSquadCam && selUnitPick && u.uid !== selUnitPick.uid) {
         const cheb = Math.max(Math.abs(u.x - selUnitPick.x), Math.abs(u.y - selUnitPick.y));
         if (cheb <= 2) return true;
@@ -3694,12 +3730,15 @@ export class Renderer3D {
     });
 
     if (elevatedCandidates.length > 0 && !opts?.terrainOnly) {
+      const aabbOpts = opts
+        ? { ...opts, sampleGroundY: this._sampleGroundY }
+        : { sampleGroundY: this._sampleGroundY };
       const aabbHit = raycastBattlefield(
         ray,
         state,
         (s, x, y) => getElevation(s, x, y),
         () => elevatedCandidates,
-        opts
+        aabbOpts
       );
       if (aabbHit && aabbHit.unitId != null && isInBounds(state, aabbHit.x, aabbHit.y)) {
         return { x: aabbHit.x, y: aabbHit.y };

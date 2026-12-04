@@ -1969,22 +1969,23 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
   const maxZ = H * TILE_WORLD_SIZE;
   const o = ray.origin;
   const d = ray.dir;
+  const sampleY = typeof opts?.sampleGroundY === 'function'
+    ? opts.sampleGroundY
+    : (wx, wz) => sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
 
   // 1. Exact continuous terrain surface intersection (ray-march + 8x binary search refinement)
   let groundHit = null;
   const boardIv = rayIntersectsAABBInterval(ray, 0, -1.2, 0, maxX, 7.5, maxZ);
   if (boardIv) {
-    const dt = 0.22;
+    const dt = 0.12;
     let prevT = boardIv.tEnter;
-    let prevDiff = (o[1] + d[1] * prevT) - sampleTerrainHeightWorld(
-      state,
+    let prevDiff = (o[1] + d[1] * prevT) - sampleY(
       o[0] + d[0] * prevT,
-      o[2] + d[2] * prevT,
-      getElevationFn
+      o[2] + d[2] * prevT
     );
 
     // If ray enters the board AABB already below surface, step slightly inward
-    if (prevDiff <= 0) {
+    if (prevDiff <= 0.008) {
       const wx = o[0] + d[0] * prevT;
       const wz = o[2] + d[2] * prevT;
       const gx = clamp(Math.floor(wx / TILE_WORLD_SIZE), 0, W - 1);
@@ -1996,9 +1997,9 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
         const wx = o[0] + d[0] * tc;
         const wy = o[1] + d[1] * tc;
         const wz = o[2] + d[2] * tc;
-        const surfY = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+        const surfY = sampleY(wx, wz);
         const diff = wy - surfY;
-        if (diff <= 0) {
+        if (diff <= 0.008) {
           // 8-iteration binary search refinement -> < 0.001 world-unit surface accuracy!
           let lo = prevT;
           let hi = tc;
@@ -2007,7 +2008,7 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
             const mWx = o[0] + d[0] * mid;
             const mWy = o[1] + d[1] * mid;
             const mWz = o[2] + d[2] * mid;
-            const mSurf = sampleTerrainHeightWorld(state, mWx, mWz, getElevationFn);
+            const mSurf = sampleY(mWx, mWz);
             if (mWy > mSurf) lo = mid;
             else hi = mid;
           }
@@ -2052,7 +2053,7 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
       if (u.team === 'player' && u.typeId === 'supply_truck') continue;
       const wx = (u.x + 0.5) * TILE_WORLD_SIZE;
       const wz = (u.y + 0.5) * TILE_WORLD_SIZE;
-      const wy = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+      const wy = sampleY(wx, wz);
       const isEnemy = u.team !== 'player';
       const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
       const halfXZ = isEnemy ? 0.46 : 0.28;
