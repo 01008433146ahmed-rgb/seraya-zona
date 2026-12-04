@@ -7669,6 +7669,49 @@ export class Renderer {
       }
     }
 
+    // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge with RU/EN parity)
+    const swapTarget = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+      ? uiState.hoverSwapTarget
+      : null;
+    if (
+      swapTarget &&
+      state.hoverTile &&
+      swapTarget.x === state.hoverTile.x &&
+      swapTarget.y === state.hoverTile.y &&
+      isInBounds(state, swapTarget.x, swapTarget.y)
+    ) {
+      const sPt = this.renderer3d.projectTileToScreen(state, swapTarget.x, swapTarget.y, 0.92);
+      if (sPt && sPt.visible) {
+        const swapTxt = t(lang, 'hover.swap_ally', {
+          unit: swapTarget.allyName || '',
+          costA: swapTarget.costA ?? 1,
+          costB: swapTarget.costB ?? 1
+        });
+        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+        const sw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(swapTxt).width + 20));
+        const sh = 22;
+        pushTextPlate({
+          id: `swap_ally_${swapTarget.x}_${swapTarget.y}`,
+          kind: 'swap_ally',
+          priority: 99,
+          zOrder: 31,
+          canHide: false,
+          maxShift: 44,
+          x: clamp(Math.round(sPt.x - sw * 0.5), 10, this.viewW - sw - 10),
+          y: clamp(Math.round(sPt.y - sh - 12), 54, this.viewH - sh - 44),
+          w: sw,
+          h: sh,
+          radius: 5,
+          lineWidth: 1.6,
+          text: swapTxt,
+          bg: 'rgba(10, 38, 46, 0.96)',
+          border: '#2dd4bf',
+          fg: '#fef08a',
+          font: '800 11px system-ui, -apple-system, sans-serif'
+        });
+      }
+    }
+
     // 3. Projected Enemy Contact Reveal FX (deduplicated per unit/tile + pill routed through AABB plate solver!)
     if (this.contactReveals && this.contactReveals.length > 0) {
       const nextContacts = [];
@@ -8979,6 +9022,9 @@ export class Renderer {
       const sel2d = getSelectedUnit(state);
       const hasSelPlayer2d = Boolean(sel2d && sel2d.alive && sel2d.team === 'player');
       const isSelf2d = Boolean(hasSelPlayer2d && sel2d.x === hov.x && sel2d.y === hov.y);
+      const isSwap2d = Boolean(
+        hasSelPlayer2d && uiState.hoverSwapTarget && uiState.hoverSwapTarget.x === hov.x && uiState.hoverSwapTarget.y === hov.y
+      );
       const isBlk2d = Boolean(hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y);
       const isAtk2d = Boolean(
         hasSelPlayer2d && (
@@ -8999,24 +9045,41 @@ export class Renderer {
           uiState.hoverArmorShielded
         )
       );
-      const hKind2d = isBlk2d
-        ? 'blocked'
-        : isAtk2d
-          ? 'attack'
-          : isCover2d
-            ? 'cover'
-            : isMv2d
-              ? 'move'
-              : (hasSelPlayer2d && !isSelf2d)
-                ? 'unreachable'
-                : 'neutral';
+      const hKind2d = isSwap2d
+        ? 'swap'
+        : isBlk2d
+          ? 'blocked'
+          : isAtk2d
+            ? 'attack'
+            : isCover2d
+              ? 'cover'
+              : isMv2d
+                ? 'move'
+                : (hasSelPlayer2d && !isSelf2d)
+                  ? 'unreachable'
+                  : 'neutral';
       this._lastHoverState2d = { x: hov.x, y: hov.y, kind: hKind2d };
 
       const p = this._tileToWorld(state, hov.x, hov.y);
       ctx.save();
       ctx.translate(p.x, p.y);
       drawIsoDiamondPath(ctx, hw, hh);
-      if (hKind2d === 'blocked') {
+      if (hKind2d === 'swap') {
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.20)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.98)';
+        ctx.lineWidth = 2.3;
+        ctx.stroke();
+        drawIsoDiamondPath(ctx, hw * 0.72, hh * 0.72);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⇄', 0, 0);
+      } else if (hKind2d === 'blocked') {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(248, 113, 113, 0.96)';

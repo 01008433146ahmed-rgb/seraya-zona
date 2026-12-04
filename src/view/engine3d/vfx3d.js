@@ -25,17 +25,22 @@ const QUAD_UV = [
   [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
 ];
 
+// Vertical decal offsets strictly above urban road markings / crosswalks / puddles (max road detail = +0.098)
+export const CRATER_Y_OFFSET_GROUND = 0.118;
+export const CRATER_Y_OFFSET_ROAD = 0.132;
+
 // Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
+// Outer dusty spalled-concrete halo contrasts cleanly on grey urban asphalt, framing a deep charred pit.
 const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.68, rotOff: 0.0,  yOff: 0.000, r: 0.22, g: 0.18, b: 0.13, aMul: 0.36 }),
-  Object.freeze({ scale: 1.24, rotOff: 0.62, yOff: 0.003, r: 0.12, g: 0.10, b: 0.08, aMul: 0.52 }),
-  Object.freeze({ scale: 0.84, rotOff: 1.35, yOff: 0.006, r: 0.06, g: 0.055, b: 0.05, aMul: 0.72 }),
-  Object.freeze({ scale: 0.46, rotOff: 2.10, yOff: 0.009, r: 0.03, g: 0.028, b: 0.028, aMul: 0.86 })
+  Object.freeze({ scale: 1.92, rotOff: 0.0,  yOff: 0.000, r: 0.40,  g: 0.37,  b: 0.32,  aMul: 0.58 }),
+  Object.freeze({ scale: 1.48, rotOff: 0.60, yOff: 0.004, r: 0.06,  g: 0.055, b: 0.05,  aMul: 0.84 }),
+  Object.freeze({ scale: 1.06, rotOff: 1.32, yOff: 0.008, r: 0.028, g: 0.025, b: 0.024, aMul: 0.94 }),
+  Object.freeze({ scale: 0.62, rotOff: 2.08, yOff: 0.012, r: 0.012, g: 0.011, b: 0.012, aMul: 1.00 })
 ]);
 const SCORCH_LAYERS_SOFT = Object.freeze([
-  Object.freeze({ scale: 1.52, rotOff: 0.0,  yOff: 0.000, r: 0.11, g: 0.10, b: 0.09, aMul: 0.34 }),
-  Object.freeze({ scale: 0.98, rotOff: 0.85, yOff: 0.004, r: 0.08, g: 0.075, b: 0.07, aMul: 0.54 }),
-  Object.freeze({ scale: 0.52, rotOff: 1.72, yOff: 0.008, r: 0.06, g: 0.055, b: 0.05, aMul: 0.68 })
+  Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
+  Object.freeze({ scale: 1.02, rotOff: 0.85, yOff: 0.004, r: 0.07,  g: 0.065, b: 0.06,  aMul: 0.64 }),
+  Object.freeze({ scale: 0.56, rotOff: 1.72, yOff: 0.008, r: 0.035, g: 0.032, b: 0.030, aMul: 0.80 })
 ]);
 const DEFAULT_EYE_POS = Object.freeze([0, 12, 12]);
 
@@ -63,6 +68,7 @@ export class VfxSystem3D {
     this._particles = [];
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
     this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
+    this._lastScorchQuads = 0;
     this._seed = 13371;
   }
 
@@ -75,6 +81,7 @@ export class VfxSystem3D {
     this._particles.length = 0;
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
+    this._lastScorchQuads = 0;
   }
 
   dispose() {
@@ -101,29 +108,46 @@ export class VfxSystem3D {
   }
 
   addGroundScorch(x, y, z, radius = 1.1, opts = null) {
-    const isCrater = Boolean(opts?.crater || radius >= 1.15);
-    const targetRad = isCrater
-      ? Math.min(1.18, Math.max(0.56, radius * 0.68))
-      : Math.min(0.88, Math.max(0.42, radius * 0.58));
+    const isHeavy = Boolean(opts?.heavy || radius >= 1.35);
+    const isCrater = Boolean(opts?.crater || isHeavy || radius >= 0.95);
+    const onRoad = Boolean(opts?.onRoad);
+    const yOffset = Number.isFinite(opts?.yOffset)
+      ? opts.yOffset
+      : (onRoad ? CRATER_Y_OFFSET_ROAD : CRATER_Y_OFFSET_GROUND);
+    const targetRad = isHeavy
+      ? Math.min(1.56, Math.max(0.92, radius * 0.84))
+      : isCrater
+        ? Math.min(1.36, Math.max(0.72, radius * 0.76))
+        : Math.min(0.98, Math.max(0.48, radius * 0.64));
+    const baseAlpha = isHeavy ? 0.88 : isCrater ? 0.78 : 0.48;
+    const maxAlpha = isHeavy ? 0.94 : isCrater ? 0.88 : 0.58;
     // Deduplicate overlapping scorch/crater marks on the same blast tile so repeated hits never stack into a hard black blotch
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
       if (Math.hypot(sc.x - x, sc.z - z) < 0.55) {
-        sc.radius = Math.min(1.24, Math.max(sc.radius, targetRad * 1.06));
-        sc.alpha = Math.min(isCrater ? 0.52 : 0.36, sc.alpha + 0.06);
+        sc.radius = Math.min(1.62, Math.max(sc.radius, targetRad * 1.06));
+        sc.alpha = Math.min(maxAlpha, Math.max(sc.alpha + 0.06, baseAlpha));
         sc.crater = Boolean(sc.crater || isCrater);
-        sc.y = Math.max(sc.y, y + 0.074);
+        sc.heavy = Boolean(sc.heavy || isHeavy);
+        sc.onRoad = Boolean(sc.onRoad || onRoad);
+        sc.yOffset = Math.max(sc.yOffset || 0, yOffset);
+        sc.baseY = y;
+        sc.y = Math.max(sc.y, y + sc.yOffset);
         return;
       }
     }
     this._scorchMarks.push({
       x,
-      y: y + 0.074,
+      y: y + yOffset,
+      baseY: y,
+      yOffset,
       z,
       radius: targetRad,
       rot: this._rnd() * Math.PI * 2,
-      alpha: isCrater ? 0.44 : 0.28,
-      crater: isCrater
+      alpha: baseAlpha,
+      crater: isCrater,
+      heavy: isHeavy,
+      onRoad
     });
     if (this._scorchMarks.length > 64) {
       this._scorchMarks.shift();
@@ -131,8 +155,39 @@ export class VfxSystem3D {
   }
 
   getStats() {
+    let craterCount = 0;
+    let heavyCraterCount = 0;
+    let minCraterYOffset = Infinity;
+    let maxCraterYOffset = 0;
+    for (let i = 0; i < this._scorchMarks.length; i++) {
+      const sc = this._scorchMarks[i];
+      if (!sc) continue;
+      if (sc.crater) craterCount++;
+      if (sc.heavy) heavyCraterCount++;
+      const yo = Number.isFinite(sc.yOffset) ? sc.yOffset : 0;
+      if (yo < minCraterYOffset) minCraterYOffset = yo;
+      if (yo > maxCraterYOffset) maxCraterYOffset = yo;
+    }
+    const last = this._scorchMarks.length > 0 ? this._scorchMarks[this._scorchMarks.length - 1] : null;
     return {
       scorchCount: this._scorchMarks.length,
+      craterCount,
+      heavyCraterCount,
+      minCraterYOffset: this._scorchMarks.length > 0 ? minCraterYOffset : 0,
+      maxCraterYOffset,
+      lastScorchQuads: this._lastScorchQuads || 0,
+      lastCrater: last ? {
+        x: last.x,
+        y: last.y,
+        baseY: last.baseY,
+        yOffset: last.yOffset,
+        z: last.z,
+        radius: last.radius,
+        alpha: last.alpha,
+        crater: last.crater,
+        heavy: last.heavy,
+        onRoad: last.onRoad
+      } : null,
       particleCount: this._particles.length,
       frameRibbonCount: this._frameRibbons.length
     };
@@ -186,6 +241,7 @@ export class VfxSystem3D {
 
   clearScorchMarks() {
     this._scorchMarks.length = 0;
+    this._lastScorchQuads = 0;
   }
 
   /**
@@ -369,9 +425,16 @@ export class VfxSystem3D {
     }
   }
 
-  spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false) {
+  spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false, opts = null) {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
-    this.addGroundScorch(x, y, z, 1.15 * s, { crater: turretCookoff || s >= 1.05 });
+    if (!opts?.skipScorch) {
+      this.addGroundScorch(x, y, z, 1.18 * s, {
+        crater: Boolean(opts?.crater || turretCookoff || s >= 0.85),
+        heavy: Boolean(opts?.heavy || turretCookoff || s >= 1.22),
+        onRoad: Boolean(opts?.onRoad),
+        yOffset: opts?.yOffset
+      });
+    }
 
     // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
     this._pushParticle({
@@ -484,8 +547,13 @@ export class VfxSystem3D {
     }
   }
 
-  spawnCollapse(x, y, z, isBridge = false) {
-    this.addGroundScorch(x, y, z, 1.35);
+  spawnCollapse(x, y, z, isBridge = false, opts = null) {
+    this.addGroundScorch(x, y, z, 1.42, {
+      crater: true,
+      heavy: true,
+      onRoad: Boolean(opts?.onRoad || isBridge),
+      yOffset: opts?.yOffset
+    });
     const dustCol = isBridge ? [0.34, 0.36, 0.35] : [0.38, 0.36, 0.33];
     for (let i = 0; i < 18; i++) {
       const ang = this._rnd() * Math.PI * 2;
@@ -941,6 +1009,7 @@ export class VfxSystem3D {
     addRef.val = 0;
 
     // 1. Ground Scorch & Crater Decals (zero-alloc frozen layer descriptors)
+    const scorchQuadStart = alphaRef.val;
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
       const layers = sc.crater ? SCORCH_LAYERS_CRATER : SCORCH_LAYERS_SOFT;
@@ -956,10 +1025,11 @@ export class VfxSystem3D {
           sc.x + c + s, ly, sc.z + s - c,
           sc.x + c - s, ly, sc.z + s + c,
           sc.x - c - s, ly, sc.z - s + c,
-          QUAD_UV[0], L.r, L.g, L.b, sc.alpha * L.aMul
+          QUAD_UV[0], L.r, L.g, L.b, Math.min(0.98, sc.alpha * L.aMul)
         );
       }
     }
+    this._lastScorchQuads = alphaRef.val - scorchQuadStart;
 
     // 2. Step & Emit All Live Physics Particles (in-place compaction — ZERO per-frame array alloc!)
     let writeIdx = 0;

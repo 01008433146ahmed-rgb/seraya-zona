@@ -1493,10 +1493,26 @@ export class Renderer3D {
   }
 
   getBattleAtmosphereStats() {
-    const vfxStats = this.vfx?.getStats ? this.vfx.getStats() : { scorchCount: 0, particleCount: 0, frameRibbonCount: 0 };
+    const vfxStats = this.vfx?.getStats ? this.vfx.getStats() : {
+      scorchCount: 0,
+      craterCount: 0,
+      heavyCraterCount: 0,
+      minCraterYOffset: 0,
+      maxCraterYOffset: 0,
+      lastScorchQuads: 0,
+      lastCrater: null,
+      particleCount: 0,
+      frameRibbonCount: 0
+    };
     const activeBlastFlashes = (this._blastFlashes || []).filter((f) => f.elapsed >= 0 && f.elapsed < f.durationMs).length;
     return {
       scorchCount: vfxStats.scorchCount,
+      craterCount: vfxStats.craterCount || 0,
+      heavyCraterCount: vfxStats.heavyCraterCount || 0,
+      minCraterYOffset: vfxStats.minCraterYOffset || 0,
+      maxCraterYOffset: vfxStats.maxCraterYOffset || 0,
+      lastScorchQuads: vfxStats.lastScorchQuads || 0,
+      lastCrater: vfxStats.lastCrater || null,
       particleCount: vfxStats.particleCount,
       smolderingWrecks: (this._smolderingWrecks || []).length,
       activeBlastFlashes,
@@ -2441,6 +2457,74 @@ export class Renderer3D {
       ? this._unitFacingYaw.get(unit.uid)
       : this._computeFrontlineYaw(state, unit);
 
+    if (opts.isSwap) {
+      const p0 = pts[0];
+      const p1 = pts[pts.length - 1];
+      const [rawSx, rawSy, rawSz] = tileToWorld3D(p0.x, p0.y, state ? getElevation(state, p0.x, p0.y) : 0);
+      const [rawEx, rawEy, rawEz] = tileToWorld3D(p1.x, p1.y, state ? getElevation(state, p1.x, p1.y) : 0);
+      let startWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(rawSx, rawSz) : rawSy;
+      let endWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(rawEx, rawEz) : rawEy;
+      const t0 = state?.grid?.[p0.y]?.[p0.x];
+      const t1 = state?.grid?.[p1.y]?.[p1.x];
+      let hasBuildingEndpoint = false;
+      if (!isVeh && !isAir && t0 && (t0.type === 'building' || t0.type === 'urban_block')) {
+        const a0 = getBuildingGarrisonAnchor3D(t0, p0.x, p0.y, state?.scenarioId);
+        startWy = rawSy + Math.max(1.25, a0?.y || 1.65);
+        hasBuildingEndpoint = true;
+      }
+      if (!isVeh && !isAir && t1 && (t1.type === 'building' || t1.type === 'urban_block')) {
+        const a1 = getBuildingGarrisonAnchor3D(t1, p1.x, p1.y, state?.scenarioId);
+        endWy = rawEy + Math.max(1.25, a1?.y || 1.65);
+        hasBuildingEndpoint = true;
+      }
+      const dxW = rawEx - rawSx;
+      const dzW = rawEz - rawSz;
+      const lenW = Math.hypot(dxW, dzW) || 1;
+      const perpX = -dzW / lenW;
+      const perpZ = dxW / lenW;
+      const swapTravelYaw = Math.atan2(-dzW, dxW);
+      const swapDurationMs = isVeh ? 620 : 520;
+      const swapLaneSign = opts.swapLaneSign === -1 ? -1 : 1;
+      const swapAmp = isVeh ? 0.34 : 0.26;
+      this._unitMarches.set(unit.uid, {
+        path: pts,
+        typeId: tid,
+        isSwap: true,
+        swapLaneSign,
+        swapAmp,
+        hasBuildingEndpoint,
+        startWx: rawSx,
+        startWy,
+        startWz: rawSz,
+        endWx: rawEx,
+        endWy,
+        endWz: rawEz,
+        perpX,
+        perpZ,
+        swapTravelYaw,
+        segIdx: 0,
+        segT: 0,
+        elapsed: 0,
+        durationMs: swapDurationMs,
+        speed,
+        isVeh,
+        chassis,
+        curYaw: initYaw,
+        curWx: rawSx,
+        curWy: startWy,
+        curWz: rawSz,
+        pivotPause: 0,
+        brakeSettle: 0,
+        exhaustAccum: 0,
+        debrisAccum: 0,
+        blackDieselFired: false,
+        breachFired: false,
+        trenchDustFired: false,
+        storyPlan: null
+      });
+      return { plan: null, trigger: { triggerCam: false, reason: 'swap', radioKey: null }, durationMs: swapDurationMs };
+    }
+
     const storyPlan = !isAir && state
       ? buildCoverHuggingSpline(state, pts, unit, {
           chassis,
@@ -3214,7 +3298,7 @@ export class Renderer3D {
       cam.cookoffPulseAccum = (cam.cookoffPulseAccum || 0) + dtMs;
       if (!cam.jammed && cam.killed && cam.isVehicleTarget && this.vfx && cam.cookoffPulseAccum >= 380) {
         cam.cookoffPulseAccum = 0;
-        this.vfx.spawnExplosion(tx0, ty0 + 0.35, tz0, 0.95, true);
+        this.vfx.spawnExplosion(tx0, ty0 + 0.35, tz0, 0.95, true, { skipScorch: true });
       }
 
       const bdaSec = Math.max(0, (t - staticEndMs) * 0.001);
@@ -3790,6 +3874,8 @@ export class Renderer3D {
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
     const hBlk = uiState.hoverBlockedTile || null;
     const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
+    const hSwap = uiState.hoverSwapTarget || null;
+    const hSwapSig = hSwap ? `${hSwap.x},${hSwap.y}:${hSwap.unitId}` : '';
     const recRecTile = !isHqMode && uiState.recommendedReconTile ? uiState.recommendedReconTile : null;
     const recRecSig = recRecTile ? `${recRecTile.x},${recRecTile.y}` : '';
     let fogOpenCnt = 0;
@@ -3802,7 +3888,7 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -4508,6 +4594,9 @@ export class Renderer3D {
       const hovTileObj = state.grid?.[hov.y]?.[hov.x];
       const hasSelPlayer = Boolean(sel && sel.alive && sel.team === 'player');
       const isSelfTile = Boolean(hasSelPlayer && sel.x === hov.x && sel.y === hov.y);
+      const isHovSwap = Boolean(
+        hasSelPlayer && !isHqMode && uiState.hoverSwapTarget && uiState.hoverSwapTarget.x === hov.x && uiState.hoverSwapTarget.y === hov.y
+      );
       const isHovBlocked = Boolean(hBlk && hBlk.kind !== 'ally_occupied' && hBlk.x === hov.x && hBlk.y === hov.y);
       const isHovAttack = Boolean(
         hasSelPlayer && !isHqMode && (
@@ -4540,22 +4629,29 @@ export class Renderer3D {
       );
       const hoverKind = isHqMode
         ? 'hq'
-        : isHovBlocked
-          ? 'blocked'
-          : isHovAttack
-            ? 'attack'
-            : isHovCover
-              ? 'cover'
-              : isHovMove
-                ? 'move'
-                : (hasSelPlayer && !isSelfTile)
-                  ? 'unreachable'
-                  : 'neutral';
+        : isHovSwap
+          ? 'swap'
+          : isHovBlocked
+            ? 'blocked'
+            : isHovAttack
+              ? 'attack'
+              : isHovCover
+                ? 'cover'
+                : isHovMove
+                  ? 'move'
+                  : (hasSelPlayer && !isSelfTile)
+                    ? 'unreachable'
+                    : 'neutral';
       this._lastHoverFeedback = { x: hov.x, y: hov.y, kind: hoverKind };
 
       if (hoverKind === 'hq') {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+      } else if (hoverKind === 'swap') {
+        // High-contrast turquoise outer ring + warm gold inner rotation ring (0 new shaders/samplers)
+        const hy = this._surfaceY(state, wx, wz, 0.044);
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.92, 0.86], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
+        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.008, wz, S * 0.68, [1.0, 0.82, 0.22], 1, 0.08, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
       } else if (hoverKind === 'blocked') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.98, 0.16, 0.20], 1, 0.24, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
@@ -5142,9 +5238,15 @@ export class Renderer3D {
       } else {
         // EXACT MILLISECOND OF CONTACT -> Detonation fireball, flying debris & PERMANENT smoldering charred wreck!
         const [gx, gy, gz] = tileToWorld3D(g.x, g.y, getElevation(state, g.x, g.y));
+        const gGroundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(gx, gz) : gy;
+        const gTile = state?.grid?.[g.y]?.[g.x];
+        const gOnRoad = Boolean(gTile && (gTile.type === 'road' || gTile.type === 'bridge' || gTile.type === 'pontoon'));
         if (this.vfx) {
           const cookoff = Boolean(g.killed && (g.typeId === 'tnk' || g.typeId === 'apc' || g.typeId === 'ifv'));
-          this.vfx.spawnExplosion(gx, gy + 0.55, gz, g.killed ? 1.50 : 1.05, cookoff);
+          this.vfx.spawnExplosion(gx, gGroundY, gz, g.killed ? 1.50 : 1.05, cookoff, {
+            onRoad: gOnRoad,
+            heavy: Boolean(g.killed || cookoff)
+          });
         }
         if (g.killed) {
           const gDefW = UNIT_TYPES[g.typeId];
@@ -5246,7 +5348,44 @@ export class Renderer3D {
         const mt = march.elapsed * 0.001;
         const mType = march.typeId || u.typeId;
 
-        if (march.storyPlan && march.storyPlan.valid) {
+        if (march.isSwap) {
+          // Smooth zero-alloc dual shoulder-pass swap arc (SquadCam-compatible, no 1-frame teleport)
+          const fullU = clamp(march.elapsed / Math.max(1, march.durationMs || 540), 0, 1);
+          const ease = fullU * fullU * (3 - 2 * fullU);
+          const side = Math.sin(fullU * Math.PI) * (march.swapAmp || 0.28) * (march.swapLaneSign || 1);
+          wx = march.startWx + (march.endWx - march.startWx) * ease + (march.perpX || 0) * side;
+          wz = march.startWz + (march.endWz - march.startWz) * ease + (march.perpZ || 0) * side;
+          if (!march.hasBuildingEndpoint && typeof this._sampleGroundY === 'function') {
+            wy = this._sampleGroundY(wx, wz);
+          } else {
+            wy = march.startWy + (march.endWy - march.startWy) * ease;
+          }
+          let dYaw = (march.swapTravelYaw ?? march.curYaw ?? 0) - (march.curYaw ?? 0);
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          march.curYaw = (march.curYaw ?? 0) + dYaw * clamp(dtSec * 14.0, 0, 1);
+          march.curWx = wx;
+          march.curWy = wy;
+          march.curWz = wz;
+          marchYaw = march.curYaw;
+          this._unitFacingYaw.set(u.uid, marchYaw);
+          if (march.isVeh) {
+            march.exhaustAccum += dtMs;
+            if (march.exhaustAccum >= 110 && this.vfx) {
+              march.exhaustAccum = 0;
+              this.vfx.spawnDieselExhaust(
+                wx - Math.cos(marchYaw) * 0.78,
+                wy + 0.36,
+                wz + Math.sin(marchYaw) * 0.78,
+                Math.cos(marchYaw),
+                -Math.sin(marchYaw)
+              );
+            }
+          }
+          if (fullU >= 1.0) {
+            this._unitMarches.delete(u.uid);
+          }
+        } else if (march.storyPlan && march.storyPlan.valid) {
           // ── Block 1: Cover-Hugging Spline + Bounding Overwatch + Breach / Corner-Pieing ──
           const fullU = clamp(march.elapsed / Math.max(1, march.durationMs || 1400), 0, 1);
           if (march.chassis === 'foot') {
@@ -6066,7 +6205,9 @@ export class Renderer3D {
         // Persistent slow smoldering smoke column + crater scorch mark under destroyed vehicle husk
         if (this.vfx) {
           if (ageMs < 200) {
-            this.vfx.addGroundScorch(wwx, wwy, wwz, 1.25, { crater: true });
+            const wTile = state?.grid?.[w.y]?.[w.x];
+            const wOnRoad = Boolean(wTile && (wTile.type === 'road' || wTile.type === 'bridge' || wTile.type === 'pontoon'));
+            this.vfx.addGroundScorch(wwx, wwy, wwz, 1.35, { crater: true, heavy: true, onRoad: wOnRoad });
           }
           if (emitWreckSmoke) {
             this.vfx.spawnWreckSmolderPuff(wwx, wwy, wwz, timeSec * 1.35 + wi);
@@ -7748,12 +7889,19 @@ export class Renderer3D {
         }
       } else if (fx.kind === 'explosion' || fx.kind === 'collapse') {
         const [cx, cy, cz] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+        const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : cy;
+        const tileAtFx = state?.grid?.[fx.gy]?.[fx.gx];
+        const onRoad = Boolean(tileAtFx && (tileAtFx.type === 'road' || tileAtFx.type === 'bridge' || tileAtFx.type === 'pontoon'));
         if (!fx.spawnedVfx && this.vfx) {
           fx.spawnedVfx = true;
           if (fx.kind === 'explosion') {
-            this.vfx.spawnExplosion(cx, cy, cz, fx.scale || 1.0, Boolean(fx.turretCookoff));
+            const fxScale = fx.scale || 1.0;
+            this.vfx.spawnExplosion(cx, groundY, cz, fxScale, Boolean(fx.turretCookoff), {
+              onRoad,
+              heavy: fxScale >= 1.22 || Boolean(fx.turretCookoff)
+            });
           } else {
-            this.vfx.spawnCollapse(cx, cy, cz, Boolean(fx.isBridge));
+            this.vfx.spawnCollapse(cx, groundY, cz, Boolean(fx.isBridge), { onRoad });
           }
         }
         // Real spinning 3D Tank Turret Pop-Off ("Танковый башнемёт") trailing ragged oily smoke!
