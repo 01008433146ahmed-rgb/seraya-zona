@@ -2867,6 +2867,7 @@ export class Renderer {
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._pendingAudioCues = [];
     this._unitSelectPulse2d = new Map();
     this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     this._reactionSpawnCount = 0;
@@ -2940,6 +2941,7 @@ export class Renderer {
     this._ambushCues = [];
     this._wrecks = [];
     this._unitRecoils = [];
+    this._pendingAudioCues = [];
     this._unitSelectPulse2d = new Map();
     this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     this._reactionSpawnCount = 0;
@@ -3611,13 +3613,29 @@ export class Renderer {
   }
 
   /**
+   * Schedule a match-scoped audio callback synchronized to render frame time.
+   * Cleared instantaneously in resetMatchVisuals() on scenario switch / restart.
+   */
+  scheduleMatchAudio(delayMs, fn) {
+    if (typeof fn !== 'function') return;
+    const d = Math.max(0, Number(delayMs) || 0);
+    if (d <= 0) {
+      fn();
+      return;
+    }
+    this._pendingAudioCues.push({ remainingMs: d, fn });
+  }
+
+  /**
    * Queue visual projectiles, explosions, rings, and floating texts from combat/turn events.
    * @param {Array<object>} events
    * @param {string} [lang='ru']
+   * @returns {{ preFireDelayMs: number, impactDelayMs: number }}
    */
   spawnCombatEvents(events, lang = 'ru') {
-    if (!Array.isArray(events)) return;
+    if (!Array.isArray(events)) return { preFireDelayMs: 0, impactDelayMs: 0 };
 
+    let maxPreFireDelayMs = 0;
     let projectileEndMs = 0;
     let lastProjFrom = null;
     let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
@@ -3632,25 +3650,54 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
+        const isAtgm = ev.spriteType === 'atg' || ev.spriteType === 'atgm';
+        const isTankOrAtgm = !isMissile && !isDrone && !isArc && (['tnk', 'atg', 'atgm'].includes(ev.spriteType) || ev.warhead === 'top_attack');
+        const isAutocannon = !isMissile && !isDrone && !isArc && !isTankOrAtgm && ['apc', 'ifv', 'aa', 'hel'].includes(ev.spriteType);
         if (ev.fromX !== undefined && ev.fromY !== undefined) {
           lastProjFrom = { x: ev.fromX, y: ev.fromY };
         }
+        const tileDist = (ev.fromX !== undefined && ev.fromY !== undefined && ev.toX !== undefined && ev.toY !== undefined)
+          ? Math.hypot(ev.toX - ev.fromX, ev.toY - ev.fromY)
+          : 3;
+        const dur = isBomberDrop
+          ? 1480
+          : isDrone
+            ? 2450
+            : isArc
+              ? Math.round(clamp(560 + tileDist * 30, 560, 820))
+              : isMissile
+                ? 560
+                : isUsv
+                  ? 480
+                  : isAtgm
+                    ? Math.round(clamp(360 + tileDist * 26, 360, 540))
+                    : Math.round(clamp(140 + tileDist * 14, 140, 220));
         const preFireDelayMs = Number(
           this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
             warhead: ev.warhead,
             spriteType: ev.spriteType,
             team: ev.team,
-            flightDurationMs: isDrone ? 2450 : undefined
+            flightDurationMs: dur
           })
         ) || 0;
-        const dur = isBomberDrop ? 1480 : isDrone ? 2450 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
+        if (preFireDelayMs > maxPreFireDelayMs) maxPreFireDelayMs = preFireDelayMs;
         projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
-        // Heavy ordnance damped camera shake: Cruise Missile (~500ms strong) & Artillery (~300ms medium)
+        const shakeDelayMs = Math.round(preFireDelayMs + dur * 0.92);
+        // Damped camera shake / micro-jolt synced strictly to shell arrival (maxDrift = 0):
+        // Cruise Missile (0.95) > Artillery (0.56) > Tank/ATGM micro-jolt (0.24) > Heavy Autocannon (0.14)
         if (isMissile) {
-          pendingHeavyShake = { intensity: 0.95, durationMs: 520, delayMs: Math.round((preFireDelayMs + dur) * 0.85) };
+          pendingHeavyShake = { intensity: 0.95, durationMs: 520, delayMs: shakeDelayMs };
         } else if (isArc || ['art', 'mrl', 'mor'].includes(ev.spriteType)) {
           if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.56) {
-            pendingHeavyShake = { intensity: 0.56, durationMs: 320, delayMs: Math.round((preFireDelayMs + dur) * 0.85) };
+            pendingHeavyShake = { intensity: 0.56, durationMs: 320, delayMs: shakeDelayMs };
+          }
+        } else if (isTankOrAtgm) {
+          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.24) {
+            pendingHeavyShake = { intensity: 0.24, durationMs: 175, delayMs: shakeDelayMs };
+          }
+        } else if (isAutocannon) {
+          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.14) {
+            pendingHeavyShake = { intensity: 0.14, durationMs: 135, delayMs: shakeDelayMs };
           }
         }
         this.animations.push({
@@ -3698,7 +3745,7 @@ export class Renderer {
       } else if (ev.type === 'explosion') {
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
-          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
           this.animations.push({
             kind: 'delayed_explosion',
@@ -3722,10 +3769,10 @@ export class Renderer {
           rep?.attackerSprite === 'fpv_fiber'
         );
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
+          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', killDelayMs);
         }
-        const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
+        const delay = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
         const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
         const hitUid = ev.unitId ?? ev.targetId ?? ev.uid ?? null;
         if (dmgVal > 0 && hitUid != null && !fpv3dActive) {
@@ -3927,6 +3974,10 @@ export class Renderer {
     if (pendingHeavyShake && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
       this.triggerCameraShake(pendingHeavyShake.intensity, pendingHeavyShake.durationMs, pendingHeavyShake.delayMs);
     }
+    return {
+      preFireDelayMs: maxPreFireDelayMs,
+      impactDelayMs: projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0
+    };
   }
 
   /**
@@ -4495,6 +4546,19 @@ export class Renderer {
         if (r.elapsed < r.duration) this._unitRecoils[rw++] = r;
       }
       this._unitRecoils.length = rw;
+    }
+    if (this._pendingAudioCues.length > 0) {
+      let aw = 0;
+      for (let i = 0; i < this._pendingAudioCues.length; i++) {
+        const cue = this._pendingAudioCues[i];
+        cue.remainingMs -= dtMs;
+        if (cue.remainingMs <= 0) {
+          try { cue.fn(); } catch {}
+        } else {
+          this._pendingAudioCues[aw++] = cue;
+        }
+      }
+      this._pendingAudioCues.length = aw;
     }
 
     const cameraMode = uiState.cameraMode || 'optic';

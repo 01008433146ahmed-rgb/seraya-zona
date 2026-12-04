@@ -5274,17 +5274,23 @@ export class GameLoop {
             }
           : null;
       this._enrichDamageEvents(events, att, tgt, meta);
-      this.renderer?.spawnCombatEvents(events, this.state.lang);
+      const aiTiming = this.renderer?.spawnCombatEvents(events, this.state.lang) || { preFireDelayMs: 0, impactDelayMs: 0 };
+      const aiShotDelay = aiTiming.preFireDelayMs || 0;
+      const aiImpactDelay = aiTiming.impactDelayMs || 0;
       for (const ev of events) {
         const evPan = this._tilePan(ev.toX ?? ev.x ?? act.toX, ev.toY ?? ev.y ?? act.toY);
         if (ev.type === 'projectile') {
           if (act.type !== 'hq') {
-            soundEngine.playShot(ev.warhead, ev.spriteType, { pan: evPan });
+            this.renderer?.scheduleMatchAudio?.(aiShotDelay, () => {
+              soundEngine.playShot(ev.warhead, ev.spriteType, { pan: evPan });
+            });
             playedShotSfx = true;
           }
         } else if (ev.type === 'explosion') {
           if (act.type !== 'hq') {
-            soundEngine.playExplosion(ev.scale || 1.2, { pan: evPan });
+            this.renderer?.scheduleMatchAudio?.(aiImpactDelay, () => {
+              soundEngine.playExplosion(ev.scale || 1.2, { pan: evPan });
+            });
             playedExplosionSfx = true;
           }
         } else if (ev.type === 'jam') {
@@ -5483,12 +5489,9 @@ export class GameLoop {
     const atkPan = this._tilePan(attacker.x, attacker.y);
     const hitPan = this._tilePan(pending.tx, pending.ty);
     const use3dPip1 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(attacker);
-    if (!use3dPip1) {
-      const sprite1 = def?.spriteType || attacker.typeId;
-      if (def?.category === 'drone' && sprite1 !== 'fpv' && sprite1 !== 'fpv_fiber' && sprite1 !== 'bmb') {
-        soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
-      }
-      soundEngine.playShot(def?.warhead || 'small_arms', sprite1, { pan: atkPan });
+    const sprite1 = def?.spriteType || attacker.typeId;
+    if (!use3dPip1 && def?.category === 'drone' && sprite1 !== 'fpv' && sprite1 !== 'fpv_fiber' && sprite1 !== 'bmb') {
+      soundEngine.playDrone(def.controlLink === 'fiber_optic', atkPan);
     }
     this._playUnitAttackRadio(attacker, defenderBefore, { ttlMs: 1100 });
 
@@ -5515,25 +5518,33 @@ export class GameLoop {
         );
       }
       this._triggerTerrainCollapses(res?.terrainChanges);
+      let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: 0 };
       if (res?.events?.length) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
         const evsToSpawn = syncedFpvLaunched1
           ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
           : res.events;
-        this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang);
+        combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang) || combatTiming1;
       }
       if (use3dPip1) {
         this._playDemo3dImpactAudio(def, res, hitPan, meta);
         if (res?.jammed) {
           this.renderer?.spawnEwJamBanner?.(pending.tx, pending.ty, this.state.lang);
         }
-      } else if (res?.events?.length) {
-        if (res.events.some((ev) => ev.type === 'explosion')) {
-          soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1, { pan: hitPan });
-        }
-        if (res.jammed) {
-          soundEngine.playEwHum(hitPan);
-          this.renderer?.spawnEwJamBanner?.(pending.tx, pending.ty, this.state.lang);
+      } else {
+        this.renderer?.scheduleMatchAudio?.(combatTiming1.preFireDelayMs || 0, () => {
+          soundEngine.playShot(def?.warhead || 'small_arms', sprite1, { pan: atkPan });
+        });
+        if (res?.events?.length) {
+          if (res.events.some((ev) => ev.type === 'explosion')) {
+            this.renderer?.scheduleMatchAudio?.(combatTiming1.impactDelayMs || 0, () => {
+              soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1, { pan: hitPan });
+            });
+          }
+          if (res.jammed) {
+            soundEngine.playEwHum(hitPan);
+            this.renderer?.spawnEwJamBanner?.(pending.tx, pending.ty, this.state.lang);
+          }
         }
       }
       if (!res?.jammed && !isFpvStrike) {
@@ -6589,12 +6600,9 @@ export class GameLoop {
           }
           const artBoost2 = applyArtifactAttackPostResolve(s, su, x, y, res);
           const use3dPip2 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(su);
-          if (!use3dPip2) {
-            const sprite2 = suDef?.spriteType || su.typeId;
-            if (suDef?.category === 'drone' && sprite2 !== 'fpv' && sprite2 !== 'fpv_fiber' && sprite2 !== 'bmb') {
-              soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
-            }
-            soundEngine.playShot(suDef.warhead, sprite2);
+          const sprite2 = suDef?.spriteType || su.typeId;
+          if (!use3dPip2 && suDef?.category === 'drone' && sprite2 !== 'fpv' && sprite2 !== 'fpv_fiber' && sprite2 !== 'bmb') {
+            soundEngine.playDrone(suDef.controlLink === 'fiber_optic');
           }
           const sessionAtShot2 = this._matchSession;
           let impactDelivered2 = false;
@@ -6607,23 +6615,31 @@ export class GameLoop {
             if (artBoost2) {
               this.renderer?.spawnFloatingText(x, y, t(lang, 'pickup.atgm_boost_float', { dmg: artBoost2.bonusDmg }), '#fb7185', 90);
             }
-            if (use3dPip2) {
-              this._playDemo3dImpactAudio(suDef, res, this._tilePan(x, y), meta);
-            } else if (res?.jammed) {
-              soundEngine.playEwHum();
-            } else {
-              soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1);
-            }
             if (syncedFpvLaunched2) {
               this.renderer?.renderer3d?.finishSyncedFpvFlights?.(x, y);
             }
             this._triggerTerrainCollapses(res?.terrainChanges);
+            let combatTiming2 = { preFireDelayMs: 0, impactDelayMs: 0 };
             if (res?.events?.length) {
               this._enrichDamageEvents(res.events, su, targetEnemy);
               const evsToSpawn2 = syncedFpvLaunched2
                 ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
                 : res.events;
-              this.renderer?.spawnCombatEvents(evsToSpawn2, lang);
+              combatTiming2 = this.renderer?.spawnCombatEvents(evsToSpawn2, lang) || combatTiming2;
+            }
+            if (use3dPip2) {
+              this._playDemo3dImpactAudio(suDef, res, this._tilePan(x, y), meta);
+            } else {
+              this.renderer?.scheduleMatchAudio?.(combatTiming2.preFireDelayMs || 0, () => {
+                soundEngine.playShot(suDef.warhead, sprite2, { pan: this._tilePan(su.x, su.y) });
+              });
+              if (res?.jammed) {
+                soundEngine.playEwHum();
+              } else {
+                this.renderer?.scheduleMatchAudio?.(combatTiming2.impactDelayMs || 0, () => {
+                  soundEngine.playExplosion((suDef?.aoe || 0) > 0 ? 1.3 : 1.1, { pan: this._tilePan(x, y) });
+                });
+              }
             }
             this.ui.updateHud(this.state, this.uiState);
           };
