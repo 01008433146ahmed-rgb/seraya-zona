@@ -3162,6 +3162,17 @@ export class UIManager {
       rstBtn.setAttribute('title', rstTitle);
       rstBtn.setAttribute('aria-label', rstTitle);
     }
+    const squadCamBtn = this._el('btn-squad-cam');
+    if (squadCamBtn) {
+      const sqLbl = this._el('btn-squad-cam-lbl');
+      const sqTitle = t(lang, 'cam3d.squad_cam_title');
+      const sqActive = Boolean(uiState.squadCamActive);
+      if (sqLbl) sqLbl.textContent = t(lang, 'cam3d.squad_cam_btn');
+      squadCamBtn.setAttribute('title', sqTitle);
+      squadCamBtn.setAttribute('aria-label', sqTitle);
+      squadCamBtn.setAttribute('aria-pressed', sqActive ? 'true' : 'false');
+      squadCamBtn.classList.toggle('active-toggle', sqActive);
+    }
 
     const camBtn = this._el('btn-cam-mode');
     const camTop = this._el('btn-cam-mode-top');
@@ -5616,6 +5627,10 @@ export class UIManager {
     this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
     this._el('btn-cam3d-cutaway')?.addEventListener('click', () => this.handlers.onCycleCutaway3D?.());
     this._el('btn-cam3d-squad')?.addEventListener('click', () => this.handlers.onToggleSquadEye3D?.());
+    this._el('btn-squad-cam')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleSquadCam?.();
+    });
     this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 
     this._el('btn-help')?.addEventListener('click', () => {

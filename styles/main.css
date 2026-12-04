@@ -11243,6 +11243,31 @@ button, select {
   color: #fef08a;
 }
 
+.map-cam-squad-btn {
+  padding: 0 8px;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.map-cam-squad-btn .map-cam-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.map-cam-squad-btn .map-cam-hk,
+.map-cam-squad-btn svg {
+  pointer-events: none;
+}
+
+.map-cam-squad-btn.active-toggle {
+  border-color: rgba(56, 189, 248, 0.92);
+  background: linear-gradient(135deg, rgba(14, 74, 110, 0.96), rgba(30, 58, 138, 0.92));
+  color: #e0f2fe;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.36);
+}
+
 .map-cam-hk {
   font-size: 9.5px;
   font-weight: 800;

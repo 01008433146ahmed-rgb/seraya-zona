@@ -3612,6 +3612,26 @@ export class Renderer {
     this.renderer3d?.triggerCameraShake?.(intensity, durationMs, delayMs);
   }
 
+  setSquadCamAutoExitHandler(fn) {
+    this.renderer3d?.setSquadCamAutoExitHandler?.(fn);
+  }
+
+  enterSquadCam(state, unitId = null, uiState = null) {
+    return this.renderer3d?.enterSquadCam?.(state, unitId, uiState) || false;
+  }
+
+  exitSquadCam(immediate = false) {
+    return this.renderer3d?.exitSquadCam?.(immediate) || false;
+  }
+
+  isSquadCamActive() {
+    return this.renderer3d?.isSquadCamActive?.() || false;
+  }
+
+  getSquadCamTelemetry() {
+    return this.renderer3d?.getSquadCamTelemetry?.() || { active: false, engaged: false, phase: 'off', unitId: null };
+  }
+
   /**
    * Schedule a match-scoped audio callback synchronized to render frame time.
    * Cleared instantaneously in resetMatchVisuals() on scenario switch / restart.
