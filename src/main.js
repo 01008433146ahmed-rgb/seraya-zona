@@ -3896,6 +3896,7 @@ export class GameLoop {
       !s.scenario?.isTutorial &&
       !s.scenario?.isPuzzle &&
       s.scenarioId !== 'training_ground' &&
+      s.scenarioId !== 'bakhmut_polygon' &&
       !this._isOnboardingDone()
     );
     this.uiState.onboarding = eligible

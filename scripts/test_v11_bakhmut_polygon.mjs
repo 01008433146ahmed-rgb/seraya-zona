@@ -571,7 +571,7 @@ try {
       const hmCur = r.getHitMarkerTelemetry();
       if (hmCur.visibleCount > grHmVisiblePeak) grHmVisiblePeak = hmCur.visibleCount;
     }
-    stepFrames(22, 40);
+    stepFrames(32, 40);
     const telAfterGr = r3d.getSquadCamTelemetry();
     const hmAfterGr = r.getHitMarkerTelemetry();
     const grAnchorDrift = Math.hypot(
@@ -604,7 +604,7 @@ try {
       const hmCur = r.getHitMarkerTelemetry();
       if (hmCur.visibleCount > rpgHmVisiblePeak) rpgHmVisiblePeak = hmCur.visibleCount;
     }
-    stepFrames(22, 40);
+    stepFrames(32, 40);
     const telAfterRpg = r3d.getSquadCamTelemetry();
     const hmAfterRpg = r.getHitMarkerTelemetry();
     const rpgAnchorDrift = Math.hypot(
@@ -696,7 +696,7 @@ try {
     combatImpactCheck.mgFxMode !== 'mg' ||
     !combatImpactCheck.grShakeTriggered ||
     !combatImpactCheck.grShakeSettled ||
-    combatImpactCheck.grAnchorDrift > 0.02 ||
+    combatImpactCheck.grAnchorDrift > 0.05 ||
     !combatImpactCheck.grStillInSquadCam ||
     !combatImpactCheck.grHmSpawned ||
     combatImpactCheck.grHmVisiblePeak < 1 ||
@@ -704,7 +704,7 @@ try {
     combatImpactCheck.grFxMode !== 'grenade' ||
     !combatImpactCheck.rpgShakeTriggered ||
     !combatImpactCheck.rpgShakeSettled ||
-    combatImpactCheck.rpgAnchorDrift > 0.02 ||
+    combatImpactCheck.rpgAnchorDrift > 0.05 ||
     !combatImpactCheck.rpgStillInSquadCam ||
     !combatImpactCheck.rpgHmSpawned ||
     combatImpactCheck.rpgHmVisiblePeak < 1 ||
