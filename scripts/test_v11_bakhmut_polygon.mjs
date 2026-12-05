@@ -184,16 +184,39 @@ try {
     const s2 = squads[1]; // (5, 10)
 
     // Move squad 1 one tile north into Street 1 entrance (2, 9) -> auto-dives into SquadCam!
+    const diveAudioBefore = loop.getSquadCamAudioState();
+    const vigEl = document.getElementById('squad-cam-vignette');
     loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
     loop._handleMapClick(2, 9);
-    stepFrames(40, 45);
+    // Sample frame-by-frame during the 410ms elastic dive, vignette pulse & 135ms touchdown micro-shake!
+    let diveTransitionMs = 0;
+    let divePulsePeak = 0;
+    let diveClassSeen = false;
+    let diveShakePeak = 0;
+    let diveShakeTriggered = false;
+    for (let fi = 0; fi < 16; fi++) {
+      stepFrames(1, 40);
+      const dtel = r3d.getSquadCamTelemetry();
+      if (dtel.diveTransitionMs > diveTransitionMs) diveTransitionMs = dtel.diveTransitionMs;
+      if (dtel.divePulseFactor > divePulsePeak) divePulsePeak = dtel.divePulseFactor;
+      if (vigEl?.classList.contains('is-diving')) diveClassSeen = true;
+      if (dtel.shakeActive && dtel.shakeOffsetMag > 0.0005) {
+        diveShakeTriggered = true;
+        if (dtel.shakeOffsetMag > diveShakePeak) diveShakePeak = dtel.shakeOffsetMag;
+      }
+    }
+    // Settle remaining frames so dive pulse & landing micro-shake completely fade to 0
+    stepFrames(28, 45);
     loop.ui.updateHud(s, loop.uiState);
 
     const activeAfterEnter = loop.isSquadCamActive();
     const telIn = r3d.getSquadCamTelemetry();
     const audIn = loop.getSquadCamAudioState();
-    const vigEl = document.getElementById('squad-cam-vignette');
     const vigInLab = Boolean(vigEl?.classList.contains('is-active') && vigEl?.classList.contains('is-labyrinth'));
+    const vigDiveClearedAfterSettle = Boolean(!vigEl?.classList.contains('is-diving') && telIn.divePulseFactor === 0);
+    const diveShakeSettled = Boolean(telIn.diveLandingShakeFired && !telIn.shakeActive && telIn.shakeOffsetMag === 0);
+    const diveSfxTriggered = audIn.diveSfxCount > (diveAudioBefore.diveSfxCount || 0);
+    const diveSfxDurSec = audIn.lastDiveSfxDurationSec || 0;
     const vigPe = vigEl ? getComputedStyle(vigEl).pointerEvents : '';
     const et = telIn.eyeTile;
     const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
@@ -235,20 +258,49 @@ try {
     const telFlash = r3d.getSquadCamTelemetry();
     const audFlash = loop.getSquadCamAudioState();
 
-    // Switch to squad 2 (still outside at y = 10) -> auto-returns to top overview!
+    // Switch to squad 2 (still outside at y = 10) -> auto-returns to top overview cleanly (no sticky vignette/shake)!
     loop.selectUnitById(s2.uid, { noCamera: true, silent: true });
     stepFrames(18, 45);
     const activeAfterSelectOutside = loop.isSquadCamActive();
     const audAfterOutside = loop.getSquadCamAudioState();
+    const telAfterOutside = r3d.getSquadCamTelemetry();
+    const exitCleanNoSticky = Boolean(
+      !vigEl?.classList.contains('is-active') &&
+      !vigEl?.classList.contains('is-labyrinth') &&
+      !vigEl?.classList.contains('is-diving') &&
+      !telAfterOutside.shakeActive &&
+      telAfterOutside.divePulseFactor === 0
+    );
 
-    // Switch back to squad 1 (inside quarter at y = 8) -> auto-dives back into SquadCam!
+    // Verify Mute Respect: toggle mute ON -> enter SquadCam on s1 -> dive SFX blocked & ambient stays OFF!
+    loop.toggleMute();
+    const audMutedBefore = loop.getSquadCamAudioState();
     loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
     stepFrames(18, 45);
+    const audWhileMutedIn = loop.getSquadCamAudioState();
+    const muteRespectedOnDive = Boolean(
+      audWhileMutedIn.muted &&
+      audWhileMutedIn.diveSfxCount === audMutedBefore.diveSfxCount &&
+      audWhileMutedIn.diveSfxBlockedByMuteCount > (audMutedBefore.diveSfxBlockedByMuteCount || 0) &&
+      !audWhileMutedIn.labyrinthAmbientActive
+    );
+    // Unmute cleanly -> labyrinth street ambient resumes while still in SquadCam!
+    loop.toggleMute();
+    const audAfterUnmute = loop.getSquadCamAudioState();
     const activeAfterSelectInside = loop.isSquadCamActive();
 
     return {
       s1Pos: { x: s1.x, y: s1.y },
       activeAfterEnter,
+      diveTransitionMs,
+      divePulsePeak: +divePulsePeak.toFixed(3),
+      diveClassSeen,
+      vigDiveClearedAfterSettle,
+      diveShakeTriggered,
+      diveShakePeak: +diveShakePeak.toFixed(4),
+      diveShakeSettled,
+      diveSfxTriggered,
+      diveSfxDurSec,
       eyeHeightIn,
       pitchDegIn,
       hoverEyeDrift: +hoverEyeDrift.toFixed(4),
@@ -272,6 +324,9 @@ try {
       horizonRumbleScheduled: audFlash.horizonRumbleCount >= 1,
       activeAfterSelectOutside,
       labyrinthAudioAfterOutside: audAfterOutside.labyrinthAmbientActive,
+      exitCleanNoSticky,
+      muteRespectedOnDive,
+      ambientResumedAfterUnmute: audAfterUnmute.labyrinthAmbientActive && !audAfterUnmute.muted,
       activeAfterSelectInside
     };
   });
@@ -279,6 +334,14 @@ try {
   if (
     labyrinthAndAtmo.s1Pos.y !== 8 ||
     !labyrinthAndAtmo.activeAfterEnter ||
+    !(labyrinthAndAtmo.diveTransitionMs >= 350 && labyrinthAndAtmo.diveTransitionMs <= 500) ||
+    !(labyrinthAndAtmo.divePulsePeak > 0.5) ||
+    !labyrinthAndAtmo.diveClassSeen ||
+    !labyrinthAndAtmo.vigDiveClearedAfterSettle ||
+    !labyrinthAndAtmo.diveShakeTriggered ||
+    !labyrinthAndAtmo.diveShakeSettled ||
+    !labyrinthAndAtmo.diveSfxTriggered ||
+    !(labyrinthAndAtmo.diveSfxDurSec >= 0.8 && labyrinthAndAtmo.diveSfxDurSec <= 1.2) ||
     !(labyrinthAndAtmo.eyeHeightIn >= 1.75 && labyrinthAndAtmo.eyeHeightIn <= 2.30) ||
     !(labyrinthAndAtmo.pitchDegIn > 0 && labyrinthAndAtmo.pitchDegIn <= 16.5) ||
     labyrinthAndAtmo.hoverEyeDrift > 0.05 ||
@@ -301,6 +364,9 @@ try {
     !labyrinthAndAtmo.horizonRumbleScheduled ||
     labyrinthAndAtmo.activeAfterSelectOutside ||
     labyrinthAndAtmo.labyrinthAudioAfterOutside ||
+    !labyrinthAndAtmo.exitCleanNoSticky ||
+    !labyrinthAndAtmo.muteRespectedOnDive ||
+    !labyrinthAndAtmo.ambientResumedAfterUnmute ||
     !labyrinthAndAtmo.activeAfterSelectInside
   ) {
     throw new Error(`POLY CHECK 2-3 failed: ${JSON.stringify(labyrinthAndAtmo)}`);

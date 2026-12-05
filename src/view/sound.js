@@ -736,8 +736,19 @@ export class SoundEngine {
     }
     if (this.muted) {
       this.stopCamAudio();
-    } else if (this._ambientActive && this._ambientNodes.size === 0) {
-      this._spawnAmbientLayers(this._ambientWeather);
+      this.stopDiveSfx();
+      if (this._labyrinthAmbientActive) {
+        this._labyrinthAmbientActive = false;
+        this._stopBucket(this._labyrinthNodes);
+        this._labyrinthGain = null;
+      }
+    } else {
+      if (this._ambientActive && this._ambientNodes.size === 0) {
+        this._spawnAmbientLayers(this._ambientWeather);
+      }
+      if (this._labyrinthAmbientWanted && !this._labyrinthAmbientActive) {
+        this.setLabyrinthAmbient(true, false);
+      }
     }
     return this.audioMode;
   }
@@ -972,15 +983,134 @@ export class SoundEngine {
   }
 
   /**
+   * Procedural eerie immersion-dive transition SFX (~1.05s, 100% Web Audio API, cdnHits=0):
+   *  - Low sub-hum drop (86 Hz -> 54 Hz)
+   *  - Muffled metallic / subterranean dissonant resonance (214 Hz + 337 Hz through resonant BPF)
+   *  - Filtered ashen-air downward whoosh
+   * Strictly respects mute/audioMode and handles headless/locked AudioContext without console errors.
+   */
+  playSquadCamDiveSfx() {
+    if (!this._diveSfxNodes) this._diveSfxNodes = new Set();
+    if (this.muted || this.audioMode === 'off') {
+      this._diveSfxBlockedByMuteCount = (this._diveSfxBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.masterGain || ctx.destination;
+      // Cut any overlapping previous dive tail cleanly
+      this._stopBucket(this._diveSfxNodes);
+
+      // Master dive envelope (~1.08s smooth ominous decay)
+      const diveBus = ctx.createGain();
+      diveBus.gain.setValueAtTime(0.0001, now);
+      diveBus.gain.linearRampToValueAtTime(0.28, now + 0.065);
+      diveBus.gain.exponentialRampToValueAtTime(0.0001, now + 1.08);
+      diveBus.connect(out);
+
+      // Layer A: Low sub-hum (86 Hz -> 54 Hz, 50-90 Hz ominous drop)
+      const subLpf = ctx.createBiquadFilter();
+      subLpf.type = 'lowpass';
+      subLpf.frequency.setValueAtTime(165, now);
+      subLpf.frequency.exponentialRampToValueAtTime(92, now + 1.02);
+      subLpf.connect(diveBus);
+
+      const subOsc = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(86, now);
+      subOsc.frequency.exponentialRampToValueAtTime(54, now + 0.96);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.68, now);
+      subOsc.connect(subGain).connect(subLpf);
+      subOsc.start(now);
+      subOsc.stop(now + 1.10);
+
+      const subHarm = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      subHarm.type = 'triangle';
+      subHarm.frequency.setValueAtTime(72, now);
+      subHarm.frequency.exponentialRampToValueAtTime(51, now + 0.92);
+      const subHarmG = ctx.createGain();
+      subHarmG.gain.setValueAtTime(0.24, now);
+      subHarm.connect(subHarmG).connect(subLpf);
+      subHarm.start(now);
+      subHarm.stop(now + 1.08);
+
+      // Layer B: Muffled metallic / subterranean resonance (detuned ominous partials)
+      const metalBp = ctx.createBiquadFilter();
+      metalBp.type = 'bandpass';
+      metalBp.frequency.setValueAtTime(320, now);
+      metalBp.frequency.exponentialRampToValueAtTime(185, now + 1.04);
+      metalBp.Q.setValueAtTime(5.5, now);
+      const metalGain = ctx.createGain();
+      metalGain.gain.setValueAtTime(0.0001, now);
+      metalGain.gain.linearRampToValueAtTime(0.22, now + 0.14);
+      metalGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.08);
+      metalBp.connect(metalGain).connect(diveBus);
+
+      const m1 = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      m1.type = 'sine';
+      m1.frequency.setValueAtTime(214, now);
+      m1.frequency.exponentialRampToValueAtTime(178, now + 1.04);
+      m1.connect(metalBp);
+      m1.start(now);
+      m1.stop(now + 1.10);
+
+      const m2 = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      m2.type = 'triangle';
+      m2.frequency.setValueAtTime(337, now);
+      m2.frequency.exponentialRampToValueAtTime(292, now + 1.04);
+      const m2G = ctx.createGain();
+      m2G.gain.setValueAtTime(0.42, now);
+      m2.connect(m2G).connect(metalBp);
+      m2.start(now);
+      m2.stop(now + 1.10);
+
+      // Layer C: Filtered ashen-air downward plunge whoosh (~0.44s)
+      if (this.noiseBuffer) {
+        const wSrc = this._track(ctx.createBufferSource(), this._diveSfxNodes);
+        wSrc.buffer = this.noiseBuffer;
+        const wBp = ctx.createBiquadFilter();
+        wBp.type = 'bandpass';
+        wBp.frequency.setValueAtTime(920, now);
+        wBp.frequency.exponentialRampToValueAtTime(220, now + 0.42);
+        wBp.Q.setValueAtTime(1.8, now);
+        const wEnv = ctx.createGain();
+        wEnv.gain.setValueAtTime(0.0001, now);
+        wEnv.gain.linearRampToValueAtTime(0.32, now + 0.055);
+        wEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        wSrc.connect(wBp).connect(wEnv).connect(diveBus);
+        wSrc.start(now);
+        wSrc.stop(now + 0.48);
+      }
+
+      this._diveSfxCount = (this._diveSfxCount || 0) + 1;
+      this._lastDiveSfxDurationSec = 1.08;
+      return true;
+    } catch {
+      // Never throw or spam errors in headless/locked AudioContext environments
+      return false;
+    }
+  }
+
+  stopDiveSfx() {
+    if (this._diveSfxNodes) {
+      this._stopBucket(this._diveSfxNodes);
+    }
+  }
+
+  /**
    * Procedural Silent Hill / urban labyrinth tense ambient:
-   * low ominous sub-drone (46 Hz + 69 Hz) + muffled concrete-alley wind swept by a slow LFO.
+   * low ominous sub-drone (46 Hz + 69 Hz) + muffled concrete-alley wind & ashen breeze swept by a slow LFO.
    * Smoothly fades in inside urban quarter SquadCam and fades out on top overview / menu / resetMatch.
    */
   setLabyrinthAmbient(active, immediate = false) {
     const on = Boolean(active);
-    this._labyrinthAmbientActive = on;
+    this._labyrinthAmbientWanted = on;
     if (!this._labyrinthNodes) this._labyrinthNodes = new Set();
     if (!on) {
+      this._labyrinthAmbientActive = false;
       if (this._labyrinthGain && this.ctx) {
         try {
           const now = this.ctx.currentTime || 0;
@@ -1002,7 +1132,11 @@ export class SoundEngine {
       }
       return this.getSquadCamAudioState();
     }
-    if (this.muted || this.audioMode === 'off') return this.getSquadCamAudioState();
+    if (this.muted || this.audioMode === 'off') {
+      this._labyrinthAmbientActive = false;
+      return this.getSquadCamAudioState();
+    }
+    this._labyrinthAmbientActive = true;
     const ctx = this._ensureReady();
     if (!ctx) return this.getSquadCamAudioState();
     const now = ctx.currentTime || 0;
@@ -1057,6 +1191,19 @@ export class SoundEngine {
           wGain.gain.setValueAtTime(0.24, now);
           wSrc.connect(wBp).connect(wGain).connect(bus);
           wSrc.start(now);
+
+          // Soft high-muffled ash breeze texture (zero external audio files)
+          const ashSrc = this._track(ctx.createBufferSource(), this._labyrinthNodes);
+          ashSrc.buffer = this.noiseBuffer;
+          ashSrc.loop = true;
+          const ashBp = ctx.createBiquadFilter();
+          ashBp.type = 'bandpass';
+          ashBp.frequency.setValueAtTime(680, now);
+          ashBp.Q.setValueAtTime(1.4, now);
+          const ashGain = ctx.createGain();
+          ashGain.gain.setValueAtTime(0.075, now);
+          ashSrc.connect(ashBp).connect(ashGain).connect(bus);
+          ashSrc.start(now);
         }
       }
       this._labyrinthGain.gain.cancelScheduledValues?.(now);
@@ -1192,7 +1339,12 @@ export class SoundEngine {
       ambientGainScale: this._squadCamAmbientGainScale ?? 1.0,
       nodeReady: Boolean(this._squadAmbientLpf),
       labyrinthAmbientActive: Boolean(this._labyrinthAmbientActive),
-      horizonRumbleCount: this._horizonRumbleCount || 0
+      labyrinthAmbientWanted: Boolean(this._labyrinthAmbientWanted),
+      horizonRumbleCount: this._horizonRumbleCount || 0,
+      diveSfxCount: this._diveSfxCount || 0,
+      diveSfxBlockedByMuteCount: this._diveSfxBlockedByMuteCount || 0,
+      lastDiveSfxDurationSec: this._lastDiveSfxDurationSec || 0,
+      muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }
 
@@ -1204,6 +1356,7 @@ export class SoundEngine {
     for (const id of this._timers) clearTimeout(id);
     this._timers.clear();
     this._stopBucket(this._sfxNodes);
+    this.stopDiveSfx();
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
   }
@@ -1217,6 +1370,7 @@ export class SoundEngine {
     this._sfxCooldowns.clear();
     this.stopRadioVoice();
     this.stopCamAudio();
+    this.stopDiveSfx();
     this._stopBucket(this._sfxNodes);
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);

@@ -12504,6 +12504,23 @@ button, select {
 }
 
 /* Deepened Silent Hill labyrinth periphery vignette inside urban quarters (strictly non-blocking) */
+#squad-cam-vignette::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  opacity: var(--dive-pulse, 0);
+  background: radial-gradient(
+    ellipse 58% 52% at 50% 48%,
+    rgba(6, 10, 15, 0) 24%,
+    rgba(9, 13, 19, 0.52) 64%,
+    rgba(2, 5, 10, 0.92) 100%
+  );
+  transition: opacity 0.08s linear;
+}
+#squad-cam-vignette:not(.is-diving)::after {
+  opacity: 0;
+}
 #squad-cam-vignette.is-active.is-labyrinth {
   opacity: 1;
   background: radial-gradient(
