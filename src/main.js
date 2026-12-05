@@ -258,6 +258,7 @@ export class GameLoop {
       spotterTarget: null,
       trophyChargeUnitIds: new Set(),
       pois: [],
+      unitVeterancy: new Map(),
       immersionCamMode: (() => {
         try { return typeof localStorage !== 'undefined' && localStorage.getItem('gz_immersion_cam_v1') === '1'; } catch { return false; }
       })(),
@@ -2978,6 +2979,14 @@ export class GameLoop {
         item.spotterDesignated = true;
         item.spotterBonusDmg = spotBonus;
       }
+      if (su && su.team === 'player') {
+        const guardBonus = this._computeGuardDamageBonus(su.uid, item.expectedDamage);
+        if (guardBonus > 0) {
+          item.expectedDamage = (Number(item.expectedDamage) || 0) + guardBonus;
+          item.guardBoosted = true;
+          item.guardBonusDmg = guardBonus;
+        }
+      }
       const defU = item.unitId != null ? getUnitById(state, item.unitId) : getUnitAt(state, item.x, item.y);
       if (defU) {
         item.isLethal = item.expectedDamage >= (defU.hp || 0);
@@ -2996,11 +3005,154 @@ export class GameLoop {
     this.uiState.spotterTarget = null;
     this.uiState.trophyChargeUnitIds = new Set();
     this.uiState.pois = [];
+    this.uiState.unitVeterancy = new Map();
     this._lastStreetOverwatchIntercept = null;
     this._lastPoiSearchResult = null;
+    this._lastRankUpEvent = null;
+    this._lastCoverMitigation = null;
     if (this.renderer?.canvas) {
       this.renderer.canvas.style.cursor = '';
     }
+  }
+
+  /**
+   * Шаг 3 Node 1 — 4-rank Veterancy & Perks (strictly controller/presentation layer, zero edits to src/core/).
+   * Ranks: 0 recruit (0 XP), 1 seasoned (100 XP), 2 veteran (220 XP), 3 guard (360 XP).
+   */
+  _computeVeterancyRank(xp) {
+    const v = Math.max(0, Math.round(Number(xp) || 0));
+    if (v >= 360) return { rank: 3, id: 'guard', nameKey: 'vet.rank_3', perks: ['resilience', 'agility', 'stealth', 'guard'] };
+    if (v >= 220) return { rank: 2, id: 'veteran', nameKey: 'vet.rank_2', perks: ['resilience', 'agility', 'stealth'] };
+    if (v >= 100) return { rank: 1, id: 'seasoned', nameKey: 'vet.rank_1', perks: ['resilience'] };
+    return { rank: 0, id: 'recruit', nameKey: 'vet.rank_0', perks: [] };
+  }
+
+  getUnitVeterancy(uid) {
+    const map = this.uiState?.unitVeterancy;
+    const existing = map?.get?.(uid);
+    if (existing) return existing;
+    return { xp: 0, rank: 0, id: 'recruit', nameKey: 'vet.rank_0', perks: [] };
+  }
+
+  awardUnitXp(uid, amount, reason = '') {
+    const s = this.state;
+    const add = Math.max(0, Math.round(Number(amount) || 0));
+    if (!s || uid == null || add <= 0) return null;
+    const u = getUnitById(s, uid);
+    if (!u || u.team !== 'player' || getUnitType(u.typeId)?.staticObj) return null;
+    if (!this.uiState.unitVeterancy) this.uiState.unitVeterancy = new Map();
+    const prev = this.uiState.unitVeterancy.get(uid) || { xp: 0, rank: 0, id: 'recruit', nameKey: 'vet.rank_0', perks: [] };
+    const nextXp = prev.xp + add;
+    const rankInfo = this._computeVeterancyRank(nextXp);
+    const rec = {
+      xp: nextXp,
+      rank: rankInfo.rank,
+      id: rankInfo.id,
+      nameKey: rankInfo.nameKey,
+      perks: rankInfo.perks
+    };
+    this.uiState.unitVeterancy.set(uid, rec);
+
+    const promoted = rec.rank > prev.rank;
+    if (promoted) {
+      // Perk «Ловкость» (Rank 2+): immediately grant +1 AP when first promoted to Veteran!
+      if (prev.rank < 2 && rec.rank >= 2 && u.alive && u._vetBonusApAppliedTurn !== s.turn) {
+        u.ap = (u.ap || 0) + 1;
+        u._vetBonusApAppliedTurn = s.turn;
+      }
+      const lang = s.lang || this.ui?.lang || 'ru';
+      const unitName = t(lang, getUnitType(u.typeId)?.nameKey || 'unit.ass.name');
+      const rankLabel = t(lang, rec.nameKey);
+      const perkKey = rec.rank === 3
+        ? 'vet.perk_guard'
+        : rec.rank === 2
+          ? 'vet.perk_agility'
+          : 'vet.perk_resilience';
+      const badgePrefix = rec.rank === 3 ? t(lang, 'vet.badge_guard') : (rec.rank === 2 ? '★★' : '★');
+      soundEngine.playSupply(this._tilePan(u.x, u.y));
+      soundEngine.playRadioClick();
+      this.renderer?.spawnFloatingText?.(u.x, u.y, `${badgePrefix} ${rankLabel}`, '#facc15', 110, 2300);
+      this._emitStreetTacticalRadio('radio.rank_up', { unit: unitName, rank: rankLabel }, 2600);
+      this._pushCombatLog({
+        x: u.x,
+        y: u.y,
+        kind: 'supply',
+        key: 'log.ev.rank_up',
+        params: { unit: unitName, x: u.x, y: u.y, rank: rankLabel, perk: t(lang, perkKey) }
+      });
+      this._lastRankUpEvent = { uid, fromRank: prev.rank, toRank: rec.rank, rankId: rec.id, xp: rec.xp, reason };
+      if (rec.rank >= 2) this._applyVeterancyUrbanStealth(s);
+    }
+    return { ...rec, promoted };
+  }
+
+  _computeGuardDamageBonus(uid, baseDamage) {
+    if (uid == null) return 0;
+    const rec = this.getUnitVeterancy(uid);
+    if (!rec || rec.rank < 3) return 0;
+    return Math.max(2, Math.round((Number(baseDamage) || 0) * 0.10));
+  }
+
+  _applyVeterancyTurnStartBonuses(s) {
+    if (!s || !Array.isArray(s.units)) return;
+    for (let i = 0; i < s.units.length; i++) {
+      const u = s.units[i];
+      if (!u || !u.alive || u.team !== 'player') continue;
+      const rec = this.getUnitVeterancy(u.uid);
+      if (rec.rank >= 2 && u._vetBonusApAppliedTurn !== s.turn) {
+        u.ap = (u.ap || 0) + 1;
+        u._vetBonusApAppliedTurn = s.turn;
+      }
+    }
+    this._applyVeterancyUrbanStealth(s);
+  }
+
+  _applyVeterancyUrbanStealth(s) {
+    if (!s || !Array.isArray(s.units)) return;
+    const enemies = s.units.filter((e) => e && e.alive && e.team === 'enemy');
+    for (let i = 0; i < s.units.length; i++) {
+      const u = s.units[i];
+      if (!u || !u.alive || u.team !== 'player') continue;
+      const rec = this.getUnitVeterancy(u.uid);
+      if (rec.rank < 2) continue;
+      const tile = getTile(s, u.x, u.y);
+      const inUrban = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'));
+      if (!inUrban) continue;
+      // Perk «Маскировка»: enemy must be 1 tile closer to spot Veteran/Guard inside buildings & ruins
+      let minDist = 999;
+      for (let ei = 0; ei < enemies.length; ei++) {
+        const d = Math.abs(enemies[ei].x - u.x) + Math.abs(enemies[ei].y - u.y);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > 2) {
+        u.concealedFor = { ...(u.concealedFor || {}), enemy: true };
+      }
+    }
+  }
+
+  _applyVeterancyCoverMitigation(s, targetUnit, rawDamage) {
+    if (!s || !targetUnit || targetUnit.team !== 'player') return 0;
+    const dmg = Math.max(0, Math.round(Number(rawDamage) || 0));
+    if (dmg <= 0) return 0;
+    const rec = this.getUnitVeterancy(targetUnit.uid);
+    if (!rec || rec.rank < 1) return 0;
+    const tile = getTile(s, targetUnit.x, targetUnit.y);
+    const inCover = Boolean(
+      targetUnit.entrenched ||
+      (tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'trench' || tile.type === 'bunker'))
+    );
+    if (!inCover) return 0;
+    const mitigated = Math.max(1, Math.round(dmg * 0.15));
+    if (!targetUnit.alive && (targetUnit.hp || 0) <= 0) {
+      targetUnit.alive = true;
+      targetUnit.hp = Math.min(targetUnit.maxHp || mitigated, mitigated);
+    } else {
+      targetUnit.hp = Math.min(targetUnit.maxHp || ((targetUnit.hp || 0) + mitigated), (targetUnit.hp || 0) + mitigated);
+    }
+    const lang = s.lang || this.ui?.lang || 'ru';
+    this.renderer?.spawnFloatingText?.(targetUnit.x, targetUnit.y, t(lang, 'vet.resilience_float', { hp: mitigated }), '#fbbf24', 115, 1900);
+    this._lastCoverMitigation = { uid: targetUnit.uid, rawDamage: dmg, mitigated, hpAfter: targetUnit.hp };
+    return mitigated;
   }
 
   _computeSpotterBonusDamage(baseDamage) {
@@ -3152,6 +3304,7 @@ export class GameLoop {
         y: movingEnemy.y
       };
       this._lastStreetOverwatchIntercept = triggered;
+      this.awardUnitXp(shooter.uid, 60 + (killed ? 100 : 0), killed ? 'overwatch_kill' : 'overwatch_intercept');
     }
     if (triggered) {
       this._recomputeHighlights();
@@ -3452,6 +3605,7 @@ export class GameLoop {
       params: logParams
     });
     this._lastPoiSearchResult = { ok: true, ...details };
+    this.awardUnitXp(u.uid, 50, 'poi_search');
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(s, this.uiState);
@@ -3467,7 +3621,14 @@ export class GameLoop {
     if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < 2200) return null;
     const sessionSnap = this._matchSession;
     const lang = state.lang || this.ui?.lang || 'ru';
-    const keys = ['radio.fsw_on_position', 'radio.fsw_covering_sector', 'radio.fsw_sector_clear'];
+    const uDefAck = getUnitType(unit.typeId);
+    const isArmorAck = Boolean(uDefAck && (uDefAck.chassis === 'tracked' || uDefAck.chassis === 'wheeled') && unit.typeId !== 'mor' && unit.typeId !== 'mrl');
+    const isArtyAck = unit.typeId === 'mor' || unit.typeId === 'mrl' || unit.typeId === 'art';
+    const keys = isArtyAck
+      ? ['radio.fsw_arty_deployed', 'radio.fsw_arty_ready']
+      : isArmorAck
+        ? ['radio.fsw_armor_position', 'radio.fsw_armor_hull']
+        : ['radio.fsw_on_position', 'radio.fsw_covering_sector', 'radio.fsw_sector_clear'];
     const key = keys[(this._fswAckCycle || 0) % keys.length];
     this._fswAckCycle = ((this._fswAckCycle || 0) + 1) % keys.length;
     const fireAck = () => {
@@ -5851,6 +6012,7 @@ export class GameLoop {
 
       const wasReserveTriggered = Boolean(this.state.reserveTriggered);
       UnitManager.startTeamTurn(this.state, 'enemy');
+      this._applyVeterancyUrbanStealth(this.state);
       if (this.state.lastTurnDamageEvents?.length) {
         this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
       }
@@ -6060,6 +6222,7 @@ export class GameLoop {
       this.uiState.streetOverwatchIds?.clear?.();
       this.uiState.spotterAimMode = false;
       this.uiState.spotterTarget = null;
+      this._applyVeterancyTurnStartBonuses(this.state);
       this._resetRoundTactConveyor();
       this._selectTurnStartSquad(this.state);
       this._clearAntiGrailConfirm();
@@ -6413,6 +6576,19 @@ export class GameLoop {
             }
           : null;
       this._enrichDamageEvents(events, att, tgt, meta);
+      // Perk «Стойкость» (Rank 1+): -15% incoming damage to allied units in cover
+      if (att?.team === 'enemy' || act.type === 'hq') {
+        for (let ei = 0; ei < events.length; ei++) {
+          const dev = events[ei];
+          if (!dev || dev.type !== 'damage' || !(dev.damage > 0)) continue;
+          const victim = (dev.targetId != null ? getUnitById(this.state, dev.targetId) : null) ||
+            (dev.x != null && dev.y != null ? getUnitAt(this.state, dev.x, dev.y) : null) ||
+            tgt;
+          if (victim && victim.team === 'player') {
+            this._applyVeterancyCoverMitigation(this.state, victim, dev.damage);
+          }
+        }
+      }
       const aiTiming = this.renderer?.spawnCombatEvents(events, this.state.lang) || { preFireDelayMs: 0, impactDelayMs: 0 };
       const aiShotDelay = aiTiming.preFireDelayMs || 0;
       const aiImpactDelay = aiTiming.impactDelayMs || 0;
@@ -6665,6 +6841,7 @@ export class GameLoop {
     // Spotter Target Designation payoff for Mortar (`mor`), MRL (`mrl`), and Artillery (`art`)
     let spotterStrikeBonus = 0;
     let spotterHitTarget = null;
+    let spotterDesignatorUid = null;
     if (
       res?.ok &&
       !res?.jammed &&
@@ -6677,6 +6854,7 @@ export class GameLoop {
       const hitSpotTile = Math.max(Math.abs(st.x - pending.tx), Math.abs(st.y - pending.ty)) <= aoeR;
       const hitSpotUnit = Boolean(defenderBefore && st.unitId != null && st.unitId === defenderBefore.uid);
       if (hitSpotTile || hitSpotUnit) {
+        spotterDesignatorUid = st.designatedByUid ?? null;
         spotterStrikeBonus = this._computeSpotterBonusDamage(res?.damageDealt || pending.preview?.expectedDamage || 30);
         const spotVictim = (st.unitId != null ? getUnitById(this.state, st.unitId) : null) ||
           defenderBefore ||
@@ -6694,8 +6872,27 @@ export class GameLoop {
         this.uiState.spotterTarget = null;
       }
     }
+    // Perk «Гвардия» (Rank 3): +10% outgoing damage applied in actual combat resolution
+    let guardStrikeBonus = 0;
+    if (res?.ok && !res?.jammed && attacker.team === 'player') {
+      guardStrikeBonus = this._computeGuardDamageBonus(attacker.uid, res?.damageDealt || pending.preview?.expectedDamage || 20);
+      if (guardStrikeBonus > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
+        defenderBefore.hp = Math.max(0, defenderBefore.hp - guardStrikeBonus);
+        if (defenderBefore.hp <= 0) {
+          defenderBefore.alive = false;
+          attacker.kills = (attacker.kills || 0) + 1;
+        }
+      }
+      const killedNow = Boolean(res?.killed || (defenderBefore && !defenderBefore.alive));
+      this.awardUnitXp(attacker.uid, 35 + (killedNow ? 100 : 0), killedNow ? 'combat_kill' : 'combat_hit');
+      if (spotterStrikeBonus > 0 && spotterDesignatorUid != null) {
+        this.awardUnitXp(spotterDesignatorUid, 40, 'spotter_hit');
+      }
+    }
     if (inSquadCamShot) {
-      const holdMs = activeAssaultWeapon === 'rpg' ? 460 : 440;
+      const holdMs = activeAssaultWeapon === 'rpg'
+        ? 460
+        : (attacker.typeId === 'tnk' || attacker.typeId === 'mor' || attacker.typeId === 'mrl' ? 480 : 440);
       this.renderer?.renderer3d?.triggerSquadCamShotHold?.(holdMs, pending.tx, pending.ty);
     }
     let impactDelivered = false;
@@ -6727,6 +6924,16 @@ export class GameLoop {
           '#fb923c',
           125,
           2100
+        );
+      }
+      if (guardStrikeBonus > 0) {
+        this.renderer?.spawnFloatingText(
+          pending.tx,
+          pending.ty,
+          t(this.state.lang, 'vet.guard_tag', { bonus: guardStrikeBonus }),
+          '#facc15',
+          135,
+          1900
         );
       }
       // Street-combat Assault weapon mode payoff (MG burst / Grenade urban breach / RPG anti-armor)
@@ -7177,6 +7384,7 @@ export class GameLoop {
           if (mode === 'hq_artillery' && this.uiState.spotterTarget) {
             const st = this.uiState.spotterTarget;
             if (Math.max(Math.abs(st.x - x), Math.abs(st.y - y)) <= 1) {
+              const hqSpotterUid = st.designatedByUid ?? null;
               hqSpotBonus = this._computeSpotterBonusDamage(HQ_SUPPORT.hq_artillery?.damage || 45);
               const spotVictim = (st.unitId != null ? getUnitById(s, st.unitId) : null) || getUnitAt(s, st.x, st.y);
               if (spotVictim && spotVictim.alive && spotVictim.team === 'enemy' && (spotVictim.hp || 0) > 0) {
@@ -7189,6 +7397,9 @@ export class GameLoop {
                 hqSpotPos = { x: st.x, y: st.y };
               }
               this.uiState.spotterTarget = null;
+              if (hqSpotterUid != null) {
+                this.awardUnitXp(hqSpotterUid, 40, 'spotter_hq_hit');
+              }
             }
           }
           // Smoothly pan tactical camera onto HQ strike target if off-center so salvo bursts & craters stay in frame
@@ -8299,7 +8510,8 @@ export class GameLoop {
         if (revealedN === 0 && !this._cinemaDemo?.active && !this.isSquadCamActive()) {
           this.panToUnitWithRadius(su, [], false);
         }
-        if (this.isSquadCamActive() && (su.typeId === 'ass' || su.typeId === 'inf' || suDef?.category === 'infantry')) {
+        this._applyVeterancyUrbanStealth(s);
+        if (this.isSquadCamActive() && !suDef?.staticObj) {
           const ackDelay = Math.max(160, Math.round((marchRes?.durationMs || 420) * 0.85));
           this._triggerFswMoveArrivalAck(s, su, ackDelay);
         }
@@ -9570,15 +9782,18 @@ export class GameLoop {
           const spotDesignatedHover = Boolean(isFireSupHover && this._isTileSpotterDesignated(x, y, this.uiState.hoveredEnemy?.uid));
           const baseHoverDmg = assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0);
           const spotHoverBonus = spotDesignatedHover ? this._computeSpotterBonusDamage(baseHoverDmg) : 0;
+          const guardHoverBonus = this._computeGuardDamageBonus(su.uid, baseHoverDmg + spotHoverBonus);
           this.uiState.hoverFireLine = {
             fromX: su.x,
             fromY: su.y,
             toX: x,
             toY: y,
             status: lineStatus,
-            expectedDamage: baseHoverDmg + spotHoverBonus,
+            expectedDamage: baseHoverDmg + spotHoverBonus + guardHoverBonus,
             spotterDesignated: spotDesignatedHover,
             spotterBonusDmg: spotHoverBonus,
+            guardBoosted: guardHoverBonus > 0,
+            guardBonusDmg: guardHoverBonus,
             isUrbanBreach: Boolean(pv?.isUrbanBreach || (assWeaponMode === 'grenade' && !assProfHover?.outOfRange)),
             isIndirect: isIndirectArty,
             aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),

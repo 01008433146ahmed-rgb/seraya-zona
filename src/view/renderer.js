@@ -5497,6 +5497,8 @@ export class Renderer {
       streetOverwatchBadgesCount: 0,
       spotterMarkedBadgesCount: 0,
       trophyChargeBadgesCount: 0,
+      veteranRankPlatesCount: 0,
+      goldBorderPlatesCount: 0,
       dimmedAllyBadges: 0,
       selectedGoldenRingDrawn: false,
       selectedChevronDrawn: false,
@@ -5965,10 +5967,21 @@ export class Renderer {
         : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
 
       // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
+      const vetRec = (!isEnemy && u.alive && uiState.unitVeterancy?.get?.(u.uid)) || null;
+      const vetRank = vetRec?.rank || 0;
+      const plateLabel = vetRank >= 3
+        ? `${t(lang, 'vet.badge_guard')} ${classTag}`
+        : vetRank === 2
+          ? `★★ ${classTag}`
+          : vetRank === 1
+            ? `★ ${classTag}`
+            : classTag;
+      if (vetRank >= 1 && !uiState.cinemaDemoActive) markerStats.veteranRankPlatesCount++;
+      if (!isEnemy && vetRank >= 2 && !uiState.cinemaDemoActive) markerStats.goldBorderPlatesCount++;
       ctx.font = isFocusUnit
         ? '800 10.5px system-ui, -apple-system, sans-serif'
         : '800 10px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isFocusUnit ? 14 : 11));
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(plateLabel).width) + (isFocusUnit ? 14 : 11));
       const tagH = isFocusUnit ? 16 : 15;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
@@ -6220,19 +6233,22 @@ export class Renderer {
                 c.fill();
               }
               roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
+              const hasGoldVetBorder = vetRank >= 2;
               c.fillStyle = isSel
                 ? 'rgba(24, 20, 8, 0.99)'
-                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : 'rgba(6, 52, 64, 0.92)');
-              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)');
-              c.lineWidth = isSel ? 2.5 : (isHoveredUnit ? 1.7 : 1.15);
+                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : (hasGoldVetBorder ? 'rgba(22, 34, 44, 0.95)' : 'rgba(6, 52, 64, 0.92)'));
+              c.strokeStyle = isSel
+                ? '#facc15'
+                : (hasGoldVetBorder ? (vetRank >= 3 ? '#facc15' : '#f59e0b') : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)'));
+              c.lineWidth = isSel ? 2.5 : (hasGoldVetBorder ? 1.75 : (isHoveredUnit ? 1.7 : 1.15));
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
-            c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
+            c.fillText(plateLabel, sp.x, tagY + tagH * 0.5 + 0.5);
 
             // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
             // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
@@ -7185,7 +7201,10 @@ export class Renderer {
           const spotPrefix = hovAvail.spotterDesignated
             ? `[${t(lang, 'target.spotter_tag', { bonus: hovAvail.spotterBonusDmg || 15 })}] `
             : '';
-          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${t(lang, 'target.hover_fire_stats', {
+          const guardPrefix = hovAvail.guardBoosted
+            ? `[${t(lang, 'vet.guard_tag', { bonus: hovAvail.guardBonusDmg || 2 })}] `
+            : '';
+          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${t(lang, 'target.hover_fire_stats', {
             dmg: hovAvail.expectedDamage,
             hit: hovAvail.hitChance,
             cov: hovAvail.coverPct
@@ -7198,6 +7217,8 @@ export class Renderer {
             trophyBoosted: Boolean(hovAvail.trophyBoosted),
             spotterDesignated: Boolean(hovAvail.spotterDesignated),
             spotterBonusDmg: hovAvail.spotterBonusDmg || 0,
+            guardBoosted: Boolean(hovAvail.guardBoosted),
+            guardBonusDmg: hovAvail.guardBonusDmg || 0,
             text: line1
           };
           const line2 = hovAvail.weaponOutOfRange

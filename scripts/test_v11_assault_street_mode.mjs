@@ -1206,10 +1206,350 @@ try {
     throw new Error(`CHECK 8 POI & Reset failed: ${JSON.stringify(poiAndResetCheck)}`);
   }
 
+  // ── 9. Шаг 3 Node 1: 4-Rank Veterancy (recruit -> seasoned -> veteran -> guard), Perks, Gold Ring/Plate & Clean Reset ──
+  await launchBakhmut();
+  const vetCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const enemy = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'tnk'));
+    if (!ass || !enemy) throw new Error('Missing ass/enemy for CHECK 9');
+
+    // Find a building/ruins tile for cover resilience & urban stealth test
+    let coverTile = null;
+    for (let y = 2; y < s.height - 2 && !coverTile; y++) {
+      for (let x = 2; x < s.width - 3 && !coverTile; x++) {
+        const tt = s.grid[y]?.[x]?.type;
+        if (tt === 'building' || tt === 'ruins') {
+          const occ = s.units.some((u) => u && u.alive && u.uid !== ass.uid && u.x === x && u.y === y);
+          if (!occ) coverTile = { x, y };
+        }
+      }
+    }
+    if (!coverTile) throw new Error('No building/ruins tile for CHECK 9');
+    ass.x = coverTile.x; ass.y = coverTile.y; ass.hp = ass.maxHp; ass.ap = 3; ass.acted = false;
+    s.fog.player[coverTile.y][coverTile.x] = 0;
+
+    // Place enemy adjacent for baseline forecast comparison
+    const ex = Math.min(s.width - 2, coverTile.x + 1);
+    const ey = coverTile.y;
+    enemy.x = ex; enemy.y = ey; enemy.hp = 160; enemy.maxHp = 160; enemy.alive = true; enemy.spotted = true;
+    s.fog.player[ey][ex] = 0;
+
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    s.hoverTile = { x: ex, y: ey };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(4, 45);
+    const rank0 = { ...loop.getUnitVeterancy(ass.uid) };
+    const dmgAtRank0 = r._lastHoverFireCard?.expectedDamage ?? null;
+
+    // Rank 1: Seasoned (100 XP) + Perk «Стойкость» (-15% incoming dmg in cover)
+    const promo1 = loop.awardUnitXp(ass.uid, 100, 'test_seasoned');
+    loop.ui.updateHud(s, loop.uiState);
+    stepFrames(4, 45);
+    const badgeAtRank1 = document.getElementById('insp-vet-rank-badge')?.textContent || '';
+    const platesAtRank1 = r._lastUnitMarkerStats?.veteranRankPlatesCount || 0;
+    // Simulate enemy dealing 40 damage to ass inside cover
+    ass.hp = ass.maxHp - 40;
+    const hpBeforeMit = ass.hp;
+    loop._playStepEffects({
+      type: 'fire',
+      unitId: enemy.uid,
+      fromX: ex,
+      fromY: ey,
+      toX: ass.x,
+      toY: ass.y,
+      events: [{ type: 'damage', x: ass.x, y: ass.y, targetId: ass.uid, damage: 40, killed: false }]
+    });
+    const mitRec = loop._lastCoverMitigation ? { ...loop._lastCoverMitigation } : null;
+    const hpAfterMit = ass.hp;
+
+    // Rank 2: Veteran (220 XP) + Perk «Ловкость» (+1 AP) + «Маскировка» (urban stealth when enemy > 2 tiles) + Gold Plate & Ring
+    const apBeforeVet = ass.ap;
+    const promo2 = loop.awardUnitXp(ass.uid, 120, 'test_veteran');
+    const apAfterVet = ass.ap;
+    // Move all enemies far enough (> 2 Manhattan) and verify urban stealth triggers
+    const savedEnemyPos = s.units.filter((u) => u && u.alive && u.team === 'enemy').map((u) => ({ u, x: u.x, y: u.y }));
+    for (const item of savedEnemyPos) {
+      if (Math.abs(item.u.x - ass.x) + Math.abs(item.u.y - ass.y) <= 2) {
+        item.u.x = Math.min(s.width - 1, ass.x + 5);
+      }
+    }
+    ass.concealedFor = { enemy: false };
+    loop._applyVeterancyUrbanStealth(s);
+    const urbanStealthActive = Boolean(ass.concealedFor?.enemy === true);
+    for (const item of savedEnemyPos) { item.u.x = item.x; item.u.y = item.y; }
+
+    s.hoverTile = null;
+    loop._updateHoverContext();
+    stepFrames(5, 45);
+    const goldPlatesAtRank2 = r._lastUnitMarkerStats?.goldBorderPlatesCount || 0;
+    const vetRingsAtRank2 = r3d._lastOverlayCounts?.veteranGroundRingsCount || 0;
+    const idleArrowsWithVet = r3d._lastOverlayCounts?.totalMapArrows3d || 0;
+
+    // Rank 3: Guard (360 XP) + Perk «Гвардия» (+10% dmg in forecast & actual combat)
+    const promo3 = loop.awardUnitXp(ass.uid, 140, 'test_guard');
+    loop.ui.updateHud(s, loop.uiState);
+    s.hoverTile = { x: ex, y: ey };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(5, 45);
+    const badgeAtRank3 = document.getElementById('insp-vet-rank-badge')?.textContent || '';
+    const cardAtRank3 = r._lastHoverFireCard ? { ...r._lastHoverFireCard } : null;
+
+    // Actual attack as Guard -> verify damage + XP gain (+35)
+    const xpBeforeShot = loop.getUnitVeterancy(ass.uid).xp;
+    const hpBeforeGuardShot = enemy.hp;
+    loop._handleMapClick(ex, ey);
+    if (s.pendingCombat) loop.confirmCombat();
+    stepFrames(6, 45);
+    const guardActualDmg = hpBeforeGuardShot - enemy.hp;
+    const xpAfterShot = loop.getUnitVeterancy(ass.uid).xp;
+
+    // Clean reset via resetMatch()
+    loop.resetMatch();
+    stepFrames(4, 45);
+    const vetSizeAfterReset = loop.uiState.unitVeterancy?.size ?? -1;
+    const freshAss = loop.state.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const freshRank = freshAss ? loop.getUnitVeterancy(freshAss.uid).rank : -1;
+
+    return {
+      rank0,
+      dmgAtRank0,
+      promo1Rank: promo1?.rank,
+      promo1Id: promo1?.id,
+      badgeAtRank1,
+      platesAtRank1,
+      mitigatedHp: hpAfterMit - hpBeforeMit,
+      mitRec,
+      promo2Rank: promo2?.rank,
+      promo2Id: promo2?.id,
+      apDeltaAtVet: apAfterVet - apBeforeVet,
+      urbanStealthActive,
+      goldPlatesAtRank2,
+      vetRingsAtRank2,
+      idleArrowsWithVet,
+      promo3Rank: promo3?.rank,
+      promo3Id: promo3?.id,
+      badgeAtRank3,
+      dmgAtRank3: cardAtRank3?.expectedDamage ?? null,
+      guardBoostedCard: Boolean(cardAtRank3?.guardBoosted),
+      guardActualDmg,
+      xpGainOnShot: xpAfterShot - xpBeforeShot,
+      vetSizeAfterReset,
+      freshRank
+    };
+  });
+  console.log('[CHECK 9 VETERANCY 4-RANKS, PERKS & RESET]', JSON.stringify(vetCheck));
+  if (
+    vetCheck.rank0.rank !== 0 ||
+    vetCheck.rank0.id !== 'recruit' ||
+    vetCheck.promo1Rank !== 1 ||
+    vetCheck.promo1Id !== 'seasoned' ||
+    !vetCheck.badgeAtRank1 ||
+    vetCheck.platesAtRank1 < 1 ||
+    vetCheck.mitigatedHp !== 6 ||
+    vetCheck.promo2Rank !== 2 ||
+    vetCheck.promo2Id !== 'veteran' ||
+    vetCheck.apDeltaAtVet !== 1 ||
+    !vetCheck.urbanStealthActive ||
+    vetCheck.goldPlatesAtRank2 < 1 ||
+    vetCheck.vetRingsAtRank2 < 1 ||
+    vetCheck.idleArrowsWithVet !== 0 ||
+    vetCheck.promo3Rank !== 3 ||
+    vetCheck.promo3Id !== 'guard' ||
+    !vetCheck.badgeAtRank3 ||
+    !vetCheck.guardBoostedCard ||
+    !(vetCheck.dmgAtRank3 > vetCheck.dmgAtRank0) ||
+    !(vetCheck.guardActualDmg > 0) ||
+    !(vetCheck.xpGainOnShot >= 35) ||
+    vetCheck.vetSizeAfterReset !== 0 ||
+    vetCheck.freshRank !== 0
+  ) {
+    throw new Error(`CHECK 9 Veterancy failed: ${JSON.stringify(vetCheck)}`);
+  }
+
+  // ── 10. Шаг 3 Node 2: Class Rollout of Calibrated SquadCam + FSW Move Follow, Radio Ack & Holding (`inf`, `tnk`, `mor`) ──
+  await launchBakhmut();
+  const classRolloutCheck = await page.evaluate(async () => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const cam = r3d.camera;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const hasUnitAt = (gx, gy, excl) => s.units.some((u) => u && u.alive && u.uid !== excl && u.embarkedInId === null && u.x === gx && u.y === gy);
+    let roadPair = null;
+    for (let y = 2; y < s.height - 2 && !roadPair; y++) {
+      for (let x = 2; x < s.width - 3 && !roadPair; x++) {
+        if (s.grid[y][x]?.type === 'road' && s.grid[y][x + 1]?.type === 'road' && !hasUnitAt(x, y, -1) && !hasUnitAt(x + 1, y, -1)) {
+          roadPair = { ax: x, ay: y, bx: x + 1, by: y };
+        }
+      }
+    }
+    if (!roadPair) throw new Error('No 2-tile road pair for CHECK 10');
+
+    const classes = ['inf', 'tnk', 'mor'];
+    const results = [];
+    for (const typeId of classes) {
+      const u = s.units.find((unit) => unit && unit.alive && unit.team === 'player' && unit.typeId === typeId);
+      if (!u) throw new Error(`Missing class ${typeId} on bakhmut`);
+      const origX = u.x; const origY = u.y;
+      u.x = roadPair.ax; u.y = roadPair.ay; u.ap = 1; u.acted = false;
+      s.fog.player[roadPair.ay][roadPair.ax] = 0;
+      s.fog.player[roadPair.by][roadPair.bx] = 0;
+
+      cam.snapToGoal(r3d.viewW, r3d.viewH);
+      const saved = {
+        tx: cam.targetX, ty: cam.targetY, tz: cam.targetZ,
+        gx: cam.goalX, gz: cam.goalZ, yaw: cam.yaw, pitch: cam.pitch, dist: cam.distance
+      };
+
+      loop.selectUnitById(u.uid, { noCamera: true, silent: true });
+      loop.enterSquadCam(u.uid, { silent: true });
+      stepFrames(16, 45);
+      loop.ui.updateHud(s, loop.uiState);
+
+      const tel = r3d.getSquadCamTelemetry();
+      const et = tel.eyeTile;
+      const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
+      const isEyeInsideForeignBuilding = Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === u.x && et.y === u.y));
+      const spUnit = r3d.projectTileToScreen(s, u.x, u.y, 0.4);
+      const bar = document.getElementById('center-ability-bar');
+      const barRect = bar ? bar.getBoundingClientRect() : null;
+      const canvasRect = r.canvas.getBoundingClientRect();
+      const barTopCanvasY = barRect ? (barRect.top - canvasRect.top) : r.viewH;
+      const clearanceAboveBarPx = spUnit ? Math.round(barTopCanvasY - spUnit.y) : -999;
+
+      // HUD overlap check for #center-ability-bar at 1280×720
+      const hudOverlaps = [];
+      if (barRect) {
+        if (barRect.left < 0 || barRect.right > 1280 || barRect.bottom > 720) hudOverlaps.push('viewport_clip');
+        for (const pid of ['unit-inspector', 'right-tactical-dock', 'mini-map-wrap', 'top-bar']) {
+          const pel = document.getElementById(pid);
+          if (!pel) continue;
+          const pr = pel.getBoundingClientRect();
+          if (pr.width <= 0 || pr.height <= 0) continue;
+          const ox = Math.min(barRect.right, pr.right) - Math.max(barRect.left, pr.left);
+          const oy = Math.min(barRect.bottom, pr.bottom) - Math.max(barRect.top, pr.top);
+          if (ox > 2 && oy > 2) hudOverlaps.push(`${pid}(${Math.round(ox)}x${Math.round(oy)})`);
+        }
+      }
+
+      const eyeBefore = [...(tel.eye || [0, 0, 0])];
+      const audioIn = loop.getSquadCamAudioState();
+      const lightScaleIn = Number((tel.lightScale ?? 1).toFixed(2));
+
+      // Move 1 tile inside SquadCam -> verify follow + arrival radio ack + Holding status at 0 AP!
+      loop._lastMoveAckAtMs = 0;
+      loop._lastMoveAck = null;
+      loop._handleMapClick(roadPair.bx, roadPair.by);
+      stepFrames(22, 45);
+      await new Promise((res) => setTimeout(res, 1000));
+      stepFrames(4, 45);
+
+      const telAfterMove = r3d.getSquadCamTelemetry();
+      const eyeAfter = [...(telAfterMove.eye || [0, 0, 0])];
+      const eyeMovedDist = +Math.hypot(eyeAfter[0] - eyeBefore[0], eyeAfter[2] - eyeBefore[2]).toFixed(2);
+      const ackState = loop.getFswMoveAckState();
+      const holdingBadges = r._lastUnitMarkerStats?.holdingPositionBadgesCount || 0;
+      const holdingRings = r3d._lastOverlayCounts?.holdingGroundRingsCount || 0;
+
+      // Exit SquadCam -> verify exact 0 drift!
+      loop.exitSquadCam(false);
+      stepFrames(18, 45);
+      const maxDrift = Math.max(
+        Math.abs(cam.targetX - saved.tx),
+        Math.abs(cam.targetY - saved.ty),
+        Math.abs(cam.targetZ - saved.tz),
+        Math.abs(cam.goalX - saved.gx),
+        Math.abs(cam.goalZ - saved.gz),
+        Math.abs(cam.yaw - saved.yaw),
+        Math.abs(cam.pitch - saved.pitch),
+        Math.abs(cam.distance - saved.dist)
+      );
+
+      // Restore original tile so next class can test the same clean road pair
+      u.x = origX; u.y = origY; u.ap = 3;
+      results.push({
+        typeId,
+        active: tel.active,
+        eyeY: +(tel.eye?.[1] || 0).toFixed(2),
+        isEyeInsideForeignBuilding,
+        clearanceAboveBarPx,
+        hudOverlaps,
+        lightScaleIn,
+        audioCutoffHz: audioIn?.cutoffHz || 0,
+        arrived: u.ap === 3 && telAfterMove.active,
+        eyeMovedDist,
+        ackText: ackState?.text || null,
+        holdingBadges,
+        holdingRings,
+        maxDrift
+      });
+    }
+
+    // Also confirm `inf` standing on a POI tile in SquadCam gets the «Обыскать» button unclipped
+    const inf = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'inf');
+    const poi0 = loop.uiState.pois?.[0];
+    let infPoiBtnVisible = false;
+    if (inf && poi0) {
+      inf.x = poi0.x; inf.y = poi0.y; inf.ap = 3;
+      loop.selectUnitById(inf.uid, { noCamera: true, silent: true });
+      loop.enterSquadCam(inf.uid, { silent: true });
+      stepFrames(8, 45);
+      loop.ui.updateHud(s, loop.uiState);
+      const sb = document.getElementById('btn-ass-poi-search');
+      const sr = sb ? sb.getBoundingClientRect() : null;
+      infPoiBtnVisible = Boolean(sr && sr.width > 20 && sr.height > 12 && sr.left >= 0 && sr.right <= 1280 && sr.bottom <= 720);
+      loop.exitSquadCam(true);
+    }
+
+    return { results, infPoiBtnVisible };
+  });
+  console.log('[CHECK 10 CLASS ROLLOUT SQUADCAM & FSW]', JSON.stringify(classRolloutCheck));
+  for (const rc of classRolloutCheck.results) {
+    if (
+      !rc.active ||
+      rc.isEyeInsideForeignBuilding ||
+      !(rc.clearanceAboveBarPx > 25) ||
+      rc.hudOverlaps.length > 0 ||
+      rc.lightScaleIn !== 0.82 ||
+      rc.audioCutoffHz !== 780 ||
+      !rc.arrived ||
+      !(rc.eyeMovedDist > 0.5) ||
+      !rc.ackText ||
+      rc.holdingBadges < 1 ||
+      rc.holdingRings < 1 ||
+      rc.maxDrift > 1e-4
+    ) {
+      throw new Error(`CHECK 10 Class rollout failed for ${rc.typeId}: ${JSON.stringify(rc)}`);
+    }
+  }
+  if (!classRolloutCheck.infPoiBtnVisible) {
+    throw new Error(`CHECK 10 inf POI search button failed: ${JSON.stringify(classRolloutCheck)}`);
+  }
+
   if (pageErrors.length > 0 || consoleErrors.length > 0) {
     throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}`);
   }
-  console.log('[test_v11_assault_street_mode] 100% PASS — ass framing, 8-neighbor 360° pick, hover anti-overlap, shot hold, 3-mode weapon bar, FSW sprint/radio/holding, Overwatch intercept, Spotter designation, POI search & clean reset verified (0 errors)!');
+  console.log('[test_v11_assault_street_mode] 100% PASS — all 10 checks (ass framing, 360° pick, hover, weapon bar, FSW, Overwatch, Spotter, POI, 4-rank Veterancy & inf/tnk/mor SquadCam rollout) verified (0 errors)!');
 } finally {
   await browser.close();
   server.close();

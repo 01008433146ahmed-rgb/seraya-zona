@@ -1970,8 +1970,10 @@ export class Renderer3D {
 
   _computeSquadCamTargetPose(state, u, yaw, uiState, outEye, outLook) {
     const def = UNIT_TYPES[u.typeId];
-    const isArmor = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
-    const isAssault = u.typeId === 'ass' || u.typeId === 'inf';
+    const isHeavyArmor = u.typeId === 'tnk' || u.typeId === 'mrl' || u.typeId === 'art' || u.typeId === 'aa';
+    const isLightArmor = !isHeavyArmor && (def?.chassis === 'tracked' || def?.chassis === 'wheeled');
+    const isArmor = isHeavyArmor || isLightArmor;
+    const isInfantryClass = u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor';
     const anchor = this._scratchSquadUp; // temporary reuse only inside this helper
     this._getSquadCamUnitWorldPos(state, u, anchor);
     const ux = anchor[0];
@@ -1986,13 +1988,15 @@ export class Renderer3D {
 
     const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
     const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
-    const roofCeilingY = Math.min(uy + 7.2, Math.max(uy + 5.2, maxAdjRoofY + 0.85));
-    // Calibrated reference street framing (especially assault/infantry in Bakhmut):
-    // slightly elevated & pulled back so the selected squad + all 8 adjacent cells stay cleanly above the bottom HUD bar
-    const baseBackDist = isArmor ? 5.15 : (isAssault ? 5.10 : 4.75);
-    const baseCamHeight = isArmor ? 3.10 : (isAssault ? 3.05 : 2.75);
+    const roofCeilingY = (isHeavyArmor || isLightArmor)
+      ? Math.min(uy + 7.5, Math.max(uy + 5.4, maxAdjRoofY + 0.95))
+      : Math.min(uy + 7.2, Math.max(uy + 5.2, maxAdjRoofY + 0.85));
+    // Calibrated class-aware street framing across infantry, mortars, APC/IFV, tanks & MRLs:
+    // keeps the selected model + all 8 adjacent cells cleanly above #center-ability-bar without wall push-in
+    const baseBackDist = isHeavyArmor ? 5.65 : (isLightArmor ? 5.35 : (isInfantryClass ? 5.10 : 4.95));
+    const baseCamHeight = isHeavyArmor ? 3.45 : (isLightArmor ? 3.25 : (isInfantryClass ? 3.05 : 3.00));
     const backDist = baseBackDist + zoomOff * 3.4;
-    const shoulderRight = isArmor ? 1.15 : (isAssault ? 0.95 : 1.00);
+    const shoulderRight = isHeavyArmor ? 1.25 : (isLightArmor ? 1.15 : (isInfantryClass ? 0.95 : 1.00));
     const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * 3.4);
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
@@ -4226,6 +4230,13 @@ export class Renderer3D {
         if (poiList[pi] && !poiList[pi].searched) poiMask |= (1 << pi);
       }
     }
+    const vetMap = uiState.unitVeterancy;
+    let vetSig = 0;
+    if (vetMap && vetMap.size > 0) {
+      vetMap.forEach((vr, vid) => {
+        if (vr && vr.rank >= 2) vetSig = ((vetSig * 31) + vid * 7 + vr.rank) | 0;
+      });
+    }
     let fogOpenCnt = 0;
     if (fog && state.scenarioId === 'free_battle') {
       for (let fy = 0; fy < state.height; fy++) {
@@ -4236,7 +4247,7 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -4259,6 +4270,7 @@ export class Renderer3D {
     let overwatchGroundRingsCount = 0;
     let spotterTargetMarkerDrawn = false;
     let poiGroundMarkersCount = 0;
+    let veteranGroundRingsCount = 0;
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
     let routeSegCount = 0;
@@ -4974,6 +4986,21 @@ export class Renderer3D {
       }
     }
 
+    // Шаг 3: Muted gold/amber ground ring accent for Veteran (rank 2) & Guard (rank 3) squads (0 new shaders)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && vetMap && vetMap.size > 0 && Array.isArray(state.units)) {
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const vu = state.units[ui];
+        if (!vu || !vu.alive || vu.team !== 'player' || vu.embarkedInId != null) continue;
+        const vr = vetMap.get(vu.uid);
+        if (!vr || vr.rank < 2) continue;
+        const isGuard = vr.rank >= 3;
+        const [vx3, vy3, vz3] = tileToWorld3D(vu.x, vu.y, getElevation(state, vu.x, vu.y));
+        const gCol = isGuard ? [0.98, 0.84, 0.24] : [0.88, 0.68, 0.20];
+        groundBatch.appendBuilder(buildTileOverlayQuad(vx3, vy3 + 0.017, vz3, S * 0.86, gCol, 1, isGuard ? 0.06 : 0.04, isGuard ? 0.68 : 0.52, isSteppeMap ? sampleOverlayYHigh : null, isGuard ? 0.040 : 0.032));
+        veteranGroundRingsCount++;
+      }
+    }
+
     // Distinct Crimson-Red Tactical Base Marker under visible Enemy Vehicles (amplified on active/hovered attack target!)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
       const revealAllOv = Boolean(uiState.spectatorRevealAll);
@@ -5405,6 +5432,7 @@ export class Renderer3D {
       overwatchGroundRingsCount,
       spotterTargetMarkerDrawn,
       poiGroundMarkersCount,
+      veteranGroundRingsCount,
       threatLines3dCount,
       guideArrows3dCount,
       totalMapArrows3d: fireArcs3dCount + routeSegCount + threatLines3dCount + guideArrows3dCount,
