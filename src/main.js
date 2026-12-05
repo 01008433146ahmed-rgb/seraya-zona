@@ -670,7 +670,16 @@ export class GameLoop {
     this.clearHqRadioDispatch();
     this.renderer?.setSquadCamAutoExitHandler?.(() => {
       this.uiState.squadCamActive = false;
+      this.uiState.inLabyrinthQuarter = false;
+      this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.spotterAimMode = false;
+      soundEngine.setSquadCamFilter(false, false);
+      soundEngine.setLabyrinthAmbient(false, false);
+      this.ui?.clearSquadCamHitVignette?.();
+      this.ui?.clearSquadCamFocusPulse?.();
+      this.ui?.setSquadCamVignette?.(false, false);
       this.clearHqRadioDispatch();
+      this._purgeDeadUnitSelectionAndHover();
       if (this.state) this.ui.updateHud(this.state, this.uiState);
     });
     if (this._radioBannerTimer) {
@@ -6596,7 +6605,7 @@ export class GameLoop {
           this.centerOnPlayerArmy(false);
         }
         const cam3dAfterTurn = this.renderer?.renderer3d?.camera || null;
-        if (!this.isSquadCamActive()) {
+        if (!this.isSquadCamActive() && !this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
           if (cam3dAfterTurn && Number.isFinite(savedPlayerZoomDist)) {
             cam3dAfterTurn.setUserCameraDistance(savedPlayerZoomDist);
           } else {

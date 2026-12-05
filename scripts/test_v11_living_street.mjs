@@ -95,18 +95,19 @@ try {
 
     // ── CHECK 2: Zero raycast / mouse-pick interference (`pickMisses = []`) ─
     const pickMisses = [];
-    const canvasRect = r.canvas.getBoundingClientRect();
+    const viewW = r3d.viewW || 1280;
+    const viewH = r3d.viewH || 720;
     for (const it of spawnStats.items) {
       const gx = Math.floor(it.x / 2.0);
       const gy = Math.floor(it.z / 2.0);
       if (gx < 0 || gx >= s.width || gy < 0 || gy >= s.height) continue;
-      const proj = r3d.projectWorldToCss?.(it.x, 0.25, it.z);
+      const proj = r3d.projectTileToScreen(s, gx, gy, 0.0);
       if (!proj || !proj.visible) continue;
       const sx = proj.x;
       const sy = proj.y;
-      if (sx < 10 || sx > canvasRect.width - 10 || sy < 10 || sy > canvasRect.height - 10) continue;
-      const picked = r3d.pickTile(sx, sy, s);
-      if (!picked || !Number.isFinite(picked.x) || !Number.isFinite(picked.y)) {
+      if (sx < 80 || sx > viewW - 100 || sy < 80 || sy > viewH - 120) continue;
+      const picked = r.screenToMapTile(s, sx, sy);
+      if (!picked || picked.x !== gx || picked.y !== gy) {
         pickMisses.push({ id: it.id, expectedTile: [gx, gy], picked });
       }
       // Verify no unit at animal/civ position unless a genuine game unit occupies it
