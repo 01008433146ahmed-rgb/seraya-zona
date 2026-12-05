@@ -4308,10 +4308,12 @@ export class UIManager {
       if (vetXp > 0) miniParts.push(t(lang, 'vet.xp_short', { xp: vetXp }));
     }
     const csRaw = u.callsignKey
-      ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
+      ? ((u.callsignForceNum || u.callsignKey === 'callsign.diamond' || u.callsignNum >= 2)
+          ? `${t(lang, u.callsignKey)}-${u.callsignNum || 1}`
+          : t(lang, u.callsignKey))
       : '';
     const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
-    const csHtml = csQuoted ? `<span class="insp-callsign">${csQuoted}</span> ` : '';
+    const csHtml = csQuoted ? `<span class="insp-callsign" id="insp-squad-callsign">${csQuoted}</span> ` : '';
     const perkListKeys = [];
     if (vetRank >= 1) perkListKeys.push('vet.perk_resilience');
     if (vetRank >= 2) { perkListKeys.push('vet.perk_agility'); perkListKeys.push('vet.perk_stealth'); }
