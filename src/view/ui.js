@@ -5165,6 +5165,7 @@ export class UIManager {
           : '';
         wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
         wb.addEventListener('click', () => {
+          wb.blur();
           this.handlers.onUiClick?.();
           this.handlers.onSelectAssaultWeapon?.(wm.id);
         });
@@ -5189,6 +5190,7 @@ export class UIManager {
         kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
         kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
         kb.addEventListener('click', () => {
+          kb.blur();
           this.handlers.onAssaultKnifeCut?.();
         });
         wCol.appendChild(kb);

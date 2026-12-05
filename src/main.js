@@ -10754,10 +10754,18 @@ export class GameLoop {
         return;
       }
     }
-    if (e.code === 'Space' && (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.())) {
+    if (e.code === 'Space') {
       e.preventDefault();
-      this.renderer.dismissCutaway();
-      this.renderer.hidePipCam();
+      if (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.()) {
+        this.renderer.dismissCutaway();
+        this.renderer.hidePipCam();
+        return;
+      }
+      // Prevent accidental re-triggering of a focused HUD/PUBG button when Space is tapped in SquadCam
+      const ae = document.activeElement;
+      if (ae && ae.tagName === 'BUTTON' && ae.closest?.('#cv-wrap')) {
+        ae.blur();
+      }
       return;
     }
     if (e.key === 'Escape') {
@@ -10777,6 +10785,17 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
         return;
       }
+      // Cancel pending combat preview or active targeting mode BEFORE exiting SquadCam (never bounce to overview on Esc!)
+      if (this.state.pendingCombat) {
+        e.preventDefault();
+        this.cancelCombat();
+        return;
+      }
+      if (this.state.activeActionMode && this.state.activeActionMode !== 'normal') {
+        e.preventDefault();
+        this.dismissGuide();
+        return;
+      }
       if (this.isSquadCamActive()) {
         e.preventDefault();
         this.exitSquadCam(false, { manual: true });
@@ -10784,8 +10803,7 @@ export class GameLoop {
       }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
-      if (this.state.pendingCombat) this.cancelCombat();
-      else if (this.state.activeActionMode !== 'normal' || this.uiState.guideOnDemand) this.dismissGuide();
+      if (this.uiState.guideOnDemand) this.dismissGuide();
       else {
         this._clearSelectionAndPreviews();
       }
