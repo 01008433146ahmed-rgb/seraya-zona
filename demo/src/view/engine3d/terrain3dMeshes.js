@@ -367,12 +367,12 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           const fz = z + side * (d * 0.5 + 0.036);
           // Deep dark interior void / cold dusk glass (0.016 thick -> back face stays >= 0.028 m clear of wall)
           mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isFireRoom ? 0.10 : isBroken ? 0.04 : 0.58, heat });
-          // Protruding top concrete lintel & bottom sill casting real depth shadow around the opening!
-          mb.addBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.06, 0.036, 0.056, lintelCol, { spec: 0.15 });
-          mb.addBox(x + ox, wy - wh * 0.54, fz + side * 0.034, ww + 0.07, 0.036, 0.064, frameCol, { spec: 0.15 });
+          // Protruding beveled concrete lintel & bottom sill casting clean soft depth around the opening!
+          mb.addBeveledBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.065, 0.038, 0.058, lintelCol, 0.010, { spec: 0.14 });
+          mb.addBeveledBox(x + ox, wy - wh * 0.54, fz + side * 0.034, ww + 0.075, 0.038, 0.066, frameCol, 0.010, { spec: 0.14 });
           // Left & right protruding masonry jambs + center mullion bar (unless blown out)
-          mb.addBox(x + ox - ww * 0.51, wy, fz + side * 0.026, 0.032, wh, 0.046, frameCol, { spec: 0.15 });
-          mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.032, wh, 0.046, frameCol, { spec: 0.15 });
+          mb.addBox(x + ox - ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
+          mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
           if (!isBroken) {
             mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
           } else {
@@ -403,8 +403,11 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         for (const xSide of [1, -1]) {
           const fx = x + xSide * (w * 0.5 + 0.036);
           mb.addBox(fx, wy, z + oz, 0.016, sWh, sWw, deepDarkRoom, { spec: 0.06, heat: 0.10 });
-          mb.addBox(fx + xSide * 0.028, wy - sWh * 0.53, z + oz, 0.054, 0.034, sWw + 0.05, frameCol, { spec: 0.15 });
-          mb.addBox(fx + xSide * 0.026, wy + sWh * 0.53, z + oz, 0.050, 0.034, sWw + 0.05, lintelCol, { spec: 0.15 });
+          // Complete 4-sided beveled window surround on side facades so street-corner SquadCam angles never show floating openings!
+          mb.addBeveledBox(fx + xSide * 0.028, wy - sWh * 0.53, z + oz, 0.056, 0.036, sWw + 0.056, frameCol, 0.009, { spec: 0.14 });
+          mb.addBeveledBox(fx + xSide * 0.026, wy + sWh * 0.53, z + oz, 0.052, 0.036, sWw + 0.056, lintelCol, 0.009, { spec: 0.14 });
+          mb.addBox(fx + xSide * 0.024, wy, z + oz - sWw * 0.51, 0.044, sWh, 0.030, frameCol, { spec: 0.14 });
+          mb.addBox(fx + xSide * 0.024, wy, z + oz + sWw * 0.51, 0.044, sWh, 0.030, frameCol, { spec: 0.14 });
         }
       }
     }
@@ -418,6 +421,13 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     // Ground foundation skirt extending -0.26 below baseY so sloped terrain NEVER leaves floating corners!
     mb.addBox(cx, baseY - 0.10, cz, w + 0.06, 0.34, d + 0.06, [0.22, 0.23, 0.24], { spec: 0.16 });
     mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, panel, { topCol: roofCol, spec: 0.16, heat: 0.09 });
+    // Soft beveled corner pilasters to break raw 90-degree facade seams at 2.14m eye level
+    const pilCol = shadeCol(panel, 0.90);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        mb.addBeveledBox(cx + sx * (w * 0.5 - 0.012), baseY + h * 0.5, cz + sz * (d * 0.5 - 0.012), 0.084, h + 0.02, 0.084, pilCol, 0.018, { spec: 0.14 });
+      }
+    }
     // Sculpted 3D Concrete Balconies (slab, dark shadow recess, weathered parapet & rusted steel rail)
     const floors = isDamaged ? 4 : 5;
     for (let fl = 1; fl < floors; fl++) {
@@ -496,13 +506,13 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   const doorAccentCol = [0.12, 0.80, 0.62]; // Turquoise-emerald tactical entrance marker
   // Deep dark open doorway void (>= 0.036 m clear of facade wall!)
   mb.addBox(doorX, baseY + 0.23, doorZ + 0.040, 0.40, 0.46, 0.032, [0.02, 0.025, 0.03], { spec: 0.04 });
-  // Protruding concrete doorway surround (lintel + side jambs + step)
-  mb.addBox(doorX, baseY + 0.48, doorZ + 0.062, 0.52, 0.065, 0.085, doorFrameCol, { spec: 0.16 });
-  mb.addBox(doorX - 0.23, baseY + 0.23, doorZ + 0.058, 0.065, 0.46, 0.075, doorFrameCol, { spec: 0.16 });
-  mb.addBox(doorX + 0.23, baseY + 0.23, doorZ + 0.058, 0.065, 0.46, 0.075, doorFrameCol, { spec: 0.16 });
-  // Low concrete threshold step + turquoise-green tactical cover doorway strip
-  mb.addBox(doorX, baseY + 0.03, doorZ + 0.088, 0.48, 0.055, 0.13, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.16 });
-  mb.addBox(doorX, baseY + 0.515, doorZ + 0.082, 0.44, 0.026, 0.048, doorAccentCol, { topCol: doorAccentCol, spec: 0.22 });
+  // Protruding beveled concrete doorway surround (lintel + side jambs + smooth threshold step)
+  mb.addBeveledBox(doorX, baseY + 0.48, doorZ + 0.062, 0.53, 0.068, 0.088, doorFrameCol, 0.014, { spec: 0.15 });
+  mb.addBeveledBox(doorX - 0.23, baseY + 0.23, doorZ + 0.058, 0.068, 0.46, 0.078, doorFrameCol, 0.012, { spec: 0.15 });
+  mb.addBeveledBox(doorX + 0.23, baseY + 0.23, doorZ + 0.058, 0.068, 0.46, 0.078, doorFrameCol, 0.012, { spec: 0.15 });
+  // Low concrete threshold step + restrained turquoise-green tactical cover doorway strip
+  mb.addBeveledBox(doorX, baseY + 0.03, doorZ + 0.088, 0.49, 0.056, 0.132, [0.22, 0.27, 0.26], 0.012, { topCol: doorAccentCol, spec: 0.15 });
+  mb.addBeveledBox(doorX, baseY + 0.515, doorZ + 0.082, 0.44, 0.026, 0.048, doorAccentCol, 0.006, { topCol: doorAccentCol, spec: 0.20 });
 
   if (isDamaged) {
     // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
@@ -2173,10 +2183,11 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
         mb.addQuad([x0, yb, z1], [x1, yb, z1], [x1, yb, z0], [x0, yb, z0], col, patternMode === 1 ? 1 : 0, borderAlpha);
       }
     };
+    // Clean non-overlapping mitered contour corners (eliminates double-alpha bright corner hotspots on hover/aim/move tiles!)
     addEdge(cx - h2, cz - h2, cx + h2, cz - h2 + bw);
     addEdge(cx - h2, cz + h2 - bw, cx + h2, cz + h2);
-    addEdge(cx - h2, cz - h2, cx - h2 + bw, cz + h2);
-    addEdge(cx + h2 - bw, cz - h2, cx + h2, cz + h2);
+    addEdge(cx - h2, cz - h2 + bw, cx - h2 + bw, cz + h2 - bw);
+    addEdge(cx + h2 - bw, cz - h2 + bw, cx + h2, cz + h2 - bw);
   }
   return mb;
 }
