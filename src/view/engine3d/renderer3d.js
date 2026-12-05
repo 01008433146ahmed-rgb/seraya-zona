@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getSelectedUnit, getUnitAt, getTile, getElevation, isInBounds } from '../../core/state.js';
+import { hasLos } from '../../core/map.js';
 import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
 import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam } from '../../ui/tacticalDirector.js';
@@ -1908,16 +1909,14 @@ export class Renderer3D {
         unitYaw = this._unitAimYaw.get(u.uid);
       }
     }
-    // Gentle look bias toward hovered enemy/target tile so aiming down the street feels intuitive
-    const hov = state?.hoverTile;
-    if (hov && (uiState?.hoveredEnemy || state.activeActionMode === 'fire_mode') && (hov.x !== u.x || hov.y !== u.y)) {
-      const hovYaw = Math.atan2(-(hov.y - u.y), hov.x - u.x);
-      let d = hovYaw - unitYaw;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      unitYaw += d * 0.35;
-    }
+    // Keep SquadCam yaw strictly locked to squad heading / manual orbit — ZERO hover-driven twitching!
     return Number.isFinite(unitYaw) ? unitYaw : Math.PI * 0.5;
+  }
+
+  _hasDirectSquadLos(state, viewer, enemy) {
+    if (!state || !viewer || !enemy) return false;
+    if (Math.max(Math.abs(enemy.x - viewer.x), Math.abs(enemy.y - viewer.y)) <= 1) return true;
+    return hasLos(state, viewer.x, viewer.y, enemy.x, enemy.y);
   }
 
   _isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy) {
@@ -2045,17 +2044,23 @@ export class Renderer3D {
     const rightZ = fwdX;
 
     const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
+    const isPolygonMap = state?.scenarioId === 'bakhmut_polygon';
+    const uTile = getTile(state, u.x, u.y);
+    const isGarrisonTile = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
+    const groundTy = getElevation(state, u.x, u.y) * ELEV_WORLD_STEP;
     const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
-    const roofCeilingY = (isHeavyArmor || isLightArmor)
-      ? Math.min(uy + 7.5, Math.max(uy + 5.4, maxAdjRoofY + 0.95))
-      : Math.min(uy + 7.2, Math.max(uy + 5.2, maxAdjRoofY + 0.85));
-    // Calibrated class-aware street framing across infantry, mortars, APC/IFV, tanks & MRLs:
-    // keeps the selected model + all 8 adjacent cells cleanly above #center-ability-bar without wall push-in
-    const baseBackDist = isHeavyArmor ? 5.65 : (isLightArmor ? 5.35 : (isInfantryClass ? 5.10 : 4.95));
-    const baseCamHeight = isHeavyArmor ? 3.45 : (isLightArmor ? 3.25 : (isInfantryClass ? 3.05 : 3.00));
-    const backDist = baseBackDist + zoomOff * 3.4;
-    const shoulderRight = isHeavyArmor ? 1.25 : (isLightArmor ? 1.15 : (isInfantryClass ? 0.95 : 1.00));
-    const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * 3.4);
+    const roofCeilingY = isPolygonMap
+      ? (uy + 2.35)
+      : (isHeavyArmor || isLightArmor)
+        ? Math.min(uy + 5.8, Math.max(uy + 4.0, maxAdjRoofY + 0.65))
+        : Math.min(uy + 4.8, Math.max(uy + 3.4, maxAdjRoofY + 0.55));
+    // Eye-level over-the-shoulder street framing (~2.05–2.12m for infantry/assault, tight behind backs)
+    // so 1-story & multi-story buildings genuinely occlude sightlines and create a real labyrinth!
+    const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? 3.80 : 3.85));
+    const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 2.14 : 2.10));
+    const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.65 : 2.4);
+    const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.62 : 0.68));
+    const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * (isPolygonMap ? 0.25 : 2.2));
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
     const wantEyeY = uy + camHeight;
@@ -2094,7 +2099,7 @@ export class Renderer3D {
         const cRightZ = cFwdX;
         const sideSign = ang > 0 ? 1 : -1;
         const candWantX = ux - cFwdX * backDist + cRightX * (shoulderRight * 0.65 * sideSign);
-        const candWantY = uy + camHeight + 0.25;
+        const candWantY = uy + camHeight + 0.06;
         const candWantZ = uz - cFwdZ * backDist + cRightZ * (shoulderRight * 0.65 * sideSign);
         const cand = this._resolveSquadCamWallCollision(
           state, ux, uy, uz, candWantX, candWantY, candWantZ, u.x, u.y, this._scratchWallCand
@@ -2114,18 +2119,22 @@ export class Renderer3D {
 
       if (best.frac >= 0.45 || (best.mode === 'side_street' && best.frac >= direct.frac + 0.18 && best.frac >= 0.34)) {
         chosen = best;
+      } else if (isPolygonMap) {
+        // Inside polygon labyrinth: NEVER bounce above rooftops — stay strictly at street eye-level inside corridor!
+        best.y = uy + Math.min(2.14, camHeight + 0.12);
+        best.hit = true;
+        best.mode = 'side_street';
+        chosen = best;
       } else {
-        // Tier 3: Unit is boxed in on rear & sides (tight courtyard / corner) ->
-        // smoothly elevate camera above the nearest obstacle roof lip while preserving safe horizontal
-        // distance from both the wall and unit model, angled downward onto the squad and street ahead!
+        // Tier 3: Unit is boxed in on rear & sides (tight courtyard / garrison) ->
+        // gently elevate without snapping to satellite altitude while staying outside foreign building walls.
         const maxRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
-        const roofOverY = Math.max(uy + 3.85, Math.min(uy + 7.2, maxRoofY + 1.35));
+        const roofOverY = Math.max(uy + 3.15, Math.min(uy + 4.6, maxRoofY + 0.75));
         const dxBest = best.x - ux;
         const dzBest = best.z - uz;
         const hDist = Math.hypot(dxBest, dzBest);
         let dirBackX = hDist > 0.12 ? (dxBest / hDist) : -fwdX;
         let dirBackZ = hDist > 0.12 ? (dzBest / hDist) : -fwdZ;
-        // Pick a clear horizontal offset (up to 1.45m) strictly outside foreign building tiles
         let offX = ux + dirBackX * Math.max(hDist, 0.55);
         let offZ = uz + dirBackZ * Math.max(hDist, 0.55);
         if (this._isSquadCamBlockedAt(state, offX, roofOverY, offZ, u.x, u.y)) {
@@ -2156,19 +2165,21 @@ export class Renderer3D {
       }
     }
 
-    const finalEyeY = (zoomOff > 0 || uiState?.immersionCamMode)
-      ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.45 : 0))
-      : Math.min(terrainClearY, roofCeilingY + 0.85);
+    const finalEyeY = isPolygonMap
+      ? Math.min(terrainClearY, uy + 2.20)
+      : (zoomOff > 0 || uiState?.immersionCamMode)
+        ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.35 : 0))
+        : Math.min(terrainClearY, roofCeilingY + 0.55);
     outEye[0] = chosen.x;
     outEye[1] = finalEyeY;
     outEye[2] = chosen.z;
     chosen.roofCeilingY = roofCeilingY;
 
     const eyeHorizDist = Math.hypot(chosen.x - ux, chosen.z - uz);
-    const baseLookFwd = lerp(2.65, 1.85, zoomOff);
-    const maxSafeLookFwd = clamp(eyeHorizDist * 0.52, 0.55, baseLookFwd);
+    const baseLookFwd = isGarrisonTile ? 1.15 : lerp(1.95, 1.55, zoomOff);
+    const maxSafeLookFwd = clamp(eyeHorizDist * (isGarrisonTile ? 0.36 : 0.60), 0.55, baseLookFwd);
     const lookFwd = chosen.mode === 'roof_overlook'
-      ? Math.min(maxSafeLookFwd, 1.55)
+      ? Math.min(maxSafeLookFwd, 1.45)
       : maxSafeLookFwd;
     // Align look axis with actual camera-to-unit sightline during side_street/pull wall avoidance
     // so the selected squad NEVER drifts toward the bottom HUD bar when sweeping around corners/garrisons!
@@ -2184,28 +2195,19 @@ export class Renderer3D {
       aimDirX = bx / bl;
       aimDirZ = bz / bl;
     }
-    let lookX = ux + aimDirX * lookFwd + rightX * (0.18 * (1 - zoomOff * 0.5));
-    let lookY = uy + (chosen.mode === 'roof_overlook' ? 0.40 : lerp(isArmor ? 0.80 : 0.65, 0.28, zoomOff));
-    let lookZ = uz + aimDirZ * lookFwd + rightZ * (0.18 * (1 - zoomOff * 0.5));
+    let lookX = ux + aimDirX * lookFwd + rightX * (0.12 * (1 - zoomOff * 0.5));
+    let lookY = isGarrisonTile
+      ? (groundTy + 0.62)
+      : (uy + (chosen.mode === 'roof_overlook' ? 0.55 : lerp(isInfantryClass ? 0.82 : (isArmor ? 0.96 : 0.82), 0.55, zoomOff)));
+    let lookZ = uz + aimDirZ * lookFwd + rightZ * (0.12 * (1 - zoomOff * 0.5));
 
     const scHold = this._squadCam;
     if (scHold && (scHold.shotHoldMs || 0) > 0 && scHold.hasShotHoldTarget) {
       lookX = lerp(lookX, this._scratchShotHoldTarget[0], 0.32);
       lookY = lerp(lookY, this._scratchShotHoldTarget[1] + 0.65, 0.32);
       lookZ = lerp(lookZ, this._scratchShotHoldTarget[2], 0.32);
-    } else {
-      const hov = state?.hoverTile;
-      if (hov && isInBounds(state, hov.x, hov.y) && (hov.x !== u.x || hov.y !== u.y)) {
-        const dTiles = Math.hypot(hov.x - u.x, hov.y - u.y);
-        if (dTiles <= 7.5) {
-          const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
-          const w = uiState?.hoveredEnemy ? 0.28 : 0.14;
-          lookX = lerp(lookX, hx, w);
-          lookY = lerp(lookY, hy + 0.70, w);
-          lookZ = lerp(lookZ, hz, w);
-        }
-      }
     }
+    // Hover-tile look-lerp deliberately omitted: camera stays rock-steady on mouse movement & clicks!
     outLook[0] = lookX;
     outLook[1] = lookY;
     outLook[2] = lookZ;
@@ -2496,13 +2498,13 @@ export class Renderer3D {
     const targetLookY = this._scratchSquadLook[1];
     const targetLookZ = this._scratchSquadLook[2];
 
-    // Smoothly track moving/switching squads
-    sc.curEyeX = damp(sc.curEyeX, targetEyeX, 8.8, dtSec);
-    sc.curEyeY = damp(sc.curEyeY, targetEyeY, 8.8, dtSec);
-    sc.curEyeZ = damp(sc.curEyeZ, targetEyeZ, 8.8, dtSec);
-    sc.curLookX = damp(sc.curLookX, targetLookX, 10.5, dtSec);
-    sc.curLookY = damp(sc.curLookY, targetLookY, 10.5, dtSec);
-    sc.curLookZ = damp(sc.curLookZ, targetLookZ, 10.5, dtSec);
+    // Smooth, steady damping while following moving/switching squads (zero micro-jitter!)
+    sc.curEyeX = damp(sc.curEyeX, targetEyeX, 6.8, dtSec);
+    sc.curEyeY = damp(sc.curEyeY, targetEyeY, 6.8, dtSec);
+    sc.curEyeZ = damp(sc.curEyeZ, targetEyeZ, 6.8, dtSec);
+    sc.curLookX = damp(sc.curLookX, targetLookX, 8.2, dtSec);
+    sc.curLookY = damp(sc.curLookY, targetLookY, 8.2, dtSec);
+    sc.curLookZ = damp(sc.curLookZ, targetLookZ, 8.2, dtSec);
 
     // Re-clamp damped eye against building walls if flying between squads across a city block
     if (this._isSquadCamBlockedAt(state, sc.curEyeX, sc.curEyeY, sc.curEyeZ, u.x, u.y)) {
@@ -2511,7 +2513,7 @@ export class Renderer3D {
       sc.curEyeZ = targetEyeZ;
     }
 
-    let fov = 54;
+    let fov = 56;
     let nearPlane = 0.28;
     let farPlane = 280;
     const sh = this.camera.stepShakeOnly(dtSec);
@@ -2526,7 +2528,7 @@ export class Renderer3D {
       this._scratchSquadLook[0] = lerp(sc.fromLookX, sc.curLookX, tEase) + sh[0] * 0.5;
       this._scratchSquadLook[1] = lerp(sc.fromLookY, sc.curLookY, tEase) + sh[1] * 0.5;
       this._scratchSquadLook[2] = lerp(sc.fromLookZ, sc.curLookZ, tEase) + sh[2] * 0.5;
-      fov = lerp(sc.savedCam.fovDeg || 42, 54, tEase);
+      fov = lerp(sc.savedCam.fovDeg || 42, 56, tEase);
       nearPlane = lerp(this.camera.near || 1.5, 0.28, tEase);
       farPlane = lerp(this.camera.far || 450, 280, tEase);
       if (p >= 1) {
@@ -2580,11 +2582,15 @@ export class Renderer3D {
     const ey = this.camera?.eyePos?.[1] ?? sc.curEyeY;
     const ez = this.camera?.eyePos?.[2] ?? sc.curEyeZ;
     let eyeToUnitDist = 0;
+    let eyeHeightAboveGround = ey;
     const uRef = this._lastState?.units?.find((x) => x && x.uid === sc.unitId);
     if (uRef) {
       const [ux, uy, uz] = tileToWorld3D(uRef.x, uRef.y, getElevation(this._lastState, uRef.x, uRef.y));
       eyeToUnitDist = Math.hypot(ex - ux, ey - uy, ez - uz);
+      eyeHeightAboveGround = ey - uy;
     }
+    const lookHoriz = Math.hypot(sc.curLookX - ex, sc.curLookZ - ez) || 1;
+    const pitchDeg = +((Math.atan2(ey - sc.curLookY, lookHoriz) * 180) / Math.PI).toFixed(1);
     let squadCamCutawayCount = 0;
     for (let bi = 0; bi < (this._buildings?.length || 0); bi++) {
       if ((this._buildings[bi]?.currentCut || 0) > 0.05) squadCamCutawayCount++;
@@ -2597,6 +2603,8 @@ export class Renderer3D {
       transitionMs: sc.transitionMs,
       elapsedMs: sc.elapsedMs,
       eye: [ex, ey, ez],
+      eyeHeightAboveGround: +eyeHeightAboveGround.toFixed(2),
+      pitchDeg,
       look: [sc.curLookX, sc.curLookY, sc.curLookZ],
       eyeTile: { x: Math.floor(ex / TILE_WORLD_SIZE), y: Math.floor(ez / TILE_WORLD_SIZE) },
       wallBlocked: Boolean(sc.wallBlocked),
@@ -4400,6 +4408,14 @@ export class Renderer3D {
         }
       }
     }
+    const strictSquadLos = Boolean(
+      (this.isSquadCamActive() || uiState?.squadCamActive || uiState?.inLabyrinthQuarter) &&
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      !uiState?.spectatorRevealAll &&
+      (state.scenarioId === 'bakhmut_polygon' || !['mor', 'mortar', 'mrl', 'art'].includes(sel.typeId))
+    );
     let atSig = '';
     if (at.length > 0) {
       for (let ai = 0; ai < at.length; ai++) {
@@ -4407,11 +4423,12 @@ export class Renderer3D {
         if (!a) continue;
         const eu = getUnitAt(state, a.x, a.y);
         if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
+          if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
           atSig += `${a.x},${a.y}:${eu.uid}:${eu.hp}|`;
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -4680,6 +4697,7 @@ export class Renderer3D {
         const a = at[i];
         const enemyHere = getUnitAt(state, a.x, a.y);
         if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
+        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
         validLiveTargetCount++;
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
         const hqRingY = this._surfaceY(state, wx, wz, 0.048);
@@ -4720,6 +4738,7 @@ export class Renderer3D {
         const a = at[i];
         const enemyHere = getUnitAt(state, a.x, a.y);
         if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
+        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
         validLiveTargetCount++;
         const elev = getElevation(state, a.x, a.y);
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
@@ -5162,6 +5181,7 @@ export class Renderer3D {
         if (!eDef || eDef.chassis === 'foot') continue;
         const eVis = revealAllOv || eu.spotted || (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true);
         if (!eVis) continue;
+        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
         const eSatVis = this.getSatelliteRevealFactor(eu.x, eu.y);
         if (eSatVis < 0.15) continue;
         const eTile = getTile(state, eu.x, eu.y);
@@ -5454,16 +5474,19 @@ export class Renderer3D {
       : null;
     if (hPath && hPath.length >= 2 && !isHqMode) {
       const routeCol = [0.20, 0.88, 0.52];
-      for (let pi = 0; pi < hPath.length - 1; pi++) {
-        const a = hPath[pi];
-        const b = hPath[pi + 1];
-        if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
-        const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
-        const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
-        const isLast = pi === hPath.length - 2;
-        // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
-        this._appendRibbonArc3D(groundBatch, x0, y0 + 0.045, z0, x1, y1 + 0.045, z1, 0.015, routeCol, 0.068, 0.74, isLast);
-        routeSegCount++;
+      const hidePolygonArrows = state.scenarioId === 'bakhmut_polygon';
+      if (!hidePolygonArrows) {
+        for (let pi = 0; pi < hPath.length - 1; pi++) {
+          const a = hPath[pi];
+          const b = hPath[pi + 1];
+          if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
+          const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
+          const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
+          const isLast = pi === hPath.length - 2;
+          // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
+          this._appendRibbonArc3D(groundBatch, x0, y0 + 0.045, z0, x1, y1 + 0.045, z1, 0.015, routeCol, 0.068, 0.74, isLast);
+          routeSegCount++;
+        }
       }
       const dst = hPath[hPath.length - 1];
       if (isInBounds(state, dst.x, dst.y)) {

@@ -5085,15 +5085,11 @@ export class UIManager {
 
     const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
     if (u.typeId === 'ass') {
-      const hdr = document.createElement('div');
-      hdr.className = 'ass-dock-hdr';
-      hdr.textContent = t(lang, 'ass_dock.title');
-      dock.appendChild(hdr);
-
       const wCol = document.createElement('div');
       wCol.id = 'assault-weapon-bar';
       wCol.className = 'ass-dock-weapons';
       wCol.setAttribute('role', 'radiogroup');
+      wCol.setAttribute('aria-label', t(lang, 'ass_dock.title'));
       const activeWeapon = uiState.assaultWeaponMode || 'mg';
       const wModes = [
         { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip', svg: ASSAULT_SVG.mg },
@@ -5106,13 +5102,14 @@ export class UIManager {
         const wb = document.createElement('button');
         wb.type = 'button';
         wb.id = `btn-ass-weapon-${wm.id}`;
-        wb.className = `ass-pubg-card ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+        wb.dataset.slotNum = wm.hk;
         wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
         wb.setAttribute('title', t(lang, wm.tipKey));
         const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
           ? '<span class="ass-pubg-trophy-dot"></span>'
           : '';
-        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span>${wm.svg}<span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
+        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
         wb.addEventListener('click', () => {
           this.handlers.onUiClick?.();
           this.handlers.onSelectAssaultWeapon?.(wm.id);
@@ -5120,7 +5117,7 @@ export class UIManager {
         wCol.appendChild(wb);
       }
 
-      // Context Knife card: appears when Assault squad stands adjacent (cheb <= 1) to an alive enemy `fpv_fiber`
+      // Contextual Slot 4 — Knife vs adjacent enemy `fpv_fiber` (cheb <= 1)
       const adjFpv = (state.units || []).find(
         (eu) => eu && eu.alive && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
           Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
@@ -5129,10 +5126,11 @@ export class UIManager {
         const kb = document.createElement('button');
         kb.type = 'button';
         kb.id = 'btn-ass-weapon-knife';
-        kb.className = 'ass-pubg-card ass-wbtn-knife';
+        kb.className = 'ass-pubg-card ass-pubg-slot ass-wbtn-knife';
+        kb.dataset.slotNum = '4';
         kb.disabled = (u.ap || 0) <= 0;
         kb.setAttribute('title', t(lang, 'ass_weapon.knife_tip'));
-        kb.innerHTML = `<span class="ass-pubg-hk">4</span>${ASSAULT_SVG.knife}<span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
+        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
         kb.addEventListener('click', () => {
           this.handlers.onAssaultKnifeCut?.();
         });
@@ -5143,11 +5141,6 @@ export class UIManager {
       const div = document.createElement('div');
       div.className = 'ass-dock-div';
       dock.appendChild(div);
-
-      const tHdr = document.createElement('div');
-      tHdr.className = 'ass-dock-hdr';
-      tHdr.textContent = t(lang, 'ass_dock.tactics');
-      dock.appendChild(tHdr);
 
       const tCol = document.createElement('div');
       tCol.className = 'ass-dock-tactics';
