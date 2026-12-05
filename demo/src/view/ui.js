@@ -5116,8 +5116,37 @@ export class UIManager {
       el.classList.remove('is-diving');
       el.style.setProperty('--dive-pulse', '0');
       this.clearSquadCamHitVignette();
+      this.clearSquadCamFocusPulse();
     }
     return Boolean(active);
+  }
+
+  /**
+   * Subtle 220ms peripheral focus pulse on first direct-LOS enemy contact in SquadCam (0 banners, 0 anchor drift).
+   */
+  triggerSquadCamFocusPulse(durationMs = 220) {
+    const el = this._el('squad-cam-vignette');
+    if (!el) return false;
+    if (this._focusPulseTimer) {
+      clearTimeout(this._focusPulseTimer);
+      this._focusPulseTimer = null;
+    }
+    el.classList.add('is-contact-focus');
+    this._focusPulseCount = (this._focusPulseCount || 0) + 1;
+    const holdMs = Math.max(90, Math.min(260, Math.round(Number(durationMs) || 220)));
+    this._focusPulseTimer = setTimeout(() => {
+      el.classList.remove('is-contact-focus');
+      this._focusPulseTimer = null;
+    }, holdMs);
+    return true;
+  }
+
+  clearSquadCamFocusPulse() {
+    if (this._focusPulseTimer) {
+      clearTimeout(this._focusPulseTimer);
+      this._focusPulseTimer = null;
+    }
+    this._el('squad-cam-vignette')?.classList.remove('is-contact-focus');
   }
 
   /**
@@ -5201,6 +5230,40 @@ export class UIManager {
     dock.dataset.unitClass = u.typeId;
     dock.innerHTML = '';
 
+    // Track AP / Ammo spend & gain micro-reaction for live tactile pulse on active slot & AP bar (0 anchor drift)
+    let deltaCls = '';
+    const curApVal = u.ap || 0;
+    const curAmmoVal = u.ammo != null ? u.ammo : -1;
+    if (this._lastDockUnitUid === u.uid) {
+      if (curApVal < this._lastDockAp || (curAmmoVal >= 0 && this._lastDockAmmo >= 0 && curAmmoVal < this._lastDockAmmo)) {
+        this._dockDeltaCls = 'is-delta-spend';
+        this._dockDeltaUntil = Date.now() + 260;
+      } else if (curApVal > this._lastDockAp || (curAmmoVal >= 0 && this._lastDockAmmo >= 0 && curAmmoVal > this._lastDockAmmo)) {
+        this._dockDeltaCls = 'is-delta-gain';
+        this._dockDeltaUntil = Date.now() + 260;
+      }
+    } else {
+      this._dockDeltaCls = '';
+      this._dockDeltaUntil = 0;
+    }
+    this._lastDockUnitUid = u.uid;
+    this._lastDockAp = curApVal;
+    this._lastDockAmmo = curAmmoVal;
+    if (this._dockDeltaCls && Date.now() < (this._dockDeltaUntil || 0)) {
+      deltaCls = ` ${this._dockDeltaCls}`;
+    }
+    if (deltaCls && typeof document !== 'undefined') {
+      const apBarEl = document.querySelector('#center-ability-bar .cbar-ap-segs');
+      if (apBarEl) {
+        apBarEl.classList.remove('is-delta-spend', 'is-delta-gain');
+        apBarEl.classList.add(this._dockDeltaCls);
+        if (this._apDeltaTimer) clearTimeout(this._apDeltaTimer);
+        this._apDeltaTimer = setTimeout(() => {
+          apBarEl.classList.remove('is-delta-spend', 'is-delta-gain');
+        }, 250);
+      }
+    }
+
     const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
     if (u.typeId === 'ass') {
       const wCol = document.createElement('div');
@@ -5258,7 +5321,7 @@ export class UIManager {
         const wb = document.createElement('button');
         wb.type = 'button';
         wb.id = `btn-ass-weapon-${wm.id}`;
-        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}${stateCls}${pulseCls}`;
+        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ` is-active${deltaCls}` : ''}${stateCls}${pulseCls}`;
         wb.dataset.slotNum = wm.hk;
         wb.dataset.avail = avail;
         wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
@@ -5528,7 +5591,7 @@ export class UIManager {
         const sb = document.createElement('button');
         sb.type = 'button';
         sb.id = `btn-class-slot-${sl.id}`;
-        sb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${sl.tone}${sl.active ? ' is-active' : ''}${stateCls}${pulseCls}`;
+        sb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${sl.tone}${sl.active ? ` is-active${deltaCls}` : ''}${stateCls}${pulseCls}`;
         sb.dataset.slotNum = sl.hk;
         sb.dataset.avail = avail;
         sb.dataset.actionId = sl.actionId;

@@ -350,24 +350,28 @@ void main() {
   applyScar(uScar2, albedo, heatBoost, emberGlow);
   applyScar(uScar3, albedo, heatBoost, emberGlow);
 
-  float ndl = max(dot(N, L), 0.0);
-  float shadow = calcShadow(vLightPos, ndl);
+  float rawNdl = dot(N, L);
+  // Soft half-wrap diffuse so concrete facades & trooper silhouettes read organically instead of hard CAD edges (0 extra samplers!)
+  float wrapK = mix(0.22, 0.30, step(0.5, uMatHint));
+  float ndlWrapped = clamp((rawNdl + wrapK) / (1.0 + wrapK), 0.0, 1.0);
+  float ndl = ndlWrapped * (0.36 + 0.64 * ndlWrapped);
+  float shadow = calcShadow(vLightPos, max(rawNdl, 0.0));
   float clouds = calcCloudShadow(vWorldPos.xz, uTime);
   float sunVis = shadow * clouds;
 
-  // Cold overcast frontline skylight + grounded earth bounce
-  float hemi = 0.5 + 0.5 * N.y;
-  float backFill = max(dot(N, normalize(vec3(-L.x, 0.35, -L.z))), 0.0) * 0.16;
-  vec3 ambient = mix(uGroundCol, uSkyCol, hemi) + uSkyCol * backFill;
+  // Cold overcast frontline skylight + gentle bounced earth fill + soft grazing edge lift
+  float hemi = smoothstep(-0.95, 0.95, N.y);
+  float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
+  vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
   float smoothVal = clamp(1.0 - rough, 0.05, 0.95);
-  float specPow = mix(10.0, 72.0, smoothVal * smoothVal);
-  float specStrength = mix(0.05, 0.62, smoothVal);
-  float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * step(0.01, ndl);
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+  float specPow = mix(10.0, 68.0, smoothVal * smoothVal);
+  float specStrength = mix(0.045, 0.56, smoothVal);
+  float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * smoothstep(0.0, 0.14, ndl);
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
   float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
-  float rim = fresnel * (0.14 + smoothVal * 0.16 + isNight * 0.34);
+  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34);
 
   // Reflective rainwater puddle & wet mud-rut sky/fire reflections on Bakhmut streets!
   float isPuddle = smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y);
@@ -396,8 +400,15 @@ void main() {
   if (uEmissive > 0.01) {
     col = mix(col, albedo * (1.28 + uEmissive * 0.45), clamp(uEmissive, 0.0, 1.0));
   }
-  // Natural backlit Fresnel silhouette separation on direct-LOS contacts against dark urban walls (0 cartoon outline!)
+  // Natural backlit Fresnel silhouette separation + subtle lower-world doorway warm/cool depth bounce (0 extra samplers!)
   float streetFogMode = smoothstep(32.0, 24.0, uFogEnd);
+  if (streetFogMode > 0.01 && uMatHint < 0.5) {
+    float wallVert = smoothstep(0.35, 0.92, 1.0 - abs(N.y));
+    float doorwayPocket = smoothstep(2.4, 0.15, vWorldPos.y) * wallVert;
+    float pocketTone = 0.5 + 0.5 * sin(vWorldPos.x * 0.72 + vWorldPos.z * 0.58);
+    vec3 underBounce = mix(vec3(0.05, 0.09, 0.14), vec3(0.16, 0.09, 0.04), pocketTone * 0.65);
+    col += underBounce * (doorwayPocket * (0.32 + fresnel * 0.45) * streetFogMode);
+  }
   if (uEmissive > 0.16 && uMatHint > 0.5 && streetFogMode > 0.01) {
     float contactEdge = pow(1.0 - max(dot(N, V), 0.0), 2.4);
     vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
@@ -422,7 +433,7 @@ void main() {
   // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
   float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
   fogF *= (1.0 - losUnitMistCut * 0.44);
-  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * mix(0.035, 0.11, streetFogMode);
+  float lowMist = smoothstep(1.32, -0.18, vWorldPos.y) * smoothstep(7.2, 29.0, dist) * mix(0.035, 0.145, streetFogMode);
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;
