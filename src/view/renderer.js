@@ -140,27 +140,46 @@ function countAabbOverlaps(rects) {
   return overlaps;
 }
 
-function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, bounds) {
+function pickBestHoverCardPlacement(sp, cw, ch, obstacles, placedPlateRects, bounds, anchorPlateRect = null) {
   const minX = bounds.minX;
   const maxX = Math.max(minX, bounds.maxX - cw);
   const minY = bounds.minY;
   const maxY = Math.max(minY, bounds.maxY - ch);
-  // 12 well-spaced candidate slots (near cardinal, 4 diagonals, 4 extended clear-air slots)
-  // so the damage card always avoids neighbor unit labels & HP bars with zero overlap
-  const rawCands = [
-    { side: 'right', x: sp.x + 36, y: sp.y - ch * 0.5 },
-    { side: 'left', x: sp.x - cw - 36, y: sp.y - ch * 0.5 },
-    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 42 },
-    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 36 },
-    { side: 'top_right', x: sp.x + 30, y: sp.y - ch - 34 },
-    { side: 'top_left', x: sp.x - cw - 30, y: sp.y - ch - 34 },
-    { side: 'bottom_right', x: sp.x + 30, y: sp.y + 28 },
-    { side: 'bottom_left', x: sp.x - cw - 30, y: sp.y + 28 },
-    { side: 'top_far', x: sp.x - cw * 0.5, y: sp.y - ch - 78 },
-    { side: 'right_far', x: sp.x + 76, y: sp.y - ch * 0.5 - 12 },
-    { side: 'left_far', x: sp.x - cw - 76, y: sp.y - ch * 0.5 - 12 },
-    { side: 'bottom_far', x: sp.x - cw * 0.5, y: sp.y + 72 }
-  ];
+  const gap = 10;
+  const rawCands = [];
+  if (anchorPlateRect) {
+    const ax = anchorPlateRect.x;
+    const ay = anchorPlateRect.y;
+    const aw = anchorPlateRect.w;
+    const ah = anchorPlateRect.h;
+    const acx = ax + aw * 0.5;
+    const acy = ay + ah * 0.5;
+    rawCands.push(
+      { side: 'top', x: acx - cw * 0.5, y: ay - ch - gap },
+      { side: 'right', x: ax + aw + gap + 2, y: acy - ch * 0.5 },
+      { side: 'left', x: ax - cw - gap - 2, y: acy - ch * 0.5 },
+      { side: 'bottom', x: acx - cw * 0.5, y: ay + ah + gap + 2 },
+      { side: 'top_right', x: ax + aw + gap, y: ay - ch - gap },
+      { side: 'top_left', x: ax - cw - gap, y: ay - ch - gap },
+      { side: 'bottom_right', x: ax + aw + gap, y: ay + ah + gap },
+      { side: 'bottom_left', x: ax - cw - gap, y: ay + ah + gap },
+      { side: 'top_far', x: acx - cw * 0.5, y: ay - ch - 46 },
+      { side: 'right_far', x: ax + aw + 36, y: acy - ch * 0.5 },
+      { side: 'left_far', x: ax - cw - 36, y: acy - ch * 0.5 },
+      { side: 'bottom_far', x: acx - cw * 0.5, y: ay + ah + 36 }
+    );
+  } else {
+    rawCands.push(
+      { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 46 },
+      { side: 'right', x: sp.x + 68, y: sp.y - ch * 0.5 },
+      { side: 'left', x: sp.x - cw - 68, y: sp.y - ch * 0.5 },
+      { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 38 },
+      { side: 'top_far', x: sp.x - cw * 0.5, y: sp.y - ch - 82 },
+      { side: 'right_far', x: sp.x + 96, y: sp.y - ch * 0.5 - 12 },
+      { side: 'left_far', x: sp.x - cw - 96, y: sp.y - ch * 0.5 - 12 },
+      { side: 'bottom_far', x: sp.x - cw * 0.5, y: sp.y + 72 }
+    );
+  }
   let best = null;
   let bestScore = Infinity;
   for (let i = 0; i < rawCands.length; i++) {
@@ -168,17 +187,24 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     const cx = Math.round(clamp(rc.x, minX, maxX));
     const cy = Math.round(clamp(rc.y, minY, maxY));
     const rect = { x: cx, y: cy, w: cw, h: ch, side: rc.side };
-    let score = i * 5; // gentle preference for nearer cardinal slots when completely clear
+    let score = i * 4;
     score += (Math.abs(cx - rc.x) + Math.abs(cy - rc.y)) * 3.0;
     for (let oi = 0; oi < obstacles.length; oi++) {
-      score += aabbOverlapArea(rect, obstacles[oi]) * 28.0;
+      score += aabbOverlapArea(rect, obstacles[oi]) * 40.0;
     }
-    for (let pi = 0; pi < candidatePlates.length; pi++) {
-      const cp = candidatePlates[pi];
-      const pad = cp.kind === 'unit_plate' ? 6 : 3;
-      const padded = { x: cp.x - pad, y: cp.y - pad, w: cp.w + pad * 2, h: cp.h + pad * 2 };
-      const weight = cp.kind === 'unit_plate' ? 20.0 : 6.0;
-      score += aabbOverlapArea(rect, padded) * weight;
+    if (anchorPlateRect) {
+      const paddedAnchor = {
+        x: anchorPlateRect.x - 4,
+        y: anchorPlateRect.y - 4,
+        w: anchorPlateRect.w + 8,
+        h: anchorPlateRect.h + 8
+      };
+      score += aabbOverlapArea(rect, paddedAnchor) * 200.0;
+    }
+    for (let pi = 0; pi < placedPlateRects.length; pi++) {
+      const pr = placedPlateRects[pi];
+      const padded = { x: pr.x - 2, y: pr.y - 2, w: pr.w + 4, h: pr.h + 4 };
+      score += aabbOverlapArea(rect, padded) * 60.0;
     }
     if (score < bestScore) {
       bestScore = score;
@@ -186,11 +212,11 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     }
   }
   return best || {
-    x: Math.round(clamp(sp.x + 36, minX, maxX)),
-    y: Math.round(clamp(sp.y - ch * 0.5, minY, maxY)),
+    x: Math.round(clamp(sp.x - cw * 0.5, minX, maxX)),
+    y: Math.round(clamp(sp.y - ch - 46, minY, maxY)),
     w: cw,
     h: ch,
-    side: 'right'
+    side: 'top'
   };
 }
 
@@ -7190,7 +7216,7 @@ export class Renderer {
         }
       }
 
-      // Capture compact inline fire-summary card spec (placed on clearest side & drawn LAST at highest Z-order!)
+      // Clean single-line damage forecast tooltip (zero duplicate damage rows, zero overlap with enemy HP badge!)
       const hov = state.hoverTile;
       const hovAvail = hov ? avail.find((a) => a.x === hov.x && a.y === hov.y) : null;
       if (hovAvail) {
@@ -7204,27 +7230,6 @@ export class Renderer {
           const guardPrefix = hovAvail.guardBoosted
             ? `[${t(lang, 'vet.guard_tag', { bonus: hovAvail.guardBonusDmg || 2 })}] `
             : '';
-          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${t(lang, 'target.hover_fire_stats', {
-            dmg: hovAvail.expectedDamage,
-            hit: hovAvail.hitChance,
-            cov: hovAvail.coverPct
-          })}`;
-          hoverFireCardSnapshot = {
-            expectedDamage: hovAvail.expectedDamage,
-            hitChance: hovAvail.hitChance,
-            coverPct: hovAvail.coverPct,
-            weaponMode: hovAvail.weaponMode || null,
-            trophyBoosted: Boolean(hovAvail.trophyBoosted),
-            spotterDesignated: Boolean(hovAvail.spotterDesignated),
-            spotterBonusDmg: hovAvail.spotterBonusDmg || 0,
-            guardBoosted: Boolean(hovAvail.guardBoosted),
-            guardBonusDmg: hovAvail.guardBonusDmg || 0,
-            text: line1
-          };
-          const line2 = hovAvail.weaponOutOfRange
-            ? t(lang, 'ass_weapon.out_of_range')
-            : t(lang, 'target.hover_lmb_fire');
-          // Infantry / Assault vs Heavy Armor tactical counter hint (suppressed when RPG mode is already armed!)
           const hovDefUnit = getUnitAt(state, hovAvail.x, hovAvail.y);
           const hovDefType = hovDefUnit ? (UNIT_TYPES[hovDefUnit.typeId] || getUnitType(hovDefUnit.typeId)) : null;
           const selUnitDef = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
@@ -7240,15 +7245,74 @@ export class Renderer {
               ((hovAvail.expectedDamage || 0) <= 12 && (hovDefType.chassis === 'tracked' || hovDefType.chassis === 'wheeled'))
             )
           );
-          const line3 = isInfVsHeavyArmor ? t(lang, 'target.armor_counter_hint') : '';
+          const isArmorPiercing = Boolean(
+            (hovAvail.weaponMode === 'rpg' || selUnitDef?.warhead === 'top_attack' || selUnitDef?.warhead === 'kinetic' || sel?.typeId === 'atg' || sel?.typeId === 'tnk') &&
+            hovDefType &&
+            ((hovDefType.armor || 0) >= 20 || hovDefType.chassis === 'tracked' || hovDefType.chassis === 'wheeled')
+          );
+          const isSuppressing = Boolean(
+            hovAvail.weaponMode === 'grenade' ||
+            (selUnitDef && ((selUnitDef.aoe || 0) > 0 || selUnitDef.warhead === 'he_area' || sel?.typeId === 'mor' || sel?.typeId === 'mrl' || sel?.typeId === 'ass'))
+          );
+          let keyEffect = '';
+          let accentBorder = '#fb7185';
+          if (hovAvail.weaponOutOfRange) {
+            keyEffect = t(lang, 'ass_weapon.out_of_range');
+            accentBorder = '#f59e0b';
+          } else if (hovAvail.isLethal || (hovDefUnit && (hovAvail.expectedDamage || 0) >= (hovDefUnit.hp || 1))) {
+            keyEffect = t(lang, 'target.eff_kill');
+            accentBorder = '#facc15';
+          } else if (hovAvail.ewStatus === 'jam_risk') {
+            keyEffect = t(lang, 'target.eff_ew_jam');
+            accentBorder = '#f87171';
+          } else if (hovAvail.ewStatus === 'pierce') {
+            keyEffect = t(lang, 'target.eff_ew_pierce');
+            accentBorder = '#4ade80';
+          } else if (isInfVsHeavyArmor) {
+            keyEffect = t(lang, 'target.eff_weak_armor');
+            accentBorder = '#f59e0b';
+          } else if (hovAvail.isUrbanBreach) {
+            keyEffect = t(lang, 'target.eff_breach');
+            accentBorder = '#fb923c';
+          } else if (isArmorPiercing) {
+            keyEffect = t(lang, 'target.eff_ap');
+            accentBorder = '#fb923c';
+          } else if (isSuppressing) {
+            keyEffect = t(lang, 'target.eff_suppress');
+            accentBorder = '#f59e0b';
+          } else if ((hovAvail.coverPct || 0) > 0) {
+            keyEffect = t(lang, 'target.eff_cover', { cov: hovAvail.coverPct });
+          }
+
+          const coreStat = keyEffect
+            ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
+            : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance });
+          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
+          hoverFireCardSnapshot = {
+            expectedDamage: hovAvail.expectedDamage,
+            hitChance: hovAvail.hitChance,
+            coverPct: hovAvail.coverPct,
+            weaponMode: hovAvail.weaponMode || null,
+            trophyBoosted: Boolean(hovAvail.trophyBoosted),
+            spotterDesignated: Boolean(hovAvail.spotterDesignated),
+            spotterBonusDmg: hovAvail.spotterBonusDmg || 0,
+            guardBoosted: Boolean(hovAvail.guardBoosted),
+            guardBonusDmg: hovAvail.guardBonusDmg || 0,
+            text: line1,
+            lines: [line1]
+          };
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
           const w1 = ctx.measureText(line1).width;
-          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-          const w2 = ctx.measureText(line2).width;
-          const w3 = line3 ? ctx.measureText(line3).width : 0;
-          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2, w3) + 22));
-          const ch = line3 ? 58 : 40;
-          hoverFireCardSpec = { sp, line1, line2, line3, cw, ch };
+          const cw = Math.min(this.viewW - 24, Math.ceil(w1 + 22));
+          const ch = 26;
+          hoverFireCardSpec = {
+            sp,
+            line1,
+            accentBorder,
+            cw,
+            ch,
+            targetUid: hovDefUnit?.uid ?? null
+          };
           hoveredTargetDamagePlatesCount += 1;
         }
       }
@@ -7265,10 +7329,10 @@ export class Renderer {
           const spotPrefix = hqAvail.spotterDesignated
             ? `[${t(lang, 'target.spotter_tag', { bonus: hqAvail.spotterBonusDmg || 15 })}] `
             : '';
-          const line1 = `${spotPrefix}${t(lang, 'target.hover_fire_stats', {
+          const hovDefUnit = getUnitAt(state, hqAvail.x, hqAvail.y);
+          const line1 = `${spotPrefix}${t(lang, 'target.hover_compact_effect', {
             dmg: hqAvail.expectedDamage,
-            hit: hqAvail.hitChance ?? 100,
-            cov: hqAvail.coverPct ?? 0
+            effect: t(lang, 'target.eff_suppress')
           })}`;
           hqCardSnap = {
             expectedDamage: hqAvail.expectedDamage,
@@ -7278,15 +7342,20 @@ export class Renderer {
             trophyBoosted: false,
             spotterDesignated: Boolean(hqAvail.spotterDesignated),
             spotterBonusDmg: hqAvail.spotterBonusDmg || 0,
-            text: line1
+            text: line1,
+            lines: [line1]
           };
-          const line2 = t(lang, 'target.hover_lmb_fire');
           ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
           const w1 = ctx.measureText(line1).width;
-          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-          const w2 = ctx.measureText(line2).width;
-          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
-          hoverFireCardSpec = { sp, line1, line2, line3: '', cw, ch: 40 };
+          const cw = Math.min(this.viewW - 24, Math.ceil(w1 + 22));
+          hoverFireCardSpec = {
+            sp,
+            line1,
+            accentBorder: '#f59e0b',
+            cw,
+            ch: 26,
+            targetUid: hovDefUnit?.uid ?? null
+          };
           hoveredTargetDamagePlatesCount += 1;
         }
       }
@@ -8017,26 +8086,13 @@ export class Renderer {
       maxY: Math.max(60, this.viewH - 40)
     };
 
-    let hoverCardRect = null;
-    let hoverCardSide = null;
-    if (hoverFireCardSpec) {
-      const placedCard = pickBestHoverCardPlacement(
-        hoverFireCardSpec.sp,
-        hoverFireCardSpec.cw,
-        hoverFireCardSpec.ch,
-        fixedObstacles,
-        overlayPlates,
-        plateBounds
-      );
-      hoverCardRect = { x: placedCard.x, y: placedCard.y, w: placedCard.w, h: placedCard.h };
-      hoverCardSide = placedCard.side;
-    }
-
-    const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, hoverCardRect);
+    // Layout all unit/tactical plates FIRST so red enemy HP/status plates stay anchored and never get covered!
+    const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, null);
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
     const targetAvailRects = [];
     const nextUnitPlateHitboxes = [];
+    let hoveredEnemyPlateRect = null;
     let maxUnitPlateOffsetPx = 0;
     let maxPlateOffsetPx = 0;
     for (let i = 0; i < drawSortedPlates.length; i++) {
@@ -8045,15 +8101,35 @@ export class Renderer {
       drawnPlateRects.push(item.rect);
       if (item.plate.kind === 'target_avail') targetAvailRects.push(item.rect);
       if (item.plate.kind === 'unit_plate' && item.plate.unitMeta) {
+        const hitRect = { ...item.rect };
         nextUnitPlateHitboxes.push({
           ...item.plate.unitMeta,
           zOrder: item.plate.zOrder || 0,
-          rect: { ...item.rect }
+          rect: hitRect
         });
+        if (hoverFireCardSpec && hoverFireCardSpec.targetUid != null && item.plate.unitMeta.uid === hoverFireCardSpec.targetUid) {
+          hoveredEnemyPlateRect = hitRect;
+        }
       }
       const sd = Number(item.shiftDist || 0);
       if (sd > maxPlateOffsetPx) maxPlateOffsetPx = sd;
       if (item.plate.kind === 'unit_plate' && sd > maxUnitPlateOffsetPx) maxUnitPlateOffsetPx = sd;
+    }
+
+    let hoverCardRect = null;
+    let hoverCardSide = null;
+    if (hoverFireCardSpec) {
+      const placedCard = pickBestHoverCardPlacement(
+        hoverFireCardSpec.sp,
+        hoverFireCardSpec.cw,
+        hoverFireCardSpec.ch,
+        fixedObstacles,
+        drawnPlateRects,
+        plateBounds,
+        hoveredEnemyPlateRect
+      );
+      hoverCardRect = { x: placedCard.x, y: placedCard.y, w: placedCard.w, h: placedCard.h };
+      hoverCardSide = placedCard.side;
     }
     // Store rendered unit plaque hitboxes sorted top-most Z first for exact plaque-click selection!
     this._unitPlateHitboxes = nextUnitPlateHitboxes.sort((a, b) => (b.zOrder || 0) - (a.zOrder || 0));
@@ -8089,40 +8165,22 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Draw Black Hover Fire Card STRICTLY LAST (highest Z-order over all 2D plates & markers!)
+    // Draw Clean Single-Line Hover Damage Forecast Tooltip STRICTLY LAST (zero overlap with enemy HP badge!)
     if (hoverFireCardSpec && hoverCardRect) {
-      const { sp, line1, line2, line3 } = hoverFireCardSpec;
+      const { line1, accentBorder } = hoverFireCardSpec;
       const { x: cx0, y: cy0, w: cw, h: ch } = hoverCardRect;
       ctx.save();
-      // Subtle connector stem from card edge to target marker
-      const anchorX = clamp(sp.x, cx0 + 6, cx0 + cw - 6);
-      const anchorY = clamp(sp.y, cy0 + 6, cy0 + ch - 6);
-      ctx.strokeStyle = 'rgba(251, 113, 133, 0.78)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(anchorX, anchorY);
-      ctx.lineTo(sp.x, sp.y);
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(14, 10, 17, 0.97)';
+      ctx.fillStyle = 'rgba(14, 11, 18, 0.94)';
       roundRectPath(ctx, cx0, cy0, cw, ch, 6);
       ctx.fill();
-      ctx.strokeStyle = line3 ? '#f59e0b' : '#fb7185';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = accentBorder || '#fb7185';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = '#fef08a';
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(line1, cx0 + 11, cy0 + 6, cw - 20);
-      ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = '#fda4af';
-      ctx.fillText(line2, cx0 + 11, cy0 + 23, cw - 20);
-      if (line3) {
-        ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillText(line3, cx0 + 11, cy0 + 40, cw - 20);
-      }
+      ctx.textBaseline = 'middle';
+      ctx.fillText(line1, cx0 + 11, cy0 + ch * 0.5 + 0.5, cw - 20);
       ctx.restore();
       drawnPlateRects.push(hoverCardRect);
     }

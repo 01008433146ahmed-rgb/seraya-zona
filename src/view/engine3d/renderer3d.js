@@ -4698,7 +4698,7 @@ export class Renderer3D {
         const [tx, ty, tz] = tileToWorld3D(hqSpec.arc.to.x, hqSpec.arc.to.y, getElevation(state, hqSpec.arc.to.x, hqSpec.arc.to.y));
         const dH = Math.hypot(hqSpec.arc.to.x - hqSpec.arc.from.x, hqSpec.arc.to.y - hqSpec.arc.from.y);
         const archH = clamp(4.0 + dH * 0.38, 4.2, 7.6);
-        this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.09, 0.94, true);
+        this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.034, 0.62, false);
         fireArcs3dCount++;
       }
     } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0 && at.length > 0) {
@@ -4750,10 +4750,14 @@ export class Renderer3D {
     if (
       !hideAimLines &&
       fireLine &&
+      (fireLine.status === 'clear' || fireLine.status === 'cover') &&
+      !fireLine.weaponOutOfRange &&
       sel &&
       sel.alive &&
       sel.team === 'player' &&
       (sel.hp || 0) > 0 &&
+      !(sel.acted || sel.attacked) &&
+      (sel.ap || 0) > 0 &&
       hov &&
       hov.x === fireLine.toX &&
       hov.y === fireLine.toY &&
@@ -4778,43 +4782,25 @@ export class Renderer3D {
         const isIndirect = Boolean(isIndirectArty || (sDef && sDef.category === 'drone'));
         const distT = Math.hypot(fireLine.toX - fireLine.fromX, fireLine.toY - fireLine.fromY);
         const archH = isIndirectArty
-          ? clamp(3.2 + distT * 0.36, 3.4, 6.2)
+          ? clamp(2.8 + distT * 0.34, 3.0, 5.6)
           : isIndirect
-            ? clamp(2.1 + distT * 0.30, 2.3, 4.8)
-            : clamp(0.68 + distT * 0.10, 0.75, 1.65);
+            ? clamp(2.0 + distT * 0.28, 2.2, 4.5)
+            : clamp(0.60 + distT * 0.09, 0.70, 1.50);
         const flCol = isIndirectArty
-          ? (fireLine.status === 'blocked' ? [1.0, 0.28, 0.22] : [1.0, 0.88, 0.18])
+          ? [1.0, 0.88, 0.22]
           : fireLine.status === 'clear'
-            ? [0.16, 0.92, 1.0]
-            : fireLine.status === 'cover'
-              ? [0.98, 0.84, 0.28]
-              : [1.0, 0.24, 0.24];
+            ? [0.24, 0.92, 1.0]
+            : [1.0, 0.84, 0.22];
         if (isIndirectArty) {
-          // Crisp, high-readability gold dashed ballistic trajectory (soft dark backing + luminous gold dashes, instant clear on fire)
-          const arcCoreWidth = 0.068;
+          // Thin, semi-transparent gold dashed ballistic arc (0 thick cartoon arrowheads, 0 GC!)
+          const arcCoreWidth = 0.032;
           mortarArcWidth = arcCoreWidth;
           mortarArcDashed = true;
-          const dashOpts = this._mortarDashOpts || (this._mortarDashOpts = { dashed: true, segs: 26, dashDuty: 0.72 });
-          const backCol = this._mortarBackCol || (this._mortarBackCol = [0.20, 0.12, 0.03]);
+          const dashOpts = this._mortarDashOpts || (this._mortarDashOpts = { dashed: true, segs: 26, dashDuty: 0.68 });
           this._appendRibbonArc3D(
             fireLinesBatch,
             sx,
-            sy + 0.75,
-            sz,
-            ex,
-            flRoofY - 0.025,
-            ez,
-            archH,
-            backCol,
-            0.098,
-            0.54,
-            false,
-            dashOpts
-          );
-          this._appendRibbonArc3D(
-            fireLinesBatch,
-            sx,
-            sy + 0.78,
+            sy + 0.74,
             sz,
             ex,
             flRoofY,
@@ -4822,14 +4808,14 @@ export class Renderer3D {
             archH,
             flCol,
             arcCoreWidth,
-            0.96,
-            true,
+            0.62,
+            false,
             dashOpts
           );
         } else if (fireLine.assaultWeaponMode === 'grenade') {
-          const gCol = fireLine.weaponOutOfRange ? [1.0, 0.30, 0.24] : [0.30, 0.94, 0.64];
-          const gArch = clamp(1.35 + distT * 0.22, 1.40, 2.35);
-          const gDash = this._grenadeDashOpts || (this._grenadeDashOpts = { dashed: true, segs: 16, dashDuty: 0.70 });
+          const gCol = [0.30, 0.94, 0.64];
+          const gArch = clamp(1.30 + distT * 0.20, 1.35, 2.20);
+          const gDash = this._grenadeDashOpts || (this._grenadeDashOpts = { dashed: true, segs: 16, dashDuty: 0.68 });
           this._appendRibbonArc3D(
             fireLinesBatch,
             sx,
@@ -4840,14 +4826,14 @@ export class Renderer3D {
             ez,
             gArch,
             gCol,
-            0.040,
-            0.86,
-            true,
+            0.024,
+            0.58,
+            false,
             gDash
           );
         } else if (fireLine.assaultWeaponMode === 'rpg') {
-          const rCol = fireLine.status === 'blocked' ? [1.0, 0.28, 0.22] : [1.0, 0.56, 0.16];
-          const rArch = clamp(0.40 + distT * 0.06, 0.42, 0.85);
+          const rCol = [1.0, 0.56, 0.18];
+          const rArch = clamp(0.38 + distT * 0.06, 0.40, 0.82);
           this._appendRibbonArc3D(
             fireLinesBatch,
             sx,
@@ -4858,16 +4844,16 @@ export class Renderer3D {
             ez,
             rArch,
             rCol,
-            0.042,
-            0.84,
-            true
+            0.026,
+            0.60,
+            false
           );
         } else {
-          const directHalfW = this.isSquadCamActive() ? 0.036 : 0.044;
+          const directHalfW = 0.026;
           this._appendRibbonArc3D(
             fireLinesBatch,
             sx,
-            sy + 0.62,
+            sy + 0.64,
             sz,
             ex,
             flRoofY,
@@ -4875,8 +4861,8 @@ export class Renderer3D {
             archH,
             flCol,
             directHalfW,
-            0.74,
-            true
+            0.56,
+            false
           );
         }
         fireArcs3dCount++;
