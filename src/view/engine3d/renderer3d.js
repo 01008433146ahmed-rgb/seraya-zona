@@ -1908,20 +1908,19 @@ export class Renderer3D {
   _getSquadCamUnitYaw(state, u, uiState) {
     const activeTurret = this._unitTurretSlew.get(u.uid);
     const activeHull = this._unitHullSlew.get(u.uid);
+    // Prefer clean _unitFacingYaw over _unitLastHullYaw so idle infantry Math.sin() scan sway NEVER drifts SquadCam!
     let baseYaw = activeHull && Number.isFinite(activeHull.curYaw)
       ? activeHull.curYaw
-      : this._unitLastHullYaw.has(u.uid)
-        ? this._unitLastHullYaw.get(u.uid)
-        : this._unitFacingYaw.has(u.uid)
-          ? this._unitFacingYaw.get(u.uid)
+      : this._unitFacingYaw.has(u.uid)
+        ? this._unitFacingYaw.get(u.uid)
+        : this._unitLastHullYaw.has(u.uid)
+          ? this._unitLastHullYaw.get(u.uid)
           : this._computeFrontlineYaw(state, u);
     const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(u.typeId);
     let unitYaw = baseYaw;
     if (isTurreted) {
       if (activeTurret && Number.isFinite(activeTurret.curYaw)) {
         unitYaw = activeTurret.curYaw;
-      } else if (this._unitLastTurretYaw.has(u.uid)) {
-        unitYaw = baseYaw + (this._unitLastTurretYaw.get(u.uid) || 0);
       } else if (this._unitAimYaw.has(u.uid)) {
         unitYaw = this._unitAimYaw.get(u.uid);
       }
@@ -2015,11 +2014,26 @@ export class Renderer3D {
       rz = anchorZ + (wantZ - anchorZ) * safeFrac;
       ry = Math.max(ry, anchorY + 2.45 + (1.0 - safeFrac) * 1.15);
     }
-    if (this._isSquadCamBlockedAt(state, rx, ry, rz, unitGx, unitGy)) {
+    if (this._isSquadCamBlockedPadded(state, rx, ry, rz, unitGx, unitGy, 0.28)) {
       safeFrac = 0.0;
       rx = anchorX;
       rz = anchorZ;
       ry = anchorY + 3.15;
+      if (this._isSquadCamBlockedPadded(state, rx, ry, rz, unitGx, unitGy, 0.28)) {
+        // March anchor is still hugging a doorway edge: nudge minimally toward unit's tile center to clear foreign wall pad
+        const tileCx = (unitGx + 0.5) * TILE_WORLD_SIZE;
+        const tileCz = (unitGy + 0.5) * TILE_WORLD_SIZE;
+        for (let ni = 1; ni <= 8; ni++) {
+          const nf = ni / 8;
+          const nx = anchorX + (tileCx - anchorX) * nf;
+          const nz = anchorZ + (tileCz - anchorZ) * nf;
+          if (!this._isSquadCamBlockedPadded(state, nx, ry, nz, unitGx, unitGy, 0.28)) {
+            rx = nx;
+            rz = nz;
+            break;
+          }
+        }
+      }
     }
     out.x = rx;
     out.y = ry;
@@ -2116,6 +2130,7 @@ export class Renderer3D {
       let bestScore = direct.frac;
 
       // Fixed zero-alloc azimuth candidate sweep: +35°, -35°, +52°, -52°, +68°, -68°
+      const prevSideSign = this._squadCam?.lastSideSign || 0;
       const c0 = 0.610865, c1 = -0.610865, c2 = 0.907571, c3 = -0.907571, c4 = 1.186824, c5 = -1.186824;
       for (let ci = 0; ci < 6; ci++) {
         const ang = ci === 0 ? c0 : ci === 1 ? c1 : ci === 2 ? c2 : ci === 3 ? c3 : ci === 4 ? c4 : c5;
@@ -2131,7 +2146,9 @@ export class Renderer3D {
         const cand = this._resolveSquadCamWallCollision(
           state, ux, uy, uz, candWantX, candWantY, candWantZ, u.x, u.y, this._scratchWallCand
         );
-        const score = cand.frac - Math.abs(ang) * 0.04;
+        // Hysteresis bonus prevents instant corridor ping-pong when sweeping yaw across ±180°
+        const hystBonus = (prevSideSign !== 0 && sideSign === prevSideSign && cand.frac >= 0.40) ? 0.12 : 0;
+        const score = cand.frac - Math.abs(ang) * 0.04 + hystBonus;
         if (score > bestScore) {
           bestScore = score;
           best.x = cand.x;
@@ -2141,11 +2158,13 @@ export class Renderer3D {
           best.hit = true;
           best.mode = 'side_street';
           best.azDeg = Math.round((ang * 180) / Math.PI);
+          best.sideSign = sideSign;
         }
       }
 
       if (best.frac >= 0.45 || (best.mode === 'side_street' && best.frac >= direct.frac + 0.18 && best.frac >= 0.34)) {
         chosen = best;
+        if (this._squadCam && best.sideSign) this._squadCam.lastSideSign = best.sideSign;
       } else if (isPolygonMap) {
         // Inside polygon labyrinth: NEVER bounce above rooftops — stay strictly at street eye-level inside corridor!
         // Keep map-edge garrison camera centered near unit anchor so exiting the doorway never triggers a wall jump.
@@ -2268,9 +2287,15 @@ export class Renderer3D {
 
     if (this._squadCam) {
       // Already in Squad Cam (or mid-exit): switch unit / re-enter preserving original saved tactical camera!
+      const switchedUnit = this._squadCam.unitId !== u.uid;
       this._squadCam.unitId = u.uid;
       this._squadCam._lastPitchRad = null;
+      if (switchedUnit) {
+        this._squadCam._unitSwitchJump = true;
+        this._squadCam.yawOffset = 0;
+      }
       if (this._squadCam.phase === 'exiting') {
+        const colRe = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
         this._squadCam.phase = 'entering';
         this._squadCam.elapsedMs = 0;
         this._squadCam.transitionMs = 410;
@@ -2284,6 +2309,19 @@ export class Renderer3D {
         this._squadCam.fromLookX = this._squadCam.curLookX;
         this._squadCam.fromLookY = this._squadCam.curLookY;
         this._squadCam.fromLookZ = this._squadCam.curLookZ;
+        this._squadCam.curEyeX = this._scratchSquadEye[0];
+        this._squadCam.curEyeY = this._scratchSquadEye[1];
+        this._squadCam.curEyeZ = this._scratchSquadEye[2];
+        this._squadCam.curLookX = this._scratchSquadLook[0];
+        this._squadCam.curLookY = this._scratchSquadLook[1];
+        this._squadCam.curLookZ = this._scratchSquadLook[2];
+        this._squadCam.curForwardYaw = initYaw;
+        this._squadCam.yawOffset = 0;
+        this._squadCam._unitSwitchJump = false;
+        this._squadCam.wallPullFrac = colRe.frac;
+        this._squadCam.wallBlocked = colRe.hit;
+        this._squadCam.wallMode = colRe.mode || 'clear';
+        this._squadCam.wallAzimuthDeg = colRe.azDeg || 0;
         this._syncDiveVignettePulse(0.25);
       }
       return true;
@@ -2542,6 +2580,7 @@ export class Renderer3D {
     if ((sc.shotHoldMs || 0) <= 0 && sel && sel.alive && sel.team === 'player' && sel.uid !== sc.unitId) {
       sc.unitId = sel.uid;
       sc.yawOffset = 0;
+      sc._unitSwitchJump = true;
     }
     const u = (state.units || []).find((x) => x && x.alive && x.team === 'player' && x.uid === sc.unitId) || null;
     if (!u) {
@@ -2561,7 +2600,10 @@ export class Renderer3D {
     if (Math.abs(dyaw) < 0.0005) {
       sc.curForwardYaw = desiredYaw;
     } else {
-      sc.curForwardYaw += dyaw * (1 - Math.exp(-yawRate * dtSec));
+      const rawStep = dyaw * (1 - Math.exp(-yawRate * dtSec));
+      // Cap angular velocity on rapid 180° reversals so camera wraps smoothly along shortest arc (0 whip-flips!)
+      const maxYawStep = Math.max(0.18, 9.8 * dtSec);
+      sc.curForwardYaw += clamp(rawStep, -maxYawStep, maxYawStep);
     }
 
     const col = this._computeSquadCamTargetPose(
@@ -2584,12 +2626,32 @@ export class Renderer3D {
     const prevEyeY = sc.curEyeY;
     const prevEyeZ = sc.curEyeZ;
 
+    const unitAnchor = this._scratchSquadUp;
+    this._getSquadCamUnitWorldPos(state, u, unitAnchor);
+    const ax = unitAnchor[0];
+    const ay = unitAnchor[1];
+    const az = unitAnchor[2];
+    unitAnchor[0] = 0; unitAnchor[1] = 1; unitAnchor[2] = 0;
+
+    // Distinguish explicit squad switches / teleports from local 180° turnarounds (which stay within <=2.8m anchor delta!)
+    const anchorStepDist = Number.isFinite(sc._prevAnchorX)
+      ? Math.hypot(ax - sc._prevAnchorX, az - sc._prevAnchorZ)
+      : 0;
+    sc._prevAnchorX = ax;
+    sc._prevAnchorZ = az;
+    if (anchorStepDist > 2.8) {
+      sc._unitSwitchJump = true;
+      sc.lastSideSign = 0;
+    }
+
     // Smooth, steady damping with velocity cap & sub-millimeter static deadband (0.000m drift & 0 teleports!)
     const distToTarget = Math.hypot(targetEyeX - prevEyeX, targetEyeY - prevEyeY, targetEyeZ - prevEyeZ);
-    let nextEyeX = damp(prevEyeX, targetEyeX, 9.4, dtSec);
-    let nextEyeY = damp(prevEyeY, targetEyeY, 9.4, dtSec);
-    let nextEyeZ = damp(prevEyeZ, targetEyeZ, 9.4, dtSec);
-    const maxEyeStep = distToTarget > 6.5 ? 999 : Math.max(0.45, 22.0 * dtSec); // cap local moves (~0.88m/40ms), allow fast cross-map squad jumps
+    const isCrossMapJump = Boolean(sc._unitSwitchJump) || distToTarget > 12.5;
+    if (sc._unitSwitchJump && distToTarget <= 0.15) sc._unitSwitchJump = false;
+    let nextEyeX = damp(prevEyeX, targetEyeX, 9.8, dtSec);
+    let nextEyeY = damp(prevEyeY, targetEyeY, 9.8, dtSec);
+    let nextEyeZ = damp(prevEyeZ, targetEyeZ, 9.8, dtSec);
+    const maxEyeStep = isCrossMapJump ? 999 : Math.max(0.42, 19.5 * dtSec); // cap local moves (~0.70-0.78m/frame), allow fast cross-map squad jumps
     const rawStepDist = Math.hypot(nextEyeX - prevEyeX, nextEyeY - prevEyeY, nextEyeZ - prevEyeZ);
     if (rawStepDist > maxEyeStep) {
       const scF = maxEyeStep / rawStepDist;
@@ -2597,7 +2659,7 @@ export class Renderer3D {
       nextEyeY = prevEyeY + (nextEyeY - prevEyeY) * scF;
       nextEyeZ = prevEyeZ + (nextEyeZ - prevEyeZ) * scF;
     }
-    if (Math.hypot(targetEyeX - nextEyeX, targetEyeY - nextEyeY, targetEyeZ - nextEyeZ) < 0.0025) {
+    if (Math.hypot(targetEyeX - nextEyeX, targetEyeY - nextEyeY, targetEyeZ - nextEyeZ) < 0.0035) {
       nextEyeX = targetEyeX;
       nextEyeY = targetEyeY;
       nextEyeZ = targetEyeZ;
@@ -2605,13 +2667,6 @@ export class Renderer3D {
 
     // Trap-free radial wall-corner glide around unit anchor (ax, az): NEVER gets stuck behind walls & NEVER clips!
     if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.26)) {
-      const anchor = this._scratchSquadUp;
-      this._getSquadCamUnitWorldPos(state, u, anchor);
-      const ax = anchor[0];
-      const ay = anchor[1];
-      const az = anchor[2];
-      anchor[0] = 0; anchor[1] = 1; anchor[2] = 0;
-
       const prevBlocked = this._isSquadCamBlockedPadded(state, prevEyeX, prevEyeY, prevEyeZ, u.x, u.y, 0.26);
       // 1. Pull candidate radially inward along unit-to-eye ray (always progresses toward target angle, never traps!)
       const pulled = this._resolveSquadCamWallCollision(
@@ -2621,6 +2676,7 @@ export class Renderer3D {
         !this._isSquadCamBlockedPadded(state, pulled.x, nextEyeY, pulled.z, u.x, u.y, 0.26) &&
         (prevBlocked || Math.hypot(pulled.x - prevEyeX, pulled.z - prevEyeZ) <= maxEyeStep * 1.35)
       ) {
+        sc._wallHoldFrames = 0;
         if (prevBlocked) {
           // Bisect to the nearest padded-clear doorway threshold so stepping out of a tight garrison glides smoothly!
           let lo = 0.0;
@@ -2647,8 +2703,8 @@ export class Renderer3D {
         while (dAng < -Math.PI) dAng += Math.PI * 2;
         const pRad = Math.hypot(prevEyeX - ax, prevEyeZ - az);
         const tRad = Math.hypot(targetEyeX - ax, targetEyeZ - az);
-        const stepAng = pAng + clamp(dAng, -0.58, 0.58);
-        const wantRad = Math.max(0.25, lerp(pRad, tRad, 0.45));
+        const stepAng = pAng + clamp(dAng, -0.52, 0.52);
+        const wantRad = Math.max(0.25, lerp(pRad, tRad, 0.40));
         const orbWantX = ax + Math.cos(stepAng) * wantRad;
         const orbWantZ = az + Math.sin(stepAng) * wantRad;
         const orbPulled = this._resolveSquadCamWallCollision(
@@ -2658,17 +2714,54 @@ export class Renderer3D {
           !this._isSquadCamBlockedPadded(state, orbPulled.x, nextEyeY, orbPulled.z, u.x, u.y, 0.26) &&
           (prevBlocked || Math.hypot(orbPulled.x - prevEyeX, orbPulled.z - prevEyeZ) <= maxEyeStep * 1.35)
         ) {
+          sc._wallHoldFrames = 0;
           nextEyeX = orbPulled.x;
           nextEyeZ = orbPulled.z;
-        } else if (!this._isSquadCamBlockedPadded(state, ax, nextEyeY, az, u.x, u.y, 0.26) && (prevBlocked || Math.hypot(ax - prevEyeX, az - prevEyeZ) <= maxEyeStep * 1.35)) {
-          // 3. Step through unit's open doorway/tile smoothly
-          nextEyeX = ax;
-          nextEyeZ = az;
         } else {
-          // 4. Cross-map jump or hard corner fallback directly to validated targetEye
-          nextEyeX = targetEyeX;
-          nextEyeY = targetEyeY;
-          nextEyeZ = targetEyeZ;
+          // 3. Smooth inward pull toward unit's open tile anchor (ax, az) — capped per frame, NEVER deadlocks behind walls!
+          const adx = ax - prevEyeX;
+          const adz = az - prevEyeZ;
+          const aLen = Math.hypot(adx, adz) || 1;
+          const stepF = clamp(maxEyeStep / aLen, 0.25, 1.0);
+          const inX = prevEyeX + adx * stepF;
+          const inZ = prevEyeZ + adz * stepF;
+          if (!this._isSquadCamBlockedPadded(state, inX, nextEyeY, inZ, u.x, u.y, 0.26)) {
+            sc._wallHoldFrames = 0;
+            nextEyeX = inX;
+            nextEyeZ = inZ;
+          } else if (!this._isSquadCamBlockedPadded(state, ax, nextEyeY, az, u.x, u.y, 0.26) && (prevBlocked || aLen <= maxEyeStep * 1.35)) {
+            sc._wallHoldFrames = 0;
+            nextEyeX = ax;
+            nextEyeZ = az;
+          } else if (isCrossMapJump || prevBlocked || aLen > 5.4 || (sc._wallHoldFrames || 0) >= 3) {
+            sc._wallHoldFrames = 0;
+            nextEyeX = targetEyeX;
+            nextEyeY = targetEyeY;
+            nextEyeZ = targetEyeZ;
+          } else {
+            // Brief corner hold (<= 3 frames) while yaw swings past wall corner without teleporting
+            sc._wallHoldFrames = (sc._wallHoldFrames || 0) + 1;
+            nextEyeX = prevEyeX;
+            nextEyeZ = prevEyeZ;
+          }
+        }
+      }
+    } else {
+      sc._wallHoldFrames = 0;
+    }
+
+    // Final doorway-edge micro-nudge safety net: guarantees 0 wall clipping even during mid-doorway reversals
+    if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.24)) {
+      const tileCx = (u.x + 0.5) * TILE_WORLD_SIZE;
+      const tileCz = (u.y + 0.5) * TILE_WORLD_SIZE;
+      for (let ni = 1; ni <= 8; ni++) {
+        const nf = ni / 8;
+        const nx = nextEyeX + (tileCx - nextEyeX) * nf;
+        const nz = nextEyeZ + (tileCz - nextEyeZ) * nf;
+        if (!this._isSquadCamBlockedPadded(state, nx, nextEyeY, nz, u.x, u.y, 0.24)) {
+          nextEyeX = nx;
+          nextEyeZ = nz;
+          break;
         }
       }
     }
@@ -2680,10 +2773,10 @@ export class Renderer3D {
     const prevLookX = sc.curLookX;
     const prevLookY = sc.curLookY;
     const prevLookZ = sc.curLookZ;
-    let nextLookX = damp(prevLookX, targetLookX, 10.8, dtSec);
-    let nextLookY = damp(prevLookY, targetLookY, 10.8, dtSec);
-    let nextLookZ = damp(prevLookZ, targetLookZ, 10.8, dtSec);
-    const maxLookStep = distToTarget > 6.5 ? 999 : Math.max(0.55, 25.0 * dtSec);
+    let nextLookX = damp(prevLookX, targetLookX, 11.2, dtSec);
+    let nextLookY = damp(prevLookY, targetLookY, 11.2, dtSec);
+    let nextLookZ = damp(prevLookZ, targetLookZ, 11.2, dtSec);
+    const maxLookStep = isCrossMapJump ? 999 : Math.max(0.55, 25.0 * dtSec);
     const lookDist = Math.hypot(nextLookX - prevLookX, nextLookY - prevLookY, nextLookZ - prevLookZ);
     if (lookDist > maxLookStep) {
       const lSc = maxLookStep / lookDist;
@@ -2691,9 +2784,32 @@ export class Renderer3D {
       nextLookY = prevLookY + (nextLookY - prevLookY) * lSc;
       nextLookZ = prevLookZ + (nextLookZ - prevLookZ) * lSc;
     }
+    // Prevent eye-crossing-look 180° yaw/pitch whips during rapid mid-march 180° reversals!
+    if (sc.phase === 'active' && !isCrossMapJump) {
+      const prevViewDx = prevLookX - prevEyeX;
+      const prevViewDz = prevLookZ - prevEyeZ;
+      const curViewDx = nextLookX - nextEyeX;
+      const curViewDz = nextLookZ - nextEyeZ;
+      const prevViewH = Math.hypot(prevViewDx, prevViewDz);
+      const curViewH = Math.hypot(curViewDx, curViewDz);
+      if (prevViewH > 0.25 && curViewH > 0.05) {
+        const prevViewYaw = Math.atan2(prevViewDz, prevViewDx);
+        const curViewYaw = Math.atan2(curViewDz, curViewDx);
+        let dViewYaw = curViewYaw - prevViewYaw;
+        while (dViewYaw > Math.PI) dViewYaw -= Math.PI * 2;
+        while (dViewYaw < -Math.PI) dViewYaw += Math.PI * 2;
+        const maxViewYawStep = Math.max(0.20, 12.0 * dtSec); // ~0.43 rad per 36ms frame
+        if (Math.abs(dViewYaw) > maxViewYawStep || curViewH < 0.75) {
+          const clampedYaw = prevViewYaw + clamp(dViewYaw, -maxViewYawStep, maxViewYawStep);
+          const safeR = Math.max(0.85, curViewH);
+          nextLookX = nextEyeX + Math.cos(clampedYaw) * safeR;
+          nextLookZ = nextEyeZ + Math.sin(clampedYaw) * safeR;
+        }
+      }
+    }
     // Smooth vertical pitch rate limiter during local turns & garrison enter/exit (0 head-snap, exact lock at rest!)
     const curHoriz = Math.max(0.25, Math.hypot(nextLookX - nextEyeX, nextLookZ - nextEyeZ));
-    if (sc.phase === 'active' && distToTarget <= 6.5) {
+    if (sc.phase === 'active' && !isCrossMapJump) {
       const wantPitchRad = clamp(Math.atan2(nextEyeY - nextLookY, curHoriz), -0.35, 1.22);
       if (Number.isFinite(sc._lastPitchRad)) {
         const maxDPitch = 4.5 * dtSec; // ~10.3 deg per 40ms frame
@@ -2709,7 +2825,7 @@ export class Renderer3D {
     } else {
       sc._lastPitchRad = clamp(Math.atan2(nextEyeY - nextLookY, curHoriz), -0.35, 1.22);
     }
-    if (Math.hypot(targetLookX - nextLookX, targetLookY - nextLookY, targetLookZ - nextLookZ) < 0.0025) {
+    if (Math.hypot(targetLookX - nextLookX, targetLookY - nextLookY, targetLookZ - nextLookZ) < 0.0035) {
       nextLookX = targetLookX;
       nextLookY = targetLookY;
       nextLookZ = targetLookZ;
