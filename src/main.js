@@ -1646,6 +1646,7 @@ export class GameLoop {
     const session = this._matchSession;
     const settleMs = Math.max(280, Math.min(360, delayMs || 350));
     const afterMove = Boolean(opts?.afterMove);
+    const afterAttack = Boolean(opts?.afterAttack);
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -1685,8 +1686,14 @@ export class GameLoop {
         if (tactReady.length > 0) {
           const nextU = tactReady[0];
           this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
-          this.panToUnitWithRadius(nextU, [], false, { softFocus: true });
-          this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          if (!afterAttack) {
+            this.panToUnitWithRadius(nextU, [], false, { softFocus: true });
+            this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+          }
+          this.ui.updateHud(cur, this.uiState);
+          return;
+        }
+        if (afterAttack) {
           this.ui.updateHud(cur, this.uiState);
           return;
         }
@@ -1722,8 +1729,10 @@ export class GameLoop {
       const next = pickNextPrioritySquad(cur, ready, originUnitId, null);
       if (!next) return;
       this.selectUnitById(next.uid, { noCamera: true });
-      this.panToUnitWithRadius(next, [], false, { softFocus: true });
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      if (!afterAttack) {
+        this.panToUnitWithRadius(next, [], false, { softFocus: true });
+        this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      }
       this.ui.updateHud(cur, this.uiState);
     };
 
@@ -5191,13 +5200,15 @@ export class GameLoop {
   /**
    * Smart Non-Bouncing Camera Distance:
    * - Preserves the commander's current zoom across ALL squad switches (ZERO spring-back bounce!).
-   * - On Mortar / indirect / long-range units, gently expands ONCE to 36.0 ONLY if zoomed too close (< 34.0)
-   *   AND there is at least one valid visible enemy target currently inside the unit's real attack range.
+   * - Mortar (`mor`) strictly preserves the player's current zoom without auto-zooming out.
    */
   _applyUnitCameraDistance(unit) {
     if (this.isSquadCamActive()) return;
     const cam3d = this.renderer?.renderer3d?.camera;
-    if (!cam3d || !this.state) return;
+    if (!cam3d || !this.state || !unit) return;
+    if (unit.typeId === 'mor' || unit.typeId === 'mortar') {
+      return;
+    }
     if (!this._isRangedOverviewUnit(unit)) {
       return;
     }
@@ -5210,6 +5221,35 @@ export class GameLoop {
     const vh = this.renderer?.viewH || 720;
     if (typeof cam3d.ensureComfortZoomOnce === 'function') {
       cam3d.ensureComfortZoomOnce(34.0, 36.0);
+    }
+    cam3d.clampGoalToBattlefield?.(s.width, s.height, vw, vh);
+  }
+
+  /**
+   * Keep camera focused on the target / impact zone after a player attack without pulling back
+   * or altering the player's current zoom, so status badges («ПОДАВЛЕН») & floating damage stay legible.
+   */
+  _focusImpactZoneAfterAttack(tx, ty) {
+    this._cancelHqReturnTimer();
+    if (this.isSquadCamActive()) return;
+    const s = this.state;
+    const cam3d = this.renderer?.renderer3d?.camera;
+    if (!s || tx == null || ty == null || !isInBounds(s, tx, ty)) return;
+    if (!cam3d || this.renderer?.renderer3d?.isFpvCamActive?.()) return;
+    const lockedDist = Number.isFinite(cam3d.userCameraDistance) ? cam3d.userCameraDistance : cam3d.goalDistance;
+    const lockedPitch = cam3d.goalPitch;
+    const vw = this.renderer?.viewW || 1280;
+    const vh = this.renderer?.viewH || 720;
+    const elev = getElevation(s, tx, ty);
+    if (!cam3d.isTileInCentralDeadzone?.(tx, ty, elev, vw, vh, 0.60)) {
+      this.renderer?.centerOn?.(s, tx, ty, false);
+    }
+    if (Number.isFinite(lockedDist)) {
+      cam3d.goalDistance = lockedDist;
+      cam3d.userCameraDistance = lockedDist;
+    }
+    if (Number.isFinite(lockedPitch)) {
+      cam3d.goalPitch = lockedPitch;
     }
     cam3d.clampGoalToBattlefield?.(s.width, s.height, vw, vh);
   }
@@ -6923,9 +6963,7 @@ export class GameLoop {
     if (res?.ok) {
       this._advanceOnboarding('attack_or_hq');
       this._processCombatAchievements(attacker, res);
-      if (attacker.typeId === 'mor') {
-        this.renderer?.pullBackForMortarTarget?.(this.state, attacker, { x: pending.tx, y: pending.ty });
-      }
+      this._focusImpactZoneAfterAttack(pending.tx, pending.ty);
       this._markTurnStep('strike');
       if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(attacker) === 2)) {
         this._recordTact2Suppression(pending.tx, pending.ty, def?.aoe || 0);
@@ -7191,7 +7229,7 @@ export class GameLoop {
       }
     } else {
       const nextDelayMs = inSquadCamShot ? Math.max(460, lastImpactDelayMs + 420) : 350;
-      this._scheduleAutoNextSquad(attacker.uid, nextDelayMs);
+      this._scheduleAutoNextSquad(attacker.uid, nextDelayMs, { afterAttack: true });
     }
   }
 
@@ -8310,9 +8348,7 @@ export class GameLoop {
           if (res?.ok) {
             this._advanceOnboarding('attack_or_hq');
             this._processCombatAchievements(su, res);
-            if (su.typeId === 'mor') {
-              this.renderer?.pullBackForMortarTarget?.(s, su, { x, y });
-            }
+            this._focusImpactZoneAfterAttack(x, y);
             this._markTurnStep('strike');
             if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(su) === 2)) {
               this._recordTact2Suppression(x, y, suDef?.aoe || 0);
@@ -8419,7 +8455,7 @@ export class GameLoop {
               this._finishMatch();
             }
           } else {
-            this._scheduleAutoNextSquad(su.uid, 420);
+            this._scheduleAutoNextSquad(su.uid, 420, { afterAttack: true });
           }
           return;
         }
@@ -8679,6 +8715,9 @@ export class GameLoop {
         this.ui.hideClickFeedback?.();
         const preSnap = this._capturePreStrikeTarget(clickedUnit, x, y);
         const res = CombatSystem.resolveAttack(s, su, x, y);
+        if (res?.ok) {
+          this._focusImpactZoneAfterAttack(x, y);
+        }
         const use3dPip3 = this._isMain3dPipEnabled() && this._isUnitEligibleFor3dPip(su);
         if (!use3dPip3) {
           soundEngine.playShot(suDef.warhead, suDef.spriteType);
@@ -8731,9 +8770,6 @@ export class GameLoop {
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
         }
-        if ((su.ap || 0) < 1) {
-          this._autoFrameSimpleCamera(false);
-        }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) {
           if (
@@ -8746,7 +8782,7 @@ export class GameLoop {
             this._finishMatch();
           }
         } else {
-          this._scheduleAutoNextSquad(su.uid, 420);
+          this._scheduleAutoNextSquad(su.uid, 420, { afterAttack: true });
         }
         return;
       }
