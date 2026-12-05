@@ -4175,6 +4175,14 @@ export class Renderer {
     return this.renderer3d?.getAlleyEchoStats?.() || null;
   }
 
+  getBattleScarsStats() {
+    return this.renderer3d?.getBattleScarsStats?.() || null;
+  }
+
+  getSectorClearStats() {
+    return this.renderer3d?.getSectorClearStats?.() || null;
+  }
+
   _pushDedupedFloatingText(entry) {
     const gx = entry.gx ?? entry.x;
     const gy = entry.gy ?? entry.y;
