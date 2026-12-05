@@ -4167,6 +4167,14 @@ export class Renderer {
     return this.renderer3d?.getActionTimingStats?.() || null;
   }
 
+  getStreetLifeStats() {
+    return this.renderer3d?.getStreetLifeStats?.() || null;
+  }
+
+  getAlleyEchoStats() {
+    return this.renderer3d?.getAlleyEchoStats?.() || null;
+  }
+
   _pushDedupedFloatingText(entry) {
     const gx = entry.gx ?? entry.x;
     const gy = entry.gy ?? entry.y;

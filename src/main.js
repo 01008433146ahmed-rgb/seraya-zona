@@ -6504,6 +6504,9 @@ export class GameLoop {
               moveCamMode: 'hq',
               threatMap: this.uiState.threatMap
             });
+            if (cStep.unit?.team === 'enemy' && cStep.toX != null && cStep.toY != null) {
+              this._tryTriggerAlleyEchoForEnemyMove(cStep.unit, cStep.toX, cStep.toY);
+            }
             for (const ev of cStep.collected || []) {
               this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
               soundEngine.playAlert('warn');
@@ -6857,6 +6860,29 @@ export class GameLoop {
     return t(lang, 'sector.central_block');
   }
 
+  /**
+   * «Эхо переулка»: when an unseen enemy (!hasLos) moves 1-2 tiles behind a solid wall
+   * from the active squad in SquadCam, emit a subtle ~900ms acoustic corner bearing +
+   * muffled stereo footsteps behind the wall (strictly NO enemy X-ray / fog reveal!).
+   */
+  _tryTriggerAlleyEchoForEnemyMove(enemyUnit, toX, toY) {
+    const s = this.state;
+    if (!s || !enemyUnit || !enemyUnit.alive || enemyUnit.team !== 'enemy') return null;
+    if (!this.isSquadCamActive() || toX == null || toY == null) return null;
+    const scTel = this.renderer?.getSquadCamTelemetry?.();
+    const activeUnit = (scTel?.unitId != null ? getUnitById(s, scTel.unitId) : null) || getSelectedUnit(s);
+    if (!activeUnit || !activeUnit.alive || activeUnit.team !== 'player') return null;
+    const cheb = Math.max(Math.abs(toX - activeUnit.x), Math.abs(toY - activeUnit.y));
+    if (cheb < 1 || cheb > 2) return null;
+    // Strictly behind a solid wall / obstacle — never fire on enemies with direct LOS!
+    if (MapEngine.hasLos(s, activeUnit.x, activeUnit.y, toX, toY)) return null;
+    const echo = this.renderer?.renderer3d?.triggerAlleyEcho?.(s, activeUnit, toX, toY);
+    if (echo?.ok) {
+      soundEngine.playAlleyEchoFootsteps(echo.pan, echo.distTiles);
+    }
+    return echo;
+  }
+
   _playStepEffects(act) {
     if (!act) return;
     if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
@@ -6870,6 +6896,9 @@ export class GameLoop {
           moveCamMode: 'hq',
           threatMap: this.uiState.threatMap
         });
+        if (mvUnit.team === 'enemy') {
+          this._tryTriggerAlleyEchoForEnemyMove(mvUnit, act.toX, act.toY);
+        }
         // Clarify AI / rear supply truck maneuvers with an explicit tactical badge above the vehicle
         if (mvUnit.typeId === 'supply_truck') {
           const fog = this.state.fog?.player;
