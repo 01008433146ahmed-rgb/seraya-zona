@@ -6079,25 +6079,25 @@ button, select {
   color: #e2eaf2 !important;
 }
 
-/* Toasts, Mode Banner & Hint Bar */
+/* Toasts, Mode Banner & Hint Bar — compact single-row footprint to keep tactical sightlines open */
 #click-feedback-toast {
-  padding: 11px 15px !important;
-  background: rgba(14, 20, 28, 0.97) !important;
-  max-width: 400px;
+  padding: 7px 13px !important;
+  background: rgba(14, 20, 28, 0.96) !important;
+  max-width: 380px;
 }
 #click-feedback-toast .cft-title {
-  font-size: 15px !important;
-  line-height: 1.35 !important;
+  font-size: 13.5px !important;
+  line-height: 1.3 !important;
 }
 #click-feedback-toast .cft-advice {
-  font-size: 14px !important;
-  line-height: 1.42 !important;
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
   color: #e2ebf4 !important;
 }
 #praise-toast {
-  font-size: 15px !important;
-  padding: 9px 18px !important;
-  background: rgba(15, 23, 32, 0.96) !important;
+  font-size: 13px !important;
+  padding: 6px 14px !important;
+  background: rgba(15, 23, 32, 0.95) !important;
   color: #f1f6fb !important;
 }
 #mode-banner {

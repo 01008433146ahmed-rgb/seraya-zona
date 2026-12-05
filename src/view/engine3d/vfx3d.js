@@ -11,7 +11,8 @@
 const FLOATS_PER_VERT = 9; // aPos(3), aUv(2), aCol(4)
 const STRIDE_BYTES = FLOATS_PER_VERT * 4;
 const MAX_QUADS_PER_PASS = 1600;
-const MAX_PARTICLES = 900;
+const MAX_PARTICLES = 760;
+const MAX_SMOKE_PARTICLES = 96; // Cap billowing opaque smoke puffs so dense street firefights stay crisp & legible!
 
 // 2x2 Quadrant UVs inside 512x512 vfxAtlas:
 //   Q0 (0,0): Billowing ragged oily smoke puff
@@ -100,11 +101,45 @@ export class VfxSystem3D {
   }
 
   _pushParticle(p) {
+    // Cap opaque smoke clouds independently so back-to-back grenades/RPGs never turn street corridors into grey soup
+    if (p && p.quad === 0 && !p.additive) {
+      let smokeN = 0;
+      let oldestSmokeIdx = -1;
+      for (let i = 0; i < this._particles.length; i++) {
+        const ep = this._particles[i];
+        if (ep && ep.quad === 0 && !ep.additive) {
+          smokeN++;
+          if (oldestSmokeIdx === -1) oldestSmokeIdx = i;
+        }
+      }
+      if (smokeN >= MAX_SMOKE_PARTICLES && oldestSmokeIdx >= 0) {
+        this._particles.splice(oldestSmokeIdx, 1);
+      }
+    }
     if (this._particles.length >= MAX_PARTICLES) {
       // Evict oldest particle cleanly (ring-style)
       this._particles.shift();
     }
     this._particles.push(p);
+  }
+
+  getDenseCombatStats() {
+    let smokeCount = 0;
+    let hotCount = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const p = this._particles[i];
+      if (!p) continue;
+      if (p.quad === 0 && !p.additive) smokeCount++;
+      else if (p.additive) hotCount++;
+    }
+    return {
+      particleCount: this._particles.length,
+      smokeCount,
+      hotCount,
+      scorchCount: this._scorchMarks.length,
+      maxParticles: MAX_PARTICLES,
+      maxSmoke: MAX_SMOKE_PARTICLES
+    };
   }
 
   addGroundScorch(x, y, z, radius = 1.1, opts = null) {
@@ -482,33 +517,33 @@ export class VfxSystem3D {
       });
     }
 
-    // 3. Heavy billowing oily BLACK/DARK-GREY ragged smoke clouds (ZERO spheres!)
-    const smokeCount = turretCookoff ? 18 : 13;
+    // 3. Crisp billowing dark soot smoke clouds (trimmed density so dense street fights never obscure targets!)
+    const smokeCount = turretCookoff ? 13 : 9;
     for (let i = 0; i < smokeCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = (0.4 + this._rnd() * 1.7) * s;
+      const spd = (0.4 + this._rnd() * 1.6) * s;
       const shade = 0.07 + this._rnd() * 0.10;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.30 * s,
-        y: y + 0.22 + this._rnd() * 0.30,
-        z: z + Math.sin(ang) * 0.30 * s,
+        x: x + Math.cos(ang) * 0.28 * s,
+        y: y + 0.22 + this._rnd() * 0.28,
+        z: z + Math.sin(ang) * 0.28 * s,
         vx: Math.cos(ang) * spd + 0.35,
-        vy: (1.1 + this._rnd() * 2.2) * s,
+        vy: (1.1 + this._rnd() * 2.1) * s,
         vz: Math.sin(ang) * spd + 0.15,
-        drag: 1.35, grav: -0.45,
-        age: 0, life: 1.35 + this._rnd() * 1.15,
-        size0: (0.45 + this._rnd() * 0.35) * s,
-        size1: (1.95 + this._rnd() * 1.15) * s,
+        drag: 1.42, grav: -0.45,
+        age: 0, life: 1.05 + this._rnd() * 0.85,
+        size0: (0.42 + this._rnd() * 0.30) * s,
+        size1: (1.55 + this._rnd() * 0.82) * s,
         rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
         quad: 0, additive: false, ribbon: false,
         r0: shade * 1.35, g0: shade * 1.22, b0: shade * 1.12,
         r1: shade * 0.85, g1: shade * 0.88, b1: shade * 0.92,
-        a0: 0.86, a1: 0.0
+        a0: 0.78, a1: 0.0
       });
     }
 
     // 4. Ejected dark soil/mud dirt fountain clods arcing up & slamming down
-    const dirtCount = turretCookoff ? 14 : 10;
+    const dirtCount = turretCookoff ? 10 : 7;
     for (let i = 0; i < dirtCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
       const spd = (1.1 + this._rnd() * 2.4) * s;
@@ -784,24 +819,24 @@ export class VfxSystem3D {
    */
   spawnBlastDustPlume(x, y, z, scale = 1.0, heavy = false) {
     const s = Math.max(0.7, Math.min(1.8, Number(scale) || 1.0));
-    const puffCount = heavy ? 8 : 5;
+    const puffCount = heavy ? 5 : 4;
     for (let i = 0; i < puffCount; i++) {
       const ang = (i / puffCount) * Math.PI * 2 + this._rnd() * 0.55;
-      const rad = (0.18 + this._rnd() * 0.45) * s;
-      const spd = (0.35 + this._rnd() * 0.65) * s;
+      const rad = (0.16 + this._rnd() * 0.38) * s;
+      const spd = (0.32 + this._rnd() * 0.58) * s;
       this._pushParticle({
         x: x + Math.cos(ang) * rad,
-        y: y + 0.14 + this._rnd() * 0.28,
+        y: y + 0.14 + this._rnd() * 0.24,
         z: z + Math.sin(ang) * rad,
         vx: Math.cos(ang) * spd,
-        vy: (heavy ? 0.85 : 0.62) + this._rnd() * 0.58,
+        vy: (heavy ? 0.82 : 0.58) + this._rnd() * 0.50,
         vz: Math.sin(ang) * spd,
-        drag: 1.65,
+        drag: 1.72,
         grav: -0.18,
         age: 0,
-        life: (heavy ? 1.45 : 1.05) + this._rnd() * 0.48,
-        size0: (heavy ? 0.58 : 0.42) * s,
-        size1: (heavy ? 2.05 : 1.48) * s,
+        life: (heavy ? 1.05 : 0.82) + this._rnd() * 0.32,
+        size0: (heavy ? 0.48 : 0.36) * s,
+        size1: (heavy ? 1.55 : 1.18) * s,
         rot: this._rnd() * 6.28,
         vrot: (this._rnd() - 0.5) * 1.1,
         quad: 0,
@@ -813,11 +848,11 @@ export class VfxSystem3D {
         r1: 0.26,
         g1: 0.27,
         b1: 0.29,
-        a0: heavy ? 0.56 : 0.44,
+        a0: heavy ? 0.46 : 0.36,
         a1: 0.0
       });
     }
-    const cinderCount = heavy ? 6 : 4;
+    const cinderCount = heavy ? 5 : 4;
     for (let c = 0; c < cinderCount; c++) {
       const ang = this._rnd() * Math.PI * 2;
       const spd = (1.6 + this._rnd() * 2.4) * s;

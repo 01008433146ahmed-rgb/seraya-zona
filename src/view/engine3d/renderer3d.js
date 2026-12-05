@@ -1579,17 +1579,15 @@ export class Renderer3D {
 
     // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
     if (sc >= 0.85 || turretCookoff) {
-      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-      this._blastFlashes.push({
+      this._pushBlastFlash(
         wx,
-        wy: wy + 1.15,
+        wy + 1.15,
         wz,
-        elapsed: -dMs,
-        durationMs: 220,
-        radius: 10.8 * Math.min(1.65, sc),
-        strength: 2.75 * Math.min(1.65, sc)
-      });
-      if (this._blastFlashes.length > 10) this._blastFlashes.shift();
+        10.8 * Math.min(1.65, sc),
+        2.75 * Math.min(1.65, sc),
+        220,
+        dMs
+      );
     }
 
     // Block 5: Register persistent smoldering smoke column & crater scorch for destroyed vehicles
@@ -1767,17 +1765,14 @@ export class Renderer3D {
     }
     // Overview-readable dynamic impact flash light on target hull/ground (0 new shaders)
     if (Number.isFinite(hitWx) && Number.isFinite(hitWz) && (heavy || rec.damage >= 20)) {
-      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-      this._blastFlashes.push({
-        wx: hitWx,
-        wy: hitWy + 0.95,
-        wz: hitWz,
-        elapsed: 0,
-        durationMs: heavy ? 175 : 140,
-        radius: heavy ? 7.8 : 5.6,
-        strength: heavy ? 2.2 : 1.4
-      });
-      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+      this._pushBlastFlash(
+        hitWx,
+        hitWy + 0.95,
+        hitWz,
+        heavy ? 7.8 : 5.6,
+        heavy ? 2.2 : 1.4,
+        heavy ? 175 : 140
+      );
     }
   }
 
@@ -3804,6 +3799,60 @@ export class Renderer3D {
    *  - 'grenade': crisp parabolic throw arc (only after throw!) + dense fragmentation blast, smoke/dust & sparks
    *  - 'rpg': launcher backblast + fast 3D rocket with dense smoke trail + amplified shaped-charge explosion
    */
+  _pushBlastFlash(wx, wy, wz, radius, strength, durationMs, delayMs = 0) {
+    this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+    // Merge overlapping point flashes within 0.75m so rapid multi-shots don't stack blinding white glare!
+    if (delayMs <= 0) {
+      for (let i = 0; i < this._blastFlashes.length; i++) {
+        const bf = this._blastFlashes[i];
+        if (bf && bf.elapsed >= 0 && Math.hypot(bf.wx - wx, bf.wz - wz) < 0.75) {
+          bf.elapsed = 0;
+          bf.durationMs = Math.max(bf.durationMs, durationMs);
+          bf.radius = Math.max(bf.radius, radius);
+          bf.strength = Math.min(2.6, Math.max(bf.strength, strength));
+          return;
+        }
+      }
+    }
+    this._blastFlashes.push({ wx, wy, wz, elapsed: -delayMs, durationMs, radius, strength });
+    if (this._blastFlashes.length > 6) this._blastFlashes.shift();
+  }
+
+  _pushFx3d(item) {
+    if (this._fx3d.length >= 36) {
+      let evictIdx = -1;
+      for (let i = 0; i < this._fx3d.length; i++) {
+        if (this._fx3d[i]?.kind === 'tracer') { evictIdx = i; break; }
+      }
+      this._fx3d.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+    }
+    this._fx3d.push(item);
+  }
+
+  _pushPendingMuzzleBurst(item) {
+    if (this._pendingMuzzleBursts.length >= 22) {
+      this._pendingMuzzleBursts.shift();
+    }
+    this._pendingMuzzleBursts.push(item);
+  }
+
+  getDenseCombatStats() {
+    const vfxStats = this.vfx?.getDenseCombatStats?.() || {
+      particleCount: 0,
+      smokeCount: 0,
+      hotCount: 0,
+      scorchCount: 0,
+      maxParticles: 760,
+      maxSmoke: 96
+    };
+    return {
+      ...vfxStats,
+      fx3dCount: this._fx3d.length,
+      pendingBurstsCount: this._pendingMuzzleBursts.length,
+      activeFlashesCount: this._blastFlashes.length
+    };
+  }
+
   /**
    * Direct-LOS incoming enemy fire VFX toward player squad in SquadCam:
    * - Strictly gated by `hasLos` (zero X-ray flashes behind walls!)
@@ -3830,18 +3879,8 @@ export class Renderer3D {
 
     // 1. Crisp enemy barrel muzzle flash + warm flash light + follow-up burst
     this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.44, sy, sz0 + nz * 0.44, nx, -0.02, nz, true);
-    this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-    this._blastFlashes.push({
-      wx: sx0 + nx * 0.46,
-      wy: sy + 0.12,
-      wz: sz0 + nz * 0.46,
-      elapsed: 0,
-      durationMs: 115,
-      radius: heavy ? 5.6 : 4.8,
-      strength: heavy ? 1.55 : 1.32
-    });
-    if (this._blastFlashes.length > 8) this._blastFlashes.shift();
-    this._pendingMuzzleBursts.push({
+    this._pushBlastFlash(sx0 + nx * 0.46, sy + 0.12, sz0 + nz * 0.46, heavy ? 5.6 : 4.8, heavy ? 1.55 : 1.32, 115);
+    this._pushPendingMuzzleBurst({
       kind: 'muzzle',
       delayMs: 72,
       x: sx0 + nx * 0.44,
@@ -3858,7 +3897,7 @@ export class Renderer3D {
     // 2. Staggered incoming tracers flying from enemy toward player stormtroopers + impact sparks
     const rounds = heavy ? 5 : 4;
     for (let i = 0; i < rounds; i++) {
-      this._fx3d.push({
+      this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'mg_burst',
         fromX,
@@ -3871,7 +3910,7 @@ export class Renderer3D {
         duration: 155
       });
     }
-    this._pendingMuzzleBursts.push({
+    this._pushPendingMuzzleBurst({
       kind: 'impact_sparks',
       delayMs: 118,
       x: tx0,
@@ -3912,16 +3951,14 @@ export class Renderer3D {
     this._lastAssaultFxMeta = { mode, fromX, fromY, toX, toY, count: prevCount + 1 };
 
     const pushFlashLight = (wx, wy, wz, radius, strength, durationMs) => {
-      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-      this._blastFlashes.push({ wx, wy, wz, elapsed: 0, durationMs, radius, strength });
-      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+      this._pushBlastFlash(wx, wy, wz, radius, strength, durationMs);
     };
 
     if (mode === 'mg') {
       // Rhythmic triple muzzle flash synced to a tight 6-round directional burst (crisp from 2.14m eye level!)
       this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.46, sy, sz0 + nz * 0.46, nx, -0.04, nz, true);
       pushFlashLight(sx0 + nx * 0.48, sy + 0.14, sz0 + nz * 0.48, 5.4, 1.55, 115);
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'muzzle',
         delayMs: 68,
         x: sx0 + nx * 0.46,
@@ -3934,7 +3971,7 @@ export class Renderer3D {
         flashRadius: 4.8,
         flashStrength: 1.35
       });
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'muzzle',
         delayMs: 136,
         x: sx0 + nx * 0.46,
@@ -3949,7 +3986,7 @@ export class Renderer3D {
       });
       // Dense 6-round staggered tracer stream with tight flat trajectory & realistic barrel cadence
       for (let i = 0; i < 6; i++) {
-        this._fx3d.push({
+        this._pushFx3d({
           kind: 'tracer',
           assaultSubMode: 'mg_burst',
           fromX,
@@ -3963,7 +4000,7 @@ export class Renderer3D {
         });
       }
       // Dual ricochet spark & brick-dust bursts at target point synced to early & late tracers
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: 112,
         x: tx0,
@@ -3974,7 +4011,7 @@ export class Renderer3D {
         flashRadius: 4.9,
         flashStrength: 1.4
       });
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: 184,
         x: tx0 + nz * 0.16,
@@ -3987,7 +4024,7 @@ export class Renderer3D {
       });
     } else if (mode === 'grenade') {
       // Clear parabolic throw arc (strictly during flight, zero arrows before throw!)
-      this._fx3d.push({
+      this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
         fromX,
@@ -4001,7 +4038,7 @@ export class Renderer3D {
       });
       // Dense fragmentation blast + incandescent sparks + short lingering dust/smoke cloud on detonation
       this.spawnExplosion3D(toX, toY, 1.24, false, 225);
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: 225,
         x: tx0,
@@ -4012,7 +4049,7 @@ export class Renderer3D {
         flashRadius: 7.8,
         flashStrength: 2.25
       });
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'blast_plume',
         delayMs: 245,
         x: tx0,
@@ -4028,7 +4065,7 @@ export class Renderer3D {
       this.vfx?.spawnStreetRicochetDust?.(sx0 - nx * 0.62, sy - 0.25, sz0 - nz * 0.62);
       pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.8, 2.05, 135);
       // Fast 3D rocket projectile with dense trailing white-grey smoke cord
-      this._fx3d.push({
+      this._pushFx3d({
         kind: 'atgm_missile',
         assaultSubMode: 'rpg_rocket',
         fromX,
@@ -4042,7 +4079,7 @@ export class Renderer3D {
       });
       // Amplified shaped-charge blast + heavy sparks + lingering tactical dust/smoke plume
       this.spawnExplosion3D(toX, toY, 1.64, false, 195);
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: 195,
         x: tx0,
@@ -4053,7 +4090,7 @@ export class Renderer3D {
         flashRadius: 9.6,
         flashStrength: 2.8
       });
-      this._pendingMuzzleBursts.push({
+      this._pushPendingMuzzleBurst({
         kind: 'blast_plume',
         delayMs: 215,
         x: tx0,
@@ -4067,7 +4104,7 @@ export class Renderer3D {
       this.vfx?.spawnDroneCutSparks?.(tx0, ty - 0.12, tz0);
       this.vfx?.spawnStreetRicochetDust?.(tx0, ty + 0.16, tz0);
       pushFlashLight(tx0, ty + 0.58, tz0, 4.6, 1.75, 125);
-      this._fx3d.push({
+      this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'knife_slash',
         fromX,
@@ -6565,17 +6602,7 @@ export class Renderer3D {
           if (pb.kind === 'muzzle') {
             this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
             if (pb.flashRadius > 0) {
-              this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-              this._blastFlashes.push({
-                wx: pb.x,
-                wy: pb.y + 0.14,
-                wz: pb.z,
-                elapsed: 0,
-                durationMs: 90,
-                radius: pb.flashRadius,
-                strength: pb.flashStrength || 1.25
-              });
-              if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+              this._pushBlastFlash(pb.x, pb.y + 0.14, pb.z, pb.flashRadius, pb.flashStrength || 1.25, 90);
             }
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
@@ -6583,17 +6610,7 @@ export class Renderer3D {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
             if (pb.flashRadius > 0) {
-              this._blastFlashCount = (this._blastFlashCount || 0) + 1;
-              this._blastFlashes.push({
-                wx: pb.x,
-                wy: pb.y + 0.65,
-                wz: pb.z,
-                elapsed: 0,
-                durationMs: pb.heavy ? 185 : 120,
-                radius: pb.flashRadius,
-                strength: pb.flashStrength || 1.5
-              });
-              if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+              this._pushBlastFlash(pb.x, pb.y + 0.65, pb.z, pb.flashRadius, pb.flashStrength || 1.5, pb.heavy ? 185 : 120);
             }
           }
         } else {
