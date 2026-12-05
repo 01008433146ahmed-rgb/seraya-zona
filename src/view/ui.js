@@ -5049,6 +5049,10 @@ export class UIManager {
     if (!el) return false;
     el.classList.toggle('is-active', Boolean(active));
     el.classList.toggle('is-labyrinth', Boolean(active && isLabyrinth));
+    if (!active) {
+      el.classList.remove('is-diving');
+      el.style.setProperty('--dive-pulse', '0');
+    }
     return Boolean(active);
   }
 
