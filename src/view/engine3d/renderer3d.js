@@ -5161,16 +5161,52 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Subtle translucent tactical underlay for cover move tiles (no heavy opaque fill or dark frame)
-            const covCol = isSteppeMap ? [0.22, 0.92, 0.54] : [0.18, 0.88, 0.50];
+            // Crisp tactical hover contour for enterable garrison doorways & cover tiles (0 arrows, instant eye-level readability)
+            const covCol = isHovThis
+              ? [0.36, 0.98, 0.62]
+              : isSteppeMap
+                ? [0.22, 0.92, 0.54]
+                : [0.18, 0.88, 0.50];
             groundBatch.appendBuilder(
-              buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, covCol, 0, isHovThis ? 0.18 : 0.095, isHovThis ? 0.72 : 0.42, sampleOverlayYHigh, 0.072)
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.012 : 0.006),
+                wz,
+                tileSpan,
+                covCol,
+                0,
+                isHovThis ? 0.22 : 0.095,
+                isHovThis ? 0.95 : 0.42,
+                sampleOverlayYHigh,
+                isHovThis ? 0.095 : 0.072
+              )
             );
+            if (isHovThis && this.isSquadCamActive() && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
+              // Subtle elevated threshold contour so hovered garrison doorway reads immediately from 2.14m eye level
+              groundBatch.appendBuilder(
+                buildTileOverlayQuad(wx, wy + 0.036, wz, S * 0.82, [0.52, 1.0, 0.72], 0, 0.08, 0.92, sampleOverlayYHigh, 0.078)
+              );
+            }
           } else {
-            // Subtle translucent tactical underlay for open move tiles (clean low-alpha teal/emerald wash)
-            const openCol = isSteppeMap ? [0.12, 0.86, 0.72] : [0.14, 0.84, 0.64];
+            // Crisp tactical hover contour for open street step tiles (0 arrows, 0 drift)
+            const openCol = isHovThis
+              ? [0.32, 0.96, 0.82]
+              : isSteppeMap
+                ? [0.12, 0.86, 0.72]
+                : [0.14, 0.84, 0.64];
             groundBatch.appendBuilder(
-              buildTileOverlayQuad(wx, wy + 0.005, wz, tileSpan, openCol, 0, isHovThis ? 0.15 : 0.072, isHovThis ? 0.66 : 0.34, sampleOverlayYHigh, 0.068)
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.010 : 0.005),
+                wz,
+                tileSpan,
+                openCol,
+                0,
+                isHovThis ? 0.18 : 0.072,
+                isHovThis ? 0.92 : 0.34,
+                sampleOverlayYHigh,
+                isHovThis ? 0.088 : 0.068
+              )
             );
           }
           if (m.canMineAfterMove) {
