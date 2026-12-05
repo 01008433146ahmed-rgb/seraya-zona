@@ -1251,7 +1251,7 @@ export class SoundEngine {
   }
 
   /**
-   * Quiet crisp metallic knife slash + fiber-optic cable snap for close-quarters FPV neutralization.
+   * Crisp close-quarters metallic knife slash + fiber-optic snap + brief FPV rotor power-down whine (0 external assets).
    */
   playKnifeCut(pan = 0) {
     if (this.muted || this.audioMode === 'off') return;
@@ -1259,34 +1259,73 @@ export class SoundEngine {
     if (!ctx) return;
     try {
       const now = ctx.currentTime || 0;
-      const out = this.sfxBus || this.masterGain || ctx.destination;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      // 1. Sharp metallic blade whoosh + fiber-optic sever crackle
       if (this.noiseBuffer) {
         const src = this._track(ctx.createBufferSource(), this._sfxNodes);
         src.buffer = this.noiseBuffer;
         const hp = ctx.createBiquadFilter();
         hp.type = 'bandpass';
-        hp.frequency.setValueAtTime(2800, now);
-        hp.frequency.exponentialRampToValueAtTime(950, now + 0.065);
-        hp.Q.setValueAtTime(2.4, now);
+        hp.frequency.setValueAtTime(3200, now);
+        hp.frequency.exponentialRampToValueAtTime(1050, now + 0.068);
+        hp.Q.setValueAtTime(2.6, now);
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.001, now);
-        env.gain.linearRampToValueAtTime(0.24, now + 0.008);
-        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        env.gain.linearRampToValueAtTime(0.28, now + 0.007);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.078);
         src.connect(hp).connect(env).connect(out);
         src.start(now);
-        src.stop(now + 0.085);
+        src.stop(now + 0.088);
+
+        // Crisp electric fiber-snap spark at +24ms
+        const snap = this._track(ctx.createBufferSource(), this._sfxNodes);
+        snap.buffer = this.noiseBuffer;
+        const snapHp = ctx.createBiquadFilter();
+        snapHp.type = 'highpass';
+        snapHp.frequency.setValueAtTime(4200, now + 0.024);
+        const snapEnv = ctx.createGain();
+        snapEnv.gain.setValueAtTime(0.001, now + 0.024);
+        snapEnv.gain.linearRampToValueAtTime(0.18, now + 0.03);
+        snapEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
+        snap.connect(snapHp).connect(snapEnv).connect(out);
+        snap.start(now + 0.024);
+        snap.stop(now + 0.08);
       }
+      // 2. Clean steel impact ping
       const ping = this._track(ctx.createOscillator(), this._sfxNodes);
       ping.type = 'triangle';
-      ping.frequency.setValueAtTime(1650, now + 0.012);
-      ping.frequency.exponentialRampToValueAtTime(720, now + 0.075);
+      ping.frequency.setValueAtTime(1820, now + 0.01);
+      ping.frequency.exponentialRampToValueAtTime(760, now + 0.078);
       const pEnv = ctx.createGain();
-      pEnv.gain.setValueAtTime(0.001, now + 0.012);
-      pEnv.gain.linearRampToValueAtTime(0.11, now + 0.02);
-      pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      pEnv.gain.setValueAtTime(0.001, now + 0.01);
+      pEnv.gain.linearRampToValueAtTime(0.13, now + 0.018);
+      pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.088);
       ping.connect(pEnv).connect(out);
-      ping.start(now + 0.012);
-      ping.stop(now + 0.095);
+      ping.start(now + 0.01);
+      ping.stop(now + 0.098);
+      // 3. Brief descending FPV rotor power-down drop (unmistakable close-quarters drone intercept confirmation!)
+      const drop = this._track(ctx.createOscillator(), this._sfxNodes);
+      drop.type = 'sawtooth';
+      drop.frequency.setValueAtTime(880, now + 0.028);
+      drop.frequency.exponentialRampToValueAtTime(155, now + 0.21);
+      const dropLp = ctx.createBiquadFilter();
+      dropLp.type = 'lowpass';
+      dropLp.frequency.setValueAtTime(1600, now + 0.028);
+      dropLp.frequency.exponentialRampToValueAtTime(360, now + 0.21);
+      const dEnv = ctx.createGain();
+      dEnv.gain.setValueAtTime(0.001, now + 0.028);
+      dEnv.gain.linearRampToValueAtTime(0.075, now + 0.042);
+      dEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      drop.connect(dropLp).connect(dEnv).connect(out);
+      drop.start(now + 0.028);
+      drop.stop(now + 0.23);
     } catch {
       // ignore headless WebAudio errors
     }
