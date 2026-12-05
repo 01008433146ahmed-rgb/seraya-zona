@@ -83,6 +83,7 @@ export class VfxSystem3D {
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
     this._lastScorchQuads = 0;
+    this._totalGroundScorchesRecorded = 0;
   }
 
   dispose() {
@@ -182,10 +183,23 @@ export class VfxSystem3D {
       alpha: baseAlpha,
       crater: isCrater,
       heavy: isHeavy,
-      onRoad
+      onRoad,
+      emberLifeSec: isCrater ? (isHeavy ? 15.0 : 12.0) : 0,
+      emberAccum: 0.45 + this._rnd() * 0.65
     });
-    if (this._scorchMarks.length > 64) {
+    this._totalGroundScorchesRecorded = (this._totalGroundScorchesRecorded || 0) + 1;
+    // Ring cap <= 24 ground craters/scorches (24 ground + 12 facade + 12 casing clusters = 48 max persistent scars!)
+    if (this._scorchMarks.length > 24) {
       this._scorchMarks.shift();
+    }
+  }
+
+  decayCraterEmbersOnTurn() {
+    for (let i = 0; i < this._scorchMarks.length; i++) {
+      const sc = this._scorchMarks[i];
+      if (sc && sc.emberLifeSec > 0) {
+        sc.emberLifeSec = Math.max(0, sc.emberLifeSec - 7.5);
+      }
     }
   }
 
@@ -1373,10 +1387,81 @@ export class VfxSystem3D {
     alphaRef.val = 0;
     addRef.val = 0;
 
-    // 1. Ground Scorch & Crater Decals (zero-alloc frozen layer descriptors)
+    // 1. Ground Scorch & Crater Decals (zero-alloc frozen layer descriptors + rare fresh-crater smoldering embers!)
     const scorchQuadStart = alphaRef.val;
+    let curSmokeCount = 0;
+    for (let pi = 0; pi < this._particles.length; pi++) {
+      const ep = this._particles[pi];
+      if (ep && ep.quad === 0 && !ep.additive) curSmokeCount++;
+    }
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
+      if (sc.emberLifeSec > 0) {
+        sc.emberLifeSec = Math.max(0, sc.emberLifeSec - dtSec);
+        sc.emberAccum = (sc.emberAccum || 0) - dtSec;
+        if (sc.emberAccum <= 0) {
+          sc.emberAccum = 1.15 + this._rnd() * 0.95;
+          const ang = this._rnd() * 6.283;
+          const rr = this._rnd() * sc.radius * 0.36;
+          this._pushParticle({
+            x: sc.x + Math.cos(ang) * rr,
+            y: sc.y + 0.05,
+            z: sc.z + Math.sin(ang) * rr,
+            vx: (this._rnd() - 0.5) * 0.28,
+            vy: 0.72 + this._rnd() * 0.58,
+            vz: (this._rnd() - 0.5) * 0.28,
+            drag: 0.9,
+            grav: 0.35,
+            age: 0,
+            life: 0.55 + this._rnd() * 0.35,
+            size0: 0.055,
+            size1: 0.016,
+            rot: 0,
+            vrot: 0,
+            quad: 2,
+            additive: true,
+            ribbon: false,
+            r0: 1.0,
+            g0: 0.62,
+            b0: 0.16,
+            r1: 0.92,
+            g1: 0.24,
+            b1: 0.04,
+            a0: 0.85,
+            a1: 0.0
+          });
+          if (curSmokeCount < MAX_SMOKE_PARTICLES - 14 && this._rnd() < 0.55) {
+            curSmokeCount++;
+            this._pushParticle({
+              x: sc.x + Math.cos(ang) * rr * 0.6,
+              y: sc.y + 0.08,
+              z: sc.z + Math.sin(ang) * rr * 0.6,
+              vx: 0.08 + (this._rnd() - 0.5) * 0.12,
+              vy: 0.36 + this._rnd() * 0.22,
+              vz: (this._rnd() - 0.5) * 0.12,
+              drag: 0.55,
+              grav: -0.04,
+              age: 0,
+              life: 1.45 + this._rnd() * 0.55,
+              size0: 0.22,
+              size1: 0.72,
+              rot: this._rnd() * 6.28,
+              vrot: (this._rnd() - 0.5) * 0.4,
+              quad: 0,
+              additive: false,
+              ribbon: false,
+              r0: 0.32,
+              g0: 0.31,
+              b0: 0.30,
+              r1: 0.24,
+              g1: 0.25,
+              b1: 0.26,
+              a0: 0.22,
+              a1: 0.0
+            });
+          }
+        }
+      }
       const layers = sc.crater ? SCORCH_LAYERS_CRATER : SCORCH_LAYERS_SOFT;
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];

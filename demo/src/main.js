@@ -610,6 +610,9 @@ export class GameLoop {
     if (isPolygonLaunch) {
       applyBakhmutPolygonLayout(this.state);
     }
+    this._assignDemoSquadCallsigns(this.state);
+    this._lastSectorClearTurn = -1;
+    this._lastRadioEvents = [];
     this._autoBattle.prevPosByUnit = new Map();
     this._autoBattle.prevPrevPosByUnit = new Map();
     this._autoBattle.recentPosByUnit = new Map();
@@ -3110,8 +3113,11 @@ export class GameLoop {
     this.uiState.trophyChargeUnitIds = new Set();
     this.uiState.pois = [];
     this.uiState.unitVeterancy = new Map();
+    this.uiState.assaultSpecialAmmo = new Map();
     this.uiState.inLabyrinthQuarter = false;
     this._lastStreetOverwatchIntercept = null;
+    this._lastSectorClearTurn = -1;
+    this._lastRadioEvents = [];
     this._lastPoiSearchResult = null;
     this._lastRankUpEvent = null;
     this._lastCoverMitigation = null;
@@ -3119,6 +3125,26 @@ export class GameLoop {
     soundEngine.setLabyrinthAmbient(false, true);
     if (this.renderer?.canvas) {
       this.renderer.canvas.style.cursor = '';
+    }
+  }
+
+  /**
+   * Assign named tactical callsigns («Алмаз-1»…«Алмаз-4» / "Diamond-1"…"Diamond-4")
+   * to player Assault squads strictly in controller/presentation layer (zero edits to src/core/).
+   */
+  _assignDemoSquadCallsigns(state) {
+    if (!state || !Array.isArray(state.units)) return;
+    if (!this.uiState.assaultSpecialAmmo) this.uiState.assaultSpecialAmmo = new Map();
+    this.uiState.assaultSpecialAmmo.clear();
+    const assUnits = state.units
+      .filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass')
+      .sort((a, b) => (a.x - b.x) || (a.uid - b.uid));
+    for (let i = 0; i < assUnits.length; i++) {
+      const u = assUnits[i];
+      u.callsignKey = 'callsign.diamond';
+      u.callsignNum = i + 1;
+      u.callsignForceNum = true;
+      this.uiState.assaultSpecialAmmo.set(u.uid, { grenade: 2, rpg: 2 });
     }
   }
 
@@ -3207,7 +3233,9 @@ export class GameLoop {
       this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: knifeImpactMs, durationMs: 220 });
     }
     this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', knifeImpactMs + 10, 2100);
-    this._emitStreetTacticalRadio('radio.fiber_cut', {}, 2600);
+    const csKnife = this._formatUnitCallsign(u, lang);
+    this._emitStreetTacticalRadio('radio.fiber_cut_cs', { callsign: csKnife }, 2400, { pan: this._tilePan(tgt.x, tgt.y) });
+    this._checkSectorClearRitual(u, { deferTextOnly: true });
     this._pushCombatLog({
       x: tgt.x,
       y: tgt.y,
@@ -3383,16 +3411,23 @@ export class GameLoop {
     return false;
   }
 
-  _emitStreetTacticalRadio(textKey, params = {}, durationMs = 2400) {
+  _emitStreetTacticalRadio(textKey, params = {}, durationMs = 2400, opts = null) {
     if (!this.state || this._demoMode) return '';
     const lang = this.state.lang || this.ui?.lang || 'ru';
     const text = t(lang, textKey, params);
     const nowMs = Date.now();
     const sessionSnap = this._matchSession;
     this._lastStreetRadio = { key: textKey, text, atMs: nowMs };
+    if (!Array.isArray(this._lastRadioEvents)) this._lastRadioEvents = [];
+    this._lastRadioEvents.push({ key: textKey, text, atMs: nowMs });
+    if (this._lastRadioEvents.length > 24) this._lastRadioEvents.shift();
     this._activeRadioDispatch = { source: 'hq', text, shownAt: nowMs };
     this.renderer?.clearTacticalAlert?.();
+    this.ui?.dismissCompetingBanners?.('hq-radio-dispatch');
     this.ui?.showHqRadioDispatch?.(text, 'hq');
+    if (!opts?.silentClick) {
+      soundEngine.playContactFocusTick?.(opts?.pan ?? 0, 'sector');
+    }
     const effDur = isBakhmutPolygonScenario(this.state) ? Math.min(durationMs, 2000) : durationMs;
     if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
     this._radioDispatchTimer = setTimeout(() => {
@@ -3400,6 +3435,40 @@ export class GameLoop {
       this.clearHqRadioDispatch();
     }, effDur);
     return text;
+  }
+
+  /**
+   * Micro-ritual «Сектор чист» / Sector Clear:
+   * When after a kill no active enemy contacts remain in direct LOS or the immediate sector (cheb <= 4),
+   * gently lift alley mist by +14% for 1.2s (0 camera/anchor drift), play dry radio chirp & emit short report.
+   */
+  _checkSectorClearRitual(actorUnit, opts = null) {
+    const s = this.state;
+    if (!s || s.over || !actorUnit || !actorUnit.alive || actorUnit.team !== 'player') return false;
+    const turnNow = s.turn || 1;
+    if (!opts?.force && this._lastSectorClearTurn === turnNow) return false;
+    const enemies = (s.units || []).filter((e) => e && e.alive && e.team === 'enemy');
+    for (let i = 0; i < enemies.length; i++) {
+      const eu = enemies[i];
+      const cheb = Math.max(Math.abs(eu.x - actorUnit.x), Math.abs(eu.y - actorUnit.y));
+      const inDirectLos = cheb <= 6 && MapEngine.hasLos(s, actorUnit.x, actorUnit.y, eu.x, eu.y);
+      const visibleNearby = cheb <= 4 && (eu.spotted || s.fog?.player?.[eu.y]?.[eu.x] === 0);
+      if (inDirectLos || visibleNearby) return false;
+    }
+    this._lastSectorClearTurn = turnNow;
+    this.renderer?.renderer3d?.triggerSectorClearPulse?.(1200);
+    soundEngine.playSectorClearChirp?.();
+    const lang = s.lang || this.ui?.lang || 'ru';
+    const cs = this._formatUnitCallsign(actorUnit, lang);
+    if (!opts?.deferTextOnly) {
+      this._emitStreetTacticalRadio(
+        cs ? 'radio.sector_clear' : 'radio.sector_clear_plain',
+        { callsign: cs },
+        2100,
+        { silentClick: true }
+      );
+    }
+    return true;
   }
 
   /**
@@ -3496,7 +3565,11 @@ export class GameLoop {
         110,
         1900
       );
-      this._emitStreetTacticalRadio('radio.overwatch_intercept', {}, 2400);
+      const csOw = this._formatUnitCallsign(shooter, lang);
+      this._emitStreetTacticalRadio('radio.overwatch_intercept_cs', { callsign: csOw }, 2400, { pan: this._tilePan(shooter.x, shooter.y) });
+      if (killed) {
+        this._checkSectorClearRitual(shooter, { deferTextOnly: true });
+      }
       this._pushCombatLog({
         x: movingEnemy.x,
         y: movingEnemy.y,
@@ -4159,12 +4232,16 @@ export class GameLoop {
     if (!unitOrEv) return t(lang, 'radio.callsign_platoon');
     if (unitOrEv.callsignKey) {
       const base = t(lang, unitOrEv.callsignKey);
-      return unitOrEv.callsignNum >= 2 ? `${base}-${unitOrEv.callsignNum}` : base;
+      return (unitOrEv.callsignForceNum || unitOrEv.callsignKey === 'callsign.diamond' || unitOrEv.callsignNum >= 2)
+        ? `${base}-${unitOrEv.callsignNum || 1}`
+        : base;
     }
     const unit = unitOrEv.unitId != null ? getUnitById(this.state, unitOrEv.unitId) : null;
     if (unit?.callsignKey) {
       const base = t(lang, unit.callsignKey);
-      return unit.callsignNum >= 2 ? `${base}-${unit.callsignNum}` : base;
+      return (unit.callsignForceNum || unit.callsignKey === 'callsign.diamond' || unit.callsignNum >= 2)
+        ? `${base}-${unit.callsignNum || 1}`
+        : base;
     }
     if (unitOrEv.unitTypeKey) return t(lang, unitOrEv.unitTypeKey);
     const uDef = unit ? getUnitType(unit.typeId) : null;
@@ -6567,6 +6644,7 @@ export class GameLoop {
       this.state.activeTeam = 'player';
       setPhase(this.state, 0);
       UnitManager.startTeamTurn(this.state, 'player');
+      this.renderer?.renderer3d?.vfx?.decayCraterEmbersOnTurn?.();
       if (this.state.lastTurnDamageEvents?.length) {
         this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
       }
@@ -6638,6 +6716,7 @@ export class GameLoop {
           if (!turnIncremented) {
             this.state.turn += 1;
             UnitManager.startTeamTurn(this.state, 'player');
+      this.renderer?.renderer3d?.vfx?.decayCraterEmbersOnTurn?.();
             resetHommHqTurnSlot(this.state);
           }
           this.state.activeTeam = 'player';
@@ -7464,8 +7543,49 @@ export class GameLoop {
         }
       }
       if (!res?.jammed && !isFpvStrike) {
-        const anyKill = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
-        this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
+        const anyKill = Boolean(res?.killed || (defenderBefore && !defenderBefore.alive) || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
+        const defTile = getTile(this.state, pending.tx, pending.ty);
+        const isGarrisonTile = Boolean(
+          defTile && (defTile.type === 'building' || defTile.type === 'urban_block' || defTile.type === 'ruins' || defTile.type === 'bunker')
+        );
+        const langNow = this.state.lang || this.ui?.lang || 'ru';
+        const atkCs = this._formatUnitCallsign(attacker, langNow);
+        let specialRadioFired = false;
+        // Contextual Radio #1: last RPG or last Grenade remaining
+        if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'rpg' || activeAssaultWeapon === 'grenade')) {
+          if (!this.uiState.assaultSpecialAmmo) this.uiState.assaultSpecialAmmo = new Map();
+          let pool = this.uiState.assaultSpecialAmmo.get(attacker.uid);
+          if (!pool) {
+            pool = { grenade: 2, rpg: 2 };
+            this.uiState.assaultSpecialAmmo.set(attacker.uid, pool);
+          }
+          if (activeAssaultWeapon === 'rpg') {
+            pool.rpg = Math.max(0, (pool.rpg || 0) - 1);
+            if (pool.rpg === 1) {
+              this._emitStreetTacticalRadio('radio.last_rpg', { callsign: atkCs }, 2300, { pan: atkPan });
+              specialRadioFired = true;
+            }
+          } else if (activeAssaultWeapon === 'grenade') {
+            pool.grenade = Math.max(0, (pool.grenade || 0) - 1);
+            if (pool.grenade === 1) {
+              this._emitStreetTacticalRadio('radio.last_grenade', { callsign: atkCs }, 2300, { pan: atkPan });
+              specialRadioFired = true;
+            }
+          }
+        }
+        // Contextual Radio #3: enemy garrison cleared
+        if (anyKill && isGarrisonTile) {
+          this._emitStreetTacticalRadio('radio.garrison_cleared', { callsign: atkCs }, 2300, { pan: hitPan });
+          specialRadioFired = true;
+        }
+        // Micro-ritual «Сектор чист» / Sector Clear when no direct-LOS or nearby contacts remain after kill
+        if (anyKill) {
+          const clearedNow = this._checkSectorClearRitual(attacker, { deferTextOnly: specialRadioFired });
+          if (clearedNow && !specialRadioFired) specialRadioFired = true;
+        }
+        if (!specialRadioFired) {
+          this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
+        }
       }
       this.ui.updateHud(this.state, this.uiState);
     };

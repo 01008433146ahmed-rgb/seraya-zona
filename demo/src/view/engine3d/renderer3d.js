@@ -253,6 +253,16 @@ export class Renderer3D {
     }));
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade marks + 12 firing casings = 48 max, 0 GC!)
+    this._facadeScars = Array.from({ length: 12 }, () => ({ active: false, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
+    this._facadeScarCursor = 0;
+    this._casingScars = Array.from({ length: 12 }, () => ({ active: false, wx: 0, wy: 0, wz: 0, yaw: 0, seed: 0 }));
+    this._casingScarCursor = 0;
+    this._scarMat = new Float32Array(16);
+    this._scarMvp = new Float32Array(16);
+    this._totalBattleScarsRecorded = 0;
+    // Sector-clear micro-ritual fog opening pulse (1.2s, +14% fog distance, 0 anchor drift, 0 GC!)
+    this._sectorClearPulse = { active: false, elapsed: 0, duration: 1200, count: 0, lastPeakBoostPct: 0, lastDurationMs: 0 };
     this._orderRings = []; // Expanding/contracting tactical rings on select / move / attack (zero VBO rebuild)
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -801,6 +811,22 @@ export class Renderer3D {
     }
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    if (Array.isArray(this._facadeScars)) {
+      for (let fi = 0; fi < this._facadeScars.length; fi++) this._facadeScars[fi].active = false;
+    }
+    this._facadeScarCursor = 0;
+    if (Array.isArray(this._casingScars)) {
+      for (let ci = 0; ci < this._casingScars.length; ci++) this._casingScars[ci].active = false;
+    }
+    this._casingScarCursor = 0;
+    this._totalBattleScarsRecorded = 0;
+    if (this._sectorClearPulse) {
+      this._sectorClearPulse.active = false;
+      this._sectorClearPulse.elapsed = 0;
+      this._sectorClearPulse.count = 0;
+      this._sectorClearPulse.lastPeakBoostPct = 0;
+      this._sectorClearPulse.lastDurationMs = 0;
+    }
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -1659,6 +1685,14 @@ export class Renderer3D {
       }
       const [fxW, , fzW] = tileToWorld3D(fromX, fromY, 0);
       this.notifyStreetDisturbance(fxW, fzW, isHeavy ? 11.5 : 8.5, 'fire');
+      if (this._lastState) {
+        if (isSmallArms || isAutocannon) {
+          this.recordFiringPositionCasings(this._lastState, fromX, fromY, toX, toY);
+        }
+        if (isHeavy || isAtgm) {
+          this.recordFacadeBlastScar(this._lastState, toX, toY, fromX, fromY, isHeavy ? 1.25 : 1.0);
+        }
+      }
     }
     this._lastFireTiming = {
       uid,
@@ -1696,6 +1730,9 @@ export class Renderer3D {
     const wz = wz0 + jz;
     const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0) + yLift;
     this.notifyStreetDisturbance(wx, wz, 11.0 * Math.min(1.5, sc), 'explosion');
+    if (this._lastState && yLift < 0.6) {
+      this.recordFacadeBlastScar(this._lastState, gx, gy, gx, gy + 1, sc);
+    }
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
 
     // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
@@ -3901,6 +3938,22 @@ export class Renderer3D {
     }
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    if (Array.isArray(this._facadeScars)) {
+      for (let fi = 0; fi < this._facadeScars.length; fi++) this._facadeScars[fi].active = false;
+    }
+    this._facadeScarCursor = 0;
+    if (Array.isArray(this._casingScars)) {
+      for (let ci = 0; ci < this._casingScars.length; ci++) this._casingScars[ci].active = false;
+    }
+    this._casingScarCursor = 0;
+    this._totalBattleScarsRecorded = 0;
+    if (this._sectorClearPulse) {
+      this._sectorClearPulse.active = false;
+      this._sectorClearPulse.elapsed = 0;
+      this._sectorClearPulse.count = 0;
+      this._sectorClearPulse.lastPeakBoostPct = 0;
+      this._sectorClearPulse.lastDurationMs = 0;
+    }
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._pendingHitFeedbacks.length = 0;
@@ -4425,8 +4478,210 @@ export class Renderer3D {
       this.notifyStreetDisturbance(sx0, sz0, mode === 'rpg' || mode === 'manpads' ? 11.5 : 9.5, 'fire');
       this.notifyStreetDisturbance(tx0, tz0, mode === 'smoke' ? 8.0 : 10.5, mode === 'smoke' ? 'smoke' : 'explosion');
     }
+    if (mode === 'mg') {
+      this.recordFiringPositionCasings(state, fromX, fromY, toX, toY);
+    } else if (mode === 'grenade' || mode === 'rpg') {
+      this.recordFacadeBlastScar(state, toX, toY, fromX, fromY, mode === 'rpg' ? 1.25 : 0.96);
+    }
 
     return { ok: true, mode, impactDelayMs, durationMs, ascending };
+  }
+
+  // ── Persistent Battlefield Scars (48-slot ring budget: 24 ground craters + 12 facade marks + 12 firing casings, 0 GC) ──
+
+  recordFacadeBlastScar(state, gx, gy, fromX = null, fromY = null, scale = 1.0) {
+    if (!state || !state.grid || !Array.isArray(this._facadeScars)) return false;
+    const isBldg = (tx, ty) => {
+      const tt = state.grid?.[ty]?.[tx]?.type;
+      return tt === 'building' || tt === 'urban_block' || tt === 'ruins';
+    };
+    let bx = null;
+    let by = null;
+    let faceDx = 0;
+    let faceDz = 1;
+    if (isBldg(gx, gy)) {
+      bx = gx;
+      by = gy;
+      const dx = (fromX != null ? fromX : gx) - gx;
+      const dz = (fromY != null ? fromY : gy + 1) - gy;
+      if (Math.abs(dx) >= Math.abs(dz) && dx !== 0) {
+        faceDx = Math.sign(dx);
+        faceDz = 0;
+      } else {
+        faceDx = 0;
+        faceDz = dz !== 0 ? Math.sign(dz) : 1;
+      }
+    } else {
+      const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+      for (let d = 0; d < 4; d++) {
+        const nx = gx + dirs[d][0];
+        const ny = gy + dirs[d][1];
+        if (isBldg(nx, ny)) {
+          bx = nx;
+          by = ny;
+          faceDx = -dirs[d][0];
+          faceDz = -dirs[d][1];
+          break;
+        }
+      }
+    }
+    if (bx == null || by == null) return false;
+    const [bwx, bwy0, bwz] = tileToWorld3D(bx, by, getElevation(state, bx, by));
+    const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy0;
+    const seed = ((bx * 31 + by * 17 + this._totalBattleScarsRecorded * 13) & 255) / 255;
+    // Place charred blast/shrapnel spall flush on the exterior facade / window sill height
+    const perpX = -faceDz;
+    const perpZ = faceDx;
+    const lateral = (seed - 0.5) * 0.72;
+    const wx = bwx + faceDx * 0.76 + perpX * lateral;
+    const wz = bwz + faceDz * 0.76 + perpZ * lateral;
+    const wy = groundY + 0.52 + (seed * 0.58);
+    const yaw = Math.atan2(-faceDz, faceDx);
+
+    const slot = this._facadeScars[this._facadeScarCursor % this._facadeScars.length];
+    this._facadeScarCursor = (this._facadeScarCursor + 1) % this._facadeScars.length;
+    slot.active = true;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.yaw = yaw;
+    slot.scale = clamp(Number(scale) || 1.0, 0.78, 1.42);
+    this._totalBattleScarsRecorded++;
+    return true;
+  }
+
+  recordFiringPositionCasings(state, gx, gy, toX = null, toY = null) {
+    if (!state || !Array.isArray(this._casingScars)) return false;
+    const [swx, swy0, swz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+    const dx = (toX != null ? toX : gx) - gx;
+    const dz = (toY != null ? toY : gy - 1) - gy;
+    const yaw = Math.atan2(-dz, dx);
+    const len = Math.hypot(dx, dz) || 1;
+    const rx = -(dz / len);
+    const rz = dx / len;
+    // Compact right-boot brass casing scatter strictly on ground (0 raycast, clear of hover border)
+    const wx = swx + rx * 0.32 + (dx / len) * 0.14;
+    const wz = swz + rz * 0.32 + (dz / len) * 0.14;
+    const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : swy0) + 0.015;
+
+    const slot = this._casingScars[this._casingScarCursor % this._casingScars.length];
+    this._casingScarCursor = (this._casingScarCursor + 1) % this._casingScars.length;
+    slot.active = true;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.yaw = yaw;
+    slot.seed = (this._totalBattleScarsRecorded * 7 + gx * 11 + gy * 19) & 255;
+    this._totalBattleScarsRecorded++;
+    return true;
+  }
+
+  _renderBattleScars3D(state, P) {
+    if (!state || !this.available) return;
+    const gl = this.gl;
+    const brickBuf = this.cache._map.get('prim:roof_brick');
+    const casingBuf = this.cache._map.get('prim:shell_casing');
+
+    gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+    gl.uniform1f(P.u.uEmissive, 0.0);
+    gl.uniform1f(P.u.uAlpha, 1.0);
+
+    // 1. Charred shrapnel & soot marks on hit building facades (0 GC, 0 new shaders!)
+    if (brickBuf && Array.isArray(this._facadeScars)) {
+      let boundBrick = false;
+      for (let i = 0; i < this._facadeScars.length; i++) {
+        const fs = this._facadeScars[i];
+        if (!fs.active) continue;
+        if (!boundBrick) {
+          this._bindPbrAttribs(P, brickBuf);
+          gl.uniform3f(P.u.uTint, 0.11, 0.10, 0.105);
+          boundBrick = true;
+        }
+        const sc = fs.scale;
+        mat4TRS(fs.wx, fs.wy, fs.wz, 0, fs.yaw, 0, 0.34, 3.6 * sc, 3.4 * sc, this._scarMat);
+        mat4Mul(this.camera.vpMat, this._scarMat, this._scarMvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, this._scarMat);
+        gl.uniformMatrix4fv(P.u.uMvp, false, this._scarMvp);
+        gl.drawArrays(gl.TRIANGLES, 0, brickBuf.count);
+      }
+    }
+
+    // 2. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast!)
+    if (casingBuf && Array.isArray(this._casingScars)) {
+      let boundCasing = false;
+      for (let i = 0; i < this._casingScars.length; i++) {
+        const cs = this._casingScars[i];
+        if (!cs.active) continue;
+        if (!boundCasing) {
+          this._bindPbrAttribs(P, casingBuf);
+          gl.uniform3f(P.u.uTint, 0.90, 0.72, 0.28);
+          boundCasing = true;
+        }
+        for (let k = 0; k < 3; k++) {
+          const ang = cs.yaw + (k - 1) * 0.95 + (cs.seed % 7) * 0.18;
+          const ox = Math.cos(ang) * (0.08 + k * 0.055);
+          const oz = Math.sin(ang) * (0.08 + k * 0.055);
+          mat4TRS(cs.wx + ox, cs.wy, cs.wz + oz, 0, ang + 0.6, 0, 0.25, 0.25, 0.25, this._scarMat);
+          mat4Mul(this.camera.vpMat, this._scarMat, this._scarMvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, this._scarMat);
+          gl.uniformMatrix4fv(P.u.uMvp, false, this._scarMvp);
+          gl.drawArrays(gl.TRIANGLES, 0, casingBuf.count);
+        }
+      }
+    }
+    gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  getBattleScarsStats() {
+    let facadeScars = 0;
+    for (let i = 0; i < this._facadeScars.length; i++) {
+      if (this._facadeScars[i].active) facadeScars++;
+    }
+    let casingScars = 0;
+    for (let i = 0; i < this._casingScars.length; i++) {
+      if (this._casingScars[i].active) casingScars++;
+    }
+    const scArr = this.vfx?._scorchMarks || [];
+    let freshEmberCraters = 0;
+    for (let i = 0; i < scArr.length; i++) {
+      if (scArr[i]?.emberLifeSec > 0) freshEmberCraters++;
+    }
+    const groundScorches = scArr.length;
+    return {
+      totalScars: groundScorches + facadeScars + casingScars,
+      maxTotalScars: 48,
+      groundScorches,
+      freshEmberCraters,
+      facadeScars,
+      casingScars,
+      totalRecorded: this._totalBattleScarsRecorded + (this.vfx?._totalGroundScorchesRecorded || 0)
+    };
+  }
+
+  // ── Micro-Ritual «Сектор чист» / Sector Clear Fog Pulse (1.2s, +14% fog lift, 0 anchor drift) ──
+
+  triggerSectorClearPulse(durationMs = 1200) {
+    const dur = Math.round(clamp(Number(durationMs) || 1200, 800, 1800));
+    this._sectorClearPulse.active = true;
+    this._sectorClearPulse.elapsed = 0;
+    this._sectorClearPulse.duration = dur;
+    this._sectorClearPulse.count++;
+    this._sectorClearPulse.lastPeakBoostPct = 0;
+    this._sectorClearPulse.lastDurationMs = dur;
+    return { ok: true, durationMs: dur, count: this._sectorClearPulse.count };
+  }
+
+  getSectorClearStats() {
+    const p = this._sectorClearPulse;
+    return {
+      active: Boolean(p?.active),
+      count: p?.count || 0,
+      lastPeakBoostPct: Number((p?.lastPeakBoostPct || 0).toFixed(1)),
+      lastDurationMs: p?.lastDurationMs || 0
+    };
   }
 
   // ── Living Street (Stray Dogs/Cats & Doorway Civilians) — strictly visual, 0 raycast, 0 GC ──
@@ -7444,6 +7699,36 @@ export class Renderer3D {
     } else {
       this._shFlashPulse = 0;
     }
+    // Micro-ritual «Сектор чист»: smooth 1.2s +14% alley mist opening & return (0 camera/anchor drift, 0 GC!)
+    if (this._sectorClearPulse && this._sectorClearPulse.active) {
+      this._sectorClearPulse.elapsed += stepDtMs;
+      const cp = this._sectorClearPulse.elapsed / Math.max(1, this._sectorClearPulse.duration);
+      if (cp >= 1.0) {
+        this._sectorClearPulse.active = false;
+      } else {
+        const sp = Math.sin(clamp(cp, 0, 1) * Math.PI);
+        const boostPct = 14.0 * sp;
+        if (boostPct > this._sectorClearPulse.lastPeakBoostPct) {
+          this._sectorClearPulse.lastPeakBoostPct = boostPct;
+        }
+        const fogMul = 1.0 + 0.14 * sp;
+        if (light === this._squadLightScratch) {
+          light.fogStart *= fogMul;
+          light.fogEnd *= fogMul;
+        } else {
+          const fl = this._squadLightScratch;
+          fl.lightDir[0] = light.lightDir[0]; fl.lightDir[1] = light.lightDir[1]; fl.lightDir[2] = light.lightDir[2];
+          fl.lightCol[0] = light.lightCol[0]; fl.lightCol[1] = light.lightCol[1]; fl.lightCol[2] = light.lightCol[2];
+          fl.skyCol[0] = light.skyCol[0]; fl.skyCol[1] = light.skyCol[1]; fl.skyCol[2] = light.skyCol[2];
+          fl.groundCol[0] = light.groundCol[0]; fl.groundCol[1] = light.groundCol[1]; fl.groundCol[2] = light.groundCol[2];
+          fl.fogCol[0] = light.fogCol[0]; fl.fogCol[1] = light.fogCol[1]; fl.fogCol[2] = light.fogCol[2];
+          fl.skyClear[0] = light.skyClear[0]; fl.skyClear[1] = light.skyClear[1]; fl.skyClear[2] = light.skyClear[2];
+          fl.fogStart = light.fogStart * fogMul;
+          fl.fogEnd = light.fogEnd * fogMul;
+          light = fl;
+        }
+      }
+    }
     this._shLastFogStart = light.fogStart;
     this._shLastFogEnd = light.fogEnd;
     this._frameCounter++;
@@ -9461,6 +9746,8 @@ export class Renderer3D {
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
     // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
     this._updateAndRenderStreetLife(state, effDtMs, timeSec, P, mvp);
+    // 5d+++. Persistent Battlefield Scars (facade blast marks & firing-position brass casings, <=48 ring cap, 0 GC!)
+    this._renderBattleScars3D(state, P);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {

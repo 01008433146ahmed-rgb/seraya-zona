@@ -1577,6 +1577,58 @@ export class SoundEngine {
   }
 
   /**
+   * Micro-ritual «Сектор чист» / Sector Clear: dry tactical radio squelch + crisp ascending double-pip (0 external assets).
+   * Strictly gated on mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playSectorClearChirp() {
+    if (this.muted || this.audioMode === 'off') return false;
+    this._sectorClearAudioCount = (this._sectorClearAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.sfxBus || this.masterGain || ctx.destination;
+      // 1. Dry radio squelch burst (~34ms)
+      if (this.noiseBuffer) {
+        const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+        sq.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1950, now);
+        bp.Q.setValueAtTime(2.6, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0006, now);
+        env.gain.linearRampToValueAtTime(0.036, now + 0.005);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+        sq.connect(bp).connect(env).connect(out);
+        sq.start(now, 0.08, 0.042);
+      }
+      // 2. Crisp restrained tactical clear double-chirp (960 Hz -> 1220 Hz)
+      const tones = [
+        { t: 0.022, f0: 960, f1: 980, dur: 0.055 },
+        { t: 0.092, f0: 1220, f1: 1250, dur: 0.068 }
+      ];
+      for (let i = 0; i < tones.length; i++) {
+        const tn = tones[i];
+        const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(tn.f0, now + tn.t);
+        osc.frequency.exponentialRampToValueAtTime(tn.f1, now + tn.t + tn.dur);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0005, now + tn.t);
+        env.gain.linearRampToValueAtTime(0.028, now + tn.t + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + tn.t + tn.dur);
+        osc.connect(env).connect(out);
+        osc.start(now + tn.t);
+        osc.stop(now + tn.t + tn.dur + 0.01);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Toggle "lower-world" Squad Cam audio atmosphere:
    * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
    * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
@@ -1650,6 +1702,7 @@ export class SoundEngine {
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
     this._alleyEchoAudioCount = 0;
+    this._sectorClearAudioCount = 0;
   }
 
   /**
@@ -1667,6 +1720,7 @@ export class SoundEngine {
     this.setLabyrinthAmbient(false, true);
     this._horizonRumbleCount = 0;
     this._alleyEchoAudioCount = 0;
+    this._sectorClearAudioCount = 0;
     this.stopAmbient();
   }
 
