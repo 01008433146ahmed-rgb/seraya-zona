@@ -5056,8 +5056,46 @@ export class UIManager {
     if (!active) {
       el.classList.remove('is-diving');
       el.style.setProperty('--dive-pulse', '0');
+      this.clearSquadCamHitVignette();
     }
     return Boolean(active);
+  }
+
+  /**
+   * Brief restrained red edge hit-vignette pulse on direct-LOS incoming fire (~260ms total, zero sticking).
+   */
+  triggerSquadCamHitVignette(durationMs = 260) {
+    const el = this._el('squad-cam-vignette');
+    if (!el) return false;
+    if (this._hitVignetteTimer) {
+      clearTimeout(this._hitVignetteTimer);
+      this._hitVignetteTimer = null;
+    }
+    el.classList.add('is-hit-flash');
+    this._hitVignetteFlashCount = (this._hitVignetteFlashCount || 0) + 1;
+    const holdMs = Math.max(85, Math.min(240, Math.round((Number(durationMs) || 260) * 0.48)));
+    this._hitVignetteTimer = setTimeout(() => {
+      el.classList.remove('is-hit-flash');
+      this._hitVignetteTimer = null;
+    }, holdMs);
+    return true;
+  }
+
+  /**
+   * Immediately cancel and clear any active incoming-fire hit vignette (exit SquadCam / resetMatch).
+   */
+  clearSquadCamHitVignette() {
+    if (this._hitVignetteTimer) {
+      clearTimeout(this._hitVignetteTimer);
+      this._hitVignetteTimer = null;
+    }
+    const el = this._el('squad-cam-vignette');
+    if (el) el.classList.remove('is-hit-flash');
+  }
+
+  isSquadCamHitVignetteActive() {
+    const el = this._el('squad-cam-vignette');
+    return Boolean(el && el.classList.contains('is-hit-flash'));
   }
 
   /**

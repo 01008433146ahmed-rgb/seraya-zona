@@ -1908,7 +1908,7 @@ export class Renderer3D {
   _getSquadCamUnitYaw(state, u, uiState) {
     const activeTurret = this._unitTurretSlew.get(u.uid);
     const activeHull = this._unitHullSlew.get(u.uid);
-    // Prefer clean _unitFacingYaw over _unitLastHullYaw so idle infantry Math.sin() scan sway NEVER drifts SquadCam!
+    // Prefer clean _unitFacingYaw over static _unitLastHullYaw (which excludes Math.sin() idle scan sway)
     let baseYaw = activeHull && Number.isFinite(activeHull.curYaw)
       ? activeHull.curYaw
       : this._unitFacingYaw.has(u.uid)
@@ -2097,7 +2097,7 @@ export class Renderer3D {
         : Math.min(uy + 4.8, Math.max(uy + 3.4, maxAdjRoofY + 0.55));
     // Eye-level over-the-shoulder street framing (~2.05–2.12m for infantry/assault, tight behind backs)
     // so 1-story & multi-story buildings genuinely occlude sightlines and create a real labyrinth!
-    const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? 3.80 : 3.85));
+    const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? (isPolygonMap ? 3.80 : 3.96) : 3.85));
     const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 2.14 : 2.10));
     const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.65 : 2.4);
     const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.62 : 0.68));
@@ -3045,6 +3045,8 @@ export class Renderer3D {
       shakeOffsetMag: +shakeOffsetMag.toFixed(4),
       lastAssaultFxMode: this._lastAssaultFxMeta?.mode || null,
       lastAssaultFxCount: this._lastAssaultFxMeta?.count || 0,
+      incomingFireFxCount: this._lastIncomingFireMeta?.count || 0,
+      lastIncomingFireHasLos: Boolean(this._lastIncomingFireMeta?.directLos),
       losBoostedEnemyCount: this._losBoostedEnemyCount || 0,
       lightDimFactor: +dimF.toFixed(3),
       lightScale,
@@ -3802,6 +3804,99 @@ export class Renderer3D {
    *  - 'grenade': crisp parabolic throw arc (only after throw!) + dense fragmentation blast, smoke/dust & sparks
    *  - 'rpg': launcher backblast + fast 3D rocket with dense smoke trail + amplified shaped-charge explosion
    */
+  /**
+   * Direct-LOS incoming enemy fire VFX toward player squad in SquadCam:
+   * - Strictly gated by `hasLos` (zero X-ray flashes behind walls!)
+   * - Crisp enemy muzzle flash + staggered incoming tracers + sparks + subtle additive micro-shake (80-120ms, anchorDrift=0).
+   */
+  spawnIncomingFireFx3D(state, fromX, fromY, toX, toY, opts = {}) {
+    if (!state || !this.available) return { ok: false, reason: 'unavailable' };
+    const directLos =
+      Math.max(Math.abs(fromX - toX), Math.abs(fromY - toY)) <= 1 ||
+      hasLos(state, fromX, fromY, toX, toY);
+    if (!directLos) {
+      return { ok: false, reason: 'no_los' };
+    }
+    const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
+    const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
+    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.78;
+    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.44;
+    const dx = tx0 - sx0;
+    const dz = tz0 - sz0;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len;
+    const nz = dz / len;
+    const heavy = Boolean(opts.heavy);
+
+    // 1. Crisp enemy barrel muzzle flash + warm flash light + follow-up burst
+    this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.44, sy, sz0 + nz * 0.44, nx, -0.02, nz, true);
+    this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+    this._blastFlashes.push({
+      wx: sx0 + nx * 0.46,
+      wy: sy + 0.12,
+      wz: sz0 + nz * 0.46,
+      elapsed: 0,
+      durationMs: 115,
+      radius: heavy ? 5.6 : 4.8,
+      strength: heavy ? 1.55 : 1.32
+    });
+    if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+    this._pendingMuzzleBursts.push({
+      kind: 'muzzle',
+      delayMs: 72,
+      x: sx0 + nx * 0.44,
+      y: sy,
+      z: sz0 + nz * 0.44,
+      nx,
+      ny: -0.02,
+      nz,
+      heavy: false,
+      flashRadius: 4.1,
+      flashStrength: 1.1
+    });
+
+    // 2. Staggered incoming tracers flying from enemy toward player stormtroopers + impact sparks
+    const rounds = heavy ? 5 : 4;
+    for (let i = 0; i < rounds; i++) {
+      this._fx3d.push({
+        kind: 'tracer',
+        assaultSubMode: 'mg_burst',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        salvoIdx: 1 + (i % 2 === 0 ? -0.28 : 0.28) + (i - 1.5) * 0.16,
+        customArcH: 0.08,
+        elapsed: -i * 38,
+        duration: 155
+      });
+    }
+    this._pendingMuzzleBursts.push({
+      kind: 'impact_sparks',
+      delayMs: 118,
+      x: tx0,
+      y: ty,
+      z: tz0,
+      scale: heavy ? 1.05 : 0.86,
+      heavy: false,
+      flashRadius: 4.2,
+      flashStrength: 1.15
+    });
+
+    // 3. Subtle strictly-additive micro-shake (80-120ms, 0 anchor drift) when active in SquadCam
+    let shakeApplied = false;
+    if (this.isSquadCamActive()) {
+      const shakeDur = Math.round(clamp(Number(opts.durationMs) || (heavy ? 115 : 96), 80, 120));
+      const shakeInt = clamp(Number(opts.intensity) || (heavy ? 0.165 : 0.118), 0.08, 0.18);
+      this.camera?.triggerShake?.(shakeInt, shakeDur);
+      shakeApplied = true;
+    }
+
+    const prevCount = this._lastIncomingFireMeta?.count || 0;
+    this._lastIncomingFireMeta = { fromX, fromY, toX, toY, directLos: true, heavy, count: prevCount + 1 };
+    return { ok: true, directLos: true, rounds, shakeApplied };
+  }
+
   spawnAssaultWeaponFx3D(state, mode, fromX, fromY, toX, toY) {
     if (!state || !this.available) return;
     const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
@@ -7141,6 +7236,7 @@ export class Renderer3D {
                 ? this._unitFacingYaw.get(u.uid)
                 : this._computeFrontlineYaw(state, u);
       const activeHullSlew = !stagedPose && marchYaw === null ? this._unitHullSlew.get(u.uid) : null;
+      let cleanBaseYaw = baseYaw;
       if (activeHullSlew) {
         activeHullSlew.elapsed += dtMs;
         const hp = clamp(activeHullSlew.elapsed / Math.max(1, activeHullSlew.duration), 0, 1);
@@ -7149,14 +7245,17 @@ export class Renderer3D {
         while (hDiff > Math.PI) hDiff -= Math.PI * 2;
         while (hDiff < -Math.PI) hDiff += Math.PI * 2;
         baseYaw = activeHullSlew.fromYaw + hDiff * hEase;
+        cleanBaseYaw = baseYaw;
         activeHullSlew.curYaw = baseYaw;
         if (activeHullSlew.elapsed >= activeHullSlew.duration) {
           this._unitHullSlew.delete(u.uid);
           this._unitFacingYaw.set(u.uid, activeHullSlew.toYaw);
           baseYaw = activeHullSlew.toYaw;
+          cleanBaseYaw = baseYaw;
         }
       } else if (marchYaw !== null) {
         baseYaw = marchYaw;
+        cleanBaseYaw = baseYaw;
       } else if (!stagedPose && !u.entrenched && def?.chassis === 'foot' && !def?.staticObj) {
         const swayScale = isUnitSuppressed ? 0.30 : (isUnitLowHp ? 0.55 : 1.0);
         baseYaw += Math.sin(timeSec * 0.85 + (u.uid || 1) * 2.1) * 0.11 * swayScale;
@@ -7391,9 +7490,9 @@ export class Renderer3D {
       // Smooth simultaneous fade-in for enemies emerging under the Spy Satellite scanner wave
       const unitSatAlpha = u.team === 'enemy' ? this.getSatelliteRevealFactor(u.x, u.y) : 1.0;
       if (unitSatAlpha < 0.06) continue;
-      // Record exact live rendered hull & turret yaw so destroyed wrecks inherit the exact rotation.y with zero jump!
-      if (!stagedPose && Number.isFinite(baseYaw)) {
-        this._unitLastHullYaw.set(u.uid, baseYaw);
+      // Record static logical hull & turret yaw (excluding idle Math.sin scan sway so SquadCam never drifts!)
+      if (!stagedPose && Number.isFinite(cleanBaseYaw)) {
+        this._unitLastHullYaw.set(u.uid, cleanBaseYaw);
         this._unitLastTurretYaw.set(u.uid, turretYaw);
         if (def && (def.chassis === 'tracked' || def.chassis === 'wheeled')) {
           this._tileLastHullYaw.set(`${u.x},${u.y}`, baseYaw);

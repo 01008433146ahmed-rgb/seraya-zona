@@ -1753,6 +1753,7 @@ export class GameLoop {
   }
 
   resetMatch() {
+    this.ui?.clearSquadCamHitVignette?.();
     this._resetStreetTacticalState();
     this.replayMatch();
   }
@@ -2860,6 +2861,7 @@ export class GameLoop {
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
     if (immediate) soundEngine.stopDiveSfx?.();
+    this.ui?.clearSquadCamHitVignette?.();
     this.ui?.setSquadCamVignette?.(false, false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {
@@ -4378,6 +4380,42 @@ export class GameLoop {
     return `log.dir.${dirs[idx]}`;
   }
 
+  /**
+   * Direct-LOS incoming enemy fire feedback in SquadCam (AI turn fire or enemy overwatch intercept):
+   * - Strictly gated by `hasLos` (zero X-ray muzzle flash through walls!)
+   * - Enemy barrel flash + incoming tracers + subtle additive micro-shake (80-120ms, 0 anchor drift)
+   *   + brief restrained red edge hit-vignette (~260ms, guaranteed cleared on exitSquadCam/resetMatch).
+   */
+  _triggerSquadCamIncomingFireFeedback(attacker, target, fromX, fromY, toX, toY, opts = {}) {
+    const s = this.state;
+    if (!s || !this.isSquadCamActive()) return { ok: false, reason: 'not_squadcam' };
+    if (!target || target.team !== 'player') return { ok: false, reason: 'not_player_target' };
+    if (attacker && attacker.team === 'player') return { ok: false, reason: 'friendly_attacker' };
+    const camUid = this.renderer?.getSquadCamTelemetry?.()?.unitId;
+    if (camUid != null && camUid !== target.uid && s.selectedUnitId !== target.uid) {
+      return { ok: false, reason: 'different_squad' };
+    }
+    const fx = Number.isFinite(fromX) ? fromX : attacker?.x;
+    const fy = Number.isFinite(fromY) ? fromY : attacker?.y;
+    const tx = Number.isFinite(toX) ? toX : target.x;
+    const ty = Number.isFinite(toY) ? toY : target.y;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return { ok: false, reason: 'bad_coords' };
+    }
+    const directLos = Math.max(Math.abs(fx - tx), Math.abs(fy - ty)) <= 1 || MapEngine.hasLos(s, fx, fy, tx, ty);
+    if (!directLos) {
+      return { ok: false, reason: 'no_los' };
+    }
+    const fxRes = this.renderer?.spawnIncomingFireFx3D?.(s, fx, fy, tx, ty, {
+      heavy: Boolean(opts.heavy),
+      durationMs: opts.heavy ? 115 : 96
+    });
+    if (fxRes?.ok) {
+      this.ui?.triggerSquadCamHitVignette?.(260);
+    }
+    return { ok: Boolean(fxRes?.ok), directLos: true, fxRes };
+  }
+
   _recordMoveOverwatchEvents(overwatchEvents, movingUnit = null) {
     if (!this.state || !Array.isArray(overwatchEvents) || overwatchEvents.length === 0) return;
     const s = this.state;
@@ -4414,6 +4452,18 @@ export class GameLoop {
             maxHp: target.maxHp ?? tDef?.hp ?? 100
           })
         : null;
+      if (target?.team === 'player' && (!watcher || watcher.team !== 'player')) {
+        const heavyOw = Boolean(wDef && (wDef.warhead === 'he_area' || wDef.warhead === 'top_attack' || wTypeId === 'tnk' || wTypeId === 'apc'));
+        this._triggerSquadCamIncomingFireFeedback(
+          watcher,
+          target,
+          ow.fromX ?? watcher?.x,
+          ow.fromY ?? watcher?.y,
+          ow.toX ?? target.x,
+          ow.toY ?? target.y,
+          { heavy: heavyOw }
+        );
+      }
       if (killed && target?.team === 'player') {
         radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
         this._handleSquadRadioEvents([{
@@ -6848,9 +6898,30 @@ export class GameLoop {
     }
     if (act.type === 'fire' && act.unitId != null) {
       const att = getUnitById(this.state, act.unitId);
-      const tgt = getUnitAt(this.state, act.toX, act.toY);
+      const dmgEvTgtId = events.find((e) => e && e.type === 'damage' && e.targetId != null)?.targetId;
+      const tgt = getUnitAt(this.state, act.toX, act.toY) || (dmgEvTgtId != null ? getUnitById(this.state, dmgEvTgtId) : null);
       const jammed = events.some((e) => e.type === 'jam');
       const attDef = att ? getUnitType(att.typeId) : null;
+      if (!jammed && att && att.team !== 'player' && tgt && tgt.team === 'player') {
+        const heavyInc = Boolean(
+          attDef &&
+          (attDef.warhead === 'he_area' ||
+            attDef.warhead === 'top_attack' ||
+            att.typeId === 'tnk' ||
+            att.typeId === 'apc' ||
+            att.typeId === 'atg' ||
+            att.typeId === 'mor')
+        );
+        this._triggerSquadCamIncomingFireFeedback(
+          att,
+          tgt,
+          act.fromX ?? att.x,
+          act.fromY ?? att.y,
+          act.toX,
+          act.toY,
+          { heavy: heavyInc }
+        );
+      }
       const shotPan = this._tilePan(act.fromX ?? att?.x, act.fromY ?? att?.y);
       const hitPan = this._tilePan(act.toX, act.toY);
       if (attDef && !playedShotSfx && !jammed) {
