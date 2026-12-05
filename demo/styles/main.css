@@ -11304,9 +11304,9 @@ button, select {
 .hq-radio-dispatch {
   position: absolute;
   left: 10px;
-  bottom: 44px;
+  bottom: 112px;
   z-index: 25;
-  max-width: 360px;
+  max-width: 340px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -11624,6 +11624,16 @@ button, select {
   background: rgba(8, 14, 24, 0.97) !important;
   border: 1.5px solid rgba(56, 189, 248, 0.62) !important;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(15, 23, 42, 0.9) !important;
+}
+
+/* Keep #initiative-strip cleanly right of #map-corner-cam on 1280x720 & 1440x900 (0 overlap in RU & EN!) */
+@media (max-width: 1520px) {
+  #game-screen.combat-clean-hud #initiative-strip,
+  #initiative-strip {
+    left: auto !important;
+    right: 12px !important;
+    transform: none !important;
+  }
 }
 
 #initiative-strip .init-tact-pip {
@@ -12710,33 +12720,36 @@ button, select {
   padding: 1px 4px;
   border-radius: 3px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 8.5px;
   font-weight: 800;
   letter-spacing: 0.02em;
   line-height: 1.25;
   pointer-events: none;
 }
 .ass-pubg-state-ready {
-  background: rgba(16, 185, 129, 0.24);
-  border: 1px solid rgba(52, 211, 153, 0.72);
-  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.30);
+  border: 1px solid rgba(52, 211, 153, 0.85);
+  color: #a7f3d0;
 }
 .ass-pubg-state-out_of_range {
-  background: rgba(100, 116, 139, 0.26);
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  color: #cbd5e1;
+  background: rgba(71, 85, 105, 0.36);
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  color: #e2e8f0;
 }
 .ass-pubg-state-no_ap {
-  background: rgba(239, 68, 68, 0.24);
-  border: 1px solid rgba(248, 113, 113, 0.72);
-  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.32);
+  border: 1px solid rgba(248, 113, 113, 0.86);
+  color: #fecaca;
+}
+.ass-pubg-card.is-ready:not(.is-active) {
+  border-color: rgba(52, 211, 153, 0.52);
 }
 .ass-pubg-card.is-out-of-range:not(.is-active) {
-  opacity: 0.76;
+  opacity: 0.74;
 }
 .ass-pubg-card.is-no-ap {
-  opacity: 0.56;
-  filter: saturate(0.55);
+  opacity: 0.54;
+  filter: saturate(0.50);
 }
 .ass-pubg-card.is-no-ap.is-active {
   opacity: 0.78;

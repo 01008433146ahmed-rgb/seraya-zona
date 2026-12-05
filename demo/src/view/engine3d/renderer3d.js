@@ -226,7 +226,7 @@ export class Renderer3D {
     this._pendingMuzzleBursts = []; // Delayed muzzle flash & local impact sparks synced to assault weapon FX (zero hot-loop GC)
     this._lastAssaultFxMeta = null;
     this._losBoostedEnemyCount = 0;
-    this._contactLosEnemyTint = [1.18, 1.04, 1.01];
+    this._contactLosEnemyTint = [1.26, 1.12, 1.06];
     this._defaultUnitTint = [1, 1, 1];
     this._charredUnitTint = [0.46, 0.40, 0.36];
     this._roofEnemyTint = [1.14, 0.98, 0.98];
@@ -268,18 +268,18 @@ export class Renderer3D {
         billboard: true,
         _kind: kind,
         _ox: (h1 - 0.5) * 14.0,
-        _oy: kind === 2 ? (0.28 + h2 * 0.58) : (0.45 + h2 * 4.2),
+        _oy: kind === 2 ? (0.18 + h2 * 0.42) : (0.55 + h2 * 4.1),
         _oz: (h3 - 0.5) * 14.0,
         _phase: h1 * Math.PI * 2,
-        _spd: kind === 0 ? (0.85 + h2 * 0.65) : (kind === 1 ? (1.45 + h2 * 0.75) : (0.24 + h2 * 0.22)),
+        _spd: kind === 0 ? (0.78 + h2 * 0.55) : (kind === 1 ? (1.35 + h2 * 0.70) : (0.20 + h2 * 0.18)),
         x: 0,
         y: 0,
         z: 0,
-        size: kind === 0 ? (0.08 + h3 * 0.06) : (kind === 1 ? (0.11 + h3 * 0.05) : (1.75 + h3 * 0.75)),
+        size: kind === 0 ? (0.045 + h3 * 0.045) : (kind === 1 ? (0.07 + h3 * 0.04) : (1.85 + h3 * 0.85)),
         quadIdx: kind === 1 ? 3 : 0,
-        r: kind === 0 ? 0.66 : (kind === 1 ? 1.0 : 0.60),
-        g: kind === 0 ? 0.67 : (kind === 1 ? 0.44 : 0.62),
-        b: kind === 0 ? 0.69 : (kind === 1 ? 0.10 : 0.66),
+        r: kind === 0 ? 0.74 : (kind === 1 ? 1.0 : 0.62),
+        g: kind === 0 ? 0.73 : (kind === 1 ? 0.46 : 0.63),
+        b: kind === 0 ? 0.72 : (kind === 1 ? 0.12 : 0.66),
         a: 0,
         rot: h2 * Math.PI * 2,
         additive: kind === 1
@@ -3012,23 +3012,38 @@ export class Renderer3D {
     const az = anchor[2];
     anchor[0] = 0; anchor[1] = 1; anchor[2] = 0;
 
+    const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX ?? ax;
+    const ey = this.camera?.eyePos?.[1] ?? sc.curEyeY ?? (ay + 2.1);
+    const ez = this.camera?.eyePos?.[2] ?? sc.curEyeZ ?? az;
+    const vdx = (sc.curLookX ?? ax) - ex;
+    const vdz = (sc.curLookZ ?? az) - ez;
+    const vLen = Math.hypot(vdx, vdz) || 1;
+    const vfx = vdx / vLen;
+    const vfz = vdz / vLen;
+
     let activeCount = 0;
     const slots = this._shAtmoSlots;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s._kind === 0) {
-        // Fine grey ash flakes blown cross-street by wind with gentle vertical flutter
+        // Fine grey ash flakes blown cross-street by wind; attenuated in central aiming corridor (0 sightline clutter!)
         s._ox += s._spd * dtSec;
         s._oz += (s._spd * 0.35 + Math.sin(timeSec * 1.4 + s._phase) * 0.25) * dtSec;
-        s._oy -= 0.14 * dtSec;
+        s._oy -= 0.13 * dtSec;
         if (s._ox > 7.0) s._ox -= 14.0;
         if (s._oz > 7.0) s._oz -= 14.0;
-        if (s._oy < 0.25) s._oy += 4.2;
+        if (s._oy < 0.35) s._oy += 4.1;
         s.x = ax + s._ox;
         s.y = ay + s._oy;
         s.z = az + s._oz;
-        s.rot += 0.9 * dtSec;
-        s.a = 0.34 * dimF;
+        s.rot += 0.85 * dtSec;
+        const rx = s.x - ex;
+        const rz = s.z - ez;
+        const camDist = Math.hypot(rx, s.y - ey, rz);
+        const along = rx * vfx + rz * vfz;
+        const perp = Math.abs(rx * vfz - rz * vfx);
+        const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.22 : 1.0;
+        s.a = 0.28 * sightFade * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       } else if (s._kind === 1) {
@@ -3041,24 +3056,29 @@ export class Renderer3D {
           if (s._oz > 6.5) s._oz -= 13.0;
           if (s._oz < -6.5) s._oz += 13.0;
           s.x = ax + s._ox;
-          s.y = ay + 0.55 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
+          s.y = ay + 0.65 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
           s.z = az + s._oz;
-          s.rot += 2.2 * dtSec;
+          s.rot += 2.1 * dtSec;
           const env = Math.sin((cycle / 0.48) * Math.PI);
-          s.a = 0.78 * env * dimF;
+          const camDist = Math.hypot(s.x - ex, s.y - ey, s.z - ez);
+          s.a = (camDist < 2.6 ? 0.25 : 0.72) * env * dimF;
           this.vfx.pushPooledBillboard(s);
           activeCount++;
         }
       } else {
-        // Slow translucent ground-level street smoke wisps near corners & intersections
-        // Slightly lighter alpha so direct-LOS contacts punch cleanly through the haze
+        // Low ground-hugging street smoke wisps: subtle in near foreground (1-3 tiles), richer down-alley mist
         s._ox += s._spd * dtSec;
         if (s._ox > 7.5) s._ox -= 15.0;
         s.x = ax + s._ox;
-        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.10;
+        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.08;
         s.z = az + s._oz;
-        s.rot += 0.14 * dtSec;
-        s.a = (0.105 + 0.03 * Math.sin(timeSec * 0.8 + s._phase)) * dimF;
+        s.rot += 0.12 * dtSec;
+        const rx = s.x - ex;
+        const rz = s.z - ez;
+        const along = rx * vfx + rz * vfz;
+        const perp = Math.abs(rx * vfz - rz * vfx);
+        const nearClear = (along > 0 && along < 9.2 && perp < 1.65) ? 0.38 : (along >= 10.0 ? 1.25 : 0.85);
+        s.a = (0.085 + 0.024 * Math.sin(timeSec * 0.8 + s._phase)) * nearClear * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       }
@@ -3670,8 +3690,8 @@ export class Renderer3D {
     if (!state || !this.available) return;
     const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
     const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
-    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.62;
-    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.36;
+    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.78;
+    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.42;
     const dx = tx0 - sx0;
     const dz = tz0 - sz0;
     const len = Math.hypot(dx, dz) || 1;
@@ -3687,22 +3707,37 @@ export class Renderer3D {
     };
 
     if (mode === 'mg') {
-      // Prominent dual muzzle flash at barrel + warm local muzzle light
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.42, sy, sz0 + nz * 0.42, nx, -0.05, nz, true);
-      pushFlashLight(sx0 + nx * 0.45, sy + 0.15, sz0 + nz * 0.45, 5.2, 1.45, 110);
+      // Rhythmic triple muzzle flash synced to a tight 6-round directional burst (crisp from 2.14m eye level!)
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.46, sy, sz0 + nz * 0.46, nx, -0.04, nz, true);
+      pushFlashLight(sx0 + nx * 0.48, sy + 0.14, sz0 + nz * 0.48, 5.4, 1.55, 115);
       this._pendingMuzzleBursts.push({
         kind: 'muzzle',
-        delayMs: 88,
-        x: sx0 + nx * 0.42,
+        delayMs: 68,
+        x: sx0 + nx * 0.46,
         y: sy,
-        z: sz0 + nz * 0.42,
+        z: sz0 + nz * 0.46,
         nx,
         ny: -0.04,
         nz,
-        heavy: false
+        heavy: true,
+        flashRadius: 4.8,
+        flashStrength: 1.35
       });
-      // Expressive 5-round staggered tracer burst with tight tactical spread
-      for (let i = 0; i < 5; i++) {
+      this._pendingMuzzleBursts.push({
+        kind: 'muzzle',
+        delayMs: 136,
+        x: sx0 + nx * 0.46,
+        y: sy,
+        z: sz0 + nz * 0.46,
+        nx,
+        ny: -0.03,
+        nz,
+        heavy: false,
+        flashRadius: 4.2,
+        flashStrength: 1.15
+      });
+      // Dense 6-round staggered tracer stream with tight flat trajectory & realistic barrel cadence
+      for (let i = 0; i < 6; i++) {
         this._fx3d.push({
           kind: 'tracer',
           assaultSubMode: 'mg_burst',
@@ -3710,23 +3745,34 @@ export class Renderer3D {
           fromY,
           toX,
           toY,
-          salvoIdx: 1 + (i - 2) * 0.65,
-          customArcH: 0.14,
-          elapsed: -i * 42,
-          duration: 165
+          salvoIdx: 1 + (i % 2 === 0 ? -0.32 : 0.32) + (i - 2.5) * 0.18,
+          customArcH: 0.09,
+          elapsed: -i * 34,
+          duration: 148
         });
       }
-      // Local sparks & ricochet dust at target point synced to tracer arrival
+      // Dual ricochet spark & brick-dust bursts at target point synced to early & late tracers
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
-        delayMs: 128,
+        delayMs: 112,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 0.92,
+        scale: 0.98,
         heavy: false,
-        flashRadius: 4.8,
-        flashStrength: 1.35
+        flashRadius: 4.9,
+        flashStrength: 1.4
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'impact_sparks',
+        delayMs: 184,
+        x: tx0 + nz * 0.16,
+        y: ty + 0.06,
+        z: tz0 - nx * 0.16,
+        scale: 0.82,
+        heavy: false,
+        flashRadius: 3.8,
+        flashStrength: 1.05
       });
     } else if (mode === 'grenade') {
       // Clear parabolic throw arc (strictly during flight, zero arrows before throw!)
@@ -3742,24 +3788,34 @@ export class Renderer3D {
         elapsed: 0,
         duration: 235
       });
-      // Dense fragmentation blast + dust cloud + incandescent sparks on detonation
-      this.spawnExplosion3D(toX, toY, 1.18, false, 225);
+      // Dense fragmentation blast + incandescent sparks + short lingering dust/smoke cloud on detonation
+      this.spawnExplosion3D(toX, toY, 1.24, false, 225);
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
         delayMs: 225,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 1.32,
+        scale: 1.38,
         heavy: true,
-        flashRadius: 7.4,
-        flashStrength: 2.15
+        flashRadius: 7.8,
+        flashStrength: 2.25
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'blast_plume',
+        delayMs: 245,
+        x: tx0,
+        y: ty - 0.14,
+        z: tz0,
+        scale: 1.08,
+        heavy: false
       });
     } else if (mode === 'rpg') {
-      // Heavy launcher flash + backblast exhaust puff behind shooter
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.08, sz0 + nz * 0.48, nx, -0.02, nz, true);
-      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.45, sy + 0.05, sz0 - nz * 0.45, -nx * 1.1, -nz * 1.1);
-      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.4, 1.9, 130);
+      // Heavy launcher flash + pronounced rear backblast exhaust & dust cone behind shooter
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.06, sz0 + nz * 0.48, nx, -0.02, nz, true);
+      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.48, sy + 0.04, sz0 - nz * 0.48, -nx * 1.25, -nz * 1.25);
+      this.vfx?.spawnStreetRicochetDust?.(sx0 - nx * 0.62, sy - 0.25, sz0 - nz * 0.62);
+      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.8, 2.05, 135);
       // Fast 3D rocket projectile with dense trailing white-grey smoke cord
       this._fx3d.push({
         kind: 'atgm_missile',
@@ -3773,18 +3829,44 @@ export class Renderer3D {
         elapsed: 0,
         duration: 205
       });
-      // Amplified shaped-charge blast + heavy sparks + bright flash on rocket impact
-      this.spawnExplosion3D(toX, toY, 1.56, false, 195);
+      // Amplified shaped-charge blast + heavy sparks + lingering tactical dust/smoke plume
+      this.spawnExplosion3D(toX, toY, 1.64, false, 195);
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
         delayMs: 195,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 1.62,
+        scale: 1.68,
         heavy: true,
-        flashRadius: 9.2,
-        flashStrength: 2.65
+        flashRadius: 9.6,
+        flashStrength: 2.8
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'blast_plume',
+        delayMs: 215,
+        x: tx0,
+        y: ty - 0.14,
+        z: tz0,
+        scale: 1.44,
+        heavy: true
+      });
+    } else if (mode === 'knife') {
+      // Crisp close-quarters blade slash ribbon + electric fiber-optic sever sparks at drone position!
+      this.vfx?.spawnDroneCutSparks?.(tx0, ty - 0.12, tz0);
+      this.vfx?.spawnStreetRicochetDust?.(tx0, ty + 0.16, tz0);
+      pushFlashLight(tx0, ty + 0.58, tz0, 4.6, 1.75, 125);
+      this._fx3d.push({
+        kind: 'tracer',
+        assaultSubMode: 'knife_slash',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        salvoIdx: 1,
+        customArcH: 0.34,
+        elapsed: 0,
+        duration: 135
       });
     }
   }
@@ -5079,16 +5161,52 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Subtle translucent tactical underlay for cover move tiles (no heavy opaque fill or dark frame)
-            const covCol = isSteppeMap ? [0.22, 0.92, 0.54] : [0.18, 0.88, 0.50];
+            // Crisp tactical hover contour for enterable garrison doorways & cover tiles (0 arrows, instant eye-level readability)
+            const covCol = isHovThis
+              ? [0.36, 0.98, 0.62]
+              : isSteppeMap
+                ? [0.22, 0.92, 0.54]
+                : [0.18, 0.88, 0.50];
             groundBatch.appendBuilder(
-              buildTileOverlayQuad(wx, wy + 0.006, wz, tileSpan, covCol, 0, isHovThis ? 0.18 : 0.095, isHovThis ? 0.72 : 0.42, sampleOverlayYHigh, 0.072)
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.012 : 0.006),
+                wz,
+                tileSpan,
+                covCol,
+                0,
+                isHovThis ? 0.22 : 0.095,
+                isHovThis ? 0.95 : 0.42,
+                sampleOverlayYHigh,
+                isHovThis ? 0.095 : 0.072
+              )
             );
+            if (isHovThis && this.isSquadCamActive() && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
+              // Subtle elevated threshold contour so hovered garrison doorway reads immediately from 2.14m eye level
+              groundBatch.appendBuilder(
+                buildTileOverlayQuad(wx, wy + 0.036, wz, S * 0.82, [0.52, 1.0, 0.72], 0, 0.08, 0.92, sampleOverlayYHigh, 0.078)
+              );
+            }
           } else {
-            // Subtle translucent tactical underlay for open move tiles (clean low-alpha teal/emerald wash)
-            const openCol = isSteppeMap ? [0.12, 0.86, 0.72] : [0.14, 0.84, 0.64];
+            // Crisp tactical hover contour for open street step tiles (0 arrows, 0 drift)
+            const openCol = isHovThis
+              ? [0.32, 0.96, 0.82]
+              : isSteppeMap
+                ? [0.12, 0.86, 0.72]
+                : [0.14, 0.84, 0.64];
             groundBatch.appendBuilder(
-              buildTileOverlayQuad(wx, wy + 0.005, wz, tileSpan, openCol, 0, isHovThis ? 0.15 : 0.072, isHovThis ? 0.66 : 0.34, sampleOverlayYHigh, 0.068)
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.010 : 0.005),
+                wz,
+                tileSpan,
+                openCol,
+                0,
+                isHovThis ? 0.18 : 0.072,
+                isHovThis ? 0.92 : 0.34,
+                sampleOverlayYHigh,
+                isHovThis ? 0.088 : 0.068
+              )
             );
           }
           if (m.canMineAfterMove) {
@@ -6155,8 +6273,10 @@ export class Renderer3D {
       const fl = this._scratchFrameLight;
       const dimF = this._squadCamDimFactor;
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      const sunMult = 1.0 - 0.16 * dimF; // 84% direct sun keeps units & tile frames crisp
-      const ambMult = 1.0 - 0.19 * dimF; // 81% ambient/sky/fog creates tense lower-world atmosphere (~18% overall)
+      // Sculpted lower-world key-to-ambient contrast: crisp oblique sun carves brick facades & silhouettes over deeper crevice shadows
+      const sunMult = 1.0 - (isPolygon ? 0.11 : 0.16) * dimF;
+      const ambMult = 1.0 - (isPolygon ? 0.21 : 0.19) * dimF;
+      const groundMult = 1.0 - (isPolygon ? 0.28 : 0.19) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -6172,24 +6292,25 @@ export class Renderer3D {
       }
       const fp = this._shFlashPulse;
       const fogPull = dimF * (isPolygon ? 1.0 : 0.82);
-      const mistMix = 0.40 * fogPull;
+      const mistMix = (isPolygon ? 0.52 : 0.40) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
       fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.14 * fp;
       fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.09 * fp;
       fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.05 * fp;
-      fl.groundCol[0] = baseLight.groundCol[0] * ambMult; fl.groundCol[1] = baseLight.groundCol[1] * ambMult; fl.groundCol[2] = baseLight.groundCol[2] * ambMult;
+      fl.groundCol[0] = baseLight.groundCol[0] * groundMult; fl.groundCol[1] = baseLight.groundCol[1] * groundMult; fl.groundCol[2] = baseLight.groundCol[2] * groundMult;
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, 0.44, mistMix) + 0.16 * fp;
-      fl.fogCol[1] = lerp(baseFogG, 0.46, mistMix) + 0.11 * fp;
-      fl.fogCol[2] = lerp(baseFogB, 0.50, mistMix) + 0.06 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, 0.36, mistMix) + 0.14 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, 0.38, mistMix) + 0.10 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, 0.42, mistMix) + 0.06 * fp;
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 6.8 : 7.8, fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 23.5 : 25.0, fogPull);
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.46 : 0.44, mistMix) + 0.16 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.465 : 0.46, mistMix) + 0.11 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.485 : 0.50, mistMix) + 0.06 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.38 : 0.36, mistMix) + 0.14 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.39 : 0.38, mistMix) + 0.10 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.415 : 0.42, mistMix) + 0.06 * fp;
+      // 1-3 tiles ahead stay crystal-clear (fogStart=8.6m from eye), far street edge dissolves viscously into ashy mist (fogEnd=21.8m)
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 8.6 : 7.8, fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 21.8 : 25.0, fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -6232,6 +6353,21 @@ export class Renderer3D {
         if (pb.delayMs <= 0) {
           if (pb.kind === 'muzzle') {
             this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
+            if (pb.flashRadius > 0) {
+              this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+              this._blastFlashes.push({
+                wx: pb.x,
+                wy: pb.y + 0.14,
+                wz: pb.z,
+                elapsed: 0,
+                durationMs: 90,
+                radius: pb.flashRadius,
+                strength: pb.flashStrength || 1.25
+              });
+              if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+            }
+          } else if (pb.kind === 'blast_plume') {
+            this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
@@ -7311,7 +7447,7 @@ export class Renderer3D {
         const baseEmissive = charred
           ? 0.0
           : enemyInDirectPolygonContact
-            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.28)
+            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.34)
             : (isRoofGarrisonFoot ? 0.24 : 0.0);
         const unitEmissive = hitFlashK > 0.01 ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : baseEmissive;
         const isOccludedFriendly = Boolean(
@@ -9042,6 +9178,14 @@ export class Renderer3D {
               this.vfx.spawnContrailPuff(px, py, pz, true);
             }
           }
+        } else if (fx.assaultSubMode === 'knife_slash') {
+          // Sharp metallic-cyan close-quarters intercept slash arc when neutralizing an FPV fiber drone
+          if (this.vfx) {
+            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, p - 0.32));
+            const fade = Math.max(0, 1 - p * 0.85);
+            this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.082, 0.62, 0.95, 1.0, 0.92 * fade, true);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.30, 2, 0.82, 0.98, 1.0, 0.95 * fade, timeSec * 22, true);
+          }
         } else if (fx.assaultSubMode === 'grenade_lob') {
           // Crisp parabolic fragmentation grenade flight arc (rendered strictly after throw, zero pre-throw arrows!)
           if (this.vfx) {
@@ -9060,7 +9204,7 @@ export class Renderer3D {
           if (this.vfx) {
             const isCannonShell = Boolean(fx.isTankCannon || fx.heavy || fx.isCannon);
             const isMgBurst = fx.assaultSubMode === 'mg_burst';
-            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : isMgBurst ? 0.098 : 0.085;
+            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : isMgBurst ? 0.106 : 0.085;
             if (isCannonShell) {
               const [smX, smY, smZ] = ptAt(Math.max(0, p - 0.46));
               this.vfx.emitFrameRibbon(smX, smY, smZ, tx, ty, tz, w * 0.58, 0.80, 0.82, 0.84, 0.44, false);

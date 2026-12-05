@@ -3129,9 +3129,10 @@ export class GameLoop {
     u.kills = (u.kills || 0) + 1;
 
     soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y));
+    this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y);
     this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang);
     if (this.isSquadCamActive()) {
-      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: 0, durationMs: 220 });
+      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: 0, durationMs: 230 });
     }
     this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', 100, 2200);
     this._emitStreetTacticalRadio('radio.fiber_cut', {}, 2600);
@@ -10753,10 +10754,18 @@ export class GameLoop {
         return;
       }
     }
-    if (e.code === 'Space' && (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.())) {
+    if (e.code === 'Space') {
       e.preventDefault();
-      this.renderer.dismissCutaway();
-      this.renderer.hidePipCam();
+      if (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.()) {
+        this.renderer.dismissCutaway();
+        this.renderer.hidePipCam();
+        return;
+      }
+      // Prevent accidental re-triggering of a focused HUD/PUBG button when Space is tapped in SquadCam
+      const ae = document.activeElement;
+      if (ae && ae.tagName === 'BUTTON' && ae.closest?.('#cv-wrap')) {
+        ae.blur();
+      }
       return;
     }
     if (e.key === 'Escape') {
@@ -10776,6 +10785,17 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
         return;
       }
+      // Cancel pending combat preview or active targeting mode BEFORE exiting SquadCam (never bounce to overview on Esc!)
+      if (this.state.pendingCombat) {
+        e.preventDefault();
+        this.cancelCombat();
+        return;
+      }
+      if (this.state.activeActionMode && this.state.activeActionMode !== 'normal') {
+        e.preventDefault();
+        this.dismissGuide();
+        return;
+      }
       if (this.isSquadCamActive()) {
         e.preventDefault();
         this.exitSquadCam(false, { manual: true });
@@ -10783,8 +10803,7 @@ export class GameLoop {
       }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
-      if (this.state.pendingCombat) this.cancelCombat();
-      else if (this.state.activeActionMode !== 'normal' || this.uiState.guideOnDemand) this.dismissGuide();
+      if (this.uiState.guideOnDemand) this.dismissGuide();
       else {
         this._clearSelectionAndPreviews();
       }

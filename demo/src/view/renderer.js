@@ -8602,6 +8602,7 @@ export class Renderer {
     }
 
     // 4. Projected Floating Damage & Breach Texts
+    const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.());
     const nextTexts = [];
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
@@ -8617,11 +8618,17 @@ export class Renderer {
           ? (2.25 + p * 0.45)
           : ft.kind === 'ambush_intercept'
             ? (2.15 + p * 0.75)
-            : (1.75 + p * 1.15);
+            : isSquadCamOverlay
+              ? (2.10 + p * 0.95)
+              : (1.75 + p * 1.15);
       const sp = this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
       if (!sp || !sp.visible) continue;
       const extraAmbushLift = ft.kind === 'move_halt' ? 30 : ft.kind === 'ambush_intercept' ? 24 : 0;
-      const drawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift;
+      // In eye-level SquadCam, lift damage & suppression popups cleanly above the enemy silhouette & nameplate (0 overlap!)
+      const extraSquadLift = isSquadCamOverlay
+        ? (ft.kind === 'unit_reaction' ? 56 : ft.kind === 'damage_hp' ? 32 : 24)
+        : 0;
+      const drawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift;
       ctx.save();
       ctx.globalAlpha = ft.kind === 'move_halt'
         ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
@@ -8703,24 +8710,27 @@ export class Renderer {
         }
         if (hm.elapsed < hm.delay) continue;
         const hp = clamp((hm.elapsed - hm.delay) / Math.max(1, hm.duration), 0, 1);
-        const sp = this.renderer3d.projectTileToScreen(state, hm.gx, hm.gy, 0.88);
+        const sp = this.renderer3d.projectTileToScreen(state, hm.gx, hm.gy, 0.94);
         if (!sp || !sp.visible) continue;
         const alpha = hp < 0.16 ? (hp / 0.16) : Math.pow(1 - (hp - 0.16) / 0.84, 1.35);
         const gap = 4.5 + hp * 4.5;
-        const arm = hm.killed ? (11.5 + hp * 3.0) : (9.0 + hp * 2.2);
-        const col = hm.killed
-          ? '#ff4d4f'
-          : hm.weaponMode === 'rpg'
-            ? '#fb923c'
-            : hm.weaponMode === 'grenade'
-              ? '#6ee7b7'
-              : '#fffbeb';
+        const arm = hm.killed ? (12.0 + hp * 3.2) : (9.2 + hp * 2.4);
+        const isKnife = hm.weaponMode === 'knife';
+        const col = isKnife
+          ? '#67e8f9'
+          : hm.killed
+            ? '#ff4d4f'
+            : hm.weaponMode === 'rpg'
+              ? '#fb923c'
+              : hm.weaponMode === 'grenade'
+                ? '#6ee7b7'
+                : '#fffbeb';
         ctx.save();
         ctx.globalAlpha = clamp(alpha, 0, 1);
         ctx.lineCap = 'round';
         // Crisp dark outline so cross reads over both bright muzzle flash and misty corridor
-        ctx.strokeStyle = 'rgba(6, 10, 16, 0.90)';
-        ctx.lineWidth = hm.killed ? 4.4 : 3.8;
+        ctx.strokeStyle = 'rgba(6, 10, 16, 0.92)';
+        ctx.lineWidth = hm.killed ? 4.6 : 3.9;
         ctx.beginPath();
         ctx.moveTo(sp.x - gap - arm, sp.y - gap - arm); ctx.lineTo(sp.x - gap, sp.y - gap);
         ctx.moveTo(sp.x + gap, sp.y - gap); ctx.lineTo(sp.x + gap + arm, sp.y - gap - arm);
@@ -8729,12 +8739,31 @@ export class Renderer {
         ctx.stroke();
 
         ctx.strokeStyle = col;
-        ctx.lineWidth = hm.killed ? 2.5 : 2.1;
+        ctx.lineWidth = hm.killed ? 2.6 : 2.2;
         ctx.stroke();
-        if (hm.killed) {
-          ctx.fillStyle = '#fde047';
+        // Weapon-coded accent: blast shock ring for Grenade/RPG, crisp steel diagonal slash for Knife intercept
+        if (hm.weaponMode === 'grenade' || hm.weaponMode === 'rpg') {
+          const ringR = (hm.weaponMode === 'rpg' ? 11 : 9) + hp * (hm.weaponMode === 'rpg' ? 13 : 9);
+          ctx.strokeStyle = col;
+          ctx.globalAlpha = clamp(alpha * 0.52, 0, 1);
+          ctx.lineWidth = hm.weaponMode === 'rpg' ? 2.0 : 1.5;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, 2.2, 0, Math.PI * 2);
+          ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (isKnife) {
+          const slashSpan = 16 + hp * 8;
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(sp.x - slashSpan, sp.y + slashSpan * 0.65);
+          ctx.lineTo(sp.x + slashSpan, sp.y - slashSpan * 0.65);
+          ctx.stroke();
+        }
+        if (hm.killed) {
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isKnife ? '#fef08a' : '#fde047';
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, isKnife ? 2.8 : 2.3, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
