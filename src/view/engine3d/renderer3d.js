@@ -6137,6 +6137,7 @@ export class Renderer3D {
     const cutDtSec = clamp((effDtMs || 16) * 0.001, 0.001, 0.08);
     let anyCutChanged = false;
     let localWallCutCount = 0;
+    const isPolygonLabyrinthWalls = Boolean(state?.scenarioId === 'bakhmut_polygon' && isSquadCamCutActive);
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
       const prevCut = b.currentCut;
@@ -6144,6 +6145,13 @@ export class Renderer3D {
         b.wantCut = false;
         b.currentCut = 0;
         b.currentHeight = b.fullHeight;
+      } else if (isPolygonLabyrinthWalls && !(selForCut && b.gx === selForCut.x && b.gy === selForCut.y)) {
+        // Keep flanking street buildings 100% full-height inside the Bakhmut polygon labyrinth
+        // so apartment blocks form a genuine enclosed corridor (cut away ONLY if squad is garrisoned inside).
+        b.wantCut = false;
+        b.currentCut = damp(b.currentCut, 0, 12.5, cutDtSec);
+        if (b.currentCut < 0.003) b.currentCut = 0;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else {
         const tgt = computeBuildingCutawayTarget(b, {
           mode: isSquadCamCutActive ? 'auto' : cutawayMode,

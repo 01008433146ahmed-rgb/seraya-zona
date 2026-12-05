@@ -5747,6 +5747,11 @@ export class Renderer {
         markerStats.losHiddenEnemies++;
         continue;
       }
+      // Inside Bakhmut polygon SquadCam, keep the center street sightline clear by suppressing
+      // the active squad's own bulky overhead nameplate (its exact HP/AP/Ammo stays on the bottom bar).
+      if (strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
+        continue;
+      }
       const satRevealAlpha = u.team !== 'player'
         ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
         : 1.0;
@@ -7639,7 +7644,9 @@ export class Renderer {
       const visEnemiesEdge = getAliveUnits(state, 'enemy').filter((e) => {
         if (!e || !e.alive || e.embarkedInId != null) return false;
         const inFog = fogP?.[e.y]?.[e.x] === 1;
-        return Boolean(e.spotted || (!inFog && e.concealedFor?.player !== true));
+        if (!(e.spotted || (!inFog && e.concealedFor?.player !== true))) return false;
+        if (strictSquadLos && !hasDirectSquadLos(e)) return false;
+        return true;
       });
       const padL = 26;
       const padR = this.viewW - 26;
