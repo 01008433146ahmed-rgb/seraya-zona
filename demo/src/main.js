@@ -468,6 +468,7 @@ export class GameLoop {
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
+      onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
       onAssaultKnifeCut: () => this.executeAssaultKnifeCut(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
@@ -1866,6 +1867,20 @@ export class GameLoop {
 
   _showPraise(key, icon = '✨') {
     if (!this.uiState.beginnerMode || !this.state) return;
+    // In Bakhmut Polygon SquadCam demo, drop repetitive arcade fluff toasts (hit/kill/move/turn_done)
+    // because crisp hit-markers, damage popups & tactical radio already convey exact combat impact!
+    if (
+      isBakhmutPolygonScenario(this.state) &&
+      this.isSquadCamActive() &&
+      (key === 'praise.move_good' ||
+        key === 'praise.hit_good' ||
+        key === 'praise.kill_great' ||
+        key === 'praise.turn_done' ||
+        key === 'praise.recon_clear')
+    ) {
+      return;
+    }
+    this.renderer?.clearTacticalAlert?.();
     const lang = this.state.lang || 'ru';
     this.ui.showPraiseToast?.(t(lang, key), icon);
   }
@@ -2911,6 +2926,38 @@ export class GameLoop {
     return valid;
   }
 
+  /**
+   * Execute a context-aware PUBG 74×74 slot (1-4) for Infantry, Tank, APC/IFV, or FPV in SquadCam.
+   */
+  triggerSquadClassSlot(slotNum, explicitActionId = null, explicitSlotId = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player') return false;
+    if (su.typeId === 'ass') {
+      if (slotNum === 1) { this.setAssaultWeaponMode('mg'); return true; }
+      if (slotNum === 2) { this.setAssaultWeaponMode('grenade'); return true; }
+      if (slotNum === 3) { this.setAssaultWeaponMode('rpg'); return true; }
+      if (slotNum === 4) { this.executeAssaultKnifeCut(); return true; }
+      return false;
+    }
+    let actionId = explicitActionId;
+    let slotId = explicitSlotId;
+    if (!actionId && typeof document !== 'undefined') {
+      const btn = document.querySelector(`#assault-weapon-dock button[data-slot-num="${slotNum}"]`);
+      if (btn) {
+        actionId = btn.dataset.actionId || null;
+        slotId = btn.dataset.slotId || null;
+      }
+    }
+    if (!actionId) return false;
+    this.uiState.lastWeaponSelectId = slotId || actionId;
+    this.uiState.lastWeaponSelectTs = Date.now();
+    this.uiState.classSubMode = slotId || null;
+    this.handleUnitActionButton(actionId);
+    return true;
+  }
+
   _computeAssaultWeaponProfile(state, attacker, tx, ty, baseDamage, baseCoverPct, mode) {
     const dmg0 = Math.max(1, Math.round(Number(baseDamage) || 0));
     const cov0 = Math.max(0, Math.round(Number(baseCoverPct) || 0));
@@ -3326,12 +3373,14 @@ export class GameLoop {
     const sessionSnap = this._matchSession;
     this._lastStreetRadio = { key: textKey, text, atMs: nowMs };
     this._activeRadioDispatch = { source: 'hq', text, shownAt: nowMs };
+    this.renderer?.clearTacticalAlert?.();
     this.ui?.showHqRadioDispatch?.(text, 'hq');
+    const effDur = isBakhmutPolygonScenario(this.state) ? Math.min(durationMs, 2000) : durationMs;
     if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
     this._radioDispatchTimer = setTimeout(() => {
       if (this._matchSession !== sessionSnap) return;
       this.clearHqRadioDispatch();
-    }, durationMs);
+    }, effDur);
     return text;
   }
 
@@ -3769,7 +3818,8 @@ export class GameLoop {
   _triggerFswMoveArrivalAck(state, unit, delayMs = 0) {
     if (!state || !unit || !unit.alive || unit.team !== 'player' || this._demoMode) return null;
     const nowMs = Date.now();
-    if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < 2200) return null;
+    const minCooldownMs = isBakhmutPolygonScenario(state) ? 4800 : 2200;
+    if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < minCooldownMs) return null;
     const sessionSnap = this._matchSession;
     const lang = state.lang || this.ui?.lang || 'ru';
     const uDefAck = getUnitType(unit.typeId);
@@ -3796,12 +3846,14 @@ export class GameLoop {
       });
       if (!this._activeRadioDispatch) {
         this._activeRadioDispatch = { source: 'hq', text: txt, shownAt: this._lastMoveAckAtMs };
+        this.renderer?.clearTacticalAlert?.();
         this.ui?.showHqRadioDispatch?.(txt, 'hq');
+        const ackDurMs = isBakhmutPolygonScenario(state) ? 1750 : 2400;
         if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
         this._radioDispatchTimer = setTimeout(() => {
           if (this._matchSession !== sessionSnap) return;
           this.clearHqRadioDispatch();
-        }, 2400);
+        }, ackDurMs);
       }
     };
     if (delayMs > 0) {
@@ -4036,6 +4088,9 @@ export class GameLoop {
     const csEl = document.getElementById('radio-comms-callsign');
     const txEl = document.getElementById('radio-comms-text');
     if (box && csEl && txEl) {
+      // Single-banner coordinator: dismiss competing DOM & Canvas alerts so banners NEVER stack!
+      this.ui?.dismissCompetingBanners?.('radio-comms-banner');
+      this.renderer?.clearTacticalAlert?.();
       csEl.textContent = csText;
       txEl.textContent = stripDuplicateRadioPrefix(csText, lineText);
       box.classList.toggle('radio-lost', opts?.tone === 'lost');
@@ -4065,10 +4120,13 @@ export class GameLoop {
         }
       }
       box.style.bottom = `${minBottomPx}px`;
-      const showDurationMs = Math.max(
-        2200,
-        Number(opts?.durationMs) || ((Number(this.state?.turn) || 1) === 1 ? 4600 : 2600)
-      );
+      const isPolySq = Boolean(isBakhmutPolygonScenario(this.state) && this.isSquadCamActive());
+      const showDurationMs = isPolySq
+        ? Math.min(2200, Math.max(1600, Number(opts?.durationMs) || 2000))
+        : Math.max(
+            2200,
+            Number(opts?.durationMs) || ((Number(this.state?.turn) || 1) === 1 ? 4600 : 2600)
+          );
       if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = setTimeout(() => {
         box.classList.add('hidden');
@@ -5513,6 +5571,7 @@ export class GameLoop {
     setActionMode(this.state, 'normal');
     if (u && (u.uid !== prevSelId || u.typeId !== 'ass')) {
       this.uiState.assaultWeaponMode = 'mg';
+      if (u.uid !== prevSelId) this.uiState.classSubMode = null;
     }
     if (u && this._immersionManualOverrideUid !== u.uid) {
       this._immersionManualOverrideUid = null;
@@ -10872,28 +10931,41 @@ export class GameLoop {
     }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
       const selHot = getSelectedUnit(this.state);
-      const isAssStreet = Boolean(this.isSquadCamActive() && selHot && selHot.alive && selHot.team === 'player' && selHot.typeId === 'ass');
+      const isSquadClassHot = Boolean(
+        this.isSquadCamActive() &&
+        selHot &&
+        selHot.alive &&
+        selHot.team === 'player' &&
+        (selHot.typeId === 'ass' ||
+          selHot.typeId === 'inf' ||
+          selHot.typeId === 'tnk' ||
+          selHot.typeId === 'apc' ||
+          selHot.typeId === 'ifv' ||
+          selHot.typeId === 'tec' ||
+          selHot.typeId === 'fpv' ||
+          selHot.typeId === 'fpv_fiber')
+      );
       if (e.code === 'Digit1') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('mg');
+        if (isSquadClassHot) this.triggerSquadClassSlot(1);
         else this.toggleHqMode('hq_satellite');
         return;
       }
       if (e.code === 'Digit2') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('grenade');
+        if (isSquadClassHot) this.triggerSquadClassSlot(2);
         else this.toggleHqMode('hq_artillery');
         return;
       }
       if (e.code === 'Digit3') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('rpg');
+        if (isSquadClassHot) this.triggerSquadClassSlot(3);
         else this.toggleHqMode('hq_missile');
         return;
       }
-      if (e.code === 'Digit4' && isAssStreet) {
+      if (e.code === 'Digit4' && isSquadClassHot) {
         e.preventDefault();
-        this.executeAssaultKnifeCut();
+        this.triggerSquadClassSlot(4);
         return;
       }
     }

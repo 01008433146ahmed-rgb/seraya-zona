@@ -98,6 +98,12 @@ const ASSAULT_SVG = Object.freeze({
   grenade: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="19" y="7" width="10" height="12" rx="4.5"/><path d="M22 7V4h4v3"/><path d="M26 5h4c1.5 0 2.5 1 2.5 2.5V10"/><circle cx="17" cy="5.5" r="1.8"/><path d="M19.5 11h9M19.5 15h9M24 7v12"/></svg>',
   rpg: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h28v4H5z"/><path d="M33 9l9 3-9 3z"/><path d="M2 8l3 2v4l-3 2z"/><path d="M15 14v5M24 14l-1.5 5M18 10V7h4"/></svg>',
   knife: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 14h10v-3H8a1.5 1.5 0 0 0 0 3z"/><path d="M18 10v5"/><path d="M18 10h16c4 0 7 2 8 3-2 1.5-5 2-9 2H18z"/><path d="M32 4l4 14" stroke-dasharray="2 2"/></svg>',
+  cannon: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="13" width="24" height="6" rx="3"/><path d="M10 13l3-5h11l3 5"/><path d="M25 10h19v2.5H25"/><path d="M9 16h14"/></svg>',
+  autocannon: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h24l3 3H7z"/><circle cx="10" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><circle cx="26" cy="18" r="2.2"/><path d="M12 14l2-5h8l2 5"/><path d="M22 10h21"/><path d="M39 8l4 2-4 2"/></svg>',
+  disembark: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="7" width="16" height="10" rx="2"/><path d="M21 12h18"/><path d="M34 8l5 4-5 4"/><circle cx="10" cy="18.5" r="1.8"/><circle cx="17" cy="18.5" r="1.8"/></svg>',
+  fpv_strike: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="19" y="8" width="10" height="6" rx="2"/><path d="M12 6l7 4M36 6l-7 4M12 16l7-4M36 16l-7-4"/><ellipse cx="11" cy="5.5" rx="4.5" ry="1.4"/><ellipse cx="37" cy="5.5" rx="4.5" ry="1.4"/><ellipse cx="11" cy="16.5" rx="4.5" ry="1.4"/><ellipse cx="37" cy="16.5" rx="4.5" ry="1.4"/></svg>',
+  shield: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 3l10 3.5V12c0 4.8-4.2 7.5-10 8.5-5.8-1-10-3.7-10-8.5V6.5L24 3z"/><path d="M24 7v9M19.5 11.5h9"/></svg>',
+  entrench: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h38"/><path d="M11 17l4-8h18l4 8"/><path d="M19 13h10"/><path d="M24 4v5"/></svg>',
   overwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2.5"/></svg>',
   spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
@@ -282,6 +288,57 @@ export class UIManager {
   }
 
   /**
+   * Single-banner screen coordinator: guarantees AT MOST ONE screen-level toast/radio banner
+   * is visible at any moment (mutually replaces `#praise-toast`, `#click-feedback-toast`,
+   * `#hq-radio-dispatch`, `#radio-comms-banner`, and `#hover-warn-pill` — zero stacked banners!).
+   */
+  dismissCompetingBanners(keepId = null) {
+    if (keepId !== 'praise-toast') {
+      if (this._praiseTimer) {
+        clearTimeout(this._praiseTimer);
+        this._praiseTimer = null;
+      }
+      const pEl = this._el('praise-toast');
+      if (pEl) pEl.classList.add('hidden');
+    }
+    if (keepId !== 'click-feedback-toast') {
+      if (this._clickToastTimer) {
+        clearTimeout(this._clickToastTimer);
+        this._clickToastTimer = null;
+      }
+      const cEl = this._el('click-feedback-toast');
+      if (cEl) cEl.classList.add('hidden');
+    }
+    if (keepId !== 'hq-radio-dispatch') {
+      const hEl = this._el('hq-radio-dispatch');
+      if (hEl) hEl.classList.add('hidden');
+    }
+    if (keepId !== 'radio-comms-banner') {
+      const rEl = this._el('radio-comms-banner');
+      if (rEl) {
+        rEl.classList.add('hidden');
+        rEl.classList.remove('radio-lost', 'radio-crit', 'radio-vet');
+      }
+    }
+    if (keepId !== 'hover-warn-pill') {
+      this._el('hover-warn-pill')?.classList.add('hidden');
+    }
+  }
+
+  /**
+   * Diagnostic list of currently visible screen-level banners/toasts (must stay <= 1!).
+   */
+  getActiveBannerIds() {
+    const ids = ['praise-toast', 'click-feedback-toast', 'hq-radio-dispatch', 'radio-comms-banner'];
+    const active = [];
+    for (let i = 0; i < ids.length; i++) {
+      const el = this._el(ids[i]);
+      if (el && !el.classList.contains('hidden')) active.push(ids[i]);
+    }
+    return active;
+  }
+
+  /**
    * Stage 4: Warm human encouragement toast after successful actions in Simple UI mode!
    */
   showPraiseToast(text, icon = '✨') {
@@ -289,6 +346,7 @@ export class UIManager {
     const icoEl = this._el('praise-ico');
     const txtEl = this._el('praise-txt');
     if (!el || !txtEl || !text) return;
+    this.dismissCompetingBanners('praise-toast');
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
     el.dataset.lastPraise = text;
@@ -300,7 +358,7 @@ export class UIManager {
       el.classList.add('hidden');
       el.style.display = '';
       this._praiseTimer = null;
-    }, 2200);
+    }, 1850);
   }
 
   setProgress(profile) {
@@ -478,8 +536,8 @@ export class UIManager {
     const wrap = this._el('cv-wrap');
     if (!toast || !wrap) return;
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
-    // Hide competing hover-warn-pill so top banners NEVER stack in duplicate rows!
-    this._el('hover-warn-pill')?.classList.add('hidden');
+    // Single-banner coordinator: dismiss competing toasts/radio banners so banners NEVER stack!
+    this.dismissCompetingBanners('click-feedback-toast');
     if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
       if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
       this._clickToastTimer = setTimeout(() => {
@@ -5032,6 +5090,7 @@ export class UIManager {
     const box = this._el('hq-radio-dispatch');
     const txt = this._el('hq-radio-dispatch-text');
     if (!box || !txt) return false;
+    this.dismissCompetingBanners('hq-radio-dispatch');
     txt.textContent = String(text || '');
     box.classList.remove('hidden', 'src-hq', 'src-recon', 'src-rer');
     box.classList.add(source === 'rer' ? 'src-rer' : source === 'recon' ? 'src-recon' : 'src-hq');
@@ -5120,7 +5179,18 @@ export class UIManager {
     const activePoiHere = (canShow && (u.typeId === 'ass' || u.typeId === 'inf') && Array.isArray(uiState.pois))
       ? uiState.pois.find((p) => p && !p.searched && p.x === u.x && p.y === u.y) || null
       : null;
-    if (!canShow || (u.typeId !== 'ass' && !activePoiHere)) {
+    const isClassPubgUnit = Boolean(
+      canShow &&
+      (u.typeId === 'ass' ||
+        u.typeId === 'inf' ||
+        u.typeId === 'tnk' ||
+        u.typeId === 'apc' ||
+        u.typeId === 'ifv' ||
+        u.typeId === 'tec' ||
+        u.typeId === 'fpv' ||
+        u.typeId === 'fpv_fiber')
+    );
+    if (!canShow || (!isClassPubgUnit && !activePoiHere)) {
       dock.classList.add('hidden');
       dock.innerHTML = '';
       return;
@@ -5128,6 +5198,7 @@ export class UIManager {
 
     const lang = state.lang || this.lang || 'ru';
     dock.classList.remove('hidden');
+    dock.dataset.unitClass = u.typeId;
     dock.innerHTML = '';
 
     const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
@@ -5288,6 +5359,221 @@ export class UIManager {
         tCol.appendChild(searchBtn);
       }
       dock.appendChild(tCol);
+    } else if (isClassPubgUnit) {
+      // Context-aware PUBG 74×74 px square loadout slots for Infantry, Tank, APC/IFV, and FPV Drones!
+      const wCol = document.createElement('div');
+      wCol.id = 'assault-weapon-bar';
+      wCol.className = 'ass-dock-weapons';
+      wCol.setAttribute('role', 'radiogroup');
+      wCol.setAttribute('aria-label', t(lang, 'ass_dock.title'));
+
+      const uAp = u.ap || 0;
+      const uDef = getUnitType(u.typeId);
+      const uAbilities = Array.isArray(uDef?.abilities) ? uDef.abilities : [];
+      const maxRange = uDef?.range || 3;
+      const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+      const outOfAmmo = u.ammo != null && u.ammo <= 0;
+      const strictLos = Boolean(state.scenarioId === 'bakhmut_polygon' || uiState.squadCamActive);
+      const attackCells = Array.isArray(state.highlights?.attack) ? state.highlights.attack : [];
+      const visibleEnemies = [];
+      for (let ai = 0; ai < attackCells.length; ai++) {
+        const ac = attackCells[ai];
+        if (!ac) continue;
+        const eu = getUnitAt(state, ac.x, ac.y);
+        if (!eu || !eu.alive || eu.team === u.team) continue;
+        const cheb = Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y));
+        if (strictLos && u.typeId !== 'fpv' && u.typeId !== 'fpv_fiber' && cheb > 1 && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
+        visibleEnemies.push({ eu, cheb });
+      }
+      const hovEn = uiState.hoveredEnemy && uiState.hoveredEnemy.alive && uiState.hoveredEnemy.team !== u.team
+        ? uiState.hoveredEnemy
+        : null;
+      const hovCheb = hovEn ? Math.max(Math.abs(hovEn.x - u.x), Math.abs(hovEn.y - u.y)) : null;
+      const hovHasLos = Boolean(hovEn && (!strictLos || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || hovCheb <= 1 || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
+      const nowMs = Date.now();
+      const recentSelId = (nowMs - (uiState.lastWeaponSelectTs || 0) < 260) ? uiState.lastWeaponSelectId : null;
+
+      const computeFireAvail = (rng = maxRange) => {
+        if (uAp < fireApCost || u.acted || outOfAmmo) return 'no_ap';
+        if (hovHasLos && hovCheb != null) return hovCheb <= rng ? 'ready' : 'out_of_range';
+        for (let vi = 0; vi < visibleEnemies.length; vi++) {
+          if (visibleEnemies[vi].cheb <= rng) return 'ready';
+        }
+        return 'out_of_range';
+      };
+      const computeApAvail = (minAp = 1) => (uAp >= minAp ? 'ready' : 'no_ap');
+
+      const slots = [];
+      if (u.typeId === 'tnk') {
+        const hasSmoke = uAbilities.includes('smoke');
+        slots.push(
+          {
+            id: 'tnk_main', hk: '1', actionId: 'fire_mode', tone: 'rpg',
+            lblKey: 'pubg_slot.tnk_main', tipKey: 'pubg_slot.tnk_main_tip',
+            svg: ASSAULT_SVG.cannon, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fire_mode' || state.activeActionMode === 'normal'
+          },
+          {
+            id: 'tnk_coax', hk: '2', actionId: 'fire_mode', tone: 'mg',
+            lblKey: 'pubg_slot.tnk_coax', tipKey: 'pubg_slot.tnk_coax_tip',
+            svg: ASSAULT_SVG.mg, avail: computeFireAvail(Math.min(maxRange, 4)),
+            active: uiState.classSubMode === 'tnk_coax'
+          },
+          {
+            id: hasSmoke ? 'tnk_smoke' : 'tnk_defend', hk: '3',
+            actionId: hasSmoke ? 'smoke' : 'hold_position', tone: 'grenade',
+            lblKey: hasSmoke ? 'pubg_slot.tnk_smoke' : 'pubg_slot.tnk_defend',
+            tipKey: hasSmoke ? 'pubg_slot.tnk_smoke_tip' : 'pubg_slot.tnk_defend_tip',
+            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: hasSmoke && state.activeActionMode === 'smoke'
+          },
+          {
+            id: 'tnk_entrench', hk: '4', actionId: 'drill_entrench', tone: 'knife',
+            lblKey: 'pubg_slot.tnk_entrench', tipKey: 'pubg_slot.tnk_entrench_tip',
+            svg: ASSAULT_SVG.entrench, avail: computeApAvail(1),
+            active: Boolean(u.entrenched)
+          }
+        );
+      } else if (u.typeId === 'apc' || u.typeId === 'ifv' || u.typeId === 'tec') {
+        const hasCargo = Array.isArray(u.cargoIds) && u.cargoIds.length > 0;
+        const adjFriendlyInf = (state.units || []).some(
+          (fu) => fu && fu.alive && fu.team === u.team && fu.uid !== u.uid && fu.embarkedInId == null &&
+            (fu.typeId === 'inf' || fu.typeId === 'ass') &&
+            Math.max(Math.abs(fu.x - u.x), Math.abs(fu.y - u.y)) <= 1
+        );
+        const troopAvail = uAp <= 0 ? 'no_ap' : (hasCargo || adjFriendlyInf) ? 'ready' : 'out_of_range';
+        slots.push(
+          {
+            id: 'apc_cannon', hk: '1', actionId: 'fire_mode', tone: 'mg',
+            lblKey: 'pubg_slot.apc_cannon', tipKey: 'pubg_slot.apc_cannon_tip',
+            svg: ASSAULT_SVG.autocannon, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fire_mode' || state.activeActionMode === 'normal'
+          },
+          {
+            id: hasCargo ? 'apc_disembark' : 'apc_embark', hk: '2',
+            actionId: hasCargo ? 'disembark' : 'embark', tone: 'grenade',
+            lblKey: hasCargo ? 'pubg_slot.apc_disembark' : 'pubg_slot.apc_embark',
+            tipKey: hasCargo ? 'pubg_slot.apc_disembark_tip' : 'pubg_slot.apc_embark_tip',
+            svg: ASSAULT_SVG.disembark, avail: troopAvail,
+            active: state.activeActionMode === 'embark'
+          },
+          {
+            id: 'apc_defend', hk: '3', actionId: 'hold_position', tone: 'rpg',
+            lblKey: 'pubg_slot.apc_defend', tipKey: 'pubg_slot.apc_defend_tip',
+            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: false
+          },
+          {
+            id: 'apc_entrench', hk: '4', actionId: 'drill_entrench', tone: 'knife',
+            lblKey: 'pubg_slot.apc_entrench', tipKey: 'pubg_slot.apc_entrench_tip',
+            svg: ASSAULT_SVG.entrench, avail: computeApAvail(1),
+            active: Boolean(u.entrenched)
+          }
+        );
+      } else if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
+        const isFiber = u.typeId === 'fpv_fiber';
+        const hasRecon = uAbilities.includes('recon_drone') || uAbilities.includes('global_recon');
+        slots.push(
+          {
+            id: isFiber ? 'fpv_fiber_strike' : 'fpv_strike', hk: '1', actionId: 'fpv_launch', tone: 'rpg',
+            lblKey: isFiber ? 'pubg_slot.fpv_fiber_strike' : 'pubg_slot.fpv_strike',
+            tipKey: isFiber ? 'pubg_slot.fpv_fiber_strike_tip' : 'pubg_slot.fpv_strike_tip',
+            svg: ASSAULT_SVG.fpv_strike, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fpv_launch' || state.activeActionMode === 'normal'
+          },
+          {
+            id: hasRecon ? 'fpv_recon' : 'fpv_ambush', hk: '2',
+            actionId: hasRecon ? 'recon' : 'ambush_wait', tone: 'grenade',
+            lblKey: hasRecon ? 'pubg_slot.fpv_recon' : 'pubg_slot.fpv_ambush',
+            tipKey: hasRecon ? 'pubg_slot.fpv_recon_tip' : 'pubg_slot.fpv_ambush_tip',
+            svg: ASSAULT_SVG.spotter, avail: computeApAvail(1),
+            active: hasRecon && state.activeActionMode === 'recon'
+          },
+          {
+            id: 'fpv_hold', hk: '3', actionId: 'hold_position', tone: 'mg',
+            lblKey: 'pubg_slot.fpv_hold', tipKey: 'pubg_slot.fpv_hold_tip',
+            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: false
+          }
+        );
+      } else {
+        // Regular Infantry (`inf`)
+        slots.push(
+          {
+            id: 'inf_fire', hk: '1', actionId: 'fire_mode', tone: 'mg',
+            lblKey: 'pubg_slot.inf_fire', tipKey: 'pubg_slot.inf_fire_tip',
+            svg: ASSAULT_SVG.mg, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fire_mode' || state.activeActionMode === 'normal'
+          },
+          {
+            id: 'inf_defend', hk: '2', actionId: 'hold_position', tone: 'grenade',
+            lblKey: 'pubg_slot.inf_defend', tipKey: 'pubg_slot.inf_defend_tip',
+            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: false
+          },
+          {
+            id: 'inf_entrench', hk: '3', actionId: 'drill_entrench', tone: 'rpg',
+            lblKey: 'pubg_slot.inf_entrench', tipKey: 'pubg_slot.inf_entrench_tip',
+            svg: ASSAULT_SVG.entrench, avail: computeApAvail(1),
+            active: Boolean(u.entrenched)
+          }
+        );
+      }
+
+      for (let si = 0; si < slots.length; si++) {
+        const sl = slots[si];
+        const avail = sl.avail;
+        const stateCls = avail === 'no_ap' ? ' is-no-ap' : avail === 'out_of_range' ? ' is-out-of-range' : ' is-ready';
+        const pulseCls = recentSelId === sl.id ? ' is-just-selected' : '';
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.id = `btn-class-slot-${sl.id}`;
+        sb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${sl.tone}${sl.active ? ' is-active' : ''}${stateCls}${pulseCls}`;
+        sb.dataset.slotNum = sl.hk;
+        sb.dataset.avail = avail;
+        sb.dataset.actionId = sl.actionId;
+        sb.dataset.slotId = sl.id;
+        sb.setAttribute('aria-pressed', sl.active ? 'true' : 'false');
+        const availTip = avail === 'no_ap'
+          ? t(lang, 'ass_weapon.no_ap_tip')
+          : avail === 'out_of_range'
+            ? t(lang, 'ass_weapon.oor_range_tip')
+            : t(lang, 'ass_weapon.ready_tip');
+        sb.setAttribute('title', `${t(lang, sl.tipKey)} · ${availTip}`);
+        const stateKey = avail === 'no_ap'
+          ? 'ass_weapon.state_no_ap'
+          : avail === 'out_of_range'
+            ? 'ass_weapon.state_oor'
+            : 'ass_weapon.state_ready';
+        sb.innerHTML = `<span class="ass-pubg-hk">${sl.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${sl.svg}</span><span class="ass-pubg-lbl">${t(lang, sl.lblKey)}</span>`;
+        sb.addEventListener('click', () => {
+          sb.blur();
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadClassSlot?.(Number(sl.hk), sl.actionId, sl.id);
+        });
+        wCol.appendChild(sb);
+      }
+      dock.appendChild(wCol);
+
+      if (activePoiHere) {
+        const div = document.createElement('div');
+        div.className = 'ass-dock-div';
+        dock.appendChild(div);
+        const tCol = document.createElement('div');
+        tCol.className = 'ass-dock-tactics';
+        const searchBtn = document.createElement('button');
+        searchBtn.type = 'button';
+        searchBtn.id = 'btn-ass-poi-search';
+        searchBtn.className = 'ass-dock-tbtn ass-tact-search';
+        searchBtn.disabled = (u.ap || 0) <= 0;
+        searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
+        searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
+        searchBtn.addEventListener('click', () => {
+          this.handlers.onSearchPoi?.();
+        });
+        tCol.appendChild(searchBtn);
+        dock.appendChild(tCol);
+      }
     } else if (activePoiHere) {
       const tCol = document.createElement('div');
       tCol.id = 'assault-weapon-bar';
