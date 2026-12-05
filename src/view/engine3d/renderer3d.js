@@ -230,6 +230,29 @@ export class Renderer3D {
       lastHadActionAnim: false,
       count: 0
     };
+    // Living street background inhabitants (stray dogs/cats + peripheral doorway civilians): strictly visual, 0 raycast, 0 GC!
+    this._streetLife = [];
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    this._streetLifeMat = new Float32Array(16);
+    this._streetLifeMvp = new Float32Array(16);
+    // «Эхо переулка» pre-allocated 4-slot corner acoustic bearing pool (0 GC in render(), zero enemy X-ray!)
+    this._alleyEchoes = Array.from({ length: 4 }, () => ({
+      active: false,
+      cornerWx: 0,
+      cornerWy: 0,
+      cornerWz: 0,
+      dirX: 1,
+      dirZ: 0,
+      elapsed: 0,
+      duration: 900,
+      enemyX: -1,
+      enemyY: -1,
+      distTiles: 1,
+      pan: 0
+    }));
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings = []; // Expanding/contracting tactical rings on select / move / attack (zero VBO rebuild)
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -674,6 +697,57 @@ export class Renderer3D {
     const rBrick = new MeshBuilder3D();
     rBrick.addBeveledBox(0, 0, 0, 0.22, 0.09, 0.12, [0.68, 0.30, 0.22], 0.012, { spec: 0.18, heat: 0.55 });
     this.cache.upload('prim:roof_brick', rBrick.build());
+
+    // Living street organic low-poly primitives (reuse PBR shader: 0 new shaders, 0 new samplers!)
+    const dogMb = new MeshBuilder3D();
+    const dogCol = [0.68, 0.58, 0.44];
+    const dogDark = [0.42, 0.34, 0.26];
+    dogMb.addSmoothEllipsoid(0.0, 0.21, 0.0, 0.20, 0.095, 0.082, dogCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.55 });
+    dogMb.addSmoothEllipsoid(0.18, 0.29, 0.0, 0.088, 0.075, 0.068, dogCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.58 });
+    dogMb.addSmoothEllipsoid(0.26, 0.27, 0.0, 0.065, 0.038, 0.036, dogDark, { rings: 3, segs: 6, spec: 0.08 });
+    dogMb.addBox(0.16, 0.36, -0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
+    dogMb.addBox(0.16, 0.36, 0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
+    dogMb.addBox(-0.22, 0.27, 0.0, 0.13, 0.028, 0.026, dogDark, { rotZ: -0.58 });
+    for (const lx of [0.11, -0.12]) {
+      for (const lz of [-0.048, 0.048]) {
+        dogMb.addCylinder(lx, 0.09, lz, 0.022, 0.018, 0.18, 'y', 5, dogDark);
+      }
+    }
+    this.cache.upload('prim:street_dog', dogMb.build());
+
+    const catMb = new MeshBuilder3D();
+    const catCol = [0.74, 0.68, 0.62];
+    const catEar = [0.56, 0.48, 0.44];
+    catMb.addSmoothEllipsoid(0.0, 0.135, 0.0, 0.135, 0.062, 0.054, catCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.52 });
+    catMb.addSmoothEllipsoid(0.13, 0.19, 0.0, 0.056, 0.052, 0.048, catCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.55 });
+    catMb.addBox(0.12, 0.245, -0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
+    catMb.addBox(0.12, 0.245, 0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
+    catMb.addBox(-0.14, 0.22, 0.0, 0.022, 0.14, 0.020, catCol, { rotZ: 0.42 });
+    for (const lx of [0.075, -0.075]) {
+      for (const lz of [-0.032, 0.032]) {
+        catMb.addCylinder(lx, 0.058, lz, 0.014, 0.012, 0.115, 'y', 5, catEar);
+      }
+    }
+    this.cache.upload('prim:street_cat', catMb.build());
+
+    const civMb = new MeshBuilder3D();
+    const coatCol = [0.46, 0.49, 0.54];
+    const pantsCol = [0.22, 0.24, 0.27];
+    const skinCol = [0.76, 0.63, 0.54];
+    const scarfCol = [0.58, 0.36, 0.30];
+    // Civilian legs & dark boots
+    civMb.addCylinder(0.0, 0.17, -0.055, 0.042, 0.036, 0.34, 'y', 6, pantsCol);
+    civMb.addCylinder(0.0, 0.17, 0.055, 0.042, 0.036, 0.34, 'y', 6, pantsCol);
+    // Warm everyday parka/coat torso + shoulders (distinct from armored soldiers!)
+    civMb.addSmoothEllipsoid(0.0, 0.48, 0.0, 0.115, 0.195, 0.135, coatCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.64 });
+    civMb.addSmoothEllipsoid(0.0, 0.66, 0.0, 0.088, 0.045, 0.092, scarfCol, { rings: 4, segs: 7, spec: 0.05 });
+    // Arms relaxed at sides (no weapon!)
+    civMb.addCylinder(0.01, 0.45, -0.145, 0.034, 0.028, 0.25, 'y', 6, coatCol);
+    civMb.addCylinder(0.01, 0.45, 0.145, 0.034, 0.028, 0.25, 'y', 6, coatCol);
+    // Head + soft wool knit cap
+    civMb.addSmoothEllipsoid(0.01, 0.755, 0.0, 0.072, 0.082, 0.070, skinCol, { rings: 5, segs: 8, spec: 0.08, heat: 0.72 });
+    civMb.addSmoothEllipsoid(0.00, 0.805, 0.0, 0.076, 0.052, 0.074, [0.30, 0.32, 0.36], { rings: 4, segs: 7, spec: 0.05 });
+    this.cache.upload('prim:street_civilian', civMb.build());
   }
 
   getBufferCount() {
@@ -717,6 +791,16 @@ export class Renderer3D {
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
+    this._streetLife.length = 0;
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    if (Array.isArray(this._alleyEchoes)) {
+      for (let ei = 0; ei < this._alleyEchoes.length; ei++) {
+        this._alleyEchoes[ei].active = false;
+      }
+    }
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -1573,6 +1657,8 @@ export class Renderer3D {
           duration: primaryFlightMs
         });
       }
+      const [fxW, , fzW] = tileToWorld3D(fromX, fromY, 0);
+      this.notifyStreetDisturbance(fxW, fzW, isHeavy ? 11.5 : 8.5, 'fire');
     }
     this._lastFireTiming = {
       uid,
@@ -1609,6 +1695,7 @@ export class Renderer3D {
     const wx = wx0 + jx;
     const wz = wz0 + jz;
     const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0) + yLift;
+    this.notifyStreetDisturbance(wx, wz, 11.0 * Math.min(1.5, sc), 'explosion');
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
 
     // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
@@ -3792,6 +3879,16 @@ export class Renderer3D {
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
+    this._streetLife.length = 0;
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    if (Array.isArray(this._alleyEchoes)) {
+      for (let ei = 0; ei < this._alleyEchoes.length; ei++) {
+        this._alleyEchoes[ei].active = false;
+      }
+    }
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._pendingHitFeedbacks.length = 0;
@@ -3973,6 +4070,7 @@ export class Renderer3D {
 
     const prevCount = this._lastIncomingFireMeta?.count || 0;
     this._lastIncomingFireMeta = { fromX, fromY, toX, toY, directLos: true, heavy, count: prevCount + 1 };
+    this.notifyStreetDisturbance(tx0, tz0, heavy ? 11.0 : 9.0, 'fire');
     return { ok: true, directLos: true, rounds, shakeApplied };
   }
 
@@ -4311,8 +4409,581 @@ export class Renderer3D {
     this._actionTimingTelemetry.lastRenderedFxFrames = 0;
     this._actionTimingTelemetry.lastHadActionAnim = hadActionAnim;
     this._actionTimingTelemetry.count++;
+    if (mode !== 'knife') {
+      this.notifyStreetDisturbance(sx0, sz0, mode === 'rpg' || mode === 'manpads' ? 11.5 : 9.5, 'fire');
+      this.notifyStreetDisturbance(tx0, tz0, mode === 'smoke' ? 8.0 : 10.5, mode === 'smoke' ? 'smoke' : 'explosion');
+    }
 
     return { ok: true, mode, impactDelayMs, durationMs, ascending };
+  }
+
+  // ── Living Street (Stray Dogs/Cats & Doorway Civilians) — strictly visual, 0 raycast, 0 GC ──
+
+  _ensureStreetLife(state) {
+    if (!state || !state.grid || !state.width || !state.height) return;
+    const sig = `${state.scenarioId || 'sc'}:${state.width}x${state.height}:${this._buildings.length}`;
+    if (sig === this._streetLifeSig && this._streetLife.length > 0) return;
+    this._streetLifeSig = sig;
+    this._streetLife.length = 0;
+
+    const W = state.width;
+    const H = state.height;
+    const grid = state.grid;
+    const units = state.units || [];
+    const isBuildingType = (t) => t === 'building' || t === 'urban_block';
+    const isWalkableAlley = (gx, gy) => {
+      if (gx < 1 || gx >= W - 1 || gy < 1 || gy >= H - 1) return false;
+      const t = grid[gy]?.[gx]?.type;
+      return t === 'road' || t === 'grass' || t === 'ruins' || t === 'crater';
+    };
+    const isNearUnitStart = (gx, gy, minCheb = 1) => {
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive) continue;
+        if (Math.max(Math.abs(u.x - gx), Math.abs(u.y - gy)) <= minCheb) return true;
+      }
+      return false;
+    };
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+    // 1. Collect wall-hugging empty alley tiles for 4-5 stray dogs & cats (prefer >=2 tiles away from initial combat units!)
+    const animalCands = [];
+    for (let pass = 0; pass < 2 && animalCands.length < 5; pass++) {
+      const minUnitCheb = pass === 0 ? 2 : 1;
+      for (let gy = 1; gy < H - 1; gy++) {
+        for (let gx = 1; gx < W - 1; gx++) {
+          if (!isWalkableAlley(gx, gy) || isNearUnitStart(gx, gy, minUnitCheb)) continue;
+          if (pass === 1 && animalCands.some((c) => c.gx === gx && c.gy === gy)) continue;
+          let wallDir = null;
+          let nextAlley = null;
+          for (let d = 0; d < 4; d++) {
+            const nx = gx + dirs[d][0];
+            const ny = gy + dirs[d][1];
+            const nt = grid[ny]?.[nx]?.type;
+            if (!wallDir && (isBuildingType(nt) || nt === 'ruins')) {
+              wallDir = dirs[d];
+            }
+            if (!nextAlley && isWalkableAlley(nx, ny) && !isNearUnitStart(nx, ny, minUnitCheb)) {
+              nextAlley = [nx, ny];
+            }
+          }
+          if (wallDir && nextAlley) {
+            animalCands.push({ gx, gy, wallDir, nextAlley });
+          }
+        }
+      }
+    }
+    // Fallback open tiles for non-urban rural maps
+    if (animalCands.length < 3) {
+      for (let gy = 2; gy < H - 2; gy += 2) {
+        for (let gx = 2; gx < W - 2; gx += 3) {
+          if (isWalkableAlley(gx, gy) && isWalkableAlley(gx + 1, gy) && !isNearUnitStart(gx, gy, 1)) {
+            animalCands.push({ gx, gy, wallDir: [0, -1], nextAlley: [gx + 1, gy] });
+          }
+        }
+      }
+    }
+
+    const wantAnimals = this._buildings.length >= 4 ? 5 : 3;
+    const animalStep = Math.max(1, Math.floor(animalCands.length / Math.max(1, wantAnimals)));
+    const animalTints = [
+      [0.86, 0.72, 0.56],
+      [0.44, 0.42, 0.40],
+      [0.92, 0.64, 0.38],
+      [0.72, 0.70, 0.68],
+      [0.64, 0.52, 0.40]
+    ];
+    for (let ai = 0; ai < wantAnimals && animalCands.length > 0; ai++) {
+      const pick = animalCands[(ai * animalStep + ai) % animalCands.length];
+      const isDog = ai % 2 === 0;
+      const [ax0, ay0, az0] = tileToWorld3D(pick.gx, pick.gy, getElevation(state, pick.gx, pick.gy));
+      const [bx0, , bz0] = tileToWorld3D(pick.nextAlley[0], pick.nextAlley[1], getElevation(state, pick.nextAlley[0], pick.nextAlley[1]));
+      // Hug the wall edge subtly so animals stay natural and clear of street center
+      const hugX = pick.wallDir[0] * 0.44;
+      const hugZ = pick.wallDir[1] * 0.44;
+      const ax = ax0 + hugX;
+      const az = az0 + hugZ;
+      const bx = bx0 + hugX * 0.65;
+      const bz = bz0 + hugZ * 0.65;
+      // Corner / archway refuge tucked behind the nearest wall tile
+      const hideX = ax0 + pick.wallDir[0] * 1.18 - pick.wallDir[1] * 0.62;
+      const hideZ = az0 + pick.wallDir[1] * 1.18 + pick.wallDir[0] * 0.62;
+      const tCol = animalTints[ai % animalTints.length];
+      this._streetLife.push({
+        id: `animal_${ai}`,
+        category: 'animal',
+        species: isDog ? 'dog' : 'cat',
+        meshKey: isDog ? 'prim:street_dog' : 'prim:street_cat',
+        gx: pick.gx,
+        gy: pick.gy,
+        x: ax,
+        y: ay0,
+        z: az,
+        ax,
+        az,
+        bx,
+        bz,
+        hideX,
+        hideZ,
+        targetX: bx,
+        targetZ: bz,
+        yaw: Math.atan2(-(bz - az), bx - ax),
+        state: 'roam', // 'roam' | 'pause' | 'flee' | 'hidden'
+        timerSec: 1.2 + (ai % 3) * 0.9,
+        speed: isDog ? 0.82 : 0.66,
+        fleeSpeed: isDog ? 3.15 : 2.75,
+        scale: isDog ? 0.92 : 0.88,
+        visScale: 1.0,
+        phase: ai * 1.73,
+        tr: tCol[0],
+        tg: tCol[1],
+        tb: tCol[2]
+      });
+    }
+
+    // 2. Collect peripheral doorway alcoves for 2-4 civilians (2-pass: prefer >=2 tiles from units, fallback >=1)
+    const civCands = [];
+    for (let pass = 0; pass < 2 && civCands.length < 3; pass++) {
+      const minBldgCheb = pass === 0 ? 2 : 1;
+      const minDoorCheb = pass === 0 ? 2 : 0;
+      for (let bi = 0; bi < this._buildings.length; bi++) {
+        const b = this._buildings[bi];
+        if (!b) continue;
+        if (pass === 1 && civCands.some((c) => c.b.gx === b.gx && c.b.gy === b.gy)) continue;
+        // Prefer outer/peripheral buildings or enterable doorways
+        const edgeDist = Math.min(b.gx, b.gy, W - 1 - b.gx, H - 1 - b.gy);
+        const isPeriphery = edgeDist <= 4 || b.hasDoorway || b.isEnterable;
+        if (!isPeriphery) continue;
+        if (isNearUnitStart(b.gx, b.gy, minBldgCheb)) continue;
+        let doorDir = null;
+        for (let d = 0; d < 4; d++) {
+          const nx = b.gx + dirs[d][0];
+          const ny = b.gy + dirs[d][1];
+          if (isWalkableAlley(nx, ny) && !isNearUnitStart(nx, ny, minDoorCheb)) {
+            doorDir = dirs[d];
+            break;
+          }
+        }
+        if (doorDir) {
+          civCands.push({ b, doorDir, score: (pass === 0 ? 4 : 0) + (edgeDist <= 3 ? 2 : 0) + (b.hasDoorway ? 2 : 0) });
+        }
+      }
+    }
+    civCands.sort((a, b) => b.score - a.score);
+    const wantCivs = Math.min(civCands.length, this._buildings.length >= 6 ? 3 : 2);
+    const civTints = [
+      [0.72, 0.76, 0.82],
+      [0.78, 0.72, 0.66],
+      [0.64, 0.72, 0.68],
+      [0.76, 0.68, 0.72]
+    ];
+    for (let ci = 0; ci < wantCivs; ci++) {
+      const { b, doorDir } = civCands[ci];
+      // Stand/sit in shaded doorway recess hugging the outer facade
+      const ax = b.wx + doorDir[0] * 0.94 - doorDir[1] * 0.24;
+      const az = b.wz + doorDir[1] * 0.94 + doorDir[0] * 0.24;
+      const bx = b.wx + doorDir[0] * 0.94 + doorDir[1] * 0.34;
+      const bz = b.wz + doorDir[1] * 0.94 - doorDir[0] * 0.34;
+      // Indoor doorway sanctuary strictly inside the building footprint
+      const hideX = b.wx + doorDir[0] * 0.16;
+      const hideZ = b.wz + doorDir[1] * 0.16;
+      const cCol = civTints[ci % civTints.length];
+      this._streetLife.push({
+        id: `civ_${ci}`,
+        category: 'civilian',
+        species: 'civilian',
+        meshKey: 'prim:street_civilian',
+        gx: b.gx + doorDir[0],
+        gy: b.gy + doorDir[1],
+        x: ax,
+        y: b.wy,
+        z: az,
+        ax,
+        az,
+        bx,
+        bz,
+        hideX,
+        hideZ,
+        targetX: bx,
+        targetZ: bz,
+        yaw: Math.atan2(-doorDir[1], doorDir[0]),
+        state: 'idle_shade', // 'idle_shade' | 'short_step' | 'flee_indoors' | 'hidden'
+        timerSec: 2.6 + ci * 1.4,
+        speed: 0.42,
+        fleeSpeed: 1.95,
+        scale: 0.96,
+        visScale: 1.0,
+        phase: ci * 2.15,
+        tr: cCol[0],
+        tg: cCol[1],
+        tb: cCol[2]
+      });
+    }
+  }
+
+  notifyStreetDisturbance(wx, wz, radius = 9.5, kind = 'fire') {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz) || this._streetLife.length === 0) return 0;
+    this._streetLifeDisturbCount++;
+    const rAnimal = Math.max(4.5, Number(radius) || 9.5);
+    const rCiv = rAnimal * 1.18;
+    const rAnimalSq = rAnimal * rAnimal;
+    const rCivSq = rCiv * rCiv;
+    let reacted = 0;
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      const dx = it.x - wx;
+      const dz = it.z - wz;
+      const dSq = dx * dx + dz * dz;
+      if (it.category === 'animal') {
+        if (dSq <= rAnimalSq && it.state !== 'flee' && it.state !== 'hidden') {
+          it.state = 'flee';
+          it.timerSec = 0;
+          reacted++;
+        } else if (dSq <= rAnimalSq && it.state === 'hidden') {
+          it.timerSec = Math.max(it.timerSec, 11.0);
+        }
+      } else if (it.category === 'civilian') {
+        if (dSq <= rCivSq && it.state !== 'flee_indoors' && it.state !== 'hidden') {
+          it.state = 'flee_indoors';
+          it.timerSec = 0;
+          reacted++;
+        } else if (dSq <= rCivSq && it.state === 'hidden') {
+          it.timerSec = Math.max(it.timerSec, 18.0);
+        }
+      }
+    }
+    return reacted;
+  }
+
+  _updateAndRenderStreetLife(state, dtMs, timeSec, P, mvp) {
+    if (!state || !this.available) return;
+    this._ensureStreetLife(state);
+    if (this._streetLife.length === 0) return;
+
+    const gl = this.gl;
+    const dtSec = Math.min(0.08, Math.max(0, dtMs * 0.001));
+    const units = state.units || [];
+    const dogBuf = this.cache._map.get('prim:street_dog');
+    const catBuf = this.cache._map.get('prim:street_cat');
+    const civBuf = this.cache._map.get('prim:street_civilian');
+
+    gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+    gl.uniform1f(P.u.uEmissive, 0.0);
+    gl.uniform1f(P.u.uAlpha, 1.0);
+
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      const isCiv = it.category === 'civilian';
+      const threatRadiusSq = isCiv ? 11.6 : 11.0; // ~3.4m (~1.7 tiles) proximity flee for civilians & animals
+      const calmRadiusSq = isCiv ? 28.0 : 24.0;
+
+      // Check proximity to any alive combat unit (strictly zero-GC plain loop!)
+      let threatNear = false;
+      let calmBlocked = false;
+      for (let ui = 0; ui < units.length; ui++) {
+        const u = units[ui];
+        if (!u || !u.alive || u.embarkedInId != null) continue;
+        const uwx = (u.x + 0.5) * TILE_WORLD_SIZE;
+        const uwz = (u.y + 0.5) * TILE_WORLD_SIZE;
+        const dx = it.x - uwx;
+        const dz = it.z - uwz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= threatRadiusSq) {
+          threatNear = true;
+          calmBlocked = true;
+          break;
+        }
+        if (dSq <= calmRadiusSq) calmBlocked = true;
+      }
+
+      if (threatNear && it.state !== 'hidden') {
+        it.state = isCiv ? 'flee_indoors' : 'flee';
+      }
+
+      if (it.state === 'hidden') {
+        it.visScale = 0.0;
+        if (!calmBlocked) {
+          it.timerSec -= dtSec;
+          if (it.timerSec <= 0) {
+            it.x = it.hideX;
+            it.z = it.hideZ;
+            it.targetX = it.ax;
+            it.targetZ = it.az;
+            it.state = isCiv ? 'short_step' : 'roam';
+            it.timerSec = isCiv ? 4.0 : 2.5;
+          }
+        }
+        continue;
+      }
+
+      let bobY = 0;
+      let pitch = 0;
+      if (it.state === 'flee' || it.state === 'flee_indoors') {
+        const dx = it.hideX - it.x;
+        const dz = it.hideZ - it.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.14) {
+          it.x = it.hideX;
+          it.z = it.hideZ;
+          it.state = 'hidden';
+          it.visScale = 0.0;
+          it.timerSec = isCiv ? 18.0 : 12.0;
+          continue;
+        }
+        const step = Math.min(dist, it.fleeSpeed * dtSec);
+        it.x += (dx / dist) * step;
+        it.z += (dz / dist) * step;
+        it.yaw = Math.atan2(-dz, dx);
+        it.phase += dtSec * (isCiv ? 12.0 : 18.0);
+        bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.04 : 0.065);
+        pitch = isCiv ? 0.14 : 0.10;
+        it.visScale = dist < 0.52 ? clamp(dist / 0.52, 0.12, 1.0) : 1.0;
+      } else if (it.state === 'pause' || it.state === 'idle_shade') {
+        it.timerSec -= dtSec;
+        it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
+        it.phase += dtSec * 1.8;
+        if (it.timerSec <= 0) {
+          it.state = isCiv ? 'short_step' : 'roam';
+          const goB = Math.hypot(it.x - it.ax, it.z - it.az) < Math.hypot(it.x - it.bx, it.z - it.bz);
+          it.targetX = goB ? it.bx : it.ax;
+          it.targetZ = goB ? it.bz : it.az;
+          it.timerSec = isCiv ? 3.5 : 2.4;
+        }
+      } else {
+        // 'roam' or 'short_step'
+        it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
+        const dx = it.targetX - it.x;
+        const dz = it.targetZ - it.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.10) {
+          it.state = isCiv ? 'idle_shade' : 'pause';
+          it.timerSec = isCiv ? (3.2 + (i % 3) * 1.5) : (1.5 + (i % 3) * 0.9);
+        } else {
+          const step = Math.min(dist, it.speed * dtSec);
+          it.x += (dx / dist) * step;
+          it.z += (dz / dist) * step;
+          it.yaw = Math.atan2(-dz, dx);
+          it.phase += dtSec * (isCiv ? 6.2 : 9.5);
+          bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.018 : 0.028);
+        }
+      }
+
+      if (it.visScale <= 0.04) continue;
+      const meshBuf = it.species === 'dog' ? dogBuf : it.species === 'cat' ? catBuf : civBuf;
+      if (!meshBuf) continue;
+
+      const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y;
+      const sc = it.scale * it.visScale;
+      const crouchY = isCiv && it.state === 'idle_shade' ? sc * 0.86 : sc;
+      mat4TRS(it.x, gy + bobY, it.z, 0, it.yaw, pitch, sc, crouchY, sc, this._streetLifeMat);
+      mat4Mul(this.camera.vpMat, this._streetLifeMat, this._streetLifeMvp);
+      this._bindPbrAttribs(P, meshBuf);
+      gl.uniformMatrix4fv(P.u.uModel, false, this._streetLifeMat);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this._streetLifeMvp);
+      gl.uniform3f(P.u.uTint, it.tr, it.tg, it.tb);
+      gl.drawArrays(gl.TRIANGLES, 0, meshBuf.count);
+    }
+    gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  getStreetLifeStats() {
+    let animalCount = 0;
+    let civilianCount = 0;
+    let activeAnimals = 0;
+    let activeCivilians = 0;
+    let fleeingOrHiddenAnimals = 0;
+    let fleeingOrHiddenCivilians = 0;
+    const items = [];
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      if (it.category === 'animal') {
+        animalCount++;
+        if (it.state === 'flee' || it.state === 'hidden') fleeingOrHiddenAnimals++;
+        else activeAnimals++;
+      } else {
+        civilianCount++;
+        if (it.state === 'flee_indoors' || it.state === 'hidden') fleeingOrHiddenCivilians++;
+        else activeCivilians++;
+      }
+      items.push({ id: it.id, category: it.category, species: it.species, state: it.state, x: Number(it.x.toFixed(2)), z: Number(it.z.toFixed(2)) });
+    }
+    return {
+      initialized: this._streetLife.length > 0,
+      totalCount: this._streetLife.length,
+      animalCount,
+      civilianCount,
+      activeAnimals,
+      activeCivilians,
+      fleeingOrHiddenAnimals,
+      fleeingOrHiddenCivilians,
+      disturbanceCount: this._streetLifeDisturbCount,
+      items
+    };
+  }
+
+  // ── «Эхо переулка» — Acoustic Corner Bearing Without X-Ray (0 new shaders, 0 GC) ──
+
+  triggerAlleyEcho(state, listenerUnit, enemyX, enemyY, opts = null) {
+    if (!state || !listenerUnit || enemyX == null || enemyY == null || !this.available) return null;
+    const lx = listenerUnit.x;
+    const ly = listenerUnit.y;
+    const distTiles = Math.hypot(enemyX - lx, enemyY - ly);
+    const [lwx, lwy, lwz] = tileToWorld3D(lx, ly, getElevation(state, lx, ly));
+    const [ewx, , ewz] = tileToWorld3D(enemyX, enemyY, getElevation(state, enemyX, enemyY));
+
+    // Find the nearest occluding wall/building between listener & hidden enemy and place the arc on its STREET CORNER EDGE (zero X-ray!)
+    const midGx = (lx + enemyX) * 0.5;
+    const midGy = (ly + enemyY) * 0.5;
+    let bestWall = null;
+    let bestWallScore = Infinity;
+    const minX = Math.max(0, Math.min(lx, enemyX) - 1);
+    const maxX = Math.min((state.width || 18) - 1, Math.max(lx, enemyX) + 1);
+    const minY = Math.max(0, Math.min(ly, enemyY) - 1);
+    const maxY = Math.min((state.height || 14) - 1, Math.max(ly, enemyY) + 1);
+    for (let gy = minY; gy <= maxY; gy++) {
+      for (let gx = minX; gx <= maxX; gx++) {
+        if ((gx === lx && gy === ly) || (gx === enemyX && gy === enemyY)) continue;
+        const tt = state.grid?.[gy]?.[gx]?.type;
+        if (tt === 'building' || tt === 'urban_block' || tt === 'bunker' || tt === 'ruins') {
+          const dMid = Math.hypot(gx - midGx, gy - midGy);
+          const dLis = Math.hypot(gx - lx, gy - ly);
+          const sc = dMid * 1.4 + dLis * 0.45;
+          if (sc < bestWallScore) {
+            bestWallScore = sc;
+            bestWall = { gx, gy };
+          }
+        }
+      }
+    }
+
+    let cornerWx = lwx * 0.58 + ewx * 0.42;
+    let cornerWz = lwz * 0.58 + ewz * 0.42;
+    if (bestWall) {
+      const [wwx, , wwz] = tileToWorld3D(bestWall.gx, bestWall.gy, 0);
+      const toLisX = lwx - wwx;
+      const toLisZ = lwz - wwz;
+      const toLisLen = Math.hypot(toLisX, toLisZ) || 1;
+      const toEnX = ewx - wwx;
+      const toEnZ = ewz - wwz;
+      const toEnLen = Math.hypot(toEnX, toEnZ) || 1;
+      // Place strictly on the outer masonry corner edge facing the alley between listener and wall!
+      const edgeX = (toLisX / toLisLen) * 0.92 + (toEnX / toEnLen) * 0.42;
+      const edgeZ = (toLisZ / toLisLen) * 0.92 + (toEnZ / toEnLen) * 0.42;
+      const eLen = Math.hypot(edgeX, edgeZ) || 1;
+      cornerWx = wwx + (edgeX / eLen) * 1.06;
+      cornerWz = wwz + (edgeZ / eLen) * 1.06;
+    }
+    const cornerWy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cornerWx, cornerWz) : lwy) + 0.56;
+    const radDx = lwx - cornerWx;
+    const radDz = lwz - cornerWz;
+    const radLen = Math.hypot(radDx, radDz) || 1;
+    const dirX = radDx / radLen;
+    const dirZ = radDz / radLen;
+
+    // Stereo pan relative to active SquadCam right vector (fallback world X)
+    let pan = 0;
+    if (this.camera?.eyePos && this.camera?.targetPos) {
+      const fdx = this.camera.targetPos[0] - this.camera.eyePos[0];
+      const fdz = this.camera.targetPos[2] - this.camera.eyePos[2];
+      const fl = Math.hypot(fdx, fdz) || 1;
+      const camRightX = -fdz / fl;
+      const camRightZ = fdx / fl;
+      const cDx = cornerWx - this.camera.eyePos[0];
+      const cDz = cornerWz - this.camera.eyePos[2];
+      const cL = Math.hypot(cDx, cDz) || 1;
+      pan = clamp(((cDx / cL) * camRightX + (cDz / cL) * camRightZ) * 0.9, -0.82, 0.82);
+    } else {
+      pan = clamp((ewx - lwx) / 6.0, -0.82, 0.82);
+    }
+
+    // Reuse free or oldest slot (zero GC!)
+    let slot = this._alleyEchoes[0];
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      if (!this._alleyEchoes[i].active) {
+        slot = this._alleyEchoes[i];
+        break;
+      }
+      if (this._alleyEchoes[i].elapsed > slot.elapsed) {
+        slot = this._alleyEchoes[i];
+      }
+    }
+    const durationMs = Math.round(clamp(Number(opts?.durationMs) || 900, 650, 1100));
+    slot.active = true;
+    slot.cornerWx = cornerWx;
+    slot.cornerWy = cornerWy;
+    slot.cornerWz = cornerWz;
+    slot.dirX = dirX;
+    slot.dirZ = dirZ;
+    slot.elapsed = 0;
+    slot.duration = durationMs;
+    slot.enemyX = enemyX;
+    slot.enemyY = enemyY;
+    slot.distTiles = distTiles;
+    slot.pan = pan;
+
+    this._alleyEchoTotal++;
+    this._lastAlleyEcho = {
+      enemyX,
+      enemyY,
+      cornerWx: Number(cornerWx.toFixed(2)),
+      cornerWz: Number(cornerWz.toFixed(2)),
+      distTiles: Number(distTiles.toFixed(2)),
+      pan: Number(pan.toFixed(3)),
+      durationMs,
+      wallGx: bestWall ? bestWall.gx : null,
+      wallGy: bestWall ? bestWall.gy : null
+    };
+    return { ok: true, pan, cornerWx, cornerWz, distTiles, durationMs };
+  }
+
+  _updateAndRenderAlleyEchoes(dtMs, timeSec) {
+    if (!this.vfx || !Array.isArray(this._alleyEchoes)) return;
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      const e = this._alleyEchoes[i];
+      if (!e.active) continue;
+      e.elapsed += dtMs;
+      if (e.elapsed >= e.duration) {
+        e.active = false;
+        continue;
+      }
+      const p = clamp(e.elapsed / Math.max(1, e.duration), 0, 1);
+      const baseAng = Math.atan2(e.dirZ, e.dirX);
+      // Two delicate concentric translucent acoustic arcs pulsing outward from the corner edge (~900ms, zero enemy X-ray!)
+      for (let w = 0; w < 2; w++) {
+        const wp = clamp((p - w * 0.24) / 0.76, 0, 1);
+        if (wp <= 0 || wp >= 1) continue;
+        const alpha = Math.sin(wp * Math.PI) * (1 - wp * 0.42) * (w === 0 ? 0.44 : 0.30);
+        const rad = 0.26 + wp * (w === 0 ? 0.62 : 0.46);
+        const halfSpan = 0.74 - wp * 0.12;
+        const width = w === 0 ? 0.042 : 0.030;
+        const yArc = e.cornerWy + 0.05 * w;
+        const segs = 7;
+        for (let s = 0; s < segs; s++) {
+          const a0 = baseAng - halfSpan + (s / segs) * (halfSpan * 2);
+          const a1 = baseAng - halfSpan + ((s + 1) / segs) * (halfSpan * 2);
+          const x0 = e.cornerWx + Math.cos(a0) * rad;
+          const z0 = e.cornerWz + Math.sin(a0) * rad;
+          const x1 = e.cornerWx + Math.cos(a1) * rad;
+          const z1 = e.cornerWz + Math.sin(a1) * rad;
+          this.vfx.emitFrameRibbon(x0, yArc, z0, x1, yArc, z1, width, 0.94, 0.86, 0.68, alpha, true);
+        }
+      }
+    }
+  }
+
+  getAlleyEchoStats() {
+    let activeCount = 0;
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      if (this._alleyEchoes[i].active) activeCount++;
+    }
+    return {
+      activeCount,
+      totalTriggered: this._alleyEchoTotal,
+      lastEcho: this._lastAlleyEcho
+    };
   }
 
   getExplosionCount() {
@@ -8772,8 +9443,12 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
+    // 5d-echo. «Эхо переулка»: subtle translucent corner sound-arc bearings (0 new shaders, 0 GC, zero X-ray)
+    this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
     // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
+    // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
+    this._updateAndRenderStreetLife(state, effDtMs, timeSec, P, mvp);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
