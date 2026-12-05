@@ -991,6 +991,152 @@ export class VfxSystem3D {
   }
 
   /**
+   * Fast-blooming dense tactical smoke screen for Smoke Grenade canister landing.
+   * Uses strictly pooled particles capped by MAX_SMOKE_PARTICLES (96) so FPS stays <= 17 ms.
+   */
+  spawnSmokeCanisterCloud(x, y, z, scale = 1.0) {
+    const s = Math.max(0.75, Math.min(1.6, Number(scale) || 1.0));
+    // Brief bright white-gold ignition hiss at canister nozzle
+    this._pushParticle({
+      x,
+      y: y + 0.16,
+      z,
+      vx: 0,
+      vy: 0.45,
+      vz: 0,
+      drag: 2.2,
+      grav: 0,
+      age: 0,
+      life: 0.18,
+      size0: 0.34 * s,
+      size1: 0.88 * s,
+      rot: this._rnd() * 6.28,
+      vrot: 2.4,
+      quad: 2,
+      additive: true,
+      ribbon: false,
+      r0: 0.96,
+      g0: 0.98,
+      b0: 1.0,
+      r1: 0.72,
+      g1: 0.78,
+      b1: 0.84,
+      a0: 0.82,
+      a1: 0.0
+    });
+    // Dense layered pale-grey tactical smoke cloud expanding outward & gently rising
+    const puffCount = 9;
+    for (let i = 0; i < puffCount; i++) {
+      const ang = (i / puffCount) * Math.PI * 2 + this._rnd() * 0.45;
+      const rad = (0.12 + this._rnd() * 0.46) * s;
+      const spd = (0.48 + this._rnd() * 0.68) * s;
+      const shade = 0.74 + this._rnd() * 0.14;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + 0.14 + (i % 3) * 0.16,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * spd,
+        vy: 0.56 + this._rnd() * 0.44,
+        vz: Math.sin(ang) * spd,
+        drag: 1.65,
+        grav: -0.06,
+        age: 0,
+        life: 2.25 + this._rnd() * 0.95,
+        size0: (0.46 + this._rnd() * 0.18) * s,
+        size1: (1.88 + this._rnd() * 0.48) * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 0.75,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: shade,
+        g0: shade + 0.02,
+        b0: Math.min(0.96, shade + 0.05),
+        r1: shade * 0.88,
+        g1: shade * 0.90,
+        b1: Math.min(0.92, shade * 0.94),
+        a0: 0.58,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Pronounced RPG / MANPADS rear shoulder backblast flash + directional smoke/dust exhaust cone.
+   */
+  spawnBackblastCone(x, y, z, backNx, backNz, scale = 1.0) {
+    const s = Math.max(0.75, Math.min(1.5, Number(scale) || 1.0));
+    const blen = Math.hypot(backNx, backNz) || 1;
+    const bnx = backNx / blen;
+    const bnz = backNz / blen;
+    const rx = -bnz;
+    const rz = bnx;
+    // Hot orange-white backblast flash jet behind launcher venturi
+    for (let f = 0; f < 2; f++) {
+      const side = (f === 0 ? -0.08 : 0.08);
+      this._pushParticle({
+        x: x + bnx * (0.14 + f * 0.18) + rx * side,
+        y: y + (f === 0 ? 0.02 : -0.03),
+        z: z + bnz * (0.14 + f * 0.18) + rz * side,
+        vx: bnx * (2.6 + f * 1.1) + rx * side * 2.2,
+        vy: 0.18 + this._rnd() * 0.22,
+        vz: bnz * (2.6 + f * 1.1) + rz * side * 2.2,
+        drag: 3.4,
+        grav: 0,
+        age: 0,
+        life: 0.14 + f * 0.05,
+        size0: 0.24 * s,
+        size1: 0.54 * s,
+        rot: this._rnd() * 6.28,
+        vrot: 3.2,
+        quad: 2,
+        additive: true,
+        ribbon: false,
+        r0: 1.0,
+        g0: 0.82,
+        b0: 0.36,
+        r1: 0.94,
+        g1: 0.36,
+        b1: 0.08,
+        a0: 0.94,
+        a1: 0.0
+      });
+    }
+    // Directional grey-tan backblast exhaust & street-dust cone streaming backward
+    for (let i = 0; i < 5; i++) {
+      const spread = (this._rnd() - 0.5) * 0.72;
+      const spd = (1.5 + this._rnd() * 1.9) * s;
+      this._pushParticle({
+        x: x + bnx * (0.18 + i * 0.10),
+        y: y - 0.04 + (this._rnd() - 0.5) * 0.14,
+        z: z + bnz * (0.18 + i * 0.10),
+        vx: (bnx + rx * spread) * spd,
+        vy: 0.24 + this._rnd() * 0.42,
+        vz: (bnz + rz * spread) * spd,
+        drag: 2.35,
+        grav: -0.10,
+        age: 0,
+        life: 0.52 + this._rnd() * 0.28,
+        size0: 0.24 * s,
+        size1: 0.96 * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.6,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.68,
+        g0: 0.66,
+        b0: 0.62,
+        r1: 0.52,
+        g1: 0.52,
+        b1: 0.50,
+        a0: 0.50,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
    * Brick dust & hot ricochet sparks when an atmospheric stray bullet hits behind a sprinting soldier's heel!
    */
   spawnStreetRicochetDust(x, y, z) {

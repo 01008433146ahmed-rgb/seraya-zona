@@ -996,6 +996,85 @@ export class UnitRig3D {
         continue;
       }
 
+      // Crisp articulated per-soldier combat action poses (throw / knife lunge / shoulder RPG-MANPADS launch / MG burst)
+      // Strictly local node offsets -> ZERO SquadCam anchor drift and ZERO GC allocations!
+      if (
+        (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
+        anim.soldierAction &&
+        anim.soldierAction.kind
+      ) {
+        const sa = anim.soldierAction;
+        const p = sa.p;
+        const isActor = n.soldierIdx === sa.activeIdx;
+        if (sa.kind === 'throw') {
+          if (isActor) {
+            if (p < 0.26) {
+              const u = p / 0.26;
+              const s = Math.sin(u * Math.PI * 0.5);
+              tx -= 0.07 * s;
+              ty += 0.04 * s;
+              ry -= 0.34 * s;
+              rz -= 0.28 * s;
+            } else {
+              const u = (p - 0.26) / 0.74;
+              const env = Math.sin(Math.min(1, u * 1.35) * Math.PI) * (1 - u * 0.55);
+              tx += 0.16 * env;
+              ty += 0.03 * env;
+              ry += 0.28 * env;
+              rz += 0.38 * env;
+            }
+          } else {
+            // Squadmates duck/brace slightly as grenade leaves hand
+            const brace = Math.sin(p * Math.PI) * 0.06;
+            ty -= brace * 0.65;
+            rz += brace;
+          }
+        } else if (sa.kind === 'lunge') {
+          if (isActor) {
+            if (p < 0.42) {
+              const u = p / 0.42;
+              const s = Math.sin(u * Math.PI * 0.5);
+              tx += 0.44 * s;
+              ty += Math.sin(u * Math.PI) * 0.11;
+              ry += 0.56 * s;
+              rz += 0.32 * s;
+            } else {
+              const u = (p - 0.42) / 0.58;
+              const rec = (1 - u) * (1 - u);
+              tx += 0.44 * rec;
+              ry += 0.56 * rec;
+              rz += 0.32 * rec;
+            }
+          }
+        } else if (sa.kind === 'launch') {
+          if (isActor) {
+            const upBias = sa.upAim ? -0.34 : -0.14;
+            if (p < 0.18) {
+              const u = p / 0.18;
+              tx += 0.05 * u;
+              ty += 0.03 * u;
+              rz += upBias * u;
+            } else {
+              const u = (p - 0.18) / 0.82;
+              const kick = Math.sin(Math.min(1, u * 1.6) * Math.PI) * (1 - u * 0.6);
+              tx -= 0.15 * kick;
+              rz += upBias * (1 - u) + 0.22 * kick;
+            }
+          } else {
+            // Nearby teammates flinch slightly away from RPG/MANPADS backblast
+            const duck = Math.sin(p * Math.PI) * 0.09;
+            ty -= duck * 0.8;
+            rz += duck * 1.1;
+          }
+        } else if (sa.kind === 'burst') {
+          if (isActor || n.soldierIdx === 0 || n.soldierIdx === 1) {
+            const cadence = Math.abs(Math.sin(p * Math.PI * 5.0)) * (1 - p * 0.45);
+            tx -= 0.052 * cadence;
+            rz -= 0.068 * cadence;
+          }
+        }
+      }
+
       // Articulated running legs & counter-swinging arms (anti-phase sin/cos cycle per individual soldier!)
       if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {
         const sp = Array.isArray(anim.worldSoldierPoses) && n.soldierIdx >= 0 ? anim.worldSoldierPoses[n.soldierIdx] : null;
