@@ -240,6 +240,40 @@ export class Renderer3D {
     this._duelCam = null; // Stage 2: Dramatic Over-the-Turret/Shoulder Action Duel 3D Camera
     this._squadCam = null; // Manual Over-the-Shoulder "Squad Drone Cam" [V] state
     this._squadCamDimFactor = 0.0; // Smooth 0..1 "lower-world" lighting dimming factor (0 new shaders)
+    this._shFlashCooldownSec = 11.4;
+    this._shFlashPulse = 0.0;
+    this._shFlashCount = 0;
+    this._shAtmoActiveCount = 0;
+    this._shLastFogStart = 0;
+    this._shLastFogEnd = 0;
+    // Pre-allocated 36-slot Silent Hill street atmosphere pool (22 ash + 4 embers + 10 low street smoke wisps — ZERO hot-loop GC!)
+    this._shAtmoSlots = [];
+    for (let si = 0; si < 36; si++) {
+      const kind = si < 22 ? 0 : (si < 26 ? 1 : 2); // 0=ash, 1=ember, 2=low street smoke
+      const h1 = ((si * 2654435761) >>> 0) / 4294967296;
+      const h2 = (((si + 17) * 1597334677) >>> 0) / 4294967296;
+      const h3 = (((si + 53) * 2246822519) >>> 0) / 4294967296;
+      this._shAtmoSlots.push({
+        billboard: true,
+        _kind: kind,
+        _ox: (h1 - 0.5) * 14.0,
+        _oy: kind === 2 ? (0.28 + h2 * 0.58) : (0.45 + h2 * 4.2),
+        _oz: (h3 - 0.5) * 14.0,
+        _phase: h1 * Math.PI * 2,
+        _spd: kind === 0 ? (0.85 + h2 * 0.65) : (kind === 1 ? (1.45 + h2 * 0.75) : (0.24 + h2 * 0.22)),
+        x: 0,
+        y: 0,
+        z: 0,
+        size: kind === 0 ? (0.08 + h3 * 0.06) : (kind === 1 ? (0.11 + h3 * 0.05) : (1.75 + h3 * 0.75)),
+        quadIdx: kind === 1 ? 3 : 0,
+        r: kind === 0 ? 0.66 : (kind === 1 ? 1.0 : 0.60),
+        g: kind === 0 ? 0.67 : (kind === 1 ? 0.44 : 0.62),
+        b: kind === 0 ? 0.69 : (kind === 1 ? 0.10 : 0.66),
+        a: 0,
+        rot: h2 * Math.PI * 2,
+        additive: kind === 1
+      });
+    }
     this._onSquadCamAutoExit = null;
     this._aimLineSuppressMs = 0;
     this._scratchSquadEye = [0, 0, 0];
@@ -676,9 +710,14 @@ export class Renderer3D {
     this._duelCam = null;
     this._squadCam = null;
     this._squadCamDimFactor = 0.0;
+    this._shFlashCooldownSec = 11.4;
+    this._shFlashPulse = 0.0;
+    this._shFlashCount = 0;
+    this._shAtmoActiveCount = 0;
     this._aimLineSuppressMs = 0;
     if (typeof document !== 'undefined') {
-      document.getElementById('squad-cam-vignette')?.classList.remove('is-active');
+      const vig = document.getElementById('squad-cam-vignette');
+      if (vig) vig.classList.remove('is-active', 'is-labyrinth');
     }
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
@@ -2552,8 +2591,95 @@ export class Renderer3D {
       shotHoldActive: Boolean((sc.shotHoldMs || 0) > 0),
       shotHoldRemainingMs: Math.max(0, Math.round(sc.shotHoldMs || 0)),
       lightDimFactor: +dimF.toFixed(3),
-      lightScale
+      lightScale,
+      fogStart: +(this._shLastFogStart || 0).toFixed(2),
+      fogEnd: +(this._shLastFogEnd || 0).toFixed(2),
+      shAtmoActiveCount: this._shAtmoActiveCount || 0,
+      shFlashCount: this._shFlashCount || 0,
+      shFlashPulse: +(this._shFlashPulse || 0).toFixed(3)
     };
+  }
+
+  triggerHorizonFlashNow() {
+    this._shFlashPulse = 1.0;
+    this._shFlashCount = (this._shFlashCount || 0) + 1;
+    this._shFlashCooldownSec = 12.0;
+    soundEngine.scheduleDistantHorizonRumble?.(1200);
+    return this._shFlashCount;
+  }
+
+  _updateSilentHillStreetAtmo(state, timeSec, dtSec) {
+    const dimF = this._squadCamDimFactor || 0;
+    if (dimF <= 0.04 || !this.vfx || !this._squadCam || !Array.isArray(this._shAtmoSlots)) {
+      this._shAtmoActiveCount = 0;
+      return;
+    }
+    const anchor = this._scratchSquadUp;
+    const sc = this._squadCam;
+    const uRef = state?.units?.find?.((u) => u && u.alive && u.uid === sc.unitId) || null;
+    if (uRef) {
+      this._getSquadCamUnitWorldPos(state, uRef, anchor);
+    } else {
+      anchor[0] = sc.curLookX || 0;
+      anchor[1] = 0;
+      anchor[2] = sc.curLookZ || 0;
+    }
+    const ax = anchor[0];
+    const ay = anchor[1];
+    const az = anchor[2];
+    anchor[0] = 0; anchor[1] = 1; anchor[2] = 0;
+
+    let activeCount = 0;
+    const slots = this._shAtmoSlots;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (s._kind === 0) {
+        // Fine grey ash flakes blown cross-street by wind with gentle vertical flutter
+        s._ox += s._spd * dtSec;
+        s._oz += (s._spd * 0.35 + Math.sin(timeSec * 1.4 + s._phase) * 0.25) * dtSec;
+        s._oy -= 0.14 * dtSec;
+        if (s._ox > 7.0) s._ox -= 14.0;
+        if (s._oz > 7.0) s._oz -= 14.0;
+        if (s._oy < 0.25) s._oy += 4.2;
+        s.x = ax + s._ox;
+        s.y = ay + s._oy;
+        s.z = az + s._oz;
+        s.rot += 0.9 * dtSec;
+        s.a = 0.34 * dimF;
+        this.vfx.pushPooledBillboard(s);
+        activeCount++;
+      } else if (s._kind === 1) {
+        // Rare dull-orange embers drifting across street every ~2.2 seconds
+        const cycle = (timeSec * 0.45 + s._phase) % 1.0;
+        if (cycle < 0.48) {
+          s._ox += s._spd * dtSec * 1.35;
+          s._oz += Math.cos(timeSec * 2.1 + s._phase) * 0.45 * dtSec;
+          if (s._ox > 6.5) s._ox -= 13.0;
+          if (s._oz > 6.5) s._oz -= 13.0;
+          if (s._oz < -6.5) s._oz += 13.0;
+          s.x = ax + s._ox;
+          s.y = ay + 0.55 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
+          s.z = az + s._oz;
+          s.rot += 2.2 * dtSec;
+          const env = Math.sin((cycle / 0.48) * Math.PI);
+          s.a = 0.78 * env * dimF;
+          this.vfx.pushPooledBillboard(s);
+          activeCount++;
+        }
+      } else {
+        // Slow translucent ground-level street smoke wisps near corners & intersections
+        s._ox += s._spd * dtSec;
+        if (s._ox > 7.5) s._ox -= 15.0;
+        s.x = ax + s._ox;
+        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.10;
+        s.z = az + s._oz;
+        s.rot += 0.14 * dtSec;
+        s.a = (0.14 + 0.04 * Math.sin(timeSec * 0.8 + s._phase)) * dimF;
+        this.vfx.pushPooledBillboard(s);
+        activeCount++;
+      }
+    }
+    this._shAtmoActiveCount = activeCount;
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -3122,9 +3248,14 @@ export class Renderer3D {
     this._duelCam = null;
     this._squadCam = null;
     this._squadCamDimFactor = 0.0;
+    this._shFlashCooldownSec = 11.4;
+    this._shFlashPulse = 0.0;
+    this._shFlashCount = 0;
+    this._shAtmoActiveCount = 0;
     this._aimLineSuppressMs = 0;
     if (typeof document !== 'undefined') {
-      document.getElementById('squad-cam-vignette')?.classList.remove('is-active');
+      const vig = document.getElementById('squad-cam-vignette');
+      if (vig) vig.classList.remove('is-active', 'is-labyrinth');
     }
     this._storyMoveCam = null;
     this._analogGlitch = 0;
@@ -5560,18 +5691,50 @@ export class Renderer3D {
     let light = baseLight;
     if (this._squadCamDimFactor > 0.001) {
       const fl = this._scratchFrameLight;
-      const sunMult = 1.0 - 0.16 * this._squadCamDimFactor; // 84% direct sun keeps units & tile frames crisp
-      const ambMult = 1.0 - 0.19 * this._squadCamDimFactor; // 81% ambient/sky/fog creates tense lower-world atmosphere (~18% overall)
+      const dimF = this._squadCamDimFactor;
+      const isPolygon = state?.scenarioId === 'bakhmut_polygon';
+      const sunMult = 1.0 - 0.16 * dimF; // 84% direct sun keeps units & tile frames crisp
+      const ambMult = 1.0 - 0.19 * dimF; // 81% ambient/sky/fog creates tense lower-world atmosphere (~18% overall)
+      // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
+      if (squadStep.active && !squadStep.exiting) {
+        this._shFlashCooldownSec -= dimDtSec;
+        if (this._shFlashCooldownSec <= 0) {
+          this._shFlashCooldownSec = 10.5 + ((Math.floor(timeSec * 17) % 5) * 0.95);
+          this._shFlashPulse = 1.0;
+          this._shFlashCount = (this._shFlashCount || 0) + 1;
+          soundEngine.scheduleDistantHorizonRumble?.(1200);
+        }
+      }
+      if (this._shFlashPulse > 0) {
+        this._shFlashPulse = Math.max(0, this._shFlashPulse - dimDtSec * 1.85);
+      }
+      const fp = this._shFlashPulse;
+      const fogPull = dimF * (isPolygon ? 1.0 : 0.82);
+      const mistMix = 0.40 * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
-      fl.skyCol[0] = baseLight.skyCol[0] * ambMult; fl.skyCol[1] = baseLight.skyCol[1] * ambMult; fl.skyCol[2] = baseLight.skyCol[2] * ambMult;
+      fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.14 * fp;
+      fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.09 * fp;
+      fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.05 * fp;
       fl.groundCol[0] = baseLight.groundCol[0] * ambMult; fl.groundCol[1] = baseLight.groundCol[1] * ambMult; fl.groundCol[2] = baseLight.groundCol[2] * ambMult;
-      fl.fogCol[0] = baseLight.fogCol[0] * ambMult; fl.fogCol[1] = baseLight.fogCol[1] * ambMult; fl.fogCol[2] = baseLight.fogCol[2] * ambMult;
-      fl.skyClear[0] = baseLight.skyClear[0] * ambMult; fl.skyClear[1] = baseLight.skyClear[1] * ambMult; fl.skyClear[2] = baseLight.skyClear[2] * ambMult;
-      fl.fogStart = baseLight.fogStart;
-      fl.fogEnd = baseLight.fogEnd;
+      const baseFogR = baseLight.fogCol[0] * ambMult;
+      const baseFogG = baseLight.fogCol[1] * ambMult;
+      const baseFogB = baseLight.fogCol[2] * ambMult;
+      fl.fogCol[0] = lerp(baseFogR, 0.44, mistMix) + 0.16 * fp;
+      fl.fogCol[1] = lerp(baseFogG, 0.46, mistMix) + 0.11 * fp;
+      fl.fogCol[2] = lerp(baseFogB, 0.50, mistMix) + 0.06 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, 0.36, mistMix) + 0.14 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, 0.38, mistMix) + 0.10 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, 0.42, mistMix) + 0.06 * fp;
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 5.8 : 7.8, fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 20.5 : 25.0, fogPull);
       light = fl;
+    } else {
+      this._shFlashPulse = 0;
     }
+    this._shLastFogStart = light.fogStart;
+    this._shLastFogEnd = light.fogEnd;
+    this._updateSilentHillStreetAtmo(state, timeSec, dimDtSec);
     // Process delayed camera shakes & hit-feedback triggers synchronized with projectile impacts
     if (this._pendingShakes.length > 0) {
       const nextShakes = [];

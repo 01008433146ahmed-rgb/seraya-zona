@@ -259,6 +259,14 @@ export class VfxSystem3D {
     this._frameRibbons.push({ billboard: true, x, y, z, size, quadIdx, r, g, b, a, rot, additive });
   }
 
+  /**
+   * Zero-allocation per-frame billboard submission for pre-allocated atmospheric particle slots
+   * (Silent Hill ash, embers & low-lying street smoke).
+   */
+  pushPooledBillboard(slot) {
+    if (slot) this._frameRibbons.push(slot);
+  }
+
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
