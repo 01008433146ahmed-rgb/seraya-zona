@@ -9925,42 +9925,52 @@ export class GameLoop {
         if (isVisibleEnemy || inMaxRange) {
           const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
           this.uiState.hoverLosBlocker = losBlocker;
-          let lineStatus = 'blocked';
-          if (isValidIndirectTile && inMaxRange) {
-            lineStatus = 'clear';
-          } else if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
-            lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
-          }
           const assWeaponMode = (this.isSquadCamActive() && su.typeId === 'ass')
             ? (this.uiState.assaultWeaponMode || 'mg')
             : null;
           const assProfHover = assWeaponMode
             ? this._computeAssaultWeaponProfile(s, su, x, y, pv?.expectedDamage || 0, eCover, assWeaponMode)
             : null;
-          const isFireSupHover = su.typeId === 'mor' || su.typeId === 'mrl' || su.typeId === 'art';
-          const spotDesignatedHover = Boolean(isFireSupHover && this._isTileSpotterDesignated(x, y, this.uiState.hoveredEnemy?.uid));
-          const baseHoverDmg = assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0);
-          const spotHoverBonus = spotDesignatedHover ? this._computeSpotterBonusDamage(baseHoverDmg) : 0;
-          const guardHoverBonus = this._computeGuardDamageBonus(su.uid, baseHoverDmg + spotHoverBonus);
-          this.uiState.hoverFireLine = {
-            fromX: su.x,
-            fromY: su.y,
-            toX: x,
-            toY: y,
-            status: lineStatus,
-            expectedDamage: baseHoverDmg + spotHoverBonus + guardHoverBonus,
-            spotterDesignated: spotDesignatedHover,
-            spotterBonusDmg: spotHoverBonus,
-            guardBoosted: guardHoverBonus > 0,
-            guardBonusDmg: guardHoverBonus,
-            isUrbanBreach: Boolean(pv?.isUrbanBreach || (assWeaponMode === 'grenade' && !assProfHover?.outOfRange)),
-            isIndirect: isIndirectArty,
-            aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),
-            allowGroundTile: isValidIndirectTile,
-            assaultWeaponMode: assWeaponMode,
-            weaponOutOfRange: Boolean(assProfHover?.outOfRange),
-            blockerTile: losBlocker
-          };
+          const inAttackHighlights = Array.isArray(s.highlights?.attack) && s.highlights.attack.some((a) => a && a.x === x && a.y === y);
+          const hasApToFire = !(su.acted || su.attacked) && (su.ap || 0) > 0;
+          const canFireValidTarget = Boolean(
+            hasApToFire &&
+            inMaxRange &&
+            !assProfHover?.outOfRange &&
+            (
+              (isValidIndirectTile && pv && pv.valid) ||
+              (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk && inAttackHighlights)
+            )
+          );
+          if (canFireValidTarget) {
+            const lineStatus = isValidIndirectTile
+              ? 'clear'
+              : ((eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear');
+            const isFireSupHover = su.typeId === 'mor' || su.typeId === 'mrl' || su.typeId === 'art';
+            const spotDesignatedHover = Boolean(isFireSupHover && this._isTileSpotterDesignated(x, y, this.uiState.hoveredEnemy?.uid));
+            const baseHoverDmg = assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0);
+            const spotHoverBonus = spotDesignatedHover ? this._computeSpotterBonusDamage(baseHoverDmg) : 0;
+            const guardHoverBonus = this._computeGuardDamageBonus(su.uid, baseHoverDmg + spotHoverBonus);
+            this.uiState.hoverFireLine = {
+              fromX: su.x,
+              fromY: su.y,
+              toX: x,
+              toY: y,
+              status: lineStatus,
+              expectedDamage: baseHoverDmg + spotHoverBonus + guardHoverBonus,
+              spotterDesignated: spotDesignatedHover,
+              spotterBonusDmg: spotHoverBonus,
+              guardBoosted: guardHoverBonus > 0,
+              guardBonusDmg: guardHoverBonus,
+              isUrbanBreach: Boolean(pv?.isUrbanBreach || (assWeaponMode === 'grenade' && !assProfHover?.outOfRange)),
+              isIndirect: isIndirectArty,
+              aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),
+              allowGroundTile: isValidIndirectTile,
+              assaultWeaponMode: assWeaponMode,
+              weaponOutOfRange: false,
+              blockerTile: null
+            };
+          }
         }
       }
     }

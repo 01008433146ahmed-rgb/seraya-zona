@@ -3125,7 +3125,7 @@ export class Renderer3D {
         const [tx, ty, tz] = tileToWorld3D(hqSpec.arc.to.x, hqSpec.arc.to.y, getElevation(state, hqSpec.arc.to.x, hqSpec.arc.to.y));
         const dH = Math.hypot(hqSpec.arc.to.x - hqSpec.arc.from.x, hqSpec.arc.to.y - hqSpec.arc.from.y);
         const archH = clamp(4.0 + dH * 0.38, 4.2, 7.6);
-        this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.09, 0.94, true);
+        this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.034, 0.62, false);
         fireArcs3dCount++;
       }
     } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0 && at.length > 0) {
@@ -3152,8 +3152,17 @@ export class Renderer3D {
       }
     }
 
-    // 2b. Single crisp color-coded Allied Line of Fire on enemy hover (cyan/gold palette, elevated cleanly above enemy threat arcs!)
-    if (fireLine && sel && sel.alive && (sel.hp || 0) > 0 && isInBounds(state, fireLine.toX, fireLine.toY)) {
+    // 2b. Thin, semi-transparent tactical aim trajectory strictly ONLY for valid executable attacks!
+    if (
+      fireLine &&
+      (fireLine.status === 'clear' || fireLine.status === 'cover') &&
+      sel &&
+      sel.alive &&
+      (sel.hp || 0) > 0 &&
+      !(sel.acted || sel.attacked) &&
+      (sel.ap || 0) > 0 &&
+      isInBounds(state, fireLine.toX, fireLine.toY)
+    ) {
       const targetAtFl = getUnitAt(state, fireLine.toX, fireLine.toY);
       if (targetAtFl && targetAtFl.alive && (targetAtFl.hp || 0) > 0) {
         const [sx, sy, sz] = tileToWorld3D(fireLine.fromX, fireLine.fromY, getElevation(state, fireLine.fromX, fireLine.fromY));
@@ -3167,14 +3176,12 @@ export class Renderer3D {
         const isIndirect = sDef && (sDef.category === 'drone' || sDef.category === 'artillery' || sel.typeId === 'mor' || sel.typeId === 'mrl');
         const distT = Math.hypot(fireLine.toX - fireLine.fromX, fireLine.toY - fireLine.fromY);
         const hasThreatOnHov = Boolean((uiState.hoverIncomingFireFan?.length || 0) > 0 || (uiState.hoverOverwatchThreats?.length || 0) > 0);
-        const tierLift = hasThreatOnHov ? 0.90 : 0.0;
-        const archH = (isIndirect ? clamp(2.4 + distT * 0.36, 2.7, 5.5) : clamp(0.85 + distT * 0.12, 0.95, 1.95)) + tierLift;
+        const tierLift = hasThreatOnHov ? 0.80 : 0.0;
+        const archH = (isIndirect ? clamp(2.2 + distT * 0.34, 2.5, 5.0) : clamp(0.62 + distT * 0.09, 0.72, 1.55)) + tierLift;
         const flCol = fireLine.status === 'clear'
-          ? [0.16, 0.92, 1.0]
-          : fireLine.status === 'cover'
-            ? [1.0, 0.843, 0.14]
-            : [1.0, 0.24, 0.24];
-        this._appendRibbonArc3D(fireLinesBatch, sx, sy + 0.78, sz, ex, flRoofY, ez, archH, flCol, 0.095, 1.0, true);
+          ? [0.24, 0.92, 1.0]
+          : [1.0, 0.84, 0.22];
+        this._appendRibbonArc3D(fireLinesBatch, sx, sy + 0.72, sz, ex, flRoofY, ez, archH, flCol, 0.026, 0.56, false);
         fireArcs3dCount++;
       }
     }

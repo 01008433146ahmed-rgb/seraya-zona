@@ -7842,7 +7842,7 @@ export class GameLoop {
       if (this.renderer?.canvas) this.renderer.canvas.style.cursor = inSmokeRange ? 'crosshair' : '';
     }
 
-    // Single crisp color-coded line of fire when hovering any alive visible enemy
+    // Single thin tactical aim line strictly ONLY when hovered enemy is a valid executable attack target!
     if (s.activeTeam === 'player' && su && su.alive && isVisibleEnemy && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch' || s.activeActionMode === 'fire_mode')) {
       const suDef = getUnitType(su.typeId);
       const pv = CombatSystem.previewAttack(s, su, x, y);
@@ -7862,20 +7862,31 @@ export class GameLoop {
       const inMaxRange = hoverDist >= (effRange?.minRange ?? suDef?.minRange ?? 0) && hoverDist <= (effRange?.maxRange ?? suDef?.range ?? 0);
       const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
       this.uiState.hoverLosBlocker = losBlocker;
-      let lineStatus = 'blocked';
-      if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
-        lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
+      const inAttackHighlights = Array.isArray(s.highlights?.attack) && s.highlights.attack.some((a) => a && a.x === x && a.y === y);
+      const canFireNow = Boolean(
+        !(su.acted || su.attacked) &&
+        (su.ap || 0) > 0 &&
+        inMaxRange &&
+        losOk &&
+        pv &&
+        pv.valid &&
+        !pv.jammed &&
+        !pv.ewJammed &&
+        inAttackHighlights
+      );
+      if (canFireNow) {
+        const lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
+        this.uiState.hoverFireLine = {
+          fromX: su.x,
+          fromY: su.y,
+          toX: x,
+          toY: y,
+          status: lineStatus,
+          expectedDamage: pv.expectedDamage || 0,
+          isUrbanBreach: Boolean(pv.isUrbanBreach),
+          blockerTile: null
+        };
       }
-      this.uiState.hoverFireLine = {
-        fromX: su.x,
-        fromY: su.y,
-        toX: x,
-        toY: y,
-        status: lineStatus,
-        expectedDamage: pv?.expectedDamage || 0,
-        isUrbanBreach: Boolean(pv?.isUrbanBreach),
-        blockerTile: losBlocker
-      };
     }
 
     // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile)
