@@ -672,6 +672,9 @@ export class Renderer3D {
   resetMatch() {
     this._terrainSig = '';
     this._overlaySig = '';
+    this._overlayAttackEmpty = true;
+    this._lastAttackPulseAlpha = 0;
+    this.cache?.deleteKey?.('ov:attackTargets');
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
     this._unitTurretSlew.clear();
@@ -956,6 +959,13 @@ export class Renderer3D {
     if (d.elapsed >= d.totalMs) {
       this._mortarLoadAnims.delete(d.attackerUid);
       this._mrlRockAnims.delete(d.attackerUid);
+      if (d.hasTailChase) {
+        // Keep tactical camera focused on target/impact zone (preserve user zoom, no pullback!)
+        this.camera.goalX = d.tx;
+        this.camera.goalY = d.ty * 0.4;
+        this.camera.goalZ = d.tz;
+        this.camera.clampGoalToBattlefield?.(state.width, state.height, this.viewW, this.viewH);
+      }
       this._duelCam = null;
       return { active: false };
     }
@@ -1185,15 +1195,24 @@ export class Renderer3D {
         fov = 50;
       } else {
         const u = smooth((d.elapsed - d.holdEnd) / Math.max(1, d.totalMs - d.holdEnd));
+        const endTargetX = d.tx;
+        const endTargetY = d.ty * 0.4;
+        const endTargetZ = d.tz;
+        const dxEnd = d.startEye[0] - d.startTarget[0];
+        const dyEnd = d.startEye[1] - d.startTarget[1];
+        const dzEnd = d.startEye[2] - d.startTarget[2];
+        const endEyeX = endTargetX + dxEnd;
+        const endEyeY = endTargetY + dyEnd;
+        const endEyeZ = endTargetZ + dzEnd;
         eye = [
-          payEye[0] + (d.startEye[0] - payEye[0]) * u,
-          payEye[1] + (d.startEye[1] - payEye[1]) * u,
-          payEye[2] + (d.startEye[2] - payEye[2]) * u
+          payEye[0] + (endEyeX - payEye[0]) * u,
+          payEye[1] + (endEyeY - payEye[1]) * u,
+          payEye[2] + (endEyeZ - payEye[2]) * u
         ];
         look = [
-          payLook[0] + (d.startTarget[0] - payLook[0]) * u,
-          payLook[1] + (d.startTarget[1] - payLook[1]) * u,
-          payLook[2] + (d.startTarget[2] - payLook[2]) * u
+          payLook[0] + (endTargetX - payLook[0]) * u,
+          payLook[1] + (endTargetY - payLook[1]) * u,
+          payLook[2] + (endTargetZ - payLook[2]) * u
         ];
         fov = 50 + (42 - 50) * u;
         occlStrength = (1 - u) * 0.85;
@@ -4240,8 +4259,11 @@ export class Renderer3D {
       this._overlaySig = aiSig;
       this._overlayGroundEmpty = true;
       this._overlayFireLinesEmpty = true;
+      this._overlayAttackEmpty = true;
+      this._lastAttackPulseAlpha = 0;
       this.cache.deleteKey('ov:ground');
       this.cache.deleteKey('ov:fireLines');
+      this.cache.deleteKey('ov:attackTargets');
       if (smTilesAi.length === 0) {
         this._overlayBatchEmpty = true;
         this.cache.deleteKey('ov:batch');
@@ -4378,17 +4400,30 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    let atSig = '';
+    if (at.length > 0) {
+      for (let ai = 0; ai < at.length; ai++) {
+        const a = at[ai];
+        if (!a) continue;
+        const eu = getUnitAt(state, a.x, a.y);
+        if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
+          atSig += `${a.x},${a.y}:${eu.uid}:${eu.hp}|`;
+        }
+      }
+    }
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
-      (this._overlayGroundEmpty || this.cache._map.has('ov:ground'))
+      (this._overlayGroundEmpty || this.cache._map.has('ov:ground')) &&
+      (this._overlayAttackEmpty || this.cache._map.has('ov:attackTargets'))
     ) return;
     this._overlaySig = sig;
 
     const groundBatch = new MeshBuilder3D();
     const batch = new MeshBuilder3D();
     const fireLinesBatch = new MeshBuilder3D();
+    const attackTargetsBatch = new MeshBuilder3D();
     const S = TILE_WORLD_SIZE;
     let fireArcs3dCount = 0;
     let indirectTargetRingsCount = 0;
@@ -4644,12 +4679,12 @@ export class Renderer3D {
       for (let i = 0; i < at.length; i++) {
         const a = at[i];
         const enemyHere = getUnitAt(state, a.x, a.y);
-        if (!enemyHere || !enemyHere.alive || enemyHere.team === 'player') continue;
+        if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
         validLiveTargetCount++;
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
         const hqRingY = this._surfaceY(state, wx, wz, 0.048);
-        batch.appendBuilder(buildTileOverlayQuad(wx, hqRingY - 0.004, wz, S * 1.07, [0.16, 0.02, 0.01], 0, 0.20, 0.94, isSteppeMap ? sampleOverlayY : null, 0.17));
-        batch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 1.03, [1.0, 0.28, 0.12], 0, 0.34, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
+        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY - 0.004, wz, S * 1.07, [0.18, 0.02, 0.01], 0, 0.24, 0.94, isSteppeMap ? sampleOverlayY : null, 0.17));
+        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 1.03, [1.0, 0.14, 0.10], 0, 0.56, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
@@ -4666,7 +4701,7 @@ export class Renderer3D {
         this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.09, 0.94, true);
         fireArcs3dCount++;
       }
-    } else {
+    } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0 && at.length > 0) {
       const selDefAtk = sel ? UNIT_TYPES[sel.typeId] : null;
       const isIndirectSelected = Boolean(
         sel &&
@@ -4684,7 +4719,7 @@ export class Renderer3D {
       for (let i = 0; i < at.length; i++) {
         const a = at[i];
         const enemyHere = getUnitAt(state, a.x, a.y);
-        if (!enemyHere || !enemyHere.alive || enemyHere.team === 'player') continue;
+        if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
         validLiveTargetCount++;
         const elev = getElevation(state, a.x, a.y);
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
@@ -4692,23 +4727,20 @@ export class Renderer3D {
         const aCut = this.getBuildingCutawayFactor(a.x, a.y);
         const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
           ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
-          : wy + 0.02;
-        // Bright high-contrast target rings strictly on live enemy / HQ tiles (strictly above urban roads, 0 idle arrows!)
-        if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0) continue;
+          : wy + 0.024;
+        // Dense pulsing crimson-red highlight strictly on live attackable enemy tiles (0 new shaders / 0 GC!)
         const ringY = this._surfaceY(state, wx, wz, 0.050);
         const innerRingY = Math.max(roofY + 0.02, ringY + 0.012);
         if (isIndirectSelected) {
-          // Bold high-visibility triple-contrast targeting ring on every valid mortar/artillery target in range
           indirectTargetRingsCount++;
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.09, [0.18, 0.025, 0.01], 0, 0.20, 0.95, isSteppeMap ? sampleOverlayY : null, 0.185));
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.06, [1.0, 0.34, 0.08], 0, 0.34, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.145));
-          batch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.74, [1.0, 0.90, 0.22], 1, 0.15, 1.0, null, 0.105));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.07, [0.18, 0.02, 0.01], 0, 0.24, 0.95, isSteppeMap ? sampleOverlayY : null, 0.18));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.04, [1.0, 0.14, 0.10], 0, 0.58, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.145));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.78, [1.0, 0.36, 0.18], 4.0, 0.22, 1.0, null, 0.085));
         } else {
-          // Crisp, sleek targeting ring strictly inside the enemy tile (never bleeds onto neighbor frames)
           directTargetRingsCount++;
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 0.98, [0.16, 0.02, 0.02], 0, 0.16, 0.90, isSteppeMap ? sampleOverlayY : null, 0.115));
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.96, [1.0, 0.24, 0.10], 0, 0.28, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.090));
-          batch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.70, [1.0, 0.74, 0.22], 1, 0.10, 0.92, null, 0.068));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.00, [0.18, 0.02, 0.02], 0, 0.24, 0.92, isSteppeMap ? sampleOverlayY : null, 0.125));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.98, [1.0, 0.14, 0.10], 0, 0.56, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.115));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.76, [1.0, 0.34, 0.18], 4.0, 0.22, 1.0, null, 0.068));
         }
       }
     }
@@ -5550,11 +5582,16 @@ export class Renderer3D {
     if (fireLinesBatch.vertexCount > 0) this.cache.upload('ov:fireLines', fireLinesBatch.build());
     else this.cache.deleteKey('ov:fireLines');
 
+    this._overlayAttackEmpty = attackTargetsBatch.vertexCount <= 0;
+    if (attackTargetsBatch.vertexCount > 0) this.cache.upload('ov:attackTargets', attackTargetsBatch.build());
+    else this.cache.deleteKey('ov:attackTargets');
+
     this._lastOverlayCounts = {
       fireArcs3dCount,
       indirectTargetRingsCount,
       directTargetRingsCount,
       totalTargetRingsCount: indirectTargetRingsCount + directTargetRingsCount,
+      attackTargetHighlightCount: validLiveTargetCount,
       indirectSplashTilesCount,
       mortarArcWidth,
       mortarArcDashed,
@@ -7854,6 +7891,24 @@ export class Renderer3D {
       this._bindPbrAttribs(Ov, ovBatch);
       gl.drawArrays(gl.TRIANGLES, 0, ovBatch.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    // Pulsing dense crimson-red highlight under all valid attackable enemy tiles (0 new shaders / 0 GC!)
+    const ovAttack = this.cache._map.get('ov:attackTargets');
+    if (ovAttack && ovAttack.count > 0 && !hideOverlay) {
+      const attackPulse = 0.54 + 0.46 * (0.5 + 0.5 * Math.sin(timeSec * 5.2));
+      this._lastAttackPulseAlpha = attackPulse;
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.6, -2.0);
+      gl.uniform1f(Ov.u.uAlpha, attackPulse);
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(Ov, ovAttack);
+      gl.drawArrays(gl.TRIANGLES, 0, ovAttack.count);
+      gl.uniform1f(Ov.u.uAlpha, 1.0);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    } else {
+      this._lastAttackPulseAlpha = 0;
     }
 
     // RC4.2: Render bright Fire / Threat Lines (`ПРОСТРЕЛЫ`) strictly ABOVE building roofs without z-clipping!

@@ -8575,9 +8575,9 @@ export class Renderer {
     });
     if (liveAttackTiles2d.length > 0) {
       this._drawTileSetZone(ctx, state, liveAttackTiles2d, {
-        fill: `rgba(249, 68, 22, ${(0.20 + pulse * 0.06).toFixed(3)})`,
-        stroke: 'rgba(251, 113, 48, 0.95)',
-        lineWidth: 2.1
+        fill: `rgba(239, 36, 36, ${(0.34 + pulse * 0.24).toFixed(3)})`,
+        stroke: `rgba(255, 68, 52, ${(0.78 + pulse * 0.22).toFixed(3)})`,
+        lineWidth: 2.5
       });
     }
     if (sel2dHasAp && hi.recon?.length) {

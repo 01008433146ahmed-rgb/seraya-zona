@@ -1642,27 +1642,27 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Mortar Target / Fire Camera Framing (No Zoom Bounce):
-   * Preserves the user's current zoom whenever dist >= 34.0; if zoomed closer (< 34.0),
-   * gently expands once to 36.0 and persists `userCameraDistance` so it never springs back.
+   * Mortar Target / Fire Camera Framing (Strictly Preserves Player Zoom):
+   * Never zooms out automatically on mortar fire — keeps current zoom and gently pans
+   * onto the target/impact zone only if it is outside the central deadzone.
    */
   pullBackForMortar(fromTile, toTile = null, pullFactor = 1.0, viewportW = 1280, viewportH = 720) {
+    void fromTile;
     void pullFactor;
-    const settled = this.ensureComfortZoomOnce(34.0, 36.0);
-    if (fromTile && toTile && fromTile.x != null && toTile.x != null) {
+    const settled = Number.isFinite(this.userCameraDistance)
+      ? this.userCameraDistance
+      : (this.goalDistance || this.distance || DEFAULT_TACTICAL_DIST);
+    if (toTile && toTile.x != null && toTile.y != null) {
       const toInDeadzone = this.isTileInCentralDeadzone(
         toTile.x,
         toTile.y,
         toTile.elev || 0,
         viewportW,
         viewportH,
-        0.72
+        0.60
       );
       if (!toInDeadzone) {
-        const mx = fromTile.x * 0.45 + toTile.x * 0.55;
-        const my = fromTile.y * 0.45 + toTile.y * 0.55;
-        const me = ((fromTile.elev || 0) + (toTile.elev || 0)) * 0.5;
-        const [wx, wy, wz] = tileToWorld3D(mx, my, me);
+        const [wx, wy, wz] = tileToWorld3D(toTile.x, toTile.y, toTile.elev || 0);
         this.goalX = wx;
         this.goalY = wy * 0.4;
         this.goalZ = wz;
