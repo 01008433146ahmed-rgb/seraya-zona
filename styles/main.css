@@ -12662,13 +12662,59 @@ button, select {
 }
 .ass-pubg-trophy-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  bottom: 4px;
+  right: 4px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #fb923c;
   box-shadow: 0 0 5px rgba(251, 146, 60, 0.9);
+}
+@keyframes assPubgSlotTap {
+  0% { transform: scale(0.93); }
+  55% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+.ass-pubg-card.is-just-selected {
+  animation: assPubgSlotTap 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ass-pubg-state {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.ass-pubg-state-ready {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(52, 211, 153, 0.72);
+  color: #6ee7b7;
+}
+.ass-pubg-state-out_of_range {
+  background: rgba(100, 116, 139, 0.26);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+}
+.ass-pubg-state-no_ap {
+  background: rgba(239, 68, 68, 0.24);
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  color: #fca5a5;
+}
+.ass-pubg-card.is-out-of-range:not(.is-active) {
+  opacity: 0.76;
+}
+.ass-pubg-card.is-no-ap {
+  opacity: 0.56;
+  filter: saturate(0.55);
+}
+.ass-pubg-card.is-no-ap.is-active {
+  opacity: 0.78;
 }
 .ass-dock-div {
   height: 1px;

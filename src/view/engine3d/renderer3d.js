@@ -223,6 +223,14 @@ export class Renderer3D {
     this._lastRecoilPeakWorld = 0;
     this._pendingHitFeedbacks = []; // Delayed impact hit-flash/jolt triggers synced to projectile arrival
     this._pendingShakes = []; // Delayed damped camera shake impulses synced to heavy ordnance detonation
+    this._pendingMuzzleBursts = []; // Delayed muzzle flash & local impact sparks synced to assault weapon FX (zero hot-loop GC)
+    this._lastAssaultFxMeta = null;
+    this._losBoostedEnemyCount = 0;
+    this._contactLosEnemyTint = [1.18, 1.04, 1.01];
+    this._defaultUnitTint = [1, 1, 1];
+    this._charredUnitTint = [0.46, 0.40, 0.36];
+    this._roofEnemyTint = [1.14, 0.98, 0.98];
+    this._roofAllyTint = [0.98, 1.08, 1.16];
     this._activeFpvFlights = []; // Live world-space FPV drone flights
     this._satRevealWave = null; // Smooth simultaneous Spy Satellite fog/unit reveal wave
     this._prevFogGrid = null; // Cached previous-frame fog grid to detect newly cleared satellite tiles
@@ -697,8 +705,11 @@ export class Renderer3D {
     this._selectPulseCount = 0;
     this._lastFireTiming = null;
     this._lastRecoilPeakWorld = 0;
-    this._pendingHitFeedbacks = [];
-    this._pendingShakes = [];
+    this._pendingHitFeedbacks.length = 0;
+    this._pendingShakes.length = 0;
+    this._pendingMuzzleBursts.length = 0;
+    this._lastAssaultFxMeta = null;
+    this._losBoostedEnemyCount = 0;
     this.camera?.clearShake?.();
     this._activeFpvFlights = [];
     this._satRevealWave = null;
@@ -2176,7 +2187,7 @@ export class Renderer3D {
     chosen.roofCeilingY = roofCeilingY;
 
     const eyeHorizDist = Math.hypot(chosen.x - ux, chosen.z - uz);
-    const baseLookFwd = isGarrisonTile ? 1.15 : lerp(1.95, 1.55, zoomOff);
+    const baseLookFwd = isGarrisonTile ? 1.15 : lerp(1.92, 1.52, zoomOff);
     const maxSafeLookFwd = clamp(eyeHorizDist * (isGarrisonTile ? 0.36 : 0.60), 0.55, baseLookFwd);
     const lookFwd = chosen.mode === 'roof_overlook'
       ? Math.min(maxSafeLookFwd, 1.45)
@@ -2513,7 +2524,7 @@ export class Renderer3D {
       sc.curEyeZ = targetEyeZ;
     }
 
-    let fov = 56;
+    let fov = 58;
     let nearPlane = 0.28;
     let farPlane = 280;
     const sh = this.camera.stepShakeOnly(dtSec);
@@ -2528,7 +2539,7 @@ export class Renderer3D {
       this._scratchSquadLook[0] = lerp(sc.fromLookX, sc.curLookX, tEase) + sh[0] * 0.5;
       this._scratchSquadLook[1] = lerp(sc.fromLookY, sc.curLookY, tEase) + sh[1] * 0.5;
       this._scratchSquadLook[2] = lerp(sc.fromLookZ, sc.curLookZ, tEase) + sh[2] * 0.5;
-      fov = lerp(sc.savedCam.fovDeg || 42, 56, tEase);
+      fov = lerp(sc.savedCam.fovDeg || 42, 58, tEase);
       nearPlane = lerp(this.camera.near || 1.5, 0.28, tEase);
       farPlane = lerp(this.camera.far || 450, 280, tEase);
       if (p >= 1) {
@@ -2595,6 +2606,9 @@ export class Renderer3D {
     for (let bi = 0; bi < (this._buildings?.length || 0); bi++) {
       if ((this._buildings[bi]?.currentCut || 0) > 0.05) squadCamCutawayCount++;
     }
+    const shOff = this.camera?._shakeOffset;
+    const shakeOffsetMag = shOff ? Math.hypot(shOff[0] || 0, shOff[1] || 0, shOff[2] || 0) : 0;
+    const shakeActive = Boolean((this.camera?._shakeTrauma || 0) > 0.0005 && (this.camera?._shakeDuration || 0) > 0);
     return {
       active: sc.phase !== 'exiting',
       engaged: true,
@@ -2603,6 +2617,7 @@ export class Renderer3D {
       transitionMs: sc.transitionMs,
       elapsedMs: sc.elapsedMs,
       eye: [ex, ey, ez],
+      anchorEye: [sc.curEyeX, sc.curEyeY, sc.curEyeZ],
       eyeHeightAboveGround: +eyeHeightAboveGround.toFixed(2),
       pitchDeg,
       look: [sc.curLookX, sc.curLookY, sc.curLookZ],
@@ -2617,6 +2632,11 @@ export class Renderer3D {
       eyeToUnitDist,
       shotHoldActive: Boolean((sc.shotHoldMs || 0) > 0),
       shotHoldRemainingMs: Math.max(0, Math.round(sc.shotHoldMs || 0)),
+      shakeActive,
+      shakeOffsetMag: +shakeOffsetMag.toFixed(4),
+      lastAssaultFxMode: this._lastAssaultFxMeta?.mode || null,
+      lastAssaultFxCount: this._lastAssaultFxMeta?.count || 0,
+      losBoostedEnemyCount: this._losBoostedEnemyCount || 0,
       lightDimFactor: +dimF.toFixed(3),
       lightScale,
       fogStart: +(this._shLastFogStart || 0).toFixed(2),
@@ -2695,13 +2715,14 @@ export class Renderer3D {
         }
       } else {
         // Slow translucent ground-level street smoke wisps near corners & intersections
+        // Slightly lighter alpha so direct-LOS contacts punch cleanly through the haze
         s._ox += s._spd * dtSec;
         if (s._ox > 7.5) s._ox -= 15.0;
         s.x = ax + s._ox;
         s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.10;
         s.z = az + s._oz;
         s.rot += 0.14 * dtSec;
-        s.a = (0.14 + 0.04 * Math.sin(timeSec * 0.8 + s._phase)) * dimF;
+        s.a = (0.105 + 0.03 * Math.sin(timeSec * 0.8 + s._phase)) * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       }
@@ -3264,8 +3285,11 @@ export class Renderer3D {
     this._unitSelectPulse.clear();
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
-    this._pendingHitFeedbacks = [];
-    this._pendingShakes = [];
+    this._pendingHitFeedbacks.length = 0;
+    this._pendingShakes.length = 0;
+    this._pendingMuzzleBursts.length = 0;
+    this._lastAssaultFxMeta = null;
+    this._losBoostedEnemyCount = 0;
     this.camera?.clearShake?.();
     this._activeFpvFlights = [];
     this._satRevealWave = null;
@@ -3297,79 +3321,131 @@ export class Renderer3D {
   }
 
   /**
-   * Street-combat assault weapon VFX helper (0 new shaders):
-   *  - 'mg': dense 4-tracer machine-gun burst + muzzle flash
-   *  - 'grenade': short glowing lob tracer + crisp fragmentation blast
-   *  - 'rpg': amber rocket tracer + smoke trail puffs + heavy shaped-charge blast
+   * Street-combat assault weapon VFX helper (0 new shaders, zero hot-loop GC):
+   *  - 'mg': expressive 5-round tracer burst + prominent dual muzzle flash + local impact sparks & dust
+   *  - 'grenade': crisp parabolic throw arc (only after throw!) + dense fragmentation blast, smoke/dust & sparks
+   *  - 'rpg': launcher backblast + fast 3D rocket with dense smoke trail + amplified shaped-charge explosion
    */
   spawnAssaultWeaponFx3D(state, mode, fromX, fromY, toX, toY) {
     if (!state || !this.available) return;
     const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
     const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
-    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.58;
-    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.42;
+    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.62;
+    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.36;
     const dx = tx0 - sx0;
     const dz = tz0 - sz0;
     const len = Math.hypot(dx, dz) || 1;
     const nx = dx / len;
     const nz = dz / len;
-    const perpX = -nz;
-    const perpZ = nx;
+    const prevCount = this._lastAssaultFxMeta?.count || 0;
+    this._lastAssaultFxMeta = { mode, fromX, fromY, toX, toY, count: prevCount + 1 };
+
+    const pushFlashLight = (wx, wy, wz, radius, strength, durationMs) => {
+      this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+      this._blastFlashes.push({ wx, wy, wz, elapsed: 0, durationMs, radius, strength });
+      if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+    };
 
     if (mode === 'mg') {
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.35, sy, sz0 + nz * 0.35, nx, -0.06, nz, false);
-      for (let i = 0; i < 4; i++) {
-        const j = (i - 1.5) * 0.14;
+      // Prominent dual muzzle flash at barrel + warm local muzzle light
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.42, sy, sz0 + nz * 0.42, nx, -0.05, nz, true);
+      pushFlashLight(sx0 + nx * 0.45, sy + 0.15, sz0 + nz * 0.45, 5.2, 1.45, 110);
+      this._pendingMuzzleBursts.push({
+        kind: 'muzzle',
+        delayMs: 88,
+        x: sx0 + nx * 0.42,
+        y: sy,
+        z: sz0 + nz * 0.42,
+        nx,
+        ny: -0.04,
+        nz,
+        heavy: false
+      });
+      // Expressive 5-round staggered tracer burst with tight tactical spread
+      for (let i = 0; i < 5; i++) {
         this._fx3d.push({
           kind: 'tracer',
-          x0: sx0 + nx * 0.32 + perpX * j * 0.35,
-          y0: sy,
-          z0: sz0 + nz * 0.32 + perpZ * j * 0.35,
-          x1: tx0 + perpX * j,
-          y1: ty,
-          z1: tz0 + perpZ * j,
-          elapsed: -i * 55,
-          duration: 185,
-          color: [1.0, 0.90, 0.42]
+          assaultSubMode: 'mg_burst',
+          fromX,
+          fromY,
+          toX,
+          toY,
+          salvoIdx: 1 + (i - 2) * 0.65,
+          customArcH: 0.14,
+          elapsed: -i * 42,
+          duration: 165
         });
       }
+      // Local sparks & ricochet dust at target point synced to tracer arrival
+      this._pendingMuzzleBursts.push({
+        kind: 'impact_sparks',
+        delayMs: 128,
+        x: tx0,
+        y: ty,
+        z: tz0,
+        scale: 0.92,
+        heavy: false,
+        flashRadius: 4.8,
+        flashStrength: 1.35
+      });
     } else if (mode === 'grenade') {
+      // Clear parabolic throw arc (strictly during flight, zero arrows before throw!)
       this._fx3d.push({
         kind: 'tracer',
-        x0: sx0,
-        y0: sy + 0.25,
-        z0: sz0,
-        x1: tx0,
-        y1: ty,
-        z1: tz0,
+        assaultSubMode: 'grenade_lob',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        salvoIdx: 1,
+        customArcH: 1.65,
         elapsed: 0,
-        duration: 210,
-        color: [0.42, 0.98, 0.68]
+        duration: 235
       });
-      this.spawnExplosion3D(toX, toY, 0.92, false, 150);
+      // Dense fragmentation blast + dust cloud + incandescent sparks on detonation
+      this.spawnExplosion3D(toX, toY, 1.18, false, 225);
+      this._pendingMuzzleBursts.push({
+        kind: 'impact_sparks',
+        delayMs: 225,
+        x: tx0,
+        y: ty,
+        z: tz0,
+        scale: 1.32,
+        heavy: true,
+        flashRadius: 7.4,
+        flashStrength: 2.15
+      });
     } else if (mode === 'rpg') {
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.4, sy + 0.08, sz0 + nz * 0.4, nx, -0.02, nz, true);
+      // Heavy launcher flash + backblast exhaust puff behind shooter
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.08, sz0 + nz * 0.48, nx, -0.02, nz, true);
+      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.45, sy + 0.05, sz0 - nz * 0.45, -nx * 1.1, -nz * 1.1);
+      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.4, 1.9, 130);
+      // Fast 3D rocket projectile with dense trailing white-grey smoke cord
       this._fx3d.push({
-        kind: 'tracer',
-        x0: sx0 + nx * 0.35,
-        y0: sy + 0.08,
-        z0: sz0 + nz * 0.35,
-        x1: tx0,
-        y1: ty + 0.08,
-        z1: tz0,
+        kind: 'atgm_missile',
+        assaultSubMode: 'rpg_rocket',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        salvoIdx: 1,
+        customArcH: 0.22,
         elapsed: 0,
-        duration: 230,
-        color: [1.0, 0.64, 0.18]
+        duration: 205
       });
-      // Rocket smoke plume along trajectory (zero new shaders)
-      for (let si = 1; si <= 4; si++) {
-        const f = si / 5;
-        const px = sx0 + dx * f;
-        const pz = sz0 + dz * f;
-        const py = sy + (ty - sy) * f + 0.06;
-        this.vfx?.spawnDieselExhaust?.(px, py, pz, -nx * 0.3, -nz * 0.3);
-      }
-      this.spawnExplosion3D(toX, toY, 1.25, false, 190);
+      // Amplified shaped-charge blast + heavy sparks + bright flash on rocket impact
+      this.spawnExplosion3D(toX, toY, 1.56, false, 195);
+      this._pendingMuzzleBursts.push({
+        kind: 'impact_sparks',
+        delayMs: 195,
+        x: tx0,
+        y: ty,
+        z: tz0,
+        scale: 1.62,
+        heavy: true,
+        flashRadius: 9.2,
+        flashStrength: 2.65
+      });
     }
   }
 
@@ -5772,8 +5848,8 @@ export class Renderer3D {
       fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, 0.36, mistMix) + 0.14 * fp;
       fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, 0.38, mistMix) + 0.10 * fp;
       fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, 0.42, mistMix) + 0.06 * fp;
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 5.8 : 7.8, fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 20.5 : 25.0, fogPull);
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 6.8 : 7.8, fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 23.5 : 25.0, fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -5781,32 +5857,63 @@ export class Renderer3D {
     this._shLastFogStart = light.fogStart;
     this._shLastFogEnd = light.fogEnd;
     this._updateSilentHillStreetAtmo(state, timeSec, dimDtSec);
-    // Process delayed camera shakes & hit-feedback triggers synchronized with projectile impacts
+    // Process delayed camera shakes, hit-feedback & assault muzzle/spark bursts in-place (ZERO hot-loop GC!)
     if (this._pendingShakes.length > 0) {
-      const nextShakes = [];
+      let writeIdx = 0;
       for (let i = 0; i < this._pendingShakes.length; i++) {
         const ps = this._pendingShakes[i];
         ps.delayMs -= stepDtMs;
         if (ps.delayMs <= 0) {
           this.camera?.triggerShake?.(ps.intensity, ps.durationMs);
         } else {
-          nextShakes.push(ps);
+          this._pendingShakes[writeIdx++] = ps;
         }
       }
-      this._pendingShakes = nextShakes;
+      this._pendingShakes.length = writeIdx;
     }
     if (this._pendingHitFeedbacks.length > 0) {
-      const nextHits = [];
+      let writeIdx = 0;
       for (let i = 0; i < this._pendingHitFeedbacks.length; i++) {
         const ph = this._pendingHitFeedbacks[i];
         ph.delayMs -= stepDtMs;
         if (ph.delayMs <= 0) {
           this._activateUnitHitFeedback(ph);
         } else {
-          nextHits.push(ph);
+          this._pendingHitFeedbacks[writeIdx++] = ph;
         }
       }
-      this._pendingHitFeedbacks = nextHits;
+      this._pendingHitFeedbacks.length = writeIdx;
+    }
+    if (this._pendingMuzzleBursts.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this._pendingMuzzleBursts.length; i++) {
+        const pb = this._pendingMuzzleBursts[i];
+        pb.delayMs -= stepDtMs;
+        if (pb.delayMs <= 0) {
+          if (pb.kind === 'muzzle') {
+            this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
+          } else if (pb.kind === 'impact_sparks') {
+            this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
+            this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
+            if (pb.flashRadius > 0) {
+              this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+              this._blastFlashes.push({
+                wx: pb.x,
+                wy: pb.y + 0.65,
+                wz: pb.z,
+                elapsed: 0,
+                durationMs: pb.heavy ? 185 : 120,
+                radius: pb.flashRadius,
+                strength: pb.flashStrength || 1.5
+              });
+              if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+            }
+          }
+        } else {
+          this._pendingMuzzleBursts[writeIdx++] = pb;
+        }
+      }
+      this._pendingMuzzleBursts.length = writeIdx;
     }
 
     if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active && !squadStep.active) {
@@ -6073,6 +6180,10 @@ export class Renderer3D {
     const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
     const demoBdaTy = demoFpvBdaActive ? this._fpvCam.toY : -999;
     const units = state.units || [];
+    const polygonContactViewer = (state?.scenarioId === 'bakhmut_polygon' && this.isSquadCamActive() && !uiState.isPanorama && !uiState.cinemaDemoActive)
+      ? getSelectedUnit(state)
+      : null;
+    this._losBoostedEnemyCount = 0;
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -6781,6 +6892,14 @@ export class Renderer3D {
         worldSoldierPoses[0] &&
         (worldSoldierPoses[0].hidden || (worldSoldierPoses[0].scale ?? 1.0) < 0.08)
       );
+      const enemyInDirectPolygonContact = Boolean(
+        polygonContactViewer &&
+        polygonContactViewer.alive &&
+        polygonContactViewer.team === 'player' &&
+        u.team === 'enemy' &&
+        this._hasDirectSquadLos(state, polygonContactViewer, u)
+      );
+      if (enemyInDirectPolygonContact) this._losBoostedEnemyCount++;
       let renderedNodesForUnit = 0;
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
@@ -6828,10 +6947,12 @@ export class Renderer3D {
           : (nodeMats.get(node.name) || rootMat);
         const charred = node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
         const baseTint = charred
-          ? [0.46, 0.40, 0.36]
-          : isRoofGarrisonFoot
-            ? (u.team === 'enemy' ? [1.14, 0.98, 0.98] : [0.98, 1.08, 1.16])
-            : [1, 1, 1];
+          ? this._charredUnitTint
+          : enemyInDirectPolygonContact
+            ? this._contactLosEnemyTint
+            : isRoofGarrisonFoot
+              ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
+              : this._defaultUnitTint;
         const unitTint = hitFlashK > 0.01
           ? [
               baseTint[0] + hitFlashK * 0.68,
@@ -6839,7 +6960,11 @@ export class Renderer3D {
               baseTint[2] + hitFlashK * 0.28
             ]
           : baseTint;
-        const baseEmissive = (!charred && isRoofGarrisonFoot) ? 0.24 : 0.0;
+        const baseEmissive = charred
+          ? 0.0
+          : enemyInDirectPolygonContact
+            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.28)
+            : (isRoofGarrisonFoot ? 0.24 : 0.0);
         const unitEmissive = hitFlashK > 0.01 ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : baseEmissive;
         const isOccludedFriendly = Boolean(
           !uiState.cinemaDemoActive &&
@@ -8462,7 +8587,9 @@ export class Renderer3D {
           const roofClearArc = Number.isFinite(maxRouteRoofY) ? (maxRouteRoofY + 2.25 - baseMinY) : 0;
           fpvArcH = Math.max(4.4, roofClearArc);
         }
-        const arcH = fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? fpvArcH : fx.kind === 'atgm_missile' ? 0.18 : 0.24;
+        const arcH = Number.isFinite(fx.customArcH)
+          ? fx.customArcH
+          : (fx.kind === 'arc_shell' ? 4.8 : fx.kind === 'fpv_dive' ? fpvArcH : fx.kind === 'atgm_missile' ? 0.18 : 0.24);
 
         const ptAt = (t) => {
           const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.36 * (1 - t) : 0;
@@ -8545,13 +8672,14 @@ export class Renderer3D {
             gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
           }
           if (this.vfx) {
-            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, 0.085, 0.92, 0.94, 0.96, 0.72, false);
-            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, 0.06, 1.0, 0.74, 0.24, 0.95, true);
-            this.vfx.emitFrameBillboard(px, py, pz, 0.28, 2, 1.0, 0.86, 0.44, 0.95, timeSec * 12, true);
+            const isRpg = fx.assaultSubMode === 'rpg_rocket';
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, isRpg ? 0.11 : 0.085, 0.92, 0.94, 0.96, isRpg ? 0.84 : 0.72, false);
+            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, isRpg ? 0.08 : 0.06, 1.0, 0.72, 0.22, 0.98, true);
+            this.vfx.emitFrameBillboard(px, py, pz, isRpg ? 0.36 : 0.28, 2, 1.0, 0.84, 0.40, 0.98, timeSec * 12, true);
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= 18) {
+            if (fx.trailAccum >= (isRpg ? 12 : 18)) {
               fx.trailAccum = 0;
-              this.vfx.spawnRocketTrailPuff(px, py, pz, false);
+              this.vfx.spawnRocketTrailPuff(px, py, pz, isRpg);
             }
           }
         } else if (fx.kind === 'arc_shell') {
@@ -8566,12 +8694,25 @@ export class Renderer3D {
               this.vfx.spawnContrailPuff(px, py, pz, true);
             }
           }
+        } else if (fx.assaultSubMode === 'grenade_lob') {
+          // Crisp parabolic fragmentation grenade flight arc (rendered strictly after throw, zero pre-throw arrows!)
+          if (this.vfx) {
+            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, p - 0.16));
+            this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.055, 0.86, 0.92, 0.84, 0.62, false);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 0.92, 0.98, 0.72, 0.96, timeSec * 18, true);
+            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+            if (fx.trailAccum >= 22) {
+              fx.trailAccum = 0;
+              this.vfx.spawnContrailPuff(px, py, pz, false);
+            }
+          }
         } else {
           // Direct kinetic / tank cannon / autocannon / small-arms tracer:
           // Bold incandescent shell core + warm amber glow + thin trailing smoke ribbon for tank/cannon shells
           if (this.vfx) {
             const isCannonShell = Boolean(fx.isTankCannon || fx.heavy || fx.isCannon);
-            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : 0.085;
+            const isMgBurst = fx.assaultSubMode === 'mg_burst';
+            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : isMgBurst ? 0.098 : 0.085;
             if (isCannonShell) {
               const [smX, smY, smZ] = ptAt(Math.max(0, p - 0.46));
               this.vfx.emitFrameRibbon(smX, smY, smZ, tx, ty, tz, w * 0.58, 0.80, 0.82, 0.84, 0.44, false);
@@ -8581,9 +8722,9 @@ export class Renderer3D {
                 this.vfx.spawnContrailPuff(px, py, pz, false);
               }
             }
-            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.76, 0.22, 0.98, true);
-            this.vfx.emitFrameRibbon(tx * 0.40 + px * 0.60, ty * 0.40 + py * 0.60, tz * 0.40 + pz * 0.60, px, py, pz, w * 0.48, 1.0, 0.98, 0.88, 1.0, true);
-            this.vfx.emitFrameBillboard(px, py, pz, fx.isTankCannon ? 0.48 : fx.heavy ? 0.38 : 0.24, 2, 1.0, 0.96, 0.76, 0.98, 0, true);
+            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, isMgBurst ? 0.82 : 0.76, isMgBurst ? 0.28 : 0.22, 0.98, true);
+            this.vfx.emitFrameRibbon(tx * 0.40 + px * 0.60, ty * 0.40 + py * 0.60, tz * 0.40 + pz * 0.60, px, py, pz, w * 0.50, 1.0, 0.98, 0.88, 1.0, true);
+            this.vfx.emitFrameBillboard(px, py, pz, fx.isTankCannon ? 0.48 : fx.heavy ? 0.38 : isMgBurst ? 0.28 : 0.24, 2, 1.0, 0.96, 0.76, 0.98, 0, true);
           }
         }
       } else if (fx.kind === 'diesel_mud') {
