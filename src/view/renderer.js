@@ -27,7 +27,8 @@ import {
 import {
   isoToScreen,
   screenToIso,
-  screenToIsoWithElevation
+  screenToIsoWithElevation,
+  hasLos
 } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { t } from '../i18n.js';
@@ -5629,8 +5630,9 @@ export class Renderer {
         // Suppressed whenever an HQ Support targeting mode (`hq_satellite`, `hq_artillery`, `hq_missile`) is active!
         const actModeAnchor = state.activeActionMode || 'normal';
         const isHqAnchorMode = actModeAnchor === 'hq_satellite' || actModeAnchor === 'hq_artillery' || actModeAnchor === 'hq_missile';
+        const isPolygonNow = state.scenarioId === 'bakhmut_polygon';
         const hovAnchor = state.hoverTile;
-        if (!isHqAnchorMode && hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
+        if (!isHqAnchorMode && !isPolygonNow && hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
           const hovSp = this.renderer3d.projectTileToScreen(state, hovAnchor.x, hovAnchor.y, 0.08);
           if (hovSp && hovSp.visible) {
             ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
@@ -5652,6 +5654,21 @@ export class Renderer {
       }
     }
 
+    const strictSquadLos = Boolean(
+      (this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive || uiState?.inLabyrinthQuarter) &&
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      !revealAll &&
+      (state.scenarioId === 'bakhmut_polygon' || !['mor', 'mortar', 'mrl', 'art'].includes(sel.typeId))
+    );
+    const hasDirectSquadLos = (enemy) => {
+      if (!strictSquadLos || !enemy || !sel) return true;
+      if (Math.max(Math.abs(enemy.x - sel.x), Math.abs(enemy.y - sel.y)) <= 1) return true;
+      return hasLos(state, sel.x, sel.y, enemy.x, enemy.y);
+    };
+    markerStats.losHiddenEnemies = 0;
+
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -5661,6 +5678,10 @@ export class Renderer {
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!vis) continue;
+      if (u.team !== 'player' && strictSquadLos && !hasDirectSquadLos(u)) {
+        markerStats.losHiddenEnemies++;
+        continue;
+      }
       const satRevealAlpha = u.team !== 'player'
         ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
         : 1.0;
@@ -6963,6 +6984,8 @@ export class Renderer {
       const targetAvailItems = [];
       for (let i = 0; i < avail.length; i++) {
         const tg = avail[i];
+        const tgEnemy = getUnitAt(state, tg.x, tg.y);
+        if (strictSquadLos && tgEnemy && tgEnemy.team !== 'player' && !hasDirectSquadLos(tgEnemy)) continue;
         const tTile = getTile(state, tg.x, tg.y);
         const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
         const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(tg.x, tg.y) || 0) : 0;
@@ -7083,6 +7106,8 @@ export class Renderer {
       for (let i = 0; i < blocked.length; i++) {
         const bg = blocked[i];
         if (!hovTileNow || bg.x !== hovTileNow.x || bg.y !== hovTileNow.y) continue;
+        const bgEnemy = getUnitAt(state, bg.x, bg.y);
+        if (strictSquadLos && bgEnemy && bgEnemy.team !== 'player' && !hasDirectSquadLos(bgEnemy)) continue;
         const tTile = getTile(state, bg.x, bg.y);
         const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
         const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(bg.x, bg.y) || 0) : 0;
@@ -7218,7 +7243,11 @@ export class Renderer {
 
       // Clean single-line damage forecast tooltip (zero duplicate damage rows, zero overlap with enemy HP badge!)
       const hov = state.hoverTile;
-      const hovAvail = hov ? avail.find((a) => a.x === hov.x && a.y === hov.y) : null;
+      const hovAvailRaw = hov ? avail.find((a) => a.x === hov.x && a.y === hov.y) : null;
+      const hovAvailEnemy = hovAvailRaw ? getUnitAt(state, hovAvailRaw.x, hovAvailRaw.y) : null;
+      const hovAvail = (hovAvailRaw && (!strictSquadLos || !hovAvailEnemy || hovAvailEnemy.team === 'player' || hasDirectSquadLos(hovAvailEnemy)))
+        ? hovAvailRaw
+        : null;
       if (hovAvail) {
         const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
         if (sp && sp.visible) {

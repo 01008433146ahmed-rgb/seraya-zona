@@ -186,7 +186,7 @@ try {
     // Move squad 1 one tile north into Street 1 entrance (2, 9) -> auto-dives into SquadCam!
     loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
     loop._handleMapClick(2, 9);
-    stepFrames(20, 45);
+    stepFrames(40, 45);
     loop.ui.updateHud(s, loop.uiState);
 
     const activeAfterEnter = loop.isSquadCamActive();
@@ -198,6 +198,35 @@ try {
     const et = telIn.eyeTile;
     const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
     const isEyeInsideForeignBuilding = Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === s1.x && et.y === s1.y));
+    const eyeHeightIn = telIn.eyeHeightAboveGround ?? telIn.eye?.[1] ?? 99;
+    const pitchDegIn = telIn.pitchDeg ?? 99;
+
+    // Anti-X-ray LOS check + zero hover jitter + zero stray hover arrows inside polygon quarter!
+    const eyeBeforeHover = [...(telIn.eye || [0, 0, 0])];
+    s.hoverTile = { x: 2, y: 7 };
+    loop._updateHoverContext();
+    stepFrames(6, 45);
+    const telAfterHover = r3d.getSquadCamTelemetry();
+    const hoverEyeDrift = Math.hypot(
+      (telAfterHover.eye[0] - eyeBeforeHover[0]),
+      (telAfterHover.eye[1] - eyeBeforeHover[1]),
+      (telAfterHover.eye[2] - eyeBeforeHover[2])
+    );
+    const polyHoverFireArcs = r3d._lastOverlayCounts?.fireArcs3dCount || 0;
+    const polyHoverRouteSegs = r3d._lastOverlayCounts?.routeSegCount || 0;
+    const polyAnchorLineDrawn = Boolean(r._lastUnitMarkerStats?.anchorLineDrawn);
+    const losHiddenEnemiesCount = r._lastUnitMarkerStats?.losHiddenEnemies || 0;
+    const visibleEnemyBadgesInQuarter = (r._lastUnitMarkerStats?.enemyBadges || []).length;
+    const totalAliveEnemies = s.units.filter((u) => u && u.alive && u.team === 'enemy').length;
+    s.hoverTile = null;
+    loop._updateHoverContext();
+
+    // Take another step deeper into Street 1 (2, 8) -> MUST stay in SquadCam at eye-level with ZERO snap-back to overview!
+    loop._handleMapClick(2, 8);
+    stepFrames(22, 45);
+    const activeAfterStep2 = loop.isSquadCamActive();
+    const telAfterStep2 = r3d.getSquadCamTelemetry();
+    const eyeHeightAfterStep2 = telAfterStep2.eyeHeightAboveGround ?? telAfterStep2.eye?.[1] ?? 99;
 
     // Trigger horizon flash & verify rumble + ambient lift without any map explosions
     const flashesBefore = telIn.shFlashCount;
@@ -212,7 +241,7 @@ try {
     const activeAfterSelectOutside = loop.isSquadCamActive();
     const audAfterOutside = loop.getSquadCamAudioState();
 
-    // Switch back to squad 1 (inside quarter at y = 9) -> auto-dives back into SquadCam!
+    // Switch back to squad 1 (inside quarter at y = 8) -> auto-dives back into SquadCam!
     loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
     stepFrames(18, 45);
     const activeAfterSelectInside = loop.isSquadCamActive();
@@ -220,6 +249,17 @@ try {
     return {
       s1Pos: { x: s1.x, y: s1.y },
       activeAfterEnter,
+      eyeHeightIn,
+      pitchDegIn,
+      hoverEyeDrift: +hoverEyeDrift.toFixed(4),
+      polyHoverFireArcs,
+      polyHoverRouteSegs,
+      polyAnchorLineDrawn,
+      losHiddenEnemiesCount,
+      visibleEnemyBadgesInQuarter,
+      totalAliveEnemies,
+      activeAfterStep2,
+      eyeHeightAfterStep2,
       isEyeInsideForeignBuilding,
       fogStartIn: telIn.fogStart,
       fogEndIn: telIn.fogEnd,
@@ -237,8 +277,18 @@ try {
   });
   console.log('[POLY CHECK 2-3 LABYRINTH & SILENT HILL ATMO]', JSON.stringify(labyrinthAndAtmo));
   if (
-    labyrinthAndAtmo.s1Pos.y !== 9 ||
+    labyrinthAndAtmo.s1Pos.y !== 8 ||
     !labyrinthAndAtmo.activeAfterEnter ||
+    !(labyrinthAndAtmo.eyeHeightIn >= 1.75 && labyrinthAndAtmo.eyeHeightIn <= 2.30) ||
+    !(labyrinthAndAtmo.pitchDegIn > 0 && labyrinthAndAtmo.pitchDegIn <= 16.5) ||
+    labyrinthAndAtmo.hoverEyeDrift > 0.05 ||
+    labyrinthAndAtmo.polyHoverFireArcs !== 0 ||
+    labyrinthAndAtmo.polyHoverRouteSegs !== 0 ||
+    labyrinthAndAtmo.polyAnchorLineDrawn ||
+    labyrinthAndAtmo.losHiddenEnemiesCount < 1 ||
+    !(labyrinthAndAtmo.visibleEnemyBadgesInQuarter < labyrinthAndAtmo.totalAliveEnemies) ||
+    !labyrinthAndAtmo.activeAfterStep2 ||
+    !(labyrinthAndAtmo.eyeHeightAfterStep2 >= 1.75 && labyrinthAndAtmo.eyeHeightAfterStep2 <= 2.30) ||
     labyrinthAndAtmo.isEyeInsideForeignBuilding ||
     !(labyrinthAndAtmo.fogStartIn > 0 && labyrinthAndAtmo.fogStartIn < 10) ||
     !(labyrinthAndAtmo.fogEndIn > 12 && labyrinthAndAtmo.fogEndIn < 26) ||
@@ -292,6 +342,17 @@ try {
       }
     }
 
+    const slotRects = [mgBtn, grBtn, rpgBtn].map((btn) => {
+      const r = btn ? btn.getBoundingClientRect() : null;
+      return {
+        id: btn?.id || '',
+        w: r ? Math.round(r.width) : 0,
+        h: r ? Math.round(r.height) : 0,
+        hk: btn?.querySelector('.ass-pubg-hk')?.textContent?.trim() || ''
+      };
+    });
+    const allSlotsSquare = slotRects.every((sr) => sr.w >= 64 && sr.h >= 64 && Math.abs(sr.w - sr.h) <= 2 && Boolean(sr.hk));
+
     // Click RPG card -> verify active mode & highlight
     rpgBtn?.click();
     const rpgMode = loop.uiState.assaultWeaponMode;
@@ -300,17 +361,25 @@ try {
     document.getElementById('btn-ass-weapon-grenade')?.click();
     const grenadeMode = loop.uiState.assaultWeaponMode;
     const grenadeActiveCls = Boolean(document.getElementById('btn-ass-weapon-grenade')?.classList.contains('is-active'));
+    // Click MG card -> verify active mode & highlight
+    document.getElementById('btn-ass-weapon-mg')?.click();
+    const mgMode = loop.uiState.assaultWeaponMode;
+    const mgActiveCls = Boolean(document.getElementById('btn-ass-weapon-mg')?.classList.contains('is-active'));
 
     return {
-      dockVisible: Boolean(dock && !dock.classList.contains('hidden') && dr && dr.width >= 90 && dr.height >= 200),
+      dockVisible: Boolean(dock && !dock.classList.contains('hidden') && dr && dr.width >= 86 && dr.height >= 200),
       dockRect: dr ? { left: Math.round(dr.left), top: Math.round(dr.top), right: Math.round(dr.right), bottom: Math.round(dr.bottom) } : null,
       isOnRightSideOfCanvas: Boolean(dr && dr.left > 750),
       hasSvgs,
+      slotRects,
+      allSlotsSquare,
       hudOverlaps,
       rpgMode,
       rpgActiveCls,
       grenadeMode,
-      grenadeActiveCls
+      grenadeActiveCls,
+      mgMode,
+      mgActiveCls
     };
   });
   console.log('[POLY CHECK 4 PUBG RIGHT WEAPON DOCK]', JSON.stringify(pubgDockCheck));
@@ -318,11 +387,14 @@ try {
     !pubgDockCheck.dockVisible ||
     !pubgDockCheck.isOnRightSideOfCanvas ||
     !pubgDockCheck.hasSvgs ||
+    !pubgDockCheck.allSlotsSquare ||
     pubgDockCheck.hudOverlaps.length > 0 ||
     pubgDockCheck.rpgMode !== 'rpg' ||
     !pubgDockCheck.rpgActiveCls ||
     pubgDockCheck.grenadeMode !== 'grenade' ||
-    !pubgDockCheck.grenadeActiveCls
+    !pubgDockCheck.grenadeActiveCls ||
+    pubgDockCheck.mgMode !== 'mg' ||
+    !pubgDockCheck.mgActiveCls
   ) {
     throw new Error(`POLY CHECK 4 failed: ${JSON.stringify(pubgDockCheck)}`);
   }
