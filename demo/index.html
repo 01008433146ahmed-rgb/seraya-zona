@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>СЕРАЯ ЗОНА — GREY ZONE 2026</title>
+  <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ═══ SCREEN 1: STRICT MINIMALIST TACTICAL MAIN MENU OVER LIVE 3D BAKHMUT ═══ -->
+    <section id="title-screen" class="fp-panorama-screen">
+      <canvas id="title-bg-canvas"></canvas>
+      <div class="fp-left-scrim" aria-hidden="true"></div>
+
+      <!-- Hidden Legacy DOM Compatibility Hooks (zero visual footprint on 3D canvas) -->
+      <div class="hidden" id="fp-top-pills" aria-hidden="true">
+        <span class="hidden" id="title-mode-tag"></span>
+        <button class="hidden" id="title-career-btn" type="button" aria-hidden="true"></button>
+        <button class="hidden" id="menu-mode-missions" type="button"></button>
+        <button class="hidden" id="title-cheatsheet-btn" type="button"></button>
+        <button class="hidden" id="title-beginner-btn" type="button"></button>
+        <button class="hidden" id="title-mute-btn" type="button"></button>
+        <span class="hidden" id="menu-rotation-badge">5/5</span>
+      </div>
+
+      <aside class="fp-menu-rail aaa-menu-rail" id="menu-left-rail">
+        <header class="fp-brand-block aaa-brand-block">
+          <h1 id="title-heading" class="fp-steel-logo">СЕРАЯ ЗОНА</h1>
+          <div class="fp-logo-rule" aria-hidden="true"></div>
+          <div class="fp-subtitle aaa-subtitle" id="title-subtitle">2026 · ТАКТИЧЕСКИЙ СИМУЛЯТОР</div>
+        </header>
+
+        <nav class="aaa-menu-nav" id="newbie-hero" aria-label="Главное меню">
+          <button class="aaa-menu-item aaa-menu-continue hidden" id="menu-continue-btn" type="button">
+            <span class="aaa-primary-title" id="menu-continue-label">ПРОДОЛЖИТЬ</span>
+          </button>
+
+          <button class="aaa-menu-item aaa-menu-primary aaa-cta-solid" id="menu-route-bakhmut" type="button">
+            <span class="aaa-primary-title" id="menu-campaign-label">В БОЙ</span>
+            <span class="aaa-primary-sub" id="menu-campaign-sub">БЫСТРЫЙ СТАРТ</span>
+          </button>
+
+          <div class="aaa-nav-divider" aria-hidden="true"></div>
+
+          <button class="aaa-menu-item" id="menu-mode-briefing" type="button">
+            <span id="menu-briefing-label">СЦЕНАРИИ</span>
+          </button>
+          <button class="aaa-menu-item" id="hero-start-tut1-btn" type="button">
+            <span id="menu-training-label">ОБУЧЕНИЕ</span>
+          </button>
+          <button class="aaa-menu-item hidden" id="menu-mode-hangar" type="button" aria-hidden="true">
+            <span id="menu-hangar-label">АНГАР ТЕХНИКИ</span>
+          </button>
+          <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button">
+            <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
+          </button>
+          <button class="aaa-menu-item" id="menu-settings-btn" type="button">
+            <span id="menu-settings-label">НАСТРОЙКИ</span>
+          </button>
+          <button class="aaa-menu-item aaa-menu-ach-btn" id="menu-achievements-btn" type="button">
+            <span id="menu-achievements-label">ДОСТИЖЕНИЯ</span>
+            <span class="aaa-ach-pill" id="menu-achievements-count">0/7</span>
+          </button>
+          <div class="aaa-roster-meta" id="menu-veteran-roster-bar">
+            <span class="aaa-roster-count" id="menu-veteran-count"></span>
+            <button class="btn btn-xs aaa-roster-reset-btn" id="btn-reset-veteran-roster" type="button"></button>
+          </div>
+        </nav>
+
+        <footer class="aaa-rail-footer" id="menu-rail-footer">
+          <button class="aaa-util-btn aaa-lang-btn" id="title-lang-btn" type="button" aria-label="Switch language">
+            <span class="lang-opt is-active">RU</span><span class="lang-sep">/</span><span class="lang-opt">EN</span>
+          </button>
+          <button class="aaa-util-btn aaa-dev-btn hidden" id="title-dev-unlock-btn" type="button">ДЕВ: Своб. бой</button>
+        </footer>
+      </aside>
+
+      <!-- CLEAN SLIDE-OUT DEV AUTO-BATTLE DOCTRINE PICKER (Opened by clicking ДЕВ: АВТОБОЙ БАХМУТ) -->
+      <div class="missions-drawer fp-training-drawer fp-autobattle-drawer hidden" id="autobattle-drawer">
+        <div class="missions-drawer-head">
+          <div>
+            <div class="td-title" id="ab-drawer-title">АВТОБОЙ БАХМУТ — 3 ШАХМАТНЫЕ ПАРТИИ</div>
+            <div class="td-sub" id="ab-drawer-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-title-quiet" id="ab-drawer-close" type="button">×</button>
+        </div>
+        <div class="td-grid ab-drawer-grid">
+          <button class="td-lesson-card ab-doc-card" id="menu-ab-urban" data-doc="urban_assault" type="button"></button>
+          <button class="td-lesson-card ab-doc-card" id="menu-ab-drone" data-doc="drone_ambush" type="button"></button>
+          <button class="td-lesson-card ab-doc-card" id="menu-ab-armor" data-doc="armor_spearhead" type="button"></button>
+          <button class="td-lesson-card ab-doc-card ab-doc-cycle" id="menu-ab-cycle" data-doc="cycle_all" type="button"></button>
+        </div>
+      </div>
+
+      <!-- CLEAN SLIDE-OUT TRAINING DRAWER (Opened by clicking Обучение) -->
+      <div class="missions-drawer fp-training-drawer hidden" id="training-drawer">
+        <div class="missions-drawer-head">
+          <div>
+            <div class="td-title" id="train-drawer-title">ОБУЧЕНИЕ · ШКОЛА КОМАНДИРА</div>
+          </div>
+          <button class="btn btn-sm btn-title-quiet" id="training-drawer-close" type="button">×</button>
+        </div>
+        <div class="td-grid">
+          <button class="td-lesson-card" id="menu-tut-1" data-tut="tut_1" type="button"></button>
+          <button class="td-lesson-card" id="menu-tut-2" data-tut="tut_2" type="button"></button>
+          <button class="td-lesson-card" id="menu-tut-3" data-tut="tut_3" type="button"></button>
+        </div>
+        <div class="td-footer">
+          <button class="btn btn-sm btn-danger-outline hidden" id="hero-reset-tut-btn" type="button"></button>
+        </div>
+      </div>
+
+      <!-- EXPANDABLE ALL-OPERATIONS SELECTOR OVERLAY -->
+      <div class="missions-drawer fp-missions-overlay hidden" id="missions-drawer">
+        <div class="missions-drawer-head">
+          <div class="title-tabs" id="title-tabs">
+            <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
+            <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
+          </div>
+          <div class="cdiff-inline-wrap" id="missions-cdiff-wrap">
+            <span class="cdiff-inline-lbl" id="missions-cdiff-lbl"></span>
+            <div class="cdiff-seg" id="missions-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
+              <button type="button" class="cdiff-btn active" id="missions-cdiff-standard" data-combat-diff="standard"></button>
+              <button type="button" class="cdiff-btn" id="missions-cdiff-veteran" data-combat-diff="veteran"></button>
+              <button type="button" class="cdiff-btn" id="missions-cdiff-hardcore" data-combat-diff="hardcore"></button>
+            </div>
+          </div>
+          <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
+        </div>
+        <div class="missions-meta-bar" id="missions-meta-bar">
+          <span class="missions-vet-badge" id="missions-veteran-count"></span>
+          <button class="btn btn-xs missions-meta-btn" id="missions-reset-roster-btn" type="button"></button>
+          <button class="btn btn-xs missions-meta-btn missions-ach-btn" id="missions-achievements-btn" type="button"></button>
+        </div>
+        <div id="scenario-grid"></div>
+      </div>
+    </section>
+
+    <!-- ═══ RC4.1 CLEAN OPTIONS MODAL (AUDIO, ANIMATION SPEED, AUTO-CYCLE, SMART HQ / ADVISOR) ═══ -->
+    <section id="settings-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel settings-box">
+        <div class="panel-header">
+          <h2 id="set-title">ОПЦИИ</h2>
+          <button class="btn btn-sm btn-primary" id="set-close-top" type="button">×</button>
+        </div>
+
+        <div class="set-section">
+          <div class="set-sec-label" id="set-audio-label">Звук и живая рация</div>
+          <div class="set-audio-row">
+            <label for="set-master-vol" id="set-vol-master-lbl">Общая громкость</label>
+            <input type="range" id="set-master-vol" min="0" max="100" value="85">
+            <button class="btn btn-sm" id="set-mute-btn" type="button"></button>
+          </div>
+          <div class="set-audio-row">
+            <label for="set-radio-vol" id="set-vol-radio-lbl">Голос рации и эфир</label>
+            <input type="range" id="set-radio-vol" min="0" max="100" value="90">
+          </div>
+        </div>
+
+        <div class="set-section set-lang-row">
+          <span class="set-sec-label" id="set-lang-label">Язык интерфейса</span>
+          <button class="btn btn-cyan" id="set-lang-btn" type="button">RU / EN</button>
+        </div>
+
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="set-close-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SCREEN 2: BRIEFING MODAL ═══ -->
+    <section id="briefing-screen" class="modal-backdrop hidden">
+      <div class="terminal-panel">
+        <div class="panel-header">
+          <h2 id="br-title"></h2>
+        </div>
+        <div class="brief-map-sec" id="br-map-sec">
+          <div class="brief-sec-head">
+            <strong id="br-map-label">ТЕАТР БОЕВЫХ ДЕЙСТВИЙ</strong>
+          </div>
+          <div class="brief-map-bar" id="br-map-bar" role="radiogroup" aria-label="Battlefield Sector">
+            <button type="button" class="brief-map-btn active" id="br-map-bakhmut" data-scenario="bakhmut"></button>
+            <button type="button" class="brief-map-btn" id="br-map-free_battle" data-scenario="free_battle"></button>
+          </div>
+        </div>
+        <div class="brief-meta hidden" id="br-meta" aria-hidden="true"></div>
+        <p class="brief-desc" id="br-desc"></p>
+        <div class="brief-block">
+          <strong id="br-obj-label"></strong>
+          <div id="br-obj"></div>
+        </div>
+        <div class="brief-block tips hidden" aria-hidden="true">
+          <strong id="br-tips-label"></strong>
+          <div id="br-tips"></div>
+        </div>
+        <div class="brief-settings hidden" aria-hidden="true">
+          <div class="field-group" id="br-preset-group">
+            <label for="br-defense-preset" id="br-preset-label"></label>
+            <select id="br-defense-preset"></select>
+          </div>
+          <div class="field-group">
+            <label for="br-diff" id="br-diff-label"></label>
+            <select id="br-diff"></select>
+          </div>
+          <div class="field-group">
+            <label for="br-weather" id="br-weather-label"></label>
+            <select id="br-weather"></select>
+          </div>
+          <div class="field-group">
+            <label for="br-faction" id="br-faction-label"></label>
+            <select id="br-faction"></select>
+          </div>
+        </div>
+        <div class="field-note hidden" id="br-weather-note" aria-hidden="true"></div>
+        <div class="field-note hidden" id="br-faction-note" aria-hidden="true"></div>
+        <div class="brief-opdiff-sec" id="br-opdiff-sec">
+          <div class="brief-sec-head">
+            <strong id="br-opdiff-title">СЛОЖНОСТЬ</strong>
+            <span class="opdiff-note" id="br-opdiff-note"></span>
+          </div>
+          <div class="opdiff-grid" id="br-opdiff-bar" role="radiogroup" aria-label="Difficulty">
+            <button type="button" class="opdiff-card active" id="br-opdiff-advantage" data-opdiff="advantage"></button>
+            <button type="button" class="opdiff-card" id="br-opdiff-parity" data-opdiff="parity"></button>
+            <button type="button" class="opdiff-card" id="br-opdiff-minority" data-opdiff="minority"></button>
+          </div>
+        </div>
+        <div class="brief-cdiff-sec" id="br-cdiff-sec">
+          <div class="brief-sec-head">
+            <strong id="br-cdiff-title"></strong>
+            <span class="opdiff-note" id="br-cdiff-desc"></span>
+          </div>
+          <div class="cdiff-seg cdiff-seg-wide" id="br-cdiff-bar" role="radiogroup" aria-label="Combat Difficulty">
+            <button type="button" class="cdiff-btn active" id="br-cdiff-standard" data-combat-diff="standard"></button>
+            <button type="button" class="cdiff-btn" id="br-cdiff-veteran" data-combat-diff="veteran"></button>
+            <button type="button" class="cdiff-btn" id="br-cdiff-hardcore" data-combat-diff="hardcore"></button>
+          </div>
+        </div>
+        <div class="brief-secobj-sec" id="br-secobj-sec">
+          <div class="brief-sec-head">
+            <strong id="br-secobj-title"></strong>
+            <span class="opdiff-note" id="br-secobj-desc"></span>
+          </div>
+          <div class="secobj-seg" id="br-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
+            <button type="button" class="secobj-btn active" id="br-secobj-no_losses" data-secobj="no_losses"></button>
+            <button type="button" class="secobj-btn" id="br-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
+            <button type="button" class="secobj-btn" id="br-secobj-clean_sweep" data-secobj="clean_sweep"></button>
+          </div>
+        </div>
+        <div class="brief-commander-sec hidden" aria-hidden="true">
+          <div class="brief-sec-head">
+            <strong id="br-cmd-title"></strong>
+            <button class="btn btn-sm btn-cyan" id="br-cmd-reroll" type="button"></button>
+          </div>
+          <div class="cmd-pool-grid" id="br-cmd-pool"></div>
+        </div>
+        <div class="brief-attach-sec hidden" aria-hidden="true">
+          <div class="brief-sec-head">
+            <strong id="br-att-title"></strong>
+          </div>
+          <div class="attach-bar" id="br-attach-bar"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="br-back-btn" type="button"></button>
+          <button class="btn btn-cyan hidden" id="br-custom-btn" type="button" aria-hidden="true"></button>
+          <button class="btn btn-primary" id="br-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SCREEN 3: ARMY BUILDER ═══ -->
+    <section id="army-screen" class="hidden">
+      <div class="army-header">
+        <div class="army-header-left">
+          <button class="btn btn-sm" id="army-back-btn" type="button"></button>
+          <h2 id="army-title"></h2>
+          <span class="tag tag-amber" id="army-mode-badge"></span>
+          <div class="budget-pill"><span id="army-budget-lbl"></span>: <b id="army-budget">30</b> / <span id="army-budget-max">30</span></div>
+          <span class="tag tag-cyan" id="army-meta-pill"></span>
+        </div>
+        <div class="cmd-group">
+          <button class="btn btn-sm btn-olive" id="army-auto-btn" type="button"></button>
+          <button class="btn btn-sm btn-cyan" id="army-lang-btn" type="button"></button>
+        </div>
+      </div>
+
+      <!-- Advisor Yellow Orientation Strip -->
+      <div class="army-advisor-banner" id="army-advisor-banner">
+        <span class="advisor-dot"></span>
+        <strong id="army-advisor-lbl"></strong>
+        <span id="army-advisor-txt"></span>
+      </div>
+
+      <!-- Top Choice Row: Option A (4 Ready-Made Armies) + Option B (Build Custom from Scratch) -->
+      <div class="army-choice-row">
+        <div class="army-option-a" id="army-option-a">
+          <div class="army-option-head">
+            <span class="opt-arrow">▸</span>
+            <span id="army-option-a-title"></span>
+          </div>
+          <div class="army-presets-bar" id="army-presets-bar"></div>
+        </div>
+        <div class="army-option-b" id="army-option-b">
+          <div class="army-option-head opt-b-head">
+            <span class="opt-arrow">▸</span>
+            <span id="army-option-b-title"></span>
+          </div>
+          <button class="btn army-scratch-btn" id="army-custom-scratch-btn" type="button"></button>
+          <div class="army-scratch-desc" id="army-custom-scratch-desc"></div>
+        </div>
+      </div>
+
+      <!-- 2-Column Workspace: Left Catalog + Right Fixed Assembled Army Roster -->
+      <div class="army-workspace">
+        <div class="army-catalog-col">
+          <div class="army-catalog-head">
+            <span class="army-sec-title" id="army-catalog-title"></span>
+            <div class="army-loadout-bar" id="army-loadout-bar"></div>
+          </div>
+          <div class="army-cats" id="army-cats"></div>
+          <div class="army-role-filter-banner hidden" id="army-role-filter-banner">
+            <span id="army-role-filter-text"></span>
+            <button class="btn btn-sm btn-cyan" id="army-role-filter-clear" type="button"></button>
+          </div>
+          <div id="army-grid"></div>
+        </div>
+
+        <aside class="army-roster-panel" id="army-roster-panel">
+          <div class="army-roster-head">
+            <div>
+              <div class="army-roster-title" id="army-roster-title"></div>
+              <div class="army-roster-sub" id="army-roster-sub"></div>
+            </div>
+            <button class="btn btn-sm btn-danger-outline" id="army-clear-btn" type="button"></button>
+          </div>
+          <div class="army-roster-budget">
+            <div class="arb-top">
+              <span id="army-roster-budget-text"></span>
+              <span class="tag tag-amber" id="army-count-label"></span>
+            </div>
+            <div class="arb-bar"><div class="arb-fill" id="army-budget-fill"></div></div>
+          </div>
+          <div class="army-diag-box" id="army-diag-box">
+            <div class="army-diag-title" id="army-diag-title"></div>
+            <div class="army-diag-sub" id="army-diag-sub"></div>
+            <div class="army-roles-bar" id="army-roles-bar"></div>
+          </div>
+          <div class="army-picked-list" id="army-picked-list"></div>
+          <div class="army-roster-footer">
+            <button class="btn btn-primary army-deploy-btn" id="army-start-btn" type="button" disabled></button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Contextual Budget-Full Popover Toast & Role Diagnostic Tooltip -->
+      <div id="army-budget-toast" class="hidden" role="alert"></div>
+      <div id="army-role-tooltip" class="hidden" role="tooltip"></div>
+    </section>
+
+    <!-- ═══ SCREEN 4: ACTIVE BATTLE HUD ═══ -->
+    <section id="game-screen" class="hidden">
+      <header id="cmd-bar">
+        <span class="cmd-brand" id="hud-brand"></span>
+        <span class="tag tag-amber" id="hud-turn"></span>
+        <span class="tag tag-green hidden" id="hud-ctrl-mode" aria-hidden="true">РУЧНОЙ 3D</span>
+        <span class="tag tag-purple hud-pro-only hidden" id="hud-time" aria-hidden="true"></span>
+        <span class="tag tag-cyan hud-pro-only hidden" id="hud-weather" aria-hidden="true"></span>
+        <button class="btn btn-sm btn-next-squad hidden" id="hud-active-units" type="button" aria-hidden="true"></button>
+        <span class="tag tag-green hidden" id="hud-hq-status" aria-hidden="true"></span>
+        <button class="btn btn-sm btn-easy-next" id="btn-easy-next" type="button"></button>
+        <div class="autobattle-cmd-wrap hidden" id="autobattle-cmd-wrap" aria-hidden="true">
+          <select class="autobattle-doc-select etalon-seed-select" id="select-etalon-seed" aria-label="Etalon Seed">
+            <option value="" id="opt-etalon-default">Эталон...</option>
+            <option value="A" id="opt-etalon-a">Эталон А (Город)</option>
+            <option value="B" id="opt-etalon-b">Эталон Б (Встречный)</option>
+            <option value="C" id="opt-etalon-c">Эталон В (Поле)</option>
+          </select>
+          <select class="autobattle-doc-select defense-preset-select" id="select-defense-preset" aria-label="Defense Preset">
+            <option value="etalon" id="opt-preset-etalon">Оборона: Эталон</option>
+            <option value="auto" id="opt-preset-auto" selected>Оборона: Автовыбор</option>
+            <option value="crossfire_atgm" id="opt-preset-crossfire">1: Перекрёст ПТРК</option>
+            <option value="ew_fortress" id="opt-preset-ew">2: Крепость РЭБ</option>
+            <option value="roaming_arty" id="opt-preset-arty">3: Кочующая арта</option>
+            <option value="elastic_defense" id="opt-preset-elastic">4: Эшелон у штаба</option>
+          </select>
+          <button class="btn btn-sm btn-test-ctrl" id="btn-test-pause" type="button">⏸ Пауза</button>
+          <button class="btn btn-sm btn-test-ctrl" id="btn-test-step" type="button">▶ Шаг</button>
+          <button class="btn btn-sm btn-autobattle-toggle" id="btn-autobattle-toggle" type="button"></button>
+          <select class="autobattle-doc-select" id="select-autobattle-doc" aria-label="Doctrine">
+            <option value="urban_assault" id="opt-ab-urban">1: Штурм кварталов</option>
+            <option value="drone_ambush" id="opt-ab-drone">2: Рой дронов и мины</option>
+            <option value="armor_spearhead" id="opt-ab-armor">3: Броневой клин</option>
+          </select>
+        </div>
+        <button class="btn btn-sm btn-vanguard-auto hidden" id="btn-deploy-vanguard" type="button" aria-hidden="true"></button>
+        <button class="btn btn-sm btn-supply-follow hidden" id="btn-supply-follow" type="button" aria-hidden="true"></button>
+        <button class="btn btn-sm hidden" id="btn-gfx-mode" type="button"></button>
+        <div class="cmd-group end-turn-wrap">
+          <button class="btn btn-sm hud-pro-only hidden" id="btn-undo-step" type="button" disabled aria-hidden="true"></button>
+          <button class="btn btn-sm btn-danger" id="btn-end-turn" type="button"></button>
+          <span class="end-turn-nudge hidden" id="end-turn-nudge"></span>
+        </div>
+        <div class="cmd-spacer"></div>
+        <div class="cmd-group cmd-right-group">
+          <button class="btn btn-sm btn-audio-header" id="btn-audio-mode" type="button">🔊 Звук</button>
+          <div class="cmd-more-wrap">
+            <button class="btn btn-sm btn-more-settings" id="btn-more-settings" type="button">⚙ Опции</button>
+            <div class="cmd-more-panel" id="cmd-more-panel">
+              <div class="hud-opt-sec">
+                <div class="hud-opt-row">
+                  <label for="hud-master-vol" id="hud-vol-master-lbl">Звук</label>
+                  <input type="range" id="hud-master-vol" min="0" max="100" value="85">
+                </div>
+                <div class="hud-opt-row">
+                  <label for="hud-radio-vol" id="hud-vol-radio-lbl">Рация</label>
+                  <input type="range" id="hud-radio-vol" min="0" max="100" value="90">
+                </div>
+                <button class="btn btn-sm" id="btn-mute" type="button"></button>
+              </div>
+              <button class="btn btn-sm btn-cyan" id="btn-lang" type="button"></button>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="btn-menu" type="button"></button>
+        </div>
+      </header>
+
+      <div id="game-body">
+        <!-- Left HQ Support Strip (Field HQ "Castle" 1/1 Order Slot + Finite Supply Budget) -->
+        <aside id="hq-strip">
+          <div class="hq-title" id="hq-title"></div>
+          <div class="hq-castle-card" id="hq-castle-card">
+            <div class="hq-slot-pill ready" id="hq-slot-pill"></div>
+            <div class="hq-budget-row">
+              <span id="hq-budget-label"></span>
+              <strong id="hq-budget-val"></strong>
+            </div>
+            <div class="hq-budget-bar"><div class="hq-budget-fill" id="hq-budget-fill"></div></div>
+          </div>
+          <button class="hq-btn" id="hq-btn-hq_satellite" type="button"></button>
+          <button class="hq-btn" id="hq-btn-hq_artillery" type="button"></button>
+          <button class="hq-btn" id="hq-btn-hq_missile" type="button"></button>
+        </aside>
+
+        <!-- Center Isometric / 3D Canvas Viewport -->
+        <main id="cv-wrap">
+          <canvas id="game-canvas-3d" class="hidden"></canvas>
+          <canvas id="game-canvas"></canvas>
+          <div id="squad-cam-vignette" class="squad-cam-vignette" aria-hidden="true"></div>
+          <aside id="assault-weapon-dock" class="assault-weapon-dock hidden" role="toolbar" aria-label="Assault Loadout"></aside>
+          <div id="cam3d-bar" class="hidden" aria-hidden="true">
+            <button class="btn btn-sm hidden" id="btn-cam3d-left" type="button" title="Q">⟲ Q</button>
+            <button class="btn btn-sm hidden" id="btn-cam3d-right" type="button" title="E">⟳ E</button>
+            <button class="btn btn-sm btn-cyan hidden" id="btn-cam3d-tilt" type="button"></button>
+            <button class="btn btn-sm btn-amber hidden" id="btn-cam3d-squad" type="button" title="F"></button>
+            <span class="cam3d-hint hidden" id="cam3d-hint"></span>
+          </div>
+          <div id="map-corner-cam" class="map-corner-cam" role="toolbar" aria-label="Map Camera">
+            <button class="map-cam-ico-btn" id="btn-zoom-in" type="button" title="+">+</button>
+            <button class="map-cam-ico-btn" id="btn-zoom-out" type="button" title="-">−</button>
+            <button class="map-cam-ico-btn" id="btn-cam3d-reset" type="button" title="Сброс камеры [C]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
+              <span class="map-cam-hk">C</span>
+            </button>
+            <button class="map-cam-ico-btn map-cam-squad-btn" id="btn-squad-cam" type="button" aria-pressed="false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              <span class="map-cam-lbl" id="btn-squad-cam-lbl"></span>
+              <span class="map-cam-hk">V</span>
+            </button>
+            <button class="map-cam-ico-btn map-cam-immersion-btn" id="btn-immersion-cam" type="button" aria-pressed="false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+              <span class="map-cam-lbl" id="btn-immersion-cam-lbl"></span>
+            </button>
+            <button class="hidden" id="btn-cam-center" type="button" aria-hidden="true">C</button>
+          </div>
+          <div id="hq-radio-dispatch" class="hq-radio-dispatch hidden" role="status" aria-live="polite">
+            <span class="hq-rd-dot" aria-hidden="true"></span>
+            <span class="hq-rd-text" id="hq-radio-dispatch-text"></span>
+          </div>
+          <div id="op-stage-pill" class="hidden" role="status">
+            <span class="osp-tag" id="op-stage-tag"></span>
+            <span class="osp-sub" id="op-stage-sub"></span>
+          </div>
+          <div id="turn1-onboarding" class="turn1-onboarding hidden" role="status" aria-live="polite">
+            <div class="onb-body">
+              <div class="onb-head">
+                <span class="onb-step-pill" id="onb-step-pill">1/4</span>
+                <span class="onb-title" id="onb-title"></span>
+              </div>
+              <div class="onb-action" id="onb-action"></div>
+            </div>
+            <button type="button" class="onb-skip-btn" id="btn-onboarding-skip"></button>
+          </div>
+          <div id="victory-progress-pill" class="hidden" role="status" aria-live="polite">
+            <button type="button" class="vp-diff-tag" id="vp-diff-tag"></button>
+            <span class="hud-combat-diff-badge" id="hud-combat-diff-badge" data-combat-diff="standard"></span>
+            <span class="vp-stage" id="vp-stage"></span>
+            <div class="vp-bar"><div class="vp-bar-fill" id="vp-bar-fill"></div></div>
+            <span class="vp-pct" id="vp-pct">0%</span>
+            <span class="vp-detail" id="vp-detail"></span>
+          </div>
+          <div id="hud-secobj-strip" class="hud-secobj-strip hidden" role="status" aria-live="polite">
+            <span class="hud-secobj-kicker" id="hud-secobj-lbl"></span>
+            <span class="hud-secobj-name" id="hud-secobj-name"></span>
+            <span class="hud-secobj-status" id="hud-secobj-status"></span>
+          </div>
+          <div id="turn-sequence-bar" class="hidden" role="navigation"></div>
+          <div id="enemy-turn-banner" class="hidden" role="alert"></div>
+          <div id="autobattle-hud-pill" class="hidden" role="status">
+            <div class="ab-hud-row">
+              <span class="ab-hud-dot" aria-hidden="true"></span>
+              <span class="ab-hud-status" id="ab-hud-status"></span>
+            </div>
+            <div class="ab-hud-controls">
+              <button class="btn btn-xs" id="ab-btn-pause" type="button"></button>
+              <button class="btn btn-xs ab-spd-btn" id="ab-btn-spd-05" data-spd="0.5" type="button">0.5x</button>
+              <button class="btn btn-xs ab-spd-btn active" id="ab-btn-spd-1" data-spd="1" type="button">1x</button>
+              <button class="btn btn-xs ab-spd-btn" id="ab-btn-spd-2" data-spd="2" type="button">2x</button>
+              <button class="btn btn-xs ab-spd-btn" id="ab-btn-spd-4" data-spd="4" type="button">4x</button>
+              <button class="btn btn-xs" id="ab-btn-cycle-doc" type="button"></button>
+              <button class="btn btn-xs btn-amber" id="ab-btn-takeover" type="button"></button>
+            </div>
+          </div>
+          <div id="turn-rhythm-bar" class="hidden"></div>
+          <div id="tile-telemetry" class="hidden"></div>
+          <div id="click-feedback-toast" class="hidden" role="status">
+            <div class="cft-title" id="cft-title"></div>
+            <div class="cft-advice" id="cft-advice"></div>
+          </div>
+          <div id="hover-warn-pill" class="hidden"></div>
+          <div id="guide-banner" class="hidden">
+            <span class="guide-dot"></span>
+            <div class="guide-body">
+              <div class="guide-move-line">
+                <span class="guide-lbl" id="guide-move-label"></span>
+                <span id="guide-move-text"></span>
+              </div>
+              <div class="guide-why-line">
+                <span class="guide-why-lbl" id="guide-why-label"></span>
+                <span id="guide-why-text"></span>
+              </div>
+            </div>
+            <button class="btn btn-sm btn-exec-advice hidden" id="guide-exec-btn" type="button"></button>
+            <button class="btn btn-sm btn-primary" id="guide-focus-btn" type="button"></button>
+            <button class="guide-close-btn" id="guide-close-btn" type="button" aria-label="Закрыть">✕</button>
+          </div>
+          <div id="intel-popover" class="hidden">
+            <div class="intel-pop-head">
+              <span id="intel-pop-title"></span>
+              <button class="pip-close-btn" id="intel-pop-close" type="button">×</button>
+            </div>
+            <div class="intel-pop-src" id="intel-pop-src"></div>
+            <button class="btn btn-sm btn-cyan" id="intel-pop-recon-btn" type="button"></button>
+          </div>
+          <div id="mode-banner" class="hidden">
+            <span id="mode-banner-text"></span>
+            <button class="btn btn-sm btn-danger" id="btn-cancel-mode" type="button"></button>
+          </div>
+          <div id="phase-announce">
+            <div class="pa-title" id="pa-title"></div>
+            <div class="pa-sub" id="pa-sub"></div>
+          </div>
+          <div id="turn-summary" class="hidden">
+            <h4 id="ts-title"></h4>
+            <ul id="ts-list"></ul>
+          </div>
+          <div id="pip-cam-wrap" class="hidden">
+            <div class="pip-header">
+              <span class="pip-rec-dot"></span>
+              <span id="pip-title">FPV FEED</span>
+              <button class="pip-close-btn" id="pip-close-btn" type="button" title="Tab">×</button>
+            </div>
+            <canvas id="pip-canvas" width="280" height="168"></canvas>
+            <div class="pip-sub" id="pip-sub"></div>
+          </div>
+          <div id="demo3d-pip-wrap" class="demo3d-pip-wrap hidden" role="region" aria-label="3D Shot Cam">
+            <div class="demo3d-pip-head">
+              <span class="demo3d-pip-dot" aria-hidden="true"></span>
+              <span class="demo3d-pip-title" id="demo3d-pip-title">3D CAM</span>
+              <span class="demo3d-pip-badge" id="demo3d-pip-badge">3D ЭФИР</span>
+              <span class="demo3d-pip-skip" id="demo3d-pip-skip">Space / Esc / Клик</span>
+            </div>
+            <div class="demo3d-pip-stage">
+              <canvas id="demo3d-pip-canvas"></canvas>
+              <canvas id="demo3d-pip-optic"></canvas>
+            </div>
+            <div class="demo3d-pip-progress" aria-hidden="true">
+              <div class="demo3d-pip-progress-fill" id="demo3d-pip-progress-fill"></div>
+            </div>
+          </div>
+          <div class="fpv3d-controls hidden" id="fpv3d-controls">
+            <button class="btn-skip-fpv3d" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
+          </div>
+          <div id="radio-comms-banner" class="hidden" role="status" aria-live="polite">
+            <span class="rc-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="rc-callsign" id="radio-comms-callsign">ЭФИР</span>
+            <span class="rc-text" id="radio-comms-text"></span>
+          </div>
+          <button class="btn-skip-flyover hidden" id="btn-skip-flyover" type="button">Пробел — пропустить</button>
+          <div id="praise-toast" class="hidden" role="status" aria-live="polite">
+            <span class="praise-ico" id="praise-ico">✨</span>
+            <span class="praise-txt" id="praise-txt"></span>
+          </div>
+          <div id="cinema-demo-curtain" aria-hidden="true"></div>
+          <div id="cinema-scene-pill" class="hidden" aria-live="polite">
+            <span class="csp-num" id="cinema-scene-num">1/5</span>
+            <span class="csp-label" id="cinema-scene-label"></span>
+          </div>
+          <div id="cinema-demo-bar" class="hidden">
+            <div class="demo-bar-left">
+              <span class="demo-live-badge" id="demo-badge">● КИНО-ДЕМО В УЛЬТРА 3D</span>
+              <span class="demo-caption" id="demo-caption"></span>
+            </div>
+            <div class="demo-bar-actions">
+              <button class="btn btn-sm btn-audio-header" id="btn-demo-audio-mode" type="button">🔊 Звук / Рация: Все</button>
+              <button class="btn btn-demo-takeover" id="btn-demo-takeover" type="button"></button>
+              <button class="btn btn-sm" id="btn-demo-exit" type="button"></button>
+            </div>
+          </div>
+          <div id="impact-cutaway-wrap" class="hidden" role="status" aria-live="polite">
+            <div class="ic-header">
+              <span class="ic-dot"></span>
+              <span id="impact-cutaway-title">2.5D ARMOR BREACH</span>
+              <span class="ic-skip" id="impact-cutaway-skip">SPACE / CLICK</span>
+            </div>
+            <canvas id="impact-cutaway-canvas" width="490" height="204"></canvas>
+          </div>
+          <div id="center-ability-bar" class="center-ability-bar hidden" role="toolbar" aria-label="Squad Abilities"></div>
+          <div id="initiative-strip" class="initiative-strip hidden" role="navigation" aria-label="5-Tact Conveyor"></div>
+          <div id="hint-bar">
+            <span class="hint-dot"></span>
+            <span id="hint-text"></span>
+          </div>
+        </main>
+
+        <!-- Right Tactical Forces Sidebar (Dual Roster on top + Compact ⓘ ТТХ footer) -->
+        <aside id="sidebar">
+          <div class="sb-sec sb-sec-forces" id="sb-player-sec">
+            <h3><span id="sb-player-title"></span><span class="tag tag-green" id="sb-player-count">0</span></h3>
+            <div class="roster-col-head" id="player-roster-head" aria-hidden="true">
+              <span class="roster-col-name"></span>
+              <span class="roster-col-hp"></span>
+              <span class="roster-col-ap" id="roster-col-ap">ОД</span>
+            </div>
+            <div id="player-roster" class="roster-list"></div>
+          </div>
+          <div class="sb-sec sb-sec-enemies" id="sb-enemy-sec">
+            <h3><span id="sb-enemy-title"></span><span class="tag tag-red" id="sb-enemy-count">0</span></h3>
+            <div id="enemy-roster" class="roster-list"></div>
+          </div>
+          <div class="sb-sec sb-sec-inspector sb-sec-ttx" id="sb-insp-sec">
+            <h3 id="sb-insp-title" class="hidden"></h3>
+            <div id="unit-inspector" class="inspector-card compact-ttx-card"></div>
+            <div id="ttx-drawer" class="ttx-drawer hidden" role="region" aria-label="Unit Specs"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ═══ COMBAT PREVIEW MODAL ═══ -->
+    <section id="combat-preview" class="modal-backdrop hidden">
+      <div class="terminal-panel cp-box">
+        <div class="panel-header">
+          <h2 id="cp-title"></h2>
+        </div>
+        <div class="cp-matchup">
+          <div class="cp-side">
+            <canvas class="uc-preview" id="cp-att-canvas" width="56" height="44"></canvas>
+            <span id="cp-att-name"></span>
+          </div>
+          <div class="cp-arrow">=&gt;</div>
+          <div class="cp-side">
+            <canvas class="uc-preview" id="cp-def-canvas" width="56" height="44"></canvas>
+            <span id="cp-def-name"></span>
+          </div>
+        </div>
+        <div class="cp-details" id="cp-details"></div>
+        <div class="cp-warn hidden" id="cp-warn"></div>
+        <div class="cp-verdict" id="cp-verdict"></div>
+        <div class="modal-actions">
+          <button class="btn" id="cp-cancel-btn" type="button"></button>
+          <button class="btn btn-danger" id="cp-attack-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ TUTORIAL MODAL ═══ -->
+    <section id="tutorial-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel" style="max-width: 540px;">
+        <div class="panel-header">
+          <h2 id="tut-title"></h2>
+        </div>
+        <p class="brief-desc" id="tut-intro"></p>
+        <div class="tut-list" id="tut-list"></div>
+        <div class="brief-block tips" id="tut-rule"></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" id="tut-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ BUDGET GUARD MODAL ═══ -->
+    <section id="budget-warn-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel" style="max-width: 480px;">
+        <div class="panel-header">
+          <h2 id="bw-title"></h2>
+        </div>
+        <p class="brief-desc" id="bw-body"></p>
+        <div class="modal-actions">
+          <button class="btn" id="bw-back-btn" type="button"></button>
+          <button class="btn btn-amber" id="bw-asis-btn" type="button"></button>
+          <button class="btn btn-primary" id="bw-autofill-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ PRE-BATTLE OPS STAFF BRIEFING CARD (RC3.6) ═══ -->
+    <section id="ops-brief-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel ops-box">
+        <div class="panel-header ops-head">
+          <div>
+            <div class="ops-kicker" id="ops-kicker"></div>
+            <h2 id="ops-title"></h2>
+          </div>
+          <span class="tag tag-amber" id="ops-badge"></span>
+        </div>
+        <div class="ops-grid">
+          <div class="ops-card ops-full ops-obj-hero">
+            <div class="ops-lbl" id="ops-obj-lbl"></div>
+            <div class="ops-val ops-obj-text" id="ops-obj-val"></div>
+          </div>
+          <div class="ops-card ops-full ops-diff-card" id="ops-diff-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-diff-lbl">СЛОЖНОСТЬ ОПЕРАЦИИ</div>
+            </div>
+            <div class="opdiff-grid" id="ops-diff-bar" role="radiogroup" aria-label="Operation Difficulty">
+              <button type="button" class="opdiff-card active" id="ops-diff-advantage" data-opdiff="advantage"></button>
+              <button type="button" class="opdiff-card" id="ops-diff-parity" data-opdiff="parity"></button>
+              <button type="button" class="opdiff-card" id="ops-diff-minority" data-opdiff="minority"></button>
+            </div>
+          </div>
+          <div class="ops-card ops-full ops-cdiff-card" id="ops-cdiff-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-cdiff-lbl"></div>
+              <span class="ops-cdiff-desc" id="ops-cdiff-desc"></span>
+            </div>
+            <div class="cdiff-seg cdiff-seg-wide" id="ops-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
+              <button type="button" class="cdiff-btn active" id="ops-cdiff-standard" data-combat-diff="standard"></button>
+              <button type="button" class="cdiff-btn" id="ops-cdiff-veteran" data-combat-diff="veteran"></button>
+              <button type="button" class="cdiff-btn" id="ops-cdiff-hardcore" data-combat-diff="hardcore"></button>
+            </div>
+          </div>
+          <div class="ops-card ops-full ops-secobj-card" id="ops-secobj-card">
+            <div class="ops-diff-head">
+              <div class="ops-lbl" id="ops-secobj-lbl"></div>
+              <span class="ops-cdiff-desc" id="ops-secobj-desc"></span>
+            </div>
+            <div class="secobj-seg" id="ops-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
+              <button type="button" class="secobj-btn active" id="ops-secobj-no_losses" data-secobj="no_losses"></button>
+              <button type="button" class="secobj-btn" id="ops-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
+              <button type="button" class="secobj-btn" id="ops-secobj-clean_sweep" data-secobj="clean_sweep"></button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions ops-actions">
+          <button class="btn btn-primary ops-start-btn" id="ops-start-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ GAME OVER / STAFF AAR MODAL ═══ -->
+    <section id="gameover-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel aar-box">
+        <div class="panel-header aar-header">
+          <div>
+            <div class="aar-kicker" id="aar-kicker"></div>
+            <h2 id="go-title" style="font-size: 22px;"></h2>
+          </div>
+          <div class="aar-head-badges">
+            <span class="hud-combat-diff-badge aar-diff-badge" id="aar-diff-badge" data-combat-diff="standard"></span>
+            <span class="tag tag-amber" id="go-turns"></span>
+          </div>
+        </div>
+        <div class="brief-block aar-stats" id="go-stats"></div>
+        <div class="aar-secobj-row hidden" id="aar-secobj-row">
+          <span class="aar-secobj-kicker" id="aar-secobj-lbl"></span>
+          <span class="aar-secobj-name" id="aar-secobj-name"></span>
+          <span class="aar-secobj-status" id="aar-secobj-status"></span>
+        </div>
+        <div class="aar-grid aar-grid-minimal">
+          <div class="aar-mvp-card">
+            <div class="aar-sec-lbl" id="aar-mvp-lbl"></div>
+            <div class="aar-mvp-head">
+              <canvas id="aar-mvp-canvas" width="112" height="92"></canvas>
+              <div class="aar-mvp-meta">
+                <div class="aar-mvp-name" id="aar-mvp-name"></div>
+                <div class="aar-mvp-rank" id="aar-mvp-rank"></div>
+                <div class="aar-mvp-stat" id="aar-mvp-stat"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions" style="justify-content: center; gap: 10px; flex-wrap: wrap;">
+          <button class="btn btn-primary hidden" id="go-next-lesson-btn" type="button"></button>
+          <button class="btn btn-primary" id="go-replay-btn" type="button"></button>
+          <button class="btn" id="go-menu-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ ACHIEVEMENTS MODAL (VK PLAY / LOCAL) ═══ -->
+    <section id="achievements-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
+      <div class="terminal-panel ach-box">
+        <div class="panel-header ach-head">
+          <div class="ach-head-left">
+            <h2 id="ach-modal-title"></h2>
+            <span class="tag tag-amber" id="ach-modal-progress">0/7</span>
+          </div>
+          <button class="btn btn-sm btn-primary" id="ach-close-top" type="button">×</button>
+        </div>
+        <div class="ach-list" id="ach-list"></div>
+      </div>
+    </section>
+
+    <!-- ═══ NON-BLOCKING ACHIEVEMENT UNLOCK TOAST ═══ -->
+    <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
+      <div class="ach-toast-ico" id="ach-toast-icon" aria-hidden="true">★</div>
+      <div class="ach-toast-body">
+        <div class="ach-toast-kicker" id="ach-toast-kicker"></div>
+        <div class="ach-toast-title" id="ach-toast-title"></div>
+        <div class="ach-toast-desc" id="ach-toast-desc"></div>
+      </div>
+    </div>
+
+    <!-- ═══ 30-SECOND VISUAL CHEAT SHEET MODAL (NO RESET) ═══ -->
+    <section id="cheatsheet-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel cheat-box">
+        <div class="panel-header cheat-head">
+          <div>
+            <h2 id="cheat-title"></h2>
+            <div class="cheat-sub" id="cheat-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="cheat-close-top" type="button">×</button>
+        </div>
+        <div class="cheat-grid">
+          <article class="cheat-card">
+            <h3 id="cheat-c1-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-1" width="320" height="128"></canvas>
+            <p id="cheat-c1-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c2-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-2" width="320" height="128"></canvas>
+            <p id="cheat-c2-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c3-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-3" width="320" height="128"></canvas>
+            <p id="cheat-c3-body"></p>
+          </article>
+          <article class="cheat-card">
+            <h3 id="cheat-c4-title"></h3>
+            <canvas class="cheat-canvas" id="cheat-cv-4" width="320" height="128"></canvas>
+            <p id="cheat-c4-body"></p>
+          </article>
+        </div>
+        <div class="cheat-gloss-wrap">
+          <div class="cheat-gloss-head">
+            <strong id="cheat-gloss-title"></strong>
+            <span id="cheat-gloss-sub"></span>
+          </div>
+          <div class="cheat-gloss-grid" id="cheat-gloss-grid"></div>
+        </div>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="cheat-close-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SPRINT 7: INTERACTIVE 3D HANGAR & ARMOR X-RAY MODAL (NO RESET) ═══ -->
+    <section id="hangar3d-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel h3d-shell">
+        <div class="panel-header h3d-header">
+          <div>
+            <h2 id="h3d-title">3D-АНГАР И РЕНТГЕН БРОНИ</h2>
+            <div class="h3d-sub" id="h3d-sub"></div>
+          </div>
+          <div class="h3d-head-btns">
+            <button class="btn btn-sm btn-cyan" id="h3d-faction-btn" type="button"></button>
+            <button class="btn btn-sm" id="h3d-flir-btn" type="button"></button>
+            <button class="btn btn-sm active-toggle" id="h3d-xray-btn" type="button"></button>
+            <button class="btn btn-sm btn-primary" id="h3d-close-top" type="button">×</button>
+          </div>
+        </div>
+
+        <div class="h3d-body">
+          <!-- Left 26-Unit Selector Strip -->
+          <aside class="h3d-left">
+            <div class="h3d-unit-list" id="h3d-unit-list"></div>
+          </aside>
+
+          <!-- Center Live 3D WebGL Turntable Stage -->
+          <div class="h3d-stage-col">
+            <div class="h3d-viewport">
+              <canvas id="hangar3d-canvas" width="760" height="440"></canvas>
+              <div id="hangar3d-pins" class="h3d-pins"></div>
+              <div class="h3d-vp-overlay-top">
+                <div class="h3d-unit-title" id="h3d-unit-title"></div>
+                <div class="h3d-vp-tools">
+                  <button class="btn btn-sm" id="h3d-spin-btn" type="button" title="360°">⏸</button>
+                  <button class="btn btn-sm" id="h3d-zoom-in" type="button">+</button>
+                  <button class="btn btn-sm" id="h3d-zoom-out" type="button">−</button>
+                </div>
+              </div>
+              <div class="h3d-orbit-hint" id="h3d-hint-orbit"></div>
+            </div>
+
+            <!-- Live 3D Firing Range Strip -->
+            <div class="h3d-range-box">
+              <div class="h3d-range-head">
+                <strong id="h3d-range-title"></strong>
+                <div class="h3d-range-toggles">
+                  <button class="btn btn-sm" id="h3d-ew-toggle-btn" type="button"></button>
+                  <button class="btn btn-sm" id="h3d-reset-dmg-btn" type="button"></button>
+                </div>
+              </div>
+              <div class="h3d-range-actions">
+                <button class="btn btn-sm btn-amber" id="h3d-fire-tank" type="button"></button>
+                <button class="btn btn-sm btn-amber" id="h3d-fire-atgm" type="button"></button>
+                <button class="btn btn-sm btn-danger" id="h3d-fire-mortar" type="button"></button>
+                <button class="btn btn-sm btn-danger" id="h3d-fire-radio" type="button"></button>
+                <button class="btn btn-sm btn-cyan" id="h3d-fire-fiber" type="button"></button>
+              </div>
+              <div class="h3d-range-banner tone-neutral" id="h3d-range-banner">
+                <div class="h3d-rb-result" id="h3d-rb-result"></div>
+                <div class="h3d-rb-tip" id="h3d-rb-tip"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Armor X-Ray & Who-Beats-Whom Inspector -->
+          <aside class="h3d-right">
+            <p class="h3d-unit-desc" id="h3d-unit-desc"></p>
+            <div class="h3d-stats" id="h3d-stats"></div>
+            <div class="h3d-matchup" id="h3d-matchup"></div>
+
+            <div class="h3d-xray-box">
+              <div class="h3d-sec-head" id="h3d-xray-title"></div>
+              <div class="h3d-sector-list" id="h3d-sector-list"></div>
+              <div class="h3d-xray-detail">
+                <strong id="h3d-xray-detail-title"></strong>
+                <p id="h3d-xray-detail-body"></p>
+              </div>
+            </div>
+
+            <div class="h3d-footer-act">
+              <button class="btn menu-cta-gold h3d-action-btn" id="h3d-action-btn" type="button"></button>
+              <button class="btn btn-sm" id="h3d-close-btn" type="button"></button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SPRINT 8: TACTICAL TRAINER (8 MICRO-PUZZLES IN 1 TURN) ═══ -->
+    <section id="puzzles-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel pz-shell">
+        <div class="panel-header pz-header">
+          <div>
+            <h2 id="pz-title">ТАКТИЧЕСКИЙ ТРЕНАЖЁР: 8 МИКРО-ЗАДАЧ</h2>
+            <div class="pz-sub" id="pz-sub"></div>
+          </div>
+          <div class="pz-head-acts">
+            <button class="btn btn-sm btn-cyan" id="pz-flir-btn" type="button"></button>
+            <button class="btn btn-sm btn-amber" id="pz-hint-btn" type="button"></button>
+            <button class="btn btn-sm" id="pz-reset-btn" type="button"></button>
+            <button class="btn btn-sm btn-primary" id="pz-close-top" type="button">×</button>
+          </div>
+        </div>
+
+        <div class="pz-body">
+          <aside class="pz-left">
+            <div class="pz-list" id="pz-list"></div>
+          </aside>
+          <div class="pz-main">
+            <div class="pz-brief">
+              <strong id="pz-cur-title"></strong>
+              <p id="pz-cur-desc"></p>
+            </div>
+            <div class="pz-board-wrap" id="pz-board-wrap">
+              <canvas id="puzzle-canvas" width="760" height="390"></canvas>
+            </div>
+            <div class="pz-army-wrap hidden" id="pz-army-wrap"></div>
+            <div class="pz-feedback tone-neutral" id="pz-feedback"></div>
+            <div class="pz-footer">
+              <button class="btn" id="pz-close-btn" type="button"></button>
+              <button class="btn btn-cyan" id="pz-next-btn" type="button"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ SPRINT 9: COMMANDER PROFILE / CAREER PATH & MEDALS MODAL ═══ -->
+    <section id="career-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel cr-shell">
+        <div class="panel-header cr-header">
+          <div>
+            <h2 id="cr-title">ПРОФИЛЬ КОМАНДИРА И БОЕВОЙ ПУТЬ</h2>
+            <div class="cr-sub" id="cr-sub"></div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="cr-close-top" type="button">×</button>
+        </div>
+
+        <div class="cr-rank-card">
+          <div class="cr-crest" id="cr-crest">I</div>
+          <div class="cr-rank-meta">
+            <div class="cr-rank-name" id="cr-rank-name"></div>
+            <div class="cr-rank-next" id="cr-rank-next"></div>
+            <div class="cr-bar"><div class="cr-bar-fill" id="cr-bar-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="cr-kpi-grid" id="cr-kpi-grid"></div>
+
+        <div class="cr-sec-title" id="cr-medals-title"></div>
+        <div class="cr-medals-grid" id="cr-medals-grid"></div>
+
+        <div class="modal-actions" style="justify-content: center; margin-top: 12px;">
+          <button class="btn btn-cyan" id="cr-open-hangar-btn" type="button"></button>
+          <button class="btn btn-olive" id="cr-open-puzzles-btn" type="button"></button>
+          <button class="btn btn-primary" id="cr-close-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ END-TURN IDLE SQUAD SAFETY GUARD MODAL ═══ -->
+    <section id="endturn-guard-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel guard-box">
+        <div class="panel-header">
+          <h2 id="guard-title"></h2>
+        </div>
+        <p class="brief-desc" id="guard-body"></p>
+        <div class="modal-actions" style="justify-content: center;">
+          <button class="btn btn-primary" id="guard-show-btn" type="button"></button>
+          <button class="btn btn-danger" id="guard-end-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ NEWBIE SAFETY GUARD MODAL (Before Free Battle / Hard Missions without Lesson 1) ═══ -->
+    <section id="newbie-guard-modal" class="modal-backdrop hidden">
+      <div class="terminal-panel newbie-guard-box">
+        <div class="panel-header">
+          <h2 id="ng-title"></h2>
+        </div>
+        <p class="brief-desc ng-body" id="ng-body"></p>
+        <div class="modal-actions ng-actions">
+          <button class="btn menu-primary-cta ng-train-btn" id="ng-train-btn" type="button"></button>
+          <button class="btn btn-title-quiet ng-proceed-btn" id="ng-proceed-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ COMMANDER TACTICAL BRIEFING TABLET (BLOCK 1) ═══ -->
+    <section id="battle-guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bguide-title">
+      <div class="terminal-panel bguide-shell">
+        <div class="panel-header bguide-head">
+          <div class="bguide-head-left">
+            <span class="bguide-emblem" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
+            </span>
+            <div>
+              <h2 id="bguide-title">ТАКТИЧЕСКИЙ ПЛАНШЕТ КОМАНДИРА</h2>
+              <div class="bguide-sub" id="bguide-sub"></div>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="bguide-close-top" type="button" aria-label="Close">×</button>
+        </div>
+
+        <div class="bguide-body" id="bguide-body"></div>
+
+        <div class="bguide-footer bguide-footer-single">
+          <button class="btn btn-primary bguide-go-btn" id="bguide-battle-btn" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ LIVE PLAIN-LANGUAGE GLOSSARY TOOLTIP ═══ -->
+    <div id="gloss-tooltip" class="hidden" role="tooltip">
+      <div class="gt-title" id="gt-title"></div>
+      <div class="gt-desc" id="gt-desc"></div>
+    </div>
+
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

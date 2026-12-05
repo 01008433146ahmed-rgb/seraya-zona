@@ -1,0 +1,694 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Procedural PBR Texture & Normal Map Generator
+// Generates 1024x1024 PBR Albedo + Normal/Roughness Atlases (4x 512x512 tiles:
+// Rolled Armor Steel, Concrete/Brick Facades, Wet Asphalt, Donbas Soil/Grass),
+// 512x512 Alpha-Cutout Foliage Branch Atlas, and 512x512 GPU VFX Sprite Atlas.
+// ZERO external files/CDNs, ZERO getImageData/putImageData/ctx.filter/shadowBlur!
+// ═══════════════════════════════════════════════════════════════════════════
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function clampByte(v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+}
+
+// Fast seamless tileable 2D value noise (integer hash, exact periodicity `period`)
+function hash2(ix, iy, seed) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function tileNoise(u, v, period, seed) {
+  const x = u * period;
+  const y = v * period;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const x0 = ((ix % period) + period) % period;
+  const x1 = (x0 + 1) % period;
+  const y0 = ((iy % period) + period) % period;
+  const y1 = (y0 + 1) % period;
+  const a = hash2(x0, y0, seed);
+  const b = hash2(x1, y0, seed);
+  const c = hash2(x0, y1, seed);
+  const d = hash2(x1, y1, seed);
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+}
+
+function tileFbm(u, v, basePeriod, octaves, seed) {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let per = basePeriod;
+  for (let o = 0; o < octaves; o++) {
+    sum += tileNoise(u, v, per, seed + o * 31) * amp;
+    norm += amp;
+    amp *= 0.5;
+    per *= 2;
+  }
+  return sum / norm;
+}
+
+/**
+ * Convert a 512x512 scalar heightfield + roughness array into Sobel tangent-space Normal + Roughness RGBA.
+ */
+function bakeNormalTile512(tileSize, heightArr, roughArr, strength) {
+  const out = new Uint8Array(tileSize * tileSize * 4);
+  const mask = tileSize - 1;
+  for (let y = 0; y < tileSize; y++) {
+    const ym = (y - 1) & mask;
+    const yp = (y + 1) & mask;
+    const rowC = y * tileSize;
+    const rowM = ym * tileSize;
+    const rowP = yp * tileSize;
+    for (let x = 0; x < tileSize; x++) {
+      const xm = (x - 1) & mask;
+      const xp = (x + 1) & mask;
+      const hL = heightArr[rowC + xm];
+      const hR = heightArr[rowC + xp];
+      const hU = heightArr[rowM + x];
+      const hD = heightArr[rowP + x];
+      const hLU = heightArr[rowM + xm];
+      const hRU = heightArr[rowM + xp];
+      const hLD = heightArr[rowP + xm];
+      const hRD = heightArr[rowP + xp];
+
+      const dx = ((hRU + 2 * hR + hRD) - (hLU + 2 * hL + hLD)) * strength;
+      const dy = ((hLD + 2 * hD + hRD) - (hLU + 2 * hU + hRU)) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const inv = 1.0 / Math.hypot(nx, ny, nz);
+      nx *= inv;
+      ny *= inv;
+      nz *= inv;
+
+      const idx = (rowC + x) * 4;
+      out[idx]     = clampByte((nx * 0.5 + 0.5) * 255);
+      out[idx + 1] = clampByte((ny * 0.5 + 0.5) * 255);
+      out[idx + 2] = clampByte((nz * 0.5 + 0.5) * 255);
+      out[idx + 3] = clampByte(roughArr[rowC + x] * 255);
+    }
+  }
+  return out;
+}
+
+/**
+ * Generate 4 seamless 512x512 REPEAT Albedo + Normal/Roughness PBR material pairs
+ * (zero fract() mipmap seam artifacts, full hardware LINEAR_MIPMAP_LINEAR + 8x Anisotropy!):
+ *   armor    — Rolled Military Armor Steel: weld seams, bolts, paint chips, oil streaks & dust
+ *   concrete — Soviet Reinforced Concrete Panels: slab joints, cracks, shrapnel spalls & rain soot
+ *   asphalt  — Wet Frontline Asphalt: aggregate grain, tar patches, cracks & damp sheen
+ *   soil     — Raw Donbas Soil & Autumn Stubble: damp chernozem, clay clumps & dried grass
+ */
+function buildMaterialTextures512() {
+  const T = 512;
+  const hBuf = new Float32Array(T * T);
+  const rBuf = new Float32Array(T * T);
+
+  // ── 1. ROLLED ARMOR STEEL (Neutral modulated base so vertex hull camo tint shines cleanly!) ──
+  const armorAlbedo = new Uint8Array(T * T * 4);
+  for (let y = 0; y < T; y++) {
+    const v = y / T;
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      const u = x / T;
+      const fine = tileFbm(u, v, 32, 3, 101);
+      const grime = tileFbm(u, v, 8, 3, 137);
+      const streak = tileFbm(u * 2.5, v * 0.5, 12, 2, 173);
+
+      // Armor plate grid weld seams (every 128px)
+      const gx = x & 127;
+      const gy = y & 127;
+      const dSeamX = Math.min(gx, 128 - gx);
+      const dSeamY = Math.min(gy, 128 - gy);
+      const dSeam = Math.min(dSeamX, dSeamY);
+      const isWeldGroove = dSeam < 2;
+      const isWeldBead = dSeam >= 2 && dSeam <= 5;
+
+      // Recessed armor bolts near plate corners
+      const bx = Math.min(Math.abs(gx - 12), Math.abs(gx - 116));
+      const by = Math.min(Math.abs(gy - 12), Math.abs(gy - 116));
+      const bDist = Math.hypot(bx, by);
+      const isBolt = bDist < 3.6;
+
+      // Subtle chipped paint / bare steel edge wear along weld seams & scattered scratches
+      const scratchNoise = tileNoise(u, v, 64, 211);
+      const edgeWear = (dSeam < 9 && fine > 0.62) || scratchNoise > 0.965;
+      // Vertical oil / diesel grime streaks running below seams
+      const oilLeak = (gy > 4 && gy < 46 && dSeamX < 30 && streak > 0.68) ? (1 - gy / 46) * (streak - 0.68) * 2.2 : 0;
+
+      // Neutral-tinted PBR modulation centered around ~0.88 so faction olive/dark steel stays rich & dark
+      let lum = 0.84 + (fine - 0.5) * 0.18 - (grime - 0.5) * 0.16;
+      let r = lum, g = lum, b = lum * 0.98;
+      let h = 0.50 + (fine - 0.5) * 0.16;
+      let rough = 0.68 + (grime - 0.5) * 0.22;
+
+      if (isWeldGroove) {
+        r *= 0.46; g *= 0.46; b *= 0.46;
+        h = 0.18;
+        rough = 0.90;
+      } else if (isWeldBead) {
+        const ripple = Math.sin((x + y) * 0.85) * 0.08;
+        r *= 0.92; g *= 0.92; b *= 0.92;
+        h = 0.78 + ripple;
+        rough = 0.54;
+      }
+      if (isBolt) {
+        const bRim = bDist < 2.2 ? 0.92 : 0.56;
+        r *= bRim; g *= bRim; b *= bRim;
+        h = bDist < 2.2 ? 0.86 : 0.30;
+        rough = 0.42;
+      }
+      if (edgeWear) {
+        // Exposed cold gunmetal steel chip!
+        r = 1.04; g = 1.05; b = 1.08;
+        h += 0.06;
+        rough = 0.24;
+      }
+      if (oilLeak > 0.02) {
+        const k = clamp01(oilLeak);
+        r *= 1 - k * 0.52;
+        g *= 1 - k * 0.54;
+        b *= 1 - k * 0.56;
+        rough = Math.max(0.22, rough - k * 0.38); // Oily sheen!
+      }
+      // Subtle dried mud speckle
+      if (grime > 0.72) {
+        const m = (grime - 0.72) * 1.4;
+        r = r * (1 - m * 0.35) + 0.54 * m * 0.35;
+        g = g * (1 - m * 0.35) + 0.45 * m * 0.35;
+        b = b * (1 - m * 0.35) + 0.34 * m * 0.35;
+        rough = Math.min(0.96, rough + m * 0.25);
+      }
+
+      const idx = (row + x) * 4;
+      armorAlbedo[idx]     = clampByte(r * 255);
+      armorAlbedo[idx + 1] = clampByte(g * 255);
+      armorAlbedo[idx + 2] = clampByte(b * 255);
+      armorAlbedo[idx + 3] = 255;
+      hBuf[row + x] = h;
+      rBuf[row + x] = rough;
+    }
+  }
+  const armorNorm = bakeNormalTile512(T, hBuf, rBuf, 3.4);
+
+  // ── 2. CONCRETE PANELS, CRACKS, WEATHERED BRICK & WAR DAMAGE SOOT ──
+  const concreteAlbedo = new Uint8Array(T * T * 4);
+  for (let y = 0; y < T; y++) {
+    const v = y / T;
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      const u = x / T;
+      const grain = tileFbm(u, v, 32, 3, 307);
+      const stain = tileFbm(u, v, 6, 3, 353);
+      const drip = tileFbm(u * 4.0, v * 0.5, 8, 2, 389);
+
+      // Prefab Soviet concrete panel joints (128x128 grid -> 100% periodic seamless!)
+      const px = x & 127;
+      const py = y & 127;
+      const isJointX = px < 3 || px > 125;
+      const isJointY = py < 3 || py > 125 || (py >= 63 && py <= 65);
+      const isJoint = isJointX || isJointY;
+      // Subtle horizontal masonry/formwork ribbing inside concrete panels
+      const course = (y & 15) < 2 ? 0.94 : 1.0;
+
+      // Cracks & shell shrapnel pockmarks
+      const crk = Math.abs(tileFbm(u, v, 10, 3, 419) - 0.5);
+      const isCrack = crk < 0.015 && stain > 0.40;
+      const pit = tileNoise(u, v, 48, 461);
+      const isSpall = pit > 0.962;
+
+      // Damp rain streaks & scorch soot darkening below upper joints
+      const localPy = py & 63;
+      const waterStain = localPy < 22 && drip > 0.55 ? (1 - localPy / 22) * (drip - 0.55) * 1.55 : 0;
+
+      let lum = (0.86 + (grain - 0.5) * 0.26 - (stain - 0.5) * 0.22) * course;
+      let r = lum * 1.01, g = lum * 1.00, b = lum * 0.97;
+      let h = 0.54 + (grain - 0.5) * 0.26;
+      let rough = 0.86 + (grain - 0.5) * 0.14;
+
+      if (isJoint) {
+        r *= 0.42; g *= 0.42; b *= 0.43;
+        h = 0.10;
+        rough = 0.96;
+      }
+      if (isCrack) {
+        r *= 0.36; g *= 0.36; b *= 0.37;
+        h = 0.06;
+        rough = 0.98;
+      }
+      if (isSpall) {
+        r *= 0.66; g *= 0.64; b *= 0.61;
+        h = 0.22;
+        rough = 0.95;
+      }
+      if (waterStain > 0.02) {
+        const k = clamp01(waterStain);
+        r *= 1 - k * 0.50;
+        g *= 1 - k * 0.51;
+        b *= 1 - k * 0.52;
+      }
+
+      const idx = (row + x) * 4;
+      concreteAlbedo[idx]     = clampByte(r * 255);
+      concreteAlbedo[idx + 1] = clampByte(g * 255);
+      concreteAlbedo[idx + 2] = clampByte(b * 255);
+      concreteAlbedo[idx + 3] = 255;
+      hBuf[row + x] = h;
+      rBuf[row + x] = rough;
+    }
+  }
+  const concreteNorm = bakeNormalTile512(T, hBuf, rBuf, 4.4);
+
+  // ── 3. WET FRONTLINE ASPHALT — AGGREGATE, TAR PATCHES, CRACKS & DAMP SHEEN ──
+  const asphaltAlbedo = new Uint8Array(T * T * 4);
+  for (let y = 0; y < T; y++) {
+    const v = y / T;
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      const u = x / T;
+      const grit = tileFbm(u, v, 64, 3, 503);
+      const patch = tileFbm(u, v, 4, 3, 547);
+      const wet = tileFbm(u, v, 6, 3, 593);
+      const crk = Math.abs(tileFbm(u, v, 8, 3, 617) - 0.5);
+
+      let lum = 0.78 + (grit - 0.5) * 0.30;
+      let r = lum * 0.98, g = lum * 0.99, b = lum * 1.02;
+      let h = 0.52 + (grit - 0.5) * 0.34;
+      let rough = 0.78 + (grit - 0.5) * 0.16;
+
+      if (patch > 0.62) {
+        const pk = clamp01((patch - 0.62) * 4.0);
+        r *= 1 - pk * 0.28;
+        g *= 1 - pk * 0.28;
+        b *= 1 - pk * 0.26;
+        h += pk * 0.08;
+        rough -= pk * 0.16;
+      }
+      if (crk < 0.017) {
+        r *= 0.32; g *= 0.32; b *= 0.33;
+        h = 0.06;
+        rough = 0.95;
+      }
+      if (wet > 0.58) {
+        const wk = clamp01((wet - 0.58) * 3.2);
+        r *= 1 - wk * 0.22;
+        g *= 1 - wk * 0.21;
+        b *= 1 - wk * 0.18;
+        rough = Math.max(0.14, rough - wk * 0.58);
+        h = h * (1 - wk * 0.6) + 0.45 * (wk * 0.6);
+      }
+
+      const idx = (row + x) * 4;
+      asphaltAlbedo[idx]     = clampByte(r * 255);
+      asphaltAlbedo[idx + 1] = clampByte(g * 255);
+      asphaltAlbedo[idx + 2] = clampByte(b * 255);
+      asphaltAlbedo[idx + 3] = 255;
+      hBuf[row + x] = h;
+      rBuf[row + x] = rough;
+    }
+  }
+  const asphaltNorm = bakeNormalTile512(T, hBuf, rBuf, 3.8);
+
+  // ── 4. RAW DONBAS SOIL, DEAD AUTUMN STUBBLE, CLUMPS & WET CLAY ──
+  const soilAlbedo = new Uint8Array(T * T * 4);
+  for (let y = 0; y < T; y++) {
+    const v = y / T;
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      const u = x / T;
+      const clod = tileFbm(u, v, 32, 3, 701);
+      const macro = tileFbm(u, v, 6, 3, 743);
+      const stubble = tileNoise(u * 2, v * 0.5, 48, 787);
+      const pebble = tileNoise(u, v, 64, 823);
+
+      let r = 0.84, g = 0.82, b = 0.76;
+      const soilMix = clamp01((macro - 0.32) * 2.2);
+      r *= 0.74 + soilMix * 0.34;
+      g *= 0.72 + soilMix * 0.35;
+      b *= 0.68 + soilMix * 0.32;
+
+      const clodDelta = (clod - 0.5) * 0.36;
+      r += clodDelta * 0.62;
+      g += clodDelta * 0.60;
+      b += clodDelta * 0.48;
+
+      let h = 0.48 + (clod - 0.5) * 0.48 + (macro - 0.5) * 0.24;
+      let rough = 0.90 - (1 - soilMix) * 0.28;
+
+      if (stubble > 0.74 && macro > 0.42) {
+        const sk = (stubble - 0.74) * 3.2;
+        r = r * (1 - sk * 0.45) + 0.98 * sk * 0.45;
+        g = g * (1 - sk * 0.45) + 0.90 * sk * 0.45;
+        b = b * (1 - sk * 0.45) + 0.62 * sk * 0.45;
+        h += sk * 0.14;
+        rough = 0.94;
+      }
+      if (pebble > 0.96) {
+        r *= 0.85; g *= 0.84; b *= 0.82;
+        h += 0.18;
+      }
+
+      const idx = (row + x) * 4;
+      soilAlbedo[idx]     = clampByte(r * 255);
+      soilAlbedo[idx + 1] = clampByte(g * 255);
+      soilAlbedo[idx + 2] = clampByte(b * 255);
+      soilAlbedo[idx + 3] = 255;
+      hBuf[row + x] = h;
+      rBuf[row + x] = rough;
+    }
+  }
+  const soilNorm = bakeNormalTile512(T, hBuf, rBuf, 4.8);
+
+  return {
+    size: T,
+    armor: { albedo: armorAlbedo, norm: armorNorm },
+    concrete: { albedo: concreteAlbedo, norm: concreteNorm },
+    asphalt: { albedo: asphaltAlbedo, norm: asphaltNorm },
+    soil: { albedo: soilAlbedo, norm: soilNorm }
+  };
+}
+
+/**
+ * Generate 512x512 Alpha-Cutout Realistic Frontline Tree & Branch Cards Atlas (2x2 quadrants)
+ * via clean offscreen Canvas2D drawing (ZERO getImageData/putImageData/ctx.filter/shadowBlur!):
+ *   (0,0): Battered autumn Donbas poplar/birch canopy (sparse olive-brown leaf clusters & gnarled twigs)
+ *   (1,0): Scorched frontline pine boughs (muted dark pine needles & broken limbs)
+ *   (0,1): Artillery-splintered dead/burnt snag tree (dark charred branches, minimal dead leaves)
+ *   (1,1): Muddy riverbank reeds & tangled dry brushwood
+ */
+function buildFoliageAtlasCanvas() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, 512, 512);
+
+  let seed = 4242;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const drawBranch = (x0, y0, len, ang, width, depth, leafPalette, leafDensity) => {
+    const x1 = x0 + Math.cos(ang) * len;
+    const y1 = y0 + Math.sin(ang) * len;
+    ctx.strokeStyle = depth > 2 ? '#231f1b' : '#2d2822';
+    ctx.lineWidth = Math.max(1.2, width);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+
+    if (depth <= 2 && leafPalette.length > 0) {
+      const count = Math.floor(leafDensity * (3 - depth));
+      for (let i = 0; i < count; i++) {
+        const t = 0.25 + rnd() * 0.85;
+        const lx = x0 + (x1 - x0) * t + (rnd() - 0.5) * 26;
+        const ly = y0 + (y1 - y0) * t + (rnd() - 0.5) * 22;
+        const rx = 5 + rnd() * 11;
+        const ry = 3 + rnd() * 6;
+        ctx.fillStyle = leafPalette[Math.floor(rnd() * leafPalette.length)];
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (depth <= 0) return;
+    const forks = depth === 3 ? 3 : 2;
+    for (let f = 0; f < forks; f++) {
+      const spread = (f - (forks - 1) * 0.5) * (0.58 + rnd() * 0.26) + (rnd() - 0.5) * 0.22;
+      drawBranch(x1, y1, len * (0.64 + rnd() * 0.14), ang + spread, width * 0.64, depth - 1, leafPalette, leafDensity);
+    }
+  };
+
+  // Q0 (0,0): Sparse olive-brown battered deciduous frontline tree
+  ctx.save();
+  ctx.beginPath(); ctx.rect(4, 4, 248, 248); ctx.clip();
+  drawBranch(128, 250, 74, -Math.PI * 0.5, 11, 3, ['#3a3e28', '#4a462b', '#2e3322', '#5b4d30', '#25291c'], 10);
+  ctx.restore();
+
+  // Q1 (256,0): Weathered dark steppe pine / windbreak boughs
+  ctx.save();
+  ctx.beginPath(); ctx.rect(260, 4, 248, 248); ctx.clip();
+  ctx.strokeStyle = '#251e18';
+  ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.moveTo(384, 252); ctx.lineTo(384, 34); ctx.stroke();
+  const pineCols = ['#222b1e', '#2b3423', '#1c2319', '#383a27', '#2f2d20'];
+  for (let tier = 0; tier < 11; tier++) {
+    const ty = 44 + tier * 17;
+    const span = 18 + (tier / 10) * 86;
+    for (const side of [-1, 1]) {
+      const bx = 384 + side * span * (0.75 + rnd() * 0.35);
+      const by = ty + 8 + rnd() * 12;
+      ctx.strokeStyle = '#27211b';
+      ctx.lineWidth = Math.max(1.5, 4.5 - (10 - tier) * 0.25);
+      ctx.beginPath(); ctx.moveTo(384, ty); ctx.lineTo(bx, by); ctx.stroke();
+      for (let k = 0; k < 14; k++) {
+        const u = 0.15 + rnd() * 0.9;
+        const nx = 384 + (bx - 384) * u + (rnd() - 0.5) * 18;
+        const ny = ty + (by - ty) * u + (rnd() - 0.5) * 14;
+        ctx.fillStyle = pineCols[Math.floor(rnd() * pineCols.length)];
+        ctx.beginPath();
+        ctx.ellipse(nx, ny, 7 + rnd() * 9, 3 + rnd() * 4, (rnd() - 0.5) * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+
+  // Q2 (0,256): Artillery-splintered burnt snag tree (charred bare branches, dark wartime silhouette!)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(4, 260, 248, 248); ctx.clip();
+  drawBranch(128, 506, 82, -Math.PI * 0.5 + 0.08, 12, 3, ['#362d24', '#26211d'], 2);
+  ctx.restore();
+
+  // Q3 (256,256): Riverbank dry brown-olive brushwood & reeds cluster
+  ctx.save();
+  ctx.beginPath(); ctx.rect(260, 260, 248, 248); ctx.clip();
+  const reedCols = ['#4d452c', '#3c3a25', '#5e5234', '#2e2d1e', '#6a5b3b'];
+  for (let i = 0; i < 48; i++) {
+    const rx = 285 + rnd() * 198;
+    const h = 70 + rnd() * 150;
+    const bend = (rnd() - 0.5) * 48;
+    ctx.strokeStyle = reedCols[Math.floor(rnd() * reedCols.length)];
+    ctx.lineWidth = 2 + rnd() * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(rx, 508);
+    ctx.quadraticCurveTo(rx + bend * 0.5, 508 - h * 0.55, rx + bend, 508 - h);
+    ctx.stroke();
+    if (i % 4 === 0) {
+      // Cattail head
+      ctx.fillStyle = '#332419';
+      ctx.beginPath();
+      ctx.ellipse(rx + bend * 0.88, 508 - h * 0.86, 4, 11, bend * 0.008, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  return c;
+}
+
+/**
+ * Generate 512x512 RGBA Soft GPU Billboard VFX Sprite Atlas (2x2 quadrants, pure Uint8Array!):
+ *   Q0 (0,   0): Billowing oily soot smoke puff (organic ragged fBm alpha, ZERO spheres!)
+ *   Q1 (256, 0): Ragged incandescent fireball / explosion flame burst (additive)
+ *   Q2 (0, 256): Sharp star-cross muzzle flash & shock glare (additive)
+ *   Q3 (256,256): Stretched glowing ricochet spark / flying dirt clod silhouette
+ */
+function buildVfxAtlas512() {
+  const S = 512;
+  const Q = 256;
+  const data = new Uint8Array(S * S * 4);
+
+  // Q0 (0, 0): Organic Ragged Billowing Smoke Puff
+  for (let y = 0; y < Q; y++) {
+    const ny = (y / (Q - 1)) * 2 - 1;
+    for (let x = 0; x < Q; x++) {
+      const nx = (x / (Q - 1)) * 2 - 1;
+      const dist = Math.hypot(nx, ny);
+      const u = x / Q, v = y / Q;
+      const n1 = tileFbm(u, v, 5, 4, 911);
+      const n2 = tileFbm(u, v, 12, 3, 947);
+      const edge = dist + (n1 - 0.5) * 0.44 + (n2 - 0.5) * 0.18;
+      const a = clamp01(1.0 - Math.max(0, (edge - 0.20) / 0.62));
+      const softA = a * a * (3 - 2 * a);
+      // Strict circular radial alpha fadeout well before quad border so decals & puffs NEVER show square edges
+      const radFade = clamp01(1.0 - Math.max(0, (dist - 0.34) / 0.56));
+      const cleanA = softA * radFade * radFade;
+      // Subtle top-lit volumetric shading baked into the smoke sprite so puffs look 3D!
+      const shade = clamp01(0.62 - ny * 0.22 + (n1 - 0.45) * 0.42);
+      const idx = (y * S + x) * 4;
+      data[idx]     = clampByte(shade * 255);
+      data[idx + 1] = clampByte(shade * 252);
+      data[idx + 2] = clampByte(shade * 248);
+      data[idx + 3] = clampByte(cleanA * 245);
+    }
+  }
+
+  // Q1 (256, 0): Ragged Incandescent Explosion Fireball (Hot white core -> fiery orange ragged tongues)
+  for (let y = 0; y < Q; y++) {
+    const ny = (y / (Q - 1)) * 2 - 1;
+    for (let x = 0; x < Q; x++) {
+      const nx = (x / (Q - 1)) * 2 - 1;
+      const dist = Math.hypot(nx, ny);
+      const ang = Math.atan2(ny, nx);
+      const tongue = Math.sin(ang * 7 + dist * 4) * 0.12 + Math.cos(ang * 11 - dist * 6) * 0.08;
+      const turb = tileFbm(x / Q, y / Q, 7, 3, 977);
+      const d = dist + (turb - 0.5) * 0.46 + tongue;
+      const core = clamp01(1.0 - d / 0.88);
+      const a = Math.pow(core, 1.45);
+      const r = clamp01(core * 2.2);
+      const g = clamp01(Math.pow(core, 1.35) * 1.45);
+      const b = clamp01(Math.pow(core, 2.8) * 1.15);
+      const idx = (y * S + Q + x) * 4;
+      data[idx]     = clampByte(r * 255);
+      data[idx + 1] = clampByte(g * 255);
+      data[idx + 2] = clampByte(b * 255);
+      data[idx + 3] = clampByte(a * 255);
+    }
+  }
+
+  // Q2 (0, 256): Sharp Cross-Star Muzzle Flash + Powder Gas Ring
+  for (let y = 0; y < Q; y++) {
+    const ny = (y / (Q - 1)) * 2 - 1;
+    for (let x = 0; x < Q; x++) {
+      const nx = (x / (Q - 1)) * 2 - 1;
+      const dist = Math.hypot(nx, ny);
+      const core = Math.exp(-dist * dist * 16.0);
+      const rayH = Math.exp(-Math.abs(ny) * 18.0) * Math.exp(-Math.abs(nx) * 2.6);
+      const rayV = Math.exp(-Math.abs(nx) * 18.0) * Math.exp(-Math.abs(ny) * 2.6);
+      const rayD1 = Math.exp(-Math.abs(nx - ny) * 20.0) * Math.exp(-dist * 3.8) * 0.55;
+      const rayD2 = Math.exp(-Math.abs(nx + ny) * 20.0) * Math.exp(-dist * 3.8) * 0.55;
+      const ring = Math.exp(-Math.pow((dist - 0.52) * 8.5, 2)) * 0.32;
+      const inten = clamp01(core * 1.4 + rayH * 0.95 + rayV * 0.95 + rayD1 + rayD2 + ring);
+      const r = clamp01(inten * 1.35);
+      const g = clamp01(Math.pow(inten, 1.25) * 1.15);
+      const b = clamp01(Math.pow(inten, 2.2) * 0.95);
+      const idx = ((Q + y) * S + x) * 4;
+      data[idx]     = clampByte(r * 255);
+      data[idx + 1] = clampByte(g * 255);
+      data[idx + 2] = clampByte(b * 255);
+      data[idx + 3] = clampByte(inten * 255);
+    }
+  }
+
+  // Q3 (256, 256): Stretched Incandescent Spark / Tracer Streak & Dirt Clod Silhouette
+  for (let y = 0; y < Q; y++) {
+    const ny = (y / (Q - 1)) * 2 - 1;
+    for (let x = 0; x < Q; x++) {
+      const nx = (x / (Q - 1)) * 2 - 1;
+      // Sharp tapered glowing streak along X axis
+      const sx = Math.abs(nx);
+      const sy = Math.abs(ny) / Math.max(0.12, 1.0 - sx * 0.72);
+      const g = Math.exp(-sy * sy * 22.0) * clamp01(1.0 - sx * 1.04);
+      const idx = ((Q + y) * S + Q + x) * 4;
+      data[idx]     = clampByte(clamp01(g * 1.4) * 255);
+      data[idx + 1] = clampByte(clamp01(Math.pow(g, 1.15) * 1.2) * 255);
+      data[idx + 2] = clampByte(clamp01(Math.pow(g, 1.8) * 1.0) * 255);
+      data[idx + 3] = clampByte(clamp01(g * 1.15) * 255);
+    }
+  }
+
+  return { size: S, data };
+}
+
+function uploadRgbaTexture(gl, size, pixels, repeat = true, mipmap = true) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  if (mipmap) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
+      || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+      || gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+    if (aniso) {
+      const maxA = Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 8);
+      gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, maxA);
+    }
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
+}
+
+function uploadCanvasTexture(gl, canvas) {
+  if (!canvas) return null;
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const anisoC = gl.getExtension('EXT_texture_filter_anisotropic')
+    || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+    || gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+  if (anisoC) {
+    const maxAC = Math.min(16, gl.getParameter(anisoC.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 8);
+    gl.texParameterf(gl.TEXTURE_2D, anisoC.TEXTURE_MAX_ANISOTROPY_EXT, maxAC);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
+}
+
+// Module-level cached pixel arrays so multiple contexts (Main 3D + Title Diorama) reuse CPU baking instantly!
+let _cachedMatAtlas = null;
+let _cachedVfxAtlas = null;
+let _cachedFoliageCanvas = null;
+
+export class TextureSuite3D {
+  constructor(gl) {
+    this.gl = gl;
+    if (!_cachedMatAtlas) _cachedMatAtlas = buildMaterialTextures512();
+    if (!_cachedVfxAtlas) _cachedVfxAtlas = buildVfxAtlas512();
+    if (!_cachedFoliageCanvas) _cachedFoliageCanvas = buildFoliageAtlasCanvas();
+
+    const sz = _cachedMatAtlas.size;
+    this.armorTex    = uploadRgbaTexture(gl, sz, _cachedMatAtlas.armor.albedo, true, true);
+    this.armorNorm   = uploadRgbaTexture(gl, sz, _cachedMatAtlas.armor.norm, true, true);
+    this.concreteTex = uploadRgbaTexture(gl, sz, _cachedMatAtlas.concrete.albedo, true, true);
+    this.concreteNorm= uploadRgbaTexture(gl, sz, _cachedMatAtlas.concrete.norm, true, true);
+    this.asphaltTex  = uploadRgbaTexture(gl, sz, _cachedMatAtlas.asphalt.albedo, true, true);
+    this.asphaltNorm = uploadRgbaTexture(gl, sz, _cachedMatAtlas.asphalt.norm, true, true);
+    this.soilTex     = uploadRgbaTexture(gl, sz, _cachedMatAtlas.soil.albedo, true, true);
+    this.soilNorm    = uploadRgbaTexture(gl, sz, _cachedMatAtlas.soil.norm, true, true);
+    this.vfxAtlas    = uploadRgbaTexture(gl, _cachedVfxAtlas.size, _cachedVfxAtlas.data, false, false);
+    this.foliageAtlas= uploadCanvasTexture(gl, _cachedFoliageCanvas);
+  }
+
+  dispose() {
+    const gl = this.gl;
+    if (!gl) return;
+    const list = [
+      'armorTex', 'armorNorm', 'concreteTex', 'concreteNorm',
+      'asphaltTex', 'asphaltNorm', 'soilTex', 'soilNorm',
+      'vfxAtlas', 'foliageAtlas'
+    ];
+    for (const k of list) {
+      if (this[k]) {
+        gl.deleteTexture(this[k]);
+        this[k] = null;
+      }
+    }
+  }
+}

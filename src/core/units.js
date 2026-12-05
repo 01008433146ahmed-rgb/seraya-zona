@@ -40,8 +40,7 @@ import {
   getUnitAt,
   getAliveUnits,
   addSummaryEvent,
-  syncTimeOfDay,
-  initSecondaryObjective
+  syncTimeOfDay
 } from './state.js';
 import { MapEngine, manhattanDist } from './map.js';
 
@@ -431,7 +430,6 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     acted: false,
     moved: false,
     didActionThisTurn: false,
-    swappedThisTurn: false,
     suppressed: false,
     overwatch: false,
     overwatchUsedThisTurn: false,
@@ -2388,7 +2386,50 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   }
   updateRerBearings(state);
   MapEngine.updateFogForMovedUnit(state, unit);
-  _refreshUnitConcealmentAfterMove(state, unit, uType);
+  // Keep moving unit's concealment up-to-date for opposing observers without repainting opponent's static fog grid
+  if (unit.alive && unit.embarkedInId === null) {
+    const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
+    const tileNow = getTile(state, unit.x, unit.y);
+    const rawCovC = tileNow ? (TERRAIN[tileNow.type]?.concealment ?? 0) : 0;
+    const covC = tileNow?.felledTrees ? Math.max(0, rawCovC - 1) : rawCovC;
+    const uStealth = uType?.signature?.stealth ?? 3;
+    const isFootInForest = Boolean(tileNow?.type === 'forest' && !tileNow.felledTrees && uType?.chassis === 'foot');
+    const isNightNow = (state.timeOfDay || 'day') === 'night';
+    const hideDist = isNightNow ? 1 : 2;
+    const canStealthHere = isFootInForest || (covC >= (isNightNow ? 1 : 2) && uStealth >= (isNightNow ? 4 : 5));
+    if (!unit.concealedFor) unit.concealedFor = { player: false, enemy: false };
+    if (!canStealthHere || uType?.staticObj) {
+      unit.concealedFor[oppTeam] = false;
+    } else {
+      const inOppSpottedZone = (state.spottedTiles || []).some(
+        (sz) => sz && sz.team === oppTeam && manhattanDist(sz.x, sz.y, unit.x, unit.y) <= sz.radius
+      );
+      let exposedByOpp = inOppSpottedZone;
+      if (!exposedByOpp) {
+        for (let oi = 0; oi < unitsArr.length; oi++) {
+          const ou = unitsArr[oi];
+          if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId !== null) continue;
+          const dOpp = Math.abs(ou.x - unit.x) + Math.abs(ou.y - unit.y);
+          if (dOpp <= hideDist) {
+            exposedByOpp = true;
+            break;
+          }
+          const oDef = getUnitType(ou.typeId);
+          if ((oDef?.category === 'recon' || oDef?.abilities?.includes('recon_drone')) && dOpp <= (oDef.vision || 4)) {
+            exposedByOpp = true;
+            break;
+          }
+        }
+      }
+      if (!exposedByOpp) {
+        // Entering forest / deep concealment unspotted clears stale open-ground spotted flag
+        unit.spotted = false;
+        unit.concealedFor[oppTeam] = true;
+      } else {
+        unit.concealedFor[oppTeam] = false;
+      }
+    }
+  }
   updateIntelContacts(state);
   syncUnitTacticalStatuses(state);
 
@@ -2430,235 +2471,6 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     killed,
     evacuated,
     hqCaptured
-  };
-}
-
-function _refreshUnitConcealmentAfterMove(state, unit, uType) {
-  if (!state || !unit || !unit.alive || unit.embarkedInId !== null) return;
-  const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
-  const tileNow = getTile(state, unit.x, unit.y);
-  const rawCovC = tileNow ? (TERRAIN[tileNow.type]?.concealment ?? 0) : 0;
-  const covC = tileNow?.felledTrees ? Math.max(0, rawCovC - 1) : rawCovC;
-  const uStealth = uType?.signature?.stealth ?? 3;
-  const isFootInForest = Boolean(tileNow?.type === 'forest' && !tileNow.felledTrees && uType?.chassis === 'foot');
-  const isNightNow = (state.timeOfDay || 'day') === 'night';
-  const hideDist = isNightNow ? 1 : 2;
-  const canStealthHere = isFootInForest || (covC >= (isNightNow ? 1 : 2) && uStealth >= (isNightNow ? 4 : 5));
-  if (!unit.concealedFor) unit.concealedFor = { player: false, enemy: false };
-  if (!canStealthHere || uType?.staticObj) {
-    unit.concealedFor[oppTeam] = false;
-    return;
-  }
-  const inOppSpottedZone = (state.spottedTiles || []).some(
-    (sz) => sz && sz.team === oppTeam && manhattanDist(sz.x, sz.y, unit.x, unit.y) <= sz.radius
-  );
-  let exposedByOpp = inOppSpottedZone;
-  if (!exposedByOpp) {
-    const unitsArr = state.units || [];
-    for (let oi = 0; oi < unitsArr.length; oi++) {
-      const ou = unitsArr[oi];
-      if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId !== null) continue;
-      const dOpp = Math.abs(ou.x - unit.x) + Math.abs(ou.y - unit.y);
-      if (dOpp <= hideDist) {
-        exposedByOpp = true;
-        break;
-      }
-      const oDef = getUnitType(ou.typeId);
-      if ((oDef?.category === 'recon' || oDef?.abilities?.includes('recon_drone')) && dOpp <= (oDef.vision || 4)) {
-        exposedByOpp = true;
-        break;
-      }
-    }
-  }
-  if (!exposedByOpp) {
-    unit.spotted = false;
-    unit.concealedFor[oppTeam] = true;
-  } else {
-    unit.concealedFor[oppTeam] = false;
-  }
-}
-
-/**
- * Pure validator for adjacent friendly unit rotation (position swap).
- * Checks team parity, alive/non-embarked/non-static/non-immobilized status, 8-way adjacency
- * (orthogonal or diagonal: Chebyshev distance === 1), mutual tile passability via MapEngine.getStepCost,
- * and sufficient AP for both units' step costs.
- * @param {object} state
- * @param {object} unitA
- * @param {object} unitB
- * @returns {{ ok: boolean, reason: string|null, reasonKey: string|null, costA: number, costB: number }}
- */
-export function canSwapUnits(state, unitA, unitB) {
-  if (!state || !unitA || !unitB || !unitA.alive || !unitB.alive) {
-    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
-  }
-  if (unitA.uid === unitB.uid || unitA.team !== unitB.team) {
-    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
-  }
-  if (unitA.embarkedInId !== null || unitB.embarkedInId !== null) {
-    return { ok: false, reason: 'embarked', reasonKey: 'swap.err_embarked', costA: Infinity, costB: Infinity };
-  }
-  const defA = getUnitType(unitA.typeId);
-  const defB = getUnitType(unitB.typeId);
-  if (
-    !defA || !defB ||
-    defA.staticObj || defB.staticObj ||
-    (unitA.maxAp || 0) <= 0 || (unitB.maxAp || 0) <= 0
-  ) {
-    return { ok: false, reason: 'static', reasonKey: 'swap.err_static', costA: Infinity, costB: Infinity };
-  }
-  if (unitA.status === 'immobilized' || unitB.status === 'immobilized') {
-    return { ok: false, reason: 'immobilized', reasonKey: 'swap.err_immobilized', costA: Infinity, costB: Infinity };
-  }
-  if (unitA.swappedThisTurn || unitB.swappedThisTurn) {
-    return { ok: false, reason: 'already_swapped', reasonKey: 'swap.err_already_swapped', costA: Infinity, costB: Infinity };
-  }
-  if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
-    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
-  }
-  const chebDist = Math.max(Math.abs(unitA.x - unitB.x), Math.abs(unitA.y - unitB.y));
-  if (chebDist !== 1) {
-    return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA: Infinity, costB: Infinity };
-  }
-
-  const costA = MapEngine.getStepCost(state, unitA, unitA.x, unitA.y, unitB.x, unitB.y);
-  const costB = MapEngine.getStepCost(state, unitB, unitB.x, unitB.y, unitA.x, unitA.y);
-  if (!Number.isFinite(costA) || !Number.isFinite(costB)) {
-    return { ok: false, reason: 'impassable', reasonKey: 'swap.err_impassable', costA, costB };
-  }
-  if ((unitA.ap || 0) + 1e-6 < costA || (unitB.ap || 0) + 1e-6 < costB) {
-    return { ok: false, reason: 'no_ap', reasonKey: 'swap.err_no_ap', costA, costB };
-  }
-
-  return { ok: true, reason: null, reasonKey: null, costA, costB };
-}
-
-/**
- * Pure deterministic rotation (atomic position swap) between two adjacent friendly units.
- * Safely updates coordinates, AP, building/ruins garrison auto-cover, EW zones, supply, fog of war,
- * concealment, RER bearings, and tactical statuses without ever leaving two units on one tile.
- * @param {object} state
- * @param {object} unitA
- * @param {object} unitB
- * @returns {object}
- */
-export function swapUnits(state, unitA, unitB) {
-  const check = canSwapUnits(state, unitA, unitB);
-  if (!check.ok) {
-    return {
-      ok: false,
-      reason: check.reason,
-      reasonKey: check.reasonKey,
-      unitAId: unitA?.uid ?? null,
-      unitBId: unitB?.uid ?? null,
-      costA: check.costA,
-      costB: check.costB,
-      fromA: null,
-      toA: null,
-      fromB: null,
-      toB: null,
-      pathA: [],
-      pathB: []
-    };
-  }
-
-  const ax = unitA.x;
-  const ay = unitA.y;
-  const bx = unitB.x;
-  const by = unitB.y;
-  const costA = check.costA;
-  const costB = check.costB;
-  const defA = getUnitType(unitA.typeId);
-  const defB = getUnitType(unitB.typeId);
-
-  // Atomic coordinate exchange (never leaves duplicate tile occupancy)
-  unitA.x = bx;
-  unitA.y = by;
-  unitB.x = ax;
-  unitB.y = ay;
-
-  // Exact AP deduction for each unit's step onto partner's tile
-  unitA.ap = Math.max(0, Math.round(((unitA.ap || 0) - costA) * 100) / 100);
-  unitB.ap = Math.max(0, Math.round(((unitB.ap || 0) - costB) * 100) / 100);
-
-  unitA.moved = true;
-  unitA.didActionThisTurn = true;
-  unitA.swappedThisTurn = true;
-  unitA.entrenched = false;
-
-  unitB.moved = true;
-  unitB.didActionThisTurn = true;
-  unitB.swappedThisTurn = true;
-  unitB.entrenched = false;
-
-  const pair = [
-    [unitA, defA],
-    [unitB, defB]
-  ];
-  for (let i = 0; i < pair.length; i++) {
-    const u = pair[i][0];
-    const def = pair[i][1];
-    const finalTile = getTile(state, u.x, u.y);
-    if (
-      finalTile &&
-      (finalTile.type === 'building' || finalTile.type === 'ruins') &&
-      (u.typeId === 'inf' || u.typeId === 'ass' || def?.category === 'infantry')
-    ) {
-      u.entrenched = true;
-    }
-    if (u.ewActive && Array.isArray(state.ewZones)) {
-      const ewZone = state.ewZones.find((z) => z.unitId === u.uid);
-      if (ewZone) {
-        ewZone.x = u.x;
-        ewZone.y = u.y;
-      }
-    }
-    if (u.hasWounded) {
-      tryAutoEvacuateWounded(state, u);
-    }
-    if (u.typeId === 'supply_truck' || u.typeId === 'apc' || u.typeId === 'hel') {
-      checkAdjacentEvacuationsForCarrier(state, u);
-    }
-    if (u.typeId === 'eng' || (Array.isArray(u.attachments) && u.attachments.length > 0)) {
-      detectNearbyMines(state, u.team);
-    }
-    if (u.typeId === 'supply_truck' || u.typeId === 'hq_bunker') {
-      MapEngine.updateSupplyLines(state, u.team);
-    } else {
-      MapEngine.updateUnitSupplyQuick(state, u);
-    }
-    MapEngine.updateFogForMovedUnit(state, u);
-    _refreshUnitConcealmentAfterMove(state, u, def);
-  }
-
-  updateRerBearings(state);
-  updateIntelContacts(state);
-  syncUnitTacticalStatuses(state);
-
-  addSummaryEvent(
-    state,
-    'summary.units_swapped',
-    {
-      unitA: defA?.nameKey || unitA.typeId,
-      unitB: defB?.nameKey || unitB.typeId
-    },
-    unitA.team
-  );
-
-  return {
-    ok: true,
-    reason: null,
-    reasonKey: null,
-    unitAId: unitA.uid,
-    unitBId: unitB.uid,
-    costA,
-    costB,
-    fromA: { x: ax, y: ay },
-    toA: { x: bx, y: by },
-    fromB: { x: bx, y: by },
-    toB: { x: ax, y: ay },
-    pathA: [{ x: ax, y: ay }, { x: bx, y: by }],
-    pathB: [{ x: bx, y: by }, { x: ax, y: ay }]
   };
 }
 
@@ -3998,7 +3810,6 @@ export function startTeamTurn(state, team) {
     u.overwatchUsedThisTurn = false;
     if (u.team === team) {
       u.ewActive = false;
-      u.swappedThisTurn = false;
       if ((state.turn || 1) > 1 && (u.smokeCooldown || 0) > 0) {
         u.smokeCooldown = Math.max(0, u.smokeCooldown - 1);
       }
@@ -4823,114 +4634,6 @@ export function checkAndTriggerMobileReserve(state) {
  * @param {object} [options]
  * @returns {object}
  */
-/**
- * Pure deterministic veteran carryover: applies saved meta-roster veterans onto newly spawned player squads.
- * Matches by exact `typeId` first, then by `category` (excluding supply_truck/hq_bunker cross-class).
- */
-export function applyVeteranRosterCarryover(state, veteranRoster = []) {
-  if (!state || !Array.isArray(veteranRoster) || veteranRoster.length === 0) return 0;
-  if (state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground') {
-    return 0;
-  }
-
-  const playerUnits = (state.units || []).filter(
-    (u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker'
-  );
-  if (!playerUnits.length) return 0;
-
-  const usedRosterIdx = [];
-  const usedCallsigns = [];
-  let appliedCount = 0;
-
-  const assignEntry = (unit, entry, idx) => {
-    usedRosterIdx.push(idx);
-    if (entry.callsignKey) {
-      const baseTag = entry.callsignNum >= 2 ? `${entry.callsignKey}#${entry.callsignNum}` : entry.callsignKey;
-      if (!usedCallsigns.includes(baseTag)) {
-        unit.callsignKey = entry.callsignKey;
-        unit.callsignNum = entry.callsignNum || 0;
-        usedCallsigns.push(baseTag);
-      }
-    }
-    unit.xp = Math.max(unit.xp || 0, Math.floor(Number(entry.xp) || 0));
-    unit.kills = Math.max(unit.kills || 0, Math.floor(Number(entry.kills) || 0));
-    let calcRank = Math.max(unit.veteranRank || 0, Math.floor(Number(entry.veteranRank) || 0));
-    let xpRank = 0;
-    for (const threshold of GAME_CONSTANTS.VETERAN_XP_THRESHOLDS) {
-      if (unit.xp >= threshold) xpRank++;
-    }
-    calcRank = Math.max(calcRank, xpRank);
-    const vetThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
-    unit.isVeteran = Boolean(unit.isVeteran || entry.isVeteran || unit.kills >= vetThreshold || calcRank >= 1);
-    if (unit.isVeteran && calcRank < 1) calcRank = 1;
-    unit.veteranRank = calcRank;
-
-    if (!Array.isArray(unit.traits)) unit.traits = [];
-    if (Array.isArray(entry.traits)) {
-      for (const trId of entry.traits) {
-        const tDef = VETERAN_TRAITS[trId];
-        if (!tDef || unit.traits.includes(trId)) continue;
-        if (unit.traits.length >= (GAME_CONSTANTS.MAX_TRAITS_PER_UNIT || 3)) break;
-        unit.traits.push(trId);
-        if (trId === 'iron_commander' && tDef.maxHpMult) {
-          const bonusHp = Math.round(unit.maxHp * (tDef.maxHpMult - 1));
-          unit.maxHp += bonusHp;
-          unit.hp = Math.min(unit.maxHp, unit.hp + bonusHp);
-        }
-      }
-    }
-    unit.carriedOverVeteran = true;
-    appliedCount += 1;
-  };
-
-  // Pass 1: exact typeId match
-  for (let ui = 0; ui < playerUnits.length; ui++) {
-    const unit = playerUnits[ui];
-    for (let ri = 0; ri < veteranRoster.length; ri++) {
-      if (usedRosterIdx.includes(ri)) continue;
-      const entry = veteranRoster[ri];
-      if (entry && entry.typeId === unit.typeId) {
-        assignEntry(unit, entry, ri);
-        break;
-      }
-    }
-  }
-
-  // Pass 2: same category fallback (except supply_truck)
-  for (let ui = 0; ui < playerUnits.length; ui++) {
-    const unit = playerUnits[ui];
-    if (unit.carriedOverVeteran || unit.typeId === 'supply_truck') continue;
-    const uType = getUnitType(unit.typeId);
-    const cat = uType?.category || null;
-    if (!cat) continue;
-    for (let ri = 0; ri < veteranRoster.length; ri++) {
-      if (usedRosterIdx.includes(ri)) continue;
-      const entry = veteranRoster[ri];
-      if (!entry || entry.typeId === 'supply_truck') continue;
-      const eType = getUnitType(entry.typeId);
-      const eCat = entry.category || eType?.category || null;
-      if (eCat === cat) {
-        assignEntry(unit, entry, ri);
-        break;
-      }
-    }
-  }
-
-  // Re-sync used callsign registry on state so no subsequent unit duplicates a carried-over callsign
-  state._usedSquadCallsigns = [];
-  for (let i = 0; i < playerUnits.length; i++) {
-    const u = playerUnits[i];
-    if (u.callsignKey) {
-      const tag = u.callsignNum >= 2 ? `${u.callsignKey}#${u.callsignNum}` : u.callsignKey;
-      if (!state._usedSquadCallsigns.includes(tag)) {
-        state._usedSquadCallsigns.push(tag);
-      }
-    }
-  }
-
-  return appliedCount;
-}
-
 export function createScenarioBattle(options = {}) {
   const scenarioId = options.scenarioId || 'bakhmut';
   const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
@@ -4944,8 +4647,6 @@ export function createScenarioBattle(options = {}) {
   const state = createInitialState({
     scenarioId,
     operationDifficulty,
-    combatDifficulty: options.combatDifficulty || 'standard',
-    secondaryObjectiveId: options.secondaryObjectiveId || null,
     aiDifficulty: resolvedAiDifficulty,
     hqSupplyBudget: options.hqSupplyBudget,
     weather: options.weather,
@@ -4990,19 +4691,12 @@ export function createScenarioBattle(options = {}) {
     lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
 
-  if (Array.isArray(options.veteranRoster) && options.veteranRoster.length > 0) {
-    applyVeteranRosterCarryover(state, options.veteranRoster);
-  }
-
-  initSecondaryObjective(state, options.secondaryObjectiveId || null);
-
   startTeamTurn(state, 'player');
   return state;
 }
 
 export const UnitManager = Object.freeze({
   createScenarioBattle,
-  applyVeteranRosterCarryover,
   applyOperationDifficultyToRosters,
   createUnit,
   assignUnitCallsign,
@@ -5011,8 +4705,6 @@ export const UnitManager = Object.freeze({
   checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
   moveUnit,
-  canSwapUnits,
-  swapUnits,
   trimUnusableFractionalAp,
   deployParatrooper,
   embarkUnit,

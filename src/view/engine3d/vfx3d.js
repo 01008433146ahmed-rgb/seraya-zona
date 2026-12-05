@@ -25,50 +25,18 @@ const QUAD_UV = [
   [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
 ];
 
-// Vertical decal offsets strictly above urban road markings / crosswalks / puddles (max road detail = +0.098)
-export const CRATER_Y_OFFSET_GROUND = 0.118;
-export const CRATER_Y_OFFSET_ROAD = 0.132;
-
-// Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
-// Outer dusty spalled-concrete halo contrasts cleanly on grey urban asphalt, framing a deep charred pit.
-const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.92, rotOff: 0.0,  yOff: 0.000, r: 0.40,  g: 0.37,  b: 0.32,  aMul: 0.58 }),
-  Object.freeze({ scale: 1.48, rotOff: 0.60, yOff: 0.004, r: 0.06,  g: 0.055, b: 0.05,  aMul: 0.84 }),
-  Object.freeze({ scale: 1.06, rotOff: 1.32, yOff: 0.008, r: 0.028, g: 0.025, b: 0.024, aMul: 0.94 }),
-  Object.freeze({ scale: 0.62, rotOff: 2.08, yOff: 0.012, r: 0.012, g: 0.011, b: 0.012, aMul: 1.00 })
-]);
-const SCORCH_LAYERS_SOFT = Object.freeze([
-  Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
-  Object.freeze({ scale: 1.02, rotOff: 0.85, yOff: 0.004, r: 0.07,  g: 0.065, b: 0.06,  aMul: 0.64 }),
-  Object.freeze({ scale: 0.56, rotOff: 1.72, yOff: 0.008, r: 0.035, g: 0.032, b: 0.030, aMul: 0.80 })
-]);
-const DEFAULT_EYE_POS = Object.freeze([0, 12, 12]);
-
 export class VfxSystem3D {
   constructor(gl) {
     this.gl = gl;
+    this._vbo = gl ? gl.createBuffer() : null;
     this._alphaData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
     this._addData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
-    // Dedicated pre-allocated GPU VBOs so per-frame updates use bufferSubData (ZERO VRAM reallocation!)
-    this._vboAlpha = gl ? gl.createBuffer() : null;
-    this._vboAdd = gl ? gl.createBuffer() : null;
-    this._vbo = this._vboAlpha;
-    if (gl && this._vboAlpha && this._vboAdd) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAlpha);
-      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.byteLength, gl.DYNAMIC_DRAW);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAdd);
-      gl.bufferData(gl.ARRAY_BUFFER, this._addData.byteLength, gl.DYNAMIC_DRAW);
-      gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    }
     this._alphaCount = 0;
     this._addCount = 0;
-    this._alphaRef = { val: 0 };
-    this._addRef = { val: 0 };
 
     this._particles = [];
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
     this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
-    this._lastScorchQuads = 0;
     this._seed = 13371;
   }
 
@@ -81,19 +49,11 @@ export class VfxSystem3D {
     this._particles.length = 0;
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
-    this._lastScorchQuads = 0;
   }
 
   dispose() {
-    if (this.gl) {
-      if (this._vboAlpha) {
-        this.gl.deleteBuffer(this._vboAlpha);
-        this._vboAlpha = null;
-      }
-      if (this._vboAdd) {
-        this.gl.deleteBuffer(this._vboAdd);
-        this._vboAdd = null;
-      }
+    if (this.gl && this._vbo) {
+      this.gl.deleteBuffer(this._vbo);
       this._vbo = null;
     }
     this.reset();
@@ -107,141 +67,33 @@ export class VfxSystem3D {
     this._particles.push(p);
   }
 
-  addGroundScorch(x, y, z, radius = 1.1, opts = null) {
-    const isHeavy = Boolean(opts?.heavy || radius >= 1.35);
-    const isCrater = Boolean(opts?.crater || isHeavy || radius >= 0.95);
-    const onRoad = Boolean(opts?.onRoad);
-    const yOffset = Number.isFinite(opts?.yOffset)
-      ? opts.yOffset
-      : (onRoad ? CRATER_Y_OFFSET_ROAD : CRATER_Y_OFFSET_GROUND);
-    const targetRad = isHeavy
-      ? Math.min(1.56, Math.max(0.92, radius * 0.84))
-      : isCrater
-        ? Math.min(1.36, Math.max(0.72, radius * 0.76))
-        : Math.min(0.98, Math.max(0.48, radius * 0.64));
-    const baseAlpha = isHeavy ? 0.88 : isCrater ? 0.78 : 0.48;
-    const maxAlpha = isHeavy ? 0.94 : isCrater ? 0.88 : 0.58;
-    // Deduplicate overlapping scorch/crater marks on the same blast tile so repeated hits never stack into a hard black blotch
+  addGroundScorch(x, y, z, radius = 1.1) {
+    const targetRad = Math.min(0.86, Math.max(0.42, radius * 0.58));
+    // Deduplicate overlapping scorch marks on the same blast tile so repeated hits never stack into a hard black blotch
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      if (Math.hypot(sc.x - x, sc.z - z) < 0.55) {
-        sc.radius = Math.min(1.62, Math.max(sc.radius, targetRad * 1.06));
-        sc.alpha = Math.min(maxAlpha, Math.max(sc.alpha + 0.06, baseAlpha));
-        sc.crater = Boolean(sc.crater || isCrater);
-        sc.heavy = Boolean(sc.heavy || isHeavy);
-        sc.onRoad = Boolean(sc.onRoad || onRoad);
-        sc.yOffset = Math.max(sc.yOffset || 0, yOffset);
-        sc.baseY = y;
-        sc.y = Math.max(sc.y, y + sc.yOffset);
+      if (Math.hypot(sc.x - x, sc.z - z) < 0.58) {
+        sc.radius = Math.min(0.95, Math.max(sc.radius, targetRad * 1.06));
+        sc.alpha = Math.min(0.32, sc.alpha + 0.04);
+        sc.y = Math.max(sc.y, y + 0.074);
         return;
       }
     }
     this._scorchMarks.push({
       x,
-      y: y + yOffset,
-      baseY: y,
-      yOffset,
+      y: y + 0.074,
       z,
       radius: targetRad,
       rot: this._rnd() * Math.PI * 2,
-      alpha: baseAlpha,
-      crater: isCrater,
-      heavy: isHeavy,
-      onRoad
+      alpha: 0.26
     });
-    if (this._scorchMarks.length > 64) {
+    if (this._scorchMarks.length > 32) {
       this._scorchMarks.shift();
     }
   }
 
-  getStats() {
-    let craterCount = 0;
-    let heavyCraterCount = 0;
-    let minCraterYOffset = Infinity;
-    let maxCraterYOffset = 0;
-    for (let i = 0; i < this._scorchMarks.length; i++) {
-      const sc = this._scorchMarks[i];
-      if (!sc) continue;
-      if (sc.crater) craterCount++;
-      if (sc.heavy) heavyCraterCount++;
-      const yo = Number.isFinite(sc.yOffset) ? sc.yOffset : 0;
-      if (yo < minCraterYOffset) minCraterYOffset = yo;
-      if (yo > maxCraterYOffset) maxCraterYOffset = yo;
-    }
-    const last = this._scorchMarks.length > 0 ? this._scorchMarks[this._scorchMarks.length - 1] : null;
-    return {
-      scorchCount: this._scorchMarks.length,
-      craterCount,
-      heavyCraterCount,
-      minCraterYOffset: this._scorchMarks.length > 0 ? minCraterYOffset : 0,
-      maxCraterYOffset,
-      lastScorchQuads: this._lastScorchQuads || 0,
-      lastCrater: last ? {
-        x: last.x,
-        y: last.y,
-        baseY: last.baseY,
-        yOffset: last.yOffset,
-        z: last.z,
-        radius: last.radius,
-        alpha: last.alpha,
-        crater: last.crater,
-        heavy: last.heavy,
-        onRoad: last.onRoad
-      } : null,
-      particleCount: this._particles.length,
-      frameRibbonCount: this._frameRibbons.length
-    };
-  }
-
-  /**
-   * Slow persistent smoldering smoke puff rising from a destroyed vehicle husk (zero new shaders/buffers).
-   */
-  spawnWreckSmolderPuff(x, y, z, phaseOffset = 0) {
-    const drift = 0.14 + (this._rnd() - 0.5) * 0.10;
-    this._pushParticle({
-      x: x + (this._rnd() - 0.5) * 0.18,
-      y: y + 0.42 + (this._rnd() * 0.14),
-      z: z + (this._rnd() - 0.5) * 0.18,
-      vx: drift + Math.sin(phaseOffset) * 0.06,
-      vy: 0.86 + this._rnd() * 0.36,
-      vz: 0.06 + (this._rnd() - 0.5) * 0.10,
-      drag: 0.46, grav: -0.10,
-      age: 0, life: 2.55 + this._rnd() * 0.75,
-      size0: 0.38, size1: 1.32,
-      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.85,
-      quad: 0, additive: false, ribbon: false,
-      r0: 0.06, g0: 0.06, b0: 0.07,
-      r1: 0.19, g1: 0.20, b1: 0.22,
-      a0: 0.74, a1: 0.0
-    });
-  }
-
-  /**
-   * Fine contrail / vapor puff for FPV drones, ATGMs, and cruise missiles on flight trajectories.
-   */
-  spawnContrailPuff(x, y, z, dense = false) {
-    this._pushParticle({
-      x: x + (this._rnd() - 0.5) * 0.04,
-      y: y + (this._rnd() - 0.5) * 0.04,
-      z: z + (this._rnd() - 0.5) * 0.04,
-      vx: (this._rnd() - 0.5) * 0.12 + 0.10,
-      vy: 0.06 + this._rnd() * 0.08,
-      vz: (this._rnd() - 0.5) * 0.12,
-      drag: 1.4, grav: -0.04,
-      age: 0, life: dense ? (0.68 + this._rnd() * 0.28) : (0.42 + this._rnd() * 0.18),
-      size0: dense ? 0.15 : 0.09,
-      size1: dense ? 0.62 : 0.34,
-      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
-      quad: 0, additive: false, ribbon: false,
-      r0: dense ? 0.78 : 0.84, g0: dense ? 0.78 : 0.86, b0: dense ? 0.76 : 0.88,
-      r1: 0.44, g1: 0.46, b1: 0.49,
-      a0: dense ? 0.48 : 0.28, a1: 0.0
-    });
-  }
-
   clearScorchMarks() {
     this._scorchMarks.length = 0;
-    this._lastScorchQuads = 0;
   }
 
   /**
@@ -261,180 +113,78 @@ export class VfxSystem3D {
 
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
 
-  spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
-    const sc = heavy ? 1.24 : 0.72;
-    // 1. Sharp blinding cross-star flash readable from overview camera height (0.115s)
+  spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true) {
+    const sc = heavy ? 1.0 : 0.62;
+    // 1. Sharp blinding cross-star flash (0.085s)
     this._pushParticle({
       x, y, z,
-      vx: dirX * 0.45, vy: dirY * 0.2, vz: dirZ * 0.45,
-      drag: 3.8, grav: 0,
-      age: 0, life: heavy ? 0.125 : 0.095,
-      size0: 0.76 * sc, size1: 1.48 * sc,
+      vx: dirX * 0.4, vy: dirY * 0.2, vz: dirZ * 0.4,
+      drag: 4.0, grav: 0,
+      age: 0, life: 0.095,
+      size0: 0.58 * sc, size1: 1.05 * sc,
       rot: this._rnd() * Math.PI * 2, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.97, b0: 0.82,
-      r1: 1.0, g1: 0.52, b1: 0.12,
+      r0: 1.0, g0: 0.96, b0: 0.80,
+      r1: 1.0, g1: 0.55, b1: 0.14,
       a0: 1.0, a1: 0.0
     });
-    // 2. Directional propellant flame tongue + muzzle-brake blast lobe
+    // 2. Short directional propellant flame tongue
     this._pushParticle({
-      x: x + dirX * 0.28 * sc, y: y + dirY * 0.12, z: z + dirZ * 0.28 * sc,
-      vx: dirX * 2.8 * sc, vy: dirY * 0.55, vz: dirZ * 2.8 * sc,
-      drag: 5.2, grav: 0,
-      age: 0, life: heavy ? 0.16 : 0.12,
-      size0: 0.54 * sc, size1: 1.02 * sc,
-      rot: this._rnd() * 6.28, vrot: 3.2,
+      x: x + dirX * 0.22 * sc, y: y + dirY * 0.12, z: z + dirZ * 0.22 * sc,
+      vx: dirX * 2.4 * sc, vy: dirY * 0.6, vz: dirZ * 2.4 * sc,
+      drag: 5.5, grav: 0,
+      age: 0, life: 0.13,
+      size0: 0.42 * sc, size1: 0.72 * sc,
+      rot: this._rnd() * 6.28, vrot: 3.0,
       quad: 1, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.78, b0: 0.30,
-      r1: 0.92, g1: 0.28, b1: 0.04,
-      a0: 0.96, a1: 0.0
+      r0: 1.0, g0: 0.74, b0: 0.28,
+      r1: 0.90, g1: 0.28, b1: 0.05,
+      a0: 0.92, a1: 0.0
     });
-    // 3. Expanding powder-gas smoke plume fanning forward & sideways from muzzle brake
-    const puffs = heavy ? 6 : 3;
+    // 3. Expanding thin grey powder-gas smoke puffs
+    const puffs = heavy ? 4 : 2;
     for (let i = 0; i < puffs; i++) {
-      const sideSign = i % 2 === 0 ? 1 : -1;
-      const spread = (heavy && i >= 2) ? sideSign * (1.1 + this._rnd() * 0.9) : (this._rnd() - 0.5) * 0.9;
+      const spread = (this._rnd() - 0.5) * 0.9;
       this._pushParticle({
-        x: x + dirX * (0.16 + i * 0.10),
-        y: y + (this._rnd() - 0.35) * 0.12,
-        z: z + dirZ * (0.16 + i * 0.10),
-        vx: dirX * (1.7 + this._rnd() * 1.4) * sc - dirZ * spread,
-        vy: 0.28 + this._rnd() * 0.42,
-        vz: dirZ * (1.7 + this._rnd() * 1.4) * sc + dirX * spread,
-        drag: 2.9, grav: -0.22,
-        age: 0, life: (heavy ? 0.65 : 0.48) + this._rnd() * 0.32,
-        size0: 0.30 * sc, size1: 1.12 * sc,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.4,
+        x: x + dirX * (0.18 + i * 0.12),
+        y: y + (this._rnd() - 0.3) * 0.12,
+        z: z + dirZ * (0.18 + i * 0.12),
+        vx: dirX * (1.8 + this._rnd() * 1.4) * sc - dirZ * spread,
+        vy: 0.35 + this._rnd() * 0.45,
+        vz: dirZ * (1.8 + this._rnd() * 1.4) * sc + dirX * spread,
+        drag: 2.8, grav: -0.25,
+        age: 0, life: 0.55 + this._rnd() * 0.35,
+        size0: 0.26 * sc, size1: 0.95 * sc,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.54, g0: 0.51, b0: 0.46,
-        r1: 0.25, g1: 0.25, b1: 0.26,
-        a0: heavy ? 0.64 : 0.50, a1: 0.0
-      });
-    }
-    // 4. Hot gunpowder sparks shooting forward
-    for (let i = 0; i < (heavy ? 8 : 3); i++) {
-      const sp = 4.2 + this._rnd() * 4.8;
-      this._pushParticle({
-        x, y, z,
-        vx: dirX * sp + (this._rnd() - 0.5) * 2.4,
-        vy: dirY * sp + (this._rnd() - 0.3) * 1.8,
-        vz: dirZ * sp + (this._rnd() - 0.5) * 2.4,
-        drag: 1.8, grav: 7.5, floorY: y - 0.55,
-        age: 0, life: 0.24 + this._rnd() * 0.18,
-        size0: 0.052, size1: 0.025,
-        rot: 0, vrot: 0,
-        quad: 3, additive: true, ribbon: true, ribbonLen: 0.065,
-        r0: 1.0, g0: 0.92, b0: 0.56,
-        r1: 1.0, g1: 0.42, b1: 0.08,
-        a0: 0.96, a1: 0.0
-      });
-    }
-    // 5. Heavy cannon ground & track dust shockwave cloud kicked up under barrel & chassis
-    if (heavy && Number.isFinite(hullX) && Number.isFinite(hullY) && Number.isFinite(hullZ)) {
-      const dustCount = 6;
-      for (let i = 0; i < dustCount; i++) {
-        const ang = (i / dustCount) * Math.PI * 2 + (this._rnd() - 0.5) * 0.35;
-        const radial = 1.65 + this._rnd() * 0.95;
-        this._pushParticle({
-          x: hullX + Math.cos(ang) * 0.42 + dirX * 0.35,
-          y: hullY + 0.12,
-          z: hullZ + Math.sin(ang) * 0.42 + dirZ * 0.35,
-          vx: Math.cos(ang) * radial + dirX * 0.85,
-          vy: 0.28 + this._rnd() * 0.34,
-          vz: Math.sin(ang) * radial + dirZ * 0.85,
-          drag: 3.1, grav: 0.12,
-          age: 0, life: 0.48 + this._rnd() * 0.22,
-          size0: 0.36, size1: 1.08,
-          rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.9,
-          quad: 0, additive: false, ribbon: false,
-          r0: 0.64, g0: 0.58, b0: 0.48,
-          r1: 0.36, g1: 0.33, b1: 0.29,
-          a0: 0.52, a1: 0.0
-        });
-      }
-    }
-  }
-
-  /**
-   * Crisp zero-allocation hit impact feedback (reuses existing particle pool -> ZERO GPU leaks):
-   *  - High-contrast incandescent impact flash readable from overview camera height (0.14s)
-   *  - Velocity-stretched spark spray fan
-   *  - Expanding compact ground/hull shockwave dust & glare ring
-   */
-  spawnHitImpact(x, y, z, scale = 1.0, heavy = false) {
-    const s = Math.max(0.65, Math.min(1.85, Number(scale) || 1.0));
-    // 1. Sharp incandescent impact flash core
-    this._pushParticle({
-      x, y: y + 0.42 * s, z,
-      vx: 0, vy: 0.28, vz: 0,
-      drag: 2.3, grav: 0,
-      age: 0, life: heavy ? 0.155 : 0.125,
-      size0: 0.78 * s, size1: 1.88 * s,
-      rot: this._rnd() * 6.28, vrot: 0,
-      quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.95, b0: 0.72,
-      r1: 1.0, g1: 0.44, b1: 0.08,
-      a0: 1.0, a1: 0.0
-    });
-
-    // 2. Incandescent spark spray (velocity-stretched glowing streaks)
-    const sparkCount = heavy ? 18 : 11;
-    for (let i = 0; i < sparkCount; i++) {
-      const ang = this._rnd() * Math.PI * 2;
-      const spd = (3.2 + this._rnd() * 4.8) * s;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.16 * s,
-        y: y + 0.32 + this._rnd() * 0.34 * s,
-        z: z + Math.sin(ang) * 0.16 * s,
-        vx: Math.cos(ang) * spd,
-        vy: (1.6 + this._rnd() * 3.4) * s,
-        vz: Math.sin(ang) * spd,
-        drag: 1.45, grav: 9.0,
-        age: 0, life: 0.25 + this._rnd() * 0.24,
-        size0: (0.17 + this._rnd() * 0.09) * s,
-        size1: 0.06 * s,
-        rot: 0, vrot: 0,
-        quad: 3, additive: true, ribbon: true,
-        r0: 1.0, g0: 0.92, b0: 0.54,
-        r1: 1.0, g1: 0.36, b1: 0.06,
-        a0: 0.98, a1: 0.0
-      });
-    }
-
-    // 3. Expanding radial shockwave dust & hot-air burst around the impact point
-    const ringCount = heavy ? 10 : 7;
-    for (let i = 0; i < ringCount; i++) {
-      const ang = (i / ringCount) * Math.PI * 2 + this._rnd() * 0.28;
-      const spd = (2.4 + this._rnd() * 1.1) * s;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.24 * s,
-        y: y + 0.16,
-        z: z + Math.sin(ang) * 0.24 * s,
-        vx: Math.cos(ang) * spd,
-        vy: 0.40 + this._rnd() * 0.40,
-        vz: Math.sin(ang) * spd,
-        drag: 3.2, grav: 0.18,
-        age: 0, life: 0.32 + this._rnd() * 0.15,
-        size0: 0.38 * s, size1: 1.08 * s,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
-        quad: 0, additive: false, ribbon: false,
-        r0: 0.74, g0: 0.67, b0: 0.58,
-        r1: 0.34, g1: 0.31, b1: 0.28,
+        r0: 0.48, g0: 0.46, b0: 0.42,
+        r1: 0.22, g1: 0.22, b1: 0.23,
         a0: 0.56, a1: 0.0
       });
     }
-  }
-
-  spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false, opts = null) {
-    const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
-    if (!opts?.skipScorch) {
-      this.addGroundScorch(x, y, z, 1.18 * s, {
-        crater: Boolean(opts?.crater || turretCookoff || s >= 0.85),
-        heavy: Boolean(opts?.heavy || turretCookoff || s >= 1.22),
-        onRoad: Boolean(opts?.onRoad),
-        yOffset: opts?.yOffset
+    // 4. Hot gunpowder sparks shooting forward
+    for (let i = 0; i < (heavy ? 6 : 3); i++) {
+      const sp = 4.0 + this._rnd() * 4.5;
+      this._pushParticle({
+        x, y, z,
+        vx: dirX * sp + (this._rnd() - 0.5) * 2.2,
+        vy: dirY * sp + (this._rnd() - 0.3) * 1.8,
+        vz: dirZ * sp + (this._rnd() - 0.5) * 2.2,
+        drag: 1.8, grav: 7.5, floorY: y - 0.55,
+        age: 0, life: 0.22 + this._rnd() * 0.18,
+        size0: 0.045, size1: 0.025,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.055,
+        r0: 1.0, g0: 0.90, b0: 0.52,
+        r1: 1.0, g1: 0.42, b1: 0.08,
+        a0: 0.95, a1: 0.0
       });
     }
+  }
+
+  spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false) {
+    const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
+    this.addGroundScorch(x, y, z, 1.05 * s);
 
     // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
     this._pushParticle({
@@ -547,13 +297,8 @@ export class VfxSystem3D {
     }
   }
 
-  spawnCollapse(x, y, z, isBridge = false, opts = null) {
-    this.addGroundScorch(x, y, z, 1.42, {
-      crater: true,
-      heavy: true,
-      onRoad: Boolean(opts?.onRoad || isBridge),
-      yOffset: opts?.yOffset
-    });
+  spawnCollapse(x, y, z, isBridge = false) {
+    this.addGroundScorch(x, y, z, 1.35);
     const dustCol = isBridge ? [0.34, 0.36, 0.35] : [0.38, 0.36, 0.33];
     for (let i = 0; i < 18; i++) {
       const ang = this._rnd() * Math.PI * 2;
@@ -923,18 +668,18 @@ export class VfxSystem3D {
 
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
 
-  _writeQuadFlat(buf, countRef, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, uv, r, g, b, a) {
+  _writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a) {
     if (countRef.val >= MAX_QUADS_PER_PASS) return;
     let o = countRef.val * 6 * FLOATS_PER_VERT;
     const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
     // Tri 1: p0, p1, p2
-    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = x1; buf[o++] = y1; buf[o++] = z1; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p1[0]; buf[o++] = p1[1]; buf[o++] = p1[2]; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
     // Tri 2: p0, p2, p3
-    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
-    buf[o++] = x3; buf[o++] = y3; buf[o++] = z3; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p0[0]; buf[o++] = p0[1]; buf[o++] = p0[2]; buf[o++] = u0; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p2[0]; buf[o++] = p2[1]; buf[o++] = p2[2]; buf[o++] = u1; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = p3[0]; buf[o++] = p3[1]; buf[o++] = p3[2]; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
     countRef.val++;
   }
 
@@ -949,14 +694,11 @@ export class VfxSystem3D {
     const by = -ry * s + uy * c;
     const bz = -rz * s + uz * c;
 
-    this._writeQuadFlat(
-      buf, countRef,
-      x - ax - bx, y - ay - by, z - az - bz,
-      x + ax - bx, y + ay - by, z + az - bz,
-      x + ax + bx, y + ay + by, z + az + bz,
-      x - ax + bx, y - ay + by, z - az + bz,
-      uv, r, g, b, a
-    );
+    const p0 = [x - ax - bx, y - ay - by, z - az - bz];
+    const p1 = [x + ax - bx, y + ay - by, z + az - bz];
+    const p2 = [x + ax + bx, y + ay + by, z + az + bz];
+    const p3 = [x - ax + bx, y - ay + by, z - az + bz];
+    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
   }
 
   _writeRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, width, eye, uv, r, g, b, a) {
@@ -979,23 +721,20 @@ export class VfxSystem3D {
     const hw = (width * 0.5) / sl;
     sx *= hw; sy *= hw; sz *= hw;
 
-    this._writeQuadFlat(
-      buf, countRef,
-      x0 - sx, y0 - sy, z0 - sz,
-      x1 - sx, y1 - sy, z1 - sz,
-      x1 + sx, y1 + sy, z1 + sz,
-      x0 + sx, y0 + sy, z0 + sz,
-      uv, r, g, b, a
-    );
+    const p0 = [x0 - sx, y0 - sy, z0 - sz];
+    const p1 = [x1 - sx, y1 - sy, z1 - sz];
+    const p2 = [x1 + sx, y1 + sy, z1 + sz];
+    const p3 = [x0 + sx, y0 + sy, z0 + sz];
+    this._writeQuad(buf, countRef, p0, p1, p2, p3, uv, r, g, b, a);
   }
 
   // ── Per-Frame Update, Ambient Smoke/Weather & Dual-Pass GPU Render ───────
 
   updateAndRender(dtSec, timeSec, camera, shaders, textures, state, fireAnchors, isFlir) {
     const gl = this.gl;
-    if (!gl || !this._vboAlpha || !this._vboAdd || !shaders?.vfx || !textures?.vfxAtlas) return;
+    if (!gl || !this._vbo || !shaders?.vfx || !textures?.vfxAtlas) return;
 
-    const eye = camera.eyePos || DEFAULT_EYE_POS;
+    const eye = camera.eyePos || [0, 12, 12];
     const vm = camera.viewMat;
     let rx = 1, ry = 0, rz = 0, ux = 0, uy = 1, uz = 0;
     if (vm && vm.length >= 16) {
@@ -1003,42 +742,38 @@ export class VfxSystem3D {
       ux = vm[1]; uy = vm[5]; uz = vm[9];
     }
 
-    const alphaRef = this._alphaRef;
-    const addRef = this._addRef;
-    alphaRef.val = 0;
-    addRef.val = 0;
+    const alphaRef = { val: 0 };
+    const addRef = { val: 0 };
 
-    // 1. Ground Scorch & Crater Decals (zero-alloc frozen layer descriptors)
-    const scorchQuadStart = alphaRef.val;
+    // 1. Ground Scorch Decals (3-layer concentric soft radial soot gradient — smooth alpha falloff to edges, ZERO black squares!)
     for (let i = 0; i < this._scorchMarks.length; i++) {
       const sc = this._scorchMarks[i];
-      const layers = sc.crater ? SCORCH_LAYERS_CRATER : SCORCH_LAYERS_SOFT;
+      const layers = [
+        { scale: 1.52, rotOff: 0.0,  yOff: 0.000, col: [0.11, 0.10, 0.09], aMul: 0.34 },
+        { scale: 0.98, rotOff: 0.85, yOff: 0.004, col: [0.08, 0.075, 0.07], aMul: 0.54 },
+        { scale: 0.52, rotOff: 1.72, yOff: 0.008, col: [0.06, 0.055, 0.05], aMul: 0.68 }
+      ];
       for (let li = 0; li < layers.length; li++) {
         const L = layers[li];
         const rad = sc.radius * L.scale;
         const c = Math.cos(sc.rot + L.rotOff) * rad;
         const s = Math.sin(sc.rot + L.rotOff) * rad;
         const ly = sc.y + L.yOff;
-        this._writeQuadFlat(
-          this._alphaData, alphaRef,
-          sc.x - c + s, ly, sc.z - s - c,
-          sc.x + c + s, ly, sc.z + s - c,
-          sc.x + c - s, ly, sc.z + s + c,
-          sc.x - c - s, ly, sc.z - s + c,
-          QUAD_UV[0], L.r, L.g, L.b, Math.min(0.98, sc.alpha * L.aMul)
-        );
+        const p0 = [sc.x - c + s, ly, sc.z - s - c];
+        const p1 = [sc.x + c + s, ly, sc.z + s - c];
+        const p2 = [sc.x + c - s, ly, sc.z + s + c];
+        const p3 = [sc.x - c - s, ly, sc.z - s + c];
+        this._writeQuad(this._alphaData, alphaRef, p0, p1, p2, p3, QUAD_UV[0], L.col[0], L.col[1], L.col[2], sc.alpha * L.aMul);
       }
     }
-    this._lastScorchQuads = alphaRef.val - scorchQuadStart;
 
-    // 2. Step & Emit All Live Physics Particles (in-place compaction — ZERO per-frame array alloc!)
-    let writeIdx = 0;
-    const pArr = this._particles;
-    for (let i = 0; i < pArr.length; i++) {
-      const p = pArr[i];
+    // 2. Step & Emit All Live Physics Particles
+    const alive = [];
+    for (let i = 0; i < this._particles.length; i++) {
+      const p = this._particles[i];
       p.age += dtSec;
       if (p.age >= p.life) continue;
-      pArr[writeIdx++] = p;
+      alive.push(p);
 
       const t = p.age / p.life;
       const damp = Math.max(0, 1 - p.drag * dtSec);
@@ -1092,7 +827,7 @@ export class VfxSystem3D {
         );
       }
     }
-    pArr.length = writeIdx;
+    this._particles = alive;
 
     // 3. Emit Immediate Per-Frame Ribbons & Billboards (Live Tracers, Shells, Optical Fiber Wire)
     for (let i = 0; i < this._frameRibbons.length; i++) {
@@ -1250,26 +985,6 @@ export class VfxSystem3D {
           );
         }
       }
-      // Subtle unobtrusive atmospheric battlefield dust & low drifting haze (never obscures grid/units)
-      const isNight = state.timeOfDay === 'night';
-      const dustShade = isNight ? 0.28 : 0.68;
-      for (let i = 0; i < 18; i++) {
-        const span = 28;
-        const baseDx = ((i * 83.7 + timeSec * (0.42 + (i % 4) * 0.12)) % span) - span * 0.5;
-        const baseDz = ((i * 47.3 + timeSec * 0.16) % span) - span * 0.5;
-        const px = cx + baseDx;
-        const pz = cz + baseDz;
-        const py = 1.05 + (i % 5) * 0.52 + Math.sin(timeSec * 0.45 + i * 1.9) * 0.22;
-        if (Math.hypot(px - eye[0], py - eye[1], pz - eye[2]) < 5.5) continue;
-        const sz = 1.55 + (i % 3) * 0.58;
-        const a = isNight ? 0.045 : 0.068;
-        this._writeBillboard(
-          this._alphaData, alphaRef,
-          px, py, pz, sz, timeSec * 0.08 + i * 1.1,
-          rx, ry, rz, ux, uy, uz,
-          QUAD_UV[0], dustShade, dustShade * 0.96, dustShade * 0.90, a
-        );
-      }
     }
 
     if (alphaRef.val === 0 && addRef.val === 0) return;
@@ -1287,53 +1002,38 @@ export class VfxSystem3D {
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
 
-    const aPos = Vp.a.aPos;
-    const aUv = Vp.a.aUv;
-    const aCol = Vp.a.aCol;
+    const usedAttribs = new Set([Vp.a.aPos, Vp.a.aUv, Vp.a.aCol]);
     for (let ai = 0; ai < 4; ai++) {
-      if (ai !== aPos && ai !== aUv && ai !== aCol) gl.disableVertexAttribArray(ai);
+      if (!usedAttribs.has(ai)) gl.disableVertexAttribArray(ai);
+    }
+    if (Vp.a.aPos >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aPos);
+      gl.vertexAttribPointer(Vp.a.aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
+    }
+    if (Vp.a.aUv >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aUv);
+      gl.vertexAttribPointer(Vp.a.aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
+    }
+    if (Vp.a.aCol >= 0) {
+      gl.enableVertexAttribArray(Vp.a.aCol);
+      gl.vertexAttribPointer(Vp.a.aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
     }
 
-    // Pass 1: Alpha-Blended Dark Smoke, Dirt Clods, Dust & Ground Scorch/Crater Marks (zero-realloc bufferSubData)
+    // Pass 1: Alpha-Blended Dark Smoke, Dirt Clods, Dust & Ground Scorch Marks
     if (alphaRef.val > 0) {
       const verts = alphaRef.val * 6;
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAlpha);
-      if (aPos >= 0) {
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
-      }
-      if (aUv >= 0) {
-        gl.enableVertexAttribArray(aUv);
-        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
-      }
-      if (aCol >= 0) {
-        gl.enableVertexAttribArray(aCol);
-        gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
-      }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._alphaData.subarray(0, verts * FLOATS_PER_VERT));
+      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, verts);
     }
 
-    // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks (zero-realloc bufferSubData)
+    // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks
     if (addRef.val > 0) {
       const verts = addRef.val * 6;
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAdd);
-      if (aPos >= 0) {
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, STRIDE_BYTES, 0);
-      }
-      if (aUv >= 0) {
-        gl.enableVertexAttribArray(aUv);
-        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, STRIDE_BYTES, 12);
-      }
-      if (aCol >= 0) {
-        gl.enableVertexAttribArray(aCol);
-        gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
-      }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._addData.subarray(0, verts * FLOATS_PER_VERT));
+      gl.bufferData(gl.ARRAY_BUFFER, this._addData.subarray(0, verts * FLOATS_PER_VERT), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, verts);
     }
 

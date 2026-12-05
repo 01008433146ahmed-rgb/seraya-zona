@@ -44,13 +44,6 @@ import {
   OPERATION_DIFFICULTY_IDS,
   OPERATION_DIFFICULTIES,
   getOperationDifficulty,
-  COMBAT_DIFFICULTY_IDS,
-  COMBAT_DIFFICULTIES,
-  getCombatDifficulty,
-  SECONDARY_OBJECTIVE_IDS,
-  SECONDARY_OBJECTIVES,
-  getSecondaryObjectiveDef,
-  getDefaultSecondaryObjectiveForScenario,
   PHASES,
   FACTIONS,
   CHASSIS,
@@ -79,8 +72,7 @@ import {
   getSelectedUnit,
   getUnitAt,
   getTile,
-  getElevation,
-  evaluateSecondaryObjective
+  getElevation
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
 import { drawUnitThumbnail } from './renderer.js';
@@ -90,10 +82,6 @@ import {
   buildMatchupHtml,
   drawCheatSheetCanvas
 } from './glossary.js';
-import {
-  getVeteranRosterSummary,
-  getAchievementsOverview
-} from './metaProgression.js';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -119,10 +107,6 @@ export class UIManager {
     this.selectedScenarioId = SCENARIOS[0]?.id || 'kyiv_highway_2022';
     this.briefDifficulty = 'medium';
     this.briefOperationDifficulty = 'advantage';
-    this.briefCombatDifficulty = this._loadSavedCombatDifficulty();
-    this.briefSecondaryObjective = null;
-    this._achToastQueue = [];
-    this._achToastTimer = null;
     this.briefDefensePreset = 'auto';
     this.briefWeather = SCENARIOS[0]?.defaultWeather || 'mud_thaw';
     this.briefFaction = SCENARIOS[0]?.playerFaction || 'blue';
@@ -610,215 +594,6 @@ export class UIManager {
     this._el('ops-brief-modal')?.classList.add('hidden');
   }
 
-  _loadSavedCombatDifficulty() {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('gz_difficulty') : null;
-      return COMBAT_DIFFICULTIES[saved] ? saved : 'standard';
-    } catch {
-      return 'standard';
-    }
-  }
-
-  setCombatDifficulty(id) {
-    const valid = COMBAT_DIFFICULTIES[id] ? id : 'standard';
-    this.briefCombatDifficulty = valid;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('gz_difficulty', valid);
-      }
-    } catch {
-      // ignore storage restrictions
-    }
-    this._renderCombatDiffBar('missions-cdiff', valid, this.lang);
-    this._renderCombatDiffBar('br-cdiff', valid, this.lang, 'br-cdiff-desc');
-    this._renderCombatDiffBar('ops-cdiff', valid, this.lang, 'ops-cdiff-desc');
-    return valid;
-  }
-
-  _renderCombatDiffBar(prefix, activeId, lang, descElId = null) {
-    const curId = COMBAT_DIFFICULTIES[activeId] ? activeId : 'standard';
-    const curDef = getCombatDifficulty(curId);
-    for (const id of COMBAT_DIFFICULTY_IDS) {
-      const btn = this._el(`${prefix}-${id}`);
-      const def = COMBAT_DIFFICULTIES[id];
-      if (!btn || !def) continue;
-      const isAct = id === curId;
-      btn.classList.toggle('active', isAct);
-      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
-      btn.textContent = t(lang, def.nameKey);
-      btn.title = t(lang, def.descKey);
-    }
-    if (descElId) {
-      const descEl = this._el(descElId);
-      if (descEl) descEl.textContent = t(lang, curDef.descKey);
-    }
-  }
-
-  _formatSecondaryObjDesc(secId, stateOrScenarioId, lang) {
-    const scId = typeof stateOrScenarioId === 'string'
-      ? stateOrScenarioId
-      : (stateOrScenarioId?.scenarioId || stateOrScenarioId?.scenario?.id || 'bakhmut');
-    const secState = typeof stateOrScenarioId === 'object' ? stateOrScenarioId?.secondaryObjective : null;
-    if (secId === 'blitzkrieg') {
-      const turns = secState?.id === 'blitzkrieg'
-        ? (secState.targetTurns || 10)
-        : (SECONDARY_OBJECTIVES.blitzkrieg.turnLimitsByScenario?.[scId] || 10);
-      return t(lang, 'secobj.blitzkrieg.desc', { turns });
-    }
-    if (secId === 'clean_sweep') {
-      const done = secState?.id === 'clean_sweep' ? (secState.progressCount || 0) : 0;
-      const total = secState?.id === 'clean_sweep' && secState.targetCount > 0 ? secState.targetCount : 3;
-      return t(lang, 'secobj.clean_sweep.desc', { done, total });
-    }
-    return t(lang, 'secobj.no_losses.desc');
-  }
-
-  _renderSecondaryObjBar(prefix, activeId, stateOrScenarioId, lang, descElId = null) {
-    const scId = typeof stateOrScenarioId === 'string'
-      ? stateOrScenarioId
-      : (stateOrScenarioId?.scenarioId || stateOrScenarioId?.scenario?.id || 'bakhmut');
-    const curId = SECONDARY_OBJECTIVES[activeId] ? activeId : getDefaultSecondaryObjectiveForScenario(scId);
-    for (const id of SECONDARY_OBJECTIVE_IDS) {
-      const btn = this._el(`${prefix}-${id}`);
-      const def = SECONDARY_OBJECTIVES[id];
-      if (!btn || !def) continue;
-      const isAct = id === curId;
-      btn.classList.toggle('active', isAct);
-      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
-      btn.textContent = t(lang, def.nameKey);
-      btn.title = this._formatSecondaryObjDesc(id, stateOrScenarioId, lang);
-    }
-    if (descElId) {
-      const descEl = this._el(descElId);
-      if (descEl) descEl.textContent = this._formatSecondaryObjDesc(curId, stateOrScenarioId, lang);
-    }
-  }
-
-  refreshMetaWidgets(langOverride = null) {
-    const lang = langOverride || this.lang || DEFAULT_LANG;
-    const ach = getAchievementsOverview();
-    const vet = getVeteranRosterSummary();
-    const progTxt = t(lang, 'ach.progress_badge', { done: ach.unlockedCount, total: ach.totalCount });
-    const achLabel = t(lang, 'ach.menu_btn');
-    const vetTxt = vet.total > 0
-      ? t(lang, 'meta.veterans_count', { n: vet.total })
-      : t(lang, 'meta.veterans_empty');
-    const resetTxt = t(lang, 'meta.reset_roster');
-
-    const mAchLbl = this._el('menu-achievements-label');
-    const mAchCnt = this._el('menu-achievements-count');
-    if (mAchLbl) mAchLbl.textContent = achLabel;
-    if (mAchCnt) mAchCnt.textContent = progTxt;
-
-    const mVetCnt = this._el('menu-veteran-count');
-    const mVetReset = this._el('btn-reset-veteran-roster');
-    if (mVetCnt) {
-      mVetCnt.textContent = vetTxt;
-      mVetCnt.dataset.count = String(vet.total);
-    }
-    if (mVetReset) {
-      mVetReset.textContent = resetTxt;
-      mVetReset.disabled = vet.total === 0;
-    }
-
-    const dVetCnt = this._el('missions-veteran-count');
-    const dVetReset = this._el('missions-reset-roster-btn');
-    const dAchBtn = this._el('missions-achievements-btn');
-    if (dVetCnt) {
-      dVetCnt.textContent = vetTxt;
-      dVetCnt.dataset.count = String(vet.total);
-    }
-    if (dVetReset) {
-      dVetReset.textContent = resetTxt;
-      dVetReset.disabled = vet.total === 0;
-    }
-    if (dAchBtn) {
-      dAchBtn.textContent = `${achLabel} ${progTxt}`;
-    }
-
-    const achModal = this._el('achievements-modal');
-    if (achModal && !achModal.classList.contains('hidden')) {
-      this.renderAchievementsModal(lang);
-    }
-  }
-
-  renderAchievementsModal(langOverride = null) {
-    const lang = langOverride || this.lang || DEFAULT_LANG;
-    const ach = getAchievementsOverview();
-    const titleEl = this._el('ach-modal-title');
-    const progEl = this._el('ach-modal-progress');
-    const listEl = this._el('ach-list');
-    if (titleEl) titleEl.textContent = t(lang, 'ach.modal_title');
-    if (progEl) {
-      progEl.textContent = t(lang, 'ach.progress_badge', { done: ach.unlockedCount, total: ach.totalCount });
-    }
-    if (!listEl) return;
-    listEl.innerHTML = ach.items.map((item) => {
-      const statusTxt = t(lang, item.unlocked ? 'ach.status_unlocked' : 'ach.status_locked');
-      const progBadge = item.target > 1 ? `<span class="ach-item-prog">${item.progress}/${item.target}</span>` : '';
-      return `
-        <div class="ach-card ${item.unlocked ? 'is-unlocked' : 'is-locked'}" data-ach-id="${item.id}" data-unlocked="${item.unlocked ? '1' : '0'}">
-          <div class="ach-card-ico" aria-hidden="true">${item.icon}</div>
-          <div class="ach-card-body">
-            <div class="ach-card-head">
-              <span class="ach-card-name">${t(lang, item.nameKey)}</span>
-              ${progBadge}
-              <span class="ach-card-status">${statusTxt}</span>
-            </div>
-            <div class="ach-card-desc">${t(lang, item.descKey)}</div>
-          </div>
-        </div>
-      `;
-    }).join('');
-  }
-
-  openAchievementsModal() {
-    this.renderAchievementsModal(this.lang);
-    this._el('achievements-modal')?.classList.remove('hidden');
-  }
-
-  closeAchievementsModal() {
-    this._el('achievements-modal')?.classList.add('hidden');
-  }
-
-  showAchievementToast(def, langOverride = null) {
-    if (!def) return;
-    if (!Array.isArray(this._achToastQueue)) this._achToastQueue = [];
-    this._achToastQueue.push({ def, lang: langOverride || this.lang || DEFAULT_LANG });
-    if (!this._achToastTimer) {
-      this._drainAchievementToastQueue();
-    }
-  }
-
-  _drainAchievementToastQueue() {
-    const toast = this._el('achievement-toast');
-    if (!toast || !this._achToastQueue?.length) {
-      this._achToastTimer = null;
-      toast?.classList.add('hidden');
-      return;
-    }
-    const { def, lang } = this._achToastQueue.shift();
-    const ico = this._el('ach-toast-icon');
-    const kicker = this._el('ach-toast-kicker');
-    const title = this._el('ach-toast-title');
-    const desc = this._el('ach-toast-desc');
-    if (ico) ico.textContent = def.icon || '★';
-    if (kicker) kicker.textContent = t(lang, 'ach.toast_kicker');
-    if (title) title.textContent = t(lang, def.nameKey);
-    if (desc) desc.textContent = t(lang, def.descKey);
-    toast.dataset.achId = def.id;
-    toast.classList.remove('hidden');
-
-    this._achToastTimer = setTimeout(() => {
-      this._achToastTimer = null;
-      if (this._achToastQueue.length > 0) {
-        this._drainAchievementToastQueue();
-      } else {
-        toast.classList.add('hidden');
-      }
-    }, 3500);
-  }
-
   _renderOpDiffCards(prefix, activeId, lang) {
     const curId = OPERATION_DIFFICULTIES[activeId] ? activeId : 'advantage';
     for (const id of OPERATION_DIFFICULTY_IDS) {
@@ -872,30 +647,6 @@ export class UIManager {
         const lbl = this._el('ops-diff-lbl');
         if (lbl) lbl.textContent = t(lang, 'opdiff.title');
         this._renderOpDiffCards('ops-diff', activeOpDiff, lang);
-      }
-    }
-
-    const cdiffCard = this._el('ops-cdiff-card');
-    if (cdiffCard) {
-      cdiffCard.classList.toggle('hidden', isTut);
-      if (!isTut) {
-        const activeCombatDiff = state.combatDifficulty || this.briefCombatDifficulty || 'standard';
-        this.briefCombatDifficulty = activeCombatDiff;
-        const lbl = this._el('ops-cdiff-lbl');
-        if (lbl) lbl.textContent = t(lang, 'cdiff.title');
-        this._renderCombatDiffBar('ops-cdiff', activeCombatDiff, lang, 'ops-cdiff-desc');
-      }
-    }
-
-    const secCard = this._el('ops-secobj-card');
-    if (secCard) {
-      secCard.classList.toggle('hidden', isTut);
-      if (!isTut) {
-        const activeSecId = state.secondaryObjective?.id || this.briefSecondaryObjective || getDefaultSecondaryObjectiveForScenario(sc.id);
-        this.briefSecondaryObjective = activeSecId;
-        const lbl = this._el('ops-secobj-lbl');
-        if (lbl) lbl.textContent = t(lang, 'secobj.title');
-        this._renderSecondaryObjBar('ops-secobj', activeSecId, state, lang, 'ops-secobj-desc');
       }
     }
 
@@ -1185,12 +936,6 @@ export class UIManager {
     if (hBtn) {
       hBtn.textContent = t(lang, 'hangar.open_btn');
     }
-    const mCdiffLbl = this._el('missions-cdiff-lbl');
-    if (mCdiffLbl) {
-      mCdiffLbl.textContent = `${t(lang, 'cdiff.title')}:`;
-    }
-    this._renderCombatDiffBar('missions-cdiff', this.briefCombatDifficulty || 'standard', lang);
-    this.refreshMetaWidgets(lang);
     const pBtn = this._el('title-puzzles-btn');
     if (pBtn) {
       const pDone = Object.keys(this.progress?.puzzlesSolved || {}).length;
@@ -1819,27 +1564,6 @@ export class UIManager {
       }
     }
 
-    const brCdiffSec = this._el('br-cdiff-sec');
-    if (brCdiffSec) {
-      brCdiffSec.classList.toggle('hidden', isTut);
-      if (!isTut) {
-        const lbl = this._el('br-cdiff-title');
-        if (lbl) lbl.textContent = t(lang, 'cdiff.title');
-        this._renderCombatDiffBar('br-cdiff', this.briefCombatDifficulty || 'standard', lang, 'br-cdiff-desc');
-      }
-    }
-
-    const brSecObjSec = this._el('br-secobj-sec');
-    if (brSecObjSec) {
-      brSecObjSec.classList.toggle('hidden', isTut);
-      if (!isTut) {
-        const lbl = this._el('br-secobj-title');
-        if (lbl) lbl.textContent = t(lang, 'secobj.title');
-        const activeSecId = this.briefSecondaryObjective || getDefaultSecondaryObjectiveForScenario(sc.id);
-        this._renderSecondaryObjBar('br-secobj', activeSecId, sc.id, lang, 'br-secobj-desc');
-      }
-    }
-
     const startBtn = this._el('br-start-btn');
     startBtn.textContent = isTut
       ? t(lang, 'tutorial.start_btn')
@@ -2366,8 +2090,6 @@ export class UIManager {
       scenarioId: this.selectedScenarioId,
       difficulty: this.briefDifficulty,
       operationDifficulty: this.briefOperationDifficulty || 'advantage',
-      combatDifficulty: this.briefCombatDifficulty || 'standard',
-      secondaryObjectiveId: this.briefSecondaryObjective || null,
       defensePreset: this.briefDefensePreset || 'auto',
       weather: this.briefWeather,
       playerFaction: this.briefFaction,
@@ -3162,29 +2884,6 @@ export class UIManager {
       rstBtn.setAttribute('title', rstTitle);
       rstBtn.setAttribute('aria-label', rstTitle);
     }
-    const squadCamBtn = this._el('btn-squad-cam');
-    if (squadCamBtn) {
-      const sqLbl = this._el('btn-squad-cam-lbl');
-      const sqTitle = t(lang, 'cam3d.squad_cam_title');
-      const sqActive = Boolean(uiState.squadCamActive);
-      if (sqLbl) sqLbl.textContent = t(lang, 'cam3d.squad_cam_btn');
-      squadCamBtn.setAttribute('title', sqTitle);
-      squadCamBtn.setAttribute('aria-label', sqTitle);
-      squadCamBtn.setAttribute('aria-pressed', sqActive ? 'true' : 'false');
-      squadCamBtn.classList.toggle('active-toggle', sqActive);
-    }
-    this.setSquadCamVignette(Boolean(uiState.squadCamActive));
-    const immBtn = this._el('btn-immersion-cam');
-    if (immBtn) {
-      const immLbl = this._el('btn-immersion-cam-lbl');
-      const immTitle = t(lang, 'cam3d.immersion_title');
-      const immActive = Boolean(uiState.immersionCamMode);
-      if (immLbl) immLbl.textContent = t(lang, 'cam3d.immersion_btn');
-      immBtn.setAttribute('title', immTitle);
-      immBtn.setAttribute('aria-label', immTitle);
-      immBtn.setAttribute('aria-pressed', immActive ? 'true' : 'false');
-      immBtn.classList.toggle('active-toggle', immActive);
-    }
 
     const camBtn = this._el('btn-cam-mode');
     const camTop = this._el('btn-cam-mode-top');
@@ -3342,74 +3041,6 @@ export class UIManager {
     this._renderCombatLog(state, uiState);
     this._renderRosters(state, uiState);
     this._renderAdvisorAndHint(state, uiState);
-
-    // Turn-1 Non-Blocking Interactive Onboarding Card (4 steps — after rosters/HQ render so highlights stick)
-    this._renderOnboarding(state, uiState);
-  }
-
-  _renderOnboarding(state, uiState = {}) {
-    const card = this._el('turn1-onboarding');
-    const endBtn = this._el('btn-end-turn');
-    const nextTactBtn = this._el('initiative-next-tact-btn');
-    endBtn?.classList.remove('onb-pulse-target');
-    nextTactBtn?.classList.remove('onb-pulse-target');
-    if (typeof document !== 'undefined') {
-      document.querySelectorAll('.hq-btn.onb-pulse-target, .roster-row.onb-pulse-target').forEach((el) => {
-        el.classList.remove('onb-pulse-target');
-      });
-    }
-    if (!card) return;
-
-    const onb = uiState?.onboarding;
-    const opsModal = this._el('ops-brief-modal');
-    const briefOpen = Boolean(opsModal && !opsModal.classList.contains('hidden'));
-    const shouldShow = Boolean(
-      onb &&
-      onb.active &&
-      state &&
-      !state.over &&
-      (state.turn || 1) === 1 &&
-      state.activeTeam === 'player' &&
-      !uiState?.aiRunning &&
-      !uiState?.cinemaDemoActive &&
-      !briefOpen
-    );
-
-    if (!shouldShow) {
-      card.classList.add('hidden');
-      return;
-    }
-
-    const lang = state.lang || this.lang;
-    const step = Math.max(1, Math.min(4, Number(onb.step) || 1));
-    card.dataset.step = String(step);
-    const pillEl = this._el('onb-step-pill');
-    const titleEl = this._el('onb-title');
-    const actionEl = this._el('onb-action');
-    const skipEl = this._el('btn-onboarding-skip');
-
-    if (pillEl) pillEl.textContent = t(lang, 'onb.progress', { step, total: 4 });
-    if (titleEl) titleEl.textContent = t(lang, `onb.step${step}.title`);
-    if (actionEl) actionEl.textContent = t(lang, `onb.step${step}.action`);
-    if (skipEl) skipEl.textContent = t(lang, 'onb.skip_btn');
-    card.classList.remove('hidden');
-
-    if (step === 1) {
-      const firstRow = typeof document !== 'undefined'
-        ? document.querySelector('#player-roster .roster-row:not(.dead):not(.roster-auto-row)')
-        : null;
-      if (firstRow) firstRow.classList.add('onb-pulse-target');
-    } else if (step === 3 && typeof document !== 'undefined') {
-      document.querySelectorAll('.hq-btn.hq-ready:not(:disabled):not(.hq-turn1-pulse)').forEach((el) => {
-        el.classList.add('onb-pulse-target');
-      });
-    } else if (step === 4) {
-      if (endBtn && !endBtn.classList.contains('hidden') && !endBtn.disabled) {
-        endBtn.classList.add('onb-pulse-target');
-      } else if (nextTactBtn && !nextTactBtn.classList.contains('hidden') && !nextTactBtn.disabled) {
-        nextTactBtn.classList.add('onb-pulse-target');
-      }
-    }
   }
 
   _renderOpStagePill(state) {
@@ -3448,7 +3079,6 @@ export class UIManager {
       uiState?.isDemoMode
     ) {
       pill.classList.add('hidden');
-      this._el('hud-secobj-strip')?.classList.add('hidden');
       return;
     }
 
@@ -3471,14 +3101,6 @@ export class UIManager {
       diffBtn.dataset.opdiff = opDiffDef.id;
       diffBtn.textContent = t(lang, opDiffDef.shortKey);
       diffBtn.title = `${t(lang, 'opdiff.title')}: ${t(lang, opDiffDef.nameKey)} — ${t(lang, opDiffDef.summaryKey)}`;
-    }
-
-    const cdiffBadge = this._el('hud-combat-diff-badge');
-    if (cdiffBadge) {
-      const cDiffDef = getCombatDifficulty(state.combatDifficulty || 'standard');
-      cdiffBadge.dataset.combatDiff = cDiffDef.id;
-      cdiffBadge.textContent = `${t(lang, 'cdiff.hud_prefix')}: ${t(lang, cDiffDef.shortKey)}`;
-      cdiffBadge.title = `${t(lang, 'cdiff.title')}: ${t(lang, cDiffDef.nameKey)} — ${t(lang, cDiffDef.descKey)}`;
     }
 
     const stageEl = this._el('vp-stage');
@@ -3513,52 +3135,7 @@ export class UIManager {
       detailEl.textContent = parts.join(' • ');
     }
 
-    this._renderSecondaryObjectiveHud(state, uiState, stageVisible);
     pill.classList.remove('hidden');
-  }
-
-  _renderSecondaryObjectiveHud(state, uiState = {}, stageVisible = false) {
-    const strip = this._el('hud-secobj-strip');
-    if (!strip) return;
-    if (
-      !state ||
-      !state.secondaryObjective ||
-      state.scenario?.isTutorial ||
-      state.scenario?.isPuzzle ||
-      state.scenarioId === 'training_ground' ||
-      uiState?.cinemaDemoActive ||
-      uiState?.isDemoMode
-    ) {
-      strip.classList.add('hidden');
-      return;
-    }
-
-    const sec = evaluateSecondaryObjective(state) || state.secondaryObjective;
-    const lang = state.lang || this.lang;
-    const def = getSecondaryObjectiveDef(sec.id);
-    const status = sec.status || 'in_progress';
-
-    let progText = '';
-    if (sec.id === 'no_losses') {
-      progText = t(lang, 'secobj.progress.no_losses', { losses: sec.progressCount || 0 });
-    } else if (sec.id === 'blitzkrieg') {
-      progText = t(lang, 'secobj.progress.blitzkrieg', { turn: state.turn || 1, limit: sec.targetTurns || 10 });
-    } else {
-      progText = t(lang, 'secobj.progress.clean_sweep', { done: sec.progressCount || 0, total: sec.targetCount || 0 });
-    }
-
-    strip.classList.toggle('below-stage-pill', Boolean(stageVisible));
-    strip.dataset.secobj = def.id;
-    strip.dataset.status = status;
-
-    const lblEl = this._el('hud-secobj-lbl');
-    const nameEl = this._el('hud-secobj-name');
-    const statusEl = this._el('hud-secobj-status');
-    if (lblEl) lblEl.textContent = t(lang, 'secobj.hud_label');
-    if (nameEl) nameEl.textContent = `${t(lang, def.shortKey)} (${progText})`;
-    if (statusEl) statusEl.textContent = t(lang, `secobj.status.${status}`);
-    strip.title = this._formatSecondaryObjDesc(def.id, state, lang);
-    strip.classList.remove('hidden');
   }
 
   _renderGuideHud(state, uiState) {
@@ -4201,10 +3778,7 @@ export class UIManager {
     const terrainDef = curTile ? (TERRAIN[curTile.type] || TERRAIN.grass) : TERRAIN.grass;
     const coverPct = Math.round((terrainDef?.cover || 0) * 100);
     const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
-    const vetRec = (u.team === 'player' && !def.staticObj && uiState?.unitVeterancy?.get?.(u.uid)) || null;
-    const vetRank = vetRec?.rank || 0;
-    const vetXp = vetRec?.xp || 0;
-    const apMax = (u.maxAp ?? def.ap ?? 0) + (vetRank >= 2 ? 1 : 0);
+    const apMax = u.maxAp ?? def.ap ?? 0;
     const apShort = t(lang, 'homm.flask_walk');
     const miniParts = [`HP ${u.hp}/${u.maxHp}`, `${apCur}/${apMax} ${apShort}`];
     if (u.maxAmmo != null && u.maxAmmo > 0) {
@@ -4220,31 +3794,18 @@ export class UIManager {
       miniParts.push(t(lang, 'pill.forest_stealth'));
     }
     const killsCount = u.kills || 0;
-    const isVeteran = Boolean(vetRank >= 1 || u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+    const isVeteran = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
     if (u.team === 'player' && !def.staticObj) {
       miniParts.push(t(lang, 'squad.kills_short', { count: killsCount }));
-      if (vetXp > 0) miniParts.push(t(lang, 'vet.xp_short', { xp: vetXp }));
     }
     const csRaw = u.callsignKey
       ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
       : '';
     const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
     const csHtml = csQuoted ? `<span class="insp-callsign">${csQuoted}</span> ` : '';
-    const perkListKeys = [];
-    if (vetRank >= 1) perkListKeys.push('vet.perk_resilience');
-    if (vetRank >= 2) { perkListKeys.push('vet.perk_agility'); perkListKeys.push('vet.perk_stealth'); }
-    if (vetRank >= 3) perkListKeys.push('vet.perk_guard');
-    const vetRankTitle = t(lang, `vet.rank_${vetRank}`);
-    const vetTipStr = perkListKeys.length > 0
-      ? perkListKeys.map((pk) => t(lang, pk)).join(' · ')
-      : t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) });
-    const vetRankCls = vetRank >= 3 ? 'rank-guard' : vetRank === 2 ? 'rank-veteran' : vetRank === 1 ? 'rank-seasoned' : '';
-    const vetChevron = vetRank >= 3 ? t(lang, 'vet.badge_guard') : vetRank === 2 ? '★★' : '★';
-    const vetBadgeHtml = vetRank >= 1
-      ? ` <span class="insp-vet-badge ${vetRankCls}" id="insp-vet-rank-badge" title="${vetTipStr}">${vetChevron} ${vetRankTitle}</span>`
-      : (isVeteran
-          ? ` <span class="insp-vet-badge" title="${vetTipStr}">★ ${t(lang, 'squad.veteran_badge')}</span>`
-          : '');
+    const vetBadgeHtml = isVeteran
+      ? ` <span class="insp-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★ ${t(lang, 'squad.veteran_badge')}</span>`
+      : '';
 
     box.innerHTML = `
       <div class="ttx-head-row">
@@ -4282,11 +3843,9 @@ export class UIManager {
           : (u.maxBattery != null && u.maxBattery > 0
               ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
               : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
-        const vetDrawerBanner = vetRank >= 1
-          ? `<div class="ttx-vet-banner">${vetChevron} ${vetRankTitle} · ${t(lang, 'vet.xp_short', { xp: vetXp })}</div><div class="ttx-perk-list">${perkListKeys.map((pk) => `<span class="ttx-perk-chip">${t(lang, pk)}</span>`).join('')}</div>`
-          : (isVeteran
-              ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
-              : '');
+        const vetDrawerBanner = isVeteran
+          ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
+          : '';
         drawer.innerHTML = `
           <div class="ttx-drawer-title">
             <span>${csHtml}${t(lang, def.nameKey)}</span>
@@ -4647,93 +4206,6 @@ export class UIManager {
           centerBar.appendChild(hint);
         }
 
-        // Assault Street Combat Mode Switcher + Tactical Actions (Overwatch / Spotter / POI Search) in Squad Cam
-        const activePoiHere = (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || u.typeId === 'inf') && Array.isArray(uiState.pois))
-          ? uiState.pois.find((p) => p && !p.searched && p.x === u.x && p.y === u.y) || null
-          : null;
-        if (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || activePoiHere)) {
-          const wRow = document.createElement('div');
-          wRow.id = 'assault-weapon-bar';
-          wRow.className = 'cbar-assault-weapons';
-          wRow.setAttribute('role', 'toolbar');
-          const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
-          if (u.typeId === 'ass') {
-            const activeWeapon = uiState.assaultWeaponMode || 'mg';
-            const wModes = [
-              { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip' },
-              { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip' },
-              { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip' }
-            ];
-            for (let wi = 0; wi < wModes.length; wi++) {
-              const wm = wModes[wi];
-              const isSelW = activeWeapon === wm.id;
-              const wb = document.createElement('button');
-              wb.type = 'button';
-              wb.id = `btn-ass-weapon-${wm.id}`;
-              wb.className = `ass-wbtn ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
-              wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
-              wb.setAttribute('title', t(lang, wm.tipKey));
-              const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
-                ? '<span class="ass-wbtn-trophy-dot"></span>'
-                : '';
-              wb.innerHTML = `<span class="ass-wbtn-hk">${wm.hk}</span><span class="ass-wbtn-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
-              wb.addEventListener('click', () => {
-                this.handlers.onUiClick?.();
-                this.handlers.onSelectAssaultWeapon?.(wm.id);
-              });
-              wRow.appendChild(wb);
-            }
-
-            const sep = document.createElement('span');
-            sep.className = 'ass-wbar-sep';
-            wRow.appendChild(sep);
-
-            const isOwActive = Boolean(uiState.streetOverwatchIds?.has?.(u.uid));
-            const owBtn = document.createElement('button');
-            owBtn.type = 'button';
-            owBtn.id = 'btn-ass-overwatch';
-            owBtn.className = `ass-tact-btn ass-tact-overwatch${isOwActive ? ' is-active' : ''}`;
-            owBtn.disabled = isOwActive || (u.ap || 0) <= 0;
-            owBtn.setAttribute('aria-pressed', isOwActive ? 'true' : 'false');
-            owBtn.setAttribute('title', t(lang, 'ass_tact.overwatch_tip'));
-            owBtn.textContent = t(lang, 'ass_tact.overwatch');
-            owBtn.addEventListener('click', () => {
-              this.handlers.onAssaultOverwatch?.();
-            });
-            wRow.appendChild(owBtn);
-
-            const isSpotArmed = Boolean(uiState.spotterAimMode);
-            const spotBtn = document.createElement('button');
-            spotBtn.type = 'button';
-            spotBtn.id = 'btn-ass-spotter';
-            spotBtn.className = `ass-tact-btn ass-tact-spotter${isSpotArmed ? ' is-active' : ''}`;
-            spotBtn.disabled = !isSpotArmed && (u.ap || 0) <= 0;
-            spotBtn.setAttribute('aria-pressed', isSpotArmed ? 'true' : 'false');
-            spotBtn.setAttribute('title', t(lang, 'ass_tact.spotter_tip'));
-            spotBtn.textContent = t(lang, 'ass_tact.spotter');
-            spotBtn.addEventListener('click', () => {
-              this.handlers.onToggleAssaultSpotter?.();
-            });
-            wRow.appendChild(spotBtn);
-          }
-
-          if (activePoiHere) {
-            const searchBtn = document.createElement('button');
-            searchBtn.type = 'button';
-            searchBtn.id = 'btn-ass-poi-search';
-            searchBtn.className = 'ass-tact-btn ass-tact-search';
-            searchBtn.disabled = (u.ap || 0) <= 0;
-            searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
-            searchBtn.textContent = t(lang, 'ass_tact.search');
-            searchBtn.addEventListener('click', () => {
-              this.handlers.onSearchPoi?.();
-            });
-            wRow.appendChild(searchBtn);
-          }
-
-          centerBar.appendChild(wRow);
-        }
-
         const btnRow = document.createElement('div');
         btnRow.className = 'cbar-btn-row';
         for (const sp of specs) {
@@ -5090,33 +4562,6 @@ export class UIManager {
     this._el('combat-preview').classList.remove('hidden');
   }
 
-  showHqRadioDispatch(text, source = 'hq') {
-    const box = this._el('hq-radio-dispatch');
-    const txt = this._el('hq-radio-dispatch-text');
-    if (!box || !txt) return false;
-    txt.textContent = String(text || '');
-    box.classList.remove('hidden', 'src-hq', 'src-recon', 'src-rer');
-    box.classList.add(source === 'rer' ? 'src-rer' : source === 'recon' ? 'src-recon' : 'src-hq');
-    return true;
-  }
-
-  hideHqRadioDispatch() {
-    const box = this._el('hq-radio-dispatch');
-    const txt = this._el('hq-radio-dispatch-text');
-    if (box) box.classList.add('hidden');
-    if (txt) txt.textContent = '';
-  }
-
-  /**
-   * Toggle non-blocking edge vignette overlay for Squad Cam ("lower-world" atmosphere).
-   */
-  setSquadCamVignette(active) {
-    const el = this._el('squad-cam-vignette');
-    if (!el) return false;
-    el.classList.toggle('is-active', Boolean(active));
-    return Boolean(active);
-  }
-
   hideCombatPreview() {
     this._el('combat-preview')?.classList.add('hidden');
   }
@@ -5307,35 +4752,6 @@ export class UIManager {
 
     this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
 
-    const aarDiffBadge = this._el('aar-diff-badge');
-    if (aarDiffBadge) {
-      const cDiffDef = getCombatDifficulty(state.combatDifficulty || 'standard');
-      aarDiffBadge.dataset.combatDiff = cDiffDef.id;
-      aarDiffBadge.textContent = `${t(lang, 'cdiff.hud_prefix')}: ${t(lang, cDiffDef.nameKey)}`;
-    }
-
-    const aarSecRow = this._el('aar-secobj-row');
-    if (aarSecRow) {
-      const isTutAar = Boolean(state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground');
-      const sec = !isTutAar && state.secondaryObjective ? evaluateSecondaryObjective(state) : null;
-      if (!sec) {
-        aarSecRow.classList.add('hidden');
-      } else {
-        const def = getSecondaryObjectiveDef(sec.id);
-        const done = sec.status === 'completed';
-        aarSecRow.classList.remove('hidden');
-        aarSecRow.dataset.status = done ? 'completed' : 'failed';
-        aarSecRow.classList.toggle('secobj-done', done);
-        aarSecRow.classList.toggle('secobj-failed', !done);
-        const lblEl = this._el('aar-secobj-lbl');
-        const nameEl = this._el('aar-secobj-name');
-        const stEl = this._el('aar-secobj-status');
-        if (lblEl) lblEl.textContent = t(lang, 'secobj.hud_label');
-        if (nameEl) nameEl.textContent = t(lang, def.nameKey);
-        if (stEl) stEl.textContent = t(lang, done ? 'aar.secobj_done' : 'aar.secobj_missed');
-      }
-    }
-
     const s = state.stats || {};
     const totalDmg = Math.round(s.playerDamage || ((s.playerUnitDamage || 0) + (s.playerHqDamage || 0)) || 0);
     // RC4.6: Clean minimal victory summary — strictly dry numeric stats row (zero star fluff, turning points, or tactical essay!)
@@ -5499,8 +4915,6 @@ export class UIManager {
         scenarioId: this.selectedScenarioId,
         difficulty: mappedAiDiff,
         operationDifficulty: opDiff,
-        combatDifficulty: this.briefCombatDifficulty || 'standard',
-        secondaryObjectiveId: this.briefSecondaryObjective || null,
         defensePreset: 'auto',
         useFieldBenchDefaults: this.selectedScenarioId === 'free_battle',
         weather: 'clear',
@@ -5734,11 +5148,6 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onEndTurn?.();
     });
-    this._el('btn-onboarding-skip')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.handlers.onUiClick?.();
-      this.handlers.onSkipOnboarding?.();
-    });
     this._el('btn-threat')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onToggleOverlay?.('threat');
@@ -5771,14 +5180,6 @@ export class UIManager {
     this._el('btn-cam3d-tilt')?.addEventListener('click', () => this.handlers.onCycleTilt3D?.());
     this._el('btn-cam3d-cutaway')?.addEventListener('click', () => this.handlers.onCycleCutaway3D?.());
     this._el('btn-cam3d-squad')?.addEventListener('click', () => this.handlers.onToggleSquadEye3D?.());
-    this._el('btn-squad-cam')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onToggleSquadCam?.();
-    });
-    this._el('btn-immersion-cam')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onToggleImmersionCam?.();
-    });
     this._el('btn-cam3d-reset')?.addEventListener('click', () => this.handlers.onResetCam3D?.());
 
     this._el('btn-help')?.addEventListener('click', () => {
@@ -6177,59 +5578,6 @@ export class UIManager {
         this._renderOpDiffCards('br-opdiff', opId, this.lang);
       });
     }
-    for (const cDiffId of COMBAT_DIFFICULTY_IDS) {
-      this._el(`missions-cdiff-${cDiffId}`)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.setCombatDifficulty(cDiffId);
-      });
-      this._el(`br-cdiff-${cDiffId}`)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.setCombatDifficulty(cDiffId);
-      });
-      this._el(`ops-cdiff-${cDiffId}`)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.setCombatDifficulty(cDiffId);
-        this.handlers.onSelectCombatDifficulty?.(cDiffId);
-      });
-    }
-    for (const secId of SECONDARY_OBJECTIVE_IDS) {
-      this._el(`br-secobj-${secId}`)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.briefSecondaryObjective = secId;
-        this._renderSecondaryObjBar('br-secobj', secId, this.selectedScenarioId, this.lang, 'br-secobj-desc');
-      });
-      this._el(`ops-secobj-${secId}`)?.addEventListener('click', () => {
-        this.handlers.onUiClick?.();
-        this.briefSecondaryObjective = secId;
-        this._renderSecondaryObjBar('ops-secobj', secId, this.lastState || this.selectedScenarioId, this.lang, 'ops-secobj-desc');
-        this.handlers.onSelectSecondaryObjective?.(secId);
-      });
-    }
-    this._el('menu-achievements-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.openAchievementsModal();
-    });
-    this._el('missions-achievements-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.openAchievementsModal();
-    });
-    this._el('ach-close-top')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.closeAchievementsModal();
-    });
-    this._el('achievements-modal')?.addEventListener('click', (e) => {
-      if (e.target === this._el('achievements-modal')) {
-        this.closeAchievementsModal();
-      }
-    });
-    this._el('btn-reset-veteran-roster')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onResetVeteranRoster?.();
-    });
-    this._el('missions-reset-roster-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onResetVeteranRoster?.();
-    });
     this._el('vp-diff-tag')?.addEventListener('click', () => {
       if (!this.lastState) return;
       this.handlers.onUiClick?.();

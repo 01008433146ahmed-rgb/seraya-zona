@@ -48,10 +48,6 @@ export class SoundEngine {
     this._tankSlapConvolver = null;
     this._tankSlapSend = null;
     this._artillerySalvoSeed = 0;
-    this._squadAmbientLpf = null;
-    this._squadCamFilterActive = false;
-    this._squadCamCutoffHz = 18000;
-    this._squadCamAmbientGainScale = 1.0;
 
     this.muted = false;
     this.radioMuted = false;
@@ -328,21 +324,14 @@ export class SoundEngine {
         this.uiBus.gain.value = 0.45;
 
         this.ambientBus = this.ctx.createGain();
-        this.ambientBus.gain.value = AMBIENT_BED_GAIN * (this._squadCamAmbientGainScale || 1.0);
-
-        // Squad Cam ("lower-world") ambient low-pass filter: muffles distant background ambience while close gunshots & radio stay crisp
-        this._squadAmbientLpf = this.ctx.createBiquadFilter();
-        this._squadAmbientLpf.type = 'lowpass';
-        this._squadAmbientLpf.frequency.value = this._squadCamCutoffHz || 18000;
-        this._squadAmbientLpf.Q.value = 0.707;
+        this.ambientBus.gain.value = AMBIENT_BED_GAIN;
 
         // Radio bus sits clearly at 0.85 bypassing duckingBus while combat ducks -7.5 dB & explosions cap at -3.5 dBFS!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
         this.camBus.connect(this.combatBus);
-        this.ambientBus.connect(this._squadAmbientLpf);
-        this._squadAmbientLpf.connect(this.duckingBus);
+        this.ambientBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
         this.uiBus.connect(this.masterGain);
         this.radioBus.connect(this.masterGain);
@@ -971,66 +960,6 @@ export class SoundEngine {
   }
 
   /**
-   * Toggle "lower-world" Squad Cam audio atmosphere:
-   * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
-   * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
-   */
-  setSquadCamFilter(active, immediate = false) {
-    const on = Boolean(active);
-    const targetHz = on ? 780 : 18000;
-    const targetAmbScale = on ? 0.62 : 1.0;
-    const targetRevSend = on ? 0.68 : 1.0;
-    this._squadCamFilterActive = on;
-    this._squadCamCutoffHz = targetHz;
-    this._squadCamAmbientGainScale = targetAmbScale;
-
-    if (!this.ctx) return this.getSquadCamAudioState();
-    const now = this.ctx.currentTime || 0;
-    const tau = immediate ? 0.005 : 0.14;
-    try {
-      if (this._squadAmbientLpf?.frequency) {
-        this._squadAmbientLpf.frequency.cancelScheduledValues?.(now);
-        if (immediate) this._squadAmbientLpf.frequency.setValueAtTime(targetHz, now);
-        else this._squadAmbientLpf.frequency.setTargetAtTime(targetHz, now, tau);
-      }
-      if (this.ambientBus?.gain) {
-        const gVal = AMBIENT_BED_GAIN * targetAmbScale;
-        this.ambientBus.gain.cancelScheduledValues?.(now);
-        if (immediate) this.ambientBus.gain.setValueAtTime(gVal, now);
-        else this.ambientBus.gain.setTargetAtTime(gVal, now, tau);
-      }
-      if (this._urbanReverbSend?.gain) {
-        this._urbanReverbSend.gain.cancelScheduledValues?.(now);
-        if (immediate) this._urbanReverbSend.gain.setValueAtTime(targetRevSend, now);
-        else this._urbanReverbSend.gain.setTargetAtTime(targetRevSend, now, tau);
-      }
-    } catch {
-      // ignore WebAudio scheduling edge cases in headless contexts
-    }
-    return this.getSquadCamAudioState();
-  }
-
-  getSquadCamAudioState() {
-    return {
-      active: Boolean(this._squadCamFilterActive),
-      cutoffHz: this._squadCamCutoffHz || 18000,
-      ambientGainScale: this._squadCamAmbientGainScale ?? 1.0,
-      nodeReady: Boolean(this._squadAmbientLpf)
-    };
-  }
-
-  /**
-   * Immediately cut scheduled transient combat/salvo SFX without stopping ambient or UI readiness.
-   * Called on resetMatch() / scenario switch so in-flight artillery cascades never bleed into the next match.
-   */
-  stopTransientSfx() {
-    for (const id of this._timers) clearTimeout(id);
-    this._timers.clear();
-    this._stopBucket(this._sfxNodes);
-    this.setSquadCamFilter(false, true);
-  }
-
-  /**
    * Hard cleanup of ALL transient SFX, camera audio, radio voice, timers, and ambient layers.
    */
   stopAll() {
@@ -1040,7 +969,6 @@ export class SoundEngine {
     this.stopRadioVoice();
     this.stopCamAudio();
     this._stopBucket(this._sfxNodes);
-    this.setSquadCamFilter(false, true);
     this.stopAmbient();
   }
 
@@ -1511,33 +1439,33 @@ export class SoundEngine {
    * Dense 4-layer 152mm howitzer battery salvo with organic pitch (±4–7%) & interval jitter,
    * in-memory ConvolverNode urban canyon roll, and delayed heavy concrete target impacts.
    */
-  playHqArtillerySalvo({ pan = 0, count = 5, firstImpactDelaySec = 0.06, stepScheduleSec = null } = {}) {
+  playHqArtillerySalvo({ pan = 0, count = 4 } = {}) {
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
-    const shells = Math.max(4, Math.min(6, Math.round(Number(count) || 5)));
-    const offsets = [-0.42, 0.28, -0.22, 0.44, -0.32, 0.36];
-    // Deterministic organic pitch spread (±4–7%) and synchronized 140–160ms burst cascade cadence
+    const shells = Math.max(3, Math.min(6, Math.round(Number(count) || 4)));
+    const offsets = [-0.46, 0.28, -0.20, 0.48, -0.34, 0.36];
+    // Deterministic organic pitch spread (±4–7%) and non-metronomic battery barrel intervals
     const pitchTable = [0.942, 1.056, 0.964, 1.044, 0.935, 1.062];
-    const defaultSchedule = [0.0, 0.140, 0.295, 0.440, 0.600, 0.755];
-    const schedule = Array.isArray(stepScheduleSec) && stepScheduleSec.length >= shells
-      ? stepScheduleSec
-      : defaultSchedule;
-    const gainTable = [1.0, 0.94, 1.04, 0.92, 0.98, 1.01];
+    const stepGaps = [0.0, 0.235, 0.295, 0.215, 0.275, 0.245];
+    const gainTable = [1.0, 0.95, 1.04, 0.97, 0.93, 1.01];
     const rot = (this._artillerySalvoSeed++) % pitchTable.length;
-    const baseDelay = Math.max(0.01, Number(firstImpactDelaySec) || 0.06);
 
+    let cursor = now;
     for (let i = 0; i < shells; i++) {
       const idx = (i + rot) % pitchTable.length;
-      const relImpact = Number(schedule[i] ?? (i * 0.15));
-      const impactAt = now + baseDelay + relImpact;
-      const fireAt = Math.max(now, impactAt - 0.055);
+      if (i > 0) {
+        cursor += stepGaps[idx];
+      }
+      const fireAt = cursor;
       const pitchMul = pitchTable[idx];
       const gainScale = gainTable[idx];
       const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
       const noiseOff = 0.13 + i * 0.29;
-      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale * 0.78, noiseOff);
-      this._playHeavyConcreteImpact(impactAt, 1.48 * gainScale, shellPan);
+      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale, noiseOff);
+      // Delayed concrete detonation cascade on target sector (organic staggered flight time)
+      const flightSec = 0.44 + (idx % 3) * 0.045;
+      this._playHeavyConcreteImpact(fireAt + flightSec, 1.48, shellPan);
     }
     return true;
   }
@@ -2126,78 +2054,6 @@ export class SoundEngine {
     osc2.stop(now + 0.46);
   }
 
-  /**
-   * Procedural FPV drone terminal approach sound (Web Audio API, zero external assets):
-   *  - Multi-motor detuned brushless whine rising during approach ramp
-   *  - Characteristic Doppler pitch drop right before detonation + clean cut on contact
-   *  - Strictly obeys muted / audioMode / masterVolume / first-gesture AudioContext unlock
-   */
-  playFpvApproach({ isFiber = false, durationSec = 1.55, pan = 0 } = {}) {
-    const ctx = this._ensureReady();
-    if (!ctx) return false;
-
-    const now = ctx.currentTime;
-    const dur = Math.max(0.55, Math.min(3.4, Number(durationSec) || 1.55));
-    const peakAt = now + dur * 0.78;
-    const endAt = now + dur;
-    const out = this._panned(this.sfxBus, pan * 0.65, now);
-
-    // 4-motor brushless harmonics: 3 detuned saws + high whine harmonic
-    const baseStart = isFiber ? 470 : 410;
-    const basePeak = isFiber ? 1680 : 1480;
-    const baseDoppler = isFiber ? 1240 : 1090; // subtle Doppler drop right before impact
-
-    const detunes = [-22, 0, 24];
-    for (let i = 0; i < detunes.length; i++) {
-      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
-      const bp = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-
-      osc.type = i === 1 ? 'triangle' : 'sawtooth';
-      osc.detune.value = detunes[i];
-      osc.frequency.setValueAtTime(baseStart, now);
-      osc.frequency.exponentialRampToValueAtTime(basePeak, peakAt);
-      osc.frequency.exponentialRampToValueAtTime(baseDoppler, endAt);
-
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(baseStart * 2.0, now);
-      bp.frequency.exponentialRampToValueAtTime(basePeak * 1.45, peakAt);
-      bp.frequency.exponentialRampToValueAtTime(baseDoppler * 1.28, endAt);
-      bp.Q.value = isFiber ? 2.9 : 2.2;
-
-      const peakVol = (isFiber ? 0.056 : 0.068) * (i === 1 ? 0.85 : 1.0);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(peakVol * 0.45, now + Math.min(0.18, dur * 0.2));
-      gain.gain.exponentialRampToValueAtTime(peakVol, peakAt);
-      gain.gain.linearRampToValueAtTime(peakVol * 0.92, Math.max(peakAt + 0.02, endAt - 0.025));
-      gain.gain.exponentialRampToValueAtTime(0.0005, endAt);
-
-      osc.connect(bp);
-      bp.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(endAt + 0.02);
-    }
-
-    // Quadrotor prop-blade chop modulation accelerating through the dive
-    const chopOsc = this._track(ctx.createOscillator(), this._sfxNodes);
-    const chopGain = ctx.createGain();
-    chopOsc.type = 'square';
-    chopOsc.frequency.setValueAtTime(38, now);
-    chopOsc.frequency.linearRampToValueAtTime(84, peakAt);
-    chopOsc.frequency.linearRampToValueAtTime(66, endAt);
-    chopGain.gain.setValueAtTime(0.001, now);
-    chopGain.gain.linearRampToValueAtTime(0.015, peakAt);
-    chopGain.gain.exponentialRampToValueAtTime(0.0005, endAt);
-    chopOsc.connect(chopGain);
-    chopGain.connect(out);
-    chopOsc.start(now);
-    chopOsc.stop(endAt + 0.02);
-
-    this._fpvApproachCount = (this._fpvApproachCount || 0) + 1;
-    return true;
-  }
-
   playDrone(isFiber = false, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
@@ -2259,10 +2115,12 @@ export class SoundEngine {
     const now = ctx.currentTime;
 
     if (spriteType === 'fpv_fiber') {
-      return this.playFpvApproach({ isFiber: true, durationSec: 1.55, pan });
+      this.playDrone(true, pan);
+      return true;
     }
     if (spriteType === 'fpv' || spriteType === 'bmb' || spriteType === 'aid') {
-      return this.playFpvApproach({ isFiber: false, durationSec: 1.55, pan });
+      this.playDrone(false, pan);
+      return true;
     }
 
     if (spriteType === 'bal' || spriteType === 'crm' || spriteType === 'sbm') {

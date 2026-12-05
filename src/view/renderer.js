@@ -145,21 +145,11 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
   const maxX = Math.max(minX, bounds.maxX - cw);
   const minY = bounds.minY;
   const maxY = Math.max(minY, bounds.maxY - ch);
-  // 12 well-spaced candidate slots (near cardinal, 4 diagonals, 4 extended clear-air slots)
-  // so the damage card always avoids neighbor unit labels & HP bars with zero overlap
   const rawCands = [
-    { side: 'right', x: sp.x + 36, y: sp.y - ch * 0.5 },
-    { side: 'left', x: sp.x - cw - 36, y: sp.y - ch * 0.5 },
-    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 42 },
-    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 36 },
-    { side: 'top_right', x: sp.x + 30, y: sp.y - ch - 34 },
-    { side: 'top_left', x: sp.x - cw - 30, y: sp.y - ch - 34 },
-    { side: 'bottom_right', x: sp.x + 30, y: sp.y + 28 },
-    { side: 'bottom_left', x: sp.x - cw - 30, y: sp.y + 28 },
-    { side: 'top_far', x: sp.x - cw * 0.5, y: sp.y - ch - 78 },
-    { side: 'right_far', x: sp.x + 76, y: sp.y - ch * 0.5 - 12 },
-    { side: 'left_far', x: sp.x - cw - 76, y: sp.y - ch * 0.5 - 12 },
-    { side: 'bottom_far', x: sp.x - cw * 0.5, y: sp.y + 72 }
+    { side: 'right', x: sp.x + 30, y: sp.y - ch * 0.5 },
+    { side: 'left', x: sp.x - cw - 30, y: sp.y - ch * 0.5 },
+    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 34 },
+    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 30 }
   ];
   let best = null;
   let bestScore = Infinity;
@@ -168,17 +158,13 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     const cx = Math.round(clamp(rc.x, minX, maxX));
     const cy = Math.round(clamp(rc.y, minY, maxY));
     const rect = { x: cx, y: cy, w: cw, h: ch, side: rc.side };
-    let score = i * 5; // gentle preference for nearer cardinal slots when completely clear
+    let score = i * 4; // subtle preference right > left > top > bottom when tied
     score += (Math.abs(cx - rc.x) + Math.abs(cy - rc.y)) * 3.0;
     for (let oi = 0; oi < obstacles.length; oi++) {
-      score += aabbOverlapArea(rect, obstacles[oi]) * 28.0;
+      score += aabbOverlapArea(rect, obstacles[oi]) * 25.0;
     }
     for (let pi = 0; pi < candidatePlates.length; pi++) {
-      const cp = candidatePlates[pi];
-      const pad = cp.kind === 'unit_plate' ? 6 : 3;
-      const padded = { x: cp.x - pad, y: cp.y - pad, w: cp.w + pad * 2, h: cp.h + pad * 2 };
-      const weight = cp.kind === 'unit_plate' ? 20.0 : 6.0;
-      score += aabbOverlapArea(rect, padded) * weight;
+      score += aabbOverlapArea(rect, candidatePlates[pi]) * 1.5;
     }
     if (score < bestScore) {
       bestScore = score;
@@ -186,7 +172,7 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     }
   }
   return best || {
-    x: Math.round(clamp(sp.x + 36, minX, maxX)),
+    x: Math.round(clamp(sp.x + 30, minX, maxX)),
     y: Math.round(clamp(sp.y - ch * 0.5, minY, maxY)),
     w: cw,
     h: ch,
@@ -2881,11 +2867,6 @@ export class Renderer {
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
-    this._pendingAudioCues = [];
-    this._aimLineSuppressMs = 0;
-    this._unitSelectPulse2d = new Map();
-    this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
-    this._reactionSpawnCount = 0;
     this._pendingCutaways = [];
     this._trackMarks = new Map();
     this._camGlide = null;
@@ -2912,26 +2893,6 @@ export class Renderer {
     this.pipTitleEl = typeof document !== 'undefined' ? document.getElementById('pip-title') : null;
     this.pipSubEl = typeof document !== 'undefined' ? document.getElementById('pip-sub') : null;
     this.canvas3d = typeof document !== 'undefined' ? document.getElementById('game-canvas-3d') : null;
-    // Cached DOM refs & dirty-flag state so render() never touches DOM or runs getElementById when state is unchanged
-    this._domCutCornerBtn = typeof document !== 'undefined' ? document.getElementById('btn-cam3d-cutaway') : null;
-    this._domFpvCtrl = typeof document !== 'undefined' ? document.getElementById('fpv3d-controls') : null;
-    this._domSkipFpvBtn = typeof document !== 'undefined' ? document.getElementById('btn-skip-fpv3d') : null;
-    this._domSkipFlyBtn = typeof document !== 'undefined' ? document.getElementById('btn-skip-flyover') : null;
-    this._domMapCorner = typeof document !== 'undefined' ? document.getElementById('map-corner-cam') : null;
-    this._domGameScreen = typeof document !== 'undefined' ? document.getElementById('game-screen') : null;
-    this._lastRenderDomFlags = {
-      is3d: null,
-      showFpvCtrl: null,
-      flyStaged: null,
-      hideMapCorner: null,
-      fpvActive: null
-    };
-    // Reusable scratch collections for 2D projected HUD (ZERO per-frame Set/Array churn)
-    this._overlayPlates = [];
-    this._scratchEnterable = new Set();
-    this._scratchThreatRing = new Set();
-    this._scratchContactUid = new Set();
-    this._scratchContactTile = new Set();
     this.cam3dBar = typeof document !== 'undefined' ? document.getElementById('cam3d-bar') : null;
     this.renderer3d = this.canvas3d ? new Renderer3D(this.canvas3d) : null;
     this._is3dActive = false;
@@ -2956,12 +2917,6 @@ export class Renderer {
     this._ambushCues = [];
     this._wrecks = [];
     this._unitRecoils = [];
-    this._pendingAudioCues = [];
-    this._aimLineSuppressMs = 0;
-    this._unitSelectPulse2d = new Map();
-    this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
-    this._lastSwapTooltipRendered = null;
-    this._reactionSpawnCount = 0;
     this._pendingCutaways = [];
     this._trackMarks = new Map();
     this._camGlide = null;
@@ -2969,7 +2924,6 @@ export class Renderer {
     damageTracker.reset();
     impactCutaway.dismiss();
     webglStrikeEngine.sleep();
-    soundEngine.stopTransientSfx?.();
     this.renderer3d?.resetMatch();
   }
 
@@ -3137,10 +3091,6 @@ export class Renderer {
   }
 
   orbit3D(deltaYaw, deltaPitch = 0) {
-    if (this.renderer3d?.isSquadCamActive?.()) {
-      this.renderer3d.adjustSquadCamOrbit?.(deltaYaw, deltaPitch);
-      return;
-    }
     this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch);
   }
 
@@ -3522,10 +3472,6 @@ export class Renderer {
    */
   zoomBy(factor, anchorX = null, anchorY = null) {
     if (this._is3dActive && this.renderer3d) {
-      if (this.renderer3d.isSquadCamActive?.()) {
-        this.renderer3d.adjustSquadCamZoom?.(factor);
-        return;
-      }
       this.renderer3d.camera.zoomByFactor(factor);
       return;
     }
@@ -3632,101 +3578,17 @@ export class Renderer {
   }
 
   /**
-   * Trigger damped camera shake in 3D (and 2D fallback) with zero camera drift after decay.
-   */
-  triggerCameraShake(intensity = 0.55, durationMs = 320, delayMs = 0) {
-    this.renderer3d?.triggerCameraShake?.(intensity, durationMs, delayMs);
-  }
-
-  setSquadCamAutoExitHandler(fn) {
-    this.renderer3d?.setSquadCamAutoExitHandler?.(fn);
-  }
-
-  enterSquadCam(state, unitId = null, uiState = null) {
-    return this.renderer3d?.enterSquadCam?.(state, unitId, uiState) || false;
-  }
-
-  exitSquadCam(immediate = false) {
-    return this.renderer3d?.exitSquadCam?.(immediate) || false;
-  }
-
-  isSquadCamActive() {
-    return this.renderer3d?.isSquadCamActive?.() || false;
-  }
-
-  getSquadCamTelemetry() {
-    return this.renderer3d?.getSquadCamTelemetry?.() || { active: false, engaged: false, phase: 'off', unitId: null };
-  }
-
-  /**
-   * Schedule a match-scoped audio callback synchronized to render frame time.
-   * Cleared instantaneously in resetMatchVisuals() on scenario switch / restart.
-   */
-  scheduleMatchAudio(delayMs, fn) {
-    if (typeof fn !== 'function') return;
-    const d = Math.max(0, Number(delayMs) || 0);
-    if (d <= 0) {
-      fn();
-      return;
-    }
-    this._pendingAudioCues.push({ remainingMs: d, fn });
-  }
-
-  /**
-   * Immediately suppress all aiming/targeting lines (3D fireLine, ballistic arc, reconHoverLine, 2D aim arrow)
-   * while an attack order is slewing or a projectile/drone is in flight.
-   */
-  suppressAimLines(durationMs = 600) {
-    const dur = Math.max(0, Number(durationMs) || 0);
-    if (dur > this._aimLineSuppressMs) {
-      this._aimLineSuppressMs = dur;
-    }
-    if (this.renderer3d) {
-      this.renderer3d._aimLineSuppressMs = this._aimLineSuppressMs;
-      this.renderer3d._overlaySig = '';
-    }
-  }
-
-  triggerHqArtillerySalvo(tx, ty, opts = null) {
-    const meta = this.renderer3d?.triggerHqArtillerySalvo3D?.(tx, ty, opts) || null;
-    const offsets = meta?.offsetsMs || [60, 200, 355, 500, 660];
-    const dxList = [0, 1, -1, 0, -1];
-    const dyList = [0, 0, 1, -1, 0];
-    for (let i = 0; i < offsets.length; i++) {
-      this.animations.push({
-        kind: 'delayed_explosion',
-        x: tx + (dxList[i] || 0),
-        y: ty + (dyList[i] || 0),
-        scale: i === 0 ? 1.48 : 1.32,
-        elapsed: 0,
-        delay: offsets[i],
-        duration: 110,
-        triggered: false,
-        blocking: i === 0
-      });
-    }
-    return meta;
-  }
-
-  /**
    * Queue visual projectiles, explosions, rings, and floating texts from combat/turn events.
    * @param {Array<object>} events
    * @param {string} [lang='ru']
-   * @param {object|null} [opts=null]
-   * @returns {{ preFireDelayMs: number, impactDelayMs: number }}
    */
-  spawnCombatEvents(events, lang = 'ru', opts = null) {
-    if (!Array.isArray(events)) return { preFireDelayMs: 0, impactDelayMs: 0 };
+  spawnCombatEvents(events, lang = 'ru') {
+    if (!Array.isArray(events)) return;
 
-    const isHqArtySalvo = Boolean(opts?.hqArtillerySalvo);
-    let maxPreFireDelayMs = 0;
-    let projectileEndMs = isHqArtySalvo ? Math.max(0, Number(opts?.firstDelayMs ?? 60)) : 0;
-    let lastProjFrom = null;
-    let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
+    let projectileEndMs = 0;
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
-        if (isHqArtySalvo) continue;
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -3735,56 +3597,16 @@ export class Renderer {
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
         const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
-        const isAtgm = ev.spriteType === 'atg' || ev.spriteType === 'atgm';
-        const isTankOrAtgm = !isMissile && !isDrone && !isArc && (['tnk', 'atg', 'atgm'].includes(ev.spriteType) || ev.warhead === 'top_attack');
-        const isAutocannon = !isMissile && !isDrone && !isArc && !isTankOrAtgm && ['apc', 'ifv', 'aa', 'hel'].includes(ev.spriteType);
-        if (ev.fromX !== undefined && ev.fromY !== undefined) {
-          lastProjFrom = { x: ev.fromX, y: ev.fromY };
-        }
-        const tileDist = (ev.fromX !== undefined && ev.fromY !== undefined && ev.toX !== undefined && ev.toY !== undefined)
-          ? Math.hypot(ev.toX - ev.fromX, ev.toY - ev.fromY)
-          : 3;
-        const dur = isBomberDrop
-          ? 1480
-          : isDrone
-            ? 2450
-            : isArc
-              ? Math.round(clamp(560 + tileDist * 30, 560, 820))
-              : isMissile
-                ? 560
-                : isUsv
-                  ? 480
-                  : isAtgm
-                    ? Math.round(clamp(360 + tileDist * 26, 360, 540))
-                    : Math.round(clamp(140 + tileDist * 14, 140, 220));
         const preFireDelayMs = Number(
           this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
             warhead: ev.warhead,
             spriteType: ev.spriteType,
             team: ev.team,
-            flightDurationMs: dur
+            flightDurationMs: isDrone ? 2450 : undefined
           })
         ) || 0;
-        if (preFireDelayMs > maxPreFireDelayMs) maxPreFireDelayMs = preFireDelayMs;
+        const dur = isBomberDrop ? 1480 : isDrone ? 2450 : isArc ? 620 : isMissile ? 560 : isUsv ? 480 : 300;
         projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
-        const shakeDelayMs = Math.round(preFireDelayMs + dur * 0.92);
-        // Damped camera shake / micro-jolt synced strictly to shell arrival (maxDrift = 0):
-        // Cruise Missile (0.95) > Artillery (0.56) > Tank/ATGM micro-jolt (0.24) > Heavy Autocannon (0.14)
-        if (isMissile) {
-          pendingHeavyShake = { intensity: 0.95, durationMs: 520, delayMs: shakeDelayMs };
-        } else if (isArc || ['art', 'mrl', 'mor'].includes(ev.spriteType)) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.56) {
-            pendingHeavyShake = { intensity: 0.56, durationMs: 320, delayMs: shakeDelayMs };
-          }
-        } else if (isTankOrAtgm) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.24) {
-            pendingHeavyShake = { intensity: 0.24, durationMs: 175, delayMs: shakeDelayMs };
-          }
-        } else if (isAutocannon) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.14) {
-            pendingHeavyShake = { intensity: 0.14, durationMs: 135, delayMs: shakeDelayMs };
-          }
-        }
         this.animations.push({
           kind: isBomberDrop ? 'bomber_drop' : isUsv ? 'usv' : isArc ? 'arc' : isDrone ? 'drone' : isMissile ? 'missile' : 'tracer',
           spriteType: ev.spriteType || 'inf',
@@ -3828,10 +3650,9 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'explosion') {
-        if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
-          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
+          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
           this.animations.push({
             kind: 'delayed_explosion',
@@ -3855,23 +3676,11 @@ export class Renderer {
           rep?.attackerSprite === 'fpv_fiber'
         );
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
+          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.85) : 0;
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', killDelayMs);
         }
-        const delay = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
+        const delay = projectileEndMs > 0 ? projectileEndMs * 0.82 : 0;
         const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
-        const hitUid = ev.unitId ?? ev.targetId ?? ev.uid ?? null;
-        if (dmgVal > 0 && hitUid != null && !fpv3dActive) {
-          this.renderer3d?.triggerUnitHitFeedback?.(hitUid, {
-            fromX: lastProjFrom?.x ?? null,
-            fromY: lastProjFrom?.y ?? null,
-            toX: ev.x,
-            toY: ev.y,
-            damage: dmgVal,
-            killed: Boolean(ev.killed),
-            delayMs: Math.round(delay)
-          });
-        }
         if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
           const hpTxt = ev.killed
             ? `-${dmgVal} HP ✕`
@@ -3891,16 +3700,6 @@ export class Renderer {
             elapsed: 0,
             duration: ev.killed ? 2100 : 1850
           });
-          // Live compact combat micro-reaction pill (strictly i18n RU/EN, non-overlapping slot)
-          if (ev.isCrit) {
-            this.spawnUnitReaction(ev.x, ev.y, 'crit', lang, delay + 55);
-          } else if (ev.isRicochet) {
-            this.spawnUnitReaction(ev.x, ev.y, 'ricochet', lang, delay + 55);
-          } else if (ev.coverSaved) {
-            this.spawnUnitReaction(ev.x, ev.y, 'cover_save', lang, delay + 55);
-          }
-        } else if (dmgVal <= 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay + 40);
         }
         if (isFpvDamage) {
           // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
@@ -3942,13 +3741,7 @@ export class Renderer {
           }
         }
       } else if (ev.type === 'suppress') {
-        if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-          this.spawnUnitReaction(ev.x, ev.y, 'suppressed', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.88) : 30);
-        }
-      } else if (ev.type === 'miss') {
-        if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.84) : 20);
-        }
+        // Suppressed state is rendered strictly as a compact stun bolt next to live enemy HP bars (ZERO map text clutter!)
       } else if (ev.type === 'concuss') {
         this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', projectileEndMs * 0.9);
       } else if (ev.type === 'wounded') {
@@ -4057,13 +3850,6 @@ export class Renderer {
         }
       }
     }
-    if (pendingHeavyShake && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-      this.triggerCameraShake(pendingHeavyShake.intensity, pendingHeavyShake.durationMs, pendingHeavyShake.delayMs);
-    }
-    return {
-      preFireDelayMs: maxPreFireDelayMs,
-      impactDelayMs: projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0
-    };
   }
 
   /**
@@ -4085,32 +3871,21 @@ export class Renderer {
           ? 5
           : entry.kind === 'ambush_intercept'
             ? 4
-            : entry.kind === 'unit_reaction'
-              ? (entry.reactionPriority || 3)
-              : entry.kind === 'breach_tag'
-                ? (entry.severity === 'kill' ? 3 : 2)
-                : (entry.large ? 2 : 1);
+            : entry.kind === 'breach_tag'
+              ? (entry.severity === 'kill' ? 3 : 2)
+              : (entry.large ? 2 : 1);
     entry.priority = prio;
 
     // 1. Suppress duplicate or stacked utility tags on the exact same tile `(gx, gy)`,
-    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) and compact `unit_reaction` badge
-    //    stack cleanly without overlapping each other!
+    //    while STRICTLY GUARANTEEING every `damage_hp` popup (`-16 HP`) is preserved on every struck tile (including adjacent splash!)
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       const sameTile = (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy;
       const sameText = ex.text === cleanText;
       if (entry.kind === 'damage_hp') {
-        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept' && ex.kind !== 'unit_reaction') {
-          this.floatingTexts.splice(i, 1);
-        }
-        continue;
-      }
-      if (entry.kind === 'unit_reaction') {
-        if (sameTile && ex.kind === 'unit_reaction') {
-          if (sameText || (ex.priority || 1) >= prio) {
-            return;
-          }
+        // Never suppress numeric HP damage popups by adjacent splash or weaker tags; stack cleanly if multiple hits land on same tile
+        if (sameTile && ex.kind !== 'damage_hp' && ex.kind !== 'move_halt' && ex.kind !== 'ambush_intercept') {
           this.floatingTexts.splice(i, 1);
         }
         continue;
@@ -4120,16 +3895,15 @@ export class Renderer {
           if (entry.kind === 'move_halt' || entry.kind === 'ambush_intercept') continue;
           return; // Keep guaranteed numeric HP damage popup uncluttered by secondary status text
         }
-        if (ex.kind === 'unit_reaction') {
-          continue;
-        }
         if (entry.kind === 'move_halt' && ex.kind !== 'move_halt') {
+          // Move-halt reason sits prominently above the halted squad without being suppressed
           continue;
         }
         if (ex.kind === 'move_halt' && entry.kind !== 'move_halt') {
           continue;
         }
         if (entry.kind === 'ambush_intercept' && ex.kind !== 'ambush_intercept') {
+          // Ambush intercept tag sits clearly above damage/breach tag without being suppressed
           continue;
         }
         if (ex.kind === 'ambush_intercept' && entry.kind !== 'ambush_intercept') {
@@ -4147,132 +3921,17 @@ export class Renderer {
       }
     }
 
-    // 2. Deterministic vertical slot allocation so labels on the same or adjacent tiles (`<= 1`) NEVER overlap
-    let usedSlotsMask = 0;
+    // 2. Vertical stagger when same/adjacent tile (`<= 1` tile away) already shows a floating label
+    let nearbyCount = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
       if (Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
-        const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / 26);
-        if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
+        nearbyCount++;
       }
     }
-    let freeSlot = 0;
-    while (freeSlot < 5 && (usedSlotsMask & (1 << freeSlot)) !== 0) {
-      freeSlot++;
-    }
-    entry.slotIdx = freeSlot;
-    entry.slotOffsetPx = freeSlot * 26;
+    entry.slotOffsetPx = Math.min(84, nearbyCount * 24);
     this.floatingTexts.push(entry);
-  }
-
-  /**
-   * Forward tactile selection / order pulse to 3D renderer and lightweight 2D fallback map.
-   */
-  triggerUnitFeedback(uid, kind = 'select', tile = null) {
-    const mode = kind === 'move' || kind === 'attack' ? kind : 'select';
-    this.renderer3d?.triggerUnitSelectPulse?.(uid, mode, tile);
-    if (uid != null) {
-      this._unitSelectPulse2d.set(uid, { age: 0, durationMs: mode === 'select' ? 280 : 220, kind: mode });
-    }
-  }
-
-  /**
-   * Spawn a compact, unobtrusive i18n-localized unit combat micro-reaction pill above (gx, gy).
-   * @param {number} gx
-   * @param {number} gy
-   * @param {'crit'|'suppressed'|'cover_save'|'ricochet'|'miss'} reactionType
-   * @param {string} [lang='ru']
-   * @param {number} [delayMs=0]
-   */
-  spawnUnitReaction(gx, gy, reactionType, lang = 'ru', delayMs = 0) {
-    const specs = {
-      crit: {
-        key: 'react.crit',
-        color: '#fef08a',
-        borderColor: '#facc15',
-        bgColor: 'rgba(58, 30, 6, 0.94)',
-        reactionPriority: 4,
-        duration: 1550
-      },
-      ricochet: {
-        key: 'react.ricochet',
-        color: '#e2e8f0',
-        borderColor: '#94a3b8',
-        bgColor: 'rgba(15, 23, 36, 0.93)',
-        reactionPriority: 4,
-        duration: 1450
-      },
-      miss: {
-        key: 'react.miss',
-        color: '#e2e8f0',
-        borderColor: '#94a3b8',
-        bgColor: 'rgba(15, 23, 36, 0.93)',
-        reactionPriority: 4,
-        duration: 1400
-      },
-      suppressed: {
-        key: 'react.suppressed',
-        color: '#fed7aa',
-        borderColor: '#fb923c',
-        bgColor: 'rgba(52, 22, 8, 0.94)',
-        reactionPriority: 3,
-        duration: 1500
-      },
-      cover_save: {
-        key: 'react.cover_save',
-        color: '#bae6fd',
-        borderColor: '#38bdf8',
-        bgColor: 'rgba(8, 30, 46, 0.93)',
-        reactionPriority: 2,
-        duration: 1450
-      }
-    };
-    const spec = specs[reactionType] || specs.crit;
-    const label = t(lang || 'ru', spec.key);
-    this._reactionSpawnCount = (this._reactionSpawnCount || 0) + 1;
-    this._pushDedupedFloatingText({
-      kind: 'unit_reaction',
-      reactionType,
-      reactionKey: spec.key,
-      reactionPriority: spec.reactionPriority,
-      x: gx,
-      y: gy,
-      gx,
-      gy,
-      text: label,
-      color: spec.color,
-      borderColor: spec.borderColor,
-      bgColor: spec.bgColor,
-      delay: Math.max(0, Number(delayMs) || 0),
-      elapsed: 0,
-      duration: spec.duration
-    });
-  }
-
-  /**
-   * Read-only telemetry for Playwright verification of unit facing, click pulse, hover feedback, and combat reactions.
-   */
-  getAliveFeedbackTelemetry() {
-    const r3d = this.renderer3d?.getUnitFeedbackTelemetry?.() || null;
-    const activeReactions = this.floatingTexts
-      .filter((ft) => ft && ft.kind === 'unit_reaction' && ft.elapsed < ft.duration)
-      .map((ft) => ({
-        gx: ft.gx ?? ft.x,
-        gy: ft.gy ?? ft.y,
-        reactionType: ft.reactionType,
-        reactionKey: ft.reactionKey,
-        text: ft.text,
-        slotIdx: ft.slotIdx ?? 0,
-        slotOffsetPx: ft.slotOffsetPx ?? 0
-      }));
-    return {
-      r3d,
-      hover2d: { ...(this._lastHoverState2d || { x: -1, y: -1, kind: 'none' }) },
-      activeFloatingCount: this.floatingTexts.length,
-      activeReactions,
-      reactionSpawnCount: this._reactionSpawnCount || 0
-    };
   }
 
   /**
@@ -4624,31 +4283,11 @@ export class Renderer {
     this._lastFrameMs = nowMs;
     const timeSec = nowMs * 0.001;
     if (this._ewGlitchMs > 0) this._ewGlitchMs = Math.max(0, this._ewGlitchMs - dtMs);
-    if (this._aimLineSuppressMs > 0) {
-      this._aimLineSuppressMs = Math.max(0, this._aimLineSuppressMs - dtMs);
-      if (this.renderer3d) this.renderer3d._aimLineSuppressMs = this._aimLineSuppressMs;
-    }
     if (this._unitRecoils.length > 0) {
-      let rw = 0;
-      for (let i = 0; i < this._unitRecoils.length; i++) {
-        const r = this._unitRecoils[i];
+      this._unitRecoils = this._unitRecoils.filter((r) => {
         r.elapsed += dtMs;
-        if (r.elapsed < r.duration) this._unitRecoils[rw++] = r;
-      }
-      this._unitRecoils.length = rw;
-    }
-    if (this._pendingAudioCues.length > 0) {
-      let aw = 0;
-      for (let i = 0; i < this._pendingAudioCues.length; i++) {
-        const cue = this._pendingAudioCues[i];
-        cue.remainingMs -= dtMs;
-        if (cue.remainingMs <= 0) {
-          try { cue.fn(); } catch {}
-        } else {
-          this._pendingAudioCues[aw++] = cue;
-        }
-      }
-      this._pendingAudioCues.length = aw;
+        return r.elapsed < r.duration;
+      });
     }
 
     const cameraMode = uiState.cameraMode || 'optic';
@@ -4658,12 +4297,11 @@ export class Renderer {
     const is3d = uiState.graphicsMode === '3d' && Boolean(this.renderer3d?.available);
     const isHd = uiState.graphicsMode === 'hd25d' || (uiState.graphicsMode === '3d' && !is3d);
     this._is3dActive = is3d;
-    const domFlags = this._lastRenderDomFlags;
-    if (domFlags.is3d !== is3d) {
-      domFlags.is3d = is3d;
-      if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
-      if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
-      if (this._domCutCornerBtn) this._domCutCornerBtn.classList.toggle('hidden', !is3d);
+    if (this.canvas3d) this.canvas3d.classList.toggle('hidden', !is3d);
+    if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
+    if (typeof document !== 'undefined') {
+      const cutCornerBtn = document.getElementById('btn-cam3d-cutaway');
+      if (cutCornerBtn) cutCornerBtn.classList.toggle('hidden', !is3d);
     }
     if (isHd) {
       hdAtlas.ensureReady(isFlir ? 'flir' : (state.weather || 'clear'));
@@ -4688,24 +4326,17 @@ export class Renderer {
       const showFpvInteractiveCtrl = Boolean(fpv3d && !isDemoNow && fpv3d.phase !== 'no_signal' && fpv3d.phase !== 'bda_recon');
       const flyActive = Boolean(this.renderer3d.isPreBattleFlyoverActive?.());
       const flyStaged = Boolean(flyActive && this.renderer3d.flyover?.isStaged?.());
-      const hideMapCorner = Boolean(fpv3d || flyActive || isDemoNow);
-      const fpvActive = Boolean(fpv3d);
-      if (domFlags.showFpvCtrl !== showFpvInteractiveCtrl) {
-        domFlags.showFpvCtrl = showFpvInteractiveCtrl;
-        if (this._domFpvCtrl) this._domFpvCtrl.classList.toggle('hidden', !showFpvInteractiveCtrl);
-        if (this._domSkipFpvBtn) this._domSkipFpvBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
-      }
-      if (domFlags.flyStaged !== flyStaged) {
-        domFlags.flyStaged = flyStaged;
-        if (this._domSkipFlyBtn) this._domSkipFlyBtn.classList.toggle('hidden', !flyStaged);
-      }
-      if (domFlags.hideMapCorner !== hideMapCorner) {
-        domFlags.hideMapCorner = hideMapCorner;
-        if (this._domMapCorner) this._domMapCorner.classList.toggle('hidden', hideMapCorner);
-      }
-      if (domFlags.fpvActive !== fpvActive) {
-        domFlags.fpvActive = fpvActive;
-        if (this._domGameScreen) this._domGameScreen.classList.toggle('fpv3d-active', fpvActive);
+      if (typeof document !== 'undefined') {
+        const fpvCtrl = document.getElementById('fpv3d-controls');
+        if (fpvCtrl) fpvCtrl.classList.toggle('hidden', !showFpvInteractiveCtrl);
+        const skipBtn = document.getElementById('btn-skip-fpv3d');
+        if (skipBtn) skipBtn.classList.toggle('hidden', !showFpvInteractiveCtrl);
+        const skipFlyBtn = document.getElementById('btn-skip-flyover');
+        if (skipFlyBtn) skipFlyBtn.classList.toggle('hidden', !flyStaged);
+        if (this.cam3dBar) this.cam3dBar.classList.add('hidden');
+        const mapCorner = document.getElementById('map-corner-cam');
+        if (mapCorner) mapCorner.classList.toggle('hidden', Boolean(fpv3d || flyActive || isDemoNow));
+        document.getElementById('game-screen')?.classList.toggle('fpv3d-active', Boolean(fpv3d));
       }
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -5437,8 +5068,7 @@ export class Renderer {
 
     // 1. High-Contrast Tactical Markers, HP Bars, Class Tags & Status Chips above every visible 3D unit
     const revealAll = Boolean(uiState.spectatorRevealAll || uiState.cinemaDemoActive);
-    const overlayPlates = this._overlayPlates;
-    overlayPlates.length = 0;
+    const overlayPlates = [];
     const pushTextPlate = (spec) => {
       overlayPlates.push({
         id: spec.id || `${spec.kind}_${overlayPlates.length}`,
@@ -5493,12 +5123,6 @@ export class Renderer {
       visibleAllies: 0,
       enemyBadges: [],
       allyTankAmbushPills: 0,
-      holdingPositionBadgesCount: 0,
-      streetOverwatchBadgesCount: 0,
-      spotterMarkedBadgesCount: 0,
-      trophyChargeBadgesCount: 0,
-      veteranRankPlatesCount: 0,
-      goldBorderPlatesCount: 0,
       dimmedAllyBadges: 0,
       selectedGoldenRingDrawn: false,
       selectedChevronDrawn: false,
@@ -5530,29 +5154,6 @@ export class Renderer {
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
         markerStats.selectedGoldenRingDrawn = true;
-
-        // Turn-1 Onboarding Step 2: crisp non-blocking cover destination ring on recommended cover tile
-        const onbCover = (uiState?.onboarding?.active && uiState.onboarding.step === 2)
-          ? uiState.onboarding.coverTile
-          : null;
-        if (onbCover && isInBounds(state, onbCover.x, onbCover.y)) {
-          const covSp = this.renderer3d.projectTileToScreen(state, onbCover.x, onbCover.y, 0.08);
-          if (covSp && covSp.visible) {
-            const cPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.8);
-            ctx.save();
-            ctx.strokeStyle = `rgba(74, 222, 128, ${(0.75 + 0.22 * cPulse).toFixed(2)})`;
-            ctx.lineWidth = 2.4;
-            ctx.beginPath();
-            ctx.ellipse(covSp.x, covSp.y, 22 + cPulse * 5, 11 + cPulse * 2.5, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(250, 204, 21, ${(0.65 + 0.25 * cPulse).toFixed(2)})`;
-            ctx.lineWidth = 1.4;
-            ctx.beginPath();
-            ctx.ellipse(covSp.x, covSp.y, 15 + cPulse * 3, 7.5 + cPulse * 1.5, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
 
         // Sleek, thin glowing tactical diamond + chevron hovering cleanly above selected unit
         // (readable even behind dense multi-story Bakhmut buildings, zero chunky 3D Y box!)
@@ -5967,21 +5568,10 @@ export class Renderer {
         : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
 
       // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
-      const vetRec = (!isEnemy && u.alive && uiState.unitVeterancy?.get?.(u.uid)) || null;
-      const vetRank = vetRec?.rank || 0;
-      const plateLabel = vetRank >= 3
-        ? `${t(lang, 'vet.badge_guard')} ${classTag}`
-        : vetRank === 2
-          ? `★★ ${classTag}`
-          : vetRank === 1
-            ? `★ ${classTag}`
-            : classTag;
-      if (vetRank >= 1 && !uiState.cinemaDemoActive) markerStats.veteranRankPlatesCount++;
-      if (!isEnemy && vetRank >= 2 && !uiState.cinemaDemoActive) markerStats.goldBorderPlatesCount++;
       ctx.font = isFocusUnit
         ? '800 10.5px system-ui, -apple-system, sans-serif'
         : '800 10px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(plateLabel).width) + (isFocusUnit ? 14 : 11));
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(classTag).width) + (isFocusUnit ? 14 : 11));
       const tagH = isFocusUnit ? 16 : 15;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
@@ -6016,50 +5606,6 @@ export class Renderer {
         state.activeTeam !== 'player'
       );
       const statusChips = [];
-      const isStreetOverwatchUnit = Boolean(!isEnemy && u.alive && uiState.streetOverwatchIds?.has?.(u.uid));
-      const isTrophyChargedUnit = Boolean(!isEnemy && u.alive && uiState.trophyChargeUnitIds?.has?.(u.uid));
-      const spotT = uiState.spotterTarget;
-      const isSpotterMarkedEnemy = Boolean(
-        isEnemy &&
-        u.alive &&
-        spotT &&
-        ((spotT.unitId != null && spotT.unitId === u.uid) || (spotT.x === u.x && spotT.y === u.y))
-      );
-      if (isStreetOverwatchUnit && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.street_overwatch'),
-          bg: 'rgba(6, 52, 58, 0.96)',
-          border: '#2dd4bf',
-          fg: '#ccfbf1'
-        });
-        markerStats.streetOverwatchBadgesCount++;
-      } else if (!isEnemy && !def?.staticObj && u.alive && (u.ap || 0) <= 0 && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.holding_position'),
-          bg: 'rgba(15, 23, 42, 0.86)',
-          border: '#64748b',
-          fg: '#cbd5e1'
-        });
-        markerStats.holdingPositionBadgesCount++;
-      }
-      if (isTrophyChargedUnit && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.trophy_charge'),
-          bg: 'rgba(67, 20, 7, 0.94)',
-          border: '#fb923c',
-          fg: '#ffedd5'
-        });
-        markerStats.trophyChargeBadgesCount++;
-      }
-      if (isSpotterMarkedEnemy && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.spotter_marked'),
-          bg: 'rgba(84, 24, 6, 0.96)',
-          border: '#f97316',
-          fg: '#ffedd5'
-        });
-        markerStats.spotterMarkedBadgesCount++;
-      }
       if (isFocusUnit) {
         if (isForestStealth) {
           statusChips.push({
@@ -6233,22 +5779,19 @@ export class Renderer {
                 c.fill();
               }
               roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-              const hasGoldVetBorder = vetRank >= 2;
               c.fillStyle = isSel
                 ? 'rgba(24, 20, 8, 0.99)'
-                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : (hasGoldVetBorder ? 'rgba(22, 34, 44, 0.95)' : 'rgba(6, 52, 64, 0.92)'));
-              c.strokeStyle = isSel
-                ? '#facc15'
-                : (hasGoldVetBorder ? (vetRank >= 3 ? '#facc15' : '#f59e0b') : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)'));
-              c.lineWidth = isSel ? 2.5 : (hasGoldVetBorder ? 1.75 : (isHoveredUnit ? 1.7 : 1.15));
+                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : 'rgba(6, 52, 64, 0.92)');
+              c.strokeStyle = isSel ? '#facc15' : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)');
+              c.lineWidth = isSel ? 2.5 : (isHoveredUnit ? 1.7 : 1.15);
             }
             c.fill();
             c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
+            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (unitExhausted ? '#cbd5e1' : '#ffffff'));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
-            c.fillText(plateLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+            c.fillText(classTag, sp.x, tagY + tagH * 0.5 + 0.5);
 
             // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
             // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
@@ -6565,8 +6108,7 @@ export class Renderer {
     );
     if (isSelInfantryForCover && typeof this.renderer3d?.projectTileToScreen === 'function') {
       const moveTiles = Array.isArray(state.highlights?.move) ? state.highlights.move : [];
-      const seenEnterable = this._scratchEnterable;
-      seenEnterable.clear();
+      const seenEnterable = new Set();
       const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
       for (let mi = 0; mi < moveTiles.length; mi++) {
         const mt = moveTiles[mi];
@@ -6747,8 +6289,7 @@ export class Renderer {
     let reconHoverFogCount = 0;
     let reconHoverLineDrawn = false;
     let reconHoverReticleDrawn = false;
-    const aimSuppressed2d = Boolean(this._aimLineSuppressMs > 0 || this.renderer3d?.hasActiveOutgoingAttackFx?.());
-    const rhi = aimSuppressed2d ? null : uiState.reconHoverInfo;
+    const rhi = uiState.reconHoverInfo;
     if (
       !uiState.cinemaDemoActive &&
       !state.over &&
@@ -6782,9 +6323,8 @@ export class Renderer {
 
         ctx.save();
         if (fromSp && fromSp.visible) {
-          ctx.globalAlpha = 0.72;
           ctx.strokeStyle = lineColor;
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 2.0;
           ctx.setLineDash([6, 4]);
           ctx.lineDashOffset = -timeSec * 22;
           ctx.beginPath();
@@ -6792,7 +6332,6 @@ export class Renderer {
           ctx.lineTo(toSp.x, toSp.y);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.globalAlpha = 1.0;
           reconHoverLineDrawn = true;
         }
         // Green/status tactical recon aiming reticle around cursor tile
@@ -6926,7 +6465,6 @@ export class Renderer {
     const callouts = isHqTargetModeHud ? null : uiState.targetCallouts;
     let instantReachableCount = 0;
     let sprintHoverArcCount = 0;
-    let hoveredTargetDamagePlatesCount = 0;
     if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && callouts) {
       const avail = Array.isArray(callouts.available) ? callouts.available : [];
       const blocked = Array.isArray(callouts.blocked) ? callouts.blocked : [];
@@ -6944,13 +6482,6 @@ export class Renderer {
         const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (3.55 - 1.60 * bCut) : 2.35);
         if (!topSp || !topSp.visible) continue;
         const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
-        // Clean Reticle: suppress duplicate floating damage pill on the actively hovered target
-        // whenever the unified inline hoverFireCardSpec will render its full forecast card.
-        if (isHovTg) {
-          const hovCardSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, 1.5);
-          if (hovCardSp && hovCardSp.visible) continue;
-          hoveredTargetDamagePlatesCount += 1;
-        }
         const fullLbl = tg.ewStatus === 'jam_risk'
           ? t(lang, 'target.ew_jam_short', { dmg: tg.expectedDamage })
           : tg.ewStatus === 'pierce'
@@ -7196,40 +6727,23 @@ export class Renderer {
       if (hovAvail) {
         const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
         if (sp && sp.visible) {
-          const weaponPrefix = hovAvail.weaponLabelKey ? `[${t(lang, hovAvail.weaponLabelKey)}] ` : '';
-          const trophyPrefix = hovAvail.trophyBoosted ? `[${t(lang, 'target.trophy_tag')}] ` : '';
-          const spotPrefix = hovAvail.spotterDesignated
-            ? `[${t(lang, 'target.spotter_tag', { bonus: hovAvail.spotterBonusDmg || 15 })}] `
-            : '';
-          const guardPrefix = hovAvail.guardBoosted
-            ? `[${t(lang, 'vet.guard_tag', { bonus: hovAvail.guardBonusDmg || 2 })}] `
-            : '';
-          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${t(lang, 'target.hover_fire_stats', {
+          const line1 = t(lang, 'target.hover_fire_stats', {
             dmg: hovAvail.expectedDamage,
             hit: hovAvail.hitChance,
             cov: hovAvail.coverPct
-          })}`;
+          });
           hoverFireCardSnapshot = {
             expectedDamage: hovAvail.expectedDamage,
             hitChance: hovAvail.hitChance,
             coverPct: hovAvail.coverPct,
-            weaponMode: hovAvail.weaponMode || null,
-            trophyBoosted: Boolean(hovAvail.trophyBoosted),
-            spotterDesignated: Boolean(hovAvail.spotterDesignated),
-            spotterBonusDmg: hovAvail.spotterBonusDmg || 0,
-            guardBoosted: Boolean(hovAvail.guardBoosted),
-            guardBonusDmg: hovAvail.guardBonusDmg || 0,
             text: line1
           };
-          const line2 = hovAvail.weaponOutOfRange
-            ? t(lang, 'ass_weapon.out_of_range')
-            : t(lang, 'target.hover_lmb_fire');
-          // Infantry / Assault vs Heavy Armor tactical counter hint (suppressed when RPG mode is already armed!)
+          const line2 = t(lang, 'target.hover_lmb_fire');
+          // Infantry / Assault vs Heavy Armor tactical counter hint (zero change to damage formula!)
           const hovDefUnit = getUnitAt(state, hovAvail.x, hovAvail.y);
           const hovDefType = hovDefUnit ? (UNIT_TYPES[hovDefUnit.typeId] || getUnitType(hovDefUnit.typeId)) : null;
           const selUnitDef = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
           const isInfVsHeavyArmor = Boolean(
-            hovAvail.weaponMode !== 'rpg' &&
             sel &&
             hovDefUnit &&
             hovDefType &&
@@ -7249,48 +6763,10 @@ export class Renderer {
           const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2, w3) + 22));
           const ch = line3 ? 58 : 40;
           hoverFireCardSpec = { sp, line1, line2, line3, cw, ch };
-          hoveredTargetDamagePlatesCount += 1;
         }
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
       this._lastHoverFireCard = hoverFireCardSnapshot;
-    } else if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && actModeHud === 'hq_artillery' && uiState.targetCallouts?.available) {
-      this._lastBlockedTooltip = '';
-      let hqCardSnap = null;
-      const hov = state.hoverTile;
-      const hqAvail = hov ? uiState.targetCallouts.available.find((a) => a.x === hov.x && a.y === hov.y) : null;
-      if (hqAvail) {
-        const sp = this.renderer3d.projectTileToScreen(state, hqAvail.x, hqAvail.y, 1.5);
-        if (sp && sp.visible) {
-          const spotPrefix = hqAvail.spotterDesignated
-            ? `[${t(lang, 'target.spotter_tag', { bonus: hqAvail.spotterBonusDmg || 15 })}] `
-            : '';
-          const line1 = `${spotPrefix}${t(lang, 'target.hover_fire_stats', {
-            dmg: hqAvail.expectedDamage,
-            hit: hqAvail.hitChance ?? 100,
-            cov: hqAvail.coverPct ?? 0
-          })}`;
-          hqCardSnap = {
-            expectedDamage: hqAvail.expectedDamage,
-            hitChance: hqAvail.hitChance ?? 100,
-            coverPct: hqAvail.coverPct ?? 0,
-            weaponMode: 'hq_artillery',
-            trophyBoosted: false,
-            spotterDesignated: Boolean(hqAvail.spotterDesignated),
-            spotterBonusDmg: hqAvail.spotterBonusDmg || 0,
-            text: line1
-          };
-          const line2 = t(lang, 'target.hover_lmb_fire');
-          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-          const w1 = ctx.measureText(line1).width;
-          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-          const w2 = ctx.measureText(line2).width;
-          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
-          hoverFireCardSpec = { sp, line1, line2, line3: '', cw, ch: 40 };
-          hoveredTargetDamagePlatesCount += 1;
-        }
-      }
-      this._lastHoverFireCard = hqCardSnap;
     } else {
       this._lastBlockedTooltip = '';
       this._lastHoverFireCard = null;
@@ -7318,8 +6794,7 @@ export class Renderer {
           // Clean Threat Telemetry: crisp red ground rings under each threatening enemy + compact "⚠ ×N" badge on hovered tile.
           // ZERO converging arrows or Bezier lines crossing the map!
           ctx.save();
-          const seenRing = this._scratchThreatRing;
-          seenRing.clear();
+          const seenRing = new Set();
           for (let wi = 0; wi < drawList.length; wi++) {
             const w = drawList[wi];
             const rk = `${w.x},${w.y}`;
@@ -7845,102 +7320,11 @@ export class Renderer {
       }
     }
 
-    // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge OR concise refusal reason with RU/EN parity)
-    this._lastSwapTooltipRendered = null;
-    const swapTarget = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
-      ? uiState.hoverSwapTarget
-      : null;
-    const swapRefusal = !swapTarget && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
-      ? uiState.hoverSwapRefusal
-      : null;
-    if (
-      swapTarget &&
-      state.hoverTile &&
-      swapTarget.x === state.hoverTile.x &&
-      swapTarget.y === state.hoverTile.y &&
-      isInBounds(state, swapTarget.x, swapTarget.y)
-    ) {
-      const sPt = this.renderer3d.projectTileToScreen(state, swapTarget.x, swapTarget.y, 0.92);
-      if (sPt && sPt.visible) {
-        const swapTxt = t(lang, 'hover.swap_ally', {
-          unit: swapTarget.allyName || '',
-          costA: swapTarget.costA ?? 1,
-          costB: swapTarget.costB ?? 1
-        });
-        this._lastSwapTooltipRendered = { kind: 'swap', text: swapTxt, reason: null, x: swapTarget.x, y: swapTarget.y };
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-        const sw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(swapTxt).width + 20));
-        const sh = 22;
-        pushTextPlate({
-          id: `swap_ally_${swapTarget.x}_${swapTarget.y}`,
-          kind: 'swap_ally',
-          priority: 99,
-          zOrder: 31,
-          canHide: false,
-          maxShift: 44,
-          x: clamp(Math.round(sPt.x - sw * 0.5), 10, this.viewW - sw - 10),
-          y: clamp(Math.round(sPt.y - sh - 12), 54, this.viewH - sh - 44),
-          w: sw,
-          h: sh,
-          radius: 5,
-          lineWidth: 1.6,
-          text: swapTxt,
-          bg: 'rgba(10, 38, 46, 0.96)',
-          border: '#2dd4bf',
-          fg: '#fef08a',
-          font: '800 11px system-ui, -apple-system, sans-serif'
-        });
-      }
-    } else if (
-      swapRefusal &&
-      state.hoverTile &&
-      swapRefusal.x === state.hoverTile.x &&
-      swapRefusal.y === state.hoverTile.y &&
-      isInBounds(state, swapRefusal.x, swapRefusal.y)
-    ) {
-      const rPt = this.renderer3d.projectTileToScreen(state, swapRefusal.x, swapRefusal.y, 0.92);
-      if (rPt && rPt.visible) {
-        const refTxt = `✕ ${t(lang, swapRefusal.reasonKey || 'swap.err_invalid')}`;
-        this._lastSwapTooltipRendered = {
-          kind: 'swap_refusal',
-          text: refTxt,
-          reason: swapRefusal.reason || 'invalid',
-          reasonKey: swapRefusal.reasonKey || 'swap.err_invalid',
-          x: swapRefusal.x,
-          y: swapRefusal.y
-        };
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-        const rw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(refTxt).width + 20));
-        const rh = 22;
-        pushTextPlate({
-          id: `swap_refusal_${swapRefusal.x}_${swapRefusal.y}`,
-          kind: 'swap_refusal',
-          priority: 99,
-          zOrder: 31,
-          canHide: false,
-          maxShift: 44,
-          x: clamp(Math.round(rPt.x - rw * 0.5), 10, this.viewW - rw - 10),
-          y: clamp(Math.round(rPt.y - rh - 12), 54, this.viewH - rh - 44),
-          w: rw,
-          h: rh,
-          radius: 5,
-          lineWidth: 1.5,
-          text: refTxt,
-          bg: 'rgba(46, 22, 12, 0.96)',
-          border: '#f59e0b',
-          fg: '#fef3c7',
-          font: '800 11px system-ui, -apple-system, sans-serif'
-        });
-      }
-    }
-
     // 3. Projected Enemy Contact Reveal FX (deduplicated per unit/tile + pill routed through AABB plate solver!)
     if (this.contactReveals && this.contactReveals.length > 0) {
       const nextContacts = [];
-      const seenContactUid = this._scratchContactUid;
-      const seenContactTile = this._scratchContactTile;
-      seenContactUid.clear();
-      seenContactTile.clear();
+      const seenContactUid = new Set();
+      const seenContactTile = new Set();
       for (let i = 0; i < this.contactReveals.length; i++) {
         const cr = this.contactReveals[i];
         cr.elapsed += dtMs;
@@ -8128,15 +7512,6 @@ export class Renderer {
     }
 
     const overlapCount = countAabbOverlaps(drawnPlateRects);
-    let hoverCardUnitPlateOverlaps = 0;
-    if (hoverCardRect && Array.isArray(this._unitPlateHitboxes)) {
-      for (let hi = 0; hi < this._unitPlateHitboxes.length; hi++) {
-        const up = this._unitPlateHitboxes[hi]?.rect;
-        if (up && aabbIntersects(hoverCardRect, up, 0)) {
-          hoverCardUnitPlateOverlaps++;
-        }
-      }
-    }
     const ovCounts3d = this.renderer3d?._lastOverlayCounts || {
       fireArcs3dCount: 0,
       threatLines3dCount: 0,
@@ -8153,7 +7528,6 @@ export class Renderer {
       hoverCardVisible: Boolean(hoverCardRect),
       hoverCardRect: hoverCardRect ? { ...hoverCardRect } : null,
       hoverCardSide,
-      hoverCardUnitPlateOverlaps,
       platesDrawn: drawnPlateRects.length,
       overlapCount,
       maxUnitPlateOffsetPx: Number(maxUnitPlateOffsetPx.toFixed(1)),
@@ -8175,8 +7549,6 @@ export class Renderer {
       reconHoverFogCount,
       reconHoverLineDrawn,
       reconHoverReticleDrawn,
-      guideArrows3dCount: ovCounts3d.guideArrows3dCount || 0,
-      totalMapArrows: (ovCounts3d.totalMapArrows3d || 0) + (reconHoverLineDrawn ? 1 : 0),
       dashedCoverContoursDrawn,
       dashedMoveContoursDrawn,
       fpvRangeEdgesDrawn,
@@ -8230,9 +7602,6 @@ export class Renderer {
       sprintHoverArcCount,
       blockedTargetTooltip: this._lastBlockedTooltip || '',
       hoverFireCard: this._lastHoverFireCard || null,
-      hoveredTargetDamagePlatesCount,
-      hoverCardUnitPlateOverlaps,
-      mortarArcDashed: Boolean(this.renderer3d?._lastOverlayCounts?.mortarArcDashed),
       unitMarkerStats: this._lastUnitMarkerStats || null,
       offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
       tacticalAlert: this._tacticalAlert ? { text: this._tacticalAlert.text, severity: this._tacticalAlert.severity, remainingMs: Math.max(0, this._tacticalAlert.duration - this._tacticalAlert.elapsed) } : null,
@@ -8483,25 +7852,6 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(ft.text, sp.x, drawY + 0.5);
-      } else if (ft.kind === 'unit_reaction') {
-        const popScale = p < 0.14 ? (0.82 + 0.24 * (p / 0.14)) : p < 0.24 ? (1.06 - 0.06 * ((p - 0.14) / 0.10)) : 1.0;
-        ctx.translate(sp.x, drawY);
-        ctx.scale(popScale, popScale);
-        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
-        const th = 19;
-        ctx.fillStyle = ft.bgColor || 'rgba(15, 23, 36, 0.93)';
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(-tw * 0.5, -th * 0.5, tw, th, 4);
-        else ctx.rect(-tw * 0.5, -th * 0.5, tw, th);
-        ctx.fill();
-        ctx.strokeStyle = ft.borderColor || ft.color || '#facc15';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.fillStyle = ft.color || '#fef08a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(ft.text, 0, 0.5);
       } else if (ft.large) {
         ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
           ? '900 14.5px system-ui, -apple-system, sans-serif'
@@ -9225,9 +8575,9 @@ export class Renderer {
     });
     if (liveAttackTiles2d.length > 0) {
       this._drawTileSetZone(ctx, state, liveAttackTiles2d, {
-        fill: `rgba(249, 68, 22, ${(0.28 + pulse * 0.08).toFixed(3)})`,
-        stroke: 'rgba(255, 88, 36, 0.99)',
-        lineWidth: 2.8
+        fill: `rgba(249, 68, 22, ${(0.20 + pulse * 0.06).toFixed(3)})`,
+        stroke: 'rgba(251, 113, 48, 0.95)',
+        lineWidth: 2.1
       });
     }
     if (sel2dHasAp && hi.recon?.length) {
@@ -9250,71 +8600,15 @@ export class Renderer {
       lineWidth: 1.8
     });
 
-    // Instant 4-state hovered tile reticle (reachable move / cover / attack zone / blocked-unreachable)
+    // Hovered tile crisp outline (red cut-off + X when hovering impassable/blocked tile!)
     const hov = state.hoverTile;
     const hBlk2d = uiState.hoverBlockedTile;
     if (hov && isInBounds(state, hov.x, hov.y)) {
-      const sel2d = getSelectedUnit(state);
-      const hasSelPlayer2d = Boolean(sel2d && sel2d.alive && sel2d.team === 'player');
-      const isSelf2d = Boolean(hasSelPlayer2d && sel2d.x === hov.x && sel2d.y === hov.y);
-      const isSwap2d = Boolean(
-        hasSelPlayer2d && uiState.hoverSwapTarget && uiState.hoverSwapTarget.x === hov.x && uiState.hoverSwapTarget.y === hov.y
-      );
-      const isBlk2d = Boolean(hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y);
-      const isAtk2d = Boolean(
-        hasSelPlayer2d && (
-          (uiState.hoveredEnemy && uiState.hoveredEnemy.x === hov.x && uiState.hoveredEnemy.y === hov.y) ||
-          (hi.attack || []).some((a) => a.x === hov.x && a.y === hov.y)
-        )
-      );
-      const isMv2d = Boolean(
-        hasSelPlayer2d && !isBlk2d && !isAtk2d && (
-          uiState.hoverReachableMove || (hi.move || []).some((m) => m.x === hov.x && m.y === hov.y)
-        )
-      );
-      const hovTile2d = state.grid?.[hov.y]?.[hov.x];
-      const isCover2d = Boolean(
-        isMv2d && (
-          (hovTile2d && ['forest', 'trench', 'bunker', 'ruins', 'building', 'urban_block'].includes(hovTile2d.type)) ||
-          hovTile2d?.hasWreck ||
-          uiState.hoverArmorShielded
-        )
-      );
-      const hKind2d = isSwap2d
-        ? 'swap'
-        : isBlk2d
-          ? 'blocked'
-          : isAtk2d
-            ? 'attack'
-            : isCover2d
-              ? 'cover'
-              : isMv2d
-                ? 'move'
-                : (hasSelPlayer2d && !isSelf2d)
-                  ? 'unreachable'
-                  : 'neutral';
-      this._lastHoverState2d = { x: hov.x, y: hov.y, kind: hKind2d };
-
       const p = this._tileToWorld(state, hov.x, hov.y);
       ctx.save();
       ctx.translate(p.x, p.y);
       drawIsoDiamondPath(ctx, hw, hh);
-      if (hKind2d === 'swap') {
-        ctx.fillStyle = 'rgba(45, 212, 191, 0.20)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(45, 212, 191, 0.98)';
-        ctx.lineWidth = 2.3;
-        ctx.stroke();
-        drawIsoDiamondPath(ctx, hw * 0.72, hh * 0.72);
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.font = '900 13px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = '#fef08a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('⇄', 0, 0);
-      } else if (hKind2d === 'blocked') {
+      if (hBlk2d && hBlk2d.kind !== 'ally_occupied' && hBlk2d.x === hov.x && hBlk2d.y === hov.y) {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(248, 113, 113, 0.96)';
@@ -9326,40 +8620,12 @@ export class Renderer {
         ctx.moveTo(hw * 0.42, -hh * 0.42);
         ctx.lineTo(-hw * 0.42, hh * 0.42);
         ctx.stroke();
-      } else if (hKind2d === 'attack') {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.20)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 68, 68, 0.96)';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-      } else if (hKind2d === 'cover') {
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 232, 248, 0.96)';
-        ctx.lineWidth = 2.1;
-        ctx.stroke();
-      } else if (hKind2d === 'move') {
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.16)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(74, 222, 128, 0.94)';
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-      } else if (hKind2d === 'unreachable') {
-        ctx.fillStyle = 'rgba(220, 68, 74, 0.10)';
-        ctx.fill();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = 'rgba(226, 98, 104, 0.78)';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.setLineDash([]);
       } else {
         ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
       ctx.restore();
-    } else {
-      this._lastHoverState2d = { x: -1, y: -1, kind: 'none' };
     }
   }
 
@@ -9610,7 +8876,7 @@ export class Renderer {
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const rawPath = uiState.hoverPath;
-    if (!sel || !sel.alive || sel.team !== 'player' || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
+    if (!sel || !hov || !Array.isArray(rawPath) || rawPath.length < 2) return;
 
     const pts = rawPath
       .map((node) => Array.isArray(node) ? { x: node[0], y: node[1] } : node)
@@ -9618,16 +8884,26 @@ export class Renderer {
     if (pts.length < 2) return;
 
     ctx.save();
-    // Clean slim contextual dashed route line strictly for selected unit -> hovered destination
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.76)';
-    ctx.lineWidth = 1.8;
+    // Glowing dotted shortest path
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.25)';
+    ctx.lineWidth = 5;
     ctx.lineCap = 'round';
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const p = this._tileToWorld(state, pt.x, pt.y);
+      if (idx === 0) ctx.moveTo(p.x, p.y - 3);
+      else ctx.lineTo(p.x, p.y - 3);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 2.2;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
     pts.forEach((pt, idx) => {
       const p = this._tileToWorld(state, pt.x, pt.y);
-      if (idx === 0) ctx.moveTo(p.x, p.y - 2);
-      else ctx.lineTo(p.x, p.y - 2);
+      if (idx === 0) ctx.moveTo(p.x, p.y - 3);
+      else ctx.lineTo(p.x, p.y - 3);
     });
     ctx.stroke();
     ctx.setLineDash([]);
@@ -10392,8 +9668,6 @@ export class Renderer {
 
     const lang = state.lang || 'ru';
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.5);
-    const sel = getSelectedUnit(state);
-    const hov = state.hoverTile;
 
     for (const b of bearings) {
       if (!b || b.team !== 'player') continue;
@@ -10403,14 +9677,22 @@ export class Renderer {
       if (!isInBounds(state, tx, ty)) continue;
 
       const tp = this._tileToWorld(state, tx, ty);
-      const showBearingRay = Boolean(
-        obs && obs.alive && ((sel && sel.uid === obs.uid) || (hov && hov.x === tx && hov.y === ty))
-      );
 
       ctx.save();
-      if (showBearingRay) {
+      if (obs && obs.alive) {
         const op = this._tileToWorld(state, obs.x, obs.y);
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.62)';
+        // Amber triangulation beam & cone
+        const ang = Math.atan2(tp.y - op.y, tp.x - op.x);
+        const dist = Math.hypot(tp.x - op.x, tp.y - op.y);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.07)';
+        ctx.beginPath();
+        ctx.moveTo(op.x, op.y - 14);
+        ctx.lineTo(op.x + Math.cos(ang - 0.1) * dist, op.y - 6 + Math.sin(ang - 0.1) * dist);
+        ctx.lineTo(op.x + Math.cos(ang + 0.1) * dist, op.y - 6 + Math.sin(ang + 0.1) * dist);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
         ctx.lineWidth = 1.4;
         ctx.setLineDash([6, 4]);
         ctx.lineDashOffset = -timeSec * 18;
@@ -10449,36 +9731,35 @@ export class Renderer {
   _renderRelationships(ctx, state, uiState) {
     const rel = uiState.relationships;
     const sel = getSelectedUnit(state);
-    if (!rel || !sel || !sel.alive || sel.team !== 'player') return;
-    if (this._aimLineSuppressMs > 0 || this.renderer3d?.hasActiveOutgoingAttackFx?.()) return;
-    const hov = state.hoverTile;
+    if (!rel || !sel) return;
 
     const sp = this._tileToWorld(state, sel.x, sel.y);
-    const drawContextualAimArrow = (fromP, toP, color, label = '') => {
+    const drawArrow = (fromP, toP, color, label = '') => {
       const ang = Math.atan2(toP.y - fromP.y, toP.x - fromP.x);
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(fromP.x, fromP.y - 10);
-      ctx.lineTo(toP.x, toP.y - 10);
+      ctx.moveTo(fromP.x, fromP.y - 12);
+      ctx.lineTo(toP.x, toP.y - 12);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const ax = toP.x - Math.cos(ang) * 9;
-      const ay = toP.y - 10 - Math.sin(ang) * 9;
+      // Arrowhead
+      const ax = toP.x - Math.cos(ang) * 10;
+      const ay = toP.y - 12 - Math.sin(ang) * 10;
       ctx.beginPath();
-      ctx.moveTo(toP.x - Math.cos(ang) * 3, toP.y - 10 - Math.sin(ang) * 3);
-      ctx.lineTo(ax + Math.cos(ang + 2.4) * 5, ay + Math.sin(ang + 2.4) * 5);
-      ctx.lineTo(ax + Math.cos(ang - 2.4) * 5, ay + Math.sin(ang - 2.4) * 5);
+      ctx.moveTo(toP.x - Math.cos(ang) * 4, toP.y - 12 - Math.sin(ang) * 4);
+      ctx.lineTo(ax + Math.cos(ang + 2.4) * 6, ay + Math.sin(ang + 2.4) * 6);
+      ctx.lineTo(ax + Math.cos(ang - 2.4) * 6, ay + Math.sin(ang - 2.4) * 6);
       ctx.closePath();
       ctx.fill();
 
       if (label) {
         const mx = (fromP.x + toP.x) * 0.5;
-        const my = (fromP.y + toP.y) * 0.5 - 16;
+        const my = (fromP.y + toP.y) * 0.5 - 18;
         ctx.font = 'bold 9px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(label, mx, my);
@@ -10486,33 +9767,38 @@ export class Renderer {
       ctx.restore();
     };
 
-    // Strict contextual aiming: draw single arrow ONLY to the currently hovered target (ZERO multi-target arrow webs!)
-    if (hov && Array.isArray(rel.canKill)) {
+    if (Array.isArray(rel.canKill)) {
       for (const item of rel.canKill) {
         const target = item.unit || resolveUnit(state, item.targetId || item.unitId || item.uid);
-        if (!target || !target.alive || target.x !== hov.x || target.y !== hov.y) continue;
-        if (!target.spotted && state.fog?.player?.[target.y]?.[target.x]) continue;
+        if (!target || !target.alive || (!target.spotted && state.fog?.player?.[target.y]?.[target.x])) continue;
         const tp = this._tileToWorld(state, target.x, target.y);
         const dmg = item.damage ?? item.expectedDamage;
-        drawContextualAimArrow(sp, tp, 'rgba(74, 222, 128, 0.78)', dmg ? `-${dmg}` : '');
-        break;
+        drawArrow(sp, tp, 'rgba(74, 222, 128, 0.85)', dmg ? `-${dmg}` : '');
       }
     }
 
-    // Threatening enemies: compact ground rings only (ZERO converging arrows or webs across the map!)
     if (Array.isArray(rel.threatenedBy)) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.88)';
+      ctx.lineWidth = 2.0;
       for (const item of rel.threatenedBy) {
         const threat = item.unit || resolveUnit(state, item.attackerId || item.unitId || item.uid);
         if (!threat || !threat.alive || (!threat.spotted && state.fog?.player?.[threat.y]?.[threat.x])) continue;
         const tp = this._tileToWorld(state, threat.x, threat.y);
         ctx.beginPath();
-        ctx.ellipse(tp.x, tp.y, 19, 9.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(tp.x, tp.y, 20, 10, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    if (Array.isArray(rel.synergies)) {
+      for (const item of rel.synergies) {
+        const ally = item.unit || resolveUnit(state, item.unitId || item.uid);
+        if (!ally || !ally.alive) continue;
+        const ap = this._tileToWorld(state, ally.x, ally.y);
+        drawArrow(ap, sp, 'rgba(56, 189, 248, 0.72)');
+      }
     }
   }
 
@@ -11492,23 +10778,6 @@ export class Renderer {
         ctx.fill();
         ctx.strokeStyle = ft.borderColor || '#fbbf24';
         ctx.lineWidth = 1.8;
-        ctx.stroke();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
-      } else if (ft.kind === 'unit_reaction') {
-        const slotY = ft.slotOffsetPx || 0;
-        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(ft.text).width + 12);
-        const bh = 17;
-        const bx = p.x - tw * 0.5;
-        const by = p.y - 36 - lift - slotY;
-        roundRectPath(ctx, bx, by, tw, bh, 4);
-        ctx.fillStyle = ft.bgColor || 'rgba(15, 23, 36, 0.93)';
-        ctx.fill();
-        ctx.strokeStyle = ft.borderColor || ft.color || '#facc15';
-        ctx.lineWidth = 1.3;
         ctx.stroke();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';

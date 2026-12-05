@@ -60,14 +60,6 @@
           <button class="aaa-menu-item" id="menu-settings-btn" type="button">
             <span id="menu-settings-label">НАСТРОЙКИ</span>
           </button>
-          <button class="aaa-menu-item aaa-menu-ach-btn" id="menu-achievements-btn" type="button">
-            <span id="menu-achievements-label">ДОСТИЖЕНИЯ</span>
-            <span class="aaa-ach-pill" id="menu-achievements-count">0/7</span>
-          </button>
-          <div class="aaa-roster-meta" id="menu-veteran-roster-bar">
-            <span class="aaa-roster-count" id="menu-veteran-count"></span>
-            <button class="btn btn-xs aaa-roster-reset-btn" id="btn-reset-veteran-roster" type="button"></button>
-          </div>
         </nav>
 
         <footer class="aaa-rail-footer" id="menu-rail-footer">
@@ -120,20 +112,7 @@
             <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
             <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
           </div>
-          <div class="cdiff-inline-wrap" id="missions-cdiff-wrap">
-            <span class="cdiff-inline-lbl" id="missions-cdiff-lbl"></span>
-            <div class="cdiff-seg" id="missions-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
-              <button type="button" class="cdiff-btn active" id="missions-cdiff-standard" data-combat-diff="standard"></button>
-              <button type="button" class="cdiff-btn" id="missions-cdiff-veteran" data-combat-diff="veteran"></button>
-              <button type="button" class="cdiff-btn" id="missions-cdiff-hardcore" data-combat-diff="hardcore"></button>
-            </div>
-          </div>
           <button class="btn btn-sm btn-title-quiet" id="missions-back-btn" type="button"></button>
-        </div>
-        <div class="missions-meta-bar" id="missions-meta-bar">
-          <span class="missions-vet-badge" id="missions-veteran-count"></span>
-          <button class="btn btn-xs missions-meta-btn" id="missions-reset-roster-btn" type="button"></button>
-          <button class="btn btn-xs missions-meta-btn missions-ach-btn" id="missions-achievements-btn" type="button"></button>
         </div>
         <div id="scenario-grid"></div>
       </div>
@@ -225,28 +204,6 @@
             <button type="button" class="opdiff-card active" id="br-opdiff-advantage" data-opdiff="advantage"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-parity" data-opdiff="parity"></button>
             <button type="button" class="opdiff-card" id="br-opdiff-minority" data-opdiff="minority"></button>
-          </div>
-        </div>
-        <div class="brief-cdiff-sec" id="br-cdiff-sec">
-          <div class="brief-sec-head">
-            <strong id="br-cdiff-title"></strong>
-            <span class="opdiff-note" id="br-cdiff-desc"></span>
-          </div>
-          <div class="cdiff-seg cdiff-seg-wide" id="br-cdiff-bar" role="radiogroup" aria-label="Combat Difficulty">
-            <button type="button" class="cdiff-btn active" id="br-cdiff-standard" data-combat-diff="standard"></button>
-            <button type="button" class="cdiff-btn" id="br-cdiff-veteran" data-combat-diff="veteran"></button>
-            <button type="button" class="cdiff-btn" id="br-cdiff-hardcore" data-combat-diff="hardcore"></button>
-          </div>
-        </div>
-        <div class="brief-secobj-sec" id="br-secobj-sec">
-          <div class="brief-sec-head">
-            <strong id="br-secobj-title"></strong>
-            <span class="opdiff-note" id="br-secobj-desc"></span>
-          </div>
-          <div class="secobj-seg" id="br-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
-            <button type="button" class="secobj-btn active" id="br-secobj-no_losses" data-secobj="no_losses"></button>
-            <button type="button" class="secobj-btn" id="br-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
-            <button type="button" class="secobj-btn" id="br-secobj-clean_sweep" data-secobj="clean_sweep"></button>
           </div>
         </div>
         <div class="brief-commander-sec hidden" aria-hidden="true">
@@ -447,7 +404,6 @@
         <main id="cv-wrap">
           <canvas id="game-canvas-3d" class="hidden"></canvas>
           <canvas id="game-canvas"></canvas>
-          <div id="squad-cam-vignette" class="squad-cam-vignette" aria-hidden="true"></div>
           <div id="cam3d-bar" class="hidden" aria-hidden="true">
             <button class="btn btn-sm hidden" id="btn-cam3d-left" type="button" title="Q">⟲ Q</button>
             <button class="btn btn-sm hidden" id="btn-cam3d-right" type="button" title="E">⟳ E</button>
@@ -462,47 +418,18 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
               <span class="map-cam-hk">C</span>
             </button>
-            <button class="map-cam-ico-btn map-cam-squad-btn" id="btn-squad-cam" type="button" aria-pressed="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
-              <span class="map-cam-lbl" id="btn-squad-cam-lbl"></span>
-              <span class="map-cam-hk">V</span>
-            </button>
-            <button class="map-cam-ico-btn map-cam-immersion-btn" id="btn-immersion-cam" type="button" aria-pressed="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
-              <span class="map-cam-lbl" id="btn-immersion-cam-lbl"></span>
-            </button>
             <button class="hidden" id="btn-cam-center" type="button" aria-hidden="true">C</button>
-          </div>
-          <div id="hq-radio-dispatch" class="hq-radio-dispatch hidden" role="status" aria-live="polite">
-            <span class="hq-rd-dot" aria-hidden="true"></span>
-            <span class="hq-rd-text" id="hq-radio-dispatch-text"></span>
           </div>
           <div id="op-stage-pill" class="hidden" role="status">
             <span class="osp-tag" id="op-stage-tag"></span>
             <span class="osp-sub" id="op-stage-sub"></span>
           </div>
-          <div id="turn1-onboarding" class="turn1-onboarding hidden" role="status" aria-live="polite">
-            <div class="onb-body">
-              <div class="onb-head">
-                <span class="onb-step-pill" id="onb-step-pill">1/4</span>
-                <span class="onb-title" id="onb-title"></span>
-              </div>
-              <div class="onb-action" id="onb-action"></div>
-            </div>
-            <button type="button" class="onb-skip-btn" id="btn-onboarding-skip"></button>
-          </div>
           <div id="victory-progress-pill" class="hidden" role="status" aria-live="polite">
             <button type="button" class="vp-diff-tag" id="vp-diff-tag"></button>
-            <span class="hud-combat-diff-badge" id="hud-combat-diff-badge" data-combat-diff="standard"></span>
             <span class="vp-stage" id="vp-stage"></span>
             <div class="vp-bar"><div class="vp-bar-fill" id="vp-bar-fill"></div></div>
             <span class="vp-pct" id="vp-pct">0%</span>
             <span class="vp-detail" id="vp-detail"></span>
-          </div>
-          <div id="hud-secobj-strip" class="hud-secobj-strip hidden" role="status" aria-live="polite">
-            <span class="hud-secobj-kicker" id="hud-secobj-lbl"></span>
-            <span class="hud-secobj-name" id="hud-secobj-name"></span>
-            <span class="hud-secobj-status" id="hud-secobj-status"></span>
           </div>
           <div id="turn-sequence-bar" class="hidden" role="navigation"></div>
           <div id="enemy-turn-banner" class="hidden" role="alert"></div>
@@ -739,28 +666,6 @@
               <button type="button" class="opdiff-card" id="ops-diff-minority" data-opdiff="minority"></button>
             </div>
           </div>
-          <div class="ops-card ops-full ops-cdiff-card" id="ops-cdiff-card">
-            <div class="ops-diff-head">
-              <div class="ops-lbl" id="ops-cdiff-lbl"></div>
-              <span class="ops-cdiff-desc" id="ops-cdiff-desc"></span>
-            </div>
-            <div class="cdiff-seg cdiff-seg-wide" id="ops-cdiff-bar" role="radiogroup" aria-label="AI Difficulty">
-              <button type="button" class="cdiff-btn active" id="ops-cdiff-standard" data-combat-diff="standard"></button>
-              <button type="button" class="cdiff-btn" id="ops-cdiff-veteran" data-combat-diff="veteran"></button>
-              <button type="button" class="cdiff-btn" id="ops-cdiff-hardcore" data-combat-diff="hardcore"></button>
-            </div>
-          </div>
-          <div class="ops-card ops-full ops-secobj-card" id="ops-secobj-card">
-            <div class="ops-diff-head">
-              <div class="ops-lbl" id="ops-secobj-lbl"></div>
-              <span class="ops-cdiff-desc" id="ops-secobj-desc"></span>
-            </div>
-            <div class="secobj-seg" id="ops-secobj-bar" role="radiogroup" aria-label="Secondary Objective">
-              <button type="button" class="secobj-btn active" id="ops-secobj-no_losses" data-secobj="no_losses"></button>
-              <button type="button" class="secobj-btn" id="ops-secobj-blitzkrieg" data-secobj="blitzkrieg"></button>
-              <button type="button" class="secobj-btn" id="ops-secobj-clean_sweep" data-secobj="clean_sweep"></button>
-            </div>
-          </div>
         </div>
         <div class="modal-actions ops-actions">
           <button class="btn btn-primary ops-start-btn" id="ops-start-btn" type="button"></button>
@@ -776,17 +681,9 @@
             <div class="aar-kicker" id="aar-kicker"></div>
             <h2 id="go-title" style="font-size: 22px;"></h2>
           </div>
-          <div class="aar-head-badges">
-            <span class="hud-combat-diff-badge aar-diff-badge" id="aar-diff-badge" data-combat-diff="standard"></span>
-            <span class="tag tag-amber" id="go-turns"></span>
-          </div>
+          <span class="tag tag-amber" id="go-turns"></span>
         </div>
         <div class="brief-block aar-stats" id="go-stats"></div>
-        <div class="aar-secobj-row hidden" id="aar-secobj-row">
-          <span class="aar-secobj-kicker" id="aar-secobj-lbl"></span>
-          <span class="aar-secobj-name" id="aar-secobj-name"></span>
-          <span class="aar-secobj-status" id="aar-secobj-status"></span>
-        </div>
         <div class="aar-grid aar-grid-minimal">
           <div class="aar-mvp-card">
             <div class="aar-sec-lbl" id="aar-mvp-lbl"></div>
@@ -807,30 +704,6 @@
         </div>
       </div>
     </section>
-
-    <!-- ═══ ACHIEVEMENTS MODAL (VK PLAY / LOCAL) ═══ -->
-    <section id="achievements-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
-      <div class="terminal-panel ach-box">
-        <div class="panel-header ach-head">
-          <div class="ach-head-left">
-            <h2 id="ach-modal-title"></h2>
-            <span class="tag tag-amber" id="ach-modal-progress">0/7</span>
-          </div>
-          <button class="btn btn-sm btn-primary" id="ach-close-top" type="button">×</button>
-        </div>
-        <div class="ach-list" id="ach-list"></div>
-      </div>
-    </section>
-
-    <!-- ═══ NON-BLOCKING ACHIEVEMENT UNLOCK TOAST ═══ -->
-    <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
-      <div class="ach-toast-ico" id="ach-toast-icon" aria-hidden="true">★</div>
-      <div class="ach-toast-body">
-        <div class="ach-toast-kicker" id="ach-toast-kicker"></div>
-        <div class="ach-toast-title" id="ach-toast-title"></div>
-        <div class="ach-toast-desc" id="ach-toast-desc"></div>
-      </div>
-    </div>
 
     <!-- ═══ 30-SECOND VISUAL CHEAT SHEET MODAL (NO RESET) ═══ -->
     <section id="cheatsheet-modal" class="modal-backdrop hidden">

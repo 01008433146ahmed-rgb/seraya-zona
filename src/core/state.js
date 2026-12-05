@@ -13,12 +13,7 @@ import {
   FACTIONS,
   AI_DIFFICULTIES,
   OPERATION_DIFFICULTIES,
-  COMBAT_DIFFICULTIES,
-  SECONDARY_OBJECTIVES,
   getOperationDifficulty,
-  getCombatDifficulty,
-  getSecondaryObjectiveDef,
-  getDefaultSecondaryObjectiveForScenario,
   getScenarioById,
   getTimeOfDayForTurn
 } from './config.js';
@@ -72,11 +67,8 @@ export function nextRandInt(state, min, max) {
   return lo + Math.floor(nextRand(state) * (hi - lo + 1));
 }
 
-function createTeamHqSupport(scenario = null, team = 'player', combatDifficulty = 'standard') {
+function createTeamHqSupport(scenario = null, team = 'player') {
   const support = {};
-  const cDiff = team === 'enemy' ? getCombatDifficulty(combatDifficulty) : null;
-  const cdDelta = cDiff ? (cDiff.hqCooldownDelta || 0) : 0;
-  const extraCharges = cDiff ? (cDiff.hqExtraCharges || 0) : 0;
   for (const [id, def] of Object.entries(HQ_SUPPORT)) {
     let startCd = def.initialCooldown ?? 0;
     if (team === 'player' && id === 'hq_missile') {
@@ -86,16 +78,11 @@ function createTeamHqSupport(scenario = null, team = 'player', combatDifficulty 
         startCd = 0;
       }
     }
-    const maxCd = team === 'enemy' ? Math.max(1, (def.cooldown ?? 1) + cdDelta) : def.cooldown;
-    const initCd = team === 'enemy' ? Math.max(0, startCd + cdDelta) : startCd;
-    const initCharges = Number.isFinite(def.initialCharges)
-      ? def.initialCharges + extraCharges
-      : def.initialCharges;
     support[id] = {
       id,
-      charges: initCharges,
-      cooldownLeft: initCd,
-      maxCooldown: maxCd
+      charges: def.initialCharges,
+      cooldownLeft: startCd,
+      maxCooldown: def.cooldown
     };
   }
   return support;
@@ -189,10 +176,6 @@ export function createInitialState(options = {}) {
     : 'advantage';
   const opDiffDef = getOperationDifficulty(operationDifficulty);
 
-  const combatDifficulty = COMBAT_DIFFICULTIES[options.combatDifficulty]
-    ? options.combatDifficulty
-    : 'standard';
-
   const aiDifficulty = AI_DIFFICULTIES[options.aiDifficulty]
     ? options.aiDifficulty
     : (opDiffDef.aiDifficulty || 'medium');
@@ -245,19 +228,6 @@ export function createInitialState(options = {}) {
     aiFaction,
     aiDifficulty,
     operationDifficulty,
-    combatDifficulty,
-    secondaryObjective: {
-      id: SECONDARY_OBJECTIVES[options.secondaryObjectiveId]
-        ? options.secondaryObjectiveId
-        : getDefaultSecondaryObjectiveForScenario(scenario ? scenario.id : (options.scenarioId || 'free_battle')),
-      status: 'in_progress',
-      targetTurns: 10,
-      targetIds: [],
-      targetCount: 0,
-      progressCount: 0,
-      hasPlayerHq: false,
-      hqIntact: true
-    },
     hqSupplyBudget,
     reserveLossRatio,
     budget: options.budget ?? scenario?.budget ?? GAME_CONSTANTS.DEFAULT_BUDGET,
@@ -314,10 +284,10 @@ export function createInitialState(options = {}) {
     operationStage: 1,
     stageHistory: [],
 
-    // Off-map Command Assets (100% symmetrical pool for Player & AI on Standard; scaled for AI on Veteran/Hardcore)
+    // Off-map Command Assets (100% symmetrical pool for Player & AI)
     hqSupport: {
-      player: createTeamHqSupport(scenario, 'player', 'standard'),
-      ai: createTeamHqSupport(scenario, 'enemy', combatDifficulty)
+      player: createTeamHqSupport(scenario, 'player'),
+      ai: createTeamHqSupport(scenario, 'enemy')
     },
 
     // Selection & UI Interaction State
@@ -433,20 +403,6 @@ export function deserializeState(json) {
   parsed.defensePresetMode = parsed.defensePresetMode || 'auto';
   parsed.defensePreset = parsed.defensePreset || 'etalon';
   parsed.operationDifficulty = OPERATION_DIFFICULTIES[parsed.operationDifficulty] ? parsed.operationDifficulty : 'advantage';
-  parsed.combatDifficulty = COMBAT_DIFFICULTIES[parsed.combatDifficulty] ? parsed.combatDifficulty : 'standard';
-  if (!parsed.secondaryObjective || !SECONDARY_OBJECTIVES[parsed.secondaryObjective.id]) {
-    const defSecId = getDefaultSecondaryObjectiveForScenario(parsed.scenarioId || 'free_battle');
-    parsed.secondaryObjective = {
-      id: defSecId,
-      status: 'in_progress',
-      targetTurns: SECONDARY_OBJECTIVES.blitzkrieg.turnLimitsByScenario?.[parsed.scenarioId] || 10,
-      targetIds: [],
-      targetCount: 0,
-      progressCount: 0,
-      hasPlayerHq: false,
-      hqIntact: true
-    };
-  }
   const parsedOpDiff = getOperationDifficulty(parsed.operationDifficulty);
   parsed.hqSupplyBudget = Number.isFinite(parsed.hqSupplyBudget) ? parsed.hqSupplyBudget : (parsedOpDiff.hqSupplyBudget ?? 150);
   parsed.reserveLossRatio = Number.isFinite(parsed.reserveLossRatio) ? parsed.reserveLossRatio : (parsedOpDiff.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
@@ -638,108 +594,6 @@ export function clearTurnSummary(state) {
   state.turnSummary = [];
 }
 
-/**
- * Initialize or re-bind the optional tactical Secondary Objective for a match.
- * 100% deterministic and JSON-serializable.
- */
-export function initSecondaryObjective(state, objectiveId = null) {
-  if (!state) return null;
-  const scId = state.scenarioId || state.scenario?.id || 'free_battle';
-  const id = SECONDARY_OBJECTIVES[objectiveId]
-    ? objectiveId
-    : (SECONDARY_OBJECTIVES[state.secondaryObjective?.id]
-      ? state.secondaryObjective.id
-      : getDefaultSecondaryObjectiveForScenario(scId));
-
-  const blitzDef = getSecondaryObjectiveDef('blitzkrieg');
-  const targetTurns = blitzDef.turnLimitsByScenario?.[scId] || blitzDef.defaultTurnLimit || 10;
-
-  const cleanDef = getSecondaryObjectiveDef('clean_sweep');
-  const prioritySet = cleanDef.priorityTypes || ['mor', 'mrl', 'ew', 'rer_station', 'hq_bunker'];
-  const enemies = (state.units || []).filter((u) => u && u.team === 'enemy' && u.alive);
-  let targets = enemies.filter((u) => prioritySet.includes(u.typeId));
-  if (targets.length === 0) {
-    targets = enemies.slice(0, Math.min(2, enemies.length));
-  }
-  const targetIds = targets.map((u) => u.uid);
-  const hasPlayerHq = (state.units || []).some((u) => u && u.team === 'player' && u.typeId === 'hq_bunker' && u.alive);
-
-  state.secondaryObjective = {
-    id,
-    status: 'in_progress',
-    targetTurns,
-    targetIds,
-    targetCount: targetIds.length,
-    progressCount: 0,
-    hasPlayerHq,
-    hqIntact: true
-  };
-  return evaluateSecondaryObjective(state);
-}
-
-/**
- * Evaluate and update state.secondaryObjective.status ('in_progress' | 'completed' | 'failed').
- */
-export function evaluateSecondaryObjective(state) {
-  if (!state || !state.secondaryObjective) return null;
-  const sec = state.secondaryObjective;
-  const id = SECONDARY_OBJECTIVES[sec.id] ? sec.id : 'no_losses';
-  const playerUnits = (state.units || []).filter((u) => u && u.team === 'player');
-  const deadPlayerCount = playerUnits.filter((u) => !u.alive).length;
-  const statLosses = Math.max(deadPlayerCount, state.stats?.enemyKills || 0);
-
-  if (id === 'no_losses') {
-    sec.progressCount = statLosses;
-    if (statLosses > 0) {
-      sec.status = 'failed';
-    } else if (state.over) {
-      sec.status = state.winner === 'player' ? 'completed' : 'failed';
-    } else {
-      sec.status = 'in_progress';
-    }
-    return sec;
-  }
-
-  if (id === 'blitzkrieg') {
-    const curTurn = state.turn || 1;
-    const limit = sec.targetTurns || 10;
-    sec.progressCount = curTurn;
-    if (curTurn > limit) {
-      sec.status = 'failed';
-    } else if (state.over) {
-      sec.status = state.winner === 'player' ? 'completed' : 'failed';
-    } else {
-      sec.status = 'in_progress';
-    }
-    return sec;
-  }
-
-  // clean_sweep: destroy priority enemy support/artillery/HQ targets while keeping own HQ intact (if present)
-  const playerHq = playerUnits.find((u) => u.typeId === 'hq_bunker');
-  const hqIntact = !sec.hasPlayerHq || Boolean(playerHq && playerHq.alive);
-  sec.hqIntact = hqIntact;
-
-  const tIds = Array.isArray(sec.targetIds) ? sec.targetIds : [];
-  let destroyed = 0;
-  for (let i = 0; i < tIds.length; i++) {
-    const u = getUnitById(state, tIds[i]);
-    if (!u || !u.alive) destroyed += 1;
-  }
-  sec.progressCount = destroyed;
-  sec.targetCount = tIds.length;
-
-  if (!hqIntact) {
-    sec.status = 'failed';
-  } else if (tIds.length > 0 && destroyed >= tIds.length) {
-    sec.status = 'completed';
-  } else if (state.over) {
-    sec.status = state.winner === 'player' && tIds.length === 0 ? 'completed' : 'failed';
-  } else {
-    sec.status = 'in_progress';
-  }
-  return sec;
-}
-
 export const GameState = Object.freeze({
   ACTION_MODES,
   createInitialState,
@@ -762,7 +616,5 @@ export const GameState = Object.freeze({
   clearHighlights,
   addSummaryEvent,
   clearTurnSummary,
-  syncTimeOfDay,
-  initSecondaryObjective,
-  evaluateSecondaryObjective
+  syncTimeOfDay
 });

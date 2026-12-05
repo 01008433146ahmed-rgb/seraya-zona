@@ -1,0 +1,1151 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Squad Story Move & War-Correspondent Camera
+// Pure presentation module (ZERO mutations to src/core/):
+//   1. Cover-Hugging Splines (shifts soldier paths from exposed road centers
+//      toward adjacent building walls, concrete ruins, wrecks & craters).
+//   2. Bounding Overwatch ("Перекат двойками") & Shield-Stack choreography
+//      for 5-man infantry/stormtrooper squads + low danger creep & head-checks.
+//   3. 0.55s Building Breach ("Stack-Up -> Frag Flash/Smoke -> Doorway Dive ->
+//      2nd/3rd Floor Window Barrels & Occupied Fortress") & Trench Leap.
+//   4. Urban Armor Corner-Pieing ("Нарезает угол"), Diesel Soot & Track Crush,
+//      plus Rear Logistics Blind-Spot Parking & Stabilizer/Tripod Deployment.
+//   5. Handheld War-Correspondent Camera (`StoryMoveCam`, 1.8–2.4s, 1.6–2.2m)
+//      with smart significance filter, street-tension stray tracers, and
+//      instant non-blocking cancel on ANY click or Space!
+// ═══════════════════════════════════════════════════════════════════════════
+
+import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js';
+import { UNIT_TYPES } from '../core/config.js';
+import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js';
+import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js';
+
+export const MOVE_CAM_MODES = ['mini_film', 'assault_only', 'hq'];
+
+const URBAN_WALL_TYPES = new Set(['building', 'urban_block']);
+const HEAVY_COVER_TYPES = new Set(['ruins', 'bunker']);
+const SOFT_COVER_TYPES = new Set(['crater', 'trench', 'forest']);
+
+function shortestAngleDiff(target, current) {
+  let d = target - current;
+  let guard = 0;
+  while (Number.isFinite(d) && d > Math.PI && guard++ < 16) d -= Math.PI * 2;
+  while (Number.isFinite(d) && d < -Math.PI && guard++ < 16) d += Math.PI * 2;
+  return Number.isFinite(d) ? d : 0;
+}
+
+function lerpAngle(a, b, t) {
+  return a + shortestAngleDiff(b, a) * clamp(t, 0, 1);
+}
+
+function smoothstep01(x) {
+  const u = clamp(x, 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
+function catmullRom1D(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    (2 * p1) +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
+/**
+ * Inspect surrounding tiles around (gx, gy) to compute a cover-hugging world offset
+ * pulling infantry away from bare road/grass centers toward adjacent walls, ruins, wrecks & craters.
+ */
+function computeTileCoverShift(state, gx, gy, tanX, tanZ, chassis = 'foot', isFinalStop = false, unitTypeId = 'inf') {
+  if (!state || !state.grid || !isInBounds(state, gx, gy)) {
+    return { ox: 0, oz: 0, coverScore: 0, coverKind: 'none', wallDirX: 0, wallDirZ: 0 };
+  }
+  const here = getTile(state, gx, gy);
+  const hType = here?.type || 'grass';
+
+  // Keep bridge/pontoon crossings strictly aligned along deck centerline
+  if (hType === 'bridge' || hType === 'pontoon' || hType === 'water') {
+    return { ox: 0, oz: 0, coverScore: 0, coverKind: 'bridge', wallDirX: 0, wallDirZ: 0 };
+  }
+
+  // Inside a crater or trench itself: hug the forward earthen rim slightly
+  if (chassis === 'foot' && (hType === 'crater' || hType === 'trench')) {
+    return {
+      ox: tanX * 0.22,
+      oz: tanZ * 0.22,
+      coverScore: 0.75,
+      coverKind: hType,
+      wallDirX: tanX,
+      wallDirZ: tanZ
+    };
+  }
+
+  // Scan 8 neighbors for protective walls, ruins, wrecks, craters
+  let bestScore = 0;
+  let bestDx = 0;
+  let bestDz = 0;
+  let bestKind = 'none';
+
+  const dirs = [
+    [-1, 0, 1.0], [1, 0, 1.0], [0, -1, 1.0], [0, 1, 1.0],
+    [-1, -1, 0.72], [1, -1, 0.72], [-1, 1, 0.72], [1, 1, 0.72]
+  ];
+
+  // Lateral normal to path tangent (prefer lateral shifts so spline doesn't backtrack)
+  const latX = -tanZ;
+  const latZ = tanX;
+
+  for (let i = 0; i < dirs.length; i++) {
+    const [dx, dy, distWeight] = dirs[i];
+    const nx = gx + dx;
+    const ny = gy + dy;
+    if (!isInBounds(state, nx, ny)) continue;
+    const nt = getTile(state, nx, ny);
+    if (!nt) continue;
+
+    let w = 0;
+    let kind = 'none';
+    if (URBAN_WALL_TYPES.has(nt.type)) {
+      w = 1.0;
+      kind = 'wall';
+    } else if (HEAVY_COVER_TYPES.has(nt.type) || nt.hasWreck) {
+      w = 0.84;
+      kind = nt.hasWreck ? 'wreck' : 'ruins';
+    } else if (SOFT_COVER_TYPES.has(nt.type)) {
+      w = 0.58;
+      kind = nt.type;
+    }
+    if (w <= 0) continue;
+
+    const len = Math.hypot(dx, dy) || 1;
+    const ndx = dx / len;
+    const ndz = dy / len;
+    // Prefer cover on the flanks of the march corridor
+    const lateralAlign = Math.abs(ndx * latX + ndz * latZ);
+    const score = w * distWeight * (0.55 + 0.45 * lateralAlign);
+    if (score > bestScore) {
+      bestScore = score;
+      bestDx = ndx;
+      bestDz = ndz;
+      bestKind = kind;
+    }
+  }
+
+  // Also check persistent wrecks array if present
+  if (Array.isArray(state.wrecks)) {
+    for (let i = 0; i < state.wrecks.length; i++) {
+      const wr = state.wrecks[i];
+      if (!wr) continue;
+      const dx = wr.x - gx;
+      const dy = wr.y - gy;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.01 && d <= 1.45) {
+        const score = 0.88 * (d <= 1.05 ? 1.0 : 0.72);
+        if (score > bestScore) {
+          bestScore = score;
+          bestDx = dx / d;
+          bestDz = dy / d;
+          bestKind = 'wreck';
+        }
+      }
+    }
+  }
+
+  if (bestScore <= 0.05) {
+    // Even on open streets with no immediate neighbor, add subtle organic off-center weave for foot squads
+    if (chassis === 'foot' && (hType === 'road' || hType === 'grass')) {
+      const hashSide = ((gx * 37 + gy * 19) % 2 === 0) ? 1 : -1;
+      return {
+        ox: latX * 0.24 * hashSide,
+        oz: latZ * 0.24 * hashSide,
+        coverScore: 0.15,
+        coverKind: 'street_edge',
+        wallDirX: latX * hashSide,
+        wallDirZ: latZ * hashSide
+      };
+    }
+    return { ox: 0, oz: 0, coverScore: 0, coverKind: 'none', wallDirX: 0, wallDirZ: 0 };
+  }
+
+  let mag = 0;
+  if (chassis === 'foot') {
+    // Pull infantry 0.42–0.58 world units right up near the building wall / crater / wreck!
+    mag = bestKind === 'wall' ? 0.56 : bestKind === 'wreck' || bestKind === 'ruins' ? 0.48 : 0.38;
+  } else if (unitTypeId === 'supply_truck' || unitTypeId === 'ew' || unitTypeId === 'rer_station') {
+    // Fragile logistics & EW trucks tuck tightly into blind-spot wall cover on final stop!
+    mag = isFinalStop && (bestKind === 'wall' || bestKind === 'ruins') ? 0.42 : 0.18;
+  } else if (chassis === 'tracked' || chassis === 'wheeled') {
+    mag = 0.16;
+  }
+
+  return {
+    ox: bestDx * mag,
+    oz: bestDz * mag,
+    coverScore: bestScore,
+    coverKind: bestKind,
+    wallDirX: bestDx,
+    wallDirZ: bestDz
+  };
+}
+
+/**
+ * Check if tile (gx, gy) is in a tense frontline zone (near Fog of War, enemy threat, or live enemy).
+ */
+function evaluateTileDanger(state, gx, gy, team = 'player', threatMap = null) {
+  if (!state || !state.grid) return { inDanger: false, nearFog: false, nearEnemy: null };
+  if (threatMap && threatMap[gy]?.[gx] > 0) {
+    return { inDanger: true, nearFog: false, nearEnemy: null };
+  }
+  const fog = state.fog?.[team === 'player' ? 'player' : 'enemy'] || state.fog?.player;
+  let nearFog = false;
+  if (fog) {
+    for (let dy = -2; dy <= 2 && !nearFog; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > 2) continue;
+        if (fog[gy + dy]?.[gx + dx] === 1) {
+          nearFog = true;
+          break;
+        }
+      }
+    }
+  }
+  const enemyTeam = team === 'player' ? 'enemy' : 'player';
+  const enemies = getAliveUnits(state, enemyTeam);
+  let closestEnemy = null;
+  let closestDist = Infinity;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e || !e.alive) continue;
+    const d = Math.abs(e.x - gx) + Math.abs(e.y - gy);
+    if (d < closestDist) {
+      closestDist = d;
+      closestEnemy = e;
+    }
+  }
+  const inDanger = nearFog || closestDist <= 6;
+  return { inDanger, nearFog, nearEnemy: closestDist <= 8 ? closestEnemy : null, enemyDist: closestDist };
+}
+
+/**
+ * For tanks & APCs emerging from behind a building onto a road/intersection,
+ * compute the pre-aimed turret world yaw ("нарезает угол") down the dangerous avenue!
+ */
+function computeCornerPieYaw(state, gx, gy, segYaw, team = 'player', nearEnemy = null) {
+  if (!state || !state.grid) return null;
+  // Check if adjacent to a solid building block (emerging around a street corner)
+  let adjBuilding = false;
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const nt = getTile(state, gx + dx, gy + dy);
+    if (nt && URBAN_WALL_TYPES.has(nt.type)) {
+      adjBuilding = true;
+      break;
+    }
+  }
+  if (!adjBuilding) return null;
+
+  if (nearEnemy) {
+    const [wx, , wz] = tileToWorld3D(gx, gy, 0);
+    const [ex, , ez] = tileToWorld3D(nearEnemy.x, nearEnemy.y, 0);
+    return Math.atan2(-(ez - wz), ex - wx);
+  }
+
+  // Otherwise scan down the longest open road/street corridor toward enemy side
+  const enemyBiasX = team === 'player' ? 1 : -1;
+  let bestOpen = 0;
+  let bestYaw = null;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    let clearSteps = 0;
+    for (let step = 1; step <= 4; step++) {
+      const t = getTile(state, gx + dx * step, gy + dy * step);
+      if (!t || URBAN_WALL_TYPES.has(t.type) || t.type === 'water') break;
+      clearSteps += t.type === 'road' ? 1.35 : 1.0;
+    }
+    const frontBonus = dx * enemyBiasX > 0 ? 0.6 : 0;
+    if (clearSteps + frontBonus > bestOpen && clearSteps >= 2) {
+      bestOpen = clearSteps + frontBonus;
+      bestYaw = Math.atan2(-dy, dx);
+    }
+  }
+  return bestYaw;
+}
+
+/**
+ * Build a complete Cover-Hugging Spline & Tactical Choreography Plan for any unit path.
+ */
+export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
+  const pts = Array.isArray(path)
+    ? path
+        .map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
+        .filter((p, idx, arr) => idx === 0 || p.x !== arr[idx - 1].x || p.y !== arr[idx - 1].y)
+    : [];
+
+  const typeId = unit?.typeId || opts.typeId || 'inf';
+  const def = UNIT_TYPES[typeId];
+  const chassis = opts.chassis || def?.chassis || 'foot';
+  const team = unit?.team || opts.team || 'player';
+  const threatMap = opts.threatMap || null;
+
+  if (pts.length < 2) {
+    return {
+      valid: false,
+      controlPoints: [],
+      totalWorldLen: 0,
+      hasCoverShift: false,
+      maxCoverShift: 0
+    };
+  }
+
+  const firstTile = state ? getTile(state, pts[0].x, pts[0].y) : null;
+  const lastPt = pts[pts.length - 1];
+  const prevPt = pts[pts.length - 2];
+  const destTile = state ? getTile(state, lastPt.x, lastPt.y) : null;
+  const destType = destTile?.type || 'grass';
+
+  const isFoot = chassis === 'foot';
+  const isStrictCenterVehicle = Boolean(
+    chassis === 'tracked' ||
+    chassis === 'wheeled' ||
+    ['supply_truck', 'apc', 'tnk', 'mrl', 'mlrs', 'ew', 'rer_station', 'tec', 'ifv'].includes(typeId)
+  );
+  // ALL ground units (vehicles AND infantry/stormtroopers) follow strict tile-center waypoints along passable streets/courtyards
+  // so Catmull-Rom corner-cutting or wall-hug offsets NEVER drag squads through building geometry!
+  const isStrictCenterWaypoints = isStrictCenterVehicle || isFoot;
+  const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block' || destType === 'ruins');
+  const isTrenchEntry = isFoot && (destType === 'trench' || destType === 'bunker');
+  const startInBuilding = isFoot && firstTile && (firstTile.type === 'building' || firstTile.type === 'urban_block');
+
+  const controlPoints = [];
+  let maxCoverShift = 0;
+  let isDangerRoute = false;
+  let crossesExposedStreet = false;
+  let cornerPieCount = 0;
+  let primaryEnemy = null;
+
+  for (let i = 0; i < pts.length; i++) {
+    const cur = pts[i];
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const elev = state ? getElevation(state, cur.x, cur.y) : 0;
+    const [baseWx, baseWy, baseWz] = tileToWorld3D(cur.x, cur.y, elev);
+
+    const tdx = (next.x - prev.x) || 1;
+    const tdz = (next.y - prev.y) || 0;
+    const tLen = Math.hypot(tdx, tdz) || 1;
+    const tanX = tdx / tLen;
+    const tanZ = tdz / tLen;
+
+    const isStart = i === 0;
+    const isEnd = i === pts.length - 1;
+    const tileHere = state ? getTile(state, cur.x, cur.y) : null;
+    const tType = tileHere?.type || 'grass';
+
+    let ox = 0;
+    let oz = 0;
+    let coverKind = 'none';
+    let coverScore = 0;
+
+    if (isStart && startInBuilding) {
+      // Exiting a building: start at outer doorway threshold rather than inside solid wall!
+      const edx = next.x - cur.x;
+      const edz = next.y - cur.y;
+      const eL = Math.hypot(edx, edz) || 1;
+      ox = (edx / eL) * 0.82;
+      oz = (edz / eL) * 0.82;
+      coverKind = 'door_exit';
+    } else if (isEnd && isAssaultEntry) {
+      // Stopping at a building/ruin: spline ends right at the outer breach facade (stack-up point!)
+      const adx = prev.x - cur.x;
+      const adz = prev.y - cur.y;
+      const aL = Math.hypot(adx, adz) || 1;
+      const standOff = destType === 'ruins' ? 0.56 : 0.84;
+      ox = (adx / aL) * standOff;
+      oz = (adz / aL) * standOff;
+      coverKind = 'breach_facade';
+      coverScore = 1.0;
+    } else if (isStrictCenterWaypoints) {
+      // Ground vehicles & infantry follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
+      ox = 0;
+      oz = 0;
+      coverKind = isStrictCenterVehicle ? 'road_center' : 'tile_center';
+      coverScore = 0;
+    } else if (!isStart || isFoot) {
+      const shift = computeTileCoverShift(state, cur.x, cur.y, tanX, tanZ, chassis, isEnd, typeId);
+      // Dampen start point slightly so unit doesn't teleport sideways at t=0
+      const startScale = isStart ? 0.22 : (isEnd && !isFoot && typeId !== 'supply_truck' && typeId !== 'ew' && typeId !== 'rer_station' ? 0.15 : 1.0);
+      ox = shift.ox * startScale;
+      oz = shift.oz * startScale;
+      coverKind = shift.coverKind;
+      coverScore = shift.coverScore;
+      const shiftMag = Math.hypot(ox, oz);
+      if (shiftMag > maxCoverShift) maxCoverShift = shiftMag;
+    }
+
+    const danger = evaluateTileDanger(state, cur.x, cur.y, team, threatMap);
+    if (danger.inDanger) isDangerRoute = true;
+    if (danger.nearEnemy && !primaryEnemy) primaryEnemy = danger.nearEnemy;
+
+    const isOpenStreet = tType === 'road' || tType === 'bridge' || tType === 'pontoon' ||
+      (tType === 'grass' && coverScore < 0.45);
+    if (!isStart && !isEnd && isOpenStreet && danger.inDanger) {
+      crossesExposedStreet = true;
+    } else if (pts.length === 2 && isOpenStreet && danger.inDanger && !isAssaultEntry) {
+      crossesExposedStreet = true;
+    }
+
+    const segYaw = Math.atan2(-tanZ, tanX);
+    let cornerPieYaw = null;
+    if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv' || typeId === 'tec') {
+      cornerPieYaw = computeCornerPieYaw(state, cur.x, cur.y, segYaw, team, danger.nearEnemy);
+      if (cornerPieYaw !== null) cornerPieCount++;
+    }
+
+    controlPoints.push({
+      gx: cur.x,
+      gy: cur.y,
+      baseWx,
+      baseWy,
+      baseWz,
+      wx: baseWx + ox,
+      wy: baseWy,
+      wz: baseWz + oz,
+      ox,
+      oz,
+      yaw: segYaw,
+      coverKind,
+      coverScore,
+      inDanger: danger.inDanger,
+      nearFog: danger.nearFog,
+      isOpenStreet,
+      cornerPieYaw
+    });
+  }
+
+  // Compute cumulative arc length
+  let totalWorldLen = 0;
+  controlPoints[0].cumLen = 0;
+  for (let i = 1; i < controlPoints.length; i++) {
+    const a = controlPoints[i - 1];
+    const b = controlPoints[i];
+    const segLen = Math.hypot(b.wx - a.wx, b.wz - a.wz);
+    totalWorldLen += segLen;
+    b.cumLen = totalWorldLen;
+  }
+
+  // Compute exact building facade doorway & upper window anchor when storming a building/ruins
+  let entryFacade = null;
+  if (isAssaultEntry) {
+    const [bWx, bWy, bWz] = tileToWorld3D(lastPt.x, lastPt.y, state ? getElevation(state, lastPt.x, lastPt.y) : 0);
+    const adx = prevPt.x - lastPt.x;
+    const adz = prevPt.y - lastPt.y;
+    // Snap facade normal to dominant cardinal face of the rectangular building block
+    let nx = 0, nz = 0;
+    if (Math.abs(adx) >= Math.abs(adz)) {
+      nx = adx >= 0 ? 1 : -1;
+    } else {
+      nz = adz >= 0 ? 1 : -1;
+    }
+    const tx = -nz;
+    const tz = nx;
+    const wallDist = destType === 'ruins' ? 0.44 : 0.70;
+    const garAnchor = destTile ? getBuildingGarrisonAnchor3D(destTile, lastPt.x, lastPt.y) : { y: 1.8 };
+    entryFacade = {
+      gx: lastPt.x,
+      gy: lastPt.y,
+      isRuins: destType === 'ruins',
+      bldgWx: bWx,
+      bldgWy: bWy,
+      bldgWz: bWz,
+      doorWx: bWx + nx * wallDist,
+      doorWy: bWy + 0.02,
+      doorWz: bWz + nz * wallDist,
+      nx,
+      nz,
+      tx,
+      tz,
+      inwardYaw: Math.atan2(nz, -nx),
+      outwardYaw: Math.atan2(-nz, nx),
+      roofY: garAnchor.y || 1.8
+    };
+  }
+
+  const isSupportDeploy = ['supply_truck', 'ew', 'rer_station', 'mor', 'atg', 'mrl', 'fpv', 'fpv_fiber', 'rec'].includes(typeId);
+  const blindSpotPark = isSupportDeploy && controlPoints[controlPoints.length - 1].coverScore >= 0.5;
+
+  return {
+    valid: true,
+    typeId,
+    chassis,
+    team,
+    strictCenterWaypoints: isStrictCenterWaypoints,
+    tilePath: pts,
+    controlPoints,
+    totalWorldLen: Math.max(0.01, totalWorldLen),
+    hasCoverShift: maxCoverShift > 0.08,
+    maxCoverShift,
+    isAssaultEntry,
+    isTrenchEntry,
+    isSupportDeploy,
+    blindSpotPark,
+    crossesExposedStreet,
+    isDangerRoute,
+    cornerPieCount,
+    entryFacade,
+    primaryEnemyPos: primaryEnemy ? { x: primaryEnemy.x, y: primaryEnemy.y } : null,
+    isPickupMove: Boolean(opts.isPickupMove)
+  };
+}
+
+/**
+ * Sample smooth Catmull-Rom world position, heading & tactical flags along the Cover-Hugging Spline.
+ */
+export function sampleSplinePoint(plan, uT) {
+  const cps = plan?.controlPoints || [];
+  if (!cps.length) {
+    return { wx: 0, wy: 0, wz: 0, yaw: 0, segIdx: 0, inDanger: false, isOpenStreet: false, cornerPieYaw: null };
+  }
+  if (cps.length === 1) {
+    const p = cps[0];
+    return { wx: p.wx, wy: p.wy, wz: p.wz, yaw: p.yaw, segIdx: 0, inDanger: p.inDanger, isOpenStreet: p.isOpenStreet, cornerPieYaw: p.cornerPieYaw };
+  }
+
+  const u = clamp(uT, 0, 1);
+  const nSegs = cps.length - 1;
+  const f = u * nSegs;
+  const idx = Math.min(nSegs - 1, Math.floor(f));
+  const localT = clamp(f - idx, 0, 1);
+
+  const p0 = cps[Math.max(0, idx - 1)];
+  const p1 = cps[idx];
+  const p2 = cps[idx + 1];
+  const p3 = cps[Math.min(cps.length - 1, idx + 2)];
+
+  let wx;
+  let wy;
+  let wz;
+  let yaw;
+  if (plan?.strictCenterWaypoints) {
+    // Strictly piecewise-linear interpolation between waypoint tile centers (0 diagonal AABB clipping!)
+    wx = p1.wx + (p2.wx - p1.wx) * localT;
+    wy = p1.wy + (p2.wy - p1.wy) * localT;
+    wz = p1.wz + (p2.wz - p1.wz) * localT;
+    const dx = p2.wx - p1.wx;
+    const dz = p2.wz - p1.wz;
+    yaw = Math.hypot(dx, dz) > 0.0005 ? Math.atan2(-dz, dx) : p1.yaw;
+  } else {
+    wx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, localT);
+    wy = p1.wy + (p2.wy - p1.wy) * localT;
+    wz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, localT);
+
+    // Tangent derivative via finite step
+    const eps = 0.02;
+    const tA = clamp(localT - eps, 0, 1);
+    const tB = clamp(localT + eps, 0, 1);
+    const dx = catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tB) - catmullRom1D(p0.wx, p1.wx, p2.wx, p3.wx, tA);
+    const dz = catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tB) - catmullRom1D(p0.wz, p1.wz, p2.wz, p3.wz, tA);
+    yaw = Math.hypot(dx, dz) > 0.0005 ? Math.atan2(-dz, dx) : p1.yaw;
+  }
+
+  const pieYaw = p2.cornerPieYaw !== null ? p2.cornerPieYaw : p1.cornerPieYaw;
+
+  return {
+    wx,
+    wy,
+    wz,
+    yaw,
+    segIdx: idx,
+    localT,
+    inDanger: Boolean(p1.inDanger || p2.inDanger),
+    isOpenStreet: Boolean(p1.isOpenStreet || p2.isOpenStreet),
+    cornerPieYaw: pieYaw
+  };
+}
+
+/**
+ * Compute live world poses for all 5 soldiers of an infantry/assault squad:
+ * - Bounding Overwatch ("Перекат двойками": Pair A sprints & kneels aiming down street -> Trio B rushes past!)
+ * - Stormtrooper (`ass`) Shield-Pointman + Shoulder-Touch Stack
+ * - Danger Low-Crouch & Head-Scanning
+ * - 0.55s Building Stack-Up, Grenade Throw & Sequential Doorway Dive (ZERO wall clipping!)
+ * - Trench Parapet Leap & Sandbag Occupation
+ */
+export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierCount = 5) {
+  if (!plan || !plan.valid) return null;
+  const u = clamp(fullU, 0, 1);
+  const isAss = plan.typeId === 'ass';
+  const hasBreach = plan.isAssaultEntry && Boolean(plan.entryFacade);
+  const hasTrench = plan.isTrenchEntry;
+
+  const marchPortion = hasBreach ? 0.72 : hasTrench ? 0.80 : 1.0;
+  const marchU = clamp(u / marchPortion, 0, 1);
+  const breachU = hasBreach && u > marchPortion ? clamp((u - marchPortion) / (1 - marchPortion), 0, 1) : 0;
+  const trenchU = hasTrench && u > marchPortion ? clamp((u - marchPortion) / (1 - marchPortion), 0, 1) : 0;
+
+  // Number of alternating bounds scales naturally with route length
+  const numBounds = Math.max(1, Math.min(3, plan.tilePath.length - 1));
+  const rawBound = marchU * numBounds;
+  const boundIdx = Math.min(numBounds - 1, Math.floor(rawBound));
+  const bPhase = clamp(rawBound - boundIdx, 0, 1);
+  const bSpan = 1 / numBounds;
+
+  const poses = [];
+  let grenadeFlashDue = false;
+  let trenchDustDue = false;
+  let showWindowBarrels = false;
+  let fortressBadgeActive = false;
+
+  if (hasBreach && breachU >= 0.28) grenadeFlashDue = true;
+  if (hasBreach && breachU >= 0.36) {
+    showWindowBarrels = true;
+    fortressBadgeActive = true;
+  }
+  if (hasTrench && trenchU >= 0.45) trenchDustDue = true;
+
+  // Tighter lateral formation slots so flanking soldiers stay cleanly inside street/courtyard tiles (zero building wall clipping!)
+  const lateralSlots = isAss
+    ? [0.00, -0.13, 0.13, -0.20, 0.19] // Tight shield stack: #2 & #3 right behind #1's shoulders!
+    : [-0.18, 0.16, -0.05, -0.24, 0.22];
+
+  const backOffsets = isAss
+    ? [0.22, -0.04, -0.06, -0.32, -0.36] // #0 shield lead, #1/#2 hand-at-shoulder behind him!
+    : [0.24, 0.14, -0.06, -0.22, -0.34];
+
+  // Threat / street watch angle when kneeling on overwatch
+  let watchYawOffset = 0;
+  if (plan.primaryEnemyPos) {
+    const midPt = sampleSplinePoint(plan, marchU);
+    const [ex, , ez] = tileToWorld3D(plan.primaryEnemyPos.x, plan.primaryEnemyPos.y, 0);
+    const enemyYaw = Math.atan2(-(ez - midPt.wz), ex - midPt.wx);
+    watchYawOffset = clamp(shortestAngleDiff(enemyYaw, midPt.yaw), -0.85, 0.85);
+  }
+
+  for (let idx = 0; idx < soldierCount; idx++) {
+    const isPairA = idx < 2;
+
+    // RC3.6: Smooth, cohesive synchronized squad advance along spline (ZERO alternating pair leapfrogging!)
+    const soldierMarchU = marchU;
+    const isSprinting = marchU < 0.995;
+
+    const sp = sampleSplinePoint(plan, soldierMarchU);
+    const fwdX = Math.cos(sp.yaw);
+    const fwdZ = -Math.sin(sp.yaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const along = backOffsets[idx] || 0;
+    const lat = lateralSlots[idx] || 0;
+
+    let wx = sp.wx + fwdX * along + rightX * lat;
+    let wy = sp.wy;
+    let wz = sp.wz + fwdZ * along + rightZ * lat;
+    let yaw = sp.yaw;
+    let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
+    let roll = 0;
+    let scale = 1.0;
+    let stateTag = isSprinting ? 'advance' : 'ready';
+
+    const strideFreq = 10.5;
+    const stridePhase = timeSec * strideFreq + idx * 0.75;
+
+    if (isSprinting) {
+      // Smooth, natural synchronized tactical walk/jog without abrupt lurches or formation scatter
+      const dangerDuck = sp.inDanger ? 0.028 : 0.0;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.032 - 0.014 - dangerDuck;
+      pitch = -(isAss && idx === 0 ? 0.07 : 0.11) - (sp.inDanger ? 0.03 : 0);
+      roll = Math.sin(stridePhase * 0.5) * 0.024;
+    } else {
+      wy -= 0.03;
+      pitch = -0.04;
+      yaw = sp.yaw + watchYawOffset * 0.5;
+    }
+
+    // ── Final 0.55s: Assault Stack-Up & Sequential Dive Into Building Doorway ──
+    if (hasBreach && breachU > 0) {
+      const f = plan.entryFacade;
+      const sideSign = idx < 2 ? -1 : 1; // Pair A stacks left of breach, Trio B stacks right!
+      const rankInSide = idx < 2 ? idx : idx - 2;
+      const stackDist = 0.26 + rankInSide * 0.19;
+      const stackWx = f.doorWx + f.nx * 0.18 + f.tx * (sideSign * stackDist);
+      const stackWz = f.doorWz + f.nz * 0.18 + f.tz * (sideSign * stackDist);
+      const stackWy = f.doorWy - 0.04;
+      // Back pressed flat against wall, rifle angled toward doorway!
+      const stackYaw = lerpAngle(f.inwardYaw, Math.atan2(-(f.doorWz - stackWz), f.doorWx - stackWx), 0.55);
+
+      const stackBlend = smoothstep01(clamp(breachU / 0.32, 0, 1));
+      wx = wx + (stackWx - wx) * stackBlend;
+      wy = wy + (stackWy - wy) * stackBlend;
+      wz = wz + (stackWz - wz) * stackBlend;
+      yaw = lerpAngle(yaw, stackYaw, stackBlend);
+      pitch = pitch * (1 - stackBlend) - 0.08 * stackBlend;
+      stateTag = 'stack_up';
+
+      // Staggered sequential entry into 2nd/3rd floor window & interior garrison stations (ZERO vanishing in thin air!)
+      const diveStart = 0.34 + idx * 0.105;
+      const diveSpan = 0.26;
+      if (breachU > diveStart) {
+        const dp = smoothstep01(clamp((breachU - diveStart) / diveSpan, 0, 1));
+        const winLat = [-0.26, 0.24, -0.22, 0.22, 0.0][idx % 5];
+        const winLift = [0.66, 0.66, 1.14, 1.14, (f.roofY || 1.82) + 0.04][idx % 5];
+        const winOut = idx === 4 ? 0.18 : 0.56;
+        const stationWx = f.bldgWx + f.nx * winOut + f.tx * winLat;
+        const stationWz = f.bldgWz + f.nz * winOut + f.tz * winLat;
+        const stationWy = f.bldgWy + winLift;
+        wx = stackWx + (stationWx - stackWx) * dp;
+        wz = stackWz + (stationWz - stackWz) * dp;
+        wy = stackWy + (stationWy - stackWy) * dp;
+        yaw = lerpAngle(f.inwardYaw, f.outwardYaw, smoothstep01(clamp((dp - 0.35) / 0.65, 0, 1)));
+        pitch = -0.10 * (1 - dp);
+        scale = 0.94;
+        stateTag = dp >= 0.96 ? 'garrison_window' : 'door_dive';
+      }
+    }
+
+    // ── Final 0.45s: Running Leap Into Trench & Occupying Sandbag Embrasures ──
+    if (hasTrench && trenchU > 0) {
+      const tp = clamp((trenchU - idx * 0.08) / 0.68, 0, 1);
+      if (tp > 0) {
+        const jumpArc = Math.sin(tp * Math.PI) * 0.19;
+        const dropDepth = smoothstep01(tp) * 0.145;
+        wy = sp.wy + jumpArc - dropDepth;
+        pitch = tp < 0.65 ? -0.22 : -0.06;
+        stateTag = tp >= 0.9 ? 'in_trench' : 'trench_jump';
+      }
+    }
+
+    poses.push({
+      soldierIdx: idx,
+      wx,
+      wy,
+      wz,
+      yaw,
+      pitch,
+      roll,
+      scale,
+      isPairA,
+      isSprinting,
+      stateTag
+    });
+  }
+
+  // Squad visual centroid (for camera tracking & HUD)
+  const leadRef = poses[0] || sampleSplinePoint(plan, marchU);
+  const centerRef = poses[Math.min(2, poses.length - 1)] || leadRef;
+
+  return {
+    poses,
+    centerWx: (leadRef.wx * 0.45 + centerRef.wx * 0.55),
+    centerWy: Math.max(leadRef.wy, centerRef.wy),
+    centerWz: (leadRef.wz * 0.45 + centerRef.wz * 0.55),
+    headingYaw: centerRef.yaw,
+    grenadeFlashDue,
+    trenchDustDue,
+    showWindowBarrels,
+    fortressBadgeActive
+  };
+}
+
+/**
+ * Compute characteristic urban armor & rear-echelon vehicle kinematics along Cover-Hugging Spline:
+ * - Tank/APC pre-aiming turret around corners ("нарезает угол"), black diesel blast, torsion brake dive.
+ * - Supply/EW/Mortar heavy rut sway, tight blind-spot wall parking & 0.45s stabilizer/crate deployment.
+ */
+export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYaw = 0) {
+  const u = clamp(fullU, 0, 1);
+  const typeId = plan?.typeId || 'tnk';
+  const hasDeploy = plan?.isSupportDeploy;
+  const drivePortion = hasDeploy ? 0.80 : 0.88; // Final 12–20% = heavy brake settle or equipment deployment!
+  const driveU = clamp(u / drivePortion, 0, 1);
+  const settleU = u > drivePortion ? clamp((u - drivePortion) / (1 - drivePortion), 0, 1) : 0;
+
+  const sp = sampleSplinePoint(plan, driveU);
+  const yawRate = typeId === 'tnk' ? 6.8 : (typeId === 'apc' || typeId === 'tec') ? 9.8 : 7.5;
+  // Once settled at arrival (`settleU > 0`), lock hullYaw strictly so trucks NEVER spin in place!
+  const hullYaw = settleU > 0
+    ? curYaw
+    : lerpAngle(curYaw, sp.yaw, clamp(dtSec * yawRate, 0.05, 0.45));
+  const dYaw = settleU > 0 ? 0 : shortestAngleDiff(sp.yaw, hullYaw);
+
+  let pitch = 0;
+  let roll = 0;
+  let barrelPitch = 0;
+  let turretWorldYaw = null;
+  let deployProgress = 0;
+  let emitBlackDiesel = false;
+  let emitTrackDebris = false;
+  let wyBoost = 0;
+
+  if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv') {
+    // Corner-pieing ("нарезает угол"): turret pre-rotates down the dangerous avenue BEFORE clearing corner!
+    if (sp.cornerPieYaw !== null) {
+      turretWorldYaw = sp.cornerPieYaw;
+    } else if (typeId === 'apc') {
+      turretWorldYaw = hullYaw + Math.sin(timeSec * 3.4) * 0.48;
+    } else {
+      turretWorldYaw = hullYaw + Math.sin(timeSec * 1.9) * 0.18;
+    }
+
+    if (driveU < 0.18) {
+      // Aggressive throttle launch: rear squat + thick black diesel soot cloud!
+      const lp = Math.sin((driveU / 0.18) * Math.PI);
+      pitch = lp * (typeId === 'tnk' ? 0.095 : 0.065);
+      emitBlackDiesel = true;
+    } else if (settleU > 0) {
+      // Heavy damped torsion-bar nose-dive on braking!
+      const dive = Math.sin(settleU * Math.PI) * (1 - settleU * 0.42);
+      pitch = -(typeId === 'tnk' ? 0.138 : 0.088) * dive;
+      barrelPitch = -(typeId === 'tnk' ? 0.105 : 0.055) * dive;
+    } else {
+      pitch = Math.sin(timeSec * 13.5) * 0.025;
+      barrelPitch = Math.sin(timeSec * 13.5) * 0.015;
+    }
+    roll = clamp(-dYaw * (typeId === 'apc' ? 0.26 : 0.12), -0.14, 0.14) + Math.cos(timeSec * 10.2) * 0.024;
+    wyBoost = Math.abs(Math.sin(timeSec * 14.0)) * 0.024;
+
+    // Crush street rubble/fences under treads mid-drive
+    if (driveU > 0.12 && driveU < 0.92 && Math.sin(driveU * Math.PI * 5.0) > 0.72) {
+      emitTrackDebris = true;
+    }
+  } else if (typeId === 'supply_truck' || typeId === 'ew' || typeId === 'rer_station' || typeId === 'mrl') {
+    // Heavy cargo/KUNG body-roll sway over wet mud ruts + stabilizer jack / crate tailgate drop on arrival!
+    if (settleU > 0) {
+      deployProgress = smoothstep01(settleU);
+      // Stabilizer jack lift & settle clunk
+      const clunk = Math.sin(settleU * Math.PI * 2.0) * (1 - settleU) * 0.045;
+      roll = clunk;
+      pitch = -Math.sin(settleU * Math.PI) * 0.042;
+    } else {
+      roll = Math.sin(timeSec * 5.8) * 0.096 + clamp(-dYaw * 0.22, -0.14, 0.14);
+      pitch = Math.sin(timeSec * 8.1) * 0.038;
+      wyBoost = Math.abs(Math.sin(timeSec * 8.1)) * 0.038;
+    }
+  } else {
+    pitch = Math.sin(timeSec * 12.0) * 0.035;
+    roll = Math.cos(timeSec * 9.5) * 0.030;
+    deployProgress = settleU > 0 ? smoothstep01(settleU) : 0;
+  }
+
+  return {
+    wx: sp.wx,
+    wy: sp.wy + wyBoost,
+    wz: sp.wz,
+    hullYaw,
+    turretWorldYaw,
+    pitch,
+    roll,
+    barrelPitch,
+    deployProgress,
+    emitBlackDiesel,
+    emitTrackDebris
+  };
+}
+
+/**
+ * Smart Significance Filter: decides whether to engage the low shoulder `StoryMoveCam`
+ * so dramatic frontline moves feel like a war movie while routine rear steps never slow down play!
+ */
+export function evaluateStoryMoveTrigger(state, unit, path, plan, opts = {}) {
+  const mode = MOVE_CAM_MODES.includes(opts.moveCamMode) ? opts.moveCamMode : 'mini_film';
+  if (mode === 'hq') {
+    return { triggerCam: false, reason: 'mode_hq', radioKey: null };
+  }
+  if (!unit || unit.team !== 'player' || !plan || !plan.valid) {
+    return { triggerCam: false, reason: 'not_player_or_invalid', radioKey: null };
+  }
+  if (opts.cinemaDemoActive || opts.fpvActive || opts.flyoverActive) {
+    return { triggerCam: false, reason: 'other_cinema_active', radioKey: null };
+  }
+
+  const steps = (plan.tilePath?.length || 1) - 1;
+  const typeId = unit.typeId || 'inf';
+  const isArmor = typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv';
+  const isFoot = plan.chassis === 'foot';
+
+  // 1. Picking up a contested weapon cache / tactical artifact (always worthy!)
+  if (plan.isPickupMove || opts.isPickupMove) {
+    return {
+      triggerCam: true,
+      reason: 'pickup_cache',
+      durationMs: 1950,
+      radioCallsignKey: 'radio.callsign_platoon',
+      radioLineKey: 'radio.move_pickup'
+    };
+  }
+
+  // 2. Storming into a building, urban block, or ruins
+  if (plan.isAssaultEntry) {
+    return {
+      triggerCam: true,
+      reason: 'assault_building',
+      durationMs: clamp(1850 + steps * 90, 1850, 2350),
+      radioCallsignKey: 'radio.callsign_platoon',
+      radioLineKey: 'radio.move_breach'
+    };
+  }
+
+  // 3. Leaping into a frontline trench or bunker
+  if (plan.isTrenchEntry && (plan.isDangerRoute || steps >= 2)) {
+    return {
+      triggerCam: true,
+      reason: 'assault_trench',
+      durationMs: 1900,
+      radioCallsignKey: 'radio.callsign_platoon',
+      radioLineKey: 'radio.move_trench'
+    };
+  }
+
+  if (mode === 'assault_only') {
+    return { triggerCam: false, reason: 'assault_only_filtered', radioKey: null };
+  }
+
+  // 4. Sprinting across an exposed street/avenue near enemy or Fog of War
+  if (isFoot && plan.crossesExposedStreet && steps >= 2) {
+    return {
+      triggerCam: true,
+      reason: 'street_dash',
+      durationMs: clamp(1820 + steps * 85, 1820, 2300),
+      radioCallsignKey: 'radio.callsign_platoon',
+      radioLineKey: 'radio.move_street'
+    };
+  }
+
+  // 5. Heavy Tank / APC urban corner-pieing breakthrough toward the front
+  if (isArmor && steps >= 2 && (plan.cornerPieCount > 0 || plan.isDangerRoute)) {
+    return {
+      triggerCam: true,
+      reason: 'armor_breakthrough',
+      durationMs: clamp(1900 + steps * 80, 1900, 2380),
+      radioCallsignKey: 'radio.callsign_armor',
+      radioLineKey: 'radio.move_tank_corner'
+    };
+  }
+
+  // 6. Flanking maneuver bringing an armed squad into close frontline contact
+  if ((isFoot || isArmor) && steps >= 2 && plan.primaryEnemyPos) {
+    const dst = plan.tilePath[plan.tilePath.length - 1];
+    const dAfter = Math.abs(dst.x - plan.primaryEnemyPos.x) + Math.abs(dst.y - plan.primaryEnemyPos.y);
+    if (dAfter <= 4) {
+      return {
+        triggerCam: true,
+        reason: 'flank_contact',
+        durationMs: 1920,
+        radioCallsignKey: isArmor ? 'radio.callsign_armor' : 'radio.callsign_platoon',
+        radioLineKey: isArmor ? 'radio.move_tank_corner' : 'radio.move_street'
+      };
+    }
+  }
+
+  // 7. Uniform "Mini-Film" combat movement camera (1.4s, ZERO cooldowns!) on EVERY combat squad move >= 2 tiles!
+  const isCombatSquad = isFoot || isArmor || typeId === 'atg';
+  if (mode === 'mini_film' && isCombatSquad && steps >= 2) {
+    return {
+      triggerCam: true,
+      reason: 'combat_advance',
+      durationMs: 1420,
+      radioCallsignKey: isArmor ? 'radio.callsign_armor' : 'radio.callsign_platoon',
+      radioLineKey: isArmor ? 'radio.move_tank_corner' : 'radio.move_street'
+    };
+  }
+
+  // Routine 1-tile shuffle or rear-echelon move: keep steady overhead HQ camera!
+  return { triggerCam: false, reason: 'routine_rear', radioKey: null };
+}
+
+/**
+ * Handheld War-Correspondent Shoulder Camera (`StoryMoveCam`):
+ * Tracks 1.65–2.15m off the ground slightly behind & to the side of the moving squad/tank,
+ * smoothly rounding urban corners with subtle cameraman step-breathing & atmospheric street tracers!
+ * Any mouse click or Spacebar cancels the camera immediately with ZERO turn/move blocking!
+ */
+export class StoryMoveCameraController {
+  constructor() {
+    this.active = false;
+    this.session = null;
+  }
+
+  start(spec) {
+    if (!spec || !spec.plan || !spec.plan.valid) return false;
+    const dur = clamp(spec.durationMs || 1420, 1280, 2350);
+    this.active = true;
+    this.session = {
+      unitUid: spec.unitUid,
+      unitType: spec.unitType || spec.plan.typeId || 'inf',
+      reason: spec.reason || 'street_dash',
+      plan: spec.plan,
+      startEye: Array.isArray(spec.startEye) ? [...spec.startEye] : [14, 18, 22],
+      startTarget: Array.isArray(spec.startTarget) ? [...spec.startTarget] : [14, 0, 14],
+      elapsedMs: 0,
+      enterMs: 260,
+      holdEndMs: dur - 310,
+      totalMs: dur,
+      smoothedEye: null,
+      smoothedLook: null,
+      tracersFired: 0,
+      nextTracerAtMs: 440,
+      cancelled: false
+    };
+    return true;
+  }
+
+  isActive() {
+    return Boolean(this.active && this.session && !this.session.cancelled);
+  }
+
+  /**
+   * Instant non-blocking dismissal on ANY mouse click or Space key:
+   * camera immediately returns control to tactical view while unit keeps moving cleanly!
+   */
+  cancelByUser() {
+    if (!this.active || !this.session) return false;
+    this.session.cancelled = true;
+    this.active = false;
+    this.session = null;
+    return true;
+  }
+
+  reset() {
+    this.active = false;
+    this.session = null;
+  }
+
+  /**
+   * Advance war-correspondent camera by dtMs and compute pose + optional street-tension VFX.
+   */
+  update(dtMs, timeSec, liveUnitPose = null, tacEye = null, tacTarget = null) {
+    const s = this.session;
+    if (!this.active || !s || s.cancelled) {
+      this.active = false;
+      return { active: false };
+    }
+
+    s.elapsedMs += dtMs;
+    if (s.elapsedMs >= s.totalMs) {
+      this.active = false;
+      this.session = null;
+      return { active: false };
+    }
+
+    const prog = clamp(s.elapsedMs / Math.max(1, s.holdEndMs), 0, 1);
+    const sp = liveUnitPose || sampleSplinePoint(s.plan, prog);
+    const yaw = sp.yaw ?? 0;
+    const fwdX = Math.cos(yaw);
+    const fwdZ = -Math.sin(yaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const isArmor = s.unitType === 'tnk' || s.unitType === 'apc' || s.unitType === 'ifv';
+    // Elevated tactical follow framing (9.5–11.0m off ground!) so camera NEVER hits grey building walls
+    // and keeps smooth rooftop cutaway over the moving squad!
+    const backDist = isArmor ? 9.8 : s.reason === 'assault_building' ? 8.8 : 9.0;
+    const sideSign = (s.plan.controlPoints[s.plan.controlPoints.length - 1]?.ox || 0) >= 0 ? -1 : 1;
+    const sideDist = (isArmor ? 2.8 : 2.4) * sideSign;
+    const camHeight = isArmor ? 10.6 : s.reason === 'assault_building' ? 9.8 : 9.4;
+
+    // Gentle tactical drone stabilization sway
+    const runCadence = prog < 0.88 ? 1.0 : 0.25;
+    const stepBobY = Math.sin(timeSec * 3.2) * 0.06 * runCadence;
+    const stepSwaySide = Math.cos(timeSec * 2.4) * 0.05 * runCadence;
+
+    const goalEye = [
+      sp.wx - fwdX * backDist + rightX * (sideDist + stepSwaySide),
+      sp.wy + camHeight + stepBobY,
+      sp.wz - fwdZ * backDist + rightZ * (sideDist + stepSwaySide)
+    ];
+
+    // Look slightly ahead of the squad toward the breach doorway / street corner!
+    let lookWx = sp.wx + fwdX * (isArmor ? 2.4 : 1.65);
+    let lookWy = sp.wy + (isArmor ? 0.85 : 0.72);
+    let lookWz = sp.wz + fwdZ * (isArmor ? 2.4 : 1.65);
+    if (s.reason === 'assault_building' && s.plan.entryFacade && prog > 0.55) {
+      const bf = smoothstep01((prog - 0.55) / 0.45);
+      const ef = s.plan.entryFacade;
+      lookWx += (ef.doorWx - lookWx) * bf * 0.85;
+      lookWy += (ef.doorWy + (prog > 0.82 ? 1.15 : 0.55) - lookWy) * bf;
+      lookWz += (ef.doorWz - lookWz) * bf * 0.85;
+    }
+
+    const damp = clamp(dtMs * 0.014, 0.08, 0.45);
+    if (!s.smoothedEye) {
+      s.smoothedEye = [...goalEye];
+      s.smoothedLook = [lookWx, lookWy, lookWz];
+    } else {
+      for (let k = 0; k < 3; k++) {
+        s.smoothedEye[k] += (goalEye[k] - s.smoothedEye[k]) * damp;
+      }
+      s.smoothedLook[0] += (lookWx - s.smoothedLook[0]) * damp;
+      s.smoothedLook[1] += (lookWy - s.smoothedLook[1]) * damp;
+      s.smoothedLook[2] += (lookWz - s.smoothedLook[2]) * damp;
+    }
+
+    let eye = [...s.smoothedEye];
+    let look = [...s.smoothedLook];
+    let fov = isArmor ? 50 : 52;
+    let occlStrength = 0.94;
+
+    if (s.elapsedMs < s.enterMs) {
+      const uIn = smoothstep01(s.elapsedMs / s.enterMs);
+      eye = [
+        s.startEye[0] + (eye[0] - s.startEye[0]) * uIn,
+        s.startEye[1] + (eye[1] - s.startEye[1]) * uIn,
+        s.startEye[2] + (eye[2] - s.startEye[2]) * uIn
+      ];
+      look = [
+        s.startTarget[0] + (look[0] - s.startTarget[0]) * uIn,
+        s.startTarget[1] + (look[1] - s.startTarget[1]) * uIn,
+        s.startTarget[2] + (look[2] - s.startTarget[2]) * uIn
+      ];
+      fov = 42 + (fov - 42) * uIn;
+      occlStrength = uIn * 0.94;
+    } else if (s.elapsedMs > s.holdEndMs) {
+      const uOut = smoothstep01((s.elapsedMs - s.holdEndMs) / Math.max(1, s.totalMs - s.holdEndMs));
+      const dstEye = tacEye || s.startEye;
+      const dstLook = tacTarget || s.startTarget;
+      eye = [
+        eye[0] + (dstEye[0] - eye[0]) * uOut,
+        eye[1] + (dstEye[1] - eye[1]) * uOut,
+        eye[2] + (dstEye[2] - eye[2]) * uOut
+      ];
+      look = [
+        look[0] + (dstLook[0] - look[0]) * uOut,
+        look[1] + (dstLook[1] - look[1]) * uOut,
+        look[2] + (dstLook[2] - look[2]) * uOut
+      ];
+      fov = fov + (42 - fov) * uOut;
+      occlStrength = (1 - uOut) * 0.94;
+    }
+
+    // Atmospheric Street Tension: 1–2 harmless stray tracer bursts streaking overhead or hitting behind last soldier's heel!
+    let streetTracer = null;
+    if (
+      (s.plan.crossesExposedStreet || s.plan.isDangerRoute) &&
+      s.tracersFired < 2 &&
+      s.elapsedMs >= s.nextTracerAtMs &&
+      s.elapsedMs < s.holdEndMs - 180
+    ) {
+      s.tracersFired++;
+      s.nextTracerAtMs = s.elapsedMs + 520;
+      const isHeelHit = s.tracersFired === 2;
+      // Originate from distant enemy/fog direction across the avenue
+      const srcDist = 11.5;
+      const srcSide = sideSign * -4.2;
+      const sx = sp.wx + fwdX * srcDist + rightX * srcSide;
+      const sy = sp.wy + 2.35;
+      const sz = sp.wz + fwdZ * srcDist + rightZ * srcSide;
+      const tx = isHeelHit ? (sp.wx - fwdX * 0.95 + rightX * 0.42) : (sp.wx - fwdX * 0.35 - rightX * 1.35);
+      const ty = isHeelHit ? (sp.wy + 0.24) : (sp.wy + 1.55);
+      const tz = isHeelHit ? (sp.wz - fwdZ * 0.95 + rightZ * 0.42) : (sp.wz - fwdZ * 0.35 - rightZ * 1.35);
+      streetTracer = { sx, sy, sz, tx, ty, tz, impactWall: isHeelHit };
+    }
+
+    return {
+      active: true,
+      eye,
+      look,
+      up: [0, 1, 0],
+      fov,
+      hideTacticalOverlay: s.elapsedMs < s.holdEndMs,
+      occlStart: [eye[0], eye[1], eye[2], occlStrength],
+      occlEnd: [sp.wx, sp.wy + 0.75, sp.wz, 2.85],
+      streetTracer
+    };
+  }
+}
