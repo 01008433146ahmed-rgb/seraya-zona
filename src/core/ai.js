@@ -88,9 +88,33 @@ function getSuspectedOpponentFocalPoint(state, team) {
     return { x: bearings[0].tx ?? bearings[0].bearingX, y: bearings[0].ty ?? bearings[0].bearingY };
   }
 
+  if (Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0) {
+    const curTurn = state.turn || 1;
+    const oppSig = state.cbSignatures.find(
+      (sig) => sig && sig.team !== team && curTurn <= (sig.expiresTurn ?? curTurn)
+    );
+    if (oppSig) {
+      return { x: oppSig.x, y: oppSig.y };
+    }
+  }
+
+  const oppHq = getAliveUnits(state, oppTeam).find((u) => u.typeId === 'hq_bunker');
+  if (oppHq) {
+    return { x: oppHq.x, y: oppHq.y };
+  }
+
   const oppHub = (state.supplyNodes || []).find((n) => n.team === oppTeam && n.active !== false);
   if (oppHub) {
     return { x: oppHub.x, y: oppHub.y };
+  }
+
+  const ownAlive = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  if (ownAlive.length > 0) {
+    const cx = ownAlive.reduce((s, u) => s + u.x, 0) / ownAlive.length;
+    const cy = ownAlive.reduce((s, u) => s + u.y, 0) / ownAlive.length;
+    const mx = Math.max(1, Math.min(state.width - 2, Math.round(state.width - 1 - cx)));
+    const my = Math.max(1, Math.min(state.height - 2, Math.round(state.height - 1 - cy)));
+    return { x: mx, y: my };
   }
 
   return { x: Math.floor(state.width / 2), y: oppTeam === 'player' ? Math.max(0, state.height - 2) : 1 };
@@ -109,6 +133,7 @@ function createEmptyQueue(turn, team = 'enemy') {
     processedRecon: [],
     processedEw: [],
     processedFire: [],
+    processedPostMoveFire: [],
     processedResupply: [],
     processedMove: [],
     processedEng: [],
@@ -417,12 +442,26 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
   }
 
   if (state.aiDifficulty === 'easy') {
-    const sorted = [...reachable].sort(
-      (a, b) => manhattanDist(a.x, a.y, nearestEnemy.x, nearestEnemy.y) - manhattanDist(b.x, b.y, nearestEnemy.x, nearestEnemy.y)
-    );
     const curDist = manhattanDist(unit.x, unit.y, nearestEnemy.x, nearestEnemy.y);
+    const curEuclid = (unit.x - nearestEnemy.x) ** 2 + (unit.y - nearestEnemy.y) ** 2;
+    const sorted = [...reachable].sort((a, b) => {
+      const da = manhattanDist(a.x, a.y, nearestEnemy.x, nearestEnemy.y);
+      const db = manhattanDist(b.x, b.y, nearestEnemy.x, nearestEnemy.y);
+      if (da !== db) return da - db;
+      const ea = (a.x - nearestEnemy.x) ** 2 + (a.y - nearestEnemy.y) ** 2;
+      const eb = (b.x - nearestEnemy.x) ** 2 + (b.y - nearestEnemy.y) ** 2;
+      if (ea !== eb) return ea - eb;
+      const ca = TERRAIN[getTile(state, a.x, a.y)?.type]?.cover || 0;
+      const cb = TERRAIN[getTile(state, b.x, b.y)?.type]?.cover || 0;
+      return cb - ca;
+    });
     const best = sorted[0];
-    return manhattanDist(best.x, best.y, nearestEnemy.x, nearestEnemy.y) < curDist ? best : null;
+    if (!best) return null;
+    const bestDist = manhattanDist(best.x, best.y, nearestEnemy.x, nearestEnemy.y);
+    if (bestDist < curDist) return best;
+    const bestEuclid = (best.x - nearestEnemy.x) ** 2 + (best.y - nearestEnemy.y) ** 2;
+    if (curDist > 2 && bestDist <= curDist && bestEuclid < curEuclid) return best;
+    return null;
   }
 
   const { maxRange } = CombatSystem.getEffectiveAttackRange(state, unit);
@@ -552,6 +591,12 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
       const idealDist = Math.max(1, (maxRange || 3) - 1);
       if (unit.acted && unit.hp < unit.maxHp * 0.5) {
         score += cover * 85 - threat * 1.8 + dTarget * 4;
+      } else if (knownOpps.length === 0 && !isBacklineAnchor && !isSupport) {
+        // Actively advance through fog into contact rather than camping in rear buildings
+        score -= Math.abs(dTarget - idealDist) * 24;
+        score += cover * 22;
+        score += elev * 6;
+        score -= threat * (unitType.category === 'armor' ? 0.35 : 0.85);
       } else {
         score -= Math.abs(dTarget - idealDist) * 12;
         score += cover * 55;
@@ -1016,6 +1061,7 @@ function runStage2(state, q, diff, budget = null) {
     const destPath = dest.path || MapEngine.reconstructPathFromReachable?.(reachable, dest.key) || null;
     const moveRes = UnitManager.moveUnit?.(state, unit, dest.x, dest.y, destPath);
     if (moveRes?.ok) {
+      q._stage2Opps = null;
       q.summary.moveCount += 1;
       const events = [];
       if (moveRes.mineTriggered) {
@@ -1034,6 +1080,68 @@ function runStage2(state, q, diff, budget = null) {
         overwatchEvents: Array.isArray(moveRes.overwatchEvents) ? moveRes.overwatchEvents : [],
         events,
         summaryKey: 'summary.moved'
+      };
+    }
+  }
+
+  return null;
+}
+
+function runStage2bFire(state, q, diff, budget = null) {
+  const team = q.team || 'enemy';
+  const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  const knownOpps = getKnownOpponents(state, team, true);
+  if (knownOpps.length === 0) return null;
+
+  if (!Array.isArray(q.processedPostMoveFire)) q.processedPostMoveFire = [];
+  for (const unit of ownUnits) {
+    const uid = getUid(unit);
+    if (q.processedPostMoveFire.includes(uid)) continue;
+    q.processedPostMoveFire.push(uid);
+
+    if (!unit.alive || unit.acted || unit.ap < GAME_CONSTANTS.ATTACK_AP_COST) continue;
+    const uType = getTypeDef(unit);
+    if (!uType || uType.damage <= 0 || uType.range <= 0) continue;
+    if (unit.ammo !== null && unit.ammo !== undefined && unit.ammo <= 0) continue;
+    if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) continue;
+
+    const approxMaxR = (uType.range || 3) + 2;
+    let anyInRange = approxMaxR >= 50;
+    if (!anyInRange) {
+      for (let ki = 0; ki < knownOpps.length; ki++) {
+        const opp = knownOpps[ki];
+        if (opp && opp.alive && Math.abs(opp.x - unit.x) + Math.abs(opp.y - unit.y) <= approxMaxR) {
+          anyInRange = true;
+          break;
+        }
+      }
+    }
+    if (!anyInRange) continue;
+
+    const targetItem = findBestFireTarget(state, team, unit, diff, ownUnits);
+    if (!targetItem) {
+      if (budget && --budget.remaining <= 0) {
+        budget.yielded = true;
+        return null;
+      }
+      continue;
+    }
+
+    const launchX = unit.x;
+    const launchY = unit.y;
+    const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
+    if (res?.ok) {
+      q.summary.attackCount += 1;
+      q.summary.attackDamage += res.damageDealt || 0;
+      return {
+        type: 'fire',
+        unitId: uid,
+        fromX: launchX,
+        fromY: launchY,
+        toX: targetItem.x,
+        toY: targetItem.y,
+        events: res.events || [],
+        summaryKey: 'summary.attacked'
       };
     }
   }
@@ -1241,13 +1349,13 @@ export function executeNextAiAction(state, teamOverride = null, opts = null) {
   }
 
   const diff = getDifficultyProfile(state);
-  const stageHandlers = [runStage0, runStage1, runStage2, runStage3];
+  const stageHandlers = [runStage0, runStage1, runStage2, runStage2bFire, runStage3];
   const maxPerTick = opts && Number.isFinite(opts.maxUnitsPerTick) && opts.maxUnitsPerTick > 0
     ? opts.maxUnitsPerTick
     : null;
 
-  while (q.stage <= 3) {
-    state.phase = q.stage;
+  while (q.stage <= 4) {
+    state.phase = q.stage === 3 ? 1 : (q.stage === 4 ? 3 : q.stage);
     const budget = maxPerTick ? { remaining: maxPerTick, yielded: false } : null;
     const action = stageHandlers[q.stage](state, q, diff, budget);
     if (action) {

@@ -86,7 +86,8 @@ import { UnitManager } from '../core/units.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { drawUnitThumbnail } from './renderer.js';
 
-const ALL_MAIN_SCENARIOS = [SCENARIOS[0], BAKHMUT_POLYGON_SCENARIO, ...SCENARIOS.slice(1)];
+// Demo sub-game menu exposes strictly the 1-click Assault Proving Ground
+const ALL_MAIN_SCENARIOS = [BAKHMUT_POLYGON_SCENARIO];
 function resolveScenarioById(id) {
   return id === BAKHMUT_POLYGON_ID ? BAKHMUT_POLYGON_SCENARIO : getScenarioById(id);
 }
@@ -1178,7 +1179,7 @@ export class UIManager {
     if (headEl) headEl.textContent = t(lang, 'menu.aaa_title');
 
     const subEl = this._el('title-subtitle');
-    if (subEl) subEl.textContent = t(lang, 'menu.aaa_subtitle');
+    if (subEl) subEl.textContent = t(lang, 'menu.demo_subtitle');
 
     const langBtn = this._el('title-lang-btn');
     if (langBtn) {
@@ -1234,26 +1235,36 @@ export class UIManager {
 
     if (hero) {
       hero.classList.toggle('hero-done', allDone);
-      setTxt('title-subtitle', t(lang, 'menu.aaa_subtitle'));
+      setTxt('title-subtitle', t(lang, 'menu.demo_subtitle'));
 
-      // Clean AAA single-column vertical text menu (Slate + Tactical Amber CTA hierarchy)
-      const savedMatch = loadActiveMatch();
-      const hasSaved = Boolean(savedMatch);
+      // 1-Click Demo Proving Ground Menu: single primary CTA, zero extra scenarios/settings clutter
       const contBtn = this._el('menu-continue-btn');
       const deployBtn = this._el('menu-route-bakhmut');
       if (contBtn) {
-        contBtn.classList.toggle('hidden', !hasSaved);
-        contBtn.classList.toggle('aaa-cta-solid', hasSaved);
-        if (hasSaved) {
-          setTxt('menu-continue-label', t(lang, 'menu.aaa_continue'));
-        }
+        contBtn.classList.add('hidden');
+        contBtn.classList.remove('aaa-cta-solid');
       }
       if (deployBtn) {
-        deployBtn.classList.toggle('aaa-cta-solid', !hasSaved);
-        deployBtn.classList.toggle('aaa-cta-outline', hasSaved);
+        deployBtn.classList.add('aaa-cta-solid');
+        deployBtn.classList.remove('aaa-cta-outline');
       }
-      setTxt('menu-campaign-label', t(lang, 'menu.aaa_deploy'));
-      setTxt('menu-campaign-sub', t(lang, 'menu.aaa_bakhmut'));
+      for (const hideId of [
+        'menu-mode-briefing',
+        'hero-start-tut1-btn',
+        'menu-mode-hangar',
+        'menu-dev-autobattle',
+        'menu-settings-btn',
+        'menu-achievements-btn',
+        'menu-veteran-roster-bar',
+        'title-dev-unlock-btn',
+        'missions-drawer',
+        'training-drawer',
+        'autobattle-drawer'
+      ]) {
+        this._el(hideId)?.classList.add('hidden');
+      }
+      setTxt('menu-campaign-label', t(lang, 'menu.demo_play_polygon'));
+      setTxt('menu-campaign-sub', t(lang, 'menu.demo_play_polygon_sub'));
       setTxt('menu-briefing-label', t(lang, 'menu.aaa_briefing'));
       setTxt('menu-dev-autobattle-label', t(lang, 'menu.aaa_dev_autobattle'));
       setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
@@ -1274,20 +1285,6 @@ export class UIManager {
       if (freeBtn) {
         freeBtn.classList.toggle('is-locked', !isFreeUnlocked);
         freeBtn.setAttribute('aria-disabled', String(!isFreeUnlocked));
-      }
-      const showDevBtn =
-        typeof window !== 'undefined' &&
-        new URLSearchParams(window.location.search || '').get('dev') === '1';
-      const devAbBtn = this._el('menu-dev-autobattle');
-      if (devAbBtn) {
-        devAbBtn.classList.toggle('hidden', !showDevBtn);
-      }
-      const devUnlockBtn = this._el('title-dev-unlock-btn');
-      if (devUnlockBtn) {
-        devUnlockBtn.classList.toggle('hidden', !showDevBtn);
-        devUnlockBtn.textContent = t(lang, devFreeUnlocked ? 'menu.dev_unlock_on' : 'menu.dev_unlock_off');
-        devUnlockBtn.classList.toggle('active-toggle', devFreeUnlocked);
-        devUnlockBtn.setAttribute('aria-pressed', String(devFreeUnlocked));
       }
 
       setTxt('ab-drawer-title', t(lang, 'autobattle.drawer_title'));
@@ -5958,7 +5955,8 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this._el('autobattle-drawer')?.classList.add('hidden');
       this._el('training-drawer')?.classList.add('hidden');
-      this.handlers.onQuickStartCampaign?.('bakhmut');
+      this._el('missions-drawer')?.classList.add('hidden');
+      this.handlers.onQuickStartCampaign?.(BAKHMUT_POLYGON_ID);
     });
     this._el('menu-mode-briefing')?.addEventListener('click', () => {
       this.handlers.onAudioUnlock?.();
