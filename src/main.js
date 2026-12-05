@@ -6294,6 +6294,10 @@ export class GameLoop {
 
   async endPlayerTurn() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over || this._endTurnInFlight) return;
+    if (this.state.pendingCombat) {
+      this.state.pendingCombat = null;
+      this.ui.hideCombatPreview?.();
+    }
     const sessionAtEntry = this._matchSession;
     this._endTurnInFlight = true;
     this._advanceOnboarding('end_turn');
@@ -7706,7 +7710,17 @@ export class GameLoop {
 
   _handleMapClick(x, y, screenX = null, screenY = null, opts = {}) {
     const s = this.state;
-    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning || s.pendingCombat) return;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return;
+    if (s.pendingCombat) {
+      const pAtt = s.pendingCombat.attackerId != null ? getUnitById(s, s.pendingCombat.attackerId) : null;
+      const pTgt = s.pendingCombat.targetId != null ? getUnitById(s, s.pendingCombat.targetId) : null;
+      if (!pAtt || !pAtt.alive || (s.pendingCombat.targetId != null && (!pTgt || !pTgt.alive))) {
+        s.pendingCombat = null;
+        this.ui.hideCombatPreview?.();
+      } else {
+        return;
+      }
+    }
     if (this.renderer?.hasActiveAnimations()) return;
 
     const lang = s.lang;
@@ -11024,6 +11038,9 @@ export class GameLoop {
     }
     if (e.code === 'Tab') {
       e.preventDefault();
+      if (this.state.pendingCombat) {
+        this.cancelCombat();
+      }
       this.cycleActiveUnit();
       return;
     }
