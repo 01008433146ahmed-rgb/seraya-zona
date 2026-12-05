@@ -468,6 +468,7 @@ export class GameLoop {
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
+      onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
       onAssaultKnifeCut: () => this.executeAssaultKnifeCut(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
@@ -2923,6 +2924,38 @@ export class GameLoop {
       this.ui.updateHud(this.state, this.uiState);
     }
     return valid;
+  }
+
+  /**
+   * Execute a context-aware PUBG 74×74 slot (1-4) for Infantry, Tank, APC/IFV, or FPV in SquadCam.
+   */
+  triggerSquadClassSlot(slotNum, explicitActionId = null, explicitSlotId = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player') return false;
+    if (su.typeId === 'ass') {
+      if (slotNum === 1) { this.setAssaultWeaponMode('mg'); return true; }
+      if (slotNum === 2) { this.setAssaultWeaponMode('grenade'); return true; }
+      if (slotNum === 3) { this.setAssaultWeaponMode('rpg'); return true; }
+      if (slotNum === 4) { this.executeAssaultKnifeCut(); return true; }
+      return false;
+    }
+    let actionId = explicitActionId;
+    let slotId = explicitSlotId;
+    if (!actionId && typeof document !== 'undefined') {
+      const btn = document.querySelector(`#assault-weapon-dock button[data-slot-num="${slotNum}"]`);
+      if (btn) {
+        actionId = btn.dataset.actionId || null;
+        slotId = btn.dataset.slotId || null;
+      }
+    }
+    if (!actionId) return false;
+    this.uiState.lastWeaponSelectId = slotId || actionId;
+    this.uiState.lastWeaponSelectTs = Date.now();
+    this.uiState.classSubMode = slotId || null;
+    this.handleUnitActionButton(actionId);
+    return true;
   }
 
   _computeAssaultWeaponProfile(state, attacker, tx, ty, baseDamage, baseCoverPct, mode) {
@@ -5538,6 +5571,7 @@ export class GameLoop {
     setActionMode(this.state, 'normal');
     if (u && (u.uid !== prevSelId || u.typeId !== 'ass')) {
       this.uiState.assaultWeaponMode = 'mg';
+      if (u.uid !== prevSelId) this.uiState.classSubMode = null;
     }
     if (u && this._immersionManualOverrideUid !== u.uid) {
       this._immersionManualOverrideUid = null;
@@ -10897,28 +10931,41 @@ export class GameLoop {
     }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
       const selHot = getSelectedUnit(this.state);
-      const isAssStreet = Boolean(this.isSquadCamActive() && selHot && selHot.alive && selHot.team === 'player' && selHot.typeId === 'ass');
+      const isSquadClassHot = Boolean(
+        this.isSquadCamActive() &&
+        selHot &&
+        selHot.alive &&
+        selHot.team === 'player' &&
+        (selHot.typeId === 'ass' ||
+          selHot.typeId === 'inf' ||
+          selHot.typeId === 'tnk' ||
+          selHot.typeId === 'apc' ||
+          selHot.typeId === 'ifv' ||
+          selHot.typeId === 'tec' ||
+          selHot.typeId === 'fpv' ||
+          selHot.typeId === 'fpv_fiber')
+      );
       if (e.code === 'Digit1') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('mg');
+        if (isSquadClassHot) this.triggerSquadClassSlot(1);
         else this.toggleHqMode('hq_satellite');
         return;
       }
       if (e.code === 'Digit2') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('grenade');
+        if (isSquadClassHot) this.triggerSquadClassSlot(2);
         else this.toggleHqMode('hq_artillery');
         return;
       }
       if (e.code === 'Digit3') {
         e.preventDefault();
-        if (isAssStreet) this.setAssaultWeaponMode('rpg');
+        if (isSquadClassHot) this.triggerSquadClassSlot(3);
         else this.toggleHqMode('hq_missile');
         return;
       }
-      if (e.code === 'Digit4' && isAssStreet) {
+      if (e.code === 'Digit4' && isSquadClassHot) {
         e.preventDefault();
-        this.executeAssaultKnifeCut();
+        this.triggerSquadClassSlot(4);
         return;
       }
     }
