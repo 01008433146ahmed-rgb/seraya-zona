@@ -10166,6 +10166,14 @@ button, select {
   color: #0C1014 !important;
   text-shadow: none !important;
 }
+#title-screen.fp-panorama-screen .aaa-menu-item[data-demo-polygon-cta="1"] {
+  min-width: 318px;
+  padding: 13px 18px !important;
+}
+#title-screen.fp-panorama-screen .aaa-menu-item[data-demo-polygon-cta="1"] .aaa-primary-title {
+  font-size: 14.5px;
+  letter-spacing: 0.08em;
+}
 
 #title-screen.fp-panorama-screen .aaa-menu-item.aaa-cta-solid .aaa-primary-sub {
   color: rgba(12, 16, 20, 0.78) !important;
