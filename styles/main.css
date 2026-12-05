@@ -1713,7 +1713,7 @@ button, select {
 
 #phase-announce {
   position: absolute;
-  top: 82px;
+  top: 114px;
   left: 50%;
   transform: translate(-50%, -6px);
   pointer-events: none;
@@ -9564,14 +9564,32 @@ button, select {
 }
 
 #praise-toast {
-  top: 52px !important;
+  top: 76px !important;
   bottom: auto !important;
   left: 50% !important;
   transform: translateX(-50%) !important;
-  padding: 6px 14px !important;
-  font-size: 13px !important;
-  max-width: min(560px, calc(100% - 40px)) !important;
+  padding: 5px 13px !important;
+  font-size: 12.5px !important;
+  max-width: min(520px, calc(100% - 40px)) !important;
   z-index: 44;
+}
+
+/* Keep tactical radio comms banner in clean top-left sky below #hud-secobj-strip (never over squad legs in SquadCam!) */
+#game-screen.combat-clean-hud #radio-comms-banner {
+  top: 76px !important;
+  bottom: auto !important;
+  left: 10px !important;
+  right: auto !important;
+  max-width: min(360px, calc(100% - 130px)) !important;
+  padding: 6px 11px !important;
+  gap: 8px !important;
+}
+#game-screen.combat-clean-hud #radio-comms-banner .rc-callsign {
+  font-size: 11.5px !important;
+}
+#game-screen.combat-clean-hud #radio-comms-banner .rc-text {
+  font-size: 12.5px !important;
+  line-height: 1.25 !important;
 }
 
 #click-feedback-toast {
