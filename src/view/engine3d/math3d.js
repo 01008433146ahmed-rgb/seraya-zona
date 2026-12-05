@@ -429,17 +429,11 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     if (isInFrontCone(sel.x, sel.y, Math.max(2.6, eyeDistTiles + 0.55), 1.35)) {
       return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_occluder' };
     }
-    // 3) Adjacent buildings flanking the selected squad on the camera-facing hemisphere (keeps 8 neighbor tiles clear)
+    // 3) All 8 immediate neighbor buildings around the selected squad (cheb <= 1) cut cleanly so every
+    //    adjacent cell (road, intersection, building corner, courtyard, garrison) is open and 360°-clickable
     const cheb = Math.max(Math.abs(bldg.gx - sel.x), Math.abs(bldg.gy - sel.y));
-    if (cheb <= 1 && eyeDistTiles > 0.2) {
-      const dirX = vx / (eyeDistTiles * S);
-      const dirZ = vz / (eyeDistTiles * S);
-      const dx = (bx - tx) / S;
-      const dz = (bz - tz) / S;
-      const along = dx * dirX + dz * dirZ;
-      if (along >= -0.25) {
-        return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_neighbor' };
-      }
+    if (cheb <= 1) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_neighbor' };
     }
   }
 

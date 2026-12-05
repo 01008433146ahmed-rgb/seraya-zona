@@ -3173,6 +3173,7 @@ export class UIManager {
       squadCamBtn.setAttribute('aria-pressed', sqActive ? 'true' : 'false');
       squadCamBtn.classList.toggle('active-toggle', sqActive);
     }
+    this.setSquadCamVignette(Boolean(uiState.squadCamActive));
     const immBtn = this._el('btn-immersion-cam');
     if (immBtn) {
       const immLbl = this._el('btn-immersion-cam-lbl');
@@ -4999,6 +5000,16 @@ export class UIManager {
     const txt = this._el('hq-radio-dispatch-text');
     if (box) box.classList.add('hidden');
     if (txt) txt.textContent = '';
+  }
+
+  /**
+   * Toggle non-blocking edge vignette overlay for Squad Cam ("lower-world" atmosphere).
+   */
+  setSquadCamVignette(active) {
+    const el = this._el('squad-cam-vignette');
+    if (!el) return false;
+    el.classList.toggle('is-active', Boolean(active));
+    return Boolean(active);
   }
 
   hideCombatPreview() {

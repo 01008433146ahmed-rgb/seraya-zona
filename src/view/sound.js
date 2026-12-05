@@ -48,6 +48,10 @@ export class SoundEngine {
     this._tankSlapConvolver = null;
     this._tankSlapSend = null;
     this._artillerySalvoSeed = 0;
+    this._squadAmbientLpf = null;
+    this._squadCamFilterActive = false;
+    this._squadCamCutoffHz = 18000;
+    this._squadCamAmbientGainScale = 1.0;
 
     this.muted = false;
     this.radioMuted = false;
@@ -324,14 +328,21 @@ export class SoundEngine {
         this.uiBus.gain.value = 0.45;
 
         this.ambientBus = this.ctx.createGain();
-        this.ambientBus.gain.value = AMBIENT_BED_GAIN;
+        this.ambientBus.gain.value = AMBIENT_BED_GAIN * (this._squadCamAmbientGainScale || 1.0);
+
+        // Squad Cam ("lower-world") ambient low-pass filter: muffles distant background ambience while close gunshots & radio stay crisp
+        this._squadAmbientLpf = this.ctx.createBiquadFilter();
+        this._squadAmbientLpf.type = 'lowpass';
+        this._squadAmbientLpf.frequency.value = this._squadCamCutoffHz || 18000;
+        this._squadAmbientLpf.Q.value = 0.707;
 
         // Radio bus sits clearly at 0.85 bypassing duckingBus while combat ducks -7.5 dB & explosions cap at -3.5 dBFS!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
         this.camBus.connect(this.combatBus);
-        this.ambientBus.connect(this.duckingBus);
+        this.ambientBus.connect(this._squadAmbientLpf);
+        this._squadAmbientLpf.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
         this.uiBus.connect(this.masterGain);
         this.radioBus.connect(this.masterGain);
@@ -960,6 +971,55 @@ export class SoundEngine {
   }
 
   /**
+   * Toggle "lower-world" Squad Cam audio atmosphere:
+   * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
+   * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
+   */
+  setSquadCamFilter(active, immediate = false) {
+    const on = Boolean(active);
+    const targetHz = on ? 780 : 18000;
+    const targetAmbScale = on ? 0.62 : 1.0;
+    const targetRevSend = on ? 0.68 : 1.0;
+    this._squadCamFilterActive = on;
+    this._squadCamCutoffHz = targetHz;
+    this._squadCamAmbientGainScale = targetAmbScale;
+
+    if (!this.ctx) return this.getSquadCamAudioState();
+    const now = this.ctx.currentTime || 0;
+    const tau = immediate ? 0.005 : 0.14;
+    try {
+      if (this._squadAmbientLpf?.frequency) {
+        this._squadAmbientLpf.frequency.cancelScheduledValues?.(now);
+        if (immediate) this._squadAmbientLpf.frequency.setValueAtTime(targetHz, now);
+        else this._squadAmbientLpf.frequency.setTargetAtTime(targetHz, now, tau);
+      }
+      if (this.ambientBus?.gain) {
+        const gVal = AMBIENT_BED_GAIN * targetAmbScale;
+        this.ambientBus.gain.cancelScheduledValues?.(now);
+        if (immediate) this.ambientBus.gain.setValueAtTime(gVal, now);
+        else this.ambientBus.gain.setTargetAtTime(gVal, now, tau);
+      }
+      if (this._urbanReverbSend?.gain) {
+        this._urbanReverbSend.gain.cancelScheduledValues?.(now);
+        if (immediate) this._urbanReverbSend.gain.setValueAtTime(targetRevSend, now);
+        else this._urbanReverbSend.gain.setTargetAtTime(targetRevSend, now, tau);
+      }
+    } catch {
+      // ignore WebAudio scheduling edge cases in headless contexts
+    }
+    return this.getSquadCamAudioState();
+  }
+
+  getSquadCamAudioState() {
+    return {
+      active: Boolean(this._squadCamFilterActive),
+      cutoffHz: this._squadCamCutoffHz || 18000,
+      ambientGainScale: this._squadCamAmbientGainScale ?? 1.0,
+      nodeReady: Boolean(this._squadAmbientLpf)
+    };
+  }
+
+  /**
    * Immediately cut scheduled transient combat/salvo SFX without stopping ambient or UI readiness.
    * Called on resetMatch() / scenario switch so in-flight artillery cascades never bleed into the next match.
    */
@@ -967,6 +1027,7 @@ export class SoundEngine {
     for (const id of this._timers) clearTimeout(id);
     this._timers.clear();
     this._stopBucket(this._sfxNodes);
+    this.setSquadCamFilter(false, true);
   }
 
   /**
@@ -979,6 +1040,7 @@ export class SoundEngine {
     this.stopRadioVoice();
     this.stopCamAudio();
     this._stopBucket(this._sfxNodes);
+    this.setSquadCamFilter(false, true);
     this.stopAmbient();
   }
 

@@ -145,11 +145,21 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
   const maxX = Math.max(minX, bounds.maxX - cw);
   const minY = bounds.minY;
   const maxY = Math.max(minY, bounds.maxY - ch);
+  // 12 well-spaced candidate slots (near cardinal, 4 diagonals, 4 extended clear-air slots)
+  // so the damage card always avoids neighbor unit labels & HP bars with zero overlap
   const rawCands = [
-    { side: 'right', x: sp.x + 30, y: sp.y - ch * 0.5 },
-    { side: 'left', x: sp.x - cw - 30, y: sp.y - ch * 0.5 },
-    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 34 },
-    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 30 }
+    { side: 'right', x: sp.x + 36, y: sp.y - ch * 0.5 },
+    { side: 'left', x: sp.x - cw - 36, y: sp.y - ch * 0.5 },
+    { side: 'top', x: sp.x - cw * 0.5, y: sp.y - ch - 42 },
+    { side: 'bottom', x: sp.x - cw * 0.5, y: sp.y + 36 },
+    { side: 'top_right', x: sp.x + 30, y: sp.y - ch - 34 },
+    { side: 'top_left', x: sp.x - cw - 30, y: sp.y - ch - 34 },
+    { side: 'bottom_right', x: sp.x + 30, y: sp.y + 28 },
+    { side: 'bottom_left', x: sp.x - cw - 30, y: sp.y + 28 },
+    { side: 'top_far', x: sp.x - cw * 0.5, y: sp.y - ch - 78 },
+    { side: 'right_far', x: sp.x + 76, y: sp.y - ch * 0.5 - 12 },
+    { side: 'left_far', x: sp.x - cw - 76, y: sp.y - ch * 0.5 - 12 },
+    { side: 'bottom_far', x: sp.x - cw * 0.5, y: sp.y + 72 }
   ];
   let best = null;
   let bestScore = Infinity;
@@ -158,13 +168,17 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     const cx = Math.round(clamp(rc.x, minX, maxX));
     const cy = Math.round(clamp(rc.y, minY, maxY));
     const rect = { x: cx, y: cy, w: cw, h: ch, side: rc.side };
-    let score = i * 4; // subtle preference right > left > top > bottom when tied
+    let score = i * 5; // gentle preference for nearer cardinal slots when completely clear
     score += (Math.abs(cx - rc.x) + Math.abs(cy - rc.y)) * 3.0;
     for (let oi = 0; oi < obstacles.length; oi++) {
-      score += aabbOverlapArea(rect, obstacles[oi]) * 25.0;
+      score += aabbOverlapArea(rect, obstacles[oi]) * 28.0;
     }
     for (let pi = 0; pi < candidatePlates.length; pi++) {
-      score += aabbOverlapArea(rect, candidatePlates[pi]) * 1.5;
+      const cp = candidatePlates[pi];
+      const pad = cp.kind === 'unit_plate' ? 6 : 3;
+      const padded = { x: cp.x - pad, y: cp.y - pad, w: cp.w + pad * 2, h: cp.h + pad * 2 };
+      const weight = cp.kind === 'unit_plate' ? 20.0 : 6.0;
+      score += aabbOverlapArea(rect, padded) * weight;
     }
     if (score < bestScore) {
       bestScore = score;
@@ -172,7 +186,7 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, candidatePlates, boun
     }
   }
   return best || {
-    x: Math.round(clamp(sp.x + 30, minX, maxX)),
+    x: Math.round(clamp(sp.x + 36, minX, maxX)),
     y: Math.round(clamp(sp.y - ch * 0.5, minY, maxY)),
     w: cw,
     h: ch,
@@ -7996,6 +8010,15 @@ export class Renderer {
     }
 
     const overlapCount = countAabbOverlaps(drawnPlateRects);
+    let hoverCardUnitPlateOverlaps = 0;
+    if (hoverCardRect && Array.isArray(this._unitPlateHitboxes)) {
+      for (let hi = 0; hi < this._unitPlateHitboxes.length; hi++) {
+        const up = this._unitPlateHitboxes[hi]?.rect;
+        if (up && aabbIntersects(hoverCardRect, up, 0)) {
+          hoverCardUnitPlateOverlaps++;
+        }
+      }
+    }
     const ovCounts3d = this.renderer3d?._lastOverlayCounts || {
       fireArcs3dCount: 0,
       threatLines3dCount: 0,
@@ -8012,6 +8035,7 @@ export class Renderer {
       hoverCardVisible: Boolean(hoverCardRect),
       hoverCardRect: hoverCardRect ? { ...hoverCardRect } : null,
       hoverCardSide,
+      hoverCardUnitPlateOverlaps,
       platesDrawn: drawnPlateRects.length,
       overlapCount,
       maxUnitPlateOffsetPx: Number(maxUnitPlateOffsetPx.toFixed(1)),
@@ -8089,6 +8113,7 @@ export class Renderer {
       blockedTargetTooltip: this._lastBlockedTooltip || '',
       hoverFireCard: this._lastHoverFireCard || null,
       hoveredTargetDamagePlatesCount,
+      hoverCardUnitPlateOverlaps,
       mortarArcDashed: Boolean(this.renderer3d?._lastOverlayCounts?.mortarArcDashed),
       unitMarkerStats: this._lastUnitMarkerStats || null,
       offscreenEdgeMarkers: this._edgeEnemyMarkers.map((m) => ({ edge: m.edge, count: m.count, targetX: m.targetX, targetY: m.targetY })),
