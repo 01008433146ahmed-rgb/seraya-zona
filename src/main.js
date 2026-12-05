@@ -552,6 +552,9 @@ export class GameLoop {
     this._endTurnInFlight = false;
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
+    this.uiState.squadCamActive = false;
+    soundEngine.setSquadCamFilter(false, true);
+    this.ui?.setSquadCamVignette?.(false);
     soundEngine.resumeAudio();
     this.lastLaunchConfig = launchConfig;
     // Reset staff rotation attempts (5/5) for the next battle preparation session!
@@ -1712,6 +1715,9 @@ export class GameLoop {
     this.stopRunRecordingIfActive();
     this._clearDemo3dBurstTimer?.();
     this._demo3dCtrl?.stop?.();
+    this.uiState.squadCamActive = false;
+    soundEngine.setSquadCamFilter(false, true);
+    this.ui?.setSquadCamVignette?.(false);
     if (this.inGame && this.state && !this.state.over && !this._demoMode) {
       this._autosaveActiveMatch();
     }
@@ -2767,6 +2773,8 @@ export class GameLoop {
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
+    soundEngine.setSquadCamFilter(true, false);
+    this.ui?.setSquadCamVignette?.(true);
     if (!opts?.silent) {
       soundEngine.playRadioClick();
     }
@@ -2778,6 +2786,8 @@ export class GameLoop {
   exitSquadCam(immediate = false, opts = {}) {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
+    soundEngine.setSquadCamFilter(false, Boolean(immediate));
+    this.ui?.setSquadCamVignette?.(false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {
       this._immersionManualOverrideUid = this.state.selectedUnitId;
@@ -2800,6 +2810,10 @@ export class GameLoop {
     }
     this._immersionManualOverrideUid = null;
     return this.enterSquadCam();
+  }
+
+  getSquadCamAudioState() {
+    return soundEngine.getSquadCamAudioState();
   }
 
   /**
@@ -4438,7 +4452,7 @@ export class GameLoop {
       this._advanceOnboarding('select_or_recon');
     }
     this._recomputeHighlights();
-    if (u && !opts?.noCamera) {
+    if (u && !opts?.noCamera && !this.isSquadCamActive()) {
       if (opts?.forceCenter) {
         this.renderer?.centerOn?.(this.state, u.x, u.y, false);
         this.panToUnitWithRadius(u, [], false, { forceCenter: true });
@@ -5936,8 +5950,13 @@ export class GameLoop {
 
     const matchSessionAtShot = this._matchSession;
     const isFpvStrike = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
+    const inSquadCamShot = Boolean(this.isSquadCamActive() && attacker.team === 'player');
+    if (inSquadCamShot) {
+      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(440, pending.tx, pending.ty);
+    }
     let impactDelivered = false;
     let syncedFpvLaunched1 = false;
+    let lastImpactDelayMs = 0;
     const deliverCombatImpact = (meta = null) => {
       if (impactDelivered || this._matchSession !== matchSessionAtShot || !this.state) return;
       impactDelivered = true;
@@ -5964,6 +5983,7 @@ export class GameLoop {
           ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
           : res.events;
         combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang) || combatTiming1;
+        lastImpactDelayMs = Math.max(lastImpactDelayMs, combatTiming1.impactDelayMs || 0);
         this.renderer?.suppressAimLines?.(Math.max(420, (combatTiming1.impactDelayMs || 0) + 140));
       }
       if (use3dPip1) {
@@ -6066,7 +6086,8 @@ export class GameLoop {
         this._finishMatch();
       }
     } else {
-      this._scheduleAutoNextSquad(attacker.uid, 350);
+      const nextDelayMs = inSquadCamShot ? Math.max(460, lastImpactDelayMs + 420) : 350;
+      this._scheduleAutoNextSquad(attacker.uid, nextDelayMs);
     }
   }
 

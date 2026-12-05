@@ -12309,3 +12309,22 @@ button, select {
   margin-top: 2px;
   line-height: 1.25;
 }
+
+/* Squad Cam ("lower-world") soft non-blocking edge vignette (strictly behind HUD controls) */
+.squad-cam-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: opacity 0.36s ease;
+  background: radial-gradient(
+    ellipse 76% 72% at 50% 48%,
+    rgba(4, 8, 14, 0) 48%,
+    rgba(4, 8, 14, 0.24) 76%,
+    rgba(2, 6, 12, 0.56) 100%
+  );
+}
+.squad-cam-vignette.is-active {
+  opacity: 1;
+}
