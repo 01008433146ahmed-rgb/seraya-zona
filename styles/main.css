@@ -12539,6 +12539,26 @@ button, select {
   color: #fef08a;
 }
 
+/* Restrained red edge hit-vignette flash on direct-LOS incoming fire in SquadCam (pure CSS, 0 shaders, ~260ms fade) */
+#squad-cam-vignette::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse 64% 58% at 50% 48%,
+    rgba(220, 38, 38, 0) 44%,
+    rgba(220, 38, 38, 0.25) 75%,
+    rgba(185, 28, 28, 0.58) 100%
+  );
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#squad-cam-vignette.is-hit-flash::before {
+  opacity: 1;
+  transition: opacity 0.04s ease-out;
+}
+
 /* Deepened Silent Hill labyrinth periphery vignette inside urban quarters (strictly non-blocking) */
 #squad-cam-vignette::after {
   content: '';
