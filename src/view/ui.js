@@ -4201,7 +4201,10 @@ export class UIManager {
     const terrainDef = curTile ? (TERRAIN[curTile.type] || TERRAIN.grass) : TERRAIN.grass;
     const coverPct = Math.round((terrainDef?.cover || 0) * 100);
     const apCur = Number.isInteger(u.ap) ? u.ap : Number((u.ap || 0).toFixed(1));
-    const apMax = u.maxAp ?? def.ap ?? 0;
+    const vetRec = (u.team === 'player' && !def.staticObj && uiState?.unitVeterancy?.get?.(u.uid)) || null;
+    const vetRank = vetRec?.rank || 0;
+    const vetXp = vetRec?.xp || 0;
+    const apMax = (u.maxAp ?? def.ap ?? 0) + (vetRank >= 2 ? 1 : 0);
     const apShort = t(lang, 'homm.flask_walk');
     const miniParts = [`HP ${u.hp}/${u.maxHp}`, `${apCur}/${apMax} ${apShort}`];
     if (u.maxAmmo != null && u.maxAmmo > 0) {
@@ -4217,18 +4220,31 @@ export class UIManager {
       miniParts.push(t(lang, 'pill.forest_stealth'));
     }
     const killsCount = u.kills || 0;
-    const isVeteran = Boolean(u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
+    const isVeteran = Boolean(vetRank >= 1 || u.isVeteran || killsCount >= (GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2));
     if (u.team === 'player' && !def.staticObj) {
       miniParts.push(t(lang, 'squad.kills_short', { count: killsCount }));
+      if (vetXp > 0) miniParts.push(t(lang, 'vet.xp_short', { xp: vetXp }));
     }
     const csRaw = u.callsignKey
       ? (u.callsignNum >= 2 ? `${t(lang, u.callsignKey)}-${u.callsignNum}` : t(lang, u.callsignKey))
       : '';
     const csQuoted = csRaw ? (lang === 'en' ? `"${csRaw}"` : `«${csRaw}»`) : '';
     const csHtml = csQuoted ? `<span class="insp-callsign">${csQuoted}</span> ` : '';
-    const vetBadgeHtml = isVeteran
-      ? ` <span class="insp-vet-badge" title="${t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) })}">★ ${t(lang, 'squad.veteran_badge')}</span>`
-      : '';
+    const perkListKeys = [];
+    if (vetRank >= 1) perkListKeys.push('vet.perk_resilience');
+    if (vetRank >= 2) { perkListKeys.push('vet.perk_agility'); perkListKeys.push('vet.perk_stealth'); }
+    if (vetRank >= 3) perkListKeys.push('vet.perk_guard');
+    const vetRankTitle = t(lang, `vet.rank_${vetRank}`);
+    const vetTipStr = perkListKeys.length > 0
+      ? perkListKeys.map((pk) => t(lang, pk)).join(' · ')
+      : t(lang, 'squad.veteran_bonus_tip', { kills: Math.max(killsCount, GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2) });
+    const vetRankCls = vetRank >= 3 ? 'rank-guard' : vetRank === 2 ? 'rank-veteran' : vetRank === 1 ? 'rank-seasoned' : '';
+    const vetChevron = vetRank >= 3 ? t(lang, 'vet.badge_guard') : vetRank === 2 ? '★★' : '★';
+    const vetBadgeHtml = vetRank >= 1
+      ? ` <span class="insp-vet-badge ${vetRankCls}" id="insp-vet-rank-badge" title="${vetTipStr}">${vetChevron} ${vetRankTitle}</span>`
+      : (isVeteran
+          ? ` <span class="insp-vet-badge" title="${vetTipStr}">★ ${t(lang, 'squad.veteran_badge')}</span>`
+          : '');
 
     box.innerHTML = `
       <div class="ttx-head-row">
@@ -4266,9 +4282,11 @@ export class UIManager {
           : (u.maxBattery != null && u.maxBattery > 0
               ? `<div class="ttx-cell"><span>${lang === 'en' ? 'Battery' : 'Заряд'}</span><strong>${u.battery ?? 0}/${u.maxBattery}</strong></div>`
               : `<div class="ttx-cell"><span>${t(lang, 'hud.status_label') !== 'hud.status_label' ? t(lang, 'hud.status_label') : (lang === 'en' ? 'Status' : 'Статус')}</span><strong style="color:${statusDef.color}">${t(lang, statusDef.nameKey)}</strong></div>`);
-        const vetDrawerBanner = isVeteran
-          ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
-          : '';
+        const vetDrawerBanner = vetRank >= 1
+          ? `<div class="ttx-vet-banner">${vetChevron} ${vetRankTitle} · ${t(lang, 'vet.xp_short', { xp: vetXp })}</div><div class="ttx-perk-list">${perkListKeys.map((pk) => `<span class="ttx-perk-chip">${t(lang, pk)}</span>`).join('')}</div>`
+          : (isVeteran
+              ? `<div class="ttx-vet-banner">★ ${t(lang, 'squad.veteran_badge')} · ${t(lang, 'squad.veteran_bonus_short')}</div>`
+              : '');
         drawer.innerHTML = `
           <div class="ttx-drawer-title">
             <span>${csHtml}${t(lang, def.nameKey)}</span>

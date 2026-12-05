@@ -12471,3 +12471,34 @@ button, select {
   background: #fb923c;
   box-shadow: 0 0 5px rgba(251, 146, 60, 0.85);
 }
+.insp-vet-badge.rank-seasoned {
+  background: rgba(148, 163, 184, 0.22);
+  border: 1px solid rgba(203, 213, 225, 0.55);
+  color: #e2e8f0;
+}
+.insp-vet-badge.rank-veteran {
+  background: rgba(217, 119, 6, 0.26);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
+}
+.insp-vet-badge.rank-guard {
+  background: rgba(234, 179, 8, 0.30);
+  border: 1px solid #facc15;
+  color: #fef9c3;
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
+}
+.ttx-perk-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+.ttx-perk-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.20);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fef08a;
+}
