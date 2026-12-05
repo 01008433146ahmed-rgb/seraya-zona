@@ -353,10 +353,11 @@ try {
     });
     const allSlotsSquare = slotRects.every((sr) => sr.w >= 64 && sr.h >= 64 && Math.abs(sr.w - sr.h) <= 2 && Boolean(sr.hk));
 
-    // Click RPG card -> verify active mode & highlight
+    // Click RPG card -> verify active mode, highlight & tactile select pulse
     rpgBtn?.click();
     const rpgMode = loop.uiState.assaultWeaponMode;
     const rpgActiveCls = Boolean(document.getElementById('btn-ass-weapon-rpg')?.classList.contains('is-active'));
+    const rpgJustSelected = Boolean(document.getElementById('btn-ass-weapon-rpg')?.classList.contains('is-just-selected'));
     // Click Grenade card -> verify active mode & highlight
     document.getElementById('btn-ass-weapon-grenade')?.click();
     const grenadeMode = loop.uiState.assaultWeaponMode;
@@ -376,6 +377,7 @@ try {
       hudOverlaps,
       rpgMode,
       rpgActiveCls,
+      rpgJustSelected,
       grenadeMode,
       grenadeActiveCls,
       mgMode,
@@ -391,12 +393,260 @@ try {
     pubgDockCheck.hudOverlaps.length > 0 ||
     pubgDockCheck.rpgMode !== 'rpg' ||
     !pubgDockCheck.rpgActiveCls ||
+    !pubgDockCheck.rpgJustSelected ||
     pubgDockCheck.grenadeMode !== 'grenade' ||
     !pubgDockCheck.grenadeActiveCls ||
     pubgDockCheck.mgMode !== 'mg' ||
     !pubgDockCheck.mgActiveCls
   ) {
     throw new Error(`POLY CHECK 4 failed: ${JSON.stringify(pubgDockCheck)}`);
+  }
+
+  // ── CHECK 4B: Weapon Impact (MG / Grenade / RPG), Restrained Micro-Shake (0 Drift), Hit-Marker & PUBG Availability ──
+  const combatImpactCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 40) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const s1 = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass' && u.x === 2 && u.y === 8);
+    // Find a direct-LOS enemy down Street 1 or place a nearby road target on (2, 6) & (2, 5) to test range 2 vs 3
+    const enemy1 = s.units.find((u) => u && u.alive && u.team === 'enemy' && u.typeId !== 'fpv_fiber');
+    if (!s1 || !enemy1) throw new Error('Missing s1 or enemy1 for CHECK 4B');
+    const savedEn = { x: enemy1.x, y: enemy1.y, hp: enemy1.hp, alive: enemy1.alive };
+    const savedS1Ap = s1.ap;
+    const savedS1Acted = Boolean(s1.acted);
+    const savedS1Ammo = s1.ammo;
+
+    // 1. Place enemy at distance 3 down open Street 1 (2, 5) -> beyond ass range (2), all 3 slots show out_of_range!
+    enemy1.x = 2; enemy1.y = 5; enemy1.hp = 360; enemy1.maxHp = Math.max(enemy1.maxHp || 100, 360); enemy1.alive = true;
+    if (s.fog?.player?.[5]) s.fog.player[5][2] = 0;
+    s1.ap = 4; s1.acted = false; if (s1.ammo != null) s1.ammo = Math.max(s1.ammo, 6);
+    loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
+    loop._recomputeHighlights();
+    stepFrames(24, 40);
+    loop.ui.updateHud(s, loop.uiState);
+
+    const mgAvailAt3 = document.getElementById('btn-ass-weapon-mg')?.dataset?.avail || '';
+    const grAvailAt3 = document.getElementById('btn-ass-weapon-grenade')?.dataset?.avail || '';
+    const rpgAvailAt3 = document.getElementById('btn-ass-weapon-rpg')?.dataset?.avail || '';
+    const grLblRuAt3 = document.getElementById('btn-ass-weapon-grenade')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    const telAt3 = r3d.getSquadCamTelemetry();
+    const losHiddenAt3 = r._lastUnitMarkerStats?.losHiddenEnemies || 0;
+    const losBoostedAt3 = telAt3.losBoostedEnemyCount || 0;
+
+    // Check EN parity of out_of_range pill labels
+    s.lang = 'en'; loop.ui.lang = 'en';
+    loop.ui.updateHud(s, loop.uiState);
+    const mgLblEnAt3 = document.getElementById('btn-ass-weapon-mg')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    const grLblEnAt3 = document.getElementById('btn-ass-weapon-grenade')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    s.lang = 'ru'; loop.ui.lang = 'ru';
+    loop.ui.updateHud(s, loop.uiState);
+
+    // 2. Move enemy to distance 2 down open Street 1 (2, 6) -> all 3 weapons become 'ready' (ГОТ / RDY)!
+    enemy1.x = 2; enemy1.y = 6;
+    if (s.fog?.player?.[6]) s.fog.player[6][2] = 0;
+    loop._recomputeHighlights();
+    stepFrames(10, 40);
+    loop.ui.updateHud(s, loop.uiState);
+    const mgAvailAt2 = document.getElementById('btn-ass-weapon-mg')?.dataset?.avail || '';
+    const grAvailAt2 = document.getElementById('btn-ass-weapon-grenade')?.dataset?.avail || '';
+    const rpgAvailAt2 = document.getElementById('btn-ass-weapon-rpg')?.dataset?.avail || '';
+    const grLblRuAt2 = document.getElementById('btn-ass-weapon-grenade')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    s.lang = 'en'; loop.ui.lang = 'en';
+    loop.ui.updateHud(s, loop.uiState);
+    const mgLblEnAt2 = document.getElementById('btn-ass-weapon-mg')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    s.lang = 'ru'; loop.ui.lang = 'ru';
+    loop.ui.updateHud(s, loop.uiState);
+
+    // 3a. Fire MG (slot 1) first -> verifies MG burst FX & hit-marker, and aligns squad heading squarely toward (2, 6)!
+    document.getElementById('btn-ass-weapon-mg')?.click();
+    loop._recomputeHighlights();
+    const hmTotalBeforeMg = r.getHitMarkerTelemetry().totalSpawned;
+    loop._handleMapClick(2, 6);
+    if (loop.state.pendingCombat) loop._handleMapClick(2, 6);
+    let mgHmVisiblePeak = 0;
+    for (let fi = 0; fi < 12; fi++) {
+      stepFrames(1, 36);
+      const hmCur = r.getHitMarkerTelemetry();
+      if (hmCur.visibleCount > mgHmVisiblePeak) mgHmVisiblePeak = hmCur.visibleCount;
+    }
+    stepFrames(30, 40);
+    const telAfterMg = r3d.getSquadCamTelemetry();
+    const hmAfterMg = r.getHitMarkerTelemetry();
+    const mgFxMode = telAfterMg.lastAssaultFxMode;
+
+    // 3b. Fire GRENADE (slot 2) -> verify micro-shake fires, hit-marker appears & fades, anchor returns with 0 drift!
+    s1.ap = 4; s1.acted = false; if (s1.ammo != null) s1.ammo = Math.max(s1.ammo, 6);
+    enemy1.hp = 360; enemy1.alive = true;
+    document.getElementById('btn-ass-weapon-grenade')?.click();
+    loop._recomputeHighlights();
+    stepFrames(28, 40);
+    const anchorBeforeGr = [...(r3d.getSquadCamTelemetry().anchorEye || [0, 0, 0])];
+    const hmTotalBeforeGr = r.getHitMarkerTelemetry().totalSpawned;
+    loop._handleMapClick(2, 6);
+    if (loop.state.pendingCombat) loop._handleMapClick(2, 6);
+    let grPeakShake = 0;
+    let grShakeTriggered = false;
+    let grHmVisiblePeak = 0;
+    for (let fi = 0; fi < 14; fi++) {
+      stepFrames(1, 36);
+      const tCur = r3d.getSquadCamTelemetry();
+      if (tCur.shakeActive && tCur.shakeOffsetMag > 0.0005) {
+        grShakeTriggered = true;
+        if (tCur.shakeOffsetMag > grPeakShake) grPeakShake = tCur.shakeOffsetMag;
+      }
+      const hmCur = r.getHitMarkerTelemetry();
+      if (hmCur.visibleCount > grHmVisiblePeak) grHmVisiblePeak = hmCur.visibleCount;
+    }
+    stepFrames(22, 40);
+    const telAfterGr = r3d.getSquadCamTelemetry();
+    const hmAfterGr = r.getHitMarkerTelemetry();
+    const grAnchorDrift = Math.hypot(
+      (telAfterGr.anchorEye?.[0] || 0) - anchorBeforeGr[0],
+      (telAfterGr.anchorEye?.[1] || 0) - anchorBeforeGr[1],
+      (telAfterGr.anchorEye?.[2] || 0) - anchorBeforeGr[2]
+    );
+    const grFxMode = telAfterGr.lastAssaultFxMode;
+
+    // 4. Fire RPG (slot 3) -> verify RPG micro-shake fires, hit-marker appears & fades, anchor returns with 0 drift!
+    s1.ap = 4; s1.acted = false; if (s1.ammo != null) s1.ammo = Math.max(s1.ammo, 6);
+    enemy1.hp = 360; enemy1.alive = true;
+    document.getElementById('btn-ass-weapon-rpg')?.click();
+    loop._recomputeHighlights();
+    stepFrames(28, 40);
+    const anchorBeforeRpg = [...(r3d.getSquadCamTelemetry().anchorEye || [0, 0, 0])];
+    const hmTotalBeforeRpg = r.getHitMarkerTelemetry().totalSpawned;
+    loop._handleMapClick(2, 6);
+    if (loop.state.pendingCombat) loop._handleMapClick(2, 6);
+    let rpgPeakShake = 0;
+    let rpgShakeTriggered = false;
+    let rpgHmVisiblePeak = 0;
+    for (let fi = 0; fi < 14; fi++) {
+      stepFrames(1, 36);
+      const tCur = r3d.getSquadCamTelemetry();
+      if (tCur.shakeActive && tCur.shakeOffsetMag > 0.0005) {
+        rpgShakeTriggered = true;
+        if (tCur.shakeOffsetMag > rpgPeakShake) rpgPeakShake = tCur.shakeOffsetMag;
+      }
+      const hmCur = r.getHitMarkerTelemetry();
+      if (hmCur.visibleCount > rpgHmVisiblePeak) rpgHmVisiblePeak = hmCur.visibleCount;
+    }
+    stepFrames(22, 40);
+    const telAfterRpg = r3d.getSquadCamTelemetry();
+    const hmAfterRpg = r.getHitMarkerTelemetry();
+    const rpgAnchorDrift = Math.hypot(
+      (telAfterRpg.anchorEye?.[0] || 0) - anchorBeforeRpg[0],
+      (telAfterRpg.anchorEye?.[1] || 0) - anchorBeforeRpg[1],
+      (telAfterRpg.anchorEye?.[2] || 0) - anchorBeforeRpg[2]
+    );
+    const rpgFxMode = telAfterRpg.lastAssaultFxMode;
+
+    // 5. Verify 0 AP availability state on all square slots (RU & EN)
+    s1.ap = 0;
+    loop._recomputeHighlights();
+    loop.ui.updateHud(s, loop.uiState);
+    const noApStatesRu = ['btn-ass-weapon-mg', 'btn-ass-weapon-grenade', 'btn-ass-weapon-rpg'].map((id) => ({
+      id,
+      avail: document.getElementById(id)?.dataset?.avail || '',
+      lbl: document.getElementById(id)?.querySelector('.ass-pubg-state')?.textContent?.trim() || ''
+    }));
+    s.lang = 'en'; loop.ui.lang = 'en';
+    loop.ui.updateHud(s, loop.uiState);
+    const noApLblEn = document.getElementById('btn-ass-weapon-mg')?.querySelector('.ass-pubg-state')?.textContent?.trim() || '';
+    s.lang = 'ru'; loop.ui.lang = 'ru';
+    const allSlotsNoAp = noApStatesRu.every((x) => x.avail === 'no_ap' && x.lbl === '0 ОД') && noApLblEn === '0 AP';
+
+    // Restore s1 & enemy1 cleanly for CHECK 5
+    enemy1.x = savedEn.x; enemy1.y = savedEn.y; enemy1.hp = savedEn.hp; enemy1.alive = savedEn.alive;
+    s1.ap = savedS1Ap; s1.acted = savedS1Acted; s1.ammo = savedS1Ammo;
+    document.getElementById('btn-ass-weapon-mg')?.click();
+    loop._recomputeHighlights();
+    loop.ui.updateHud(s, loop.uiState);
+
+    return {
+      mgAvailAt3,
+      grAvailAt3,
+      rpgAvailAt3,
+      grLblRuAt3,
+      mgLblEnAt3,
+      grLblEnAt3,
+      mgAvailAt2,
+      grAvailAt2,
+      rpgAvailAt2,
+      grLblRuAt2,
+      mgLblEnAt2,
+      losHiddenAt3,
+      losBoostedAt3,
+      mgHmSpawned: hmAfterMg.totalSpawned > hmTotalBeforeMg,
+      mgHmVisiblePeak,
+      mgHmFaded: hmAfterMg.activeCount === 0,
+      mgFxMode,
+      grShakeTriggered,
+      grPeakShake: +grPeakShake.toFixed(4),
+      grShakeSettled: !telAfterGr.shakeActive && telAfterGr.shakeOffsetMag === 0,
+      grAnchorDrift: +grAnchorDrift.toFixed(4),
+      grStillInSquadCam: loop.isSquadCamActive(),
+      grHmSpawned: hmAfterGr.totalSpawned > hmTotalBeforeGr,
+      grHmVisiblePeak,
+      grHmFaded: hmAfterGr.activeCount === 0,
+      grFxMode,
+      rpgShakeTriggered,
+      rpgPeakShake: +rpgPeakShake.toFixed(4),
+      rpgShakeSettled: !telAfterRpg.shakeActive && telAfterRpg.shakeOffsetMag === 0,
+      rpgAnchorDrift: +rpgAnchorDrift.toFixed(4),
+      rpgStillInSquadCam: loop.isSquadCamActive(),
+      rpgHmSpawned: hmAfterRpg.totalSpawned > hmTotalBeforeRpg,
+      rpgHmVisiblePeak,
+      rpgHmFaded: hmAfterRpg.activeCount === 0,
+      rpgFxMode,
+      allSlotsNoAp
+    };
+  });
+  console.log('[POLY CHECK 4B IMPACT, MICRO-SHAKE, HIT-MARKER & AVAIL]', JSON.stringify(combatImpactCheck));
+  if (
+    combatImpactCheck.mgAvailAt3 !== 'out_of_range' ||
+    combatImpactCheck.grAvailAt3 !== 'out_of_range' ||
+    combatImpactCheck.rpgAvailAt3 !== 'out_of_range' ||
+    combatImpactCheck.grLblRuAt3 !== 'ДАЛ' ||
+    combatImpactCheck.mgLblEnAt3 !== 'OOR' ||
+    combatImpactCheck.grLblEnAt3 !== 'OOR' ||
+    combatImpactCheck.mgAvailAt2 !== 'ready' ||
+    combatImpactCheck.grAvailAt2 !== 'ready' ||
+    combatImpactCheck.rpgAvailAt2 !== 'ready' ||
+    combatImpactCheck.grLblRuAt2 !== 'ГОТ' ||
+    combatImpactCheck.mgLblEnAt2 !== 'RDY' ||
+    combatImpactCheck.losHiddenAt3 < 1 ||
+    combatImpactCheck.losBoostedAt3 < 1 ||
+    !combatImpactCheck.mgHmSpawned ||
+    combatImpactCheck.mgHmVisiblePeak < 1 ||
+    !combatImpactCheck.mgHmFaded ||
+    combatImpactCheck.mgFxMode !== 'mg' ||
+    !combatImpactCheck.grShakeTriggered ||
+    !combatImpactCheck.grShakeSettled ||
+    combatImpactCheck.grAnchorDrift > 0.02 ||
+    !combatImpactCheck.grStillInSquadCam ||
+    !combatImpactCheck.grHmSpawned ||
+    combatImpactCheck.grHmVisiblePeak < 1 ||
+    !combatImpactCheck.grHmFaded ||
+    combatImpactCheck.grFxMode !== 'grenade' ||
+    !combatImpactCheck.rpgShakeTriggered ||
+    !combatImpactCheck.rpgShakeSettled ||
+    combatImpactCheck.rpgAnchorDrift > 0.02 ||
+    !combatImpactCheck.rpgStillInSquadCam ||
+    !combatImpactCheck.rpgHmSpawned ||
+    combatImpactCheck.rpgHmVisiblePeak < 1 ||
+    !combatImpactCheck.rpgHmFaded ||
+    combatImpactCheck.rpgFxMode !== 'rpg' ||
+    !combatImpactCheck.allSlotsNoAp
+  ) {
+    throw new Error(`POLY CHECK 4B failed: ${JSON.stringify(combatImpactCheck)}`);
   }
 
   // ── CHECK 5: Context Knife vs fpv_fiber, Passive Enemy Turn & Clean resetMatch() ──

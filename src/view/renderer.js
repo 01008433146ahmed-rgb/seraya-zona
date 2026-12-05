@@ -2905,6 +2905,19 @@ export class Renderer {
     this.supplyArcs = [];
     this.contactReveals = [];
     this._ambushCues = [];
+    // Pre-allocated 8-slot SquadCam hit-marker pool (zero hot-loop GC!)
+    this._hitMarkers = Array.from({ length: 8 }, () => ({
+      active: false,
+      gx: 0,
+      gy: 0,
+      elapsed: 0,
+      delay: 0,
+      duration: 210,
+      killed: false,
+      weaponMode: 'mg'
+    }));
+    this._hitMarkerTotalSpawned = 0;
+    this._lastHitMarkerMeta = null;
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
@@ -2981,6 +2994,13 @@ export class Renderer {
     this.supplyArcs = [];
     this.contactReveals = [];
     this._ambushCues = [];
+    if (Array.isArray(this._hitMarkers)) {
+      for (let hi = 0; hi < this._hitMarkers.length; hi++) {
+        this._hitMarkers[hi].active = false;
+      }
+    }
+    this._hitMarkerTotalSpawned = 0;
+    this._lastHitMarkerMeta = null;
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingAudioCues = [];
@@ -4324,6 +4344,51 @@ export class Renderer {
   /**
    * Spawn floating world-anchored combat text at tile (gx, gy).
    */
+  spawnHitMarker(gx, gy, opts = null) {
+    if (!Array.isArray(this._hitMarkers) || !Number.isFinite(gx) || !Number.isFinite(gy)) return;
+    let slot = null;
+    for (let i = 0; i < this._hitMarkers.length; i++) {
+      if (!this._hitMarkers[i].active) {
+        slot = this._hitMarkers[i];
+        break;
+      }
+    }
+    if (!slot) slot = this._hitMarkers[0];
+    const delayMs = Math.max(0, Number(opts?.delayMs) || 0);
+    const durationMs = clamp(Number(opts?.durationMs) || 210, 180, 240);
+    const killed = Boolean(opts?.killed);
+    const weaponMode = opts?.weaponMode || 'mg';
+    slot.active = true;
+    slot.gx = gx;
+    slot.gy = gy;
+    slot.elapsed = 0;
+    slot.delay = delayMs;
+    slot.duration = durationMs;
+    slot.killed = killed;
+    slot.weaponMode = weaponMode;
+    this._hitMarkerTotalSpawned = (this._hitMarkerTotalSpawned || 0) + 1;
+    this._lastHitMarkerMeta = { gx, gy, killed, weaponMode, durationMs, delayMs };
+  }
+
+  getHitMarkerTelemetry() {
+    let activeCount = 0;
+    let visibleCount = 0;
+    if (Array.isArray(this._hitMarkers)) {
+      for (let i = 0; i < this._hitMarkers.length; i++) {
+        const hm = this._hitMarkers[i];
+        if (!hm || !hm.active) continue;
+        activeCount++;
+        if (hm.elapsed >= hm.delay) visibleCount++;
+      }
+    }
+    return {
+      activeCount,
+      visibleCount,
+      totalSpawned: this._hitMarkerTotalSpawned || 0,
+      lastMarker: this._lastHitMarkerMeta ? { ...this._lastHitMarkerMeta } : null
+    };
+  }
+
   spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0, durationMs = 1400) {
     this._pushDedupedFloatingText({
       x: gx,
@@ -8618,6 +8683,56 @@ export class Renderer {
       ctx.restore();
     }
     this.floatingTexts = nextTexts;
+
+    // 4b. Concise SquadCam Tactical Hit-Marker Cross (~180-240ms, zero hot-loop GC)
+    if (Array.isArray(this._hitMarkers)) {
+      for (let hi = 0; hi < this._hitMarkers.length; hi++) {
+        const hm = this._hitMarkers[hi];
+        if (!hm.active) continue;
+        hm.elapsed += dtMs;
+        if (hm.elapsed >= hm.delay + hm.duration) {
+          hm.active = false;
+          continue;
+        }
+        if (hm.elapsed < hm.delay) continue;
+        const hp = clamp((hm.elapsed - hm.delay) / Math.max(1, hm.duration), 0, 1);
+        const sp = this.renderer3d.projectTileToScreen(state, hm.gx, hm.gy, 0.88);
+        if (!sp || !sp.visible) continue;
+        const alpha = hp < 0.16 ? (hp / 0.16) : Math.pow(1 - (hp - 0.16) / 0.84, 1.35);
+        const gap = 4.5 + hp * 4.5;
+        const arm = hm.killed ? (11.5 + hp * 3.0) : (9.0 + hp * 2.2);
+        const col = hm.killed
+          ? '#ff4d4f'
+          : hm.weaponMode === 'rpg'
+            ? '#fb923c'
+            : hm.weaponMode === 'grenade'
+              ? '#6ee7b7'
+              : '#fffbeb';
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.lineCap = 'round';
+        // Crisp dark outline so cross reads over both bright muzzle flash and misty corridor
+        ctx.strokeStyle = 'rgba(6, 10, 16, 0.90)';
+        ctx.lineWidth = hm.killed ? 4.4 : 3.8;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - gap - arm, sp.y - gap - arm); ctx.lineTo(sp.x - gap, sp.y - gap);
+        ctx.moveTo(sp.x + gap, sp.y - gap); ctx.lineTo(sp.x + gap + arm, sp.y - gap - arm);
+        ctx.moveTo(sp.x - gap - arm, sp.y + gap + arm); ctx.lineTo(sp.x - gap, sp.y + gap);
+        ctx.moveTo(sp.x + gap, sp.y + gap); ctx.lineTo(sp.x + gap + arm, sp.y + gap + arm);
+        ctx.stroke();
+
+        ctx.strokeStyle = col;
+        ctx.lineWidth = hm.killed ? 2.5 : 2.1;
+        ctx.stroke();
+        if (hm.killed) {
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
 
     // Drain blocking animations timer cleanly in 3D mode
     this.animations = this.animations.filter((a) => {

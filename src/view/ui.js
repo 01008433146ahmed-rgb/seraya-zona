@@ -83,6 +83,7 @@ import {
   evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
+import { hasLos } from '../core/map.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { drawUnitThumbnail } from './renderer.js';
 
@@ -5091,6 +5092,41 @@ export class UIManager {
       wCol.setAttribute('role', 'radiogroup');
       wCol.setAttribute('aria-label', t(lang, 'ass_dock.title'));
       const activeWeapon = uiState.assaultWeaponMode || 'mg';
+      const uAp = u.ap || 0;
+      const uDef = getUnitType(u.typeId);
+      const maxRange = uDef?.range || 3;
+      const strictLos = Boolean(state.scenarioId === 'bakhmut_polygon' || uiState.squadCamActive);
+      const attackCells = Array.isArray(state.highlights?.attack) ? state.highlights.attack : [];
+      const visibleEnemiesInAttack = [];
+      for (let ai = 0; ai < attackCells.length; ai++) {
+        const ac = attackCells[ai];
+        if (!ac) continue;
+        const eu = getUnitAt(state, ac.x, ac.y);
+        if (!eu || !eu.alive || eu.team === u.team) continue;
+        const cheb = Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y));
+        if (strictLos && cheb > 1 && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
+        visibleEnemiesInAttack.push({ eu, cheb });
+      }
+      const hovEn = uiState.hoveredEnemy && uiState.hoveredEnemy.alive && uiState.hoveredEnemy.team !== u.team
+        ? uiState.hoveredEnemy
+        : null;
+      const hovCheb = hovEn ? Math.max(Math.abs(hovEn.x - u.x), Math.abs(hovEn.y - u.y)) : null;
+      const hovHasLos = Boolean(hovEn && (!strictLos || hovCheb <= 1 || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
+      const nowMs = Date.now();
+      const recentSelId = (nowMs - (uiState.lastWeaponSelectTs || 0) < 260) ? uiState.lastWeaponSelectId : null;
+
+      const computeWeaponAvail = (wmId) => {
+        if (uAp <= 0) return 'no_ap';
+        const rng = wmId === 'grenade' ? 2 : maxRange;
+        if (hovHasLos && hovCheb != null) {
+          return hovCheb <= rng ? 'ready' : 'out_of_range';
+        }
+        for (let vi = 0; vi < visibleEnemiesInAttack.length; vi++) {
+          if (visibleEnemiesInAttack[vi].cheb <= rng) return 'ready';
+        }
+        return 'out_of_range';
+      };
+
       const wModes = [
         { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip', svg: ASSAULT_SVG.mg },
         { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip', svg: ASSAULT_SVG.grenade },
@@ -5099,17 +5135,31 @@ export class UIManager {
       for (let wi = 0; wi < wModes.length; wi++) {
         const wm = wModes[wi];
         const isSelW = activeWeapon === wm.id;
+        const avail = computeWeaponAvail(wm.id);
+        const stateCls = avail === 'no_ap' ? ' is-no-ap' : avail === 'out_of_range' ? ' is-out-of-range' : ' is-ready';
+        const pulseCls = recentSelId === wm.id ? ' is-just-selected' : '';
         const wb = document.createElement('button');
         wb.type = 'button';
         wb.id = `btn-ass-weapon-${wm.id}`;
-        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}${stateCls}${pulseCls}`;
         wb.dataset.slotNum = wm.hk;
+        wb.dataset.avail = avail;
         wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
-        wb.setAttribute('title', t(lang, wm.tipKey));
+        const availTip = avail === 'no_ap'
+          ? t(lang, 'ass_weapon.no_ap_tip')
+          : avail === 'out_of_range'
+            ? t(lang, wm.id === 'grenade' ? 'ass_weapon.out_of_range' : 'ass_weapon.oor_range_tip')
+            : t(lang, 'ass_weapon.ready_tip');
+        wb.setAttribute('title', `${t(lang, wm.tipKey)} · ${availTip}`);
+        const stateKey = avail === 'no_ap'
+          ? 'ass_weapon.state_no_ap'
+          : avail === 'out_of_range'
+            ? 'ass_weapon.state_oor'
+            : 'ass_weapon.state_ready';
         const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
           ? '<span class="ass-pubg-trophy-dot"></span>'
           : '';
-        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
+        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
         wb.addEventListener('click', () => {
           this.handlers.onUiClick?.();
           this.handlers.onSelectAssaultWeapon?.(wm.id);
@@ -5123,14 +5173,17 @@ export class UIManager {
           Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
       ) || null;
       if (adjFpv) {
+        const knifeAvail = uAp <= 0 ? 'no_ap' : 'ready';
         const kb = document.createElement('button');
         kb.type = 'button';
         kb.id = 'btn-ass-weapon-knife';
-        kb.className = 'ass-pubg-card ass-pubg-slot ass-wbtn-knife';
+        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}`;
         kb.dataset.slotNum = '4';
-        kb.disabled = (u.ap || 0) <= 0;
-        kb.setAttribute('title', t(lang, 'ass_weapon.knife_tip'));
-        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
+        kb.dataset.avail = knifeAvail;
+        kb.disabled = uAp <= 0;
+        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'ass_weapon.ready_tip');
+        kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
+        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
         kb.addEventListener('click', () => {
           this.handlers.onAssaultKnifeCut?.();
         });
