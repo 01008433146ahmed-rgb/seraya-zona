@@ -396,6 +396,13 @@ void main() {
   if (uEmissive > 0.01) {
     col = mix(col, albedo * (1.28 + uEmissive * 0.45), clamp(uEmissive, 0.0, 1.0));
   }
+  // Natural backlit Fresnel silhouette separation on direct-LOS contacts against dark urban walls (0 cartoon outline!)
+  float streetFogMode = smoothstep(32.0, 24.0, uFogEnd);
+  if (uEmissive > 0.16 && uMatHint > 0.5 && streetFogMode > 0.01) {
+    float contactEdge = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+    vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
+    col += rimTone * (contactEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * streetFogMode);
+  }
   // Auto-bloom hot burning building window interiors / coals (thermalHeat > 0.90 + warm orange hue)
   float isHotFire = smoothstep(0.87, 0.96, vMat.y) * smoothstep(0.50, 0.78, vCol.r) * (1.0 - smoothstep(0.45, 0.75, vCol.b));
   if (isHotFire > 0.01) {
@@ -406,10 +413,16 @@ void main() {
     col += vec3(1.35, 0.46, 0.08) * emberGlow;
   }
 
-  // Crisp atmospheric perspective with minimal street mist so roofs, roads & vehicle silhouettes stay high-contrast (0 extra samplers!)
+  // Crisp atmospheric perspective in overview + viscous Silent Hill corridor mist curve in SquadCam (0 extra samplers!)
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.24);
-  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * 0.035;
+  float rawFog = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
+  // Viscous S-curve in lower-world streets: 1-3 tiles stay razor-sharp, far alley dissolves into dense ashy mist!
+  float viscousStreetFog = rawFog * rawFog * (1.85 - 0.85 * rawFog);
+  float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * 0.76, 0.0, 0.76), streetFogMode);
+  // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
+  float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
+  fogF *= (1.0 - losUnitMistCut * 0.44);
+  float lowMist = smoothstep(1.20, -0.18, vWorldPos.y) * smoothstep(8.0, 32.0, dist) * mix(0.035, 0.11, streetFogMode);
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;

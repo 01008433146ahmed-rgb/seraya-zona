@@ -226,7 +226,7 @@ export class Renderer3D {
     this._pendingMuzzleBursts = []; // Delayed muzzle flash & local impact sparks synced to assault weapon FX (zero hot-loop GC)
     this._lastAssaultFxMeta = null;
     this._losBoostedEnemyCount = 0;
-    this._contactLosEnemyTint = [1.18, 1.04, 1.01];
+    this._contactLosEnemyTint = [1.26, 1.12, 1.06];
     this._defaultUnitTint = [1, 1, 1];
     this._charredUnitTint = [0.46, 0.40, 0.36];
     this._roofEnemyTint = [1.14, 0.98, 0.98];
@@ -268,18 +268,18 @@ export class Renderer3D {
         billboard: true,
         _kind: kind,
         _ox: (h1 - 0.5) * 14.0,
-        _oy: kind === 2 ? (0.28 + h2 * 0.58) : (0.45 + h2 * 4.2),
+        _oy: kind === 2 ? (0.18 + h2 * 0.42) : (0.55 + h2 * 4.1),
         _oz: (h3 - 0.5) * 14.0,
         _phase: h1 * Math.PI * 2,
-        _spd: kind === 0 ? (0.85 + h2 * 0.65) : (kind === 1 ? (1.45 + h2 * 0.75) : (0.24 + h2 * 0.22)),
+        _spd: kind === 0 ? (0.78 + h2 * 0.55) : (kind === 1 ? (1.35 + h2 * 0.70) : (0.20 + h2 * 0.18)),
         x: 0,
         y: 0,
         z: 0,
-        size: kind === 0 ? (0.08 + h3 * 0.06) : (kind === 1 ? (0.11 + h3 * 0.05) : (1.75 + h3 * 0.75)),
+        size: kind === 0 ? (0.045 + h3 * 0.045) : (kind === 1 ? (0.07 + h3 * 0.04) : (1.85 + h3 * 0.85)),
         quadIdx: kind === 1 ? 3 : 0,
-        r: kind === 0 ? 0.66 : (kind === 1 ? 1.0 : 0.60),
-        g: kind === 0 ? 0.67 : (kind === 1 ? 0.44 : 0.62),
-        b: kind === 0 ? 0.69 : (kind === 1 ? 0.10 : 0.66),
+        r: kind === 0 ? 0.74 : (kind === 1 ? 1.0 : 0.62),
+        g: kind === 0 ? 0.73 : (kind === 1 ? 0.46 : 0.63),
+        b: kind === 0 ? 0.72 : (kind === 1 ? 0.12 : 0.66),
         a: 0,
         rot: h2 * Math.PI * 2,
         additive: kind === 1
@@ -3012,23 +3012,38 @@ export class Renderer3D {
     const az = anchor[2];
     anchor[0] = 0; anchor[1] = 1; anchor[2] = 0;
 
+    const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX ?? ax;
+    const ey = this.camera?.eyePos?.[1] ?? sc.curEyeY ?? (ay + 2.1);
+    const ez = this.camera?.eyePos?.[2] ?? sc.curEyeZ ?? az;
+    const vdx = (sc.curLookX ?? ax) - ex;
+    const vdz = (sc.curLookZ ?? az) - ez;
+    const vLen = Math.hypot(vdx, vdz) || 1;
+    const vfx = vdx / vLen;
+    const vfz = vdz / vLen;
+
     let activeCount = 0;
     const slots = this._shAtmoSlots;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s._kind === 0) {
-        // Fine grey ash flakes blown cross-street by wind with gentle vertical flutter
+        // Fine grey ash flakes blown cross-street by wind; attenuated in central aiming corridor (0 sightline clutter!)
         s._ox += s._spd * dtSec;
         s._oz += (s._spd * 0.35 + Math.sin(timeSec * 1.4 + s._phase) * 0.25) * dtSec;
-        s._oy -= 0.14 * dtSec;
+        s._oy -= 0.13 * dtSec;
         if (s._ox > 7.0) s._ox -= 14.0;
         if (s._oz > 7.0) s._oz -= 14.0;
-        if (s._oy < 0.25) s._oy += 4.2;
+        if (s._oy < 0.35) s._oy += 4.1;
         s.x = ax + s._ox;
         s.y = ay + s._oy;
         s.z = az + s._oz;
-        s.rot += 0.9 * dtSec;
-        s.a = 0.34 * dimF;
+        s.rot += 0.85 * dtSec;
+        const rx = s.x - ex;
+        const rz = s.z - ez;
+        const camDist = Math.hypot(rx, s.y - ey, rz);
+        const along = rx * vfx + rz * vfz;
+        const perp = Math.abs(rx * vfz - rz * vfx);
+        const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.22 : 1.0;
+        s.a = 0.28 * sightFade * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       } else if (s._kind === 1) {
@@ -3041,24 +3056,29 @@ export class Renderer3D {
           if (s._oz > 6.5) s._oz -= 13.0;
           if (s._oz < -6.5) s._oz += 13.0;
           s.x = ax + s._ox;
-          s.y = ay + 0.55 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
+          s.y = ay + 0.65 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
           s.z = az + s._oz;
-          s.rot += 2.2 * dtSec;
+          s.rot += 2.1 * dtSec;
           const env = Math.sin((cycle / 0.48) * Math.PI);
-          s.a = 0.78 * env * dimF;
+          const camDist = Math.hypot(s.x - ex, s.y - ey, s.z - ez);
+          s.a = (camDist < 2.6 ? 0.25 : 0.72) * env * dimF;
           this.vfx.pushPooledBillboard(s);
           activeCount++;
         }
       } else {
-        // Slow translucent ground-level street smoke wisps near corners & intersections
-        // Slightly lighter alpha so direct-LOS contacts punch cleanly through the haze
+        // Low ground-hugging street smoke wisps: subtle in near foreground (1-3 tiles), richer down-alley mist
         s._ox += s._spd * dtSec;
         if (s._ox > 7.5) s._ox -= 15.0;
         s.x = ax + s._ox;
-        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.10;
+        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.08;
         s.z = az + s._oz;
-        s.rot += 0.14 * dtSec;
-        s.a = (0.105 + 0.03 * Math.sin(timeSec * 0.8 + s._phase)) * dimF;
+        s.rot += 0.12 * dtSec;
+        const rx = s.x - ex;
+        const rz = s.z - ez;
+        const along = rx * vfx + rz * vfz;
+        const perp = Math.abs(rx * vfz - rz * vfx);
+        const nearClear = (along > 0 && along < 9.2 && perp < 1.65) ? 0.38 : (along >= 10.0 ? 1.25 : 0.85);
+        s.a = (0.085 + 0.024 * Math.sin(timeSec * 0.8 + s._phase)) * nearClear * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       }
@@ -6155,8 +6175,10 @@ export class Renderer3D {
       const fl = this._scratchFrameLight;
       const dimF = this._squadCamDimFactor;
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      const sunMult = 1.0 - 0.16 * dimF; // 84% direct sun keeps units & tile frames crisp
-      const ambMult = 1.0 - 0.19 * dimF; // 81% ambient/sky/fog creates tense lower-world atmosphere (~18% overall)
+      // Sculpted lower-world key-to-ambient contrast: crisp oblique sun carves brick facades & silhouettes over deeper crevice shadows
+      const sunMult = 1.0 - (isPolygon ? 0.11 : 0.16) * dimF;
+      const ambMult = 1.0 - (isPolygon ? 0.21 : 0.19) * dimF;
+      const groundMult = 1.0 - (isPolygon ? 0.28 : 0.19) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -6172,24 +6194,25 @@ export class Renderer3D {
       }
       const fp = this._shFlashPulse;
       const fogPull = dimF * (isPolygon ? 1.0 : 0.82);
-      const mistMix = 0.40 * fogPull;
+      const mistMix = (isPolygon ? 0.52 : 0.40) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
       fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.14 * fp;
       fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.09 * fp;
       fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.05 * fp;
-      fl.groundCol[0] = baseLight.groundCol[0] * ambMult; fl.groundCol[1] = baseLight.groundCol[1] * ambMult; fl.groundCol[2] = baseLight.groundCol[2] * ambMult;
+      fl.groundCol[0] = baseLight.groundCol[0] * groundMult; fl.groundCol[1] = baseLight.groundCol[1] * groundMult; fl.groundCol[2] = baseLight.groundCol[2] * groundMult;
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, 0.44, mistMix) + 0.16 * fp;
-      fl.fogCol[1] = lerp(baseFogG, 0.46, mistMix) + 0.11 * fp;
-      fl.fogCol[2] = lerp(baseFogB, 0.50, mistMix) + 0.06 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, 0.36, mistMix) + 0.14 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, 0.38, mistMix) + 0.10 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, 0.42, mistMix) + 0.06 * fp;
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 6.8 : 7.8, fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 23.5 : 25.0, fogPull);
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.46 : 0.44, mistMix) + 0.16 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.465 : 0.46, mistMix) + 0.11 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.485 : 0.50, mistMix) + 0.06 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.38 : 0.36, mistMix) + 0.14 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.39 : 0.38, mistMix) + 0.10 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.415 : 0.42, mistMix) + 0.06 * fp;
+      // 1-3 tiles ahead stay crystal-clear (fogStart=8.6m from eye), far street edge dissolves viscously into ashy mist (fogEnd=21.8m)
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 8.6 : 7.8, fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 21.8 : 25.0, fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -7311,7 +7334,7 @@ export class Renderer3D {
         const baseEmissive = charred
           ? 0.0
           : enemyInDirectPolygonContact
-            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.28)
+            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.34)
             : (isRoofGarrisonFoot ? 0.24 : 0.0);
         const unitEmissive = hitFlashK > 0.01 ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : baseEmissive;
         const isOccludedFriendly = Boolean(
