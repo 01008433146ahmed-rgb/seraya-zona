@@ -1806,6 +1806,14 @@ export class Renderer3D {
         ux = meta.wx;
         uy = Number.isFinite(meta.wy) ? meta.wy : ty;
         uz = meta.wz;
+      } else if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+        ux = march.curWx;
+        uy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, march.curWz) : ty;
+        uz = march.curWz;
+      } else if (Number.isFinite(march.startWx) && Number.isFinite(march.startWz)) {
+        ux = march.startWx;
+        uy = Number.isFinite(march.startWy) ? march.startWy : ty;
+        uz = march.startWz;
       }
     } else {
       const tile = getTile(state, u.x, u.y);
@@ -3126,6 +3134,83 @@ export class Renderer3D {
     this.invalidateTerrain();
   }
 
+  /**
+   * Street-combat assault weapon VFX helper (0 new shaders):
+   *  - 'mg': dense 4-tracer machine-gun burst + muzzle flash
+   *  - 'grenade': short glowing lob tracer + crisp fragmentation blast
+   *  - 'rpg': amber rocket tracer + smoke trail puffs + heavy shaped-charge blast
+   */
+  spawnAssaultWeaponFx3D(state, mode, fromX, fromY, toX, toY) {
+    if (!state || !this.available) return;
+    const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
+    const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
+    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.58;
+    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.42;
+    const dx = tx0 - sx0;
+    const dz = tz0 - sz0;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len;
+    const nz = dz / len;
+    const perpX = -nz;
+    const perpZ = nx;
+
+    if (mode === 'mg') {
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.35, sy, sz0 + nz * 0.35, nx, -0.06, nz, false);
+      for (let i = 0; i < 4; i++) {
+        const j = (i - 1.5) * 0.14;
+        this._fx3d.push({
+          kind: 'tracer',
+          x0: sx0 + nx * 0.32 + perpX * j * 0.35,
+          y0: sy,
+          z0: sz0 + nz * 0.32 + perpZ * j * 0.35,
+          x1: tx0 + perpX * j,
+          y1: ty,
+          z1: tz0 + perpZ * j,
+          elapsed: -i * 55,
+          duration: 185,
+          color: [1.0, 0.90, 0.42]
+        });
+      }
+    } else if (mode === 'grenade') {
+      this._fx3d.push({
+        kind: 'tracer',
+        x0: sx0,
+        y0: sy + 0.25,
+        z0: sz0,
+        x1: tx0,
+        y1: ty,
+        z1: tz0,
+        elapsed: 0,
+        duration: 210,
+        color: [0.42, 0.98, 0.68]
+      });
+      this.spawnExplosion3D(toX, toY, 0.92, false, 150);
+    } else if (mode === 'rpg') {
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.4, sy + 0.08, sz0 + nz * 0.4, nx, -0.02, nz, true);
+      this._fx3d.push({
+        kind: 'tracer',
+        x0: sx0 + nx * 0.35,
+        y0: sy + 0.08,
+        z0: sz0 + nz * 0.35,
+        x1: tx0,
+        y1: ty + 0.08,
+        z1: tz0,
+        elapsed: 0,
+        duration: 230,
+        color: [1.0, 0.64, 0.18]
+      });
+      // Rocket smoke plume along trajectory (zero new shaders)
+      for (let si = 1; si <= 4; si++) {
+        const f = si / 5;
+        const px = sx0 + dx * f;
+        const pz = sz0 + dz * f;
+        const py = sy + (ty - sy) * f + 0.06;
+        this.vfx?.spawnDieselExhaust?.(px, py, pz, -nx * 0.3, -nz * 0.3);
+      }
+      this.spawnExplosion3D(toX, toY, 1.25, false, 190);
+    }
+  }
+
   getExplosionCount() {
     return this._explosionCount || 0;
   }
@@ -4090,7 +4175,7 @@ export class Renderer3D {
     const harg = isHqMode ? null : (uiState.hoverAttackRangeGrid || null);
     const argSig = arg ? `${arg.origin.x},${arg.origin.y}:${arg.minRange}-${arg.maxRange}:${arg.tiles.length}` : '';
     const hargSig = harg ? `${harg.origin.x},${harg.origin.y}:${harg.minRange}-${harg.maxRange}:${harg.reachableEnemies?.length || 0}:${uiState.hoverSprintNoFire ? 1 : 0}` : '';
-    const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}:${u.entrenched ? 1 : 0}`).join('|');
+    const unitPosSig = (state.units || []).filter((u) => u && u.alive && u.team === 'player').map((u) => `${u.uid}:${u.x},${u.y}:${u.inSupply === false ? 0 : 1}:${u.entrenched ? 1 : 0}:${(u.ap || 0) <= 0 ? 0 : 1}`).join('|');
     const selApSig = sel ? `${sel.ap || 0}:${(sel.acted || sel.attacked) ? 1 : 0}` : '';
     const owThrSig = Array.isArray(uiState.hoverOverwatchThreats)
       ? uiState.hoverOverwatchThreats.map((w) => `${w.x},${w.y}`).join('|')
@@ -4110,7 +4195,7 @@ export class Renderer3D {
     const fireLine = (isHqMode || hideAimLines) ? null : (uiState.hoverFireLine || null);
     const flBlk = fireLine?.blockerTile || null;
     const flSig = fireLine
-      ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}:${fireLine.isIndirect ? 1 : 0}:${fireLine.aoeRadius || 0}:${flBlk ? `${flBlk.x},${flBlk.y}` : ''}`
+      ? `${fireLine.fromX},${fireLine.fromY}>${fireLine.toX},${fireLine.toY}:${fireLine.status}:${fireLine.isIndirect ? 1 : 0}:${fireLine.aoeRadius || 0}:${fireLine.assaultWeaponMode || ''}:${flBlk ? `${flBlk.x},${flBlk.y}` : ''}`
       : '';
     const smTiles = Array.isArray(state.smokeTiles) ? state.smokeTiles : [];
     const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
@@ -4156,6 +4241,7 @@ export class Renderer3D {
     let mortarArcWidth = 0;
     let mortarArcDashed = false;
     let indirectSplashContourWidth = 0;
+    let holdingGroundRingsCount = 0;
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
     let routeSegCount = 0;
@@ -4548,6 +4634,42 @@ export class Renderer3D {
             true,
             dashOpts
           );
+        } else if (fireLine.assaultWeaponMode === 'grenade') {
+          const gCol = fireLine.weaponOutOfRange ? [1.0, 0.30, 0.24] : [0.30, 0.94, 0.64];
+          const gArch = clamp(1.35 + distT * 0.22, 1.40, 2.35);
+          const gDash = this._grenadeDashOpts || (this._grenadeDashOpts = { dashed: true, segs: 16, dashDuty: 0.70 });
+          this._appendRibbonArc3D(
+            fireLinesBatch,
+            sx,
+            sy + 0.64,
+            sz,
+            ex,
+            flRoofY,
+            ez,
+            gArch,
+            gCol,
+            0.040,
+            0.86,
+            true,
+            gDash
+          );
+        } else if (fireLine.assaultWeaponMode === 'rpg') {
+          const rCol = fireLine.status === 'blocked' ? [1.0, 0.28, 0.22] : [1.0, 0.56, 0.16];
+          const rArch = clamp(0.40 + distT * 0.06, 0.42, 0.85);
+          this._appendRibbonArc3D(
+            fireLinesBatch,
+            sx,
+            sy + 0.64,
+            sz,
+            ex,
+            flRoofY,
+            ez,
+            rArch,
+            rCol,
+            0.042,
+            0.84,
+            true
+          );
         } else {
           const directHalfW = this.isSquadCamActive() ? 0.036 : 0.044;
           this._appendRibbonArc3D(
@@ -4761,18 +4883,41 @@ export class Renderer3D {
       }
     }
 
-    // Step 7.1 Selected Allied Unit Refined Tactical Amber Ground Ring (strictly inside own tile, 0 new sampler2D!)
+    // Step 7.1 Selected Allied Unit Ground Ring (amber when ready, muted slate-teal "Holding" when 0 AP!)
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-      const amberCol = isSteppeMap ? [0.96, 0.76, 0.22] : [0.94, 0.74, 0.26];
-      const amberBright = isSteppeMap ? [0.98, 0.88, 0.50] : [0.96, 0.84, 0.48];
+      const selHolding = (sel.ap || 0) <= 0;
+      if (selHolding) holdingGroundRingsCount++;
+      const amberCol = selHolding
+        ? [0.42, 0.54, 0.62]
+        : (isSteppeMap ? [0.96, 0.76, 0.22] : [0.94, 0.74, 0.26]);
+      const amberBright = selHolding
+        ? [0.58, 0.70, 0.78]
+        : (isSteppeMap ? [0.98, 0.88, 0.50] : [0.96, 0.84, 0.48]);
+      const selBorderA = selHolding ? 0.46 : 0.66;
+      const selInnerA = selHolding ? 0.38 : 0.56;
       if (isSteppeMap) {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.93, [0.10, 0.07, 0.02], 0, 0.10, 0.48, sampleOverlayY, 0.072));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.91, amberCol, 0, 0.11, 0.68, sampleOverlayYHigh, 0.052));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.68, amberBright, 1, 0.04, 0.60, sampleOverlayYHigh, 0.036));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.93, [0.10, 0.07, 0.02], 0, 0.08, selHolding ? 0.34 : 0.48, sampleOverlayY, 0.072));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.91, amberCol, 0, selHolding ? 0.06 : 0.11, selBorderA, sampleOverlayYHigh, 0.052));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.68, amberBright, 1, 0.03, selInnerA, sampleOverlayYHigh, 0.036));
       } else {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.91, amberCol, 4.0, 0.07, 0.66, null, 0.044));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, amberBright, 1, 0.03, 0.56, null, 0.032));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.91, amberCol, 4.0, selHolding ? 0.05 : 0.07, selBorderA, null, 0.044));
+        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, amberBright, 1, 0.02, selInnerA, null, 0.032));
+      }
+    }
+
+    // FSW "Holding" (0 AP) subtle muted slate ring under other finished allied squads
+    if (!isHqMode && !uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const hu = state.units[ui];
+        if (!hu || !hu.alive || hu.team !== 'player' || hu.embarkedInId != null) continue;
+        if (sel && hu.uid === sel.uid) continue;
+        if ((hu.ap || 0) > 0) continue;
+        const hDef = UNIT_TYPES[hu.typeId];
+        if (!hDef || hDef.staticObj) continue;
+        const [hx, hy, hz] = tileToWorld3D(hu.x, hu.y, getElevation(state, hu.x, hu.y));
+        groundBatch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.016, hz, S * 0.84, [0.38, 0.50, 0.58], 1, 0.04, 0.36, isSteppeMap ? sampleOverlayYHigh : null, 0.030));
+        holdingGroundRingsCount++;
       }
     }
 
@@ -5203,6 +5348,7 @@ export class Renderer3D {
       mortarArcWidth,
       mortarArcDashed,
       indirectSplashContourWidth,
+      holdingGroundRingsCount,
       threatLines3dCount,
       guideArrows3dCount,
       totalMapArrows3d: fireArcs3dCount + routeSegCount + threatLines3dCount + guideArrows3dCount,

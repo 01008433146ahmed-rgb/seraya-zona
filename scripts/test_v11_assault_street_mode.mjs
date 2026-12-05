@@ -372,6 +372,7 @@ try {
     stepFrames(1, 16);
     const telRightAfterShot = r3d.getSquadCamTelemetry();
     const arcsOnShot = r3d._lastOverlayCounts?.fireArcs3dCount || 0;
+    const fireLineClearedOnShot = loop.uiState.hoverFireLine === null;
     stepFrames(14, 45); // > 600ms -> shot hold settles cleanly
     const telAfterHold = r3d.getSquadCamTelemetry();
 
@@ -409,7 +410,7 @@ try {
         activeRightAfter: telRightAfterShot.shotHoldActive,
         remainingMs: telRightAfterShot.shotHoldRemainingMs,
         arcsOnShot,
-        fireLineCleared: loop.uiState.hoverFireLine === null,
+        fireLineCleared: fireLineClearedOnShot,
         activeAfterHold: telAfterHold.shotHoldActive
       },
       afterExit: {
@@ -476,10 +477,285 @@ try {
     throw new Error(`Lower-world atmosphere resetMatch() cleanup failed: ${JSON.stringify(sRes)}`);
   }
 
+  // ── 4. Assault (`ass`) 3-Mode Street Weapon Bar (MG / Grenade / RPG), Dynamic Damage Forecast, Shot Hold & Reset ──
+  await launchBakhmut();
+  const weaponBarCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const enInf = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+    const enArmor = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv'));
+    if (!ass || !enInf) throw new Error('Missing ass or enemy infantry for weapon bar test');
+
+    // Find a building adjacent to road so we can test Grenade vs garrison & RPG vs armor/target!
+    let spot = null;
+    for (let y = 2; y < s.height - 2 && !spot; y++) {
+      for (let x = 2; x < s.width - 3 && !spot; x++) {
+        if (s.grid[y][x]?.type === 'road' && s.grid[y][x + 1]?.type === 'building') {
+          spot = { road: { x, y }, bldg: { x: x + 1, y } };
+        }
+      }
+    }
+    if (!spot) throw new Error('No road+building spot on bakhmut');
+
+    for (const u of s.units) {
+      if (u && u.alive && u.uid !== ass.uid && u.uid !== enInf.uid && u.uid !== enArmor?.uid) {
+        if ((u.x === spot.road.x && u.y === spot.road.y) || (u.x === spot.bldg.x && u.y === spot.bldg.y)) {
+          u.x = 0; u.y = 0;
+        }
+      }
+    }
+    ass.x = spot.road.x; ass.y = spot.road.y; ass.ap = 5; ass.acted = false; ass.ammo = 6;
+    enInf.x = spot.bldg.x; enInf.y = spot.bldg.y; enInf.entrenched = true; enInf.hp = 120; enInf.spotted = true;
+    if (enInf.concealedFor) enInf.concealedFor.player = false;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const nx = ass.x + dx; const ny = ass.y + dy;
+        if (nx >= 0 && nx < s.width && ny >= 0 && ny < s.height) s.fog.player[ny][nx] = 0;
+      }
+    }
+
+    // Overview: weapon bar MUST NOT appear outside Squad Cam
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    const barHiddenInOverview = !document.getElementById('assault-weapon-bar');
+
+    // Enter Squad Cam on ass -> 3 buttons visible, zero HUD overlaps!
+    loop.enterSquadCam(ass.uid, { silent: true });
+    stepFrames(14, 45);
+    const bMg = document.getElementById('btn-ass-weapon-mg');
+    const bGr = document.getElementById('btn-ass-weapon-grenade');
+    const bRpg = document.getElementById('btn-ass-weapon-rpg');
+    const barEl = document.getElementById('assault-weapon-bar');
+    const overlaps = (a, b) => Boolean(a && b && !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1));
+    const rBar = barEl?.getBoundingClientRect() || null;
+    const overlapCheckIds = ['cam3d-bar', 'hq-strip', 'sidebar', 'cmd-bar'];
+    const barHudOverlaps = overlapCheckIds.filter((id) => {
+      const el = document.getElementById(id);
+      return el && !el.classList.contains('hidden') && overlaps(rBar, el.getBoundingClientRect());
+    });
+
+    // Hover garrisoned enemy with MG -> baseline forecast
+    s.hoverTile = { x: enInf.x, y: enInf.y };
+    loop._updateHoverContext();
+    stepFrames(2, 30);
+    const snapMg = { ...(r._lastTelemetrySnapshot || {}) };
+
+    // Click Grenade button -> forecast damage rises & coverPct drops (strictly 1 card, 0 unit-plate overlaps!)
+    document.getElementById('btn-ass-weapon-grenade')?.click();
+    s.hoverTile = { x: enInf.x, y: enInf.y };
+    loop._updateHoverContext();
+    stepFrames(2, 30);
+    const snapGrenade = { ...(r._lastTelemetrySnapshot || {}) };
+
+    // Click RPG button -> test forecast against enemy armor (or garrison if no enemy tank on map)
+    let armorTarget = enInf;
+    if (enArmor) {
+      let openRoad2 = null;
+      for (const [dx, dy] of [[-1, 0], [0, -1], [0, 1]]) {
+        const nx = ass.x + dx; const ny = ass.y + dy;
+        if (s.grid[ny]?.[nx]?.type === 'road' || s.grid[ny]?.[nx]?.type === 'grass') {
+          openRoad2 = { x: nx, y: ny }; break;
+        }
+      }
+      if (openRoad2) {
+        enArmor.x = openRoad2.x; enArmor.y = openRoad2.y; enArmor.hp = 200; enArmor.spotted = true;
+        if (enArmor.concealedFor) enArmor.concealedFor.player = false;
+        s.fog.player[enArmor.y][enArmor.x] = 0;
+        armorTarget = enArmor;
+      }
+    }
+    document.getElementById('btn-ass-weapon-mg')?.click();
+    s.hoverTile = { x: armorTarget.x, y: armorTarget.y };
+    loop._updateHoverContext();
+    stepFrames(2, 30);
+    const snapArmorMg = { ...(r._lastTelemetrySnapshot || {}) };
+
+    document.getElementById('btn-ass-weapon-rpg')?.click();
+    s.hoverTile = { x: armorTarget.x, y: armorTarget.y };
+    loop._updateHoverContext();
+    stepFrames(2, 30);
+    const snapArmorRpg = { ...(r._lastTelemetrySnapshot || {}) };
+
+    // Fire RPG at armorTarget -> verify shot hold engages and extra RPG damage applies!
+    const hpBeforeRpg = armorTarget.hp;
+    s.pendingCombat = {
+      attackerId: ass.uid,
+      defenderId: armorTarget.uid,
+      tx: armorTarget.x,
+      ty: armorTarget.y,
+      preview: { valid: true, expectedDamage: snapArmorRpg.hoverFireCard?.expectedDamage || 30 }
+    };
+    loop.confirmCombat();
+    stepFrames(1, 16);
+    const telRpgShot = r3d.getSquadCamTelemetry();
+    const hpAfterRpg = armorTarget.hp;
+
+    // Exit Squad Cam -> weapon mode MUST cleanly reset to 'mg'!
+    loop.exitSquadCam(true);
+    const modeAfterExit = loop.uiState.assaultWeaponMode;
+
+    return {
+      barHiddenInOverview,
+      buttonsPresent: Boolean(bMg && bGr && bRpg),
+      barHudOverlaps,
+      mgDmg: snapMg.hoverFireCard?.expectedDamage ?? 0,
+      mgCov: snapMg.hoverFireCard?.coverPct ?? 0,
+      grenadeDmg: snapGrenade.hoverFireCard?.expectedDamage ?? 0,
+      grenadeCov: snapGrenade.hoverFireCard?.coverPct ?? 0,
+      grenadePlates: snapGrenade.hoveredTargetDamagePlatesCount ?? -1,
+      grenadeOverlaps: snapGrenade.hoverCardUnitPlateOverlaps ?? -1,
+      grenadeMode: snapGrenade.hoverFireCard?.weaponMode || null,
+      armorMgDmg: snapArmorMg.hoverFireCard?.expectedDamage ?? 0,
+      armorRpgDmg: snapArmorRpg.hoverFireCard?.expectedDamage ?? 0,
+      rpgPlates: snapArmorRpg.hoveredTargetDamagePlatesCount ?? -1,
+      rpgOverlaps: snapArmorRpg.hoverCardUnitPlateOverlaps ?? -1,
+      rpgMode: snapArmorRpg.hoverFireCard?.weaponMode || null,
+      rpgShotHoldActive: telRpgShot.shotHoldActive,
+      rpgShotHoldMs: telRpgShot.shotHoldRemainingMs,
+      rpgDealtDmg: hpBeforeRpg - hpAfterRpg,
+      modeAfterExit
+    };
+  });
+  console.log('[CHECK 4 ASSAULT 3-MODE WEAPON BAR]', JSON.stringify(weaponBarCheck));
+  if (
+    !weaponBarCheck.barHiddenInOverview ||
+    !weaponBarCheck.buttonsPresent ||
+    weaponBarCheck.barHudOverlaps.length > 0 ||
+    !(weaponBarCheck.grenadeDmg > weaponBarCheck.mgDmg) ||
+    !(weaponBarCheck.grenadeCov <= weaponBarCheck.mgCov) ||
+    weaponBarCheck.grenadePlates !== 1 ||
+    weaponBarCheck.grenadeOverlaps !== 0 ||
+    weaponBarCheck.grenadeMode !== 'grenade' ||
+    !(weaponBarCheck.armorRpgDmg > weaponBarCheck.armorMgDmg) ||
+    weaponBarCheck.rpgPlates !== 1 ||
+    weaponBarCheck.rpgOverlaps !== 0 ||
+    weaponBarCheck.rpgMode !== 'rpg' ||
+    !weaponBarCheck.rpgShotHoldActive ||
+    !(weaponBarCheck.rpgDealtDmg > 0) ||
+    weaponBarCheck.modeAfterExit !== 'mg'
+  ) {
+    throw new Error(`CHECK 4 Assault weapon bar failed: ${JSON.stringify(weaponBarCheck)}`);
+  }
+
+  // ── 5. FSW Sprint Follow in SquadCam, Radio Arrival Confirmation (RU/EN) & 0 AP "Holding / Закрепился" Status ──
+  const fswCheck = await page.evaluate(async () => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const cam = r3d.camera;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const hasUnitAt = (gx, gy) => s.units.some((u) => u && u.alive && u.embarkedInId === null && u.x === gx && u.y === gy);
+    let sprintPair = null;
+    for (let y = 2; y < s.height - 2 && !sprintPair; y++) {
+      for (let x = 2; x < s.width - 3 && !sprintPair; x++) {
+        if (s.grid[y][x]?.type === 'road' && s.grid[y][x + 1]?.type === 'road' && !hasUnitAt(x, y) && !hasUnitAt(x + 1, y)) {
+          sprintPair = { from: { x, y }, to: { x: x + 1, y } };
+        }
+      }
+    }
+    if (!sprintPair) throw new Error('No 2-tile road pair for FSW sprint test');
+
+    ass.x = sprintPair.from.x;
+    ass.y = sprintPair.from.y;
+    ass.ap = 1; // exactly 1 AP -> moving 1 tile exhausts AP to 0 ("Holding / Закрепился")!
+    ass.acted = false;
+    s.fog.player[sprintPair.from.y][sprintPair.from.x] = 0;
+    s.fog.player[sprintPair.to.y][sprintPair.to.x] = 0;
+
+    cam.snapToGoal(r3d.viewW, r3d.viewH);
+    const savedBefore = {
+      tx: cam.targetX, ty: cam.targetY, tz: cam.targetZ,
+      gx: cam.goalX, gz: cam.goalZ, yaw: cam.yaw, pitch: cam.pitch, dist: cam.distance
+    };
+
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    loop.enterSquadCam(ass.uid, { silent: true });
+    stepFrames(14, 45);
+    const eyeBeforeMove = [...(r3d.getSquadCamTelemetry().eye || [0, 0, 0])];
+
+    // Move ass onto adjacent road tile inside SquadCam!
+    loop._lastMoveAckAtMs = 0;
+    loop._lastMoveAck = null;
+    loop._handleMapClick(sprintPair.to.x, sprintPair.to.y);
+    stepFrames(22, 45);
+    // Wait briefly so scheduled arrival radio ack timer (~680ms) fires cleanly
+    await new Promise((res) => setTimeout(res, 1000));
+    stepFrames(4, 45);
+
+    const telAfterMove = r3d.getSquadCamTelemetry();
+    const eyeAfterMove = [...(telAfterMove.eye || [0, 0, 0])];
+    const eyeMovedDist = Math.hypot(eyeAfterMove[0] - eyeBeforeMove[0], eyeAfterMove[2] - eyeBeforeMove[2]);
+    const et = telAfterMove.eyeTile;
+    const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
+    const isEyeInsideForeignBuilding = Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === ass.x && et.y === ass.y));
+    const ackState = loop.getFswMoveAckState();
+    const holdingBadgesCount = r._lastUnitMarkerStats?.holdingPositionBadgesCount || 0;
+    const holdingRingsCount = r3d._lastOverlayCounts?.holdingGroundRingsCount || 0;
+
+    // Exit SquadCam -> verify maxDrift === 0 after moving inside SquadCam!
+    loop.exitSquadCam(false);
+    stepFrames(18, 45);
+    const maxDriftAfterSprintExit = Math.max(
+      Math.abs(cam.targetX - savedBefore.tx),
+      Math.abs(cam.targetY - savedBefore.ty),
+      Math.abs(cam.targetZ - savedBefore.tz),
+      Math.abs(cam.goalX - savedBefore.gx),
+      Math.abs(cam.goalZ - savedBefore.gz),
+      Math.abs(cam.yaw - savedBefore.yaw),
+      Math.abs(cam.pitch - savedBefore.pitch),
+      Math.abs(cam.distance - savedBefore.dist)
+    );
+
+    return {
+      arrivedAtDest: ass.x === sprintPair.to.x && ass.y === sprintPair.to.y,
+      apAfterMove: ass.ap,
+      stayedInSquadCam: telAfterMove.active,
+      eyeMovedDist: +eyeMovedDist.toFixed(2),
+      isEyeInsideForeignBuilding,
+      ackText: ackState?.text || null,
+      ackKey: ackState?.key || null,
+      holdingBadgesCount,
+      holdingRingsCount,
+      maxDriftAfterSprintExit
+    };
+  });
+  console.log('[CHECK 5 FSW SPRINT FOLLOW, RADIO ACK & HOLDING]', JSON.stringify(fswCheck));
+  if (
+    !fswCheck.arrivedAtDest ||
+    fswCheck.apAfterMove !== 0 ||
+    !fswCheck.stayedInSquadCam ||
+    !(fswCheck.eyeMovedDist > 0.5) ||
+    fswCheck.isEyeInsideForeignBuilding ||
+    !fswCheck.ackText ||
+    /radio\.fsw_/i.test(fswCheck.ackText) ||
+    fswCheck.holdingBadgesCount < 1 ||
+    fswCheck.holdingRingsCount < 1 ||
+    fswCheck.maxDriftAfterSprintExit > 1e-4
+  ) {
+    throw new Error(`CHECK 5 FSW sprint/radio/holding check failed: ${JSON.stringify(fswCheck)}`);
+  }
+
   if (pageErrors.length > 0 || consoleErrors.length > 0) {
     throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}`);
   }
-  console.log('[test_v11_assault_street_mode] 100% PASS — ass framing, 8-neighbor 360° pick, hover anti-overlap, shot hold, lower-world dimming/vignette/WebAudio & reset verified (0 errors)!');
+  console.log('[test_v11_assault_street_mode] 100% PASS — ass framing, 8-neighbor 360° pick, hover anti-overlap, shot hold, 3-mode weapon bar, FSW sprint/radio/holding & lower-world atmosphere verified (0 errors)!');
 } finally {
   await browser.close();
   server.close();

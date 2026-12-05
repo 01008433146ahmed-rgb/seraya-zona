@@ -4629,6 +4629,37 @@ export class UIManager {
           centerBar.appendChild(hint);
         }
 
+        // Assault Street Combat Mode Switcher (MG / Grenade / RPG [1/2/3]) strictly in Squad Cam for `ass`
+        if (uiState.squadCamActive && u.typeId === 'ass' && u.team === 'player' && u.alive) {
+          const activeWeapon = uiState.assaultWeaponMode || 'mg';
+          const wRow = document.createElement('div');
+          wRow.id = 'assault-weapon-bar';
+          wRow.className = 'cbar-assault-weapons';
+          wRow.setAttribute('role', 'radiogroup');
+          const wModes = [
+            { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip' },
+            { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip' },
+            { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip' }
+          ];
+          for (let wi = 0; wi < wModes.length; wi++) {
+            const wm = wModes[wi];
+            const isSelW = activeWeapon === wm.id;
+            const wb = document.createElement('button');
+            wb.type = 'button';
+            wb.id = `btn-ass-weapon-${wm.id}`;
+            wb.className = `ass-wbtn ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+            wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
+            wb.setAttribute('title', t(lang, wm.tipKey));
+            wb.innerHTML = `<span class="ass-wbtn-hk">${wm.hk}</span><span class="ass-wbtn-lbl">${t(lang, wm.lblKey)}</span>`;
+            wb.addEventListener('click', () => {
+              this.handlers.onUiClick?.();
+              this.handlers.onSelectAssaultWeapon?.(wm.id);
+            });
+            wRow.appendChild(wb);
+          }
+          centerBar.appendChild(wRow);
+        }
+
         const btnRow = document.createElement('div');
         btnRow.className = 'cbar-btn-row';
         for (const sp of specs) {
