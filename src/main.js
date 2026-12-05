@@ -252,6 +252,7 @@ export class GameLoop {
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
       squadCamActive: false,
+      assaultWeaponMode: 'mg',
       immersionCamMode: (() => {
         try { return typeof localStorage !== 'undefined' && localStorage.getItem('gz_immersion_cam_v1') === '1'; } catch { return false; }
       })(),
@@ -454,6 +455,7 @@ export class GameLoop {
       },
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
+      onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
       onResetCam3D: () => {
         this.exitSquadCam(true, { manual: true });
         this.uiState.tilt3dPreset = 'std';
@@ -553,6 +555,9 @@ export class GameLoop {
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
     this.uiState.squadCamActive = false;
+    this.uiState.assaultWeaponMode = 'mg';
+    this._lastMoveAckAtMs = 0;
+    this._lastMoveAck = null;
     soundEngine.setSquadCamFilter(false, true);
     this.ui?.setSquadCamVignette?.(false);
     soundEngine.resumeAudio();
@@ -1716,6 +1721,8 @@ export class GameLoop {
     this._clearDemo3dBurstTimer?.();
     this._demo3dCtrl?.stop?.();
     this.uiState.squadCamActive = false;
+    this.uiState.assaultWeaponMode = 'mg';
+    this._lastMoveAck = null;
     soundEngine.setSquadCamFilter(false, true);
     this.ui?.setSquadCamVignette?.(false);
     if (this.inGame && this.state && !this.state.over && !this._demoMode) {
@@ -2775,6 +2782,8 @@ export class GameLoop {
     this.uiState.squadCamActive = true;
     soundEngine.setSquadCamFilter(true, false);
     this.ui?.setSquadCamVignette?.(true);
+    this._recomputeHighlights();
+    this._updateHoverContext();
     if (!opts?.silent) {
       soundEngine.playRadioClick();
     }
@@ -2786,6 +2795,7 @@ export class GameLoop {
   exitSquadCam(immediate = false, opts = {}) {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
+    this.uiState.assaultWeaponMode = 'mg';
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     this.ui?.setSquadCamVignette?.(false);
     this.clearHqRadioDispatch();
@@ -2814,6 +2824,173 @@ export class GameLoop {
 
   getSquadCamAudioState() {
     return soundEngine.getSquadCamAudioState();
+  }
+
+  /**
+   * Switch Assault (`ass`) street-combat weapon tool inside Squad Cam ('mg' | 'grenade' | 'rpg').
+   * Strictly presentation/controller layer (zero edits to src/core/).
+   */
+  setAssaultWeaponMode(mode, opts = {}) {
+    const valid = mode === 'grenade' || mode === 'rpg' ? mode : 'mg';
+    this.uiState.assaultWeaponMode = valid;
+    if (!opts?.silent) {
+      soundEngine.playUiClick();
+    }
+    if (this.state) {
+      this._recomputeHighlights();
+      this._updateHoverContext();
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return valid;
+  }
+
+  _computeAssaultWeaponProfile(state, attacker, tx, ty, baseDamage, baseCoverPct, mode) {
+    const dmg0 = Math.max(1, Math.round(Number(baseDamage) || 0));
+    const cov0 = Math.max(0, Math.round(Number(baseCoverPct) || 0));
+    const m = mode === 'grenade' || mode === 'rpg' ? mode : 'mg';
+    const defUnit = getUnitAt(state, tx, ty);
+    const defType = defUnit ? getUnitType(defUnit.typeId) : null;
+    const tgtTile = getTile(state, tx, ty);
+    const cheb = Math.max(Math.abs((attacker?.x ?? 0) - tx), Math.abs((attacker?.y ?? 0) - ty));
+    const isCoverFort = Boolean(
+      defUnit?.entrenched ||
+      (tgtTile && (tgtTile.type === 'building' || tgtTile.type === 'urban_block' || tgtTile.type === 'ruins' || tgtTile.type === 'trench' || tgtTile.type === 'bunker'))
+    );
+    const isArmorOrVeh = Boolean(
+      defUnit &&
+      defType &&
+      (
+        defUnit.typeId === 'tnk' ||
+        defUnit.typeId === 'ifv' ||
+        defUnit.typeId === 'apc' ||
+        defUnit.typeId === 'art' ||
+        defUnit.typeId === 'mrl' ||
+        defUnit.typeId === 'aa' ||
+        defUnit.typeId === 'supply_truck' ||
+        (defType.armor || 0) >= 20 ||
+        defType.chassis === 'tracked' ||
+        defType.chassis === 'wheeled'
+      )
+    );
+    const isFortUnit = Boolean(defUnit && (defUnit.typeId === 'for' || defUnit.typeId === 'hq_bunker' || tgtTile?.type === 'bunker'));
+
+    if (m === 'grenade') {
+      const outOfRange = cheb > 2;
+      if (outOfRange) {
+        return {
+          mode: 'grenade',
+          labelKey: 'ass_weapon.grenade',
+          bonusDmg: 0,
+          expectedDamage: dmg0,
+          coverPct: cov0,
+          outOfRange: true
+        };
+      }
+      const bonusDmg = isCoverFort
+        ? Math.max(10, Math.round(dmg0 * 0.45) + 8)
+        : 6;
+      const effCoverPct = isCoverFort ? Math.round(cov0 * 0.25) : cov0;
+      return {
+        mode: 'grenade',
+        labelKey: 'ass_weapon.grenade',
+        bonusDmg,
+        expectedDamage: dmg0 + bonusDmg,
+        coverPct: effCoverPct,
+        outOfRange: false
+      };
+    }
+
+    if (m === 'rpg') {
+      const bonusDmg = isArmorOrVeh
+        ? Math.max(18, Math.round(dmg0 * 1.15) + 18)
+        : (isFortUnit || isCoverFort)
+          ? 12
+          : 4;
+      const effCoverPct = (isFortUnit || isCoverFort) ? Math.round(cov0 * 0.5) : cov0;
+      return {
+        mode: 'rpg',
+        labelKey: 'ass_weapon.rpg',
+        bonusDmg,
+        expectedDamage: dmg0 + bonusDmg,
+        coverPct: effCoverPct,
+        outOfRange: false
+      };
+    }
+
+    return {
+      mode: 'mg',
+      labelKey: 'ass_weapon.mg',
+      bonusDmg: 0,
+      expectedDamage: dmg0,
+      coverPct: cov0,
+      outOfRange: false
+    };
+  }
+
+  _applyAssaultWeaponToCallouts(state, su, callouts) {
+    if (!state || !su || !callouts || !Array.isArray(callouts.available)) return callouts;
+    if (!this.isSquadCamActive() || su.typeId !== 'ass' || su.team !== 'player') return callouts;
+    const mode = this.uiState.assaultWeaponMode || 'mg';
+    for (let i = 0; i < callouts.available.length; i++) {
+      const item = callouts.available[i];
+      const prof = this._computeAssaultWeaponProfile(state, su, item.x, item.y, item.expectedDamage, item.coverPct, mode);
+      item.expectedDamage = prof.expectedDamage;
+      item.coverPct = prof.coverPct;
+      item.weaponMode = prof.mode;
+      item.weaponLabelKey = prof.labelKey;
+      item.weaponOutOfRange = prof.outOfRange;
+      const defU = item.unitId != null ? getUnitById(state, item.unitId) : getUnitAt(state, item.x, item.y);
+      if (defU) {
+        item.isLethal = prof.expectedDamage >= (defU.hp || 0);
+      }
+    }
+    return callouts;
+  }
+
+  /**
+   * Full Spectrum Warrior style dry radio arrival confirmation after sprint in Squad Cam.
+   */
+  _triggerFswMoveArrivalAck(state, unit, delayMs = 0) {
+    if (!state || !unit || !unit.alive || unit.team !== 'player' || this._demoMode) return null;
+    const nowMs = Date.now();
+    if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < 2200) return null;
+    const sessionSnap = this._matchSession;
+    const lang = state.lang || this.ui?.lang || 'ru';
+    const keys = ['radio.fsw_on_position', 'radio.fsw_covering_sector', 'radio.fsw_sector_clear'];
+    const key = keys[(this._fswAckCycle || 0) % keys.length];
+    this._fswAckCycle = ((this._fswAckCycle || 0) + 1) % keys.length;
+    const fireAck = () => {
+      if (this._matchSession !== sessionSnap || !this.state || !unit.alive || !this.isSquadCamActive()) return;
+      const txt = t(lang, key);
+      this._lastMoveAckAtMs = Date.now();
+      this._lastMoveAck = { unitId: unit.uid, key, text: txt, atMs: this._lastMoveAckAtMs };
+      soundEngine.playRadioClick();
+      this._pushCombatLog({
+        x: unit.x,
+        y: unit.y,
+        kind: 'radio',
+        text: `${t(lang, 'radio.callsign_platoon')}: ${txt}`
+      });
+      if (!this._activeRadioDispatch) {
+        this._activeRadioDispatch = { source: 'hq', text: txt, shownAt: this._lastMoveAckAtMs };
+        this.ui?.showHqRadioDispatch?.(txt, 'hq');
+        if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
+        this._radioDispatchTimer = setTimeout(() => {
+          if (this._matchSession !== sessionSnap) return;
+          this.clearHqRadioDispatch();
+        }, 2400);
+      }
+    };
+    if (delayMs > 0) {
+      setTimeout(fireAck, delayMs);
+    } else {
+      fireAck();
+    }
+    return { key, scheduledDelayMs: delayMs };
+  }
+
+  getFswMoveAckState() {
+    return this._lastMoveAck ? { ...this._lastMoveAck } : null;
   }
 
   /**
@@ -4427,8 +4604,12 @@ export class GameLoop {
       this._isConveyor5Active(this.state) &&
       !canUnitActInTact(this.state, cand, this._tactState)
     );
+    const prevSelId = this.state?.selectedUnitId ?? null;
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
+    if (u && (u.uid !== prevSelId || u.typeId !== 'ass')) {
+      this.uiState.assaultWeaponMode = 'mg';
+    }
     if (u && this._immersionManualOverrideUid !== u.uid) {
       this._immersionManualOverrideUid = null;
     }
@@ -5951,8 +6132,15 @@ export class GameLoop {
     const matchSessionAtShot = this._matchSession;
     const isFpvStrike = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
     const inSquadCamShot = Boolean(this.isSquadCamActive() && attacker.team === 'player');
+    const activeAssaultWeapon = (inSquadCamShot && attacker.typeId === 'ass')
+      ? (this.uiState.assaultWeaponMode || 'mg')
+      : null;
+    const assaultProfile = activeAssaultWeapon
+      ? this._computeAssaultWeaponProfile(this.state, attacker, pending.tx, pending.ty, res?.damageDealt || pending.preview?.expectedDamage || 18, 0, activeAssaultWeapon)
+      : null;
     if (inSquadCamShot) {
-      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(440, pending.tx, pending.ty);
+      const holdMs = activeAssaultWeapon === 'rpg' ? 460 : 440;
+      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(holdMs, pending.tx, pending.ty);
     }
     let impactDelivered = false;
     let syncedFpvLaunched1 = false;
@@ -5974,6 +6162,34 @@ export class GameLoop {
           '#fb7185',
           90
         );
+      }
+      // Street-combat Assault weapon mode payoff (MG burst / Grenade urban breach / RPG anti-armor)
+      if (activeAssaultWeapon && assaultProfile) {
+        if (assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
+          defenderBefore.hp = Math.max(0, defenderBefore.hp - assaultProfile.bonusDmg);
+          if (defenderBefore.hp <= 0) {
+            defenderBefore.alive = false;
+            attacker.kills = (attacker.kills || 0) + 1;
+          }
+          this.renderer?.spawnFloatingText(
+            pending.tx,
+            pending.ty,
+            `${t(this.state.lang, assaultProfile.labelKey)} -${assaultProfile.bonusDmg}`,
+            activeAssaultWeapon === 'rpg' ? '#fb923c' : '#34d399',
+            120
+          );
+        }
+        this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(this.state, activeAssaultWeapon, attacker.x, attacker.y, pending.tx, pending.ty);
+        if (activeAssaultWeapon === 'grenade') {
+          this.renderer?.triggerCameraShake?.(0.32, 260, 120);
+          this.renderer?.scheduleMatchAudio?.(150, () => soundEngine.playExplosion(0.85, { pan: hitPan }));
+        } else if (activeAssaultWeapon === 'rpg') {
+          this.renderer?.triggerCameraShake?.(0.54, 340, 160);
+          soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
+          this.renderer?.scheduleMatchAudio?.(190, () => soundEngine.playExplosion(1.15, { pan: hitPan }));
+        } else if (activeAssaultWeapon === 'mg') {
+          this.renderer?.scheduleMatchAudio?.(120, () => soundEngine.playShot('small_arms', 'ass', { pan: atkPan }));
+        }
       }
       this._triggerTerrainCollapses(res?.terrainChanges);
       let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: 0 };
@@ -7477,13 +7693,17 @@ export class GameLoop {
         } else {
           this._showPraise('praise.move_good', '👍');
         }
-        // Calm manual 3D camera: preserve player's zoom/height and gently pan ONLY if unit stepped outside 60% deadzone!
-        if (revealedN === 0 && !this._cinemaDemo?.active) {
+        // Calm manual 3D camera: preserve player's zoom/height and gently pan ONLY when NOT in Squad Cam!
+        if (revealedN === 0 && !this._cinemaDemo?.active && !this.isSquadCamActive()) {
           this.panToUnitWithRadius(su, [], false);
+        }
+        if (this.isSquadCamActive() && (su.typeId === 'ass' || su.typeId === 'inf' || suDef?.category === 'infantry')) {
+          const ackDelay = Math.max(160, Math.round((marchRes?.durationMs || 420) * 0.85));
+          this._triggerFswMoveArrivalAck(s, su, ackDelay);
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
+        else if (!this.isSquadCamActive()) this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
         return;
       }
     }
@@ -7868,9 +8088,13 @@ export class GameLoop {
       }
       const targets = CombatSystem.getValidAttackTargets(s, su) || [];
       s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
-      this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
-        computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
-      });
+      this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
+        s,
+        su,
+        computeAttackTargetCallouts(s, su, {
+          computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
+        })
+      );
       this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
       this._computeGuideStep();
       return;
@@ -7986,9 +8210,13 @@ export class GameLoop {
     const targets = CombatSystem.getValidAttackTargets(s, su) || [];
     s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
     // Instant target acquisition callouts across ALL discovered enemies (available + EW/range blocked!)
-    this.uiState.targetCallouts = computeAttackTargetCallouts(s, su, {
-      computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
-    });
+    this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
+      s,
+      su,
+      computeAttackTargetCallouts(s, su, {
+        computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
+      })
+    );
     // Immediate weapon strike range grid from current tile (minRange..maxRange ring!)
     this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
@@ -8725,17 +8953,25 @@ export class GameLoop {
           } else if (pv && pv.valid && !pv.jammed && !pv.ewJammed && losOk) {
             lineStatus = (eCover > 0 && !pv.isUrbanBreach) ? 'cover' : 'clear';
           }
+          const assWeaponMode = (this.isSquadCamActive() && su.typeId === 'ass')
+            ? (this.uiState.assaultWeaponMode || 'mg')
+            : null;
+          const assProfHover = assWeaponMode
+            ? this._computeAssaultWeaponProfile(s, su, x, y, pv?.expectedDamage || 0, eCover, assWeaponMode)
+            : null;
           this.uiState.hoverFireLine = {
             fromX: su.x,
             fromY: su.y,
             toX: x,
             toY: y,
             status: lineStatus,
-            expectedDamage: pv?.expectedDamage || 0,
-            isUrbanBreach: Boolean(pv?.isUrbanBreach),
+            expectedDamage: assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0),
+            isUrbanBreach: Boolean(pv?.isUrbanBreach || (assWeaponMode === 'grenade' && !assProfHover?.outOfRange)),
             isIndirect: isIndirectArty,
             aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),
             allowGroundTile: isValidIndirectTile,
+            assaultWeaponMode: assWeaponMode,
+            weaponOutOfRange: Boolean(assProfHover?.outOfRange),
             blockerTile: losBlocker
           };
         }
@@ -9431,19 +9667,24 @@ export class GameLoop {
       return;
     }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
+      const selHot = getSelectedUnit(this.state);
+      const isAssStreet = Boolean(this.isSquadCamActive() && selHot && selHot.alive && selHot.team === 'player' && selHot.typeId === 'ass');
       if (e.code === 'Digit1') {
         e.preventDefault();
-        this.toggleHqMode('hq_satellite');
+        if (isAssStreet) this.setAssaultWeaponMode('mg');
+        else this.toggleHqMode('hq_satellite');
         return;
       }
       if (e.code === 'Digit2') {
         e.preventDefault();
-        this.toggleHqMode('hq_artillery');
+        if (isAssStreet) this.setAssaultWeaponMode('grenade');
+        else this.toggleHqMode('hq_artillery');
         return;
       }
       if (e.code === 'Digit3') {
         e.preventDefault();
-        this.toggleHqMode('hq_missile');
+        if (isAssStreet) this.setAssaultWeaponMode('rpg');
+        else this.toggleHqMode('hq_missile');
         return;
       }
     }

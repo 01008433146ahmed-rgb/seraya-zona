@@ -5493,6 +5493,7 @@ export class Renderer {
       visibleAllies: 0,
       enemyBadges: [],
       allyTankAmbushPills: 0,
+      holdingPositionBadgesCount: 0,
       dimmedAllyBadges: 0,
       selectedGoldenRingDrawn: false,
       selectedChevronDrawn: false,
@@ -5999,6 +6000,15 @@ export class Renderer {
         state.activeTeam !== 'player'
       );
       const statusChips = [];
+      if (!isEnemy && !def?.staticObj && u.alive && (u.ap || 0) <= 0 && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.holding_position'),
+          bg: 'rgba(15, 23, 42, 0.86)',
+          border: '#64748b',
+          fg: '#cbd5e1'
+        });
+        markerStats.holdingPositionBadgesCount++;
+      }
       if (isFocusUnit) {
         if (isForestStealth) {
           statusChips.push({
@@ -7132,23 +7142,28 @@ export class Renderer {
       if (hovAvail) {
         const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
         if (sp && sp.visible) {
-          const line1 = t(lang, 'target.hover_fire_stats', {
+          const weaponPrefix = hovAvail.weaponLabelKey ? `[${t(lang, hovAvail.weaponLabelKey)}] ` : '';
+          const line1 = `${weaponPrefix}${t(lang, 'target.hover_fire_stats', {
             dmg: hovAvail.expectedDamage,
             hit: hovAvail.hitChance,
             cov: hovAvail.coverPct
-          });
+          })}`;
           hoverFireCardSnapshot = {
             expectedDamage: hovAvail.expectedDamage,
             hitChance: hovAvail.hitChance,
             coverPct: hovAvail.coverPct,
+            weaponMode: hovAvail.weaponMode || null,
             text: line1
           };
-          const line2 = t(lang, 'target.hover_lmb_fire');
-          // Infantry / Assault vs Heavy Armor tactical counter hint (zero change to damage formula!)
+          const line2 = hovAvail.weaponOutOfRange
+            ? t(lang, 'ass_weapon.out_of_range')
+            : t(lang, 'target.hover_lmb_fire');
+          // Infantry / Assault vs Heavy Armor tactical counter hint (suppressed when RPG mode is already armed!)
           const hovDefUnit = getUnitAt(state, hovAvail.x, hovAvail.y);
           const hovDefType = hovDefUnit ? (UNIT_TYPES[hovDefUnit.typeId] || getUnitType(hovDefUnit.typeId)) : null;
           const selUnitDef = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
           const isInfVsHeavyArmor = Boolean(
+            hovAvail.weaponMode !== 'rpg' &&
             sel &&
             hovDefUnit &&
             hovDefType &&
