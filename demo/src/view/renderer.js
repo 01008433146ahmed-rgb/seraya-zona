@@ -6685,6 +6685,8 @@ export class Renderer {
       const seenEnterable = this._scratchEnterable;
       seenEnterable.clear();
       const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+      const isPolySquadCam = Boolean(state?.scenarioId === 'bakhmut_polygon' && this.renderer3d?.isSquadCamActive?.());
+      const hovBldg = state.hoverTile;
       for (let mi = 0; mi < moveTiles.length; mi++) {
         const mt = moveTiles[mi];
         if (!mt) continue;
@@ -6696,14 +6698,17 @@ export class Renderer {
         const bKey = `${mt.x},${mt.y}`;
         if (seenEnterable.has(bKey)) continue;
         seenEnterable.add(bKey);
+        // In eye-level Bakhmut SquadCam, never float green roof squares or shields up in the misty sky!
+        // Show only a clean doorway-level shield emblem when the player hovers that enterable building.
+        if (isPolySquadCam && (!hovBldg || hovBldg.x !== mt.x || hovBldg.y !== mt.y)) continue;
         const bRec = this.renderer3d._buildingCutMap?.get?.(bKey);
-        const roofLift = bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72;
+        const roofLift = isPolySquadCam ? 1.15 : (bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72);
         const hG = 0.44;
-        const c0 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y - hG, roofLift);
-        const c1 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y - hG, roofLift);
-        const c2 = this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y + hG, roofLift);
-        const c3 = this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y + hG, roofLift);
-        const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, roofLift + 0.25);
+        const c0 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y - hG, roofLift);
+        const c1 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y - hG, roofLift);
+        const c2 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y + hG, roofLift);
+        const c3 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y + hG, roofLift);
+        const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, isPolySquadCam ? 1.15 : (roofLift + 0.25));
         if (c0?.visible && c1?.visible && c2?.visible && c3?.visible) {
           ctx.save();
           ctx.beginPath();
@@ -8628,7 +8633,10 @@ export class Renderer {
       const extraSquadLift = isSquadCamOverlay
         ? (ft.kind === 'unit_reaction' ? 56 : ft.kind === 'damage_hp' ? 32 : 24)
         : 0;
-      const drawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift;
+      const rawDrawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift;
+      // Keep floating combat texts strictly inside safe canvas band (never clip off top edge or behind top HUD pills!)
+      const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
+      const drawY = clamp(rawDrawY, 76, Math.max(120, hudH - 124));
       ctx.save();
       ctx.globalAlpha = ft.kind === 'move_halt'
         ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
