@@ -3690,8 +3690,8 @@ export class Renderer3D {
     if (!state || !this.available) return;
     const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
     const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
-    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.62;
-    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.36;
+    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.78;
+    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.42;
     const dx = tx0 - sx0;
     const dz = tz0 - sz0;
     const len = Math.hypot(dx, dz) || 1;
@@ -3707,22 +3707,37 @@ export class Renderer3D {
     };
 
     if (mode === 'mg') {
-      // Prominent dual muzzle flash at barrel + warm local muzzle light
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.42, sy, sz0 + nz * 0.42, nx, -0.05, nz, true);
-      pushFlashLight(sx0 + nx * 0.45, sy + 0.15, sz0 + nz * 0.45, 5.2, 1.45, 110);
+      // Rhythmic triple muzzle flash synced to a tight 6-round directional burst (crisp from 2.14m eye level!)
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.46, sy, sz0 + nz * 0.46, nx, -0.04, nz, true);
+      pushFlashLight(sx0 + nx * 0.48, sy + 0.14, sz0 + nz * 0.48, 5.4, 1.55, 115);
       this._pendingMuzzleBursts.push({
         kind: 'muzzle',
-        delayMs: 88,
-        x: sx0 + nx * 0.42,
+        delayMs: 68,
+        x: sx0 + nx * 0.46,
         y: sy,
-        z: sz0 + nz * 0.42,
+        z: sz0 + nz * 0.46,
         nx,
         ny: -0.04,
         nz,
-        heavy: false
+        heavy: true,
+        flashRadius: 4.8,
+        flashStrength: 1.35
       });
-      // Expressive 5-round staggered tracer burst with tight tactical spread
-      for (let i = 0; i < 5; i++) {
+      this._pendingMuzzleBursts.push({
+        kind: 'muzzle',
+        delayMs: 136,
+        x: sx0 + nx * 0.46,
+        y: sy,
+        z: sz0 + nz * 0.46,
+        nx,
+        ny: -0.03,
+        nz,
+        heavy: false,
+        flashRadius: 4.2,
+        flashStrength: 1.15
+      });
+      // Dense 6-round staggered tracer stream with tight flat trajectory & realistic barrel cadence
+      for (let i = 0; i < 6; i++) {
         this._fx3d.push({
           kind: 'tracer',
           assaultSubMode: 'mg_burst',
@@ -3730,23 +3745,34 @@ export class Renderer3D {
           fromY,
           toX,
           toY,
-          salvoIdx: 1 + (i - 2) * 0.65,
-          customArcH: 0.14,
-          elapsed: -i * 42,
-          duration: 165
+          salvoIdx: 1 + (i % 2 === 0 ? -0.32 : 0.32) + (i - 2.5) * 0.18,
+          customArcH: 0.09,
+          elapsed: -i * 34,
+          duration: 148
         });
       }
-      // Local sparks & ricochet dust at target point synced to tracer arrival
+      // Dual ricochet spark & brick-dust bursts at target point synced to early & late tracers
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
-        delayMs: 128,
+        delayMs: 112,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 0.92,
+        scale: 0.98,
         heavy: false,
-        flashRadius: 4.8,
-        flashStrength: 1.35
+        flashRadius: 4.9,
+        flashStrength: 1.4
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'impact_sparks',
+        delayMs: 184,
+        x: tx0 + nz * 0.16,
+        y: ty + 0.06,
+        z: tz0 - nx * 0.16,
+        scale: 0.82,
+        heavy: false,
+        flashRadius: 3.8,
+        flashStrength: 1.05
       });
     } else if (mode === 'grenade') {
       // Clear parabolic throw arc (strictly during flight, zero arrows before throw!)
@@ -3762,24 +3788,34 @@ export class Renderer3D {
         elapsed: 0,
         duration: 235
       });
-      // Dense fragmentation blast + dust cloud + incandescent sparks on detonation
-      this.spawnExplosion3D(toX, toY, 1.18, false, 225);
+      // Dense fragmentation blast + incandescent sparks + short lingering dust/smoke cloud on detonation
+      this.spawnExplosion3D(toX, toY, 1.24, false, 225);
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
         delayMs: 225,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 1.32,
+        scale: 1.38,
         heavy: true,
-        flashRadius: 7.4,
-        flashStrength: 2.15
+        flashRadius: 7.8,
+        flashStrength: 2.25
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'blast_plume',
+        delayMs: 245,
+        x: tx0,
+        y: ty - 0.14,
+        z: tz0,
+        scale: 1.08,
+        heavy: false
       });
     } else if (mode === 'rpg') {
-      // Heavy launcher flash + backblast exhaust puff behind shooter
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.08, sz0 + nz * 0.48, nx, -0.02, nz, true);
-      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.45, sy + 0.05, sz0 - nz * 0.45, -nx * 1.1, -nz * 1.1);
-      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.4, 1.9, 130);
+      // Heavy launcher flash + pronounced rear backblast exhaust & dust cone behind shooter
+      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.06, sz0 + nz * 0.48, nx, -0.02, nz, true);
+      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.48, sy + 0.04, sz0 - nz * 0.48, -nx * 1.25, -nz * 1.25);
+      this.vfx?.spawnStreetRicochetDust?.(sx0 - nx * 0.62, sy - 0.25, sz0 - nz * 0.62);
+      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.8, 2.05, 135);
       // Fast 3D rocket projectile with dense trailing white-grey smoke cord
       this._fx3d.push({
         kind: 'atgm_missile',
@@ -3793,18 +3829,44 @@ export class Renderer3D {
         elapsed: 0,
         duration: 205
       });
-      // Amplified shaped-charge blast + heavy sparks + bright flash on rocket impact
-      this.spawnExplosion3D(toX, toY, 1.56, false, 195);
+      // Amplified shaped-charge blast + heavy sparks + lingering tactical dust/smoke plume
+      this.spawnExplosion3D(toX, toY, 1.64, false, 195);
       this._pendingMuzzleBursts.push({
         kind: 'impact_sparks',
         delayMs: 195,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 1.62,
+        scale: 1.68,
         heavy: true,
-        flashRadius: 9.2,
-        flashStrength: 2.65
+        flashRadius: 9.6,
+        flashStrength: 2.8
+      });
+      this._pendingMuzzleBursts.push({
+        kind: 'blast_plume',
+        delayMs: 215,
+        x: tx0,
+        y: ty - 0.14,
+        z: tz0,
+        scale: 1.44,
+        heavy: true
+      });
+    } else if (mode === 'knife') {
+      // Crisp close-quarters blade slash ribbon + electric fiber-optic sever sparks at drone position!
+      this.vfx?.spawnDroneCutSparks?.(tx0, ty - 0.12, tz0);
+      this.vfx?.spawnStreetRicochetDust?.(tx0, ty + 0.16, tz0);
+      pushFlashLight(tx0, ty + 0.58, tz0, 4.6, 1.75, 125);
+      this._fx3d.push({
+        kind: 'tracer',
+        assaultSubMode: 'knife_slash',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        salvoIdx: 1,
+        customArcH: 0.34,
+        elapsed: 0,
+        duration: 135
       });
     }
   }
@@ -6255,6 +6317,21 @@ export class Renderer3D {
         if (pb.delayMs <= 0) {
           if (pb.kind === 'muzzle') {
             this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
+            if (pb.flashRadius > 0) {
+              this._blastFlashCount = (this._blastFlashCount || 0) + 1;
+              this._blastFlashes.push({
+                wx: pb.x,
+                wy: pb.y + 0.14,
+                wz: pb.z,
+                elapsed: 0,
+                durationMs: 90,
+                radius: pb.flashRadius,
+                strength: pb.flashStrength || 1.25
+              });
+              if (this._blastFlashes.length > 8) this._blastFlashes.shift();
+            }
+          } else if (pb.kind === 'blast_plume') {
+            this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
@@ -9065,6 +9142,14 @@ export class Renderer3D {
               this.vfx.spawnContrailPuff(px, py, pz, true);
             }
           }
+        } else if (fx.assaultSubMode === 'knife_slash') {
+          // Sharp metallic-cyan close-quarters intercept slash arc when neutralizing an FPV fiber drone
+          if (this.vfx) {
+            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, p - 0.32));
+            const fade = Math.max(0, 1 - p * 0.85);
+            this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.082, 0.62, 0.95, 1.0, 0.92 * fade, true);
+            this.vfx.emitFrameBillboard(px, py, pz, 0.30, 2, 0.82, 0.98, 1.0, 0.95 * fade, timeSec * 22, true);
+          }
         } else if (fx.assaultSubMode === 'grenade_lob') {
           // Crisp parabolic fragmentation grenade flight arc (rendered strictly after throw, zero pre-throw arrows!)
           if (this.vfx) {
@@ -9083,7 +9168,7 @@ export class Renderer3D {
           if (this.vfx) {
             const isCannonShell = Boolean(fx.isTankCannon || fx.heavy || fx.isCannon);
             const isMgBurst = fx.assaultSubMode === 'mg_burst';
-            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : isMgBurst ? 0.098 : 0.085;
+            const w = fx.isTankCannon ? 0.195 : fx.heavy ? 0.155 : isCannonShell ? 0.12 : isMgBurst ? 0.106 : 0.085;
             if (isCannonShell) {
               const [smX, smY, smZ] = ptAt(Math.max(0, p - 0.46));
               this.vfx.emitFrameRibbon(smX, smY, smZ, tx, ty, tz, w * 0.58, 0.80, 0.82, 0.84, 0.44, false);

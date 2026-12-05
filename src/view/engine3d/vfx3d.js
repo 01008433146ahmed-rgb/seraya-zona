@@ -780,6 +780,182 @@ export class VfxSystem3D {
   }
 
   /**
+   * Short lingering post-detonation dust/smoke plume for Grenade & RPG impacts in SquadCam (pooled, 0 GC).
+   */
+  spawnBlastDustPlume(x, y, z, scale = 1.0, heavy = false) {
+    const s = Math.max(0.7, Math.min(1.8, Number(scale) || 1.0));
+    const puffCount = heavy ? 8 : 5;
+    for (let i = 0; i < puffCount; i++) {
+      const ang = (i / puffCount) * Math.PI * 2 + this._rnd() * 0.55;
+      const rad = (0.18 + this._rnd() * 0.45) * s;
+      const spd = (0.35 + this._rnd() * 0.65) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + 0.14 + this._rnd() * 0.28,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * spd,
+        vy: (heavy ? 0.85 : 0.62) + this._rnd() * 0.58,
+        vz: Math.sin(ang) * spd,
+        drag: 1.65,
+        grav: -0.18,
+        age: 0,
+        life: (heavy ? 1.45 : 1.05) + this._rnd() * 0.48,
+        size0: (heavy ? 0.58 : 0.42) * s,
+        size1: (heavy ? 2.05 : 1.48) * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: heavy ? 0.34 : 0.44,
+        g0: heavy ? 0.31 : 0.41,
+        b0: heavy ? 0.28 : 0.37,
+        r1: 0.26,
+        g1: 0.27,
+        b1: 0.29,
+        a0: heavy ? 0.56 : 0.44,
+        a1: 0.0
+      });
+    }
+    const cinderCount = heavy ? 6 : 4;
+    for (let c = 0; c < cinderCount; c++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (1.6 + this._rnd() * 2.4) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.16,
+        y: y + 0.22,
+        z: z + Math.sin(ang) * 0.16,
+        vx: Math.cos(ang) * spd,
+        vy: 2.2 + this._rnd() * 2.4,
+        vz: Math.sin(ang) * spd,
+        drag: 1.15,
+        grav: 6.4,
+        floorY: y + 0.02,
+        bounce: 0.32,
+        age: 0,
+        life: 0.48 + this._rnd() * 0.28,
+        size0: 0.055 * s,
+        size1: 0.018,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.075,
+        r0: 1.0,
+        g0: 0.78,
+        b0: 0.34,
+        r1: 0.95,
+        g1: 0.24,
+        b1: 0.04,
+        a0: 0.95,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Crisp close-quarters electric arc & carbon-shard burst when cutting down an enemy FPV fiber drone.
+   */
+  spawnDroneCutSparks(x, y, z) {
+    // Central electric discharge flash
+    this._pushParticle({
+      x,
+      y: y + 0.48,
+      z,
+      vx: 0,
+      vy: 0.12,
+      vz: 0,
+      drag: 2.0,
+      grav: 0,
+      age: 0,
+      life: 0.14,
+      size0: 0.42,
+      size1: 0.85,
+      rot: this._rnd() * 6.28,
+      vrot: 3.5,
+      quad: 2,
+      additive: true,
+      ribbon: false,
+      r0: 0.72,
+      g0: 0.96,
+      b0: 1.0,
+      r1: 0.28,
+      g1: 0.74,
+      b1: 1.0,
+      a0: 0.96,
+      a1: 0.0
+    });
+    // Electric cyan-white & amber short-circuit sparks
+    for (let i = 0; i < 9; i++) {
+      const ang = (i / 9) * Math.PI * 2 + this._rnd() * 0.4;
+      const spd = 2.0 + this._rnd() * 2.8;
+      const isElectric = i % 2 === 0;
+      this._pushParticle({
+        x,
+        y: y + 0.48,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: 1.2 + this._rnd() * 2.1,
+        vz: Math.sin(ang) * spd,
+        drag: 1.35,
+        grav: 7.8,
+        floorY: y + 0.02,
+        bounce: 0.38,
+        age: 0,
+        life: 0.26 + this._rnd() * 0.18,
+        size0: 0.048,
+        size1: 0.016,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.065,
+        r0: isElectric ? 0.70 : 1.0,
+        g0: isElectric ? 0.95 : 0.86,
+        b0: isElectric ? 1.0 : 0.42,
+        r1: isElectric ? 0.22 : 0.96,
+        g1: isElectric ? 0.65 : 0.34,
+        b1: isElectric ? 0.98 : 0.08,
+        a0: 1.0,
+        a1: 0.0
+      });
+    }
+    // Small dark carbon-frame puff as rotor dies
+    for (let p = 0; p < 3; p++) {
+      const ang = this._rnd() * Math.PI * 2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.12,
+        y: y + 0.42,
+        z: z + Math.sin(ang) * 0.12,
+        vx: Math.cos(ang) * 0.55,
+        vy: 0.45 + this._rnd() * 0.4,
+        vz: Math.sin(ang) * 0.55,
+        drag: 2.1,
+        grav: 0.4,
+        age: 0,
+        life: 0.48 + this._rnd() * 0.18,
+        size0: 0.18,
+        size1: 0.56,
+        rot: this._rnd() * 6.28,
+        vrot: 1.8,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.24,
+        g0: 0.26,
+        b0: 0.30,
+        r1: 0.18,
+        g1: 0.20,
+        b1: 0.22,
+        a0: 0.58,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
    * Brick dust & hot ricochet sparks when an atmospheric stray bullet hits behind a sprinting soldier's heel!
    */
   spawnStreetRicochetDust(x, y, z) {

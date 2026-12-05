@@ -3129,9 +3129,10 @@ export class GameLoop {
     u.kills = (u.kills || 0) + 1;
 
     soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y));
+    this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y);
     this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang);
     if (this.isSquadCamActive()) {
-      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: 0, durationMs: 220 });
+      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: 0, durationMs: 230 });
     }
     this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', 100, 2200);
     this._emitStreetTacticalRadio('radio.fiber_cut', {}, 2600);
