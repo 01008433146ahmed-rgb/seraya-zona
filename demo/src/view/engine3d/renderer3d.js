@@ -215,6 +215,44 @@ export class Renderer3D {
     this._unitRecoil = new Map(); // uid -> { amt, age }
     this._unitHitFeedback = new Map(); // uid -> { age, durationMs, flashMs, dirX, dirZ, strength }
     this._unitSelectPulse = new Map(); // uid -> { age, durationMs, kind } elastic select/order pulse
+    this._unitActionAnims = new Map(); // uid -> { kind, elapsed, duration, activeIdx, upAim } crisp soldier action poses (0 anchor drift)
+    this._soldierActionTmp = { kind: '', p: 0, activeIdx: 0, upAim: false }; // Reusable scratch (0 render() GC)
+    this._frameCounter = 0;
+    this._actionTimingTelemetry = {
+      lastActionKind: null,
+      lastSpawnFrame: -1,
+      lastRenderFrame: -1,
+      lastSpawnLagFrames: 0,
+      lastProjectileDurationMs: 0,
+      lastImpactDelayMs: 0,
+      lastAscending: false,
+      lastRenderedFxFrames: 0,
+      lastHadActionAnim: false,
+      count: 0
+    };
+    // Living street background inhabitants (stray dogs/cats + peripheral doorway civilians): strictly visual, 0 raycast, 0 GC!
+    this._streetLife = [];
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    this._streetLifeMat = new Float32Array(16);
+    this._streetLifeMvp = new Float32Array(16);
+    // «Эхо переулка» pre-allocated 4-slot corner acoustic bearing pool (0 GC in render(), zero enemy X-ray!)
+    this._alleyEchoes = Array.from({ length: 4 }, () => ({
+      active: false,
+      cornerWx: 0,
+      cornerWy: 0,
+      cornerWz: 0,
+      dirX: 1,
+      dirZ: 0,
+      elapsed: 0,
+      duration: 900,
+      enemyX: -1,
+      enemyY: -1,
+      distTiles: 1,
+      pan: 0
+    }));
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings = []; // Expanding/contracting tactical rings on select / move / attack (zero VBO rebuild)
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -659,6 +697,57 @@ export class Renderer3D {
     const rBrick = new MeshBuilder3D();
     rBrick.addBeveledBox(0, 0, 0, 0.22, 0.09, 0.12, [0.68, 0.30, 0.22], 0.012, { spec: 0.18, heat: 0.55 });
     this.cache.upload('prim:roof_brick', rBrick.build());
+
+    // Living street organic low-poly primitives (reuse PBR shader: 0 new shaders, 0 new samplers!)
+    const dogMb = new MeshBuilder3D();
+    const dogCol = [0.68, 0.58, 0.44];
+    const dogDark = [0.42, 0.34, 0.26];
+    dogMb.addSmoothEllipsoid(0.0, 0.21, 0.0, 0.20, 0.095, 0.082, dogCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.55 });
+    dogMb.addSmoothEllipsoid(0.18, 0.29, 0.0, 0.088, 0.075, 0.068, dogCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.58 });
+    dogMb.addSmoothEllipsoid(0.26, 0.27, 0.0, 0.065, 0.038, 0.036, dogDark, { rings: 3, segs: 6, spec: 0.08 });
+    dogMb.addBox(0.16, 0.36, -0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
+    dogMb.addBox(0.16, 0.36, 0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
+    dogMb.addBox(-0.22, 0.27, 0.0, 0.13, 0.028, 0.026, dogDark, { rotZ: -0.58 });
+    for (const lx of [0.11, -0.12]) {
+      for (const lz of [-0.048, 0.048]) {
+        dogMb.addCylinder(lx, 0.09, lz, 0.022, 0.018, 0.18, 'y', 5, dogDark);
+      }
+    }
+    this.cache.upload('prim:street_dog', dogMb.build());
+
+    const catMb = new MeshBuilder3D();
+    const catCol = [0.74, 0.68, 0.62];
+    const catEar = [0.56, 0.48, 0.44];
+    catMb.addSmoothEllipsoid(0.0, 0.135, 0.0, 0.135, 0.062, 0.054, catCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.52 });
+    catMb.addSmoothEllipsoid(0.13, 0.19, 0.0, 0.056, 0.052, 0.048, catCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.55 });
+    catMb.addBox(0.12, 0.245, -0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
+    catMb.addBox(0.12, 0.245, 0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
+    catMb.addBox(-0.14, 0.22, 0.0, 0.022, 0.14, 0.020, catCol, { rotZ: 0.42 });
+    for (const lx of [0.075, -0.075]) {
+      for (const lz of [-0.032, 0.032]) {
+        catMb.addCylinder(lx, 0.058, lz, 0.014, 0.012, 0.115, 'y', 5, catEar);
+      }
+    }
+    this.cache.upload('prim:street_cat', catMb.build());
+
+    const civMb = new MeshBuilder3D();
+    const coatCol = [0.46, 0.49, 0.54];
+    const pantsCol = [0.22, 0.24, 0.27];
+    const skinCol = [0.76, 0.63, 0.54];
+    const scarfCol = [0.58, 0.36, 0.30];
+    // Civilian legs & dark boots
+    civMb.addCylinder(0.0, 0.17, -0.055, 0.042, 0.036, 0.34, 'y', 6, pantsCol);
+    civMb.addCylinder(0.0, 0.17, 0.055, 0.042, 0.036, 0.34, 'y', 6, pantsCol);
+    // Warm everyday parka/coat torso + shoulders (distinct from armored soldiers!)
+    civMb.addSmoothEllipsoid(0.0, 0.48, 0.0, 0.115, 0.195, 0.135, coatCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.64 });
+    civMb.addSmoothEllipsoid(0.0, 0.66, 0.0, 0.088, 0.045, 0.092, scarfCol, { rings: 4, segs: 7, spec: 0.05 });
+    // Arms relaxed at sides (no weapon!)
+    civMb.addCylinder(0.01, 0.45, -0.145, 0.034, 0.028, 0.25, 'y', 6, coatCol);
+    civMb.addCylinder(0.01, 0.45, 0.145, 0.034, 0.028, 0.25, 'y', 6, coatCol);
+    // Head + soft wool knit cap
+    civMb.addSmoothEllipsoid(0.01, 0.755, 0.0, 0.072, 0.082, 0.070, skinCol, { rings: 5, segs: 8, spec: 0.08, heat: 0.72 });
+    civMb.addSmoothEllipsoid(0.00, 0.805, 0.0, 0.076, 0.052, 0.074, [0.30, 0.32, 0.36], { rings: 4, segs: 7, spec: 0.05 });
+    this.cache.upload('prim:street_civilian', civMb.build());
   }
 
   getBufferCount() {
@@ -701,6 +790,17 @@ export class Renderer3D {
     this._unitRecoil.clear();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
+    this._unitActionAnims.clear();
+    this._streetLife.length = 0;
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    if (Array.isArray(this._alleyEchoes)) {
+      for (let ei = 0; ei < this._alleyEchoes.length; ei++) {
+        this._alleyEchoes[ei].active = false;
+      }
+    }
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._unitTurnCount = 0;
@@ -1397,6 +1497,7 @@ export class Renderer3D {
     let slewMs = 0;
     let recoilDurationMs = 0;
     let recoilKickTiles = 0;
+    const immediateLaunch = Boolean(meta.immediate || meta.skipProjectiles || this.isSquadCamActive());
     if (uid != null && fromX != null && toX != null) {
       const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
       const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(meta.spriteType);
@@ -1417,8 +1518,10 @@ export class Renderer3D {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (Math.abs(diff) > 0.08) {
-          const slewDurMs = Math.round(clamp(250 + (Math.abs(diff) / Math.PI) * 35, 250, 285));
-          slewMs = slewDurMs;
+          const slewDurMs = immediateLaunch
+            ? Math.round(clamp(70 + (Math.abs(diff) / Math.PI) * 30, 70, 100))
+            : Math.round(clamp(250 + (Math.abs(diff) / Math.PI) * 35, 250, 285));
+          slewMs = immediateLaunch ? 0 : slewDurMs;
           this._unitTurretSlew.set(uid, {
             fromYaw: curYaw,
             toYaw: targetYaw,
@@ -1432,7 +1535,7 @@ export class Renderer3D {
           this._unitTurretSlew.delete(uid);
         }
       } else {
-        // Non-turreted units (infantry, assault, ATGM, mortar, sniper, etc.): visible hull/squad turn over 250-285ms
+        // Non-turreted units (infantry, assault, ATGM, mortar, sniper): immediate aim in SquadCam/action mode (0 pre-fire stall!)
         const activeHull = this._unitHullSlew.get(uid);
         const curHullYaw = activeHull
           ? (activeHull.curYaw ?? activeHull.fromYaw)
@@ -1444,7 +1547,7 @@ export class Renderer3D {
         let hDiff = targetYaw - curHullYaw;
         while (hDiff > Math.PI) hDiff -= Math.PI * 2;
         while (hDiff < -Math.PI) hDiff += Math.PI * 2;
-        if (Math.abs(hDiff) > 0.08) {
+        if (Math.abs(hDiff) > 0.08 && !immediateLaunch) {
           const hullSlewMs = Math.round(clamp(250 + (Math.abs(hDiff) / Math.PI) * 35, 250, 285));
           slewMs = hullSlewMs;
           this._unitHullSlew.set(uid, {
@@ -1481,14 +1584,15 @@ export class Renderer3D {
       });
     }
     let primaryFlightMs = 0;
-    if (fromX != null && toX != null) {
+    if (fromX != null && toX != null && !meta.skipProjectiles) {
       const isMrl = meta.spriteType === 'mrl';
       const isAtgm = meta.spriteType === 'atg' || meta.spriteType === 'atgm';
       const isAutocannon = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'aa' || meta.spriteType === 'hel';
       const isSmallArms = meta.spriteType === 'inf' || meta.spriteType === 'ass' || meta.spriteType === 'par' || meta.spriteType === 'eng';
       const isHeavy = meta.spriteType === 'tnk' || meta.spriteType === 'art' || isMrl || meta.warhead === 'he_area';
       const isTankCannon = meta.spriteType === 'tnk' || Boolean(meta.isTankCannon);
-      const kind = isAtgm
+      const isManpadsShot = Boolean(meta.targetIsAir && (isAtgm || meta.spriteType === 'aa' || meta.spriteType === 'tec'));
+      const kind = (isAtgm || isManpadsShot)
         ? 'atgm_missile'
         : meta.warhead === 'he_area' || meta.spriteType === 'mor' || isMrl
           ? 'arc_shell'
@@ -1500,32 +1604,40 @@ export class Renderer3D {
         ? Math.round(clamp(560 + tileDist * 30, 560, 820))
         : kind === 'fpv_dive'
           ? 2450
-          : kind === 'atgm_missile'
-            ? Math.round(clamp(360 + tileDist * 26, 360, 540))
-            : Math.round(clamp(140 + tileDist * 14, 140, 220));
+          : isManpadsShot
+            ? Math.round(clamp(235 + tileDist * 14, 235, 320))
+            : kind === 'atgm_missile'
+              ? Math.round(clamp(280 + tileDist * 20, 280, 440))
+              : Math.round(clamp(130 + tileDist * 12, 130, 200));
       primaryFlightMs = meta.flightDurationMs || defaultFlightMs;
+      if (isSmallArms && uid != null) {
+        this.triggerUnitActionAnim(uid, 'burst', fromX, fromY, toX, toY, 220, { activeIdx: 0 });
+      } else if ((isAtgm || isManpadsShot) && uid != null) {
+        this.triggerUnitActionAnim(uid, 'launch', fromX, fromY, toX, toY, 260, { activeIdx: 0, upAim: isManpadsShot });
+      }
       if (kind !== 'fpv_dive') {
         const flashCount = isSmallArms ? 3 : isAutocannon ? 2 : 1;
         for (let f = 0; f < flashCount; f++) {
-          this._fx3d.push({
+          this._pushFx3d({
             kind: 'muzzle_flash',
             fromX: fromX + (f - (flashCount - 1) * 0.5) * 0.16,
             fromY: fromY + (f % 2 === 0 ? -0.10 : 0.10),
             toX,
             toY,
-            heavy: isHeavy || isAutocannon,
+            heavy: isHeavy || isAutocannon || isAtgm || isManpadsShot,
             isTankCannon,
             spawnedVfx: false,
-            elapsed: -slewMs - f * 64,
+            elapsed: -slewMs - f * 52,
             duration: isHeavy ? 220 : 185
           });
         }
       }
       const salvoCount = isMrl ? 4 : isAutocannon ? 5 : isSmallArms ? 4 : 1;
-      const salvoDelay = isMrl ? 115 : isAutocannon ? 55 : isSmallArms ? 62 : 75;
+      const salvoDelay = isMrl ? 115 : isAutocannon ? 46 : isSmallArms ? 44 : 75;
       for (let s = 0; s < salvoCount; s++) {
-        this._fx3d.push({
+        this._pushFx3d({
           kind,
+          assaultSubMode: isManpadsShot ? 'manpads_missile' : (isAtgm ? 'rpg_rocket' : undefined),
           fromX,
           fromY,
           toX,
@@ -1536,11 +1648,17 @@ export class Renderer3D {
           isTankCannon,
           isCannon: isHeavy || isAutocannon,
           salvoIdx: s,
+          customArcH: isManpadsShot ? 0.65 : undefined,
+          endOffY: isManpadsShot ? 1.55 : (meta.targetIsAir ? 1.25 : 0),
+          ascending: isManpadsShot,
+          spawnFrame: this._frameCounter,
           trailAccum: 0,
           elapsed: -slewMs - s * salvoDelay,
           duration: primaryFlightMs
         });
       }
+      const [fxW, , fzW] = tileToWorld3D(fromX, fromY, 0);
+      this.notifyStreetDisturbance(fxW, fzW, isHeavy ? 11.5 : 8.5, 'fire');
     }
     this._lastFireTiming = {
       uid,
@@ -1559,12 +1677,14 @@ export class Renderer3D {
     const sc = Math.max(0.6, Number(scale) || 1.0);
     const jx = Number.isFinite(opts?.jitterX) ? opts.jitterX : 0;
     const jz = Number.isFinite(opts?.jitterZ) ? opts.jitterZ : 0;
-    this._fx3d.push({
+    const yLift = Number.isFinite(opts?.yLift) ? opts.yLift : 0;
+    this._pushFx3d({
       kind: 'explosion',
       gx,
       gy,
       jx,
       jz,
+      yLift,
       scale: sc,
       turretCookoff,
       elapsed: -dMs,
@@ -1574,7 +1694,8 @@ export class Renderer3D {
     const [wx0, wy0, wz0] = tileToWorld3D(gx, gy, elev);
     const wx = wx0 + jx;
     const wz = wz0 + jz;
-    const wy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0;
+    const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0) + yLift;
+    this.notifyStreetDisturbance(wx, wz, 11.0 * Math.min(1.5, sc), 'explosion');
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
 
     // Block 5: Short (~220ms) dynamic blast illumination flash on ground & nearby units (0 new shaders)
@@ -2494,20 +2615,31 @@ export class Renderer3D {
   _restoreSavedTacticalCamera(saved) {
     if (!saved || !this.camera) return;
     const cam = this.camera;
-    cam.targetX = saved.targetX;
-    cam.targetY = saved.targetY;
-    cam.targetZ = saved.targetZ;
-    cam.goalX = saved.goalX;
-    cam.goalY = saved.goalY;
-    cam.goalZ = saved.goalZ;
-    cam.yaw = saved.yaw;
-    cam.pitch = saved.pitch;
-    cam.distance = saved.distance;
-    cam.goalYaw = saved.goalYaw;
-    cam.goalPitch = saved.goalPitch;
-    cam.goalDistance = saved.goalDistance;
+    // Preserve player mouse-wheel zoom applied during the 300ms SquadCam exit transition (zero zoom snap-back!)
+    const userZoomedDuringExit =
+      Number.isFinite(cam.userCameraDistance) &&
+      cam.userCameraDistance !== saved.userCameraDistance;
+    const preservedDist = userZoomedDuringExit ? cam.userCameraDistance : null;
+
+    cam.targetX = Number.isFinite(saved.targetX) ? saved.targetX : cam.targetX;
+    cam.targetY = Number.isFinite(saved.targetY) ? saved.targetY : cam.targetY;
+    cam.targetZ = Number.isFinite(saved.targetZ) ? saved.targetZ : cam.targetZ;
+    cam.goalX = Number.isFinite(saved.goalX) ? saved.goalX : cam.targetX;
+    cam.goalY = Number.isFinite(saved.goalY) ? saved.goalY : cam.targetY;
+    cam.goalZ = Number.isFinite(saved.goalZ) ? saved.goalZ : cam.targetZ;
+    cam.yaw = Number.isFinite(saved.yaw) ? saved.yaw : cam.yaw;
+    cam.pitch = Number.isFinite(saved.pitch) ? saved.pitch : cam.pitch;
+    cam.distance = Number.isFinite(saved.distance) ? saved.distance : cam.distance;
+    cam.goalYaw = Number.isFinite(saved.goalYaw) ? saved.goalYaw : cam.yaw;
+    cam.goalPitch = Number.isFinite(saved.goalPitch) ? saved.goalPitch : cam.pitch;
+    cam.goalDistance = Number.isFinite(saved.goalDistance) ? saved.goalDistance : cam.distance;
     cam.userCameraDistance = saved.userCameraDistance;
-    cam.fovDeg = saved.fovDeg;
+    if (preservedDist != null) {
+      cam.setUserCameraDistance(preservedDist);
+      cam.distance = cam.goalDistance;
+      cam.pitch = cam.goalPitch;
+    }
+    cam.fovDeg = Number.isFinite(saved.fovDeg) ? saved.fovDeg : (cam.fovDeg || 42);
     cam.velX = 0;
     cam.velY = 0;
     cam.velZ = 0;
@@ -2564,12 +2696,13 @@ export class Renderer3D {
     sc.phase = 'exiting';
     sc.elapsedMs = 0;
     sc.transitionMs = 300;
-    sc.fromEyeX = sc.curEyeX;
-    sc.fromEyeY = sc.curEyeY;
-    sc.fromEyeZ = sc.curEyeZ;
-    sc.fromLookX = sc.curLookX;
-    sc.fromLookY = sc.curLookY;
-    sc.fromLookZ = sc.curLookZ;
+    const fallbackEye = this.camera?.eyePos || [0, 10, 10];
+    sc.fromEyeX = Number.isFinite(sc.curEyeX) ? sc.curEyeX : fallbackEye[0];
+    sc.fromEyeY = Number.isFinite(sc.curEyeY) ? sc.curEyeY : fallbackEye[1];
+    sc.fromEyeZ = Number.isFinite(sc.curEyeZ) ? sc.curEyeZ : fallbackEye[2];
+    sc.fromLookX = Number.isFinite(sc.curLookX) ? sc.curLookX : (this.camera?.targetX || 0);
+    sc.fromLookY = Number.isFinite(sc.curLookY) ? sc.curLookY : (this.camera?.targetY || 0);
+    sc.fromLookZ = Number.isFinite(sc.curLookZ) ? sc.curLookZ : (this.camera?.targetZ || 0);
     return true;
   }
 
@@ -3757,6 +3890,17 @@ export class Renderer3D {
     this._unitRecoil.clear();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
+    this._unitActionAnims.clear();
+    this._streetLife.length = 0;
+    this._streetLifeSig = '';
+    this._streetLifeDisturbCount = 0;
+    if (Array.isArray(this._alleyEchoes)) {
+      for (let ei = 0; ei < this._alleyEchoes.length; ei++) {
+        this._alleyEchoes[ei].active = false;
+      }
+    }
+    this._alleyEchoTotal = 0;
+    this._lastAlleyEcho = null;
     this._orderRings.length = 0;
     this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
     this._pendingHitFeedbacks.length = 0;
@@ -3938,20 +4082,67 @@ export class Renderer3D {
 
     const prevCount = this._lastIncomingFireMeta?.count || 0;
     this._lastIncomingFireMeta = { fromX, fromY, toX, toY, directLos: true, heavy, count: prevCount + 1 };
+    this.notifyStreetDisturbance(tx0, tz0, heavy ? 11.0 : 9.0, 'fire');
     return { ok: true, directLos: true, rounds, shakeApplied };
   }
 
-  spawnAssaultWeaponFx3D(state, mode, fromX, fromY, toX, toY) {
-    if (!state || !this.available) return;
+  triggerUnitActionAnim(uid, kind, fromX, fromY, toX, toY, durationMs = 260, opts = null) {
+    if (uid == null || !kind) return false;
+    if (fromX != null && toX != null && (toX !== fromX || toY !== fromY)) {
+      const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
+      this._unitHullSlew.delete(uid);
+      this._unitFacingYaw.set(uid, targetYaw);
+      this._unitAimYaw.set(uid, targetYaw);
+    }
+    const activeIdx = Number.isFinite(opts?.activeIdx) ? opts.activeIdx : 0;
+    this._unitActionAnims.set(uid, {
+      kind,
+      elapsed: 0,
+      duration: Math.max(90, Math.round(Number(durationMs) || 260)),
+      activeIdx,
+      upAim: Boolean(opts?.upAim)
+    });
+    return true;
+  }
+
+  getActionTimingStats() {
+    const t = this._actionTimingTelemetry;
+    let activeProjectiles = 0;
+    for (let i = 0; i < this._fx3d.length; i++) {
+      const f = this._fx3d[i];
+      if (!f) continue;
+      if (f.kind === 'tracer' || f.kind === 'atgm_missile' || f.kind === 'arc_shell') {
+        activeProjectiles++;
+      }
+    }
+    return {
+      ...t,
+      frameCounter: this._frameCounter,
+      activeProjectiles,
+      activeActionAnims: this._unitActionAnims.size,
+      smokeCount: this.vfx?.getDenseCombatStats?.()?.smokeCount ?? 0,
+      maxSmoke: this.vfx?.getDenseCombatStats?.()?.maxSmoke ?? 96
+    };
+  }
+
+  spawnAssaultWeaponFx3D(state, mode, fromX, fromY, toX, toY, opts = null) {
+    if (!state || !this.available) return null;
     const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
     const [tx0, ty0, tz0] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
-    const sy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0) + 0.78;
-    const ty = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0) + 0.42;
+    const syGround = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0;
+    const tyGround = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx0, tz0) : ty0;
+    const sy = syGround + 0.72;
+    const ty = tyGround + 0.44;
     const dx = tx0 - sx0;
     const dz = tz0 - sz0;
     const len = Math.hypot(dx, dz) || 1;
     const nx = dx / len;
     const nz = dz / len;
+    const rightX = -nz;
+    const rightZ = nx;
+    const shooterUid = opts?.attackerUid != null
+      ? opts.attackerUid
+      : ((state.units || []).find((u) => u && u.alive && u.x === Math.round(fromX) && u.y === Math.round(fromY))?.uid ?? null);
     const prevCount = this._lastAssaultFxMeta?.count || 0;
     this._lastAssaultFxMeta = { mode, fromX, fromY, toX, toY, count: prevCount + 1 };
 
@@ -3959,18 +4150,27 @@ export class Renderer3D {
       this._pushBlastFlash(wx, wy, wz, radius, strength, durationMs);
     };
 
+    let impactDelayMs = 115;
+    let durationMs = 140;
+    let ascending = false;
+    let hadActionAnim = false;
+
     if (mode === 'mg') {
-      // Rhythmic triple muzzle flash synced to a tight 6-round directional burst (crisp from 2.14m eye level!)
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.46, sy, sz0 + nz * 0.46, nx, -0.04, nz, true);
-      pushFlashLight(sx0 + nx * 0.48, sy + 0.14, sz0 + nz * 0.48, 5.4, 1.55, 115);
+      // Immediate soldier LMG burst recoil + rhythmic triple muzzle flash synced to 6-round flat tracer burst
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 220, { activeIdx: 1 });
+      const muzX = sx0 + nx * 0.42 - rightX * 0.14;
+      const muzY = syGround + 0.62;
+      const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
+      this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.03, nz, true);
+      pushFlashLight(muzX + nx * 0.08, muzY + 0.14, muzZ + nz * 0.08, 5.4, 1.55, 110);
       this._pushPendingMuzzleBurst({
         kind: 'muzzle',
-        delayMs: 68,
-        x: sx0 + nx * 0.46,
-        y: sy,
-        z: sz0 + nz * 0.46,
+        delayMs: 56,
+        x: muzX,
+        y: muzY,
+        z: muzZ,
         nx,
-        ny: -0.04,
+        ny: -0.03,
         nz,
         heavy: true,
         flashRadius: 4.8,
@@ -3978,18 +4178,19 @@ export class Renderer3D {
       });
       this._pushPendingMuzzleBurst({
         kind: 'muzzle',
-        delayMs: 136,
-        x: sx0 + nx * 0.46,
-        y: sy,
-        z: sz0 + nz * 0.46,
+        delayMs: 112,
+        x: muzX,
+        y: muzY,
+        z: muzZ,
         nx,
-        ny: -0.03,
+        ny: -0.02,
         nz,
         heavy: false,
         flashRadius: 4.2,
         flashStrength: 1.15
       });
-      // Dense 6-round staggered tracer stream with tight flat trajectory & realistic barrel cadence
+      durationMs = 128;
+      impactDelayMs = 112;
       for (let i = 0; i < 6; i++) {
         this._pushFx3d({
           kind: 'tracer',
@@ -3998,37 +4199,44 @@ export class Renderer3D {
           fromY,
           toX,
           toY,
-          salvoIdx: 1 + (i % 2 === 0 ? -0.32 : 0.32) + (i - 2.5) * 0.18,
-          customArcH: 0.09,
-          elapsed: -i * 34,
-          duration: 148
+          startOffX: nx * 0.40 - rightX * 0.14,
+          startOffY: 0.62,
+          startOffZ: nz * 0.40 - rightZ * 0.14,
+          endOffY: 0.42,
+          salvoIdx: 1 + (i % 2 === 0 ? -0.26 : 0.26) + (i - 2.5) * 0.15,
+          customArcH: 0.07,
+          spawnFrame: this._frameCounter,
+          elapsed: -i * 26,
+          duration: durationMs
         });
       }
-      // Dual ricochet spark & brick-dust bursts at target point synced to early & late tracers
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
-        delayMs: 112,
+        delayMs: impactDelayMs,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 0.98,
+        scale: 1.0,
         heavy: false,
         flashRadius: 4.9,
         flashStrength: 1.4
       });
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
-        delayMs: 184,
+        delayMs: impactDelayMs + 68,
         x: tx0 + nz * 0.16,
         y: ty + 0.06,
         z: tz0 - nx * 0.16,
-        scale: 0.82,
+        scale: 0.84,
         heavy: false,
         flashRadius: 3.8,
         flashStrength: 1.05
       });
     } else if (mode === 'grenade') {
-      // Clear parabolic throw arc (strictly during flight, zero arrows before throw!)
+      // Immediate grenadier wind-up/throw pose + unbroken 3D frag grenade parabola directly from soldier's hand
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      durationMs = 240;
+      impactDelayMs = 240;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
@@ -4036,79 +4244,145 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
+        startOffX: nx * 0.26 + rightX * 0.18,
+        startOffY: 0.74,
+        startOffZ: nz * 0.26 + rightZ * 0.18,
+        endOffY: 0.16,
         salvoIdx: 1,
-        customArcH: 1.65,
+        customArcH: 1.68,
+        spawnFrame: this._frameCounter,
         elapsed: 0,
-        duration: 235
+        duration: durationMs
       });
-      // Dense fragmentation blast + incandescent sparks + short lingering dust/smoke cloud on detonation
-      this.spawnExplosion3D(toX, toY, 1.24, false, 225);
+      this.spawnExplosion3D(toX, toY, 1.26, false, impactDelayMs);
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
-        delayMs: 225,
+        delayMs: impactDelayMs,
         x: tx0,
         y: ty,
         z: tz0,
-        scale: 1.38,
+        scale: 1.42,
         heavy: true,
         flashRadius: 7.8,
         flashStrength: 2.25
       });
       this._pushPendingMuzzleBurst({
         kind: 'blast_plume',
-        delayMs: 245,
+        delayMs: impactDelayMs + 12,
         x: tx0,
-        y: ty - 0.14,
+        y: tyGround + 0.16,
         z: tz0,
-        scale: 1.08,
+        scale: 1.12,
         heavy: false
       });
-    } else if (mode === 'rpg') {
-      // Heavy launcher flash + pronounced rear backblast exhaust & dust cone behind shooter
-      this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.48, sy + 0.06, sz0 + nz * 0.48, nx, -0.02, nz, true);
-      this.vfx?.spawnDieselExhaust?.(sx0 - nx * 0.48, sy + 0.04, sz0 - nz * 0.48, -nx * 1.25, -nz * 1.25);
-      this.vfx?.spawnStreetRicochetDust?.(sx0 - nx * 0.62, sy - 0.25, sz0 - nz * 0.62);
-      pushFlashLight(sx0 + nx * 0.45, sy + 0.20, sz0 + nz * 0.45, 6.8, 2.05, 135);
-      // Fast 3D rocket projectile with dense trailing white-grey smoke cord
+    } else if (mode === 'smoke') {
+      // Immediate soldier throw pose + unbroken 3D smoke canister parabola directly from hand -> rapid dense smoke bloom
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      durationMs = 240;
+      impactDelayMs = 240;
       this._pushFx3d({
-        kind: 'atgm_missile',
-        assaultSubMode: 'rpg_rocket',
+        kind: 'tracer',
+        assaultSubMode: 'smoke_lob',
         fromX,
         fromY,
         toX,
         toY,
+        startOffX: nx * 0.26 + rightX * 0.18,
+        startOffY: 0.74,
+        startOffZ: nz * 0.26 + rightZ * 0.18,
+        endOffY: 0.14,
         salvoIdx: 1,
-        customArcH: 0.22,
+        customArcH: 1.54,
+        spawnFrame: this._frameCounter,
         elapsed: 0,
-        duration: 205
+        duration: durationMs
       });
-      // Amplified shaped-charge blast + heavy sparks + lingering tactical dust/smoke plume
-      this.spawnExplosion3D(toX, toY, 1.64, false, 195);
+      this._pushPendingMuzzleBurst({
+        kind: 'smoke_cloud',
+        delayMs: impactDelayMs,
+        x: tx0,
+        y: tyGround + 0.08,
+        z: tz0,
+        scale: 1.16,
+        flashRadius: 3.6,
+        flashStrength: 0.85
+      });
+      this._pushPendingMuzzleBurst({
+        kind: 'smoke_cloud',
+        delayMs: impactDelayMs + 105,
+        x: tx0 + rightX * 0.22,
+        y: tyGround + 0.10,
+        z: tz0 + rightZ * 0.22,
+        scale: 1.02
+      });
+    } else if (mode === 'rpg' || mode === 'manpads') {
+      // Crisp shoulder-origin launch + bright launch flash + pronounced rear backblast exhaust + continuous rocket smoke trail
+      const isManpads = mode === 'manpads' || Boolean(opts?.targetIsAir);
+      ascending = isManpads;
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, isManpads ? 280 : 250, {
+        activeIdx: 2,
+        upAim: isManpads
+      });
+      const shX = sx0 + nx * 0.34 + rightX * 0.16;
+      const shY = syGround + (isManpads ? 0.84 : 0.78);
+      const shZ = sz0 + nz * 0.34 + rightZ * 0.16;
+      const backX = sx0 - nx * 0.42 + rightX * 0.12;
+      const backY = shY - 0.04;
+      const backZ = sz0 - nz * 0.42 + rightZ * 0.12;
+      this.vfx?.spawnMuzzleFlash?.(shX + nx * 0.12, shY, shZ + nz * 0.12, nx, isManpads ? 0.32 : -0.02, nz, true);
+      this.vfx?.spawnBackblastCone?.(backX, backY, backZ, -nx, -nz, isManpads ? 1.18 : 1.12);
+      this.vfx?.spawnDieselExhaust?.(backX - nx * 0.12, backY, backZ - nz * 0.12, -nx * 1.35, -nz * 1.35);
+      this.vfx?.spawnStreetRicochetDust?.(backX - nx * 0.26, syGround + 0.12, backZ - nz * 0.26);
+      pushFlashLight(shX + nx * 0.14, shY + 0.14, shZ + nz * 0.14, 7.2, 2.2, 135);
+      durationMs = isManpads ? 255 : 205;
+      impactDelayMs = durationMs;
+      const airLift = isManpads
+        ? (opts?.targetTypeId === 'hel' ? 1.55 : opts?.targetTypeId === 'crm' || opts?.targetTypeId === 'bal' ? 2.15 : 1.35)
+        : 0.44;
+      this._pushFx3d({
+        kind: 'atgm_missile',
+        assaultSubMode: isManpads ? 'manpads_missile' : 'rpg_rocket',
+        fromX,
+        fromY,
+        toX,
+        toY,
+        startOffX: nx * 0.34 + rightX * 0.16,
+        startOffY: isManpads ? 0.84 : 0.78,
+        startOffZ: nz * 0.34 + rightZ * 0.16,
+        endOffY: airLift,
+        ascending: isManpads,
+        salvoIdx: 1,
+        customArcH: isManpads ? 0.68 : 0.20,
+        spawnFrame: this._frameCounter,
+        elapsed: 0,
+        duration: durationMs
+      });
+      this.spawnExplosion3D(toX, toY, isManpads ? 1.48 : 1.64, false, impactDelayMs, isManpads ? { yLift: airLift } : null);
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
-        delayMs: 195,
+        delayMs: impactDelayMs,
         x: tx0,
-        y: ty,
+        y: tyGround + airLift,
         z: tz0,
-        scale: 1.68,
+        scale: isManpads ? 1.56 : 1.68,
         heavy: true,
         flashRadius: 9.6,
         flashStrength: 2.8
       });
       this._pushPendingMuzzleBurst({
         kind: 'blast_plume',
-        delayMs: 215,
+        delayMs: impactDelayMs + 14,
         x: tx0,
-        y: ty - 0.14,
+        y: tyGround + (isManpads ? airLift * 0.88 : 0.20),
         z: tz0,
-        scale: 1.44,
+        scale: isManpads ? 1.24 : 1.44,
         heavy: true
       });
     } else if (mode === 'knife') {
-      // Crisp close-quarters blade slash ribbon + electric fiber-optic sever sparks at drone position!
-      this.vfx?.spawnDroneCutSparks?.(tx0, ty - 0.12, tz0);
-      this.vfx?.spawnStreetRicochetDust?.(tx0, ty + 0.16, tz0);
-      pushFlashLight(tx0, ty + 0.58, tz0, 4.6, 1.75, 125);
+      // Fast directional pointman lunge + gleaming steel crescent slash + electric fiber-optic sever sparks strictly at contact!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'lunge', fromX, fromY, toX, toY, 175, { activeIdx: 0 });
+      durationMs = 135;
+      impactDelayMs = 55;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'knife_slash',
@@ -4116,12 +4390,612 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
+        startOffX: nx * 0.24 + rightX * 0.14,
+        startOffY: 0.66,
+        startOffZ: nz * 0.24 + rightZ * 0.14,
+        endOffY: 0.74,
         salvoIdx: 1,
-        customArcH: 0.34,
+        customArcH: 0.36,
+        spawnFrame: this._frameCounter,
         elapsed: 0,
-        duration: 135
+        duration: durationMs
+      });
+      this._pushPendingMuzzleBurst({
+        kind: 'drone_cut_sparks',
+        delayMs: impactDelayMs,
+        x: tx0,
+        y: tyGround + 0.30,
+        z: tz0,
+        flashRadius: 4.8,
+        flashStrength: 1.85
       });
     }
+
+    this._actionTimingTelemetry.lastActionKind = mode;
+    this._actionTimingTelemetry.lastSpawnFrame = this._frameCounter;
+    this._actionTimingTelemetry.lastRenderFrame = -1;
+    this._actionTimingTelemetry.lastSpawnLagFrames = 0;
+    this._actionTimingTelemetry.lastProjectileDurationMs = durationMs;
+    this._actionTimingTelemetry.lastImpactDelayMs = impactDelayMs;
+    this._actionTimingTelemetry.lastAscending = ascending;
+    this._actionTimingTelemetry.lastRenderedFxFrames = 0;
+    this._actionTimingTelemetry.lastHadActionAnim = hadActionAnim;
+    this._actionTimingTelemetry.count++;
+    if (mode !== 'knife') {
+      this.notifyStreetDisturbance(sx0, sz0, mode === 'rpg' || mode === 'manpads' ? 11.5 : 9.5, 'fire');
+      this.notifyStreetDisturbance(tx0, tz0, mode === 'smoke' ? 8.0 : 10.5, mode === 'smoke' ? 'smoke' : 'explosion');
+    }
+
+    return { ok: true, mode, impactDelayMs, durationMs, ascending };
+  }
+
+  // ── Living Street (Stray Dogs/Cats & Doorway Civilians) — strictly visual, 0 raycast, 0 GC ──
+
+  _ensureStreetLife(state) {
+    if (!state || !state.grid || !state.width || !state.height) return;
+    const sig = `${state.scenarioId || 'sc'}:${state.width}x${state.height}:${this._buildings.length}`;
+    if (sig === this._streetLifeSig && this._streetLife.length > 0) return;
+    this._streetLifeSig = sig;
+    this._streetLife.length = 0;
+
+    const W = state.width;
+    const H = state.height;
+    const grid = state.grid;
+    const units = state.units || [];
+    const isBuildingType = (t) => t === 'building' || t === 'urban_block';
+    const isWalkableAlley = (gx, gy) => {
+      if (gx < 1 || gx >= W - 1 || gy < 1 || gy >= H - 1) return false;
+      const t = grid[gy]?.[gx]?.type;
+      return t === 'road' || t === 'grass' || t === 'ruins' || t === 'crater';
+    };
+    const isNearUnitStart = (gx, gy, minCheb = 1) => {
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u || !u.alive) continue;
+        if (Math.max(Math.abs(u.x - gx), Math.abs(u.y - gy)) <= minCheb) return true;
+      }
+      return false;
+    };
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+    // 1. Collect wall-hugging empty alley tiles for 4-5 stray dogs & cats (prefer >=2 tiles away from initial combat units!)
+    const animalCands = [];
+    for (let pass = 0; pass < 2 && animalCands.length < 5; pass++) {
+      const minUnitCheb = pass === 0 ? 2 : 1;
+      for (let gy = 1; gy < H - 1; gy++) {
+        for (let gx = 1; gx < W - 1; gx++) {
+          if (!isWalkableAlley(gx, gy) || isNearUnitStart(gx, gy, minUnitCheb)) continue;
+          if (pass === 1 && animalCands.some((c) => c.gx === gx && c.gy === gy)) continue;
+          let wallDir = null;
+          let nextAlley = null;
+          for (let d = 0; d < 4; d++) {
+            const nx = gx + dirs[d][0];
+            const ny = gy + dirs[d][1];
+            const nt = grid[ny]?.[nx]?.type;
+            if (!wallDir && (isBuildingType(nt) || nt === 'ruins')) {
+              wallDir = dirs[d];
+            }
+            if (!nextAlley && isWalkableAlley(nx, ny) && !isNearUnitStart(nx, ny, minUnitCheb)) {
+              nextAlley = [nx, ny];
+            }
+          }
+          if (wallDir && nextAlley) {
+            animalCands.push({ gx, gy, wallDir, nextAlley });
+          }
+        }
+      }
+    }
+    // Fallback open tiles for non-urban rural maps
+    if (animalCands.length < 3) {
+      for (let gy = 2; gy < H - 2; gy += 2) {
+        for (let gx = 2; gx < W - 2; gx += 3) {
+          if (isWalkableAlley(gx, gy) && isWalkableAlley(gx + 1, gy) && !isNearUnitStart(gx, gy, 1)) {
+            animalCands.push({ gx, gy, wallDir: [0, -1], nextAlley: [gx + 1, gy] });
+          }
+        }
+      }
+    }
+
+    const wantAnimals = this._buildings.length >= 4 ? 5 : 3;
+    const animalStep = Math.max(1, Math.floor(animalCands.length / Math.max(1, wantAnimals)));
+    const animalTints = [
+      [0.86, 0.72, 0.56],
+      [0.44, 0.42, 0.40],
+      [0.92, 0.64, 0.38],
+      [0.72, 0.70, 0.68],
+      [0.64, 0.52, 0.40]
+    ];
+    for (let ai = 0; ai < wantAnimals && animalCands.length > 0; ai++) {
+      const pick = animalCands[(ai * animalStep + ai) % animalCands.length];
+      const isDog = ai % 2 === 0;
+      const [ax0, ay0, az0] = tileToWorld3D(pick.gx, pick.gy, getElevation(state, pick.gx, pick.gy));
+      const [bx0, , bz0] = tileToWorld3D(pick.nextAlley[0], pick.nextAlley[1], getElevation(state, pick.nextAlley[0], pick.nextAlley[1]));
+      // Hug the wall edge subtly so animals stay natural and clear of street center
+      const hugX = pick.wallDir[0] * 0.44;
+      const hugZ = pick.wallDir[1] * 0.44;
+      const ax = ax0 + hugX;
+      const az = az0 + hugZ;
+      const bx = bx0 + hugX * 0.65;
+      const bz = bz0 + hugZ * 0.65;
+      // Corner / archway refuge tucked behind the nearest wall tile
+      const hideX = ax0 + pick.wallDir[0] * 1.18 - pick.wallDir[1] * 0.62;
+      const hideZ = az0 + pick.wallDir[1] * 1.18 + pick.wallDir[0] * 0.62;
+      const tCol = animalTints[ai % animalTints.length];
+      this._streetLife.push({
+        id: `animal_${ai}`,
+        category: 'animal',
+        species: isDog ? 'dog' : 'cat',
+        meshKey: isDog ? 'prim:street_dog' : 'prim:street_cat',
+        gx: pick.gx,
+        gy: pick.gy,
+        x: ax,
+        y: ay0,
+        z: az,
+        ax,
+        az,
+        bx,
+        bz,
+        hideX,
+        hideZ,
+        targetX: bx,
+        targetZ: bz,
+        yaw: Math.atan2(-(bz - az), bx - ax),
+        state: 'roam', // 'roam' | 'pause' | 'flee' | 'hidden'
+        timerSec: 1.2 + (ai % 3) * 0.9,
+        speed: isDog ? 0.82 : 0.66,
+        fleeSpeed: isDog ? 3.15 : 2.75,
+        scale: isDog ? 0.92 : 0.88,
+        visScale: 1.0,
+        phase: ai * 1.73,
+        tr: tCol[0],
+        tg: tCol[1],
+        tb: tCol[2]
+      });
+    }
+
+    // 2. Collect peripheral doorway alcoves for 2-4 civilians (2-pass: prefer >=2 tiles from units, fallback >=1)
+    const civCands = [];
+    for (let pass = 0; pass < 2 && civCands.length < 3; pass++) {
+      const minBldgCheb = pass === 0 ? 2 : 1;
+      const minDoorCheb = pass === 0 ? 2 : 0;
+      for (let bi = 0; bi < this._buildings.length; bi++) {
+        const b = this._buildings[bi];
+        if (!b) continue;
+        if (pass === 1 && civCands.some((c) => c.b.gx === b.gx && c.b.gy === b.gy)) continue;
+        // Prefer outer/peripheral buildings or enterable doorways
+        const edgeDist = Math.min(b.gx, b.gy, W - 1 - b.gx, H - 1 - b.gy);
+        const isPeriphery = edgeDist <= 4 || b.hasDoorway || b.isEnterable;
+        if (!isPeriphery) continue;
+        if (isNearUnitStart(b.gx, b.gy, minBldgCheb)) continue;
+        let doorDir = null;
+        for (let d = 0; d < 4; d++) {
+          const nx = b.gx + dirs[d][0];
+          const ny = b.gy + dirs[d][1];
+          if (isWalkableAlley(nx, ny) && !isNearUnitStart(nx, ny, minDoorCheb)) {
+            doorDir = dirs[d];
+            break;
+          }
+        }
+        if (doorDir) {
+          civCands.push({ b, doorDir, score: (pass === 0 ? 4 : 0) + (edgeDist <= 3 ? 2 : 0) + (b.hasDoorway ? 2 : 0) });
+        }
+      }
+    }
+    civCands.sort((a, b) => b.score - a.score);
+    const wantCivs = Math.min(civCands.length, this._buildings.length >= 6 ? 3 : 2);
+    const civTints = [
+      [0.72, 0.76, 0.82],
+      [0.78, 0.72, 0.66],
+      [0.64, 0.72, 0.68],
+      [0.76, 0.68, 0.72]
+    ];
+    for (let ci = 0; ci < wantCivs; ci++) {
+      const { b, doorDir } = civCands[ci];
+      // Stand/sit in shaded doorway recess hugging the outer facade
+      const ax = b.wx + doorDir[0] * 0.94 - doorDir[1] * 0.24;
+      const az = b.wz + doorDir[1] * 0.94 + doorDir[0] * 0.24;
+      const bx = b.wx + doorDir[0] * 0.94 + doorDir[1] * 0.34;
+      const bz = b.wz + doorDir[1] * 0.94 - doorDir[0] * 0.34;
+      // Indoor doorway sanctuary strictly inside the building footprint
+      const hideX = b.wx + doorDir[0] * 0.16;
+      const hideZ = b.wz + doorDir[1] * 0.16;
+      const cCol = civTints[ci % civTints.length];
+      this._streetLife.push({
+        id: `civ_${ci}`,
+        category: 'civilian',
+        species: 'civilian',
+        meshKey: 'prim:street_civilian',
+        gx: b.gx + doorDir[0],
+        gy: b.gy + doorDir[1],
+        x: ax,
+        y: b.wy,
+        z: az,
+        ax,
+        az,
+        bx,
+        bz,
+        hideX,
+        hideZ,
+        targetX: bx,
+        targetZ: bz,
+        yaw: Math.atan2(-doorDir[1], doorDir[0]),
+        state: 'idle_shade', // 'idle_shade' | 'short_step' | 'flee_indoors' | 'hidden'
+        timerSec: 2.6 + ci * 1.4,
+        speed: 0.42,
+        fleeSpeed: 1.95,
+        scale: 0.96,
+        visScale: 1.0,
+        phase: ci * 2.15,
+        tr: cCol[0],
+        tg: cCol[1],
+        tb: cCol[2]
+      });
+    }
+  }
+
+  notifyStreetDisturbance(wx, wz, radius = 9.5, kind = 'fire') {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz) || this._streetLife.length === 0) return 0;
+    this._streetLifeDisturbCount++;
+    const rAnimal = Math.max(4.5, Number(radius) || 9.5);
+    const rCiv = rAnimal * 1.18;
+    const rAnimalSq = rAnimal * rAnimal;
+    const rCivSq = rCiv * rCiv;
+    let reacted = 0;
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      const dx = it.x - wx;
+      const dz = it.z - wz;
+      const dSq = dx * dx + dz * dz;
+      if (it.category === 'animal') {
+        if (dSq <= rAnimalSq && it.state !== 'flee' && it.state !== 'hidden') {
+          it.state = 'flee';
+          it.timerSec = 0;
+          reacted++;
+        } else if (dSq <= rAnimalSq && it.state === 'hidden') {
+          it.timerSec = Math.max(it.timerSec, 11.0);
+        }
+      } else if (it.category === 'civilian') {
+        if (dSq <= rCivSq && it.state !== 'flee_indoors' && it.state !== 'hidden') {
+          it.state = 'flee_indoors';
+          it.timerSec = 0;
+          reacted++;
+        } else if (dSq <= rCivSq && it.state === 'hidden') {
+          it.timerSec = Math.max(it.timerSec, 18.0);
+        }
+      }
+    }
+    return reacted;
+  }
+
+  _updateAndRenderStreetLife(state, dtMs, timeSec, P, mvp) {
+    if (!state || !this.available) return;
+    this._ensureStreetLife(state);
+    if (this._streetLife.length === 0) return;
+
+    const gl = this.gl;
+    const dtSec = Math.min(0.08, Math.max(0, dtMs * 0.001));
+    const units = state.units || [];
+    const dogBuf = this.cache._map.get('prim:street_dog');
+    const catBuf = this.cache._map.get('prim:street_cat');
+    const civBuf = this.cache._map.get('prim:street_civilian');
+
+    gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+    gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+    gl.uniform1f(P.u.uEmissive, 0.0);
+    gl.uniform1f(P.u.uAlpha, 1.0);
+
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      const isCiv = it.category === 'civilian';
+      const threatRadiusSq = isCiv ? 11.6 : 11.0; // ~3.4m (~1.7 tiles) proximity flee for civilians & animals
+      const calmRadiusSq = isCiv ? 28.0 : 24.0;
+
+      // Check proximity to any alive combat unit (strictly zero-GC plain loop!)
+      let threatNear = false;
+      let calmBlocked = false;
+      for (let ui = 0; ui < units.length; ui++) {
+        const u = units[ui];
+        if (!u || !u.alive || u.embarkedInId != null) continue;
+        const uwx = (u.x + 0.5) * TILE_WORLD_SIZE;
+        const uwz = (u.y + 0.5) * TILE_WORLD_SIZE;
+        const dx = it.x - uwx;
+        const dz = it.z - uwz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= threatRadiusSq) {
+          threatNear = true;
+          calmBlocked = true;
+          break;
+        }
+        if (dSq <= calmRadiusSq) calmBlocked = true;
+      }
+
+      if (threatNear && it.state !== 'hidden') {
+        it.state = isCiv ? 'flee_indoors' : 'flee';
+      }
+
+      if (it.state === 'hidden') {
+        it.visScale = 0.0;
+        if (!calmBlocked) {
+          it.timerSec -= dtSec;
+          if (it.timerSec <= 0) {
+            it.x = it.hideX;
+            it.z = it.hideZ;
+            it.targetX = it.ax;
+            it.targetZ = it.az;
+            it.state = isCiv ? 'short_step' : 'roam';
+            it.timerSec = isCiv ? 4.0 : 2.5;
+          }
+        }
+        continue;
+      }
+
+      let bobY = 0;
+      let pitch = 0;
+      if (it.state === 'flee' || it.state === 'flee_indoors') {
+        const dx = it.hideX - it.x;
+        const dz = it.hideZ - it.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.14) {
+          it.x = it.hideX;
+          it.z = it.hideZ;
+          it.state = 'hidden';
+          it.visScale = 0.0;
+          it.timerSec = isCiv ? 18.0 : 12.0;
+          continue;
+        }
+        const step = Math.min(dist, it.fleeSpeed * dtSec);
+        it.x += (dx / dist) * step;
+        it.z += (dz / dist) * step;
+        it.yaw = Math.atan2(-dz, dx);
+        it.phase += dtSec * (isCiv ? 12.0 : 18.0);
+        bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.04 : 0.065);
+        pitch = isCiv ? 0.14 : 0.10;
+        it.visScale = dist < 0.52 ? clamp(dist / 0.52, 0.12, 1.0) : 1.0;
+      } else if (it.state === 'pause' || it.state === 'idle_shade') {
+        it.timerSec -= dtSec;
+        it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
+        it.phase += dtSec * 1.8;
+        if (it.timerSec <= 0) {
+          it.state = isCiv ? 'short_step' : 'roam';
+          const goB = Math.hypot(it.x - it.ax, it.z - it.az) < Math.hypot(it.x - it.bx, it.z - it.bz);
+          it.targetX = goB ? it.bx : it.ax;
+          it.targetZ = goB ? it.bz : it.az;
+          it.timerSec = isCiv ? 3.5 : 2.4;
+        }
+      } else {
+        // 'roam' or 'short_step'
+        it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
+        const dx = it.targetX - it.x;
+        const dz = it.targetZ - it.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.10) {
+          it.state = isCiv ? 'idle_shade' : 'pause';
+          it.timerSec = isCiv ? (3.2 + (i % 3) * 1.5) : (1.5 + (i % 3) * 0.9);
+        } else {
+          const step = Math.min(dist, it.speed * dtSec);
+          it.x += (dx / dist) * step;
+          it.z += (dz / dist) * step;
+          it.yaw = Math.atan2(-dz, dx);
+          it.phase += dtSec * (isCiv ? 6.2 : 9.5);
+          bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.018 : 0.028);
+        }
+      }
+
+      if (it.visScale <= 0.04) continue;
+      const meshBuf = it.species === 'dog' ? dogBuf : it.species === 'cat' ? catBuf : civBuf;
+      if (!meshBuf) continue;
+
+      const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y;
+      const sc = it.scale * it.visScale;
+      const crouchY = isCiv && it.state === 'idle_shade' ? sc * 0.86 : sc;
+      mat4TRS(it.x, gy + bobY, it.z, 0, it.yaw, pitch, sc, crouchY, sc, this._streetLifeMat);
+      mat4Mul(this.camera.vpMat, this._streetLifeMat, this._streetLifeMvp);
+      this._bindPbrAttribs(P, meshBuf);
+      gl.uniformMatrix4fv(P.u.uModel, false, this._streetLifeMat);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this._streetLifeMvp);
+      gl.uniform3f(P.u.uTint, it.tr, it.tg, it.tb);
+      gl.drawArrays(gl.TRIANGLES, 0, meshBuf.count);
+    }
+    gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  getStreetLifeStats() {
+    let animalCount = 0;
+    let civilianCount = 0;
+    let activeAnimals = 0;
+    let activeCivilians = 0;
+    let fleeingOrHiddenAnimals = 0;
+    let fleeingOrHiddenCivilians = 0;
+    const items = [];
+    for (let i = 0; i < this._streetLife.length; i++) {
+      const it = this._streetLife[i];
+      if (it.category === 'animal') {
+        animalCount++;
+        if (it.state === 'flee' || it.state === 'hidden') fleeingOrHiddenAnimals++;
+        else activeAnimals++;
+      } else {
+        civilianCount++;
+        if (it.state === 'flee_indoors' || it.state === 'hidden') fleeingOrHiddenCivilians++;
+        else activeCivilians++;
+      }
+      items.push({ id: it.id, category: it.category, species: it.species, state: it.state, x: Number(it.x.toFixed(2)), z: Number(it.z.toFixed(2)) });
+    }
+    return {
+      initialized: this._streetLife.length > 0,
+      totalCount: this._streetLife.length,
+      animalCount,
+      civilianCount,
+      activeAnimals,
+      activeCivilians,
+      fleeingOrHiddenAnimals,
+      fleeingOrHiddenCivilians,
+      disturbanceCount: this._streetLifeDisturbCount,
+      items
+    };
+  }
+
+  // ── «Эхо переулка» — Acoustic Corner Bearing Without X-Ray (0 new shaders, 0 GC) ──
+
+  triggerAlleyEcho(state, listenerUnit, enemyX, enemyY, opts = null) {
+    if (!state || !listenerUnit || enemyX == null || enemyY == null || !this.available) return null;
+    const lx = listenerUnit.x;
+    const ly = listenerUnit.y;
+    const distTiles = Math.hypot(enemyX - lx, enemyY - ly);
+    const [lwx, lwy, lwz] = tileToWorld3D(lx, ly, getElevation(state, lx, ly));
+    const [ewx, , ewz] = tileToWorld3D(enemyX, enemyY, getElevation(state, enemyX, enemyY));
+
+    // Find the nearest occluding wall/building between listener & hidden enemy and place the arc on its STREET CORNER EDGE (zero X-ray!)
+    const midGx = (lx + enemyX) * 0.5;
+    const midGy = (ly + enemyY) * 0.5;
+    let bestWall = null;
+    let bestWallScore = Infinity;
+    const minX = Math.max(0, Math.min(lx, enemyX) - 1);
+    const maxX = Math.min((state.width || 18) - 1, Math.max(lx, enemyX) + 1);
+    const minY = Math.max(0, Math.min(ly, enemyY) - 1);
+    const maxY = Math.min((state.height || 14) - 1, Math.max(ly, enemyY) + 1);
+    for (let gy = minY; gy <= maxY; gy++) {
+      for (let gx = minX; gx <= maxX; gx++) {
+        if ((gx === lx && gy === ly) || (gx === enemyX && gy === enemyY)) continue;
+        const tt = state.grid?.[gy]?.[gx]?.type;
+        if (tt === 'building' || tt === 'urban_block' || tt === 'bunker' || tt === 'ruins') {
+          const dMid = Math.hypot(gx - midGx, gy - midGy);
+          const dLis = Math.hypot(gx - lx, gy - ly);
+          const sc = dMid * 1.4 + dLis * 0.45;
+          if (sc < bestWallScore) {
+            bestWallScore = sc;
+            bestWall = { gx, gy };
+          }
+        }
+      }
+    }
+
+    let cornerWx = lwx * 0.58 + ewx * 0.42;
+    let cornerWz = lwz * 0.58 + ewz * 0.42;
+    if (bestWall) {
+      const [wwx, , wwz] = tileToWorld3D(bestWall.gx, bestWall.gy, 0);
+      const toLisX = lwx - wwx;
+      const toLisZ = lwz - wwz;
+      const toLisLen = Math.hypot(toLisX, toLisZ) || 1;
+      const toEnX = ewx - wwx;
+      const toEnZ = ewz - wwz;
+      const toEnLen = Math.hypot(toEnX, toEnZ) || 1;
+      // Place strictly on the outer masonry corner edge facing the alley between listener and wall!
+      const edgeX = (toLisX / toLisLen) * 0.92 + (toEnX / toEnLen) * 0.42;
+      const edgeZ = (toLisZ / toLisLen) * 0.92 + (toEnZ / toEnLen) * 0.42;
+      const eLen = Math.hypot(edgeX, edgeZ) || 1;
+      cornerWx = wwx + (edgeX / eLen) * 1.06;
+      cornerWz = wwz + (edgeZ / eLen) * 1.06;
+    }
+    const cornerWy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cornerWx, cornerWz) : lwy) + 0.56;
+    const radDx = lwx - cornerWx;
+    const radDz = lwz - cornerWz;
+    const radLen = Math.hypot(radDx, radDz) || 1;
+    const dirX = radDx / radLen;
+    const dirZ = radDz / radLen;
+
+    // Stereo pan relative to active SquadCam right vector (fallback world X)
+    let pan = 0;
+    if (this.camera?.eyePos && Number.isFinite(this.camera?.targetX) && Number.isFinite(this.camera?.targetZ)) {
+      const fdx = this.camera.targetX - this.camera.eyePos[0];
+      const fdz = this.camera.targetZ - this.camera.eyePos[2];
+      const fl = Math.hypot(fdx, fdz) || 1;
+      const camRightX = -fdz / fl;
+      const camRightZ = fdx / fl;
+      const cDx = cornerWx - this.camera.eyePos[0];
+      const cDz = cornerWz - this.camera.eyePos[2];
+      const cL = Math.hypot(cDx, cDz) || 1;
+      pan = clamp(((cDx / cL) * camRightX + (cDz / cL) * camRightZ) * 0.9, -0.82, 0.82);
+    } else {
+      pan = clamp((ewx - lwx) / 6.0, -0.82, 0.82);
+    }
+
+    // Reuse free or oldest slot (zero GC!)
+    let slot = this._alleyEchoes[0];
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      if (!this._alleyEchoes[i].active) {
+        slot = this._alleyEchoes[i];
+        break;
+      }
+      if (this._alleyEchoes[i].elapsed > slot.elapsed) {
+        slot = this._alleyEchoes[i];
+      }
+    }
+    const durationMs = Math.round(clamp(Number(opts?.durationMs) || 900, 650, 1100));
+    slot.active = true;
+    slot.cornerWx = cornerWx;
+    slot.cornerWy = cornerWy;
+    slot.cornerWz = cornerWz;
+    slot.dirX = dirX;
+    slot.dirZ = dirZ;
+    slot.elapsed = 0;
+    slot.duration = durationMs;
+    slot.enemyX = enemyX;
+    slot.enemyY = enemyY;
+    slot.distTiles = distTiles;
+    slot.pan = pan;
+
+    this._alleyEchoTotal++;
+    this._lastAlleyEcho = {
+      enemyX,
+      enemyY,
+      cornerWx: Number(cornerWx.toFixed(2)),
+      cornerWz: Number(cornerWz.toFixed(2)),
+      distTiles: Number(distTiles.toFixed(2)),
+      pan: Number(pan.toFixed(3)),
+      durationMs,
+      wallGx: bestWall ? bestWall.gx : null,
+      wallGy: bestWall ? bestWall.gy : null
+    };
+    return { ok: true, pan, cornerWx, cornerWz, distTiles, durationMs };
+  }
+
+  _updateAndRenderAlleyEchoes(dtMs, timeSec) {
+    if (!this.vfx || !Array.isArray(this._alleyEchoes)) return;
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      const e = this._alleyEchoes[i];
+      if (!e.active) continue;
+      e.elapsed += dtMs;
+      if (e.elapsed >= e.duration) {
+        e.active = false;
+        continue;
+      }
+      const p = clamp(e.elapsed / Math.max(1, e.duration), 0, 1);
+      const baseAng = Math.atan2(e.dirZ, e.dirX);
+      // Two delicate concentric translucent acoustic arcs pulsing outward from the corner edge (~900ms, zero enemy X-ray!)
+      for (let w = 0; w < 2; w++) {
+        const wp = clamp((p - w * 0.24) / 0.76, 0, 1);
+        if (wp <= 0 || wp >= 1) continue;
+        const alpha = Math.sin(wp * Math.PI) * (1 - wp * 0.42) * (w === 0 ? 0.44 : 0.30);
+        const rad = 0.26 + wp * (w === 0 ? 0.62 : 0.46);
+        const halfSpan = 0.74 - wp * 0.12;
+        const width = w === 0 ? 0.042 : 0.030;
+        const yArc = e.cornerWy + 0.05 * w;
+        const segs = 7;
+        for (let s = 0; s < segs; s++) {
+          const a0 = baseAng - halfSpan + (s / segs) * (halfSpan * 2);
+          const a1 = baseAng - halfSpan + ((s + 1) / segs) * (halfSpan * 2);
+          const x0 = e.cornerWx + Math.cos(a0) * rad;
+          const z0 = e.cornerWz + Math.sin(a0) * rad;
+          const x1 = e.cornerWx + Math.cos(a1) * rad;
+          const z1 = e.cornerWz + Math.sin(a1) * rad;
+          this.vfx.emitFrameRibbon(x0, yArc, z0, x1, yArc, z1, width, 0.94, 0.86, 0.68, alpha, true);
+        }
+      }
+    }
+  }
+
+  getAlleyEchoStats() {
+    let activeCount = 0;
+    for (let i = 0; i < this._alleyEchoes.length; i++) {
+      if (this._alleyEchoes[i].active) activeCount++;
+    }
+    return {
+      activeCount,
+      totalTriggered: this._alleyEchoTotal,
+      lastEcho: this._lastAlleyEcho
+    };
   }
 
   getExplosionCount() {
@@ -6572,6 +7446,7 @@ export class Renderer3D {
     }
     this._shLastFogStart = light.fogStart;
     this._shLastFogEnd = light.fogEnd;
+    this._frameCounter++;
     this._updateSilentHillStreetAtmo(state, timeSec, dimDtSec);
     // Process delayed camera shakes, hit-feedback & assault muzzle/spark bursts in-place (ZERO hot-loop GC!)
     if (this._pendingShakes.length > 0) {
@@ -6613,6 +7488,17 @@ export class Renderer3D {
             }
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
+          } else if (pb.kind === 'smoke_cloud') {
+            this.vfx?.spawnSmokeCanisterCloud?.(pb.x, pb.y, pb.z, pb.scale || 1.0);
+            if (pb.flashRadius > 0) {
+              this._pushBlastFlash(pb.x, pb.y + 0.35, pb.z, pb.flashRadius, pb.flashStrength || 0.85, 110);
+            }
+          } else if (pb.kind === 'drone_cut_sparks') {
+            this.vfx?.spawnDroneCutSparks?.(pb.x, pb.y, pb.z);
+            this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.22, pb.z);
+            if (pb.flashRadius > 0) {
+              this._pushBlastFlash(pb.x, pb.y + 0.45, pb.z, pb.flashRadius, pb.flashStrength || 1.85, 125);
+            }
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
@@ -7582,6 +8468,21 @@ export class Renderer3D {
         stanceScaleY,
         stanceScaleXZ
       );
+      // Step per-unit combat action animation (throw / lunge / launch / burst) without mutating SquadCam anchor!
+      let soldierAction = null;
+      const actAnim = this._unitActionAnims.get(u.uid);
+      if (actAnim) {
+        actAnim.elapsed += dtMs;
+        if (actAnim.elapsed >= actAnim.duration) {
+          this._unitActionAnims.delete(u.uid);
+        } else {
+          this._soldierActionTmp.kind = actAnim.kind;
+          this._soldierActionTmp.p = clamp(actAnim.elapsed / Math.max(1, actAnim.duration), 0, 1);
+          this._soldierActionTmp.activeIdx = actAnim.activeIdx || 0;
+          this._soldierActionTmp.upAim = Boolean(actAnim.upAim);
+          soldierAction = this._soldierActionTmp;
+        }
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -7594,6 +8495,7 @@ export class Renderer3D {
         tailgateOpen: !march && (u.typeId === 'supply_truck' || (isSecondEchelonUnit(u.typeId) && Boolean(parkOff))),
         mortarLoadPhase: this._mortarLoadAnims.has(u.uid) ? this._mortarLoadAnims.get(u.uid) : -1,
         worldSoldierPoses,
+        soldierAction,
         onBridge: isOnBridge,
         inCover: isInCover,
         timeSec,
@@ -8553,8 +9455,12 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
+    // 5d-echo. «Эхо переулка»: subtle translucent corner sound-arc bearings (0 new shaders, 0 GC, zero X-ray)
+    this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
     // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
+    // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
+    this._updateAndRenderStreetLife(state, effDtMs, timeSec, P, mvp);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
@@ -9262,6 +10168,7 @@ export class Renderer3D {
     const gl = this.gl;
     const fpvMesh = this.cache._map.get('prim:fpv_mini');
     const rocketMesh = this.cache._map.get('prim:finned_rocket');
+    const casingMesh = this.cache._map.get('prim:shell_casing');
     const turretDebris = this.cache._map.get('prim:turret_debris');
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
@@ -9304,8 +10211,22 @@ export class Renderer3D {
           );
         }
       } else if (fx.kind === 'arc_shell' || fx.kind === 'fpv_dive' || fx.kind === 'atgm_missile' || fx.kind === 'tracer') {
-        const [x0, y0, z0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
-        const [x1, y1, z1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
+        if (!fx._renderedOnce && fx.spawnFrame != null) {
+          fx._renderedOnce = true;
+          this._actionTimingTelemetry.lastRenderFrame = this._frameCounter;
+          this._actionTimingTelemetry.lastSpawnLagFrames = Math.max(0, this._frameCounter - fx.spawnFrame);
+        }
+        if (fx.spawnFrame != null && fx.spawnFrame === this._actionTimingTelemetry.lastSpawnFrame) {
+          this._actionTimingTelemetry.lastRenderedFxFrames++;
+        }
+        const [x0Raw, y0Raw, z0Raw] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
+        const [x1, y1Raw, z1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
+        const y0Ground = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(x0Raw, z0Raw) : y0Raw;
+        const y1Ground = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(x1, z1) : y1Raw;
+        const x0 = x0Raw + (fx.startOffX || 0);
+        const z0 = z0Raw + (fx.startOffZ || 0);
+        const y0 = y0Ground + (Number.isFinite(fx.startOffY) ? fx.startOffY : 0.56);
+        const y1 = y1Ground + (Number.isFinite(fx.endOffY) ? fx.endOffY : 0.56);
         const spreadIdx = (fx.salvoIdx || 0) - 1;
         const salvoSpread = fx.kind === 'arc_shell' ? spreadIdx * 0.24 : fx.kind === 'atgm_missile' ? 0 : spreadIdx * 0.07;
 
@@ -9327,7 +10248,7 @@ export class Renderer3D {
               if (rY > maxRouteRoofY) maxRouteRoofY = rY;
             }
           }
-          const baseMinY = Math.min(y0, y1) + 0.56;
+          const baseMinY = Math.min(y0, y1);
           const roofClearArc = Number.isFinite(maxRouteRoofY) ? (maxRouteRoofY + 2.25 - baseMinY) : 0;
           fpvArcH = Math.max(4.4, roofClearArc);
         }
@@ -9339,7 +10260,9 @@ export class Renderer3D {
           const sCurve = fx.kind === 'fpv_dive' ? Math.sin(t * Math.PI * 2) * 0.36 * (1 - t) : 0;
           const wx = x0 + (x1 - x0) * t + salvoSpread;
           const wz = z0 + (z1 - z0) * t + sCurve;
-          let wy = y0 + (y1 - y0) * t + 0.56 + Math.sin(t * Math.PI) * arcH;
+          // Smooth parabolic curve; ascending MANPADS curves briskly upward from shooter shoulder!
+          const climbLift = fx.ascending ? Math.sin(t * Math.PI * 0.5) * 0.42 : 0;
+          let wy = y0 + (y1 - y0) * t + Math.sin(t * Math.PI) * arcH + climbLift;
           if (fx.kind === 'fpv_dive' && fpvObsForFx && fpvObsForFx.length > 0 && t > 0.03 && t < 0.94) {
             const excl = t > 0.86 ? fxTargetTile : null;
             const localRoofY = computeFpvRoofEnvelopeY(fpvObsForFx, wx, wz, excl, 1.95);
@@ -9350,13 +10273,14 @@ export class Renderer3D {
           }
           return [wx, wy, wz];
         };
-        const [px, py, pz] = ptAt(p);
+        const pHead = Math.max(0.025, p);
+        const [px, py, pz] = ptAt(pHead);
         const tailSpan = fx.kind === 'tracer'
           ? (fx.isTankCannon ? 0.34 : fx.heavy ? 0.30 : 0.25)
           : fx.kind === 'atgm_missile'
-            ? 0.18
+            ? 0.22
             : 0.08;
-        const [tx, ty, tz] = ptAt(Math.max(0, p - tailSpan));
+        const [tx, ty, tz] = ptAt(Math.max(0, pHead - tailSpan));
 
         if (fx.kind === 'fpv_dive') {
           // Clean realistic 3D FPV quadcopter flying toward target synchronously with 3D PiP (zero neon HUD arc!)
@@ -9417,13 +10341,15 @@ export class Renderer3D {
           }
           if (this.vfx) {
             const isRpg = fx.assaultSubMode === 'rpg_rocket';
-            this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, isRpg ? 0.11 : 0.085, 0.92, 0.94, 0.96, isRpg ? 0.84 : 0.72, false);
-            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, isRpg ? 0.08 : 0.06, 1.0, 0.72, 0.22, 0.98, true);
-            this.vfx.emitFrameBillboard(px, py, pz, isRpg ? 0.36 : 0.28, 2, 1.0, 0.84, 0.40, 0.98, timeSec * 12, true);
+            const isManpads = fx.assaultSubMode === 'manpads_missile';
+            const [smX, smY, smZ] = ptAt(Math.max(0, pHead - (isManpads ? 0.42 : 0.32)));
+            this.vfx.emitFrameRibbon(smX, smY, smZ, px, py, pz, isManpads ? 0.12 : isRpg ? 0.11 : 0.085, 0.94, 0.96, 0.98, isManpads ? 0.90 : isRpg ? 0.86 : 0.74, false);
+            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, isManpads ? 0.088 : isRpg ? 0.082 : 0.06, 1.0, isManpads ? 0.82 : 0.72, isManpads ? 0.34 : 0.22, 0.98, true);
+            this.vfx.emitFrameBillboard(px, py, pz, isManpads ? 0.40 : isRpg ? 0.36 : 0.28, 2, 1.0, 0.88, 0.44, 0.98, timeSec * 14, true);
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= (isRpg ? 12 : 18)) {
+            if (fx.trailAccum >= (isRpg || isManpads ? 10 : 18)) {
               fx.trailAccum = 0;
-              this.vfx.spawnRocketTrailPuff(px, py, pz, isRpg);
+              this.vfx.spawnRocketTrailPuff(px, py, pz, true);
             }
           }
         } else if (fx.kind === 'arc_shell') {
@@ -9439,21 +10365,57 @@ export class Renderer3D {
             }
           }
         } else if (fx.assaultSubMode === 'knife_slash') {
-          // Sharp metallic-cyan close-quarters intercept slash arc when neutralizing an FPV fiber drone
+          // Gleaming close-quarters steel crescent slash ribbon sweeping cleanly across the FPV fiber drone!
           if (this.vfx) {
-            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, p - 0.32));
-            const fade = Math.max(0, 1 - p * 0.85);
-            this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.082, 0.62, 0.95, 1.0, 0.92 * fade, true);
-            this.vfx.emitFrameBillboard(px, py, pz, 0.30, 2, 0.82, 0.98, 1.0, 0.95 * fade, timeSec * 22, true);
+            const pArc0 = Math.max(0, pHead - 0.38);
+            const [arcTx, arcTy, arcTz] = ptAt(pArc0);
+            const fade = Math.max(0.08, 1 - p * 0.78);
+            const sweepOff = Math.sin(pHead * Math.PI) * 0.24;
+            const sDx = x1 - x0;
+            const sDz = z1 - z0;
+            const sLen = Math.hypot(sDx, sDz) || 1;
+            const perpX = -sDz / sLen;
+            const perpZ = sDx / sLen;
+            const sxA = arcTx - perpX * sweepOff * 0.6;
+            const szA = arcTz - perpZ * sweepOff * 0.6;
+            const sxB = px + perpX * sweepOff;
+            const szB = pz + perpZ * sweepOff;
+            this.vfx.emitFrameRibbon(sxA, arcTy, szA, sxB, py + 0.04, szB, 0.105, 0.88, 0.96, 1.0, 0.96 * fade, true);
+            this.vfx.emitFrameRibbon(sxA, arcTy - 0.04, szA, sxB, py - 0.02, szB, 0.052, 0.46, 0.92, 1.0, 0.88 * fade, true);
+            this.vfx.emitFrameBillboard(sxB, py + 0.03, szB, 0.34, 2, 0.92, 0.98, 1.0, 0.95 * fade, timeSec * 24, true);
           }
-        } else if (fx.assaultSubMode === 'grenade_lob') {
-          // Crisp parabolic fragmentation grenade flight arc (rendered strictly after throw, zero pre-throw arrows!)
+        } else if (fx.assaultSubMode === 'grenade_lob' || fx.assaultSubMode === 'smoke_lob') {
+          // Unbroken solid 3D tumbling grenade / smoke canister flying directly from soldier's hand along parabola!
+          const isSmokeCan = fx.assaultSubMode === 'smoke_lob';
+          if (casingMesh) {
+            this._bindPbrAttribs(P, casingMesh);
+            const spinA = pHead * 11.5;
+            const spinB = pHead * 7.8;
+            const sx = isSmokeCan ? 1.16 : 0.86;
+            const syz = isSmokeCan ? 1.18 : 1.14;
+            const mod = mat4TRS(px, py, pz, spinA, spinB, spinA * 0.5, sx, syz, syz);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, isSmokeCan ? 0.18 : 0.14);
+            if (isSmokeCan) {
+              gl.uniform3f(P.u.uTint, 0.82, 0.86, 0.90);
+            } else {
+              gl.uniform3f(P.u.uTint, 0.34, 0.46, 0.28);
+            }
+            gl.drawArrays(gl.TRIANGLES, 0, casingMesh.count);
+          }
           if (this.vfx) {
-            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, p - 0.16));
-            this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.055, 0.86, 0.92, 0.84, 0.62, false);
-            this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 0.92, 0.98, 0.72, 0.96, timeSec * 18, true);
+            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, pHead - 0.22));
+            if (isSmokeCan) {
+              this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.078, 0.88, 0.91, 0.95, 0.74, false);
+              this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 0.92, 0.95, 0.98, 0.78, timeSec * 16, true);
+            } else {
+              this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.062, 0.88, 0.92, 0.84, 0.68, false);
+              this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 1.0, 0.92, 0.56, 0.92, timeSec * 18, true);
+            }
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= 22) {
+            if (fx.trailAccum >= (isSmokeCan ? 16 : 20)) {
               fx.trailAccum = 0;
               this.vfx.spawnContrailPuff(px, py, pz, false);
             }
@@ -9594,7 +10556,7 @@ export class Renderer3D {
         const [cx0, cy, cz0] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
         const cx = cx0 + (fx.jx || 0);
         const cz = cz0 + (fx.jz || 0);
-        const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : cy;
+        const groundY = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : cy) + (fx.yLift || 0);
         const tileAtFx = state?.grid?.[fx.gy]?.[fx.gx];
         const onRoad = Boolean(tileAtFx && (tileAtFx.type === 'road' || tileAtFx.type === 'bridge' || tileAtFx.type === 'pontoon'));
         if (!fx.spawnedVfx && this.vfx) {

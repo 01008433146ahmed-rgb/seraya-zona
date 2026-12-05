@@ -3786,14 +3786,36 @@ export class Renderer {
     if (!Array.isArray(events)) return { preFireDelayMs: 0, impactDelayMs: 0 };
 
     const isHqArtySalvo = Boolean(opts?.hqArtillerySalvo);
+    const skipGenericProjectile = Boolean(opts?.skipGenericProjectile);
+    const immediateLaunch = Boolean(opts?.immediate);
+    const targetIsAir = Boolean(opts?.targetIsAir);
+    const hasFixedImpact = Number.isFinite(opts?.fixedImpactMs);
+    const fixedImpactMs = hasFixedImpact ? Math.max(0, Math.round(opts.fixedImpactMs)) : 0;
     let maxPreFireDelayMs = 0;
-    let projectileEndMs = isHqArtySalvo ? Math.max(0, Number(opts?.firstDelayMs ?? 60)) : 0;
+    let projectileEndMs = hasFixedImpact
+      ? fixedImpactMs
+      : (isHqArtySalvo ? Math.max(0, Number(opts?.firstDelayMs ?? 60)) : 0);
     let lastProjFrom = null;
     let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
         if (isHqArtySalvo) continue;
+        if (ev.fromX !== undefined && ev.fromY !== undefined) {
+          lastProjFrom = { x: ev.fromX, y: ev.fromY };
+        }
+        if (skipGenericProjectile) {
+          // Dedicated assault/MANPADS 3D projectile already launched on frame 0; only sync facing/recoil!
+          this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
+            warhead: ev.warhead,
+            spriteType: ev.spriteType,
+            team: ev.team,
+            immediate: true,
+            skipProjectiles: true,
+            targetIsAir
+          });
+          continue;
+        }
         const isMissile = ev.animType === 'missile'
           || ['crm', 'bal', 'sbm'].includes(ev.spriteType)
           || ev.fromX === undefined;
@@ -3805,9 +3827,6 @@ export class Renderer {
         const isAtgm = ev.spriteType === 'atg' || ev.spriteType === 'atgm';
         const isTankOrAtgm = !isMissile && !isDrone && !isArc && (['tnk', 'atg', 'atgm'].includes(ev.spriteType) || ev.warhead === 'top_attack');
         const isAutocannon = !isMissile && !isDrone && !isArc && !isTankOrAtgm && ['apc', 'ifv', 'aa', 'hel'].includes(ev.spriteType);
-        if (ev.fromX !== undefined && ev.fromY !== undefined) {
-          lastProjFrom = { x: ev.fromX, y: ev.fromY };
-        }
         const tileDist = (ev.fromX !== undefined && ev.fromY !== undefined && ev.toX !== undefined && ev.toY !== undefined)
           ? Math.hypot(ev.toX - ev.fromX, ev.toY - ev.fromY)
           : 3;
@@ -3822,18 +3841,22 @@ export class Renderer {
                 : isUsv
                   ? 480
                   : isAtgm
-                    ? Math.round(clamp(360 + tileDist * 26, 360, 540))
-                    : Math.round(clamp(140 + tileDist * 14, 140, 220));
+                    ? Math.round(clamp(280 + tileDist * 20, 280, 440))
+                    : Math.round(clamp(130 + tileDist * 12, 130, 200));
         const preFireDelayMs = Number(
           this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
             warhead: ev.warhead,
             spriteType: ev.spriteType,
             team: ev.team,
-            flightDurationMs: dur
+            flightDurationMs: dur,
+            immediate: immediateLaunch,
+            targetIsAir
           })
         ) || 0;
         if (preFireDelayMs > maxPreFireDelayMs) maxPreFireDelayMs = preFireDelayMs;
-        projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
+        if (!hasFixedImpact) {
+          projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
+        }
         const shakeDelayMs = Math.round(preFireDelayMs + dur * 0.92);
         // Damped camera shake / micro-jolt synced strictly to shell arrival (maxDrift = 0):
         // Cruise Missile (0.95) > Artillery (0.56) > Tank/ATGM micro-jolt (0.24) > Heavy Autocannon (0.14)
@@ -3898,8 +3921,10 @@ export class Renderer {
         if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive) {
-          const expDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
+          const expDelayMs = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+          if (!skipGenericProjectile) {
+            this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
+          }
           this.animations.push({
             kind: 'delayed_explosion',
             x: ev.x,
@@ -3921,11 +3946,10 @@ export class Renderer {
           rep?.attackerSprite === 'fpv' ||
           rep?.attackerSprite === 'fpv_fiber'
         );
-        if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          const killDelayMs = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', killDelayMs);
+        const delay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive && !skipGenericProjectile) {
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', delay);
         }
-        const delay = projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0;
         const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
         const hitUid = ev.unitId ?? ev.targetId ?? ev.uid ?? null;
         if (dmgVal > 0 && hitUid != null && !fpv3dActive) {
@@ -4139,6 +4163,18 @@ export class Renderer {
    *  - Higher priority (`kill` > `breach` > status/utility) replaces weaker tags on the same tile
    *  - Neighboring tiles (`<= 1` tile apart) get vertical `slotOffsetPx` separation so labels never collide!
    */
+  getActionTimingStats() {
+    return this.renderer3d?.getActionTimingStats?.() || null;
+  }
+
+  getStreetLifeStats() {
+    return this.renderer3d?.getStreetLifeStats?.() || null;
+  }
+
+  getAlleyEchoStats() {
+    return this.renderer3d?.getAlleyEchoStats?.() || null;
+  }
+
   _pushDedupedFloatingText(entry) {
     const gx = entry.gx ?? entry.x;
     const gy = entry.gy ?? entry.y;

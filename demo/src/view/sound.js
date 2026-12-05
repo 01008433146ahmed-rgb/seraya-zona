@@ -1520,6 +1520,63 @@ export class SoundEngine {
   }
 
   /**
+   * «Эхо переулка»: muffled wall-occluded stereo footsteps behind a solid urban wall (0 external assets).
+   * Strictly gated on mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playAlleyEchoFootsteps(pan = 0, distTiles = 1.5) {
+    if (this.muted || this.audioMode === 'off') return false;
+    this._alleyEchoAudioCount = (this._alleyEchoAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.82, Math.min(0.82, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      const distGain = distTiles <= 1.2 ? 1.0 : 0.78;
+      // 3 muted gravel/concrete footfalls behind masonry wall (warm lowpass occlusion 420-520 Hz)
+      const offsets = [0.0, 0.19, 0.38];
+      for (let i = 0; i < offsets.length; i++) {
+        const t0 = now + offsets[i];
+        if (this.noiseBuffer) {
+          const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+          src.buffer = this.noiseBuffer;
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(420 + (i % 2) * 85, t0);
+          lp.Q.setValueAtTime(1.35, t0);
+          const env = ctx.createGain();
+          const peak = (0.068 - i * 0.008) * distGain;
+          env.gain.setValueAtTime(0.0006, t0);
+          env.gain.linearRampToValueAtTime(peak, t0 + 0.018);
+          env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.115);
+          src.connect(lp).connect(env).connect(out);
+          src.start(t0, 0.12 + i * 0.19, 0.13);
+        }
+        const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(84 - i * 4, t0);
+        thud.frequency.exponentialRampToValueAtTime(46, t0 + 0.09);
+        const tEnv = ctx.createGain();
+        tEnv.gain.setValueAtTime(0.0005, t0);
+        tEnv.gain.linearRampToValueAtTime(0.038 * distGain, t0 + 0.012);
+        tEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.095);
+        thud.connect(tEnv).connect(out);
+        thud.start(t0);
+        thud.stop(t0 + 0.105);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Toggle "lower-world" Squad Cam audio atmosphere:
    * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
    * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
@@ -1592,6 +1649,7 @@ export class SoundEngine {
     this.stopDiveSfx();
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
+    this._alleyEchoAudioCount = 0;
   }
 
   /**
@@ -1608,6 +1666,7 @@ export class SoundEngine {
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
     this._horizonRumbleCount = 0;
+    this._alleyEchoAudioCount = 0;
     this.stopAmbient();
   }
 

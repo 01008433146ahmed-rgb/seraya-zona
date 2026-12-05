@@ -670,7 +670,16 @@ export class GameLoop {
     this.clearHqRadioDispatch();
     this.renderer?.setSquadCamAutoExitHandler?.(() => {
       this.uiState.squadCamActive = false;
+      this.uiState.inLabyrinthQuarter = false;
+      this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.spotterAimMode = false;
+      soundEngine.setSquadCamFilter(false, false);
+      soundEngine.setLabyrinthAmbient(false, false);
+      this.ui?.clearSquadCamHitVignette?.();
+      this.ui?.clearSquadCamFocusPulse?.();
+      this.ui?.setSquadCamVignette?.(false, false);
       this.clearHqRadioDispatch();
+      this._purgeDeadUnitSelectionAndHover();
       if (this.state) this.ui.updateHud(this.state, this.uiState);
     });
     if (this._radioBannerTimer) {
@@ -3187,13 +3196,17 @@ export class GameLoop {
     tgt.alive = false;
     u.kills = (u.kills || 0) + 1;
 
-    soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y));
-    this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y);
-    this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang);
+    const knifeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y, { attackerUid: u.uid });
+    const knifeImpactMs = knifeFx?.impactDelayMs ?? 55;
+    this.renderer?.scheduleMatchAudio?.(knifeImpactMs, () => soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y)));
+    this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang, {
+      fixedImpactMs: knifeImpactMs,
+      immediate: true
+    });
     if (this.isSquadCamActive()) {
-      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: 0, durationMs: 230 });
+      this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: knifeImpactMs, durationMs: 220 });
     }
-    this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', 100, 2200);
+    this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', knifeImpactMs + 10, 2100);
     this._emitStreetTacticalRadio('radio.fiber_cut', {}, 2600);
     this._pushCombatLog({
       x: tgt.x,
@@ -6500,6 +6513,9 @@ export class GameLoop {
               moveCamMode: 'hq',
               threatMap: this.uiState.threatMap
             });
+            if (cStep.unit?.team === 'enemy' && cStep.toX != null && cStep.toY != null) {
+              this._tryTriggerAlleyEchoForEnemyMove(cStep.unit, cStep.toX, cStep.toY);
+            }
             for (const ev of cStep.collected || []) {
               this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
               soundEngine.playAlert('warn');
@@ -6589,7 +6605,7 @@ export class GameLoop {
           this.centerOnPlayerArmy(false);
         }
         const cam3dAfterTurn = this.renderer?.renderer3d?.camera || null;
-        if (!this.isSquadCamActive()) {
+        if (!this.isSquadCamActive() && !this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
           if (cam3dAfterTurn && Number.isFinite(savedPlayerZoomDist)) {
             cam3dAfterTurn.setUserCameraDistance(savedPlayerZoomDist);
           } else {
@@ -6853,6 +6869,29 @@ export class GameLoop {
     return t(lang, 'sector.central_block');
   }
 
+  /**
+   * «Эхо переулка»: when an unseen enemy (!hasLos) moves 1-2 tiles behind a solid wall
+   * from the active squad in SquadCam, emit a subtle ~900ms acoustic corner bearing +
+   * muffled stereo footsteps behind the wall (strictly NO enemy X-ray / fog reveal!).
+   */
+  _tryTriggerAlleyEchoForEnemyMove(enemyUnit, toX, toY) {
+    const s = this.state;
+    if (!s || !enemyUnit || !enemyUnit.alive || enemyUnit.team !== 'enemy') return null;
+    if (!this.isSquadCamActive() || toX == null || toY == null) return null;
+    const scTel = this.renderer?.getSquadCamTelemetry?.();
+    const activeUnit = (scTel?.unitId != null ? getUnitById(s, scTel.unitId) : null) || getSelectedUnit(s);
+    if (!activeUnit || !activeUnit.alive || activeUnit.team !== 'player') return null;
+    const cheb = Math.max(Math.abs(toX - activeUnit.x), Math.abs(toY - activeUnit.y));
+    if (cheb < 1 || cheb > 2) return null;
+    // Strictly behind a solid wall / obstacle — never fire on enemies with direct LOS!
+    if (MapEngine.hasLos(s, activeUnit.x, activeUnit.y, toX, toY)) return null;
+    const echo = this.renderer?.renderer3d?.triggerAlleyEcho?.(s, activeUnit, toX, toY);
+    if (echo?.ok) {
+      soundEngine.playAlleyEchoFootsteps(echo.pan, echo.distTiles);
+    }
+    return echo;
+  }
+
   _playStepEffects(act) {
     if (!act) return;
     if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
@@ -6866,6 +6905,9 @@ export class GameLoop {
           moveCamMode: 'hq',
           threatMap: this.uiState.threatMap
         });
+        if (mvUnit.team === 'enemy') {
+          this._tryTriggerAlleyEchoForEnemyMove(mvUnit, act.toX, act.toY);
+        }
         // Clarify AI / rear supply truck maneuvers with an explicit tactical badge above the vehicle
         if (mvUnit.typeId === 'supply_truck') {
           const fog = this.state.fog?.player;
@@ -7302,9 +7344,44 @@ export class GameLoop {
           1900
         );
       }
-      // Street-combat Assault weapon mode payoff (MG burst / Grenade urban breach / RPG anti-armor)
-      if (activeAssaultWeapon && assaultProfile) {
-        if (assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
+      // Street-combat Assault weapon mode payoff (MG burst / Grenade urban breach / RPG / MANPADS vs air targets)
+      const defenderType = defenderBefore ? getUnitType(defenderBefore.typeId) : null;
+      const isAirTarget = Boolean(
+        defenderBefore && (
+          defenderBefore.typeId === 'hel' ||
+          defenderBefore.typeId === 'fpv' ||
+          defenderBefore.typeId === 'fpv_fiber' ||
+          defenderBefore.typeId === 'rec' ||
+          defenderBefore.typeId === 'bmb' ||
+          defenderBefore.typeId === 'aid' ||
+          defenderType?.chassis === 'air_low' ||
+          defenderType?.chassis === 'air_high'
+        )
+      );
+      let handledWeaponAudio = false;
+      let dedicatedImpactMs = null;
+      const useDedicatedManpads = Boolean(!activeAssaultWeapon && attacker.typeId === 'atg' && isAirTarget);
+      if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads) {
+        const fxMode = useDedicatedManpads
+          ? 'manpads'
+          : (activeAssaultWeapon === 'rpg' && isAirTarget ? 'manpads' : activeAssaultWeapon);
+        const assFxMeta = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(
+          this.state,
+          fxMode,
+          attacker.x,
+          attacker.y,
+          pending.tx,
+          pending.ty,
+          {
+            attackerUid: attacker.uid,
+            targetIsAir: isAirTarget,
+            targetTypeId: defenderBefore?.typeId || null
+          }
+        );
+        dedicatedImpactMs = assFxMeta?.impactDelayMs ?? (
+          fxMode === 'grenade' ? 240 : fxMode === 'rpg' ? 205 : fxMode === 'manpads' ? 255 : 112
+        );
+        if (activeAssaultWeapon && assaultProfile && assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
           defenderBefore.hp = Math.max(0, defenderBefore.hp - assaultProfile.bonusDmg);
           if (defenderBefore.hp <= 0) {
             defenderBefore.alive = false;
@@ -7315,48 +7392,49 @@ export class GameLoop {
             pending.ty,
             `${t(this.state.lang, assaultProfile.labelKey)} -${assaultProfile.bonusDmg}`,
             activeAssaultWeapon === 'rpg' ? '#fb923c' : '#34d399',
-            120
+            dedicatedImpactMs
           );
         }
-        this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(this.state, activeAssaultWeapon, attacker.x, attacker.y, pending.tx, pending.ty);
-        if (activeAssaultWeapon === 'grenade') {
-          // Restrained 175ms damped micro-shake synchronized with fragmentation blast (0 base anchor drift)
-          this.renderer?.triggerCameraShake?.(0.36, 175, 220);
-          this.renderer?.scheduleMatchAudio?.(225, () => soundEngine.playExplosion(0.88, { pan: hitPan }));
-        } else if (activeAssaultWeapon === 'rpg') {
-          // Restrained 215ms damped micro-shake synchronized with RPG rocket impact (0 base anchor drift)
-          this.renderer?.triggerCameraShake?.(0.52, 215, 195);
+        if (fxMode === 'grenade') {
+          handledWeaponAudio = true;
+          soundEngine.playUiClick?.();
+          // Restrained 175ms damped micro-shake synchronized strictly with fragmentation detonation (0 anchor drift)
+          this.renderer?.triggerCameraShake?.(0.36, 175, dedicatedImpactMs);
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan }));
+        } else if (fxMode === 'rpg' || fxMode === 'manpads') {
+          handledWeaponAudio = true;
+          // Restrained 215ms damped micro-shake synchronized strictly with RPG/MANPADS rocket impact (0 anchor drift)
+          this.renderer?.triggerCameraShake?.(0.52, 215, dedicatedImpactMs);
           soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
-          this.renderer?.scheduleMatchAudio?.(195, () => soundEngine.playExplosion(1.18, { pan: hitPan }));
-        } else if (activeAssaultWeapon === 'mg') {
-          this.renderer?.scheduleMatchAudio?.(110, () => soundEngine.playShot('small_arms', 'ass', { pan: atkPan }));
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan }));
+        } else if (fxMode === 'mg') {
+          handledWeaponAudio = true;
+          soundEngine.playShot('small_arms', 'ass', { pan: atkPan });
+          this.renderer?.scheduleMatchAudio?.(95, () => soundEngine.playShot('small_arms', 'ass', { pan: atkPan }));
         }
       }
       if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || (assaultProfile?.bonusDmg || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
-        const hmDelay = activeAssaultWeapon === 'grenade'
-          ? 225
-          : activeAssaultWeapon === 'rpg'
-            ? 195
-            : activeAssaultWeapon === 'mg'
-              ? 125
-              : 90;
+        const hmDelay = dedicatedImpactMs != null ? dedicatedImpactMs : 95;
         this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
           killed: Boolean(res?.killed || (defenderBefore && !defenderBefore.alive)),
-          weaponMode: activeAssaultWeapon || 'mg',
+          weaponMode: activeAssaultWeapon || (useDedicatedManpads ? 'rpg' : 'mg'),
           delayMs: hmDelay,
           durationMs: 210
         });
       }
       this._triggerTerrainCollapses(res?.terrainChanges);
-      let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: 0 };
+      let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: dedicatedImpactMs || 0 };
       if (res?.events?.length) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
         const evsToSpawn = syncedFpvLaunched1
           ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
           : res.events;
-        combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang) || combatTiming1;
-        lastImpactDelayMs = Math.max(lastImpactDelayMs, combatTiming1.impactDelayMs || 0);
-        this.renderer?.suppressAimLines?.(Math.max(420, (combatTiming1.impactDelayMs || 0) + 140));
+        const spawnOpts = dedicatedImpactMs != null
+          ? { skipGenericProjectile: true, fixedImpactMs: dedicatedImpactMs, immediate: true, targetIsAir: isAirTarget }
+          : { immediate: inSquadCamShot, targetIsAir: isAirTarget };
+        combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang, spawnOpts) || combatTiming1;
+        lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs != null ? dedicatedImpactMs : (combatTiming1.impactDelayMs || 0));
+        this.renderer?.suppressAimLines?.(Math.max(420, lastImpactDelayMs + 140));
       }
       if (use3dPip1) {
         this._playDemo3dImpactAudio(def, res, hitPan, meta);
@@ -7364,11 +7442,13 @@ export class GameLoop {
           this.renderer?.spawnEwJamBanner?.(pending.tx, pending.ty, this.state.lang);
         }
       } else {
-        this.renderer?.scheduleMatchAudio?.(combatTiming1.preFireDelayMs || 0, () => {
-          soundEngine.playShot(def?.warhead || 'small_arms', sprite1, { pan: atkPan });
-        });
+        if (!handledWeaponAudio) {
+          this.renderer?.scheduleMatchAudio?.(combatTiming1.preFireDelayMs || 0, () => {
+            soundEngine.playShot(def?.warhead || 'small_arms', sprite1, { pan: atkPan });
+          });
+        }
         if (res?.events?.length) {
-          if (res.events.some((ev) => ev.type === 'explosion')) {
+          if (!handledWeaponAudio && res.events.some((ev) => ev.type === 'explosion')) {
             this.renderer?.scheduleMatchAudio?.(combatTiming1.impactDelayMs || 0, () => {
               soundEngine.playExplosion(def?.aoe > 0 ? 1.4 : 1, { pan: hitPan });
             });
@@ -8066,8 +8146,18 @@ export class GameLoop {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
           const suDef = getUnitType(su.typeId);
-          soundEngine.playExplosion(0.65, { pan: this._tilePan(x, y) });
-          this.renderer?.spawnFloatingText(x, y, t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }), '#cbd5e1', 0);
+          const smokeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'smoke', su.x, su.y, x, y, { attackerUid: su.uid });
+          const smokeImpactMs = smokeFx?.impactDelayMs ?? 240;
+          const smokePan = this._tilePan(x, y);
+          soundEngine.playUiClick?.();
+          this.renderer?.scheduleMatchAudio?.(smokeImpactMs, () => soundEngine.playExplosion(0.55, { pan: smokePan }));
+          this.renderer?.spawnFloatingText(
+            x,
+            y,
+            t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }),
+            '#cbd5e1',
+            smokeImpactMs
+          );
           this._pushCombatLog({
             kind: 'smoke',
             text: t(lang, 'log.smoke_deployed', {
