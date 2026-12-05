@@ -4212,6 +4212,20 @@ export class Renderer3D {
     const hSwapRefSig = hSwapRef ? `${hSwapRef.x},${hSwapRef.y}:${hSwapRef.reason || ''}` : '';
     const recRecTile = !isHqMode && uiState.recommendedReconTile ? uiState.recommendedReconTile : null;
     const recRecSig = recRecTile ? `${recRecTile.x},${recRecTile.y}` : '';
+    const owStreetSet = uiState.streetOverwatchIds;
+    let owStreetSig = '';
+    if (owStreetSet && owStreetSet.size > 0) {
+      owStreetSet.forEach((oid) => { owStreetSig += `${oid},`; });
+    }
+    const spotTgt = uiState.spotterTarget;
+    const spotTgtSig = spotTgt ? `${spotTgt.x},${spotTgt.y}:${spotTgt.unitId ?? -1}` : '';
+    const poiList = uiState.pois;
+    let poiMask = 0;
+    if (Array.isArray(poiList)) {
+      for (let pi = 0; pi < poiList.length; pi++) {
+        if (poiList[pi] && !poiList[pi].searched) poiMask |= (1 << pi);
+      }
+    }
     let fogOpenCnt = 0;
     if (fog && state.scenarioId === 'free_battle') {
       for (let fy = 0; fy < state.height; fy++) {
@@ -4222,7 +4236,7 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -4242,6 +4256,9 @@ export class Renderer3D {
     let mortarArcDashed = false;
     let indirectSplashContourWidth = 0;
     let holdingGroundRingsCount = 0;
+    let overwatchGroundRingsCount = 0;
+    let spotterTargetMarkerDrawn = false;
+    let poiGroundMarkersCount = 0;
     let threatLines3dCount = 0;
     let stepGridTileCount = 0;
     let routeSegCount = 0;
@@ -4921,6 +4938,42 @@ export class Renderer3D {
       }
     }
 
+    // Шаг 2: Street Overwatch («Крою сектор») crisp cyan-teal sector ground ring (0 new shaders)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && owStreetSet && owStreetSet.size > 0 && Array.isArray(state.units)) {
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const ou = state.units[ui];
+        if (!ou || !ou.alive || ou.team !== 'player' || !owStreetSet.has(ou.uid)) continue;
+        const [ox, oy, oz] = tileToWorld3D(ou.x, ou.y, getElevation(state, ou.x, ou.y));
+        groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.020, oz, S * 0.93, [0.16, 0.88, 0.80], 4.0, 0.08, 0.84, isSteppeMap ? sampleOverlayYHigh : null, 0.048));
+        groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.024, oz, S * 0.66, [0.45, 0.96, 0.90], 1, 0.03, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.032));
+        overwatchGroundRingsCount++;
+      }
+    }
+
+    // Шаг 2: Spotter Target Designation («Целеуказание») amber-crimson target reticle ring on ground (0 new shaders)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && spotTgt) {
+      const stUnit = spotTgt.unitId != null ? (state.units || []).find((u) => u && u.alive && u.uid === spotTgt.unitId) : null;
+      const sxTile = stUnit ? stUnit.x : spotTgt.x;
+      const syTile = stUnit ? stUnit.y : spotTgt.y;
+      if (isInBounds(state, sxTile, syTile)) {
+        const [tx3, ty3, tz3] = tileToWorld3D(sxTile, syTile, getElevation(state, sxTile, syTile));
+        groundBatch.appendBuilder(buildTileOverlayQuad(tx3, ty3 + 0.024, tz3, S * 0.96, [1.0, 0.52, 0.14], 4.0, 0.14, 0.94, isSteppeMap ? sampleOverlayYHigh : null, 0.068));
+        groundBatch.appendBuilder(buildTileOverlayQuad(tx3, ty3 + 0.028, tz3, S * 0.64, [1.0, 0.24, 0.18], 1, 0.06, 0.88, isSteppeMap ? sampleOverlayYHigh : null, 0.044));
+        spotterTargetMarkerDrawn = true;
+      }
+    }
+
+    // Шаг 2: Points of Interest (POI) subtle non-blocking gold corner marker on unsearched buildings/ruins (0 new shaders, 0 arrows)
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
+      for (let pi = 0; pi < poiList.length; pi++) {
+        const p = poiList[pi];
+        if (!p || p.searched || !isInBounds(state, p.x, p.y)) continue;
+        const [px3, py3, pz3] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
+        groundBatch.appendBuilder(buildTileOverlayQuad(px3, py3 + 0.020, pz3, S * 0.88, [0.96, 0.80, 0.24], 4.0, 0.07, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.046));
+        poiGroundMarkersCount++;
+      }
+    }
+
     // Distinct Crimson-Red Tactical Base Marker under visible Enemy Vehicles (amplified on active/hovered attack target!)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
       const revealAllOv = Boolean(uiState.spectatorRevealAll);
@@ -5349,6 +5402,9 @@ export class Renderer3D {
       mortarArcDashed,
       indirectSplashContourWidth,
       holdingGroundRingsCount,
+      overwatchGroundRingsCount,
+      spotterTargetMarkerDrawn,
+      poiGroundMarkersCount,
       threatLines3dCount,
       guideArrows3dCount,
       totalMapArrows3d: fireArcs3dCount + routeSegCount + threatLines3dCount + guideArrows3dCount,

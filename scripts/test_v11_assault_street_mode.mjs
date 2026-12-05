@@ -752,10 +752,464 @@ try {
     throw new Error(`CHECK 5 FSW sprint/radio/holding check failed: ${JSON.stringify(fswCheck)}`);
   }
 
+  // ── 6. Шаг 2 Node 1A: «Крою сектор» (Overwatch) button visibility/non-clipping on 1280×720 + enemy-move intercept ──
+  await launchBakhmut();
+  const overwatchCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const enemy = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+    if (!ass || !enemy) throw new Error('Missing ass or enemy inf for CHECK 6');
+
+    const hasUnitAt = (gx, gy, excl) => s.units.some((u) => u && u.alive && u.uid !== excl && u.embarkedInId === null && u.x === gx && u.y === gy);
+    let pair = null;
+    for (let y = 2; y < s.height - 2 && !pair; y++) {
+      for (let x = 2; x < s.width - 4 && !pair; x++) {
+        if (
+          s.grid[y][x]?.type === 'road' &&
+          s.grid[y][x + 2]?.type === 'road' &&
+          !hasUnitAt(x, y, ass.uid) &&
+          !hasUnitAt(x + 2, y, enemy.uid)
+        ) {
+          pair = { ax: x, ay: y, ex: x + 2, ey: y };
+        }
+      }
+    }
+    if (!pair) throw new Error('No clear road LOS pair for CHECK 6 overwatch');
+    ass.x = pair.ax; ass.y = pair.ay; ass.ap = 3; ass.acted = false;
+    enemy.x = pair.ex; enemy.y = pair.ey; enemy.hp = enemy.maxHp; enemy.alive = true; enemy.spotted = true;
+    s.fog.player[pair.ay][pair.ax] = 0;
+    s.fog.player[pair.ey][pair.ex] = 0;
+
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    loop.enterSquadCam(ass.uid, { silent: true });
+    stepFrames(12, 45);
+    loop.ui.updateHud(s, loop.uiState);
+
+    const owBtn = document.getElementById('btn-ass-overwatch');
+    const spotBtn = document.getElementById('btn-ass-spotter');
+    const bar = document.getElementById('assault-weapon-bar');
+    const inVp = (el) => {
+      if (!el) return false;
+      const rc = el.getBoundingClientRect();
+      return rc.width > 20 && rc.height > 12 && rc.left >= 0 && rc.top >= 0 && rc.right <= 1280 && rc.bottom <= 720;
+    };
+    // Check zero overlaps between tactical buttons and other bottom HUD panels
+    const hudOverlaps = [];
+    const barRect = bar ? bar.getBoundingClientRect() : null;
+    const panels = ['unit-inspector', 'right-tactical-dock', 'mini-map-wrap', 'top-bar'];
+    for (const pid of panels) {
+      const pel = document.getElementById(pid);
+      if (!pel || !barRect) continue;
+      const pr = pel.getBoundingClientRect();
+      if (pr.width <= 0 || pr.height <= 0) continue;
+      const ox = Math.min(barRect.right, pr.right) - Math.max(barRect.left, pr.left);
+      const oy = Math.min(barRect.bottom, pr.bottom) - Math.max(barRect.top, pr.top);
+      if (ox > 2 && oy > 2) hudOverlaps.push(`${pid}(${Math.round(ox)}x${Math.round(oy)})`);
+    }
+
+    const owBtnVisible = inVp(owBtn);
+    const spotBtnVisible = inVp(spotBtn);
+
+    // Click «Крою сектор»
+    owBtn.click();
+    stepFrames(6, 45);
+    const apAfterOw = ass.ap;
+    const owSetActive = loop.uiState.streetOverwatchIds?.has(ass.uid) || false;
+    const owBadges = r._lastUnitMarkerStats?.streetOverwatchBadgesCount || 0;
+    const owRings = r3d._lastOverlayCounts?.overwatchGroundRingsCount || 0;
+    const owRadio = loop._lastStreetRadio?.text || '';
+
+    // Simulate enemy moving into sector (cheb === 2, direct LOS) during enemy turn step
+    const hpBeforeIntercept = enemy.hp;
+    const fxCountBefore = (r3d._fx3d || []).length;
+    loop._playStepEffects({
+      type: 'move',
+      unitId: enemy.uid,
+      fromX: Math.min(s.width - 1, pair.ex + 1),
+      fromY: pair.ey,
+      toX: pair.ex,
+      toY: pair.ey
+    });
+    stepFrames(4, 45);
+    const hpAfterIntercept = enemy.hp;
+    const owClearedAfterShot = !(loop.uiState.streetOverwatchIds?.has(ass.uid));
+    const interceptInfo = loop._lastStreetOverwatchIntercept || null;
+    const fxSpawned = (r3d._fx3d || []).length > fxCountBefore;
+
+    return {
+      owBtnVisible,
+      spotBtnVisible,
+      hudOverlaps,
+      apAfterOw,
+      owSetActive,
+      owBadges,
+      owRings,
+      owRadio,
+      hpBeforeIntercept,
+      hpAfterIntercept,
+      interceptDmg: hpBeforeIntercept - hpAfterIntercept,
+      owClearedAfterShot,
+      fxSpawned,
+      interceptInfo
+    };
+  });
+  console.log('[CHECK 6 OVERWATCH SECTOR INTERCEPT]', JSON.stringify(overwatchCheck));
+  if (
+    !overwatchCheck.owBtnVisible ||
+    !overwatchCheck.spotBtnVisible ||
+    overwatchCheck.hudOverlaps.length > 0 ||
+    overwatchCheck.apAfterOw !== 0 ||
+    !overwatchCheck.owSetActive ||
+    overwatchCheck.owBadges < 1 ||
+    overwatchCheck.owRings < 1 ||
+    !overwatchCheck.owRadio ||
+    !(overwatchCheck.interceptDmg >= 18) ||
+    !overwatchCheck.owClearedAfterShot ||
+    !overwatchCheck.fxSpawned
+  ) {
+    throw new Error(`CHECK 6 Overwatch failed: ${JSON.stringify(overwatchCheck)}`);
+  }
+
+  // ── 7. Шаг 2 Node 1B: «Целеуказание» (Spotter) boosts Mortar & HQ Artillery forecast and actual damage, clears on impact ──
+  await launchBakhmut();
+  const spotterCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const mor = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'mor');
+    const enemies = s.units.filter((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'tnk'));
+    if (!ass || !mor || enemies.length < 2) throw new Error('Missing ass/mor/enemies for CHECK 7');
+
+    const tgt1 = enemies[0];
+    const tgt2 = enemies[1];
+    // Place ass within sight of tgt1, and mor within mortar range (dist 3..6)
+    tgt1.hp = 120; tgt1.maxHp = 120; tgt1.alive = true; tgt1.spotted = true;
+    s.fog.player[tgt1.y][tgt1.x] = 0;
+    const placeFreeNear = (unit, cx, cy, minD, maxD) => {
+      for (let d = minD; d <= maxD; d++) {
+        for (let dy = -d; dy <= d; dy++) {
+          for (let dx = -d; dx <= d; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) !== d) continue;
+            const nx = cx + dx; const ny = cy + dy;
+            if (nx < 1 || ny < 1 || nx >= s.width - 1 || ny >= s.height - 1) continue;
+            const tt = s.grid[ny]?.[nx]?.type;
+            if (tt === 'water') continue;
+            const occ = s.units.some((u) => u && u.alive && u.uid !== unit.uid && u.x === nx && u.y === ny);
+            if (!occ) {
+              unit.x = nx; unit.y = ny;
+              s.fog.player[ny][nx] = 0;
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+    placeFreeNear(ass, tgt1.x, tgt1.y, 1, 2);
+    placeFreeNear(mor, tgt1.x, tgt1.y, 3, 5);
+    ass.ap = 3; ass.acted = false;
+    mor.ap = 3; mor.acted = false; mor.ammo = 6;
+
+    // 1) Measure Mortar forecast BEFORE designation
+    loop.selectUnitById(mor.uid, { noCamera: true, silent: true });
+    s.hoverTile = { x: tgt1.x, y: tgt1.y };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(4, 45);
+    const morForecastBefore = r._lastHoverFireCard ? { ...r._lastHoverFireCard } : null;
+
+    // 2) Switch to ass in SquadCam, click «Целеуказание», click tgt1
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    loop.enterSquadCam(ass.uid, { silent: true });
+    stepFrames(8, 45);
+    loop.ui.updateHud(s, loop.uiState);
+    document.getElementById('btn-ass-spotter')?.click();
+    const armedMode = loop.uiState.spotterAimMode;
+    loop._handleMapClick(tgt1.x, tgt1.y);
+    stepFrames(6, 45);
+
+    const spotterAfterMark = loop.uiState.spotterTarget ? { ...loop.uiState.spotterTarget } : null;
+    const spotterMarkerDrawn = Boolean(r3d._lastOverlayCounts?.spotterTargetMarkerDrawn);
+    const spotterBadges = r._lastUnitMarkerStats?.spotterMarkedBadgesCount || 0;
+    const spotRadio = loop._lastStreetRadio?.text || '';
+
+    // 3) Measure Mortar forecast AFTER designation
+    loop.exitSquadCam(true);
+    loop.selectUnitById(mor.uid, { noCamera: true, silent: true });
+    s.hoverTile = { x: tgt1.x, y: tgt1.y };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(4, 45);
+    const morForecastAfter = r._lastHoverFireCard ? { ...r._lastHoverFireCard } : null;
+
+    // 4) Fire Mortar at designated target -> verify boosted damage AND spotter cleared!
+    const hpBeforeMor = tgt1.hp;
+    loop._handleMapClick(tgt1.x, tgt1.y);
+    if (s.pendingCombat) loop.confirmCombat();
+    stepFrames(36, 50);
+    const hpAfterMor = tgt1.hp;
+    const morActualDmg = hpBeforeMor - hpAfterMor;
+    const spotClearedAfterMor = loop.uiState.spotterTarget === null;
+
+    // 5) Test HQ Artillery with Spotter Designation on tgt2
+    tgt2.hp = 140; tgt2.maxHp = 140; tgt2.alive = true; tgt2.spotted = true;
+    s.fog.player[tgt2.y][tgt2.x] = 0;
+    placeFreeNear(ass, tgt2.x, tgt2.y, 1, 2);
+    ass.ap = 3; ass.acted = false;
+    s.hqSupport.player.hq_artillery.cooldownLeft = 0;
+    s.hqSupport.player.hq_artillery.usesLeft = Math.max(2, s.hqSupport.player.hq_artillery.usesLeft || 0);
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    loop.uiState.spotterAimMode = true;
+    loop.designateSpotterTarget(tgt2.x, tgt2.y);
+
+    // Measure HQ artillery forecast with spotter
+    loop.toggleHqMode('hq_artillery');
+    s.hoverTile = { x: tgt2.x, y: tgt2.y };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(4, 45);
+    const hqForecastAfter = r._lastHoverFireCard ? { ...r._lastHoverFireCard } : null;
+
+    const hpBeforeHq = tgt2.hp;
+    loop._handleMapClick(tgt2.x, tgt2.y);
+    stepFrames(4, 45);
+    const hpAfterHq = tgt2.hp;
+    const hqActualDmg = hpBeforeHq - hpAfterHq;
+    const spotClearedAfterHq = loop.uiState.spotterTarget === null;
+
+    return {
+      armedMode,
+      spotterAfterMark,
+      spotterMarkerDrawn,
+      spotterBadges,
+      spotRadio,
+      morBeforeDmg: morForecastBefore?.expectedDamage ?? null,
+      morAfterDmg: morForecastAfter?.expectedDamage ?? null,
+      morSpotTagged: Boolean(morForecastAfter?.spotterDesignated),
+      morActualDmg,
+      spotClearedAfterMor,
+      hqAfterDmg: hqForecastAfter?.expectedDamage ?? null,
+      hqSpotTagged: Boolean(hqForecastAfter?.spotterDesignated),
+      hqActualDmg,
+      spotClearedAfterHq
+    };
+  });
+  console.log('[CHECK 7 SPOTTER DESIGNATION & ARTY BONUS]', JSON.stringify(spotterCheck));
+  if (
+    !spotterCheck.armedMode ||
+    !spotterCheck.spotterAfterMark ||
+    !spotterCheck.spotterMarkerDrawn ||
+    spotterCheck.spotterBadges < 1 ||
+    !spotterCheck.spotRadio ||
+    !(spotterCheck.morAfterDmg > spotterCheck.morBeforeDmg) ||
+    !(spotterCheck.morAfterDmg - spotterCheck.morBeforeDmg >= 15) ||
+    !spotterCheck.morSpotTagged ||
+    !(spotterCheck.morActualDmg > spotterCheck.morBeforeDmg) ||
+    !spotterCheck.spotClearedAfterMor ||
+    !spotterCheck.hqSpotTagged ||
+    !(spotterCheck.hqActualDmg >= 30) ||
+    !spotterCheck.spotClearedAfterHq
+  ) {
+    throw new Error(`CHECK 7 Spotter failed: ${JSON.stringify(spotterCheck)}`);
+  }
+
+  // ── 8. Шаг 2 Node 2: Points of Interest (2–4 POIs in buildings/ruins), «Обыскать» button, 4 bonuses & clean reset ──
+  await launchBakhmut();
+  const poiAndResetCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    stepFrames(6, 45);
+    const initialPois = (loop.uiState.pois || []).map((p) => ({ ...p }));
+    const allInBuildingsOrRuins = initialPois.every((p) => {
+      const tt = s.grid[p.y]?.[p.x]?.type;
+      return tt === 'building' || tt === 'ruins';
+    });
+    const initialPoiMarkers = r3d._lastOverlayCounts?.poiGroundMarkersCount || 0;
+    const idleArrowsWithPois = r3d._lastOverlayCounts?.totalMapArrows3d || 0;
+
+    const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const enemy = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'tnk'));
+    if (!ass || !enemy || initialPois.length < 2) throw new Error('Missing ass/enemy/POIs for CHECK 8');
+
+    // Place ass on first POI (trophy) and verify «Обыскать» button appears cleanly in SquadCam on 1280×720
+    const poi0 = loop.uiState.pois[0];
+    ass.x = poi0.x; ass.y = poi0.y; ass.ap = 3; ass.acted = false;
+    s.fog.player[poi0.y][poi0.x] = 0;
+    // Place enemy on a free adjacent tile (dist 1 -> guaranteed clear LOS from poi0!)
+    const adjDirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let ex = Math.min(s.width - 2, poi0.x + 1);
+    let ey = poi0.y;
+    for (const [dx, dy] of adjDirs) {
+      const nx = poi0.x + dx; const ny = poi0.y + dy;
+      if (nx < 1 || ny < 1 || nx >= s.width - 1 || ny >= s.height - 1) continue;
+      if (s.grid[ny]?.[nx]?.type === 'water') continue;
+      const occ = s.units.some((u) => u && u.alive && u.uid !== enemy.uid && u.uid !== ass.uid && u.x === nx && u.y === ny);
+      if (!occ) { ex = nx; ey = ny; break; }
+    }
+    enemy.x = ex; enemy.y = ey; enemy.hp = 120; enemy.maxHp = 120; enemy.alive = true; enemy.spotted = true;
+    s.fog.player[ey][ex] = 0;
+
+    loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+    loop.enterSquadCam(ass.uid, { silent: true });
+    loop.setAssaultWeaponMode('rpg', { silent: true });
+    s.hoverTile = { x: ex, y: ey };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(6, 45);
+    loop.ui.updateHud(s, loop.uiState);
+    const rpgDmgBeforeTrophy = r._lastHoverFireCard?.expectedDamage ?? null;
+
+    const searchBtn = document.getElementById('btn-ass-poi-search');
+    const sr = searchBtn ? searchBtn.getBoundingClientRect() : null;
+    const searchBtnVisible = Boolean(sr && sr.width > 20 && sr.height > 12 && sr.left >= 0 && sr.right <= 1280 && sr.bottom <= 720);
+
+    // Click «Обыскать» on trophy POI
+    searchBtn.click();
+    stepFrames(6, 45);
+    const poi0Consumed = Boolean(poi0.searched);
+    const searchBtnGoneAfter = !document.getElementById('btn-ass-poi-search');
+    const markersAfterFirst = r3d._lastOverlayCounts?.poiGroundMarkersCount || 0;
+    const trophyActive = loop.uiState.trophyChargeUnitIds?.has(ass.uid) || false;
+    const trophyBadges = r._lastUnitMarkerStats?.trophyChargeBadgesCount || 0;
+    s.hoverTile = { x: ex, y: ey };
+    loop._recomputeHighlights();
+    loop._updateHoverContext();
+    stepFrames(4, 45);
+    const rpgDmgAfterTrophy = r._lastHoverFireCard?.expectedDamage ?? null;
+    const rpgTrophyTagged = Boolean(r._lastHoverFireCard?.trophyBoosted);
+
+    // Verify remaining 3 POI kinds (intel, medkit, sigint) deterministically
+    const extraPoiResults = {};
+    for (let i = 1; i < loop.uiState.pois.length; i++) {
+      const p = loop.uiState.pois[i];
+      ass.x = p.x; ass.y = p.y; ass.ap = 3;
+      if (p.kind === 'medkit') ass.hp = Math.max(10, ass.maxHp - 30);
+      if (p.kind === 'sigint') s.hqSupport.player.hq_artillery.cooldownLeft = 2;
+      if (p.kind === 'intel') {
+        const fx = Math.min(s.width - 2, p.x + 3);
+        if (s.fog.player[p.y]) s.fog.player[p.y][fx] = 1;
+      }
+      const res = loop.searchCurrentPoi(ass.uid);
+      extraPoiResults[p.kind] = {
+        ok: Boolean(res?.ok),
+        healedHp: res?.healedHp ?? null,
+        revealedTiles: res?.revealedTiles ?? null,
+        hqArtCdAfter: p.kind === 'sigint' ? s.hqSupport.player.hq_artillery.cooldownLeft : null
+      };
+    }
+
+    // Arm overwatch + spotter + trophy, then call resetMatch() and verify 100% clean reset!
+    loop.uiState.streetOverwatchIds.add(ass.uid);
+    loop.uiState.spotterTarget = { x: ex, y: ey, unitId: enemy.uid, designatedByUid: ass.uid, turn: s.turn };
+    loop.uiState.spotterAimMode = true;
+    loop.uiState.trophyChargeUnitIds.add(ass.uid);
+    loop.resetMatch();
+    stepFrames(6, 45);
+    const afterReset = {
+      owSize: loop.uiState.streetOverwatchIds?.size ?? -1,
+      spotterTarget: loop.uiState.spotterTarget,
+      spotterAimMode: loop.uiState.spotterAimMode,
+      trophySize: loop.uiState.trophyChargeUnitIds?.size ?? -1,
+      poisCount: (loop.uiState.pois || []).length,
+      poisUnsearched: (loop.uiState.pois || []).every((p) => p && !p.searched)
+    };
+
+    // Verify returnToMenu() also clears POIs & all street tactical state cleanly
+    loop.returnToMenu();
+    const afterMenu = {
+      owSize: loop.uiState.streetOverwatchIds?.size ?? -1,
+      spotterTarget: loop.uiState.spotterTarget,
+      trophySize: loop.uiState.trophyChargeUnitIds?.size ?? -1,
+      poisCount: (loop.uiState.pois || []).length
+    };
+
+    return {
+      initialPoiCount: initialPois.length,
+      initialPoiKinds: initialPois.map((p) => p.kind),
+      allInBuildingsOrRuins,
+      initialPoiMarkers,
+      idleArrowsWithPois,
+      searchBtnVisible,
+      poi0Consumed,
+      searchBtnGoneAfter,
+      markersAfterFirst,
+      trophyActive,
+      trophyBadges,
+      rpgDmgBeforeTrophy,
+      rpgDmgAfterTrophy,
+      rpgTrophyTagged,
+      extraPoiResults,
+      afterReset,
+      afterMenu
+    };
+  });
+  console.log('[CHECK 8 POI BUILDING SEARCH & CLEAN RESET]', JSON.stringify(poiAndResetCheck));
+  if (
+    poiAndResetCheck.initialPoiCount < 2 ||
+    poiAndResetCheck.initialPoiCount > 4 ||
+    !poiAndResetCheck.allInBuildingsOrRuins ||
+    poiAndResetCheck.initialPoiMarkers !== poiAndResetCheck.initialPoiCount ||
+    poiAndResetCheck.idleArrowsWithPois !== 0 ||
+    !poiAndResetCheck.searchBtnVisible ||
+    !poiAndResetCheck.poi0Consumed ||
+    !poiAndResetCheck.searchBtnGoneAfter ||
+    poiAndResetCheck.markersAfterFirst !== poiAndResetCheck.initialPoiCount - 1 ||
+    !poiAndResetCheck.trophyActive ||
+    poiAndResetCheck.trophyBadges < 1 ||
+    !(poiAndResetCheck.rpgDmgAfterTrophy === poiAndResetCheck.rpgDmgBeforeTrophy + 14) ||
+    !poiAndResetCheck.rpgTrophyTagged ||
+    !poiAndResetCheck.extraPoiResults.intel?.ok ||
+    !(poiAndResetCheck.extraPoiResults.intel?.revealedTiles > 0) ||
+    !poiAndResetCheck.extraPoiResults.medkit?.ok ||
+    !(poiAndResetCheck.extraPoiResults.medkit?.healedHp >= 22) ||
+    !poiAndResetCheck.extraPoiResults.sigint?.ok ||
+    poiAndResetCheck.extraPoiResults.sigint?.hqArtCdAfter !== 1 ||
+    poiAndResetCheck.afterReset.owSize !== 0 ||
+    poiAndResetCheck.afterReset.spotterTarget !== null ||
+    poiAndResetCheck.afterReset.spotterAimMode !== false ||
+    poiAndResetCheck.afterReset.trophySize !== 0 ||
+    poiAndResetCheck.afterReset.poisCount < 2 ||
+    !poiAndResetCheck.afterReset.poisUnsearched ||
+    poiAndResetCheck.afterMenu.owSize !== 0 ||
+    poiAndResetCheck.afterMenu.spotterTarget !== null ||
+    poiAndResetCheck.afterMenu.trophySize !== 0 ||
+    poiAndResetCheck.afterMenu.poisCount !== 0
+  ) {
+    throw new Error(`CHECK 8 POI & Reset failed: ${JSON.stringify(poiAndResetCheck)}`);
+  }
+
   if (pageErrors.length > 0 || consoleErrors.length > 0) {
     throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}`);
   }
-  console.log('[test_v11_assault_street_mode] 100% PASS — ass framing, 8-neighbor 360° pick, hover anti-overlap, shot hold, 3-mode weapon bar, FSW sprint/radio/holding & lower-world atmosphere verified (0 errors)!');
+  console.log('[test_v11_assault_street_mode] 100% PASS — ass framing, 8-neighbor 360° pick, hover anti-overlap, shot hold, 3-mode weapon bar, FSW sprint/radio/holding, Overwatch intercept, Spotter designation, POI search & clean reset verified (0 errors)!');
 } finally {
   await browser.close();
   server.close();

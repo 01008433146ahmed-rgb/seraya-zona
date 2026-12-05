@@ -253,6 +253,11 @@ export class GameLoop {
       roofCutMode: saved.buildingCutawayMode || 'auto',
       squadCamActive: false,
       assaultWeaponMode: 'mg',
+      streetOverwatchIds: new Set(),
+      spotterAimMode: false,
+      spotterTarget: null,
+      trophyChargeUnitIds: new Set(),
+      pois: [],
       immersionCamMode: (() => {
         try { return typeof localStorage !== 'undefined' && localStorage.getItem('gz_immersion_cam_v1') === '1'; } catch { return false; }
       })(),
@@ -456,6 +461,9 @@ export class GameLoop {
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
+      onAssaultOverwatch: () => this.activateAssaultOverwatch(),
+      onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
+      onSearchPoi: () => this.searchCurrentPoi(),
       onResetCam3D: () => {
         this.exitSquadCam(true, { manual: true });
         this.uiState.tilt3dPreset = 'std';
@@ -642,6 +650,8 @@ export class GameLoop {
     this.uiState.isDemoMode = isDemoLaunch;
     this.uiState.squadEyeActive = false;
     this.uiState.squadCamActive = false;
+    this._resetStreetTacticalState();
+    this._initScenarioPois(this.state);
     this._immersionManualOverrideUid = null;
     this._radioDispatchCooldowns = new Map();
     this.clearHqRadioDispatch();
@@ -1716,12 +1726,18 @@ export class GameLoop {
     }
   }
 
+  resetMatch() {
+    this._resetStreetTacticalState();
+    this.replayMatch();
+  }
+
   returnToMenu() {
     this.stopRunRecordingIfActive();
     this._clearDemo3dBurstTimer?.();
     this._demo3dCtrl?.stop?.();
     this.uiState.squadCamActive = false;
     this.uiState.assaultWeaponMode = 'mg';
+    this._resetStreetTacticalState();
     this._lastMoveAck = null;
     soundEngine.setSquadCamFilter(false, true);
     this.ui?.setSquadCamVignette?.(false);
@@ -2398,6 +2414,8 @@ export class GameLoop {
       this.uiState.cameraMode = 'optic';
       this.uiState.hoverPath = null;
       this.uiState.hoveredEnemy = null;
+      this._resetStreetTacticalState();
+      this._initScenarioPois(this.state);
       this.renderer?.resetMatchVisuals?.();
 
       this.ui.showGameScreen({ seamless: Boolean(fromTitle) });
@@ -2580,6 +2598,7 @@ export class GameLoop {
     const actMode = s.activeActionMode || 'normal';
     const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
     if (isHqMode) {
+      this.uiState.spotterAimMode = false;
       if (this.isSquadCamActive()) {
         this.exitSquadCam(false);
       }
@@ -2796,6 +2815,7 @@ export class GameLoop {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
     this.uiState.assaultWeaponMode = 'mg';
+    this.uiState.spotterAimMode = false;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     this.ui?.setSquadCamVignette?.(false);
     this.clearHqRadioDispatch();
@@ -2873,6 +2893,8 @@ export class GameLoop {
       )
     );
     const isFortUnit = Boolean(defUnit && (defUnit.typeId === 'for' || defUnit.typeId === 'hq_bunker' || tgtTile?.type === 'bunker'));
+    const hasTrophyCharge = Boolean(attacker && this.uiState?.trophyChargeUnitIds?.has?.(attacker.uid));
+    const trophyBonus = hasTrophyCharge ? 14 : 0;
 
     if (m === 'grenade') {
       const outOfRange = cheb > 2;
@@ -2883,12 +2905,13 @@ export class GameLoop {
           bonusDmg: 0,
           expectedDamage: dmg0,
           coverPct: cov0,
-          outOfRange: true
+          outOfRange: true,
+          trophyBoosted: false
         };
       }
-      const bonusDmg = isCoverFort
+      const bonusDmg = (isCoverFort
         ? Math.max(10, Math.round(dmg0 * 0.45) + 8)
-        : 6;
+        : 6) + trophyBonus;
       const effCoverPct = isCoverFort ? Math.round(cov0 * 0.25) : cov0;
       return {
         mode: 'grenade',
@@ -2896,16 +2919,17 @@ export class GameLoop {
         bonusDmg,
         expectedDamage: dmg0 + bonusDmg,
         coverPct: effCoverPct,
-        outOfRange: false
+        outOfRange: false,
+        trophyBoosted: trophyBonus > 0
       };
     }
 
     if (m === 'rpg') {
-      const bonusDmg = isArmorOrVeh
+      const bonusDmg = (isArmorOrVeh
         ? Math.max(18, Math.round(dmg0 * 1.15) + 18)
         : (isFortUnit || isCoverFort)
           ? 12
-          : 4;
+          : 4) + trophyBonus;
       const effCoverPct = (isFortUnit || isCoverFort) ? Math.round(cov0 * 0.5) : cov0;
       return {
         mode: 'rpg',
@@ -2913,7 +2937,8 @@ export class GameLoop {
         bonusDmg,
         expectedDamage: dmg0 + bonusDmg,
         coverPct: effCoverPct,
-        outOfRange: false
+        outOfRange: false,
+        trophyBoosted: trophyBonus > 0
       };
     }
 
@@ -2923,28 +2948,514 @@ export class GameLoop {
       bonusDmg: 0,
       expectedDamage: dmg0,
       coverPct: cov0,
-      outOfRange: false
+      outOfRange: false,
+      trophyBoosted: false
     };
   }
 
-  _applyAssaultWeaponToCallouts(state, su, callouts) {
-    if (!state || !su || !callouts || !Array.isArray(callouts.available)) return callouts;
-    if (!this.isSquadCamActive() || su.typeId !== 'ass' || su.team !== 'player') return callouts;
+  _applyAssaultWeaponToCallouts(state, su, callouts, opts = null) {
+    if (!state || !callouts || !Array.isArray(callouts.available)) return callouts;
+    const isAssStreet = Boolean(su && this.isSquadCamActive() && su.typeId === 'ass' && su.team === 'player');
+    const isFireSupport = Boolean(
+      opts?.hqMode === 'hq_artillery' ||
+      (su && su.team === 'player' && (su.typeId === 'mor' || su.typeId === 'mrl' || su.typeId === 'art'))
+    );
     const mode = this.uiState.assaultWeaponMode || 'mg';
     for (let i = 0; i < callouts.available.length; i++) {
       const item = callouts.available[i];
-      const prof = this._computeAssaultWeaponProfile(state, su, item.x, item.y, item.expectedDamage, item.coverPct, mode);
-      item.expectedDamage = prof.expectedDamage;
-      item.coverPct = prof.coverPct;
-      item.weaponMode = prof.mode;
-      item.weaponLabelKey = prof.labelKey;
-      item.weaponOutOfRange = prof.outOfRange;
+      if (isAssStreet) {
+        const prof = this._computeAssaultWeaponProfile(state, su, item.x, item.y, item.expectedDamage, item.coverPct, mode);
+        item.expectedDamage = prof.expectedDamage;
+        item.coverPct = prof.coverPct;
+        item.weaponMode = prof.mode;
+        item.weaponLabelKey = prof.labelKey;
+        item.weaponOutOfRange = prof.outOfRange;
+        item.trophyBoosted = Boolean(prof.trophyBoosted);
+      }
+      if (isFireSupport && this._isTileSpotterDesignated(item.x, item.y, item.unitId)) {
+        const spotBonus = this._computeSpotterBonusDamage(item.expectedDamage);
+        item.expectedDamage = (Number(item.expectedDamage) || 0) + spotBonus;
+        item.spotterDesignated = true;
+        item.spotterBonusDmg = spotBonus;
+      }
       const defU = item.unitId != null ? getUnitById(state, item.unitId) : getUnitAt(state, item.x, item.y);
       if (defU) {
-        item.isLethal = prof.expectedDamage >= (defU.hp || 0);
+        item.isLethal = item.expectedDamage >= (defU.hp || 0);
       }
     }
     return callouts;
+  }
+
+  /**
+   * Reset all Шаг 2 street tactical statuses (Overwatch, Spotter designation, Trophy charges, POIs).
+   */
+  _resetStreetTacticalState() {
+    if (!this.uiState) return;
+    this.uiState.streetOverwatchIds = new Set();
+    this.uiState.spotterAimMode = false;
+    this.uiState.spotterTarget = null;
+    this.uiState.trophyChargeUnitIds = new Set();
+    this.uiState.pois = [];
+    this._lastStreetOverwatchIntercept = null;
+    this._lastPoiSearchResult = null;
+    if (this.renderer?.canvas) {
+      this.renderer.canvas.style.cursor = '';
+    }
+  }
+
+  _computeSpotterBonusDamage(baseDamage) {
+    return Math.max(15, Math.round((Number(baseDamage) || 0) * 0.25));
+  }
+
+  _isTileSpotterDesignated(x, y, unitId = null) {
+    const st = this.uiState?.spotterTarget;
+    if (!st) return false;
+    if (st.x === x && st.y === y) return true;
+    if (unitId != null && st.unitId != null && st.unitId === unitId) return true;
+    return false;
+  }
+
+  _emitStreetTacticalRadio(textKey, params = {}, durationMs = 2400) {
+    if (!this.state || this._demoMode) return '';
+    const lang = this.state.lang || this.ui?.lang || 'ru';
+    const text = t(lang, textKey, params);
+    const nowMs = Date.now();
+    const sessionSnap = this._matchSession;
+    this._lastStreetRadio = { key: textKey, text, atMs: nowMs };
+    this._activeRadioDispatch = { source: 'hq', text, shownAt: nowMs };
+    this.ui?.showHqRadioDispatch?.(text, 'hq');
+    if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
+    this._radioDispatchTimer = setTimeout(() => {
+      if (this._matchSession !== sessionSnap) return;
+      this.clearHqRadioDispatch();
+    }, durationMs);
+    return text;
+  }
+
+  /**
+   * Node 1A — «Крою сектор» (Overwatch): spend remaining AP of `ass`, set sector overwatch,
+   * emit dry radio ack; auto-intercepts enemy entering cheb <= 2 with LOS during enemy turn.
+   */
+  activateAssaultOverwatch(uid = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
+    if (!u || !u.alive || u.team !== 'player' || u.typeId !== 'ass' || (u.ap || 0) <= 0) return false;
+    this.uiState.spotterAimMode = false;
+    u.ap = 0;
+    u.acted = true;
+    if (!this.uiState.streetOverwatchIds) this.uiState.streetOverwatchIds = new Set();
+    this.uiState.streetOverwatchIds.add(u.uid);
+    this._heldUnitIdsThisTurn?.add?.(u.uid);
+    this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+    soundEngine.playRadioClick();
+    this._emitStreetTacticalRadio('radio.fsw_covering_sector', {}, 2400);
+    const lang = s.lang || this.ui?.lang || 'ru';
+    this.renderer?.spawnFloatingText?.(u.x, u.y, t(lang, 'pill.street_overwatch'), '#2dd4bf', 80, 1800);
+    this._pushCombatLog({
+      x: u.x,
+      y: u.y,
+      kind: 'move',
+      key: 'log.ev.street_overwatch',
+      params: { unit: t(lang, getUnitType(u.typeId)?.nameKey || 'unit.ass.name'), x: u.x, y: u.y }
+    });
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return true;
+  }
+
+  /**
+   * Execute intercepting overwatch burst when an enemy unit moves within cheb <= 2 & direct LOS
+   * of any allied Assault squad holding «Крою сектор». Clears overwatch after firing.
+   */
+  _checkStreetOverwatchIntercept(s, movingEnemy) {
+    if (!s || !movingEnemy || !movingEnemy.alive || movingEnemy.team !== 'enemy') return null;
+    const owSet = this.uiState?.streetOverwatchIds;
+    if (!owSet || owSet.size === 0) return null;
+    const lang = s.lang || this.ui?.lang || 'ru';
+    const enemyDef = getUnitType(movingEnemy.typeId);
+    const isHeavy = Boolean(enemyDef && ((enemyDef.armor || 0) >= 25 || enemyDef.chassis === 'tracked'));
+    let triggered = null;
+    const owIds = Array.from(owSet);
+    for (let i = 0; i < owIds.length; i++) {
+      if (!movingEnemy.alive || (movingEnemy.hp || 0) <= 0) break;
+      const shooter = getUnitById(s, owIds[i]);
+      if (!shooter || !shooter.alive || shooter.team !== 'player') {
+        owSet.delete(owIds[i]);
+        continue;
+      }
+      const cheb = Math.max(Math.abs(shooter.x - movingEnemy.x), Math.abs(shooter.y - movingEnemy.y));
+      if (cheb > 2) continue;
+      if (!MapEngine.hasLos(s, shooter.x, shooter.y, movingEnemy.x, movingEnemy.y)) continue;
+
+      const dmg = isHeavy ? 18 : 24;
+      movingEnemy.hp = Math.max(0, (movingEnemy.hp || 0) - dmg);
+      const killed = movingEnemy.hp <= 0;
+      if (killed) {
+        movingEnemy.alive = false;
+        shooter.kills = (shooter.kills || 0) + 1;
+      }
+      owSet.delete(shooter.uid);
+
+      this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'mg', shooter.x, shooter.y, movingEnemy.x, movingEnemy.y);
+      this.renderer?.spawnCombatEvents?.([
+        {
+          type: 'projectile',
+          fromX: shooter.x,
+          fromY: shooter.y,
+          toX: movingEnemy.x,
+          toY: movingEnemy.y,
+          warhead: 'small_arms',
+          spriteType: 'ass'
+        },
+        {
+          type: 'damage',
+          x: movingEnemy.x,
+          y: movingEnemy.y,
+          damage: dmg,
+          killed
+        }
+      ], lang);
+      soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(shooter.x, shooter.y) });
+      this.renderer?.spawnFloatingText?.(
+        movingEnemy.x,
+        movingEnemy.y,
+        `${t(lang, 'pill.street_overwatch')} -${dmg}`,
+        '#2dd4bf',
+        110,
+        1900
+      );
+      this._emitStreetTacticalRadio('radio.overwatch_intercept', {}, 2400);
+      this._pushCombatLog({
+        x: movingEnemy.x,
+        y: movingEnemy.y,
+        kind: killed ? 'kill' : 'hit',
+        key: 'log.ev.street_ow_intercept',
+        params: {
+          attacker: t(lang, getUnitType(shooter.typeId)?.nameKey || 'unit.ass.name'),
+          ax: shooter.x,
+          ay: shooter.y,
+          target: t(lang, enemyDef?.nameKey || 'unit.inf.name'),
+          tx: movingEnemy.x,
+          ty: movingEnemy.y,
+          dmg
+        }
+      });
+      triggered = {
+        triggered: true,
+        shooterId: shooter.uid,
+        targetId: movingEnemy.uid,
+        damage: dmg,
+        killed,
+        x: movingEnemy.x,
+        y: movingEnemy.y
+      };
+      this._lastStreetOverwatchIntercept = triggered;
+    }
+    if (triggered) {
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+    }
+    return triggered;
+  }
+
+  /**
+   * Node 1B — «Целеуказание» (Spotter): toggle target designation mode for `ass`.
+   */
+  toggleAssaultSpotter() {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player' || su.typeId !== 'ass' || (su.ap || 0) <= 0) {
+      this.uiState.spotterAimMode = false;
+      return false;
+    }
+    this.uiState.spotterAimMode = !this.uiState.spotterAimMode;
+    soundEngine.playUiClick();
+    if (this.renderer?.canvas) {
+      this.renderer.canvas.style.cursor = this.uiState.spotterAimMode ? 'crosshair' : '';
+    }
+    this.ui.updateHud(s, this.uiState);
+    return this.uiState.spotterAimMode;
+  }
+
+  /**
+   * Designate a visible enemy/tile within sight of the selected Assault squad so the next
+   * Mortar (`mor`), MRL (`mrl`), Artillery (`art`), or HQ Artillery (`hq_artillery`) strike deals +25% (min +15) damage.
+   */
+  designateSpotterTarget(x, y) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player' || su.typeId !== 'ass' || (su.ap || 0) <= 0) {
+      this.uiState.spotterAimMode = false;
+      this.ui.updateHud(s, this.uiState);
+      return { ok: false };
+    }
+    if (!isInBounds(s, x, y)) {
+      this.uiState.spotterAimMode = false;
+      this.ui.updateHud(s, this.uiState);
+      return { ok: false };
+    }
+    const clickedUnit = getUnitAt(s, x, y);
+    if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
+      this.uiState.spotterAimMode = false;
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+      this.ui.updateHud(s, this.uiState);
+      return { ok: false, cancelled: true };
+    }
+    const fog = s.fog?.player;
+    const isVisibleTile = Boolean(
+      fog?.[y]?.[x] === 0 ||
+      (clickedUnit && clickedUnit.alive && clickedUnit.team === 'enemy' && clickedUnit.spotted)
+    );
+    const visRange = Math.max(5, (getUnitType(su.typeId)?.vision || 4) + 2);
+    const manh = Math.abs(su.x - x) + Math.abs(su.y - y);
+    const losOk = MapEngine.hasLos(s, su.x, su.y, x, y);
+    if (!isVisibleTile || (manh > visRange && !losOk)) {
+      soundEngine.playAlert?.('warn');
+      this.uiState.spotterAimMode = false;
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+      this.ui.updateHud(s, this.uiState);
+      return { ok: false, reason: 'out_of_sight' };
+    }
+    su.ap = Math.max(0, (su.ap || 0) - 1);
+    const targetEnemy = (clickedUnit && clickedUnit.alive && clickedUnit.team === 'enemy') ? clickedUnit : null;
+    this.uiState.spotterTarget = {
+      x,
+      y,
+      unitId: targetEnemy ? targetEnemy.uid : null,
+      designatedByUid: su.uid,
+      turn: s.turn
+    };
+    this.uiState.spotterAimMode = false;
+    if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+    soundEngine.playRadioClick();
+    this._emitStreetTacticalRadio('radio.spotter_marked', {}, 2600);
+    const lang = s.lang || this.ui?.lang || 'ru';
+    this.renderer?.spawnFloatingText?.(x, y, t(lang, 'pill.spotter_marked'), '#fb923c', 90, 2100);
+    this._pushCombatLog({
+      x,
+      y,
+      kind: 'recon',
+      key: 'log.ev.spotter_marked',
+      params: { unit: t(lang, getUnitType(su.typeId)?.nameKey || 'unit.ass.name'), x: su.x, y: su.y, tx: x, ty: y }
+    });
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return { ok: true, spotterTarget: { ...this.uiState.spotterTarget } };
+  }
+
+  /**
+   * Node 2 — Deterministic Points of Interest (2–4 POIs in buildings/ruins at match start).
+   * Strictly presentation/controller layer (zero edits to src/core/, zero Math.random()).
+   */
+  _initScenarioPois(s) {
+    this.uiState.pois = [];
+    if (!s || !Array.isArray(s.grid) || s.scenario?.isTutorial) return [];
+    const W = s.width || s.grid[0]?.length || 0;
+    const H = s.height || s.grid.length || 0;
+    let scenHash = 2166136261 >>> 0;
+    const scenKey = String(s.scenarioId || 'bakhmut');
+    for (let i = 0; i < scenKey.length; i++) {
+      scenHash ^= scenKey.charCodeAt(i);
+      scenHash = Math.imul(scenHash, 16777619) >>> 0;
+    }
+    const candidates = [];
+    const playerInf = (s.units || []).filter(
+      (u) => u && u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf')
+    );
+    const anchor = playerInf[0] || { x: Math.floor(W * 0.25), y: Math.floor(H * 0.5) };
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const tile = s.grid[y]?.[x];
+        if (!tile || (tile.type !== 'building' && tile.type !== 'ruins')) continue;
+        const occ = getUnitAt(s, x, y);
+        if (occ && (occ.typeId === 'hq_bunker' || occ.typeId === 'for')) continue;
+        const hVal = Math.imul((scenHash ^ ((x + 11) * 73856093) ^ ((y + 17) * 19349663)) >>> 0, 2654435761) >>> 0;
+        const distToAnchor = Math.abs(x - anchor.x) + Math.abs(y - anchor.y);
+        candidates.push({ x, y, terrain: tile.type, hVal, distToAnchor });
+      }
+    }
+    if (candidates.length === 0) return [];
+    const targetCount = candidates.length >= 12 ? 4 : candidates.length >= 6 ? 3 : Math.min(2, candidates.length);
+    const chosen = [];
+    const nearPool = candidates
+      .filter((c) => c.distToAnchor >= 1 && c.distToAnchor <= 6)
+      .sort((a, b) => (a.distToAnchor - b.distToAnchor) || (a.hVal - b.hVal));
+    if (nearPool.length > 0) {
+      chosen.push(nearPool[0]);
+    }
+    const restPool = candidates
+      .slice()
+      .sort((a, b) => (a.hVal - b.hVal) || (a.x - b.x) || (a.y - b.y));
+    const pickWithSpacing = (minDist) => {
+      for (let i = 0; i < restPool.length && chosen.length < targetCount; i++) {
+        const cand = restPool[i];
+        if (chosen.some((p) => p.x === cand.x && p.y === cand.y)) continue;
+        if (chosen.some((p) => Math.abs(p.x - cand.x) + Math.abs(p.y - cand.y) < minDist)) continue;
+        chosen.push(cand);
+      }
+    };
+    pickWithSpacing(4);
+    if (chosen.length < targetCount) pickWithSpacing(2);
+    if (chosen.length < targetCount) pickWithSpacing(1);
+
+    const templates = [
+      { kind: 'trophy', nameKey: 'poi.ammo_cache' },
+      { kind: 'intel', nameKey: 'poi.knp' },
+      { kind: 'medkit', nameKey: 'poi.med_cache' },
+      { kind: 'sigint', nameKey: 'poi.radio_post' }
+    ];
+    this.uiState.pois = chosen.map((c, idx) => {
+      const tpl = templates[idx % templates.length];
+      return {
+        id: `poi_${idx + 1}_${c.x}_${c.y}`,
+        x: c.x,
+        y: c.y,
+        terrain: c.terrain,
+        kind: tpl.kind,
+        nameKey: tpl.nameKey,
+        searched: false
+      };
+    });
+    return this.uiState.pois;
+  }
+
+  getPoiAt(x, y) {
+    const list = this.uiState?.pois;
+    if (!Array.isArray(list)) return null;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p && !p.searched && p.x === x && p.y === y) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Search active building/ruins POI under the selected Assault/Infantry squad.
+   * Consumes POI, emits click + radio line + RU/EN combat log, and grants 1 of 4 bonuses:
+   * intel (fog reveal), medkit (HP heal), sigint (HQ cooldown -1), trophy (+14 next Grenade/RPG dmg).
+   */
+  searchCurrentPoi(uid = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
+    const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
+    if (!u || !u.alive || u.team !== 'player' || (u.typeId !== 'ass' && u.typeId !== 'inf')) return { ok: false };
+    if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
+    const poi = this.getPoiAt(u.x, u.y);
+    if (!poi) return { ok: false, reason: 'no_poi' };
+
+    poi.searched = true;
+    const lang = s.lang || this.ui?.lang || 'ru';
+    const poiName = t(lang, poi.nameKey);
+    const unitName = t(lang, getUnitType(u.typeId)?.nameKey || 'unit.ass.name');
+    soundEngine.playRadioClick();
+    soundEngine.playSupply(this._tilePan(u.x, u.y));
+
+    let floatText = '';
+    let floatColor = '#facc15';
+    let logKey = 'poi.log_intel';
+    let logParams = { name: poiName, unit: unitName };
+    const details = { kind: poi.kind, poiId: poi.id, x: poi.x, y: poi.y };
+
+    if (poi.kind === 'intel') {
+      const fog = s.fog?.player;
+      let cx = Math.min((s.width || 12) - 2, poi.x + 3);
+      let cy = poi.y;
+      if (fog && fog[cy]?.[cx] === 0) {
+        let bestD = 999;
+        for (let fy = 0; fy < (s.height || 0); fy++) {
+          for (let fx = 0; fx < (s.width || 0); fx++) {
+            if (fog[fy]?.[fx] !== 0) {
+              const d = Math.abs(fx - poi.x) + Math.abs(fy - poi.y);
+              if (d < bestD) {
+                bestD = d;
+                cx = fx;
+                cy = fy;
+              }
+            }
+          }
+        }
+      }
+      let cleared = 0;
+      if (fog) {
+        for (let dy = -3; dy <= 3; dy++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) > 4) continue;
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (!isInBounds(s, nx, ny)) continue;
+            if (fog[ny][nx] !== 0) {
+              fog[ny][nx] = 0;
+              cleared++;
+            }
+            const eu = getUnitAt(s, nx, ny);
+            if (eu && eu.alive && eu.team === 'enemy') {
+              eu.spotted = true;
+            }
+          }
+        }
+      }
+      details.revealedTiles = cleared;
+      details.centerX = cx;
+      details.centerY = cy;
+      floatText = t(lang, 'poi.float_intel');
+      floatColor = '#38bdf8';
+      logKey = 'poi.log_intel';
+      logParams = { name: poiName, tiles: cleared };
+    } else if (poi.kind === 'medkit') {
+      const healAmt = Math.max(22, Math.round((u.maxHp || 80) * 0.25));
+      const beforeHp = u.hp || 0;
+      u.hp = Math.min(u.maxHp || beforeHp, beforeHp + healAmt);
+      const actualHeal = Math.max(0, u.hp - beforeHp);
+      details.healedHp = actualHeal;
+      details.potentialHeal = healAmt;
+      floatText = t(lang, 'poi.float_medkit', { hp: actualHeal > 0 ? actualHeal : healAmt });
+      floatColor = '#4ade80';
+      logKey = 'poi.log_medkit';
+      logParams = { name: poiName, unit: unitName, hp: actualHeal > 0 ? actualHeal : healAmt };
+    } else if (poi.kind === 'sigint') {
+      const hq = s.hqSupport?.player || s.hqSupport || {};
+      let reduced = 0;
+      for (const hqKey of ['hq_artillery', 'hq_satellite', 'hq_missile']) {
+        const entry = hq[hqKey];
+        if (entry && typeof entry.cooldownLeft === 'number' && entry.cooldownLeft > 0) {
+          entry.cooldownLeft = Math.max(0, entry.cooldownLeft - 1);
+          reduced++;
+        }
+      }
+      details.cooldownsReduced = reduced;
+      floatText = t(lang, 'poi.float_sigint');
+      floatColor = '#a78bfa';
+      logKey = 'poi.log_sigint';
+      logParams = { name: poiName };
+    } else {
+      if (!this.uiState.trophyChargeUnitIds) this.uiState.trophyChargeUnitIds = new Set();
+      this.uiState.trophyChargeUnitIds.add(u.uid);
+      details.trophyBonusDmg = 14;
+      floatText = t(lang, 'poi.float_trophy', { dmg: 14 });
+      floatColor = '#fb923c';
+      logKey = 'poi.log_trophy';
+      logParams = { name: poiName, dmg: 14 };
+    }
+
+    this.renderer?.spawnFloatingText?.(u.x, u.y, floatText, floatColor, 95, 2200);
+    this._emitStreetTacticalRadio('radio.poi_searched', { bonus: floatText }, 2600);
+    this._pushCombatLog({
+      x: u.x,
+      y: u.y,
+      kind: 'supply',
+      key: logKey,
+      params: logParams
+    });
+    this._lastPoiSearchResult = { ok: true, ...details };
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return this._lastPoiSearchResult;
   }
 
   /**
@@ -4561,6 +5072,7 @@ export class GameLoop {
 
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
+    this.uiState.spotterAimMode = false;
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer();
     this._clearAntiGrailConfirm();
@@ -5545,6 +6057,9 @@ export class GameLoop {
       this._tabVisitedThisTurn = new Set();
       this._heldUnitIdsThisTurn = new Set();
       this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+      this.uiState.streetOverwatchIds?.clear?.();
+      this.uiState.spotterAimMode = false;
+      this.uiState.spotterTarget = null;
       this._resetRoundTactConveyor();
       this._selectTurnStartSquad(this.state);
       this._clearAntiGrailConfirm();
@@ -5597,6 +6112,9 @@ export class GameLoop {
           }
           this.state.activeTeam = 'player';
           this._autoSupplyRanThisTurn = false;
+          this.uiState.streetOverwatchIds?.clear?.();
+          this.uiState.spotterAimMode = false;
+          this.uiState.spotterTarget = null;
           setPhase(this.state, 0);
           this._selectTurnStartSquad(this.state);
           try {
@@ -5873,6 +6391,9 @@ export class GameLoop {
       if (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) {
         this._recordMoveOverwatchEvents(act.overwatchEvents, mvUnit);
       }
+      if (mvUnit && mvUnit.alive && mvUnit.team === 'enemy') {
+        this._checkStreetOverwatchIntercept(this.state, mvUnit);
+      }
     } else if (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) {
       const owTarget = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
       this._recordMoveOverwatchEvents(act.overwatchEvents, owTarget);
@@ -6138,6 +6659,41 @@ export class GameLoop {
     const assaultProfile = activeAssaultWeapon
       ? this._computeAssaultWeaponProfile(this.state, attacker, pending.tx, pending.ty, res?.damageDealt || pending.preview?.expectedDamage || 18, 0, activeAssaultWeapon)
       : null;
+    if (assaultProfile?.trophyBoosted && attacker) {
+      this.uiState.trophyChargeUnitIds?.delete?.(attacker.uid);
+    }
+    // Spotter Target Designation payoff for Mortar (`mor`), MRL (`mrl`), and Artillery (`art`)
+    let spotterStrikeBonus = 0;
+    let spotterHitTarget = null;
+    if (
+      res?.ok &&
+      !res?.jammed &&
+      attacker.team === 'player' &&
+      (attacker.typeId === 'mor' || attacker.typeId === 'mrl' || attacker.typeId === 'art') &&
+      this.uiState.spotterTarget
+    ) {
+      const st = this.uiState.spotterTarget;
+      const aoeR = Math.max(0, def?.aoe || 0);
+      const hitSpotTile = Math.max(Math.abs(st.x - pending.tx), Math.abs(st.y - pending.ty)) <= aoeR;
+      const hitSpotUnit = Boolean(defenderBefore && st.unitId != null && st.unitId === defenderBefore.uid);
+      if (hitSpotTile || hitSpotUnit) {
+        spotterStrikeBonus = this._computeSpotterBonusDamage(res?.damageDealt || pending.preview?.expectedDamage || 30);
+        const spotVictim = (st.unitId != null ? getUnitById(this.state, st.unitId) : null) ||
+          defenderBefore ||
+          getUnitAt(this.state, st.x, st.y);
+        if (spotVictim && spotVictim.alive && spotVictim.team === 'enemy' && (spotVictim.hp || 0) > 0) {
+          spotVictim.hp = Math.max(0, spotVictim.hp - spotterStrikeBonus);
+          if (spotVictim.hp <= 0) {
+            spotVictim.alive = false;
+            attacker.kills = (attacker.kills || 0) + 1;
+          }
+          spotterHitTarget = { x: spotVictim.x, y: spotVictim.y };
+        } else {
+          spotterHitTarget = { x: st.x, y: st.y };
+        }
+        this.uiState.spotterTarget = null;
+      }
+    }
     if (inSquadCamShot) {
       const holdMs = activeAssaultWeapon === 'rpg' ? 460 : 440;
       this.renderer?.renderer3d?.triggerSquadCamShotHold?.(holdMs, pending.tx, pending.ty);
@@ -6161,6 +6717,16 @@ export class GameLoop {
           t(this.state.lang, 'pickup.atgm_boost_float', { dmg: artBoost.bonusDmg }),
           '#fb7185',
           90
+        );
+      }
+      if (spotterStrikeBonus > 0 && spotterHitTarget) {
+        this.renderer?.spawnFloatingText(
+          spotterHitTarget.x,
+          spotterHitTarget.y,
+          t(this.state.lang, 'target.spotter_tag', { bonus: spotterStrikeBonus }),
+          '#fb923c',
+          125,
+          2100
         );
       }
       // Street-combat Assault weapon mode payoff (MG burst / Grenade urban breach / RPG anti-armor)
@@ -6478,6 +7044,12 @@ export class GameLoop {
     const su = getSelectedUnit(s);
     const clickedUnit = getUnitAt(s, x, y);
 
+    // 0. Assault Spotter Target Designation click handler
+    if (this.uiState.spotterAimMode) {
+      this.designateSpotterTarget(x, y);
+      return;
+    }
+
     // 1. HQ Off-Map Support Modes
     if (mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile') {
       // If player manually clicks their OWN friendly squad on the map while HQ targeting is armed
@@ -6599,6 +7171,26 @@ export class GameLoop {
           this.renderer?.showTacticalAlert(t(lang, 'hq.airdef_intercept'), 'intercept', 3200);
         } else {
           this._recordTact2Suppression(x, y, mode === 'hq_artillery' ? 1 : 0);
+          // Spotter Target Designation payoff for HQ Artillery (`hq_artillery`)
+          let hqSpotBonus = 0;
+          let hqSpotPos = null;
+          if (mode === 'hq_artillery' && this.uiState.spotterTarget) {
+            const st = this.uiState.spotterTarget;
+            if (Math.max(Math.abs(st.x - x), Math.abs(st.y - y)) <= 1) {
+              hqSpotBonus = this._computeSpotterBonusDamage(HQ_SUPPORT.hq_artillery?.damage || 45);
+              const spotVictim = (st.unitId != null ? getUnitById(s, st.unitId) : null) || getUnitAt(s, st.x, st.y);
+              if (spotVictim && spotVictim.alive && spotVictim.team === 'enemy' && (spotVictim.hp || 0) > 0) {
+                spotVictim.hp = Math.max(0, spotVictim.hp - hqSpotBonus);
+                if (spotVictim.hp <= 0) {
+                  spotVictim.alive = false;
+                }
+                hqSpotPos = { x: spotVictim.x, y: spotVictim.y };
+              } else {
+                hqSpotPos = { x: st.x, y: st.y };
+              }
+              this.uiState.spotterTarget = null;
+            }
+          }
           // Smoothly pan tactical camera onto HQ strike target if off-center so salvo bursts & craters stay in frame
           this._ensureTileFramedForHqImpact(s, x, y);
           const hqPan = this._tilePan(x, y);
@@ -6627,6 +7219,16 @@ export class GameLoop {
                   attackerSprite: 'mrl'
                 });
                 this.renderer?.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, firstDelayMs });
+              }
+              if (hqSpotBonus > 0 && hqSpotPos) {
+                this.renderer?.spawnFloatingText?.(
+                  hqSpotPos.x,
+                  hqSpotPos.y,
+                  t(lang, 'target.spotter_tag', { bonus: hqSpotBonus }),
+                  '#fb923c',
+                  130,
+                  2200
+                );
               }
             } else {
               if (res.events?.length) {
@@ -8026,7 +8628,12 @@ export class GameLoop {
           }
         }
       }
-      this.uiState.targetCallouts = computeAttackTargetCallouts(s, null, { hqMode: 'hq_artillery' });
+      this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
+        s,
+        null,
+        computeAttackTargetCallouts(s, null, { hqMode: 'hq_artillery' }),
+        { hqMode: 'hq_artillery' }
+      );
       this._computeGuideStep();
       return;
     }
@@ -8959,13 +9566,19 @@ export class GameLoop {
           const assProfHover = assWeaponMode
             ? this._computeAssaultWeaponProfile(s, su, x, y, pv?.expectedDamage || 0, eCover, assWeaponMode)
             : null;
+          const isFireSupHover = su.typeId === 'mor' || su.typeId === 'mrl' || su.typeId === 'art';
+          const spotDesignatedHover = Boolean(isFireSupHover && this._isTileSpotterDesignated(x, y, this.uiState.hoveredEnemy?.uid));
+          const baseHoverDmg = assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0);
+          const spotHoverBonus = spotDesignatedHover ? this._computeSpotterBonusDamage(baseHoverDmg) : 0;
           this.uiState.hoverFireLine = {
             fromX: su.x,
             fromY: su.y,
             toX: x,
             toY: y,
             status: lineStatus,
-            expectedDamage: assProfHover ? assProfHover.expectedDamage : (pv?.expectedDamage || 0),
+            expectedDamage: baseHoverDmg + spotHoverBonus,
+            spotterDesignated: spotDesignatedHover,
+            spotterBonusDmg: spotHoverBonus,
             isUrbanBreach: Boolean(pv?.isUrbanBreach || (assWeaponMode === 'grenade' && !assProfHover?.outOfRange)),
             isIndirect: isIndirectArty,
             aoeRadius: isIndirectArty ? Math.max(1, suDef?.aoe || 1) : (suDef?.aoe || 0),
@@ -8978,8 +9591,9 @@ export class GameLoop {
       }
     }
 
-    // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile)
+    // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile) or Spotter Aim mode
     const isHqTargetMode =
+      this.uiState.spotterAimMode ||
       s.activeActionMode === 'hq_satellite' ||
       s.activeActionMode === 'hq_artillery' ||
       s.activeActionMode === 'hq_missile';
@@ -9463,6 +10077,12 @@ export class GameLoop {
       }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
+      if (this.uiState.spotterAimMode) {
+        this.uiState.spotterAimMode = false;
+        if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+        this.ui.updateHud(this.state, this.uiState);
+        return;
+      }
       if (this.state.pendingCombat) {
         this.cancelCombat();
         return;
@@ -9702,6 +10322,13 @@ export class GameLoop {
       if (this.renderer?.isCutawayActive?.() || this.renderer?.isPipCamActive?.()) {
         this.renderer.dismissCutaway();
         this.renderer.hidePipCam();
+        return;
+      }
+      if (this.uiState.spotterAimMode) {
+        e.preventDefault();
+        this.uiState.spotterAimMode = false;
+        if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+        this.ui.updateHud(this.state, this.uiState);
         return;
       }
       if (this.isSquadCamActive()) {

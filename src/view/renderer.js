@@ -5494,6 +5494,9 @@ export class Renderer {
       enemyBadges: [],
       allyTankAmbushPills: 0,
       holdingPositionBadgesCount: 0,
+      streetOverwatchBadgesCount: 0,
+      spotterMarkedBadgesCount: 0,
+      trophyChargeBadgesCount: 0,
       dimmedAllyBadges: 0,
       selectedGoldenRingDrawn: false,
       selectedChevronDrawn: false,
@@ -6000,7 +6003,24 @@ export class Renderer {
         state.activeTeam !== 'player'
       );
       const statusChips = [];
-      if (!isEnemy && !def?.staticObj && u.alive && (u.ap || 0) <= 0 && !uiState.cinemaDemoActive) {
+      const isStreetOverwatchUnit = Boolean(!isEnemy && u.alive && uiState.streetOverwatchIds?.has?.(u.uid));
+      const isTrophyChargedUnit = Boolean(!isEnemy && u.alive && uiState.trophyChargeUnitIds?.has?.(u.uid));
+      const spotT = uiState.spotterTarget;
+      const isSpotterMarkedEnemy = Boolean(
+        isEnemy &&
+        u.alive &&
+        spotT &&
+        ((spotT.unitId != null && spotT.unitId === u.uid) || (spotT.x === u.x && spotT.y === u.y))
+      );
+      if (isStreetOverwatchUnit && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.street_overwatch'),
+          bg: 'rgba(6, 52, 58, 0.96)',
+          border: '#2dd4bf',
+          fg: '#ccfbf1'
+        });
+        markerStats.streetOverwatchBadgesCount++;
+      } else if (!isEnemy && !def?.staticObj && u.alive && (u.ap || 0) <= 0 && !uiState.cinemaDemoActive) {
         statusChips.push({
           text: t(lang, 'pill.holding_position'),
           bg: 'rgba(15, 23, 42, 0.86)',
@@ -6008,6 +6028,24 @@ export class Renderer {
           fg: '#cbd5e1'
         });
         markerStats.holdingPositionBadgesCount++;
+      }
+      if (isTrophyChargedUnit && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.trophy_charge'),
+          bg: 'rgba(67, 20, 7, 0.94)',
+          border: '#fb923c',
+          fg: '#ffedd5'
+        });
+        markerStats.trophyChargeBadgesCount++;
+      }
+      if (isSpotterMarkedEnemy && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.spotter_marked'),
+          bg: 'rgba(84, 24, 6, 0.96)',
+          border: '#f97316',
+          fg: '#ffedd5'
+        });
+        markerStats.spotterMarkedBadgesCount++;
       }
       if (isFocusUnit) {
         if (isForestStealth) {
@@ -7143,7 +7181,11 @@ export class Renderer {
         const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
         if (sp && sp.visible) {
           const weaponPrefix = hovAvail.weaponLabelKey ? `[${t(lang, hovAvail.weaponLabelKey)}] ` : '';
-          const line1 = `${weaponPrefix}${t(lang, 'target.hover_fire_stats', {
+          const trophyPrefix = hovAvail.trophyBoosted ? `[${t(lang, 'target.trophy_tag')}] ` : '';
+          const spotPrefix = hovAvail.spotterDesignated
+            ? `[${t(lang, 'target.spotter_tag', { bonus: hovAvail.spotterBonusDmg || 15 })}] `
+            : '';
+          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${t(lang, 'target.hover_fire_stats', {
             dmg: hovAvail.expectedDamage,
             hit: hovAvail.hitChance,
             cov: hovAvail.coverPct
@@ -7153,6 +7195,9 @@ export class Renderer {
             hitChance: hovAvail.hitChance,
             coverPct: hovAvail.coverPct,
             weaponMode: hovAvail.weaponMode || null,
+            trophyBoosted: Boolean(hovAvail.trophyBoosted),
+            spotterDesignated: Boolean(hovAvail.spotterDesignated),
+            spotterBonusDmg: hovAvail.spotterBonusDmg || 0,
             text: line1
           };
           const line2 = hovAvail.weaponOutOfRange
@@ -7188,6 +7233,43 @@ export class Renderer {
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
       this._lastHoverFireCard = hoverFireCardSnapshot;
+    } else if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && actModeHud === 'hq_artillery' && uiState.targetCallouts?.available) {
+      this._lastBlockedTooltip = '';
+      let hqCardSnap = null;
+      const hov = state.hoverTile;
+      const hqAvail = hov ? uiState.targetCallouts.available.find((a) => a.x === hov.x && a.y === hov.y) : null;
+      if (hqAvail) {
+        const sp = this.renderer3d.projectTileToScreen(state, hqAvail.x, hqAvail.y, 1.5);
+        if (sp && sp.visible) {
+          const spotPrefix = hqAvail.spotterDesignated
+            ? `[${t(lang, 'target.spotter_tag', { bonus: hqAvail.spotterBonusDmg || 15 })}] `
+            : '';
+          const line1 = `${spotPrefix}${t(lang, 'target.hover_fire_stats', {
+            dmg: hqAvail.expectedDamage,
+            hit: hqAvail.hitChance ?? 100,
+            cov: hqAvail.coverPct ?? 0
+          })}`;
+          hqCardSnap = {
+            expectedDamage: hqAvail.expectedDamage,
+            hitChance: hqAvail.hitChance ?? 100,
+            coverPct: hqAvail.coverPct ?? 0,
+            weaponMode: 'hq_artillery',
+            trophyBoosted: false,
+            spotterDesignated: Boolean(hqAvail.spotterDesignated),
+            spotterBonusDmg: hqAvail.spotterBonusDmg || 0,
+            text: line1
+          };
+          const line2 = t(lang, 'target.hover_lmb_fire');
+          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+          const w1 = ctx.measureText(line1).width;
+          ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+          const w2 = ctx.measureText(line2).width;
+          const cw = Math.min(this.viewW - 24, Math.ceil(Math.max(w1, w2) + 22));
+          hoverFireCardSpec = { sp, line1, line2, line3: '', cw, ch: 40 };
+          hoveredTargetDamagePlatesCount += 1;
+        }
+      }
+      this._lastHoverFireCard = hqCardSnap;
     } else {
       this._lastBlockedTooltip = '';
       this._lastHoverFireCard = null;

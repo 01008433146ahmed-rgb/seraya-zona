@@ -4629,34 +4629,90 @@ export class UIManager {
           centerBar.appendChild(hint);
         }
 
-        // Assault Street Combat Mode Switcher (MG / Grenade / RPG [1/2/3]) strictly in Squad Cam for `ass`
-        if (uiState.squadCamActive && u.typeId === 'ass' && u.team === 'player' && u.alive) {
-          const activeWeapon = uiState.assaultWeaponMode || 'mg';
+        // Assault Street Combat Mode Switcher + Tactical Actions (Overwatch / Spotter / POI Search) in Squad Cam
+        const activePoiHere = (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || u.typeId === 'inf') && Array.isArray(uiState.pois))
+          ? uiState.pois.find((p) => p && !p.searched && p.x === u.x && p.y === u.y) || null
+          : null;
+        if (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || activePoiHere)) {
           const wRow = document.createElement('div');
           wRow.id = 'assault-weapon-bar';
           wRow.className = 'cbar-assault-weapons';
-          wRow.setAttribute('role', 'radiogroup');
-          const wModes = [
-            { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip' },
-            { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip' },
-            { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip' }
-          ];
-          for (let wi = 0; wi < wModes.length; wi++) {
-            const wm = wModes[wi];
-            const isSelW = activeWeapon === wm.id;
-            const wb = document.createElement('button');
-            wb.type = 'button';
-            wb.id = `btn-ass-weapon-${wm.id}`;
-            wb.className = `ass-wbtn ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
-            wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
-            wb.setAttribute('title', t(lang, wm.tipKey));
-            wb.innerHTML = `<span class="ass-wbtn-hk">${wm.hk}</span><span class="ass-wbtn-lbl">${t(lang, wm.lblKey)}</span>`;
-            wb.addEventListener('click', () => {
-              this.handlers.onUiClick?.();
-              this.handlers.onSelectAssaultWeapon?.(wm.id);
+          wRow.setAttribute('role', 'toolbar');
+          const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
+          if (u.typeId === 'ass') {
+            const activeWeapon = uiState.assaultWeaponMode || 'mg';
+            const wModes = [
+              { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip' },
+              { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip' },
+              { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip' }
+            ];
+            for (let wi = 0; wi < wModes.length; wi++) {
+              const wm = wModes[wi];
+              const isSelW = activeWeapon === wm.id;
+              const wb = document.createElement('button');
+              wb.type = 'button';
+              wb.id = `btn-ass-weapon-${wm.id}`;
+              wb.className = `ass-wbtn ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+              wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
+              wb.setAttribute('title', t(lang, wm.tipKey));
+              const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
+                ? '<span class="ass-wbtn-trophy-dot"></span>'
+                : '';
+              wb.innerHTML = `<span class="ass-wbtn-hk">${wm.hk}</span><span class="ass-wbtn-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
+              wb.addEventListener('click', () => {
+                this.handlers.onUiClick?.();
+                this.handlers.onSelectAssaultWeapon?.(wm.id);
+              });
+              wRow.appendChild(wb);
+            }
+
+            const sep = document.createElement('span');
+            sep.className = 'ass-wbar-sep';
+            wRow.appendChild(sep);
+
+            const isOwActive = Boolean(uiState.streetOverwatchIds?.has?.(u.uid));
+            const owBtn = document.createElement('button');
+            owBtn.type = 'button';
+            owBtn.id = 'btn-ass-overwatch';
+            owBtn.className = `ass-tact-btn ass-tact-overwatch${isOwActive ? ' is-active' : ''}`;
+            owBtn.disabled = isOwActive || (u.ap || 0) <= 0;
+            owBtn.setAttribute('aria-pressed', isOwActive ? 'true' : 'false');
+            owBtn.setAttribute('title', t(lang, 'ass_tact.overwatch_tip'));
+            owBtn.textContent = t(lang, 'ass_tact.overwatch');
+            owBtn.addEventListener('click', () => {
+              this.handlers.onAssaultOverwatch?.();
             });
-            wRow.appendChild(wb);
+            wRow.appendChild(owBtn);
+
+            const isSpotArmed = Boolean(uiState.spotterAimMode);
+            const spotBtn = document.createElement('button');
+            spotBtn.type = 'button';
+            spotBtn.id = 'btn-ass-spotter';
+            spotBtn.className = `ass-tact-btn ass-tact-spotter${isSpotArmed ? ' is-active' : ''}`;
+            spotBtn.disabled = !isSpotArmed && (u.ap || 0) <= 0;
+            spotBtn.setAttribute('aria-pressed', isSpotArmed ? 'true' : 'false');
+            spotBtn.setAttribute('title', t(lang, 'ass_tact.spotter_tip'));
+            spotBtn.textContent = t(lang, 'ass_tact.spotter');
+            spotBtn.addEventListener('click', () => {
+              this.handlers.onToggleAssaultSpotter?.();
+            });
+            wRow.appendChild(spotBtn);
           }
+
+          if (activePoiHere) {
+            const searchBtn = document.createElement('button');
+            searchBtn.type = 'button';
+            searchBtn.id = 'btn-ass-poi-search';
+            searchBtn.className = 'ass-tact-btn ass-tact-search';
+            searchBtn.disabled = (u.ap || 0) <= 0;
+            searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
+            searchBtn.textContent = t(lang, 'ass_tact.search');
+            searchBtn.addEventListener('click', () => {
+              this.handlers.onSearchPoi?.();
+            });
+            wRow.appendChild(searchBtn);
+          }
+
           centerBar.appendChild(wRow);
         }
 
