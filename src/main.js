@@ -3079,10 +3079,15 @@ export class GameLoop {
       this.uiState.inLabyrinthQuarter = true;
       if (!this.isSquadCamActive()) {
         this.enterSquadCam(su.uid, { silent: Boolean(opts.silent) });
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
       } else if (this.renderer?.getSquadCamTelemetry?.()?.unitId !== su.uid) {
         this.renderer.enterSquadCam(s, su.uid, this.uiState);
         soundEngine.setLabyrinthAmbient(true, false);
         this.ui?.setSquadCamVignette?.(true, true);
+        this._recomputeHighlights();
+        this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
       }
       return true;
@@ -5512,6 +5517,24 @@ export class GameLoop {
       this._tabVisitedThisTurn.add(this.state.selectedUnitId);
     }
 
+    // In Bakhmut Polygon demo, when inside SquadCam with 2+ assault squads inside the quarter,
+    // Tab cycles directly between those squads without jarring exit to overview!
+    if (isBakhmutPolygonScenario(this.state) && this.isSquadCamActive()) {
+      const inQuarter = getAliveUnits(this.state, 'player').filter(
+        (u) => !getUnitType(u.typeId)?.staticObj && isInsidePolygonQuarter(this.state, u.x, u.y)
+      );
+      if (inQuarter.length > 1) {
+        const curIdx = inQuarter.findIndex((u) => u.uid === this.state.selectedUnitId);
+        const next = inQuarter[(curIdx + 1 + inQuarter.length) % inQuarter.length];
+        if (next && next.uid !== this.state.selectedUnitId) {
+          this._tabVisitedThisTurn.add(next.uid);
+          this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
+          this.ui.updateHud(this.state, this.uiState);
+          return;
+        }
+      }
+    }
+
     if (this._isConveyor5Active(this.state)) {
       const curTact = Number(this._tactState.currentTact) || 1;
       const tactOrder = [curTact, ...this._getConveyorTactScanOrder(curTact)];
@@ -5547,14 +5570,27 @@ export class GameLoop {
       }
       this._tabVisitedThisTurn.add(next.uid);
       this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-      this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-      this._applyUnitCameraDistance(next);
+      if (!this.isSquadCamActive()) {
+        this.panToUnitWithRadius(next, [], false, { forceCenter: true });
+        this._applyUnitCameraDistance(next);
+      }
       this.ui.updateHud(this.state, this.uiState);
       return;
     }
 
     const primary = this._getPrimaryPlayerSquads(this.state);
-    const ready = primary.length > 0 ? primary : this._getCleanupPlayerSquads(this.state);
+    let ready = primary.length > 0 ? primary : this._getCleanupPlayerSquads(this.state);
+    // In Bakhmut Polygon demo, Tab ALWAYS cycles smoothly between assault squads (even if one spent its AP),
+    // prioritizing squads currently inside the quarter when in SquadCam!
+    if (isBakhmutPolygonScenario(this.state)) {
+      const polyAlive = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
+      const inQuarter = polyAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
+      if (this.isSquadCamActive() && inQuarter.length > 1) {
+        ready = inQuarter;
+      } else if (ready.length <= 1 && polyAlive.length > 1) {
+        ready = polyAlive;
+      }
+    }
     if (!ready.length) return;
     const next = pickNextPrioritySquad(this.state, ready, this.state.selectedUnitId, this._tabVisitedThisTurn);
     if (!next) return;
@@ -5563,8 +5599,10 @@ export class GameLoop {
     }
     this._tabVisitedThisTurn.add(next.uid);
     this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-    this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-    this._applyUnitCameraDistance(next);
+    if (!this.isSquadCamActive()) {
+      this.panToUnitWithRadius(next, [], false, { forceCenter: true });
+      this._applyUnitCameraDistance(next);
+    }
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -8724,6 +8762,40 @@ export class GameLoop {
         }
         this._applyVeterancyUrbanStealth(s);
         if (this.isSquadCamActive() && !suDef?.staticObj) {
+          if (suDef?.chassis === 'foot') {
+            const destTile = s.grid?.[su.y]?.[su.x];
+            const isGarrisonDest = Boolean(
+              destTile && (destTile.type === 'building' || destTile.type === 'urban_block' || destTile.type === 'bunker')
+            );
+            const stepCount = Math.max(3, Math.min(4, (moveRes?.path?.length || 2) + 1));
+            soundEngine.playSquadFootsteps(isGarrisonDest ? 'garrison' : 'street', this._tilePan(su.x, su.y), stepCount);
+
+            // Smoothly orient stormtrooper hull toward a newly discovered direct-LOS enemy upon arrival (zero SquadCam jerk!)
+            if (revealedN > 0) {
+              const losScanRadius = Math.max(6, (suDef?.vision || 4) + 2);
+              let nearestThreat = null;
+              let bestThreatDist = Infinity;
+              const fogGrid = s.fog?.player;
+              for (const eu of s.units || []) {
+                if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
+                if (beforeVisibleList.includes(eu.uid)) continue;
+                const vis = eu.spotted || (fogGrid?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true);
+                if (!vis) continue;
+                const d = Math.hypot(eu.x - su.x, eu.y - su.y);
+                if (d > losScanRadius || d >= bestThreatDist) continue;
+                const direct = Math.max(Math.abs(eu.x - su.x), Math.abs(eu.y - su.y)) <= 1
+                  || MapEngine.hasLos(s, su.x, su.y, eu.x, eu.y);
+                if (direct) {
+                  bestThreatDist = d;
+                  nearestThreat = eu;
+                }
+              }
+              if (nearestThreat) {
+                const threatYaw = Math.atan2(-(nearestThreat.y - su.y), nearestThreat.x - su.x);
+                this.renderer?.slewUnitFacingToward?.(su.uid, threatYaw, 280);
+              }
+            }
+          }
           const ackDelay = Math.max(160, Math.round((marchRes?.durationMs || 420) * 0.85));
           this._triggerFswMoveArrivalAck(s, su, ackDelay);
         }
