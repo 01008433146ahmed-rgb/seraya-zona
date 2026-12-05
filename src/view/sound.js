@@ -1188,7 +1188,16 @@ export class SoundEngine {
           lfo.start(now);
 
           const wGain = ctx.createGain();
-          wGain.gain.setValueAtTime(0.24, now);
+          wGain.gain.setValueAtTime(0.22, now);
+          // Slow organic "breathing" of empty concrete alleys (0.075 Hz subtle swell, tracked in _labyrinthNodes)
+          const breathLfo = this._track(ctx.createOscillator(), this._labyrinthNodes);
+          breathLfo.type = 'sine';
+          breathLfo.frequency.setValueAtTime(0.075, now);
+          const breathDepth = ctx.createGain();
+          breathDepth.gain.setValueAtTime(0.065, now);
+          breathLfo.connect(breathDepth).connect(wGain.gain);
+          breathLfo.start(now);
+
           wSrc.connect(wBp).connect(wGain).connect(bus);
           wSrc.start(now);
 
@@ -1453,6 +1462,64 @@ export class SoundEngine {
   }
 
   /**
+   * Subtle, dry tactical radio micro-click on first direct-LOS contact or sector/squad switch in SquadCam (0 external assets).
+   * Strictly bound to mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playContactFocusTick(pan = 0, kind = 'contact') {
+    if (this.muted || this.audioMode === 'off') return false;
+    if (kind === 'sector') {
+      this._sectorTickCount = (this._sectorTickCount || 0) + 1;
+    } else {
+      this._contactFocusTickCount = (this._contactFocusTickCount || 0) + 1;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.72, Math.min(0.72, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      // 1. Muffled radio squelch micro-click (~32ms)
+      if (this.noiseBuffer) {
+        const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+        sq.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(kind === 'contact' ? 2150 : 1650, now);
+        bp.Q.setValueAtTime(2.8, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0008, now);
+        env.gain.linearRampToValueAtTime(kind === 'contact' ? 0.042 : 0.026, now + 0.004);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+        sq.connect(bp).connect(env).connect(out);
+        sq.start(now, 0.05, 0.04);
+      }
+      // 2. Subtle muted double-pip tone ONLY for direct-LOS first contact (restrained, non-arcade)
+      if (kind === 'contact') {
+        const pip = this._track(ctx.createOscillator(), this._sfxNodes);
+        pip.type = 'sine';
+        pip.frequency.setValueAtTime(1180, now + 0.012);
+        pip.frequency.exponentialRampToValueAtTime(920, now + 0.068);
+        const pEnv = ctx.createGain();
+        pEnv.gain.setValueAtTime(0.0006, now + 0.012);
+        pEnv.gain.linearRampToValueAtTime(0.028, now + 0.018);
+        pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        pip.connect(pEnv).connect(out);
+        pip.start(now + 0.012);
+        pip.stop(now + 0.082);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Toggle "lower-world" Squad Cam audio atmosphere:
    * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
    * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
@@ -1508,6 +1575,8 @@ export class SoundEngine {
       garrisonStepCount: this._garrisonStepCount || 0,
       footstepBlockedByMuteCount: this._footstepBlockedByMuteCount || 0,
       lastFootstepKind: this._lastFootstepKind || null,
+      contactFocusTickCount: this._contactFocusTickCount || 0,
+      sectorTickCount: this._sectorTickCount || 0,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }

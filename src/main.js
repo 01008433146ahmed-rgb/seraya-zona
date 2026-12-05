@@ -1755,6 +1755,7 @@ export class GameLoop {
 
   resetMatch() {
     this.ui?.clearSquadCamHitVignette?.();
+    this.ui?.clearSquadCamFocusPulse?.();
     this._resetStreetTacticalState();
     this.replayMatch();
   }
@@ -2877,6 +2878,7 @@ export class GameLoop {
     soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
     if (immediate) soundEngine.stopDiveSfx?.();
     this.ui?.clearSquadCamHitVignette?.();
+    this.ui?.clearSquadCamFocusPulse?.();
     this.ui?.setSquadCamVignette?.(false, false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {
@@ -3134,6 +3136,9 @@ export class GameLoop {
       } else if (this.renderer?.getSquadCamTelemetry?.()?.unitId !== su.uid) {
         this.renderer.enterSquadCam(s, su.uid, this.uiState);
         soundEngine.setLabyrinthAmbient(true, false);
+        if (!opts?.silent) {
+          soundEngine.playContactFocusTick(this._tilePan(su.x, su.y), 'sector');
+        }
         this.ui?.setSquadCamVignette?.(true, true);
         this._recomputeHighlights();
         this._updateHoverContext();
@@ -8923,6 +8928,9 @@ export class GameLoop {
               if (nearestThreat) {
                 const threatYaw = Math.atan2(-(nearestThreat.y - su.y), nearestThreat.x - su.x);
                 this.renderer?.slewUnitFacingToward?.(su.uid, threatYaw, 280);
+                // Restrained visual-audio focus micro-response on first direct-LOS enemy contact (0 banners, 0 anchor drift)
+                soundEngine.playContactFocusTick(this._tilePan(nearestThreat.x, nearestThreat.y), 'contact');
+                this.ui?.triggerSquadCamFocusPulse?.(220);
               }
             }
           }

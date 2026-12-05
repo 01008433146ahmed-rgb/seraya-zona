@@ -3174,7 +3174,12 @@ export class Renderer3D {
           s.rot += 2.1 * dtSec;
           const env = Math.sin((cycle / 0.48) * Math.PI);
           const camDist = Math.hypot(s.x - ex, s.y - ey, s.z - ez);
-          s.a = (camDist < 2.6 ? 0.25 : 0.72) * env * dimF;
+          const rxE = s.x - ex;
+          const rzE = s.z - ez;
+          const alongE = rxE * vfx + rzE * vfz;
+          const perpE = Math.abs(rxE * vfz - rzE * vfx);
+          const emberSight = (camDist < 2.6 || (alongE > 0 && alongE < 7.0 && perpE < 0.95)) ? 0.24 : 0.82;
+          s.a = emberSight * env * dimF;
           this.vfx.pushPooledBillboard(s);
           activeCount++;
         }
@@ -5409,39 +5414,41 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Crisp tactical hover contour for enterable garrison doorways & cover tiles (0 arrows, instant eye-level readability)
+            // Soft, organic tactical contour for enterable garrison doorways & cover tiles (never harsh/neon, instant readability)
+            const inSqSoft = this.isSquadCamActive();
             const covCol = isHovThis
-              ? [0.36, 0.98, 0.62]
+              ? [0.42, 0.95, 0.70]
               : isSteppeMap
-                ? [0.22, 0.92, 0.54]
-                : [0.18, 0.88, 0.50];
+                ? [0.22, 0.88, 0.56]
+                : [0.24, 0.78, 0.58];
             groundBatch.appendBuilder(
               buildTileOverlayQuad(
                 wx,
-                wy + (isHovThis ? 0.012 : 0.006),
+                wy + (isHovThis ? 0.011 : 0.006),
                 wz,
                 tileSpan,
                 covCol,
                 0,
-                isHovThis ? 0.22 : 0.095,
-                isHovThis ? 0.95 : 0.42,
+                isHovThis ? 0.18 : (inSqSoft ? 0.068 : 0.088),
+                isHovThis ? 0.82 : (inSqSoft ? 0.30 : 0.38),
                 sampleOverlayYHigh,
-                isHovThis ? 0.095 : 0.072
+                isHovThis ? 0.078 : 0.056
               )
             );
-            if (isHovThis && this.isSquadCamActive() && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
-              // Subtle elevated threshold contour so hovered garrison doorway reads immediately from 2.14m eye level
+            if (isHovThis && inSqSoft && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
+              // Soft elevated threshold accent so hovered garrison doorway breathes naturally at 2.14m eye level
               groundBatch.appendBuilder(
-                buildTileOverlayQuad(wx, wy + 0.036, wz, S * 0.82, [0.52, 1.0, 0.72], 0, 0.08, 0.92, sampleOverlayYHigh, 0.078)
+                buildTileOverlayQuad(wx, wy + 0.032, wz, S * 0.80, [0.54, 0.96, 0.76], 0, 0.065, 0.76, sampleOverlayYHigh, 0.060)
               );
             }
           } else {
-            // Crisp tactical hover contour for open street step tiles (0 arrows, 0 drift)
+            // Soft tactical contour for open street step tiles (organic integration with wet asphalt, 0 arrows, 0 drift)
+            const inSqSoft = this.isSquadCamActive();
             const openCol = isHovThis
-              ? [0.32, 0.96, 0.82]
+              ? [0.38, 0.92, 0.82]
               : isSteppeMap
-                ? [0.12, 0.86, 0.72]
-                : [0.14, 0.84, 0.64];
+                ? [0.16, 0.82, 0.70]
+                : [0.20, 0.76, 0.64];
             groundBatch.appendBuilder(
               buildTileOverlayQuad(
                 wx,
@@ -5450,10 +5457,10 @@ export class Renderer3D {
                 tileSpan,
                 openCol,
                 0,
-                isHovThis ? 0.18 : 0.072,
-                isHovThis ? 0.92 : 0.34,
+                isHovThis ? 0.15 : (inSqSoft ? 0.054 : 0.070),
+                isHovThis ? 0.78 : (inSqSoft ? 0.24 : 0.32),
                 sampleOverlayYHigh,
-                isHovThis ? 0.088 : 0.068
+                isHovThis ? 0.074 : 0.052
               )
             );
           }
