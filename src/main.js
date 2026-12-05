@@ -330,17 +330,17 @@ export class GameLoop {
       onUiClick: (opts) => soundEngine.playUiClick(opts),
       onStartScenario: (cfg) => this.startMatch(cfg),
       onContinueSavedMatch: () => this.continueSavedMatch(),
-      onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
+      onQuickStartCampaign: (scId = BAKHMUT_POLYGON_ID) => this.startMatch({
         scenarioId: scId,
-        operationDifficulty: this.ui.briefOperationDifficulty || 'advantage',
-        combatDifficulty: this.ui.briefCombatDifficulty || 'standard',
-        secondaryObjectiveId: this.ui.briefSecondaryObjective || null,
+        operationDifficulty: scId === BAKHMUT_POLYGON_ID ? 'advantage' : (this.ui.briefOperationDifficulty || 'advantage'),
+        combatDifficulty: scId === BAKHMUT_POLYGON_ID ? 'standard' : (this.ui.briefCombatDifficulty || 'standard'),
+        secondaryObjectiveId: scId === BAKHMUT_POLYGON_ID ? null : (this.ui.briefSecondaryObjective || null),
         difficulty: 'medium',
         weather: 'clear',
         playerFaction: 'blue',
         seamlessFromMenu: false,
-        skipFlyover: false,
-        skipOpsBrief: false
+        skipFlyover: scId === BAKHMUT_POLYGON_ID,
+        skipOpsBrief: scId === BAKHMUT_POLYGON_ID
       }),
       onQuickStartTraining: () => this.startMatch({
         scenarioId: 'training_ground',

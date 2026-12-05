@@ -47,39 +47,52 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const pageErrors = [];
 const consoleErrors = [];
+const aiWarnings = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 page.on('console', (msg) => {
   if (msg.type() === 'error') consoleErrors.push(msg.text());
+  if (msg.type() === 'warning' && msg.text().includes('[AI Turn]')) aiWarnings.push(msg.text());
 });
 
 try {
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(850);
 
-  // ── CHECK 1: Scenario card in menu + launch bakhmut_polygon + layout verification ──
+  // ── CHECK 1: 1-Click Demo Menu + direct launch of bakhmut_polygon + layout verification ──
   const menuAndLayout = await page.evaluate(() => {
     localStorage.setItem('gz_onboarding_v1_done', '1');
     localStorage.removeItem('gz_immersion_cam_v1');
     const loop = window.__gzLoop;
     loop.ui.renderTitleScreen();
-    const card = document.querySelector('.scenario-card[data-scenario-id="bakhmut_polygon"]');
-    const cardTitle = card?.querySelector('.sc-name')?.textContent?.trim() || '';
+    const isVis = (el) => {
+      if (!el || el.classList.contains('hidden')) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const navButtons = Array.from(document.querySelectorAll('#newbie-hero button'));
+    const visibleNavIds = navButtons.filter(isVis).map((b) => b.id);
+    const ctaBtn = document.getElementById('menu-route-bakhmut');
+    const ctaLabel = document.getElementById('menu-campaign-label')?.textContent?.trim() || '';
+    const extraDrawersHidden = [
+      'menu-mode-briefing',
+      'hero-start-tut1-btn',
+      'menu-settings-btn',
+      'menu-achievements-btn',
+      'menu-veteran-roster-bar',
+      'missions-drawer',
+      'training-drawer',
+      'autobattle-drawer'
+    ].every((id) => !isVis(document.getElementById(id)));
+    const scenarioCards = Array.from(document.querySelectorAll('#scenario-grid .scenario-card')).map((el) => el.dataset.scenarioId);
 
+    // Real 1-click user launch from title screen (no briefing / difficulty config screens!)
     loop.setImmersionCamMode(false, { immediate: true });
-    loop.startMatch({
-      scenarioId: 'bakhmut_polygon',
-      operationDifficulty: 'advantage',
-      combatDifficulty: 'standard',
-      difficulty: 'medium',
-      weather: 'clear',
-      playerFaction: 'blue',
-      skipFlyover: true,
-      skipOpsBrief: true,
-      skipSeamless: true
-    });
-    document.getElementById('ops-brief-modal')?.classList.add('hidden');
-    document.getElementById('tutorial-modal')?.classList.add('hidden');
-    if (loop.renderer?.isPreBattleFlyoverActive?.()) loop.skipPreBattleFlyover();
+    ctaBtn?.click();
+    const opsBriefHiddenAfterClick = document.getElementById('ops-brief-modal')?.classList.contains('hidden') !== false;
+    const briefingHiddenAfterClick = document.getElementById('briefing-modal')?.classList.contains('hidden') !== false;
+    const titleHiddenAfterClick = document.getElementById('title-screen')?.classList.contains('hidden') !== false;
     const s = loop.state;
     const r = loop.renderer;
     const r3d = r.renderer3d;
@@ -107,8 +120,13 @@ try {
     const dockHiddenInOverview = Boolean(document.getElementById('assault-weapon-dock')?.classList.contains('hidden'));
 
     return {
-      cardFound: Boolean(card),
-      cardTitle,
+      visibleNavIds,
+      ctaLabel,
+      extraDrawersHidden,
+      scenarioCards,
+      opsBriefHiddenAfterClick,
+      briefingHiddenAfterClick,
+      titleHiddenAfterClick,
       scenarioId: s.scenarioId,
       playerAssCount: playerAss.length,
       playerAss,
@@ -125,8 +143,15 @@ try {
   });
   console.log('[POLY CHECK 1 MENU & LAYOUT]', JSON.stringify(menuAndLayout));
   if (
-    !menuAndLayout.cardFound ||
-    !menuAndLayout.cardTitle ||
+    menuAndLayout.visibleNavIds.length !== 1 ||
+    menuAndLayout.visibleNavIds[0] !== 'menu-route-bakhmut' ||
+    !menuAndLayout.ctaLabel ||
+    !menuAndLayout.extraDrawersHidden ||
+    menuAndLayout.scenarioCards.length !== 1 ||
+    menuAndLayout.scenarioCards[0] !== 'bakhmut_polygon' ||
+    !menuAndLayout.opsBriefHiddenAfterClick ||
+    !menuAndLayout.briefingHiddenAfterClick ||
+    !menuAndLayout.titleHiddenAfterClick ||
     menuAndLayout.scenarioId !== 'bakhmut_polygon' ||
     menuAndLayout.playerAssCount !== 4 ||
     !menuAndLayout.allOutsideAtY10 ||
@@ -403,10 +428,72 @@ try {
     throw new Error(`POLY CHECK 5 failed: ${JSON.stringify(knifeAndReset)}`);
   }
 
-  if (pageErrors.length > 0 || consoleErrors.length > 0) {
-    throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}`);
+  // ── CHECK 6: Active AI on normal bakhmut across all 3 difficulties (easy/medium/hard, zero skips) ──
+  const aiDiffResults = [];
+  for (const [difficulty, combatDifficulty] of [
+    ['easy', 'standard'],
+    ['medium', 'veteran'],
+    ['hard', 'hardcore']
+  ]) {
+    await page.evaluate(({ difficulty: diff, combatDifficulty: cDiff }) => {
+      const loop = window.__gzLoop;
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        operationDifficulty: 'parity',
+        combatDifficulty: cDiff,
+        difficulty: diff,
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true,
+        skipSeamless: true,
+        rngSeed: 20261205
+      });
+    }, { difficulty, combatDifficulty });
+    await page.waitForFunction(() => window.__gzLoop?.state?.scenarioId === 'bakhmut' && !window.__gzLoop.aiBusy, null, { timeout: 10000 });
+    const beforePos = await page.evaluate(() => {
+      const st = window.__gzLoop.state;
+      const pos = {};
+      for (const u of st.units || []) {
+        if (u && u.alive && u.team === 'enemy') pos[u.uid || u.id] = { x: u.x, y: u.y };
+      }
+      return { turn: st.turn, pos };
+    });
+    await page.evaluate(() => window.__gzLoop.endPlayerTurn());
+    await page.waitForFunction(
+      (prevT) => {
+        const l = window.__gzLoop;
+        return Boolean(l?.state && !l.aiBusy && l.state.activeTeam === 'player' && (l.state.turn > prevT || l.state.over));
+      },
+      beforePos.turn,
+      { timeout: 25000 }
+    );
+    const afterStats = await page.evaluate((prev) => {
+      const st = window.__gzLoop.state;
+      let movedUnits = 0;
+      for (const u of st.units || []) {
+        const key = u?.uid || u?.id;
+        if (u && u.alive && u.team === 'enemy' && prev[key]) {
+          if (Math.abs(u.x - prev[key].x) + Math.abs(u.y - prev[key].y) > 0) movedUnits++;
+        }
+      }
+      return {
+        movedUnits,
+        moveCount: st.aiQueue?.summary?.moveCount || 0,
+        attackCount: st.aiQueue?.summary?.attackCount || 0
+      };
+    }, beforePos.pos);
+    aiDiffResults.push({ difficulty, combatDifficulty, ...afterStats });
+    if (afterStats.movedUnits + afterStats.moveCount + afterStats.attackCount === 0) {
+      throw new Error(`POLY CHECK 6 AI empty skip on bakhmut [${difficulty}/${combatDifficulty}]: ${JSON.stringify(afterStats)}`);
+    }
   }
-  console.log('[test_v11_bakhmut_polygon] 100% PASS — polygon layout, auto-SquadCam labyrinth, Silent Hill fog/particles/audio, PUBG right SVG dock, FPV knife takedown & clean reset verified (0 errors)!');
+  console.log('[POLY CHECK 6 ACTIVE AI ON BAKHMUT]', JSON.stringify(aiDiffResults));
+
+  if (pageErrors.length > 0 || consoleErrors.length > 0 || aiWarnings.length > 0) {
+    throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}, aiWarnings=${JSON.stringify(aiWarnings)}`);
+  }
+  console.log('[test_v11_bakhmut_polygon] 100% PASS — 1-click demo menu, polygon layout, auto-SquadCam labyrinth, Silent Hill fog/particles/audio, PUBG right SVG dock, FPV knife takedown, clean reset & active AI across all 3 difficulties verified (0 errors)!');
 } finally {
   await browser.close();
   server.close();
