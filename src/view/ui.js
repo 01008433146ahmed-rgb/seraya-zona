@@ -252,6 +252,10 @@ export class UIManager {
     if (this.lastState) {
       this.lastState.lang = lang;
     }
+    // Clear transient language-specific toasts so toggling RU <-> EN never leaves stale mixed-language pills!
+    this._el('praise-toast')?.classList.add('hidden');
+    this._el('radio-comms-banner')?.classList.add('hidden');
+    this._el('hq-radio-dispatch')?.classList.add('hidden');
     this.refreshAllVisibleScreens();
   }
 

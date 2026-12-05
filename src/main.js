@@ -8714,9 +8714,9 @@ export class GameLoop {
         const beforeVisibleList = beforeVisibleIds ? beforeVisibleIds.split(',').filter(Boolean).map(Number) : [];
         const revealedN = this._handleNewlyRevealedEnemies(beforeVisibleList, { x: su.x, y: su.y });
         if (revealedN > 0) {
-          this._showPraise('praise.recon_found', '🔭');
-        } else {
-          this._showPraise('praise.move_good', '👍');
+          this._showPraise('praise.recon_found', '◎');
+        } else if (!(s.scenarioId === 'bakhmut_polygon' && this.isSquadCamActive())) {
+          this._showPraise('praise.move_good', '◆');
         }
         // Calm manual 3D camera: preserve player's zoom/height and gently pan ONLY when NOT in Squad Cam!
         if (revealedN === 0 && !this._cinemaDemo?.active && !this.isSquadCamActive()) {
