@@ -1332,6 +1332,127 @@ export class SoundEngine {
   }
 
   /**
+   * Short muted tactical footsteps cadence for assault/foot squads moving in SquadCam (0 external assets).
+   * - kind === 'street': crisp asphalt/broken-brick grit crunch + muted heel tap (3-4 steps over ~0.42-0.52s)
+   * - kind === 'garrison': heavier muffled boot thumps + subtle hollow concrete room resonance
+   * All scheduled nodes are tracked in `this._sfxNodes` for instant cancellation in stopTransientSfx()/stopAll().
+   */
+  playSquadFootsteps(kind = 'street', pan = 0, stepCount = 4) {
+    const isGarrison = kind === 'garrison';
+    if (this.muted || this.audioMode === 'off') {
+      this._footstepBlockedByMuteCount = (this._footstepBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._footstepCount = (this._footstepCount || 0) + 1;
+    this._lastFootstepKind = isGarrison ? 'garrison' : 'street';
+    if (isGarrison) {
+      this._garrisonStepCount = (this._garrisonStepCount || 0) + 1;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.78, Math.min(0.78, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+
+      const nSteps = Math.max(3, Math.min(4, Math.round(Number(stepCount) || 4)));
+      const baseInterval = isGarrison ? 0.135 : 0.122;
+      const cadenceOffsets = [0.0, baseInterval, baseInterval * 2.04, baseInterval * 3.1];
+
+      for (let i = 0; i < nSteps; i++) {
+        const t0 = now + cadenceOffsets[i];
+        const alt = i % 2 === 0 ? 1.0 : 0.88; // Subtle left/right boot alternation
+        const fade = i === nSteps - 1 ? 0.82 : 1.0;
+
+        if (isGarrison) {
+          // 1. Muffled heavy boot thump on concrete floor
+          const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+          thud.type = 'triangle';
+          thud.frequency.setValueAtTime(92 * alt, t0);
+          thud.frequency.exponentialRampToValueAtTime(41, t0 + 0.056);
+          const thudLp = ctx.createBiquadFilter();
+          thudLp.type = 'lowpass';
+          thudLp.frequency.setValueAtTime(240, t0);
+          const thudEnv = ctx.createGain();
+          thudEnv.gain.setValueAtTime(0.0008, t0);
+          thudEnv.gain.linearRampToValueAtTime(0.068 * alt * fade, t0 + 0.008);
+          thudEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.066);
+          thud.connect(thudLp).connect(thudEnv).connect(out);
+          thud.start(t0);
+          thud.stop(t0 + 0.072);
+
+          // 2. Dusty concrete scuff + 3. Subtle hollow indoor room resonance (+16ms)
+          if (this.noiseBuffer) {
+            const scuff = this._track(ctx.createBufferSource(), this._sfxNodes);
+            scuff.buffer = this.noiseBuffer;
+            const scuffBp = ctx.createBiquadFilter();
+            scuffBp.type = 'bandpass';
+            scuffBp.frequency.setValueAtTime(760 + (i % 2) * 140, t0);
+            scuffBp.Q.setValueAtTime(1.4, t0);
+            const scuffEnv = ctx.createGain();
+            scuffEnv.gain.setValueAtTime(0.0008, t0);
+            scuffEnv.gain.linearRampToValueAtTime(0.032 * alt * fade, t0 + 0.009);
+            scuffEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.052);
+            scuff.connect(scuffBp).connect(scuffEnv).connect(out);
+            scuff.start(t0, (i * 0.09) % 0.4, 0.06);
+
+            const room = this._track(ctx.createBufferSource(), this._sfxNodes);
+            room.buffer = this.noiseBuffer;
+            const roomBp = ctx.createBiquadFilter();
+            roomBp.type = 'bandpass';
+            roomBp.frequency.setValueAtTime(285 + (i % 2) * 48, t0 + 0.016);
+            roomBp.Q.setValueAtTime(3.2, t0 + 0.016);
+            const roomEnv = ctx.createGain();
+            roomEnv.gain.setValueAtTime(0.0006, t0 + 0.016);
+            roomEnv.gain.linearRampToValueAtTime(0.024 * fade, t0 + 0.032);
+            roomEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.132);
+            room.connect(roomBp).connect(roomEnv).connect(out);
+            room.start(t0 + 0.016, (0.17 + i * 0.11) % 0.4, 0.125);
+          }
+        } else {
+          // 1. Crisp muted asphalt / broken-brick rubble crunch
+          if (this.noiseBuffer) {
+            const grit = this._track(ctx.createBufferSource(), this._sfxNodes);
+            grit.buffer = this.noiseBuffer;
+            const gritBp = ctx.createBiquadFilter();
+            gritBp.type = 'bandpass';
+            gritBp.frequency.setValueAtTime(1580 + (i % 2) * 340, t0);
+            gritBp.frequency.exponentialRampToValueAtTime(980, t0 + 0.044);
+            gritBp.Q.setValueAtTime(1.55, t0);
+            const gritEnv = ctx.createGain();
+            gritEnv.gain.setValueAtTime(0.0008, t0);
+            gritEnv.gain.linearRampToValueAtTime(0.048 * alt * fade, t0 + 0.006);
+            gritEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.048);
+            grit.connect(gritBp).connect(gritEnv).connect(out);
+            grit.start(t0, (i * 0.13) % 0.4, 0.055);
+          }
+          // 2. Subtle rubber-sole heel impact
+          const heel = this._track(ctx.createOscillator(), this._sfxNodes);
+          heel.type = 'sine';
+          heel.frequency.setValueAtTime(118 * alt, t0);
+          heel.frequency.exponentialRampToValueAtTime(56, t0 + 0.034);
+          const heelEnv = ctx.createGain();
+          heelEnv.gain.setValueAtTime(0.0008, t0);
+          heelEnv.gain.linearRampToValueAtTime(0.036 * alt * fade, t0 + 0.005);
+          heelEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.038);
+          heel.connect(heelEnv).connect(out);
+          heel.start(t0);
+          heel.stop(t0 + 0.044);
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Toggle "lower-world" Squad Cam audio atmosphere:
    * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
    * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
@@ -1383,6 +1504,10 @@ export class SoundEngine {
       diveSfxCount: this._diveSfxCount || 0,
       diveSfxBlockedByMuteCount: this._diveSfxBlockedByMuteCount || 0,
       lastDiveSfxDurationSec: this._lastDiveSfxDurationSec || 0,
+      footstepCount: this._footstepCount || 0,
+      garrisonStepCount: this._garrisonStepCount || 0,
+      footstepBlockedByMuteCount: this._footstepBlockedByMuteCount || 0,
+      lastFootstepKind: this._lastFootstepKind || null,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }

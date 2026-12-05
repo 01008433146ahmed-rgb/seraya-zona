@@ -3705,6 +3705,10 @@ export class Renderer {
     return this.renderer3d?.getSquadCamTelemetry?.() || { active: false, engaged: false, phase: 'off', unitId: null };
   }
 
+  slewUnitFacingToward(uid, targetYaw, durationMs = 300) {
+    return this.renderer3d?.slewUnitFacingToward?.(uid, targetYaw, durationMs) || false;
+  }
+
   /**
    * Schedule a match-scoped audio callback synchronized to render frame time.
    * Cleared instantaneously in resetMatchVisuals() on scenario switch / restart.
