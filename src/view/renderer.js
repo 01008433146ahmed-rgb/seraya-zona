@@ -2918,6 +2918,12 @@ export class Renderer {
     }));
     this._hitMarkerTotalSpawned = 0;
     this._lastHitMarkerMeta = null;
+    // Pre-allocated flat 12-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
+    this._ftPlacedX = new Float32Array(12);
+    this._ftPlacedY = new Float32Array(12);
+    this._ftPlacedW = new Float32Array(12);
+    this._ftPlacedH = new Float32Array(12);
+    this._lastFloatingOverlapCount = 0;
     this.weatherParticles = [];
     this._wrecks = [];
     this._unitRecoils = [];
@@ -3001,6 +3007,12 @@ export class Renderer {
     }
     this._hitMarkerTotalSpawned = 0;
     this._lastHitMarkerMeta = null;
+    // Pre-allocated flat 12-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
+    this._ftPlacedX = new Float32Array(12);
+    this._ftPlacedY = new Float32Array(12);
+    this._ftPlacedW = new Float32Array(12);
+    this._ftPlacedH = new Float32Array(12);
+    this._lastFloatingOverlapCount = 0;
     this._wrecks = [];
     this._unitRecoils = [];
     this._pendingAudioCues = [];
@@ -4202,22 +4214,61 @@ export class Renderer {
       }
     }
 
-    // 2. Deterministic vertical slot allocation so labels on the same or adjacent tiles (`<= 1`) NEVER overlap
+    // 2. Deterministic vertical slot allocation + time staggering so damage, status & reactions
+    //    NEVER overlap on the same or adjacent tiles (`<= 1`)!
     let usedSlotsMask = 0;
+    let hasSameTileDmg = false;
+    let sameTileCount = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ex = this.floatingTexts[i];
       if (!ex || ex.elapsed >= ex.duration) continue;
-      if (Math.abs((ex.gx ?? ex.x) - gx) <= 1 && Math.abs((ex.gy ?? ex.y) - gy) <= 1) {
+      const exGx = ex.gx ?? ex.x;
+      const exGy = ex.gy ?? ex.y;
+      if (exGx === gx && exGy === gy) {
+        sameTileCount++;
+        if (ex.kind === 'damage_hp') hasSameTileDmg = true;
+      }
+      if (Math.abs(exGx - gx) <= 1 && Math.abs(exGy - gy) <= 1) {
         const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / 26);
         if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
       }
+    }
+    if (hasSameTileDmg && entry.kind !== 'damage_hp') {
+      const minStagger = entry.kind === 'unit_reaction' ? 220 : 140;
+      if ((entry.delay || 0) < minStagger) {
+        const addDelay = minStagger - (entry.delay || 0);
+        entry.delay = minStagger;
+        entry.duration = (entry.duration || 1400) + addDelay;
+      }
+    }
+    // Strict density cap in eye-level SquadCam: max 2 simultaneous labels per tile, max 5 on screen
+    const inSqCamCap = Boolean(this.renderer3d?.isSquadCamActive?.());
+    if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp') {
+      for (let i = 0; i < this.floatingTexts.length; i++) {
+        const ex = this.floatingTexts[i];
+        if (ex && (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy && ex.kind !== 'damage_hp') {
+          this.floatingTexts.splice(i, 1);
+          break;
+        }
+      }
+    }
+    if (inSqCamCap && this.floatingTexts.length >= 5) {
+      let evictIdx = -1;
+      for (let i = 0; i < this.floatingTexts.length; i++) {
+        const ex = this.floatingTexts[i];
+        if (!ex) continue;
+        if (evictIdx === -1 || (ex.priority || 1) < (this.floatingTexts[evictIdx].priority || 1)) {
+          evictIdx = i;
+        }
+      }
+      if (evictIdx >= 0) this.floatingTexts.splice(evictIdx, 1);
     }
     let freeSlot = 0;
     while (freeSlot < 5 && (usedSlotsMask & (1 << freeSlot)) !== 0) {
       freeSlot++;
     }
     entry.slotIdx = freeSlot;
-    entry.slotOffsetPx = freeSlot * 26;
+    entry.slotOffsetPx = freeSlot * 28;
     this.floatingTexts.push(entry);
   }
 
@@ -8614,8 +8665,16 @@ export class Renderer {
       this._ambushCues = aliveCues;
     }
 
-    // 4. Projected Floating Damage & Breach Texts
+    // 4. Projected Floating Damage & Breach Texts (zero-GC 2D AABB anti-overlap + SquadCam aim-center guard!)
     const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.());
+    const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
+    const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
+    const pX = this._ftPlacedX;
+    const pY = this._ftPlacedY;
+    const pW = this._ftPlacedW;
+    const pH = this._ftPlacedH;
+    let placedN = 0;
+    let overlapCountFrame = 0;
     const nextTexts = [];
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
@@ -8641,10 +8700,59 @@ export class Renderer {
       const extraSquadLift = isSquadCamOverlay
         ? (ft.kind === 'unit_reaction' ? 56 : ft.kind === 'damage_hp' ? 32 : 24)
         : 0;
-      const rawDrawY = sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift;
-      // Keep floating combat texts strictly inside safe canvas band (never clip off top edge or behind top HUD pills!)
-      const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
-      const drawY = clamp(rawDrawY, 76, Math.max(120, hudH - 124));
+      // Estimate pill dimensions before placement so 2D AABB anti-overlap resolves collisions cleanly
+      const estW = ft.kind === 'damage_hp'
+        ? Math.max(54, (ft.text?.length || 4) * 8.4 + 16)
+        : ft.kind === 'unit_reaction'
+          ? Math.max(60, (ft.text?.length || 6) * 7.2 + 16)
+          : ft.large
+            ? Math.max(88, (ft.text?.length || 8) * 9.0 + 24)
+            : Math.max(60, (ft.text?.length || 6) * 8.2 + 12);
+      const estH = ft.kind === 'damage_hp' ? 22 : ft.kind === 'unit_reaction' ? 19 : ft.large ? 28 : 20;
+      let drawX = clamp(sp.x, estW * 0.5 + 14, Math.max(estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14)));
+      let drawY = clamp(sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift, 76, Math.max(120, hudH - 124));
+      // Keep center aim reticle zone open in SquadCam (never cover enemy torso / crosshair)
+      if (isSquadCamOverlay) {
+        const aimCx = hudW * 0.5;
+        const aimCy = hudH * 0.44;
+        if (Math.abs(drawX - aimCx) < (84 + estW * 0.35) && Math.abs(drawY - aimCy) < 44) {
+          drawY = Math.max(76, aimCy - 50 - estH * 0.5);
+        }
+      }
+      // Resolve any screen-space overlap against already-placed labels in this frame (up to 4 passes)
+      for (let pass = 0; pass < 4 && placedN > 0; pass++) {
+        let hitAny = false;
+        for (let pi = 0; pi < placedN; pi++) {
+          const minDx = (estW + pW[pi]) * 0.5 + 6;
+          const minDy = (estH + pH[pi]) * 0.5 + 5;
+          if (Math.abs(drawX - pX[pi]) < minDx && Math.abs(drawY - pY[pi]) < minDy) {
+            hitAny = true;
+            const pushedY = pY[pi] - minDy;
+            if (pushedY >= 76) {
+              drawY = pushedY;
+            } else {
+              // Top HUD edge reached -> offset laterally to clean open side
+              const dirSide = drawX >= pX[pi] ? 1 : -1;
+              drawX = clamp(pX[pi] + dirSide * minDx, estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14));
+            }
+            break;
+          }
+        }
+        if (!hitAny) break;
+      }
+      // Check post-resolution residual overlap (diagnostic only)
+      for (let pi = 0; pi < placedN; pi++) {
+        if (Math.abs(drawX - pX[pi]) < (estW + pW[pi]) * 0.5 && Math.abs(drawY - pY[pi]) < (estH + pH[pi]) * 0.5) {
+          overlapCountFrame++;
+        }
+      }
+      if (placedN < 12) {
+        pX[placedN] = drawX;
+        pY[placedN] = drawY;
+        pW[placedN] = estW;
+        pH[placedN] = estH;
+        placedN++;
+      }
       ctx.save();
       ctx.globalAlpha = ft.kind === 'move_halt'
         ? clamp(p < 0.78 ? 1 : (1 - p) / 0.22, 0, 1)
@@ -8655,8 +8763,8 @@ export class Renderer {
         const th = 22;
         ctx.fillStyle = ft.bgColor || 'rgba(18, 12, 10, 0.94)';
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 5);
-        else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
+        if (ctx.roundRect) ctx.roundRect(drawX - tw * 0.5, drawY - th * 0.5, tw, th, 5);
+        else ctx.rect(drawX - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
         ctx.strokeStyle = ft.borderColor || ft.color || '#f97316';
         ctx.lineWidth = 1.8;
@@ -8664,10 +8772,10 @@ export class Renderer {
         ctx.fillStyle = ft.color || '#fff1f2';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ft.text, sp.x, drawY + 0.5);
+        ctx.fillText(ft.text, drawX, drawY + 0.5);
       } else if (ft.kind === 'unit_reaction') {
         const popScale = p < 0.14 ? (0.82 + 0.24 * (p / 0.14)) : p < 0.24 ? (1.06 - 0.06 * ((p - 0.14) / 0.10)) : 1.0;
-        ctx.translate(sp.x, drawY);
+        ctx.translate(drawX, drawY);
         ctx.scale(popScale, popScale);
         ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
         const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
@@ -8692,8 +8800,8 @@ export class Renderer {
         const th = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept' ? 28 : 30;
         ctx.fillStyle = ft.bgColor || 'rgba(10, 12, 18, 0.94)';
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th, 6);
-        else ctx.rect(sp.x - tw * 0.5, drawY - th * 0.5, tw, th);
+        if (ctx.roundRect) ctx.roundRect(drawX - tw * 0.5, drawY - th * 0.5, tw, th, 6);
+        else ctx.rect(drawX - tw * 0.5, drawY - th * 0.5, tw, th);
         ctx.fill();
         ctx.strokeStyle = ft.borderColor || ft.color || '#fbbf24';
         ctx.lineWidth = ft.kind === 'ambush_intercept' ? 2.4 : 2.0;
@@ -8701,17 +8809,18 @@ export class Renderer {
         ctx.fillStyle = ft.color || '#fef08a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ft.text, sp.x, drawY + 0.5);
+        ctx.fillText(ft.text, drawX, drawY + 0.5);
       } else {
         ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
-        ctx.fillText(ft.text, sp.x + 1, drawY + 1);
+        ctx.fillText(ft.text, drawX + 1, drawY + 1);
         ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, sp.x, drawY);
+        ctx.fillText(ft.text, drawX, drawY);
       }
       ctx.restore();
     }
+    this._lastFloatingOverlapCount = overlapCountFrame;
     this.floatingTexts = nextTexts;
 
     // 4b. Concise SquadCam Tactical Hit-Marker Cross (~180-240ms, zero hot-loop GC)
@@ -12542,12 +12651,23 @@ export class Renderer {
       this._tacticalAlert.elapsed = Math.min(this._tacticalAlert.elapsed, 300);
       return;
     }
+    // Dismiss competing DOM banners so Canvas tactical alert at y=46 NEVER stacks on top of DOM toasts!
+    if (typeof document !== 'undefined') {
+      document.getElementById('click-feedback-toast')?.classList.add('hidden');
+      document.getElementById('praise-toast')?.classList.add('hidden');
+      document.getElementById('hq-radio-dispatch')?.classList.add('hidden');
+      document.getElementById('radio-comms-banner')?.classList.add('hidden');
+    }
     this._tacticalAlert = {
       text: clean,
       severity,
       elapsed: 0,
-      duration: Math.min(durationMs, opts?.maxDurationMs || 3200)
+      duration: Math.min(durationMs, opts?.maxDurationMs || 2800)
     };
+  }
+
+  clearTacticalAlert() {
+    this._tacticalAlert = null;
   }
 
   _renderTacticalAlert(ctx, W, H, dtMs, timeSec) {

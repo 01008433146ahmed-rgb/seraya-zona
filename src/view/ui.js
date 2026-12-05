@@ -282,6 +282,57 @@ export class UIManager {
   }
 
   /**
+   * Single-banner screen coordinator: guarantees AT MOST ONE screen-level toast/radio banner
+   * is visible at any moment (mutually replaces `#praise-toast`, `#click-feedback-toast`,
+   * `#hq-radio-dispatch`, `#radio-comms-banner`, and `#hover-warn-pill` — zero stacked banners!).
+   */
+  dismissCompetingBanners(keepId = null) {
+    if (keepId !== 'praise-toast') {
+      if (this._praiseTimer) {
+        clearTimeout(this._praiseTimer);
+        this._praiseTimer = null;
+      }
+      const pEl = this._el('praise-toast');
+      if (pEl) pEl.classList.add('hidden');
+    }
+    if (keepId !== 'click-feedback-toast') {
+      if (this._clickToastTimer) {
+        clearTimeout(this._clickToastTimer);
+        this._clickToastTimer = null;
+      }
+      const cEl = this._el('click-feedback-toast');
+      if (cEl) cEl.classList.add('hidden');
+    }
+    if (keepId !== 'hq-radio-dispatch') {
+      const hEl = this._el('hq-radio-dispatch');
+      if (hEl) hEl.classList.add('hidden');
+    }
+    if (keepId !== 'radio-comms-banner') {
+      const rEl = this._el('radio-comms-banner');
+      if (rEl) {
+        rEl.classList.add('hidden');
+        rEl.classList.remove('radio-lost', 'radio-crit', 'radio-vet');
+      }
+    }
+    if (keepId !== 'hover-warn-pill') {
+      this._el('hover-warn-pill')?.classList.add('hidden');
+    }
+  }
+
+  /**
+   * Diagnostic list of currently visible screen-level banners/toasts (must stay <= 1!).
+   */
+  getActiveBannerIds() {
+    const ids = ['praise-toast', 'click-feedback-toast', 'hq-radio-dispatch', 'radio-comms-banner'];
+    const active = [];
+    for (let i = 0; i < ids.length; i++) {
+      const el = this._el(ids[i]);
+      if (el && !el.classList.contains('hidden')) active.push(ids[i]);
+    }
+    return active;
+  }
+
+  /**
    * Stage 4: Warm human encouragement toast after successful actions in Simple UI mode!
    */
   showPraiseToast(text, icon = '✨') {
@@ -289,6 +340,7 @@ export class UIManager {
     const icoEl = this._el('praise-ico');
     const txtEl = this._el('praise-txt');
     if (!el || !txtEl || !text) return;
+    this.dismissCompetingBanners('praise-toast');
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
     el.dataset.lastPraise = text;
@@ -300,7 +352,7 @@ export class UIManager {
       el.classList.add('hidden');
       el.style.display = '';
       this._praiseTimer = null;
-    }, 2200);
+    }, 1850);
   }
 
   setProgress(profile) {
@@ -478,8 +530,8 @@ export class UIManager {
     const wrap = this._el('cv-wrap');
     if (!toast || !wrap) return;
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
-    // Hide competing hover-warn-pill so top banners NEVER stack in duplicate rows!
-    this._el('hover-warn-pill')?.classList.add('hidden');
+    // Single-banner coordinator: dismiss competing toasts/radio banners so banners NEVER stack!
+    this.dismissCompetingBanners('click-feedback-toast');
     if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
       if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
       this._clickToastTimer = setTimeout(() => {
@@ -5032,6 +5084,7 @@ export class UIManager {
     const box = this._el('hq-radio-dispatch');
     const txt = this._el('hq-radio-dispatch-text');
     if (!box || !txt) return false;
+    this.dismissCompetingBanners('hq-radio-dispatch');
     txt.textContent = String(text || '');
     box.classList.remove('hidden', 'src-hq', 'src-recon', 'src-rer');
     box.classList.add(source === 'rer' ? 'src-rer' : source === 'recon' ? 'src-recon' : 'src-hq');

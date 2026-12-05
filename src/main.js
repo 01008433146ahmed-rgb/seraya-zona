@@ -1866,6 +1866,20 @@ export class GameLoop {
 
   _showPraise(key, icon = '✨') {
     if (!this.uiState.beginnerMode || !this.state) return;
+    // In Bakhmut Polygon SquadCam demo, drop repetitive arcade fluff toasts (hit/kill/move/turn_done)
+    // because crisp hit-markers, damage popups & tactical radio already convey exact combat impact!
+    if (
+      isBakhmutPolygonScenario(this.state) &&
+      this.isSquadCamActive() &&
+      (key === 'praise.move_good' ||
+        key === 'praise.hit_good' ||
+        key === 'praise.kill_great' ||
+        key === 'praise.turn_done' ||
+        key === 'praise.recon_clear')
+    ) {
+      return;
+    }
+    this.renderer?.clearTacticalAlert?.();
     const lang = this.state.lang || 'ru';
     this.ui.showPraiseToast?.(t(lang, key), icon);
   }
@@ -3326,12 +3340,14 @@ export class GameLoop {
     const sessionSnap = this._matchSession;
     this._lastStreetRadio = { key: textKey, text, atMs: nowMs };
     this._activeRadioDispatch = { source: 'hq', text, shownAt: nowMs };
+    this.renderer?.clearTacticalAlert?.();
     this.ui?.showHqRadioDispatch?.(text, 'hq');
+    const effDur = isBakhmutPolygonScenario(this.state) ? Math.min(durationMs, 2000) : durationMs;
     if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
     this._radioDispatchTimer = setTimeout(() => {
       if (this._matchSession !== sessionSnap) return;
       this.clearHqRadioDispatch();
-    }, durationMs);
+    }, effDur);
     return text;
   }
 
@@ -3769,7 +3785,8 @@ export class GameLoop {
   _triggerFswMoveArrivalAck(state, unit, delayMs = 0) {
     if (!state || !unit || !unit.alive || unit.team !== 'player' || this._demoMode) return null;
     const nowMs = Date.now();
-    if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < 2200) return null;
+    const minCooldownMs = isBakhmutPolygonScenario(state) ? 4800 : 2200;
+    if (this._lastMoveAckAtMs && (nowMs - this._lastMoveAckAtMs) < minCooldownMs) return null;
     const sessionSnap = this._matchSession;
     const lang = state.lang || this.ui?.lang || 'ru';
     const uDefAck = getUnitType(unit.typeId);
@@ -3796,12 +3813,14 @@ export class GameLoop {
       });
       if (!this._activeRadioDispatch) {
         this._activeRadioDispatch = { source: 'hq', text: txt, shownAt: this._lastMoveAckAtMs };
+        this.renderer?.clearTacticalAlert?.();
         this.ui?.showHqRadioDispatch?.(txt, 'hq');
+        const ackDurMs = isBakhmutPolygonScenario(state) ? 1750 : 2400;
         if (this._radioDispatchTimer) clearTimeout(this._radioDispatchTimer);
         this._radioDispatchTimer = setTimeout(() => {
           if (this._matchSession !== sessionSnap) return;
           this.clearHqRadioDispatch();
-        }, 2400);
+        }, ackDurMs);
       }
     };
     if (delayMs > 0) {
@@ -4036,6 +4055,9 @@ export class GameLoop {
     const csEl = document.getElementById('radio-comms-callsign');
     const txEl = document.getElementById('radio-comms-text');
     if (box && csEl && txEl) {
+      // Single-banner coordinator: dismiss competing DOM & Canvas alerts so banners NEVER stack!
+      this.ui?.dismissCompetingBanners?.('radio-comms-banner');
+      this.renderer?.clearTacticalAlert?.();
       csEl.textContent = csText;
       txEl.textContent = stripDuplicateRadioPrefix(csText, lineText);
       box.classList.toggle('radio-lost', opts?.tone === 'lost');
@@ -4065,10 +4087,13 @@ export class GameLoop {
         }
       }
       box.style.bottom = `${minBottomPx}px`;
-      const showDurationMs = Math.max(
-        2200,
-        Number(opts?.durationMs) || ((Number(this.state?.turn) || 1) === 1 ? 4600 : 2600)
-      );
+      const isPolySq = Boolean(isBakhmutPolygonScenario(this.state) && this.isSquadCamActive());
+      const showDurationMs = isPolySq
+        ? Math.min(2200, Math.max(1600, Number(opts?.durationMs) || 2000))
+        : Math.max(
+            2200,
+            Number(opts?.durationMs) || ((Number(this.state?.turn) || 1) === 1 ? 4600 : 2600)
+          );
       if (this._radioBannerTimer) clearTimeout(this._radioBannerTimer);
       this._radioBannerTimer = setTimeout(() => {
         box.classList.add('hidden');
