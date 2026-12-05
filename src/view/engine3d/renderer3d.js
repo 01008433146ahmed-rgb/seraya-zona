@@ -2615,20 +2615,31 @@ export class Renderer3D {
   _restoreSavedTacticalCamera(saved) {
     if (!saved || !this.camera) return;
     const cam = this.camera;
-    cam.targetX = saved.targetX;
-    cam.targetY = saved.targetY;
-    cam.targetZ = saved.targetZ;
-    cam.goalX = saved.goalX;
-    cam.goalY = saved.goalY;
-    cam.goalZ = saved.goalZ;
-    cam.yaw = saved.yaw;
-    cam.pitch = saved.pitch;
-    cam.distance = saved.distance;
-    cam.goalYaw = saved.goalYaw;
-    cam.goalPitch = saved.goalPitch;
-    cam.goalDistance = saved.goalDistance;
+    // Preserve player mouse-wheel zoom applied during the 300ms SquadCam exit transition (zero zoom snap-back!)
+    const userZoomedDuringExit =
+      Number.isFinite(cam.userCameraDistance) &&
+      cam.userCameraDistance !== saved.userCameraDistance;
+    const preservedDist = userZoomedDuringExit ? cam.userCameraDistance : null;
+
+    cam.targetX = Number.isFinite(saved.targetX) ? saved.targetX : cam.targetX;
+    cam.targetY = Number.isFinite(saved.targetY) ? saved.targetY : cam.targetY;
+    cam.targetZ = Number.isFinite(saved.targetZ) ? saved.targetZ : cam.targetZ;
+    cam.goalX = Number.isFinite(saved.goalX) ? saved.goalX : cam.targetX;
+    cam.goalY = Number.isFinite(saved.goalY) ? saved.goalY : cam.targetY;
+    cam.goalZ = Number.isFinite(saved.goalZ) ? saved.goalZ : cam.targetZ;
+    cam.yaw = Number.isFinite(saved.yaw) ? saved.yaw : cam.yaw;
+    cam.pitch = Number.isFinite(saved.pitch) ? saved.pitch : cam.pitch;
+    cam.distance = Number.isFinite(saved.distance) ? saved.distance : cam.distance;
+    cam.goalYaw = Number.isFinite(saved.goalYaw) ? saved.goalYaw : cam.yaw;
+    cam.goalPitch = Number.isFinite(saved.goalPitch) ? saved.goalPitch : cam.pitch;
+    cam.goalDistance = Number.isFinite(saved.goalDistance) ? saved.goalDistance : cam.distance;
     cam.userCameraDistance = saved.userCameraDistance;
-    cam.fovDeg = saved.fovDeg;
+    if (preservedDist != null) {
+      cam.setUserCameraDistance(preservedDist);
+      cam.distance = cam.goalDistance;
+      cam.pitch = cam.goalPitch;
+    }
+    cam.fovDeg = Number.isFinite(saved.fovDeg) ? saved.fovDeg : (cam.fovDeg || 42);
     cam.velX = 0;
     cam.velY = 0;
     cam.velZ = 0;
@@ -2685,12 +2696,13 @@ export class Renderer3D {
     sc.phase = 'exiting';
     sc.elapsedMs = 0;
     sc.transitionMs = 300;
-    sc.fromEyeX = sc.curEyeX;
-    sc.fromEyeY = sc.curEyeY;
-    sc.fromEyeZ = sc.curEyeZ;
-    sc.fromLookX = sc.curLookX;
-    sc.fromLookY = sc.curLookY;
-    sc.fromLookZ = sc.curLookZ;
+    const fallbackEye = this.camera?.eyePos || [0, 10, 10];
+    sc.fromEyeX = Number.isFinite(sc.curEyeX) ? sc.curEyeX : fallbackEye[0];
+    sc.fromEyeY = Number.isFinite(sc.curEyeY) ? sc.curEyeY : fallbackEye[1];
+    sc.fromEyeZ = Number.isFinite(sc.curEyeZ) ? sc.curEyeZ : fallbackEye[2];
+    sc.fromLookX = Number.isFinite(sc.curLookX) ? sc.curLookX : (this.camera?.targetX || 0);
+    sc.fromLookY = Number.isFinite(sc.curLookY) ? sc.curLookY : (this.camera?.targetY || 0);
+    sc.fromLookZ = Number.isFinite(sc.curLookZ) ? sc.curLookZ : (this.camera?.targetZ || 0);
     return true;
   }
 
@@ -4885,9 +4897,9 @@ export class Renderer3D {
 
     // Stereo pan relative to active SquadCam right vector (fallback world X)
     let pan = 0;
-    if (this.camera?.eyePos && this.camera?.targetPos) {
-      const fdx = this.camera.targetPos[0] - this.camera.eyePos[0];
-      const fdz = this.camera.targetPos[2] - this.camera.eyePos[2];
+    if (this.camera?.eyePos && Number.isFinite(this.camera?.targetX) && Number.isFinite(this.camera?.targetZ)) {
+      const fdx = this.camera.targetX - this.camera.eyePos[0];
+      const fdz = this.camera.targetZ - this.camera.eyePos[2];
       const fl = Math.hypot(fdx, fdz) || 1;
       const camRightX = -fdz / fl;
       const camRightZ = fdx / fl;
