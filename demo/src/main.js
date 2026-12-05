@@ -2825,6 +2825,7 @@ export class GameLoop {
       }
     }
     if (!targetUnit) return false;
+    const wasAlreadyInSquadCam = this.isSquadCamActive();
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
@@ -2833,8 +2834,12 @@ export class GameLoop {
       this.isUnitInUrbanZone?.(this.state, targetUnit)
     );
     this.uiState.inLabyrinthQuarter = isLabyrinthIn;
+    soundEngine.resumeAudio?.();
     soundEngine.setSquadCamFilter(true, false);
     soundEngine.setLabyrinthAmbient(isLabyrinthIn, false);
+    if (!wasAlreadyInSquadCam && !opts?.noDiveSfx) {
+      soundEngine.playSquadCamDiveSfx?.();
+    }
     this.ui?.setSquadCamVignette?.(true, isLabyrinthIn);
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -2854,6 +2859,7 @@ export class GameLoop {
     this.uiState.spotterAimMode = false;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
+    if (immediate) soundEngine.stopDiveSfx?.();
     this.ui?.setSquadCamVignette?.(false, false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {

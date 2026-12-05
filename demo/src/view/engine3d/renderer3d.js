@@ -255,6 +255,8 @@ export class Renderer3D {
     this._shAtmoActiveCount = 0;
     this._shLastFogStart = 0;
     this._shLastFogEnd = 0;
+    this._squadCamDiveCount = 0;
+    this._lastDivePulseQuant = -1;
     // Pre-allocated 36-slot Silent Hill street atmosphere pool (22 ash + 4 embers + 10 low street smoke wisps — ZERO hot-loop GC!)
     this._shAtmoSlots = [];
     for (let si = 0; si < 36; si++) {
@@ -730,9 +732,13 @@ export class Renderer3D {
     this._shFlashCount = 0;
     this._shAtmoActiveCount = 0;
     this._aimLineSuppressMs = 0;
+    this._lastDivePulseQuant = -1;
     if (typeof document !== 'undefined') {
       const vig = document.getElementById('squad-cam-vignette');
-      if (vig) vig.classList.remove('is-active', 'is-labyrinth');
+      if (vig) {
+        vig.classList.remove('is-active', 'is-labyrinth', 'is-diving');
+        vig.style.setProperty('--dive-pulse', '0');
+      }
     }
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
@@ -2250,13 +2256,18 @@ export class Renderer3D {
       if (this._squadCam.phase === 'exiting') {
         this._squadCam.phase = 'entering';
         this._squadCam.elapsedMs = 0;
-        this._squadCam.transitionMs = 300;
+        this._squadCam.transitionMs = 410;
+        this._squadCam.diveLandingShakeFired = false;
+        this._squadCam.divePulseElapsedMs = 0;
+        this._squadCam.divePulseDurationMs = 520;
+        this._squadCamDiveCount = (this._squadCamDiveCount || 0) + 1;
         this._squadCam.fromEyeX = this._squadCam.curEyeX;
         this._squadCam.fromEyeY = this._squadCam.curEyeY;
         this._squadCam.fromEyeZ = this._squadCam.curEyeZ;
         this._squadCam.fromLookX = this._squadCam.curLookX;
         this._squadCam.fromLookY = this._squadCam.curLookY;
         this._squadCam.fromLookZ = this._squadCam.curLookZ;
+        this._syncDiveVignettePulse(0.25);
       }
       return true;
     }
@@ -2284,11 +2295,15 @@ export class Renderer3D {
     };
 
     const col = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
+    this._squadCamDiveCount = (this._squadCamDiveCount || 0) + 1;
     this._squadCam = {
       phase: 'entering',
       unitId: u.uid,
-      transitionMs: 310,
+      transitionMs: 410,
       elapsedMs: 0,
+      diveLandingShakeFired: false,
+      divePulseElapsedMs: 0,
+      divePulseDurationMs: 520,
       savedCam,
       fromEyeX: savedCam.eyeX,
       fromEyeY: savedCam.eyeY,
@@ -2313,6 +2328,7 @@ export class Renderer3D {
       wallMode: col.mode || 'clear',
       wallAzimuthDeg: col.azDeg || 0
     };
+    this._syncDiveVignettePulse(0.25);
     return true;
   }
 
@@ -2396,9 +2412,43 @@ export class Renderer3D {
     cam.update(0, this.viewW || 1280, this.viewH || 720);
   }
 
+  _syncDiveVignettePulse(factor) {
+    const f = clamp(Number(factor) || 0, 0, 1);
+    const q = Math.round(f * 50);
+    if (q === this._lastDivePulseQuant) return;
+    this._lastDivePulseQuant = q;
+    if (typeof document === 'undefined') return;
+    const vig = document.getElementById('squad-cam-vignette');
+    if (!vig) return;
+    if (q > 0) {
+      vig.classList.add('is-diving');
+      vig.style.setProperty('--dive-pulse', (q / 50).toFixed(2));
+    } else {
+      vig.classList.remove('is-diving');
+      vig.style.setProperty('--dive-pulse', '0');
+    }
+  }
+
+  _computeDivePulseFactor(sc) {
+    if (!sc || sc.phase === 'exiting') return 0;
+    const dur = Math.max(1, sc.divePulseDurationMs || 520);
+    const el = sc.divePulseElapsedMs || 0;
+    if (el >= dur) return 0;
+    const peakMs = 155;
+    if (el <= peakMs) {
+      const u = clamp(el / peakMs, 0, 1);
+      return u * (2 - u); // fast punchy rise
+    }
+    const d = clamp((el - peakMs) / Math.max(1, dur - peakMs), 0, 1);
+    return (1 - d) * (1 - d); // soft quadratic fade-out strictly to 0
+  }
+
   exitSquadCam(immediate = false) {
     const sc = this._squadCam;
+    this._syncDiveVignettePulse(0);
+    this.camera?.clearShake?.();
     if (!sc) return false;
+    sc.divePulseElapsedMs = sc.divePulseDurationMs || 520;
     if (immediate) {
       const saved = sc.savedCam;
       this._squadCam = null;
@@ -2527,25 +2577,41 @@ export class Renderer3D {
     let fov = 58;
     let nearPlane = 0.28;
     let farPlane = 280;
-    const sh = this.camera.stepShakeOnly(dtSec);
+
+    // Advance transition vignette/ashen-mist pulse (fast ramp up during dive, soft decay strictly to 0 — 0 GC!)
+    if ((sc.divePulseElapsedMs || 0) < (sc.divePulseDurationMs || 520)) {
+      sc.divePulseElapsedMs = Math.min(sc.divePulseDurationMs || 520, (sc.divePulseElapsedMs || 0) + dtMs);
+    }
+    this._syncDiveVignettePulse(this._computeDivePulseFactor(sc));
 
     if (sc.phase === 'entering') {
       sc.elapsedMs += dtMs;
       const p = clamp(sc.elapsedMs / Math.max(1, sc.transitionMs), 0, 1);
-      const tEase = easeInOut(p);
+      // Fast, snappy elastic plunge with smooth settle onto working eyeHeight (~2.14m)
+      const tEase = 1 - Math.pow(1 - p, 3.2);
+      // Restrained landing micro-shake (135ms) right at touchdown — zero shift to sc.curEye anchor!
+      if (p >= 0.84 && !sc.diveLandingShakeFired) {
+        sc.diveLandingShakeFired = true;
+        this.camera?.triggerShake?.(0.24, 135);
+      }
+      const sh = this.camera.stepShakeOnly(dtSec);
+      const diveArcDip = Math.sin(p * Math.PI) * Math.min(1.4, Math.abs(sc.fromEyeY - sc.curEyeY) * 0.11);
+      const rawDiveY = lerp(sc.fromEyeY, sc.curEyeY, tEase) - diveArcDip;
+      const safeDiveY = Math.max(sc.curEyeY - 0.10, rawDiveY);
       this._scratchSquadEye[0] = lerp(sc.fromEyeX, sc.curEyeX, tEase) + sh[0];
-      this._scratchSquadEye[1] = lerp(sc.fromEyeY, sc.curEyeY, tEase) + sh[1];
+      this._scratchSquadEye[1] = safeDiveY + sh[1];
       this._scratchSquadEye[2] = lerp(sc.fromEyeZ, sc.curEyeZ, tEase) + sh[2];
       this._scratchSquadLook[0] = lerp(sc.fromLookX, sc.curLookX, tEase) + sh[0] * 0.5;
       this._scratchSquadLook[1] = lerp(sc.fromLookY, sc.curLookY, tEase) + sh[1] * 0.5;
       this._scratchSquadLook[2] = lerp(sc.fromLookZ, sc.curLookZ, tEase) + sh[2] * 0.5;
-      fov = lerp(sc.savedCam.fovDeg || 42, 58, tEase);
+      fov = lerp(sc.savedCam.fovDeg || 42, 58, tEase) + Math.sin(p * Math.PI) * 3.8;
       nearPlane = lerp(this.camera.near || 1.5, 0.28, tEase);
       farPlane = lerp(this.camera.far || 450, 280, tEase);
       if (p >= 1) {
         sc.phase = 'active';
       }
     } else {
+      const sh = this.camera.stepShakeOnly(dtSec);
       this._scratchSquadEye[0] = sc.curEyeX + sh[0];
       this._scratchSquadEye[1] = sc.curEyeY + sh[1];
       this._scratchSquadEye[2] = sc.curEyeZ + sh[2];
@@ -2585,6 +2651,12 @@ export class Renderer3D {
         wallPullFrac: 1,
         shotHoldActive: false,
         shotHoldRemainingMs: 0,
+        diveTransitionMs: 0,
+        diveLandingShakeFired: false,
+        divePulseFactor: 0,
+        diveCount: this._squadCamDiveCount || 0,
+        shakeActive: false,
+        shakeOffsetMag: 0,
         lightDimFactor: +dimF.toFixed(3),
         lightScale
       };
@@ -2632,6 +2704,10 @@ export class Renderer3D {
       eyeToUnitDist,
       shotHoldActive: Boolean((sc.shotHoldMs || 0) > 0),
       shotHoldRemainingMs: Math.max(0, Math.round(sc.shotHoldMs || 0)),
+      diveTransitionMs: sc.transitionMs || 0,
+      diveLandingShakeFired: Boolean(sc.diveLandingShakeFired),
+      divePulseFactor: +this._computeDivePulseFactor(sc).toFixed(3),
+      diveCount: this._squadCamDiveCount || 0,
       shakeActive,
       shakeOffsetMag: +shakeOffsetMag.toFixed(4),
       lastAssaultFxMode: this._lastAssaultFxMeta?.mode || null,
@@ -3304,9 +3380,13 @@ export class Renderer3D {
     this._shFlashCount = 0;
     this._shAtmoActiveCount = 0;
     this._aimLineSuppressMs = 0;
+    this._lastDivePulseQuant = -1;
     if (typeof document !== 'undefined') {
       const vig = document.getElementById('squad-cam-vignette');
-      if (vig) vig.classList.remove('is-active', 'is-labyrinth');
+      if (vig) {
+        vig.classList.remove('is-active', 'is-labyrinth', 'is-diving');
+        vig.style.setProperty('--dive-pulse', '0');
+      }
     }
     this._storyMoveCam = null;
     this._analogGlitch = 0;
