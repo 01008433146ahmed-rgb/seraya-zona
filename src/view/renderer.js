@@ -6577,21 +6577,25 @@ export class Renderer {
             const totalW = bw;
             const walkW = fl.hasMana ? Math.floor(totalW * 0.50) - 1 : totalW;
             const manaW = fl.hasMana ? totalW - walkW - 2 : 0;
-            c.fillStyle = 'rgba(6, 10, 16, 0.90)';
-            c.fillRect(bx - 1, fy - 0.5, totalW + 2, 5.5);
+            // Soft pill backdrop for AP / BK bar so indicators integrate smoothly into 3D scene
+            c.fillStyle = 'rgba(8, 13, 21, 0.74)';
+            roundRectPath(c, bx - 1.5, fy - 0.5, totalW + 3, 5.6, 2.5);
+            c.fill();
             const wSegW = Math.max(2, (walkW - (fl.maxWalk - 1)) / fl.maxWalk);
             for (let s = 0; s < fl.maxWalk; s++) {
               const sxSeg = bx + s * (wSegW + 1);
-              c.fillStyle = s < fl.curWalk ? '#22c55e' : 'rgba(30, 41, 59, 0.85)';
-              c.fillRect(sxSeg, fy + 0.5, wSegW, 3.5);
+              c.fillStyle = s < fl.curWalk ? '#34d399' : 'rgba(51, 65, 85, 0.55)';
+              roundRectPath(c, sxSeg, fy + 0.6, wSegW, 3.4, 1.4);
+              c.fill();
             }
             if (fl.hasMana && fl.maxMana > 0) {
               const mx0 = bx + walkW + 2;
               const mSegW = Math.max(2, (manaW - (fl.maxMana - 1)) / fl.maxMana);
               for (let s = 0; s < fl.maxMana; s++) {
                 const sxSeg = mx0 + s * (mSegW + 1);
-                c.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(23, 37, 84, 0.72)';
-                c.fillRect(sxSeg, fy + 0.5, mSegW, 3.5);
+                c.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(30, 58, 138, 0.45)';
+                roundRectPath(c, sxSeg, fy + 0.6, mSegW, 3.4, 1.4);
+                c.fill();
               }
             }
           }
@@ -6600,9 +6604,9 @@ export class Renderer {
             let ax = bx + bw + 5;
             const ay = by + 3.5;
             if (uArts.attackArtifact) {
-              c.fillStyle = 'rgba(136, 19, 55, 0.94)';
-              c.strokeStyle = '#fb7185';
-              c.lineWidth = 1.2;
+              c.fillStyle = 'rgba(136, 19, 55, 0.90)';
+              c.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+              c.lineWidth = 1.1;
               c.beginPath();
               c.moveTo(ax + 4, ay - 5);
               c.lineTo(ax + 8, ay);
@@ -6614,9 +6618,9 @@ export class Renderer {
               ax += 10;
             }
             if (uArts.defenseArtifact) {
-              c.fillStyle = 'rgba(120, 53, 15, 0.94)';
-              c.strokeStyle = '#fbbf24';
-              c.lineWidth = 1.2;
+              c.fillStyle = 'rgba(120, 53, 15, 0.90)';
+              c.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+              c.lineWidth = 1.1;
               c.beginPath();
               c.moveTo(ax, ay - 4.5);
               c.lineTo(ax + 8, ay - 4.5);
@@ -6633,10 +6637,12 @@ export class Renderer {
             const noAmmo = (u.ammo || 0) <= 0;
             const ix = bx + bw + 6;
             const iy = by + 2.5;
-            c.fillStyle = 'rgba(15, 23, 34, 0.90)';
-            c.fillRect(ix - 3, iy - 6, 8, 12);
-            c.fillStyle = noAmmo ? '#ef4444' : '#facc15';
-            c.fillRect(ix - 1, iy - 4, 4, 8);
+            c.fillStyle = 'rgba(12, 18, 28, 0.82)';
+            roundRectPath(c, ix - 3, iy - 6, 8, 12, 2.5);
+            c.fill();
+            c.fillStyle = noAmmo ? '#f87171' : '#fcd34d';
+            roundRectPath(c, ix - 1.2, iy - 4, 4.4, 8, 1.5);
+            c.fill();
           }
 
           c.restore();
