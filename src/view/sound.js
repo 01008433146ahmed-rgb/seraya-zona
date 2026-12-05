@@ -968,6 +968,181 @@ export class SoundEngine {
       this._rumbleTimer = null;
     }
     this._stopBucket(this._ambientNodes);
+    this.setLabyrinthAmbient(false, true);
+  }
+
+  /**
+   * Procedural Silent Hill / urban labyrinth tense ambient:
+   * low ominous sub-drone (46 Hz + 69 Hz) + muffled concrete-alley wind swept by a slow LFO.
+   * Smoothly fades in inside urban quarter SquadCam and fades out on top overview / menu / resetMatch.
+   */
+  setLabyrinthAmbient(active, immediate = false) {
+    const on = Boolean(active);
+    this._labyrinthAmbientActive = on;
+    if (!this._labyrinthNodes) this._labyrinthNodes = new Set();
+    if (!on) {
+      if (this._labyrinthGain && this.ctx) {
+        try {
+          const now = this.ctx.currentTime || 0;
+          this._labyrinthGain.gain.cancelScheduledValues?.(now);
+          if (immediate) {
+            this._labyrinthGain.gain.setValueAtTime(0.0001, now);
+            this._stopBucket(this._labyrinthNodes);
+            this._labyrinthGain = null;
+          } else {
+            this._labyrinthGain.gain.setTargetAtTime(0.0001, now, 0.16);
+          }
+        } catch {
+          this._stopBucket(this._labyrinthNodes);
+          this._labyrinthGain = null;
+        }
+      } else if (immediate) {
+        this._stopBucket(this._labyrinthNodes);
+        this._labyrinthGain = null;
+      }
+      return this.getSquadCamAudioState();
+    }
+    if (this.muted || this.audioMode === 'off') return this.getSquadCamAudioState();
+    const ctx = this._ensureReady();
+    if (!ctx) return this.getSquadCamAudioState();
+    const now = ctx.currentTime || 0;
+    try {
+      if (!this._labyrinthGain || this._labyrinthNodes.size === 0) {
+        this._stopBucket(this._labyrinthNodes);
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(0.0001, now);
+        bus.connect(this.masterGain || ctx.destination);
+        this._labyrinthGain = bus;
+
+        // Low ominous sub-drone (46 Hz sine + 69 Hz triangle -> 155 Hz LPF)
+        const droneLpf = ctx.createBiquadFilter();
+        droneLpf.type = 'lowpass';
+        droneLpf.frequency.setValueAtTime(155, now);
+        droneLpf.connect(bus);
+
+        const osc1 = this._track(ctx.createOscillator(), this._labyrinthNodes);
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(46, now);
+        const g1 = ctx.createGain();
+        g1.gain.setValueAtTime(0.32, now);
+        osc1.connect(g1).connect(droneLpf);
+        osc1.start(now);
+
+        const osc2 = this._track(ctx.createOscillator(), this._labyrinthNodes);
+        osc2.type = 'triangle';
+        osc2.frequency.setValueAtTime(69.5, now);
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.14, now);
+        osc2.connect(g2).connect(droneLpf);
+        osc2.start(now);
+
+        // Muffled wind whistling through broken concrete openings (LFO-modulated bandpass noise)
+        if (this.noiseBuffer) {
+          const wSrc = this._track(ctx.createBufferSource(), this._labyrinthNodes);
+          wSrc.buffer = this.noiseBuffer;
+          wSrc.loop = true;
+          const wBp = ctx.createBiquadFilter();
+          wBp.type = 'bandpass';
+          wBp.frequency.setValueAtTime(300, now);
+          wBp.Q.setValueAtTime(2.6, now);
+          const lfo = this._track(ctx.createOscillator(), this._labyrinthNodes);
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(0.13, now);
+          const lfoG = ctx.createGain();
+          lfoG.gain.setValueAtTime(115, now);
+          lfo.connect(lfoG).connect(wBp.frequency);
+          lfo.start(now);
+
+          const wGain = ctx.createGain();
+          wGain.gain.setValueAtTime(0.24, now);
+          wSrc.connect(wBp).connect(wGain).connect(bus);
+          wSrc.start(now);
+        }
+      }
+      this._labyrinthGain.gain.cancelScheduledValues?.(now);
+      if (immediate) this._labyrinthGain.gain.setValueAtTime(0.16, now);
+      else this._labyrinthGain.gain.setTargetAtTime(0.16, now, 0.24);
+    } catch {
+      // ignore WebAudio scheduling edge cases in headless contexts
+    }
+    return this.getSquadCamAudioState();
+  }
+
+  /**
+   * Distant muffled horizon rumble triggered 1–1.5s after a horizon fog flash in SquadCam.
+   */
+  scheduleDistantHorizonRumble(delayMs = 1200) {
+    this._horizonRumbleCount = (this._horizonRumbleCount || 0) + 1;
+    const wait = Math.max(0, Math.round(Number(delayMs) || 1200));
+    const timerId = setTimeout(() => {
+      this._timers.delete(timerId);
+      if (this.muted || this.audioMode === 'off' || !this._squadCamFilterActive) return;
+      const ctx = this._ensureReady();
+      if (!ctx || !this.noiseBuffer) return;
+      try {
+        const now = ctx.currentTime || 0;
+        const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(64, now);
+        lpf.frequency.exponentialRampToValueAtTime(34, now + 1.45);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.14, now + 0.18);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+        src.connect(lpf).connect(env).connect(this.masterGain || ctx.destination);
+        src.start(now);
+        src.stop(now + 1.6);
+      } catch {
+        // ignore headless WebAudio errors
+      }
+    }, wait);
+    this._timers.add(timerId);
+    return this._horizonRumbleCount;
+  }
+
+  /**
+   * Quiet crisp metallic knife slash + fiber-optic cable snap for close-quarters FPV neutralization.
+   */
+  playKnifeCut(pan = 0) {
+    if (this.muted || this.audioMode === 'off') return;
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.sfxBus || this.masterGain || ctx.destination;
+      if (this.noiseBuffer) {
+        const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+        src.buffer = this.noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.setValueAtTime(2800, now);
+        hp.frequency.exponentialRampToValueAtTime(950, now + 0.065);
+        hp.Q.setValueAtTime(2.4, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.001, now);
+        env.gain.linearRampToValueAtTime(0.24, now + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        src.connect(hp).connect(env).connect(out);
+        src.start(now);
+        src.stop(now + 0.085);
+      }
+      const ping = this._track(ctx.createOscillator(), this._sfxNodes);
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(1650, now + 0.012);
+      ping.frequency.exponentialRampToValueAtTime(720, now + 0.075);
+      const pEnv = ctx.createGain();
+      pEnv.gain.setValueAtTime(0.001, now + 0.012);
+      pEnv.gain.linearRampToValueAtTime(0.11, now + 0.02);
+      pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      ping.connect(pEnv).connect(out);
+      ping.start(now + 0.012);
+      ping.stop(now + 0.095);
+    } catch {
+      // ignore headless WebAudio errors
+    }
   }
 
   /**
@@ -1015,7 +1190,9 @@ export class SoundEngine {
       active: Boolean(this._squadCamFilterActive),
       cutoffHz: this._squadCamCutoffHz || 18000,
       ambientGainScale: this._squadCamAmbientGainScale ?? 1.0,
-      nodeReady: Boolean(this._squadAmbientLpf)
+      nodeReady: Boolean(this._squadAmbientLpf),
+      labyrinthAmbientActive: Boolean(this._labyrinthAmbientActive),
+      horizonRumbleCount: this._horizonRumbleCount || 0
     };
   }
 
@@ -1028,6 +1205,7 @@ export class SoundEngine {
     this._timers.clear();
     this._stopBucket(this._sfxNodes);
     this.setSquadCamFilter(false, true);
+    this.setLabyrinthAmbient(false, true);
   }
 
   /**
@@ -1041,6 +1219,8 @@ export class SoundEngine {
     this.stopCamAudio();
     this._stopBucket(this._sfxNodes);
     this.setSquadCamFilter(false, true);
+    this.setLabyrinthAmbient(false, true);
+    this._horizonRumbleCount = 0;
     this.stopAmbient();
   }
 

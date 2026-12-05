@@ -1,0 +1,413 @@
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+
+const require = createRequire('C:/Project/seraya-zona/package.json');
+const { chromium } = require('playwright');
+
+const distRoot = path.resolve('dist');
+const shotDir = path.resolve('tmp/overnight_audit');
+fs.mkdirSync(shotDir, { recursive: true });
+
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp'
+};
+
+const server = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+  const filePath = path.join(distRoot, urlPath === '/' ? 'index.html' : urlPath);
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    res.writeHead(200, { 'Content-Type': mime[path.extname(filePath)] || 'application/octet-stream' });
+    fs.createReadStream(filePath).pipe(res);
+  } else {
+    res.writeHead(404);
+    res.end('404');
+  }
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    '--enable-webgl',
+    '--use-gl=angle',
+    '--use-angle=d3d11',
+    '--ignore-gpu-blocklist',
+    '--autoplay-policy=no-user-gesture-required'
+  ]
+});
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const pageErrors = [];
+const consoleErrors = [];
+page.on('pageerror', (e) => pageErrors.push(String(e)));
+page.on('console', (msg) => {
+  if (msg.type() === 'error') consoleErrors.push(msg.text());
+});
+
+try {
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(850);
+
+  // ── CHECK 1: Scenario card in menu + launch bakhmut_polygon + layout verification ──
+  const menuAndLayout = await page.evaluate(() => {
+    localStorage.setItem('gz_onboarding_v1_done', '1');
+    localStorage.removeItem('gz_immersion_cam_v1');
+    const loop = window.__gzLoop;
+    loop.ui.renderTitleScreen();
+    const card = document.querySelector('.scenario-card[data-scenario-id="bakhmut_polygon"]');
+    const cardTitle = card?.querySelector('.sc-name')?.textContent?.trim() || '';
+
+    loop.setImmersionCamMode(false, { immediate: true });
+    loop.startMatch({
+      scenarioId: 'bakhmut_polygon',
+      operationDifficulty: 'advantage',
+      combatDifficulty: 'standard',
+      difficulty: 'medium',
+      weather: 'clear',
+      playerFaction: 'blue',
+      skipFlyover: true,
+      skipOpsBrief: true,
+      skipSeamless: true
+    });
+    document.getElementById('ops-brief-modal')?.classList.add('hidden');
+    document.getElementById('tutorial-modal')?.classList.add('hidden');
+    if (loop.renderer?.isPreBattleFlyoverActive?.()) loop.skipPreBattleFlyover();
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    for (let i = 0; i < 6; i++) {
+      r._lastFrameMs = performance.now() - 40;
+      r.render(s, loop.uiState);
+    }
+    loop.ui.updateHud(s, loop.uiState);
+
+    const playerAss = s.units.filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass')
+      .map((u) => ({ uid: u.uid, x: u.x, y: u.y, northTile: s.grid[u.y - 1]?.[u.x]?.type }))
+      .sort((a, b) => a.x - b.x);
+    const enemies = s.units.filter((u) => u && u.alive && u.team === 'enemy')
+      .map((u) => ({ uid: u.uid, typeId: u.typeId, x: u.x, y: u.y, terrain: s.grid[u.y]?.[u.x]?.type }));
+
+    const tnk = enemies.find((e) => e.typeId === 'tnk');
+    const mrl = enemies.find((e) => e.typeId === 'mrl');
+    const mor = enemies.find((e) => e.typeId === 'mor');
+    const ew = enemies.find((e) => e.typeId === 'ew');
+    const fpvFiber = enemies.find((e) => e.typeId === 'fpv_fiber');
+    const infGarrisons = enemies.filter((e) => e.typeId === 'inf');
+
+    const telOverview = r3d.getSquadCamTelemetry();
+    const audOverview = loop.getSquadCamAudioState();
+    const dockHiddenInOverview = Boolean(document.getElementById('assault-weapon-dock')?.classList.contains('hidden'));
+
+    return {
+      cardFound: Boolean(card),
+      cardTitle,
+      scenarioId: s.scenarioId,
+      playerAssCount: playerAss.length,
+      playerAss,
+      allOutsideAtY10: playerAss.every((u) => u.y === 10 && u.northTile === 'road'),
+      leftToRightOrderOk: Boolean(tnk && mrl && mor && ew && tnk.x < mrl.x && mrl.x < mor.x && mor.x < ew.x),
+      fpvRightCornerOk: Boolean(fpvFiber && fpvFiber.x >= 11 && fpvFiber.y <= 9),
+      infInBuildingsCount: infGarrisons.filter((e) => e.terrain === 'building').length,
+      startsInOverview: !loop.isSquadCamActive() && !telOverview.active,
+      overviewFogEnd: telOverview.fogEnd,
+      labyrinthAudioOffInOverview: !audOverview.labyrinthAmbientActive,
+      dockHiddenInOverview,
+      idleArrows: r3d._lastOverlayCounts?.totalMapArrows3d || 0
+    };
+  });
+  console.log('[POLY CHECK 1 MENU & LAYOUT]', JSON.stringify(menuAndLayout));
+  if (
+    !menuAndLayout.cardFound ||
+    !menuAndLayout.cardTitle ||
+    menuAndLayout.scenarioId !== 'bakhmut_polygon' ||
+    menuAndLayout.playerAssCount !== 4 ||
+    !menuAndLayout.allOutsideAtY10 ||
+    !menuAndLayout.leftToRightOrderOk ||
+    !menuAndLayout.fpvRightCornerOk ||
+    menuAndLayout.infInBuildingsCount < 4 ||
+    !menuAndLayout.startsInOverview ||
+    !menuAndLayout.labyrinthAudioOffInOverview ||
+    !menuAndLayout.dockHiddenInOverview ||
+    menuAndLayout.idleArrows !== 0
+  ) {
+    throw new Error(`POLY CHECK 1 failed: ${JSON.stringify(menuAndLayout)}`);
+  }
+
+  // ── CHECK 2 & 3: Auto-SquadCam on entering quarter, switch outside/inside, Silent Hill atmosphere & WebAudio ──
+  const labyrinthAndAtmo = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const r3d = r.renderer3d;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const squads = s.units.filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass').sort((a, b) => a.x - b.x);
+    const s1 = squads[0]; // (2, 10)
+    const s2 = squads[1]; // (5, 10)
+
+    // Move squad 1 one tile north into Street 1 entrance (2, 9) -> auto-dives into SquadCam!
+    loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
+    loop._handleMapClick(2, 9);
+    stepFrames(20, 45);
+    loop.ui.updateHud(s, loop.uiState);
+
+    const activeAfterEnter = loop.isSquadCamActive();
+    const telIn = r3d.getSquadCamTelemetry();
+    const audIn = loop.getSquadCamAudioState();
+    const vigEl = document.getElementById('squad-cam-vignette');
+    const vigInLab = Boolean(vigEl?.classList.contains('is-active') && vigEl?.classList.contains('is-labyrinth'));
+    const vigPe = vigEl ? getComputedStyle(vigEl).pointerEvents : '';
+    const et = telIn.eyeTile;
+    const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
+    const isEyeInsideForeignBuilding = Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === s1.x && et.y === s1.y));
+
+    // Trigger horizon flash & verify rumble + ambient lift without any map explosions
+    const flashesBefore = telIn.shFlashCount;
+    r3d.triggerHorizonFlashNow();
+    stepFrames(3, 45);
+    const telFlash = r3d.getSquadCamTelemetry();
+    const audFlash = loop.getSquadCamAudioState();
+
+    // Switch to squad 2 (still outside at y = 10) -> auto-returns to top overview!
+    loop.selectUnitById(s2.uid, { noCamera: true, silent: true });
+    stepFrames(18, 45);
+    const activeAfterSelectOutside = loop.isSquadCamActive();
+    const audAfterOutside = loop.getSquadCamAudioState();
+
+    // Switch back to squad 1 (inside quarter at y = 9) -> auto-dives back into SquadCam!
+    loop.selectUnitById(s1.uid, { noCamera: true, silent: true });
+    stepFrames(18, 45);
+    const activeAfterSelectInside = loop.isSquadCamActive();
+
+    return {
+      s1Pos: { x: s1.x, y: s1.y },
+      activeAfterEnter,
+      isEyeInsideForeignBuilding,
+      fogStartIn: telIn.fogStart,
+      fogEndIn: telIn.fogEnd,
+      shAtmoActiveCount: telIn.shAtmoActiveCount,
+      vigInLab,
+      vigPe,
+      labyrinthAudioIn: audIn.labyrinthAmbientActive,
+      cutoffHzIn: audIn.cutoffHz,
+      flashTriggered: telFlash.shFlashCount > flashesBefore,
+      horizonRumbleScheduled: audFlash.horizonRumbleCount >= 1,
+      activeAfterSelectOutside,
+      labyrinthAudioAfterOutside: audAfterOutside.labyrinthAmbientActive,
+      activeAfterSelectInside
+    };
+  });
+  console.log('[POLY CHECK 2-3 LABYRINTH & SILENT HILL ATMO]', JSON.stringify(labyrinthAndAtmo));
+  if (
+    labyrinthAndAtmo.s1Pos.y !== 9 ||
+    !labyrinthAndAtmo.activeAfterEnter ||
+    labyrinthAndAtmo.isEyeInsideForeignBuilding ||
+    !(labyrinthAndAtmo.fogStartIn > 0 && labyrinthAndAtmo.fogStartIn < 10) ||
+    !(labyrinthAndAtmo.fogEndIn > 12 && labyrinthAndAtmo.fogEndIn < 26) ||
+    !(labyrinthAndAtmo.shAtmoActiveCount >= 28) ||
+    !labyrinthAndAtmo.vigInLab ||
+    labyrinthAndAtmo.vigPe !== 'none' ||
+    !labyrinthAndAtmo.labyrinthAudioIn ||
+    labyrinthAndAtmo.cutoffHzIn !== 780 ||
+    !labyrinthAndAtmo.flashTriggered ||
+    !labyrinthAndAtmo.horizonRumbleScheduled ||
+    labyrinthAndAtmo.activeAfterSelectOutside ||
+    labyrinthAndAtmo.labyrinthAudioAfterOutside ||
+    !labyrinthAndAtmo.activeAfterSelectInside
+  ) {
+    throw new Error(`POLY CHECK 2-3 failed: ${JSON.stringify(labyrinthAndAtmo)}`);
+  }
+
+  // Capture 1280×720 visual audit screenshot of the PUBG right-edge weapon dock + Silent Hill Bakhmut corridor
+  await page.screenshot({ path: path.join(shotDir, 'bakhmut_polygon_street_pubg.png') });
+
+  // ── CHECK 4: PUBG Right-Edge Weapon Dock with SVGs & zero HUD overlaps on 1280×720 ──
+  const pubgDockCheck = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const dock = document.getElementById('assault-weapon-dock');
+    const dr = dock ? dock.getBoundingClientRect() : null;
+    const mgBtn = document.getElementById('btn-ass-weapon-mg');
+    const grBtn = document.getElementById('btn-ass-weapon-grenade');
+    const rpgBtn = document.getElementById('btn-ass-weapon-rpg');
+    const owBtn = document.getElementById('btn-ass-overwatch');
+    const spotBtn = document.getElementById('btn-ass-spotter');
+
+    const hasSvgs = Boolean(
+      mgBtn?.querySelector('svg') &&
+      grBtn?.querySelector('svg') &&
+      rpgBtn?.querySelector('svg') &&
+      owBtn?.querySelector('svg') &&
+      spotBtn?.querySelector('svg')
+    );
+
+    const hudOverlaps = [];
+    if (dr) {
+      if (dr.left < 0 || dr.top < 0 || dr.right > 1280 || dr.bottom > 720) hudOverlaps.push('viewport_clip');
+      for (const pid of ['center-ability-bar', 'unit-inspector', 'right-panel', 'right-tactical-dock', 'hq-strip', 'top-bar']) {
+        const pel = document.getElementById(pid);
+        if (!pel) continue;
+        const pr = pel.getBoundingClientRect();
+        if (pr.width <= 0 || pr.height <= 0) continue;
+        const ox = Math.min(dr.right, pr.right) - Math.max(dr.left, pr.left);
+        const oy = Math.min(dr.bottom, pr.bottom) - Math.max(dr.top, pr.top);
+        if (ox > 2 && oy > 2) hudOverlaps.push(`${pid}(${Math.round(ox)}x${Math.round(oy)})`);
+      }
+    }
+
+    // Click RPG card -> verify active mode & highlight
+    rpgBtn?.click();
+    const rpgMode = loop.uiState.assaultWeaponMode;
+    const rpgActiveCls = Boolean(document.getElementById('btn-ass-weapon-rpg')?.classList.contains('is-active'));
+    // Click Grenade card -> verify active mode & highlight
+    document.getElementById('btn-ass-weapon-grenade')?.click();
+    const grenadeMode = loop.uiState.assaultWeaponMode;
+    const grenadeActiveCls = Boolean(document.getElementById('btn-ass-weapon-grenade')?.classList.contains('is-active'));
+
+    return {
+      dockVisible: Boolean(dock && !dock.classList.contains('hidden') && dr && dr.width >= 90 && dr.height >= 200),
+      dockRect: dr ? { left: Math.round(dr.left), top: Math.round(dr.top), right: Math.round(dr.right), bottom: Math.round(dr.bottom) } : null,
+      isOnRightSideOfCanvas: Boolean(dr && dr.left > 750),
+      hasSvgs,
+      hudOverlaps,
+      rpgMode,
+      rpgActiveCls,
+      grenadeMode,
+      grenadeActiveCls
+    };
+  });
+  console.log('[POLY CHECK 4 PUBG RIGHT WEAPON DOCK]', JSON.stringify(pubgDockCheck));
+  if (
+    !pubgDockCheck.dockVisible ||
+    !pubgDockCheck.isOnRightSideOfCanvas ||
+    !pubgDockCheck.hasSvgs ||
+    pubgDockCheck.hudOverlaps.length > 0 ||
+    pubgDockCheck.rpgMode !== 'rpg' ||
+    !pubgDockCheck.rpgActiveCls ||
+    pubgDockCheck.grenadeMode !== 'grenade' ||
+    !pubgDockCheck.grenadeActiveCls
+  ) {
+    throw new Error(`POLY CHECK 4 failed: ${JSON.stringify(pubgDockCheck)}`);
+  }
+
+  // ── CHECK 5: Context Knife vs fpv_fiber, Passive Enemy Turn & Clean resetMatch() ──
+  const knifeAndReset = await page.evaluate(async () => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r = loop.renderer;
+    const stepFrames = (n, dt = 45) => {
+      for (let i = 0; i < n; i++) {
+        r._lastFrameMs = performance.now() - dt;
+        r.render(s, loop.uiState);
+      }
+    };
+
+    const squads = s.units.filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass').sort((a, b) => a.x - b.x);
+    const s4 = squads[3]; // east lane squad (11, 10)
+    const fpv = s.units.find((u) => u && u.alive && u.team === 'enemy' && u.typeId === 'fpv_fiber');
+    if (!s4 || !fpv) throw new Error('Missing s4 or fpv_fiber');
+
+    // Move s4 right up to Street 4 tile (11, 7) adjacent (cheb === 1) to fpv_fiber at (12, 7)
+    s4.x = 11; s4.y = 7; s4.ap = 3; s4.acted = false;
+    loop.selectUnitById(s4.uid, { noCamera: true, silent: true });
+    stepFrames(14, 45);
+    loop.ui.updateHud(s, loop.uiState);
+
+    const knifeBtn = document.getElementById('btn-ass-weapon-knife');
+    const knifeVisible = Boolean(knifeBtn && !knifeBtn.disabled && knifeBtn.querySelector('svg'));
+    const apBeforeKnife = s4.ap;
+    const xpBeforeKnife = loop.getUnitVeterancy(s4.uid).xp;
+
+    knifeBtn?.click();
+    stepFrames(6, 45);
+
+    const fpvAliveAfterKnife = Boolean(fpv.alive);
+    const apAfterKnife = s4.ap;
+    const xpAfterKnife = loop.getUnitVeterancy(s4.uid).xp;
+    const knifeGoneAfter = !document.getElementById('btn-ass-weapon-knife');
+    const radioKnife = loop._lastStreetRadio?.text || '';
+
+    // End player turn -> verify enemies hold proving-ground positions (passive-defensive, zero mass rush!)
+    const enemyCoordsBefore = s.units
+      .filter((u) => u && u.alive && u.team === 'enemy')
+      .map((u) => `${u.uid}:${u.x},${u.y}`)
+      .sort()
+      .join('|');
+    window.__gzFastAutoBattle = true;
+    await loop.endPlayerTurn();
+    window.__gzFastAutoBattle = false;
+    const enemyCoordsAfter = s.units
+      .filter((u) => u && u.alive && u.team === 'enemy')
+      .map((u) => `${u.uid}:${u.x},${u.y}`)
+      .sort()
+      .join('|');
+    const enemiesHeldPositions = enemyCoordsBefore === enemyCoordsAfter;
+
+    // Clean reset via resetMatch()
+    loop.resetMatch();
+    stepFrames(6, 45);
+    const audAfterReset = loop.getSquadCamAudioState();
+    const vigAfterReset = Boolean(document.getElementById('squad-cam-vignette')?.classList.contains('is-active'));
+    const dockHiddenAfterReset = Boolean(document.getElementById('assault-weapon-dock')?.classList.contains('hidden'));
+    const resetAss = loop.state.units.filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const resetFpv = loop.state.units.find((u) => u && u.alive && u.team === 'enemy' && u.typeId === 'fpv_fiber');
+
+    return {
+      knifeVisible,
+      fpvAliveAfterKnife,
+      apSpent: apBeforeKnife - apAfterKnife,
+      xpGained: xpAfterKnife - xpBeforeKnife,
+      knifeGoneAfter,
+      radioKnife,
+      enemiesHeldPositions,
+      afterReset: {
+        scenarioId: loop.state.scenarioId,
+        squadCamActive: loop.isSquadCamActive(),
+        labyrinthAudio: audAfterReset.labyrinthAmbientActive,
+        vigAfterReset,
+        dockHiddenAfterReset,
+        assCountAtY10: resetAss.filter((u) => u.y === 10).length,
+        fpvRestored: Boolean(resetFpv && resetFpv.alive)
+      }
+    };
+  });
+  console.log('[POLY CHECK 5 KNIFE VS FPV, PASSIVE AI & RESET]', JSON.stringify(knifeAndReset));
+  if (
+    !knifeAndReset.knifeVisible ||
+    knifeAndReset.fpvAliveAfterKnife ||
+    knifeAndReset.apSpent !== 1 ||
+    knifeAndReset.xpGained !== 100 ||
+    !knifeAndReset.knifeGoneAfter ||
+    !knifeAndReset.radioKnife ||
+    !knifeAndReset.enemiesHeldPositions ||
+    knifeAndReset.afterReset.scenarioId !== 'bakhmut_polygon' ||
+    knifeAndReset.afterReset.squadCamActive ||
+    knifeAndReset.afterReset.labyrinthAudio ||
+    knifeAndReset.afterReset.vigAfterReset ||
+    !knifeAndReset.afterReset.dockHiddenAfterReset ||
+    knifeAndReset.afterReset.assCountAtY10 !== 4 ||
+    !knifeAndReset.afterReset.fpvRestored
+  ) {
+    throw new Error(`POLY CHECK 5 failed: ${JSON.stringify(knifeAndReset)}`);
+  }
+
+  if (pageErrors.length > 0 || consoleErrors.length > 0) {
+    throw new Error(`Runtime errors: pageErrors=${JSON.stringify(pageErrors)}, consoleErrors=${JSON.stringify(consoleErrors)}`);
+  }
+  console.log('[test_v11_bakhmut_polygon] 100% PASS — polygon layout, auto-SquadCam labyrinth, Silent Hill fog/particles/audio, PUBG right SVG dock, FPV knife takedown & clean reset verified (0 errors)!');
+} finally {
+  await browser.close();
+  server.close();
+}

@@ -12502,3 +12502,229 @@ button, select {
   border: 1px solid rgba(250, 204, 21, 0.45);
   color: #fef08a;
 }
+
+/* Deepened Silent Hill labyrinth periphery vignette inside urban quarters (strictly non-blocking) */
+#squad-cam-vignette.is-active.is-labyrinth {
+  opacity: 1;
+  background: radial-gradient(
+    ellipse 64% 58% at 50% 48%,
+    rgba(10, 14, 18, 0) 34%,
+    rgba(12, 16, 22, 0.44) 70%,
+    rgba(5, 8, 12, 0.84) 100%
+  );
+}
+
+/* PUBG-style vertical right-edge Assault weapon & tactics dock inside #cv-wrap (zero overlap on 1280x720) */
+.assault-weapon-dock {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 26;
+  width: 108px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 6px;
+  border-radius: 9px;
+  background: rgba(11, 17, 26, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+.assault-weapon-dock.hidden {
+  display: none !important;
+}
+.ass-dock-hdr {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.10em;
+  color: #94a3b8;
+  text-transform: uppercase;
+  padding: 0 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.ass-dock-weapons {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ass-pubg-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 48px;
+  padding: 5px 6px 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(18, 26, 39, 0.92);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
+}
+.ass-pubg-card:hover:not(:disabled) {
+  border-color: rgba(250, 204, 21, 0.70);
+  color: #f8fafc;
+  background: rgba(28, 38, 56, 0.96);
+}
+.ass-pubg-card:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.ass-pubg-hk {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: rgba(9, 14, 24, 0.90);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  color: #94a3b8;
+}
+.ass-pubg-ico {
+  width: 46px;
+  height: 22px;
+  display: block;
+  color: currentColor;
+}
+.ass-pubg-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.ass-pubg-card.is-active {
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.32), rgba(146, 64, 14, 0.22));
+  border-color: #facc15;
+  color: #fef08a;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.34) inset, 0 0 12px rgba(250, 204, 21, 0.18);
+}
+.ass-pubg-card.is-active .ass-pubg-hk {
+  background: #facc15;
+  border-color: #fef08a;
+  color: #0f172a;
+}
+.ass-pubg-card.ass-wbtn-grenade.is-active {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.28), rgba(6, 95, 70, 0.22));
+  border-color: #34d399;
+  color: #d1fae5;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.34) inset;
+}
+.ass-pubg-card.ass-wbtn-grenade.is-active .ass-pubg-hk {
+  background: #34d399;
+  border-color: #a7f3d0;
+  color: #0f172a;
+}
+.ass-pubg-card.ass-wbtn-rpg.is-active {
+  background: linear-gradient(180deg, rgba(234, 88, 12, 0.32), rgba(154, 52, 18, 0.22));
+  border-color: #fb923c;
+  color: #ffedd5;
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.36) inset;
+}
+.ass-pubg-card.ass-wbtn-rpg.is-active .ass-pubg-hk {
+  background: #fb923c;
+  border-color: #fed7aa;
+  color: #0f172a;
+}
+.ass-pubg-card.ass-wbtn-knife {
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.26), rgba(127, 29, 29, 0.22));
+  border-color: #f87171;
+  color: #fee2e2;
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.22);
+}
+.ass-pubg-card.ass-wbtn-knife:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.42);
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+.ass-pubg-card.ass-wbtn-knife .ass-pubg-hk {
+  background: #ef4444;
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+.ass-pubg-trophy-dot {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fb923c;
+  box-shadow: 0 0 5px rgba(251, 146, 60, 0.9);
+}
+.ass-dock-div {
+  height: 1px;
+  width: 100%;
+  background: rgba(148, 163, 184, 0.22);
+  margin: 1px 0;
+}
+.ass-dock-tactics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ass-dock-tbtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(16, 25, 38, 0.92);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ass-dock-tbtn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.ass-dock-tbtn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #f8fafc;
+}
+.ass-dock-tbtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ass-dock-tbtn.ass-tact-overwatch.is-active,
+.ass-dock-tbtn.ass-tact-overwatch:hover:not(:disabled) {
+  background: rgba(13, 148, 136, 0.26);
+  border-color: #2dd4bf;
+  color: #ccfbf1;
+}
+.ass-dock-tbtn.ass-tact-spotter.is-active {
+  background: rgba(234, 88, 12, 0.30);
+  border-color: #fb923c;
+  color: #ffedd5;
+}
+.ass-dock-tbtn.ass-tact-search {
+  background: rgba(202, 138, 4, 0.26);
+  border-color: #facc15;
+  color: #fef08a;
+}
+.ass-dock-tbtn.ass-tact-search:hover:not(:disabled) {
+  background: rgba(234, 179, 8, 0.38);
+  border-color: #fde047;
+  color: #ffffff;
+}

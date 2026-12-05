@@ -164,6 +164,12 @@ import {
   clearActiveMatch
 } from './view/storage.js';
 import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
+import {
+  BAKHMUT_POLYGON_ID,
+  applyBakhmutPolygonLayout,
+  isBakhmutPolygonScenario,
+  isInsidePolygonQuarter
+} from './data/bakhmutPolygon.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -462,6 +468,7 @@ export class GameLoop {
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
+      onAssaultKnifeCut: () => this.executeAssaultKnifeCut(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
       onSearchPoi: () => this.searchCurrentPoi(),
@@ -580,8 +587,9 @@ export class GameLoop {
     const savedVeterans = isMainPlayableLaunch && !launchConfig?.autoBattleDoctrine
       ? loadVeteranRoster().veterans
       : [];
+    const isPolygonLaunch = launchConfig.scenarioId === BAKHMUT_POLYGON_ID;
     this.state = UnitManager.createScenarioBattle({
-      scenarioId: launchConfig.scenarioId,
+      scenarioId: isPolygonLaunch ? 'bakhmut' : launchConfig.scenarioId,
       operationDifficulty: launchConfig.operationDifficulty || 'advantage',
       combatDifficulty: resolvedCombatDiff,
       secondaryObjectiveId: resolvedSecObj,
@@ -598,6 +606,9 @@ export class GameLoop {
       defensePreset: launchConfig.defensePreset || (launchConfig.etalonSeedId ? 'etalon' : 'auto'),
       lang: this.ui.lang
     });
+    if (isPolygonLaunch) {
+      applyBakhmutPolygonLayout(this.state);
+    }
     this._autoBattle.prevPosByUnit = new Map();
     this._autoBattle.prevPrevPosByUnit = new Map();
     this._autoBattle.recentPosByUnit = new Map();
@@ -1737,11 +1748,14 @@ export class GameLoop {
     this._clearDemo3dBurstTimer?.();
     this._demo3dCtrl?.stop?.();
     this.uiState.squadCamActive = false;
+    this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this._resetStreetTacticalState();
     this._lastMoveAck = null;
     soundEngine.setSquadCamFilter(false, true);
-    this.ui?.setSquadCamVignette?.(false);
+    soundEngine.setLabyrinthAmbient(false, true);
+    this.ui?.setSquadCamVignette?.(false, false);
+    this.ui?._renderAssaultWeaponDock?.(null, this.uiState);
     if (this.inGame && this.state && !this.state.over && !this._demoMode) {
       this._autosaveActiveMatch();
     }
@@ -2800,8 +2814,14 @@ export class GameLoop {
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
+    const isLabyrinthIn = Boolean(
+      isBakhmutPolygonScenario(this.state) ||
+      this.isUnitInUrbanZone?.(this.state, targetUnit)
+    );
+    this.uiState.inLabyrinthQuarter = isLabyrinthIn;
     soundEngine.setSquadCamFilter(true, false);
-    this.ui?.setSquadCamVignette?.(true);
+    soundEngine.setLabyrinthAmbient(isLabyrinthIn, false);
+    this.ui?.setSquadCamVignette?.(true, isLabyrinthIn);
     this._recomputeHighlights();
     this._updateHoverContext();
     if (!opts?.silent) {
@@ -2815,10 +2835,12 @@ export class GameLoop {
   exitSquadCam(immediate = false, opts = {}) {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
+    this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.spotterAimMode = false;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
-    this.ui?.setSquadCamVignette?.(false);
+    soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
+    this.ui?.setSquadCamVignette?.(false, false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {
       this._immersionManualOverrideUid = this.state.selectedUnitId;
@@ -3006,13 +3028,104 @@ export class GameLoop {
     this.uiState.trophyChargeUnitIds = new Set();
     this.uiState.pois = [];
     this.uiState.unitVeterancy = new Map();
+    this.uiState.inLabyrinthQuarter = false;
     this._lastStreetOverwatchIntercept = null;
     this._lastPoiSearchResult = null;
     this._lastRankUpEvent = null;
     this._lastCoverMitigation = null;
+    this._lastKnifeCutResult = null;
+    soundEngine.setLabyrinthAmbient(false, true);
     if (this.renderer?.canvas) {
       this.renderer.canvas.style.cursor = '';
     }
+  }
+
+  /**
+   * Labyrinth boundary auto-SquadCam sync for «Бахмут: Полигон штурма»:
+   * - Squad outside quarter (y >= 10): top-down overview camera + ambient off
+   * - Squad inside quarter (y <= 9): auto-dives into SquadCam + Silent Hill fog/vignette/WebAudio ambient
+   */
+  _syncPolygonLabyrinthCamera(opts = {}) {
+    const s = this.state;
+    if (!s || !isBakhmutPolygonScenario(s) || s.over || s.activeTeam !== 'player' || this.uiState.graphicsMode !== '3d') {
+      return false;
+    }
+    const su = getSelectedUnit(s);
+    const inside = Boolean(su && su.alive && su.team === 'player' && isInsidePolygonQuarter(s, su.x, su.y));
+    this.uiState.inLabyrinthQuarter = inside;
+    if (inside) {
+      if (!this.isSquadCamActive()) {
+        this.enterSquadCam(su.uid, { silent: Boolean(opts.silent) });
+      } else if (this.renderer?.getSquadCamTelemetry?.()?.unitId !== su.uid) {
+        this.renderer.enterSquadCam(s, su.uid, this.uiState);
+        soundEngine.setLabyrinthAmbient(true, false);
+        this.ui?.setSquadCamVignette?.(true, true);
+        this.ui.updateHud(s, this.uiState);
+      }
+      return true;
+    }
+    if (this.isSquadCamActive()) {
+      this.exitSquadCam(false, { silent: Boolean(opts.silent) });
+    } else {
+      soundEngine.setLabyrinthAmbient(false, false);
+      this.ui?.setSquadCamVignette?.(false, false);
+    }
+    return false;
+  }
+
+  /**
+   * Context close-quarters Knife / Fiber-Optic Cut (`ass` vs adjacent enemy `fpv_fiber`, cheb <= 1).
+   * Silently neutralizes the drone at point-blank range (1 AP, +100 XP).
+   */
+  findAdjacentEnemyFpvFiber(s, u) {
+    if (!s || !u || !u.alive || u.team !== 'player' || u.typeId !== 'ass') return null;
+    return (s.units || []).find(
+      (eu) => eu && eu.alive && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
+        Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
+    ) || null;
+  }
+
+  executeAssaultKnifeCut(uid = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
+    const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
+    if (!u || !u.alive || u.team !== 'player' || u.typeId !== 'ass') return { ok: false };
+    if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
+    const tgt = this.findAdjacentEnemyFpvFiber(s, u);
+    if (!tgt) return { ok: false, reason: 'no_fpv_fiber' };
+
+    const lang = s.lang || this.ui?.lang || 'ru';
+    u.ap = Math.max(0, (u.ap || 0) - 1);
+    const dealt = tgt.hp || tgt.maxHp || 35;
+    tgt.hp = 0;
+    tgt.alive = false;
+    u.kills = (u.kills || 0) + 1;
+
+    soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y));
+    this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang);
+    this.renderer?.spawnFloatingText?.(tgt.x, tgt.y, t(lang, 'combat.fiber_cut_float'), '#fca5a5', 100, 2200);
+    this._emitStreetTacticalRadio('radio.fiber_cut', {}, 2600);
+    this._pushCombatLog({
+      x: tgt.x,
+      y: tgt.y,
+      kind: 'kill',
+      key: 'log.ev.fiber_cut',
+      params: {
+        unit: t(lang, getUnitType(u.typeId)?.nameKey || 'unit.ass.name'),
+        x: u.x,
+        y: u.y,
+        tx: tgt.x,
+        ty: tgt.y
+      }
+    });
+    this.awardUnitXp(u.uid, 100, 'knife_fiber_cut');
+    this._lastKnifeCutResult = { ok: true, shooterId: u.uid, targetId: tgt.uid, x: tgt.x, y: tgt.y };
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    const vic = this._checkVictoryWithSectorCollapse(s);
+    if (vic?.over || s.over) this._finishMatch();
+    return this._lastKnifeCutResult;
   }
 
   /**
@@ -5319,7 +5432,9 @@ export class GameLoop {
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
     }
-    if (this.uiState.immersionCamMode) {
+    if (isBakhmutPolygonScenario(this.state)) {
+      this._syncPolygonLabyrinthCamera({ silent: Boolean(opts?.silent) });
+    } else if (this.uiState.immersionCamMode) {
       this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
     } else if (this.isSquadCamActive()) {
       this._evaluateSquadCamRadioDispatch();
@@ -6039,7 +6154,7 @@ export class GameLoop {
       let lastActKey = '';
       let repeatActCount = 0;
       let lastHudUpdateMs = 0;
-      const maxAiSteps = 96;
+      const maxAiSteps = isBakhmutPolygonScenario(this.state) ? 0 : 96;
       const maxAiTicks = 320;
       while (actionSteps < maxAiSteps && tickCounter++ < maxAiTicks && this._matchSession === session && this.state && !this.state.over && this.inGame) {
         if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
@@ -7281,7 +7396,9 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        if (this.uiState.immersionCamMode) {
+        if (isBakhmutPolygonScenario(s)) {
+          this._syncPolygonLabyrinthCamera({ silent: false });
+        } else if (this.uiState.immersionCamMode) {
           this._syncImmersionCameraForContext({ silent: true });
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
@@ -8494,7 +8611,9 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        if (this.uiState.immersionCamMode) {
+        if (isBakhmutPolygonScenario(s)) {
+          this._syncPolygonLabyrinthCamera({ silent: false });
+        } else if (this.uiState.immersionCamMode) {
           this._syncImmersionCameraForContext({ silent: true });
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
@@ -8605,7 +8724,9 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        if (this.uiState.immersionCamMode) {
+        if (isBakhmutPolygonScenario(s)) {
+          this._syncPolygonLabyrinthCamera({ silent: false });
+        } else if (this.uiState.immersionCamMode) {
           this._syncImmersionCameraForContext({ silent: true });
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
@@ -8676,7 +8797,9 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
-        if (this.uiState.immersionCamMode) {
+        if (isBakhmutPolygonScenario(s)) {
+          this._syncPolygonLabyrinthCamera({ silent: false });
+        } else if (this.uiState.immersionCamMode) {
           this._syncImmersionCameraForContext({ silent: true });
         } else if (this.isSquadCamActive()) {
           this._evaluateSquadCamRadioDispatch();
@@ -10520,6 +10643,11 @@ export class GameLoop {
         e.preventDefault();
         if (isAssStreet) this.setAssaultWeaponMode('rpg');
         else this.toggleHqMode('hq_missile');
+        return;
+      }
+      if (e.code === 'Digit4' && isAssStreet) {
+        e.preventDefault();
+        this.executeAssaultKnifeCut();
         return;
       }
     }

@@ -83,7 +83,23 @@ import {
   evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { drawUnitThumbnail } from './renderer.js';
+
+const ALL_MAIN_SCENARIOS = [SCENARIOS[0], BAKHMUT_POLYGON_SCENARIO, ...SCENARIOS.slice(1)];
+function resolveScenarioById(id) {
+  return id === BAKHMUT_POLYGON_ID ? BAKHMUT_POLYGON_SCENARIO : getScenarioById(id);
+}
+
+const ASSAULT_SVG = Object.freeze({
+  mg: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h8l3-4h16l2 2h11v2H33l-2 2H17l-2 4h-3l1-4H4z"/><path d="M22 15v5h5v-5"/><path d="M35 13l3 6"/><path d="M26 9V6h4"/></svg>',
+  grenade: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="19" y="7" width="10" height="12" rx="4.5"/><path d="M22 7V4h4v3"/><path d="M26 5h4c1.5 0 2.5 1 2.5 2.5V10"/><circle cx="17" cy="5.5" r="1.8"/><path d="M19.5 11h9M19.5 15h9M24 7v12"/></svg>',
+  rpg: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h28v4H5z"/><path d="M33 9l9 3-9 3z"/><path d="M2 8l3 2v4l-3 2z"/><path d="M15 14v5M24 14l-1.5 5M18 10V7h4"/></svg>',
+  knife: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 14h10v-3H8a1.5 1.5 0 0 0 0 3z"/><path d="M18 10v5"/><path d="M18 10h16c4 0 7 2 8 3-2 1.5-5 2-9 2H18z"/><path d="M32 4l4 14" stroke-dasharray="2 2"/></svg>',
+  overwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2.5"/></svg>',
+  spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
+});
 import {
   GLOSSARY_TERM_IDS,
   getGlossaryEntry,
@@ -844,7 +860,7 @@ export class UIManager {
     if (!modal || !state) return;
     this.lastState = state;
     const lang = state.lang || this.lang;
-    const sc = state.scenario || getScenarioById(state.scenarioId);
+    const sc = state.scenario || resolveScenarioById(state.scenarioId);
     if (!sc) return;
 
     const wDef = WEATHER[state.weather] || WEATHER.clear;
@@ -905,7 +921,7 @@ export class UIManager {
   }
 
   showBriefing(scenarioId) {
-    const sc = getScenarioById(scenarioId) || SCENARIOS[0];
+    const sc = resolveScenarioById(scenarioId) || SCENARIOS[0];
     if (!sc) return;
     // Reset staff rotation counter (5/5) when starting a fresh Free Battle setup after another mode!
     if (sc.id === 'free_battle' && this._lastBriefSessionScenario && this._lastBriefSessionScenario !== 'free_battle') {
@@ -1331,7 +1347,7 @@ export class UIManager {
     if (!grid) return;
     grid.innerHTML = '';
 
-    const list = this.titleTab === 'tutorial' ? TUTORIAL_SCENARIOS : SCENARIOS;
+    const list = this.titleTab === 'tutorial' ? TUTORIAL_SCENARIOS : ALL_MAIN_SCENARIOS;
     const firstUndoneTutId =
       this.titleTab === 'tutorial'
         ? (TUTORIAL_SCENARIOS.find((ts) => !this.progress?.completed?.[ts.id])?.id || null)
@@ -1421,12 +1437,13 @@ export class UIManager {
   }
 
   _openScenarioWithNewbieGuard(scenarioId) {
-    const sc = getScenarioById(scenarioId);
+    const sc = resolveScenarioById(scenarioId);
     const tut1Done = Boolean(this.progress?.completed?.['tut_1_fpv']);
     const isRiskyForNewbie =
       !tut1Done &&
       sc &&
       !sc.isTutorial &&
+      !sc.isPolygonDemo &&
       (sc.id === 'free_battle' || sc.id === 'bakhmut' || sc.diff === 'hard');
 
     if (isRiskyForNewbie) {
@@ -1437,7 +1454,7 @@ export class UIManager {
   }
 
   showNewbieGuard(scenarioId) {
-    const sc = getScenarioById(scenarioId);
+    const sc = resolveScenarioById(scenarioId);
     if (!sc) return;
     this._pendingGuardScenarioId = scenarioId;
     const lang = this.lang;
@@ -1703,7 +1720,7 @@ export class UIManager {
 
   renderBriefing() {
     const lang = this.lang;
-    const sc = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+    const sc = resolveScenarioById(this.selectedScenarioId) || SCENARIOS[0];
     if (!sc) return;
 
     this._el('br-title').textContent = t(lang, sc.nameKey);
@@ -1946,7 +1963,7 @@ export class UIManager {
   }
 
   getArmyBudgetMax() {
-    const sc = getScenarioById(this.selectedScenarioId);
+    const sc = resolveScenarioById(this.selectedScenarioId);
     return sc?.budget || GAME_CONSTANTS.DEFAULT_BUDGET;
   }
 
@@ -3173,7 +3190,12 @@ export class UIManager {
       squadCamBtn.setAttribute('aria-pressed', sqActive ? 'true' : 'false');
       squadCamBtn.classList.toggle('active-toggle', sqActive);
     }
-    this.setSquadCamVignette(Boolean(uiState.squadCamActive));
+    const inLabyrinth = Boolean(
+      uiState.squadCamActive &&
+      (state.scenarioId === BAKHMUT_POLYGON_ID || uiState.inLabyrinthQuarter)
+    );
+    this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinth);
+    this._renderAssaultWeaponDock(state, uiState);
     const immBtn = this._el('btn-immersion-cam');
     if (immBtn) {
       const immLbl = this._el('btn-immersion-cam-lbl');
@@ -4647,93 +4669,7 @@ export class UIManager {
           centerBar.appendChild(hint);
         }
 
-        // Assault Street Combat Mode Switcher + Tactical Actions (Overwatch / Spotter / POI Search) in Squad Cam
-        const activePoiHere = (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || u.typeId === 'inf') && Array.isArray(uiState.pois))
-          ? uiState.pois.find((p) => p && !p.searched && p.x === u.x && p.y === u.y) || null
-          : null;
-        if (uiState.squadCamActive && u.team === 'player' && u.alive && (u.typeId === 'ass' || activePoiHere)) {
-          const wRow = document.createElement('div');
-          wRow.id = 'assault-weapon-bar';
-          wRow.className = 'cbar-assault-weapons';
-          wRow.setAttribute('role', 'toolbar');
-          const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
-          if (u.typeId === 'ass') {
-            const activeWeapon = uiState.assaultWeaponMode || 'mg';
-            const wModes = [
-              { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip' },
-              { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip' },
-              { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip' }
-            ];
-            for (let wi = 0; wi < wModes.length; wi++) {
-              const wm = wModes[wi];
-              const isSelW = activeWeapon === wm.id;
-              const wb = document.createElement('button');
-              wb.type = 'button';
-              wb.id = `btn-ass-weapon-${wm.id}`;
-              wb.className = `ass-wbtn ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
-              wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
-              wb.setAttribute('title', t(lang, wm.tipKey));
-              const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
-                ? '<span class="ass-wbtn-trophy-dot"></span>'
-                : '';
-              wb.innerHTML = `<span class="ass-wbtn-hk">${wm.hk}</span><span class="ass-wbtn-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
-              wb.addEventListener('click', () => {
-                this.handlers.onUiClick?.();
-                this.handlers.onSelectAssaultWeapon?.(wm.id);
-              });
-              wRow.appendChild(wb);
-            }
-
-            const sep = document.createElement('span');
-            sep.className = 'ass-wbar-sep';
-            wRow.appendChild(sep);
-
-            const isOwActive = Boolean(uiState.streetOverwatchIds?.has?.(u.uid));
-            const owBtn = document.createElement('button');
-            owBtn.type = 'button';
-            owBtn.id = 'btn-ass-overwatch';
-            owBtn.className = `ass-tact-btn ass-tact-overwatch${isOwActive ? ' is-active' : ''}`;
-            owBtn.disabled = isOwActive || (u.ap || 0) <= 0;
-            owBtn.setAttribute('aria-pressed', isOwActive ? 'true' : 'false');
-            owBtn.setAttribute('title', t(lang, 'ass_tact.overwatch_tip'));
-            owBtn.textContent = t(lang, 'ass_tact.overwatch');
-            owBtn.addEventListener('click', () => {
-              this.handlers.onAssaultOverwatch?.();
-            });
-            wRow.appendChild(owBtn);
-
-            const isSpotArmed = Boolean(uiState.spotterAimMode);
-            const spotBtn = document.createElement('button');
-            spotBtn.type = 'button';
-            spotBtn.id = 'btn-ass-spotter';
-            spotBtn.className = `ass-tact-btn ass-tact-spotter${isSpotArmed ? ' is-active' : ''}`;
-            spotBtn.disabled = !isSpotArmed && (u.ap || 0) <= 0;
-            spotBtn.setAttribute('aria-pressed', isSpotArmed ? 'true' : 'false');
-            spotBtn.setAttribute('title', t(lang, 'ass_tact.spotter_tip'));
-            spotBtn.textContent = t(lang, 'ass_tact.spotter');
-            spotBtn.addEventListener('click', () => {
-              this.handlers.onToggleAssaultSpotter?.();
-            });
-            wRow.appendChild(spotBtn);
-          }
-
-          if (activePoiHere) {
-            const searchBtn = document.createElement('button');
-            searchBtn.type = 'button';
-            searchBtn.id = 'btn-ass-poi-search';
-            searchBtn.className = 'ass-tact-btn ass-tact-search';
-            searchBtn.disabled = (u.ap || 0) <= 0;
-            searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
-            searchBtn.textContent = t(lang, 'ass_tact.search');
-            searchBtn.addEventListener('click', () => {
-              this.handlers.onSearchPoi?.();
-            });
-            wRow.appendChild(searchBtn);
-          }
-
-          centerBar.appendChild(wRow);
-        }
-
+        // Assault weapon & tactical actions moved to PUBG-style vertical right-edge dock (`#assault-weapon-dock`)
         const btnRow = document.createElement('div');
         btnRow.className = 'cbar-btn-row';
         for (const sp of specs) {
@@ -5110,11 +5046,174 @@ export class UIManager {
   /**
    * Toggle non-blocking edge vignette overlay for Squad Cam ("lower-world" atmosphere).
    */
-  setSquadCamVignette(active) {
+  setSquadCamVignette(active, isLabyrinth = false) {
     const el = this._el('squad-cam-vignette');
     if (!el) return false;
     el.classList.toggle('is-active', Boolean(active));
+    el.classList.toggle('is-labyrinth', Boolean(active && isLabyrinth));
     return Boolean(active);
+  }
+
+  /**
+   * PUBG-style vertical right-edge Assault weapon & tactics dock inside #cv-wrap.
+   * Visible strictly in SquadCam for `ass` (or `inf` standing on an unsearched POI).
+   */
+  _renderAssaultWeaponDock(state, uiState) {
+    const dock = this._el('assault-weapon-dock');
+    if (!dock) return;
+    const u = state ? getSelectedUnit(state) : null;
+    const canShow = Boolean(
+      state &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      !uiState?.aiRunning &&
+      !uiState?.cinemaDemoActive &&
+      uiState?.squadCamActive &&
+      u &&
+      u.alive &&
+      u.team === 'player'
+    );
+    const activePoiHere = (canShow && (u.typeId === 'ass' || u.typeId === 'inf') && Array.isArray(uiState.pois))
+      ? uiState.pois.find((p) => p && !p.searched && p.x === u.x && p.y === u.y) || null
+      : null;
+    if (!canShow || (u.typeId !== 'ass' && !activePoiHere)) {
+      dock.classList.add('hidden');
+      dock.innerHTML = '';
+      return;
+    }
+
+    const lang = state.lang || this.lang || 'ru';
+    dock.classList.remove('hidden');
+    dock.innerHTML = '';
+
+    const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
+    if (u.typeId === 'ass') {
+      const hdr = document.createElement('div');
+      hdr.className = 'ass-dock-hdr';
+      hdr.textContent = t(lang, 'ass_dock.title');
+      dock.appendChild(hdr);
+
+      const wCol = document.createElement('div');
+      wCol.id = 'assault-weapon-bar';
+      wCol.className = 'ass-dock-weapons';
+      wCol.setAttribute('role', 'radiogroup');
+      const activeWeapon = uiState.assaultWeaponMode || 'mg';
+      const wModes = [
+        { id: 'mg', hk: '1', lblKey: 'ass_weapon.mg', tipKey: 'ass_weapon.mg_tip', svg: ASSAULT_SVG.mg },
+        { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip', svg: ASSAULT_SVG.grenade },
+        { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip', svg: ASSAULT_SVG.rpg }
+      ];
+      for (let wi = 0; wi < wModes.length; wi++) {
+        const wm = wModes[wi];
+        const isSelW = activeWeapon === wm.id;
+        const wb = document.createElement('button');
+        wb.type = 'button';
+        wb.id = `btn-ass-weapon-${wm.id}`;
+        wb.className = `ass-pubg-card ass-wbtn-${wm.id}${isSelW ? ' is-active' : ''}`;
+        wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
+        wb.setAttribute('title', t(lang, wm.tipKey));
+        const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
+          ? '<span class="ass-pubg-trophy-dot"></span>'
+          : '';
+        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span>${wm.svg}<span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
+        wb.addEventListener('click', () => {
+          this.handlers.onUiClick?.();
+          this.handlers.onSelectAssaultWeapon?.(wm.id);
+        });
+        wCol.appendChild(wb);
+      }
+
+      // Context Knife card: appears when Assault squad stands adjacent (cheb <= 1) to an alive enemy `fpv_fiber`
+      const adjFpv = (state.units || []).find(
+        (eu) => eu && eu.alive && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
+          Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
+      ) || null;
+      if (adjFpv) {
+        const kb = document.createElement('button');
+        kb.type = 'button';
+        kb.id = 'btn-ass-weapon-knife';
+        kb.className = 'ass-pubg-card ass-wbtn-knife';
+        kb.disabled = (u.ap || 0) <= 0;
+        kb.setAttribute('title', t(lang, 'ass_weapon.knife_tip'));
+        kb.innerHTML = `<span class="ass-pubg-hk">4</span>${ASSAULT_SVG.knife}<span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
+        kb.addEventListener('click', () => {
+          this.handlers.onAssaultKnifeCut?.();
+        });
+        wCol.appendChild(kb);
+      }
+      dock.appendChild(wCol);
+
+      const div = document.createElement('div');
+      div.className = 'ass-dock-div';
+      dock.appendChild(div);
+
+      const tHdr = document.createElement('div');
+      tHdr.className = 'ass-dock-hdr';
+      tHdr.textContent = t(lang, 'ass_dock.tactics');
+      dock.appendChild(tHdr);
+
+      const tCol = document.createElement('div');
+      tCol.className = 'ass-dock-tactics';
+
+      const isOwActive = Boolean(uiState.streetOverwatchIds?.has?.(u.uid));
+      const owBtn = document.createElement('button');
+      owBtn.type = 'button';
+      owBtn.id = 'btn-ass-overwatch';
+      owBtn.className = `ass-dock-tbtn ass-tact-overwatch${isOwActive ? ' is-active' : ''}`;
+      owBtn.disabled = isOwActive || (u.ap || 0) <= 0;
+      owBtn.setAttribute('aria-pressed', isOwActive ? 'true' : 'false');
+      owBtn.setAttribute('title', t(lang, 'ass_tact.overwatch_tip'));
+      owBtn.innerHTML = `${ASSAULT_SVG.overwatch}<span>${t(lang, 'ass_tact.overwatch_short')}</span>`;
+      owBtn.addEventListener('click', () => {
+        this.handlers.onAssaultOverwatch?.();
+      });
+      tCol.appendChild(owBtn);
+
+      const isSpotArmed = Boolean(uiState.spotterAimMode);
+      const spotBtn = document.createElement('button');
+      spotBtn.type = 'button';
+      spotBtn.id = 'btn-ass-spotter';
+      spotBtn.className = `ass-dock-tbtn ass-tact-spotter${isSpotArmed ? ' is-active' : ''}`;
+      spotBtn.disabled = !isSpotArmed && (u.ap || 0) <= 0;
+      spotBtn.setAttribute('aria-pressed', isSpotArmed ? 'true' : 'false');
+      spotBtn.setAttribute('title', t(lang, 'ass_tact.spotter_tip'));
+      spotBtn.innerHTML = `${ASSAULT_SVG.spotter}<span>${t(lang, 'ass_tact.spotter_short')}</span>`;
+      spotBtn.addEventListener('click', () => {
+        this.handlers.onToggleAssaultSpotter?.();
+      });
+      tCol.appendChild(spotBtn);
+
+      if (activePoiHere) {
+        const searchBtn = document.createElement('button');
+        searchBtn.type = 'button';
+        searchBtn.id = 'btn-ass-poi-search';
+        searchBtn.className = 'ass-dock-tbtn ass-tact-search';
+        searchBtn.disabled = (u.ap || 0) <= 0;
+        searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
+        searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
+        searchBtn.addEventListener('click', () => {
+          this.handlers.onSearchPoi?.();
+        });
+        tCol.appendChild(searchBtn);
+      }
+      dock.appendChild(tCol);
+    } else if (activePoiHere) {
+      const tCol = document.createElement('div');
+      tCol.id = 'assault-weapon-bar';
+      tCol.className = 'ass-dock-tactics';
+      const searchBtn = document.createElement('button');
+      searchBtn.type = 'button';
+      searchBtn.id = 'btn-ass-poi-search';
+      searchBtn.className = 'ass-dock-tbtn ass-tact-search';
+      searchBtn.disabled = (u.ap || 0) <= 0;
+      searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
+      searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search')}</span>`;
+      searchBtn.addEventListener('click', () => {
+        this.handlers.onSearchPoi?.();
+      });
+      tCol.appendChild(searchBtn);
+      dock.appendChild(tCol);
+    }
   }
 
   hideCombatPreview() {
@@ -5491,7 +5590,7 @@ export class UIManager {
     });
     this._el('br-start-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
-      const scLaunch = getScenarioById(this.selectedScenarioId) || SCENARIOS[0];
+      const scLaunch = resolveScenarioById(this.selectedScenarioId) || SCENARIOS[0];
       const opDiff = this.briefOperationDifficulty || 'advantage';
       const mappedAiDiff = opDiff === 'minority' ? 'hard' : (opDiff === 'parity' ? 'medium' : 'easy');
       this.briefDifficulty = mappedAiDiff;

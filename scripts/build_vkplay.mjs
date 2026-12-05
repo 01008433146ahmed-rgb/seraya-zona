@@ -36,6 +36,7 @@ const COPY_ENTRIES = [
   { src: 'src/main.js', dst: 'src/main.js', isFile: true },
   { src: 'src/i18n.js', dst: 'src/i18n.js', isFile: true },
   { src: 'src/core', dst: 'src/core', isFile: false },
+  { src: 'src/data', dst: 'src/data', isFile: false },
   { src: 'src/ui', dst: 'src/ui', isFile: false },
   { src: 'src/view', dst: 'src/view', isFile: false },
   { src: 'src/platform/vkplayBridge.js', dst: 'src/platform/vkplayBridge.js', isFile: true },
