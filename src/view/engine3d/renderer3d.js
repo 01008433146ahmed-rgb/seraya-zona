@@ -202,9 +202,11 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
-    this._unitSquadBodyYaw = new Map(); // uid -> visual full-squad body yaw (decoupled from SquadCam anchor!)
+    this._unitSquadBodyYaw = new Map(); // uid -> smoothed visual full-squad body yaw (decoupled from SquadCam anchor!)
+    this._unitSquadTargetYaw = new Map(); // uid -> target visual full-squad body yaw (smooth non-teleporting turns!)
     this._unitLastMoveYaw = new Map(); // uid -> last march travel direction yaw (for smart SquadCam orientation!)
     this._unitEntrenchBlend = new Map(); // uid -> smooth 0..1 persistent defensive crouch blend
+    this._edgeThreats = { active: false, left: 0, right: 0, bottom: 0, count: 0, leftCount: 0, rightCount: 0, bottomCount: 0 };
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
@@ -881,8 +883,10 @@ export class Renderer3D {
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
     this._unitSquadBodyYaw?.clear?.();
+    this._unitSquadTargetYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
+    this._resetEdgeThreats();
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
@@ -1694,7 +1698,7 @@ export class Renderer3D {
           if (!isActiveSqShooter) {
             this._unitFacingYaw.set(uid, targetYaw);
           }
-          this._unitSquadBodyYaw.set(uid, targetYaw);
+          this.setSquadVisualFacing(uid, targetYaw);
         }
       }
       this._unitAimYaw.set(uid, targetYaw);
@@ -2211,16 +2215,26 @@ export class Renderer3D {
       return open;
     };
 
-    // 1. Active march or recent travel direction if it does not point straight into a dead wall
+    // 1. Active march direction if it does not point straight into a dead wall
     const march = this._unitMarches?.get?.(u.uid);
-    const moveYaw = (march && Number.isFinite(march.curYaw))
-      ? march.curYaw
-      : (this._unitLastMoveYaw?.has?.(u.uid) ? this._unitLastMoveYaw.get(u.uid) : null);
+    if (march && Number.isFinite(march.curYaw) && !isAheadWall(march.curYaw)) {
+      return { yaw: march.curYaw, reason: 'move_dir', facingDeadWall: false };
+    }
+
+    // 1b. Prioritize the squad's ACTUAL committed facing (_unitSquadTargetYaw — updated on march/fire/defend/facing,
+    // NEVER polluted by temporary mouse hover!) so camera ALWAYS looks where the squad is really turned!
+    const realSquadYaw = this._unitSquadTargetYaw?.has?.(u.uid) ? this._unitSquadTargetYaw.get(u.uid) : null;
+    if (Number.isFinite(realSquadYaw) && (isInsideBldg || !isAheadWall(realSquadYaw))) {
+      return { yaw: realSquadYaw, reason: 'squad_real_facing', facingDeadWall: false };
+    }
+
+    // 1c. Recent travel direction if clear of dead walls
+    const moveYaw = this._unitLastMoveYaw?.has?.(u.uid) ? this._unitLastMoveYaw.get(u.uid) : null;
     if (Number.isFinite(moveYaw) && !isAheadWall(moveYaw)) {
       return { yaw: moveYaw, reason: 'move_dir', facingDeadWall: false };
     }
 
-    // 1b. Preserve existing clear street-aligned facing if already valid (never override a clean heading with an oblique corner!)
+    // 1d. Preserve existing clear street-aligned facing if already valid (never override a clean heading with an oblique corner!)
     const existingYaw = this._unitFacingYaw?.has?.(u.uid) ? this._unitFacingYaw.get(u.uid) : null;
     if (Number.isFinite(existingYaw) && !isAheadWall(existingYaw)) {
       return { yaw: existingYaw, reason: 'existing_clear', facingDeadWall: false };
@@ -2280,6 +2294,132 @@ export class Renderer3D {
       }
     }
     return { yaw: bestYaw, reason: foundOpen ? 'open_frontline' : 'frontline_fallback', facingDeadWall: !foundOpen };
+  }
+
+  /**
+   * Align SquadCam smoothly to look strictly where the squad is actually facing (real facing/yaw),
+   * e.g. right after cancelling «Оборона» (zero angle sticking, zero wall clip, 0 GC!).
+   */
+  alignSquadCamToRealFacing(uid, state = null) {
+    if (uid == null) return false;
+    const st = state || this._lastState;
+    const u = st?.units?.find((x) => x && x.uid === uid && x.alive);
+    const rawRealYaw = this._unitSquadTargetYaw?.has?.(uid)
+      ? this._unitSquadTargetYaw.get(uid)
+      : (this._unitSquadBodyYaw?.has?.(uid)
+        ? this._unitSquadBodyYaw.get(uid)
+        : (this._unitFacingYaw?.has?.(uid) ? this._unitFacingYaw.get(uid) : null));
+    let targetYaw = rawRealYaw;
+    if (!Number.isFinite(targetYaw) && u && st) {
+      const smart = this._computeSmartSquadCameraYaw(st, u);
+      if (smart && Number.isFinite(smart.yaw)) targetYaw = smart.yaw;
+    }
+    if (!Number.isFinite(targetYaw)) return false;
+    this._unitFacingYaw.set(uid, targetYaw);
+    this._unitSquadTargetYaw.set(uid, targetYaw);
+    if (!this._unitSquadBodyYaw.has(uid)) {
+      this._unitSquadBodyYaw.set(uid, targetYaw);
+    }
+    const sc = this._squadCam;
+    if (sc && sc.unitId === uid && sc.phase !== 'exiting') {
+      sc.orbitSector = 0;
+      sc.yawOffset = 0;
+    }
+    return true;
+  }
+
+  _resetEdgeThreats() {
+    const et = this._edgeThreats;
+    if (!et) return;
+    et.active = false;
+    et.left = 0;
+    et.right = 0;
+    et.bottom = 0;
+    et.count = 0;
+    et.leftCount = 0;
+    et.rightCount = 0;
+    et.bottomCount = 0;
+  }
+
+  /**
+   * Compute off-screen peripheral threat pulse sectors (left / right / bottom) strictly for validly detected enemies
+   * (spotted OR fog===0 && !concealedFor.player -> ZERO fog X-ray!). 0 GC allocations in render()!
+   */
+  _updateSquadCamEdgeThreats(state, u, eyeX, eyeY, eyeZ, lookX, lookY, lookZ) {
+    const et = this._edgeThreats;
+    if (!et) return;
+    et.active = false;
+    et.left = 0;
+    et.right = 0;
+    et.bottom = 0;
+    et.count = 0;
+    et.leftCount = 0;
+    et.rightCount = 0;
+    et.bottomCount = 0;
+    if (!state || !u || !this._squadCam || this._squadCam.phase === 'exiting' || !this.camera?.vpMat) return;
+    const units = state.units;
+    if (!Array.isArray(units) || units.length === 0) return;
+
+    const fdx = lookX - eyeX;
+    const fdz = lookZ - eyeZ;
+    const fLen = Math.hypot(fdx, fdz);
+    if (fLen < 0.001) return;
+    const fwdX = fdx / fLen;
+    const fwdZ = fdz / fLen;
+    // Right-handed Y-up cross product: forward x (0,1,0) = (-fwdZ, 0, fwdX)
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const ux = (u.x + 0.5) * TILE_WORLD_SIZE;
+    const uz = (u.y + 0.5) * TILE_WORLD_SIZE;
+    const fogP = state.fog?.player;
+    const vp = this.camera.vpMat;
+    et.active = true;
+
+    for (let i = 0; i < units.length; i++) {
+      const e = units[i];
+      if (!e || !e.alive || e.team !== 'enemy' || e.embarkedInId != null) continue;
+      const detected = Boolean(e.spotted || (fogP?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true));
+      if (!detected) continue;
+
+      const ewx = (e.x + 0.5) * TILE_WORLD_SIZE;
+      const ewz = (e.y + 0.5) * TILE_WORLD_SIZE;
+      const ewy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ewx, ewz) : 0) + 0.72;
+
+      // Project into current SquadCam clip space: if clearly inside frame, DO NOT pulse any edge!
+      const cx = vp[0] * ewx + vp[4] * ewy + vp[8] * ewz + vp[12];
+      const cy = vp[1] * ewx + vp[5] * ewy + vp[9] * ewz + vp[13];
+      const cw = vp[3] * ewx + vp[7] * ewy + vp[11] * ewz + vp[15];
+      if (cw > 0.05) {
+        const ndcX = cx / cw;
+        const ndcY = cy / cw;
+        if (Math.abs(ndcX) <= 0.90 && Math.abs(ndcY) <= 0.92) {
+          continue;
+        }
+      }
+
+      const dx = ewx - ux;
+      const dz = ewz - uz;
+      const dLen = Math.hypot(dx, dz);
+      if (dLen < 0.01) continue;
+      const nx = dx / dLen;
+      const nz = dz / dLen;
+      const dotFwd = nx * fwdX + nz * fwdZ;
+      const dotRight = nx * rightX + nz * rightZ;
+      const weight = clamp(1.25 - dLen / 34.0, 0.45, 1.0);
+
+      if (dotFwd < -0.52) {
+        et.bottomCount++;
+        if (weight > et.bottom) et.bottom = weight;
+      } else if (dotRight < 0) {
+        et.leftCount++;
+        if (weight > et.left) et.left = weight;
+      } else {
+        et.rightCount++;
+        if (weight > et.right) et.right = weight;
+      }
+      et.count++;
+    }
   }
 
   _getSquadCamUnitYaw(state, u, uiState) {
@@ -2860,7 +3000,8 @@ export class Renderer3D {
       if (smart && Number.isFinite(smart.yaw)) {
         initYaw = smart.yaw;
         this._unitFacingYaw.set(u.uid, smart.yaw);
-        if (!u.entrenched) {
+        this._unitSquadTargetYaw.set(u.uid, smart.yaw);
+        if (!this._unitSquadBodyYaw.has(u.uid)) {
           this._unitSquadBodyYaw.set(u.uid, smart.yaw);
         }
         this._lastSwitchYawInfo = {
@@ -3713,6 +3854,16 @@ export class Renderer3D {
       nearPlane,
       farPlane
     );
+    this._updateSquadCamEdgeThreats(
+      state,
+      u,
+      this._scratchSquadEye[0],
+      this._scratchSquadEye[1],
+      this._scratchSquadEye[2],
+      this._scratchSquadLook[0],
+      this._scratchSquadLook[1],
+      this._scratchSquadLook[2]
+    );
     return { active: true, exiting: false, hideTacticalOverlay: false };
   }
 
@@ -3892,7 +4043,20 @@ export class Renderer3D {
         meanYawRad: +diagMeanYaw.toFixed(4),
         maxYawSpreadRad: +diagMaxYawSpread.toFixed(4),
         minScY: diagMinScY < Infinity ? +diagMinScY.toFixed(4) : 1,
-        meanScY: diagCount > 0 ? +(diagSumScY / diagCount).toFixed(4) : 1
+        meanScY: diagCount > 0 ? +(diagSumScY / diagCount).toFixed(4) : 1,
+        targetYawRad: this._unitSquadTargetYaw?.has?.(sc.unitId)
+          ? +this._unitSquadTargetYaw.get(sc.unitId).toFixed(4)
+          : +diagMeanYaw.toFixed(4)
+      },
+      edgeThreats: {
+        active: Boolean(this._edgeThreats?.active),
+        left: +(this._edgeThreats?.left || 0).toFixed(3),
+        right: +(this._edgeThreats?.right || 0).toFixed(3),
+        bottom: +(this._edgeThreats?.bottom || 0).toFixed(3),
+        count: this._edgeThreats?.count || 0,
+        leftCount: this._edgeThreats?.leftCount || 0,
+        rightCount: this._edgeThreats?.rightCount || 0,
+        bottomCount: this._edgeThreats?.bottomCount || 0
       },
       smokeScreenMeta: {
         tileLayoutLayers: this._smokeTilePuffLayout?.length || 0,
@@ -4797,8 +4961,10 @@ export class Renderer3D {
     this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
     this._unitSquadBodyYaw?.clear?.();
+    this._unitSquadTargetYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
+    this._resetEdgeThreats();
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
@@ -5094,9 +5260,12 @@ export class Renderer3D {
     return { ok: true, directLos: true, rounds, fromWindow, flashStrength: enemyFlashStr, shakeApplied };
   }
 
-  setSquadVisualFacing(uid, targetYaw) {
+  setSquadVisualFacing(uid, targetYaw, immediate = false) {
     if (uid == null || !Number.isFinite(targetYaw)) return;
-    this._unitSquadBodyYaw.set(uid, targetYaw);
+    this._unitSquadTargetYaw.set(uid, targetYaw);
+    if (immediate || !this._unitSquadBodyYaw.has(uid)) {
+      this._unitSquadBodyYaw.set(uid, targetYaw);
+    }
   }
 
   triggerUnitActionAnim(uid, kind, fromX, fromY, toX, toY, durationMs = 260, opts = null) {
@@ -5105,13 +5274,13 @@ export class Renderer3D {
       const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
       this._unitHullSlew.delete(uid);
       // Inside active SquadCam on this squad, keep _unitFacingYaw locked so RPG/grenade/MG shots NEVER whip the camera into walls!
-      // All soldiers still turn synchronously via _unitSquadBodyYaw & _unitAimYaw (anchorDrift = 0, clipCount = 0!).
+      // All soldiers still turn smoothly & synchronously via _unitSquadTargetYaw -> _unitSquadBodyYaw (anchorDrift = 0, clipCount = 0!).
       const isActiveSqUnit = Boolean(this._squadCam && this._squadCam.phase !== 'exiting' && this._squadCam.unitId === uid);
       if (!isActiveSqUnit) {
         this._unitFacingYaw.set(uid, targetYaw);
       }
       this._unitAimYaw.set(uid, targetYaw);
-      this._unitSquadBodyYaw.set(uid, targetYaw);
+      this.setSquadVisualFacing(uid, targetYaw);
     }
     if (kind === 'defend') {
       this._defendAnimCount = (this._defendAnimCount || 0) + 1;
@@ -8665,6 +8834,9 @@ export class Renderer3D {
     const squadStep = !fpvStep.active && !flyStep.active && !duelStep.active && !storyStep.active
       ? this._updateSquadCam(state, uiState, stepDtMs)
       : { active: false, exiting: false, hideTacticalOverlay: false };
+    if (!squadStep.active || squadStep.exiting) {
+      this._resetEdgeThreats();
+    }
 
     // "Lower-world" Squad Cam atmosphere: smooth 15-20% scene dimming (~18%) + stone-canyon enclosure factor (0 new shaders, 0 GC!)
     const targetDim = (squadStep.active && !squadStep.exiting) ? 1.0 : 0.0;
@@ -9969,30 +10141,36 @@ export class Renderer3D {
           this._unitAimLock.has(u.uid) ||
           (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge'))
         );
-        let desiredBodyYaw = cleanBaseYaw;
+        let desiredBodyYaw = this._unitSquadTargetYaw.has(u.uid)
+          ? this._unitSquadTargetYaw.get(u.uid)
+          : cleanBaseYaw;
         if (marchYaw !== null) {
           desiredBodyYaw = marchYaw;
-          squadAimAlign = 0.92;
+          this._unitSquadTargetYaw.set(u.uid, marchYaw);
+          squadAimAlign = 0.98;
         } else if (isActivelyEngaging) {
           desiredBodyYaw = this._unitAimLock.has(u.uid)
             ? this._unitAimLock.get(u.uid)
-            : (this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : cleanBaseYaw);
+            : (this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : desiredBodyYaw);
+          this._unitSquadTargetYaw.set(u.uid, desiredBodyYaw);
           squadAimAlign = 1.0;
         } else if (isHoverTargeting) {
           desiredBodyYaw = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
-          squadAimAlign = 0.96;
+          squadAimAlign = 0.98;
         } else if (u.entrenched || (soldierAction && soldierAction.kind === 'defend')) {
-          desiredBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw;
+          desiredBodyYaw = this._unitSquadTargetYaw.has(u.uid)
+            ? this._unitSquadTargetYaw.get(u.uid)
+            : (this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw);
           squadAimAlign = 1.0;
         } else {
-          desiredBodyYaw = cleanBaseYaw;
-          squadAimAlign = 0.35;
+          // Keep 100% of soldiers synchronously aligned to the squad's actual heading even when not hovering!
+          squadAimAlign = 0.92;
         }
         const prevBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : desiredBodyYaw;
         let bDiff = desiredBodyYaw - prevBodyYaw;
         while (bDiff > Math.PI) bDiff -= Math.PI * 2;
         while (bDiff < -Math.PI) bDiff += Math.PI * 2;
-        const maxTurnStep = Math.max(0.10, frameDtSec * 13.5);
+        const maxTurnStep = Math.max(0.06, frameDtSec * 10.2);
         const nextBodyYaw = Math.abs(bDiff) <= maxTurnStep ? desiredBodyYaw : (prevBodyYaw + Math.sign(bDiff) * maxTurnStep);
         this._unitSquadBodyYaw.set(u.uid, nextBodyYaw);
         squadAimDelta = nextBodyYaw - baseYaw;

@@ -456,9 +456,57 @@ try {
       const maxDefDrift = Math.max(midDriftRes.maxDrift, postDriftRes.maxDrift);
       const midScY = midTel.squadSoldiersFacing?.meanScY ?? 1.0;
       const postScY = postTel.squadSoldiersFacing?.meanScY ?? 1.0;
+      const postDefEntrenched = Boolean(ass.entrenched);
+
+      // 7c. 1-click cancel of «Оборона»: must NOT stick, must restore AP, and SquadCam must look along squad's real facing!
+      s.hoverTile = null;
+      const defBtnBeforeCancel = document.getElementById('btn-squad-dock-defend');
+      const defBtnClickableWhileDefending = Boolean(defBtnBeforeCancel && !defBtnBeforeCancel.disabled && defBtnBeforeCancel.classList.contains('is-active'));
+      const cancelOk = loop.holdCurrentUnitPosition(ass.uid);
+      let cancelClipCount = 0;
+      for (let f = 0; f < 22; f++) {
+        await raf();
+        const tC = r3d.getSquadCamTelemetry();
+        const et = tC?.eyeTile;
+        const ct = et ? s.grid?.[et.y]?.[et.x]?.type : null;
+        const cut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+        if ((ct === 'building' || ct === 'urban_block') && cut < 0.35) cancelClipCount++;
+      }
+      const afterCancelTel = r3d.getSquadCamTelemetry();
+      const camYawAfterCancel = r3d._squadCam?.curForwardYaw ?? 0;
+      const squadMeanYawAfterCancel = afterCancelTel.squadSoldiersFacing?.meanYawRad ?? 0;
+      let camVsSquadErrAfterCancel = camYawAfterCancel - squadMeanYawAfterCancel;
+      while (camVsSquadErrAfterCancel > Math.PI) camVsSquadErrAfterCancel -= Math.PI * 2;
+      while (camVsSquadErrAfterCancel < -Math.PI) camVsSquadErrAfterCancel += Math.PI * 2;
+
+      // 7d. Smooth synchronous full-squad turn (100% of soldiers turn smoothly without teleporting or shifting camera anchor!)
+      const turnStartAnchor = getAnchor();
+      const startTurnYaw = afterCancelTel.squadSoldiersFacing?.meanYawRad ?? 0;
+      let targetTurnYaw = startTurnYaw + Math.PI * 0.72;
+      while (targetTurnYaw > Math.PI) targetTurnYaw -= Math.PI * 2;
+      while (targetTurnYaw < -Math.PI) targetTurnYaw += Math.PI * 2;
+      r3d.setSquadVisualFacing(ass.uid, targetTurnYaw);
+      await raf();
+      const midTurnTel = r3d.getSquadCamTelemetry();
+      const midTurnYaw = midTurnTel.squadSoldiersFacing?.meanYawRad ?? startTurnYaw;
+      let midRem = Math.abs(targetTurnYaw - midTurnYaw);
+      while (midRem > Math.PI) midRem = Math.abs(midRem - Math.PI * 2);
+      const smoothNonTeleportTurn = midRem > 0.15;
+      let turnMaxDrift = 0;
+      for (let f = 0; f < 30; f++) {
+        await raf();
+        const a = getAnchor();
+        const d = Math.hypot(a[0] - turnStartAnchor[0], a[1] - turnStartAnchor[1], a[2] - turnStartAnchor[2]);
+        if (d > turnMaxDrift) turnMaxDrift = d;
+      }
+      const endTurnTel = r3d.getSquadCamTelemetry();
+      let endTurnErr = (endTurnTel.squadSoldiersFacing?.meanYawRad ?? 0) - targetTurnYaw;
+      while (endTurnErr > Math.PI) endTurnErr -= Math.PI * 2;
+      while (endTurnErr < -Math.PI) endTurnErr += Math.PI * 2;
+
       defendReport = {
         holdOk: Boolean(holdOk),
-        entrenched: Boolean(ass.entrenched),
+        entrenched: postDefEntrenched,
         stayedInSquadCam: Boolean(postTel.active && postTel.unitId === ass.uid),
         immediateDefAnim,
         defendAnimTriggered: defendAfter > defendBefore,
@@ -473,7 +521,18 @@ try {
         hoverYawErrRad: +Math.abs(hoverYawErr).toFixed(4),
         hoverAnchorDrift: Number(hoverDrift.toFixed(6)),
         defendMaxYawSpreadRad: postTel.squadSoldiersFacing?.maxYawSpreadRad ?? 9,
-        anchorDrift: Number(maxDefDrift.toFixed(6))
+        anchorDrift: Number(maxDefDrift.toFixed(6)),
+        defBtnClickableWhileDefending,
+        cancelOk: Boolean(cancelOk),
+        entrenchedAfterCancel: Boolean(ass.entrenched),
+        apRestoredAfterCancel: ass.ap,
+        cancelClipCount,
+        camVsSquadErrAfterCancel: +Math.abs(camVsSquadErrAfterCancel).toFixed(4),
+        smoothNonTeleportTurn,
+        turnSoldierCount: endTurnTel.squadSoldiersFacing?.count ?? 0,
+        turnMaxYawSpreadRad: endTurnTel.squadSoldiersFacing?.maxYawSpreadRad ?? 9,
+        turnYawErrRad: +Math.abs(endTurnErr).toFixed(4),
+        turnAnchorDrift: Number(turnMaxDrift.toFixed(6))
       };
     }
 
@@ -620,7 +679,18 @@ try {
     defendReport.hoverMaxYawSpreadRad <= 0.14 &&
     defendReport.hoverYawErrRad <= 0.22 &&
     defendReport.hoverAnchorDrift <= 0.002 &&
-    defendReport.defendMaxYawSpreadRad <= 0.14,
+    defendReport.defendMaxYawSpreadRad <= 0.14 &&
+    defendReport.defBtnClickableWhileDefending &&
+    defendReport.cancelOk &&
+    !defendReport.entrenchedAfterCancel &&
+    defendReport.apRestoredAfterCancel >= 5 &&
+    defendReport.cancelClipCount === 0 &&
+    defendReport.camVsSquadErrAfterCancel <= 0.14 &&
+    defendReport.smoothNonTeleportTurn &&
+    defendReport.turnSoldierCount >= 5 &&
+    defendReport.turnMaxYawSpreadRad <= 0.12 &&
+    defendReport.turnYawErrRad <= 0.14 &&
+    defendReport.turnAnchorDrift <= 0.002,
     `defend/facing: check failed (${JSON.stringify(defendReport)})`
   );
   check(report.rpg.midFlightActive && report.rpg.explosionSpawned, `rpg: midFlightActive/explosion check failed`);

@@ -497,6 +497,87 @@ async function main() {
       loop.uiState.squadHqPickerOpen = false;
       loop.ui.updateHud(s, loop.uiState);
 
+      // ── 4C. Red Off-Screen Edge Threat Pulse (valid detection only, 0 fog X-ray, clears immediately on 90° turn!) ──
+      ass.x = 5;
+      ass.y = 8;
+      // Clear pre-existing enemies' visibility so only our test enemy drives edge threat sectors cleanly
+      const savedEnemies = [];
+      for (const eu of s.units) {
+        if (eu && eu.team === 'enemy' && eu.alive) {
+          savedEnemies.push({ u: eu, alive: eu.alive, spotted: eu.spotted, x: eu.x, y: eu.y });
+          eu.alive = false;
+        }
+      }
+      // Face camera strictly North (yaw = +PI/2 -> fwd = (0, -1), right = (+1, 0) East!)
+      r3d._unitFacingYaw.set(ass.uid, Math.PI * 0.5);
+      r3d.setSquadVisualFacing(ass.uid, Math.PI * 0.5, true);
+      if (r3d._squadCam) {
+        r3d._squadCam.orbitSector = 0;
+        r3d._squadCam.yawOffset = 0;
+        r3d._squadCam.curForwardYaw = Math.PI * 0.5;
+      }
+      const probeEnemy = {
+        uid: 99123,
+        typeId: 'tnk',
+        team: 'enemy',
+        x: 9, // Strictly to the RIGHT (East) of squad at (5, 8) when facing North!
+        y: 8,
+        hp: 100,
+        maxHp: 100,
+        ap: 4,
+        alive: true,
+        spotted: false,
+        concealedFor: { player: true }
+      };
+      s.units.push(probeEnemy);
+      if (s.fog?.player?.[8]) s.fog.player[8][9] = 2; // Hidden in fog!
+      stepCam(10, 40);
+      loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
+      const hiddenEdgePulseCount = r3d.getSquadCamTelemetry().edgeThreats?.count ?? -1;
+      const hiddenRightDomOn = Boolean(document.getElementById('squad-edge-threat-right')?.classList.contains('is-active'));
+
+      // Now validly detect the tank on the right flank -> RIGHT edge must pulse!
+      probeEnemy.spotted = true;
+      probeEnemy.concealedFor = {};
+      stepCam(10, 40);
+      loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
+      const rightTel = r3d.getSquadCamTelemetry().edgeThreats;
+      const rightEdgeDomOn = Boolean(document.getElementById('squad-edge-threat-right')?.classList.contains('is-active'));
+      const rightEdgeLeftDomOff = !document.getElementById('squad-edge-threat-left')?.classList.contains('is-active');
+
+      // Rotate camera 90° clockwise (leftBtn = -90° yaw: North -> East, toward the tank!) -> tank enters frame -> RIGHT pulse must vanish!
+      leftBtn.click();
+      stepCam(24, 40);
+      loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
+      const inFrameTel = r3d.getSquadCamTelemetry().edgeThreats;
+      const inFrameRightDomOff = !document.getElementById('squad-edge-threat-right')?.classList.contains('is-active');
+
+      // Rotate 90° more clockwise (East -> South) -> tank (East) is now strictly to the LEFT!
+      leftBtn.click();
+      stepCam(24, 40);
+      loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
+      const leftTel = r3d.getSquadCamTelemetry().edgeThreats;
+      const leftEdgeDomOn = Boolean(document.getElementById('squad-edge-threat-left')?.classList.contains('is-active'));
+
+      // Rotate 90° more clockwise (South -> West) -> tank (East) is now strictly BEHIND (BOTTOM edge)!
+      leftBtn.click();
+      stepCam(24, 40);
+      loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
+      const rearTel = r3d.getSquadCamTelemetry().edgeThreats;
+      const bottomEdgeDomOn = Boolean(document.getElementById('squad-edge-threat-bottom')?.classList.contains('is-active'));
+
+      // Restore scene cleanly
+      s.units = s.units.filter((u) => u && u.uid !== probeEnemy.uid);
+      for (const se of savedEnemies) {
+        se.u.alive = se.alive;
+        se.u.spotted = se.spotted;
+        se.u.x = se.x;
+        se.u.y = se.y;
+      }
+      resetBtn.click();
+      stepCam(18, 40);
+      ass.x = 2; ass.y = 8;
+
       return {
         btnClipCount,
         btnAngles,
@@ -548,7 +629,20 @@ async function main() {
         pickerVisibleAfterClick,
         pickerItemCount,
         hqStripAttentionActive,
-        armedModeAfterPick
+        armedModeAfterPick,
+        edgeThreatTest: {
+          hiddenEdgePulseCount,
+          hiddenRightDomOn,
+          rightCount: rightTel?.rightCount ?? 0,
+          rightEdgeDomOn,
+          rightEdgeLeftDomOff,
+          inFrameCount: inFrameTel?.count ?? -1,
+          inFrameRightDomOff,
+          leftCount: leftTel?.leftCount ?? 0,
+          leftEdgeDomOn,
+          bottomCount: rearTel?.bottomCount ?? 0,
+          bottomEdgeDomOn
+        }
       };
     });
 
@@ -594,7 +688,19 @@ async function main() {
       !orbitReport.pickerVisibleAfterClick ||
       orbitReport.pickerItemCount < 2 ||
       !orbitReport.hqStripAttentionActive ||
-      orbitReport.armedModeAfterPick !== 'hq_missile'
+      orbitReport.armedModeAfterPick !== 'hq_missile' ||
+      !orbitReport.edgeThreatTest ||
+      orbitReport.edgeThreatTest.hiddenEdgePulseCount !== 0 ||
+      orbitReport.edgeThreatTest.hiddenRightDomOn ||
+      orbitReport.edgeThreatTest.rightCount < 1 ||
+      !orbitReport.edgeThreatTest.rightEdgeDomOn ||
+      !orbitReport.edgeThreatTest.rightEdgeLeftDomOff ||
+      orbitReport.edgeThreatTest.inFrameCount !== 0 ||
+      !orbitReport.edgeThreatTest.inFrameRightDomOff ||
+      orbitReport.edgeThreatTest.leftCount < 1 ||
+      !orbitReport.edgeThreatTest.leftEdgeDomOn ||
+      orbitReport.edgeThreatTest.bottomCount < 1 ||
+      !orbitReport.edgeThreatTest.bottomEdgeDomOn
     ) {
       throw new Error(`90° orbit / HQ beacon verification failed: ${JSON.stringify(orbitReport)}`);
     }
@@ -626,8 +732,11 @@ async function main() {
           s.lang = lang;
           loop.ui.lang = lang;
           loop.ui.updateHud(s, loop.uiState);
+          // Activate all 3 red edge threat pulses during layout audit to guarantee 0 HUD overlaps & pointer-events: none!
+          loop.ui.syncSquadEdgeThreats({ active: true, left: 1, right: 1, bottom: 1, count: 3 }, true);
           const dock = document.getElementById('assault-weapon-dock');
           const beacon = document.getElementById('btn-squad-hq-beacon');
+          const edgeEls = ['squad-edge-threat-left', 'squad-edge-threat-right', 'squad-edge-threat-bottom'].map((id) => document.getElementById(id));
           const bL = document.getElementById('btn-squad-orbit-left');
           const bR = document.getElementById('btn-squad-orbit-right');
           const bC = document.getElementById('btn-squad-orbit-reset');
@@ -636,6 +745,22 @@ async function main() {
           const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'hq-strip', 'side-panel', 'map-corner-cam'];
           const overlaps = [];
           const beaconOverlaps = [];
+          const edgeOverlaps = [];
+          let edgePointerOk = true;
+          for (const ee of edgeEls) {
+            if (!ee) { edgePointerOk = false; continue; }
+            if (getComputedStyle(ee).pointerEvents !== 'none') edgePointerOk = false;
+            const eer = ee.getBoundingClientRect();
+            if (dr && rectsOverlap(eer, dr)) edgeOverlaps.push(`${ee.id}:assault-weapon-dock`);
+            if (br && rectsOverlap(eer, br)) edgeOverlaps.push(`${ee.id}:btn-squad-hq-beacon`);
+            for (const oid of obstacles) {
+              const el = document.getElementById(oid);
+              if (!el || el.classList.contains('hidden')) continue;
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+              if (rectsOverlap(eer, el.getBoundingClientRect())) edgeOverlaps.push(`${ee.id}:${oid}`);
+            }
+          }
           for (const oid of obstacles) {
             const el = document.getElementById(oid);
             if (!el || el.classList.contains('hidden')) continue;
@@ -659,6 +784,8 @@ async function main() {
             beaconLabel,
             beaconOverlaps,
             beaconClipped,
+            edgeOverlaps,
+            edgePointerOk,
             overlaps,
             clipped
           };
@@ -679,7 +806,9 @@ async function main() {
           c.overlaps.length > 0 ||
           c.clipped ||
           c.beaconOverlaps.length > 0 ||
-          c.beaconClipped
+          c.beaconClipped ||
+          c.edgeOverlaps.length > 0 ||
+          !c.edgePointerOk
         ) {
           throw new Error(`Orbit dock / HQ beacon layout/i18n failed at ${lc.vp.width}x${lc.vp.height} ${lng}: ${JSON.stringify(c)}`);
         }

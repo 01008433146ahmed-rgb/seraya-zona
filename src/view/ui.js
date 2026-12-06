@@ -5133,6 +5133,7 @@ export class UIManager {
       el.style.setProperty('--dive-pulse', '0');
       this.clearSquadCamHitVignette();
       this.clearSquadCamFocusPulse();
+      this.syncSquadEdgeThreats(null, false);
     }
     return Boolean(active);
   }
@@ -5200,6 +5201,51 @@ export class UIManager {
   isSquadCamHitVignetteActive() {
     const el = this._el('squad-cam-vignette');
     return Boolean(el && el.classList.contains('is-hit-flash'));
+  }
+
+  /**
+   * Compact peripheral red edge threat pulse in SquadCam for validly detected off-screen enemies
+   * (left / right / rear). Pure CSS + inline SVG, pointer-events: none, zero HUD overlaps & zero hot-loop DOM churn.
+   */
+  syncSquadEdgeThreats(threats, active = false) {
+    const on = Boolean(active && threats && threats.active);
+    const lOn = Boolean(on && (threats.left || 0) > 0.01);
+    const rOn = Boolean(on && (threats.right || 0) > 0.01);
+    const bOn = Boolean(on && (threats.bottom || 0) > 0.01);
+    const mask = (on ? 8 : 0) | (lOn ? 1 : 0) | (rOn ? 2 : 0) | (bOn ? 4 : 0);
+    if (mask === this._lastEdgeThreatMask && (mask === 0 || this._edgeThreatRootEl)) {
+      return;
+    }
+    this._lastEdgeThreatMask = mask;
+    let root = this._edgeThreatRootEl || document.getElementById('squad-edge-threats');
+    if (!root) {
+      if (!on) return;
+      const host = document.getElementById('cv-wrap');
+      if (!host) return;
+      root = document.createElement('div');
+      root.id = 'squad-edge-threats';
+      root.className = 'squad-edge-threats';
+      root.setAttribute('aria-hidden', 'true');
+      root.innerHTML =
+        '<div id="squad-edge-threat-left" class="squad-edge-threat is-left" data-edge="left">' +
+          '<svg viewBox="0 0 12 24" width="10" height="20" aria-hidden="true"><path d="M9.5 3.5L2.5 12l7 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '</div>' +
+        '<div id="squad-edge-threat-right" class="squad-edge-threat is-right" data-edge="right">' +
+          '<svg viewBox="0 0 10 24" width="8" height="18" aria-hidden="true"><path d="M2 4l6 8-6 8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '</div>' +
+        '<div id="squad-edge-threat-bottom" class="squad-edge-threat is-bottom" data-edge="bottom">' +
+          '<svg viewBox="0 0 24 12" width="20" height="10" aria-hidden="true"><path d="M3.5 2.5L12 9.5l8.5-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '</div>';
+      host.appendChild(root);
+      this._edgeThreatRootEl = root;
+      this._edgeThreatLeftEl = root.querySelector('#squad-edge-threat-left');
+      this._edgeThreatRightEl = root.querySelector('#squad-edge-threat-right');
+      this._edgeThreatBottomEl = root.querySelector('#squad-edge-threat-bottom');
+    }
+    root.classList.toggle('is-active', on);
+    this._edgeThreatLeftEl?.classList.toggle('is-active', lOn);
+    this._edgeThreatRightEl?.classList.toggle('is-active', rOn);
+    this._edgeThreatBottomEl?.classList.toggle('is-active', bOn);
   }
 
   /**
@@ -5829,14 +5875,14 @@ export class UIManager {
     cmdCol.appendChild(orbitRow);
 
     const curDef = getUnitType(u.typeId);
-    const canDefendNow = Boolean(!curDef?.staticObj && !isAlreadyDefending && curApVal > 0);
+    const canDefendNow = Boolean(!curDef?.staticObj && (isAlreadyDefending || curApVal > 0));
     const defBtn = document.createElement('button');
     defBtn.type = 'button';
     defBtn.id = 'btn-squad-dock-defend';
     defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
     defBtn.disabled = !canDefendNow;
     defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
-    defBtn.setAttribute('title', t(lang, 'squad_dock.defend_tip'));
+    defBtn.setAttribute('title', t(lang, isAlreadyDefending ? 'squad_dock.defend_cancel_tip' : 'squad_dock.defend_tip'));
     defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
     defBtn.addEventListener('click', () => {
       defBtn.blur();

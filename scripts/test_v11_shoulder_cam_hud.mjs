@@ -614,13 +614,39 @@ async function main() {
       !afterDefend.entrenched ||
       afterDefend.apAfterDefend !== 0 ||
       !afterDefend.defBtnActive ||
-      !afterDefend.defBtnDisabled ||
+      afterDefend.defBtnDisabled ||
       !afterDefend.nextBtnPulsing ||
       afterDefend.endBtnPulsingWhenOthersHaveAp ||
       afterDefend.activeElementId === 'btn-squad-dock-defend'
     ) {
       throw new Error(`Smart pulse after Defend failed: ${JSON.stringify(afterDefend)}`);
     }
+
+    // 4A-2. 1st click on active «В обороне» MUST cleanly cancel defense & restore AP without sticking or losing AP!
+    await page.mouse.click(defHit.cx, defHit.cy);
+    const afterCancelDefend = await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+      const defBtn = document.getElementById('btn-squad-dock-defend');
+      return {
+        entrenched: Boolean(ass?.entrenched),
+        apRestored: ass?.ap ?? 0,
+        defBtnActive: Boolean(defBtn?.classList.contains('is-active')),
+        defBtnDisabled: Boolean(defBtn?.disabled)
+      };
+    });
+    console.log('[SHOULDER CHECK 4A-2 DEFEND_CANCEL]', JSON.stringify(afterCancelDefend));
+    if (
+      afterCancelDefend.entrenched ||
+      afterCancelDefend.apRestored < 1 ||
+      afterCancelDefend.defBtnActive ||
+      afterCancelDefend.defBtnDisabled
+    ) {
+      throw new Error(`1-click Defend cancel failed: ${JSON.stringify(afterCancelDefend)}`);
+    }
+    // Re-enter Defend before CHECK 4B (Next Squad)
+    await page.mouse.click(defHit.cx, defHit.cy);
 
     // 4B. Click «След. отряд (Tab)» -> must switch to another squad with AP > 0 and blur()!
     const nextHit = await page.evaluate(() => {
