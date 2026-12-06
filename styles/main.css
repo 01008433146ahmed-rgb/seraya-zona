@@ -12885,6 +12885,45 @@ button, select {
   gap: 4px;
   width: 100%;
 }
+.ass-dock-orbit-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  width: 74px;
+}
+.ass-orbit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: linear-gradient(180deg, rgba(22, 33, 49, 0.92), rgba(12, 19, 30, 0.96));
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+.ass-orbit-btn svg {
+  width: 11px;
+  height: 11px;
+}
+.ass-orbit-btn:hover {
+  border-color: rgba(56, 189, 248, 0.78);
+  background: linear-gradient(180deg, rgba(14, 74, 110, 0.72), rgba(10, 44, 68, 0.88));
+  color: #ffffff;
+}
+.ass-orbit-btn:active {
+  transform: scale(0.94);
+}
+.ass-orbit-btn.ass-orbit-reset {
+  border-color: rgba(148, 163, 184, 0.30);
+  color: #93c5fd;
+}
 .ass-dock-cmd-btn {
   position: relative;
   display: flex;

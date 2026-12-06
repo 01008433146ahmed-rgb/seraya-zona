@@ -109,6 +109,7 @@ const ASSAULT_SVG = Object.freeze({
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   defend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.4 7.8-8 9-4.6-1.2-8-4.4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>',
   nextSquad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/><polyline points="15 6 21 12 15 18"/><line x1="3" y1="12" x2="14" y2="12"/></svg>',
+  orbitReset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>'
 });
 import {
@@ -5732,6 +5733,58 @@ export class UIManager {
     const cmdCol = document.createElement('div');
     cmdCol.id = 'squad-dock-cmd';
     cmdCol.className = 'ass-dock-cmd';
+
+    // Compact 360° horizontal orbit row: ⟲ (Q) · behind-back reset · ⟳ (E)
+    const orbitRow = document.createElement('div');
+    orbitRow.id = 'squad-dock-orbit';
+    orbitRow.className = 'ass-dock-orbit-row';
+    const makeOrbitBtn = (id, labelHtml, tipKey, dir) => {
+      const ob = document.createElement('button');
+      ob.type = 'button';
+      ob.id = id;
+      ob.className = `ass-orbit-btn${dir === 0 ? ' ass-orbit-reset' : ''}`;
+      ob.setAttribute('title', t(lang, tipKey));
+      ob.setAttribute('aria-label', t(lang, tipKey));
+      ob.innerHTML = labelHtml;
+      if (dir === 0) {
+        ob.addEventListener('click', () => {
+          ob.blur();
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadOrbitReset?.();
+        });
+      } else {
+        let holdTimer = null;
+        let held = false;
+        const stopHold = () => {
+          if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+          if (held) {
+            this.handlers.onSquadOrbitHold?.(0);
+          }
+        };
+        ob.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          held = false;
+          holdTimer = setTimeout(() => {
+            held = true;
+            this.handlers.onSquadOrbitHold?.(dir);
+          }, 220);
+        });
+        ob.addEventListener('pointerup', stopHold);
+        ob.addEventListener('pointerleave', stopHold);
+        ob.addEventListener('pointercancel', stopHold);
+        ob.addEventListener('click', () => {
+          ob.blur();
+          if (held) { held = false; return; }
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 4));
+        });
+      }
+      return ob;
+    };
+    orbitRow.appendChild(makeOrbitBtn('btn-squad-orbit-left', '⟲', 'squad_dock.orbit_left_tip', -1));
+    orbitRow.appendChild(makeOrbitBtn('btn-squad-orbit-reset', ASSAULT_SVG.orbitReset, 'squad_dock.orbit_reset_tip', 0));
+    orbitRow.appendChild(makeOrbitBtn('btn-squad-orbit-right', '⟳', 'squad_dock.orbit_right_tip', 1));
+    cmdCol.appendChild(orbitRow);
 
     const curDef = getUnitType(u.typeId);
     const canDefendNow = Boolean(!curDef?.staticObj && !isAlreadyDefending && curApVal > 0);
