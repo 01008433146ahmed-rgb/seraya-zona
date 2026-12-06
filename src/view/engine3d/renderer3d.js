@@ -4916,7 +4916,7 @@ export class Renderer3D {
         for (let li = 0; li < lamps.length && mCursor <= motePool.length - 3; li++) {
           const lp = lamps[li];
           const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
-          if (dSq > 196) continue; // within 14m of SquadCam
+          if (dSq > 256) continue; // within 16m of SquadCam
           const isEmerg = lp.kind === 'emergency';
           for (let k = 0; k < 3 && mCursor < motePool.length - 4; k++) {
             const ms = motePool[mCursor++];
@@ -12396,13 +12396,13 @@ export class Renderer3D {
           gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
           gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
           if (dc.occludedEnemyTargeted) {
-            gl.uniform3f(P.u.uTint, 0.98, 0.36, 0.14);
-            gl.uniform1f(P.u.uAlpha, 0.64 + 0.06 * silPulse);
-            gl.uniform1f(P.u.uEmissive, 0.94);
+            gl.uniform3f(P.u.uTint, 1.0, 0.38, 0.14);
+            gl.uniform1f(P.u.uAlpha, 0.56 + 0.06 * silPulse);
+            gl.uniform1f(P.u.uEmissive, 0.92);
           } else {
-            gl.uniform3f(P.u.uTint, 0.90, 0.24, 0.13);
-            gl.uniform1f(P.u.uAlpha, 0.46 + sqBoost + 0.07 * silPulse);
-            gl.uniform1f(P.u.uEmissive, 0.84);
+            gl.uniform3f(P.u.uTint, 0.96, 0.30, 0.14);
+            gl.uniform1f(P.u.uAlpha, 0.38 + sqBoost * 0.6 + 0.05 * silPulse);
+            gl.uniform1f(P.u.uEmissive, 0.86);
           }
           this._bindPbrAttribs(P, dc.buf);
           gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);

@@ -2224,12 +2224,18 @@ export class VfxSystem3D {
           0.135, eye, uvLine, br, bg, bb, aBase * 0.22 * pulse
         );
 
-        // 3) Subtle glowing base anchor flare + rising light bead gliding up the vertical shaft
+        // 3) Subtle glowing base anchor flare, crown anchor & rising light bead gliding up the vertical shaft
         this._writeBillboard(
           this._addData, addRef,
           bx, by + 0.14, bz, 0.28, 0,
           rx, ry, rz, ux, uy, uz,
           uvSpark, br, bg, bb, aBase * 0.52 * pulse
+        );
+        this._writeBillboard(
+          this._addData, addRef,
+          bx, topY - 0.05, bz, 0.22, 0,
+          rx, ry, rz, ux, uy, uz,
+          uvSpark, Math.min(1, br + 0.18), Math.min(1, bg + 0.18), Math.min(1, bb + 0.18), aBase * 0.44 * pulse
         );
         const beadU = (timeSec * 0.62 + ph * 0.53) % 1.0;
         const beadY = by + 0.16 + beadU * (bh - 0.30);
