@@ -115,6 +115,16 @@ export const GAME_CONSTANTS = Object.freeze({
 
 export const IDLE_DRESSING_TYPES = Object.freeze(['inf', 'ass', 'fpv', 'fpv_fiber']);
 
+export const ASH_STORM_CONFIG = Object.freeze({
+  CYCLE_TURNS: 5,
+  WARNING_OFFSET: 2,
+  ACTIVE_START: 3,
+  ACTIVE_DURATION: 2,
+  VISION_PENALTY_BASE: 2,
+  VISION_PENALTY_LONG: 3,
+  MIN_EFFECTIVE_VISION: 2
+});
+
 export const DRILL_CONFIG = Object.freeze({
   ACTION_GAIN: 35,
   SKIP_TURN_GAIN: 25,

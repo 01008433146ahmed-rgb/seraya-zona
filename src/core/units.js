@@ -41,6 +41,7 @@ import {
   getAliveUnits,
   addSummaryEvent,
   syncTimeOfDay,
+  syncAshStormState,
   initSecondaryObjective
 } from './state.js';
 import { MapEngine, manhattanDist } from './map.js';
@@ -3959,6 +3960,14 @@ export function startTeamTurn(state, team) {
   if (timeSync.changed && team === 'player') {
     const timeDef = TIME_OF_DAY[timeSync.next] || TIME_OF_DAY.day;
     addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');
+  }
+  const stormSync = syncAshStormState(state);
+  if (stormSync.changed && team === 'player') {
+    if (stormSync.next.phase === 'warning') {
+      addSummaryEvent(state, 'summary.ash_storm_warning', { turns: stormSync.next.turnsUntil }, 'player');
+    } else if (stormSync.next.phase === 'active') {
+      addSummaryEvent(state, 'summary.ash_storm_active', { turns: stormSync.next.turnsRemaining }, 'player');
+    }
   }
 
   // Decrement HQ support cooldowns starting from Turn 2 (preserve initial Turn-1 cooldowns on Arty/Missile!)

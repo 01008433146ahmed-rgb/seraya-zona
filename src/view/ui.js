@@ -6247,6 +6247,7 @@ export class UIManager {
     const tl = this._el('squad-corner-tl');
     const rWrap = this._el('squad-roster-btn-wrap');
     if (!tl || !rWrap) return;
+    const lang = state?.lang || this.lang || 'ru';
     const showTl = Boolean(
       state &&
       !state.over &&
@@ -6257,10 +6258,13 @@ export class UIManager {
       tl.classList.add('hidden');
       rWrap.innerHTML = '';
       this._lastRosterBtnSig = '';
+      const sp = this._el('squad-storm-pill');
+      if (sp) sp.classList.add('hidden');
+      this._lastStormPillSig = '';
       return;
     }
     tl.classList.remove('hidden');
-    const lang = state.lang || this.lang || 'ru';
+    this._renderSquadStormPill(state, lang);
     const isOpen = Boolean(uiState?.squadRosterOpen);
     const sig = `${lang}|${isOpen ? 1 : 0}`;
     if (sig === this._lastRosterBtnSig && rWrap.childNodes.length > 0) return;
@@ -6291,6 +6295,47 @@ export class UIManager {
       this.syncSquadHudAutoDim(state, uiState, true);
     });
     rWrap.appendChild(btn);
+  }
+
+  /**
+   * Step 10/12: Slim translucent ash/fog squall counter pill tucked cleanly under
+   * «Таб · Сводка» / «Огневая поддержка» in #squad-corner-tl (RU/EN 100%, 0 text walls).
+   */
+  _renderSquadStormPill(state, lang) {
+    const pill = this._el('squad-storm-pill');
+    if (!pill || !state) return;
+    const storm = state.ashStorm || { phase: 'calm', turnsUntil: 3, turnsRemaining: 0 };
+    const phase = storm.phase || 'calm';
+    const turns = phase === 'active'
+      ? Math.max(1, storm.turnsRemaining || 1)
+      : Math.max(1, storm.turnsUntil || 1);
+    const sig = `${lang}|${phase}|${turns}`;
+    if (sig === this._lastStormPillSig && !pill.classList.contains('hidden')) return;
+    this._lastStormPillSig = sig;
+    pill.classList.remove('hidden', 'is-warning', 'is-active');
+    if (phase === 'warning') pill.classList.add('is-warning');
+    else if (phase === 'active') pill.classList.add('is-active');
+    const lblKey = phase === 'active'
+      ? 'storm.pill_active'
+      : phase === 'warning'
+        ? 'storm.pill_warn'
+        : 'storm.pill_calm';
+    const tipKey = phase === 'active'
+      ? 'storm.tip_active'
+      : phase === 'warning'
+        ? 'storm.tip_warn'
+        : 'storm.tip_calm';
+    const tipText = t(lang, tipKey, { turns });
+    pill.setAttribute('title', tipText);
+    pill.setAttribute('aria-label', tipText);
+    pill.dataset.stormPhase = phase;
+    pill.innerHTML =
+      `<svg class="sq-storm-ico" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true">` +
+        `<path d="M2.5 6.5h8.2a2.1 2.1 0 1 0-1.9-3" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>` +
+        `<path d="M2.5 9.6h11.3a1.9 1.9 0 1 1-1.7 2.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>` +
+        `<path d="M2.5 12.8h6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.78"/>` +
+      `</svg>` +
+      `<span class="sq-storm-txt">${t(lang, lblKey, { turns })}</span>`;
   }
 
   _bindSquadHudCornerHoverOnce() {

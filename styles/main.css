@@ -13580,17 +13580,69 @@ button, select {
   transition: opacity 0.38s ease;
 }
 
-/* Top-Left Corner: compact Tab roster toggle + Fire Support beacon */
+/* Top-Left Corner: compact Tab roster toggle + Fire Support beacon + slim cyclic Ash Squall pill */
 .squad-corner-tl {
   position: absolute;
   top: 10px;
   left: 12px;
   z-index: 28;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 5px;
   pointer-events: none;
   transition: opacity 0.38s ease;
+}
+.squad-corner-tl-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.squad-storm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: linear-gradient(180deg, rgba(13, 16, 22, 0.80), rgba(8, 10, 15, 0.88));
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 0.22s ease, background 0.22s ease, color 0.22s ease, box-shadow 0.22s ease;
+}
+.squad-storm-pill.hidden {
+  display: none !important;
+}
+.squad-storm-pill .sq-storm-ico {
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+.squad-storm-pill.is-warning {
+  border-color: rgba(245, 180, 72, 0.62);
+  background: linear-gradient(180deg, rgba(44, 32, 16, 0.86), rgba(18, 14, 10, 0.92));
+  color: #fde6a8;
+  box-shadow: 0 0 12px rgba(245, 178, 66, 0.22), 0 4px 12px rgba(0, 0, 0, 0.48);
+}
+.squad-storm-pill.is-warning .sq-storm-ico {
+  color: #f5b448;
+}
+.squad-storm-pill.is-active {
+  border-color: rgba(251, 191, 36, 0.86);
+  background: linear-gradient(180deg, rgba(58, 38, 15, 0.90), rgba(24, 17, 10, 0.94));
+  color: #fff3cf;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.34), 0 4px 14px rgba(0, 0, 0, 0.52);
+}
+.squad-storm-pill.is-active .sq-storm-ico {
+  color: #fbbf24;
 }
 .squad-corner-tl.hidden,
 #game-screen.flyover-active .squad-corner-tl,
@@ -13810,7 +13862,7 @@ button, select {
   width: 100%;
 }
 .squad-intel-map-wrap {
-  top: 52px !important;
+  top: 76px !important;
   left: 12px !important;
 }
 

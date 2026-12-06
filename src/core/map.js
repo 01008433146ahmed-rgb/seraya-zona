@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  ASH_STORM_CONFIG,
   TERRAIN,
   CHASSIS,
   WEATHER,
@@ -2741,7 +2742,14 @@ export function updateFog(state, onlyTeam = null) {
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
       const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const stormActive = state.ashStorm?.phase === 'active';
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit =
         uType?.category === 'recon' ||
         uType?.abilities?.includes('recon_drone') ||
@@ -2760,7 +2768,14 @@ export function updateFog(state, onlyTeam = null) {
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
       const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const stormActive = state.ashStorm?.phase === 'active';
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit = Boolean(hasThermal && isNight);
 
       paintFogClear(
@@ -2948,7 +2963,14 @@ export function updateFogForMovedUnit(state, unit) {
   const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
   const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
   const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-  const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+  const stormActive = state.ashStorm?.phase === 'active';
+  const stormPenalty = stormActive
+    ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+    : 0;
+  const effectiveVision = Math.max(
+    ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+    Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+  );
   const isReconUnit = Boolean(
     uType?.category === 'recon' ||
     uType?.abilities?.includes('recon_drone') ||
