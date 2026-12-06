@@ -3725,6 +3725,10 @@ export class Renderer {
     return this.renderer3d?.getSquadCamTelemetry?.() || { active: false, engaged: false, phase: 'off', unitId: null };
   }
 
+  triggerWeaponSwapAnim3D(uid, weaponKind = 'mg') {
+    return this.renderer3d?.triggerWeaponSwapAnim3D?.(uid, weaponKind) || false;
+  }
+
   slewUnitFacingToward(uid, targetYaw, durationMs = 300) {
     return this.renderer3d?.slewUnitFacingToward?.(uid, targetYaw, durationMs) || false;
   }

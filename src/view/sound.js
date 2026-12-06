@@ -1719,8 +1719,148 @@ export class SoundEngine {
       radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
       radioStaticBurstCount: this._radioStaticBurstCount || 0,
       radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
+      weaponSwapAudioCount: this._weaponSwapAudioCount || 0,
+      weaponSwapBlockedByMuteCount: this._weaponSwapBlockedByMuteCount || 0,
+      lastWeaponSwapKind: this._lastWeaponSwapKind || null,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
+  }
+
+  /**
+   * Procedural tactical weapon-swap SFX (~140ms, 100% Web Audio API, cdnHits=0, strictly respects mute):
+   * - 'mg' / 'cannon' / 'autocannon': crisp metallic bolt rack double-click
+   * - 'grenade' / 'smoke': dull tactical pouch thud + safety-pin metallic tick
+   * - 'rpg' / 'manpads': heavy hollow launcher tube clunk + sight latch click
+   * - 'knife': dry steel blade draw shimmer ring
+   */
+  playWeaponSwap(weaponKind = 'mg', pan = 0) {
+    const kind = String(weaponKind || 'mg');
+    this._lastWeaponSwapKind = kind;
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._weaponSwapBlockedByMuteCount = (this._weaponSwapBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._weaponSwapAudioCount = (this._weaponSwapAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const dest = this.sfxBus || this.masterGain || ctx.destination;
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) {
+        panner.pan.setValueAtTime(Math.max(-0.8, Math.min(0.8, Number(pan) || 0)), now);
+        panner.connect(dest);
+      }
+      const out = panner || dest;
+
+      if (kind === 'knife') {
+        // Dry steel blade draw ring (high-Q metallic dual harmonic sweep + subtle scabbard hiss)
+        const o1 = this._track(ctx.createOscillator(), this._sfxNodes);
+        const o2 = this._track(ctx.createOscillator(), this._sfxNodes);
+        o1.type = 'triangle';
+        o2.type = 'sine';
+        o1.frequency.setValueAtTime(3250, now);
+        o1.frequency.exponentialRampToValueAtTime(4180, now + 0.095);
+        o2.frequency.setValueAtTime(4920, now);
+        o2.frequency.exponentialRampToValueAtTime(5640, now + 0.11);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.095, now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        o1.connect(g);
+        o2.connect(g);
+        g.connect(out);
+        o1.start(now); o1.stop(now + 0.14);
+        o2.start(now); o2.stop(now + 0.14);
+      } else if (kind === 'rpg' || kind === 'manpads') {
+        // Heavy hollow metal launcher tube clunk + mechanical latch snap
+        const body = this._track(ctx.createOscillator(), this._sfxNodes);
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(215, now);
+        body.frequency.exponentialRampToValueAtTime(118, now + 0.085);
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.0001, now);
+        bg.gain.linearRampToValueAtTime(0.24, now + 0.008);
+        bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+        body.connect(bg).connect(out);
+        body.start(now); body.stop(now + 0.115);
+
+        const latch = this._track(ctx.createOscillator(), this._sfxNodes);
+        latch.type = 'square';
+        latch.frequency.setValueAtTime(880, now + 0.062);
+        latch.frequency.exponentialRampToValueAtTime(520, now + 0.092);
+        const lg = ctx.createGain();
+        lg.gain.setValueAtTime(0.0001, now + 0.062);
+        lg.gain.linearRampToValueAtTime(0.085, now + 0.068);
+        lg.gain.exponentialRampToValueAtTime(0.0001, now + 0.102);
+        latch.connect(lg).connect(out);
+        latch.start(now + 0.062); latch.stop(now + 0.11);
+      } else if (kind === 'grenade' || kind === 'smoke') {
+        // Dull pouch/canister clack + metallic safety-pin tick
+        const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(480, now);
+        thud.frequency.exponentialRampToValueAtTime(240, now + 0.055);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.0001, now);
+        tg.gain.linearRampToValueAtTime(0.16, now + 0.006);
+        tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
+        thud.connect(tg).connect(out);
+        thud.start(now); thud.stop(now + 0.07);
+
+        const pin = this._track(ctx.createOscillator(), this._sfxNodes);
+        pin.type = 'triangle';
+        pin.frequency.setValueAtTime(2680, now + 0.044);
+        pin.frequency.exponentialRampToValueAtTime(1920, now + 0.078);
+        const pg = ctx.createGain();
+        pg.gain.setValueAtTime(0.0001, now + 0.044);
+        pg.gain.linearRampToValueAtTime(0.09, now + 0.049);
+        pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.088);
+        pin.connect(pg).connect(out);
+        pin.start(now + 0.044); pin.stop(now + 0.095);
+      } else {
+        // MG / Rifle / Cannon / Autocannon: crisp metallic bolt-rack double-click
+        const b1 = this._track(ctx.createOscillator(), this._sfxNodes);
+        b1.type = 'square';
+        b1.frequency.setValueAtTime(1950, now);
+        b1.frequency.exponentialRampToValueAtTime(1120, now + 0.032);
+        const g1 = ctx.createGain();
+        g1.gain.setValueAtTime(0.0001, now);
+        g1.gain.linearRampToValueAtTime(0.09, now + 0.005);
+        g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+        b1.connect(g1).connect(out);
+        b1.start(now); b1.stop(now + 0.042);
+
+        const b2 = this._track(ctx.createOscillator(), this._sfxNodes);
+        b2.type = 'triangle';
+        b2.frequency.setValueAtTime(1420, now + 0.056);
+        b2.frequency.exponentialRampToValueAtTime(760, now + 0.098);
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.0001, now + 0.056);
+        g2.gain.linearRampToValueAtTime(0.12, now + 0.062);
+        g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.108);
+        b2.connect(g2).connect(out);
+        b2.start(now + 0.056); b2.stop(now + 0.115);
+
+        if (this.noiseBuffer) {
+          const ns = this._track(ctx.createBufferSource(), this._sfxNodes);
+          ns.buffer = this.noiseBuffer;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2400, now + 0.045);
+          bp.Q.setValueAtTime(2.5, now + 0.045);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, now + 0.045);
+          ng.gain.linearRampToValueAtTime(0.075, now + 0.054);
+          ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+          ns.connect(bp).connect(ng).connect(out);
+          ns.start(now + 0.045); ns.stop(now + 0.10);
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -2071,6 +2211,9 @@ export class SoundEngine {
       radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
       radioStaticBurstCount: this._radioStaticBurstCount || 0,
       radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
+      weaponSwapAudioCount: this._weaponSwapAudioCount || 0,
+      weaponSwapBlockedByMuteCount: this._weaponSwapBlockedByMuteCount || 0,
+      lastWeaponSwapKind: this._lastWeaponSwapKind || null,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }
@@ -2089,6 +2232,7 @@ export class SoundEngine {
     this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
     this._breathCycleCount = 0;
     this._radioStaticBurstCount = 0;
+    this._weaponSwapAudioCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
   }
@@ -2109,6 +2253,7 @@ export class SoundEngine {
     this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
     this._breathCycleCount = 0;
     this._radioStaticBurstCount = 0;
+    this._weaponSwapAudioCount = 0;
     this._horizonRumbleCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
