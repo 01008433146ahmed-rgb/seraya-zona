@@ -108,6 +108,7 @@ const ASSAULT_SVG = Object.freeze({
   spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   defend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.4 7.8-8 9-4.6-1.2-8-4.4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>',
+  nextSquad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/><polyline points="15 6 21 12 15 18"/><line x1="3" y1="12" x2="14" y2="12"/></svg>',
   endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>'
 });
 import {
@@ -5197,7 +5198,10 @@ export class UIManager {
   _renderAssaultWeaponDock(state, uiState) {
     const dock = this._el('assault-weapon-dock');
     if (!dock) return;
-    const u = state ? getSelectedUnit(state) : null;
+    let u = state ? getSelectedUnit(state) : null;
+    if ((!u || !u.alive || u.team !== 'player') && state && uiState?.squadCamActive && uiState?.squadCamUnitId != null) {
+      u = (state.units || []).find((x) => x && x.alive && x.team === 'player' && x.uid === uiState.squadCamUnitId) || null;
+    }
     const canShow = Boolean(
       state &&
       !state.over &&
@@ -5226,18 +5230,60 @@ export class UIManager {
     if (!canShow) {
       dock.classList.add('hidden');
       dock.innerHTML = '';
+      this._lastDockRenderKey = '';
       return;
     }
 
     const lang = state.lang || this.lang || 'ru';
+    // Contextual Slot 4 — Knife vs adjacent enemy `fpv_fiber` (cheb <= 1, strictly distance-based, never depends on model/camera facing!)
+    const adjFpv = (u.typeId === 'ass' || u.typeId === 'inf')
+      ? ((state.units || []).find(
+          (eu) => eu && eu.alive && eu.embarkedInId == null && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
+            Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
+        ) || null)
+      : null;
+    const alivePlayerUnits = (state.units || []).filter(
+      (pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj
+    );
+    const hasOtherAliveSquads = alivePlayerUnits.some((pu) => pu.uid !== u.uid);
+    const hasOtherReadySquads = alivePlayerUnits.some((pu) => pu.uid !== u.uid && (pu.ap || 0) > 0);
+    const allSquadsSpent = alivePlayerUnits.length > 0 && alivePlayerUnits.every((pu) => (pu.ap || 0) <= 0);
+    const curApVal = u.ap || 0;
+    const curAmmoVal = u.ammo != null ? u.ammo : -1;
+    const highlightNextSquad = Boolean(curApVal <= 0 && hasOtherReadySquads);
+    const highlightEndTurn = Boolean(allSquadsSpent);
+    const isAlreadyDefending = Boolean(u.entrenched || uiState.heldUnitIds?.has?.(u.uid));
+    const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
+    const nowMsCheck = Date.now();
+    const recentSelCheck = (nowMsCheck - (uiState.lastWeaponSelectTs || 0) < 260) ? (uiState.lastWeaponSelectId || '') : '';
+    const dockSig = [
+      lang, u.uid, u.typeId, u.x, u.y, curApVal, curAmmoVal,
+      isAlreadyDefending ? 1 : 0, hasTrophy ? 1 : 0,
+      adjFpv ? adjFpv.uid : 0,
+      activePoiHere ? (activePoiHere.id || `${activePoiHere.x},${activePoiHere.y}`) : 0,
+      uiState.assaultWeaponMode || 'mg',
+      uiState.classSubMode || '',
+      uiState.streetOverwatchIds?.has?.(u.uid) ? 1 : 0,
+      uiState.spotterAimMode ? 1 : 0,
+      uiState.hoveredEnemy ? `${uiState.hoveredEnemy.uid}:${uiState.hoveredEnemy.x},${uiState.hoveredEnemy.y}` : '',
+      (state.highlights?.attack?.length || 0),
+      hasOtherAliveSquads ? 1 : 0,
+      highlightNextSquad ? 1 : 0,
+      highlightEndTurn ? 1 : 0,
+      recentSelCheck,
+      (this._dockDeltaUntil && nowMsCheck < this._dockDeltaUntil) ? this._dockDeltaCls : ''
+    ].join('|');
+    if (dockSig === this._lastDockRenderKey && !dock.classList.contains('hidden') && dock.childNodes.length > 0) {
+      return;
+    }
+    this._lastDockRenderKey = dockSig;
+
     dock.classList.remove('hidden');
     dock.dataset.unitClass = u.typeId;
     dock.innerHTML = '';
 
     // Track AP / Ammo spend & gain micro-reaction for live tactile pulse on active slot & AP bar (0 anchor drift)
     let deltaCls = '';
-    const curApVal = u.ap || 0;
-    const curAmmoVal = u.ammo != null ? u.ammo : -1;
     if (this._lastDockUnitUid === u.uid) {
       if (curApVal < this._lastDockAp || (curAmmoVal >= 0 && this._lastDockAmmo >= 0 && curAmmoVal < this._lastDockAmmo)) {
         this._dockDeltaCls = 'is-delta-spend';
@@ -5268,7 +5314,6 @@ export class UIManager {
       }
     }
 
-    const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
     if (u.typeId === 'ass') {
       const wCol = document.createElement('div');
       wCol.id = 'assault-weapon-bar';
@@ -5352,11 +5397,7 @@ export class UIManager {
         wCol.appendChild(wb);
       }
 
-      // Contextual Slot 4 — Knife vs adjacent enemy `fpv_fiber` (cheb <= 1)
-      const adjFpv = (state.units || []).find(
-        (eu) => eu && eu.alive && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
-          Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
-      ) || null;
+      // Contextual Slot 4 — Knife vs adjacent enemy `fpv_fiber` (cheb <= 1, strictly distance-based)
       if (adjFpv) {
         const knifeAvail = uAp <= 0 ? 'no_ap' : 'ready';
         const kb = document.createElement('button');
@@ -5623,6 +5664,25 @@ export class UIManager {
         });
         wCol.appendChild(sb);
       }
+      // Contextual Slot 4 — Knife vs adjacent enemy `fpv_fiber` (cheb <= 1) for Infantry (`inf`) as well
+      if (u.typeId === 'inf' && adjFpv) {
+        const knifeAvail = uAp <= 0 ? 'no_ap' : 'ready';
+        const kb = document.createElement('button');
+        kb.type = 'button';
+        kb.id = 'btn-ass-weapon-knife';
+        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}`;
+        kb.dataset.slotNum = '4';
+        kb.dataset.avail = knifeAvail;
+        kb.disabled = uAp <= 0;
+        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'ass_weapon.ready_tip');
+        kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
+        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
+        kb.addEventListener('click', () => {
+          kb.blur();
+          this.handlers.onAssaultKnifeCut?.();
+        });
+        wCol.appendChild(kb);
+      }
       dock.appendChild(wCol);
 
       if (activePoiHere) {
@@ -5663,7 +5723,7 @@ export class UIManager {
       dock.appendChild(tCol);
     }
 
-    // Prominent compact SquadCam command mini-block: «Оборона» + «Конец хода» right under the PUBG slots
+    // Prominent compact SquadCam command mini-block: «Оборона» + «След. отряд (Tab)» + «Конец хода»
     if (dock.childNodes.length > 0) {
       const cmdDiv = document.createElement('div');
       cmdDiv.className = 'ass-dock-div';
@@ -5674,8 +5734,7 @@ export class UIManager {
     cmdCol.className = 'ass-dock-cmd';
 
     const curDef = getUnitType(u.typeId);
-    const isAlreadyDefending = Boolean(u.entrenched || uiState.heldUnitIds?.has?.(u.uid));
-    const canDefendNow = Boolean(!curDef?.staticObj && !isAlreadyDefending && (u.ap || 0) > 0);
+    const canDefendNow = Boolean(!curDef?.staticObj && !isAlreadyDefending && curApVal > 0);
     const defBtn = document.createElement('button');
     defBtn.type = 'button';
     defBtn.id = 'btn-squad-dock-defend';
@@ -5691,11 +5750,20 @@ export class UIManager {
     });
     cmdCol.appendChild(defBtn);
 
-    const alivePlayerUnits = (state.units || []).filter(
-      (pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj
-    );
-    const allSquadsSpent = alivePlayerUnits.length > 0 && alivePlayerUnits.every((pu) => (pu.ap || 0) <= 0);
-    const highlightEndTurn = Boolean((u.ap || 0) <= 0 || allSquadsSpent);
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.id = 'btn-squad-dock-next';
+    nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad ? ' is-ready-next' : ''}`;
+    nextBtn.disabled = Boolean(!hasOtherAliveSquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
+    nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
+    nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
+    nextBtn.addEventListener('click', () => {
+      nextBtn.blur();
+      this.handlers.onUiClick?.();
+      this.handlers.onSquadDockNextSquad?.();
+    });
+    cmdCol.appendChild(nextBtn);
+
     const endBtn = document.createElement('button');
     endBtn.type = 'button';
     endBtn.id = 'btn-squad-dock-endturn';

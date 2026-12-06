@@ -315,31 +315,74 @@ async function main() {
       const polyOpenAss = checkPoseOnCurrentMap('ass', 2, 8, 'poly_open_ass');
       const polyGarrisonAss = checkPoseOnCurrentMap('ass', 1, 6, 'poly_garrison_ass');
       const polyInnerGarrison = checkPoseOnCurrentMap('ass', 3, 5, 'poly_inner_garrison');
+
+      // Smooth squad-switch check: switch from squad 1 (2,8) -> squad 2 (5,8) -> check 0 wall clip & 0 post-settle drift!
+      const sPoly = loop.state;
+      const r3dPoly = loop.renderer.renderer3d;
+      const pSquads = sPoly.units.filter((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+      let switchClipCount = 0;
+      let switchSmoothFrames = 0;
+      let switchPostDrift = 0;
+      if (pSquads.length >= 2) {
+        pSquads[0].x = 2; pSquads[0].y = 8;
+        pSquads[1].x = 5; pSquads[1].y = 8;
+        loop.selectUnitById(pSquads[0].uid, { noCamera: true, silent: true });
+        loop.enterSquadCam(pSquads[0].uid, { silent: true });
+        if (r3dPoly._squadCam) {
+          r3dPoly._squadCam.phase = 'active';
+          r3dPoly._squadCam.elapsedMs = 450;
+        }
+        pump(20, 45);
+        loop.selectUnitById(pSquads[1].uid, { noCamera: true, silent: true });
+        loop.enterSquadCam(pSquads[1].uid, { silent: true });
+        for (let fi = 0; fi < 14; fi++) {
+          r3dPoly._updateSquadCam(sPoly, loop.uiState, 25);
+          const telSw = r3dPoly.getSquadCamTelemetry();
+          const et = telSw.eyeTile;
+          const etType = et ? sPoly.grid[et.y]?.[et.x]?.type : null;
+          if ((etType === 'building' || etType === 'urban_block') && !(et.x === pSquads[1].x && et.y === pSquads[1].y)) {
+            switchClipCount++;
+          }
+          if ((r3dPoly._squadCam?.switchDurationMs || 0) > 0) switchSmoothFrames++;
+        }
+        pump(20, 45);
+        const tAfter = r3dPoly.getSquadCamTelemetry();
+        const eAfter = tAfter.eye.slice();
+        pump(6, 40);
+        const tAfter2 = r3dPoly.getSquadCamTelemetry();
+        switchPostDrift = +Math.hypot(tAfter2.eye[0] - eAfter[0], tAfter2.eye[1] - eAfter[1], tAfter2.eye[2] - eAfter[2]).toFixed(5);
+      }
+
       const polyLos = checkLosOnCurrentMap('ass');
 
       return {
         cam: { polyOpenAss, polyGarrisonAss, polyInnerGarrison, bakhmutOpenInf, bakhmutGarAss },
+        squadSwitch: { switchClipCount, switchSmoothFrames, switchPostDrift },
         badges: { polyLos, bakhmutMorLos }
       };
     });
 
     console.log('[SHOULDER CHECK 1 CAM]', JSON.stringify(camAndBadgeReport.cam));
+    console.log('[SHOULDER CHECK 1B SWITCH]', JSON.stringify(camAndBadgeReport.squadSwitch));
     for (const key of ['polyOpenAss', 'bakhmutOpenInf']) {
       const p = camAndBadgeReport.cam[key];
       if (
-        !(p.eyeH >= 1.55 && p.eyeH <= 1.66) ||
+        !(p.eyeH >= 1.60 && p.eyeH <= 1.74) ||
         !(p.pitchDeg > 0 && p.pitchDeg <= 12.0) ||
         p.isEyeInsideForeignBuilding ||
         p.maxHoverDrift > 0.01 ||
         p.maxYawOsc > 0.003
       ) {
-        throw new Error(`Open shoulder cam failed for ${key}: ${JSON.stringify(p)}`);
+        throw new Error(`Open action cam failed for ${key}: ${JSON.stringify(p)}`);
       }
+    }
+    if (!(camAndBadgeReport.cam.bakhmutOpenInf.eyeDist >= 3.85)) {
+      throw new Error(`Open action cam not spaced behind whole squad: ${JSON.stringify(camAndBadgeReport.cam.bakhmutOpenInf)}`);
     }
     for (const key of ['polyGarrisonAss', 'polyInnerGarrison', 'bakhmutGarAss']) {
       const p = camAndBadgeReport.cam[key];
       if (
-        !(p.eyeH >= 1.50 && p.eyeH <= 1.72) ||
+        !(p.eyeH >= 1.55 && p.eyeH <= 1.75) ||
         !(p.pitchDeg > 0 && p.pitchDeg <= 16.0) ||
         p.wallMode === 'roof_overlook' ||
         p.isEyeInsideForeignBuilding ||
@@ -348,6 +391,13 @@ async function main() {
       ) {
         throw new Error(`Garrison shoulder framing failed for ${key}: ${JSON.stringify(p)}`);
       }
+    }
+    if (
+      camAndBadgeReport.squadSwitch.switchClipCount > 0 ||
+      camAndBadgeReport.squadSwitch.switchSmoothFrames < 1 ||
+      camAndBadgeReport.squadSwitch.switchPostDrift > 0.005
+    ) {
+      throw new Error(`Smooth squad switch failed: ${JSON.stringify(camAndBadgeReport.squadSwitch)}`);
     }
 
     console.log('[SHOULDER CHECK 2 BADGES]', JSON.stringify(camAndBadgeReport.badges));
@@ -414,9 +464,11 @@ async function main() {
 
           const dock = document.getElementById('assault-weapon-dock');
           const defBtn = document.getElementById('btn-squad-dock-defend');
+          const nextBtn = document.getElementById('btn-squad-dock-next');
           const endBtn = document.getElementById('btn-squad-dock-endturn');
           const dockRect = dock?.getBoundingClientRect();
           const defRect = defBtn?.getBoundingClientRect();
+          const nextRect = nextBtn?.getBoundingClientRect();
           const endRect = endBtn?.getBoundingClientRect();
 
           const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'side-panel'];
@@ -441,11 +493,15 @@ async function main() {
             typeId,
             lang,
             dockVisible: Boolean(dock && !dock.classList.contains('hidden')),
-            defVisible: Boolean(defBtn && defRect && defRect.width >= 60 && defRect.height >= 24),
-            endVisible: Boolean(endBtn && endRect && endRect.width >= 60 && endRect.height >= 28),
+            defVisible: Boolean(defBtn && defRect && defRect.width >= 60 && defRect.height >= 22),
+            nextVisible: Boolean(nextBtn && nextRect && nextRect.width >= 60 && nextRect.height >= 24),
+            endVisible: Boolean(endBtn && endRect && endRect.width >= 60 && endRect.height >= 24),
             defText: defBtn?.textContent?.trim() || '',
+            nextText: nextBtn?.querySelector('.ass-cmd-txt')?.textContent?.trim() || '',
+            nextHk: nextBtn?.querySelector('.ass-cmd-hk')?.textContent?.trim() || '',
             endText: endBtn?.textContent?.trim() || '',
             defTruncated: Boolean(defBtn && defBtn.scrollWidth > defBtn.clientWidth + 2),
+            nextTruncated: Boolean(nextBtn && nextBtn.scrollWidth > nextBtn.clientWidth + 2),
             endTruncated: Boolean(endBtn && endBtn.scrollWidth > endBtn.clientWidth + 2),
             dockHeight: dockRect ? Math.round(dockRect.height) : 0,
             overlaps,
@@ -467,14 +523,19 @@ async function main() {
       for (const k of ['assRu', 'assEn', 'tnkRu']) {
         const c = lr[k];
         const expectedDef = c.lang === 'ru' ? 'Оборона' : 'Defend';
+        const expectedNext = c.lang === 'ru' ? 'След. отряд' : 'Next Squad';
         const expectedEnd = c.lang === 'ru' ? 'Конец хода' : 'End Turn';
         if (
           !c.dockVisible ||
           !c.defVisible ||
+          !c.nextVisible ||
           !c.endVisible ||
           c.defText !== expectedDef ||
+          c.nextText !== expectedNext ||
+          c.nextHk !== 'Tab' ||
           c.endText !== expectedEnd ||
           c.defTruncated ||
+          c.nextTruncated ||
           c.endTruncated ||
           c.overlaps.length > 0 ||
           c.clippedViewport
@@ -484,7 +545,7 @@ async function main() {
       }
     }
 
-    // ── CHECK 4: Real Mouse Click on «Оборона» & «Конец хода» + Highlight on 0 AP + Zero Space Conflict ──
+    // ── CHECK 4: Smart Next Squad vs End Turn Pulse, Real Clicks & Stable Slot 4 Knife on Rotation ──
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.evaluate(() => {
       const loop = window.__gzLoop;
@@ -496,9 +557,14 @@ async function main() {
       const s = loop.state;
       s.lang = 'ru';
       loop.ui.lang = 'ru';
-      const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
-      ass.x = 2; ass.y = 8; ass.ap = 5; ass.entrenched = false;
-      loop.uiState.heldUnitIds?.delete?.(ass.uid);
+      const playerUnits = s.units.filter((u) => u && u.alive && u.team === 'player');
+      for (const pu of playerUnits) {
+        pu.ap = 5;
+        pu.entrenched = false;
+        loop.uiState.heldUnitIds?.delete?.(pu.uid);
+      }
+      const ass = playerUnits.find((u) => u.typeId === 'ass');
+      ass.x = 2; ass.y = 8;
       loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
       loop.enterSquadCam(ass.uid, { silent: true });
       if (loop.renderer.renderer3d._squadCam) {
@@ -508,7 +574,8 @@ async function main() {
       loop.ui.updateHud(s, loop.uiState);
     });
 
-    // Verify real hit-testing via elementFromPoint + dispatch real browser mouse click at button center
+    // 4A. Click Defend -> active squad has 0 AP while OTHER squads still have AP > 0:
+    //     «След. отряд (Tab)» MUST pulse (.is-ready-next), «Конец хода» MUST NOT pulse (.is-ready-endturn === false)!
     const defHit = await page.evaluate(() => {
       const btn = document.getElementById('btn-squad-dock-defend');
       const rc = btn.getBoundingClientRect();
@@ -529,28 +596,142 @@ async function main() {
         loop.ui.updateHud(s, loop.uiState);
       }
       const defBtn = document.getElementById('btn-squad-dock-defend');
+      const nextBtn = document.getElementById('btn-squad-dock-next');
       const endBtn = document.getElementById('btn-squad-dock-endturn');
       return {
+        uidBeforeNext: ass.uid,
         entrenched: Boolean(ass.entrenched),
         apAfterDefend: ass.ap,
         defBtnActive: Boolean(defBtn?.classList.contains('is-active')),
         defBtnDisabled: Boolean(defBtn?.disabled),
-        endBtnHighlighted: Boolean(endBtn?.classList.contains('is-ready-endturn')),
+        nextBtnPulsing: Boolean(nextBtn?.classList.contains('is-ready-next')),
+        endBtnPulsingWhenOthersHaveAp: Boolean(endBtn?.classList.contains('is-ready-endturn')),
         activeElementId: document.activeElement?.id || ''
       };
     });
-    console.log('[SHOULDER CHECK 4 DEFEND]', JSON.stringify(afterDefend));
+    console.log('[SHOULDER CHECK 4A DEFEND_SMART_PULSE]', JSON.stringify(afterDefend));
     if (
       !afterDefend.entrenched ||
       afterDefend.apAfterDefend !== 0 ||
       !afterDefend.defBtnActive ||
       !afterDefend.defBtnDisabled ||
-      !afterDefend.endBtnHighlighted ||
+      !afterDefend.nextBtnPulsing ||
+      afterDefend.endBtnPulsingWhenOthersHaveAp ||
       afterDefend.activeElementId === 'btn-squad-dock-defend'
     ) {
-      throw new Error(`Defend button click failed: ${JSON.stringify(afterDefend)}`);
+      throw new Error(`Smart pulse after Defend failed: ${JSON.stringify(afterDefend)}`);
     }
 
+    // 4B. Click «След. отряд (Tab)» -> must switch to another squad with AP > 0 and blur()!
+    const nextHit = await page.evaluate(() => {
+      const btn = document.getElementById('btn-squad-dock-next');
+      const rc = btn.getBoundingClientRect();
+      const cx = rc.left + rc.width * 0.5;
+      const cy = rc.top + rc.height * 0.5;
+      const hitEl = document.elementFromPoint(cx, cy);
+      return { cx, cy, hitOk: Boolean(hitEl && (hitEl === btn || btn.contains(hitEl))) };
+    });
+    if (!nextHit.hitOk) throw new Error(`Next Squad button blocked: ${JSON.stringify(nextHit)}`);
+    await page.mouse.click(nextHit.cx, nextHit.cy);
+    const afterNextClick = await page.evaluate((prevUid) => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const cur = s.units.find((u) => u && u.uid === s.selectedUnitId);
+      return {
+        switchedToDifferentSquad: Boolean(cur && cur.uid !== prevUid),
+        newSquadAp: cur ? cur.ap : -1,
+        activeElementId: document.activeElement?.id || ''
+      };
+    }, afterDefend.uidBeforeNext);
+    console.log('[SHOULDER CHECK 4B NEXT_SQUAD_CLICK]', JSON.stringify(afterNextClick));
+    if (
+      !afterNextClick.switchedToDifferentSquad ||
+      !(afterNextClick.newSquadAp > 0) ||
+      afterNextClick.activeElementId === 'btn-squad-dock-next'
+    ) {
+      throw new Error(`Next Squad click failed: ${JSON.stringify(afterNextClick)}`);
+    }
+
+    // 4C. Exhaust ALL player squads -> NOW «Конец хода» MUST pulse (.is-ready-endturn) and «След. отряд» MUST NOT pulse!
+    const allSpentState = await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      for (const pu of s.units) {
+        if (pu && pu.alive && pu.team === 'player') pu.ap = 0;
+      }
+      const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+      loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+      loop.enterSquadCam(ass.uid, { silent: true });
+      loop.ui.updateHud(s, loop.uiState);
+      const nextBtn = document.getElementById('btn-squad-dock-next');
+      const endBtn = document.getElementById('btn-squad-dock-endturn');
+      return {
+        nextBtnPulsingWhenAllSpent: Boolean(nextBtn?.classList.contains('is-ready-next')),
+        endBtnPulsingWhenAllSpent: Boolean(endBtn?.classList.contains('is-ready-endturn'))
+      };
+    });
+    console.log('[SHOULDER CHECK 4C ALL_SPENT_PULSE]', JSON.stringify(allSpentState));
+    if (allSpentState.nextBtnPulsingWhenAllSpent || !allSpentState.endBtnPulsingWhenAllSpent) {
+      throw new Error(`All-spent pulse check failed: ${JSON.stringify(allSpentState)}`);
+    }
+
+    // 4D. Contextual Slot 4 «Нож» stability across 8 model yaw rotations, Q/E/RMB camera orbit & RMB contextmenu!
+    const knifeReport = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const { UnitManager } = await import('./src/core/units.js');
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+      ass.x = 11; ass.y = 7; ass.ap = 4; ass.entrenched = false;
+      let fpv = s.units.find((e) => e && e.alive && e.team === 'enemy' && e.typeId === 'fpv_fiber');
+      if (!fpv) {
+        fpv = UnitManager.createUnit(s, 'fpv_fiber', 'enemy', 12, 7);
+        s.units.push(fpv);
+      } else {
+        fpv.x = 12; fpv.y = 7;
+      }
+      loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
+      loop.enterSquadCam(ass.uid, { silent: true });
+      if (r3d._squadCam) {
+        r3d._squadCam.phase = 'active';
+        r3d._squadCam.elapsedMs = 450;
+      }
+      loop.ui.updateHud(s, loop.uiState);
+
+      const yaws = [0, 0.785, 1.57, 2.356, Math.PI, -2.356, -1.57, -0.785];
+      let visibleAcrossAll8Yaws = true;
+      for (const yw of yaws) {
+        r3d._unitFacingYaw?.set?.(ass.uid, yw);
+        loop.renderer.orbit3D(0.45, 0);
+        r3d._updateSquadCam(s, loop.uiState, 40);
+        loop.ui.updateHud(s, loop.uiState);
+        const kb = document.getElementById('btn-ass-weapon-knife');
+        if (!kb || kb.dataset.avail !== 'ready') {
+          visibleAcrossAll8Yaws = false;
+          break;
+        }
+      }
+      // Dispatch contextmenu (RMB tap) on canvas while in SquadCam -> must NOT clear selection or hide Knife!
+      const cv = document.getElementById('game-canvas') || document.querySelector('#cv-wrap canvas');
+      cv?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+      loop.ui.updateHud(s, loop.uiState);
+      const knifeAfterRmb = Boolean(document.getElementById('btn-ass-weapon-knife'));
+
+      // Move fpv_fiber out of reach (cheb = 2) -> Knife must cleanly disappear
+      fpv.x = 13; fpv.y = 7;
+      loop.ui.updateHud(s, loop.uiState);
+      const knifeGoneAtDist2 = !document.getElementById('btn-ass-weapon-knife');
+
+      // Restore fpv_fiber back to (12, 7)
+      fpv.x = 12; fpv.y = 7;
+      return { visibleAcrossAll8Yaws, knifeAfterRmb, knifeGoneAtDist2 };
+    });
+    console.log('[SHOULDER CHECK 4D KNIFE_STABILITY]', JSON.stringify(knifeReport));
+    if (!knifeReport.visibleAcrossAll8Yaws || !knifeReport.knifeAfterRmb || !knifeReport.knifeGoneAtDist2) {
+      throw new Error(`Knife slot stability failed: ${JSON.stringify(knifeReport)}`);
+    }
+
+    // 4E. Click «Конец хода» -> turn advances cleanly!
     const endHit = await page.evaluate(() => {
       const btn = document.getElementById('btn-squad-dock-endturn');
       const rc = btn.getBoundingClientRect();
@@ -574,7 +755,7 @@ async function main() {
       turn: window.__gzLoop.state.turn,
       activeElementId: document.activeElement?.id || ''
     }));
-    console.log('[SHOULDER CHECK 4 END_TURN]', JSON.stringify({ turnBefore, ...turnAfter }));
+    console.log('[SHOULDER CHECK 4E END_TURN]', JSON.stringify({ turnBefore, ...turnAfter }));
     if (turnAfter.turn <= turnBefore || turnAfter.activeElementId === 'btn-squad-dock-endturn') {
       throw new Error(`End Turn button click failed: ${JSON.stringify({ turnBefore, ...turnAfter })}`);
     }
