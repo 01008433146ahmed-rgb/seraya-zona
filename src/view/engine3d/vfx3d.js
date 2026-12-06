@@ -373,7 +373,7 @@ export class VfxSystem3D {
     this._trackDecalCursor = (this._trackDecalCursor + 1) % pool.length;
     slot.active = true;
     slot.x = x;
-    slot.y = y + (onRoad ? 0.093 : 0.038);
+    slot.y = y + (onRoad ? 0.099 : 0.038);
     slot.z = z;
     slot.cosY = Math.cos(yaw || 0);
     slot.sinY = Math.sin(yaw || 0);
