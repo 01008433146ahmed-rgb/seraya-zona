@@ -106,7 +106,9 @@ const ASSAULT_SVG = Object.freeze({
   entrench: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h38"/><path d="M11 17l4-8h18l4 8"/><path d="M19 13h10"/><path d="M24 4v5"/></svg>',
   overwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2.5"/></svg>',
   spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
-  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  defend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.4 7.8-8 9-4.6-1.2-8-4.4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>',
+  endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>'
 });
 import {
   GLOSSARY_TERM_IDS,
@@ -5221,7 +5223,7 @@ export class UIManager {
         u.typeId === 'fpv' ||
         u.typeId === 'fpv_fiber')
     );
-    if (!canShow || (!isClassPubgUnit && !activePoiHere)) {
+    if (!canShow) {
       dock.classList.add('hidden');
       dock.innerHTML = '';
       return;
@@ -5286,14 +5288,14 @@ export class UIManager {
         const eu = getUnitAt(state, ac.x, ac.y);
         if (!eu || !eu.alive || eu.team === u.team) continue;
         const cheb = Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y));
-        if (strictLos && cheb > 1 && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
+        if (strictLos && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
         visibleEnemiesInAttack.push({ eu, cheb });
       }
       const hovEn = uiState.hoveredEnemy && uiState.hoveredEnemy.alive && uiState.hoveredEnemy.team !== u.team
         ? uiState.hoveredEnemy
         : null;
       const hovCheb = hovEn ? Math.max(Math.abs(hovEn.x - u.x), Math.abs(hovEn.y - u.y)) : null;
-      const hovHasLos = Boolean(hovEn && (!strictLos || hovCheb <= 1 || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
+      const hovHasLos = Boolean(hovEn && (!strictLos || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
       const nowMs = Date.now();
       const recentSelId = (nowMs - (uiState.lastWeaponSelectTs || 0) < 260) ? uiState.lastWeaponSelectId : null;
 
@@ -5392,6 +5394,7 @@ export class UIManager {
       owBtn.setAttribute('title', t(lang, 'ass_tact.overwatch_tip'));
       owBtn.innerHTML = `${ASSAULT_SVG.overwatch}<span>${t(lang, 'ass_tact.overwatch_short')}</span>`;
       owBtn.addEventListener('click', () => {
+        owBtn.blur();
         this.handlers.onAssaultOverwatch?.();
       });
       tCol.appendChild(owBtn);
@@ -5406,6 +5409,7 @@ export class UIManager {
       spotBtn.setAttribute('title', t(lang, 'ass_tact.spotter_tip'));
       spotBtn.innerHTML = `${ASSAULT_SVG.spotter}<span>${t(lang, 'ass_tact.spotter_short')}</span>`;
       spotBtn.addEventListener('click', () => {
+        spotBtn.blur();
         this.handlers.onToggleAssaultSpotter?.();
       });
       tCol.appendChild(spotBtn);
@@ -5419,6 +5423,7 @@ export class UIManager {
         searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
         searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
         searchBtn.addEventListener('click', () => {
+          searchBtn.blur();
           this.handlers.onSearchPoi?.();
         });
         tCol.appendChild(searchBtn);
@@ -5447,14 +5452,14 @@ export class UIManager {
         const eu = getUnitAt(state, ac.x, ac.y);
         if (!eu || !eu.alive || eu.team === u.team) continue;
         const cheb = Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y));
-        if (strictLos && u.typeId !== 'fpv' && u.typeId !== 'fpv_fiber' && cheb > 1 && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
+        if (strictLos && u.typeId !== 'fpv' && u.typeId !== 'fpv_fiber' && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
         visibleEnemies.push({ eu, cheb });
       }
       const hovEn = uiState.hoveredEnemy && uiState.hoveredEnemy.alive && uiState.hoveredEnemy.team !== u.team
         ? uiState.hoveredEnemy
         : null;
       const hovCheb = hovEn ? Math.max(Math.abs(hovEn.x - u.x), Math.abs(hovEn.y - u.y)) : null;
-      const hovHasLos = Boolean(hovEn && (!strictLos || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || hovCheb <= 1 || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
+      const hovHasLos = Boolean(hovEn && (!strictLos || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
       const nowMs = Date.now();
       const recentSelId = (nowMs - (uiState.lastWeaponSelectTs || 0) < 260) ? uiState.lastWeaponSelectId : null;
 
@@ -5651,11 +5656,60 @@ export class UIManager {
       searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
       searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search')}</span>`;
       searchBtn.addEventListener('click', () => {
+        searchBtn.blur();
         this.handlers.onSearchPoi?.();
       });
       tCol.appendChild(searchBtn);
       dock.appendChild(tCol);
     }
+
+    // Prominent compact SquadCam command mini-block: «Оборона» + «Конец хода» right under the PUBG slots
+    if (dock.childNodes.length > 0) {
+      const cmdDiv = document.createElement('div');
+      cmdDiv.className = 'ass-dock-div';
+      dock.appendChild(cmdDiv);
+    }
+    const cmdCol = document.createElement('div');
+    cmdCol.id = 'squad-dock-cmd';
+    cmdCol.className = 'ass-dock-cmd';
+
+    const curDef = getUnitType(u.typeId);
+    const isAlreadyDefending = Boolean(u.entrenched || uiState.heldUnitIds?.has?.(u.uid));
+    const canDefendNow = Boolean(!curDef?.staticObj && !isAlreadyDefending && (u.ap || 0) > 0);
+    const defBtn = document.createElement('button');
+    defBtn.type = 'button';
+    defBtn.id = 'btn-squad-dock-defend';
+    defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
+    defBtn.disabled = !canDefendNow;
+    defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
+    defBtn.setAttribute('title', t(lang, 'squad_dock.defend_tip'));
+    defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
+    defBtn.addEventListener('click', () => {
+      defBtn.blur();
+      this.handlers.onUiClick?.();
+      this.handlers.onSquadDockDefend?.();
+    });
+    cmdCol.appendChild(defBtn);
+
+    const alivePlayerUnits = (state.units || []).filter(
+      (pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj
+    );
+    const allSquadsSpent = alivePlayerUnits.length > 0 && alivePlayerUnits.every((pu) => (pu.ap || 0) <= 0);
+    const highlightEndTurn = Boolean((u.ap || 0) <= 0 || allSquadsSpent);
+    const endBtn = document.createElement('button');
+    endBtn.type = 'button';
+    endBtn.id = 'btn-squad-dock-endturn';
+    endBtn.className = `ass-dock-cmd-btn ass-cmd-endturn${highlightEndTurn ? ' is-ready-endturn' : ''}`;
+    endBtn.disabled = Boolean(uiState.aiRunning || state.activeTeam !== 'player' || state.over);
+    endBtn.setAttribute('title', t(lang, 'squad_dock.end_turn_tip'));
+    endBtn.innerHTML = `${ASSAULT_SVG.endTurn}<span>${t(lang, 'squad_dock.end_turn')}</span>`;
+    endBtn.addEventListener('click', () => {
+      endBtn.blur();
+      this.handlers.onUiClick?.();
+      this.handlers.onSquadDockEndTurn?.();
+    });
+    cmdCol.appendChild(endBtn);
+    dock.appendChild(cmdCol);
   }
 
   hideCombatPreview() {

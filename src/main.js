@@ -473,6 +473,8 @@ export class GameLoop {
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
       onSearchPoi: () => this.searchCurrentPoi(),
+      onSquadDockDefend: () => this.holdCurrentUnitPosition(),
+      onSquadDockEndTurn: () => this.endPlayerTurn(),
       onResetCam3D: () => {
         this.exitSquadCam(true, { manual: true });
         this.uiState.tilt3dPreset = 'std';

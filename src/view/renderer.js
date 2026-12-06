@@ -5822,18 +5822,21 @@ export class Renderer {
       }
     }
 
+    const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+    const squadCamUid = isSquadCamNow ? (this.renderer3d?.getSquadCamTelemetry?.()?.unitId ?? null) : null;
+    const squadObserver = (sel && sel.alive && sel.team === 'player')
+      ? sel
+      : (squadCamUid != null ? getUnitById(state, squadCamUid) : null);
     const strictSquadLos = Boolean(
-      (this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive || uiState?.inLabyrinthQuarter) &&
-      sel &&
-      sel.alive &&
-      sel.team === 'player' &&
-      !revealAll &&
-      (state.scenarioId === 'bakhmut_polygon' || !['mor', 'mortar', 'mrl', 'art'].includes(sel.typeId))
+      (isSquadCamNow || uiState?.inLabyrinthQuarter) &&
+      squadObserver &&
+      squadObserver.alive &&
+      squadObserver.team === 'player' &&
+      !revealAll
     );
     const hasDirectSquadLos = (enemy) => {
-      if (!strictSquadLos || !enemy || !sel) return true;
-      if (Math.max(Math.abs(enemy.x - sel.x), Math.abs(enemy.y - sel.y)) <= 1) return true;
-      return hasLos(state, sel.x, sel.y, enemy.x, enemy.y);
+      if (!strictSquadLos || !enemy || !squadObserver) return true;
+      return hasLos(state, squadObserver.x, squadObserver.y, enemy.x, enemy.y);
     };
     markerStats.losHiddenEnemies = 0;
 

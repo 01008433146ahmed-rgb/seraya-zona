@@ -152,8 +152,8 @@ try {
     };
 
     const classSpecs = [
-      { typeId: 'ass', minH: 1.95, maxH: 2.35, minSlots: 3 },
-      { typeId: 'inf', minH: 1.95, maxH: 2.35, minSlots: 3 },
+      { typeId: 'ass', minH: 1.50, maxH: 1.72, minSlots: 3 },
+      { typeId: 'inf', minH: 1.50, maxH: 1.72, minSlots: 3 },
       { typeId: 'apc', minH: 2.20, maxH: 2.55, minSlots: 4 },
       { typeId: 'tnk', minH: 2.40, maxH: 2.75, minSlots: 4 },
       { typeId: 'fpv', minH: 1.95, maxH: 2.35, minSlots: 3 },

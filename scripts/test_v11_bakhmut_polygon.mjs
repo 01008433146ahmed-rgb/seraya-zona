@@ -342,7 +342,7 @@ try {
     !labyrinthAndAtmo.diveShakeSettled ||
     !labyrinthAndAtmo.diveSfxTriggered ||
     !(labyrinthAndAtmo.diveSfxDurSec >= 0.8 && labyrinthAndAtmo.diveSfxDurSec <= 1.2) ||
-    !(labyrinthAndAtmo.eyeHeightIn >= 1.75 && labyrinthAndAtmo.eyeHeightIn <= 2.30) ||
+    !(labyrinthAndAtmo.eyeHeightIn >= 1.50 && labyrinthAndAtmo.eyeHeightIn <= 1.72) ||
     !(labyrinthAndAtmo.pitchDegIn > 0 && labyrinthAndAtmo.pitchDegIn <= 16.5) ||
     labyrinthAndAtmo.hoverEyeDrift > 0.05 ||
     labyrinthAndAtmo.polyHoverFireArcs !== 0 ||
@@ -351,7 +351,7 @@ try {
     labyrinthAndAtmo.losHiddenEnemiesCount < 1 ||
     !(labyrinthAndAtmo.visibleEnemyBadgesInQuarter < labyrinthAndAtmo.totalAliveEnemies) ||
     !labyrinthAndAtmo.activeAfterStep2 ||
-    !(labyrinthAndAtmo.eyeHeightAfterStep2 >= 1.75 && labyrinthAndAtmo.eyeHeightAfterStep2 <= 2.30) ||
+    !(labyrinthAndAtmo.eyeHeightAfterStep2 >= 1.50 && labyrinthAndAtmo.eyeHeightAfterStep2 <= 1.72) ||
     labyrinthAndAtmo.isEyeInsideForeignBuilding ||
     !(labyrinthAndAtmo.fogStartIn > 0 && labyrinthAndAtmo.fogStartIn < 10) ||
     !(labyrinthAndAtmo.fogEndIn > 12 && labyrinthAndAtmo.fogEndIn < 26) ||
