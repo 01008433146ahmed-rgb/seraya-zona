@@ -5919,6 +5919,17 @@ export class GameLoop {
     const prevSelId = this.state?.selectedUnitId ?? null;
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
+    // Clear transient hover/range/threat overlays on unit switch so no parasitic orange highlight lingers!
+    if (u && u.uid !== prevSelId) {
+      this.uiState.hoverAttackRangeGrid = null;
+      this.uiState.hoverFireLine = null;
+      this.uiState.hoverIncomingFireFan = null;
+      this.uiState.hoverOverwatchThreats = null;
+      this.uiState.coverMagnetTile = null;
+      this.uiState.hoverBlockedTile = null;
+      this.uiState.hoverSwapTarget = null;
+      this.uiState.hoverSwapRefusal = null;
+    }
     if (u && (u.uid !== prevSelId || u.typeId !== 'ass')) {
       this.uiState.assaultWeaponMode = 'mg';
       if (u.uid !== prevSelId) this.uiState.classSubMode = null;
@@ -5980,38 +5991,44 @@ export class GameLoop {
       this._tabVisitedThisTurn.add(this.state.selectedUnitId);
     }
 
-    // In Bakhmut Polygon demo, when inside SquadCam with 2+ assault squads inside the quarter,
-    // Tab prefers another ready (ap > 0) inside-quarter squad; if all inside squads spent AP,
-    // fall through so Tab reaches ready outer-edge squads instead of bouncing between 0-AP squads!
-    if (isBakhmutPolygonScenario(this.state) && this.isSquadCamActive()) {
-      const allPolyAlive = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
-      const inQuarter = allPolyAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
-      const inQuarterOtherReady = inQuarter.filter((u) => u.uid !== this.state.selectedUnitId && (u.ap || 0) > 0);
-      const anyOuterReady = allPolyAlive.some(
-        (u) => u.uid !== this.state.selectedUnitId && (u.ap || 0) > 0 && !isInsidePolygonQuarter(this.state, u.x, u.y)
-      );
-      if (inQuarterOtherReady.length > 0) {
-        const curIdx = inQuarter.findIndex((u) => u.uid === this.state.selectedUnitId);
-        let next = null;
-        for (let k = 1; k < inQuarter.length; k++) {
-          const cand = inQuarter[(curIdx + k + inQuarter.length) % inQuarter.length];
-          if (cand && cand.uid !== this.state.selectedUnitId && (cand.ap || 0) > 0) {
-            next = cand;
-            break;
+    // Build complete deterministic list of ALL alive non-static squads with available AP > 0
+    // so NO ready squad (fresh OR partially moved, inside OR outside quarter) is ever skipped!
+    const allMobileAlive = getAliveUnits(this.state, 'player').filter(
+      (u) => u && u.alive && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
+    );
+    const allReadyWithAp = allMobileAlive.filter((u) => (u.ap || 0) > 0);
+    const combatReadyWithAp = allReadyWithAp.filter((u) => u.typeId !== 'supply_truck');
+    const readyMasterPool = combatReadyWithAp.length > 0 ? combatReadyWithAp : allReadyWithAp;
+
+    // In Bakhmut Polygon demo, when inside SquadCam, visit ALL ready squads (prioritizing inside-quarter first,
+    // then remaining ready squads so NONE are skipped; if all spent AP, cycle alive quarter squads cleanly).
+    if (isBakhmutPolygonScenario(this.state)) {
+      const inQuarter = allMobileAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
+      const inQuarterReady = inQuarter.filter((u) => (u.ap || 0) > 0);
+      const outerReady = readyMasterPool.filter((u) => !isInsidePolygonQuarter(this.state, u.x, u.y));
+      const orderedPolyPool = readyMasterPool.length > 0
+        ? (this.isSquadCamActive() ? [...inQuarterReady, ...outerReady] : [...readyMasterPool])
+        : (this.isSquadCamActive() && inQuarter.length > 1 ? inQuarter : allMobileAlive);
+      if (orderedPolyPool.length > 0) {
+        const curUid = this.state.selectedUnitId;
+        let next = orderedPolyPool.find((u) => u.uid !== curUid && !this._tabVisitedThisTurn.has(u.uid));
+        if (!next) {
+          this._tabVisitedThisTurn.clear();
+          if (curUid != null) this._tabVisitedThisTurn.add(curUid);
+          const curIdx = orderedPolyPool.findIndex((u) => u.uid === curUid);
+          if (curIdx >= 0 && orderedPolyPool.length > 1) {
+            next = orderedPolyPool[(curIdx + 1) % orderedPolyPool.length];
+          } else {
+            next = orderedPolyPool.find((u) => u.uid !== curUid) || orderedPolyPool[0];
           }
         }
         if (next) {
           this._tabVisitedThisTurn.add(next.uid);
           this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-          this.ui.updateHud(this.state, this.uiState);
-          return;
-        }
-      } else if (inQuarter.length > 1 && !anyOuterReady) {
-        const curIdx = inQuarter.findIndex((u) => u.uid === this.state.selectedUnitId);
-        const next = inQuarter[(curIdx + 1 + inQuarter.length) % inQuarter.length];
-        if (next && next.uid !== this.state.selectedUnitId) {
-          this._tabVisitedThisTurn.add(next.uid);
-          this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
+          if (!this.isSquadCamActive()) {
+            this.panToUnitWithRadius(next, [], false, { forceCenter: true });
+            this._applyUnitCameraDistance(next);
+          }
           this.ui.updateHud(this.state, this.uiState);
           return;
         }
@@ -6030,6 +6047,13 @@ export class GameLoop {
             seen.add(pool[j].uid);
             orderedAll.push(pool[j]);
           }
+        }
+      }
+      // Append any remaining alive squads with AP > 0 not yet in orderedAll so none are ever skipped!
+      for (let i = 0; i < readyMasterPool.length; i++) {
+        if (!seen.has(readyMasterPool[i].uid)) {
+          seen.add(readyMasterPool[i].uid);
+          orderedAll.push(readyMasterPool[i]);
         }
       }
       if (!orderedAll.length) return;
@@ -6061,25 +6085,32 @@ export class GameLoop {
       return;
     }
 
+    // Standard mode: combine primary + cleanup + every alive ready squad with AP > 0 so partially-moved squads
+    // are NEVER skipped while fresh squads exist!
     const primary = this._getPrimaryPlayerSquads(this.state);
-    let ready = primary.length > 0 ? primary : this._getCleanupPlayerSquads(this.state);
-    // In Bakhmut Polygon demo, Tab ALWAYS cycles smoothly between assault squads (even if one spent its AP),
-    // prioritizing squads currently inside the quarter when in SquadCam!
-    if (isBakhmutPolygonScenario(this.state)) {
-      const polyAlive = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
-      const inQuarter = polyAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
-      if (this.isSquadCamActive() && inQuarter.length > 1) {
-        ready = inQuarter;
-      } else if (ready.length <= 1 && polyAlive.length > 1) {
-        ready = polyAlive;
+    const cleanup = this._getCleanupPlayerSquads(this.state);
+    const seenStd = new Set();
+    const ready = [];
+    for (const grp of [primary, cleanup, readyMasterPool]) {
+      for (let i = 0; i < grp.length; i++) {
+        const u = grp[i];
+        if (u && u.alive && !seenStd.has(u.uid)) {
+          seenStd.add(u.uid);
+          ready.push(u);
+        }
       }
     }
     if (!ready.length) return;
-    const next = pickNextPrioritySquad(this.state, ready, this.state.selectedUnitId, this._tabVisitedThisTurn);
-    if (!next) return;
-    if (this._tabVisitedThisTurn.size >= ready.length) {
+    const curUid = this.state.selectedUnitId;
+    let next = ready.find((u) => u.uid !== curUid && !this._tabVisitedThisTurn.has(u.uid));
+    if (!next) {
       this._tabVisitedThisTurn.clear();
+      if (curUid != null) this._tabVisitedThisTurn.add(curUid);
+      next = pickNextPrioritySquad(this.state, ready, curUid, this._tabVisitedThisTurn)
+        || ready.find((u) => u.uid !== curUid)
+        || ready[0];
     }
+    if (!next) return;
     this._tabVisitedThisTurn.add(next.uid);
     this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
     if (!this.isSquadCamActive()) {

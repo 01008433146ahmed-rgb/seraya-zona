@@ -2838,6 +2838,20 @@ export class Renderer3D {
     const u = pickUnit(unitId);
     if (!u) return false;
 
+    // If entering/switching to a squad stationed inside a building, immediately snap that building's cutaway open
+    // so the squad is 100% visible on frame 0 (zero hidden-behind-wall frames on squad switch!).
+    const uCurTile = state.grid?.[u.y]?.[u.x];
+    if (uCurTile && (uCurTile.type === 'building' || uCurTile.type === 'urban_block')) {
+      const bRecSelf = this._buildingCutMap?.get?.(`${u.x},${u.y}`);
+      if (bRecSelf) {
+        bRecSelf.wantCut = true;
+        bRecSelf.currentCut = 1.0;
+        bRecSelf.currentHeight = BUILDING_CUTAWAY_HEIGHT;
+      }
+    }
+    // Invalidate overlay signature so SquadCam immediately switches to clean dark-asphalt overlays (0 stale overview rings!)
+    this._overlaySig = '';
+
     const cam = this.camera;
     const isNewOrSwitchedUnit = !this._squadCam || this._squadCam.unitId !== u.uid || this._squadCam.phase === 'exiting';
     let initYaw = this._getSquadCamUnitYaw(state, u, uiState);
@@ -3179,6 +3193,7 @@ export class Renderer3D {
 
   _restoreSavedTacticalCamera(saved) {
     if (!saved || !this.camera) return;
+    this._overlaySig = '';
     const cam = this.camera;
     // Preserve player mouse-wheel zoom applied during the 300ms SquadCam exit transition (zero zoom snap-back!)
     const userZoomedDuringExit =
@@ -3908,6 +3923,9 @@ export class Renderer3D {
       floatingObjectsCount: this._lastFloatingObjectsCount || 0,
       strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
       selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
+      activeSquadRenderedNodes: this._lastRenderedUnitMeta?.get?.(sc.unitId)?.nodes ?? 0,
+      squadCamOrangeGridDraws: this._lastSquadCamOrangeGridDraws || 0,
+      squadCamAsphaltHoverCount: this._lastSquadCamAsphaltHoverCount || 0,
       flinchAnimCount: this._flinchAnimCount || 0,
       coverSpallCount: this._coverSpallCount || 0
     };
@@ -7250,7 +7268,8 @@ export class Renderer3D {
         }
       }
     }
-    const sig = `${state.scenarioId || ''}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const inSqCamOv = this.isSquadCamActive();
+    const sig = `${state.scenarioId || ''}:${inSqCamOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -7320,7 +7339,7 @@ export class Renderer3D {
     }
 
     // Clean ground-level perimeter contour builder (terrain-conforming, 0 gaps on steppe hills/roads, depthTest: true!)
-    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true, thick = 0.062) => {
+    const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true, thick = 0.062, edgeAlpha = 0.88) => {
       if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
       const tileSet = new Set();
       for (let i = 0; i < tilesList.length; i++) {
@@ -7354,7 +7373,7 @@ export class Renderer3D {
             [bx - px, yB0, bz - pz],
             col,
             0,
-            0.88
+            edgeAlpha
           );
         }
       };
@@ -7457,6 +7476,22 @@ export class Renderer3D {
           const [hwx, hwy, hwz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
           groundBatch.appendBuilder(buildTileOverlayQuad(hwx, hwy + 0.016, hwz, S * 0.88, [0.22, 0.94, 0.82], 0, 0.18, 0.94));
         }
+      } else if (inSqCamOv) {
+        // In SquadCam: ZERO bright yellow/green grid across dark asphalt — ONLY a barely-visible muted desaturated
+        // outer perimeter whisper of reachable tiles, while section 6 draws the single crisp highlight under the hovered cell!
+        const reachPts = [];
+        for (let i = 0; i < mv.length; i++) {
+          const m = mv[i];
+          if (!m || m.smartTier === 'forbidden') continue;
+          const occUnit = getUnitAt(state, m.x, m.y);
+          if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
+          reachPts.push(m);
+          stepGridTileCount++;
+        }
+        if (reachPts.length > 0) {
+          if (sel && sel.alive) reachPts.push({ x: sel.x, y: sel.y });
+          appendTileSetPerimeter(groundBatch, reachPts, [0.34, 0.44, 0.44], 0.014, true, 0.028, 0.22);
+        }
       } else {
         for (let i = 0; i < mv.length; i++) {
           const m = mv[i];
@@ -7485,59 +7520,45 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // In SquadCam: ZERO boardgame grid on non-hovered tiles — crisp tactical contour strictly under hovered tile!
-            const inSqSoft = this.isSquadCamActive();
-            if (!inSqSoft || isHovThis) {
-              const covCol = isHovThis
-                ? [0.42, 0.95, 0.72]
-                : isSteppeMap
-                  ? [0.22, 0.88, 0.56]
-                  : [0.24, 0.78, 0.58];
-              groundBatch.appendBuilder(
-                buildTileOverlayQuad(
-                  wx,
-                  wy + (isHovThis ? 0.011 : 0.006),
-                  wz,
-                  tileSpan,
-                  covCol,
-                  0,
-                  isHovThis ? (inSqSoft ? 0.11 : 0.16) : 0.088,
-                  isHovThis ? (inSqSoft ? 0.72 : 0.84) : 0.38,
-                  sampleOverlayYHigh,
-                  isHovThis ? (inSqSoft ? 0.058 : 0.078) : 0.056
-                )
-              );
-              if (isHovThis && inSqSoft && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
-                // Soft elevated threshold accent so hovered garrison doorway breathes naturally at 1.66m eye level
-                groundBatch.appendBuilder(
-                  buildTileOverlayQuad(wx, wy + 0.032, wz, S * 0.80, [0.54, 0.96, 0.76], 0, 0.050, 0.64, sampleOverlayYHigh, 0.050)
-                );
-              }
-            }
+            const covCol = isHovThis
+              ? [0.42, 0.95, 0.72]
+              : isSteppeMap
+                ? [0.22, 0.88, 0.56]
+                : [0.24, 0.78, 0.58];
+            groundBatch.appendBuilder(
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.011 : 0.006),
+                wz,
+                tileSpan,
+                covCol,
+                0,
+                isHovThis ? 0.16 : 0.088,
+                isHovThis ? 0.84 : 0.38,
+                sampleOverlayYHigh,
+                isHovThis ? 0.078 : 0.056
+              )
+            );
           } else {
-            // In SquadCam: ZERO boardgame grid on non-hovered street tiles — delicate highlight strictly under hovered tile!
-            const inSqSoft = this.isSquadCamActive();
-            if (!inSqSoft || isHovThis) {
-              const openCol = isHovThis
-                ? [0.38, 0.92, 0.82]
-                : isSteppeMap
-                  ? [0.16, 0.82, 0.70]
-                  : [0.20, 0.76, 0.64];
-              groundBatch.appendBuilder(
-                buildTileOverlayQuad(
-                  wx,
-                  wy + (isHovThis ? 0.010 : 0.005),
-                  wz,
-                  tileSpan,
-                  openCol,
-                  0,
-                  isHovThis ? (inSqSoft ? 0.10 : 0.15) : 0.070,
-                  isHovThis ? (inSqSoft ? 0.68 : 0.80) : 0.32,
-                  sampleOverlayYHigh,
-                  isHovThis ? (inSqSoft ? 0.054 : 0.074) : 0.052
-                )
-              );
-            }
+            const openCol = isHovThis
+              ? [0.38, 0.92, 0.82]
+              : isSteppeMap
+                ? [0.16, 0.82, 0.70]
+                : [0.20, 0.76, 0.64];
+            groundBatch.appendBuilder(
+              buildTileOverlayQuad(
+                wx,
+                wy + (isHovThis ? 0.010 : 0.005),
+                wz,
+                tileSpan,
+                openCol,
+                0,
+                isHovThis ? 0.15 : 0.070,
+                isHovThis ? 0.80 : 0.32,
+                sampleOverlayYHigh,
+                isHovThis ? 0.074 : 0.052
+              )
+            );
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
@@ -7546,8 +7567,8 @@ export class Renderer3D {
       }
     }
 
-    // 1b. Saturated emerald cover-magnet highlight when cursor hovers open asphalt beside cover
-    if (magT && selHasAp) {
+    // 1b. Saturated emerald cover-magnet highlight when cursor hovers open asphalt beside cover (overview only!)
+    if (!inSqCamOv && magT && selHasAp) {
       const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
       groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.18, 0.96, 0.46], 0, 0.22, 0.88, sampleOverlayYHigh, 0.105));
     }
@@ -7929,12 +7950,14 @@ export class Renderer3D {
       uiState.guideStep &&
       !isAimFireMode
     );
-    if (!suppressTutorialRangeClutter && selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    // In SquadCam: COMPLETELY suppress acid-yellow & orange dashed weapon-range borders and orange reachable-enemy boxes!
+    let squadCamOrangeGridDraws = 0;
+    if (!inSqCamOv && !suppressTutorialRangeClutter && selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       const dimBase = Boolean(harg) && !isAimFireMode;
       appendRangeBorder(arg.borderTiles, isAimFireMode ? [1.0, 0.44, 0.16] : (dimBase ? [0.68, 0.46, 0.20] : [0.94, 0.62, 0.22]), 0.024);
     }
 
-    if (!suppressTutorialRangeClutter && !isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+    if (!inSqCamOv && !suppressTutorialRangeClutter && !isHqMode && selHasAp && !selFired && !isAimFireMode && harg && Array.isArray(harg.borderTiles) && harg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
       appendRangeBorder(harg.borderTiles, [0.98, 0.56, 0.16], 0.022);
 
       // Step 3.1: ZERO fan of multi-target arcs across rooftops! Keep only subtle ground availability rings on reachable enemies!
@@ -7951,6 +7974,7 @@ export class Renderer3D {
         }
       }
     }
+    this._lastSquadCamOrangeGridDraws = squadCamOrangeGridDraws;
 
     // Step 7.1 Selected Allied Unit Ground Ring (completely removed in SquadCam so asphalt stays clean!)
     const inSqGround = this.isSquadCamActive();
@@ -8235,42 +8259,72 @@ export class Renderer3D {
                       ? 'unreachable'
                       : 'neutral';
       this._lastHoverFeedback = { x: hov.x, y: hov.y, kind: hoverKind };
+      this._lastSquadCamAsphaltHoverCount = inSqCamOv ? 1 : 0;
 
       if (hoverKind === 'hq') {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
       } else if (hoverKind === 'swap') {
-        // High-contrast turquoise outer ring + warm gold inner rotation ring (0 new shaders/samplers)
         const hy = this._surfaceY(state, wx, wz, 0.044);
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.92, 0.86], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.008, wz, S * 0.68, [1.0, 0.82, 0.22], 1, 0.08, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.24, 0.78, 0.74], 0, 0.09, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.92, 0.86], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.008, wz, S * 0.68, [1.0, 0.82, 0.22], 1, 0.08, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
+        }
       } else if (hoverKind === 'swap_blocked') {
-        // Subtle amber dashed ring for adjacent ally where swap is currently unavailable (click still selects ally safely)
         const hy = this._surfaceY(state, wx, wz, 0.044);
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.96, 0.62, 0.14], 1, 0.14, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
+        if (inSqCamOv) {
+          // Restrained cool-slate outline in SquadCam (ZERO parasitic orange box!)
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.90, [0.52, 0.60, 0.68], 1, 0.04, 0.42, isSteppeMap ? sampleOverlayYHigh : null, 0.044));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.96, 0.62, 0.14], 1, 0.14, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
+        }
       } else if (hoverKind === 'blocked') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.018;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.98, 0.16, 0.20], 1, 0.24, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
-        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });
-        groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: -Math.PI * 0.25, heat: 0.82 });
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.76, 0.22, 0.24], 1, 0.08, 0.54, isSteppeMap ? sampleOverlayYHigh : null, 0.048));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.98, 0.16, 0.20], 1, 0.24, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
+          groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: Math.PI * 0.25, heat: 0.82 });
+          groundBatch.addBox(wx, hy + 0.012, wz, S * 0.74, 0.014, 0.068, [1.0, 0.22, 0.24], { rotY: -Math.PI * 0.25, heat: 0.82 });
+        }
         blockedHoverOutlineDrawn = true;
       } else if (hoverKind === 'attack') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.020;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [1.0, 0.20, 0.22], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.006, wz, S * 0.66, [1.0, 0.56, 0.40], 1, 0.05, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.056));
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.88, 0.20, 0.20], 0, 0.10, 0.68, isSteppeMap ? sampleOverlayYHigh : null, 0.056));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [1.0, 0.20, 0.22], 0, 0.22, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.095));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.006, wz, S * 0.66, [1.0, 0.56, 0.40], 1, 0.05, 0.92, isSteppeMap ? sampleOverlayYHigh : null, 0.056));
+        }
       } else if (hoverKind === 'cover') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.019;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.90, 0.96], 0, 0.20, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.005, wz, S * 0.70, [0.52, 0.98, 0.88], 1, 0.06, 0.88, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.24, 0.74, 0.74], 0, 0.09, 0.60, isSteppeMap ? sampleOverlayYHigh : null, 0.050));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.95, [0.14, 0.90, 0.96], 0, 0.20, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.005, wz, S * 0.70, [0.52, 0.98, 0.88], 1, 0.06, 0.88, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
+        }
       } else if (hoverKind === 'move') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.017;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.22, 0.94, 0.52], 0, 0.17, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.28, 0.74, 0.58], 0, 0.08, 0.56, isSteppeMap ? sampleOverlayYHigh : null, 0.048));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.22, 0.94, 0.52], 0, 0.17, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.082));
+        }
       } else if (hoverKind === 'unreachable') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.016;
-        groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.88, 0.30, 0.34], 1, 0.11, 0.78, isSteppeMap ? sampleOverlayYHigh : null, 0.066));
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.90, [0.68, 0.26, 0.28], 1, 0.06, 0.44, isSteppeMap ? sampleOverlayYHigh : null, 0.044));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.88, 0.30, 0.34], 1, 0.11, 0.78, isSteppeMap ? sampleOverlayYHigh : null, 0.066));
+        }
       } else {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.014;
-        if (isSteppeMap) {
+        if (inSqCamOv) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.90, [0.76, 0.80, 0.84], 0, 0.05, 0.42, isSteppeMap ? sampleOverlayYHigh : null, 0.042));
+        } else if (isSteppeMap) {
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.06, 0.06, 0.05], 0, 0.12, 0.88, sampleOverlayY, 0.15));
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.006, wz, S * 0.92, [1.0, 0.94, 0.72], 0, 0.18, 0.98, sampleOverlayYHigh, 0.10));
         } else {
@@ -8279,6 +8333,7 @@ export class Renderer3D {
       }
     } else {
       this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
+      this._lastSquadCamAsphaltHoverCount = 0;
     }
 
     // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
@@ -9418,13 +9473,14 @@ export class Renderer3D {
       if (breachWindowBarrelsNow && isBldgTile) {
         this._lastVisibleGarrisonIds.add(u.uid);
       }
+      let showInteriorSquad = false;
       if (isGarrison || (breachWindowBarrelsNow && isBldgTile)) {
         const [bwx, bwy, bwz] = tileToWorld3D(u.x, u.y, elev);
         const gKey = `gar:${u.team === 'player' ? 'blue' : 'red'}:${tile.type === 'ruins' ? 'ruin' : 'bldg'}`;
         const gBuf = this.cache._map.get(gKey);
         const bCutRec = this._buildingCutMap.get(`${u.x},${u.y}`);
         const bCutFactor = bCutRec ? bCutRec.currentCut : 0;
-        const showInteriorSquad = isGarrison && tile.type !== 'ruins' && bCutFactor >= 0.35;
+        showInteriorSquad = Boolean(isGarrison && tile.type !== 'ruins' && bCutFactor >= 0.35);
         if (gBuf && !showInteriorSquad) {
           const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
           const garY = tile.type === 'ruins'
@@ -9709,7 +9765,8 @@ export class Renderer3D {
 
       const mrlRockPitch = this._mrlRockAnims.get(u.uid) || 0;
       const isRoofGarrisonFoot = Boolean(isGarrison && (def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
-      const isBldgRoofCover = Boolean(isRoofGarrisonFoot && tile && tile.type !== 'ruins' && !march);
+      // When cutaway interior is active (`showInteriorSquad`), NEVER sink soldiers -0.25m into floor slab or hide 3/5 models!
+      const isBldgRoofCover = Boolean(isRoofGarrisonFoot && tile && tile.type !== 'ruins' && !march && !showInteriorSquad);
       let gScale = 1.0;
       // Building garrison infantry: place ONLY 2 soldiers recessed behind the frontline rooftop parapet edge
       // facing strictly toward the opposing frontline (ZERO 5-soldier standing crowd in the open middle of the roof!).
@@ -11062,7 +11119,7 @@ export class Renderer3D {
       storyStep.hideTacticalOverlay
     );
     const steppeGridBuf = this.cache._map.get('terrain:steppeGrid');
-    if (steppeGridBuf && steppeGridBuf.count > 0 && !hideOverlay) {
+    if (steppeGridBuf && steppeGridBuf.count > 0 && !hideOverlay && !this.isSquadCamActive()) {
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-1.2, -1.6);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
