@@ -806,9 +806,13 @@ export class MeshBuilder3D {
       this.addBeveledBox(...L(bx + 0.125, by + (isLmg ? 0.044 : 0.036), bz), 0.068 * scale, 0.032 * scale, 0.026 * scale, gunMetal, 0.004 * scale, { rotY: yaw, spec: 0.48 });
       // 7. Magazine: 100-rd ammo drum/box + folded bipod for LMG, OR 2-segment curved 30-rd AK/M4 mag for rifle!
       if (isLmg) {
-        // Distinct 100-rd heavy ammo box + brass-tipped feed belt strip + folded forward bipod legs!
+        // Distinct 100-rd heavy ammo box + 3-link curved brass cartridge feed belt + folded forward bipod legs!
+        const brassBeltCol = [0.68, 0.56, 0.24];
         this.addBeveledBox(...L(bx + 0.165, by - 0.058, bz + 0.010), 0.098 * scale, 0.086 * scale, 0.072 * scale, rpgOlive, 0.007 * scale, { rotY: yaw, spec: 0.18 });
-        this.addBox(...L(bx + 0.155, by - 0.014, bz + 0.036), 0.054 * scale, 0.022 * scale, 0.016 * scale, [0.64, 0.52, 0.22], { rotY: yaw, rotX: 0.28, spec: 0.44 });
+        // Segmented gleaming brass ammo feed belt curving up from box into receiver feed tray
+        this.addBox(...L(bx + 0.162, by - 0.036, bz + 0.046), 0.044 * scale, 0.016 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: 0.55, spec: 0.52 });
+        this.addBox(...L(bx + 0.156, by - 0.016, bz + 0.044), 0.048 * scale, 0.016 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: 0.18, spec: 0.52 });
+        this.addBox(...L(bx + 0.150, by + 0.002, bz + 0.034), 0.046 * scale, 0.014 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: -0.24, spec: 0.52 });
         // Spare hip ammo box pouch on right belt
         this.addBeveledBox(...L(bx - 0.06, by - 0.145, bz + 0.088), 0.072 * scale, 0.068 * scale, 0.052 * scale, rpgOlive, 0.006 * scale, { rotY: yaw, spec: 0.12 });
         // Folded forward bipod legs tucked beneath barrel
@@ -993,7 +997,7 @@ export class MeshBuilder3D {
         // Rear protective cap
         this.addSmoothCapsule(L(leanX - 0.165, hipY - 0.06, 0.108), L(leanX - 0.152, hipY + 0.0, 0.084), 0.034 * scale, 0.030 * scale, 7, gunPoly, { spec: 0.14 });
       }
-      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister) for grenadier / rifleman readability!
+      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister + side MOLLE magazine pouches) for rifleman readability!
       if (opts.beltGrenades) {
         const grenCol = [0.22, 0.29, 0.17];
         const spoonCol = [0.56, 0.58, 0.60];
@@ -1005,6 +1009,9 @@ export class MeshBuilder3D {
         // Cylindrical dark-grey smoke grenade on right rear belt
         this.addCylinder(...L(leanX - 0.02, hipY + 0.055, 0.108), 0.018 * scale, 0.018 * scale, 0.074 * scale, 'y', 6, [0.28, 0.31, 0.32], { rotY: yaw, spec: 0.22 });
         this.addCylinder(...L(leanX - 0.02, hipY + 0.095, 0.108), 0.019 * scale, 0.019 * scale, 0.012 * scale, 'y', 6, [0.68, 0.56, 0.20], { rotY: yaw, spec: 0.32 });
+        // Twin tactical MOLLE waist magazine/utility pouches on left & rear belt
+        this.addBeveledBox(...L(leanX - 0.01, hipY + 0.045, -0.104), 0.052 * scale, 0.072 * scale, 0.032 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
+        this.addBeveledBox(...L(leanX - 0.075, hipY + 0.042, 0.055), 0.038 * scale, 0.068 * scale, 0.056 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
       }
     } else {
       // Unarmed crewman (loader / gunner hands forward on weapon/console)
@@ -1922,15 +1929,17 @@ export class UnitRig3D {
         const woundK = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         const vaultK = typeof sp?.vaultK === 'number' ? sp.vaultK : 0;
         if (vaultK > 0.05) {
-          // High-knee hurdle/climb leg tuck when vaulting over a barricade or ruins obstacle!
+          // 3-phase barricade hurdle leg articulation: lead leg mounts cover -> scissor transfer across crest -> drop landing!
+          const vPh = typeof sp?.vaultPhase === 'number' ? sp.vaultPhase : 0.5;
+          const scissor = Math.sin(vPh * Math.PI * 2.0);
           if (sign > 0) {
-            rz -= 0.72 * vaultK;
-            tx += 0.075 * vaultK;
-            ty += 0.070 * vaultK;
+            rz -= (0.68 + 0.18 * Math.max(0, scissor)) * vaultK;
+            tx += (0.072 + 0.018 * Math.max(0, scissor)) * vaultK;
+            ty += 0.068 * vaultK;
           } else {
-            rz += 0.56 * vaultK;
-            tx -= 0.055 * vaultK;
-            ty += 0.032 * vaultK;
+            rz += (0.48 - 0.22 * Math.max(0, -scissor)) * vaultK;
+            tx -= (0.050 - 0.022 * Math.max(0, -scissor)) * vaultK;
+            ty += (0.034 + 0.024 * Math.max(0, -scissor)) * vaultK;
           }
         } else if (running) {
           const speedMul = woundK > 0.01 ? (1.0 - 0.34 * woundK) : 1.0;
