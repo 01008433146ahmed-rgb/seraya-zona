@@ -790,8 +790,9 @@ export class MeshBuilder3D {
       this.addBeveledBox(...L(bx - 0.03, by - 0.006, bz + 0.008), 0.135 * scale, 0.048 * scale, 0.026 * scale, gunPoly, 0.006 * scale, { rotY: yaw, rotZ: -0.06, spec: 0.11 });
       // 2. Angled pistol grip
       this.addBeveledBox(...L(bx + 0.052, by - 0.052, bz + 0.004), 0.026 * scale, 0.066 * scale, 0.022 * scale, gunPoly, 0.004 * scale, { rotY: yaw, rotZ: -0.34, spec: 0.11 });
-      // 3. Milled upper/lower receiver body (blued steel)
+      // 3. Milled upper/lower receiver body (blued steel) + side bolt-carrier / charging handle detail
       this.addBeveledBox(...L(bx + 0.125, by + 0.002, bz), (isLmg ? 0.205 : 0.165) * scale, (isLmg ? 0.052 : 0.042) * scale, (isLmg ? 0.042 : 0.030) * scale, gunMetal, 0.005 * scale, { rotY: yaw, spec: 0.46, heat: 0.48 });
+      this.addBox(...L(bx + 0.145, by + 0.008, bz + (isLmg ? 0.024 : 0.017)), 0.046 * scale, 0.012 * scale, 0.008 * scale, gunSteel, { rotY: yaw, spec: 0.56 });
       // 4. Railed tactical handguard + gas tube
       this.addBeveledBox(...L(bx + (isLmg ? 0.275 : 0.248), by + 0.006, bz - 0.003), (isLmg ? 0.135 : 0.115) * scale, 0.034 * scale, 0.028 * scale, gunPoly, 0.005 * scale, { rotY: yaw, spec: 0.14 });
       // 5. Distinct free-float barrel + front sight post + muzzle brake / flash suppressor
