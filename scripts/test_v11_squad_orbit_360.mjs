@@ -116,7 +116,7 @@ async function main() {
         return !(cut >= 0.45 && (tel.eyeHeightAboveGround || 0) >= 1.15);
       };
 
-      // ── 1. Dock Buttons ⟲ / ⟳: strict 4×90° = 360° locked sectors (90° -> 180° -> 270° -> 0°) with stable distance & blocking cutaway! ──
+      // ── 1. Dock Buttons ⟲ / ⟳: smooth 8×45° = 360° free-orbit steps with stable distance & blocking cutaway! ──
       let btnClipCount = 0;
       const btnAngles = [];
       const btnViewYaws = [];
@@ -133,9 +133,9 @@ async function main() {
         return Math.abs(d);
       };
       const baseViewYaw = r3d.getSquadCamTelemetry().actualViewYawDeg;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 8; i++) {
         rightBtn.click();
-        stepCam(28, 40);
+        stepCam(24, 40);
         if (isClipping(ass)) btnClipCount++;
         const tNow = r3d.getSquadCamTelemetry();
         btnAngles.push(tNow.orbitDeg);
@@ -144,14 +144,14 @@ async function main() {
         if ((tNow.orbitCutawayCount || 0) > maxOrbitCutawayCount) {
           maxOrbitCutawayCount = tNow.orbitCutawayCount || 0;
         }
-        // Verify camera stays locked in this sector over 12 extra frames (ZERO bounce back to 0°!)
-        stepCam(12, 40);
+        // Verify camera stays steady at this arbitrary angle over 10 extra frames (ZERO bounce back to 0°!)
+        stepCam(10, 40);
         const tAfterHold = r3d.getSquadCamTelemetry();
         if (tAfterHold.orbitDeg !== tNow.orbitDeg || angDiff(tAfterHold.actualViewYawDeg, tNow.actualViewYawDeg) > 2) {
           bounceDetected = true;
         }
-        // For 90°, 180°, and 270°, actual camera view direction MUST deviate >= 60° from base 0° view (no 86° wall bounce-back!)
-        if (tNow.orbitDeg !== 0 && angDiff(tNow.actualViewYawDeg, baseViewYaw) < 60) {
+        // For non-zero angles >= 45°, actual camera view direction MUST deviate from base 0° view (no wall bounce-back!)
+        if (tNow.orbitDeg !== 0 && angDiff(tNow.actualViewYawDeg, baseViewYaw) < 28) {
           bounceDetected = true;
         }
       }
@@ -161,7 +161,7 @@ async function main() {
       const btnBlurOk = document.activeElement?.id !== 'btn-squad-orbit-right';
       const afterFull360Deg = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Test ⟲ left 1 step (270°), then Reset ◎ behind back (0°)
+      // Test ⟲ left 1 step (315°), then Reset ◎ behind back (0°)
       leftBtn.click();
       stepCam(24, 40);
       const degBeforeReset = r3d.getSquadCamTelemetry().orbitDeg;
@@ -169,14 +169,14 @@ async function main() {
       stepCam(28, 40);
       const degAfterReset = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Also test full 4×90° sectors inside garrison building (1,6) -> strictly 0 clipping & 0 bounce!
+      // Also test full 8×45° (360° incl. diagonals) inside garrison building (1,6) -> strictly 0 clipping & 0 bounce!
       ass.x = 1; ass.y = 6;
       stepCam(24, 40);
       let garClipCount = 0;
       const garAngles = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 8; i++) {
         rightBtn.click();
-        stepCam(24, 40);
+        stepCam(22, 40);
         if (isClipping(ass)) garClipCount++;
         garAngles.push(r3d.getSquadCamTelemetry().orbitDeg);
       }
@@ -185,7 +185,7 @@ async function main() {
       ass.x = 2; ass.y = 8;
       stepCam(28, 40);
 
-      // ── 2. Hotkeys Q / E: discrete 90° step only, repeat hold-spin strictly disabled! ──
+      // ── 2. Hotkeys Q / E: smooth ±45° tap + smooth continuous 360° hold with clean stop on keyup! ──
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', repeat: false, bubbles: true, cancelable: true }));
       stepCam(22, 40);
       const degAfterKeyE = r3d.getSquadCamTelemetry().orbitDeg;
@@ -193,36 +193,56 @@ async function main() {
       stepCam(22, 40);
       const degAfterKeyQ = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Repeat keydown MUST NOT spin or drift camera!
+      // Holding KeyE (repeat: true) rotates smoothly continuously across arbitrary angles and halts cleanly on keyup!
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', repeat: true, bubbles: true, cancelable: true }));
       stepCam(15, 40);
       const degDuringRepeat = r3d.getSquadCamTelemetry().orbitDeg;
       window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE', key: 'e', bubbles: true }));
-      stepCam(12, 40);
+      stepCam(16, 40);
       const holdStoppedOff = r3d._squadCam?.orbitHoldDir || 0;
       const eHoldSettled = r3d.getSquadCamTelemetry().eye.slice();
-      stepCam(8, 40);
+      stepCam(10, 40);
       const eHoldCheck = r3d.getSquadCamTelemetry().eye;
       const postHoldDrift = +Math.hypot(eHoldCheck[0] - eHoldSettled[0], eHoldCheck[1] - eHoldSettled[1], eHoldCheck[2] - eHoldSettled[2]).toFixed(5);
 
-      // ── 3. RMB Drag full 360° (4×90° snaps) + zero zoom change + zero hover drift after mouseup ──
+      // ── 3. Free 360° RMB Drag (arbitrary horizontal angles + safe vertical pitch) + zero zoom hijack + zero hover drift! ──
       const cv = document.getElementById('game-canvas') || document.querySelector('#cv-wrap canvas');
       resetBtn.click();
       stepCam(24, 40);
+      const rmbBasePitchDeg = r3d.getSquadCamTelemetry().pitchDeg;
       let rmbClipCount = 0;
+      let rmbNon90AngleSeen = false;
+      let rmbMaxAbsPitchOff = 0;
+      let rmbMinEyeH = 99;
+      let rmbMaxEyeH = 0;
       cv.dispatchEvent(new MouseEvent('mousedown', { clientX: 640, clientY: 360, button: 2, buttons: 2, bubbles: true, cancelable: true }));
       let curX = 640;
-      for (let sIdx = 0; sIdx < 8; sIdx++) {
-        curX -= 42; // ~336px total drag -> full 4×90° snaps
-        cv.dispatchEvent(new MouseEvent('mousemove', { clientX: curX, clientY: 360 + (sIdx % 2 === 0 ? 18 : -18), button: 2, buttons: 2, bubbles: true, cancelable: true }));
-        stepCam(8, 40);
+      let curY = 360;
+      // Smooth continuous drag across full 360° (~960px horizontal) + gentle vertical pitch tilt
+      for (let sIdx = 0; sIdx < 24; sIdx++) {
+        curX -= 40;
+        curY += sIdx < 8 ? 6 : (sIdx < 16 ? -10 : 4);
+        cv.dispatchEvent(new MouseEvent('mousemove', { clientX: curX, clientY: curY, button: 2, buttons: 2, bubbles: true, cancelable: true }));
+        stepCam(4, 40);
         if (isClipping(ass)) rmbClipCount++;
+        const rt = r3d.getSquadCamTelemetry();
+        if (rt.orbitDeg % 90 > 8 && rt.orbitDeg % 90 < 82) rmbNon90AngleSeen = true;
+        if (Math.abs(rt.squadOrbitPitchOffset || 0) > rmbMaxAbsPitchOff) rmbMaxAbsPitchOff = Math.abs(rt.squadOrbitPitchOffset || 0);
+        if ((rt.eyeHeightAboveGround || 0) < rmbMinEyeH) rmbMinEyeH = rt.eyeHeightAboveGround || 0;
+        if ((rt.eyeHeightAboveGround || 0) > rmbMaxEyeH) rmbMaxEyeH = rt.eyeHeightAboveGround || 0;
       }
-      window.dispatchEvent(new MouseEvent('mouseup', { clientX: curX, clientY: 360, button: 2, buttons: 0, bubbles: true }));
-      cv.dispatchEvent(new MouseEvent('contextmenu', { clientX: curX, clientY: 360, button: 2, bubbles: true, cancelable: true }));
+      // Leave camera at a clearly non-90° arbitrary angle (e.g. +33px drag) + slight pitch to test static stability after mouseup
+      curX -= 33;
+      curY += 18;
+      cv.dispatchEvent(new MouseEvent('mousemove', { clientX: curX, clientY: curY, button: 2, buttons: 2, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: curX, clientY: curY, button: 2, buttons: 0, bubbles: true }));
+      cv.dispatchEvent(new MouseEvent('contextmenu', { clientX: curX, clientY: curY, button: 2, bubbles: true, cancelable: true }));
       stepCam(28, 40);
-      const rmbZoomOffset = r3d.getSquadCamTelemetry().zoomOffset;
+      const rmbFinalTel = r3d.getSquadCamTelemetry();
+      const rmbZoomOffset = rmbFinalTel.zoomOffset;
       const rmbStillSelected = s.selectedUnitId === ass.uid;
+      const rmbFree360Flag = Boolean(rmbFinalTel.orbitFree360);
+      const rmbPitchDeltaDeg = +Math.abs((rmbFinalTel.pitchDeg || 0) - rmbBasePitchDeg).toFixed(2);
 
       // Ordinary mouse hover movement after releasing RMB -> strictly 0 hoverEyeDrift, 0 maxYawOsc, 0 maxPitchOsc!
       const baseTel = r3d.getSquadCamTelemetry();
@@ -349,11 +369,11 @@ async function main() {
         loop.renderer.resetSquadCamOrbit();
         // Snap camera smoothly to new tile and refresh cutaway
         stepCam(24, 40);
-        for (let sec = 0; sec < 4; sec++) {
+        for (let sec = 0; sec < 8; sec++) {
           if (sec > 0) {
-            loop.renderer.orbit3D(Math.PI / 2, 0);
-            // Audit intermediate transition frames (not just final settled angle!)
-            for (let sub = 0; sub < 6; sub++) {
+            loop.renderer.orbit3D(Math.PI / 4, 0);
+            // Audit intermediate transition frames at all 8×45° angles (including diagonals!)
+            for (let sub = 0; sub < 4; sub++) {
               stepCam(3, 40);
               totalTransitionFramesChecked++;
               const midTel = r3d.getSquadCamTelemetry();
@@ -366,7 +386,7 @@ async function main() {
                   clipFindings.push({
                     tile: `${at.x},${at.y}`,
                     kind: at.kind,
-                    secDeg: sec * 90,
+                    secDeg: sec * 45,
                     phase: `mid_${sub}`,
                     eyeTile: `${midChk.etx},${midChk.ety}`,
                     eye: midTel.eye.map((v) => +v.toFixed(2)),
@@ -379,7 +399,7 @@ async function main() {
                   edgeFindings.push({
                     tile: `${at.x},${at.y}`,
                     kind: at.kind,
-                    secDeg: sec * 90,
+                    secDeg: sec * 45,
                     phase: `mid_${sub}`,
                     bldg: `${midChk.edgeGraze.bx},${midChk.edgeGraze.by}`,
                     distToWall: midChk.edgeGraze.distToWall,
@@ -400,7 +420,7 @@ async function main() {
               clipFindings.push({
                 tile: `${at.x},${at.y}`,
                 kind: at.kind,
-                secDeg: sec * 90,
+                secDeg: sec * 45,
                 phase: 'settled',
                 eyeTile: `${chk.etx},${chk.ety}`,
                 eye: tel.eye.map((v) => +v.toFixed(2)),
@@ -414,7 +434,7 @@ async function main() {
               edgeFindings.push({
                 tile: `${at.x},${at.y}`,
                 kind: at.kind,
-                secDeg: sec * 90,
+                secDeg: sec * 45,
                 phase: 'settled',
                 bldg: `${chk.edgeGraze.bx},${chk.edgeGraze.by}`,
                 distToWall: chk.edgeGraze.distToWall,
@@ -545,21 +565,24 @@ async function main() {
       const rightEdgeDomOn = Boolean(document.getElementById('squad-edge-threat-right')?.classList.contains('is-active'));
       const rightEdgeLeftDomOff = !document.getElementById('squad-edge-threat-left')?.classList.contains('is-active');
 
-      // Rotate camera 90° clockwise (leftBtn = -90° yaw: North -> East, toward the tank!) -> tank enters frame -> RIGHT pulse must vanish!
+      // Rotate camera 90° clockwise (2×45° via leftBtn: North -> East, toward the tank!) -> tank enters frame -> RIGHT pulse must vanish!
+      leftBtn.click();
       leftBtn.click();
       stepCam(24, 40);
       loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
       const inFrameTel = r3d.getSquadCamTelemetry().edgeThreats;
       const inFrameRightDomOff = !document.getElementById('squad-edge-threat-right')?.classList.contains('is-active');
 
-      // Rotate 90° more clockwise (East -> South) -> tank (East) is now strictly to the LEFT!
+      // Rotate 90° more clockwise (2×45°: East -> South) -> tank (East) is now strictly to the LEFT!
+      leftBtn.click();
       leftBtn.click();
       stepCam(24, 40);
       loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
       const leftTel = r3d.getSquadCamTelemetry().edgeThreats;
       const leftEdgeDomOn = Boolean(document.getElementById('squad-edge-threat-left')?.classList.contains('is-active'));
 
-      // Rotate 90° more clockwise (South -> West) -> tank (East) is now strictly BEHIND (BOTTOM edge)!
+      // Rotate 90° more clockwise (2×45°: South -> West) -> tank (East) is now strictly BEHIND (BOTTOM edge)!
+      leftBtn.click();
       leftBtn.click();
       stepCam(24, 40);
       loop.ui.syncSquadEdgeThreats(r3d._edgeThreats, true);
@@ -602,6 +625,12 @@ async function main() {
         rmbClipCount,
         rmbZoomOffset,
         rmbStillSelected,
+        rmbNon90AngleSeen,
+        rmbFree360Flag,
+        rmbMaxAbsPitchOff: +rmbMaxAbsPitchOff.toFixed(3),
+        rmbMinEyeH: +rmbMinEyeH.toFixed(2),
+        rmbMaxEyeH: +rmbMaxEyeH.toFixed(2),
+        rmbPitchDeltaDeg,
         maxHoverDrift: +maxHoverDrift.toFixed(5),
         maxYawOsc: +maxYawOsc.toFixed(5),
         maxPitchOsc: +maxPitchOsc.toFixed(3),
@@ -649,7 +678,7 @@ async function main() {
     console.log('[ORBIT 360 REPORT]', JSON.stringify(orbitReport));
     if (
       orbitReport.btnClipCount !== 0 ||
-      JSON.stringify(orbitReport.btnAngles) !== '[90,180,270,0]' ||
+      JSON.stringify(orbitReport.btnAngles) !== '[45,90,135,180,225,270,315,0]' ||
       orbitReport.btnMinEyeDist < 3.15 ||
       orbitReport.btnMaxEyeDist > 3.55 ||
       orbitReport.btnDistSpread > 0.85 ||
@@ -657,18 +686,24 @@ async function main() {
       orbitReport.bounceDetected ||
       !orbitReport.btnBlurOk ||
       orbitReport.afterFull360Deg !== 0 ||
-      orbitReport.degBeforeReset !== 270 ||
+      orbitReport.degBeforeReset !== 315 ||
       orbitReport.degAfterReset !== 0 ||
       orbitReport.garClipCount !== 0 ||
-      JSON.stringify(orbitReport.garAngles) !== '[90,180,270,0]' ||
-      orbitReport.degAfterKeyE !== 90 ||
+      JSON.stringify(orbitReport.garAngles) !== '[45,90,135,180,225,270,315,0]' ||
+      orbitReport.degAfterKeyE !== 45 ||
       orbitReport.degAfterKeyQ !== 0 ||
-      orbitReport.degDuringRepeat !== 0 ||
+      orbitReport.degDuringRepeat < 25 ||
+      orbitReport.degDuringRepeat > 160 ||
       orbitReport.holdStoppedOff !== 0 ||
       orbitReport.postHoldDrift > 0.005 ||
       orbitReport.rmbClipCount !== 0 ||
       orbitReport.rmbZoomOffset !== 0 ||
       !orbitReport.rmbStillSelected ||
+      !orbitReport.rmbNon90AngleSeen ||
+      !orbitReport.rmbFree360Flag ||
+      orbitReport.rmbMaxAbsPitchOff < 0.04 ||
+      orbitReport.rmbMinEyeH < 1.30 ||
+      orbitReport.rmbMaxEyeH > 2.40 ||
       orbitReport.maxHoverDrift > 0.001 ||
       orbitReport.maxYawOsc > 0.001 ||
       orbitReport.maxPitchOsc > 0.01 ||
@@ -703,7 +738,7 @@ async function main() {
       orbitReport.edgeThreatTest.bottomCount < 1 ||
       !orbitReport.edgeThreatTest.bottomEdgeDomOn
     ) {
-      throw new Error(`90° orbit / HQ beacon verification failed: ${JSON.stringify(orbitReport)}`);
+      throw new Error(`Free 360° orbit / HQ beacon verification failed: ${JSON.stringify(orbitReport)}`);
     }
 
     // ── 5. HUD Layout & RU/EN Tooltip Parity across 1280×720, 1440×900, 1920×1080 ──

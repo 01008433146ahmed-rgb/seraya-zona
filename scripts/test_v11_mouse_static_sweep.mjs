@@ -111,7 +111,13 @@ async function runMouseSweepForPose(label) {
       const su = s.units.find((u) => u && u.uid === tel.unitId);
       const et = tel.eyeTile;
       const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
-      const clip = Boolean(su && (etType === 'building' || etType === 'urban_block') && !(et.x === su.x && et.y === su.y));
+      const etCut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+      const clip = Boolean(
+        su &&
+        (etType === 'building' || etType === 'urban_block') &&
+        !(et.x === su.x && et.y === su.y) &&
+        !(etCut >= 0.45 && (tel.eyeHeightAboveGround || 0) >= 1.15)
+      );
       const drift = Math.hypot(
         tel.eye[0] - base.eye[0],
         tel.eye[1] - base.eye[1],
@@ -197,6 +203,16 @@ try {
     }
   });
   allReports.push(await runMouseSweepForPose('polygon_ass_street'));
+
+  // Free 360° arbitrary non-90° angle (+53° yaw, +8° pitch) on street -> must still hold rock-steady (maxYawOsc=0, clipCount=0) when cursor moves without RMB!
+  await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    loop.renderer.orbit3D(0.92, 0.14);
+  });
+  allReports.push(await runMouseSweepForPose('polygon_ass_free_orbit_53deg'));
+  await page.evaluate(() => {
+    window.__gzLoop.renderer.resetSquadCamOrbit();
+  });
 
   // Move `ass` into a garrison building doorway inside Bakhmut Polygon
   await page.evaluate(() => {

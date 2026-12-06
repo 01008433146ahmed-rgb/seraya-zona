@@ -2363,6 +2363,7 @@ export class Renderer3D {
     if (sc && sc.unitId === uid && sc.phase !== 'exiting') {
       sc.orbitSector = 0;
       sc.yawOffset = 0;
+      sc.pitchOffset = 0;
     }
     return true;
   }
@@ -2763,20 +2764,26 @@ export class Renderer3D {
         : Math.min(groundTy + 3.4, Math.max(groundTy + 2.2, maxAdjRoofY + 0.40));
     // Intimate TLoU2 / SH2 over-the-shoulder action framing (~3.32–3.37m 3D eye-to-squad distance,
     // 1.70m eyeH, low horizon pitch <= 12°) so fighter silhouettes, gear & looming facades pop cleanly!
+    const pitchOff = clamp(this._squadCam?.curPitchOffset || 0, -0.22, 0.34);
+    const pitchCamBoost = pitchOff > 0 ? pitchOff * 1.45 : pitchOff * 0.75;
+    const effectiveRoofCap = (roofCeilingY - baseRefY) + Math.max(0, pitchOff) * 1.55;
     const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? (isPolygonMap ? 2.82 : 2.88) : 3.85));
     const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 1.70 : 2.10));
     const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.55 : 2.0);
     const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.44 : 0.68));
-    const camHeight = Math.min(roofCeilingY - baseRefY, baseCamHeight + zoomOff * (isPolygonMap ? 0.08 : 1.55));
+    const camHeight = clamp(baseCamHeight + zoomOff * (isPolygonMap ? 0.08 : 1.55) + pitchCamBoost, 1.32, effectiveRoofCap);
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
     const wantEyeY = baseRefY + camHeight;
     const wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
 
-    // Tier 1: Stable 90° orbit action distance with transparent/height cutaway for ray-blocking buildings!
-    // In any explicit 90° user-locked orbit sector (90°/180°/270°), NEVER cram into soldiers' necks or swerve sideways:
-    // keep stable backDist clamped strictly to playable map bounds and cut away ONLY the building(s) on the eye->squad ray!
-    const isUserOrbitSector = Boolean(this._squadCam && (this._squadCam.orbitSector || 0) !== 0);
+    // Tier 1: Free 360° orbit action distance with transparent/height cutaway for ray-blocking buildings!
+    // At any arbitrary user orbit yaw or pitch, keep stable backDist clamped strictly to playable map bounds
+    // and cut away ONLY the building(s) on the eye->squad ray (0 deflection / 0 bounce-back!).
+    const isUserOrbitSector = Boolean(
+      this._squadCam &&
+      (Math.abs(this._squadCam.yawOffset || 0) > 1e-4 || Math.abs(this._squadCam.pitchOffset || 0) > 1e-4 || Math.abs(this._squadCam.curPitchOffset || 0) > 1e-4)
+    );
     const S_MAP = TILE_WORLD_SIZE;
     const mapMinX = 0.36;
     const mapMaxX = Math.max(mapMinX + 0.5, (state.width || 14) * S_MAP - 0.36);
@@ -2992,9 +2999,11 @@ export class Renderer3D {
       aimDirZ = bz / bl;
     }
     let lookX = ux + aimDirX * lookFwd + rightX * (0.12 * (1 - zoomOff * 0.5));
-    let lookY = isGarrisonTile
+    const baseLookY = isGarrisonTile
       ? (groundTy + (isPolygonMap ? 1.18 : 1.16))
       : (baseRefY + (chosen.mode === 'roof_overlook' ? 0.62 : lerp(isInfantryClass ? 1.14 : (isArmor ? 0.96 : 0.86), 0.68, zoomOff)));
+    const pitchLookDelta = pitchOff > 0 ? -pitchOff * 1.35 : -pitchOff * 1.95;
+    let lookY = clamp(baseLookY + pitchLookDelta, baseRefY + 0.32, baseRefY + 2.45);
     let lookZ = uz + aimDirZ * lookFwd + rightZ * (0.12 * (1 - zoomOff * 0.5));
 
     const scHold = this._squadCam;
@@ -3050,7 +3059,7 @@ export class Renderer3D {
     const curFacingDeadWall = Boolean(
       this._squadCam &&
       !isNewOrSwitchedUnit &&
-      (this._squadCam.orbitSector || 0) === 0 &&
+      Math.abs(this._squadCam.yawOffset || 0) < 1e-4 &&
       this._isSquadCamYawFacingDeadWall(state, u, this._squadCam.curForwardYaw)
     );
     if (isNewOrSwitchedUnit || curFacingDeadWall) {
@@ -3191,6 +3200,8 @@ export class Renderer3D {
         this._squadCam.curForwardYaw = initYaw;
         this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
+        this._squadCam.pitchOffset = 0;
+        this._squadCam.curPitchOffset = 0;
         this._squadCam.orbitHoldDir = 0;
         this._squadCam.lastSideSign = colSw.sideSign || 0;
         this._squadCam._unitSwitchJump = false;
@@ -3211,6 +3222,8 @@ export class Renderer3D {
         this._squadCam._unitSwitchJump = true;
         this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
+        this._squadCam.pitchOffset = 0;
+        this._squadCam.curPitchOffset = 0;
       }
       if (this._squadCam.phase === 'exiting') {
         const colRe = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
@@ -3236,6 +3249,8 @@ export class Renderer3D {
         this._squadCam.curForwardYaw = initYaw;
         this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
+        this._squadCam.pitchOffset = 0;
+        this._squadCam.curPitchOffset = 0;
         this._squadCam._unitSwitchJump = false;
         this._squadCam.wallPullFrac = colRe.frac;
         this._squadCam.wallBlocked = colRe.hit;
@@ -3248,6 +3263,8 @@ export class Renderer3D {
         this._squadCam.curForwardYaw = initYaw;
         this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
+        this._squadCam.pitchOffset = 0;
+        this._squadCam.curPitchOffset = 0;
         this._squadCam.curEyeX = this._scratchSquadEye[0];
         this._squadCam.curEyeY = this._scratchSquadEye[1];
         this._squadCam.curEyeZ = this._scratchSquadEye[2];
@@ -3323,6 +3340,8 @@ export class Renderer3D {
       curForwardYaw: initYaw,
       orbitSector: 0,
       yawOffset: 0,
+      pitchOffset: 0,
+      curPitchOffset: 0,
       orbitHoldDir: 0,
       zoomOffset: 0,
       shotHoldMs: 0,
@@ -3354,8 +3373,9 @@ export class Renderer3D {
   }
 
   /**
-   * Discrete 4-way 90° horizontal orbit around the selected squad in Squad Cam (0° / 90° / 180° / 270°).
-   * Locks cleanly to exact cardinal 90° sectors without hold-spin drift or wall-bounce snaps.
+   * Free continuous 360° horizontal orbit + safe vertical pitch tilt around the selected squad in Squad Cam.
+   * Supports arbitrary angles (RMB drag, Q/E tap or hold, HUD ±45° buttons) with smooth exponential damping,
+   * 8-point safety collar and instant ray-blocking wall/roof cutaway (0 clipping, 0 zoom hijack).
    * Leaves saved tactical camera untouched so exiting always restores with maxDrift === 0.
    */
   adjustSquadCamOrbit(deltaYaw, deltaPitch = 0) {
@@ -3364,44 +3384,41 @@ export class Renderer3D {
     const dy = Number(deltaYaw) || 0;
     const dp = Number(deltaPitch) || 0;
     if (dy !== 0) {
-      const magSteps = Math.max(1, Math.round(Math.abs(dy) / (Math.PI * 0.5)));
-      const dir = dy > 0 ? 1 : -1;
-      const nextSector = (((sc.orbitSector || 0) + dir * magSteps) % 4 + 4) % 4;
-      sc.orbitSector = nextSector;
-      sc.yawOffset = nextSector === 0
-        ? 0
-        : nextSector === 1
-          ? Math.PI * 0.5
-          : nextSector === 2
-            ? Math.PI
-            : -Math.PI * 0.5;
-      sc.orbitHoldDir = 0;
+      let nextYaw = (sc.yawOffset || 0) + dy;
+      while (nextYaw > Math.PI) nextYaw -= Math.PI * 2;
+      while (nextYaw <= -Math.PI) nextYaw += Math.PI * 2;
+      if (Math.abs(nextYaw) < 1e-4) nextYaw = 0;
+      sc.yawOffset = nextYaw;
+      sc.orbitSector = Math.round(((((nextYaw * 180) / Math.PI) % 360 + 360) % 360) / 90) % 4;
       sc.switchDurationMs = 0;
     }
     if (dp !== 0) {
-      sc.zoomOffset = clamp((sc.zoomOffset || 0) + dp * 0.65, 0, 1);
+      sc.pitchOffset = clamp((sc.pitchOffset || 0) + dp, -0.22, 0.34);
+      sc.switchDurationMs = 0;
     }
     return true;
   }
 
   /**
-   * Hold-spin intentionally disabled in favor of crisp locked 90° cardinal steps (zero jitter/overshoot).
+   * Smooth continuous horizontal orbit hold (Q / E hold) at steady angular rate, halting cleanly on keyup/blur.
    */
-  setSquadCamOrbitHold(_dir = 0) {
+  setSquadCamOrbitHold(dir = 0) {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
-    sc.orbitHoldDir = 0;
+    const d = Number(dir) || 0;
+    sc.orbitHoldDir = d > 0 ? 1 : (d < 0 ? -1 : 0);
     return true;
   }
 
   /**
-   * Smoothly return Squad Cam orbit offset back behind the squad's shoulders (sector 0 / 0°).
+   * Smoothly return Squad Cam orbit yaw & pitch back behind the squad's shoulders (0°).
    */
   resetSquadCamOrbit() {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
     sc.orbitSector = 0;
     sc.yawOffset = 0;
+    sc.pitchOffset = 0;
     sc.orbitHoldDir = 0;
     sc.zoomOffset = 0;
     sc.lastSideSign = 0;
@@ -3585,13 +3602,15 @@ export class Renderer3D {
       !Number.isFinite(sc.curEyeY) ||
       !Number.isFinite(sc.curEyeZ) ||
       this._isSquadCamBlockedPadded(state, sc.curEyeX, sc.curEyeY, sc.curEyeZ, u.x, u.y, 0.28, false);
-    const deadWallAhead = (sc.orbitSector || 0) === 0 && this._isSquadCamYawFacingDeadWall(state, u, sc.curForwardYaw);
+    const deadWallAhead = Math.abs(sc.yawOffset || 0) < 1e-4 && this._isSquadCamYawFacingDeadWall(state, u, sc.curForwardYaw);
     if (unitChanged || deadWallAhead || curEyeBlocked || !Number.isFinite(sc.curForwardYaw)) {
       const smart = this._computeSmartSquadCameraYaw(state, u);
       if (smart && Number.isFinite(smart.yaw)) {
         sc.curForwardYaw = smart.yaw;
         sc.orbitSector = 0;
         sc.yawOffset = 0;
+        sc.pitchOffset = 0;
+        sc.curPitchOffset = 0;
         this._unitFacingYaw.set(u.uid, smart.yaw);
         if (deadWallAhead || !this._unitSquadTargetYaw.has(u.uid)) {
           this._unitSquadTargetYaw.set(u.uid, smart.yaw);
@@ -3629,7 +3648,8 @@ export class Renderer3D {
     if (this._squadOrbitCutKeys) {
       this._squadOrbitCutKeys.clear();
       const needsCut =
-        (sc.orbitSector || 0) !== 0 ||
+        Math.abs(sc.yawOffset || 0) > 1e-4 ||
+        Math.abs(sc.pitchOffset || 0) > 1e-4 ||
         col.mode === 'orbit_cutaway' ||
         this._isSquadCamBlockedPadded(state, tEx, tEy, tEz, u.x, u.y, 0.36, false);
       if (needsCut) {
@@ -3743,12 +3763,25 @@ export class Renderer3D {
       return this._updateSquadCam(state, uiState, 0);
     }
 
-    sc.orbitHoldDir = 0;
+    if (sc.orbitHoldDir) {
+      let heldYaw = (sc.yawOffset || 0) + sc.orbitHoldDir * 1.65 * dtSec;
+      while (heldYaw > Math.PI) heldYaw -= Math.PI * 2;
+      while (heldYaw <= -Math.PI) heldYaw += Math.PI * 2;
+      if (Math.abs(heldYaw) < 1e-4) heldYaw = 0;
+      sc.yawOffset = heldYaw;
+      sc.orbitSector = Math.round(((((heldYaw * 180) / Math.PI) % 360 + 360) % 360) / 90) % 4;
+    }
+    const targetPitchOff = clamp(sc.pitchOffset || 0, -0.22, 0.34);
+    if (Math.abs(targetPitchOff - (sc.curPitchOffset || 0)) < 0.0005) {
+      sc.curPitchOffset = targetPitchOff;
+    } else {
+      sc.curPitchOffset = damp(sc.curPitchOffset || 0, targetPitchOff, 12.5, dtSec);
+    }
     const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState) + (sc.yawOffset || 0);
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    const yawRate = (sc.yawOffset || 0) !== 0 ? 13.5 : 12.2;
+    const yawRate = Math.abs(sc.yawOffset || 0) > 1e-4 ? 14.0 : 12.2;
     if (Math.abs(dyaw) < 0.0005) {
       sc.curForwardYaw = desiredYaw;
     } else {
@@ -3819,9 +3852,15 @@ export class Renderer3D {
       nextEyeZ = targetEyeZ;
     }
 
-    // Mark and cut away ONLY buildings strictly intersecting the camera->squad ray or camera eye during 90° orbit / orbit_cutaway / wall proximity!
+    // Mark and cut away ONLY buildings strictly intersecting the camera->squad ray or camera eye during free 360° orbit / orbit_cutaway / wall proximity!
     const eyeNearForeignWall = this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.36, false);
-    const useOrbitCutGuard = Boolean((sc.orbitSector || 0) !== 0 || col.mode === 'orbit_cutaway' || eyeNearForeignWall);
+    const isUserOrbitActive = Boolean(
+      Math.abs(sc.yawOffset || 0) > 1e-4 ||
+      Math.abs(dyaw) > 0.02 ||
+      Math.abs(sc.pitchOffset || 0) > 1e-4 ||
+      Math.abs(sc.curPitchOffset || 0) > 1e-4
+    );
+    const useOrbitCutGuard = Boolean(isUserOrbitActive || col.mode === 'orbit_cutaway' || eyeNearForeignWall);
     this._squadOrbitCutKeys.clear();
     if (useOrbitCutGuard) {
       this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
@@ -4242,9 +4281,11 @@ export class Renderer3D {
       wallPullFrac: sc.wallPullFrac,
       wallMode: sc.wallMode || 'clear',
       zoomOffset: sc.zoomOffset || 0,
-      orbitSector: sc.orbitSector || 0,
+      orbitSector: Math.round(((((sc.yawOffset || 0) * 180) / Math.PI % 360 + 360) % 360) / 90) % 4,
       squadOrbitYawOffset: +(sc.yawOffset || 0).toFixed(4),
-      orbitDeg: ((sc.orbitSector || 0) * 90) % 360,
+      squadOrbitPitchOffset: +(sc.curPitchOffset || 0).toFixed(4),
+      orbitDeg: Math.round(((((sc.yawOffset || 0) * 180) / Math.PI) % 360 + 360) % 360) % 360,
+      orbitFree360: true,
       actualViewYawDeg: Math.round((Math.atan2(-(sc.curLookZ - ez), sc.curLookX - ex) * 180) / Math.PI),
       roofCeilingY: sc.roofCeilingY || 7.2,
       cutawayCount: squadCamCutawayCount,
@@ -4270,7 +4311,7 @@ export class Renderer3D {
       lastIncomingFireHasLos: Boolean(this._lastIncomingFireMeta?.directLos),
       lastIncomingFireMeta: this._lastIncomingFireMeta || null,
       lastSwitchYawInfo: this._lastSwitchYawInfo || null,
-      facingDeadWall: Boolean(uRef && (sc.orbitSector || 0) === 0 && this._isSquadCamYawFacingDeadWall(this._lastState, uRef, sc.curForwardYaw)),
+      facingDeadWall: Boolean(uRef && Math.abs(sc.yawOffset || 0) < 1e-4 && this._isSquadCamYawFacingDeadWall(this._lastState, uRef, sc.curForwardYaw)),
       losBoostedEnemyCount: this._losBoostedEnemyCount || 0,
       lightDimFactor: +dimF.toFixed(3),
       lightScale,
@@ -4747,6 +4788,7 @@ export class Renderer3D {
     if (this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
       this._squadCam.orbitSector = 0;
       this._squadCam.yawOffset = 0;
+      this._squadCam.pitchOffset = 0;
       this._squadCam.orbitHoldDir = 0;
     }
     const rawPts = path
