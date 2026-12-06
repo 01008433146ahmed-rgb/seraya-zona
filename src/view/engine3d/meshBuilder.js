@@ -1268,6 +1268,136 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Weathered old mortar impact pit with charred radial scorch rays, darkened core & displaced dirt/gravel rim.
+   * Strictly seated flush on sampleY (height <= 0.045m, always below live shell craters +0.118, 0 GC in render()!).
+   */
+  addOldMortarPit3D(cx, cz, sampleY, seed, onAsphalt = false) {
+    let s = (seed ^ 0x85ebca6b) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const offY = onAsphalt ? 0.080 : 0.023;
+    const py = sampleY(cx, cz) + offY;
+    const sootCol = [0.068, 0.066, 0.064];
+    const coreCol = onAsphalt ? [0.115, 0.110, 0.104] : [0.098, 0.086, 0.074];
+    const rimCol = onAsphalt ? [0.19, 0.185, 0.18] : [0.17, 0.145, 0.115];
+
+    // Outer charred blast ring + recessed gravel/earth core
+    const rOut = 0.28 + rnd() * 0.10;
+    this.addCylinder(cx, py, cz, rOut, rOut + 0.03, 0.008, 'y', 8, sootCol, { spec: 0.06, heat: 0.04 });
+    this.addCylinder(cx, py + 0.004, cz, rOut * 0.56, rOut * 0.62, 0.009, 'y', 7, coreCol, { spec: 0.08, heat: 0.04 });
+    // 4 short radial scorch blast streaks fanning outward
+    for (let ri = 0; ri < 4; ri++) {
+      const ang = ri * (Math.PI * 0.5) + (rnd() - 0.5) * 0.65;
+      const len = rOut + 0.12 + rnd() * 0.14;
+      const ux = Math.cos(ang), uz = Math.sin(ang);
+      const px = -uz * 0.024, pz = ux * 0.024;
+      const x0 = cx + ux * (rOut * 0.45), z0 = cz + uz * (rOut * 0.45);
+      const x1 = cx + ux * len, z1 = cz + uz * len;
+      const y0 = sampleY(x0, z0) + offY + 0.002;
+      const y1 = sampleY(x1, z1) + offY + 0.001;
+      this.addQuad(
+        [x0 - px, y0, z0 - pz], [x1 - px * 0.4, y1, z1 - pz * 0.4],
+        [x1 + px * 0.4, y1, z1 + pz * 0.4], [x0 + px, y0, z0 + pz],
+        sootCol, 0.05, 0.03
+      );
+    }
+    // 5 low displaced dirt/asphalt clods around rim
+    for (let ci = 0; ci < 5; ci++) {
+      const ang = (ci / 5) * Math.PI * 2 + rnd() * 0.6;
+      const dist = rOut * (0.85 + rnd() * 0.35);
+      const rx = cx + Math.cos(ang) * dist;
+      const rz = cz + Math.sin(ang) * dist;
+      const ry = sampleY(rx, rz);
+      const h = 0.018 + rnd() * 0.022;
+      this.addBox(rx, ry + h * 0.5 + (onAsphalt ? 0.052 : 0.014), rz, 0.05 + rnd() * 0.04, h, 0.04 + rnd() * 0.04, rimCol, {
+        rotY: rnd() * Math.PI, rotX: (rnd() - 0.5) * 0.3, spec: 0.08
+      });
+    }
+  }
+
+  /**
+   * Spent infantry firing-position dressing: splintered wooden ammo crate, opened steel "цинк" tin & tarnished brass casings.
+   * Placed behind curbs/barricades/trenches (low profile <= 0.18m, 0 picking interference!).
+   */
+  addSpentAmmoPos3D(cx, cz, sampleY, yaw = 0, seed = 1) {
+    let s = (seed ^ 0xc2b2ae35) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    const pt = (lx, lz) => [cx + lx * c + lz * sn, cz - lx * sn + lz * c];
+    const woodOlive = [0.23, 0.25, 0.17];
+    const woodSplinter = [0.34, 0.27, 0.18];
+    const zincCol = [0.18, 0.22, 0.16];
+    const brassCol = [0.52, 0.42, 0.18];
+
+    // 1. Open splintered wooden ammo crate + canted loose plank lid beside it
+    const py = sampleY(cx, cz);
+    this.addBeveledBox(cx, py + 0.072, cz, 0.26, 0.135, 0.16, woodOlive, 0.010, { rotY: yaw, spec: 0.10 });
+    // Dark hollow interior recess on top of open crate
+    this.addBox(cx, py + 0.138, cz, 0.21, 0.016, 0.11, [0.08, 0.075, 0.065], { rotY: yaw, spec: 0.04 });
+    // Broken loose plank lid leaning on ground right next to crate
+    const [lx, lz] = pt(0.18, 0.09);
+    this.addBox(lx, sampleY(lx, lz) + 0.022, lz, 0.24, 0.018, 0.11, woodSplinter, { rotY: yaw + 0.42, rotZ: 0.18, spec: 0.08 });
+
+    // 2. Opened dark-olive steel "цинк" (tin ammo box) with peeled curled lid
+    const [zx, zz] = pt(-0.19, 0.08);
+    const zy = sampleY(zx, zz);
+    this.addBox(zx, zy + 0.042, zz, 0.145, 0.074, 0.082, zincCol, { rotY: yaw - 0.36, spec: 0.28 });
+    this.addBox(zx + 0.03, zy + 0.085, zz, 0.095, 0.008, 0.072, [0.32, 0.34, 0.35], { rotY: yaw - 0.36, rotZ: 0.65, spec: 0.42 });
+
+    // 3. Muted tarnished brass spent shell casings scatter right behind cover
+    for (let bi = 0; bi < 7; bi++) {
+      const [bx, bz] = pt((rnd() - 0.5) * 0.44, -0.06 - rnd() * 0.24);
+      const by = sampleY(bx, bz);
+      this.addBox(bx, by + 0.016, bz, 0.024, 0.009, 0.009, brassCol, { rotY: rnd() * Math.PI, spec: 0.56 });
+    }
+  }
+
+  /**
+   * Fractured concrete slab with protruding bent rusted steel rebar rods & crushed mortar rubble.
+   * Grounds ruins, damaged walls & road corners with authentic urban destruction silhouette.
+   */
+  addBentRebarSlab3D(cx, cz, sampleY, yaw = 0, seed = 1) {
+    let s = (seed ^ 0x27d4eb2d) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const conc = [0.31, 0.315, 0.305];
+    const rebarRust = [0.26, 0.145, 0.11];
+    const py = sampleY(cx, cz);
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    const pt = (lx, lz) => [cx + lx * c + lz * sn, cz - lx * sn + lz * c];
+
+    // Cracked tilted reinforced-concrete slab embedded firmly into ground
+    this.addBeveledBox(cx, py + 0.075, cz, 0.42, 0.12, 0.26, conc, 0.014, { rotY: yaw, rotZ: 0.24, rotX: -0.10, spec: 0.12 });
+    // 3 protruding bent rusted steel rebar rods emerging from fractured edge
+    for (let ri = 0; ri < 3; ri++) {
+      const zOff = (ri - 1) * 0.075;
+      const [r0x, r0z] = pt(0.16, zOff);
+      const [r1x, r1z] = pt(0.32 + rnd() * 0.08, zOff + (rnd() - 0.5) * 0.05);
+      const [r2x, r2z] = pt(0.42 + rnd() * 0.08, zOff + (rnd() - 0.5) * 0.12);
+      const y0 = py + 0.11 + ri * 0.012;
+      const y1 = y0 + 0.08 + rnd() * 0.06;
+      const y2 = y1 - 0.04 + (rnd() - 0.5) * 0.06;
+      this.addSmoothCapsule([r0x, y0, r0z], [r1x, y1, r1z], 0.0085, 0.008, 4, rebarRust, { spec: 0.30 });
+      this.addSmoothCapsule([r1x, y1, r1z], [r2x, y2, r2z], 0.008, 0.007, 4, rebarRust, { spec: 0.30 });
+    }
+    // Fine chipped concrete & mortar fragments right around slab base
+    for (let fi = 0; fi < 4; fi++) {
+      const [fx, fz] = pt((rnd() - 0.5) * 0.52, (rnd() - 0.5) * 0.36);
+      const fy = sampleY(fx, fz);
+      this.addBox(fx, fy + 0.022, fz, 0.055 + rnd() * 0.04, 0.028 + rnd() * 0.02, 0.045 + rnd() * 0.03, [0.25, 0.25, 0.24], {
+        rotY: rnd() * Math.PI, spec: 0.10
+      });
+    }
+  }
+
+  /**
    * Append another MeshBuilder3D's raw vertices (optional offset) for static batching.
    */
   appendBuilder(other, ox = 0, oy = 0, oz = 0) {
