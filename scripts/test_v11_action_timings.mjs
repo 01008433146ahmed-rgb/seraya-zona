@@ -186,13 +186,26 @@ try {
 
     const sampleAnchorDrift = async (baseAnchor, totalMs) => {
       let maxDrift = 0;
+      let clipCount = 0;
+      let minEyeHeight = Infinity;
       const steps = Math.max(4, Math.ceil(totalMs / 30));
       for (let i = 0; i < steps; i++) {
         await raf();
         const d = anchorDist(baseAnchor, getAnchor());
         if (d > maxDrift) maxDrift = d;
+        const tel = r3d.getSquadCamTelemetry?.();
+        if (tel && tel.active) {
+          if (Number.isFinite(tel.eyeHeightAboveGround) && tel.eyeHeightAboveGround < minEyeHeight) {
+            minEyeHeight = tel.eyeHeightAboveGround;
+          }
+          const et = tel.eyeTile;
+          const cell = et ? s.grid?.[et.y]?.[et.x] : null;
+          const cType = typeof cell === 'string' ? cell : cell?.type;
+          const cut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+          if ((cType === 'building' || cType === 'urban_block') && cut < 0.35) clipCount++;
+        }
       }
-      return maxDrift;
+      return { maxDrift, clipCount, minEyeHeight: minEyeHeight < Infinity ? Number(minEyeHeight.toFixed(3)) : 0 };
     };
 
     const report = {};
@@ -212,7 +225,8 @@ try {
       const immediateAnimCount = r3d._unitActionAnims.size;
       await raf();
       const after1Raf = r3d.getActionTimingStats();
-      const drift = await sampleAnchorDrift(baseA, 220);
+      const driftRes = await sampleAnchorDrift(baseA, 220);
+      const drift = driftRes.maxDrift;
       const afterFlight = r3d.getActionTimingStats();
       maxSmokeSeen = Math.max(maxSmokeSeen, afterFlight.smokeCount);
       report.mg = {
@@ -244,7 +258,8 @@ try {
       const after1Raf = r3d.getActionTimingStats();
       await waitMs(110);
       const midFlightActive = r3d._fx3d.some((f) => f && f.assaultSubMode === 'grenade_lob' && f.elapsed >= 0);
-      const drift = await sampleAnchorDrift(baseA, 220);
+      const driftRes = await sampleAnchorDrift(baseA, 220);
+      const drift = driftRes.maxDrift;
       const afterFlight = r3d.getActionTimingStats();
       const expAfter = r3d.getExplosionCount();
       maxSmokeSeen = Math.max(maxSmokeSeen, afterFlight.smokeCount);
@@ -278,7 +293,8 @@ try {
       const after1Raf = r3d.getActionTimingStats();
       await waitMs(110);
       const midFlightActive = r3d._fx3d.some((f) => f && f.assaultSubMode === 'smoke_lob' && f.elapsed >= 0);
-      const drift = await sampleAnchorDrift(baseA, 320);
+      const driftRes = await sampleAnchorDrift(baseA, 320);
+      const drift = driftRes.maxDrift;
       const afterLand = r3d.getActionTimingStats();
       const smokeStatsAfter = r3d.vfx?.getDenseCombatStats?.();
       const smokeAfter = smokeStatsAfter?.smokeCount ?? 0;
@@ -324,7 +340,8 @@ try {
       const after1Raf = r3d.getActionTimingStats();
       await waitMs(90);
       const midFlightActive = r3d._fx3d.some((f) => f && f.assaultSubMode === 'rpg_rocket' && f.elapsed >= 0);
-      const drift = await sampleAnchorDrift(baseA, 220);
+      const driftRes = await sampleAnchorDrift(baseA, 220);
+      const drift = driftRes.maxDrift;
       const afterFlight = r3d.getActionTimingStats();
       const expAfter = r3d.getExplosionCount();
       maxSmokeSeen = Math.max(maxSmokeSeen, afterFlight.smokeCount);
@@ -357,7 +374,8 @@ try {
       const after1Raf = r3d.getActionTimingStats();
       await waitMs(110);
       const midFlightActive = r3d._fx3d.some((f) => f && f.assaultSubMode === 'manpads_missile' && f.ascending && f.elapsed >= 0);
-      const drift = await sampleAnchorDrift(baseA, 250);
+      const driftRes = await sampleAnchorDrift(baseA, 250);
+      const drift = driftRes.maxDrift;
       const afterFlight = r3d.getActionTimingStats();
       const expAfter = r3d.getExplosionCount();
       maxSmokeSeen = Math.max(maxSmokeSeen, afterFlight.smokeCount);
@@ -386,7 +404,8 @@ try {
       const immediateAnimCount = r3d._unitActionAnims.size;
       await raf();
       const after1Raf = r3d.getActionTimingStats();
-      const drift = await sampleAnchorDrift(baseA, 200);
+      const driftRes = await sampleAnchorDrift(baseA, 200);
+      const drift = driftRes.maxDrift;
       const afterFlight = r3d.getActionTimingStats();
       maxSmokeSeen = Math.max(maxSmokeSeen, afterFlight.smokeCount);
       report.knife = {
@@ -429,12 +448,12 @@ try {
       const holdOk = loop.holdCurrentUnitPosition(ass.uid);
       const immediateDefAnim = r3d._unitActionAnims?.get?.(ass.uid)?.kind === 'defend';
       await raf();
-      const midDrift = await sampleAnchorDrift(baseDefA, 220);
+      const midDriftRes = await sampleAnchorDrift(baseDefA, 220);
       const midTel = r3d.getSquadCamTelemetry();
-      const postDrift = await sampleAnchorDrift(baseDefA, 340);
+      const postDriftRes = await sampleAnchorDrift(baseDefA, 340);
       const postTel = r3d.getSquadCamTelemetry();
       const defendAfter = r3d._defendAnimCount || 0;
-      const maxDefDrift = Math.max(midDrift, postDrift);
+      const maxDefDrift = Math.max(midDriftRes.maxDrift, postDriftRes.maxDrift);
       const midScY = midTel.squadSoldiersFacing?.meanScY ?? 1.0;
       const postScY = postTel.squadSoldiersFacing?.meanScY ?? 1.0;
       defendReport = {
@@ -458,12 +477,113 @@ try {
       };
     }
 
+    // ── 8. Off-Axis RPG & Grenade Camera Stability (0 anchorDrift, 0 wall clip, 0 floor dip!) ──
+    let offAxisCamReport = null;
+    {
+      resetAssForShot();
+      ass.entrenched = false;
+      // Put enemy off-axis diagonally at (8, 6) so firing would previously whip SquadCam sideways into walls!
+      if (s.grid?.[6]?.[8]) s.grid[6][8].type = 'road';
+      if (s.grid?.[6]?.[7]) s.grid[6][7].type = 'road';
+      if (s.fog?.[6]) { s.fog[6][7] = 2; s.fog[6][8] = 2; }
+      const diagTarget = spawnDummyEnemy('apc', 8, 6, 400);
+      await raf();
+      await raf();
+      const baseOffA = getAnchor();
+      const yawBeforeOff = r3d._squadCam?.curForwardYaw ?? 0;
+
+      // Off-axis Grenade
+      loop.setAssaultWeaponMode('grenade', { silent: true });
+      loop.state.pendingCombat = { attackerId: ass.uid, targetId: diagTarget.uid, tx: 8, ty: 6 };
+      loop.confirmCombat();
+      const grRes = await sampleAnchorDrift(baseOffA, 280);
+      const yawAfterGr = r3d._squadCam?.curForwardYaw ?? 0;
+
+      // Off-axis RPG
+      ass.ap = 20; ass.acted = false; ass.ammo = 20;
+      loop.setAssaultWeaponMode('rpg', { silent: true });
+      loop.state.pendingCombat = { attackerId: ass.uid, targetId: diagTarget.uid, tx: 8, ty: 6 };
+      loop.confirmCombat();
+      const rpgRes = await sampleAnchorDrift(baseOffA, 280);
+      const yawAfterRpg = r3d._squadCam?.curForwardYaw ?? 0;
+      offAxisCamReport = {
+        grenadeDrift: Number(grRes.maxDrift.toFixed(6)),
+        grenadeClipCount: grRes.clipCount,
+        grenadeMinEyeH: grRes.minEyeHeight,
+        rpgDrift: Number(rpgRes.maxDrift.toFixed(6)),
+        rpgClipCount: rpgRes.clipCount,
+        rpgMinEyeH: rpgRes.minEyeHeight,
+        maxYawWhipRad: Number(Math.max(Math.abs(yawAfterGr - yawBeforeOff), Math.abs(yawAfterRpg - yawBeforeOff)).toFixed(4))
+      };
+    }
+
+    // ── 9. Smart Squad-Switch Auto-Facing (turns away from dead wall toward open street/frontline!) ──
+    let squadSwitchReport = null;
+    {
+      const otherSquad = s.units.find((u) => u && u.alive && u.team === 'player' && u.uid !== ass.uid && u.typeId === 'ass');
+      if (otherSquad) {
+        // Place otherSquad on a street tile adjacent to a solid building wall, then corrupt its old facing into that dead wall!
+        let wallDirYaw = null;
+        for (let gy = 2; gy < s.height - 2 && wallDirYaw === null; gy++) {
+          for (let gx = 2; gx < s.width - 2 && wallDirYaw === null; gx++) {
+            const c = s.grid?.[gy]?.[gx]?.type;
+            if (c !== 'road' && c !== 'grass') continue;
+            if (gx === ass.x && gy === ass.y) continue;
+            const dirs = [
+              { dx: 1, dy: 0, yaw: 0 },
+              { dx: -1, dy: 0, yaw: Math.PI },
+              { dx: 0, dy: -1, yaw: Math.PI * 0.5 },
+              { dx: 0, dy: 1, yaw: -Math.PI * 0.5 }
+            ];
+            const wallD = dirs.find((d) => {
+              const nt = s.grid?.[gy + d.dy]?.[gx + d.dx]?.type;
+              return nt === 'building' || nt === 'urban_block';
+            });
+            const openD = dirs.find((d) => {
+              const nt = s.grid?.[gy + d.dy]?.[gx + d.dx]?.type;
+              return nt === 'road' || nt === 'grass';
+            });
+            if (wallD && openD) {
+              otherSquad.x = gx;
+              otherSquad.y = gy;
+              wallDirYaw = wallD.yaw;
+            }
+          }
+        }
+        r3d._unitFacingYaw.set(otherSquad.uid, wallDirYaw ?? 0);
+        r3d._unitLastMoveYaw?.delete?.(otherSquad.uid);
+        if (r3d._squadCam) r3d._squadCam.shotHoldMs = 0;
+        loop.selectUnitById(otherSquad.uid, { silent: true });
+        r3d.enterSquadCam(s, otherSquad.uid, loop.uiState);
+        let switchClips = 0;
+        for (let f = 0; f < 16; f++) {
+          await raf();
+          const tel = r3d.getSquadCamTelemetry();
+          const et = tel?.eyeTile;
+          const ct = et ? s.grid?.[et.y]?.[et.x]?.type : null;
+          const cut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+          if ((ct === 'building' || ct === 'urban_block') && cut < 0.35) switchClips++;
+        }
+        const swTel = r3d.getSquadCamTelemetry();
+        const swInfo = swTel?.lastSwitchYawInfo || null;
+        squadSwitchReport = {
+          switchedUid: swTel?.unitId ?? null,
+          expectedUid: otherSquad.uid,
+          corruptedWallYawRad: wallDirYaw != null ? Number(wallDirYaw.toFixed(4)) : null,
+          resolvedYawRad: swInfo?.yawRad ?? null,
+          reason: swInfo?.reason ?? null,
+          facingDeadWall: Boolean(swInfo?.facingDeadWall),
+          switchClips
+        };
+      }
+    }
+
     const idleArrows = r3d._orderRings?.filter?.((r) => r && r.kind === 'arrow')?.length || 0;
     const vboSubDataReady = Boolean(r3d.vfx?.getPerfStats?.()?.vboSubDataReady ?? true);
-    return { report, defendReport, maxSmokeSeen, idleArrows, vboSubDataReady };
+    return { report, defendReport, offAxisCamReport, squadSwitchReport, maxSmokeSeen, idleArrows, vboSubDataReady };
   });
 
-  const { report, defendReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
+  const { report, defendReport, offAxisCamReport, squadSwitchReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
@@ -506,6 +626,25 @@ try {
   check(report.rpg.midFlightActive && report.rpg.explosionSpawned, `rpg: midFlightActive/explosion check failed`);
   check(report.manpads.ascending && report.manpads.midFlightActive && report.manpads.explosionSpawned, `manpads: ascending/midFlightActive/explosion check failed`);
   check(report.knife.ok && report.knife.droneKilled, `knife: cut failed`);
+  check(
+    offAxisCamReport &&
+    offAxisCamReport.grenadeDrift <= 0.002 &&
+    offAxisCamReport.grenadeClipCount === 0 &&
+    offAxisCamReport.grenadeMinEyeH >= 1.24 &&
+    offAxisCamReport.rpgDrift <= 0.002 &&
+    offAxisCamReport.rpgClipCount === 0 &&
+    offAxisCamReport.rpgMinEyeH >= 1.24 &&
+    offAxisCamReport.maxYawWhipRad <= 0.005,
+    `offAxisCam: RPG/grenade camera stability check failed (${JSON.stringify(offAxisCamReport)})`
+  );
+  check(
+    squadSwitchReport &&
+    squadSwitchReport.switchedUid === squadSwitchReport.expectedUid &&
+    squadSwitchReport.facingDeadWall === false &&
+    squadSwitchReport.switchClips === 0 &&
+    squadSwitchReport.resolvedYawRad !== null,
+    `squadSwitch: smart auto-facing check failed (${JSON.stringify(squadSwitchReport)})`
+  );
   check(maxSmokeSeen <= 96, `maxSmokeSeen=${maxSmokeSeen} > 96`);
   check(cdnHits === 0, `cdnHits=${cdnHits} !== 0`);
   check(idleArrows === 0, `idleArrows=${idleArrows} !== 0`);
@@ -523,6 +662,8 @@ try {
     consoleErrorsCount: consoleErrors.length,
     actions: report,
     defend: defendReport,
+    offAxisCam: offAxisCamReport,
+    squadSwitch: squadSwitchReport,
     failures
   };
   console.log(JSON.stringify(summary, null, 2));
