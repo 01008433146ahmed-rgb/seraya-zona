@@ -2588,6 +2588,7 @@ export class Renderer3D {
         this._squadCam.switchDurationMs = swDurMs;
         this._squadCam.curForwardYaw = initYaw;
         this._squadCam.yawOffset = 0;
+        this._squadCam.orbitHoldDir = 0;
         this._squadCam.lastSideSign = colSw.sideSign || 0;
         this._squadCam._unitSwitchJump = false;
         this._squadCam.wallPullFrac = colSw.frac;
@@ -2687,6 +2688,7 @@ export class Renderer3D {
       curLookZ: this._scratchSquadLook[2],
       curForwardYaw: initYaw,
       yawOffset: 0,
+      orbitHoldDir: 0,
       zoomOffset: 0,
       shotHoldMs: 0,
       hasShotHoldTarget: false,
@@ -2717,7 +2719,8 @@ export class Renderer3D {
   }
 
   /**
-   * 360-degree manual orbit around the selected squad while in Squad Cam / Immersion Mode.
+   * 360-degree manual horizontal orbit around the selected squad while in Squad Cam / Immersion Mode.
+   * Normalizes yawOffset smoothly into (-π, π] so full 360° sweeps across ±π never jump or clip.
    * Leaves saved tactical camera untouched so exiting always restores with maxDrift === 0.
    */
   adjustSquadCamOrbit(deltaYaw, deltaPitch = 0) {
@@ -2726,11 +2729,39 @@ export class Renderer3D {
     const dy = Number(deltaYaw) || 0;
     const dp = Number(deltaPitch) || 0;
     if (dy !== 0) {
-      sc.yawOffset = (sc.yawOffset || 0) + dy;
+      let nextOff = (sc.yawOffset || 0) + dy;
+      while (nextOff > Math.PI) nextOff -= Math.PI * 2;
+      while (nextOff <= -Math.PI) nextOff += Math.PI * 2;
+      sc.yawOffset = nextOff;
+      sc.switchDurationMs = 0;
     }
     if (dp !== 0) {
       sc.zoomOffset = clamp((sc.zoomOffset || 0) + dp * 0.65, 0, 1);
     }
+    return true;
+  }
+
+  /**
+   * Continuous smooth 360° yaw rotation while holding Q/E or dock orbit buttons (-1 left, +1 right, 0 stop).
+   */
+  setSquadCamOrbitHold(dir = 0) {
+    const sc = this._squadCam;
+    if (!sc || sc.phase === 'exiting') return false;
+    const d = dir > 0 ? 1 : dir < 0 ? -1 : 0;
+    sc.orbitHoldDir = d;
+    if (d !== 0) sc.switchDurationMs = 0;
+    return true;
+  }
+
+  /**
+   * Smoothly return Squad Cam orbit offset back behind the squad's shoulders (yawOffset -> 0).
+   */
+  resetSquadCamOrbit() {
+    const sc = this._squadCam;
+    if (!sc || sc.phase === 'exiting') return false;
+    sc.yawOffset = 0;
+    sc.orbitHoldDir = 0;
+    sc.zoomOffset = 0;
     return true;
   }
 
@@ -2917,6 +2948,12 @@ export class Renderer3D {
       return this._updateSquadCam(state, uiState, 0);
     }
 
+    if (sc.orbitHoldDir) {
+      let nextOff = (sc.yawOffset || 0) + sc.orbitHoldDir * 1.85 * dtSec;
+      while (nextOff > Math.PI) nextOff -= Math.PI * 2;
+      while (nextOff <= -Math.PI) nextOff += Math.PI * 2;
+      sc.yawOffset = nextOff;
+    }
     const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState) + (sc.yawOffset || 0);
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
@@ -2930,6 +2967,8 @@ export class Renderer3D {
       const maxYawStep = Math.max(0.18, 9.8 * dtSec);
       sc.curForwardYaw += clamp(rawStep, -maxYawStep, maxYawStep);
     }
+    while (sc.curForwardYaw > Math.PI) sc.curForwardYaw -= Math.PI * 2;
+    while (sc.curForwardYaw <= -Math.PI) sc.curForwardYaw += Math.PI * 2;
 
     const col = this._computeSquadCamTargetPose(
       state, u, sc.curForwardYaw, uiState, this._scratchSquadEye, this._scratchSquadLook
@@ -3323,6 +3362,8 @@ export class Renderer3D {
       wallPullFrac: sc.wallPullFrac,
       wallMode: sc.wallMode || 'clear',
       zoomOffset: sc.zoomOffset || 0,
+      squadOrbitYawOffset: +(sc.yawOffset || 0).toFixed(4),
+      orbitDeg: Math.round(((sc.yawOffset || 0) * 180) / Math.PI),
       roofCeilingY: sc.roofCeilingY || 7.2,
       cutawayCount: squadCamCutawayCount,
       wallAzimuthDeg: sc.wallAzimuthDeg || 0,
@@ -3549,6 +3590,10 @@ export class Renderer3D {
    */
   startUnitMarch3D(unit, path, chassis = 'foot', state = null, opts = {}) {
     if (!unit || !Array.isArray(path) || path.length < 2) return null;
+    if (this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
+      this._squadCam.yawOffset = 0;
+      this._squadCam.orbitHoldDir = 0;
+    }
     const rawPts = path
       .map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
       .filter((p, idx, arr) => idx === 0 || p.x !== arr[idx - 1].x || p.y !== arr[idx - 1].y);
