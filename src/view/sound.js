@@ -738,6 +738,7 @@ export class SoundEngine {
       this.stopCamAudio();
       this.stopDiveSfx();
       this._stopTacticalBreathing(true);
+      this._stopProximityRadioStatic(true);
       if (this._labyrinthAmbientActive) {
         this._labyrinthAmbientActive = false;
         this._stopBucket(this._labyrinthNodes);
@@ -756,7 +757,9 @@ export class SoundEngine {
           true,
           this._canyonFactorAudio || 0,
           this._canyonStressLevel || 0,
-          false
+          false,
+          this._radioStaticThreatWanted || 0,
+          this._radioStaticEnemyDist ?? null
         );
       }
     }
@@ -1711,20 +1714,28 @@ export class SoundEngine {
       breathStressLevel: this._canyonStressLevel || 0,
       breathCycleCount: this._breathCycleCount || 0,
       breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
+      radioStaticActive: Boolean(this._radioStaticActive && !this.muted && this.audioMode !== 'off'),
+      radioStaticLevel: +(this._radioStaticLevel || 0).toFixed(3),
+      radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
+      radioStaticBurstCount: this._radioStaticBurstCount || 0,
+      radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }
 
   /**
    * Acoustic contrast in narrow stone canyons ("viscous silence" wind LPF)
-   * + procedural quiet tactical soldier breathing (100% Web Audio API, cdnHits=0).
-   * Calm silence: ~15 breaths/min; combat stress (recent fire / low HP / enemy within 1-2 tiles behind wall): ~24-28 breaths/min.
+   * + procedural quiet tactical soldier breathing + Silent Hill proximity radio static (100% Web Audio API, cdnHits=0).
+   * Calm silence: ~15 breaths/min; combat stress: ~24-28 breaths/min.
+   * Proximity radio static: wakes softly when an alive enemy is within 1-2 tiles (even behind solid walls, zero fog reveal),
+   * intensifies at 1 tile vs 2 tiles, and fades to 0 when no enemy is within 2 tiles.
    * Strictly bound to mute, exitSquadCam(), stopAll(), and resetMatch().
    */
-  setCanyonAtmosphereAudio(active, canyonFactor = 0, stressLevel = 0, immediate = false) {
+  setCanyonAtmosphereAudio(active, canyonFactor = 0, stressLevel = 0, immediate = false, proximityThreat = 0, enemyDist = null) {
     const on = Boolean(active);
     const cf = Math.max(0, Math.min(1, Number(canyonFactor) || 0));
     const stress = Math.max(0, Math.min(1, Number(stressLevel) || 0));
+    const threat = on ? Math.max(0, Math.min(1, Number(proximityThreat) || 0)) : 0;
     const silenceOn = on && cf > 0.45;
     const canyonNorm = silenceOn ? Math.min(1, (cf - 0.45) / 0.55) : 0;
     const targetWindHz = silenceOn ? Math.round(620 - 280 * canyonNorm) : 1600;
@@ -1736,8 +1747,11 @@ export class SoundEngine {
     this._canyonSilenceActive = silenceOn;
     this._canyonWindCutoffHz = targetWindHz;
     this._breathBpm = targetBpm;
+    this._radioStaticThreatWanted = +threat.toFixed(3);
+    this._radioStaticEnemyDist = (on && threat > 0.05 && Number.isFinite(enemyDist)) ? enemyDist : null;
 
     if (!this._breathNodes) this._breathNodes = new Set();
+    if (!this._radioStaticNodes) this._radioStaticNodes = new Set();
 
     // Smoothly muffle canyon wind into acoustic "vacuum" before ambush without altering setSquadCamFilter's 780 Hz bus!
     if (this.ctx) {
@@ -1762,12 +1776,17 @@ export class SoundEngine {
 
     if (!on) {
       this._stopTacticalBreathing(immediate);
+      this._stopProximityRadioStatic(immediate);
       return this.getCanyonAudioState();
     }
 
     if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
       this._breathBlockedByMuteCount = (this._breathBlockedByMuteCount || 0) + 1;
+      if (threat > 0.05) {
+        this._radioStaticBlockedByMuteCount = (this._radioStaticBlockedByMuteCount || 0) + 1;
+      }
       this._stopTacticalBreathing(true);
+      this._stopProximityRadioStatic(true);
       return this.getCanyonAudioState();
     }
 
@@ -1776,7 +1795,156 @@ export class SoundEngine {
     if (!wasBreathing || !this._breathTimer) {
       this._scheduleNextBreathCycle(140);
     }
+
+    // Silent Hill proximity radio static (active ONLY when an enemy is within 1-2 tiles)
+    this._updateProximityRadioStatic(threat, immediate);
     return this.getCanyonAudioState();
+  }
+
+  _updateProximityRadioStatic(threat, immediate = false) {
+    const level = Math.max(0, Math.min(1, Number(threat) || 0));
+    if (level <= 0.05 || !this._canyonAudioActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._stopProximityRadioStatic(immediate);
+      return;
+    }
+    const wasActive = Boolean(this._radioStaticActive);
+    this._radioStaticActive = true;
+    this._radioStaticLevel = +level.toFixed(3);
+
+    const ctx = this._ensureReady();
+    if (ctx && this.noiseBuffer) {
+      const now = ctx.currentTime || 0;
+      const targetGain = 0.012 + level * 0.028; // quiet analog hiss at 2 tiles -> stronger anxious crackle at 1 tile
+      try {
+        if (!this._radioStaticGain || this._radioStaticNodes.size === 0) {
+          this._stopBucket(this._radioStaticNodes);
+          const bus = ctx.createGain();
+          bus.gain.setValueAtTime(0.0001, now);
+          bus.connect(this.masterGain || ctx.destination);
+          this._radioStaticGain = bus;
+
+          const src = this._track(ctx.createBufferSource(), this._radioStaticNodes);
+          src.buffer = this.noiseBuffer;
+          src.loop = true;
+
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(920, now);
+
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2150, now);
+          bp.Q.setValueAtTime(1.85, now);
+
+          // Uneven analog signal-drop modulation (subtle radio carrier flutter)
+          const lfo = this._track(ctx.createOscillator(), this._radioStaticNodes);
+          lfo.type = 'triangle';
+          lfo.frequency.setValueAtTime(1.8 + level * 2.4, now);
+          const lfoGain = ctx.createGain();
+          lfoGain.gain.setValueAtTime(0.28, now);
+          const modGain = ctx.createGain();
+          modGain.gain.setValueAtTime(0.72, now);
+          lfo.connect(lfoGain).connect(modGain.gain);
+          lfo.start(now);
+
+          src.connect(hp).connect(bp).connect(modGain).connect(bus);
+          src.start(now);
+        }
+        this._radioStaticGain.gain.cancelScheduledValues?.(now);
+        if (immediate) this._radioStaticGain.gain.setValueAtTime(targetGain, now);
+        else this._radioStaticGain.gain.setTargetAtTime(targetGain, now, 0.16);
+      } catch {
+        // ignore headless WebAudio edge cases
+      }
+    }
+
+    if (!wasActive || !this._radioStaticTimer) {
+      this._scheduleNextRadioStaticBurst(110);
+    }
+  }
+
+  _stopProximityRadioStatic(immediate = false) {
+    this._radioStaticActive = false;
+    this._radioStaticLevel = 0;
+    if (this._radioStaticTimer) {
+      clearTimeout(this._radioStaticTimer);
+      this._radioStaticTimer = null;
+    }
+    if (this._radioStaticGain && this.ctx) {
+      const now = this.ctx.currentTime || 0;
+      try {
+        this._radioStaticGain.gain.cancelScheduledValues?.(now);
+        if (immediate) {
+          this._radioStaticGain.gain.setValueAtTime(0.0001, now);
+        } else {
+          this._radioStaticGain.gain.setTargetAtTime(0.0001, now, 0.08);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (this._radioStaticNodes) {
+      this._stopBucket(this._radioStaticNodes);
+    }
+    this._radioStaticGain = null;
+  }
+
+  _scheduleNextRadioStaticBurst(delayMs = null) {
+    if (this._radioStaticTimer) {
+      clearTimeout(this._radioStaticTimer);
+      this._radioStaticTimer = null;
+    }
+    if (!this._canyonAudioActive || !this._radioStaticActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._radioStaticActive = false;
+      return;
+    }
+    const lvl = Math.max(0.1, Math.min(1, this._radioStaticLevel || 0.5));
+    const baseMs = Math.round(1350 - lvl * 780); // ~920ms at 2 tiles, ~570ms at 1 tile
+    const jitter = ((this._radioStaticBurstCount || 0) * 137) % 260;
+    const waitMs = delayMs != null ? Math.max(30, Math.round(delayMs)) : (baseMs + jitter);
+    this._radioStaticTimer = setTimeout(() => {
+      this._radioStaticTimer = null;
+      if (!this._canyonAudioActive || !this._radioStaticActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+        this._radioStaticActive = false;
+        return;
+      }
+      this._playRadioStaticCrackle();
+      this._scheduleNextRadioStaticBurst();
+    }, waitMs);
+  }
+
+  _playRadioStaticCrackle() {
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._radioStaticBlockedByMuteCount = (this._radioStaticBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._radioStaticBurstCount = (this._radioStaticBurstCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const lvl = Math.max(0.1, Math.min(1, this._radioStaticLevel || 0.5));
+      const dur = 0.024 + lvl * 0.036;
+      const out = this.masterGain || ctx.destination;
+
+      const src = this._track(ctx.createBufferSource(), this._radioStaticNodes);
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1750 + ((this._radioStaticBurstCount * 313) % 1400), now);
+      bp.Q.setValueAtTime(2.6, now);
+      const g = ctx.createGain();
+      const peak = 0.018 + lvl * 0.034;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(bp).connect(g).connect(out);
+      src.start(now);
+      src.stop(now + dur + 0.015);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   _stopTacticalBreathing(_immediate = false) {
@@ -1898,6 +2066,11 @@ export class SoundEngine {
       breathBpm: this._canyonAudioActive ? (this._breathBpm || 15.0) : 0,
       breathCycleCount: this._breathCycleCount || 0,
       breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
+      radioStaticActive: Boolean(this._radioStaticActive && !this.muted && this.audioMode !== 'off'),
+      radioStaticLevel: +(this._radioStaticLevel || 0).toFixed(3),
+      radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
+      radioStaticBurstCount: this._radioStaticBurstCount || 0,
+      radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }
@@ -1913,8 +2086,9 @@ export class SoundEngine {
     this.stopDiveSfx();
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
-    this.setCanyonAtmosphereAudio(false, 0, 0, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
     this._breathCycleCount = 0;
+    this._radioStaticBurstCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
   }
@@ -1932,8 +2106,9 @@ export class SoundEngine {
     this._stopBucket(this._sfxNodes);
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
-    this.setCanyonAtmosphereAudio(false, 0, 0, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
     this._breathCycleCount = 0;
+    this._radioStaticBurstCount = 0;
     this._horizonRumbleCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
@@ -1944,7 +2119,12 @@ export class SoundEngine {
    * Diagnostic count of live scheduled audio nodes.
    */
   getActiveNodeCount() {
-    return this._sfxNodes.size + this._camNodes.size + this._ambientNodes.size + this._radioNodes.size;
+    return this._sfxNodes.size
+      + this._camNodes.size
+      + this._ambientNodes.size
+      + this._radioNodes.size
+      + (this._breathNodes?.size || 0)
+      + (this._radioStaticNodes?.size || 0);
   }
 
   // ═══════════════════════════════════════════════════════════════════════

@@ -364,13 +364,14 @@ void main() {
   float hemi = smoothstep(-0.95, 0.95, N.y);
   float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
   vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
-  // "Stone Canyon" ambient occlusion on lower facades, plinths, doorways & street floor (uMatHint < 0.5),
-  // preserving crisp fighter silhouettes (uMatHint > 0.5), aiming corridor & dynamic warm crater light (0 extra samplers!)
+  // "Stone Canyon" deep Silent Hill dusk occlusion on lower facades, plinths, doorways & street floor (uMatHint < 0.5),
+  // cutting flat daylight off canyon bottoms while keeping fighters (uMatHint > 0.5), flashlight & flashes crisp (0 extra samplers!)
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
-    float canyonLow = smoothstep(3.8, 0.0, vWorldPos.y) * uCanyonShadow;
-    float canyonWall = 0.68 + 0.32 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.66, 0.0, 0.72);
-    ambient *= mix(vec3(1.0), vec3(0.55, 0.62, 0.75), canyonDark);
+    float canyonLow = smoothstep(4.6, 0.0, vWorldPos.y) * uCanyonShadow;
+    float canyonWall = 0.72 + 0.28 * (1.0 - abs(N.y));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.84, 0.0, 0.86);
+    ambient *= mix(vec3(1.0), vec3(0.30, 0.36, 0.48), canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * 0.58, 0.0, 0.62));
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
@@ -418,10 +419,14 @@ void main() {
     vec3 underBounce = mix(vec3(0.05, 0.09, 0.14), vec3(0.16, 0.09, 0.04), pocketTone * 0.65);
     col += underBounce * (doorwayPocket * (0.32 + fresnel * 0.45) * streetFogMode);
   }
-  if (uEmissive > 0.16 && uMatHint > 0.5 && streetFogMode > 0.01) {
-    float contactEdge = pow(1.0 - max(dot(N, V), 0.0), 2.4);
-    vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
-    col += rimTone * (contactEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * streetFogMode);
+  if (uMatHint > 0.5 && streetFogMode > 0.01) {
+    float unitEdge = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+    vec3 baseRimTone = mix(uSkyCol * 1.22, vec3(0.84, 0.90, 0.98), 0.48);
+    col += baseRimTone * (unitEdge * (0.14 + 0.10 * uCanyonShadow) * streetFogMode);
+    if (uEmissive > 0.16) {
+      vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
+      col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * streetFogMode);
+    }
   }
   // Auto-bloom hot burning building window interiors / coals (thermalHeat > 0.90 + warm orange hue)
   float isHotFire = smoothstep(0.87, 0.96, vMat.y) * smoothstep(0.50, 0.78, vCol.r) * (1.0 - smoothstep(0.45, 0.75, vCol.b));
@@ -436,16 +441,16 @@ void main() {
   // Crisp atmospheric perspective in overview + viscous Silent Hill corridor mist curve in SquadCam (0 extra samplers!)
   float dist = length(uEyePos - vWorldPos);
   float rawFog = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
-  // Viscous S-curve in lower-world streets: 1-3 tiles stay razor-sharp, far alley dissolves into dense ashy mist!
-  float viscousStreetFog = rawFog * rawFog * (1.85 - 0.85 * rawFog);
-  float canyonMistCap = mix(0.76, 0.83, uCanyonShadow);
+  // Viscous S-curve in lower-world streets: 1-3 tiles stay razor-sharp, far alley dissolves into dense cold Silent Hill haze!
+  float viscousStreetFog = rawFog * rawFog * (1.92 - 0.92 * rawFog);
+  float canyonMistCap = mix(0.84, 0.91, uCanyonShadow);
   float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * canyonMistCap, 0.0, canyonMistCap), streetFogMode);
   // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
   float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
   fogF *= (1.0 - losUnitMistCut * 0.44);
-  float lowMist = smoothstep(1.32 + 0.36 * uCanyonShadow, -0.18, vWorldPos.y)
-    * smoothstep(mix(7.2, 5.5, uCanyonShadow), mix(29.0, 22.0, uCanyonShadow), dist)
-    * mix(0.035, 0.145 + 0.085 * uCanyonShadow, streetFogMode);
+  float lowMist = smoothstep(1.55 + 0.45 * uCanyonShadow, -0.18, vWorldPos.y)
+    * smoothstep(mix(6.2, 4.2, uCanyonShadow), mix(24.0, 16.5, uCanyonShadow), dist)
+    * mix(0.035, 0.195 + 0.115 * uCanyonShadow, streetFogMode);
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;

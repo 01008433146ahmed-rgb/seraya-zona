@@ -169,6 +169,19 @@ try {
     const alleyCalmAudio = loop.getCanyonAudioState();
     const alleySquadAudio = loop.getSquadCamAudioState();
 
+    // Verify tactical flashlight rotates smoothly when orbiting 90° in SquadCam
+    const flPosBeforeOrbit = (alleyTel.flashlightPos || [0, 0, 0]).slice();
+    loop.renderer.orbit3D(Math.PI * 0.5, 0);
+    stepFrames(18);
+    const orbitTel = r3d.getSquadCamTelemetry();
+    const flPosAfterOrbit = (orbitTel.flashlightPos || [0, 0, 0]).slice();
+    const flashlightTurnShift = Math.hypot(
+      flPosAfterOrbit[0] - flPosBeforeOrbit[0],
+      flPosAfterOrbit[2] - flPosBeforeOrbit[2]
+    );
+    loop.renderer.resetSquadCamOrbit();
+    stepFrames(18);
+
     // Verify light shaft camera near-fade protection deterministically
     const eye = r3d.camera.eyePos;
     const testShaft = r3d._lightShaftSlots[0];
@@ -199,15 +212,102 @@ try {
       alleyTel,
       alleyCalmAudio,
       alleySquadAudio,
+      flashlightTurnShift: +flashlightTurnShift.toFixed(3),
       nearFadeTriggered,
       vboSubDataReady,
       idleArrows
     };
   });
 
-  // Wait ~260ms so at least 1 procedural breath cycle triggers in calm alley silence
+  // Wait ~260ms so at least 1 procedural breath cycle triggers in calm alley silence (no enemy within 2 tiles -> radio static OFF!)
   await page.waitForTimeout(260);
   const afterCalmWait = await page.evaluate(() => window.__gzLoop.getCanyonAudioState());
+
+  // ── CHECK 2B: Silent Hill Proximity Radio Static (2 tiles vs 1 tile behind solid wall, ZERO fog reveal, fade to 0 when clear) ──
+  const radioSetup = await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const squad = s.units.find((u) => u && u.alive && u.uid === loop.uiState.squadCamUnitId);
+    const grid = s.grid;
+    const h = s.height || grid.length;
+    const w = s.width || (grid[0]?.length || 0);
+    const tileType = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return 'out';
+      const c = grid[y]?.[x];
+      return typeof c === 'string' ? c : c?.type;
+    };
+    // Pick a dormant enemy (revive temporarily for deterministic proximity test) and place behind an adjacent building wall
+    const enemy = s.units.find((u) => u && u.team !== squad.team);
+    let wallEnemy2 = null;
+    let wallEnemy1 = null;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const wx = squad.x + dx;
+      const wy = squad.y + dy;
+      const t1 = tileType(wx, wy);
+      if (t1 === 'building' || t1 === 'urban_block') {
+        wallEnemy1 = { x: wx, y: wy };
+        const x2 = squad.x + dx * 2;
+        const y2 = squad.y + dy * 2;
+        if (x2 >= 0 && y2 >= 0 && x2 < w && y2 < h) {
+          wallEnemy2 = { x: x2, y: y2 };
+        }
+        break;
+      }
+    }
+    if (!wallEnemy1) wallEnemy1 = { x: Math.min(w - 1, squad.x + 1), y: squad.y };
+    if (!wallEnemy2) wallEnemy2 = { x: Math.min(w - 1, squad.x + 2), y: squad.y };
+
+    // Ensure fog at wallEnemy2 is hidden before proximity check (verify ZERO fog reveal!)
+    if (s.fog?.player?.[wallEnemy2.y]) s.fog.player[wallEnemy2.y][wallEnemy2.x] = 1;
+    const fogBeforeDist2 = s.fog?.player?.[wallEnemy2.y]?.[wallEnemy2.x] ?? 1;
+
+    enemy.alive = true;
+    enemy.hp = enemy.maxHp || 100;
+    enemy.x = wallEnemy2.x;
+    enemy.y = wallEnemy2.y;
+    loop._syncCanyonAtmosphereAudio(true);
+    const atDist2 = loop.getCanyonAudioState();
+    const fogAfterDist2 = s.fog?.player?.[wallEnemy2.y]?.[wallEnemy2.x] ?? 1;
+    return {
+      enemyUid: enemy.uid,
+      wallEnemy1,
+      wallEnemy2,
+      fogBeforeDist2,
+      fogAfterDist2,
+      atDist2
+    };
+  });
+
+  // Wait ~220ms so at least 1 radio-static crackle burst fires
+  await page.waitForTimeout(220);
+
+  const radioDist1AndClear = await page.evaluate(({ enemyUid, wallEnemy1 }) => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const enemy = s.units.find((u) => u && u.uid === enemyUid);
+    const atDist2AfterWait = loop.getCanyonAudioState();
+
+    // Move enemy to 1 tile (inside adjacent building behind wall) -> static intensifies, fog remains hidden!
+    if (s.fog?.player?.[wallEnemy1.y]) s.fog.player[wallEnemy1.y][wallEnemy1.x] = 1;
+    const fogBeforeDist1 = s.fog?.player?.[wallEnemy1.y]?.[wallEnemy1.x] ?? 1;
+    enemy.x = wallEnemy1.x;
+    enemy.y = wallEnemy1.y;
+    loop._syncCanyonAtmosphereAudio(true);
+    const atDist1 = loop.getCanyonAudioState();
+    const fogAfterDist1 = s.fog?.player?.[wallEnemy1.y]?.[wallEnemy1.x] ?? 1;
+
+    // Move enemy far away -> static fades completely to 0!
+    enemy.alive = false;
+    loop._syncCanyonAtmosphereAudio(true);
+    const afterEnemyCleared = loop.getCanyonAudioState();
+    return {
+      atDist2AfterWait,
+      fogBeforeDist1,
+      fogAfterDist1,
+      atDist1,
+      afterEnemyCleared
+    };
+  }, { enemyUid: radioSetup.enemyUid, wallEnemy1: radioSetup.wallEnemy1 });
 
   // ── CHECK 3: Static camera 16-point mouse hover sweep + picking integrity ──
   const sweepStart = await page.evaluate(() => {
@@ -285,7 +385,13 @@ try {
     const squad = s.units.find((u) => u && u.alive && u.uid === loop.uiState.squadCamUnitId);
     const maxHp = squad.maxHp || 100;
     squad.hp = Math.max(1, Math.round(maxHp * 0.35)); // Low HP <= 55%
-    // Also place a concealed enemy 2 tiles away behind a wall if possible, plus recent fire stamp
+    // Revive adjacent enemy at 1 tile to test mute guard on BOTH breathing & radio static simultaneously!
+    const nearEnemy = s.units.find((u) => u && u.team !== squad.team);
+    if (nearEnemy) {
+      nearEnemy.alive = true;
+      nearEnemy.x = Math.min((s.width || 14) - 1, squad.x + 1);
+      nearEnemy.y = squad.y;
+    }
     loop._lastSquadIncomingFireMs = performance.now();
     loop._syncCanyonAtmosphereAudio(true);
     const stressed = loop.getCanyonAudioState();
@@ -326,23 +432,55 @@ try {
     alleySilenceOn: setup.alleyCalmAudio.silenceFilterActive === true && setup.alleyCalmAudio.windCutoffHz <= 620,
     squadCamCutoff780Preserved: setup.alleySquadAudio.cutoffHz === 780,
     alleyFogBoundsValid:
-      setup.alleyTel.fogStart > 0 && setup.alleyTel.fogStart < 10 &&
-      setup.alleyTel.fogEnd > 12 && setup.alleyTel.fogEnd < 26 &&
+      setup.alleyTel.fogStart >= 5.2 && setup.alleyTel.fogStart <= 6.8 &&
+      setup.alleyTel.fogEnd > 12 && setup.alleyTel.fogEnd <= 16.5 &&
       setup.alleyTel.fogEnd < setup.openTel.fogEnd,
+    flashlightActiveAndRotates:
+      setup.alleyTel.flashlightActive === true &&
+      setup.alleyTel.flashlightSlotIdx >= 0 && setup.alleyTel.flashlightSlotIdx < 4 &&
+      setup.alleyTel.flashlightRadius >= 6.5 &&
+      setup.flashlightTurnShift >= 1.5,
     lightShaftsActive3to5: setup.alleyTel.lightShaftActiveCount >= 3 && setup.alleyTel.lightShaftActiveCount <= 5,
     lightShaftNearFadeWorks: setup.nearFadeTriggered === true,
+    calmNoRadioStatic: afterCalmWait.radioStaticActive === false && afterCalmWait.radioStaticLevel === 0,
+    radioStaticDist2WorksNoFogReveal:
+      radioSetup.atDist2.radioStaticActive === true &&
+      radioSetup.atDist2.radioStaticEnemyDist === 2 &&
+      radioSetup.atDist2.radioStaticLevel >= 0.45 &&
+      radioDist1AndClear.atDist2AfterWait.radioStaticBurstCount >= 1 &&
+      radioSetup.fogBeforeDist2 === 1 && radioSetup.fogAfterDist2 === 1,
+    radioStaticDist1StrongerNoFogReveal:
+      radioDist1AndClear.atDist1.radioStaticActive === true &&
+      radioDist1AndClear.atDist1.radioStaticEnemyDist === 1 &&
+      radioDist1AndClear.atDist1.radioStaticLevel > radioSetup.atDist2.radioStaticLevel &&
+      radioDist1AndClear.fogBeforeDist1 === 1 && radioDist1AndClear.fogAfterDist1 === 1,
+    radioStaticClearsToZero:
+      radioDist1AndClear.afterEnemyCleared.radioStaticActive === false &&
+      radioDist1AndClear.afterEnemyCleared.radioStaticLevel === 0,
     calmBreathingActive: afterCalmWait.breathingActive === true && afterCalmWait.breathBpm >= 14 && afterCalmWait.breathBpm <= 16.5 && afterCalmWait.breathCycleCount >= 1,
     stressBreathingAccelerated:
       stressRes.stressed.stressLevel >= 0.45 &&
       stressRes.stressed.breathBpm >= 21.0 &&
       stressRes.stressed.breathBpm > afterCalmWait.breathBpm + 5.0,
-    muteBlocksBreathing:
+    muteBlocksBreathingAndStatic:
       stressRes.mutedSnap1.breathingActive === false &&
+      stressRes.mutedSnap1.radioStaticActive === false &&
       stressRes.mutedSnap2.breathBlockedByMuteCount >= 1 &&
-      afterMuteWait.mutedAfterWait.breathCycleCount === stressRes.mutedSnap2.breathCycleCount,
-    resumeRestoresBreathing: afterMuteWait.resumed.breathingActive === true,
-    exitStopsBreathing: afterMuteWait.afterExit.active === false && afterMuteWait.afterExit.breathingActive === false && afterMuteWait.afterExit.silenceFilterActive === false,
-    resetCleansUpBreathing: afterMuteWait.beforeReset.active === true && afterMuteWait.afterReset.active === false && afterMuteWait.afterReset.breathingActive === false,
+      stressRes.mutedSnap2.radioStaticBlockedByMuteCount >= 1 &&
+      afterMuteWait.mutedAfterWait.breathCycleCount === stressRes.mutedSnap2.breathCycleCount &&
+      afterMuteWait.mutedAfterWait.radioStaticBurstCount === stressRes.mutedSnap2.radioStaticBurstCount,
+    resumeRestoresBreathing: afterMuteWait.resumed.breathingActive === true && afterMuteWait.resumed.radioStaticActive === true,
+    exitStopsBreathingAndStatic:
+      afterMuteWait.afterExit.active === false &&
+      afterMuteWait.afterExit.breathingActive === false &&
+      afterMuteWait.afterExit.radioStaticActive === false &&
+      afterMuteWait.afterExit.silenceFilterActive === false,
+    resetCleansUpBreathingAndStatic:
+      afterMuteWait.beforeReset.active === true &&
+      afterMuteWait.afterReset.active === false &&
+      afterMuteWait.afterReset.breathingActive === false &&
+      afterMuteWait.afterReset.radioStaticActive === false &&
+      afterMuteWait.afterReset.radioStaticBurstCount === 0,
     hoverEyeDriftZero: maxHoverEyeDrift < 1e-6,
     pitchOscZero: maxPitchOsc < 1e-6,
     yawOscZero: maxYawOsc < 1e-6,
@@ -360,11 +498,29 @@ try {
     alleyCanyonFactor: setup.alleyTel.canyonFactor,
     openFog: [setup.openTel.fogStart, setup.openTel.fogEnd],
     alleyFog: [setup.alleyTel.fogStart, setup.alleyTel.fogEnd],
+    duskShadowStrength: setup.alleyTel.duskShadowStrength,
+    flashlightActive: setup.alleyTel.flashlightActive,
+    flashlightSlotIdx: setup.alleyTel.flashlightSlotIdx,
+    flashlightRadius: setup.alleyTel.flashlightRadius,
+    flashlightTurnShift: setup.flashlightTurnShift,
     lightShaftActiveCount: setup.alleyTel.lightShaftActiveCount,
     nearFadeTriggered: setup.nearFadeTriggered,
     openWindCutoffHz: setup.openAudio.windCutoffHz,
     alleyWindCutoffHz: setup.alleyCalmAudio.windCutoffHz,
     squadCamCutoffHz: setup.alleySquadAudio.cutoffHz,
+    radioStaticDist2: {
+      active: radioSetup.atDist2.radioStaticActive,
+      level: radioSetup.atDist2.radioStaticLevel,
+      bursts: radioDist1AndClear.atDist2AfterWait.radioStaticBurstCount,
+      fogHiddenPreserved: radioSetup.fogBeforeDist2 === 1 && radioSetup.fogAfterDist2 === 1
+    },
+    radioStaticDist1: {
+      active: radioDist1AndClear.atDist1.radioStaticActive,
+      level: radioDist1AndClear.atDist1.radioStaticLevel,
+      fogHiddenPreserved: radioDist1AndClear.fogBeforeDist1 === 1 && radioDist1AndClear.fogAfterDist1 === 1
+    },
+    radioStaticCleared: !radioDist1AndClear.afterEnemyCleared.radioStaticActive && radioDist1AndClear.afterEnemyCleared.radioStaticLevel === 0,
+    radioStaticBlockedByMuteCount: stressRes.mutedSnap2.radioStaticBlockedByMuteCount,
     calmBreathBpm: afterCalmWait.breathBpm,
     calmBreathCycles: afterCalmWait.breathCycleCount,
     stressLevel: stressRes.stressed.stressLevel,

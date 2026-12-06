@@ -46,7 +46,7 @@ async function main() {
   const { server, url } = await startServer();
   const browser = await chromium.launch({
     headless: true,
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist']
+    args: ['--use-gl=angle', '--use-angle=d3d11', '--enable-webgl', '--ignore-gpu-blocklist']
   });
 
   const pageErrors = [];
@@ -231,6 +231,198 @@ async function main() {
       r3d.startUnitMarch3D(ass, [{ x: 2, y: 8 }, { x: 2, y: 7 }], 'foot', s, {});
       const offAfterMove = r3d.getSquadCamTelemetry().orbitDeg;
 
+      // ── 4B. TOTAL 360° CORNER, DOORWAY, RUINS & GARRISON AUDIT across ALL tiles of bakhmut_polygon ──
+      // Clear any active march cleanly so static poses are tested accurately
+      r3d._unitMarches?.clear?.();
+      const grid = s.grid;
+      const gh = s.height || grid.length;
+      const gw = s.width || (grid[0]?.length || 0);
+      const getT = (x, y) => (x >= 0 && y >= 0 && x < gw && y < gh) ? grid[y]?.[x]?.type : 'out';
+      const isBldg = (x, y) => {
+        const t = getT(x, y);
+        return t === 'building' || t === 'urban_block';
+      };
+
+      const auditTiles = [];
+      for (let ty = 1; ty < gh - 1; ty++) {
+        for (let tx = 1; tx < gw - 1; tx++) {
+          const t = getT(tx, ty);
+          const orthoWalls = (isBldg(tx + 1, ty) ? 1 : 0) + (isBldg(tx - 1, ty) ? 1 : 0) + (isBldg(tx, ty + 1) ? 1 : 0) + (isBldg(tx, ty - 1) ? 1 : 0);
+          const diagWalls = (isBldg(tx + 1, ty + 1) ? 1 : 0) + (isBldg(tx - 1, ty + 1) ? 1 : 0) + (isBldg(tx + 1, ty - 1) ? 1 : 0) + (isBldg(tx - 1, ty - 1) ? 1 : 0);
+          let kind = null;
+          if (t === 'building' || t === 'urban_block') kind = 'garrison';
+          else if (t === 'ruins') kind = 'ruins';
+          else if ((t === 'road' || t === 'grass') && orthoWalls >= 2) kind = 'alley_corner';
+          else if ((t === 'road' || t === 'grass') && (orthoWalls === 1 || diagWalls >= 1)) kind = 'doorway_corner';
+          if (kind) auditTiles.push({ x: tx, y: ty, kind });
+        }
+      }
+
+      const TILE_S = 2.0;
+      const WALL_MARGIN = 0.24; // Detect even micro wall-edge/corner grazing inside foreign buildings!
+      let totalSectorChecks = 0;
+      let totalTransitionFramesChecked = 0;
+      let totalClipCount = 0;
+      let totalEdgeGrazeCount = 0;
+      let totalForeignBldgCount = 0;
+      let minDistToForeignWall = 99;
+      const clipFindings = [];
+      const edgeFindings = [];
+      let cornerPickMisses = [];
+      let cornerPickOkCount = 0;
+      let combatFxClipCount = 0;
+
+      const checkEyeAgainstForeignBuildings = (u, eye) => {
+        const ex = eye[0];
+        const ez = eye[2];
+        const etx = Math.floor(ex / TILE_S);
+        const ety = Math.floor(ez / TILE_S);
+        const insideForeign = isBldg(etx, ety) && !(etx === u.x && ety === u.y);
+        let edgeGraze = null;
+        let localMinDist = 99;
+        // Check 3x3 neighborhood of foreign solid buildings for micro wall-corner penetration (< WALL_MARGIN from facade!)
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const bx = etx + dx;
+            const by = ety + dy;
+            if (!isBldg(bx, by)) continue;
+            if (bx === u.x && by === u.y) continue;
+            const cut = r3d.getBuildingCutawayFactor?.(bx, by) || 0;
+            if (cut >= 0.45) continue;
+            const dxBox = Math.max(bx * TILE_S - ex, 0, ex - (bx + 1) * TILE_S);
+            const dzBox = Math.max(by * TILE_S - ez, 0, ez - (by + 1) * TILE_S);
+            const distToWall = Math.hypot(dxBox, dzBox);
+            if (distToWall < localMinDist) localMinDist = distToWall;
+            if (distToWall < WALL_MARGIN) {
+              edgeGraze = { bx, by, distToWall: +distToWall.toFixed(3) };
+            }
+          }
+        }
+        return { insideForeign, edgeGraze, localMinDist, etx, ety };
+      };
+
+      for (let ti = 0; ti < auditTiles.length; ti++) {
+        const at = auditTiles[ti];
+        ass.x = at.x;
+        ass.y = at.y;
+        loop.renderer.resetSquadCamOrbit();
+        // Snap camera smoothly to new tile and refresh cutaway
+        stepCam(24, 40);
+        for (let sec = 0; sec < 8; sec++) {
+          if (sec > 0) {
+            loop.renderer.orbit3D(Math.PI / 4, 0);
+            // Audit intermediate transition frames (not just final settled angle!)
+            for (let sub = 0; sub < 6; sub++) {
+              stepCam(3, 40);
+              totalTransitionFramesChecked++;
+              const midTel = r3d.getSquadCamTelemetry();
+              const midChk = checkEyeAgainstForeignBuildings(ass, midTel.eye);
+              if (midChk.localMinDist < minDistToForeignWall) minDistToForeignWall = midChk.localMinDist;
+              if (midChk.insideForeign) {
+                totalClipCount++;
+                totalForeignBldgCount++;
+                if (clipFindings.length < 15) {
+                  clipFindings.push({
+                    tile: `${at.x},${at.y}`,
+                    kind: at.kind,
+                    secDeg: sec * 45,
+                    phase: `mid_${sub}`,
+                    eyeTile: `${midChk.etx},${midChk.ety}`,
+                    eye: midTel.eye.map((v) => +v.toFixed(2)),
+                    wallMode: midTel.wallMode
+                  });
+                }
+              } else if (midChk.edgeGraze) {
+                totalEdgeGrazeCount++;
+                if (edgeFindings.length < 15) {
+                  edgeFindings.push({
+                    tile: `${at.x},${at.y}`,
+                    kind: at.kind,
+                    secDeg: sec * 45,
+                    phase: `mid_${sub}`,
+                    bldg: `${midChk.edgeGraze.bx},${midChk.edgeGraze.by}`,
+                    distToWall: midChk.edgeGraze.distToWall,
+                    wallMode: midTel.wallMode
+                  });
+                }
+              }
+            }
+          }
+          totalSectorChecks++;
+          const tel = r3d.getSquadCamTelemetry();
+          const chk = checkEyeAgainstForeignBuildings(ass, tel.eye);
+          if (chk.localMinDist < minDistToForeignWall) minDistToForeignWall = chk.localMinDist;
+          if (chk.insideForeign) {
+            totalClipCount++;
+            totalForeignBldgCount++;
+            if (clipFindings.length < 15) {
+              clipFindings.push({
+                tile: `${at.x},${at.y}`,
+                kind: at.kind,
+                secDeg: sec * 45,
+                phase: 'settled',
+                eyeTile: `${chk.etx},${chk.ety}`,
+                eye: tel.eye.map((v) => +v.toFixed(2)),
+                wallMode: tel.wallMode,
+                wallPullFrac: +Number(tel.wallPullFrac || 0).toFixed(2)
+              });
+            }
+          } else if (chk.edgeGraze) {
+            totalEdgeGrazeCount++;
+            if (edgeFindings.length < 15) {
+              edgeFindings.push({
+                tile: `${at.x},${at.y}`,
+                kind: at.kind,
+                secDeg: sec * 45,
+                phase: 'settled',
+                bldg: `${chk.edgeGraze.bx},${chk.edgeGraze.by}`,
+                distToWall: chk.edgeGraze.distToWall,
+                wallMode: tel.wallMode
+              });
+            }
+          }
+        }
+        // Sample picking accuracy on key representative corner/doorway/ruins/garrison tiles
+        if (ti < 6) {
+          loop.renderer.resetSquadCamOrbit();
+          stepCam(16, 40);
+          loop.renderer._lastFrameMs = performance.now() - 40;
+          loop.renderer.render(s, loop.uiState);
+          const W = r3d.viewW || 1280;
+          const H = r3d.viewH || 720;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = ass.x + dx;
+              const ny = ass.y + dy;
+              if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+              const pt = r3d.projectTileToScreen(s, nx, ny, 0.0);
+              if (!pt || !pt.visible) continue;
+              if (pt.x < 100 || pt.x > W - 120 || pt.y < 90 || pt.y > H - 150) continue;
+              const got = loop.renderer.screenToMapTile(s, pt.x, pt.y);
+              if (got && got.x === nx && got.y === ny) cornerPickOkCount++;
+              else cornerPickMisses.push(`${at.x},${at.y}->${nx},${ny}(got=${got ? `${got.x},${got.y}` : 'null'})`);
+            }
+          }
+        }
+      }
+
+      // ── 4C. Combat VFX (MG / Smoke / Grenade / Knife) during 360° orbit -> 0 clipping & 0 drift ──
+      ass.x = 2; ass.y = 8;
+      loop.renderer.resetSquadCamOrbit();
+      stepCam(24, 40);
+      for (const mode of ['mg', 'grenade', 'rpg', 'knife']) {
+        loop.renderer.orbit3D(Math.PI / 4, 0);
+        stepCam(12, 40);
+        r3d.triggerAssaultWeaponFx3D?.(s, ass, { x: 2, y: 6 }, mode, { smoke: mode === 'grenade' });
+        stepCam(10, 40);
+        const tel = r3d.getSquadCamTelemetry();
+        const chk = checkEyeAgainstForeignBuildings(ass, tel.eye);
+        if (chk.insideForeign) combatFxClipCount++;
+      }
+      loop.renderer.resetSquadCamOrbit();
+      stepCam(18, 40);
+
       return {
         btnClipCount,
         btnAngles,
@@ -253,7 +445,19 @@ async function main() {
         offBeforeTab,
         offAfterTab,
         offBeforeMove,
-        offAfterMove
+        offAfterMove,
+        auditTileCount: auditTiles.length,
+        totalSectorChecks,
+        totalTransitionFramesChecked,
+        minDistToForeignWall: +minDistToForeignWall.toFixed(3),
+        totalClipCount,
+        totalForeignBldgCount,
+        totalEdgeGrazeCount,
+        clipFindings,
+        edgeFindings,
+        cornerPickOkCount,
+        cornerPickMisses,
+        combatFxClipCount
       };
     });
 
@@ -279,7 +483,12 @@ async function main() {
       Math.abs(orbitReport.offBeforeTab - 90) > 2 ||
       orbitReport.offAfterTab !== 0 ||
       Math.abs(orbitReport.offBeforeMove + 135) > 2 ||
-      orbitReport.offAfterMove !== 0
+      orbitReport.offAfterMove !== 0 ||
+      orbitReport.totalClipCount !== 0 ||
+      orbitReport.totalForeignBldgCount !== 0 ||
+      orbitReport.totalEdgeGrazeCount !== 0 ||
+      orbitReport.cornerPickMisses.length > 0 ||
+      orbitReport.combatFxClipCount !== 0
     ) {
       throw new Error(`360° orbit verification failed: ${JSON.stringify(orbitReport)}`);
     }
