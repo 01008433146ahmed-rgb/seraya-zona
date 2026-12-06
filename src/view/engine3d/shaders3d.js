@@ -424,16 +424,16 @@ void main() {
   float texWetPuddle = smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint));
   float isPuddle = max(smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y), texWetPuddle * 0.82);
   vec3 reflDir = reflect(-V, N);
-  vec3 puddleSky = mix(uSkyCol * 0.94, uLightCol * 0.86, pow(max(dot(reflDir, L), 0.0), 12.0));
+  vec3 puddleSky = mix(uSkyCol * 0.72, uLightCol * 0.68, pow(max(dot(reflDir, L), 0.0), 12.0));
   if (isPuddle > 0.01) {
     puddleSky += addPuddleLampRefl(uDynPos0, uDynCol0, vWorldPos, reflDir);
     puddleSky += addPuddleLampRefl(uDynPos1, uDynCol1, vWorldPos, reflDir);
     puddleSky += addPuddleLampRefl(uDynPos2, uDynCol2, vWorldPos, reflDir);
     puddleSky += addPuddleLampRefl(uDynPos3, uDynCol3, vWorldPos, reflDir);
-    // Keep wet puddle base dark & low-roughness so streetlight reflections stay crisp yet muted
-    rough = mix(rough, 0.08, isPuddle * 0.85);
+    // Keep wet puddle base dark & low-roughness so streetlight reflections stay crisp yet muted (never glaring silver!)
+    rough = mix(rough, 0.13, isPuddle * 0.85);
   }
-  albedo = mix(albedo, mix(albedo * 0.68, puddleSky, 0.52 + fresnel * 0.36), isPuddle);
+  albedo = mix(albedo, mix(albedo * 0.56, puddleSky, 0.36 + fresnel * 0.28), isPuddle);
 
   // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
   vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));

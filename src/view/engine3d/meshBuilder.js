@@ -1105,8 +1105,48 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Muted low-profile crushed gravel, broken terracotta brick & chipped concrete debris along curbs, walls & ruins.
-   * Built once into the static terrain VBO (0 GC in render(), low relief <= 0.045m, zero visual noise!).
+   * Spilled dark-earth & gritty silt apron creeping off curbs/shoulders onto outer asphalt (0 Z-fighting, baked static!).
+   */
+  addCurbDirtSpill3D(cx, cz, sampleY, offY, seed, edgeDx = 0, edgeDz = 0) {
+    let s = (seed ^ 0x6b43a9b5) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const dirtCols = [
+      [0.135, 0.120, 0.102],
+      [0.155, 0.138, 0.116]
+    ];
+    const alongX = Math.abs(edgeDz) >= Math.abs(edgeDx);
+    for (let i = 0; i < 2; i++) {
+      const tAlong = (rnd() - 0.5) * 1.15;
+      const px = alongX ? (cx + tAlong) : (cx + edgeDx * (0.76 - rnd() * 0.16));
+      const pz = alongX ? (cz + edgeDz * (0.76 - rnd() * 0.16)) : (cz + tAlong);
+      const rA = 0.16 + rnd() * 0.14;
+      const rB = 0.09 + rnd() * 0.08;
+      const ang = rnd() * Math.PI;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const pts = [
+        [px + (-rA * ca - rB * sa), pz + (-rA * sa + rB * ca)],
+        [px + ( rA * ca - rB * sa), pz + ( rA * sa + rB * ca)],
+        [px + ( rA * ca + rB * sa), pz + ( rA * sa - rB * ca)],
+        [px + (-rA * ca + rB * sa), pz + (-rA * sa - rB * ca)]
+      ];
+      this.addQuad(
+        [pts[0][0], sampleY(pts[0][0], pts[0][1]) + offY, pts[0][1]],
+        [pts[1][0], sampleY(pts[1][0], pts[1][1]) + offY, pts[1][1]],
+        [pts[2][0], sampleY(pts[2][0], pts[2][1]) + offY, pts[2][1]],
+        [pts[3][0], sampleY(pts[3][0], pts[3][1]) + offY, pts[3][1]],
+        dirtCols[i & 1],
+        0.06,
+        0.04
+      );
+    }
+  }
+
+  /**
+   * Muted low-profile crushed gravel, broken terracotta brick & chipped concrete shards along curbs, barricades & ruins.
+   * Built once into the static terrain VBO (0 GC in render(), low relief <= 0.042m, dark muted palette!).
    */
   addEdgeRubbleScatter3D(cx, cz, sampleY, seed, count = 6, edgeDx = 0, edgeDz = 0, spread = 0.72, brickBias = 0.38) {
     let s = (seed ^ 0x517cc1b7) >>> 0;
@@ -1115,18 +1155,22 @@ export class MeshBuilder3D {
       return s / 4294967296;
     };
     const gravelCols = [
-      [0.21, 0.21, 0.20],
-      [0.25, 0.24, 0.22],
-      [0.17, 0.175, 0.17]
+      [0.19, 0.195, 0.19],
+      [0.23, 0.225, 0.21],
+      [0.16, 0.165, 0.16]
     ];
     const brickCols = [
-      [0.28, 0.175, 0.145],
-      [0.24, 0.160, 0.135]
+      [0.27, 0.165, 0.135],
+      [0.23, 0.150, 0.125]
+    ];
+    const shardCols = [
+      [0.26, 0.265, 0.255],
+      [0.21, 0.215, 0.21]
     ];
     const alongX = Math.abs(edgeDz) >= Math.abs(edgeDx);
     for (let i = 0; i < count; i++) {
       const tAlong = (rnd() - 0.5) * 2.0 * spread;
-      const tInward = 0.04 + rnd() * 0.26;
+      const tInward = 0.04 + rnd() * 0.28;
       const px = alongX
         ? (cx + tAlong)
         : (cx + edgeDx * (0.94 - tInward));
@@ -1134,13 +1178,17 @@ export class MeshBuilder3D {
         ? (cz + edgeDz * (0.94 - tInward))
         : (cz + tAlong);
       const py = sampleY(px, pz);
-      const isBrick = rnd() < brickBias;
+      const roll = rnd();
+      const isBrick = roll < brickBias;
+      const isShard = !isBrick && roll < (brickBias + 0.28);
       const col = isBrick
         ? brickCols[(i + (s & 1)) % brickCols.length]
-        : gravelCols[i % gravelCols.length];
-      const sx = isBrick ? (0.042 + rnd() * 0.042) : (0.032 + rnd() * 0.048);
-      const sy = 0.016 + rnd() * 0.024;
-      const sz = isBrick ? (0.028 + rnd() * 0.024) : (0.028 + rnd() * 0.042);
+        : isShard
+          ? shardCols[i % shardCols.length]
+          : gravelCols[i % gravelCols.length];
+      const sx = isBrick ? (0.042 + rnd() * 0.042) : isShard ? (0.056 + rnd() * 0.048) : (0.030 + rnd() * 0.044);
+      const sy = isShard ? (0.011 + rnd() * 0.012) : (0.015 + rnd() * 0.022);
+      const sz = isBrick ? (0.028 + rnd() * 0.024) : isShard ? (0.036 + rnd() * 0.034) : (0.026 + rnd() * 0.038);
       this.addBox(px, py + sy * 0.5 + 0.018, pz, sx, sy, sz, col, {
         rotY: rnd() * Math.PI,
         rotX: (rnd() - 0.5) * 0.22,
