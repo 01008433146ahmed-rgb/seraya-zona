@@ -110,13 +110,18 @@ async function main() {
         const tel = r3d.getSquadCamTelemetry();
         const et = tel.eyeTile;
         const etType = et ? s.grid[et.y]?.[et.x]?.type : null;
-        return Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === u.x && et.y === u.y));
+        if (!((etType === 'building' || etType === 'urban_block') && !(et.x === u.x && et.y === u.y))) return false;
+        // A building cut down to 0.45m architectural floorplan is >1.1m below eyeY (~1.66m), so camera sits in open air!
+        const cut = r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0;
+        return !(cut >= 0.45 && (tel.eyeHeightAboveGround || 0) >= 1.15);
       };
 
-      // ── 1. Dock Buttons ⟲ / ⟳: strict 4×90° = 360° locked sectors (90° -> 180° -> 270° -> 0°) without bounce! ──
+      // ── 1. Dock Buttons ⟲ / ⟳: strict 4×90° = 360° locked sectors (90° -> 180° -> 270° -> 0°) with stable distance & blocking cutaway! ──
       let btnClipCount = 0;
       const btnAngles = [];
       const btnViewYaws = [];
+      const btnEyeDists = [];
+      let maxOrbitCutawayCount = 0;
       let bounceDetected = false;
       const rightBtn = document.getElementById('btn-squad-orbit-right');
       const leftBtn = document.getElementById('btn-squad-orbit-left');
@@ -135,6 +140,10 @@ async function main() {
         const tNow = r3d.getSquadCamTelemetry();
         btnAngles.push(tNow.orbitDeg);
         btnViewYaws.push(tNow.actualViewYawDeg);
+        btnEyeDists.push(+Number(tNow.eyeToUnitDist || 0).toFixed(2));
+        if ((tNow.orbitCutawayCount || 0) > maxOrbitCutawayCount) {
+          maxOrbitCutawayCount = tNow.orbitCutawayCount || 0;
+        }
         // Verify camera stays locked in this sector over 12 extra frames (ZERO bounce back to 0°!)
         stepCam(12, 40);
         const tAfterHold = r3d.getSquadCamTelemetry();
@@ -146,6 +155,9 @@ async function main() {
           bounceDetected = true;
         }
       }
+      const btnMinEyeDist = Math.min(...btnEyeDists);
+      const btnMaxEyeDist = Math.max(...btnEyeDists);
+      const btnDistSpread = +(btnMaxEyeDist - btnMinEyeDist).toFixed(2);
       const btnBlurOk = document.activeElement?.id !== 'btn-squad-orbit-right';
       const afterFull360Deg = r3d.getSquadCamTelemetry().orbitDeg;
 
@@ -296,13 +308,20 @@ async function main() {
 
       const checkEyeAgainstForeignBuildings = (u, eye) => {
         const ex = eye[0];
+        const ey = eye[1];
         const ez = eye[2];
         const etx = Math.floor(ex / TILE_S);
         const ety = Math.floor(ez / TILE_S);
-        const insideForeign = isBldg(etx, ety) && !(etx === u.x && ety === u.y);
+        const etCut = isBldg(etx, ety) ? (r3d.getBuildingCutawayFactor?.(etx, ety) || 0) : 0;
+        // Inside uncut solid foreign building geometry (cut < 0.45 or eye below cutaway slab top 0.63m)
+        const insideForeign = Boolean(
+          isBldg(etx, ety) &&
+          !(etx === u.x && ety === u.y) &&
+          !(etCut >= 0.45 && ey >= 1.15)
+        );
         let edgeGraze = null;
         let localMinDist = 99;
-        // Check 3x3 neighborhood of foreign solid buildings for micro wall-corner penetration (< WALL_MARGIN from facade!)
+        // Check 3x3 neighborhood of uncut foreign solid buildings for micro wall-corner penetration (< WALL_MARGIN from facade!)
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
             const bx = etx + dx;
@@ -482,6 +501,11 @@ async function main() {
         btnClipCount,
         btnAngles,
         btnViewYaws,
+        btnEyeDists,
+        btnMinEyeDist,
+        btnMaxEyeDist,
+        btnDistSpread,
+        maxOrbitCutawayCount,
         bounceDetected,
         btnBlurOk,
         afterFull360Deg,
@@ -532,6 +556,9 @@ async function main() {
     if (
       orbitReport.btnClipCount !== 0 ||
       JSON.stringify(orbitReport.btnAngles) !== '[90,180,270,0]' ||
+      orbitReport.btnMinEyeDist < 3.2 ||
+      orbitReport.btnDistSpread > 0.85 ||
+      orbitReport.maxOrbitCutawayCount < 1 ||
       orbitReport.bounceDetected ||
       !orbitReport.btnBlurOk ||
       orbitReport.afterFull360Deg !== 0 ||

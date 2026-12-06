@@ -175,13 +175,14 @@ function buildAssaultRig(pal) {
   });
 
   const breachKit = new MeshBuilder3D();
-  breachKit.addBox(-0.16, 0.07, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
+  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
   for (const oz of [0.08, 0.15]) {
     breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.64, 0.66, 0.68], { spec: 0.42 });
   }
 
+  // Seat spare RPG tube flush on ground (y = 0.030 = tube radius, rotZ = 0 — ZERO floating tube in midair!)
   const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.42, 0.14, 0.16, 0.030, 0.030, 0.52, 'x', 7, [0.22, 0.28, 0.18], { rotY: 0.35, rotZ: 0.25 });
+  rearKit.addCylinder(-0.40, 0.032, 0.18, 0.030, 0.030, 0.50, 'x', 7, [0.22, 0.28, 0.18], { rotY: 0.35, rotZ: 0.0 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),

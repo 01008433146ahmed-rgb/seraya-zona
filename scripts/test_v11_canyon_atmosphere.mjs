@@ -210,7 +210,8 @@ try {
       canvasSize: [cw, ch]
     };
 
-    // Verify ZERO yellow-leg X-ray draws and ZERO 2D "ЗАСАДА!" arrows drawn in SquadCam
+    // Verify ZERO yellow-leg X-ray draws, ZERO 2D "ЗАСАДА!" arrows, ZERO stronghold/pulse-ring markers,
+    // ZERO yellow soldier flash during firing, and ZERO floating objects in SquadCam!
     r.spawnAmbushInterceptCue?.({
       fromX: Math.min(w - 1, alleyTile.x + 1),
       fromY: alleyTile.y,
@@ -218,11 +219,38 @@ try {
       toY: alleyTile.y,
       unitId: squad.uid
     });
+    r3d.spawnAssaultWeaponFx3D?.(s, 'mg', alleyTile.x, alleyTile.y, Math.min(w - 1, alleyTile.x + 1), alleyTile.y, { attackerUid: squad.uid });
+    r3d.triggerUnitHitFeedback?.(squad.uid, { fromX: Math.min(w - 1, alleyTile.x + 1), fromY: alleyTile.y, toX: alleyTile.x, toY: alleyTile.y, damage: 18 });
     r._lastFrameMs = performance.now() - 16;
     r.render(s, loop.uiState);
+    // Read rendered pixels mid-firing to verify NO blinding yellow tint washes over soldier bodies/legs
+    gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let yellowPixelsFiring = 0;
+    let bodyBoxPixels = 0;
+    for (let py = Math.floor(ch * 0.14); py < Math.floor(ch * 0.56); py += 2) {
+      for (let pxX = Math.floor(cw * 0.34); pxX < Math.floor(cw * 0.66); pxX += 2) {
+        const idx = (py * cw + pxX) * 4;
+        const rr = px[idx];
+        const gg = px[idx + 1];
+        const bb = px[idx + 2];
+        bodyBoxPixels++;
+        if (rr > 180 && gg > 140 && bb < 85 && (rr - bb) > 105) {
+          yellowPixelsFiring++;
+        }
+      }
+    }
+    const firingYellowPixelRatio = +(yellowPixelsFiring / Math.max(1, bodyBoxPixels)).toFixed(4);
+    const firingTel = r3d.getSquadCamTelemetry();
     const ambushArrowDrawnInSquadCam = r._lastAmbushArrowDrawnInSquadCam ?? -1;
-    const occludedAllyXrayDrawsInSquadCam = r3d.getSquadCamTelemetry()?.occludedAllyXrayDraws ?? -1;
+    const occludedAllyXrayDrawsInSquadCam = firingTel?.occludedAllyXrayDraws ?? -1;
+    const squadFiringYellowTintMax = firingTel?.squadFiringYellowTintMax ?? -1;
+    const floatingObjectsCount = firingTel?.floatingObjectsCount ?? -1;
+    const strongholdMarkersDrawnInSquadCam = firingTel?.strongholdMarkersDrawnInSquadCam ?? -1;
+    const selectPulseRingDrawnInSquadCam = firingTel?.selectPulseRingDrawnInSquadCam ?? -1;
     r._ambushCues = [];
+    r3d._unitHitFeedback?.clear?.();
+    r3d._pendingMuzzleBursts && (r3d._pendingMuzzleBursts.length = 0);
+    r3d._blastFlashes && (r3d._blastFlashes.length = 0);
 
     // Verify tactical flashlight rotates smoothly when orbiting 90° in SquadCam
     const flPosBeforeOrbit = (alleyTel.flashlightPos || [0, 0, 0]).slice();
@@ -270,6 +298,11 @@ try {
       pixelLuma,
       ambushArrowDrawnInSquadCam,
       occludedAllyXrayDrawsInSquadCam,
+      squadFiringYellowTintMax,
+      firingYellowPixelRatio,
+      floatingObjectsCount,
+      strongholdMarkersDrawnInSquadCam,
+      selectPulseRingDrawnInSquadCam,
       flashlightTurnShift: +flashlightTurnShift.toFixed(3),
       nearFadeTriggered,
       vboSubDataReady,
@@ -504,6 +537,14 @@ try {
       setup.pixelLuma.centerLuma > setup.pixelLuma.edgeLuma,
     zeroYellowXrayInSquadCam: setup.occludedAllyXrayDrawsInSquadCam === 0,
     zeroAmbushArrowInSquadCam: setup.ambushArrowDrawnInSquadCam === 0,
+    zeroYellowFlashOnFiringSoldiers:
+      setup.squadFiringYellowTintMax >= 0 &&
+      setup.squadFiringYellowTintMax <= 0.05 &&
+      setup.firingYellowPixelRatio < 0.015,
+    zeroFloatingObjectsInSquadCam: setup.floatingObjectsCount === 0,
+    zeroBoardgameMarkersInSquadCam:
+      setup.strongholdMarkersDrawnInSquadCam === 0 &&
+      setup.selectPulseRingDrawnInSquadCam === 0,
     lightShaftsActive3to5: setup.alleyTel.lightShaftActiveCount >= 3 && setup.alleyTel.lightShaftActiveCount <= 5,
     lightShaftNearFadeWorks: setup.nearFadeTriggered === true,
     calmNoRadioStatic: afterCalmWait.radioStaticActive === false && afterCalmWait.radioStaticLevel === 0,
@@ -570,6 +611,11 @@ try {
     pixelLuma: setup.pixelLuma,
     occludedAllyXrayDrawsInSquadCam: setup.occludedAllyXrayDrawsInSquadCam,
     ambushArrowDrawnInSquadCam: setup.ambushArrowDrawnInSquadCam,
+    squadFiringYellowTintMax: setup.squadFiringYellowTintMax,
+    firingYellowPixelRatio: setup.firingYellowPixelRatio,
+    floatingObjectsCount: setup.floatingObjectsCount,
+    strongholdMarkersDrawnInSquadCam: setup.strongholdMarkersDrawnInSquadCam,
+    selectPulseRingDrawnInSquadCam: setup.selectPulseRingDrawnInSquadCam,
     lightShaftActiveCount: setup.alleyTel.lightShaftActiveCount,
     nearFadeTriggered: setup.nearFadeTriggered,
     openWindCutoffHz: setup.openAudio.windCutoffHz,
