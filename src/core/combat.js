@@ -3144,10 +3144,134 @@ export function getSmokeRange(state, unit) {
     const r = getEffectiveAttackRange(state, unit);
     return { minRange: Math.max(1, r.minRange || 2), maxRange: Math.max(2, r.maxRange || 7) };
   }
-  if (unit.typeId === 'inf' || unit.typeId === 'ass') {
+  if (
+    unit.typeId === 'inf' ||
+    unit.typeId === 'ass' ||
+    unit.typeId === 'rec' ||
+    unit.typeId === 'sni' ||
+    unit.typeId === 'atg' ||
+    unit.typeId === 'aid'
+  ) {
+    return { minRange: 0, maxRange: 3 };
+  }
+  if (unit.typeId === 'tnk' || unit.typeId === 'apc' || unit.typeId === 'ifv') {
     return { minRange: 0, maxRange: 2 };
   }
   return null;
+}
+
+export function getFlareRange(state, unit) {
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return null;
+  const def = getTypeDef(unit);
+  if (!def || def.staticObj) return null;
+  if (def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return null;
+  if (unit.typeId === 'supply_truck') return null;
+  return { minRange: 1, maxRange: 5 };
+}
+
+export function canUseFlare(state, unit) {
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return false;
+  if (!getFlareRange(state, unit)) return false;
+  if (unit.flareCharges !== null && unit.flareCharges !== undefined && unit.flareCharges <= 0) return false;
+  if ((unit.flareCooldown || 0) > 0) return false;
+  if ((unit.ap || 0) < (GAME_CONSTANTS.FLARE_AP_COST || 1)) return false;
+  return true;
+}
+
+export function getFlareAffectedTiles(state, tx, ty, radius = GAME_CONSTANTS.FLARE_RADIUS || 2) {
+  if (!state || !isInBounds(state, tx, ty)) return [];
+  const out = [];
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (!isInBounds(state, nx, ny)) continue;
+      out.push({ x: nx, y: ny });
+    }
+  }
+  return out;
+}
+
+/**
+ * Step 11/12: Launch an illumination flare (1 AP) into a target tile (range 1..5).
+ * Lasts 2 full turns, neutralizing dusk/ash-storm vision penalties and stripping enemy concealment in radius 2.
+ */
+export function executeFlare(state, unit, tx, ty) {
+  const empty = { ok: false, reasonKey: 'hud.ready', tiles: [], events: [] };
+  if (!state || !unit || !unit.alive || !isInBounds(state, tx, ty)) return empty;
+  const range = getFlareRange(state, unit);
+  if (!range) return { ...empty, reasonKey: 'fail.no_weapon' };
+  if (unit.flareCharges !== null && unit.flareCharges !== undefined && unit.flareCharges <= 0) {
+    return { ...empty, reasonKey: 'fail.no_ammo' };
+  }
+  if ((unit.flareCooldown || 0) > 0) {
+    return { ...empty, reasonKey: 'hq.cooldown', cooldownLeft: unit.flareCooldown };
+  }
+  const apCost = GAME_CONSTANTS.FLARE_AP_COST || 1;
+  if ((unit.ap || 0) < apCost) {
+    return { ...empty, reasonKey: 'fail.no_ap' };
+  }
+  const dist = manhattanDist(unit.x, unit.y, tx, ty);
+  if (dist < range.minRange || dist > range.maxRange) {
+    return { ...empty, reasonKey: dist > range.maxRange ? 'fail.too_far' : 'fail.too_close' };
+  }
+
+  const radius = GAME_CONSTANTS.FLARE_RADIUS || 2;
+  const litTiles = getFlareAffectedTiles(state, tx, ty, radius);
+  unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
+  unit.didActionThisTurn = true;
+  unit.flareCooldown = GAME_CONSTANTS.FLARE_COOLDOWN || 1;
+  if (typeof unit.flareCharges === 'number') {
+    unit.flareCharges = Math.max(0, unit.flareCharges - 1);
+  }
+
+  if (!Array.isArray(state.flareTiles)) state.flareTiles = [];
+  const curTurn = state.turn || 1;
+  const expiresTurn = curTurn + (GAME_CONSTANTS.FLARE_DURATION_TURNS || 2);
+  const existing = state.flareTiles.find((f) => f && f.x === tx && f.y === ty && f.team === unit.team);
+  if (existing) {
+    existing.expiresTurn = Math.max(existing.expiresTurn || curTurn, expiresTurn);
+    existing.radius = Math.max(existing.radius || radius, radius);
+  } else {
+    state.flareTiles.push({
+      x: tx,
+      y: ty,
+      team: unit.team,
+      radius,
+      createdTurn: curTurn,
+      expiresTurn
+    });
+  }
+
+  if (state.stats) {
+    state.stats.flaresLaunched = (state.stats.flaresLaunched || 0) + 1;
+  }
+
+  const uType = getTypeDef(unit);
+  addSummaryEvent(
+    state,
+    'summary.flare_launched',
+    { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, x: tx, y: ty },
+    unit.team
+  );
+
+  MapEngine.updateFog?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
+
+  const events = [
+    {
+      type: 'flare',
+      unitId: getUid(unit),
+      fromX: unit.x,
+      fromY: unit.y,
+      x: tx,
+      y: ty,
+      radius,
+      tiles: litTiles
+    }
+  ];
+
+  return { ok: true, reasonKey: null, tx, ty, radius, tiles: litTiles, events };
 }
 
 export function canUseSmoke(state, unit) {
@@ -3235,7 +3359,7 @@ export function executeSmoke(state, unit, tx, ty) {
 
   if (!Array.isArray(state.smokeTiles)) state.smokeTiles = [];
   const curTurn = state.turn || 1;
-  const expiresTurn = curTurn + 1;
+  const expiresTurn = curTurn + (GAME_CONSTANTS.SMOKE_DURATION_TURNS || 2);
   const deployed = [];
 
   for (let i = 0; i < validTargets.length; i++) {
@@ -3349,6 +3473,10 @@ export const CombatSystem = Object.freeze({
   getSmokeAffectedTiles,
   canUseSmoke,
   executeSmoke,
+  getFlareRange,
+  canUseFlare,
+  getFlareAffectedTiles,
+  executeFlare,
   executeRecon,
   activateEw,
   getTeamHqUnit,

@@ -473,6 +473,8 @@ export class GameLoop {
       onAssaultKnifeCut: () => this.executeAssaultKnifeCut(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
+      onToggleDockFlare: () => this.toggleDockUtilityMode('flare'),
+      onToggleDockSmoke: () => this.toggleDockUtilityMode('smoke'),
       onSearchPoi: () => this.searchCurrentPoi(),
       onOpenIntelMap: (payload) => this.openIntelMap(payload),
       onCloseIntelMap: () => this.closeIntelMap(),
@@ -3809,6 +3811,32 @@ export class GameLoop {
     }
     this.ui.updateHud(s, this.uiState);
     return this.uiState.spotterAimMode;
+  }
+
+  /**
+   * Step 11/12: Toggle icon-only Illumination Flare (`flare`) or Smoke Grenade (`smoke`)
+   * targeting mode directly from the bottom-right SquadCam weapon dock.
+   */
+  toggleDockUtilityMode(mode) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player') return false;
+    const nextMode = s.activeActionMode === mode ? 'normal' : mode;
+    if (nextMode === 'flare' && !CombatSystem.canUseFlare(s, su)) return false;
+    if (nextMode === 'smoke' && !CombatSystem.canUseSmoke(s, su)) return false;
+    this.uiState.spotterAimMode = false;
+    this.uiState.hoverSmokeTiles = null;
+    this.uiState.hoverFlareTiles = null;
+    setActionMode(s, nextMode);
+    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    if (this.renderer?.canvas) {
+      this.renderer.canvas.style.cursor = nextMode === 'normal' ? '' : 'crosshair';
+    }
+    this.ui.updateHud(s, this.uiState);
+    return nextMode === mode;
   }
 
   /**
@@ -8728,6 +8756,43 @@ export class GameLoop {
         }
         return;
       }
+      if (mode === 'flare') {
+        const res = CombatSystem.executeFlare(s, su, x, y);
+        if (res?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
+          const suDef = getUnitType(su.typeId);
+          this.renderer?.renderer3d?.spawnFlareLaunch3D?.(s, su.x, su.y, x, y);
+          const flarePan = this._tilePan(x, y);
+          soundEngine.playUiClick?.();
+          soundEngine.playShot?.('he_area', 'mrl', { pan: flarePan });
+          this.renderer?.spawnFloatingText(
+            x,
+            y,
+            t(lang, 'summary.flare_launched', { unit: t(lang, suDef?.nameKey || su.typeId) }),
+            '#fde68a',
+            220
+          );
+          this._pushCombatLog({
+            kind: 'recon',
+            text: t(lang, 'log.flare_launched', {
+              unit: t(lang, suDef?.nameKey || su.typeId),
+              x,
+              y
+            })
+          });
+          setActionMode(s, 'normal');
+          this.uiState.hoverFlareTiles = null;
+          if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+        }
+        return;
+      }
       if (mode === 'recon_scan') {
         const castRange = getReconCastRange(s, su);
         const dist = Math.abs(su.x - x) + Math.abs(su.y - y);
@@ -10051,6 +10116,18 @@ export class GameLoop {
           }
         }
       }
+      const flRange = CombatSystem.getFlareRange(s, su);
+      s.highlights.flare = [];
+      if (flRange && CombatSystem.canUseFlare(s, su)) {
+        for (let y = 0; y < s.height; y++) {
+          for (let x = 0; x < s.width; x++) {
+            const d = Math.abs(x - su.x) + Math.abs(y - su.y);
+            if (d >= flRange.minRange && d <= flRange.maxRange) {
+              s.highlights.flare.push({ x, y });
+            }
+          }
+        }
+      }
       this._computeGuideStep();
       return;
     }
@@ -10797,6 +10874,7 @@ export class GameLoop {
       this.uiState.hoverFireLine = null;
       this.uiState.hoverLosBlocker = null;
       this.uiState.hoverSmokeTiles = null;
+      this.uiState.hoverFlareTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverSwapTarget = null;
@@ -10827,6 +10905,7 @@ export class GameLoop {
     this.uiState.hoverFireLine = null;
     this.uiState.hoverLosBlocker = null;
     this.uiState.hoverSmokeTiles = null;
+    this.uiState.hoverFlareTiles = null;
     this.uiState.hoverInaccessibleBuilding = null;
     this.uiState.hoverBlockedTile = null;
     this.uiState.hoverSwapTarget = null;
@@ -10840,6 +10919,14 @@ export class GameLoop {
         this.uiState.hoverSmokeTiles = smTiles.length > 0 ? smTiles : null;
       }
       if (this.renderer?.canvas) this.renderer.canvas.style.cursor = inSmokeRange ? 'crosshair' : '';
+    }
+    if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'flare') {
+      const inFlareRange = (s.highlights?.flare || []).some((pt) => pt.x === x && pt.y === y);
+      if (inFlareRange) {
+        const flTiles = CombatSystem.getFlareAffectedTiles(s, x, y);
+        this.uiState.hoverFlareTiles = flTiles.length > 0 ? flTiles : null;
+      }
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = inFlareRange ? 'crosshair' : '';
     }
 
     // Single crisp color-coded line of fire when hovering any alive visible enemy
@@ -11115,7 +11202,7 @@ export class GameLoop {
           truckLeashBroken,
           truckLeashMax
         };
-      } else if (s.activeActionMode === 'smoke') {
+      } else if (s.activeActionMode === 'smoke' || s.activeActionMode === 'flare') {
         this.uiState.hoverPath = null;
         this.uiState.hoverSafety = null;
         this.uiState.hoverAttackRangeGrid = null;

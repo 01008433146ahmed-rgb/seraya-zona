@@ -43,6 +43,7 @@ export const ACTION_MODES = Object.freeze([
   'engineer_pontoon',
   'drill_entrench',
   'smoke',
+  'flare',
   'repair',
   'resupply'
 ]);
@@ -298,6 +299,7 @@ export function createInitialState(options = {}) {
     supplyNodes,
     ewZones: [],
     smokeTiles: [],
+    flareTiles: [],
     rerBearings: [],
     cbSignatures: [],
     intelContacts: [],
@@ -333,7 +335,8 @@ export function createInitialState(options = {}) {
       recon: [],
       engineer: [],
       resupply: [],
-      smoke: []
+      smoke: [],
+      flare: []
     },
 
     // Match Outcome & Telemetry
@@ -429,6 +432,7 @@ export function deserializeState(json) {
   parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.smokeTiles = Array.isArray(parsed.smokeTiles) ? parsed.smokeTiles : [];
+  parsed.flareTiles = Array.isArray(parsed.flareTiles) ? parsed.flareTiles : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
   parsed.cbSignatures = Array.isArray(parsed.cbSignatures) ? parsed.cbSignatures : [];
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
@@ -623,7 +627,8 @@ export function clearHighlights(state) {
     engineer: [],
     resupply: [],
     fpvRange: [],
-    smoke: []
+    smoke: [],
+    flare: []
   };
 }
 

@@ -3992,7 +3992,7 @@ export function startTeamTurn(state, team) {
     const curTurnCb = state.turn || 1;
     state.cbSignatures = state.cbSignatures.filter((sig) => sig && curTurnCb <= (sig.expiresTurn ?? curTurnCb));
   }
-  // Expire this team's smoke screens after 1 full round
+  // Expire this team's smoke screens & illumination flares after their 2-turn duration
   let smokeExpired = false;
   if (Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
     const curTurn = state.turn || 1;
@@ -4002,6 +4002,12 @@ export function startTeamTurn(state, team) {
     );
     smokeExpired = state.smokeTiles.length !== prevLen;
   }
+  if (Array.isArray(state.flareTiles) && state.flareTiles.length > 0) {
+    const curTurn = state.turn || 1;
+    state.flareTiles = state.flareTiles.filter(
+      (f) => f && !(f.team === team && curTurn >= (f.expiresTurn ?? curTurn))
+    );
+  }
   for (const u of getAliveUnits(state)) {
     // Every turn transition refreshes reactive Overwatch quota (1 shot per enemy turn)
     u.overwatchUsedThisTurn = false;
@@ -4010,6 +4016,9 @@ export function startTeamTurn(state, team) {
       u.swappedThisTurn = false;
       if ((state.turn || 1) > 1 && (u.smokeCooldown || 0) > 0) {
         u.smokeCooldown = Math.max(0, u.smokeCooldown - 1);
+      }
+      if ((state.turn || 1) > 1 && (u.flareCooldown || 0) > 0) {
+        u.flareCooldown = Math.max(0, u.flareCooldown - 1);
       }
     }
   }
