@@ -3266,6 +3266,10 @@ export class UIManager {
     this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinth);
     this._renderAssaultWeaponDock(state, uiState);
     this._renderSquadHqBeacon(state, uiState);
+    this._renderSquadIntelMapButton(state, uiState);
+    if (this.isIntelMapOpen?.() && this._intelMapData) {
+      this._populateIntelMapModal(this._intelMapData, state);
+    }
     const immBtn = this._el('btn-immersion-cam');
     if (immBtn) {
       const immLbl = this._el('btn-immersion-cam-lbl');
@@ -5986,6 +5990,261 @@ export class UIManager {
       }
       wrap.appendChild(picker);
     }
+  }
+
+  _renderSquadIntelMapButton(state, uiState = {}) {
+    if (typeof document === 'undefined') return;
+    const cvWrap = this._el('cv-wrap');
+    if (!cvWrap) return;
+    let wrap = this._el('squad-intel-map-wrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'squad-intel-map-wrap';
+      wrap.className = 'squad-intel-map-wrap hidden';
+      cvWrap.appendChild(wrap);
+    }
+    const found = uiState?.foundIntelMap || null;
+    const showBtn = Boolean(
+      found &&
+      state &&
+      !state.over &&
+      !uiState.cinemaDemoActive &&
+      !uiState.isPanorama &&
+      !uiState.flyoverActive
+    );
+    if (!showBtn) {
+      wrap.classList.add('hidden');
+      this._lastIntelMapBtnSig = 'hidden';
+      return;
+    }
+    const lang = state.lang || this.lang || 'ru';
+    const sig = `${lang}|${found.poiId || ''}|${found.x},${found.y}`;
+    if (sig === this._lastIntelMapBtnSig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
+      return;
+    }
+    this._lastIntelMapBtnSig = sig;
+    wrap.classList.remove('hidden');
+    wrap.innerHTML = '';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-squad-intel-map';
+    btn.className = 'squad-intel-map-btn';
+    btn.setAttribute('title', t(lang, 'intel_map.btn_tip'));
+    btn.innerHTML =
+      `<svg class="squad-intel-map-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"/>` +
+      `<line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>` +
+      `<circle cx="12" cy="11" r="2.2" stroke="#dc2626" fill="rgba(220,38,38,0.28)"/>` +
+      `</svg>` +
+      `<span class="squad-intel-map-lbl">${t(lang, 'intel_map.btn_label')}</span>`;
+    btn.addEventListener('click', () => {
+      btn.blur();
+      this.handlers.onOpenIntelMap?.(found);
+    });
+    wrap.appendChild(btn);
+  }
+
+  _buildIntelMapSvg(lang, data) {
+    const px = Number.isFinite(data?.x) ? data.x : 2;
+    const py = Number.isFinite(data?.y) ? data.y : 8;
+    const cx = Number.isFinite(data?.centerX) ? data.centerX : 6;
+    const cy = Number.isFinite(data?.centerY) ? data.centerY : 5;
+    // Map logical grid coords cleanly into the 640x360 inline SVG quarter schematic
+    const mapX = (gx) => Math.round(74 + Math.max(0, Math.min(13, gx)) * 37.5);
+    const mapY = (gy) => Math.round(46 + Math.max(0, Math.min(11, gy)) * 25.5);
+    const poiSvgX = mapX(px);
+    const poiSvgY = mapY(py);
+    const secSvgX = mapX(cx);
+    const secSvgY = mapY(cy);
+    const routeTxt = t(lang, 'intel_map.mark_route');
+    const ambushTxt = t(lang, 'intel_map.mark_ambush');
+    const knpTxt = t(lang, 'intel_map.mark_knp');
+    const hqTxt = t(lang, 'intel_map.mark_hq');
+    const northLbl = lang === 'en' ? 'N' : 'С';
+
+    return `
+      <svg id="intel-map-svg" class="intel-map-svg" viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t(lang, 'intel_map.title')}">
+        <defs>
+          <pattern id="imap-grid" width="80" height="60" patternUnits="userSpaceOnUse">
+            <path d="M 80 0 L 0 0 0 60" fill="none" stroke="#6b5d46" stroke-width="0.7" stroke-opacity="0.38"/>
+          </pattern>
+          <pattern id="imap-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(42)">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="#b91c1c" stroke-width="1.6" stroke-opacity="0.58"/>
+          </pattern>
+          <marker id="imap-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#b91c1c"/>
+          </marker>
+        </defs>
+
+        <!-- Aged paper map ground + coffee/moisture wear rings -->
+        <rect x="0" y="0" width="640" height="360" fill="#d9ceb2"/>
+        <ellipse cx="145" cy="92" rx="68" ry="44" fill="#b49c74" fill-opacity="0.22"/>
+        <ellipse cx="525" cy="278" rx="84" ry="52" fill="#9f855c" fill-opacity="0.20"/>
+        <circle cx="548" cy="76" r="34" fill="none" stroke="#856542" stroke-width="3.2" stroke-opacity="0.20"/>
+        <rect x="34" y="24" width="572" height="304" fill="url(#imap-grid)" stroke="#4c3e2b" stroke-width="1.6"/>
+
+        <!-- Grid coordinate labels (A-G / 1-5) -->
+        <g fill="#4c3e2b" font-family="monospace" font-size="10" font-weight="700" opacity="0.82">
+          <text x="68" y="18">A</text><text x="148" y="18">B</text><text x="228" y="18">C</text>
+          <text x="308" y="18">D</text><text x="388" y="18">E</text><text x="468" y="18">F</text><text x="548" y="18">G</text>
+          <text x="16" y="60">01</text><text x="16" y="120">02</text><text x="16" y="180">03</text>
+          <text x="16" y="240">04</text><text x="16" y="300">05</text>
+        </g>
+
+        <!-- Hand-inked topographical contour lines & main avenues -->
+        <g fill="none" stroke="#7d6c52" stroke-width="0.9" stroke-opacity="0.45">
+          <path d="M 38 286 Q 170 256, 310 264 T 602 222"/>
+          <path d="M 38 140 Q 210 112, 370 132 T 602 98"/>
+          <path d="M 102 28 L 102 324 M 262 28 L 262 324 M 422 28 L 422 324 M 38 192 L 602 192" stroke="#5b4d39" stroke-width="2.2" stroke-dasharray="6 4" stroke-opacity="0.34"/>
+        </g>
+
+        <!-- Quarter city building footprints & ruin blocks -->
+        <g fill="#6d604a" fill-opacity="0.36" stroke="#3d3325" stroke-width="1.4">
+          <rect x="52" y="42" width="42" height="58"/>
+          <rect x="52" y="114" width="42" height="62"/>
+          <rect x="118" y="42" width="66" height="44"/>
+          <rect x="118" y="102" width="54" height="72"/>
+          <rect x="192" y="54" width="56" height="58"/>
+          <rect x="192" y="128" width="56" height="48"/>
+          <rect x="280" y="44" width="64" height="52"/>
+          <rect x="356" y="44" width="52" height="68"/>
+          <rect x="282" y="114" width="60" height="62"/>
+          <rect x="356" y="126" width="52" height="50"/>
+          <rect x="440" y="48" width="66" height="58"/>
+          <rect x="520" y="48" width="64" height="54"/>
+          <rect x="440" y="122" width="70" height="56"/>
+          <rect x="524" y="118" width="60" height="62"/>
+          <rect x="122" y="210" width="64" height="48"/>
+          <rect x="204" y="214" width="48" height="54"/>
+          <rect x="284" y="210" width="70" height="54"/>
+          <rect x="368" y="214" width="44" height="52"/>
+          <rect x="442" y="208" width="76" height="56"/>
+        </g>
+
+        <!-- Red grease-pencil ambush kill-zone sectors (hatched ovals) -->
+        <g>
+          <ellipse cx="316" cy="144" rx="52" ry="34" fill="url(#imap-hatch)" stroke="#b91c1c" stroke-width="2.4" stroke-dasharray="7 4"/>
+          <ellipse cx="478" cy="148" rx="46" ry="30" fill="url(#imap-hatch)" stroke="#b91c1c" stroke-width="2.2" stroke-dasharray="6 4"/>
+          <text x="316" y="103" text-anchor="middle" fill="#991b1b" font-family="system-ui, sans-serif" font-size="11" font-weight="900">${ambushTxt}</text>
+        </g>
+
+        <!-- Red grease-pencil breakthrough route arrow from start street into quarter -->
+        <g fill="none" stroke="#b91c1c" stroke-linecap="round">
+          <path d="M 104 308 C 106 254, 152 240, 178 196 C 204 152, 232 146, 266 106" stroke-width="3.2" stroke-dasharray="9 5" marker-end="url(#imap-arrow)"/>
+          <path d="M 266 106 C 314 78, 378 78, 434 74" stroke-width="2.6" stroke-dasharray="7 5" marker-end="url(#imap-arrow)"/>
+        </g>
+        <text x="150" y="284" fill="#991b1b" font-family="system-ui, sans-serif" font-size="11" font-weight="900" transform="rotate(-11 150 284)">${routeTxt}</text>
+
+        <!-- Strongpoint crosshair (red pencil) -->
+        <g stroke="#991b1b" stroke-width="2.2" fill="none">
+          <circle cx="474" cy="76" r="16"/>
+          <line x1="452" y1="76" x2="496" y2="76"/>
+          <line x1="474" y1="54" x2="474" y2="98"/>
+        </g>
+        <text x="474" y="42" text-anchor="middle" fill="#991b1b" font-family="system-ui, sans-serif" font-size="10.5" font-weight="900">${hqTxt}</text>
+
+        <!-- Dynamic recovered KNP / Intel POI circle & revealed sector pin -->
+        <g>
+          <circle cx="${poiSvgX}" cy="${poiSvgY}" r="14" fill="rgba(185,28,28,0.14)" stroke="#b91c1c" stroke-width="2.6"/>
+          <circle cx="${poiSvgX}" cy="${poiSvgY}" r="3.5" fill="#b91c1c"/>
+          <text x="${Math.min(520, Math.max(96, poiSvgX))}" y="${Math.max(44, poiSvgY - 19)}" text-anchor="middle" fill="#7f1d1d" font-family="system-ui, sans-serif" font-size="10.5" font-weight="900">${knpTxt} [${px},${py}]</text>
+          <circle cx="${secSvgX}" cy="${secSvgY}" r="22" fill="none" stroke="#1d4ed8" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.72"/>
+        </g>
+
+        <!-- Hand-inked compass rose & scale bar -->
+        <g transform="translate(568 286)" stroke="#3d3325" fill="#3d3325">
+          <circle cx="0" cy="0" r="18" fill="none" stroke-width="1.2" opacity="0.75"/>
+          <polygon points="0,-16 4,-2 0,-5 -4,-2" fill="#991b1b" stroke="none"/>
+          <polygon points="0,16 3,2 0,5 -3,2" fill="#3d3325" stroke="none" opacity="0.7"/>
+          <text x="0" y="-20" text-anchor="middle" font-family="monospace" font-size="10" font-weight="900" stroke="none">${northLbl}</text>
+        </g>
+        <g transform="translate(46 336)" stroke="#3d3325" fill="#3d3325" font-family="monospace" font-size="9" font-weight="700">
+          <line x1="0" y1="6" x2="100" y2="6" stroke-width="2"/>
+          <line x1="0" y1="2" x2="0" y2="10" stroke-width="1.6"/>
+          <line x1="50" y1="3" x2="50" y2="9" stroke-width="1.4"/>
+          <line x1="100" y1="2" x2="100" y2="10" stroke-width="1.6"/>
+          <text x="0" y="19" stroke="none">0m</text><text x="42" y="19" stroke="none">50m</text><text x="90" y="19" stroke="none">100m</text>
+        </g>
+      </svg>
+    `;
+  }
+
+  _ensureIntelMapModal() {
+    if (typeof document === 'undefined') return null;
+    let modal = this._el('intel-map-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'intel-map-modal';
+      modal.className = 'intel-map-modal hidden';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+          this.handlers.onCloseIntelMap?.();
+        }
+      });
+      document.body.appendChild(modal);
+    }
+    return modal;
+  }
+
+  _populateIntelMapModal(data, state) {
+    const modal = this._ensureIntelMapModal();
+    if (!modal) return;
+    const lang = state?.lang || this.lang || 'ru';
+    const px = Number.isFinite(data?.x) ? data.x : 2;
+    const py = Number.isFinite(data?.y) ? data.y : 8;
+    const tiles = Number.isFinite(data?.revealedTiles) ? data.revealedTiles : 18;
+    modal.innerHTML = `
+      <div class="intel-map-sheet" id="intel-map-sheet">
+        <div class="intel-map-header">
+          <div class="intel-map-title-block">
+            <div class="intel-map-title" id="intel-map-title">${t(lang, 'intel_map.title')}</div>
+            <div class="intel-map-subtitle">${t(lang, 'intel_map.subtitle')}</div>
+          </div>
+          <div class="intel-map-stamp">${t(lang, 'intel_map.stamp')}</div>
+          <button type="button" id="btn-intel-map-close" class="intel-map-close-btn" aria-label="${t(lang, 'intel_map.close_hint')}">×</button>
+        </div>
+        <div class="intel-map-svg-wrap">
+          ${this._buildIntelMapSvg(lang, data)}
+        </div>
+        <div class="intel-map-notes">
+          <div class="intel-map-note-item">${t(lang, 'intel_map.note_1')}</div>
+          <div class="intel-map-note-item">${t(lang, 'intel_map.note_2')}</div>
+          <div class="intel-map-note-item">${t(lang, 'intel_map.note_3', { tiles, x: px, y: py })}</div>
+        </div>
+        <div class="intel-map-footer">${t(lang, 'intel_map.close_hint')}</div>
+      </div>
+    `;
+    const closeBtn = modal.querySelector('#btn-intel-map-close');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeBtn.blur();
+        this.handlers.onCloseIntelMap?.();
+      });
+    }
+  }
+
+  openIntelMapModal(data, state, _uiState = null) {
+    const modal = this._ensureIntelMapModal();
+    if (!modal) return false;
+    this._intelMapData = data || {};
+    this._populateIntelMapModal(this._intelMapData, state);
+    modal.classList.remove('hidden');
+    return true;
+  }
+
+  closeIntelMapModal() {
+    const modal = this._el('intel-map-modal');
+    if (modal) modal.classList.add('hidden');
+    return true;
+  }
+
+  isIntelMapOpen() {
+    const modal = this._el('intel-map-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
   }
 
   hideCombatPreview() {

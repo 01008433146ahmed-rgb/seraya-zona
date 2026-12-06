@@ -473,6 +473,8 @@ export class GameLoop {
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
       onSearchPoi: () => this.searchCurrentPoi(),
+      onOpenIntelMap: (payload) => this.openIntelMap(payload),
+      onCloseIntelMap: () => this.closeIntelMap(),
       onSquadDockDefend: () => this.holdCurrentUnitPosition(),
       onSquadDockNextSquad: () => this.cycleActiveUnit(),
       onSquadDockEndTurn: () => this.endPlayerTurn(),
@@ -3228,6 +3230,8 @@ export class GameLoop {
     this.uiState.spotterTarget = null;
     this.uiState.trophyChargeUnitIds = new Set();
     this.uiState.pois = [];
+    this.uiState.foundIntelMap = null;
+    this.ui?.closeIntelMapModal?.(true);
     this.uiState.unitVeterancy = new Map();
     this.uiState.assaultSpecialAmmo = new Map();
     this.uiState.inLabyrinthQuarter = false;
@@ -3815,6 +3819,8 @@ export class GameLoop {
    */
   _initScenarioPois(s) {
     this.uiState.pois = [];
+    this.uiState.foundIntelMap = null;
+    this.ui?.closeIntelMapModal?.(true);
     if (!s || !Array.isArray(s.grid) || s.scenario?.isTutorial) return [];
     const W = s.width || s.grid[0]?.length || 0;
     const H = s.height || s.grid.length || 0;
@@ -3967,6 +3973,15 @@ export class GameLoop {
       floatColor = '#38bdf8';
       logKey = 'poi.log_intel';
       logParams = { name: poiName, tiles: cleared };
+      this.uiState.foundIntelMap = {
+        poiId: poi.id,
+        nameKey: poi.nameKey,
+        x: poi.x,
+        y: poi.y,
+        centerX: cx,
+        centerY: cy,
+        revealedTiles: cleared
+      };
     } else if (poi.kind === 'medkit') {
       const healAmt = Math.max(22, Math.round((u.maxHp || 80) * 0.25));
       const beforeHp = u.hp || 0;
@@ -4017,7 +4032,48 @@ export class GameLoop {
     this._recomputeHighlights();
     this._updateHoverContext();
     this.ui.updateHud(s, this.uiState);
+    if (poi.kind === 'intel' && this.uiState.foundIntelMap && !this._demoMode) {
+      this.openIntelMap(this.uiState.foundIntelMap);
+    }
     return this._lastPoiSearchResult;
+  }
+
+  /**
+   * Open handheld crumpled staff-map inspection overlay (Silent Hill 2 style) with procedural paper rustle SFX.
+   */
+  openIntelMap(payload = null) {
+    const s = this.state;
+    if (!s) return { ok: false };
+    const docData = payload || this.uiState.foundIntelMap || {
+      poiId: 'sector_map_manual',
+      nameKey: 'poi.knp',
+      x: getSelectedUnit(s)?.x ?? 2,
+      y: getSelectedUnit(s)?.y ?? 8,
+      centerX: Math.min((s.width || 14) - 2, (getSelectedUnit(s)?.x ?? 2) + 3),
+      centerY: Math.max(1, (getSelectedUnit(s)?.y ?? 8) - 2),
+      revealedTiles: 18
+    };
+    this.uiState.foundIntelMap = docData;
+    const sfx = soundEngine.playPaperMapRustleSfx('open');
+    this.ui?.openIntelMapModal?.(docData, s, this.uiState);
+    this.ui?.updateHud?.(s, this.uiState);
+    return { ok: true, sfx, data: docData };
+  }
+
+  /**
+   * Fold away handheld staff-map inspection overlay cleanly (blur, paper fold SFX, zero SquadCam loss!).
+   */
+  closeIntelMap({ silent = false } = {}) {
+    const wasOpen = Boolean(this.ui?.isIntelMapOpen?.());
+    this.ui?.closeIntelMapModal?.(true);
+    if (typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    let sfx = null;
+    if (wasOpen && !silent) {
+      sfx = soundEngine.playPaperMapRustleSfx('close');
+    }
+    return { ok: true, wasOpen, sfx };
   }
 
   /**
@@ -11284,6 +11340,14 @@ export class GameLoop {
   }
 
   _handleKeyDown(e) {
+    if (this.ui?.isIntelMapOpen?.()) {
+      if (e.key === 'Escape' || e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeIntelMap();
+      }
+      return;
+    }
     if (e.key === 'Escape' && this._cinemaDemo?.active) {
       e.preventDefault();
       this.returnToMenu();
