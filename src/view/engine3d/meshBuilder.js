@@ -683,9 +683,9 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Stacked interlocking row of naturally rounded sandbags (smooth ellipsoids, ZERO blocky bricks!).
+   * Stacked interlocking row of tightly packed sandy-earth sandbags (smooth ellipsoids seated flush on y0, ZERO gaps!).
    */
-  addSandbagRow(x0, y0, z0, x1, z1, count, layers, col = [0.40, 0.36, 0.28], bagR = 0.068) {
+  addSandbagRow(x0, y0, z0, x1, z1, count, layers, col = [0.49, 0.43, 0.32], bagR = 0.068) {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const yaw = Math.atan2(-dz, dx);
@@ -697,14 +697,15 @@ export class MeshBuilder3D {
         const u = (i + 0.5 + stagger) / Math.max(1, count);
         const px = x0 + dx * u;
         const pz = z0 + dz * u;
-        const py = y0 + bagR * 0.62 + l * (bagR * 1.16);
-        const tint = shadeCol(col, 0.88 + ((i * 7 + l * 13) % 5) * 0.05);
-        this.addSmoothEllipsoid(px, py, pz, segLen * 0.50, bagR * 0.68, bagR * 1.05, tint, {
+        // Seat bottom tier firmly into ground (0 floating gap) and interlock upper tiers tightly
+        const py = y0 + bagR * 0.54 + l * (bagR * 1.08);
+        const tint = shadeCol(col, 0.86 + ((i * 7 + l * 13) % 5) * 0.055);
+        this.addSmoothEllipsoid(px, py, pz, segLen * 0.56, bagR * 0.66, bagR * 1.08, tint, {
           rings: 5,
           segs: 8,
-          rotY: yaw + ((i + l) % 2 === 0 ? 0.04 : -0.04),
-          foldAmp: 0.04,
-          spec: 0.07,
+          rotY: yaw + ((i + l) % 2 === 0 ? 0.035 : -0.035),
+          foldAmp: 0.045,
+          spec: 0.06,
           heat: 0.08
         });
       }
@@ -1243,25 +1244,29 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Compact reinforced curb barricade (FBS concrete block + 2-tier stacked sandbags + rear brace).
-   * Low height (<= 0.42m) so SquadCam never clips and doorways remain 100% unobstructed!
+   * Compact reinforced curb barricade (weathered FBS concrete block + tightly packed 3-tier sandy-earth sandbag berm + rear brace).
+   * Chest-high crouch profile (~0.44m) so soldiers brace shoulders cleanly behind crest with 0 camera clip and 0 doorway block!
    */
   addReinforcedBarricade3D(cx, cz, sampleY, yaw = 0) {
     const conc = [0.36, 0.365, 0.35];
-    const bagCol = [0.34, 0.31, 0.25];
+    const bagCol = [0.49, 0.43, 0.32];
     const wood = [0.24, 0.19, 0.14];
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const pt = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
     const py = sampleY(cx, cz);
 
-    // Base FBS concrete block seated flush on ground
-    this.addBeveledBox(cx, py + 0.11, cz, 0.48, 0.21, 0.18, conc, 0.016, { rotY: yaw, spec: 0.15 });
-    // Stacked sandbags crowning and flanking the concrete block
-    const [b0x, b0z] = pt(-0.24, 0.05);
-    const [b1x, b1z] = pt( 0.24, 0.05);
-    this.addSandbagRow(b0x, py + 0.19, b0z, b1x, b1z, 4, 2, bagCol, 0.036);
+    // Base FBS concrete block seated flush into ground
+    this.addBeveledBox(cx, py + 0.105, cz, 0.54, 0.21, 0.20, conc, 0.016, { rotY: yaw, spec: 0.15 });
+    // Tightly packed sandy-earth 3-tier sandbag breastwork crowning & wrapping the concrete barrier
+    const [b0x, b0z] = pt(-0.30, 0.05);
+    const [b1x, b1z] = pt( 0.30, 0.05);
+    this.addSandbagRow(b0x, py + 0.18, b0z, b1x, b1z, 5, 3, bagCol, 0.040);
+    // Low front base sandbag apron seated flush to ground (0 floating gap!)
+    const [f0x, f0z] = pt(-0.28, 0.14);
+    const [f1x, f1z] = pt( 0.28, 0.14);
+    this.addSandbagRow(f0x, py, f0z, f1x, f1z, 4, 2, shadeCol(bagCol, 0.90), 0.038);
     // Angled rear timber/steel support props
-    for (const lx of [-0.14, 0.14]) {
+    for (const lx of [-0.16, 0.16]) {
       const [rx, rz] = pt(lx, -0.14);
       this.addBox(rx, py + 0.14, rz, 0.04, 0.28, 0.04, wood, { rotY: yaw, rotX: 0.42, spec: 0.10 });
     }
@@ -1572,9 +1577,9 @@ export class UnitRig3D {
           : 0;
         if (coverKWorld > 0.01) {
           const sIdxCov = Math.max(0, n.soldierIdx || 0);
-          sValY *= 1.0 - 0.105 * coverKWorld;
-          pitchLive += 0.125 * coverKWorld;
-          rollLive += (sIdxCov % 2 === 0 ? 0.042 : -0.042) * coverKWorld;
+          sValY *= 1.0 - 0.145 * coverKWorld;
+          pitchLive += (0.155 + (sIdxCov % 2) * 0.04) * coverKWorld;
+          rollLive += (sIdxCov % 2 === 0 ? 0.055 : -0.055) * coverKWorld;
         }
         // Division-style wounded <50% HP hunched silhouette & injured-side cant in world-space poses!
         const woundKWorld = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
@@ -1878,9 +1883,24 @@ export class UnitRig3D {
             rz += 0.56;
           }
         } else {
-          // Grounded staggered combat foot stance (front left foot slightly forward, rear right foot braced)
-          tx += sign * 0.026;
-          rz -= sign * 0.10;
+          // Grounded staggered combat foot stance; flex knees lower into braced crouch when behind cover/barricade!
+          const legCoverK = Math.max(
+            typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0),
+            typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0
+          );
+          if (legCoverK > 0.04) {
+            if (sign > 0) {
+              tx += 0.026 + 0.036 * legCoverK;
+              rz -= 0.10 + 0.18 * legCoverK;
+            } else {
+              tx -= 0.026 + 0.032 * legCoverK;
+              ty -= 0.026 * legCoverK;
+              rz += 0.10 + 0.38 * legCoverK;
+            }
+          } else {
+            tx += sign * 0.026;
+            rz -= sign * 0.10;
+          }
         }
       } else if (n.animRole === 'turret') {
         ry += anim.turretYaw || 0;
@@ -1997,13 +2017,16 @@ export class UnitRig3D {
           tx += n.colShift[0];
           tz += n.colShift[1];
         } else if (coverK > 0.005) {
-          // Tighter natural braced cover crouch leaning slightly forward onto cover/barricade (barrels aligned downrange!)
-          tz *= (1.0 - 0.18 * coverK);
-          tx *= (1.0 - 0.09 * coverK);
-          scY *= (1.0 - 0.135 * coverK);
-          rz += 0.115 * coverK;
-          rx += (sIdx % 2 === 0 ? 0.038 : -0.038) * coverK;
-          ry += (tz < -0.10 ? 0.08 : tz > 0.10 ? -0.08 : 0) * coverK * (1.0 - 0.85 * alignK);
+          // Tighter natural braced cover crouch + staggered "лесенкой" echelon leaning forward into sectors (shoulders below cover crest!)
+          const echelonDepth = ((sIdx % 3) - 1) * 0.055;
+          tz *= (1.0 - 0.22 * coverK);
+          tx = tx * (1.0 - 0.10 * coverK) + echelonDepth * coverK;
+          scY *= (1.0 - 0.165 * coverK);
+          rz += (0.145 + (sIdx % 2) * 0.045) * coverK;
+          rx += (sIdx % 2 === 0 ? 0.052 : -0.052) * coverK;
+          // Staggered sector-watch yaw (<= 0.096 rad total spread, converging cleanly to 0 when aim-aligned!)
+          const sectorYaw = sIdx === 0 ? 0 : (sIdx % 2 === 1 ? 0.048 : -0.046);
+          ry += sectorYaw * coverK * (1.0 - 0.90 * alignK);
         }
         if (Math.abs(turnRate) > 0.01) {
           // Natural smooth flanker pivot step during squad hull turn (0 GC, 0 anchor drift!)
@@ -2046,9 +2069,10 @@ export class UnitRig3D {
         const turnRate = anim.turnRate || 0;
         const woundKShield = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         if (coverK > 0.005) {
-          scY *= (1.0 - 0.105 * coverK);
-          rz += 0.095 * coverK;
-          tx += 0.025 * coverK;
+          // Ballistic shield pointman braces forward into echelon lead with shoulders tucked behind barrier crest
+          scY *= (1.0 - 0.125 * coverK);
+          rz += 0.13 * coverK;
+          tx += 0.045 * coverK;
         }
         if (Math.abs(turnRate) > 0.01) {
           // Synchronize shield pointman turn lead identically with squad_soldier flankers!

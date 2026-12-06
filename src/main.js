@@ -10980,9 +10980,9 @@ export class GameLoop {
         for (let pi = 1; pi < fullMovePath.length; pi++) {
           const pTile = getTile(s, fullMovePath[pi].x, fullMovePath[pi].y);
           const pTerr = pTile ? TERRAIN[pTile.type] : null;
-          if (pTerr?.isHeavyObstacle || pTile?.hasWreck) {
+          if (pTerr?.isHeavyObstacle || pTile?.hasWreck || pTile?.hasBarricade) {
             crossesObstacle = true;
-            climbCost = Math.max(climbCost, Number(pTerr?.footMoveCost ?? pTerr?.moveCost ?? 2));
+            climbCost = Math.max(climbCost, Number(pTile?.hasBarricade ? 2 : (pTerr?.footMoveCost ?? pTerr?.moveCost ?? 2)));
           }
         }
         const curApNow = Math.max(0, Math.floor(su.ap || 0));

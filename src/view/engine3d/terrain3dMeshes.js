@@ -1112,7 +1112,7 @@ function addTrench3D(mb, cx, baseY, cz, pal) {
   }
   mb.addBox(cx, baseY + 0.12, cz - 0.52, 1.56, 0.26, 0.32, berm, { taperTopZ: 0.46, rotY: 0.26, spec: 0.06 });
   mb.addBox(cx, baseY + 0.12, cz + 0.52, 1.56, 0.26, 0.32, berm, { taperTopZ: 0.46, rotY: 0.26, spec: 0.06 });
-  mb.addSandbagRow(cx - 0.64, baseY + 0.18, cz - 0.42, cx + 0.64, cz - 0.12, 5, 2, [0.42, 0.38, 0.30], 0.042);
+  mb.addSandbagRow(cx - 0.64, baseY + 0.16, cz - 0.46, cx + 0.64, cz - 0.16, 6, 3, [0.49, 0.43, 0.32], 0.044);
   mb.addBox(cx - 0.42, baseY + 0.42, cz + 0.18, 0.56, 0.03, 0.52, [0.22, 0.27, 0.17], { rotZ: -0.14, spec: 0.06 });
 }
 
@@ -1281,7 +1281,7 @@ function addFieldBunker3D(mb, cx, baseY, cz) {
     mb.addCylinder(cx, baseY + 0.56, cz + i, 0.065, 0.065, 1.32, 'x', 6, log, { spec: 0.08 });
   }
   mb.addBox(cx, baseY + 0.34, cz + 0.62, 0.62, 0.15, 0.08, [0.03, 0.035, 0.04], { spec: 0.04 });
-  mb.addSandbagRow(cx - 0.64, baseY, cz + 0.66, cx + 0.64, cz + 0.66, 5, 2, [0.42, 0.38, 0.30], 0.042);
+  mb.addSandbagRow(cx - 0.64, baseY, cz + 0.66, cx + 0.64, cz + 0.66, 6, 3, [0.49, 0.43, 0.32], 0.044);
 }
 
 // ── Road Segment Conforming Smoothly to Continuous Heightmap Surface ────────
@@ -2336,9 +2336,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
-        // RC4.5 Obstacle Clarity (all maps incl. Bakhmut): concrete slab rubble barricade & anti-tank FBS block
-        solid.addBox(cx + 0.36, groundY + 0.24, cz - 0.32, 0.72, 0.44, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
-        addFbsBlock3D(solid, cx - 0.42, groundY, cz + 0.44, 0.22);
+        // Perimeter concrete rubble block, FBS barrier & sandy-earth sandbag breastwork (kept >= 0.62m from center so soldiers brace flush behind cover without stepping on blocks!)
+        solid.addBox(cx + 0.62, groundY + 0.22, cz - 0.60, 0.68, 0.42, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
+        addFbsBlock3D(solid, cx - 0.64, groundY, cz + 0.64, 0.22);
+        solid.addSandbagRow(cx - 0.54, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 6, 3, [0.49, 0.43, 0.32], 0.042);
         // Perimeter crushed concrete & broken brick apron grounding ruins into neighboring streets/courtyards
         const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
         solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 6, 1, 0, 0.80, 0.55);
@@ -2346,6 +2347,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         if ((ruinSeed % 3) === 0) {
           solid.addConcertinaWire3D(cx - 0.76, cz + 0.78, cx + 0.18, cz + 0.84, sampleGroundY, 4);
         }
+      } else if (tType === 'barricade') {
+        // Dedicated traversable heavy obstacle tile: tightly packed sandy-earth sandbag berm + FBS concrete barriers + welded Czech hedgehogs on outer rim (0 soldier overlap!)
+        const barSeed = (gx * 17 + gy * 29 + rngBase) >>> 0;
+        solid.addSandbagRow(cx - 0.68, groundY, cz - 0.66, cx + 0.68, cz - 0.66, 7, 3, [0.49, 0.43, 0.32], 0.045);
+        solid.addSandbagRow(cx - 0.66, groundY, cz - 0.54, cx + 0.66, cz - 0.54, 6, 2, [0.44, 0.38, 0.28], 0.040);
+        addFbsBlock3D(solid, cx - 0.66, sampleGroundY(cx - 0.66, cz + 0.62), cz + 0.62, 0.24);
+        addFbsBlock3D(solid, cx + 0.66, sampleGroundY(cx + 0.66, cz + 0.62), cz + 0.62, -0.24);
+        addCzechHedgehog(solid, cx - 0.74, sampleGroundY(cx - 0.74, cz - 0.22), cz - 0.22, 0.35);
+        addCzechHedgehog(solid, cx + 0.74, sampleGroundY(cx + 0.74, cz - 0.22), cz - 0.22, -0.40);
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, barSeed, 5, 0, -1, 0.78, 0.40);
         // Protruding bent rebar concrete slab + spent firing position debris inside ruins
         solid.addBentRebarSlab3D(cx + 0.58, cz + 0.54, sampleGroundY, -0.55 + (ruinSeed % 7) * 0.28, ruinSeed ^ 0x33);
         if ((ruinSeed % 2) === 0) {

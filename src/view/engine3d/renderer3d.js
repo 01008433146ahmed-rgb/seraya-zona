@@ -10339,7 +10339,7 @@ export class Renderer3D {
                   const sgx = Math.floor(sp.wx / TILE_WORLD_SIZE);
                   const sgy = Math.floor(sp.wz / TILE_WORLD_SIZE);
                   const sTile = state.grid?.[sgy]?.[sgx];
-                  if (sTile && (sTile.type === 'urban_block' || sTile.type === 'ruins' || sTile.hasWreck) && vaultEndFade > 0.02) {
+                  if (sTile && (sTile.type === 'urban_block' || sTile.type === 'ruins' || sTile.type === 'barricade' || sTile.hasBarricade || sTile.hasWreck) && vaultEndFade > 0.02) {
                     const tcx = (sgx + 0.5) * TILE_WORLD_SIZE;
                     const tcz = (sgy + 0.5) * TILE_WORLD_SIZE;
                     const dCenter = Math.hypot(sp.wx - tcx, sp.wz - tcz);
@@ -10635,7 +10635,7 @@ export class Renderer3D {
       const uHpRatioStance = (u.hp ?? uMaxHpStance) / uMaxHpStance;
       const isUnitSuppressed = u.status === 'suppressed' || Boolean(u.suppressed);
       const isUnitLowHp = uHpRatioStance <= 0.45;
-      const isTileCoverStance = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'trench' || tile.type === 'bunker'));
+      const isTileCoverStance = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'trench' || tile.type === 'bunker'));
       const baseCoverCrouch = (isTileCoverStance || u.entrenched) ? 0.52 : 0.0;
       let stanceCrouch = (!stagedPose && !march && def?.chassis === 'foot' && !def?.staticObj)
         ? Math.max(baseCoverCrouch, isUnitSuppressed ? 1.0 : (isUnitLowHp ? 0.68 : 0.0))
@@ -10810,7 +10810,7 @@ export class Renderer3D {
         tile?.type === 'bridge' || tile?.type === 'pontoon'
       );
       const isInCover = Boolean(
-        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.type === 'urban_block' || tile?.hasWreck)
+        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.type === 'barricade' || tile?.hasBarricade || tile?.type === 'urban_block' || tile?.hasWreck)
       );
 
       // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!

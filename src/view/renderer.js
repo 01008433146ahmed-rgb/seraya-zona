@@ -7684,7 +7684,7 @@ export class Renderer {
         const hovTerrDef = hovTileObj ? TERRAIN[hovTileObj.type] : null;
         const terrStepCost = Number(hovTerrDef?.footMoveCost ?? hovTerrDef?.moveCost) || 1;
         const routeApCost = Number(apPrev?.cost) || 0;
-        const isObstacleClimb = Boolean(apPrev?.crossesObstacle || hovTerrDef?.isHeavyObstacle || hovTileObj?.hasWreck);
+        const isObstacleClimb = Boolean(apPrev?.crossesObstacle || hovTerrDef?.isHeavyObstacle || hovTileObj?.hasWreck || hovTileObj?.hasBarricade);
         if (uiState.hoverReachableMove && !isHqTargetModeHud && routeApCost > 0 && (isObstacleClimb || terrStepCost > 1 || routeApCost >= 2)) {
           const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
           const costTxt = t(lang, 'telemetry.move_cost_hint', { cost: displayCost });
