@@ -2162,7 +2162,8 @@ export class Renderer3D {
       if (tile && (tile.type === 'building' || tile.type === 'urban_block')) {
         const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
         const bCut = this.getBuildingCutawayFactor(u.x, u.y);
-        uy = ty + lerp(Math.max(1.25, anchor?.y || 1.65), BUILDING_CUTAWAY_HEIGHT * 0.55, bCut);
+        // Smoothly match the exact 0.10m interior cutaway floor slab so entering/exiting has ZERO vertical jump!
+        uy = ty + lerp(Math.max(1.25, anchor?.y || 1.65), 0.10, bCut);
       }
     }
     out[0] = ux;
@@ -2547,13 +2548,25 @@ export class Renderer3D {
     const cutKeys = this._squadOrbitCutKeys;
     let activeCutCount = 0;
     const isPoly = state?.scenarioId === 'bakhmut_polygon';
+    // Keep departing building smoothly open while squad walks out doorway (fullU < 0.58)
+    // and smoothly open approaching destination building (fullU >= 0.10) so entry/exit NEVER pops or clips!
+    const uMarch = u ? this._unitMarches?.get?.(u.uid) : null;
+    const marchFullU = uMarch ? clamp((uMarch.elapsed || 0) / Math.max(1, uMarch.durationMs || 1400), 0, 1) : 1;
+    const departPt = (uMarch && Array.isArray(uMarch.path) && uMarch.path.length >= 2 && marchFullU < 0.58)
+      ? uMarch.path[0]
+      : null;
+    const destPt = (uMarch && Array.isArray(uMarch.path) && uMarch.path.length >= 2)
+      ? uMarch.path[uMarch.path.length - 1]
+      : null;
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
       if (!b) continue;
       const bKey = b.gx * 1024 + b.gy;
-      const isOwnGarrison = Boolean(u && b.gx === u.x && b.gy === u.y);
+      const isDepartingBldg = Boolean(departPt && b.gx === departPt.x && b.gy === departPt.y);
+      const isEnteringBldg = Boolean(destPt && b.gx === destPt.x && b.gy === destPt.y && marchFullU >= 0.10);
+      const isOwnGarrison = Boolean(u && !uMarch && b.gx === u.x && b.gy === u.y);
       const isOrbitBlocked = Boolean(cutKeys && cutKeys.has(bKey));
-      if (isOrbitBlocked || isOwnGarrison) {
+      if (isOrbitBlocked || isOwnGarrison || isDepartingBldg || isEnteringBldg) {
         b.wantCut = true;
         if (instantGuard) {
           // Immediately clear any building whose footprint is within 0.48m of the camera eye so frame-1 never clips!
@@ -2563,13 +2576,14 @@ export class Renderer3D {
             if (b.currentCut < 0.88) b.currentCut = 0.88;
           }
         }
-        b.currentCut = damp(b.currentCut, 1.0, 18.0, dtSec);
+        const openLambda = (isEnteringBldg && !isOrbitBlocked) ? 9.5 : 18.0;
+        b.currentCut = damp(b.currentCut, 1.0, openLambda, dtSec);
         if (b.currentCut > 0.995) b.currentCut = 1.0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
         if (isOrbitBlocked && b.currentCut >= 0.45) activeCutCount++;
       } else if (isPoly) {
         b.wantCut = false;
-        b.currentCut = damp(b.currentCut, 0, 12.5, dtSec);
+        b.currentCut = damp(b.currentCut, 0, 8.5, dtSec);
         if (b.currentCut < 0.003) b.currentCut = 0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       }
@@ -9213,18 +9227,35 @@ export class Renderer3D {
     let anyCutChanged = false;
     let localWallCutCount = 0;
     const isPolygonLabyrinthWalls = Boolean(state?.scenarioId === 'bakhmut_polygon' && isSquadCamCutActive);
+    const selMarchForCut = selForCut ? this._unitMarches?.get?.(selForCut.uid) : null;
+    const selMarchU = selMarchForCut ? clamp((selMarchForCut.elapsed || 0) / Math.max(1, selMarchForCut.durationMs || 1400), 0, 1) : 1;
+    const selDepartTile = (selMarchForCut && Array.isArray(selMarchForCut.path) && selMarchForCut.path.length >= 2 && selMarchU < 0.58)
+      ? selMarchForCut.path[0]
+      : null;
+    const selDestTile = (selMarchForCut && Array.isArray(selMarchForCut.path) && selMarchForCut.path.length >= 2 && selMarchU >= 0.10)
+      ? selMarchForCut.path[selMarchForCut.path.length - 1]
+      : null;
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
       const prevCut = b.currentCut;
+      const isActiveTransitionBldg = Boolean(
+        (selDepartTile && b.gx === selDepartTile.x && b.gy === selDepartTile.y) ||
+        (selDestTile && b.gx === selDestTile.x && b.gy === selDestTile.y)
+      );
       if (uiState.cinemaDemoActive || flyStep.active) {
         b.wantCut = false;
         b.currentCut = 0;
         b.currentHeight = b.fullHeight;
-      } else if (isPolygonLabyrinthWalls && !(selForCut && b.gx === selForCut.x && b.gy === selForCut.y) && !this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
+      } else if (isSquadCamCutActive && isActiveTransitionBldg) {
+        b.wantCut = true;
+        b.currentCut = damp(b.currentCut, 1.0, 9.5, cutDtSec);
+        if (b.currentCut > 0.995) b.currentCut = 1.0;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+      } else if (isPolygonLabyrinthWalls && !(selForCut && !selMarchForCut && b.gx === selForCut.x && b.gy === selForCut.y) && !this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
         // Keep flanking street buildings 100% full-height inside the Bakhmut polygon labyrinth,
         // cutting away ONLY own garrison OR a building strictly blocking the 90° camera->squad ray!
         b.wantCut = false;
-        b.currentCut = damp(b.currentCut, 0, 12.5, cutDtSec);
+        b.currentCut = damp(b.currentCut, 0, 8.5, cutDtSec);
         if (b.currentCut < 0.003) b.currentCut = 0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else if (isSquadCamCutActive && this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
@@ -9465,7 +9496,16 @@ export class Renderer3D {
           // ── Block 1: Cover-Hugging Spline + Bounding Overwatch + Breach / Corner-Pieing ──
           const fullU = clamp(march.elapsed / Math.max(1, march.durationMs || 1400), 0, 1);
           if (march.chassis === 'foot') {
-            const sq = computeSquadSoldierStoryPoses(march.storyPlan, fullU, timeSec, 5);
+            const lastPtM = march.path?.[march.path.length - 1];
+            const destCutF = lastPtM ? this.getBuildingCutawayFactor(lastPtM.x, lastPtM.y) : 0;
+            const useCutawayEntry = Boolean(
+              (isSquadCamCutActive && this._squadCam?.unitId === u.uid) ||
+              destCutF >= 0.25
+            );
+            const sq = computeSquadSoldierStoryPoses(march.storyPlan, fullU, timeSec, 5, {
+              cutawayEntry: useCutawayEntry,
+              interiorFloorY: 0.10
+            });
             if (sq) {
               wx = sq.centerWx;
               wy = sq.centerWy;
@@ -9688,9 +9728,9 @@ export class Renderer3D {
           }
         }
         if (showInteriorSquad) {
-          // Seat 3D garrison squad figures flush on the 0.45 m cutaway floor slab!
+          // Seat 3D garrison squad figures strictly flush on the 0.10 m cutaway interior concrete floor slab!
           wx = bwx;
-          wy = bwy + BUILDING_CUTAWAY_HEIGHT;
+          wy = bwy + 0.10;
           wz = bwz;
           this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
@@ -9705,7 +9745,7 @@ export class Renderer3D {
             } else {
               wx = bwx + (anchor.ox || 0) * 0.45;
               const roofDeckY = Math.max(0.85, anchor.y || 1.65);
-              wy = bwy + lerp(roofDeckY, BUILDING_CUTAWAY_HEIGHT, bCutFactor);
+              wy = bwy + lerp(roofDeckY, 0.10, bCutFactor);
               wz = bwz + (anchor.oz || 0) * 0.45;
             }
             hideSquadStaticGear = true;
@@ -10990,25 +11030,36 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
 
-    // 5a-2. Draw Individual 3D Buildings with Architectural Wall+Rooms Cutaway Plan (0.45m) + polygonOffset anti-Z-fighting!
+    // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal & Furnished Cutaway Interior (0 GC, 0 pop!)
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 1.5);
     for (let i = 0; i < this._buildings.length; i++) {
       const b = this._buildings[i];
-      const useCutPlan = b.currentCut >= 0.45 && b.cutKey && this.cache._map.has(b.cutKey);
-      const bBuf = useCutPlan ? this.cache._map.get(b.cutKey) : this.cache._map.get(b.key);
-      if (!bBuf || bBuf.count === 0) continue;
+      const cutBuf = b.cutKey ? this.cache._map.get(b.cutKey) : null;
+      const fullBuf = this.cache._map.get(b.key);
+      if (!fullBuf && !cutBuf) continue;
       if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.wy + 1.2, b.wz, 2.8)) continue;
       mat4Mul(this.camera.vpMat, b.model, mvp);
       gl.uniformMatrix4fv(P.u.uModel, false, b.model);
       gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-      if (useCutPlan) {
+      if (b.currentCut >= 0.94 && cutBuf && cutBuf.count > 0) {
+        // Fully sliced open: single draw call for furnished interior cutaway plan!
         gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
-      } else {
+        this._bindPbrAttribs(P, cutBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, cutBuf.count);
+      } else if (b.currentCut > 0.08 && cutBuf && cutBuf.count > 0 && fullBuf && fullBuf.count > 0) {
+        // Smooth transition band (0.08..0.94): draw interior floorplan inside while upper building smoothly slices down!
+        gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
+        this._bindPbrAttribs(P, cutBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, cutBuf.count);
+        gl.uniform2f(P.u.uCutaway, b.currentHeight, 1.0);
+        this._bindPbrAttribs(P, fullBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, fullBuf.count);
+      } else if (fullBuf && fullBuf.count > 0) {
         gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
+        this._bindPbrAttribs(P, fullBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, fullBuf.count);
       }
-      this._bindPbrAttribs(P, bBuf);
-      gl.drawArrays(gl.TRIANGLES, 0, bBuf.count);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);

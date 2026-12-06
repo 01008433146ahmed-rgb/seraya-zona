@@ -346,12 +346,12 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     let coverScore = 0;
 
     if (isStart && startInBuilding) {
-      // Exiting a building: start at outer doorway threshold rather than inside solid wall!
+      // Exiting a building: start smoothly inside the cutaway room near the doorway (0.16m instead of teleporting 0.82m outside!)
       const edx = next.x - cur.x;
       const edz = next.y - cur.y;
       const eL = Math.hypot(edx, edz) || 1;
-      ox = (edx / eL) * 0.82;
-      oz = (edz / eL) * 0.82;
+      ox = (edx / eL) * 0.16;
+      oz = (edz / eL) * 0.16;
       coverKind = 'door_exit';
     } else if (isEnd && isAssaultEntry) {
       // Stopping at a building/ruin: spline ends right at the outer breach facade (stack-up point!)
@@ -407,7 +407,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       baseWy,
       baseWz,
       wx: baseWx + ox,
-      wy: baseWy,
+      wy: (isStart && startInBuilding) ? (baseWy + 0.10) : baseWy,
       wz: baseWz + oz,
       ox,
       oz,
@@ -569,11 +569,13 @@ export function sampleSplinePoint(plan, uT) {
  * - 0.55s Building Stack-Up, Grenade Throw & Sequential Doorway Dive (ZERO wall clipping!)
  * - Trench Parapet Leap & Sandbag Occupation
  */
-export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierCount = 5) {
+export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierCount = 5, opts = null) {
   if (!plan || !plan.valid) return null;
   const u = clamp(fullU, 0, 1);
   const isAss = plan.typeId === 'ass';
   const hasBreach = plan.isAssaultEntry && Boolean(plan.entryFacade);
+  const isCutawayEntry = Boolean(opts?.cutawayEntry);
+  const interiorFloorH = typeof opts?.interiorFloorY === 'number' ? opts.interiorFloorY : 0.10;
   const hasTrench = plan.isTrenchEntry;
 
   const marchPortion = hasBreach ? 0.72 : hasTrench ? 0.80 : 1.0;
@@ -648,55 +650,85 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const stridePhase = timeSec * strideFreq + idx * 0.75;
 
     if (isSprinting) {
-      // Smooth, natural synchronized tactical walk/jog without abrupt lurches or formation scatter
-      const dangerDuck = sp.inDanger ? 0.028 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.032 - 0.014 - dangerDuck;
+      // Smooth, grounded tactical walk/jog without abrupt vertical hop (keep boots strictly on floor/asphalt!)
+      const dangerDuck = sp.inDanger ? 0.018 : 0.0;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.008 - dangerDuck;
       pitch = -(isAss && idx === 0 ? 0.07 : 0.11) - (sp.inDanger ? 0.03 : 0);
       roll = Math.sin(stridePhase * 0.5) * 0.024;
     } else {
-      wy -= 0.03;
       pitch = -0.04;
       yaw = sp.yaw + watchYawOffset * 0.5;
     }
 
-    // ── Final 0.55s: Assault Stack-Up & Sequential Dive Into Building Doorway ──
+    // ── Final 0.55s: Assault Stack-Up & Smooth Doorway Entry (interior floor in SquadCam cutaway OR window breach in overview!) ──
     if (hasBreach && breachU > 0) {
       const f = plan.entryFacade;
-      const sideSign = idx < 2 ? -1 : 1; // Pair A stacks left of breach, Trio B stacks right!
-      const rankInSide = idx < 2 ? idx : idx - 2;
-      const stackDist = 0.26 + rankInSide * 0.19;
-      const stackWx = f.doorWx + f.nx * 0.18 + f.tx * (sideSign * stackDist);
-      const stackWz = f.doorWz + f.nz * 0.18 + f.tz * (sideSign * stackDist);
-      const stackWy = f.doorWy - 0.04;
-      // Back pressed flat against wall, rifle angled toward doorway!
-      const stackYaw = lerpAngle(f.inwardYaw, Math.atan2(-(f.doorWz - stackWz), f.doorWx - stackWx), 0.55);
+      if (isCutawayEntry) {
+        // Cutaway SquadCam entry: ZERO levitation to 1.86m roof windows & ZERO vertical snap on arrival!
+        // Soldiers step cleanly through doorway straight onto the 0.10m interior room concrete slab!
+        const roomSlots = [
+          [ 0.24, -0.08],
+          [ 0.18,  0.24],
+          [-0.10, -0.26],
+          [-0.16,  0.24],
+          [-0.30, -0.02]
+        ];
+        const rs = roomSlots[idx % roomSlots.length];
+        const entryStep = smoothstep01(clamp((breachU - idx * 0.055) / 0.72, 0, 1));
+        const doorWx = f.doorWx + f.tx * (rs[1] * 0.35);
+        const doorWz = f.doorWz + f.tz * (rs[1] * 0.35);
+        const doorWy = f.bldgWy + 0.03;
+        const roomWx = f.bldgWx + rs[0];
+        const roomWz = f.bldgWz + rs[1];
+        const roomWy = f.bldgWy + interiorFloorH;
+        const toDoor = smoothstep01(clamp(breachU / 0.26, 0, 1));
+        const mx = wx + (doorWx - wx) * toDoor;
+        const my = wy + (doorWy - wy) * toDoor;
+        const mz = wz + (doorWz - wz) * toDoor;
+        wx = mx + (roomWx - mx) * entryStep;
+        wy = my + (roomWy - my) * entryStep;
+        wz = mz + (roomWz - mz) * entryStep;
+        yaw = lerpAngle(yaw, f.inwardYaw, Math.max(toDoor, entryStep));
+        pitch = -0.07 * (1 - entryStep);
+        scale = 1.0;
+        stateTag = entryStep >= 0.92 ? 'garrison_interior' : 'door_step';
+      } else {
+        const sideSign = idx < 2 ? -1 : 1; // Pair A stacks left of breach, Trio B stacks right!
+        const rankInSide = idx < 2 ? idx : idx - 2;
+        const stackDist = 0.26 + rankInSide * 0.19;
+        const stackWx = f.doorWx + f.nx * 0.18 + f.tx * (sideSign * stackDist);
+        const stackWz = f.doorWz + f.nz * 0.18 + f.tz * (sideSign * stackDist);
+        const stackWy = f.doorWy - 0.04;
+        // Back pressed flat against wall, rifle angled toward doorway!
+        const stackYaw = lerpAngle(f.inwardYaw, Math.atan2(-(f.doorWz - stackWz), f.doorWx - stackWx), 0.55);
 
-      const stackBlend = smoothstep01(clamp(breachU / 0.32, 0, 1));
-      wx = wx + (stackWx - wx) * stackBlend;
-      wy = wy + (stackWy - wy) * stackBlend;
-      wz = wz + (stackWz - wz) * stackBlend;
-      yaw = lerpAngle(yaw, stackYaw, stackBlend);
-      pitch = pitch * (1 - stackBlend) - 0.08 * stackBlend;
-      stateTag = 'stack_up';
+        const stackBlend = smoothstep01(clamp(breachU / 0.32, 0, 1));
+        wx = wx + (stackWx - wx) * stackBlend;
+        wy = wy + (stackWy - wy) * stackBlend;
+        wz = wz + (stackWz - wz) * stackBlend;
+        yaw = lerpAngle(yaw, stackYaw, stackBlend);
+        pitch = pitch * (1 - stackBlend) - 0.08 * stackBlend;
+        stateTag = 'stack_up';
 
-      // Staggered sequential entry into 2nd/3rd floor window & interior garrison stations (ZERO vanishing in thin air!)
-      const diveStart = 0.34 + idx * 0.105;
-      const diveSpan = 0.26;
-      if (breachU > diveStart) {
-        const dp = smoothstep01(clamp((breachU - diveStart) / diveSpan, 0, 1));
-        const winLat = [-0.26, 0.24, -0.22, 0.22, 0.0][idx % 5];
-        const winLift = [0.66, 0.66, 1.14, 1.14, (f.roofY || 1.82) + 0.04][idx % 5];
-        const winOut = idx === 4 ? 0.18 : 0.56;
-        const stationWx = f.bldgWx + f.nx * winOut + f.tx * winLat;
-        const stationWz = f.bldgWz + f.nz * winOut + f.tz * winLat;
-        const stationWy = f.bldgWy + winLift;
-        wx = stackWx + (stationWx - stackWx) * dp;
-        wz = stackWz + (stationWz - stackWz) * dp;
-        wy = stackWy + (stationWy - stackWy) * dp;
-        yaw = lerpAngle(f.inwardYaw, f.outwardYaw, smoothstep01(clamp((dp - 0.35) / 0.65, 0, 1)));
-        pitch = -0.10 * (1 - dp);
-        scale = 0.94;
-        stateTag = dp >= 0.96 ? 'garrison_window' : 'door_dive';
+        // Staggered sequential entry into 2nd/3rd floor window & interior garrison stations (ZERO vanishing in thin air!)
+        const diveStart = 0.34 + idx * 0.105;
+        const diveSpan = 0.26;
+        if (breachU > diveStart) {
+          const dp = smoothstep01(clamp((breachU - diveStart) / diveSpan, 0, 1));
+          const winLat = [-0.26, 0.24, -0.22, 0.22, 0.0][idx % 5];
+          const winLift = [0.66, 0.66, 1.14, 1.14, (f.roofY || 1.82) + 0.04][idx % 5];
+          const winOut = idx === 4 ? 0.18 : 0.56;
+          const stationWx = f.bldgWx + f.nx * winOut + f.tx * winLat;
+          const stationWz = f.bldgWz + f.nz * winOut + f.tz * winLat;
+          const stationWy = f.bldgWy + winLift;
+          wx = stackWx + (stationWx - stackWx) * dp;
+          wz = stackWz + (stationWz - stackWz) * dp;
+          wy = stackWy + (stationWy - stackWy) * dp;
+          yaw = lerpAngle(f.inwardYaw, f.outwardYaw, smoothstep01(clamp((dp - 0.35) / 0.65, 0, 1)));
+          pitch = -0.10 * (1 - dp);
+          scale = 0.94;
+          stateTag = dp >= 0.96 ? 'garrison_window' : 'door_dive';
+        }
       }
     }
 
