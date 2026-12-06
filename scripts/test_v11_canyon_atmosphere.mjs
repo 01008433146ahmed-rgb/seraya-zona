@@ -287,6 +287,33 @@ try {
     r3d.vfx.updateAndRender(0.016, performance.now() * 0.001, r3d.camera, r3d.shaders, r3d.textures, s, null, 0);
     const nearFadeTriggered = Boolean(testShaft._nearFaded);
 
+    // Verify synchronous full-squad facing reorientation toward a hovered target direction (without moving SquadCam!)
+    const camBeforeAim = r3d.getSquadCamTelemetry();
+    const savedHover = s.hoverTile ? { ...s.hoverTile } : null;
+    const savedBodyYaw = r3d._unitSquadBodyYaw?.get?.(squad.uid);
+    const aimDx = alleyTile.x + 2 < w ? 2 : -2;
+    const expectedAimYaw = Math.atan2(0, aimDx);
+    s.hoverTile = { x: alleyTile.x + aimDx, y: alleyTile.y };
+    stepFrames(18);
+    const aimTel = r3d.getSquadCamTelemetry();
+    const aimEyeDrift = Math.hypot(
+      aimTel.eye[0] - camBeforeAim.eye[0],
+      aimTel.eye[1] - camBeforeAim.eye[1],
+      aimTel.eye[2] - camBeforeAim.eye[2]
+    );
+    let aimYawErr = (aimTel.squadSoldiersFacing?.meanYawRad ?? 0) - expectedAimYaw;
+    while (aimYawErr > Math.PI) aimYawErr -= Math.PI * 2;
+    while (aimYawErr < -Math.PI) aimYawErr += Math.PI * 2;
+    const squadFacingSyncCheck = {
+      soldierCount: aimTel.squadSoldiersFacing?.count ?? 0,
+      maxYawSpreadRad: aimTel.squadSoldiersFacing?.maxYawSpreadRad ?? 9,
+      aimYawErrRad: +Math.abs(aimYawErr).toFixed(4),
+      aimEyeDrift: +aimEyeDrift.toFixed(6)
+    };
+    s.hoverTile = savedHover;
+    if (savedBodyYaw !== undefined) r3d._unitSquadBodyYaw?.set?.(squad.uid, savedBodyYaw);
+    stepFrames(14);
+
     // Re-settle normal shafts for remaining checks
     stepFrames(4);
     const vboSubDataReady = Boolean(r3d.vfx?._vboAlpha && r3d.vfx?._vboAdd);
@@ -312,6 +339,7 @@ try {
       selectPulseRingDrawnInSquadCam,
       flashlightTurnShift: +flashlightTurnShift.toFixed(3),
       nearFadeTriggered,
+      squadFacingSyncCheck,
       vboSubDataReady,
       idleArrows
     };
@@ -540,8 +568,18 @@ try {
       setup.flashlightTurnShift >= 1.5,
     trueDarkTwilightLuma:
       setup.pixelLuma.meanLuma > 8 &&
-      setup.pixelLuma.meanLuma <= 68 &&
+      setup.pixelLuma.meanLuma <= 42 &&
       setup.pixelLuma.centerLuma > setup.pixelLuma.edgeLuma,
+    livingCityDetailsActive:
+      (setup.alleyTel.overheadWireCount || 0) >= 6 &&
+      (setup.alleyTel.windowSmolderCount || 0) >= 1 &&
+      (setup.alleyTel.shAtmoAshCount || 0) >= 30 &&
+      (setup.alleyTel.shAtmoActiveCount || 0) >= 40,
+    squadFullFacingSyncOnHover:
+      setup.squadFacingSyncCheck.soldierCount >= 4 &&
+      setup.squadFacingSyncCheck.maxYawSpreadRad <= 0.14 &&
+      setup.squadFacingSyncCheck.aimYawErrRad <= 0.22 &&
+      setup.squadFacingSyncCheck.aimEyeDrift < 1e-6,
     zeroYellowXrayInSquadCam: setup.occludedAllyXrayDrawsInSquadCam === 0,
     zeroAmbushArrowInSquadCam: setup.ambushArrowDrawnInSquadCam === 0,
     zeroYellowFlashOnFiringSoldiers:
@@ -616,6 +654,14 @@ try {
     flashlightRadius: setup.alleyTel.flashlightRadius,
     flashlightTurnShift: setup.flashlightTurnShift,
     pixelLuma: setup.pixelLuma,
+    livingCity: {
+      overheadWireCount: setup.alleyTel.overheadWireCount,
+      windowSmolderCount: setup.alleyTel.windowSmolderCount,
+      emergencyLightActiveCount: setup.alleyTel.emergencyLightActiveCount,
+      shAtmoAshCount: setup.alleyTel.shAtmoAshCount,
+      shAtmoActiveCount: setup.alleyTel.shAtmoActiveCount
+    },
+    squadFacingSyncCheck: setup.squadFacingSyncCheck,
     occludedAllyXrayDrawsInSquadCam: setup.occludedAllyXrayDrawsInSquadCam,
     ambushArrowDrawnInSquadCam: setup.ambushArrowDrawnInSquadCam,
     squadFiringYellowTintMax: setup.squadFiringYellowTintMax,

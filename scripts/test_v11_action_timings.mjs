@@ -280,8 +280,10 @@ try {
       const midFlightActive = r3d._fx3d.some((f) => f && f.assaultSubMode === 'smoke_lob' && f.elapsed >= 0);
       const drift = await sampleAnchorDrift(baseA, 320);
       const afterLand = r3d.getActionTimingStats();
-      const smokeAfter = r3d.vfx?.getDenseCombatStats?.()?.smokeCount ?? 0;
+      const smokeStatsAfter = r3d.vfx?.getDenseCombatStats?.();
+      const smokeAfter = smokeStatsAfter?.smokeCount ?? 0;
       const canisterAfter = r3d.vfx?._smokeCanisterSpawns || 0;
+      const canisterMeta = smokeStatsAfter?.lastCanisterMeta || null;
       maxSmokeSeen = Math.max(maxSmokeSeen, smokeAfter);
       report.smoke = {
         immediateFxCount,
@@ -292,8 +294,14 @@ try {
         smokeBefore,
         smokeAfter,
         canisterBloomed: canisterAfter > canisterBefore,
-        smokeCloudBloomed: smokeAfter > smokeBefore || (canisterAfter > canisterBefore && smokeAfter >= 8),
+        smokeCloudBloomed: smokeAfter > smokeBefore || (canisterAfter > canisterBefore && smokeAfter >= 16),
         withinSmokeCap: smokeAfter <= 96,
+        canisterPuffs: canisterMeta?.puffCount ?? 0,
+        canisterPeakHeightM: canisterMeta?.peakHeightM ?? 0,
+        canisterMinSizeM: canisterMeta?.minSizeM ?? 0,
+        canisterMaxSizeM: canisterMeta?.maxSizeM ?? 0,
+        tileLayoutLayers: afterLand.smokeTileLayoutLayers ?? 0,
+        activeSmokeTileBillboards: afterLand.activeSmokeTileBillboards ?? 0,
         impactDelayMs: afterLand.lastImpactDelayMs,
         hadActionAnim: afterLand.lastHadActionAnim,
         anchorDrift: Number(drift.toFixed(6))
@@ -394,12 +402,68 @@ try {
       };
     }
 
+    // ── 7. Full Squad Facing Sync + Grounded «Оборона» (Defend / Entrench) ──
+    let defendReport = null;
+    {
+      resetAssForShot();
+      ass.entrenched = false;
+      r3d._unitEntrenchBlend?.set?.(ass.uid, 0);
+      await raf();
+      await raf();
+      const uprightTel = r3d.getSquadCamTelemetry();
+      const uprightScY = uprightTel.squadSoldiersFacing?.meanScY ?? 1.0;
+
+      // Hover target East (8, 7) -> ALL 5 soldiers turn synchronously without shifting SquadCam anchor!
+      const baseHoverA = getAnchor();
+      s.hoverTile = { x: 8, y: 7 };
+      for (let f = 0; f < 16; f++) await raf();
+      const hoverTel = r3d.getSquadCamTelemetry();
+      const hoverDrift = anchorDist(baseHoverA, getAnchor());
+      let hoverYawErr = (hoverTel.squadSoldiersFacing?.meanYawRad ?? 0) - 0; // East = 0 rad
+      while (hoverYawErr > Math.PI) hoverYawErr -= Math.PI * 2;
+      while (hoverYawErr < -Math.PI) hoverYawErr += Math.PI * 2;
+
+      // Trigger «Оборона» (Defend) in SquadCam: camera stays strictly locked (anchorDrift=0), all soldiers crouch low & hold sector!
+      const baseDefA = getAnchor();
+      const defendBefore = r3d._defendAnimCount || 0;
+      const holdOk = loop.holdCurrentUnitPosition(ass.uid);
+      const immediateDefAnim = r3d._unitActionAnims?.get?.(ass.uid)?.kind === 'defend';
+      await raf();
+      const midDrift = await sampleAnchorDrift(baseDefA, 220);
+      const midTel = r3d.getSquadCamTelemetry();
+      const postDrift = await sampleAnchorDrift(baseDefA, 340);
+      const postTel = r3d.getSquadCamTelemetry();
+      const defendAfter = r3d._defendAnimCount || 0;
+      const maxDefDrift = Math.max(midDrift, postDrift);
+      const midScY = midTel.squadSoldiersFacing?.meanScY ?? 1.0;
+      const postScY = postTel.squadSoldiersFacing?.meanScY ?? 1.0;
+      defendReport = {
+        holdOk: Boolean(holdOk),
+        entrenched: Boolean(ass.entrenched),
+        stayedInSquadCam: Boolean(postTel.active && postTel.unitId === ass.uid),
+        immediateDefAnim,
+        defendAnimTriggered: defendAfter > defendBefore,
+        uprightScY: +uprightScY.toFixed(4),
+        midDefendScY: +midScY.toFixed(4),
+        postDefendScY: +postScY.toFixed(4),
+        persistentCrouchDropRatio: +(1 - postScY / Math.max(0.01, uprightScY)).toFixed(4),
+        entrenchBlend: postTel.entrenchBlend ?? 0,
+        squadStance: postTel.squadStance,
+        hoverSoldierCount: hoverTel.squadSoldiersFacing?.count ?? 0,
+        hoverMaxYawSpreadRad: hoverTel.squadSoldiersFacing?.maxYawSpreadRad ?? 9,
+        hoverYawErrRad: +Math.abs(hoverYawErr).toFixed(4),
+        hoverAnchorDrift: Number(hoverDrift.toFixed(6)),
+        defendMaxYawSpreadRad: postTel.squadSoldiersFacing?.maxYawSpreadRad ?? 9,
+        anchorDrift: Number(maxDefDrift.toFixed(6))
+      };
+    }
+
     const idleArrows = r3d._orderRings?.filter?.((r) => r && r.kind === 'arrow')?.length || 0;
     const vboSubDataReady = Boolean(r3d.vfx?.getPerfStats?.()?.vboSubDataReady ?? true);
-    return { report, maxSmokeSeen, idleArrows, vboSubDataReady };
+    return { report, defendReport, maxSmokeSeen, idleArrows, vboSubDataReady };
   });
 
-  const { report, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
+  const { report, defendReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
@@ -413,6 +477,32 @@ try {
   check(report.mg.preFireDelayMs === 0, `mg: preFireDelayMs=${report.mg.preFireDelayMs} !== 0`);
   check(report.grenade.midFlightActive && report.grenade.explosionSpawned, `grenade: midFlightActive/explosion check failed`);
   check(report.smoke.midFlightActive && report.smoke.smokeCloudBloomed && report.smoke.withinSmokeCap, `smoke: parabola/smokeCloud/cap check failed`);
+  check(
+    report.smoke.canisterPuffs >= 18 &&
+    report.smoke.canisterPeakHeightM >= 2.4 &&
+    report.smoke.canisterMaxSizeM >= 2.2 &&
+    report.smoke.tileLayoutLayers >= 15 &&
+    report.smoke.activeSmokeTileBillboards >= 15,
+    `smoke: volumetric screen check failed (puffs=${report.smoke.canisterPuffs}, peakH=${report.smoke.canisterPeakHeightM}, maxSz=${report.smoke.canisterMaxSizeM}, layers=${report.smoke.tileLayoutLayers}, activeBillboards=${report.smoke.activeSmokeTileBillboards})`
+  );
+  check(
+    defendReport &&
+    defendReport.holdOk &&
+    defendReport.entrenched &&
+    defendReport.stayedInSquadCam &&
+    defendReport.immediateDefAnim &&
+    defendReport.defendAnimTriggered &&
+    defendReport.anchorDrift <= 0.002 &&
+    defendReport.persistentCrouchDropRatio >= 0.14 &&
+    defendReport.entrenchBlend >= 0.85 &&
+    defendReport.squadStance === 'defending' &&
+    defendReport.hoverSoldierCount >= 5 &&
+    defendReport.hoverMaxYawSpreadRad <= 0.14 &&
+    defendReport.hoverYawErrRad <= 0.22 &&
+    defendReport.hoverAnchorDrift <= 0.002 &&
+    defendReport.defendMaxYawSpreadRad <= 0.14,
+    `defend/facing: check failed (${JSON.stringify(defendReport)})`
+  );
   check(report.rpg.midFlightActive && report.rpg.explosionSpawned, `rpg: midFlightActive/explosion check failed`);
   check(report.manpads.ascending && report.manpads.midFlightActive && report.manpads.explosionSpawned, `manpads: ascending/midFlightActive/explosion check failed`);
   check(report.knife.ok && report.knife.droneKilled, `knife: cut failed`);
@@ -432,6 +522,7 @@ try {
     pageErrorsCount: pageErrors.length,
     consoleErrorsCount: consoleErrors.length,
     actions: report,
+    defend: defendReport,
     failures
   };
   console.log(JSON.stringify(summary, null, 2));

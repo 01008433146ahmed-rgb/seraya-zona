@@ -997,8 +997,23 @@ export class UnitRig3D {
         let rollLive = sp.roll || 0;
         let yawLive = sp.yaw || 0;
         let pitchLive = sp.pitch || 0;
-        // Grounded ~220ms weapon/equipment swap & incoming-fire flinch/duck for world-space poses (0 GC, 0 anchor drift!)
-        if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'swap') {
+        // Persistent braced defensive crouch & grounded ~460ms defend/swap/flinch for world-space poses (0 GC!)
+        const entrenchKWorld = typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0;
+        if (!sp.isSprinting && entrenchKWorld > 0.005) {
+          sValY *= 1.0 - 0.19 * entrenchKWorld;
+          pitchLive += 0.12 * entrenchKWorld;
+        }
+        if (!sp.isSprinting && anim.squadAimDelta) {
+          yawLive += anim.squadAimDelta;
+        }
+        if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'defend') {
+          const p = anim.soldierAction.p;
+          const drop = p < 0.52
+            ? Math.sin((p / 0.52) * Math.PI * 0.5)
+            : 1.0 - 0.18 * Math.sin(((p - 0.52) / 0.48) * Math.PI);
+          sValY *= 1.0 - 0.15 * drop;
+          pitchLive += 0.12 * drop;
+        } else if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'swap') {
           const sa = anim.soldierAction;
           const p = sa.p;
           const isLead = n.soldierIdx === (sa.activeIdx || 0);
@@ -1031,34 +1046,63 @@ export class UnitRig3D {
         if (!sp.isSprinting && !(anim.soldierAction && anim.soldierAction.kind)) {
           const tSec = anim.timeSec || 0;
           const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
+          const swayDamp = entrenchKWorld > 0.2 ? 0.25 : 1.0;
           const breath = Math.sin(tSec * 1.85 + ph);
           const shift = Math.sin(tSec * 0.68 + ph * 1.4);
           const scan = Math.sin(tSec * 0.48 + ph * 0.9);
-          sValY *= 1.0 + breath * 0.008;
-          rollLive += shift * 0.009;
-          yawLive += scan * 0.026;
-          pitchLive += breath * 0.007;
+          sValY *= 1.0 + breath * 0.008 * swayDamp;
+          rollLive += shift * 0.009 * swayDamp;
+          yawLive += scan * 0.026 * swayDamp;
+          pitchLive += breath * 0.007 * swayDamp;
+        }
+        if (anim.soldierDiagOut && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierDiagOut.length) {
+          const d = anim.soldierDiagOut[n.soldierIdx];
+          d.active = !sp.hidden;
+          d.worldYaw = yawLive;
+          d.scY = sValY;
         }
         const wMat = mat4TRS(sp.wx, wyLive, sp.wz, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
       }
 
+      // Synchronous full-squad facing convergence & persistent crouched defense posture (0 GC, 0 anchor drift!)
+      const isSoldierNode = n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge';
+      const entrenchK = isSoldierNode && typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0;
+      if (isSoldierNode) {
+        const alignK = typeof anim.squadAimAlign === 'number' ? anim.squadAimAlign : 0;
+        if (alignK > 0.001) {
+          // Converge static baseRot splay smoothly toward 0 so ALL soldiers point barrels squarely down the target sector!
+          ry *= (1.0 - 0.88 * alignK);
+        }
+        if (anim.squadAimDelta) {
+          ry += anim.squadAimDelta;
+        }
+        if (entrenchK > 0.005) {
+          // Persistent grounded low defensive crouch (~28-30% combined drop with cover/stance: readable without squashing!)
+          const isShield = n.animRole === 'shield_wedge';
+          scY *= 1.0 - (isShield ? 0.11 : 0.14) * entrenchK;
+          rz += (isShield ? 0.09 : 0.13) * entrenchK;
+          tx -= (isShield ? 0.015 : 0.025) * entrenchK;
+        }
+      }
+
       // Grounded living-frame idle breathing & subtle sector scan for local-space foot soldiers (ZERO boot hop, 0 GC!)
       if (
-        (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
+        isSoldierNode &&
         !anim.isMoving &&
         !(anim.soldierAction && anim.soldierAction.kind)
       ) {
         const tSec = anim.timeSec || 0;
         const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
+        const swayDamp = (entrenchK > 0.2 || (anim.squadAimAlign || 0) > 0.4) ? 0.22 : 1.0;
         const breath = Math.sin(tSec * 1.85 + ph);
         const shift = Math.sin(tSec * 0.68 + ph * 1.4);
         const scan = Math.sin(tSec * 0.48 + ph * 0.9);
-        scY *= 1.0 + breath * 0.008;
-        rx += shift * 0.009;
-        ry += scan * 0.026;
-        rz += breath * 0.007;
+        scY *= 1.0 + breath * 0.008 * swayDamp;
+        rx += shift * 0.009 * swayDamp;
+        ry += scan * 0.026 * swayDamp;
+        rz += breath * 0.007 * swayDamp;
       }
 
       // Grounded, weighted tactical combat animations (throw / flinch / burst / launch / lunge / swap)
@@ -1181,6 +1225,19 @@ export class UnitRig3D {
             tx -= 0.026 * pulseKick * env;
             rz -= (0.030 * pulseKick * env + climb);
           }
+        } else if (sa.kind === 'defend') {
+          // Expressive grounded ~460ms «Оборона» drop-into-cover animation: ALL soldiers smoothly drop into
+          // braced defensive stance and lock barrels onto target sector (boots 100% planted, 0 anchor drift!)
+          const isShield = n.animRole === 'shield_wedge';
+          const stagger = Math.min(0.14, ((n.soldierIdx || 0) % 4) * 0.032);
+          const lp = Math.max(0, Math.min(1, (p - stagger) / Math.max(0.25, 1.0 - stagger)));
+          const drop = lp < 0.52
+            ? Math.sin((lp / 0.52) * Math.PI * 0.5)
+            : 1.0 - 0.16 * Math.sin(((lp - 0.52) / 0.48) * Math.PI);
+          scY *= 1.0 - (isShield ? 0.07 : 0.095) * drop;
+          rz += (isShield ? 0.08 : 0.12) * drop;
+          tx -= (isShield ? 0.014 : 0.024) * drop;
+          rx += (((n.soldierIdx || 0) % 2 === 0 ? -1 : 1) * 0.022) * drop;
         } else if (sa.kind === 'swap') {
           // Grounded ~220ms weapon swap (compact crouch-dip, zero floating/sinking!)
           const scaleK = isActor ? 1.0 : 0.55;
@@ -1311,17 +1368,18 @@ export class UnitRig3D {
         const sIdx = Math.max(0, n.soldierIdx || 0);
         const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
         const turnRate = anim.turnRate || 0;
+        const alignK = typeof anim.squadAimAlign === 'number' ? anim.squadAimAlign : 0;
         if (anim.onBridge && n.colShift) {
           // Single-file tactical bridge/pontoon crossing column!
           tx += n.colShift[0];
           tz += n.colShift[1];
         } else if (coverK > 0.005) {
-          // Smoothly tighten formation & lower into braced cover stance while fanning outer fire sectors (boots glued!)
+          // Smoothly tighten formation & lower into braced cover stance (keep barrels aligned when targeting/defending!)
           tz *= (1.0 - 0.14 * coverK);
           tx *= (1.0 - 0.06 * coverK);
           scY *= (1.0 - 0.11 * coverK);
           rz += 0.075 * coverK;
-          ry += (tz < -0.10 ? 0.10 : tz > 0.10 ? -0.10 : 0) * coverK;
+          ry += (tz < -0.10 ? 0.08 : tz > 0.10 ? -0.08 : 0) * coverK * (1.0 - 0.85 * alignK);
         }
         if (Math.abs(turnRate) > 0.01) {
           // Natural smooth flanker pivot step during squad hull turn (0 GC, 0 anchor drift!)
@@ -1354,6 +1412,13 @@ export class UnitRig3D {
           rz += 0.07;
           rx += Math.sin(ph * 0.5) * 0.010;
         }
+      }
+
+      if (isSoldierNode && anim.soldierDiagOut && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierDiagOut.length) {
+        const d = anim.soldierDiagOut[n.soldierIdx];
+        d.active = true;
+        d.worldYaw = (anim.rootBaseYaw || 0) + ry;
+        d.scY = (anim.rootScaleY || 1.0) * sc * scY;
       }
 
       mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc * scY, sc, tmpLocal);

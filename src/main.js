@@ -1265,12 +1265,13 @@ export class GameLoop {
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
 
     this._cancelAutoCycleTimer();
-    if (this.isSquadCamActive()) this.renderer?.resetSquadCamOrbit?.();
+    const inSquadCamForUnit = Boolean(this.isSquadCamActive() && this.uiState.squadCamUnitId === u.uid);
+    if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
     // RC4.0/RC4.2/RC4.7: Unified Defend [G] — grants defense bonus, readies reactive overwatch, burns AP to 0,
-    // and faces 3D squad model cleanly toward the nearest visible enemy (or North/front if none visible).
+    // faces ALL soldiers synchronously toward threat sector, and plays grounded defensive crouch (0 SquadCam anchor drift!).
     u.entrenched = true;
     u.ap = 0;
     const r3dDef = this.renderer?.renderer3d;
@@ -1279,7 +1280,7 @@ export class GameLoop {
       const visibleEnemies = getAliveUnits(s, 'enemy').filter(
         (e) => e && e.alive && e.embarkedInId == null && (e.spotted || (fogP?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
       );
-      let defendYaw = Math.PI * 0.5; // Front / North default
+      let defendYaw = r3dDef._unitFacingYaw?.has?.(u.uid) ? r3dDef._unitFacingYaw.get(u.uid) : (Math.PI * 0.5);
       if (visibleEnemies.length > 0) {
         let nearestEnemy = visibleEnemies[0];
         let bestDist = Math.hypot(nearestEnemy.x - u.x, nearestEnemy.y - u.y);
@@ -1295,8 +1296,13 @@ export class GameLoop {
           defendYaw = Math.atan2(-(nearestEnemy.y - u.y), nearestEnemy.x - u.x);
         }
       }
-      r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
+      if (!inSquadCamForUnit) {
+        r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
+      }
+      r3dDef.setSquadVisualFacing?.(u.uid, defendYaw);
       r3dDef._unitAimYaw?.delete?.(u.uid);
+      // Grounded 460ms defensive crouch-in animation (fromX=null -> ZERO SquadCam anchor drift or angle jerk!)
+      r3dDef.triggerUnitActionAnim?.(u.uid, 'defend', null, null, null, null, 460, { activeIdx: -1 });
     }
     UnitManager.syncUnitTacticalStatuses?.(s);
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
@@ -1314,6 +1320,14 @@ export class GameLoop {
         '#38bdf8',
         0
       );
+    }
+
+    // In SquadCam on the active squad: keep camera strictly locked in place (anchorDrift = 0) so the squad's
+    // crouched defensive posture & sector readiness stay clearly visible without jarring auto-switch!
+    if (inSquadCamForUnit) {
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+      return true;
     }
 
     if (this._isConveyor5Active(s)) {

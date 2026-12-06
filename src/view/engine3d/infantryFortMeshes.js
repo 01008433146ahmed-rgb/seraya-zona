@@ -62,11 +62,11 @@ function buildInfantryRig(pal) {
   // 5 distinct volumetric equipped soldiers in a clear staggered tactical diamond/wedge (every pair >= 0.54m apart,
   // zero torso/barrel overlap in SquadCam, each soldier holding an assigned fire sector!)
   const specs = [
-    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.14, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.34,  0.44] },
-    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.12, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.10, -0.34] },
+    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.34,  0.44] },
+    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.10, -0.34] },
     { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02] },
-    { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.26, pose: 'stand', w: 'rifle', hp: 0.60, col: [-0.22, -0.48] },
-    { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.24, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44] }
+    { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.14, pose: 'stand', w: 'rifle', hp: 0.60, col: [-0.22, -0.48] },
+    { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.13, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44] }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
@@ -159,10 +159,10 @@ function buildAssaultRig(pal) {
   // left/right flank security kneeling with clear firing & throwing lanes, rear-left security RPG
   // (every pair >= 0.52m apart inside tile — zero silhouette pileup or barrel clipping in SquadCam!)
   const stormSpecs = [
-    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.14, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44] },
-    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.24, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52] },
-    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.20, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46] },
-    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10] }
+    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44] },
+    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52] },
+    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46] },
+    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10] }
   ];
   const stormNodes = stormSpecs.map((sp, idx) => {
     const mb = new MeshBuilder3D();
@@ -209,11 +209,25 @@ function buildParatrooperRig(pal) {
   // Low hasty foxhole earth ring (ZERO flat cylinder disc!)
   hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.48, 0.84, 0.10, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
-  // 4 alert paratroopers spaced in a clear 360° tactical perimeter around drop pallet (>= 0.56m apart)
-  hull.addSoldier3D(0.36, 0.0, -0.34,  0.22, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
-  hull.addSoldier3D(0.32, 0.0,  0.38, -0.24, pal, { scale: 0.98, pose: 'prone', weapon: 'lmg' });
-  hull.addSoldier3D(-0.34, 0.0,  0.44, -0.82, pal, { scale: 0.96, pose: 'stand', weapon: 'rifle' });
-  hull.addSoldier3D(-0.32, 0.0, -0.44,  0.80, pal, { scale: 0.96, pose: 'kneel', weapon: 'rifle' });
+  // 4 alert paratroopers as individual articulated squad_soldier nodes (>= 0.56m apart) so ALL turn & crouch synchronously!
+  const parSpecs = [
+    { name: 'par_1', x:  0.36, z: -0.34, rot:  0.10, pose: 'kneel', w: 'rifle', scale: 0.98, hp: 0.00 },
+    { name: 'par_2', x:  0.32, z:  0.38, rot: -0.10, pose: 'prone', w: 'lmg',   scale: 0.98, hp: 0.25 },
+    { name: 'par_3', x: -0.34, z:  0.44, rot: -0.14, pose: 'stand', w: 'rifle', scale: 0.96, hp: 0.50 },
+    { name: 'par_4', x: -0.32, z: -0.44, rot:  0.14, pose: 'kneel', w: 'rifle', scale: 0.96, hp: 0.75 }
+  ];
+  const parNodes = parSpecs.map((sp, idx) => {
+    const mb = new MeshBuilder3D();
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: sp.scale, pose: sp.pose, weapon: sp.w });
+    return new RigNode3D(sp.name, mb, {
+      parent: 'hull',
+      pivot: [sp.x, 0.0, sp.z],
+      baseRot: [0, sp.rot, 0],
+      animRole: 'squad_soldier',
+      minHpRatio: sp.hp,
+      soldierIdx: idx
+    });
+  });
 
   // Sector 0: Hasty front rounded sandbag cover
   const frontCover = new MeshBuilder3D();
@@ -241,6 +255,7 @@ function buildParatrooperRig(pal) {
 
   return new UnitRig3D('par', [
     new RigNode3D('hull', hull),
+    ...parNodes,
     new RigNode3D('front_bags', frontCover, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('airdrop_pallet', dropPallet, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('parachute_canopy', chute, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
@@ -260,10 +275,24 @@ function buildEngineerRig(pal) {
   // Subtle dug earth mound on flank (ZERO flat round podium!)
   hull.addSlopedEarthBerm(-0.22, 0.0, -0.12, 0.36, 0.72, 0.11, Math.PI * 0.65, Math.PI * 1.45, 9, EARTH_DARK);
 
-  // 3 Combat Sappers spaced cleanly in triangular security formation (>= 0.54m apart)
-  hull.addSoldier3D(0.28, 0.0,  0.02,  0.04, pal, { scale: 1.0,  pose: 'stand', weapon: 'detector' });
-  hull.addSoldier3D(-0.22, 0.0, 0.36, -0.32, pal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
-  hull.addSoldier3D(-0.34, 0.0, -0.32, 0.24, pal, { scale: 0.98, pose: 'kneel', weapon: 'rifle' });
+  // 3 Combat Sappers as individual articulated squad_soldier nodes (>= 0.54m apart) so ALL turn & crouch synchronously!
+  const engSpecs = [
+    { name: 'eng_1', x:  0.28, z:  0.02, rot:  0.04, pose: 'stand', w: 'detector', scale: 1.00, hp: 0.00 },
+    { name: 'eng_2', x: -0.22, z:  0.36, rot: -0.12, pose: 'kneel', w: 'none',     scale: 0.96, hp: 0.35 },
+    { name: 'eng_3', x: -0.34, z: -0.32, rot:  0.12, pose: 'kneel', w: 'rifle',    scale: 0.98, hp: 0.65 }
+  ];
+  const engNodes = engSpecs.map((sp, idx) => {
+    const mb = new MeshBuilder3D();
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: sp.scale, pose: sp.pose, weapon: sp.w });
+    return new RigNode3D(sp.name, mb, {
+      parent: 'hull',
+      pivot: [sp.x, 0.0, sp.z],
+      baseRot: [0, sp.rot, 0],
+      animRole: 'squad_soldier',
+      minHpRatio: sp.hp,
+      soldierIdx: idx
+    });
+  });
 
   // Low faction warning pennant
   hull.addCylinder(-0.56, 0.22, 0.42, 0.011, 0.011, 0.44, 'y', 5, LOG_WOOD);
@@ -300,6 +329,7 @@ function buildEngineerRig(pal) {
 
   return new UnitRig3D('eng', [
     new RigNode3D('hull', hull),
+    ...engNodes,
     new RigNode3D('barbed_wire', wire, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('at_mines', mines, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('hesco_wall', gabions, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),

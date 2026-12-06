@@ -389,8 +389,28 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         }
         if (isFireRoom && !spawnedFire && fireAnchors) {
           spawnedFire = true;
-          // ZERO black smoke pillars on intact buildings at match start; keep warm interior glow only
-          fireAnchors.push({ x: x + ox, y: wy + 0.25, z: z + d * 0.5 + 0.30, intensity: isDamaged ? 0.55 : 0.25, smoke: false });
+          // Subtle dim emergency/warm interior window glow + thin dark wisp & occasional ember if broken
+          fireAnchors.push({
+            x: x + ox,
+            y: wy + 0.14,
+            z: z + d * 0.5 + 0.22,
+            intensity: isDamaged ? 0.52 : 0.28,
+            smoke: Boolean(isBroken),
+            isWindowSmolder: Boolean(isBroken),
+            isEmergencyWindow: true
+          });
+        } else if (isBroken && !spawnedFire && fl >= 1 && (hash % 11 === 0) && fireAnchors) {
+          spawnedFire = true;
+          // Thin curling dark window smoke wisp & rare dying embers from shattered upper-floor openings
+          fireAnchors.push({
+            x: x + ox,
+            y: wy + 0.08,
+            z: z + d * 0.5 + 0.16,
+            intensity: 0.24,
+            smoke: true,
+            isWindowSmolder: true,
+            isEmergencyWindow: (hash % 22 === 0)
+          });
         }
       }
       // Side facade windows with concrete frames (strict >= 0.036 m separation from side walls!)
@@ -712,8 +732,16 @@ function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
   mb.addBox(cx - 0.10, baseY + 0.10, cz + 0.36, 0.66, 0.14, 0.52, dark, { rotX: 0.22, spec: 0.14 });
   mb.addBox(cx - 0.12, baseY + 0.07, cz - 0.06, 0.46, 0.08, 0.42, [0.96, 0.44, 0.08], { spec: 0.08, heat: 0.98 });
   if (fireAnchors) {
-    // At most 1–2 subtle pale grey wisps on ruins at match start (thick black smoke reserved strictly for destroyed combat wrecks/HQ!)
-    fireAnchors.push({ x: cx - 0.12, y: baseY + 0.42, z: cz - 0.06, intensity: 0.18, smoke: true, isAmbientRuinWisp: true });
+    // Thin dark smoldering ruin smoke wisps & rare dying embers (thick black smoke reserved for combat wrecks!)
+    fireAnchors.push({
+      x: cx - 0.12,
+      y: baseY + 0.38,
+      z: cz - 0.06,
+      intensity: 0.28,
+      smoke: true,
+      isAmbientRuinWisp: true,
+      isWindowSmolder: true
+    });
   }
   for (let i = 0; i < 6; i++) {
     const rx = cx + (rng() - 0.5) * 1.3;
@@ -2014,9 +2042,101 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
-  // Suppress ambient black smoke plumes near northern buildings/ruins (reserve smoke strictly for live battle wrecks & hits)
-  const ambientWisps = [];
-  const ambientGlows = fireAnchors.filter((f) => f && !f.smoke).slice(0, 6);
+  // Static overhead sagging dark cables/guy-wires between neighboring urban facades at 2nd-3rd floor height
+  // (baked directly into `solid` terrain batch: 0 new shaders, 0 extra draw calls, 0 GC in render()!)
+  let overheadWireCount = 0;
+  if (!isOpenSector && buildings.length > 0) {
+    const bldgByCoord = new Map();
+    for (let bi = 0; bi < buildings.length; bi++) {
+      const b = buildings[bi];
+      bldgByCoord.set(`${b.gx},${b.gy}`, b);
+    }
+    const wireColDark = [0.042, 0.046, 0.054];
+    const wireColSoot = [0.058, 0.060, 0.068];
+    const addFacadeCatenary = (ax, ay, az, bx, by, bz, sag, rad, col) => {
+      const segs = 5;
+      for (let si = 0; si < segs; si++) {
+        const t0 = si / segs;
+        const t1 = (si + 1) / segs;
+        const s0 = Math.sin(t0 * Math.PI) * sag;
+        const s1 = Math.sin(t1 * Math.PI) * sag;
+        const x0 = ax + (bx - ax) * t0;
+        const y0 = ay + (by - ay) * t0 - s0;
+        const z0 = az + (bz - az) * t0;
+        const x1 = ax + (bx - ax) * t1;
+        const y1 = ay + (by - ay) * t1 - s1;
+        const z1 = az + (bz - az) * t1;
+        const mx = (x0 + x1) * 0.5;
+        const my = (y0 + y1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const segLen = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
+        if (segLen < 0.04) continue;
+        const pitch = Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
+        const wYaw = Math.atan2(-(z1 - z0), x1 - x0);
+        solid.addCylinder(mx, my, mz, rad, rad, segLen + 0.015, 'x', 4, col, { rotY: wYaw, rotZ: pitch, spec: 0.14 });
+      }
+      overheadWireCount++;
+    };
+    const isStreetClear = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
+      const t = state.grid[gy]?.[gx]?.type;
+      return t === 'road' || t === 'grass' || t === 'ruins' || t === 'crater';
+    };
+    for (let gy = 0; gy < H; gy++) {
+      for (let gx = 0; gx < W; gx++) {
+        if (!isStreetClear(gx, gy)) continue;
+        const leftB = bldgByCoord.get(`${gx - 1},${gy}`);
+        const rightB = bldgByCoord.get(`${gx + 1},${gy}`);
+        const northB = bldgByCoord.get(`${gx},${gy - 1}`);
+        const southB = bldgByCoord.get(`${gx},${gy + 1}`);
+        const hash = (gx * 19 + gy * 31 + rngBase) >>> 0;
+        // Across-alley East-West facade span (2nd-3rd floor anchor height)
+        if (leftB && rightB && (hash % 3 !== 0)) {
+          const maxH = Math.min(leftB.fullHeight || 1.6, rightB.fullHeight || 1.6);
+          const baseAnchorY = Math.max(1.12, Math.min(1.88, maxH * 0.72));
+          const x0 = leftB.wx + 0.68;
+          const x1 = rightB.wx - 0.68;
+          const strands = (hash % 2 === 0) ? 2 : 3;
+          for (let st = 0; st < strands; st++) {
+            const zOff = (st - (strands - 1) * 0.5) * 0.42 + ((hash % 7) - 3) * 0.04;
+            const y0 = leftB.wy + baseAnchorY - st * 0.12;
+            const y1 = rightB.wy + baseAnchorY - (strands - 1 - st) * 0.10;
+            const sag = 0.24 + st * 0.08 + ((hash + st) % 3) * 0.04;
+            addFacadeCatenary(x0, y0, leftB.wz + zOff, x1, y1, rightB.wz - zOff * 0.45, sag, st === 0 ? 0.011 : 0.0085, st === 0 ? wireColDark : wireColSoot);
+          }
+        }
+        // Across-alley North-South facade span (2nd-3rd floor anchor height)
+        if (northB && southB && (hash % 3 !== 1)) {
+          const maxH = Math.min(northB.fullHeight || 1.6, southB.fullHeight || 1.6);
+          const baseAnchorY = Math.max(1.12, Math.min(1.86, maxH * 0.70));
+          const z0 = northB.wz + 0.66;
+          const z1 = southB.wz - 0.66;
+          const strands = (hash % 2 === 1) ? 2 : 3;
+          for (let st = 0; st < strands; st++) {
+            const xOff = (st - (strands - 1) * 0.5) * 0.40 + ((hash % 5) - 2) * 0.05;
+            const y0 = northB.wy + baseAnchorY - st * 0.11;
+            const y1 = southB.wy + baseAnchorY - (strands - 1 - st) * 0.09;
+            const sag = 0.25 + st * 0.075 + ((hash + st) % 3) * 0.04;
+            addFacadeCatenary(northB.wx + xOff, y0, z0, southB.wx - xOff * 0.45, y1, z1, sag, st === 0 ? 0.011 : 0.0085, st === 0 ? wireColDark : wireColSoot);
+          }
+        }
+        // Occasional diagonal corner-to-corner overhead guy-wire across open intersections
+        if (!leftB && !rightB && (hash % 4 === 0)) {
+          const nwB = bldgByCoord.get(`${gx - 1},${gy - 1}`);
+          const seB = bldgByCoord.get(`${gx + 1},${gy + 1}`);
+          if (nwB && seB) {
+            const maxH = Math.min(nwB.fullHeight || 1.6, seB.fullHeight || 1.6);
+            const hAnchor = Math.max(1.16, Math.min(1.84, maxH * 0.72));
+            addFacadeCatenary(nwB.wx + 0.62, nwB.wy + hAnchor, nwB.wz + 0.58, seB.wx - 0.62, seB.wy + hAnchor - 0.08, seB.wz - 0.58, 0.38, 0.010, wireColDark);
+          }
+        }
+      }
+    }
+  }
+
+  // Keep subtle broken-window & ruin smolder wisps (up to 7) + warm/emergency facade window glow anchors (up to 8)
+  const ambientWisps = fireAnchors.filter((f) => f && f.isWindowSmolder).slice(0, 7);
+  const ambientGlows = fireAnchors.filter((f) => f && !f.smoke && (f.isEmergencyWindow || !f.isWindowSmolder)).slice(0, 8);
   return {
     solid: solid.build(),
     water: water.build(),
@@ -2034,7 +2154,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       buildingStyle: isOpenSector ? 'steppe_rural' : 'urban_city',
       maxBuildingFloors: maxBuildingFloorsObserved,
       hasContinuousSteppeGrid: isOpenSector,
-      decorativeFlagsCount
+      decorativeFlagsCount,
+      overheadWireCount,
+      windowSmolderCount: ambientWisps.length
     }
   };
 }
