@@ -209,6 +209,106 @@ function addAsphaltShellScar3D(mb, cx, baseY, cz, rng) {
   }
 }
 
+// ── Fresh Deep Artillery Shell Crater on Contested Urban Corridors ─────────
+
+function addDeepAsphaltCrater3D(mb, cx, baseY, cz, rng) {
+  // Scorched outer blast apron + crushed concrete/gravel sub-base + rainwater-filled crater pit + upturned asphalt slabs
+  mb.addCylinder(cx, baseY + 0.026, cz, 0.50, 0.56, 0.014, 'y', 10, [0.055, 0.052, 0.052], { spec: 0.08 });
+  mb.addCylinder(cx, baseY + 0.032, cz, 0.34, 0.40, 0.018, 'y', 9, [0.22, 0.21, 0.19], { spec: 0.10 });
+  mb.addCylinder(cx, baseY + 0.038, cz, 0.20, 0.23, 0.014, 'y', 8, [0.08, 0.10, 0.13], { spec: 0.90, heat: 0.06 });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+    const r = 0.34 + rng() * 0.18;
+    const slabW = 0.14 + rng() * 0.09;
+    const slabH = 0.045 + rng() * 0.032;
+    const col = i % 2 === 0 ? [0.13, 0.14, 0.15] : [0.26, 0.25, 0.23];
+    mb.addBox(cx + Math.cos(a) * r, baseY + 0.050, cz + Math.sin(a) * r, slabW, slabH, 0.10, col, {
+      rotY: a + 0.4, rotZ: 0.22 + rng() * 0.20, spec: 0.18
+    });
+  }
+}
+
+// ── Recessed Steel Soviet Tramway Rails Embedded in Urban Asphalt ──────────
+
+function addTramwayRails3D(mb, cx, cz, hs, alongX, sampleGroundY, baseOffY) {
+  const troughCol = [0.12, 0.125, 0.132];
+  const railSteel = [0.36, 0.38, 0.41];
+  const tieCol = [0.18, 0.175, 0.17];
+  const gauge = 0.24;
+  if (alongX) {
+    // Embedded dark cobblestone/concrete track bed + twin gleaming weathered steel rails
+    addConformingRoadQuad(mb, cx - hs, cz, cx + hs, cz, 0.32, sampleGroundY, baseOffY + 0.034, troughCol, 0.18);
+    addConformingRoadQuad(mb, cx - hs * 0.99, cz - gauge, cx + hs * 0.99, cz - gauge, 0.022, sampleGroundY, baseOffY + 0.045, railSteel, 0.72);
+    addConformingRoadQuad(mb, cx - hs * 0.99, cz + gauge, cx + hs * 0.99, cz + gauge, 0.022, sampleGroundY, baseOffY + 0.045, railSteel, 0.72);
+    for (const tx of [-0.62, 0.0, 0.62]) {
+      mb.addBox(cx + tx, sampleGroundY(cx + tx, cz) + baseOffY + 0.038, cz, 0.07, 0.012, 0.56, tieCol, { spec: 0.12 });
+    }
+  } else {
+    addConformingRoadQuad(mb, cx, cz - hs, cx, cz + hs, 0.32, sampleGroundY, baseOffY + 0.034, troughCol, 0.18);
+    addConformingRoadQuad(mb, cx - gauge, cz - hs * 0.99, cx - gauge, cz + hs * 0.99, 0.022, sampleGroundY, baseOffY + 0.045, railSteel, 0.72);
+    addConformingRoadQuad(mb, cx + gauge, cz - hs * 0.99, cx + gauge, cz + hs * 0.99, 0.022, sampleGroundY, baseOffY + 0.045, railSteel, 0.72);
+    for (const tz of [-0.62, 0.0, 0.62]) {
+      mb.addBox(cx, sampleGroundY(cx, cz + tz) + baseOffY + 0.038, cz + tz, 0.56, 0.012, 0.07, tieCol, { spec: 0.12 });
+    }
+  }
+}
+
+// ── Memorable Non-Blocking Curbside Checkpoint, Barricade & Quarter Landmarks ─
+
+function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) {
+  if (style === 0) {
+    // Style 0: Military Roadblock — FBS concrete blocks + sandbag nest + angled broken red-white boom-gate post
+    const fx1 = cx - 0.78, fz1 = cz - 0.72;
+    const fx2 = cx + 0.78, fz2 = cz + 0.74;
+    addFbsBlock3D(mb, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
+    addFbsBlock3D(mb, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
+    mb.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.58, cx - 0.58, cz + 0.92, 4, 2, [0.36, 0.34, 0.27], 0.038);
+    // Upright boom-gate steel stanchion on right curb with canted broken striped barrier arm (never blocks road!)
+    const gx0 = cx + 0.80, gz0 = cz - 0.78;
+    const gy0 = sampleGroundY(gx0, gz0);
+    mb.addBox(gx0, gy0 + 0.28, gz0, 0.10, 0.56, 0.10, [0.24, 0.26, 0.28], { spec: 0.24 });
+    mb.addCylinder(gx0 - 0.22, gy0 + 0.72, gz0, 0.020, 0.022, 0.92, 'x', 6, [0.76, 0.20, 0.16], { rotZ: -0.78, rotY: alongX ? 0 : Math.PI * 0.5, spec: 0.24 });
+    addRoadSign3D(mb, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.42), cz - 0.42, alongX ? Math.PI * 0.5 : 0, 0, 0.08);
+  } else if (style === 1) {
+    // Style 1: Wrecked Evacuation Ambush — canted burnt sedan on curb apron + scattered crates & bent priority sign
+    const wx = cx + (alongX ? 0.32 : 0.72);
+    const wz = cz + (alongX ? 0.72 : 0.28);
+    addBurntCar3D(mb, wx, sampleGroundY(wx, wz) + 0.02, wz, alongX ? 0.26 : 1.72);
+    const bx = cx - 0.78, bz = cz - 0.72;
+    const by = sampleGroundY(bx, bz);
+    mb.addBox(bx, by + 0.12, bz, 0.28, 0.22, 0.22, [0.28, 0.22, 0.15], { rotY: 0.38, spec: 0.10 });
+    mb.addBox(bx + 0.20, by + 0.09, bz + 0.16, 0.22, 0.16, 0.18, [0.24, 0.27, 0.20], { rotY: -0.52, spec: 0.10 });
+    addRoadSign3D(mb, cx - 0.82, sampleGroundY(cx - 0.82, cz + 0.76), cz + 0.76, alongX ? Math.PI * 0.5 : 0, 1, -0.14);
+  } else if (style === 2) {
+    // Style 2: Anti-Armor Hedgehog Choke — twin steel hedgehogs + angled concrete slab + sandbag fire-point
+    addCzechHedgehog(mb, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.56), cz - 0.56);
+    addCzechHedgehog(mb, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.56), cz + 0.56);
+    const sx = cx + 0.78, sz = cz + 0.68;
+    addFbsBlock3D(mb, sx, sampleGroundY(sx, sz), sz, -0.45);
+    mb.addBox(cx - 0.76, sampleGroundY(cx - 0.76, cz - 0.62) + 0.18, cz - 0.62, 0.54, 0.34, 0.14, [0.33, 0.33, 0.31], { rotY: 0.42, spec: 0.14 });
+    addRoadSign3D(mb, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.84), cz - 0.84, alongX ? Math.PI * 0.5 : 0, 2, 0.06);
+  } else {
+    // Style 3: Weathered Soviet Roadside Bus-Stop Canopy on curb edge (unmistakable open-sided street landmark!)
+    const px = alongX ? cx : cx + 0.80;
+    const pz = alongX ? cz + 0.80 : cz;
+    const py = sampleGroundY(px, pz);
+    const steel = [0.22, 0.25, 0.28];
+    const fascia = [0.18, 0.34, 0.46];
+    const wX = alongX ? 0.86 : 0.28;
+    const wZ = alongX ? 0.28 : 0.86;
+    // Slim rear steel stanchions & weathered flat cantilever roof canopy (~1.16u tall, open toward street)
+    mb.addBox(px, py + 1.12, pz, wX, 0.08, wZ, fascia, { topCol: [0.24, 0.26, 0.28], spec: 0.20 });
+    for (const off of [-0.34, 0.34]) {
+      const sx = alongX ? px + off : px + 0.10;
+      const sz = alongX ? pz + 0.10 : pz + off;
+      mb.addCylinder(sx, py + 0.56, sz, 0.022, 0.024, 1.12, 'y', 5, steel, { spec: 0.24 });
+    }
+    // Weathered timber/concrete waiting bench tucked beneath canopy + opposing curb FBS block
+    mb.addBox(px, py + 0.22, pz, alongX ? 0.64 : 0.16, 0.07, alongX ? 0.16 : 0.64, [0.30, 0.24, 0.18], { spec: 0.10 });
+    addFbsBlock3D(mb, cx - 0.78, sampleGroundY(cx - 0.78, cz - 0.74), cz - 0.74, 0.22 + (rng() - 0.5) * 0.2);
+  }
+}
+
 // ── Concrete Utility Powerline Pole + 3-Segment Sagging Catenary Wires ────
 
 function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY, lampOpts = null) {
@@ -369,10 +469,20 @@ function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint,
 
 // ── Detailed Soviet/Frontline Multi-Story Buildings (Deep Recessed Windows, Concrete Panels & Soot) ──
 
-function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null) {
+function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0) {
   const snow = weather === 'winter_frost';
   const deepDarkRoom = [0.025, 0.030, 0.038];
   const coldGlass = [0.06, 0.085, 0.11];
+  const qStyle = ((quarterSeed || 0) % 4 + 4) % 4;
+  // Subtle quarter-specific architectural palette shift (ochre / cool-slate / weathered-brick / industrial-ash)
+  const qTint = qStyle === 0
+    ? [1.04, 1.00, 0.92]
+    : qStyle === 1
+      ? [0.92, 0.97, 1.05]
+      : qStyle === 2
+        ? [1.05, 0.94, 0.90]
+        : [0.94, 0.95, 0.96];
+  const tintQ = (c) => [Math.min(1, c[0] * qTint[0]), Math.min(1, c[1] * qTint[1]), Math.min(1, c[2] * qTint[2])];
   const warmFire = [1.0, 0.50, 0.12];
   const warmRoom = [0.84, 0.46, 0.15];
   const enemyGlowAmber = [0.98, 0.44, 0.13];
@@ -481,7 +591,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   if (variant === 0) {
     // ── Variant 0: Multi-Story Soviet Concrete Panel High-Rise (honest ~1.07-1.10u/floor vs 0.76u fighters!) ──
     const w = 1.54, d = 1.24, h = isDamaged ? 4.40 : 5.35;
-    const panel = [0.39, 0.40, 0.41];
+    const panel = tintQ([0.39, 0.40, 0.41]);
     const balcCol = [0.33, 0.34, 0.36];
     // Ground foundation skirt extending -0.26 below baseY so sloped terrain NEVER leaves floating corners!
     mb.addBox(cx, baseY - 0.10, cz, w + 0.06, 0.34, d + 0.06, [0.22, 0.23, 0.24], { spec: 0.16 });
@@ -517,7 +627,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   } else if (variant === 1) {
     // ── Variant 1: 3-Story Weathered Brick Residential Block with Balconies, Flat Ridge Deck & Chimney ──
     const w = 1.54, d = 1.28, h = isDamaged ? 3.15 : 3.60;
-    const brick = [0.38, 0.24, 0.19];
+    const brick = tintQ([0.38, 0.24, 0.19]);
     const trim = [0.42, 0.40, 0.36];
     mb.addBox(cx, baseY - 0.10, cz, w + 0.07, 0.34, d + 0.07, [0.24, 0.24, 0.25], { spec: 0.16 });
     mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, brick, { topCol: roofCol, spec: 0.15, heat: 0.10 });
@@ -566,7 +676,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   } else {
     // ── Variant 3: 4-Story L-Shaped Corner Concrete Quarter + Rooftop Parapet & Courtyard Barricade ──
     const h = isDamaged ? 3.55 : 4.30;
-    const conc = [0.36, 0.37, 0.35];
+    const conc = tintQ([0.36, 0.37, 0.35]);
     mb.addBox(cx - 0.12, baseY - 0.10, cz - 0.22, 1.48, 0.32, 0.86, [0.22, 0.23, 0.24], { spec: 0.16 });
     mb.addBox(cx - 0.12, baseY + h * 0.5, cz - 0.22, 1.42, h, 0.80, conc, { topCol: roofCol, spec: 0.16 });
     mb.addBox(cx - 0.12, baseY + h + 0.04, cz - 0.22, 1.46, 0.08, 0.84, shadeCol(conc, 0.80), { topCol: roofCol, spec: 0.16 });
@@ -589,6 +699,25 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   // Low concrete threshold step + restrained turquoise-green tactical cover doorway strip
   mb.addBeveledBox(doorX, baseY + 0.035, doorZ + 0.094, 0.60, 0.062, 0.142, [0.22, 0.27, 0.26], 0.012, { topCol: doorAccentCol, spec: 0.15 });
   mb.addBeveledBox(doorX, baseY + 1.00, doorZ + 0.090, 0.56, 0.030, 0.052, doorAccentCol, 0.006, { topCol: doorAccentCol, spec: 0.20 });
+
+  // Quarter-specific street-level storefront signage, entrance canopies & weathered awning accents (baked static, 0 GC!)
+  if (qStyle === 0 || qStyle === 2) {
+    // Concrete Soviet entryway visor canopy jutting out over the doorway
+    mb.addBeveledBox(doorX, baseY + 1.07, doorZ + 0.18, 0.78, 0.055, 0.28, [0.26, 0.28, 0.30], 0.01, { spec: 0.16 });
+  }
+  if (variant !== 2 && (qStyle === 1 || qStyle === 2)) {
+    // Weathered Soviet shopfront / pharmacy / district signboard frieze above ground floor
+    const signCol = qStyle === 1 ? [0.16, 0.28, 0.42] : [0.44, 0.22, 0.16];
+    mb.addBox(cx, baseY + 1.18, doorZ + 0.052, 1.16, 0.16, 0.036, signCol, { spec: 0.18 });
+    mb.addBox(cx, baseY + 1.18, doorZ + 0.072, 0.92, 0.05, 0.012, [0.64, 0.62, 0.56], { spec: 0.14 });
+  }
+  if (variant === 0 && (quarterSeed % 5 === 0)) {
+    // Iconic Soviet rooftop steel billboard frame on select corner high-rises (memorable skyline silhouette!)
+    const roofTop = baseY + (isDamaged ? 4.40 : 5.35) + 0.12;
+    mb.addBox(cx + 0.08, roofTop + 0.58, cz + 0.48, 1.12, 0.42, 0.04, [0.24, 0.26, 0.30], { spec: 0.20 });
+    mb.addCylinder(cx - 0.34, roofTop + 0.26, cz + 0.48, 0.02, 0.022, 0.54, 'y', 4, [0.20, 0.21, 0.23], { spec: 0.24 });
+    mb.addCylinder(cx + 0.50, roofTop + 0.26, cz + 0.48, 0.02, 0.022, 0.54, 'y', 4, [0.20, 0.21, 0.23], { spec: 0.24 });
+  }
 
   if (isDamaged) {
     // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
@@ -1585,6 +1714,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   };
 
   let bridgeCarCount = 0;
+  let tramRailTiles = 0;
+  let deepCraterTiles = 0;
+  let checkpointLandmarks = 0;
   const streetLamps = [];
 
   for (let gy = 0; gy < H; gy++) {
@@ -1825,6 +1957,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
+        // Deterministic street identity: Tramway Avenues vs Artillery-Shelled Corridors vs Standard Urban Streets!
+        const isTramVert = vert && !horiz && (gx % 6 === 2);
+        const isTramHoriz = horiz && !vert && (gy % 6 === 4);
+        const isShelledLane = !isTramVert && !isTramHoriz && ((vert && (gx % 6 === 5)) || (horiz && (gy % 6 === 2)));
+
+        if (isTramVert) {
+          addTramwayRails3D(solid, cx, cz, hs, false, sampleGroundY, 0.050);
+          tramRailTiles++;
+        } else if (isTramHoriz) {
+          addTramwayRails3D(solid, cx, cz, hs, true, sampleGroundY, 0.050);
+          tramRailTiles++;
+        }
+
         // Urban crosswalk zebra stripes cleanly elevated (>= +0.038 above asphalt!) at intersections / city blocks
         if (nearUrban && (isIntersection || (gx + gy) % 4 === 0)) {
           for (let s = -0.36; s <= 0.37; s += 0.18) {
@@ -1836,8 +1981,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
-        // Asphalt mortar craters & shrapnel scars on contested roads
-        if ((gx * 7 + gy * 11 + rngBase) % 5 === 0) {
+        // Deep fresh shell craters on shelled artillery corridors vs lighter mortar scars on other contested roads
+        const craterHash = (gx * 7 + gy * 11 + rngBase) >>> 0;
+        if (isShelledLane && !isIntersection && (craterHash % 3 === 0)) {
+          const sx = cx + (rng() - 0.5) * 0.32;
+          const sz = cz + (rng() - 0.5) * 0.32;
+          addDeepAsphaltCrater3D(solid, sx, sampleGroundY(sx, sz) + 0.044, sz, rng);
+          deepCraterTiles++;
+        } else if (craterHash % 5 === 0) {
           const sx = cx + (rng() - 0.5) * 0.48;
           const sz = cz + (rng() - 0.5) * 0.48;
           addAsphaltShellScar3D(solid, sx, sampleGroundY(sx, sz) + 0.042, sz, rng);
@@ -1850,15 +2001,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           solid.addCylinder(px, sampleGroundY(px, pz) + 0.088, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
         }
 
-        // Frontline Checkpoints at intersections & bridgeheads (FBS concrete blocks + hedgehogs + sandbags + road signs!)
-        if (nearBridge || isIntersection) {
-          const fx1 = cx - 0.78, fz1 = cz - 0.72;
-          const fx2 = cx + 0.78, fz2 = cz + 0.74;
-          addFbsBlock3D(solid, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
-          addFbsBlock3D(solid, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
-          addCzechHedgehog(solid, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.42), cz - 0.42);
-          solid.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.62, cx - 0.62, cz + 0.92, 4, 2, [0.36, 0.34, 0.27], 0.036);
-          addRoadSign3D(solid, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.84), cz - 0.84, vert ? 0 : Math.PI * 0.5, nearBridge ? 0 : 1, 0.07);
+        // Unique Frontline Checkpoints & Quarter Landmarks at intersections, bridgeheads & urban street entrances
+        if (nearBridge || isIntersection || (nearUrban && !isTramVert && !isTramHoriz && ((gx * 5 + gy * 3) % 7 === 0))) {
+          const cpStyle = nearBridge ? 0 : (((gx * 13 + gy * 17 + rngBase) >>> 0) % 4);
+          addCheckpointLandmark3D(solid, cx, cz, horiz && !vert, cpStyle, sampleGroundY, rng);
+          checkpointLandmarks++;
         }
 
         // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
@@ -1926,7 +2073,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               maxBuildingFloorsObserved = stInfo.floors || 1;
             }
           } else {
-            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb);
+            const quarterSeed = ((gx >> 1) * 7 + (gy >> 1) * 13 + rngBase) >>> 0;
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed);
             const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
             if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
           }
@@ -2280,6 +2428,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       decorativeFlagsCount,
       overheadWireCount,
       streetLampCount: streetLamps.length,
+      tramRailTiles,
+      deepCraterTiles,
+      checkpointLandmarks,
       windowSmolderCount: ambientWisps.length
     }
   };
