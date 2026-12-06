@@ -1968,10 +1968,11 @@ export class VfxSystem3D {
     }
     this._lastScorchQuads = alphaRef.val - scorchQuadStart;
 
-    // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, batched in _alphaData, 0 GC!)
+    // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, distance-culled, batched in _alphaData, 0 GC!)
     let activeTracks = 0;
     const tDecals = this._trackDecals;
     const uvTrack = QUAD_UV[3];
+    const eyeT = camera?.eyePos;
     for (let ti = 0; ti < tDecals.length; ti++) {
       const td = tDecals[ti];
       if (!td.active) continue;
@@ -1979,6 +1980,11 @@ export class VfxSystem3D {
       if (td.ageSec >= td.maxAgeSec) {
         td.active = false;
         continue;
+      }
+      if (eyeT) {
+        const dxT = td.x - eyeT[0];
+        const dzT = td.z - eyeT[2];
+        if (dxT * dxT + dzT * dzT > 900) continue; // cull live track decals > 30m from eye
       }
       const fade = td.ageSec > td.maxAgeSec * 0.72
         ? Math.max(0, 1.0 - (td.ageSec - td.maxAgeSec * 0.72) / (td.maxAgeSec * 0.28))

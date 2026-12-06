@@ -265,6 +265,10 @@ export class Renderer3D {
     this._hitFlinchTmp = { k: 0, idx: -1 }; // Reusable scratch for per-soldier hit recoil flinch (0 render() GC)
     this._hitTintPool = Array.from({ length: 32 }, () => new Float32Array(3)); // Reusable tint pool (0 render() GC)
     this._hitTintCursor = 0;
+    this._unitScarsPool = Array.from({ length: 64 }, () => [
+      new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4)
+    ]); // Reusable per-unit 4-sector scar uniforms (0 render() GC)
+    this._unitScarsCursor = 0;
     this._lastOccludedEnemySilhouetteDraws = 0;
     this._lastPoiBeaconCount = 0;
     this._poiMarkerScreenPool = Array.from({ length: 16 }, () => ({
@@ -11213,17 +11217,19 @@ export class Renderer3D {
         }
       }
 
-      // Local scar uniforms for damaged/destroyed sectors
-      const scars = [
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0]
-      ];
+      // Local scar uniforms for damaged/destroyed sectors (reusable pool — 0 GC in render()!)
+      const scars = this._unitScarsPool[this._unitScarsCursor & 63];
+      this._unitScarsCursor = (this._unitScarsCursor + 1) & 63;
       for (let sIdx = 0; sIdx < 4; sIdx++) {
+        const sArr = scars[sIdx];
         if (sectors[sIdx] >= NODE_DAMAGED) {
-          const sc = rig.sectorCenters[sIdx] || [0, 0.4, 0];
-          scars[sIdx] = [sc[0], sc[1], sc[2], sectors[sIdx] >= NODE_DESTROYED ? 0.44 : 0.26];
+          const sc = rig.sectorCenters[sIdx];
+          sArr[0] = sc ? sc[0] : 0;
+          sArr[1] = sc ? sc[1] : 0.4;
+          sArr[2] = sc ? sc[2] : 0;
+          sArr[3] = sectors[sIdx] >= NODE_DESTROYED ? 0.44 : 0.26;
+        } else {
+          sArr[0] = 0; sArr[1] = 0; sArr[2] = 0; sArr[3] = 0;
         }
       }
       const isPanoramaAirborneUav = Boolean(
