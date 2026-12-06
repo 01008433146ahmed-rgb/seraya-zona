@@ -585,7 +585,9 @@ export class GameLoop {
     this.uiState.assaultWeaponMode = 'mg';
     this._lastMoveAckAtMs = 0;
     this._lastMoveAck = null;
+    this._lastSquadIncomingFireMs = 0;
     soundEngine.setSquadCamFilter(false, true);
+    soundEngine.setCanyonAtmosphereAudio(false, 0, 0, true);
     this.ui?.setSquadCamVignette?.(false);
     soundEngine.resumeAudio();
     this.lastLaunchConfig = launchConfig;
@@ -686,8 +688,10 @@ export class GameLoop {
       this.uiState.inLabyrinthQuarter = false;
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.spotterAimMode = false;
+      this._lastSquadIncomingFireMs = 0;
       soundEngine.setSquadCamFilter(false, false);
       soundEngine.setLabyrinthAmbient(false, false);
+      soundEngine.setCanyonAtmosphereAudio(false, 0, 0, false);
       this.ui?.clearSquadCamHitVignette?.();
       this.ui?.clearSquadCamFocusPulse?.();
       this.ui?.setSquadCamVignette?.(false, false);
@@ -1793,8 +1797,10 @@ export class GameLoop {
     this.uiState.assaultWeaponMode = 'mg';
     this._resetStreetTacticalState();
     this._lastMoveAck = null;
+    this._lastSquadIncomingFireMs = 0;
     soundEngine.setSquadCamFilter(false, true);
     soundEngine.setLabyrinthAmbient(false, true);
+    soundEngine.setCanyonAtmosphereAudio(false, 0, 0, true);
     this.ui?.setSquadCamVignette?.(false, false);
     this.ui?._renderAssaultWeaponDock?.(null, this.uiState);
     if (this.inGame && this.state && !this.state.over && !this._demoMode) {
@@ -2879,6 +2885,7 @@ export class GameLoop {
     soundEngine.resumeAudio?.();
     soundEngine.setSquadCamFilter(true, false);
     soundEngine.setLabyrinthAmbient(isLabyrinthIn, false);
+    this._syncCanyonAtmosphereAudio(false);
     if (!wasAlreadyInSquadCam && !opts?.noDiveSfx) {
       soundEngine.playSquadCamDiveSfx?.();
     }
@@ -2900,8 +2907,10 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.spotterAimMode = false;
+    this._lastSquadIncomingFireMs = 0;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
+    soundEngine.setCanyonAtmosphereAudio(false, 0, 0, Boolean(immediate));
     if (immediate) soundEngine.stopDiveSfx?.();
     this.ui?.clearSquadCamHitVignette?.();
     this.ui?.clearSquadCamFocusPulse?.();
@@ -2932,6 +2941,10 @@ export class GameLoop {
 
   getSquadCamAudioState() {
     return soundEngine.getSquadCamAudioState();
+  }
+
+  getCanyonAudioState() {
+    return soundEngine.getCanyonAudioState();
   }
 
   /**
@@ -4583,9 +4596,64 @@ export class GameLoop {
       durationMs: opts.heavy ? 115 : 96
     });
     if (fxRes?.ok) {
+      this._lastSquadIncomingFireMs = performance.now();
       this.ui?.triggerSquadCamHitVignette?.(260);
+      this._syncCanyonAtmosphereAudio(false);
     }
     return { ok: Boolean(fxRes?.ok), directLos: true, fxRes };
+  }
+
+  /**
+   * Compute tactical breathing stress (0..1) for the active SquadCam unit:
+   * - Recent incoming enemy fire (< 12s)
+   * - Low squad HP (<= 55%) or suppressed status
+   * - Concealed / wall-occluded enemy within 1-2 tiles behind a wall
+   */
+  _computeSquadBreathStress(state, uRef) {
+    if (!state || !uRef || !uRef.alive) return 0;
+    let stress = 0;
+    const nowMs = performance.now();
+    const fireAgeMs = this._lastSquadIncomingFireMs > 0 ? (nowMs - this._lastSquadIncomingFireMs) : 999999;
+    if (fireAgeMs >= 0 && fireAgeMs < 12000) {
+      stress += 0.58 * (1 - fireAgeMs / 12000);
+    }
+    const uDef = getUnitType(uRef.typeId);
+    const maxHp = Math.max(1, uRef.maxHp || uDef?.hp || 100);
+    const hpRatio = Math.max(0, Math.min(1, (uRef.hp ?? maxHp) / maxHp));
+    if (hpRatio <= 0.55) {
+      stress += 0.34 + ((0.55 - hpRatio) / 0.55) * 0.36;
+    }
+    if (uRef.status === 'suppressed' || uRef.suppressed) {
+      stress += 0.45;
+    }
+    const units = state.units;
+    if (Array.isArray(units)) {
+      for (let i = 0; i < units.length; i++) {
+        const e = units[i];
+        if (!e || !e.alive || e.team === uRef.team) continue;
+        const cheb = Math.max(Math.abs(e.x - uRef.x), Math.abs(e.y - uRef.y));
+        if (cheb <= 2) {
+          const directLos = MapEngine.hasLos(state, uRef.x, uRef.y, e.x, e.y);
+          stress += directLos ? 0.28 : 0.48;
+          break;
+        }
+      }
+    }
+    return Math.max(0, Math.min(1, stress));
+  }
+
+  _syncCanyonAtmosphereAudio(immediate = false) {
+    if (!this.inGame || !this.state || !this.isSquadCamActive()) {
+      return soundEngine.setCanyonAtmosphereAudio(false, 0, 0, Boolean(immediate));
+    }
+    const s = this.state;
+    const camUid = this.renderer?.renderer3d?._squadCam?.unitId ?? this.uiState.squadCamUnitId ?? s.selectedUnitId;
+    const uRef = camUid != null ? getUnitById(s, camUid) : getSelectedUnit(s);
+    const cf = this.renderer?.renderer3d?.getCanyonFactor?.()
+      ?? this.renderer?.renderer3d?._computeSquadCanyonFactor?.(s, uRef)
+      ?? 0;
+    const stress = this._computeSquadBreathStress(s, uRef);
+    return soundEngine.setCanyonAtmosphereAudio(true, cf, stress, Boolean(immediate));
   }
 
   _recordMoveOverwatchEvents(overwatchEvents, movingUnit = null) {
@@ -13736,6 +13804,10 @@ export class GameLoop {
             this._tickCinemaDemo();
           }
           this.renderer.render(this.state, this.uiState);
+          if (this.uiState.squadCamActive && nowTs - (this._lastCanyonAudioSyncMs || 0) >= 250) {
+            this._lastCanyonAudioSyncMs = nowTs;
+            this._syncCanyonAtmosphereAudio(false);
+          }
           if (this._compositeRecorder?.active) {
             this._compositeRecorder.renderCompositeFrame({
               state: this.state,

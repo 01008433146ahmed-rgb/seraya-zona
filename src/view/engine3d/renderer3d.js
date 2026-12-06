@@ -317,8 +317,36 @@ export class Renderer3D {
     this._shAtmoActiveCount = 0;
     this._shLastFogStart = 0;
     this._shLastFogEnd = 0;
+    this._canyonFactor = 0.0;
+    this._canyonRawFactor = 0.0;
+    this._lightShaftActiveCount = 0;
+    this._lightShaftNearFadedCount = 0;
     this._squadCamDiveCount = 0;
     this._lastDivePulseQuant = -1;
+    // Pre-allocated 5-slot oblique roof-gap light shafts (ZERO hot-loop GC, camera near-fade protected!)
+    this._lightShaftSlots = [];
+    for (let li = 0; li < 5; li++) {
+      this._lightShaftSlots.push({
+        billboard: false,
+        nearFadeShaft: true,
+        _nearFaded: false,
+        quadIdx: 3,
+        x0: 0, y0: 0, z0: 0,
+        x1: 0, y1: 0, z1: 0,
+        width: 0.96 + (li % 2) * 0.24,
+        r: 0.96, g: 0.92, b: 0.80,
+        a: 0,
+        additive: true
+      });
+    }
+    // Pre-allocated spiral candidate offsets (dx, dy) around active squad for roof-gap shaft placement
+    this._canyonShaftOffsets = [
+      [0, -2], [1, -2], [-1, -2], [2, -1], [-2, -1],
+      [0, -3], [1, -3], [-1, -3], [2, 0], [-2, 0],
+      [0, 2], [1, 2], [-1, 2], [2, 1], [-2, 1],
+      [0, -4], [2, -3], [-2, -3], [3, -1], [-3, -1],
+      [1, -1], [-1, -1], [0, -1], [1, 1], [-1, 1]
+    ];
     // Pre-allocated 36-slot Silent Hill street atmosphere pool (22 ash + 4 embers + 10 low street smoke wisps — ZERO hot-loop GC!)
     this._shAtmoSlots = [];
     for (let si = 0; si < 36; si++) {
@@ -3307,7 +3335,11 @@ export class Renderer3D {
         shakeActive: false,
         shakeOffsetMag: 0,
         lightDimFactor: +dimF.toFixed(3),
-        lightScale
+        lightScale,
+        canyonFactor: +(this._canyonFactor || 0).toFixed(3),
+        canyonRawFactor: +(this._canyonRawFactor || 0).toFixed(3),
+        lightShaftActiveCount: 0,
+        lightShaftNearFadedCount: 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -3390,8 +3422,57 @@ export class Renderer3D {
       fogEnd: +(this._shLastFogEnd || 0).toFixed(2),
       shAtmoActiveCount: this._shAtmoActiveCount || 0,
       shFlashCount: this._shFlashCount || 0,
-      shFlashPulse: +(this._shFlashPulse || 0).toFixed(3)
+      shFlashPulse: +(this._shFlashPulse || 0).toFixed(3),
+      canyonFactor: +(this._canyonFactor || 0).toFixed(3),
+      canyonRawFactor: +(this._canyonRawFactor || 0).toFixed(3),
+      lightShaftActiveCount: this._lightShaftActiveCount || 0,
+      lightShaftNearFadedCount: this._lightShaftNearFadedCount || 0
     };
+  }
+
+  getCanyonFactor() {
+    return this._canyonFactor || 0;
+  }
+
+  /**
+   * Compute "stone canyon" enclosure factor (0..1) around a squad tile from surrounding tall walls/buildings.
+   * Zero allocations; distinguishes narrow building-flanked alleys (>0.45) from open plazas/staging (<0.35).
+   */
+  _computeSquadCanyonFactor(state, uRef) {
+    if (!state?.grid || !uRef) return 0;
+    const ux = Math.round(uRef.x);
+    const uy = Math.round(uRef.y);
+    const grid = state.grid;
+    const h = state.height || grid.length || 0;
+    const w = state.width || (grid[0]?.length || 0);
+    const isWallTile = (tx, ty) => {
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) return 0;
+      const cell = grid[ty]?.[tx];
+      const t = typeof cell === 'string' ? cell : cell?.type;
+      if (t === 'building' || t === 'urban_block') return 1.0;
+      if (t === 'ruins') return 0.34;
+      return 0;
+    };
+    const nW = isWallTile(ux, uy - 1);
+    const sW = isWallTile(ux, uy + 1);
+    const eW = isWallTile(ux + 1, uy);
+    const wW = isWallTile(ux - 1, uy);
+    const neW = isWallTile(ux + 1, uy - 1);
+    const nwW = isWallTile(ux - 1, uy - 1);
+    const seW = isWallTile(ux + 1, uy + 1);
+    const swW = isWallTile(ux - 1, uy + 1);
+
+    let score = (nW + sW + eW + wW) * 0.24 + (neW + nwW + seW + swW) * 0.08;
+    // Two opposing building walls form a true deep "stone canyon" corridor
+    if ((eW >= 0.9 && wW >= 0.9) || (nW >= 0.9 && sW >= 0.9)) {
+      score += 0.24;
+    }
+    const selfCell = grid[uy]?.[ux];
+    const selfTile = typeof selfCell === 'string' ? selfCell : selfCell?.type;
+    if (selfTile === 'building' || selfTile === 'urban_block') {
+      score += 0.14;
+    }
+    return clamp(score, 0, 1);
   }
 
   triggerHorizonFlashNow() {
@@ -3445,10 +3526,12 @@ export class Renderer3D {
     return this._startHullSlewTo(uid, targetYaw, durationMs);
   }
 
-  _updateSilentHillStreetAtmo(state, timeSec, dtSec) {
+  _updateSilentHillStreetAtmo(state, timeSec, dtSec, lightDir = null) {
     const dimF = this._squadCamDimFactor || 0;
     if (dimF <= 0.04 || !this.vfx || !this._squadCam || !Array.isArray(this._shAtmoSlots)) {
       this._shAtmoActiveCount = 0;
+      this._lightShaftActiveCount = 0;
+      this._lightShaftNearFadedCount = 0;
       return;
     }
     const anchor = this._scratchSquadUp;
@@ -3475,6 +3558,80 @@ export class Renderer3D {
     const vfx = vdx / vLen;
     const vfz = vdz / vLen;
 
+    // Pre-allocated oblique light shafts descending from roof gaps / intersections (3-5 beams, 0 GC, camera near-fade!)
+    const shaftSlots = this._lightShaftSlots;
+    const shaftOffsets = this._canyonShaftOffsets;
+    let shaftCount = 0;
+    let nearFadedCount = 0;
+    if (Array.isArray(shaftSlots) && Array.isArray(shaftOffsets) && state?.grid) {
+      const cf = clamp(this._canyonFactor || 0, 0, 1);
+      const grid = state.grid;
+      const gh = state.height || grid.length || 0;
+      const gw = state.width || (grid[0]?.length || 0);
+      const ux = uRef ? Math.round(uRef.x) : Math.floor(ax / TILE_WORLD_SIZE);
+      const uy = uRef ? Math.round(uRef.y) : Math.floor(az / TILE_WORLD_SIZE);
+      const ldx = lightDir ? lightDir[0] : 0.42;
+      const ldy = Math.max(0.45, lightDir ? lightDir[1] : 0.72);
+      const ldz = lightDir ? lightDir[2] : 0.36;
+      const lNorm = Math.hypot(ldx, ldy, ldz) || 1;
+      const sxDir = (ldx / lNorm) * 6.4;
+      const syDir = (ldy / lNorm) * 6.4;
+      const szDir = (ldz / lNorm) * 6.4;
+
+      const isWallAt = (tx, ty) => {
+        if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return false;
+        const cell = grid[ty]?.[tx];
+        const t = typeof cell === 'string' ? cell : cell?.type;
+        return t === 'building' || t === 'urban_block';
+      };
+
+      // Two passes: prefer open street tiles beside a building roof gap, then fallback to open street intersections
+      for (let pass = 0; pass < 2 && shaftCount < 4; pass++) {
+        for (let oi = 0; oi < shaftOffsets.length && shaftCount < 4; oi++) {
+          const tx = ux + shaftOffsets[oi][0];
+          const ty = uy + shaftOffsets[oi][1];
+          if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) continue;
+          if (isWallAt(tx, ty)) continue;
+          const adjRoof = isWallAt(tx + 1, ty) || isWallAt(tx - 1, ty) || isWallAt(tx, ty + 1) || isWallAt(tx, ty - 1);
+          if (pass === 0 && !adjRoof) continue;
+          if (pass === 1 && adjRoof) continue;
+          // Ensure decent spacing between shafts so they don't stack on top of each other (ZERO GC scalar coords!)
+          const wx = (tx + 0.5) * TILE_WORLD_SIZE;
+          const wy = getElevation(state, tx, ty) * ELEV_WORLD_STEP;
+          const wz = (ty + 0.5) * TILE_WORLD_SIZE;
+          let tooClose = false;
+          for (let k = 0; k < shaftCount; k++) {
+            const prev = shaftSlots[k];
+            if (Math.hypot(prev.x0 - wx, prev.z0 - wz) < 3.6) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+
+          const slot = shaftSlots[shaftCount];
+          const sway = Math.sin(timeSec * 0.35 + shaftCount * 1.9) * 0.12;
+          slot.x0 = wx + sway;
+          slot.y0 = wy + 0.04;
+          slot.z0 = wz - sway * 0.6;
+          slot.x1 = slot.x0 + sxDir;
+          slot.y1 = slot.y0 + syDir;
+          slot.z1 = slot.z0 + szDir;
+          slot.width = 0.92 + (shaftCount % 2) * 0.24 + cf * 0.14;
+          slot.r = 0.95;
+          slot.g = 0.91;
+          slot.b = 0.78;
+          const pulse = 0.86 + 0.14 * Math.sin(timeSec * 0.68 + shaftCount * 2.1);
+          slot.a = (0.056 + 0.032 * cf) * pulse * dimF;
+          this.vfx.pushPooledRibbon(slot);
+          if (slot._nearFaded) nearFadedCount++;
+          shaftCount++;
+        }
+      }
+    }
+    this._lightShaftActiveCount = shaftCount;
+    this._lightShaftNearFadedCount = nearFadedCount;
+
     let activeCount = 0;
     const slots = this._shAtmoSlots;
     for (let i = 0; i < slots.length; i++) {
@@ -3497,7 +3654,20 @@ export class Renderer3D {
         const along = rx * vfx + rz * vfz;
         const perp = Math.abs(rx * vfz - rz * vfx);
         const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.22 : 1.0;
-        s.a = 0.28 * sightFade * dimF;
+        // Subtle dust-mote catchlight when drifting through an active oblique light shaft
+        let beamLift = 1.0;
+        for (let si = 0; si < shaftCount; si++) {
+          const sh = shaftSlots[si];
+          const dShaft = Math.hypot(s.x - (sh.x0 + sh.x1) * 0.5, s.z - (sh.z0 + sh.z1) * 0.5);
+          if (dShaft < 2.1) {
+            beamLift = 1.42;
+            break;
+          }
+        }
+        s.r = beamLift > 1.1 ? 0.90 : 0.74;
+        s.g = beamLift > 1.1 ? 0.87 : 0.73;
+        s.b = beamLift > 1.1 ? 0.78 : 0.72;
+        s.a = 0.28 * sightFade * beamLift * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       } else if (s._kind === 1) {
@@ -7803,12 +7973,33 @@ export class Renderer3D {
       ? this._updateSquadCam(state, uiState, stepDtMs)
       : { active: false, exiting: false, hideTacticalOverlay: false };
 
-    // "Lower-world" Squad Cam atmosphere: smooth 15-20% scene dimming (~18%) via existing lighting uniforms (0 new shaders, 0 GC allocs!)
+    // "Lower-world" Squad Cam atmosphere: smooth 15-20% scene dimming (~18%) + stone-canyon enclosure factor (0 new shaders, 0 GC!)
     const targetDim = (squadStep.active && !squadStep.exiting) ? 1.0 : 0.0;
     const dimDtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
     this._squadCamDimFactor = damp(this._squadCamDimFactor || 0, targetDim, 7.5, dimDtSec);
     if (Math.abs(this._squadCamDimFactor - targetDim) < 0.002) {
       this._squadCamDimFactor = targetDim;
+    }
+    let rawCanyon = 0;
+    if (squadStep.active && !squadStep.exiting && this._squadCam) {
+      const scUid = this._squadCam.unitId;
+      let scUnit = null;
+      const unitsArr = state?.units;
+      if (Array.isArray(unitsArr)) {
+        for (let ui = 0; ui < unitsArr.length; ui++) {
+          const u = unitsArr[ui];
+          if (u && u.alive && u.uid === scUid) {
+            scUnit = u;
+            break;
+          }
+        }
+      }
+      rawCanyon = this._computeSquadCanyonFactor(state, scUnit);
+    }
+    this._canyonRawFactor = rawCanyon;
+    this._canyonFactor = damp(this._canyonFactor || 0, rawCanyon, 5.2, dimDtSec);
+    if (Math.abs(this._canyonFactor - rawCanyon) < 0.002) {
+      this._canyonFactor = rawCanyon;
     }
     let light = baseLight;
     if (this._squadCamDimFactor > 0.001) {
@@ -7850,9 +8041,10 @@ export class Renderer3D {
       fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.38 : 0.36, mistMix) + 0.14 * fp;
       fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.39 : 0.38, mistMix) + 0.10 * fp;
       fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.415 : 0.42, mistMix) + 0.06 * fp;
-      // 1-3 tiles ahead stay crystal-clear (fogStart=8.6m from eye), far street edge dissolves viscously into ashy mist (fogEnd=21.8m)
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? 8.6 : 7.8, fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? 21.8 : 25.0, fogPull);
+      // 1-3 tiles ahead stay crystal-clear, far street edge dissolves viscously into ashy mist (pulled gently closer in narrow canyons)
+      const cf = clamp(this._canyonFactor || 0, 0, 1);
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (8.6 - 1.15 * cf) : (7.8 - 1.05 * cf), fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (21.8 - 3.2 * cf) : (25.0 - 3.8 * cf), fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -7890,7 +8082,7 @@ export class Renderer3D {
     this._shLastFogStart = light.fogStart;
     this._shLastFogEnd = light.fogEnd;
     this._frameCounter++;
-    this._updateSilentHillStreetAtmo(state, timeSec, dimDtSec);
+    this._updateSilentHillStreetAtmo(state, timeSec, dimDtSec, light.lightDir);
     // Process delayed camera shakes, hit-feedback & assault muzzle/spark bursts in-place (ZERO hot-loop GC!)
     if (this._pendingShakes.length > 0) {
       let writeIdx = 0;
@@ -9655,6 +9847,10 @@ export class Renderer3D {
     gl.uniform1f(P.u.uShadowTexel, 1.0 / sh.shadowSize);
     gl.uniform1f(P.u.uAlpha, 1.0);
     gl.uniform1f(P.u.uTime, timeSec);
+    if (P.u.uCanyonShadow) {
+      const canyonShadowVal = clamp((this._canyonFactor || 0) * (this._squadCamDimFactor || 0), 0, 1);
+      gl.uniform1f(P.u.uCanyonShadow, canyonShadowVal);
+    }
     gl.uniform4fv(P.u.uOcclStart, occlStart);
     gl.uniform4fv(P.u.uOcclEnd, occlEnd);
     gl.uniform1f(P.u.uEmissive, 0.0);
@@ -10550,6 +10746,19 @@ export class Renderer3D {
       const flick = 0.78 + 0.22 * Math.sin(timeSec * 9.5 + i * 2.7) * Math.cos(timeSec * 6.1 + i);
       const inten = fa.intensity * flick;
       pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
+    }
+    // Priority 3: Smoldering battlefield craters casting warm orange bounce glow onto nearby dark canyon plinths (0 GC!)
+    const scorches = this.vfx?._scorchMarks;
+    if (Array.isArray(scorches) && count < 4) {
+      for (let i = scorches.length - 1; i >= 0 && count < 4; i--) {
+        const sc = scorches[i];
+        if (!sc || (sc.emberLifeSec || 0) <= 0.05) continue;
+        if (!frustumIntersectsSphere(this.camera.frustum, sc.x, sc.y + 0.35, sc.z, 5.5)) continue;
+        const lifeFrac = clamp((sc.emberLifeSec || 0) / Math.max(1, sc.emberMaxLifeSec || 35), 0.18, 1.0);
+        const flick = 0.76 + 0.24 * Math.sin(timeSec * 7.8 + i * 2.3) * Math.cos(timeSec * 4.9 + i * 1.4);
+        const inten = 0.78 * lifeFrac * flick;
+        pushLight(sc.x, sc.y + 0.35, sc.z, 5.2, 1.25 * inten, 0.44 * inten, 0.10 * inten);
+      }
     }
     while (count < 4) {
       pushLight(0, 0, 0, 0, 0, 0, 0);
