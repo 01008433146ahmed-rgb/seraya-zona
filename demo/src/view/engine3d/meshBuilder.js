@@ -996,6 +996,26 @@ export class UnitRig3D {
         let rollLive = sp.roll || 0;
         let yawLive = sp.yaw || 0;
         let pitchLive = sp.pitch || 0;
+        // Crisp ~220ms weapon/equipment swap animation (lower & raise torso/gear into ready stance, 0 GC, 0 anchor drift!)
+        if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'swap') {
+          const sa = anim.soldierAction;
+          const p = sa.p;
+          const isLead = n.soldierIdx === (sa.activeIdx || 0);
+          const scaleK = isLead ? 1.0 : 0.62;
+          if (p < 0.46) {
+            const u = p / 0.46;
+            const dip = Math.sin(u * Math.PI * 0.5);
+            wyLive -= 0.085 * dip * scaleK;
+            pitchLive += 0.22 * dip * scaleK;
+            yawLive -= 0.19 * dip * scaleK;
+          } else {
+            const u = (p - 0.46) / 0.54;
+            const lift = Math.sin(u * Math.PI);
+            wyLive += 0.024 * lift * scaleK;
+            pitchLive += (sa.upAim ? -0.18 : -0.09) * lift * scaleK;
+            yawLive += 0.08 * lift * scaleK;
+          }
+        }
         // Delicate living-frame idle breathing, micro weight-shift & subtle weapon readiness sway (0 GC, 0 anchor drift!)
         if (!sp.isSprinting && !(anim.soldierAction && anim.soldierAction.kind)) {
           const tSec = anim.timeSec || 0;
@@ -1112,6 +1132,22 @@ export class UnitRig3D {
             const climb = Math.sin(p * Math.PI) * 0.032 * (isActor ? 1.0 : 0.5);
             tx -= 0.056 * pulseKick * env;
             rz -= (0.072 * pulseKick * env + climb);
+          }
+        } else if (sa.kind === 'swap') {
+          // Crisp ~220ms weapon/equipment swap arc (lower old gear & raise new weapon cleanly, 0 GC, 0 anchor drift!)
+          const scaleK = isActor ? 1.0 : 0.62;
+          if (p < 0.46) {
+            const u = p / 0.46;
+            const dip = Math.sin(u * Math.PI * 0.5);
+            ty -= 0.085 * dip * scaleK;
+            rz += 0.22 * dip * scaleK;
+            ry -= 0.19 * dip * scaleK;
+          } else {
+            const u = (p - 0.46) / 0.54;
+            const lift = Math.sin(u * Math.PI);
+            ty += 0.024 * lift * scaleK;
+            rz += (sa.upAim ? -0.18 : -0.09) * lift * scaleK;
+            ry += 0.08 * lift * scaleK;
           }
         }
       }
