@@ -1019,6 +1019,137 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Deterministic branching asphalt cracks or concrete slab expansion joints (static terrain batch, 0 GC!).
+   * Strictly low muted dark-tar/seam colors & vertical offset <= +0.084 (always beneath shell craters).
+   */
+  addGroundCracks3D(cx, cz, sampleY, offY, seed, span = 0.72, isSlab = false) {
+    let s = (seed ^ 0x9e3779b9) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const pushStrip = (x0, z0, x1, z1, hw, col, specVal) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.02) return;
+      const px = (-dz / len) * hw;
+      const pz = (dx / len) * hw;
+      const y0 = sampleY(x0, z0) + offY;
+      const y1 = sampleY(x1, z1) + offY;
+      this.addQuad(
+        [x0 - px, y0, z0 - pz],
+        [x1 - px, y1, z1 - pz],
+        [x1 + px, y1, z1 + pz],
+        [x0 + px, y0, z0 + pz],
+        col,
+        specVal,
+        0.04
+      );
+    };
+
+    if (isSlab) {
+      // Weathered Soviet concrete courtyard slab expansion joints + faint diagonal fracture
+      const seamCol = [0.095, 0.100, 0.106];
+      const hw = 0.015;
+      const jx = cx + (rnd() - 0.5) * 0.22;
+      const jz = cz + (rnd() - 0.5) * 0.22;
+      pushStrip(cx - span, jz, cx + span, jz, hw, seamCol, 0.08);
+      pushStrip(jx, cz - span, jx, cz + span, hw, seamCol, 0.08);
+      if (rnd() < 0.65) {
+        const ang = rnd() * Math.PI * 2;
+        const cLen = 0.34 + rnd() * 0.32;
+        const mx = jx + Math.cos(ang) * (cLen * 0.5) + (rnd() - 0.5) * 0.08;
+        const mz = jz + Math.sin(ang) * (cLen * 0.5) + (rnd() - 0.5) * 0.08;
+        const ex = jx + Math.cos(ang) * cLen;
+        const ez = jz + Math.sin(ang) * cLen;
+        pushStrip(jx, jz, mx, mz, 0.012, [0.072, 0.075, 0.080], 0.06);
+        pushStrip(mx, mz, ex, ez, 0.009, [0.072, 0.075, 0.080], 0.06);
+      }
+      return;
+    }
+
+    // Irregular branching dark-tar asphalt crack network + optional transverse thermal joint
+    const tarCol = [0.062, 0.066, 0.072];
+    const jointCol = [0.082, 0.086, 0.092];
+    if (rnd() < 0.55) {
+      const horizSeam = rnd() < 0.5;
+      const off = (rnd() - 0.5) * (span * 0.85);
+      if (horizSeam) {
+        pushStrip(cx - span * 0.82, cz + off, cx + span * 0.82, cz + off, 0.013, jointCol, 0.18);
+      } else {
+        pushStrip(cx + off, cz - span * 0.82, cx + off, cz + span * 0.82, 0.013, jointCol, 0.18);
+      }
+    }
+    const cracks = 1 + (rnd() < 0.58 ? 1 : 0);
+    for (let ci = 0; ci < cracks; ci++) {
+      let x0 = cx + (rnd() - 0.5) * span * 0.9;
+      let z0 = cz + (rnd() - 0.5) * span * 0.9;
+      let ang = rnd() * Math.PI * 2;
+      for (let seg = 0; seg < 3; seg++) {
+        const segLen = 0.22 + rnd() * 0.24;
+        ang += (rnd() - 0.5) * 0.78;
+        const x1 = x0 + Math.cos(ang) * segLen;
+        const z1 = z0 + Math.sin(ang) * segLen;
+        pushStrip(x0, z0, x1, z1, seg === 2 ? 0.009 : 0.013, tarCol, 0.14);
+        if (seg === 1 && rnd() < 0.65) {
+          const bAng = ang + (rnd() < 0.5 ? 0.65 : -0.65);
+          const bLen = 0.16 + rnd() * 0.16;
+          pushStrip(x1, z1, x1 + Math.cos(bAng) * bLen, z1 + Math.sin(bAng) * bLen, 0.008, tarCol, 0.12);
+        }
+        x0 = x1;
+        z0 = z1;
+      }
+    }
+  }
+
+  /**
+   * Muted low-profile crushed gravel, broken terracotta brick & chipped concrete debris along curbs, walls & ruins.
+   * Built once into the static terrain VBO (0 GC in render(), low relief <= 0.045m, zero visual noise!).
+   */
+  addEdgeRubbleScatter3D(cx, cz, sampleY, seed, count = 6, edgeDx = 0, edgeDz = 0, spread = 0.72, brickBias = 0.38) {
+    let s = (seed ^ 0x517cc1b7) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const gravelCols = [
+      [0.21, 0.21, 0.20],
+      [0.25, 0.24, 0.22],
+      [0.17, 0.175, 0.17]
+    ];
+    const brickCols = [
+      [0.28, 0.175, 0.145],
+      [0.24, 0.160, 0.135]
+    ];
+    const alongX = Math.abs(edgeDz) >= Math.abs(edgeDx);
+    for (let i = 0; i < count; i++) {
+      const tAlong = (rnd() - 0.5) * 2.0 * spread;
+      const tInward = 0.04 + rnd() * 0.26;
+      const px = alongX
+        ? (cx + tAlong)
+        : (cx + edgeDx * (0.94 - tInward));
+      const pz = alongX
+        ? (cz + edgeDz * (0.94 - tInward))
+        : (cz + tAlong);
+      const py = sampleY(px, pz);
+      const isBrick = rnd() < brickBias;
+      const col = isBrick
+        ? brickCols[(i + (s & 1)) % brickCols.length]
+        : gravelCols[i % gravelCols.length];
+      const sx = isBrick ? (0.042 + rnd() * 0.042) : (0.032 + rnd() * 0.048);
+      const sy = 0.016 + rnd() * 0.024;
+      const sz = isBrick ? (0.028 + rnd() * 0.024) : (0.028 + rnd() * 0.042);
+      this.addBox(px, py + sy * 0.5 + 0.018, pz, sx, sy, sz, col, {
+        rotY: rnd() * Math.PI,
+        rotX: (rnd() - 0.5) * 0.22,
+        rotZ: (rnd() - 0.5) * 0.22,
+        spec: isBrick ? 0.06 : 0.09
+      });
+    }
+  }
+
+  /**
    * Append another MeshBuilder3D's raw vertices (optional offset) for static batching.
    */
   appendBuilder(other, ox = 0, oy = 0, oz = 0) {

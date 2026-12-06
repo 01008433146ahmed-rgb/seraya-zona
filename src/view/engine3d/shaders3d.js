@@ -181,6 +181,17 @@ vec3 addPointLight(vec4 lp, vec3 lc, vec3 wp, vec3 N, vec3 V, vec3 albedo, float
   return (albedo * ndl + vec3(sp)) * lc * atten;
 }
 
+vec3 addPuddleLampRefl(vec4 lp, vec3 lc, vec3 wp, vec3 reflDir) {
+  if (lp.w <= 0.01) return vec3(0.0);
+  vec3 toLamp = lp.xyz - wp;
+  float fDist = length(toLamp);
+  float maxR = lp.w * 2.05;
+  if (fDist >= maxR) return vec3(0.0);
+  float fAtt = 1.0 - fDist / maxR;
+  float fRefl = pow(max(dot(reflDir, toLamp / max(fDist, 0.001)), 0.0), 14.0);
+  return lc * (fAtt * fAtt * (0.18 + fRefl * 0.78));
+}
+
 void sampleTriplanarPBR(
   sampler2D albTex,
   sampler2D nrmTex,
@@ -352,6 +363,15 @@ void main() {
 
       vec3 smoothGroundTex = mix(texC * 1.14, vec3(0.95), distAntiShimmer * 0.62);
       albedo *= mix(vec3(1.0), smoothGroundTex, 0.91);
+      // Close-up underfoot asphalt/concrete micro-aggregate & faint tar-seam relief in SquadCam (fades past 11m, 0 extra samplers!)
+      float nearGroundK = (1.0 - smoothstep(3.8, 11.5, camDist)) * step(0.80, N.y) * max(wAsph, wConc);
+      if (nearGroundK > 0.01) {
+        float gritFine = sin(vWorldPos.x * 29.0 + vWorldPos.z * 23.0) * cos(vWorldPos.z * 37.0 - vWorldPos.x * 19.0);
+        float tarWiggle = abs(sin(vWorldPos.x * 3.1 + sin(vWorldPos.z * 4.7) * 0.55) * cos(vWorldPos.z * 2.9 - cos(vWorldPos.x * 4.3) * 0.45));
+        float fineCrack = 1.0 - smoothstep(0.0, 0.042, tarWiggle);
+        albedo *= (1.0 + gritFine * 0.045 * nearGroundK - fineCrack * 0.18 * nearGroundK);
+        rough = clamp(rough + (gritFine * 0.05 + fineCrack * 0.14) * nearGroundK, 0.08, 0.98);
+      }
       N = normalize(mix(N, bumpN, 0.56 * (1.0 - distAntiShimmer * 0.72)));
       rough = mix(mix(rough, texR, 0.85), 0.92, distAntiShimmer * 0.58);
     }
@@ -399,19 +419,21 @@ void main() {
   float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
   float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34) * mix(1.0, 0.28, isMatteGear);
 
-  // Reflective rainwater puddles (both explicit vMat.x > 0.86 AND textured asphalt puddles where rough < 0.26!)
+  // Reflective dark rainwater puddles (explicit vMat.x > 0.86 OR wet asphalt spots where rough < 0.26)
+  // Muted mirror sheen catching twilight sky + all 4 live streetlights/flashlight (uDynPos0..3, 0 extra samplers!)
   float texWetPuddle = smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint));
   float isPuddle = max(smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y), texWetPuddle * 0.82);
   vec3 reflDir = reflect(-V, N);
-  vec3 puddleSky = mix(uSkyCol * 1.05, uLightCol * 0.92, pow(max(dot(reflDir, L), 0.0), 12.0));
-  if (isPuddle > 0.01 && uDynPos0.w > 0.01) {
-    vec3 toFire = uDynPos0.xyz - vWorldPos;
-    float fDist = length(toFire);
-    float fAtt = clamp(1.0 - fDist / (uDynPos0.w * 1.9), 0.0, 1.0);
-    float fRefl = pow(max(dot(reflDir, normalize(toFire)), 0.0), 12.0);
-    puddleSky += uDynCol0 * (fAtt * fAtt * (0.34 + fRefl * 1.25));
+  vec3 puddleSky = mix(uSkyCol * 0.94, uLightCol * 0.86, pow(max(dot(reflDir, L), 0.0), 12.0));
+  if (isPuddle > 0.01) {
+    puddleSky += addPuddleLampRefl(uDynPos0, uDynCol0, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos1, uDynCol1, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos2, uDynCol2, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos3, uDynCol3, vWorldPos, reflDir);
+    // Keep wet puddle base dark & low-roughness so streetlight reflections stay crisp yet muted
+    rough = mix(rough, 0.08, isPuddle * 0.85);
   }
-  albedo = mix(albedo, mix(albedo, puddleSky, 0.58 + fresnel * 0.38), isPuddle);
+  albedo = mix(albedo, mix(albedo * 0.68, puddleSky, 0.52 + fresnel * 0.36), isPuddle);
 
   // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
   vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));
