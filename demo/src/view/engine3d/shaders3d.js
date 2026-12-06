@@ -93,6 +93,7 @@ uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles
 uniform float uShadowTexel;
 uniform float uAlpha;
 uniform float uTime;
+uniform float uCanyonShadow;
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
 uniform vec4 uOcclStart; // xyz = camera eye, w = fade strength (0..1)
 uniform vec4 uOcclEnd;   // xyz = focus target, w = corridor radius in world units
@@ -363,6 +364,14 @@ void main() {
   float hemi = smoothstep(-0.95, 0.95, N.y);
   float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
   vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
+  // "Stone Canyon" ambient occlusion on lower facades, plinths, doorways & street floor (uMatHint < 0.5),
+  // preserving crisp fighter silhouettes (uMatHint > 0.5), aiming corridor & dynamic warm crater light (0 extra samplers!)
+  if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
+    float canyonLow = smoothstep(3.8, 0.0, vWorldPos.y) * uCanyonShadow;
+    float canyonWall = 0.68 + 0.32 * (1.0 - abs(N.y));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.66, 0.0, 0.72);
+    ambient *= mix(vec3(1.0), vec3(0.55, 0.62, 0.75), canyonDark);
+  }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
   float smoothVal = clamp(1.0 - rough, 0.05, 0.95);
@@ -429,11 +438,14 @@ void main() {
   float rawFog = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
   // Viscous S-curve in lower-world streets: 1-3 tiles stay razor-sharp, far alley dissolves into dense ashy mist!
   float viscousStreetFog = rawFog * rawFog * (1.85 - 0.85 * rawFog);
-  float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * 0.76, 0.0, 0.76), streetFogMode);
+  float canyonMistCap = mix(0.76, 0.83, uCanyonShadow);
+  float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * canyonMistCap, 0.0, canyonMistCap), streetFogMode);
   // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
   float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
   fogF *= (1.0 - losUnitMistCut * 0.44);
-  float lowMist = smoothstep(1.32, -0.18, vWorldPos.y) * smoothstep(7.2, 29.0, dist) * mix(0.035, 0.145, streetFogMode);
+  float lowMist = smoothstep(1.32 + 0.36 * uCanyonShadow, -0.18, vWorldPos.y)
+    * smoothstep(mix(7.2, 5.5, uCanyonShadow), mix(29.0, 22.0, uCanyonShadow), dist)
+    * mix(0.035, 0.145 + 0.085 * uCanyonShadow, streetFogMode);
   float mistSwirl = 0.82 + 0.18 * sin(vWorldPos.x * 0.42 + uTime * 0.25 + cos(vWorldPos.z * 0.36));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;
@@ -1093,7 +1105,7 @@ export class ShaderSuite3D {
         'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uMapBounds',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
-        'uShadowTexel', 'uAlpha', 'uTime', 'uOcclStart', 'uOcclEnd', 'uCutaway',
+        'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uOcclStart', 'uOcclEnd', 'uCutaway',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

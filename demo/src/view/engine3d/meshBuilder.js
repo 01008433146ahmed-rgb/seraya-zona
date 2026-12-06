@@ -991,10 +991,44 @@ export class UnitRig3D {
       ) {
         const sp = anim.worldSoldierPoses[n.soldierIdx];
         const sVal = sp.scale ?? 1.0;
-        const sValY = sp.scaleY ?? sVal;
-        const wMat = mat4TRS(sp.wx, sp.wy, sp.wz, sp.roll || 0, sp.yaw || 0, sp.pitch || 0, sVal, sValY, sVal);
+        let sValY = sp.scaleY ?? sVal;
+        let wyLive = sp.wy;
+        let rollLive = sp.roll || 0;
+        let yawLive = sp.yaw || 0;
+        let pitchLive = sp.pitch || 0;
+        // Delicate living-frame idle breathing, micro weight-shift & subtle weapon readiness sway (0 GC, 0 anchor drift!)
+        if (!sp.isSprinting && !(anim.soldierAction && anim.soldierAction.kind)) {
+          const tSec = anim.timeSec || 0;
+          const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
+          const breath = Math.sin(tSec * 2.05 + ph);
+          const shift = Math.sin(tSec * 0.78 + ph * 1.4);
+          const scan = Math.sin(tSec * 0.56 + ph * 0.9);
+          wyLive += breath * 0.0085;
+          sValY *= 1.0 + breath * 0.012;
+          rollLive += shift * 0.018;
+          yawLive += scan * 0.034;
+          pitchLive += breath * 0.011;
+        }
+        const wMat = mat4TRS(sp.wx, wyLive, sp.wz, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
+      }
+
+      // Delicate living-frame idle breathing & subtle readiness sway for local-space foot soldiers (0 GC, 0 anchor drift!)
+      if (
+        (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
+        !anim.isMoving &&
+        !(anim.soldierAction && anim.soldierAction.kind)
+      ) {
+        const tSec = anim.timeSec || 0;
+        const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
+        const breath = Math.sin(tSec * 2.05 + ph);
+        const shift = Math.sin(tSec * 0.78 + ph * 1.4);
+        const scan = Math.sin(tSec * 0.56 + ph * 0.9);
+        ty += breath * 0.0085;
+        rx += shift * 0.018;
+        ry += scan * 0.034;
+        rz += breath * 0.011;
       }
 
       // Crisp articulated per-soldier combat action poses (throw / knife lunge / shoulder RPG-MANPADS launch / MG burst)
