@@ -314,6 +314,53 @@ try {
     if (savedBodyYaw !== undefined) r3d._unitSquadBodyYaw?.set?.(squad.uid, savedBodyYaw);
     stepFrames(14);
 
+    // Verify zero parasitic orange/yellow range grid draws & single-tile hover highlight in SquadCam
+    // + verify «След. отряд» (cycleActiveUnit) visits EVERY alive squad with AP > 0 (incl. partially-moved!) without hiding any squad!
+    const cycleCheck = (() => {
+      const savedSelId = s.selectedUnitId;
+      const aliveMobile = (s.units || []).filter((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && u.typeId !== 'hq_bunker' && u.typeId !== 'supply_truck');
+      const savedAps = aliveMobile.map((u) => [u.uid, u.ap, u.acted]);
+      // Make 1st squad partially-moved (2 AP), others fresh (5 AP) -> verify NONE are skipped in cycle!
+      for (let idx = 0; idx < aliveMobile.length; idx++) {
+        aliveMobile[idx].ap = idx === 0 ? 2 : 5;
+        aliveMobile[idx].acted = false;
+      }
+      if (loop._tabVisitedThisTurn) loop._tabVisitedThisTurn.clear();
+      const visited = new Set();
+      let minNodesSeen = Infinity;
+      let maxOrangeDraws = 0;
+      const expectedCount = aliveMobile.length;
+      if (s.selectedUnitId != null) visited.add(s.selectedUnitId);
+      for (let step = 0; step < expectedCount + 1; step++) {
+        loop.cycleActiveUnit();
+        stepFrames(4);
+        const curUid = s.selectedUnitId;
+        if (curUid != null) visited.add(curUid);
+        const tCur = r3d.getSquadCamTelemetry();
+        if (tCur && tCur.active) {
+          if ((tCur.activeSquadRenderedNodes ?? 0) < minNodesSeen) minNodesSeen = tCur.activeSquadRenderedNodes ?? 0;
+          if ((tCur.squadCamOrangeGridDraws ?? 0) > maxOrangeDraws) maxOrangeDraws = tCur.squadCamOrangeGridDraws ?? 0;
+        }
+      }
+      // Restore original selection & APs cleanly
+      for (const [uid, ap, acted] of savedAps) {
+        const uu = (s.units || []).find((x) => x && x.uid === uid);
+        if (uu) { uu.ap = ap; uu.acted = acted; }
+      }
+      if (savedSelId != null) {
+        loop.selectUnitById(savedSelId, { silent: true, noCamera: true });
+        loop.enterSquadCam(savedSelId, { silent: true, noDiveSfx: true });
+        stepFrames(10);
+      }
+      return {
+        expectedReadyCount: expectedCount,
+        visitedReadyCount: visited.size,
+        allVisitedNoSkip: visited.size >= expectedCount,
+        minRenderedNodesDuringCycle: minNodesSeen < Infinity ? minNodesSeen : 0,
+        maxOrangeGridDraws: maxOrangeDraws
+      };
+    })();
+
     // Re-settle normal shafts for remaining checks
     stepFrames(4);
     const vboSubDataReady = Boolean(r3d.vfx?._vboAlpha && r3d.vfx?._vboAdd);
@@ -340,6 +387,7 @@ try {
       flashlightTurnShift: +flashlightTurnShift.toFixed(3),
       nearFadeTriggered,
       squadFacingSyncCheck,
+      cycleCheck,
       vboSubDataReady,
       idleArrows
     };
@@ -580,6 +628,12 @@ try {
       setup.squadFacingSyncCheck.maxYawSpreadRad <= 0.14 &&
       setup.squadFacingSyncCheck.aimYawErrRad <= 0.22 &&
       setup.squadFacingSyncCheck.aimEyeDrift < 1e-6,
+    squadCycleNoSkipAndVisible:
+      setup.cycleCheck.allVisitedNoSkip === true &&
+      setup.cycleCheck.minRenderedNodesDuringCycle >= 4 &&
+      setup.cycleCheck.maxOrangeGridDraws === 0 &&
+      (setup.alleyTel.squadCamOrangeGridDraws || 0) === 0 &&
+      (setup.alleyTel.squadCamAsphaltHoverCount || 0) <= 1,
     zeroYellowXrayInSquadCam: setup.occludedAllyXrayDrawsInSquadCam === 0,
     zeroAmbushArrowInSquadCam: setup.ambushArrowDrawnInSquadCam === 0,
     zeroYellowFlashOnFiringSoldiers:
@@ -662,6 +716,9 @@ try {
       shAtmoActiveCount: setup.alleyTel.shAtmoActiveCount
     },
     squadFacingSyncCheck: setup.squadFacingSyncCheck,
+    cycleCheck: setup.cycleCheck,
+    squadCamOrangeGridDraws: setup.alleyTel.squadCamOrangeGridDraws,
+    squadCamAsphaltHoverCount: setup.alleyTel.squadCamAsphaltHoverCount,
     occludedAllyXrayDrawsInSquadCam: setup.occludedAllyXrayDrawsInSquadCam,
     ambushArrowDrawnInSquadCam: setup.ambushArrowDrawnInSquadCam,
     squadFiringYellowTintMax: setup.squadFiringYellowTintMax,
