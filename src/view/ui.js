@@ -117,6 +117,15 @@ const ASSAULT_SVG = Object.freeze({
   endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>',
   fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>'
 });
+
+const POI_BEAM_SVG = Object.freeze({
+  ammo: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M4.5 13V7.2L6 3.5l1.5 3.7V13H4.5zM9.2 13V7.2l1.5-3.7 1.5 3.7V13H9.2z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><line x1="3.5" y1="10.2" x2="13" y2="10.2" stroke="currentColor" stroke-width="1.1"/></svg>',
+  medkit: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M6.5 2.5h3v4h4v3h-4v4h-3v-4h-4v-3h4v-4z" fill="currentColor" fill-opacity="0.30" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>',
+  intel: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><polygon points="8,1.8 14.2,8 8,14.2 1.8,8" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>',
+  sigint: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><circle cx="8" cy="11.5" r="1.4" fill="currentColor"/><path d="M5.2 8.8a4 4 0 0 1 5.6 0M3 6.5a7 7 0 0 1 10 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
+  supply: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><rect x="2.2" y="4.2" width="11.6" height="8.6" rx="1.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 7.5h11.6M6.2 4.2V2.6h3.6v1.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>',
+  objective: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="1.7" fill="currentColor"/><path d="M8 1.2v2.4M8 12.4v2.4M1.2 8h2.4M12.4 8h2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>'
+});
 import {
   GLOSSARY_TERM_IDS,
   getGlossaryEntry,
@@ -659,6 +668,9 @@ export class UIManager {
     for (const id of ['title-screen', 'army-screen', 'game-screen']) {
       const el = this._el(id);
       if (el) el.classList.toggle('hidden', id !== screenId);
+    }
+    if (screenId !== 'game-screen') {
+      this.syncPoiBeamIcons(null, 0, false);
     }
     if (screenId === 'title-screen') {
       this._startTitleBgAnim();
@@ -5257,6 +5269,93 @@ export class UIManager {
     this._edgeThreatLeftEl?.classList.toggle('is-active', lOn);
     this._edgeThreatRightEl?.classList.toggle('is-active', rOn);
     this._edgeThreatBottomEl?.classList.toggle('is-active', bOn);
+  }
+
+  /**
+   * Step 7/8: Compact pure-SVG Division-style diegetic type icons pinned above active 3D POI beams
+   * (ammo crates, med caches, supply depots, spotted mission objectives). Zero text walls, zero click blocking,
+   * pooled DOM nodes with 1px transform deadzone (0 hot-loop DOM churn).
+   */
+  syncPoiBeamIcons(pool, count = 0, active = false) {
+    const n = active && Array.isArray(pool) ? Math.min(12, Math.max(0, count | 0)) : 0;
+    if (n === 0) {
+      if (this._poiBeamLayerEl && this._poiBeamVisibleCount > 0) {
+        const nodes = this._poiBeamNodes;
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i].shown) {
+            nodes[i].el.style.display = 'none';
+            nodes[i].shown = false;
+          }
+        }
+        this._poiBeamVisibleCount = 0;
+      }
+      return;
+    }
+    let layer = this._poiBeamLayerEl;
+    if (!layer) {
+      const host = document.getElementById('cv-wrap');
+      if (!host) return;
+      layer = document.createElement('div');
+      layer.id = 'poi-beam-icons-layer';
+      layer.setAttribute('aria-hidden', 'true');
+      layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:9;';
+      this._poiBeamNodes = [];
+      for (let i = 0; i < 12; i++) {
+        const el = document.createElement('div');
+        el.className = 'poi-beam-icon';
+        el.style.cssText =
+          'position:absolute;left:0;top:0;width:22px;height:22px;margin-left:-11px;margin-top:-11px;' +
+          'display:none;align-items:center;justify-content:center;border-radius:5px;' +
+          'background:rgba(10,14,18,0.74);border:1px solid currentColor;' +
+          'box-shadow:0 0 8px rgba(0,0,0,0.65),inset 0 0 5px rgba(255,255,255,0.08);' +
+          'will-change:transform;pointer-events:none;';
+        layer.appendChild(el);
+        this._poiBeamNodes.push({ el, shown: false, kind: '', x: -9999, y: -9999, col: '' });
+      }
+      host.appendChild(layer);
+      this._poiBeamLayerEl = layer;
+      this._poiBeamVisibleCount = 0;
+    }
+    const nodes = this._poiBeamNodes;
+    for (let i = 0; i < nodes.length; i++) {
+      const rec = nodes[i];
+      if (i >= n) {
+        if (rec.shown) {
+          rec.el.style.display = 'none';
+          rec.shown = false;
+        }
+        continue;
+      }
+      const m = pool[i];
+      if (!m || !m.active) {
+        if (rec.shown) {
+          rec.el.style.display = 'none';
+          rec.shown = false;
+        }
+        continue;
+      }
+      if (!rec.shown) {
+        rec.el.style.display = 'flex';
+        rec.shown = true;
+      }
+      if (rec.kind !== m.kind) {
+        rec.kind = m.kind;
+        rec.el.dataset.poiKind = m.kind;
+        rec.el.innerHTML = POI_BEAM_SVG[m.kind] || POI_BEAM_SVG.ammo;
+      }
+      if (rec.col !== m.color) {
+        rec.col = m.color;
+        rec.el.style.color = m.color;
+      }
+      const rx = Math.round(m.x);
+      const ry = Math.round(m.y);
+      if (Math.abs(rx - rec.x) >= 1 || Math.abs(ry - rec.y) >= 1) {
+        rec.x = rx;
+        rec.y = ry;
+        rec.el.style.transform = `translate3d(${rx}px,${ry}px,0)`;
+      }
+    }
+    this._poiBeamVisibleCount = n;
   }
 
   /**

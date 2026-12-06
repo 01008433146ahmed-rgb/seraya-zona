@@ -14196,6 +14196,11 @@ export class GameLoop {
           }
           this.renderer.render(this.state, this.uiState);
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
+          this.ui?.syncPoiBeamIcons?.(
+            this.renderer?.renderer3d?._poiMarkerScreenPool,
+            this.renderer?.renderer3d?._poiMarkerScreenCount || 0,
+            Boolean(!this.uiState?.isPanorama && !this.uiState?.cinemaDemoActive && !this.state?.over)
+          );
           if (this.uiState.squadCamActive && nowTs - (this._lastHudDimSyncMs || 0) >= 180) {
             this._lastHudDimSyncMs = nowTs;
             this.ui?.syncSquadHudAutoDim?.(this.state, this.uiState, true);

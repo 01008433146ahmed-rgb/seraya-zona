@@ -69,6 +69,11 @@ export class VfxSystem3D {
     this._particles = [];
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
     this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
+    this._poiBeacons = Array.from({ length: 24 }, () => ({
+      x: 0, y: 0, z: 0, height: 2.6, r: 1, g: 0.72, b: 0.18, alpha: 0.6, phase: 0, radius: 0.50
+    }));
+    this._poiBeaconCount = 0;
+    this._lastPoiBeaconCount = 0;
     this._lastScorchQuads = 0;
     this._seed = 13371;
   }
@@ -82,6 +87,8 @@ export class VfxSystem3D {
     this._particles.length = 0;
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
+    this._poiBeaconCount = 0;
+    this._lastPoiBeaconCount = 0;
     this._lastScorchQuads = 0;
     this._totalGroundScorchesRecorded = 0;
   }
@@ -336,6 +343,25 @@ export class VfxSystem3D {
    */
   pushPooledRibbon(slot) {
     if (slot) this._frameRibbons.push(slot);
+  }
+
+  /**
+   * Zero-allocation Division-style diegetic POI marker: animated ground ring + slim vertical light beam
+   * (batched into existing additive VFX draw call: 0 new shaders, 0 extra draw calls, 0 GC!).
+   */
+  pushPoiBeacon(x, y, z, height, r, g, b, alpha, phase = 0, radius = 0.50) {
+    if (this._poiBeaconCount >= this._poiBeacons.length) return;
+    const slot = this._poiBeacons[this._poiBeaconCount++];
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.height = height;
+    slot.r = r;
+    slot.g = g;
+    slot.b = b;
+    slot.alpha = alpha;
+    slot.phase = phase;
+    slot.radius = radius;
   }
 
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
@@ -1970,6 +1996,106 @@ export class VfxSystem3D {
       }
     }
     this._frameRibbons.length = 0;
+
+    // 3b. Division-style Diegetic POI Markers (animated luminous ground ring + slim vertical light beam, 0 GC!)
+    const poiCount = this._poiBeaconCount;
+    this._lastPoiBeaconCount = poiCount;
+    if (poiCount > 0) {
+      const RING_SEGS = 12;
+      const TWO_PI = Math.PI * 2;
+      const uvLine = QUAD_UV[3];
+      const uvSpark = QUAD_UV[2];
+      for (let bi = 0; bi < poiCount; bi++) {
+        const bc = this._poiBeacons[bi];
+        const aBase = bc.alpha;
+        if (aBase <= 0.01) continue;
+        const bx = bc.x;
+        const by = bc.y;
+        const bz = bc.z;
+        const bh = bc.height;
+        const br = bc.r;
+        const bg = bc.g;
+        const bb = bc.b;
+        const ph = bc.phase;
+        const pulse = 0.78 + 0.22 * Math.sin(timeSec * 2.8 + ph);
+
+        // 1) Animated ground base ring (12 crisp thin segments at y + 0.055) + expanding subtle radar ripple
+        const rBase = bc.radius * (0.92 + 0.08 * Math.sin(timeSec * 2.4 + ph));
+        const rIn = Math.max(0.08, rBase - 0.048);
+        const rOut = rBase + 0.048;
+        const ryGnd = by + 0.055;
+        const ringAlpha = aBase * 0.68 * pulse;
+        const rippleU = (timeSec * 0.55 + ph * 0.37) % 1.0;
+        const ripR = bc.radius * (0.35 + rippleU * 0.92);
+        const ripIn = Math.max(0.05, ripR - 0.028);
+        const ripOut = ripR + 0.028;
+        const ripAlpha = aBase * 0.42 * (1.0 - rippleU) * (1.0 - rippleU);
+
+        for (let s = 0; s < RING_SEGS; s++) {
+          const a0 = (s / RING_SEGS) * TWO_PI + timeSec * 0.32;
+          const a1 = ((s + 1) / RING_SEGS) * TWO_PI + timeSec * 0.32;
+          const c0 = Math.cos(a0), s0 = Math.sin(a0);
+          const c1 = Math.cos(a1), s1 = Math.sin(a1);
+          this._writeQuadFlat(
+            this._addData, addRef,
+            bx + c0 * rIn,  ryGnd, bz + s0 * rIn,
+            bx + c0 * rOut, ryGnd, bz + s0 * rOut,
+            bx + c1 * rOut, ryGnd, bz + s1 * rOut,
+            bx + c1 * rIn,  ryGnd, bz + s1 * rIn,
+            uvLine, br, bg, bb, ringAlpha
+          );
+          if (ripAlpha > 0.025) {
+            this._writeQuadFlat(
+              this._addData, addRef,
+              bx + c0 * ripIn,  ryGnd + 0.012, bz + s0 * ripIn,
+              bx + c0 * ripOut, ryGnd + 0.012, bz + s0 * ripOut,
+              bx + c1 * ripOut, ryGnd + 0.012, bz + s1 * ripOut,
+              bx + c1 * ripIn,  ryGnd + 0.012, bz + s1 * ripIn,
+              uvLine, br, bg, bb, ripAlpha
+            );
+          }
+        }
+
+        // 2) Slim vertical Division beam (bright lower core + tapering upper shaft + soft outer halo)
+        const midY = by + bh * 0.58;
+        const topY = by + bh;
+        this._writeRibbon(
+          this._addData, addRef,
+          bx, by + 0.06, bz, bx, midY, bz,
+          0.044, eye, uvLine, br, bg, bb, aBase * 0.86 * pulse
+        );
+        this._writeRibbon(
+          this._addData, addRef,
+          bx, midY, bz, bx, topY, bz,
+          0.028, eye, uvLine, br, bg, bb, aBase * 0.42 * pulse
+        );
+        this._writeRibbon(
+          this._addData, addRef,
+          bx, by + 0.08, bz, bx, topY * 0.94 + by * 0.06, bz,
+          0.135, eye, uvLine, br, bg, bb, aBase * 0.22 * pulse
+        );
+
+        // 3) Subtle glowing base anchor flare + rising light bead gliding up the vertical shaft
+        this._writeBillboard(
+          this._addData, addRef,
+          bx, by + 0.14, bz, 0.28, 0,
+          rx, ry, rz, ux, uy, uz,
+          uvSpark, br, bg, bb, aBase * 0.52 * pulse
+        );
+        const beadU = (timeSec * 0.62 + ph * 0.53) % 1.0;
+        const beadY = by + 0.16 + beadU * (bh - 0.30);
+        const beadA = aBase * 0.78 * Math.sin(beadU * Math.PI);
+        if (beadA > 0.03) {
+          this._writeBillboard(
+            this._addData, addRef,
+            bx, beadY, bz, 0.16, 0,
+            rx, ry, rz, ux, uy, uz,
+            uvSpark, Math.min(1, br + 0.22), Math.min(1, bg + 0.22), Math.min(1, bb + 0.22), beadA
+          );
+        }
+      }
+      this._poiBeaconCount = 0;
+    }
 
     // 4. Thin Dark Broken-Window/Ruin Smoldering Wisps + Rare Embers + Combat Destruction Smoke Columns (0 GC!)
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
