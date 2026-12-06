@@ -211,6 +211,8 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
+    this._streetLamps = [];
+    this._crowMaxRoofY = 5.4;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._squadSoldierDiag = Array.from({ length: 7 }, () => ({ active: false, worldYaw: 0, scY: 1, leanLat: 0, pitchZ: 0 }));
@@ -915,6 +917,7 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
+    this._streetLamps = [];
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -4320,6 +4323,7 @@ export class Renderer3D {
       shAtmoActiveCount: this._shAtmoActiveCount || 0,
       shAtmoAshCount: this._shAtmoAshCount || 0,
       overheadWireCount: this._lastTerrainVisualMeta?.overheadWireCount || 0,
+      streetLampCount: this._lastTerrainVisualMeta?.streetLampCount || (this._streetLamps?.length || 0),
       windowSmolderCount: this._lastTerrainVisualMeta?.windowSmolderCount || 0,
       emergencyLightActiveCount: this._emergencyLightActiveCount || 0,
       enemyWindowGlowCount: this._enemyWindowGlowCount || 0,
@@ -5298,6 +5302,7 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
+    this._streetLamps = [];
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -7559,8 +7564,9 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
+    this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
     this._fireAnchors = fireAnchors || [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
@@ -7629,14 +7635,15 @@ export class Renderer3D {
 
     const mapCx = ((state?.width || 14) * TILE_WORLD_SIZE) * 0.5;
     const mapCz = ((state?.height || 12) * TILE_WORLD_SIZE) * 0.5;
-    let sumX = 0, sumZ = 0, maxRoofY = 1.8;
+    let sumX = 0, sumZ = 0, maxRoofY = 3.2;
     for (let i = 0; i < bldgs.length; i++) {
       const b = bldgs[i];
       sumX += b.wx;
       sumZ += b.wz;
-      const ry = (b.wy || 0) + (b.fullHeight || 1.6);
+      const ry = (b.wy || 0) + (b.fullHeight || 3.2);
       if (ry > maxRoofY) maxRoofY = ry;
     }
+    this._crowMaxRoofY = maxRoofY;
     const urbanCx = bldgs.length > 0 ? sumX / bldgs.length : mapCx;
     const urbanCz = bldgs.length > 0 ? sumZ / bldgs.length : mapCz;
     const wires = Array.isArray(wirePerchAnchors) ? wirePerchAnchors : [];
@@ -7662,7 +7669,7 @@ export class Renderer3D {
         if (i < 2 && wires.length > 0) {
           const w = wires[(i * 5 + 1) % wires.length];
           c.homeX = w.x;
-          c.homeY = Math.max(1.55, w.y);
+          c.homeY = Math.max(2.10, w.y);
           c.homeZ = w.z;
           c.yaw = w.yaw || (i * 1.5);
         } else {
@@ -7670,7 +7677,7 @@ export class Renderer3D {
           const edgeSignX = (i % 2 === 0) ? 1 : -1;
           const edgeSignZ = ((i >> 1) % 2 === 0) ? 1 : -1;
           c.homeX = b.wx + edgeSignX * 0.48;
-          c.homeY = (b.wy || 0) + Math.max(1.48, b.fullHeight || 1.6) + 0.05;
+          c.homeY = (b.wy || 0) + Math.max(2.65, b.fullHeight || 3.2) + 0.06;
           c.homeZ = b.wz + edgeSignZ * 0.36;
           c.yaw = Math.atan2(-(urbanCz - c.homeZ), urbanCx - c.homeX);
         }
@@ -7689,7 +7696,8 @@ export class Renderer3D {
         c.mode = 'circle';
         c.homeX = lerp(urbanCx, bRef.wx, 0.45);
         c.homeZ = lerp(urbanCz, bRef.wz, 0.45);
-        c.homeY = maxRoofY + 2.15 + ci * 0.65;
+        // Strictly above the tallest 5-story rooftop parapets (NEVER clips 2nd/3rd floors!)
+        c.homeY = maxRoofY + 1.75 + ci * 0.55;
         c.orbitR = 3.4 + ci * 1.35;
         c.orbitAng = ci * 1.62 + 0.4;
         c.orbitSpd = 0.36 + (ci % 3) * 0.08;
@@ -7818,8 +7826,8 @@ export class Renderer3D {
         }
       } else if (c.mode === 'flee') {
         c.scareTimer -= dtSec;
-        // Burst steeply upward into misty canopy, then bank outward in panic
-        const climbTargetY = c.homeY + 6.8 + (i % 3) * 1.1;
+        // Burst steeply upward above tallest rooftops into cold twilight sky, then bank outward in panic
+        const climbTargetY = Math.max(c.homeY + 5.8, (this._crowMaxRoofY || 5.5) + 4.2) + (i % 3) * 1.0;
         c.vy = c.y < climbTargetY ? Math.max(1.2, c.vy * Math.exp(-0.55 * dtSec)) : damp(c.vy, 0.25, 2.2, dtSec);
         c.x += c.vx * dtSec;
         c.y += c.vy * dtSec;
@@ -9513,11 +9521,11 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Deeper heavy Silent Hill twilight in SquadCam: dark charcoal-slate sky & fog (~0.042-0.098 RGB)
-      // targeting narrow-alley meanLuma ~32-40 (<=42) even at closer ~3.3m shoulder framing with strong center-vs-edge flashlight contrast!
-      const sunMult = 1.0 - (isPolygon ? (0.81 + 0.14 * cf) : (0.72 + 0.14 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.78 + 0.15 * cf) : (0.68 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.83 + 0.12 * cf) : (0.74 + 0.12 * cf)) * dimF;
+      // The Division Dark Zone cold steel-blue twilight in SquadCam:
+      // readable urban silhouettes, doorways & street cover (meanLuma ~34-40, <=42) with warm sodium streetlamps & strong center flashlight contrast!
+      const sunMult = 1.0 - (isPolygon ? (0.76 + 0.13 * cf) : (0.68 + 0.13 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.71 + 0.13 * cf) : (0.62 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.75 + 0.12 * cf) : (0.68 + 0.12 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -9543,12 +9551,12 @@ export class Renderer3D {
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.062 : 0.076, mistMix) + 0.11 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.073 : 0.088, mistMix) + 0.075 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.098 : 0.112, mistMix) + 0.045 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.042 : 0.052, mistMix) + 0.10 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.052 : 0.064, mistMix) + 0.07 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.076 : 0.088, mistMix) + 0.045 * fp;
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.084 : 0.094, mistMix) + 0.11 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.100 : 0.112, mistMix) + 0.075 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.132 : 0.144, mistMix) + 0.045 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.058 : 0.068, mistMix) + 0.10 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.072 : 0.084, mistMix) + 0.07 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.104 : 0.116, mistMix) + 0.045 * fp;
       // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
       fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
       fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
@@ -12643,21 +12651,55 @@ export class Renderer3D {
           if (!b || !b.enemyWindowGlow || b.currentCut >= 0.72) continue;
           const dist = Math.hypot(b.wx - ex, b.wz - ez);
           if (dist < bestEnemyDist) {
-            const ly = b.wy + Math.min(1.42, (b.fullHeight || 1.6) * 0.58);
-            if (frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 4.8)) {
+            const ly = b.wy + Math.min(2.65, (b.fullHeight || 3.4) * 0.46);
+            if (frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 5.2)) {
               bestEnemyDist = dist;
               bestEnemyB = b;
             }
           }
         }
         if (bestEnemyB) {
-          const ly = bestEnemyB.wy + Math.min(1.42, (bestEnemyB.fullHeight || 1.6) * 0.58);
+          const ly = bestEnemyB.wy + Math.min(2.65, (bestEnemyB.fullHeight || 3.4) * 0.46);
           const sputter = Math.sin(timeSec * 12.7 + bestEnemyB.gx * 2.3 + bestEnemyB.gy * 3.1) * Math.sin(timeSec * 4.1 + bestEnemyB.gx * 1.7);
           const flick = sputter < -0.62 ? 0.36 : (0.74 + 0.26 * Math.sin(timeSec * 5.4 + bestEnemyB.gx * 1.9));
           const inten = 0.42 * flick * dimF;
-          pushLight(bestEnemyB.wx, ly, bestEnemyB.wz, 4.8, 0.96 * inten, 0.36 * inten, 0.12 * inten);
+          pushLight(bestEnemyB.wx, ly, bestEnemyB.wz, 5.2, 0.96 * inten, 0.36 * inten, 0.12 * inten);
           emLights++;
         }
+      }
+      // 2.5b. Dark Zone glowing sodium streetlamps & amber emergency street fixtures (nearest 1-2 in frustum within 4-slot budget, 0 GC!)
+      const lamps = this._streetLamps;
+      if (Array.isArray(lamps) && lamps.length > 0 && count < 4) {
+        let bestL0 = -1, bestD0 = 16.5;
+        let bestL1 = -1, bestD1 = 16.5;
+        for (let li = 0; li < lamps.length; li++) {
+          const lp = lamps[li];
+          const d = Math.hypot(lp.x - ex, lp.z - ez);
+          if (d >= bestD1) continue;
+          if (!frustumIntersectsSphere(this.camera.frustum, lp.x, lp.y, lp.z, 6.8)) continue;
+          if (d < bestD0) {
+            bestD1 = bestD0; bestL1 = bestL0;
+            bestD0 = d; bestL0 = li;
+          } else {
+            bestD1 = d; bestL1 = li;
+          }
+        }
+        const pickLamp = (idx) => {
+          if (idx < 0 || count >= 4 || emLights >= 2) return;
+          const lp = lamps[idx];
+          const sput = lp.flicker ? (Math.sin(timeSec * 13.7 + idx * 2.9) * Math.sin(timeSec * 4.3 + idx * 1.7)) : 0;
+          const flick = (lp.flicker && sput < -0.66) ? 0.42 : (0.86 + 0.14 * Math.sin(timeSec * 3.8 + idx * 2.1));
+          const isEm = lp.kind === 'emergency';
+          const inten = (isEm ? 0.44 : 0.48) * flick * dimF;
+          if (isEm) {
+            pushLight(lp.x, lp.y, lp.z, 6.4, 1.04 * inten, 0.40 * inten, 0.12 * inten);
+          } else {
+            pushLight(lp.x, lp.y, lp.z, 7.0, 1.06 * inten, 0.68 * inten, 0.26 * inten);
+          }
+          emLights++;
+        };
+        pickLamp(bestL0);
+        pickLamp(bestL1);
       }
       // First check dim window/emergency anchors from _fireAnchors
       for (let i = 0; i < this._fireAnchors.length && count < 4 && emLights < 2; i++) {
@@ -12679,7 +12721,7 @@ export class Renderer3D {
           if (!b || ((b.gx * 5 + b.gy * 7) % 3 !== 0)) continue;
           const dist = Math.hypot(b.wx - ex, b.wz - ez);
           if (dist < 2.2 || dist > 13.5) continue;
-          const ly = b.wy + Math.min(1.45, (b.fullHeight || 1.6) * 0.62);
+          const ly = b.wy + Math.min(2.65, (b.fullHeight || 3.4) * 0.48);
           if (!frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 4.8)) continue;
           const sputter = Math.sin(timeSec * 13.1 + bi * 2.7) * Math.sin(timeSec * 3.9 + bi);
           const flick = sputter < -0.62 ? 0.30 : (0.76 + 0.24 * Math.sin(timeSec * 4.8 + bi * 1.7));

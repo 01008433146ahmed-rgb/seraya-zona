@@ -379,14 +379,14 @@ void main() {
   float hemi = smoothstep(-0.95, 0.95, N.y);
   float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
   vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
-  // "Stone Canyon" deep Silent Hill dusk occlusion on lower facades, plinths, doorways & street floor (uMatHint < 0.5),
-  // cutting flat daylight off canyon bottoms while keeping fighters (uMatHint > 0.5), flashlight & flashes crisp (0 extra samplers!)
+  // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
+  // preserves readable cold steel-blue urban silhouettes (meanLuma ~34-40) instead of pitch-black horror gloom (0 extra samplers!)
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
-    float canyonLow = smoothstep(4.8, 0.0, vWorldPos.y) * uCanyonShadow;
+    float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.88, 0.0, 0.90);
-    ambient *= mix(vec3(1.0), vec3(0.20, 0.25, 0.36), canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * 0.72, 0.0, 0.76));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.78, 0.0, 0.78);
+    ambient *= mix(vec3(1.0), vec3(0.32, 0.39, 0.54), canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * 0.68, 0.0, 0.72));
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
@@ -457,8 +457,14 @@ void main() {
       col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * mix(1.0, 0.58, isMatteGear) * streetFogMode);
     }
   }
+  // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
+  float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);
+  if (lampGlow > 0.01) {
+    float lampFlick = 0.88 + 0.12 * sin(uTime * 11.3 + vWorldPos.x * 2.7 + vWorldPos.z * 3.1);
+    col = mix(col, albedo * (1.88 * lampFlick), lampGlow);
+  }
   // Auto-bloom hot burning building window interiors / coals (thermalHeat > 0.90 + warm orange hue)
-  float isHotFire = smoothstep(0.87, 0.96, vMat.y) * smoothstep(0.50, 0.78, vCol.r) * (1.0 - smoothstep(0.45, 0.75, vCol.b));
+  float isHotFire = smoothstep(0.87, 0.96, vMat.y) * smoothstep(0.50, 0.78, vCol.r) * (1.0 - smoothstep(0.45, 0.75, vCol.b)) * (1.0 - lampGlow);
   if (isHotFire > 0.01) {
     float flick = 0.84 + 0.16 * sin(uTime * 11.0 + vWorldPos.x * 5.0 + vWorldPos.z * 7.0);
     col += vec3(1.15, 0.48, 0.10) * (isHotFire * flick * 0.85);
@@ -467,16 +473,17 @@ void main() {
     col += vec3(1.35, 0.46, 0.08) * emberGlow;
   }
 
-  // Layered Silent Hill 2 depth mist in SquadCam (0 extra samplers!):
-  // - Near 2-3 tiles stay razor-sharp & high-contrast under the tactical flashlight;
-  // - Beyond 3-4 tiles the street dissolves smoothly into dense cold ground-hugging mist,
-  //   while tall dark upper-story/roof silhouettes still loom eerily out of the haze!
+  // Layered Dark Zone cold twilight depth haze in SquadCam (0 extra samplers!):
+  // - Near 2-3 tiles stay razor-sharp & high-contrast under tactical flashlight + sodium streetlamps;
+  // - Beyond 3-4 tiles the street softens into readable cold steel-blue dusk mist with towering 3-5 story silhouettes!
   float dist = length(uEyePos - vWorldPos);
   float rawFog = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
   float viscousStreetFog = rawFog * rawFog * (2.05 - 1.05 * rawFog);
-  float roofSilhouetteLift = smoothstep(2.4, 5.2, vWorldPos.y) * (1.0 - step(0.5, uMatHint)) * streetFogMode;
+  float roofSilhouetteLift = smoothstep(3.4, 6.2, vWorldPos.y) * (1.0 - step(0.5, uMatHint)) * streetFogMode;
   float canyonMistCap = mix(0.86, 0.93, uCanyonShadow) * (1.0 - roofSilhouetteLift * 0.16);
   float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * canyonMistCap, 0.0, canyonMistCap), streetFogMode);
+  // Glowing sodium streetlamps pierce cleanly through cold twilight haze
+  fogF *= (1.0 - lampGlow * 0.68);
   // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
   float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
   fogF *= (1.0 - losUnitMistCut * 0.44);
