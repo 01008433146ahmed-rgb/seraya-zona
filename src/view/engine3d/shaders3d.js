@@ -267,14 +267,15 @@ void main() {
     if (uMatHint > 0.5) {
       // uTex0/uNorm0 = Rolled Military Armor Steel in object-space (weld seams, bolts, chips, oil streaks!)
       sampleTriplanarPBR(uTex0, uNorm0, vLocalPos, N, 0.95, texC, bumpN, texR);
-      // Matte Cordura/Ripstop fabric weave micro-grain for infantry uniforms & vests (eliminates glossy plastic steel-texture sheen!)
+      // Matte Cordura/Ripstop fabric weave micro-grain + subtle fabric cavity depth for infantry uniforms & vests (0 plastic sheen!)
       float clothWeave = 0.94 + 0.06 * sin(vLocalPos.x * 58.0 + vLocalPos.z * 52.0) * cos(vLocalPos.y * 64.0 - vLocalPos.x * 34.0);
+      float clothCavity = 0.90 + 0.10 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 steelMod = mix(vec3(1.0), texC * 1.10, 0.88);
-      vec3 matteMod = vec3(clothWeave) * mix(vec3(1.0), texC * 0.96, 0.28);
+      vec3 matteMod = vec3(clothWeave * clothCavity) * mix(vec3(1.0), texC * 0.94, 0.26);
       albedo *= mix(steelMod, matteMod, isMatteGear);
-      N = normalize(mix(N, bumpN, mix(0.52, 0.20, isMatteGear)));
+      N = normalize(mix(N, bumpN, mix(0.52, 0.18, isMatteGear)));
       float steelRough = mix(rough, texR, 0.74);
-      float matteRough = max(0.91, mix(0.90, texR, 0.16));
+      float matteRough = max(0.92, mix(0.91, texR, 0.14));
       rough = mix(steelRough, matteRough, isMatteGear);
 
       // Realistic frontline dried mud & road splash caked onto lower hull & roadwheels (vLocalPos.y < 0.36)

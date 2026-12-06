@@ -368,18 +368,42 @@ try {
         s.lang = lang; loop.ui.lang = lang;
         loop.ui.updateHud(s, loop.uiState);
         const dock = document.getElementById('assault-weapon-dock');
+        const tl = document.getElementById('squad-corner-tl');
+        const bl = document.getElementById('squad-corner-bl');
+        const mc = document.getElementById('map-corner-cam');
+        const hq = document.getElementById('hq-strip');
+        const sb = document.getElementById('sidebar');
         const dr = dock?.getBoundingClientRect();
+        const tlr = tl?.getBoundingClientRect();
+        const blr = bl?.getBoundingClientRect();
+        const mcr = mc?.getBoundingClientRect();
+        const corners = [
+          ['squad-corner-tl', tlr],
+          ['squad-corner-bl', blr],
+          ['assault-weapon-dock', dr],
+          ['map-corner-cam', mcr]
+        ];
         const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'side-panel'];
         const overlaps = [];
+        for (let i = 0; i < corners.length; i++) {
+          for (let j = i + 1; j < corners.length; j++) {
+            if (rectsOverlap(corners[i][1], corners[j][1])) overlaps.push(`${corners[i][0]}:${corners[j][0]}`);
+          }
+        }
         for (const oid of obstacles) {
           const el = document.getElementById(oid);
           if (!el || el.classList.contains('hidden')) continue;
           const cs = getComputedStyle(el);
           if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
-          if (rectsOverlap(dr, el.getBoundingClientRect())) overlaps.push(oid);
+          const er = el.getBoundingClientRect();
+          for (const [cid, cr] of corners) {
+            if (rectsOverlap(cr, er)) overlaps.push(`${cid}:${oid}`);
+          }
         }
-        const clipped = !dr || dr.top < 0 || dr.left < 0 || dr.right > window.innerWidth + 1 || dr.bottom > window.innerHeight + 1;
-        return { lang, overlaps, clipped, dockH: dr ? Math.round(dr.height) : 0 };
+        const isOut = (r) => !r || r.top < 0 || r.left < 0 || r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1;
+        const clipped = isOut(dr) || isOut(tlr) || isOut(blr);
+        const sidebarsHidden = (!hq || getComputedStyle(hq).display === 'none') && (!sb || getComputedStyle(sb).display === 'none');
+        return { lang, overlaps, clipped, sidebarsHidden, dockH: dr ? Math.round(dr.height) : 0 };
       };
       return { ru: checkLang('ru'), en: checkLang('en') };
     });
@@ -429,8 +453,8 @@ try {
       report.zeroAmmoHint.banners === 1 &&
       report.zeroAmmoHint.selIntact === true,
     zeroHudOverlapsAllViewports: layoutChecks.every((lc) =>
-      lc.ru.overlaps.length === 0 && !lc.ru.clipped &&
-      lc.en.overlaps.length === 0 && !lc.en.clipped
+      lc.ru.overlaps.length === 0 && !lc.ru.clipped && lc.ru.sidebarsHidden &&
+      lc.en.overlaps.length === 0 && !lc.en.clipped && lc.en.sidebarsHidden
     ),
     cdnHitsZero: cdnHits === 0,
     zeroErrors: pageErrors.length === 0 && consoleErrors.length === 0

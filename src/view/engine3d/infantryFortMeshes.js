@@ -173,9 +173,10 @@ function buildAssaultRig(pal) {
   wedge.addBeveledBox(0.140, 0.36,  0.188, 0.030, 0.50, 0.052, shieldSteel, 0.006, { rotY: -0.42, spec: 0.36 });
   // Hinged lower ballistic groin apron plate
   wedge.addBeveledBox(0.160, 0.075, 0.0, 0.024, 0.11, 0.29, [0.085, 0.088, 0.090], 0.005, { rotZ: -0.08, spec: 0.16 });
-  // Recessed armored viewport bezel + dark laminated ballistic glass slit (ZERO toy cyan stripe!)
+  // Recessed armored viewport bezel + dark laminated ballistic glass slit + right-edge weapon notch guard (ZERO toy cyan stripe!)
   wedge.addBeveledBox(0.178, 0.515, 0.0, 0.022, 0.096, 0.215, shieldFrame, 0.004, { spec: 0.44 });
   wedge.addBox(0.186, 0.515, 0.0, 0.010, 0.056, 0.165, shieldGlass, { spec: 0.78, heat: 0.28 });
+  wedge.addBox(0.176, 0.365, 0.172, 0.024, 0.11, 0.022, shieldFrame, { spec: 0.44 });
   // Twin tactical LED strobe pods flanking viewport + welded structural reinforcement ribs
   for (const sz of [-0.138, 0.138]) {
     wedge.addBeveledBox(0.178, 0.515, sz, 0.024, 0.032, 0.030, shieldFrame, 0.004, { spec: 0.48 });

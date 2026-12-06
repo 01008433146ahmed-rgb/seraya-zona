@@ -463,36 +463,69 @@ async function main() {
           loop.ui.updateHud(s, loop.uiState);
 
           const dock = document.getElementById('assault-weapon-dock');
+          const tlCorner = document.getElementById('squad-corner-tl');
+          const blCorner = document.getElementById('squad-corner-bl');
+          const mapCam = document.getElementById('map-corner-cam');
+          const hqStrip = document.getElementById('hq-strip');
+          const sidebar = document.getElementById('sidebar');
+          const rosterBtn = document.getElementById('btn-squad-roster-toggle');
+          const hpBar = document.getElementById('squad-corner-hp-bar');
+          const apBar = document.getElementById('squad-corner-ap-bar');
           const defBtn = document.getElementById('btn-squad-dock-defend');
           const nextBtn = document.getElementById('btn-squad-dock-next');
           const endBtn = document.getElementById('btn-squad-dock-endturn');
           const dockRect = dock?.getBoundingClientRect();
+          const tlRect = tlCorner?.getBoundingClientRect();
+          const blRect = blCorner?.getBoundingClientRect();
+          const mapRect = mapCam?.getBoundingClientRect();
           const defRect = defBtn?.getBoundingClientRect();
           const nextRect = nextBtn?.getBoundingClientRect();
           const endRect = endBtn?.getBoundingClientRect();
 
+          const hqHiddenInSquadCam = !hqStrip || getComputedStyle(hqStrip).display === 'none';
+          const sidebarHiddenByDefault = !sidebar || getComputedStyle(sidebar).display === 'none';
+
           const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'side-panel'];
           const overlaps = [];
+          const cornerEntries = [
+            ['squad-corner-tl', tlRect],
+            ['squad-corner-bl', blRect],
+            ['assault-weapon-dock', dockRect],
+            ['map-corner-cam', mapRect]
+          ];
+          for (let i = 0; i < cornerEntries.length; i++) {
+            for (let j = i + 1; j < cornerEntries.length; j++) {
+              if (rectsOverlap(cornerEntries[i][1], cornerEntries[j][1])) {
+                overlaps.push(`${cornerEntries[i][0]}:${cornerEntries[j][0]}`);
+              }
+            }
+          }
           for (const oid of obstacles) {
             const el = document.getElementById(oid);
             if (!el || el.classList.contains('hidden')) continue;
             const cs = getComputedStyle(el);
             if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
             const r = el.getBoundingClientRect();
-            if (rectsOverlap(dockRect, r)) overlaps.push(oid);
+            for (const [cid, cr] of cornerEntries) {
+              if (rectsOverlap(cr, r)) overlaps.push(`${cid}:${oid}`);
+            }
           }
-          const clippedViewport = Boolean(
-            !dockRect ||
-            dockRect.top < 0 ||
-            dockRect.left < 0 ||
-            dockRect.right > window.innerWidth + 1 ||
-            dockRect.bottom > window.innerHeight + 1
-          );
+          const isClipped = (r) => Boolean(!r || r.top < 0 || r.left < 0 || r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1);
+          const clippedViewport = Boolean(isClipped(dockRect) || isClipped(tlRect) || isClipped(blRect));
+          const cvRect = document.getElementById('cv-wrap')?.getBoundingClientRect();
+          const totalCvArea = Math.max(1, (cvRect?.width || window.innerWidth) * (cvRect?.height || window.innerHeight));
+          const cornerArea = cornerEntries.reduce((acc, [, r]) => acc + (r ? Math.max(0, r.width) * Math.max(0, r.height) : 0), 0);
+          const openViewportPct = +(1 - cornerArea / totalCvArea).toFixed(3);
 
           return {
             typeId,
             lang,
             dockVisible: Boolean(dock && !dock.classList.contains('hidden')),
+            hqHiddenInSquadCam,
+            sidebarHiddenByDefault,
+            rosterBtnVisible: Boolean(rosterBtn && rosterBtn.getBoundingClientRect().width >= 50),
+            hpApBarsVisible: Boolean(hpBar && apBar && hpBar.getBoundingClientRect().width >= 60 && apBar.getBoundingClientRect().width >= 60),
+            openViewportPct,
             defVisible: Boolean(defBtn && defRect && defRect.width >= 60 && defRect.height >= 22),
             nextVisible: Boolean(nextBtn && nextRect && nextRect.width >= 60 && nextRect.height >= 24),
             endVisible: Boolean(endBtn && endRect && endRect.width >= 60 && endRect.height >= 24),
@@ -527,6 +560,11 @@ async function main() {
         const expectedEnd = c.lang === 'ru' ? 'Конец хода' : 'End Turn';
         if (
           !c.dockVisible ||
+          !c.hqHiddenInSquadCam ||
+          !c.sidebarHiddenByDefault ||
+          !c.rosterBtnVisible ||
+          !c.hpApBarsVisible ||
+          c.openViewportPct < 0.78 ||
           !c.defVisible ||
           !c.nextVisible ||
           !c.endVisible ||
@@ -543,6 +581,68 @@ async function main() {
           throw new Error(`Dock layout/i18n failed at ${lr.vp.width}x${lr.vp.height} ${k}: ${JSON.stringify(c)}`);
         }
       }
+    }
+
+    // ── CHECK 3B: On-demand Tab Roster Toggle & Soft Auto-Dimming / Wake to 100% ──
+    const cornerUxCheck = await page.evaluate(() => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const rBtn = document.getElementById('btn-squad-roster-toggle');
+      const sidebar = document.getElementById('sidebar');
+      const cvWrap = document.getElementById('cv-wrap');
+      const hiddenBefore = getComputedStyle(sidebar).display === 'none';
+      rBtn?.click();
+      const blurOk = document.activeElement !== rBtn;
+      const visibleAfterOpen = getComputedStyle(sidebar).display !== 'none';
+      document.getElementById('btn-squad-roster-toggle')?.click();
+      const hiddenAfterClose = getComputedStyle(sidebar).display === 'none';
+
+      // Verify idle auto-dimming & instant wake on enemy hover / weapon select
+      loop.uiState.hoveredEnemy = null;
+      loop.uiState.lastWeaponSelectTs = 0;
+      loop.ui._squadHudHoverCount = 0;
+      loop.ui._squadHudLastActivityMs = performance.now() - 5000;
+      const dimmed = loop.ui.syncSquadHudAutoDim(s, loop.uiState, true);
+      const hasDimClass = Boolean(cvWrap?.classList.contains('is-squad-hud-dim'));
+
+      // Wake on enemy hover
+      const anyEnemy = s.units.find((u) => u && u.alive && u.team === 'enemy');
+      loop.uiState.hoveredEnemy = anyEnemy || { uid: 999, alive: true };
+      const dimDuringHover = loop.ui.syncSquadHudAutoDim(s, loop.uiState, true);
+      const hasDimDuringHover = Boolean(cvWrap?.classList.contains('is-squad-hud-dim'));
+      loop.uiState.hoveredEnemy = null;
+
+      // Wake on activity / weapon select
+      loop.ui._squadHudLastActivityMs = performance.now() - 5000;
+      loop.ui.syncSquadHudAutoDim(s, loop.uiState, true);
+      loop.ui.noteSquadHudActivity();
+      const hasDimAfterWake = Boolean(cvWrap?.classList.contains('is-squad-hud-dim'));
+
+      return {
+        hiddenBefore,
+        blurOk,
+        visibleAfterOpen,
+        hiddenAfterClose,
+        dimmed,
+        hasDimClass,
+        dimDuringHover,
+        hasDimDuringHover,
+        hasDimAfterWake
+      };
+    });
+    console.log('[SHOULDER CHECK 3B CORNER_ROSTER_AND_AUTODIM]', JSON.stringify(cornerUxCheck));
+    if (
+      !cornerUxCheck.hiddenBefore ||
+      !cornerUxCheck.blurOk ||
+      !cornerUxCheck.visibleAfterOpen ||
+      !cornerUxCheck.hiddenAfterClose ||
+      !cornerUxCheck.dimmed ||
+      !cornerUxCheck.hasDimClass ||
+      cornerUxCheck.dimDuringHover ||
+      cornerUxCheck.hasDimDuringHover ||
+      cornerUxCheck.hasDimAfterWake
+    ) {
+      throw new Error(`Corner roster toggle / auto-dim check failed: ${JSON.stringify(cornerUxCheck)}`);
     }
 
     // ── CHECK 4: Smart Next Squad vs End Turn Pulse, Real Clicks & Stable Slot 4 Knife on Rotation ──
