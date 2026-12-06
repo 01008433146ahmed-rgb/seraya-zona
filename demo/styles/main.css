@@ -13032,8 +13032,68 @@ button, select {
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
+}
+/* Step 11/12: Pure icon-only clickable Flare & Smoke buttons in weapon dock with tiny AP badge (0 text walls) */
+.ass-dock-ico-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(16, 18, 24, 0.88), rgba(9, 11, 16, 0.94));
+  color: #e6dfd1;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(243, 230, 204, 0.08);
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.10s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.ass-dock-ico-btn:hover:not(:disabled) {
+  border-color: rgba(245, 198, 103, 0.78);
+  background: linear-gradient(180deg, rgba(36, 40, 48, 0.94), rgba(16, 19, 26, 0.96));
+  transform: translateY(-1px);
+}
+.ass-dock-ico-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.ass-dock-ico-btn.is-disabled,
+.ass-dock-ico-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.ass-dock-ico-btn.ass-ico-flare.is-active {
+  border-color: rgba(251, 191, 36, 0.94);
+  background: linear-gradient(180deg, rgba(72, 46, 16, 0.94), rgba(32, 21, 9, 0.96));
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.42), inset 0 1px 0 rgba(255, 241, 200, 0.28);
+}
+.ass-dock-ico-btn.ass-ico-smoke.is-active {
+  border-color: rgba(125, 211, 252, 0.92);
+  background: linear-gradient(180deg, rgba(24, 48, 66, 0.94), rgba(12, 24, 34, 0.96));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.38), inset 0 1px 0 rgba(224, 242, 254, 0.24);
+}
+.ass-dock-ico-btn .ass-ico-svg {
+  display: block;
+  transform: translate(-3px, -2px);
+}
+.ass-dock-ico-btn .ass-ico-ap {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  padding: 0 2.5px;
+  border-radius: 3px;
+  background: rgba(8, 10, 15, 0.86);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  pointer-events: none;
 }
 .ass-dock-tbtn {
   display: flex;
@@ -13571,26 +13631,79 @@ button, select {
   overflow-y: auto;
 }
 #game-screen.squad-cam-mode #map-corner-cam {
-  top: 10px;
+  top: 12px;
   right: 12px;
   left: auto;
   bottom: auto;
-  background: rgba(11, 13, 18, 0.84);
-  border: 1px solid rgba(214, 179, 118, 0.24);
-  transition: opacity 0.38s ease;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(243, 230, 204, 0.08);
+  transition: opacity 0.38s ease, border-color 0.18s ease;
 }
 
-/* Top-Left Corner: compact Tab roster toggle + Fire Support beacon */
+/* Top-Left Corner: compact Tab roster toggle + Fire Support beacon + slim cyclic Ash Squall pill */
 .squad-corner-tl {
   position: absolute;
-  top: 10px;
+  top: 12px;
   left: 12px;
   z-index: 28;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 5px;
   pointer-events: none;
   transition: opacity 0.38s ease;
+}
+.squad-corner-tl-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.squad-storm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  color: #dcd4c4;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(243, 230, 204, 0.08);
+  transition: border-color 0.22s ease, background 0.22s ease, color 0.22s ease, box-shadow 0.22s ease;
+}
+.squad-storm-pill.hidden {
+  display: none !important;
+}
+.squad-storm-pill .sq-storm-ico {
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+.squad-storm-pill.is-warning {
+  border-color: rgba(245, 180, 72, 0.62);
+  background: linear-gradient(180deg, rgba(44, 32, 16, 0.86), rgba(18, 14, 10, 0.92));
+  color: #fde6a8;
+  box-shadow: 0 0 12px rgba(245, 178, 66, 0.22), 0 4px 12px rgba(0, 0, 0, 0.48);
+}
+.squad-storm-pill.is-warning .sq-storm-ico {
+  color: #f5b448;
+}
+.squad-storm-pill.is-active {
+  border-color: rgba(251, 191, 36, 0.86);
+  background: linear-gradient(180deg, rgba(58, 38, 15, 0.90), rgba(24, 17, 10, 0.94));
+  color: #fff3cf;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.34), 0 4px 14px rgba(0, 0, 0, 0.52);
+}
+.squad-storm-pill.is-active .sq-storm-ico {
+  color: #fbbf24;
 }
 .squad-corner-tl.hidden,
 #game-screen.flyover-active .squad-corner-tl,
@@ -13810,7 +13923,7 @@ button, select {
   width: 100%;
 }
 .squad-intel-map-wrap {
-  top: 52px !important;
+  top: 76px !important;
   left: 12px !important;
 }
 
@@ -13844,14 +13957,14 @@ button, select {
   width: 100%;
   min-height: 30px;
   padding: 3px 7px 3px 6px;
-  border-radius: 7px;
-  border: 1px solid rgba(130, 174, 214, 0.24);
+  border-radius: 8px;
+  border: 1px solid rgba(214, 179, 118, 0.24);
   border-left: 2.5px solid rgba(74, 222, 128, 0.72);
-  background: linear-gradient(90deg, rgba(10, 14, 20, 0.78) 0%, rgba(14, 19, 27, 0.66) 100%);
-  color: #dbe7f3;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.84) 0%, rgba(8, 10, 14, 0.91) 100%);
+  color: #e6dfd1;
   cursor: pointer;
   text-align: left;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(243, 230, 204, 0.08);
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, opacity 0.2s ease;
   animation: sqAllySlideIn 0.22s ease both;
 }

@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  ASH_STORM_CONFIG,
   TERRAIN,
   CHASSIS,
   WEATHER,
@@ -1687,7 +1688,27 @@ export function isTileSmoked(state, x, y) {
   const curTurn = state.turn || 1;
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    if (s && s.x === x && s.y === y && (s.expiresTurn ?? curTurn) >= curTurn) {
+    if (s && s.x === x && s.y === y && (s.expiresTurn ?? (curTurn + 1)) > curTurn) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true if tile (x, y) is currently illuminated by an active illumination flare
+ * (radius 2 tiles, removing dusk/night/ash-storm visibility penalty & enemy concealment).
+ */
+export function isTileIlluminatedByFlare(state, x, y, team = null) {
+  const list = state?.flareTiles;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  const curTurn = state.turn || 1;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (!f || (f.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+    if (team && f.team && f.team !== team) continue;
+    const rad = f.radius ?? (GAME_CONSTANTS.FLARE_RADIUS || 2);
+    if (Math.max(Math.abs(f.x - x), Math.abs(f.y - y)) <= rad) {
       return true;
     }
   }
@@ -2740,8 +2761,16 @@ export function updateFog(state, onlyTeam = null) {
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-      const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+      const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+      const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit =
         uType?.category === 'recon' ||
         uType?.abilities?.includes('recon_drone') ||
@@ -2759,8 +2788,16 @@ export function updateFog(state, onlyTeam = null) {
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-      const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+      const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+      const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit = Boolean(hasThermal && isNight);
 
       paintFogClear(
@@ -2772,6 +2809,23 @@ export function updateFog(state, onlyTeam = null) {
         unit,
         isReconUnit
       );
+    }
+
+    // Step 11/12: Active illumination flares clear fog & neutralize dusk/ash-storm penalty within radius 2
+    const activeFlares = Array.isArray(state.flareTiles) ? state.flareTiles : [];
+    const curTurnFog = state.turn || 1;
+    for (let fi = 0; fi < activeFlares.length; fi++) {
+      const fl = activeFlares[fi];
+      if (!fl || fl.team !== team || (fl.expiresTurn ?? (curTurnFog + 1)) <= curTurnFog) continue;
+      const rad = fl.radius ?? (GAME_CONSTANTS.FLARE_RADIUS || 2);
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const nx = fl.x + dx;
+          const ny = fl.y + dy;
+          if (!isInBounds(state, nx, ny)) continue;
+          fogGrid[ny][nx] = 0;
+        }
+      }
     }
 
     // Update enemy concealment in forests/buildings based on enemy stealth vs closest observer
@@ -2803,11 +2857,13 @@ export function updateFog(state, onlyTeam = null) {
       const inSpottedZone = (state.spottedTiles || []).some(
         (s) => s.team === team && manhattanDist(s.x, s.y, enemy.x, enemy.y) <= s.radius
       );
-      if (inSpottedZone) {
+      const inFlareZone = isTileIlluminatedByFlare(state, enemy.x, enemy.y, team);
+      if (inSpottedZone || inFlareZone) {
         enemy.concealedFor[team] = false;
         enemy.ambushRevealed = true;
         enemy.overwatchReady = false;
         enemy.overwatch = false;
+        if (inFlareZone) fogGrid[enemy.y][enemy.x] = 0;
         continue;
       }
 
@@ -2947,8 +3003,16 @@ export function updateFogForMovedUnit(state, unit) {
   const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
   const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
   const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-  const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-  const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+  const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+  const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+  const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+  const stormPenalty = stormActive
+    ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+    : 0;
+  const effectiveVision = Math.max(
+    ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+    Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+  );
   const isReconUnit = Boolean(
     uType?.category === 'recon' ||
     uType?.abilities?.includes('recon_drone') ||
@@ -3056,6 +3120,7 @@ export const MapEngine = Object.freeze({
   getReachableTiles,
   reconstructPathFromReachable,
   isTileSmoked,
+  isTileIlluminatedByFlare,
   isUnitInTacticalContact,
   canWatcherOverwatchTarget,
   isArmorShieldedAt,

@@ -28,6 +28,11 @@ export const GAME_CONSTANTS = Object.freeze({
   SMOKE_AP_COST: 1,
   SMOKE_COOLDOWN: 2,
   SMOKE_RADIUS: 1,
+  SMOKE_DURATION_TURNS: 2,
+  FLARE_AP_COST: 1,
+  FLARE_COOLDOWN: 1,
+  FLARE_RADIUS: 2,
+  FLARE_DURATION_TURNS: 2,
 
   // Tactical Close-Combat & Mobility Rules (Step 1 / 1.5 / 2 Core)
   OVERWATCH_RANGE: 4,
@@ -114,6 +119,16 @@ export const GAME_CONSTANTS = Object.freeze({
 });
 
 export const IDLE_DRESSING_TYPES = Object.freeze(['inf', 'ass', 'fpv', 'fpv_fiber']);
+
+export const ASH_STORM_CONFIG = Object.freeze({
+  CYCLE_TURNS: 5,
+  WARNING_OFFSET: 2,
+  ACTIVE_START: 3,
+  ACTIVE_DURATION: 2,
+  VISION_PENALTY_BASE: 2,
+  VISION_PENALTY_LONG: 3,
+  MIN_EFFECTIVE_VISION: 2
+});
 
 export const DRILL_CONFIG = Object.freeze({
   ACTION_GAIN: 35,

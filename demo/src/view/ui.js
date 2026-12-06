@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, canUseFlare, getFlareRange, getVictoryProgress } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -118,7 +118,9 @@ const ASSAULT_SVG = Object.freeze({
   fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>',
   hpIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.3 2.5h3.4v3.8h3.8v3.4H9.7v3.8H6.3V9.7H2.5V6.3h3.8V2.5z" fill="#4ade80" fill-opacity="0.34" stroke="#4ade80" stroke-width="1.25" stroke-linejoin="round"/></svg>',
   apIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><polygon points="9.2,1.5 3.6,8.8 7.8,8.8 6.8,14.5 12.4,7.2 8.2,7.2" fill="#fbbf24" fill-opacity="0.38" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/></svg>',
-  allyArrow: '<svg class="sq-ally-arrow" viewBox="0 0 14 14" width="11" height="11" fill="none" aria-hidden="true"><polygon points="7,1.4 11.4,11.6 7,9.2 2.6,11.6" fill="currentColor"/></svg>'
+  allyArrow: '<svg class="sq-ally-arrow" viewBox="0 0 14 14" width="11" height="11" fill="none" aria-hidden="true"><polygon points="7,1.4 11.4,11.6 7,9.2 2.6,11.6" fill="currentColor"/></svg>',
+  dockFlare: '<svg class="ass-ico-svg" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><path d="M10 2.4v2.8M10 10.6v1.6M5.2 7.2H2.8M17.2 7.2h-2.4M6.4 4.1l1.5 1.5M13.6 4.1l-1.5 1.5" stroke="#fbbf24" stroke-width="1.45" stroke-linecap="round"/><circle cx="10" cy="7.2" r="2.2" fill="#fde68a" stroke="#f59e0b" stroke-width="1.1"/><path d="M10 10.2c-.9 2.4-2.4 4.6-4.4 6.6" stroke="#fbbf24" stroke-opacity="0.72" stroke-width="1.4" stroke-dasharray="2 1.8" stroke-linecap="round"/></svg>',
+  dockSmoke: '<svg class="ass-ico-svg" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="3.5" y="9.5" width="5.2" height="7.4" rx="1.2" fill="#94a3b8" fill-opacity="0.30" stroke="currentColor" stroke-width="1.35"/><path d="M5 9.5V7.5h2.2v2" stroke="currentColor" stroke-width="1.25"/><path d="M8.6 8.2c.9-2.2 3.2-3 5.2-1.8 1.6-.6 3.5.5 3.6 2.2 1.2.6 1.4 2.4.1 3.4-1.1.9-3.1.8-4.2-.2-1.2.8-3 .5-3.9-.6" fill="#cbd5e1" fill-opacity="0.28" stroke="#e2e8f0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 });
 
 const POI_BEAM_SVG = Object.freeze({
@@ -5449,6 +5451,10 @@ export class UIManager {
       activePoiHere ? (activePoiHere.id || `${activePoiHere.x},${activePoiHere.y}`) : 0,
       uiState.assaultWeaponMode || 'mg',
       uiState.classSubMode || '',
+      state.activeActionMode || 'normal',
+      u.acted ? 1 : 0,
+      u.smokeCooldown || 0,
+      u.flareCooldown || 0,
       uiState.streetOverwatchIds?.has?.(u.uid) ? 1 : 0,
       uiState.spotterAimMode ? 1 : 0,
       uiState.hoveredEnemy ? `${uiState.hoveredEnemy.uid}:${uiState.hoveredEnemy.x},${uiState.hoveredEnemy.y}` : '',
@@ -5666,6 +5672,7 @@ export class UIManager {
         });
         tCol.appendChild(searchBtn);
       }
+      this._appendDockFlareSmokeButtons(tCol, state, u, lang);
       dock.appendChild(tCol);
     } else if (isClassPubgUnit) {
       // Context-aware PUBG 74×74 px square loadout slots for Infantry, Tank, APC/IFV, and FPV Drones!
@@ -5916,24 +5923,28 @@ export class UIManager {
       }
       dock.appendChild(wCol);
 
-      if (activePoiHere) {
+      const hasUtilRow = Boolean(activePoiHere || getFlareRange(state, u) || getSmokeRange(state, u));
+      if (hasUtilRow) {
         const div = document.createElement('div');
         div.className = 'ass-dock-div';
         dock.appendChild(div);
         const tCol = document.createElement('div');
         tCol.className = 'ass-dock-tactics';
-        const searchBtn = document.createElement('button');
-        searchBtn.type = 'button';
-        searchBtn.id = 'btn-ass-poi-search';
-        searchBtn.className = 'ass-dock-tbtn ass-tact-search';
-        searchBtn.disabled = (u.ap || 0) <= 0;
-        searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
-        searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
-        searchBtn.addEventListener('click', () => {
-          searchBtn.blur();
-          this.handlers.onSearchPoi?.();
-        });
-        tCol.appendChild(searchBtn);
+        if (activePoiHere) {
+          const searchBtn = document.createElement('button');
+          searchBtn.type = 'button';
+          searchBtn.id = 'btn-ass-poi-search';
+          searchBtn.className = 'ass-dock-tbtn ass-tact-search';
+          searchBtn.disabled = (u.ap || 0) <= 0;
+          searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
+          searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
+          searchBtn.addEventListener('click', () => {
+            searchBtn.blur();
+            this.handlers.onSearchPoi?.();
+          });
+          tCol.appendChild(searchBtn);
+        }
+        this._appendDockFlareSmokeButtons(tCol, state, u, lang);
         dock.appendChild(tCol);
       }
     } else if (activePoiHere) {
@@ -6093,6 +6104,65 @@ export class UIManager {
     this._renderSquadAllyList(state, uiState, u, dock);
   }
 
+  /**
+   * Step 11/12: Pure icon-only clickable Illumination Flare & Smoke Grenade buttons in the
+   * bottom-right weapon dock with tiny cost badge (`1 ОД` / `1 AP`), clear hover/active states,
+   * and localized tooltips (ZERO verbose labels on the buttons!).
+   */
+  _appendDockFlareSmokeButtons(container, state, u, lang) {
+    if (!container || !state || !u) return;
+    const apShort = t(lang, 'squad_hud.ap_short');
+    const actMode = state.activeActionMode || 'normal';
+
+    if (getFlareRange(state, u)) {
+      const flareReady = canUseFlare(state, u);
+      const flareActive = actMode === 'flare';
+      const fb = document.createElement('button');
+      fb.type = 'button';
+      fb.id = 'btn-dock-flare';
+      fb.className = `ass-dock-ico-btn ass-ico-flare${flareActive ? ' is-active' : ''}${!flareReady && !flareActive ? ' is-disabled' : ''}`;
+      fb.disabled = !flareReady && !flareActive;
+      fb.setAttribute('aria-pressed', flareActive ? 'true' : 'false');
+      const flareTip = (u.flareCooldown || 0) > 0
+        ? t(lang, 'dock.flare_cd_tip', { turns: u.flareCooldown })
+        : t(lang, 'dock.flare_tip');
+      fb.setAttribute('title', flareTip);
+      fb.setAttribute('aria-label', flareTip);
+      fb.innerHTML = `${ASSAULT_SVG.dockFlare}<span class="ass-ico-ap">1 ${apShort}</span>`;
+      fb.addEventListener('click', () => {
+        fb.blur();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onToggleDockFlare?.();
+      });
+      container.appendChild(fb);
+    }
+
+    if (getSmokeRange(state, u)) {
+      const smokeReady = canUseSmoke(state, u);
+      const smokeActive = actMode === 'smoke';
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.id = 'btn-dock-smoke';
+      sb.className = `ass-dock-ico-btn ass-ico-smoke${smokeActive ? ' is-active' : ''}${!smokeReady && !smokeActive ? ' is-disabled' : ''}`;
+      sb.disabled = !smokeReady && !smokeActive;
+      sb.setAttribute('aria-pressed', smokeActive ? 'true' : 'false');
+      const smokeTip = (u.smokeCooldown || 0) > 0
+        ? t(lang, 'dock.smoke_cd_tip', { turns: u.smokeCooldown })
+        : t(lang, 'dock.smoke_tip');
+      sb.setAttribute('title', smokeTip);
+      sb.setAttribute('aria-label', smokeTip);
+      sb.innerHTML = `${ASSAULT_SVG.dockSmoke}<span class="ass-ico-ap">1 ${apShort}</span>`;
+      sb.addEventListener('click', () => {
+        sb.blur();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onToggleDockSmoke?.();
+      });
+      container.appendChild(sb);
+    }
+  }
+
   _hideSquadAllyList() {
     const el = this._el('squad-ally-list');
     if (el) {
@@ -6247,6 +6317,7 @@ export class UIManager {
     const tl = this._el('squad-corner-tl');
     const rWrap = this._el('squad-roster-btn-wrap');
     if (!tl || !rWrap) return;
+    const lang = state?.lang || this.lang || 'ru';
     const showTl = Boolean(
       state &&
       !state.over &&
@@ -6257,10 +6328,13 @@ export class UIManager {
       tl.classList.add('hidden');
       rWrap.innerHTML = '';
       this._lastRosterBtnSig = '';
+      const sp = this._el('squad-storm-pill');
+      if (sp) sp.classList.add('hidden');
+      this._lastStormPillSig = '';
       return;
     }
     tl.classList.remove('hidden');
-    const lang = state.lang || this.lang || 'ru';
+    this._renderSquadStormPill(state, lang);
     const isOpen = Boolean(uiState?.squadRosterOpen);
     const sig = `${lang}|${isOpen ? 1 : 0}`;
     if (sig === this._lastRosterBtnSig && rWrap.childNodes.length > 0) return;
@@ -6291,6 +6365,47 @@ export class UIManager {
       this.syncSquadHudAutoDim(state, uiState, true);
     });
     rWrap.appendChild(btn);
+  }
+
+  /**
+   * Step 10/12: Slim translucent ash/fog squall counter pill tucked cleanly under
+   * «Таб · Сводка» / «Огневая поддержка» in #squad-corner-tl (RU/EN 100%, 0 text walls).
+   */
+  _renderSquadStormPill(state, lang) {
+    const pill = this._el('squad-storm-pill');
+    if (!pill || !state) return;
+    const storm = state.ashStorm || { phase: 'calm', turnsUntil: 3, turnsRemaining: 0 };
+    const phase = storm.phase || 'calm';
+    const turns = phase === 'active'
+      ? Math.max(1, storm.turnsRemaining || 1)
+      : Math.max(1, storm.turnsUntil || 1);
+    const sig = `${lang}|${phase}|${turns}`;
+    if (sig === this._lastStormPillSig && !pill.classList.contains('hidden')) return;
+    this._lastStormPillSig = sig;
+    pill.classList.remove('hidden', 'is-warning', 'is-active');
+    if (phase === 'warning') pill.classList.add('is-warning');
+    else if (phase === 'active') pill.classList.add('is-active');
+    const lblKey = phase === 'active'
+      ? 'storm.pill_active'
+      : phase === 'warning'
+        ? 'storm.pill_warn'
+        : 'storm.pill_calm';
+    const tipKey = phase === 'active'
+      ? 'storm.tip_active'
+      : phase === 'warning'
+        ? 'storm.tip_warn'
+        : 'storm.tip_calm';
+    const tipText = t(lang, tipKey, { turns });
+    pill.setAttribute('title', tipText);
+    pill.setAttribute('aria-label', tipText);
+    pill.dataset.stormPhase = phase;
+    pill.innerHTML =
+      `<svg class="sq-storm-ico" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true">` +
+        `<path d="M2.5 6.5h8.2a2.1 2.1 0 1 0-1.9-3" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>` +
+        `<path d="M2.5 9.6h11.3a1.9 1.9 0 1 1-1.7 2.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>` +
+        `<path d="M2.5 12.8h6.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.78"/>` +
+      `</svg>` +
+      `<span class="sq-storm-txt">${t(lang, lblKey, { turns })}</span>`;
   }
 
   _bindSquadHudCornerHoverOnce() {
