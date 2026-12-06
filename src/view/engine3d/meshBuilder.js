@@ -1695,3 +1695,76 @@ export function buildCrowMeshes3D() {
     wingR: buildWing(1)
   };
 }
+
+/**
+ * Persistent 3D sculpted ground crater rim overlay mesh (baked once at WebGL init as 'prim:crater_rim'):
+ * Deep charred pit floor + 8 upturned ragged asphalt/concrete rim chunks & spalled gravel blocks.
+ * Reuses existing PBR shader pass (0 new shaders, 0 new samplers, 0 GC in render()!).
+ */
+export function buildCraterRimMesh3D() {
+  const mb = new MeshBuilder3D();
+  const charCore = [0.032, 0.030, 0.032];
+  const ashRing = [0.16, 0.15, 0.14];
+  const chunkDark = [0.13, 0.135, 0.145];
+  const chunkStone = [0.27, 0.26, 0.24];
+
+  // Low charred central depression ring & crushed gravel lip
+  mb.addCylinder(0, 0.012, 0, 0.44, 0.50, 0.016, 'y', 10, charCore, { spec: 0.08 });
+  mb.addCylinder(0, 0.020, 0, 0.58, 0.66, 0.014, 'y', 10, ashRing, { spec: 0.10 });
+
+  // 8 irregular upturned broken asphalt/earth rim slabs around crater perimeter
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + (i % 2 === 0 ? 0.12 : -0.09);
+    const r = 0.52 + (i % 3) * 0.045;
+    const w = 0.24 + (i % 2) * 0.07;
+    const h = 0.068 + (i % 3) * 0.026;
+    const d = 0.17 + ((i + 1) % 2) * 0.05;
+    mb.addBox(Math.cos(a) * r, 0.038 + h * 0.32, Math.sin(a) * r, w, h, d, i % 2 === 0 ? chunkDark : chunkStone, {
+      rotY: -a + 0.35, rotZ: 0.26 + (i % 3) * 0.08, spec: 0.16
+    });
+  }
+  return mb.build();
+}
+
+/**
+ * Persistent 3D building facade shell-breach overlay mesh (baked once at WebGL init as 'prim:facade_breach'):
+ * Centered at local origin facing +X outward wall normal so mat4TRS(..., rotY = atan2(-nz, nx)) seats flush on any facade!
+ * Deep pitch-black interior hole + shattered red-brick & broken concrete spall rim + 3 bent rebar rods + blast soot plume.
+ */
+export function buildFacadeBreachMesh3D() {
+  const mb = new MeshBuilder3D();
+  const voidCol = [0.018, 0.020, 0.026];
+  const sootCol = [0.045, 0.042, 0.046];
+  const brickCol = [0.35, 0.21, 0.17];
+  const concCol = [0.29, 0.30, 0.31];
+  const rebarCol = [0.26, 0.15, 0.11];
+
+  // Irregular jagged dark breach cavity (two overlapping angled plates flush on exterior wall)
+  mb.addBox(0.024, 0.0, 0.0, 0.034, 0.52, 0.56, voidCol, { spec: 0.03 });
+  mb.addBox(0.028, 0.03, -0.04, 0.030, 0.42, 0.46, voidCol, { rotX: 0.42, spec: 0.03 });
+  // Upward charred blast soot plume licking above top edge of shell hole
+  mb.addBox(0.018, 0.40, 0.0, 0.016, 0.38, 0.48, sootCol, { taperTopZ: 0.42, spec: 0.04 });
+
+  // 8 jagged broken brick & concrete spall chunks ringing the blown-out opening
+  const rimPts = [
+    [0.042,  0.26, -0.24, 0.12, 0.16, 0.32, true],
+    [0.046,  0.29,  0.04, 0.11, 0.18, -0.24, false],
+    [0.044,  0.22,  0.26, 0.13, 0.15, 0.45, true],
+    [0.048, -0.02,  0.30, 0.15, 0.12, -0.18, false],
+    [0.045, -0.24,  0.24, 0.12, 0.17, 0.28, true],
+    [0.042, -0.28, -0.02, 0.11, 0.20, -0.15, false],
+    [0.046, -0.22, -0.26, 0.13, 0.16, 0.38, true],
+    [0.044,  0.02, -0.30, 0.16, 0.12, -0.30, false]
+  ];
+  for (let i = 0; i < rimPts.length; i++) {
+    const [rx, ry, rz, rh, rd, rot, isBrick] = rimPts[i];
+    mb.addBox(rx, ry, rz, 0.056, rh, rd, isBrick ? brickCol : concCol, { rotX: rot, spec: 0.14 });
+  }
+
+  // 3 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
+  mb.addCylinder(0.072,  0.19, -0.14, 0.008, 0.009, 0.19, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.22 });
+  mb.addCylinder(0.068, -0.16,  0.16, 0.008, 0.009, 0.18, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.22 });
+  mb.addCylinder(0.070,  0.06,  0.22, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.22 });
+
+  return mb.build();
+}
